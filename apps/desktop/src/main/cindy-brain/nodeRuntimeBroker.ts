@@ -2076,7 +2076,7 @@ export class GhostNodeRuntimeBroker {
         {
           protocolVersion: MCP_PROTOCOL_VERSION,
           capabilities: {},
-          clientInfo: { name: 'Cindy', version: '1' },
+          clientInfo: { name: 'OLUME', version: '1' },
         },
         10_000,
       ).then(() => {

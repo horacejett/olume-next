@@ -39,7 +39,7 @@ async function repos(initialLines = LINES) {
   const git: MergeGit = (args, cwd, indexFile) =>
     runSourceGit(
       { ...env, ...(indexFile ? { GIT_INDEX_FILE: indexFile } : {}) },
-      args.map((arg) => (arg === 'https://github.com/makecindy/cindy.git' ? official : arg)),
+      args.map((arg) => (arg === 'https://github.com/horacejett/olume-next.git' ? official : arg)),
       cwd,
       AbortSignal.timeout(30_000),
     );

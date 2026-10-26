@@ -1381,7 +1381,7 @@ describe('Bot canonical Session lifecycle', () => {
       return result.items.map(item => ({ id: item.ref.id, name: item.display.title }));
     };
     const first = await mobileList();
-    expect(first).toEqual([expect.objectContaining({ id: 'cindy-default', name: 'Cindy' })]);
+    expect(first).toEqual([expect.objectContaining({ id: 'cindy-default', name: 'OLUME' })]);
     expect(first[0]).not.toHaveProperty('identitySource');
     await invoke('local-db:bots:list', undefined);
     expect(h.sqlite!.prepare('SELECT COUNT(*) AS n FROM bot_profiles').get()).toEqual({ n: 1 });
@@ -2249,7 +2249,7 @@ describe('Bot canonical Session lifecycle', () => {
   // DB regression: shared learning used to leave running chats with the old
   // memory/Skill index. Exercise hydrate + persisted applied snapshots, not hash
   // implementation details; the minimal mutation keeps Profile and paths fixed.
-  it.each(['canonical', 'channel', 'thread'])('refreshes shared learned resources in a running %s chat', async role => {
+  it.each(['canonical', 'channel', 'thread'].flatMap(role => [false, true].map(sameMillisecond => ({ role, sameMillisecond }))))('refreshes shared learned resources in a running $role chat (same millisecond: $sameMillisecond)', async ({ role, sameMillisecond }) => {
     const created = await invoke('local-db:bots:create-canonical-session', {
       botId: 'bot-1', expectedCanonicalSessionId: null, expectedProfileVersion: 1,
     });
@@ -2266,16 +2266,22 @@ describe('Bot canonical Session lifecycle', () => {
         name: 'report', description: 'A verified report format', path: '/skills/report', updatedAt,
       }] }),
     };
-    const initial = await hydrateBotProfileRuntime(makeOpts(), deps);
-    await markBotProfileRuntimeApplied(initial!);
-    expect((await hydrateBotProfileRuntime(makeOpts(), deps))?.runtimeEpochChanged).toBe(false);
-    index += '- [Conclusion first](feedback_conclusion.md)\n';
-    const changed = await hydrateBotProfileRuntime(makeOpts(), deps);
-    expect(changed?.runtimeEpochChanged).toBe(true);
-    await markBotProfileRuntimeApplied(changed!);
-    expect((await hydrateBotProfileRuntime(makeOpts(), deps))?.runtimeEpochChanged).toBe(false);
-    updatedAt = 'v2';
-    expect((await hydrateBotProfileRuntime(makeOpts(), deps))?.runtimeEpochChanged).toBe(true);
+    // 固定时钟覆盖连续快照在同一毫秒写入的真实边界。
+    const clock = sameMillisecond ? vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000) : undefined;
+    try {
+      const initial = await hydrateBotProfileRuntime(makeOpts(), deps);
+      await markBotProfileRuntimeApplied(initial!);
+      expect((await hydrateBotProfileRuntime(makeOpts(), deps))?.runtimeEpochChanged).toBe(false);
+      index += '- [Conclusion first](feedback_conclusion.md)\n';
+      const changed = await hydrateBotProfileRuntime(makeOpts(), deps);
+      expect(changed?.runtimeEpochChanged).toBe(true);
+      await markBotProfileRuntimeApplied(changed!);
+      expect((await hydrateBotProfileRuntime(makeOpts(), deps))?.runtimeEpochChanged).toBe(false);
+      updatedAt = 'v2';
+      expect((await hydrateBotProfileRuntime(makeOpts(), deps))?.runtimeEpochChanged).toBe(true);
+    } finally {
+      clock?.mockRestore();
+    }
   });
 
   it('refreshes canonical Skill resources in place when their fingerprint changes', async () => {
@@ -3330,7 +3336,7 @@ describe('Bot canonical Session lifecycle', () => {
       .get('bot-1');
 
     expect(identity).toContain('You are Release Bot');
-    expect(identity).toContain('intelligent AI assistant running as a Cindy Bot');
+    expect(identity).toContain('intelligent AI assistant running in the OLUME workspace');
   });
 
   it.each([

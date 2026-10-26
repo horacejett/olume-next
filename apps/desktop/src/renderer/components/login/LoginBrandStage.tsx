@@ -6,15 +6,11 @@ import { useIsDarkMode } from '@/components/markdown/useIsDarkMode';
 
 import heroPng from '@/assets/login/hero.png';
 import heroPng2x from '@/assets/login/hero@2x.png';
-import heroMask from '@/assets/login/hero-mask.svg';
 import wordmarkPng from '@/assets/login/wordmark.png';
 import wordmarkPng2x from '@/assets/login/wordmark@2x.png';
 import wordmarkDarkPng from '@/assets/login/wordmark-dark.png';
 import wordmarkDarkPng2x from '@/assets/login/wordmark-dark@2x.png';
-import sloganPng from '@/assets/login/slogan.png';
-import sloganPng2x from '@/assets/login/slogan@2x.png';
-import sloganDarkPng from '@/assets/login/slogan-dark.png';
-import sloganDarkPng2x from '@/assets/login/slogan-dark@2x.png';
+import sloganSrc from '@/assets/login/olume-descriptor.svg';
 
 import { brandPlacement, sloganShiftX, splashBrandPlacement } from './loginScale';
 import { HERO, LOGIN_COLORS, LOGIN_LOCAL_MODE, SLOGAN, STAGE, WORDMARK } from './loginDesignTokens';
@@ -62,10 +58,6 @@ export function LoginBrandStage() {
   const wordmarkSrcSet = isDark
     ? `${wordmarkDarkPng} 1x, ${wordmarkDarkPng2x} 2x`
     : `${wordmarkPng} 1x, ${wordmarkPng2x} 2x`;
-  const sloganSrc = isDark ? sloganDarkPng : sloganPng;
-  const sloganSrcSet = isDark
-    ? `${sloganDarkPng} 1x, ${sloganDarkPng2x} 2x`
-    : `${sloganPng} 1x, ${sloganPng2x} 2x`;
 
   // 品牌资产推进锚:立绘/字标/Slogan 三图全部 settle(load 或 error 均计,防死锁)。
   const settledRef = useRef<Set<string>>(new Set());
@@ -166,20 +158,9 @@ export function LoginBrandStage() {
               top: HERO.y,
               width: HERO.size,
               height: HERO.size,
-              // 立绘下半渐隐融入背景(figma §4.11 mask 347:970,alpha 图像 mask,
-              // 非自造 CSS gradient;资产为 Figma 原始 SVG,渐变 y=566→920 封装其中)。
-              // 静态 mask 无动画,规则 7 不涉。
-              // data URI 内含单引号,url() 必须双引号包裹(Vite 内联所致),
-              // 否则 CSSOM 静默丢弃 mask-image。
-              maskImage: `url("${heroMask}")`,
-              WebkitMaskImage: `url("${heroMask}")`,
-              maskMode: 'alpha',
-              maskSize: `${HERO.size}px ${HERO.size}px`,
-              maskRepeat: 'no-repeat',
-              maskPosition: 'center',
-              WebkitMaskSize: `${HERO.size}px ${HERO.size}px`,
-              WebkitMaskRepeat: 'no-repeat',
-              WebkitMaskPosition: 'center',
+              // 自有图标完整显示，沿用原品牌区与转场节奏。
+              padding: HERO.size * 0.2,
+              objectFit: 'contain',
             }}
           />
           <img
@@ -209,7 +190,6 @@ export function LoginBrandStage() {
             onError={() => handleAssetSettled('slogan')}
             className="pointer-events-none absolute select-none object-contain"
             src={sloganSrc}
-            srcSet={sloganSrcSet}
             style={sloganStyle}
           />
         </div>

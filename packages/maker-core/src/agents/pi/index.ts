@@ -2405,7 +2405,7 @@ export class PiAgent extends BaseAgent {
     });
     const providers: Record<string, unknown> = {
       [PI_PROVIDER_ID]: {
-        name: 'Cindy AI',
+        name: 'OLUME AI',
         baseUrl: endpoint ?? 'http://127.0.0.1:0',
         // Structural provider default for Pi's models.json schema only. Every selectable Cindy
         // gateway model above carries its resolved model-level API.

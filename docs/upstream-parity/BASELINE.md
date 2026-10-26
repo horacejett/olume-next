@@ -14,13 +14,13 @@
 | 行为 | 来源文件 / 测试 | OLUME 文件 | 采用方式 | 验证 / 缺口 |
 | --- | --- | --- | --- | --- |
 | Bot 生命周期、工作区与记忆 | apps/desktop/src/main/maker-ipc/botLifecycleService.ts、botWorkspaceRuntime.ts、botMemoryService.ts 及 __tests__ | 同路径 | direct-port | 未实测，不改编排 |
-| Bot 委派与恢复 | botDelegationService.ts、botDelegationLifecycle.ts、botRuntimeRestore.ts（上述目录） | 同路径 | direct-port | 待定向测试 |
+| Bot 委派与恢复 | botDelegationService.ts、botDelegationLifecycle.ts、botRuntimeRestore.ts（上述目录） | 同路径 | direct-port | 595 项数据库链路覆盖委派、恢复、取消与重试；真实 Agent 进程未运行 |
 | 主进程 / preload / renderer / 本地数据库 | apps/desktop/src/{main,preload,renderer}、drizzle | 同路径 | direct-port | 保留架构和历史 migration |
 | 品牌显示与系统身份 | packages/maker-shared/src/{branding,brandIdentity}.ts | 同路径 | adapted-port | 18 项身份测试 + 22 项钥匙串恢复测试通过；独立目录，不继承原应用 legacy 身份 |
-| 登录 / 续期 / 凭证存储 | packages/auth-client/src/{client,types}.ts、apps/desktop/src/main/authManager.ts | 同路径与新增服务 | not-started | 先读完整入口与错误恢复 |
-| 端点选择 / 缓存 / 镜像 | config/endpoint*.json、main/{clientEndpointsService,endpointManifestLoader,endpointManifestCache}.ts | 同路径 | not-started | 不能遗留上游远程覆盖 |
-| 更新与分发 | apps/desktop/forge.config.ts、main/updateService.ts、cindy-updater | 同路径 | not-started | 独立发布通道；真机未授权 |
-| 遥测与心跳 | renderer/analytics/tapdbClient.ts、main/heartbeatService.ts | 同路径 | not-started | OLUME 无已确认采集目标 |
+| 登录 / 续期 / 凭证存储 | packages/auth-client/src/{client,types}.ts、apps/desktop/src/main/authManager.ts | 同路径与新增服务 | adapted-port | 详见账户批次；自动测试通过，真实联调未做 |
+| 端点选择 / 缓存 / 镜像 | config/endpoint*.json、main/{clientEndpointsService,endpointManifestLoader,endpointManifestCache}.ts | 同路径 | adapted-port | 随包空端点和缓存隔离已验证 |
+| 更新与分发 | apps/desktop/forge.config.ts、main/updateService.ts、cindy-updater | 同路径 | adapted-port | 独立身份/空更新源；源码构建与静态资源测试通过，原生打包未做 |
+| 遥测与心跳 | renderer/analytics/tapdbClient.ts、main/heartbeatService.ts | 同路径 | intentional-divergence | 统计关闭、服务端点留空；定向测试通过 |
 | 开源声明 | LICENSE、NOTICE、docs/legal/notices | 同路径 | direct-port | 许可证文件保持，UI 添加小型来源入口 |
 
 ## 明确保留差异
@@ -75,3 +75,23 @@
 测试命令：`pnpm --filter @olume/account-service test`；`pnpm --filter @cindy/auth-client test`；`pnpm --filter desktop exec vitest run src/renderer/components/login/__tests__ src/shared/__tests__/authIpc.test.ts src/main/__tests__/authBrowserLaunch.test.ts src/main/__tests__/authLoginFlowReset.test.ts`。服务与 auth-client 类型检查、desktop `typecheck`、`check:i18n`、`check:brand-terminology` 通过。网络使用假网关，没有真实浏览器或桌面交互验证。
 
 差异影响：当前只支持已有通道账户；未实现注册、找回、MFA、账单充值和原云端业务。回退方式是清空账户/模型端点，保留本地模式；不回连上游在线服务。正式配置与验收条件见 `docs/olume/ACCOUNT-SERVICE.md`。
+
+## Bot 快照同毫秒边界（2026-10-27）
+
+来源 `apps/desktop/src/main/maker-ipc/botProfileRuntime.ts` 在修复前与锁定 commit 完全一致。完整链路是 `hydrateBotProfileRuntime` 读取档案、记忆和技能 → `bots.prepareRuntime` 持久化 → `markBotProfileRuntimeApplied` / `bots.finishRuntime` 标记已应用 → 下次读取最新已应用快照。原排序只有 `prepared_at DESC`，同毫秒时会选择较早记录。
+
+在原 `botCanonicalSession.test.ts` 的记忆/技能恢复测试中加入固定时钟：canonical、channel、thread 三种冻结时钟路径全部稳定失败，普通时钟还出现 1 个偶发失败（4 失败 / 2 通过）。修复范围限定为同时间戳按 SQLite 写入顺序排序；不变更 schema、生命周期或权限。实施状态 `adapted-port`，修复后证据随后补记。
+
+修复后 `botCanonicalSession.test.ts` 全部 **595/595** 通过（含冻结时钟与自然时钟的三种角色）。该排序只用于当次读取，不将 rowid 作为持久化标识，也不改历史 migration；可按提交回退。
+
+## 桌面品牌与构建收尾（2026-10-27）
+
+| 行为 | 来源路径 → OLUME 路径 | 状态 / 验证 |
+|---|---|---|
+| 默认伙伴身份、头像和旧默认识别 | `shared/botTemplatePreset.ts`、`botProfileDefaults.ts`、`main/localDb/ipc/bots.ts` → 同路径 | `adapted-port`：显示名/默认提示词和图片替换，稳定 ID 和旧身份指纹保留，595 项 DB 回归 |
+| 登录、分享与桌面装饰 | `renderer/components/login/LoginBrandStage.tsx`、`chat/ShareSelectionBar.tsx`、`settings/AgentIslandSection.tsx`、`shared/appearanceSettings.ts` → 同路径 | `adapted-port`：自有素材；原人物皮肤/壁纸退出选择列表，旧数据 ID 保留；43 项启动/默认身份和 28 项设置测试 |
+| Agent 产品介绍及源码查询 | `packages/lizi-mcps/src/xdt-helper/{capabilities,submit_github_issue}.ts`、desktop `main/cindy-make/` → 同路径 | `adapted-port`：自有入口和实际部署状态，反馈 8 项、源码查询 163 项；Make 功能仍默认关闭 |
+| 系统身份、更新器、DMG | `scripts/shared/desktop-dev-region.mjs`、`apps/desktop/cindy-updater`、`resources/dmg` → 同路径 | `adapted-port`：100 项身份脚本、21 项分发资源、12 项打包参数；DMG 背景文件已查看，未运行安装器 |
+| 桌面生产源码构建 | Forge 原 Vite 配置 → `scripts/build-desktop-bundles.mjs` 调用原生成器 | `adapted-port`：29 个目标与 4 个远程 bundle 构建通过；不运行打包/发布钩子 |
+
+构建、类型检查、最小复现命令见 `docs/olume/BUILD-VALIDATION.md`。Mobile 和真实应用 UI 不纳入上述通过结论。所有新素材来自旧 OLume 自有品牌资产；许可证及来源说明保持。

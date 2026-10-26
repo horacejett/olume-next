@@ -1,6 +1,6 @@
 import { isChatOnlyGroupLane } from '../../shared/botGroupChat.js';
 import { buildTeammateGuide as buildBotCapabilityContextPrompt } from './teammateGuide.js';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { buildBotMemoryScopeKey } from '@cindy/maker-core';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -1110,7 +1110,8 @@ export async function hydrateBotProfileRuntime(
         inArray(botRuntimeSnapshots.status, ['applied', 'degraded']),
       ),
     )
-    .orderBy(desc(botRuntimeSnapshots.preparedAt))
+    // 同毫秒快照按写入顺序取最新，避免把已应用的记忆误判为再次变化。
+    .orderBy(desc(botRuntimeSnapshots.preparedAt), desc(sql`rowid`))
     .limit(1);
   const previousResolved = previousSnapshot
     ? parseObject(previousSnapshot.resolvedJson)

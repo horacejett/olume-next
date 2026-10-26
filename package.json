@@ -149,7 +149,8 @@
     "test:peer-transfer": "node scripts/peer-transfer-acceptance.mjs",
     "ci:scheduler-guard": "node scripts/scheduler-ci-guard.mjs",
     "pctx": "node packages/project-context/dist/cli.js",
-    "pctx:build": "pnpm --filter project-context build"
+    "pctx:build": "pnpm --filter project-context build",
+    "build:bundles": "pnpm --filter desktop build:remote-bundles && pnpm --filter desktop exec cross-env NODE_OPTIONS=--max-old-space-size=12288 node --import tsx ../../scripts/build-desktop-bundles.mjs"
   },
   "dependencies": {
     "gray-matter": "^4.0.3"
@@ -160,5 +161,5 @@
     "vitest": "^3.2.4",
     "ws": "^8.18.3"
   },
-  "version": "0.0.3"
+  "version": "0.0.4"
 }

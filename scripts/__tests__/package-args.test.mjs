@@ -91,12 +91,14 @@ test('Desktop package and build launch Node with the expected heap, arguments an
   assert.equal(failed.status, 7, failed.stderr);
 });
 
-test('Desktop 默认版本与 versionless 打包哨兵一致', () => {
+test('Desktop 使用独立迭代版本，versionless 打包保留独立哨兵', () => {
   const desktopPackageJson = JSON.parse(fs.readFileSync(
     new URL('../../apps/desktop/package.json', import.meta.url),
     'utf8',
   ));
-  assert.equal(desktopPackageJson.version, VERSIONLESS_VERSION);
+  assert.match(desktopPackageJson.version, /^\d+\.\d+\.\d+$/);
+  assert.notEqual(desktopPackageJson.version, VERSIONLESS_VERSION);
+  assert.equal(VERSIONLESS_VERSION, '0.0.0');
 });
 
 test('PLATFORM_ARCHS: linux 支持 x64 与 arm64', () => {

@@ -1,6 +1,6 @@
 {
   "name": "@cindy/voice-input-core",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
   "description": "xdt-maker voice input core: provider-neutral dictation state machine and refinement guards",
   "type": "module",

@@ -37,7 +37,7 @@ async function fixture(conflict: boolean) {
     );
   const git = (args: string[], cwd: string, indexFile?: string) =>
     run(
-      args.map((arg) => (arg === 'https://github.com/makecindy/cindy.git' ? remote : arg)),
+      args.map((arg) => (arg === 'https://github.com/horacejett/olume-next.git' ? remote : arg)),
       cwd,
       indexFile,
     );

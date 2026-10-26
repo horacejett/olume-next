@@ -2,7 +2,7 @@
 
 下一代 OLUME AI 工作台。以成熟的本地 Agent、伙伴（Bot）、技能、工具和自动化能力为基础，统一接入 OLUME 品牌与账户服务。
 
-**当前处于初始化与开发阶段，尚未发布可验收安装包。** 主要品牌资产与独立系统身份已接入并通过定向检查。现有代码不代表所有云服务已部署或接入完成；逐项进度见 [验收清单](docs/olume/ACCEPTANCE.md)。
+**当前处于初始化与开发阶段，尚未发布可验收安装包。** 桌面主要品牌资产与独立系统身份已接入并通过定向检查，源码构建已通过。移动端仍在待验收范围内。现有代码不代表所有云服务已部署或接入完成；逐项进度见 [验收清单](docs/olume/ACCEPTANCE.md)。
 
 - [官网](https://olume.ai) · [中国大陆站](https://olume.cn)
 - [实施计划](docs/olume/PLAN.md) · [版本记录](CHANGELOG.md)
@@ -15,9 +15,12 @@
 ```sh
 pnpm install --frozen-lockfile
 pnpm --filter desktop typecheck
+pnpm build:bundles # 仅源码构建，不启动应用或执行打包发布钩子
 ```
 
 不要使用旧 OLume 的 Bun 安装流程覆盖本仓依赖。真实桌面启动、打包安装验收按维护者批准的验证范围进行。
+
+构建与分层验证、原生模块 ABI 注意事项见 [构建验证](docs/olume/BUILD-VALIDATION.md)。
 
 ## 服务边界
 

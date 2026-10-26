@@ -41,7 +41,7 @@ import type { CindyMakeSyncState } from '../../../shared/cindyMakeSync';
  * repository) and one or two computers. Only the conflict task's Agent is played by
  * the test, the way a resolver works in its isolated folder.
  */
-const OFFICIAL_URL = 'https://github.com/makecindy/cindy.git';
+const OFFICIAL_URL = 'https://github.com/horacejett/olume-next.git';
 const FORK_URL = 'https://github.com/octo/cindy.git';
 const TOKEN = 'gho_fake-token-for-tests';
 const TASK_IDENTITY = [

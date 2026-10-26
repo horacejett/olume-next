@@ -9400,7 +9400,7 @@ export function registerGhostIpc(): void {
     assertTrustedAppRendererEvent(event);
     const win = BrowserWindow.fromWebContents(event.sender);
     const opts = {
-      filters: [{ name: 'Cindy Ghost', extensions: ['cindy'] }],
+      filters: [{ name: 'OLUME Ghost', extensions: ['cindy'] }],
       properties: ['openFile' as const],
     };
     const picked = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);

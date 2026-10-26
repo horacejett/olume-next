@@ -20,7 +20,7 @@ import { uncarriedChanges } from './carriedChanges.js';
 import { CINDY_PERSONAL_BRANCH } from './sourcePaths.js';
 import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile.js';
 
-export const OFFICIAL_GITHUB_REPOSITORY = 'makecindy/cindy';
+export const OFFICIAL_GITHUB_REPOSITORY = 'horacejett/olume-next';
 /** Remote name for the user's fork; `origin` keeps pointing at the official repository. */
 export const PERSONAL_REMOTE_NAME = 'personal';
 const BRANCH_REF = `refs/heads/${CINDY_PERSONAL_BRANCH}`;

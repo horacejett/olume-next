@@ -359,7 +359,7 @@ export class McpAppsHost {
       const capabilities = client.getServerCapabilities();
       const bridge = new AppBridge(
         null,
-        { name: 'Cindy', version: '1.0.0' },
+        { name: 'OLUME', version: '1.0.0' },
         {
           openLinks: {},
           ...(capabilities?.tools

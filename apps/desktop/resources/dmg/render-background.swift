@@ -40,28 +40,6 @@ func img(_ name: String) -> NSImage {
     return i
 }
 
-/// script.png 是 alpha mask,按 splash 浅色规格 #949AA2 离屏着色(PDF 里 sourceIn 无效)
-func tintedScript() -> NSImage {
-    let src = img("script.png")
-    let w = 907, h = 259
-    let rep = NSBitmapImageRep(
-        bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h,
-        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-        colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0
-    )!
-    NSGraphicsContext.saveGraphicsState()
-    let ctx = NSGraphicsContext(bitmapImageRep: rep)!
-    NSGraphicsContext.current = ctx
-    src.draw(in: NSRect(x: 0, y: 0, width: w, height: h))
-    ctx.cgContext.setBlendMode(.sourceIn)
-    NSColor(calibratedRed: 0.580, green: 0.600, blue: 0.635, alpha: 1).setFill()
-    NSRect(x: 0, y: 0, width: w, height: h).fill()
-    NSGraphicsContext.restoreGraphicsState()
-    let out = NSImage(size: NSSize(width: w, height: h))
-    out.addRepresentation(rep)
-    return out
-}
-
 let url = URL(fileURLWithPath: "background.pdf") as CFURL
 var mediaBox = CGRect(x: 0, y: 0, width: W, height: H)
 let cg = CGContext(url, mediaBox: &mediaBox, nil)!
@@ -90,22 +68,11 @@ func rectTop(_ x: CGFloat, _ topY: CGFloat, _ w: CGFloat, _ h: CGFloat) -> NSRec
     NSRect(x: x, y: H - topY - h, width: w, height: h)
 }
 
-// ── 品牌块(SplashScreen.tsx 布局等比 0.48,块中心 x=330)──
-let S: CGFloat = 0.48
-let illusSize = 457 * S
-let blockLeft = DW / 2 - illusSize / 2
-let blockTop: CGFloat = 14
-
-// 少女立绘(自带 alpha 渐隐,融进 surface 底)
-img("illustration.webp").draw(in: rectTop(blockLeft, blockTop, illusSize, illusSize))
-
-// CINDY 深色字标:叠在立绘下三分之一,水平居中
-let wmW = 229.5 * S, wmH = 78 * S
-img("wordmark-light.png").draw(in: rectTop(DW / 2 - wmW / 2, blockTop + 352.5 * S, wmW, wmH))
-
-// 手写体 "Dream it Create it":字标右缘,略与字标底部交叠
-let scW = 225.5 * S, scH = 89.5 * S
-tintedScript().draw(in: rectTop(blockLeft + 352.25 * S, blockTop + 410 * S, scW, scH))
+// 自有图标与字标；原有窗口尺寸及拖拽位置保持不变。
+let symbol = NSImage(contentsOfFile: "../icon.png")!
+symbol.draw(in: rectTop(DW / 2 - 72, 30, 144, 144))
+let wmW: CGFloat = 180, wmH: CGFloat = 58
+img("wordmark-light.png").draw(in: rectTop(DW / 2 - wmW / 2, 184, wmW, wmH))
 
 // ── 拖拽引导箭头(矢量;图标行中心 y=335)──
 let ay = H - 335

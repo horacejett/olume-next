@@ -773,7 +773,7 @@ export async function prepareUpstreamMerge(
   const source = await assertSource(userData, git);
   await assertNoGitOperation(git, source);
   await git(
-    ['fetch', '--no-tags', 'https://github.com/makecindy/cindy.git', initial.upstreamCommit],
+    ['fetch', '--no-tags', 'https://github.com/horacejett/olume-next.git', initial.upstreamCommit],
     source,
   );
   if ((await git(['rev-parse', 'FETCH_HEAD^{commit}'], source)).trim() !== initial.upstreamCommit)

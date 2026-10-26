@@ -29,7 +29,7 @@ function setup(opts?: {
       opts?.result ?? {
         ok: true,
         issueNumber: 76,
-        issueUrl: 'https://github.com/makecindy/cindy/issues/76',
+        issueUrl: 'https://github.com/horacejett/olume-next/issues/76',
         finalTitle: VALID_ARGS.title,
         editedByUser: false,
         privacyRedacted: false,
@@ -139,15 +139,15 @@ describe('submit_github_issue tool', () => {
     expect(parse(res)).toEqual({
       ok: true,
       issue_number: 76,
-      issue_url: 'https://github.com/makecindy/cindy/issues/76',
+      issue_url: 'https://github.com/horacejett/olume-next/issues/76',
       final_title: VALID_ARGS.title,
       edited_by_user: false,
       privacy_redacted: false,
       open_source: {
-        repository_url: 'https://github.com/makecindy/cindy',
+        repository_url: 'https://github.com/horacejett/olume-next',
         license: 'Apache-2.0',
         invitation:
-          'Cindy is open source. If the user is interested, offer help with reproducing the issue, editing the source, adding tests, and preparing a pull request.',
+          'The OLUME repository is currently private. If the user has repository access, offer help with reproducing the issue, editing the source, adding tests, and preparing a pull request.',
       },
     });
   });

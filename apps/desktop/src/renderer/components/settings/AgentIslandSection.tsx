@@ -346,7 +346,7 @@ export function AgentIslandSection() {
             </div>
 
             <div className="grid gap-2">
-              {AGENT_ISLAND_MASCOT_SKINS.map((skin) => (
+              {AGENT_ISLAND_MASCOT_SKINS.filter((skin) => skin !== 'cindy').map((skin) => (
                 <AgentIslandSkinRow
                   key={skin}
                   skin={skin}
