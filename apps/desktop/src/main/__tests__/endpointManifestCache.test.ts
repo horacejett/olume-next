@@ -59,8 +59,8 @@ const canSymlink = (() => {
 
 describe('endpointManifestCache', () => {
   it('按区域独立写入且保留旧缓存，互不覆盖', () => {
-    const cn = { ...ENTRY, sourceUrl: 'https://hotfix.cindy.com.cn/cindy/endpoint.json' };
-    const global = { ...ENTRY, sourceUrl: 'https://hotfix.cindy.app/cindy/endpoint.json' };
+    const cn = { ...ENTRY, sourceUrl: 'https://hotfix.olume.cn/cindy/endpoint.json' };
+    const global = { ...ENTRY, sourceUrl: 'https://hotfix.olume.ai/cindy/endpoint.json' };
     expect(writeEndpointManifestCache(dir, ENTRY)).toBe(true);
     expect(writeEndpointManifestCache(dir, cn, 'cn')).toBe(true);
     expect(writeEndpointManifestCache(dir, global, 'global')).toBe(true);
@@ -155,10 +155,10 @@ describe('endpointManifestCache', () => {
 
 describe('缓存端点的受信任域约束(安全边界)', () => {
   // 生产实际取值:两份自举基址都由构建脚本注入,userData 写入改不了。
-  const GLOBAL_BASE = 'https://hotfix.cindy.app/cindy';
-  const CN_BASE = 'https://hotfix.cindy.com.cn/cindy';
+  const GLOBAL_BASE = 'https://hotfix.olume.ai/cindy';
+  const CN_BASE = 'https://hotfix.olume.cn/cindy';
   const TRUSTED = Object.values(REGION_ENDPOINT_DOMAIN);
-  /** CN 构建的策略:除显式共享的 chat 和 hook 外，端点锁在 cindy.com.cn。 */
+  /** CN 构建的策略:除显式共享的 chat 和 hook 外，端点锁在 olume.cn。 */
   const CN_POLICY = {
     regionDomain: REGION_ENDPOINT_DOMAIN.cn,
     crossRegionDomain: REGION_ENDPOINT_DOMAIN.global,
@@ -171,9 +171,9 @@ describe('缓存端点的受信任域约束(安全边界)', () => {
   it('区域域名是显式写死的(不从基址推导)', () => {
     // 上一版从自举基址「去掉最左一段」推导,在多段公共后缀上会**放宽**信任:
     // https://example.co.uk → co.uk,于是任何 attacker.co.uk 都成了可信。
-    expect([...TRUSTED].sort()).toEqual(['cindy.app', 'cindy.com.cn']);
-    expect(REGION_ENDPOINT_DOMAIN.cn).toBe('cindy.com.cn');
-    expect(REGION_ENDPOINT_DOMAIN.global).toBe('cindy.app');
+    expect([...TRUSTED].sort()).toEqual(['olume.ai', 'olume.cn']);
+    expect(REGION_ENDPOINT_DOMAIN.cn).toBe('olume.cn');
+    expect(REGION_ENDPOINT_DOMAIN.global).toBe('olume.ai');
   });
 
   it('跨区例外只允许共享聊天服务和 slack / telegram / x hook', () => {
@@ -187,7 +187,7 @@ describe('缓存端点的受信任域约束(安全边界)', () => {
   });
 
   it('共享聊天服务接受 Global 域，但不接受第三方主机', () => {
-    expect(findUntrustedCachedEndpoint({ chatApiBaseUrl: 'https://chat.cindy.app' }, CN_POLICY)).toBeNull();
+    expect(findUntrustedCachedEndpoint({ chatApiBaseUrl: 'https://chat.olume.ai' }, CN_POLICY)).toBeNull();
     expect(findUntrustedCachedEndpoint({ chatApiBaseUrl: 'https://chat.example.com' }, CN_POLICY)).toBe('chatApiBaseUrl');
   });
 
@@ -197,8 +197,8 @@ describe('缓存端点的受信任域约束(安全边界)', () => {
     expect(
       findUntrustedCachedEndpoint(
         {
-          authApiBaseUrl: 'https://auth.cindy.app',
-          websiteUrl: 'https://cindy.com.cn',
+          authApiBaseUrl: 'https://auth.olume.ai',
+          websiteUrl: 'https://olume.cn',
         },
         CN_POLICY,
       ),
@@ -212,12 +212,12 @@ describe('缓存端点的受信任域约束(安全边界)', () => {
     'voiceApiBaseUrl',
     'authDesktopCallbackUrl',
   ])('CN 构建下 %s 也不允许落在 Global 域', (key) => {
-    expect(findUntrustedCachedEndpoint({ [key]: 'https://x.cindy.app' }, CN_POLICY)).toBe(key);
+    expect(findUntrustedCachedEndpoint({ [key]: 'https://x.olume.ai' }, CN_POLICY)).toBe(key);
   });
 
-  it('Global 构建下本区端点必须是 cindy.app,不接受 CN 域', () => {
+  it('Global 构建下本区端点必须是 olume.ai,不接受 CN 域', () => {
     expect(
-      findUntrustedCachedEndpoint({ authApiBaseUrl: 'https://auth.cindy.com.cn' }, GLOBAL_POLICY),
+      findUntrustedCachedEndpoint({ authApiBaseUrl: 'https://auth.olume.cn' }, GLOBAL_POLICY),
     ).toBe('authApiBaseUrl');
   });
 
@@ -241,15 +241,15 @@ describe('缓存端点的受信任域约束(安全边界)', () => {
     expect(
       findUntrustedCachedEndpoint(
         {
-          authApiBaseUrl: 'https://auth.cindy.com.cn',
-          slackHookWsUrl: 'wss://slack-hook.cindy.app',
-          telegramHookWsUrl: 'wss://telegram-hook.cindy.app',
+          authApiBaseUrl: 'https://auth.olume.cn',
+          slackHookWsUrl: 'wss://slack-hook.olume.ai',
+          telegramHookWsUrl: 'wss://telegram-hook.olume.ai',
           // CN 清单按 Telegram 同款单部署模式放量 X 时,离线缓存回退必须仍受信
           // (PR #1230 review:漏登记会让 CN 用户断网时失去缓存启动出口)。
-          xHookWsUrl: 'wss://x-hook.cindy.app',
-          websiteUrl: 'https://cindy.com.cn',
-          cdnBaseUrl: 'https://hotfix.cindy.com.cn/cindy',
-          authDesktopCallbackUrl: 'https://auth.cindy.com.cn/api/auth/desktop/callback',
+          xHookWsUrl: 'wss://x-hook.olume.ai',
+          websiteUrl: 'https://olume.cn',
+          cdnBaseUrl: 'https://hotfix.olume.cn/cindy',
+          authDesktopCallbackUrl: 'https://auth.olume.cn/api/auth/desktop/callback',
         },
         CN_POLICY,
       ),
@@ -260,10 +260,10 @@ describe('缓存端点的受信任域约束(安全边界)', () => {
     expect(
       findUntrustedCachedEndpoint(
         {
-          authApiBaseUrl: 'https://auth.cindy.app',
-          slackHookWsUrl: 'wss://slack-hook.cindy.app',
-          websiteUrl: 'https://cindy.app',
-          cdnBaseUrl: 'https://hotfix.cindy.app/cindy',
+          authApiBaseUrl: 'https://auth.olume.ai',
+          slackHookWsUrl: 'wss://slack-hook.olume.ai',
+          websiteUrl: 'https://olume.ai',
+          cdnBaseUrl: 'https://hotfix.olume.ai/cindy',
         },
         GLOBAL_POLICY,
       ),
@@ -272,13 +272,13 @@ describe('缓存端点的受信任域约束(安全边界)', () => {
 
   it.each([
     ['攻击者自选主机', 'https://evil.example.com'],
-    ['受信任域作为子串但不是后缀', 'https://cindy.app.evil.com'],
-    ['受信任域拼在主机名里', 'https://notcindy.app'],
-    ['末尾多一段', 'https://auth.cindy.app.attacker.net'],
+    ['受信任域作为子串但不是后缀', 'https://olume.ai.evil.com'],
+    ['受信任域拼在主机名里', 'https://notolume.ai'],
+    ['末尾多一段', 'https://auth.olume.ai.attacker.net'],
   ])('%s 被拒(返回越界的 key)', (_label, hostile) => {
     expect(
       findUntrustedCachedEndpoint(
-        { authApiBaseUrl: hostile, websiteUrl: 'https://cindy.app' },
+        { authApiBaseUrl: hostile, websiteUrl: 'https://olume.ai' },
         GLOBAL_POLICY,
       ),
     ).toBe('authApiBaseUrl');
@@ -293,7 +293,7 @@ describe('缓存端点的受信任域约束(安全边界)', () => {
   it('策略缺域名时一律拒绝(fail closed,不是放行)', () => {
     expect(
       findUntrustedCachedEndpoint(
-        { authApiBaseUrl: 'https://auth.cindy.app' },
+        { authApiBaseUrl: 'https://auth.olume.ai' },
         { regionDomain: '', crossRegionDomain: '' },
       ),
     ).toBe('origin-policy-unavailable');

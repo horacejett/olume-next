@@ -10,7 +10,7 @@ import {
 } from '../clientEndpoints';
 
 const sourceUrl = (region: ClientEndpointRegion) =>
-  `https://hotfix.cindy.${region === 'cn' ? 'com.cn' : 'app'}/cindy/endpoint.json`;
+  `https://hotfix.olume.${region === 'cn' ? 'cn' : 'ai'}/olume/endpoint.json`;
 const manifest = (region: ClientEndpointRegion, extra = {}) =>
   JSON.stringify({
     ...JSON.parse(getBundledEndpointManifest(region, sourceUrl(region))!),
@@ -68,7 +68,7 @@ describe('regional endpoint resilience', () => {
   it('persists the validated raw online document, including unknown fields, and restores it on the next launch', async () => {
     let persisted: unknown;
     const text = manifest('cn', {
-      authApiBaseUrl: 'https://auth-next.cindy.com.cn',
+      authApiBaseUrl: 'https://auth-next.olume.cn',
       futureEndpoint: 'keep-me',
       voiceApiBaseUrl: '',
     });
@@ -96,7 +96,7 @@ describe('regional endpoint resilience', () => {
       parsed: {
         endpoints: {
           voiceApiBaseUrl: '',
-          authApiBaseUrl: 'https://auth-next.cindy.com.cn',
+          authApiBaseUrl: 'https://auth-next.olume.cn',
         },
       },
     });
@@ -108,7 +108,7 @@ describe('regional endpoint resilience', () => {
     ['region-mismatch:cn:global', manifest('cn', { region: 'global' })],
     [
       'invalid-protocol:authApiBaseUrl',
-      manifest('cn', { authApiBaseUrl: 'http://auth.cindy.com.cn' }),
+      manifest('cn', { authApiBaseUrl: 'http://auth.olume.cn' }),
     ],
   ])('does not hide online configuration errors: %s', async (reason, text) => {
     const readCache = vi.fn(() => entry('cn'));
@@ -149,9 +149,9 @@ describe('regional endpoint resilience', () => {
     entry('global'),
     { ...entry('cn'), manifestText: manifest('global') },
     entry('cn', {
-      authApiBaseUrl: 'https://auth.cindy.com.cn.attacker.example',
+      authApiBaseUrl: 'https://auth.olume.cn.attacker.example',
     }),
-    { ...entry('cn'), sourceUrl: 'https://old.cindy.com.cn/endpoint.json' },
+    { ...entry('cn'), sourceUrl: 'https://old.olume.cn/endpoint.json' },
     { ...entry('cn'), savedAt: 'broken' },
     { ...entry('cn'), manifestText: '{' },
   ])(
@@ -170,7 +170,7 @@ describe('regional endpoint resilience', () => {
 
   it('uses an independent mirror for the same region and persists against the primary identity', async () => {
     const text = manifest('cn', {
-      authApiBaseUrl: 'https://auth-next.cindy.com.cn',
+      authApiBaseUrl: 'https://auth-next.olume.cn',
     });
     const fetchText = vi
       .fn()
@@ -278,7 +278,7 @@ describe('regional endpoint resilience', () => {
       'protocol',
       {
         ok: true,
-        text: manifest('cn', { authApiBaseUrl: 'http://auth.cindy.com.cn' }),
+        text: manifest('cn', { authApiBaseUrl: 'http://auth.olume.cn' }),
       },
     ],
     ['404', { ok: false, detail: 'http-404' }],
@@ -287,7 +287,7 @@ describe('regional endpoint resilience', () => {
     async (_kind, response) => {
       for (const cached of [
         undefined,
-        entry('cn', { authApiBaseUrl: 'https://cached.cindy.com.cn' }),
+        entry('cn', { authApiBaseUrl: 'https://cached.olume.cn' }),
       ]) {
         const writeCache = vi.fn();
         const fetchText = vi
@@ -394,3 +394,14 @@ describe('regional endpoint resilience', () => {
     ).toMatchObject({ ok: true, source: 'network' });
   });
 });
+
+// 模拟正式部署，保留上游远程发现、恢复与错误语义回归。
+vi.mock('../../../../config/endpoint.json', async (original) => {
+  const value = await original<{ default: Record<string, unknown> }>();
+  return { default: { ...value.default, endpointDiscovery: 'remote', cdnBaseUrl: 'https://hotfix.olume.cn/olume' } };
+});
+vi.mock('../../../../config/endpoint.global.json', async (original) => {
+  const value = await original<{ default: Record<string, unknown> }>();
+  return { default: { ...value.default, endpointDiscovery: 'remote', cdnBaseUrl: 'https://hotfix.olume.ai/olume' } };
+});
+vi.mock('../../../../config/endpoint-manifest-mirrors.json', () => ({ default: { cn: ['https://backup.example.com/cn/endpoint.json'], global: ['https://backup.example.com/global/endpoint.json'] } }));

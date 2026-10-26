@@ -765,3 +765,6 @@ describe('engagement-driven activity reporting', () => {
     expect(tapdb.pvEvent).not.toHaveBeenCalled();
   });
 });
+
+// 模拟未来显式部署后的同意状态机；默认不部署另有生产入口测试。
+vi.mock('../analytics/tapdbDeployment', () => ({ TAPDB_PROJECT_BY_REGION: Object.fromEntries(['cn', 'global', 'dev'].map(region => [region, {appId: 'test-project', serverUrl: 'https://example.invalid/event'}])) }));

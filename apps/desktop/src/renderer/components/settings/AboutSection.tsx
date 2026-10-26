@@ -415,6 +415,7 @@ function LegalLinkRow({ label, url }: { label: string; url: string }) {
       <Button
         variant="secondary"
         size="lg"
+        disabled={!url}
         aria-label={t('settings.about.legal.viewDocument', { document: label })}
         className="-mr-1 select-none"
         onClick={() => void handleOpen()}

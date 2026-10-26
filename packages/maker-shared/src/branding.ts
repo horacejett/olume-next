@@ -17,3 +17,6 @@
 
 /** 产品对用户 / LLM 展示的品牌名（唯一规范写法，不要再派生其它变体）。 */
 export const BRAND_NAME = 'OLUME';
+
+/** OLUME 尚未配置使用统计服务，启用必须同时提供自有采集项目。 */
+export const BRAND_ANALYTICS_ENABLED = false;

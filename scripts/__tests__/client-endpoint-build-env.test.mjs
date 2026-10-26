@@ -198,3 +198,12 @@ function writeRepoFixtures() {
   );
   return repoRoot;
 }
+
+test('显式随包模式允许没有 CDN；空字符串本身不是绕过自举检查的开关', () => {
+  const repoRoot = writeRepoFixtures();
+  const file = path.join(repoRoot, 'config', 'endpoint.json');
+  fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, cdnBaseUrl: '', endpointDiscovery: 'bundled' }));
+  assert.equal(loadEndpointManifestBaseUrl({ authRegion: 'cn', repoRoot }), '');
+  fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, cdnBaseUrl: '' }));
+  assert.throws(() => loadEndpointManifestBaseUrl({ authRegion: 'cn', repoRoot }));
+});

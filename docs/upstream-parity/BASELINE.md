@@ -44,3 +44,18 @@
 - 未启动 Electron、未运行 UI 截图/安装包/真实账户调用；保持维护者规定的验证边界。
 
 与来源的明确分歧：不同区域使用不同可执行文件名以支持并存；新产品所有 legacy 数据导入列表为空。原有 helper 接口与可注入档案保持，回退可按本批 commit 撤销，因未发布不涉及用户迁移。
+
+## 独立端点与统计批次（2026-10-27）
+
+基线仍为 `6e12261af3121a1fc8f56a23481f3b99bb32787c`。
+
+| 行为 | 上游路径 → OLUME 路径（同路径） | 状态 / 差异 |
+|---|---|---|
+| 端点发现、缓存、错误与区域隔离 | `packages/maker-shared/src/clientEndpointResilience.ts`、`clientEndpointOrigins.ts` → 同路径；desktop `endpointManifestLoader.ts` 消费 | `adapted-port`：增加构建显式随包模式，缓存域改为 OLUME |
+| 端点构建注入 | `scripts/shared/client-endpoint-build-env.{mjs,cjs}` → 同路径 | `adapted-port`：仅 bundled 声明允许空 CDN |
+| 统计同意与恢复 | `apps/desktop/src/main/analytics-settings-store.ts`、renderer `analytics/tapdbClient.ts` → 同路径及 `tapdbDeployment.ts` | `intentional-divergence`：尚无自有统计部署，双端关闭；既有同意状态机测试保留 |
+| 原在线业务服务 | `config/endpoint*.json` → 同路径 | `intentional-divergence`：缺少替代后端的能力暂不可用；未来逐项部署再启用 |
+
+验证命令：`pnpm --filter @cindy/maker-shared exec vitest run src/__tests__/clientEndpoints.test.ts src/__tests__/clientEndpointResilience.test.ts src/__tests__/clientEndpointsManifestFile.test.ts src/__tests__/olumeBundledEndpoints.test.ts`（122 通过）；desktop 的 endpointManifestLoader/Cache、analyticsSettingsStore、olumeAnalyticsDisabled、tapdbConsentGate/RegionProject（117 通过）；`node --test scripts/__tests__/client-endpoint-build-env.test.mjs scripts/__tests__/endpoint-consistency.test.mjs`（12 通过）。desktop/shared `tsc --noEmit` 与 `node scripts/check-endpoint-literals.mjs` 通过。未启动真实应用。
+
+远程发现测试使用合成的已部署配置，防止开发清单留空后丢失原有恢复路径覆盖；另用真实随包清单验证无网络启动。未来回退到远程部署只需配置自有 CDN 和服务地址，不能重新启用上游地址。法律文本正式发布后再补齐 URL。

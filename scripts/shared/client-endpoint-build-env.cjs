@@ -37,6 +37,10 @@ function loadMobileClientBuildEnv() {
   if (!Number.isInteger(parsed?.schemaVersion) || parsed.schemaVersion < 1) {
     throw new Error(`客户端端点清单 schemaVersion 非法: ${manifestPath}`);
   }
+  // OLUME：与桌面保持同一套离线自举声明。
+  if (parsed.endpointDiscovery === 'bundled' && parsed.cdnBaseUrl === '') {
+    return Object.freeze({ EXPO_PUBLIC_CINDY_AUTH_REGION: region, EXPO_PUBLIC_ENDPOINT_MANIFEST_BASE_URL: '' });
+  }
   const raw = parsed?.cdnBaseUrl;
   if (typeof raw !== 'string' || !raw.trim()) {
     throw new Error(`客户端端点清单缺少非空字段 cdnBaseUrl: ${manifestPath}`);

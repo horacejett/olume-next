@@ -55,6 +55,8 @@ export function loadEndpointManifestBaseUrl(options = {}) {
     throw new Error(`客户端端点清单 schemaVersion 非法: ${manifestPath}`);
   }
 
+  // OLUME：部署前显式使用随包清单，不请求占位 CDN。
+  if (parsed.endpointDiscovery === 'bundled' && parsed.cdnBaseUrl === '') return '';
   const raw = parsed.cdnBaseUrl;
   if (typeof raw !== 'string' || !raw.trim()) {
     throw new Error(`客户端端点清单缺少非空字段 cdnBaseUrl: ${manifestPath}`);

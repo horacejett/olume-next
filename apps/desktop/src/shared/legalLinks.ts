@@ -1,3 +1,4 @@
+// OLUME 修改：正式条款地址待维护者确认，未配置时不可打开。
 /**
  * legalLinks — 服务条款 / 隐私协议链接的区域分流单点。
  *
@@ -17,13 +18,13 @@ export interface LegalLinks {
 }
 
 const CN_LEGAL_LINKS: LegalLinks = {
-  termsOfService: 'https://protocol.xd.cn/cindy/agreement.html',
-  privacyPolicy: 'https://protocol.xd.cn/cindy/privacy-1.0.html',
+  termsOfService: '',
+  privacyPolicy: '',
 };
 
 const GLOBAL_LEGAL_LINKS: LegalLinks = {
-  termsOfService: 'https://protocol.xd.com/cindy/agreement-1.0.html',
-  privacyPolicy: 'https://protocol.xd.com/cindy/privacy.html',
+  termsOfService: '',
+  privacyPolicy: '',
 };
 
 /** 本构建区域的协议链接(dev 区域归 cn 系,与登录 identifier 形态同口径)。 */

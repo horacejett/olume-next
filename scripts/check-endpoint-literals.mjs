@@ -81,6 +81,7 @@ function findAbsoluteOrigins(content) {
 
 /** Production manifests must publish the endpoint required by the mobile direct client. */
 export function validatePublishedChatEndpoint(manifest) {
+  if (manifest?.endpointDiscovery === 'bundled' && manifest.chatApiBaseUrl === '') return;
   let url;
   try { url = new URL(manifest?.chatApiBaseUrl); } catch { throw new Error('chatApiBaseUrl must be a nonempty HTTPS URL'); }
   if (url.protocol !== 'https:' || !url.hostname || url.username || url.password || url.search || url.hash) {

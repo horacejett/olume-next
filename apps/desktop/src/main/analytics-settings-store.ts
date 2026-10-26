@@ -1,3 +1,4 @@
+import { BRAND_ANALYTICS_ENABLED } from '@cindy/maker-shared/branding';
 /**
  * analytics-settings-store —— 使用统计(TapDB)的同意状态与开关。
  *
@@ -252,6 +253,7 @@ let buildGateLogged = false;
  * (fail closed,宁可少报不可乱报)。
  */
 function isReportingBuild(): boolean {
+  if (!BRAND_ANALYTICS_ENABLED) return false;
   if (app.isPackaged === true) return true;
   const devOptIn = process.env[DEV_REPORTING_ENV] === '1';
   if (!buildGateLogged) {

@@ -353,11 +353,13 @@ export function LoginPage({
     }
   }, [consentDialogOpen, currentConsentStamp.step, credentialStoreFailed]);
   const openLegalLink = (kind: 'terms' | 'privacy') => {
+    const url = kind === 'terms' ? LEGAL_LINKS.termsOfService : LEGAL_LINKS.privacyPolicy;
+    if (!url) return;
     // 链接经系统默认浏览器打开(shell:open-external 只放行 http(s),未登录可用);
     // URL 按构建区域分流(国内 protocol.xd.cn / 国际 protocol.xd.com)。
     // 吞掉 IPC 失败(与移动端 Linking.openURL(...).catch 同口径),避免未处理 rejection
     void window.electronAPI
-      ?.openExternal?.(kind === 'terms' ? LEGAL_LINKS.termsOfService : LEGAL_LINKS.privacyPolicy)
+      ?.openExternal?.(url)
       .catch(() => undefined);
   };
 
@@ -857,13 +859,13 @@ export function LoginPage({
         </LoginSocialRow>
         {/* 协议同意行(figma 700:807:圆钮行下方 22 设计px,组坐标 y=642;
             渲染门 = 所在 identifier 主视图分支,面板底部预留恒定已含其区间) */}
-        <LoginConsentRow
+        {LEGAL_LINKS.termsOfService && LEGAL_LINKS.privacyPolicy ? <LoginConsentRow
           checked={consentAccepted}
           onToggle={() => setConsentAccepted((prev) => !prev)}
           statement={t('login.consentStatement')}
           onOpenTerms={() => openLegalLink('terms')}
           onOpenPrivacy={() => openLegalLink('privacy')}
-        />
+        /> : null}
       </>
     );
   };

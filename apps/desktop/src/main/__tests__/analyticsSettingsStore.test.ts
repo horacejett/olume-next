@@ -441,3 +441,6 @@ describe('探针在成功写入后刷新（不卡在 invalid）', () => {
     expect(store.isAnalyticsConsentRecordReadable()).toBe(true);
   });
 });
+
+// 原有同意与持久化行为在显式启用部署下仍须成立。
+vi.mock('@cindy/maker-shared/branding', async original => ({ ...await original<object>(), BRAND_ANALYTICS_ENABLED: true }));

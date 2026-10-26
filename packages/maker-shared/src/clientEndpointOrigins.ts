@@ -1,3 +1,4 @@
+// OLUME 修改：缓存信任域属于本产品，继续保持区域隔离。
 // ── 缓存端点的受信任域约束 ──────────────────────────────────────────────────
 
 /**
@@ -24,8 +25,8 @@
  */
 export const REGION_ENDPOINT_DOMAIN: Readonly<Record<'cn' | 'global', string>> =
   {
-    cn: 'cindy.com.cn',
-    global: 'cindy.app',
+    cn: 'olume.cn',
+    global: 'olume.ai',
   };
 
 /**

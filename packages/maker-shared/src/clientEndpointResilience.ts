@@ -1,3 +1,4 @@
+// OLUME 修改：支持部署前的显式随包端点模式。
 import cnManifest from '../../../config/endpoint.json';
 import globalManifest from '../../../config/endpoint.global.json';
 import mirrors from '../../../config/endpoint-manifest-mirrors.json';
@@ -82,7 +83,11 @@ export function getBundledEndpointManifest(
   sourceUrl: string,
 ): string | null {
   const manifest = bundledManifests[region];
-  if (sourceUrl !== `${manifest.cdnBaseUrl}/endpoint.json`) return null;
+  // OLUME：显式随包模式不创建虚构地址，也不读旧产品镜像。
+  if (sourceUrl === '' && manifest.endpointDiscovery === 'bundled' && manifest.cdnBaseUrl === '') {
+    return JSON.stringify(manifest);
+  }
+  if (!sourceUrl || sourceUrl !== `${manifest.cdnBaseUrl}/endpoint.json`) return null;
   return JSON.stringify(manifest);
 }
 
@@ -158,8 +163,13 @@ export interface ResilientEndpointDeps {
 export async function resolveResilientEndpointManifest(
   deps: ResilientEndpointDeps,
 ): Promise<ResilientEndpointResult> {
-  if (!deps.sourceUrl)
-    return { ok: false, reason: 'fetch-failed:missing-manifest-base-url' };
+  if (!deps.sourceUrl) {
+    const text = getBundledEndpointManifest(deps.region, '');
+    const parsed = text ? parseForRegion(text, deps.region) : null;
+    return parsed?.ok && text
+      ? { ok: true, parsed, text, source: 'bundled' }
+      : { ok: false, reason: 'fetch-failed:missing-manifest-base-url' };
+  }
   const timeoutMs = deps.timeoutMs ?? ENDPOINT_DISCOVERY_TIMEOUT_MS;
   // At most one independent mirror keeps the whole discovery budget bounded.
   const mirrorUrls =
