@@ -1,0 +1,28 @@
+# OLUME
+
+下一代 OLUME AI 工作台。以成熟的本地 Agent、伙伴（Bot）、技能、工具和自动化能力为基础，统一接入 OLUME 品牌与账户服务。
+
+**当前处于初始化与开发阶段，尚未发布可验收安装包。** 现有代码不代表所有云服务已部署或接入完成；逐项进度见 [验收清单](docs/olume/ACCEPTANCE.md)。
+
+- [官网](https://olume.ai) · [中国大陆站](https://olume.cn)
+- [实施计划](docs/olume/PLAN.md) · [版本记录](CHANGELOG.md)
+- [开发环境](docs/dev-rules/environment-setup.md) · [仓库地图](docs/dev-rules/repo-map.md)
+
+## 开发
+
+使用 `.nvmrc` 锁定的 Node.js 22.22.3 和 `packageManager` 锁定的 pnpm 10.33.2。依赖保留锁文件版本；开发前阅读 [AGENTS.md](AGENTS.md)。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter desktop typecheck
+```
+
+不要使用旧 OLume 的 Bun 安装流程覆盖本仓依赖。真实桌面启动、打包安装验收按维护者批准的验证范围进行。
+
+## 服务边界
+
+客户端 → OLUME 账户与通道服务 → 网关适配器 → New API / One API。中国大陆与 Global 账户池维持隔离；尚未配置的社交入口和云能力不会以虚构地址代替。
+
+## 开源说明
+
+基于 [Cindy](https://github.com/makecindy/cindy)（Apache-2.0）。保留 [LICENSE](LICENSE)、[NOTICE](NOTICE) 与第三方声明；锁定来源及改动记录见 [源码基线](docs/upstream-parity/BASELINE.md)。
