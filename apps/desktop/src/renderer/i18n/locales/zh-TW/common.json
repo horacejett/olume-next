@@ -7753,7 +7753,10 @@
       "intro": "登入服務暫時限制了請求次數。這與本機憑證儲存異常是不同的問題。",
       "guidance": "請等待後再取得驗證碼。重新啟動、重新安裝或切換網路不保證解除限制。",
       "support": "等待後仍無法登入，請將記錄私下寄給 feedback@cindy.app，並提供作業系統、{{appName}} 版本、出錯時間和下方錯誤碼。請勿公開發布記錄。"
-    }
+    },
+    "accountServiceTitle": "登入 {{appName}}",
+    "accountServiceSubtitle": "在瀏覽器中使用現有通道帳戶登入。",
+    "accountServiceContinue": "開啟瀏覽器登入"
   },
   "legacyMigration": {
     "title": "遷移舊版本資料",

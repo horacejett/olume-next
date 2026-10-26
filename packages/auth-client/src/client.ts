@@ -471,14 +471,16 @@ export class CindyAuthClient {
   }
 
   buildAuthorizeUrl(input: {
-    kind: "social" | "sso";
+    kind: "social" | "sso" | "account";
     providerOrConnectionId: string;
     redirectUri: string;
     codeChallenge: string;
     state: string;
   }): string {
     const segment =
-      input.kind === "social"
+      input.kind === "account"
+        ? "/api/auth/account/authorize"
+        : input.kind === "social"
         ? `/api/auth/social/${encodeURIComponent(input.providerOrConnectionId)}/authorize`
         : `/api/auth/sso/${encodeURIComponent(input.providerOrConnectionId)}/authorize`;
     const url = new URL(this.baseUrl + segment);

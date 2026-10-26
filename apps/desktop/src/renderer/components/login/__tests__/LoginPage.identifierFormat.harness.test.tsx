@@ -158,3 +158,6 @@ describe('identifier 本地格式校验错误态(设计稿 347:1727)', () => {
     expect(screen.queryByTestId('login-error-text')).toBeNull();
   });
 });
+
+// 这些上游流程用例模拟法律页面已部署，默认留空行为见 OLUME 入口测试。
+vi.mock('../../../../shared/legalLinks', () => ({ LEGAL_LINKS: { termsOfService: 'https://legal.example.invalid/terms', privacyPolicy: 'https://legal.example.invalid/privacy' } }));

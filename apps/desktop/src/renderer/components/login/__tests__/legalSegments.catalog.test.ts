@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { parseLegalSegments } from '../LoginControls';
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { CONSENT_DIALOG } from '../loginDesignTokens';
 
 /**
@@ -67,7 +68,7 @@ describe('区域确认文案排版预算(标准 26/40，最多 3 行)', () => {
       bodyGlobal: string;
     };
     for (const body of [realmConsent.bodyCn, realmConsent.bodyGlobal]) {
-      const lines = body.split('\n');
+      const lines = body.replaceAll('{{appName}}', BRAND_NAME).split('\n');
       expect(lines, `${locale}: ${body}`).toHaveLength(2);
       for (const line of lines) {
         expect(estimatedUnits(line), `${locale}: ${line}`).toBeLessThanOrEqual(

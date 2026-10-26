@@ -18,7 +18,7 @@ export type DesktopLoginAction =
   | { type: 'verify-code'; kind: VerificationKind; identifier: string; code: string }
   | {
       type: 'start-browser';
-      kind: 'social' | 'sso';
+      kind: 'social' | 'sso' | 'account';
       providerOrConnectionId: string;
       label: string;
     }
@@ -225,7 +225,7 @@ export function parseDesktopLoginAction(value: unknown): DesktopLoginAction | nu
           }
         : null;
     case 'start-browser':
-      return (value.kind === 'social' || value.kind === 'sso') &&
+      return (value.kind === 'social' || value.kind === 'sso' || value.kind === 'account') &&
         isBoundedString(value.providerOrConnectionId, MAX_OPAQUE_ID_LENGTH) &&
         isBoundedString(value.label, MAX_OPAQUE_ID_LENGTH)
         ? {

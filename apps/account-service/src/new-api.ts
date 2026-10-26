@@ -1,0 +1,330 @@
+import { createHash } from "node:crypto";
+import { z } from "zod";
+import type { ListModelsResponseV5 } from "@cindy/model-providers";
+import {
+  ServiceError,
+  type GatewayAccount,
+  type GatewayAdapter,
+  type Region,
+} from "./contracts.ts";
+
+const envelope = z.object({
+  success: z.boolean(),
+  data: z.unknown().optional(),
+});
+const userSchema = z.object({
+  id: z.number().int().positive(),
+  username: z.string(),
+  display_name: z.string().optional(),
+  status: z.number().optional(),
+  require_2fa: z.boolean().optional(),
+});
+const tokenSchema = z.object({
+  id: z.number().int().positive(),
+  name: z.string(),
+  status: z.number(),
+});
+const modelSchema = z.object({
+  data: z.array(z.object({ id: z.string().min(1) })),
+});
+
+/** New API 管理协议的唯一边界；换网关版本只替换此实现和合同测试。 */
+export function createNewApiAdapter(options: {
+  baseUrl: string;
+  region: Region;
+  fetch?: typeof fetch;
+  catalog?: ListModelsResponseV5;
+}): GatewayAdapter {
+  const base = options.baseUrl.replace(/\/+$/, "");
+  const transport = options.fetch ?? fetch;
+  const provisionings = new Map<number, Promise<string>>();
+
+  async function request(
+    path: string,
+    init: RequestInit = {},
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    try {
+      return await transport(base + path, {
+        ...init,
+        redirect: "error",
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+          : AbortSignal.timeout(15_000),
+      });
+    } catch {
+      throw new ServiceError(
+        signal?.aborted ? "USER_CANCELLED" : "GATEWAY_UNAVAILABLE",
+        502,
+      );
+    }
+  }
+
+  async function readGatewayJson(response: Response): Promise<unknown> {
+    try {
+      return await response.json();
+    } catch {
+      throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+    }
+  }
+
+  async function management(
+    path: string,
+    init: RequestInit,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    const response = await request(path, init, signal);
+    if (!response.ok)
+      throw new ServiceError(
+        response.status === 429 ? "RATE_LIMITED" : "GATEWAY_UNAVAILABLE",
+        response.status === 429 ? 429 : 502,
+      );
+    let value: z.infer<typeof envelope>;
+    try {
+      value = envelope.parse(await readGatewayJson(response));
+    } catch {
+      throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+    }
+    if (!value.success)
+      throw new ServiceError(
+        path === "/api/user/login"
+          ? "INVALID_CREDENTIALS"
+          : "GATEWAY_REQUEST_FAILED",
+        path === "/api/user/login" ? 401 : 502,
+      );
+    return value.data;
+  }
+
+  function headers(
+    account: Pick<GatewayAccount, "id" | "cookie">,
+  ): Record<string, string> {
+    return {
+      "Content-Type": "application/json",
+      Cookie: account.cookie,
+      "New-Api-User": String(account.id),
+    };
+  }
+
+  async function provision(
+    account: Pick<GatewayAccount, "id" | "cookie">,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const name = `olume-next-${createHash("sha256").update(`${options.region}:${account.id}`).digest("hex").slice(0, 20)}`;
+    const list = async () => {
+      // 分页有界；不误把其它 token 当作本产品凭据。
+      for (let page = 1; page <= 20; page++) {
+        const data = await management(
+          `/api/token/?p=${page}&size=100`,
+          { headers: headers(account) },
+          signal,
+        );
+        const items = z
+          .union([
+            z.array(tokenSchema),
+            z.object({ items: z.array(tokenSchema) }).transform((v) => v.items),
+          ])
+          .safeParse(data);
+        if (!items.success)
+          throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+        const token = items.data.find(
+          (entry) => entry.name === name && entry.status === 1,
+        );
+        if (token) return token;
+        if (items.data.length < 100) return null;
+      }
+      throw new ServiceError("GATEWAY_TOKEN_LIST_LIMIT", 502);
+    };
+    let token = await list();
+    if (!token) {
+      await management(
+        "/api/token/",
+        {
+          method: "POST",
+          headers: headers(account),
+          body: JSON.stringify({
+            name,
+            remain_quota: 0,
+            unlimited_quota: true,
+            expired_time: -1,
+            model_limits_enabled: false,
+          }),
+        },
+        signal,
+      );
+      token = await list();
+    }
+    if (!token) throw new ServiceError("GATEWAY_TOKEN_NOT_READY", 502);
+    const data = await management(
+      `/api/token/${token.id}/key`,
+      { method: "POST", headers: headers(account) },
+      signal,
+    );
+    const result = z
+      .union([
+        z.string().min(1),
+        z.object({ key: z.string().min(1) }).transform((v) => v.key),
+      ])
+      .safeParse(data);
+    if (!result.success)
+      throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+    return result.data.startsWith("sk-") ? result.data : `sk-${result.data}`;
+  }
+
+  return {
+    async login(username, password, signal) {
+      const response = await request(
+        "/api/user/login",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username, password }),
+        },
+        signal,
+      );
+      if (response.status === 429) throw new ServiceError("RATE_LIMITED", 429);
+      if (!response.ok)
+        throw new ServiceError(
+          response.status >= 500
+            ? "GATEWAY_UNAVAILABLE"
+            : "INVALID_CREDENTIALS",
+          response.status >= 500 ? 502 : 401,
+        );
+      const parsed = envelope.safeParse(await readGatewayJson(response));
+      if (!parsed.success)
+        throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+      if (!parsed.data.success)
+        throw new ServiceError("INVALID_CREDENTIALS", 401);
+      if (
+        z.object({ require_2fa: z.literal(true) }).safeParse(parsed.data.data)
+          .success
+      )
+        throw new ServiceError("MFA_REQUIRED", 403);
+      const user = userSchema.safeParse(parsed.data.data);
+      if (!user.success)
+        throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+      if (user.data.status !== undefined && user.data.status !== 1)
+        throw new ServiceError("ACCOUNT_DISABLED", 403);
+      const cookie = response.headers
+        .getSetCookie()
+        .map((value) => value.split(";")[0])
+        .find((value) => value.startsWith("session="));
+      if (!cookie) throw new ServiceError("GATEWAY_COOKIE_MISSING", 502);
+      const identity = { id: user.data.id, cookie };
+      let provisioning = provisionings.get(identity.id);
+      if (!provisioning) {
+        provisioning = provision(identity, signal);
+        provisionings.set(identity.id, provisioning);
+        void provisioning
+          .finally(() => provisionings.delete(identity.id))
+          .catch(() => undefined);
+      }
+      const apiKey = await provisioning;
+      return {
+        ...identity,
+        username: user.data.username,
+        displayName: user.data.display_name || user.data.username,
+        apiKey,
+      };
+    },
+    async models(account, signal) {
+      const response = await request(
+        "/v1/models",
+        { headers: { Authorization: `Bearer ${account.apiKey}` } },
+        signal,
+      );
+      if (!response.ok) throw new ServiceError("GATEWAY_UNAVAILABLE", 502);
+      const parsed = modelSchema.safeParse(await readGatewayJson(response));
+      if (!parsed.success)
+        throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+      const allowed = new Set(parsed.data.data.map((model) => model.id));
+      // 网关 /v1/models 只有 ID，不能据此猜测上下文窗口或引擎协议。
+      // 目录必须由部署者核实；再与账号实际可用模型求交集。
+      if (!options.catalog)
+        throw new ServiceError("MODEL_CATALOG_NOT_CONFIGURED", 503);
+      return {
+        ...options.catalog,
+        models: options.catalog.models.filter((model) => allowed.has(model.id)),
+      };
+    },
+    async usage(account, signal) {
+      const data = await management(
+        "/api/user/self",
+        { headers: headers(account) },
+        signal,
+      );
+      const value = z
+        .object({
+          quota: z.number().nonnegative(),
+          used_quota: z.number().nonnegative(),
+          request_count: z.number().nonnegative(),
+        })
+        .safeParse(data);
+      if (!value.success)
+        throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+      return {
+        remainingUnits: value.data.quota,
+        usedUnits: value.data.used_quota,
+        requestCount: value.data.request_count,
+      };
+    },
+    async infer(account, input, path) {
+      // 只允许明确的推理资源；不转发用户指定主机、Cookie 或任意管理路径。
+      if (
+        ![
+          "/v1/chat/completions",
+          "/v1/responses",
+          "/v1/messages",
+          "/v1/embeddings",
+        ].includes(path) ||
+        input.method !== "POST"
+      ) {
+        throw new ServiceError("INFERENCE_PATH_NOT_ALLOWED", 404);
+      }
+      const outgoing = new Headers({
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${account.apiKey}`,
+      });
+      for (const key of ["anthropic-version", "anthropic-beta"]) {
+        const value = input.headers.get(key);
+        if (value) outgoing.set(key, value);
+      }
+      try {
+        const response = await transport(base + path, {
+          method: "POST",
+          headers: outgoing,
+          body: await input.arrayBuffer(),
+          redirect: "error",
+          signal: AbortSignal.any([
+            input.signal,
+            AbortSignal.timeout(15 * 60_000),
+          ]),
+        });
+        // 网关错误正文可能含账号或内部供应商信息，只传递状态及可重试提示。
+        if (!response.ok) {
+          await response.body?.cancel();
+          throw new ServiceError(
+            response.status === 429 ? "RATE_LIMITED" : "INFERENCE_FAILED",
+            response.status >= 400 && response.status < 600
+              ? response.status
+              : 502,
+          );
+        }
+        const safeHeaders = new Headers({
+          "Cache-Control": "no-store",
+          "Content-Type":
+            response.headers.get("content-type") || "application/json",
+        });
+        return new Response(response.body, {
+          status: response.status,
+          headers: safeHeaders,
+        });
+      } catch (error) {
+        if (error instanceof ServiceError) throw error;
+        throw new ServiceError(
+          input.signal.aborted ? "USER_CANCELLED" : "GATEWAY_UNAVAILABLE",
+          502,
+        );
+      }
+    },
+  };
+}

@@ -7785,7 +7785,10 @@
       "intro": "The sign-in service is temporarily limiting requests. This is separate from a local credential-storage error.",
       "guidance": "Wait before requesting another code. Restarting, reinstalling, or changing networks does not guarantee that the limit will be lifted.",
       "support": "If this continues after waiting, privately send logs to feedback@cindy.app with your OS, {{appName}} version, error time, and the code below. Do not post logs publicly."
-    }
+    },
+    "accountServiceTitle": "Sign in to {{appName}}",
+    "accountServiceSubtitle": "Use your existing channel account in your browser.",
+    "accountServiceContinue": "Continue in browser"
   },
   "legacyMigration": {
     "title": "Migrate data from the previous version",

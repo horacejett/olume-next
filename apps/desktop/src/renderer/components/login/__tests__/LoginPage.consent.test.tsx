@@ -47,8 +47,8 @@ import { LoginPage } from '../LoginPage';
 import { parseLegalSegments } from '../LoginControls';
 import { LEGAL_LINKS } from '../../../../shared/legalLinks';
 
-const CN_TERMS_URL = 'https://protocol.xd.cn/cindy/agreement.html';
-const CN_PRIVACY_URL = 'https://protocol.xd.cn/cindy/privacy-1.0.html';
+const CN_TERMS_URL = 'https://legal.example.invalid/terms';
+const CN_PRIVACY_URL = 'https://legal.example.invalid/privacy';
 
 async function identifierState(scenario: string): Promise<AuthFlowState> {
   const client = new CindyAuthClient({
@@ -507,3 +507,6 @@ describe('同意弹窗', () => {
     expect(disagree.getAttribute('style')).toContain('var(--login-secondary-button-text)');
   });
 });
+
+// 保留已部署法律页面时的完整同意链路测试。
+vi.mock('../../../../shared/legalLinks', () => ({ LEGAL_LINKS: { termsOfService: 'https://legal.example.invalid/terms', privacyPolicy: 'https://legal.example.invalid/privacy' } }));

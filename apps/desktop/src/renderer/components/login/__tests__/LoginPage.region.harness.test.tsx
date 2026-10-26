@@ -53,8 +53,8 @@ vi.mock('@/components/title-bar/WindowControls', () => ({ WindowControls: () => 
 
 import { LoginPage } from '../LoginPage';
 
-const GLOBAL_TERMS_URL = 'https://protocol.xd.com/cindy/agreement-1.0.html';
-const GLOBAL_PRIVACY_URL = 'https://protocol.xd.com/cindy/privacy.html';
+const GLOBAL_TERMS_URL = 'https://legal.example.invalid/terms';
+const GLOBAL_PRIVACY_URL = 'https://legal.example.invalid/privacy';
 
 async function globalIdentifierState(scenario = 'providers:global-social'): Promise<AuthFlowState> {
   const client = new CindyAuthClient({
@@ -254,3 +254,6 @@ describe('fresh personal login enterprise suggestion', () => {
     expect(loginHook.value.dispatchWithResult).toHaveBeenCalledWith({ type: 'discover', email: 'xxxx@xd.com' });
   });
 });
+
+// 这些上游流程用例模拟法律页面已部署，默认留空行为见 OLUME 入口测试。
+vi.mock('../../../../shared/legalLinks', () => ({ LEGAL_LINKS: { termsOfService: 'https://legal.example.invalid/terms', privacyPolicy: 'https://legal.example.invalid/privacy' } }));

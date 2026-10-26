@@ -23,6 +23,8 @@ pnpm --filter desktop typecheck
 
 客户端 → OLUME 账户与通道服务 → 网关适配器 → New API / One API。中国大陆与 Global 账户池维持隔离；尚未配置的社交入口和云能力不会以虚构地址代替。
 
+独立服务位于 `apps/account-service`，当前支持已有通道账户授权、会话管理与推理代理；实现与测试不等于已部署。运行约束、模型目录及待完善能力见 [账户服务说明](docs/olume/ACCOUNT-SERVICE.md)。
+
 ## 开源说明
 
 基于 [Cindy](https://github.com/makecindy/cindy)（Apache-2.0）。保留 [LICENSE](LICENSE)、[NOTICE](NOTICE) 与第三方声明；锁定来源及改动记录见 [源码基线](docs/upstream-parity/BASELINE.md)。

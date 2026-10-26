@@ -294,3 +294,9 @@ describe('awaitDesktopLoginStateLoad', () => {
     });
   });
 });
+
+it('OLUME 账户入口经过既有 IPC 边界，仍拒绝任意授权类型', () => {
+  const input = { type: 'start-browser', kind: 'account', providerOrConnectionId: 'olume', label: 'OLUME' };
+  expect(parseDesktopLoginAction(input)).toEqual(input);
+  expect(parseDesktopLoginAction({ ...input, kind: 'arbitrary' })).toBeNull();
+});

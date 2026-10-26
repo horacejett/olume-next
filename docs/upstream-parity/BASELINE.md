@@ -59,3 +59,19 @@
 验证命令：`pnpm --filter @cindy/maker-shared exec vitest run src/__tests__/clientEndpoints.test.ts src/__tests__/clientEndpointResilience.test.ts src/__tests__/clientEndpointsManifestFile.test.ts src/__tests__/olumeBundledEndpoints.test.ts`（122 通过）；desktop 的 endpointManifestLoader/Cache、analyticsSettingsStore、olumeAnalyticsDisabled、tapdbConsentGate/RegionProject（117 通过）；`node --test scripts/__tests__/client-endpoint-build-env.test.mjs scripts/__tests__/endpoint-consistency.test.mjs`（12 通过）。desktop/shared `tsc --noEmit` 与 `node scripts/check-endpoint-literals.mjs` 通过。未启动真实应用。
 
 远程发现测试使用合成的已部署配置，防止开发清单留空后丢失原有恢复路径覆盖；另用真实随包清单验证无网络启动。未来回退到远程部署只需配置自有 CDN 和服务地址，不能重新启用上游地址。法律文本正式发布后再补齐 URL。
+
+## 独立账户批次（2026-10-27）
+
+基线仍为 `6e12261af3121a1fc8f56a23481f3b99bb32787c`。
+
+| 行为 | 上游源码 → OLUME 实现 | 状态与证据 |
+|---|---|---|
+| Provider 发现与浏览器授权 URL | `packages/auth-client/src/{types,client}.ts` → 同路径 | `adapted-port`：可选 account 能力和专属路由，原 social/SSO 契约保留；共享 131 项测试 |
+| 登录入口、IPC、PKCE、取消、兑换、续期 | `apps/desktop/src/renderer/components/login/LoginPage.tsx` → shared `authIpc.ts` → main `authManager.ts` → auth-client → 同路径 | `adapted-port`：新增受 provider 开关控制的账户入口，复用原 loopback 与凭证链；登录/IPC 268 项测试 |
+| 在线身份、模型凭据和网关边界 | 上游只发布客户端合同；服务端不在此源码基线内 → `apps/account-service/src/{service,sessions,new-api,store,config,server}.ts` | `intentional-divergence`：新增 OLUME 服务，未复制旧 OLume 的业务实现；34 项 HTTP/存储/网关合同测试 |
+| 模型目录与推理参数 | `packages/model-providers/src/{modelAccessBean,modelAccessValidator}.ts` → 服务端继续消费该 parser | `adapted-port`：核实目录与账号模型交集，缺少元数据返回未配置；不创造默认窗口或费率 |
+| 法律同意 | 原登录页同意闸 → 同路径 | `intentional-divergence`：自有文本尚未发布，隐藏无效入口且不落虚构同意；部署后的旧流程用合成法律地址维持回归 |
+
+测试命令：`pnpm --filter @olume/account-service test`；`pnpm --filter @cindy/auth-client test`；`pnpm --filter desktop exec vitest run src/renderer/components/login/__tests__ src/shared/__tests__/authIpc.test.ts src/main/__tests__/authBrowserLaunch.test.ts src/main/__tests__/authLoginFlowReset.test.ts`。服务与 auth-client 类型检查、desktop `typecheck`、`check:i18n`、`check:brand-terminology` 通过。网络使用假网关，没有真实浏览器或桌面交互验证。
+
+差异影响：当前只支持已有通道账户；未实现注册、找回、MFA、账单充值和原云端业务。回退方式是清空账户/模型端点，保留本地模式；不回连上游在线服务。正式配置与验收条件见 `docs/olume/ACCOUNT-SERVICE.md`。

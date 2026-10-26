@@ -1,0 +1,406 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CindyAuthClient, tokenPairSchema } from "@cindy/auth-client";
+import { createAccountService } from "../service.ts";
+import { createStateStore } from "../store.ts";
+import { digest } from "../sessions.ts";
+import { ServiceError, type GatewayAdapter } from "../contracts.ts";
+
+const publicUrl = "https://account.example.invalid";
+const codeVerifier = "v".repeat(64);
+const deviceId = "desktop-test";
+const account = {
+  id: 1,
+  username: "test",
+  displayName: "<测试>",
+  cookie: "session=PRIVATE_COOKIE",
+  apiKey: "sk-PRIVATE_KEY",
+};
+function setup() {
+  let time = Date.now();
+  const gateway: GatewayAdapter = {
+    login: vi.fn(async () => account),
+    models: vi.fn<GatewayAdapter["models"]>(async () => ({
+      schemaVersion: 5,
+      accountTier: "not_applicable",
+      models: [
+        {
+          id: "test-model",
+          name: "test-model",
+          availability: "available",
+          agents: ["pi"],
+          contextWindow: 4096,
+        },
+      ],
+    })),
+    usage: vi.fn(async () => ({
+      remainingUnits: 200,
+      usedUnits: 20,
+      requestCount: 2,
+    })),
+    infer: vi.fn(
+      async (_account, request) =>
+        new Response(await request.text(), {
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+    ),
+  };
+  const store = createStateStore();
+  const handle = createAccountService({
+    publicUrl,
+    region: "cn",
+    signingKey: new Uint8Array(32).fill(5),
+    gateway,
+    store,
+    now: () => time,
+  });
+  const transport = async (url: string, init?: RequestInit) =>
+    handle(new Request(url, init));
+  const client = new CindyAuthClient({
+    baseUrl: publicUrl,
+    region: "cn",
+    clientType: "desktop",
+    deviceId,
+    fetch: transport,
+  });
+  const req = (path: string, body?: unknown, token?: string) =>
+    handle(
+      new Request(publicUrl + path, {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      }),
+    );
+  async function authorize() {
+    const url = client.buildAuthorizeUrl({
+      kind: "account",
+      providerOrConnectionId: "olume",
+      redirectUri: "http://127.0.0.1:49152/auth/callback",
+      codeChallenge: digest(codeVerifier),
+      state: "client-state",
+    });
+    const response = await transport(url);
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    const authorization = /name="authorization" value="([^"]+)"/.exec(text)![1];
+    const csrf = /name="csrf" value="([^"]+)"/.exec(text)![1];
+    const cookie = response.headers.get("set-cookie")!.split(";")[0];
+    return { authorization, csrf, cookie, text, response };
+  }
+  async function submit(
+    input: Awaited<ReturnType<typeof authorize>>,
+    overrides: Record<string, string> = {},
+  ) {
+    return transport(publicUrl + "/api/auth/account/submit", {
+      method: "POST",
+      headers: {
+        Origin: publicUrl,
+        Cookie: input.cookie,
+        "Content-Type": "application/x-www-form-urlencoded",
+        ...overrides,
+      },
+      body: new URLSearchParams({
+        authorization: input.authorization,
+        csrf: input.csrf,
+        username: "test",
+        password: "private-password",
+      }),
+    });
+  }
+  async function code() {
+    const input = await authorize();
+    const result = await submit(input);
+    expect(result.status).toBe(303);
+    const redirect = new URL(result.headers.get("location")!);
+    expect(redirect.searchParams.get("state")).toBe("client-state");
+    return redirect.searchParams.get("code")!;
+  }
+  async function login() {
+    const result = await client.exchangeAuthorizationCode(
+      await code(),
+      codeVerifier,
+    );
+    expect(result.status).toBe("ok");
+    return tokenPairSchema.parse(result);
+  }
+  return {
+    client,
+    req,
+    authorize,
+    submit,
+    code,
+    login,
+    gateway,
+    store,
+    handle,
+    advance: (ms: number) => {
+      time += ms;
+    },
+  };
+}
+
+let service: ReturnType<typeof setup>;
+beforeEach(() => {
+  service = setup();
+});
+
+describe("独立账户 HTTP 合同", () => {
+  it("现有 auth-client 完成 provider → PKCE → me → 模型与推理凭据 → 退出", async () => {
+    expect(await service.client.getProviders()).toMatchObject({
+      region: "cn",
+      account: true,
+      social: [],
+      phone: false,
+      email: false,
+    });
+    const tokens = await service.login();
+    const me = await service.req("/api/me", undefined, tokens.accessToken);
+    expect(await me.json()).toMatchObject({
+      membership: { displayName: "<测试>", kind: "personal" },
+    });
+    const models = await service.req(
+      "/api/model-access/models?schemaVersion=5",
+      undefined,
+      tokens.accessToken,
+    );
+    expect((await models.json()).models).toHaveLength(1);
+    const credentials = await (
+      await service.req(
+        "/api/model-access/credentials",
+        undefined,
+        tokens.accessToken,
+      )
+    ).json();
+    expect(credentials.endpoint).toBe(publicUrl + "/gateway");
+    expect(credentials.apiKey).toMatch(/^olume_/);
+    expect(JSON.stringify({ tokens, credentials })).not.toMatch(
+      /PRIVATE_COOKIE|PRIVATE_KEY|private-password/,
+    );
+    const inference = await service.req(
+      "/gateway/v1/chat/completions",
+      { model: "test-model" },
+      credentials.apiKey,
+    );
+    expect(inference.status).toBe(200);
+    expect(await inference.json()).toEqual({ model: "test-model" });
+    await service.client.logout(tokens.accessToken);
+    expect(
+      (await service.req("/api/me", undefined, tokens.accessToken)).status,
+    ).toBe(401);
+    expect(
+      (
+        await service.req(
+          "/gateway/v1/chat/completions",
+          {},
+          credentials.apiKey,
+        )
+      ).status,
+    ).toBe(401);
+    await expect(
+      service.client.refresh(tokens.refreshToken),
+    ).rejects.toMatchObject({ statusCode: 401 });
+  });
+
+  it("授权码必须匹配 PKCE 和设备，成功后不可重放", async () => {
+    const code = await service.code();
+    const payload = {
+      grantType: "authorization_code",
+      code,
+      codeVerifier,
+      deviceId,
+    };
+    expect(
+      (
+        await service.req("/api/auth/token", {
+          ...payload,
+          codeVerifier: "z".repeat(64),
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (await service.req("/api/auth/token", { ...payload, deviceId: "other" }))
+        .status,
+    ).toBe(401);
+    expect((await service.req("/api/auth/token", payload)).status).toBe(200);
+    expect((await service.req("/api/auth/token", payload)).status).toBe(401);
+  });
+
+  it("过期授权码失效，不创建会话", async () => {
+    const code = await service.code();
+    service.advance(61_000);
+    expect(
+      (
+        await service.req("/api/auth/token", {
+          grantType: "authorization_code",
+          code,
+          codeVerifier,
+          deviceId,
+        })
+      ).status,
+    ).toBe(401);
+    expect(Object.keys(service.store.read().sessions)).toHaveLength(0);
+  });
+
+  it.each([
+    "https://evil.example/auth/callback",
+    "http://127.0.0.1:1234/other",
+    "http://127.0.0.1:1234/auth/callback?next=evil",
+    "http://user:pass@127.0.0.1:1234/auth/callback",
+  ])("拒绝不受支持的回调 %s", async (redirectUri) => {
+    const url = service.client.buildAuthorizeUrl({
+      kind: "account",
+      providerOrConnectionId: "olume",
+      redirectUri,
+      codeChallenge: digest(codeVerifier),
+      state: "state",
+    });
+    expect((await service.handle(new Request(url))).status).toBe(400);
+  });
+
+  it("CSRF、来源与浏览器 Cookie 都必须匹配，失败不会调用网关", async () => {
+    const auth = await service.authorize();
+    expect(
+      (await service.submit(auth, { Origin: "https://evil.example" })).status,
+    ).toBe(403);
+    expect((await service.submit(auth, { Cookie: "" })).status).toBe(403);
+    expect((await service.submit({ ...auth, csrf: "forged" })).status).toBe(
+      403,
+    );
+    expect(service.gateway.login).not.toHaveBeenCalled();
+  });
+
+  it("登录页禁止嵌入、外部脚本和缓存，过期表单不能继续", async () => {
+    const auth = await service.authorize();
+    expect(auth.response.headers.get("content-security-policy")).toContain(
+      "frame-ancestors 'none'",
+    );
+    expect(auth.response.headers.get("set-cookie")).toContain(
+      "HttpOnly; SameSite=Lax; Secure",
+    );
+    expect(auth.text).not.toContain("PRIVATE_");
+    service.advance(301_000);
+    expect((await service.submit(auth)).status).toBe(403);
+  });
+
+  it("连续失败有界，错误不泄露上游内容；二次验证不被绕过", async () => {
+    vi.mocked(service.gateway.login).mockRejectedValue(
+      new ServiceError("MFA_REQUIRED", 403),
+    );
+    const auth = await service.authorize();
+    const mfa = await service.submit(auth);
+    expect(mfa.status).toBe(403);
+    expect(await mfa.text()).toContain("二次验证");
+    vi.mocked(service.gateway.login).mockRejectedValue(
+      new Error("PRIVATE_COOKIE"),
+    );
+    const failure = await service.submit(auth);
+    expect(failure.status).toBe(503);
+    expect(await failure.text()).not.toContain("PRIVATE_COOKIE");
+    for (let i = 0; i < 8; i++) await service.submit(auth);
+    const limited = await service.submit(auth);
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toBe("600");
+  });
+
+  it("并发续期返回同一令牌对；短暂重试幂等；过期旧令牌撤销会话", async () => {
+    const tokens = await service.login();
+    const [a, b] = await Promise.all([
+      service.client.refresh(tokens.refreshToken),
+      service.client.refresh(tokens.refreshToken),
+    ]);
+    expect(a).toEqual(b);
+    expect(a.refreshToken).not.toBe(tokens.refreshToken);
+    service.advance(31_000);
+    await expect(
+      service.client.refresh(tokens.refreshToken),
+    ).rejects.toMatchObject({ statusCode: 401 });
+    expect(
+      (await service.req("/api/me", undefined, a.accessToken)).status,
+    ).toBe(401);
+  });
+
+  it("跨设备刷新失败但不影响正确设备；独立推理令牌可轮换", async () => {
+    const tokens = await service.login();
+    expect(
+      (
+        await service.req("/api/auth/refresh", {
+          refreshToken: tokens.refreshToken,
+          deviceId: "other",
+        })
+      ).status,
+    ).toBe(401);
+    const old = await (
+      await service.req(
+        "/api/model-access/credentials",
+        undefined,
+        tokens.accessToken,
+      )
+    ).json();
+    const next = await (
+      await service.req(
+        "/api/model-access/credentials/rotate",
+        {},
+        tokens.accessToken,
+      )
+    ).json();
+    expect(next.apiKey).not.toBe(old.apiKey);
+    expect(
+      (await service.req("/gateway/v1/chat/completions", {}, old.apiKey))
+        .status,
+    ).toBe(401);
+    expect(
+      (await service.req("/gateway/v1/chat/completions", {}, next.apiKey))
+        .status,
+    ).toBe(200);
+  });
+
+  it("JWT 超时但刷新会话仍有效；超过会话寿命必须重新登录", async () => {
+    const tokens = await service.login();
+    service.advance(3_601_000);
+    expect(
+      (await service.req("/api/me", undefined, tokens.accessToken)).status,
+    ).toBe(401);
+    const refreshed = await service.client.refresh(tokens.refreshToken);
+    expect(
+      (await service.req("/api/me", undefined, refreshed.accessToken)).status,
+    ).toBe(200);
+    service.advance(31 * 24 * 3600_000);
+    await expect(
+      service.client.refresh(refreshed.refreshToken),
+    ).rejects.toMatchObject({ statusCode: 401 });
+  });
+
+  it("错误模型目录不能以成功响应下发", async () => {
+    const tokens = await service.login();
+    vi.mocked(service.gateway.models).mockResolvedValue({
+      schemaVersion: 5,
+      accountTier: "not_applicable",
+      models: [
+        { id: "a", name: "a", availability: "available" },
+        { id: "a", name: "a", availability: "available" },
+      ],
+    });
+    expect(
+      (
+        await service.req(
+          "/api/model-access/models?schemaVersion=5",
+          undefined,
+          tokens.accessToken,
+        )
+      ).status,
+    ).toBe(502);
+  });
+
+  it("超大认证正文先拒绝，未配置能力不伪装成功", async () => {
+    expect(
+      (await service.req("/api/auth/token", { data: "x".repeat(20000) }))
+        .status,
+    ).toBe(413);
+    const tokens = await service.login();
+    expect(
+      (await service.req("/api/billing", undefined, tokens.accessToken)).status,
+    ).toBe(404);
+  });
+});

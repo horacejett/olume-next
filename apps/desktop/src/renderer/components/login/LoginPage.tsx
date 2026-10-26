@@ -266,6 +266,7 @@ export function LoginPage({
      记录,统计 SDK 一个字节都不会发。写在**放行时刻**而不是勾 radio 时刻——
      勾了又取消不算同意,同意并继续使用才算。幂等,失败不阻断登录(闸保持关闭)。 */
   const persistPrivacyConsent = () => {
+    if (!LEGAL_LINKS.termsOfService || !LEGAL_LINKS.privacyPolicy) return;
     // 记录同意**绝不能挡住登录链路**:preload 面缺失、IPC 未就绪都可能让这里抛。
     // 失败时闸保持关闭(= 不采集),这是安全的一侧。
     try {
@@ -302,6 +303,7 @@ export function LoginPage({
        加 disabled 视觉会换来一次可见闪变(§规则 7:无视觉跳变),而行为层 guard 已经
        杜绝了 persist 与派发 —— 会话都在切了,任何登录动作本来就该作废。 */
     if (localModePendingRef.current) return;
+    if (!LEGAL_LINKS.termsOfService || !LEGAL_LINKS.privacyPolicy) { action(); return; }
     const deferConsentPersist = options?.deferConsentPersist === true;
     if (consentAccepted) {
       if (!deferConsentPersist) persistPrivacyConsent();
@@ -737,6 +739,25 @@ export function LoginPage({
   const renderIdentifier = () => {
     if (!loginState || loginState.step !== 'identifier') return null;
     const providers = loginState.providers;
+    if (providers.account) {
+      return (
+        <LoginPanel testId="login-panel-account">
+          {isAddAccount && onClose ? <LoginBackButton label={t('login.back')} onClick={onClose} /> : null}
+          <form onSubmit={(event) => {
+            event.preventDefault();
+            if (isLoading || localModePendingRef.current) return;
+            void dispatch({ type: 'start-browser', kind: 'account', providerOrConnectionId: 'olume', label: t('login.accountServiceTitle') });
+          }}>
+            <LoginTitleBlock title={t('login.accountServiceTitle')} subtitle={t('login.accountServiceSubtitle')} regionPill={regionPillKey ? t(regionPillKey) : undefined} />
+            <LoginPrimaryButton type="submit" disabled={isLoading || localModePending} loading={isLoading} testId="login-account-button">
+              {t('login.accountServiceContinue')}
+            </LoginPrimaryButton>
+            {errorMessage ? <LoginErrorText>{errorMessage}</LoginErrorText> : null}
+          </form>
+          {!isAddAccount ? <LoginSkipEntry testId="login-skip-entry" disabled={isLoading || localModePending} onClick={() => void openLocalMode()}>{t('login.localModeEntry')}</LoginSkipEntry> : null}
+        </LoginPanel>
+      );
+    }
     if (ssoOrgMode) return renderSsoOrg();
     return (
       <>

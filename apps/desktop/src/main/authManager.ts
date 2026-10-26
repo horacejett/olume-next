@@ -2905,7 +2905,7 @@ export function registerAuthLoopbackDevBridge(bridge: AuthLoopbackDevBridge): bo
 }
 
 interface BrowserAuthorizationInput {
-  kind: 'social' | 'sso';
+  kind: 'social' | 'sso' | 'account';
   providerOrConnectionId: string;
   codeChallenge: string;
   state: string;
@@ -2990,7 +2990,7 @@ async function openSystemBrowserAuthorization(
   signal: AbortSignal,
 ): Promise<{ code: string } | { error: string }> {
   const hostedCallbackUrl = getClientEndpointForRealm(loginRealm, 'authDesktopCallbackUrl');
-  return hostedCallbackUrl
+  return hostedCallbackUrl && input.kind !== 'account'
     ? openHostedBrowserAuthorization(client, input, hostedCallbackUrl, signal)
     : openLoopbackBrowserAuthorization(client, input, signal);
 }
@@ -5290,7 +5290,7 @@ async function runLoginAction(
     action.type === 'discover' ||
     action.type === 'request-code' ||
     action.type === 'verify-code' ||
-    (action.type === 'start-browser' && action.kind === 'social');
+    (action.type === 'start-browser' && (action.kind === 'social' || action.kind === 'account'));
   const loginRealm = startsBuildRealmFlow ? AUTH_REGION : (pendingAuthRealm ?? activeAuthRealm);
   const client = createAuthClient(loginRealm);
   const stateBeforeAction = loginFlowState?.step === 'error' ? null : loginFlowState;
@@ -5383,7 +5383,7 @@ async function runLoginAction(
     // organization's realm. The active account remains untouched until commit.
     // Keep the confirmed SSO realm if a personal code request fails and returns to method choice.
     if (startsBuildRealmFlow && action.type !== 'request-code') pendingAuthRealm = loginRealm;
-    if (action.type === 'start-browser' && action.kind === 'social') handledLoginEmail = null;
+    if (action.type === 'start-browser' && (action.kind === 'social' || action.kind === 'account')) handledLoginEmail = null;
 
     if (action.type === 'discover') {
       discoveredMethods = [];
@@ -5482,7 +5482,11 @@ async function runLoginAction(
     }
 
     if (action.type === 'start-browser') {
-      if (action.kind === 'social') {
+      if (action.kind === 'account') {
+        if (!providerConfig?.account) {
+          throw new AuthApiError('ACCOUNT_PROVIDER_DISABLED', 400, 'Account provider is disabled');
+        }
+      } else if (action.kind === 'social') {
         const provider = action.providerOrConnectionId as SocialProvider;
         if (!providerConfig?.social.includes(provider)) {
           throw new AuthApiError('SOCIAL_PROVIDER_DISABLED', 400, 'Provider is disabled');

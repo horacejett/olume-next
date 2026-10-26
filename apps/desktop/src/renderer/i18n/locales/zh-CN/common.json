@@ -7753,7 +7753,10 @@
       "intro": "登录服务暂时限制了请求次数。这与本机凭证存储异常是不同的问题。",
       "guidance": "请等待后再获取验证码。重启、重装或切换网络不保证解除限流。",
       "support": "等待后仍无法登录，请将日志私下发给 feedback@cindy.app，并提供操作系统、{{appName}} 版本、出错时间和下方错误码。请勿公开发布日志。"
-    }
+    },
+    "accountServiceTitle": "登录 {{appName}}",
+    "accountServiceSubtitle": "在浏览器中使用现有通道账户登录。",
+    "accountServiceContinue": "打开浏览器登录"
   },
   "legacyMigration": {
     "title": "迁移旧版本数据",
