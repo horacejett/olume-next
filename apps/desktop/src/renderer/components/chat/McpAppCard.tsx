@@ -20,7 +20,7 @@ function hostContext(locale: string, element: HTMLElement): Record<string, unkno
     locale,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     platform: 'desktop',
-    userAgent: 'Cindy',
+    userAgent: 'OLUME',
     deviceCapabilities: {
       touch: navigator.maxTouchPoints > 0,
       hover: matchMedia('(hover: hover)').matches,
@@ -78,7 +78,7 @@ export function McpAppCard(props: McpAppCardProps) {
   return <InteractiveMcpAppCard {...props} deviceId={deviceId} />;
 }
 
-/** Untrusted HTML always sits across an origin boundary, without Cindy's preload. */
+/** Untrusted HTML always sits across an origin boundary, without OLUME's preload. */
 function InteractiveMcpAppCard({ sessionId, clientId, title, fallbackText, deviceId }: McpAppCardProps & { deviceId?: string }) {
   const { t, i18n } = useTranslation();
   const appTitle = title || t('mcpApps.appName');

@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
  * or its keyring identity.
  */
 export function linuxUserDesktopName(prefix: string): string {
-  return `com.xd.cindy.user.h${createHash('sha256').update(prefix).digest('hex').slice(0, 16)}.desktop`;
+  return `com.olume.next.user.h${createHash('sha256').update(prefix).digest('hex').slice(0, 16)}.desktop`;
 }
 
 /** Only our marked, user-owned release layout is eligible for unprivileged
@@ -30,14 +30,14 @@ export function recognizeLinuxUserInstallation(
     const prefix = path.dirname(path.dirname(release));
     const relative = path.relative(fs.realpathSync(home), prefix);
     if (!relative || relative.startsWith(`..${path.sep}`) || relative === '..' || path.isAbsolute(relative)) return null;
-    if (path.basename(exe) !== 'Cindy' || path.basename(path.dirname(release)) !== 'releases') return null;
-    const markerPath = path.join(prefix, '.cindy-user-install');
+    if (!['OLUMENext', 'OLUMENextCN'].includes(path.basename(exe)) || path.basename(path.dirname(release)) !== 'releases') return null;
+    const markerPath = path.join(prefix, '.olume-next-user-install');
     const marker = fs.lstatSync(markerPath);
     if (!marker.isFile() || marker.uid !== uid || fs.statSync(prefix).uid !== uid) return null;
     const identity = fs.readFileSync(markerPath, 'utf8').trim();
-    const region = identity === 'cindy-user-install-v1:global' ? 'global'
-      : identity === 'cindy-user-install-v1:cn' ? 'cn' : null;
-    if (!region) return null;
+    const region = identity === 'olume-next-user-install-v1:global' ? 'global'
+      : identity === 'olume-next-user-install-v1:cn' ? 'cn' : null;
+    if (!region || path.basename(exe) !== (region === 'cn' ? 'OLUMENextCN' : 'OLUMENext')) return null;
     const current = fs.readlinkSync(path.join(prefix, 'current'));
     if (!/^releases\/[A-Za-z0-9.+-]+$/.test(current)) return null;
     if (fs.realpathSync(path.join(prefix, current)) !== release) return null;
@@ -108,7 +108,7 @@ export function checkDebianManagedInstallation(
   }),
 ): DebianManagedInstallationCheck {
   try {
-    const managed = query(exePath).split('\n').some((line) => /^cindy(?::[a-z0-9]+)?: /.test(line)
+    const managed = query(exePath).split('\n').some((line) => /^olumenext(?:cn)?(?::[a-z0-9]+)?: /.test(line)
       && line.slice(line.indexOf(': ') + 2) === exePath);
     return managed ? { status: 'managed' } : { status: 'not-managed' };
   } catch (error) {

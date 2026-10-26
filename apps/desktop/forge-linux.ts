@@ -1,3 +1,4 @@
+import { brandExecutableName } from '@cindy/maker-shared/brand-identity';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -11,5 +12,5 @@ export function stageLinuxBuildInfo(
     throw new Error('Invalid Linux build identity');
   }
   fs.writeFileSync(path.join(buildPath, 'resources', 'linux-build-info'),
-    `cindy-linux-v1\n${version}\n${arch}\n${region}\n${region === 'dev' ? 'CindyDev' : 'Cindy'}\n`);
+    `olume-next-linux-v1\n${version}\n${arch}\n${region}\n${brandExecutableName(region as 'cn' | 'global' | 'dev')}\n`);
 }

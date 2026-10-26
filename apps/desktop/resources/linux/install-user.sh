@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# User-owned Cindy installation. Also embedded in the in-app updater: no Debian
+# User-owned OLUME installation. Also embedded in the in-app updater: no Debian
 # maintainer scripts, privilege escalation, or ASAR rewriting.
 set -euo pipefail
 umask 077
 
-fail() { printf 'Cindy: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'OLUME: %s\n' "$*" >&2; exit 1; }
 [[ $(uname -s) == Linux ]] || fail 'This installer requires Linux.'
 [[ $EUID -ne 0 ]] || fail 'Run as your desktop user, not root or sudo.'
 for tool in bsdtar sha256sum stat dd mktemp realpath flock find readlink mv ln; do
@@ -14,7 +14,7 @@ mode=${1:-}
 case "$mode" in
   --install)
     [[ $# -ge 3 && $# -le 4 ]] || fail 'Usage: install-user.sh --install PACKAGE.deb SHA256 [PREFIX]'
-    archive=$2 digest=${3,,} prefix=${4:-"$HOME/.local/opt/cindy"}
+    archive=$2 digest=${3,,} prefix=${4:-"$HOME/.local/opt/olume-next"}
     size=$(stat -c %s -- "$archive")
     expected_version='' expected_region=''
     ;;
@@ -32,13 +32,13 @@ archive=$(realpath -e -- "$archive")
 prefix=$(realpath -m -- "$prefix")
 user_home=$(realpath -e -- "$HOME")
 [[ $prefix == "$user_home/"* && $prefix != "$user_home" ]] || fail 'PREFIX must be inside your home directory.'
-marker="$prefix/.cindy-user-install"
+marker="$prefix/.olume-next-user-install"
 if [[ -e $prefix ]]; then
-  [[ -d $prefix && -f $marker && ! -L $marker ]] || fail 'Existing PREFIX is not a managed Cindy install; choose an empty new path.'
+  [[ -d $prefix && -f $marker && ! -L $marker ]] || fail 'Existing PREFIX is not a managed OLUME install; choose an empty new path.'
 else
   [[ $mode == --install ]] || fail 'Managed installation disappeared.'
   mkdir -p -- "$prefix"
-  printf 'cindy-user-install-v1:pending\n' > "$marker"
+  printf 'olume-next-user-install-v1:pending\n' > "$marker"
 fi
 [[ -O $prefix && -O $marker ]] || fail 'Installation is not owned by this user.'
 exec 9> "$prefix/.install.lock"
@@ -66,7 +66,7 @@ write_launcher() {
   # write cannot leave a truncated executable behind. Replacing it is safe:
   # the managed prefix owns this stable entry point.
   local quoted=${prefix//\'/\'\\\'\'}
-  printf '#!/bin/sh\nexec '\''%s/current/Cindy'\'' "$@"\n' "$quoted" > "$stage/launch"
+  printf '#!/bin/sh\nexec '\''%s/current/%s'\'' "$@"\n' "$quoted" "$executable" > "$stage/launch"
   chmod 755 "$stage/launch"
   mv -Tf -- "$stage/launch" "$prefix/launch"
 }
@@ -91,22 +91,32 @@ bsdtar -xOf "$stage/package.deb" "$data_member" > "$stage/data.tar"
 mkdir "$stage/payload"
 # libarchive's secure defaults reject traversal and symlink escapes. Never use
 # -P / --absolute-paths or preserve archive ownership / setuid permissions.
-bsdtar -xf "$stage/data.tar" -C "$stage/payload" --no-same-owner --no-same-permissions ./usr/lib/cindy
-payload="$stage/payload/usr/lib/cindy"
-[[ -d $payload && ! -L $payload ]] || fail 'Missing Cindy payload.'
+payload_root=''
+while IFS= read -r member; do
+  case "$member" in
+    ./usr/lib/olumenext/resources/linux-build-info|./usr/lib/olumenextcn/resources/linux-build-info)
+      [[ -z $payload_root ]] || fail 'Multiple application identities in package.'
+      payload_root=${member%/resources/linux-build-info} ;;
+  esac
+done < <(bsdtar -tf "$stage/data.tar")
+[[ -n $payload_root ]] || fail 'Missing OLUME package identity.'
+bsdtar -xf "$stage/data.tar" -C "$stage/payload" --no-same-owner --no-same-permissions "$payload_root"
+payload="$stage/payload/${payload_root#./}"
+[[ -d $payload && ! -L $payload ]] || fail 'Missing OLUME payload.'
 info="$payload/resources/linux-build-info"
 [[ -f $info && ! -L $info ]] || fail 'This package predates user-install support; use a newer release.'
 mapfile -t fields < "$info"
-[[ ${#fields[@]} -eq 5 && ${fields[0]} == cindy-linux-v1 ]] || fail 'Invalid build identity.'
+[[ ${#fields[@]} -eq 5 && ${fields[0]} == olume-next-linux-v1 ]] || fail 'Invalid build identity.'
 version=${fields[1]} arch=${fields[2]} region=${fields[3]} executable=${fields[4]}
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]] || fail 'Invalid build version.'
 [[ $region == global || $region == cn ]] || fail 'Only release builds can be installed.'
-[[ $executable == Cindy ]] || fail 'Unexpected executable identity.'
+[[ $region == global && $executable == OLUMENext || $region == cn && $executable == OLUMENextCN ]] || fail 'Unexpected executable identity.'
+[[ $payload_root == "./usr/lib/${executable,,}" ]] || fail 'Package directory and executable identity disagree.'
 case "$(uname -m):$arch" in x86_64:x64|aarch64:arm64) ;; *) fail 'Package architecture does not match this machine.' ;; esac
 [[ -z $expected_version || $version == "$expected_version" ]] || fail 'Downloaded version does not match the update manifest.'
 [[ -z $expected_region || $region == "$expected_region" ]] || fail 'Downloaded build belongs to a different region.'
 identity=$(< "$marker")
-[[ $identity == cindy-user-install-v1:pending || $identity == "cindy-user-install-v1:$region" ]] || fail 'Do not mix release regions in one installation.'
+[[ $identity == olume-next-user-install-v1:pending || $identity == "olume-next-user-install-v1:$region" ]] || fail 'Do not mix release regions in one installation.'
 [[ -x $payload/$executable && ! -L $payload/$executable && -f $payload/resources/app.asar ]] || fail 'Incomplete application.'
 while IFS= read -r -d '' entry; do
   if [[ -L $entry ]]; then
@@ -124,7 +134,7 @@ if [[ -e $prefix/current || -L $prefix/current ]]; then
   [[ $current =~ ^releases/[A-Za-z0-9.+-]+$ && -d $prefix/$current ]] || fail 'Invalid current release.'
 fi
 if [[ $mode == --apply ]]; then
-  [[ $identity == "cindy-user-install-v1:$region" && -n $current ]] || fail 'Update requires an installed release.'
+  [[ $identity == "olume-next-user-install-v1:$region" && -n $current ]] || fail 'Update requires an installed release.'
   [[ $current == "$expected_current" ]] || fail 'Installation changed while the update was pending.'
 fi
 release="releases/$version-$digest"
@@ -144,7 +154,7 @@ fi
 find "$payload" -type f -exec chmod u-s,g-s -- {} +
 new_release=$release
 mv -T -- "$payload" "$prefix/$release"
-printf 'cindy-user-install-v1:%s\n' "$region" > "$stage/marker"
+printf 'olume-next-user-install-v1:%s\n' "$region" > "$stage/marker"
 mv -T -- "$stage/marker" "$marker"
 ln -s -- "$release" "$stage/current"
 had_previous=0
@@ -212,6 +222,6 @@ fi
 activation_in_progress=0
 if [[ $mode == --install ]]; then
   write_launcher
-  printf 'Installed Cindy %s. Start with: %s/launch\n' "$version" "$prefix"
+  printf 'Installed OLUME %s. Start with: %s/launch\n' "$version" "$prefix"
   printf 'To add a menu entry and login links, run: bash %q %q\n' "$prefix/current/resources/linux/register-desktop.sh" "$prefix"
 fi

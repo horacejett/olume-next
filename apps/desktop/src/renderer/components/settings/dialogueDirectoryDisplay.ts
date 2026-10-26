@@ -8,7 +8,7 @@ export function dialogueDirectoryDisplayParts(directory: string, platform: strin
   }
   // Default locations: <profile>/owners/<owner>/dialogues.
   if (parts.at(-3) === 'owners' && ownerKey.test(parts.at(-2) ?? '') && parts.at(-1) === 'dialogues') {
-    return [parts.at(-4) ?? 'Cindy', 'dialogues'];
+    return [parts.at(-4) ?? 'OLUME', 'dialogues'];
   }
   return parts.slice(-2);
 }

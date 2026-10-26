@@ -57,7 +57,9 @@ jobs:
     # Dependabot secrets,再删掉这一行条件。上面那段说明了权限侧不需要额外动作,
     # 但这条链路(Dependabot + reusable workflow + permissions key)没有实机验证过,
     # 真要恢复时先拿一个 dependabot PR 实跑确认,别只依赖文档推断。
+    # 自有审阅服务与费用尚未配置，维护者显式启用后才调用外部 workflow。
     if: >-
+      vars.OLUME_ENABLE_EXTERNAL_REVIEW == 'true' &&
       github.event.pull_request &&
       !github.event.pull_request.draft &&
       github.event.pull_request.head.repo.full_name == github.repository &&

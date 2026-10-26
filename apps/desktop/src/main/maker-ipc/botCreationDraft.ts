@@ -135,7 +135,7 @@ ${JSON.stringify({ skills, tools, previous: previous ? { ...previous, name: inpu
     const draft = schema.parse(
       JSON.parse(result.text.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')),
     );
-    draft.name = availableBotName(draft.name, [...names, 'Cindy']);
+    draft.name = availableBotName(draft.name, [...names, 'OLUME']);
     draft.skillRefs = [...new Set(draft.skillRefs)].filter((name) =>
       skills.some((s) => s.name === name),
     );

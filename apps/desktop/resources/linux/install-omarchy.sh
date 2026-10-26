@@ -6,10 +6,10 @@ cindy_bootstrap() (
   set -euo pipefail
   umask 077
   export LC_ALL=C
-  fail() { printf 'Cindy: %s\n' "$*" >&2; exit 1; }
+  fail() { printf 'OLUME: %s\n' "$*" >&2; exit 1; }
   usage() {
     printf '%s\n' 'Usage: bash install-omarchy.sh [--region global|cn] [--prefix /absolute/path]' \
-      'Installs the latest stable Cindy on Arch Linux / Omarchy, without sudo.'
+      'Installs the latest stable OLUME on Arch Linux / Omarchy, without sudo.'
   }
   region=global
   prefix=''
@@ -24,10 +24,14 @@ cindy_bootstrap() (
   # Match config/endpoint.global.json and config/endpoint.json. A website chooses
   # its build via the command, not by guessing the user's IP or locale.
   case "$region" in
-    global) base_url=https://hotfix.cindy.app/cindy ;;
-    cn) base_url=https://hotfix.cindy.com.cn/cindy ;;
+    global) base_url=${OLUME_GLOBAL_UPDATE_BASE_URL:-}; executable=OLUMENext ;;
+    cn) base_url=${OLUME_CN_UPDATE_BASE_URL:-}; executable=OLUMENextCN ;;
     *) fail 'Region must be global or cn.' ;;
   esac
+  # 自有发布源尚未部署，必须由维护者显式提供，禁止回退旧产品渠道。
+  [[ $base_url == https://* && $base_url != *[[:space:]\?\#\@]* ]] || fail 'Configure the OLUME region update base URL before installation.'
+  base_url=${base_url%/}
+  package_name=${executable,,}
   [[ $(uname -s) == Linux ]] || fail 'This installer requires Arch Linux / Omarchy.'
   [[ $EUID -ne 0 ]] || fail 'Run as your desktop user, not root or sudo.'
   [[ -r /etc/os-release ]] || fail 'Cannot identify this Linux distribution.'
@@ -58,42 +62,34 @@ cindy_bootstrap() (
     exit 1
   }
   # Do not shadow a package-manager-owned install with a new user installation.
-  for executable in /usr/lib/cindy/Cindy /usr/bin/cindy /usr/bin/Cindy; do
-    if pacman -Qo -- "$executable" >/dev/null 2>&1; then
-      fail 'Cindy is managed by pacman/AUR. Update it through that package manager.'
+  for existing_executable in "/usr/lib/$package_name/$executable" "/usr/bin/$package_name" "/usr/bin/$executable"; do
+    if pacman -Qo -- "$existing_executable" >/dev/null 2>&1; then
+      fail 'OLUME is managed by pacman/AUR. Update it through that package manager.'
     fi
-    if command -v dpkg-query >/dev/null && dpkg-query -S "$executable" >/dev/null 2>&1; then
-      fail 'Cindy is a system package. Update it through its package manager.'
+    if command -v dpkg-query >/dev/null && dpkg-query -S "$existing_executable" >/dev/null 2>&1; then
+      fail 'OLUME is a system package. Update it through its package manager.'
     fi
   done
-  if pgrep -u "$(id -u)" -x Cindy >/dev/null; then
-    fail 'Quit Cindy fully, then run this command again.'
+  if pgrep -u "$(id -u)" -x "$executable" >/dev/null; then
+    fail 'Quit OLUME fully, then run this command again.'
   fi
   user_home=$(realpath -e -- "$HOME")
   data_dir=$(realpath -m -- "${XDG_DATA_HOME:-$HOME/.local/share}")
   [[ $data_dir == "$user_home/"* && $data_dir != *[[:cntrl:]]* ]] || fail 'XDG_DATA_HOME must be inside HOME without control characters.'
 
-  # v1 defaulted BOTH regions to cindy. Reuse that legacy prefix when its
-  # marker matches; new cn installs get a distinct, explicitly named prefix.
+  # 新产品按区域独立安装，不接管任何旧产品目录。
   if [[ -z $prefix ]]; then
-    default_prefix="$user_home/.local/opt/cindy"
-    if [[ $region == cn ]]; then
-      legacy_marker="$default_prefix/.cindy-user-install"
-      if [[ ! -L $default_prefix && -f $legacy_marker && ! -L $legacy_marker && $(< "$legacy_marker") == cindy-user-install-v1:cn ]]; then
-        prefix=$default_prefix
-      else
-        default_prefix+=-cn
-      fi
-    fi
+    default_prefix="$user_home/.local/opt/olume-next"
+    if [[ $region == cn ]]; then default_prefix+=-cn; fi
     if [[ -z $prefix ]]; then
       prefix=$default_prefix
       suffix=0
       while [[ -e $prefix || -L $prefix ]]; do
-        marker="$prefix/.cindy-user-install"
+        marker="$prefix/.olume-next-user-install"
         if [[ ! -L $prefix && -f $marker && ! -L $marker ]]; then
           identity=$(< "$marker")
-          [[ $identity == "cindy-user-install-v1:$region" || $identity == cindy-user-install-v1:pending ]] && break
-          [[ $identity == cindy-user-install-v1:cn || $identity == cindy-user-install-v1:global ]] || fail "Invalid install marker: $marker"
+          [[ $identity == "olume-next-user-install-v1:$region" || $identity == olume-next-user-install-v1:pending ]] && break
+          [[ $identity == olume-next-user-install-v1:cn || $identity == olume-next-user-install-v1:global ]] || fail "Invalid install marker: $marker"
         elif [[ ! -L $prefix && ( -e $marker || -L $marker ) ]]; then
           fail "Invalid install marker: $marker"
         fi
@@ -110,10 +106,10 @@ cindy_bootstrap() (
   validate_prefix() {
     [[ ! -L $prefix && $(realpath -m -- "$prefix") == "$prefix" ]] || fail 'PREFIX changed during installation; retry.'
     if [[ -e $prefix ]]; then
-      marker="$prefix/.cindy-user-install"
-      [[ -d $prefix && -O $prefix && -f $marker && ! -L $marker && -O $marker ]] || fail 'Existing PREFIX is not a managed, user-owned Cindy installation.'
+      marker="$prefix/.olume-next-user-install"
+      [[ -d $prefix && -O $prefix && -f $marker && ! -L $marker && -O $marker ]] || fail 'Existing PREFIX is not a managed, user-owned OLUME installation.'
       identity=$(< "$marker")
-      [[ $identity == "cindy-user-install-v1:$region" || $identity == cindy-user-install-v1:pending ]] || fail 'Do not mix release regions in one installation.'
+      [[ $identity == "olume-next-user-install-v1:$region" || $identity == olume-next-user-install-v1:pending ]] || fail 'Do not mix release regions in one installation.'
     fi
   }
   validate_prefix
@@ -127,7 +123,7 @@ cindy_bootstrap() (
     [[ -f $bootstrap_lock && -O $bootstrap_lock ]] || fail 'Invalid bootstrap lock.'
   fi
   exec 8>> "$bootstrap_lock"
-  flock -n 8 || fail 'Another Cindy bootstrap is in progress for this installation. Wait for it to finish, then retry.'
+  flock -n 8 || fail 'Another OLUME bootstrap is in progress for this installation. Wait for it to finish, then retry.'
   validate_prefix
 
   temp=$(mktemp -d -t cindy-bootstrap.XXXXXXXX)
@@ -139,7 +135,7 @@ cindy_bootstrap() (
       --connect-timeout 15 --max-time "$4" --retry 2 --max-filesize "$3" \
       --output "$2" "$1"
   }
-  printf 'Checking the latest Cindy release...\n'
+  printf 'Checking the latest OLUME release...\n'
   fetch "$base_url/manifest-linux-$arch.json?t=$(date +%s)" "$temp/manifest.json" 1048576 60 || fail 'Could not fetch the latest release. Retry when the release service is reachable.'
   # Parse JSON as data, never shell code. Only relative, versioned asset paths
   # under the selected CDN are accepted, matching PlatformAsset.file.
@@ -160,13 +156,13 @@ cindy_bootstrap() (
   installed_info="$prefix/current/resources/linux-build-info"
   if [[ -f $installed_info ]]; then
     mapfile -t installed < "$installed_info"
-    [[ ${#installed[@]} -eq 5 && ${installed[0]} == cindy-linux-v1 && ${installed[3]} == "$region" ]] || fail 'Invalid installed build identity.'
+    [[ ${#installed[@]} -eq 5 && ${installed[0]} == olume-next-linux-v1 && ${installed[3]} == "$region" ]] || fail 'Invalid installed build identity.'
     installed_version=${installed[1]}
     [[ $installed_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'Use in-app updates for a non-stable installation.'
     oldest=$(printf '%s\n%s\n' "$installed_version" "$version" | sort -V | head -n 1)
     [[ $oldest == "$installed_version" ]] || fail 'The published release is older than this installation; refusing to downgrade.'
   fi
-  printf 'Downloading Cindy %s (%s)...\n' "$version" "$arch"
+  printf 'Downloading OLUME %s (%s)...\n' "$version" "$arch"
   fetch "$base_url/$file" "$temp/package.deb" "$size" 1800 || fail 'Package download failed. Run this command again to retry.'
   [[ $(stat -c %s -- "$temp/package.deb") == "$size" ]] || fail 'Package size mismatch; nothing was installed.'
   actual=$(sha256sum -- "$temp/package.deb")
@@ -185,20 +181,20 @@ cindy_bootstrap() (
   bsdtar -xOf "$temp/package.deb" "$data_member" > "$temp/data.tar"
   # Read only the identity and helpers, into regular private files. Their bytes
   # are covered by the trusted DEB digest; no extracted paths are executed.
-  resources=./usr/lib/cindy/resources
+  resources="./usr/lib/$package_name/resources"
   for entry in linux-build-info linux/install-user.sh linux/register-desktop.sh; do
     bsdtar -xOf "$temp/data.tar" "$resources/$entry" > "$temp/${entry##*/}" || fail 'This package predates one-command installation support. Publish a newer Linux release.'
     [[ -s $temp/${entry##*/} ]] || fail 'Missing installation helper or build identity.'
   done
   mapfile -t fields < "$temp/linux-build-info"
-  [[ ${#fields[@]} -eq 5 && ${fields[0]} == cindy-linux-v1 && ${fields[1]} == "$version" && ${fields[2]} == "$arch" && ${fields[3]} == "$region" && ${fields[4]} == Cindy ]] || fail 'Package version, architecture or region does not match the selected release.'
+  [[ ${#fields[@]} -eq 5 && ${fields[0]} == olume-next-linux-v1 && ${fields[1]} == "$version" && ${fields[2]} == "$arch" && ${fields[3]} == "$region" && ${fields[4]} == "$executable" ]] || fail 'Package version, architecture or region does not match the selected release.'
   printf 'Installing to %s...\n' "$prefix"
   bash "$temp/install-user.sh" --install "$temp/package.deb" "$digest" "$prefix"
   if ! bash "$temp/register-desktop.sh" "$prefix"; then
-    printf 'Cindy was installed, but desktop registration failed. Retry with:\nbash %q %q\n' "$prefix/current/resources/linux/register-desktop.sh" "$prefix" >&2
+    printf 'OLUME was installed, but desktop registration failed. Retry with:\nbash %q %q\n' "$prefix/current/resources/linux/register-desktop.sh" "$prefix" >&2
     exit 1
   fi
-  printf 'Cindy %s is ready. Open Cindy from your application menu, or run:\n%q\n' "$version" "$prefix/launch"
+  printf 'OLUME %s is ready. Open OLUME from your application menu, or run:\n%q\n' "$version" "$prefix/launch"
 )
 
 cindy_bootstrap "$@"

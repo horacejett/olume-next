@@ -72,7 +72,7 @@ const devNotificationIcon = !app.isPackaged
  *   - 'error'       — agent 本轮以报错结束
  *   - 'needs-reply' — agent 抛出 ask-user / permission / plan-review，等用户处理
  */
-const CLIENT_NOTIFICATION_NAME = 'Cindy';
+const CLIENT_NOTIFICATION_NAME = 'OLUME';
 
 interface ShowSessionEventPayload {
   sessionId: string;
@@ -91,7 +91,7 @@ interface ShowSessionEventPayload {
 }
 
 /**
- * Toast 文案分两层：title 同时标识 Cindy 与任务，body 放结构化终态。
+ * Toast 文案分两层：title 同时标识 OLUME 与任务，body 放结构化终态。
  * 不能只依赖 Windows AUMID / macOS bundle 元数据标识来源：不同系统和通知中心
  * 展示的 app 元数据并不一致，只显示任务名时容易被误认成同名插件主动发出的通知。
  */
@@ -433,7 +433,7 @@ function showDesktopToast(safeTitle: string, kind: SessionEventKind, onClick: ()
   }
 
   const notif = new Notification({
-    title: teammate && safeTitle.trim().toLowerCase() === 'cindy'
+    title: teammate && safeTitle.trim().toLowerCase() === CLIENT_NOTIFICATION_NAME.toLowerCase()
       ? CLIENT_NOTIFICATION_NAME : `${CLIENT_NOTIFICATION_NAME} · ${safeTitle}`,
     body,
     // silent 默认 false——发声音，与 Electron 默认一致。

@@ -10,7 +10,7 @@
  * 等价的 config.toml:
  *   model_provider = "cindy_gateway"
  *   [model_providers.cindy_gateway]
- *   name     = "Cindy Gateway"
+ *   name     = "OLUME Gateway"
  *   base_url = "<网关 endpoint>/v1"   # 登录随凭据下发,非硬编码
  *   wire_api = "responses"
  *   env_key  = "XDT_CODEX_API_KEY"
@@ -38,7 +38,7 @@ export const CODEX_GATEWAY_PROVIDER_ID = 'cindy_gateway';
 export const CODEX_OPENAI_COMPACT_PROVIDER_ID = 'cindy_openai';
 
 /**
- * Cindy Provider codex/* 的内部 transport identity。产品 Provider 和上游不变；
+ * OLUME Provider codex/* 的内部 transport identity。产品 Provider 和上游不变；
  * name="OpenAI" 只用于让 Codex 启用远程压缩，HTTP 与订阅 WS identity 分开冻结。
  */
 export const CODEX_CINDY_COMPACT_PROVIDER_ID = 'cindy_codex';
@@ -96,7 +96,7 @@ export function buildCodexProxySpawnArgs(
     // 统一使用 CodeModeOnly，解决 Codex namespace tools 发现不及时的问题。
     '-c', 'features.code_mode_only=true',
     '-c', `model_provider="${p}"`,
-    '-c', `model_providers.${p}.name="Cindy Gateway"`,
+    '-c', `model_providers.${p}.name="OLUME Gateway"`,
     '-c', `model_providers.${p}.base_url="${baseUrl}"`,
     '-c', `model_providers.${p}.wire_api="responses"`,
     '-c', authArg,
@@ -110,7 +110,7 @@ export function buildCodexProxySpawnArgs(
   // distinct id is persisted by native Codex so a reopened task stays on summaries.
   const summary = CODEX_SUMMARY_COMPACT_PROVIDER_ID;
   args.push(
-    '-c', `model_providers.${summary}.name="Cindy Summary"`,
+    '-c', `model_providers.${summary}.name="OLUME Summary"`,
     '-c', `model_providers.${summary}.base_url="${baseUrl}"`,
     '-c', `model_providers.${summary}.wire_api="responses"`,
     '-c', authArg.replace(`model_providers.${p}.`, `model_providers.${summary}.`),
@@ -139,7 +139,7 @@ export function buildCodexProxySpawnArgs(
       '-c', `model_providers.${o}.wire_api="responses"`,
       '-c', `model_providers.${o}.requires_openai_auth=true`,
       // 订阅直连走 bundled codex 原生的 Responses WebSocket:Codex 自己执行
-      // startup prewarm、连接复用、重试与 HTTP fallback；Cindy 只把 loopback upgrade
+      // startup prewarm、连接复用、重试与 HTTP fallback；OLUME 只把 loopback upgrade
       // 原样隧道到同一个 ChatGPT endpoint。这样 at-capacity / 重连语义由同版本 Codex
       // 和上游决定，不在宿主侧另造一套传输策略。
       //

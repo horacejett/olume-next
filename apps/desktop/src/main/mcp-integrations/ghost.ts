@@ -662,7 +662,7 @@ async function getForgeSessionFsGate(
 /** 意识显示名(确认卡标题用;查不到回落 id)。 */
 function ghostDisplayName(ghostId: string): string {
   if (ghostId === CINDY_FORGE_GRANT_ID) return 'Forge';
-  if (ghostId === CINDY_SESSION_FS_GRANT_ID) return 'Cindy';
+  if (ghostId === CINDY_SESSION_FS_GRANT_ID) return 'OLUME';
   const g = findInstalledGhostByInstanceId(getGhostManager().list(), ghostId);
   return g?.manifest.name ?? ghostId;
 }

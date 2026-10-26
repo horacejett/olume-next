@@ -7,6 +7,21 @@
 - 许可证：Apache-2.0；保留根 LICENSE、NOTICE 与 docs/legal/notices。
 - 新仓采用独立提交历史；上游 ref 保留在本地 upstream remote，来源 commit 在此固定，不宣称原始代码由 OLUME 从零编写。
 
+## 系统路径和使用说明闭环（0.0.5，2026-10-27）
+
+基线仍为 `6e12261af3121a1fc8f56a23481f3b99bb32787c`。
+
+| 行为 | 来源 → OLUME 同路径 | 状态与边界 |
+|---|---|---|
+| 跨区域共享技能、写锁 | `main/maker-host/built-in-skill-activation.ts`、`main/skillhub/sharedMutationLease.ts` | `adapted-port`：保留激活和锁协议，仅独立顶层目录；原路径不认领 |
+| 正式目录的开发保护 | `main/devCliFlags.ts` | `adapted-port`：保护新旧正式目录，旧目录只拒绝写入、不迁移 |
+| Linux 安装、识别、更新和桌面注册 | `forge-linux.ts`、`main/linuxInstallation.ts`、`resources/linux/{install-user,install-omarchy,register-desktop}.sh` | `adapted-port`：自有包、标记、区域可执行文件与深链；校验和回滚流程保留；未运行真实安装 |
+| 浏览器托管档案 | `main/mcp-integrations/browser-managed-config.ts` | `adapted-port`：仅 displayName 改为品牌常量，磁盘档案 ID 与 Cookie 生命周期保留 |
+| 回调、通知、账单、导出和帮助 | `main/oauthResultPage.ts`、`notificationService.ts`、renderer billing/workLouder、`help-knowledge/*.md` | `adapted-port`：展示素材、标签与服务状态说明；转义和授权逻辑保留 |
+| 外部 PR 自动审阅 | `.github/workflows/pr-code-review.yml` | `intentional-divergence`：须自有 `OLUME_ENABLE_EXTERNAL_REVIEW=true` 才触发，未配置不调用外部付费审阅 |
+
+216 项路径/通知/授权/浏览器测试、43 项版本/导出/更新脚本测试通过；6 项 Linux 事务测试因 macOS 宿主跳过，595 项 Bot 回归再通过。类型、帮助生成一致性、三个 Shell 的 `bash -n` 和 29 个生产构建目标通过。可逐提交回退；未修改用户目录或生产安装。
+
 ## 实施状态
 
 本表的 `direct-port` 表示源码按基线完整导入，不等于运行验证通过。需要运行证据的项目在验证列单独登记；未列全的行为不得概括为已验收。

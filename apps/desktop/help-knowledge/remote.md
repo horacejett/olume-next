@@ -4,6 +4,9 @@ title: Remote workspaces and device control
 summary: Run agents on a remote machine over SSH, and let another signed-in device (e.g. your phone) control this desktop — both in Settings > Remote & device control.
 tab: remote-control
 ---
+
+> OLUME development status: hosted services are not deployed in this version. Cloud model access, device relay, official bot assignment, voice recognition, marketplace and update downloads require separately configured OLUME services. The behavior below describes the supported client flow once its service is available; do not claim it is currently online.
+
 Settings > **Remote & device control** has two parts: **SSH remote workspaces** (run an agent on another machine) and **My Devices** (let other devices you're signed into control this one).
 
 **SSH remote workspaces:**
@@ -16,7 +19,7 @@ Settings > **Remote & device control** has two parts: **SSH remote workspaces** 
 
 **My Devices (controlling this desktop from another device):**
 
-- **No manual pairing** — any device signed into the **same Cindy account** is discovered automatically and appears in the list (this is how the phone app connects to your desktop).
+- **No manual pairing** — any device signed into the **same OLUME account** is discovered automatically and appears in the list (this is how the phone app connects to your desktop).
 - The **top card is this machine**: rename it, see its relay-connection status, and toggle the master switch **"allow other devices to control this machine"**.
 - Each **other device** has two independent switches: **you control it** (outbound) and **allow it to control this machine** (inbound). You can rename devices, and delete ones that are offline.
 

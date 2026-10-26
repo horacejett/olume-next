@@ -474,7 +474,7 @@ export function BillingSettingsSection({ accountId }: { accountId: string | null
       if (!subscriptionPortalRefreshPendingRef.current) return;
       subscriptionPortalRefreshPendingRef.current = false;
       // Stripe Portal can upgrade, downgrade, cancel, or resume a subscription. Billing
-      // state and the XD catalog are separate snapshots, so returning to Cindy must refresh
+      // state and the XD catalog are separate snapshots, so returning to OLUME must refresh
       // both explicitly; the app-wide focus refresh is throttled and cannot provide this
       // entitlement boundary.
       void Promise.allSettled([loadBillingState(), refreshXdModelsAfterEntitlementChange()]);
@@ -1183,7 +1183,7 @@ export function BillingSettingsSection({ accountId }: { accountId: string | null
           )}
 
           {/* 空态(没有任何订单 / 拉不到)整组不渲染:页面保持现状,不加空壳 —— 从没在
-              Cindy 内付过钱的用户不需要一个写着「暂无订单」的框告诉他这件事。 */}
+              OLUME 内付过钱的用户不需要一个写着「暂无订单」的框告诉他这件事。 */}
           {orders.length > 0 && (
             <BillingGroup
               title={t('billing.orders.title')}
@@ -1948,7 +1948,7 @@ function InvoiceRequestDialog({
     const subject = t('billing.orders.invoice.emailSubject', { orderId: order.orderId });
     const body = t('billing.orders.invoice.emailBody', {
       orderId: order.orderId,
-      application: 'Cindy',
+      application: 'OLUME',
       paymentMethod,
       amount: formatMoney(order.amount, order.currency, billingLocale),
       invoiceTitleHint: t('billing.orders.invoice.invoiceTitleHint'),
@@ -2061,7 +2061,7 @@ function InvoiceRequestDialog({
           value={order.orderId}
           mono
         />
-        <InvoiceInfoRow label={t('billing.orders.invoice.fields.application')} value="Cindy" />
+        <InvoiceInfoRow label={t('billing.orders.invoice.fields.application')} value="OLUME" />
         <InvoiceInfoRow
           label={t('billing.orders.invoice.fields.paymentMethod')}
           value={paymentMethod}

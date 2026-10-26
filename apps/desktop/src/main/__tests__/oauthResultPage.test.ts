@@ -52,24 +52,24 @@ describe('OAuth result page language and copy', () => {
     expect(OAUTH_RESULT_HTML_LANG['zh-TW']).toBe('zh-TW');
   });
 
-  it('builds a localized return-to-Cindy deep link', () => {
-    expect(buildOAuthReturnAction('zh', 'xai oauth', 'Cindy')).toEqual({
-      href: 'cindy://focus/xai%20oauth',
-      label: '返回 Cindy',
+  it('builds a localized return-to-OLUME deep link', () => {
+    expect(buildOAuthReturnAction('zh', 'xai oauth', 'OLUME')).toEqual({
+      href: 'olume-next://focus/xai%20oauth',
+      label: '返回 OLUME',
     });
-    expect(buildOAuthReturnAction('en', 'generic-oauth', 'Cindy').label).toBe('Return to Cindy');
+    expect(buildOAuthReturnAction('en', 'generic-oauth', 'OLUME').label).toBe('Return to OLUME');
   });
 
   it('provides provider-specific localized result copy', () => {
-    const copy = getProviderOAuthResultCopy('zh', 'xAI', 'Cindy');
+    const copy = getProviderOAuthResultCopy('zh', 'xAI', 'OLUME');
     expect(copy.successBody).toContain('xAI');
-    expect(copy.successBody).toContain('Cindy');
+    expect(copy.successBody).toContain('OLUME');
     expect(copy.exchangeFailedBody).toContain('连接 xAI');
   });
 
   it('provides complete provider copy for all callback languages', () => {
     for (const lang of ALL_OAUTH_LANGS) {
-      const copy = getProviderOAuthResultCopy(lang, 'xAI', 'Cindy');
+      const copy = getProviderOAuthResultCopy(lang, 'xAI', 'OLUME');
       for (const value of Object.values(copy)) {
         expect(value).toBeTruthy();
       }
@@ -77,9 +77,9 @@ describe('OAuth result page language and copy', () => {
   });
 
   it('localizes the return action for English', () => {
-    expect(buildOAuthReturnAction('en', 'ghost-oauth', 'Cindy')).toEqual({
-      href: 'cindy://focus/ghost-oauth',
-      label: 'Return to Cindy',
+    expect(buildOAuthReturnAction('en', 'ghost-oauth', 'OLUME')).toEqual({
+      href: 'olume-next://focus/ghost-oauth',
+      label: 'Return to OLUME',
     });
   });
 });
@@ -100,25 +100,25 @@ describe('shared ghost OAuth callback copy (生产/preview 合一)', () => {
 
 describe('neutral callback copy (demo CALLBACK.neutral verbatim)', () => {
   it('matches the localized copy character-for-character', () => {
-    expect(getOAuthNeutralResultCopy('zh', 'Cindy')).toEqual({
+    expect(getOAuthNeutralResultCopy('zh', 'OLUME')).toEqual({
       title: '需要继续操作',
-      body: '请返回 Cindy，完成当前工作区的安装后继续。',
+      body: '请返回 OLUME，完成当前工作区的安装后继续。',
     });
-    expect(getOAuthNeutralResultCopy('zh-TW', 'Cindy')).toEqual({
+    expect(getOAuthNeutralResultCopy('zh-TW', 'OLUME')).toEqual({
       title: '需要繼續操作',
-      body: '請返回 Cindy，完成目前工作區的安裝後繼續。',
+      body: '請返回 OLUME，完成目前工作區的安裝後繼續。',
     });
-    expect(getOAuthNeutralResultCopy('en', 'Cindy')).toEqual({
+    expect(getOAuthNeutralResultCopy('en', 'OLUME')).toEqual({
       title: 'Action required',
-      body: 'Return to Cindy and finish installing in the current workspace.',
+      body: 'Return to OLUME and finish installing in the current workspace.',
     });
-    expect(getOAuthNeutralResultCopy('ja', 'Cindy')).toEqual({
+    expect(getOAuthNeutralResultCopy('ja', 'OLUME')).toEqual({
       title: '操作が必要です',
-      body: 'Cindy に戻り、現在のワークスペースへのインストールを完了してください。',
+      body: 'OLUME に戻り、現在のワークスペースへのインストールを完了してください。',
     });
-    expect(getOAuthNeutralResultCopy('ko', 'Cindy')).toEqual({
+    expect(getOAuthNeutralResultCopy('ko', 'OLUME')).toEqual({
       title: '추가 작업 필요',
-      body: 'Cindy로 돌아가 현재 워크스페이스 설치를 완료하세요.',
+      body: 'OLUME로 돌아가 현재 워크스페이스 설치를 완료하세요.',
     });
   });
 
@@ -172,13 +172,13 @@ describe('renderOAuthResultPage', () => {
       title: '<Title>',
       body: '<Body>',
       detail: '<script>alert(1)</script>',
-      action: { href: 'cindy://focus/test" onclick="bad()', label: '<Return>' },
+      action: { href: 'olume-next://focus/test" onclick="bad()', label: '<Return>' },
     });
     expect(html).toContain('lang="en&quot;&gt;&lt;script&gt;"');
     expect(html).toContain('&lt;Title&gt;');
     expect(html).toContain('&lt;Body&gt;');
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
-    expect(html).toContain('href="cindy://focus/test&quot; onclick=&quot;bad()"');
+    expect(html).toContain('href="olume-next://focus/test&quot; onclick=&quot;bad()"');
     expect(html).toContain('&lt;Return&gt;');
     expect(html).not.toContain('<script>alert(1)</script>');
   });
@@ -188,10 +188,10 @@ describe('renderOAuthResultPage', () => {
       htmlLang: 'zh-CN',
       variant: 'warning',
       title: '需要继续操作',
-      body: '请返回 Cindy。',
-      action: { href: 'cindy://focus/slack-hook-install', label: '返回 Cindy' },
+      body: '请返回 OLUME。',
+      action: { href: 'olume-next://focus/slack-hook-install', label: '返回 OLUME' },
     });
-    expect(html).toContain('<a class="cta" href="cindy://focus/slack-hook-install">返回 Cindy</a>');
+    expect(html).toContain('<a class="cta" href="olume-next://focus/slack-hook-install">返回 OLUME</a>');
     expect(html).toContain('@media(max-width:480px)');
     expect(html).toContain('border-radius:12px');
   });
@@ -204,7 +204,7 @@ const BRAND_BASE = {
   title: '登录成功',
   body: '登录已成功，现在可以关闭此页面了。',
   closeCountdown: '{{count}}秒后自动关闭',
-  action: { href: 'cindy://focus/desktop-login', label: '回到 Cindy' },
+  action: { href: 'olume-next://focus/desktop-login', label: '回到 OLUME' },
 } as const;
 
 describe('wave4 brand login callback card (pageKind=desktop-login)', () => {
@@ -245,9 +245,9 @@ describe('wave4 brand login callback card (pageKind=desktop-login)', () => {
       ...BRAND_BASE,
       variant: 'error',
       title: '登录未完成',
-      body: '请回到 Cindy 重新登录。',
+      body: '请回到 OLUME 重新登录。',
     });
-    expect(html).toContain('<a class="cta" href="cindy://focus/desktop-login">回到 Cindy</a>');
+    expect(html).toContain('<a class="cta" href="olume-next://focus/desktop-login">回到 OLUME</a>');
     expect(html).not.toContain('id="close-countdown"');
   });
 
@@ -355,21 +355,21 @@ describe('wave4 brand login callback card (pageKind=desktop-login)', () => {
       title: '<Title>',
       body: '<Body>',
       detail: '<script>alert(1)</script>',
-      action: { href: 'cindy://focus/login" onclick="bad()', label: '<Return>' },
+      action: { href: 'olume-next://focus/login" onclick="bad()', label: '<Return>' },
     });
     expect(html).toContain('lang="zh&quot;&gt;&lt;script&gt;"');
     expect(html).toContain('data-cindy-oauth-copy="&quot;&gt;&lt;img src=x onerror=alert(2)&gt;"');
     expect(html).toContain('&lt;Title&gt;');
     expect(html).toContain('&lt;Body&gt;');
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
-    expect(html).toContain('href="cindy://focus/login&quot; onclick=&quot;bad()"');
+    expect(html).toContain('href="olume-next://focus/login&quot; onclick=&quot;bad()"');
     expect(html).toContain('&lt;Return&gt;');
     expect(html).not.toContain('<script>alert(1)</script>');
     expect(html).not.toContain('<img src=x');
   });
 
   it('escapes injected provider names flowing through provider copy into the shell', () => {
-    const copy = getProviderOAuthResultCopy('en', '<img src=x onerror=alert(3)>', 'Cindy');
+    const copy = getProviderOAuthResultCopy('en', '<img src=x onerror=alert(3)>', 'OLUME');
     const html = renderOAuthResultPage({
       htmlLang: 'en',
       variant: 'error',

@@ -54,6 +54,14 @@ node --test scripts/__tests__/package-args.test.mjs
 - 桌面深链和数据目录独立，未导入旧 OLume 或原应用用户目录。
 - Mobile 原生配置、完整素材与独立授权接入仍待处理，不能发布为已经完成的 OLUME 手机客户端。
 
+## 0.0.5 系统路径补充
+
+216 项通过、6 项 Linux 事务测试跳过：desktop Vitest 文件 `linuxInstallation`、`linuxInstallationPreflight`、`devCliFlags`、`built-in-skill-activation`、`sharedMutationLease`、`oauthResultPage`、`oauthResultPageGlossary`、`notificationService`、`reviewArtifactConfirmWindow`、`botCreationDraft`、`browserManagedConfig`。另有 `versionStartup`、`workLouderCodexTaskActions`、`updateScriptLinux` 合计 43 项通过；Bot 数据库链路 595 项复核通过。
+
+`node apps/desktop/scripts/help-kb-guard.mjs`、`node scripts/brand-terminology-guard.mjs`、`pnpm --filter desktop typecheck` 和三个 Linux Shell 的 `bash -n` 均通过。`pnpm build:bundles` 再次完成 29 个生产目标及 4 个远程 bundle。
+
+Linux 的 `install-omarchy.sh` 不再自带远程下载域名，须由维护者提供 `OLUME_GLOBAL_UPDATE_BASE_URL` 或 `OLUME_CN_UPDATE_BASE_URL`。本轮只核对脚本语法、模拟所有权/区域/标记判定；完整 DEB 与真实安装/回滚仍待 Linux 环境验证。
+
 ## 尚未验收
 
 真实桌面 UI、系统浏览器登录、真实网关与模型调用、完整 macOS/Windows/Linux 安装包、签名和更新交付、跨平台 CI、移动端。上线前还需正式域名、部署环境、模型元数据、账户策略和法律/客服入口。未配置的自有服务不会回退到原产品服务。

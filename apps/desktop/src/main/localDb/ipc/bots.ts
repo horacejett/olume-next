@@ -2452,7 +2452,7 @@ export function registerBotIpc(): void {
                 fromBotId: botId,
                 fromBotName: profile.displayName,
                 toBotId: null,
-                toBotName: 'Cindy',
+                toBotName: 'OLUME',
                 parentSessionId: canonicalSessionId,
                 childSessionId: row.childSessionId,
                 objective: row.objective.slice(0, 400),

@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import nodePath from 'node:path';
 
 import {
@@ -269,7 +270,7 @@ export function buildManagedConfig(options: ManagedBrowserConfigOptions = {}): B
           driver: MANAGED_DRIVER,
           color: DEFAULT_PROFILE_COLOR,
           cdpPort,
-          displayName: MANAGED_PROFILE,
+          displayName: BRAND_NAME,
           ...(executablePath ? { executablePath } : {}),
         },
       },

@@ -7,9 +7,9 @@ import { findLinuxUserInstallation, linuxUserDesktopName, recognizeLinuxUserInst
 // hosts, including root and Windows where chmod cannot model Linux access.
 describe('Linux user installation preflight', () => {
   const home = path.resolve('fixture-home');
-  const prefix = path.join(home, 'cindy');
+  const prefix = path.join(home, 'olumenext');
   const current = 'releases/1.0.0-digest';
-  const exe = path.join(prefix, current, 'Cindy');
+  const exe = path.join(prefix, current, 'OLUMENext');
   const uid = 1000;
   const entries = new Map<string, fs.Stats>();
   const denied = new Set<string>();
@@ -30,7 +30,7 @@ describe('Linux user installation preflight', () => {
     entries.clear();
     denied.clear();
     entries.set(prefix, stat('directory'));
-    entries.set(path.join(prefix, '.cindy-user-install'), stat('file'));
+    entries.set(path.join(prefix, '.olume-next-user-install'), stat('file'));
     entries.set(path.join(prefix, 'releases'), stat('directory'));
     entries.set(path.join(prefix, '.install.lock'), stat('file'));
     const lookup = (input: fs.PathLike) => {
@@ -42,12 +42,22 @@ describe('Linux user installation preflight', () => {
     vi.spyOn(fs, 'statSync').mockImplementation(lookup as typeof fs.statSync);
     vi.spyOn(fs, 'lstatSync').mockImplementation(lookup as typeof fs.lstatSync);
     vi.spyOn(fs, 'readlinkSync').mockReturnValue(current);
-    vi.spyOn(fs, 'readFileSync').mockReturnValue('cindy-user-install-v1:global');
+    vi.spyOn(fs, 'readFileSync').mockReturnValue('olume-next-user-install-v1:global');
     vi.spyOn(fs, 'accessSync').mockImplementation((input) => {
       if (denied.has(String(input))) throw Object.assign(new Error('denied'), { code: 'EACCES' });
     });
   });
   afterEach(() => vi.restoreAllMocks());
+
+  it('按区域识别自有可执行文件，不接管旧产品或错区安装', () => {
+    vi.mocked(fs.readFileSync).mockReturnValue('olume-next-user-install-v1:cn');
+    expect(find()).toBeNull();
+    expect(findLinuxUserInstallation(path.join(prefix, current, 'OLUMENextCN'), home, uid))
+      .toEqual({ prefix, current, region: 'cn' });
+    expect(findLinuxUserInstallation(path.join(prefix, current, 'Cindy'), home, uid)).toBeNull();
+    vi.mocked(fs.readFileSync).mockReturnValue('cindy-user-install-v1:global');
+    expect(find()).toBeNull();
+  });
 
   it('checks staging and lock access, allowing an absent lock or previous link', () => {
     expect(find()).toEqual({ prefix, current, region: 'global' });
@@ -94,7 +104,7 @@ describe('Linux user installation preflight', () => {
 
   it.each(['marker contents', 'marker owner', 'current target'])('rejects invalid %s for both identity and update', (invalid) => {
     if (invalid === 'marker contents') vi.mocked(fs.readFileSync).mockReturnValue('not-cindy');
-    if (invalid === 'marker owner') entries.set(path.join(prefix, '.cindy-user-install'), stat('file', uid + 1));
+    if (invalid === 'marker owner') entries.set(path.join(prefix, '.olume-next-user-install'), stat('file', uid + 1));
     if (invalid === 'current target') vi.mocked(fs.readlinkSync).mockReturnValue('releases/another-release');
     expect(recognize()).toBeNull();
     expect(find()).toBeNull();

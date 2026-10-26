@@ -16,7 +16,7 @@ function waitForIo(assertion: () => unknown) {
 const h = vi.hoisted(() => ({
   profile: '',
   appPath: '',
-  name: 'Cindy',
+  name: 'OLUMENext',
   packaged: false,
   makeEnabled: true,
   spawn: vi.fn(),
@@ -87,7 +87,7 @@ beforeEach(async ({ task }) => {
   h.profile = path.join(root, 'profile');
   h.appPath = path.join(root, 'checkout', 'apps', 'desktop');
   Object.defineProperty(process, 'resourcesPath', { value: h.appPath, configurable: true });
-  h.name = 'Cindy';
+  h.name = 'OLUMENext';
   h.packaged = false;
   h.makeEnabled = true;
   h.ready = false;
@@ -136,7 +136,7 @@ beforeEach(async ({ task }) => {
   startup = await import('../versionStartup');
   original = {
     protocol: 1,
-    profile: { userData: h.profile, appName: 'Cindy', region: 'global', passive: false },
+    profile: { userData: h.profile, appName: 'OLUMENext', region: 'global', passive: false },
     executable,
     appPath: h.appPath,
     resources: h.appPath,
@@ -315,12 +315,12 @@ describe('one original version type for Dev and installed Cindy', () => {
   });
   it('preserves the profile keychain identity and rejects a conflicting launch identity', async () => {
     saveOriginal();
-    await writeFile(path.join(h.profile, 'keychain-identity'), 'CindyDev\n');
+    await writeFile(path.join(h.profile, 'keychain-identity'), 'OLUMENextDev\n');
     const first = launchRequest();
     process.argv.push('--cindy-version-profile=' + h.profile, '--cindy-version-launch=' + first.id);
     expect(() => startup.prepareCindyVersionStartup()).toThrow();
     const second = launchRequest({
-      profile: { ...original.profile, appName: 'CindyDev', deviceId: 'dev-test' },
+      profile: { ...original.profile, appName: 'OLUMENextDev', deviceId: 'dev-test' },
     });
     process.argv = [
       process.execPath,
@@ -329,7 +329,7 @@ describe('one original version type for Dev and installed Cindy', () => {
       '--cindy-version-launch=' + second.id,
     ];
     startup.prepareCindyVersionStartup();
-    expect(h.name).toBe('CindyDev');
+    expect(h.name).toBe('OLUMENextDev');
     expect(process.env.XDT_DEVICE_ID_OVERRIDE).toBe('dev-test');
   });
   it('uses the existing instance activation path instead of repeatedly launching the selected personal version', async () => {

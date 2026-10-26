@@ -969,7 +969,7 @@ export function createBotDelegationService(deps: BotDelegationServiceDeps) {
       fromBotName: nameOf(row.requestingBotId),
       toBotId: row.targetBotId,
       // 空目标 = 普通 Cindy 任务;卡片上的对方就叫 Cindy。
-      toBotName: row.targetBotId ? nameOf(row.targetBotId) : 'Cindy',
+      toBotName: row.targetBotId ? nameOf(row.targetBotId) : 'OLUME',
       parentSessionId: row.parentSessionId,
       childSessionId: row.childSessionId,
       objective: row.objective.slice(0, 400),
@@ -2843,7 +2843,7 @@ export function createBotDelegationService(deps: BotDelegationServiceDeps) {
         status: sessionTaskViewStatus(row),
         targetBotName: row.targetBotId
           ? (profileNames.get(row.targetBotId) ?? row.targetBotId)
-          : 'Cindy',
+          : 'OLUME',
         contextRefs: parseStringArray(row.contextRefsJson),
         lineage: parseStringArray(row.lineageJson),
         permissionSnapshot: parseRecord(row.permissionSnapshotJson),

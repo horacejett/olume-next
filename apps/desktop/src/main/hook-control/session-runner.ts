@@ -1324,8 +1324,8 @@ export function createMakerHookSessionRunner(deps: {
           }
           if (handoffMessages.length > 0) {
             replacementHandoff = buildHandoffText(handoffMessages, {
-              fromLabel: 'Cindy',
-              toLabel: 'Cindy',
+              fromLabel: 'OLUME',
+              toLabel: 'OLUME',
             });
           }
         } catch (err) {
@@ -1338,7 +1338,7 @@ export function createMakerHookSessionRunner(deps: {
                   createdAt: startedAt,
                 },
               ],
-              { fromLabel: 'Cindy', toLabel: 'Cindy' },
+              { fromLabel: 'OLUME', toLabel: 'OLUME' },
             );
           }
           log.warn(
