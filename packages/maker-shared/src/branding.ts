@@ -1,3 +1,4 @@
+// OLUME 修改：统一产品展示名（2026-10-27）。
 /**
  * branding — 产品品牌展示名的单一事实源（single source of truth）。
  *
@@ -15,4 +16,4 @@
  */
 
 /** 产品对用户 / LLM 展示的品牌名（唯一规范写法，不要再派生其它变体）。 */
-export const BRAND_NAME = 'Cindy';
+export const BRAND_NAME = 'OLUME';

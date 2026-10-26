@@ -1,3 +1,4 @@
+// OLUME 修改：界面品牌由 appName 统一注入，开源署名单独保留。
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import process from 'node:process';
@@ -48,7 +49,7 @@ const ALLOWED_LEGACY_OCCURRENCES = new Set([
 // ---------------------------------------------------------------------------
 
 const LOCALE_FILE_RE = /^apps\/desktop\/src\/renderer\/i18n\/locales\/[^/]+\/common\.json$/;
-const LOCALE_BRAND_RE = /XDMaker|XD Maker|xdt-maker/;
+const LOCALE_BRAND_RE = /XDMaker|XD Maker|xdt-maker|\bCindy\b|\bCINDY\b/;
 /**
  * key 级豁免:当前为空。历史豁免均已随 2026-07 品牌翻转清退:
  *  - openForLoginHint(Chrome 受管 profile 显示名)→ profile 已翻 Cindy,文案同步;
@@ -56,7 +57,7 @@ const LOCALE_BRAND_RE = /XDMaker|XD Maker|xdt-maker/;
  * 若未来需要新豁免,按完整 key 路径精确匹配——不能只按末段 key 名,否则任意
  * 嵌套下同名 key 都会被静默放过。
  */
-const LOCALE_EXEMPT_KEY_PATHS = new Set([]);
+const LOCALE_EXEMPT_KEY_PATHS = new Set(['settings.about.openSourceAttribution']);
 function collectLocaleViolations(file, node, path, out) {
   if (typeof node === 'string') {
     if (!LOCALE_BRAND_RE.test(node)) return;

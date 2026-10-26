@@ -1,3 +1,4 @@
+// OLUME 修改：反馈路由到本项目。
 /**
  * 「我的 Issue」列表的跨进程契约。
  *
@@ -15,7 +16,7 @@
  */
 
 /** 反馈仓 —— 与 githubUserIssueSubmitter 的 FEEDBACK_REPOSITORY 同一个仓。 */
-export const MY_ISSUES_REPOSITORY = { owner: 'makecindy', repo: 'cindy' } as const;
+export const MY_ISSUES_REPOSITORY = { owner: 'horacejett', repo: 'olume-next' } as const;
 
 /**
  * 列表项的链接**一律由 issue 号派生**,不采纳任何来源给的原值。

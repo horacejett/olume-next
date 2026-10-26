@@ -16,7 +16,7 @@
 | Bot 生命周期、工作区与记忆 | apps/desktop/src/main/maker-ipc/botLifecycleService.ts、botWorkspaceRuntime.ts、botMemoryService.ts 及 __tests__ | 同路径 | direct-port | 未实测，不改编排 |
 | Bot 委派与恢复 | botDelegationService.ts、botDelegationLifecycle.ts、botRuntimeRestore.ts（上述目录） | 同路径 | direct-port | 待定向测试 |
 | 主进程 / preload / renderer / 本地数据库 | apps/desktop/src/{main,preload,renderer}、drizzle | 同路径 | direct-port | 保留架构和历史 migration |
-| 品牌显示与系统身份 | packages/maker-shared/src/{branding,brandIdentity}.ts | 同路径 | not-started | 需独立数据和协议身份 |
+| 品牌显示与系统身份 | packages/maker-shared/src/{branding,brandIdentity}.ts | 同路径 | adapted-port | 18 项身份测试 + 22 项钥匙串恢复测试通过；独立目录，不继承原应用 legacy 身份 |
 | 登录 / 续期 / 凭证存储 | packages/auth-client/src/{client,types}.ts、apps/desktop/src/main/authManager.ts | 同路径与新增服务 | not-started | 先读完整入口与错误恢复 |
 | 端点选择 / 缓存 / 镜像 | config/endpoint*.json、main/{clientEndpointsService,endpointManifestLoader,endpointManifestCache}.ts | 同路径 | not-started | 不能遗留上游远程覆盖 |
 | 更新与分发 | apps/desktop/forge.config.ts、main/updateService.ts、cindy-updater | 同路径 | not-started | 独立发布通道；真机未授权 |
@@ -32,3 +32,15 @@
 ## 验证记录
 
 初始化：源码 checkout 成功，尚未安装全部依赖，尚未运行应用或上游测试。真实应用测试由维护者决定；此限制覆盖旧工作区规则中的强制真机条款。
+
+### 品牌批次验证
+
+- `pnpm exec vitest run --root .codex-audit/upstream-brand`：锁定版本的 branding / brandIdentity 原文件及测试，18/18 通过（0.20 秒）。
+- `pnpm --filter @cindy/maker-shared exec vitest run src/__tests__/brandIdentity.test.ts`：18/18 通过（0.17 秒）。
+- `pnpm --filter desktop exec vitest run src/main/__tests__/devKeychainName.test.ts src/renderer/__tests__/i18nBrandPlaceholder.test.ts`：23/23 通过（0.75 秒）。
+- `pnpm --filter desktop typecheck`、`pnpm --filter @cindy/maker-shared exec tsc --noEmit`：通过。
+- `pnpm check:i18n`、`pnpm check:i18n-glossary`、`pnpm check:brand-terminology`：通过；术语表原有 18 项待讨论告警未扩大。
+- `git diff --check`：本批差异通过。原始快照存在已有空白格式问题，未为此改写第三方文件。
+- 未启动 Electron、未运行 UI 截图/安装包/真实账户调用；保持维护者规定的验证边界。
+
+与来源的明确分歧：不同区域使用不同可执行文件名以支持并存；新产品所有 legacy 数据导入列表为空。原有 helper 接口与可注入档案保持，回退可按本批 commit 撤销，因未发布不涉及用户迁移。

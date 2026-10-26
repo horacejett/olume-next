@@ -1,8 +1,8 @@
 {
   "name": "@cindy/maker-shared",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
-  "description": "Cindy shared presentation and contract models for desktop and mobile clients. Zero React/Electron/Expo runtime dependencies.",
+  "description": "OLUME shared presentation and contract models for desktop and mobile clients.",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",

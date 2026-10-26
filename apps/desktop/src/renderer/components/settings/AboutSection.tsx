@@ -1,3 +1,4 @@
+// OLUME 修改：自有联系入口和简洁的开源声明（2026-10-27）。
 /**
  * AboutSection — Settings → About tab content.
  *
@@ -55,26 +56,34 @@ const INITIAL: AgentVersionState = {
   checkedAt: null,
 };
 
-const DESKTOP_SOCIAL_LINKS = [
+/** 仅展示已确认归属于 OLUME 的社交入口。 */
+interface DesktopSocialLink {
+  id: 'discord' | 'x' | 'xiaohongshu';
+  labelKey: string;
+  descriptionKey: string;
+  url: string;
+}
+
+const DESKTOP_SOCIAL_LINKS: readonly DesktopSocialLink[] = [
   {
     id: 'discord',
     labelKey: 'settings.about.social.discordLabel',
     descriptionKey: 'settings.about.social.discordDescription',
-    url: 'https://discord.gg/V4yKguac7K',
+    url: '',
   },
   {
     id: 'x',
     labelKey: 'settings.about.social.xLabel',
     descriptionKey: 'settings.about.social.xDescription',
-    url: 'https://x.com/making_cindy',
+    url: '',
   },
   {
     id: 'xiaohongshu',
     labelKey: 'settings.about.social.xiaohongshuLabel',
     descriptionKey: 'settings.about.social.xiaohongshuDescription',
-    url: 'https://xhslink.com/m/XmfveHjLlL',
+    url: '',
   },
-] as const;
+];
 
 function useAgentBinaryVersion(kind: UpdatableAgentKind): { state: AgentVersionState; check: () => void } {
   const [state, setState] = useState<AgentVersionState>(INITIAL);
@@ -359,6 +368,11 @@ export function AboutSection() {
 
       {/* 存储空间(媒体总仓占用 / 清理 / 体检) */}
       <SocialLinksPanel />
+      <p className="mt-5 text-12 text-[var(--settings-section-sublabel)]">
+        <button type="button" onClick={() => void window.electronAPI.openExternal('https://github.com/makecindy/cindy')}>
+          {t('settings.about.openSourceAttribution')}
+        </button>
+      </p>
     </div>
   );
 }
@@ -416,6 +430,8 @@ function LegalLinkRow({ label, url }: { label: string; url: string }) {
 
 function SocialLinksPanel() {
   const { t } = useTranslation();
+  const links = DESKTOP_SOCIAL_LINKS.filter((link) => link.url);
+  if (links.length === 0) return null;
 
   const handleSocialLinkClick = async (url: string) => {
     try {
@@ -435,7 +451,7 @@ function SocialLinksPanel() {
       </h3>
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-2.5">
-        {DESKTOP_SOCIAL_LINKS.map((link) => (
+        {links.map((link) => (
           <button
             className={cn(
               'group flex min-h-[68px] min-w-0 select-none items-center gap-3 rounded-full px-6 py-2.5 text-left',

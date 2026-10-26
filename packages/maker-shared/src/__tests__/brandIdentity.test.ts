@@ -1,3 +1,4 @@
+// OLUME 修改：用系统可观察的身份隔离行为适配原有用例。
 import { describe, expect, it } from 'vitest';
 import { BRAND_NAME } from '../branding.js';
 import {
@@ -53,23 +54,20 @@ describe('BRAND_IDENTITY invariants', () => {
     }
   });
 
-  it('系统身份与数据目录两区互不相同;exe 名两区同值(显示名统一决策)', () => {
-    // userData 目录 / appId 撞名会让两区共库、共系统身份,必须保持分离。
-    // exe 名(安装目录 / .app / 快捷方式)2026-07-26 起 cn/global 同值
-    // 'Cindy':owner 决策显示名统一,放弃文件层双装隔离(见
-    // executableNameByRegion doc)。cdnPrefix 两区共用是 owner 决策:
-    // 发布渠道靠不同 OSS bucket 区分,不靠路径前缀。
-    expect(BRAND_IDENTITY.executableNameByRegion.cn)
-      .toBe(BRAND_IDENTITY.executableNameByRegion.global);
-    expect(BRAND_IDENTITY.userDataDirNameByRegion.cn)
-      .not.toBe(BRAND_IDENTITY.userDataDirNameByRegion.global);
+  it('各区域的安装目录、系统身份与数据目录独立，大小写不敏感系统也不覆盖旧 OLume', () => {
+    const regions = ['cn', 'global', 'dev'] as const;
+    for (const values of [BRAND_IDENTITY.executableNameByRegion, BRAND_IDENTITY.appIdByRegion, BRAND_IDENTITY.userDataDirNameByRegion]) {
+      expect(new Set(Object.values(values).map((value) => value.toLowerCase())).size).toBe(3);
+    }
+    for (const region of regions) {
+      expect(['olume', 'cindy', 'cindyglobal', 'xdt-maker']).not.toContain(brandExecutableName(region).toLowerCase());
+      expect(allUserDataDirNames(region)).toEqual([brandUserDataDirName(region)]);
+    }
   });
 
-  it('cn 区域值 = 基线标量字段(dev / legacy 消费点与 cn 构建同一身份)', () => {
-    expect(BRAND_IDENTITY.executableNameByRegion.cn).toBe(BRAND_IDENTITY.executableName);
-    expect(BRAND_IDENTITY.userDataDirNameByRegion.cn).toBe(
-      BRAND_IDENTITY.userDataDirName,
-    );
+  it('Global 默认身份与 package productName / 钥匙串基线一致', () => {
+    expect(brandExecutableName()).toBe(BRAND_IDENTITY.executableName);
+    expect(brandUserDataDirName()).toBe(BRAND_IDENTITY.userDataDirName);
   });
 
   it('scheme 符合 RFC 3986(字母开头,字母/数字/+/-/. 组成)且主 scheme 不在 legacy 里', () => {
@@ -97,10 +95,10 @@ describe('BRAND_IDENTITY invariants', () => {
     );
   });
 
-  it('身份翻转后 legacy 数组必须携带 xdt-maker 旧值(兼容锚,只增不减)', () => {
-    expect(BRAND_IDENTITY.legacySchemes).toContain('xdt-maker');
-    expect(BRAND_IDENTITY.legacyUserDataDirNames).toContain('xdt-maker');
-    expect(BRAND_IDENTITY.legacyDbFilePrefixes).toContain('xdt-maker');
+  it('新产品不认领其他应用的协议、数据库或历史数据目录', () => {
+    expect(BRAND_IDENTITY.legacySchemes).toEqual([]);
+    expect(BRAND_IDENTITY.legacyUserDataDirNames).toEqual([]);
+    expect(BRAND_IDENTITY.legacyDbFilePrefixes).toEqual([]);
   });
 
   it('档案与内嵌数组已冻结,消费方无法运行时篡改', () => {
@@ -131,48 +129,48 @@ describe('区域解析与派生', () => {
     expect(resolveCindyRegion('cn')).toBe('cn');
     expect(resolveCindyRegion('global')).toBe('global');
     expect(resolveCindyRegion('GLOBAL')).toBe('global');
-    expect(() => resolveCindyRegion('us')).toThrow(/Invalid Cindy region/);
+    expect(() => resolveCindyRegion('us')).toThrow(/Invalid OLUME region/);
   });
 
   it('brandAppId / brandBundleIdPrefix 按区域取值,默认 global', () => {
     expect(DEFAULT_CINDY_REGION).toBe('global');
-    expect(brandAppId()).toBe('com.xd.cindy');
-    expect(brandAppId('global')).toBe('com.xd.cindy');
-    expect(brandBundleIdPrefix('cn')).toBe('com.xd.cindycn');
-    expect(brandBundleIdPrefix('global')).toBe('com.xd.cindy');
+    expect(brandAppId()).toBe('com.olume.next');
+    expect(brandAppId('global')).toBe('com.olume.next');
+    expect(brandBundleIdPrefix('cn')).toBe('com.olume.next.cn');
+    expect(brandBundleIdPrefix('global')).toBe('com.olume.next');
   });
 
   it('brandExecutableName / brandUserDataDirName 按区域取值,默认 global', () => {
-    expect(brandExecutableName()).toBe('Cindy');
-    // global 与 cn 同值(2026-07-26 显示名统一决策);dev 仍独立。
-    expect(brandExecutableName('global')).toBe('Cindy');
-    expect(brandExecutableName('dev')).toBe('CindyDev');
-    expect(brandUserDataDirName()).toBe('CindyGlobal');
-    expect(brandUserDataDirName('global')).toBe('CindyGlobal');
-    expect(brandUserDataDirName('cn')).toBe('Cindy');
+    expect(brandExecutableName()).toBe('OLUMENext');
+    // 文件名独立，用户可见展示名共用 BRAND_NAME。
+    expect(brandExecutableName('global')).toBe('OLUMENext');
+    expect(brandExecutableName('dev')).toBe('OLUMENextDev');
+    expect(brandUserDataDirName()).toBe('OLUMENext');
+    expect(brandUserDataDirName('global')).toBe('OLUMENext');
+    expect(brandUserDataDirName('cn')).toBe('OLUMENextCN');
   });
 });
 
 describe('派生 helper', () => {
   it('allDeepLinkSchemes 主 scheme 恒为首位且包含全部 legacy', () => {
-    expect(allDeepLinkSchemes()).toEqual(['cindy', 'xdt-maker']);
+    expect(allDeepLinkSchemes()).toEqual(['olume-next']);
   });
 
   it('allUserDataDirNames 本区域目录名恒为首位 + 全部历史值,且不含另一区域', () => {
-    expect(allUserDataDirNames()).toEqual(['CindyGlobal']);
-    expect(allUserDataDirNames('cn')).toEqual(['Cindy', 'xdt-maker']);
+    expect(allUserDataDirNames()).toEqual(['OLUMENext']);
+    expect(allUserDataDirNames('cn')).toEqual(['OLUMENextCN']);
     // global 的匹配集不含 cn 的 Cindy / xdt-maker：orphan-reaper 按路径认领
     // 进程，跨区域匹配会误杀另一个安装的进程。
-    expect(allUserDataDirNames('global')).toEqual(['CindyGlobal']);
+    expect(allUserDataDirNames('global')).toEqual(['OLUMENext']);
   });
 
-  it('legacyBrandUserDataDirNames 只返回品牌翻转前的共享 mToc 来源', () => {
-    expect(legacyBrandUserDataDirNames()).toEqual(['xdt-maker']);
+  it('新项目不提供跨应用 mToc 导入来源', () => {
+    expect(legacyBrandUserDataDirNames()).toEqual([]);
   });
 
-  it('dialogue cwd 迁移来源按区域保留旧品牌目录', () => {
+  it('新项目各区域均不改写旧应用的 dialogue cwd', () => {
     expect(legacyDialogueUserDataDirNames()).toEqual([]);
-    expect(legacyDialogueUserDataDirNames('cn')).toEqual(['xdt-maker']);
+    expect(legacyDialogueUserDataDirNames('cn')).toEqual([]);
     expect(legacyDialogueUserDataDirNames('global')).toEqual([]);
     expect(legacyDialogueUserDataDirNames('dev')).toEqual([]);
   });

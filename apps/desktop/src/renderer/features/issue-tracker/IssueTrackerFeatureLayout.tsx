@@ -1,3 +1,4 @@
+// OLUME 修改：使用本项目链接。
 import { Button } from '@/components/ui/button';
 import { GithubConnectButton } from '@/features/cc-agent/GithubConnectButton';
 /**
@@ -39,7 +40,7 @@ import { useMyIssues } from './hooks/useMyIssues';
 import { canTrustEmptyList, selectMyIssuesNotices } from './lib/myIssuesNotices';
 import { prefillIssueCommandDraft } from './lib/startIssueChat';
 
-const GITHUB_ISSUES_URL = 'https://github.com/makecindy/cindy/issues';
+const GITHUB_ISSUES_URL = 'https://github.com/horacejett/olume-next/issues';
 
 export function IssueTrackerFeatureLayout() {
   const { t } = useTranslation();
