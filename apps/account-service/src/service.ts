@@ -110,7 +110,7 @@ export function createAccountService(options: {
   function limit(key: string, maximum: number): void {
     const entry = limits.get(key) ?? { count: 0, until: now() + 10 * 60_000 };
     if (entry.count >= maximum || limits.size >= 10_000)
-      throw new ServiceError("RATE_LIMITED", 429);
+      throw new ServiceError("RATE_LIMITED", 429, 600);
     entry.count++;
     limits.set(key, entry);
   }
@@ -400,7 +400,8 @@ export function createAccountService(options: {
         { error: { code: failure.code, message: failure.code } },
         failure.status,
       );
-      if (failure.status === 429) response.headers.set("Retry-After", "600");
+      if (failure.status === 429 && failure.retryAfter !== undefined)
+        response.headers.set("Retry-After", String(failure.retryAfter));
       return response;
     }
   };

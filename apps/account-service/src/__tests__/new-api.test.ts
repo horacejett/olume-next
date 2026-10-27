@@ -251,6 +251,77 @@ describe("New API 适配合同", () => {
       requestCount: 3,
     });
   });
+
+  it.each([
+    { error: { code: 123, message: "PRIVATE_DETAIL" } },
+    "<html>PRIVATE_DETAIL</html>",
+    { error: { code: "insufficient_user_quota", message: "x".repeat(16_384) } },
+  ])("无法识别或过大的错误正文降级，不猜测额度原因", async (body) => {
+    const adapter = createNewApiAdapter({
+      baseUrl,
+      region: "cn",
+      fetch: async () => new Response(
+        typeof body === "string" ? body : JSON.stringify(body),
+        { status: 403 },
+      ),
+    });
+    await expect(adapter.infer(
+      account,
+      new Request("https://account.example.invalid/gateway/v1/messages", {
+        method: "POST", body: "{}",
+      }),
+      "/v1/messages",
+    )).rejects.toMatchObject({
+      code: "GATEWAY_ACCESS_DENIED", message: "GATEWAY_ACCESS_DENIED", status: 403,
+    });
+  });
+
+  it("Claude 错误类型同样只接受已核验的额度代码", async () => {
+    const adapter = createNewApiAdapter({
+      baseUrl,
+      region: "cn",
+      fetch: async () => Response.json({
+        error: { type: "insufficient_user_quota", message: "PRIVATE_DETAIL" },
+      }, { status: 403 }),
+    });
+    await expect(adapter.infer(
+      account,
+      new Request("https://account.example.invalid/gateway/v1/messages", {
+        method: "POST", body: "{}",
+      }),
+      "/v1/messages",
+    )).rejects.toMatchObject({ code: "INSUFFICIENT_QUOTA", status: 403 });
+  });
+
+  it("错误流未结束时按有界等待释放连接并返回通用错误", async () => {
+    vi.useFakeTimers();
+    try {
+      let signalRead!: () => void;
+      const reading = new Promise<void>((resolve) => { signalRead = resolve; });
+      const cancel = vi.fn();
+      const adapter = createNewApiAdapter({
+        baseUrl,
+        region: "cn",
+        fetch: async () => new Response(new ReadableStream<Uint8Array>({
+          pull: signalRead,
+          cancel,
+        }), { status: 503 }),
+      });
+      const failure = expect(adapter.infer(
+        account,
+        new Request("https://account.example.invalid/gateway/v1/messages", {
+          method: "POST", body: "{}",
+        }),
+        "/v1/messages",
+      )).rejects.toMatchObject({ code: "INFERENCE_FAILED", status: 503 });
+      await reading;
+      await vi.advanceTimersByTimeAsync(1000);
+      await failure;
+      expect(cancel).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 it.each([
