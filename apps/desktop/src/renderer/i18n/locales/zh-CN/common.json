@@ -17027,5 +17027,11 @@
     "taskSource": "[任务来源] 本任务由伙伴发起。",
     "taskId": "任务 ID：",
     "contextReferences": "参考资料："
+  },
+  "cloudServiceAvailability": {
+    "loginTitle": "登录服务尚未配置",
+    "localAlternative": "你仍可在本机使用伙伴和自配模型。",
+    "profileUnavailable": "云端资料保存尚未开通。你的修改未保存，原有资料不受影响。",
+    "billingTitle": "账单与支付服务尚未开通"
   }
 }

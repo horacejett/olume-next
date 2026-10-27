@@ -93,6 +93,14 @@ describe('manifestService cache channel identity', () => {
     clearCachedManifest();
   });
 
+  it.each(['', '   '])('CDN 未配置时不请求更新清单或 beta 探测 (%j)', async (endpoint) => {
+    getClientEndpoint.mockReturnValue(endpoint);
+    const service = await import('../manifestService');
+    expect(await service.fetchManifest()).toBeNull();
+    expect(await service.probeBetaManifest()).toBe(false);
+    expect(netRequest).not.toHaveBeenCalled();
+  });
+
   it('discards a cached release manifest after the shared channel switches to beta', async () => {
     mockManifestResponse(RELEASE_MANIFEST);
     const service = await import('../manifestService');

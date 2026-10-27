@@ -17027,5 +17027,11 @@
     "taskSource": "[작업 출처] 파트너가 시작한 작업입니다.",
     "taskId": "작업 ID:",
     "contextReferences": "참고 자료:"
+  },
+  "cloudServiceAvailability": {
+    "loginTitle": "로그인 서비스가 설정되지 않았습니다",
+    "localAlternative": "이 컴퓨터에서 동료와 직접 설정한 모델을 계속 사용할 수 있습니다.",
+    "profileUnavailable": "클라우드 프로필 저장은 아직 제공되지 않습니다. 변경 사항은 저장되지 않았으며 기존 프로필은 유지됩니다.",
+    "billingTitle": "청구 및 결제 서비스는 아직 제공되지 않습니다"
   }
 }

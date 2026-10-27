@@ -193,6 +193,9 @@ export function createCredentialsSync(deps: CredentialsSyncDeps): CredentialsSyn
         deps.log?.info('model-access disabled on server, falling back to manual key flow');
         return setStatusIfFresh(myEpoch, 'disabled');
       }
+      if (e.code === 'UNSUPPORTED_CAPABILITY') {
+        return setStatusIfFresh(myEpoch, 'unsupported', e.code);
+      }
       if (e.statusCode === 403 || e.code === 'ORG_NOT_SUPPORTED') {
         deps.log?.info('org not supported by model-access, xd provider unavailable');
         return setStatusIfFresh(myEpoch, 'unsupported');

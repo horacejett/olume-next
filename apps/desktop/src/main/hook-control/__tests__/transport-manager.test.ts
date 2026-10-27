@@ -156,6 +156,18 @@ function makeManager(
   });
 }
 
+it.each(['', '   '])('Slack 未配置地址时不创建传输或重连 (%j)', (url) => {
+  const createTransport = vi.fn((_opts: HookTransportOpts) => ({ send: () => true, dispose: vi.fn() }));
+  const manager = makeManager(memoryStore({ url }), { createTransport });
+  try {
+    manager.sync();
+    expect(createTransport).not.toHaveBeenCalled();
+    expect(manager.snapshot()).toMatchObject({ status: 'error', lastError: 'slack service is not configured' });
+  } finally {
+    manager.dispose();
+  }
+});
+
 /** server 侧帧收集器: 逐帧 parse, 按需等待某类型消息。 */
 function collectFrames(sock: ServerSocket) {
   const frames: HookMessage[] = [];

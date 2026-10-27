@@ -17027,5 +17027,11 @@
     "taskSource": "[任務來源] 本任務由夥伴發起。",
     "taskId": "任務 ID：",
     "contextReferences": "參考資料："
+  },
+  "cloudServiceAvailability": {
+    "loginTitle": "登入服務尚未設定",
+    "localAlternative": "你仍可在本機使用夥伴和自訂模型。",
+    "profileUnavailable": "雲端個人資料儲存尚未開通。你的修改未儲存，原有資料不受影響。",
+    "billingTitle": "帳單與付款服務尚未開通"
   }
 }

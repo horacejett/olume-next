@@ -21,7 +21,7 @@ const i18n = createInstance();
 void i18n.init({
   lng: 'en',
   initAsync: false,
-  interpolation: { escapeValue: false },
+  interpolation: { escapeValue: false, defaultVariables: { appName: 'OLUME' } },
   resources: Object.fromEntries(
     Object.entries(invoiceLocales).map(([locale, resource]) => [locale, { translation: resource }]),
   ),
@@ -429,6 +429,19 @@ describe('BillingPage remote catalog rendering', () => {
         openExternal: vi.fn(),
       },
     });
+  });
+
+  it('账单服务未开通时不展示支付入口或回退请求', async () => {
+    const unavailable = async () => { throw new Error('[UNSUPPORTED_CAPABILITY] Service unavailable'); };
+    window.electronAPI.billing.getCreditUsage = vi.fn(unavailable);
+    window.electronAPI.billing.getCatalog = vi.fn(unavailable);
+    window.electronAPI.billing.getCurrentSubscription = vi.fn(unavailable);
+    render(<BillingPage />);
+    expect(await screen.findByText('cloudServiceAvailability.billingTitle')).toBeTruthy();
+    expect(screen.getByText('cloudServiceAvailability.localAlternative')).toBeTruthy();
+    expect(window.electronAPI.billing.getBalance).not.toHaveBeenCalled();
+    expect(screen.queryByText('billing.actions.refreshCatalog')).toBeNull();
+    expect(checkout.startTopup).not.toHaveBeenCalled();
   });
 
   it('shows the server ledger total and all three balance pools', async () => {
@@ -3331,13 +3344,12 @@ describe('BillingPage order history', () => {
         .mockResolvedValueOnce({ success: false })
         .mockResolvedValueOnce({ success: true });
       uiMocks.confirm.mockResolvedValueOnce(true);
-      const policy = resources.billing.orders.invoice.personalInvoicePolicy.replace(
-        /<\/?strong>/g,
-        '',
-      );
+      const policy = resources.billing.orders.invoice.personalInvoicePolicy
+        .replace(/<\/?strong>/g, '')
+        .replace('{{appName}}', 'OLUME');
       if (locale === 'zh-CN') {
         expect(policy).toBe(
-          'Cindy 个人版充值默认开具个人抬头发票，抬头可填写姓名或“个人”。如需开具企业抬头发票用于公司报销，请提供加盖公司公章的报销说明，并在说明中注明开票抬头。',
+          'OLUME 个人版充值默认开具个人抬头发票，抬头可填写姓名或“个人”。如需开具企业抬头发票用于公司报销，请提供加盖公司公章的报销说明，并在说明中注明开票抬头。',
         );
       }
 

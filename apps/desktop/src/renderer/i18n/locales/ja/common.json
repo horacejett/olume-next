@@ -17027,5 +17027,11 @@
     "taskSource": "[タスクの出典] このタスクはパートナーが開始しました。",
     "taskId": "タスク ID：",
     "contextReferences": "参考資料："
+  },
+  "cloudServiceAvailability": {
+    "loginTitle": "ログインサービスが未設定です",
+    "localAlternative": "このコンピューターで仲間や自分で設定したモデルを引き続き利用できます。",
+    "profileUnavailable": "クラウドへのプロフィール保存は未提供です。変更は保存されず、既存のプロフィールは維持されます。",
+    "billingTitle": "請求と支払いのサービスは未提供です"
   }
 }

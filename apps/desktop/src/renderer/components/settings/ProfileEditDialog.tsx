@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
+import { extractIpcError } from '@/utils/ipcError';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { BotPortraitPicker } from '@/features/bots/BotPortraitPicker';
 
@@ -73,6 +74,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
   const [avatarDraft, setAvatarDraftState] = useState<AvatarDraft>({ type: 'keep' });
   const [cropSession, setCropSessionState] = useState<CropSession | null>(null);
   const [saving, setSaving] = useState(false);
+  const [serviceUnavailable, setServiceUnavailable] = useState(false);
   // Radix AlertDialog.Action 在点击的同一事件里**同步**触发 onOpenChange(false),
   // 彼时 setSaving(true) 还没重渲染、闭包里的 saving 仍是 false——守卫必须走 ref
   // 才拦得住(同款踩坑与修法见 WindowControls.tsx 的 closingRef)。
@@ -156,6 +158,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
       return;
     }
     setStepSwitched(false);
+    setServiceUnavailable(false);
     let stale = false;
     void window.electronAPI
       .profileGetState()
@@ -256,6 +259,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
     if (!state || savingRef.current) return;
     savingRef.current = true; // await 之前同步置位,拦住 Radix Action 的同步关闭
     setSaving(true);
+    setServiceUnavailable(false);
     try {
       const trimmed = name.trim();
       const draft = draftRef.current;
@@ -269,10 +273,13 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
       savingRef.current = false;
       setSaving(false);
       onOpenChange(false);
-    } catch {
+    } catch (error) {
       savingRef.current = false;
       setSaving(false);
-      toast.error(t('settings.userProfile.edit.saveFailed'));
+      const unavailable = extractIpcError(error)?.code === 'UNSUPPORTED_CAPABILITY';
+      setServiceUnavailable(unavailable);
+      toast.error(t(unavailable ? 'cloudServiceAvailability.profileUnavailable'
+        : 'settings.userProfile.edit.saveFailed'));
     }
   }, [state, name, onOpenChange, t]);
 
@@ -340,6 +347,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
       open={open}
       onOpenChange={handleOpenChange}
       title={t('settings.userProfile.edit.title')}
+      description={serviceUnavailable ? t('cloudServiceAvailability.profileUnavailable') : undefined}
       confirmText={t('settings.userProfile.edit.save')}
       cancelText={t('settings.userProfile.edit.cancel')}
       autoFocusConfirm

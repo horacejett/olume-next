@@ -388,7 +388,13 @@ export function BillingSettingsSection({ accountId }: { accountId: string | null
     try {
       setCreditUsage(await billingApi.getCreditUsage());
       setBalance(null);
-    } catch {
+    } catch (error) {
+      if (extractIpcError(error)?.code === 'UNSUPPORTED_CAPABILITY') {
+        setCreditUsage(null);
+        setBalance(null);
+        setBalanceError('NOT_SUPPORTED');
+        return;
+      }
       try {
         setBalance(await billingApi.getBalance());
         setCreditUsage(null);
@@ -1079,6 +1085,14 @@ export function BillingSettingsSection({ accountId }: { accountId: string | null
     planChange.close();
     setPlanChangeTargetOpen(true);
   };
+
+  if (balanceError === 'NOT_SUPPORTED') {
+    return <StateCard
+      icon={<CreditCard size={22} />}
+      title={t('cloudServiceAvailability.billingTitle')}
+      description={t('cloudServiceAvailability.localAlternative')}
+    />;
+  }
 
   return (
     <>

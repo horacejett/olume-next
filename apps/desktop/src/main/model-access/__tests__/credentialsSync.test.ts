@@ -146,6 +146,15 @@ describe('credentialsSync', () => {
     expect(retried.state).toBe('ok');
   });
 
+  it('未配置的服务是 unsupported 终态，不进入网络退避重试', async () => {
+    const h = makeHarness();
+    h.fetchMock.mockRejectedValue(serverError('UNSUPPORTED_CAPABILITY', 0));
+    expect((await h.sync.sync()).state).toBe('unsupported');
+    await h.sync.sync();
+    expect(h.fetchMock).toHaveBeenCalledOnce();
+    expect(h.written).toEqual([]);
+  });
+
   it('403 ORG_NOT_SUPPORTED → unsupported 终态,不重试', async () => {
     const h = makeHarness();
     h.fetchMock.mockRejectedValue(serverError('ORG_NOT_SUPPORTED', 403));

@@ -17081,5 +17081,11 @@
     "taskSource": "[Task source] A companion started this task.",
     "taskId": "Task ID:",
     "contextReferences": "Context references:"
+  },
+  "cloudServiceAvailability": {
+    "loginTitle": "Sign-in service is not configured",
+    "localAlternative": "You can still use teammates and your own models on this computer.",
+    "profileUnavailable": "Cloud profile saving is not available. Your changes were not saved; your existing profile is unchanged.",
+    "billingTitle": "Billing and payments are not available"
   }
 }
