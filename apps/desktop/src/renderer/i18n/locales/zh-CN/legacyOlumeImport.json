@@ -112,6 +112,7 @@
       "weekly": "每周{{weekday}} {{time}}",
       "monthly": "每月 {{day}} 日 {{time}} · 不足该日取月末",
       "interval": "每隔 {{minutes}} 分钟（从执行完成后计时）",
+      "intervalWindow": "每隔 {{minutes}} 分钟（以每日窗口起点对齐）",
       "once": "一次性 · {{date}}（绝对时间）"
     },
     "weekdays": {

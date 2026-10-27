@@ -102,6 +102,33 @@ it('改名后的草稿显示修改状态并移除撤销动作', async () => {
     name: 'My schedule',
   });
 });
+it('窗口间隔显示窗口锚点，无约束间隔才显示完成后计时，窗口仍需复核', async () => {
+  const interval = {
+    ...first,
+    rule: { ...first.rule!, kind: 'interval' as const, intervalMinutes: 30 },
+  };
+  const windowed = {
+    ...interval,
+    key: 'automation:2',
+    reasons: ['window' as const],
+    rule: { ...interval.rule, activeWindowStart: '09:00', activeWindowEnd: '18:00' },
+  };
+  const request = vi.fn<LegacyOlumeImportApi['request']>(async () => ({
+    ok: true,
+    scheduleDrafts: [],
+  }));
+  render(
+    <LegacyOlumeScheduleDrafts api={{ request }} token="token" candidates={[interval, windowed]} />,
+  );
+  await waitFor(() => expect(request).toHaveBeenCalledWith({ action: 'list-schedules' }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'schedules.timezone' }), {
+    target: { value: 'UTC' },
+  });
+  expect(screen.getAllByText('schedules.kinds.interval')).toHaveLength(1);
+  expect(screen.getByText('schedules.kinds.intervalWindow')).toBeTruthy();
+  expect(screen.getByText('schedules.reasons.window')).toBeTruthy();
+  expect(screen.getAllByText('schedules.compatible')).toHaveLength(1);
+});
 it('owner 切换丢弃迟到列表，A→B→A 的旧组件不能提交', async () => {
   let resolve!: (reply: LegacyImportReply) => void;
   const request = vi.fn<LegacyOlumeImportApi['request']>(

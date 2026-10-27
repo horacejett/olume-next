@@ -112,6 +112,7 @@
       "weekly": "매주 {{weekday}} {{time}}",
       "monthly": "매월 {{day}}일 {{time}} · 해당 날짜가 없으면 월말",
       "interval": "실행 완료 후 {{minutes}}분 간격",
+      "intervalWindow": "매일 실행 시간대 시작을 기준으로 {{minutes}}분 간격",
       "once": "한 번 · {{date}} (절대 시각)"
     },
     "weekdays": {

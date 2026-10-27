@@ -112,6 +112,7 @@
       "weekly": "毎週{{weekday}} {{time}}",
       "monthly": "毎月 {{day}} 日 {{time}} · 該当日がなければ月末",
       "interval": "実行完了から {{minutes}} 分ごと",
+      "intervalWindow": "毎日の実行時間帯の開始を基準に {{minutes}} 分ごと",
       "once": "1 回のみ · {{date}}（絶対時刻）"
     },
     "weekdays": {

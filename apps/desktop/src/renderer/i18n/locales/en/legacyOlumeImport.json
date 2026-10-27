@@ -112,6 +112,7 @@
       "weekly": "Every {{weekday}} at {{time}}",
       "monthly": "Day {{day}} at {{time}} each month · clamp to month end",
       "interval": "Every {{minutes}} minutes after execution finishes",
+      "intervalWindow": "Every {{minutes}} minutes, aligned to the daily window start",
       "once": "Once · {{date}} (absolute time)"
     },
     "weekdays": {
