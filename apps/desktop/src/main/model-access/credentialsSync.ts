@@ -86,6 +86,10 @@ export interface CredentialsSyncDeps {
 
 export interface CredentialsSync {
   getStatus(): ModelAccessStatus;
+  /** 显式重新绑定期间阻止同步/轮换，并作废旧响应及 endpoint。 */
+  suspend(): void;
+  /** 仅解除暂停；调用方随后复用 retry 拉取当前凭据。 */
+  resume(): void;
   /**
    * 登录触发的同步(fire-and-forget 语义,返回的 Promise 仅供测试/重试入口等待)。
    * unsupported 终态下不再发起(切换账号会先经 handleAuthChange 复位)。
@@ -143,6 +147,7 @@ export function createCredentialsSync(deps: CredentialsSyncDeps): CredentialsSyn
    * 都以发起时捕获的世代为闸——旧身份的在途请求在世代变更后一律作废。
    */
   let epoch = 0;
+  let suspended = false;
   /** 在途同步所属的世代;世代变更后旧 inflight 不再被复用。 */
   let inflightEpoch = -1;
   /** 当前登录身份(handleAuthChange 维护),null = 未登录/未知。 */
@@ -256,6 +261,7 @@ export function createCredentialsSync(deps: CredentialsSyncDeps): CredentialsSyn
   }
 
   function startSync(silent = false): Promise<ModelAccessStatus> {
+    if (suspended) return Promise.resolve(status);
     // 只复用**同世代**的在途请求;旧世代 inflight 会因世代闸自行作废,
     // 这里直接为当前账号发起新一轮(短暂并行无害,旧轮零写盘)。
     if (inflight && inflightEpoch === epoch) {
@@ -274,6 +280,13 @@ export function createCredentialsSync(deps: CredentialsSyncDeps): CredentialsSyn
   }
 
   return {
+    suspend() {
+      epoch++;
+      suspended = true;
+      deps.store.clear();
+      setStatus('idle');
+    },
+    resume() { suspended = false; },
     getStatus() {
       return status;
     },
@@ -301,8 +314,13 @@ export function createCredentialsSync(deps: CredentialsSyncDeps): CredentialsSyn
 
     async rotate() {
       // rotate 不与 sync 合并:等待在途同步完成后执行,语义上必须真的轮换。
-      if (inflight) await inflight.catch(() => undefined);
       const myEpoch = epoch;
+      if (inflight) await inflight.catch(() => undefined);
+      if (suspended || myEpoch !== epoch) {
+        throw Object.assign(new Error('凭据同步已暂停或账号已变更'), {
+          code: 'STALE_ACCOUNT', statusCode: 0,
+        });
+      }
       const payload = await deps.rotateCredentials(); // 失败原样抛给 IPC 层映射
       if (myEpoch !== epoch) {
         // 轮换响应归属旧账号(期间登出/换号),不落盘。
@@ -332,6 +350,7 @@ export function createCredentialsSync(deps: CredentialsSyncDeps): CredentialsSyn
         ) {
           // runtime refresh 换号或同账号跨区(均可能不经过登出):作废旧请求与终态。
           epoch++;
+          suspended = false;
         }
         if (userId !== null) currentUserId = userId;
         if (realm !== null) currentRealm = realm;
@@ -339,6 +358,7 @@ export function createCredentialsSync(deps: CredentialsSyncDeps): CredentialsSyn
       } else {
         // 登出/会话失效:复位状态机(含 unsupported 终态),不动本地 key/元数据。
         epoch++;
+        suspended = false;
         currentUserId = null;
         currentRealm = null;
         setStatus('idle');

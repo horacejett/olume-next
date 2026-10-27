@@ -44,6 +44,7 @@ vi.mock('../../secrets/providerSecretStore.js', () => ({
   getProviderSecretStore: () => ({
     get: (id: string) => host.keys.get(`${host.owner}:${id}`) ?? null,
     set: (id: string, key: string) => { host.keys.set(`${host.owner}:${id}`, key); return true; },
+    remove: (id: string) => { host.keys.delete(`${host.owner}:${id}`); return { success: true }; },
   }),
   byokSnapshotSecretIo: { read: () => null, write: () => true },
 }));
@@ -70,7 +71,7 @@ vi.mock('../../security/trustedAppRenderer.js', () => ({ assertTrustedAppRendere
 import { createDesktopAuthClient } from '../../authServiceClient';
 import { getAuthState } from '../../authManager';
 import { getAppCapabilities } from '../../appCapabilities';
-import { getModelAccessStatus, initModelAccess, refreshXdGatewayModels, resetModelAccessForTest } from '../index';
+import { getModelAccessStatus, initModelAccess, refreshXdGatewayModels, resetModelAccessForTest, suspendGatewayBindingCredentials, refreshGatewayBindingCredentials } from '../index';
 import { getActiveCatalog, getXdGatewayModels, setCustomProviders, setXdGatewayModels } from '../../maker-host/active-catalog';
 import { inferProviderIdForModel, getProviderRoutingDescriptor } from '../../maker-host/provider-route';
 import { buildUserProvider } from '@cindy/model-providers';
@@ -198,4 +199,59 @@ describe('桌面云账户到模型选择的离线组合链', () => {
     expect(getProviderRoutingDescriptor('xd', 'claude-code', model.id)).toBeNull();
     expect(host.fetch).not.toHaveBeenCalled();
   });
+});
+
+
+describe('绑定提交使用现有模型同步链', () => {
+  it('暂停撤下 key/endpoint/目录，拒绝隐式重试和 rotate；显式恢复获取新 key 和目录', async () => {
+    await login();
+    await vi.waitFor(() => expect(getXdGatewayModels()).toHaveLength(1));
+    suspendGatewayBindingCredentials('fixture-a');
+    expect(host.keys.has('fixture-a:xd')).toBe(false);
+    expect(effectiveXdGatewayBaseUrl()).toBe('');
+    expect(getXdGatewayModels()).toEqual([]);
+    const count = host.fetch.mock.calls.length;
+    publishOwner('fixture-a', 'token-fixture-a');
+    await expect(refreshXdGatewayModels()).rejects.toThrow();
+    expect(host.fetch.mock.calls).toHaveLength(count);
+    const original = host.fetch.getMockImplementation()!;
+    host.fetch.mockImplementation((url: string, init?: RequestInit) => url.endsWith('/credentials')
+      ? json({ endpoint: 'https://new.test.invalid/gateway', apiKey: 'key-rotated' }) : original(url, init));
+    await refreshGatewayBindingCredentials('fixture-a');
+    expect(host.keys.get('fixture-a:xd')).toBe('key-rotated');
+    expect(effectiveXdGatewayBaseUrl()).toBe('https://new.test.invalid/gateway');
+    expect(getXdGatewayModels()).toHaveLength(1);
+    expect(host.fetch.mock.calls.some(([url]) => String(url).endsWith('/rotate'))).toBe(false);
+    expect(host.refreshHosts).toHaveBeenCalled();
+  });
+  it('暂停作废旧凭据响应；旧 owner 不能恢复后来账户', async () => {
+    let finish!: (response: Response) => void;
+    host.fetch.mockImplementation((url: string) => url.endsWith('/credentials')
+      ? new Promise<Response>(resolve => { finish = resolve; }) : json({ schemaVersion: 5, accountTier: 'free', models: [model] }));
+    publishOwner('fixture-a', 'token-fixture-a');
+    suspendGatewayBindingCredentials('fixture-a');
+    finish(json({ endpoint: 'https://old.test.invalid', apiKey: 'key-old' }));
+    await Promise.resolve(); await Promise.resolve();
+    expect(host.keys.size).toBe(0);
+    publishOwner(null);
+    await expect(refreshGatewayBindingCredentials('fixture-a')).rejects.toThrow();
+    expect(host.keys.size).toBe(0);
+  });
+  it('绑定暂停后，旧账号目录结束时排队的补发不能恢复目录', async () => {
+    let finish!: (response: Response) => void;
+    const original = host.fetch.getMockImplementation()!;
+    host.fetch.mockImplementation((url: string, init?: RequestInit) => url.includes('/models')
+      ? new Promise<Response>(resolve => { finish = resolve; }) : original(url, init));
+    await login();
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+    publishOwner('fixture-b', 'token-fixture-b');
+    await vi.waitFor(() => expect(getModelAccessStatus().state).toBe('ok'));
+    suspendGatewayBindingCredentials('fixture-b');
+    finish(json({ schemaVersion: 5, accountTier: 'free', models: [model] }));
+    await new Promise(resolve => setImmediate(resolve));
+    expect(host.fetch.mock.calls.filter(([url]) => String(url).includes('/models'))).toHaveLength(1);
+    expect(getXdGatewayModels()).toEqual([]);
+    expect(getModelAccessStatus().state).toBe('idle');
+  });
+
 });
