@@ -30,7 +30,7 @@
 | --- | --- | --- | --- | --- |
 | Bot 生命周期、工作区与记忆 | apps/desktop/src/main/maker-ipc/botLifecycleService.ts、botWorkspaceRuntime.ts、botMemoryService.ts 及 __tests__ | 同路径 | direct-port | 未实测，不改编排 |
 | Bot 委派与恢复 | botDelegationService.ts、botDelegationLifecycle.ts、botRuntimeRestore.ts（上述目录） | 同路径 | direct-port | 595 项数据库链路覆盖委派、恢复、取消与重试；真实 Agent 进程未运行 |
-| 主进程 / preload / renderer / 本地数据库 | apps/desktop/src/{main,preload,renderer}、drizzle | 同路径 | direct-port | 保留架构和历史 migration |
+| 主进程 / preload / renderer / 本地数据库 | apps/desktop/src/{main,preload,renderer}、drizzle | 同路径 | direct-port | 保留架构和历史 migration；0.0.5 macOS 独立沙箱启动 ready，本地首页可见；完整交互未验收 |
 | 品牌显示与系统身份 | packages/maker-shared/src/{branding,brandIdentity}.ts | 同路径 | adapted-port | 18 项身份测试 + 22 项钥匙串恢复测试通过；独立目录，不继承原应用 legacy 身份 |
 | 登录 / 续期 / 凭证存储 | packages/auth-client/src/{client,types}.ts、apps/desktop/src/main/authManager.ts | 同路径与新增服务 | adapted-port | 详见账户批次；自动测试通过，真实联调未做 |
 | 端点选择 / 缓存 / 镜像 | config/endpoint*.json、main/{clientEndpointsService,endpointManifestLoader,endpointManifestCache}.ts | 同路径 | adapted-port | 随包空端点和缓存隔离已验证 |
@@ -47,6 +47,8 @@
 ## 验证记录
 
 初始化：源码 checkout 成功，尚未安装全部依赖，尚未运行应用或上游测试。真实应用测试由维护者决定；此限制覆盖旧工作区规则中的强制真机条款。
+
+2026-10-27 维护者随后授权「拉起测试版看一下」：0.0.5（`3c3ef8ba94a928784d81dfbdc07b9fc3363ecaf8`）经标准启动器返回 `DESKTOP_DEV_VERDICT=ready`，在独立 `preview` 沙箱跳过登录进入本地工作台。已查看真实窗口截图，未执行 Bot 模型请求、完整交互或安装包测试；命令、运行依赖与截图位置见 [构建验证](../olume/BUILD-VALIDATION.md#macos-开发版启动预览维护者授权)。
 
 ### 品牌批次验证
 

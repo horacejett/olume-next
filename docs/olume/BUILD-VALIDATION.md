@@ -1,12 +1,12 @@
 # 本轮构建与验证
 
-日期：2026-10-27。范围：下一代 OLUME 桌面源码和独立账户服务，**未启动真实应用，未运行安装包**。
+日期：2026-10-27。范围：下一代 OLUME 桌面源码、独立账户服务及经维护者授权的 macOS 开发版启动预览；**未运行安装包或真实账户/模型调用**。
 
 ## 工具链与源码构建
 
 - Node.js 22.22.3、pnpm 10.33.2，依赖版本沿用锁文件；新增账户服务依赖另行核验并锁定。
-- 首次依赖安装使用宿主 Node 24；better-sqlite3 因而为 ABI 137。Node 22 为 ABI 127。DB 测试使用同一 Node 24 运行，未改动用户或 Electron 的原生模块。
-- 安装阶段设置过 `XDT_SKIP_AGENT_BIN_INSTALL=1 ELECTRON_SKIP_BINARY_DOWNLOAD=1`，因此不能宣称真实 Electron、Agent 二进制和全部原生辅助程序已准备好。
+- 首次依赖安装使用宿主 Node 24；当时 better-sqlite3 为 ABI 137，DB 测试使用同一 Node 24。后续启动预览时，标准依赖检查器将本仓根 SQLite 模块恢复到 Node 22 ABI 127，并另外生成 Electron 专用缓存；未改动其它项目的模块。
+- 初次安装曾跳过 Electron / Agent 下载。启动预览时已补齐当前 macOS arm64 的锁定运行文件，具体版本与验证范围见下文；不据此宣称所有平台的原生资产可用。
 - `pnpm build:bundles` 完成 4 个远程 bundle 和 Forge 定义的 29 个生产 Vite 目标（主进程、worker、preload、renderer）。仅编译，不执行 Forge 签名、上传、安装或启动钩子。
 - 构建仍有上游代码的空值运算、chunk 大小等警告；未为消除警告扩展重构范围。
 - 构建脚本复用锁定 Forge 的内部配置生成器；未来升级 Forge 时须核对该入口。
@@ -62,6 +62,21 @@ node --test scripts/__tests__/package-args.test.mjs
 
 Linux 的 `install-omarchy.sh` 不再自带远程下载域名，须由维护者提供 `OLUME_GLOBAL_UPDATE_BASE_URL` 或 `OLUME_CN_UPDATE_BASE_URL`。本轮只核对脚本语法、模拟所有权/区域/标记判定；完整 DEB 与真实安装/回滚仍待 Linux 环境验证。
 
+## macOS 开发版启动预览（维护者授权）
+
+验证代码：0.0.5，commit `3c3ef8ba94a928784d81dfbdc07b9fc3363ecaf8`。源码基线仍为 `6e12261af3121a1fc8f56a23481f3b99bb32787c`，未为启动修改产品代码。
+
+```sh
+XDT_CDP_PORT=9237 pnpm restart:desktop:remote --region=global --isolated=preview --passive
+```
+
+- 启动器返回 `DESKTOP_DEV_VERDICT=ready`，确认窗口及 auth/local database 就绪；独立数据位于 `~/Library/Application Support/OLUMENext-dev2-preview`，定时任务采用 passive 模式。
+- 当前平台运行文件：Electron 42.11.12、Claude Code 2.1.296、Codex 0.159.2、ripgrep 15.1.0、Pi 1.0.2。除 Claude 外均由既有准备脚本下载/校验；Claude 官方下载站连接超时，改从官方 npm 平台包获取，npm SHA-512 与仓内锁定二进制 SHA-256 / 大小均一致。版本 pin 未变。
+- `ensure-deps.mjs` 完成根 Node SQLite 模块恢复及 Electron 专用 SQLite 缓存构建；`ensure-dev-runtime-assets.mjs` 全部通过，未绕过启动守卫。
+- 通过实际 UI 的「跳过登录」进入 `#/cc-agent/new`，查看 OLUME 字标、默认伙伴及工作台首页；使用 Playwright 连接该实例 CDP 保存截图并将窗口置前，应用保留运行。
+- 本地截图：`.codex-audit/output/playwright/olume-preview.png`；启动日志：`apps/desktop/logs/dev-terminal.log`。均不提交 Git，避免夹带本机运行信息。
+- 已知限制：未配置线上账户时登录页显示泛化的网络失败提示；可进入本地模式，但文案仍需改进。没有发送消息、使用现有凭据登录、调用付费模型或测试账户服务。
+
 ## 尚未验收
 
-真实桌面 UI、系统浏览器登录、真实网关与模型调用、完整 macOS/Windows/Linux 安装包、签名和更新交付、跨平台 CI、移动端。上线前还需正式域名、部署环境、模型元数据、账户策略和法律/客服入口。未配置的自有服务不会回退到原产品服务。
+首页之外的完整桌面交互、Bot 实际执行、系统浏览器登录、真实网关与模型调用、完整 macOS/Windows/Linux 安装包、签名和更新交付、跨平台 CI、移动端。上线前还需正式域名、部署环境、模型元数据、账户策略和法律/客服入口。未配置的自有服务不会回退到原产品服务。
