@@ -1,9 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import { CindyAuthClient, tokenPairSchema } from '@cindy/auth-client';
 import { createAccountService } from '../../../../../account-service/src/service.ts';
 import { createStateStore } from '../../../../../account-service/src/store.ts';
-import { digest } from '../../../../../account-service/src/sessions.ts';
+import { createSessions, digest } from '../../../../../account-service/src/sessions.ts';
 import { ServiceError, type GatewayAdapter } from '../../../../../account-service/src/contracts.ts';
 import {
   GATEWAY_BINDING_IPC,
@@ -12,6 +12,15 @@ import {
 } from '../../../shared/gatewayBinding';
 import { createGatewayBindingService, GatewayBindingError, type BindingSession } from '../service';
 import { registerGatewayBindingIpc } from '../ipc';
+import {
+  createCredentialsSync,
+  CredentialsRotationError,
+  ROTATION_WAIT_TIMEOUT_MS,
+  type CredentialsPayload,
+} from '../../model-access/credentialsSync';
+import { credentialSessionScope } from '../../model-access/credentialSessionScope';
+import { createModelAccessCredentialsStore } from '../../model-access/credentialsStore';
+afterEach(() => vi.useRealTimers());
 
 const origin = 'https://binding.test.invalid';
 const account = {
@@ -39,7 +48,7 @@ function view(result: GatewayBindingResult) {
   if (!result.ok) throw new Error(result.code);
   return result.view;
 }
-async function setup() {
+async function setup(useRealCredentials = false) {
   const gateway: GatewayAdapter = {
     login: vi.fn(async () => account),
     models: vi.fn(async () => catalog),
@@ -105,15 +114,83 @@ async function setup() {
     baseUrl: origin,
   };
   const req = (path: string) =>
-    raw(origin + path, { headers: { Authorization: `Bearer ${tokens.accessToken}` } });
+    raw(origin + path, { headers: { Authorization: `Bearer ${session?.token}` } });
   let key: string | null = (await (await req('/api/model-access/credentials')).json()).apiKey;
   let models: unknown = catalog;
   const fetch = vi.fn(raw);
-  const suspend = vi.fn(() => {
+  const credentialRequest = async (rotate = false): Promise<CredentialsPayload> => {
+    const response = await fetch(
+      origin + '/api/model-access/credentials' + (rotate ? '/rotate' : ''),
+      {
+        method: rotate ? 'POST' : 'GET',
+        headers: { Authorization: `Bearer ${session?.token}` },
+      },
+    );
+    if (!response.ok)
+      throw Object.assign(new Error('合成服务拒绝'), {
+        code: 'REJECTED',
+        statusCode: response.status,
+      });
+    return response.json();
+  };
+  let metadata: string | null = null;
+  const sync = useRealCredentials
+    ? createCredentialsSync({
+        fetchCredentials: () => credentialRequest(),
+        rotateCredentials: () => credentialRequest(true),
+        readXdKey: () => key,
+        writeXdKey: async (value) => {
+          key = value;
+          return true;
+        },
+        store: createModelAccessCredentialsStore({
+          read: () => metadata,
+          write: (value) => {
+            metadata = value;
+          },
+          remove: () => {
+            metadata = null;
+          },
+        }),
+        onStatusChange: () => {},
+        retryDelaysMs: [],
+      })
+    : null;
+  if (sync) {
+    sync.handleAuthChange({
+      isAuthenticated: true,
+      userId: tokens.membership.id,
+      realm: 'cn',
+      sessionScope: credentialSessionScope(tokens.accessToken, origin, 'cn'),
+    });
+    await sync.sync();
+  }
+  const bindingError = (error: unknown): never => {
+    if (error instanceof CredentialsRotationError)
+      throw new GatewayBindingError(error.code === 'STALE_ACCOUNT' ? 'STALE_VIEW' : error.code);
+    throw error;
+  };
+  const suspend = vi.fn((owner: string, signal: AbortSignal) => {
+    if (owner !== session?.owner) throw new GatewayBindingError('STALE_VIEW');
     key = null;
     models = null;
+    if (sync) {
+      sync.suspend();
+      return sync.waitForRotation(signal).catch(bindingError);
+    }
   });
   const refresh = vi.fn(async () => {
+    if (sync) {
+      try {
+        sync.resume();
+        await sync.retry();
+      } catch (error) {
+        bindingError(error);
+      }
+      if (sync.getStatus().state !== 'ok') throw new Error('当前凭据未就绪');
+      models = await (await req('/api/model-access/models?schemaVersion=5')).json();
+      return;
+    }
     const response = await req('/api/model-access/credentials');
     if (!response.ok) throw new Error('未就绪');
     key = (await response.json()).apiKey;
@@ -152,7 +229,15 @@ async function setup() {
   });
   return {
     service,
+    sync,
     auth,
+    sessions: createSessions({
+      store,
+      signingKey: new Uint8Array(32).fill(9),
+      issuer: origin,
+      region: 'cn',
+      deployment: { id: deployment, url: 'https://gateway.test.invalid' },
+    }),
     tokens,
     store,
     gateway,
@@ -170,6 +255,12 @@ async function setup() {
     setSession: (value: BindingSession | null) => {
       session = value;
       service.invalidate();
+      sync?.handleAuthChange({
+        isAuthenticated: !!value,
+        userId: value?.owner,
+        realm: 'cn',
+        sessionScope: credentialSessionScope(value?.token ?? null, origin, 'cn'),
+      });
     },
     switchDeployment: () => {
       deployment = 'next-deployment';
@@ -391,5 +482,184 @@ describe('设置 IPC → 绑定业务 → 真实账户服务（内存 I/O）', (
     expect(await reading).toEqual({ ok: false, code: 'STALE_VIEW' });
     expect(h.suspend).not.toHaveBeenCalled();
     expect(h.refresh).not.toHaveBeenCalled();
+  });
+});
+
+describe('已发送轮换与绑定串行化：真实同步器 + 真实账户服务 + 内存 I/O', () => {
+  function delayedRotation(h: Awaited<ReturnType<typeof setup>>) {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let started!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    h.fetch.mockImplementation(async (url, init) => {
+      if (url.endsWith('/rotate')) {
+        started();
+        await released;
+      }
+      return h.raw(url, init);
+    });
+    return { release, entered };
+  }
+  const bindingPosts = (h: Awaited<ReturnType<typeof setup>>) =>
+    h.fetch.mock.calls.filter(
+      ([url, init]) => url.endsWith('/gateway-binding') && init?.method === 'POST',
+    );
+  const rotationPosts = (h: Awaited<ReturnType<typeof setup>>) =>
+    h.fetch.mock.calls.filter(([url]) => url.endsWith('/rotate'));
+
+  it('旧 rotate 已发出但服务端未提交时，绑定等待其提交完成，再恢复与服务端一致的新 key', async () => {
+    const h = await setup(true);
+    const input = await h.prepare();
+    const gate = delayedRotation(h);
+    const rotating = h.sync!.rotate().catch((error) => error.code);
+    await gate.entered;
+    const binding = h.submit(input);
+    expect(bindingPosts(h)).toHaveLength(0);
+    expect(h.key()).toBeNull();
+    expect(() => h.sync!.resume()).toThrow('ROTATION_PENDING');
+    gate.release();
+    expect(await rotating).toBe('STALE_ACCOUNT');
+    expect(view(await binding).connectionReady).toBe(true);
+    const actual = await (await h.req('/api/model-access/credentials')).json();
+    expect(h.key()).toBe(actual.apiKey);
+    expect(h.sync!.getStatus().state).toBe('ok');
+    expect(rotationPosts(h)).toHaveLength(1);
+    expect(bindingPosts(h)).toHaveLength(1);
+  });
+  it('等待轮换时取消只结束本次绑定，不伪装取消服务端轮换，也不在迟到成功后自动提交', async () => {
+    const h = await setup(true);
+    const input = await h.prepare();
+    const gate = delayedRotation(h);
+    const rotating = h.sync!.rotate().catch((error) => error.code);
+    await gate.entered;
+    const binding = h.submit(input);
+    h.service.cancel(1);
+    expect(await binding).toEqual({ ok: false, code: 'CANCELLED' });
+    expect(await h.read(true)).toEqual({ ok: false, code: 'ROTATION_PENDING' });
+    gate.release();
+    await rotating;
+    expect(bindingPosts(h)).toHaveLength(0);
+    expect(h.key()).toBeNull();
+    expect(view(await h.read(true)).connectionReady).toBe(true);
+    expect(h.key()).toBe((await (await h.req('/api/model-access/credentials')).json()).apiKey);
+    expect(rotationPosts(h)).toHaveLength(1);
+    expect(bindingPosts(h)).toHaveLength(0);
+  });
+  it('等待超时不放行绑定，保留原轮换直到其明确结束；随后必须由用户重新发起绑定', async () => {
+    const h = await setup(true);
+    const input = await h.prepare();
+    const gate = delayedRotation(h);
+    const rotating = h.sync!.rotate().catch((error) => error.code);
+    await gate.entered;
+    vi.useFakeTimers();
+    const binding = h.submit(input);
+    await vi.advanceTimersByTimeAsync(ROTATION_WAIT_TIMEOUT_MS);
+    expect(await binding).toEqual({ ok: false, code: 'ROTATION_PENDING' });
+    expect(bindingPosts(h)).toHaveLength(0);
+    expect(await h.read(true)).toEqual({ ok: false, code: 'ROTATION_PENDING' });
+    gate.release();
+    await rotating;
+    expect(bindingPosts(h)).toHaveLength(0);
+    expect(view(await h.submit(await h.prepare())).connectionReady).toBe(true);
+    expect(bindingPosts(h)).toHaveLength(1);
+    expect(rotationPosts(h)).toHaveLength(1);
+  });
+  it('旧轮换网络结果未知，即使服务端稍后提交，也不能靠读取/恢复或再次轮换绕过', async () => {
+    const h = await setup(true);
+    const input = await h.prepare();
+    let lateCommit!: () => Promise<Response>;
+    h.fetch.mockImplementation(async (url, init) => {
+      if (url.endsWith('/rotate')) {
+        lateCommit = () => h.raw(url, init);
+        throw new Error('合成连接丢失，服务端仍可能执行');
+      }
+      return h.raw(url, init);
+    });
+    await expect(h.sync!.rotate()).rejects.toThrow('合成连接丢失');
+    expect(await h.submit(input)).toEqual({ ok: false, code: 'ROTATION_RESULT_UNKNOWN' });
+    expect(await h.read(true)).toEqual({ ok: false, code: 'ROTATION_RESULT_UNKNOWN' });
+    expect((await lateCommit()).ok).toBe(true);
+    expect(() => h.sync!.resume()).toThrow('ROTATION_RESULT_UNKNOWN');
+    await expect(h.sync!.rotate()).rejects.toBeTruthy();
+    expect(h.key()).toBeNull();
+    expect(h.sync!.getStatus().state).not.toBe('ok');
+    expect(bindingPosts(h)).toHaveLength(0);
+    expect(rotationPosts(h)).toHaveLength(1);
+  });
+  it('真实 refresh 保留未知屏障；同设备新登录换 sid 后恢复，迟到的旧轮换不能污染新凭据', async () => {
+    const h = await setup(true);
+    let lateCommit!: () => Promise<Response>;
+    h.fetch.mockImplementation(async (url, init) => {
+      if (url.endsWith('/rotate')) {
+        lateCommit = () => h.raw(url, init);
+        throw new Error('合成连接丢失');
+      }
+      return h.raw(url, init);
+    });
+    await expect(h.sync!.rotate()).rejects.toThrow('合成连接丢失');
+    const refreshed = await h.sessions.refresh(h.tokens.refreshToken, 'fixture-device');
+    expect(credentialSessionScope(refreshed.accessToken, origin, 'cn')).toBe(
+      credentialSessionScope(h.tokens.accessToken, origin, 'cn'),
+    );
+    h.setSession({ owner: refreshed.membership.id, token: refreshed.accessToken, baseUrl: origin });
+    expect(await h.submit(await h.prepare())).toEqual({
+      ok: false,
+      code: 'ROTATION_RESULT_UNKNOWN',
+    });
+    expect(await h.read(true)).toEqual({ ok: false, code: 'ROTATION_RESULT_UNKNOWN' });
+
+    const fresh = await h.sessions.issue(Object.keys(h.store.read().accounts)[0], 'fixture-device');
+    expect(fresh.membership.id).toBe(h.tokens.membership.id);
+    expect(credentialSessionScope(fresh.accessToken, origin, 'cn')).not.toBe(
+      credentialSessionScope(h.tokens.accessToken, origin, 'cn'),
+    );
+    h.setSession({ owner: fresh.membership.id, token: fresh.accessToken, baseUrl: origin });
+    expect((await h.sync!.sync()).state).toBe('ok');
+    expect(view(await h.submit(await h.prepare())).connectionReady).toBe(true);
+    const currentKey = h.key();
+    expect((await lateCommit()).status).toBe(401);
+    expect(h.key()).toBe(currentKey);
+    expect(currentKey).toBe((await (await h.req('/api/model-access/credentials')).json()).apiKey);
+    expect(h.sync!.getStatus().state).toBe('ok');
+    expect(rotationPosts(h)).toHaveLength(1);
+    expect(bindingPosts(h)).toHaveLength(1);
+  });
+  it('不同设备新 sid 不必等待旧 sid；旧会话轮换成功也只影响自己的推理凭据', async () => {
+    const h = await setup(true);
+    const gate = delayedRotation(h);
+    const rotating = h.sync!.rotate().catch((error) => error.code);
+    await gate.entered;
+    const fresh = await h.sessions.issue(
+      Object.keys(h.store.read().accounts)[0],
+      'another-fixture-device',
+    );
+    h.setSession({ owner: fresh.membership.id, token: fresh.accessToken, baseUrl: origin });
+    expect((await h.sync!.sync()).state).toBe('ok');
+    expect(view(await h.submit(await h.prepare())).connectionReady).toBe(true);
+    const currentKey = h.key();
+    gate.release();
+    expect(await rotating).toBe('STALE_ACCOUNT');
+    expect(h.key()).toBe(currentKey);
+    expect(currentKey).toBe((await (await h.req('/api/model-access/credentials')).json()).apiKey);
+    expect(h.sync!.getStatus().state).toBe('ok');
+  });
+  it('服务端明确拒绝旧轮换后可以继续用户的绑定，未自动重发轮换', async () => {
+    const h = await setup(true);
+    const input = await h.prepare();
+    h.fetch.mockImplementation((url, init) =>
+      url.endsWith('/rotate')
+        ? Promise.resolve(
+            new Response(JSON.stringify({ error: { code: 'RATE_LIMITED' } }), { status: 429 }),
+          )
+        : h.raw(url, init),
+    );
+    await expect(h.sync!.rotate()).rejects.toMatchObject({ statusCode: 429 });
+    expect(view(await h.submit(input)).connectionReady).toBe(true);
+    expect(rotationPosts(h)).toHaveLength(1);
+    expect(bindingPosts(h)).toHaveLength(1);
   });
 });

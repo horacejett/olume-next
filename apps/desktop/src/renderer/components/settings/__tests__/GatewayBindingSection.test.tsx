@@ -137,3 +137,15 @@ describe('模型连接设置行为', () => {
     expect(await screen.findByText(t('errors.UNAUTHENTICATED'))).toBeTruthy();
   });
 });
+
+
+it.each(['en', 'zh-CN', 'zh-TW', 'ja', 'ko'])('%s 明确区分轮换等待/未知与本次绑定未发送', async locale => {
+  await i18n.changeLanguage(locale);
+  const h = setup();
+  h.api.read.mockResolvedValue({ ok: false, code: 'ROTATION_PENDING' });
+  expect(await screen.findByText(t('errors.ROTATION_PENDING'))).toBeTruthy();
+  h.api.read.mockResolvedValue({ ok: false, code: 'ROTATION_RESULT_UNKNOWN' });
+  fireEvent.click(screen.getByRole('button', { name: t('refresh'), exact: true }));
+  expect(await screen.findByText(t('errors.ROTATION_RESULT_UNKNOWN'))).toBeTruthy();
+  expect(h.api.submit).not.toHaveBeenCalled();
+});

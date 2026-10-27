@@ -22,6 +22,8 @@ export type GatewayBindingErrorCode =
   | 'CANCELLED'
   | 'OFFLINE'
   | 'RESULT_UNKNOWN'
+  | 'ROTATION_PENDING'
+  | 'ROTATION_RESULT_UNKNOWN'
   | 'STORAGE_UNAVAILABLE'
   | 'SERVICE_ERROR';
 export type GatewayBindingResult =

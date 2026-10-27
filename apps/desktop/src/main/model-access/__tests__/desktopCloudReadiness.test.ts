@@ -13,6 +13,7 @@ const host = vi.hoisted(() => ({
   fetch: vi.fn(),
   ipc: new Map<string, (...args: unknown[]) => unknown>(),
   refreshHosts: vi.fn(),
+  refreshAuth: vi.fn(async () => false),
   warn: vi.fn(),
 }));
 vi.mock('electron', () => ({
@@ -27,7 +28,7 @@ vi.mock('../../authManager.js', () => ({
   getAccessToken: () => host.token,
   getActiveAuthRealm: () => 'cn',
   onAuthStateChange: (listener: (state: unknown) => void) => host.authListeners.push(listener),
-  refresh: async () => false,
+  refresh: host.refreshAuth,
   invalidateSession: vi.fn(),
 }));
 vi.mock('../../appSessionState.js', () => ({
@@ -37,6 +38,7 @@ vi.mock('../../appSessionState.js', () => ({
 }));
 vi.mock('../../clientEndpointsService.js', () => ({
   getClientEndpoint: (key: string) => ['authApiBaseUrl', 'modelAccessApiBaseUrl'].includes(key) ? host.endpoint : '',
+  getClientEndpointForRealm: () => host.endpoint,
 }));
 vi.mock('../../logger.js', () => ({ createLogger: () => ({ info: vi.fn(), warn: host.warn, error: vi.fn(), debug: vi.fn() }) }));
 vi.mock('../../i18n.js', () => ({ getResolvedMainLocale: () => 'zh-CN' }));
@@ -76,6 +78,8 @@ import { getActiveCatalog, getXdGatewayModels, setCustomProviders, setXdGatewayM
 import { inferProviderIdForModel, getProviderRoutingDescriptor } from '../../maker-host/provider-route';
 import { buildUserProvider } from '@cindy/model-providers';
 import { effectiveXdGatewayBaseUrl } from '../effectiveEndpoint';
+import { initGatewayBinding } from '../../gateway-binding';
+import type { GatewayBindingResult } from '../../../shared/gatewayBinding';
 
 const model = { id: 'fixture-text', name: 'Fixture Text', contextWindow: 32000,
   currency: 'USD', availability: 'available', agents: ['claude-code'], mode: 'chat',
@@ -103,7 +107,7 @@ beforeEach(() => {
   host.owner = null; host.token = null; host.pending = false;
   host.endpoint = 'https://account.test.invalid';
   host.authListeners.length = 0; host.ipc.clear(); host.keys.clear(); host.metadata.clear();
-  host.fetch.mockReset(); host.refreshHosts.mockClear(); host.warn.mockClear();
+  host.fetch.mockReset(); host.refreshHosts.mockClear(); host.warn.mockClear(); host.refreshAuth.mockReset(); host.refreshAuth.mockResolvedValue(false);
   host.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
     if (path === '/api/auth/providers') return json({ region: 'cn', attribution: 'email', email: false, phone: false, social: [], account: true });
@@ -206,7 +210,7 @@ describe('绑定提交使用现有模型同步链', () => {
   it('暂停撤下 key/endpoint/目录，拒绝隐式重试和 rotate；显式恢复获取新 key 和目录', async () => {
     await login();
     await vi.waitFor(() => expect(getXdGatewayModels()).toHaveLength(1));
-    suspendGatewayBindingCredentials('fixture-a');
+    await suspendGatewayBindingCredentials('fixture-a');
     expect(host.keys.has('fixture-a:xd')).toBe(false);
     expect(effectiveXdGatewayBaseUrl()).toBe('');
     expect(getXdGatewayModels()).toEqual([]);
@@ -229,7 +233,7 @@ describe('绑定提交使用现有模型同步链', () => {
     host.fetch.mockImplementation((url: string) => url.endsWith('/credentials')
       ? new Promise<Response>(resolve => { finish = resolve; }) : json({ schemaVersion: 5, accountTier: 'free', models: [model] }));
     publishOwner('fixture-a', 'token-fixture-a');
-    suspendGatewayBindingCredentials('fixture-a');
+    await suspendGatewayBindingCredentials('fixture-a');
     finish(json({ endpoint: 'https://old.test.invalid', apiKey: 'key-old' }));
     await Promise.resolve(); await Promise.resolve();
     expect(host.keys.size).toBe(0);
@@ -246,7 +250,7 @@ describe('绑定提交使用现有模型同步链', () => {
     await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
     publishOwner('fixture-b', 'token-fixture-b');
     await vi.waitFor(() => expect(getModelAccessStatus().state).toBe('ok'));
-    suspendGatewayBindingCredentials('fixture-b');
+    await suspendGatewayBindingCredentials('fixture-b');
     finish(json({ schemaVersion: 5, accountTier: 'free', models: [model] }));
     await new Promise(resolve => setImmediate(resolve));
     expect(host.fetch.mock.calls.filter(([url]) => String(url).includes('/models'))).toHaveLength(1);
@@ -254,4 +258,77 @@ describe('绑定提交使用现有模型同步链', () => {
     expect(getModelAccessStatus().state).toBe('idle');
   });
 
+});
+
+
+describe('轮换与绑定的真实 main 接线', () => {
+  it('已发出的旧轮换阻塞绑定 POST；旧轮换完成后才提交并恢复正确 key', async () => {
+    await login(); await vi.waitFor(() => expect(getXdGatewayModels()).toHaveLength(1));
+    initGatewayBinding();
+    let serverKey = 'key-fixture-a';
+    let release!: () => void;
+    let entered!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const original = host.fetch.getMockImplementation()!;
+    const bindingSnapshot = { deploymentId: 'fixture', binding: { id: '55d09909-f248-4b89-ab77-f6ff1d7bf072', gatewayUserId: 1, username: 'fixture' } };
+    host.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/rotate')) { entered(); await gate; serverKey = 'rotated-before-binding'; return json({ endpoint: 'https://fixture.invalid/gateway', apiKey: serverKey }); }
+      if (url.endsWith('/gateway-binding')) {
+        if (init?.method === 'POST') serverKey = 'bound-current-key';
+        return json(bindingSnapshot);
+      }
+      if (url.endsWith('/credentials')) return json({ endpoint: 'https://fixture.invalid/gateway', apiKey: serverKey });
+      return original(url, init);
+    });
+    const caller = { sender: { id: 41 } };
+    const snapshot = await host.ipc.get('gateway-binding:read')!(caller) as GatewayBindingResult;
+    if (!snapshot.ok) throw new Error(snapshot.code);
+    const rotating = Promise.resolve(host.ipc.get('model-access:rotate')!()).catch(() => 'stale');
+    await started;
+    const binding = Promise.resolve(host.ipc.get('gateway-binding:submit')!(caller, {
+      viewId: snapshot.view.viewId, intent: 'reauthorize', username: 'fixture', password: 'SYNTHETIC',
+    })) as Promise<GatewayBindingResult>;
+    expect(host.keys.has('fixture-a:xd')).toBe(false);
+    expect(host.fetch.mock.calls.filter(([url, init]) => String(url).endsWith('/gateway-binding') && init?.method === 'POST')).toHaveLength(0);
+    release(); await rotating;
+    const result = await binding;
+    expect(result).toMatchObject({ ok: true, view: { connectionReady: true } });
+    expect(host.keys.get('fixture-a:xd')).toBe(serverKey);
+    expect(serverKey).toBe('bound-current-key');
+    expect(getModelAccessStatus().state).toBe('ok');
+  });
+  it('main 从 token 提取稳定 sid：refresh 不解除未知屏障，重新登录允许恢复', async () => {
+    await login(); await vi.waitFor(() => expect(getXdGatewayModels()).toHaveLength(1));
+    const acceptedToken = (sid: string, exp: number) => `synthetic.${Buffer.from(JSON.stringify({
+      sid, exp, iss: host.endpoint, region: 'cn', aud: 'olume-desktop',
+    })).toString('base64url')}.synthetic`;
+    const oldSid = 'a8d09909-f248-4b89-ab77-f6ff1d7bf072';
+    publishOwner('fixture-a', acceptedToken(oldSid, 1));
+    await vi.waitFor(() => expect(getModelAccessStatus().state).toBe('ok'));
+    const original = host.fetch.getMockImplementation()!;
+    host.fetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url.endsWith('/rotate')) throw new Error('合成网络失败');
+      return original(url, init);
+    });
+    await expect(host.ipc.get('model-access:rotate')!()).rejects.toThrow();
+    publishOwner('fixture-a', acceptedToken(oldSid, 2));
+    expect(getModelAccessStatus()).toMatchObject({ state: 'failed', errorCode: 'ROTATION_RESULT_UNKNOWN' });
+    await expect(refreshGatewayBindingCredentials('fixture-a')).rejects.toMatchObject({ code: 'ROTATION_RESULT_UNKNOWN' });
+    publishOwner('fixture-a', acceptedToken('b8d09909-f248-4b89-ab77-f6ff1d7bf072', 3));
+    await refreshGatewayBindingCredentials('fixture-a');
+    expect(getModelAccessStatus().state).toBe('ok');
+    expect(getXdGatewayModels()).toHaveLength(1);
+    expect(host.fetch.mock.calls.filter(([url]) => String(url).endsWith('/rotate'))).toHaveLength(1);
+  });
+  it('轮换收到 401 不刷新 token 后自动重复 POST', async () => {
+    await login(); await vi.waitFor(() => expect(getXdGatewayModels()).toHaveLength(1));
+    const original = host.fetch.getMockImplementation()!;
+    host.refreshAuth.mockResolvedValue(true);
+    host.fetch.mockImplementation((url: string, init?: RequestInit) => url.endsWith('/rotate')
+      ? json({ error: { code: 'TOKEN_EXPIRED' } }, 401) : original(url, init));
+    await expect(host.ipc.get('model-access:rotate')!()).rejects.toThrow();
+    expect(host.refreshAuth).not.toHaveBeenCalled();
+    expect(host.fetch.mock.calls.filter(([url]) => String(url).endsWith('/rotate'))).toHaveLength(1);
+  });
 });

@@ -17,6 +17,7 @@ import type { ModelAccessCredentialsStore } from './credentialsStore.js';
  *  - unsupported(403 ORG_NOT_SUPPORTED):企业未接入,终态不重试,UI 无手填入口;
  *  - failed:有限重试(指数退避)后停在 failed,**绝不因同步失败清本地 key**
  *    ——既有 key(无论手填还是旧下发)继续工作,新会话无感。
+ *    轮换结果未知是例外：撤下 endpoint/目录，直到明确结束或建立新服务端会话。
  *
  * 并发:single-flight——同步进行中再触发(登录三入口并发 / 手动重试)复用在途
  * Promise。写 key 仅在值变化时发生,避免每次登录都触发 codex env-key 重启抖动。
@@ -38,6 +39,26 @@ function asFetchError(err: unknown): CredentialsFetchError {
     return err as CredentialsFetchError;
   }
   return { code: 'UNKNOWN', statusCode: 0 };
+}
+
+export class CredentialsRotationError extends Error {
+  constructor(
+    readonly code: 'ROTATION_PENDING' | 'ROTATION_RESULT_UNKNOWN' | 'CANCELLED' | 'STALE_ACCOUNT',
+  ) {
+    super(code);
+  }
+}
+
+export const ROTATION_WAIT_TIMEOUT_MS = 20_000;
+
+type RotationOutcome =
+  | { kind: 'completed'; payload: CredentialsPayload }
+  | { kind: 'rejected' | 'unknown'; error: unknown };
+interface RotationFlight {
+  owner: string;
+  sessionScope: string | null;
+  settled: Promise<void>;
+  outcome: RotationOutcome | null;
 }
 
 export interface CredentialsPayload {
@@ -88,6 +109,8 @@ export interface CredentialsSync {
   getStatus(): ModelAccessStatus;
   /** 显式重新绑定期间阻止同步/轮换，并作废旧响应及 endpoint。 */
   suspend(): void;
+  /** 等待已发送的轮换明确结束；取消/超时只结束等待，不表示服务端已取消。 */
+  waitForRotation(signal?: AbortSignal): Promise<void>;
   /** 仅解除暂停；调用方随后复用 retry 拉取当前凭据。 */
   resume(): void;
   /**
@@ -117,6 +140,8 @@ export interface CredentialsSync {
     isAuthenticated: boolean;
     userId?: string | null;
     realm?: AuthRegion | null;
+    /** 可信登录结果携带的稳定服务端会话标识；不使用会随 refresh 变化的 token。 */
+    sessionScope?: string | null;
   }): void;
   /** 手填保存成功(safe-storage IPC 层通知):source 翻 manual。 */
   noteManualKeySaved(): void;
@@ -153,6 +178,65 @@ export function createCredentialsSync(deps: CredentialsSyncDeps): CredentialsSyn
   /** 当前登录身份(handleAuthChange 维护),null = 未登录/未知。 */
   let currentUserId: string | null = null;
   let currentRealm: AuthRegion | null = null;
+  let currentSessionScope: string | null = null;
+  // 已发送写入按服务端会话隔离：同 sid 的 refresh/切回来不能解锁，新 sid 不受旧写入影响。
+  const rotations = new Set<RotationFlight>();
+  const rotationOwner = () => JSON.stringify([currentUserId, currentRealm]);
+  const matchingRotations = () => [...rotations].filter((flight) =>
+    flight.owner === rotationOwner() &&
+    (currentSessionScope === null || flight.sessionScope === null || flight.sessionScope === currentSessionScope),
+  );
+
+  function rotationError(): CredentialsRotationError | null {
+    const flights = matchingRotations();
+    if (flights.some((flight) => flight.outcome?.kind === 'unknown')) {
+      return new CredentialsRotationError('ROTATION_RESULT_UNKNOWN');
+    }
+    if (flights.some((flight) => !flight.outcome)) {
+      return new CredentialsRotationError('ROTATION_PENDING');
+    }
+    return null;
+  }
+
+  async function recordRotation(flight: RotationFlight): Promise<void> {
+    try {
+      const payload = await deps.rotateCredentials();
+      if (!isValidCredentialsPayload(payload)) {
+        throw Object.assign(new Error('轮换响应无效'), { code: 'INVALID_RESPONSE', statusCode: 0 });
+      }
+      flight.outcome = { kind: 'completed', payload };
+    } catch (error) {
+      const { statusCode } = asFetchError(error);
+      // 明确拒绝可结束屏障；网络/超时/5xx/损坏响应都不能证明写入未发生。
+      const rejected = [400, 401, 403, 404, 409, 422, 429].includes(statusCode);
+      flight.outcome = { kind: rejected ? 'rejected' : 'unknown', error };
+    }
+  }
+
+  async function waitForRotation(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) throw new CredentialsRotationError('CANCELLED');
+    const myEpoch = epoch;
+    const flights = matchingRotations();
+    if (flights.length === 0) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancel: (() => void) | undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new CredentialsRotationError('ROTATION_PENDING')), ROTATION_WAIT_TIMEOUT_MS,
+        );
+        cancel = () => reject(new CredentialsRotationError('CANCELLED'));
+        signal?.addEventListener('abort', cancel, { once: true });
+        Promise.all(flights.map((flight) => flight.settled)).then(() => resolve(), reject);
+      });
+      if (myEpoch !== epoch) throw new CredentialsRotationError('STALE_ACCOUNT');
+      const error = rotationError();
+      if (error) throw error;
+    } finally {
+      clearTimeout(timer);
+      if (cancel) signal?.removeEventListener('abort', cancel);
+    }
+  }
 
   function snapshot(
     state: ModelAccessStatus['state'],
@@ -262,6 +346,8 @@ export function createCredentialsSync(deps: CredentialsSyncDeps): CredentialsSyn
 
   function startSync(silent = false): Promise<ModelAccessStatus> {
     if (suspended) return Promise.resolve(status);
+    const blocked = rotationError();
+    if (blocked) return Promise.resolve(setStatus('failed', blocked.code));
     // 只复用**同世代**的在途请求;旧世代 inflight 会因世代闸自行作废,
     // 这里直接为当前账号发起新一轮(短暂并行无害,旧轮零写盘)。
     if (inflight && inflightEpoch === epoch) {
@@ -286,7 +372,12 @@ export function createCredentialsSync(deps: CredentialsSyncDeps): CredentialsSyn
       deps.store.clear();
       setStatus('idle');
     },
-    resume() { suspended = false; },
+    waitForRotation,
+    resume() {
+      const error = rotationError();
+      if (error) throw error;
+      suspended = false;
+    },
     getStatus() {
       return status;
     },
@@ -321,17 +412,29 @@ export function createCredentialsSync(deps: CredentialsSyncDeps): CredentialsSyn
           code: 'STALE_ACCOUNT', statusCode: 0,
         });
       }
-      const payload = await deps.rotateCredentials(); // 失败原样抛给 IPC 层映射
+      const blocked = rotationError();
+      if (blocked) throw blocked;
+      const flight: RotationFlight = {
+        owner: rotationOwner(), sessionScope: currentSessionScope,
+        outcome: null, settled: Promise.resolve(),
+      };
+      rotations.add(flight);
+      flight.settled = recordRotation(flight);
+      await flight.settled;
+      const outcome = flight.outcome!;
+      if (outcome.kind !== 'unknown') rotations.delete(flight);
+      if (outcome.kind !== 'completed') {
+        if (outcome.kind === 'unknown' && myEpoch === epoch) {
+          deps.store.clear();
+          setStatus('failed', 'ROTATION_RESULT_UNKNOWN');
+        }
+        throw outcome.error;
+      }
+      const payload = outcome.payload;
       if (myEpoch !== epoch) {
         // 轮换响应归属旧账号(期间登出/换号),不落盘。
         throw Object.assign(new Error('rotate outcome discarded: account changed'), {
           code: 'STALE_ACCOUNT',
-          statusCode: 0,
-        });
-      }
-      if (!isValidCredentialsPayload(payload)) {
-        throw Object.assign(new Error('rotate response invalid'), {
-          code: 'INVALID_RESPONSE',
           statusCode: 0,
         });
       }
@@ -342,16 +445,21 @@ export function createCredentialsSync(deps: CredentialsSyncDeps): CredentialsSyn
       if (state.isAuthenticated) {
         const userId = state.userId ?? null;
         const realm = state.realm ?? null;
+        const identityChanged = hasAuthSessionIdentityChanged(
+          { userId: currentUserId, realm: currentRealm }, { userId, realm },
+        );
+        const sessionScope = state.sessionScope ?? null;
         if (
-          hasAuthSessionIdentityChanged(
-            { userId: currentUserId, realm: currentRealm },
-            { userId, realm },
-          )
+          identityChanged ||
+          (currentSessionScope !== null && sessionScope !== null && currentSessionScope !== sessionScope)
         ) {
-          // runtime refresh 换号或同账号跨区(均可能不经过登出):作废旧请求与终态。
+          // 换号、跨区或新登录会话均作废旧请求；普通 token refresh 不越过屏障。
           epoch++;
           suspended = false;
         }
+        if (identityChanged) currentSessionScope = null;
+        // 同身份突然缺少合法 sid 时保留旧范围，不能用缺字段绕过未知结果。
+        if (sessionScope !== null) currentSessionScope = sessionScope;
         if (userId !== null) currentUserId = userId;
         if (realm !== null) currentRealm = realm;
         void startSync().catch(() => undefined);
@@ -361,6 +469,7 @@ export function createCredentialsSync(deps: CredentialsSyncDeps): CredentialsSyn
         suspended = false;
         currentUserId = null;
         currentRealm = null;
+        currentSessionScope = null;
         setStatus('idle');
       }
     },

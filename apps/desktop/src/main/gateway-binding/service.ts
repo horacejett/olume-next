@@ -19,7 +19,7 @@ export interface BindingSession {
 export interface GatewayBindingDeps {
   session(): BindingSession;
   fetch(url: string, init: RequestInit): Promise<Response>;
-  suspendCredentials(owner: string): void;
+  suspendCredentials(owner: string, signal: AbortSignal): void | Promise<void>;
   refreshCredentials(owner: string): Promise<void>;
   timeoutMs?: number;
 }
@@ -141,8 +141,13 @@ export function createGatewayBindingService(deps: GatewayBindingDeps) {
       await deps.refreshCredentials(op.session.owner);
       assertCurrent(op);
       return true;
-    } catch {
+    } catch (error) {
       assertCurrent(op);
+      if (
+        error instanceof GatewayBindingError &&
+        ['ROTATION_PENDING', 'ROTATION_RESULT_UNKNOWN'].includes(error.code)
+      )
+        throw error;
       return false;
     }
   }
@@ -202,7 +207,7 @@ export function createGatewayBindingService(deps: GatewayBindingDeps) {
         }
         prepared = null;
         assertCurrent(op);
-        deps.suspendCredentials(op.session.owner);
+        await deps.suspendCredentials(op.session.owner, op.controller.signal);
         assertCurrent(op);
         const body = JSON.stringify({
           deploymentId: view.snapshot.deploymentId,

@@ -12,7 +12,7 @@ import * as authManager from '../authManager.js';
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { isExternalOrganizationByokUser } from './organizationManaged.js';
 import { serverApiFetch, ServerApiError } from '../serverApiClient.js';
-import { getClientEndpoint } from '../clientEndpointsService.js';
+import { getClientEndpoint, getClientEndpointForRealm } from '../clientEndpointsService.js';
 import { getProviderSecretStore } from '../secrets/providerSecretStore.js';
 import {
   scheduleCodexGatewayKeyRefresh,
@@ -40,6 +40,7 @@ import { getAppCapabilities } from '../appCapabilities.js';
 import { installCindyGatewayKeyRejectionReporter } from './gatewayKeyRejection.js';
 import {
   createCredentialsSync,
+  CredentialsRotationError,
   type CredentialsPayload,
   type CredentialsSync,
 } from './credentialsSync.js';
@@ -55,6 +56,7 @@ import {
 } from './modelsSyncRefresh.js';
 import { getGhostSetupChangeBus } from '../cindy-brain/ghostSetupChangeBus.js';
 import { hasAuthSessionIdentityChanged } from './authSessionIdentity.js';
+import { credentialSessionScope } from './credentialSessionScope.js';
 import {
   listExecutableMediaModels,
   resetExecutableMediaModelCache,
@@ -96,6 +98,9 @@ function fetchCredentials(): Promise<CredentialsPayload> {
 function rotateCredentials(): Promise<CredentialsPayload> {
   return serverApiFetch<CredentialsPayload>(`${CREDENTIALS_PATH}/rotate`, {
     method: 'POST',
+    skipAutoRefresh: true,
+    timeoutMs: 20_000,
+    redactErrorDetails: true,
     baseUrl: () => getClientEndpoint('modelAccessApiBaseUrl'),
   });
 }
@@ -176,6 +181,7 @@ let onXdCindyAutoModelsChanged: (() => void) | null = null;
  * 一律丢弃,且新身份会补发自己的请求。
  */
 let authGeneration = 0;
+let lastCredentialSessionScope: string | null = null;
 let lastAuthUserId: string | null = null;
 let lastAuthRealm: ReturnType<typeof authManager.getActiveAuthRealm> | null = null;
 
@@ -443,7 +449,9 @@ function getSync(): CredentialsSync {
 }
 
 /** 重新绑定只轮换服务端当前会话；本地必须先撤下可能失效的凭据和目录。 */
-export function suspendGatewayBindingCredentials(owner: string): void {
+export async function suspendGatewayBindingCredentials(
+  owner: string, signal?: AbortSignal,
+): Promise<void> {
   if (isAppSessionBoundaryPending() || activeOwnerScopeKey() !== owner) {
     throw new Error('账号已变更');
   }
@@ -453,6 +461,10 @@ export function suspendGatewayBindingCredentials(owner: string): void {
   notifyXdProviderKeyChanged();
   scheduleCodexGatewayKeyRefresh();
   if (!removed.success) throw new Error('无法清除旧凭据');
+  await getSync().waitForRotation(signal);
+  if (isAppSessionBoundaryPending() || activeOwnerScopeKey() !== owner) {
+    throw new CredentialsRotationError('STALE_ACCOUNT');
+  }
 }
 
 /** 绑定成功或用户显式恢复时复用 GET 同步器，不再次调用 rotate。 */
@@ -573,14 +585,16 @@ export function initModelAccess(): void {
     userId: string | null,
     realm: ReturnType<typeof authManager.getActiveAuthRealm> | null,
   ) => {
-    // 认证世代:登出、换号或同账号跨区均自增,作废旧身份在途的目录请求。
-    if (
-      !isAuthenticated ||
-      hasAuthSessionIdentityChanged(
-        { userId: lastAuthUserId, realm: lastAuthRealm },
-        { userId, realm },
-      )
-    ) {
+    const sessionScope = isAuthenticated && realm ? credentialSessionScope(
+      authManager.getAccessToken(), getClientEndpointForRealm(realm, 'authApiBaseUrl'), realm,
+    ) : null;
+    const identityChanged = hasAuthSessionIdentityChanged(
+      { userId: lastAuthUserId, realm: lastAuthRealm }, { userId, realm },
+    );
+    // 同账号重新登录也会签发新 sid；旧轮换/目录不能回写新会话。
+    const sessionChanged = lastCredentialSessionScope !== null && sessionScope !== null
+      && lastCredentialSessionScope !== sessionScope;
+    if (!isAuthenticated || identityChanged || sessionChanged) {
       authGeneration++;
       accountTier = null;
       // 旧身份模型清单不能跨账号/区域继续显示;新身份拉取成功后再注入。
@@ -588,7 +602,9 @@ export function initModelAccess(): void {
     }
     lastAuthUserId = isAuthenticated ? (userId ?? lastAuthUserId) : null;
     lastAuthRealm = isAuthenticated ? (realm ?? lastAuthRealm) : null;
-    sync.handleAuthChange({ isAuthenticated, userId, realm });
+    lastCredentialSessionScope = isAuthenticated
+      ? (sessionScope ?? (identityChanged ? null : lastCredentialSessionScope)) : null;
+    sync.handleAuthChange({ isAuthenticated, userId, realm, sessionScope });
     const user = authManager.getAuthState().user;
     byok.setOwner(isAuthenticated && userId && isExternalOrganizationByokUser(user) ? {
       scope: JSON.stringify([authGeneration, userId, realm, user.orgId]),
@@ -665,6 +681,7 @@ export function resetModelAccessForTest(): void {
   lastModelsSyncSucceededAttempt = 0;
   lastModelsSyncStartedAt = 0;
   authGeneration = 0;
+  lastCredentialSessionScope = null;
   lastAuthUserId = null;
   lastAuthRealm = null;
   accountTier = null;
