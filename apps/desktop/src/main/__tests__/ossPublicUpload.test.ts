@@ -34,6 +34,15 @@ function makeDeps(fetchImpl: PublicUploadDeps['fetchImpl']): PublicUploadDeps {
 const BODY = new Uint8Array([1, 2, 3]);
 
 describe('uploadPublicAsset', () => {
+  // S01-B：保留头像需要上传服务；空地址不能把凭证发给相对 URL。
+  it.each(['', '  '])('未部署 OSS %j 时不预签名也不上传', async (baseUrl) => {
+    const fetchImpl = vi.fn();
+    await expect(uploadPublicAsset({ ...makeDeps(fetchImpl), getBaseUrl: () => baseUrl }, {
+      scene: 'avatar', contentType: 'image/png', body: BODY,
+    })).resolves.toEqual({ ok: false, stage: 'presign', status: 0, code: 'UNSUPPORTED_CAPABILITY' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it.each(['presign', 'put'] as const)('logs the original %s failure without leaking signed URLs', async (stage) => {
     const onError = vi.fn();
     const deps = makeDeps(async (url) => {

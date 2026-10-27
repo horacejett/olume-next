@@ -12,6 +12,7 @@
  */
 
 import { throwIpcError } from './utils/ipcValidate';
+import { requireAppCapability } from './appCapabilities.js';
 
 // ── 常量 ────────────────────────────────────────────────────────────────────
 
@@ -58,6 +59,8 @@ export const AVATAR_UPLOAD_MAX_EDGE_PX = 512;
 // ── 依赖注入面 ──────────────────────────────────────────────────────────────
 
 export interface ProfileEditDeps {
+  /** 注入已实现资料写入合同的宿主；生产缺省按 OLUME 能力判断。 */
+  requireProfileWrite?(): void;
   /** 当前登录用户 id;未登录 null。 */
   getCurrentUserId(): string | null;
   /**
@@ -299,6 +302,11 @@ export async function updateProfile(
   const nextDisplayName =
     trimmedName !== '' && trimmedName !== profile.name ? trimmedName : undefined;
 
+  // 未变更仍可读取和关闭现有资料；真实写入必须在上传任何字节前确认合同可用。
+  if (nextDisplayName === undefined && avatarAction.type === 'keep') return { ok: true };
+  if (deps.requireProfileWrite) deps.requireProfileWrite();
+  else requireAppCapability('canEditCloudProfile');
+
   // ── 头像收敛(set 时先直传 OSS 拿公开地址) ──
   let nextAvatarUrl: string | null | undefined;
   if (avatarAction.type === 'set') {
@@ -340,10 +348,7 @@ export async function updateProfile(
     nextAvatarUrl = null;
   }
 
-  // ── 提交(无变化则零请求) ──
-  if (nextDisplayName === undefined && nextAvatarUrl === undefined) {
-    return { ok: true };
-  }
+  // ── 提交 ──
   requireSameAccount(deps, accountScope);
   const patched = await deps.patchProfile({
     ...(nextDisplayName !== undefined ? { displayName: nextDisplayName } : {}),

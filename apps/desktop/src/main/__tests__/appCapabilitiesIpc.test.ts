@@ -4,6 +4,7 @@ const state = vi.hoisted(() => ({
   mode: 'local' as 'local' | 'cloud',
   boundaryPending: false,
   ownerStable: true,
+  endpoints: {} as Record<string, string>,
 }));
 
 vi.mock('../appSessionState.js', () => ({
@@ -15,13 +16,43 @@ vi.mock('../authBoundaryQuarantine.js', () => ({
   isGhostSkillProjectionBoundaryStableForOwner: () => state.ownerStable,
 }));
 
-import { requireAppCapability } from '../appCapabilities.js';
+vi.mock('../clientEndpointsService.js', () => ({
+  getClientEndpoint: (key: string) => state.endpoints[key] ?? '',
+}));
+
+import { TEST_CLIENT_ENDPOINTS } from '../../test/vitest/clientEndpointsFixture';
+import { getAppCapabilities, requireAppCapability } from '../appCapabilities.js';
 
 describe('requireAppCapability IPC errors', () => {
   beforeEach(() => {
     state.mode = 'local';
     state.boundaryPending = false;
     state.ownerStable = true;
+    state.endpoints = { ...TEST_CLIENT_ENDPOINTS };
+  });
+
+  it('仅账户与模型部署时，不开放其它云服务且报告未支持', () => {
+    state.mode = 'cloud';
+    state.endpoints = {
+      authApiBaseUrl: 'https://account.test.invalid',
+      modelAccessApiBaseUrl: 'https://models.test.invalid',
+      skillhubApiBaseUrl: 'https://legacy-skills.test.invalid',
+    };
+    expect(getAppCapabilities()).toMatchObject({
+      canUseCindyAccountServices: true, canUseCindyGateway: true,
+      canUseDeviceLink: false, canUseSkillHubCloud: false,
+      canUseCindyOAuthBroker: false, canUseCindyHeartbeat: false,
+    });
+    expect(() => requireAppCapability('canUseSkillHubCloud')).toThrow(/\[UNSUPPORTED_CAPABILITY\]/);
+    state.endpoints.cindySkillHubApiBaseUrl = 'https://skills.test.invalid';
+    expect(() => requireAppCapability('canUseSkillHubCloud')).not.toThrow();
+    expect(() => requireAppCapability('canUseDeviceLink')).toThrow(/\[UNSUPPORTED_CAPABILITY\]/);
+  });
+
+  it('无配置云会话不会借其它地址启用服务', () => {
+    state.mode = 'cloud';
+    state.endpoints = {};
+    expect(Object.values(getAppCapabilities()).every(value => value === false)).toBe(true);
   });
 
   it('encodes unavailable account capabilities as permission errors', () => {

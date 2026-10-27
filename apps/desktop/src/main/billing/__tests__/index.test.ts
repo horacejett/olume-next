@@ -5,7 +5,11 @@ import { BILLING_INVOKE } from '../../../shared/billing.js';
 import { ServerApiError } from '../../serverApiClient.js';
 import { createBillingHandlers } from '../index.js';
 
-vi.mock('../../clientEndpointsService.js', () => ({ getClientEndpoint: vi.fn() }));
+vi.mock('../../clientEndpointsService.js', () => ({ getClientEndpoint: () => 'https://account.test.invalid' }));
+vi.mock('../../appSessionState.js', () => ({
+  getActiveAppSession: () => ({ mode: 'cloud', dataOwnerId: 'fixture-user', generation: 1 }),
+  isAppSessionBoundaryPending: () => false,
+}));
 vi.mock('../../serverApiClient.js', () => {
   class ServerApiError extends Error {
     constructor(
@@ -19,7 +23,7 @@ vi.mock('../../serverApiClient.js', () => {
   return { ServerApiError, serverApiFetch: vi.fn() };
 });
 
-function harness() {
+function harness(options: { deployed?: boolean; baseUrl?: string } = {}) {
   const mainFrame = { routingId: 1 };
   const mainWebContents = { id: 1, mainFrame };
   const mainWindow = {
@@ -100,7 +104,8 @@ function harness() {
   const handlers = createBillingHandlers({
     getMainWindow: () => mainWindow,
     requirePersonalAccount,
-    getBaseUrl: () => 'https://model-access.example',
+    requireBillingCapability: options.deployed === false ? undefined : () => undefined,
+    getBaseUrl: () => options.baseUrl ?? 'https://model-access.example',
     fetch,
     openExternal,
   });
@@ -121,6 +126,24 @@ function harness() {
 }
 
 describe('billing IPC', () => {
+  it.each([
+    [BILLING_INVOKE.GET_BALANCE, undefined],
+    [BILLING_INVOKE.GET_CATALOG, undefined],
+    [BILLING_INVOKE.CREATE_TOPUP, { request: { offerCode: 'credit_topup_custom', amount: '20', purchaseOptionId: 'option_1' }, idempotencyKey: 'fixture-key-1' }],
+    [BILLING_INVOKE.OPEN_PAYMENT_REDIRECT, { url: 'https://checkout.stripe.com/test' }],
+  ])('configured account/model URL does not enable unsupported billing: %s', async (channel, payload) => {
+    const { call, fetch, openExternal } = harness({ deployed: false });
+    await expect(call(channel as string, payload)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it('rejects a missing billing endpoint before invoking the transport', async () => {
+    const { call, fetch } = harness({ baseUrl: '' });
+    await expect(call(BILLING_INVOKE.GET_BALANCE)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('queries the fixed current-account balance endpoint without a renderer payload', async () => {
     const { call, fetch } = harness();
 

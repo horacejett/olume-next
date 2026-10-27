@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
     user: null,
   } as TestAuthState,
   authListener: null as AuthListener | null,
+  endpointMissing: false,
+  boundaryPending: false,
   authRealm: 'cn' as 'cn' | 'global',
   createHeartbeatClient: vi.fn(),
   heartbeatStop: vi.fn(),
@@ -49,8 +51,11 @@ vi.mock('../authManager', () => ({
 }));
 
 vi.mock('../clientEndpointsService', () => ({
-  getClientEndpoint: () => `https://heartbeat.${mocks.authRealm}.example.test`,
+  getClientEndpoint: () => mocks.endpointMissing ? '' : `https://heartbeat.${mocks.authRealm}.example.test`,
 }));
+
+vi.mock('../appSessionState.js', () => ({ isAppSessionBoundaryPending: () => mocks.boundaryPending }));
+vi.mock('../maker-host/outbound-fetch', () => ({ outboundFetch: vi.fn() }));
 
 vi.mock('../lifecycle', () => ({
   onQuit: (_name: string, disposer: () => void) => {
@@ -87,9 +92,10 @@ describe('heartbeat service app-mode isolation', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 6, 22, 23, 59, 0));
-    vi.resetModules();
     mocks.authState = authState('signed-out');
     mocks.authRealm = 'cn';
+    mocks.endpointMissing = false;
+    mocks.boundaryPending = false;
     mocks.authListener = null;
     mocks.onQuitDisposer = null;
     mocks.createHeartbeatClient.mockReset().mockReturnValue({
@@ -104,6 +110,37 @@ describe('heartbeat service app-mode isolation', () => {
   afterEach(() => {
     mocks.onQuitDisposer?.();
     vi.useRealTimers();
+  });
+
+  it('未部署区域登录不创建客户端，切入已部署区域才启动，切回后停止', async () => {
+    mocks.endpointMissing = true;
+    mocks.authState = authState('cloud', 'user-1');
+    const { initHeartbeatService } = await loadService();
+    initHeartbeatService();
+    expect(mocks.createHeartbeatClient).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    mocks.endpointMissing = false;
+    mocks.authRealm = 'global';
+    pushAuthState(authState('cloud', 'user-1'));
+    expect(mocks.createHeartbeatClient).toHaveBeenCalledTimes(1);
+    mocks.endpointMissing = true;
+    mocks.authRealm = 'cn';
+    pushAuthState(authState('cloud', 'user-1'));
+    expect(mocks.heartbeatStop).toHaveBeenCalledTimes(1);
+  });
+
+  it('切换边界期间不启动；旧客户端不能将新 owner 的身份发往旧区域', async () => {
+    mocks.authState = authState('cloud', 'user-1');
+    mocks.boundaryPending = true;
+    const { initHeartbeatService } = await loadService();
+    initHeartbeatService();
+    expect(mocks.createHeartbeatClient).not.toHaveBeenCalled();
+    mocks.boundaryPending = false;
+    pushAuthState(authState('cloud', 'user-1'));
+    const options = mocks.createHeartbeatClient.mock.calls[0][0];
+    mocks.authRealm = 'global';
+    mocks.authState = authState('cloud', 'user-2');
+    expect(options.host.getUid()).toBeNull();
   });
 
   it('starts Cindy heartbeat only for a verified cloud session and stops on local mode', async () => {
@@ -188,5 +225,53 @@ describe('heartbeat service app-mode isolation', () => {
     expect(mocks.heartbeatStop).toHaveBeenCalledTimes(1);
     expect(mocks.unsubscribeAuth).toHaveBeenCalledTimes(1);
     expect(mocks.rendererSend).not.toHaveBeenCalled();
+  });
+});
+
+// 共享包无独立 Vitest runner；在相同 Node tier 调用真实实现，网络仅用内存 fake。
+import { createHeartbeatClient as createRealHeartbeatClient } from '../../../../../packages/heartbeat-client/src/client';
+
+describe('真实 heartbeat-client 未部署边界', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it.each(['', '   '])('空地址 %j 返回停止态，不发送也不保留定时器', async (endpoint) => {
+    const fetchImpl = vi.fn();
+    const onTick = vi.fn();
+    const handle = createRealHeartbeatClient({
+      endpoint, intervalMs: 1000, fetchImpl, onTick, host: { getUid: () => 'fixture-user' },
+    });
+    try {
+      expect(handle.running).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(onTick).not.toHaveBeenCalled();
+    } finally { handle.stop(); }
+  });
+
+  it('已配置服务立即上报，缺 uid 跳过，stop 后不再上报', async () => {
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }));
+    let uid: string | null = 'fixture-user';
+    const handle = createRealHeartbeatClient({
+      endpoint: 'https://heartbeat.test.invalid/', intervalMs: 1000, fetchImpl,
+      host: { getUid: () => uid, getPlatform: () => 'test', getVersion: () => 'fixture' },
+    });
+    try {
+      expect(fetchImpl).toHaveBeenCalledWith('https://heartbeat.test.invalid/heartbeat', expect.objectContaining({
+        method: 'POST', body: JSON.stringify({ uid, platform: 'test', version: 'fixture' }),
+      }));
+      uid = null;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      uid = 'next-user';
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      handle.stop();
+      handle.stop();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      expect(handle.running).toBe(false);
+    } finally { handle.stop(); }
   });
 });

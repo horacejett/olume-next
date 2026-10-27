@@ -3,8 +3,10 @@
  * 覆盖:参数校验、ServerApiError → IpcError 映射、settings normalize。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { ipcMain } from 'electron';
+import { DEVICE_LINK_INVOKE } from '../../shared/deviceLinkIpc';
 
-const capabilities = vi.hoisted(() => ({ canUseDeviceLink: true }));
+const capabilities = vi.hoisted(() => ({ canUseDeviceLink: true, endpoint: undefined as string | undefined }));
 
 // Transport windows are outside this in-memory IPC handler harness.
 vi.mock('../device-link/filePeer', () => ({
@@ -85,13 +87,21 @@ vi.mock('../device-link/settings-store', async (importOriginal) => {
 vi.mock('../logger', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
-vi.mock('../appCapabilities.js', () => ({
-  getAppCapabilities: () => ({
-    canUseDeviceLink: capabilities.canUseDeviceLink,
-  }),
-}));
+vi.mock('../appCapabilities.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../appCapabilities.js')>();
+  return {
+    ...actual,
+    getAppCapabilities: () => capabilities.endpoint === undefined
+      ? { canUseDeviceLink: capabilities.canUseDeviceLink }
+      : actual.deriveAppCapabilities('cloud', false, {
+        authApiBaseUrl: 'https://account.test.invalid',
+        deviceLinkApiBaseUrl: capabilities.endpoint,
+      }),
+  };
+});
 
 import {
+  registerDeviceLinkIpc,
   handleGetState,
   handleSetEnabled,
   handleSetKeepAwake,
@@ -181,6 +191,26 @@ describe('device-link IPC handlers', () => {
   beforeEach(() => {
     refcountTesting.reset(); // 多窗口订阅引用计数:每个用例独立
     capabilities.canUseDeviceLink = true;
+    capabilities.endpoint = undefined;
+  });
+
+  // S01-B：通过生产能力投影驱动真实 IPC，防止登录后空 relay 仍触发目录请求。
+  it('账户已登录但未部署 relay：停止目录请求，保留本机唤醒设置', async () => {
+    capabilities.endpoint = '';
+    const deps = makeDeps();
+    registerDeviceLinkIpc(deps);
+    const invoke = async (channel: string, payload?: unknown) => {
+      const handler = vi.mocked(ipcMain.handle).mock.calls.find(([name]) => name === channel)?.[1];
+      if (!handler) throw new Error('Missing registered handler');
+      return handler({} as never, payload);
+    };
+    expect(await invoke(DEVICE_LINK_INVOKE.GET_STATE)).toMatchObject({ linkStatus: 'stopped', remoteControlEnabled: false });
+    await expect(invoke(DEVICE_LINK_INVOKE.LIST_DEVICES)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    expect(deps.apiFetch).not.toHaveBeenCalled();
+    await expect(invoke(DEVICE_LINK_INVOKE.SET_KEEP_AWAKE, true)).resolves.toEqual({ keepAwake: true });
+    capabilities.endpoint = 'https://relay.test.invalid';
+    await expect(invoke(DEVICE_LINK_INVOKE.LIST_DEVICES)).resolves.toEqual({ devices: [] });
+    expect(deps.apiFetch).toHaveBeenCalledTimes(1);
   });
 
   it('getState 透传 deps 状态', () => {

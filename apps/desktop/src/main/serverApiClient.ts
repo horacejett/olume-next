@@ -81,6 +81,10 @@ interface RawResponse<T> {
 
 async function rawFetch<T>(apiPath: string, opts: ApiFetchOptions): Promise<RawResponse<T>> {
   const baseUrl = typeof opts.baseUrl === 'function' ? opts.baseUrl() : opts.baseUrl;
+  // 在 token/body/timer 之前检查；resolver 在 401 刷新后也会重新走这里。
+  if (!baseUrl.trim()) {
+    throw new ServerApiError('UNSUPPORTED_CAPABILITY', 0, 'Service is not configured.');
+  }
   const url = baseUrl + apiPath;
   const method = opts.method ?? 'GET';
   const headers: Record<string, string> = {

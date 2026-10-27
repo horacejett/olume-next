@@ -87,6 +87,10 @@ export async function uploadPublicAsset(
   deps: PublicUploadDeps,
   params: { scene: 'avatar'; contentType: string; body: Uint8Array },
 ): Promise<PublicUploadResult> {
+  const baseUrl = deps.getBaseUrl().trim();
+  if (!baseUrl) {
+    return { ok: false, stage: 'presign', status: 0, code: 'UNSUPPORTED_CAPABILITY' };
+  }
   const token = deps.getToken();
   if (!token) {
     return { ok: false, stage: 'presign', status: 0, code: 'NOT_AUTHENTICATED' };
@@ -100,7 +104,7 @@ export async function uploadPublicAsset(
   try {
     const response = await fetchWithTimeout(
       deps.fetchImpl,
-      `${deps.getBaseUrl()}/api/oss/presign-put`,
+      `${baseUrl}/api/oss/presign-put`,
       {
         method: 'POST',
         headers: {
