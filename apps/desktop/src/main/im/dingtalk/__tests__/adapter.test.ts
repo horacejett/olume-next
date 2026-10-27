@@ -1,12 +1,13 @@
 import { Buffer } from 'node:buffer';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { DingTalkIM, IMMessageEvent } from '@cindy/im';
+import { DingTalkIM, type DingTalkStreamClient, type IMHost, type IMMessageEvent } from '@cindy/im';
 
 const holder = vi.hoisted(() => ({ drizzle: null as unknown }));
 
@@ -204,5 +205,64 @@ describe('dingtalk group window', () => {
     expect(text).not.toContain('运行出错');
     expect(text.endsWith('[发言人] 张三 · id:张三-id · 主人\n结论呢')).toBe(true);
     expect(owner?.contextSnapshot?.groupMessageCount).toBe(2);
+  });
+});
+
+
+// 入口回归：传输单测无法发现 adapter 丢弃 allowedFileRoots 的问题。
+// unit：真实 adapter/IM，假平台与 Stream、合成文件；群窗口单独隔离，绝不使用用户数据库。
+describe('钉钉宿主终稿文件入口', () => {
+  it.each(['owner-1', 'g/cid%2Fteam'])('Given 任务文件 When %s 终稿经过 adapter Then 文件实际进入平台发送请求', async (userId) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dingtalk-adapter-files-'));
+    const file = path.join(dir, 'report.pdf');
+    fs.writeFileSync(file, '%PDF-synthetic');
+    const stream: DingTalkStreamClient = {
+      connected: true, registered: true, config: {},
+      registerCallbackListener() { return this; },
+      async connect() {}, disconnect() {}, socketCallBackResponse() {},
+    };
+    const secrets = new Map([
+      ['dingtalk-bot-app-key', 'test-app'], ['dingtalk-bot-app-secret', 'test-secret'],
+    ]);
+    const host: IMHost = {
+      secrets: { read: (key) => secrets.get(key) ?? null, write: () => true, remove() {}, isAvailable: () => true },
+      ipc: { handle() {}, broadcast() {}, throwIpcError: (code) => { throw new Error(code); } },
+      paths: { feishuMediaDir: dir },
+      httpPostForm: async () => ({ status: 200, body: {} }),
+    };
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      let response: Record<string, unknown>;
+      if (url.includes('/accessToken')) response = { accessToken: 'api' };
+      else if (url.includes('/gettoken')) response = { access_token: 'oapi' };
+      else if (url.includes('/media/upload')) response = { errcode: 0, media_id: '@media' };
+      else response = { processQueryKey: 'receipt' };
+      return new Response(JSON.stringify(response));
+    });
+    const record = vi.spyOn(DINGTALK_PERSONAL_GROUP_WINDOW, 'record').mockResolvedValue();
+    const im = new DingTalkIM(host, { clientFactory: () => stream, fetcher });
+    try {
+      await im.init();
+      const adapter = buildDingTalkAdapter(im, CONFIG);
+      if (adapter.output.kind !== 'chunked-text') throw new Error('expected chunked-text');
+      const output = { userId, text: `[报告](xdt-file://${encodeURI(file)})`, terminal: 'done' as const };
+      await adapter.output.commitFinal({ ...output, allowedFileRoots: [dir] });
+      const sends = fetcher.mock.calls.filter(([, init]) => typeof init?.body === 'string')
+        .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
+      expect(sends.filter((body) => body.msgKey === 'sampleFile')).toEqual([{
+        robotCode: 'test-app',
+        ...(userId.startsWith('g/') ? { openConversationId: 'cid/team' } : { userIds: ['owner-1'] }),
+        msgKey: 'sampleFile', msgParam: JSON.stringify({ mediaId: '@media', fileName: '报告.pdf', fileType: 'pdf' }),
+      }]);
+      expect(JSON.stringify(sends)).not.toContain(dir);
+      fetcher.mockClear();
+      await adapter.output.commitFinal(output);
+      expect(fetcher.mock.calls.some(([url]) => String(url).includes('/media/upload'))).toBe(false);
+      expect(fetcher.mock.calls.map(([, init]) => String(init?.body)).join('\n')).toContain('未确认送达');
+    } finally {
+      await im.dispose();
+      record.mockRestore();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

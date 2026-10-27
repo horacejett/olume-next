@@ -7,6 +7,7 @@ const DIRECT_SEND_URL =
   "https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend";
 const GROUP_SEND_URL = "https://api.dingtalk.com/v1.0/robot/groupMessages/send";
 export const MAX_DINGTALK_IMAGE_BYTES = 20 * 1024 * 1024;
+export const MAX_DINGTALK_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_MEDIA_REDIRECTS = 3;
 const HTTP_TIMEOUT_MS = 30_000;
 
@@ -141,6 +142,68 @@ export class DingTalkApiClient {
     );
   }
 
+  async uploadFile(
+    file: Blob,
+    filename: string,
+    isCurrent: () => boolean,
+  ): Promise<string> {
+    if (file.size === 0 || file.size > MAX_DINGTALK_FILE_BYTES) {
+      throw new Error("DINGTALK_FILE_SIZE_INVALID");
+    }
+    if (!isCurrent()) throw new Error("DINGTALK_SEND_STALE");
+    const token = await this.getOapiAccessToken();
+    if (!isCurrent()) throw new Error("DINGTALK_SEND_STALE");
+    const url = new URL(OAPI_MEDIA_UPLOAD_URL);
+    url.searchParams.set("access_token", token);
+    url.searchParams.set("type", "file");
+    const form = new FormData();
+    form.append("media", file, filename);
+    const payload = await this.requestJson(url, {
+      method: "POST", redirect: "error", body: form,
+    });
+    const mediaId = stringField(payload, "media_id")?.trim();
+    if (!mediaId || mediaId === "@") throw new Error("DINGTALK_FILE_UPLOAD_INVALID");
+    return mediaId.startsWith("@") ? mediaId : `@${mediaId}`;
+  }
+
+  /**
+   * 适配旧 OLume dingtalk-file-delivery.ts（26227bf6，Apache-2.0）的主动文件模板。
+   * 使用现有目标/令牌边界；超时或无有效回执时不自动重发，避免重复交付。
+   */
+  async sendUploadedFile(
+    target: DingTalkOutboundTarget,
+    mediaId: string,
+    filename: string,
+    isCurrent: () => boolean,
+  ): Promise<string> {
+    if (!isCurrent()) throw new Error("DINGTALK_SEND_STALE");
+    const token = await this.getAccessToken();
+    if (!isCurrent()) throw new Error("DINGTALK_SEND_STALE");
+    const result = await this.postJson(
+      target.kind === "group" ? GROUP_SEND_URL : DIRECT_SEND_URL,
+      {
+        robotCode: this.appKey,
+        ...(target.kind === "group"
+          ? { openConversationId: target.id }
+          : { userIds: [target.id] }),
+        msgKey: "sampleFile",
+        msgParam: JSON.stringify({
+          mediaId, fileName: filename, fileType: filename.split(".").pop()?.toLowerCase(),
+        }),
+      },
+      token,
+    );
+    for (const key of ["invalidStaffIdList", "flowControlledStaffIdList"]) {
+      const rejected = result[key];
+      if (rejected !== undefined && (!Array.isArray(rejected) || rejected.length > 0)) {
+        throw new Error("DINGTALK_FILE_RECIPIENT_REJECTED");
+      }
+    }
+    const receipt = stringField(result, "processQueryKey")?.trim();
+    if (!receipt) throw new Error("DINGTALK_FILE_RECEIPT_MISSING");
+    return receipt;
+  }
+
   async downloadImage(
     downloadCode: string,
     guardedMediaFetcher?: DingTalkMediaFetcher,
@@ -252,13 +315,10 @@ export class DingTalkApiClient {
     const url = new URL(OAPI_ACCESS_TOKEN_URL);
     url.searchParams.set("appkey", this.appKey);
     url.searchParams.set("appsecret", this.appSecret);
-    const res = await this.fetchWithTimeout(url, {
+    const payload = await this.requestJson(url, {
       method: "GET",
       redirect: "error",
     });
-    const payload = (await res.json().catch(() => null)) as unknown;
-    if (!res.ok)
-      throw new Error(`dingtalk OAPI auth failed: HTTP ${res.status}`);
     const value = stringField(payload, "access_token");
     const errorCode = numberField(payload, "errcode");
     if (!value || (errorCode !== null && errorCode !== 0)) {
@@ -286,14 +346,11 @@ export class DingTalkApiClient {
     // view so multipart uploads cannot include bytes outside byteOffset/length.
     const arrayBuffer = new Uint8Array(bytes).buffer;
     form.append("media", new Blob([arrayBuffer], { type: mimeType }), filename);
-    const res = await this.fetchWithTimeout(url, {
+    const payload = await this.requestJson(url, {
       method: "POST",
       redirect: "error",
       body: form,
     });
-    const payload = (await res.json().catch(() => null)) as unknown;
-    if (!res.ok)
-      throw new Error(`dingtalk media upload failed: HTTP ${res.status}`);
     const errorCode = numberField(payload, "errcode");
     const rawMediaId = stringField(payload, "media_id");
     if (!rawMediaId || (errorCode !== null && errorCode !== 0)) {
@@ -306,8 +363,8 @@ export class DingTalkApiClient {
     url: string,
     body: Record<string, unknown>,
     accessToken?: string,
-  ): Promise<unknown> {
-    const res = await this.fetchWithTimeout(url, {
+  ): Promise<Record<string, unknown>> {
+    return this.requestJson(url, {
       method: "POST",
       redirect: "error",
       headers: {
@@ -316,10 +373,20 @@ export class DingTalkApiClient {
       },
       body: JSON.stringify(body),
     });
-    const payload = (await res.json().catch(() => null)) as unknown;
-    if (!res.ok)
-      throw new Error(`dingtalk API request failed: HTTP ${res.status}`);
-    if (isRecord(payload)) {
+  }
+
+  private requestJson(
+    input: Parameters<DingTalkFetch>[0],
+    init: RequestInit,
+  ): Promise<Record<string, unknown>> {
+    return this.request(input, init, async (res) => {
+      const payload: unknown = await res.json().catch(() => null);
+      // 拒绝后只让下一次显式操作刷新令牌；不自动重放本次上传/发送。
+      if (!res.ok) {
+        if (res.status === 401) this.clearAccessToken();
+        throw new Error(`dingtalk API request failed: HTTP ${res.status}`);
+      }
+      if (!isRecord(payload)) throw new Error("dingtalk API response is invalid");
       const code = payload.code;
       const legacyCode = payload.errcode;
       if (
@@ -328,24 +395,46 @@ export class DingTalkApiClient {
         (typeof legacyCode === "string" && legacyCode && legacyCode !== "0") ||
         (typeof legacyCode === "number" && legacyCode !== 0)
       ) {
+        this.clearAccessToken();
         throw new Error("dingtalk API request returned an error");
       }
-    }
-    return payload;
+      return payload;
+    });
   }
 
-  private async fetchWithTimeout(
+  private fetchWithTimeout(
     input: Parameters<DingTalkFetch>[0],
     init: Parameters<DingTalkFetch>[1],
   ): Promise<Response> {
+    return this.request(input, init, async (res) => res);
+  }
+
+  /** JSON 正文也在请求期限内；收到 HTTP headers 不代表上传或发送已得到回执。 */
+  private async request<T>(
+    input: Parameters<DingTalkFetch>[0],
+    init: Parameters<DingTalkFetch>[1],
+    consume: (res: Response) => Promise<T>,
+  ): Promise<T> {
     if (this.closed) throw new Error("dingtalk API client is closed");
     const controller = new AbortController();
     this.activeRequests.add(controller);
     const timer = setTimeout(() => controller.abort(), HTTP_TIMEOUT_MS);
+    let onAbort!: () => void;
+    const aborted = new Promise<never>((_, reject) => {
+      onAbort = () => reject(new Error("DINGTALK_REQUEST_ABORTED"));
+      controller.signal.addEventListener("abort", onAbort, { once: true });
+    });
     try {
-      return await this.fetcher(input, { ...init, signal: controller.signal });
+      const operation = this.fetcher(input, { ...init, signal: controller.signal })
+        .catch(() => { throw new Error("DINGTALK_NETWORK_FAILED"); })
+        .then((res) => {
+          if (controller.signal.aborted) throw new Error("DINGTALK_REQUEST_ABORTED");
+          return consume(res);
+        });
+      return await Promise.race([operation, aborted]);
     } finally {
       clearTimeout(timer);
+      controller.signal.removeEventListener("abort", onAbort);
       this.activeRequests.delete(controller);
     }
   }
