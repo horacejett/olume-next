@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { ListModelsResponseV5 } from "@cindy/model-providers";
+import { gatewayFailure } from "./gateway-errors.ts";
 import {
   ServiceError,
   type GatewayAccount,
@@ -74,11 +75,7 @@ export function createNewApiAdapter(options: {
     signal?: AbortSignal,
   ): Promise<unknown> {
     const response = await request(path, init, signal);
-    if (!response.ok)
-      throw new ServiceError(
-        response.status === 429 ? "RATE_LIMITED" : "GATEWAY_UNAVAILABLE",
-        response.status === 429 ? 429 : 502,
-      );
+    if (!response.ok) throw await gatewayFailure(response);
     let value: z.infer<typeof envelope>;
     try {
       value = envelope.parse(await readGatewayJson(response));
@@ -181,14 +178,12 @@ export function createNewApiAdapter(options: {
         },
         signal,
       );
-      if (response.status === 429) throw new ServiceError("RATE_LIMITED", 429);
-      if (!response.ok)
-        throw new ServiceError(
-          response.status >= 500
-            ? "GATEWAY_UNAVAILABLE"
-            : "INVALID_CREDENTIALS",
-          response.status >= 500 ? 502 : 401,
-        );
+      if (!response.ok) {
+        if (response.status === 429 || response.status >= 500)
+          throw await gatewayFailure(response);
+        await response.body?.cancel().catch(() => undefined);
+        throw new ServiceError("INVALID_CREDENTIALS", 401);
+      }
       const parsed = envelope.safeParse(await readGatewayJson(response));
       if (!parsed.success)
         throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
@@ -232,7 +227,7 @@ export function createNewApiAdapter(options: {
         { headers: { Authorization: `Bearer ${account.apiKey}` } },
         signal,
       );
-      if (!response.ok) throw new ServiceError("GATEWAY_UNAVAILABLE", 502);
+      if (!response.ok) throw await gatewayFailure(response);
       const parsed = modelSchema.safeParse(await readGatewayJson(response));
       if (!parsed.success)
         throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
@@ -299,16 +294,7 @@ export function createNewApiAdapter(options: {
             AbortSignal.timeout(15 * 60_000),
           ]),
         });
-        // 网关错误正文可能含账号或内部供应商信息，只传递状态及可重试提示。
-        if (!response.ok) {
-          await response.body?.cancel();
-          throw new ServiceError(
-            response.status === 429 ? "RATE_LIMITED" : "INFERENCE_FAILED",
-            response.status >= 400 && response.status < 600
-              ? response.status
-              : 502,
-          );
-        }
+        if (!response.ok) throw await gatewayFailure(response, "INFERENCE_FAILED");
         const safeHeaders = new Headers({
           "Cache-Control": "no-store",
           "Content-Type":

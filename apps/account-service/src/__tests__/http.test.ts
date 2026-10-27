@@ -1,0 +1,428 @@
+import { once } from "node:events";
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import { afterEach, describe, expect, it } from "vitest";
+import { CindyAuthClient, tokenPairSchema } from "@cindy/auth-client";
+import type { ListModelsResponseV5 } from "@cindy/model-providers";
+import { createAccountHttpServer } from "../http-server.ts";
+import { createNewApiAdapter } from "../new-api.ts";
+import { createAccountService } from "../service.ts";
+import { digest } from "../sessions.ts";
+import { createStateStore } from "../store.ts";
+
+// 真实 HTTP 边界：只监听随机 loopback 端口，账户、Cookie 和 Key 均为合成数据。
+const servers: Server[] = [];
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map((server) =>
+    new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+      server.closeAllConnections();
+    }),
+  ));
+});
+
+async function listen(server: Server): Promise<string> {
+  servers.push(server);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("测试端口未分配");
+  return `http://127.0.0.1:${address.port}`;
+}
+
+async function body(request: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(Buffer.from(chunk));
+  return JSON.parse(Buffer.concat(chunks).toString());
+}
+
+interface MockToken {
+  id: number;
+  name: string;
+  key: string;
+  status: number;
+}
+
+interface MockUser {
+  id: number;
+  username: string;
+  cookie: string;
+  tokens: MockToken[];
+}
+
+interface MockFailure {
+  status: number;
+  body: unknown;
+  retryAfter?: string;
+}
+
+async function setup() {
+  const users: MockUser[] = ["alice", "bob"].map((username, index) => ({
+    id: index + 1,
+    username,
+    cookie: "",
+    tokens: [],
+  }));
+  let cookieSequence = 0;
+  let tokenSequence = 0;
+  let inferenceCalls = 0;
+  let holdStream = false;
+  let failure: MockFailure | undefined;
+  let streamClosed: Promise<unknown> | undefined;
+  const inferenceHeaders: IncomingMessage["headers"][] = [];
+  const mock = createServer(async (request, response) => {
+    const json = (value: unknown, status = 200) => {
+      response.writeHead(status, { "Content-Type": "application/json" });
+      response.end(JSON.stringify(value));
+    };
+    const ok = (data: unknown) => json({ success: true, data });
+    try {
+      const path = new URL(request.url!, "http://localhost").pathname;
+      if (path === "/api/user/login") {
+        const input = await body(request);
+        const user = users.find((item) => item.username === input.username);
+        if (!user || input.password !== "SYNTHETIC_PASSWORD") {
+          json({ success: false });
+          return;
+        }
+        user.cookie = `session=SYNTHETIC_COOKIE_${++cookieSequence}`;
+        response.setHeader("Set-Cookie", `${user.cookie}; HttpOnly; Path=/`);
+        ok({ id: user.id, username: user.username, status: 1 });
+        return;
+      }
+      if (path.startsWith("/api/")) {
+        const user = users.find((item) =>
+          String(item.id) === request.headers["new-api-user"] &&
+          item.cookie === request.headers.cookie,
+        );
+        if (!user) {
+          json({ success: false, message: "SYNTHETIC_COOKIE_EXPIRED" }, 401);
+          return;
+        }
+        if (path === "/api/user/self") {
+          ok({ quota: 100, used_quota: 20, request_count: 3 });
+        } else if (path === "/api/token/" && request.method === "GET") {
+          ok({
+            items: user.tokens.map(({ id, name, status }) => ({ id, name, status })),
+          });
+        } else if (path === "/api/token/" && request.method === "POST") {
+          const input = await body(request);
+          user.tokens.push({
+            id: ++tokenSequence,
+            name: String(input.name),
+            key: `sk-SYNTHETIC_KEY_${tokenSequence}`,
+            status: 1,
+          });
+          ok(null);
+        } else {
+          const tokenId = Number(/^\/api\/token\/(\d+)\/key$/.exec(path)?.[1]);
+          const token = user.tokens.find((item) => item.id === tokenId);
+          if (token) ok({ key: token.key });
+          else json({ success: false }, 404);
+        }
+        return;
+      }
+      const user = users.find((item) => item.tokens.some((token) =>
+        token.status === 1 && request.headers.authorization === `Bearer ${token.key}`,
+      ));
+      if (!user) {
+        json({ error: { code: "", message: "SYNTHETIC_REVOKED_KEY" } }, 401);
+        return;
+      }
+      if (path === "/v1/models") {
+        json({ data: [{ id: "test-model" }, { id: "unreviewed-model" }] });
+        return;
+      }
+      inferenceCalls++;
+      inferenceHeaders.push(request.headers);
+      await body(request);
+      if (failure) {
+        if (failure.retryAfter)
+          response.setHeader("Retry-After", failure.retryAfter);
+        response.setHeader("Set-Cookie", "session=SYNTHETIC_UPSTREAM_SECRET");
+        response.setHeader("X-Internal-Channel", "SYNTHETIC_CHANNEL");
+        json(failure.body, failure.status);
+        return;
+      }
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      streamClosed = once(response, "close");
+      response.write('data: {"choices":[{"delta":{"content":"你好"}}]}\n\n');
+      if (!holdStream) response.end("data: [DONE]\n\n");
+    } catch {
+      response.destroy(new Error("离线网关请求失败"));
+    }
+  });
+  const gatewayUrl = await listen(mock);
+  const catalog: ListModelsResponseV5 = {
+    schemaVersion: 5,
+    accountTier: "not_applicable",
+    models: [{
+      id: "test-model",
+      name: "测试模型",
+      availability: "available",
+      agents: ["pi"],
+      contextWindow: 4096,
+    }],
+  };
+  let time = Date.now();
+  // 先分配端口，再将实际 origin 交给生产桥，避免固定端口及与环境相关的 URL。
+  const httpOptions = {
+    publicUrl: "http://localhost",
+    handle: (request: Request, remote: string) => handle(request, remote),
+  };
+  const service = createAccountHttpServer(httpOptions);
+  const publicUrl = await listen(service);
+  httpOptions.publicUrl = publicUrl;
+  const handle = createAccountService({
+    publicUrl,
+    region: "cn",
+    signingKey: new Uint8Array(32).fill(11),
+    store: createStateStore(),
+    gateway: createNewApiAdapter({ baseUrl: gatewayUrl, region: "cn", catalog }),
+    now: () => time,
+  });
+  const client = (deviceId: string) => new CindyAuthClient({
+    baseUrl: publicUrl,
+    region: "cn",
+    clientType: "desktop",
+    deviceId,
+    fetch,
+  });
+  const req = (
+    path: string,
+    token: string,
+    input?: unknown,
+    signal?: AbortSignal,
+  ) => fetch(publicUrl + path, {
+    method: input === undefined ? "GET" : "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    ...(input === undefined ? {} : { body: JSON.stringify(input) }),
+    signal,
+  });
+  async function login(username = "alice", deviceId = "desktop-one") {
+    const auth = client(deviceId);
+    const verifier = "v".repeat(64);
+    const authorization = await fetch(auth.buildAuthorizeUrl({
+      kind: "account",
+      providerOrConnectionId: "olume",
+      redirectUri: "http://127.0.0.1:49152/auth/callback",
+      codeChallenge: digest(verifier),
+      state: "offline-state",
+    }));
+    const html = await authorization.text();
+    const submitted = await fetch(publicUrl + "/api/auth/account/submit", {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        Origin: publicUrl,
+        Cookie: authorization.headers.get("set-cookie")!.split(";")[0],
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        authorization: /name="authorization" value="([^"]+)"/.exec(html)![1],
+        csrf: /name="csrf" value="([^"]+)"/.exec(html)![1],
+        username,
+        password: "SYNTHETIC_PASSWORD",
+      }),
+    });
+    expect(submitted.status).toBe(303);
+    await submitted.body?.cancel();
+    const redirect = new URL(submitted.headers.get("location")!);
+    expect(redirect.searchParams.get("state")).toBe("offline-state");
+    const tokens = tokenPairSchema.parse(await auth.exchangeAuthorizationCode(
+      redirect.searchParams.get("code")!, verifier,
+    ));
+    const credentials: { endpoint: string; apiKey: string } = await (
+      await req("/api/model-access/credentials", tokens.accessToken)
+    ).json();
+    return { auth, tokens, credentials };
+  }
+  const infer = (key: string, signal?: AbortSignal) => req(
+    "/gateway/v1/chat/completions", key,
+    {
+      model: "test-model",
+      messages: [{ role: "user", content: "离线测试" }],
+      stream: true,
+    },
+    signal,
+  );
+  return {
+    users,
+    login,
+    req,
+    infer,
+    inferenceHeaders,
+    publicUrl,
+    setFailure: (value?: MockFailure) => { failure = value; },
+    hold: () => { holdStream = true; },
+    closed: () => {
+      expect(streamClosed).toBeDefined();
+      return streamClosed!;
+    },
+    calls: () => inferenceCalls,
+    advance: (ms: number) => { time += ms; },
+  };
+}
+
+async function expectError(response: Response, status: number, code: string) {
+  expect(response.status).toBe(status);
+  expect(await response.json()).toEqual({ error: { code, message: code } });
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(response.headers.get("set-cookie")).toBeNull();
+  expect(response.headers.get("x-internal-channel")).toBeNull();
+}
+
+describe("账户服务真实 HTTP 离线闭环", () => {
+  it("已有账户通过 auth-client 授权，得到审核后的目录与独立凭据并接收 SSE", async () => {
+    const app = await setup();
+    const { auth, tokens, credentials } = await app.login();
+    expect((await auth.getProviders()).account).toBe(true);
+    expect((await auth.getMe(tokens.accessToken)).membership.displayName).toBe("alice");
+    const models = await (
+      await app.req("/api/model-access/models?schemaVersion=5", tokens.accessToken)
+    ).json();
+    expect(models.models.map((model: { id: string }) => model.id)).toEqual(["test-model"]);
+    expect(credentials.endpoint).toBe(app.publicUrl + "/gateway");
+    expect(credentials.apiKey).toMatch(/^olume_/);
+    expect(JSON.stringify({ tokens, credentials, models })).not.toContain("SYNTHETIC");
+    const response = await app.infer(credentials.apiKey);
+    expect(response.headers.get("content-type")).toBe("text/event-stream");
+    expect(await response.text()).toBe(
+      'data: {"choices":[{"delta":{"content":"你好"}}]}\n\ndata: [DONE]\n\n',
+    );
+    expect(app.inferenceHeaders[0].authorization).toBe(
+      `Bearer ${app.users[0].tokens[0].key}`,
+    );
+    expect(app.inferenceHeaders[0].cookie).toBeUndefined();
+    expect(app.calls()).toBe(1);
+  });
+
+  it("客户端读取首帧后取消，仍在等待的上游连接关闭且下一次请求可用", async () => {
+    const app = await setup();
+    const { credentials } = await app.login();
+    app.hold();
+    const controller = new AbortController();
+    const response = await app.infer(credentials.apiKey, controller.signal);
+    const reader = response.body!.getReader();
+    expect((await reader.read()).done).toBe(false);
+    const closed = app.closed();
+    controller.abort();
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+    await closed;
+    const retry = await app.infer(credentials.apiKey);
+    expect(retry.status).toBe(200);
+    await retry.body!.cancel();
+    await app.closed();
+    expect(app.calls()).toBe(2);
+  });
+
+  it("网关 Key 撤销不会使 OLUME 会话退出；显式重新授权恢复目录和推理", async () => {
+    const app = await setup();
+    const first = await app.login();
+    const identity = await first.auth.getMe(first.tokens.accessToken);
+    app.users[0].tokens[0].status = 2;
+    await expectError(
+      await app.req("/api/model-access/models?schemaVersion=5", first.tokens.accessToken),
+      502, "GATEWAY_AUTH_EXPIRED",
+    );
+    await expectError(
+      await app.infer(first.credentials.apiKey), 502, "GATEWAY_AUTH_EXPIRED",
+    );
+    expect((await first.auth.getMe(first.tokens.accessToken)).membership.id).toBe(
+      identity.membership.id,
+    );
+    expect(app.users[0].tokens).toHaveLength(1);
+    const second = await app.login();
+    expect((await second.auth.getMe(second.tokens.accessToken)).membership.id).toBe(
+      identity.membership.id,
+    );
+    expect(app.users[0].tokens).toHaveLength(2);
+    const models = await app.req(
+      "/api/model-access/models?schemaVersion=5", second.tokens.accessToken,
+    );
+    expect(models.status).toBe(200);
+    await models.body?.cancel();
+    expect(await (await app.infer(second.credentials.apiKey)).text()).toContain("[DONE]");
+    await expect(first.auth.getMe(first.tokens.accessToken)).rejects.toMatchObject({
+      statusCode: 401,
+    });
+    await expectError(await app.infer(first.credentials.apiKey), 401, "UNAUTHORIZED");
+  });
+
+  it("管理 Cookie 过期只阻断用量，重新授权更新绑定且保持另一个设备的有效会话", async () => {
+    const app = await setup();
+    const first = await app.login();
+    app.users[0].cookie = "session=EXPIRED";
+    await expectError(
+      await app.req("/api/olume/usage", first.tokens.accessToken),
+      502, "GATEWAY_AUTH_EXPIRED",
+    );
+    expect(await (await app.infer(first.credentials.apiKey)).text()).toContain("[DONE]");
+    const other = await app.login("alice", "desktop-two");
+    const usage = await app.req("/api/olume/usage", first.tokens.accessToken);
+    expect(await usage.json()).toEqual({
+      remainingUnits: 100, usedUnits: 20, requestCount: 3,
+    });
+    expect(await other.auth.getMe(other.tokens.accessToken)).toEqual(
+      await first.auth.getMe(first.tokens.accessToken),
+    );
+    expect(app.users[0].tokens).toHaveLength(1);
+  });
+
+  it.each([
+    { status: 403, upstream: "insufficient_user_quota", code: "INSUFFICIENT_QUOTA" },
+    { status: 403, upstream: "", code: "GATEWAY_ACCESS_DENIED" },
+    { status: 503, upstream: "model_not_found", code: "MODEL_NOT_AVAILABLE" },
+    { status: 500, upstream: "PRIVATE_PROVIDER_CODE", code: "INFERENCE_FAILED" },
+  ])("网关 $status/$upstream 仅输出稳定白名单错误，恢复后由用户重试", async ({ status, upstream, code }) => {
+    const app = await setup();
+    const { credentials } = await app.login();
+    app.setFailure({
+      status,
+      body: { error: { code: upstream, message: "SYNTHETIC_PRIVATE_DETAIL" } },
+    });
+    await expectError(await app.infer(credentials.apiKey), status, code);
+    expect(app.calls()).toBe(1);
+    app.setFailure();
+    expect(await (await app.infer(credentials.apiKey)).text()).toContain("[DONE]");
+    expect(app.calls()).toBe(2);
+  });
+
+  it.each(["7", undefined, "SYNTHETIC_INVALID", "999999999999999999999"])("限流保留可信等待秒数 %s，不伪造统一冷却期", async (retryAfter) => {
+    const app = await setup();
+    const { credentials } = await app.login();
+    app.setFailure({
+      status: 429,
+      body: { error: { message: "SYNTHETIC_PRIVATE_DETAIL" } },
+      retryAfter,
+    });
+    const response = await app.infer(credentials.apiKey);
+    await expectError(response, 429, "RATE_LIMITED");
+    expect(response.headers.get("retry-after")).toBe(
+      retryAfter === "7" ? "7" : null,
+    );
+    expect(app.calls()).toBe(1);
+  });
+
+  it("刷新重放撤销与退出仅影响对应会话，其他设备及账户仍能推理", async () => {
+    const app = await setup();
+    const alice = await app.login();
+    const second = await app.login("alice", "desktop-two");
+    const bob = await app.login("bob");
+    await alice.auth.refresh(alice.tokens.refreshToken);
+    app.advance(31_000);
+    await expect(alice.auth.refresh(alice.tokens.refreshToken)).rejects.toMatchObject({
+      code: "INVALID_REFRESH_TOKEN", statusCode: 401,
+    });
+    await expectError(await app.infer(alice.credentials.apiKey), 401, "UNAUTHORIZED");
+    expect(await (await app.infer(second.credentials.apiKey)).text()).toContain("[DONE]");
+    await second.auth.logout(second.tokens.accessToken);
+    await expectError(await app.infer(second.credentials.apiKey), 401, "UNAUTHORIZED");
+    expect(await (await app.infer(bob.credentials.apiKey)).text()).toContain("[DONE]");
+    app.advance(31 * 24 * 60 * 60_000);
+    await expect(bob.auth.refresh(bob.tokens.refreshToken)).rejects.toMatchObject({
+      statusCode: 401,
+    });
+    await expectError(await app.infer(bob.credentials.apiKey), 401, "UNAUTHORIZED");
+  });
+});

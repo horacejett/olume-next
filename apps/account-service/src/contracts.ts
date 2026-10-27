@@ -64,9 +64,11 @@ export interface StateStore {
 export class ServiceError extends Error {
   readonly code: string;
   readonly status: number;
-  constructor(code: string, status = 400) {
+  readonly retryAfter?: number;
+  constructor(code: string, status = 400, retryAfter?: number) {
     super(code);
     this.code = code;
     this.status = status;
+    this.retryAfter = retryAfter;
   }
 }
