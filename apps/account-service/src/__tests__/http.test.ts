@@ -56,6 +56,12 @@ interface MockFailure {
 }
 
 async function setup() {
+  const legacy = {
+    cookie: "session=SYNTHETIC_OLD_PRODUCT",
+    token: { id: 900, name: "old-olume-product", key: "sk-SYNTHETIC_OLD_KEY", status: 1 },
+    quota: 500, group: "existing-group",
+  };
+  const managementRequests: { path: string; method: string }[] = [];
   const users: MockUser[] = ["alice", "bob"].map((username, index) => ({
     id: index + 1,
     username,
@@ -77,6 +83,8 @@ async function setup() {
     const ok = (data: unknown) => json({ success: true, data });
     try {
       const path = new URL(request.url!, "http://localhost").pathname;
+      if (path.startsWith("/api/"))
+        managementRequests.push({ path, method: request.method ?? "GET" });
       if (path === "/api/user/login") {
         const input = await body(request);
         const user = users.find((item) => item.username === input.username);
@@ -90,6 +98,10 @@ async function setup() {
         return;
       }
       if (path.startsWith("/api/")) {
+        if (path === "/api/user/self" && request.headers.cookie === legacy.cookie) {
+          ok({ quota: legacy.quota, group: legacy.group });
+          return;
+        }
         const user = users.find((item) =>
           String(item.id) === request.headers["new-api-user"] &&
           item.cookie === request.headers.cookie,
@@ -102,7 +114,7 @@ async function setup() {
           ok({ quota: 100, used_quota: 20, request_count: 3 });
         } else if (path === "/api/token/" && request.method === "GET") {
           ok({
-            items: user.tokens.map(({ id, name, status }) => ({ id, name, status })),
+            items: [legacy.token, ...user.tokens].map(({ id, name, status }) => ({ id, name, status })),
           });
         } else if (path === "/api/token/" && request.method === "POST") {
           const input = await body(request);
@@ -119,6 +131,10 @@ async function setup() {
           if (token) ok({ key: token.key });
           else json({ success: false }, 404);
         }
+        return;
+      }
+      if (path === "/v1/models" && request.headers.authorization === `Bearer ${legacy.token.key}`) {
+        json({ data: [{ id: "old-model" }] });
         return;
       }
       const user = users.find((item) => item.tokens.some((token) =>
@@ -173,11 +189,12 @@ async function setup() {
   const publicUrl = await listen(service);
   httpOptions.publicUrl = publicUrl;
   const handle = createAccountService({
+    deployment: { id: "gateway-one", url: "https://gateway.example.invalid" },
     publicUrl,
     region: "cn",
     signingKey: new Uint8Array(32).fill(11),
     store: createStateStore(),
-    gateway: createNewApiAdapter({ baseUrl: gatewayUrl, region: "cn", catalog }),
+    gateway: createNewApiAdapter({ tokenNamespace: "olume-next", baseUrl: gatewayUrl, region: "cn", catalog }),
     now: () => time,
   });
   const client = (deviceId: string) => new CindyAuthClient({
@@ -252,6 +269,9 @@ async function setup() {
     infer,
     inferenceHeaders,
     publicUrl,
+    gatewayUrl,
+    legacy,
+    managementRequests,
     setFailure: (value?: MockFailure) => { failure = value; },
     hold: () => { holdStream = true; },
     closed: () => {
@@ -272,6 +292,70 @@ async function expectError(response: Response, status: number, code: string) {
 }
 
 describe("账户服务真实 HTTP 离线闭环", () => {
+  it("登录、专属 Key provision 和重新绑定不删除或修改假网关的旧产品令牌/会话/额度", async () => {
+    const app = await setup();
+    const before = structuredClone(app.legacy);
+    const account = await app.login();
+    const binding = await (await app.req("/api/olume/gateway-binding", account.tokens.accessToken)).json();
+    const rebound = await app.req("/api/olume/gateway-binding", account.tokens.accessToken, {
+      deploymentId: "gateway-one", expectedBindingId: binding.binding.id,
+      username: "bob", password: "SYNTHETIC_PASSWORD",
+    });
+    expect(rebound.status).toBe(200);
+    await rebound.body?.cancel();
+    expect(app.legacy).toEqual(before);
+    const oldSession = await fetch(app.gatewayUrl + "/api/user/self", {
+      headers: { Cookie: before.cookie, "New-Api-User": "1" },
+    });
+    expect(await oldSession.json()).toEqual({ success: true, data: { quota: 500, group: "existing-group" } });
+    const oldModels = await fetch(app.gatewayUrl + "/v1/models", {
+      headers: { Authorization: `Bearer ${before.token.key}` },
+    });
+    expect((await oldModels.json()).data).toEqual([{ id: "old-model" }]);
+    expect(app.managementRequests.every(({ path, method }) =>
+      (method === "GET" && ["/api/token/", "/api/user/self"].includes(path)) ||
+      (method === "POST" && (path === "/api/user/login" || path === "/api/token/" ||
+        /^\/api\/token\/\d+\/key$/.test(path))),
+    )).toBe(true);
+    expect(app.users.every((user) => user.tokens.every((token) => token.name.startsWith("olume-next-")))).toBe(true);
+  });
+
+  it("真实登录重新绑定另一网关账户，保持 owner 并隔离旧设备推理权限", async () => {
+    const app = await setup();
+    const first = await app.login();
+    const second = await app.login("alice", "desktop-two");
+    const membership = (await first.auth.getMe(first.tokens.accessToken)).membership;
+    const snapshot = await (await app.req("/api/olume/gateway-binding", first.tokens.accessToken)).json();
+    const response = await app.req("/api/olume/gateway-binding", first.tokens.accessToken, {
+      deploymentId: "gateway-one", expectedBindingId: snapshot.binding.id,
+      username: "bob", password: "SYNTHETIC_PASSWORD",
+    });
+    expect(response.status).toBe(200);
+    expect((await response.json()).binding.gatewayUserId).toBe(2);
+    await expectError(await app.infer(first.credentials.apiKey), 401, "UNAUTHORIZED");
+    await expectError(await app.infer(second.credentials.apiKey), 409, "GATEWAY_BINDING_REQUIRED");
+    expect((await second.auth.getMe(second.tokens.accessToken)).membership).toEqual(membership);
+    const credentials = await (await app.req("/api/model-access/credentials", first.tokens.accessToken)).json();
+    expect(await (await app.infer(credentials.apiKey)).text()).toContain("[DONE]");
+    expect(app.inferenceHeaders[0].authorization).toBe(`Bearer ${app.users[1].tokens[0].key}`);
+    expect((await first.auth.refresh(first.tokens.refreshToken)).membership.id).toBe(membership.id);
+  });
+
+  it("已属于另一 OLUME 身份的网关账户不可被重新绑定合并", async () => {
+    const app = await setup();
+    const alice = await app.login();
+    const bob = await app.login("bob");
+    const binding = await (await app.req("/api/olume/gateway-binding", alice.tokens.accessToken)).json();
+    await expectError(await app.req("/api/olume/gateway-binding", alice.tokens.accessToken, {
+      deploymentId: "gateway-one", expectedBindingId: binding.binding.id,
+      username: "bob", password: "SYNTHETIC_PASSWORD",
+    }), 409, "GATEWAY_BINDING_IN_USE");
+    expect((await alice.auth.getMe(alice.tokens.accessToken)).membership.id)
+      .not.toBe((await bob.auth.getMe(bob.tokens.accessToken)).membership.id);
+    expect(await (await app.infer(alice.credentials.apiKey)).text()).toContain("[DONE]");
+    expect(await (await app.infer(bob.credentials.apiKey)).text()).toContain("[DONE]");
+  });
+
   it("已有账户通过 auth-client 授权，得到审核后的目录与独立凭据并接收 SSE", async () => {
     const app = await setup();
     const { auth, tokens, credentials } = await app.login();

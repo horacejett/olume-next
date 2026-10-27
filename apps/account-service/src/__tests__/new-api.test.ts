@@ -47,6 +47,7 @@ describe("New API 适配合同", () => {
         throw new Error("unexpected route");
       });
       const adapter = createNewApiAdapter({
+        tokenNamespace: "olume-next",
         baseUrl,
         region: "cn",
         fetch: transport,
@@ -82,6 +83,7 @@ describe("New API 适配合同", () => {
       throw new Error("unexpected");
     });
     const adapter = createNewApiAdapter({
+        tokenNamespace: "olume-next",
       baseUrl,
       region: "cn",
       fetch: transport,
@@ -101,7 +103,7 @@ describe("New API 适配合同", () => {
       ok(data, { "Set-Cookie": "session=private-cookie" }),
     );
     await expect(
-      createNewApiAdapter({ baseUrl, region: "cn", fetch: transport }).login(
+      createNewApiAdapter({ tokenNamespace: "olume-next", baseUrl, region: "cn", fetch: transport }).login(
         "user",
         "password",
       ),
@@ -113,6 +115,7 @@ describe("New API 适配合同", () => {
     const transport: typeof fetch = async () =>
       Response.json({ data: [{ id: "test-model" }, { id: "unknown-alias" }] });
     const adapter = createNewApiAdapter({
+        tokenNamespace: "olume-next",
       baseUrl,
       region: "cn",
       fetch: transport,
@@ -142,7 +145,7 @@ describe("New API 适配合同", () => {
     expect(parseListModelsResponse(models)).toMatchObject({ ok: true });
     expect(models.models.map((model) => model.id)).toEqual(["test-model"]);
     await expect(
-      createNewApiAdapter({ baseUrl, region: "cn", fetch: transport }).models(
+      createNewApiAdapter({ tokenNamespace: "olume-next", baseUrl, region: "cn", fetch: transport }).models(
         account,
       ),
     ).rejects.toMatchObject({ code: "MODEL_CATALOG_NOT_CONFIGURED" });
@@ -174,6 +177,7 @@ describe("New API 适配合同", () => {
       );
     });
     const adapter = createNewApiAdapter({
+        tokenNamespace: "olume-next",
       baseUrl,
       region: "cn",
       fetch: transport,
@@ -214,6 +218,7 @@ describe("New API 适配合同", () => {
       { method: "POST", body: "{}" },
     );
     const adapter = createNewApiAdapter({
+        tokenNamespace: "olume-next",
       baseUrl,
       region: "cn",
       fetch: async () => new Response("SECRET_UPSTREAM_KEY", { status: 429 }),
@@ -228,6 +233,7 @@ describe("New API 适配合同", () => {
     const aborted = new AbortController();
     aborted.abort();
     const failed = createNewApiAdapter({
+        tokenNamespace: "olume-next",
       baseUrl,
       region: "cn",
       fetch: async () => {
@@ -241,6 +247,7 @@ describe("New API 适配合同", () => {
 
   it("配额保持原始单位，不伪装币种", async () => {
     const adapter = createNewApiAdapter({
+        tokenNamespace: "olume-next",
       baseUrl,
       region: "cn",
       fetch: async () => ok({ quota: 200, used_quota: 20, request_count: 3 }),
@@ -258,6 +265,7 @@ describe("New API 适配合同", () => {
     { error: { code: "insufficient_user_quota", message: "x".repeat(16_384) } },
   ])("无法识别或过大的错误正文降级，不猜测额度原因", async (body) => {
     const adapter = createNewApiAdapter({
+        tokenNamespace: "olume-next",
       baseUrl,
       region: "cn",
       fetch: async () => new Response(
@@ -278,6 +286,7 @@ describe("New API 适配合同", () => {
 
   it("Claude 错误类型同样只接受已核验的额度代码", async () => {
     const adapter = createNewApiAdapter({
+        tokenNamespace: "olume-next",
       baseUrl,
       region: "cn",
       fetch: async () => Response.json({
@@ -300,6 +309,7 @@ describe("New API 适配合同", () => {
       const reading = new Promise<void>((resolve) => { signalRead = resolve; });
       const cancel = vi.fn();
       const adapter = createNewApiAdapter({
+        tokenNamespace: "olume-next",
         baseUrl,
         region: "cn",
         fetch: async () => new Response(new ReadableStream<Uint8Array>({
@@ -328,6 +338,6 @@ it.each([
   [502, 'upstream unavailable', 'GATEWAY_UNAVAILABLE'],
   [200, '<html>not JSON</html>', 'GATEWAY_CONTRACT_CHANGED'],
 ] as const)('网关 HTTP %s 异常不会伪装成用户输入错误', async (status, body, code) => {
-  const adapter = createNewApiAdapter({ baseUrl, region: 'cn', fetch: async () => new Response(body, { status }) });
+  const adapter = createNewApiAdapter({ tokenNamespace: "olume-next", baseUrl, region: 'cn', fetch: async () => new Response(body, { status }) });
   await expect(adapter.login('user', 'password')).rejects.toMatchObject({ code });
 });

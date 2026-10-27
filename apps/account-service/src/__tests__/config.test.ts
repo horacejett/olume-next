@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { readConfig } from "../config.ts";
 const env = {
+  OLUME_GATEWAY_DEPLOYMENT_ID: "gateway-one",
   OLUME_ACCOUNT_PUBLIC_URL: "https://account.example.invalid",
   OLUME_GATEWAY_URL: "https://gateway.example.invalid",
   OLUME_ACCOUNT_SIGNING_KEY: "11".repeat(32),
@@ -31,6 +32,18 @@ it("缺失或复用密钥、未知区域、仓库内存储和根目录均拒绝�
     { OLUME_ACCOUNT_REGION: "dev" },
     { OLUME_ACCOUNT_DATA_DIR: process.cwd() },
     { OLUME_ACCOUNT_DATA_DIR: "/" },
+    { OLUME_GATEWAY_DEPLOYMENT_ID: "" },
   ])
     expect(() => readConfig({ ...env, ...change })).toThrow();
+});
+
+it("独立 issuer 隔离产品令牌命名空间，不借用旧产品固定名称", () => {
+  const first = readConfig(env);
+  const other = readConfig({ ...env, OLUME_ACCOUNT_PUBLIC_URL: "https://parallel.example.invalid" });
+  expect(first.tokenNamespace).not.toBe(other.tokenNamespace);
+  expect(first.tokenNamespace).not.toBe(
+    readConfig({ ...env, OLUME_GATEWAY_DEPLOYMENT_ID: "gateway-two" }).tokenNamespace,
+  );
+  expect(first.tokenNamespace).toBe(readConfig(env).tokenNamespace);
+  expect(first.tokenNamespace).not.toBe("olume-next");
 });
