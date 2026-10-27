@@ -414,6 +414,7 @@ export async function updateBotRoutineLifecycle(botId: string, action: 'pause' |
   const ids = engine.list(botId).map((routine) => routine.id);
   if (action === 'resume') {
     await engine.setBotPaused(botId, false);
+    assertScope(scope);
     notifyEngineLifecycle((listener) => listener.botResumed?.(botId));
   } else {
     await engine.setBotPaused(botId, true);
