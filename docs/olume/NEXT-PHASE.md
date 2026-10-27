@@ -155,3 +155,9 @@ B 配置草稿 `68a6814fb1f92cef4896c329304354991a457ff6` 已核实推送，合�
 后续已派发：A 在 ASR 宿主审查报告独立提交后，从主线 `a609187d9` 建 `codex/account-independent-login-candidate`，仍用 account-offline 工作树。目标是已有 OLUME 身份显式配置自己的登录凭据，网关不可用时身份登录仍成立，模型绑定独立判断；先核对近期验证/防接管、PKCE/CSRF、密码哈希、限流、加密存储、会话撤销与恢复，不自动合并账户或读取旧密码。报告 `iterations/account-independent-login.md`。开放注册、邮件找回、MFA、真实部署仍保留范围决定；先交可审查独立候选，不以 Q02 为停止所有身份开发的理由。
 
 ASR 交叉复核已发现设置保存期间断开连接会被迟到保存重新建立的竞态；D 修复、C 复验。总控另要求保护首次异步加载，避免迟到 KV 覆盖草稿。候选具体修复 SHA 与关闭结论以随后审查报告为准，尚未合入主线。技能测试目录修复 `eefd4ea92` 为单文件独立提交，等待下一批挑取，不包含候选运行时。
+
+02:17 接续：ASR 候选最终 `dfeb931a9f66980c794f5aef75dd724005b414f2` 已精确推送，最后代码修复为 `c6ec8a624`，C 以该 SHA 关闭两项 P2。主线仅收录最终候选报告和 A/C 审查，不合入候选运行时。A 报告源 `34b2eac3a`、C `2ebc0a86a` / `09379b401` 均已核验专项远端；主线对应 `102ddd2a0`、`4840fdc04` / `20c1e0202`。
+
+D/C 分别从 `a609187d9` 转入 `codex/paused-schedules-review` / `codex/paused-schedules-ui-review`，仍在各自工作树，只读 B 的正式暂停任务实现。D 负责原子写入/owner/journal/SQLite 恢复与撤销，报告 `iterations/legacy-paused-schedules-review.md`；C 负责实际编辑器的显式配置、旧策略说明、重复提交/换号/失败恢复，报告 `iterations/legacy-paused-schedules-ui-review.md`。B 尚在开发，先审稳定段，最终锁定交付 SHA 复验；不得跨工作树直接修改 B 文件。
+
+A 独立登录检查已经用合成 HTTP 复现“换模型绑定改变登录身份映射”，须先交固定认证身份与模型授权分离的修复及迁移/归属回归，登记为未部署新版账户服务的上线阻断。修复后续做自有凭据候选，不能将当前绑定推断为丢失的原始身份历史；旧版生产账户、令牌和服务不受本轮操作影响。

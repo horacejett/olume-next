@@ -172,6 +172,10 @@ git diff --check
 
 文档合同 10 项、测试卫生门禁（363 个存量基线文件）与 diff 检查通过，未增加豁免。专项原提交均已精确同步其 GitHub 分支；主线随本批 DCO 提交后核验远端。
 
+02:17 候选审查归档：主线只收录 [ASR 候选报告](iterations/meeting-asr-candidate.md)（文档来自候选 `dfeb931a9`）、[Host 审查](iterations/meeting-asr-review.md) 和 [UI 审查](iterations/meeting-asr-ui-review.md)。候选类型检查、323 项宿主/批准兼容、34 项插件检查及 Chromium 预览由 D 执行；A 19 项和 C 21 项/DOM 复验有重叠，不累加。两项设置竞态在 `c6ec8a624` 关闭；完整 Host/真实 ASR、录音/总结仍未测或未实现。主线没有新增 ASR 运行代码，插件基座门继续生效。
+
+新增上线阻断：A 在后续独立登录候选中复现模型绑定替换改变登录身份归属，已进入修复；服务尚未部署。此前账户合同测试没有覆盖该组合，不能据其通过掩盖新发现；最终修复与回归另批验收。
+
 ## 待推进
 
 本夜验证偏差（2026-10-28）：头像专项两次 `ui:check` 使用默认引擎，实际 summary 为 `electron`，分别是 `cloud-service-availability-cPIDR0` 的 20 个预设场景和 `changed-Qpqc97` 的改动检查。这是隔离的合成组件运行器，没有启动产品应用或加载真实用户 profile，但仍超出本夜“不自行启动 Electron”的约定。总控已要求各专项后续显式选择 Chromium，补充根规则；不以补跑或修改报告抹去此次事实。独立 loopback/CSP 检查使用 Chromium。
