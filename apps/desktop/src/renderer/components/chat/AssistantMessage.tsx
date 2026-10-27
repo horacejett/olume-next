@@ -1,3 +1,4 @@
+import { isLegacyOlumeHistorySession } from '../../../shared/legacyOlumeImport';
 import { BotChatReplyTarget } from '@/features/bots/BotChatQuoteViews';
 import { useBotChatQuote } from '@/features/bots/botChatQuoteContext';
 import { botReplyQuoteFor } from '@/features/bots/botDmQuote';
@@ -304,6 +305,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   });
   const navigationMode = useSessionNavigationMode();
   const canFork =
+    !isLegacyOlumeHistorySession(currentSessionId) &&
     isInteractiveSessionNavigationMode(navigationMode) &&
     Boolean(currentSessionId && messageClientId) &&
     forkSupported;
@@ -371,7 +373,11 @@ export const AssistantMessage = memo(function AssistantMessage({
       onFork={!sharedGuest && canFork ? handleFork : undefined}
       onAddToChat={messageDeepLink ? handleAddToChat : undefined}
       onShareAsImage={handleShareAsImage}
-      onDelete={!sharedGuest && currentSessionId && messageClientId ? handleDelete : undefined}
+      onDelete={
+        !isLegacyOlumeHistorySession(currentSessionId) && !sharedGuest && currentSessionId && messageClientId
+          ? handleDelete
+          : undefined
+      }
       turnMoney={turnMoney}
       turnCostUsd={turnCostUsd}
       turnCostIsEstimate={turnCostIsEstimate}

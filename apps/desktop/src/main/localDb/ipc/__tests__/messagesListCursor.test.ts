@@ -87,6 +87,8 @@ vi.mock('../../client/current', () => ({
 }));
 
 import {
+  createMessage,
+  updateAgentMeta,
   findParkedEngineSession,
   findPendingAgentHandoff,
   listMessagesForAgentHandoff,
@@ -99,6 +101,28 @@ import {
   registerMessageIpc,
   updateMessageContent,
 } from '../messages';
+
+// M02：复用真实消息 IPC 注册器与服务，拒绝必须早于任何数据库访问。
+it('Given 归档任务 When 绕过 UI 调用消息写入/删除服务 Then 不访问数据库', async () => {
+  registerMessageIpc();
+  const database = vi.spyOn(currentDb, 'getDbClient').mockImplementation(() => { throw new Error('DB_ACCESSED'); });
+  const id = 'legacy-olume-' + 'a'.repeat(32);
+  try {
+    const requests: [string, unknown[]][] = [
+      ['create', [{ clientId: 'a', role: 'user', content: 'new' }]],
+      ['updateContent', ['a', 'replacement']],
+      ['updateAgentMeta', ['a', {}]],
+      ['dismiss-error', ['a']],
+    ];
+    for (const [action, args] of requests)
+      await expect(h.handlers.get(`local-db:messages:${action}`)!({}, id, ...args)).rejects.toThrow('read-only');
+    await expect(createMessage(id, { clientId: 'a', role: 'user', content: 'new' })).rejects.toThrow('read-only');
+    await expect(updateMessageContent(id, 'a', 'new')).rejects.toThrow('read-only');
+    await expect(updateAgentMeta(id, 'a', '{}')).rejects.toThrow('read-only');
+    await expect(commitMessageDeletion(id, ['a'], 'resume')).rejects.toThrow('read-only');
+    expect(database).not.toHaveBeenCalled();
+  } finally { database.mockRestore(); }
+});
 
 function createDb(): Database.Database {
   const sqlite = new Database(':memory:');

@@ -1,3 +1,4 @@
+import { assertLegacyHistoryWritable } from '../legacy-olume-import/guard.js';
 import { withSendToSessionLock, advanceSessionRewindGeneration } from './sendToSessionLock.js';
 /**
  * registerMakerRewindIpc — maker:rewind:preview / maker:rewind:commit
@@ -94,6 +95,7 @@ export function registerMakerRewindIpc(): void {
       clientId: unknown,
     ) => {
       const sid = requireString(sessionId, 'sessionId');
+      assertLegacyHistoryWritable(sid);
       const cid = requireString(clientId, 'clientId');
       try {
         return await previewRewindAtMessage(sid, cid);
@@ -113,6 +115,7 @@ export function registerMakerRewindIpc(): void {
       opts?: unknown,
     ) => {
       const sid = requireString(sessionId, 'sessionId');
+      assertLegacyHistoryWritable(sid);
       const cid = requireString(clientId, 'clientId');
       const ownerScope = captureDataOwnerBroadcastScope();
       // edit-last-message 专用可选项:要求 target 必须是会话最新 user 消息,

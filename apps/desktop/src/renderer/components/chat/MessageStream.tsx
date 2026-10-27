@@ -1,3 +1,4 @@
+import { isLegacyOlumeHistorySession } from '../../../shared/legacyOlumeImport';
 import { scrollRangeIntoView } from '@/lib/scrollRangeIntoView';
 import { historyAfter } from './historyAfter';
 import { readMailCard } from '@cindy/maker-shared/ghost-card-form';
@@ -2961,7 +2962,7 @@ export const WorkGroupRenderItemView = memo(function WorkGroupRenderItemView({
       // 单层前缀约定 `work:<clientId>` — item.key 形如 `work-<cid>`,
       // 去掉 `work-` 后拼 `<role>:<id>`,与 agent: / thinking: 同构。
       blockId={`work:${item.key.slice('work-'.length)}`}
-      durationMs={item.durationMs}
+      durationMs={isLegacyOlumeHistorySession(context.sessionId) ? undefined : item.durationMs}
       isStreaming={item.isStreaming}
       startedAtMs={item.startedAtMs}
       childItems={childItems}

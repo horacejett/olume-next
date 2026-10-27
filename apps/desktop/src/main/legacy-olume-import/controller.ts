@@ -5,7 +5,7 @@ import type { LegacyImportReply, LegacyImportRequest } from '../../shared/legacy
 import { record, ReadFailure } from './reader.js';
 import { prepareSource, type SourcePlan } from './plan.js';
 import { ImportFailure } from './errors.js';
-import { importChat, listImports, undoImport, type ImportScope } from './jobs.js';
+import { importHistory, listImports, undoImport, type ImportScope } from './jobs.js';
 
 export interface LegacyImportHost {
   capture(): ImportScope;
@@ -45,6 +45,7 @@ function request(value: unknown): LegacyImportRequest {
     cancel: ['token'],
     export: ['token'],
     import: ['token', 'key'],
+    'import-agent': ['token', 'key'],
     list: [],
     undo: ['id'],
   };
@@ -193,6 +194,29 @@ export class LegacyImportController {
                   omitted: item.omitted,
                   models: item.models.length,
                 })),
+                agents: sourcePlan.preview.agents.map(
+                  ({
+                    key,
+                    messages,
+                    attachments,
+                    tools,
+                    thinking,
+                    events,
+                    eligible,
+                    reasons,
+                    issues,
+                  }) => ({
+                    key,
+                    messages,
+                    attachments,
+                    tools,
+                    thinking,
+                    events,
+                    eligible,
+                    reasons,
+                    issues,
+                  }),
+                ),
                 chats: sourcePlan.preview.chats.map((item) => ({
                   key: item.key,
                   messages: item.messages,
@@ -249,19 +273,20 @@ export class LegacyImportController {
           selected.scope.assertCurrent();
           return { ok: true, providerDrafts: [draft] };
         }
-        const previous = selected.plan.chats.get(message.key);
+        const kind = message.action === 'import-agent' ? 'agents' : 'chats';
+        const previous = selected.plan[kind].get(message.key);
         if (!previous) throw new ImportFailure('INVALID_REQUEST');
         // 重新读副本和附件字节，扫描结果不能作为稍后写入的充分依据。
         const current = await prepareSource(selected.root, selected.controller.signal);
         selected.scope.assertCurrent();
-        const plan = current.chats.get(message.key);
+        const plan = current[kind].get(message.key);
         if (!plan || plan.identity !== previous.identity || plan.digest !== previous.digest)
           throw new ImportFailure('SOURCE_CHANGED');
         const check = () => {
           selected.scope.assertCurrent();
           current.reader.check();
         };
-        const receipt = await importChat(selected.scope, plan, check, async () => {
+        const receipt = await importHistory(selected.scope, plan, check, async () => {
           await check();
           await current.reader.verify();
           await check();

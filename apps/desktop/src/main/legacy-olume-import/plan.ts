@@ -1,6 +1,14 @@
 import { prepareSchedules, type SchedulePlan } from './schedule-plan.js';
 import { prepareProviders, type ProviderPlan } from './provider-plan.js';
-import { createHash } from 'node:crypto';
+import { prepareAgents } from './agent-plan.js';
+import {
+  digest,
+  type ChatAttachment,
+  type ChatMessage,
+  type ChatPlan,
+  type HistoryPlan,
+} from './history.js';
+export { digest, literalHistory, type ChatPlan } from './history.js';
 import { scanLegacyOlume } from './index.js';
 import {
   ReadOnlySource,
@@ -14,35 +22,10 @@ import {
 import { inspectHistory } from './records.js';
 import type { LegacyChatCandidate, LegacyImportPreview } from '../../shared/legacyOlumeImport.js';
 
-export function digest(value: string | Uint8Array): string {
-  return createHash('sha256').update(value).digest('hex');
-}
-export interface ChatAttachment {
-  name: string;
-  relative: string;
-  bytes: Buffer;
-  hash: string;
-}
-export interface ChatMessage {
-  role: 'user' | 'assistant' | 'system';
-  text: string;
-  createdAt: number;
-  attachments: ChatAttachment[];
-}
-export interface ChatPlan {
-  key: string;
-  sourceRoot: string;
-  identity: string;
-  digest: string;
-  title: string;
-  createdAt: number;
-  messages: ChatMessage[];
-  archive: string;
-  metadata: string;
-}
 export interface SourcePlan {
   preview: LegacyImportPreview;
   chats: Map<string, ChatPlan>;
+  agents: Map<string, HistoryPlan>;
   providers: Map<string, ProviderPlan>;
   schedules: Map<string, SchedulePlan>;
   reader: ReadOnlySource;
@@ -65,15 +48,20 @@ export async function prepareSource(root: string, signal: AbortSignal): Promise<
   const providers = providerSource.plans;
   const scheduleSource = await prepareSchedules(reader, report);
   const schedules = scheduleSource.plans;
+  const agentSource = await prepareAgents(reader, report);
+  const agents = agentSource.plans;
   const preview = {
+    agents: agentSource.candidates,
     report,
     chats: candidates,
     providers: providerSource.candidates,
     schedules: scheduleSource.candidates,
   };
   const chatSource = report.sources.find((source) => source.category === 'chat');
-  if (!chatSource || chatSource.status !== 'recognized')
-    return { preview, chats, providers, schedules, reader };
+  if (!chatSource || chatSource.status !== 'recognized') {
+    await reader.verify();
+    return { preview, chats, agents, providers, schedules, reader };
+  }
   const indexText = await reader.read('conversations.json');
   const index = parseJson(indexText, reader.limits.maxJsonDepth);
   if (!record(index) || index.version !== 1 || !Array.isArray(index.conversations))
@@ -207,12 +195,5 @@ export async function prepareSource(root: string, signal: AbortSignal): Promise<
     }
   }
   await reader.verify();
-  return { preview, chats, providers, schedules, reader };
-}
-
-/** 源内容以字面文本展示，避免旧 Markdown 的远程图片和应用协议自动执行。 */
-export function literalHistory(text: string): string {
-  const runs = text.match(/`+/g) ?? [];
-  const fence = '`'.repeat(runs.reduce((length, run) => Math.max(length, run.length + 1), 3));
-  return `${fence}text\n${text}\n${fence}`;
+  return { preview, chats, agents, providers, schedules, reader };
 }

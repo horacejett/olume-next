@@ -7,7 +7,7 @@ import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFil
 import { sniffMediaMime } from '../cindy-media/sniffMediaMime.js';
 import { buildLooseUrl } from '../session-share/mediaUrlRewrite.pure.js';
 import type { LegacyImportReceipt } from '../../shared/legacyOlumeImport.js';
-import { digest, literalHistory, type ChatPlan } from './plan.js';
+import { digest, literalHistory, type HistoryPlan } from './history.js';
 
 import { ImportFailure } from './errors.js';
 import { ReadFailure } from './reader.js';
@@ -177,7 +177,13 @@ function read(scope: ImportScope, id: string): Journal | undefined {
   return job;
 }
 function view(job: Journal): LegacyImportReceipt {
-  return { id: job.id, state: job.state, messages: job.messages, attachments: job.attachments };
+  return {
+    id: job.id,
+    state: job.state,
+    messages: job.messages,
+    attachments: job.attachments,
+    ...(job.kind ? { kind: job.kind } : {}),
+  };
 }
 async function reconcile(scope: ImportScope, job: Journal): Promise<Journal> {
   const target = await snapshot(scope, job.id);
@@ -205,9 +211,9 @@ async function softDelete(scope: ImportScope, id: string, expected: string): Pro
 }
 
 /** 回执先于目标提交落盘；进程崩溃和提交回执丢失均先对账，再决定是否重试。 */
-export async function importChat(
+export async function importHistory(
   scope: ImportScope,
-  plan: ChatPlan,
+  plan: HistoryPlan,
   check: () => void,
   verify: () => Promise<void>,
 ): Promise<LegacyImportReceipt> {
@@ -237,6 +243,7 @@ export async function importChat(
       if (await snapshot(scope, id)) throw new ImportFailure('TARGET_CHANGED');
       job = {
         version: 1,
+        ...(plan.kind ? { kind: plan.kind } : {}),
         id,
         state: 'preparing',
         sourceDigest: plan.digest,
@@ -315,17 +322,34 @@ export async function importChat(
           links.push(`[${label}](${target.url})`);
         }
         const body = `${literalHistory(message.text)}${links.length ? `\n\n${links.join('\n\n')}` : ''}`;
-        const messageId = `${id}-${index}`;
+        const messageId = `${id}-${plan.kind === 'agent' ? String(index).padStart(6, '0') : index}`;
+        let role: string = message.role === 'user' ? 'user' : 'assistant';
+        let content: unknown = body;
+        let toolUseId: string | null = null;
+        if (message.role === 'tool_use') {
+          role = 'tool_use';
+          content = {
+            toolName: message.toolName,
+            input: message.input,
+            toolUseId: message.toolUseId,
+          };
+          toolUseId = message.toolUseId ?? null;
+        } else if (message.role === 'tool_result') {
+          role = 'tool_result';
+          content = message.text;
+          toolUseId = message.toolUseId ?? null;
+        } else if (message.role === 'thinking') {
+          role = 'thinking';
+          content = { text: message.text, isRedacted: message.isRedacted, durationMs: 0 };
+        } else if (message.role === 'user') {
+          content = { text: `[OLume history]\n\n${message.text}`, images, files };
+        }
         messages.push({
           id: messageId,
           clientId: messageId,
-          role: message.role === 'user' ? 'user' : 'assistant',
-          content: JSON.stringify(
-            message.role === 'user'
-              ? { text: `[OLume history]\n\n${message.text}`, images, files }
-              : body,
-          ),
-          toolUseId: null,
+          role,
+          content: JSON.stringify(content),
+          toolUseId,
           agentMeta: null,
           agentKind: null,
           createdAt: message.createdAt,

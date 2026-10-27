@@ -1,6 +1,29 @@
 {
+  "agents": {
+    "thinking": "歷史思考",
+    "title": "Agent 歷史封存",
+    "hint": "以唯讀記錄保留文字、思考、已配對工具和具名歷史事件。不恢復舊執行環境、權限、工作目錄或背景任務。",
+    "select": "選擇 Agent 歷史",
+    "unnamed": "Agent 歷史 {{number}}",
+    "counts": "{{count}} 個片段 · {{tools}} 個工具 · {{thinking}} 段思考 · {{events}} 個事件 · {{attachments}} 個附件",
+    "blocked": "此任務暫時無法封存",
+    "line": "來源檔案第 {{number}} 行",
+    "import": "封存所選 Agent 歷史",
+    "reasons": {
+      "tools": "工具結果缺失、重複或無法配對。",
+      "attachment": "內嵌圖片或工具附件尚無經過核驗的檔案對應。",
+      "context": "子任務、重播、合成或增量 SDK 記錄需要另外建立對應。",
+      "timeline": "依檔案順序顯示；缺失或倒退的時間沿用前一時間，原始時間保留於來源封存中。",
+      "paths": "文字中的檔案參照按字面保留，不讀取外部路徑。",
+      "truncated": "舊應用程式已截斷此記錄，無法恢復完整內容。",
+      "unsupported": "尚未支援此記錄類型，整項任務保持未匯入。",
+      "file": "附件缺失、發生變更或不在允許的相對路徑內。",
+      "limit": "此任務超過匯入上限。",
+      "invalid": "記錄無效、損壞或識別碼重複。"
+    }
+  },
   "title": "匯入舊版 OLume 資料",
-  "description": "將完整 Chat 歷史與已核驗附件匯入為唯讀任務，或將渠道設定儲存為未啟用草稿。舊版 OLume 可繼續執行。",
+  "description": "將支援的 Chat 與 Agent 歷史及已核驗附件匯入為唯讀任務，或儲存設定草稿。舊版 OLume 可繼續執行。",
   "copyTitle": "選擇舊資料的副本",
   "copyHint": "請先複製舊版 OLume 資料目錄，再選擇副本。掃描後發現來源變更需重新掃描；不會移動或修復來源檔案。",
   "choose": "選擇副本",

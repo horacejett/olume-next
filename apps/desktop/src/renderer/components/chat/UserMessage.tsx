@@ -1,3 +1,4 @@
+import { isLegacyOlumeHistorySession } from '../../../shared/legacyOlumeImport';
 import { BotChatQuoteInBubble } from '@/features/bots/BotChatQuoteViews';
 import { useBotChatQuote } from '@/features/bots/botChatQuoteContext';
 import { botReplyQuoteFor } from '@/features/bots/botDmQuote';
@@ -754,6 +755,8 @@ export function renderContent(
   agentReferences: readonly AgentInputReference[] = [],
   interactive = true,
 ): React.ReactNode[] {
+  // 归档中的路径、深链和指令只是原始文本，不能重新解释为本机交互。
+  if (isLegacyOlumeHistorySession(sessionId)) return [content];
   const tokens = buildSentInlineTokens(
     content,
     pastedTextRanges,
@@ -857,6 +860,7 @@ export function UserMessage({
   blockedByGhost,
 }: UserMessageProps) {
   const { t } = useTranslation();
+  const legacyHistory = isLegacyOlumeHistorySession(sessionId);
   // Capability gate: 没传 agentKind (调用方未升级) → 默认两者都允许 (兼容旧路径)
   // 传了 agentKind → 按 capabilities.fork/rewind.supported 决定 icon 显示
   // renderer 'cc' ↔ maker 'claude-code' 别名映射 (DB / Session 用 'cc', maker IPC 用 'claude-code')
@@ -932,7 +936,7 @@ export function UserMessage({
   // 剥离后的正文——这些路径重发都走发送期再展开,带着旧指令会叠加双份。
   // orca / hook 消息不经意识展开,跳过解析。
   const ghostSplit =
-    orcaCommunication || hookSource
+    legacyHistory || orcaCommunication || hookSource
       ? null
       : (splitGhostDirective(displayContent) ?? splitHostCapabilityDirective(displayContent));
   const ghostDirective = ghostSplit?.directive ?? null;
@@ -1130,6 +1134,7 @@ export function UserMessage({
   // 同时按 capabilities.fork.supported gate (Codex 现支持; 未来若 agent 不支持自动隐藏)。
   const navigationMode = useSessionNavigationMode();
   const canFork =
+    !legacyHistory &&
     !sharedGuest &&
     isInteractiveSessionNavigationMode(navigationMode) &&
     Boolean(sessionId && messageClientId) &&
@@ -1190,6 +1195,7 @@ export function UserMessage({
   // NO_PRIOR_ASSISTANT。直接藏掉按钮，避免无效点击。
   // 同时按 capabilities.rewind.supported gate；文件恢复能力由实际 Git 保存点决定。
   const canRewind =
+    !legacyHistory &&
     !sharedGuest &&
     Boolean(sessionId && messageClientId) &&
     !isFirstUserMessage &&
@@ -1207,9 +1213,11 @@ export function UserMessage({
   // 普通重发(onCommitOverride),故可编辑条件与 rewind 无关——只要有
   // session/clientId 就能改了重发。
   const isBlocked = Boolean(blockedByGhost);
-  const canEdit = !sharedGuest && (isBlocked
-    ? Boolean(sessionId && messageClientId)
-    : canRewind && Boolean(isLastUserMessage));
+  const canEdit = !legacyHistory && !sharedGuest && (
+    isBlocked
+      ? Boolean(sessionId && messageClientId)
+      : canRewind && Boolean(isLastUserMessage)
+  );
 
   // 中断运行中的 turn——Stop 语义与输入框的 Stop 按钮完全一致
   // (useCCAgentChat.stopSession):有排队消息时 keepQueue+pauseQueue(停当前 +
@@ -1306,7 +1314,11 @@ export function UserMessage({
       onFork={!isBlocked && canFork ? handleFork : undefined}
       onAddToChat={!isBlocked && messageDeepLink ? handleAddToChat : undefined}
       onShareAsImage={handleShareAsImage}
-      onDelete={!sharedGuest && !isBlocked && sessionId && messageClientId ? handleDelete : undefined}
+      onDelete={
+        !legacyHistory && !sharedGuest && !isBlocked && sessionId && messageClientId
+          ? handleDelete
+          : undefined
+      }
       onEdit={canEdit ? handleEdit : undefined}
       onRewind={!isBlocked && canRewind ? handleRewind : undefined}
       rewindInFlight={rewindOpen}

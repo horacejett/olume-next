@@ -1,4 +1,5 @@
 import { ensureOpenedProjectGit, openSession } from '../sessionOpening.js';
+import { assertLegacyHistoryWritable } from '../../legacy-olume-import/guard.js';
 import {
   claimOwnedProvisionalSession,
   configureProvisionalSessions,
@@ -1299,6 +1300,7 @@ export async function persistSessionTitleIfStillDraft(
  * 补这一步。广播让被控端窗口和控制端镜像都收敛到同一个 clearedAt 边界。
  */
 export async function clearSessionContextInDb(sessionId: string, atMs?: number): Promise<void> {
+  assertLegacyHistoryWritable(sessionId);
   const ownerScope = captureOwnerScope();
   const ts =
     typeof atMs === 'number' && Number.isFinite(atMs) && atMs > 0 ? Math.floor(atMs) : Date.now();
@@ -2025,6 +2027,8 @@ export async function updateSessionInDb(
     beforeWrite?: () => void | Promise<void>;
   },
 ): Promise<ReturnType<typeof sessionToCamel>> {
+  // 标题、置顶等组织行为仍可用；归档消息的可见边界不能经通用元数据更新清空。
+  if (p.clearedAt !== undefined) assertLegacyHistoryWritable(sid);
   moveGuard?.assertCurrent();
   const ownerScope = captureOwnerScope();
   if (p.extraDirs !== undefined || p.writableDirs !== undefined) {

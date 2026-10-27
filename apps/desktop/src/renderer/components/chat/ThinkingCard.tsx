@@ -29,6 +29,7 @@ import { useTranslation } from 'react-i18next';
  *     the persistent hook is the single source of truth.
  */
 
+import { isLegacyOlumeHistorySession } from '../../../shared/legacyOlumeImport';
 import { CHAT_CHEVRON_TRANSITION_CLASS, CHAT_FOCUS_CLASS } from './chatChrome';
 import {
   ACTIVITY_ROW_RADIUS_CLASS,
@@ -220,9 +221,11 @@ export function ThinkingCard({
 
   // ── Final / aborted variant ───────────────────────────────────────────
   // aborted 是 Codex 专属(turn_aborted 时 reasoning 提前结束),Claude 不传。
-  const summary = t(aborted ? 'chat.thinking.aborted' : 'chat.thinking.completed', {
-    duration: formatDuration(durationMs ?? 0, t),
-  });
+  const summary = isLegacyOlumeHistorySession(blockKey)
+    ? t('legacyOlumeImport:agents.thinking')
+    : t(aborted ? 'chat.thinking.aborted' : 'chat.thinking.completed', {
+        duration: formatDuration(durationMs ?? 0, t),
+      });
   return (
     <div data-render-item-key={renderItemKey} className="flex w-full justify-start">
       <div className="w-full">

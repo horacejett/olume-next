@@ -80,6 +80,13 @@ function sessionRunningError(): Error & { code: 'SESSION_RUNNING' } {
 }
 
 describe('maker rewind IPC stop-then-rewind', () => {
+  // M02：UI 隐藏回退不足以保护归档，真实 IPC 必须在停止/预览/写入依赖前拒绝。
+  it.each([MAKER_INVOKE.REWIND_PREVIEW, MAKER_INVOKE.REWIND_COMMIT])('Given 归档任务 When 调用 %s Then 不访问回退服务', async (channel) => {
+    await expect(mocks.handlers.get(channel)!({}, 'legacy-olume-' + 'a'.repeat(32), 'archived-message', { stopIfRunning: true })).rejects.toThrow('read-only');
+    expect(mocks.previewRewindAtMessage).not.toHaveBeenCalled();
+    expect(mocks.commitRewindAtMessage).not.toHaveBeenCalled();
+    expect(mocks.withSessionInputStoppedForRewind).not.toHaveBeenCalled();
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.handlers.clear();

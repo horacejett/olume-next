@@ -1,5 +1,6 @@
+import { AgentHistoryView } from './agent-history-view';
 import type { LegacyScheduleDraft } from '../../../src/shared/legacyOlumeSchedules';
-import { mountPage, ctx } from '../../ui-page/harness';
+import { mountPage, ctx, subscription } from '../../ui-page/harness';
 import { LegacyOlumeImportSettings } from '../../../src/renderer/components/settings/LegacyOlumeImportSettings';
 import { LegacyOlumeImportSection } from '../../../src/renderer/components/settings/LegacyOlumeImportSection';
 import type {
@@ -11,6 +12,7 @@ import type {
 } from '../../../src/shared/legacyOlumeImport';
 
 const preview: LegacyImportPreview = {
+  agents: [],
   report: {
     formatVersion: 1,
     mode: 'dry-run',
@@ -151,6 +153,35 @@ if (ctx.case.startsWith('legacy-provider')) {
     },
   ];
 }
+if (ctx.case.startsWith('legacy-agent')) {
+  preview.chats = [];
+  preview.agents = [
+    {
+      key: 'agent:1',
+      title: 'Agent archive',
+      eligible: true,
+      messages: 5,
+      attachments: 0,
+      tools: 1,
+      thinking: 1,
+      events: 1,
+      reasons: ['AGENT_TIMELINE_NORMALIZED', 'EXTERNAL_PATH_NOT_READ'],
+      issues: [],
+    },
+    {
+      key: 'agent:2',
+      title: 'Partial archive',
+      eligible: false,
+      messages: 0,
+      attachments: 0,
+      tools: 0,
+      thinking: 0,
+      events: 0,
+      reasons: ['TRUNCATED_HISTORY'],
+      issues: [{ line: 4, reason: 'TRUNCATED_HISTORY' }],
+    },
+  ];
+}
 let finishScan: ((reply: LegacyImportReply) => void) | undefined;
 const api: LegacyOlumeImportApi = {
   request: async (input) => {
@@ -209,12 +240,25 @@ const api: LegacyOlumeImportApi = {
             finishScan = resolve;
           });
         return { ok: true, preview };
+      case 'import-agent':
+        return { ok: true, receipts: [{ ...receipt, kind: 'agent', messages: 5, attachments: 0 }] };
       case 'import':
         return ctx.case === 'source-changed'
           ? { ok: false, code: 'SOURCE_CHANGED' }
           : { ok: true, receipts: [receipt] };
       case 'undo':
-        return { ok: true, receipts: [{ ...receipt, state: 'undone' }] };
+        return {
+          ok: true,
+          receipts: [
+            {
+              ...receipt,
+              state: 'undone',
+              ...(ctx.case.startsWith('legacy-agent')
+                ? { kind: 'agent', messages: 5, attachments: 0 }
+                : {}),
+            },
+          ],
+        };
       case 'cancel':
         finishScan?.({ ok: false, code: 'CANCELLED' });
         return { ok: true };
@@ -227,7 +271,19 @@ const api: LegacyOlumeImportApi = {
 void mountPage({
   route: '/settings',
   host: {
-    maker: { listProviderPresets: async () => ({ presets: [] }) },
+    onSelectionContextMenuAddToChat: subscription('onSelectionContextMenuAddToChat'),
+    maker: {
+      listProviderPresets: async () => ({ presets: [] }),
+      getCapabilities: async () => ({
+        availableModels: [],
+        hasFastMode: false,
+        effortLevels: [],
+        permissionModes: [],
+        fork: { supported: false },
+        rewind: { supported: false },
+      }),
+    },
+    ghosts: { listSync: () => ({ ghosts: [] }), onChanged: subscription('ghosts.onChanged') },
     legacyOlumeImport: api,
     localDb: {
       sessionImport: {
@@ -241,7 +297,11 @@ void mountPage({
     },
   },
   render: () =>
-    ctx.case === 'settings-entry' ? (
+    ctx.case.startsWith('legacy-agent') ? (
+      <main className="mx-auto max-w-[760px] p-5">
+        <AgentHistoryView api={api} />
+      </main>
+    ) : ctx.case === 'settings-entry' ? (
       <main className="mx-auto h-screen max-w-[760px] p-5">
         <LegacyOlumeImportSettings />
       </main>

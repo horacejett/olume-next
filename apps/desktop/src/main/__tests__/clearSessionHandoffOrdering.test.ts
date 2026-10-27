@@ -28,6 +28,14 @@ describe('/clear:墓碑 → cleared_at 落库 → 封 clear 边界', () => {
   const handlerEnd = registerSource.indexOf('MAKER_INVOKE.ABORT_SESSION', handlerStart);
   const handler = registerSource.slice(handlerStart, handlerEnd);
 
+  it('只读归档在任何审查、队列或数据库访问前拒绝清空', () => {
+    const guardAt = handler.indexOf('assertLegacyHistoryWritable(sid)');
+    expect(guardAt).toBeGreaterThan(handler.indexOf('const sid = requireSessionId(sessionId)'));
+    expect(guardAt).toBeLessThan(handler.indexOf('await assertReviewExternalInputAllowed(sid)'));
+    expect(guardAt).toBeLessThan(handler.indexOf('beginRemoteInputClearGate(sid)'));
+    expect(guardAt).toBeLessThan(handler.indexOf('inputCoordinator.clearSession(sid, clearBoundary)'));
+  });
+
   it('三步都在同一个 handler 内', () => {
     expect(handlerStart).toBeGreaterThan(-1);
     expect(handlerEnd).toBeGreaterThan(handlerStart);

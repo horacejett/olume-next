@@ -13,6 +13,10 @@ import {
   type AgentInputCoordinatorDeps,
 } from '../../maker-ipc/agent-input-coordinator';
 import type { AgentInputQueuedMessage } from '../../../shared/agentInputQueue';
+import {
+  performMessageDeletion,
+  type MessageDeleteHandlerDeps,
+} from '../../maker-ipc/messageDeleteHandler';
 
 // 任何依赖访问都会暴露在拒绝之前发生的运行时操作；无需构造无关供应商配置。
 function forbiddenDependencies<T extends object>(): T {
@@ -24,6 +28,14 @@ function forbiddenDependencies<T extends object>(): T {
 }
 describe('历史任务的统一宿主执行边界', () => {
   const id = 'legacy-olume-' + 'a'.repeat(32);
+  it('Given 历史任务 When 直接删除消息 Then 在读取运行时、重建交接和提交前拒绝', async () => {
+    await expect(
+      performMessageDeletion(forbiddenDependencies<MessageDeleteHandlerDeps>(), {
+        sessionId: id,
+        clientId: 'archived-message',
+      }),
+    ).rejects.toThrow('read-only');
+  });
   it('Given 历史任务 When 直接发送或预热 Then 在创建 Agent 前拒绝', async () => {
     const host = createMakerSendTransaction(forbiddenDependencies<MakerSendTransactionDeps>());
     await expect(host.sendToAgentAccepted(id, 'continue')).rejects.toThrow('read-only');
