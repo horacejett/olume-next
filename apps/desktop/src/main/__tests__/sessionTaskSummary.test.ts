@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
+import { buildDeepLink } from '../../shared/deepLinkSchemes';
 import {
   STALE_DEMOTE_MS,
   STALE_SHORT_MS,
@@ -354,7 +355,7 @@ describe('extractText — messages.content JSON → 纯文本', () => {
   });
 
   it('标题素材使用 semantic projection，保留 raw wire 但不暴露 quote marker / 私有深链', () => {
-    const href = 'cindy://session/session-a?message=message-a';
+    const href = buildDeepLink('session/session-a?message=message-a');
     const text = `> <!-- cindy-composer-quote -->\n> selected\n\ninspect ${href}`;
     const raw = JSON.stringify({
       text,

@@ -109,6 +109,14 @@ pnpm --dir apps/desktop exec vitest run \
   src/main/legacy-olume-import/__tests__/summary.test.ts --maxWorkers=2
 ```
 
-结果 **175 通过 / 1 失败**，10.14 秒；新增 6 项均通过。sessionsUpdate 101/101、clear 接线 4/4、既有 clear 广播 34/34、归档摘要入口 2/2 均通过。剩余失败是未修改的 `sessionTaskSummary.test.ts` 中“标题素材使用 semantic projection，保留 raw wire 但不暴露 quote marker / 私有深链”：既有 `extractText` 输出仍含测试的 `cindy://session/...`。对应纯逻辑、测试和共享投影文件在本批没有修改；单独运行 `pnpm --dir apps/desktop exec vitest run src/main/__tests__/sessionTaskSummary.test.ts -t '标题素材使用 semantic projection' --maxWorkers=2` 仍复现（1 failed / 34 skipped，177 ms）。未将其标为通过，未扩展本批去改旧深链投影。日志 `.codex-audit/agent-clear-tests.log`、`.codex-audit/agent-summary-existing.log`。
+首轮结果 **175 通过 / 1 失败**，10.14 秒；新增 6 项均通过。sessionsUpdate 101/101、clear 接线 4/4、既有 clear 广播 34/34、归档摘要入口 2/2 均通过。当时剩余失败是尚未修改的 `sessionTaskSummary.test.ts` 中“标题素材使用 semantic projection，保留 raw wire 但不暴露 quote marker / 私有深链”：既有 `extractText` 输出仍含测试的 `cindy://session/...`。该轮复现时纯逻辑、测试和共享投影文件均未修改；单独运行 `pnpm --dir apps/desktop exec vitest run src/main/__tests__/sessionTaskSummary.test.ts -t '标题素材使用 semantic projection' --maxWorkers=2` 仍复现（1 failed / 34 skipped，177 ms）。首轮未将其标为通过；根因与后续 fixture 修正见下文。原始日志 `.codex-audit/agent-clear-tests.log`、`.codex-audit/agent-summary-existing.log`。
 
 清空后仅定向验证，没有重跑已通过的 250 项或 Chromium 矩阵。`register.ts` 仅增加 guard import 和 clear 入口调用；未修改 bootstrap/preload/SettingsView。相关类型清单包含上述实际服务（含 register.ts）及新增测试；再次运行 `pnpm exec tsc -p .codex-audit/legacy-tsconfig.json --pretty false` 通过（exit 0）。code-simplifier 复核维持直接 guard 与既有业务函数，不增加平行 session 写链路。
+
+### 摘要 fixture 过时修正
+
+实现批次已提交 `d5ac252a2c7291bb3fc62465ec2cb9f64d089b9c`。总控随后核对剩余失败：合法深链协议已由品牌配置统一提供，旧 `cindy://` 不属于当前接受的协议；测试固定旧 scheme，使 message reference 无法成为合法引用，因而原文仍保留。此项属于 fixture 过时，不应放宽生产解析恢复旧 scheme。
+
+本补充将该测试中的 href 改为共用纯函数 `buildDeepLink('session/session-a?message=message-a')`，通过 `shared/deepLinkSchemes.ts` 使用当前品牌协议。仍保留 quote marker 与合法私有深链不进入摘要、引用正文保留、raw wire 不变的全部断言。生产投影、协议白名单及模型逻辑没有改动；按 code-simplifier 复核仅增加一条 import 并替换硬编码 fixture。
+
+重跑上方相同的五文件清空/摘要命令：**176/176 通过，10.19 秒**；其中 `sessionTaskSummary.test.ts` **35/35**。证据 `.codex-audit/agent-clear-final-tests.log`。首轮记录的 1 项失败已关闭，未重跑 250 项或 UI 矩阵。补充仅改测试与本报告；合并后的集中类型检查由总控执行。两批均本地 DCO 提交、不 push。
