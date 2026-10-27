@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DWClientDownStream } from "dingtalk-stream";
 
 import type { IMHost, IMMessageEvent } from "../../types.js";
@@ -105,8 +105,9 @@ function outboundImageFetcher() {
     if (url.startsWith("https://oapi.dingtalk.com/media/upload")) {
       return new Response(JSON.stringify({ errcode: 0, media_id: "@media-1" }));
     }
-    if (url === "https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend") {
-      return new Response(JSON.stringify({}));
+    if (url === "https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend" ||
+        url === "https://api.dingtalk.com/v1.0/robot/groupMessages/send") {
+      return new Response(JSON.stringify({ processQueryKey: "file-receipt" }));
     }
     throw new Error(`unexpected URL: ${url}`);
   });
@@ -128,6 +129,56 @@ function directMessage(overrides: Record<string, unknown> = {}) {
 }
 
 describe("DingTalkIM", () => {
+  // 回归：sendFile 原先恒定失败；通过公开入口验证真实 multipart 与平台收件人协议。
+  // 现有图片用例不覆盖文件；最小输入是非空 PDF。unit，假网络、独立临时目录。
+  it.each([
+    ["owner-1", "oToMessages/batchSend", { userIds: ["owner-1"] }],
+    ["g/cid%2Fteam", "groupMessages/send", { openConversationId: "cid/team" }],
+  ])("Given 文件和目标 %s When sendFile Then 上传并取得平台回执", async (userId, endpoint, recipient) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dingtalk-files-"));
+    const file = path.join(dir, "报告.pdf");
+    fs.writeFileSync(file, "%PDF-synthetic");
+    const { host } = makeHost();
+    const fetcher = outboundImageFetcher();
+    const im = new DingTalkIM(host, { clientFactory: () => new FakeClient(), fetcher });
+    try {
+      await im.init();
+      expect(await im.sendFile(userId, file, "交付.pdf")).toEqual({ ok: true, messageId: "file-receipt" });
+      const upload = fetcher.mock.calls.find(([url]) => String(url).includes("/media/upload"));
+      expect(new URL(String(upload?.[0])).searchParams.get("type")).toBe("file");
+      const media = (upload?.[1]?.body as FormData).get("media") as File;
+      expect(media.name).toBe("交付.pdf");
+      expect(await media.text()).toBe("%PDF-synthetic");
+      const send = fetcher.mock.calls.find(([url]) => String(url).endsWith(endpoint));
+      expect(JSON.parse(String(send?.[1]?.body))).toEqual({
+        robotCode: "app-key", ...recipient, msgKey: "sampleFile",
+        msgParam: JSON.stringify({ mediaId: "@media-1", fileName: "交付.pdf", fileType: "pdf" }),
+      });
+    } finally {
+      await im.dispose();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("Given 宿主批准的文件链接 When 提交终稿 Then 发送附件且不外泄本地路径", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dingtalk-final-"));
+    const file = path.join(dir, "report.pdf");
+    fs.writeFileSync(file, "%PDF-synthetic");
+    const { host } = makeHost();
+    const fetcher = outboundImageFetcher();
+    const im = new DingTalkIM(host, { clientFactory: () => new FakeClient(), fetcher });
+    try {
+      await im.init();
+      await im.commitFinal({ userId: "owner-1", text: `[报告](xdt-file://${encodeURI(file)})`, terminal: "done", allowedFileRoots: [dir] });
+      const bodies = fetcher.mock.calls.filter(([url]) => String(url).includes("/batchSend")).map(([, init]) => JSON.parse(String(init?.body)));
+      expect(bodies.some((body) => body.msgKey === "sampleFile")).toBe(true);
+      expect(JSON.stringify(bodies)).not.toContain(dir);
+    } finally {
+      await im.dispose();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it.each(['', ' \n '])('does not send an empty final %j', async (text) => {
     const { host } = makeHost();
     const fetcher = outboundImageFetcher();
@@ -783,5 +834,174 @@ describe("DingTalkIM", () => {
     await im.clearCredentials();
     expect([...secrets.keys()]).toEqual([]);
     expect(im.getStatus()).toEqual({ kind: "idle" });
+  });
+});
+
+
+// 文件安全边界独立于图片路径；用公开 sendFile/commitFinal 验证不外发越界文件、
+// 失败可见、断开或换账号后不晚发。unit：临时文件/假网络，不连接真实 Bot。
+describe("钉钉文件回传边界", () => {
+  let dir: string;
+  let file: string;
+  let host: IMHost;
+  let im: DingTalkIM;
+  let fetcher: ReturnType<typeof outboundImageFetcher>;
+  const warn = vi.fn();
+
+  beforeEach(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "dingtalk-files-boundary-"));
+    file = path.join(dir, "report.pdf");
+    fs.writeFileSync(file, "%PDF-synthetic");
+    host = makeHost().host;
+    host.createLogger = () => ({ trace: vi.fn(), debug: vi.fn(), info: vi.fn(), warn, error: vi.fn(), fatal: vi.fn() });
+    warn.mockClear();
+    fetcher = outboundImageFetcher();
+    im = new DingTalkIM(host, { clientFactory: () => new FakeClient(), fetcher });
+    await im.init();
+    fetcher.mockClear();
+  });
+
+  afterEach(async () => {
+    await im.dispose();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it.each(["", "   "])("Given 空目标 %j Then 上传前拒绝", async (userId) => {
+    expect(await im.sendFile(userId, file)).toEqual({ ok: false, reason: "SEND_FAIL" });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["missing", "NOT_FOUND"], ["directory", "NOT_FOUND"],
+    ["empty", "EMPTY"], ["large", "TOO_LARGE"], ["unsupported", "UPLOAD_FAIL"],
+  ])("Given %s 文件 Then 返回 %s 且不发网络请求", async (kind, reason) => {
+    let input = file;
+    if (kind === "missing") fs.unlinkSync(file);
+    if (kind === "directory") input = dir;
+    if (kind === "empty") fs.truncateSync(file, 0);
+    if (kind === "large") fs.truncateSync(file, 20 * 1024 * 1024 + 1);
+    if (kind === "unsupported") {
+      input = path.join(dir, "private.txt");
+      fs.writeFileSync(input, "secret-canary");
+    }
+    expect(await im.sendFile("owner-1", input, "disguised.pdf")).toEqual({ ok: false, reason });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("Given 20 MiB 边界和不安全显示名 Then 按真实扩展名上传并清理名称", async () => {
+    fs.truncateSync(file, 20 * 1024 * 1024);
+    expect((await im.sendFile("owner-1", file, "../../交付\u0000报告.exe")).ok).toBe(true);
+    const form = fetcher.mock.calls.find(([url]) => String(url).includes("/media/upload"))?.[1]?.body as FormData;
+    const media = form.get("media") as File;
+    expect(media.size).toBe(20 * 1024 * 1024);
+    expect(media.name).toBe("交付_报告.exe.pdf");
+  });
+
+  it.each(["upload", "send"])("Given %s 失败 Then 返回阶段原因并只记录脱敏日志", async (phase) => {
+    const original = outboundImageFetcher();
+    fetcher.mockImplementation(async (input, init) => {
+      if (String(input).includes(phase === "upload" ? "/media/upload" : "/batchSend")) {
+        return new Response(JSON.stringify({ errcode: 40014, errmsg: `secret-canary:${file}` }));
+      }
+      return original(input, init);
+    });
+    expect(await im.sendFile("owner-1", file)).toEqual({ ok: false, reason: phase === "upload" ? "UPLOAD_FAIL" : "SEND_FAIL" });
+    expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/media/upload"))).toHaveLength(1);
+    expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/batchSend"))).toHaveLength(phase === "send" ? 1 : 0);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("secret-canary");
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(dir);
+  });
+
+  it.each(["no-roots", "outside", "symlink"])("Given %s 链接 Then 拒绝附件、提示失败并剥离本地链接", async (kind) => {
+    const root = path.join(dir, "task");
+    fs.mkdirSync(root);
+    let input = file;
+    if (kind === "symlink") {
+      const link = path.join(root, "escape");
+      fs.symlinkSync(dir, link, "junction");
+      input = path.join(link, "report.pdf");
+    }
+    await im.commitFinal({ userId: "owner-1", text: `报告：[报告](xdt-file://${encodeURI(input)})`, terminal: "done", allowedFileRoots: kind === "no-roots" ? undefined : [root] });
+    expect(fetcher.mock.calls.some(([url]) => String(url).includes("/media/upload"))).toBe(false);
+    const bodies = fetcher.mock.calls.map(([, init]) => String(init?.body)).join("\n");
+    expect(bodies).toContain("1 个附件未确认送达");
+    expect(bodies).not.toContain(dir);
+    expect(bodies).not.toContain("xdt-file://");
+  });
+
+  it("Given 同一文件重复链接 Then 只交付一次", async () => {
+    const link = `[报告](xdt-file://${encodeURI(file)})`;
+    await im.commitFinal({ userId: "owner-1", text: `${link}\n${link}`, terminal: "done", allowedFileRoots: [dir] });
+    expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/media/upload"))).toHaveLength(1);
+    expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/batchSend"))).toHaveLength(1);
+  });
+
+  it("Given 五个文件 Then 最多交付四个并提示未发送项", async () => {
+    const links = Array.from({ length: 5 }, (_, index) => {
+      const target = path.join(dir, `${index}.pdf`);
+      fs.writeFileSync(target, "%PDF-synthetic");
+      return `[报告](xdt-file://${encodeURI(target)})`;
+    });
+    await im.commitFinal({ userId: "owner-1", text: links.join("\n"), terminal: "done", allowedFileRoots: [dir] });
+    expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/media/upload"))).toHaveLength(4);
+    expect(fetcher.mock.calls.map(([, init]) => String(init?.body)).join("\n")).toContain("1 个附件未确认送达");
+  });
+
+  it.each(["aborted", "error"] as const)("Given 终态 %s Then 不交付中间文件", async (terminal) => {
+    await im.commitFinal({ userId: "owner-1", text: `[报告](xdt-file://${encodeURI(file)})`, terminal, allowedFileRoots: [dir] });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("Given 两个 Bot When 发送文件 Then 凭据、token 与 robotCode 相互隔离", async () => {
+    host.secrets.write("bot-b-dingtalk-bot-app-key", "app-b");
+    host.secrets.write("bot-b-dingtalk-bot-app-secret", "secret-b");
+    const secondFetcher = outboundImageFetcher();
+    const original = outboundImageFetcher();
+    secondFetcher.mockImplementation(async (input, init) => {
+      if (String(input).includes("/gettoken")) {
+        const url = new URL(String(input));
+        expect(url.searchParams.get("appkey")).toBe("app-b");
+        expect(url.searchParams.get("appsecret")).toBe("secret-b");
+        return new Response(JSON.stringify({ access_token: "token-b" }));
+      }
+      return original(input, init);
+    });
+    const second = new DingTalkIM(host, {
+      secretKeyPrefix: "bot-b-", ipc: false,
+      clientFactory: () => new FakeClient(), fetcher: secondFetcher,
+    });
+    try {
+      await second.init();
+      expect((await im.sendFile("owner-1", file)).ok).toBe(true);
+      expect((await second.sendFile("owner-b", file)).ok).toBe(true);
+      const upload = secondFetcher.mock.calls.find(([url]) => String(url).includes("/media/upload"));
+      expect(new URL(String(upload?.[0])).searchParams.get("access_token")).toBe("token-b");
+      const send = secondFetcher.mock.calls.find(([url]) => String(url).includes("/batchSend"));
+      expect(JSON.parse(String(send?.[1]?.body))).toMatchObject({ robotCode: "app-b", userIds: ["owner-b"] });
+      expect(fetcher.mock.calls.some(([url]) => String(url).includes("token-b"))).toBe(false);
+    } finally {
+      await second.dispose();
+    }
+  });
+
+  it.each(["account", "dispose"])("Given 上传挂起 When %s 变化 Then 晚返回不投递到后续账号", async (action) => {
+    let generation = 1;
+    host.accountScope = { capture: () => generation, isCurrent: (token) => token === generation, run: async (_token, operation) => operation() };
+    let release!: (response: Response) => void;
+    let started!: () => void;
+    const uploaded = new Promise<Response>((resolve) => { release = resolve; });
+    const uploading = new Promise<void>((resolve) => { started = resolve; });
+    const original = outboundImageFetcher();
+    fetcher.mockImplementation((input, init) => {
+      if (String(input).includes("/media/upload")) { started(); return uploaded; }
+      return original(input, init);
+    });
+    const pending = im.sendFile("owner-1", file);
+    await uploading;
+    if (action === "account") generation += 1;
+    else await im.dispose();
+    release(new Response(JSON.stringify({ media_id: "@late" })));
+    expect((await pending).ok).toBe(false);
+    expect(fetcher.mock.calls.some(([url]) => String(url).includes("/batchSend"))).toBe(false);
   });
 });

@@ -8,6 +8,11 @@ import {
 } from "dingtalk-stream";
 
 import { BaseIM } from "../BaseIM.js";
+import { collectXdtFileLinks, stripXdtFileLinks } from "../xdtRefs.js";
+import {
+  resolveAllowedWecomOutboundFile as resolveAllowedOutboundFile,
+  safeWecomFilename as safeFilename,
+} from "../wecom/media.js";
 import type { ChannelIM, ImFinalOutput } from "../channelIM.js";
 import type {
   IMCardActionEvent,
@@ -20,6 +25,7 @@ import type {
 } from "../types.js";
 import {
   DingTalkApiClient,
+  MAX_DINGTALK_FILE_BYTES,
   MAX_DINGTALK_IMAGE_BYTES,
   type DingTalkFetch,
   type DingTalkOutboundTarget,
@@ -45,6 +51,9 @@ const STATUS_POLL_MS = 2_000;
 const INTERACTION_TIMEOUT_MS = 30 * 60 * 1_000;
 const OUTBOUND_CHUNK_SIZE = 3_500;
 const MAX_OUTBOUND_IMAGES = 4;
+const MAX_OUTBOUND_FILES = 4;
+// sampleFile 的支持集小于媒体上传接口；按发送模板收窄，避免上传后才发现无法投递。
+const FILE_EXTENSIONS = new Set([".xlsx", ".pdf", ".zip", ".rar", ".doc", ".docx"]);
 const CONNECTION_ERROR_CODES = [
   "DINGTALK_AUTH_FAILED",
   "DINGTALK_NETWORK_FAILED",
@@ -293,10 +302,39 @@ export class DingTalkIM extends BaseIM implements ChannelIM {
     absPath: string,
     displayName?: string,
   ): Promise<SendFileResult> {
-    void userId;
-    void absPath;
-    void displayName;
-    return { ok: false, reason: "SEND_FAIL" };
+    const api = this.api;
+    const isCurrent = this.captureOutboundGuard();
+    if (!api || !isCurrent()) return { ok: false, reason: "SEND_FAIL" };
+    const target = this.resolveTarget(userId);
+    if (!target.id.trim()) return { ok: false, reason: "SEND_FAIL" };
+    if (!path.isAbsolute(absPath)) return { ok: false, reason: "NOT_FOUND" };
+    const stat = await fs.promises.stat(absPath).catch(() => null);
+    if (!stat?.isFile()) return { ok: false, reason: "NOT_FOUND" };
+    if (stat.size === 0) return { ok: false, reason: "EMPTY" };
+    if (stat.size > MAX_DINGTALK_FILE_BYTES) return { ok: false, reason: "TOO_LARGE" };
+    const extension = path.extname(absPath).toLowerCase();
+    if (!FILE_EXTENSIONS.has(extension)) return { ok: false, reason: "UPLOAD_FAIL" };
+    const base = safeFilename(displayName || path.basename(absPath), extension);
+    const filename = path.extname(base).toLowerCase() === extension
+      ? base
+      : `${base}${extension}`;
+    let mediaId: string;
+    try {
+      if (!isCurrent()) return { ok: false, reason: "SEND_FAIL" };
+      // 直接流式读取文件，不复制整个文件到 Buffer；文件变化由 Blob 读取检查拒绝。
+      const file = await fs.openAsBlob(absPath, { type: "application/octet-stream" });
+      mediaId = await api.uploadFile(file, filename, isCurrent);
+    } catch {
+      this.log.warn("钉钉文件上传失败");
+      return { ok: false, reason: "UPLOAD_FAIL" };
+    }
+    try {
+      const messageId = await api.sendUploadedFile(target, mediaId, filename, isCurrent);
+      return { ok: true, messageId };
+    } catch {
+      this.log.warn("钉钉文件发送未取得有效回执，不自动重发");
+      return { ok: false, reason: "SEND_FAIL" };
+    }
   }
 
   sendInteractiveCard(
@@ -336,6 +374,7 @@ export class DingTalkIM extends BaseIM implements ChannelIM {
 
   async commitFinal(output: ImFinalOutput): Promise<void> {
     const api = this.requireApi();
+    const isCurrent = this.captureOutboundGuard();
     const target = this.resolveTarget(output.userId);
     const uploadedMedia: Array<{ mediaId: string; fallbackUrl?: string }> = [];
 
@@ -380,9 +419,10 @@ export class DingTalkIM extends BaseIM implements ChannelIM {
     }
 
     const finalText = replaceUploadedRemoteImages(
-      output.text,
+      stripXdtFileLinks(output.text),
       uploadedRemoteUrls,
     );
+    if (!isCurrent()) return;
     await this.sendText(output.userId, normalizeFinalText(finalText));
     const failedRemoteUrls: string[] = [];
     for (const media of uploadedMedia) {
@@ -395,6 +435,45 @@ export class DingTalkIM extends BaseIM implements ChannelIM {
     }
     if (failedRemoteUrls.length > 0) {
       await this.sendText(output.userId, failedRemoteUrls.join("\n"));
+    }
+    if (output.terminal === "done") await this.sendFinalFiles(output, isCurrent);
+  }
+
+  private captureOutboundGuard(): () => boolean {
+    const version = this.connectionVersion;
+    const scope = this.host.accountScope;
+    const token = scope?.capture();
+    return () => version === this.connectionVersion &&
+      (!scope || (token != null && scope.isCurrent(token)));
+  }
+
+  private async sendFinalFiles(
+    output: ImFinalOutput,
+    isCurrent: () => boolean,
+  ): Promise<void> {
+    const links = collectXdtFileLinks(output.text);
+    const sentPaths = new Set<string>();
+    let failures = Math.max(0, links.length - MAX_OUTBOUND_FILES);
+    for (const link of links.slice(0, MAX_OUTBOUND_FILES)) {
+      if (!isCurrent()) return;
+      const file = await resolveAllowedOutboundFile(
+        link.absPath, output.allowedFileRoots ?? [],
+      );
+      if (!isCurrent()) return;
+      if (!file) {
+        failures += 1;
+        continue;
+      }
+      if (sentPaths.has(file)) continue;
+      sentPaths.add(file);
+      const result = await this.sendFile(output.userId, file, link.alt);
+      if (!result.ok) failures += 1;
+    }
+    if (failures > 0 && isCurrent()) {
+      await this.sendText(
+        output.userId,
+        `有 ${failures} 个附件未确认送达。仅支持当前任务目录内的 PDF、Word、XLSX、ZIP、RAR 文件，单个不超过 20 MB，每轮最多 4 个。请先检查钉钉是否已收到附件，再决定是否重试。`,
+      );
     }
   }
 
