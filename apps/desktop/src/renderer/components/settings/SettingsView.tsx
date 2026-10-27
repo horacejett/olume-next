@@ -51,7 +51,7 @@ import { StreamFadeSection } from './StreamFadeSection';
 import { TipsSection } from './TipsSection';
 import { ExperimentalSection } from './ExperimentalSection';
 import { GitSafetySection } from './GitSafetySection';
-import { SessionImportSection } from './SessionImportSection';
+import { LegacyOlumeImportSettings } from './LegacyOlumeImportSettings';
 import { HelpSection } from './HelpSection';
 import { HelpAssistantPanel } from './HelpAssistantPanel';
 import { AgentResourceSection } from './AgentResourceSection';
@@ -675,7 +675,7 @@ export function SettingsView() {
                 className="h-full min-h-0"
               >
                 <section className="h-full min-h-0" aria-label={t('settings.sections.import')}>
-                  <SessionImportSection />
+                  <LegacyOlumeImportSettings />
                 </section>
               </div>
             )}

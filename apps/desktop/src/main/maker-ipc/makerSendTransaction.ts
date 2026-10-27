@@ -1,3 +1,4 @@
+import { assertLegacyHistoryWritable } from '../legacy-olume-import/guard.js';
 import { FORWARDED_REQUEST_RECEIPT } from '../../shared/forwardedRequest.js';
 import type { AutoReviewUserIntent } from '@cindy/maker-core';
 import {
@@ -1033,6 +1034,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
 
   return {
     async prewarmSession(sessionId, createOpts) {
+      assertLegacyHistoryWritable(sessionId);
       if (deps.getSession(sessionId)) return false;
       const lazy = await lazyCreateSession(sessionId, createOpts);
       return lazy.kind === 'session';
@@ -1044,6 +1046,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       sendOpts,
     ): Promise<DesktopMakerSendResult> {
       if (typeof sessionId !== 'string') throwIpcError('INVALID_PARAMS', 'sessionId required');
+      assertLegacyHistoryWritable(sessionId);
       const dispatchProductTurn = deps.prepareProductTurn?.(sessionId);
       const requestedSendOpts = (sendOpts ?? {}) as MakerSendOptions;
       if (!requestedSendOpts.signal?.aborted) {

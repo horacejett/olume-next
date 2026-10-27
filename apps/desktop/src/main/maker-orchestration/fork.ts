@@ -1,3 +1,4 @@
+import { assertLegacyHistoryWritable } from '../legacy-olume-import/guard.js';
 /**
  * fork-session：消息级 fork 业务函数。
  *
@@ -59,6 +60,7 @@ export async function listSideChats(sourceSessionId: string): Promise<Array<{ id
 
 /** Snapshot completed history without waiting for or stopping the parent turn. */
 export async function createSideChat(sourceSessionId: string): Promise<Session> {
+  assertLegacyHistoryWritable(sourceSessionId);
   const db = getDbClient().drizzle;
   const [source] = await db.select().from(sessions).where(eq(sessions.id, sourceSessionId)).limit(1);
   if (!source || source.status !== 'active') {
@@ -829,6 +831,7 @@ export async function forkSessionAtMessage(
   messageClientId: string,
   options: { sideChat?: boolean } = {},
 ): Promise<Session> {
+  assertLegacyHistoryWritable(sourceSessionId);
   const db = getDbClient().drizzle;
 
   // 1. 读 source session
@@ -1152,6 +1155,7 @@ export async function forkSessionAtMessage(
 }
 
 export async function forkSessionStripEncrypted(sourceSessionId: string): Promise<Session> {
+  assertLegacyHistoryWritable(sourceSessionId);
   const db = getDbClient().drizzle;
 
   const [source] = await db

@@ -1,0 +1,176 @@
+import { randomUUID } from 'node:crypto';
+import type { LegacyImportReply, LegacyImportRequest } from '../../shared/legacyOlumeImport.js';
+import { record, ReadFailure } from './reader.js';
+import { prepareSource, type SourcePlan } from './plan.js';
+import { ImportFailure } from './errors.js';
+import { importChat, listImports, undoImport, type ImportScope } from './jobs.js';
+
+export interface LegacyImportHost {
+  capture(): ImportScope;
+  choose(sender: number): Promise<string | undefined>;
+  export(
+    sender: number,
+    sourceRoot: string,
+    report: string,
+    check: () => Promise<void>,
+  ): Promise<void>;
+}
+interface Selection {
+  token: string;
+  root: string;
+  scope: ImportScope;
+  expires: number;
+  controller: AbortController;
+  plan?: SourcePlan;
+  busy: boolean;
+}
+function request(value: unknown): LegacyImportRequest {
+  if (!record(value) || typeof value.action !== 'string')
+    throw new ImportFailure('INVALID_REQUEST');
+  const fields: Record<string, string[]> = {
+    choose: [],
+    scan: ['token'],
+    cancel: ['token'],
+    export: ['token'],
+    import: ['token', 'key'],
+    list: [],
+    undo: ['id'],
+  };
+  const keys = fields[value.action];
+  if (
+    !keys ||
+    Object.keys(value).some((key) => key !== 'action' && !keys.includes(key)) ||
+    keys.some(
+      (key) => typeof value[key] !== 'string' || String(value[key]).length > 128 || !value[key],
+    )
+  )
+    throw new ImportFailure('INVALID_REQUEST');
+  return value as unknown as LegacyImportRequest;
+}
+
+/** Electron adapter 和 BDD 共用同一业务入口。sender 必须由真实 IPC event 提供。 */
+export class LegacyImportController {
+  private selections = new Map<number, Selection>();
+  constructor(private readonly host: LegacyImportHost) {}
+  release(sender: number): void {
+    this.selections.get(sender)?.controller.abort();
+    this.selections.delete(sender);
+  }
+  reset(): void {
+    for (const sender of this.selections.keys()) this.release(sender);
+  }
+  private selection(sender: number, token: string): Selection {
+    const value = this.selections.get(sender);
+    if (!value || value.token !== token || Date.now() > value.expires)
+      throw new ImportFailure('PREVIEW_EXPIRED');
+    value.scope.assertCurrent();
+    value.scope.assertSourceIsolated(value.root);
+    return value;
+  }
+  async handle(sender: number, input: unknown): Promise<LegacyImportReply> {
+    try {
+      const message = request(input);
+      if (message.action === 'choose') {
+        if (this.selections.get(sender)?.busy) throw new ImportFailure('BUSY');
+        const scope = this.host.capture();
+        const root = await this.host.choose(sender);
+        scope.assertCurrent();
+        if (!root) return { ok: true };
+        scope.assertSourceIsolated(root);
+        this.release(sender);
+        const token = randomUUID();
+        this.selections.set(sender, {
+          token,
+          root,
+          scope,
+          expires: Date.now() + 30 * 60_000,
+          controller: new AbortController(),
+          busy: false,
+        });
+        return { ok: true, token };
+      }
+      if (message.action === 'list')
+        return { ok: true, receipts: await listImports(this.host.capture()) };
+      if (message.action === 'undo')
+        return { ok: true, receipts: [await undoImport(this.host.capture(), message.id)] };
+      const selected = this.selection(sender, message.token);
+      if (message.action === 'cancel') {
+        selected.controller.abort();
+        selected.plan = undefined;
+        return { ok: true };
+      }
+      if (selected.busy) throw new ImportFailure('BUSY');
+      selected.busy = true;
+      try {
+        if (message.action === 'scan') {
+          selected.controller = new AbortController();
+          selected.plan = undefined;
+          const plan = await prepareSource(selected.root, selected.controller.signal);
+          selected.scope.assertCurrent();
+          if (selected.controller.signal.aborted) throw new ReadFailure('CANCELLED');
+          selected.plan = plan;
+          return { ok: true, preview: plan.preview };
+        }
+        if (!selected.plan) throw new ImportFailure('PREVIEW_EXPIRED');
+        if (message.action === 'export') {
+          const sourcePlan = selected.plan;
+          await this.host.export(
+            sender,
+            selected.root,
+            JSON.stringify(
+              {
+                report: sourcePlan.preview.report,
+                chats: sourcePlan.preview.chats.map((item) => ({
+                  key: item.key,
+                  messages: item.messages,
+                  attachments: item.attachments,
+                  eligible: item.eligible,
+                  reasons: item.reasons,
+                })),
+              },
+              null,
+              2,
+            ),
+            async () => {
+              selected.scope.assertCurrent();
+              await sourcePlan.reader.verify();
+              selected.scope.assertCurrent();
+            },
+          );
+          selected.scope.assertCurrent();
+          return { ok: true };
+        }
+        const previous = selected.plan.chats.get(message.key);
+        if (!previous) throw new ImportFailure('INVALID_REQUEST');
+        // 重新读副本和附件字节，扫描结果不能作为稍后写入的充分依据。
+        const current = await prepareSource(selected.root, selected.controller.signal);
+        selected.scope.assertCurrent();
+        const plan = current.chats.get(message.key);
+        if (!plan || plan.identity !== previous.identity || plan.digest !== previous.digest)
+          throw new ImportFailure('SOURCE_CHANGED');
+        const check = () => {
+          selected.scope.assertCurrent();
+          current.reader.check();
+        };
+        const receipt = await importChat(selected.scope, plan, check, async () => {
+          await check();
+          await current.reader.verify();
+          await check();
+        });
+        return { ok: true, receipts: [receipt] };
+      } finally {
+        selected.busy = false;
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        code:
+          error instanceof ImportFailure
+            ? error.code
+            : error instanceof ReadFailure
+              ? error.reason
+              : 'IMPORT_FAILED',
+      };
+    }
+  }
+}
