@@ -1,0 +1,44 @@
+--- a/apps/desktop/src/preload/preload.ts
++++ b/apps/desktop/src/preload/preload.ts
+@@ -2210,6 +2210,8 @@
+     avatarUrl: string | null;
+     canEditDisplayName: boolean;
+     canEditAvatar: boolean;
++    canEditAvatarPreset: boolean;
++    accountScopeKey: string;
+   }> => ipcRenderer.invoke('profile:get-state'),
+   profileChooseAvatar: (): Promise<{
+     canceled: boolean;
+@@ -2217,8 +2219,10 @@
+   }> => ipcRenderer.invoke('profile:choose-avatar'),
+   profileUpdate: (params: {
+     name: string | null;
++    accountScopeKey?: string;
+     avatar:
+       | { type: 'keep' }
++      | { type: 'preset'; id: import('../shared/presetAvatarIds').PresetAvatarId }
+       | { type: 'set'; data: Uint8Array; mimeType: 'image/png' | 'image/jpeg' }
+       | { type: 'reset' };
+   }): Promise<{ ok: true }> => ipcRenderer.invoke('profile:update', params),
+--- a/apps/desktop/src/renderer/vite-env.d.ts
++++ b/apps/desktop/src/renderer/vite-env.d.ts
+@@ -2238,6 +2238,8 @@
+     avatarUrl: string | null;
+     canEditDisplayName: boolean;
+     canEditAvatar: boolean;
++    canEditAvatarPreset: boolean;
++    accountScopeKey: string;
+   }>;
+   profileChooseAvatar: () => Promise<{
+     canceled: boolean;
+@@ -2245,8 +2247,10 @@
+   }>;
+   profileUpdate: (params: {
+     name: string | null;
++    accountScopeKey?: string;
+     avatar:
+       | { type: 'keep' }
++      | { type: 'preset'; id: import('../shared/presetAvatarIds').PresetAvatarId }
+       | { type: 'set'; data: Uint8Array; mimeType: 'image/png' | 'image/jpeg' }
+       | { type: 'reset' };
+   }) => Promise<{ ok: true }>;

@@ -49,6 +49,7 @@ import {
 import { readReloginFlag, clearReloginFlag, enableUncustomizedBetaChannel } from './updateService';
 import { createDesktopAuthClient } from './authServiceClient';
 import { getAppCapabilities } from './appCapabilities.js';
+import { isProfileAvatarPresetUrl } from '../shared/profileAvatarPreset';
 import { probeBetaManifest } from './manifestService';
 import { isEnableBetaUserCustomized, readUpdateChannelSettings } from './updateChannelStore';
 import { BRAND_IDENTITY } from '@cindy/maker-shared/brand-identity';
@@ -4463,7 +4464,8 @@ export async function updateServerProfile(
   const capabilities = getAppCapabilities();
   if (
     (patch.displayName !== undefined && !capabilities.canEditCloudDisplayName) ||
-    (patch.avatarUrl !== undefined && !capabilities.canEditCloudAvatar)
+    (patch.avatarUrl !== undefined && !capabilities.canEditCloudAvatar &&
+      !(capabilities.canEditCloudAvatarPreset && isProfileAvatarPresetUrl(patch.avatarUrl, authServerUrl())))
   ) {
     return { ok: false, status: 0, code: 'UNSUPPORTED_CAPABILITY' };
   }
@@ -4483,6 +4485,9 @@ export async function updateServerProfile(
   }
   const parsed = membershipSchema.safeParse(result.data?.membership);
   if (!parsed.success || !currentUser || parsed.data.id !== currentUser.id || !parsed.data.displayName.trim()) {
+    return { ok: false, status: 502, code: 'INVALID_RESPONSE' };
+  }
+  if (patch.avatarUrl !== undefined && parsed.data.avatarUrl !== patch.avatarUrl) {
     return { ok: false, status: 502, code: 'INVALID_RESPONSE' };
   }
   const membership = {

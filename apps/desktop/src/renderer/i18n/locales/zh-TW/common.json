@@ -17035,6 +17035,7 @@
     "billingTitle": "帳單與付款服務尚未開通",
     "profileNotConfigured": "帳戶資料服務尚未設定，暫時無法修改資料。",
     "avatarUnavailable": "暫不支援更換或清除頭像。",
+    "avatarPresetOnly": "可從頭像庫選擇。暫不支援上傳圖片或清除頭像。",
     "displayNameSync": "顯示名稱儲存至帳戶服務後，會同步到你的其他裝置。"
   }
 }

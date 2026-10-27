@@ -7,6 +7,9 @@ import { toast } from '@/lib/toast';
 import { extractIpcError } from '@/utils/ipcError';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { BotPortraitPicker } from '@/features/bots/BotPortraitPicker';
+import { presetAvatarPreview } from '@/lib/presetAvatars';
+import type { PresetAvatarId } from '../../../shared/presetAvatarIds';
+import { ProfileAvatarPresetPicker } from './ProfileAvatarPresetPicker';
 
 import { AvatarCropEditor } from './AvatarCropEditor';
 import { initialAvatarCrop, type AvatarCrop } from './avatarCropGeometry';
@@ -21,8 +24,8 @@ import {
  * ProfileEditDialog — 设置页用户卡片的「编辑名字 / 头像」弹窗。
  *
  * 业务全在 main(profileEdit.ts):这里只收集输入并经 IPC 提交。2026-07 起
- * 资料**直写服务端**(auth-server PATCH /api/me/profile,头像先经 oss-server
- * 预签名直传),跨设备生效;保存成功后 main 重广播 auth:state-change,
+ * 资料**直写服务端**(auth-server PATCH /api/me/profile)，个人预设只提交固定 ID，
+ * main 构造资源 URL；原裁剪上传仍受独立能力控制。保存成功后 main 重广播 auth:state-change,
  * 卡片 / 侧边栏经 AuthContext 自动刷新。
  *
  * 两个步骤共用同一个弹窗(不叠第二层遮罩):
@@ -31,7 +34,7 @@ import {
  *     导出成最终字节回到表单;「取消」/ Esc 回到表单且不动草稿。
  * 只有表单的「保存资料」才会上传;关闭弹窗零副作用。
  *
- * 头像动作三态:keep(没动)/ set(已调整好的新头像,预览直接用将要上传的字节)/
+ * 头像动作：preset(固定 ID、本地预览)/keep(没动)/ set(已调整好的新头像,预览直接用将要上传的字节)/
  * reset(清除自定义头像,回落产品默认)。名字输入预填当前名字,留空 = 不改名
  * (服务端不允许清空名字)。保存失败时草稿原样保留,可直接重试或继续调整。
  */
@@ -42,6 +45,7 @@ interface ProfileEditDialogProps {
 
 type AvatarDraft =
   | { type: 'keep' }
+  | { type: 'preset'; id: PresetAvatarId }
   | {
       type: 'set';
       exported: AvatarExport;
@@ -65,6 +69,8 @@ interface ProfileState {
   // 兼容尚未携带能力字段的宿主，缺失时关闭写入。
   canEditDisplayName?: boolean;
   canEditAvatar?: boolean;
+  canEditAvatarPreset?: boolean;
+  accountScopeKey?: string;
 }
 
 // Tooltip 默认 z-[60],会被 z-[10000] 的弹窗盖住(DESIGN §4 Dialog & Modal)。
@@ -163,16 +169,17 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
     setStepSwitched(false);
     setServiceUnavailable(false);
     let stale = false;
+    const generation = chooseGenerationRef.current;
     void window.electronAPI
       .profileGetState()
       .then((s) => {
-        if (stale) return;
+        if (stale || generation !== chooseGenerationRef.current) return;
         setState(s);
         setName(s.name);
         releaseAll();
       })
       .catch((error) => {
-        if (stale) return;
+        if (stale || generation !== chooseGenerationRef.current) return;
         const code = extractIpcError(error)?.code;
         if (code === 'UNSUPPORTED_CAPABILITY' || code === 'PERMISSION_DENIED') {
           toast.error(t('cloudServiceAvailability.profileNotConfigured'));
@@ -191,6 +198,17 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
     },
     [releaseAll],
   );
+
+  useEffect(() => window.electronAPI.onAuthStateChange?.((next) => {
+    if (!next.ownerBoundaryPending) return;
+    chooseGenerationRef.current += 1;
+    savingRef.current = false;
+    choosingRef.current = false;
+    setSaving(false);
+    releaseAll();
+    setState(null);
+    onOpenChange(false);
+  }), [onOpenChange, releaseAll]);
 
   // 步骤切换后的焦点:进入调整 → 聚焦取景区(方向键即可微调);回到表单 → 回到触发按钮。
   const inCrop = cropSession !== null;
@@ -264,7 +282,8 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
   }, [leaveCrop, setAvatarDraft, t]);
 
   const handleSave = useCallback(async () => {
-    if (!state || savingRef.current || (!state.canEditDisplayName && !state.canEditAvatar)) return;
+    if (!state || savingRef.current || (!state.canEditDisplayName && !state.canEditAvatar && !state.canEditAvatarPreset)) return;
+    const generation = chooseGenerationRef.current;
     savingRef.current = true; // await 之前同步置位,拦住 Radix Action 的同步关闭
     setSaving(true);
     setServiceUnavailable(false);
@@ -273,15 +292,18 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
       const draft = draftRef.current;
       await window.electronAPI.profileUpdate({
         name: trimmed === '' ? null : trimmed,
+        ...(state.accountScopeKey ? { accountScopeKey: state.accountScopeKey } : {}),
         avatar:
           draft.type === 'set'
             ? { type: 'set', data: draft.exported.bytes, mimeType: draft.exported.mimeType }
-            : { type: draft.type },
+            : draft.type === 'preset' ? { type: 'preset', id: draft.id } : { type: draft.type },
       });
+      if (generation !== chooseGenerationRef.current) return;
       savingRef.current = false;
       setSaving(false);
       onOpenChange(false);
     } catch (error) {
+      if (generation !== chooseGenerationRef.current) return;
       savingRef.current = false;
       setSaving(false);
       const unavailable = extractIpcError(error)?.code === 'UNSUPPORTED_CAPABILITY';
@@ -334,7 +356,8 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
 
   // 预览优先级:新调整好的图 > 现有头像(reset 时回首字母兜底)。
   const previewUrl =
-    avatarDraft.type === 'set'
+    avatarDraft.type === 'preset' ? presetAvatarPreview(avatarDraft.id)
+    : avatarDraft.type === 'set'
       ? avatarDraft.previewUrl
       : avatarDraft.type === 'reset'
         ? null
@@ -362,7 +385,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
       cancelText={t('settings.userProfile.edit.cancel')}
       autoFocusConfirm
       loading={saving}
-      confirmDisabled={!state.canEditDisplayName && !state.canEditAvatar}
+      confirmDisabled={!state.canEditDisplayName && !state.canEditAvatar && !state.canEditAvatarPreset}
       onConfirm={() => void handleSave()}
       content={
         <div className={cn('flex flex-col gap-4', stepSwitched && 'animate-fade-in')}>
@@ -402,7 +425,11 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
                 >
                   {t('settings.userProfile.edit.changeAvatar')}
                 </Button>
-                <BotPortraitPicker
+                {state.canEditAvatarPreset ? <ProfileAvatarPresetPicker
+                  disabled={saving}
+                  selected={avatarDraft.type === 'preset' ? avatarDraft.id : undefined}
+                  onSelect={id => setAvatarDraft({ type: 'preset', id })}
+                /> : <BotPortraitPicker
                   disabled={saving || !state.canEditAvatar}
                   onChange={(dataUrl) => void handleChooseAvatar(dataUrl)}
                   onUpload={() => void handleChooseAvatar()}
@@ -418,7 +445,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
                       {t('settings.userProfile.edit.choosePreset')}
                     </Button>
                   }
-                />
+                />}
                 {avatarDraft.type === 'set' && (
                   <Button
                     variant="secondary"
@@ -444,7 +471,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
               )}
               {!state.canEditAvatar && (
                 <p className="text-11 leading-relaxed text-[var(--text-tertiary)]">
-                  {t('cloudServiceAvailability.avatarUnavailable')}
+                  {t(state.canEditAvatarPreset ? 'cloudServiceAvailability.avatarPresetOnly' : 'cloudServiceAvailability.avatarUnavailable')}
                 </p>
               )}
             </div>
@@ -475,7 +502,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
 
           {/* 资料跨设备同步的透明化说明 */}
           <p className="text-11 leading-relaxed text-[var(--text-tertiary)]">
-            {t(state.canEditAvatar ? 'settings.userProfile.edit.syncHint'
+            {t(state.canEditAvatar || state.canEditAvatarPreset ? 'settings.userProfile.edit.syncHint'
               : state.canEditDisplayName ? 'cloudServiceAvailability.displayNameSync'
                 : 'cloudServiceAvailability.localAlternative')}
           </p>

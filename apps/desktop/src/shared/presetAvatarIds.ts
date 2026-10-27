@@ -31,3 +31,9 @@ export const PRESET_AVATAR_IDS = [
   'notionists-dante',
   'notionists-vera',
 ] as const;
+
+export type PresetAvatarId = (typeof PRESET_AVATAR_IDS)[number];
+
+export function isPresetAvatarId(value: unknown): value is PresetAvatarId {
+  return typeof value === 'string' && PRESET_AVATAR_IDS.some(id => id === value);
+}
