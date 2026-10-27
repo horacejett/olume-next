@@ -20,10 +20,14 @@ import type {
  * 调用方负责生命周期 (stop()) 与 uid 来源切换 (通过 getUid 动态返回不同 id)。
  */
 export function createHeartbeatClient(opts: HeartbeatClientOptions): HeartbeatHandle {
+  // 无端点表示未部署；不组装相对 URL，也不留下持续唤醒的定时器。
+  const endpoint = opts.endpoint.trim();
+  if (!endpoint) return { stop() {}, running: false };
+
   const timeoutMs = opts.timeoutMs ?? 5_000;
   const fetchImpl = opts.fetchImpl ?? fetch;
   const log = opts.host.logger;
-  const url = trimTrailingSlash(opts.endpoint) + '/heartbeat';
+  const url = trimTrailingSlash(endpoint) + '/heartbeat';
 
   let timer: ReturnType<typeof setInterval> | null = null;
   let stopped = false;

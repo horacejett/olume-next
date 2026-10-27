@@ -166,6 +166,7 @@ import {
 import { createSubscriptionReplayScheduler, isPermanentSubscriptionReplayError } from './subscriptionReplayScheduler';
 import { getSessionNotificationBody } from '../sessionNotificationCopy';
 import { getClientEndpoint } from '../clientEndpointsService';
+import { getAppCapabilities } from '../appCapabilities.js';
 import {
   handleContactsDeviceLinkStatusChanged,
   handleContactsPeerPresenceChanged,
@@ -709,11 +710,12 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     getToken: async () => {
       // Prepare the name before the first hello without blocking Electron's main thread.
       await deviceNameReady;
+      if (!getAppCapabilities().canUseDeviceLink) return null;
       const token = authManager.getAccessToken();
       if (token) return token;
       // 无现值(冷启动竞态/过期被清):尝试 refresh 一次,失败则跳过本轮重连
       const ok = await authManager.refresh().catch(() => false);
-      return ok ? authManager.getAccessToken() : null;
+      return ok && getAppCapabilities().canUseDeviceLink ? authManager.getAccessToken() : null;
     },
     getHello: (): HelloPayload => ({
       capabilities: [SHARED_TASK_CAPABILITY, PROVIDER_SHARE_RELAY_CAPABILITY],
@@ -1202,8 +1204,8 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     // 操作系统文件锁:崩溃即释放,不走聊天库,也不再 5s 续期。
     getLock: getOwnershipLock,
     onAcquire: () => {
-      // 认领成功但期间已登出:不连(登出路径已 stop 仲裁,这里是 tick 竞态兜底)
-      if (!authManager.getAuthState().isAuthenticated) return;
+      // 认领期间登出或切到未部署区域时不连，沿用账号边界的 stop/teardown。
+      if (!authManager.getAuthState().isAuthenticated || !getAppCapabilities().canUseDeviceLink) return;
       linkTornDown = false;
       if (client) startSharedTaskRuntime({
         client,
@@ -1249,7 +1251,7 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     },
   });
 
-  // 登录态驱动仲裁:已登录即参与认领(控制端列表/被控端可达都依赖这条 WS)
+  // 登录态驱动仲裁；只有当前区域已配置 relay 才参与认领。
   observedAuthRealm = authManager.getActiveAuthRealm();
   syncWithAuthState(authManager.getAuthState().isAuthenticated);
   unsubscribeAuthState = authManager.onAuthStateChange((state) => {
@@ -1301,7 +1303,7 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
 
 function syncWithAuthState(isAuthenticated: boolean, realmChanged = false): void {
   if (!client || !arbiter) return;
-  if (isAuthenticated) {
+  if (isAuthenticated && getAppCapabilities().canUseDeviceLink) {
     if (realmChanged) {
       restartDeviceLinkForAuthRealmChange();
       return;
@@ -1331,6 +1333,7 @@ function restartDeviceLinkForAuthRealmChange(): void {
       if (
         generation !== authRealmReconnectGeneration ||
         !authManager.getAuthState().isAuthenticated ||
+        !getAppCapabilities().canUseDeviceLink ||
         authManager.getActiveAuthRealm() !== targetRealm
       ) {
         return;

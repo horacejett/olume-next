@@ -7,7 +7,7 @@
  *      · 仅已验证的 cloud 会话(mode === 'cloud' 且 isAuthenticated 且有 user)才启动
  *        云端心跳;signed-out / local 模式不与云端联络(account-free 本地模式的
  *        隐私语义:本地模式不得向云端上报在线状态)
- *      · cloud 归属人变更时重启心跳(uid 换人),离开 cloud 时停止
+ *      · 心跳端点未配置时不创建客户端；cloud 归属人/区域变更时重启，离开 cloud 时停止
  *  - App 退出时显式停心跳并退订 auth,确保不留 dangling timer
  *
  * 本服务曾经还承担 TapDB 的跨天日活节拍(60s 检查本地日期,0 点广播
@@ -28,6 +28,7 @@ import * as authManager from './authManager';
 import { createLogger } from './logger';
 import { onQuit } from './lifecycle';
 import { getClientEndpoint } from './clientEndpointsService';
+import { isAppSessionBoundaryPending } from './appSessionState.js';
 import { outboundFetch } from './maker-host/outbound-fetch';
 
 const log = createLogger('heartbeat');
@@ -38,28 +39,33 @@ type AuthStateSnapshot = ReturnType<typeof authManager.getAuthState>;
 
 let handle: HeartbeatHandle | null = null;
 let handleUid: string | null = null;
+let handleEndpoint: string | null = null;
 let handleRealm: ReturnType<typeof authManager.getActiveAuthRealm> | null = null;
 let unsubscribeAuth: (() => void) | null = null;
 
 /** 已验证 cloud 会话返回其 user.id,其余模式一律 null(= 不上报云端心跳)。 */
 function verifiedCloudUserId(state: AuthStateSnapshot): string | null {
-  return state.mode === 'cloud' && state.isAuthenticated && state.user ? state.user.id : null;
+  return !isAppSessionBoundaryPending() && state.mode === 'cloud' && state.isAuthenticated && state.user
+    ? state.user.id : null;
 }
 
-function startCloudHeartbeat(uid: string): void {
-  // 运行期端点清单(initClientEndpoints 在 app.ready 内早于本服务,清单全权无兜底)
-  const endpoint = getClientEndpoint('heartbeatUrl');
+function startCloudHeartbeat(uid: string, endpoint: string): void {
+  const realm = authManager.getActiveAuthRealm();
+  handleEndpoint = endpoint;
   handleUid = uid;
-  handleRealm = authManager.getActiveAuthRealm();
+  handleRealm = realm;
   handle = createHeartbeatClient({
     endpoint,
     intervalMs: DEFAULT_INTERVAL_MS,
     // 走吃系统代理的通道:代理网络下裸 undici 直连会让心跳恒失败(静默 warn)。
     fetchImpl: outboundFetch,
     host: {
-      // 每次 tick 读活的 auth 状态:离开 cloud 后旧 handle 立刻拿不到 uid
-      // (client 对 null 跳过本次上报),不依赖 stop 的时序竞争。
-      getUid: () => verifiedCloudUserId(authManager.getAuthState()),
+      // 每次 tick 复核身份与区域，避免旧 handle 把新账号 uid 发到旧服务。
+      getUid: () => {
+        const currentUid = verifiedCloudUserId(authManager.getAuthState());
+        return currentUid === uid && authManager.getActiveAuthRealm() === realm
+          && getClientEndpoint('heartbeatUrl').trim() === endpoint ? uid : null;
+      },
       getPlatform: () => process.platform,
       getVersion: () => app.getVersion(),
       // 用主进程统一 logger,失败走 warn (与 client 契约一致)
@@ -78,12 +84,14 @@ function stopCloudHeartbeat(): void {
   handle?.stop();
   handle = null;
   handleUid = null;
+  handleEndpoint = null;
   handleRealm = null;
 }
 
 function applyAuthState(state: AuthStateSnapshot): void {
   const uid = verifiedCloudUserId(state);
-  if (!uid) {
+  const endpoint = uid ? getClientEndpoint('heartbeatUrl').trim() : '';
+  if (!uid || !endpoint) {
     if (handle) {
       stopCloudHeartbeat();
       log.info('heartbeat client stopped (left verified cloud session)');
@@ -91,9 +99,9 @@ function applyAuthState(state: AuthStateSnapshot): void {
     return;
   }
   const realm = authManager.getActiveAuthRealm();
-  if (handle && handleUid === uid && handleRealm === realm) return;
+  if (handle && handleUid === uid && handleRealm === realm && handleEndpoint === endpoint) return;
   if (handle) stopCloudHeartbeat();
-  startCloudHeartbeat(uid);
+  startCloudHeartbeat(uid, endpoint);
 }
 
 export function initHeartbeatService(): void {

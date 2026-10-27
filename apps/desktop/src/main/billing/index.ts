@@ -7,6 +7,7 @@ import {
   type CreateBillingTopupRequest,
 } from '../../shared/billing.js';
 import { getClientEndpoint } from '../clientEndpointsService.js';
+import { requireAppCapability } from '../appCapabilities.js';
 import { ServerApiError, serverApiFetch, type ApiFetchOptions } from '../serverApiClient.js';
 import { requireObject, throwIpcError } from '../utils/ipcValidate.js';
 import { isAllowedBillingRedirectUrl } from './paymentRedirect.js';
@@ -34,6 +35,8 @@ type ServerFetch = <T>(path: string, options: ApiFetchOptions) => Promise<T>;
 export type BillingIpcDependencies = {
   getMainWindow: () => BrowserWindow | null;
   requirePersonalAccount: () => void;
+  /** 注入已实现账单合同的宿主；生产缺省按 OLUME 能力判断。 */
+  requireBillingCapability?: () => void;
   getBaseUrl?: () => string;
   fetch?: ServerFetch;
   openExternal?: (url: string) => Promise<void>;
@@ -236,6 +239,11 @@ export function createBillingHandlers(
     async (event, payload) => {
       assertMainWindowSender(event, deps.getMainWindow);
       deps.requirePersonalAccount();
+      if (deps.requireBillingCapability) deps.requireBillingCapability();
+      else requireAppCapability('canUseCindyBilling');
+      if (!getBaseUrl().trim()) {
+        throwIpcError('UNSUPPORTED_CAPABILITY', 'Billing service is not configured.');
+      }
       return handler(payload);
     };
 

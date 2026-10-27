@@ -1,10 +1,10 @@
 /**
- * Central capability boundary for services owned by the Cindy account plane.
- *
- * Public CDN/endpoint manifests, updates and anonymous TapDB deliberately do
- * not use this gate. Account services must check it at their main-process
- * boundary even when the renderer also hides their entry point.
+ * OLUME 账户能力的 main 边界：云会话与对应服务配置同时满足才可用。
+ * 端点非空只表示配置就绪，不代表在线健康或后端合同已经部署。
+ * 公共资源与用户自配连接保留各自边界；TapDB 仍由独立入口永久禁用。
  */
+import type { ClientEndpointMap } from '@cindy/maker-shared/client-endpoints';
+import { getClientEndpoint } from './clientEndpointsService.js';
 import {
   getActiveAppSession,
   isAppSessionBoundaryPending,
@@ -19,40 +19,60 @@ export interface AppCapabilities {
   canUseSkillHubCloud: boolean;
   canUseCindyOAuthBroker: boolean;
   canUseCindyHeartbeat: boolean;
+  canUseCindyBilling: boolean;
+  canEditCloudProfile: boolean;
 }
 
 export function deriveAppCapabilities(
   mode: AppSessionMode,
   boundaryPending = false,
+  endpoints: Partial<ClientEndpointMap> = {},
 ): AppCapabilities {
   const cloud = mode === 'cloud' && !boundaryPending;
+  const configured = (key: keyof ClientEndpointMap): boolean => cloud && !!endpoints[key]?.trim();
   return {
-    canUseCindyAccountServices: cloud,
-    canUseCindyGateway: cloud,
-    canUseDeviceLink: cloud,
-    canUseSkillHubCloud: cloud,
-    canUseCindyOAuthBroker: cloud,
-    canUseCindyHeartbeat: cloud,
+    canUseCindyAccountServices: configured('authApiBaseUrl'),
+    canUseCindyGateway: configured('modelAccessApiBaseUrl'),
+    canUseDeviceLink: configured('deviceLinkApiBaseUrl'),
+    canUseSkillHubCloud: configured('cindySkillHubApiBaseUrl'),
+    canUseCindyOAuthBroker: configured('oauthBrokerApiBaseUrl'),
+    canUseCindyHeartbeat: configured('heartbeatUrl'),
+    // 账户服务尚无资料写入、credit 账单与支付合同，不以账户/模型地址推断其存在。
+    canUseCindyBilling: false,
+    canEditCloudProfile: false,
   };
 }
 
 export function getAppCapabilities(): AppCapabilities {
   const session = getActiveAppSession();
-  return deriveAppCapabilities(session.mode, isAppSessionBoundaryPending());
+  const pending = isAppSessionBoundaryPending();
+  // 本地模式和 owner 切换期间无需读取尚未初始化的端点。
+  if (session.mode !== 'cloud' || pending) return deriveAppCapabilities(session.mode, pending);
+  return deriveAppCapabilities(session.mode, pending, {
+    authApiBaseUrl: getClientEndpoint('authApiBaseUrl'),
+    modelAccessApiBaseUrl: getClientEndpoint('modelAccessApiBaseUrl'),
+    deviceLinkApiBaseUrl: getClientEndpoint('deviceLinkApiBaseUrl'),
+    cindySkillHubApiBaseUrl: getClientEndpoint('cindySkillHubApiBaseUrl'),
+    oauthBrokerApiBaseUrl: getClientEndpoint('oauthBrokerApiBaseUrl'),
+    heartbeatUrl: getClientEndpoint('heartbeatUrl'),
+  });
 }
 
 export function requireAppCapability(
   capability: keyof AppCapabilities,
-  message = 'This feature requires a Cindy account.',
+  message = 'This feature requires an OLUME account.',
 ): void {
   const session = getActiveAppSession();
   const boundaryPending = isAppSessionBoundaryPending();
-  if (deriveAppCapabilities(session.mode, boundaryPending)[capability]) return;
+  if (getAppCapabilities()[capability]) return;
   if (boundaryPending) {
     throwIpcError(
       'PRECONDITION_FAILED',
       'App session is switching; retry after the owner boundary settles.',
     );
+  }
+  if (session.mode === 'cloud') {
+    throwIpcError('UNSUPPORTED_CAPABILITY', 'This service is not available in this environment.');
   }
   throwIpcError('PERMISSION_DENIED', message);
 }

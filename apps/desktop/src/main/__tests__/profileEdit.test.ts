@@ -9,7 +9,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { describe, it, expect, vi } from 'vitest';
+import sharp from 'sharp';
+import { beforeAll, describe, it, expect, vi } from 'vitest';
 
 import { toSdrAvatarImage, readPngHdrChunks } from '../hdrAvatarToSdr';
 
@@ -26,7 +27,27 @@ import {
   type ProfileEditDeps,
 } from '../profileEdit';
 
+vi.mock('../appSessionState.js', () => ({
+  getActiveAppSession: () => ({ mode: 'cloud', dataOwnerId: 'u1', generation: 1 }),
+  isAppSessionBoundaryPending: () => false,
+}));
+vi.mock('../clientEndpointsService.js', () => ({
+  getClientEndpoint: () => 'https://account.test.invalid',
+}));
+
 type ProfilePatch = { displayName?: string; avatarUrl?: string | null };
+
+// 图片夹具固定尺寸，避免产品图标更新改变头像尺寸合同的测试输入。
+let avatarPng: Uint8Array;
+let sourceJpeg: Uint8Array;
+beforeAll(async () => {
+  avatarPng = new Uint8Array(await sharp({ create: {
+    width: 512, height: 512, channels: 4, background: '#ffffff',
+  } }).png().toBuffer());
+  sourceJpeg = new Uint8Array(await sharp({ create: {
+    width: 1024, height: 1024, channels: 3, background: '#ffffff',
+  } }).jpeg().toBuffer());
+});
 
 const PUBLIC_URL = 'https://oss.example.invalid/cindy/public/avatar/u1/x.png';
 
@@ -56,6 +77,7 @@ function makeDeps(overrides: Partial<ProfileEditDeps> = {}): {
 } {
   const patches: ProfilePatch[] = [];
   const deps: ProfileEditDeps = {
+    requireProfileWrite: () => undefined, // 保留已支持后端的上游合同夹具。
     getCurrentUserId: () => 'u1',
     getAccountScopeKey: () => 'cloud:u1:1',
     getServerProfile: () => ({ name: 'Server Name', avatar: null }),
@@ -102,6 +124,28 @@ describe('登录态与参数守卫', () => {
     await expect(
       updateProfile(deps, { name: '啊'.repeat(41), avatar: { type: 'keep' } }),
     ).rejects.toSatisfy((e) => ipcCode(e) === 'INVALID_PARAMS');
+  });
+});
+
+describe('OLUME profile service boundary', () => {
+  it.each([
+    { name: 'Changed', avatar: { type: 'keep' } },
+    { name: null, avatar: { type: 'set', data: pngBytes(), mimeType: 'image/png' } },
+    { name: null, avatar: { type: 'reset' } },
+  ])('rejects unsupported writes before upload or PATCH: $avatar.type', async (params) => {
+    const { deps, patches } = makeDeps({ requireProfileWrite: undefined });
+    await expect(updateProfile(deps, params)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(deps.uploadAvatar).not.toHaveBeenCalled();
+    expect(patches).toEqual([]);
+    expect(getProfileEditState(deps)).toEqual({ name: 'Server Name', avatarUrl: null });
+  });
+
+  it('keeps an unchanged profile usable without cloud writes', async () => {
+    const { deps, patches } = makeDeps({ requireProfileWrite: undefined });
+    await expect(updateProfile(deps, { name: 'Server Name', avatar: { type: 'keep' } }))
+      .resolves.toEqual({ ok: true });
+    expect(patches).toEqual([]);
+    expect(deps.uploadAvatar).not.toHaveBeenCalled();
   });
 });
 
@@ -331,11 +375,11 @@ describe('保存途中切换账号', () => {
 
 describe('readAvatarDimensions(文件头尺寸)', () => {
   it('读出真实 PNG / JPEG 的像素尺寸', () => {
-    expect(readAvatarDimensions(resourceBytes('icon.png'), 'image/png')).toEqual({
+    expect(readAvatarDimensions(avatarPng, 'image/png')).toEqual({
       width: 512,
       height: 512,
     });
-    expect(readAvatarDimensions(resourceBytes('bgicon.jpg'), 'image/jpeg')).toEqual({
+    expect(readAvatarDimensions(sourceJpeg, 'image/jpeg')).toEqual({
       width: 1024,
       height: 1024,
     });
@@ -347,7 +391,7 @@ describe('readAvatarDimensions(文件头尺寸)', () => {
 
   it('边长恰为上限的真实 PNG 可以上传,字节原样', async () => {
     const { deps, patches } = makeDeps();
-    const data = resourceBytes('icon.png');
+    const data = avatarPng;
     await updateProfile(deps, { name: null, avatar: { type: 'set', data, mimeType: 'image/png' } });
     expect(deps.uploadAvatar).toHaveBeenCalledWith({ buffer: data, mimeType: 'image/png' });
     expect(patches).toEqual([{ avatarUrl: PUBLIC_URL }]);

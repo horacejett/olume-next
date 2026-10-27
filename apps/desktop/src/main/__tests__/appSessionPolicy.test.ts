@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { deriveAppCapabilities } from '../appCapabilities';
+import { TEST_CLIENT_ENDPOINTS } from '../../test/vitest/clientEndpointsFixture';
 import { isLocalDbOwnerCurrent, legacyMigrationOwner } from '../appSessionPolicy';
 
 describe('local app-session policy', () => {
@@ -12,13 +13,15 @@ describe('local app-session policy', () => {
       canUseSkillHubCloud: false,
       canUseCindyOAuthBroker: false,
       canUseCindyHeartbeat: false,
+      canUseCindyBilling: false,
+      canEditCloudProfile: false,
     });
   });
 
   it('fails closed while a cloud owner boundary is pending', () => {
-    expect(deriveAppCapabilities('cloud', true).canUseCindyAccountServices).toBe(false);
-    expect(deriveAppCapabilities('cloud', true).canUseCindyGateway).toBe(false);
-    expect(deriveAppCapabilities('cloud', false).canUseCindyAccountServices).toBe(true);
+    expect(deriveAppCapabilities('cloud', true, TEST_CLIENT_ENDPOINTS).canUseCindyAccountServices).toBe(false);
+    expect(deriveAppCapabilities('cloud', true, TEST_CLIENT_ENDPOINTS).canUseCindyGateway).toBe(false);
+    expect(deriveAppCapabilities('cloud', false, TEST_CLIENT_ENDPOINTS).canUseCindyAccountServices).toBe(true);
   });
 
   it('rejects local DB work while the matching owner boundary is pending', () => {

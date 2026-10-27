@@ -36,6 +36,30 @@ describe('serverApiFetch', () => {
     vi.clearAllMocks();
   });
 
+  // S01-B：空端点不是网络故障，不能取 token、组装正文或触发刷新/退登。
+  it.each(['', '   '])('未部署服务 %j 在请求前停止', async (baseUrl) => {
+    const bodyFactory = vi.fn(() => ({ privateValue: 'fixture' }));
+    await expect(serverApiFetch('/api/resource', { baseUrl, bodyFactory, timeoutMs: 1000 }))
+      .rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', statusCode: 0 });
+    expect(mocks.netFetch).not.toHaveBeenCalled();
+    expect(mocks.getAccessToken).not.toHaveBeenCalled();
+    expect(bodyFactory).not.toHaveBeenCalled();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(mocks.invalidateSession).not.toHaveBeenCalled();
+  });
+
+  it('刷新切换到未部署区域后不发第二次请求，也不误退登', async () => {
+    let endpoint = 'https://resource.test.invalid';
+    mocks.netFetch.mockResolvedValueOnce(new Response(JSON.stringify({
+      error: { code: 'TOKEN_EXPIRED' },
+    }), { status: 401 }));
+    mocks.refresh.mockImplementationOnce(async () => { endpoint = ''; return true; });
+    await expect(serverApiFetch('/api/resource', { baseUrl: () => endpoint }))
+      .rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', statusCode: 0 });
+    expect(mocks.netFetch).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateSession).not.toHaveBeenCalled();
+  });
+
   it('keeps an unfamiliar original error and its cause while redacting secrets before logging', async () => {
     const cause = Object.assign(new Error('proxy refused tunnel https://api.example.invalid/account/private-account#private-fragment'),
       { code: 'NEW_PROXY_FAILURE' });
