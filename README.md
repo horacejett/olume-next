@@ -30,6 +30,8 @@ pnpm build:bundles # 仅源码构建，不启动应用或执行打包发布钩�
 
 构建与分层验证、原生模块 ABI 注意事项见 [构建验证](docs/olume/BUILD-VALIDATION.md)。
 
+旧版仍在服务真实用户，新版按独立应用与服务并行推进。生产切流、账号迁移、共用网关和 IM 配置变更遵循 [新旧并行约定](docs/olume/COEXISTENCE.md)，开发完成不等于允许停用旧版。
+
 ## 服务边界
 
 客户端 → OLUME 账户与通道服务 → 网关适配器 → New API / One API。中国大陆与 Global 账户池维持隔离；尚未配置的社交入口和云能力不会以虚构地址代替。

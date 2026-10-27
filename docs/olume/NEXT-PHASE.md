@@ -81,6 +81,8 @@ A 和 C 依赖同一份现有账户/模型合同：可以并行开发，合同�
 | B 迁移 | `codex/legacy-import-ui`；`iterations/legacy-import-ui.md` | 可达预检 UI/IPC、取消/报告导出，以及 Chat 历史/附件的首类正式导入、幂等/恢复/撤销；配置重新授权、任务暂停 |
 | C 客户端 | `codex/cloud-readiness`；`iterations/cloud-readiness.md` | 剩余出站路径审计与缺口修复、用户可理解的服务状态提示、桌面关键链路离线集成 |
 
+D 已复用「新旧 OLUME 大功能对齐」会话开工，独立目录 `/Users/horacejett/Documents/OLume-next-worktrees/feature-parity`，分支 `codex/dingtalk-files`，基线 `3f34a7a636562f28f1f8ab922cb74326a8dc9e6e`。本批补钉钉真实文件上传、单聊/群聊发送与 host 可达链，报告 `iterations/dingtalk-files.md`；依赖按锁文件独立安装。独占 `packages/lizi-im/src/dingtalk/` 与必要 IM 胶水，不触碰前三线入口，不连接真实 IM。完成后接续会议可独立实施的部分。
+
 B 负责 bootstrap/preload/设置导航的本批最小注册；C 避开这些共享入口，必要增量交总控协调。i18n 分别使用 legacyOlumeImport / cloudServiceAvailability 命名空间。根文档、版本、CHANGELOG、共享测试基线仍由总控串行处理。
 
 每个完整里程碑可以提交后继续同线工作；不要停在“已有模块、尚无入口”就把整条任务关闭。原始源数据不修改、不自动扫描真实 HOME、不调用生产凭据/付费模型；真实桌面与安装验收仍按维护者明确要求集中确认。会议、大功能对齐、分发与上游维护仍在总台账，后续继续分配现有专项，不能作为永远的待办占位。
