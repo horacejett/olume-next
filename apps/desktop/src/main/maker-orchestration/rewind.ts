@@ -1,3 +1,4 @@
+import { assertLegacyHistoryWritable } from '../legacy-olume-import/guard.js';
 /**
  * rewind-session：消息级 Rewind 业务函数。
  *
@@ -416,6 +417,7 @@ export async function previewRewindAtMessage(
   sessionId: string,
   clientId: string,
 ): Promise<RewindFilesResult> {
+  assertLegacyHistoryWritable(sessionId);
   const ctx = await loadRewindContext(sessionId, clientId);
 
   const makerSession = getMaker().getSession(sessionId);
@@ -752,6 +754,7 @@ export async function commitRewindAtMessage(
   clientId: string,
   opts?: { requireLatestUser?: boolean; allowFileRestore?: boolean },
 ): Promise<Session> {
+  assertLegacyHistoryWritable(sessionId);
   const ctx = await loadRewindContext(sessionId, clientId, opts);
 
   // makerSession 必有 (loadRewindContext 已 guard); 这里只为类型收紧。

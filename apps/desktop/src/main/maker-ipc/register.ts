@@ -1,4 +1,5 @@
 import { setVoiceTaskDispatch, setVoiceCallMemoryReader } from '../voice-conversation/taskBridge.js';
+import { assertLegacyHistoryWritable } from '../legacy-olume-import/guard.js';
 import { buildBotMemoryScopeKey } from '@cindy/maker-core';
 import { createOrcaWorkerProjectHandlers } from './orcaWorkerProjectHandlers';
 import { getTeamByWorkerSession } from '../localDb/orcaTeamStore';
@@ -21238,6 +21239,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         throwIpcError('INVALID_PARAMS', 'clearedAt must be an ISO timestamp');
       }
       const sid = requireSessionId(sessionId);
+      assertLegacyHistoryWritable(sid);
       await assertReviewExternalInputAllowed(sid);
       // Fence remote content-bearing controls for the whole clear lifecycle,
       // including the DB await below.  Local clear is gated too so a remote

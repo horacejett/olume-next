@@ -137,7 +137,9 @@ function boundaries(stubs, replaced, overlay) {
   };
 }
 
-const sourcePath = (file) => path.resolve(root, file.replace(/ with \{[^}]*\}$/, ''));
+// esbuild 的输入键保留 Vite 查询后缀；覆盖范围与摘要必须读取真实文件路径。
+const sourcePath = (file) =>
+  path.resolve(root, file.replace(/ with \{[^}]*\}$/, '').replace(/\?(?:inline|raw)$/, ''));
 
 function entryContents(definition) {
   const entry = path.resolve(definition.dir, definition.entry);

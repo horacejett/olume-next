@@ -23,6 +23,7 @@
  */
 
 import { BrowserWindow } from 'electron';
+import { isLegacyOlumeHistorySession } from '../shared/legacyOlumeImport.js';
 import { and, count, desc, eq, gt, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 
 import { getMaker } from './maker-host/index.js';
@@ -251,6 +252,8 @@ export async function maybeGenerateSessionTaskSummary(
   sessionId: string,
   opts: { force?: boolean } = {},
 ): Promise<void> {
+  // 归档可置顶和整理，但不能因卡片摘要或启动回填而自动把历史交给模型。
+  if (isLegacyOlumeHistorySession(sessionId)) return;
   if (!pinnedSectionIsCard) {
     // turn-done 是权威边界:列表态不生成,但必须作废旧摘要,否则切回卡片会先露出上一轮句子。
     if (opts.force) await clearSessionTaskSummary(sessionId);

@@ -23,6 +23,7 @@ import { assertSeparateSource } from '../isolation.js';
 import { writePreflightReport } from '../export.js';
 import { digest } from '../plan.js';
 import { assertLegacyHistoryWritable } from '../guard.js';
+import { sdkHistory } from './agentFixture.js';
 
 let root = '';
 vi.mock('electron', () => ({ app: { getPath: () => root } }));
@@ -36,6 +37,7 @@ const { ingestMedia } = await import('../../cindy-media/ingest.js');
 const { resolveSafe } = await import('../../cindy-media/blobStore.js');
 const { removeSessionRefs } = await import('../../cindy-media/ledger.js');
 let db: Database.Database;
+let ledger: ReturnType<typeof drizzle<typeof schema>>;
 let controller: LegacyImportController;
 let host: LegacyImportHost;
 let scope: ImportScope;
@@ -125,7 +127,7 @@ beforeEach(() => {
   writeMessages();
   fs.writeFileSync(path.join(source, 'attachments/chat-one/note.txt'), 'abc');
   fs.writeFileSync(path.join(source, 'attachments/chat-one/image.png'), png);
-  db = new Database(':memory:');
+  db = new Database(path.join(root, 'target.sqlite'));
   createTables(db);
   db.exec(
     fs.readFileSync(path.resolve(__dirname, '../../../../drizzle/0070_woozy_harpoon.sql'), 'utf8'),
@@ -134,7 +136,7 @@ beforeEach(() => {
     'ALTER TABLE media_refs ADD COLUMN label text; CREATE TABLE messages_fts_rows (fts_rowid INTEGER PRIMARY KEY, message_id TEXT UNIQUE); CREATE VIRTUAL TABLE messages_fts USING fts5(message_id UNINDEXED, session_id UNINDEXED, role UNINDEXED, content);',
   );
   registerCjkSeg(db);
-  const ledger = drizzle(db, { schema });
+  ledger = drizzle(db, { schema });
   generation = 1;
   exported = '';
   ackLost = false;
@@ -219,6 +221,176 @@ afterEach(() => {
   controller.reset();
   db.close();
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+function writeAgent(): string {
+  fs.mkdirSync(path.join(source, 'agent-sessions'), { recursive: true });
+  fs.writeFileSync(
+    path.join(source, 'agent-sessions.json'),
+    JSON.stringify({
+      version: 2,
+      sessions: [
+        {
+          id: 'chat-one',
+          title: '合成 Agent 标题',
+          createdAt: 1000,
+          stoppedByUser: true,
+          channelId: 'old-channel',
+          sdkSessionId: 'old-sdk',
+          workingDirectory: '/never-read',
+          permissionMode: 'allow-all',
+        },
+      ],
+    }),
+  );
+  const history = sdkHistory();
+  const file = path.join(source, 'agent-sessions/chat-one.jsonl');
+  fs.writeFileSync(
+    file,
+    [
+      {
+        ...history[0],
+        attachments: [{ filename: 'image.png', localPath: 'chat-one/image.png', size: png.length }],
+      },
+      ...history.slice(1),
+    ]
+      .map((value) => JSON.stringify(value))
+      .join('\n'),
+  );
+  return file;
+}
+async function importedAgent(): Promise<LegacyImportReceipt> {
+  const reply = await controller.handle(1, { action: 'import-agent', token, key: 'agent:1' });
+  ok(reply);
+  return reply.receipts![0];
+}
+
+describe('旧 Agent 归档事务与持久化恢复', () => {
+  it('Given Agent/Chat 同旧 ID 和已验证图片 When 归档 Then 身份隔离、类型保留、只读并且源零写入', async () => {
+    const file = writeAgent();
+    const before = sourceSnapshot();
+    const sourceBytes = fs.readFileSync(file);
+    const sourceMtime = fs.statSync(file).mtimeMs;
+    const indexFile = path.join(source, 'agent-sessions.json');
+    const indexBytes = fs.readFileSync(indexFile);
+    const indexMtime = fs.statSync(indexFile).mtimeMs;
+    await chooseScan();
+    const receipt = await importedAgent();
+    expect(receipt).toMatchObject({ state: 'committed', kind: 'agent', attachments: 1 });
+    const session = db.prepare('SELECT * FROM sessions WHERE id = ?').get(receipt.id);
+    expect(session).toMatchObject({
+      sdk_session_id: null,
+      provider_id: null,
+      model: 'legacy-history',
+      permission_mode: 'ask',
+      extra_dirs: '[]',
+    });
+    const rows = db
+      .prepare(
+        'SELECT role, content, tool_use_id, agent_meta FROM messages WHERE session_id = ? ORDER BY rowid',
+      )
+      .all(receipt.id) as {
+      role: string;
+      content: string;
+      tool_use_id: string | null;
+      agent_meta: string | null;
+    }[];
+    expect(rows.map((row) => row.role)).toEqual([
+      'user',
+      'assistant',
+      'thinking',
+      'tool_use',
+      'tool_result',
+      'assistant',
+      'assistant',
+    ]);
+    expect(JSON.parse(rows[3].content)).toMatchObject({
+      toolName: 'legacy:Read',
+      toolUseId: 'archive-tool-1',
+    });
+    expect(rows[4].tool_use_id).toBe(rows[3].tool_use_id);
+    expect(rows.every((row) => row.agent_meta === null)).toBe(true);
+    expect(rows[5].content).toContain('cancelled');
+    expect(count('media_refs')).toBe(1);
+    expect(() => assertLegacyHistoryWritable(receipt.id)).toThrow('read-only');
+    expect((await imported()).id).not.toBe(receipt.id);
+    expect(count('sessions')).toBe(2);
+    expect(sourceSnapshot()).toEqual(before);
+    expect(fs.readFileSync(file)).toEqual(sourceBytes);
+    expect(fs.statSync(file).mtimeMs).toBe(sourceMtime);
+    expect(fs.readFileSync(indexFile)).toEqual(indexBytes);
+    expect(fs.statSync(indexFile).mtimeMs).toBe(indexMtime);
+    const exportedReply = await controller.handle(1, { action: 'export', token });
+    ok(exportedReply);
+    for (const secret of ['合成 Agent 标题', '/never-read', '历史失败', 'old-sdk'])
+      expect(exported).not.toContain(secret);
+  });
+  it('Given 提交回执丢失 When 磁盘数据库重开和重新选择 Then 幂等对账且撤销不复活', async () => {
+    writeAgent();
+    await chooseScan();
+    ackLost = true;
+    expect(
+      await controller.handle(1, { action: 'import-agent', token, key: 'agent:1' }),
+    ).toMatchObject({ ok: false });
+    db.close();
+    db = new Database(path.join(root, 'target.sqlite'));
+    registerCjkSeg(db);
+    ledger = drizzle(db, { schema });
+    controller = new LegacyImportController(host);
+    await chooseScan();
+    const receipt = await importedAgent();
+    expect(receipt.state).toBe('committed');
+    expect(await importedAgent()).toEqual(receipt);
+    expect(count('sessions')).toBe(1);
+    expect(count('media_refs')).toBe(1);
+    ok(await controller.handle(1, { action: 'undo', id: receipt.id }));
+    expect((await importedAgent()).state).toBe('undone');
+    expect(fs.existsSync(path.join(source, 'agent-sessions/chat-one.jsonl'))).toBe(true);
+  });
+  it('Given Agent 选择 When 跨窗口或 owner 改变 Then 写入前拒绝', async () => {
+    writeAgent();
+    await chooseScan();
+    expect(
+      await controller.handle(2, { action: 'import-agent', token, key: 'agent:1' }),
+    ).toMatchObject({ ok: false, code: 'PREVIEW_EXPIRED' });
+    generation++;
+    expect(
+      await controller.handle(1, { action: 'import-agent', token, key: 'agent:1' }),
+    ).toMatchObject({ ok: false, code: 'OWNER_CHANGED' });
+    expect(count('sessions')).toBe(0);
+  });
+  it('Given 扫描后 Agent 源变化或提交后取消 When 导入 Then 拒绝或回收完整目标，不遗留可运行任务', async () => {
+    const file = writeAgent();
+    await chooseScan();
+    fs.appendFileSync(file, '\n');
+    expect(
+      await controller.handle(1, { action: 'import-agent', token, key: 'agent:1' }),
+    ).toMatchObject({ ok: false, code: 'SOURCE_CHANGED' });
+    expect(count('sessions')).toBe(0);
+    await chooseScan();
+    afterTx = () => {
+      void controller.handle(1, { action: 'cancel', token });
+    };
+    expect(
+      await controller.handle(1, { action: 'import-agent', token, key: 'agent:1' }),
+    ).toMatchObject({ ok: false, code: 'CANCELLED' });
+    expect(db.prepare('SELECT status FROM sessions').get()).toEqual({ status: 'deleted' });
+  });
+  it('Given 已归档 Agent 被修改 When 撤销 Then 保留目标并报告差异', async () => {
+    writeAgent();
+    await chooseScan();
+    const receipt = await importedAgent();
+    db.prepare('UPDATE messages SET content = ? WHERE session_id = ? AND role = ?').run(
+      '"user edit"',
+      receipt.id,
+      'thinking',
+    );
+    expect(await controller.handle(1, { action: 'undo', id: receipt.id })).toMatchObject({
+      ok: false,
+      code: 'TARGET_CHANGED',
+    });
+    expect(db.prepare('SELECT status FROM sessions').get()).toEqual({ status: 'active' });
+  });
 });
 
 describe('旧 OLume Chat 导入闭环', () => {

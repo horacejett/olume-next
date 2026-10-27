@@ -1,6 +1,29 @@
 {
+  "agents": {
+    "thinking": "历史思考",
+    "title": "Agent 历史归档",
+    "hint": "以只读记录保留文本、思考、已配对工具和具名历史事件。不恢复旧运行时、权限、工作目录或后台任务。",
+    "select": "选择 Agent 历史",
+    "unnamed": "Agent 历史 {{number}}",
+    "counts": "{{count}} 个片段 · {{tools}} 个工具 · {{thinking}} 段思考 · {{events}} 个事件 · {{attachments}} 个附件",
+    "blocked": "该任务暂不能归档",
+    "line": "源文件第 {{number}} 行",
+    "import": "归档所选 Agent 历史",
+    "reasons": {
+      "tools": "工具结果缺失、重复或无法配对。",
+      "attachment": "内嵌图片或工具附件尚无经过核验的文件映射。",
+      "context": "子任务、重放、合成或增量 SDK 记录需要单独建立映射。",
+      "timeline": "按文件顺序展示；缺失或倒退的时间沿用前一时间，原始时间保留在源文件归档中。",
+      "paths": "文本中的文件引用按字面保留，不读取外部路径。",
+      "truncated": "旧应用已经截断该记录，无法恢复完整内容。",
+      "unsupported": "该记录类型尚未支持，整项任务保持未导入。",
+      "file": "附件缺失、发生变化或不在允许的相对路径内。",
+      "limit": "该任务超过导入上限。",
+      "invalid": "记录无效、损坏或标识重复。"
+    }
+  },
   "title": "导入旧版 OLume 数据",
-  "description": "将完整 Chat 历史和已核验附件导入为只读任务，或将渠道配置保存为未启用草稿。旧版 OLume 可继续运行。",
+  "description": "将支持的 Chat 和 Agent 历史及已核验附件导入为只读任务，或保存配置草稿。旧版 OLume 可继续运行。",
   "copyTitle": "选择旧数据的副本",
   "copyHint": "请先复制旧版 OLume 数据目录，再选择副本。扫描后发现来源变化需重新扫描；不会移动或修复源文件。",
   "choose": "选择副本",

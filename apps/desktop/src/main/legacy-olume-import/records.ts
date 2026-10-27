@@ -45,7 +45,7 @@ function malformedBlock(block: unknown): boolean {
   }
 }
 
-function hasStoredTruncation(value: unknown): boolean {
+export function hasStoredTruncation(value: unknown): boolean {
   const pending = [value];
   while (pending.length) {
     const current = pending.pop();

@@ -1,3 +1,4 @@
+import { assertLegacyHistoryWritable } from '../../legacy-olume-import/guard.js';
 /**
  * chat-data-localization F5：Messages IPC handlers（C7）。
  *
@@ -681,6 +682,7 @@ export function registerMessageIpc(
 
   ipcMain.handle('local-db:messages:create', async (_e, sessionId: unknown, body: unknown) => {
     const sid = requireString(sessionId, 'sessionId');
+    assertLegacyHistoryWritable(sid);
     if (!body || typeof body !== 'object') {
       throwIpcError('INVALID_PARAMS', 'body 必须是对象');
     }
@@ -735,6 +737,7 @@ export function registerMessageIpc(
     'local-db:messages:updateAgentMeta',
     async (_e, sessionId: unknown, clientId: unknown, agentMeta: unknown) => {
       const sid = requireString(sessionId, 'sessionId');
+      assertLegacyHistoryWritable(sid);
       const cid = requireString(clientId, 'clientId');
       if (agentMeta !== null && (typeof agentMeta !== 'object' || Array.isArray(agentMeta))) {
         throwIpcError('INVALID_PARAMS', 'agentMeta 必须是对象或 null');
@@ -754,6 +757,7 @@ export function registerMessageIpc(
     'local-db:messages:updateContent',
     async (_e, sessionId: unknown, clientId: unknown, content: unknown) => {
       const sid = requireString(sessionId, 'sessionId');
+      assertLegacyHistoryWritable(sid);
       const cid = requireString(clientId, 'clientId');
       // User edits invalidate authored text. Card display PATCHes cannot alter the
       // independent Host-accepted answer (older renderers still send those PATCHes).
@@ -773,6 +777,7 @@ export function registerMessageIpc(
     'local-db:messages:dismiss-error',
     async (_e, sessionId: unknown, clientId: unknown) => {
       const sid = requireString(sessionId, 'sessionId');
+      assertLegacyHistoryWritable(sid);
       const cid = requireString(clientId, 'clientId');
       // 动态 import:messagePersistBroadcaster 已静态依赖本模块 createMessage,
       // 静态反向 import 会成环。落库前点关闭/重试时先等同一 persistId 写完。
@@ -1075,6 +1080,7 @@ export async function commitMessageDeletion(
   updatedAt: number;
   preview: string | null;
 }> {
+  assertLegacyHistoryWritable(sessionId);
   const now = Date.now();
   const db = getDbClient().drizzle;
   const result = await getDbClient().tx('message.delete', {
@@ -1467,6 +1473,7 @@ export async function updateMessageContent(
   content: unknown,
   autoReviewAnswer?: { text: string; acceptedAt: number },
 ): Promise<Message | null> {
+  assertLegacyHistoryWritable(sessionId);
   const ownerScope = captureOwnerBroadcastScope();
   const dbClient = getDbClient();
   const db = dbClient.drizzle;
@@ -1634,6 +1641,7 @@ export async function createMessage(
     broadcastOwnerScope?: DataOwnerBroadcastScope | null;
   },
 ): Promise<Message> {
+  assertLegacyHistoryWritable(sessionId);
   const dbClient = getDbClient();
   const db = dbClient.drizzle;
   const guarded =
@@ -1865,6 +1873,7 @@ export async function updateAgentMeta(
   clientId: string,
   agentMetaJson: string | null,
 ): Promise<void> {
+  assertLegacyHistoryWritable(sessionId);
   const db = getDbClient().drizzle;
   await db
     .update(messages)

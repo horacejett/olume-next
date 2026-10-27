@@ -1,3 +1,4 @@
+import { assertLegacyHistoryWritable } from '../legacy-olume-import/guard.js';
 /**
  * 聊天消息删除：user 只清目标行；assistant 清除同一真实用户轮内的全部 AI 产出。
  * 本地保留无内容墓碑与其它轮次，并让下一次发送从删除后的本地历史重建原生 Agent 上下文。
@@ -94,6 +95,7 @@ export async function performMessageDeletion(
     throwIpcError('INVALID_PARAMS', 'clientId required');
   }
 
+  assertLegacyHistoryWritable(sessionId);
   const [sessionRow, initialTarget] = await Promise.all([
     deps.getSessionRow(sessionId),
     deps.getMessage(sessionId, clientId),

@@ -7,6 +7,13 @@ export default {
   notCovered:
     'Native directory/save dialogs, Electron renderer trust, owner switching and SQLite are covered separately by synthetic main tests; real old-user data and live services are not used',
   cases: {
+    'legacy-agent-flow': {
+      about: 'Agent archive selection and production history projection and actual message cards',
+    },
+    'legacy-agent-narrow': {
+      about: 'Agent archive in a narrow view',
+      viewport: { width: 390, height: 1000 },
+    },
     'legacy-schedule-flow': {
       about: 'Explicit timezone, named original rules and paused draft receipt',
     },
@@ -35,6 +42,47 @@ export default {
     if (ui.case === 'settings-entry')
       await page.getByRole('button', { name: await t('title'), exact: true }).click();
     await page.getByRole('button', { name: await t('choose'), exact: true }).click();
+    if (ui.case.startsWith('legacy-agent')) {
+      const sourceRequests = [];
+      page.on('request', (request) => {
+        if (/example\.invalid|cindy-media:\/\/untrusted|never-read/.test(request.url()))
+          sourceRequests.push(request.url());
+      });
+      await page.getByText('Agent archive', { exact: true }).waitFor();
+      assert.equal(await page.getByRole('radio').nth(1).isEnabled(), false);
+      await ui.capture('agent-candidates');
+      await page.getByRole('button', { name: await t('agents.import'), exact: true }).click();
+      await page.getByRole('button', { name: await t('open'), exact: true }).click();
+      const archive = page.locator('[data-agent-archive-view]');
+      await archive.getByText(/Historical cancellation/).waitFor();
+      await archive.scrollIntoViewIfNeeded();
+      await archive.getByRole('button', { name: await ui.t('chat.workGroup.workDetails'), exact: true }).click();
+      await archive.getByRole('button', { name: /legacy:Read/ }).click();
+      await archive.getByText(/Historical failure/).waitFor();
+      await ui.capture('agent-history');
+      await archive.getByText(/Historical failure/).scrollIntoViewIfNeeded();
+      await ui.capture('agent-tool-result');
+      await archive.getByText(/Historical cancellation/).scrollIntoViewIfNeeded();
+      await ui.capture('agent-cancellation');
+      assert.deepEqual(sourceRequests, []);
+      assert.equal(
+        await archive
+          .locator('a[href*="untrusted"],a[href*="session/old"],img[src*="untrusted"]')
+          .count(),
+        0,
+      );
+      assert.equal(
+        await archive
+          .locator(
+            'img[src*="example.invalid"],iframe,video,a[href*="example.invalid"],a[href*="never-read"]',
+          )
+          .count(),
+        0,
+      );
+      await page.getByRole('button', { name: await t('undo'), exact: true }).click();
+      await ui.capture('agent-undone');
+      return;
+    }
     if (ui.case.startsWith('legacy-schedule')) {
       const save = page.getByRole('button', { name: await t('schedules.import'), exact: true });
       await save.waitFor();

@@ -1,3 +1,4 @@
+import { LegacyOlumeAgentHistory } from './LegacyOlumeAgentHistory';
 import { LegacyOlumeProviderDrafts } from './LegacyOlumeProviderDrafts';
 import { LegacyOlumeScheduleDrafts } from './LegacyOlumeScheduleDrafts';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -156,7 +157,7 @@ export function LegacyOlumeImportSection({
             >
               {t('export')}
             </Button>
-            {(operation === 'scan' || operation === 'import') && (
+            {(operation === 'scan' || operation === 'import' || operation === 'import-agent') && (
               <Button onClick={() => void cancel()}>{t('cancel')}</Button>
             )}
           </div>
@@ -240,6 +241,13 @@ export function LegacyOlumeImportSection({
           )}
         </section>
       )}
+      {preview && (
+        <LegacyOlumeAgentHistory
+          candidates={preview.agents}
+          disabled={busy || !token}
+          onImport={(key) => token && void run({ action: 'import-agent', token, key })}
+        />
+      )}
       <LegacyOlumeProviderDrafts
         api={api}
         token={token}
@@ -260,7 +268,10 @@ export function LegacyOlumeImportSection({
               <div key={receipt.id} className={`${SETTINGS_ROW_CLASS} flex-wrap`}>
                 <div className="min-w-0 flex-1 space-y-1">
                   <p className="text-13 font-medium">
-                    {t('imported', { number: index + 1 })} · {t(`states.${receipt.state}`)}
+                    {receipt.kind === 'agent'
+                      ? t('agents.unnamed', { number: index + 1 })
+                      : t('imported', { number: index + 1 })}{' '}
+                    · {t(`states.${receipt.state}`)}
                   </p>
                   <p className={SETTINGS_ROW_HINT_CLASS}>
                     {t('counts', { messages: receipt.messages, attachments: receipt.attachments })}

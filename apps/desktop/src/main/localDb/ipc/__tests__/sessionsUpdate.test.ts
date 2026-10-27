@@ -198,6 +198,9 @@ import { setSessionRouteLockImplementation } from '../../sessionRouteLock';
 import { assertTrustedAppRendererEvent } from '../../../security/trustedAppRenderer.js';
 import { createRemoteSessionsStatusSetter } from '../../../mcp-integrations/sessionStatusRemote.js';
 import * as sessionQueries from '../../sessionQueries';
+import * as currentDb from '../../client/current';
+import { clearSessionContextInDb } from '../sessions';
+import { noteSessionClearBoundary } from '../../../messagePersistBroadcaster';
 import { setSessionRuntimeProjector } from '../../mapper';
 
 function createDb(): void {
@@ -389,6 +392,47 @@ afterEach(async () => {
 });
 
 describe('local-db:sessions:update handler wiring', () => {
+  it('Given 只读归档 When 清空入口或更新 clearedAt Then 在访问数据库和清空边界前拒绝', async () => {
+    const id = 'legacy-olume-' + 'b'.repeat(32);
+    h.sqlite!.prepare('UPDATE sessions SET id = ? WHERE id = ?').run(id, 'codex-local');
+    const before = h.sqlite!.prepare('SELECT * FROM sessions WHERE id = ?').get(id);
+    const getDb = vi.spyOn(currentDb, 'getDbClient');
+    try {
+      for (const clearedAt of [null, '2026-10-28T00:00:00.000Z']) {
+        const patch = { title: '不能部分改名', clearedAt };
+        await expect(invokeUpdate(id, patch)).rejects.toThrow('read-only');
+        await expect(updateSessionInDb(id, patch)).rejects.toThrow('read-only');
+      }
+      await expect(clearSessionContextInDb(id, Date.now())).rejects.toThrow('read-only');
+      expect(getDb).not.toHaveBeenCalled();
+      expect(noteSessionClearBoundary).not.toHaveBeenCalled();
+      expect(h.routeLock).not.toHaveBeenCalled();
+      expect(h.tapWindowBroadcast).not.toHaveBeenCalled();
+      expect(h.sqlite!.prepare('SELECT * FROM sessions WHERE id = ?').get(id)).toEqual(before);
+    } finally {
+      getDb.mockRestore();
+    }
+  });
+
+  it.each([invokeUpdate, invokePatchMeta])(
+    'Given 只读归档 When 改名和置顶 Then 保留组织行为且不改变历史可见边界 (%#)',
+    async (update) => {
+      const id = 'legacy-olume-' + 'c'.repeat(32);
+      h.sqlite!.prepare('UPDATE sessions SET id = ? WHERE id = ?').run(id, 'codex-local');
+      h.sqlite!.prepare(`INSERT INTO messages (id, client_id, session_id, role, content, created_at)
+        VALUES ('history', 'history', ?, 'user', '"归档原文"', 2)`).run(id);
+      const before = h.sqlite!.prepare('SELECT * FROM messages WHERE session_id = ?').all(id);
+      const pinnedAt = '2026-10-28T00:00:00.000Z';
+      await update(id, { title: '整理后的归档', pinnedAt });
+      await vi.dynamicImportSettled();
+      expect(h.sqlite!.prepare('SELECT title, pinned_at, cleared_at FROM sessions WHERE id = ?').get(id))
+        .toEqual({ title: '整理后的归档', pinned_at: Date.parse(pinnedAt), cleared_at: null });
+      expect(h.sqlite!.prepare('SELECT * FROM messages WHERE session_id = ?').all(id)).toEqual(before);
+      expect(noteSessionClearBoundary).not.toHaveBeenCalled();
+      expect(h.closeIdleSessionForMove).not.toHaveBeenCalled();
+    },
+  );
+
   // Terminal lifecycle through both real public handlers: an ordinary fork survives,
   // but a hidden side chat must not remain running after its parent becomes unreachable (unit).
   it.each([invokeUpdate, invokePatchMeta])('deletes dependent side chats without deleting ordinary forks (%#)', async update => {

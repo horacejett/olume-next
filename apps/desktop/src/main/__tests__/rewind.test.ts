@@ -347,6 +347,14 @@ async function writeClaudeJsonl(
 // ── tests ──────────────────────────────────────────────────────────────────
 
 describe('commitRewindAtMessage', () => {
+  // M02：业务服务可绕过 IPC 被调用；归档必须在读取 SDK/文件状态之前拒绝。
+  it('Given 归档任务 When 直接预览或提交回退 Then 不调用原生运行时', async () => {
+    const id = 'legacy-olume-' + 'a'.repeat(32);
+    await expect(previewRewindAtMessage(id, 'archived-message')).rejects.toThrow('read-only');
+    await expect(commitRewindAtMessage(id, 'archived-message')).rejects.toThrow('read-only');
+    expect(previewRewindFilesMock).not.toHaveBeenCalled();
+    expect(commitRewindFilesMock).not.toHaveBeenCalled();
+  });
   it('happy path: calls maker session.commitRewindFiles(userUuid, priorAsstUuid) + soft-delete + reset', async () => {
     selectQueue.push([makeUserMessageRow()]);                  // target user msg
     selectQueue.push([]); // agent_switch 边界守卫:无边界

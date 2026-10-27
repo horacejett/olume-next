@@ -55,6 +55,9 @@ export type Reason =
   | 'NATIVE_RESUME_UNVERIFIED'
   | 'CONTEXT_REBUILD_NOT_IMPLEMENTED'
   | 'AGENT_CONTEXT_REVIEW_REQUIRED'
+  | 'AGENT_TOOL_SEQUENCE'
+  | 'AGENT_ATTACHMENT_UNVERIFIED'
+  | 'AGENT_TIMELINE_NORMALIZED'
   | 'EXTERNAL_PATH_NOT_READ'
   | 'DEPENDENCY_MISSING'
   | 'DEPENDENCY_UNVERIFIED'
@@ -169,13 +172,21 @@ export interface LegacyChatCandidate {
   eligible: boolean;
   reasons: Reason[];
 }
+export interface LegacyAgentCandidate extends LegacyChatCandidate {
+  tools: number;
+  thinking: number;
+  events: number;
+  issues: { line: number; reason: Reason }[];
+}
 export interface LegacyImportPreview {
+  agents: LegacyAgentCandidate[];
   report: PreflightReport;
   chats: LegacyChatCandidate[];
   providers: LegacyProviderCandidate[];
   schedules: LegacyScheduleCandidate[];
 }
 export interface LegacyImportReceipt {
+  kind?: 'agent';
   id: string;
   state: 'preparing' | 'committed' | 'undone' | 'interrupted' | 'modified';
   messages: number;
@@ -197,6 +208,7 @@ export type LegacyImportRequest =
   | { action: 'cancel'; token: string }
   | { action: 'export'; token: string }
   | { action: 'import'; token: string; key: string }
+  | { action: 'import-agent'; token: string; key: string }
   | { action: 'list' }
   | { action: 'undo'; id: string };
 export type LegacyImportError =

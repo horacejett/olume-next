@@ -1,6 +1,29 @@
 {
+  "agents": {
+    "thinking": "Archived thinking",
+    "title": "Agent history archives",
+    "hint": "Preserves text, thinking, paired tools and labeled events as read-only records. Old runtime, permissions, working directories and background jobs are not restored.",
+    "select": "Choose Agent history",
+    "unnamed": "Agent history {{number}}",
+    "counts": "{{count}} segments · {{tools}} tools · {{thinking}} thinking · {{events}} events · {{attachments}} attachments",
+    "blocked": "Cannot archive this task yet",
+    "line": "Source line {{number}}",
+    "import": "Archive selected Agent history",
+    "reasons": {
+      "tools": "A tool result is missing, duplicated or cannot be paired.",
+      "attachment": "An embedded image or tool attachment has no verified file mapping.",
+      "context": "Nested, replayed, synthetic or partial SDK records need a separate mapping.",
+      "timeline": "File order is preserved. Missing or decreasing timestamps use the preceding time; originals remain in the source archive.",
+      "paths": "File references are literal text. External paths are not read.",
+      "truncated": "The old application truncated this record. Complete content cannot be recovered.",
+      "unsupported": "This record type is unsupported. The whole task remains unimported.",
+      "file": "An attachment is missing, changed or outside the accepted relative path.",
+      "limit": "This task exceeds the import limits.",
+      "invalid": "The record is invalid, damaged or has duplicate identifiers."
+    }
+  },
   "title": "Import old OLume data",
-  "description": "Import complete Chat history and verified attachments as read-only tasks, or save channel settings as inactive drafts. Your old OLume installation can keep running.",
+  "description": "Import supported Chat and Agent history with verified attachments as read-only tasks, or save configuration drafts. The old OLume can keep running.",
   "copyTitle": "Choose a copy of your old data",
   "copyHint": "Copy the old OLume data folder first, then select that copy. Changes detected after scanning require a new scan. Source files are never moved or repaired.",
   "choose": "Choose copy",
