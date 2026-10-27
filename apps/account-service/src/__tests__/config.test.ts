@@ -1,6 +1,12 @@
-import { expect, it } from "vitest";
+import { afterAll, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { readConfig } from "../config.ts";
+const temporary = mkdtempSync(path.join(os.tmpdir(), "olume-config-"));
+afterAll(() => rmSync(temporary, { recursive: true, force: true }));
 const env = {
+  OLUME_ACCOUNT_DATA_DIR: path.join(temporary, "data"),
   OLUME_GATEWAY_DEPLOYMENT_ID: "gateway-one",
   OLUME_ACCOUNT_PUBLIC_URL: "https://account.example.invalid",
   OLUME_GATEWAY_URL: "https://gateway.example.invalid",
