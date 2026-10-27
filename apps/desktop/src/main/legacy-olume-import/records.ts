@@ -275,8 +275,6 @@ export function inspectAutomation(
   }
   item.schedule = { kind, originalActive: value.active, importState: 'paused' };
   if (kind !== 'once') item.reasons.push('TIMEZONE_REQUIRED');
-  if (kind === 'monthly' && Number(value.dayOfMonth) > 28)
-    item.reasons.push('MONTH_END_CLAMP_DIFFERS');
   if (
     kind === 'interval' &&
     (value.activeWindowStart !== undefined ||

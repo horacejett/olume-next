@@ -1,3 +1,4 @@
+import type { LegacyScheduleCandidate, LegacyScheduleDraft } from './legacyOlumeSchedules';
 import type { CustomProviderConfig, ProviderWireProtocol } from '@cindy/model-providers';
 export type Category =
   | 'chat'
@@ -172,6 +173,7 @@ export interface LegacyImportPreview {
   report: PreflightReport;
   chats: LegacyChatCandidate[];
   providers: LegacyProviderCandidate[];
+  schedules: LegacyScheduleCandidate[];
 }
 export interface LegacyImportReceipt {
   id: string;
@@ -180,6 +182,11 @@ export interface LegacyImportReceipt {
   attachments: number;
 }
 export type LegacyImportRequest =
+  | { action: 'list-schedules' }
+  | { action: 'import-schedule'; token: string; key: string; timezone: string }
+  | { action: 'open-schedule'; id: string; revision: string }
+  | { action: 'undo-schedule'; id: string; revision: string }
+  | { action: 'rename-schedule'; id: string; revision: string; name: string }
   | { action: 'list-providers' }
   | { action: 'import-provider'; token: string; key: string }
   | { action: 'undo-provider'; id: string; revision: string }
@@ -209,6 +216,7 @@ export type LegacyImportReply =
       token?: string;
       preview?: LegacyImportPreview;
       receipts?: LegacyImportReceipt[];
+      scheduleDrafts?: LegacyScheduleDraft[];
       providerDrafts?: LegacyProviderDraft[];
       providerConfig?: CustomProviderConfig;
     };

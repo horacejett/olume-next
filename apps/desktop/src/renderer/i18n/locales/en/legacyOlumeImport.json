@@ -16,7 +16,7 @@
   "history": "Chat history {{number}}",
   "counts": "{{messages}} messages · {{attachments}} attachments",
   "import": "Import selected history",
-  "scope": "Agent tools, credentials, IM connections and schedules are not imported or activated.",
+  "scope": "Agent tools, credentials, IM connections and schedules are not activated.",
   "imports": "Import records",
   "imported": "Imported task {{number}}",
   "open": "Open task",
@@ -85,6 +85,66 @@
       "interrupted": "Interrupted · import again",
       "modified": "Edited draft",
       "undone": "Undone"
+    }
+  },
+  "schedules": {
+    "title": "Legacy schedule drafts",
+    "hint": "Keep names, prompts and original rules in paused drafts. Importing never runs a schedule or sends notifications. Execution settings, models and notification channels need new configuration; legacy schedules stay unchanged.",
+    "timezone": "IANA time zone",
+    "timezoneHint": "Legacy data has no time zone. Explicitly enter the intended zone. This import only saves drafts and cannot enable automations.",
+    "select": "Select a legacy schedule",
+    "unnamed": "Schedule {{number}}",
+    "wasOn": "Previously enabled",
+    "wasOff": "Previously paused",
+    "window": "Active window {{start}}–{{end}} (end excluded)",
+    "days": "Only {{days}}",
+    "runs": "Runs {{count}} / limit {{limit}}",
+    "unlimited": "unlimited",
+    "completed": "Originally completed {{date}}",
+    "compatible": "Timing can be converted · execution settings still required",
+    "reviewRequired": "Original rule retained · review required",
+    "import": "Save paused draft",
+    "open": "View draft",
+    "prompt": "Original prompt (read only)",
+    "undoHint": "Undo affects only unchanged import drafts. Renamed drafts are kept. Enabling is not available in this batch; drafts are outside the scheduler.",
+    "kinds": {
+      "daily": "Daily at {{time}}",
+      "weekly": "Every {{weekday}} at {{time}}",
+      "monthly": "Day {{day}} at {{time}} each month · clamp to month end",
+      "interval": "Every {{minutes}} minutes after execution finishes",
+      "once": "Once · {{date}} (absolute time)"
+    },
+    "weekdays": {
+      "0": "Sunday",
+      "1": "Monday",
+      "2": "Tuesday",
+      "3": "Wednesday",
+      "4": "Thursday",
+      "5": "Friday",
+      "6": "Saturday"
+    },
+    "session": {
+      "daily": "Daily session reuse with context rollover",
+      "reuse": "Persistent session reuse"
+    },
+    "states": {
+      "draft": "Paused draft",
+      "interrupted": "Interrupted · import again to retry",
+      "modified": "Modified · still paused",
+      "undone": "Undone"
+    },
+    "reasons": {
+      "invalid": "Required fields are invalid; import is unavailable.",
+      "version": "Only automations v4 is supported. Older formats need separate migration.",
+      "duplicate": "Duplicate legacy IDs cannot be distinguished safely.",
+      "timezone": "Explicitly select a valid IANA time zone.",
+      "dst": "DST compatibility for this regional zone has not been verified. Overlap handling can differ; the original rule is kept for review.",
+      "window": "Interval windows or weekday restrictions have no equivalent conversion.",
+      "runLimit": "Total and completed run counts cannot become unlimited recurrence.",
+      "dailySession": "Daily reuse and context rollover have no equivalent implementation yet.",
+      "once": "Absolute time, catch-up and once-only completion need separate migration.",
+      "pastOnce": "The original one-time date has passed. It will not catch up.",
+      "completed": "The original schedule completed. This draft will not reactivate it."
     }
   }
 }
