@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import sharp from 'sharp';
-import { beforeAll, describe, it, expect, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, it, expect, vi } from 'vitest';
 
 import { toSdrAvatarImage, readPngHdrChunks } from '../hdrAvatarToSdr';
 
@@ -27,12 +27,15 @@ import {
   type ProfileEditDeps,
 } from '../profileEdit';
 
+const config = vi.hoisted(() => ({ endpoint: 'https://account.test.invalid' }));
+beforeEach(() => { config.endpoint = 'https://account.test.invalid'; });
+
 vi.mock('../appSessionState.js', () => ({
   getActiveAppSession: () => ({ mode: 'cloud', dataOwnerId: 'u1', generation: 1 }),
   isAppSessionBoundaryPending: () => false,
 }));
 vi.mock('../clientEndpointsService.js', () => ({
-  getClientEndpoint: () => 'https://account.test.invalid',
+  getClientEndpoint: () => config.endpoint,
 }));
 
 type ProfilePatch = { displayName?: string; avatarUrl?: string | null };
@@ -128,8 +131,44 @@ describe('登录态与参数守卫', () => {
 });
 
 describe('OLUME profile service boundary', () => {
+  it('配置账户服务时只开放显示名；不请求 OSS', async () => {
+    const { deps, patches } = makeDeps({ requireProfileWrite: undefined });
+    await updateProfile(deps, { name: ' Changed ', avatar: { type: 'keep' } });
+    expect(patches).toEqual([{ displayName: 'Changed' }]);
+    expect(deps.uploadAvatar).not.toHaveBeenCalled();
+  });
+
+  it('缺少账户地址时改名和头像都关闭，原资料可读', async () => {
+    config.endpoint = '';
+    const { deps, patches } = makeDeps({ requireProfileWrite: undefined });
+    expect(getProfileEditState(deps)).toMatchObject({ canEditDisplayName: false, canEditAvatar: false });
+    await expect(updateProfile(deps, { name: 'Changed', avatar: { type: 'keep' } }))
+      .rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(patches).toEqual([]);
+  });
+
+  it('头像不可用时不打开文件选择器或读取文件', async () => {
+    const { deps } = makeDeps({ requireProfileWrite: undefined });
+    await expect(chooseAvatarFile(deps)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(deps.showAvatarOpenDialog).not.toHaveBeenCalled();
+    expect(deps.readFile).not.toHaveBeenCalled();
+  });
+
+  it('改名混入头像重置时整次拒绝，不部分保存', async () => {
+    const { deps, patches } = makeDeps({ requireProfileWrite: undefined });
+    await expect(updateProfile(deps, { name: 'Changed', avatar: { type: 'reset' } }))
+      .rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(patches).toEqual([]);
+  });
+
+  it('拒绝显示名中的控制字符', async () => {
+    const { deps, patches } = makeDeps();
+    await expect(updateProfile(deps, { name: 'Invalid\u0000name', avatar: { type: 'keep' } }))
+      .rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    expect(patches).toEqual([]);
+  });
+
   it.each([
-    { name: 'Changed', avatar: { type: 'keep' } },
     { name: null, avatar: { type: 'set', data: pngBytes(), mimeType: 'image/png' } },
     { name: null, avatar: { type: 'reset' } },
   ])('rejects unsupported writes before upload or PATCH: $avatar.type', async (params) => {
@@ -137,7 +176,7 @@ describe('OLUME profile service boundary', () => {
     await expect(updateProfile(deps, params)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     expect(deps.uploadAvatar).not.toHaveBeenCalled();
     expect(patches).toEqual([]);
-    expect(getProfileEditState(deps)).toEqual({ name: 'Server Name', avatarUrl: null });
+    expect(getProfileEditState(deps)).toEqual({ name: 'Server Name', avatarUrl: null, canEditDisplayName: true, canEditAvatar: false });
   });
 
   it('keeps an unchanged profile usable without cloud writes', async () => {
@@ -154,7 +193,7 @@ describe('getProfileEditState(弹窗预填)', () => {
     const { deps } = makeDeps({
       getServerProfile: () => ({ name: 'Server Name', avatar: PUBLIC_URL }),
     });
-    expect(getProfileEditState(deps)).toEqual({ name: 'Server Name', avatarUrl: PUBLIC_URL });
+    expect(getProfileEditState(deps)).toEqual({ name: 'Server Name', avatarUrl: PUBLIC_URL, canEditDisplayName: true, canEditAvatar: false });
   });
 });
 

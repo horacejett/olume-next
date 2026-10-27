@@ -130,7 +130,9 @@ describe('auth login-flow reset', () => {
     expect(actionPreamble).toContain("action.type === 'discover'");
     expect(actionPreamble).toContain("action.type === 'request-code'");
     expect(actionPreamble).toContain("action.type === 'verify-code'");
-    expect(actionPreamble).toContain("action.type === 'start-browser' && action.kind === 'social'");
+    expect(actionPreamble).toContain(
+      "action.type === 'start-browser' && (action.kind === 'social' || action.kind === 'account')",
+    );
     expect(actionPreamble).toContain('? AUTH_REGION');
     expect(actionPreamble).toContain('const client = createAuthClient(loginRealm);');
 

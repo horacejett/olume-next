@@ -6,17 +6,22 @@ import { BillingSettingsSection } from '../../../src/renderer/features/billing/B
 const unavailable = async () => { throw new Error('[UNSUPPORTED_CAPABILITY] Service unavailable'); };
 void mountPage({
   route: '/settings',
-  host: {
+  host: ctx => ({
     isMaximized: async () => false,
     onMaximizedChange: () => () => {},
-    profileGetState: async () => ({ name: 'Fixture', avatarUrl: null }),
-    profileUpdate: unavailable,
+    profileGetState: async () => ({ name: 'Fixture', avatarUrl: null,
+      canEditDisplayName: ctx.case !== 'profile-missing', canEditAvatar: false }),
+    profileUpdate: async (input: unknown) => {
+      ctx.data.saved = input;
+      if (ctx.case !== 'profile-name') return unavailable();
+      return { ok: true };
+    },
     getPrivacyConsent: async () => null,
     billing: { getCatalog: unavailable, getCreditUsage: unavailable, getBalance: unavailable,
       getCurrentSubscription: unavailable, listOrders: unavailable },
-  },
+  }),
   render: ctx => {
-    if (ctx.case === 'profile') return <ProfileEditDialog open onOpenChange={() => {}} />;
+    if (ctx.case.startsWith('profile')) return <ProfileEditDialog open onOpenChange={open => { ctx.data.closed = !open; }} />;
     if (ctx.case === 'billing') return <main className="mx-auto max-w-[760px] p-8">
       <BillingSettingsSection accountId="fixture-owner" />
     </main>;

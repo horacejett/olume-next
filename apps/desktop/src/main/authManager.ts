@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import { machineIdSync } from 'node-machine-id';
 import {
   AuthApiError,
+  membershipSchema,
   type CindyAuthClient,
   retryAfterDeadline,
   discoverEmailLogin,
@@ -47,6 +48,7 @@ import {
 } from '@cindy/auth-client';
 import { readReloginFlag, clearReloginFlag, enableUncustomizedBetaChannel } from './updateService';
 import { createDesktopAuthClient } from './authServiceClient';
+import { getAppCapabilities } from './appCapabilities.js';
 import { probeBetaManifest } from './manifestService';
 import { isEnableBetaUserCustomized, readUpdateChannelSettings } from './updateChannelStore';
 import { BRAND_IDENTITY } from '@cindy/maker-shared/brand-identity';
@@ -2282,6 +2284,8 @@ async function apiFetch<T>(
 ): Promise<{ ok: boolean; status: number; data: T; retryAt?: number }> {
   const baseUrl = (options?.baseUrl ?? authServerUrl()).trim();
   if (!baseUrl) return { ok: false, status: 0, data: null as T };
+  const ownerScopeAtStart = activeOwnerScopeKey();
+  const epochAtStart = authStateEpoch;
   const url = baseUrl + apiPath;
   const method = options?.method ?? 'GET';
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -2307,7 +2311,11 @@ async function apiFetch<T>(
       return { ok: false, status: response.status, data: null as T, retryAt };
     }
     const errorCode = (data as AuthErrorResponse | null)?.error?.code;
-    if (response.status === 401 && errorCode === 'ACCOUNT_UNAVAILABLE' && currentUser) {
+    if (
+      response.status === 401 && errorCode === 'ACCOUNT_UNAVAILABLE' && currentUser &&
+      authStateEpoch === epochAtStart && activeOwnerScopeKey() === ownerScopeAtStart &&
+      !isAppSessionBoundaryPending()
+    ) {
       // Internal auth-server calls (profile/feature flags/refresh) do not pass
       // through serverApiClient, but share the same terminal auth contract.
       void invalidateSession('account-unavailable');
@@ -4452,49 +4460,52 @@ export async function updateServerProfile(
   if (!accessToken || !currentUser) {
     return { ok: false, status: 0, code: 'NOT_AUTHENTICATED' };
   }
+  const capabilities = getAppCapabilities();
+  if (
+    (patch.displayName !== undefined && !capabilities.canEditCloudDisplayName) ||
+    (patch.avatarUrl !== undefined && !capabilities.canEditCloudAvatar)
+  ) {
+    return { ok: false, status: 0, code: 'UNSUPPORTED_CAPABILITY' };
+  }
   const epochAtStart = authStateEpoch;
+  const ownerScopeAtStart = activeOwnerScopeKey();
+  const isCurrent = () => authStateEpoch === epochAtStart &&
+    activeOwnerScopeKey() === ownerScopeAtStart && !isAppSessionBoundaryPending();
   const result = await apiFetch<PatchProfileResponse>('/api/me/profile', {
     method: 'PATCH',
     body: patch,
     token: accessToken,
   });
+  if (!isCurrent()) return { ok: false, status: 0, code: 'PRECONDITION_FAILED' };
   if (!result.ok) {
     const code = result.data?.error?.code;
-    if (result.status === 401 && code === 'ACCOUNT_UNAVAILABLE') {
-      void invalidateSession('account-unavailable');
-    }
     return { ok: false, status: result.status, ...(code !== undefined ? { code } : {}) };
   }
-  const membership = result.data?.membership;
-  // 请求期间登出/换号则不回写全局态(服务端已改成功,下次登录自然拉到新值)。
-  if (
-    membership &&
-    authStateEpoch === epochAtStart &&
-    currentUser !== null &&
-    currentUser.id === membership.id
-  ) {
-    currentUser = {
-      ...currentUser,
-      name: membership.displayName || currentUser.name,
-      membershipDisplayName: membership.displayName,
-      avatar: membership.avatarUrl ?? null,
-    };
-    await rememberUpdatedMembershipMetadata(
-      membership,
-      activeAuthRealm,
-      membership.passportId ?? currentUser.passportId,
-    );
-    notifyRenderer();
-    notifyAuthListeners();
-    return { ok: true, profile: { name: currentUser.name, avatar: currentUser.avatar } };
+  const parsed = membershipSchema.safeParse(result.data?.membership);
+  if (!parsed.success || !currentUser || parsed.data.id !== currentUser.id || !parsed.data.displayName.trim()) {
+    return { ok: false, status: 502, code: 'INVALID_RESPONSE' };
   }
-  return {
-    ok: true,
-    profile: {
-      name: membership?.displayName ?? '',
-      avatar: membership?.avatarUrl ?? null,
-    },
+  const membership = {
+    ...parsed.data,
+    // 仅支持改名的服务不返回头像；不能因此清空已有头像及保存的账号元数据。
+    avatarUrl: parsed.data.avatarUrl === undefined ? currentUser.avatar : parsed.data.avatarUrl,
   };
+  await rememberUpdatedMembershipMetadata(
+    membership,
+    activeAuthRealm,
+    membership.passportId ?? currentUser.passportId,
+  );
+  // 持久化也跨 await，换号/退出后不可再广播旧结果或写入新用户的内存态。
+  if (!isCurrent() || !currentUser) return { ok: false, status: 0, code: 'PRECONDITION_FAILED' };
+  currentUser = {
+    ...currentUser,
+    name: membership.displayName,
+    membershipDisplayName: membership.displayName,
+    avatar: membership.avatarUrl,
+  };
+  notifyRenderer();
+  notifyAuthListeners();
+  return { ok: true, profile: { name: currentUser.name, avatar: currentUser.avatar } };
 }
 
 export async function initialize(options: AuthInitializeOptions = {}): Promise<AuthState> {

@@ -17086,6 +17086,9 @@
     "loginTitle": "Sign-in service is not configured",
     "localAlternative": "You can still use teammates and your own models on this computer.",
     "profileUnavailable": "Cloud profile saving is not available. Your changes were not saved; your existing profile is unchanged.",
-    "billingTitle": "Billing and payments are not available"
+    "billingTitle": "Billing and payments are not available",
+    "profileNotConfigured": "The account profile service is not configured. Profile editing is unavailable.",
+    "avatarUnavailable": "Changing or removing your avatar is not available yet.",
+    "displayNameSync": "Your display name syncs to your other devices after it is saved to the account service."
   }
 }

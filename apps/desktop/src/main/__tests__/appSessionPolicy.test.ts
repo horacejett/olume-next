@@ -15,6 +15,8 @@ describe('local app-session policy', () => {
       canUseCindyHeartbeat: false,
       canUseCindyBilling: false,
       canEditCloudProfile: false,
+      canEditCloudDisplayName: false,
+      canEditCloudAvatar: false,
     });
   });
 

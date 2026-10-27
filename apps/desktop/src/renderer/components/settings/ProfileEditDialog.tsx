@@ -62,6 +62,9 @@ interface CropSession {
 interface ProfileState {
   name: string;
   avatarUrl: string | null;
+  // 兼容尚未携带能力字段的宿主，缺失时关闭写入。
+  canEditDisplayName?: boolean;
+  canEditAvatar?: boolean;
 }
 
 // Tooltip 默认 z-[60],会被 z-[10000] 的弹窗盖住(DESIGN §4 Dialog & Modal)。
@@ -168,13 +171,18 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
         setName(s.name);
         releaseAll();
       })
-      .catch(() => {
-        if (!stale) onOpenChange(false);
+      .catch((error) => {
+        if (stale) return;
+        const code = extractIpcError(error)?.code;
+        if (code === 'UNSUPPORTED_CAPABILITY' || code === 'PERMISSION_DENIED') {
+          toast.error(t('cloudServiceAvailability.profileNotConfigured'));
+        }
+        onOpenChange(false);
       });
     return () => {
       stale = true;
     };
-  }, [open, onOpenChange, releaseAll]);
+  }, [open, onOpenChange, releaseAll, t]);
 
   useEffect(
     () => () => {
@@ -196,7 +204,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
   }, [inCrop]);
 
   const handleChooseAvatar = useCallback(async (presetDataUrl?: string) => {
-    if (choosingRef.current) return;
+    if (choosingRef.current || !state?.canEditAvatar) return;
     choosingRef.current = true;
     const generation = chooseGenerationRef.current;
     const isCurrent = () => generation === chooseGenerationRef.current && openRef.current;
@@ -218,7 +226,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
       // 作废的请求不动守卫:关闭时已复位,新一轮打开可能已在选图。
       if (generation === chooseGenerationRef.current) choosingRef.current = false;
     }
-  }, [startCropSession, t]);
+  }, [startCropSession, state?.canEditAvatar, t]);
 
   const handleAdjustAvatar = useCallback(() => {
     const draft = draftRef.current;
@@ -256,7 +264,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
   }, [leaveCrop, setAvatarDraft, t]);
 
   const handleSave = useCallback(async () => {
-    if (!state || savingRef.current) return;
+    if (!state || savingRef.current || (!state.canEditDisplayName && !state.canEditAvatar)) return;
     savingRef.current = true; // await 之前同步置位,拦住 Radix Action 的同步关闭
     setSaving(true);
     setServiceUnavailable(false);
@@ -347,11 +355,14 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
       open={open}
       onOpenChange={handleOpenChange}
       title={t('settings.userProfile.edit.title')}
-      description={serviceUnavailable ? t('cloudServiceAvailability.profileUnavailable') : undefined}
+      description={serviceUnavailable
+        ? t('cloudServiceAvailability.profileUnavailable')
+        : !state.canEditDisplayName ? t('cloudServiceAvailability.profileNotConfigured') : undefined}
       confirmText={t('settings.userProfile.edit.save')}
       cancelText={t('settings.userProfile.edit.cancel')}
       autoFocusConfirm
       loading={saving}
+      confirmDisabled={!state.canEditDisplayName && !state.canEditAvatar}
       onConfirm={() => void handleSave()}
       content={
         <div className={cn('flex flex-col gap-4', stepSwitched && 'animate-fade-in')}>
@@ -386,13 +397,13 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
                   size="sm"
                   compact
                   type="button"
-                  disabled={saving}
+                  disabled={saving || !state.canEditAvatar}
                   onClick={() => void handleChooseAvatar()}
                 >
                   {t('settings.userProfile.edit.changeAvatar')}
                 </Button>
                 <BotPortraitPicker
-                  disabled={saving}
+                  disabled={saving || !state.canEditAvatar}
                   onChange={(dataUrl) => void handleChooseAvatar(dataUrl)}
                   onUpload={() => void handleChooseAvatar()}
                   contentClassName="z-[10001]"
@@ -402,7 +413,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
                       size="sm"
                       compact
                       type="button"
-                      disabled={saving}
+                      disabled={saving || !state.canEditAvatar}
                     >
                       {t('settings.userProfile.edit.choosePreset')}
                     </Button>
@@ -414,7 +425,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
                     size="sm"
                     compact
                     type="button"
-                    disabled={saving}
+                    disabled={saving || !state.canEditAvatar}
                     onClick={handleAdjustAvatar}
                   >
                     {t('settings.userProfile.edit.adjustAvatar')}
@@ -424,12 +435,17 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
               {canResetAvatar && (
                 <button
                   type="button"
-                  disabled={saving}
+                  disabled={saving || !state.canEditAvatar}
                   onClick={() => setAvatarDraft({ type: 'reset' })}
                   className={linkClass}
                 >
                   {t('settings.userProfile.edit.resetAvatar')}
                 </button>
+              )}
+              {!state.canEditAvatar && (
+                <p className="text-11 leading-relaxed text-[var(--text-tertiary)]">
+                  {t('cloudServiceAvailability.avatarUnavailable')}
+                </p>
               )}
             </div>
           </div>
@@ -442,6 +458,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
             <input
               type="text"
               value={name}
+              disabled={saving || !state.canEditDisplayName}
               maxLength={40}
               placeholder={state.name}
               onChange={(e) => setName(e.target.value)}
@@ -458,7 +475,9 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
 
           {/* 资料跨设备同步的透明化说明 */}
           <p className="text-11 leading-relaxed text-[var(--text-tertiary)]">
-            {t('settings.userProfile.edit.syncHint')}
+            {t(state.canEditAvatar ? 'settings.userProfile.edit.syncHint'
+              : state.canEditDisplayName ? 'cloudServiceAvailability.displayNameSync'
+                : 'cloudServiceAvailability.localAlternative')}
           </p>
         </div>
       }
