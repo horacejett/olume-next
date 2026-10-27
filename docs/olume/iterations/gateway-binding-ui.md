@@ -86,3 +86,8 @@ pnpm ui:check --page gateway-binding --case all --theme all --locale all
 5. 没有真实服务部署、生产账号、旧版目录、DNS/路由/额度/凭据操作，也没有付费请求、发布或 push。无依赖、lockfile、持久化格式和后台定时任务变化。密码物理内存擦除、真实断线后服务端的最终提交确认仍受 JS 与现有服务合同限制。
 
 整体状态：本专项模块与合成验证完成，入口整合和真实环境验收未完成。下一动作是整合补丁与集中类型检查，不是再次批准开发方向。
+
+
+## 提交交接
+
+功能里程碑：`47caa3ea7`（DCO，`feat(olume): add explicit model account authorization`）。后续文档提交仅记录此 SHA 并去除补丁文件的空白上下文行尾空格；四个目标文件内容不变。请合入本分支的两个提交后再应用补丁。未 push，根版本、CHANGELOG 和入口最终验收由整合会话继续。
