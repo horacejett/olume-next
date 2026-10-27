@@ -1145,6 +1145,7 @@ type ElectronLocalDbSessionListUsageOptions = Omit<
 };
 
 interface ElectronAPI {
+  gatewayBinding: import('../shared/gatewayBinding').GatewayBindingApi;
   legacyOlumeImport: import('../shared/legacyOlumeImport.js').LegacyOlumeImportApi;
   botMarket: import('../shared/botMarket').BotMarketApi;
   companionImport: import('@cindy/maker-shared/companion-import').CompanionImportApi;

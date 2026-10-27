@@ -25,7 +25,7 @@
 - `apps/account-service` 是已授权的独立服务边界，入口和部署约束见 `docs/olume/ACCOUNT-SERVICE.md`。当前仅接入已有通道账户，不得宣称已完成注册、找回密码或 MFA。
 - 账户服务由 OLUME 独立承接，网关差异封装在服务端适配器中；桌面端不直接依赖 New API / One API 的管理接口。
 - 云能力按对应端点及已实现合同分别判断，不能以登录成功代替所有服务可用。账户显示名按独立合同开放，头像上传、账单与支付仍在 main 边界关闭；核对 [客户端实施记录](docs/olume/iterations/cloud-readiness.md)，不要用显示名能力放开其他资料写入。
-- 旧数据扫描器 `legacy-olume-import/scanLegacyOlume` 始终只读；用户入口使用原生目录选择、owner 隔离、匿名报告和独立导入编排。当前只支持完整 Chat 历史及可核验附件，导入结果只读，不启动模型/工具或恢复 SDK 会话；不解密旧凭证、不启动旧定时任务、不使用会修复/回写的旧读取器。源零修改、幂等、恢复与撤销约束见 [导入合同](docs/olume/iterations/legacy-import-ui.md)。
+- 旧数据扫描器 `legacy-olume-import/scanLegacyOlume` 始终只读；用户入口使用原生目录选择、owner 隔离、匿名报告和独立导入编排。完整 Chat/附件导入结果只读，不恢复模型/工具或 SDK；旧渠道仅生成无凭据、无运行效力的草稿，用户再通过既有供应商设置授权。不解密旧凭证、不自动启用模型/旧定时任务、不使用会修复/回写的旧读取器。源零修改、幂等、恢复与撤销约束见 [历史导入](docs/olume/iterations/legacy-import-ui.md) 和 [配置草稿](docs/olume/iterations/legacy-provider-drafts.md)。
 - 本次批准在本仓开发账户服务、配置样例与部署文档；不等于批准修改生产数据库、使用现有用户凭据登录、付费调用或直接上线。
 - 缺失社交账号、服务地址、发布签名等非阻塞事项记录到 `docs/olume/ACCEPTANCE.md`，不虚构地址或承诺服务可用。
 - 修改完使用 code-simplifier 技能复核本次改动，保持边界清楚、组件可读，避免顺带重构。

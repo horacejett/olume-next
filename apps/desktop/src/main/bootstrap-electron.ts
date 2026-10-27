@@ -1077,6 +1077,7 @@ import {
   updatePersistedWindowZoom,
 } from './appearance-settings-ipc.js';
 import { registerBillingIpc } from './billing/index.js';
+import { initGatewayBinding } from './gateway-binding/index.js';
 import {
   initModelAccess,
   noteManualXdKeySaved,
@@ -9085,6 +9086,7 @@ app.on('ready', async () => {
   // 用户专属 key)+ 注册 model-access:* IPC。须在 initClientEndpoints 之后
   // (依赖 modelAccessApiBaseUrl 端点)、renderer auth:initialize 之前装订阅。
   initModelAccess();
+  initGatewayBinding();
 
   initializeUpdatePresentationRecovery();
 

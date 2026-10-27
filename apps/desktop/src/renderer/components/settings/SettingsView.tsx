@@ -22,6 +22,7 @@ import type { SettingsSearchContext } from './settingsSearchTypes';
 import { useSettingsSectionTarget } from './useSettingsSectionTarget';
 import { useSettingsEscape } from './useSettingsEscape';
 import { UserProfileCard } from './UserProfileCard';
+import { GatewayBindingSection } from './GatewayBindingSection';
 import { VoiceInputSection } from './VoiceInputSection';
 import { AppearanceSection } from './AppearanceSection';
 import { SubagentModelSection } from './SubagentModelSection';
@@ -358,6 +359,10 @@ export function SettingsView() {
                     <section id="settings-search-target-general-user" className="pb-[18px]" aria-label={t('settings.sections.user')}>
                       <UserProfileCard />
                     </section>
+
+                    <div className="py-[18px]">
+                      <GatewayBindingSection />
+                    </div>
 
                     {/* Section — Language (py 18) */}
                     <section id="settings-search-target-general-language" className="py-[18px]" aria-label={t('settings.sections.language')}>

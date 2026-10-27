@@ -1,6 +1,6 @@
 # 验收与待决策事项
 
-当前状态：**部分完成 / 开发中**，最后更新 2026-10-27。
+当前状态：**部分完成 / 开发中**，最后更新 2026-10-28。
 
 本文件维护验证证据与待验收范围；工作状态、待决策与下一步统一在 [项目状态与接续](PROJECT-STATE.md) 更新，专项调研是历史证据，不代表对应功能已完成。
 
@@ -79,6 +79,34 @@ node scripts/check-dco.mjs --base 64966a5bb9a26d65888a37933ccc67a09552dc97 --hea
 
 文档合同 10 项、端点、五语术语、测试卫生门禁（363 个存量基线文件）、DCO 及 diff 检查通过，未增加测试豁免；术语表保留既有 18 个 proposed 告警。code-simplifier 复核保持真实入口和持久化复用，只做必要共享胶水与旧测试合同修复。未启动真实桌面、未测试安装包、未连接真实模型/IM/ASR，也未读旧用户副本或修改任何生产服务。Windows/Linux 为源码路径检查，不能称为运行验证。
 
+## 0.0.16 第三轮整合（桌面 0.0.10 / 会议插件 0.1.0）
+
+绑定、会议、配置与发行来源/行为映射仍以固定 Cindy `6e12261af3121a1fc8f56a23481f3b99bb32787c`、旧 OLume `26227bf615c7ec290e6e65731e0e91adb3d358db` 为基线，见各专项报告；实现方式与未完成行为分别标记，不以专项单测代替实际上线。
+
+- [通道绑定](iterations/gateway-binding-ui.md)：专项初版 241 项定向测试、70 项五语双主题绑定场景通过。总控合并两组 i18n namespace 并串行接入 main/preload/设置/类型声明；补丁因 B 已添加的导入入口导致部分上下文不匹配，按同一最小增量手工合并。集成中文双主题默认流程 2/2 通过并查看 overview；这不覆盖完整 SettingsView/真实 Electron。
+- A 合同复核发现初版未等待已经发出的 rotate：迟到轮换可撤销绑定后已恢复的新 key，而本地仍为 ok。C 已修复串行边界和实际登录 sid 恢复，避免未知结果永久阻断新的登录。最终范围 18 文件/261 项、核心 81 项及文案 14 项通过（有重叠）；A 复核最终 SHA `1c8e3a8976` 的实现/测试摘要无实质变化，两个问题已关闭。
+- [会议音频归档](iterations/meeting-library.md)：新增 15 项行为/唤醒协议/打包测试、1 项真实 HTML 与独立逻辑页的 Chromium 预览通过；插件 JS 的严格 JSDoc typecheck 与 Lint 通过。复现旧会议 5 项、现有寄存/释放 15 项；不将不同范围和重复执行简单累加。五语双主题宽窄窗口 20 张及失败图通过预览检查；真实宿主 zh-TW 仍回退英文。
+- 总控在集成目录运行 `pnpm exec vitest run --config plugins/olume-meetings/.tests/vitest.config.mts plugins/olume-meetings/.tests/package.test.ts --maxWorkers=1`，2/2 通过，0.67 秒；生成 `plugins/olume-meetings/olume-meetings-0.1.0.cindy`。查看中文窄窗深色播放界面。包未安装/发布，原音频、旧用户数据和生产服务均未操作。
+- [旧模型配置草稿](iterations/legacy-provider-drafts.md) 已合入 `6021a6f66`：分阶段 143 项、最终新增范围 19 项及原编辑器 3 项通过（有重叠，不相加）；旧协议纯测试 9 项、相关类型检查、术语和最终五语/宽窄/双主题 20 场景通过。复用现有供应商编辑器，未创建活动连接、读取旧密钥或探测模型。
+- [发行准备](iterations/release-readiness.md) 已合入 `863948c6f`：355 项通过、6 项 Linux 事务跳过，限定类型/语法/Lint 通过。独立产物名称与 product 已修复；完整 deepLink 测试仍含 29 项旧协议断言，临时适配后有 2 项真实分享缺陷，已派下一轮修复，不能将绿色定向集写成整仓全绿。
+
+总控完整 typecheck 首轮发现测试导入扩展名与 Testing Library 选项不兼容：8 处 `ByRoleOptions.exact` 已删除（字符串 name 本身精确匹配）；尝试仅改 4 个直接 import 后，复查仍暴露账户服务内部 `.ts` 导入。最终保留既有服务源码与跨包测试，**只在桌面 `--noEmit` typecheck 命令允许 TS 扩展名**，不排除测试、不放宽 strict、不改运行期构建配置。相关 2 文件/39 项回归通过；最终完整类型检查结果见下方，前两次失败不计为通过。
+
+总控查看配置草稿中文深色窄窗截图，沿用专项五语/宽窄/双主题证据；绑定中文双主题和会议 Forge/inspect 在集成目录的复验见上文。code-simplifier 复核保留明确的 IPC/服务边界和现有供应商编辑器，只补最小共享注册，不顺带重构。
+
+```sh
+pnpm --filter desktop typecheck
+pnpm --filter desktop exec vitest run src/main/gateway-binding/__tests__/binding.test.ts src/renderer/components/settings/__tests__/GatewayBindingSection.test.tsx --maxWorkers=2
+pnpm check:dev-docs
+pnpm check:endpoints
+pnpm check:i18n-glossary
+GITHUB_BASE_REF=codex/olume-foundation node scripts/check-test-hygiene.mjs
+git diff --check
+node scripts/check-dco.mjs --base 79e378558daaeb957095224093026c56c87e4028 --head HEAD
+```
+
+最终完整桌面 typecheck 通过（`0.0.16-desktop-typecheck-verified.log`）；文档合同 10 项、端点、术语、测试卫生门禁（363 个存量基线文件）、DCO 和 diff 检查通过，术语表仍有既有 proposed 提醒。专项分支已精确同步 GitHub，主线随本批 DCO 提交后核验远端。会议插件尚无录音/ASR/总结/大文件；未安装插件、未重启真实桌面、未操作真实数据或生产服务，无真实宿主媒体账本/GC 或跨平台运行证据。
+
 ## 待推进
 
 - [x] 桌面主要品牌、默认伙伴、登录/分享/更新器/DMG 资产与对外入口覆盖审计。
@@ -91,7 +119,7 @@ node scripts/check-dco.mjs --base 64966a5bb9a26d65888a37933ccc67a09552dc97 --hea
 - [ ] 核心 Bot 的集中端到端验收：模型、工具、权限、取消、重启恢复、调度及约定 IM 路径（V01）。
 - [ ] 账户服务生产运维及实际网络验收（N01 / O01）；27 类入口源码审计、本机合成备份恢复已验证，生产卷和真实环境未验证。
 - [x] 旧 OLume 预检用户入口与完整 Chat/附件只读导入及合成验收（M01 / M02）；未操作真实旧用户数据。
-- [ ] 完整会议听记、模型配置草稿/重新授权、默认暂停的调度与其他数据导入（F01 / M02）；本地会议与配置草稿下一轮在做。
+- [ ] 完整会议听记、默认暂停的调度与其他数据导入（F01 / M02）；本地音频归档和旧模型配置草稿已交付，下一轮调度继续。
 - [ ] 自有更新、失败回退与持续合并上游的回归流程（R01 / U01）。
 - [x] 本轮定向测试、相关类型检查与代码简化复核。
 - [x] 0.0.6 macOS 开发版真实启动与本地首页预览；后续版本未重启实机。空服务登录提示已完成组件验证。

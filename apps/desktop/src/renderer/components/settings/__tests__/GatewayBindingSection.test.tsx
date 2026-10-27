@@ -34,7 +34,7 @@ function setup() {
   return { api, ...render(<GatewayBindingSection api={api} />) };
 }
 async function open() {
-  fireEvent.click(await screen.findByRole('button', { name: t('reauthorize'), exact: true }));
+  fireEvent.click(await screen.findByRole('button', { name: t('reauthorize') }));
   const field = (await screen.findByLabelText(t('password'))) as HTMLInputElement;
   fireEvent.change(field, { target: { value: 'SYNTHETIC_PASSWORD' } });
   return field;
@@ -63,11 +63,11 @@ describe('模型连接设置行为', () => {
           resolve = done;
         });
       });
-      fireEvent.click(screen.getByRole('button', { name: t('confirm'), exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: t('confirm') }));
       expect(password.value).toBe('');
       expect(capturedPassword).toBe('SYNTHETIC_PASSWORD');
       expect(
-        screen.getByRole('button', { name: t('cancel'), exact: true }).hasAttribute('disabled'),
+        screen.getByRole('button', { name: t('cancel') }).hasAttribute('disabled'),
       ).toBe(false);
       await act(async () => resolve({ ok: true, view: { ...snapshot, connectionReady: true } }));
       expect(await screen.findByText(t('connected'))).toBeTruthy();
@@ -85,8 +85,8 @@ describe('模型连接设置行为', () => {
           finish = resolve;
         }),
     );
-    fireEvent.click(screen.getByRole('button', { name: t('confirm'), exact: true }));
-    fireEvent.click(screen.getByRole('button', { name: t('cancel'), exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: t('confirm') }));
+    fireEvent.click(screen.getByRole('button', { name: t('cancel') }));
     expect(await screen.findByText(t('errors.RESULT_UNKNOWN'))).toBeTruthy();
     await act(async () => finish({ ok: true, view: { ...snapshot, connectionReady: true } }));
     expect(screen.queryByText(t('connected'))).toBeNull();
@@ -94,7 +94,7 @@ describe('模型连接设置行为', () => {
       ok: true,
       view: { ...snapshot, outcomeUnknown: true, connectionReady: true },
     });
-    fireEvent.click(screen.getByRole('button', { name: t('refresh'), exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: t('refresh') }));
     await waitFor(() => expect(h.api.read).toHaveBeenLastCalledWith({ recover: true }));
     expect(h.api.submit).toHaveBeenCalledTimes(1);
   });
@@ -108,7 +108,7 @@ describe('模型连接设置行为', () => {
           finish = resolve;
         }),
     );
-    fireEvent.click(screen.getByRole('button', { name: t('confirm'), exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: t('confirm') }));
     auth.dataOwnerGeneration++;
     h.rerender(<GatewayBindingSection api={h.api} />);
     expect(field.value).toBe('');
@@ -145,7 +145,7 @@ it.each(['en', 'zh-CN', 'zh-TW', 'ja', 'ko'])('%s 明确区分轮换等待/未�
   h.api.read.mockResolvedValue({ ok: false, code: 'ROTATION_PENDING' });
   expect(await screen.findByText(t('errors.ROTATION_PENDING'))).toBeTruthy();
   h.api.read.mockResolvedValue({ ok: false, code: 'ROTATION_RESULT_UNKNOWN' });
-  fireEvent.click(screen.getByRole('button', { name: t('refresh'), exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: t('refresh') }));
   expect(await screen.findByText(t('errors.ROTATION_RESULT_UNKNOWN'))).toBeTruthy();
   expect(h.api.submit).not.toHaveBeenCalled();
 });

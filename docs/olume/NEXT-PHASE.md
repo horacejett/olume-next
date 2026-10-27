@@ -99,3 +99,23 @@ B 负责 bootstrap/preload/设置导航的本批最小注册；C 避开这些共
 - C 继续使用 `cloud-capabilities` 工作树，新分支 `codex/gateway-binding-ui`，基线 `9691046a9`。已派发已有绑定服务在桌面的可达入口，含明确授权、冲突/取消/换号、成功后凭据与模型刷新；报告 `iterations/gateway-binding-ui.md`。bootstrap/preload/SettingsView/聚合声明继续提供最小补丁，由总控串行整合。
 - B 继续使用 `legacy-preflight` 工作树，新分支 `codex/legacy-provider-drafts`，基线 `409e0397e`。已派发旧模型渠道无凭证草稿导入及既有供应商设置重新授权入口；报告目标 `iterations/legacy-provider-drafts.md`。不得解密/复制旧密钥、OAuth、Cookie 或敏感自定义头，不自动探测/启用模型，不导入调度。共享入口提供最小补丁，交总控整合。
 - A 身份服务本批已交付，保持工作树不变供合同修复。此分工不授权实际生产切流、真实用户数据或额外实机测试。
+
+### 夜间第三轮接续（2026-10-27）
+
+- C 绑定模块 `47caa3ea7` 与交接 `0d1c4cd8d` 已核实推送，合入 `f65f02954` / `f537d0908`。总控合并两个 i18n 命名空间，并在现有 Chat 导入入口旁串行接上 bootstrap/preload/SettingsView/声明。A 对最终提交做只读服务合同复核，复现了「在途 rotate 晚于绑定提交，撤销刚恢复 key」的竞态；C 正在补串行边界和回归，修复前不交付该批。A 最小复现位于其工作树 `.codex-audit/gateway-binding-inflight-rotate-repro.cjs`，正式修复证据由 C 纳入受 Git 管理的报告/测试。
+- D 会议归档 `4275e101983547b2247d24618f2643f50e67afe8` 已核实推送，合入 `74db8cd45`。总控在主线复跑真实 Forge/inspect 的 2 项包测试通过，生成 `plugins/olume-meetings/olume-meetings-0.1.0.cindy`；此包尚未安装/发布，完整会议仍部分完成。
+- D 已转入 `codex/release-readiness`，基线 `74db8cd45`，工作树不变；承担 R01/U01 的新旧并装、独立分发/更新与跨平台静态检查、明确缺陷的最小修复和验收/回退方案。报告目标 `iterations/release-readiness.md`。不得执行真实安装/签名/发布或切换更新源；重型源码构建先与总控错峰。
+- B 配置草稿继续执行；A 等 C 修复后做同一竞态的定向复核。共享版本与本轮整合验收仍由总控收尾。
+
+B 配置草稿 `68a6814fb1f92cef4896c329304354991a457ff6` 已核实推送，合入 `6021a6f66`；无需额外共享入口补丁。已开始下一批 `codex/legacy-schedule-drafts`，基线 `6021a6f66`，工作树不变：明确时区、逐类调度语义预演与默认暂停导入，复杂月末/窗口/次数语义不降格，源不修改且新旧均不自动执行。报告目标 `iterations/legacy-schedule-drafts.md`；真实调度启用不在此授权内。
+
+### 第三轮收尾与第四轮（2026-10-28 凌晨）
+
+- C 轮换修复 `1c8e3a8976fd2ca1ab9582e57451523fb92adcb3` 已核实推送、合入 `1a61bfdd0`。A 复核最终 SHA：11 个实现/测试文件与已审快照逐字节一致，5 语恢复指引与新 sid 规则一致；核心 81 项证据沿用，不重复测试。两个已发现的并发/恢复问题关闭，真实服务联调仍未完成。
+- D 发行准备 `20e548fb19f6a65542e60766618ca428f7da63e7` 已核实推送、合入 `863948c6f`。首次同步使用尚未在远端的 `74db8cd45` 作 base 得到 404；改从已验证 `79e378558` 精确重建同一线性提交链后成功，没有改写提交或强推。
+- B 已在 `codex/legacy-schedule-drafts` 继续暂停调度，基线 `6021a6f66`；范围见上段。不要重新派发草稿或再导入同一提交。
+- C 已在干净工作树转入 `codex/bot-runtime-acceptance`，基线 `1a61bfdd0`，承担 V01 的真实 Bot 入口、模型/工具/权限、取消与恢复、停用再启用证据核验，必要小缺陷修复。报告目标 `iterations/bot-runtime-acceptance.md`；不使用真实模型/IM，不重跑已有大测试集充当进展。
+- D 在现有 `codex/release-readiness` 接续 R-DL：参数化桌面允许的分享协议、补真正消费链与旧协议拒绝回归；自有网页/服务未具备的部分保留缺口。下一批单独整合，不改 updater/插件基座或 Mobile。
+- A 最终合同复核后已转入 `codex/account-rollout-preflight`，基线 `1a61bfdd0`：复用既有 CLI 准备离线配置/隔离预检、具体服务影响/灰度/观测/回退方案，报告目标 `iterations/account-rollout-preflight.md`。只用合成配置，不读取本机真实 env 或起实际服务；注册/找回/MFA、生产联调依赖仍登记。
+
+总控已串行接上 4 个绑定共享入口，统一根 0.0.16 / 桌面 0.0.10 与文档；最终检查见 ACCEPTANCE，Git 提交与远端 SHA 以实际核验为准。首轮完整 typecheck 发现测试 `.ts` 导入和 8 个不支持的 `ByRoleOptions.exact`；仅改直接 import 的复查仍有服务内部扩展名错误。最终只在 `--noEmit` 检查命令加 `--allowImportingTsExtensions`，保留服务源码与跨包合同测试，删除无效 exact 选项；未放宽 strict、未排除文件或改运行期配置。相关 39 项已复跑通过，完整 typecheck 以最终日志为准。后续会话不再重复应用入口补丁，接续时先读最新 Git 和台账。

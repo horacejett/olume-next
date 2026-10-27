@@ -1,6 +1,7 @@
 import { LEGACY_OLUME_IMPORT_CHANNEL, type LegacyOlumeImportApi } from '../shared/legacyOlumeImport.js';
 import type { VoiceConversationApi } from '../shared/voiceConversation';
 import { createAccessibilitySupportBridge } from './accessibilitySupport';
+import { createGatewayBindingBridge } from './gatewayBinding';
 import { createWallpaperAssetsBridge } from './wallpaperAssets';
 import type { CompanionImportApi, CompanionImportSelection } from '@cindy/maker-shared/companion-import';
 import { TASK_MIGRATION_LOCAL_CHANNEL } from '@cindy/device-link';
@@ -1077,6 +1078,7 @@ const appearanceSettingsInfo = ipcRenderer.sendSync(
 ) as AppearanceSettings | null;
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  gatewayBinding: createGatewayBindingBridge((channel, ...args) => ipcRenderer.invoke(channel, ...args)),
   legacyOlumeImport: { request: (input) => ipcRenderer.invoke(LEGACY_OLUME_IMPORT_CHANNEL, input) } satisfies LegacyOlumeImportApi,
   modelFavoritesHost: {
     ready: () => ipcRenderer.send(FAVORITE_HOST_READY),
