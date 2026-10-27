@@ -1,3 +1,4 @@
+import { importProviderDraft, listProviderDrafts, changeProviderDraft } from './provider-drafts.js';
 import { randomUUID } from 'node:crypto';
 import type { LegacyImportReply, LegacyImportRequest } from '../../shared/legacyOlumeImport.js';
 import { record, ReadFailure } from './reader.js';
@@ -28,6 +29,11 @@ function request(value: unknown): LegacyImportRequest {
   if (!record(value) || typeof value.action !== 'string')
     throw new ImportFailure('INVALID_REQUEST');
   const fields: Record<string, string[]> = {
+    'list-providers': [],
+    'import-provider': ['token', 'key'],
+    'open-provider': ['id', 'revision'],
+    'undo-provider': ['id', 'revision'],
+    'rename-provider': ['id', 'revision', 'name'],
     choose: [],
     scan: ['token'],
     cancel: ['token'],
@@ -89,6 +95,32 @@ export class LegacyImportController {
         });
         return { ok: true, token };
       }
+      if (message.action === 'list-providers') {
+        const scope = this.host.capture();
+        const providerDrafts = await listProviderDrafts(scope);
+        scope.assertCurrent();
+        return { ok: true, providerDrafts };
+      }
+      if (
+        message.action === 'open-provider' ||
+        message.action === 'undo-provider' ||
+        message.action === 'rename-provider'
+      ) {
+        const scope = this.host.capture();
+        const draft = await changeProviderDraft(
+          scope,
+          message.id,
+          message.revision,
+          message.action,
+          message.action === 'rename-provider' ? message.name : undefined,
+        );
+        scope.assertCurrent();
+        return {
+          ok: true,
+          providerDrafts: [draft],
+          ...(message.action === 'open-provider' ? { providerConfig: draft.candidate.config } : {}),
+        };
+      }
       if (message.action === 'list')
         return { ok: true, receipts: await listImports(this.host.capture()) };
       if (message.action === 'undo')
@@ -120,6 +152,13 @@ export class LegacyImportController {
             JSON.stringify(
               {
                 report: sourcePlan.preview.report,
+                providers: sourcePlan.preview.providers.map((item) => ({
+                  key: item.key,
+                  eligible: item.eligible,
+                  reasons: item.reasons,
+                  omitted: item.omitted,
+                  models: item.models.length,
+                })),
                 chats: sourcePlan.preview.chats.map((item) => ({
                   key: item.key,
                   messages: item.messages,
@@ -139,6 +178,24 @@ export class LegacyImportController {
           );
           selected.scope.assertCurrent();
           return { ok: true };
+        }
+        if (message.action === 'import-provider') {
+          const previous = selected.plan.providers.get(message.key);
+          if (!previous) throw new ImportFailure('INVALID_REQUEST');
+          const current = await prepareSource(selected.root, selected.controller.signal);
+          selected.scope.assertCurrent();
+          const plan = current.providers.get(message.key);
+          if (!plan || plan.identity !== previous.identity || plan.digest !== previous.digest)
+            throw new ImportFailure('SOURCE_CHANGED');
+          const verify = async () => {
+            selected.scope.assertCurrent();
+            await current.reader.verify();
+            selected.scope.assertCurrent();
+            current.reader.check();
+          };
+          const draft = await importProviderDraft(selected.scope, plan, verify);
+          selected.scope.assertCurrent();
+          return { ok: true, providerDrafts: [draft] };
         }
         const previous = selected.plan.chats.get(message.key);
         if (!previous) throw new ImportFailure('INVALID_REQUEST');

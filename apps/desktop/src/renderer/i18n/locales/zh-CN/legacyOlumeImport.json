@@ -1,6 +1,6 @@
 {
-  "title": "旧版 OLume 历史",
-  "description": "将完整的 Chat 历史和已核验附件导入为只读任务。旧版 OLume 可继续运行。",
+  "title": "导入旧版 OLume 数据",
+  "description": "将完整 Chat 历史和已核验附件导入为只读任务，或将渠道配置保存为未启用草稿。旧版 OLume 可继续运行。",
   "copyTitle": "选择旧数据的副本",
   "copyHint": "请先复制旧版 OLume 数据目录，再选择副本。扫描后发现来源变化需重新扫描；不会移动或修复源文件。",
   "choose": "选择副本",
@@ -44,5 +44,47 @@
     "busy": "另一个操作正在使用此导入，请在完成后重试。",
     "failed": "操作未能完成。请检查数据副本和本地存储空间后重试。",
     "overlap": "来源与目标目录重叠。请选择独立的数据副本，或将报告保存到源目录之外。"
+  },
+  "providers": {
+    "title": "旧渠道草稿",
+    "hint": "保留名称、协议、地址和模型清单，保存为未启用草稿。不复制旧凭据、不测试连接。准备好后在连接设置中核对地址并填写新凭据。",
+    "select": "选择渠道",
+    "unnamed": "渠道 {{number}}",
+    "compatible": "可保存为草稿 · Pi 协议仍需核对",
+    "blocked": "需要手动配置",
+    "models": "模型（{{count}}）",
+    "wasOn": "原来已启用",
+    "wasOff": "原来未启用",
+    "omitted": "未保留",
+    "import": "保存所选草稿",
+    "configure": "核对连接设置",
+    "rename": "重命名草稿",
+    "undo": "撤销草稿导入",
+    "name": "草稿名称",
+    "saveName": "保存名称",
+    "undoHint": "撤销只影响未修改的草稿；改名后的草稿和在设置中保存的连接都会保留。模型初始隐藏，之后在模型设置中手动启用。",
+    "reasons": {
+      "version": "仅支持 channels v3。",
+      "invalid": "部分必要字段无效。",
+      "duplicate": "渠道或模型标识重复。",
+      "managed": "托管或非个人渠道不导入。",
+      "oauth": "OAuth 与团队凭据需在供应商设置中重新登录。",
+      "protocol": "暂不支持该协议。",
+      "url": "地址无效或包含鉴权信息、查询参数、片段，已隐藏。",
+      "authReview": "旧鉴权头和 Agent 路由可能不同，请手动核对端点及鉴权方式。",
+      "limit": "模型清单超过导入上限。"
+    },
+    "fields": {
+      "credentials": "凭据 / 请求头 / 环境变量",
+      "activation": "启用状态 / 计费",
+      "modelMetadata": "模型能力与覆盖项",
+      "extraFields": "无法识别的字段"
+    },
+    "states": {
+      "draft": "未启用草稿",
+      "interrupted": "已中断 · 可重新导入",
+      "modified": "已修改草稿",
+      "undone": "已撤销"
+    }
   }
 }

@@ -1,3 +1,4 @@
+import { LegacyOlumeProviderDrafts } from './LegacyOlumeProviderDrafts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
@@ -224,18 +225,26 @@ export function LegacyOlumeImportSection({
               </label>
             ))}
           </fieldset>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              variant="cta"
-              disabled={busy || !selected || !token}
-              onClick={() => token && void run({ action: 'import', token, key: selected })}
-            >
-              {t('import')}
-            </Button>
-            <p className={SETTINGS_ROW_HINT_CLASS}>{t('scope')}</p>
-          </div>
+          {preview.chats.length > 0 && (
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                variant="cta"
+                disabled={busy || !selected || !token}
+                onClick={() => token && void run({ action: 'import', token, key: selected })}
+              >
+                {t('import')}
+              </Button>
+              <p className={SETTINGS_ROW_HINT_CLASS}>{t('scope')}</p>
+            </div>
+          )}
         </section>
       )}
+      <LegacyOlumeProviderDrafts
+        api={api}
+        token={token}
+        candidates={preview?.providers}
+        disabled={busy}
+      />
       {receipts.length > 0 && (
         <section className="space-y-3" aria-label={t('imports')}>
           <h3 className={SETTINGS_SECTION_TITLE_CLASS}>{t('imports')}</h3>

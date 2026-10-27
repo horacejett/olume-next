@@ -1,6 +1,6 @@
 {
-  "title": "Old OLume history",
-  "description": "Import complete Chat history and verified attachments as read-only tasks. Your old OLume installation can keep running.",
+  "title": "Import old OLume data",
+  "description": "Import complete Chat history and verified attachments as read-only tasks, or save channel settings as inactive drafts. Your old OLume installation can keep running.",
   "copyTitle": "Choose a copy of your old data",
   "copyHint": "Copy the old OLume data folder first, then select that copy. Changes detected after scanning require a new scan. Source files are never moved or repaired.",
   "choose": "Choose copy",
@@ -44,5 +44,47 @@
     "busy": "Another operation is using this import. Try again after it finishes.",
     "failed": "The operation could not finish. Verify the data copy and available local storage, then try again.",
     "overlap": "The source and destination overlap. Choose a separate data copy or save the report outside the source folder."
+  },
+  "providers": {
+    "title": "Old channel drafts",
+    "hint": "Keep the name, protocol, address and model list as an inactive draft. No old secrets are copied and no connection is tested. Review the address and enter new credentials in connection settings when ready.",
+    "select": "Select a channel",
+    "unnamed": "Channel {{number}}",
+    "compatible": "Can be saved as a draft · Pi protocol requires review",
+    "blocked": "Requires manual setup",
+    "models": "Models ({{count}})",
+    "wasOn": "Previously on",
+    "wasOff": "Previously off",
+    "omitted": "Not carried over",
+    "import": "Save selected draft",
+    "configure": "Review connection settings",
+    "rename": "Rename draft",
+    "undo": "Undo draft import",
+    "name": "Draft name",
+    "saveName": "Save name",
+    "undoHint": "Undo only affects an unchanged draft. Renamed drafts and connections saved through settings are preserved. Models start hidden; enable them later in model settings.",
+    "reasons": {
+      "version": "Only channels v3 is supported.",
+      "invalid": "Some required fields are invalid.",
+      "duplicate": "Duplicate channel or model identity.",
+      "managed": "Managed or non-personal channels are excluded.",
+      "oauth": "OAuth and team credentials require a new login through provider settings.",
+      "protocol": "The protocol is not supported.",
+      "url": "The address is invalid or contains authentication, query parameters or a fragment; it is not displayed.",
+      "authReview": "The old authentication headers and Agent routing may differ. Review the endpoint and authentication manually.",
+      "limit": "The model list exceeds the import limit."
+    },
+    "fields": {
+      "credentials": "Credentials / headers / environment",
+      "activation": "Activation / billing",
+      "modelMetadata": "Model capabilities and overrides",
+      "extraFields": "Unrecognized fields"
+    },
+    "states": {
+      "draft": "Inactive draft",
+      "interrupted": "Interrupted · import again",
+      "modified": "Edited draft",
+      "undone": "Undone"
+    }
   }
 }

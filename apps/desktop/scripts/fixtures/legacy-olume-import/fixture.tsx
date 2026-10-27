@@ -3,6 +3,7 @@ import { LegacyOlumeImportSettings } from '../../../src/renderer/components/sett
 import { LegacyOlumeImportSection } from '../../../src/renderer/components/settings/LegacyOlumeImportSection';
 import type {
   LegacyImportPreview,
+  LegacyProviderDraft,
   LegacyImportReceipt,
   LegacyImportReply,
   LegacyOlumeImportApi,
@@ -44,6 +45,7 @@ const preview: LegacyImportPreview = {
     },
     bytesRead: 24576,
   },
+  providers: [],
   chats: [
     {
       key: 'chat:1',
@@ -63,11 +65,70 @@ const receipt: LegacyImportReceipt = {
   messages: 24,
   attachments: 3,
 };
+const provider: LegacyProviderDraft = {
+  id: 'legacy-provider-' + 'b'.repeat(32),
+  revision: 'fixture',
+  state: 'draft',
+  candidate: {
+    key: 'provider:1',
+    name: '本地研发 · Local models',
+    protocol: 'openai-chat',
+    baseUrl: 'http://127.0.0.1:8910/v1',
+    eligible: true,
+    reasons: [],
+    omitted: ['credentials', 'activation', 'modelMetadata'],
+    models: [{ id: 'fixture-model', name: 'Synthetic Model', wasEnabled: true }],
+    config: {
+      id: 'legacy-fixture',
+      name: '本地研发 · Local models',
+      runtimes: {
+        pi: {
+          baseUrl: 'http://127.0.0.1:8910/v1',
+          wireProtocol: 'openai-chat',
+          models: [{ id: 'fixture-model', name: 'Synthetic Model', defaultEnabled: false }],
+        },
+      },
+    },
+  },
+};
+if (ctx.case.startsWith('legacy-provider')) {
+  preview.chats = [];
+  preview.providers = [
+    provider.candidate,
+    {
+      key: 'provider:2',
+      name: '团队 OAuth · Team account',
+      models: [],
+      eligible: false,
+      reasons: ['oauth'],
+      omitted: ['credentials', 'activation'],
+    },
+  ];
+}
 let finishScan: ((reply: LegacyImportReply) => void) | undefined;
 const api: LegacyOlumeImportApi = {
   request: async (input) => {
     ctx.data.lastAction = input.action;
     switch (input.action) {
+      case 'list-providers':
+        return { ok: true, providerDrafts: [] };
+      case 'import-provider':
+        return { ok: true, providerDrafts: [provider] };
+      case 'open-provider':
+        return { ok: true, providerConfig: provider.candidate.config };
+      case 'rename-provider':
+        return {
+          ok: true,
+          providerDrafts: [
+            {
+              ...provider,
+              state: 'modified',
+              candidate: { ...provider.candidate, name: input.name },
+            },
+          ],
+        };
+      case 'undo-provider':
+        return { ok: true, providerDrafts: [{ ...provider, state: 'undone' }] };
       case 'list':
         return { ok: true, receipts: [] };
       case 'choose':
@@ -96,6 +157,7 @@ const api: LegacyOlumeImportApi = {
 void mountPage({
   route: '/settings',
   host: {
+    maker: { listProviderPresets: async () => ({ presets: [] }) },
     legacyOlumeImport: api,
     localDb: {
       sessionImport: {

@@ -529,7 +529,7 @@ function slugFromName(name: string): string {
   return slug || `provider-${randomUUID().slice(0, 8)}`;
 }
 
-function parsePayload(value: unknown): ProviderImportDraft {
+export function parseProviderImportPayload(value: unknown): ProviderImportDraft {
   const input = object(value, 'data');
   if (input.kind === 'builtin') {
     exactFields(input, ['kind', 'provider', 'apiKey'], 'data');
@@ -715,7 +715,7 @@ export function createProviderImportDraftFromRest(rest: string): string | null {
   const encoded = params.get('data');
   if (!encoded) return null;
   try {
-    const draft = parsePayload(JSON.parse(decodeBase64Url(encoded)));
+    const draft = parseProviderImportPayload(JSON.parse(decodeBase64Url(encoded)));
     if (draft.kind === 'custom' && draft.config.auth?.method === 'oauth') {
       const discovery = draft.config.auth.oauth?.modelsDiscoveryUrl;
       if (discovery) {

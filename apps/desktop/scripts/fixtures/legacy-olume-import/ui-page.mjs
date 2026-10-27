@@ -7,6 +7,13 @@ export default {
   notCovered:
     'Native directory/save dialogs, Electron renderer trust, owner switching and SQLite are covered separately by synthetic main tests; real old-user data and live services are not used',
   cases: {
+    'legacy-provider-flow': {
+      about: 'Inactive provider drafts and the existing connection editor',
+    },
+    'legacy-provider-narrow': {
+      about: 'Provider drafts in a narrow settings view',
+      viewport: { width: 390, height: 1000 },
+    },
     'settings-entry': {
       about: 'Reach the legacy importer from the existing import settings selector',
     },
@@ -21,6 +28,25 @@ export default {
     if (ui.case === 'settings-entry')
       await page.getByRole('button', { name: await t('title'), exact: true }).click();
     await page.getByRole('button', { name: await t('choose'), exact: true }).click();
+    if (ui.case.startsWith('legacy-provider')) {
+      await page.getByText('本地研发 · Local models', { exact: true }).waitFor();
+      assert.equal(await page.getByRole('radio').nth(1).isEnabled(), false);
+      await ui.capture('provider-candidates');
+      await page.getByRole('button', { name: await t('providers.import'), exact: true }).click();
+      await page
+        .getByRole('button', { name: await t('providers.configure'), exact: true })
+        .waitFor();
+      await ui.capture('provider-draft');
+      await page.getByRole('button', { name: await t('providers.configure'), exact: true }).click();
+      await page.locator('input[value="本地研发 · Local models"]').waitFor();
+      await ui.capture('provider-editor');
+      await page
+        .getByRole('button', { name: await ui.t('settings.providers.custom.cancel'), exact: true })
+        .click();
+      await page.getByRole('button', { name: await t('providers.undo'), exact: true }).click();
+      await ui.capture('provider-undone');
+      return;
+    }
     if (ui.case === 'cancel') {
       await page.getByRole('button', { name: await t('cancel'), exact: true }).click();
       await page.getByRole('alert').waitFor();
