@@ -1,0 +1,27 @@
+import desktop from '../../../apps/desktop/eslint.config.mjs';
+
+export default [
+  ...desktop,
+  {
+    files: ['plugins/olume-meetings/*.js'],
+    languageOptions: {
+      globals: Object.fromEntries(
+        [
+          'document',
+          'crypto',
+          'btoa',
+          'URL',
+          'Audio',
+          'fetch',
+          'AbortController',
+          'BroadcastChannel',
+          'setTimeout',
+          'clearTimeout',
+          'setInterval',
+          'clearInterval',
+          'cindy',
+        ].map((name) => [name, 'readonly']),
+      ),
+    },
+  },
+];

@@ -1,0 +1,254 @@
+import { ACCEPT, readAudio } from './audio.js';
+import { CHANNEL, client } from './bridge.js';
+import { words } from './locale.js';
+
+/** @typedef {import('./.types/contracts').Meeting} Meeting */
+/** @template {HTMLElement} T @param {string} id @returns {T} */
+function element(id) {
+  return /** @type {T} */ (document.getElementById(id));
+}
+/** @type {HTMLInputElement} */ const file = element('file');
+/** @type {HTMLAudioElement} */ const audio = element('audio');
+/** @type {HTMLDialogElement} */ const confirmation = element('confirmation');
+const channel = new BroadcastChannel(CHANNEL);
+const request = client(channel);
+let locale = 'en';
+let t = words(locale);
+/** @type {Meeting[]} */ let meetings = [];
+/** @type {Meeting | undefined} */ let selected;
+/** @type {{ id: string; controller: AbortController; dispatched: boolean } | undefined} */ let job;
+let busy = false;
+let loaded = false;
+let hasMore = false;
+let noticeKey = '';
+
+/** @param {string} key */
+function translate(key) {
+  return t[/** @type {keyof typeof t} */ (key)] || t.storageError;
+}
+/** @param {string} key @param {boolean} [error] */
+function notice(key, error = false) {
+  noticeKey = key;
+  element('notice').hidden = !key;
+  element('notice').textContent = key ? translate(key) : '';
+  element('notice').dataset.error = String(error);
+}
+/** @param {unknown} error */
+function showError(error) {
+  notice(error instanceof Error ? error.message : 'storageError', true);
+}
+/** @param {number} seconds */
+function duration(seconds) {
+  const total = Math.floor(seconds);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+/** @param {number} time */
+function date(time) {
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(time);
+}
+
+function renderList() {
+  element('empty').hidden = !loaded || meetings.length > 0;
+  element('loading').hidden = loaded;
+  element('more').hidden = !hasMore;
+  element('list').replaceChildren(
+    ...meetings.map((meeting) => {
+      const li = document.createElement('li');
+      const button = document.createElement('button');
+      button.className = 'record';
+      button.setAttribute('aria-current', String(meeting.hash === selected?.hash));
+      const title = document.createElement('span');
+      title.textContent = meeting.title;
+      const meta = document.createElement('span');
+      meta.className = 'meta';
+      meta.textContent = `${date(meeting.createdAt)} · ${duration(meeting.duration)} · ${t.notTranscribed}`;
+      button.append(title, meta);
+      button.onclick = () => {
+        selected = meeting;
+        renderList();
+        renderDetail();
+      };
+      li.append(button);
+      return li;
+    }),
+  );
+}
+
+function renderDetail() {
+  const meeting = selected;
+  element('placeholder').hidden = Boolean(meeting);
+  element('detail').hidden = !meeting;
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+  element('audio-error').hidden = true;
+  if (!meeting) return;
+  element('detail-title').textContent = meeting.title;
+  const fields = [
+    [t.originalName, meeting.originalName],
+    [t.duration, duration(meeting.duration)],
+    [t.size, `${(meeting.bytes / 1024 / 1024).toFixed(2)} MiB`],
+    [t.importedAt, date(meeting.createdAt)],
+  ];
+  element('metadata').replaceChildren(
+    ...fields.flatMap(([label, value]) => {
+      const dt = document.createElement('dt');
+      dt.textContent = label;
+      const dd = document.createElement('dd');
+      dd.textContent = value;
+      return [dt, dd];
+    }),
+  );
+  element('record-state').textContent = translate(meeting.state);
+  audio.hidden = meeting.state !== 'ready';
+  if (meeting.state === 'ready') audio.src = `/media/${meeting.hash}${meeting.ext}`;
+  audio.setAttribute('aria-label', meeting.title);
+}
+
+/** @param {boolean} value */
+function setBusy(value) {
+  busy = value;
+  for (const id of ['choose', 'refresh', 'delete', 'more']) {
+    /** @type {HTMLButtonElement} */ (element(id)).disabled = value;
+  }
+  element('progress').hidden = !job;
+  /** @type {HTMLButtonElement} */ (element('cancel')).disabled = Boolean(
+    job?.controller.signal.aborted,
+  );
+}
+
+/** @param {boolean} [append] */
+async function reload(append = false) {
+  const result = /** @type {Meeting[]} */ (await request('list', append ? meetings.length : 0));
+  meetings = append ? [...meetings, ...result] : result;
+  hasMore = result.length === 50;
+  loaded = true;
+  if (selected)
+    selected =
+      meetings.find((meeting) => meeting.hash === selected?.hash) ||
+      /** @type {Meeting | undefined} */ (await request('detail', selected.hash));
+  renderList();
+  renderDetail();
+}
+
+function renderLocale() {
+  document.documentElement.lang = locale;
+  document.title = t.title;
+  element('choose').title = t.limit;
+  document.querySelectorAll('[data-text]').forEach((node) => {
+    node.textContent = translate(/** @type {HTMLElement} */ (node).dataset.text || '');
+  });
+  if (noticeKey) element('notice').textContent = translate(noticeKey);
+  renderList();
+  renderDetail();
+}
+
+async function loadLocale() {
+  const response = await fetch('/app-context');
+  if (!response.ok) throw new Error('hostUnavailable');
+  const data = await response.json();
+  const next = data.context?.locale;
+  locale = ['en', 'zh-CN', 'zh-TW', 'ja', 'ko'].includes(next) ? next : 'en';
+  t = words(locale);
+  renderLocale();
+}
+
+file.accept = ACCEPT;
+element('choose').onclick = () => {
+  if (!busy) file.click();
+};
+file.onchange = async () => {
+  const chosen = file.files?.[0];
+  file.value = '';
+  if (!chosen || busy) return;
+  job = { id: crypto.randomUUID(), controller: new AbortController(), dispatched: false };
+  const current = job;
+  notice('');
+  setBusy(true);
+  try {
+    const input = await readAudio(chosen, current.controller.signal);
+    current.dispatched = true;
+    const result = /** @type {{ meeting: Meeting; duplicate: boolean }} */ (
+      await request('import', input, current.id, current.controller.signal)
+    );
+    selected = result.meeting;
+    notice(result.duplicate ? 'duplicate' : 'saved');
+  } catch (error) {
+    // 只有宿主明确清理完成才显示已取消；写入或释放失败必须保留可恢复错误。
+    if (!current.dispatched && current.controller.signal.aborted) notice('cancelled');
+    else if (error instanceof Error && error.message === 'cancelled') notice('cancelled');
+    else showError(error);
+  } finally {
+    job = undefined;
+    try {
+      await reload();
+    } catch (error) {
+      showError(error);
+    }
+    setBusy(false);
+  }
+};
+element('cancel').onclick = () => {
+  if (!job) return;
+  job.controller.abort();
+  setBusy(true);
+};
+element('refresh').onclick = async () => {
+  notice('');
+  setBusy(true);
+  try {
+    await loadLocale();
+    await reload();
+  } catch (error) {
+    showError(error);
+  } finally {
+    setBusy(false);
+  }
+};
+element('more').onclick = async () => {
+  setBusy(true);
+  try {
+    await reload(true);
+  } catch (error) {
+    showError(error);
+  } finally {
+    setBusy(false);
+  }
+};
+element('delete').onclick = () => {
+  if (!selected || busy) return;
+  element('delete-name').textContent = selected.title;
+  confirmation.returnValue = '';
+  confirmation.showModal();
+};
+confirmation.onclose = async () => {
+  if (confirmation.returnValue !== 'delete' || !selected) return;
+  const hash = selected.hash;
+  setBusy(true);
+  try {
+    await request('delete', hash);
+    selected = undefined;
+    notice('deleted');
+  } catch (error) {
+    showError(error);
+  } finally {
+    try {
+      await reload();
+    } catch (error) {
+      showError(error);
+    }
+    setBusy(false);
+  }
+};
+audio.onerror = () => {
+  if (!audio.hasAttribute('src')) return;
+  element('audio-error').hidden = false;
+  element('audio-error').textContent = t.playbackError;
+};
+channel.addEventListener('message', (event) => {
+  if (event.data?.type === 'locale-changed') void loadLocale().catch(showError);
+});
+renderLocale();
+void loadLocale()
+  .then(() => reload())
+  .catch(showError);
