@@ -350,7 +350,7 @@ it("离线配置检查、加密备份与恢复保留身份资料，且不复活�
   const sessions = createSessions({ ...storeOptions, store: opened.store, signingKey: key, issuer });
   const pair = await sessions.issue(await sessions.register(account), "device");
   const { session } = await sessions.authenticate(pair.accessToken);
-  await sessions.updateDisplayName(session.id, "独立名称");
+  await sessions.updateProfile(session.id, { displayName: "独立名称" });
   const expected = opened.store.read();
   const backup = path.join(directory, "offline-backup.enc");
   expect(() => runOperation(["backup", backup], env)).toThrow();

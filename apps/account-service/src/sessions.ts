@@ -20,6 +20,11 @@ import {
 
 import { ensureDeployment } from "./state-migration.ts";
 
+interface ProfilePatch {
+  displayName?: string;
+  avatarUrl?: string;
+}
+
 export const digest = (value: string): string =>
   createHash("sha256").update(value).digest("base64url");
 export const secret = (): string => randomBytes(32).toString("base64url");
@@ -277,14 +282,18 @@ export function createSessions(options: {
         session.inferenceToken = `olume_${secret()}`;
       });
     },
-    async updateDisplayName(sessionId: string, displayName: string) {
+    async updateProfile(sessionId: string, patch: ProfilePatch, signal?: AbortSignal) {
       return store.transaction((state) => {
         const session = requireSession(state, sessionId);
+        if (signal?.aborted) throw new ServiceError("USER_CANCELLED", 409);
         const account = state.accounts[session.accountId];
         if (account.membership.kind !== "personal")
           throw new ServiceError("PROFILE_NOT_SUPPORTED", 403);
-        account.membership.displayName = displayName;
-        account.displayNameSet = true;
+        if (patch.displayName !== undefined) {
+          account.membership.displayName = patch.displayName;
+          account.displayNameSet = true;
+        }
+        if (patch.avatarUrl !== undefined) account.membership.avatarUrl = patch.avatarUrl;
         return account.membership;
       });
     },
