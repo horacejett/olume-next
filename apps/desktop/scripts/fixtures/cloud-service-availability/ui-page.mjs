@@ -15,11 +15,25 @@ export default {
   cases: {
     default: { about: 'Unconfigured login with local-use alternative' },
     profile: { about: 'Profile save denied, draft retained and reason visible' },
+    'profile-name': { about: 'Display name saves independently; avatar operations disabled' },
+    'profile-missing': { about: 'No account service, profile stays readable with editing disabled' },
     billing: { about: 'Unavailable billing with no payment or retry actions' },
   },
   async check(page, ui) {
     const kind = await page.evaluate(() => window.__uiPage.ctx.case);
-    if (kind === 'profile') {
+    if (kind === 'profile-name') {
+      await page.getByRole('textbox').fill('Display Name');
+      assert.equal(await page.getByRole('button', { name: await ui.t('settings.userProfile.edit.changeAvatar'), exact: true }).isDisabled(), true);
+      await page.getByText(await ui.t('cloudServiceAvailability.avatarUnavailable'), { exact: true }).waitFor();
+      await ui.capture('name-ready');
+      await page.getByRole('button', { name: await ui.t('settings.userProfile.edit.save'), exact: true }).click();
+      await page.waitForFunction(() => window.__uiPage.ctx.data.closed === true);
+      assert.deepEqual(await page.evaluate(() => window.__uiPage.ctx.data.saved), { name: 'Display Name', avatar: { type: 'keep' } });
+    } else if (kind === 'profile-missing') {
+      await page.getByText(await ui.t('cloudServiceAvailability.profileNotConfigured'), { exact: true }).waitFor();
+      assert.equal(await page.getByRole('textbox').isDisabled(), true);
+      assert.equal(await page.getByRole('button', { name: await ui.t('settings.userProfile.edit.save'), exact: true }).isDisabled(), true);
+    } else if (kind === 'profile') {
       await page.getByRole('textbox').fill('Local draft');
       await page.getByRole('button', { name: await ui.t('settings.userProfile.edit.save'), exact: true }).click();
       await page.getByText(await ui.t('cloudServiceAvailability.profileUnavailable'), { exact: true }).waitFor();

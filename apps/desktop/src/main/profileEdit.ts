@@ -12,7 +12,7 @@
  */
 
 import { throwIpcError } from './utils/ipcValidate';
-import { requireAppCapability } from './appCapabilities.js';
+import { getAppCapabilities, requireAppCapability } from './appCapabilities.js';
 
 // ── 常量 ────────────────────────────────────────────────────────────────────
 
@@ -23,7 +23,7 @@ export const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
  * 所以源图可以放宽到常见手机原片(4800 万像素 JPEG 可达 10MB+)。
  */
 export const AVATAR_SOURCE_MAX_BYTES = 20 * 1024 * 1024;
-/** 显示名长度上限(码点数;服务端上限 100,客户端收紧到 40 保持既有体验)。 */
+/** 显示名长度上限(码点数;账户服务上限 80 UTF-16 单元，客户端保留 40 码点)。 */
 export const NAME_MAX_LENGTH = 40;
 
 /**
@@ -60,7 +60,7 @@ export const AVATAR_UPLOAD_MAX_EDGE_PX = 512;
 
 export interface ProfileEditDeps {
   /** 注入已实现资料写入合同的宿主；生产缺省按 OLUME 能力判断。 */
-  requireProfileWrite?(): void;
+  requireProfileWrite?(field: 'displayName' | 'avatar'): void;
   /** 当前登录用户 id;未登录 null。 */
   getCurrentUserId(): string | null;
   /**
@@ -103,6 +103,8 @@ export interface ProfileEditDeps {
 export interface ProfileEditState {
   name: string;
   avatarUrl: string | null;
+  canEditDisplayName: boolean;
+  canEditAvatar: boolean;
 }
 
 export interface ChooseAvatarResult {
@@ -148,6 +150,11 @@ function requireSameAccount(deps: ProfileEditDeps, accountScope: string): void {
   if (deps.getAccountScopeKey() !== accountScope) {
     throwIpcError('PRECONDITION_FAILED', 'account changed while saving profile');
   }
+}
+
+function requireProfileField(deps: ProfileEditDeps, field: 'displayName' | 'avatar'): void {
+  if (deps.requireProfileWrite) deps.requireProfileWrite(field);
+  else requireAppCapability(field === 'displayName' ? 'canEditCloudDisplayName' : 'canEditCloudAvatar');
 }
 
 function parseAvatarAction(value: unknown): AvatarAction | null {
@@ -227,7 +234,13 @@ export function getProfileEditState(deps: ProfileEditDeps): ProfileEditState {
   requireUserId(deps);
   const profile = deps.getServerProfile();
   if (!profile) throwIpcError('PRECONDITION_FAILED', 'not logged in');
-  return { name: profile.name, avatarUrl: profile.avatar };
+  const capabilities = getAppCapabilities();
+  return {
+    name: profile.name,
+    avatarUrl: profile.avatar,
+    canEditDisplayName: capabilities.canEditCloudDisplayName,
+    canEditAvatar: capabilities.canEditCloudAvatar,
+  };
 }
 
 /**
@@ -237,6 +250,7 @@ export function getProfileEditState(deps: ProfileEditDeps): ProfileEditState {
  */
 export async function chooseAvatarFile(deps: ProfileEditDeps): Promise<ChooseAvatarResult> {
   requireUserId(deps);
+  requireProfileField(deps, 'avatar');
   const filePath = await deps.showAvatarOpenDialog();
   if (!filePath) return { canceled: true };
   const mime = avatarMimeForPath(filePath);
@@ -299,13 +313,16 @@ export async function updateProfile(
   if ([...trimmedName].length > NAME_MAX_LENGTH) {
     throwIpcError('INVALID_PARAMS', `name exceeds ${NAME_MAX_LENGTH} characters`);
   }
+  if (/[\u0000-\u001f\u007f]/.test(trimmedName)) {
+    throwIpcError('INVALID_PARAMS', 'name contains control characters');
+  }
   const nextDisplayName =
     trimmedName !== '' && trimmedName !== profile.name ? trimmedName : undefined;
 
   // 未变更仍可读取和关闭现有资料；真实写入必须在上传任何字节前确认合同可用。
   if (nextDisplayName === undefined && avatarAction.type === 'keep') return { ok: true };
-  if (deps.requireProfileWrite) deps.requireProfileWrite();
-  else requireAppCapability('canEditCloudProfile');
+  if (nextDisplayName !== undefined) requireProfileField(deps, 'displayName');
+  if (avatarAction.type !== 'keep') requireProfileField(deps, 'avatar');
 
   // ── 头像收敛(set 时先直传 OSS 拿公开地址) ──
   let nextAvatarUrl: string | null | undefined;
@@ -354,9 +371,10 @@ export async function updateProfile(
     ...(nextDisplayName !== undefined ? { displayName: nextDisplayName } : {}),
     ...(nextAvatarUrl !== undefined ? { avatarUrl: nextAvatarUrl } : {}),
   });
+  requireSameAccount(deps, accountScope);
   if (!patched.ok) {
     throwIpcError(
-      'PROFILE_UPDATE_FAILED',
+      patched.code === 'UNSUPPORTED_CAPABILITY' ? 'UNSUPPORTED_CAPABILITY' : 'PROFILE_UPDATE_FAILED',
       `profile patch failed status=${patched.status} code=${patched.code ?? '<none>'}`,
     );
   }

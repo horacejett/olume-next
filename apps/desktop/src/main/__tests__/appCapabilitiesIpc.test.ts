@@ -40,6 +40,7 @@ describe('requireAppCapability IPC errors', () => {
     };
     expect(getAppCapabilities()).toMatchObject({
       canUseCindyAccountServices: true, canUseCindyGateway: true,
+      canEditCloudDisplayName: true, canEditCloudAvatar: false, canEditCloudProfile: false,
       canUseDeviceLink: false, canUseSkillHubCloud: false,
       canUseCindyOAuthBroker: false, canUseCindyHeartbeat: false,
     });

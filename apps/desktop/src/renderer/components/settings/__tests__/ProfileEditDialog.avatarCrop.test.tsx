@@ -12,9 +12,10 @@ const image = vi.hoisted(() => ({
 }));
 const toastError = vi.hoisted(() => vi.fn());
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
-}));
+vi.mock('react-i18next', () => {
+  const t = (key: string) => key;
+  return { useTranslation: () => ({ t }) };
+});
 vi.mock('@/lib/toast', () => ({ toast: { error: toastError } }));
 vi.mock('../avatarCropImage', () => image);
 
@@ -54,7 +55,7 @@ let objectUrlCount = 0;
 beforeEach(() => {
   source = makeSource();
   objectUrlCount = 0;
-  api.profileGetState.mockResolvedValue({ name: 'Dash', avatarUrl: 'https://cdn.example/old.png' });
+  api.profileGetState.mockResolvedValue({ name: 'Dash', avatarUrl: 'https://cdn.example/old.png', canEditDisplayName: true, canEditAvatar: true });
   api.profileChooseAvatar.mockResolvedValue({
     canceled: false,
     previewDataUrl: 'data:image/jpeg;base64,AAAA',
@@ -97,6 +98,47 @@ afterEach(() => {
 });
 
 describe('ProfileEditDialog 头像调整', () => {
+  it('仅显示名可用时禁用头像选择与清除，仍可保存改名', async () => {
+    api.profileGetState.mockResolvedValue({ name: 'Dash', avatarUrl: 'https://cdn.example/old.png', canEditDisplayName: true, canEditAvatar: false });
+    const { onOpenChange } = renderDialog();
+    const name = await screen.findByRole('textbox');
+    expect(screen.getByText('cloudServiceAvailability.avatarUnavailable')).toBeTruthy();
+    for (const action of ['changeAvatar', 'choosePreset', 'resetAvatar']) {
+      const button = screen.getByRole('button', { name: `settings.userProfile.edit.${action}` }) as HTMLButtonElement;
+      expect(button.disabled).toBe(true);
+      fireEvent.click(button);
+    }
+    expect(api.profileChooseAvatar).not.toHaveBeenCalled();
+    fireEvent.change(name, { target: { value: 'Changed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'settings.userProfile.edit.save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(api.profileUpdate).toHaveBeenCalledWith({ name: 'Changed', avatar: { type: 'keep' } });
+  });
+
+  it('服务未配置时说明原因且禁止编辑/保存', async () => {
+    api.profileGetState.mockResolvedValue({ name: 'Dash', avatarUrl: null, canEditDisplayName: false, canEditAvatar: false });
+    renderDialog();
+    expect((await screen.findByRole('textbox') as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText('cloudServiceAvailability.profileNotConfigured')).toBeTruthy();
+    const save = screen.getByRole('button', { name: 'settings.userProfile.edit.save' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true); fireEvent.click(save);
+    expect(api.profileUpdate).not.toHaveBeenCalled();
+  });
+
+  it('显示名保存失败时保留草稿并允许重试', async () => {
+    api.profileGetState.mockResolvedValue({ name: 'Dash', avatarUrl: null, canEditDisplayName: true, canEditAvatar: false });
+    api.profileUpdate.mockRejectedValueOnce(new Error('[PROFILE_UPDATE_FAILED] offline'));
+    const { onOpenChange } = renderDialog();
+    const name = await screen.findByRole('textbox');
+    fireEvent.change(name, { target: { value: 'Retained draft' } });
+    fireEvent.click(screen.getByRole('button', { name: 'settings.userProfile.edit.save' }));
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('settings.userProfile.edit.saveFailed'));
+    expect((name as HTMLInputElement).value).toBe('Retained draft');
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    fireEvent.click(screen.getByRole('button', { name: 'settings.userProfile.edit.save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
   it('从头像库选择后进入既有裁剪，取消不上传也不打开系统选图', async () => {
     vi.stubGlobal('Image', class {
       src = '';

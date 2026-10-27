@@ -17032,6 +17032,9 @@
     "loginTitle": "登录服务尚未配置",
     "localAlternative": "你仍可在本机使用伙伴和自配模型。",
     "profileUnavailable": "云端资料保存尚未开通。你的修改未保存，原有资料不受影响。",
-    "billingTitle": "账单与支付服务尚未开通"
+    "billingTitle": "账单与支付服务尚未开通",
+    "profileNotConfigured": "账户资料服务尚未配置，暂时无法修改资料。",
+    "avatarUnavailable": "头像更换与清除暂未开放。",
+    "displayNameSync": "显示名保存到账户服务后，会同步到你的其他设备。"
   }
 }

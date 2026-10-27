@@ -17032,6 +17032,9 @@
     "loginTitle": "登入服務尚未設定",
     "localAlternative": "你仍可在本機使用夥伴和自訂模型。",
     "profileUnavailable": "雲端個人資料儲存尚未開通。你的修改未儲存，原有資料不受影響。",
-    "billingTitle": "帳單與付款服務尚未開通"
+    "billingTitle": "帳單與付款服務尚未開通",
+    "profileNotConfigured": "帳戶資料服務尚未設定，暫時無法修改資料。",
+    "avatarUnavailable": "暫不支援更換或清除頭像。",
+    "displayNameSync": "顯示名稱儲存至帳戶服務後，會同步到你的其他裝置。"
   }
 }

@@ -20,6 +20,8 @@
 
 ## 第一阶段交付与边界
 
+阶段提交：`86e8b867f`（DCO Signed-off-by；未推送，由总控整合）。桌面类型检查已通过；后续显示名变更仅定向验证，最终全量类型检查由总控汇合后统一执行。
+
 本阶段已完成 27 类服务出站清单、空地址保护、三处服务不可用提示和六条离线组合链。账户服务专项随后提供仅显示名的 PATCH 合同；下一阶段按总控指令拆分显示名与头像能力，不将资料整体开关打开。
 
 补充源码映射（均基于上述锁定上游）：
@@ -57,7 +59,7 @@
 | --- | --- | --- | --- | --- |
 | S01 登录/续期/退出 | `authApiBaseUrl`；登录页、冷启动恢复、到期刷新、显式退出 | 设备标识、PKCE code/verifier、token；浏览器表单由账户服务处理密码 | 保留 auth-client 原合同；缺失时桌面返回 UNSUPPORTED_CAPABILITY，不创建请求；内部旧 apiFetch 返回失败且不联网 | `D/main/authManager.ts` → `authServiceClient.ts` → `P/auth-client/src/client.ts`；新增配置/错误用例与组合链 |
 | S02 注册/找回/MFA/SSO/删除 | 同 auth；仅服务返回可用方式或用户显式动作 | 邮箱/电话、组织、验证码、删除挑战、授权票据 | 客户端分支继承，首版账户服务没有完整这些能力；缺 auth 同 S01，不能把有登录当作已开通 | `authManager`、`auth-client/types`；本批不新增合同，服务 not-started |
-| S03 资料编辑 | auth PATCH 与 OSS；点击保存 | 昵称、头像内容、账户 token | main `canEditCloudProfile=false` 拒绝变更；无变更仍成功；新增 UI 说明未保存并保留草稿 | `ProfileEditDialog` → `profileEdit` → `ossPublicUpload`；UI/main 回归 |
+| S03 资料编辑 | auth PATCH 与 OSS；点击保存 | 昵称、头像内容、账户 token | 第二阶段仅 auth 配置就绪时允许显示名；头像上传/清除恒关闭且不碰 OSS；无变更零请求。UI 分别提示，失败保留草稿 | `ProfileEditDialog` → `profileEdit` → `ossPublicUpload`；UI/main 回归 |
 | S04 托管文本模型 | model-access credentials/rotate，然后服务返回的推理 endpoint；登录/重试/运行 | 账户 token；推理发送用户选择的消息/工具上下文和推理 key | 必须按 owner 配对 key+endpoint；缺服务变 unsupported，不重试空地址；无旧上游推理回退 | `model-access/index/credentialsSync/credentialsStore/effectiveEndpoint` → `maker-host/provider-route`；真实同步入口组合链 |
 | S05 账户模型目录 | model-access `/models?schemaVersion=5`；凭据就绪/聚焦/显式刷新 | token、schema 和能力协商 header | v5 解析、同账号 LKG、空成功清空；换 owner 作废旧结果；无地址 API 前短路 | `index` → `modelsSyncRefresh` → `model-providers/modelAccessValidator`；组合链及原合同测试 |
 | S06 公共模型 Registry | model-access `/api/model-catalog/catalog`；供应商目录刷新 | schema/媒体/本地运行时能力、ETag | 随包目录/LKG/用户覆盖保留；没有 URL 不从上游默认主机取目录 | `maker-host/createDesktopProviderService` → `P/model-providers/src/source.ts`；静态消费核验，真实网络未测 |
@@ -75,7 +77,7 @@
 | S18 OAuth broker | `oauthBrokerApiBaseUrl`；可信插件发起授权/refresh/撤销 | OAuth code/verifier、scope、账户 token；本地 client secret 仍按原边界 | capability 与 API 空址检查；自配 OAuth/供应商订阅是另一条用户选择路径 | `cindy-brain/ghostOauthFlow/ghostOauthBroker`、`authManager`；原 broker 回归 |
 | S19 托管语音 | `voiceApiBaseUrl`；用户语音输入→session ticket→WS/refine | 语言/供应商、ticket、音频；润色正文与上下文 | 缺址在票据前拒绝，不刷新 token；已配置保留 ticket/旧服务 refiner 回退 | `voice-input/CindyVoiceSessionClient` → `voice-input-core`；新增空址+原语音合同 |
 | S20 自配 ASR/TTS/媒体 | 用户模型/Invocation Guide 地址；用户语音/生成 | 音频、文本、提示词、选定文件及供应商 key | 独立于 OLUME 托管语音；保留用户显式通道；文本网关不虚构音视频路由 | `LiteLlmTranscriptionProvider`、`RealtimeAsrWebSocketProvider`、`cindy-proxy-media`；本批不请求真实服务 |
-| S21 公开头像 OSS | `ossApiBaseUrl` presign 后 PUT；保存头像/发布 actor | MIME/大小、头像字节、公开 key | 缺址在读取 token/发请求前拒绝；资料写入当前被 main 禁用 | `ossPublicUpload`、`profileEdit`、`chatServer.publishActorProfile`；上一批真实函数回归 |
+| S21 公开头像 OSS | `ossApiBaseUrl` presign 后 PUT；保存头像/发布 actor | MIME/大小、头像字节、公开 key | 缺址在读取 token/发请求前拒绝；头像写入当前被 main 禁用，显示名不经过 OSS | `ossPublicUpload`、`profileEdit`、`chatServer.publishActorProfile`；上一批真实函数回归 |
 | S22 桌面更新/CDN资源 | `cdnBaseUrl`（支持显式构建覆盖）；检查更新/下载运行时/用户壁纸与声纹模型 | 平台/架构/版本查询、下载 Range；不含聊天正文 | 本批 manifest 空址不请求；壁纸先用哈希校验缓存，声纹模型缺 CDN 报不可用；不恢复上游地址 | `manifestService` → `updateService/downloader/agent-binaries`；`wallpaper-video`、`speakerModelStore`；清单合同测试，未打包/安装 |
 | S23 Mobile 整包/OTA | mobileUpdateBaseUrl 或原生构建注入 Expo/self-host URL；移动更新 | 平台/runtime/channel、更新元数据；下载资源 | 桌面清单关闭不等于原生 OTA 关闭；self-host 原生启动联网关闭，EAS 目标由构建注入；移动独立 blocked | `M/update/otaRequestCoordinator`、`apps/mobile/app.config.js`；仅静态，未改原生指纹 |
 | S24 反馈/日志 | githubApiBaseUrl；反馈确认；日志构建期 SLS 目标 | issue 内容/诊断由用户确认；日志仅白名单与脱敏字段+版本/设备等元数据 | GitHub API 空址短路；日志没有合法构建目标或同意则不采集/发送，无其他目标回退；本地诊断保存独立 | `github-issue/index/myIssuesRuntime`、`log-upload/{index,logUploadTarget,consentGate,uploadRunner,collect,redact}`；原日志目标/runner 回归 |
@@ -83,4 +85,57 @@
 | S26 心跳/TapDB/诊断 | heartbeatUrl；云认证周期；TapDB SDK 入口永久停用 | 心跳 uid/platform/version；TapDB 无输出 | 心跳空址不创建 client/timer，owner/realm/endpoint 切换作废旧回调；BRAND_ANALYTICS_ENABLED 固定 false，不因同意或服务部署启用 | `heartbeatService`、`P/heartbeat-client`、renderer/mobile TapDB guard；原禁用回归 |
 | S27 工具/模型下载、外部浏览器 | npm/GitHub/Hugging Face/Ollama/用户指定服务；按工具安装、模型或网页操作 | 下载元数据；用户明确提交的平台凭证、网页或工具参数 | 保留必要业务网络和既有下载校验；不能声称整个应用离线；无全局阻断或改写用户 URL | `managed-tools/downloader`、`local-model-runtime`、`maker-remote-ssh`、harness/plugin outbound；静态边界，未执行外站验收 |
 
-实施状态：S01/S03/S04/S05/S08/S09/S12/S14/S16/S19/S21/S22/S26 的本批或上一批边界为 `adapted-port`；资料/账单禁用、TapDB 永久关闭为 `intentional-divergence`。其他原客户端行为保留 `direct-port`（不代表后端已实现）；尚无后端的服务保持 `not-started`，真实部署、Mobile/跨平台验收保持 `blocked`。原始服务报告是历史快照，本记录只更新本次边界结论。
+实施状态：S01/S03/S04/S05/S08/S09/S12/S14/S16/S19/S21/S22/S26 的本批或上一批边界为 `adapted-port`；头像/账单禁用、TapDB 永久关闭为 `intentional-divergence`。其他原客户端行为保留 `direct-port`（不代表后端已实现）；尚无后端的服务保持 `not-started`，真实部署、Mobile/跨平台验收保持 `blocked`。原始服务报告是历史快照，本记录只更新本次边界结论。
+
+
+## 第二阶段：显示名与头像独立能力
+
+2026-10-27 总控追加授权：接通账户服务专项的个人显示名 PATCH，头像不随之开放。合同只读自账户专项 commit `7997733db7cabdcbd730e1cf7a3fee17329e7163`，`apps/account-service/src/service.ts` 的 `PATCH /api/me/profile` 与 `sessions.ts:updateDisplayName`。请求严格 `{ displayName }`，返回 `{ membership }`；显示名由独立账户持久化，不能直接把网关昵称或头像接口当成该合同。未 cherry-pick 账户服务代码，也未连接任何线上服务。
+
+### 实际实施和源码映射
+
+| 行为 | 锁定上游 → OLUME 源码 | 状态与验证 |
+| --- | --- | --- |
+| 字段独立能力 | `main/appCapabilities.ts` → 同文件 | `adapted-port`。新增 `canEditCloudDisplayName`（cloud、owner 稳定、auth 端点非空）；`canEditCloudAvatar=false`；原 `canEditCloudProfile` 保持 false，不作为总开关启用 |
+| 读取资料/保存显示名/拒绝头像 | `main/profileEdit.ts` → 同文件 | `adapted-port`。读取结果带两个能力；文件选择、上传和 PATCH 前按字段检查；控制字符/40 码点约束；头像混入改名整次拒绝，不部分保存；等待 PATCH 后再查 owner |
+| auth 请求与会话更新 | `main/authManager.ts:apiFetch/updateServerProfile` → 同函数 | `adapted-port`。仅允许支持的字段；复用真实 HTTP 入口与 membership schema；缺省头像保持原值；先持久化再广播，等待前后校验 scope/epoch；旧 401 不使新账号失效；无效/跨账户响应不冒充保存成功 |
+| UI 主路径 | `ProfileEditDialog` → 同组件 | `adapted-port`。显示名可用则可编辑/保存；头像选择、头像库、清除禁用并说明；无服务关闭写入；失败保留草稿，可重试；五语仅新增在 `cloudServiceAvailability` |
+| 历史头像支持 | 原头像裁剪/上传测试 → 原测试保留 | `intentional-divergence`。生产不开放头像；上游测试通过注入支持能力保留未来复用合同，没有删上传/取消/尺寸/恢复测试 |
+
+`authProfileUpdate.test.ts` 从当前生产源 AST 装载 `apiFetch/getServerProfile/updateServerProfile`（沿用既有 authPostCommitStartup 的隔离方式），与真实 `profileEdit.updateProfile` 组合；仅网络、会话内存、持久化/通知边界 fake。最小红灯是 A 请求悬挂→切 B→A 成功或 401；修复前新增 12 项中 11 项失败、修复后全过。原资料单测只注入 PATCH 返回值，未覆盖这里的真实响应与迟到副作用，故新增单独的生命周期测试文件。单文件约 1.0 秒，执行约 60 ms。它不是完整 authManager 冷启动、真实安全存储或桌面 E2E。
+
+### 需要总控串行应用的整合补丁
+
+`bootstrap-electron.ts`、preload 及聚合声明属迁移 B/总控，本分支没有写入这些文件。已准备 [cloud-profile-integration.patch](cloud-profile-integration.patch)，`git apply --check docs/olume/iterations/cloud-profile-integration.patch` 在本分支通过。总控合并 B 后核对并应用：
+
+1. `preload/preload.ts` 和 `renderer/vite-env.d.ts` 的 `profileGetState` 返回类型补 `canEditDisplayName: boolean` / `canEditAvatar: boolean`。现有 IPC 透传运行时已经携带这两个字段；renderer 将缺字段视为关闭写入。
+2. `bootstrap-electron.ts:requireCloudProfile` 改为检查稳定的 cloud 会话，具体字段权限留给 profileEdit。这样缺端点的已登录用户仍能读取原资料并看到禁用说明；当前本分支的旧 bootstrap 会提前拒绝，UI 现已给出未配置 toast，**完整只读弹窗需要整合此补丁**。
+3. 配置了新版 auth 端点的改名调用链已经可达：现有 `profile:update` → `profileEdit.updateProfile` → `authManager.updateServerProfile`。未新增 IPC 名称、网络绕行或假后端。
+
+应用补丁后由总控统一做合并后的 desktop 类型检查/IPC 验收；本批按最新指令不再另起全量类型检查。阶段一类型检查通过不能当作第二阶段合并后类型检查证据。
+
+### 第二阶段验证
+
+```bash
+pnpm --filter desktop exec vitest run \
+  src/main/__tests__/authProfileUpdate.test.ts \
+  src/main/__tests__/profileEdit.test.ts \
+  src/main/__tests__/appCapabilitiesIpc.test.ts \
+  src/main/__tests__/appSessionPolicy.test.ts \
+  src/main/__tests__/authAccountMetadata.test.ts \
+  src/main/__tests__/authLoginFlowReset.contract.test.ts \
+  src/main/__tests__/authSessionExpiredDetection.test.ts \
+  src/main/model-access/__tests__/desktopCloudReadiness.test.ts \
+  src/renderer/components/settings/__tests__/ProfileEditDialog.avatarCrop.test.tsx \
+  src/renderer/__tests__/i18nCompleteness.test.ts \
+  --maxWorkers=2 --minWorkers=1
+```
+
+- **10 文件 / 132 项通过**，3.3 秒。新增显示名/禁用头像/失败重试 UI 3 项；原头像测试仍保留。jsdom 原有 Canvas 未实现告警不代表真实图片渲染验收。
+- 顺带修正一个既有静态断言：`authLoginFlowReset.contract` 仍只匹配 social，基线 `19716548` 已含 social/account；已比较生产前言与起点完全一致。更新断言到现有身份分区合同，没有改这段登录行为。
+- `pnpm ui:check --page cloud-service-availability --case all --theme all --locale all`：**50/50 通过**。新增“仅显示名”和“全部不可用”两场景；断言头像按钮禁用、改名仅提交 `{name, avatar:keep}`、保存成功请求关闭。
+- `pnpm ui:check --changed=86e8b867f --theme all`：**254/254 通过**，无 UNCOVERED。已查看 `artifacts/ui-check/changed-qsn8n0/overview.png`；专项 `cloud-service-availability-fiaO4E` 的 overview-4/5 和中文浅色改名、英文深色不可用原尺寸截图已人工检查，无遮挡/裁切。其余语言由自动用例验证，未声称全部逐张人工检查。
+- `pnpm check:endpoints`、`pnpm check:i18n-glossary`、`GITHUB_BASE_REF=codex/olume-foundation node scripts/check-test-hygiene.mjs`：再次通过；仅原有 18 项 proposed 术语告警，363 文件仍在基线内。
+- 再次按 code-simplifier 复核字段闸门、状态提交顺序和 UI 条件：复用原组件、原 schema、原 auth/vault 与 scope；保留单一保存流程，没有另建 profile 服务/状态机。
+
+未验证项延续第一阶段：真实账户服务 HTTP 部署与跨设备同步、完整桌面冷启动/安全存储、生产旧新版并行、跨平台真机。这里的“可用”表示配置和客户端合同就绪，不是生产服务健康。总控需更新根状态/CHANGELOG/desktop patch，注明显示名与头像的差异并应用上面的串行补丁。旧生产系统及凭据没有触碰。
