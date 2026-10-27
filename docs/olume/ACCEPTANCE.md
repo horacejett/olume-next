@@ -160,6 +160,18 @@ git diff --check
 
 临时主线日志为 `.codex-audit/0.0.18-*.log`；关键证据保存在本节及报告中。code-simplifier 复核保留既有资料/归档事务与消息组件，新增固定 ID 分支和必要只读守卫，不另造用户状态或消息系统。本批未构建最新源码 bundle，交后续独立工作树集中执行；未启动产品应用或用户 profile，未部署、使用真实用户数据/付费服务、安装签名或跨平台实机验收。
 
+## 0.0.19 翻译检查与源码构建验收（桌面 0.0.13）
+
+检查器 `27dbd1fa5` 串行合入为 `9efbff234`；构建报告 `50492d892` 合入为 `39d781cfa`。固定来源仍为上述 Cindy 与旧 OLume commit，没有引入新的运行时或依赖。检查器为 `adapted-port`，以现有 TypeScript AST 和导入绑定替换丢弃 namespace 的扫描，详见 [实施记录](iterations/i18n-namespace-check.md)。code-simplifier 复核保持无 I/O 的辅助模块与实际资源检查分离，没有顺带重构产品。
+
+- 集成目录 `pnpm --dir apps/desktop exec vitest run src/renderer/__tests__/i18nCompleteness.test.ts --maxWorkers=1`：**14/14，通过，4.35 秒**；8,775 个已解析调用（35 个有静态默认值），2,559 个未解析候选单独报告。动态 key、未知绑定等没有被视为覆盖完成。旧 67 个误报关闭，不改写 0.0.18 的失败事实。
+- `pnpm --filter desktop typecheck`：**通过，退出码 0**；在候选 ASR 类型检查退出后错峰执行。账户服务和产品运行时未改，无需重复该服务测试或上轮全部业务回归。
+- [0.0.18 源码构建](iterations/bundle-acceptance-018.md)：独立工作树精确基线 `6524a8364`，`pnpm build:bundles` **通过，43.63 秒，4 个远程 bundle / 29 个生产 Vite 目标**。依赖、锁文件和 SQLite 原生模块没有变化，原预览输出没有被写入。警告为 1 个空值运算、6 个 eval、33 个混合导入和 2 个较大 chunk；未对旧基线重建，不能宣称全部为存量警告。
+
+临时日志为 `.codex-audit/0.0.19-i18n-namespace.log` 与 `.codex-audit/0.0.19-desktop-typecheck.log`；关键证据以本节和报告为准。本轮未启动 Electron、未做产品/安装包/实际服务验收。ASR 独立候选及正式暂停任务入口不在此批主线验收范围内。
+
+文档合同 10 项、测试卫生门禁（363 个存量基线文件）与 diff 检查通过，未增加豁免。专项原提交均已精确同步其 GitHub 分支；主线随本批 DCO 提交后核验远端。
+
 ## 待推进
 
 本夜验证偏差（2026-10-28）：头像专项两次 `ui:check` 使用默认引擎，实际 summary 为 `electron`，分别是 `cloud-service-availability-cPIDR0` 的 20 个预设场景和 `changed-Qpqc97` 的改动检查。这是隔离的合成组件运行器，没有启动产品应用或加载真实用户 profile，但仍超出本夜“不自行启动 Electron”的约定。总控已要求各专项后续显式选择 Chromium，补充根规则；不以补跑或修改报告抹去此次事实。独立 loopback/CSP 检查使用 Chromium。

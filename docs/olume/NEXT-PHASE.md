@@ -138,3 +138,16 @@ B 配置草稿 `68a6814fb1f92cef4896c329304354991a457ff6` 已核实推送，合�
 本轮收尾：C 后续 `32b31554a4513fe05b6c782f9ed90df9041c265a` 已推送、合入 `54a38ccb7`，在 routine 通知前加现有 scope 守卫，87 项通过；D `1f883614bb7049e15e75df9a14a6d8cebfdfdd7c` 已推送、合入 `d018c10a2`，修复窗口文案和重复摘要，16 项通过。根 0.0.17、desktop 0.0.11、device-link 0.0.1、account-service 0.0.4；总控集中三包类型检查、五语组件 20 场景及门禁通过，详见 ACCEPTANCE，随本批 DCO 提交核验主线远端。
 
 下一轮并行继续：A/C 的头像服务/客户端统一为原 `PATCH /api/me/profile` 的标准 `avatarUrl`（账户 public origin + `/assets/avatars/<30个预设ID>.png`），无新 URI/持久化字段，A 提供固定 PNG GET/HEAD，C 主进程从 ID 构造 URL，任意上传与清除仍关闭；C 分支 `codex/avatar-presets-ui`，基线 `54a38ccb7`。B 继续 Agent 历史。D 从 `d018c10a2` 建 `codex/meeting-transcription`，核对并复用旧 ASR 与既有插件能力开发显式 BYOK 会后转写；不运行真实 ASR/录音，不修改插件基座，若能力不足先交具体补丁/阻点，不伪造已完成。三项报告分别为 avatar-presets / avatar-presets-ui / legacy-agent-history / meeting-transcription，根版本与共享入口继续由总控串行处理。
+
+### 0.0.18 / 0.0.19 接续（2026-10-28 02:00 后）
+
+0.0.18 主线 `6524a8364` 已精确同步 GitHub，头像与 Agent 历史的共享入口已串行接入，不再重复合入。0.0.19 收录检查器与构建证据；本批 typecheck、范围检查和版本由总控统一收尾。
+
+| 工作线 | 当前分支与接续范围 |
+| --- | --- |
+| A | `codex/bundle-acceptance-018`，基线 `6524a8364`，构建报告 `50492d892` 已合入 `39d781cfa`。继续只读复核 D 的统一 ASR 实际宿主接线、owner/批准版本、媒体/凭据与取消；在自己工作树提交 `iterations/meeting-asr-review.md`，不修改 D 文件 |
+| B | `codex/legacy-paused-schedules`，基线 `6524a8364`；报告 `iterations/legacy-paused-schedules.md`。实现首次写入即暂停、显式配置和恢复/撤销。旧 daily/reuse 策略非等价，因此入口明确为重新配置新任务，仅复用可验证时间规则；这不是原会话策略迁移。时间窗口/次数/DST 差异继续阻止，无自动执行/通知 |
+| C | `codex/i18n-namespace-check`，检查器 `27dbd1fa5` 已合入 `9efbff234`。继续只读审 D 的设置/授权/转写/取消/失败/恢复真实 UI，在自己工作树提交 `iterations/meeting-asr-ui-review.md`；需要组件复验时显式 Chromium |
+| D | `codex/meeting-asr-candidate`，基线 `e8c3fcbe5`，合同探针 cherry-pick 为 `6d4664a91`，候选初稿 `0f1183144`。完整桌面类型及合成检查通过，继续响应交叉审查。候选单独提交/推送，命中插件基座门，未经维护者对具体补丁批准不得合入主线 |
+
+各工作树路径及原有会话保持不变。调度共享 IPC/类型最终交总控串行整合；重型类型/构建继续错峰。候选未合入不阻止调度和其他授权开发；不要用主线源码构建成功替代候选或真机验收。
