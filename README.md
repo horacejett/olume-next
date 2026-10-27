@@ -2,12 +2,15 @@
 
 下一代 OLUME AI 工作台。以成熟的本地 Agent、伙伴（Bot）、技能、工具和自动化能力为基础，统一接入 OLUME 品牌与账户服务。
 
-**当前处于初始化与开发阶段，尚未发布可验收安装包。** 桌面主要品牌资产与独立系统身份已接入并通过定向检查，源码构建已通过。移动端仍在待验收范围内。现有代码不代表所有云服务已部署或接入完成；逐项进度见 [验收清单](docs/olume/ACCEPTANCE.md)。
+**当前处于初始化与开发阶段，尚未发布可验收安装包。** 桌面主要品牌资产与独立系统身份已接入并通过定向检查，源码构建已通过。移动端仍在待验收范围内。现有代码不代表所有云服务已部署或接入完成；最新状态、优先级建议与待决策见 [项目状态与接续](docs/olume/PROJECT-STATE.md)，验证边界见 [验收清单](docs/olume/ACCEPTANCE.md)。
 
 - [官网](https://olume.ai) · [中国大陆站](https://olume.cn)
+- [项目状态与接续：原则、进展、决策与下一步](docs/olume/PROJECT-STATE.md)
 - [实施计划](docs/olume/PLAN.md) · [版本记录](CHANGELOG.md)
 - [下一阶段：服务、功能与数据迁移](docs/olume/NEXT-PHASE.md)
 - [开发环境](docs/dev-rules/environment-setup.md) · [仓库地图](docs/dev-rules/repo-map.md)
+
+服务迁移、大功能对齐和旧数据迁移的三份源码调研已归档，入口与分工见 [专项交接](docs/olume/NEXT-PHASE.md)。后续每批迭代都同步状态台账、验证记录和 CHANGELOG，确保换会话或恢复上下文后能够接续；调研完成不表示相关功能已经实现。
 
 桌面头像库沿用旧版 OLume 的 30 款头像，内置伙伴模板同步使用；新增商务、政务、科技三款本地背景。个人资料增加头像库入口，真实云端保存仍待账户服务联调。素材来源、兼容边界见 [视觉资产](docs/olume/VISUAL-ASSETS.md)。
 

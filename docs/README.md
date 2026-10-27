@@ -7,6 +7,8 @@
 | 文档 | 类型 | 状态 | 治理/相关代码 | owner |
 |---|---|---|---|---|
 | [README.md](./README.md) | 索引 | — | `docs/` 文档目录 | — |
+| [olume/PROJECT-STATE.md](./olume/PROJECT-STATE.md) | 项目状态与交接正本 | authoritative | 下一代 OLUME 已确认原则、进展、待决策与工作台账；建议项不等于已批准 | OLUME 维护者 / 当前整合会话 |
+| [olume/NEXT-PHASE.md](./olume/NEXT-PHASE.md) | 专项归属与调研入口 | 参考 | 服务、大功能、旧数据及发行维护交接 | 各专项会话 |
 | [product-rules/README.md](./product-rules/README.md) | 产品规则索引 | authoritative | Cindy 产品行为、体验与边界 | — |
 | [core-product-principles.md](./product-rules/core-product-principles.md) | 产品原则 | authoritative | Cindy Core、Agent、Skill、插件与多端产品边界 | — |
 | [design-rules/README.md](./design-rules/README.md) | 设计规则索引 | authoritative | Cindy UI 视觉、交互与内容设计 | — |
