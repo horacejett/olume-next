@@ -61,9 +61,6 @@
     "apps/desktop/src/main/__tests__/ghostSetupInteractionLifecycle.test.ts": {
       "sourceReads": 1
     },
-    "apps/desktop/src/main/__tests__/heartbeatService.test.ts": {
-      "resetModules": 1
-    },
     "apps/desktop/src/main/__tests__/imageCacheStartupSweepDisabled.test.ts": {
       "sourceReads": 7
     },

@@ -10,7 +10,7 @@
 
 当前是**已有通道账户接入**：用户名和密码经浏览器 HTTPS 表单交给 OLUME 服务，再由适配器验证。OLUME 独立签发访问令牌、刷新令牌与推理凭据，管理撤销和设备会话；尚未建立自有密码、注册、重置密码或 MFA 体系。网关要求二次验证时明确拒绝，不绕过验证。未来替换验证来源时保持桌面合同不变。
 
-`apps/account-service/src/new-api.ts` 是唯一依赖 New API 管理协议的文件。暂按现有通道合同支持登录、用户资料、产品专属 token 的查询/创建/Key 提取、模型列表、配额与推理。它没有管理员密钥，也不接收任意代理地址。首次登录可能在该用户的网关账号内创建一个名为 `olume-next-...` 的令牌；当前自动测试全部使用假网关，未实际创建生产令牌。
+`apps/account-service/src/new-api.ts` 封装 New API 管理协议，`gateway-errors.ts` 统一转换网关错误。暂按现有通道合同支持登录、用户资料、产品专属 token 的查询/创建/Key 提取、模型列表、配额与推理。它没有管理员密钥，也不接收任意代理地址。首次登录可能在该用户的网关账号内创建一个名为 `olume-next-...` 的令牌；当前自动测试全部使用假网关，未实际创建生产令牌。
 
 ## 已实现的 HTTP 合同
 
@@ -28,6 +28,10 @@
 | `POST /gateway/v1/{chat/completions,responses,messages,embeddings}` | 允许清单内的推理代理，保留流式响应、取消和超时；隐藏上游错误正文 |
 
 访问 JWT 有效期 1 小时，会话最多 30 天。每次访问仍核对服务端会话，所以退出立即生效；同一账户/设备重新登录替换旧会话。重启后已完成登录的会话可恢复，尚在浏览器中的临时授权须重试。未知或未部署业务返回明确错误，不假装成功。
+
+网关 Key 撤销或管理 Cookie 过期返回 `502 / GATEWAY_AUTH_EXPIRED`，不撤销仍有效的 OLUME 会话；用户需显式重新授权后再重试。额度不足、模型不可用与权限拒绝分别输出稳定代码，不透传上游错误消息。网关限流只转发有效的等待秒数，不统一伪造 600 秒；本服务自身登录限流保留原等待时间。不会自动重放可能已计费的推理。完整合同与限制见 [离线 HTTP 实施记录](iterations/account-offline.md)。
+
+客户端按服务分别判定能力；当前账户合同不含个人资料 PATCH、头像云保存、credit 账单或支付，对应写入在主进程关闭。`/api/olume/usage` 的原始用量不能直接当作旧账单余额。
 
 ## 存储与运行约束
 
@@ -52,4 +56,4 @@
 
 ## 验证
 
-`pnpm --filter @olume/account-service test` 与 `typecheck`。测试涵盖 HTTP 合同、PKCE 重放/设备绑定、CSRF、并发刷新、超时、登出撤销、密文完整性、写盘失败、重启恢复、区域/issuer 隔离、New API 错误/二次验证/协议变更、推理允许路径/流式/取消、模型目录交集。使用真实共享 auth-client/模型 parser，网络一律用测试替身；不等同于部署后验收。
+`pnpm --filter @olume/account-service exec vitest run --maxWorkers=2 --minWorkers=1` 与 `pnpm --filter @olume/account-service typecheck` 已通过，当前 52 项。测试涵盖 PKCE、CSRF、刷新/撤销、加密持久化/重启和网关错误；其中 13 项通过真实生产 Node HTTP 桥、共享 auth-client 与本机假网关，验证登录→目录→SSE、断连取消和凭据恢复。其余使用内存替身，均无生产请求；不等同于部署后或桌面登录验收。

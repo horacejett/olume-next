@@ -21,6 +21,8 @@
 - `pnpm build:bundles` 仅构建桌面源码，不执行安装、签名或发布。Linux/Windows 静态检查不等于真机验收；移动端当前仍待独立验收。
 - `apps/account-service` 是已授权的独立服务边界，入口和部署约束见 `docs/olume/ACCOUNT-SERVICE.md`。当前仅接入已有通道账户，不得宣称已完成注册、找回密码或 MFA。
 - 账户服务由 OLUME 独立承接，网关差异封装在服务端适配器中；桌面端不直接依赖 New API / One API 的管理接口。
+- 云能力按对应端点及已实现合同分别判断，不能以登录成功代替所有服务可用。当前资料写入、账单与支付尚无自有合同，在 main 边界关闭；启用前核对 [客户端实施记录](docs/olume/iterations/cloud-capabilities.md)。
+- 旧数据预检入口 `legacy-olume-import/scanLegacyOlume` 当前只读且独立于 IPC/UI：显式选择源目录、报告脱敏、不解密凭证、不启动任务，不使用会自动修复/回写的旧读取器。正式导入是另一个实施阶段，见 [预检合同](docs/olume/iterations/legacy-preflight.md)。
 - 本次批准在本仓开发账户服务、配置样例与部署文档；不等于批准修改生产数据库、使用现有用户凭据登录、付费调用或直接上线。
 - 缺失社交账号、服务地址、发布签名等非阻塞事项记录到 `docs/olume/ACCEPTANCE.md`，不虚构地址或承诺服务可用。
 - 修改完使用 code-simplifier 技能复核本次改动，保持边界清楚、组件可读，避免顺带重构。

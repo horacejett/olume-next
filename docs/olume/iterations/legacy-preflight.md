@@ -1,5 +1,7 @@
 # M01：旧 OLume 只读预检
 
+> 总控整合补记（2026-10-27）：本批已通过 `cc20b905b012eb8a168a2627374ed929c427b137` 合入 `codex/olume-foundation`，专项原分支已同步 GitHub。版本、完整桌面类型检查、公共测试卫生基线与文档收尾已完成，详见 [统一验收](../ACCEPTANCE.md)。下文保留专项交付时的记录，“待总控”事项以此补记为准。
+
 2026-10-27。状态：M01 首批独立预检模块已实现，定向验证通过；M02 正式导入仍未实现。等待总控整合，不代表桌面已有导入入口。
 
 - 工作树：`OLume-next-worktrees/legacy-preflight`；分支 `codex/legacy-preflight`。

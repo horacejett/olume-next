@@ -157,3 +157,15 @@ pnpm check:dev-docs
 桌面 68 项、Mobile 12 项分批复核通过；三个相关包类型检查、文档合同通过。桌面原合同测试首次因 mock 未保留 BRAND_NAME 导出失败，改为部分 mock 后 34 项复核通过；未放宽产品禁用断言。code-simplifier 复核保持入口 guard，没有新建遥测框架。
 
 未验证：本轮无真实应用启动、网络抓包、Mobile 原生运行或安装包构建。既有移动自建发布配置仍含 TapDB 公开字段校验，后续移动发布准备需单独处理；即使填入字段，也不应启用 SDK。新服务、旧功能与数据迁移尚在独立会话盘点阶段。
+
+## 三线首批实现（2026-10-27，根 0.0.11 / 桌面 0.0.8）
+
+上游仍锁定 `makecindy/cindy` 的 `6e12261af3121a1fc8f56a23481f3b99bb32787c`（v0.1.115 / Apache-2.0）；旧 OLume 格式源为 `26227bf615c7ec290e6e65731e0e91adb3d358db`。本次未升级上游。各报告保留入口、存储、取消/恢复、错误、跨平台与未验证链路，不以 UI 名称替代代码证据。
+
+| 行为与采用方式 | 可审查映射与验证 |
+| --- | --- |
+| 自有账户服务 `intentional-divergence`；复用客户端合同，独立 HTTP 桥与网关错误转换 | [账户实施记录](../olume/iterations/account-offline.md)：生产 server/http-server→service/sessions→new-api/gateway-errors，真实 auth-client + HTTP；52 项通过 |
+| 旧格式只读分析 `adapted-port`，不调用旧写回/恢复读取器 `intentional-divergence` | [迁移实施记录](../olume/iterations/legacy-preflight.md)：旧索引/JSONL/附件/渠道/调度→独立 reader/records/index；32 项通过，正式转换及原生续跑未实现 |
+| 服务配置边界 `adapted-port`；关闭未实现的资料/账单 `intentional-divergence` | [客户端实施记录](../olume/iterations/cloud-capabilities.md)：capabilities→实际 IPC、serverApiFetch、heartbeat、device-link、profile/billing；526 项通过，完整网络与实机未验收 |
+
+无 schema 或协议重写，保留原许可证与来源。预检只有内部 API，不能声称已提供可操作的桌面导入功能。首批代码合入及收尾证据见 [验收记录](../olume/ACCEPTANCE.md)，下一步按 [项目状态](../olume/PROJECT-STATE.md) 接续。

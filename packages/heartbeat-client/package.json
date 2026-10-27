@@ -1,6 +1,6 @@
 {
   "name": "@cindy/heartbeat-client",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
   "description": "客户端在线心跳模块: 周期向 heartbeat-server 上报 uid, 维持 App 在线状态。零依赖、Electron-agnostic。",
   "type": "module",
