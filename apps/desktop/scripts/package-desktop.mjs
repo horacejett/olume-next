@@ -35,9 +35,9 @@
 //                                   该环境的机器打版本无关包时用它
 //
 // 产物: release/artifacts/<region>/<version|unversioned>/<platform-arch>/
-//   cindy-<version|unversioned>-Setup.exe / -<arch>.dmg /
+//   olume-next[-dev]-<version|unversioned>-Setup.exe / -<arch>.dmg /
 //              -<amd64|arm64>.deb                        安装包
-//   cindy-<version>-hotfix.zip                           热更包(仅有版本时)
+//   olume-next[-dev]-<version>-hotfix.zip               热更包(仅有版本时)
 //   build-info.json                                      发布侧唯一输入
 // =============================================================================
 
@@ -566,10 +566,9 @@ async function main() {
   // 版本号临时写入 package.json(asar 内 app.getVersion() 的来源),退出自动恢复。
   writePackageVersion(version);
 
-  // 产物基名按区域派生(cn/global 'Cindy' / dev 'CindyDev',out 目录 / exe /
-  // .app 同名;forge.config 的 packagerConfig.name 同源)。
+  // 应用目录 / exe / .app 按区域身份派生，下载文件名使用独立发行前缀。
   const appName = packagedAppName(region);
-  const baseName = artifactBaseName({ version, versionless });
+  const baseName = artifactBaseName({ region, version, versionless });
   const finishers = { win32: finishWindows, darwin: finishDarwin, linux: finishLinux };
   const meta = collectBuildMeta();
   const results = [];

@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { RELEASE_ARTIFACT_BASENAME_BY_REGION } from '../../apps/desktop/scripts/ci/package-lib.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
@@ -113,4 +114,28 @@ test('desktop package.json productName mirrors brandIdentity.userDataDirName', (
   // 的 XDT_USER_DATA_DIR 落在不同目录。
   const pkg = JSON.parse(readSource('apps/desktop/package.json'));
   assert.equal(pkg.productName, USER_DATA_DIR_NAME);
+});
+
+
+test('发行文件名前缀与品牌 CDN 命名一致，地区隔离保留', () => {
+  const prefix = extractLiteral(brandIdentitySource, /cdnPrefix:\s*'([^']+)'/, 'brandIdentity.cdnPrefix');
+  assert.deepEqual(RELEASE_ARTIFACT_BASENAME_BY_REGION, {
+    cn: prefix, global: prefix, dev: `${prefix}-dev`,
+  });
+});
+
+test('新产品系统身份不与旧 OLume / Cindy 的安装与数据目录重合', () => {
+  const appIds = extractRegionMap(brandIdentitySource, 'appIdByRegion', 'appIdByRegion');
+  const executables = extractRegionMap(brandIdentitySource, 'executableNameByRegion', 'executableNameByRegion');
+  const profiles = extractRegionMap(brandIdentitySource, 'userDataDirNameByRegion', 'userDataDirNameByRegion');
+  const forbiddenNames = new Set(['olume', '@olume/electron', '.olume', '.olume-dev', 'cindy', 'cindyglobal', 'cindydev', 'xdt-maker']);
+  for (const values of [executables, profiles]) {
+    assert.equal(new Set(Object.values(values).map(value => value.toLowerCase())).size, 3);
+    for (const value of Object.values(values)) assert.equal(forbiddenNames.has(value.toLowerCase()), false, value);
+  }
+  assert.equal(new Set(Object.values(appIds)).size, 3);
+  for (const value of Object.values(appIds)) assert.match(value, /^com\.olume\.next(?:\.(?:cn|dev))?$/);
+  assert.match(brandIdentitySource, /primaryScheme:\s*'olume-next'/);
+  assert.match(brandIdentitySource, /const NO_LEGACY_NAMES[^=]*= Object\.freeze\(\[\]\)/);
+  assert.match(brandIdentitySource, /legacySchemes:\s*NO_LEGACY_NAMES/);
 });

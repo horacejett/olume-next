@@ -16,6 +16,9 @@ import {
   debianArch,
   parsePackageArgs,
   packageNodeOptions,
+  artifactBaseName,
+  buildBuildInfo,
+  resolvePackageVersion,
 } from '../../apps/desktop/scripts/ci/package-lib.mjs';
 
 test('package Node options add headroom and preserve explicit limits and unrelated options', () => {
@@ -225,4 +228,43 @@ test('debianArch: deb 架构名与 maker-deb 一致', () => {
   assert.equal(debianArch('ia32'), 'i386');
   assert.equal(debianArch('armv7l'), 'armhf');
   assert.equal(debianArch('arm'), 'armel');
+});
+
+
+test('给定不同地区与版本模式，安装包使用独立 OLUME 文件名', () => {
+  for (const region of ['cn', 'global', 'dev']) {
+    const prefix = region === 'dev' ? 'olume-next-dev' : 'olume-next';
+    assert.equal(artifactBaseName({ region, version: '0.0.9', versionless: false }), `${prefix}-0.0.9`);
+    assert.equal(artifactBaseName({ region, version: '0.0.0', versionless: true }), `${prefix}-unversioned`);
+  }
+  assert.equal(artifactBaseName({ version: '0.0.9', versionless: false }), 'olume-next-0.0.9');
+  assert.throws(() => artifactBaseName({ region: 'unknown', version: '0.0.9' }), /unknown region/);
+});
+
+test('给定本地产物，发布交接元数据明确属于 OLUME 且保留摘要与架构', () => {
+  const files = [{ role: 'installer', name: 'olume-next-0.0.9-arm64.dmg', sha256: 'a'.repeat(64), size: 123 }];
+  const ctx = {
+    version: '0.0.9', versionless: false, region: 'global', platform: 'darwin', arch: 'arm64',
+    commitSha: 'b'.repeat(40), electronVersion: '42.11.12', schemaVersionMax: 1,
+    migrationFiles: ['0001.sql'], files, signing: { mode: 'unsigned' },
+  };
+  const info = buildBuildInfo(ctx);
+  assert.equal(info.product, 'olume-next-desktop');
+  assert.equal(info.schemaVersion, 2);
+  assert.equal(info.platformKey, 'darwin-arm64');
+  assert.equal(info.commitSha, ctx.commitSha);
+  assert.deepEqual(info.files, files);
+  assert.deepEqual(info.signing, ctx.signing);
+  assert.equal(info.version, '0.0.9');
+  assert.equal(buildBuildInfo({ ...ctx, version: VERSIONLESS_VERSION, versionless: true }).version, null);
+});
+
+test('给定显式版本或版本无关包，不读取线上版本基线；bump 才读取', async () => {
+  let reads = 0;
+  const fetchBaseline = async () => { reads += 1; return '0.0.9'; };
+  assert.deepEqual(await resolvePackageVersion(null, fetchBaseline), { version: '0.0.0', versionless: true });
+  assert.deepEqual(await resolvePackageVersion('0.0.10', fetchBaseline), { version: '0.0.10', versionless: false });
+  assert.equal(reads, 0);
+  assert.deepEqual(await resolvePackageVersion('patch', fetchBaseline), { version: '0.0.10', versionless: false });
+  assert.equal(reads, 1);
 });

@@ -88,23 +88,8 @@ export function packagedAppName(region = 'global') {
   return name;
 }
 
-/**
- * 发布产物文件名基名(安装包 / 热更 zip / OSS key 里的文件名,用户下载可见)。
- * 老 'xdt-maker-*' 命名只属于已冻结的 /xdt-maker 渠道;新渠道(2026-07-19 实查
- * 现网 manifest 全 404,从零起步)统一用 cindy 命名,与 package-desktop.mjs 的
- * 本地产物命名对齐。
- */
-export const RELEASE_ARTIFACT_BASENAME_BY_REGION = Object.freeze({
-  cn: 'cindy',
-  global: 'cindy',
-  dev: 'cindy-dev',
-});
-
-export function releaseArtifactBasename(region = 'global') {
-  const name = RELEASE_ARTIFACT_BASENAME_BY_REGION[region];
-  if (!name) throw new Error(`unknown region: ${region}`);
-  return name;
-}
+// 发布与本地打包共用产物命名，避免两个入口漂移。
+export { RELEASE_ARTIFACT_BASENAME_BY_REGION, releaseArtifactBasename } from './package-lib.mjs';
 
 // CDN_BASE / OSS_BUCKET / OSS_PREFIX / OSS_REGION 由 scripts/shared/oss.mjs 提供并在顶部 re-export。
 

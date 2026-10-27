@@ -208,14 +208,22 @@ export function artifactRelDir({ region, version, versionless, platformKey }) {
   return ['artifacts', region, versionSeg, platformKey].join('/');
 }
 
-/**
- * 新渠道产物文件基名(老 release 脚本的 xdt-maker-* 命名不动,新产物统一
- * cindy-*)。两区同名(owner 决策):发布渠道靠不同 OSS bucket 区分,本地
- * 产物已按 artifactRelDir 的 `<region>/` 目录分层,文件名不再
- * 叠区域前缀。
- */
-export function artifactBaseName({ version, versionless }) {
-  return `cindy-${versionless ? 'unversioned' : version}`;
+// OLUME 修改：发行文件名与元数据独立于上游产品（2026-10-28）。
+// 区域目录已隔离 cn/global；dev 文件名额外标识，方便下载后辨认。
+export const RELEASE_ARTIFACT_BASENAME_BY_REGION = Object.freeze({
+  cn: 'olume-next',
+  global: 'olume-next',
+  dev: 'olume-next-dev',
+});
+
+export function releaseArtifactBasename(region = 'global') {
+  const name = RELEASE_ARTIFACT_BASENAME_BY_REGION[region];
+  if (!name) throw new Error(`unknown region: ${region}`);
+  return name;
+}
+
+export function artifactBaseName({ region = 'global', version, versionless }) {
+  return `${releaseArtifactBasename(region)}-${versionless ? 'unversioned' : version}`;
 }
 
 /**
@@ -233,7 +241,7 @@ export function buildBuildInfo(ctx) {
   return {
     // v2 移除无运行语义的 package channel；发布通道只属于 publish 阶段。
     schemaVersion: 2,
-    product: 'cindy-desktop',
+    product: 'olume-next-desktop',
     // 版本无关包 version 记 null,占位符不冒充真实版本。
     version: ctx.versionless ? null : ctx.version,
     versionless: ctx.versionless,
