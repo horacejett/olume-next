@@ -114,9 +114,10 @@ export type DeepLinkPayload =
  */
 export function parseDeepLink(url: string): DeepLinkPayload | null {
   if (typeof url !== 'string') return null;
-  const invitation = parseSharedTaskInvitationIntent(url);
+  // 分享解析也受本产品协议限制，不在通用前缀校验前认领旧产品链接。
+  const invitation = parseSharedTaskInvitationIntent(url, DEEP_LINK_SCHEMES);
   if (invitation) return { type: 'shared-task-join', ...invitation };
-  if (parseProviderShareInvitationIntent(url)) return { type: 'provider-share-join', link: url };
+  if (parseProviderShareInvitationIntent(url, DEEP_LINK_SCHEMES)) return { type: 'provider-share-join', link: url };
   const prefix = matchDeepLinkPrefix(url);
   if (prefix === null) return null;
   const rest = url.slice(prefix.length);

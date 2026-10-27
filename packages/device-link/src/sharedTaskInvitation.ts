@@ -58,11 +58,15 @@ export function parseSharedTaskInvitation(input: string, server: string): Shared
 export interface SharedTaskInvitationIntent { invitation: string; server: string }
 
 /** Strict custom-scheme handoff. Other deep links remain owned by their existing handlers. */
-export function parseSharedTaskInvitationIntent(value: string): SharedTaskInvitationIntent | null {
+// OLUME 适配：桌面显式收紧 scheme，其他调用方保留原协议（2026-10-28）。
+export function parseSharedTaskInvitationIntent(
+  value: string,
+  schemes: readonly string[] = ['cindy', 'cindycn', 'cindydev'],
+): SharedTaskInvitationIntent | null {
   if (value.length > 4096) return null;
   try {
     const url = new URL(value);
-    if (!['cindy:', 'cindycn:', 'cindydev:'].includes(url.protocol) || url.username || url.password || url.port || url.hash) return null;
+    if (!schemes.some(scheme => url.protocol === `${scheme}:`) || url.username || url.password || url.port || url.hash) return null;
     if (!(url.host === 'shared-task' && url.pathname === '/join') && !(url.host === 'shared-session' && !url.pathname)) return null;
     if ([...url.searchParams.keys()].some(key => key !== 'invitation' && key !== 'server')) return null;
     if (url.searchParams.getAll('invitation').length !== 1 || url.searchParams.getAll('server').length !== 1) return null;

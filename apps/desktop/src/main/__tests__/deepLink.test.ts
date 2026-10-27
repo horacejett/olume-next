@@ -1,17 +1,16 @@
+// OLUME 修改：复用上游深链行为用例，接受独立协议并拒绝旧协议（2026-10-28）。
 /**
  * deepLink: argv 解析 + URL 解析 + 新增的 --open-folder 解析单测。
  *
- * 只覆盖 pure function:dispatch / pending buffer 依赖 Electron app + BrowserWindow,
- * 端到端"点链接 / 右键唤起"需要 packaged build 手验,本单测不涵盖。
+ * 覆盖解析、脱敏和 mock Electron 下的主窗口交接；
+ * 端到端“点链接 / 右键唤起”需要 packaged build 手验，本单测不涵盖。
  */
 
 import { describe, it, expect } from 'vitest';
 import { app, type BrowserWindow } from 'electron';
 import { previewProviderImport } from '../provider-import/providerImport';
 
-// vitest 跑测试时不会真的初始化 Electron app, 单 import 需要 mock electron。
-// deepLink.ts 只在 registerDeepLinkProtocol / dispatchDeepLink 用到 app /
-// BrowserWindow, 本单测只测 pure parse function 不会触达,给个最小 mock 满足 import。
+// 解析和主窗口交接使用合成 Electron 对象，不初始化真实 app 或注册系统协议。
 vi.mock('electron', () => ({
   app: { focus: vi.fn(), setAsDefaultProtocolClient: () => {} },
   BrowserWindow: class {},
@@ -43,7 +42,7 @@ import {
   takePendingDeepLinkFromRenderer,
 } from '../deepLink';
 
-function providerImportUrl(scheme: 'cindy' | 'xdt-maker'): string {
+function providerImportUrl(scheme: 'olume-next' | 'cindy' | 'xdt-maker'): string {
   const payload = {
     kind: 'custom',
     name: 'Deep Link Import',
@@ -61,7 +60,7 @@ function providerImportUrl(scheme: 'cindy' | 'xdt-maker'): string {
 
 describe('chat invitation handoff', () => {
   const token = 'synthetic-invitation-'.padEnd(43, 'a');
-  const link = `cindy://chat-invite/${token}`;
+  const link = `olume-next://chat-invite/${token}`;
   it('keeps the invitation for the main frame when secondary windows or subframes try to take it', () => {
     setDeepLinkMainWindow(null);
     handleIncomingDeepLink(link, 'open-url');
@@ -83,12 +82,13 @@ describe('chat invitation handoff', () => {
   });
   it('recognizes the existing generated link and rejects ambiguous targets', () => {
     expect(parseDeepLink(link)).toEqual({ type: 'chat-invite', token });
-    expect(parseDeepLink(link.replace('cindy:', 'xdt-maker:'))).toEqual({ type: 'chat-invite', token });
+    expect(parseDeepLink(link.replace('olume-next:', 'cindy:'))).toBeNull();
+    expect(parseDeepLink(link.replace('olume-next:', 'xdt-maker:'))).toBeNull();
     // A damaged invitation never yields a token, but the click is reported instead of ignored.
-    for (const value of [link + '/extra', link + '?token=other', link + '#secret', link + 'a', link.slice(0, -1), 'cindy://chat-invite/']) {
+    for (const value of [link + '/extra', link + '?token=other', link + '#secret', link + 'a', link.slice(0, -1), 'olume-next://chat-invite/']) {
       expect(parseDeepLink(value)).toEqual({ type: 'chat-invite-malformed' });
     }
-    expect(parseDeepLink('cindy://chat-invite')).toBeNull();
+    expect(parseDeepLink('olume-next://chat-invite')).toBeNull();
   });
   it('queues one malformed-link notice behind valid invitations without logging the link', () => {
     setDeepLinkMainWindow(null);
@@ -96,19 +96,19 @@ describe('chat invitation handoff', () => {
     handleIncomingDeepLink(damaged, 'open-url');
     handleIncomingDeepLink(link, 'open-url');
     handleIncomingDeepLink(damaged + 'x', 'second-instance');
-    handleIncomingDeepLink('cindy://session/ordinary-task', 'open-url');
+    handleIncomingDeepLink('olume-next://session/ordinary-task', 'open-url');
     expect(takePendingDeepLink()).toEqual({ type: 'chat-invite-malformed' });
     expect(takePendingDeepLink()).toEqual({ type: 'chat-invite', token });
     expect(takePendingDeepLink()).toEqual({ type: 'session', id: 'ordinary-task' });
     expect(takePendingDeepLink()).toBeNull();
-    expect(JSON.stringify(Object.values(logs).map(log => log.mock.calls))).not.toContain(damaged.slice('cindy://chat-invite/'.length));
+    expect(JSON.stringify(Object.values(logs).map(log => log.mock.calls))).not.toContain(damaged.slice('olume-next://chat-invite/'.length));
   });
   it.each(['open-url', 'cold-start-argv', 'second-instance'])('retains %s through login focus and unrelated navigation', source => {
     setDeepLinkMainWindow(null);
     handleIncomingDeepLink(link, source);
     handleIncomingDeepLink(link, source);
-    handleIncomingDeepLink('cindy://focus/desktop-login', 'open-url');
-    handleIncomingDeepLink('cindy://session/ordinary-task', source);
+    handleIncomingDeepLink('olume-next://focus/desktop-login', 'open-url');
+    handleIncomingDeepLink('olume-next://session/ordinary-task', source);
     expect(takePendingDeepLink()).toEqual({ type: 'chat-invite', token });
     expect(takePendingDeepLink()).toEqual({ type: 'session', id: 'ordinary-task' });
     expect(takePendingDeepLink()).toBeNull();
@@ -123,10 +123,10 @@ describe('chat invitation handoff', () => {
     expect(send).toHaveBeenCalledWith('deep-link:navigate', { type: 'chat-invite', token });
     expect(takePendingDeepLink()).toEqual({ type: 'chat-invite', token });
     expect(takePendingDeepLink()).toBeNull();
-    const argv = ['cindy.exe', link, 'cindy://chat-invite/invalid-secret'];
+    const argv = ['cindy.exe', link, 'olume-next://chat-invite/invalid-secret'];
     expect(findDeepLinkInArgv(['cindy.exe', link])).toBe(link);
     redactConsumedDeepLinkInArgv(argv);
-    expect(argv).toEqual(['cindy.exe', 'cindy://consumed', 'cindy://consumed']);
+    expect(argv).toEqual(['cindy.exe', 'olume-next://consumed', 'olume-next://consumed']);
     setDeepLinkMainWindow(null);
   });
 });
@@ -134,19 +134,19 @@ describe('chat invitation handoff', () => {
 describe('shared task invitation handoff', () => {
   it('buffers until the authenticated renderer takes it, without logging the secret', () => {
     const invitation = 'A'.repeat(43);
-    const url = 'cindy://shared-task/join?invitation=' + invitation + '&server=https%3A%2F%2Frelay.example.test';
+    const url = 'olume-next://shared-task/join?invitation=' + invitation + '&server=https%3A%2F%2Frelay.example.test';
     setDeepLinkMainWindow(null);
     handleIncomingDeepLink(url, 'test');
     expect(takePendingDeepLink()).toEqual({ type: 'shared-task-join', invitation, server: 'https://relay.example.test' });
     expect(takePendingDeepLink()).toBeNull();
     expect(JSON.stringify(Object.values(logs).map(log => log.mock.calls))).not.toContain(invitation);
-    const argv = ['cindy.exe', url, 'cindy://shared-task/join?invitation=invalid-secret'];
+    const argv = ['cindy.exe', url, 'olume-next://shared-task/join?invitation=invalid-secret'];
     redactConsumedDeepLinkInArgv(argv, url);
     expect(argv.join(' ')).not.toContain(invitation);
     expect(argv.join(' ')).not.toContain('invalid-secret');
   });
   it('rejects malformed and duplicate invitation fields', () => {
-    const url = 'cindy://shared-task/join?invitation=' + 'A'.repeat(43) + '&server=https%3A%2F%2Frelay.example.test';
+    const url = 'olume-next://shared-task/join?invitation=' + 'A'.repeat(43) + '&server=https%3A%2F%2Frelay.example.test';
     expect(parseDeepLink(url + '&invitation=' + 'B'.repeat(43))).toBeNull();
     expect(parseDeepLink(url.replace('https%3A%2F%2Frelay.example.test', 'javascript%3Aalert(1)'))).toBeNull();
   });
@@ -215,7 +215,7 @@ describe('internal main-window navigation', () => {
 
 describe('parseDeepLink', () => {
   it('parses session payload', () => {
-    expect(parseDeepLink('xdt-maker://session/abc-123')).toEqual({
+    expect(parseDeepLink('olume-next://session/abc-123')).toEqual({
       type: 'session',
       id: 'abc-123',
     });
@@ -223,7 +223,7 @@ describe('parseDeepLink', () => {
 
   // islandEntryId 只由主进程的灵动岛点击写入;外部链接不能冒充一次点击去处置提醒。
   it('never derives an Agent Island click id from an external link', () => {
-    expect(parseDeepLink('cindy://session/abc-123?islandEntryId=1')).toEqual({
+    expect(parseDeepLink('olume-next://session/abc-123?islandEntryId=1')).toEqual({
       type: 'session',
       id: 'abc-123',
     });
@@ -231,7 +231,7 @@ describe('parseDeepLink', () => {
 
   it('parses project payload with URL-encoded workingDir', () => {
     const encoded = encodeURIComponent('C:\\Some Path\\proj');
-    expect(parseDeepLink(`xdt-maker://project/${encoded}`)).toEqual({
+    expect(parseDeepLink(`olume-next://project/${encoded}`)).toEqual({
       type: 'project',
       workingDir: 'C:\\Some Path\\proj',
     });
@@ -248,21 +248,21 @@ describe('parseDeepLink', () => {
     });
   });
 
-  it('returns null for non-xdt-maker schemes', () => {
+  it('returns null for non-OLUME schemes', () => {
     expect(parseDeepLink('https://example.com')).toBeNull();
     expect(parseDeepLink('')).toBeNull();
   });
 
   it('returns null for unknown type', () => {
-    expect(parseDeepLink('xdt-maker://unknown/x')).toBeNull();
+    expect(parseDeepLink('olume-next://unknown/x')).toBeNull();
   });
 
   it('returns null when value is empty', () => {
-    expect(parseDeepLink('xdt-maker://session/')).toBeNull();
+    expect(parseDeepLink('olume-next://session/')).toBeNull();
   });
 
   it('parses session payload with message anchor', () => {
-    expect(parseDeepLink('xdt-maker://session/abc-123?message=client-9')).toEqual({
+    expect(parseDeepLink('olume-next://session/abc-123?message=client-9')).toEqual({
       type: 'session',
       id: 'abc-123',
       messageClientId: 'client-9',
@@ -291,17 +291,17 @@ describe('parseDeepLink', () => {
   });
 
   it('ignores empty or malformed message anchor but keeps session id', () => {
-    expect(parseDeepLink('xdt-maker://session/abc-123?message=')).toEqual({
+    expect(parseDeepLink('olume-next://session/abc-123?message=')).toEqual({
       type: 'session',
       id: 'abc-123',
     });
     // 非法 % 序列:锚点作废,sessionId 不受拖累
-    expect(parseDeepLink('xdt-maker://session/abc-123?message=%E4%ZZ')).toEqual({
+    expect(parseDeepLink('olume-next://session/abc-123?message=%E4%ZZ')).toEqual({
       type: 'session',
       id: 'abc-123',
     });
     // 其它 query 参数忽略(向前兼容)
-    expect(parseDeepLink('xdt-maker://session/abc-123?foo=bar&message=m1')).toEqual({
+    expect(parseDeepLink('olume-next://session/abc-123?foo=bar&message=m1')).toEqual({
       type: 'session',
       id: 'abc-123',
       messageClientId: 'm1',
@@ -309,43 +309,43 @@ describe('parseDeepLink', () => {
   });
 
   it('keeps project query-stripping behavior unchanged', () => {
-    expect(parseDeepLink('xdt-maker://project/dir?message=x')).toEqual({
+    expect(parseDeepLink('olume-next://project/dir?message=x')).toEqual({
       type: 'project',
       workingDir: 'dir',
     });
   });
 
   it('parses focus payload regardless of source value', () => {
-    expect(parseDeepLink('xdt-maker://focus/google-auth')).toEqual({ type: 'focus' });
+    expect(parseDeepLink('olume-next://focus/google-auth')).toEqual({ type: 'focus' });
     expect(parseDeepLink(buildFocusDeepLink('google-auth'))).toEqual({ type: 'focus' });
   });
 
   it('returns null for focus without a source value', () => {
-    expect(parseDeepLink('xdt-maker://focus/')).toBeNull();
+    expect(parseDeepLink('olume-next://focus/')).toBeNull();
   });
 
   it('parses settings/providers payload with and without a connect target', () => {
-    expect(parseDeepLink('cindy://settings/providers')).toEqual({
+    expect(parseDeepLink('olume-next://settings/providers')).toEqual({
       type: 'settings',
       tab: 'providers',
     });
-    expect(parseDeepLink('cindy://settings/providers/')).toEqual({
+    expect(parseDeepLink('olume-next://settings/providers/')).toEqual({
       type: 'settings',
       tab: 'providers',
     });
-    expect(parseDeepLink('cindy://settings/providers?connect=openrouter')).toEqual({
+    expect(parseDeepLink('olume-next://settings/providers?connect=openrouter')).toEqual({
       type: 'settings',
       tab: 'providers',
       connect: 'openrouter',
     });
     // connect 同时覆盖 provider id 与 preset id 的字符契约;其它 query 参数忽略。
-    expect(parseDeepLink('cindy://settings/providers?foo=bar&connect=Vendor_2')).toEqual({
+    expect(parseDeepLink('olume-next://settings/providers?foo=bar&connect=Vendor_2')).toEqual({
       type: 'settings',
       tab: 'providers',
       connect: 'Vendor_2',
     });
-    // 历史 scheme 同样可用
-    expect(parseDeepLink('xdt-maker://settings/providers?connect=deepseek')).toEqual({
+    // 供应商预设沿用原有解析合同
+    expect(parseDeepLink('olume-next://settings/providers?connect=deepseek')).toEqual({
       type: 'settings',
       tab: 'providers',
       connect: 'deepseek',
@@ -354,62 +354,58 @@ describe('parseDeepLink', () => {
 
   it('rejects settings deep links outside the providers tab', () => {
     // voice-input 仍是主进程内部专用 payload,不开放给外部 URL 注入
-    expect(parseDeepLink('cindy://settings/voice-input')).toBeNull();
-    expect(parseDeepLink('cindy://settings/anything-else')).toBeNull();
-    expect(parseDeepLink('cindy://settings/providers/anything-else')).toBeNull();
-    expect(parseDeepLink('cindy://settings/')).toBeNull();
+    expect(parseDeepLink('olume-next://settings/voice-input')).toBeNull();
+    expect(parseDeepLink('olume-next://settings/anything-else')).toBeNull();
+    expect(parseDeepLink('olume-next://settings/providers/anything-else')).toBeNull();
+    expect(parseDeepLink('olume-next://settings/')).toBeNull();
   });
 
   it('rejects settings deep links whose connect value fails the shared id whitelist', () => {
     // 深链是不可信输入:非法 connect 整条拒绝,不做"半执行"。
-    expect(parseDeepLink('cindy://settings/providers?connect=')).toBeNull();
-    expect(parseDeepLink('cindy://settings/providers?connect=a.b')).toBeNull();
-    expect(parseDeepLink('cindy://settings/providers?connect=a%20b')).toBeNull();
-    expect(parseDeepLink('cindy://settings/providers?connect=%3Cscript%3E')).toBeNull();
-    expect(parseDeepLink('cindy://settings/providers?connect=%E4%ZZ')).toBeNull();
+    expect(parseDeepLink('olume-next://settings/providers?connect=')).toBeNull();
+    expect(parseDeepLink('olume-next://settings/providers?connect=a.b')).toBeNull();
+    expect(parseDeepLink('olume-next://settings/providers?connect=a%20b')).toBeNull();
+    expect(parseDeepLink('olume-next://settings/providers?connect=%3Cscript%3E')).toBeNull();
+    expect(parseDeepLink('olume-next://settings/providers?connect=%E4%ZZ')).toBeNull();
     expect(
-      parseDeepLink(`cindy://settings/providers?connect=${'a'.repeat(129)}`),
+      parseDeepLink(`olume-next://settings/providers?connect=${'a'.repeat(129)}`),
     ).toBeNull();
   });
 });
 
-// 双 scheme 收敛(2026-07 品牌翻转):解析 cindy 主 + 历史 xdt-maker 都认,
-// 生成一律主 scheme cindy://。上面的 xdt-maker:// 用例即历史 scheme 回归。
-describe('dual scheme (cindy primary + legacy xdt-maker)', () => {
-  it('parses primary-scheme cindy:// links for every payload type', () => {
-    expect(parseDeepLink('cindy://session/abc-123')).toEqual({
+// 独立产品只认领 olume-next；旧协议保留给原应用。
+describe('OLUME 独立协议', () => {
+  it('parses primary-scheme olume-next:// links for every payload type', () => {
+    expect(parseDeepLink('olume-next://session/abc-123')).toEqual({
       type: 'session',
       id: 'abc-123',
     });
-    expect(parseDeepLink('cindy://session/abc-123?message=client-9')).toEqual({
+    expect(parseDeepLink('olume-next://session/abc-123?message=client-9')).toEqual({
       type: 'session',
       id: 'abc-123',
       messageClientId: 'client-9',
     });
-    expect(parseDeepLink(`cindy://project/${encodeURIComponent('C:\\Some Path\\proj')}`)).toEqual({
+    expect(parseDeepLink(`olume-next://project/${encodeURIComponent('C:\\Some Path\\proj')}`)).toEqual({
       type: 'project',
       workingDir: 'C:\\Some Path\\proj',
     });
-    expect(parseDeepLink('cindy://focus/google-auth')).toEqual({ type: 'focus' });
-    expect(parseDeepLink('cindy://unknown/x')).toBeNull();
-    expect(parseDeepLink('cindy://session/')).toBeNull();
+    expect(parseDeepLink('olume-next://focus/google-auth')).toEqual({ type: 'focus' });
+    expect(parseDeepLink('olume-next://unknown/x')).toBeNull();
+    expect(parseDeepLink('olume-next://session/')).toBeNull();
   });
 
-  it.each(['cindy', 'xdt-maker'] as const)(
-    'parses %s provider imports into an opaque Main-only draft id',
-    (scheme) => {
-      const result = parseDeepLink(providerImportUrl(scheme));
-      expect(result).toEqual({
-        type: 'provider-import',
-        importId: expect.stringMatching(/^[0-9a-f-]{36}$/),
-      });
-      expect(JSON.stringify(result)).not.toContain('sk-must-stay-in-main');
-    },
-  );
+  it('parses olume-next provider imports into an opaque Main-only draft id', () => {
+    const result = parseDeepLink(providerImportUrl('olume-next'));
+    expect(result).toEqual({
+      type: 'provider-import',
+      importId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
+    expect(JSON.stringify(result)).not.toContain('sk-must-stay-in-main');
+  });
 
   it('buffers only the opaque provider import id during cold start', () => {
     setDeepLinkMainWindow(null);
-    handleIncomingDeepLink(providerImportUrl('cindy'), 'test');
+    handleIncomingDeepLink(providerImportUrl('olume-next'), 'test');
 
     const pending = takePendingDeepLink();
     expect(pending).toEqual({
@@ -429,9 +425,9 @@ describe('dual scheme (cindy primary + legacy xdt-maker)', () => {
     };
     setDeepLinkMainWindow(win as unknown as BrowserWindow);
     try {
-      handleIncomingDeepLink(providerImportUrl('cindy'), 'test');
+      handleIncomingDeepLink(providerImportUrl('olume-next'), 'test');
       const first = send.mock.calls[0]![1];
-      handleIncomingDeepLink(providerImportUrl('xdt-maker'), 'test');
+      handleIncomingDeepLink(providerImportUrl('olume-next'), 'test');
       const last = send.mock.calls[1]![1];
       expect(() => previewProviderImport(first.importId, { dataOwnerId: null, generation: 0 }, [])).toThrow();
       expect(takePendingDeepLink()).toEqual(last);
@@ -444,61 +440,61 @@ describe('dual scheme (cindy primary + legacy xdt-maker)', () => {
   });
 
   it('rejects malformed provider import paths and repeated parameters', () => {
-    const valid = providerImportUrl('cindy');
+    const valid = providerImportUrl('olume-next');
     expect(parseDeepLink(valid.replace('provider/import', 'providers/import'))).toBeNull();
     expect(parseDeepLink(`${valid}&data=duplicate`)).toBeNull();
   });
 
-  it('generates all builders with the primary cindy:// scheme', () => {
-    expect(DEEP_LINK_PROTOCOL).toBe('cindy');
-    expect(buildSessionDeepLink('abc-123')).toBe('cindy://session/abc-123');
+  it('generates all builders with the primary olume-next:// scheme', () => {
+    expect(DEEP_LINK_PROTOCOL).toBe('olume-next');
+    expect(buildSessionDeepLink('abc-123')).toBe('olume-next://session/abc-123');
     expect(buildSessionMessageDeepLink('abc-123', 'm1')).toBe(
-      'cindy://session/abc-123?message=m1',
+      'olume-next://session/abc-123?message=m1',
     );
-    expect(buildProjectDeepLink('/tmp/x')).toBe('cindy://project/%2Ftmp%2Fx');
-    expect(buildFocusDeepLink('google-auth')).toBe('cindy://focus/google-auth');
+    expect(buildProjectDeepLink('/tmp/x')).toBe('olume-next://project/%2Ftmp%2Fx');
+    expect(buildFocusDeepLink('google-auth')).toBe('olume-next://focus/google-auth');
   });
 });
 
 describe('findDeepLinkInArgv', () => {
-  it('returns the last xdt-maker URL in argv', () => {
+  it('returns the last OLUME URL in argv', () => {
     expect(
-      findDeepLinkInArgv(['electron.exe', '--flag', 'xdt-maker://session/a']),
-    ).toBe('xdt-maker://session/a');
+      findDeepLinkInArgv(['electron.exe', '--flag', 'olume-next://session/a']),
+    ).toBe('olume-next://session/a');
   });
 
-  it('returns null when no xdt-maker URL present', () => {
+  it('returns null when no OLUME URL present', () => {
     expect(findDeepLinkInArgv(['electron.exe', '--flag'])).toBeNull();
   });
 
-  it('accepts both cindy and legacy xdt-maker schemes in argv', () => {
-    expect(findDeepLinkInArgv(['electron.exe', 'cindy://session/a'])).toBe('cindy://session/a');
-    expect(findDeepLinkInArgv(['electron.exe', 'xdt-maker://session/a'])).toBe(
-      'xdt-maker://session/a',
-    );
+  it.each(['cindy', 'xdt-maker', 'olume'] as const)('不认领其他产品的 %s 深链', (scheme) => {
+    const url = `${scheme}://session/a`;
+    expect(findDeepLinkInArgv(['electron.exe', url])).toBeNull();
+    expect(parseDeepLink(url)).toBeNull();
+    if (scheme !== 'olume') expect(parseDeepLink(providerImportUrl(scheme))).toBeNull();
   });
 });
 
 describe('redactConsumedDeepLinkInArgv', () => {
-  it('drops both schemes before restart without selecting or retaining an import', () => {
-    const argv = ['electron', '--flag', 'cindy://session/keep', providerImportUrl('cindy'), providerImportUrl('xdt-maker')];
+  it('drops repeated imports before restart without selecting or retaining an import', () => {
+    const argv = ['electron', '--flag', 'olume-next://session/keep', providerImportUrl('olume-next'), providerImportUrl('olume-next')];
     redactConsumedDeepLinkInArgv(argv);
-    expect(argv).toEqual(['electron', '--flag', 'cindy://session/keep', 'cindy://consumed', 'cindy://consumed']);
+    expect(argv).toEqual(['electron', '--flag', 'olume-next://session/keep', 'olume-next://consumed', 'olume-next://consumed']);
   });
   it('removes every import, including invalid and duplicate arguments, while retaining the selected URL for parsing', () => {
-    const selected = providerImportUrl('xdt-maker');
-    const argv = ['electron.exe', '--flag', 'cindy://session/keep', 'cindy://provider/import?invalid=FAKE', selected, selected];
+    const selected = providerImportUrl('olume-next');
+    const argv = ['electron.exe', '--flag', 'olume-next://session/keep', 'olume-next://provider/import?invalid=FAKE', selected, selected];
     const url = findDeepLinkInArgv(argv)!;
     redactConsumedDeepLinkInArgv(argv, url);
-    expect(argv).toEqual(['electron.exe', '--flag', 'cindy://session/keep', 'cindy://consumed', 'cindy://consumed', 'cindy://consumed']);
+    expect(argv).toEqual(['electron.exe', '--flag', 'olume-next://session/keep', 'olume-next://consumed', 'olume-next://consumed', 'olume-next://consumed']);
     expect(parseDeepLink(url)?.type).toBe('provider-import');
   });
   it('parses provider share links and never keeps their invitation in argv', () => {
-    const link = `cindy://provider-share/join?invitation=${'a'.repeat(43)}&server=${encodeURIComponent('https://device-link.cindy.app')}`;
+    const link = `olume-next://provider-share/join?invitation=${'a'.repeat(43)}&server=${encodeURIComponent('https://relay.example.test')}`;
     expect(parseDeepLink(link)).toEqual({ type: 'provider-share-join', link });
     const argv = ['electron', link];
     redactConsumedDeepLinkInArgv(argv);
-    expect(argv).toEqual(['electron', 'cindy://consumed']);
+    expect(argv).toEqual(['electron', 'olume-next://consumed']);
   });
 
   it('releases an overwritten cold-start draft before a renderer ever mounts', () => {
@@ -508,22 +504,22 @@ describe('redactConsumedDeepLinkInArgv', () => {
         kind: 'custom', name: `Draft ${i}`, auth: { method: 'apiKey', apiKey: 'FAKE-KEY' },
         endpoints: [{ protocol: 'openai-chat', baseUrl: 'https://example.invalid/v1' }],
       })).toString('base64url');
-      handleIncomingDeepLink(`cindy://provider/import?v=1&data=${data}`, 'cold-start-argv');
+      handleIncomingDeepLink(`olume-next://provider/import?v=1&data=${data}`, 'cold-start-argv');
     }
     const draft = takePendingDeepLink();
     if (draft?.type !== 'provider-import') throw new Error('missing draft');
     expect(previewProviderImport(draft.importId, { dataOwnerId: null, generation: 0 }, []).name).toBe('Draft 129');
   });
   it('replaces a consumed URL without changing unrelated argv entries', () => {
-    const argv = ['electron.exe', '--flag', 'cindy://provider/import?v=1&data=secret'];
+    const argv = ['electron.exe', '--flag', 'olume-next://provider/import?v=1&data=secret'];
     redactConsumedDeepLinkInArgv(argv, argv[2]!);
-    expect(argv).toEqual(['electron.exe', '--flag', 'cindy://consumed']);
+    expect(argv).toEqual(['electron.exe', '--flag', 'olume-next://consumed']);
   });
 
   it('does nothing when the URL is no longer present', () => {
-    const argv = ['electron.exe', 'cindy://other'];
-    redactConsumedDeepLinkInArgv(argv, 'cindy://provider/import?v=1&data=secret');
-    expect(argv).toEqual(['electron.exe', 'cindy://other']);
+    const argv = ['electron.exe', 'olume-next://other'];
+    redactConsumedDeepLinkInArgv(argv, 'olume-next://provider/import?v=1&data=secret');
+    expect(argv).toEqual(['electron.exe', 'olume-next://other']);
   });
 });
 
@@ -676,5 +672,27 @@ describe('findOpenShareFileInArgv', () => {
         '/tmp/team.cshare',
       ]),
     ).toBe('/tmp/team.cshare');
+  });
+});
+
+describe.each(['shared-task', 'provider-share'])('OLUME %s 分享入口', kind => {
+  const token = 'a'.repeat(43);
+  const link = `olume-next://${kind}/join?invitation=${token}&server=https%3A%2F%2Frelay.example.test`;
+
+  it('拒绝旧产品协议，不能绕过通用深链白名单', () => {
+    for (const scheme of ['cindy', 'cindycn', 'cindydev', 'xdt-maker', 'olume']) {
+      expect(parseDeepLink(link.replace('olume-next:', `${scheme}:`))).toBeNull();
+    }
+  });
+
+  it.each(['open-url', 'cold-start-argv', 'second-instance'])('经 %s 保留到登录后，只交付一次且不记录秘密', source => {
+    setDeepLinkMainWindow(null);
+    handleIncomingDeepLink(link, source);
+    handleIncomingDeepLink('olume-next://focus/login', 'open-url');
+    expect(takePendingDeepLink()).toEqual(kind === 'shared-task'
+      ? { type: 'shared-task-join', invitation: token, server: 'https://relay.example.test' }
+      : { type: 'provider-share-join', link });
+    expect(takePendingDeepLink()).toBeNull();
+    expect(JSON.stringify(Object.values(logs).map(log => log.mock.calls))).not.toContain(token);
   });
 });

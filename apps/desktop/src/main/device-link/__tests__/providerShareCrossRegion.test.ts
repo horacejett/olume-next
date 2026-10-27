@@ -21,6 +21,8 @@ const state = vi.hoisted(() => ({
   localReceivedError: false,
   userId: 'user-1',
   identityCards: [] as string[],
+  previewCalls: [] as string[],
+  requestCalls: [] as string[],
 }));
 
 vi.mock('electron', () => ({ app: { getVersion: () => '0.0.0-test' } }));
@@ -54,6 +56,14 @@ vi.mock('../../serverApiClient.js', () => ({
 vi.mock('../providerShareApi.js', () => ({
   providerShareOwnerKey: () => state.userId,
   providerShareApi: {
+    preview: async (invitation: string) => {
+      state.previewCalls.push(invitation);
+      return { providerLabel: 'Synthetic provider' };
+    },
+    sendRequest: async (invitation: string) => {
+      state.requestCalls.push(invitation);
+      return { requestId: 'request-link-test', status: 'pending', pairingCode: '0042' };
+    },
     listReceived: async () => {
       if (state.localReceivedError) throw new Error('local unavailable');
       return [{ ...share, shareId: 'share-local', memberId: 'member-local', owner: { ...share.owner, region: 'cn' } }];
@@ -92,7 +102,7 @@ import {
   stopProviderShareCrossRegion,
 } from '../providerShareCrossRegion';
 import { providerShareHostPeer } from '@cindy/device-link';
-import { getReceivedSharesSnapshot, isReceivedSharesReady, refreshReceivedShares, startProviderShareGuest, stopProviderShareGuest } from '../providerShareGuest';
+import { resolveProviderShareLink, previewProviderShare, sendProviderShareRequest, getReceivedSharesSnapshot, isReceivedSharesReady, refreshReceivedShares, startProviderShareGuest, stopProviderShareGuest } from '../providerShareGuest';
 
 const share = {
   shareId: 'share-x', memberId: 'member-x', providerId: 'openai', providerLabel: 'OpenAI', hostDeviceId: 'owner-pc',
@@ -116,6 +126,8 @@ beforeEach(() => {
   state.localReceivedError = false;
   state.userId = 'user-1';
   state.identityCards = [];
+  state.previewCalls = [];
+  state.requestCalls = [];
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -442,5 +454,45 @@ describe('cross-region provider share', () => {
     await vi.waitFor(() => expect(changed).toHaveBeenCalled());
     await vi.waitFor(() => expect(__testing.readMarkers()).toEqual({}));
     expect(state.clients).toHaveLength(0);
+  });
+});
+
+// OLUME 回归：主窗口接收后，guest 仍要按桌面协议二次验证再进入既有区域/授权流程。
+describe('供应商分享深链的二次消费', () => {
+  const link = `olume-next://provider-share/join?invitation=${TOKEN}&server=${encodeURIComponent(LOCAL)}`;
+
+  it('接受本区 OLUME 深链，预览不提交申请，显式提交才换取名片', async () => {
+    startProviderShareGuest({ changed: vi.fn(), settled: vi.fn() }, { userDataDir: dir });
+    await expect(resolveProviderShareLink(link)).resolves.toEqual({ intent: { invitation: TOKEN, server: LOCAL }, region: null });
+    await expect(previewProviderShare(link)).resolves.toEqual({ providerLabel: 'Synthetic provider' });
+    expect(state.previewCalls).toEqual([TOKEN]);
+    expect(state.requestCalls).toEqual([]);
+    expect(state.identityCards).toEqual([]);
+    await expect(sendProviderShareRequest(link)).resolves.toMatchObject({ requestId: 'request-link-test', status: 'pending' });
+    expect(state.requestCalls).toEqual([TOKEN]);
+    expect(state.identityCards).toEqual(['share-request']);
+  });
+
+  it('旧协议无法从粘贴或 IPC 绕过桌面入口', async () => {
+    startProviderShareGuest({ changed: vi.fn(), settled: vi.fn() }, { userDataDir: dir });
+    for (const scheme of ['cindy', 'cindycn', 'cindydev', 'xdt-maker', 'olume']) {
+      const old = link.replace('olume-next:', `${scheme}:`);
+      await expect(previewProviderShare(old)).rejects.toThrow(/INVALID_PARAMS/);
+      await expect(sendProviderShareRequest(old)).rejects.toThrow(/INVALID_PARAMS/);
+    }
+    expect(state.previewCalls).toEqual([]);
+    expect(state.requestCalls).toEqual([]);
+    expect(state.identityCards).toEqual([]);
+  });
+
+  it('不把链接中的任意 server 当作请求目标，保留已配置区域与 HTTPS 粘贴合同', async () => {
+    await expect(resolveProviderShareLink(link.replace(encodeURIComponent(LOCAL), encodeURIComponent('https://unknown.example.test'))))
+      .rejects.toThrow(/INVALID_PARAMS/);
+    await expect(resolveProviderShareLink(link.replace(encodeURIComponent(LOCAL), encodeURIComponent(PEER))))
+      .resolves.toEqual({ intent: { invitation: TOKEN, server: PEER }, region: 'global' });
+    await expect(resolveProviderShareLink(`${LOCAL}/provider-share/join#${TOKEN}`))
+      .resolves.toEqual({ intent: { invitation: TOKEN, server: LOCAL }, region: null });
+    expect(state.calls).toEqual([]);
+    expect(state.identityCards).toEqual([]);
   });
 });
