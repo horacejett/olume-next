@@ -1,0 +1,10 @@
+{
+  "name": "Meetings",
+  "description": "Keep meeting audio close at hand.",
+  "panel": {
+    "title": "Meetings"
+  },
+  "mainView": {
+    "title": "Meetings"
+  }
+}

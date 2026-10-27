@@ -1,0 +1,10 @@
+{
+  "name": "会議",
+  "description": "会議の音声を手元に保存。",
+  "panel": {
+    "title": "会議"
+  },
+  "mainView": {
+    "title": "会議"
+  }
+}
