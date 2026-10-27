@@ -2235,6 +2235,8 @@ interface ElectronAPI {
   profileGetState: () => Promise<{
     name: string;
     avatarUrl: string | null;
+    canEditDisplayName: boolean;
+    canEditAvatar: boolean;
   }>;
   profileChooseAvatar: () => Promise<{
     canceled: boolean;

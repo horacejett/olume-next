@@ -6200,8 +6200,12 @@ const registerIpcHandlers = () => {
   };
 
   const requireCloudProfile = (): void => {
-    if (!getAppCapabilities().canUseCindyAccountServices) {
-      throwIpcError('PERMISSION_DENIED', 'Profile editing requires a Cindy account.');
+    if (isAppSessionBoundaryPending()) {
+      throwIpcError('PRECONDITION_FAILED', 'Account is switching; retry after it settles.');
+    }
+    // 读取已有资料不依赖端点；具体字段写入由 profileEdit 再核对能力。
+    if (getActiveAppSession().mode !== 'cloud') {
+      throwIpcError('PERMISSION_DENIED', 'Profile editing requires an OLUME account.');
     }
   };
 

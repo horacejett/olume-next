@@ -1,6 +1,6 @@
 {
   "name": "@cindy/im",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "description": "Reusable IM transport package: WebSocket-based IM channels (feishu, ...) with credential storage, conflict detection, attachment download, and unified outbound API. Pure transport layer; hosts inject storage/IPC/path adapters.",
   "type": "module",

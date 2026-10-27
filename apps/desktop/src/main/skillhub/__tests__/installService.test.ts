@@ -63,6 +63,8 @@ vi.mock('../../appCapabilities.js', () => ({
     canUseCindyHeartbeat: true,
     canUseCindyBilling: false,
     canEditCloudProfile: false,
+    canEditCloudDisplayName: false,
+    canEditCloudAvatar: false,
   })),
   requireAppCapability: vi.fn(),
 }));
@@ -164,6 +166,8 @@ describe('skillhub/installService', () => {
       canUseCindyHeartbeat: true,
       canUseCindyBilling: false,
       canEditCloudProfile: false,
+      canEditCloudDisplayName: false,
+      canEditCloudAvatar: false,
     });
   });
 
@@ -823,6 +827,8 @@ describe('skillhub/installService', () => {
       canUseCindyHeartbeat: false,
       canUseCindyBilling: false,
       canEditCloudProfile: false,
+      canEditCloudDisplayName: false,
+      canEditCloudAvatar: false,
     });
 
     await expect(uninstall(finalDir)).resolves.toEqual({ success: true });
@@ -859,6 +865,8 @@ describe('skillhub/installService', () => {
       canUseCindyHeartbeat: false,
       canUseCindyBilling: false,
       canEditCloudProfile: false,
+      canEditCloudDisplayName: false,
+      canEditCloudAvatar: false,
     });
 
     try {
@@ -885,6 +893,8 @@ describe('skillhub/installService', () => {
         canUseCindyHeartbeat: true,
         canUseCindyBilling: false,
         canEditCloudProfile: false,
+        canEditCloudDisplayName: false,
+        canEditCloudAvatar: false,
       }));
     }
   });
@@ -1721,6 +1731,8 @@ describe('skillhub/installService', () => {
       canUseCindyHeartbeat: false,
       canUseCindyBilling: false,
       canEditCloudProfile: false,
+      canEditCloudDisplayName: false,
+      canEditCloudAvatar: false,
     });
 
     const result = await uninstall(finalDir);

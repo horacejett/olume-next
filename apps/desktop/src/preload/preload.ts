@@ -2206,6 +2206,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   profileGetState: (): Promise<{
     name: string;
     avatarUrl: string | null;
+    canEditDisplayName: boolean;
+    canEditAvatar: boolean;
   }> => ipcRenderer.invoke('profile:get-state'),
   profileChooseAvatar: (): Promise<{
     canceled: boolean;
