@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+// 仅在测试中放行原实现，保留上游合同；产品真实禁用在独立用例中验证。
+vi.mock('@cindy/maker-shared/branding', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@cindy/maker-shared/branding')>(),
+  BRAND_ANALYTICS_ENABLED: true,
+}));
+
 const initializeTapdb = vi.fn();
 const setTapdbUserId = vi.fn();
 const clearNativeTapdbUser = vi.fn();

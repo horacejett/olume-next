@@ -13,6 +13,12 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+// 仅在测试中放行，保留原同意/取消/重试回归；产品禁用另由真实配置用例验证。
+vi.mock('@cindy/maker-shared/branding', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@cindy/maker-shared/branding')>(),
+  BRAND_ANALYTICS_ENABLED: true,
+}));
+
 const tapdb = vi.hoisted(() => ({
   init: vi.fn(),
   setSuperProperties: vi.fn(),

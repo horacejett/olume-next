@@ -60,6 +60,7 @@
  * 避免一次浮窗弹出被算成一次 PV。
  */
 
+import { BRAND_ANALYTICS_ENABLED } from '@cindy/maker-shared/branding';
 import TapDBAPI from '@/vendor/tapdb/tapdb.esm.min.js';
 import { createLogger } from '@/lib/logger';
 import { makerChatStore } from '@/lib/makerChatStore';
@@ -243,10 +244,11 @@ function syncWorkingReport(): void {
  * 挂载同意闸。多次调用安全(内部有 guard)。
  * 由 renderer/index.tsx 在主视图启动时调用一次。
  *
- * 本函数**不碰 TapDB SDK** —— 是否初始化完全取决于 main 回报的 allowed。
+ * OLUME 在产品禁用条件下直接返回；下方原同意闸与实现保留，不因配置变化启用。
  */
 export function initTapdb(): void {
-  // OLUME 没有已确认的采集项目，不初始化 SDK 或后台采集任务。
+  // 即使未来入口被再次调用、项目配置补齐或 main 回报允许，也不启动统计。
+  if (!BRAND_ANALYTICS_ENABLED) return;
   if (!TAPDB_CONFIG.appId) return;
   if (gateMounted) return;
   gateMounted = true;

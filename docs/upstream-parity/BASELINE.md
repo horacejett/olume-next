@@ -70,7 +70,7 @@
 |---|---|---|
 | 端点发现、缓存、错误与区域隔离 | `packages/maker-shared/src/clientEndpointResilience.ts`、`clientEndpointOrigins.ts` → 同路径；desktop `endpointManifestLoader.ts` 消费 | `adapted-port`：增加构建显式随包模式，缓存域改为 OLUME |
 | 端点构建注入 | `scripts/shared/client-endpoint-build-env.{mjs,cjs}` → 同路径 | `adapted-port`：仅 bundled 声明允许空 CDN |
-| 统计同意与恢复 | `apps/desktop/src/main/analytics-settings-store.ts`、renderer `analytics/tapdbClient.ts` → 同路径及 `tapdbDeployment.ts` | `intentional-divergence`：尚无自有统计部署，双端关闭；既有同意状态机测试保留 |
+| 统计同意与恢复 | `apps/desktop/src/main/analytics-settings-store.ts`、renderer `analytics/tapdbClient.ts` → 同路径及 `tapdbDeployment.ts` | `intentional-divergence`：此批次关闭桌面 main/renderer 的统计；既有同意状态机测试保留，移动端调用屏蔽见后续 0.0.7 批次 |
 | 原在线业务服务 | `config/endpoint*.json` → 同路径 | `intentional-divergence`：缺少替代后端的能力暂不可用；未来逐项部署再启用 |
 
 验证命令：`pnpm --filter @cindy/maker-shared exec vitest run src/__tests__/clientEndpoints.test.ts src/__tests__/clientEndpointResilience.test.ts src/__tests__/clientEndpointsManifestFile.test.ts src/__tests__/olumeBundledEndpoints.test.ts`（122 通过）；desktop 的 endpointManifestLoader/Cache、analyticsSettingsStore、olumeAnalyticsDisabled、tapdbConsentGate/RegionProject（117 通过）；`node --test scripts/__tests__/client-endpoint-build-env.test.mjs scripts/__tests__/endpoint-consistency.test.mjs`（12 通过）。desktop/shared `tsc --noEmit` 与 `node scripts/check-endpoint-literals.mjs` 通过。未启动真实应用。
@@ -129,3 +129,31 @@
 本次不新建存储、IPC 或状态管理；选择的头像仍以受校验的 PNG 字节进入既有保存链路。已保存的自定义图片不覆盖；三款背景本地随包，不依赖未部署 CDN。回退可撤销本批次提交，既有头像 blob 和自定义背景继续有效。
 
 157 项定向测试分批复核通过。旧下载/重试/乱序测试通过合成中性视频清单保留覆盖，另以真实产品清单验证新背景与旧人物 ID 均不下载图片/视频。源码构建、桌面类型检查、五语与品牌检查通过；完整命令、单页 UI 检查范围及未验收项见 `docs/olume/BUILD-VALIDATION.md`。资源来源、CC0 声明和生成提示词见 `docs/olume/VISUAL-ASSETS.md`。
+
+## TapDB 长期禁止调用（2026-10-27，0.0.7）
+
+上游基线仍为 `6e12261af3121a1fc8f56a23481f3b99bb32787c`。修改前复跑桌面 TapDB 同意/项目/品牌闸 36 项、移动 TapDB 11 项，均通过。旧批次的“双端关闭”只指桌面 main/renderer，已纠正文档；本次补齐移动调用屏蔽。
+
+| 行为与源码映射 | 实施状态与差异 |
+|---|---|
+| Desktop `renderer/main-entry.tsx` → `analytics/tapdbClient.ts` → vendored TapDB SDK → init、账号、活跃、page_hide、工作中定时事件 | `intentional-divergence`：启动入口不再 import/call；函数内使用既有 `BRAND_ANALYTICS_ENABLED=false` 返回，即使补齐项目配置和 allowed=true 也不挂统计订阅、不调用 SDK |
+| Desktop `main/analytics-settings-store.ts` → `analyticsSettingsService.ts` → preload/renderer 广播 | `adapted-port`：保留此前已固定关闭的上报结论与设置合同，正常用户配置无需删除或迁移 |
+| Mobile `_layout.tsx`、登录/设置、`AuthContext.tsx` → `analytics/mobileTapdb.ts` → `modules/xdt-tapdb/src/index.ts` → iOS/Android 原生方法 | `intentional-divergence`：初始化返回 disabled；绑定/解绑/停止安全空操作。原生桥和 SDK 保留，构建配置及原生二进制未改造 |
+| 同意、重试、缓存与身份合同测试 | `adapted-port`：仅原合同测试使用显式开启的 fixture；独立 OLUME 禁用测试使用真实 false 品牌常量，模拟有效项目/环境变量/已同意，断言零 SDK 调用 |
+
+影响：TapDB 完全不参与产品统计；部署自有服务不会解除禁用。没有新增 IPC、存储、依赖或上报替代方案。移除入口调用不影响登录和模型业务请求；原文件、SDK 与法律声明保留，以减少上游合并冲突。恢复调用会违反维护者当前长期原则，不能作为一般配置或故障回退执行。
+
+验证命令及结果：
+
+```sh
+pnpm --filter desktop exec vitest run src/renderer/__tests__/tapdbConsentGate.test.ts src/renderer/__tests__/tapdbRegionProject.test.ts src/renderer/__tests__/olumeTapdbDisabled.test.ts src/main/__tests__/olumeAnalyticsDisabled.test.ts src/main/__tests__/analyticsSettingsStore.test.ts
+pnpm --filter mobile exec vitest run src/__tests__/mobileTapdb.test.ts src/__tests__/olumeTapdbDisabled.test.ts
+pnpm --filter desktop typecheck
+pnpm --filter mobile typecheck
+pnpm --filter @cindy/maker-shared exec tsc --noEmit
+pnpm check:dev-docs
+```
+
+桌面 68 项、Mobile 12 项分批复核通过；三个相关包类型检查、文档合同通过。桌面原合同测试首次因 mock 未保留 BRAND_NAME 导出失败，改为部分 mock 后 34 项复核通过；未放宽产品禁用断言。code-simplifier 复核保持入口 guard，没有新建遥测框架。
+
+未验证：本轮无真实应用启动、网络抓包、Mobile 原生运行或安装包构建。既有移动自建发布配置仍含 TapDB 公开字段校验，后续移动发布准备需单独处理；即使填入字段，也不应启用 SDK。新服务、旧功能与数据迁移尚在独立会话盘点阶段。

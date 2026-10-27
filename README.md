@@ -6,9 +6,12 @@
 
 - [官网](https://olume.ai) · [中国大陆站](https://olume.cn)
 - [实施计划](docs/olume/PLAN.md) · [版本记录](CHANGELOG.md)
+- [下一阶段：服务、功能与数据迁移](docs/olume/NEXT-PHASE.md)
 - [开发环境](docs/dev-rules/environment-setup.md) · [仓库地图](docs/dev-rules/repo-map.md)
 
 桌面头像库沿用旧版 OLume 的 30 款头像，内置伙伴模板同步使用；新增商务、政务、科技三款本地背景。个人资料增加头像库入口，真实云端保存仍待账户服务联调。素材来源、兼容边界见 [视觉资产](docs/olume/VISUAL-ASSETS.md)。
+
+**TapDB 统计长期禁用。** 桌面启动不加载统计入口，桌面/移动端保留的入口也会直接返回；用户开关、环境变量或项目配置不能恢复采集。SDK 与原实现保留，便于后续合并；长期规则见 [AGENTS.md](AGENTS.md)。这条约束不影响必要的登录、模型或业务服务请求。
 
 ## 开发
 

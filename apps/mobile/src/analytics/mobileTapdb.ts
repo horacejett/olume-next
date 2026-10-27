@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import { BRAND_ANALYTICS_ENABLED } from '@cindy/maker-shared/branding';
 import { Platform } from 'react-native';
 import {
   clearTapdbUser as clearNativeTapdbUser,
@@ -13,7 +14,7 @@ export type MobileTapdbInitStatus =
   | { ok: true }
   | {
       ok: false;
-      reason: 'not_consented' | 'missing_config' | 'native_unavailable' | 'native_error';
+      reason: 'disabled' | 'not_consented' | 'missing_config' | 'native_unavailable' | 'native_error';
     };
 
 let initPromise: Promise<MobileTapdbInitStatus> | null = null;
@@ -42,6 +43,8 @@ function selfHostTapdbConfig(): SelfHostTapdbConfig {
  * 这个结果——用户在登录页同意后会再调一次,那一次才真正 init。
  */
 export function initMobileTapdb(): Promise<MobileTapdbInitStatus> {
+  // OLUME 长期屏蔽调用；保留原生 SDK 与原实现，不让配置或同意开关重新启用。
+  if (!BRAND_ANALYTICS_ENABLED) return Promise.resolve({ ok: false, reason: 'disabled' });
   if (initPromise) return initPromise;
 
   return hydrateAnalyticsConsent().then(() => {
@@ -103,11 +106,13 @@ async function ensureReportingAllowed(): Promise<boolean> {
 }
 
 export async function setTapdbUser(userId: string): Promise<void> {
+  if (!BRAND_ANALYTICS_ENABLED) return;
   if (!(await ensureReportingAllowed())) return;
   await setTapdbUserId(userId).catch(() => undefined);
 }
 
 export async function clearTapdbUser(): Promise<void> {
+  if (!BRAND_ANALYTICS_ENABLED) return;
   // 只对已经 init 的实例有意义;没 init 过就没什么可解绑的,更不该为了一次登出
   // 把 SDK 拉起来。这里不用 ensureReportingAllowed:解绑是"减少"而非"开始"采集,
   // 撤销同意后仍然应该允许执行。
@@ -125,6 +130,7 @@ export async function clearTapdbUser(): Promise<void> {
  * "立即抹除"的原因。
  */
 export async function stopMobileTapdbReporting(): Promise<void> {
+  if (!BRAND_ANALYTICS_ENABLED) return;
   if (!initPromise) return;
   const status = await initPromise;
   if (!status.ok) return;
