@@ -91,3 +91,83 @@ pnpm ui:check --page gateway-binding --case all --theme all --locale all
 ## 提交交接
 
 功能里程碑：`47caa3ea7`（DCO，`feat(olume): add explicit model account authorization`）。后续文档提交仅记录此 SHA 并去除补丁文件的空白上下文行尾空格；四个目标文件内容不变。请合入本分支的两个提交后再应用补丁。未 push，根版本、CHANGELOG 和入口最终验收由整合会话继续。
+
+## 2026-10-28：修复已发送轮换与绑定竞态（P2）
+
+本节是前述交付的后续修复记录，不回写历史验收结果。修复基线为 `0d1c4cd8d7dcf58d8c9f77a981f30001a87f1910`，分支仍为 `codex/gateway-binding-ui`。账户服务源码最后变更为 `e329b3f7f7e169cdb5d469a91ac112c5c015ca18`；沿用前述 Cindy 固定版本、commit 与来源声明。整合会话已另行合入原功能及入口补丁，本 worktree 不重复修改入口、根版本、状态正本或 CHANGELOG，也不 push。
+
+### 缺陷与服务端依据
+
+只增加 epoch 能阻止旧响应落盘，不能撤销已经发出的 `/credentials/rotate`。原实现可出现：旧 rotate 等待服务端执行 → binding POST 换发 key → GET 恢复且状态为 ok → 旧 rotate 最后提交 → 旧响应被 STALE_ACCOUNT 丢弃，但本地 key 已失效且仍显示 ok。
+
+已运行 A 提供的独立复现脚本（`account-offline/.codex-audit/gateway-binding-inflight-rotate-repro.cjs`，读取锁定基线的真实 credentialsSync，所有服务与存储为内存替身）：绑定恢复后 `localKeyMatchesServer=true, status=ok`，释放旧轮换后 `localKeyMatchesServer=false, status=ok`，确认原问题。本节及提交的 BDD 是正式证据，临时脚本不作为唯一交接依据。
+
+服务合同允许按真实服务端会话恢复，不需要新增端点：
+
+- `apps/account-service/src/sessions.ts:48` 的 `tokens()` 签发 issuer / audience / region / sid；`refresh():161` 保持 sid。
+- `issue():128` 每次新登录创建新 sid，并撤销同 issuer、账户、设备的旧会话。
+- `rotateInference():296` 在事务内重新验证指定 sid，只更新该会话的 inferenceToken。旧会话已撤销时迟到请求返回 UNAUTHORIZED；另一设备仍有效的旧 sid 即使完成轮换，也不能改写新 sid 的 token。
+- `service.ts:389` 的 GET credentials 与 POST rotate 使用认证出的当前 sid；绑定更新同样只轮换当前会话的 token。以上为真实源码与内存服务验证，不代表线上服务已部署或联调。
+
+### 修复行为与源码映射
+
+| 行为 | 实现 / 验证 | 实施状态 |
+| --- | --- | --- |
+| 已发出的 rotate 明确结束后才允许同 sid 的绑定 POST | `credentialsSync.ts` 的 rotation flight、waitForRotation；`gateway-binding/service.ts` await suspend；真实同步器 + 内存账户服务 BDD | adapted-port（在现有同步器中补齐顺序约束） |
+| 等待取消或 20 秒超时只结束本次绑定；不清除旧写入记录、不自动补发 | 同步器等待清理 timer/listener；service 的 abort/单次快照；取消和超时 BDD | intentional-divergence（新增串行化保护） |
+| 网络、超时、5xx 或损坏响应按结果未知处理；GET/retry/resume 不得放行同 sid | `recordRotation`、`rotationError`、主进程固定错误映射；未知结果 BDD | intentional-divergence |
+| 真正的新登录会话可以恢复；普通 refresh、缺失 sid、同 sid 切回不能解锁 | 新增 `credentialSessionScope.ts`；model-access/index 将稳定会话范围传入同步器，新 sid 增加凭据与目录 generation；真实 refresh/issue 及 main 接线 BDD | adapted-port（沿用账户服务既有会话合同） |
+| 轮换 POST 不因 401 自动刷新后重发；网络结果按保守语义处理 | 原 serverApiFetch 设置 skipAutoRefresh、20 秒 timeout、脱敏错误；main 接线 BDD 验证一次 POST、零 auth refresh | adapted-port |
+| 等待和未知结果可见且有恢复指引 | shared 固定错误码；中简/中繁/英/日/韩两条错误文案，未知结果提示退出并重新登录；组件错误分支测试 | intentional-divergence |
+
+会话范围由账户 / realm / 账户服务 issuer / 稳定 sid 共同限定；不会用 token 字符串、客户端切换 generation 或时间流逝清除未知记录。sid 只从 authManager 已接受的 token 解码，校验形状及匹配 issuer/region/audience；它不是新认证机制，授权仍由服务端验签。缺少合法 sid 时保守保留原屏障，不能用缺字段绕过。新 sid 恢复不要求重建同步器或重启应用；旧 sid 的未知记录仍保留，防止切回旧登录绕过。
+
+code-simplifier 复核：复用既有 credentialsSync/GET 恢复/服务端会话合同；仅一处记录已发送轮换，统一 wait/resume/sync 的判断，无自动补发、额外后台任务或另一套凭据同步器。没有修改账户服务、持久化格式或登录授权规则。
+
+### 验证命令与结果
+
+环境为同一新仓 worktree，缓存 Node 22.22.3 / pnpm 10.33.2，无依赖安装。所有测试最多 2 workers。
+
+```bash
+pnpm --dir apps/desktop exec vitest run \
+  src/main/gateway-binding src/main/model-access/__tests__ \
+  src/renderer/components/settings/__tests__/GatewayBindingSection.test.tsx --maxWorkers=2
+```
+
+18 文件、261 项通过（4.23 秒）。绑定/真实账户服务 25 项，凭据同步器 32 项，稳定 sid 解析 12 项，真实 main 组合 12 项，设置组件 14 项，其余为相关模型访问回归。新增证据覆盖：旧请求延迟提交、取消、等待超时、网络结果未知、明确拒绝、401 不自动重发、普通 refresh 保持 sid、新登录撤销旧 sid、另一设备旧 sid 成功也不污染新会话，以及同 sid 切回仍受阻。
+
+```bash
+pnpm --dir apps/desktop exec tsc --noEmit --skipLibCheck --target esnext \
+  --module esnext --moduleResolution bundler --allowImportingTsExtensions \
+  --strict --esModuleInterop src/main/gateway-binding/service.ts \
+  src/main/gateway-binding/ipc.ts src/shared/gatewayBinding.ts \
+  src/main/gateway-binding/__tests__/binding.test.ts \
+  src/main/model-access/credentialSessionScope.ts \
+  src/main/model-access/__tests__/credentialSessionScope.test.ts \
+  src/main/model-access/__tests__/credentialsSync.test.ts
+```
+
+相关严格类型检查通过。定向 ESLint 覆盖修改的 gateway-binding、model-access 同步/接线/测试、shared 和设置组件测试，通过。完整桌面 typecheck 依约留给整合会话，本轮未执行。
+
+最终简化后仅复跑涉及改动的核心文件：
+
+```bash
+pnpm --dir apps/desktop exec vitest run \
+  src/main/gateway-binding/__tests__/binding.test.ts \
+  src/main/model-access/__tests__/credentialsSync.test.ts \
+  src/main/model-access/__tests__/credentialSessionScope.test.ts \
+  src/main/model-access/__tests__/desktopCloudReadiness.test.ts --maxWorkers=2
+pnpm --dir apps/desktop exec vitest run \
+  src/renderer/components/settings/__tests__/GatewayBindingSection.test.tsx --maxWorkers=2
+pnpm check:i18n-glossary
+git diff --check
+```
+
+核心 4 文件 / 81 项通过（1.41 秒），最终文案 1 文件 / 14 项通过（1.23 秒），不是额外 95 项独立场景。术语检查首次发现登录提示中的“会话”与产品任务术语冲突，已将五语统一简化为退出后重新登录的操作指引，不修改词表或放宽门禁；最终无新增违规，仅原有 18 处 proposed 提示。diff 空白检查通过。过程日志在 `.codex-audit/gateway-rotation-fix-*.log`，不提交。
+
+### 限制与下一步
+
+- 未启动完整桌面、真实模型或网关，未使用用户凭据、旧版目录或生产数据；未部署、打包、签名或发布。macOS/Windows/Linux 真机行为仍未验证。
+- 按整合方本轮范围，仅补必要的两条五语错误提示及组件行为验证，没有重跑此前 UI 矩阵或新增预览场景；不能将前轮截图视为本轮新文案的视觉验收。
+- 屏障记录仅在当前主进程内存中。服务端仍无操作回执端点，未实现跨进程的未知写入持久化恢复；不把重启或等待固定时长作为已验证恢复方案。明确支持的恢复是新的服务端 sid。
+- 交付一个追加 DCO 修复提交供整合会话 cherry-pick；不 amend 原提交、不重复应用旧入口补丁。下一步由 A 复核同一竞态、整合会话统一全量 typecheck/版本/台账与精确提交 push；本分支局部通过不代替整合验收。

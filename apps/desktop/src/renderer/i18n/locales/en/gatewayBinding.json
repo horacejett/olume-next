@@ -32,6 +32,8 @@
     "OFFLINE": "Unable to read the service. Check your connection and try again.",
     "RESULT_UNKNOWN": "The authorization result is unknown. It may have completed. Read the latest status and refresh the connection; authorization will not be resent automatically.",
     "STORAGE_UNAVAILABLE": "Unable to clear the previous credentials. Authorization was not sent.",
-    "SERVICE_ERROR": "The service could not complete this request. Read the current status."
+    "SERVICE_ERROR": "The service could not complete this request. Read the current status.",
+    "ROTATION_PENDING": "A credential rotation is still pending. This authorization was not sent. Wait for it to finish before trying again.",
+    "ROTATION_RESULT_UNKNOWN": "The previous credential rotation has an unknown result. This authorization was not sent. Sign out and sign in again before authorizing."
   }
 }

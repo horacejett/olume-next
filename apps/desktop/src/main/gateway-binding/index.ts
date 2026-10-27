@@ -9,6 +9,11 @@ import {
 } from '../model-access/index.js';
 import { createGatewayBindingService, GatewayBindingError } from './service.js';
 import { registerGatewayBindingIpc } from './ipc.js';
+import { CredentialsRotationError } from '../model-access/credentialsSync.js';
+
+function bindingRotationError(error: CredentialsRotationError): GatewayBindingError {
+  return new GatewayBindingError(error.code === 'STALE_ACCOUNT' ? 'STALE_VIEW' : error.code);
+}
 
 export function initGatewayBinding(): void {
   const service = createGatewayBindingService({
@@ -28,14 +33,22 @@ export function initGatewayBinding(): void {
       return { owner: activeOwnerScopeKey(), token, baseUrl };
     },
     fetch: (url, init) => net.fetch(url, init),
-    suspendCredentials(owner) {
+    async suspendCredentials(owner, signal) {
       try {
-        suspendGatewayBindingCredentials(owner);
-      } catch {
+        await suspendGatewayBindingCredentials(owner, signal);
+      } catch (error) {
+        if (error instanceof CredentialsRotationError) throw bindingRotationError(error);
         throw new GatewayBindingError('STORAGE_UNAVAILABLE');
       }
     },
-    refreshCredentials: refreshGatewayBindingCredentials,
+    async refreshCredentials(owner) {
+      try {
+        await refreshGatewayBindingCredentials(owner);
+      } catch (error) {
+        if (error instanceof CredentialsRotationError) throw bindingRotationError(error);
+        throw error;
+      }
+    },
   });
   authManager.onAuthStateChange(() => service.invalidate());
   registerGatewayBindingIpc(ipcMain, service, assertTrustedAppRendererEvent);

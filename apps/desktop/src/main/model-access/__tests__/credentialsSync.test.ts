@@ -475,3 +475,53 @@ describe('显式绑定暂停', () => {
     expect(h.written).toEqual(['SYNTHETIC_NEW']);
   });
 });
+
+
+describe('轮换结果屏障的身份边界', () => {
+  it('未知结果不因同账号刷新或切回而丢失，其他账号可以独立同步', async () => {
+    const h = makeHarness();
+    h.fetchMock.mockResolvedValue({ endpoint: 'https://fixture.invalid', apiKey: 'SYNTHETIC' });
+    h.sync.handleAuthChange({ isAuthenticated: true, userId: 'a', realm: 'cn' });
+    await h.sync.sync();
+    h.rotateMock.mockRejectedValue(serverError('NETWORK_ERROR', 0));
+    await expect(h.sync.rotate()).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+    h.sync.handleAuthChange({ isAuthenticated: true, userId: 'a', realm: 'cn' });
+    expect(h.sync.getStatus()).toMatchObject({ state: 'failed', errorCode: 'ROTATION_RESULT_UNKNOWN' });
+    h.sync.handleAuthChange({ isAuthenticated: true, userId: 'b', realm: 'cn' });
+    expect((await h.sync.sync()).state).toBe('ok');
+    h.sync.handleAuthChange({ isAuthenticated: false });
+    h.sync.handleAuthChange({ isAuthenticated: true, userId: 'a', realm: 'cn' });
+    expect(() => h.sync.resume()).toThrow('ROTATION_RESULT_UNKNOWN');
+    await expect(h.sync.waitForRotation()).rejects.toMatchObject({ code: 'ROTATION_RESULT_UNKNOWN' });
+    expect(h.rotateMock).toHaveBeenCalledTimes(1);
+  });
+  it('同 sid、缺失 sid 和切回旧 sid 保留未知屏障；新 sid 能恢复而不重启同步器', async () => {
+    const h = makeHarness();
+    h.fetchMock.mockResolvedValue({ endpoint: 'https://fixture.invalid', apiKey: 'SYNTHETIC' });
+    const identity = { isAuthenticated: true, userId: 'a', realm: 'cn' as const };
+    h.sync.handleAuthChange({ ...identity, sessionScope: 'old-session' });
+    await h.sync.sync();
+    h.rotateMock.mockRejectedValue(serverError('NETWORK_ERROR', 0));
+    await expect(h.sync.rotate()).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+    for (const sessionScope of ['old-session', null]) {
+      h.sync.handleAuthChange({ ...identity, sessionScope });
+      expect(() => h.sync.resume()).toThrow('ROTATION_RESULT_UNKNOWN');
+    }
+    h.sync.handleAuthChange({ ...identity, sessionScope: 'new-session' });
+    expect((await h.sync.sync()).state).toBe('ok');
+    h.sync.handleAuthChange({ isAuthenticated: false });
+    h.sync.handleAuthChange({ ...identity, sessionScope: 'old-session' });
+    expect(() => h.sync.resume()).toThrow('ROTATION_RESULT_UNKNOWN');
+    expect(h.rotateMock).toHaveBeenCalledTimes(1);
+  });
+  it('重复点击轮换不并发发送第二个 POST', async () => {
+    const h = makeHarness();
+    let finish!: (payload: CredentialsPayload) => void;
+    h.rotateMock.mockImplementation(() => new Promise<CredentialsPayload>(resolve => { finish = resolve; }));
+    const rotating = h.sync.rotate();
+    await expect(h.sync.rotate()).rejects.toMatchObject({ code: 'ROTATION_PENDING' });
+    finish({ endpoint: 'https://fixture.invalid', apiKey: 'SYNTHETIC_NEW' });
+    await rotating;
+    expect(h.rotateMock).toHaveBeenCalledTimes(1);
+  });
+});
