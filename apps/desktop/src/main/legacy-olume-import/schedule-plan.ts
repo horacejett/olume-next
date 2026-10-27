@@ -120,6 +120,7 @@ export async function prepareSchedules(reader: ReadOnlySource, report: Preflight
   const data = parseJson(bytes, reader.limits.maxJsonDepth);
   if (!record(data) || !Array.isArray(data.automations)) return { candidates, plans };
   if (data.automations.length > reader.limits.maxItems) throw new ReadFailure('LIMIT_EXCEEDED');
+  const digest = scheduleDigest(bytes);
   const ids = new Map<string, number>();
   for (const row of data.automations)
     if (record(row) && typeof row.id === 'string') ids.set(row.id, (ids.get(row.id) ?? 0) + 1);
@@ -135,7 +136,7 @@ export async function prepareSchedules(reader: ReadOnlySource, report: Preflight
     if (entry.eligible && record(row))
       plans.set(entry.key, {
         identity: scheduleDigest(JSON.stringify([row.id, row.createdAt])),
-        digest: scheduleDigest(bytes),
+        digest,
         candidate: entry,
       });
   }

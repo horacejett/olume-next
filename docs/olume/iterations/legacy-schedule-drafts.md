@@ -70,3 +70,31 @@ macOS 已运行合成文件/SQLite 测试与 Chromium 实际组件；未启动 E
 - 最终相关类型检查通过；五语言术语检查仍无新增违规。`git diff --check` 通过。
 - `code-simplifier` 复核仅限本批：规则展示拆为独立组件函数，时区评估为 Main/Renderer 共用纯函数，草稿摘要不耦合 Provider 解析器；复用宿主锁和原子文件工具，不抽象第二套通用迁移框架，不改现有调度服务。
 - 没有编辑共享 bootstrap/preload/vite-env/SettingsView；没有待应用的 integration.patch。完整 Desktop typecheck、根版本和状态台账由统筹整合。
+
+## 定向审阅与修复（2026-10-28）
+
+审阅固定提交 `e576c6ae775315eb2e2d347faee558c7c5c904a4`，不混入 B 后续 Agent 历史分支；修复分支 `codex/schedule-draft-review` 从统筹集成基线 `d4d165d46cadb108c422388bac09ea1fed0634da` 建立。仅调整调度候选摘要、规则展示、专用 i18n key 和对应回归，不改导入共享入口、scheduler、存储或迁移结构。旧 OLume 与 Cindy 来源 commit、Apache-2.0 许可及上述映射继续有效。
+
+确认并修复两项问题：
+
+1. `schedule-plan.ts:prepareSchedules` 原本对每个有效候选都计算一次完整 `automations.json` SHA-256。1000 条纯合成任务的源文件为 2,188,809 字节，重复哈希共 2,188,809,000 字节，本机纯解析耗时约 687 ms；源体积与条数同时增加会放大 Main 同步工作量，单项导入重新预演时也会再次发生。现将完整源摘要提到循环外计算一次，每项身份摘要保持独立，源变化检查的输入和比较不变。实施状态 `adapted-port`。
+2. `LegacyOlumeScheduleDrafts` 原本对所有 interval 都显示“从执行完成后计时”，与旧源码的窗口锚点规则不符。固定旧 commit 的 `computeNextRunAt` 最小复现：UTC、窗口 09:00–18:00、间隔 30 分钟、09:35 完成，实际下次为 10:00，而完成后计时会得到 10:05。现用 `schedules.kinds.intervalWindow` 区分窗口锚点与普通完成后间隔，五语言同步；窗口仍保留 `window` 复核原因且没有时间转换建议。实施状态 `adapted-port`。
+
+审阅同时核对了已有 SQLite/虚拟时钟测试源码和最终日志，未重复运行整套测试。草稿未调用 scheduler.create、未写 schedules/schedule_runs；owner、源只读、revision/edited 与撤销 tombstone 边界保持。纯函数交叉复现覆盖 UTC、Etc/GMT-8、Etc/GMT+5 的日/周/月规则共 9 种组合，结果与旧源码一致；纽约秋季重复 01:30 的旧 05:30Z / 新 06:30Z 差异再现，地区时区仍无 timing 建议。窗口、预算、默认 daily 会话和 once 不降格。以上证据不扩大为真实模型、通知或系统启动验收。
+
+另澄清前表的“启动/恢复重置”：目标 `nextIntervalFire` 在重启时保留尚未到期的 `lastFinishedAt/createdAt + intervalMs`，已过期才从现在重新倒计时；显式 resume 从现在重算。本批没有迁移旧 nextRunAt 或加入可执行转换，因此该澄清不改变草稿范围。
+
+新增回归先红：完整源摘要实际调用 **100 次而非 1 次**，两个 interval 都显示完成后计时，合计 **2 失败 / 14 通过**。修复后以下两文件 **16/16 通过**（1.16 秒）；哈希测试计量实际原生 SHA-256 输入，不设机器耗时阈值，组件测试验证两种文案选择及窗口仍需复核。
+
+```sh
+pnpm --filter desktop exec vitest run src/main/legacy-olume-import/__tests__/schedules.test.ts src/renderer/components/settings/__tests__/LegacyOlumeScheduleDrafts.test.tsx --maxWorkers=2 --reporter=dot
+pnpm exec tsc -p .codex-audit/schedule-review/tsconfig.json --pretty false
+pnpm --filter desktop exec eslint src/main/legacy-olume-import/schedule-plan.ts src/main/legacy-olume-import/__tests__/schedules.test.ts src/renderer/components/settings/LegacyOlumeScheduleDrafts.tsx src/renderer/components/settings/__tests__/LegacyOlumeScheduleDrafts.test.tsx
+pnpm check:i18n
+pnpm check:i18n-glossary
+git diff --check
+```
+
+相关类型检查通过：临时配置继承 Desktop tsconfig，限定上述四个 TS/TSX 文件及其依赖，并加载 `renderer/vite-env.d.ts`、`apps/desktop/env.d.ts`。ESLint 与差异检查通过；五语言 **13443 keys 一致**，存量 1369 警告和术语表 18 条待裁决提示不变。code-simplifier 复核保持为一个源摘要局部变量和一个展示分支，没有新增框架或扩大接口。复现脚本、固定提交导出的纯函数及日志保留在修复工作树 `.codex-audit/schedule-review/`；关键结果以上述正文为准。
+
+未编辑 B 工作树，未启动 Electron/真实调度、读取用户数据或外网，未新增依赖；这轮不重复截图或完整 Desktop typecheck，后者继续由统筹集中执行。可撤销本轮代码提交回退，无数据格式变化；原有 blocked/not-started 项保持，不将暂停草稿写成执行迁移完成。

@@ -31,13 +31,15 @@ function ScheduleDetails({
 }) {
   const { t } = useTranslation('legacyOlumeImport');
   const rule = candidate.rule;
+  const kindLabel =
+    rule?.kind === 'interval' && rule.activeWindowStart ? 'intervalWindow' : rule?.kind;
   const review = reviewLegacySchedule(candidate, timezone, Date.now());
   return (
     <div className={`${SETTINGS_ROW_HINT_CLASS} space-y-1 break-words`}>
       {rule && (
         <>
           <p>
-            {t(`schedules.kinds.${rule.kind}`, {
+            {t(`schedules.kinds.${kindLabel}`, {
               time: rule.timeOfDay,
               minutes: rule.intervalMinutes,
               day: rule.dayOfMonth,

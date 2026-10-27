@@ -6,9 +6,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash, Hash } from 'node:crypto';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { LegacyImportController } from '../controller.js';
-import { ReadOnlySource } from '../reader.js';
+import { ReadOnlySource, resolveLimits } from '../reader.js';
+import { prepareSchedules } from '../schedule-plan.js';
 import { reviewLegacySchedule } from '../../../shared/legacyScheduleReview.js';
 import { fromWallClock } from '@cindy/maker-scheduler/cron';
 import { ImportFailure } from '../errors.js';
@@ -164,6 +166,24 @@ it('没有时区、无效时区或额外运行参数全部拒绝；不默认当�
     }),
   ).toEqual({ ok: false, code: 'INVALID_REQUEST' });
   expect(fs.existsSync(path.join(root, owner))).toBe(false);
+});
+it('批量候选共用一次完整源摘要，不随任务数重复哈希整个文件', async () => {
+  write(
+    Array.from({ length: 100 }, (_, index) =>
+      automation(`batch-${index}`, { prompt: 'x'.repeat(512) }),
+    ),
+  );
+  const preview = await scan();
+  const bytes = fs.readFileSync(path.join(source, 'automations.json'), 'utf8');
+  const expectedDigest = createHash('sha256').update(bytes).digest('hex');
+  const reader = new ReadOnlySource(source, resolveLimits());
+  await reader.initialize();
+  // 计量实际哈希输入，避免把机器速度当成断言；仍执行原生 SHA-256。
+  const update = vi.spyOn(Hash.prototype, 'update');
+  const prepared = await prepareSchedules(reader, preview.report);
+  expect(prepared.plans.size).toBe(100);
+  expect([...prepared.plans.values()].every((plan) => plan.digest === expectedDigest)).toBe(true);
+  expect(update.mock.calls.filter(([input]) => input === bytes)).toHaveLength(1);
 });
 it('日、周、月末 clamp 和无约束间隔只保存已核对的时间建议', async () => {
   write([
