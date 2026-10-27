@@ -1,3 +1,8 @@
+import koLegacyOlumeImport from './locales/ko/legacyOlumeImport.json';
+import jaLegacyOlumeImport from './locales/ja/legacyOlumeImport.json';
+import zhTWLegacyOlumeImport from './locales/zh-TW/legacyOlumeImport.json';
+import zhCNLegacyOlumeImport from './locales/zh-CN/legacyOlumeImport.json';
+import enLegacyOlumeImport from './locales/en/legacyOlumeImport.json';
 /**
  * i18n 入口 —— 同步 init i18next，导出常量与类型。
  *
@@ -46,6 +51,7 @@ const resources = {
       },
     },
     aiRename: enAiRename,
+    legacyOlumeImport: enLegacyOlumeImport,
   },
   'zh-CN': {
     common: {
@@ -56,6 +62,7 @@ const resources = {
       },
     },
     aiRename: zhCNAiRename,
+    legacyOlumeImport: zhCNLegacyOlumeImport,
   },
   'zh-TW': {
     common: {
@@ -66,6 +73,7 @@ const resources = {
       },
     },
     aiRename: zhTWAIName,
+    legacyOlumeImport: zhTWLegacyOlumeImport,
   },
   ja: {
     common: {
@@ -76,6 +84,7 @@ const resources = {
       },
     },
     aiRename: jaAiRename,
+    legacyOlumeImport: jaLegacyOlumeImport,
   },
   ko: {
     common: {
@@ -86,6 +95,7 @@ const resources = {
       },
     },
     aiRename: koAiRename,
+    legacyOlumeImport: koLegacyOlumeImport,
   },
 } as const;
 
@@ -97,7 +107,7 @@ void i18n.use(initReactI18next).init({
   // 缺 key 回退英文。
   fallbackLng: { default: [DEFAULT_LOCALE] },
   defaultNS: 'common',
-  ns: ['common', 'aiRename'],
+  ns: ['common', 'aiRename', 'legacyOlumeImport'],
   interpolation: {
     escapeValue: false, // React 已转义
     // 品牌名单一事实源:locale 文案里的 {{appName}} 全部由此注入,改名只改

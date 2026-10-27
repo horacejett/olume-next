@@ -151,6 +151,15 @@ export class ReadOnlySource {
   }
 
   async read(relative: string): Promise<string> {
+    const bytes = await this.readBytes(relative);
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      throw new ReadFailure('INVALID_JSON');
+    }
+  }
+
+  async readBytes(relative: string): Promise<Buffer> {
     const before = await this.stat(relative);
     if (!before.isFile()) throw new ReadFailure('SPECIAL_FILE_REJECTED');
     if (before.nlink > 1n) throw new ReadFailure('PATH_REJECTED');
@@ -182,11 +191,7 @@ export class ReadOnlySource {
       if (used !== size || stamp(await handle.stat({ bigint: true })) !== stamp(before))
         throw new ReadFailure('SOURCE_CHANGED');
       await this.stat(relative);
-      try {
-        return new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, used));
-      } catch {
-        throw new ReadFailure('INVALID_JSON');
-      }
+      return buffer.subarray(0, used);
     } finally {
       await handle.close();
     }

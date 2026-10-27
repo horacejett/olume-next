@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+export default {
+  name: 'legacy-olume-import',
+  entry: './fixture.tsx',
+  viewport: { width: 900, height: 900 },
+  real: 'LegacyOlumeImportSection, real settings/button styles and five-language resources; selection, export, import, open, undo and source-change states',
+  notCovered:
+    'Native directory/save dialogs, Electron renderer trust, owner switching and SQLite are covered separately by synthetic main tests; real old-user data and live services are not used',
+  cases: {
+    'settings-entry': {
+      about: 'Reach the legacy importer from the existing import settings selector',
+    },
+    default: { about: 'Read-only copy selection and import receipt' },
+    'legacy-import-flow': { about: 'Changed-file acceptance for the new import UI' },
+    narrow: { about: 'Narrow settings drawer', viewport: { width: 360, height: 960 } },
+    'source-changed': { about: 'Source change requires rescan' },
+    cancel: { about: 'Cancelling a pending scan' },
+  },
+  async check(page, ui) {
+    const t = (key) => ui.t(`legacyOlumeImport:${key}`);
+    if (ui.case === 'settings-entry')
+      await page.getByRole('button', { name: await t('title'), exact: true }).click();
+    await page.getByRole('button', { name: await t('choose'), exact: true }).click();
+    if (ui.case === 'cancel') {
+      await page.getByRole('button', { name: await t('cancel'), exact: true }).click();
+      await page.getByRole('alert').waitFor();
+      assert.equal(
+        await page.getByRole('button', { name: await t('rescan'), exact: true }).isEnabled(),
+        true,
+      );
+      await ui.capture('cancelled');
+      return;
+    }
+    await page.getByRole('radio').first().waitFor();
+    await page.getByText('项目讨论 · 合成历史', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('radio').nth(1).isEnabled(), false);
+    await ui.capture('scanned');
+    await page.getByRole('button', { name: await t('export'), exact: true }).click();
+    await page.waitForFunction(() => window.__uiPage.ctx.data.exported === true);
+    await page.getByRole('button', { name: await t('import'), exact: true }).click();
+    if (ui.case === 'source-changed') {
+      await page.getByRole('alert').waitFor();
+      assert.equal(await page.getByRole('radio').count(), 0);
+      await ui.capture('source-changed');
+      return;
+    }
+    const open = page.getByRole('button', { name: await t('open'), exact: true });
+    await open.waitFor();
+    await ui.capture('imported');
+    if (ui.case !== 'settings-entry') {
+      await open.click();
+      assert.equal(
+        await page.evaluate(() => window.__uiPage.ctx.data.opened),
+        'legacy-olume-' + 'a'.repeat(32),
+      );
+    }
+    await page.getByRole('button', { name: await t('undo'), exact: true }).click();
+    await open.waitFor({ state: 'hidden' });
+    await ui.capture('undone');
+  },
+};

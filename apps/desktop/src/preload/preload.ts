@@ -1,3 +1,4 @@
+import { LEGACY_OLUME_IMPORT_CHANNEL, type LegacyOlumeImportApi } from '../shared/legacyOlumeImport.js';
 import type { VoiceConversationApi } from '../shared/voiceConversation';
 import { createAccessibilitySupportBridge } from './accessibilitySupport';
 import { createWallpaperAssetsBridge } from './wallpaperAssets';
@@ -1076,6 +1077,7 @@ const appearanceSettingsInfo = ipcRenderer.sendSync(
 ) as AppearanceSettings | null;
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  legacyOlumeImport: { request: (input) => ipcRenderer.invoke(LEGACY_OLUME_IMPORT_CHANNEL, input) } satisfies LegacyOlumeImportApi,
   modelFavoritesHost: {
     ready: () => ipcRenderer.send(FAVORITE_HOST_READY),
     changed: (stamp) => ipcRenderer.send(FAVORITE_HOST_CHANGED, stamp),

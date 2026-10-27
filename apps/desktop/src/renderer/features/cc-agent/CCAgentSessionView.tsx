@@ -1,3 +1,4 @@
+import { isLegacyOlumeHistorySession } from '../../../shared/legacyOlumeImport.js';
 import { CompanionVoicePanel } from '../bots/voice/CompanionVoicePanel';
 import { visibleVoiceCallMessages } from '../bots/voice/VoiceCallTranscript';
 import { voiceTaskFailure } from '../bots/voice/VoiceReplyTracker';
@@ -837,7 +838,7 @@ function CCAgentSessionContent({
   onSessionNavigate,
   sidebarTargetSessionId,
   disableAutofocus = false,
-  readOnly = false,
+  readOnly: explicitReadOnly = false,
   botMentions,
   botIdentity,
   botInvitationStage,
@@ -847,6 +848,8 @@ function CCAgentSessionContent({
   const { t } = useTranslation();
   const { sessionId: paramSessionId } = useParams<{ sessionId: string }>();
   const sessionId = sessionIdProp ?? paramSessionId;
+  const legacyHistory = isLegacyOlumeHistorySession(sessionId);
+  const readOnly = explicitReadOnly || legacyHistory;
   const navigate = useNavigate();
   const ownsWindowRoute = navigationMode === 'route-owner';
   const canNavigateSession = ownsWindowRoute || navigationMode === 'split-pane';
@@ -5953,7 +5956,9 @@ function CCAgentSessionContent({
                    4. 默认                    → ChatInput
                  Cindy Make 沿用输入框的背景与边框，准备详情限高滚动；
                  接管与 worktree 创建继续使用 90px 状态框。 */}
-              {!isSharedTaskPeer(remoteDeviceId ?? '') && (pendingPlanReview ||
+              {legacyHistory ? (
+                <p role="status" className="px-4 py-4 text-13 text-[var(--text-secondary)]">{t('legacyOlumeImport:readOnly')}</p>
+              ) : !isSharedTaskPeer(remoteDeviceId ?? '') && (pendingPlanReview ||
               pendingPermission ||
               pendingAskUser ||
               pendingPluginSetup ||

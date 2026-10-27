@@ -1,3 +1,4 @@
+import { assertLegacyHistoryWritable } from '../legacy-olume-import/guard.js';
 /**
  * 会话分享导出编排:把一个本机会话(cc / codex / pi)打成 .xdtshare 文件。
  *
@@ -573,6 +574,7 @@ async function collectOrcaWorkerSources(
 export async function exportSessionShare(
   opts: SessionShareExportOptions,
 ): Promise<SessionShareExportOutcome> {
+  assertLegacyHistoryWritable(opts.sessionId);
   // 会话行、消息与 Codex thread-index 都按当前账号读取;中途换账号会把两个账号
   // 的数据拼进同一个包,落盘前复核(scope 含代次,A→B→A 同样能识别)。
   const ownerScope = activeOwnerScopeKey();

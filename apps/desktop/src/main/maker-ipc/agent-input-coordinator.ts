@@ -1,3 +1,4 @@
+import { assertLegacyHistoryWritable } from '../legacy-olume-import/guard.js';
 import { FORWARDED_REQUEST_RECEIPT, type ForwardedRequestSource } from '../../shared/forwardedRequest.js';
 import { AUTO_REVIEW_SOURCE_CONTENT, AUTO_REVIEW_USER_INTENT } from '@cindy/maker-core';
 import { getDeviceLinkInvokeContext } from '../device-link/invoke-context.js';
@@ -1852,6 +1853,7 @@ export class AgentInputCoordinator {
       onDuplicate?: () => void;
     },
   ): AgentInputProjection {
+    assertLegacyHistoryWritable(sessionId);
     const state = this.getState(sessionId);
     item = captureOriginalSyntheticTrigger(item);
     assertSharedTaskQueueMutation(getDeviceLinkInvokeContext()?.sharedTask, sessionId, 'input.send');
@@ -3086,6 +3088,7 @@ export class AgentInputCoordinator {
   }
 
   resume(sessionId: string): AgentInputProjection {
+    assertLegacyHistoryWritable(sessionId);
     assertSharedTaskQueueMutation(getDeviceLinkInvokeContext()?.sharedTask, sessionId, 'input.send');
     const state = this.getState(sessionId);
     const recovery = state.recovery;
@@ -3163,6 +3166,7 @@ export class AgentInputCoordinator {
       usageLimitWait?: { token: number; info: AutoResumeInfo };
     },
   ): Promise<{ projection: AgentInputProjection; outcome: AutoRetryOutcome }> {
+    assertLegacyHistoryWritable(sessionId);
     const state = this.getState(sessionId);
     const recovery = state.recovery;
     if (!recovery) return { projection: this.getProjection(sessionId), outcome: 'superseded' };
