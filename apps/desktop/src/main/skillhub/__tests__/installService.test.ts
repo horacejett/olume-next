@@ -65,6 +65,7 @@ vi.mock('../../appCapabilities.js', () => ({
     canEditCloudProfile: false,
     canEditCloudDisplayName: false,
     canEditCloudAvatar: false,
+    canEditCloudAvatarPreset: false,
   })),
   requireAppCapability: vi.fn(),
 }));
@@ -168,6 +169,7 @@ describe('skillhub/installService', () => {
       canEditCloudProfile: false,
       canEditCloudDisplayName: false,
       canEditCloudAvatar: false,
+      canEditCloudAvatarPreset: false,
     });
   });
 
@@ -829,6 +831,7 @@ describe('skillhub/installService', () => {
       canEditCloudProfile: false,
       canEditCloudDisplayName: false,
       canEditCloudAvatar: false,
+      canEditCloudAvatarPreset: false,
     });
 
     await expect(uninstall(finalDir)).resolves.toEqual({ success: true });
@@ -867,6 +870,7 @@ describe('skillhub/installService', () => {
       canEditCloudProfile: false,
       canEditCloudDisplayName: false,
       canEditCloudAvatar: false,
+      canEditCloudAvatarPreset: false,
     });
 
     try {
@@ -895,6 +899,7 @@ describe('skillhub/installService', () => {
         canEditCloudProfile: false,
         canEditCloudDisplayName: false,
         canEditCloudAvatar: false,
+        canEditCloudAvatarPreset: false,
       }));
     }
   });
@@ -1733,6 +1738,7 @@ describe('skillhub/installService', () => {
       canEditCloudProfile: false,
       canEditCloudDisplayName: false,
       canEditCloudAvatar: false,
+      canEditCloudAvatarPreset: false,
     });
 
     const result = await uninstall(finalDir);

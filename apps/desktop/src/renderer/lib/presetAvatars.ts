@@ -65,3 +65,5 @@ const images: Record<(typeof PRESET_AVATAR_IDS)[number], string> = {
 
 /** 与主进程共用固定顺序，图片随应用提供，不请求外部头像服务。 */
 export const PRESET_AVATAR_URLS = PRESET_AVATAR_IDS.map((id) => images[id]);
+
+export const presetAvatarPreview = (id: (typeof PRESET_AVATAR_IDS)[number]): string => images[id];

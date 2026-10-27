@@ -5,7 +5,8 @@
  * 依赖注入的纯逻辑(规则 14:测试用内存 harness 直接 invoke,不启 Electron)。
  *
  * 2026-07 起资料**直写服务端**(auth-server PATCH /api/me/profile),跨设备
- * 生效;旧的"本地覆写 + cindy-media 头像入仓"方案(profileOverrideStore)
+ * 生效；个人预设由 main 校验 ID 并构造账户服务固定资源 URL，不上传图片。
+ * 原上传实现仅在独立能力开放时使用。旧的"本地覆写 + cindy-media 头像入仓"方案(profileOverrideStore)
  * 已整体退役。头像字节不落本地媒体总仓:选图后经 oss-server 预签名直传
  * 公开读 bucket(ossPublicUpload),拿 publicUrl 提交 PATCH,登录态由
  * authManager.updateServerProfile 就地更新并广播。
@@ -13,6 +14,9 @@
 
 import { throwIpcError } from './utils/ipcValidate';
 import { getAppCapabilities, requireAppCapability } from './appCapabilities.js';
+import { getClientEndpoint } from './clientEndpointsService.js';
+import { isPresetAvatarId, type PresetAvatarId } from '../shared/presetAvatarIds';
+import { profileAvatarPresetUrl } from '../shared/profileAvatarPreset';
 
 // ── 常量 ────────────────────────────────────────────────────────────────────
 
@@ -60,7 +64,8 @@ export const AVATAR_UPLOAD_MAX_EDGE_PX = 512;
 
 export interface ProfileEditDeps {
   /** 注入已实现资料写入合同的宿主；生产缺省按 OLUME 能力判断。 */
-  requireProfileWrite?(field: 'displayName' | 'avatar'): void;
+  requireProfileWrite?(field: 'displayName' | 'avatar' | 'avatarPreset'): void;
+  getAuthApiBaseUrl?(): string;
   /** 当前登录用户 id;未登录 null。 */
   getCurrentUserId(): string | null;
   /**
@@ -105,6 +110,8 @@ export interface ProfileEditState {
   avatarUrl: string | null;
   canEditDisplayName: boolean;
   canEditAvatar: boolean;
+  canEditAvatarPreset: boolean;
+  accountScopeKey: string;
 }
 
 export interface ChooseAvatarResult {
@@ -119,6 +126,7 @@ export interface ChooseAvatarResult {
  */
 export type AvatarAction =
   | { type: 'keep' }
+  | { type: 'preset'; id: PresetAvatarId }
   | { type: 'set'; data: Uint8Array; mimeType: string }
   | { type: 'reset' };
 
@@ -126,6 +134,8 @@ export interface UpdateProfileParams {
   /** 期望的显示名;null / 空串 / 与当前一致 = 不改名(服务端不允许清空名字)。 */
   name: string | null;
   avatar: AvatarAction;
+  /** 编辑开始时的归属；旧客户端可省略，新客户端提交前由 main 核对。 */
+  accountScopeKey?: string;
 }
 
 // ── 内部工具 ────────────────────────────────────────────────────────────────
@@ -152,14 +162,18 @@ function requireSameAccount(deps: ProfileEditDeps, accountScope: string): void {
   }
 }
 
-function requireProfileField(deps: ProfileEditDeps, field: 'displayName' | 'avatar'): void {
+function requireProfileField(deps: ProfileEditDeps, field: 'displayName' | 'avatar' | 'avatarPreset'): void {
   if (deps.requireProfileWrite) deps.requireProfileWrite(field);
-  else requireAppCapability(field === 'displayName' ? 'canEditCloudDisplayName' : 'canEditCloudAvatar');
+  else {
+    const capabilities = { displayName: 'canEditCloudDisplayName', avatar: 'canEditCloudAvatar', avatarPreset: 'canEditCloudAvatarPreset' } as const;
+    requireAppCapability(capabilities[field]);
+  }
 }
 
 function parseAvatarAction(value: unknown): AvatarAction | null {
   if (value === null || typeof value !== 'object') return null;
-  const action = value as { type?: unknown; data?: unknown; mimeType?: unknown };
+  const action = value as { type?: unknown; data?: unknown; mimeType?: unknown; id?: unknown };
+  if (action.type === 'preset' && isPresetAvatarId(action.id)) return { type: 'preset', id: action.id };
   if (action.type === 'keep') return { type: 'keep' };
   if (action.type === 'reset') return { type: 'reset' };
   if (
@@ -240,6 +254,8 @@ export function getProfileEditState(deps: ProfileEditDeps): ProfileEditState {
     avatarUrl: profile.avatar,
     canEditDisplayName: capabilities.canEditCloudDisplayName,
     canEditAvatar: capabilities.canEditCloudAvatar,
+    canEditAvatarPreset: capabilities.canEditCloudAvatarPreset,
+    accountScopeKey: deps.getAccountScopeKey(),
   };
 }
 
@@ -282,6 +298,7 @@ export async function chooseAvatarFile(deps: ProfileEditDeps): Promise<ChooseAva
  *   - name:trim 后为空或与当前一致 → 不改;否则 displayName;
  *   - avatar keep:不动;set:校验导出字节(类型 / 文件头 / 体积 / 尺寸 / 完整解码)→ 原样 OSS 直传
  *     拿 publicUrl(取景源已在选图时转成 SDR,这里不二次转换);reset:avatarUrl null;
+ *   - preset:固定 ID → 当前账户服务 origin 下的白名单 PNG，不走文件或上传流程;
  *   - 两个字段都没变化 → 直接成功返回,零网络请求。
  * 上传成功但 PATCH 失败时,已传对象成为孤儿(bucket 生命周期规则兜底清理,
  * 契约见 oss-server 文档),客户端无需补偿删除。
@@ -299,7 +316,10 @@ export async function updateProfile(
   if (rawParams === null || typeof rawParams !== 'object') {
     throwIpcError('INVALID_PARAMS', 'profile update payload must be an object');
   }
-  const params = rawParams as { name?: unknown; avatar?: unknown };
+  const params = rawParams as { name?: unknown; avatar?: unknown; accountScopeKey?: unknown };
+  if (params.accountScopeKey !== undefined && params.accountScopeKey !== accountScope) {
+    throwIpcError('PRECONDITION_FAILED', 'account changed since profile was opened');
+  }
   if (params.name !== null && typeof params.name !== 'string') {
     throwIpcError('INVALID_PARAMS', 'name must be a string or null');
   }
@@ -322,11 +342,17 @@ export async function updateProfile(
   // 未变更仍可读取和关闭现有资料；真实写入必须在上传任何字节前确认合同可用。
   if (nextDisplayName === undefined && avatarAction.type === 'keep') return { ok: true };
   if (nextDisplayName !== undefined) requireProfileField(deps, 'displayName');
-  if (avatarAction.type !== 'keep') requireProfileField(deps, 'avatar');
+  if (avatarAction.type === 'preset') requireProfileField(deps, 'avatarPreset');
+  else if (avatarAction.type !== 'keep') requireProfileField(deps, 'avatar');
 
   // ── 头像收敛(set 时先直传 OSS 拿公开地址) ──
   let nextAvatarUrl: string | null | undefined;
-  if (avatarAction.type === 'set') {
+  if (avatarAction.type === 'preset') {
+    const endpoint = deps.getAuthApiBaseUrl?.() ?? getClientEndpoint('authApiBaseUrl');
+    const url = profileAvatarPresetUrl(endpoint, avatarAction.id);
+    if (!url) throwIpcError('UNSUPPORTED_CAPABILITY', 'Account avatar presets are not configured');
+    nextAvatarUrl = url;
+  } else if (avatarAction.type === 'set') {
     const { data, mimeType } = avatarAction;
     if (data.byteLength === 0 || data.byteLength > AVATAR_MAX_BYTES) {
       throwIpcError('INVALID_PARAMS', `avatar data size out of range: ${data.byteLength}`);

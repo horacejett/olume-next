@@ -23,6 +23,7 @@ export interface AppCapabilities {
   canEditCloudProfile: boolean;
   canEditCloudDisplayName: boolean;
   canEditCloudAvatar: boolean;
+  canEditCloudAvatarPreset: boolean;
 }
 
 export function deriveAppCapabilities(
@@ -39,11 +40,12 @@ export function deriveAppCapabilities(
     canUseSkillHubCloud: configured('cindySkillHubApiBaseUrl'),
     canUseCindyOAuthBroker: configured('oauthBrokerApiBaseUrl'),
     canUseCindyHeartbeat: configured('heartbeatUrl'),
-    // 新账户服务仅实现显示名 PATCH；头像、credit 账单与支付合同仍未实现。
+    // 预设头像与显示名独立开放；文件上传、清除、credit 账单和支付保持关闭。
     canUseCindyBilling: false,
     canEditCloudProfile: false,
     canEditCloudDisplayName: configured('authApiBaseUrl'),
     canEditCloudAvatar: false,
+    canEditCloudAvatarPreset: configured('authApiBaseUrl'),
   };
 }
 

@@ -13,6 +13,7 @@ import sharp from 'sharp';
 import { beforeAll, beforeEach, describe, it, expect, vi } from 'vitest';
 
 import { toSdrAvatarImage, readPngHdrChunks } from '../hdrAvatarToSdr';
+import { PRESET_AVATAR_IDS } from '../../shared/presetAvatarIds';
 
 import {
   AVATAR_MAX_BYTES,
@@ -105,6 +106,38 @@ function makeDeps(overrides: Partial<ProfileEditDeps> = {}): {
 const ipcCode = (err: unknown): string | undefined =>
   (err as { code?: string } | null)?.code;
 
+describe('个人预设头像', () => {
+  it.each(PRESET_AVATAR_IDS)('由主进程构造 %s 的规范 URL，不读取或上传图片', async (id) => {
+    config.endpoint = 'https://account.test.invalid/api/';
+    const { deps, patches } = makeDeps({ requireProfileWrite: undefined });
+    await expect(updateProfile(deps, { name: 'New name', avatar: { type: 'preset', id } })).resolves.toEqual({ ok: true });
+    expect(patches).toEqual([{ displayName: 'New name', avatarUrl: `https://account.test.invalid/assets/avatars/${id}.png` }]);
+    expect(deps.showAvatarOpenDialog).not.toHaveBeenCalled();
+    expect(deps.readFile).not.toHaveBeenCalled();
+    expect(deps.decodeAvatarImage).not.toHaveBeenCalled();
+    expect(deps.uploadAvatar).not.toHaveBeenCalled();
+  });
+
+  it.each(['cindy', 'notionists-unknown', '../notionists-aria', 'notionists-aria?x', 'https://other.invalid/x.png', null])('拒绝未知或伪造预设 %j，改名也不部分提交', async id => {
+    const { deps, patches } = makeDeps();
+    await expect(updateProfile(deps, { name: 'Changed', avatar: { type: 'preset', id } })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    expect(patches).toEqual([]);
+  });
+
+  it('预设能力缺少端点时关闭', async () => {
+    config.endpoint = '';
+    const { deps } = makeDeps({ requireProfileWrite: undefined });
+    await expect(updateProfile(deps, { name: null, avatar: { type: 'preset', id: 'notionists-aria' } })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(deps.patchProfile).not.toHaveBeenCalled();
+  });
+
+  it('拒绝旧账号预填的资料草稿，不向当前账号提交', async () => {
+    const { deps } = makeDeps();
+    await expect(updateProfile(deps, { name: 'Old owner draft', avatar: { type: 'keep' }, accountScopeKey: 'cloud:old:1' })).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+    expect(deps.patchProfile).not.toHaveBeenCalled();
+  });
+});
+
 describe('登录态与参数守卫', () => {
   it('未登录:三个入口都抛 PRECONDITION_FAILED', async () => {
     const { deps } = makeDeps({ getCurrentUserId: () => null });
@@ -176,7 +209,7 @@ describe('OLUME profile service boundary', () => {
     await expect(updateProfile(deps, params)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     expect(deps.uploadAvatar).not.toHaveBeenCalled();
     expect(patches).toEqual([]);
-    expect(getProfileEditState(deps)).toEqual({ name: 'Server Name', avatarUrl: null, canEditDisplayName: true, canEditAvatar: false });
+    expect(getProfileEditState(deps)).toEqual({ name: 'Server Name', avatarUrl: null, canEditDisplayName: true, canEditAvatar: false, canEditAvatarPreset: true, accountScopeKey: 'cloud:u1:1' });
   });
 
   it('keeps an unchanged profile usable without cloud writes', async () => {
@@ -193,7 +226,7 @@ describe('getProfileEditState(弹窗预填)', () => {
     const { deps } = makeDeps({
       getServerProfile: () => ({ name: 'Server Name', avatar: PUBLIC_URL }),
     });
-    expect(getProfileEditState(deps)).toEqual({ name: 'Server Name', avatarUrl: PUBLIC_URL, canEditDisplayName: true, canEditAvatar: false });
+    expect(getProfileEditState(deps)).toEqual({ name: 'Server Name', avatarUrl: PUBLIC_URL, canEditDisplayName: true, canEditAvatar: false, canEditAvatarPreset: true, accountScopeKey: 'cloud:u1:1' });
   });
 });
 

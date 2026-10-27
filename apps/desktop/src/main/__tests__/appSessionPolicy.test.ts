@@ -17,6 +17,7 @@ describe('local app-session policy', () => {
       canEditCloudProfile: false,
       canEditCloudDisplayName: false,
       canEditCloudAvatar: false,
+      canEditCloudAvatarPreset: false,
     });
   });
 

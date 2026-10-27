@@ -17089,6 +17089,7 @@
     "billingTitle": "Billing and payments are not available",
     "profileNotConfigured": "The account profile service is not configured. Profile editing is unavailable.",
     "avatarUnavailable": "Changing or removing your avatar is not available yet.",
+    "avatarPresetOnly": "Choose an avatar from the gallery. Uploading or removing an avatar is not available yet.",
     "displayNameSync": "Your display name syncs to your other devices after it is saved to the account service."
   }
 }

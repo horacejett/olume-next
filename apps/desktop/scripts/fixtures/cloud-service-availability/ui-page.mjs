@@ -17,11 +17,29 @@ export default {
     profile: { about: 'Profile save denied, draft retained and reason visible' },
     'profile-name': { about: 'Display name saves independently; avatar operations disabled' },
     'profile-missing': { about: 'No account service, profile stays readable with editing disabled' },
+    'profile-presets': { about: '30 local presets select an ID and save without crop/upload' },
+    'profile-preset-failure': { about: 'Failed preset save retains the local draft' },
     billing: { about: 'Unavailable billing with no payment or retry actions' },
   },
   async check(page, ui) {
     const kind = await page.evaluate(() => window.__uiPage.ctx.case);
-    if (kind === 'profile-name') {
+    if (kind.startsWith('profile-preset')) {
+      await page.getByRole('button', { name: await ui.t('settings.userProfile.edit.choosePreset'), exact: true }).click();
+      assert.equal(await page.locator('button[aria-pressed="false"] img').count(), 30);
+      await ui.capture('preset-gallery');
+      await page.getByRole('button', { name: await ui.t('bots.guided.portrait', { number: 1 }), exact: true }).click();
+      assert.equal(await page.getByRole('button', { name: await ui.t('settings.userProfile.edit.changeAvatar'), exact: true }).isDisabled(), true);
+      await page.waitForFunction(() => document.querySelector('img[alt="Fixture"]')?.naturalWidth === 256);
+      await ui.capture('preset-selected');
+      await page.getByRole('button', { name: await ui.t('settings.userProfile.edit.save'), exact: true }).click();
+      await page.waitForFunction(() => window.__uiPage.ctx.data.saved);
+      assert.deepEqual(await page.evaluate(() => window.__uiPage.ctx.data.saved), { name: 'Fixture', accountScopeKey: 'fixture-owner', avatar: { type: 'preset', id: 'notionists-aria' } });
+      if (kind === 'profile-presets') await page.waitForFunction(() => window.__uiPage.ctx.data.closed === true);
+      else {
+        await page.getByText(await ui.t('cloudServiceAvailability.profileUnavailable'), { exact: true }).waitFor();
+        assert.equal(await page.getByRole('img', { name: 'Fixture' }).count(), 1);
+      }
+    } else if (kind === 'profile-name') {
       await page.getByRole('textbox').fill('Display Name');
       assert.equal(await page.getByRole('button', { name: await ui.t('settings.userProfile.edit.changeAvatar'), exact: true }).isDisabled(), true);
       await page.getByText(await ui.t('cloudServiceAvailability.avatarUnavailable'), { exact: true }).waitFor();

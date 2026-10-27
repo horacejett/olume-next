@@ -34,7 +34,12 @@ const api = {
   profileGetState: vi.fn(),
   profileChooseAvatar: vi.fn(),
   profileUpdate: vi.fn(),
+  onAuthStateChange: vi.fn((listener: (state: { ownerBoundaryPending: boolean }) => void) => {
+    authListeners.add(listener);
+    return () => { authListeners.delete(listener); };
+  }),
 };
+const authListeners = new Set<(state: { ownerBoundaryPending: boolean }) => void>();
 
 function renderDialog() {
   const onOpenChange = vi.fn();
@@ -98,6 +103,67 @@ afterEach(() => {
 });
 
 describe('ProfileEditDialog 头像调整', () => {
+  it('选择个人预设只提交 ID，保留未知原头像且不调用裁剪或上传入口', async () => {
+    api.profileGetState.mockResolvedValue({ name: 'Dash', avatarUrl: 'https://custom.invalid/kept.png', accountScopeKey: 'owner-a', canEditDisplayName: true, canEditAvatar: false, canEditAvatarPreset: true });
+    renderDialog();
+    fireEvent.click(await screen.findByRole('button', { name: 'settings.userProfile.edit.choosePreset' }));
+    const presets = screen.getAllByRole('button', { name: 'bots.guided.portrait' });
+    expect(presets).toHaveLength(30);
+    fireEvent.click(presets[0]);
+    expect(image.loadAvatarSource).not.toHaveBeenCalled();
+    expect(api.profileChooseAvatar).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'settings.userProfile.edit.save' }));
+    await waitFor(() => expect(api.profileUpdate).toHaveBeenCalledWith({ name: 'Dash', accountScopeKey: 'owner-a', avatar: { type: 'preset', id: 'notionists-aria' } }));
+  });
+
+  it('未换头像只改名时保留旧自定义值，不隐式选预设或清除', async () => {
+    api.profileGetState.mockResolvedValue({ name: 'Dash', avatarUrl: 'https://custom.invalid/unknown.png', accountScopeKey: 'owner-a', canEditDisplayName: true, canEditAvatar: false, canEditAvatarPreset: true });
+    renderDialog();
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'New name' } });
+    expect(screen.getByRole('img').getAttribute('src')).toBe('https://custom.invalid/unknown.png');
+    fireEvent.click(screen.getByRole('button', { name: 'settings.userProfile.edit.save' }));
+    await waitFor(() => expect(api.profileUpdate).toHaveBeenCalledWith({ name: 'New name', accountScopeKey: 'owner-a', avatar: { type: 'keep' } }));
+  });
+
+  it('预设保存失败保留选择，重试仍只提交同一 ID', async () => {
+    api.profileGetState.mockResolvedValue({ name: 'Dash', avatarUrl: null, canEditDisplayName: true, canEditAvatar: false, canEditAvatarPreset: true });
+    api.profileUpdate.mockRejectedValueOnce(new Error('[PROFILE_UPDATE_FAILED] offline'));
+    renderDialog();
+    fireEvent.click(await screen.findByRole('button', { name: 'settings.userProfile.edit.choosePreset' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'bots.guided.portrait' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'settings.userProfile.edit.save' }));
+    await waitFor(() => expect(toastError).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'settings.userProfile.edit.save' }));
+    await waitFor(() => expect(api.profileUpdate).toHaveBeenCalledTimes(2));
+    expect(api.profileUpdate.mock.calls.map(([input]) => input)).toEqual([
+      { name: 'Dash', avatar: { type: 'preset', id: 'notionists-aria' } },
+      { name: 'Dash', avatar: { type: 'preset', id: 'notionists-aria' } },
+    ]);
+    expect(api.profileChooseAvatar).not.toHaveBeenCalled();
+    expect(image.loadAvatarSource).not.toHaveBeenCalled();
+  });
+
+  it('换号立即清理草稿，旧保存结果不关闭新账号的编辑', async () => {
+    api.profileGetState.mockResolvedValue({ name: 'A', avatarUrl: null, accountScopeKey: 'owner-a', canEditDisplayName: true, canEditAvatar: false, canEditAvatarPreset: true });
+    let resolve!: (value: { ok: true }) => void;
+    api.profileUpdate.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    const { rerender, onOpenChange } = renderDialog();
+    fireEvent.click(await screen.findByRole('button', { name: 'settings.userProfile.edit.choosePreset' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'bots.guided.portrait' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'settings.userProfile.edit.save' }));
+    act(() => authListeners.forEach(listener => listener({ ownerBoundaryPending: true })));
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+    rerender(<ProfileEditDialog open={false} onOpenChange={onOpenChange} />);
+    api.profileGetState.mockResolvedValue({ name: 'B', avatarUrl: 'https://custom.invalid/b.png', accountScopeKey: 'owner-b', canEditDisplayName: true, canEditAvatar: false, canEditAvatarPreset: true });
+    rerender(<ProfileEditDialog open onOpenChange={onOpenChange} />);
+    await screen.findByDisplayValue('B');
+    await act(async () => resolve({ ok: true }));
+    expect(onOpenChange).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('img').getAttribute('src')).toBe('https://custom.invalid/b.png');
+    fireEvent.click(screen.getByRole('button', { name: 'settings.userProfile.edit.save' }));
+    await waitFor(() => expect(api.profileUpdate).toHaveBeenLastCalledWith({ name: 'B', accountScopeKey: 'owner-b', avatar: { type: 'keep' } }));
+  });
+
   it('仅显示名可用时禁用头像选择与清除，仍可保存改名', async () => {
     api.profileGetState.mockResolvedValue({ name: 'Dash', avatarUrl: 'https://cdn.example/old.png', canEditDisplayName: true, canEditAvatar: false });
     const { onOpenChange } = renderDialog();
