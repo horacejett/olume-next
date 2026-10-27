@@ -37,6 +37,7 @@ vi.mock('../../appCapabilities.js', () => ({
   requireAppCapability: vi.fn(),
 }));
 
+import { getClientEndpoint } from '../../clientEndpointsService.js';
 import { CindyVoiceRunContext } from '../CindyVoiceSessionClient.js';
 
 const SESSION = {
@@ -53,6 +54,14 @@ const SESSION = {
 };
 
 describe('CindyVoiceRunContext', () => {
+  it('托管语音未配置时不申请票据、不刷新账户', async () => {
+    vi.mocked(getClientEndpoint).mockReturnValueOnce('');
+    serverApiFetch.mockClear(); refresh.mockClear();
+    await expect(new CindyVoiceRunContext('zh-CN', 'auto').createAsrConnection('fixture-asr')).rejects.toThrow('unavailable');
+    expect(serverApiFetch).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
   it('refreshes once and retries managed session allocation after a plain 401', async () => {
     refresh.mockResolvedValueOnce(true);
     serverApiFetch

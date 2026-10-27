@@ -169,10 +169,12 @@ export async function fetchManifest(
   if (isDev()) return null;
   if (signal?.aborted) return null;
 
+  const baseUrl = getBaseUrl().trim();
+  if (!baseUrl) return null;
   const channel = currentUpdateChannel();
   const channelSuffix = channel === 'release' ? '' : `-${channel}`;
   // Cache-bust: append timestamp to prevent Chromium / CDN serving stale manifest
-  const url = `${getBaseUrl()}/manifest-${getPlatformKey()}${channelSuffix}.json?t=${Date.now()}`;
+  const url = `${baseUrl}/manifest-${getPlatformKey()}${channelSuffix}.json?t=${Date.now()}`;
   // 快照发起时的代际:响应完成写 cached 前核对,期间切渠道则作废本次结果。
   const epochAtStart = manifestEpoch;
   log.info('Fetching (%s channel): %s', channel, url);
@@ -330,7 +332,9 @@ function isUsableBetaManifest(manifest: Manifest): boolean {
 export function probeBetaManifest(timeoutMs = 8_000): Promise<boolean> {
   if (!supportsBetaUpdateChannel(process.platform, process.arch)) return Promise.resolve(false);
   if (isDev()) return Promise.resolve(true);
-  const url = `${getBaseUrl()}/manifest-${getPlatformKey()}-beta.json?t=${Date.now()}`;
+  const baseUrl = getBaseUrl().trim();
+  if (!baseUrl) return Promise.resolve(false);
+  const url = `${baseUrl}/manifest-${getPlatformKey()}-beta.json?t=${Date.now()}`;
   return new Promise<boolean>((resolve) => {
     try {
       const request = net.request(url);

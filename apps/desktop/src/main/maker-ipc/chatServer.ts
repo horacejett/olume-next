@@ -272,7 +272,7 @@ export function withChatServer(local: BotGroupChatService, deps: BotGroupChatSer
       return z.object({ baseUrl: z.literal('http://127.0.0.1:3018'), auth: z.literal('cindy') }).strict()
         .parse(JSON.parse(readFileSync(file, 'utf8'))).baseUrl;
     }
-    return getClientEndpoint('chatApiBaseUrl');
+    return getClientEndpoint('chatApiBaseUrl').trim();
   };
   let baseUrl = endpoint();
   let activeScope = deps.captureOwnerScope?.();
@@ -2027,7 +2027,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       void claimAll().catch(pollFailed);
     }, CLAIM_TRIGGER_MS);
   }
-  const timer = setInterval(() => {
+  const timer = config.baseUrl ? setInterval(() => {
     if (!current() || polling || Date.now() < pollRetryAt) return;
     polling = true;
     void (async () => {
@@ -2042,7 +2042,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       // A realtime notice that arrived after this poll's claims still claims promptly.
       if (claimAgain && !claiming) { claimAgain = false; triggerClaim(); }
     });
-  }, 2000);
+  }, 2000) : undefined;
   const checking = new Set<Running>();
   const recheck = new Set<Running>();
   async function checkLease(run: Running) {
@@ -2093,8 +2093,10 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       if (recheck.delete(run) && running.get(run.execution.id) === run) void checkLease(run);
     }
   }
-  const heartbeat = setInterval(() => { for (const run of running.values()) void checkLease(run); }, 15000);
-  timer.unref(); heartbeat.unref();
+  const heartbeat = config.baseUrl
+    ? setInterval(() => { for (const run of running.values()) void checkLease(run); }, 15000)
+    : undefined;
+  timer?.unref(); heartbeat?.unref();
   const safe = <T>(fn: () => Promise<T>): Promise<T | BotGroupFailure> => fn().catch(error => {
     deps.log?.warn('Chat group action failed', chatErrorDiagnostic(error));
     return chatGroupFailure(error instanceof z.ZodError ? new Error('INVALID_PARAMS') : error);
@@ -2196,7 +2198,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       }, actorId);
       changed(target); return {};
     }),
-    status: async () => ({ enabled: true, connected: current() && connected }),
+    status: async () => ({ enabled: Boolean(config.baseUrl), connected: current() && connected }),
     thread: input => result(async () => {
       const i = z.object({ groupId: id, rootId: id, before: z.number().int().positive().optional(), sourceMessageIds: z.array(id).optional(),
         markRead: z.boolean().optional() }).parse(input);

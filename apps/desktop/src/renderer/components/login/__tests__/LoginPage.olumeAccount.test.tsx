@@ -66,3 +66,14 @@ it('授权进行中不重复发起', () => {
   fireEvent.click(screen.getByTestId('login-account-button'));
   expect(login.value.dispatch).not.toHaveBeenCalled();
 });
+
+it('未配置登录服务时说明本地替代路径，不引导反复重试', async () => {
+  login.value.loginState = { step: 'error', code: 'UNSUPPORTED_CAPABILITY', recoverTo: 'identifier' };
+  render(<LoginPage />);
+  expect(screen.getByText('cloudServiceAvailability.loginTitle')).toBeTruthy();
+  expect(screen.getByText('cloudServiceAvailability.localAlternative')).toBeTruthy();
+  expect(screen.queryByTestId('login-error-retry')).toBeNull();
+  fireEvent.click(screen.getByTestId('login-local-mode'));
+  await Promise.resolve();
+  expect(login.value.enterLocalMode).toHaveBeenCalledOnce();
+});

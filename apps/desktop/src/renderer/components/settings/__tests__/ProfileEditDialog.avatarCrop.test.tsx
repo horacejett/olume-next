@@ -285,3 +285,15 @@ describe('ProfileEditDialog 头像调整', () => {
     expect(stale.bitmap.close).toHaveBeenCalled();
   });
 });
+
+it('云端资料未开通时保留草稿并显示明确原因', async () => {
+  api.profileUpdate.mockRejectedValueOnce(new Error('[UNSUPPORTED_CAPABILITY] Service unavailable'));
+  const { onOpenChange } = renderDialog();
+  await screen.findByRole('button', { name: 'settings.userProfile.edit.save' });
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'New name' } });
+  fireEvent.click(screen.getByRole('button', { name: 'settings.userProfile.edit.save' }));
+  await screen.findByText('cloudServiceAvailability.profileUnavailable');
+  expect(toastError).toHaveBeenCalledWith('cloudServiceAvailability.profileUnavailable');
+  expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('New name');
+  expect(onOpenChange).not.toHaveBeenCalled();
+});

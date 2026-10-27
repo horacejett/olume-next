@@ -390,9 +390,8 @@ export function LoginPage({
   useLayoutEffect(() => {
     return () => reportPanelBottomReserve(null);
   }, [reportPanelBottomReserve]);
-  const isGlobalBuild = import.meta.env.VITE_CINDY_AUTH_REGION === 'global';
-  // 徽标读 CURRENT_CINDY_REGION 而非上面的 env 字面比较:未注入区域的本地 dev
-  // 构建经 resolveCindyRegion 落到默认 global,正确地不挂徽标(而非误挂 Dev)。
+  const isGlobalBuild = CURRENT_CINDY_REGION === 'global';
+  // 构建身份与徽标共用 CURRENT_CINDY_REGION；未注入区域时默认 global。
   // 「标不标」过 shouldLabelRegion(shared 单点,与侧栏 / issue 链路同源),本组件的
   // REGION_PILL_KEY 只回答「用哪个 key」——两层分开,shared 映射改了这里不会静默漂移。
   const regionPillKey = shouldLabelRegion(CURRENT_CINDY_REGION)
@@ -1317,6 +1316,9 @@ export function LoginPage({
       else void dispatch({ type: 'back' });
     };
     if (loginState?.step === 'error' || credentialStoreFailed || rateLimited) {
+      const serviceUnconfigured =
+        !credentialStoreFailed && !rateLimited &&
+        (loginState?.step === 'error' ? loginState.code : errorCode) === 'UNSUPPORTED_CAPABILITY';
       // A rate limit can cover a still-valid form. Dismiss only the notice:
       // resetting main's flow would discard its ticket and require another code.
       const resumeForm = rateLimited && loginState !== null && !canLeaveProviderLoad;
@@ -1344,7 +1346,11 @@ export function LoginPage({
             />
             <LoginTitleBlock
               title={t(
-                credentialStoreFailed ? 'credentialStore.dialog.title' : 'login.unavailable',
+                credentialStoreFailed
+                  ? 'credentialStore.dialog.title'
+                  : serviceUnconfigured
+                    ? 'cloudServiceAvailability.loginTitle'
+                    : 'login.unavailable',
               )}
               subtitle={
                 rateLimited
@@ -1355,7 +1361,13 @@ export function LoginPage({
                         time: new Date(retryAt).toLocaleString(i18n.language),
                       })
                     : t('login.rateLimit.unknownWait')
-                  : t(credentialStoreFailed ? 'login.savedLoginPreserved' : 'login.errors.fallback')
+                  : t(
+                      credentialStoreFailed
+                        ? 'login.savedLoginPreserved'
+                        : serviceUnconfigured
+                          ? 'cloudServiceAvailability.localAlternative'
+                          : 'login.errors.fallback',
+                    )
               }
             />
             {(credentialStoreFailed || rateLimited) && (
@@ -1367,7 +1379,7 @@ export function LoginPage({
                 {t(resumeForm ? 'login.back' : 'credentialStore.recheck')}
               </LoginTextLink>
             )}
-            <LoginPrimaryButton
+            {!serviceUnconfigured && <LoginPrimaryButton
               disabled={isLoading}
               loading={isLoading}
               onClick={
@@ -1382,8 +1394,8 @@ export function LoginPage({
                       ? 'credentialStore.banner.viewHelp'
                       : 'login.retry',
                   )}
-            </LoginPrimaryButton>
-            <LoginErrorText>
+            </LoginPrimaryButton>}
+            {!serviceUnconfigured && <LoginErrorText>
               {t(
                 `login.errors.${
                   credentialStoreFailed
@@ -1396,7 +1408,7 @@ export function LoginPage({
                   defaultValue: t('login.errors.fallback'),
                 },
               )}
-            </LoginErrorText>
+            </LoginErrorText>}
           </LoginPanel>
         ),
       };

@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import { machineIdSync } from 'node-machine-id';
 import {
   AuthApiError,
-  CindyAuthClient,
+  type CindyAuthClient,
   retryAfterDeadline,
   discoverEmailLogin,
   discoverPersonalLoginOrganization,
@@ -46,6 +46,7 @@ import {
   type SocialProvider,
 } from '@cindy/auth-client';
 import { readReloginFlag, clearReloginFlag, enableUncustomizedBetaChannel } from './updateService';
+import { createDesktopAuthClient } from './authServiceClient';
 import { probeBetaManifest } from './manifestService';
 import { isEnableBetaUserCustomized, readUpdateChannelSettings } from './updateChannelStore';
 import { BRAND_IDENTITY } from '@cindy/maker-shared/brand-identity';
@@ -457,7 +458,7 @@ function createAuthClient(
     scenario: process.env.XDT_LOGIN_SCENARIO,
     region: realm,
   });
-  return new CindyAuthClient({
+  return createDesktopAuthClient({
     baseUrl: authServerUrl(realm),
     region: realm,
     deviceId,
@@ -2279,7 +2280,9 @@ async function apiFetch<T>(
     baseUrl?: string;
   },
 ): Promise<{ ok: boolean; status: number; data: T; retryAt?: number }> {
-  const url = (options?.baseUrl ?? authServerUrl()) + apiPath;
+  const baseUrl = (options?.baseUrl ?? authServerUrl()).trim();
+  if (!baseUrl) return { ok: false, status: 0, data: null as T };
+  const url = baseUrl + apiPath;
   const method = options?.method ?? 'GET';
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (options?.token) {

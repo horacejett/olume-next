@@ -2665,6 +2665,15 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     ) {
       return;
     }
+    const url = store.effectiveUrl().trim();
+    if (!url) {
+      serverFeatures = [];
+      serverWelcomeReceived = true;
+      status = 'error';
+      lastError = 'slack service is not configured';
+      notifyStatus(toView());
+      return;
+    }
     // serverFeatures intentionally survives reconnects for stable tool exposure,
     // but capability-gated frames must wait for this transport's own welcome.
     serverWelcomeReceived = false;
@@ -2672,7 +2681,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     // 此时按"未注册"丢弃(status 随后统一置 connecting, 不丢信息)
     let created: HookTransport | null = null;
     created = createTransport({
-      url: store.effectiveUrl(),
+      url,
       getAuthToken,
       refreshAuthToken,
       buildHello: () => buildHello(SLACK_HELLO_FEATURES, true),
