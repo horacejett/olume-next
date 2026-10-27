@@ -1,189 +1,221 @@
 /**
- * i18nCompleteness.test.ts —— 静态 i18n 完整性闸门(规则 18 的自动化兜底)。
- *
- * 背景:`fallbackLng = 'en'`,某 key 在某语言缺失会**静默回退英文、不报错**;若连 en 都缺,
- * 则直接渲染裸 key 字符串。开发期几乎发现不了,只有对应语言用户撞见——历史上只能靠人逐语言
- * 点界面排查(device-link 这轮就漏了 `settings.remoteControl.*` / `settings.imBot.*` 等整批)。
- * 本测试把"扫源码里用到的 key 是否 4 语言齐全"自动化,让这类遗漏在 CI 里红,而非靠人测。
- *
- * 判定:
- *  - 只看**静态字面量** `t('a.b.c')`(模板字面量 t(`a.${x}`) 无法静态解析 → 跳过,见末尾统计)。
- *  - 带**内联默认值**的 key 跳过(`t('k','默认')` 位置参 或 `t('k',{ defaultValue })`):
- *    这类有默认渲染,缺 key 不是可见 bug,作者有意为之。
- *  - 复数感知:i18next 用 `key_one`/`key_other` 等;`a.b` 视为命中当 `a.b` 或 `a.b_<复数后缀>` 存在。
- *  - KNOWN_MISSING:**与 device-link 无关的既有遗漏**,记录在案不阻断本轮;修一条删一条。
+ * i18n 完整性入口：保护用户路径中的真缺键，同时尊重 useTranslation 的 namespace。
+ * 历史 bug：只读 common.json 导致两个已注册 namespace 的 67 个键误报。
+ * 最小回归用内存源码/词典调用检查器；保留此处的实际 renderer guard，不启动应用。
+ * 动态调用和未知绑定逐项报告，检查通过不等于所有翻译调用均已静态覆盖。
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { glob } from 'node:fs/promises';
+import i18n, { SUPPORTED_LOCALES } from '../i18n';
+import {
+  missingTranslations,
+  scanTranslations,
+  type TranslationResources,
+  type TranslationSource,
+} from './i18nStaticCheck';
 
 const RENDERER = resolve(__dirname, '..');
-const LOCALES_DIR = resolve(RENDERER, 'i18n', 'locales');
-
-const PLURAL_SUFFIXES = ['_zero', '_one', '_two', '_few', '_many', '_other'] as const;
-
-/**
- * 既有 i18n 债务(**非本分支 device-link 引入**,owner 文件未在本次改动集内)。
- * 记录在案以免阻断 device-link 工作;后续按文件 owner 逐条补齐后从这里删除。
- */
-const KNOWN_MISSING: ReadonlySet<string> = new Set([
-]);
-
-function loadLocales(): Record<string, unknown>[] {
-  const dirs = readdirSync(LOCALES_DIR, { withFileTypes: true })
-    .filter((d) => d.isDirectory())
-    .map((d) => d.name);
-  return dirs.map(
-    (d) =>
-      JSON.parse(readFileSync(resolve(LOCALES_DIR, d, 'common.json'), 'utf8')) as Record<
-        string,
-        unknown
-      >,
-  );
-}
-
-function localeNames(): string[] {
-  return readdirSync(LOCALES_DIR, { withFileTypes: true })
-    .filter((d) => d.isDirectory())
-    .map((d) => d.name);
-}
-
-/** 复数感知的 key 存在性判定。 */
-function present(tree: Record<string, unknown>, key: string): boolean {
-  const parts = key.split('.');
-  let cur: unknown = tree;
-  for (const p of parts) {
-    if (cur && typeof cur === 'object' && p in (cur as Record<string, unknown>)) {
-      cur = (cur as Record<string, unknown>)[p];
-    } else {
-      // 末段可能是复数:在父对象里找 leaf_<suffix>
-      const parent = parts.slice(0, -1);
-      const leaf = parts[parts.length - 1];
-      let pc: unknown = tree;
-      for (const pp of parent) {
-        if (pc && typeof pc === 'object' && pp in (pc as Record<string, unknown>)) {
-          pc = (pc as Record<string, unknown>)[pp];
-        } else {
-          return false;
-        }
-      }
-      if (pc && typeof pc === 'object') {
-        return PLURAL_SUFFIXES.some((suf) => leaf + suf in (pc as Record<string, unknown>));
-      }
-      return false;
-    }
-  }
-  return cur !== undefined;
-}
-
-interface Scan {
-  used: Set<string>;
-  withDefault: Set<string>;
-  templateCount: number;
-}
-
-// A literal prefix followed by concatenation is not a complete static key.
-const STATIC_KEY_RE = /\bt\(\s*['"]([A-Za-z0-9_][A-Za-z0-9_.]*)['"]\s*(?=[,)])/g;
-
-function scanText(txt: string): Scan {
-  const used = new Set<string>();
-  const withDefault = new Set<string>();
-  let templateCount = 0;
-
-  // 位置参默认:t('k', '默认')
-  const posDefaultRe = /\bt\(\s*['"]([A-Za-z0-9_][A-Za-z0-9_.]*)['"]\s*,\s*['"]/g;
-  // 选项默认:t('k', { ... defaultValue ... })
-  const optDefaultRe = /\bt\(\s*['"]([A-Za-z0-9_][A-Za-z0-9_.]*)['"]\s*,\s*\{[^}]*defaultValue/g;
-  const templateRe = /\bt\(\s*`/g;
-
-  for (const m of txt.matchAll(STATIC_KEY_RE)) used.add(m[1]);
-  for (const m of txt.matchAll(posDefaultRe)) withDefault.add(m[1]);
-  for (const m of txt.matchAll(optDefaultRe)) withDefault.add(m[1]);
-  templateCount += [...txt.matchAll(templateRe)].length;
-  return { used, withDefault, templateCount };
-}
-
-async function scanSource(): Promise<Scan> {
-  const result: Scan = { used: new Set(), withDefault: new Set(), templateCount: 0 };
-  for await (const entry of glob('**/*.{ts,tsx}', { cwd: RENDERER })) {
-    if (entry.includes('__tests__') || entry.startsWith('i18n/')) continue;
-    const scan = scanText(readFileSync(resolve(RENDERER, entry), 'utf8'));
-    for (const key of scan.used) result.used.add(key);
-    for (const key of scan.withDefault) result.withDefault.add(key);
-    result.templateCount += scan.templateCount;
-  }
-  return result;
-}
+const hook = "import { useTranslation } from 'react-i18next';";
+const scan = (text: string) => scanTranslations([{ file: '/fixture.tsx', text }], 'common');
+const keys = (text: string) => scan(text).uses.map((use) => `${use.namespace}:${use.key}`);
+const resources: TranslationResources = {
+  en: {
+    common: { base: 'Base', count_one: 'One', count_other: 'Many' },
+    feature: { title: 'Title' },
+  },
+  'zh-CN': { common: { base: '基础', count_other: '多项' }, feature: { title: '标题' } },
+};
+const missing = (text: string, data = resources, namespaces = ['common', 'feature']) =>
+  missingTranslations(scan(text), data, namespaces);
 
 describe('static translation key scanner', () => {
-  it('does not treat a dynamic concatenation prefix as a complete key', () => {
-    const scan = scanText(`
-      t('cindyMake.code.phases.' + phase);
-      t("settings.cindyMake.tasks." + action + 'Confirm', { count });
-      t('settings.cindyMake.tasks.status.'
-        + statusOf(selected, taskAction));
-      t('cindyMake.source.errors.' + code, 'Fallback');
-      t('cindyMakeDoctor.checks.' + check.id, { defaultValue: 'Fallback' });
-    `);
-    expect([...scan.used]).toEqual([]);
-    expect([...scan.withDefault]).toEqual([]);
+  it('按 useTranslation 指定的命名空间检查键', () => {
+    const text = `${hook} const { t } = useTranslation('feature'); t('title');`;
+    expect(keys(text)).toEqual(['feature:title']);
+    expect(missing(text)).toEqual([]);
   });
 
-  it('retains complete static keys, options and inline defaults', () => {
-    const scan = scanText(`
-      t('missing.key');
-      t("plural.key", { count });
-      t('positional.key', 'Fallback');
-      t('options.key', { count, defaultValue: 'Fallback' });
-    `);
-    expect([...scan.used]).toEqual([
-      'missing.key', 'plural.key', 'positional.key', 'options.key',
+  it('默认 common、导入别名、翻译别名与 i18n.t 使用各自绑定', () => {
+    expect(
+      keys(`
+      import { useTranslation as useT } from 'react-i18next';
+      import i18n from '@/i18n';
+      import { t as translate } from 'i18next';
+      const { t: label } = useT();
+      const alias = label;
+      label('base'); alias('base'); i18n.t('base'); translate('base');
+    `),
+    ).toEqual(Array(4).fill('common:base'));
+  });
+
+  it('显式 ns 选项和 namespace:key 覆盖 hook 默认值，数组 hook 默认只用第一项', () => {
+    const text = `${hook}
+      const { t } = useTranslation(['common', 'feature']);
+      t('title'); t('title', { ns: 'feature' }); t('feature:title');
+      t('title', 'Fallback', { ns: 'feature' });
+    `;
+    expect(keys(text)).toEqual(['common:title', 'feature:title', 'feature:title', 'feature:title']);
+    expect(missing(text)).toEqual(['common:title → missing in [en, zh-CN]']);
+  });
+
+  it('错误 namespace 不借其他词典的同名键通过', () => {
+    expect(missing(`${hook} const { t } = useTranslation('wrong'); t('title');`)).toEqual([
+      'wrong:title → missing in [en, zh-CN]',
     ]);
-    expect([...scan.withDefault]).toEqual(['positional.key', 'options.key']);
-    expect(present({}, 'missing.key')).toBe(false);
+    expect(missing(`${hook} const { t } = useTranslation('common'); t('title');`)).toEqual([
+      'common:title → missing in [en, zh-CN]',
+    ]);
+  });
+
+  it('单语言真缺键和资源未注册均失败', () => {
+    const text = `${hook} const { t } = useTranslation('feature'); t('title');`;
+    expect(missing(text, { ...resources, 'zh-CN': { feature: {} } })).toEqual([
+      'feature:title → missing in [zh-CN]',
+    ]);
+    expect(missing(text, resources, ['common'])).toEqual([
+      'feature:title → missing in [en, zh-CN]',
+    ]);
+  });
+
+  it('保留复数键检查，不跨 namespace 查找复数形式', () => {
+    expect(missing(`${hook} const { t } = useTranslation(); t('count', { count: 2 });`)).toEqual(
+      [],
+    );
+    expect(
+      missing(`${hook} const { t } = useTranslation('feature'); t('count', { count: 2 });`),
+    ).toEqual(['feature:count → missing in [en, zh-CN]']);
+  });
+
+  it('内联默认只豁免本次调用，不掩盖同名键的其他缺失调用', () => {
+    const text = `${hook} const { t } = useTranslation();
+      t('missing', 'Fallback'); t('missing', { defaultValue: 'Fallback' });
+      t('missing'); t('feature:missing');
+    `;
+    expect(scan(text).uses.map((use) => use.hasDefault)).toEqual([true, true, false, false]);
+    expect(missing(text)).toEqual([
+      'common:missing → missing in [en, zh-CN]',
+      'feature:missing → missing in [en, zh-CN]',
+    ]);
+  });
+
+  it('相邻作用域、同名参数遮蔽及非翻译 t 不混用 namespace', () => {
+    const result = scan(`${hook}
+      function a() { const { t } = useTranslation('feature'); t('title'); }
+      function b() { const { t } = useTranslation(); t('base');
+        function nested(t) { t('unknown'); }
+      }
+      const t = transport(); t('maker:send');
+    `);
+    expect(result.uses.map((use) => `${use.namespace}:${use.key}`)).toEqual([
+      'feature:title',
+      'common:base',
+    ]);
+    expect(result.unresolved).toHaveLength(2);
+    expect(result.unresolved.every((item) => item.reason.includes('绑定未知'))).toBe(true);
+  });
+
+  it('动态拼接和模板保留未解析位置，不把字面量前缀当作完整键', () => {
+    const result = scan(`${hook} const { t } = useTranslation();
+      t('dynamic.' + phase); t("multiline."
+        + status); t(\`template.\${kind}\`); t('base');
+      // t('comment.fake')
+      const example = "t('string.fake')";
+    `);
+    expect(result.uses.map((use) => use.key)).toEqual(['base']);
+    expect(result.unresolved.map((item) => item.reason)).toEqual(Array(3).fill('动态 key'));
+    expect(result.unresolved[0]).toMatchObject({ file: '/fixture.tsx', line: 2 });
+  });
+
+  it('动态 namespace、spread 选项和跨文件 wrapper 如实列为未解析', () => {
+    const result = scan(`${hook}
+      import { useWrappedTranslation } from './wrapper';
+      function a() { const { t } = useTranslation(namespace); t('title'); }
+      function b() { const { t } = useTranslation(); t('base', { ...options }); t('base', { ns: namespace }); }
+      function c() { const { t } = useWrappedTranslation(); t('base'); }
+      function d() { const { t } = useTranslation('feature', { i18n: otherInstance }); t('title'); }
+    `);
+    expect(result.uses).toEqual([]);
+    expect(result.unresolved).toHaveLength(5);
+  });
+
+  it('静态 keyPrefix 和 const 选项按实际组合检查', () => {
+    expect(
+      keys(`${hook}
+      const options = { keyPrefix: 'form' } as const;
+      const { t } = useTranslation('feature', options);
+      t('title'); t('base', { keyPrefix: '', ns: 'common' });
+    `),
+    ).toEqual(['feature:form.title', 'common:base']);
+  });
+
+  it('插值简写不影响 namespace，动态 ns 简写和可重赋值绑定仍未解析', () => {
+    const result = scan(`${hook}
+      const { t } = useTranslation();
+      const count = 2; t('count', { count });
+      t('title', { ns });
+      function mutable() { let { t } = useTranslation('feature'); t('title'); }
+    `);
+    expect(result.uses.map((use) => `${use.namespace}:${use.key}`)).toEqual(['common:count']);
+    expect(result.unresolved).toHaveLength(2);
+  });
+
+  it('Windows 路径也能建立源码绑定', () => {
+    const result = scanTranslations(
+      [
+        {
+          file: 'C:\\fixture\\view.tsx',
+          text: `${hook} const { t } = useTranslation('feature'); t('title');`,
+        },
+      ],
+      'common',
+    );
+    expect(result.uses).toMatchObject([
+      { file: 'C:/fixture/view.tsx', namespace: 'feature', key: 'title' },
+    ]);
+    expect(result.unresolved).toEqual([]);
   });
 });
 
 describe('i18n completeness (static keys present in all locales)', () => {
-  it('checks complete literal keys without treating dynamic prefixes as keys', () => {
-    const source = `t('static.key'); t("static.options", { count: 2 });
-      t('dynamic.' + phase); t('multiline.'
- + status);`;
-    expect([...source.matchAll(STATIC_KEY_RE)].map(match => match[1]))
-      .toEqual(['static.key', 'static.options']);
-  });
-
-  it('every static t() key (no inline default) exists in all supported locales', async () => {
-    const locales = localeNames();
-    const trees = loadLocales();
-    expect(locales.length).toBeGreaterThanOrEqual(5); // zh-CN / zh-TW / en / ja / ko
-
-    const { used, withDefault, templateCount } = await scanSource();
-
-    const required = [...used].filter((k) => !withDefault.has(k) && !KNOWN_MISSING.has(k));
-
-    const failures: string[] = [];
-    for (const key of required) {
-      const missingIn = locales.filter((_, i) => !present(trees[i], key));
-      if (missingIn.length > 0) failures.push(`${key} → missing in [${missingIn.join(', ')}]`);
+  it('每个已解析静态键在对应的已注册命名空间中覆盖全部语言', async () => {
+    const sources: TranslationSource[] = [];
+    for await (const entry of glob('**/*.{ts,tsx}', { cwd: RENDERER })) {
+      if (entry.includes('__tests__') || entry.startsWith('i18n/')) continue;
+      sources.push({
+        file: resolve(RENDERER, entry),
+        text: readFileSync(resolve(RENDERER, entry), 'utf8'),
+      });
     }
-
-    // 诊断信息(失败时打印),便于一次看清缺口。
-    if (failures.length > 0) {
-      console.error(
-        `i18n gaps (${failures.length}); scanned ${used.size} static keys, ` +
-          `${withDefault.size} with inline default skipped, ${templateCount} template t(\`...\`) sites unresolved:\n` +
-          failures.join('\n'),
+    const { defaultNS, ns, resources: registeredResources } = i18n.options;
+    if (typeof defaultNS !== 'string' || !registeredResources || !ns)
+      throw new Error('i18n 注册配置缺失');
+    expect(Object.keys(registeredResources).sort()).toEqual([...SUPPORTED_LOCALES].sort());
+    const result = scanTranslations(sources, defaultNS);
+    const failures = missingTranslations(
+      result,
+      registeredResources,
+      typeof ns === 'string' ? [ns] : ns,
+    );
+    console.info(
+      `i18n 已解析 ${result.uses.length} 个调用，内联默认 ${result.uses.filter((use) => use.hasDefault).length} 个；未解析 ${result.unresolved.length} 个。`,
+    );
+    const reasons = new Map<string, number>();
+    for (const item of result.unresolved)
+      reasons.set(item.reason, (reasons.get(item.reason) ?? 0) + 1);
+    if (result.unresolved.length) {
+      console.warn([...reasons].map(([reason, count]) => `${reason}: ${count}`).join('\n'));
+      const details =
+        process.env.I18N_SCAN_VERBOSE === '1' ? result.unresolved : result.unresolved.slice(0, 10);
+      console.warn(
+        details
+          .map((item) => `${item.file.slice(RENDERER.length + 1)}:${item.line} → ${item.reason}`)
+          .join('\n'),
       );
+      if (details.length < result.unresolved.length)
+        console.warn('完整未解析列表：I18N_SCAN_VERBOSE=1 运行同一检查入口。');
     }
     expect(failures).toEqual([]);
-  });
-
-  it('KNOWN_MISSING stays minimal and only holds genuinely-absent keys (no stale entries)', async () => {
-    // 防 allowlist 腐化:若某 KNOWN_MISSING key 已在所有语言补齐,应从名单删除。
-    const trees = loadLocales();
-    const stale = [...KNOWN_MISSING].filter((k) => trees.every((t) => present(t, k)));
-    expect(stale).toEqual([]);
   });
 });
