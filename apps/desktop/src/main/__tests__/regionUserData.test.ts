@@ -1,63 +1,27 @@
+// OLUME 修改：独立产品的区域目录及显式隔离覆写（2026-10-28）。
 import { describe, expect, it } from 'vitest';
 import { resolveRegionUserDataDirName } from '../regionUserData';
 
-/**
- * 同机双装的核心不变量:保持已发布的 cn=Cindy、global=CindyGlobal 映射，数据库 /
- * 登录态 / 单实例锁 / sessionData 随 userData 目录天然隔离。此模块跑在 main 入口
- * 最早期，回归 = 两个区域的包共库串台(P0)，所以把所有象限全部锁死。
- */
 describe('resolveRegionUserDataDirName', () => {
-  const ARGV = ['Cindy.exe'] as const;
+  const argv = ['OLUMENext.exe'];
 
-  it('packaged + global → 覆写为 CindyGlobal(与 cn 分库)', () => {
-    expect(
-      resolveRegionUserDataDirName({ isPackaged: true, region: 'global', argv: ARGV }),
-    ).toBe('CindyGlobal');
+  it.each([true, false])('packaged=%s 时使用独立区域目录', (isPackaged) => {
+    // global 与 productName 同名，保留 Electron 默认目录；其余地区显式覆写。
+    expect(resolveRegionUserDataDirName({ isPackaged, region: 'global', argv })).toBeNull();
+    expect(resolveRegionUserDataDirName({ isPackaged, region: 'cn', argv })).toBe('OLUMENextCN');
+    expect(resolveRegionUserDataDirName({ isPackaged, region: 'dev', argv })).toBe('OLUMENextDev');
   });
 
-  it('packaged + cn → null(区域目录名 = productName 默认,保持原生行为)', () => {
-    expect(
-      resolveRegionUserDataDirName({ isPackaged: true, region: 'cn', argv: ARGV }),
-    ).toBeNull();
+  it.each([
+    ['OLUMENext.exe', '--user-data-dir=C:\\tmp\\olume-smoke'],
+    ['OLUMENext.exe', '--user-data-dir', 'C:\\tmp\\olume-smoke'],
+  ])('尊重显式 Chromium profile: %j', (...args) => {
+    expect(resolveRegionUserDataDirName({ isPackaged: true, region: 'cn', argv: args })).toBeNull();
   });
 
-  it('dev(非 packaged)按区域选择正式 profile，隔离沙箱再基于它派生', () => {
-    expect(
-      resolveRegionUserDataDirName({ isPackaged: false, region: 'cn', argv: ARGV }),
-    ).toBeNull();
-    expect(
-      resolveRegionUserDataDirName({ isPackaged: false, region: 'global', argv: ARGV }),
-    ).toBe('CindyGlobal');
-    expect(
-      resolveRegionUserDataDirName({ isPackaged: false, region: 'dev', argv: ARGV }),
-    ).toBe('CindyDev');
-  });
-
-  it('显式 Chromium --user-data-dir 时不覆写,尊重调用方', () => {
-    expect(
-      resolveRegionUserDataDirName({
-        isPackaged: true,
-        region: 'global',
-        argv: ['Cindy.exe', '--smoke-test', '--user-data-dir=C:\\tmp\\xdt-smoke-x'],
-      }),
-    ).toBeNull();
-    expect(
-      resolveRegionUserDataDirName({
-        isPackaged: true,
-        region: 'global',
-        argv: ['Cindy.exe', '--user-data-dir', 'C:\\tmp\\xdt-smoke-x'],
-      }),
-    ).toBeNull();
-  });
-
-  it('XDT_USER_DATA_DIR 仍保留区域默认 profile 作为隔离 epoch 基线', () => {
-    expect(
-      resolveRegionUserDataDirName({
-        isPackaged: false,
-        region: 'global',
-        argv: ARGV,
-        envUserDataDir: '/tmp/custom-profile',
-      }),
-    ).toBe('CindyGlobal');
+  it('环境覆写由 devCliFlags 处理，此处仍提供区域基线', () => {
+    expect(resolveRegionUserDataDirName({
+      isPackaged: false, region: 'cn', argv, envUserDataDir: '/tmp/custom-profile',
+    })).toBe('OLUMENextCN');
   });
 });
