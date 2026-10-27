@@ -1,4 +1,5 @@
 import { LegacyOlumeProviderDrafts } from './LegacyOlumeProviderDrafts';
+import { LegacyOlumeScheduleDrafts } from './LegacyOlumeScheduleDrafts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
@@ -243,6 +244,12 @@ export function LegacyOlumeImportSection({
         api={api}
         token={token}
         candidates={preview?.providers}
+        disabled={busy}
+      />
+      <LegacyOlumeScheduleDrafts
+        api={api}
+        token={token}
+        candidates={preview?.schedules}
         disabled={busy}
       />
       {receipts.length > 0 && (

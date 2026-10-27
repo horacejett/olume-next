@@ -1,3 +1,4 @@
+import type { LegacyScheduleDraft } from '../../../src/shared/legacyOlumeSchedules';
 import { mountPage, ctx } from '../../ui-page/harness';
 import { LegacyOlumeImportSettings } from '../../../src/renderer/components/settings/LegacyOlumeImportSettings';
 import { LegacyOlumeImportSection } from '../../../src/renderer/components/settings/LegacyOlumeImportSection';
@@ -46,6 +47,7 @@ const preview: LegacyImportPreview = {
     bytesRead: 24576,
   },
   providers: [],
+  schedules: [],
   chats: [
     {
       key: 'chat:1',
@@ -91,6 +93,50 @@ const provider: LegacyProviderDraft = {
     },
   },
 };
+const schedule: LegacyScheduleDraft = {
+  id: 'legacy-schedule-' + 'c'.repeat(32),
+  revision: 'fixture',
+  state: 'draft',
+  candidate: {
+    key: 'automation:1',
+    name: '每月财务核对 · Monthly review',
+    prompt: 'Synthetic prompt — read only',
+    eligible: true,
+    reasons: [],
+    rule: {
+      kind: 'monthly',
+      timeOfDay: '09:00',
+      dayOfMonth: 31,
+      runCount: 3,
+      sessionMode: 'reuse',
+      wasActive: true,
+    },
+  },
+  review: { timezone: 'UTC', reasons: [], timing: { cronExpr: '0 9 31 * *' } },
+};
+if (ctx.case.startsWith('legacy-schedule')) {
+  preview.chats = [];
+  preview.schedules = [
+    schedule.candidate,
+    {
+      key: 'automation:2',
+      name: '工作日巡检 · Weekday check',
+      eligible: true,
+      reasons: ['window', 'runLimit', 'dailySession'],
+      rule: {
+        kind: 'interval',
+        intervalMinutes: 30,
+        activeWindowStart: '09:00',
+        activeWindowEnd: '18:00',
+        activeWeekdays: [1, 2, 3, 4, 5],
+        runCount: 4,
+        maxRuns: 10,
+        sessionMode: 'daily',
+        wasActive: false,
+      },
+    },
+  ];
+}
 if (ctx.case.startsWith('legacy-provider')) {
   preview.chats = [];
   preview.providers = [
@@ -110,6 +156,30 @@ const api: LegacyOlumeImportApi = {
   request: async (input) => {
     ctx.data.lastAction = input.action;
     switch (input.action) {
+      case 'list-schedules':
+        return { ok: true, scheduleDrafts: [] };
+      case 'import-schedule':
+        return {
+          ok: true,
+          scheduleDrafts: [
+            { ...schedule, review: { ...schedule.review, timezone: input.timezone } },
+          ],
+        };
+      case 'open-schedule':
+        return { ok: true, scheduleDrafts: [schedule] };
+      case 'undo-schedule':
+        return { ok: true, scheduleDrafts: [{ ...schedule, state: 'undone' }] };
+      case 'rename-schedule':
+        return {
+          ok: true,
+          scheduleDrafts: [
+            {
+              ...schedule,
+              state: 'modified',
+              candidate: { ...schedule.candidate, name: input.name },
+            },
+          ],
+        };
       case 'list-providers':
         return { ok: true, providerDrafts: [] };
       case 'import-provider':

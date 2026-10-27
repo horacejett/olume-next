@@ -7,6 +7,13 @@ export default {
   notCovered:
     'Native directory/save dialogs, Electron renderer trust, owner switching and SQLite are covered separately by synthetic main tests; real old-user data and live services are not used',
   cases: {
+    'legacy-schedule-flow': {
+      about: 'Explicit timezone, named original rules and paused draft receipt',
+    },
+    'legacy-schedule-narrow': {
+      about: 'Schedule drafts in a narrow drawer',
+      viewport: { width: 390, height: 1000 },
+    },
     'legacy-provider-flow': {
       about: 'Inactive provider drafts and the existing connection editor',
     },
@@ -28,6 +35,27 @@ export default {
     if (ui.case === 'settings-entry')
       await page.getByRole('button', { name: await t('title'), exact: true }).click();
     await page.getByRole('button', { name: await t('choose'), exact: true }).click();
+    if (ui.case.startsWith('legacy-schedule')) {
+      const save = page.getByRole('button', { name: await t('schedules.import'), exact: true });
+      await save.waitFor();
+      assert.equal(await save.isEnabled(), false);
+      const timezone = page.getByRole('combobox', {
+        name: await t('schedules.timezone'),
+        exact: true,
+      });
+      await timezone.fill('America/New_York');
+      await page.getByText(await t('schedules.reasons.dst'), { exact: true }).waitFor();
+      await ui.capture('schedule-dst-review');
+      await timezone.fill('UTC');
+      await ui.capture('schedule-candidates');
+      await save.click();
+      await page.getByRole('button', { name: await t('schedules.open'), exact: true }).click();
+      await page.getByText(await t('schedules.prompt'), { exact: true }).click();
+      await ui.capture('schedule-draft');
+      await page.getByRole('button', { name: await t('providers.undo'), exact: true }).click();
+      await ui.capture('schedule-undone');
+      return;
+    }
     if (ui.case.startsWith('legacy-provider')) {
       await page.getByText('本地研发 · Local models', { exact: true }).waitFor();
       assert.equal(await page.getByRole('radio').nth(1).isEnabled(), false);

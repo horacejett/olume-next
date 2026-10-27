@@ -1,3 +1,4 @@
+import { importScheduleDraft, listScheduleDrafts, changeScheduleDraft } from './schedule-drafts.js';
 import { importProviderDraft, listProviderDrafts, changeProviderDraft } from './provider-drafts.js';
 import { randomUUID } from 'node:crypto';
 import type { LegacyImportReply, LegacyImportRequest } from '../../shared/legacyOlumeImport.js';
@@ -29,6 +30,11 @@ function request(value: unknown): LegacyImportRequest {
   if (!record(value) || typeof value.action !== 'string')
     throw new ImportFailure('INVALID_REQUEST');
   const fields: Record<string, string[]> = {
+    'list-schedules': [],
+    'import-schedule': ['token', 'key', 'timezone'],
+    'open-schedule': ['id', 'revision'],
+    'undo-schedule': ['id', 'revision'],
+    'rename-schedule': ['id', 'revision', 'name'],
     'list-providers': [],
     'import-provider': ['token', 'key'],
     'open-provider': ['id', 'revision'],
@@ -95,6 +101,28 @@ export class LegacyImportController {
         });
         return { ok: true, token };
       }
+      if (message.action === 'list-schedules') {
+        const scope = this.host.capture();
+        const scheduleDrafts = await listScheduleDrafts(scope);
+        scope.assertCurrent();
+        return { ok: true, scheduleDrafts };
+      }
+      if (
+        message.action === 'open-schedule' ||
+        message.action === 'undo-schedule' ||
+        message.action === 'rename-schedule'
+      ) {
+        const scope = this.host.capture();
+        const draft = await changeScheduleDraft(
+          scope,
+          message.id,
+          message.revision,
+          message.action,
+          message.action === 'rename-schedule' ? message.name : undefined,
+        );
+        scope.assertCurrent();
+        return { ok: true, scheduleDrafts: [draft] };
+      }
       if (message.action === 'list-providers') {
         const scope = this.host.capture();
         const providerDrafts = await listProviderDrafts(scope);
@@ -152,6 +180,12 @@ export class LegacyImportController {
             JSON.stringify(
               {
                 report: sourcePlan.preview.report,
+                schedules: sourcePlan.preview.schedules.map((item) => ({
+                  key: item.key,
+                  eligible: item.eligible,
+                  reasons: item.reasons,
+                  kind: item.rule?.kind,
+                })),
                 providers: sourcePlan.preview.providers.map((item) => ({
                   key: item.key,
                   eligible: item.eligible,
@@ -178,6 +212,24 @@ export class LegacyImportController {
           );
           selected.scope.assertCurrent();
           return { ok: true };
+        }
+        if (message.action === 'import-schedule') {
+          const previous = selected.plan.schedules.get(message.key);
+          if (!previous) throw new ImportFailure('INVALID_REQUEST');
+          const current = await prepareSource(selected.root, selected.controller.signal);
+          selected.scope.assertCurrent();
+          const plan = current.schedules.get(message.key);
+          if (!plan || plan.identity !== previous.identity || plan.digest !== previous.digest)
+            throw new ImportFailure('SOURCE_CHANGED');
+          const verify = async () => {
+            selected.scope.assertCurrent();
+            await current.reader.verify();
+            selected.scope.assertCurrent();
+            current.reader.check();
+          };
+          const draft = await importScheduleDraft(selected.scope, plan, message.timezone, verify);
+          selected.scope.assertCurrent();
+          return { ok: true, scheduleDrafts: [draft] };
         }
         if (message.action === 'import-provider') {
           const previous = selected.plan.providers.get(message.key);

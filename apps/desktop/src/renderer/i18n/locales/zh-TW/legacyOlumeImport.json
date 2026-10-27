@@ -16,7 +16,7 @@
   "history": "Chat 歷史 {{number}}",
   "counts": "{{messages}} 則訊息 · {{attachments}} 個附件",
   "import": "匯入所選歷史",
-  "scope": "不匯入或啟用 Agent 工具、憑證、IM 連線及排程任務。",
+  "scope": "不啟用 Agent 工具、憑據、IM 連線或定時任務。",
   "imports": "匯入記錄",
   "imported": "匯入任務 {{number}}",
   "open": "開啟任務",
@@ -85,6 +85,66 @@
       "interrupted": "已中斷 · 可重新匯入",
       "modified": "已修改草稿",
       "undone": "已復原"
+    }
+  },
+  "schedules": {
+    "title": "舊定時任務草稿",
+    "hint": "保留任務名稱、提示詞及原始規則。草稿維持暫停，不會執行或傳送通知。執行環境、模型及通知管道之後需重新設定；舊版任務維持原狀。",
+    "timezone": "IANA 時區",
+    "timezoneHint": "舊版未儲存時區，請明確填寫原任務應使用的時區。本批僅儲存草稿，不會啟用自動化。",
+    "select": "選擇舊定時任務",
+    "unnamed": "定時任務 {{number}}",
+    "wasOn": "原先已啟用",
+    "wasOff": "原先已暫停",
+    "window": "執行時段 {{start}}–{{end}}（不含結束時刻）",
+    "days": "僅限 {{days}}",
+    "runs": "已執行 {{count}} 次 / 上限 {{limit}}",
+    "unlimited": "不限",
+    "completed": "原完成時間 {{date}}",
+    "compatible": "時間規則可轉換 · 執行環境仍需重新設定",
+    "reviewRequired": "保留原規則 · 需進一步核對",
+    "import": "儲存暫停草稿",
+    "open": "檢視草稿",
+    "prompt": "原提示詞（僅供閱讀）",
+    "undoHint": "僅撤銷未修改的匯入草稿。重新命名後的草稿會保留。本批尚未提供啟用入口；草稿不在排程器中。",
+    "kinds": {
+      "daily": "每天 {{time}}",
+      "weekly": "每週{{weekday}} {{time}}",
+      "monthly": "每月 {{day}} 日 {{time}} · 不足該日取月底",
+      "interval": "每隔 {{minutes}} 分鐘（從執行完成後計時）",
+      "once": "一次性 · {{date}}（絕對時間）"
+    },
+    "weekdays": {
+      "0": "日",
+      "1": "一",
+      "2": "二",
+      "3": "三",
+      "4": "四",
+      "5": "五",
+      "6": "六"
+    },
+    "session": {
+      "daily": "每日重用、依上下文更換任務",
+      "reuse": "持續重用任務"
+    },
+    "states": {
+      "draft": "暫停草稿",
+      "interrupted": "已中斷 · 可重新匯入",
+      "modified": "已修改 · 維持暫停",
+      "undone": "已撤銷"
+    },
+    "reasons": {
+      "invalid": "必要欄位無效，無法匯入。",
+      "version": "僅支援 automations v4，舊格式需另行遷移。",
+      "duplicate": "舊任務識別碼重複，無法安全區分。",
+      "timezone": "請明確選擇有效的 IANA 時區。",
+      "dst": "此地區時區尚未完成 DST 相容性核驗；回撥時刻的選擇可能不同，保留原規則待核對。",
+      "window": "間隔時段或星期限制沒有等價轉換。",
+      "runLimit": "總次數及已執行次數不能轉換為無限重複。",
+      "dailySession": "每日重用及上下文門檻換任務尚無等價實作。",
+      "once": "絕對時刻、補跑及一次性完成策略需另行遷移。",
+      "pastOnce": "原一次性時間已過，不會補跑。",
+      "completed": "原任務已完成，草稿不會重新啟用。"
     }
   }
 }

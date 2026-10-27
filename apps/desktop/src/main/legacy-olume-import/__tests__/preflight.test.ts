@@ -437,12 +437,12 @@ describe('显式目录的旧数据只读预检', () => {
     expect(schedules[2].reasons).toEqual(
       expect.arrayContaining([
         'TIMEZONE_REQUIRED',
-        'MONTH_END_CLAMP_DIFFERS',
         'RUN_LIMIT_DIFFERS',
         'DAILY_SESSION_DIFFERS',
         'NOTIFICATION_REBIND_REQUIRED',
       ]),
     );
+    expect(schedules[2].reasons).not.toContain('MONTH_END_CLAMP_DIFFERS');
     expect(schedules[3].reasons).toContain('INTERVAL_WINDOW_DIFFERS');
     expect(schedules[4].reasons).toContain('ONCE_REVIEW_REQUIRED');
     expect(schedules[4].reasons).not.toContain('TIMEZONE_REQUIRED');
