@@ -7,6 +7,8 @@ export interface Meeting {
   createdAt: number;
   ext: string;
   state: 'pending' | 'ready' | 'deleting';
+  transcription?: TranscriptionRecord;
+  transcriptionState?: TranscriptionRecord['state'];
 }
 export interface AudioInput {
   name: string;
@@ -28,4 +30,23 @@ export interface PanelReply {
   ok?: boolean;
   value?: unknown;
   error?: string;
+}
+
+export interface Transcript {
+  text: string;
+  segments: Array<{ text: string; startMs: number; endMs?: number; speaker?: string }>;
+}
+export interface TranscriptionRecord {
+  runId: string;
+  state: 'running' | 'cancelling' | 'completed' | 'error' | 'cancelled' | 'interrupted';
+  errorCode: string;
+  model: string;
+  transcript: Transcript;
+  transcriptModel: string;
+}
+export interface TranscriptionConfig {
+  endpoint: string;
+  model: string;
+  format: 'json' | 'verbose_json';
+  language?: string;
 }

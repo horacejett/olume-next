@@ -27,7 +27,18 @@ describe('会议插件包', () => {
         mainView: { html: 'main-view.html' },
       });
       expect(inspected.manifest.node).toBeUndefined();
-      expect(inspected.manifest.network).toBeUndefined();
+      expect(inspected.manifest.settingsHtml).toBe('settings.html');
+      expect(inspected.manifest.network).toEqual({
+        hosts: [],
+        connections: [
+          {
+            key: 'asr',
+            label: 'File transcription service',
+            inject: { header: 'Authorization', format: 'Bearer {value}' },
+            maxConnections: 1,
+          },
+        ],
+      });
       const zip = await JSZip.loadAsync(await fs.readFile(packed.cindyPath));
       const files = Object.keys(zip.files);
       expect(files).toContain('main.js');

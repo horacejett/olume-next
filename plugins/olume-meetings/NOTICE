@@ -9,3 +9,10 @@ Import, history, playback and cancellation behaviors were adapted from OLume
 26227bf615c7ec290e6e65731e0e91adb3d358db. No Meetily source is bundled.
 See docs/olume/iterations/meeting-library.md in the source repository for the
 behavior mapping, implementation differences and validation boundaries.
+
+The unreleased file-transcription candidate adapts endpoint normalization,
+multipart fields and real segment timestamps from the same OLume commit:
+apps/electron/src/main/lib/openai-transcription-url.ts and olume-asr-service.ts.
+The new Host adapter is apps/desktop/src/main/cindy-brain/audioTranscription.ts.
+Persistence, cancellation and UI are adapted to the Cindy plugin boundaries.
+See docs/olume/iterations/meeting-asr-candidate.md for exact differences and tests.

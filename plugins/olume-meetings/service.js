@@ -1,4 +1,5 @@
 import { base64, checkAudioBytes, fail, fingerprint } from './audio.js';
+import { TRANSCRIPT_SCHEMA, TranscriptionController } from './transcription.js';
 
 /** @typedef {import('./.types/contracts').Meeting} Meeting */
 const DB = 'meetings.sqlite';
@@ -17,6 +18,8 @@ export class MeetingService {
     this.host = host;
     this.initialized = false;
     this.queue = Promise.resolve();
+    this.transcriptions = new TranscriptionController(this);
+    this.onChanged = () => {};
   }
 
   /** @template T @param {() => Promise<T>} operation @returns {Promise<T>} */
@@ -28,9 +31,15 @@ export class MeetingService {
         await this.library({
           op: 'db.migrate',
           dbPath: DB,
-          targetVersion: 1,
-          steps: [{ toVersion: 1, sql: [SCHEMA] }],
+          targetVersion: 2,
+          steps: [
+            { toVersion: 1, sql: [SCHEMA] },
+            { toVersion: 2, sql: [TRANSCRIPT_SCHEMA] },
+          ],
         });
+        await this.sql(
+          "UPDATE transcriptions SET state = 'interrupted', errorCode = 'INTERRUPTED' WHERE state IN ('running', 'cancelling')",
+        );
         this.initialized = true;
       }
       return operation();
@@ -88,13 +97,25 @@ export class MeetingService {
         createdAt: row.createdAt,
         ext: row.ext,
         state: /** @type {Meeting['state']} */ (row.state),
+        transcriptionState: /** @type {Meeting['transcriptionState']} */ (
+          ['running', 'cancelling'].includes(String(row.transcriptionState)) &&
+          !this.transcriptions.jobs.has(row.hash)
+            ? 'interrupted'
+            : typeof row.transcriptionState === 'string'
+              ? row.transcriptionState
+              : undefined
+        ),
       };
     });
   }
 
   /** @param {string} hash */
   async get(hash) {
-    return this.rows((await this.sql('SELECT * FROM meetings WHERE hash = ?', [hash])).rows)[0];
+    const meeting = this.rows(
+      (await this.sql('SELECT * FROM meetings WHERE hash = ?', [hash])).rows,
+    )[0];
+    if (meeting) meeting.transcription = await this.transcriptions.get(hash);
+    return meeting;
   }
 
   /** @param {string} hash */
@@ -107,9 +128,10 @@ export class MeetingService {
     return this.run(async () =>
       this.rows(
         (
-          await this.sql('SELECT * FROM meetings ORDER BY createdAt DESC, hash LIMIT 50 OFFSET ?', [
-            Number.isSafeInteger(offset) && offset >= 0 ? offset : 0,
-          ])
+          await this.sql(
+            'SELECT meetings.*, transcriptions.state AS transcriptionState FROM meetings LEFT JOIN transcriptions ON meetings.hash = transcriptions.hash ORDER BY meetings.createdAt DESC, meetings.hash LIMIT 50 OFFSET ?',
+            [Number.isSafeInteger(offset) && offset >= 0 ? offset : 0],
+          )
         ).rows,
       ),
     );
@@ -183,7 +205,10 @@ export class MeetingService {
   }
 
   /** @param {string} hash */
-  delete(hash) {
+  async delete(hash) {
+    // 先留下删除墓碑，晚到的转写结果不得重建记录；不持有 SQL 队列等待网络。
+    await this.run(() => this.sql("UPDATE meetings SET state = 'deleting' WHERE hash = ?", [hash]));
+    await this.transcriptions.cancel(hash);
     return this.run(() => this.remove(hash));
   }
 
@@ -196,6 +221,7 @@ export class MeetingService {
     await this.sql('UPDATE meetings SET state = ? WHERE hash = ?', ['deleting', hash]);
     const result = await this.host.send({ type: 'cindy-request', kind: 'release_media', hash });
     if (!result.ok) fail('deletePending');
+    await this.sql('DELETE FROM transcriptions WHERE hash = ?', [hash]);
     await this.sql('DELETE FROM meetings WHERE hash = ?', [hash]);
   }
 }

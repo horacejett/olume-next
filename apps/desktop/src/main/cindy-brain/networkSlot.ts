@@ -213,8 +213,8 @@ export interface NetworkSlotDeps {
    * 未注入时连接声明形同虚设(动态地址不放行),fail-closed。
    */
   connections?: {
-    hostsFor(instanceKey: string): string[];
-    tokenFor(instanceKey: string, hostname: string): { value: string; header: string; format: string } | null;
+    hostsFor(instanceKey: string, connectionKey?: string): string[];
+    tokenFor(instanceKey: string, hostname: string, connectionKey?: string): { value: string; header: string; format: string } | null;
   };
   log?: {
     info: (msg: string, meta?: Record<string, unknown>) => void;
@@ -775,7 +775,11 @@ export class GhostNetworkSlot {
    * 处理一条 fetch-request(ghost-pipe:send 的 invoke 返回值即本结果)。
    * 永不 reject——一切失败折叠成 { ok:false, message }。
    */
-  async handleFetchRequest(instanceKey: string, payload: unknown): Promise<GhostPipeFetchResult> {
+  async handleFetchRequest(instanceKey: string, payload: unknown, hostOptions?: {
+    /** 仅统一 ASR Host 调用传入，沙箱 fetch-request 的同名字段不生效。 */
+    signal: AbortSignal;
+    connectionKey: string;
+  }): Promise<GhostPipeFetchResult> {
     const p = payload as {
       url?: unknown;
       method?: unknown;
@@ -1058,12 +1062,13 @@ export class GhostNetworkSlot {
     const agentMediated = hasLiveAgentAuthorization();
     // 静态 hosts 与动态连接地址(network.connections,用户在设置页添加、
     // 逐条过主机受信确认)至少有其一,才算"声明过白名单"。
-    const connectionDecls = net?.connections ?? [];
+    const connectionDecls = (net?.connections ?? []).filter(decl =>
+      !hostOptions || decl.key === hostOptions.connectionKey);
     if ((!net || (net.hosts.length === 0 && connectionDecls.length === 0)) && !agentMediated) {
       return { ok: false, message: '本意识未声明域名白名单(身份卡缺 network.hosts),请意识作者更新声明' };
     }
-    const declaredHosts = net?.hosts ?? [];
-    const declaredSecrets = net?.secrets ?? [];
+    const declaredHosts = hostOptions ? [] : net?.hosts ?? [];
+    const declaredSecrets = hostOptions ? [] : net?.secrets ?? [];
     const ghCliSecrets = declaredSecrets.filter((secret) => secret.source === 'gh-cli');
     if (
       ghCliSecrets.length > 0 &&
@@ -1077,7 +1082,7 @@ export class GhostNetworkSlot {
     // 连接地址每单现读快照(用户在设置页增删地址下一单即生效);本单内含
     // 重定向逐跳都用同一份快照,避免跳转中途清单变化产生放行摇摆。
     const connectionHosts =
-      connectionDecls.length > 0 ? (this.deps.connections?.hostsFor(instanceKey) ?? []) : [];
+      connectionDecls.length > 0 ? (this.deps.connections?.hostsFor(instanceKey, hostOptions?.connectionKey) ?? []) : [];
     // 自主调用仍只能访问 manifest 声明的地址。Agent 在途调用已经
     // 通过外层 ghost_call 的 Cindy 授权，因此可以访问未预声明的普通
     // 地址；但只有真正命中 manifest 详单的 host 才可获得 Host 托管凭证。
@@ -1110,15 +1115,22 @@ export class GhostNetworkSlot {
 
     this.inflight.set(instanceKey, inflight + 1);
     const controller = new AbortController();
+    const cancelFromHost = () => controller.abort();
+    hostOptions?.signal.addEventListener('abort', cancelFromHost, { once: true });
+    if (hostOptions?.signal.aborted) cancelFromHost();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     timer.unref?.();
     let holdingMediaGate = false;
     const guardedFetchReleases: Array<() => Promise<void>> = [];
     try {
-      const assertStillValid = this.deps.captureRequestGuard?.(instanceKey) ?? (() => {});
+      const requestGuard = this.deps.captureRequestGuard?.(instanceKey) ?? (() => {});
+      const assertStillValid = () => {
+        requestGuard();
+        if (hostOptions && controller.signal.aborted) throw new Error('Host 已取消请求');
+      };
       assertStillValid();
       const inject0 = await this.injectSecrets(
-        instanceKey, declaredSecrets, connectionDecls, url.hostname, declaredHosts, requestHeaders, authAccount,
+        instanceKey, declaredSecrets, connectionDecls, url.hostname, declaredHosts, requestHeaders, authAccount, hostOptions?.connectionKey,
       );
       assertStillValid();
       if (inject0.error) return { ok: false, message: inject0.error };
@@ -1139,7 +1151,7 @@ export class GhostNetworkSlot {
         }
         this.mediaReadsInflight += 1;
         holdingMediaGate = true;
-        const built = await this.buildUploadBody(instanceKey, upload);
+        const built = await this.buildUploadBody(instanceKey, upload, Boolean(hostOptions));
         if ('error' in built) return { ok: false, message: built.error };
         body = built.body;
         // multipart 的 Content-Type(含 boundary)由主机独占,意识自带的删干净。
@@ -1189,6 +1201,7 @@ export class GhostNetworkSlot {
             declaredHosts,
             requestHeaders,
             authAccount,
+            hostOptions?.connectionKey,
           );
           if (reInject.error) return { ok: false, message: reInject.error };
           initialConnectionInjected = new Map(reInject.connectionInjected);
@@ -1222,6 +1235,7 @@ export class GhostNetworkSlot {
               declaredHosts,
               hopHeaders,
               authAccount,
+              hostOptions?.connectionKey,
             );
             if (hopInject.error) return { ok: false, message: hopInject.error };
             currentConnectionInjected = hopInject.connectionInjected;
@@ -1549,6 +1563,7 @@ export class GhostNetworkSlot {
       });
       return { ok: false, message: `请求失败:${message}` };
     } finally {
+      hostOptions?.signal.removeEventListener('abort', cancelFromHost);
       clearTimeout(timer);
       await Promise.allSettled(guardedFetchReleases.map((release) => release()));
       if (holdingMediaGate) this.mediaReadsInflight -= 1;
@@ -1572,6 +1587,7 @@ export class GhostNetworkSlot {
     allHosts: readonly string[],
     headers: Record<string, string>,
     authAccount?: string,
+    connectionKey?: string,
   ): Promise<{
     error: string | null;
     usedExchange: boolean;
@@ -1620,9 +1636,9 @@ export class GhostNetworkSlot {
     // 地址但 token 读不到 = 半身位(理论上不该出现:入库先 token 后清单),
     // 与 secrets 同款快速失败,不发一个注定 401 的请求。
     if (connectionDecls.length > 0 && this.deps.connections) {
-      const connHosts = this.deps.connections.hostsFor(instanceKey);
+      const connHosts = this.deps.connections.hostsFor(instanceKey, connectionKey);
       if (connHosts.includes(hostname)) {
-        const tok = this.deps.connections.tokenFor(instanceKey, hostname);
+        const tok = this.deps.connections.tokenFor(instanceKey, hostname, connectionKey);
         if (!tok) {
           return {
             error: `连接地址 ${hostname} 的凭证读取失败——请到主界面侧边栏「插件」的本插件详情页重新添加该连接`,
@@ -1900,6 +1916,7 @@ export class GhostNetworkSlot {
    */
   private async buildUploadBody(instanceKey: string,
     upload: { hashes: string[]; field: string; fields?: Record<string, string> },
+    audioOnly = false,
   ): Promise<{ body: Uint8Array; boundary: string } | { error: string }> {
     const boundary = `----cindy-ghost-${randomUUID()}`;
     const encoder = new TextEncoder();
@@ -1910,6 +1927,9 @@ export class GhostNetworkSlot {
       const media = await this.deps.readGhostMedia(instanceKey, hash);
       if (!media) {
         return { error: `媒体不存在或不属于本意识(${hash.slice(0, 8)}…)——只能上传自己名下/用户过户的总仓媒体` };
+      }
+      if (audioOnly && !media.mimeType.startsWith('audio/') && !['video/webm', 'video/mp4'].includes(media.mimeType)) {
+        return { error: '文件转写只接受音频或音频容器' };
       }
       if (media.buffer.byteLength > GHOST_FETCH_UPLOAD_MAX_BYTES_PER_FILE) {
         return { error: `上传文件过大(${media.buffer.byteLength} 字节,单文件上限 ${GHOST_FETCH_UPLOAD_MAX_BYTES_PER_FILE})` };

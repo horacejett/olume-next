@@ -9,6 +9,7 @@ export function serve(service, channel) {
   const imports = new Map();
   /** @type {string[]} */
   const completed = [];
+  service.onChanged = () => channel.postMessage({ type: 'changed' });
   channel.onmessage = async ({ data }) => {
     if (!data || data.type !== 'request' || typeof data.id !== 'string' || data.id.length > 80)
       return;
@@ -20,6 +21,10 @@ export function serve(service, channel) {
           imports.get(payload)?.abort();
           return null;
         }
+        if (op === 'transcribe' && typeof payload?.hash === 'string')
+          return service.transcriptions.start(payload.hash, payload.config);
+        if (op === 'cancel-transcription' && typeof payload === 'string')
+          return service.transcriptions.cancel(payload);
         if (op === 'list') return service.list(typeof payload === 'number' ? payload : 0);
         if (op === 'detail' && typeof payload === 'string') return service.detail(payload);
         if (op === 'delete' && typeof payload === 'string') return service.delete(payload);

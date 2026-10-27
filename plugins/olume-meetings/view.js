@@ -1,6 +1,8 @@
 import { ACCEPT, readAudio } from './audio.js';
 import { CHANNEL, client } from './bridge.js';
 import { words } from './locale.js';
+import { mountSettings, readTranscriptionConfig } from './settings-form.js';
+import { renderTranscript, transcriptionLabel, transcriptionError } from './transcript-view.js';
 
 /** @typedef {import('./.types/contracts').Meeting} Meeting */
 /** @template {HTMLElement} T @param {string} id @returns {T} */
@@ -21,6 +23,7 @@ let busy = false;
 let loaded = false;
 let hasMore = false;
 let noticeKey = '';
+const settings = mountSettings(element('asr-settings'), () => t);
 
 /** @param {string} key */
 function translate(key) {
@@ -61,12 +64,16 @@ function renderList() {
       title.textContent = meeting.title;
       const meta = document.createElement('span');
       meta.className = 'meta';
-      meta.textContent = `${date(meeting.createdAt)} · ${duration(meeting.duration)} · ${t.notTranscribed}`;
+      meta.textContent = `${date(meeting.createdAt)} · ${duration(meeting.duration)} · ${transcriptionLabel(meeting.transcriptionState, t)}`;
       button.append(title, meta);
-      button.onclick = () => {
-        selected = meeting;
-        renderList();
-        renderDetail();
+      button.onclick = async () => {
+        try {
+          selected = /** @type {Meeting | undefined} */ (await request('detail', meeting.hash));
+          renderList();
+          renderDetail();
+        } catch (error) {
+          showError(error);
+        }
       };
       li.append(button);
       return li;
@@ -78,10 +85,14 @@ function renderDetail() {
   const meeting = selected;
   element('placeholder').hidden = Boolean(meeting);
   element('detail').hidden = !meeting;
-  audio.pause();
-  audio.removeAttribute('src');
-  audio.load();
-  element('audio-error').hidden = true;
+  const src = meeting?.state === 'ready' ? `/media/${meeting.hash}${meeting.ext}` : null;
+  if (audio.getAttribute('src') !== src) {
+    audio.pause();
+    if (src) audio.setAttribute('src', src);
+    else audio.removeAttribute('src');
+    audio.load();
+    element('audio-error').hidden = true;
+  }
   if (!meeting) return;
   element('detail-title').textContent = meeting.title;
   const fields = [
@@ -101,8 +112,24 @@ function renderDetail() {
   );
   element('record-state').textContent = translate(meeting.state);
   audio.hidden = meeting.state !== 'ready';
-  if (meeting.state === 'ready') audio.src = `/media/${meeting.hash}${meeting.ext}`;
   audio.setAttribute('aria-label', meeting.title);
+  renderTranscription();
+}
+
+function renderTranscription() {
+  const record = selected?.transcription;
+  const active = record?.state === 'running' || record?.state === 'cancelling';
+  element('transcription-state').textContent = transcriptionLabel(record?.state, t);
+  const start = /** @type {HTMLButtonElement} */ (element('transcribe'));
+  start.textContent = record ? t.asrRestart : t.asrStart;
+  start.disabled = busy || active || selected?.state !== 'ready';
+  const cancel = /** @type {HTMLButtonElement} */ (element('cancel-transcription'));
+  cancel.hidden = !active;
+  cancel.disabled = busy || record?.state === 'cancelling';
+  const error = element('transcription-error');
+  error.hidden = !record?.errorCode;
+  error.textContent = transcriptionError(record?.errorCode, t);
+  renderTranscript(element('transcript-content'), record, t, audio);
 }
 
 /** @param {boolean} value */
@@ -115,6 +142,7 @@ function setBusy(value) {
   /** @type {HTMLButtonElement} */ (element('cancel')).disabled = Boolean(
     job?.controller.signal.aborted,
   );
+  renderTranscription();
 }
 
 /** @param {boolean} [append] */
@@ -123,10 +151,11 @@ async function reload(append = false) {
   meetings = append ? [...meetings, ...result] : result;
   hasMore = result.length === 50;
   loaded = true;
-  if (selected)
-    selected =
-      meetings.find((meeting) => meeting.hash === selected?.hash) ||
-      /** @type {Meeting | undefined} */ (await request('detail', selected.hash));
+  if (selected) {
+    const hash = selected.hash;
+    const detail = /** @type {Meeting | undefined} */ (await request('detail', hash));
+    if (selected?.hash === hash) selected = detail;
+  }
   renderList();
   renderDetail();
 }
@@ -139,6 +168,7 @@ function renderLocale() {
     node.textContent = translate(/** @type {HTMLElement} */ (node).dataset.text || '');
   });
   if (noticeKey) element('notice').textContent = translate(noticeKey);
+  settings.translate();
   renderList();
   renderDetail();
 }
@@ -221,6 +251,34 @@ element('delete').onclick = () => {
   confirmation.returnValue = '';
   confirmation.showModal();
 };
+element('transcribe').onclick = async () => {
+  if (!selected || busy) return;
+  const hash = selected.hash;
+  setBusy(true);
+  notice('');
+  try {
+    const config = await readTranscriptionConfig();
+    await request('transcribe', { hash, config });
+    await reload();
+  } catch (error) {
+    showError(error);
+  } finally {
+    setBusy(false);
+  }
+};
+element('cancel-transcription').onclick = async () => {
+  if (!selected || busy) return;
+  const hash = selected.hash;
+  setBusy(true);
+  try {
+    await request('cancel-transcription', hash);
+    await reload();
+  } catch (error) {
+    showError(error);
+  } finally {
+    setBusy(false);
+  }
+};
 confirmation.onclose = async () => {
   if (confirmation.returnValue !== 'delete' || !selected) return;
   const hash = selected.hash;
@@ -247,6 +305,7 @@ audio.onerror = () => {
 };
 channel.addEventListener('message', (event) => {
   if (event.data?.type === 'locale-changed') void loadLocale().catch(showError);
+  if (event.data?.type === 'changed') void reload().catch(showError);
 });
 renderLocale();
 void loadLocale()

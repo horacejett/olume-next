@@ -374,3 +374,95 @@ const r = await cindy.send({
   不会让你的 `await` 永久悬着;
 - 同步返回,没有异步单;每插件在途上限与媒体代办共用;详情页会单列一行
   「可把文字送去算成向量」并写明单次条数上限。
+
+### 文件转写合同候选（未发布）
+
+本页只适用于 `codex/meeting-asr-candidate` 的 Host 候选，尚未经基座合入批准。
+现有正式 Host 没有此合同；不要依据本页向市场发布插件。首次正式支持的 Host 版本
+待合入与版本分配后填写，不能把归档功能的 `minCindyVersion` 当成 ASR 兼容证据。
+
+文件转写从 `cindy.send({ type: 'cindy-request', ... })` 进入统一模型槽。插件不得直接用
+`cindy.fetch` 执行 ASR。此候选不改语音输入、图像/视频、托管模型目录或账户额度。
+
+#### 授权与设置
+
+复用已批准的 `cindy.media: ['deposit']` 和 `network.connections`，不增加 manifest
+能力字段或迁移既有批准 receipt。后者已经授权向用户指定服务发送本插件归属的媒体并
+注入该连接的 token；新增统一槽收窄为音频、固定 multipart 协议和显式模型。
+从原来没有 network 的归档包更新时，仍须通过既有安装/更新权限确认。
+
+```json
+{
+  "cindy": { "media": ["deposit"] },
+  "settingsHtml": "settings.html",
+  "network": {
+    "connections": [{
+      "key": "asr", "label": "File transcription service", "maxConnections": 1,
+      "inject": { "header": "Authorization", "format": "Bearer {value}" }
+    }]
+  }
+}
+```
+
+设置页沿用 [连接协议](plugin-network.md)：token 只写 `/connections/asr`，新域名由
+Host 受信确认；不进入 KV、广播或日志。端点、模型、语言及响应格式可保存到 `/kv`。
+保存设置不提交音频。Host 仅使用请求中 `connectionKey` 对应声明的连接和凭据，
+不回落到另一连接、静态 host、Secret、托管服务或默认模型。
+
+#### 主动请求与结果
+
+```js
+const result = await cindy.send({
+  type: 'cindy-request', kind: 'transcribe_audio',
+  runId: crypto.randomUUID(), // 1–80 位字母、数字、下划线或横线
+  hash: ownedAudioHash,      // 本插件已寄存或获授权的媒体指纹，不传路径/字节/token
+  connectionKey: 'asr',
+  endpoint: savedEndpoint,   // 用户显式配置的 HTTPS 默认端口，无 userinfo/query/hash
+  model: savedModel,         // 非空，最多 200 字符
+  format: 'verbose_json',    // 或 'json'，不自动降级
+  language: 'zh-CN',         // 可省略；发送基础语言 'zh'
+});
+// 成功：{ok:true,kind:'audio_transcription',runId,model,
+//   transcript:{text,segments:[{text,startMs,endMs?,speaker?}]}}
+// 失败：{ok:false,errorCode,message}，不返回供应商原始错误或凭据。
+```
+
+Host 保留 API 路径前缀，补 `/audio/transcriptions`；已有 `/chat/completions` 或
+`/responses` 后缀替换为音频端点。Multipart 字段为 `file`、`model`、
+`response_format`、可选 `language`。媒体仍经 ledger 归属检查、大小限制与现有
+SSRF/重定向/代理守门；只接受 `audio/*`、`video/webm`、`video/mp4` 容器。
+容器 MIME 不能证明含可识别音轨，供应商可拒绝；Host 不转码或录音。
+
+同步预算为 **5 分钟**，同插件同一时间只接受一个转写。HTTP 非 2xx、截断、无 `text`
+或非法时间戳均失败。合法空 `text` 表示未返回语音内容；仅全文时 `segments: []`，
+插件须显示没有时间戳，不能按音频时长编造分段。秒级真实分段换算成整数毫秒，保留
+供应商可选 speaker；不自动请求说话人分离，不计算 confidence 或总结。
+
+常见错误码：`PERMISSION_DENIED`、`INVALID_PARAMS`、`BUSY`、`UNSUPPORTED`、
+`AUTH_REJECTED`、`UPSTREAM_UNAVAILABLE`、`TRANSPORT_ERROR`、`RESPONSE_INVALID`、
+`TIMEOUT`、`CANCELLED`。根据错误显示可操作状态，不自动重试。
+
+#### 生命周期、取消与恢复
+
+```js
+const stopped = await cindy.send({
+  type: 'cindy-request', kind: 'cancel_audio_transcription', runId,
+});
+// {ok:true,kind:'audio_transcription_cancel',runId,cancelled:true|false}
+// 不存在或属于另一 owner / 插件 / 安装批准版本的运行：NOT_FOUND。
+```
+
+取消会触发 Host AbortController，传递至实际 HTTP，并等待运行结算。
+已完成时 `cancelled:false`；不能将其描述成撤回完成稿。停止/崩溃/卸载运行时、退出和
+owner 切换共用中断入口。跨 await 检查 owner 与安装批准版本，晚到结果不能跨边界发布。
+这只确认本机请求中止，**不承诺供应商停止处理或免除已产生的费用**。
+
+相同 owner × 插件实例 × 安装批准版本 × runId、相同参数复用在途/近期结果；同 id
+更改参数拒绝。结果只在当前 Host 进程内缓存最多 64 条、15 分钟，不是永久收费幂等键。
+插件需在开始前持久化 runId/state，重启把未结算任务标为中断，不自动重发；
+重试由用户主动发起新 runId，并说明可能再次收费。
+
+会议参考实现使用 Library schema 2 保存任务状态与旧稿，不把网络等待放在 SQL 队列内。
+失败、取消和持久化错误保留音频与旧稿；删除先写墓碑，结果不能重建删除记录。
+升级自动走既有 Library 备份；旧 schema 1 插件不能直接降级打开 schema 2。
+回退优先关闭转写入口并保留 schema 2 读取；恢复备份须单独评估升级后新增数据。
