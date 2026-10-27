@@ -61,18 +61,21 @@ const lifecycleLocks = new Map<
 >();
 
 function withBotLifecycleLock(
+  owner: string,
   botId: string,
   action: BotLifecycleActionRequest['action'],
   run: () => Promise<BotLifecycleActionResult>,
 ): Promise<BotLifecycleActionResult> {
-  const current = lifecycleLocks.get(botId);
+  // 默认伙伴的 ID 跨账号相同，不能合并不同 owner 的操作。
+  const key = JSON.stringify([owner, botId]);
+  const current = lifecycleLocks.get(key);
   if (current?.action === action) return current.promise;
   const execute = () => withBotProfileLocks([botId], run);
   const start = current ? current.promise.catch(() => undefined).then(execute) : execute();
   const next = start.finally(() => {
-    if (lifecycleLocks.get(botId)?.promise === next) lifecycleLocks.delete(botId);
+    if (lifecycleLocks.get(key)?.promise === next) lifecycleLocks.delete(key);
   });
-  lifecycleLocks.set(botId, { action, promise: next });
+  lifecycleLocks.set(key, { action, promise: next });
   return next;
 }
 
@@ -143,13 +146,18 @@ export function createBotLifecycleService(deps: BotLifecycleServiceDeps) {
     return canonical.status === 'resolved' ? canonical.sessionId : null;
   };
 
-  const closeBotSessions = async (botId: string): Promise<{ count: number; warnings: string[] }> => {
+  const closeBotSessions = async (
+    botId: string,
+    assertOwnerCurrent: () => void,
+  ): Promise<{ count: number; warnings: string[] }> => {
     const links = await getDbClient()
       .drizzle.select({ sessionId: botSessionLinks.sessionId })
       .from(botSessionLinks)
       .where(eq(botSessionLinks.botId, botId));
+    assertOwnerCurrent();
     const ids = [...new Set(links.map((row) => row.sessionId))];
     const settled = await Promise.allSettled(ids.map((sessionId) => deps.maker.closeSession(sessionId)));
+    assertOwnerCurrent();
     const warnings = settled.flatMap((result, index) =>
       result.status === 'rejected'
         ? [`SESSION_CLOSE_FAILED:${ids[index]}:${String(result.reason)}`]
@@ -158,9 +166,14 @@ export function createBotLifecycleService(deps: BotLifecycleServiceDeps) {
     return { count: ids.length, warnings };
   };
 
-  const pause = async (botId: string): Promise<BotLifecycleActionResult> => {
+  const pause = async (
+    botId: string,
+    assertOwnerCurrent: () => void,
+  ): Promise<BotLifecycleActionResult> => {
     const profile = await readProfile(botId);
+    assertOwnerCurrent();
     const canonicalSessionId = await readCanonicalSessionId(botId);
+    assertOwnerCurrent();
     if (profile.status === 'archived' || profile.status === 'deleting') {
       throwIpcError('PRECONDITION_FAILED', `Bot 当前状态为 ${profile.status}`);
     }
@@ -174,15 +187,17 @@ export function createBotLifecycleService(deps: BotLifecycleServiceDeps) {
       eventId: randomUUID(),
     });
 
+    assertOwnerCurrent();
     const delegationService = deps.getDelegationService();
     const [delegations, closed] = await Promise.all([
       delegationService?.cancelDelegationsForBot(
         botId,
         'The Bot was paused by the user.',
       ) ?? Promise.resolve(0),
-      closeBotSessions(botId),
+      closeBotSessions(botId, assertOwnerCurrent),
       deps.onPaused?.(botId),
     ]);
+    assertOwnerCurrent();
     const warnings = [...closed.warnings];
     const completedAt = now();
     await db.insert(botLifecycleEvents).values({
@@ -193,6 +208,7 @@ export function createBotLifecycleService(deps: BotLifecycleServiceDeps) {
       payloadJson: JSON.stringify({ warnings }),
       createdAt: completedAt,
     });
+    assertOwnerCurrent();
     const result = lifecycleResult(
       botId,
       'pause',
@@ -204,12 +220,18 @@ export function createBotLifecycleService(deps: BotLifecycleServiceDeps) {
       warnings,
     );
     await notifyLifecycleChanged(botId, 'pause');
+    assertOwnerCurrent();
     return result;
   };
 
-  const resume = async (botId: string): Promise<BotLifecycleActionResult> => {
+  const resume = async (
+    botId: string,
+    assertOwnerCurrent: () => void,
+  ): Promise<BotLifecycleActionResult> => {
     const profile = await readProfile(botId);
+    assertOwnerCurrent();
     const canonicalSessionId = await readCanonicalSessionId(botId);
+    assertOwnerCurrent();
     if (profile.status === 'archived' || profile.status === 'deleting') {
       throwIpcError('PRECONDITION_FAILED', `Bot 当前状态为 ${profile.status}`);
     }
@@ -221,9 +243,12 @@ export function createBotLifecycleService(deps: BotLifecycleServiceDeps) {
       at,
       eventId: randomUUID(),
     });
+    assertOwnerCurrent();
     const result = lifecycleResult(botId, 'resume', 'active', {});
     await notifyLifecycleChanged(botId, 'resume');
+    assertOwnerCurrent();
     await deps.onResumed?.(botId);
+    assertOwnerCurrent();
     return result;
   };
 
@@ -270,8 +295,9 @@ export function createBotLifecycleService(deps: BotLifecycleServiceDeps) {
   const prepareForDeletion = async (request: {
     botId: string;
     worktreeDisposition?: BotLifecycleActionRequest['worktreeDisposition'];
-  }): Promise<{ warnings: string[] }> => {
+  }, assertOwnerCurrent: () => void): Promise<{ warnings: string[] }> => {
     let profile = await readProfile(request.botId);
+    assertOwnerCurrent();
     if (profile.status === 'deleting') {
       throwIpcError('PRECONDITION_FAILED', 'Bot 正在永久删除');
     }
@@ -280,11 +306,13 @@ export function createBotLifecycleService(deps: BotLifecycleServiceDeps) {
     }
 
     if (profile.status !== 'paused') {
-      await pause(request.botId);
+      await pause(request.botId, assertOwnerCurrent);
       profile = await readProfile(request.botId);
+      assertOwnerCurrent();
     }
 
     const canonicalSessionId = await readCanonicalSessionId(request.botId);
+    assertOwnerCurrent();
     const at = now();
     await getDbClient().tx<{ sessions: number }>('bots.archiveLifecycle', {
       botId: request.botId,
@@ -294,6 +322,7 @@ export function createBotLifecycleService(deps: BotLifecycleServiceDeps) {
       at,
       eventId: randomUUID(),
     });
+    assertOwnerCurrent();
     broadcastBotRemoteResourceChanged(request.botId);
 
     return { warnings: [] };
@@ -327,7 +356,7 @@ export function createBotLifecycleService(deps: BotLifecycleServiceDeps) {
       const prepared = await prepareForDeletion({
         botId: request.botId,
         worktreeDisposition: request.worktreeDisposition ?? 'retain',
-      });
+      }, assertOwnerUnchanged);
       preparationWarnings = prepared.warnings;
     }
 
@@ -336,13 +365,14 @@ export function createBotLifecycleService(deps: BotLifecycleServiceDeps) {
       .select({ sessionId: botSessionLinks.sessionId })
       .from(botSessionLinks)
       .where(eq(botSessionLinks.botId, request.botId));
+    assertOwnerUnchanged();
     const sessionIds = [...new Set(links.map((row) => row.sessionId))];
     const [delegations, closed] = await Promise.all([
       deps.getDelegationService()?.cancelDelegationsForBot(
         request.botId,
         'The Bot was permanently deleted by the user.',
       ) ?? Promise.resolve(0),
-      closeBotSessions(request.botId),
+      closeBotSessions(request.botId, assertOwnerUnchanged),
     ]);
 
     assertOwnerUnchanged();
@@ -394,12 +424,17 @@ export function createBotLifecycleService(deps: BotLifecycleServiceDeps) {
 
   const run = (request: BotLifecycleActionRequest, beforeRun?: () => Promise<void>): Promise<BotLifecycleActionResult> => {
     const owner = activeOwnerScopeKey();
-    return withBotLifecycleLock(request.botId, request.action, async () => {
-      if (isAppSessionBoundaryPending() || activeOwnerScopeKey() !== owner) throwIpcError('PRECONDITION_FAILED', 'Account changed');
+    const assertOwnerCurrent = () => {
+      if (isAppSessionBoundaryPending() || activeOwnerScopeKey() !== owner) {
+        throwIpcError('PRECONDITION_FAILED', '账号已切换，请重新发起伙伴操作');
+      }
+    };
+    return withBotLifecycleLock(owner, request.botId, request.action, async () => {
+      assertOwnerCurrent();
       await beforeRun?.();
-      if (isAppSessionBoundaryPending() || activeOwnerScopeKey() !== owner) throwIpcError('PRECONDITION_FAILED', 'Account changed');
-      if (request.action === 'pause') return pause(request.botId);
-      if (request.action === 'resume') return resume(request.botId);
+      assertOwnerCurrent();
+      if (request.action === 'pause') return pause(request.botId, assertOwnerCurrent);
+      if (request.action === 'resume') return resume(request.botId, assertOwnerCurrent);
       if (request.action === 'restart') return restart(request.botId, owner);
       if (request.action === 'delete') return remove(request);
       throwIpcError('PRECONDITION_FAILED', `${request.action} 尚未接入 Bot 生命周期协调器`);

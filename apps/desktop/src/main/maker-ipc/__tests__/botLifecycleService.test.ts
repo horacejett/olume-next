@@ -6,6 +6,10 @@ import { RoutineEngine } from '@cindy/maker-scheduler';
 
 const h = vi.hoisted(() => ({
   broadcastRemoteResourceChanged: vi.fn(),
+  owner: 'fixture-owner-a',
+  pending: false,
+  trustedRenderer: vi.fn(),
+  handlers: new Map<string, (...args: unknown[]) => unknown>(),
   db: null as ReturnType<typeof drizzle> | null,
   tx: null as null | ((name: string, args: unknown) => Promise<unknown>),
 }));
@@ -13,7 +17,15 @@ const h = vi.hoisted(() => ({
 vi.mock('electron', () => ({
   app: { getPath: () => '/tmp/cindy-bot-lifecycle-test' },
   BrowserWindow: { getAllWindows: () => [] },
-  ipcMain: { handle: vi.fn() },
+  ipcMain: { handle: (name: string, listener: (...args: unknown[]) => unknown) => h.handlers.set(name, listener) },
+}));
+
+vi.mock('../../security/trustedAppRenderer.js', () => ({ assertTrustedAppRendererEvent: h.trustedRenderer }));
+
+vi.mock('../../appSessionState.js', () => ({
+  activeOwnerScopeKey: () => h.owner,
+  isAppSessionBoundaryPending: () => h.pending,
+  ownerScopedUserDataPath: () => '/tmp/cindy-bot-lifecycle-test',
 }));
 
 vi.mock('../../localDb/client/current.js', () => ({
@@ -24,7 +36,9 @@ vi.mock('../botRemoteResourceInvalidation.js', () => ({
   broadcastBotRemoteResourceChanged: h.broadcastRemoteResourceChanged,
 }));
 
-import { createBotLifecycleService } from '../botLifecycleService.js';
+import * as canonicalRegistry from '../botCanonicalSessionRegistry.js';
+import { MAKER_INVOKE } from '../channels.js';
+import { createBotLifecycleService, registerBotLifecycleHandlers } from '../botLifecycleService.js';
 import { tx as runWorkerTx } from '../../localDb/worker/opHandlers/tx.js';
 
 function createDatabase(): Database.Database {
@@ -101,6 +115,10 @@ describe('Bot lifecycle coordinator', () => {
 
   beforeEach(() => {
     h.broadcastRemoteResourceChanged.mockReset();
+    h.owner = 'fixture-owner-a';
+    h.pending = false;
+    h.trustedRenderer.mockReset();
+    h.handlers.clear();
     sqlite = createDatabase();
     const db = drizzle(sqlite);
     h.db = db;
@@ -130,6 +148,167 @@ describe('Bot lifecycle coordinator', () => {
       ...hooks,
     });
   }
+
+  it.each(['pause', 'resume'] as const)(
+    '读取期间切账号时，%s 不得修改新账号同 ID 伙伴',
+    async (action) => {
+      const other = createDatabase();
+      const initial = action === 'resume' ? 'paused' : 'active';
+      sqlite.prepare('UPDATE bot_profiles SET status = ?').run(initial);
+      other.prepare('UPDATE bot_profiles SET status = ?').run(initial);
+      let release!: () => void;
+      let entered!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const started = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const reading = vi
+        .spyOn(canonicalRegistry, 'resolveBotCanonicalSession')
+        .mockImplementationOnce(async () => {
+          entered();
+          await gate;
+          return { status: 'resolved', sessionId: 'canonical' };
+        });
+      const onPaused = vi.fn();
+      const onResumed = vi.fn();
+      const pending = service({ onPaused, onResumed })
+        .run({ botId: 'bot-1', action })
+        .then(
+          (result) => ({ result, error: null }),
+          (error) => ({ result: null, error }),
+        );
+      try {
+        await started;
+        h.owner = 'fixture-owner-b';
+        h.db = drizzle(other);
+        h.tx = async (name, args) => runWorkerTx(other, { name: name as never, args } as never);
+        release();
+        const outcome = await pending;
+        expect(outcome.error).toBeInstanceOf(Error);
+        expect(row(other, 'bot_profiles', 'bot-1').status).toBe(initial);
+        expect(other.prepare('SELECT * FROM bot_lifecycle_events').all()).toEqual([]);
+        expect(closeSession).not.toHaveBeenCalled();
+        expect(onPaused).not.toHaveBeenCalled();
+        expect(onResumed).not.toHaveBeenCalled();
+        expect(h.broadcastRemoteResourceChanged).not.toHaveBeenCalled();
+      } finally {
+        release();
+        await pending;
+        reading.mockRestore();
+        other.close();
+      }
+    },
+  );
+
+  it('两个账号同 ID 同动作不共享旧 Promise，当前账号可以独立恢复', async () => {
+    const other = createDatabase();
+    other.prepare("UPDATE bot_profiles SET status = 'paused'").run();
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const lifecycle = service();
+    const first = lifecycle.run({ botId: 'bot-1', action: 'resume' }, async () => {
+      entered();
+      await gate;
+    });
+    const firstOutcome = first.catch((error) => error);
+    try {
+      await started;
+      h.owner = 'fixture-owner-b';
+      h.db = drizzle(other);
+      h.tx = async (name, args) => runWorkerTx(other, { name: name as never, args } as never);
+      const second = lifecycle.run({ botId: 'bot-1', action: 'resume' });
+      const shared = first === second;
+      const secondOutcome = second.catch((error) => error);
+      release();
+      expect(await firstOutcome).toBeInstanceOf(Error);
+      expect(await secondOutcome).toMatchObject({ status: 'active' });
+      expect(shared).toBe(false);
+      expect(row(other, 'bot_profiles', 'bot-1').status).toBe('active');
+    } finally {
+      release();
+      await firstOutcome;
+      other.close();
+    }
+  });
+
+  it.each(['pause', 'resume'] as const)(
+    '%s 事务已提交后切账号，不向新账号继续派发关闭、例行任务或通知',
+    async (action) => {
+      const other = createDatabase();
+      const initial = action === 'resume' ? 'paused' : 'active';
+      sqlite.prepare('UPDATE bot_profiles SET status = ?').run(initial);
+      other.prepare('UPDATE bot_profiles SET status = ?').run(initial);
+      let release!: () => void;
+      let entered!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const started = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      h.tx = async (name, args) => {
+        const result = runWorkerTx(sqlite, { name: name as never, args } as never);
+        entered();
+        await gate;
+        return result;
+      };
+      const onPaused = vi.fn();
+      const onResumed = vi.fn();
+      const pending = service({ onPaused, onResumed })
+        .run({ botId: 'bot-1', action })
+        .catch((error) => error);
+      try {
+        await started;
+        h.owner = 'fixture-owner-b';
+        h.db = drizzle(other);
+        h.tx = async (name, args) => runWorkerTx(other, { name: name as never, args } as never);
+        release();
+        expect(await pending).toBeInstanceOf(Error);
+        expect(row(other, 'bot_profiles', 'bot-1').status).toBe(initial);
+        expect(row(sqlite, 'bot_profiles', 'bot-1').status).toBe(
+          action === 'pause' ? 'paused' : 'active',
+        );
+        expect(closeSession).not.toHaveBeenCalled();
+        expect(onPaused).not.toHaveBeenCalled();
+        expect(onResumed).not.toHaveBeenCalled();
+        expect(h.broadcastRemoteResourceChanged).not.toHaveBeenCalled();
+      } finally {
+        release();
+        await pending;
+        other.close();
+      }
+    },
+  );
+
+  it('真实生命周期 IPC 在本地账号恢复旧暂停伙伴，且保留来源校验入口', async () => {
+    sqlite.prepare("UPDATE bot_profiles SET status = 'paused'").run();
+    registerBotLifecycleHandlers({
+      maker: { closeSession } as unknown as Maker,
+      getDelegationService: () => null,
+    });
+    const invoke = h.handlers.get(MAKER_INVOKE.BOT_LIFECYCLE_ACTION)!;
+    const event = { sender: { id: 1 } };
+    await expect(invoke(event, { botId: 'bot-1', action: 'resume' })).resolves.toMatchObject({
+      status: 'active',
+    });
+    expect(h.trustedRenderer).toHaveBeenCalledWith(event);
+    expect(row(sqlite, 'bot_profiles', 'bot-1').status).toBe('active');
+    h.trustedRenderer.mockImplementationOnce(() => {
+      throw new Error('合成不可信窗口');
+    });
+    await expect(invoke(event, { botId: 'bot-1', action: 'pause' })).rejects.toThrow(
+      '合成不可信窗口',
+    );
+    expect(row(sqlite, 'bot_profiles', 'bot-1').status).toBe('active');
+  });
 
   it('restarts only the canonical runtime and preserves ownership, history and delegated work', async () => {
     const restartRuntime = vi.fn(async (_id: string, assertCurrent: () => void) => assertCurrent());

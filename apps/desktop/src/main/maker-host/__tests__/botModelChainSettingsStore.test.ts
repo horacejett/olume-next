@@ -78,6 +78,13 @@ describe('bot model chain settings store', () => {
     expect((await resetBotModelChainSettings({ rootPath, providers })).value.modelChain).toEqual(before);
   });
 
+  it('显式 BYOK 伙伴路由不依赖云目录读取，也不回退到托管占位模型', async () => {
+    const route = { harness: 'pi' as const, providerId: 'custom-synthetic', model: 'fixture-text', effort: '', fastMode: false };
+    providerService.listProviders.mockRejectedValue(new Error('合成云目录不可用'));
+    expect(await readEffectiveBotModelChain({ modelChainOverride: [route] })).toEqual([route]);
+    expect(providerService.listProviders).not.toHaveBeenCalled();
+  });
+
   it('keeps unconfigured defaults empty without writing a Gateway placeholder', async () => {
     const rootPath = await testRoot();
     expect(await readBotModelChainSettingsState({ rootPath, providers: [] })).toMatchObject({
