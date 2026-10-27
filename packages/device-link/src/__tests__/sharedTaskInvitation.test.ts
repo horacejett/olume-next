@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parseProviderShareInvitationIntent } from '../providerShareInvitation.js';
 import { buildSharedTaskInvitationLink, parseSharedTaskInvitation, parseSharedTaskInvitationIntent, sharedTaskAccountName } from '../sharedTaskInvitation.js';
 
 const token = 'A'.repeat(43);
@@ -67,5 +68,40 @@ describe('shared task invitation handoff', () => {
     expect(sharedTaskAccountName('a'.repeat(31) + '\u{1f600}')).toBe('a'.repeat(31));
     expect(sharedTaskAccountName('A\nB')).toBe('AB');
     expect(sharedTaskAccountName('')).toBe('Cindy');
+  });
+});
+
+// OLUME 回归：调用方可收紧协议，默认调用者保留原行为，邀请校验不放宽。
+describe.each([
+  ['shared-task', parseSharedTaskInvitationIntent],
+  ['provider-share', parseProviderShareInvitationIntent],
+] as const)('%s 桌面协议边界', (kind, parse) => {
+  const invitation = 'a'.repeat(43);
+  const server = 'https://relay.example.test';
+  const link = `olume-next://${kind}/join?invitation=${invitation}&server=${encodeURIComponent(server)}`;
+  const schemes = ['olume-next'] as const;
+
+  it('只接受调用方指定的独立协议，空清单不退回默认', () => {
+    expect(parse(link, schemes)).toEqual({ invitation, server });
+    expect(parse(link, [])).toBeNull();
+    expect(parse(link)).toBeNull();
+    for (const scheme of ['cindy', 'cindycn', 'cindydev', 'xdt-maker', 'olume', 'https']) {
+      expect(parse(link.replace('olume-next:', `${scheme}:`), schemes)).toBeNull();
+    }
+    expect(parse(link.replace('olume-next:', 'cindy:'))).toEqual({ invitation, server });
+  });
+
+  it('拒绝重复字段、额外参数、无效口令和带凭据的服务地址', () => {
+    for (const suffix of ['&invitation=' + invitation, '&server=' + server, '&extra=1', '#extra']) {
+      expect(parse(link + suffix, schemes)).toBeNull();
+    }
+    for (const invalid of [
+      link.replace(invitation, 'short'),
+      link.replace(encodeURIComponent(server), encodeURIComponent('https://user:secret@relay.example.test')),
+      link.replace(encodeURIComponent(server), encodeURIComponent('file:///tmp/relay')),
+      link.replace(`${kind}/join`, `user@${kind}/join`),
+      link.replace(`${kind}/join`, `${kind}:123/join`),
+      link + 'a'.repeat(4096),
+    ]) expect(parse(invalid, schemes)).toBeNull();
   });
 });

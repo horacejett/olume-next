@@ -19,6 +19,7 @@ import {
   type ProviderShareRequestState,
 } from '@cindy/device-link';
 
+import { DEEP_LINK_SCHEMES } from '../../shared/deepLinkSchemes.js';
 import { getActiveDataOwnerPushStamp, isAppSessionBoundaryPending } from '../appSessionState.js';
 import type { ProviderShareFavoriteRecovery, ProviderShareReceivedSnapshot } from '../../shared/providerShare.js';
 import { getActiveAuthRealm, getAuthState } from '../authManager.js';
@@ -324,7 +325,7 @@ export function getReceivedSharesSnapshot(recovery?: ProviderShareFavoriteRecove
 /** 粘贴的链接或 scheme intent → 口令与它所属的区域。只认两个官方区域。 */
 export async function resolveProviderShareLink(input: string | ProviderShareInvitationIntent): Promise<ResolvedLink> {
   const intent = typeof input === 'string'
-    ? parseProviderShareInvitationIntent(input) ?? parseProviderShareLink(input)
+    ? parseProviderShareInvitationIntent(input, DEEP_LINK_SCHEMES) ?? parseProviderShareLink(input)
     : input;
   if (!intent) throwIpcError('INVALID_PARAMS', 'Invalid provider share link');
   const region = await crossRegionOfIntent(intent, getClientEndpoint('deviceLinkApiBaseUrl'));
