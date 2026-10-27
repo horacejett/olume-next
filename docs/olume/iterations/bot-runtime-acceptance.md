@@ -106,3 +106,49 @@ ESLint 与 `git diff --check` 通过；最后只整理新增测试的排版，�
 - TapDB 常量 `packages/maker-shared/src/branding.ts` 仍固定 `false`，本轮没有统计入口、端点或同意开关改动。旧版目录、生产 DNS、账号、密钥、额度、模型及 IM 均未操作。
 - 生命周期修复以 `adapted-port` 交付；跨账号旧请求不再串用是明确缺陷修复，无产品方向分歧、无新审批流。若回退提交，会恢复已复现的账号竞态，不推荐以回退作为恢复手段。
 - 下一动作：总控合入本批 DCO 提交，完成集中 desktop typecheck 并更新根版本/状态/CHANGELOG；按上面步骤统一安排已获准的真实验收。未验项继续保留，不把 75 项定向合成通过称作 V01 完成。
+
+## 追加复核：例行任务恢复通知的账号边界（2026-10-28）
+
+接续本地提交 `a6d6a5bb567bfe62c83d9df15029e2916d61738e`，只复核真实 routine 回调中的异步通知边界。固定来源仍为 Cindy `v0.1.115` / `6e12261af3121a1fc8f56a23481f3b99bb32787c`、Apache-2.0；实施前 `git diff <上游 commit> -- <路径>` 确认以下三个实现文件与锁定上游一致：`routines/service.ts`、`bot-autonomy/service.ts`、`packages/maker-scheduler/src/routine-engine.ts`。
+
+### 源码映射与现有清理保证
+
+| 行为 | 实际源码路径 | 结论 / 实施状态 |
+| --- | --- | --- |
+| 恢复的真实宿主回调 | `maker-ipc/register.ts` 的 `registerBotLifecycleHandlers.onResumed` → `updateBotRoutineLifecycle(botId, 'resume')` | direct-port；实际调用例行任务服务，上一批 `onResumed` spy 不能证明其内部安全 |
+| 恢复持久化与通知 | `routines/service.ts:updateBotRoutineLifecycle` → `RoutineEngine.setBotPaused(false)` → `notifyEngineLifecycle` | adapted-port；在 await 返回后、发送 `botResumed` 前复用 `assertScope(scope)`，只增加这一处检查 |
+| 切账号清理 | `bootstrap-electron.ts` 的账号 teardown → `scheduler-host/index.ts:resetScheduler` → `routines/service.ts:stopRoutines` → `RoutineEngine.stop` | direct-port；stop 等待执行任务和内部写入队列 `tail`，停止通知清空匹配旧引擎的运行体；没有注销全局生命周期监听器 |
+| 通知的实际消费者 | `bot-autonomy/service.ts:initBotAutonomy` 的 `botResumed` → 当前 `getActiveBotAutonomy()?.runtime.ensureBot(botId)` | direct-port；处理时读取当前运行体，没有携带发起 owner。新引擎 started 后会绑定新 owner 的运行体 |
+| 实际内置规则操作 | `bot-autonomy/runtime.ts:ensureBot` → `ensureOne` → `engine.ensureBuiltin` | direct-port；旧运行体的 `stopped/isCurrent` 可拦住旧账号操作，但若通知已送到新账号运行体，其自身 owner 检查无法辨认通知来自旧账号 |
+| 可选通用回调 | `maker-ipc/botLifecycleService.ts:notifyLifecycleChanged` 的 `deps.onLifecycleChanged` | 当前生产注册没有提供该回调；全仓 `apps/packages` 搜索没有实际赋值。不为未接线的可选回调增加机制，原广播和既有 owner 校验保持 |
+
+持久化回调本身在写入前后检查 owner，因此写入期间切账号通常直接拒绝；不能把这一保护误述为不存在。新增用例专门控制**写入已完成、调用方尚未收到 `setBotPaused` 返回**的边界。旧引擎内部队列已收口时，`stopRoutines` 可以停止旧运行体，并让另一个 owner 建立新引擎；全局监听器随后会把迟到的旧恢复通知交给当前运行体。最终函数末尾的检查虽然拒绝旧请求，却晚于这次通知。
+
+### 合成 Red → Green 与限制
+
+新增 `apps/desktop/src/main/bot-autonomy/__tests__/routineLifecycle.test.ts`，调用真实 `updateBotRoutineLifecycle`、`stopRoutines/getRoutineEngine` 及 `initBotAutonomy` 注册的监听器。RoutineEngine 使用真实代码与内存存储替身；只在旧引擎 `setBotPaused` 已完成后人为延迟返回。两个合成 owner 使用同一 `shared-bot`，覆盖切换尚未结束、新账号引擎已经启动两种时点；正例确认正常恢复可达，换号后 B 自己的恢复仍通知一次。
+
+- **Red**：修复前 1 项通过、2 项失败（0.81 秒）。旧请求都已被末尾检查拒绝，但实际通知链仍调用了旧或新运行体的 `ensureBot`；新账号用例确认旧运行体已经 stop 且被清空后再创建 B。
+- **Green**：补充通知前的一行 `assertScope(scope)` 后，3 项新增用例和 84 项相关原有测试全部通过（87 项，3.97 秒）。不回滚已完成的 A 写入，不取消 B 的新恢复，不增加锁、重试、监听器架构或产品入口。
+- **证据边界**：自主跟进运行体、hub holder、Electron、数据库和宿主外部能力为替身；测试证明真实服务/监听器链没有把迟到事件交给错误的运行体，不证明自然 OS 时序下已经发生串号，也不证明真实模型曾被唤醒。没有执行定时业务、模型、IM、网络或用户数据操作。
+- **code-simplifier**：复核后保留一行现有作用域检查与定向测试；没有抽取新框架或顺带改动共享入口。
+
+```bash
+# 修改前仅新增回归：2 failed / 1 passed
+pnpm --dir apps/desktop exec vitest run \
+  src/main/bot-autonomy/__tests__/routineLifecycle.test.ts --maxWorkers=2
+
+# 修改后：87 passed
+pnpm --dir apps/desktop exec vitest run \
+  src/main/bot-autonomy/__tests__/routineLifecycle.test.ts \
+  src/main/routines/__tests__/service.test.ts \
+  src/main/maker-ipc/__tests__/botLifecycleService.test.ts \
+  src/main/bot-autonomy/__tests__/runtime.test.ts --maxWorkers=2
+
+pnpm --dir apps/desktop exec eslint \
+  src/main/routines/service.ts \
+  src/main/bot-autonomy/__tests__/routineLifecycle.test.ts
+git diff --check
+```
+
+临时日志为 `.codex-audit/bot-runtime-routine-owner-{red,green,lint}.log`，关键结果已保存在本节。新增测试的未使用参数已改为 mock 函数类型声明，不改变行为；ESLint 与 diff 检查通过。桌面 typecheck 仍由总控整合执行，本次没有单独运行整包类型检查；未新增平台或打包分支，三平台实机、UI、安装及 V01 完整端到端仍未验收。下一动作是总控合入本次窄补丁并完成集中类型检查，不修改共享入口或将本节结果扩大为实际调度验收。
