@@ -10,7 +10,7 @@
 
 当前是**已有通道账户接入**：用户名和密码经浏览器 HTTPS 表单交给 OLUME 服务，再由适配器验证。OLUME 独立签发访问令牌、刷新令牌与推理凭据，管理撤销和设备会话；尚未建立自有密码、注册、重置密码或 MFA 体系。网关要求二次验证时明确拒绝，不绕过验证。未来替换验证来源时保持桌面合同不变。
 
-`apps/account-service/src/new-api.ts` 封装 New API 管理协议，`gateway-errors.ts` 统一转换网关错误。暂按现有通道合同支持登录、用户资料、产品专属 token 的查询/创建/Key 提取、模型列表、配额与推理。它没有管理员密钥，也不接收任意代理地址。首次登录可能在该用户的网关账号内创建一个名为 `olume-next-...` 的令牌；当前自动测试全部使用假网关，未实际创建生产令牌。
+`apps/account-service/src/new-api.ts` 封装 New API 管理协议，`gateway-errors.ts` 统一转换网关错误。暂按现有通道合同支持登录、用户资料、产品专属 token 的查询/创建/Key 提取、模型列表、配额与推理。它没有管理员密钥，也不接收任意代理地址。首次登录可能在该用户的网关账号内创建一个使用独立 issuer 派生的 `olume-<namespace>-...` 名称的令牌；当前自动测试全部使用假网关，未实际创建生产令牌。
 
 ## 已实现的 HTTP 合同
 
@@ -21,7 +21,9 @@
 | `GET /api/auth/account/authorize`、`POST /api/auth/account/submit` | 有效期内的浏览器表单、CSRF、来源和 Cookie 校验；只回调 `127.0.0.1:<port>/auth/callback` |
 | `POST /api/auth/token` | 一次性授权码、S256 PKCE 和设备绑定 |
 | `POST /api/auth/refresh` | 刷新轮换；并发/30 秒内重试返回同一令牌对；上一代令牌过期重放撤销会话 |
-| `GET /api/me`、`POST /api/auth/logout` | 身份读取、立即撤销会话及推理凭据 |
+| `GET /api/me`、`POST /api/auth/logout` | 稳定身份读取、立即撤销会话及推理凭据 |
+| `GET/POST /api/olume/gateway-binding` | 当前网关绑定读取、显式授权替换；部署/绑定冲突不自动覆盖 |
+| `PATCH /api/me/profile` | 只保存个人显示名；头像字段明确不支持 |
 | `GET /api/model-access/credentials`、`POST .../credentials/rotate` | 发放/轮换 OLUME 推理凭据，服务端保存真实网关 Key |
 | `GET /api/model-access/models?schemaVersion=5` | 显式核实的目录与网关实际授权模型交集 |
 | `GET /api/olume/usage` | 原始配额单位、用量与请求数；未换算币种，桌面账单 UI 待接入 |
@@ -31,9 +33,11 @@
 
 网关 Key 撤销或管理 Cookie 过期返回 `502 / GATEWAY_AUTH_EXPIRED`，不撤销仍有效的 OLUME 会话；用户需显式重新授权后再重试。额度不足、模型不可用与权限拒绝分别输出稳定代码，不透传上游错误消息。网关限流只转发有效的等待秒数，不统一伪造 600 秒；本服务自身登录限流保留原等待时间。不会自动重放可能已计费的推理。完整合同与限制见 [离线 HTTP 实施记录](iterations/account-offline.md)。
 
-客户端按服务分别判定能力；当前账户合同不含个人资料 PATCH、头像云保存、credit 账单或支付，对应写入在主进程关闭。`/api/olume/usage` 的原始用量不能直接当作旧账单余额。
+客户端按服务分别判定能力；当前已支持显示名 PATCH，桌面能力接入仍在整合。头像云保存、credit 账单或支付尚未支持，对应写入继续关闭。`/api/olume/usage` 的原始用量不能直接当作旧账单余额。
 
 现有旧版仍在线。新版服务的部署与状态迁移仅针对自身独立目录，不能修改旧版账户库、撤销旧网关令牌或切换生产路由。共用网关的登录、令牌创建、额度和容量影响须独立核验，具体见 [新旧并行约定](COEXISTENCE.md)。
+
+独立身份、网关绑定、兼容迁移及离线运维的精确合同见 [第二批实施记录](iterations/account-identity.md)。新账户使用 UUID；旧版 account-service 的 V1→V2 仅迁移本服务自有密文，保留客户端 membership/passportId 和现有会话归属，迁移前原子备份。不同部署同号或同名用户不自动合并。恢复会撤销快照中的会话，避免复活已退出的凭据。
 
 ## 存储与运行约束
 
@@ -46,7 +50,7 @@
 
 ## 本机联调准备（尚未执行真实联调）
 
-1. 将 `apps/account-service/.env.example` 复制到仓库之外，分别生成两把 32 字节密钥，配置对应区域的测试网关。不要先使用真实用户密码或生产网关来验收。
+1. 将 `apps/account-service/.env.example` 复制到仓库之外，分别生成两把 32 字节密钥，配置独立 origin、目录和对应区域测试网关，显式填写 `OLUME_GATEWAY_DEPLOYMENT_ID`。不要先使用真实用户密码或生产网关来验收。
 2. 配置经过核实的 `schemaVersion: 5` 模型目录。网关 `/v1/models` 只提供 ID，无法据此推断上下文窗口、引擎协议、价格；缺少目录时模型接口返回 `MODEL_CATALOG_NOT_CONFIGURED`。目录格式沿用 `packages/model-providers/src/modelAccessBean.ts` 和现有 validator，不新增一套模型协议。
 3. 在 `apps/account-service` 中运行 `node --env-file=/absolute/private/account.env --import tsx src/server.ts`（Node 22.22.3 / pnpm 10.33.2）。生产应由进程管理器注入环境变量；不要把密钥直接写到命令行。
 4. 桌面开发时使用现有文件端点覆盖能力：`XDT_ENDPOINT_MANIFEST_FILE` 指向 `config/endpoint.olume-local.example.json`，构建区域对应 `global`。该模板只设置本机账户/模型服务；其它云服务为空。**启动真实桌面/浏览器前仍须维护者批准。**
@@ -54,8 +58,8 @@
 
 ## 后续决策与缺口
 
-注册/找回/MFA、独立用户身份源、旧账户绑定策略、正式域名、法律页面、生产部署与恢复演练尚待决定。账单充值、组织权限、云同步、文件云存储、语音等原在线功能尚无替代后端；当前不启用。账户注销接口明确声明不可用。登录页先提供已有账户说明与本地模式入口，不记录不存在的协议同意。
+独立注册/找回/MFA、失去网关且无有效会话时的身份恢复、桌面绑定入口、正式域名、法律页面、生产部署与共享资源联调尚未完成。稳定身份与显式绑定已实现，合成数据的备份恢复已验证。账单充值、组织权限、云同步、文件云存储、语音等原在线功能尚无替代后端；当前不启用。账户注销接口明确声明不可用。登录页先提供已有账户说明与本地模式入口，不记录不存在的协议同意。
 
 ## 验证
 
-`pnpm --filter @olume/account-service exec vitest run --maxWorkers=2 --minWorkers=1` 与 `pnpm --filter @olume/account-service typecheck` 已通过，当前 52 项。测试涵盖 PKCE、CSRF、刷新/撤销、加密持久化/重启和网关错误；其中 13 项通过真实生产 Node HTTP 桥、共享 auth-client 与本机假网关，验证登录→目录→SSE、断连取消和凭据恢复。其余使用内存替身，均无生产请求；不等同于部署后或桌面登录验收。
+`pnpm --filter @olume/account-service exec vitest run --maxWorkers=2 --minWorkers=1` 与 `pnpm --filter @olume/account-service typecheck` 已通过，当前 65 项。测试涵盖 PKCE、CSRF、刷新/撤销、加密持久化/重启、稳定身份/绑定、迁移/备份恢复和网关错误；其中 16 项通过真实生产 Node HTTP 桥、共享 auth-client 与本机假网关，验证登录→目录→SSE、断连取消和凭据恢复。其余使用内存替身，均无生产请求；不等同于部署后或桌面登录验收。
