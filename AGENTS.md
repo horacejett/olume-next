@@ -17,6 +17,7 @@
 - 每个通过对应检查的完整批次及时 commit 并 push 到 `horacejett/olume-next`，不要仅堆在本地；提交前检查凭据与生产数据未进入提交。提交使用 DCO 签名。
 - 新增提交的标题、版本说明围绕“下一代 OLUME”及具体能力书写，不使用品牌迁移作为标题；源码来源与法律声明仍须真实可追溯。
 - 默认采用定向行为测试、相关类型检查和分批构建；不要为每个小改动重复跑整仓检查。启动真实桌面应用、真机交互、安装包实测，先取得维护者同意；未实测如实登记。
+- 未获 Electron 启动授权时，组件检查显式使用 `pnpm ui:check ... --engine chromium`；默认运行器可能选择 Electron，不能把“仅组件预览”自动当作该进程的启动授权。验收记录如实写实际引擎，既有误用不得改写为未启动。
 - 每个完整代码迭代批次至少完成受影响包的 typecheck；并行桌面改动由总控合入后集中检查，不能以单测通过替代类型检查。检查和证据完成后继续下一轮已授权工作。
 - 品牌替换包括界面、图标、系统身份、外链、社交媒体、默认联网端点与发布入口。内部协议名、历史迁移和包作用域不为外观目的随意重命名。
 - 头像沿用旧 OLume 的本地 Notionists 头像库；背景采用商务、政务、科技风格，不新增二次元人物素材。素材来源与许可记录到 `docs/olume/VISUAL-ASSETS.md`，不覆盖用户已保存的自定义图片。
@@ -24,8 +25,8 @@
 - `pnpm build:bundles` 仅构建桌面源码，不执行安装、签名或发布。Linux/Windows 静态检查不等于真机验收；移动端当前仍待独立验收。
 - `apps/account-service` 是已授权的独立服务边界，入口和部署约束见 `docs/olume/ACCOUNT-SERVICE.md`。当前仅接入已有通道账户，不得宣称已完成注册、找回密码或 MFA。
 - 账户服务由 OLUME 独立承接，网关差异封装在服务端适配器中；桌面端不直接依赖 New API / One API 的管理接口。
-- 云能力按对应端点及已实现合同分别判断，不能以登录成功代替所有服务可用。账户显示名按独立合同开放，头像上传、账单与支付仍在 main 边界关闭；核对 [客户端实施记录](docs/olume/iterations/cloud-readiness.md)，不要用显示名能力放开其他资料写入。
-- 旧数据扫描器 `legacy-olume-import/scanLegacyOlume` 始终只读；用户入口使用原生目录选择、owner 隔离、匿名报告和独立导入编排。完整 Chat/附件导入结果只读，不恢复模型/工具或 SDK；旧渠道仅生成无凭据、无运行效力的草稿，用户再通过既有供应商设置授权。不解密旧凭证、不自动启用模型/旧定时任务、不使用会修复/回写的旧读取器。源零修改、幂等、恢复与撤销约束见 [历史导入](docs/olume/iterations/legacy-import-ui.md) 和 [配置草稿](docs/olume/iterations/legacy-provider-drafts.md)。
+- 云能力按对应端点及已实现合同分别判断，不能以登录成功代替所有服务可用。账户显示名和固定 30 款头像预设分别按独立能力开放，任意头像上传/清除、账单与支付仍在 main 边界关闭；核对 [客户端实施记录](docs/olume/iterations/cloud-readiness.md) 与 [预设头像](docs/olume/iterations/avatar-presets-ui.md)，不得借单一能力放开其他资料写入。显式写入头像时核对响应一致性后再更新缓存；改名仍保留未提交的未知旧头像。
+- 旧数据扫描器 `legacy-olume-import/scanLegacyOlume` 始终只读；用户入口使用原生目录选择、owner 隔离、匿名报告和独立导入编排。Chat/附件及支持类型的 Agent 归档只读，不恢复模型/工具或 SDK；消息写入、删除、回退和上下文清空由 main 拒绝，置顶/启动回填不自动生成模型摘要。保留标题/置顶等整理行为；复杂 SDK 上下文及未验证媒体明确拒绝，不丢弃片段冒充完整迁移。旧渠道仅生成无凭据、无运行效力的草稿，用户再通过既有供应商设置授权。不解密旧凭证、不自动启用模型/旧定时任务、不使用会修复/回写的旧读取器。源零修改、幂等、恢复与撤销见 [Chat 导入](docs/olume/iterations/legacy-import-ui.md)、[Agent 归档](docs/olume/iterations/legacy-agent-history.md) 和 [配置草稿](docs/olume/iterations/legacy-provider-drafts.md)。
 - 旧调度当前只保存暂停迁移草稿，必须显式选择时区；DST、窗口、次数、会话复用和一次性补跑差异不可静默降格。草稿不进入 runner；未来转成正式调度须先具备原子暂停创建和显式配置入口，不得先创建活动任务再暂停。见 [调度迁移](docs/olume/iterations/legacy-schedule-drafts.md)。
 - 本次批准在本仓开发账户服务、配置样例与部署文档；不等于批准修改生产数据库、使用现有用户凭据登录、付费调用或直接上线。
 - 缺失社交账号、服务地址、发布签名等非阻塞事项记录到 `docs/olume/ACCEPTANCE.md`，不虚构地址或承诺服务可用。

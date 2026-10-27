@@ -2210,6 +2210,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     avatarUrl: string | null;
     canEditDisplayName: boolean;
     canEditAvatar: boolean;
+    canEditAvatarPreset: boolean;
+    accountScopeKey: string;
   }> => ipcRenderer.invoke('profile:get-state'),
   profileChooseAvatar: (): Promise<{
     canceled: boolean;
@@ -2217,8 +2219,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   }> => ipcRenderer.invoke('profile:choose-avatar'),
   profileUpdate: (params: {
     name: string | null;
+    accountScopeKey?: string;
     avatar:
       | { type: 'keep' }
+      | { type: 'preset'; id: import('../shared/presetAvatarIds').PresetAvatarId }
       | { type: 'set'; data: Uint8Array; mimeType: 'image/png' | 'image/jpeg' }
       | { type: 'reset' };
   }): Promise<{ ok: true }> => ipcRenderer.invoke('profile:update', params),

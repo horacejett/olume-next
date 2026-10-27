@@ -97,7 +97,7 @@ git diff --check
 ### 检查限制与已有失败
 
 - HTTP 验证运行真实 `profileEdit → authManager.updateServerProfile → apiFetch` 函数，网络、会话内存、持久化边界为替身；重登验证真实 `mapMembershipToAuthUser` 映射，未运行完整 authManager 冷启动、OS vault 或真实登录。原账号元数据测试继续通过，URL 字符串合同不变。
-- `i18nCompleteness` 扫描失败，报告 **67 项缺键提示**（其中 15 项 `schedules.*`，均涉及五语）；这些提示来自本批未改的绑定、历史导入与调度等调用。本批仅增加五语齐全的头像提示，不修复其他命名空间或扫描器；总控/D 正处理相关文案。术语检查通过（仅原 18 项 proposed 提示）。不能把扫描提示全部视为已经确认的真实缺键，也不能将全局翻译测试写成通过。
+- `i18nCompleteness` 扫描失败，报告 **67 项缺键提示**。后续只读复核主线 `f0008cf2049cc86b956dc9ae1e4ad0b39ff0c2d0`，67 项均为扫描器只加载 common 且丢失 `t()` 命名空间导致的误报：`gatewayBinding` 与 `legacyOlumeImport` 已注册，对应五语资源齐全，包括 15 项 `schedules.*`。没有发现本组真实缺键；下一批修正检查器的 namespace + key 解析并补回归，当前不能将失败命令改写为通过。撤回早期“总控/D 正处理相关文案”的无依据表述。术语检查通过，仅原 18 项 proposed 提示。
 - 文件级 ESLint 仍有两项**基线已有**错误：`authManager.ts` 的未使用 `rememberPassportSession`、`profileEdit.ts` 既有控制字符正则；分别对 `git show HEAD:<文件>` 运行 stdin lint 得到同样错误。本批新增及其余修改代码没有新增 lint 错误，不顺带删除旧认证函数或改变名字校验。
 - 保留 jsdom 旧裁剪用例的 Canvas 未实现提示；预设用例不调用 Canvas，真实图片显示由组件预览单独确认。
 - 临时日志 `.codex-audit/avatar-presets-{red,green,focused,ui,ui-changed,loopback,lint,glossary}.log`、`.codex-audit/avatar-response-{red,green}.log`；截图在 `artifacts/ui-check/cloud-service-availability-cPIDR0`、`artifacts/ui-check/changed-Qpqc97` 及 `.codex-audit/avatar-loopback-preview/`。关键结论与命令保存在本文件，临时材料不提交。

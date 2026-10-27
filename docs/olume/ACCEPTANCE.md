@@ -133,7 +133,36 @@ git diff --check
 
 文档合同 10 项、端点、术语、卫生门禁 363 个存量文件、DCO 及 diff 检查通过；既有术语提醒保留。code-simplifier 复核沿用原身份守卫、资料/迁移存储和 CLI，只增加必要参数、scope 校验、单次摘要和展示分支。未进行源码全包构建、安装/签名、真实服务或跨平台实机验收，不把以上测试计数相加成整仓通过。
 
+## 0.0.18 个人头像与 Agent 历史（桌面 0.0.12 / 账户 0.0.5）
+
+基线仍为 Cindy `6e12261af3121a1fc8f56a23481f3b99bb32787c` 与旧 OLume `26227bf615c7ec290e6e65731e0e91adb3d358db`。本批产品提交截至 `715aa17f0`，公共 preload/renderer 资料声明由总控串行应用；保留五语调度 `intervalWindow` 修正。来源映射和实施状态分别在以下报告。
+
+- [头像服务](iterations/avatar-presets.md)：32 项预设测试及相关范围共 93 项通过；后续真实 Node loopback HTTP 桥与假网关共 18 项通过，覆盖改名保留旧头像、保存/静态 PNG、刷新/重登和无效请求整体拒绝。素材模块相对路径和许可清单已核对，不修改网关资料。
+- [头像客户端](iterations/avatar-presets-ui.md)：179 项定向通过；A 交叉复核发现缺失/null/错头像的 200 响应误报成功，补三项先红后绿，相关 5 项通过。总控整合后二次运行该 5 项通过。预设组件 20/20、影响检查 292/292 使用隔离 Electron fixture，具体偏差见下段；真实组件/生产 CSP 的双主题 loopback 图片检查为 Chromium。目检中文头像库及深色预览。
+- [Agent 归档](iterations/legacy-agent-history.md)：14 文件/250 项通过；清空与摘要追加范围 176 项最终通过。A 独立 SQLite 复现清空隐藏历史，B 修复后保留正常标题/置顶；旧摘要用例改用当前深链构造器，保留隐私断言。真实磁盘重开、回执丢失、源零修改、幂等、撤销和 owner 隔离均为合成证据。五语/双主题/宽窄 Chromium 20/20，正常任务分叉页面 1/1；总控查看 overview 和中文深色窄窗工具记录。复杂 SDK 上下文、未验证媒体和原生续跑保持未完成。
+- [会议合同](iterations/meeting-transcription.md)：8 个新合同探针、插件相关 23 项及旧纯函数 26 项通过；总控整合后 8 项复验通过。只证明现有上传、凭据和取消边界；不代表 ASR 已实现或运行。基座候选不在本次主线中。
+
+总控在全部运行改动和修复合入后，一次完整 `desktop typecheck` 通过，账户服务 typecheck 通过。TapDB 禁用定向 1 项通过。文档 10 项、端点、五语结构 13,463 keys、术语、卫生门禁 363 个基线文件和 diff 检查通过；保留 1,369 条既有翻译警告、18 条 proposed 术语提醒。两项既有文件级 ESLint 错误仍记录在头像报告；i18nCompleteness 的 67 个 namespace 误报已核实，检查器修复另批推进，不能把该失败命令说成通过。
+
+```sh
+pnpm --filter desktop typecheck
+pnpm --filter @olume/account-service typecheck
+pnpm --dir apps/desktop exec vitest run src/main/__tests__/authProfileUpdate.test.ts --testNamePattern='显式预设保存|预设沿真实|只 PATCH 显示名' --maxWorkers=2
+pnpm --dir apps/desktop exec vitest run src/renderer/__tests__/olumeTapdbDisabled.test.ts --maxWorkers=2
+pnpm exec vitest run --config plugins/olume-meetings/.tests/vitest.config.mts transcription-contract.test.ts --maxWorkers=2
+pnpm check:dev-docs
+pnpm check:endpoints
+pnpm check:i18n-glossary
+pnpm check:i18n
+GITHUB_BASE_REF=codex/olume-foundation node scripts/check-test-hygiene.mjs
+git diff --check
+```
+
+临时主线日志为 `.codex-audit/0.0.18-*.log`；关键证据保存在本节及报告中。code-simplifier 复核保留既有资料/归档事务与消息组件，新增固定 ID 分支和必要只读守卫，不另造用户状态或消息系统。本批未构建最新源码 bundle，交后续独立工作树集中执行；未启动产品应用或用户 profile，未部署、使用真实用户数据/付费服务、安装签名或跨平台实机验收。
+
 ## 待推进
+
+本夜验证偏差（2026-10-28）：头像专项两次 `ui:check` 使用默认引擎，实际 summary 为 `electron`，分别是 `cloud-service-availability-cPIDR0` 的 20 个预设场景和 `changed-Qpqc97` 的改动检查。这是隔离的合成组件运行器，没有启动产品应用或加载真实用户 profile，但仍超出本夜“不自行启动 Electron”的约定。总控已要求各专项后续显式选择 Chromium，补充根规则；不以补跑或修改报告抹去此次事实。独立 loopback/CSP 检查使用 Chromium。
 
 - [x] 桌面主要品牌、默认伙伴、登录/分享/更新器/DMG 资产与对外入口覆盖审计。
 - [ ] 移动端原生身份、图标、独立账户接入与完整品牌验收（本轮桌面结果不覆盖 Mobile）。
@@ -145,7 +174,7 @@ git diff --check
 - [ ] 核心 Bot 的集中端到端验收：模型、工具、权限、取消、重启恢复、调度及约定 IM 路径（V01）。
 - [ ] 账户服务生产运维及实际网络验收（N01 / O01）；27 类入口源码审计、本机合成备份恢复已验证，生产卷和真实环境未验证。
 - [x] 旧 OLume 预检用户入口与完整 Chat/附件只读导入及合成验收（M01 / M02）；未操作真实旧用户数据。
-- [ ] 完整会议听记、默认暂停的调度与其他数据导入（F01 / M02）；本地音频归档和旧模型配置草稿已交付，下一轮调度继续。
+- [ ] 完整会议听记、原子暂停调度转换与其他数据导入（F01 / M02）；本地音频归档、Agent 只读历史、旧模型配置和暂停草稿已交付，复杂 SDK 上下文/执行恢复未完成。
 - [ ] 自有更新、失败回退与持续合并上游的回归流程（R01 / U01）。
 - [x] 本轮定向测试、相关类型检查与代码简化复核。
 - [x] 0.0.6 macOS 开发版真实启动与本地首页预览；后续版本未重启实机。空服务登录提示已完成组件验证。

@@ -23,7 +23,8 @@
 | `POST /api/auth/refresh` | 刷新轮换；并发/30 秒内重试返回同一令牌对；上一代令牌过期重放撤销会话 |
 | `GET /api/me`、`POST /api/auth/logout` | 稳定身份读取、立即撤销会话及推理凭据 |
 | `GET/POST /api/olume/gateway-binding` | 当前网关绑定读取、显式授权替换；部署/绑定冲突不自动覆盖 |
-| `PATCH /api/me/profile` | 只保存个人显示名；头像字段明确不支持 |
+| `PATCH /api/me/profile` | 保存个人显示名或固定预设头像 URL，两个字段整体校验；任意头像 URL、上传及清除不支持 |
+| `GET/HEAD /assets/avatars/:id.png` | 公开读取固定 30 款内置 PNG；无凭据、无用户资料，未知路径拒绝 |
 | `GET /api/model-access/credentials`、`POST .../credentials/rotate` | 发放/轮换 OLUME 推理凭据，服务端保存真实网关 Key |
 | `GET /api/model-access/models?schemaVersion=5` | 显式核实的目录与网关实际授权模型交集 |
 | `GET /api/olume/usage` | 原始配额单位、用量与请求数；未换算币种，桌面账单 UI 待接入 |
@@ -33,7 +34,9 @@
 
 网关 Key 撤销或管理 Cookie 过期返回 `502 / GATEWAY_AUTH_EXPIRED`，不撤销仍有效的 OLUME 会话；用户需显式重新授权后再重试。额度不足、模型不可用与权限拒绝分别输出稳定代码，不透传上游错误消息。网关限流只转发有效的等待秒数，不统一伪造 600 秒；本服务自身登录限流保留原等待时间。不会自动重放可能已计费的推理。完整合同与限制见 [离线 HTTP 实施记录](iterations/account-offline.md)。
 
-客户端按服务分别判定能力；当前已支持显示名 PATCH，并接入桌面个人资料。缺 auth 配置可读原资料但不能保存；头像云保存、credit 账单或支付尚未支持，对应写入继续关闭。`/api/olume/usage` 的原始用量不能直接当作旧账单余额。
+客户端按服务分别判定能力；显示名及预设头像使用同一个 profile 合同，预设头像具有独立能力开关，不放开任意图片上传、credit 账单或支付。缺 auth 配置可读原资料但不能保存。`/api/olume/usage` 的原始用量不能直接当作旧账单余额。
+
+预设写入只接受当前 `publicOrigin` 下固定 30 个 `/assets/avatars/<id>.png` URL，不接受 query/hash、未知 ID 或外部 URL。省略头像字段保留旧值，包括自定义或未知旧头像；显式无效头像会使同次显示名修改一并失败。账户服务携带 `resources/avatars/`，按模块位置读取，不依赖进程当前目录；部署源码时必须保留该目录及来源清单。固定素材可以公开缓存一天，不含用户数据。合同、许可及验证见 [预设头像服务](iterations/avatar-presets.md)。
 
 桌面设置的「模型连接」已接入 GET/POST 绑定合同：当前状态读取、显式重新授权/更换通道账户、冲突提示，以及连接恢复。密码只用于本次请求；写入未知结果不自动重发。绑定等待已发送的凭据轮换结束，未知轮换按服务端 sid 保持屏障，真正的新登录会话可恢复；详见 [客户端绑定与竞态验证](iterations/gateway-binding-ui.md)。此处是源码与合成合同交付，真实桌面/网关联调仍未验收。
 

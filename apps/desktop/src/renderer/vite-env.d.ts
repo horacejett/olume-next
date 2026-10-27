@@ -2238,6 +2238,8 @@ interface ElectronAPI {
     avatarUrl: string | null;
     canEditDisplayName: boolean;
     canEditAvatar: boolean;
+    canEditAvatarPreset: boolean;
+    accountScopeKey: string;
   }>;
   profileChooseAvatar: () => Promise<{
     canceled: boolean;
@@ -2245,8 +2247,10 @@ interface ElectronAPI {
   }>;
   profileUpdate: (params: {
     name: string | null;
+    accountScopeKey?: string;
     avatar:
       | { type: 'keep' }
+      | { type: 'preset'; id: import('../shared/presetAvatarIds').PresetAvatarId }
       | { type: 'set'; data: Uint8Array; mimeType: 'image/png' | 'image/jpeg' }
       | { type: 'reset' };
   }) => Promise<{ ok: true }>;
