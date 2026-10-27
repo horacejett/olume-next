@@ -454,3 +454,24 @@ describe('credentialsSync', () => {
     });
   });
 });
+
+
+describe('显式绑定暂停', () => {
+  it('在途 rotate 等待的旧 GET 被暂停后，不允许继续发 POST', async () => {
+    let finish!: (payload: CredentialsPayload) => void;
+    const h = makeHarness();
+    h.fetchMock.mockImplementation(() => new Promise<CredentialsPayload>(resolve => { finish = resolve; }));
+    const sync = h.sync.sync();
+    const rotating = h.sync.rotate();
+    const rejected = expect(rotating).rejects.toMatchObject({ code: 'STALE_ACCOUNT' });
+    h.sync.suspend();
+    finish({ endpoint: 'https://fixture.invalid', apiKey: 'SYNTHETIC_OLD' });
+    await sync; await rejected;
+    expect(h.rotateMock).not.toHaveBeenCalled(); expect(h.written).toEqual([]);
+    expect((await h.sync.retry()).state).toBe('idle');
+    h.sync.resume();
+    h.fetchMock.mockResolvedValue({ endpoint: 'https://fixture.invalid', apiKey: 'SYNTHETIC_NEW' });
+    expect((await h.sync.retry()).state).toBe('ok');
+    expect(h.written).toEqual(['SYNTHETIC_NEW']);
+  });
+});

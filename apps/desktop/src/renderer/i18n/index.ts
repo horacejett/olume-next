@@ -13,6 +13,12 @@ import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 
+import enGatewayBinding from './locales/en/gatewayBinding.json';
+import zhCNGatewayBinding from './locales/zh-CN/gatewayBinding.json';
+import zhTWGatewayBinding from './locales/zh-TW/gatewayBinding.json';
+import jaGatewayBinding from './locales/ja/gatewayBinding.json';
+import koGatewayBinding from './locales/ko/gatewayBinding.json';
+
 import enCommon from './locales/en/common.json';
 import enAiRename from './locales/en/aiRename.json';
 import zhCNCommon from './locales/zh-CN/common.json';
@@ -46,6 +52,7 @@ const resources = {
       },
     },
     aiRename: enAiRename,
+    gatewayBinding: enGatewayBinding,
   },
   'zh-CN': {
     common: {
@@ -56,6 +63,7 @@ const resources = {
       },
     },
     aiRename: zhCNAiRename,
+    gatewayBinding: zhCNGatewayBinding,
   },
   'zh-TW': {
     common: {
@@ -66,6 +74,7 @@ const resources = {
       },
     },
     aiRename: zhTWAIName,
+    gatewayBinding: zhTWGatewayBinding,
   },
   ja: {
     common: {
@@ -76,6 +85,7 @@ const resources = {
       },
     },
     aiRename: jaAiRename,
+    gatewayBinding: jaGatewayBinding,
   },
   ko: {
     common: {
@@ -86,6 +96,7 @@ const resources = {
       },
     },
     aiRename: koAiRename,
+    gatewayBinding: koGatewayBinding,
   },
 } as const;
 
@@ -97,7 +108,7 @@ void i18n.use(initReactI18next).init({
   // 缺 key 回退英文。
   fallbackLng: { default: [DEFAULT_LOCALE] },
   defaultNS: 'common',
-  ns: ['common', 'aiRename'],
+  ns: ['common', 'aiRename', 'gatewayBinding'],
   interpolation: {
     escapeValue: false, // React 已转义
     // 品牌名单一事实源:locale 文案里的 {{appName}} 全部由此注入,改名只改

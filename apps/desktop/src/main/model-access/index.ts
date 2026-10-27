@@ -316,6 +316,8 @@ async function runModelsSync(
 
 /** 触发一次模型目录同步(同世代 single-flight;旧世代在途时为新账号排队补发)。 */
 function scheduleModelsSync(): void {
+  // 旧世代排队的目录补发可能晚于绑定暂停；凭据未就绪时不能重新填回目录。
+  if (syncInstance?.getStatus().state !== 'ok') return;
   const gen = authGeneration;
   // localDb takeover and /models run independently during startup. Capture the
   // authenticated owner here instead of asking localDb who owns the cache only
@@ -440,6 +442,31 @@ function getSync(): CredentialsSync {
   return syncInstance;
 }
 
+/** 重新绑定只轮换服务端当前会话；本地必须先撤下可能失效的凭据和目录。 */
+export function suspendGatewayBindingCredentials(owner: string): void {
+  if (isAppSessionBoundaryPending() || activeOwnerScopeKey() !== owner) {
+    throw new Error('账号已变更');
+  }
+  authGeneration++;
+  getSync().suspend();
+  const removed = getProviderSecretStore().remove('xd');
+  notifyXdProviderKeyChanged();
+  scheduleCodexGatewayKeyRefresh();
+  if (!removed.success) throw new Error('无法清除旧凭据');
+}
+
+/** 绑定成功或用户显式恢复时复用 GET 同步器，不再次调用 rotate。 */
+export async function refreshGatewayBindingCredentials(owner: string): Promise<void> {
+  if (isAppSessionBoundaryPending() || activeOwnerScopeKey() !== owner) {
+    throw new Error('账号已变更');
+  }
+  getSync().resume();
+  await refreshXdGatewayModels();
+  if (isAppSessionBoundaryPending() || activeOwnerScopeKey() !== owner) {
+    throw new Error('账号已变更');
+  }
+}
+
 /** 当前同步状态(renderer 首帧经 IPC 拉;main 内部也可直接读)。 */
 export function getModelAccessStatus(): ModelAccessStatus {
   return statusWithAccountTier(getSync().getStatus());
@@ -481,11 +508,11 @@ export async function refreshXdGatewayModels(): Promise<void> {
     case 'succeeded':
       return;
     case 'not-started':
-      throwIpcError('MODEL_ACCESS_FAILED', 'Cindy AI model list refresh did not start.');
+      return throwIpcError('MODEL_ACCESS_FAILED', 'Cindy AI model list refresh did not start.');
     case 'account-changed':
-      throwIpcError('MODEL_ACCESS_FAILED', 'Cindy AI account changed during model list refresh.');
+      return throwIpcError('MODEL_ACCESS_FAILED', 'Cindy AI account changed during model list refresh.');
     case 'failed':
-      throwIpcError('MODEL_ACCESS_FAILED', 'Cindy AI model list refresh failed.');
+      return throwIpcError('MODEL_ACCESS_FAILED', 'Cindy AI model list refresh failed.');
   }
 }
 

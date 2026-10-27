@@ -1,0 +1,66 @@
+--- a/apps/desktop/src/main/bootstrap-electron.ts
++++ b/apps/desktop/src/main/bootstrap-electron.ts
+@@ -1076,6 +1076,7 @@
+   updatePersistedWindowZoom,
+ } from './appearance-settings-ipc.js';
+ import { registerBillingIpc } from './billing/index.js';
++import { initGatewayBinding } from './gateway-binding/index.js';
+ import {
+   initModelAccess,
+   noteManualXdKeySaved,
+@@ -9079,6 +9080,7 @@
+   // 用户专属 key)+ 注册 model-access:* IPC。须在 initClientEndpoints 之后
+   // (依赖 modelAccessApiBaseUrl 端点)、renderer auth:initialize 之前装订阅。
+   initModelAccess();
++  initGatewayBinding();
+ 
+   initializeUpdatePresentationRecovery();
+ 
+--- a/apps/desktop/src/preload/preload.ts
++++ b/apps/desktop/src/preload/preload.ts
+@@ -1,5 +1,6 @@
+ import type { VoiceConversationApi } from '../shared/voiceConversation';
+ import { createAccessibilitySupportBridge } from './accessibilitySupport';
++import { createGatewayBindingBridge } from './gatewayBinding';
+ import { createWallpaperAssetsBridge } from './wallpaperAssets';
+ import type { CompanionImportApi, CompanionImportSelection } from '@cindy/maker-shared/companion-import';
+ import { TASK_MIGRATION_LOCAL_CHANNEL } from '@cindy/device-link';
+@@ -1076,6 +1077,7 @@
+ ) as AppearanceSettings | null;
+ 
+ contextBridge.exposeInMainWorld('electronAPI', {
++  gatewayBinding: createGatewayBindingBridge((channel, ...args) => ipcRenderer.invoke(channel, ...args)),
+   modelFavoritesHost: {
+     ready: () => ipcRenderer.send(FAVORITE_HOST_READY),
+     changed: (stamp) => ipcRenderer.send(FAVORITE_HOST_CHANGED, stamp),
+--- a/apps/desktop/src/renderer/components/settings/SettingsView.tsx
++++ b/apps/desktop/src/renderer/components/settings/SettingsView.tsx
+@@ -22,6 +22,7 @@
+ import { useSettingsSectionTarget } from './useSettingsSectionTarget';
+ import { useSettingsEscape } from './useSettingsEscape';
+ import { UserProfileCard } from './UserProfileCard';
++import { GatewayBindingSection } from './GatewayBindingSection';
+ import { VoiceInputSection } from './VoiceInputSection';
+ import { AppearanceSection } from './AppearanceSection';
+ import { SubagentModelSection } from './SubagentModelSection';
+@@ -359,6 +360,10 @@
+                       <UserProfileCard />
+                     </section>
+ 
++                    <div className="py-[18px]">
++                      <GatewayBindingSection />
++                    </div>
++
+                     {/* Section — Language (py 18) */}
+                     <section id="settings-search-target-general-language" className="py-[18px]" aria-label={t('settings.sections.language')}>
+                       <LanguageSection />
+--- a/apps/desktop/src/renderer/vite-env.d.ts
++++ b/apps/desktop/src/renderer/vite-env.d.ts
+@@ -1145,6 +1145,7 @@
+ };
+ 
+ interface ElectronAPI {
++  gatewayBinding: import('../shared/gatewayBinding').GatewayBindingApi;
+   botMarket: import('../shared/botMarket').BotMarketApi;
+   companionImport: import('@cindy/maker-shared/companion-import').CompanionImportApi;
+   modelFavoritesHost: import('../shared/modelFavoritesSync').ModelFavoritesHostApi;
