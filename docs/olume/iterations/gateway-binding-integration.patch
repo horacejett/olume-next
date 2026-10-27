@@ -13,9 +13,9 @@
    // (依赖 modelAccessApiBaseUrl 端点)、renderer auth:initialize 之前装订阅。
    initModelAccess();
 +  initGatewayBinding();
- 
+
    initializeUpdatePresentationRecovery();
- 
+
 --- a/apps/desktop/src/preload/preload.ts
 +++ b/apps/desktop/src/preload/preload.ts
 @@ -1,5 +1,6 @@
@@ -27,7 +27,7 @@
  import { TASK_MIGRATION_LOCAL_CHANNEL } from '@cindy/device-link';
 @@ -1076,6 +1077,7 @@
  ) as AppearanceSettings | null;
- 
+
  contextBridge.exposeInMainWorld('electronAPI', {
 +  gatewayBinding: createGatewayBindingBridge((channel, ...args) => ipcRenderer.invoke(channel, ...args)),
    modelFavoritesHost: {
@@ -46,7 +46,7 @@
 @@ -359,6 +360,10 @@
                        <UserProfileCard />
                      </section>
- 
+
 +                    <div className="py-[18px]">
 +                      <GatewayBindingSection />
 +                    </div>
@@ -58,7 +58,7 @@
 +++ b/apps/desktop/src/renderer/vite-env.d.ts
 @@ -1145,6 +1145,7 @@
  };
- 
+
  interface ElectronAPI {
 +  gatewayBinding: import('../shared/gatewayBinding').GatewayBindingApi;
    botMarket: import('../shared/botMarket').BotMarketApi;
