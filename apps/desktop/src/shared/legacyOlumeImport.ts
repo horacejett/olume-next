@@ -1,3 +1,4 @@
+import type { CustomProviderConfig, ProviderWireProtocol } from '@cindy/model-providers';
 export type Category =
   | 'chat'
   | 'agent'
@@ -170,6 +171,7 @@ export interface LegacyChatCandidate {
 export interface LegacyImportPreview {
   report: PreflightReport;
   chats: LegacyChatCandidate[];
+  providers: LegacyProviderCandidate[];
 }
 export interface LegacyImportReceipt {
   id: string;
@@ -178,6 +180,11 @@ export interface LegacyImportReceipt {
   attachments: number;
 }
 export type LegacyImportRequest =
+  | { action: 'list-providers' }
+  | { action: 'import-provider'; token: string; key: string }
+  | { action: 'undo-provider'; id: string; revision: string }
+  | { action: 'rename-provider'; id: string; revision: string; name: string }
+  | { action: 'open-provider'; id: string; revision: string }
   | { action: 'choose' }
   | { action: 'scan'; token: string }
   | { action: 'cancel'; token: string }
@@ -197,7 +204,43 @@ export type LegacyImportError =
   | 'IMPORT_FAILED';
 export type LegacyImportReply =
   | { ok: false; code: LegacyImportError }
-  | { ok: true; token?: string; preview?: LegacyImportPreview; receipts?: LegacyImportReceipt[] };
+  | {
+      ok: true;
+      token?: string;
+      preview?: LegacyImportPreview;
+      receipts?: LegacyImportReceipt[];
+      providerDrafts?: LegacyProviderDraft[];
+      providerConfig?: CustomProviderConfig;
+    };
 export interface LegacyOlumeImportApi {
   request(input: LegacyImportRequest): Promise<LegacyImportReply>;
+}
+
+/** 导入域草稿，不注册到活动供应商目录，不包含授权字段。 */
+export interface LegacyProviderCandidate {
+  key: string;
+  name?: string;
+  protocol?: ProviderWireProtocol;
+  baseUrl?: string;
+  models: { id: string; name: string; wasEnabled: boolean }[];
+  eligible: boolean;
+  reasons: LegacyProviderIssue[];
+  omitted: ('credentials' | 'activation' | 'modelMetadata' | 'extraFields')[];
+  config?: CustomProviderConfig;
+}
+export type LegacyProviderIssue =
+  | 'version'
+  | 'invalid'
+  | 'duplicate'
+  | 'managed'
+  | 'oauth'
+  | 'protocol'
+  | 'url'
+  | 'authReview'
+  | 'limit';
+export interface LegacyProviderDraft {
+  id: string;
+  revision: string;
+  state: 'draft' | 'interrupted' | 'modified' | 'undone';
+  candidate: LegacyProviderCandidate;
 }

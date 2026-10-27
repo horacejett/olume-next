@@ -1,3 +1,4 @@
+import { prepareProviders, type ProviderPlan } from './provider-plan.js';
 import { createHash } from 'node:crypto';
 import { scanLegacyOlume } from './index.js';
 import {
@@ -41,6 +42,7 @@ export interface ChatPlan {
 export interface SourcePlan {
   preview: LegacyImportPreview;
   chats: Map<string, ChatPlan>;
+  providers: Map<string, ProviderPlan>;
   reader: ReadOnlySource;
 }
 function timestamp(value: unknown): value is number {
@@ -57,9 +59,12 @@ export async function prepareSource(root: string, signal: AbortSignal): Promise<
   await reader.initialize();
   const candidates: LegacyChatCandidate[] = [];
   const chats = new Map<string, ChatPlan>();
-  const preview = { report, chats: candidates };
+  const providerSource = await prepareProviders(reader, report);
+  const providers = providerSource.plans;
+  const preview = { report, chats: candidates, providers: providerSource.candidates };
   const chatSource = report.sources.find((source) => source.category === 'chat');
-  if (!chatSource || chatSource.status !== 'recognized') return { preview, chats, reader };
+  if (!chatSource || chatSource.status !== 'recognized')
+    return { preview, chats, providers, reader };
   const indexText = await reader.read('conversations.json');
   const index = parseJson(indexText, reader.limits.maxJsonDepth);
   if (!record(index) || index.version !== 1 || !Array.isArray(index.conversations))
@@ -193,7 +198,7 @@ export async function prepareSource(root: string, signal: AbortSignal): Promise<
     }
   }
   await reader.verify();
-  return { preview, chats, reader };
+  return { preview, chats, providers, reader };
 }
 
 /** 源内容以字面文本展示，避免旧 Markdown 的远程图片和应用协议自动执行。 */

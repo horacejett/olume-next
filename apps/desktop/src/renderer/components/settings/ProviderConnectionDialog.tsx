@@ -1,3 +1,4 @@
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 import { useDialogExit } from '@/hooks/useDialogExit';
 import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { providerEndpointBindings, canonicalProviderEndpoint, BUNDLED_CATALOG, mergeModelMetadata } from '@cindy/model-providers';
@@ -156,6 +157,8 @@ function defaultWireFor(agent: DialogAgentKind): ProviderWireProtocol {
 
 interface ProviderConnectionDialogProps {
   initial?: CustomProviderConfig;
+  /** 无凭据的新建预填；不读取已有连接或密钥。 */
+  prefill?: Pick<CustomProviderConfig, 'name' | 'runtimes'>;
   /** Effective modes from the same connection's active catalog, separate from editable overrides. */
   catalogModels?: ProviderView['models'];
   /** 已占用的全部 provider id（内置 anthropic/openai/xd + 全部自定义）；新建时自动生成 id 时避让，防撞内置保留 id。 */
@@ -412,6 +415,7 @@ function PresetDropdown({
 
 export function ProviderConnectionDialog({
   initial,
+  prefill,
   catalogModels,
   existingIds,
   returnFocusRef,
@@ -424,6 +428,8 @@ export function ProviderConnectionDialog({
   const onClose = useCallback(() => dialog.close(notifyClosed), [dialog.close, notifyClosed]);
   const onSaved = useCallback(() => dialog.close(notifySaved), [dialog.close, notifySaved]);
   const editing = !!initial;
+  const prefillOwner = useRef(getDataOwnerGeneration());
+  const seed = initial ?? (prefill ? { ...prefill, id: '' } : undefined);
   const catalogModelsRef = useRef(catalogModels);
   const initialOAuth = initial?.auth?.method === 'oauth' ? initial.auth.oauth : undefined;
 
@@ -455,14 +461,14 @@ export function ProviderConnectionDialog({
     input?.focus();
     input?.scrollIntoView?.({ block: 'nearest' });
   }, [fieldError]);
-  const [name, setName] = useState(initial?.name ?? '');
+  const [name, setName] = useState(seed?.name ?? '');
   const [manualModel, setManualModel] = useState('');
   const [manualModelMode, setManualModelMode] = useState('inherit');
-  const [rt, setRt] = useState<Record<DialogAgentKind, RuntimeFields>>(() => initRuntimes(initial));
+  const [rt, setRt] = useState<Record<DialogAgentKind, RuntimeFields>>(() => initRuntimes(seed));
   const [activeTab, setActiveTab] = useState<DialogAgentKind>(
     () =>
       (focusAgent && VISIBLE_AGENTS.includes(focusAgent as DialogAgentKind) ? focusAgent as DialogAgentKind : null) ??
-      ((initial && VISIBLE_AGENTS.find((a) => initial.runtimes[a])) || 'claude-code'),
+      ((seed && VISIBLE_AGENTS.find((a) => seed.runtimes[a])) || 'claude-code'),
   );
   const [hasKey, setHasKey] = useState<Record<DialogAgentKind, boolean>>({
     'claude-code': false,
@@ -1221,6 +1227,7 @@ export function ProviderConnectionDialog({
   }, [presets]);
 
   const handleTest = useCallback(async () => {
+    if (prefill && !isDataOwnerGenerationCurrent(prefillOwner.current)) { onClose(); return; }
     const agent = activeTab;
     const rf = rt[agent];
     const probeFields = runtimeProbeFields(agent, rf, catalogModels?.[agent]);
@@ -1316,7 +1323,7 @@ export function ProviderConnectionDialog({
       setTest((prev) => ({ ...prev, [agent]: { status: 'fail', code: 'UNKNOWN' } }));
       if (ipc?.message) toast.error(ipc.message);
     }
-  }, [activeTab, authMode, rt, t, savedBaselineFor, initial, presets, matchesEndpointTemplate, catalogModels]);
+  }, [activeTab, authMode, rt, t, savedBaselineFor, initial, presets, matchesEndpointTemplate, catalogModels, prefill, onClose]);
 
   // 拉取单飞：任一 runtime（含 Pi）在途时所有 Tab 的拉取按钮都禁用——两个并发请求会竞争
   // 同一个勾选弹层（后到的覆盖先开的、确认还会写进另一个 runtime），单飞直接消掉这类竞态。
@@ -1324,6 +1331,7 @@ export function ProviderConnectionDialog({
 
   /** 获取模型列表：用当前 Tab 表单值 GET 列模型端点（key 仅内存透传），成功后开勾选弹层。 */
   const handleFetchModels = useCallback(async () => {
+    if (prefill && !isDataOwnerGenerationCurrent(prefillOwner.current)) { onClose(); return; }
     const agent = activeTab;
     const rf = rt[agent];
     if (
@@ -1480,7 +1488,7 @@ export function ProviderConnectionDialog({
       modelFetchInFlightRef.current = false;
       setFetchingModels((prev) => ({ ...prev, [agent]: false }));
     }
-  }, [activeTab, authMode, rt, fetchingModels, initial, picker, runtimeFill, savedBaselineFor, t, matchesEndpointTemplate]);
+  }, [activeTab, authMode, rt, fetchingModels, initial, picker, runtimeFill, savedBaselineFor, t, matchesEndpointTemplate, prefill, onClose]);
 
   /**
    * 勾选弹层确认：勾选集写回该 runtime 的模型行。基于**确认时的最新表单行**合并，
@@ -1584,6 +1592,7 @@ export function ProviderConnectionDialog({
   }, [picker, patch]);
 
   const handleSave = useCallback(async () => {
+    if (prefill && !isDataOwnerGenerationCurrent(prefillOwner.current)) { onClose(); return; }
     if (savingRef.current) return;
     setFieldError(null);
     const trimmedName = name.trim();
@@ -1887,6 +1896,8 @@ export function ProviderConnectionDialog({
     oauthFlow,
     oauthFields,
     initialOAuth,
+    prefill,
+    onClose,
     editing,
     initial,
     existingIds,
