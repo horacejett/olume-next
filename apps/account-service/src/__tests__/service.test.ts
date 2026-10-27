@@ -213,7 +213,7 @@ describe("独立账户 HTTP 合同", () => {
     expect(service.store.read().bindings).toEqual(before.bindings);
   });
 
-  it("个人显示名只写 OLUME，重复登录不覆盖；拒绝未实现的头像合同", async () => {
+  it("个人显示名只写 OLUME，重复登录不覆盖；拒绝任意头像 URL", async () => {
     const tokens = await service.login();
     const patch = (body: unknown) => service.handle(new Request(publicUrl + "/api/me/profile", {
       method: "PATCH",

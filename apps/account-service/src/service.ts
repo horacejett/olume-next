@@ -8,6 +8,7 @@ import {
   type StateStore,
 } from "./contracts.ts";
 import { createSessions, digest, equalSecret, secret } from "./sessions.ts";
+import { isPresetAvatarUrl, servePresetAvatar } from "./preset-avatars.ts";
 
 interface Authorization {
   deviceId: string;
@@ -152,6 +153,8 @@ export function createAccountService(options: {
       request.headers.get("origin") !== origin
     )
       throw new ServiceError("ORIGIN_REJECTED", 403);
+    if (path.startsWith("/assets/avatars/"))
+      return servePresetAvatar(request);
     if (route === "GET /healthz")
       return json({ status: "ok", region: options.region });
     if (route === "GET /api/auth/providers")
@@ -367,11 +370,14 @@ export function createAccountService(options: {
     if (route === "PATCH /api/me/profile") {
       const input = z.object({
         displayName: z.string().trim().min(1).max(80)
-          .refine((value) => !/[\u0000-\u001f\u007f]/.test(value)),
-      }).strict().parse(
+          .refine((value) => !/[\u0000-\u001f\u007f]/.test(value)).optional(),
+        avatarUrl: z.string().refine((value) => isPresetAvatarUrl(value, origin)).optional(),
+      }).strict().refine(
+        (value) => value.displayName !== undefined || value.avatarUrl !== undefined,
+      ).parse(
         JSON.parse(new TextDecoder().decode(await readBoundedBody(request))),
       );
-      return json({ membership: await sessions.updateDisplayName(session.id, input.displayName) });
+      return json({ membership: await sessions.updateProfile(session.id, input, request.signal) });
     }
     if (route === "GET /api/me")
       return json({
