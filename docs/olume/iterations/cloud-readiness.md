@@ -90,6 +90,8 @@
 
 ## 第二阶段：显示名与头像独立能力
 
+阶段提交：`121b431da`（DCO Signed-off-by），依赖第一阶段 `86e8b867f`。两批提交均留在 `codex/cloud-readiness`，未推送；总控审阅后整合和推送。
+
 2026-10-27 总控追加授权：接通账户服务专项的个人显示名 PATCH，头像不随之开放。合同只读自账户专项 commit `7997733db7cabdcbd730e1cf7a3fee17329e7163`，`apps/account-service/src/service.ts` 的 `PATCH /api/me/profile` 与 `sessions.ts:updateDisplayName`。请求严格 `{ displayName }`，返回 `{ membership }`；显示名由独立账户持久化，不能直接把网关昵称或头像接口当成该合同。未 cherry-pick 账户服务代码，也未连接任何线上服务。
 
 ### 实际实施和源码映射
