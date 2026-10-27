@@ -157,8 +157,8 @@ export function openFileStore(
     catch (error) { if (!isFileError(error, "ENOENT")) throw error; }
     const input = original ? unsealState(original, key) : emptyState();
     const initial = prepareState(input, options);
-    if (input.version === 1 && original)
-      writeBackup(path.join(directory, "state.v1-backup.enc"), original, true);
+    if (input.version !== 3 && original)
+      writeBackup(path.join(directory, `state.v${input.version}-backup.enc`), original, true);
     if (!original || JSON.stringify(initial) !== JSON.stringify(input))
       writeAtomic(file, sealState(initial, key));
     const store = createStateStore(initial, (state) => {

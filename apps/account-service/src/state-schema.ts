@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ServiceState } from "./contracts.ts";
 import { membershipSchema } from "@cindy/auth-client";
 
 // V1 历史合同保持原样，新版本只追加独立 schema。
@@ -41,7 +42,7 @@ export const deploymentSchema = z.object({
   url: z.string().url(),
 });
 
-export const stateSchema = z.object({
+const legacyStateSchemaV2Base = z.object({
   version: z.literal(2),
   accounts: z.record(z.string().uuid(), z.object({
     membership: membershipSchema,
@@ -62,7 +63,13 @@ export const stateSchema = z.object({
     legacyAccessUntil: z.number().optional(),
   })),
   migratedAt: z.number().optional(),
-}).superRefine((state, context) => {
+});
+export const legacyStateSchemaV2 = legacyStateSchemaV2Base.superRefine(validateReferences);
+
+function validateReferences(
+  state: Pick<ServiceState, "accounts" | "bindings" | "deployments" | "sessions"> | z.infer<typeof legacyStateSchemaV2Base>,
+  context: z.RefinementCtx,
+) {
   const linkedUsers = new Set<string>();
   const linkedAccounts = new Set<string>();
   const invalid = () => context.addIssue({ code: "custom", message: "账户状态引用或绑定唯一性无效" });
@@ -79,12 +86,40 @@ export const stateSchema = z.object({
     linkedAccounts.add(accountKey);
   }
   for (const [id, session] of Object.entries(state.sessions)) {
-    const binding = state.bindings[session.bindingId];
+    const binding = session.bindingId ? state.bindings[session.bindingId] : undefined;
     // 被替换绑定的旧会话仍能访问身份/退出，但不再获得推理权限。
     if (id !== session.id || !state.accounts[session.accountId] ||
         (binding && binding.accountId !== session.accountId)) invalid();
     if ((session.legacySubject === undefined) !== (session.legacyAccessUntil === undefined)) invalid();
   }
+}
+
+// V3 把认证身份与模型绑定分开；旧二进制必须拒绝读取，不能静默丢掉固定登录身份。
+export const stateSchema = z.object({
+  ...legacyStateSchemaV2.shape,
+  version: z.literal(3),
+  accounts: z.record(z.string().uuid(), z.object({
+    membership: membershipSchema,
+    region: z.enum(["cn", "global"]),
+    displayNameSet: z.boolean().optional(),
+    loginIdentities: z.array(z.object({
+      deploymentId: deploymentSchema.shape.id,
+      gatewayUserId: z.number().int().positive(),
+    })),
+  })),
+  sessions: z.record(z.string(), legacyStateSchemaV2.shape.sessions.valueType.extend({
+    bindingId: z.string().uuid().nullable(),
+  })),
+}).superRefine(validateReferences).superRefine((state, context) => {
+  const identities = new Set<string>();
+  const invalid = () => context.addIssue({ code: "custom", message: "登录身份唯一性无效" });
+  for (const account of Object.values(state.accounts)) {
+    for (const identity of account.loginIdentities) {
+      const key = JSON.stringify([identity.deploymentId, identity.gatewayUserId]);
+      if (!Object.hasOwn(state.deployments, identity.deploymentId) || identities.has(key)) invalid();
+      identities.add(key);
+    }
+  }
 });
 
-export const storedStateSchema = z.union([legacyStateSchema, stateSchema]);
+export const storedStateSchema = z.union([legacyStateSchema, legacyStateSchemaV2, stateSchema]);
