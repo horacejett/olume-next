@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { BotPortraitPicker } from '@/features/bots/BotPortraitPicker';
 
 import { AvatarCropEditor } from './AvatarCropEditor';
 import { initialAvatarCrop, type AvatarCrop } from './avatarCropGeometry';
@@ -191,13 +192,15 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
     }
   }, [inCrop]);
 
-  const handleChooseAvatar = useCallback(async () => {
+  const handleChooseAvatar = useCallback(async (presetDataUrl?: string) => {
     if (choosingRef.current) return;
     choosingRef.current = true;
     const generation = chooseGenerationRef.current;
     const isCurrent = () => generation === chooseGenerationRef.current && openRef.current;
     try {
-      const result = await window.electronAPI.profileChooseAvatar();
+      const result = presetDataUrl
+        ? { canceled: false, previewDataUrl: presetDataUrl }
+        : await window.electronAPI.profileChooseAvatar();
       if (!isCurrent() || result.canceled || !result.previewDataUrl) return;
       // 先解码再切到调整步骤:编辑台第一帧就有图,解码失败则留在表单提示。
       const source = await loadAvatarSource(result.previewDataUrl);
@@ -380,6 +383,23 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
                 >
                   {t('settings.userProfile.edit.changeAvatar')}
                 </Button>
+                <BotPortraitPicker
+                  disabled={saving}
+                  onChange={(dataUrl) => void handleChooseAvatar(dataUrl)}
+                  onUpload={() => void handleChooseAvatar()}
+                  contentClassName="z-[10001]"
+                  trigger={
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      compact
+                      type="button"
+                      disabled={saving}
+                    >
+                      {t('settings.userProfile.edit.choosePreset')}
+                    </Button>
+                  }
+                />
                 {avatarDraft.type === 'set' && (
                   <Button
                     variant="secondary"

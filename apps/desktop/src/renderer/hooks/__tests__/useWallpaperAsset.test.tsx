@@ -5,6 +5,18 @@ import { useWallpaperAsset } from '../useWallpaperAsset';
 import { type WallpaperId, type WallpaperDownloadProgress } from '@/../shared/appearanceSettings';
 import manifest from '@/../shared/wallpaper-video-manifest.json';
 
+// 用中性 ID 承接原视频 fixture，继续覆盖下载/重试/乱序；产品随包目录另有离线测试。
+vi.mock('@/../shared/wallpaper-video-manifest.json', async (importOriginal) => {
+  const { default: original } = await importOriginal<{ default: typeof import('@/../shared/wallpaper-video-manifest.json') }>();
+  return { default: {
+    ...original,
+    'silent-orbits': original['cindy-window'],
+    'dune-dawn': original['cindy-studio'],
+    'planet-dawn': original['cindy-dream'],
+  } };
+});
+
+
 const image = vi.fn();
 const video = vi.fn();
 const decode = vi.fn();
@@ -67,19 +79,19 @@ describe('on-demand wallpaper assets', () => {
         finish = resolve;
       }),
     );
-    const total = manifest['cindy-window'].image.bytes;
+    const total = manifest['silent-orbits'].image.bytes;
     const { result, rerender, unmount } = renderHook(
-      ({ enabled }) => useWallpaperAsset('cindy-window', 'image', enabled),
+      ({ enabled }) => useWallpaperAsset('silent-orbits', 'image', enabled),
       { initialProps: { enabled: true } },
     );
     const progress = {
-      wallpaperId: 'cindy-window' as const,
+      wallpaperId: 'silent-orbits' as const,
       kind: 'image' as const,
       loaded: total / 2,
       total,
     };
     act(() => {
-      emit({ ...progress, wallpaperId: 'cindy-dream' });
+      emit({ ...progress, wallpaperId: 'planet-dawn' });
       emit({ ...progress, kind: 'video' });
       emit({ ...progress, total: 123 });
       emit({ ...progress, loaded: Number.NaN });
@@ -111,19 +123,19 @@ describe('on-demand wallpaper assets', () => {
       { initialProps: { id: 'none' as WallpaperId, enabled: false } },
     );
     rerender({ id: 'custom', enabled: true });
-    rerender({ id: 'dune-dawn', enabled: false });
+    rerender({ id: 'ocean-clouds', enabled: false });
     expect(image).not.toHaveBeenCalled();
     expect(video).not.toHaveBeenCalled();
-    rerender({ id: 'dune-dawn', enabled: true });
+    rerender({ id: 'ocean-clouds', enabled: true });
     await waitFor(() => expect(decode).toHaveBeenCalledOnce());
-    expect(image).toHaveBeenCalledWith('dune-dawn');
+    expect(image).toHaveBeenCalledWith('ocean-clouds');
     expect(video).not.toHaveBeenCalled();
-    rerender({ id: 'cindy-window', enabled: true });
+    rerender({ id: 'silent-orbits', enabled: true });
     await waitFor(() => expect(video).toHaveBeenCalledOnce());
   });
   it('downloads video even in a small window and reuses the resolved source when toggled', async () => {
     const { result, rerender } = renderHook(
-      ({ enabled }) => useWallpaperAsset('cindy-window', 'video', enabled),
+      ({ enabled }) => useWallpaperAsset('silent-orbits', 'video', enabled),
       { initialProps: { enabled: true } },
     );
     await waitFor(() => expect(result.current.url).toContain('video.mp4'));
@@ -140,16 +152,16 @@ describe('on-demand wallpaper assets', () => {
     );
     const { result, rerender } = renderHook(
       ({ id }: { id: WallpaperId }) => useWallpaperAsset(id, 'image', true),
-      { initialProps: { id: 'cindy-window' as WallpaperId } },
+      { initialProps: { id: 'silent-orbits' as WallpaperId } },
     );
-    rerender({ id: 'cindy-dream' });
+    rerender({ id: 'planet-dawn' });
     await waitFor(() => expect(result.current.url).toContain('image.webp'));
     await act(async () => finish('cindy-media://client-wallpaper/old.webp'));
     expect(result.current.url).toContain('image.webp');
   });
   it('keeps the preview until an image has decoded and permits retry after a decode failure', async () => {
     decode.mockRejectedValueOnce(new Error('decode'));
-    const { result } = renderHook(() => useWallpaperAsset('cindy-window', 'image', true));
+    const { result } = renderHook(() => useWallpaperAsset('silent-orbits', 'image', true));
     await waitFor(() => expect(result.current.failed).toBe(true));
     expect(result.current.url).toBeNull();
     act(() => result.current.retry());
@@ -159,7 +171,7 @@ describe('on-demand wallpaper assets', () => {
   it('retries after network recovery, caps automatic attempts and keeps manual retry available', async () => {
     vi.useFakeTimers();
     video.mockResolvedValue(null);
-    const { result } = renderHook(() => useWallpaperAsset('cindy-window', 'video', true));
+    const { result } = renderHook(() => useWallpaperAsset('silent-orbits', 'video', true));
     await act(async () => {});
     expect(result.current.failed).toBe(true);
     await act(async () => window.dispatchEvent(new Event('online')));
@@ -176,7 +188,7 @@ describe('on-demand wallpaper assets', () => {
     vi.useFakeTimers();
     video.mockResolvedValue(null);
     const { result, rerender } = renderHook(
-      ({ enabled }) => useWallpaperAsset('cindy-window', 'video', enabled),
+      ({ enabled }) => useWallpaperAsset('silent-orbits', 'video', enabled),
       { initialProps: { enabled: true } },
     );
     await act(async () => {});

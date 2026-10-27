@@ -112,3 +112,20 @@
 | 桌面生产源码构建 | Forge 原 Vite 配置 → `scripts/build-desktop-bundles.mjs` 调用原生成器 | `adapted-port`：29 个目标与 4 个远程 bundle 构建通过；不运行打包/发布钩子 |
 
 构建、类型检查、最小复现命令见 `docs/olume/BUILD-VALIDATION.md`。Mobile 和真实应用 UI 不纳入上述通过结论。所有新素材来自旧 OLume 自有品牌资产；许可证及来源说明保持。
+
+## 办公头像与背景（2026-10-27，实施记录）
+
+基线保持 `6e12261af3121a1fc8f56a23481f3b99bb32787c`。实施前复跑 `botAvatarSelection.test.ts` 与 `appearanceWallpaper.test.ts`，19 项通过。旧 OLume 头像源为 `apps/electron/src/renderer/lib/preset-avatars.ts`（工作区 HEAD `26227bf615c7ec290e6e65731e0e91adb3d358db`），直接复用 30 款原始 SVG，保留 Notionists / Zoish / CC0 元数据。
+
+| 行为 → 已读源码链路 | 采用方式 / 当前状态 |
+|---|---|
+| 首页主题字标 → `ThemeBrandLockup.tsx` → `head-image-{light,dark}.png`；自定义主题覆盖保留 | adapted-port：默认头像替换为旧 OLume 的 aria；明暗主题组件截图已目检 |
+| 新建/导入/编辑伙伴 → `BotPortraitPicker.tsx` / `BotRosterView.tsx` / `BotImportForm.tsx` → PNG 字节 → Bot IPC → `botAvatarSelection.ts` → blob/账本 → 档案；解码失败/离开/取消沿用既有守卫 | adapted-port：同一静态头像目录，主进程默认分配和 Forge 打包资源同步；头像读写 5 项、选择器 20 项测试通过 |
+| 个人资料 → `ProfileEditDialog.tsx` → 既有裁剪 → `profileEdit.ts` → 账户服务；保留保存/取消/错误语义 | adapted-port：复用头像选择器，不改云端协议；裁剪/关闭/取消/选择头像 9 项测试通过，真实云端保存仍 blocked（账户服务未部署） |
+| 背景选择 → `WallpaperSection.tsx` → `appearanceSettings.ts` / `useWallpaperAsset.ts` → `wallpaper.ts` → 静态资源；原持久化/自定义导入不变 | adapted-port：商务/公共建筑/科技静态随包背景；旧角色背景中性替代、停止视频下载；设置、离线恢复、取消、下载和键盘回归 71 项通过 |
+| 内置伙伴目录/导入 → `main/bot-import/nativePackage.ts` → `resources/bot-packages/*/0.5.1` → 头像字节校验/快照 | adapted-port：10 个模板使用旧头像，版本与完整性校验同步；既有 52 项测试通过，运行时导入未实测 |
+| 外观皮肤 → `AgentIslandSection.tsx` → `shared/agentIsland.ts` → 原生资源 | intentional-divergence：移除三个二次元人物款选择入口，历史皮肤和原生资源仍保留；仅静态检查，未验收原生动画 |
+
+本次不新建存储、IPC 或状态管理；选择的头像仍以受校验的 PNG 字节进入既有保存链路。已保存的自定义图片不覆盖；三款背景本地随包，不依赖未部署 CDN。回退可撤销本批次提交，既有头像 blob 和自定义背景继续有效。
+
+157 项定向测试分批复核通过。旧下载/重试/乱序测试通过合成中性视频清单保留覆盖，另以真实产品清单验证新背景与旧人物 ID 均不下载图片/视频。源码构建、桌面类型检查、五语与品牌检查通过；完整命令、单页 UI 检查范围及未验收项见 `docs/olume/BUILD-VALIDATION.md`。资源来源、CC0 声明和生成提示词见 `docs/olume/VISUAL-ASSETS.md`。

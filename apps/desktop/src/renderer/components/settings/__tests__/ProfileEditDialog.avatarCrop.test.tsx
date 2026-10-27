@@ -93,9 +93,34 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('ProfileEditDialog 头像调整', () => {
+  it('从头像库选择后进入既有裁剪，取消不上传也不打开系统选图', async () => {
+    vi.stubGlobal('Image', class {
+      src = '';
+      width = 256;
+      height = 256;
+      decode = async () => {};
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,cHJlc2V0');
+    renderDialog();
+    fireEvent.click(await screen.findByRole('button', { name: 'settings.userProfile.edit.choosePreset' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'bots.guided.portrait' })[0]);
+    await screen.findByRole('group', { name: 'settings.userProfile.edit.crop.stageLabel' });
+    expect(image.loadAvatarSource).toHaveBeenCalledWith('data:image/png;base64,cHJlc2V0');
+    expect(api.profileChooseAvatar).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'settings.userProfile.edit.cancel' }));
+    expect(api.profileUpdate).not.toHaveBeenCalled();
+    expect(source.bitmap.close).toHaveBeenCalled();
+  });
+
   it('选图后进入调整步骤;取消回到表单且不改旧头像,保存不上传', async () => {
     const { onOpenChange } = renderDialog();
     await chooseImage();

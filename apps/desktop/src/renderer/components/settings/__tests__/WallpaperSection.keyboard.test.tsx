@@ -91,15 +91,15 @@ describe('wallpaper keyboard navigation', () => {
 
   it('enters at the saved visible selection and updates the entry after pointer selection', async () => {
     const user = userEvent.setup();
-    saved.wallpaperId = 'cindy-whisper';
+    saved.wallpaperId = 'olume-business';
     view();
-    expect(tabStops()).toEqual([tile('cindy-whisper')]);
-    await user.click(tile('dune-dawn'));
-    await expectSelected('dune-dawn');
+    expect(tabStops()).toEqual([tile('olume-business')]);
+    await user.click(tile('olume-technology'));
+    await expectSelected('olume-technology');
     await user.tab();
     expect(document.activeElement).toBe(chooseButton());
     await user.tab({ shift: true });
-    expect(document.activeElement).toBe(tile('dune-dawn'));
+    expect(document.activeElement).toBe(tile('olume-technology'));
   });
 
   it('shows a retired saved selection as the second tile without rewriting that preference', async () => {
@@ -108,7 +108,7 @@ describe('wallpaper keyboard navigation', () => {
     expect(options().map((o) => o.getAttribute('aria-label')).slice(0, 3)).toEqual([
       'settings.appearance.wallpaper.options.none',
       'settings.appearance.wallpaper.options.cindy-window',
-      'settings.appearance.wallpaper.options.cindy-whisper',
+      'settings.appearance.wallpaper.options.olume-business',
     ]);
     expect(tabStops()).toEqual([tile('cindy-window')]);
     expect(tile('cindy-window').getAttribute('aria-checked')).toBe('true');
@@ -121,10 +121,10 @@ describe('wallpaper keyboard navigation', () => {
     view();
     act(() => tile('cindy-window').focus());
     await user.keyboard('{ArrowRight}');
-    await expectSelected('cindy-whisper');
+    await expectSelected('olume-business');
     expect(screen.queryByRole('radio', { name: /cindy-window$/ })).toBeNull();
-    expect(document.activeElement).toBe(tile('cindy-whisper'));
-    expect(tabStops()).toEqual([tile('cindy-whisper')]);
+    expect(document.activeElement).toBe(tile('olume-business'));
+    expect(tabStops()).toEqual([tile('olume-business')]);
   });
 
   it('moves focus and selection with all four arrows and Home', async () => {
@@ -132,11 +132,11 @@ describe('wallpaper keyboard navigation', () => {
     view();
     act(() => tile('none').focus());
     await user.keyboard('{ArrowRight}');
-    await expectSelected('cindy-whisper');
+    await expectSelected('olume-business');
     await user.keyboard('{ArrowDown}');
-    await expectSelected('cindy-night-glance');
+    await expectSelected('olume-civic');
     await user.keyboard('{ArrowLeft}');
-    await expectSelected('cindy-whisper');
+    await expectSelected('olume-business');
     await user.keyboard('{ArrowUp}');
     await expectSelected('none');
     await user.keyboard('{ArrowRight}{Home}');
@@ -191,16 +191,16 @@ describe('wallpaper keyboard navigation', () => {
 
   it('honors RTL for horizontal keys without reversing vertical navigation', async () => {
     const user = userEvent.setup();
-    saved.wallpaperId = 'cindy-whisper';
+    saved.wallpaperId = 'olume-business';
     view();
     for (const button of options()) button.style.direction = 'rtl';
-    act(() => tile('cindy-whisper').focus());
+    act(() => tile('olume-business').focus());
     await user.keyboard('{ArrowRight}');
     await expectSelected('none');
     await user.keyboard('{ArrowLeft}');
-    await expectSelected('cindy-whisper');
+    await expectSelected('olume-business');
     await user.keyboard('{ArrowDown}');
-    await expectSelected('cindy-night-glance');
+    await expectSelected('olume-civic');
   });
 
   it('keeps busy options out of the Tab order and ignores key presses while importing', async () => {

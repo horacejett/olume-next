@@ -77,6 +77,49 @@ XDT_CDP_PORT=9237 pnpm restart:desktop:remote --region=global --isolated=preview
 - 本地截图：`.codex-audit/output/playwright/olume-preview.png`；启动日志：`apps/desktop/logs/dev-terminal.log`。均不提交 Git，避免夹带本机运行信息。
 - 已知限制：未配置线上账户时登录页显示泛化的网络失败提示；可进入本地模式，但文案仍需改进。没有发送消息、使用现有凭据登录、调用付费模型或测试账户服务。
 
+## 0.0.6 办公头像与背景
+
+来源仍锁定 `6e12261af3121a1fc8f56a23481f3b99bb32787c`。实施前头像读取与壁纸设置基线 19 项通过；实现后以下 11 个文件共 **157 项分批复核通过**：
+
+```sh
+pnpm --filter desktop exec vitest run \
+  src/main/localDb/ipc/__tests__/botAvatarSelection.test.ts \
+  src/main/bot-import/__tests__/nativePackage.test.ts \
+  src/renderer/features/bots/__tests__/botPortraitPicker.test.tsx \
+  src/renderer/components/settings/__tests__/ProfileEditDialog.avatarCrop.test.tsx \
+  src/shared/__tests__/appearanceWallpaper.test.ts \
+  src/renderer/components/settings/__tests__/WallpaperSection.keyboard.test.tsx \
+  src/renderer/components/settings/__tests__/WallpaperSection.download.test.tsx \
+  src/renderer/components/settings/__tests__/WallpaperSection.blur.test.tsx \
+  src/renderer/hooks/__tests__/useWallpaperAsset.test.tsx \
+  src/renderer/hooks/__tests__/useWallpaperSettings.test.tsx \
+  src/renderer/hooks/__tests__/olumeWallpaperOffline.test.tsx
+pnpm --filter desktop typecheck
+pnpm check:i18n
+pnpm check:brand-terminology
+pnpm build:bundles
+```
+
+测试覆盖图片校验和完整性、30 款顺序/循环、选择/解码失败/关闭/上传竞态、个人裁剪取消、历史背景恢复、键盘切换、自定义导入与下载重试。第一轮发现模板 WebP 使用 VP8L，不满足原包约束；改为 256px 普通 VP8 后复测通过，未放宽断言。清单保留原紧凑 JSON 格式。
+
+类型检查、五语结构（13,276 个 key）与品牌门禁通过；i18n 保留既有英文/技术词告警。生产源码构建完成 29 个 Vite 目标和 4 个远程 bundle；这是源码构建，不含安装包。类型检查曾发现三个测试的 JSON default 类型声明不正确，已修正后通过。
+
+单页 UI 检查使用隔离组件窗口，不加载实际账户、数据库或 Agent：
+
+```sh
+pnpm ui:check --changed=HEAD --theme all
+pnpm ui:check --page group-chat --case all --theme all
+pnpm ui:check --entry .codex-audit/ui/appearance.tsx --theme all --locale all --output .codex-audit/ui/appearance
+```
+
+初次变更扫描因共享语言文件触及 244 个既有组件场景，其中 216 通过，群聊 28 项因工具不支持 `import.meta.glob` 失败。头像改为类型约束的显式静态导入后，仅复查受影响的群聊 28 项，全部通过；不重复其余已通过场景。另以临时入口挂载真实头像选择器、首页字标和壁纸设置，明暗主题 × 五语 **10/10 通过**，已查看两张 overview。英文/韩文长名称沿既有卡片布局截断，保留可访问名称；工具还提示 tooltip 的 OLUME 文本裁切，未扩大改动重做布局。
+
+定向截图位于 `.codex-audit/ui/appearance/entry-sSG2Vg/overview*.png`；群聊复查位于 `artifacts/ui-check/group-chat-7GVxzT/`。这些本地临时证据不进入 Git。外观原生皮肤过滤仅静态检查；个人资料到云端的真实保存、已创建伙伴改头像、完整原生安装包仍未实测。
+
+代码简化复核：主进程直接读取随包 PNG，移除运行时头像拼图裁切；个人资料复用现有选择器和裁剪守卫；图片顺序只有一个共享列表。未增加存储、IPC、依赖或状态管理。
+
+按已有开发预览授权，使用同一 `preview` 沙箱执行安全重启命令，0.0.6 工作树再次返回 `DESKTOP_DEV_VERDICT=ready`。进入真实应用「设置 → 外观」，确认三款新背景可见并查看截图 `.codex-audit/output/playwright/olume-appearance-006.png`；未修改当前壁纸选择，窗口保留运行。此检查仅为启动与展示，不包含完整交互回归。开发文档合同检查也通过。
+
 ## 尚未验收
 
 首页之外的完整桌面交互、Bot 实际执行、系统浏览器登录、真实网关与模型调用、完整 macOS/Windows/Linux 安装包、签名和更新交付、跨平台 CI、移动端。上线前还需正式域名、部署环境、模型元数据、账户策略和法律/客服入口。未配置的自有服务不会回退到原产品服务。

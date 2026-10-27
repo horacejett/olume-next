@@ -1,13 +1,8 @@
 import type { WallpaperId } from '@/../shared/appearanceSettings';
+import business from '@/assets/wallpapers/olume/business.webp';
+import civic from '@/assets/wallpapers/olume/civic.webp';
+import technology from '@/assets/wallpapers/olume/technology.webp';
 import wallpaperManifest from '@/../shared/wallpaper-video-manifest.json';
-import cindyWindow from '@/assets/wallpapers/previews/cindy-window.webp';
-import cindyStudio from '@/assets/wallpapers/previews/cindy-studio.webp';
-import cindyDream from '@/assets/wallpapers/previews/cindy-dream.webp';
-import cindyWhisper from '@/assets/wallpapers/thumbnails/cindy-whisper.webp';
-import cindyNeon from '@/assets/wallpapers/thumbnails/cindy-neon.webp';
-import cindyPrism from '@/assets/wallpapers/thumbnails/cindy-prism.webp';
-import cindyNightGlance from '@/assets/wallpapers/thumbnails/cindy-night-glance.webp';
-import cindyScarletStroll from '@/assets/wallpapers/thumbnails/cindy-scarlet-stroll.webp';
 import nightLaunch from '@/assets/wallpapers/thumbnails/night-launch.webp';
 import silentOrbits from '@/assets/wallpapers/thumbnails/silent-orbits.webp';
 import duneDawn from '@/assets/wallpapers/thumbnails/dune-dawn.webp';
@@ -17,9 +12,10 @@ import duneSphere from '@/assets/wallpapers/thumbnails/dune-sphere.webp';
 import oceanClouds from '@/assets/wallpapers/thumbnails/ocean-clouds.webp';
 import roseQuartz from '@/assets/wallpapers/thumbnails/rose-quartz.webp';
 
-/** All official originals use the main-process downloader; only previews are bundled. */
+/** 新背景完整随包提供；原角色背景不再触发旧 CDN 图片或视频下载。 */
 export function isCdnWallpaper(id: WallpaperId): id is keyof typeof wallpaperManifest {
   return (
+    !id.startsWith('cindy-') &&
     Object.hasOwn(wallpaperManifest, id) &&
     wallpaperManifest[id as keyof typeof wallpaperManifest].delivery === 'cdn'
   );
@@ -27,6 +23,7 @@ export function isCdnWallpaper(id: WallpaperId): id is keyof typeof wallpaperMan
 
 export function isSceneWallpaper(id: WallpaperId): boolean {
   return (
+    !id.startsWith('cindy-') &&
     Object.hasOwn(wallpaperManifest, id) &&
     'sha256' in wallpaperManifest[id as keyof typeof wallpaperManifest]
   );
@@ -34,14 +31,17 @@ export function isSceneWallpaper(id: WallpaperId): boolean {
 
 /** Decorative artwork; the application applies a theme-derived readability veil. */
 const BUILTIN_WALLPAPER_BACKGROUNDS: Partial<Record<WallpaperId, string>> = {
-  'cindy-window': `url("${cindyWindow}")`,
-  'cindy-studio': `url("${cindyStudio}")`,
-  'cindy-dream': `url("${cindyDream}")`,
-  'cindy-whisper': `url("${cindyWhisper}")`,
-  'cindy-neon': `url("${cindyNeon}")`,
-  'cindy-prism': `url("${cindyPrism}")`,
-  'cindy-night-glance': `url("${cindyNightGlance}")`,
-  'cindy-scarlet-stroll': `url("${cindyScarletStroll}")`,
+  'olume-business': `url("${business}")`,
+  'olume-civic': `url("${civic}")`,
+  'olume-technology': `url("${technology}")`,
+  'cindy-window': `url("${business}")`,
+  'cindy-studio': `url("${civic}")`,
+  'cindy-dream': `url("${technology}")`,
+  'cindy-whisper': `url("${civic}")`,
+  'cindy-neon': `url("${technology}")`,
+  'cindy-prism': `url("${technology}")`,
+  'cindy-night-glance': `url("${business}")`,
+  'cindy-scarlet-stroll': `url("${civic}")`,
   'night-launch': `url("${nightLaunch}")`,
   'silent-orbits': `url("${silentOrbits}")`,
   'dune-dawn': `url("${duneDawn}")`,

@@ -8,6 +8,8 @@
 - [实施计划](docs/olume/PLAN.md) · [版本记录](CHANGELOG.md)
 - [开发环境](docs/dev-rules/environment-setup.md) · [仓库地图](docs/dev-rules/repo-map.md)
 
+桌面头像库沿用旧版 OLume 的 30 款头像，内置伙伴模板同步使用；新增商务、政务、科技三款本地背景。个人资料增加头像库入口，真实云端保存仍待账户服务联调。素材来源、兼容边界见 [视觉资产](docs/olume/VISUAL-ASSETS.md)。
+
 ## 开发
 
 使用 `.nvmrc` 锁定的 Node.js 22.22.3 和 `packageManager` 锁定的 pnpm 10.33.2。依赖保留锁文件版本；开发前阅读 [AGENTS.md](AGENTS.md)。

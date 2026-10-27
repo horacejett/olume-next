@@ -72,22 +72,22 @@ export const APPEARANCE_LIMITS = {
   wallpaperBlur: { min: 0, max: 20, step: 1 },
 } as const;
 
-/** Current picker order; saved selections also accept the hidden compatibility IDs below. */
+/** 办公背景随包提供；旧选项仅保留兼容读取。 */
 export const SELECTABLE_WALLPAPER_IDS = [
   'none',
-  'night-launch',
-  'silent-orbits',
-  'dune-dawn',
-  'planet-dawn',
-  'indigo-folds',
-  'dune-sphere',
-  'ocean-clouds',
-  'rose-quartz',
+  'olume-business',
+  'olume-civic',
+  'olume-technology',
   'custom',
 ] as const;
 
-/** Removed from the picker; saved selections keep working until the user switches away. */
-export const RETIRED_WALLPAPER_IDS = ['cindy-whisper', 'cindy-night-glance', 'cindy-scarlet-stroll', 'cindy-neon', 'cindy-prism', 'cindy-window', 'cindy-studio', 'cindy-dream'] as const;
+/** 旧选择保留 ID；角色背景改用办公素材，用户自定义图片不变。 */
+export const RETIRED_WALLPAPER_IDS = [
+  'night-launch', 'silent-orbits', 'dune-dawn', 'planet-dawn',
+  'indigo-folds', 'dune-sphere', 'ocean-clouds', 'rose-quartz',
+  'cindy-whisper', 'cindy-night-glance', 'cindy-scarlet-stroll', 'cindy-neon',
+  'cindy-prism', 'cindy-window', 'cindy-studio', 'cindy-dream',
+] as const;
 export const WALLPAPER_IDS = [...SELECTABLE_WALLPAPER_IDS, ...RETIRED_WALLPAPER_IDS] as const;
 export type WallpaperId = (typeof WALLPAPER_IDS)[number];
 

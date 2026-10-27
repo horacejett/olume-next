@@ -7,13 +7,25 @@ import { WallpaperSection } from '../WallpaperSection';
 import { DEFAULT_APPEARANCE_SETTINGS, type WallpaperId } from '@/../shared/appearanceSettings';
 
 const state = vi.hoisted(() => ({
-  id: 'cindy-window' as WallpaperId,
+  id: 'silent-orbits' as WallpaperId,
   pending: false,
   failed: false,
   progress: 0,
   retry: vi.fn(),
   select: vi.fn(),
 }));
+
+// 用中性 ID 承接原视频 fixture，继续覆盖下载/重试/乱序；产品随包目录另有离线测试。
+vi.mock('@/../shared/wallpaper-video-manifest.json', async (importOriginal) => {
+  const { default: original } = await importOriginal<{ default: typeof import('@/../shared/wallpaper-video-manifest.json') }>();
+  return { default: {
+    ...original,
+    'silent-orbits': original['cindy-window'],
+    'dune-dawn': original['cindy-studio'],
+    'planet-dawn': original['cindy-dream'],
+  } };
+});
+
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/hooks/useWallpaperSettings', () => ({
   useWallpaperSettings: () => ({
@@ -33,7 +45,7 @@ vi.mock('@/hooks/useWallpaperSettings', () => ({
   }),
 }));
 beforeEach(() => {
-  state.id = 'cindy-window';
+  state.id = 'silent-orbits';
   state.pending = false;
   state.failed = false;
   state.progress = 0;
@@ -56,8 +68,8 @@ afterEach(() => {
 describe('wallpaper download feedback', () => {
   // User request 2026-10-17: still-only originals share download progress/retry
   // with scenes, but have no motion switch. Existing cases only exercised
-  // cindy-window; minimum additional input is night-launch (cindy-whisper gained motion on 2026-10-17); unit tier.
-  it.each(['cindy-window', 'night-launch'] as const)(
+  // silent-orbits; minimum additional input is night-launch (cindy-whisper gained motion on 2026-10-17); unit tier.
+  it.each(['silent-orbits', 'night-launch'] as const)(
     'shows progress for %s while keeping its tile visible',
     (id) => {
       state.id = id;
@@ -89,7 +101,7 @@ describe('wallpaper download feedback', () => {
     },
   );
 
-  it.each(['cindy-window', 'night-launch'] as const)(
+  it.each(['silent-orbits', 'night-launch'] as const)(
     'keeps manual retry reachable for %s and lets new tiles change selection',
     (id) => {
       state.id = id;
@@ -105,10 +117,10 @@ describe('wallpaper download feedback', () => {
       expect(state.select).not.toHaveBeenCalled();
       fireEvent.click(
         screen.getByRole('radio', {
-          name: 'settings.appearance.wallpaper.options.dune-dawn',
+          name: 'settings.appearance.wallpaper.options.olume-business',
         }),
       );
-      expect(state.select).toHaveBeenCalledWith('dune-dawn');
+      expect(state.select).toHaveBeenCalledWith('olume-business');
       expect(state.retry).toHaveBeenCalledOnce();
 
       state.pending = true;

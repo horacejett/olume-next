@@ -59,17 +59,17 @@ describe('Bot avatar selection', () => {
 });
 
 describe('bundled teammate portrait fallback', () => {
-  it('provides sixteen distinct real portraits and wraps without reviving a retired role', async () => {
+  it('提供旧版 30 款不同头像，循环分配仍使用同一套素材', async () => {
     const sharp = (await import('sharp')).default;
     const hashes = new Set<string>();
-    for (let index = 0; index < 16; index++) {
+    for (let index = 0; index < 30; index++) {
       const image = await readDefaultTeammatePortrait(index);
       expect(image.mimeType).toBe('image/png');
       expect(await sharp(image.buffer).metadata()).toMatchObject({ width: 256, height: 256 });
       hashes.add(createHash('sha256').update(image.buffer).digest('hex'));
     }
-    expect(hashes.size).toBe(16);
-    expect(await readDefaultTeammatePortrait(16)).toEqual(await readDefaultTeammatePortrait(0));
+    expect(hashes.size).toBe(30);
+    expect(await readDefaultTeammatePortrait(30)).toEqual(await readDefaultTeammatePortrait(0));
   });
 
   it('uses the packaged gallery with exactly the same pixels as development', async () => {

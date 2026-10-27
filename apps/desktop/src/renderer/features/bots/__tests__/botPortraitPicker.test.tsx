@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
+import { PRESET_AVATAR_IDS } from '../../../../shared/presetAvatarIds';
 import { BotAvatar } from '../BotAvatar';
 import { BOT_PORTRAIT_COUNT, BotPortraitPicker, galleryPortrait } from '../BotPortraitPicker';
 
@@ -37,21 +39,21 @@ afterEach(() => {
 });
 
 describe('shared teammate portrait gallery', () => {
-  it('offers Cindy first, all existing portraits next and upload last', () => {
+  it('提供品牌图标、旧版全部 30 款头像和上传入口', () => {
     const onChange = vi.fn();
     const onUpload = vi.fn();
     render(<BotPortraitPicker value="existing.png" onChange={onChange} onUpload={onUpload} />);
     expect(document.querySelector('img')?.getAttribute('src')).toBe('existing.png');
     fireEvent.click(screen.getByRole('button', { name: 'bots.profile.changeAvatar' }));
     const buttons = within(screen.getByRole('dialog')).getAllByRole('button');
-    expect(buttons).toHaveLength(18);
-    expect(buttons[0].getAttribute('aria-label')).toBe('Cindy');
-    expect(buttons.slice(1, 17).map((button) => button.getAttribute('aria-label'))).toEqual(
-      Array.from({ length: 16 }, (_, i) => `bots.guided.portrait-${i + 1}`),
+    expect(buttons).toHaveLength(32);
+    expect(buttons[0].getAttribute('aria-label')).toBe(BRAND_NAME);
+    expect(buttons.slice(1, 31).map((button) => button.getAttribute('aria-label'))).toEqual(
+      Array.from({ length: 30 }, (_, i) => `bots.guided.portrait-${i + 1}`),
     );
-    expect(buttons[17].getAttribute('aria-label')).toBe('bots.guided.upload');
+    expect(buttons[31].getAttribute('aria-label')).toBe('bots.guided.upload');
     expect(onChange).not.toHaveBeenCalled();
-    fireEvent.click(buttons[17]);
+    fireEvent.click(buttons[31]);
     expect(onUpload).toHaveBeenCalledOnce();
     expect(onChange).not.toHaveBeenCalled();
   });
@@ -60,7 +62,7 @@ describe('shared teammate portrait gallery', () => {
     const onChange = vi.fn();
     render(<BotPortraitPicker onChange={onChange} />);
     fireEvent.click(screen.getByRole('button', { name: 'bots.profile.changeAvatar' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Cindy' }));
+    fireEvent.click(screen.getByRole('button', { name: BRAND_NAME }));
     await waitFor(() =>
       expect(onChange).toHaveBeenCalledWith('data:image/png;base64,cG9ydHJhaXQ='),
     );
@@ -68,20 +70,10 @@ describe('shared teammate portrait gallery', () => {
     expect(drawImage.mock.calls[0].slice(1)).toEqual([0, 0, 1024, 1024, 0, 0, 256, 256]);
   });
 
-  it.each([1, 4, 5, 16])('keeps the old sheet coordinates for gallery choice %i', async (index) => {
+  it.each([1, 4, 5, 30])('按旧版顺序输出完整头像 %i', async (index) => {
     await galleryPortrait(index);
-    const cell = index - 1;
-    expect(drawImage.mock.calls[0][0].src).toContain('teammate-portrait-gallery.png');
-    expect(drawImage.mock.calls[0].slice(1)).toEqual([
-      (cell % 4) * 256,
-      Math.floor(cell / 4) * 256,
-      256,
-      256,
-      0,
-      0,
-      256,
-      256,
-    ]);
+    expect(drawImage.mock.calls[0][0].src).toContain(PRESET_AVATAR_IDS[index - 1] + '.png');
+    expect(drawImage.mock.calls[0].slice(1)).toEqual([0, 0, 1024, 1024, 0, 0, 256, 256]);
   });
 
   it.each([-1, BOT_PORTRAIT_COUNT, 0.5])('rejects invalid gallery index %i', async (index) => {
@@ -100,7 +92,7 @@ describe('shared teammate portrait gallery', () => {
     const onUpload = vi.fn();
     render(<BotPortraitPicker onChange={onChange} onUpload={onUpload} />);
     fireEvent.click(screen.getByRole('button', { name: 'bots.profile.changeAvatar' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Cindy' }));
+    fireEvent.click(screen.getByRole('button', { name: BRAND_NAME }));
     fireEvent.click(screen.getByRole('button', { name: 'bots.guided.upload' }));
     await act(async () => complete());
     expect(onUpload).toHaveBeenCalledOnce();
@@ -118,7 +110,7 @@ describe('shared teammate portrait gallery', () => {
     const onChange = vi.fn();
     const view = render(<BotPortraitPicker onChange={onChange} />);
     fireEvent.click(screen.getByRole('button', { name: 'bots.profile.changeAvatar' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Cindy' }));
+    fireEvent.click(screen.getByRole('button', { name: BRAND_NAME }));
     view.unmount();
     await act(async () => complete());
     expect(onChange).not.toHaveBeenCalled();
@@ -128,7 +120,7 @@ describe('shared teammate portrait gallery', () => {
 it.each(['cindy://avatar/preset/cindy', '🤖', '👩🏽‍💻'])(
   'renders a current avatar fallback while prioritizing a new image draft: %s',
   (avatar) => {
-    const fallback = <BotAvatar bot={{ name: 'Cindy', avatar }} />;
+    const fallback = <BotAvatar bot={{ name: BRAND_NAME, avatar }} />;
     const view = render(<BotPortraitPicker fallback={fallback} onChange={vi.fn()} />);
     const trigger = screen.getByRole('button', { name: 'bots.profile.changeAvatar' });
     if (avatar.startsWith('cindy://'))
@@ -191,7 +183,7 @@ it('keeps the newer gallery operation pending when an older decode settles', asy
   const onChange = vi.fn();
   render(<BotPortraitPicker onChange={onChange} onPreparingChange={pending} />);
   fireEvent.click(screen.getByRole('button', { name: 'bots.profile.changeAvatar' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Cindy' }));
+  fireEvent.click(screen.getByRole('button', { name: BRAND_NAME }));
   fireEvent.click(screen.getByRole('button', { name: 'bots.guided.portrait-1' }));
   await act(async () => decodes[0]());
   expect(pending.mock.calls).toEqual([[true]]);
@@ -207,7 +199,7 @@ it('releases preparation after a gallery decode failure', async () => {
   const onChange = vi.fn();
   render(<BotPortraitPicker onChange={onChange} onPreparingChange={pending} />);
   fireEvent.click(screen.getByRole('button', { name: 'bots.profile.changeAvatar' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Cindy' }));
+  fireEvent.click(screen.getByRole('button', { name: BRAND_NAME }));
   expect(pending).toHaveBeenNthCalledWith(1, true);
   await screen.findByRole('alert');
   expect(pending.mock.calls).toEqual([[true], [false]]);

@@ -6,30 +6,31 @@ import { useTranslation } from 'react-i18next';
 import { Camera, Check, ChevronDown, Plus } from 'lucide-react';
 import cindyPortrait from '@/assets/bot-presets/cindy.png';
 import { Tip } from '@/components/ui/tooltip';
-import gallery from '../../../../resources/teammate-portrait-gallery.png';
+import { PRESET_AVATAR_URLS } from '@/lib/presetAvatars';
+import { cn } from '@/lib/utils';
 import { BOT_AVATAR_MAX_BYTES } from '../../../shared/botAvatarValue';
 
-export const BOT_PORTRAIT_COUNT = 17;
+const PORTRAITS = [cindyPortrait, ...PRESET_AVATAR_URLS];
+export const BOT_PORTRAIT_COUNT = PORTRAITS.length;
 
-/** Cindy first, followed by the original 4×4 sheet in its existing order. */
+/** 品牌图标在前，随后为旧版 OLume 的 30 款头像；保存仍走 PNG 字节链路。 */
 export async function galleryPortrait(index: number): Promise<string> {
   if (!Number.isInteger(index) || index < 0 || index >= BOT_PORTRAIT_COUNT) {
     throw new Error('Unknown portrait');
   }
   const image = new Image();
-  image.src = index === 0 ? cindyPortrait : gallery;
+  image.src = PORTRAITS[index];
   await image.decode();
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Portrait unavailable');
-  const cell = index - 1;
   ctx.drawImage(
     image,
-    index === 0 ? 0 : ((cell % 4) * image.width) / 4,
-    index === 0 ? 0 : (Math.floor(cell / 4) * image.height) / 4,
-    index === 0 ? image.width : image.width / 4,
-    index === 0 ? image.height : image.height / 4,
+    0,
+    0,
+    image.width,
+    image.height,
     0,
     0,
     256,
@@ -47,6 +48,7 @@ export function BotPortraitPicker({
   onPreparingChange,
   trigger,
   fallback,
+  contentClassName,
 }: {
   value?: string;
   token?: string;
@@ -59,6 +61,8 @@ export function BotPortraitPicker({
   trigger?: ReactElement;
   /** Current avatar artwork or glyph when there is no image draft. */
   fallback?: ReactNode;
+  /** 供资料弹窗等已有高层级容器使用。 */
+  contentClassName?: string;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -150,12 +154,11 @@ export function BotPortraitPicker({
             align="start"
             sideOffset={12}
             collisionPadding={16}
-            className="z-[60] w-[360px] max-w-[calc(100vw-32px)] rounded-xl border border-[var(--border-default)] bg-[var(--confirm-bg)] p-3"
+            className={cn('z-[60] w-[360px] max-w-[calc(100vw-32px)] rounded-xl border border-[var(--border-default)] bg-[var(--confirm-bg)] p-3', contentClassName)}
           >
             <div className="grid grid-cols-4 gap-2 min-[400px]:grid-cols-6">
               {Array.from({ length: BOT_PORTRAIT_COUNT }, (_, index) => {
                 const label = index === 0 ? BRAND_NAME : t('bots.guided.portrait', { number: index });
-                const cell = index - 1;
                 return (
                   <Tip key={index} text={label}>
                     <button
@@ -164,12 +167,9 @@ export function BotPortraitPicker({
                       onClick={() => void select(index)}
                       className="aspect-square rounded-full outline-none ring-offset-2 ring-offset-[var(--confirm-bg)] hover:ring-1 hover:ring-[var(--border-default)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                       style={{
-                        backgroundImage: `url(${index === 0 ? cindyPortrait : gallery})`,
-                        backgroundSize: index === 0 ? 'cover' : '400% 400%',
-                        backgroundPosition:
-                          index === 0
-                            ? 'center'
-                            : `${((cell % 4) * 100) / 3}% ${(Math.floor(cell / 4) * 100) / 3}%`,
+                        backgroundImage: `url(${PORTRAITS[index]})`,
+                        backgroundSize: 'cover',
+                        backgroundPosition: 'center',
                       }}
                     />
                   </Tip>

@@ -7,11 +7,23 @@ import { DEFAULT_APPEARANCE_SETTINGS } from '@/../shared/appearanceSettings';
 import type { WallpaperDownloadProgress } from '@/../shared/appearanceSettings';
 import manifest from '@/../shared/wallpaper-video-manifest.json';
 
+// 用中性 ID 承接原视频 fixture，继续覆盖下载/重试/乱序；产品随包目录另有离线测试。
+vi.mock('@/../shared/wallpaper-video-manifest.json', async (importOriginal) => {
+  const { default: original } = await importOriginal<{ default: typeof import('@/../shared/wallpaper-video-manifest.json') }>();
+  return { default: {
+    ...original,
+    'silent-orbits': original['cindy-window'],
+    'dune-dawn': original['cindy-studio'],
+    'planet-dawn': original['cindy-dream'],
+  } };
+});
+
+
 function Controls() {
   const settings = useWallpaperSettings();
   return (
     <>
-      <button onClick={() => settings.setWallpaper('cindy-window')}>Choose</button>
+      <button onClick={() => settings.setWallpaper('silent-orbits')}>Choose</button>
       <button onClick={() => settings.setWallpaper('night-launch')}>Choose Still</button>
       <button onClick={settings.resetWallpaper}>Reset</button>
       <button onClick={() => settings.setMotion('dynamic')}>Animate</button>
@@ -62,7 +74,7 @@ describe('application wallpaper lifecycle', () => {
     );
     vi.stubGlobal('electronAPI', {
       appearanceSettings: {
-        getSync: () => ({ ...DEFAULT_APPEARANCE_SETTINGS, wallpaperId: 'cindy-window' }),
+        getSync: () => ({ ...DEFAULT_APPEARANCE_SETTINGS, wallpaperId: 'silent-orbits' }),
         onChanged: () => () => {},
         setPatch,
         ensureWallpaperImage: ensureImage,
@@ -74,7 +86,7 @@ describe('application wallpaper lifecycle', () => {
         <Controls />
       </WallpaperSettingsProvider>,
     );
-    await waitFor(() => expect(ensureImage).toHaveBeenCalledExactlyOnceWith('cindy-window'));
+    await waitFor(() => expect(ensureImage).toHaveBeenCalledExactlyOnceWith('silent-orbits'));
     const background = () =>
       document.documentElement.style.getPropertyValue('--app-wallpaper-image');
     const originalBackground = background();
@@ -84,7 +96,7 @@ describe('application wallpaper lifecycle', () => {
     );
     expect(background()).toBe(originalBackground);
     await act(async () =>
-      finishes.get('cindy-window')!(`cindy-media://client-wallpaper/${'a'.repeat(64)}.webp`),
+      finishes.get('silent-orbits')!(`cindy-media://client-wallpaper/${'a'.repeat(64)}.webp`),
     );
     expect(background()).toBe(originalBackground);
     const stillUrl = `cindy-media://client-wallpaper/${'b'.repeat(64)}.webp`;
@@ -109,7 +121,7 @@ describe('application wallpaper lifecycle', () => {
       appearanceSettings: {
         getSync: () => ({
           ...DEFAULT_APPEARANCE_SETTINGS,
-          wallpaperId: 'cindy-window',
+          wallpaperId: 'silent-orbits',
           wallpaperMotion: 'dynamic',
         }),
         onChanged: () => () => {},
@@ -127,18 +139,18 @@ describe('application wallpaper lifecycle', () => {
         <Controls />
       </WallpaperSettingsProvider>,
     );
-    const imageTotal = manifest['cindy-window'].image.bytes;
-    const videoTotal = manifest['cindy-window'].bytes;
+    const imageTotal = manifest['silent-orbits'].image.bytes;
+    const videoTotal = (manifest['silent-orbits'] as unknown as typeof manifest['cindy-window']).bytes;
     act(() => {
       for (const listener of listeners) {
         listener({
-          wallpaperId: 'cindy-window',
+          wallpaperId: 'silent-orbits',
           kind: 'image',
           loaded: imageTotal / 2,
           total: imageTotal,
         });
         listener({
-          wallpaperId: 'cindy-window',
+          wallpaperId: 'silent-orbits',
           kind: 'video',
           loaded: videoTotal / 4,
           total: videoTotal,
@@ -205,7 +217,7 @@ describe('application wallpaper lifecycle', () => {
       appearanceSettings: {
         getSync: () => ({
           ...DEFAULT_APPEARANCE_SETTINGS,
-          wallpaperId: 'cindy-window',
+          wallpaperId: 'silent-orbits',
           wallpaperBlur: 4,
         }),
         onChanged: () => () => {},
@@ -228,7 +240,7 @@ describe('application wallpaper lifecycle', () => {
     const setPatch = vi.fn().mockRejectedValue(new Error('save failed'));
     vi.stubGlobal('electronAPI', {
       appearanceSettings: {
-        getSync: () => ({ ...DEFAULT_APPEARANCE_SETTINGS, wallpaperId: 'cindy-window' }),
+        getSync: () => ({ ...DEFAULT_APPEARANCE_SETTINGS, wallpaperId: 'silent-orbits' }),
         onChanged: () => () => {},
         setPatch,
       },
@@ -330,7 +342,7 @@ describe('application wallpaper lifecycle', () => {
     );
     expect(document.documentElement.dataset.wallpaperActive).toBeUndefined();
   });
-  it.each(['cindy-window', 'cindy-studio', 'cindy-dream'] as const)(
+  it.each(['silent-orbits', 'dune-dawn', 'planet-dawn'] as const)(
     'keeps %s as one full-window scene across pane and theme changes',
     async (wallpaperId) => {
       let changed: (value: typeof DEFAULT_APPEARANCE_SETTINGS) => void = () => {};
@@ -391,7 +403,7 @@ describe('application wallpaper lifecycle', () => {
     const unsubscribe = vi.fn();
     vi.stubGlobal('electronAPI', {
       appearanceSettings: {
-        getSync: () => ({ ...DEFAULT_APPEARANCE_SETTINGS, wallpaperId: 'cindy-studio' }),
+        getSync: () => ({ ...DEFAULT_APPEARANCE_SETTINGS, wallpaperId: 'dune-dawn' }),
         onChanged: (fn: typeof changed) => {
           changed = fn;
           return unsubscribe;
@@ -434,7 +446,7 @@ describe('application wallpaper lifecycle', () => {
     const setPatch = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('electronAPI', {
       appearanceSettings: {
-        getSync: () => ({ ...DEFAULT_APPEARANCE_SETTINGS, wallpaperId: 'cindy-studio' }),
+        getSync: () => ({ ...DEFAULT_APPEARANCE_SETTINGS, wallpaperId: 'dune-dawn' }),
         onChanged: (callback: typeof changed) => {
           changed = callback;
           return () => {};
@@ -455,7 +467,7 @@ describe('application wallpaper lifecycle', () => {
     act(() =>
       changed({
         ...DEFAULT_APPEARANCE_SETTINGS,
-        wallpaperId: 'cindy-studio',
+        wallpaperId: 'dune-dawn',
         wallpaperMotion: 'static',
       }),
     );
