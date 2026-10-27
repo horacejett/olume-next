@@ -14,7 +14,7 @@ import {
 } from "../store.ts";
 import { createSessions, digest } from "../sessions.ts";
 import { createAccountService } from "../service.ts";
-import type { GatewayAdapter, LegacyServiceState } from "../contracts.ts";
+import type { GatewayAdapter, LegacyServiceState, LegacyServiceStateV2 } from "../contracts.ts";
 import { runOperation } from "../operations.ts";
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -70,7 +70,7 @@ describe("加密事务存储", () => {
     });
     await expect(
       store.transaction((state) => {
-        state.accounts[a] = { region: "cn", membership };
+        state.accounts[a] = { region: "cn", membership, loginIdentities: [] };
       }),
     ).rejects.toThrow();
     expect(store.read().accounts).toEqual({});
@@ -79,7 +79,7 @@ describe("加密事务存储", () => {
       [a, b].map((id) =>
         store.transaction(async (state) => {
           await Promise.resolve();
-          state.accounts[id] = { region: "cn", membership };
+          state.accounts[id] = { region: "cn", membership, loginIdentities: [] };
         }),
       ),
     );
@@ -257,7 +257,7 @@ it("迁移缺少原网关确认或持久化失败时保留 V1，解除故障后�
   expect(existsSync(path.join(fixture.directory, "service.lock"))).toBe(false);
   rename.mockClear();
   const recovered = openFileStore(fixture.directory, key, options);
-  try { expect(recovered.store.read().version).toBe(2); }
+  try { expect(recovered.store.read().version).toBe(3); }
   finally { recovered.close(); }
 });
 
@@ -377,4 +377,68 @@ it("离线配置检查、加密备份与恢复保留身份资料，且不复活�
     expect(newPair.membership.displayName).toBe("独立名称");
   } finally { recovered.close(); }
   expect(fs.readdirSync(directory).some((file) => file.startsWith("state.pre-restore-"))).toBe(true);
+});
+
+
+// V2 迁移缺少历史凭据来源：只能冻结当前事实，不能声称恢复曾换绑前的身份。
+// 生产 openFileStore；既有 V1 测试未覆盖 V2；临时密文/坏备份/rename 失败；db tier。
+it("V2 冻结现存映射且保留 owner，备份或提交失败不修改原密文", async () => {
+  const store = createStateStore();
+  const sessions = createSessions({ ...storeOptions, store, signingKey: key, issuer });
+  const pair = await sessions.issue(await sessions.register(account), "device");
+  const { session } = await sessions.authenticate(pair.accessToken);
+  await sessions.rebind(session.id, session.bindingId, { ...account, id: 2 });
+  const current = store.read();
+  const v2: LegacyServiceStateV2 = {
+    ...current, version: 2,
+    accounts: Object.fromEntries(Object.entries(current.accounts).map(([id, record]) => {
+      const { loginIdentities: _identities, ...legacy } = record;
+      return [id, legacy];
+    })),
+    sessions: { [session.id]: { ...current.sessions[session.id], bindingId: current.sessions[session.id].bindingId! } },
+  };
+  const directory = mkdtempSync(path.join(os.tmpdir(), "olume-v2-identity-"));
+  folders.push(directory);
+  const file = path.join(directory, "state.enc");
+  const backup = path.join(directory, "state.v2-backup.enc");
+  const original = sealState(v2, key);
+  writeFileSync(file, original, { mode: 0o600 });
+  writeFileSync(backup, "SYNTHETIC_CONFLICT", { mode: 0o600 });
+  expect(() => openFileStore(directory, key, storeOptions)).toThrow();
+  expect(readFileSync(file)).toEqual(original);
+  expect(existsSync(path.join(directory, "service.lock"))).toBe(false);
+  rmSync(backup);
+  vi.mocked(fs.renameSync).mockImplementationOnce(() => { throw new Error("合成 V2 迁移写盘失败"); });
+  expect(() => openFileStore(directory, key, storeOptions)).toThrow("迁移写盘失败");
+  expect(readFileSync(file)).toEqual(original);
+  expect(readFileSync(backup)).toEqual(original);
+  const opened = openFileStore(directory, key, storeOptions);
+  try {
+    const record = opened.store.read().accounts[session.accountId];
+    expect(record.membership).toEqual(pair.membership);
+    expect(record.loginIdentities).toEqual([{ deploymentId: deployment.id, gatewayUserId: 2 }]);
+    const restored = createSessions({ ...storeOptions, store: opened.store, signingKey: key, issuer });
+    expect((await restored.authenticate(pair.accessToken)).session.accountId).toBe(session.accountId);
+  } finally { opened.close(); }
+});
+
+// 串行事务并发入口 register/rebind：认证依据不能随模型写入时序漂移；unit。
+it("并发换绑与原身份登录不分裂 owner，重复换绑不能转移认证锚点", async () => {
+  const store = createStateStore();
+  const sessions = createSessions({ ...storeOptions, store, signingKey: key, issuer });
+  const subject = await sessions.register(account);
+  const pair = await sessions.issue(subject, "device");
+  const { session } = await sessions.authenticate(pair.accessToken);
+  const results = await Promise.allSettled([
+    sessions.rebind(session.id, session.bindingId, { ...account, id: 2 }),
+    sessions.register(account),
+    sessions.rebind(session.id, session.bindingId, { ...account, id: 3 }),
+  ]);
+  expect(results[0].status).toBe("fulfilled");
+  expect(results[1]).toEqual({ status: "fulfilled", value: subject });
+  expect(results[2]).toMatchObject({ status: "rejected", reason: { code: "GATEWAY_BINDING_CHANGED" } });
+  expect(store.read().accounts[subject].loginIdentities).toEqual([{ deploymentId: deployment.id, gatewayUserId: 1 }]);
+  await expect(sessions.register({ ...account, id: 2 })).rejects.toMatchObject({ code: "LOGIN_IDENTITY_NOT_ENROLLED" });
+  expect((await sessions.issue(subject, "another", 1)).membership).toEqual(pair.membership);
+  expect(Object.keys(store.read().accounts)).toHaveLength(1);
 });

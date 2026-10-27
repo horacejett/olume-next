@@ -10,7 +10,7 @@ export interface StoreOptions {
 }
 
 export function emptyState(): ServiceState {
-  return { version: 2, accounts: {}, sessions: {}, bindings: {}, deployments: {} };
+  return { version: 3, accounts: {}, sessions: {}, bindings: {}, deployments: {} };
 }
 
 export function ensureDeployment(state: ServiceState, deployment: GatewayDeployment): void {
@@ -25,8 +25,22 @@ export function ensureDeployment(state: ServiceState, deployment: GatewayDeploym
 
 /** 完整构造并校验后由文件层一次提交；失败不修改输入或发布半迁移状态。 */
 export function prepareState(input: StoredState, options: StoreOptions): ServiceState {
-  if (input.version === 2) {
+  if (input.version === 3) {
     const state = structuredClone(input);
+    ensureDeployment(state, options.deployment);
+    return stateSchema.parse(state);
+  }
+  // V2 无历史认证锚点：仅冻结当前事实，升级前须确认其可信，不能恢复曾被换绑的原身份。
+  if (input.version === 2) {
+    const state: ServiceState = { ...structuredClone(input), version: 3, accounts: {} };
+    for (const [id, account] of Object.entries(input.accounts)) {
+      state.accounts[id] = {
+        ...structuredClone(account),
+        loginIdentities: Object.values(input.bindings)
+          .filter((binding) => binding.accountId === id)
+          .map((binding) => ({ deploymentId: binding.deploymentId, gatewayUserId: binding.gateway.id })),
+      };
+    }
     ensureDeployment(state, options.deployment);
     return stateSchema.parse(state);
   }
@@ -45,6 +59,7 @@ export function prepareState(input: StoredState, options: StoreOptions): Service
     subjects.set(legacyId, { accountId, bindingId });
     state.accounts[accountId] = {
       region: options.region,
+      loginIdentities: [{ deploymentId: options.deployment.id, gatewayUserId: account.gateway.id }],
       membership: structuredClone(account.membership),
     };
     state.bindings[bindingId] = {

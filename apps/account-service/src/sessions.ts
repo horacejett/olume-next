@@ -91,7 +91,7 @@ export function createSessions(options: {
   }
 
   function resolveGateway(state: ServiceState, session: SessionRecord): GatewayAccount {
-    const binding = state.bindings[session.bindingId];
+    const binding = session.bindingId ? state.bindings[session.bindingId] : undefined;
     if (!binding || binding.accountId !== session.accountId ||
         binding.deploymentId !== options.deployment.id)
       throw new ServiceError("GATEWAY_BINDING_REQUIRED", 409);
@@ -103,20 +103,27 @@ export function createSessions(options: {
       return store.transaction((state) => {
         if (signal?.aborted) throw new ServiceError("USER_CANCELLED", 409);
         ensureDeployment(state, options.deployment);
-        const existing = Object.values(state.bindings).find((binding) =>
-          binding.deploymentId === options.deployment.id && binding.gateway.id === gateway.id,
+        const existing = Object.entries(state.accounts).find(([, account]) =>
+          account.loginIdentities.some((identity) =>
+            identity.deploymentId === options.deployment.id && identity.gatewayUserId === gateway.id),
         );
         if (existing) {
-          const account = state.accounts[existing.accountId];
+          const [accountId, account] = existing;
           if (account.region !== options.region)
             throw new ServiceError("GATEWAY_ACCOUNT_REGION_MISMATCH", 409);
-          existing.gateway = gateway;
+          const binding = findBinding(state, accountId);
+          // 重新登录只更新相同模型账户的凭据，不改变用户显式选择的模型绑定。
+          if (binding?.gateway.id === gateway.id) binding.gateway = gateway;
           if (!account.displayNameSet) account.membership.displayName = gateway.displayName;
-          return existing.accountId;
+          return accountId;
         }
+        if (Object.values(state.bindings).some((binding) =>
+          binding.deploymentId === options.deployment.id && binding.gateway.id === gateway.id))
+          throw new ServiceError("LOGIN_IDENTITY_NOT_ENROLLED", 409);
         const accountId = randomUUID();
         state.accounts[accountId] = {
           region: options.region,
+          loginIdentities: [{ deploymentId: options.deployment.id, gatewayUserId: gateway.id }],
           membership: {
             id: randomUUID(), passportId: randomUUID(),
             kind: "personal", role: "owner", displayName: gateway.displayName,
@@ -134,8 +141,9 @@ export function createSessions(options: {
       return store.transaction(async (state) => {
         const account = state.accounts[accountId];
         const binding = findBinding(state, accountId);
-        if (!account || account.region !== options.region || !binding ||
-            (gatewayUserId !== undefined && binding.gateway.id !== gatewayUserId))
+        if (!account || account.region !== options.region ||
+            (gatewayUserId !== undefined && !account.loginIdentities.some((identity) =>
+              identity.deploymentId === options.deployment.id && identity.gatewayUserId === gatewayUserId)))
           throw new ServiceError("INVALID_GRANT", 401);
         for (const [id, session] of Object.entries(state.sessions)) {
           if (
@@ -151,7 +159,7 @@ export function createSessions(options: {
         const session: SessionRecord = {
           id: randomUUID(),
           accountId,
-          bindingId: binding.id,
+          bindingId: binding?.id ?? null,
           deviceId,
           issuer: options.issuer,
           expiresAt: now() + duration,

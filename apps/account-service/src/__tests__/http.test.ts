@@ -216,7 +216,7 @@ async function setup() {
     ...(input === undefined ? {} : { body: JSON.stringify(input) }),
     signal,
   });
-  async function login(username = "alice", deviceId = "desktop-one") {
+  async function browserSubmit(username = "alice", deviceId = "desktop-one", fields: Record<string, string> = {}) {
     const auth = client(deviceId);
     const verifier = "v".repeat(64);
     const authorization = await fetch(auth.buildAuthorizeUrl({
@@ -240,8 +240,13 @@ async function setup() {
         csrf: /name="csrf" value="([^"]+)"/.exec(html)![1],
         username,
         password: "SYNTHETIC_PASSWORD",
+        ...fields,
       }),
     });
+    return { submitted, auth, verifier, html };
+  }
+  async function login(username = "alice", deviceId = "desktop-one") {
+    const { submitted, auth, verifier } = await browserSubmit(username, deviceId);
     expect(submitted.status).toBe(303);
     await submitted.body?.cancel();
     const redirect = new URL(submitted.headers.get("location")!);
@@ -271,6 +276,7 @@ async function setup() {
     });
   return {
     store,
+    browserSubmit,
     patchProfile,
     users,
     login,
@@ -387,7 +393,9 @@ describe("账户服务真实 HTTP 离线闭环", () => {
     expect(app.users.every((user) => user.tokens.every((token) => token.name.startsWith("olume-next-")))).toBe(true);
   });
 
-  it("真实登录重新绑定另一网关账户，保持 owner 并隔离旧设备推理权限", async () => {
+  // 生产 HTTP + 适配器回归：A bearer 换绑 B 后，旧实现让 B 密码登录 A owner。
+  // 原测试只核对换绑后的活跃会话，未检查下一次登录；integration，最小输入为 A/B 两个合成通道账户。
+  it("模型换绑不能转移登录身份，原 owner 与旧设备边界保持", async () => {
     const app = await setup();
     const first = await app.login();
     const second = await app.login("alice", "desktop-two");
@@ -406,6 +414,12 @@ describe("账户服务真实 HTTP 离线闭环", () => {
     expect(await (await app.infer(credentials.apiKey)).text()).toContain("[DONE]");
     expect(app.inferenceHeaders[0].authorization).toBe(`Bearer ${app.users[1].tokens[0].key}`);
     expect((await first.auth.refresh(first.tokens.refreshToken)).membership.id).toBe(membership.id);
+    const attacker = await app.browserSubmit("bob", "attacker-device");
+    await expectError(attacker.submitted, 409, "LOGIN_IDENTITY_NOT_ENROLLED");
+    const owner = await app.login("alice", "owner-recovered");
+    expect(owner.tokens.membership).toEqual(membership);
+    expect((await (await app.req("/api/olume/gateway-binding", owner.tokens.accessToken)).json()).binding.gatewayUserId).toBe(2);
+    expect(Object.keys(app.store.read().accounts)).toHaveLength(1);
   });
 
   it("已属于另一 OLUME 身份的网关账户不可被重新绑定合并", async () => {

@@ -30,7 +30,13 @@ export interface GatewayAdapter {
   ): Promise<Response>;
 }
 
+export interface LoginIdentity {
+  deploymentId: string;
+  gatewayUserId: number;
+}
+
 export interface AccountRecord {
+  loginIdentities: LoginIdentity[];
   membership: AuthMembership;
   region: Region;
   displayNameSet?: boolean;
@@ -63,7 +69,7 @@ export interface LegacySessionRecord {
 }
 
 export interface SessionRecord extends LegacySessionRecord {
-  bindingId: string;
+  bindingId: string | null;
   legacySubject?: string;
   legacyAccessUntil?: number;
 }
@@ -75,8 +81,17 @@ export interface LegacyServiceState {
   sessions: Record<string, LegacySessionRecord>;
 }
 
-export interface ServiceState {
+export interface LegacyServiceStateV2 {
   version: 2;
+  accounts: Record<string, Omit<AccountRecord, "loginIdentities">>;
+  bindings: Record<string, GatewayBinding>;
+  deployments: Record<string, GatewayDeployment>;
+  sessions: Record<string, SessionRecord & { bindingId: string }>;
+  migratedAt?: number;
+}
+
+export interface ServiceState {
+  version: 3;
   accounts: Record<string, AccountRecord>;
   bindings: Record<string, GatewayBinding>;
   deployments: Record<string, GatewayDeployment>;
@@ -84,7 +99,7 @@ export interface ServiceState {
   migratedAt?: number;
 }
 
-export type StoredState = LegacyServiceState | ServiceState;
+export type StoredState = LegacyServiceState | LegacyServiceStateV2 | ServiceState;
 
 export interface StateStore {
   read(): ServiceState;
