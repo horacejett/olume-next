@@ -36,6 +36,14 @@ export function mountSettings(container, texts) {
   const connectionStatus = /** @type {HTMLElement} */ (form.querySelector('.connection-status'));
   const disconnect = /** @type {HTMLButtonElement} */ (form.querySelector('.disconnect'));
   /** @type {Array<{id: string, host: string}>} */ let connections = [];
+  // 初始化、保存和断开共用一个操作闸；禁止回查或翻译提前解锁控件。
+  let busy = true;
+  function syncControls() {
+    for (const control of form.querySelectorAll('button, input, select')) {
+      /** @type {HTMLInputElement} */ (control).disabled = busy;
+    }
+    disconnect.disabled = busy || connections.length === 0;
+  }
   function translate() {
     const t = texts();
     form.querySelectorAll('[data-text]').forEach((node) => {
@@ -45,7 +53,7 @@ export function mountSettings(container, texts) {
     connectionStatus.textContent = connections.length
       ? `${t.asrConnected} ${connections[0].host}`
       : t.asrNotConnected;
-    disconnect.disabled = connections.length === 0;
+    syncControls();
   }
   async function loadConnections() {
     const response = await fetch('/connections');
@@ -56,13 +64,14 @@ export function mountSettings(container, texts) {
       : [];
     translate();
   }
-  /** @param {boolean} busy */
-  function setBusy(busy) {
-    for (const button of form.querySelectorAll('button')) button.disabled = busy;
-    if (!busy) disconnect.disabled = connections.length === 0;
+  /** @param {boolean} value */
+  function setBusy(value) {
+    busy = value;
+    syncControls();
   }
   form.onsubmit = async (event) => {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     status.textContent = texts().asrSaving;
     const token = field('token').value;
@@ -106,6 +115,7 @@ export function mountSettings(container, texts) {
     }
   };
   disconnect.onclick = async () => {
+    if (busy) return;
     setBusy(true);
     try {
       for (const connection of connections) {
@@ -123,12 +133,15 @@ export function mountSettings(container, texts) {
     }
   };
   translate();
-  void Promise.all([readTranscriptionConfig(), loadConnections()])
-    .then(([config]) => {
-      for (const [key, value] of Object.entries(config)) field(key).value = value;
-    })
-    .catch(() => {
+  // 等两项初始读取都结算再允许编辑；失败也不留下能覆盖新草稿的迟到读取。
+  void Promise.allSettled([readTranscriptionConfig(), loadConnections()]).then(([config, list]) => {
+    if (config.status === 'fulfilled') {
+      for (const [key, value] of Object.entries(config.value)) field(key).value = value;
+    }
+    if (config.status === 'rejected' || list.status === 'rejected') {
       status.textContent = texts().asrConfigError;
-    });
+    }
+    setBusy(false);
+  });
   return { translate };
 }

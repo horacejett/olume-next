@@ -20,8 +20,12 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
   let locale = 'en';
   let theme: 'light' | 'dark' = 'light';
   const errors: string[] = [];
-  let config: Record<string, unknown> = {};
+  let config: Record<string, unknown> = { ...asrConfig, model: 'initial-model' };
   let connected = false;
+  let settingsGate: ReturnType<typeof gate> | undefined;
+  let initialKv: ReturnType<typeof gate> | undefined = gate();
+  let disconnectGate: ReturnType<typeof gate> | undefined;
+  const settingsWrites = { save: 0, disconnect: 0, kv: 0 };
   f.asr.token = false;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
@@ -33,19 +37,25 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
           for await (const chunk of req) chunks.push(Buffer.from(chunk));
           const value = JSON.parse(Buffer.concat(chunks).toString());
           if (url.pathname === '/kv') {
+            settingsWrites.kv++;
             expect(JSON.stringify(value)).not.toContain(fakeToken);
             config = value;
           } else {
+            settingsWrites.save++;
             expect(value).toMatchObject({ host: 'asr.example.invalid', token: fakeToken });
+            await settingsGate?.block();
             connected = true;
             f.asr.token = true;
           }
           res.end(JSON.stringify({ ok: true }));
         } else if (req.method === 'DELETE') {
+          settingsWrites.disconnect++;
+          await disconnectGate?.block();
           connected = false;
           f.asr.token = false;
           res.writeHead(204).end();
-        } else
+        } else {
+          if (url.pathname === '/kv') await initialKv?.block();
           res.end(
             JSON.stringify(
               url.pathname === '/kv'
@@ -60,6 +70,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
                   ],
             ),
           );
+        }
         return;
       }
       if (url.pathname === '/app-context' || url.pathname === '/wake') {
@@ -175,6 +186,30 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     await brain.goto(origin + '/__boot__');
     await page.goto(origin + '/main-view.html');
     await page.locator('#empty').waitFor({ state: 'visible' });
+    await initialKv.entered;
+    expect(await page.locator('input[name="model"]').isDisabled()).toBe(true);
+    await page.evaluate(async () => {
+      const form = document.querySelector('form.asr-settings') as HTMLFormElement;
+      await form.onsubmit?.(new SubmitEvent('submit', { cancelable: true }));
+    });
+    locale = 'zh-CN';
+    await page.locator('#refresh').click();
+    await waitIdle();
+    expect(await page.locator('input[name="model"]').isDisabled()).toBe(true);
+    expect(settingsWrites).toEqual({ save: 0, disconnect: 0, kv: 0 });
+    initialKv.release();
+    initialKv = undefined;
+    await page.waitForFunction(
+      () => !document.querySelector<HTMLInputElement>('input[name="model"]')?.disabled,
+    );
+    expect(await page.locator('input[name="model"]').inputValue()).toBe('initial-model');
+    await page.locator('.configuration summary').click();
+    await page.locator('input[name="model"]').fill('user-draft');
+    locale = 'en';
+    await page.locator('#refresh').click();
+    await waitIdle();
+    expect(await page.locator('input[name="model"]').inputValue()).toBe('user-draft');
+    await page.locator('.configuration summary').click();
     const chooser = page.waitForEvent('filechooser');
     await page.locator('#choose').click();
     await (await chooser).setFiles(input);
@@ -229,6 +264,59 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     );
     expect(await page.locator('input[name="token"]').inputValue()).toBe('');
     expect(f.fetchImpl).not.toHaveBeenCalled();
+    settingsGate = gate();
+    await page.locator('input[name="token"]').fill(fakeToken);
+    await page.locator('.asr-settings button[type="submit"]').click();
+    await settingsGate.entered;
+    expect(await page.locator('.disconnect').isDisabled()).toBe(true);
+    expect(await page.locator('.asr-settings button[type="submit"]').isDisabled()).toBe(true);
+    const beforeBlockedSave = { ...settingsWrites };
+    locale = 'zh-CN';
+    await page.locator('#refresh').click();
+    await waitIdle();
+    expect(await page.locator('.disconnect').isDisabled()).toBe(true);
+    await page.evaluate(async () => {
+      const button = document.querySelector('.disconnect') as HTMLButtonElement;
+      const form = document.querySelector('form.asr-settings') as HTMLFormElement;
+      await button.onclick?.(new MouseEvent('click'));
+      await form.onsubmit?.(new SubmitEvent('submit', { cancelable: true }));
+    });
+    expect(settingsWrites).toEqual(beforeBlockedSave);
+    settingsGate.release();
+    await page.waitForFunction(
+      (expected) => document.querySelector('.settings-status')?.textContent === expected,
+      translations['zh-CN'].asrConfigSaved,
+    );
+    settingsGate = undefined;
+    disconnectGate = gate();
+    await page.locator('.disconnect').click();
+    await disconnectGate.entered;
+    const beforeBlockedDisconnect = { ...settingsWrites };
+    locale = 'en';
+    await page.locator('#refresh').click();
+    await waitIdle();
+    expect(await page.locator('.asr-settings button[type="submit"]').isDisabled()).toBe(true);
+    await page.evaluate(async () => {
+      const button = document.querySelector('.disconnect') as HTMLButtonElement;
+      const form = document.querySelector('form.asr-settings') as HTMLFormElement;
+      await form.onsubmit?.(new SubmitEvent('submit', { cancelable: true }));
+      await button.onclick?.(new MouseEvent('click'));
+    });
+    expect(settingsWrites).toEqual(beforeBlockedDisconnect);
+    disconnectGate.release();
+    disconnectGate = undefined;
+    await page.waitForFunction(
+      (expected) => document.querySelector('.settings-status')?.textContent === expected,
+      translations.en.asrNotConnected,
+    );
+    expect(connected).toBe(false);
+    expect(await page.locator('.disconnect').isDisabled()).toBe(true);
+    await page.locator('input[name="token"]').fill(fakeToken);
+    await page.locator('.asr-settings button[type="submit"]').click();
+    await page.waitForFunction(
+      (expected) => document.querySelector('.settings-status')?.textContent === expected,
+      translations.en.asrConfigSaved,
+    );
     await page.screenshot({ path: path.join(output, 'settings.png'), fullPage: true });
     await page.locator('.configuration summary').click();
     await page.locator('#transcribe').click();
