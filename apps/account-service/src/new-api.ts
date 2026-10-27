@@ -33,10 +33,13 @@ const modelSchema = z.object({
 export function createNewApiAdapter(options: {
   baseUrl: string;
   region: Region;
+  tokenNamespace: string;
   fetch?: typeof fetch;
   catalog?: ListModelsResponseV5;
 }): GatewayAdapter {
   const base = options.baseUrl.replace(/\/+$/, "");
+  if (!/^olume-[a-zA-Z0-9-]{1,24}$/.test(options.tokenNamespace))
+    throw new Error("产品令牌命名空间无效");
   const transport = options.fetch ?? fetch;
   const provisionings = new Map<number, Promise<string>>();
 
@@ -106,7 +109,7 @@ export function createNewApiAdapter(options: {
     account: Pick<GatewayAccount, "id" | "cookie">,
     signal?: AbortSignal,
   ): Promise<string> {
-    const name = `olume-next-${createHash("sha256").update(`${options.region}:${account.id}`).digest("hex").slice(0, 20)}`;
+    const name = `${options.tokenNamespace}-${createHash("sha256").update(`${options.region}:${account.id}`).digest("hex").slice(0, 20)}`;
     const list = async () => {
       // 分页有界；不误把其它 token 当作本产品凭据。
       for (let page = 1; page <= 20; page++) {

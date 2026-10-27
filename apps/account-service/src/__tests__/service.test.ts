@@ -46,6 +46,7 @@ function setup() {
   };
   const store = createStateStore();
   const handle = createAccountService({
+    deployment: { id: "gateway-one", url: "https://gateway.example.invalid" },
     publicUrl,
     region: "cn",
     signingKey: new Uint8Array(32).fill(5),
@@ -147,6 +148,88 @@ beforeEach(() => {
 });
 
 describe("独立账户 HTTP 合同", () => {
+  it("显式切换部署保留账户归属，普通登录不按同号 ID 或用户名合并", async () => {
+    const tokens = await service.login();
+    const oldMe = await service.client.getMe(tokens.accessToken);
+    const oldCredentials = await (await service.req(
+      "/api/model-access/credentials", undefined, tokens.accessToken,
+    )).json();
+    const handle = createAccountService({
+      store: service.store, gateway: service.gateway, signingKey: new Uint8Array(32).fill(5),
+      publicUrl, region: "cn",
+      deployment: { id: "gateway-two", url: "https://other.example.invalid" },
+    });
+    const req = (path: string, body?: unknown) => handle(new Request(publicUrl + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { Authorization: `Bearer ${tokens.accessToken}`, "Content-Type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }));
+    expect(await (await req("/api/me")).json()).toEqual(oldMe);
+    expect((await req("/api/model-access/credentials")).status).toBe(409);
+    expect(await (await req("/api/olume/gateway-binding")).json()).toEqual({
+      deploymentId: "gateway-two", binding: null,
+    });
+    const input = {
+      deploymentId: "gateway-two", expectedBindingId: null, username: "test", password: "SYNTHETIC",
+    };
+    expect((await req("/api/olume/gateway-binding", { ...input, deploymentId: "wrong" })).status).toBe(409);
+    const bound = await req("/api/olume/gateway-binding", input);
+    expect(bound.status).toBe(200);
+    expect(await (await req("/api/me")).json()).toEqual(oldMe);
+    const credentials = await (await req("/api/model-access/credentials")).json();
+    expect(credentials.apiKey).not.toBe(oldCredentials.apiKey);
+    expect((await req("/api/olume/gateway-binding", input)).status).toBe(409);
+    expect(Object.keys(service.store.read().accounts)).toHaveLength(1);
+    expect(Object.keys(service.store.read().bindings)).toHaveLength(2);
+  });
+
+  it.each(["cancel", "logout"])("重新绑定在途时 %s，迟到结果不得更新账户", async (action) => {
+    const tokens = await service.login();
+    const before = service.store.read();
+    const binding = Object.values(before.bindings)[0];
+    let started!: () => void;
+    let finish!: () => void;
+    const running = new Promise<void>((resolve) => { started = resolve; });
+    const finished = new Promise<void>((resolve) => { finish = resolve; });
+    vi.mocked(service.gateway.login).mockImplementation(async () => {
+      started();
+      await finished;
+      return { ...account, id: 2 };
+    });
+    const controller = new AbortController();
+    const pending = service.handle(new Request(publicUrl + "/api/olume/gateway-binding", {
+      method: "POST", signal: controller.signal,
+      headers: { Authorization: `Bearer ${tokens.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        deploymentId: "gateway-one", expectedBindingId: binding.id,
+        username: "test", password: "SYNTHETIC",
+      }),
+    }));
+    await running;
+    if (action === "cancel") controller.abort();
+    else await service.client.logout(tokens.accessToken);
+    finish();
+    expect((await pending).status).toBe(action === "cancel" ? 409 : 401);
+    expect(service.store.read().bindings).toEqual(before.bindings);
+  });
+
+  it("个人显示名只写 OLUME，重复登录不覆盖；拒绝未实现的头像合同", async () => {
+    const tokens = await service.login();
+    const patch = (body: unknown) => service.handle(new Request(publicUrl + "/api/me/profile", {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${tokens.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }));
+    expect((await patch({ avatarUrl: "https://example.invalid/avatar" })).status).toBe(400);
+    expect((await patch({ displayName: " \n " })).status).toBe(400);
+    const updated = await patch({ displayName: "我的名称" });
+    expect((await updated.json()).membership.displayName).toBe("我的名称");
+    expect(Object.values(service.store.read().bindings)[0].gateway.displayName).toBe(account.displayName);
+    const again = await service.login();
+    expect((await service.client.getMe(again.accessToken)).membership.displayName).toBe("我的名称");
+    expect((await patch({ displayName: "退出后迟到" })).status).toBe(401);
+  });
+
   it("现有 auth-client 完成 provider → PKCE → me → 模型与推理凭据 → 退出", async () => {
     expect(await service.client.getProviders()).toMatchObject({
       region: "cn",

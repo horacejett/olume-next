@@ -1,0 +1,54 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { privateDirectory, readConfig } from "./config.ts";
+import { emptyState, prepareState } from "./state-migration.ts";
+import { lockDirectory, sealState, unsealState, writeAtomic, writeBackup } from "./store.ts";
+
+function backupPath(value: string | undefined): string {
+  if (!value || !path.isAbsolute(value)) throw new Error("备份路径必须是仓库外的绝对文件路径");
+  return path.join(privateDirectory(path.dirname(value)), path.basename(value));
+}
+
+/** 所有运维动作离线执行；不访问网关，也不尝试清除存活或遗留锁。 */
+export function runOperation(args: string[], env: NodeJS.ProcessEnv) {
+  const [operation, target] = args;
+  if (args.length !== (operation === "check" ? 1 : 2) ||
+      !["check", "backup", "restore"].includes(operation))
+    throw new Error("用法：check | backup <绝对路径> | restore <绝对路径>");
+  const config = readConfig(env);
+  const file = path.join(config.dataDirectory, "state.enc");
+  if (operation === "check") {
+    if (existsSync(path.join(config.dataDirectory, "service.lock")))
+      throw new Error("发现实例锁，请先确认服务已停止，不可自动清锁");
+    const state = existsSync(file) ? unsealState(readFileSync(file), config.storageKey) : emptyState();
+    const prepared = prepareState(state, config);
+    return {
+      operation, status: "ok", mode: "single-instance", schemaVersion: state.version,
+      migrationRequired: state.version !== prepared.version,
+      region: config.region, deploymentId: config.deployment.id,
+      tokenNamespace: config.tokenNamespace, catalogConfigured: !!config.catalog,
+    };
+  }
+  const targetFile = backupPath(target);
+  if (targetFile === file || targetFile === path.join(config.dataDirectory, "service.lock"))
+    throw new Error("备份文件不能覆盖状态或实例锁");
+  const close = lockDirectory(config.dataDirectory);
+  try {
+    if (operation === "backup") {
+      const bytes = readFileSync(file);
+      unsealState(bytes, config.storageKey);
+      writeBackup(targetFile, bytes);
+      return { operation, status: "ok", encrypted: true };
+    }
+    const restored = prepareState(unsealState(readFileSync(targetFile), config.storageKey), config);
+    // 备份可能早于一次退出；恢复不复活旧 access/refresh/inference 凭据。
+    restored.sessions = {};
+    const rollback = existsSync(file)
+      ? path.join(config.dataDirectory, `state.pre-restore-${randomUUID()}.enc`)
+      : undefined;
+    if (rollback) writeBackup(rollback, readFileSync(file));
+    writeAtomic(file, sealState(restored, config.storageKey));
+    return { operation, status: "ok", sessionsRevoked: true, rollbackCreated: !!rollback };
+  } finally { close(); }
+}

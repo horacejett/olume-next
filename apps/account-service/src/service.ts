@@ -3,6 +3,7 @@ import { parseListModelsResponse } from "@cindy/model-providers";
 import {
   ServiceError,
   type GatewayAdapter,
+  type GatewayDeployment,
   type Region,
   type StateStore,
 } from "./contracts.ts";
@@ -20,6 +21,7 @@ interface Authorization {
 }
 interface AuthorizationCode {
   accountId: string;
+  gatewayUserId: number;
   deviceId: string;
   challenge: string;
   expiresAt: number;
@@ -89,6 +91,7 @@ export function createAccountService(options: {
   signingKey: Uint8Array;
   publicUrl: string;
   region: Region;
+  deployment: GatewayDeployment;
   now?: () => number;
 }) {
   const now = options.now ?? Date.now;
@@ -243,12 +246,13 @@ export function createAccountService(options: {
           input.password,
           request.signal,
         );
-        const accountId = await sessions.register(account);
         if (auth.expiresAt <= now() || request.signal.aborted)
           throw new ServiceError("AUTHORIZATION_EXPIRED", 401);
+        const accountId = await sessions.register(account, request.signal);
         const code = secret();
         codes.set(digest(code), {
           accountId,
+          gatewayUserId: account.id,
           deviceId: auth.deviceId,
           challenge: auth.challenge,
           expiresAt: now() + 60_000,
@@ -324,7 +328,7 @@ export function createAccountService(options: {
       codes.delete(key);
       return json({
         status: "ok",
-        ...(await sessions.issue(code.accountId, code.deviceId)),
+        ...(await sessions.issue(code.accountId, code.deviceId, code.gatewayUserId)),
       });
     }
     if (path.startsWith("/gateway/")) {
@@ -332,14 +336,43 @@ export function createAccountService(options: {
         ? bearer(request)
         : (request.headers.get("x-api-key") ?? "");
       if (!key || key.length > 256) throw new ServiceError("UNAUTHORIZED", 401);
-      const { account } = sessions.inference(key);
+      const { gateway } = sessions.inference(key);
       return options.gateway.infer(
-        account.gateway,
+        gateway,
         request,
         path.slice("/gateway".length),
       );
     }
     const { account, session } = await sessions.authenticate(bearer(request));
+    if (route === "GET /api/olume/gateway-binding")
+      return json(sessions.binding(session.id));
+    if (route === "POST /api/olume/gateway-binding") {
+      limit(`binding:${session.accountId}`, 10);
+      const input = z.object({
+        deploymentId: nonempty,
+        expectedBindingId: z.string().uuid().nullable(),
+        username: z.string().trim().min(1).max(128),
+        password: z.string().min(1).max(1024),
+      }).strict().parse(
+        JSON.parse(new TextDecoder().decode(await readBoundedBody(request))),
+      );
+      if (input.deploymentId !== options.deployment.id)
+        throw new ServiceError("GATEWAY_DEPLOYMENT_CHANGED", 409);
+      if ((sessions.binding(session.id).binding?.id ?? null) !== input.expectedBindingId)
+        throw new ServiceError("GATEWAY_BINDING_CHANGED", 409);
+      const gateway = await options.gateway.login(input.username, input.password, request.signal);
+      await sessions.rebind(session.id, input.expectedBindingId, gateway, request.signal);
+      return json(sessions.binding(session.id));
+    }
+    if (route === "PATCH /api/me/profile") {
+      const input = z.object({
+        displayName: z.string().trim().min(1).max(80)
+          .refine((value) => !/[\u0000-\u001f\u007f]/.test(value)),
+      }).strict().parse(
+        JSON.parse(new TextDecoder().decode(await readBoundedBody(request))),
+      );
+      return json({ membership: await sessions.updateDisplayName(session.id, input.displayName) });
+    }
     if (route === "GET /api/me")
       return json({
         membership: account.membership,
@@ -356,6 +389,7 @@ export function createAccountService(options: {
       route === "GET /api/model-access/credentials" ||
       route === "POST /api/model-access/credentials/rotate"
     ) {
+      sessions.gateway(session.id);
       const apiKey =
         request.method === "POST"
           ? await sessions.rotateInference(session.id)
@@ -366,7 +400,7 @@ export function createAccountService(options: {
       if (url.searchParams.get("schemaVersion") !== "5")
         throw new ServiceError("UNSUPPORTED_MODEL_SCHEMA");
       const catalog = await options.gateway.models(
-        account.gateway,
+        sessions.gateway(session.id),
         request.signal,
       );
       if (!parseListModelsResponse(catalog).ok)
@@ -374,7 +408,7 @@ export function createAccountService(options: {
       return json(catalog);
     }
     if (route === "GET /api/olume/usage")
-      return json(await options.gateway.usage(account.gateway, request.signal));
+      return json(await options.gateway.usage(sessions.gateway(session.id), request.signal));
     throw new ServiceError("SERVICE_NOT_CONFIGURED", 404);
   }
 

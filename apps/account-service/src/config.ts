@@ -1,8 +1,10 @@
 import path from "node:path";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { deploymentSchema } from "./state-schema.ts";
 import {
   parseListModelsResponse,
   type ListModelsResponseV5,
@@ -39,12 +41,34 @@ function canonicalDirectory(value: string): string {
   return path.resolve(realpathSync(ancestor), path.relative(ancestor, target));
 }
 
+export function privateDirectory(value: string): string {
+  const directory = canonicalDirectory(value);
+  const repository = realpathSync(fileURLToPath(new URL("../../../", import.meta.url)));
+  const relative = path.relative(repository, directory);
+  if (directory === path.parse(directory).root || directory === os.homedir())
+    throw new Error("请使用独立的账户数据子目录");
+  if (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative))
+    throw new Error("账户数据必须存放于仓库外");
+  return directory;
+}
+
 export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   const publicUrl = serviceUrl(
     env.OLUME_ACCOUNT_PUBLIC_URL,
     "OLUME_ACCOUNT_PUBLIC_URL",
   );
   const gatewayUrl = serviceUrl(env.OLUME_GATEWAY_URL, "OLUME_GATEWAY_URL");
+  const deployment = deploymentSchema.parse({
+    id: env.OLUME_GATEWAY_DEPLOYMENT_ID,
+    url: gatewayUrl,
+  });
+  // issuer 和部署共同隔离产品令牌名，不接管旧产品或另一套账户服务的 Key。
+  const namespaceHash = createHash("sha256")
+    .update(JSON.stringify([publicUrl, deployment.id])).digest("hex").slice(0, 12);
+  const tokenNamespace = `olume-${namespaceHash}`;
+  const legacyGatewayUrl = env.OLUME_ACCOUNT_MIGRATE_V1_FROM
+    ? serviceUrl(env.OLUME_ACCOUNT_MIGRATE_V1_FROM, "OLUME_ACCOUNT_MIGRATE_V1_FROM")
+    : undefined;
   const signingKey = key(
     env.OLUME_ACCOUNT_SIGNING_KEY,
     "OLUME_ACCOUNT_SIGNING_KEY",
@@ -55,25 +79,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   );
   if (signingKey.equals(storageKey)) throw new Error("签名和存储密钥必须不同");
   const region = z.enum(["cn", "global"]).parse(env.OLUME_ACCOUNT_REGION);
-  const dataDirectory = canonicalDirectory(
+  const dataDirectory = privateDirectory(
     env.OLUME_ACCOUNT_DATA_DIR ??
       path.join(os.homedir(), ".olume-account-service", region),
   );
-  const repository = realpathSync(
-    fileURLToPath(new URL("../../../", import.meta.url)),
-  );
-  if (
-    dataDirectory === path.parse(dataDirectory).root ||
-    dataDirectory === os.homedir()
-  )
-    throw new Error("请使用独立的账户数据子目录");
-  const relative = path.relative(repository, dataDirectory);
-  if (
-    !relative.startsWith(`..${path.sep}`) &&
-    relative !== ".." &&
-    !path.isAbsolute(relative)
-  )
-    throw new Error("账户数据必须存放于仓库外");
   const port = z.coerce
     .number()
     .int()
@@ -94,6 +103,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   return {
     publicUrl,
     gatewayUrl,
+    deployment,
+    tokenNamespace,
+    legacyGatewayUrl,
     signingKey,
     storageKey,
     region,

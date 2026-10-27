@@ -6,10 +6,11 @@ import { createAccountService } from "./service.ts";
 
 async function main(): Promise<void> {
   const config = readConfig();
-  const fileStore = openFileStore(config.dataDirectory, config.storageKey);
+  const fileStore = openFileStore(config.dataDirectory, config.storageKey, config);
   const gateway = createNewApiAdapter({
     baseUrl: config.gatewayUrl,
     region: config.region,
+    tokenNamespace: config.tokenNamespace,
     catalog: config.catalog,
   });
   const handle = createAccountService({

@@ -32,11 +32,24 @@ export interface GatewayAdapter {
 
 export interface AccountRecord {
   membership: AuthMembership;
+  region: Region;
+  displayNameSet?: boolean;
+}
+
+export interface GatewayDeployment {
+  id: string;
+  url: string;
+}
+
+export interface GatewayBinding {
+  id: string;
+  accountId: string;
+  deploymentId: string;
   gateway: GatewayAccount;
 }
 
 /** 短期 JWT 仍需查会话记录，退出立即失效；推理令牌不直接使用网关 Key。 */
-export interface SessionRecord {
+export interface LegacySessionRecord {
   id: string;
   accountId: string;
   deviceId: string;
@@ -49,11 +62,29 @@ export interface SessionRecord {
   rotatedTokens?: { accessToken: string; refreshToken: string };
 }
 
-export interface ServiceState {
-  version: 1;
-  accounts: Record<string, AccountRecord>;
-  sessions: Record<string, SessionRecord>;
+export interface SessionRecord extends LegacySessionRecord {
+  bindingId: string;
+  legacySubject?: string;
+  legacyAccessUntil?: number;
 }
+
+/** 仅用于读取既有密文，不允许新事务继续写 V1。 */
+export interface LegacyServiceState {
+  version: 1;
+  accounts: Record<string, { membership: AuthMembership; gateway: GatewayAccount }>;
+  sessions: Record<string, LegacySessionRecord>;
+}
+
+export interface ServiceState {
+  version: 2;
+  accounts: Record<string, AccountRecord>;
+  bindings: Record<string, GatewayBinding>;
+  deployments: Record<string, GatewayDeployment>;
+  sessions: Record<string, SessionRecord>;
+  migratedAt?: number;
+}
+
+export type StoredState = LegacyServiceState | ServiceState;
 
 export interface StateStore {
   read(): ServiceState;
