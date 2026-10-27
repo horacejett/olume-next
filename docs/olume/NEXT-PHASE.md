@@ -119,3 +119,16 @@ B 配置草稿 `68a6814fb1f92cef4896c329304354991a457ff6` 已核实推送，合�
 - A 最终合同复核后已转入 `codex/account-rollout-preflight`，基线 `1a61bfdd0`：复用既有 CLI 准备离线配置/隔离预检、具体服务影响/灰度/观测/回退方案，报告目标 `iterations/account-rollout-preflight.md`。只用合成配置，不读取本机真实 env 或起实际服务；注册/找回/MFA、生产联调依赖仍登记。
 
 总控已串行接上 4 个绑定共享入口，统一根 0.0.16 / 桌面 0.0.10 与文档；最终检查见 ACCEPTANCE，Git 提交与远端 SHA 以实际核验为准。首轮完整 typecheck 发现测试 `.ts` 导入和 8 个不支持的 `ByRoleOptions.exact`；仅改直接 import 的复查仍有服务内部扩展名错误。最终只在 `--noEmit` 检查命令加 `--allowImportingTsExtensions`，保留服务源码与跨包合同测试，删除无效 exact 选项；未放宽 strict、未排除文件或改运行期配置。相关 39 项已复跑通过，完整 typecheck 以最终日志为准。后续会话不再重复应用入口补丁，接续时先读最新 Git 和台账。
+
+### 0.0.17 整合接续（2026-10-28 00:40 后）
+
+- 上一批 `13ce1825b7e4360ee37873fb2420ba4a465c21c6` 已核实主线远端与本地相同，工作区收尾时干净。
+- D 分享接收/二次解析 `b04adde16459af8ed6a400942f2f0e73cb5ca83e` 已推送，合入 `0e886cd0b`；网页落地页仍未实现，不能称完整分享服务。报告 `iterations/share-deep-links.md`。
+- C 生命周期 `a6d6a5bb567bfe62c83d9df15029e2916d61738e` 已推送，合入 `2bcd744ed`；跨账号同 ID 操作复现并修复，75 项定向证据。总控沿真实 callback 继续发现 routine resume 的等待后通知边界需核验，C 在原分支窄范围补查，不以 fake onResumed 代替真实链路结论。
+- B 暂停草稿 `e576c6ae775315eb2e2d347faee558c7c5c904a4` 已推送，合入 `d4d165d46`；报告 `iterations/legacy-schedule-drafts.md`。D 固定该 SHA 复核发现窗口间隔文案与重复摘要开销疑点，已获准从 `d4d165d46` 建 `codex/schedule-draft-review`，证实后仅修 schedule 专用文件/键与回归。
+- B 已从 `d4d165d46` 转入 `codex/legacy-agent-history`，同工作树：旧 Agent 历史只读归档、工具/思考/错误片段保真与明确未支持、附件可验证导入；禁止恢复 SDK/模型/工具或继承执行环境。报告目标 `iterations/legacy-agent-history.md`；不与 D 的 schedule 专用修改重叠。
+- A 预检 `2eea53a2e492d35bbde4b7e4559de90cfa0d932b` 已核实推送并合入 `0f70bef2d`，61 项与账户类型检查通过。A 从该合入点转入 `codex/account-avatar-presets`：核对并补旧 30 款内置头像选择的个人资料持久化服务合同，不放开任意上传、不耦合 Electron、不覆盖未知旧头像；报告目标 `iterations/avatar-presets.md`，客户端接入后续由 C 协同。
+
+本轮收尾：C 后续 `32b31554a4513fe05b6c782f9ed90df9041c265a` 已推送、合入 `54a38ccb7`，在 routine 通知前加现有 scope 守卫，87 项通过；D `1f883614bb7049e15e75df9a14a6d8cebfdfdd7c` 已推送、合入 `d018c10a2`，修复窗口文案和重复摘要，16 项通过。根 0.0.17、desktop 0.0.11、device-link 0.0.1、account-service 0.0.4；总控集中三包类型检查、五语组件 20 场景及门禁通过，详见 ACCEPTANCE，随本批 DCO 提交核验主线远端。
+
+下一轮并行继续：A/C 的头像服务/客户端统一为原 `PATCH /api/me/profile` 的标准 `avatarUrl`（账户 public origin + `/assets/avatars/<30个预设ID>.png`），无新 URI/持久化字段，A 提供固定 PNG GET/HEAD，C 主进程从 ID 构造 URL，任意上传与清除仍关闭；C 分支 `codex/avatar-presets-ui`，基线 `54a38ccb7`。B 继续 Agent 历史。D 从 `d018c10a2` 建 `codex/meeting-transcription`，核对并复用旧 ASR 与既有插件能力开发显式 BYOK 会后转写；不运行真实 ASR/录音，不修改插件基座，若能力不足先交具体补丁/阻点，不伪造已完成。三项报告分别为 avatar-presets / avatar-presets-ui / legacy-agent-history / meeting-transcription，根版本与共享入口继续由总控串行处理。

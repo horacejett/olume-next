@@ -50,6 +50,8 @@
 - 默认监听 `127.0.0.1:8787`；正式环境通过 HTTPS 反向代理暴露。公网 HTTP、带凭据或查询的服务基址、仓库内数据目录均拒绝。
 - 当前限流使用直接连接地址与账户哈希；不信任客户端伪造的转发头。反向代理下需配置边缘限流；单实例内存限流、文件存储和万级会话上限适用于初期联调，不能直接当作多副本生产部署方案。
 
+运维 CLI 的 `preflight <候选配置绝对路径> [参照配置绝对路径]` 可只读核验操作者提供的配置、目录/密钥/issuer/namespace 隔离关系、模型目录和候选状态；不继承进程配置、不扫描旧服务、不读取参照的状态文件。`checked` 仅表示离线检查通过；共享网关额度、反代限流、容量与真实模型仍需独立核验。命令、退出码、实际影响、灰度观察和回退步骤见 [部署准备与预检](iterations/account-rollout-preflight.md)。
+
 ## 本机联调准备（尚未执行真实联调）
 
 1. 将 `apps/account-service/.env.example` 复制到仓库之外，分别生成两把 32 字节密钥，配置独立 origin、目录和对应区域测试网关，显式填写 `OLUME_GATEWAY_DEPLOYMENT_ID`。不要先使用真实用户密码或生产网关来验收。
@@ -64,4 +66,6 @@
 
 ## 验证
 
-`pnpm --filter @olume/account-service exec vitest run --maxWorkers=2 --minWorkers=1` 与 `pnpm --filter @olume/account-service typecheck` 已通过，当前 65 项。测试涵盖 PKCE、CSRF、刷新/撤销、加密持久化/重启、稳定身份/绑定、迁移/备份恢复和网关错误；其中 16 项通过真实生产 Node HTTP 桥、共享 auth-client 与本机假网关，验证登录→目录→SSE、断连取消和凭据恢复。其余使用内存替身，均无生产请求；不等同于部署后或桌面登录验收。
+身份与恢复批次的 `pnpm --filter @olume/account-service exec vitest run --maxWorkers=2 --minWorkers=1` 与类型检查通过，共 65 项。测试涵盖 PKCE、CSRF、刷新/撤销、加密持久化/重启、稳定身份/绑定、迁移/备份恢复和网关错误；其中 16 项通过真实生产 Node HTTP 桥、共享 auth-client 与本机假网关，验证登录→目录→SSE、断连取消和凭据恢复。其余使用内存替身，均无生产请求；不等同于部署后或桌面登录验收。
+
+0.0.4 预检批次新增 12 项，连同原配置/存储/服务/适配器共 61 项定向验证及类型检查通过；包含四个 CLI 子命令的合成 smoke。本批未重跑会监听端口的 HTTP 文件，不能把历史 HTTP 结果称为本次部署验证。精确命令见部署预检报告。

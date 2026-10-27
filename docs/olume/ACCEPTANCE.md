@@ -107,6 +107,32 @@ node scripts/check-dco.mjs --base 79e378558daaeb957095224093026c56c87e4028 --hea
 
 最终完整桌面 typecheck 通过（`0.0.16-desktop-typecheck-verified.log`）；文档合同 10 项、端点、术语、测试卫生门禁（363 个存量基线文件）、DCO 和 diff 检查通过，术语表仍有既有 proposed 提醒。专项分支已精确同步 GitHub，主线随本批 DCO 提交后核验远端。会议插件尚无录音/ASR/总结/大文件；未安装插件、未重启真实桌面、未操作真实数据或生产服务，无真实宿主媒体账本/GC 或跨平台运行证据。
 
+## 0.0.17 调度预演与账号边界（桌面 0.0.11 / 账户 0.0.4 / device-link 0.0.1）
+
+本批已串行整合；上游基线保持 `6e12261af3121a1fc8f56a23481f3b99bb32787c`，旧 OLume 保持 `26227bf615c7ec290e6e65731e0e91adb3d358db`。精确映射、采用方式和失败/修复证据在下列报告，不将合成验证当作真实服务或平台验收。
+
+- [分享深链](iterations/share-deep-links.md)：最终桌面 217 项与共享 36 项通过，上游原始 32 项复现通过；共享包类型检查通过。桌面接收和 providerShareGuest 二次解析接受 OLUME 协议并拒绝旧协议，网页落地页尚未闭环。共享源码仍有 2 条上游既有 ESLint 错误，未伪称该命令通过。
+- [Bot 运行链](iterations/bot-runtime-acceptance.md)：生命周期/恢复/配置等 61 项、精选 IPC 14 项通过；新增 7 个独立场景。修复异步读取/事务后切账号及同 ID Promise 混用。总控沿真实 callback 发现第二处：旧 routine resume 在等待后仍通知当前账号运行体；C 用真实服务/监听器与合成 engine 复现，补一处现有 scope 校验，后续 87 项通过（与先前有重叠）。完整 Agent/工具/Electron/IM 仍未验收。
+- [暂停调度草稿](iterations/legacy-schedule-drafts.md)：85 项含真实 SQLite/虚拟调度时钟，最终新增范围 15 项复跑；旧纯规则 27 项和 runtime 15 项、新调度时区/月末 60 项通过，重复范围不相加。D 定向复核后修复窗口间隔文案与每候选重复 hash 全文件，2 个回归先红后绿、相关 16 项通过；目标 cron/间隔/窗口/次数语义不降格，仍无执行入口。
+- [服务部署预检](iterations/account-rollout-preflight.md)：5 文件/61 项通过，包含 4 个真实 CLI 子命令的合成 smoke；账户包 typecheck 通过。预检仅比较显式配置、检查候选状态，无网络或写入，结果不等于部署授权。实际共享网关额度、反代限流、卷容量与灰度/回退外部条件已逐项列出。
+
+总控在所有本轮修复合入后运行完整 desktop typecheck，一次通过；账户服务及 device-link 类型检查通过。调度最终界面五语 × 双主题 × 宽窄 **20/20**，17.4 秒，已查看 overview 及中文深色窗口规则截图。此预览使用真实组件与合成 IPC，不启动 Electron；原生目录/真实账户/生产数据仍未验证。
+
+```sh
+pnpm --filter desktop typecheck
+pnpm --filter @olume/account-service typecheck
+pnpm --filter @cindy/device-link exec tsc --noEmit
+pnpm ui:check --page legacy-olume-import --case legacy-schedule-flow,legacy-schedule-narrow --theme all --locale all --engine chromium
+pnpm check:dev-docs
+pnpm check:endpoints
+pnpm check:i18n-glossary
+GITHUB_BASE_REF=codex/olume-foundation node scripts/check-test-hygiene.mjs
+node scripts/check-dco.mjs --base 13ce1825b7e4360ee37873fb2420ba4a465c21c6 --head HEAD
+git diff --check
+```
+
+文档合同 10 项、端点、术语、卫生门禁 363 个存量文件、DCO 及 diff 检查通过；既有术语提醒保留。code-simplifier 复核沿用原身份守卫、资料/迁移存储和 CLI，只增加必要参数、scope 校验、单次摘要和展示分支。未进行源码全包构建、安装/签名、真实服务或跨平台实机验收，不把以上测试计数相加成整仓通过。
+
 ## 待推进
 
 - [x] 桌面主要品牌、默认伙伴、登录/分享/更新器/DMG 资产与对外入口覆盖审计。
