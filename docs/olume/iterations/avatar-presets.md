@@ -78,3 +78,56 @@ git diff --check
 - 显式保存的是标准绝对 URL；服务域名变更不自动重写已有头像。服务未部署或离线且无浏览器图片缓存时，现有 UI 可回落首字母；本批不增加离线图片缓存承诺。
 - 无 schema 迁移。回退服务代码后已有 URL 字段仍可由旧 schema 读取，旧 PATCH 会再次拒绝头像；若一并移除静态路由则图片显示失效。回退需保留固定资源路由或恢复本批服务，并关闭客户端预设入口；不批量清空/重写用户头像。
 - 未启动桌面/服务监听、未读取凭据或真实用户数据、未安装依赖、未访问外网、未部署。macOS 合成测试和 tsx 资源路径已运行；Windows/Linux 只静态核对标准 Node API、`new URL(..., import.meta.url)` 及无 Shell/平台路径分支，未实机或 CI 验证。桌面截图、生产跨登录、反向代理缓存、实际发布包和移动端仍未验证。
+
+## 后续合同复核与 loopback 补验（2026-10-28）
+
+总控在服务提交 `67de474d6118e2ec8cb3b59c91772239b81e8ece` 后授权复用现有假网关 fixture 做真实 loopback HTTP 验证，并只读审 C 当前工作树。本节补充前面的历史验证边界；未连接生产或外网。
+
+### 真实 HTTP 入口
+
+仅修改既有 `src/__tests__/http.test.ts`：复用 `setup()` 的随机 `127.0.0.1` 端口、生产 `createAccountHttpServer`、真实 `CindyAuthClient` 和 New API adapter 的假网关，没有第二套服务测试框架。增加 2 个测试：
+
+1. 浏览器授权/PKCE 登录 → 注入合成未知旧头像 → 改名保持旧值 → 名称与预设一起 PATCH → 公共 GET PNG 与 HEAD → refresh → 另一设备重新登录/GET me，membership 身份与头像一致。检查 PNG 签名、尺寸、Content-Length 和缓存头；资料及资源操作不发网关管理或推理请求。
+2. 未知预设 URL、其他 origin 的头像 URL 分别 400；跨 Origin PATCH 为 403。每次错误后真实 GET me 验证名称与旧自定义头像均未部分改变；没有网关副作用。
+
+```sh
+pnpm --dir apps/account-service exec vitest run src/__tests__/http.test.ts --maxWorkers=2 --no-cache
+pnpm --dir apps/account-service run typecheck
+git diff --check
+```
+
+**18 项 HTTP 测试通过**（原 16 + 新 2），服务 typecheck 和 diff 检查通过。此前 93 项为另一次执行，未重复跑作本次全套结果。应用仅在测试生命周期内监听 loopback 并关闭；没有启动实际桌面或部署服务。code-simplifier 复核后保留原 fixture，只增加必要的 PATCH helper 和合成状态引用，无生产代码变化。
+
+### C 客户端只读复核
+
+审阅 worktree `cloud-capabilities`、分支 `codex/avatar-presets-ui`，HEAD `54a38ccb7458ef179d9409b0889ca65e6a9c0a30` 上的未提交修改。检查期间下列 8 文件内容未变化；最终 C 提交仍需按实际 SHA 复核，不能把当前检查当作对未来提交的确认。
+
+| 文件（相对于 C worktree） | SHA-256 |
+| --- | --- |
+| `apps/desktop/src/main/profileEdit.ts` | `2fc0b8b28e8e82acd1585bb674f1d395e85aef246bd199f66da076b9cc6bd74d` |
+| `apps/desktop/src/main/authManager.ts` | `54aea5b641544162e23413177e0f7693657fa139ef9e5c80d831e37fe2117b86` |
+| `apps/desktop/src/main/appCapabilities.ts` | `897c38cf82d41839b72bda413757e672dc0960498e14ec5bc11355d466b46a29` |
+| `apps/desktop/src/shared/presetAvatarIds.ts` | `7c7a6dc751001d2f208120b156a731078a350df803cf2c9477b78eaf649a4968` |
+| `apps/desktop/src/shared/profileAvatarPreset.ts` | `baef77e6c670b00e47d43f65a2e9fd4dba0cfad6c4027bbfc091a28d95b8672b` |
+| `apps/desktop/src/renderer/components/settings/ProfileEditDialog.tsx` | `016546756785cbc45c411f685eb6b973aa6a94ba65c2d1c165c42b3191d624f1` |
+| `apps/desktop/src/renderer/components/settings/ProfileAvatarPresetPicker.tsx` | `bc60c89e1a2611df27632f9d4238ab456efccaf64e2dbf9566fabb12f63c003d` |
+| `docs/olume/iterations/avatar-presets-integration.patch` | `71d07c0790d078d9b9131d88df0ed23b66bdcff00269fbeb9d1e0e234b952d2f` |
+
+已确认：renderer 仅提交 ID；main 从相同 30 项白名单构造配置 origin 的标准 URL，authManager 再校验 URL；preset 能力独立于上传/清除；两字段合为一次 PATCH；无头像修改保留旧值；UI 失败保留草稿；预填 scope、保存前后 scope/epoch、owner pending 关闭及旧响应代次保护存在。preload/vite-env 的集成 patch `git apply --check` 通过，未实际应用。URL 获取的 `getClientEndpoint` 与 `authServerUrl` 均消费已激活的会话 realm，未发现桌面直接依赖网关。
+
+在 C 工作树复用原测试（不改其源码）：
+
+```sh
+pnpm --dir apps/desktop exec vitest run \
+  src/main/__tests__/authProfileUpdate.test.ts src/main/__tests__/profileEdit.test.ts \
+  src/shared/__tests__/profileAvatarPreset.test.ts \
+  src/renderer/components/settings/__tests__/ProfileEditDialog.avatarCrop.test.tsx \
+  --maxWorkers=2 --no-cache
+git apply --check docs/olume/iterations/avatar-presets-integration.patch
+```
+
+**4 文件 / 134 项通过**（23 + 79 + 15 + 17）。jsdom 的原 Canvas 未实现提示仍存在；不代表实际图片渲染或 Electron 验收。未执行全桌面 typecheck，公共声明整合和类型检查仍由总控负责。
+
+**开放问题 A-AV-01 / P2（需 C 修复）：显式头像写入的回传值未核验。** `authManager.ts:4486–4495` 只校验 membership 基础结构和 id；当请求 `{displayName:'After',avatarUrl:'…/notionists-aria.png'}` 收到 200 + 合法 membership，但 avatarUrl 缺失、为 null 或为 `notionists-milo.png` 时，都返回 `ok:true`、写缓存 1 次、广播 1 次。分别导致继续展示旧图、清空旧图、显示未选择的图，同时弹窗视为保存成功。该失败响应兼容边界不符合本次显式保存合同。
+
+复现从上述 SHA 的实际 `apiFetch/getServerProfile/updateServerProfile`、membership schema 和实际预设 URL 函数抽取执行，仅网络/缓存/广播注入合成桩；过程脚本 `.codex-audit/avatar-response-review.cjs` 未作为唯一证据，本节已记录可重现输入/结果。建议在写入缓存前，仅对请求明确提供的 avatarUrl 校验响应值等于提交值，不符返回 `INVALID_RESPONSE`，保留旧缓存及 UI 草稿。纯改名时仍允许缺省头像回退，不能为修复而清空历史头像。已向总控报告，未修改 C 文件；上面 134 项当前测试没有覆盖该缺口。

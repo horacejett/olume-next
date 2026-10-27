@@ -188,12 +188,13 @@ async function setup() {
   const service = createAccountHttpServer(httpOptions);
   const publicUrl = await listen(service);
   httpOptions.publicUrl = publicUrl;
+  const store = createStateStore();
   const handle = createAccountService({
     deployment: { id: "gateway-one", url: "https://gateway.example.invalid" },
     publicUrl,
     region: "cn",
     signingKey: new Uint8Array(32).fill(11),
-    store: createStateStore(),
+    store,
     gateway: createNewApiAdapter({ tokenNamespace: "olume-next", baseUrl: gatewayUrl, region: "cn", catalog }),
     now: () => time,
   });
@@ -262,7 +263,15 @@ async function setup() {
     },
     signal,
   );
+  const patchProfile = (token: string, patch: unknown, origin = publicUrl) =>
+    fetch(publicUrl + "/api/me/profile", {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify(patch),
+    });
   return {
+    store,
+    patchProfile,
     users,
     login,
     req,
@@ -292,6 +301,64 @@ async function expectError(response: Response, status: number, code: string) {
 }
 
 describe("账户服务真实 HTTP 离线闭环", () => {
+  it("个人头像经真实 HTTP 保存和读取；未知旧头像保留到主动选择，刷新与重登恢复预设", async () => {
+    const app = await setup();
+    const first = await app.login();
+    const priorAvatar = "future-avatar:synthetic-unknown";
+    await app.store.transaction((state) => {
+      Object.values(state.accounts)[0].membership.avatarUrl = priorAvatar;
+    });
+    const managementBefore = [...app.managementRequests];
+    const renamed = await app.patchProfile(first.tokens.accessToken, { displayName: "保留原头像" });
+    expect(renamed.status).toBe(200);
+    expect((await renamed.json()).membership.avatarUrl).toBe(priorAvatar);
+    expect((await first.auth.getMe(first.tokens.accessToken)).membership.avatarUrl).toBe(priorAvatar);
+
+    const avatarUrl = app.publicUrl + "/assets/avatars/notionists-aria.png";
+    const saved = await app.patchProfile(first.tokens.accessToken, { displayName: "个人名称", avatarUrl });
+    expect(saved.status).toBe(200);
+    const expected = { ...first.tokens.membership, displayName: "个人名称", avatarUrl };
+    expect((await saved.json()).membership).toEqual(expected);
+    const image = await fetch(avatarUrl);
+    expect(image.status).toBe(200);
+    expect(image.headers.get("content-type")).toBe("image/png");
+    expect(image.headers.get("cache-control")).toBe("public, max-age=86400");
+    expect(image.headers.get("set-cookie")).toBeNull();
+    const bytes = Buffer.from(await image.arrayBuffer());
+    expect(bytes.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    expect(Number(image.headers.get("content-length"))).toBe(bytes.length);
+    expect(bytes.readUInt32BE(16)).toBe(256);
+    const head = await fetch(avatarUrl, { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+    expect((await first.auth.refresh(first.tokens.refreshToken)).membership).toEqual(expected);
+    expect(app.managementRequests).toEqual(managementBefore);
+    expect(app.calls()).toBe(0);
+    const second = await app.login("alice", "desktop-two");
+    expect(second.tokens.membership).toEqual(expected);
+    expect((await second.auth.getMe(second.tokens.accessToken)).membership).toEqual(expected);
+  });
+
+  it("真实 HTTP 拒绝未知预设、其他 origin 的头像和跨域 PATCH，显示名与原头像均不部分改变", async () => {
+    const app = await setup();
+    const account = await app.login();
+    await app.store.transaction((state) => {
+      Object.values(state.accounts)[0].membership.avatarUrl = "https://custom.invalid/synthetic.png";
+    });
+    const before = (await account.auth.getMe(account.tokens.accessToken)).membership;
+    const managementBefore = [...app.managementRequests];
+    for (const avatarUrl of [app.publicUrl + "/assets/avatars/unknown.png", "https://other.invalid/assets/avatars/notionists-aria.png"]) {
+      await expectError(await app.patchProfile(account.tokens.accessToken, { displayName: "不能部分改名", avatarUrl }), 400, "INVALID_REQUEST");
+      expect((await account.auth.getMe(account.tokens.accessToken)).membership).toEqual(before);
+    }
+    await expectError(await app.patchProfile(account.tokens.accessToken, {
+      displayName: "不能跨域改名", avatarUrl: app.publicUrl + "/assets/avatars/notionists-aria.png",
+    }, "https://other.invalid"), 403, "ORIGIN_REJECTED");
+    expect((await account.auth.getMe(account.tokens.accessToken)).membership).toEqual(before);
+    expect(app.managementRequests).toEqual(managementBefore);
+    expect(app.calls()).toBe(0);
+  });
+
   it("登录、专属 Key provision 和重新绑定不删除或修改假网关的旧产品令牌/会话/额度", async () => {
     const app = await setup();
     const before = structuredClone(app.legacy);
