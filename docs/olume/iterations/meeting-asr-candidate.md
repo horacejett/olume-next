@@ -6,6 +6,7 @@
 
 - 总控裁定不采用 A（插件直接使用 network 执行 ASR），允许准备 B 的独立、可审查代码及 DCO 提交/推送。授权不包含基座合入、上线、真实凭据/费用或 Electron 启动。
 - 分支 `codex/meeting-asr-candidate` 从 `e8c3fcbe52e111889e1e007866832d53c6ed531d` 创建；合同探针 `4a0d73b2ef8b6d2de50465746be5572fdbaec7e9` 在本分支的 cherry-pick 为 `6d4664a9112d1fb4508eb2ed4ade04402648b418`。未改主线或旧工作树。
+- 首个候选实现：`0f1183144516328a9a1554d3cfbae8bf9f2e6819`；技能测试路径修复独立提交 `eefd4ea92dc01f8498f139e87958aefdfb514fcd`（仅一个测试文件，便于单独挑取）；设置竞态修复为独立提交 `c6ec8a624`（仅设置组件与真实 DOM 预览测试）。本报告补充另成文档提交。
 - 旧 OLume 固定 `26227bf615c7ec290e6e65731e0e91adb3d358db`，Apache-2.0；Cindy 固定 tag `v0.1.115`、commit `6e12261af3121a1fc8f56a23481f3b99bb32787c`，Apache-2.0。完整入口、IPC、服务、存储、生命周期与打包基线见 [前期核验](meeting-transcription.md)，该报告保留当时的 blocked 状态，不改写历史。
 - 未安装依赖；使用现有 Node 22.22.3 / pnpm 10.33.2。仅合成 WAV、无效 token、`.invalid` 域名、fake HTTP、真实临时 Library SQLite、虚拟时间和组件 Chromium。没有读取旧用户数据或真实录音。
 
@@ -65,10 +66,19 @@
 | Host 与批准兼容 | 在 `apps/desktop` 执行下方命令：**323/323，8 文件**；新统一槽 16、Cindy 入口 132、网络 131、receipt/consent 44 |
 | 插件类型 | `pnpm exec tsc -p plugins/olume-meetings/.tests/tsconfig.json`：通过；严格 JS/declarations 检查，不代替 desktop 全包类型 |
 | 新增运行代码与测试 lint | `pnpm exec eslint --config plugins/olume-meetings/.tests/eslint.config.mjs ...`：通过；具体覆盖 Host audio 模块/测试、插件 JS、ASR fixture/测试、预览及 runner |
-| 作者合同随包 | 在 `apps/desktop`：`pnpm exec vitest run src/main/maker-host/__tests__/built-in-skills.test.ts -t 'ships the plugin creator' --maxWorkers=2`：**1/1，43 skipped**；实际 materialization、全部 reference 与 FORGE_GUIDE 字节一致 |
+| 作者合同与技能升级回归 | 在 `apps/desktop`：`pnpm exec vitest run src/main/maker-host/__tests__/built-in-skills.test.ts --maxWorkers=2`：**44/44**；实际 materialization、全部 reference 与 FORGE_GUIDE 字节一致；旧测试路径修复及前后对照见下 |
 | Chromium 可重复组件验收 | `node plugins/olume-meetings/.preview/run.mjs --engine chromium`：**1/1**；实际引擎 **Chromium 148.0.7778.96 / darwin**。五语 en/zh-CN/zh-TW/ja/ko × light/dark × 1280/520；共 25 张截图加 overview |
 | 完整 desktop typecheck | 总控确认 A 构建退出后错峰运行 `pnpm --filter desktop typecheck`：**通过，退出码 0**（01:58 完成）。本次共享类型位于 desktop，`packages/plugin-protocol` 无改动；未运行候选源码 bundle |
 | code-simplifier 复核 | 状态标签/错误与逐字稿展示拆入 `transcript-view.js`，设置页与主页面共用 `settings-form.js`；无顺带框架重构。复核修复完成与取消竞态、有限回执缓存满时的重复请求 |
+
+## 交叉审查与设置竞态关闭
+
+- 专项 A 锁定 `0f1183144516328a9a1554d3cfbae8bf9f2e6819` 的 Host 审查，正式证据提交 `34b2eac3ac75794f14fb83e2ca9151e8dca335a2`，路径 `docs/olume/iterations/meeting-asr-review.md`。8 项真实生产接线摘取检查 + 11 项插件持久化检查通过，在该范围未发现新增可复现 Host 缺陷；并非完整 Electron / 真实服务验收。后续设置修复不改这六个核心 Host/持久化文件。
+- 专项 C 复现 P2：保存同域新 token 期间，`loadConnections` → `translate` 提前启用断开按钮；断开完成后在途保存可重新建连。总控补充初始 KV 慢响应无条件覆盖草稿的同组件边界。
+- 修复使用单一 busy 状态覆盖初始化、保存、断开。所有输入与按钮都从该状态派生；翻译与回查只同步显示，不提前解锁。`onsubmit` / `disconnect.onclick` 各自检查操作闸，直接触发处理器也不能并发。初始化用 `Promise.allSettled` 等所有读取结束才回填并开放编辑；失败时也不会遗留一项晚到的初始化读取覆盖新草稿。没有新增框架、全局状态或宿主协议。
+- 真实页面与 DOM 回归增加：延迟 KV 时提交零写入；初始和编辑后的语言刷新；保存中刷新语言并直接触发 submit/disconnect，零额外写入；断开中刷新语言并直接触发 submit/disconnect，零额外保存或重复断开；释放延迟请求后最终仍断开，之后用户明确重连才保存。异步操作以 gate 控制，不用随机等待猜测顺序。
+- `node plugins/olume-meetings/.preview/run.mjs --engine chromium`：修复后 **1/1 通过**，Chromium 148.0.7778.96，原归档/播放/转写/取消/恢复和五语 × 双主题 × 双尺寸场景同轮通过。插件严格 JS 类型与设置组件/预览 ESLint 通过。按总控安排，纯 JS 修复未重复整桌面 typecheck；Host 与共享类型仍是此前已完整检查的版本。
+- 专项 C 已按 `c6ec8a624081e23afcc5778f7ed9b4c4b4022524` 独立 DOM 复验并关闭两项 P2；正式报告提交 `09379b401d61d9088d917a53b9f84224058270eb`，路径 `docs/olume/iterations/meeting-asr-ui-review.md`，保留原始发现和修复后证据。两份交叉审查均不构成基座合入批准。
 
 宿主命令（`apps/desktop`）：
 
@@ -87,6 +97,8 @@ pnpm exec vitest run \
 截图/过程日志位于 `.codex-audit/meeting-asr-candidate/`，不入 Git。已目视核对中文主页面、英文设置页，布局、内容与时间戳可读；截图不代表宿主协议或真实服务实测。正式证据是本报告及可重复测试源码。
 
 额外运行 `built-in-skills.test.ts` 全部 44 项时，首次有 27 项失败：1 项为新增独立参考页未进入旧 Forge guide 的本次问题，已将合同并入既有 runtime 章节并单独复验通过；其余 26 项是测试硬编码 `appData/Cindy/shared-system-skills`，现有产品路径为 `appData/OLUMENext/shared-system-skills`。测试文件与路径实现相对基线 e8 未改，候选 `built-in-skills.ts` 仅改 bundle version；**这是静态归因，未运行完整基线副本对照**。不把这组失败忽略或算成通过，路径断言整理由主线处理。
+
+02:04 后续对照：在上述候选上完整重跑技能测试，确认 **18 pass / 26 fail**；再仅替换测试文件内 20 处 `'Cindy'` 目录字面量为现有生产代码 `sharedBuiltInSkillsRoot()` 使用的 `'OLUMENext'`，完整重跑得到 **44 pass / 0 fail**。补丁只改测试断言/fixture 路径，没有改产品目录、迁移、链接、批准记录或技能投影；单独 DCO 提交，供总控独立审阅/挑取。JSON 前后结果留于 `.codex-audit/meeting-asr-candidate/skills-before.json` / `skills-after.json`。先前静态归因现已有最小补丁的行为对照证据；完整基线副本仍未另跑。
 
 扩展到所有触及宿主文件的 ESLint 未全绿：`cindySlot.test.ts` 6 项、`index.ts` 13 项、`built-in-skills.ts` 1 项，共 20 项。用 ESLint API 对 `git show e8c3fcbe52e111889e1e007866832d53c6ed531d:<file>` 的源码执行相同配置 `lintText`，并与当前 `lintFiles` 比较，三文件的错误数量及 `ruleId + message` 集合完全相同；没有新增 lint 错误。候选新增模块、插件与新测试的定向 lint 已通过，不把存量错误顺带改成框架修复。
 
