@@ -227,6 +227,12 @@ code-simplifier 复核保留 KDF、页面、认证、串行事务的现有分工
 
 `pnpm check:dev-docs` 10 项、改动文档本地链接与 `git diff --check` 通过。仅文档及根版本变化，无受影响应用代码，不重复 typecheck；没有读取凭据/真实用户数据、登录生产、使用模型/ASR/IM、部署或运行手机/Electron。
 
+## 0.0.25 演示方案评估证据
+
+[临时演示评估](DEMO-CLOUD-FEASIBILITY-2026-10-28.md) 固定主线 `b83af83a0`，公开读取两区 `/api/auth/providers`、CDN `/endpoint.json`（均 200）及未认证的 `/api/device-link/devices`（均 401）。4 个公开配置响应通过当前 `providerConfigSchema` / `parseClientEndpointManifest`，不等于已登录、已取得额度或手机连接通过。原同账号传输、桌面控制/捕获与共享 ICE 文件相对底座未变；分享 scheme 差异单独保留。
+
+本轮 `pnpm check:dev-docs` 10 项、本地 Markdown 路径与 `git diff --check` 通过。仅文档/根版本变更，无受影响产品代码，不重复类型检查；没有启动开发分支、Electron/手机、认证会话或收费调用。官方条款事实与未确定的服务使用范围见报告，不标记为已获得白标服务授权。
+
 ## 待推进
 
 本夜验证偏差（2026-10-28）：头像专项两次 `ui:check` 使用默认引擎，实际 summary 为 `electron`，分别是 `cloud-service-availability-cPIDR0` 的 20 个预设场景和 `changed-Qpqc97` 的改动检查。这是隔离的合成组件运行器，没有启动产品应用或加载真实用户 profile，但仍超出本夜“不自行启动 Electron”的约定。总控已要求各专项后续显式选择 Chromium，补充根规则；不以补跑或修改报告抹去此次事实。独立 loopback/CSP 检查使用 Chromium。
