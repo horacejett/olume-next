@@ -219,6 +219,14 @@ code-simplifier 复核保留 KDF、页面、认证、串行事务的现有分工
 
 仅更新长期规则、用户说明、D15/U01 与升级流程及根版本，不修改产品源码、依赖或上游基线。`pnpm check:dev-docs` 10 项及 `git diff --check` 均通过；无受影响代码包，不重复 typecheck、业务测试或实机。0.0.22 的实现验收仍为前述历史证据，不记作本批重跑。
 
+## 0.0.24 云服务与手机连接只读核验
+
+[核验报告](CLOUD-SERVICE-AUDIT-2026-10-28.md) 固定本地 `e293ac6e1` 与公开上游 `2ef024d78443011b2fbf7e4b601d3c703a5b3ceb`，不合并上游。源码核对覆盖随包端点、桌面能力、账户路由、移动 auth/device-link/WebRTC/文件/推送及 Android 原生凭据目录；明确代码实现、配置启用与线上验证的区别。
+
+本次执行 `pnpm --filter @cindy/maker-shared exec vitest run src/__tests__/olumeBundledEndpoints.test.ts --maxWorkers=1 --minWorkers=1`，3/3 通过；`pnpm check:endpoints` 通过，但脚本不覆盖 Kotlin 原生地址，缺口已登记 N01/R02。公开网址仅 GET/HEAD：两个既有 API 首页 200，不证明业务正常；两个官网在本环境未证实可达。手机源码与许可证通过官方 GitHub 固定 ref 核验。
+
+`pnpm check:dev-docs` 10 项、改动文档本地链接与 `git diff --check` 通过。仅文档及根版本变化，无受影响应用代码，不重复 typecheck；没有读取凭据/真实用户数据、登录生产、使用模型/ASR/IM、部署或运行手机/Electron。
+
 ## 待推进
 
 本夜验证偏差（2026-10-28）：头像专项两次 `ui:check` 使用默认引擎，实际 summary 为 `electron`，分别是 `cloud-service-availability-cPIDR0` 的 20 个预设场景和 `changed-Qpqc97` 的改动检查。这是隔离的合成组件运行器，没有启动产品应用或加载真实用户 profile，但仍超出本夜“不自行启动 Electron”的约定。总控已要求各专项后续显式选择 Chromium，补充根规则；不以补跑或修改报告抹去此次事实。独立 loopback/CSP 检查使用 Chromium。
