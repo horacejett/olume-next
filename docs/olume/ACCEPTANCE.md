@@ -180,6 +180,10 @@ git diff --check
 
 四个专项约 02:24 因使用额度耗尽中断，主线仍为 0.0.19。身份修复 `147932211` 的 113 项测试及账户类型检查通过，但仅本地提交、未合入/推送；后续密码实现未提交。正式暂停重建的最终定向回归 232 项通过，Chromium 20 场景中 12 通过、8 个窄窗口失败，且最终代码尚未提交，不能以较早检查覆盖。ASR 候选已推送但未通过基座合入门。证据、未验证项和下一步见 [夜间工作核验](NIGHT-REVIEW-2026-10-28.md)。本次只核对和更新文档，没有重新运行产品类型、业务测试或应用。
 
+## 0.0.20 中断项恢复：固定登录身份
+
+原提交 `1479322116bfcb1f8cdc3c73bbb6e0769a61fdc9` 经源码审查，合入 `b5e804072`。主线执行 `pnpm --filter @olume/account-service typecheck` 退出 0，`pnpm --filter @olume/account-service test` 为 7 文件 / 113 项通过，覆盖原身份、换绑、跨设备会话、V1/V2 迁移和失败回退。结果日志 `.codex-audit/account-identity-resume-tests.log`，只含合成数据。未重跑不受影响的桌面或启动真实应用；独立密码及暂停调度尚不在本批完成范围。code-simplifier 复核保留清楚的身份/模型边界，无额外重构。
+
 ## 待推进
 
 本夜验证偏差（2026-10-28）：头像专项两次 `ui:check` 使用默认引擎，实际 summary 为 `electron`，分别是 `cloud-service-availability-cPIDR0` 的 20 个预设场景和 `changed-Qpqc97` 的改动检查。这是隔离的合成组件运行器，没有启动产品应用或加载真实用户 profile，但仍超出本夜“不自行启动 Electron”的约定。总控已要求各专项后续显式选择 Chromium，补充根规则；不以补跑或修改报告抹去此次事实。独立 loopback/CSP 检查使用 Chromium。
