@@ -97,3 +97,26 @@ pnpm --filter @cindy/device-link exec vitest run src/__tests__/client.test.ts sr
 - 真实云数据/账号标识/余额/任务 ID 不进入 Git。没有部署、打包发布或生产修改。
 
 0.0.10 标准入口再次返回 ready，登录、伙伴/群聊、合成附件历史与插件安装保留；空心跳/CDN Invalid URL 均为 0。Art 测试后停用，内置图像仍可用。
+
+## 0.0.11 macOS DMG（2026-10-29）
+
+维护者要求打 macOS DMG。沿用已验收中国大陆演示分支，当前宿主为 Apple Silicon，仅制作 ARM64：
+
+- 源码：`e17dcf838500c82af8f5225c16c26dcee531f804`；Electron `42.11.12`、应用 `0.0.11`、Bundle ID `com.olume.next.cn`。本条之后的文档提交不改变包内源码。
+- 产物：`apps/desktop/release/artifacts/cn/0.0.11/darwin-arm64/OLUME-0.0.11-cn-arm64.dmg`；元数据同目录 `build-info.json`，另复制到维护者下载目录。
+- 大小：`236031296` 字节；SHA-256：`bf640b1066ae9c74e244dc01a753ad31f40a1dc407ddf63b258c648774725502`，下载目录副本校验一致。
+- 包内为 `OLUMENextCN.app`（显示名 OLUME）与指向 `/Applications` 的快捷入口。应用使用既有 `writeMacEntitlements` / `adhocSignMacApp` 做 ad-hoc 本地签名，未做 Developer ID 公证；未制作 Intel、Windows 或 Linux 包。
+
+构建使用既有 `pnpm --dir apps/desktop package --platform darwin --arch arm64`，环境由 `desktopClientBuildEnv({allowEnvOverride:false,authRegion:'cn'})` 生成，并设置 `APP_VERSION=0.0.11`、`CINDY_AUTH_REGION=cn`、`NODE_ENV=production`、空 `XDT_LOG_UPLOAD_TARGET` 与空 `CINDY_WEBAUTHN_APPLE_TEAM_ID`。原生工具、全部生产 Vite 目标、原生依赖及第三方声明均经 Forge 正常生成；未更换依赖版本。TapDB、应用更新/热更维持关闭，未上传发布服务。
+
+首次打包因 node-gyp 下载头文件连接超时失败；从 Electron 官方 `www.electronjs.org/headers/v42.11.12/` 获取 tarball 与 `SHASUMS256.txt`，SHA-256 `8794961c57530942cbad83da5264f3e6076d7ef9920bddfa9c584353bb90ab2a` 核对一致，使用 node-gyp `install --target=42.11.12 --tarball=… --devdir=~/.electron-gyp --ensure` 填充缓存后重跑通过。
+
+验证结果：
+
+- `XDT_MIGRATION_BASE_REF=390e92f0c793091780f4475128237a8fd1e0653d pnpm --dir apps/desktop db:validate`：6 步通过，130 条迁移、45 个 CommonJS 配套脚本。默认本地 main 已前进到 `88e9cfbbb1` 并新增 0130–0133，对旧演示分支默认检查会报告这四项缺失；本次明确以原演示基线复查，未复制、改写主线迁移，也不宣称是新版主线安装包。
+- `verifyPackagedDrizzle`：包内迁移 SQL、journal 与配套脚本完整。`codesign --verify --deep --strict`：应用及挂载后的副本通过；`lipo -archs` 为 `arm64`。
+- `node scripts/smoke-packaged.mjs --platform=darwin --arch=arm64 --app-name=OLUMENextCN`（desktop 目录）：临时 userData 启动退出码 0；`ok=true`、`schema_version=129`、sessions/messages 为 0、migration_meta 为 6；测试目录由脚本清理，未操作演示账号。
+- ASAR 核对：版本及 sourceCommit 一致；浅色圆环 SHA-256 与旧版原图一致；未包含 `.env`、日志、`.git` 或 `.codex-audit`。
+- `hdiutil create -format UDZO -imagekey zlib-level=9` 生成 DMG；`hdiutil verify`、只读挂载、Applications 链接、架构与签名复查通过；随后卸载。
+
+日志保存在忽略目录 `.codex-audit/dmg-*`；DMG 与构建产物不提交 Git。本次为打包与启动验收，未重新执行登录/模型付费请求或把应用安装到 `/Applications`。
