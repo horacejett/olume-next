@@ -184,6 +184,20 @@ git diff --check
 
 原提交 `1479322116bfcb1f8cdc3c73bbb6e0769a61fdc9` 经源码审查，合入 `b5e804072`。主线执行 `pnpm --filter @olume/account-service typecheck` 退出 0，`pnpm --filter @olume/account-service test` 为 7 文件 / 113 项通过，覆盖原身份、换绑、跨设备会话、V1/V2 迁移和失败回退。结果日志 `.codex-audit/account-identity-resume-tests.log`，只含合成数据。未重跑不受影响的桌面或启动真实应用；独立密码及暂停调度尚不在本批完成范围。code-simplifier 复核保留清楚的身份/模型边界，无额外重构。
 
+## 0.0.21 中断项恢复：正式暂停调度
+
+B `a5cbff8629afac24888bcba771a05a8da404a97a` 合入为 `9087b0533`。实现及映射见 [暂停调度](iterations/legacy-paused-schedules.md)，C/D 报告分别合入 `a4cedbb44` / `4b88d84b3`，见 [UI 审查](iterations/legacy-paused-schedules-ui-review.md) 与 [后端审查](iterations/legacy-paused-schedules-review.md)。原 8 个窄窗口失败由真实布局修复关闭；不是跳过检查或 force 点击。
+
+主线集中验证：
+
+- `pnpm --filter desktop typecheck`：通过，退出 0（`resume-desktop-typecheck.log`）。
+- `pnpm --dir apps/desktop exec vitest run src/main/legacy-olume-import/__tests__/paused-creation.db.test.ts src/main/legacy-olume-import/__tests__/schedule-rebuild.db.test.ts src/main/scheduler-host/__tests__/storage.db.test.ts src/renderer/__tests__/schedulerTemplateEntry.test.ts --maxWorkers=2`：4 文件 / 72 项通过，6.96 s（`resume-schedule-integration.log`）；覆盖真实 SQLite 与普通编辑器回归。
+- `GITHUB_BASE_REF=codex/olume-foundation pnpm check:test-hygiene`：通过，363 个存量基线文件，未增加豁免。首次未指定实际集成分支因不存在 origin/main 而失败；修正参照分支后执行，未修改脚本或基线。
+- `pnpm check:i18n`：五语 13,480 个 key 一致；保留 1,369 处同值等提示，未据此批量修改无关文案。
+- 术语门发现新增简中两处“会话”不符合 Session 译法，按任务复用语义改为用户可理解文案，`pnpm check:i18n-glossary` 通过（18 处待裁决提示保留）。候选原 20 场景和 C 独立 20 场景后，针对这两处文案再运行 `pnpm ui:check --page legacy-olume-import --case legacy-schedule-rebuild,legacy-schedule-rebuild-narrow --theme all --locale zh-CN --engine chromium`：**4/4，通过，11.6 s**；证据 `artifacts/ui-check/legacy-olume-import-ZOKBd1`。这是最终简中文案的补充证据，不将候选摘要伪称与本次文字完全相同。
+
+code-simplifier 复核保留现有 Scheduler、mapper、锁和编辑器，无独立执行系统。旧规则不等价范围、SQL 结果未知不盲目重建、真实系统/数据/跨平台未验收，均保留在专项报告。本次不启动新的迁移范围。
+
 ## 待推进
 
 本夜验证偏差（2026-10-28）：头像专项两次 `ui:check` 使用默认引擎，实际 summary 为 `electron`，分别是 `cloud-service-availability-cPIDR0` 的 20 个预设场景和 `changed-Qpqc97` 的改动检查。这是隔离的合成组件运行器，没有启动产品应用或加载真实用户 profile，但仍超出本夜“不自行启动 Electron”的约定。总控已要求各专项后续显式选择 Chromium，补充根规则；不以补跑或修改报告抹去此次事实。独立 loopback/CSP 检查使用 Chromium。
@@ -198,7 +212,7 @@ git diff --check
 - [ ] 核心 Bot 的集中端到端验收：模型、工具、权限、取消、重启恢复、调度及约定 IM 路径（V01）。
 - [ ] 账户服务生产运维及实际网络验收（N01 / O01）；27 类入口源码审计、本机合成备份恢复已验证，生产卷和真实环境未验证。
 - [x] 旧 OLume 预检用户入口与完整 Chat/附件只读导入及合成验收（M01 / M02）；未操作真实旧用户数据。
-- [ ] 完整会议听记、原子暂停调度转换与其他数据导入（F01 / M02）；本地音频归档、Agent 只读历史、旧模型配置和暂停草稿已交付，复杂 SDK 上下文/执行恢复未完成。
+- [ ] 完整会议听记、旧调度精确策略与其他数据导入（F01 / M02）；本地音频归档、Agent 只读历史、旧模型配置和暂停草稿已交付，复杂 SDK 上下文/执行恢复未完成。
 - [ ] 自有更新、失败回退与持续合并上游的回归流程（R01 / U01）。
 - [x] 本轮定向测试、相关类型检查与代码简化复核。
 - [x] 0.0.6 macOS 开发版真实启动与本地首页预览；后续版本未重启实机。空服务登录提示已完成组件验证。
