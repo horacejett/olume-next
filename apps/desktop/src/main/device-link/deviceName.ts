@@ -16,7 +16,8 @@ export function initializeDeviceName(): Promise<void> {
 
 /** Default name reported to the relay; user-assigned names are handled by the server. */
 export function deviceName(): string {
-  return resolvedName ?? hostnameFallback();
+  // 演示启动器显式命名新设备，避免手机上与现有电脑混淆。
+  return process.env.OLUME_DEMO_DEVICE_NAME?.trim().slice(0, 80) || (resolvedName ?? hostnameFallback());
 }
 
 async function readDeviceName(): Promise<string> {

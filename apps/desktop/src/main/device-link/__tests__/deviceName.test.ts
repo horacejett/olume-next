@@ -12,7 +12,7 @@ beforeEach(() => {
   vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
   vi.mocked(os.hostname).mockReturnValue('DashdeMacBook-Pro.local');
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe('deviceName', () => {
   it('shares the pending lookup and reuses its result across reads and initialization', async () => {
@@ -83,4 +83,13 @@ describe('deviceName', () => {
     await initializeDeviceName();
     expect(deviceName()).toBe(expected);
   });
+});
+
+// 生产 hello 读取的 deviceName：显式演示名优先于系统名，避免手机选择错电脑。
+it('演示名称覆盖系统名称，空白覆写仍保留原回退', async () => {
+  const { deviceName } = await import('../deviceName');
+  vi.stubEnv('OLUME_DEMO_DEVICE_NAME', '  OLUME Demo PC  ');
+  expect(deviceName()).toBe('OLUME Demo PC');
+  vi.stubEnv('OLUME_DEMO_DEVICE_NAME', '  ');
+  expect(deviceName()).toBe('DashdeMacBook-Pro');
 });

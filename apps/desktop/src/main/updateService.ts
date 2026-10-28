@@ -33,6 +33,7 @@ import {
   requestStopAllPiSubagentRunsSync,
   stopAllPiSubagentRunsForExit,
 } from '@cindy/maker-core/pi-subagent-runs';
+import { BRAND_APP_UPDATES_ENABLED } from '@cindy/maker-shared/branding';
 import { BRAND_IDENTITY } from '@cindy/maker-shared/brand-identity';
 
 import { supportsBetaUpdateChannel } from '../shared/updateChannelCapability';
@@ -352,7 +353,7 @@ async function hasBusyTasks(): Promise<boolean> {
 }
 
 async function getAutoRelaunchBlockReasonForCurrentState(): Promise<AutoRelaunchBlockReason | null> {
-  if (!readAutoUpdateSettings().autoRelaunchOnIdle) return 'disabled';
+  if (!BRAND_APP_UPDATES_ENABLED || !readAutoUpdateSettings().autoRelaunchOnIdle) return 'disabled';
   if (isDev()) return 'dev';
   if (currentStatus !== 'ready') return 'not-ready';
   if (lastErrorCode === WINDOWS_UPDATER_RUNTIME_MISSING_ERROR_CODE) return 'not-ready';
@@ -401,6 +402,7 @@ async function getAutoRelaunchBlockReasonForCurrentState(): Promise<AutoRelaunch
  * full policy via getAutoRelaunchBlockReasonForCurrentState.)
  */
 async function getStartupRelaunchBlockReason(): Promise<AutoRelaunchBlockReason | null> {
+  if (!BRAND_APP_UPDATES_ENABLED) return 'disabled';
   if (isDev()) return 'dev';
   if (currentStatus !== 'ready') return 'not-ready';
   if (lastErrorCode === WINDOWS_UPDATER_RUNTIME_MISSING_ERROR_CODE) return 'not-ready';
@@ -1117,7 +1119,7 @@ export function isVersionlessAppVersion(version: string): boolean {
 }
 
 async function doCheckForUpdate(manifestOverride?: Manifest | null): Promise<CheckForUpdateResult> {
-  if (isCindyPersonalRuntime()) return 'idle';
+  if (!BRAND_APP_UPDATES_ENABLED || isCindyPersonalRuntime()) return 'idle';
   log.info('checkForUpdate() called, currentStatus=%s', currentStatus);
   // 先跟共享设置对一次有效渠道:共库另一实例改过开关时,本进程内存代际还停在旧值。
   if (syncObservedUpdateChannel()) {
@@ -1909,7 +1911,7 @@ interface RelaunchOptions {
 }
 
 async function executeRelaunch(theme: 'light' | 'dark', options?: RelaunchOptions): Promise<void> {
-  if (isCindyPersonalRuntime()) return;
+  if (!BRAND_APP_UPDATES_ENABLED || isCindyPersonalRuntime()) return;
   try {
     await executeRelaunchUnguarded(theme, options);
   } catch (err) {
@@ -2122,7 +2124,7 @@ function agentUpdateApplyBlockReason(): string | null {
 
 /** Build and installation blockers shared by every Agent-facing update entry. */
 function agentUpdateUnsupportedReason(): string | null {
-  if (!app.isPackaged || isDev() || isCindyPersonalRuntime() || isVersionlessAppVersion(app.getVersion())) {
+  if (!BRAND_APP_UPDATES_ENABLED || !app.isPackaged || isDev() || isCindyPersonalRuntime() || isVersionlessAppVersion(app.getVersion())) {
     return '此构建不支持应用内更新。';
   }
   return agentUpdateApplyBlockReason();
@@ -2297,7 +2299,7 @@ export function setAutoRelaunchOnIdleForAgent(enabled: boolean): boolean {
 export function initUpdateService(): void {
   // Observe the successful old-updater receipt before existing cleanup removes
   // it. Async and metadata-only; no effect on download/apply/rollback decisions.
-  if (process.platform === 'win32' && app.isPackaged && !isDev() && !isCindyPersonalRuntime()) {
+  if (BRAND_APP_UPDATES_ENABLED && process.platform === 'win32' && app.isPackaged && !isDev() && !isCindyPersonalRuntime()) {
     void syncWindowsVersionAfterUpdate({
       platform: process.platform,
       packaged: true,
@@ -2312,7 +2314,7 @@ export function initUpdateService(): void {
   // Best-effort cleanup of >7-day-old `cindy-update*`/`xdt-update*` leftovers in %TEMP%.
   // Counterpart to the Rust updater's own sweep — covers the case where the
   // user stays on the latest version and never triggers another updater run.
-  if (!isCindyPersonalRuntime()) sweepStaleUpdateTempDirs();
+  if (BRAND_APP_UPDATES_ENABLED && !isCindyPersonalRuntime()) sweepStaleUpdateTempDirs();
 
   ipcMain.on('update-relaunch', (event, theme: 'light' | 'dark') => {
     // Linux 分支会退出应用并触发 pkexec 系统授权,属于特权操作;
@@ -2521,7 +2523,7 @@ export function initUpdateService(): void {
     log.info('update-check-startup called');
     startupUpdateCheckInProgress = true;
     try {
-      if (isDev() || isCindyPersonalRuntime()) {
+      if (!BRAND_APP_UPDATES_ENABLED || isDev() || isCindyPersonalRuntime()) {
         return { hasUpdate: false, action: 'none' as const };
       }
 
@@ -2665,8 +2667,8 @@ export function initUpdateService(): void {
     }
   });
 
-  if (isDev() || isCindyPersonalRuntime()) {
-    log.info('Dev mode — skipping background polling');
+  if (!BRAND_APP_UPDATES_ENABLED || isDev() || isCindyPersonalRuntime()) {
+    log.info('当前构建已禁用应用更新，跳过后台轮询');
     return;
   }
 
@@ -2703,7 +2705,7 @@ export async function enableUncustomizedBetaChannel(
   shouldWrite: () => boolean = () => true,
 ): Promise<boolean> {
   // Linux 目前仅 x64 发布 beta .deb；arm64 等不支持构建不得写入组织默认。
-  if (!supportsBetaUpdateChannel(process.platform, process.arch)) return false;
+  if (!BRAND_APP_UPDATES_ENABLED || !supportsBetaUpdateChannel(process.platform, process.arch)) return false;
   const wasBeta = readUpdateChannelSettings().enableBeta;
   // 先拦住 apply 再等落盘。身份守卫拒绝或写入失败时,旧补丁还得能用。
   if (!wasBeta) {

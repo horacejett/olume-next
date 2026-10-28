@@ -20,7 +20,7 @@ vi.mock('../endpointManifestCache', () => ({
   },
 }));
 const base = (region: ClientEndpointRegion) =>
-  `https://hotfix.olume.${region === 'cn' ? 'cn' : 'ai'}/olume`;
+  `https://hotfix.cindy.${region === 'cn' ? 'com.cn' : 'app'}/olume`;
 const text = (region: ClientEndpointRegion) =>
   getBundledEndpointManifest(region, `${base(region)}/endpoint.json`)!;
 const offline = async () => ({ ok: false as const, detail: 'ERR_CONNECTION_TIMED_OUT' });
@@ -30,7 +30,7 @@ describe('desktop persistent regional discovery', () => {
   it('migrates legacy cache by reading it only for its matching source and region', async () => {
     const manifestText = JSON.stringify({
       ...JSON.parse(text('cn')),
-      authApiBaseUrl: 'https://auth-next.olume.cn',
+      authApiBaseUrl: 'https://auth-next.cindy.com.cn',
     });
     cache.set('legacy', {
       savedAt: new Date().toISOString(),
@@ -66,9 +66,9 @@ describe('desktop persistent regional discovery', () => {
 // 模拟正式部署，保留上游远程发现、恢复与错误语义回归。
 vi.mock('../../../../../config/endpoint.json', async (original) => {
   const value = await original<{ default: Record<string, unknown> }>();
-  return { default: { ...value.default, endpointDiscovery: 'remote', cdnBaseUrl: 'https://hotfix.olume.cn/olume' } };
+  return { default: { ...value.default, endpointDiscovery: 'remote', cdnBaseUrl: 'https://hotfix.cindy.com.cn/olume' } };
 });
 vi.mock('../../../../../config/endpoint.global.json', async (original) => {
   const value = await original<{ default: Record<string, unknown> }>();
-  return { default: { ...value.default, endpointDiscovery: 'remote', cdnBaseUrl: 'https://hotfix.olume.ai/olume' } };
+  return { default: { ...value.default, endpointDiscovery: 'remote', cdnBaseUrl: 'https://hotfix.cindy.app/olume' } };
 });

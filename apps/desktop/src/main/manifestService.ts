@@ -17,6 +17,7 @@
 import { app, net } from 'electron';
 import * as canaryFlagStore from './canaryFlagStore';
 
+import { BRAND_APP_UPDATES_ENABLED } from '@cindy/maker-shared/branding';
 import { resolveUpdateChannel, type UpdateChannel } from '@cindy/maker-shared/update-channel';
 
 import { supportsBetaUpdateChannel } from '../shared/updateChannelCapability';
@@ -166,7 +167,7 @@ export async function fetchManifest(
   timeoutMs?: number,
   signal?: AbortSignal,
 ): Promise<Manifest | null> {
-  if (isDev()) return null;
+  if (!BRAND_APP_UPDATES_ENABLED || isDev()) return null;
   if (signal?.aborted) return null;
 
   const channel = currentUpdateChannel();
@@ -273,7 +274,7 @@ export async function fetchManifest(
  * 读取时跟当前发布通道对账:共库另一实例切过渠道后,旧缓存不能再给 agent prepare 用。
  */
 export function getCachedManifest(): Manifest | null {
-  if (!cached) return null;
+  if (!BRAND_APP_UPDATES_ENABLED || !cached) return null;
   if (cachedChannel !== currentUpdateChannel()) {
     log.info('cached manifest channel is stale — discarding');
     clearCachedManifest();
@@ -328,7 +329,7 @@ function isUsableBetaManifest(manifest: Manifest): boolean {
 }
 
 export function probeBetaManifest(timeoutMs = 8_000): Promise<boolean> {
-  if (!supportsBetaUpdateChannel(process.platform, process.arch)) return Promise.resolve(false);
+  if (!BRAND_APP_UPDATES_ENABLED || !supportsBetaUpdateChannel(process.platform, process.arch)) return Promise.resolve(false);
   if (isDev()) return Promise.resolve(true);
   const url = `${getBaseUrl()}/manifest-${getPlatformKey()}-beta.json?t=${Date.now()}`;
   return new Promise<boolean>((resolve) => {

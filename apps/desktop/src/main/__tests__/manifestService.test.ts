@@ -4,6 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TEST_CDN_BASE_URL } from '../../test/vitest/clientEndpointsFixture';
 
+// 保留上游更新合同测试；仅测试环境显式开放，产品构建常量仍固定关闭。
+const updatePolicy = vi.hoisted(() => ({ enabled: true }));
+vi.mock('@cindy/maker-shared/branding', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@cindy/maker-shared/branding')>(),
+  get BRAND_APP_UPDATES_ENABLED() { return updatePolicy.enabled; },
+}));
+beforeEach(() => { updatePolicy.enabled = true; });
+
 const originalPlatform = process.platform;
 const originalArch = process.arch;
 const netRequest = vi.hoisted(() => vi.fn());
@@ -238,4 +246,15 @@ describe('probeBetaManifest', () => {
     await expect(service.probeBetaManifest()).resolves.toBe(false);
     expect(netRequest).not.toHaveBeenCalled();
   });
+});
+
+// 生产 manifest 入口必须在已配置 CDN（包括环境覆写）时仍拒绝联网，覆盖永久关闭缺口。
+it('演示构建不拉更新清单、不读缓存、不探测 beta', async () => {
+  updatePolicy.enabled = (await vi.importActual<typeof import('@cindy/maker-shared/branding')>('@cindy/maker-shared/branding')).BRAND_APP_UPDATES_ENABLED;
+  netRequest.mockClear();
+  const service = await import('../manifestService');
+  expect(await service.fetchManifest()).toBeNull();
+  expect(service.getCachedManifest()).toBeNull();
+  expect(await service.probeBetaManifest()).toBe(false);
+  expect(netRequest).not.toHaveBeenCalled();
 });

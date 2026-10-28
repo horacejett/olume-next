@@ -1,0 +1,75 @@
+# 2026-10-29 演示候选验收
+
+记录日期：2026-10-28；候选版本根/desktop 0.0.8、maker-shared 0.0.4；分支 `codex/olume-demo-cloud`。本地目录 `/Users/horacejett/Documents/OLume-next-demo-cloud`。基线和实施方式见 [源码矩阵](../upstream-parity/DEMO-CLOUD-2026-10-28.md)，启动方法见 [当前状态](PROJECT-STATE.md)。
+
+**结论：代码及本地检查完成候选，真实手机链路未验收，不能称演示全部完成。** 没有启动真实桌面、使用现有凭据、调用收费模型、发布安装包或修改旧生产。
+
+## 工具链和检查方式
+
+Node 22.22.3、pnpm 10.33.2，依赖严格沿用锁文件：`pnpm install --frozen-lockfile --prefer-offline`。未升级依赖。以下命令在演示目录运行，日志保存在忽略目录 `.codex-audit/`；源码检查不包含签名、安装或上线。
+
+| 检查/命令 | 结果与证据 |
+| --- | --- |
+| `pnpm --filter desktop typecheck` | 通过；`typecheck-desktop.log` |
+| `pnpm --filter @cindy/maker-shared exec tsc --noEmit` | 通过；`typecheck-shared.log` |
+| `pnpm build:bundles` | 29/29 桌面源码目标及既有远程 bundle 构建通过；`build-bundles-final.log`。JSON import attribute 与 bundle size 警告保留 |
+| `node --test scripts/__tests__/olume-demo.test.mjs` | 2/2；显式区域、隔离参数及合成宿主环境清理；`test-launch.log` |
+| `pnpm --filter @cindy/maker-shared exec vitest run src/__tests__/olumeBundledEndpoints.test.ts src/__tests__/clientEndpoints.test.ts` | 76/76；真实随包清单、同区信任域及错误边界；`test-endpoints.log` |
+| `pnpm --filter @cindy/maker-shared exec vitest run src/__tests__/clientEndpointResilience.test.ts` | 40/40；网络/缓存/区域恢复，仍保留 bundled 硬边界；`test-resilience-final.log` |
+| Desktop `manifestService` / `updateService` | 115/115；生产常量确认为禁用，覆盖三平台检查、启动补丁、Agent 更新、重启、beta、下载和缓存；`test-update-final.log`（另含设备名 12 项，共 127/127） |
+| Desktop `deviceName` / `appCapabilitiesIpc` / `olumeAnalyticsDisabled` / `olumeTapdbDisabled` | 17/17；`test-desktop.log`。同一日志另含上述 115 项，不重复累计 |
+| Auth client `client.test.ts` | 56/56；`test-auth.log` |
+| Device Link `client` / `remoteDesktopIce` / `remoteDesktopIceConfig` / `invokePolicy` | 360/360；断链、重试、权限和 ICE 合成合同；`test-device-link.log` |
+| Desktop 远控 `permissions` / `inputPermission` / `authentication`、云伙伴 `homes`、登录 `LoginPage.consent` / 区域 harness | 81/81；`test-phone-boundaries.log`。不代表手机真实权限/画面成功 |
+| Desktop `authLoopbackCallback` / `authHostedCallback` / `authRealmPolicy` / `devCliFlags` | 76/76；`test-auth-startup.log` 中这四个文件通过；该轮缓存两文件曾失败，已单独修复复测 |
+| Desktop `endpointManifestCache` / `endpointManifestLoader` | 50/50；`test-cache-final.log` |
+| `node --test scripts/__tests__/{restart-desktop-remote,desktop-dev-region,endpoint-consistency,brand-identity-sync}.test.mjs` | 104/104；`test-scripts.log` |
+| `pnpm check:brand-terminology` | 通过；`check-brand.log` |
+| `pnpm check:endpoints` | 通过；`check-endpoints.log` |
+| `GITHUB_BASE_REF=codex/olume-demo-cloud pnpm check:test-hygiene` | 通过，364 个文件未超基线。运行时远端 ref 为锁定的 `390e92f…`；未改 baseline；`check-hygiene.log` |
+| `pnpm check:dev-docs` | 归档链接修复后通过；`check-docs-final.log` |
+| `pnpm ui:check --changed=390e92f0c793091780f4475128237a8fd1e0653d --theme all --engine chromium` | 244/244；`ui-changed.log`，图片在 `artifacts/ui-check/changed-9RmfBF/`。另跑设备选择器 Light/Dark 2/2，见 `.codex-audit/ui-device/` |
+
+Desktop Vitest 命令前缀为 `pnpm --filter desktop exec vitest run`，后接上表对应源码同目录的 `__tests__/*.test.ts`（登录同意为 `.tsx`），均使用 `--maxWorkers=1 --minWorkers=1`。Auth client / Device Link 用各自包的 `pnpm --filter <package> exec vitest run`。完整日志保留实际用例名与结果；不将重复执行累计成不同测试数量。
+
+可复用的关键行为复测命令（类型检查、源码构建和 UI 命令见上表）：
+
+```bash
+pnpm --filter desktop exec vitest run src/main/__tests__/manifestService.test.ts src/main/__tests__/updateService.test.ts src/main/device-link/__tests__/deviceName.test.ts --maxWorkers=1 --minWorkers=1
+pnpm --filter desktop exec vitest run src/main/__tests__/endpointManifestCache.test.ts src/main/__tests__/endpointManifestLoader.test.ts --maxWorkers=1 --minWorkers=1
+pnpm --filter desktop exec vitest run src/main/__tests__/authLoopbackCallback.test.ts src/main/__tests__/authHostedCallback.test.ts src/main/__tests__/authRealmPolicy.test.ts src/main/__tests__/devCliFlags.test.ts --maxWorkers=1 --minWorkers=1
+pnpm --filter desktop exec vitest run src/main/remote-desktop/__tests__/permissions.test.ts src/main/remote-desktop/__tests__/inputPermission.test.ts src/main/remote-desktop/__tests__/authentication.test.ts src/main/companion-cloud/__tests__/homes.test.ts src/renderer/components/login/__tests__/LoginPage.consent.test.tsx src/renderer/components/login/__tests__/LoginPage.region.harness.test.tsx --maxWorkers=1 --minWorkers=1
+pnpm --filter @cindy/auth-client exec vitest run src/__tests__/client.test.ts
+pnpm --filter @cindy/device-link exec vitest run src/__tests__/client.test.ts src/__tests__/remoteDesktopIce.test.ts src/__tests__/remoteDesktopIceConfig.test.ts src/__tests__/invokePolicy.test.ts
+```
+
+
+## 公开接口与原生检查
+
+- 2026-10-28 17:53（Asia/Shanghai），无凭证 GET 两区公开 providers：200；设备目录无认证：401。实际 `providerConfigSchema` 与 `parseClientEndpointManifest` 均成功解析两区响应（4 项），时间与结果在 `.codex-audit/public-check.json`、`public-parser.log`，清单哈希见源码矩阵。没有用户 token、账号配额或模型调用。
+- macOS arm64：按生产源码列出的 xcrun/clang frameworks 编译 `macos-capture.m` 成功；按 inputHost 的 development caller verifier + `macos-input.swift` 拼接方式，使用 `swiftc -D DESKTOP_INPUT_DEVELOPMENT -O` 编译成功。输出在 `.codex-audit/native/`，没有执行 helper 或触发录屏/辅助功能授权。
+- Swift 原有 `activateIgnoringOtherApps` 弃用与冗余类型判断警告保留。编译不代表真实屏幕、输入、TCC 权限成功。
+- Windows/Linux 仅静态核对原平台路径、Shell/辅助进程、Forge 打包资源分支，并运行平台 mock 测试；未制作/运行安装包，未做各系统真机验收。
+- UI 自动检查使用合成 fixture，已查看总览及设备选择器 Light/Dark；未逐张人工目检 244 个状态。设备选择器 fixture 自定义伙伴名仍为 Cindy，不能据此替代真实 OLUME 品牌验收。
+
+## 已处理的检查失败
+
+1. 区域信任域恢复 Cindy 后，旧测试夹具仍写 OLUME 域导致缓存/恢复断言失败；只对齐允许域夹具，跨区、第三方、伪后缀拒绝测试保留。最终缓存 50 项与恢复 40 项通过。
+2. 文档归档引用主线后续文件，0.0.7 分支不存在；改为锁定主线提交的来源链接，未把后续功能搬入演示版。
+3. 卫生门禁默认查 `origin/main`，本仓远端没有该分支；显式用演示起点 remote ref 进行同一基线检查，没有改检查器或放宽门禁。
+4. UI 检查首次未找到默认 base，改用明确的 `390e92f…`；原生 helper 首次路径误指 desktop/node_modules，按仓库 hoisted node_modules 修正后成功。
+
+## 仍需真实验收
+
+| 环节 | 状态 | 验收动作 |
+| --- | --- | --- |
+| 独立桌面启动与品牌 | `not-started` | 维护者确认同手机区域后启动；取得 `DESKTOP_DEV_VERDICT=ready`，目检 OLUME、头像与背景 |
+| 正常登录/条款/回调/恢复 | `not-started` | 维护者亲自登录及验证码/实际条款；退出和重启后检查状态；不提取或分享密码/token |
+| 手机发现与任务控制 | `not-started` | 现成 Cindy App 同区同账号，选 `OLUME Demo PC`（CN 带后缀），只用演示材料 |
+| 流式、权限、取消、重试 | `not-started` | 明确模型与费用上限后验证；自动测试不替代收费真实调用 |
+| 屏幕画面与输入 | `not-started` | 维护者授予录屏/辅助功能；确认画面、鼠标、键盘及停止控制 |
+| 断网/桌面重启/蜂窝网络 | `not-started` | 验证重连和 ICE/TURN；分别记录同网与跨网结果 |
+
+独立 profile 只隔离本机演示数据；同账号云数据仍共享。`--isolated-auth` 隔离并重置演示 Codex 授权，不等于所有全局 CLI/技能目录完全隔离；上游 Claude CLI 仍可自动检查本机订阅状态，不声称它受 Codex 沙箱隔离；不选择旧工作区或本机订阅、不安装/删除全局技能。现成手机 App 的统计不由本仓控制。原更新器、协议、数据库与迁移保留，但本分支应用更新/热更常量硬禁。
+
+按 code-simplifier 完成本批复核：保留原服务与合同，只增加清楚的策略守卫及一个复用标准 runner 的启动器；调整 import 位置和设备名回退保持原语义，不新增平行远控/认证架构。回退为停止演示进程、使用主线独立目录；后续若删除演示云对象，必须精确核对本次设备和任务。

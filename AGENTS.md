@@ -21,6 +21,14 @@
 - 本次项目初始化与后续功能实现已获同步维护 README / AGENTS 的授权。保留必要的 LICENSE、NOTICE、第三方声明与来源记录。
 - 主线计划见 `docs/olume/PLAN.md`，行为和源码映射见 `docs/upstream-parity/BASELINE.md`。
 
+## 临时演示分支例外（2026-10-28）
+
+本节仅适用于 `codex/olume-demo-cloud`，维护者已明确授权临时使用 Cindy 业务云并同步维护 README/AGENTS。基线为 `390e92f0c793091780f4475128237a8fd1e0653d`（0.0.7），上游固定 `makecindy/cindy@6e12261af3121a1fc8f56a23481f3b99bb32787c`（v0.1.115）。桌面品牌、头像与办公背景保持 OLUME；正常登录、PKCE、实际条款与设备协议保留上游逻辑，不宣称云服务自建。TapDB 永久关闭，应用更新/热更不恢复；业务清单固定随包，无远程发现、旧缓存或跨区放宽。
+
+实际开发目录为 `/Users/horacejett/Documents/OLume-next-demo-cloud`，这是原生 Git worktree，**不是 Codex managed worktree**。Codex 聊天默认 cwd 仍可能为旧仓，所有命令必须显式指定本目录。旧 `/Users/horacejett/Documents/OLume开发` 只读，不在其中安装或构建；不改主仓和其他专项分支。Codex 创建工作树工具因 sourceRoot 范围拒绝，界面控制也被禁止；维护者要求代为解决后采用 Git 工作树，不改 App 内部权限记录。
+
+演示用 `pnpm demo:desktop --region=cn|global`（必须选与现成 Cindy 手机 App 相同区域），仅使用独立 `olume-demo-20261029` profile、新设备身份和演示材料。不能复制已有 token，不抢占在用 IM/主力电脑；云端同账号数据仍共享。真实桌面/手机验收另行集中确认，正常登录和系统权限由维护者操作；模型和预算确认前不执行收费调用。交接与逐项证据见 [PROJECT-STATE](docs/olume/PROJECT-STATE.md) 与 [演示映射](docs/upstream-parity/DEMO-CLOUD-2026-10-28.md)。
+
 ---
 
 # 继承的客户端工程规则

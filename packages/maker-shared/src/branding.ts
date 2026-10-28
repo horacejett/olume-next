@@ -20,3 +20,6 @@ export const BRAND_NAME = 'OLUME';
 
 /** OLUME 长期禁用 TapDB 调用；部署服务、配置和用户开关不得启用，见根 AGENTS.md。 */
 export const BRAND_ANALYTICS_ENABLED = false;
+
+/** 演示分支禁止应用更新与热更；资源下载保留独立入口。 */
+export const BRAND_APP_UPDATES_ENABLED = false;

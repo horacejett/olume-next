@@ -1,0 +1,37 @@
+# OLUME 演示云与手机路径源码映射
+
+核验日：2026-10-28（Asia/Shanghai）。来源 `https://github.com/makecindy/cindy`，tag `v0.1.115`，commit `6e12261af3121a1fc8f56a23481f3b99bb32787c`；Apache-2.0，根 LICENSE、NOTICE 和第三方声明保留。OLUME 起点 `390e92f0c793091780f4475128237a8fd1e0653d`，不升级上游。源码同路径整体导入；本批不是依据截图重新实现远控。入口以实际 0.0.7 为准，没有新增主线 gateway-binding 入口。
+
+## 固定服务来源
+
+本次无凭证重新 GET `https://hotfix.cindy.com.cn/cindy/endpoint.json` 和 `https://hotfix.cindy.app/cindy/endpoint.json`，只选择 auth/callback、device-link、model-access、oss、voice、OAuth broker、plugin、cindySkillHub、chat、website。SkillHub 固定为当前公开的 `cindy-skill-hub.*`。保留 `region` 和 `endpointDiscovery=bundled`；CDN、mobileUpdate、反馈、心跳和三个官方 IM Hook 留空；不整体应用线上清单。
+
+- cn 清单 SHA-256：`4144a28f6a43df56893e6351154ce2f92c6d8129f8b25f31ff55bf8edc51c4c9`
+- global 清单 SHA-256：`43f593f86f4b8007d83cb635ca6a58dc33ba0160613ae80857a56f5beabf3fb4`
+
+两区公开 `/api/auth/providers` 为 200；设备目录无认证 GET 为 401。原始公开响应和时间在 `.codex-audit/`，不含用户认证。这仅证明接口可达及解析兼容，不证明实际登录、额度或手机连接。
+
+## 行为 → 源码 → 验证
+
+以下路径相对仓根；`main/` 指 `apps/desktop/src/main/`。上游路径与 OLUME 路径相同，新增差异显式列明。`direct-port` 只描述代码来源，不代表真机通过。
+
+| 行为 | 上游与 OLUME 源码/测试 | 实施状态与验收 |
+| --- | --- | --- |
+| 登录入口/授权/PKCE/回调/续期/退出 | `renderer/components/login/LoginPage.tsx`、`main/authManager.ts`；`packages/auth-client/src/{client,types}.ts` 和 client 测试 | `adapted-port`：保留现有上游流程及 0.0.7 可选 account 扩展；公开 providers 不选择 account 分支。56 项 client、42 项登录同意/区域回归通过；正常登录待实测 |
+| 设备身份/新 profile/重启恢复 | `main/{devCliFlags,devKeychainName,authManager}.ts`、`scripts/restart-desktop-remote.mjs`；新增 `scripts/olume-demo.mjs` | `adapted-port`：复用命名隔离和 isolated-auth，新设备 hello 名称为 OLUME Demo PC（大陆加 CN）；不复制已有 token，2 项启动入口与 12 项命名测试通过；登录续期跨重启待实测 |
+| 设备目录、WS relay、会话权限、断链重连 | `main/device-link/{index,dispatch,ipc}.ts`；`packages/device-link/src/{client,directPath}.ts`、client/invokePolicy 测试；手机 `DeviceLinkContext.tsx` | `direct-port`：对比锁定上游未改协议/权限默认值，保留登录态切换、刷新退避、relay 授权和直连回退。client/ICE/invokePolicy 共 360 项通过；手机发现和任务创建、流式、权限/取消仍待实测 |
+| 屏幕画面/输入/系统权限 | `main/remote-desktop/{controller,nativeCapture,permissions,inputPermission,authentication}.ts`；`packages/device-link` remoteDesktopIce；手机 RemoteDesktopScreen/viewerRuntime | `adapted-port`：继承 0.0.7 展示文案差异，控制与授权链不改；32 项权限/身份回归通过；macOS 录屏与辅助功能由用户授权，画面/输入、蜂窝网络与重连待验 |
+| 原生与打包 | `apps/desktop/native/remote-desktop/`、`main/remote-desktop/{nativeCapture,windowsHost,linuxCapture}.ts`、`forge.config.ts` | `direct-port`：macOS 开发捕获 helper 使用 xcrun/clang 按源码哈希构建到独立 userData；Windows/Linux 分支和资源路径保留，29 个 JS 构建目标及 macOS capture/input helper 编译通过；没有运行 helper，Windows/Linux 未原生编译或真机验收 |
+| 持久化/迁移/设备锁 | `main/appSessionState.ts`、`main/device-link/{crossProcessLock,settingsStore,mirrorCacheStore}.ts`、`apps/desktop/drizzle/` | `direct-port`：数据库/迁移未改；隔离模式禁旧 profile 迁移。现有默认远控开关、撤销控制器和 IPC allowlist 不放宽 |
+| 云伙伴主力电脑 | `main/companion-cloud/{runtime,host,homes}.ts` | `direct-port`：仅空归属 compare-and-set，已有归属不自动覆盖；7 项 homes 测试通过。云数据仍共享，不手动接管或使用旧材料 |
+| 端点/缓存/区域 | `config/endpoint*.json`、`packages/maker-shared/src/clientEndpoint{Schema,Resilience,Origins}.ts`、`main/clientEndpointsService.ts` | `adapted-port`：固定本批清单，CN 只信 cindy.com.cn、Global 只信 cindy.app，跨区只有原 chat/hook 白名单；无 CDN 时不读网络和旧缓存。76 项解析/演示边界、50 项缓存和 40 项恢复测试通过 |
+| 条款/品牌/素材 | `shared/legalLinks.ts`、`packages/maker-shared/src/{branding,brandIdentity}.ts`、`docs/olume/VISUAL-ASSETS.md` | `adapted-port`：恢复真实同区官方条款，桌面品牌和旧头像/办公背景不变。外部官方网页和手机 App 不改写；必要来源保留 |
+| 更新/热更 | `main/{updateService,manifestService}.ts`、相关原测试 | `intentional-divergence`：构建常量硬禁检查、清单、beta、自动轮询、Agent 更新、启动补丁应用与重启更新器；避免上游覆盖演示版。115 项更新测试通过，原合同测试仅在测试环境显式开启策略；运行资源按锁定版本独立下载，不恢复 CDN |
+| TapDB/IM/反馈 | `renderer/analytics/tapdbClient.ts`、`main/tapdb*`、随包端点 | `intentional-divergence`：TapDB 永久 false；官方 IM、反馈、心跳端点留空。2 项永久禁用测试通过；现成手机 App 的统计不受本仓控制 |
+
+## 保留差异、回退与缺口
+
+- 更新禁用经过维护者在交接中的明确授权，仅用于本分支，未修改旧更新源或发布安装包。回退为停止演示进程、使用正式主线独立目录；本批提交可单独回退，不迁移已有用户数据。
+- 服务端版本许可、真实账户登录、额度、手机版本兼容性和现场网络未验证。客户端版本如实为 0.0.8，不伪造上游版本身份。
+- 仅新 profile 的本机数据隔离；同账号云记录仍共享。全局 CLI 和技能目录属于既有共享资源，不选择本机订阅/旧工作区、不安装或删除全局技能。
+- 不将 macOS 构建、合成 socket 测试或 HTTP 401 称为真实桌面/手机成功；Windows/Linux 未运行真实应用。完整演示状态为**部分完成，待集中实机验收**。

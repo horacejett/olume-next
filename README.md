@@ -1,3 +1,7 @@
+> **临时演示分支 `codex/olume-demo-cloud`（0.0.8）**：桌面使用 OLUME 品牌和办公素材；登录、设备互联及必要业务暂用同区域 Cindy 云服务，实际服务条款保留。TapDB、应用自动更新/热更、官方 IM 桥、反馈上传与在线心跳关闭。该例外不改变正式主线的自有云方向，也不表示手机远控已经实测通过。
+>
+> 独立启动：`pnpm demo:desktop --region=cn` 或 `pnpm demo:desktop --region=global`，选择与现成手机 App 相同区域。此命令使用新演示 profile/设备身份，首次需正常登录，不继承已有 token。运行前参阅 [状态与验收](docs/olume/PROJECT-STATE.md)。
+
 # OLUME
 
 下一代 OLUME AI 工作台。以成熟的本地 Agent、伙伴（Bot）、技能、工具和自动化能力为基础，统一接入 OLUME 品牌与账户服务。

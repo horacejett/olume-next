@@ -4,6 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { TEST_CDN_BASE_URL as CDN_EXTERNAL_BASE_URL } from '../../test/vitest/clientEndpointsFixture';
 
+// 保留上游更新合同测试；仅测试环境显式开放，产品构建常量仍固定关闭。
+const updatePolicy = vi.hoisted(() => ({ enabled: true }));
+vi.mock('@cindy/maker-shared/branding', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@cindy/maker-shared/branding')>(),
+  get BRAND_APP_UPDATES_ENABLED() { return updatePolicy.enabled; },
+}));
+beforeEach(() => { updatePolicy.enabled = true; });
+
 const originalPlatform = process.platform;
 const originalArch = process.arch;
 let TEST_ROOT: string;
@@ -298,6 +306,24 @@ afterEach(() => {
 });
 
 describe.sequential('updateService', () => {
+  // 生产入口 checkForUpdate / startup IPC / Agent 检查。最小风险输入：安装版 + 可用上游清单。
+  // 既有上游测试没有永久关闭状态；unit，必须阻止下载、轮询、自动应用和更新器进程。
+  it('演示构建在 Windows/macOS/Linux 均拒绝应用更新且不下载', async () => {
+    updatePolicy.enabled = (await vi.importActual<typeof import('@cindy/maker-shared/branding')>('@cindy/maker-shared/branding')).BRAND_APP_UPDATES_ENABLED;
+    for (const platform of ['darwin', 'win32', 'linux'] as const) {
+      const service = await freshUpdateService(platform);
+      service.initUpdateService();
+      expect(await service.checkForUpdate()).toBe('idle');
+      expect(await service.checkAppUpdateForAgent()).toMatchObject({ status: 'unsupported' });
+      expect(await ipcHandlers.get('update-check-startup')!()).toEqual({ hasUpdate: false, action: 'none' });
+      expect(fetchManifest).not.toHaveBeenCalled();
+      expect(download).not.toHaveBeenCalled();
+      expect(spawnProcess).not.toHaveBeenCalled();
+      expect(appRelaunch).not.toHaveBeenCalled();
+      service.stopUpdateService();
+    }
+  });
+
 describe('installation version repair scope', () => {
   it.each(['darwin', 'linux'] as const)('does not add metadata work to %s startup', async (platform) => {
     const service = await freshUpdateService(platform);
