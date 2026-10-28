@@ -102,6 +102,7 @@ export default {
   name: 'device-picker',
   entry: './device-picker-fixture.tsx',     // 调用 mountPage() 的入口
   viewport: { width: 1040, height: 520 },
+  define: { 'import.meta.env.VITE_CINDY_AUTH_REGION': '"cn"' }, // 可选：页面需要的构建期常量（esbuild 表达式）
   real: '真实加载的组件',
   notCovered: '这些场景不验证的行为',
   stubs: { /* 见下 */ },

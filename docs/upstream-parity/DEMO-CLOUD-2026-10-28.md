@@ -51,3 +51,14 @@
 | `main/cindy-brain/{cindySlot,index,cindyMediaCatalog}` → `main/cindy-media/invocationService.ts` | `direct-port`：旧 Art Guide 不兼容原样早拒；内置媒体正常生成入库。此行为未“补齐”为旧入口可用，保留 blocked 状态与差异原因。 |
 
 只读目录/余额/套餐不等于支付或新授权通过。完整结果仍为部分通过，受限/未执行项保留；macOS 已实测，Windows/Linux 未运行。LICENSE、NOTICE 和来源保持可追溯。
+
+## 0.0.11 加载与登录视觉调整
+
+上游继续锁定 `makecindy/cindy@6e12261af3121a1fc8f56a23481f3b99bb32787c`（v0.1.115，Apache-2.0）。本次没有迁入新业务能力。
+
+| 行为与源码映射 | 实施状态与证据 |
+| --- | --- |
+| 上游 `renderer/components/login/LoginBrandStage.tsx` → OLUME 同路径；`SplashScreen`、`LoginPage` 共用品牌层 | `intentional-divergence`：维护者要求使用旧 OLume 浅底圆环并缩小；素材见 [来源与 SHA-256](../olume/VISUAL-ASSETS.md)。显示边长缩小 1/3，底边保持，回退可逐提交撤销，不改账号数据。 |
+| 上游 `LoginHandoffContext` → OLUME 同路径；品牌资源加载/错误上报、转场与卸载 | `direct-port`：沿用原状态机。调整既有几何断言；77 项登录/加载/转场回归通过（LoginPage 及 SplashScreen 的 61 项、HandoffContext 16 项），未新增基于样式实现的业务测试。 |
+
+验证命令：`pnpm --dir apps/desktop exec vitest run src/renderer/components/login/__tests__/LoginPage.harness.test.tsx src/renderer/components/splash/__tests__/SplashScreen.test.tsx src/renderer/contexts/__tests__/LoginHandoffContext.test.tsx`；修正几何断言后单独重跑最后一文件。`pnpm --dir apps/desktop typecheck`、`pnpm ui:check:selftest`、`pnpm check:dev-docs`、`GITHUB_BASE_REF=codex/olume-demo-cloud pnpm check:test-hygiene` 通过。8 项真实组件截图命令与范围见素材说明；页面场景以固定数据代替鉴权/环境初始化，不计作真实登录验收。Windows/Linux 和安装包本轮未运行。

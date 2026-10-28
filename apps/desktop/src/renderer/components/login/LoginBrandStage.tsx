@@ -150,17 +150,15 @@ export function LoginBrandStage() {
             ref={assetRef('hero')}
             onLoad={() => handleAssetSettled('hero')}
             onError={() => handleAssetSettled('hero')}
-            className="pointer-events-none absolute select-none object-cover"
+            className="pointer-events-none absolute select-none object-contain"
             src={heroPng}
             srcSet={`${heroPng} 1x, ${heroPng2x} 2x`}
             style={{
-              left: HERO.x,
-              top: HERO.y,
-              width: HERO.size,
-              height: HERO.size,
-              // 自有图标完整显示，沿用原品牌区与转场节奏。
-              padding: HERO.size * 0.2,
-              objectFit: 'contain',
+              // 浅色圆环缩至原显示尺寸的 2/3，保持居中和原底边，与字标紧凑衔接。
+              left: HERO.x + HERO.size * 0.3,
+              top: HERO.y + HERO.size * 0.4,
+              width: HERO.size * 0.4,
+              height: HERO.size * 0.4,
             }}
           />
           <img

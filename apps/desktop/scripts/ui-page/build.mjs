@@ -166,6 +166,7 @@ const common = (definition, plugins) => ({
     'import.meta.env.PROD': 'true',
     'import.meta.env.DEV': 'false',
     'import.meta.env.MODE': '"production"',
+    ...definition.define,
     'process.env.NODE_ENV': '"production"',
   },
   logLevel: 'silent',
