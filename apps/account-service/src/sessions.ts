@@ -16,8 +16,10 @@ import {
   type Region,
   type SessionRecord,
   type StateStore,
+  type PasswordCredential,
 } from "./contracts.ts";
 
+import { normalizeLogin, verifyPassword } from "./passwords.ts";
 import { ensureDeployment } from "./state-migration.ts";
 
 interface ProfilePatch {
@@ -137,13 +139,14 @@ export function createSessions(options: {
         return accountId;
       });
     },
-    async issue(accountId: string, deviceId: string, gatewayUserId?: number): Promise<AuthTokenPair> {
+    async issue(accountId: string, deviceId: string, gatewayUserId?: number, credentialRevision?: string): Promise<AuthTokenPair> {
       return store.transaction(async (state) => {
         const account = state.accounts[accountId];
         const binding = findBinding(state, accountId);
         if (!account || account.region !== options.region ||
             (gatewayUserId !== undefined && !account.loginIdentities.some((identity) =>
-              identity.deploymentId === options.deployment.id && identity.gatewayUserId === gatewayUserId)))
+              identity.deploymentId === options.deployment.id && identity.gatewayUserId === gatewayUserId)) ||
+            (credentialRevision !== undefined && account.passwordCredential?.revision !== credentialRevision))
           throw new ServiceError("INVALID_GRANT", 401);
         for (const [id, session] of Object.entries(state.sessions)) {
           if (
@@ -170,6 +173,40 @@ export function createSessions(options: {
         state.sessions[session.id] = session;
         return { ...pair, membership: account.membership };
       });
+    },
+    async enrollPassword(
+      gatewayUserId: number, credential: PasswordCredential, expiresAt: number, signal?: AbortSignal,
+    ): Promise<string> {
+      return store.transaction((state) => {
+        if (signal?.aborted || expiresAt <= now()) throw new ServiceError("AUTHORIZATION_EXPIRED", 401);
+        const existing = Object.entries(state.accounts).find(([, account]) =>
+          account.region === options.region && account.loginIdentities.some((identity) =>
+            identity.deploymentId === options.deployment.id && identity.gatewayUserId === gatewayUserId),
+        );
+        if (!existing) throw new ServiceError("LOGIN_IDENTITY_NOT_ENROLLED", 409);
+        const [accountId, account] = existing;
+        if (account.passwordCredential) throw new ServiceError("PASSWORD_ALREADY_ENROLLED", 409);
+        if (Object.values(state.accounts).some((item) => item.passwordCredential?.login === credential.login))
+          throw new ServiceError("LOGIN_NAME_UNAVAILABLE", 409);
+        account.passwordCredential = credential;
+        // 新认证器绑定后撤销已有会话；普通 bearer 不能进入本路径。
+        for (const [id, session] of Object.entries(state.sessions)) {
+          if (session.accountId === accountId) delete state.sessions[id];
+        }
+        return accountId;
+      });
+    },
+    async passwordLogin(login: string, password: string) {
+      let normalized: string;
+      try { normalized = normalizeLogin(login); }
+      catch { normalized = ""; }
+      const existing = Object.entries(store.read().accounts).find(([, account]) =>
+        account.region === options.region && account.passwordCredential?.login === normalized,
+      );
+      const credential = existing?.[1].passwordCredential;
+      if (!await verifyPassword(password, credential) || !existing || !credential)
+        throw new ServiceError("INVALID_CREDENTIALS", 401);
+      return { accountId: existing[0], credentialRevision: credential.revision };
     },
     async refresh(
       refreshToken: string,

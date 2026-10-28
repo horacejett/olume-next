@@ -1,3 +1,5 @@
+import { createPasswordCredential } from "./passwords.ts";
+import { loginPage } from "./login-page.ts";
 import { z } from "zod";
 import { parseListModelsResponse } from "@cindy/model-providers";
 import {
@@ -22,7 +24,8 @@ interface Authorization {
 }
 interface AuthorizationCode {
   accountId: string;
-  gatewayUserId: number;
+  gatewayUserId?: number;
+  credentialRevision?: string;
   deviceId: string;
   challenge: string;
   expiresAt: number;
@@ -32,6 +35,14 @@ const verifier = z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/);
 const jsonHeaders = {
   "Content-Type": "application/json",
   "Cache-Control": "no-store",
+};
+const browserHeaders = {
+  "Content-Type": "text/html; charset=utf-8",
+  "Cache-Control": "no-store",
+  "Content-Security-Policy":
+    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "Referrer-Policy": "same-origin",
+  "X-Content-Type-Options": "nosniff",
 };
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: jsonHeaders });
@@ -43,14 +54,6 @@ const bearer = (request: Request): string => {
     throw new ServiceError("UNAUTHORIZED", 401);
   return value;
 };
-const escape = (value: string): string =>
-  value.replace(
-    /[&<>"']/g,
-    (c) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        c
-      ]!,
-  );
 
 export async function readBoundedBody(
   request: Request,
@@ -105,7 +108,7 @@ export function createAccountService(options: {
 
   function clean(): void {
     for (const [key, entry] of pending)
-      if (entry.expiresAt <= now()) pending.delete(key);
+      if (entry.expiresAt + 5 * 60_000 <= now()) pending.delete(key);
     for (const [key, entry] of codes)
       if (entry.expiresAt <= now()) codes.delete(key);
     for (const [key, entry] of limits)
@@ -124,19 +127,41 @@ export function createAccountService(options: {
     error = "",
     status = 200,
   ): Response {
-    const content = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OLUME 登录</title><style>body{font:16px system-ui;background:#f4f1fb;color:#24202e;max-width:420px;margin:12vh auto;padding:24px}main{background:white;border-radius:24px;padding:32px;box-shadow:0 16px 60px #563c8020}h1{letter-spacing:.05em}label{display:block;margin:20px 0 8px}input,button{box-sizing:border-box;width:100%;padding:12px;border-radius:10px;border:1px solid #d7d1df;font:inherit}button{background:#6a45b6;color:white;border:0;margin-top:24px;cursor:pointer}p{line-height:1.6;color:#61596e}.error{color:#a12634}</style><main><h1>OLUME</h1><p>登录后连接 OLUME 工作台。当前使用已有的通道账户。</p>${error ? `<p class="error" role="alert">${escape(error)}</p>` : ""}<form method="post" action="/api/auth/account/submit"><input type="hidden" name="authorization" value="${escape(id)}"><input type="hidden" name="csrf" value="${escape(auth.csrf)}"><label for="username">账户</label><input id="username" name="username" autocomplete="username" maxlength="128" required><label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="1024" required><button type="submit">登录并连接</button></form><p>关闭此页面可取消登录。新用户注册、密码找回和二次验证暂未在此提供。</p></main></html>`;
+    // 额外保留过期请求上下文，供用户显式重新打开表单；不延长授权有效期。
+    const restartUrl = auth.expiresAt <= now() ? "/api/auth/account/authorize?" + new URLSearchParams({
+      device_id: auth.deviceId, client_type: "desktop", client_state: auth.state,
+      code_challenge_method: "S256", code_challenge: auth.challenge, redirect_uri: auth.redirectUri,
+    }).toString() : undefined;
+    const content = loginPage(id, auth.csrf, error, restartUrl);
     return new Response(content, {
       status,
       headers: {
-        "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Content-Security-Policy":
-          "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-        "Referrer-Policy": "no-referrer",
-        "X-Content-Type-Options": "nosniff",
+        ...browserHeaders,
         "Set-Cookie": `olume_authorization=${auth.cookie}; Max-Age=300; ${cookieFlags}`,
       },
     });
+  }
+
+  function browserFailure(id: string, auth: Authorization, error: unknown): Response {
+    const failure = error instanceof ServiceError ? error : new ServiceError("SERVICE_UNAVAILABLE", 503);
+    const messages: Record<string, string> = {
+      INVALID_CREDENTIALS: "暂时无法登录，请检查账户信息。",
+      ACCOUNT_DISABLED: "此通道账户暂不可用，请联系通道服务方。",
+      MFA_REQUIRED: "此账户需要二次验证，当前登录入口尚不支持。",
+      LOGIN_NAME_UNAVAILABLE: "该 OLUME 登录名已被使用，请选择其他登录名。",
+      PASSWORD_ALREADY_ENROLLED: "此身份已设置独立密码。请使用独立密码或原通道账户登录。",
+      INVALID_LOGIN_NAME: "登录名须为 3–64 个英文字母、数字、点、下划线或短横线。",
+      INVALID_PASSWORD: "请使用 15–128 个字符的独立密码，避免全相同字符，并确保两次输入一致。",
+      LOGIN_IDENTITY_NOT_ENROLLED: "请使用该身份原先的登录通道账户；模型连接不作为登录身份。",
+      AUTHORIZATION_EXPIRED: "登录验证已过期，请重新打开表单。",
+      RATE_LIMITED: "尝试过于频繁，请按下方等待时间稍后再试。",
+      PASSWORD_SERVICE_BUSY: "密码服务繁忙，请稍后重新提交。",
+    };
+    const wait = failure.retryAfter === undefined ? "" : ` 请等待 ${failure.retryAfter} 秒。`;
+    const response = form(id, auth, (messages[failure.code] ?? "服务暂时不可用，请稍后重试；也可回到应用重新发起登录。") + wait, failure.status);
+    response.headers.set("X-Auth-Error", failure.code);
+    if (failure.retryAfter !== undefined) response.headers.set("Retry-After", String(failure.retryAfter));
+    return response;
   }
 
   async function handle(
@@ -219,6 +244,10 @@ export function createAccountService(options: {
       );
       const input = z
         .object({
+          method: z.enum(["gateway", "password", "enroll"]).default("gateway"),
+          login: z.string().max(64).optional(),
+          newPassword: z.string().max(1024).optional(),
+          confirmPassword: z.string().max(1024).optional(),
           authorization: nonempty,
           csrf: nonempty,
           username: z.string().trim().min(1).max(128),
@@ -240,22 +269,38 @@ export function createAccountService(options: {
         !equalSecret(auth.cookie, cookie)
       )
         throw new ServiceError("INVALID_AUTHORIZATION", 403);
-      limit(`login:${clientAddress}`, 30);
-      limit(`account:${digest(input.username.toLowerCase())}`, 10);
+      if (auth.expiresAt <= now())
+        return browserFailure(input.authorization, auth, new ServiceError("AUTHORIZATION_EXPIRED", 403));
       auth.busy = true;
       try {
-        const account = await options.gateway.login(
-          input.username,
-          input.password,
-          request.signal,
-        );
+        limit(`login:${clientAddress}`, 30);
+        limit(`account:${input.method === "password" ? "local" : "gateway"}:${digest(input.username.toLowerCase())}`, 10);
+        let identity: Pick<AuthorizationCode, "accountId" | "gatewayUserId" | "credentialRevision">;
+        if (input.method === "password") {
+          identity = await sessions.passwordLogin(input.username, input.password);
+        } else if (input.method === "enroll") {
+          if (!options.gateway.authenticateIdentity)
+            throw new ServiceError("IDENTITY_VERIFICATION_UNAVAILABLE", 503);
+          if (!input.login || !input.newPassword || input.newPassword !== input.confirmPassword)
+            throw new ServiceError("INVALID_PASSWORD");
+          // 只接受本次表单提交的原登录秘密；不复用 bearer、Cookie 或模型账户绑定。
+          const verified = await options.gateway.authenticateIdentity(input.username, input.password, request.signal);
+          if (auth.expiresAt <= now() || request.signal.aborted)
+            throw new ServiceError("AUTHORIZATION_EXPIRED", 401);
+          const credential = await createPasswordCredential(input.login, input.newPassword, now());
+          const accountId = await sessions.enrollPassword(verified.id, credential, auth.expiresAt, request.signal);
+          identity = { accountId, credentialRevision: credential.revision };
+        } else {
+          const account = await options.gateway.login(input.username, input.password, request.signal);
+          if (auth.expiresAt <= now() || request.signal.aborted)
+            throw new ServiceError("AUTHORIZATION_EXPIRED", 401);
+          identity = { accountId: await sessions.register(account, request.signal), gatewayUserId: account.id };
+        }
         if (auth.expiresAt <= now() || request.signal.aborted)
           throw new ServiceError("AUTHORIZATION_EXPIRED", 401);
-        const accountId = await sessions.register(account, request.signal);
         const code = secret();
         codes.set(digest(code), {
-          accountId,
-          gatewayUserId: account.id,
+          ...identity,
           deviceId: auth.deviceId,
           challenge: auth.challenge,
           expiresAt: now() + 60_000,
@@ -277,22 +322,7 @@ export function createAccountService(options: {
         });
       } catch (error) {
         auth.busy = false;
-        if (
-          error instanceof ServiceError &&
-          ["INVALID_CREDENTIALS", "MFA_REQUIRED", "ACCOUNT_DISABLED"].includes(
-            error.code,
-          )
-        ) {
-          return form(
-            input.authorization,
-            auth,
-            error.code === "MFA_REQUIRED"
-              ? "此账户需要二次验证，当前登录入口尚不支持。"
-              : "暂时无法登录，请检查账户信息。",
-            error.status,
-          );
-        }
-        throw error;
+        return browserFailure(input.authorization, auth, error);
       }
     }
     if (
@@ -323,7 +353,7 @@ export function createAccountService(options: {
       const key = digest(input.code);
       const code = codes.get(key);
       if (
-        !code ||
+        !code || code.expiresAt <= now() ||
         code.deviceId !== input.deviceId ||
         !equalSecret(code.challenge, digest(input.codeVerifier))
       )
@@ -331,7 +361,7 @@ export function createAccountService(options: {
       codes.delete(key);
       return json({
         status: "ok",
-        ...(await sessions.issue(code.accountId, code.deviceId, code.gatewayUserId)),
+        ...(await sessions.issue(code.accountId, code.deviceId, code.gatewayUserId, code.credentialRevision)),
       });
     }
     if (path.startsWith("/gateway/")) {
@@ -436,10 +466,11 @@ export function createAccountService(options: {
                 ? 400
                 : 503,
             );
-      const response = json(
-        { error: { code: failure.code, message: failure.code } },
-        failure.status,
-      );
+      const browserRequest = new URL(request.url).pathname === "/api/auth/account/submit";
+      const response = browserRequest
+        ? new Response(loginPage("", "", "登录请求无效或已结束。", null), { status: failure.status, headers: browserHeaders })
+        : json({ error: { code: failure.code, message: failure.code } }, failure.status);
+      if (browserRequest) response.headers.set("X-Auth-Error", failure.code);
       if (failure.status === 429 && failure.retryAfter !== undefined)
         response.headers.set("Retry-After", String(failure.retryAfter));
       return response;

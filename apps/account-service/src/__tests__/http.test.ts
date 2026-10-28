@@ -68,6 +68,7 @@ async function setup() {
     cookie: "",
     tokens: [],
   }));
+  let gatewayOffline = false;
   let cookieSequence = 0;
   let tokenSequence = 0;
   let inferenceCalls = 0;
@@ -85,6 +86,7 @@ async function setup() {
       const path = new URL(request.url!, "http://localhost").pathname;
       if (path.startsWith("/api/"))
         managementRequests.push({ path, method: request.method ?? "GET" });
+      if (gatewayOffline) { json({ error: "SYNTHETIC_OFFLINE" }, 503); return; }
       if (path === "/api/user/login") {
         const input = await body(request);
         const user = users.find((item) => item.username === input.username);
@@ -245,8 +247,7 @@ async function setup() {
     });
     return { submitted, auth, verifier, html };
   }
-  async function login(username = "alice", deviceId = "desktop-one") {
-    const { submitted, auth, verifier } = await browserSubmit(username, deviceId);
+  async function finishBrowser({ submitted, auth, verifier }: Awaited<ReturnType<typeof browserSubmit>>) {
     expect(submitted.status).toBe(303);
     await submitted.body?.cancel();
     const redirect = new URL(submitted.headers.get("location")!);
@@ -254,6 +255,10 @@ async function setup() {
     const tokens = tokenPairSchema.parse(await auth.exchangeAuthorizationCode(
       redirect.searchParams.get("code")!, verifier,
     ));
+    return { auth, tokens };
+  }
+  async function login(username = "alice", deviceId = "desktop-one") {
+    const { auth, tokens } = await finishBrowser(await browserSubmit(username, deviceId));
     const credentials: { endpoint: string; apiKey: string } = await (
       await req("/api/model-access/credentials", tokens.accessToken)
     ).json();
@@ -277,6 +282,8 @@ async function setup() {
   return {
     store,
     browserSubmit,
+    finishBrowser,
+    offline: () => { gatewayOffline = true; },
     patchProfile,
     users,
     login,
@@ -415,7 +422,7 @@ describe("账户服务真实 HTTP 离线闭环", () => {
     expect(app.inferenceHeaders[0].authorization).toBe(`Bearer ${app.users[1].tokens[0].key}`);
     expect((await first.auth.refresh(first.tokens.refreshToken)).membership.id).toBe(membership.id);
     const attacker = await app.browserSubmit("bob", "attacker-device");
-    await expectError(attacker.submitted, 409, "LOGIN_IDENTITY_NOT_ENROLLED");
+    await expectFormError(attacker.submitted, 409, "LOGIN_IDENTITY_NOT_ENROLLED");
     const owner = await app.login("alice", "owner-recovered");
     expect(owner.tokens.membership).toEqual(membership);
     expect((await (await app.req("/api/olume/gateway-binding", owner.tokens.accessToken)).json()).binding.gatewayUserId).toBe(2);
@@ -591,3 +598,89 @@ describe("账户服务真实 HTTP 离线闭环", () => {
     await expectError(await app.infer(bob.credentials.apiKey), 401, "UNAUTHORIZED");
   });
 });
+
+
+// 独立认证新增合同：真实生产浏览器 POST/PKCE/适配器，旧用例没有密码绑定或离线登录。
+// 最小输入为原身份 A 的新验证密码与独立密码；integration，不启动真实浏览器。
+describe("独立密码的真实 HTTP 候选", () => {
+  const password = "SYNTHETIC independent password 2026";
+  const enrollment = { method: "enroll", login: "alice.local", newPassword: password, confirmPassword: password };
+
+  it("显式重验后设置密码，网关离线仍登录原 owner 和刷新，模型失败独立报告", async () => {
+    const app = await setup();
+    const original = await app.login();
+    const previous = app.managementRequests.length;
+    const enrolled = await app.finishBrowser(await app.browserSubmit("alice", "enrolled-device", enrollment));
+    expect(enrolled.tokens.membership).toEqual(original.tokens.membership);
+    expect(app.managementRequests.slice(previous)).toEqual([{ path: "/api/user/login", method: "POST" }]);
+    await expectError(await app.req("/api/me", original.tokens.accessToken), 401, "UNAUTHORIZED");
+    const encoded = JSON.stringify(app.store.read());
+    expect(encoded).not.toContain(password);
+    expect(encoded).not.toContain("SYNTHETIC_PASSWORD");
+    const bob = await app.login("bob", "bob-device");
+    const occupied = await app.browserSubmit("bob", "bob-enroll", enrollment);
+    await expectFormError(occupied.submitted, 409, "LOGIN_NAME_UNAVAILABLE");
+    expect(bob.tokens.membership.id).not.toBe(original.tokens.membership.id);
+    app.offline();
+    const requests = app.managementRequests.length;
+    const wrong = await app.browserSubmit("alice.local", "wrong", { method: "password", password: "SYNTHETIC wrong password" });
+    await expectFormError(wrong.submitted, 401, "INVALID_CREDENTIALS");
+    const local = await app.finishBrowser(await app.browserSubmit("ALICE.LOCAL", "local-device", { method: "password", password }));
+    expect(local.tokens.membership).toEqual(original.tokens.membership);
+    expect((await local.auth.getMe(local.tokens.accessToken)).membership).toEqual(original.tokens.membership);
+    expect((await local.auth.refresh(local.tokens.refreshToken)).membership).toEqual(original.tokens.membership);
+    const credentials = await app.req("/api/model-access/credentials", local.tokens.accessToken);
+    expect(credentials.status).toBe(200);
+    expect(await credentials.json()).toMatchObject({ endpoint: expect.stringMatching(/\/gateway$/), apiKey: expect.any(String) });
+    expect(app.managementRequests).toHaveLength(requests);
+    expect((await app.req("/api/model-access/models?schemaVersion=5", local.tokens.accessToken)).status).toBe(502);
+    expect((await app.req("/api/me", local.tokens.accessToken)).status).toBe(200);
+    await local.auth.logout(local.tokens.accessToken);
+    await expectError(await app.req("/api/me", local.tokens.accessToken), 401, "UNAUTHORIZED");
+  });
+
+  it("被盗会话换模型账户不能绑定独立密码，重复绑定不能覆盖已有密码", async () => {
+    const app = await setup();
+    const original = await app.login();
+    const binding = await (await app.req("/api/olume/gateway-binding", original.tokens.accessToken)).json();
+    expect((await app.req("/api/olume/gateway-binding", original.tokens.accessToken, {
+      deploymentId: "gateway-one", expectedBindingId: binding.binding.id,
+      username: "bob", password: "SYNTHETIC_PASSWORD",
+    })).status).toBe(200);
+    const attacked = await app.browserSubmit("bob", "attacker", enrollment);
+    await expectFormError(attacked.submitted, 409, "LOGIN_IDENTITY_NOT_ENROLLED");
+    expect(Object.values(app.store.read().accounts)[0].passwordCredential).toBeUndefined();
+    const bad = await app.browserSubmit("alice", "bad", { ...enrollment, password: "SYNTHETIC_WRONG" });
+    expect(bad.submitted.status).toBe(401);
+    await app.finishBrowser(await app.browserSubmit("alice", "owner", enrollment));
+    const credential = Object.values(app.store.read().accounts)[0].passwordCredential;
+    const repeated = await app.browserSubmit("alice", "overwrite", { ...enrollment,
+      newPassword: "SYNTHETIC different password 2026", confirmPassword: "SYNTHETIC different password 2026" });
+    await expectFormError(repeated.submitted, 409, "PASSWORD_ALREADY_ENROLLED");
+    expect(Object.values(app.store.read().accounts)[0].passwordCredential).toEqual(credential);
+  });
+
+  it("未知独立登录名统一拒绝并限流，不回退到网关密码验证", async () => {
+    const app = await setup();
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const result = await app.browserSubmit("not.enrolled", "unknown", { method: "password", password });
+      expect(result.submitted.status).toBe(401);
+      expect(await result.submitted.text()).not.toContain(password);
+    }
+    const blocked = await app.browserSubmit("not.enrolled", "unknown", { method: "password", password });
+    expect(blocked.submitted.headers.get("retry-after")).toBe("600");
+    await expectFormError(blocked.submitted, 429, "RATE_LIMITED");
+    expect(app.managementRequests).toHaveLength(0);
+  });
+});
+
+
+async function expectFormError(response: Response, status: number, code: string) {
+  expect(response.status).toBe(status);
+  expect(response.headers.get("content-type")).toContain("text/html");
+  expect(response.headers.get("x-auth-error")).toBe(code);
+  const html = await response.text();
+  expect(html).toContain('action="/api/auth/account/submit"');
+  expect(html).toContain('role="alert"');
+  expect(html).not.toContain('value="SYNTHETIC');
+}

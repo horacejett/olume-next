@@ -95,7 +95,7 @@ function validateReferences(
 }
 
 // V3 把认证身份与模型绑定分开；旧二进制必须拒绝读取，不能静默丢掉固定登录身份。
-export const stateSchema = z.object({
+export const legacyStateSchemaV3 = z.object({
   ...legacyStateSchemaV2.shape,
   version: z.literal(3),
   accounts: z.record(z.string().uuid(), z.object({
@@ -110,7 +110,12 @@ export const stateSchema = z.object({
   sessions: z.record(z.string(), legacyStateSchemaV2.shape.sessions.valueType.extend({
     bindingId: z.string().uuid().nullable(),
   })),
-}).superRefine(validateReferences).superRefine((state, context) => {
+}).superRefine(validateReferences).superRefine(validateLoginIdentities);
+
+function validateLoginIdentities(
+  state: Pick<ServiceState, "accounts" | "deployments">,
+  context: z.RefinementCtx,
+) {
   const identities = new Set<string>();
   const invalid = () => context.addIssue({ code: "custom", message: "登录身份唯一性无效" });
   for (const account of Object.values(state.accounts)) {
@@ -120,6 +125,31 @@ export const stateSchema = z.object({
       identities.add(key);
     }
   }
+}
+
+// V4 单独标记密码字段，V3 不能静默忽略后覆盖持久凭据。
+export const stateSchema = z.object({
+  ...legacyStateSchemaV3.shape,
+  version: z.literal(4),
+  accounts: z.record(z.string().uuid(), legacyStateSchemaV3.shape.accounts.valueType.extend({
+    passwordCredential: z.object({
+      login: z.string().regex(/^[a-z0-9][a-z0-9._-]{2,63}$/),
+      revision: z.string().uuid(),
+      algorithm: z.literal("scrypt-v1"),
+      salt: z.string().regex(/^[a-f0-9]{32}$/),
+      hash: z.string().regex(/^[a-f0-9]{64}$/),
+      createdAt: z.number().finite(),
+    }).optional(),
+  })),
+}).superRefine(validateReferences).superRefine(validateLoginIdentities).superRefine((state, context) => {
+  // 固定认证锚点与密码登录名分别保持唯一，不重复解析整个历史状态。
+  const logins = new Set<string>();
+  for (const account of Object.values(state.accounts)) {
+    const login = account.passwordCredential?.login;
+    if (!login) continue;
+    if (logins.has(login)) context.addIssue({ code: "custom", message: "登录名重复" });
+    logins.add(login);
+  }
 });
 
-export const storedStateSchema = z.union([legacyStateSchema, legacyStateSchemaV2, stateSchema]);
+export const storedStateSchema = z.union([legacyStateSchema, legacyStateSchemaV2, legacyStateSchemaV3, stateSchema]);

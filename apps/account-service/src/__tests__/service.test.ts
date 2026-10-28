@@ -93,6 +93,7 @@ function setup() {
   async function submit(
     input: Awaited<ReturnType<typeof authorize>>,
     overrides: Record<string, string> = {},
+    fields: Record<string, string> = {},
   ) {
     return transport(publicUrl + "/api/auth/account/submit", {
       method: "POST",
@@ -107,6 +108,7 @@ function setup() {
         csrf: input.csrf,
         username: "test",
         password: "private-password",
+        ...fields,
       }),
     });
   }
@@ -486,4 +488,32 @@ describe("独立账户 HTTP 合同", () => {
       (await service.req("/api/billing", undefined, tokens.accessToken)).status,
     ).toBe(404);
   });
+});
+
+
+// 认证器绑定只接受本次已验证秘密；unit，合成验证在途时推进时钟，不做真实等待。
+it("新密码绑定保留 CSRF，并拒绝迟到与 MFA 验证结果", async () => {
+  await service.login();
+  const fields = { method: "enroll", login: "fresh.owner",
+    newPassword: "SYNTHETIC fresh password", confirmPassword: "SYNTHETIC fresh password" };
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  service.gateway.authenticateIdentity = vi.fn(async () => { entered(); await held; return { id: 1 }; });
+  const auth = await service.authorize();
+  expect((await service.submit(auth, { Cookie: "" }, fields)).status).toBe(403);
+  expect(service.gateway.authenticateIdentity).not.toHaveBeenCalled();
+  const pending = service.submit(auth, {}, fields);
+  await started;
+  service.advance(301_000);
+  release();
+  const expired = await pending;
+  expect(expired.status).toBe(401);
+  expect(await expired.text()).toContain("重新打开登录表单");
+  expect(Object.values(service.store.read().accounts)[0].passwordCredential).toBeUndefined();
+  service.gateway.authenticateIdentity = vi.fn(async () => { throw new ServiceError("MFA_REQUIRED", 403); });
+  const mfa = await service.submit(await service.authorize(), {}, fields);
+  expect(mfa.status).toBe(403);
+  expect(Object.values(service.store.read().accounts)[0].passwordCredential).toBeUndefined();
 });
