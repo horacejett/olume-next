@@ -2,6 +2,8 @@
 
 下一代 OLUME AI 工作台。以成熟的本地 Agent、伙伴（Bot）、技能、工具和自动化能力为基础，统一接入 OLUME 品牌与账户服务。
 
+后续合并 Cindy 更新时，以其能力与源码实现为默认方案，连同测试直接整合；仅在与 OLUME 自有功能、数据兼容或既定原则发生实质冲突时，评估影响并由维护者决定处理方式。规则与执行步骤见 [AGENTS](AGENTS.md) 和 [上游升级流程](docs/olume/iterations/release-readiness.md#7-u01-可重复上游升级流程)。
+
 **当前处于初始化与开发阶段，尚未发布可验收安装包。** 桌面主要品牌资产与独立系统身份已接入并通过定向检查，源码构建已通过。移动端仍在待验收范围内。现有代码不代表所有云服务已部署或接入完成；最新状态、优先级建议与待决策见 [项目状态与接续](docs/olume/PROJECT-STATE.md)，验证边界见 [验收清单](docs/olume/ACCEPTANCE.md)。
 
 - [官网](https://olume.ai) · [中国大陆站](https://olume.cn)
