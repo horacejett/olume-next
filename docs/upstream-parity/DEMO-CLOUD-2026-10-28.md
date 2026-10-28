@@ -25,7 +25,7 @@
 | 持久化/迁移/设备锁 | `main/appSessionState.ts`、`main/device-link/{crossProcessLock,settingsStore,mirrorCacheStore}.ts`、`apps/desktop/drizzle/` | `direct-port`：数据库/迁移未改；隔离模式禁旧 profile 迁移。现有默认远控开关、撤销控制器和 IPC allowlist 不放宽 |
 | 云伙伴主力电脑 | `main/companion-cloud/{runtime,host,homes}.ts` | `direct-port`：仅空归属 compare-and-set，已有归属不自动覆盖；7 项 homes 测试通过。云数据仍共享，不手动接管或使用旧材料 |
 | 端点/缓存/区域 | `config/endpoint*.json`、`packages/maker-shared/src/clientEndpoint{Schema,Resilience,Origins}.ts`、`main/clientEndpointsService.ts` | `adapted-port`：固定本批清单，CN 只信 cindy.com.cn、Global 只信 cindy.app，跨区只有原 chat/hook 白名单；无 CDN 时不读网络和旧缓存。76 项解析/演示边界、50 项缓存和 40 项恢复测试通过 |
-| 条款/品牌/素材 | `shared/legalLinks.ts`、`packages/maker-shared/src/{branding,brandIdentity}.ts`、`docs/olume/VISUAL-ASSETS.md` | `adapted-port`：恢复真实同区官方条款，桌面品牌和旧头像/办公背景不变。外部官方网页和手机 App 不改写；必要来源保留 |
+| 条款/品牌/素材 | `shared/legalLinks.ts`、`packages/maker-shared/src/{branding,brandIdentity}.ts`、`docs/olume/VISUAL-ASSETS.md` | `adapted-port`：恢复真实同区官方条款，桌面品牌和旧头像/办公背景不变；`MyDevicesPanel.tsx` 仅本机版本说明采用 BRAND_NAME，其他客户端保留实际 Cindy 描述，原 device identity 合同测试同步。外部官方网页和手机 App 不改写；必要来源保留 |
 | 更新/热更 | `main/{updateService,manifestService}.ts`、相关原测试 | `intentional-divergence`：构建常量硬禁检查、清单、beta、自动轮询、Agent 更新、启动补丁应用与重启更新器；避免上游覆盖演示版。115 项更新测试通过，原合同测试仅在测试环境显式开启策略；运行资源按锁定版本独立下载，不恢复 CDN |
 | TapDB/IM/反馈 | `renderer/analytics/tapdbClient.ts`、`main/tapdb*`、随包端点 | `intentional-divergence`：TapDB 永久 false；官方 IM、反馈、心跳端点留空。2 项永久禁用测试通过；现成手机 App 的统计不受本仓控制 |
 

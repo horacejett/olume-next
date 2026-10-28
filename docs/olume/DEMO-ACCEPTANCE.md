@@ -1,8 +1,8 @@
 # 2026-10-29 演示候选验收
 
-记录日期：2026-10-28；候选版本根/desktop 0.0.8、maker-shared 0.0.4；分支 `codex/olume-demo-cloud`。本地目录 `/Users/horacejett/Documents/OLume-next-demo-cloud`。基线和实施方式见 [源码矩阵](../upstream-parity/DEMO-CLOUD-2026-10-28.md)，启动方法见 [当前状态](PROJECT-STATE.md)。
+记录日期：2026-10-28；候选版本根/desktop 0.0.9、maker-shared 0.0.4（首轮构建为 0.0.8）；分支 `codex/olume-demo-cloud`。本地目录 `/Users/horacejett/Documents/OLume-next-demo-cloud`。基线和实施方式见 [源码矩阵](../upstream-parity/DEMO-CLOUD-2026-10-28.md)，启动方法见 [当前状态](PROJECT-STATE.md)。
 
-**结论：代码及本地检查完成候选，真实手机链路未验收，不能称演示全部完成。** 没有启动真实桌面、使用现有凭据、调用收费模型、发布安装包或修改旧生产。
+**结论：代码候选已推送，真实中国大陆桌面已启动并正常登录，手机链路仍待验收。** 维护者明确选择“启动中国大陆版并联调”；未提取或复制已有 token、未调用收费模型、发布安装包或修改旧生产。
 
 ## 工具链和检查方式
 
@@ -59,17 +59,28 @@ pnpm --filter @cindy/device-link exec vitest run src/__tests__/client.test.ts sr
 3. 卫生门禁默认查 `origin/main`，本仓远端没有该分支；显式用演示起点 remote ref 进行同一基线检查，没有改检查器或放宽门禁。
 4. UI 检查首次未找到默认 base，改用明确的 `390e92f…`；原生 helper 首次路径误指 desktop/node_modules，按仓库 hoisted node_modules 修正后成功。
 
-## 仍需真实验收
+## 实机进度与待验收
 
 | 环节 | 状态 | 验收动作 |
 | --- | --- | --- |
-| 独立桌面启动与品牌 | `not-started` | 维护者确认同手机区域后启动；取得 `DESKTOP_DEV_VERDICT=ready`，目检 OLUME、头像与背景 |
-| 正常登录/条款/回调/恢复 | `not-started` | 维护者亲自登录及验证码/实际条款；退出和重启后检查状态；不提取或分享密码/token |
-| 手机发现与任务控制 | `not-started` | 现成 Cindy App 同区同账号，选 `OLUME Demo PC`（CN 带后缀），只用演示材料 |
+| 独立桌面启动与品牌 | 部分通过 | 18:17 使用 demo 入口启动 CN，返回 `DESKTOP_DEV_VERDICT=ready`；独立 profile，0.0.8 / `75995d867`，目检 OLUME 字标与头像。背景切换尚未实测 |
+| 正常登录/条款/回调/恢复 | 部分通过 | 初始为 CN 登录页，随后进入已登录工作台；登录/条款由维护者操作，未读取凭据；恢复启动后登录保留 |
+| 手机发现与任务控制 | 待手机确认 | 桌面本机 `OLUME Demo PC CN` 显示已连接；本机控制开关初始关闭，随后已开启且重启后保留。目录中的 iPhone 检查时离线，尚未证明手机端成功 |
 | 流式、权限、取消、重试 | `not-started` | 明确模型与费用上限后验证；自动测试不替代收费真实调用 |
-| 屏幕画面与输入 | `not-started` | 维护者授予录屏/辅助功能；确认画面、鼠标、键盘及停止控制 |
-| 断网/桌面重启/蜂窝网络 | `not-started` | 验证重连和 ICE/TURN；分别记录同网与跨网结果 |
+| 屏幕画面与输入 | 权限就绪，实测待完成 | 设置页显示录屏/辅助功能已授权、允许远程桌面开启；实际手机画面、鼠标、键盘及停止控制未验证 |
+| 断网/桌面重启/蜂窝网络 | 重启恢复部分通过 | 原进程退出后标准入口恢复 ready，登录/设备身份/开关保留，relay 再次已连接；手机链路、断网及蜂窝网络 ICE/TURN 未验证 |
 
 独立 profile 只隔离本机演示数据；同账号云数据仍共享。`--isolated-auth` 隔离并重置演示 Codex 授权，不等于所有全局 CLI/技能目录完全隔离；上游 Claude CLI 仍可自动检查本机订阅状态，不声称它受 Codex 沙箱隔离；不选择旧工作区或本机订阅、不安装/删除全局技能。现成手机 App 的统计不由本仓控制。原更新器、协议、数据库与迁移保留，但本分支应用更新/热更常量硬禁。
 
 按 code-simplifier 完成本批复核：保留原服务与合同，只增加清楚的策略守卫及一个复用标准 runner 的启动器；调整 import 位置和设备名回退保持原语义，不新增平行远控/认证架构。回退为停止演示进程、使用主线独立目录；后续若删除演示云对象，必须精确核对本次设备和任务。
+
+实机启动日志 `.codex-audit/demo-launch-cn.log`：`ready`，pid 81980，region cn，commit `75995d8674c8bb553ffd1068adf9f153628c8d73`。标准 runner 仅准备本 checkout 的 Electron native cache，保留其他 checkout 的 14 个开发进程；未把 Node/Electron ABI 重建误作依赖版本升级。实际画面含同账号已有云数据，不将截图或账户标识提交 Git。
+
+## 0.0.9 追加验证
+
+- `pnpm --filter desktop exec vitest run src/renderer/__tests__/myDevicesPanel.test.ts src/renderer/__tests__/myDevicesModel.test.ts --maxWorkers=1 --minWorkers=1`：19/19，通过原设备身份合同验证本机 OLUME 与其他客户端 Cindy 描述；`test-device-brand.log`。
+- `pnpm --filter desktop typecheck`：通过，`typecheck-device-brand.log`；code-simplifier 复核仅改展示分支，未改协议、控制状态或权限。
+- `pnpm ui:check --changed=75995d8674c8bb553ffd1068adf9f153628c8d73 --theme all --engine chromium` 报 MyDevicesPanel `UNCOVERED`；追加 `pnpm ui:check --entry .codex-audit/my-devices-ui.tsx --theme all --engine chromium --output .codex-audit/ui-my-devices`，使用真实组件和合成设备，Light/Dark 2/2 通过并目检。总览 `.codex-audit/ui-my-devices/entry-MKTQm1/overview.png`，无私有账号数据。
+- 实际本机设置页已确认 `OLUME Demo PC CN · OLUME 0.0.9 · 已连接`，两项控制开关开启、录屏及辅助功能显示已授权。正式 iPhone 报告客户端版本 0.1.0，目录查询时离线；与当前源码基线的真实兼容性尚未验证。
+- 首次桌面进程曾退出，原因未确认（不能据此断言产品崩溃或用户退出）；标准入口恢复启动后 ready，pid 84702，见 `.codex-audit/demo-relaunch-cn.log`。0.0.9 在提交前工作树启动，运行时构建标识仍显示父提交 `75995d867`。
+- 保留限制：CDN/heartbeat 地址为空，原 release-notes/heartbeat 路径在开发日志中出现 Invalid URL 警告；没有因警告恢复更新源或心跳。版本日志在线入口不纳入本次演示成功范围。
