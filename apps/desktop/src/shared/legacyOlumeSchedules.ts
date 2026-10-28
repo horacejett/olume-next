@@ -47,4 +47,6 @@ export interface LegacyScheduleDraft {
   state: 'draft' | 'interrupted' | 'modified' | 'undone';
   candidate: LegacyScheduleCandidate;
   review: LegacyScheduleReview;
+  /** 仅复用时间规则的新任务回执；不宣称旧执行策略已迁移。 */
+  rebuild?: { scheduleId: string; state: 'preparing' | 'created' | 'undone' };
 }

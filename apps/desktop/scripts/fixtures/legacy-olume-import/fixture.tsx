@@ -1,4 +1,5 @@
 import { AgentHistoryView } from './agent-history-view';
+import { refreshLocalCatalogSnapshot } from '../../../src/renderer/lib/localCatalogSnapshot';
 import type { LegacyScheduleDraft } from '../../../src/shared/legacyOlumeSchedules';
 import { mountPage, ctx, subscription } from '../../ui-page/harness';
 import { LegacyOlumeImportSettings } from '../../../src/renderer/components/settings/LegacyOlumeImportSettings';
@@ -183,12 +184,26 @@ if (ctx.case.startsWith('legacy-agent')) {
   ];
 }
 let finishScan: ((reply: LegacyImportReply) => void) | undefined;
+let rebuiltDraft: LegacyScheduleDraft | undefined;
+let finishRebuild: (() => void) | undefined;
+subscription('fixture.finishRebuild')(() => finishRebuild?.());
 const api: LegacyOlumeImportApi = {
   request: async (input) => {
     ctx.data.lastAction = input.action;
     switch (input.action) {
       case 'list-schedules':
-        return { ok: true, scheduleDrafts: [] };
+        return { ok: true, scheduleDrafts: rebuiltDraft ? [rebuiltDraft] : [] };
+      case 'rebuild-schedule':
+        ctx.data.rebuildCalls = Number(ctx.data.rebuildCalls ?? 0) + 1;
+        ctx.data.rebuildInput = input.input;
+        await new Promise<void>((resolve) => { finishRebuild = resolve; });
+        rebuiltDraft = { ...schedule, revision: 'rebuilt', rebuild: { scheduleId: 'new-paused', state: 'created' } };
+        return { ok: true, scheduleDrafts: [rebuiltDraft] };
+      case 'recover-schedule':
+        return { ok: true, scheduleDrafts: rebuiltDraft ? [rebuiltDraft] : [] };
+      case 'undo-rebuilt-schedule':
+        rebuiltDraft = { ...schedule, revision: 'undone', rebuild: { scheduleId: 'new-paused', state: 'undone' } };
+        return { ok: true, scheduleDrafts: [rebuiltDraft] };
       case 'import-schedule':
         return {
           ok: true,
@@ -273,9 +288,19 @@ void mountPage({
   host: {
     onSelectionContextMenuAddToChat: subscription('onSelectionContextMenuAddToChat'),
     maker: {
+      listProviders: async () => ({ dataOwnerId: null, ownerGeneration: 0, providerOrder: ['synthetic'], providers: [{
+        id: 'synthetic', name: 'Synthetic provider', source: 'user', connected: true,
+        agents: ['claude-code'], auth: { method: 'none' },
+        routing: { 'claude-code': { upstream: 'https://example.invalid', authStrategy: 'none' } },
+        models: { 'claude-code': [{ id: 'synthetic-model', name: 'Synthetic Model', contextWindow: 200000, efforts: [], defaultEnabled: true }] },
+      }] }),
+      listAvailableAgents: async () => ['claude-code'],
+      onAgentsChanged: subscription('maker.onAgentsChanged'),
+      syncModelVisibility: async () => {},
+      requestProviderModelsAutoRefresh: async () => ({ status: 'completed' }),
       listProviderPresets: async () => ({ presets: [] }),
       getCapabilities: async () => ({
-        availableModels: [],
+        availableModels: [{ id: 'synthetic-model', displayName: 'Synthetic Model', contextWindow: 200000, efforts: [] }],
         hasFastMode: false,
         effortLevels: [],
         permissionModes: [],
@@ -283,9 +308,16 @@ void mountPage({
         rewind: { supported: false },
       }),
     },
+    feishuBot: {
+      getState: async () => ({ status: 'idle', hasSecret: false, ownerOpenId: null, lifecycleAnnouncement: false }),
+      onStatusChange: subscription('feishuBot.onStatusChange'),
+      onRegistrationStatus: subscription('feishuBot.onRegistrationStatus'),
+    },
+    wecomGroupNotification: { getState: async () => ({ configured: false, enabled: false }) },
     ghosts: { listSync: () => ({ ghosts: [] }), onChanged: subscription('ghosts.onChanged') },
     legacyOlumeImport: api,
     localDb: {
+      recentWorkdirs: { list: async () => [], onChanged: subscription('recentWorkdirs.onChanged') },
       sessionImport: {
         scan: async () => ({
           sources: { codexHomes: [], claudeRoots: [] },
@@ -315,4 +347,6 @@ void mountPage({
         />
       </main>
     ),
+}).then(async () => {
+  if (ctx.case.startsWith('legacy-schedule-rebuild')) await refreshLocalCatalogSnapshot();
 });

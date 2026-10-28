@@ -114,7 +114,7 @@
     "title": "Legacy schedule drafts",
     "hint": "Keep names, prompts and original rules in paused drafts. Importing never runs a schedule or sends notifications. Execution settings, models and notification channels need new configuration; legacy schedules stay unchanged.",
     "timezone": "IANA time zone",
-    "timezoneHint": "Legacy data has no time zone. Explicitly enter the intended zone. This import only saves drafts and cannot enable automations.",
+    "timezoneHint": "Legacy data has no time zone. Explicitly enter the intended zone. Saving drafts does not enable automations. Eligible drafts can then be rebuilt as paused tasks.",
     "select": "Select a legacy schedule",
     "unnamed": "Schedule {{number}}",
     "wasOn": "Previously enabled",
@@ -129,7 +129,7 @@
     "import": "Save paused draft",
     "open": "View draft",
     "prompt": "Original prompt (read only)",
-    "undoHint": "Undo affects only unchanged import drafts. Renamed drafts are kept. Enabling is not available in this batch; drafts are outside the scheduler.",
+    "undoHint": "Only unchanged drafts can be undone. Renamed drafts are kept. Drafts themselves are not scheduled tasks.",
     "kinds": {
       "daily": "Daily at {{time}}",
       "weekly": "Every {{weekday}} at {{time}}",
@@ -169,6 +169,27 @@
       "once": "Absolute time, catch-up and once-only completion need separate migration.",
       "pastOnce": "The original one-time date has passed. It will not catch up.",
       "completed": "The original schedule completed. This draft will not reactivate it."
+    },
+    "rebuild": {
+      "model": "Choose a new model",
+      "open": "Rebuild as a new task",
+      "create": "Create paused task",
+      "subtitle": "Configure a new execution environment",
+      "notice": "Only verified timing rules are reused. Old daily/reuse session policies are not migrated. Choose a new model, workspace, notifications and session policy. The new task is saved paused. The old task is unchanged; check for duplicate schedules before enabling.",
+      "timing": "Verified timing: {{rule}} · {{timezone}}",
+      "desktop": "Desktop notifications",
+      "reviewed": "I reviewed the new model, executor, workspace, notifications and session policy, and understand that the old session policy is not migrated. Changes require review again.",
+      "view": "View in scheduled tasks",
+      "recover": "Recover creation receipt",
+      "undo": "Undo rebuild",
+      "undoHint": "Undo is available only while the new task is paused, unchanged and never run. Manage edited, enabled or previously run tasks in scheduled tasks. Missing tasks are never recreated automatically.",
+      "failed": "Creation is unconfirmed. Retry or close this window to inspect the recovery record. Nothing runs automatically.",
+      "title": "Rebuild as a new task",
+      "states": {
+        "preparing": "Creation result needs confirmation; task state is not yet confirmed.",
+        "created": "New task created, initially paused. Check scheduled tasks for its current state.",
+        "undone": "Rebuild undone; no automatic recreation."
+      }
     }
   }
 }

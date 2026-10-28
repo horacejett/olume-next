@@ -1,5 +1,5 @@
 import { ErrorNotice } from '@/components/ui/error-notice';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Check, FolderOpen, Info, Play, Sparkles, X } from 'lucide-react';
@@ -106,6 +106,9 @@ interface Props {
   initialTemplate?: ScheduleTemplate | null;
   /** 外部快捷入口的新建表单覆写；只负责预填，仍须用户主动提交。 */
   initialValues?: Partial<ScheduleFormState> | null;
+  /** 旧规则显式重建：锁定时间、重新选择模型/策略，只能由专用宿主原子暂停创建。 */
+  legacyRebuild?: boolean;
+  legacyTimingLabel?: string;
   onSubmit: (input: CreateScheduleInput | UpdateScheduleInput, isEdit: boolean) => Promise<void>;
   /** 项目分组里"+"按钮的便捷入口：仅预填 workingDir，等同于普通新建（用户级 schedule，
    *  不写 schedules.json，可继续选模板、改项目）。 */
@@ -130,8 +133,11 @@ export function ScheduleFormDialog({
   initialWorkingDir = null,
   editProjectSchedule = false,
   requestedByGhostName = null,
+  legacyRebuild = false,
+  legacyTimingLabel,
 }: Props) {
   const { t } = useTranslation();
+  const { t: legacyT } = useTranslation('legacyOlumeImport');
   const formApi = useScheduleForm(initial);
   const { form, setField, selectModelConfiguration, setDestination, setRunMode, selectBoundSession, applyTemplateAgentFields, reset, toInput, validate } = formApi;
   const caps = useAgentCapabilities(form.agentKind);
@@ -151,6 +157,10 @@ export function ScheduleFormDialog({
     : undefined;
   const hideWorkspaceFields = runMode === 'bound' || isBound;
   const [submitting, setSubmitting] = useState(false);
+  const submitInFlight = useRef(false);
+  const [legacyReviewed, setLegacyReviewed] = useState(false);
+  const [legacyRunModeChosen, setLegacyRunModeChosen] = useState(false);
+  useEffect(() => { setLegacyReviewed(false); }, [form]);
   const [mode, setMode] = useState<'gallery' | 'form'>('form');
   // 前置检查「测试运行」状态:结果只在弹窗内展示,不落任何记录。
   const [hookTesting, setHookTesting] = useState(false);
@@ -207,7 +217,7 @@ export function ScheduleFormDialog({
   const isTemplateMode = mode === 'gallery' || !!selectedTemplate;
   // script/agent 双执行模式的唯一判别常量——所有条件渲染共用,避免散拷漂移
   const isScriptMode = (form.executionMode ?? 'agent') === 'script';
-  const submitLabel = isEdit
+  const submitLabel = legacyRebuild ? legacyT('schedules.rebuild.create') : isEdit
     ? t('scheduler.editor.promptDialog.save')
     : t('scheduler.editor.promptDialog.create');
 
@@ -215,6 +225,8 @@ export function ScheduleFormDialog({
   useEffect(() => {
     if (!open) return;
     reset(initial, initialValues ?? undefined);
+    setLegacyRunModeChosen(false);
+    setLegacyReviewed(false);
     setMode('form');
     setSelectedTemplate(null);
     setParamValues({});
@@ -450,6 +462,7 @@ export function ScheduleFormDialog({
   // 空 model = "跟随会话"是有效语义,回填会把 MCP 建的跟随任务静默落成
   // 显式模型,下次 fire runner setModel 反向改掉绑定会话的模型。
   useEffect(() => {
+    if (legacyRebuild) return;
     if (form.targetSessionId.trim()) return;
     if (form.model) return;
     // 默认路由限定在表单已选的来源内,模型与来源成对回填(已选来源保持不变)。
@@ -461,7 +474,7 @@ export function ScheduleFormDialog({
     if (!route.model) return;
     setField('model', route.model);
     if (route.providerId && !form.providerId.trim()) setField('providerId', route.providerId);
-  }, [form.model, form.agentKind, form.targetSessionId, form.providerId, setField, providers, providersLoading]);
+  }, [legacyRebuild, form.model, form.agentKind, form.targetSessionId, form.providerId, setField, providers, providersLoading]);
 
   useEffect(() => {
     if (form.modelAgentKind || !currentModelEfforts || !form.effort) return;
@@ -487,6 +500,8 @@ export function ScheduleFormDialog({
   }, [form.modelAgentKind, caps.loading, providers.length, form.fastMode, showFastModeToggle, setField]);
 
   const handleSubmit = async () => {
+    if (submitInFlight.current) return;
+    if (legacyRebuild && (!legacyReviewed || !legacyRunModeChosen || !form.model.trim())) return;
     const err = validate();
     if (err) {
       toast.warning(t(err.key, err.values));
@@ -548,6 +563,7 @@ export function ScheduleFormDialog({
         return;
       }
     }
+    submitInFlight.current = true;
     setSubmitting(true);
     try {
       await onSubmit(input, isEdit);
@@ -556,6 +572,7 @@ export function ScheduleFormDialog({
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
+      submitInFlight.current = false;
       setSubmitting(false);
     }
   };
@@ -577,13 +594,15 @@ export function ScheduleFormDialog({
           className={cn(
             'modal-panel fixed left-1/2 top-1/2 z-[10000] -translate-x-1/2 -translate-y-1/2',
             'flex max-h-[88vh] w-[760px] flex-col overflow-hidden',
+            legacyRebuild && 'max-w-[calc(100vw-24px)]',
           )}
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
+          <fieldset disabled={legacyRebuild && submitting} className="contents">
           <header className="flex h-[72px] shrink-0 items-center gap-4 pt-[22px] pr-4 pb-[14px] pl-6">
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <Dialog.Title className="text-24 font-normal leading-[1.33] text-[var(--msg-assistant-text)]">
-                {isProjectAutomationMode
+                {legacyRebuild ? legacyT('schedules.rebuild.title') : isProjectAutomationMode
                   ? isEdit
                     ? t('scheduler.editor.promptDialog.titleProjectEdit')
                     : t('scheduler.editor.promptDialog.titleProjectCreate')
@@ -592,14 +611,14 @@ export function ScheduleFormDialog({
                     : t('scheduler.editor.promptDialog.titleCreate')}
               </Dialog.Title>
               <p className="text-sm leading-[1.43] text-[var(--cmd-palette-item-meta)]">
-                {requestedByGhostName
+                {legacyRebuild ? legacyT('schedules.rebuild.subtitle') : requestedByGhostName
                   ? t('scheduler.editor.promptDialog.subtitleFromGhost', {
                       name: requestedByGhostName,
                     })
                   : t('scheduler.editor.promptDialog.subtitle')}
               </p>
             </div>
-            {!isEdit && !isProjectAutomationMode && (
+            {!legacyRebuild && !isEdit && !isProjectAutomationMode && (
               <SegmentedControl
                 aria-label={t('scheduler.template.useTemplate')}
                 value={isTemplateMode ? 'gallery' : 'form'}
@@ -646,6 +665,20 @@ export function ScheduleFormDialog({
           // overflow-y-auto:内容超过弹窗 max-h 时整体滚动;
           // 提示词编辑框是固定高度,不会被可展开区块挤压。
           <div className="flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto pt-[18px] pr-6 pb-[22px] pl-6">
+            {legacyRebuild && (
+              <div className="space-y-3 rounded-xl bg-[var(--surface-hover)] p-4 text-13">
+                <p>{legacyT('schedules.rebuild.notice')}</p>
+                <p>{legacyT('schedules.rebuild.timing', { timezone: form.timezone, rule: legacyTimingLabel })}</p>
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" checked={form.notifyDesktop} onChange={(e) => setField('notifyDesktop', e.target.checked)} />
+                  {legacyT('schedules.rebuild.desktop')}
+                </label>
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" checked={legacyReviewed} onChange={(e) => setLegacyReviewed(e.target.checked)} />
+                  {legacyT('schedules.rebuild.reviewed')}
+                </label>
+              </div>
+            )}
             <div className="flex flex-col gap-2">
               <label className="text-xs leading-[1.33] text-[var(--cmd-palette-item-meta)] dark:text-[var(--settings-section-desc)]">{t('scheduler.editor.fields.title')}</label>
               <div className="flex h-11 items-center rounded-full border border-[var(--settings-input-border)] bg-[var(--settings-input-bg)] px-4">
@@ -675,7 +708,7 @@ export function ScheduleFormDialog({
             {/* 项目自动化(.cindy/automations/schedules.json)的 config schema 尚无
                 executionMode/scriptConfig 字段,展示切换器会让 script 配置被静默丢弃
                 ——该形态下隐藏,项目自动化对 script 模式的支持另行迭代。 */}
-            {!isProjectAutomationMode && (
+            {!legacyRebuild && !isProjectAutomationMode && (
             <div className="flex items-center gap-2.5">
               <span className="text-xs leading-[1.33] text-[var(--cmd-palette-item-meta)] dark:text-[var(--settings-section-desc)]">
                 {t('scheduler.editor.executionMode.label')}
@@ -755,7 +788,7 @@ export function ScheduleFormDialog({
               </div>
             )}
 
-            <div className="flex items-center gap-2.5">
+            {!legacyRebuild && <div className="flex items-center gap-2.5">
               <span className="text-xs leading-[1.33] text-[var(--cmd-palette-item-meta)] dark:text-[var(--settings-section-desc)]">{t('scheduler.editor.fields.schedule')}</span>
               {/* 自动/手动 pill：把原先"勾一次才出现 Manually"的隐藏路径显式化。
                   自动 → manual=false,显示 cron chip + Once;手动 → manual=true,cron 保留占位值不参与调度。 */}
@@ -822,7 +855,7 @@ export function ScheduleFormDialog({
                   </button>
                 </>
               )}
-            </div>
+            </div>}
 
             {!isScriptMode && (
             <div className="flex flex-col gap-2.5">
@@ -837,14 +870,14 @@ export function ScheduleFormDialog({
               </span>
               <SegmentedControl
                 aria-label={t('scheduler.editor.runSession.label')}
-                value={runMode}
-                onValueChange={setRunMode}
+                value={legacyRebuild && !legacyRunModeChosen ? null : runMode}
+                onValueChange={(value) => { setRunMode(value); setLegacyRunModeChosen(true); }}
                 height={34}
                 options={(
                   [
                     'fresh',
                     'persistent',
-                    ...(isProjectAutomationMode ? [] : ['bound' as const]),
+                    ...(isProjectAutomationMode || legacyRebuild ? [] : ['bound' as const]),
                   ] as RunMode[]
                 ).map((mode) => ({ value: mode, label: t(`scheduler.editor.runSession.${mode}`) }))}
               />
@@ -1013,7 +1046,7 @@ export function ScheduleFormDialog({
             {/* 前置检查(Pre-run Hook):触发时先执行脚本,exit 0 放行 / exit 2 跳过本轮
                 (不启动 agent、零 token);报错 / 超时会阻止本轮并记录失败。
                 仅 agent 模式展示——script 模式任务本体就是脚本,再叠一层脚本闸门是套娃。 */}
-            {!isScriptMode && (
+            {!legacyRebuild && !isScriptMode && (
             <div className="flex flex-col gap-2">
               <div className="flex flex-wrap items-center gap-2.5">
                 <span className="text-13 leading-none text-[var(--settings-btn-secondary-text)]">
@@ -1335,8 +1368,8 @@ export function ScheduleFormDialog({
                     )}
                   />
                 </div>
-                <div className="flex h-[52px] shrink-0 items-center gap-0 border-t border-[var(--settings-input-border)] px-2.5 py-2">
-                  <div className="flex min-w-0 flex-1 items-center gap-0">
+                <div className={cn("flex h-[52px] shrink-0 items-center gap-0 border-t border-[var(--settings-input-border)] px-2.5 py-2", legacyRebuild && "max-sm:h-auto max-sm:flex-col max-sm:items-stretch max-sm:gap-2")}>
+                  <div className={cn("flex min-w-0 flex-1 items-center gap-0", legacyRebuild && "max-sm:flex-wrap max-sm:gap-2")}>
                     {/* heartbeat 形态(hideWorkspaceFields)下目录 / worktree / fastMode
                         由绑定会话决定,runner 忽略 schedule 上的值 —— 直接隐藏,不渲染
                         一排改了也无效的控件。B 态未绑定时仍显示(首次 fire 要用)。 */}
@@ -1366,6 +1399,7 @@ export function ScheduleFormDialog({
                     )}
                     <div className="min-w-0 flex-1" />
                     <ModelEffortChip
+                      emptySelectionLabel={legacyRebuild ? legacyT('schedules.rebuild.model') : undefined}
                       onSelect={({ engine, modelId, providerId, effort, fast }) => selectModelConfiguration({
                         agentKind: engine === 'cc' ? 'claude-code' : engine,
                         model: modelId, providerId, effort: (effort ?? '') as typeof form.effort,
@@ -1396,12 +1430,12 @@ export function ScheduleFormDialog({
                         loading={submitting}
                         type="button"
                         aria-label={
-                          isEdit
+                          legacyRebuild ? submitLabel : isEdit
                             ? t('scheduler.editor.promptDialog.saveAria')
                             : t('scheduler.editor.promptDialog.createAria')
                         }
                         onClick={() => void handleSubmit()}
-                        disabled={submitting}
+                        disabled={submitting || (legacyRebuild && (!legacyReviewed || !legacyRunModeChosen || !form.model.trim()))}
                         className="min-w-[68px] shrink-0"
                       >
                         {submitLabel}
@@ -1420,6 +1454,7 @@ export function ScheduleFormDialog({
             )}
           </div>
           )}
+          </fieldset>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

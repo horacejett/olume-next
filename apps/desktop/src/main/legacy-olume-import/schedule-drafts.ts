@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { LegacyScheduleDraft } from '../../shared/legacyOlumeSchedules.js';
+import type { Schedule } from '@cindy/maker-scheduler';
 import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile.js';
 import type { ImportScope } from './jobs.js';
 import { ImportFailure } from './errors.js';
@@ -11,14 +12,15 @@ import {
   validLegacyScheduleTimezone,
 } from '../../shared/legacyScheduleReview.js';
 
-interface StoredDraft {
+export interface StoredDraft {
   version: 1;
   sourceDigest: string;
   edited: boolean;
   draft: LegacyScheduleDraft;
+  rebuild?: { baseRevision: string; inputDigest: string; expected: Schedule };
 }
 const ID = /^legacy-schedule-[a-f0-9]{32}$/;
-function filename(scope: ImportScope, id: string): string {
+export function scheduleDraftFilename(scope: ImportScope, id: string): string {
   scope.assertCurrent();
   if (!ID.test(id)) throw new ImportFailure('INVALID_REQUEST');
   return path.join(scope.journalRoot, 'schedules', `${id}.json`);
@@ -26,8 +28,8 @@ function filename(scope: ImportScope, id: string): string {
 function revision(stored: StoredDraft): string {
   return scheduleDigest(JSON.stringify({ ...stored, draft: { ...stored.draft, revision: '' } }));
 }
-function read(scope: ImportScope, id: string): StoredDraft | undefined {
-  const text = readAtomicFileSync(filename(scope, id));
+export function readScheduleDraft(scope: ImportScope, id: string): StoredDraft | undefined {
+  const text = readAtomicFileSync(scheduleDraftFilename(scope, id));
   scope.assertCurrent();
   if (text === null) return;
   let stored: StoredDraft;
@@ -45,9 +47,9 @@ function read(scope: ImportScope, id: string): StoredDraft | undefined {
     throw new ImportFailure('TARGET_CHANGED');
   return stored;
 }
-function save(scope: ImportScope, stored: StoredDraft): LegacyScheduleDraft {
+export function saveScheduleDraft(scope: ImportScope, stored: StoredDraft): LegacyScheduleDraft {
   scope.assertCurrent();
-  const file = filename(scope, stored.draft.id);
+  const file = scheduleDraftFilename(scope, stored.draft.id);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   stored.draft.revision = revision(stored);
   atomicWriteFileSync(file, JSON.stringify(stored));
@@ -72,7 +74,7 @@ export async function listScheduleDrafts(scope: ImportScope): Promise<LegacySche
   const result: LegacyScheduleDraft[] = [];
   for (const id of ids)
     await scope.lock(id, async () => {
-      const stored = read(scope, id);
+      const stored = readScheduleDraft(scope, id);
       if (stored) result.push(stored.draft);
     });
   scope.assertCurrent();
@@ -90,7 +92,7 @@ export async function importScheduleDraft(
   return scope.lock(id, async () => {
     scope.assertCurrent();
     await verify();
-    const previous = read(scope, id);
+    const previous = readScheduleDraft(scope, id);
     if (previous) {
       if (previous.sourceDigest !== plan.digest && previous.draft.state !== 'interrupted')
         throw new ImportFailure('SOURCE_CHANGED');
@@ -112,12 +114,12 @@ export async function importScheduleDraft(
         review: reviewLegacySchedule(plan.candidate, timezone, Date.now()),
       },
     };
-    save(scope, stored);
+    saveScheduleDraft(scope, stored);
     // 提交前再核对副本；中断保留可重试的无运行效力记录。
     await verify();
     scope.assertCurrent();
     stored.draft.state = 'draft';
-    return save(scope, stored);
+    return saveScheduleDraft(scope, stored);
   });
 }
 export async function changeScheduleDraft(
@@ -128,15 +130,16 @@ export async function changeScheduleDraft(
   name?: string,
 ): Promise<LegacyScheduleDraft> {
   // ID 会参与宿主锁文件路径；必须在进入锁之前完成校验。
-  filename(scope, id);
+  scheduleDraftFilename(scope, id);
   return scope.lock(id, async () => {
-    const stored = read(scope, id);
+    const stored = readScheduleDraft(scope, id);
     if (!stored || stored.draft.revision !== expected) throw new ImportFailure('TARGET_CHANGED');
     if (action === 'open-schedule') {
       if (!['draft', 'modified'].includes(stored.draft.state))
         throw new ImportFailure('TARGET_UNAVAILABLE');
       return stored.draft;
     }
+    if (stored.rebuild) throw new ImportFailure('TARGET_CHANGED');
     if (action === 'undo-schedule') {
       if (stored.edited) throw new ImportFailure('TARGET_CHANGED');
       stored.draft.state = 'undone';
@@ -152,6 +155,6 @@ export async function changeScheduleDraft(
       stored.edited = true;
       stored.draft.state = 'modified';
     }
-    return save(scope, stored);
+    return saveScheduleDraft(scope, stored);
   });
 }

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   getDataOwnerGeneration,
@@ -19,8 +20,14 @@ import type {
 } from '../../../shared/legacyOlumeSchedules';
 import {
   reviewLegacySchedule,
+  reviewLegacyScheduleRebuild,
   validLegacyScheduleTimezone,
 } from '../../../shared/legacyScheduleReview';
+const RebuildDialog = lazy(() =>
+  import('./LegacyScheduleRebuildDialog').then((module) => ({
+    default: module.LegacyScheduleRebuildDialog,
+  })),
+);
 
 function ScheduleDetails({
   candidate,
@@ -103,6 +110,7 @@ export function LegacyOlumeScheduleDrafts({
   const [error, setError] = useState('');
   const [opened, setOpened] = useState('');
   const [editing, setEditing] = useState<{ draft: LegacyScheduleDraft; name: string }>();
+  const [rebuilding, setRebuilding] = useState<LegacyScheduleDraft>();
   const owner = useRef(getDataOwnerGeneration());
   const sequence = useRef(0);
   const alive = useRef(true);
@@ -110,7 +118,7 @@ export function LegacyOlumeScheduleDrafts({
     ? selected
     : candidates.find((item) => item.eligible)?.key;
   const run = async (request: LegacyImportRequest) => {
-    if (!isDataOwnerGenerationCurrent(owner.current)) return;
+    if (!isDataOwnerGenerationCurrent(owner.current)) return false;
     const stamp = getDataOwnerGeneration();
     const turn = ++sequence.current;
     const current = () =>
@@ -119,7 +127,7 @@ export function LegacyOlumeScheduleDrafts({
     setError('');
     try {
       const reply = await api.request(request);
-      if (!current()) return;
+      if (!current()) return false;
       if (!reply.ok) {
         const issues = {
           TARGET_CHANGED: 'targetChanged',
@@ -129,7 +137,7 @@ export function LegacyOlumeScheduleDrafts({
           CANCELLED: 'cancelled',
         } as const;
         setError(issues[reply.code as keyof typeof issues] ?? 'failed');
-        return;
+        return false;
       }
       if (reply.scheduleDrafts) {
         const next = reply.scheduleDrafts;
@@ -140,8 +148,10 @@ export function LegacyOlumeScheduleDrafts({
       }
       if (request.action === 'open-schedule') setOpened(request.id);
       if (request.action === 'rename-schedule') setEditing(undefined);
+      return true;
     } catch {
       if (current()) setError('failed');
+      return false;
     } finally {
       if (current()) setBusy(false);
     }
@@ -163,6 +173,7 @@ export function LegacyOlumeScheduleDrafts({
     <section className="space-y-3" aria-label={t('schedules.title')}>
       <h3 className={SETTINGS_SECTION_TITLE_CLASS}>{t('schedules.title')}</h3>
       <p className={SETTINGS_ROW_HINT_CLASS}>{t('schedules.hint')}</p>
+      <p className={SETTINGS_ROW_HINT_CLASS}>{t('schedules.rebuild.notice')}</p>
       {error && (
         <p role="alert" className="text-13 text-[var(--text-danger)]">
           {t(`issues.${error}`)}
@@ -255,14 +266,14 @@ export function LegacyOlumeScheduleDrafts({
                     {t('schedules.open')}
                   </Button>
                   <Button
-                    disabled={busy || disabled}
+                    disabled={busy || disabled || !!draft.rebuild}
                     onClick={() => setEditing({ draft, name: draft.candidate.name ?? '' })}
                   >
                     {t('providers.rename')}
                   </Button>
                 </div>
               )}
-              {['draft', 'interrupted'].includes(draft.state) && (
+              {!draft.rebuild && ['draft', 'interrupted'].includes(draft.state) && (
                 <Button
                   disabled={busy || disabled}
                   onClick={() =>
@@ -271,6 +282,60 @@ export function LegacyOlumeScheduleDrafts({
                 >
                   {t('providers.undo')}
                 </Button>
+              )}
+              {!draft.rebuild && ['draft', 'modified'].includes(draft.state) && (
+                <Button
+                  disabled={
+                    busy ||
+                    disabled ||
+                    !reviewLegacyScheduleRebuild(draft.candidate, draft.review.timezone).timing
+                  }
+                  onClick={() => setRebuilding(draft)}
+                >
+                  {t('schedules.rebuild.open')}
+                </Button>
+              )}
+              {draft.rebuild && (
+                <div className="w-full space-y-2 text-13">
+                  <p>{t(`schedules.rebuild.states.${draft.rebuild.state}`)}</p>
+                  {draft.rebuild.state !== 'undone' && (
+                    <div className="flex flex-wrap gap-2">
+                      <Link
+                        className="underline"
+                        to={`/cc-agent/scheduled?focus=${encodeURIComponent(draft.rebuild.scheduleId)}`}
+                      >
+                        {t('schedules.rebuild.view')}
+                      </Link>
+                      {draft.rebuild.state === 'preparing' && (
+                        <Button
+                          disabled={busy || disabled}
+                          onClick={() =>
+                            void run({
+                              action: 'recover-schedule',
+                              id: draft.id,
+                              revision: draft.revision,
+                            })
+                          }
+                        >
+                          {t('schedules.rebuild.recover')}
+                        </Button>
+                      )}
+                      <Button
+                        disabled={busy || disabled}
+                        onClick={() =>
+                          void run({
+                            action: 'undo-rebuilt-schedule',
+                            id: draft.id,
+                            revision: draft.revision,
+                          })
+                        }
+                      >
+                        {t('schedules.rebuild.undo')}
+                      </Button>
+                    </div>
+                  )}
+                  <p className={SETTINGS_ROW_HINT_CLASS}>{t('schedules.rebuild.undoHint')}</p>
+                </div>
               )}
               {opened === draft.id && ['draft', 'modified'].includes(draft.state) && (
                 <div className="w-full min-w-0 space-y-3">
@@ -315,6 +380,27 @@ export function LegacyOlumeScheduleDrafts({
         </div>
       )}
       <p className={SETTINGS_ROW_HINT_CLASS}>{t('schedules.undoHint')}</p>
+      {rebuilding && (
+        <Suspense fallback={<p>{t('working')}</p>}>
+          <RebuildDialog
+            draft={rebuilding}
+            onClose={() => {
+              setRebuilding(undefined);
+              void run({ action: 'list-schedules' });
+            }}
+            onSubmit={async (input) => {
+              const ok = await run({
+                action: 'rebuild-schedule',
+                id: rebuilding.id,
+                revision: rebuilding.revision,
+                input,
+                reviewed: true,
+              });
+              if (!ok) throw new Error(t('schedules.rebuild.failed'));
+            }}
+          />
+        </Suspense>
+      )}
     </section>
   );
 }
