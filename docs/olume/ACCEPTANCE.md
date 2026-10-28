@@ -235,6 +235,8 @@ code-simplifier 复核保留 KDF、页面、认证、串行事务的现有分工
 
 ## 待推进
 
+本轮追加统筹证据（0.0.26）：比较 `1542d0ac1` / `390e92f0c` / `1299e626a`，选择中间基线并创建 `codex/olume-demo-cloud`；远端起点精确核实为 `390e92f0c793091780f4475128237a8fd1e0653d`。新会话已派发且执行只读准备，但 `create_worktree` 因未附加新仓目录被拒，尚未产生实现；需维护者在侧栏处理目录授权，见 [DEMO-HANDOFF](DEMO-HANDOFF-2026-10-28.md)。主线文档合同 10 项、本地链接和 diff 检查通过，无产品代码变化，不重跑类型或实机；新分支实际功能仍待实现与验收。
+
 本夜验证偏差（2026-10-28）：头像专项两次 `ui:check` 使用默认引擎，实际 summary 为 `electron`，分别是 `cloud-service-availability-cPIDR0` 的 20 个预设场景和 `changed-Qpqc97` 的改动检查。这是隔离的合成组件运行器，没有启动产品应用或加载真实用户 profile，但仍超出本夜“不自行启动 Electron”的约定。总控已要求各专项后续显式选择 Chromium，补充根规则；不以补跑或修改报告抹去此次事实。独立 loopback/CSP 检查使用 Chromium。
 
 - [x] 桌面主要品牌、默认伙伴、登录/分享/更新器/DMG 资产与对外入口覆盖审计。
