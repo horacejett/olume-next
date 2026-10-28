@@ -180,7 +180,7 @@ export function GhostPluginDetailView({
     detail.hasTaskPreferences;
   const summary = hasGithubConnection
     ? t('ccAgent.gitContext.pr.setup.account.summary')
-    : ghostPluginSummary(detail.description, detail.ghostId);
+    : ghostPluginSummary(detail.description, detail.ghostId, detail.author);
   // 远程文件更新按目标 Host 能力判断，不能使用控制端的 DEV 状态。
   const localUpdateAvailable = remote
     ? remoteFileUpdate && !isUserInstallReservedGhostId(detail.ghostId)
@@ -202,7 +202,7 @@ export function GhostPluginDetailView({
           id={detail.id}
           name={detail.name}
           description={summary}
-          author={detail.author}
+          author={detail.author === 'Cindy' ? null : detail.author}
           version={detail.version}
           marketItem={marketItem}
           iconDataUrl={detail.iconDataUrl}

@@ -59,7 +59,7 @@ pnpm --filter @cindy/device-link exec vitest run src/__tests__/client.test.ts sr
 3. 卫生门禁默认查 `origin/main`，本仓远端没有该分支；显式用演示起点 remote ref 进行同一基线检查，没有改检查器或放宽门禁。
 4. UI 检查首次未找到默认 base，改用明确的 `390e92f…`；原生 helper 首次路径误指 desktop/node_modules，按仓库 hoisted node_modules 修正后成功。
 
-## 实机进度与待验收
+## 首次实机阶段记录（截至 0.0.9，已被下方 0.0.10 结果更新）
 
 | 环节 | 状态 | 验收动作 |
 | --- | --- | --- |
@@ -84,3 +84,16 @@ pnpm --filter @cindy/device-link exec vitest run src/__tests__/client.test.ts sr
 - 实际本机设置页已确认 `OLUME Demo PC CN · OLUME 0.0.9 · 已连接`，两项控制开关开启、录屏及辅助功能显示已授权。正式 iPhone 报告客户端版本 0.1.0，目录查询时离线；与当前源码基线的真实兼容性尚未验证。
 - 首次桌面进程曾退出，原因未确认（不能据此断言产品崩溃或用户退出）；标准入口恢复启动后 ready，pid 84702，见 `.codex-audit/demo-relaunch-cn.log`。0.0.9 在提交前工作树启动，运行时构建标识仍显示父提交 `75995d867`。
 - 保留限制：CDN/heartbeat 地址为空，原 release-notes/heartbeat 路径在开发日志中出现 Invalid URL 警告；没有因警告恢复更新源或心跳。版本日志在线入口不纳入本次演示成功范围。
+
+## 0.0.10 桌面云能力验收
+
+维护者已结束手机范围：远控各项通过，伙伴、合成附件和回复跨端可见；后续只测桌面工作台。原先等待模型预算的条件已由维护者明确使用余额测试的授权满足。
+
+完整能力结果、失败和未验证项见 [DEMO-CLOUD-VALIDATION](DEMO-CLOUD-VALIDATION.md)。默认名字、插件产品说明、设备版本与原生菜单按 OLUME 展示；用户内容、来源与协议标识不改。
+
+- 空心跳/空 CDN：先用新增最小回归复现 2 项失败，再修复；`heartbeatService` + `releaseNotesService` 共 17 项通过（0.812s）。
+- 名称、插件说明、菜单与组件定向回归 8 文件 96/96；desktop 类型检查通过，详细命令与日志见云能力验收。
+- `pnpm ui:check --changed=HEAD --theme all`：16/16，通过并查看三张 overview；自动覆盖伙伴侧栏与设备选择。插件/引导/设置部分仍标 UNCOVERED，另用实际桌面核对可达页面，不冒充全覆盖。
+- 真实云数据/账号标识/余额/任务 ID 不进入 Git。没有部署、打包发布或生产修改。
+
+0.0.10 标准入口再次返回 ready，登录、伙伴/群聊、合成附件历史与插件安装保留；空心跳/CDN Invalid URL 均为 0。Art 测试后停用，内置图像仍可用。

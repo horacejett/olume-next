@@ -6,7 +6,7 @@ import { BotAvatar } from './BotAvatar';
 import { BotConnectionStatus } from './BotConnectionStatus';
 import { CindyDevicePicker } from './CindyDevicePicker';
 import type { CindyDeviceOption } from './cindyDeviceRoster';
-import { formatBotUnreadBadge } from './botListDisplay';
+import { botDisplayName, formatBotUnreadBadge } from './botListDisplay';
 
 /** One visual row, with separate sibling buttons for opening chat and choosing its device. */
 export function CindyDeviceRow({
@@ -54,7 +54,7 @@ export function CindyDeviceRow({
         onContextMenu={onContextMenu}
         onKeyDown={onKeyDown}
         className="absolute inset-0 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        aria-label={`${bot.name} · ${current.label}`}
+        aria-label={`${botDisplayName(bot)} · ${current.label}`}
       />
       <span className="pointer-events-none relative flex shrink-0">
         <BotAvatar bot={bot} size="md" />
@@ -75,7 +75,7 @@ export function CindyDeviceRow({
               current.unread && 'font-medium',
             )}
           >
-            {bot.name}
+            {botDisplayName(bot)}
           </span>
           <CindyDevicePicker
             options={options}

@@ -27,7 +27,7 @@
 
 实际开发目录为 `/Users/horacejett/Documents/OLume-next-demo-cloud`，这是原生 Git worktree，**不是 Codex managed worktree**。Codex 聊天默认 cwd 仍可能为旧仓，所有命令必须显式指定本目录。旧 `/Users/horacejett/Documents/OLume开发` 只读，不在其中安装或构建；不改主仓和其他专项分支。Codex 创建工作树工具因 sourceRoot 范围拒绝，界面控制也被禁止；维护者要求代为解决后采用 Git 工作树，不改 App 内部权限记录。
 
-演示用 `pnpm demo:desktop --region=cn|global`（必须选与现成 Cindy 手机 App 相同区域），仅使用独立 `olume-demo-20261029` profile、新设备身份和演示材料。不能复制已有 token，不抢占在用 IM/主力电脑；云端同账号数据仍共享。真实桌面/手机验收另行集中确认，正常登录和系统权限由维护者操作；模型和预算确认前不执行收费调用。交接与逐项证据见 [PROJECT-STATE](docs/olume/PROJECT-STATE.md) 与 [演示映射](docs/upstream-parity/DEMO-CLOUD-2026-10-28.md)。
+演示用 `pnpm demo:desktop --region=cn|global`（必须选与现成 Cindy 手机 App 相同区域），仅使用独立 `olume-demo-20261029` profile、新设备身份和演示材料。不能复制已有 token，不抢占在用 IM/主力电脑；云端同账号数据仍共享。维护者已选择中国大陆并授权真实桌面联调及使用现有余额做适量模型测试。手机远控与跨端伙伴已验收收口；后续只由 Agent 验证桌面工作台，不再要求维护者操作手机。正常登录和新增敏感授权由维护者操作；短请求和低成本合成材料优先，不充值、订阅或对外发送。交接与逐项证据见 [PROJECT-STATE](docs/olume/PROJECT-STATE.md) 与 [演示映射](docs/upstream-parity/DEMO-CLOUD-2026-10-28.md)。
 
 ---
 

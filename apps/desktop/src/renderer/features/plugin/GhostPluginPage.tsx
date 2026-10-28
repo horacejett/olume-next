@@ -1,3 +1,4 @@
+import { ghostPluginSummary } from './lib/ghostPluginDetailModel';
 import { CatalogDeviceScope, type CatalogDeviceControl } from './useCatalogDevice';
 import { RemotePluginPage } from './RemotePluginPage';
 import { featureRetirementById } from '../../../shared/featureRetirements';
@@ -2237,7 +2238,7 @@ export function MarketPluginCard({
             <span className="shrink-0">
               {t(`settings.ghosts.page.origin.${pluginPresentationOrigin(item)}`)}
             </span>
-            {item.author ? (
+            {item.author && item.author !== 'Cindy' ? (
               <>
                 <span aria-hidden="true">·</span>
                 <span className="min-w-0 max-w-[120px] truncate">{item.author}</span>
@@ -2249,7 +2250,7 @@ export function MarketPluginCard({
             id={replacementDescription ? replacementDescriptionId : undefined}
             className="mt-1.5 line-clamp-2 text-13 leading-5 text-[var(--text-secondary)]"
           >
-            {replacementDescription ?? (item.description || item.ghostId)}
+            {replacementDescription ?? ghostPluginSummary(item.description ?? '', item.ghostId, item.author)}
           </span>
         </span>
       </button>
@@ -2445,7 +2446,7 @@ export function GhostPluginCard({
           className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-11 text-[var(--text-tertiary)]"
         >
           {sourceLabel ? <span className="shrink-0">{sourceLabel}</span> : null}
-          {author ? (
+          {author && author !== 'Cindy' ? (
             <>
               {sourceLabel ? <span aria-hidden="true">·</span> : null}
               <span className="min-w-0 max-w-[120px] truncate">{author}</span>
@@ -2489,7 +2490,7 @@ export function GhostPluginCard({
         >
           {item.retirement
             ? t('settings.ghosts.retirement.cardNotice')
-            : unreadSummary || item.description || item.id}
+            : unreadSummary || ghostPluginSummary(item.description, item.id, author)}
         </span>
       </span>
       {/* 仅真实控件拦截冒泡，右列空白仍可进入详情。 */}

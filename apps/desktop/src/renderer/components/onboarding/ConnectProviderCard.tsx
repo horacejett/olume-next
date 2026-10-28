@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { Button } from '@/components/ui/button';
 /**
  * ConnectProviderCard — 零可用模型时新会话首屏的「连接供应商」引导卡。
@@ -110,7 +111,7 @@ export function ConnectProviderCard({ className, dismissible = true }: {
         })}
         {/* 推荐行:Cindy AI(cloud)/ 登录 Cindy(signed-out・local) */}
         <ProviderRow
-          icon={rowIcon('xd', xdProvider?.name ?? 'Cindy AI')}
+          icon={rowIcon('xd', xdProvider?.name ?? `${BRAND_NAME} AI`)}
           label={
             cloudMode
               ? (xdProvider?.name ?? t('onboarding.connectProvider.cindy.title'))

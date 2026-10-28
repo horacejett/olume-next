@@ -35,3 +35,19 @@
 - 服务端版本许可、真实账户登录、额度、手机版本兼容性和现场网络未验证。客户端版本如实为 0.0.8，不伪造上游版本身份。
 - 仅新 profile 的本机数据隔离；同账号云记录仍共享。全局 CLI 和技能目录属于既有共享资源，不选择本机订阅/旧工作区、不安装或删除全局技能。
 - 不将 macOS 构建、合成 socket 测试或 HTTP 401 称为真实桌面/手机成功；Windows/Linux 未运行真实应用。完整演示状态为**部分完成，待集中实机验收**。
+
+## 0.0.10 源码映射补充与实机结果
+
+上方为首批候选证据；原“待手机/模型实测”状态已由 [桌面云验收表](../olume/DEMO-CLOUD-VALIDATION.md) 更新，未升级锁定的上游 commit。
+
+| 上游行为 → 同路径 OLUME 实现 | 本批实施状态、差异与证据 |
+| --- | --- |
+| `main/heartbeatService.ts` 认证后心跳；原同名测试 | `intentional-divergence`：未配置端点不启动；空端点和切区回归先红后绿。回退只需撤销早返，但演示禁止恢复遥测。 |
+| `main/releaseNotesService.ts` CDN 版本与索引、同名测试 | `intentional-divergence`：空 CDN 立即返回 null；不执行相对 URL/退避，已配置 CDN 行为保持。 |
+| `renderer/features/bots/{botListDisplay,CindyDeviceRow,TeammatesSection}`、侧栏/设备选择 UI | `adapted-port`：仅稳定内置身份+默认 Cindy 名做显示别名；自建同名、改名与云端值不动。botListDisplay 回归与 16 项双主题检查。 |
+| `renderer/features/plugin/{GhostPluginPage,GhostPluginDetailView,MarketPluginDetailView}` 与 `ghostPluginDetailModel` | `adapted-port`：展示层适配服务方默认说明、精简首屏作者行；详情保留作者和信任来源，安装/沙箱/协议未改。目录、Art 下载/隔离安装实测，组件回归覆盖。 |
+| `main/applicationMenuLabels.ts`、`ConnectProviderCard`、`RetiredFeatureDetail`、`MyDevicesPanel` | `adapted-port`：跟随 BRAND_NAME，对端版本中性显示；不假称远端官方手机为 OLUME。 |
+| `main/companion-cloud/{host,homes,room,mirror}` 与伙伴/群聊入口 | `direct-port`：正常新建/资料/合成附件/云群短回复；已有主力电脑不接管。手机范围已结束。 |
+| `main/cindy-brain/{cindySlot,index,cindyMediaCatalog}` → `main/cindy-media/invocationService.ts` | `direct-port`：旧 Art Guide 不兼容原样早拒；内置媒体正常生成入库。此行为未“补齐”为旧入口可用，保留 blocked 状态与差异原因。 |
+
+只读目录/余额/套餐不等于支付或新授权通过。完整结果仍为部分通过，受限/未执行项保留；macOS 已实测，Windows/Linux 未运行。LICENSE、NOTICE 和来源保持可追溯。

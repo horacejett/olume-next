@@ -1,3 +1,4 @@
+import { ghostPluginSummary } from './lib/ghostPluginDetailModel';
 import { Button } from '@/components/ui/button';
 import { useId } from 'react';
 import { Download, ShieldCheck } from 'lucide-react';
@@ -80,10 +81,10 @@ export function MarketPluginDetailView({
                 <span>v{detail.version}</span>
                 <PluginSharedUsage detail={detail} />
                 {detail.author ? (
-                  <>
-                    <span aria-hidden="true">·</span>
+                  <details>
+                    <summary className="cursor-pointer">{t('settings.ghosts.detail.author')}</summary>
                     <span>{detail.author}</span>
-                  </>
+                  </details>
                 ) : null}
               </div>
             </div>
@@ -110,7 +111,7 @@ export function MarketPluginDetailView({
             id={replacementDescription ? replacementDescriptionId : undefined}
             className="mt-5 text-14 leading-[1.571] text-[var(--text-secondary)]"
           >
-            {replacementDescription ?? (detail.description || detail.ghostId)}
+            {replacementDescription ?? ghostPluginSummary(detail.description, detail.ghostId, detail.author)}
           </p>
         </header>
 

@@ -82,9 +82,10 @@ function deviceSubtitle(
   t: (k: string, o?: Record<string, unknown>) => string,
   opts: { isControlling?: boolean; statusOverride?: string } = {},
 ): string {
+  const version = device.appVersion?.trim();
   const parts = [
     platformLabel(device.platform),
-    device.appVersion?.trim() ? `${device.isSelf ? BRAND_NAME : 'Cindy'} ${device.appVersion.trim()}` : null,
+    version ? `${device.isSelf ? BRAND_NAME + ' ' : 'v'}${version}` : null,
     hardwareLabel(device.deviceInfo),
     memoryLabel(device.deviceInfo?.memoryGb),
     opts.statusOverride ?? deviceStatusLabel(device, t),

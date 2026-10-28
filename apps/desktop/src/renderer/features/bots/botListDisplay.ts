@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * Pure display logic for the Bots list rows (IM-style: name + time on the first
  * line, latest message on the second). Kept out of the component so the
@@ -72,4 +73,10 @@ export function botListSubtitle(bot: {
   const description = (bot.description ?? '').replace(/\s+/g, ' ').trim();
   if (description) return { kind: 'description', text: description };
   return { kind: 'placeholder', text: '' };
+}
+
+/** 仅显示内置伙伴的默认品牌；不修改云端名字、用户自定义名字或协议身份。 */
+export function botDisplayName(bot: { id?: string; templateId?: string; name: string }): string {
+  const builtIn = bot.id === 'cindy-default' || bot.templateId === 'cindy';
+  return builtIn && bot.name === 'Cindy' ? BRAND_NAME : bot.name;
 }

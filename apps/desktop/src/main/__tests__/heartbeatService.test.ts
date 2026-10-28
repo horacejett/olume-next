@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   } as TestAuthState,
   authListener: null as AuthListener | null,
   authRealm: 'cn' as 'cn' | 'global',
+  endpointDisabled: false,
   createHeartbeatClient: vi.fn(),
   heartbeatStop: vi.fn(),
   unsubscribeAuth: vi.fn(),
@@ -49,7 +50,7 @@ vi.mock('../authManager', () => ({
 }));
 
 vi.mock('../clientEndpointsService', () => ({
-  getClientEndpoint: () => `https://heartbeat.${mocks.authRealm}.example.test`,
+  getClientEndpoint: () => mocks.endpointDisabled ? '' : `https://heartbeat.${mocks.authRealm}.example.test`,
 }));
 
 vi.mock('../lifecycle', () => ({
@@ -90,6 +91,7 @@ describe('heartbeat service app-mode isolation', () => {
     vi.resetModules();
     mocks.authState = authState('signed-out');
     mocks.authRealm = 'cn';
+    mocks.endpointDisabled = false;
     mocks.authListener = null;
     mocks.onQuitDisposer = null;
     mocks.createHeartbeatClient.mockReset().mockReturnValue({
@@ -104,6 +106,19 @@ describe('heartbeat service app-mode isolation', () => {
   afterEach(() => {
     mocks.onQuitDisposer?.();
     vi.useRealTimers();
+  });
+
+  // 真实演示曾在空地址下每分钟请求 /heartbeat；原用例均配置了地址。
+  // 通过初始化与登录事件验证无客户端/定时网络活动，最小输入为空端点，unit 层。
+  it('端点为空时，即使登录和切换区域也不启动心跳', async () => {
+    mocks.endpointDisabled = true;
+    mocks.authState = authState('cloud', 'demo-user');
+    const { initHeartbeatService } = await loadService();
+    initHeartbeatService();
+    mocks.authRealm = 'global';
+    pushAuthState(authState('cloud', 'demo-user'));
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(mocks.createHeartbeatClient).not.toHaveBeenCalled();
   });
 
   it('starts Cindy heartbeat only for a verified cloud session and stops on local mode', async () => {

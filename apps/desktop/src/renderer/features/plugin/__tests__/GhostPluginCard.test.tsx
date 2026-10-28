@@ -663,7 +663,7 @@ describe('MarketPluginCard', () => {
     ).toBeTruthy();
   });
 
-  it('shows scope, author and downloads without crowding the list with version or machine id', () => {
+  it('shows scope and downloads without service branding, version or machine id in the compact list', () => {
     const { container } = render(
       <MarketPluginCard
         item={{ ...marketPlugin, downloadStatistics: { requestCount: '12480' } }}
@@ -673,7 +673,7 @@ describe('MarketPluginCard', () => {
       />,
     );
     const metadata = screen.getByText('settings.ghosts.page.origin.public').parentElement;
-    expect(metadata?.textContent).toBe('settings.ghosts.page.origin.public·Cindy·12,480 settings.ghosts.usage.downloadsValue');
+    expect(metadata?.textContent).toBe('settings.ghosts.page.origin.public·12,480 settings.ghosts.usage.downloadsValue');
     expect(screen.queryByText('v1.3.11')).toBeNull();
     expect(screen.queryByText('google-calendar')).toBeNull();
     expect(container.querySelector('button button')).toBeNull();

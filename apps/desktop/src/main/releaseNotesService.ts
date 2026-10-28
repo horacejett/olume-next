@@ -194,6 +194,8 @@ async function fetchCdnJson<T>(url: string): Promise<T | null> {
  * Returns null on 404 / network error / parse error (silent — caller decides UX).
  */
 export async function fetchReleaseNotes(version: string): Promise<RawReleaseNotes | null> {
+  const baseUrl = getBaseUrl().trim();
+  if (!baseUrl) return null;
   const hit = cache.get(version);
   if (hit) return hit;
 
@@ -203,7 +205,7 @@ export async function fetchReleaseNotes(version: string): Promise<RawReleaseNote
   const request = (async () => {
     const platform = getPlatformKey();
     // Cache-bust to dodge stale CDN edges
-    const url = `${getBaseUrl()}/notice/${platform}/${version}.json?t=${Date.now()}`;
+    const url = `${baseUrl}/notice/${platform}/${version}.json?t=${Date.now()}`;
     const json = await fetchCdnJson<RawReleaseNotes>(url);
     if (!json) return null;
     // A 200 payload with nothing renderable (e.g. a v2 document whose topics
@@ -241,10 +243,12 @@ export async function fetchReleaseNotes(version: string): Promise<RawReleaseNote
  * for the process lifetime.
  */
 export async function fetchReleaseNotesIndex(): Promise<string[] | null> {
+  const baseUrl = getBaseUrl().trim();
+  if (!baseUrl) return null;
   if (indexCache) return indexCache;
 
   const platform = getPlatformKey();
-  const url = `${getBaseUrl()}/notice/${platform}/index.json?t=${Date.now()}`;
+  const url = `${baseUrl}/notice/${platform}/index.json?t=${Date.now()}`;
   const json = await fetchCdnJson<unknown>(url);
   if (!Array.isArray(json)) {
     if (json !== null) log.warn('index.json is not an array; ignoring');

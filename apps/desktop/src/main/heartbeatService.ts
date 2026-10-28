@@ -49,6 +49,8 @@ function verifiedCloudUserId(state: AuthStateSnapshot): string | null {
 function startCloudHeartbeat(uid: string): void {
   // 运行期端点清单(initClientEndpoints 在 app.ready 内早于本服务,清单全权无兜底)
   const endpoint = getClientEndpoint('heartbeatUrl');
+  // 空端点表示本构建停用心跳，不创建计时器或相对 URL 请求。
+  if (!endpoint.trim()) return;
   handleUid = uid;
   handleRealm = authManager.getActiveAuthRealm();
   handle = createHeartbeatClient({

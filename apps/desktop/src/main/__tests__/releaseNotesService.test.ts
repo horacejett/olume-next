@@ -1,8 +1,9 @@
 import { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { requestMock } = vi.hoisted(() => ({
+const { requestMock, baseUrlMock } = vi.hoisted(() => ({
   requestMock: vi.fn(),
+  baseUrlMock: vi.fn(() => 'https://cdn.example.test/xdt-maker'),
 }));
 
 vi.mock('electron', () => ({
@@ -12,7 +13,7 @@ vi.mock('electron', () => ({
 }));
 
 vi.mock('../manifestService', () => ({
-  getBaseUrl: () => 'https://cdn.example.test/xdt-maker',
+  getBaseUrl: baseUrlMock,
   getPlatformKey: () => 'win32-x64',
 }));
 
@@ -38,6 +39,17 @@ describe('releaseNotesService', () => {
   beforeEach(() => {
     vi.resetModules();
     requestMock.mockReset();
+    baseUrlMock.mockReset().mockReturnValue('https://cdn.example.test/xdt-maker');
+  });
+
+  // 演示关闭 CDN 后，查询日志不应构造 /notice 相对 URL 并等待多轮重试。
+  // 现有用例仅覆盖已配置 CDN；空地址是最小失败输入，属于无网络 unit 回归。
+  it('未配置 CDN 时立即返回不可用，且不发起网络请求', async () => {
+    baseUrlMock.mockReturnValue('');
+    const { fetchReleaseNotes, fetchReleaseNotesIndex } = await import('../releaseNotesService');
+    expect(await fetchReleaseNotes('0.0.9')).toBeNull();
+    expect(await fetchReleaseNotesIndex()).toBeNull();
+    expect(requestMock).not.toHaveBeenCalled();
   });
 
   it('按 UTF-8 流式解码跨 chunk 的中文字符，避免生成替换字符', async () => {
