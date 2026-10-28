@@ -16,7 +16,9 @@
 
 分支起点已精确同步 GitHub。新会话 **「OLUME 临时演示版与手机远控」** 已创建并开始执行，ID `01a181ce-c11d-7ea1-a88d-2a5adbec1015`，host `local`。因新仓尚未单独登记为 App 项目，会话先挂在现有 OLume 项目下；第一步要求它通过指定 sourceRoot 的 managed worktree 更新实际工作目录，不能把初始项目目录误当开发位置。
 
-实际开工阻断：新会话的 `create_worktree` 请求被工具拒绝，报告该聊天仅附加旧仓，尚未包含 `OLume-next`。当前仍在只读核对交接与源码，**没有建立工作树或开始产品修改**。已请求维护者在 App 侧栏添加新仓项目并移入该会话；不能用另一工具绕过该目录授权检查。添加后从已同步分支继续，不需要重新评估方向或重建分支。
+最初 `create_worktree` 请求被工具拒绝，报告该聊天仅附加旧仓，尚未包含 `OLume-next`。维护者随后在总控与演示会话中明确要求代理自行解决目录问题。Codex 项目工具没有添加目录入口，Computer Use 也明确禁止控制 Codex 自身界面；App 项目关联与托管工作树绑定均未完成，不能记录为已经修复。
+
+**当前执行位置已核验**：演示会话已建立原生 Git 工作树 `/Users/horacejett/Documents/OLume-next-demo-cloud`，分支 `codex/olume-demo-cloud`，起点仍为 `390e92f0c793091780f4475128237a8fd1e0653d`；总控通过 `git worktree list --porcelain`、该目录的 `git status --short --branch` 和 `git log -1` 交叉核对。会话正在准备依赖与实现，目录问题不再列为等待维护者操作的开发前置项。此目录不是 Codex managed worktree，聊天默认 cwd 仍指向旧仓；每条 Shell 命令必须显式指定演示目录，不操作 App 内部权限记录，不重复创建工作树，不切换主线 checkout。后续状态以演示分支自身记录为准，工作树存在不等于演示功能通过。
 
 ## 用户最新要求优先级
 
