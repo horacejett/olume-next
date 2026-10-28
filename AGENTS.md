@@ -23,6 +23,8 @@
 
 ## 临时演示分支例外（2026-10-28）
 
+演示安装包通过 Forge 随包携带目标架构的固定版本 Claude/Codex/Pi 完整目录，空 CDN 下首次启动不能依赖下载。`smoke-packaged.mjs` 只覆盖数据库初始化；交付必须额外验证签名后内核可执行，并用全新数据目录经过真实环境检查进入登录页/工作台，不得把数据库 smoke 当作完整启动验收。
+
 本节仅适用于 `codex/olume-demo-cloud`，维护者已明确授权临时使用 Cindy 业务云并同步维护 README/AGENTS。基线为 `390e92f0c793091780f4475128237a8fd1e0653d`（0.0.7），上游固定 `makecindy/cindy@6e12261af3121a1fc8f56a23481f3b99bb32787c`（v0.1.115）。桌面品牌、头像与办公背景保持 OLUME；正常登录、PKCE、实际条款与设备协议保留上游逻辑，不宣称云服务自建。TapDB 永久关闭，应用更新/热更不恢复；业务清单固定随包，无远程发现、旧缓存或跨区放宽。
 
 实际开发目录为 `/Users/horacejett/Documents/OLume-next-demo-cloud`，这是原生 Git worktree，**不是 Codex managed worktree**。Codex 聊天默认 cwd 仍可能为旧仓，所有命令必须显式指定本目录。旧 `/Users/horacejett/Documents/OLume开发` 只读，不在其中安装或构建；不改主仓和其他专项分支。Codex 创建工作树工具因 sourceRoot 范围拒绝，界面控制也被禁止；维护者要求代为解决后采用 Git 工作树，不改 App 内部权限记录。

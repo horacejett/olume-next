@@ -1,4 +1,6 @@
-> **临时演示分支 `codex/olume-demo-cloud`（0.0.10）**：桌面使用 OLUME 品牌和办公素材；登录、设备互联及必要业务暂用同区域 Cindy 云服务，实际服务条款保留。TapDB、应用自动更新/热更、官方 IM 桥、反馈上传与在线心跳关闭。该例外不改变正式主线的自有云方向，手机远控已由维护者确认通过；桌面云模型、伙伴/群聊、附件、目录、计费与内置图像已实测，完整结果和限制见 [云能力验收](docs/olume/DEMO-CLOUD-VALIDATION.md)。
+> **临时演示分支 `codex/olume-demo-cloud`（0.0.12）**：桌面使用 OLUME 品牌和办公素材；登录、设备互联及必要业务暂用同区域 Cindy 云服务，实际服务条款保留。TapDB、应用自动更新/热更、官方 IM 桥、反馈上传与在线心跳关闭。该例外不改变正式主线的自有云方向，手机远控已由维护者确认通过；桌面云模型、伙伴/群聊、附件、目录、计费与内置图像已实测，完整结果和限制见 [云能力验收](docs/olume/DEMO-CLOUD-VALIDATION.md)。
+
+> 0.0.12 macOS 安装包随包携带固定版本 Agent 内核，修复旧 DMG 首次启动的“环境初始化失败”。完整启动与包校验记录见 [安装包验收](docs/olume/DEMO-ACCEPTANCE.md)。
 >
 > 独立启动：`pnpm demo:desktop --region=cn` 或 `pnpm demo:desktop --region=global`，选择与现成手机 App 相同区域。此命令使用新演示 profile/设备身份，首次需正常登录，不继承已有 token。运行前参阅 [状态与验收](docs/olume/PROJECT-STATE.md)。
 

@@ -98,7 +98,9 @@ pnpm --filter @cindy/device-link exec vitest run src/__tests__/client.test.ts sr
 
 0.0.10 标准入口再次返回 ready，登录、伙伴/群聊、合成附件历史与插件安装保留；空心跳/CDN Invalid URL 均为 0。Art 测试后停用，内置图像仍可用。
 
-## 0.0.11 macOS DMG（2026-10-29）
+## 0.0.11 macOS DMG（2026-10-29，已停用）
+
+更正：下列 smoke 仅验证数据库，未覆盖环境初始化。此包遗漏 Agent 内核，在空 CDN 配置下完整首次启动失败；使用下方 0.0.12 修复版。
 
 维护者要求打 macOS DMG。沿用已验收中国大陆演示分支，当前宿主为 Apple Silicon，仅制作 ARM64：
 
@@ -120,3 +122,19 @@ pnpm --filter @cindy/device-link exec vitest run src/__tests__/client.test.ts sr
 - `hdiutil create -format UDZO -imagekey zlib-level=9` 生成 DMG；`hdiutil verify`、只读挂载、Applications 链接、架构与签名复查通过；随后卸载。
 
 日志保存在忽略目录 `.codex-audit/dmg-*`；DMG 与构建产物不提交 Git。本次为打包与启动验收，未重新执行登录/模型付费请求或把应用安装到 `/Applications`。
+
+## 0.0.12 完整启动修复与 DMG（2026-10-29）
+
+根因：开发态从工作树读取内核；旧 Forge 包仅附带 ripgrep 等工具，安装态仍向已关闭的 CDN 下载 Claude/Codex/Pi。加载错误为 `manifest_failed`，随后 Maker 未就绪。修复路径及锁定上游映射见 [演示源码映射](../upstream-parity/DEMO-CLOUD-2026-10-28.md)。
+
+- 源码 `4620dd4c976af6981fe3f97202eff506eea78672`，应用 0.0.12、Electron 42.11.12、中国大陆 ARM64；沿用 0.0.11 构建环境和命令，APP_VERSION 改为 0.0.12。
+- `pnpm --dir apps/desktop test src/main/agent-binaries/__tests__/startup-policy.test.ts src/main/agent-binaries/__tests__/binary-version-probe.test.ts --maxWorkers=2`：30 项通过，覆盖无 CDN 首启、目录资源缺失、架构拒绝、取消重试、Pi 选择和重启恢复，原 CDN/Linux 策略仍通过。
+- `pnpm --dir apps/desktop typecheck`、`GITHUB_BASE_REF=codex/olume-demo-cloud pnpm check:test-hygiene`、固定演示基线的 `db:validate` 通过；按 code-simplifier 复核，共用目录契约，未另造下载器。
+- Forge 正常构建，包内 `tools/agent-runtimes/` 为完整目标目录。macOS 签名后真实执行三个 `--version` 均退出 0：Claude 2.1.296、Codex 0.159.2、Pi 1.0.2；`lipo` 都是 arm64，重签保留 JIT 权限。
+- 另跑数据库 smoke：退出 0，schema 129、sessions/messages 0、migration_meta 6。此项只代表数据库验证。
+- **完整 GUI 验证**：使用普通启动入口、不传 `--smoke-test`，传入新建临时 `--user-data-dir`。日志确认三个随包内核就绪、Maker IPC 注册成功，无 `not provisioned` 错误；界面越过环境检测进入登录页。首次云登录方式请求超时，之后实际窗口已进入 0.0.12 工作台并显示既有演示伙伴；这次网络超时与环境初始化不同，不宣称云服务无波动。Agent 未输入凭据或发起模型请求；应用自身会链接系统共享 CLI 授权，因此空白 userData 不等于系统无任何授权。未复制用户 token。
+- GUI 截图和进程/测试目录记录保存在 `.codex-audit/dmg-full-startup-0.0.12.*`；日志在记录中的测试 profile。截图、账号信息和日志不提交。测试窗口期间有用户交互，保留该目录与当前进程，未清除其数据。
+- `hdiutil verify`、只读挂载后的 `codesign --verify --deep --strict`、Applications 链接和 arm64 检查通过，验证后卸载。ASAR 版本/sourceCommit 一致，无 `.env`、`.git`、`.codex-audit`。
+- 新 DMG 已复制到下载目录；用镜像中的应用替换 `/Applications/OLUMENextCN.app` 0.0.11。先校验新副本再替换，旧应用备份到 `.codex-audit/installed-backup-0.0.11/`，未改原账户数据目录。GUI 证据来自同一签名构建目录，未另开安装目录应用抢占用户当前窗口。
+
+产物：`apps/desktop/release/artifacts/cn/0.0.12/darwin-arm64/OLUME-0.0.12-cn-arm64.dmg`；下载副本 `/Users/horacejett/Downloads/OLUME-0.0.12-cn-arm64.dmg`；498,173,450 字节，SHA-256 `498db1b4b002835a76de8da4f7e753a5d970ebbd0f2f00a4d5743178c882a79f`。元数据在产物目录 `build-info.json`。本地 ad-hoc 签名、未公证，未发布到更新服务。Intel、Windows、Linux 未实机验证。
