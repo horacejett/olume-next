@@ -198,6 +198,23 @@ B `a5cbff8629afac24888bcba771a05a8da404a97a` 合入为 `9087b0533`。实现及�
 
 code-simplifier 复核保留现有 Scheduler、mapper、锁和编辑器，无独立执行系统。旧规则不等价范围、SQL 结果未知不盲目重建、真实系统/数据/跨平台未验收，均保留在专项报告。本次不启动新的迁移范围。
 
+## 0.0.22 中断项恢复：独立密码与最终收尾
+
+A 原提交 `666859dfced97228835cd33e91c1771fccbc8a34` 合入为 `d9187c52f`。源码链路、V2 信任限制、V4 迁移/降级与范围见 [独立登录报告](iterations/account-independent-login.md)；固定认证来源修复见前述 0.0.20。已有身份新验证后设置密码、网关离线同 owner 登录及模型失败隔离已实现，不代表开放注册或完整身份恢复体系。
+
+主线执行（Node 22.22.3 / pnpm 10.33.2）：
+
+```sh
+pnpm --filter @olume/account-service typecheck
+pnpm --filter @olume/account-service exec vitest run --maxWorkers=2 --minWorkers=1
+```
+
+类型检查退出 0；测试 **7 文件 / 119 项通过，4.60 s**，日志 `.codex-audit/resume-account-final-tests.log`。HTTP 21 项包含真实 Node HTTP、共享 auth-client、假网关离线与恢复表单；存储 14 项包含真实 scrypt、临时密文迁移、重启/备份恢复、取消/过期及事务失败。数据均为合成，不访问旧用户目录。A 的最终 Chromium 四组生产 HTML/HTTP/PKCE 流程也通过，命令及截图位置在专项报告；主线账户运行代码与该提交一致，没有重复启动浏览器或无关整仓检查。
+
+code-simplifier 复核保留 KDF、页面、认证、串行事务的现有分工；没有追加重构或依赖。主线之前已完成桌面类型、72 项调度集成、五语/术语门和最后 4 个简中 Chromium 场景，本次账户变更未改桌面代码。最终 `pnpm check:dev-docs` 10 项、指定实际基准分支的 `check:test-hygiene`（363 个基线文件）及 `git diff --check` 通过；DCO 与远端精确 SHA 在收尾提交后核验。
+
+四个专项本轮均结束；范围及提交汇总见 [白天收尾补记](NIGHT-REVIEW-2026-10-28.md#白天中断项收尾补记)。按维护者指令不开始新工作。未部署、未启动 Electron、未实测安装或跨平台；开放注册、密码修改/找回、MFA、完整会议、真实迁移与生产运维仍是产品缺口，不计为这次额度中断项。
+
 ## 待推进
 
 本夜验证偏差（2026-10-28）：头像专项两次 `ui:check` 使用默认引擎，实际 summary 为 `electron`，分别是 `cloud-service-availability-cPIDR0` 的 20 个预设场景和 `changed-Qpqc97` 的改动检查。这是隔离的合成组件运行器，没有启动产品应用或加载真实用户 profile，但仍超出本夜“不自行启动 Electron”的约定。总控已要求各专项后续显式选择 Chromium，补充根规则；不以补跑或修改报告抹去此次事实。独立 loopback/CSP 检查使用 Chromium。

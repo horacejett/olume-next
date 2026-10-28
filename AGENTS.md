@@ -23,7 +23,7 @@
 - 头像沿用旧 OLume 的本地 Notionists 头像库；背景采用商务、政务、科技风格，不新增二次元人物素材。素材来源与许可记录到 `docs/olume/VISUAL-ASSETS.md`，不覆盖用户已保存的自定义图片。
 - 系统身份还包括共享技能/锁目录、Linux 包与安装标记、浏览器显示名、授权回调素材和内置帮助。修改时核对完整消费链；不得接管原产品数据目录。
 - `pnpm build:bundles` 仅构建桌面源码，不执行安装、签名或发布。Linux/Windows 静态检查不等于真机验收；移动端当前仍待独立验收。
-- `apps/account-service` 是已授权的独立服务边界，入口和部署约束见 `docs/olume/ACCOUNT-SERVICE.md`。当前仅接入已有通道账户，不得宣称已完成注册、找回密码或 MFA。
+- `apps/account-service` 是已授权的独立服务边界，入口和部署约束见 `docs/olume/ACCOUNT-SERVICE.md`。已有身份可在重新验证原登录来源后显式设置独立密码，此后登录不依赖模型网关；不得以 bearer 或模型绑定代替新验证。开放注册、密码修改/找回、MFA 未实现，不得声称完整身份体系或已部署。
 - 账户服务由 OLUME 独立承接，网关差异封装在服务端适配器中；桌面端不直接依赖 New API / One API 的管理接口。 登录身份锚点不可随模型连接换绑改变；V2 没有原始身份历史，升级前必须核对现存映射可信，不能宣称自动恢复旧归属。
 - 云能力按对应端点及已实现合同分别判断，不能以登录成功代替所有服务可用。账户显示名和固定 30 款头像预设分别按独立能力开放，任意头像上传/清除、账单与支付仍在 main 边界关闭；核对 [客户端实施记录](docs/olume/iterations/cloud-readiness.md) 与 [预设头像](docs/olume/iterations/avatar-presets-ui.md)，不得借单一能力放开其他资料写入。显式写入头像时核对响应一致性后再更新缓存；改名仍保留未提交的未知旧头像。
 - 旧数据扫描器 `legacy-olume-import/scanLegacyOlume` 始终只读；用户入口使用原生目录选择、owner 隔离、匿名报告和独立导入编排。Chat/附件及支持类型的 Agent 归档只读，不恢复模型/工具或 SDK；消息写入、删除、回退和上下文清空由 main 拒绝，置顶/启动回填不自动生成模型摘要。保留标题/置顶等整理行为；复杂 SDK 上下文及未验证媒体明确拒绝，不丢弃片段冒充完整迁移。旧渠道仅生成无凭据、无运行效力的草稿，用户再通过既有供应商设置授权。不解密旧凭证、不自动启用模型/旧定时任务、不使用会修复/回写的旧读取器。源零修改、幂等、恢复与撤销见 [Chat 导入](docs/olume/iterations/legacy-import-ui.md)、[Agent 归档](docs/olume/iterations/legacy-agent-history.md) 和 [配置草稿](docs/olume/iterations/legacy-provider-drafts.md)。
