@@ -10,7 +10,7 @@ export interface StoreOptions {
 }
 
 export function emptyState(): ServiceState {
-  return { version: 3, accounts: {}, sessions: {}, bindings: {}, deployments: {} };
+  return { version: 4, accounts: {}, sessions: {}, bindings: {}, deployments: {} };
 }
 
 export function ensureDeployment(state: ServiceState, deployment: GatewayDeployment): void {
@@ -25,14 +25,14 @@ export function ensureDeployment(state: ServiceState, deployment: GatewayDeploym
 
 /** 完整构造并校验后由文件层一次提交；失败不修改输入或发布半迁移状态。 */
 export function prepareState(input: StoredState, options: StoreOptions): ServiceState {
-  if (input.version === 3) {
-    const state = structuredClone(input);
+  if (input.version === 3 || input.version === 4) {
+    const state: ServiceState = { ...structuredClone(input), version: 4 };
     ensureDeployment(state, options.deployment);
     return stateSchema.parse(state);
   }
   // V2 无历史认证锚点：仅冻结当前事实，升级前须确认其可信，不能恢复曾被换绑的原身份。
   if (input.version === 2) {
-    const state: ServiceState = { ...structuredClone(input), version: 3, accounts: {} };
+    const state: ServiceState = { ...structuredClone(input), version: 4, accounts: {} };
     for (const [id, account] of Object.entries(input.accounts)) {
       state.accounts[id] = {
         ...structuredClone(account),

@@ -15,6 +15,8 @@ import {
 import { createSessions, digest } from "../sessions.ts";
 import { createAccountService } from "../service.ts";
 import type { GatewayAdapter, LegacyServiceState, LegacyServiceStateV2 } from "../contracts.ts";
+import { createPasswordCredential } from "../passwords.ts";
+import { legacyStateSchemaV3 } from "../state-schema.ts";
 import { runOperation } from "../operations.ts";
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -257,7 +259,7 @@ it("迁移缺少原网关确认或持久化失败时保留 V1，解除故障后�
   expect(existsSync(path.join(fixture.directory, "service.lock"))).toBe(false);
   rename.mockClear();
   const recovered = openFileStore(fixture.directory, key, options);
-  try { expect(recovered.store.read().version).toBe(3); }
+  try { expect(recovered.store.read().version).toBe(4); }
   finally { recovered.close(); }
 });
 
@@ -441,4 +443,79 @@ it("并发换绑与原身份登录不分裂 owner，重复换绑不能转移认�
   await expect(sessions.register({ ...account, id: 2 })).rejects.toMatchObject({ code: "LOGIN_IDENTITY_NOT_ENROLLED" });
   expect((await sessions.issue(subject, "another", 1)).membership).toEqual(pair.membership);
   expect(Object.keys(store.read().accounts)).toHaveLength(1);
+});
+
+
+// 真实密码 KDF + 生产加密文件/恢复：已有测试没有持久认证器；db，合成文件均位于 mkdtemp。
+it("独立密码在 V3 升级、加密重启和备份恢复后仍归属原 owner，不复活旧会话", async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "olume-password-restore-"));
+  folders.push(directory);
+  const memory = createStateStore();
+  const sessions = createSessions({ ...storeOptions, store: memory, signingKey: key, issuer });
+  const subject = await sessions.register(account);
+  const first = await sessions.issue(subject, "old-device");
+  const v3 = { ...memory.read(), version: 3 as const };
+  const bytes = sealState(v3, key);
+  writeFileSync(path.join(directory, "state.enc"), bytes, { mode: 0o600 });
+  const opened = openFileStore(directory, key, storeOptions);
+  expect(readFileSync(path.join(directory, "state.v3-backup.enc"))).toEqual(bytes);
+  const current = createSessions({ ...storeOptions, store: opened.store, signingKey: key, issuer });
+  const password = "SYNTHETIC Unicode 密码 with spaces";
+  const credential = await createPasswordCredential("persisted.owner", password, Date.now());
+  expect(await current.enrollPassword(account.id, credential, Date.now() + 60_000)).toBe(subject);
+  const proof = await current.passwordLogin("PERSISTED.OWNER", password);
+  const pair = await current.issue(proof.accountId, "new-device", undefined, proof.credentialRevision);
+  expect(pair.membership).toEqual(first.membership);
+  await expect(current.authenticate(first.accessToken)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  expect(legacyStateSchemaV3.safeParse(opened.store.read()).success).toBe(false);
+  expect(readFileSync(path.join(directory, "state.enc")).toString()).not.toContain(password);
+  opened.close();
+  const env = {
+    OLUME_ACCOUNT_PUBLIC_URL: issuer, OLUME_GATEWAY_URL: deployment.url,
+    OLUME_GATEWAY_DEPLOYMENT_ID: deployment.id,
+    OLUME_ACCOUNT_SIGNING_KEY: "11".repeat(32), OLUME_ACCOUNT_STORAGE_KEY: key.toString("hex"),
+    OLUME_ACCOUNT_REGION: "cn", OLUME_ACCOUNT_DATA_DIR: directory,
+  };
+  const backup = path.join(directory, "password-backup.enc");
+  runOperation(["backup", backup], env);
+  runOperation(["restore", backup], env);
+  const recovered = openFileStore(directory, key, storeOptions);
+  try {
+    const restored = createSessions({ ...storeOptions, store: recovered.store, signingKey: key, issuer });
+    expect(recovered.store.read().sessions).toEqual({});
+    const login = await restored.passwordLogin("persisted.owner", password);
+    expect(login).toEqual(proof);
+    expect((await restored.issue(login.accountId, "restored", undefined, login.credentialRevision)).membership).toEqual(first.membership);
+    await expect(restored.authenticate(pair.accessToken)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    const foreign = createSessions({ ...storeOptions, region: "global", store: recovered.store, signingKey: key, issuer });
+    await expect(foreign.passwordLogin("persisted.owner", password)).rejects.toMatchObject({ code: "INVALID_CREDENTIALS" });
+  } finally { recovered.close(); }
+});
+
+it("凭据持久化失败保留旧会话，并发绑定仅一次成功且不合并同名 owner", async () => {
+  let fail = false;
+  const store = createStateStore(undefined, () => { if (fail) throw new Error("合成磁盘故障"); });
+  const sessions = createSessions({ ...storeOptions, store, signingKey: key, issuer });
+  const subject = await sessions.register(account);
+  const pair = await sessions.issue(subject, "device");
+  const otherSubject = await sessions.register({ ...account, id: 2 });
+  const credential = await createPasswordCredential("same.login", "SYNTHETIC concurrent credential", Date.now());
+  fail = true;
+  await expect(sessions.enrollPassword(1, credential, Date.now() + 60_000)).rejects.toThrow("磁盘故障");
+  expect(store.read().accounts[subject].passwordCredential).toBeUndefined();
+  expect((await sessions.authenticate(pair.accessToken)).session.accountId).toBe(subject);
+  fail = false;
+  await expect(sessions.enrollPassword(1, credential, Date.now() - 1)).rejects.toMatchObject({ code: "AUTHORIZATION_EXPIRED" });
+  await expect(sessions.enrollPassword(1, credential, Date.now() + 60_000, AbortSignal.abort())).rejects.toMatchObject({ code: "AUTHORIZATION_EXPIRED" });
+  expect(store.read().accounts[subject].passwordCredential).toBeUndefined();
+  const results = await Promise.allSettled([
+    sessions.enrollPassword(1, credential, Date.now() + 60_000),
+    sessions.enrollPassword(1, credential, Date.now() + 60_000),
+    sessions.enrollPassword(2, credential, Date.now() + 60_000),
+  ]);
+  expect(results[0]).toEqual({ status: "fulfilled", value: subject });
+  expect(results[1]).toMatchObject({ status: "rejected", reason: { code: "PASSWORD_ALREADY_ENROLLED" } });
+  expect(results[2]).toMatchObject({ status: "rejected", reason: { code: "LOGIN_NAME_UNAVAILABLE" } });
+  expect(store.read().accounts[otherSubject].passwordCredential).toBeUndefined();
+  await expect(sessions.issue(subject, "forged", undefined, "old-revision")).rejects.toMatchObject({ code: "INVALID_GRANT" });
 });

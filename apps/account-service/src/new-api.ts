@@ -170,44 +170,53 @@ export function createNewApiAdapter(options: {
     return result.data.startsWith("sk-") ? result.data : `sk-${result.data}`;
   }
 
+  async function authenticate(username: string, password: string, signal?: AbortSignal) {
+    const response = await request(
+      "/api/user/login",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      },
+      signal,
+    );
+    if (!response.ok) {
+      if (response.status === 429 || response.status >= 500)
+        throw await gatewayFailure(response);
+      await response.body?.cancel().catch(() => undefined);
+      throw new ServiceError("INVALID_CREDENTIALS", 401);
+    }
+    const parsed = envelope.safeParse(await readGatewayJson(response));
+    if (!parsed.success)
+      throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+    if (!parsed.data.success)
+      throw new ServiceError("INVALID_CREDENTIALS", 401);
+    if (
+      z.object({ require_2fa: z.literal(true) }).safeParse(parsed.data.data)
+        .success
+    )
+      throw new ServiceError("MFA_REQUIRED", 403);
+    const user = userSchema.safeParse(parsed.data.data);
+    if (!user.success)
+      throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+    if (user.data.status !== undefined && user.data.status !== 1)
+      throw new ServiceError("ACCOUNT_DISABLED", 403);
+    const cookie = response.headers
+      .getSetCookie()
+      .map((value) => value.split(";")[0])
+      .find((value) => value.startsWith("session="));
+    if (!cookie) throw new ServiceError("GATEWAY_COOKIE_MISSING", 502);
+    return { id: user.data.id, cookie, username: user.data.username,
+      displayName: user.data.display_name || user.data.username };
+  }
+
   return {
+    async authenticateIdentity(username, password, signal) {
+      const identity = await authenticate(username, password, signal);
+      return { id: identity.id };
+    },
     async login(username, password, signal) {
-      const response = await request(
-        "/api/user/login",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ username, password }),
-        },
-        signal,
-      );
-      if (!response.ok) {
-        if (response.status === 429 || response.status >= 500)
-          throw await gatewayFailure(response);
-        await response.body?.cancel().catch(() => undefined);
-        throw new ServiceError("INVALID_CREDENTIALS", 401);
-      }
-      const parsed = envelope.safeParse(await readGatewayJson(response));
-      if (!parsed.success)
-        throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
-      if (!parsed.data.success)
-        throw new ServiceError("INVALID_CREDENTIALS", 401);
-      if (
-        z.object({ require_2fa: z.literal(true) }).safeParse(parsed.data.data)
-          .success
-      )
-        throw new ServiceError("MFA_REQUIRED", 403);
-      const user = userSchema.safeParse(parsed.data.data);
-      if (!user.success)
-        throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
-      if (user.data.status !== undefined && user.data.status !== 1)
-        throw new ServiceError("ACCOUNT_DISABLED", 403);
-      const cookie = response.headers
-        .getSetCookie()
-        .map((value) => value.split(";")[0])
-        .find((value) => value.startsWith("session="));
-      if (!cookie) throw new ServiceError("GATEWAY_COOKIE_MISSING", 502);
-      const identity = { id: user.data.id, cookie };
+      const identity = await authenticate(username, password, signal);
       let provisioning = provisionings.get(identity.id);
       if (!provisioning) {
         provisioning = provision(identity, signal);
@@ -219,8 +228,6 @@ export function createNewApiAdapter(options: {
       const apiKey = await provisioning;
       return {
         ...identity,
-        username: user.data.username,
-        displayName: user.data.display_name || user.data.username,
         apiKey,
       };
     },
