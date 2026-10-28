@@ -7,6 +7,8 @@ export default {
   notCovered:
     'Native directory/save dialogs, Electron renderer trust, owner switching and SQLite are covered separately by synthetic main tests; real old-user data and live services are not used',
   cases: {
+    'legacy-schedule-rebuild': { about: 'Real task editor, explicit new model/session policy, paused receipt and undo' },
+    'legacy-schedule-rebuild-narrow': { about: 'Real task editor in a narrow drawer', viewport: { width: 390, height: 1000 } },
     'legacy-agent-flow': {
       about: 'Agent archive selection and production history projection and actual message cards',
     },
@@ -97,6 +99,44 @@ export default {
       await timezone.fill('UTC');
       await ui.capture('schedule-candidates');
       await save.click();
+      if (ui.case.startsWith('legacy-schedule-rebuild')) {
+        await page.getByRole('button', { name: await t('schedules.rebuild.open'), exact: true }).click();
+        const dialog = page.getByRole('dialog');
+        const submit = dialog.getByRole('button', { name: await t('schedules.rebuild.create'), exact: true });
+        await submit.waitFor();
+        assert.equal(await submit.isEnabled(), false);
+        await ui.capture('rebuild-empty');
+        await dialog.getByRole('button', { name: await t('schedules.rebuild.model'), exact: true }).click();
+        await page.getByText('Synthetic Model', { exact: true }).click();
+        await dialog.getByRole('radio', { name: await ui.t('scheduler.editor.runSession.fresh'), exact: true }).click();
+        await dialog.getByRole('checkbox', { name: await t('schedules.rebuild.reviewed'), exact: true }).check();
+        assert.equal(await submit.isEnabled(), true);
+        await dialog.getByRole('checkbox', { name: await t('schedules.rebuild.desktop'), exact: true }).check();
+        assert.equal(await submit.isEnabled(), false);
+        await dialog.getByRole('checkbox', { name: await t('schedules.rebuild.desktop'), exact: true }).uncheck();
+        await dialog.getByRole('checkbox', { name: await t('schedules.rebuild.reviewed'), exact: true }).check();
+        await ui.capture('rebuild-configured');
+        await submit.click();
+        assert.equal(await submit.isEnabled(), false);
+        assert.equal(await dialog.getByRole('checkbox', { name: await t('schedules.rebuild.desktop'), exact: true }).isEnabled(), false);
+        await submit.dispatchEvent('click');
+        assert.equal(await page.evaluate(() => window.__uiPage.ctx.data.rebuildCalls), 1);
+        await page.evaluate(() => window.__uiPage.emit('fixture.finishRebuild', null));
+        const link = page.getByRole('link', { name: await t('schedules.rebuild.view'), exact: true });
+        await link.waitFor();
+        assert.equal(await link.getAttribute('href'), '/cc-agent/scheduled?focus=new-paused');
+        const submitted = await page.evaluate(() => window.__uiPage.ctx.data.rebuildInput);
+        assert.equal(submitted.model, 'synthetic-model');
+        assert.equal(submitted.persistentSession, false);
+        assert.deepEqual(submitted.notify, { desktop: false, feishu: false, wecomGroup: false });
+        assert.equal(submitted.targetSessionId, undefined);
+        assert.equal(submitted.workingDir, undefined);
+        await ui.capture('rebuild-created');
+        await page.getByRole('button', { name: await t('schedules.rebuild.undo'), exact: true }).click();
+        await page.getByText(await t('schedules.rebuild.states.undone'), { exact: true }).waitFor();
+        await ui.capture('rebuild-undone');
+        return;
+      }
       await page.getByRole('button', { name: await t('schedules.open'), exact: true }).click();
       await page.getByText(await t('schedules.prompt'), { exact: true }).click();
       await ui.capture('schedule-draft');

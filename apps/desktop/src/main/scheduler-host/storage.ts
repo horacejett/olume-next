@@ -14,7 +14,7 @@
  *   - snake↔camel 全部走 `localDb/mapper.ts`，本文件不写字段转换代码。
  */
 
-import { eq, desc, and, isNull, isNotNull, inArray, notInArray, or, sql } from 'drizzle-orm';
+import { eq, desc, and, isNull, isNotNull, inArray, notInArray, notExists, or, sql } from 'drizzle-orm';
 import { runAsBackgroundDbRpc } from '../localDb/client/rpcAdmission.js';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { broadcastSessionPatched } from '../localDb/ipc/sessions.js';
@@ -474,6 +474,24 @@ export class DrizzleScheduleStorage implements ScheduleStorage {
     // schedule_runs.schedule_id ON DELETE CASCADE，相关 run 由 SQLite 自动清
     await db.delete(schedules).where(eq(schedules.id, id));
     this.bumpSidebarIndexCache();
+  }
+
+  async deletePausedUnchanged(expected: Schedule): Promise<boolean> {
+    if (expected.status !== 'paused') return false;
+    const db = this.getDb();
+    const row = scheduleCreateToRow(expected);
+    const same = Object.entries(row).map(([key, value]) => {
+      const column = schedules[key as keyof typeof row];
+      return value == null ? isNull(column) : eq(column, value);
+    });
+    // 单条 DELETE 检查快照与运行记录，避免先查后删时与另一实例的 resume/runNow 竞态。
+    const removed = await db.delete(schedules).where(and(
+      ...same,
+      notExists(db.select({ id: scheduleRuns.id }).from(scheduleRuns)
+        .where(eq(scheduleRuns.scheduleId, expected.id))),
+    )).returning({ id: schedules.id });
+    if (removed.length) this.bumpSidebarIndexCache();
+    return removed.length === 1;
   }
 
   /**

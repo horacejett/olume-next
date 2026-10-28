@@ -42,3 +42,15 @@ export function reviewLegacySchedule(
   }
   return result;
 }
+
+/** 用户明确重建时，只复用时间规则；旧 daily/reuse 执行策略始终不迁移。 */
+export function reviewLegacyScheduleRebuild(
+  candidate: LegacyScheduleCandidate,
+  timezone: string,
+): LegacyScheduleReview {
+  return reviewLegacySchedule(
+    { ...candidate, reasons: candidate.reasons.filter((reason) => reason !== 'dailySession') },
+    timezone,
+    Date.now(),
+  );
+}

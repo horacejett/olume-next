@@ -121,6 +121,16 @@ function capture(): ImportScope {
 }
 const controller = new LegacyImportController({
   capture,
+  schedules: async (scope) => {
+    scope.assertCurrent();
+    const { awaitReadyWithTimeout } = await import('../maker-ipc/schedule.js');
+    const ready = await awaitReadyWithTimeout();
+    scope.assertCurrent();
+    const { getSchedulerIfInitialized } = await import('../scheduler-host/index.js');
+    scope.assertCurrent();
+    if (ready.scheduler !== getSchedulerIfInitialized()) throw new ImportFailure('TARGET_UNAVAILABLE');
+    return ready;
+  },
   choose: async (sender) => {
     const result = await dialog.showOpenDialog(parent(sender), { properties: ['openDirectory'] });
     parent(sender);

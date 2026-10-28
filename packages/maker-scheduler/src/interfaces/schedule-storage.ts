@@ -7,6 +7,8 @@ export interface ScheduleStorage {
   insert(schedule: Schedule): Promise<Schedule>;
   update(id: string, patch: Partial<Schedule>): Promise<Schedule | null>;
   delete(id: string): Promise<void>;
+  /** 宿主恢复/撤销：仅在完整快照未变、仍暂停且从未运行时原子删除。 */
+  deletePausedUnchanged?(expected: Schedule): Promise<boolean>;
 
   /**
    * 跨进程"认领"一次到点触发(多个 app 实例——如 dev / release 双开——共用同一

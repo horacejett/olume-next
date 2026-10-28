@@ -389,6 +389,18 @@ export interface CreateScheduleInput {
 
 export type UpdateScheduleInput = Partial<CreateScheduleInput>;
 
+/** 宿主内部创建控制，不属于 Renderer/MCP 的任务配置。 */
+export interface ScheduleCreationOptions {
+  /** 在首次 INSERT 时暂停；不先激活再调用 pause。 */
+  initialStatus?: 'paused';
+  /** 迁移宿主预先分配的稳定 ID，用于恢复确认；普通创建仍由引擎生成。 */
+  id?: string;
+  /** 首次落库前保存恢复证据；失败必须阻止 INSERT。 */
+  beforeInsert?: (schedule: Readonly<Schedule>) => void | Promise<void>;
+  /** 长 await 两侧的宿主 owner/取消围栏。 */
+  assertCurrent?: () => void;
+}
+
 export interface ListFilter {
   status?: ScheduleStatus;
 }

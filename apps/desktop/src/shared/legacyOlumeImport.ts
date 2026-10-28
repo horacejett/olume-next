@@ -1,4 +1,5 @@
 import type { LegacyScheduleCandidate, LegacyScheduleDraft } from './legacyOlumeSchedules';
+import type { CreateScheduleInput } from '@cindy/maker-scheduler';
 import type { CustomProviderConfig, ProviderWireProtocol } from '@cindy/model-providers';
 export type Category =
   | 'chat'
@@ -193,6 +194,15 @@ export interface LegacyImportReceipt {
   attachments: number;
 }
 export type LegacyImportRequest =
+  | {
+      action: 'rebuild-schedule';
+      id: string;
+      revision: string;
+      input: CreateScheduleInput;
+      reviewed: true;
+    }
+  | { action: 'recover-schedule'; id: string; revision: string }
+  | { action: 'undo-rebuilt-schedule'; id: string; revision: string }
   | { action: 'list-schedules' }
   | { action: 'import-schedule'; token: string; key: string; timezone: string }
   | { action: 'open-schedule'; id: string; revision: string }

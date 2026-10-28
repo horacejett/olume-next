@@ -95,7 +95,7 @@ export const ChipButton = React.forwardRef<HTMLButtonElement, ChipButtonProps>(f
       {...rest}
     >
       {icon && <span className="shrink-0 -translate-y-px">{icon}</span>}
-      {label && <span className="truncate text-center text-13 font-normal leading-[1.33]">{label}</span>}
+      {label && <span title={typeof label === 'string' ? label : undefined} className="truncate text-center text-13 font-normal leading-[1.33]">{label}</span>}
       <ChevronDown size={13} className="shrink-0 opacity-60" />
     </button>
   );
@@ -1059,6 +1059,7 @@ export function ModelEffortChip({
   onNavigateToProviders,
   fastMode,
   onChangeFast,
+  emptySelectionLabel,
 }: {
   onSelect: NonNullable<React.ComponentProps<typeof ModelSelectorContent>['onUnifiedSelect']>;
   onFollowSession: () => void;
@@ -1083,6 +1084,8 @@ export function ModelEffortChip({
   /** Fast 模式状态 + 回调(与聊天一致,收进模型选择器 Edit 配置列)。绑定任务同样保存，下一次触发时应用。 */
   fastMode?: boolean | 'ultrafast';
   onChangeFast?: (v: boolean | 'ultrafast') => void;
+  /** 要求用户重新选择时显示占位文本，不展示自动回退路由。 */
+  emptySelectionLabel?: string;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -1136,7 +1139,7 @@ export function ModelEffortChip({
   const followsSessionModel = usesBoundSessionModel({ followSession, model: modelValue });
   // 模型留空时显示与表单回填同源的默认路由(模型与来源成对)。
   const defaultRoute =
-    followsSessionModel || modelValue
+    followsSessionModel || modelValue || emptySelectionLabel
       ? null
       : getScheduleDefaultRoute(agentKind, providersLoading ? undefined : providers, providerId);
   const effectiveId = followsSessionModel ? '' : modelValue || defaultRoute?.model || '';
@@ -1192,7 +1195,7 @@ export function ModelEffortChip({
               />
             ) : undefined
           }
-          label={display}
+          label={!modelValue && emptySelectionLabel ? emptySelectionLabel : display}
           active={open}
           disabled={disabled}
           className="[&>span:last-of-type]:min-w-[106px] max-w-[240px] px-2"

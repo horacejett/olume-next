@@ -3,6 +3,7 @@ import type {
   Schedule,
   ScheduleRun,
   CreateScheduleInput,
+  ScheduleCreationOptions,
   UpdateScheduleInput,
   ListFilter,
   SchedulerEvent,
@@ -1281,11 +1282,17 @@ export class Scheduler extends EventEmitter {
     this.emitEvent({ type: 'changed', scheduleId: target.scheduleId });
   }
 
-  async create(input: CreateScheduleInput): Promise<Schedule> {
+  async create(input: CreateScheduleInput, options: ScheduleCreationOptions = {}): Promise<Schedule> {
+    options.assertCurrent?.();
+    if (options.initialStatus !== undefined && options.initialStatus !== 'paused')
+      throw new Error('invalid initial schedule status');
+    if (options.id !== undefined && (!options.id.trim() || options.id.length > 128))
+      throw new Error('invalid schedule id');
     if ((input as Partial<Schedule>).source === 'bot') throw new Error('invalid schedule source');
     input = this.normalizeManagedWorkingDir(input);
     const now = this.clock.now();
-    const id = this.generateId();
+    const id = options.id ?? this.generateId();
+    const status = options.initialStatus ?? 'active';
     const manual = input.manual ?? false;
     // intervalMs 只决定下一次何时触发，不会让 cronExpr / timezone 变成可跳过的
     // 元数据。否则用户能先持久化一个坏表达式，等未来清掉 intervalMs 时才在调度
@@ -1296,7 +1303,7 @@ export class Scheduler extends EventEmitter {
     //   - intervalMs 设了 → createdAt + intervalMs（让"每 N 分钟"有 N 分钟暖场期）
     //   - 其它 → 第一个壁钟 cron 槽位
     let firstFireAt: number | undefined;
-    if (!manual) {
+    if (!manual && status === 'active') {
       firstFireAt =
         input.intervalMs !== undefined
           ? now + input.intervalMs
@@ -1312,8 +1319,8 @@ export class Scheduler extends EventEmitter {
         ? 'dialogue'
         : 'project');
     const schedule: Schedule = {
-      id,
       ...input,
+      id,
       workspaceKind: inferredWorkspaceKind,
       // null(JSON 边界的"清空"表达)归一成 undefined,Schedule 内存形态只有两态
       preRunHook: input.preRunHook ?? undefined,
@@ -1324,7 +1331,7 @@ export class Scheduler extends EventEmitter {
       // A missing choice may be a reminder, even when a pre-run hook gates delivery.
       // Only a caller that knows this is a check may opt into quiet reporting.
       silentWhenIdle: input.silentWhenIdle ?? false,
-      status: 'active',
+      status,
       createdAt: now,
       updatedAt: now,
       nextFireAt: firstFireAt,
@@ -1333,8 +1340,12 @@ export class Scheduler extends EventEmitter {
     if (schedule.targetSessionId) {
       await this.validateTargetSession?.(schedule.targetSessionId, 'create', schedule);
     }
+    options.assertCurrent?.();
+    if (options.beforeInsert) await options.beforeInsert(schedule);
+    options.assertCurrent?.();
     const inserted = await this.storage.insert(schedule);
-    this.activeSchedules.set(id, inserted);
+    options.assertCurrent?.();
+    if (inserted.status === 'active') this.activeSchedules.set(id, inserted);
     this.emitEvent({ type: 'changed', scheduleId: id });
     return inserted;
   }
@@ -1567,6 +1578,26 @@ export class Scheduler extends EventEmitter {
 
   async delete(id: string, opts?: { exemptRunId?: string; internalRoutine?: true }): Promise<void> {
     return this.serializeScheduleMutation(id, () => this.deleteUnlocked(id, opts));
+  }
+
+  /** 迁移撤销只碰未改变的暂停任务，不中止或删除用户已接管的调度。 */
+  async deletePausedUnchanged(expected: Schedule, assertCurrent: () => void): Promise<boolean> {
+    return this.serializeScheduleMutation(expected.id, async () => {
+      assertCurrent();
+      const startingOrRunning = [...this.inflightAttempts.values()].some(
+        (attempt) => attempt.scheduleId === expected.id,
+      );
+      if (expected.status !== 'paused' || startingOrRunning) return false;
+      if (!this.storage.deletePausedUnchanged) throw new Error('conditional schedule deletion unavailable');
+      const removed = await this.storage.deletePausedUnchanged(expected);
+      assertCurrent();
+      if (removed) {
+        this.invalidScheduleIds.delete(expected.id);
+        this.activeSchedules.delete(expected.id);
+        this.emitEvent({ type: 'changed', scheduleId: expected.id });
+      }
+      return removed;
+    });
   }
 
   private keepInvalidScheduleQuarantined(

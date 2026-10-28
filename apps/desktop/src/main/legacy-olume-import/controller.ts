@@ -6,9 +6,15 @@ import { record, ReadFailure } from './reader.js';
 import { prepareSource, type SourcePlan } from './plan.js';
 import { ImportFailure } from './errors.js';
 import { importHistory, listImports, undoImport, type ImportScope } from './jobs.js';
+import {
+  rebuildSchedule,
+  changeRebuiltSchedule,
+  type ScheduleRebuildHost,
+} from './schedule-rebuild.js';
 
 export interface LegacyImportHost {
   capture(): ImportScope;
+  schedules?(scope: ImportScope): Promise<ScheduleRebuildHost>;
   choose(sender: number): Promise<string | undefined>;
   export(
     sender: number,
@@ -29,8 +35,27 @@ interface Selection {
 function request(value: unknown): LegacyImportRequest {
   if (!record(value) || typeof value.action !== 'string')
     throw new ImportFailure('INVALID_REQUEST');
+  if (value.action === 'rebuild-schedule') {
+    if (
+      Object.keys(value).some(
+        (key) => !['action', 'id', 'revision', 'input', 'reviewed'].includes(key),
+      ) ||
+      typeof value.id !== 'string' ||
+      value.id.length > 128 ||
+      !value.id ||
+      typeof value.revision !== 'string' ||
+      value.revision.length > 128 ||
+      !value.revision ||
+      value.reviewed !== true ||
+      !record(value.input)
+    )
+      throw new ImportFailure('INVALID_REQUEST');
+    return value as unknown as LegacyImportRequest;
+  }
   const fields: Record<string, string[]> = {
     'list-schedules': [],
+    'recover-schedule': ['id', 'revision'],
+    'undo-rebuilt-schedule': ['id', 'revision'],
     'import-schedule': ['token', 'key', 'timezone'],
     'open-schedule': ['id', 'revision'],
     'undo-schedule': ['id', 'revision'],
@@ -83,6 +108,28 @@ export class LegacyImportController {
   async handle(sender: number, input: unknown): Promise<LegacyImportReply> {
     try {
       const message = request(input);
+      if (
+        message.action === 'rebuild-schedule' ||
+        message.action === 'recover-schedule' ||
+        message.action === 'undo-rebuilt-schedule'
+      ) {
+        const scope = this.host.capture();
+        if (!this.host.schedules) throw new ImportFailure('TARGET_UNAVAILABLE');
+        const schedules = await this.host.schedules(scope);
+        scope.assertCurrent();
+        const draft =
+          message.action === 'rebuild-schedule'
+            ? await rebuildSchedule(scope, schedules, message.id, message.revision, message.input)
+            : await changeRebuiltSchedule(
+                scope,
+                schedules,
+                message.id,
+                message.revision,
+                message.action,
+              );
+        scope.assertCurrent();
+        return { ok: true, scheduleDrafts: [draft] };
+      }
       if (message.action === 'choose') {
         if (this.selections.get(sender)?.busy) throw new ImportFailure('BUSY');
         const scope = this.host.capture();

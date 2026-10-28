@@ -1,6 +1,6 @@
 {
   "name": "@cindy/maker-scheduler",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
   "description": "xdt-maker scheduler: cron engine + storage/runner/notifier interfaces, zero runtime deps",
   "type": "module",

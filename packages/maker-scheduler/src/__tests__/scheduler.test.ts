@@ -215,6 +215,71 @@ describe('Scheduler', () => {
     h = makeHarness();
   });
 
+  it('原子暂停创建：首次落盘已暂停，时钟前进与重启均不执行', async () => {
+    const inserted = vi.spyOn(h.storage, 'insert');
+    await h.scheduler.start();
+    try {
+      const schedule = await h.scheduler.create(baseInput, { initialStatus: 'paused', id: 'imported' });
+      expect(schedule).toMatchObject({ id: 'imported', status: 'paused' });
+      expect(schedule.nextFireAt).toBeUndefined();
+      expect(inserted.mock.calls[0][0]).toMatchObject({ status: 'paused', nextFireAt: undefined });
+      h.clock.advance(86_400_000);
+      await h.scheduler.tick();
+      expect(h.runner.fire).not.toHaveBeenCalled();
+      expect(h.storage.runs.size).toBe(0);
+      await h.scheduler.stop();
+      await h.scheduler.start();
+      h.clock.advance(86_400_000);
+      await h.scheduler.tick();
+      expect(h.runner.fire).not.toHaveBeenCalled();
+      expect(await h.scheduler.get('imported')).toMatchObject({ status: 'paused' });
+    } finally {
+      await h.scheduler.stop();
+    }
+  });
+
+  it('原子暂停创建：创建前快照写入失败不产生调度记录', async () => {
+    const beforeInsert = vi.fn(async (schedule: Schedule) => {
+      expect(schedule.status).toBe('paused');
+      expect(h.storage.schedules.size).toBe(0);
+      throw new Error('JOURNAL_WRITE_FAILED');
+    });
+    await expect(h.scheduler.create(baseInput, {
+      initialStatus: 'paused', beforeInsert,
+    })).rejects.toThrow('JOURNAL_WRITE_FAILED');
+    expect(h.storage.schedules.size).toBe(0);
+    expect(h.runner.fire).not.toHaveBeenCalled();
+  });
+
+  it('原子暂停创建：写入前 owner 改变则拒绝，不能继续持久化', async () => {
+    let current = true;
+    const assertCurrent = () => { if (!current) throw new Error('OWNER_CHANGED'); };
+    await expect(h.scheduler.create(baseInput, {
+      initialStatus: 'paused', assertCurrent, beforeInsert: async () => { current = false; },
+    })).rejects.toThrow('OWNER_CHANGED');
+    expect(h.storage.schedules.size).toBe(0);
+    expect(h.runner.fire).not.toHaveBeenCalled();
+  });
+
+  it('原子暂停创建：提交后 owner 改变保留暂停记录，但不发布旧 owner 的事件', async () => {
+    let current = true;
+    const assertCurrent = () => { if (!current) throw new Error('OWNER_CHANGED'); };
+    const insert = h.storage.insert.bind(h.storage);
+    vi.spyOn(h.storage, 'insert').mockImplementation(async (schedule) => {
+      const saved = await insert(schedule);
+      current = false;
+      return saved;
+    });
+    const changed = vi.fn();
+    h.scheduler.on('changed', changed);
+    await expect(h.scheduler.create(baseInput, {
+      initialStatus: 'paused', id: 'owner-fenced', assertCurrent,
+    })).rejects.toThrow('OWNER_CHANGED');
+    expect(await h.storage.get('owner-fenced')).toMatchObject({ status: 'paused', nextFireAt: undefined });
+    expect(changed).not.toHaveBeenCalled();
+    expect(h.runner.fire).not.toHaveBeenCalled();
+  });
+
 
   it('persists an explicit Harness with its model and clears it when following the target', async () => {
     const saved = await h.scheduler.create({ ...baseInput, modelAgentKind: 'pi', model: 'grok-4.6' });
