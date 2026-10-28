@@ -62,3 +62,16 @@
 | 上游 `LoginHandoffContext` → OLUME 同路径；品牌资源加载/错误上报、转场与卸载 | `direct-port`：沿用原状态机。调整既有几何断言；77 项登录/加载/转场回归通过（LoginPage 及 SplashScreen 的 61 项、HandoffContext 16 项），未新增基于样式实现的业务测试。 |
 
 验证命令：`pnpm --dir apps/desktop exec vitest run src/renderer/components/login/__tests__/LoginPage.harness.test.tsx src/renderer/components/splash/__tests__/SplashScreen.test.tsx src/renderer/contexts/__tests__/LoginHandoffContext.test.tsx`；修正几何断言后单独重跑最后一文件。`pnpm --dir apps/desktop typecheck`、`pnpm ui:check:selftest`、`pnpm check:dev-docs`、`GITHUB_BASE_REF=codex/olume-demo-cloud pnpm check:test-hygiene` 通过。8 项真实组件截图命令与范围见素材说明；页面场景以固定数据代替鉴权/环境初始化，不计作真实登录验收。Windows/Linux 和安装包本轮未运行。
+
+## 0.0.12 安装包内核与首次启动修复（2026-10-29）
+
+上游仍锁定 `makecindy/cindy@6e12261af3121a1fc8f56a23481f3b99bb32787c`（v0.1.115，Apache-2.0），本次未更新依赖与上游。原始源码链：`forge.config.ts:stageRipgrep` 仅打包工具；`agent-binaries/index.ts:prepare` 开发态读 `dev-fallback.ts`，安装态走 `factory.ts` / `manifestService.ts` 下载。`bootstrap-electron.ts:check-environment` 必须先准备 Claude/Codex 再注册 Maker；失败由 `EnvCheckContext.tsx` / `useSplash.ts` 展示。0.0.11 在演示版空 CDN 下无法完成该路径。
+
+| 行为 | OLUME 文件 | 状态与差异 |
+| --- | --- | --- |
+| 固定版本准备完整运行目录 | `scripts/ensure-agent-binaries.mjs`、`forge-agent-runtimes.ts`、`forge.config.ts` | adapted-port：复用现有固定版本、目录清单与下载校验，额外将目标架构目录随包分发 |
+| 安装版首次启动、缓存状态、执行路径与进度 | `agent-binaries/bundled-runtime.ts`、`agent-binaries/index.ts` | intentional-divergence：有效随包内核优先于 CDN，不依赖远端更新清单；移除随包资源后恢复原下载策略。用户显式 Pi 版本优先级保留 |
+| macOS 签名后仍可执行 JIT 内核 | `scripts/ci/lib.mjs` | adapted-port：复用现有签名与辅助进程 entitlement，覆盖新增内核资源 |
+| 离线、残缺目录、错误架构、取消重试和 Pi 恢复 | `agent-binaries/__tests__/startup-policy.test.ts` | adapted-port：在原上游启动策略测试上增加上述行为，保留既有 CDN/Linux 测试 |
+
+内核固定版本：Claude Code 2.1.296、Codex 0.159.2、Pi 1.0.2；各自版权和许可不因客户端 Apache-2.0 而改变，继续随包保留第三方声明及目录内许可。输入校验发生在签名前；Mach-O 签名会改变字节，签名后用 bundle 签名和真实执行验证。Windows/Linux 仅做路径与行为静态/单元检查，未做实机打包。完整 DMG 结果见演示验收记录。

@@ -13,6 +13,7 @@ import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { VitePlugin } from '@electron-forge/plugin-vite';
 import type { ForgeArch, ForgeConfig, ForgePlatform } from '@electron-forge/shared-types';
 import { stageLinuxBuildInfo } from './forge-linux';
+import { stageAgentRuntimes } from './forge-agent-runtimes';
 import {
   BRAND_IDENTITY,
   allDeepLinkSchemes,
@@ -1971,6 +1972,7 @@ const config: ForgeConfig = {
         buildCindyUpdater();
       }
       stageRipgrep(targetPlatform, targetArch);
+      stageAgentRuntimes(__dirname, targetPlatformKey(targetPlatform, targetArch));
       stageAndroidPlatformTools(targetPlatform, targetArch);
       buildWindowsVoiceInputFunctionKeyListener(targetPlatform);
       buildMacVoiceInputTextInsertionHelper(platform, arch);
