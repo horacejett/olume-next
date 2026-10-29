@@ -1,5 +1,17 @@
 # OLUME 演示云与手机路径源码映射
 
+## 0.0.13 安装版远控身份修复（2026-10-29，验收进行中）
+
+上游仍固定 `makecindy/cindy@6e12261af3121a1fc8f56a23481f3b99bb32787c`，Apache-2.0。反向核查完整链：`MyDevicesPanel` 权限按钮 → `remote-desktop/index.ts` 的 `DESKTOP_LOCAL.OPEN_PERMISSION` → `permissions.ts` → `inputHost.ts` 的生产辅助程序 `--check` / `--request-permission` → `macos-input.swift` → `DesktopNativeCaller.authenticate()`。应用捕获错误映射为 `unknown`，失败请求仍打开系统设置；因此辅助进程在权限检查前退出会形成反复授权的表象。
+
+| 上游行为及同路径源码 | 实施状态 | 差异、验证与回退 |
+| --- | --- | --- |
+| 生产调用方身份、同团队与封印：`packages/remote-credentials-native/Sources/DesktopNativeCaller/DesktopNativeCaller.swift` | `adapted-port` | 两个正式应用 ID 改为品牌单点中的 OLUME 身份；保留 Apple anchor、Team ID、非 ad-hoc、runtime、真实主进程路径、资源封印、三条 stdio audit token 验证。身份同步回归修复前失败；原生实际验证待补。回退该提交会重新拒绝 OLUME 安装版，不能通过关闭身份检查回退。 |
+| 录屏、辅助功能授权 UI、撤销、重试、远控协议与持久化 | `direct-port` | 本批不改默认授权、已有系统权限、远控状态或云协议。0.0.12 实见系统授权 on，而应用 unknown；开发态远控通过不能作为安装版通过。 |
+| Forge 生产 helper 编译 → `ci/lib.mjs:signMacAppWithIdentity` → DMG | `adapted-port` | 继续生产编译，不加开发绕过宏；交付必须使用 Developer ID 签名。之前 ad-hoc 包无 Team ID，必然在读取 AX 授权前被拒绝。签名后实际结果、命令和保留缺口后补。 |
+
+本轮只修 macOS 安装版身份适配。源码许可证与 NOTICE 保持；没有迁入新上游版本，没有修改 Windows/Linux 的路径或实现，两个平台未实测。
+
 核验日：2026-10-28（Asia/Shanghai）。来源 `https://github.com/makecindy/cindy`，tag `v0.1.115`，commit `6e12261af3121a1fc8f56a23481f3b99bb32787c`；Apache-2.0，根 LICENSE、NOTICE 和第三方声明保留。OLUME 起点 `390e92f0c793091780f4475128237a8fd1e0653d`，不升级上游。源码同路径整体导入；本批不是依据截图重新实现远控。入口以实际 0.0.7 为准，没有新增主线 gateway-binding 入口。
 
 ## 固定服务来源
