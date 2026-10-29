@@ -155,3 +155,15 @@ pnpm --filter @cindy/device-link exec vitest run src/__tests__/client.test.ts sr
 产物：`apps/desktop/release/artifacts/cn/0.0.13/darwin-arm64/OLUME-0.0.13-cn-arm64.dmg`；下载副本 `/Users/horacejett/Downloads/OLUME-0.0.13-cn-arm64.dmg`；495,028,703 字节；SHA-256 `42bc81101d7ca17b18ad82fb6976cc810322cd3ef6ee9518be91ba83f4446af3`。元数据同目录 `build-info.json`。正式 Developer ID 签名但未公证，Intel/Windows/Linux 未实机验证。
 
 测试、构建、签名、镜像验证日志在忽略目录 `.codex-audit/remote-permission-*`；含账号信息的 GUI 观察和运行日志不提交。源码与验收记录提交，安装包不提交 Git。
+
+## 0.0.14 菜单栏单色标志交付（2026-10-29）
+
+- 源码提交 `9110c53b6ff1c10a963d244207851a986bf28cd4`；中国大陆 ARM64、Electron 42.11.12。原生菜单栏、设置预览、余额产品标志与打开 OLUME 按钮使用旧 OLume 自有单色圆环；Template 着色、18pt、三种像素资源检查通过，来源及哈希见 [视觉素材](VISUAL-ASSETS.md)。
+- 30 项菜单栏定向回归、desktop 类型检查、10 项开发文档检查、测试卫生检查、Swift ARM64 编译通过。按 code-simplifier 复核，未新增抽象或依赖；删去失效人物路径与手动主题观察器。
+- 首次 Forge 构建因 GitHub HTTPS 拉取 JOSESwift 失败。核对本机缓存 `3.0.0` 与 `Package.resolved` 同为 `c2664a902e75c0426a1d43132bd4babc6fd173d3`，仅本次本地构建 PATH 中的 Swift 包装器增加 `--skip-update --only-use-versions-from-resolved-file`，后续构建通过；未改仓库工具链或依赖版本。完整记录在 `.codex-audit/build-menubar-0.0.14*.log`。
+- 复用既有 Developer ID 签名，Team ID `VJJ8TCBAJV`；新旧应用 designated requirement 完全一致。构建包、安装副本和 DMG 挂载副本的 `codesign --verify --deep --strict` 通过。签名后 Claude Code 2.1.296、Codex 0.159.2、Pi 1.0.2 的版本命令均成功。随包资源哈希一致，ASAR 不含 `.env`、`.git`、`.codex-audit`。
+- 通过应用菜单正常退出旧版，将旧包保存在 `.codex-audit/installed-backup-0.0.13/OLUMENextCN.app`，安装 `/Applications/OLUMENextCN.app` 并启动。CUA 实见工作台 `CN · 0.0.14`、设备已连接、辅助功能/屏幕录制均已授权及“系统权限已就绪”；未修改账号、伙伴、权限数据库或用户配置。安装版菜单 helper 运行路径与新资源已核对。
+- AppKit 浅色/深色离屏图标已目检，证据 `.codex-audit/menubar-0.0.14/icon-theme-check.png`。CUA 读取原生预览面板成功，但面板截图不可用；因此本轮未取得真实系统菜单栏截图，不将离屏图像写成整屏实测。Windows/Linux 未实机验证，路径未改。
+- DMG 经 `hdiutil verify`、镜像签名、只读挂载应用签名/版本/资源及 Applications 链接检查；完成后已卸载。下载目录副本 SHA-256 与源文件一致。未公证、未上传发布服务。
+
+产物：`apps/desktop/release/artifacts/cn/0.0.14/darwin-arm64/OLUME-0.0.14-cn-arm64.dmg`；下载副本 `/Users/horacejett/Downloads/OLUME-0.0.14-cn-arm64.dmg`；495,316,372 字节；SHA-256 `794ff80a208f64edde58ec484c519d7a34a5c8cfef0519a9d9c109a06c12aaf8`。元数据同目录 `build-info.json`。
