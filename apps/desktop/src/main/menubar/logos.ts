@@ -22,7 +22,7 @@ import {
 } from '../../shared/brandMarkPaths.js';
 import type { MenubarFamily, MenubarHarness } from './snapshot.js';
 
-/** Sentinel the helper resolves to the built-in Cindy mark, so the long path crosses once. */
+/** 保留既有协议标识；原生 helper 将它解析为 OLUME 单色圆环。 */
 export const MENUBAR_CINDY_LOGO = 'cindy:mark';
 
 const svg = (body: string): string =>

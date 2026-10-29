@@ -1628,6 +1628,9 @@ function buildMacMenubarHelper(platform: ForgePlatform, arch: ForgeArch): void {
   const destDir = path.join(__dirname, 'resources', 'tools', 'menubar');
   const dest = path.join(destDir, 'xdt-macos-menubar-helper');
   const assets = [
+    'iconTemplate.png',
+    'iconTemplate@2x.png',
+    'iconTemplate@3x.png',
     'wordmark-light.png',
     'wordmark-dark.png',
     'BarlowCondensed-Light.ttf',

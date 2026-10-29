@@ -55,6 +55,18 @@
 - 新增 `login-brand` 单页场景，真实挂载品牌层、登录页与加载页，替换登录/初始化数据源；Light/Dark × 1280×800 / 800×600 × 两页面共 8 项通过并查看截图。证据：`artifacts/ui-check/changed-azRWtZ/overview*.png`。不触碰当前账号、不发起真实登录；此截图验收不代表云端鉴权或完整启动实机复验。
 - 检查命令：`pnpm ui:check --changed=HEAD --theme all --viewport 1280x800,800x600`。Windows/Linux 未实机复验；本次只涉及随包 PNG 和 renderer 样式，无平台分支变更。
 
+## macOS 菜单栏单色标志（0.0.14，2026-10-29）
+
+维护者要求将菜单栏人物头像改为 OLUME 单色标志。原样复用旧仓自有 `apps/electron/resources/olume-logos/iconTemplate{,@2x,@3x}.png`；来源提交 `4de146addfd08b27c2af2e6766ceb43096cb6362`，沿用本次明确授权。未生成新素材或新增依赖。
+
+| 文件 | 像素 | SHA-256 |
+| --- | --- | --- |
+| `iconTemplate.png` | 22×22 | `22f3be2663ee0704c7d41992ebee10d9f0d67d0e7b75e4d25a4c2d660a000819` |
+| `iconTemplate@2x.png` | 44×44 | `cf72fde77ef0eeab5b65286e3f35a090fae0cfc5ce52e4c33bb51461d6d64696` |
+| `iconTemplate@3x.png` | 66×66 | `f6538a81fc2f10f28d0f3320572b0b761fb3ec54637921a97cd12fb7c7712095` |
+
+三份资源放在 `apps/desktop/native/menubar/`。Swift helper 将它们组合为 18pt 的 Template NSImage；系统自行处理菜单栏背景与选中时的颜色。设置预览、产品余额标志及打开主窗口按钮复用同一资源。删除旧人物路径和手动深浅主题监听；原 `cindy:mark` 协议值保持兼容，显示与无障碍名称统一为 OLUME。开发态复制清单和 Forge 随包清单同步携带三份 PNG。Windows/Linux 的现有 OLUME 图标路径不变。
+
 ## 边界
 
 - 已保存的自定义头像、已导入伙伴头像、用户上传背景不覆盖；在编辑入口可主动换成新头像。

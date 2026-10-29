@@ -89,3 +89,15 @@
 | 离线、残缺目录、错误架构、取消重试和 Pi 恢复 | `agent-binaries/__tests__/startup-policy.test.ts` | adapted-port：在原上游启动策略测试上增加上述行为，保留既有 CDN/Linux 测试 |
 
 内核固定版本：Claude Code 2.1.296、Codex 0.159.2、Pi 1.0.2；各自版权和许可不因客户端 Apache-2.0 而改变，继续随包保留第三方声明及目录内许可。输入校验发生在签名前；Mach-O 签名会改变字节，签名后用 bundle 签名和真实执行验证。Windows/Linux 仅做路径与行为静态/单元检查，未做实机打包。完整 DMG 结果见演示验收记录。
+
+## 0.0.14 macOS 菜单栏标志（2026-10-29）
+
+上游仍固定 `makecindy/cindy@6e12261af3121a1fc8f56a23481f3b99bb32787c`（v0.1.115，Apache-2.0）。沿入口 `bootstrap-electron.ts` → `menubar/service.ts` → `MacMenubarNativeHost.ts` → `native/menubar/macos-menubar-helper.swift` 核对原图标加载、外观监听、状态文字、点击面板、设置预览和随包资源。既有 `helperProtocol` / `snapshot` 测试保留；设置持久化、IPC、后台刷新及 helper 恢复机制未改。
+
+| 行为与源码映射 | 实施状态与差异 |
+| --- | --- |
+| 上游 Swift `Logos.statusIcon` / `StatusController` → OLUME 同路径 | `intentional-divergence`：按维护者要求，以自有单色圆环 Template 替换人物路径；去掉手动深浅色图标对和观察器，颜色由 AppKit 负责。回退可撤销本批资产与加载变更，不影响用户数据。 |
+| `Logos.image` / `StatusPreview` / `BrandPromptMark` → OLUME 同路径 | `adapted-port`：沿用原入口及交互，共用新标志；内部 `cindy:mark` 协议值不变，名称与无障碍标签使用 OLUME。 |
+| `MacMenubarNativeHost.ts:HELPER_ASSETS` / `forge.config.ts:buildMacMenubarHelper` → OLUME 同路径 | `adapted-port`：开发复制与发行打包同时携带 1×/2×/3× PNG；缺失资源继续按原链路报错，不借远端图片兜底。 |
+
+素材来源及哈希见 [视觉素材](../olume/VISUAL-ASSETS.md)。验证：`pnpm --dir apps/desktop exec vitest run src/main/menubar/__tests__/helperProtocol.test.ts src/main/menubar/__tests__/snapshot.test.ts`（30 项通过）、`pnpm --dir apps/desktop typecheck`、`pnpm check:dev-docs`（10 项）、`GITHUB_BASE_REF=codex/olume-demo-cloud pnpm check:test-hygiene` 通过。`swiftc ... -O -parse-as-library -target arm64-apple-macos14.0` 编译通过；临时资源检查复用生产 `Logos`，确认 Template、18pt、22/44/66px representation 及标识共用，并渲染浅色/深色离屏图像目检。证据位于 `.codex-audit/menubar-0.0.14/`。安装交付尚待完成；Windows/Linux 路径不变，未新增真机结论。
