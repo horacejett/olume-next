@@ -138,3 +138,20 @@ pnpm --filter @cindy/device-link exec vitest run src/__tests__/client.test.ts sr
 - 新 DMG 已复制到下载目录；用镜像中的应用替换 `/Applications/OLUMENextCN.app` 0.0.11。先校验新副本再替换，旧应用备份到 `.codex-audit/installed-backup-0.0.11/`，未改原账户数据目录。GUI 证据来自同一签名构建目录，未另开安装目录应用抢占用户当前窗口。
 
 产物：`apps/desktop/release/artifacts/cn/0.0.12/darwin-arm64/OLUME-0.0.12-cn-arm64.dmg`；下载副本 `/Users/horacejett/Downloads/OLUME-0.0.12-cn-arm64.dmg`；498,173,450 字节，SHA-256 `498db1b4b002835a76de8da4f7e753a5d970ebbd0f2f00a4d5743178c882a79f`。元数据在产物目录 `build-info.json`。本地 ad-hoc 签名、未公证，未发布到更新服务。Intel、Windows、Linux 未实机验证。
+
+## 0.0.13 安装版远控权限修复（2026-10-29）
+
+根因有两项：生产原生辅助程序仍只接受旧产品 Bundle ID；0.0.12 又是无 Team ID 的 ad-hoc 签名。辅助程序在读取系统辅助功能权限之前退出，应用将错误映射为“未确认”，因此系统开关打开仍反复提示授权。上游固定 `makecindy/cindy@6e12261af3121a1fc8f56a23481f3b99bb32787c`（v0.1.115，Apache-2.0），完整调用链及实施状态见 [源码映射](../upstream-parity/DEMO-CLOUD-2026-10-28.md)。
+
+- 源码提交 `1aa695853b02d1d6571a9e89ab78d44a82e239b7`；应用 0.0.13、中国大陆 ARM64、Electron 42.11.12。对齐正式区域 Bundle ID，保留 Apple anchor、同团队、runtime、非 ad-hoc、主进程路径、资源封印及 stdio audit token 校验；没有以开发宏绕过生产身份。
+- `node --test scripts/__tests__/brand-identity-sync.test.mjs`：6/6；新增行为修复前失败、修复后通过。`pnpm --filter desktop exec vitest run src/main/remote-desktop/__tests__/macosInput.test.ts src/main/remote-desktop/__tests__/permissions.test.ts src/main/remote-desktop/__tests__/inputPermission.test.ts src/main/remote-desktop/__tests__/authentication.test.ts --maxWorkers=1 --minWorkers=1`：35/35。`pnpm --filter desktop typecheck` 通过。使用仓库固定 pnpm 10.33.2，无依赖安装或升级；按 code-simplifier 复核，保留最小改动。
+- 使用 0.0.12 的 Forge 环境与命令，将 APP_VERSION 改为 0.0.13。复用 `writeMacEntitlements` 与 `signMacAppWithIdentity`，使用本机已有 Developer ID Application 证书，应用和输入辅助程序 Team ID 均为 `VJJ8TCBAJV`、flags 均含 runtime。未读取或导出私钥，未做公证或上传发布服务。
+- `codesign --verify --deep --strict` 对构建包、安装副本及只读挂载副本均通过。签名后执行三个内核 `--version`，均退出 0：Claude Code 2.1.296、Codex 0.159.2、Pi 1.0.2。
+- 已安装到 `/Applications/OLUMENextCN.app`，旧应用完整备份到 `.codex-audit/installed-backup-0.0.12/OLUMENextCN.app`。未清除 userData，重启后账号、三个运维伙伴和历史消息仍可见。
+- **实际权限验收**：新签名首次启动后辅助功能从旧版“未确认”变为明确未授权。维护者在本聊天确认重新授权后，通过系统设置的文件选择器选定 `/Applications/OLUMENextCN.app`，重新登记辅助功能和录屏权限；系统要求退出并重新打开，照常重启后实见版本 0.0.13、设备已连接、两项均为“已授权”，并显示“系统权限已就绪，可以重新连接”。此状态由生产辅助程序真实回读，不是将界面标志强行改为已授权。
+- 同时观察到“iPhone 已连接到 OLUME”提示，本轮没有让维护者重复手机画面、点击、输入测试，也不将该提示等同于完整远控输入验收。系统设置曾缓存本机更新暂存名 `.OLUMENextCN-0.0.13-installing.app`；通过文件选择器明确选中正式路径，Launch Services 正式路径与品牌名已核对，实际授权有效。未修改 TCC 数据库或重置其他应用权限。
+- DMG 沿用系统 `hdiutil create -format UDZO -imagekey zlib-level=9`，随后 Developer ID 签名；`hdiutil verify`、DMG 签名、挂载应用严格签名、Applications 链接、版本检查通过。挂载验证后卸载；下载目录副本 SHA-256 一致。
+
+产物：`apps/desktop/release/artifacts/cn/0.0.13/darwin-arm64/OLUME-0.0.13-cn-arm64.dmg`；下载副本 `/Users/horacejett/Downloads/OLUME-0.0.13-cn-arm64.dmg`；495,028,703 字节；SHA-256 `42bc81101d7ca17b18ad82fb6976cc810322cd3ef6ee9518be91ba83f4446af3`。元数据同目录 `build-info.json`。正式 Developer ID 签名但未公证，Intel/Windows/Linux 未实机验证。
+
+测试、构建、签名、镜像验证日志在忽略目录 `.codex-audit/remote-permission-*`；含账号信息的 GUI 观察和运行日志不提交。源码与验收记录提交，安装包不提交 Git。
