@@ -4,11 +4,17 @@
 
 ## 源码与验证
 
-客户端位于 `/Users/horacejett/Documents/OLume-next`、`codex/olume-foundation`，本轮协调基线 `53ff7082bd52481f3724e633eee6d7cfb0dac713`。服务位于 `/Users/horacejett/Documents/OLume-cloud`、同一私有 GitHub 仓库的 `codex/olume-cloud`，首版 `c47b3a077279cf18fec3f968a356e0d94a04d13b` / 0.1.0，远端 SHA 已核实。服务树只含账户服务、必要协议/模型包与目录工具，独立 package/锁文件/版本/构建，保留来源历史，不能整体 merge 回客户端。两根均保留 LICENSE/NOTICE/DCO。
+客户端位于 `/Users/horacejett/Documents/OLume-next`、`codex/olume-foundation`；桌面 0.0.15 品牌与首次启动批次已合入，根0.0.30 `a868fcadc` 已核实远端。本次根0.0.31仅更新云服务交付台账，不改客户端端点。
 
-客户端旧 account-service 保留为来源快照，后续服务变化在服务树维护，内部协议包标识不作展示替换。服务独立安装、根与共享包 typecheck、7 文件 / 119 项账户回归通过。首次提取缺少模型测试引用的目录工具，已补回原版源码/声明后重跑，未排除失败用例。头像测试使用固定客户端提交的 30 图 SHA-256 fixture，无需安装桌面工程。
+服务位于 `/Users/horacejett/Documents/OLume-cloud`，同一私有 GitHub 仓库的 **`codex/olume-cloud@b16c5c44cfd2536aa239979b0025be2ce17764dd` / 0.1.2**，远端精确SHA已核实。服务树独立package、锁文件、版本和构建，没有客户端/移动工程；保留来源历史，不能整体merge回客户端。客户端旧account-service只作来源快照。
 
-这些证据不代表设备中继、云伙伴或部署完成。A 正修复真实合成停机演练的问题，B/C 实施新后端，D 客户端候选独立验收。未上线、未读真实凭据或数据、未启动 Electron。
+A/B/C首批均已集成：账户0.0.10包含共享鉴权/设备原子撤销与产物；Device Link有目录、同owner/region中继和重连；伙伴支持文本直接房间、当前设备主力接管、执行租约、镜像与历史。统一宿主使用同一身份库和端口，并具备构造失败与停机清理。详见服务分支 [集成验收](https://github.com/horacejett/olume-next/blob/b16c5c44cfd2536aa239979b0025be2ce17764dd/docs/INTEGRATION.md)。
+
+根/服务/协议 typecheck 全通过，13文件174项通过（含固定真实客户端函数互操作），真实独立Node产物smoke通过，覆盖PKCE、WS登录/注销、HTTP模块分派、SSE取消、重启和未鉴权连接停机。测试仅使用loopback、合成身份/文件、假网关，不联系生产。
+
+已生成 **`/Users/horacejett/Documents/OLume-cloud-releases/0.1.2-b16c5c44c`**，`release.json` 标记 sourceCommit为上述SHA、sourceDirty=false、Node22，50个文件散列全部复核，含依赖许可证且无node_modules。源码WIP的smoke已通过；最终干净产物另完成构建/散列检查，未把WIP运行日志篡写为最终SHA实测。服务器拿到后须在目标环境复验。
+
+这仍不是完整自有云：附件/头像对象、伙伴账户资料同步、指定远端主力/群聊、手机授权/远控、TURN及其他云服务未完成；Linux/反代/TLS、全服务恢复和生产尚未验。账户backup/restore仅覆盖账户密文。未启动Electron或手机，正式未切端点，旧生产保持原状。
 
 ## 并行归属
 
@@ -23,14 +29,12 @@
 
 ## 接线与下一步
 
-1. A 提供 `CloudAuthenticate`：固定 owner、可信 region、会话/设备 ID、JWT 与会话较早到期时间；完整签名、issuer/audience、存储撤销验证，不能仅 decode JWT。
-2. B 用此函数验证设备发现、hello 设备绑定、同 owner/region 路由及撤销/到期/重连，按原信封透明转发端点 payload。
-3. C 用相同身份完成真实路由和持久化，附件按实际进度列支持范围，未知能力明确拒绝。
-4. 总控组合单实例宿主，做真实客户端库与合成 HTTP/WS 集成验证，补部署模板、预检与恢复清单。
-5. 新机器到位后核对资源、域名/TLS、网关/存储/TURN、测试账号和具体部署动作，不动旧生产 DNS、账户、密钥、额度和更新源。
-
-手机授权回调仍需验证，目前账户仅有桌面 loopback 证据。画面/输入还涉及 WebRTC、ICE/TURN、系统权限与两端安装，不能把 WS 测试写成手机远控成功。市场、Registry、OAuth broker、语音、支付、推送/日志、存储、更新/OTA 等仍有缺口；TapDB 永久禁用。REA 已核验官方仓库，可作辅助，本批先直接追踪公开客户端合同，未安装或运行。
+1. A/B/C首批接线、统一身份验证、部署候选和D品牌批次已完成。下一次恢复先核对本文件、服务分支 docs/PROJECT-STATE.md、Git与会话状态，不再重复首批开发。
+2. 优先补伙伴附件/头像对象与账户资料同步，沿真实消费者验证权限、重试和恢复；随后补远端主力的可信设备目录资格。
+3. 手机授权回跳、自有手机配置、WebRTC/ICE/TURN、系统权限分别核验；协议函数测试不能写成真实手机远控成功。
+4. 新机器到位后核对独立区域、域名/TLS、数据卷、密钥/网关、测试账号、容量和回退路径，按服务deploy/README.md执行具体部署；不动旧生产DNS、账户、密钥、额度和更新源。
+5. 市场、Registry、OAuth broker、语音、支付、推送/日志、存储、更新/OTA等逐项独立交付；TapDB永久禁用。REA已核验官方仓库，此批直接追踪公开客户端合同，未安装或运行，不声称取得私有服务端源码。
 
 ## 品牌修复边界
 
-D 同步核对登录/加载/菜单/设备展示、图标和随包资源。用户内容、远端自报信息、版权引用和内部协议保留真实语义；正式分支不引入演示云配置。类型、定向行为和适用的 Chromium 组件验证按完整批次执行，不自行启动 Electron。
+D 已完成本轮登录/加载/菜单/设备展示、内置模型标志和随包资源修复，正式桌面 typecheck 通过，专项494项通过、1项原有Pi在线smoke跳过，80个Chromium组合通过；具体命令、旧资产来源和未验证项见 [R03](iterations/formal-client-fixes.md)。全仓及移动品牌审计仍非全部关闭。用户内容、远端自报信息、版权引用和内部协议保留真实语义；正式分支不引入演示云配置。类型、定向行为和适用的 Chromium 组件验证按完整批次执行，不自行启动 Electron。
