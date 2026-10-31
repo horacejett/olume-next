@@ -15,6 +15,8 @@
 | C | 云伙伴/会话/主力设备及附件的最小兼容链路 | 已派发客户端合同分析，待独立服务工作树实施 |
 | 总控 | 分离源码、共享身份合同、统一宿主与集成、部署文档 | 服务根提取完成；统一宿主待专项交付后接线 |
 
+2026-10-31 后续：0.1.0 `c47b3a077279cf18fec3f968a356e0d94a04d13b` 已核实远端。A/B/C 已进入 `../OLume-cloud-worktrees/account`、`device-link`、`companions`，对应分支 `codex/cloud-account` / `codex/cloud-device-link` / `codex/cloud-companions`。总控另从相同固定来源提取 `packages/device-link`，作为真实客户端互操作依据，版本 0.1.1；新包类型检查通过。A 增加账户 HTTP 桥 beforeHandle 供设备/伙伴模块在 body 读取前接管，总控统一接线。
+
 后续公共 Registry、技能/插件市场、托管语音、OAuth broker、账单/支付、IM 桥、更新/OTA 等仍须逐项交付。用户自配服务不等同于缺失自有后端；TapDB 永久不开发。
 
 验证以实际测试输出为准。暂无云部署、真实模型费用、手机远控或生产隔离联调证据。服务端和客户端分别提交，协议兼容通过真实客户端库与合成服务器验证，不能只靠自行定义的假客户端。

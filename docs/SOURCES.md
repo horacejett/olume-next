@@ -1,6 +1,7 @@
 # 来源与分析工具
 
 - OLUME 源基线：`horacejett/olume-next@53ff7082bd52481f3724e633eee6d7cfb0dac713`。
+- 0.1.1 从相同源基线提取完整 `packages/device-link`，供真实 DeviceLinkClient 互操作验证；原包类型检查、测试和源码保留，依赖固定源锁解析版本。
 - 上游客户端：`makecindy/cindy@6e12261af3121a1fc8f56a23481f3b99bb32787c`，Apache-2.0。认证、模型与设备协议直接保留；服务端行为须依照公开客户端合同独立实现，不冒称取得上游私有服务源码。
 - 包括 `packages/model-compat/LICENSE.opencodex` 在内的原许可证、根 LICENSE/NOTICE 保留。旧头像是维护者已指定资产，来源随 `apps/account-service/resources/avatars/README.md` 保留。
 - 头像测试原来读取桌面目录；分离后使用从上述固定客户端提交 30 张 PNG 直接计算的 SHA-256 基线 fixture，继续与 HTTP 响应校验，服务端无需安装桌面工程。

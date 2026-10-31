@@ -1,6 +1,6 @@
 {
   "name": "olume-cloud",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "OLUME 独立云服务",
@@ -12,7 +12,7 @@
   },
   "scripts": {
     "start:account": "pnpm --filter @olume/account-service start",
-    "typecheck": "tsc -p tsconfig.json && pnpm -r --if-present typecheck && pnpm --filter @cindy/auth-client build && pnpm --filter @cindy/model-providers build && pnpm --filter @cindy/device-link-protocol build",
+    "typecheck": "tsc -p tsconfig.json && pnpm -r --if-present typecheck && pnpm --filter @cindy/auth-client build && pnpm --filter @cindy/model-providers build && pnpm --filter @cindy/device-link-protocol build && pnpm --filter @cindy/device-link build",
     "test": "vitest run --maxWorkers=2"
   },
   "devDependencies": {
