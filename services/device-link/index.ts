@@ -1,0 +1,680 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Duplex } from "node:stream";
+import WebSocket, { WebSocketServer, type RawData } from "ws";
+import {
+  CONTROL_KINDS,
+  MAX_FRAME_BYTES,
+  PROTOCOL_VERSION,
+  ROUTED_KINDS,
+  WS_MAX_PAYLOAD_BYTES,
+  type Envelope,
+  type PresenceSnapshot,
+  type RelayErrorCode,
+} from "../../packages/device-link-protocol/src/index.ts";
+import type { CloudAuthenticate, CloudPrincipal } from "../cloud-contract.ts";
+import {
+  DeviceDirectory,
+  deviceKey,
+  ownerKey,
+  type DeviceRecord,
+} from "./directory.ts";
+import {
+  parseFrame,
+  parseHello,
+  parsePresence,
+  record,
+  text,
+} from "./protocol.ts";
+
+const PREFIX = "/api/device-link";
+const MAX_QUEUE_BYTES = 8 * 1024 * 1024;
+const MAX_TOTAL_QUEUE_BYTES = 64 * 1024 * 1024;
+
+export interface DeviceLinkOptions {
+  authenticate: CloudAuthenticate;
+  region: CloudPrincipal["region"];
+  dataDirectory: string;
+  /** 账户层原子撤销该 owner/region/device 的全部现存会话；缺省时不开放 DELETE。 */
+  revokeDeviceSessions?: (
+    actor: CloudPrincipal,
+    deviceId: string,
+  ) => Promise<void>;
+  /** 可调预算供合成测试；生产默认定时复核撤销与无心跳设备。 */
+  maintenanceIntervalMs?: number;
+  idleTimeoutMs?: number;
+  helloTimeoutMs?: number;
+  authTimeoutMs?: number;
+  maxConnections?: number;
+}
+interface Connection {
+  ws: WebSocket;
+  token: string;
+  principal: CloudPrincipal;
+  row?: DeviceRecord;
+  lastSeenAt: number;
+  queue: Promise<void>;
+  queuedBytes: number;
+  queuedFrames: number;
+  closed: boolean;
+  notifications: Promise<void>;
+  notificationCount: number;
+}
+
+function bearer(request: IncomingMessage): string {
+  const header = request.headers.authorization;
+  if (!header || header.length > 16_384 || !/^Bearer [^\s]+$/.test(header))
+    throw new Error("UNAUTHORIZED");
+  return header.slice(7);
+}
+function json(response: ServerResponse, status: number, value: unknown): void {
+  response.writeHead(status, {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+  });
+  response.end(JSON.stringify(value));
+}
+function routePath(request: IncomingMessage): string {
+  return new URL(request.url ?? "/", "http://localhost").pathname;
+}
+function snapshot(row: DeviceRecord, online: boolean): PresenceSnapshot {
+  return {
+    deviceId: row.deviceId,
+    deviceName: row.manualName ?? row.hello.deviceName,
+    selfName: row.hello.deviceName,
+    deviceInfo: row.hello.deviceInfo ?? null,
+    platform: row.hello.platform,
+    appVersion: row.hello.appVersion,
+    lastSeenAt: row.lastSeenAt,
+    online,
+    busy: online && row.hello.busy,
+    remoteControlEnabled: row.hello.remoteControlEnabled,
+  };
+}
+async function readBody(request: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+    size += bytes.length;
+    if (size > 4096) throw new Error("BAD_REQUEST");
+    chunks.push(bytes);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+/** 可组合的 HTTP/WS 模块；宿主持有端口、TLS、账户实现与总关闭顺序。 */
+export function createDeviceLinkService(options: DeviceLinkOptions) {
+  const directory = new DeviceDirectory(options.dataDirectory);
+  const sockets = new Set<Connection>();
+  const routes = new Map<string, Connection>();
+  const removing = new Set<string>();
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: WS_MAX_PAYLOAD_BYTES,
+    perMessageDeflate: false,
+  });
+  let stopped = false;
+  let queuedBytes = 0;
+  let pendingUpgrades = 0;
+  let sweeping = false;
+
+  async function authenticate(token: string): Promise<CloudPrincipal> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const principal = await Promise.race([
+        options.authenticate(token),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("UNAUTHORIZED")),
+            options.authTimeoutMs ?? 5000,
+          );
+        }),
+      ]);
+      if (
+        stopped ||
+        !text(principal.ownerId) ||
+        !text(principal.deviceId) ||
+        !text(principal.sessionId) ||
+        principal.region !== options.region ||
+        !Number.isFinite(principal.expiresAt) ||
+        principal.expiresAt <= Date.now()
+      )
+        throw new Error("UNAUTHORIZED");
+      return principal;
+    } catch {
+      throw new Error("UNAUTHORIZED");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  function send(connection: Connection, frame: Envelope): boolean {
+    if (connection.closed || connection.ws.readyState !== WebSocket.OPEN)
+      return false;
+    const data = JSON.stringify(frame);
+    if (
+      connection.ws.bufferedAmount + Buffer.byteLength(data) >
+      MAX_QUEUE_BYTES
+    ) {
+      disconnect(connection, 1013, "outbound backpressure");
+      return false;
+    }
+    connection.ws.send(data, (error) => {
+      if (error) disconnect(connection, 1011, "send failed");
+    });
+    return true;
+  }
+  function relayError(
+    connection: Connection,
+    code: RelayErrorCode,
+    frame?: Pick<Envelope, "id" | "dst">,
+  ): void {
+    send(connection, {
+      v: PROTOCOL_VERSION,
+      kind: "relay-error",
+      id: frame?.id,
+      payload: {
+        code,
+        message: code,
+        ...(frame?.dst ? { dst: frame.dst } : {}),
+      },
+    });
+  }
+  async function current(connection: Connection): Promise<boolean> {
+    if (connection.closed || stopped) return false;
+    if (removing.has(deviceKey(connection.principal))) return false;
+    try {
+      const principal = await authenticate(connection.token);
+      if (
+        connection.closed ||
+        stopped ||
+        removing.has(deviceKey(connection.principal))
+      )
+        return false;
+      if (
+        deviceKey(principal) !== deviceKey(connection.principal) ||
+        principal.sessionId !== connection.principal.sessionId
+      )
+        throw new Error("UNAUTHORIZED");
+      connection.principal = principal;
+      return true;
+    } catch {
+      disconnect(connection, 4401, "unauthorized");
+      return false;
+    }
+  }
+  function broadcast(row: DeviceRecord, online: boolean): void {
+    const presence = snapshot(row, online);
+    for (const connection of routes.values()) {
+      if (ownerKey(connection.principal) !== ownerKey(row)) continue;
+      // 目录变化也不能发送给已撤销的接收者。只发仍属同代路由的快照。
+      if (connection.notificationCount >= 128) {
+        disconnect(connection, 1013, "presence backpressure");
+        continue;
+      }
+      connection.notificationCount++;
+      connection.notifications = connection.notifications
+        .then(async () => {
+          if (
+            (await current(connection)) &&
+            routes.get(deviceKey(connection.principal)) === connection
+          )
+            send(connection, {
+              v: PROTOCOL_VERSION,
+              kind: "presence-changed",
+              payload: presence,
+            });
+        })
+        .finally(() => {
+          connection.notificationCount--;
+        });
+    }
+  }
+  function disconnect(
+    connection: Connection,
+    code = 1000,
+    reason = "closed",
+  ): void {
+    if (connection.closed) return;
+    connection.closed = true;
+    connection.token = "";
+    sockets.delete(connection);
+    const key = deviceKey(connection.principal);
+    if (routes.get(key) === connection) {
+      routes.delete(key);
+      if (connection.row) {
+        // 心跳只更新内存；断线持久化最后活动时间，避免每次 ping 重写目录。
+        try {
+          directory.save(connection.row);
+        } catch {
+          console.warn("[device-link] 保存离线设备时间失败，保留上次持久快照");
+        }
+        broadcast(connection.row, false);
+      }
+    }
+    connection.ws.close(code, reason);
+    const timer = setTimeout(() => connection.ws.terminate(), 250);
+    timer.unref();
+    connection.ws.once("close", () => clearTimeout(timer));
+  }
+  async function processFrame(
+    connection: Connection,
+    raw: RawData,
+    binary: boolean,
+  ): Promise<void> {
+    if (!(await current(connection))) return;
+    if (binary) {
+      relayError(connection, "BAD_REQUEST");
+      return;
+    }
+    const bytes = Array.isArray(raw)
+      ? Buffer.concat(raw)
+      : Buffer.from(raw as ArrayBuffer);
+    let value: unknown;
+    try {
+      value = JSON.parse(bytes.toString("utf8"));
+    } catch {
+      relayError(
+        connection,
+        bytes.length > MAX_FRAME_BYTES ? "PAYLOAD_TOO_LARGE" : "BAD_REQUEST",
+      );
+      return;
+    }
+    const reference = record(value)
+      ? {
+          id: text(value.id) ? value.id : undefined,
+          dst: text(value.dst) ? value.dst : undefined,
+        }
+      : undefined;
+    if (bytes.length > MAX_FRAME_BYTES) {
+      relayError(connection, "PAYLOAD_TOO_LARGE", reference);
+      return;
+    }
+    if (record(value) && value.v !== PROTOCOL_VERSION) {
+      relayError(connection, "VERSION_MISMATCH", reference);
+      disconnect(connection, 4400, "protocol version mismatch");
+      return;
+    }
+    const frame = parseFrame(value);
+    if (!frame) {
+      relayError(connection, "BAD_REQUEST", reference);
+      return;
+    }
+    if (!connection.row && frame.kind !== "hello") {
+      relayError(connection, "BAD_REQUEST", frame);
+      disconnect(connection, 4400, "hello required");
+      return;
+    }
+    if (frame.kind === "hello") {
+      if (connection.row) {
+        relayError(connection, "BAD_REQUEST", frame);
+        return;
+      }
+      const hello = parseHello(frame.payload, connection.principal.deviceId);
+      if (!hello) {
+        relayError(connection, "BAD_REQUEST", frame);
+        return;
+      }
+      const row: DeviceRecord = {
+        ownerId: connection.principal.ownerId,
+        region: connection.principal.region,
+        deviceId: connection.principal.deviceId,
+        hello,
+        manualName: directory.get(connection.principal)?.manualName ?? null,
+        lastSeenAt: Date.now(),
+      };
+      directory.save(row);
+      const key = deviceKey(connection.principal);
+      const previous = routes.get(key);
+      connection.row = row;
+      // 先发布新路由，旧连接清理不能覆盖新元数据或广播过时的离线状态。
+      routes.set(key, connection);
+      if (previous) disconnect(previous, 4409, "replaced");
+      send(connection, {
+        v: PROTOCOL_VERSION,
+        kind: "hello-ack",
+        payload: {
+          serverProtocolVersion: PROTOCOL_VERSION,
+          deviceId: row.deviceId,
+          userId: row.ownerId,
+          capabilities: [],
+        },
+      });
+      broadcast(row, true);
+    } else if (frame.kind === "ping") {
+      if (frame.payload !== undefined && frame.payload !== null) {
+        relayError(connection, "BAD_REQUEST", frame);
+        return;
+      }
+      send(connection, { v: PROTOCOL_VERSION, kind: "pong", id: frame.id });
+    } else if (frame.kind === "presence-set") {
+      const patch = parsePresence(frame.payload);
+      if (!patch) {
+        relayError(connection, "BAD_REQUEST", frame);
+        return;
+      }
+      const row = {
+        ...connection.row!,
+        hello: { ...connection.row!.hello, ...patch },
+        lastSeenAt: Date.now(),
+      };
+      directory.save(row);
+      connection.row = row;
+      broadcast(row, true);
+    } else if (ROUTED_KINDS.has(frame.kind)) {
+      const destination = routes.get(
+        deviceKey({ ...connection.principal, deviceId: frame.dst! }),
+      );
+      if (!destination || !(await current(destination))) {
+        relayError(connection, "DEVICE_OFFLINE", frame);
+        return;
+      }
+      if (!(await current(connection))) return;
+      if (
+        routes.get(deviceKey(destination.principal)) !== destination ||
+        destination.closed ||
+        destination.principal.expiresAt <= Date.now()
+      ) {
+        relayError(connection, "DEVICE_OFFLINE", frame);
+        return;
+      }
+      if (
+        CONTROL_KINDS.has(frame.kind) &&
+        !destination.row!.hello.remoteControlEnabled
+      ) {
+        relayError(connection, "REMOTE_DISABLED", frame);
+        return;
+      }
+      // payload 原样转发，包括可靠传输分片/ACK；只覆写来源，不解析业务 channel。
+      if (!send(destination, { ...frame, src: connection.principal.deviceId }))
+        relayError(connection, "DEVICE_OFFLINE", frame);
+    } else {
+      relayError(connection, "BAD_REQUEST", frame); // notify 等未实现能力明确拒绝。
+      return;
+    }
+    connection.lastSeenAt = Date.now();
+    if (connection.row)
+      connection.row = { ...connection.row, lastSeenAt: connection.lastSeenAt };
+  }
+  function connected(
+    ws: WebSocket,
+    token: string,
+    principal: CloudPrincipal,
+  ): void {
+    const connection: Connection = {
+      ws,
+      token,
+      principal,
+      lastSeenAt: Date.now(),
+      queue: Promise.resolve(),
+      queuedBytes: 0,
+      queuedFrames: 0,
+      closed: false,
+      notifications: Promise.resolve(),
+      notificationCount: 0,
+    };
+    sockets.add(connection);
+    ws.on("error", () => disconnect(connection, 1011, "socket failed"));
+    ws.on("close", () => disconnect(connection));
+    ws.on("message", (data, binary) => {
+      if (connection.closed) return;
+      const size = Array.isArray(data)
+        ? data.reduce((sum, part) => sum + part.length, 0)
+        : data.byteLength;
+      if (
+        connection.queuedBytes + size > MAX_QUEUE_BYTES ||
+        queuedBytes + size > MAX_TOTAL_QUEUE_BYTES ||
+        connection.queuedFrames >= 128
+      ) {
+        disconnect(connection, 1013, "inbound backpressure");
+        return;
+      }
+      connection.queuedBytes += size;
+      connection.queuedFrames++;
+      queuedBytes += size;
+      // 同一来源严格 FIFO；异步鉴权不得把 link-accept 提前到早先路由错误之前。
+      connection.queue = connection.queue
+        .then(() => processFrame(connection, data, binary))
+        .catch(() => {
+          relayError(connection, "INTERNAL");
+          disconnect(connection, 1011, "internal error");
+        })
+        .finally(() => {
+          connection.queuedBytes -= size;
+          connection.queuedFrames--;
+          queuedBytes -= size;
+        });
+    });
+  }
+  const maintenance = setInterval(() => {
+    if (sweeping || stopped) return;
+    sweeping = true;
+    void Promise.all(
+      [...sockets].map(async (connection) => {
+        const budget = connection.row
+          ? (options.idleTimeoutMs ?? 65_000)
+          : (options.helloTimeoutMs ?? 10_000);
+        if (Date.now() - connection.lastSeenAt > budget)
+          disconnect(connection, 4408, "idle timeout");
+        else await current(connection);
+      }),
+    ).finally(() => {
+      sweeping = false;
+    });
+  }, options.maintenanceIntervalMs ?? 1000);
+  maintenance.unref();
+
+  return {
+    async handleHttp(
+      request: IncomingMessage,
+      response: ServerResponse,
+    ): Promise<boolean> {
+      const pathname = routePath(request);
+      if (pathname !== PREFIX && !pathname.startsWith(PREFIX + "/"))
+        return false;
+      if (stopped) {
+        json(response, 503, { error: "SERVICE_UNAVAILABLE" });
+        return true;
+      }
+      let principal: CloudPrincipal;
+      let token: string;
+      try {
+        token = bearer(request);
+        principal = await authenticate(token);
+      } catch {
+        json(response, 401, { error: "UNAUTHORIZED" });
+        return true;
+      }
+      try {
+        if (pathname === PREFIX + "/devices" && request.method === "GET") {
+          // 读目录前确认在线路由；离线元数据仍保留，重启后不会伪报在线。
+          await Promise.all(
+            [...routes.values()]
+              .filter(
+                (peer) => ownerKey(peer.principal) === ownerKey(principal),
+              )
+              .map(current),
+          );
+          principal = await authenticate(token);
+          const devices = directory.list(principal).map((saved) => {
+            const peer = routes.get(deviceKey(saved));
+            const row = peer?.row ?? saved;
+            const presence = snapshot(row, !!peer);
+            return {
+              deviceId: row.deviceId,
+              name: presence.deviceName,
+              selfName: presence.selfName,
+              deviceInfo: presence.deviceInfo,
+              platform: presence.platform,
+              appVersion: presence.appVersion,
+              lastSeenAt: new Date(row.lastSeenAt).toISOString(),
+              online: !!peer,
+              busy: presence.busy,
+              remoteControlEnabled: presence.remoteControlEnabled,
+              isSelf: row.deviceId === principal.deviceId,
+            };
+          });
+          json(response, 200, { devices });
+        } else if (
+          pathname.startsWith(PREFIX + "/devices/") &&
+          request.method === "PATCH"
+        ) {
+          const deviceId = decodeURIComponent(
+            pathname.slice((PREFIX + "/devices/").length),
+          );
+          const input = await readBody(request);
+          if (
+            !text(deviceId) ||
+            !record(input) ||
+            Object.keys(input).some((key) => key !== "name") ||
+            (input.name !== null && !text(input.name, 256))
+          ) {
+            json(response, 400, { error: "BAD_REQUEST" });
+            return true;
+          }
+          principal = await authenticate(token);
+          const target = { ...principal, deviceId };
+          if (removing.has(deviceKey(target))) {
+            json(response, 409, { error: "DEVICE_REMOVING" });
+            return true;
+          }
+          const peer = routes.get(deviceKey(target));
+          const saved = peer?.row ?? directory.get(target);
+          if (!saved) {
+            json(response, 404, { error: "NOT_FOUND" });
+            return true;
+          }
+          const row = {
+            ...saved,
+            manualName:
+              typeof input.name === "string" ? input.name.trim() : null,
+          };
+          directory.save(row);
+          if (peer) peer.row = row;
+          broadcast(row, !!peer);
+          json(response, 200, {
+            deviceId,
+            name: row.manualName ?? row.hello.deviceName,
+            manualName: row.manualName,
+          });
+        } else if (
+          pathname.startsWith(PREFIX + "/devices/") &&
+          request.method === "DELETE" &&
+          options.revokeDeviceSessions
+        ) {
+          const deviceId = decodeURIComponent(
+            pathname.slice((PREFIX + "/devices/").length),
+          );
+          if (!text(deviceId)) {
+            json(response, 400, { error: "BAD_REQUEST" });
+            return true;
+          }
+          const target = { ...principal, deviceId };
+          const key = deviceKey(target);
+          if (removing.has(key)) {
+            json(response, 409, { error: "DEVICE_REMOVING" });
+            return true;
+          }
+          if (!directory.get(target)) {
+            json(response, 404, { error: "NOT_FOUND" });
+            return true;
+          }
+          removing.add(key);
+          try {
+            await options.revokeDeviceSessions(principal, deviceId);
+            // 撤销是不可回滚的账户事实；即使随后磁盘故障也不恢复旧会话或路由。
+            const peer = routes.get(key);
+            if (peer) disconnect(peer, 4410, "device removed");
+            directory.remove(target);
+            json(response, 200, { deviceId, deleted: true });
+          } finally {
+            removing.delete(key);
+          }
+        } else if (
+          pathname === PREFIX + "/ice-servers" &&
+          request.method === "GET"
+        ) {
+          json(response, 200, { iceServers: [], expiresAt: null });
+        } else {
+          json(response, 501, { error: "NOT_SUPPORTED" });
+        }
+      } catch (error) {
+        const invalid =
+          error instanceof SyntaxError ||
+          error instanceof URIError ||
+          (error instanceof Error && error.message === "BAD_REQUEST");
+        const unauthorized =
+          error instanceof Error && error.message === "UNAUTHORIZED";
+        if (invalid) response.shouldKeepAlive = false;
+        json(response, invalid ? 400 : unauthorized ? 401 : 500, {
+          error: invalid
+            ? "BAD_REQUEST"
+            : unauthorized
+              ? "UNAUTHORIZED"
+              : "INTERNAL",
+        });
+      }
+      return true;
+    },
+    async handleUpgrade(
+      request: IncomingMessage,
+      socket: Duplex,
+      head: Buffer,
+    ): Promise<boolean> {
+      if (routePath(request) !== PREFIX + "/ws") return false;
+      // 预鉴权阶段也计入预算；慢认证不能无限占用握手资源。
+      pendingUpgrades++;
+      const reject = (status: number) => {
+        if (!socket.destroyed)
+          socket.end(
+            `HTTP/1.1 ${status} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
+          );
+      };
+      try {
+        if (
+          stopped ||
+          sockets.size + pendingUpgrades > (options.maxConnections ?? 1000)
+        ) {
+          reject(503);
+          return true;
+        }
+        if (request.url !== PREFIX + "/ws") {
+          reject(400);
+          return true;
+        }
+        const token = bearer(request);
+        const principal = await authenticate(token);
+        if (stopped || socket.destroyed) {
+          reject(503);
+          return true;
+        }
+        if (removing.has(deviceKey(principal))) {
+          reject(409);
+          return true;
+        }
+        wss.handleUpgrade(request, socket, head, (ws) =>
+          connected(ws, token, principal),
+        );
+      } catch {
+        reject(401);
+      } finally {
+        pendingUpgrades--;
+      }
+      return true;
+    },
+    async close(): Promise<void> {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(maintenance);
+      const pending = [...sockets].flatMap((connection) => [
+        connection.queue,
+        connection.notifications,
+      ]);
+      for (const connection of [...sockets]) {
+        disconnect(connection, 1001, "service shutdown");
+        connection.ws.terminate();
+      }
+      await Promise.all(pending);
+      await new Promise<void>((resolve) => wss.close(() => resolve()));
+    },
+  };
+}
