@@ -6,6 +6,8 @@
 
 ### P2：部署 preflight 示例缺少必须的位置参数
 
+状态：已修复。续审已读取主线 `deploy/README.md:16`，示例改为显式配置文件参数；以下保留首轮证据。
+
 `deploy/README.md:16` 当前命令为：
 
 ```sh
@@ -56,4 +58,48 @@ node operations.mjs preflight /outside/cloud.env
 | apps/account-service/scripts/deployment-smoke.mjs | `28157c7ea8c426a09e53ce1c8bbcd0e3af79c118284f1e06c93a797fbe5d8dbf` |
 | deploy/README.md | `6a1d270ea868f1a6c6b3c97cffd3716f4c878a7af91d197352e88a8fdcdddd02` |
 
-当前结论：1 项确定的部署文档缺陷；核心路径静态核对未发现可直接确认的资源/打包错误。模块生命周期和真实产物联动仍未验证，待集成后再做有针对性的独立合成复验。没有启动 Electron/手机、联系真实网关/模型、读取生产数据或执行部署。
+首轮结论：1 项确定的部署文档缺陷；核心路径静态核对未发现可直接确认的资源/打包错误。模块生命周期和真实产物联动当时未验证；最新状态见下方续审。没有启动 Electron/手机、联系真实网关/模型、读取生产数据或执行部署。
+
+## B/C 合入后的有限续审
+
+B 已合入 `135326a00`，C 已合入 `c4ca7575a`。仅核查既有停机疑点，没有修改主线或扩展产品功能，也没有重复总控的完整 typecheck/test/smoke。主线 13 文件 / 174 项及 bundle 演练由总控负责，其结果不能计作本报告独立执行的验证。
+
+### B 异步升级与关闭
+
+`services/device-link/index.ts:121–147` 的认证默认 5 秒超时，并在 await 后核对 stopped；`:645–648` 在调用 wss.handleUpgrade 前再次核对 stopped/socket.destroyed。因此 pending 升级鉴权在关闭后成功返回也不会迟到建立 WS。宿主另持有所有原始 upgrade socket，在排空期限/finally 销毁，补足尚未归属 WebSocketServer 的连接。
+
+`:664–677` 先 stopped、停维护、断开/terminate 已连接 WS，再等待既有消息与通知队列，最后关 wss。维护中途或消息队列中的 current() 在返回后仍检查 stopped/closed，不会因为旧 principal 已经拿到而继续转发或写 hello。B 没有独立磁盘锁，使用宿主账户实例锁；不是“释放 B 写锁后仍写目录”的结构。
+
+独立执行：
+
+```sh
+# 工作目录为只读审查的 /Users/horacejett/Documents/OLume-cloud
+pnpm exec vitest run services/device-link/service.test.ts --maxWorkers=1 --minWorkers=1
+# 以下两个探针保存在 A 工作树的 .codex-audit/cloud-host-review/，读取主线真实实现
+node --import ./apps/account-service/node_modules/tsx/dist/loader.mjs .codex-audit/cloud-host-review/device-close-probe.mjs
+node --import ./apps/account-service/node_modules/tsx/dist/loader.mjs .codex-audit/cloud-host-review/delete-close-probe.mjs
+```
+
+- B 独立合同测试 **13/13 通过，3.66 秒**。
+- `device-close-probe.mjs` 的两个真实 loopback 场景通过：握手鉴权挂起时 close，随后放行身份，收到 401 而非 101；已连接 WS 的 ping 鉴权挂起时 close 不提前完成，放行后关闭完成。没有凭代码分支推断为已实测。
+
+### DELETE 迟到写入线索：当前真实账户回调未复现
+
+确定的代码事实：B 的 `index.ts:587–597` 在 await revokeDeviceSessions 后没有再次检查 stopped；模块 close 本身没有等待全部在途 HTTP。这是组合合同的边界，不能单凭一个任意延迟的假撤销回调就断言当前统一宿主会发生锁外写入。
+
+当前注入的真实 `sessions.ts:352–365` 仅 await 一个串行账户事务，没有提交后再等待远程操作的步骤。`store.ts:30–36` 先持久化后发布，`:165` 在写盘前检查 isOpen；close 在 `:170–172` 先关闭写入再释放实例锁。若撤销排队未提交就发生关闭，其 Promise 拒绝，B 进入错误分支，不会执行 directory.remove。若事务成功提交，后续 Promise continuation 与 B 同步目录写入在当前 microtask 阶段完成，没有另一个应用级 await 给停机计时器插入。
+
+为覆盖账户登录等操作可能令事务队列暂时挂起的情况，`delete-close-probe.mjs` 使用真实 openFileStore/createSessions/createCloudAuthenticate/createCloudRevokeDeviceSessions 与真实 B HTTP/WS；**只在真实事务队列前放置一个可控的异步阻塞事务，没有用假撤销回调**：
+
+1. 实际签发 controller/target JWT，target 经真实 WS hello 登记。
+2. 令 DELETE 到达并排入账户事务队列；随后客户端断开、B 关闭、HTTP 连接强制结束，账户实例锁释放。
+3. 新账户实例成功取得同一目录的锁，然后放行旧队列。
+4. 旧阻塞事务与旧撤销事务均拒绝；B handler 完成，但设备目录字节未改变，新实例仍能验证目标原会话，未发生部分撤销或迟到删除。
+
+该探针通过。它是实际账户+B 模块组合和手动关闭顺序的有界验证，**没有导入完整 runtime.ts，也不是子进程 SIGTERM 或生产负载证明**。结论是当前代码下这条线索未复现为缺陷；若未来替换撤销回调、增加提交后的异步步骤，或更改宿主 HTTP drain 合同，需要重新验证，不能把当前证明泛化到任意 async 实现。
+
+### C 只检查与停机相关的边界
+
+C 的 `index.ts` 在每次认证 await 后核对 closed；POST/PATCH 读取正文后还会再次认证，`model.request` 与 store.transaction 为同步执行。`store.ts:91,95` 在读/写入口检查 closed，close 先置 closed 再释放 `.writer.lock`。realtime close 先停止入口并 terminate 连接，再关闭模型存储；已等待认证的处理还受模块 closed 守卫。未发现与 B 假回调线索相同的明确晚写窗口。没有借此扩展审计 C 的其它产品功能。
+
+续审结论：首轮唯一确定缺陷已修复；本轮未发现新的确定停机缺陷。三条有针对性的临时合成探针通过，具体范围如上；全宿主部分构造失败、bundle WS/注销/未认证停机和大正文路由以总控当前集成验证为准。主线保持只读，探针业务临时目录均已清理，探针源码保留在 A 的忽略目录供复核。
