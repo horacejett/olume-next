@@ -43,6 +43,7 @@ vi.mock('../../logger', () => ({ createLogger: () => ({ warn: vi.fn(), info: vi.
 vi.mock('../dev-fallback.js', () => ({ findDevBinary: () => null }));
 
 const originalPlatform = process.platform;
+const originalResourcesPath = Object.getOwnPropertyDescriptor(process, 'resourcesPath');
 const quiet = { broadcastProgress: false, broadcastFailure: false };
 let tempRoot: string;
 let binaries: typeof import('../index');
@@ -63,7 +64,7 @@ function installManaged(kind: 'claude-code' | 'codex' | 'pi', version = '1.0.0')
 }
 
 function releaseManifest(version = '2.0.0'): Manifest {
-  const asset = (kind: string) => ({ version, file: kind + '/' + version + '/runtime', sha256: 'a'.repeat(64), size: 7 });
+  const asset = (kind: string) => ({ version, file: kind + '/' + version + (kind === 'claude' ? '/runtime.gz' : '/runtime'), sha256: 'a'.repeat(64), size: 7 });
   return { app: {}, claudeCode: asset('claude'), codexPackage: asset('codex'), pi: asset('pi') } as unknown as Manifest;
 }
 
@@ -121,7 +122,117 @@ beforeEach(async () => {
 });
 afterEach(() => {
   fs.rmSync(mocks.userDataDir, { recursive: true, force: true });
+  fs.rmSync(path.join(tempRoot, 'resources'), { recursive: true, force: true });
+  if (originalResourcesPath) Object.defineProperty(process, 'resourcesPath', originalResourcesPath);
+  else Reflect.deleteProperty(process, 'resourcesPath');
   Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true });
+});
+
+describe('安装包在全新数据目录、无 CDN 时的启动', () => {
+  // R03：原用例只有 CDN/受管缓存，未覆盖全新安装的随包目录。
+  // 通过真实 prepare/peek/getInstallState 验证离线准备、更新仲裁和失败恢复；unit，子进程/网络均为合成依赖。
+  function bundle(platformKey = 'darwin-arm64') {
+    const resources = path.join(tempRoot, 'resources');
+    Object.defineProperty(process, 'resourcesPath', { value: resources, configurable: true });
+    const root = path.join(resources, 'tools', 'agent-runtimes');
+    const suffix = platformKey.startsWith('win32') ? '.exe' : '';
+    for (const file of ['claude-code/claude', 'codex/bin/codex', 'codex/bin/codex-code-mode-host', 'codex/codex-path/rg', 'pi/pi']) {
+      writeExecutable(path.join(root, file + suffix), '1.0.0');
+    }
+    for (const file of ['codex/codex-package.json', 'pi/theme/dark.json', 'pi/theme/light.json', 'pi/theme/theme-schema.json']) {
+      const target = path.join(root, file);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, '{}');
+    }
+    fs.writeFileSync(path.join(root, 'manifest.json'), JSON.stringify({
+      platformKey, versions: { 'claude-code': '1.0.0', codex: '1.0.0', pi: '1.0.0' },
+    }));
+    mocks.remoteManifest = null;
+    return root;
+  }
+
+  it.each(['darwin', 'win32', 'linux'] as const)('从 %s 随包目录启动全部内核，状态、执行路径一致且不请求下载', async (platform) => {
+    await reloadBinaries(platform);
+    bundle(platform === 'darwin' ? 'darwin-arm64' : `${platform}-x64`);
+    for (const kind of ['claude-code', 'codex', 'pi'] as const) {
+      expect(await binaries.peekNeedsDownload(kind)).toBe(false);
+      const result = await binaries.prepare(kind, quiet);
+      expect(result).toMatchObject({ ready: true, downloaded: false });
+      expect(binaries.getReadyBinaryPath(kind)).toBe(result.path);
+      expect(binaries.isVettedAgentBinaryPath(kind, result.path!)).toBe(true);
+      expect(await binaries.getInstallState(kind)).toMatchObject({ status: 'ready', installedVersion: '1.0.0', binaryPath: result.path });
+    }
+    expect(mocks.fetchManifest).not.toHaveBeenCalled();
+    expect(mocks.download).not.toHaveBeenCalled();
+  });
+
+  it.each(['codex/bin/codex-code-mode-host', 'pi/theme/light.json'])('目录缺少 %s 时不得标为就绪', async (missing) => {
+    const root = bundle();
+    fs.unlinkSync(path.join(root, missing));
+    const kind = missing.startsWith('pi/') ? 'pi' : 'codex';
+    expect(binaries.getCachedBinaryStatus(kind).binaryReady).toBe(false);
+    expect(await binaries.prepare(kind, quiet)).toMatchObject({ ready: false });
+  });
+
+  it('不使用其它架构的内核', async () => {
+    bundle('darwin-x64');
+    expect(await binaries.prepare('claude-code', quiet)).toMatchObject({ ready: false });
+  });
+
+  it('保留用户显式选择的 Pi 版本，并在重启后恢复', async () => {
+    bundle();
+    const directory = '0.9.0-00000000-0000-0000-0000-000000000000';
+    const root = path.join(mocks.userDataDir, 'pi');
+    const binary = writeExecutable(path.join(root, directory, 'pi'), '0.9.0');
+    fs.writeFileSync(path.join(root, directory, '.verified'), '');
+    fs.writeFileSync(path.join(root, 'selected.json'), JSON.stringify({ schema: 1, source: 'upstream', version: '0.9.0', directory }));
+    for (let startup = 0; startup < 2; startup++) {
+      await reloadBinaries();
+      expect(await binaries.prepare('pi', quiet)).toMatchObject({ ready: true, path: binary });
+      expect(await binaries.getInstallState('pi')).toMatchObject({ status: 'ready', installedVersion: '0.9.0', binaryPath: binary });
+    }
+    expect(mocks.fetchManifest).not.toHaveBeenCalled();
+  });
+
+  it('不能执行的内核或取消的版本检查失败后可以重试', async () => {
+    const root = bundle();
+    const binary = path.join(root, 'claude-code', 'claude');
+    fs.writeFileSync(binary, 'invalid');
+    expect(await binaries.prepare('claude-code', quiet)).toMatchObject({ ready: false, error: 'bundled_runtime_invalid' });
+    expect(await binaries.getInstallState('claude-code')).toMatchObject({ status: 'failed' });
+    expect(binaries.getCachedBinaryStatus('claude-code').binaryReady).toBe(false);
+    fs.writeFileSync(binary, '1.0.0');
+    expect(await binaries.prepare('claude-code', { ...quiet, signal: AbortSignal.abort() })).toMatchObject({ ready: false });
+    expect(await binaries.prepare('claude-code', quiet)).toMatchObject({ ready: true, path: binary });
+    expect(mocks.download).not.toHaveBeenCalled();
+  });
+
+  it('随包版本不覆盖用户已安装的较新受管版本', async () => {
+    bundle();
+    mocks.remoteManifest = releaseManifest('2.0.0');
+    const installed = installManaged('claude-code', '3.0.0');
+    expect(await binaries.prepare('claude-code', quiet)).toMatchObject({ ready: true, path: installed });
+    expect(await binaries.getInstallState('claude-code')).toMatchObject({ installedVersion: '3.0.0', binaryPath: installed });
+    expect(mocks.download).not.toHaveBeenCalled();
+  });
+
+  it.each(['显式检查', '宿主升级标记'] as const)('随包目录存在时仍执行%s，并可在失败后重试', async (trigger) => {
+    bundle();
+    mocks.remoteManifest = releaseManifest('2.0.0');
+    if (trigger === '宿主升级标记') {
+      writeStartupBinaryUpdateMarker(mocks.userDataDir, '2.0.0');
+      // reset-modules: 模拟带升级标记的冷启动，重新消费启动仲裁状态。
+      await reloadBinaries();
+    }
+    const options = { ...quiet, checkForUpdates: trigger === '显式检查' ? true : undefined };
+    expect(await binaries.peekNeedsDownload('claude-code', options)).toBe(true);
+    mocks.download.mockRejectedValueOnce(new Error('synthetic download failure'));
+    expect(await binaries.prepare('claude-code', options)).toMatchObject({ ready: false });
+    expect(await binaries.getInstallState('claude-code')).toMatchObject({ status: 'failed' });
+    expect(await binaries.prepare('claude-code', options)).toMatchObject({ ready: true });
+    expect(await binaries.getInstallState('claude-code')).toMatchObject({ installedVersion: '2.0.0' });
+    expect(mocks.download).toHaveBeenCalledTimes(2);
+  });
 });
 afterAll(() => { fs.rmSync(tempRoot, { recursive: true, force: true }); });
 

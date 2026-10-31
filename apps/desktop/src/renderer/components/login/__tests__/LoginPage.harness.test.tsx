@@ -47,6 +47,7 @@ vi.mock('@/components/title-bar/WindowControls', () => ({ WindowControls: () => 
 import { LoginPage } from '../LoginPage';
 import { LoginBrandStage } from '../LoginBrandStage';
 import { desktopScale, sloganShiftX } from '../loginScale';
+import descriptorSrc from '@/assets/login/olume-descriptor.svg';
 
 function scenarioClient(scenario: string, region: 'cn' | 'global' = 'cn') {
   return new CindyAuthClient({
@@ -190,10 +191,10 @@ describe('wave4 stage 视觉', () => {
     expect(wordmark.style.height).toBe('145px');
   });
 
-  it('SLOGAN 为 #2A2828 矢量版资产,几何 453.22×129.12 @(1194,866)(368:1394)', async () => {
+  it('显示 OLUME 描述素材，保留品牌描述区的几何位置', async () => {
     mount(await identifierState('providers:both'));
     const slogan = screen.getByTestId('login-slogan') as HTMLImageElement;
-    expect(slogan.src).toContain('slogan');
+    expect(slogan.getAttribute('src')).toBe(descriptorSrc);
     expect(slogan.style.left).toBe('1194px');
     expect(slogan.style.top).toBe('866px');
     expect(slogan.style.width).toBe('453.22px');

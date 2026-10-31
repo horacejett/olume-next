@@ -13,6 +13,7 @@ import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { VitePlugin } from '@electron-forge/plugin-vite';
 import type { ForgeArch, ForgeConfig, ForgePlatform } from '@electron-forge/shared-types';
 import { stageLinuxBuildInfo } from './forge-linux';
+import { stageAgentRuntimes } from './forge-agent-runtimes';
 import {
   BRAND_IDENTITY,
   allDeepLinkSchemes,
@@ -1627,6 +1628,9 @@ function buildMacMenubarHelper(platform: ForgePlatform, arch: ForgeArch): void {
   const destDir = path.join(__dirname, 'resources', 'tools', 'menubar');
   const dest = path.join(destDir, 'xdt-macos-menubar-helper');
   const assets = [
+    'iconTemplate.png',
+    'iconTemplate@2x.png',
+    'iconTemplate@3x.png',
     'wordmark-light.png',
     'wordmark-dark.png',
     'BarlowCondensed-Light.ttf',
@@ -1971,6 +1975,7 @@ const config: ForgeConfig = {
         buildCindyUpdater();
       }
       stageRipgrep(targetPlatform, targetArch);
+      stageAgentRuntimes(__dirname, targetPlatformKey(targetPlatform, targetArch));
       stageAndroidPlatformTools(targetPlatform, targetArch);
       buildWindowsVoiceInputFunctionKeyListener(targetPlatform);
       buildMacVoiceInputTextInsertionHelper(platform, arch);

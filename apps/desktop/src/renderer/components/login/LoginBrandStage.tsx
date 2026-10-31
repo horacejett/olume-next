@@ -17,27 +17,11 @@ import { HERO, LOGIN_COLORS, LOGIN_LOCAL_MODE, SLOGAN, STAGE, WORDMARK } from '.
 import { useViewportSize } from './LoginStage';
 
 /**
- * LoginBrandStage — 品牌视觉层唯一渲染者(implementation-plan Step 3b WHAT2)。
- *
- * 所有权契约(v6.12 冻结;暗色实现 PR 起画布随 light/dark 二态):
- * - 唯一渲染登录画布背景(不透明纯平底,亮 #F2F2ED / 暗 #181818 经 --login-bg-base
- *   二态,与登录后 CINDY 皮肤页底同色;2026-07-22 用户拍板对齐 PR #104 撤 wave4
- *   双红渐变,暗色沿用纯平口径)
- *   与品牌三要素(立绘/字标/Slogan);输入面板与圆钮行归 LoginPage,绝不在此重复。
- *   暗色画布用白字版字标/SLOGAN 资产(figma 532:585),立绘两模式同资产。
- * - overlay `pointer-events: none`,不拦截 hit-test;仅主窗挂载(App.tsx 与 Splash
- *   同源 gating),z-[9980] 盖住主界面、低于 LoginPage 面板层(z-[9990])与
- *   SplashScreen(z-[9999])。
- * - 内部分层冻结:静态 full-viewport 背景子层(纯平白底,viewport 锚定)与
- *   可动画内容子层(立绘/字标/Slogan)分离——handoff 的 transform/opacity 只作用于
- *   内容子层,背景不参与任何 handoff 变换。
- * - 不透明白底全盖机制承接自 main Splash v2(PR #104):启动加载期完全遮蔽已挂载
- *   主界面,底色消费 token 不另造字面值——本层挂载期间该机制持续生效,不得回退。
- *
- * 几何:wave4 帧(368:1375 与 Splash 五帧 379:5xx 实测同坐标)——立绘 934×934
- * @(443,275)、字标黑红版内层 423×145 @(698,1046)、SLOGAN 453.22×129.12 @(1194,866);
- * Splash 位 = 登录位(shift 段位移量 0,见 LoginHandoffContext 顶注),done 后品牌
- * 元素固定登录位。Slogan 由 handoff 控制最后出现(500ms cubic-bezier(.55,.06,.38,.96))。
+ * 登录与启动加载共用品牌画布，输入面板仍由 LoginPage 管理。
+ * 背景固定铺满视口且始终不透明，避免 macOS vibrancy 在转场时透出灰色遮罩；
+ * handoff 只变换内容层，沿用 pointer-events / z-index 与资产就绪协议。
+ * 圆环缩至原 HERO 画布的 40%，保持原水平中心和底部锚点；字标与描述语位置不变。
+ * 深浅主题切换字标与背景，圆环共用同一资产。
  */
 export function LoginBrandStage() {
   const handoff = useLoginHandoff();
@@ -51,15 +35,14 @@ export function LoginBrandStage() {
       ? splashBrandPlacement(width, height)
       : brandPlacement(width, height, panelBottomReserve);
   const sloganShift = sloganShiftX(width, scale);
-  // 暗色画布用白字版字标/SLOGAN(figma 532:585 CINDY_Standard_White / SLOGAN #FBFBFB;
-  // 深浅判定同 useBrandLogo:跟随 theme-service 挂的 dark class)。立绘两模式同资产。
+  // 跟随主题服务的 dark class 选择字标，圆环保持原资产。
   const isDark = useIsDarkMode();
   const wordmarkSrc = isDark ? wordmarkDarkPng : wordmarkPng;
   const wordmarkSrcSet = isDark
     ? `${wordmarkDarkPng} 1x, ${wordmarkDarkPng2x} 2x`
     : `${wordmarkPng} 1x, ${wordmarkPng2x} 2x`;
 
-  // 品牌资产推进锚:立绘/字标/Slogan 三图全部 settle(load 或 error 均计,防死锁)。
+  // 品牌资产推进锚:圆环/字标/Slogan 三图全部 settle(load 或 error 均计,防死锁)。
   const settledRef = useRef<Set<string>>(new Set());
   const reportedRef = useRef(false);
   const handleAssetSettled = useCallback(
@@ -122,7 +105,7 @@ export function LoginBrandStage() {
           backgroundColor: LOGIN_COLORS.bgBase,
         }}
       />
-      {/* 可动画内容子层:立绘/字标/Slogan(1819×2098 画布居中等比缩放) */}
+      {/* 可动画内容子层:圆环/字标/Slogan(1819×2098 画布居中等比缩放) */}
       <div data-testid="login-brand-content" className="absolute inset-0" style={contentStyle}>
         <div
           data-testid="login-brand-canvas"
@@ -150,17 +133,15 @@ export function LoginBrandStage() {
             ref={assetRef('hero')}
             onLoad={() => handleAssetSettled('hero')}
             onError={() => handleAssetSettled('hero')}
-            className="pointer-events-none absolute select-none object-cover"
+            className="pointer-events-none absolute select-none object-contain"
             src={heroPng}
             srcSet={`${heroPng} 1x, ${heroPng2x} 2x`}
             style={{
-              left: HERO.x,
-              top: HERO.y,
-              width: HERO.size,
-              height: HERO.size,
-              // 自有图标完整显示，沿用原品牌区与转场节奏。
-              padding: HERO.size * 0.2,
-              objectFit: 'contain',
+              // 浅色圆环缩至原显示尺寸的 2/3，保持居中和原底边，与字标紧凑衔接。
+              left: HERO.x + HERO.size * 0.3,
+              top: HERO.y + HERO.size * 0.4,
+              width: HERO.size * 0.4,
+              height: HERO.size * 0.4,
             }}
           />
           <img

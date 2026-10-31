@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { Button } from '@/components/ui/button';
 /**
  * ConnectProviderCard — 零可用模型时新会话首屏的「连接供应商」引导卡。
@@ -5,7 +6,7 @@ import { Button } from '@/components/ui/button';
  * 出现条件由 useProviderOnboarding 统一判定(零已连接来源 && 未 dismiss);
  * 挂载方(NewMakerDraftRoute)只决定位置与 device-link gate。所有行为都是导航,
  * 不在卡内做 OAuth:
- *   - 推荐行:cloud → 设置定位 Cindy AI(?connect=xd);signed-out/local → /login。
+ *   - 推荐行:cloud → 设置定位 OLUME AI(?connect=xd);signed-out/local → /login。
  *   - 主列表/「其他供应商」折叠区按构建区域装配(cn=国内预设主列,global=OAuth
  *     三家主列,见 useProviderOnboarding.primaryRows 注释):内置渠道 → 向导授权步,
  *     预设 → 向导表单步(均 ?connect=<id>)。
@@ -108,9 +109,9 @@ export function ConnectProviderCard({ className, dismissible = true }: {
             />
           );
         })}
-        {/* 推荐行:Cindy AI(cloud)/ 登录 Cindy(signed-out・local) */}
+        {/* 推荐行:OLUME AI(cloud)/ 登录 OLUME(signed-out・local) */}
         <ProviderRow
-          icon={rowIcon('xd', xdProvider?.name ?? 'Cindy AI')}
+          icon={rowIcon('xd', xdProvider?.name ?? `${BRAND_NAME} AI`)}
           label={
             cloudMode
               ? (xdProvider?.name ?? t('onboarding.connectProvider.cindy.title'))

@@ -34,6 +34,7 @@ import { app, BrowserWindow } from 'electron';
 import { createBinaryProvisioner } from './factory.js';
 import { probeBinaryVersion } from './binary-version-probe.js';
 import { findDevBinary } from './dev-fallback.js';
+import { findBundledRuntime } from './bundled-runtime.js';
 import {
   findCachedLinuxRuntimeFallbackBinary,
   findUsableLinuxRuntimeFallbackBinary,
@@ -249,6 +250,7 @@ function getBase(kind: AgentBinaryKind): BinaryProvisioner {
 // maker-host getMaker() 在构造期同步读, 必须早于第一次 createSession。
 
 const lastReadyPath = new Map<AgentBinaryKind, string>();
+const bundledStates = new Map<AgentBinaryKind, VendorRuntimeState>();
 
 let piKernelManager: PiKernelManager | undefined;
 export function getPiKernelManager(): PiKernelManager {
@@ -341,10 +343,18 @@ export function getCachedBinaryStatus(kind: AgentBinaryKind): CachedBinaryStatus
     // fs 错 (目录不存在等) → 降级 false
   }
 
+  const bundled = getBundledRuntime(kind);
+  if (bundled && bundledStates.get(kind)?.status !== 'failed') {
+    return { binaryReady: true, binaryPath: bundled.binaryPath };
+  }
   return { binaryReady: false };
 }
 
 // ── 主入口: prepare ──────────────────────────────────────────────────────────
+
+function getBundledRuntime(kind: AgentBinaryKind) {
+  return app.isPackaged ? findBundledRuntime(process.resourcesPath, getPlatformKey(), kind) : null;
+}
 
 export async function prepare(
   kind: AgentBinaryKind,
@@ -352,14 +362,15 @@ export async function prepare(
 ): Promise<PrepareResult> {
   const cfg = CONFIG[kind];
   const { step, totalSteps, broadcastProgress = true, broadcastFailure = true } = opts;
+  const bundled = getBundledRuntime(kind);
+  bundledStates.delete(kind);
 
   if (kind === 'pi') {
     try {
       const manager = getPiKernelManager();
       if (manager.hasSelection()) {
-        // Preserve the existing packaged offline policy; an explicit selection only
-        // changes version arbitration, not whether startup requires a manifest.
-        if (app.isPackaged && !await fetchManifest(undefined, opts.signal).catch(() => null)) {
+        // 随包内核支持离线启动，仍优先尊重用户显式选择的 Pi 版本。
+        if (app.isPackaged && !bundled && !await fetchManifest(undefined, opts.signal).catch(() => null)) {
           lastReadyPath.delete('pi');
           return { ready: false, error: 'manifest_failed', downloaded: false };
         }
@@ -376,6 +387,29 @@ export async function prepare(
     }
   }
 
+  // 仅为首次安装补齐本地资源；已有受管版本、显式检查及升级标记仍走原仲裁链。
+  opts = { ...opts, checkForUpdates: resolveUpdateCheck(kind, opts.checkForUpdates) };
+  const cached = getCachedBinaryStatus(kind);
+  if (bundled && !opts.checkForUpdates && (!cached.binaryReady || cached.binaryPath === bundled.binaryPath)) {
+    if (await probeBinaryVersion(bundled.binaryPath, opts.signal) !== bundled.version) {
+      lastReadyPath.delete(kind);
+      bundledStates.set(kind, {
+        status: 'failed', error: { code: 'bundled_runtime_invalid', message: '随包内核验证失败' },
+      });
+      if (broadcastFailure) {
+        broadcastBinaryDownloadProgress({
+          progress: 0, failed: true, error: 'bundled_runtime_invalid',
+          step, totalSteps, vendor: cfg.vendorTag,
+        });
+      }
+      return { ready: false, error: 'bundled_runtime_invalid', downloaded: false };
+    }
+    lastReadyPath.set(kind, bundled.binaryPath);
+    bundledStates.set(kind, { status: 'ready', installedVersion: bundled.version, binaryPath: bundled.binaryPath });
+    createLogger(`agent-binaries/${kind}`).info(`随包内核就绪：${bundled.version}`);
+    return { ready: true, path: bundled.binaryPath, downloaded: false };
+  }
+
   // ── dev mode 短路 (与老 vendor/{claude,codex}/binaryProvisioner.ts 等价) ──
   if (!app.isPackaged) {
     const devPath = findDevBinary({
@@ -390,8 +424,6 @@ export async function prepare(
     }
     return { ready: false, error: `${kind} dev binary not found for ${getPlatformKey()}`, downloaded: false };
   }
-
-  opts = { ...opts, checkForUpdates: resolveUpdateCheck(kind, opts.checkForUpdates) };
 
   // ── packaged Linux: CDN manifest 段优先,失败静默回落 runtime fallback ─────
   // 2026-08 起 Linux 与 mac/win 同链:scripts 侧发版把 claude/codex 资产上传
@@ -674,6 +706,9 @@ export async function peekNeedsDownload(
   // dev 模式永不下载 (findDevBinary 命中 / 缺失都不走 OSS)
   if (!app.isPackaged) return false;
   opts = { ...opts, checkForUpdates: resolveUpdateCheck(kind, opts.checkForUpdates) };
+  const bundled = getBundledRuntime(kind);
+  const cached = getCachedBinaryStatus(kind);
+  if (bundled && !opts.checkForUpdates && (!cached.binaryReady || cached.binaryPath === bundled.binaryPath)) return false;
   // Linux(cc/codex):manifest 有段 → 走通用 CDN peek(与 mac/win 同口径);
   // 无段(旧 canary / 首发渠道)→ 只看私有 fallback 是否已就位(fs 快查)。
   // peek 时 manifest 未缓存则做一次跨 vendor 的短超时探测(3s,single-flight +
@@ -701,6 +736,15 @@ export async function peekNeedsDownload(
 }
 
 export async function getInstallState(kind: AgentBinaryKind): Promise<VendorRuntimeState> {
+  const bundled = getBundledRuntime(kind);
+  if (bundled && kind === 'pi' && getPiKernelManager().hasSelection() && lastReadyPath.has(kind)) {
+    // 用户显式切换 Pi 后报告实际路径和版本，避免显示随包版本。
+    const binaryPath = lastReadyPath.get(kind) ?? bundled.binaryPath;
+    const version = binaryPath === bundled.binaryPath ? bundled.version : await probeBinaryVersion(binaryPath);
+    if (version) return { status: 'ready', installedVersion: version, binaryPath };
+  }
+  const bundledState = bundledStates.get(kind);
+  if (bundledState) return { ...bundledState };
   return getBase(kind).getState();
 }
 
