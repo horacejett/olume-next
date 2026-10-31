@@ -18,7 +18,7 @@ import { build, version as esbuildVersion } from "esbuild";
 const service = fileURLToPath(new URL("../", import.meta.url));
 const repository = path.resolve(service, "../..");
 
-export async function buildRelease(destination) {
+export async function buildRelease(destination, { cloud = false } = {}) {
   if (!destination || !path.isAbsolute(destination))
     throw new Error("输出须为仓库外的新绝对路径");
   const parent = await realpath(path.dirname(destination));
@@ -32,10 +32,11 @@ export async function buildRelease(destination) {
   await mkdir(source, { recursive: true });
   const result = await build({
     absWorkingDir: repository,
-    entryPoints: [
-      "apps/account-service/src/server.ts",
-      "apps/account-service/src/operations-cli.ts",
-    ],
+    entryPoints: {
+      server: "apps/account-service/src/server.ts",
+      "operations-cli": "apps/account-service/src/operations-cli.ts",
+      ...(cloud ? { "cloud-server": "services/server.ts" } : {}),
+    },
     outdir: source,
     outExtension: { ".js": ".mjs" },
     bundle: true,
@@ -45,6 +46,11 @@ export async function buildRelease(destination) {
     metafile: true,
     sourcemap: false,
     legalComments: "eof",
+    ...(cloud ? {
+      // ws 的 CommonJS 依赖使用 Node require；可选 native 加速模块仍允许回退纯 JS。
+      banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
+      external: ["bufferutil", "utf-8-validate"],
+    } : {}),
     logLevel: "silent",
   });
   await cp(
@@ -55,6 +61,7 @@ export async function buildRelease(destination) {
   await cp(path.join(service, "deploy"), path.join(output, "deploy"), {
     recursive: true,
   });
+  if (cloud) await cp(path.join(repository, "deploy"), path.join(output, "deploy"), { recursive: true });
   await cp(
     path.join(service, ".env.example"),
     path.join(output, "deploy/account.env.example"),
@@ -97,11 +104,11 @@ export async function buildRelease(destination) {
     });
   }
   const pkg = JSON.parse(
-    await readFile(path.join(service, "package.json"), "utf8"),
+    await readFile(path.join(cloud ? repository : service, "package.json"), "utf8"),
   );
   await writeFile(
     path.join(output, "start.mjs"),
-    'import "./apps/account-service/src/server.mjs";\n',
+    `import "./apps/account-service/src/${cloud ? "cloud-server" : "server"}.mjs";\n`,
   );
   await writeFile(
     path.join(output, "operations.mjs"),
@@ -141,6 +148,7 @@ export async function buildRelease(destination) {
             "packages/model-providers",
             "packages/model-compat",
             "pnpm-lock.yaml",
+            ...(cloud ? ["services", "packages/device-link-protocol", "scripts", "deploy", "package.json"] : []),
           ) !== "",
         dependencies: [...packages.values()].sort((a, b) =>
           a.name.localeCompare(b.name),

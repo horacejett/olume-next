@@ -1,0 +1,100 @@
+import path from 'node:path';
+import type { Duplex } from 'node:stream';
+import type { readConfig } from '../apps/account-service/src/config.ts';
+import type { GatewayAdapter } from '../apps/account-service/src/contracts.ts';
+import { createAccountHttpServer } from '../apps/account-service/src/http-server.ts';
+import { createAccountService } from '../apps/account-service/src/service.ts';
+import { createSessions } from '../apps/account-service/src/sessions.ts';
+import { openFileStore } from '../apps/account-service/src/store.ts';
+import { createCloudAuthenticate, createCloudRevokeDeviceSessions } from '../apps/account-service/src/cloud-authenticate.ts';
+import { createDeviceLinkService } from './device-link/index.ts';
+import { createCompanionCloud } from './companion-cloud/index.ts';
+
+export interface CloudRuntimeOptions {
+  config: ReturnType<typeof readConfig>;
+  gateway: GatewayAdapter;
+  /** 集成测试可缩短排空期，生产默认保留 10 秒。 */
+  drainTimeoutMs?: number;
+}
+
+/** 同一实例锁、身份库与监听端口；模块保持自己的合同和存储边界。 */
+export async function createCloudRuntime({ config, gateway, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
+  const account = openFileStore(config.dataDirectory, config.storageKey, config);
+  let deviceLink: ReturnType<typeof createDeviceLinkService> | undefined;
+  let companions: ReturnType<typeof createCompanionCloud> | undefined;
+  try {
+    const sessions = createSessions({ ...config, store: account.store, issuer: config.publicUrl });
+    const authenticate = createCloudAuthenticate(sessions);
+    deviceLink = createDeviceLinkService({
+      authenticate, region: config.region, dataDirectory: path.join(config.dataDirectory, 'device-link'),
+      revokeDeviceSessions: createCloudRevokeDeviceSessions(sessions),
+    });
+    companions = createCompanionCloud({
+      authenticate, region: config.region, dataDir: path.join(config.dataDirectory, 'companions'),
+    });
+    const modules = [deviceLink, companions];
+    const shutdown = new AbortController();
+    const upgradeSockets = new Set<Duplex>();
+    let closing: Promise<void> | undefined;
+    const server = createAccountHttpServer({
+      publicUrl: config.publicUrl,
+      shutdownSignal: shutdown.signal,
+      handle: createAccountService({ ...config, store: account.store, gateway }),
+      async beforeHandle(request, response) {
+        if (closing) {
+          response.writeHead(503, { 'Content-Type': 'application/json', 'Connection': 'close' });
+          response.end('{"error":{"code":"SERVICE_STOPPING"}}');
+          return true;
+        }
+        for (const module of modules) if (await module.handleHttp(request, response)) return true;
+        return false;
+      },
+    });
+    server.on('upgrade', (request, socket, head) => {
+      upgradeSockets.add(socket);
+      socket.once('close', () => upgradeSockets.delete(socket));
+      const target = request.url ?? '';
+      if (closing || !target.startsWith('/') || target.startsWith('//')) {
+        socket.destroy();
+        return;
+      }
+      // 升级期间的 TCP 错误不能变成未处理异常；不把请求头写入日志。
+      const failed = () => socket.destroy();
+      socket.on('error', failed);
+      void (async () => {
+        for (const module of modules) if (await module.handleUpgrade(request, socket, head)) return;
+        socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      })().catch(failed);
+    });
+
+    function close(): Promise<void> {
+      if (closing) return closing;
+      closing = (async () => {
+        const httpClosed = new Promise<void>((resolve) => server.close(() => resolve()));
+        server.closeIdleConnections();
+        const timeout = setTimeout(() => {
+          shutdown.abort();
+          server.closeAllConnections();
+          for (const socket of upgradeSockets) socket.destroy();
+        }, drainTimeoutMs);
+        timeout.unref();
+        try {
+          const results = await Promise.allSettled([...modules.map((module) => module.close()), httpClosed]);
+          if (results.some((result) => result.status === 'rejected')) throw new Error('云服务关闭未完成');
+        } finally {
+          clearTimeout(timeout);
+          shutdown.abort();
+          server.closeAllConnections();
+          for (const socket of upgradeSockets) socket.destroy();
+          account.close();
+        }
+      })();
+      return closing;
+    }
+    return { server, close };
+  } catch (error) {
+    await Promise.allSettled([deviceLink?.close(), companions?.close()]);
+    account.close();
+    throw error;
+  }
+}

@@ -4,6 +4,7 @@
 
 - 每次恢复先读 README、docs/PROJECT-STATE.md 与自己的专项报告；核对实际目录、分支及未提交修改。旧 OLume开发 仓与用户数据只读。
 - 维护者已授权本地云能力开发、并行专项、创建服务分支及及时同步 GitHub。未批准的生产 DNS、账户库、密钥、额度、令牌、旧更新源与在用 IM 均不可变更。待维护者提供新云机器后按具体部署清单执行。
+- 0.1.2 已将账户、设备中继、伙伴文本链路接入统一宿主；实际检查与下一批缺口见 docs/INTEGRATION.md。正式客户端端点不因后端代码存在而自动开放；账户 backup/restore 不等于全服务数据恢复。
 - A 独占 apps/account-service 和其部署产物；B 独占 services/device-link；C 独占 services/companion-cloud；总控维护根版本、锁文件、服务宿主、services/cloud-contract.ts 与公共文档。各自工作树，提交串行整合，不覆盖其他分支。
 - 框架沿用 Node 22、pnpm、TypeScript 和既有库。依赖优先复用锁定版本；新依赖先核验来源和版本。原协议包内部 @cindy 名称保留以维持兼容，许可证/NOTICE/来源必须可追溯。
 - 服务端按已核验的公开客户端合同实现；记录路径、请求/响应、错误、状态/重连及测试映射。未知行为标缺口，不编造成功或 capabilities。不能声称从客户端还原了私有后端实现。

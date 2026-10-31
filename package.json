@@ -1,6 +1,6 @@
 {
   "name": "olume-cloud",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "OLUME 独立云服务",
@@ -11,6 +11,9 @@
     "pnpm": ">=10.7 <11"
   },
   "scripts": {
+    "start": "pnpm --filter @olume/account-service exec tsx ../../services/server.ts",
+    "build:release": "node scripts/build-release.mjs",
+    "smoke:deployment": "node apps/account-service/scripts/deployment-smoke.mjs --cloud",
     "start:account": "pnpm --filter @olume/account-service start",
     "typecheck": "tsc -p tsconfig.json && pnpm -r --if-present typecheck && pnpm --filter @cindy/auth-client build && pnpm --filter @cindy/model-providers build && pnpm --filter @cindy/device-link-protocol build && pnpm --filter @cindy/device-link build",
     "test": "vitest run --maxWorkers=2"

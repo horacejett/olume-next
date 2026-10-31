@@ -1,0 +1,21 @@
+# 未启用模板，只用于全新独立环境；路径和账号由部署者填入。
+[Unit]
+Description=OLUME independent cloud service
+After=network-online.target
+
+[Service]
+Type=simple
+User=olume-cloud
+Group=olume-cloud
+WorkingDirectory=/opt/olume-cloud/current
+ExecStart=/usr/bin/node --env-file=/etc/olume-cloud/cloud.env /opt/olume-cloud/current/start.mjs
+Restart=no
+KillSignal=SIGTERM
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/olume-cloud
+# 无 Install 段；不会自行注册、启动或删锁。

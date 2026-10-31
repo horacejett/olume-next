@@ -1,0 +1,35 @@
+import { readConfig } from '../apps/account-service/src/config.ts';
+import { createNewApiAdapter } from '../apps/account-service/src/new-api.ts';
+import { createCloudRuntime } from './runtime.ts';
+
+async function main(): Promise<void> {
+  const config = readConfig();
+  const runtime = await createCloudRuntime({
+    config,
+    gateway: createNewApiAdapter({
+      baseUrl: config.gatewayUrl,
+      region: config.region,
+      tokenNamespace: config.tokenNamespace,
+      catalog: config.catalog,
+    }),
+  });
+  const stop = () => {
+    void runtime.close().catch(() => {
+      console.error('OLUME 云服务关闭失败，请核对进程和存储锁。');
+      process.exitCode = 1;
+    });
+  };
+  runtime.server.on('error', () => {
+    console.error('OLUME 云服务无法监听，请检查地址和端口。');
+    process.exitCode = 1;
+    stop();
+  });
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  runtime.server.listen(config.port, config.host, () => console.info(`OLUME 云服务已启动（${config.region}）。`));
+}
+
+void main().catch(() => {
+  console.error('OLUME 云服务启动失败，请检查配置和存储锁。');
+  process.exitCode = 1;
+});

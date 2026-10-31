@@ -1,0 +1,36 @@
+# 仅为新环境模板，放入 nginx http 上下文；不要覆盖旧生产配置。
+# WebSocket Upgrade 头必须显式转发：https://nginx.org/en/docs/http/websocket.html
+map $http_upgrade $olume_connection_upgrade {
+    default upgrade;
+    '' close;
+}
+log_format olume_cloud '$request_method $status $request_time';
+server {
+    listen 443 ssl;
+    server_name cloud.example.invalid;
+    ssl_certificate /absolute/new-environment/tls/fullchain.pem;
+    ssl_certificate_key /absolute/new-environment/tls/private.key;
+    access_log /var/log/nginx/olume-cloud-access.log olume_cloud;
+    # 避免标准错误日志收录带令牌的 URL；需另设仅状态/进程的告警。
+    error_log /dev/null;
+    client_max_body_size 32m;
+    client_body_timeout 30s;
+    location / {
+        proxy_pass http://127.0.0.1:8787;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $olume_connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_cache off;
+        proxy_ignore_client_abort off;
+        proxy_next_upstream off;
+        proxy_intercept_errors off;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 30s;
+        proxy_read_timeout 910s;
+        send_timeout 910s;
+        gzip off;
+    }
+}

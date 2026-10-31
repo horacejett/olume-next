@@ -1,0 +1,169 @@
+import { afterEach, expect, test } from 'vitest';
+import { once } from 'node:events';
+import { mkdtemp, rm, mkdir, writeFile, access } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import WebSocket from 'ws';
+import { CindyAuthClient } from '../packages/auth-client/src/index.ts';
+import { readConfig } from '../apps/account-service/src/config.ts';
+import type { GatewayAdapter } from '../apps/account-service/src/contracts.ts';
+import { digest } from '../apps/account-service/src/sessions.ts';
+import { createCloudRuntime } from './runtime.ts';
+
+// 集成：用真实 PKCE/JWT/账户存储走同一端口，防止模块各自通过却未接入同一身份。
+const cleanup: Array<() => Promise<unknown>> = [];
+afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+
+async function fixture(directory?: string) {
+  const root = directory ?? await mkdtemp(path.join(os.tmpdir(), 'olume-cloud-integration-'));
+  if (!directory) cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const config = readConfig({
+    OLUME_ACCOUNT_PUBLIC_URL: 'http://127.0.0.1:8787',
+    OLUME_ACCOUNT_DATA_DIR: root,
+    OLUME_ACCOUNT_REGION: 'cn',
+    OLUME_ACCOUNT_SIGNING_KEY: '11'.repeat(32),
+    OLUME_ACCOUNT_STORAGE_KEY: '22'.repeat(32),
+    OLUME_GATEWAY_URL: 'https://synthetic.invalid',
+    OLUME_GATEWAY_DEPLOYMENT_ID: 'synthetic',
+  });
+  const unexpected = async (): Promise<never> => { throw new Error('禁止合成网关外调用'); };
+  const gateway: GatewayAdapter = {
+    async login(username, password) {
+      if (!['alice', 'bob'].includes(username) || password !== 'SYNTHETIC_PASSWORD') throw new Error('登录拒绝');
+      return { id: username === 'alice' ? 1 : 2, username, displayName: username, cookie: 'SYNTHETIC_COOKIE', apiKey: 'SYNTHETIC_KEY' };
+    },
+    infer: unexpected, models: unexpected, usage: unexpected,
+  };
+  const runtime = await createCloudRuntime({ config, gateway, drainTimeoutMs: 100 });
+  cleanup.push(() => runtime.close());
+  runtime.server.listen(0, '127.0.0.1');
+  await once(runtime.server, 'listening');
+  const address = runtime.server.address();
+  if (!address || typeof address === 'string') throw new Error('未监听测试端口');
+  const base = `http://127.0.0.1:${address.port}`;
+  const http = (route: string, init?: RequestInit) => fetch(base + route, { ...init, signal: AbortSignal.timeout(5000) });
+  const request = (route: string, token: string, body?: unknown) => http(route, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  async function login(username: string, deviceId: string) {
+    const client = new CindyAuthClient({
+      baseUrl: config.publicUrl, region: 'cn', deviceId, clientType: 'desktop',
+      fetch(target, init) { const url = new URL(target); return http(url.pathname + url.search, init); },
+    });
+    const verifier = 'v'.repeat(64);
+    const target = new URL(client.buildAuthorizeUrl({
+      kind: 'account', providerOrConnectionId: 'olume', redirectUri: 'http://127.0.0.1:49152/auth/callback',
+      codeChallenge: digest(verifier), state: 'integration',
+    }));
+    const page = await http(target.pathname + target.search);
+    const html = await page.text();
+    const cookie = page.headers.get('set-cookie');
+    const authorization = /name="authorization" value="([^"]+)"/.exec(html)?.[1];
+    const csrf = /name="csrf" value="([^"]+)"/.exec(html)?.[1];
+    if (!cookie || !authorization || !csrf) throw new Error('缺少真实登录表单');
+    const submitted = await http('/api/auth/account/submit', {
+      method: 'POST', redirect: 'manual',
+      headers: { Origin: config.publicUrl, Cookie: cookie.split(';')[0], 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ authorization, csrf, username, password: 'SYNTHETIC_PASSWORD' }),
+    });
+    expect(submitted.status).toBe(303);
+    await submitted.body?.cancel();
+    const callback = new URL(submitted.headers.get('location')!);
+    expect(callback.searchParams.get('state')).toBe('integration');
+    const result = await client.exchangeAuthorizationCode(callback.searchParams.get('code')!, verifier);
+    if (!('accessToken' in result)) throw new Error('合成个人账户不应要求选择组织');
+    return result;
+  }
+  return { runtime, root, base, http, request, login, config, gateway };
+}
+
+async function connect(base: string, token: string) {
+  const socket = new WebSocket(base.replace('http:', 'ws:') + '/api/device-link/ws', { headers: { Authorization: `Bearer ${token}` } });
+  cleanup.push(async () => { socket.terminate(); });
+  await once(socket, 'open');
+  const ready = once(socket, 'message');
+  socket.send(JSON.stringify({ v: 1, kind: 'hello', payload: {
+    deviceName: '合成电脑', platform: 'darwin', appVersion: 'test', busy: false, remoteControlEnabled: true,
+  } }));
+  const [message] = await ready;
+  expect(JSON.parse(String(message)).kind).toBe('hello-ack');
+  return socket;
+}
+
+test('同端口登录签发的身份可访问设备和伙伴，退出立即同时撤销并断开中继', async () => {
+  const f = await fixture();
+  expect((await f.http('/healthz')).status).toBe(200);
+  expect((await f.http('/api/device-link/devices')).status).toBe(401);
+  expect((await f.http('/v1/me')).status).toBe(401);
+  const alice = await f.login('alice', 'desktop-one');
+  const bob = await f.login('bob', 'desktop-two');
+  const socket = await connect(f.base, alice.accessToken);
+  const directory = await (await f.request('/api/device-link/devices', alice.accessToken)).json();
+  expect(directory.devices).toHaveLength(1);
+  expect(directory.devices[0]).toMatchObject({ deviceId: 'desktop-one', isSelf: true, online: true });
+  expect((await (await f.request('/api/device-link/devices', bob.accessToken)).json()).devices).toEqual([]);
+  const profile = await (await f.request('/v1/me', alice.accessToken)).json();
+  const other = await (await f.request('/v1/me', bob.accessToken)).json();
+  expect(profile.actor.id).not.toBe(other.actor.id);
+  const closed = once(socket, 'close');
+  expect((await f.request('/api/auth/logout', alice.accessToken, {})).status).toBe(200);
+  socket.send(JSON.stringify({ v: 1, kind: 'ping' }));
+  await closed;
+  expect((await f.request('/api/device-link/devices', alice.accessToken)).status).toBe(401);
+  expect((await f.request('/v1/me', alice.accessToken)).status).toBe(401);
+  expect((await f.request('/v1/me', bob.accessToken)).status).toBe(200);
+});
+
+test('单实例锁拒绝双开，关闭后同一数据重启恢复伙伴身份且设备不伪报在线', async () => {
+  const first = await fixture();
+  const tokens = await first.login('alice', 'desktop-one');
+  await connect(first.base, tokens.accessToken);
+  const profile = await (await first.request('/v1/me', tokens.accessToken)).json();
+  await expect(createCloudRuntime({ config: first.config, gateway: first.gateway })).rejects.toThrow();
+  await first.runtime.close();
+  await first.runtime.close();
+  const restarted = await fixture(first.root);
+  expect((await (await restarted.request('/v1/me', tokens.accessToken)).json()).actor.id).toBe(profile.actor.id);
+  const directory = await (await restarted.request('/api/device-link/devices', tokens.accessToken)).json();
+  expect(directory.devices[0]).toMatchObject({ deviceId: 'desktop-one', online: false });
+});
+
+test('移除设备原子撤销目标身份与云访问，其他设备保留且只有重新登录可登记', async () => {
+  const f = await fixture();
+  const target = await f.login('alice', 'desktop-one');
+  const controller = await f.login('alice', 'controller');
+  const outsider = await f.login('bob', 'outsider');
+  const socket = await connect(f.base, target.accessToken);
+  const remove = (token: string) => f.http('/api/device-link/devices/desktop-one', {
+    method: 'DELETE', headers: { Authorization: `Bearer ${token}` },
+  });
+  expect((await remove(outsider.accessToken)).status).toBe(404);
+  const closed = once(socket, 'close');
+  expect((await remove(controller.accessToken)).status).toBe(200);
+  expect((await closed)[0]).toBe(4410);
+  expect((await f.request('/v1/me', target.accessToken)).status).toBe(401);
+  expect((await f.request('/api/device-link/devices', target.accessToken)).status).toBe(401);
+  expect((await f.request('/api/auth/refresh', '', { refreshToken: target.refreshToken, deviceId: 'desktop-one' })).status).toBe(401);
+  expect((await f.request('/v1/me', controller.accessToken)).status).toBe(200);
+  const loggedInAgain = await f.login('alice', 'desktop-one');
+  await connect(f.base, loggedInAgain.accessToken);
+  expect((await f.request('/v1/me', loggedInAgain.accessToken)).status).toBe(200);
+});
+
+
+test('伙伴快照损坏导致部分启动失败时释放锁，修复合成快照后可重开', async () => {
+  const first = await fixture();
+  await first.runtime.close();
+  const directory = path.join(first.root, 'companions');
+  await mkdir(directory, { recursive: true });
+  const state = path.join(directory, 'state.json');
+  await writeFile(state, '{"version":1,"owners":[]}');
+  await expect(createCloudRuntime({ config: first.config, gateway: first.gateway })).rejects.toThrow();
+  await expect(access(path.join(first.root, 'service.lock'))).rejects.toThrow();
+  await expect(access(path.join(directory, '.writer.lock'))).rejects.toThrow();
+  await rm(state);
+  const restarted = await fixture(first.root);
+  expect((await restarted.http('/healthz')).status).toBe(200);
+});

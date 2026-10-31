@@ -10,6 +10,10 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { buildRelease } from "./build-release.mjs";
+import WebSocket from "ws";
+
+// 统一宿主复用同一套真实产物演练；额外核对业务模块使用账户颁发的身份。
+const cloud = process.argv.includes("--cloud");
 
 // 合成演练只允许回环 HTTP；每次请求设上限，挂起流不会让失败清理永久等待。
 const fetch = (url, init = {}) => {
@@ -28,6 +32,7 @@ const fetch = (url, init = {}) => {
 const temporary = await mkdtemp(path.join(os.tmpdir(), "olume-deployment-"));
 const release = path.join(temporary, "release");
 const children = new Set();
+const sockets = new Set();
 const logs = [];
 const secrets = ["SYNTHETIC_PASSWORD", "SYNTHETIC_COOKIE", "sk-SYNTHETIC_KEY"];
 const independentPassword = "SYNTHETIC independent password";
@@ -85,7 +90,7 @@ function launch(file, env, args = []) {
   return { child, exited, output: () => output };
 }
 try {
-  await buildRelease(release);
+  await buildRelease(release, { cloud });
   await assert.rejects(() => buildRelease(release)); // 已有产物不覆盖。
   const manifest = JSON.parse(
     await readFile(path.join(release, "release.json"), "utf8"),
@@ -242,13 +247,37 @@ try {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-  async function login(method = "gateway", password = secrets[0]) {
+  async function connectSocket(route, token) {
+    const socket = new WebSocket(origin.replace("http:", "ws:") + route, {
+      ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+    });
+    sockets.add(socket);
+    socket.on("error", () => {});
+    socket.once("close", () => sockets.delete(socket));
+    await bounded(once(socket, "open"));
+    return socket;
+  }
+  async function socketFrame(socket, frame) {
+    const received = bounded(once(socket, "message"));
+    socket.send(JSON.stringify(frame));
+    return JSON.parse(String((await received)[0]));
+  }
+  async function deviceSocket(token) {
+    const socket = await connectSocket("/api/device-link/ws", token);
+    const ack = await socketFrame(socket, { v: 1, kind: "hello", payload: {
+      deviceName: "合成产物电脑", platform: "darwin", appVersion: "smoke",
+      busy: false, remoteControlEnabled: true,
+    } });
+    assert.equal(ack.kind, "hello-ack");
+    return socket;
+  }
+  async function login(method = "gateway", password = secrets[0], deviceId = "smoke-device") {
     const verifier = "v".repeat(64);
     const authorized = await fetch(
       origin +
         "/api/auth/account/authorize?" +
         new URLSearchParams({
-          device_id: "smoke-device",
+          device_id: deviceId,
           client_type: "desktop",
           client_state: "synthetic",
           code_challenge_method: "S256",
@@ -288,7 +317,7 @@ try {
       grantType: "authorization_code",
       code,
       codeVerifier: verifier,
-      deviceId: "smoke-device",
+      deviceId,
     });
     assert.equal(exchanged.status, 200);
     const tokens = await exchanged.json();
@@ -320,6 +349,34 @@ try {
   assert.ok((await avatar.arrayBuffer()).byteLength > 100);
   step = "login-stream-cancel";
   const first = await login();
+  if (cloud) {
+    assert.equal((await request("/api/device-link/devices", "")).status, 401);
+    assert.equal((await request("/v1/me", "")).status, 401);
+    const devices = await request("/api/device-link/devices", first.accessToken);
+    assert.equal(devices.status, 200);
+    assert.deepEqual((await devices.json()).devices, []);
+    const profile = await request("/v1/me", first.accessToken);
+    assert.equal(profile.status, 200);
+    assert.equal((await profile.json()).actor.kind, "human");
+  }
+  if (cloud) {
+    step = "cloud-bundle-ws-revocation";
+    const disposable = await login("gateway", secrets[0], "smoke-disposable");
+    const device = await deviceSocket(disposable.accessToken);
+    const companion = await connectSocket("/v1/ws");
+    const ready = await socketFrame(companion, { type: "auth", token: disposable.accessToken });
+    assert.equal(ready.type, "ready");
+    const deviceClosed = bounded(once(device, "close"));
+    const companionClosed = bounded(once(companion, "close"));
+    assert.equal((await request("/api/auth/logout", disposable.accessToken, {})).status, 200);
+    device.send(JSON.stringify({ v: 1, kind: "ping" }));
+    await Promise.all([deviceClosed, companionClosed]);
+    assert.equal((await request("/api/device-link/devices", disposable.accessToken)).status, 401);
+    assert.equal((await request("/v1/me", disposable.accessToken)).status, 401);
+    // 正文交由伙伴模块处理，不能先被账户 16 KiB 限额截断。
+    const unsupported = await request("/v1/files", first.accessToken, { content: "x".repeat(20_000) });
+    assert.equal(unsupported.status, 501);
+  }
   const models = await (
     await request("/api/model-access/models?schemaVersion=5", first.accessToken)
   ).json();
@@ -403,11 +460,18 @@ try {
   const activeReader = active.body.getReader();
   await bounded(activeReader.read());
   const ended = activeReader.read().catch(() => ({ done: true }));
+  let pendingSocketClosed;
+  if (cloud) {
+    // 尚未发 auth 的连接也必须随宿主停止，不能只关闭已鉴权 WS。
+    const pendingSocket = await connectSocket("/v1/ws");
+    pendingSocketClosed = bounded(once(pendingSocket, "close"), 15_000);
+  }
   step = "active-shutdown-stop";
   await stop(running); // 真实 10 秒排空期限；验证强制断开会取消上游并释放锁。
   step = "active-shutdown-upstream";
   await bounded(closedStream);
   await bounded(ended);
+  await pendingSocketClosed;
   step = "redaction";
   for (const secret of secrets) assert.ok(!logs.join("\n").includes(secret));
   assert.ok(
@@ -436,6 +500,7 @@ try {
         "backup-restore",
         "active-shutdown",
         "redaction",
+        ...(cloud ? ["cloud-identity", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown"] : []),
       ],
     }),
   );
@@ -453,6 +518,7 @@ try {
   );
   process.exitCode = 1;
 } finally {
+  for (const socket of sockets) socket.terminate();
   for (const child of children) child.kill("SIGKILL");
   await Promise.all(
     [...children].map((child) => once(child, "exit").catch(() => {})),

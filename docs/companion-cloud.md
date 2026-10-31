@@ -4,7 +4,7 @@
 
 ## 来源与边界
 
-- 正式公开客户端合同：`horacejett/olume-next@53ff7082bd52481f3724e633eee6d7cfb0dac713`；其 Cindy 来源为 `makecindy/cindy@6e12261af3121a1fc8f56a23481f3b99bb32787c`，Apache-2.0。根 LICENSE / NOTICE 保留，完整来源见 `SOURCES.md`。
+- 正式公开客户端合同：`horacejett/olume-next@53ff7082bd52481f3724e633eee6d7cfb0dac713`；其 Cindy 来源为 `makecindy/cindy@6e12261af3121a1fc8f56a23481f3b99bb32787c`，Apache-2.0。根 LICENSE / NOTICE 保留，完整来源见 `docs/SOURCES.md`。
 - 服务基线：`0954f9d47c21d52a0cd4c815c24808437d1495ea`，包含总控提取的 Device Link 包；未修改客户端、共享身份合同、根包版本或锁文件。
 - **没有取得上游私有 Chat Server 源码。** 服务端是公开请求/响应合同的独立实现，不声称移植私有后端。下表的 `adapted-port` 指客户端可观察行为的协议适配；实际复用的真实客户端函数仅在测试时读取并执行，未复制一套替代客户端。
 - 实测工作目录的 HEAD 可以前进。互操作测试对 bundle 实际读取的仓库源码逐文件与锁定提交做字节比较，并额外检查相关目录差异；不把当前目录名称当版本证据。
