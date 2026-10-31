@@ -3,6 +3,8 @@
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
+import olumeSymbol from '@/assets/olume-symbol.png';
+
 import { BUNDLED_CATALOG } from '@cindy/model-providers';
 import { hasProviderLogo, ProviderLogoMark } from '../ProviderLogoMark';
 
@@ -14,8 +16,15 @@ describe('ProviderLogoMark', () => {
     for (const entry of entries) {
       expect(hasProviderLogo(entry.id), entry.id).toBe(true);
       const mark = render(<ProviderLogoMark providerId={entry.id} size={15} />);
-      expect(mark.container.querySelector('svg'), entry.id).not.toBeNull();
-      expect(mark.container.querySelector('path'), entry.id).not.toBeNull();
+      if (entry.id === 'xd') {
+        const image = mark.container.querySelector('img');
+        expect(image?.getAttribute('src')).toBe(olumeSymbol);
+        expect(image?.getAttribute('width')).toBe('15');
+        expect(image?.getAttribute('height')).toBe('15');
+      } else {
+        expect(mark.container.querySelector('svg'), entry.id).not.toBeNull();
+        expect(mark.container.querySelector('path'), entry.id).not.toBeNull();
+      }
       mark.unmount();
     }
   });

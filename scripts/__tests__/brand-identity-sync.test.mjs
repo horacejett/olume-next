@@ -40,6 +40,18 @@ const USER_DATA_DIR_NAME = extractLiteral(
   /userDataDirName:\s*'([^']+)'/,
   'brandIdentity.ts userDataDirName',
 );
+
+test('macOS 原生输入校验只认可当前产品的两个正式区域身份', () => {
+  const identities = extractRegionMap(brandIdentitySource, 'appIdByRegion', '应用身份');
+  const caller = readSource(
+    'packages/remote-credentials-native/Sources/DesktopNativeCaller/DesktopNativeCaller.swift',
+  );
+  const allowlist = /let supportedBundleIdentifiers = \[([^\]]+)\]/.exec(caller);
+  assert.ok(allowlist, '原生辅助程序必须声明正式应用身份');
+  const identifiers = [...allowlist[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(identifiers.sort(), [identities.cn, identities.global].sort());
+  assert.ok(caller.includes('supportedBundleIdentifiers.contains(identifier)'));
+});
 /**
  * 从源码里抽取形如 `<mapName>: Object.freeze({ cn: '...', ... })` 的区域映射。
  * 锚定到 `Object.freeze({` 赋值处:字段名可能还出现在 interface 声明里。

@@ -485,8 +485,8 @@ describe('冷启动集成(resolved snapshot,禁 mock-reject)', () => {
     //    Splash 统一面板在场、登录面板隐藏 ──
     expect(screen.getAllByTestId('login-stage-root').length).toBe(1);
     const hero = screen.getByTestId('login-brand-hero');
-    expect(hero.style.left).toBe('443px'); // wave4 品牌位 = 登录位(379:5xx 实测)
-    expect(hero.style.top).toBe('275px');
+    expect(hero.style.left).toBe('723.2px'); // OLUME 紧凑圆环在加载与登录间保持同一位置。
+    expect(hero.style.top).toBe('648.6px');
     expect(screen.getByTestId('login-slogan').style.opacity).toBe('0');
     expect(screen.getByTestId('splash-panel')).toBeTruthy();
     const group = screen.getByTestId('login-group');
@@ -549,7 +549,7 @@ describe('冷启动集成(resolved snapshot,禁 mock-reject)', () => {
       vi.advanceTimersByTime(560);
     });
     expect(probe.current!.phase).toBe('done');
-    expect(screen.getByTestId('login-brand-hero').style.left).toBe('443px');
+    expect(screen.getByTestId('login-brand-hero').style.left).toBe('723.2px');
     expect(probe.current!.brandLayout).toBe('login');
     expect(screen.getByTestId('login-brand-canvas').style.transition).toBe('');
     const doneGroup = screen.getByTestId('login-group');
@@ -658,8 +658,8 @@ describe('冷启动集成(resolved snapshot,禁 mock-reject)', () => {
     expect(overlay.className).toContain('pointer-events-none');
     // 终态:品牌固定登录位、Slogan 直落可见且无入场过渡(不重播,playedRef 语义)
     const hero = screen.getByTestId('login-brand-hero');
-    expect(hero.style.left).toBe('443px');
-    expect(hero.style.top).toBe('275px');
+    expect(hero.style.left).toBe('723.2px');
+    expect(hero.style.top).toBe('648.6px');
     const slogan = screen.getByTestId('login-slogan');
     expect(slogan.style.opacity).toBe('1');
     expect(slogan.style.transition).toBe('');

@@ -1,8 +1,8 @@
 /**
- * ProviderLogoMark —— 模型供应商的单色官方 Logo。
+ * ProviderLogoMark —— 模型供应商的官方 Logo。
  *
  * 品牌路径与 provider id/upstream 识别由 @cindy/model-providers/branding 在 Desktop / Mobile
- * 间共享；本组件只负责把共享品牌数据渲染成 currentColor SVG。
+ * 间共享；第三方图形使用 currentColor SVG，内置服务使用 OLUME 品牌素材。
  */
 
 import {
@@ -16,7 +16,7 @@ import {
 
 import { AnthropicMark } from './AnthropicMark';
 import { OpenAIMark } from './OpenAIMark';
-import { XDIncMark } from './XDIncMark';
+import { OlumeMark } from './OlumeMark';
 
 export { hasProviderLogo, resolveProviderLogoKind };
 export type { ProviderLogoRouting };
@@ -44,7 +44,7 @@ export function ProviderLogoMark({
   if (!kind) return null;
   if (kind === 'anthropic') return <AnthropicMark size={size} className={className} />;
   if (kind === 'openai') return <OpenAIMark size={size} className={className} />;
-  if (kind === 'xd') return <XDIncMark size={size} className={className} />;
+  if (kind === 'xd') return <OlumeMark size={size} className={className} />;
 
   return (
     <svg

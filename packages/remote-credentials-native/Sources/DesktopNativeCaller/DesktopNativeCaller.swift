@@ -6,6 +6,8 @@ import Security
 // their kernel-supplied audit tokens, not argv, environment, PID alone or a
 // caller-supplied secret. All three channels must belong to the same Main.
 public struct DesktopInputCaller {
+  // 与 maker-shared/brandIdentity.ts 的正式区域保持一致；开发身份仍走独立编译分支。
+  static let supportedBundleIdentifiers = ["com.olume.next", "com.olume.next.cn"]
   let token: Data
   let parent: pid_t
   let requirement: SecRequirement
@@ -74,12 +76,11 @@ public struct DesktopInputCaller {
       let team = info[kSecCodeInfoTeamIdentifier as String] as? String,
       team.range(of: "^[A-Z0-9]+$", options: .regularExpression) != nil,
       let ownExecutable = info[kSecCodeInfoMainExecutable as String] as? URL else { return nil }
-    // Only the Main executable in this helper's enclosing, signed app may call
-    // it. Another signed application (even from our team) is not Cindy Main.
+    // 仅接受本辅助程序所在签名应用的主进程；同一团队的其他应用也不能调用。
     var appURL = ownExecutable.resolvingSymlinksInPath()
     for _ in 0..<5 { appURL.deleteLastPathComponent() }
     guard let bundle = Bundle(url: appURL), let identifier = bundle.bundleIdentifier,
-      ["com.xd.cindy", "com.xd.cindycn"].contains(identifier),
+      supportedBundleIdentifiers.contains(identifier),
       let mainExecutable = bundle.executableURL else { return nil }
     executable = mainExecutable.resolvingSymlinksInPath()
     let rule = "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"\(team)\""

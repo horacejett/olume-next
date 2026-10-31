@@ -759,7 +759,8 @@ export function adhocSignMacApp(appPath, helperEntitlementsPath, mainEntitlement
 
   const resourceToolsDir = path.join(appPath, 'Contents', 'Resources', 'tools');
   if (fs.existsSync(resourceToolsDir)) {
-    exec(`find "${resourceToolsDir}" -type f | while IFS= read -r f; do if file "$f" | grep -qE "Mach-O"; then ${signBase} "$f"; fi; done`);
+    // 内核含 JIT 运行时，重签时必须保留执行所需 entitlement。
+    exec(`find "${resourceToolsDir}" -type f | while IFS= read -r f; do if file "$f" | grep -qE "Mach-O"; then case "$f" in */agent-runtimes/*) ${signBase} --entitlements "${helperEntitlementsPath}" "$f" ;; *) ${signBase} "$f" ;; esac; fi; done`);
     exec(`find "${resourceToolsDir}" -depth -type d -name "*.app" -exec ${signBase} "{}" \\;`);
   }
 
@@ -804,7 +805,7 @@ export function signMacAppWithIdentity(
   const resourceToolsDir = path.join(appPath, 'Contents', 'Resources', 'tools');
   if (fs.existsSync(resourceToolsDir)) {
     console.log('    Signing bundled CLI tools in Contents/Resources/tools/...');
-    exec(`find "${resourceToolsDir}" -type f | while IFS= read -r f; do if file "$f" | grep -qE "Mach-O"; then ${signBase} "$f"; fi; done`);
+    exec(`find "${resourceToolsDir}" -type f | while IFS= read -r f; do if file "$f" | grep -qE "Mach-O"; then case "$f" in */agent-runtimes/*) ${signBase} --entitlements "${helperEntitlementsPath}" "$f" ;; *) ${signBase} "$f" ;; esac; fi; done`);
     console.log('    Signing bundled resource app bundles...');
     exec(`find "${resourceToolsDir}" -depth -type d -name "*.app" -exec ${signBase} "{}" \\;`);
   }

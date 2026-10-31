@@ -59,7 +59,7 @@ describe('MyDevicesPanel device identity', () => {
     for (const d of s.devices) {
       const row = document.querySelector(`[data-device-id="${d.deviceId}"]`);
       expect(row?.textContent).toContain(d.deviceId);
-      if (d.appVersion) expect(row?.textContent).toContain(`Cindy ${d.appVersion}`);
+      if (d.appVersion) expect(row?.textContent).toContain(`${d.isSelf ? 'OLUME ' : 'v'}${d.appVersion}`);
       else {
         expect(row?.textContent).not.toContain('Cindy null');
         expect(row?.textContent).not.toContain('Cindy undefined');
