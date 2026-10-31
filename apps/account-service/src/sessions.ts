@@ -6,6 +6,7 @@ import {
 } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 import type { AuthTokenPair } from "@cindy/auth-client";
+import type { CloudPrincipal } from "../../../services/cloud-contract.ts";
 import {
   ServiceError,
   type AccountRecord,
@@ -346,6 +347,21 @@ export function createSessions(options: {
     async revoke(sessionId: string): Promise<void> {
       await store.transaction((state) => {
         delete state.sessions[sessionId];
+      });
+    },
+    async revokeDeviceSessions(actor: CloudPrincipal, deviceId: string): Promise<void> {
+      await store.transaction((state) => {
+        // actor 来自可信鉴权注入；必须在执行事务时重验，不能沿用排队前的会话状态。
+        const current = requireSession(state, actor.sessionId);
+        if (actor.ownerId !== current.accountId || actor.region !== options.region ||
+            actor.deviceId !== current.deviceId || !Number.isFinite(actor.expiresAt) ||
+            actor.expiresAt <= now())
+          throw new ServiceError("UNAUTHORIZED", 401);
+        // owner 与区域已由当前账户核实，连同其他 issuer 遗留的同设备会话一并撤销。
+        for (const [id, session] of Object.entries(state.sessions)) {
+          if (session.accountId === current.accountId && session.deviceId === deviceId)
+            delete state.sessions[id];
+        }
       });
     },
     async rotateInference(sessionId: string): Promise<string> {

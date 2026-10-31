@@ -2,14 +2,15 @@ import { describe, expect, it } from "vitest";
 import { SignJWT, decodeJwt } from "jose";
 import { createSessions } from "../sessions.ts";
 import { createStateStore } from "../store.ts";
-import { createCloudAuthenticate } from "../cloud-authenticate.ts";
+import { createCloudAuthenticate, createCloudRevokeDeviceSessions } from "../cloud-authenticate.ts";
+import type { ServiceState } from "../contracts.ts";
 
 // unit：业务模块的新 DI 边界，真实签名/生产会话校验。既有 HTTP 测试不验证最小 principal
 // 或 JWT/session 双到期；最小攻击输入为同 sid 但错误 claims、缺失 exp 或已撤销的签名令牌。
-async function setup() {
+async function setup(persist?: (state: ServiceState) => void) {
   let now = 1_800_000_000_000;
   const key = new Uint8Array(32).fill(17);
-  const store = createStateStore();
+  const store = createStateStore(undefined, persist);
   const sessions = createSessions({
     store, signingKey: key, issuer: "https://account.example.invalid", region: "global",
     deployment: { id: "synthetic", url: "https://gateway.example.invalid" }, now: () => now,
@@ -72,5 +73,157 @@ describe("云业务统一身份验证", () => {
     expect((await app.authenticate(legacy)).ownerId).toBe(app.ownerId);
     app.advance(10_001);
     await expect(app.authenticate(legacy)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+});
+
+// unit：设备删除必须在一个存储事务中重验 actor 并撤销整个设备，不能只撤销一个 sid。
+// 通过真实签名/刷新路径验证旧令牌不能复活；存储排队与写入失败验证原子边界。
+describe("云业务撤销设备会话", () => {
+  it("撤销固定 owner/region/device 的全部会话，保留其他设备和其他 owner", async () => {
+    const app = await setup();
+    const actor = await app.authenticate(app.tokens.accessToken);
+    const target = await app.sessions.issue(app.ownerId, "target-device");
+    const targetPrincipal = await app.authenticate(target.accessToken);
+    const otherOwner = await app.sessions.register({
+      id: 2, username: "other", displayName: "Other",
+      cookie: "SYNTHETIC_OTHER_COOKIE", apiKey: "SYNTHETIC_OTHER_KEY",
+    });
+    const other = await app.sessions.issue(otherOwner, "target-device");
+    await app.store.transaction((state) => {
+      // 迁移/不同 issuer 遗留的同设备会话也须撤销，模型绑定不参与身份判定。
+      const previous = { ...state.sessions[targetPrincipal.sessionId], id: "previous-session",
+        issuer: "https://previous.example.invalid", bindingId: null };
+      state.sessions[previous.id] = previous;
+    });
+    const before = app.store.read();
+    const revokeDeviceSessions = createCloudRevokeDeviceSessions(app.sessions);
+    await revokeDeviceSessions(actor, "target-device");
+    await expect(app.authenticate(target.accessToken)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(app.sessions.refresh(target.refreshToken, "target-device"))
+      .rejects.toMatchObject({ code: "INVALID_REFRESH_TOKEN" });
+    expect(() => app.sessions.inference(before.sessions[targetPrincipal.sessionId].inferenceToken))
+      .toThrow("UNAUTHORIZED");
+    expect(app.store.read().sessions["previous-session"]).toBeUndefined();
+    expect((await app.authenticate(app.tokens.accessToken)).ownerId).toBe(app.ownerId);
+    expect((await app.authenticate(other.accessToken)).ownerId).toBe(otherOwner);
+    expect(app.store.read().accounts).toEqual(before.accounts);
+    expect(app.store.read().bindings).toEqual(before.bindings);
+    await expect(revokeDeviceSessions(actor, "target-device")).resolves.toBeUndefined();
+  });
+
+  it("错误 owner/region/device、未知会话和过期 principal 均拒绝且不部分删除", async () => {
+    const app = await setup();
+    const actor = await app.authenticate(app.tokens.accessToken);
+    await app.sessions.issue(app.ownerId, "target-device");
+    const before = app.store.read();
+    const revokeDeviceSessions = createCloudRevokeDeviceSessions(app.sessions);
+    const invalidActors = [
+      { ...actor, ownerId: "other-owner" },
+      { ...actor, region: "cn" as const },
+      { ...actor, deviceId: "other-device" },
+      { ...actor, sessionId: "unknown-session" },
+      { ...actor, expiresAt: app.now },
+      { ...actor, expiresAt: Number.NaN },
+      { ...actor, expiresAt: Number.POSITIVE_INFINITY },
+    ];
+    for (const invalid of invalidActors) {
+      await expect(revokeDeviceSessions(invalid, "target-device"))
+        .rejects.toMatchObject({ code: "UNAUTHORIZED", status: 401 });
+      expect(app.store.read()).toEqual(before);
+    }
+  });
+
+  it.each(["expired", "issuer", "region"] as const)("事务中拒绝存储已变化的 actor：%s", async (changed) => {
+    const app = await setup();
+    const actor = await app.authenticate(app.tokens.accessToken);
+    await app.sessions.issue(app.ownerId, "target-device");
+    await app.store.transaction((state) => {
+      if (changed === "expired") state.sessions[actor.sessionId].expiresAt = app.now;
+      if (changed === "issuer") state.sessions[actor.sessionId].issuer = "https://other.example.invalid";
+      if (changed === "region") state.accounts[actor.ownerId].region = "cn";
+    });
+    const before = app.store.read();
+    await expect(createCloudRevokeDeviceSessions(app.sessions)(actor, "target-device"))
+      .rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(app.store.read()).toEqual(before);
+  });
+
+  it("actor 先排队退出时，后续设备撤销必须在事务执行时重新拒绝", async () => {
+    const app = await setup();
+    const actor = await app.authenticate(app.tokens.accessToken);
+    const target = await app.sessions.issue(app.ownerId, "target-device");
+    const revokeDeviceSessions = createCloudRevokeDeviceSessions(app.sessions);
+    // 两个动作连续入队，第二个调用时退出尚未提交；预先 read 校验会产生 TOCTOU。
+    const logout = app.sessions.revoke(actor.sessionId);
+    const removal = revokeDeviceSessions(actor, "target-device");
+    await expect(removal).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await logout;
+    expect((await app.authenticate(target.accessToken)).deviceId).toBe("target-device");
+  });
+
+  it("刷新先提交也会被删除；删除之后刷新无法复活，重新登录得到新 sid", async () => {
+    const app = await setup();
+    const actor = await app.authenticate(app.tokens.accessToken);
+    const target = await app.sessions.issue(app.ownerId, "target-device");
+    const oldPrincipal = await app.authenticate(target.accessToken);
+    const revokeDeviceSessions = createCloudRevokeDeviceSessions(app.sessions);
+    const refreshing = app.sessions.refresh(target.refreshToken, "target-device");
+    const removal = revokeDeviceSessions(actor, "target-device");
+    const refreshed = await refreshing;
+    await removal;
+    for (const tokens of [target, refreshed]) {
+      await expect(app.authenticate(tokens.accessToken)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+      await expect(app.sessions.refresh(tokens.refreshToken, "target-device"))
+        .rejects.toMatchObject({ code: "INVALID_REFRESH_TOKEN" });
+    }
+    // 不推进时钟，iat 可能与旧 JWT 相同；凭真实新 sid 识别重新登录。
+    const next = await app.sessions.issue(app.ownerId, "target-device");
+    const principal = await app.authenticate(next.accessToken);
+    expect(principal.sessionId).not.toBe(oldPrincipal.sessionId);
+    expect(principal.ownerId).toBe(oldPrincipal.ownerId);
+    const rotated = await app.sessions.refresh(next.refreshToken, "target-device");
+    expect((await app.authenticate(rotated.accessToken)).sessionId).toBe(principal.sessionId);
+    await expect(app.sessions.refresh(refreshed.refreshToken, "target-device"))
+      .rejects.toMatchObject({ code: "INVALID_REFRESH_TOKEN" });
+    expect((await app.authenticate(rotated.accessToken)).sessionId).toBe(principal.sessionId);
+  });
+
+  it("同设备新登录先入队时也被撤销，操作者可删除自身设备", async () => {
+    const app = await setup();
+    const actor = await app.authenticate(app.tokens.accessToken);
+    const revokeDeviceSessions = createCloudRevokeDeviceSessions(app.sessions);
+    const login = app.sessions.issue(app.ownerId, "target-device");
+    const removal = revokeDeviceSessions(actor, "target-device");
+    const next = await login;
+    await removal;
+    await expect(app.authenticate(next.accessToken)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await revokeDeviceSessions(actor, actor.deviceId);
+    await expect(app.authenticate(app.tokens.accessToken)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(revokeDeviceSessions(actor, "target-device"))
+      .rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
+  it("写入失败不报告成功也不部分撤销，成功提交的快照恢复后保持已删除", async () => {
+    let failWrites = false;
+    let persisted: ServiceState | undefined;
+    const app = await setup((state) => {
+      if (failWrites) throw new Error("SYNTHETIC_WRITE_FAILED");
+      persisted = structuredClone(state);
+    });
+    const actor = await app.authenticate(app.tokens.accessToken);
+    const target = await app.sessions.issue(app.ownerId, "target-device");
+    const targetPrincipal = await app.authenticate(target.accessToken);
+    const before = app.store.read();
+    const revokeDeviceSessions = createCloudRevokeDeviceSessions(app.sessions);
+    failWrites = true;
+    await expect(revokeDeviceSessions(actor, "target-device")).rejects.toThrow("SYNTHETIC_WRITE_FAILED");
+    expect(app.store.read()).toEqual(before);
+    expect(persisted).toEqual(before);
+    failWrites = false;
+    await revokeDeviceSessions(actor, "target-device");
+    expect(persisted).toEqual(app.store.read());
+    const restored = createStateStore(persisted);
+    expect(restored.read().sessions[targetPrincipal.sessionId]).toBeUndefined();
+    expect(restored.read().sessions[actor.sessionId]).toEqual(before.sessions[actor.sessionId]);
   });
 });

@@ -16,3 +16,10 @@ export function createCloudAuthenticate(
     };
   };
 }
+
+/** 宿主仅注入受当前 actor 约束的撤销动作，不向业务模块暴露账户存储。 */
+export function createCloudRevokeDeviceSessions(
+  sessions: Pick<ReturnType<typeof createSessions>, "revokeDeviceSessions">,
+): ReturnType<typeof createSessions>["revokeDeviceSessions"] {
+  return sessions.revokeDeviceSessions;
+}
