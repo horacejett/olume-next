@@ -240,7 +240,7 @@ export function createSessions(options: {
     },
     async authenticate(
       token: string,
-    ): Promise<{ session: SessionRecord; account: AccountRecord }> {
+    ): Promise<{ session: SessionRecord; account: AccountRecord; expiresAt: number }> {
       try {
         const { payload } = await jwtVerify(token, options.signingKey, {
           algorithms: ["HS256"],
@@ -253,7 +253,8 @@ export function createSessions(options: {
           typeof payload.sid === "string"
             ? state.sessions[payload.sid]
             : undefined;
-        if (!active(session, state) || payload.region !== options.region)
+        if (!active(session, state) || payload.region !== options.region ||
+            typeof payload.exp !== "number" || !Number.isFinite(payload.exp))
           throw new Error("invalid");
         const currentSubject = payload.sub === session.accountId;
         const legacySubject = payload.sub === session.legacySubject &&
@@ -261,7 +262,7 @@ export function createSessions(options: {
         if (!currentSubject && !legacySubject) throw new Error("invalid");
         const account = state.accounts[session.accountId];
         if (!account) throw new Error("invalid");
-        return { session, account };
+        return { session, account, expiresAt: Math.min(payload.exp * 1000, session.expiresAt) };
       } catch {
         throw new ServiceError("UNAUTHORIZED", 401);
       }
