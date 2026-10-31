@@ -1,5 +1,9 @@
 # OLUME 办公头像与背景
 
+## 2026-10-31 桌面品牌补漏
+
+R03 已回收登录/加载圆环、macOS 三档 template 圆环，并让内置模型服务共用既有 `renderer/assets/olume-symbol.png`。素材上溯旧 OLume `4de146addfd08b27c2af2e6766ceb43096cb6362` 的 `apps/electron/resources/olume-logos/`；无新生成或重绘。实际文件、逐图 SHA-256、源码调用链与 80 个 Chromium 组合见 [实施记录](iterations/formal-client-fixes.md)。Notionists 30 款、自定义头像及下述办公背景保持。原生菜单仅完成 Swift 源码检查，未执行安装或 Electron 实机，不把组件截图作为原生界面验收。
+
 2026-10-27，0.0.6 开发批次。维护者要求沿用旧版 OLume 头像库，背景采用商务、政务、科技风格，避免二次元人物。只调整素材和既有入口，不重构客户端架构。
 
 ## 头像

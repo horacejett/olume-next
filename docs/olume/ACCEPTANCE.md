@@ -1,5 +1,9 @@
 # 验收与待决策事项
 
+## 0.0.30 桌面通用修复集成（2026-10-31）
+
+`2437b4212` → `36f1ae24c`，桌面 0.0.15。专项证据：494 项通过、1 项原有 Pi 在线 smoke 跳过，80 个 Chromium 组合通过，完整 desktop typecheck 与两处 Swift typecheck 通过。总控已审查关键资源/原生身份/更新仲裁代码，并查看最终内置模型品牌明暗总览；主线合入后集中执行 `pnpm --filter desktop typecheck` 通过（2026-10-31）；文档合同与 `git diff --check` 通过。完整命令、资产摘要、差异与来源见 [R03 报告](iterations/formal-client-fixes.md)。没有安装/签名/Electron/真实手机验证；源码构建早于最后图标修改，最终图标有组件构建与测试证据，不将旧 bundle 记成最终包。
+
 ## 0.0.29 云服务分离与并行接续（2026-10-31）
 
 独立服务树 `codex/olume-cloud@c47b3a077279cf18fec3f968a356e0d94a04d13b` 已核实远端，来源客户端 `53ff7082bd52481f3724e633eee6d7cfb0dac713`，版本 0.1.0。独立安装、服务根与共享包 typecheck、7 文件 / 119 项账户回归通过；具体证据在服务分支 docs/PROJECT-STATE.md。本客户端批次只改统筹文档与根版本，文档合同 10 项及 diff 检查通过，不重复产品测试。新候选仍在开发，未切端点、启动 Electron 或操作旧生产。范围见 [云开发交接](CLOUD-DEVELOPMENT-2026-10-31.md)。

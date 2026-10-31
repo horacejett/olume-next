@@ -1,5 +1,7 @@
 # Cindy Design System
 
+> **OLUME 桌面品牌适配（2026-10-31，R03）**：本仓沿用下文成熟设计体系；现行桌面品牌显示按 [R03 源码与验收](../olume/iterations/formal-client-fixes.md) 覆盖旧品牌构图。Login/Splash 使用旧 OLUME 圆环及紧凑布局，保留登录 token 与转场；macOS 状态栏及面板使用 18pt 圆环 template，由 AppKit 按系统主题着色，替代 §macOS menu bar 旧人物明暗图及红色箭头说明。内置模型服务在连接引导、供应商列表和模型选择器共用正方形 `OlumeMark`；第三方模型图标不改。用户自定义图像、设备/伙伴名不被覆盖。移动端仍待独立适配验收，不能套用本条宣称已完成。
+
 > Heritage note: this visual language was originally derived from an external
 > minimalist reference (2025). It has since evolved into Cindy's own system —
 > no external site or product is a reference for new design decisions.

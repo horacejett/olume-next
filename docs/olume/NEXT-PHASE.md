@@ -1,5 +1,7 @@
 # 专项会话与交接入口
 
+R03 客户端候选 `2437b4212` 已合入 `36f1ae24c`（桌面 0.0.15），报告见 [formal-client-fixes](iterations/formal-client-fixes.md)；D 本批完成，正式安装包/手机仍未实测。A/B/C 服务分支仍按下列 D19 分工接续，客户端端点不随服务代码存在而自动开放。
+
 **当前分工已更新（D19，2026-10-31）**：A/B/C 分别使用 `/Users/horacejett/Documents/OLume-cloud-worktrees/account`（`codex/cloud-account`）、`device-link`（`codex/cloud-device-link`）、`companions`（`codex/cloud-companions`），统一基线 `c47b3a077`，负责账户部署/鉴权、设备中继、云伙伴。D 留在客户端 `feature-parity` / `codex/formal-client-fixes` 修复品牌与通用问题。总控串行维护根版本、锁文件、公共文档和服务宿主，不跨分支整体合并。详细交接见 [云服务开发](CLOUD-DEVELOPMENT-2026-10-31.md)。下方恢复时的 A/D 两线安排保留为历史快照，已被此分工覆盖。
 
 最后更新：2026-10-31（Asia/Shanghai）。维护者要求后续专项开发移到新会话，携带项目上下文。本文件只维护会话归属和证据入口；当前进度、优先级建议、关键决定与下一步统一见 [项目状态与接续](PROJECT-STATE.md)。
