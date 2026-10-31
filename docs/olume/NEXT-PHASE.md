@@ -1,8 +1,17 @@
 # 专项会话与交接入口
 
-最后更新：2026-10-28（Asia/Shanghai）。维护者要求后续专项开发移到新会话，携带项目上下文。本文件只维护会话归属和证据入口；当前进度、优先级建议、关键决定与下一步统一见 [项目状态与接续](PROJECT-STATE.md)。
+最后更新：2026-10-31（Asia/Shanghai）。维护者要求后续专项开发移到新会话，携带项目上下文。本文件只维护会话归属和证据入口；当前进度、优先级建议、关键决定与下一步统一见 [项目状态与接续](PROJECT-STATE.md)。
 
-最新独立任务：维护者明确批准临时演示实施，创建「OLUME 临时演示版与手机远控」，thread `01a181ce-c11d-7ea1-a88d-2a5adbec1015`，host `local`。分支 `codex/olume-demo-cloud` 从 0.0.7 `390e92f0c793091780f4475128237a8fd1e0653d` 建立并已同步。维护者要求代理解决目录问题后，新会话已建立原生 Git 工作树 `/Users/horacejett/Documents/OLume-next-demo-cloud` 并准备依赖与实现；它不是 Codex managed worktree，App 项目与默认 cwd 未改变，所有命令必须显式使用演示目录。总控维护主线协调文档，演示会话只维护演示分支。完整授权、基线比较、工具限制、执行顺序及验收见 [DEMO-HANDOFF](DEMO-HANDOFF-2026-10-28.md)。此任务不重启下述四个旧专项、不修改当前主线产品，也不新建 OLUME 手机包；现成官方手机 App 的实际远控是必验项。
+当前正式开发（2026-10-31）：维护者要求恢复 `codex/olume-foundation`，开工基线 `d6f5ebc000a4048ef5a6936c63d47f7a73e99915`。已向原 A/D 会话派发下一批；候选未交付前不标实现完成，B/C 本轮尚未重新派发。总控只在主仓维护公共状态、根版本、CHANGELOG 与验收，候选产品代码由专项独立完成。
+
+| 工作 | 会话 / 现有工作树 | 本轮候选与归属 |
+| --- | --- | --- |
+| R03 通用客户端修复回收 | 新旧 OLUME 大功能对齐；`01a17ba4-582e-7941-8d88-e22d5f761b55`；`/Users/horacejett/Documents/OLume-next-worktrees/feature-parity` | 从正式基线建立 `codex/formal-client-fixes`；审阅演示随包内核、原生身份、登录/菜单图形及空端点修复。独占相关 desktop/native 源码、定向测试与独立实施报告；不引入演示云配置，不合入 ASR 基座 |
+| O02 自有账户/模型服务部署候选 | 下一代 OLUME 在线服务迁移；`01a17ba4-5673-7f63-a969-69817327597e`；`/Users/horacejett/Documents/OLume-next-worktrees/account-offline` | 从正式基线建立 `codex/account-deployment-candidate`；复用既有服务/preflight，补齐可重复合成运行与最小部署准备。独占 account-service 与专项报告；不部署、不触及旧生产/真实凭据/收费模型 |
+
+两线完成各自类型和定向检查、DCO 提交并同步后，由总控核对依赖串行整合；实机和真实部署准备到具体可审查动作时再按既有约定安排。上述分支是派发目标，实际建立与提交由执行会话核实。
+
+演示任务（独立保留）：维护者明确批准临时演示实施，创建「OLUME 临时演示版与手机远控」，thread `01a181ce-c11d-7ea1-a88d-2a5adbec1015`，host `local`。分支 `codex/olume-demo-cloud` 从 0.0.7 `390e92f0c793091780f4475128237a8fd1e0653d` 建立并已同步。维护者要求代理解决目录问题后，新会话已建立原生 Git 工作树 `/Users/horacejett/Documents/OLume-next-demo-cloud`。截至 10 月 31 日演示分支为 `03294ee9a`，最新交付版本 0.0.14，演示验收见该分支自身文档；它不是 Codex managed worktree，App 项目与默认 cwd 未改变，所有命令必须显式使用演示目录。总控维护主线协调文档，演示会话只维护演示分支。完整授权、基线比较、工具限制、执行顺序及验收见 [DEMO-HANDOFF](DEMO-HANDOFF-2026-10-28.md)。此任务不重启下述四个旧专项、不修改当前主线产品，也不新建 OLUME 手机包；现成官方手机 App 的实际远控是必验项。
 
 恢复前白天核验（历史快照）：四个专项于凌晨约 02:24 因使用额度耗尽而失败；下文分工是历史安排，不能视为当前仍在运行。恢复前先读 [夜间核验](NIGHT-REVIEW-2026-10-28.md)，保留 A/B 未提交修改，单独审查已提交身份修复，不重复开发或覆盖工作树。本次核验未重新派发开发任务，也未延长夜间自动运行。
 
