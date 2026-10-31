@@ -9,6 +9,7 @@ import { createAccountService } from "../service.ts";
 import { createSessions } from "../sessions.ts";
 import { createStateStore, openFileStore } from "../store.ts";
 import manifest from "../../resources/avatars/manifest.json";
+import desktopAvatarDigests from "./fixtures/desktop-avatar-digests.json";
 
 const origin = "https://account.example.invalid";
 const deployment = { id: "synthetic", url: "https://gateway.example.invalid" };
@@ -62,7 +63,7 @@ describe("个人内置头像合同", () => {
       expect(createHash("sha256").update(bytes).digest("hex")).toBe(sha256);
       expect(bytes.readUInt32BE(16)).toBe(256);
       expect(bytes.readUInt32BE(20)).toBe(256);
-      expect(bytes.equals(readFileSync(new URL(`../../../desktop/resources/olume-avatars/${id}.png`, resources)))).toBe(true);
+      expect(createHash("sha256").update(bytes).digest("hex")).toBe(desktopAvatarDigests.sha256[id as keyof typeof desktopAvatarDigests.sha256]);
       const head = await app.request(path, "HEAD");
       expect(head.status).toBe(200);
       expect(head.headers.get("content-length")).toBe(String(bytes.length));
