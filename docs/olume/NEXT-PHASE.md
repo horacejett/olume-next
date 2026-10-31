@@ -1,5 +1,7 @@
 # 专项会话与交接入口
 
+**当前分工已更新（D19，2026-10-31）**：A/B/C 分别使用 `/Users/horacejett/Documents/OLume-cloud-worktrees/account`（`codex/cloud-account`）、`device-link`（`codex/cloud-device-link`）、`companions`（`codex/cloud-companions`），统一基线 `c47b3a077`，负责账户部署/鉴权、设备中继、云伙伴。D 留在客户端 `feature-parity` / `codex/formal-client-fixes` 修复品牌与通用问题。总控串行维护根版本、锁文件、公共文档和服务宿主，不跨分支整体合并。详细交接见 [云服务开发](CLOUD-DEVELOPMENT-2026-10-31.md)。下方恢复时的 A/D 两线安排保留为历史快照，已被此分工覆盖。
+
 最后更新：2026-10-31（Asia/Shanghai）。维护者要求后续专项开发移到新会话，携带项目上下文。本文件只维护会话归属和证据入口；当前进度、优先级建议、关键决定与下一步统一见 [项目状态与接续](PROJECT-STATE.md)。
 
 当前正式开发（2026-10-31）：维护者要求恢复 `codex/olume-foundation`，开工基线 `d6f5ebc000a4048ef5a6936c63d47f7a73e99915`。已向原 A/D 会话派发下一批；候选未交付前不标实现完成，B/C 本轮尚未重新派发。总控只在主仓维护公共状态、根版本、CHANGELOG 与验收，候选产品代码由专项独立完成。

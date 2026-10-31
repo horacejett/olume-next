@@ -1,5 +1,7 @@
 # OLUME
 
+当前优先补齐自有云能力。服务端独立维护在 [codex/olume-cloud](https://github.com/horacejett/olume-next/tree/codex/olume-cloud)，分开版本、依赖、构建和发布；账户部署、设备中继、云伙伴三线并行，客户端同步修复遗漏品牌。先本地合成验证，再准备新服务器部署；当前未上线。详见 [本轮交接](docs/olume/CLOUD-DEVELOPMENT-2026-10-31.md)。
+
 下一代 OLUME AI 工作台。以成熟的本地 Agent、伙伴（Bot）、技能、工具和自动化能力为基础，统一接入 OLUME 品牌与账户服务。
 
 后续合并 Cindy 更新时，以其能力与源码实现为默认方案，连同测试直接整合；仅在与 OLUME 自有功能、数据兼容或既定原则发生实质冲突时，评估影响并由维护者决定处理方式。规则与执行步骤见 [AGENTS](AGENTS.md) 和 [上游升级流程](docs/olume/iterations/release-readiness.md#7-u01-可重复上游升级流程)。
