@@ -1,0 +1,462 @@
+// integration：现有 HTTP 用例不启动 server 子进程或独立产物；本演练验证搬离仓库后的
+// 启停/锁/持久化/资源和 SSE 取消。只构造临时环境，不继承 OLUME、代理或 NODE_OPTIONS。
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, writeFile, rm, access } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
+import os from "node:os";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { buildRelease } from "./build-release.mjs";
+
+// 合成演练只允许回环 HTTP；每次请求设上限，挂起流不会让失败清理永久等待。
+const fetch = (url, init = {}) => {
+  const target = new URL(url);
+  assert.equal(target.protocol, "http:");
+  assert.equal(target.hostname, "127.0.0.1");
+  return globalThis.fetch(url, {
+    ...init,
+    signal: AbortSignal.any([
+      ...(init.signal ? [init.signal] : []),
+      AbortSignal.timeout(20_000),
+    ]),
+  });
+};
+
+const temporary = await mkdtemp(path.join(os.tmpdir(), "olume-deployment-"));
+const release = path.join(temporary, "release");
+const children = new Set();
+const logs = [];
+const secrets = ["SYNTHETIC_PASSWORD", "SYNTHETIC_COOKIE", "sk-SYNTHETIC_KEY"];
+const independentPassword = "SYNTHETIC independent password";
+secrets.push(independentPassword);
+let gateway;
+let step = "build";
+// 有界事件等待只用于子进程/网络的集成演练；失败后 finally 关闭所有进程和临时目录。
+async function bounded(promise, ms = 5000) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("阶段超时")), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function listen(server) {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return `http://127.0.0.1:${server.address().port}`;
+}
+async function close(server) {
+  if (!server?.listening) return;
+  const closed = once(server, "close");
+  server.close();
+  server.closeAllConnections();
+  await closed;
+}
+function launch(file, env, args = []) {
+  const child = spawn(process.execPath, [file, ...args], {
+    cwd: temporary,
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  children.add(child);
+  let output = "";
+  child.stdout.on("data", (chunk) => {
+    output += chunk;
+  });
+  child.stderr.on("data", (chunk) => {
+    output += chunk;
+  });
+  const exited = new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => {
+      children.delete(child);
+      logs.push(output);
+      resolve({ code, signal, output });
+    });
+  });
+  return { child, exited, output: () => output };
+}
+try {
+  await buildRelease(release);
+  await assert.rejects(() => buildRelease(release)); // 已有产物不覆盖。
+  const manifest = JSON.parse(
+    await readFile(path.join(release, "release.json"), "utf8"),
+  );
+  for (const [file, hash] of Object.entries(manifest.files)) {
+    assert.equal(
+      createHash("sha256")
+        .update(await readFile(path.join(release, file)))
+        .digest("hex"),
+      hash,
+    );
+  }
+  await assert.rejects(access(path.join(release, "node_modules")));
+  let tokenName;
+  let closedStream = Promise.resolve();
+  let hold = false;
+  let calls = 0;
+  let offline = false;
+  gateway = createServer(async (request, response) => {
+    const reply = (value, status = 200) => {
+      response.writeHead(status, { "Content-Type": "application/json" });
+      response.end(JSON.stringify(value));
+    };
+    const ok = (data) => reply({ success: true, data });
+    try {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const input = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
+      if (offline) return reply({ error: "SYNTHETIC_OFFLINE" }, 503);
+      const url = new URL(request.url, "http://127.0.0.1");
+      if (url.pathname === "/api/user/login") {
+        if (input.username !== "synthetic" || input.password !== secrets[0])
+          return reply({ success: false });
+        response.setHeader(
+          "Set-Cookie",
+          "session=SYNTHETIC_COOKIE; HttpOnly; Path=/",
+        );
+        return ok({ id: 1, username: "synthetic", status: 1 });
+      }
+      if (url.pathname.startsWith("/api/")) {
+        assert.equal(request.headers.cookie, "session=SYNTHETIC_COOKIE");
+        assert.equal(request.headers["new-api-user"], "1");
+        if (url.pathname === "/api/token/" && request.method === "POST") {
+          tokenName = input.name;
+          return ok(null);
+        }
+        if (url.pathname === "/api/token/")
+          return ok({
+            items: tokenName ? [{ id: 1, name: tokenName, status: 1 }] : [],
+          });
+        if (url.pathname === "/api/token/1/key") return ok({ key: secrets[2] });
+      }
+      assert.equal(request.headers.authorization, `Bearer ${secrets[2]}`);
+      if (url.pathname === "/v1/models")
+        return reply({ data: [{ id: "synthetic-model" }] });
+      assert.equal(url.pathname, "/v1/chat/completions");
+      calls++;
+      closedStream = once(response, "close");
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      response.write(
+        'data: {"choices":[{"delta":{"content":"合成首帧"}}]}\n\n',
+      );
+      if (!hold) response.end("data: [DONE]\n\n");
+    } catch {
+      response.destroy();
+    }
+  });
+  const gatewayUrl = await listen(gateway);
+  // 先占用再释放临时端口；若竞争发生，真实入口应安全失败，不能回退固定生产端口。
+  const reservation = createServer();
+  const origin = await listen(reservation);
+  await close(reservation);
+  const data = path.join(temporary, "state");
+  const catalog = path.join(temporary, "models.json");
+  await writeFile(
+    catalog,
+    JSON.stringify({
+      schemaVersion: 5,
+      accountTier: "not_applicable",
+      models: [
+        {
+          id: "synthetic-model",
+          name: "合成模型",
+          availability: "available",
+          agents: ["pi"],
+          contextWindow: 4096,
+        },
+      ],
+    }),
+  );
+  const env = {
+    PATH: path.dirname(process.execPath),
+    HOME: temporary,
+    TMPDIR: temporary,
+    OLUME_ACCOUNT_REGION: "global",
+    OLUME_ACCOUNT_PUBLIC_URL: origin,
+    OLUME_ACCOUNT_HOST: "127.0.0.1",
+    OLUME_ACCOUNT_PORT: new URL(origin).port,
+    OLUME_GATEWAY_URL: gatewayUrl,
+    OLUME_GATEWAY_DEPLOYMENT_ID: "synthetic-deployment",
+    OLUME_ACCOUNT_DATA_DIR: data,
+    OLUME_MODEL_CATALOG_FILE: catalog,
+    OLUME_ACCOUNT_SIGNING_KEY: randomBytes(32).toString("hex"),
+    OLUME_ACCOUNT_STORAGE_KEY: randomBytes(32).toString("hex"),
+  };
+  secrets.push(env.OLUME_ACCOUNT_SIGNING_KEY, env.OLUME_ACCOUNT_STORAGE_KEY);
+  const configuration = path.join(temporary, "candidate.env");
+  await writeFile(
+    configuration,
+    Object.entries(env)
+      .filter(([key]) => key.startsWith("OLUME_"))
+      .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
+      .join("\n"),
+    { mode: 0o600 },
+  );
+  const cli = async (args, configurationEnv = env) =>
+    bounded(
+      launch(path.join(release, "operations.mjs"), configurationEnv, args)
+        .exited,
+    );
+  const preflight = await cli(["preflight", configuration], {
+    PATH: env.PATH,
+    HOME: temporary,
+  });
+  assert.equal(preflight.code, 0);
+  assert.equal(JSON.parse(preflight.output).status, "checked");
+  async function start() {
+    const running = launch(path.join(release, "start.mjs"), env);
+    await bounded(
+      (async () => {
+        while (!running.output().includes("已启动")) {
+          if (running.child.exitCode !== null || running.child.signalCode !== null)
+            throw new Error("未启动");
+          await delay(25);
+        }
+      })(),
+    );
+    assert.equal((await fetch(origin + "/healthz")).status, 200);
+    return running;
+  }
+  async function stop(running, signal = "SIGTERM") {
+    running.child.kill(signal);
+    const result = await bounded(running.exited, 15_000);
+    assert.equal(result.code, 0);
+    await assert.rejects(access(path.join(data, "service.lock")));
+  }
+  const request = (route, token, body, signal) =>
+    fetch(origin + route, {
+      method: body === undefined ? "GET" : "POST",
+      signal,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  async function login(method = "gateway", password = secrets[0]) {
+    const verifier = "v".repeat(64);
+    const authorized = await fetch(
+      origin +
+        "/api/auth/account/authorize?" +
+        new URLSearchParams({
+          device_id: "smoke-device",
+          client_type: "desktop",
+          client_state: "synthetic",
+          code_challenge_method: "S256",
+          code_challenge: createHash("sha256")
+            .update(verifier)
+            .digest("base64url"),
+          redirect_uri: "http://127.0.0.1:49152/auth/callback",
+        }),
+    );
+    const html = await authorized.text();
+    const field = (name) =>
+      new RegExp(`name="${name}" value="([^"]+)"`).exec(html)?.[1];
+    const submitted = await fetch(origin + "/api/auth/account/submit", {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        Origin: origin,
+        Cookie: authorized.headers.getSetCookie()[0].split(";")[0],
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        authorization: field("authorization"),
+        csrf: field("csrf"),
+        method,
+        username: method === "password" ? "synthetic.local" : "synthetic",
+        password,
+        login: "synthetic.local",
+        newPassword: independentPassword,
+        confirmPassword: independentPassword,
+      }),
+    });
+    assert.equal(submitted.status, 303);
+    const code = new URL(submitted.headers.get("location")).searchParams.get(
+      "code",
+    );
+    const exchanged = await request("/api/auth/token", "", {
+      grantType: "authorization_code",
+      code,
+      codeVerifier: verifier,
+      deviceId: "smoke-device",
+    });
+    assert.equal(exchanged.status, 200);
+    const tokens = await exchanged.json();
+    secrets.push(tokens.accessToken, tokens.refreshToken);
+    return tokens;
+  }
+  step = "start-lock";
+  let running = await start();
+  const conflict = await bounded(
+    launch(path.join(release, "start.mjs"), env).exited,
+  );
+  assert.equal(conflict.code, 1);
+  const occupiedDirectory = path.join(temporary, "occupied-port-state");
+  const occupied = await bounded(
+    launch(path.join(release, "start.mjs"), {
+      ...env,
+      OLUME_ACCOUNT_DATA_DIR: occupiedDirectory,
+    }).exited,
+  );
+  assert.equal(occupied.code, 1);
+  await assert.rejects(access(path.join(occupiedDirectory, "service.lock")));
+
+  assert.equal(
+    (await cli(["backup", path.join(temporary, "forbidden.enc")])).code,
+    1,
+  );
+  const avatar = await fetch(origin + "/assets/avatars/notionists-cleo.png");
+  assert.equal(avatar.status, 200);
+  assert.ok((await avatar.arrayBuffer()).byteLength > 100);
+  step = "login-stream-cancel";
+  const first = await login();
+  const models = await (
+    await request("/api/model-access/models?schemaVersion=5", first.accessToken)
+  ).json();
+  assert.deepEqual(
+    models.models.map((model) => model.id),
+    ["synthetic-model"],
+  );
+  const credentials = await (
+    await request("/api/model-access/credentials", first.accessToken)
+  ).json();
+  secrets.push(credentials.apiKey);
+  assert.equal(credentials.endpoint, origin + "/gateway");
+  const infer = (signal) =>
+    request(
+      "/gateway/v1/chat/completions",
+      credentials.apiKey,
+      { model: "synthetic-model", stream: true, messages: [] },
+      signal,
+    );
+  assert.match(await (await infer()).text(), /\[DONE\]/);
+  hold = true;
+  const cancel = new AbortController();
+  const stream = await infer(cancel.signal);
+  const reader = stream.body.getReader();
+  assert.match(
+    new TextDecoder().decode((await bounded(reader.read())).value),
+    /合成首帧/,
+  );
+  cancel.abort();
+  await reader.cancel().catch(() => {});
+  await bounded(closedStream);
+  assert.equal(calls, 2);
+  step = "restart";
+  const enrolled = await login("enroll");
+  await stop(running, "SIGINT");
+  running = await start();
+  assert.equal((await request("/api/me", enrolled.accessToken)).status, 200);
+  const refreshed = await request("/api/auth/refresh", "", {
+    refreshToken: enrolled.refreshToken,
+    deviceId: "smoke-device",
+  });
+  assert.equal(refreshed.status, 200);
+  const refreshedTokens = await refreshed.json();
+  secrets.push(refreshedTokens.accessToken, refreshedTokens.refreshToken);
+  offline = true;
+  const local = await login("password", independentPassword);
+  assert.equal(local.membership.id, first.membership.id);
+  assert.equal(
+    (
+      await request(
+        "/api/model-access/models?schemaVersion=5",
+        local.accessToken,
+      )
+    ).status,
+    502,
+  );
+  assert.equal((await request("/api/me", local.accessToken)).status, 200);
+  step = "backup-restore";
+  await stop(running);
+  const backup = path.join(temporary, "backup.enc");
+  assert.equal((await cli(["backup", backup])).code, 0);
+  assert.equal((await cli(["restore", backup])).code, 0);
+  assert.equal((await cli(["check"])).code, 0);
+  running = await start();
+  assert.equal((await request("/api/me", local.accessToken)).status, 401);
+  const restored = await login("password", independentPassword);
+  assert.equal(restored.membership.id, first.membership.id);
+  step = "active-shutdown";
+  offline = false;
+  const restoredCredentials = await (
+    await request("/api/model-access/credentials", restored.accessToken)
+  ).json();
+  secrets.push(restoredCredentials.apiKey);
+  const active = await request(
+    "/gateway/v1/chat/completions",
+    restoredCredentials.apiKey,
+    { model: "synthetic-model", stream: true },
+  );
+  assert.equal(active.status, 200);
+  step = "active-shutdown-first-frame";
+  const activeReader = active.body.getReader();
+  await bounded(activeReader.read());
+  const ended = activeReader.read().catch(() => ({ done: true }));
+  step = "active-shutdown-stop";
+  await stop(running); // 真实 10 秒排空期限；验证强制断开会取消上游并释放锁。
+  step = "active-shutdown-upstream";
+  await bounded(closedStream);
+  await bounded(ended);
+  step = "redaction";
+  for (const secret of secrets) assert.ok(!logs.join("\n").includes(secret));
+  assert.ok(
+    !(await readFile(path.join(data, "state.enc"))).includes(
+      Buffer.from("SYNTHETIC"),
+    ),
+  );
+  console.info(
+    JSON.stringify({
+      status: "passed",
+      scope: "loopback-synthetic-release",
+      version: manifest.version,
+      sourceCommit: manifest.sourceCommit,
+      sourceDirty: manifest.sourceDirty,
+      checks: [
+        "standalone-bundle",
+        "preflight",
+        "lock",
+        "avatar",
+        "pkce-login",
+        "catalog",
+        "sse",
+        "cancel",
+        "restart-refresh",
+        "offline-password",
+        "backup-restore",
+        "active-shutdown",
+        "redaction",
+      ],
+    }),
+  );
+} catch (error) {
+  console.error(
+    JSON.stringify({
+      status: "failed",
+      stage: step,
+      kind: error.name,
+      location: error.stack
+        ?.split("\n")
+        .find((line) => line.includes("deployment-smoke.mjs:"))
+        ?.trim(),
+    }),
+  );
+  process.exitCode = 1;
+} finally {
+  for (const child of children) child.kill("SIGKILL");
+  await Promise.all(
+    [...children].map((child) => once(child, "exit").catch(() => {})),
+  );
+  await close(gateway);
+  await rm(temporary, { recursive: true, force: true });
+}

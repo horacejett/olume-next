@@ -1,0 +1,18 @@
+import type { CloudAuthenticate } from "../../../services/cloud-contract.ts";
+import type { createSessions } from "./sessions.ts";
+
+/** 同宿主业务只获得当前有效的最小身份；每次调用均重验会话，不缓存 bearer。 */
+export function createCloudAuthenticate(
+  sessions: Pick<ReturnType<typeof createSessions>, "authenticate">,
+): CloudAuthenticate {
+  return async (accessToken) => {
+    const { session, account, expiresAt } = await sessions.authenticate(accessToken);
+    return {
+      ownerId: session.accountId,
+      region: account.region,
+      sessionId: session.id,
+      deviceId: session.deviceId,
+      expiresAt,
+    };
+  };
+}

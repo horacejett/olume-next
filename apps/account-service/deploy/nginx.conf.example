@@ -1,0 +1,35 @@
+# 未启用模板，放入独立 nginx http 上下文前由操作者填写域名和 TLS 文件。
+# 不引用旧生产 upstream；不得记录 URL query、请求头、正文或 upstream 响应。
+log_format olume_candidate '$request_method $status $request_time';
+limit_req_zone $binary_remote_addr zone=olume_candidate_clients:1m rate=1r/s;
+server {
+    listen 443 ssl;
+    server_name account.example.invalid;
+    ssl_certificate /absolute/new-environment/tls/fullchain.pem;
+    ssl_certificate_key /absolute/new-environment/tls/private.key;
+    access_log /var/log/nginx/olume-candidate-access.log olume_candidate;
+    # nginx 错误日志可能包含原始 request/query；此模板关闭，外层只监控状态码和进程。
+    error_log /dev/null;
+    client_max_body_size 32m;
+    client_body_timeout 30s;
+    location / {
+        limit_req zone=olume_candidate_clients burst=10 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:8787;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        # 原 Origin、Cookie、Authorization 原样通过；转发地址不作为内部限流信任源。
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_cache off;
+        proxy_ignore_client_abort off;
+        proxy_next_upstream off;
+        proxy_intercept_errors off;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 30s;
+        proxy_read_timeout 910s;
+        send_timeout 910s;
+        gzip off;
+    }
+}

@@ -6,7 +6,11 @@ import { createAccountService } from "./service.ts";
 
 async function main(): Promise<void> {
   const config = readConfig();
-  const fileStore = openFileStore(config.dataDirectory, config.storageKey, config);
+  const fileStore = openFileStore(
+    config.dataDirectory,
+    config.storageKey,
+    config,
+  );
   const gateway = createNewApiAdapter({
     baseUrl: config.gatewayUrl,
     region: config.region,
@@ -18,7 +22,12 @@ async function main(): Promise<void> {
     store: fileStore.store,
     gateway,
   });
-  const server = createAccountHttpServer({ publicUrl: config.publicUrl, handle });
+  const shutdown = new AbortController();
+  const server = createAccountHttpServer({
+    publicUrl: config.publicUrl,
+    handle,
+    shutdownSignal: shutdown.signal,
+  });
   server.on("error", () => {
     console.error("OLUME 账户服务无法监听，请检查地址和端口。");
     fileStore.close();
@@ -32,10 +41,14 @@ async function main(): Promise<void> {
     if (stopping) return;
     stopping = true;
     server.close(() => {
+      shutdown.abort();
       fileStore.close();
     });
     server.closeIdleConnections();
-    setTimeout(() => server.closeAllConnections(), 10_000).unref();
+    setTimeout(() => {
+      shutdown.abort();
+      server.closeAllConnections();
+    }, 10_000).unref();
   };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);

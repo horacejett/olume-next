@@ -684,3 +684,38 @@ async function expectFormError(response: Response, status: number, code: string)
   expect(html).toContain('role="alert"');
   expect(html).not.toContain('value="SYNTHETIC');
 }
+
+// integration：统一宿主挂载附件等 Node 模块；此前桥会先套账户正文上限。
+// 32 KiB 合成附件须交给模块，false 保持账户入口，非法 target 不得进入模块。
+it("Node 模块在读正文前接管请求，false 回退账户且非法 target 不进入模块", async () => {
+  let accountCalls = 0;
+  let moduleCalls = 0;
+  const server = createAccountHttpServer({
+    publicUrl: "http://127.0.0.1",
+    async beforeHandle(incoming, outgoing) {
+      moduleCalls++;
+      if (incoming.url !== "/module/upload") return false;
+      let bytes = 0;
+      for await (const chunk of incoming) bytes += Buffer.byteLength(chunk);
+      outgoing.writeHead(200, { "Content-Type": "application/json" });
+      outgoing.end(JSON.stringify({ bytes }));
+      return true;
+    },
+    async handle() {
+      accountCalls++;
+      return new Response("account");
+    },
+  });
+  const origin = await listen(server);
+  const uploaded = await fetch(origin + "/module/upload", {
+    method: "POST",
+    body: "x".repeat(32_768),
+  });
+  expect(uploaded.status).toBe(200);
+  expect(await uploaded.json()).toEqual({ bytes: 32_768 });
+  expect(accountCalls).toBe(0);
+  expect(await (await fetch(origin + "/healthz")).text()).toBe("account");
+  expect(accountCalls).toBe(1);
+  expect((await fetch(origin + "//invalid-target")).status).toBe(503);
+  expect(moduleCalls).toBe(2);
+});

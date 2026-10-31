@@ -1,0 +1,22 @@
+# 未启用的独立环境模板：部署者先替换路径/用户，完成隔离预检；不可覆盖旧服务。
+[Unit]
+Description=OLUME independent account service candidate
+After=network-online.target
+
+[Service]
+Type=simple
+User=olume-account-candidate
+Group=olume-account-candidate
+WorkingDirectory=/opt/olume-account-candidate/current
+ExecStart=/usr/bin/node --env-file=/etc/olume-account-candidate/account.env /opt/olume-account-candidate/current/start.mjs
+# 单实例；崩溃遗留锁需人工确认，禁止自动删锁或循环重启。
+Restart=no
+KillSignal=SIGTERM
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/olume-account-candidate
+# 无 Install 段，模板不会自行注册或启用。

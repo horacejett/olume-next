@@ -1,13 +1,15 @@
 {
   "name": "@olume/account-service",
-  "version": "0.0.7",
+  "version": "0.0.8",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
   "scripts": {
     "start": "tsx src/server.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run --root ../.. apps/account-service/src",
+    "build:release": "node scripts/build-release.mjs",
+    "smoke:deployment": "node scripts/deployment-smoke.mjs"
   },
   "dependencies": {
     "@cindy/auth-client": "workspace:*",
