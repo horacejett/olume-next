@@ -56,3 +56,4 @@ pnpm exec vitest run services/companion-cloud --maxWorkers=2
 - 将默认资料变化通知纳入同一事务，使相关房间及跨账户成员及时重取有效名称和头像。
 - 复用原桌面刷新/发布与手机HTTP/WS消费者，验证覆盖优先、无关房间隔离和冷恢复事件回放。
 - 完整伙伴云 **41文件/284项通过**，`.codex-audit/profile-projection-final.log`；之前所有群资料/对象/执行/邀请断言保持。报告所列13项专项全部包含在此全量结果中。
+- code-simplifier独立复核：changedProfileRooms在没有姓名/头像变化时提前返回，避免心跳、已读等事务无意义扫描房间；所有原断言保持，类型检查及41文件/284项再次通过（profile-projection-simplified.log）。功能提交 `9cf517891bca2651154f4e7981e7c81a7654bd1d`。
