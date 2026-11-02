@@ -145,3 +145,28 @@ macOS Node HTTP、真实磁盘、签名、ZIP、下载器和 Unix socket 实跑�
 - 根冷备适配：新增 `validatePluginMarketBackupEntries`，实际字节入口只计算大小/SHA 后复用，元数据及缺包/错 hash 拒绝有回归；不改变任何投稿或下载合同。
 
 - 独立 code-simplifier：使用 TypeScript AST 将事件记录与六个本机审核/运营动作移入 reviewActions.ts，model.ts 从 1129 行降为 902 行；七个函数的 AST 打印内容前后完全相同。移除未引用 hash helper，三个摘取文件仅清理 EOF 空行，不改上游函数体。类型检查通过；市场 **18 文件 248 项通过**（market-simplify-tests.log），固定原测试 **19 文件 299 项通过**（market-simplify-upstream.log）。功能提交 `779944d027e6dc292cbb4027681e579487fca287`，冷备元数据入口 `461d91c1350fe02a70b660337d91f1d73c42bf92`，简化单独提交。
+
+## 编译产物验收 helper
+
+新增 `services/plugin-market/deployment-smoke.mjs`，只导出两个入口，不改根 smoke/build/runtime：
+
+```js
+const saved = await preparePluginMarketRecovery({
+  fetch, request, origin, token: freshTokens.accessToken,
+  dataDir: path.join(data, 'plugin-market'), releaseDir: release, secrets,
+});
+// 主演练停机、完整备份、恢复到新目录、启动，随后重新登录：
+await verifyPluginMarketRecovery({
+  saved, fetch, request, origin, token: recoveredTokens.accessToken, secrets,
+});
+```
+
+`request(route, token, body?)` 沿用根主演练；`fetch` 沿用有界回环请求。helper 自身也限制回环 HTTP 和同源对象 URL，拒绝重定向；版本头、幂等头由有需要的端点自行设置。`dataDir` 必须是实际市场持久目录，而非账户根目录。宿主须启动审核 socket。审核命令调用 `<releaseDir>/market-review.mjs <dataDir> <0600-command-file>`，实际执行 inspect → 精确 revision approved → listing，并断言批准后仍未上架。命令文件临时创建/清理，无用户 token。仅合成静态 `ghost.json/main.js`，Node 22.22.3 自带 crc32 写规范 STORE ZIP，不执行插件代码、不依赖新增包。
+
+返回摘要包含 operationId、pluginId、releaseId、ghostId、不可变 receipt、subject、sizeBytes、sha256 及两张旧票据 URL；**仅供演练内存传递，不打印摘要或持久化票据**，完整 URL 与签名自动加入 `secrets`。恢复函数先核对旧 PUT/GET 403 和精确到期码，再以新会话读取/重试 commit、核对同一 receipt、目录、详情和新票据下载字节；返回值只含 ID/大小/SHA。
+
+本地预验 `.codex-audit/verify-market-deployment-helper.mjs` 实际编译市场模块与审核 CLI，启动 loopback HTTP，使用隔离合成身份和真实磁盘，完整 prepare→PUT→commit→CLI inspect/review/listing→download；停机复制数据后重新登录，再运行恢复检查。`market-deployment-helper.log` 为成功，合成 ZIP 401 字节；`node --check` 通过。此预验不是根 release loader/真实账户/加密 full-backup 的最终验收，根负责同 SHA 发布宿主重放。
+
+预验首次把 Unix socket 放在过深的仓库审计目录，路径超过 macOS Unix socket 上限，bind 后完整路径 chmod 返回 ENOENT；改用 `/tmp/olume-market-helper-*` 短目录后通过。根的 macOS 冷恢复临时根须保证 `plugin-market/review.sock` 完整路径不过长；不要把这个限制误记成对象或身份验证失败。本批未超范围修改审核服务。
+
+code-simplifier 已复核本 helper：包构造、HTTP、CLI、首次发布和恢复分别为短函数，没有再引入抽象或更改功能。既有市场实现未修改。
