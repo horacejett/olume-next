@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BotCapabilities, BotModelRoute, BotProfile } from '../botStore';
 import { MainViewHistoryContext, type MainViewHistory } from '@/contexts/MainViewHistoryContext';
@@ -714,14 +715,14 @@ describe('Bot settings unified autosave', () => {
     });
   });
 
-  it('saves Cindy from the settings gallery without changing the name or persona', async () => {
+  it('saves the bundled portrait from the settings gallery without changing the name or persona', async () => {
     vi.stubGlobal('Image', class { src = ''; width = 256; height = 256; decode = async () => {}; });
     const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
     const output = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,cG9ydHJhaXQ=');
     try {
       renderSettings();
       fireEvent.click(screen.getByRole('button', { name: 'bots.profile.changeAvatar' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Cindy' }));
+      fireEvent.click(screen.getByRole('button', { name: BRAND_NAME }));
       await waitFor(() => expect(mocks.chooseBotAvatar).toHaveBeenCalledWith('bot-1', 'cG9ydHJhaXQ='));
       expect(mocks.updateBotProfile).not.toHaveBeenCalled();
       expect((screen.getByLabelText('bots.nameLabel') as HTMLInputElement).value).toBe('PR steward');
@@ -736,7 +737,7 @@ describe('Bot settings unified autosave', () => {
     vi.useFakeTimers();
     renderSettings();
     fireEvent.click(screen.getByRole('button', { name: 'bots.profile.changeAvatar' }));
-    expect(screen.getByRole('button', { name: 'Cindy' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: BRAND_NAME })).toBeTruthy();
     expect(mocks.chooseBotAvatar).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'bots.guided.upload' }));
     await act(async () => {
