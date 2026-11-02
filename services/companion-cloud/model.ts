@@ -1,3 +1,4 @@
+import { ownershipTarget, transferOwnership } from "./groupOwnership.ts";
 import { changedProfileRooms } from "./profileProjection.ts";
 import {
   authorizeMemberProfile,
@@ -234,6 +235,8 @@ export function createModel(
     data: unknown,
   ) {
     event(o, `conversation:${r.id}`, type, entityId, data);
+    if (r.kind === "group" && groupMember(r, o.human.id).state !== "joined")
+      return;
     event(o, `actor:${o.human.id}`, type, entityId, {
       conversationId: r.id,
       ...object(data),
@@ -262,12 +265,14 @@ export function createModel(
           oldRoom?.kind === "group" &&
           !oldRoom.dissolved_at;
         for (const member of current.members) {
-          if (!member.foreignOwner) continue;
+          const isHost = member.actorId === host.human.id;
+          if (!member.foreignOwner && !isHost) continue;
           const justRemoved = oldMembers.some(
             (old) => old.actorId === member.actorId && old.state === "joined",
           );
           if (member.state !== "joined" && !justRemoved) continue;
-          const account = state.owners[member.foreignOwner]!;
+          if (isHost && (member.state === "joined" || !justRemoved)) continue;
+          const account = isHost ? host : state.owners[member.foreignOwner!]!;
           event(
             account,
             `actor:${account.human.id}`,
@@ -940,7 +945,10 @@ export function createModel(
             requireGroupManager(r, a, b.action === "role");
           if (parts[2] === "plans") {
             requireValue(
-              a.id === o.human.id || o.actors.some((bot) => bot.id === a.id),
+              a.id === o.human.id ||
+                o.actors.some((bot) => bot.id === a.id) ||
+                (parts.length === 4 &&
+                  ["stop", "dismiss"].includes(String(b.action))),
               501,
               "GUEST_PLANS_UNSUPPORTED",
             );
@@ -952,7 +960,25 @@ export function createModel(
             parts.length === 3 && parts[2] === "nickname" && method === "POST"
               ? authorizeMemberProfile(state, o, r, caller, b)
               : undefined;
+          const transferTarget =
+            parts.length === 3 && parts[2] === "transfer" && method === "POST"
+              ? ownershipTarget(state, o, r, a, b)
+              : undefined;
           return once(o, a, route, b, () => {
+            if (transferTarget) {
+              const result = transferOwnership(
+                r,
+                a,
+                transferTarget,
+                ctx.principal.region,
+                readAccountAuthorization,
+                new Date(now()).toISOString(),
+              );
+              groupRounds.maintain(o, r);
+              plans.maintain(o, r);
+              notice(o, r, "conversation.updated", r.id, result);
+              return result;
+            }
             if (profileMember) {
               if (
                 updateMemberProfile(
@@ -1108,7 +1134,34 @@ export function createModel(
               const target = r.members.some((m) => m.actorId === b.actorId)
                 ? memberIdentity(state, o, r, text(b.actorId)).actor
                 : ownedActor(o, text(b.actorId));
+              const joined = new Set(roomMemberIds(o, r));
               const changed = changeGroupMember(o, r, a, b, target);
+              if (target.kind === "human" && changed.state !== "joined") {
+                const departed = new Set(
+                  r.members
+                    .filter(
+                      (m) => joined.has(m.actorId) && m.state !== "joined",
+                    )
+                    .map((m) => m.actorId),
+                );
+                for (const round of r.rounds)
+                  if (
+                    departed.has(
+                      r.messages.find((m) => m.id === round.sourceId)!.authorId,
+                    ) ||
+                    round.botIds.some((id) => departed.has(id))
+                  )
+                    groupRounds.cancel(o, r, round);
+                for (const plan of planRows(r))
+                  if (
+                    departed.has(plan.creator_id) ||
+                    plan.steps.some((step) => departed.has(step.botId))
+                  )
+                    plans.stop(o, r, plan);
+                for (const invite of r.invitations ?? [])
+                  if (departed.has(invite.inviterId))
+                    invite.revokedAt ??= new Date(now()).toISOString();
+              }
               groupRounds.maintain(o, r);
               plans.maintain(o, r);
               notice(o, r, "membership.changed", changed.actorId, {});
@@ -1787,6 +1840,7 @@ export function createModel(
     const hasMore = batch.changes.length > page.length;
     return {
       cursor: hasMore ? page.at(-1)!.seq : batch.cursor,
+      head: batch.cursor,
       changes: page,
       hasMore,
     };
@@ -1893,7 +1947,10 @@ export function createModel(
           () => {
             const joined = joinInvitation(r, invite, a, ctx.principal);
             if (joined) {
-              const proof = guestAuthorization.capture(state, o, r, a.id);
+              const proof =
+                a.id === o.human.id
+                  ? undefined
+                  : guestAuthorization.capture(state, o, r, a.id);
               const source = append(
                 o,
                 r,
