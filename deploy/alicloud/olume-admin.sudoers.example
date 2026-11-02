@@ -1,0 +1,17 @@
+# 候选；需 sudo >= 1.9.10，安装前及全局安装后均运行 visudo -c。
+# helper 必须 root:root 0755，父目录与 Python/标准库不得由 olume-admin 修改。
+Cmnd_Alias OLUME_ADMIN = /usr/local/sbin/olume-admin status olume-cloud, \
+    /usr/local/sbin/olume-admin start olume-cloud, \
+    /usr/local/sbin/olume-admin restart olume-cloud, \
+    /usr/local/sbin/olume-admin stop olume-cloud, \
+    /usr/local/sbin/olume-admin status olume-turnserver, \
+    /usr/local/sbin/olume-admin start olume-turnserver, \
+    /usr/local/sbin/olume-admin restart olume-turnserver, \
+    /usr/local/sbin/olume-admin stop olume-turnserver, \
+    /usr/local/sbin/olume-admin status olume-turn-firewall, \
+    /usr/local/sbin/olume-admin nginx-test, \
+    /usr/local/sbin/olume-admin nginx-reload, \
+    /usr/local/sbin/olume-admin ^activate-cloud [A-Za-z0-9][A-Za-z0-9._-]{0,95}$
+Defaults!OLUME_ADMIN env_reset, secure_path="/usr/sbin:/usr/bin:/sbin:/bin"
+olume-admin ALL=(root) NOPASSWD: NOSETENV: OLUME_ADMIN
+# 不包含通用 systemctl、解释器、shell、编辑器、cp/chown、发布脚本或 root restore。
