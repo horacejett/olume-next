@@ -1,6 +1,6 @@
 # 专项会话与交接入口
 
-**2026-11-03 03:12接续**：client44整合个人投稿与CN端点，类型/定向/源码构建通过；cloud26已部署并公网小包待审/撤回验收，市场九条管理委派/128MiB代理待管理员答复。A独立验证 adapted Host→cloud HTTP丢回执恢复；C开发SkillHub目录读写/发布/审核合同；D接群分工与自动接续。B额度停止；总控独占共享文案/版本/宿主/部署。手机原生持续暂缓。详见[投稿整合](iterations/plugin-contributions.md)。
+**2026-11-03 03:12接续**：client44整合个人投稿与CN端点，类型/定向/源码构建通过；cloud26已部署并公网小包待审/撤回验收，市场九条管理委派/128MiB代理待管理员答复。A已验证 adapted Host→cloud HTTP丢回执恢复3/3，根复跑通过，继续OAuth broker；C开发SkillHub目录读写/发布/审核合同；D接群分工与自动接续。B额度停止；总控独占共享文案/版本/宿主/部署。手机原生持续暂缓。详见[投稿整合](iterations/plugin-contributions.md)。
 
 **2026-11-03 02:20接续**：cloud24 @816bd6b49已同SHA macOS/Ubuntu完整冷恢复后部署并公网复验，issuer/membership兼容已上线，Connection无组织authority继续关闭。客户端43正在收尾D9e316f7a7的群内能力路由；D已转固定v121完整个人投稿入口及未知提交恢复，C继续市场上传/审核/目录/下载/冷恢复，A独立审阅C的到期竞态与恢复边界。B额度停止。总控串行runtime/备份/公共文档与部署，手机原生继续暂缓。
 

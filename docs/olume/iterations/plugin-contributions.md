@@ -45,7 +45,7 @@
 
 ## 差异、回退和下一步
 
-1. 真实 adapted Host→cloud HTTP 的独立合成审核正在A专项进行，结果收口前不写成整体端到端完成。
+1. 独立 adapted Host→cloud HTTP 合成审核已完成，3项通过；根重复运行亦3/3通过，说明见下节。真实应用/公网整链仍未验，不能写成整体端到端完成。
 2. 管理工具/128MiB代理安装后核验固定文件所有权、sudo允许/拒绝、精确发布批准和代理配置。后续发布会关闭不匹配的管理CLI，不能用可写发布目录绕过root批准。
 3. 公网上架仍无实际社区内容，未用真实用户发布、真实模型、手机或Electron；APNs、模型网关、组织发证的真实依赖未解决。C继续SkillHub，D继续群分工/自动接续。
 4. 客户端回退须整批撤销实现及CN端点，同时保留服务端已提交版本/审核决定；不能靠清本地pending或恢复旧客户端撤销远端事实。旧生产与原生手机身份继续隔离。
@@ -53,3 +53,13 @@
 ## 根收尾检查（03:12）
 
 maker-shared exec tsc --noEmit通过，随包resolver测试5/5（包含CN插件自有端点、Global空、无网络/CDN/旧缓存访问）；两处真实TapDB禁用入口2/2。品牌同步/文档合同18/18通过，hygiene以origin/codex/olume-foundation为可信基准通过（363文件），未提高基线。正式文档与CHANGELOG同步；首次校验失败原因如上保留。
+
+## 独立 Host × 实际云 HTTP 收口（03:21）
+
+A候选2befce8fb/5d4a2d13d已合入云仓596a961b5/b2324476a；正式证据与可运行夹具在云仓docs/upstream-parity/adapted-host-review-2026-11-03.md。固定D708de4327与cloud26/aadb8983c实际Host/API/prepared/包快照/上传器/云账户与持久层走loopback TLS，生产HTTPS上传路径、正常CA校验；Electron壳、登录容器和安装器实例为合成边界。
+
+3/3通过：可信discovery把真实签发JWT的accountId sub映射到membership；旧声明只refresh一次；JWT自报marker不能在未声明discovery下选择兼容分支。第一项还执行commit落盘后丢响应、云runtime关闭/重开、Host模块重载、重新PKCE、变更内容拒绝旧回执与同内容不同ZIP时间戳恢复：prepare/PUT/commit各1次，回执和原包sha完全一致。根在03:21以相同固定源码复跑3/3，7.74秒。
+
+根d5f35eb73的Host/API/prepared/exportGhostPackage/serverApiClient/putObject六文件散列与审阅对象完全相同。首次夹具重复打包Undici导致跨实例invalid onError method，统一已装依赖后通过，未改产品上传器。严格类型检查通过；没有新的生产上传、用户数据、Electron或手机验收。
+
+客户端0.0.44产品提交d5f35eb73fd5c3fbb1493ba7deed2cf8c183f9da已精确核验GitHub；市场root委派/128MiB代理仍未安装，保持线上26。后续C的SkillHub预审已发现待审元数据提前进入公共目录，反例确认、修复中且未部署；A转OAuth合同，D继续群分工。
