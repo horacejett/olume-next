@@ -1,0 +1,99 @@
+diff --git a/src/apps/uclient/uclient.c b/src/apps/uclient/uclient.c
+--- a/src/apps/uclient/uclient.c
++++ b/src/apps/uclient/uclient.c
+@@ -1312,6 +1312,73 @@
+   }
+ }
+
++/* OLUME：TLS是字节流，record不等于TURN帧。缓存绑定SSL生命周期，只服务单线程验收profile。 */
++static void olume_tls_frames_free(void *parent, void *ptr, CRYPTO_EX_DATA *data, int index, long argl, void *argp) {
++  UNUSED_ARG(parent);
++  UNUSED_ARG(data);
++  UNUSED_ARG(index);
++  UNUSED_ARG(argl);
++  UNUSED_ARG(argp);
++  free(ptr);
++}
++
++static int olume_tls_recv_frame(app_ur_conn_info *connection, stun_buffer *message, bool sync) {
++  static int buffer_index = -1;
++  if (buffer_index < 0) buffer_index = SSL_get_ex_new_index(0, NULL, NULL, NULL, olume_tls_frames_free);
++  if (buffer_index < 0) return -1;
++  SSL *ssl = connection->ssl;
++  stun_buffer *pending = SSL_get_ex_data(ssl, buffer_index);
++  if (!pending) {
++    pending = calloc(1, sizeof(*pending));
++    if (!pending) return -1;
++    if (SSL_set_ex_data(ssl, buffer_index, pending) != 1) { free(pending); return -1; }
++  }
++  struct timeval started, now;
++  gettimeofday(&started, NULL);
++  for (;;) {
++    size_t application_length = 0;
++    const int frame_length = stun_get_message_len_str(pending->buf, pending->len, 1, &application_length);
++    if (frame_length > 0) {
++      memcpy(message->buf, pending->buf, application_length);
++      message->len = application_length;
++      pending->len -= (size_t)frame_length;
++      memmove(pending->buf, pending->buf + frame_length, pending->len);
++      return (int)application_length;
++    }
++    /* 头部先限制类型和总长度，完整帧仍由官方解码器判定；不无限缓存畸形输入。 */
++    if (pending->len >= 4) {
++      const unsigned int prefix = pending->buf[0] & 0xc0u;
++      const size_t body = ((size_t)pending->buf[2] << 8) | pending->buf[3];
++      const size_t expected = prefix == 0x40u ? ((body + 7u) & ~(size_t)3) : body + STUN_HEADER_LENGTH;
++      if ((prefix != 0 && prefix != 0x40u) || (!prefix && (body & 3u)) ||
++          expected > sizeof(pending->buf) || pending->len >= expected) goto failed;
++    }
++    if (pending->len == sizeof(pending->buf) || SSL_get_shutdown(ssl)) goto failed;
++    /* 先读OpenSSL已有字节，再考虑fd可读；不能让SSL内部待处理record等待新内核事件。 */
++    ERR_clear_error();
++    const int received = SSL_read(ssl, pending->buf + pending->len, (int)(sizeof(pending->buf) - pending->len));
++    if (received > 0) {
++      pending->len += (size_t)received;
++      continue;
++    }
++    const int error = SSL_get_error(ssl, received);
++    if (error != SSL_ERROR_WANT_READ && error != SSL_ERROR_WANT_WRITE) goto failed;
++    if (!sync) return 0;
++    gettimeofday(&now, NULL);
++    if (now.tv_sec - started.tv_sec >= 3 || connection->fd < 0 || connection->fd >= FD_SETSIZE) goto failed;
++    fd_set descriptors;
++    FD_ZERO(&descriptors);
++    FD_SET(connection->fd, &descriptors);
++    struct timeval timeout = {1, 0};
++    const int ready = select(connection->fd + 1, error == SSL_ERROR_WANT_READ ? &descriptors : NULL,
++                             error == SSL_ERROR_WANT_WRITE ? &descriptors : NULL, NULL, &timeout);
++    if (ready < 0 && !socket_eintr()) goto failed;
++  }
++failed:
++  connection->broken = true;
++  return -1;
++}
++
+ int recv_buffer(app_ur_conn_info *clnet_info, stun_buffer *message, bool sync, bool data_connection,
+                 app_tcp_conn_info *atc, stun_buffer *request_message) {
+
+@@ -1441,6 +1508,12 @@
+
+   } else if (use_secure && use_tcp && ssl && !(clnet_info->broken)) {
+
++    /* 原验收profile只用TURN控制连接；TCP relay/原默认CLI保持原路径。 */
++    if (olume_public_probe && !atc) {
++      rc = olume_tls_recv_frame(clnet_info, message, sync);
++      goto received_frame;
++    }
++
+     /* TLS*/
+
+     bool message_received = false;
+@@ -1570,7 +1643,8 @@
+     }
+   }
+
++received_frame:
+   if (rc > 0) {
+     if (request_message) {
+
+       stun_tid recv_tid;
