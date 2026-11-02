@@ -15,6 +15,7 @@ import { activeOwnerScopeKey, getActiveAppSession, isAppSessionBoundaryPending }
 import { getAuthState } from '../authManager.js';
 import { getClientEndpoint } from '../clientEndpointsService.js';
 import { serverApiFetch } from '../serverApiClient.js';
+import { invitationLinkApp } from '../../shared/invitationApp.js';
 import type { IpcErrorCode } from '../../shared/ipc-errors.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 
@@ -186,8 +187,7 @@ export async function fetchIdentityCard(purpose: IdentityCardPurpose, nonce: str
 
 /** 链接里给手机网页选用的 App scheme 与本机构建身份一致。 */
 export function providerShareLinkApp(): SharedTaskInvitationApp {
-  const region = import.meta.env.VITE_CINDY_AUTH_REGION;
-  return region === 'cn' ? 'cindycn' : region === 'dev' ? 'cindydev' : 'cindy';
+  return invitationLinkApp();
 }
 
 export function providerShareLinkFor(invitation: string): string {

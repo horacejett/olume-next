@@ -228,6 +228,9 @@
     "closeAllDescription": "모든 게스트의 접근이 차단됩니다. 작업 기록은 유지됩니다."
   },
   "providerShare": {
+    "owned": {
+      "title": "내가 공유한 제공자"
+    },
     "modelAccess": {
       "title": "원격 호출을 허용할 모델",
       "description": "원격 사용만 제한하며 로컬 사용에는 영향이 없습니다. 저장 후 작업 생성, 모델 변경, 다음 메시지 전송 시 적용됩니다.",
@@ -557,6 +560,35 @@
       "updated": "업데이트: {{time}}",
       "usageTitle": "사용량 세부 정보",
       "allowUsageDescription": "켜면 이 공유 제공자의 모든 사용자가 공유자와 다른 모든 사용자의 표시 이름 및 과거 사용량 상세 내역을 볼 수 있습니다."
+    },
+    "memberBudget": {
+      "recommended": "추천 모델",
+      "none": "추천하지 않음",
+      "unavailable": "사용량 데이터를 가져올 수 없음",
+      "title": "개인 모델 사용 비율",
+      "chooseModels": "모델 선택",
+      "used": "현재 비율 {{percent}}%",
+      "addGroup": "모델 한도 추가",
+      "remove": "삭제",
+      "removeGroup": "모델 한도 {{index}} 삭제",
+      "invalid": "모델을 선택하고 1~100% 사이의 정수 비율을 입력하세요.",
+      "yourBudget": "내 모델 사용 비율 상한",
+      "progress": "현재 {{used}}% · 상한 {{limit}}%",
+      "paused": "이 모델이 중지되었습니다. 사용 가능한 다른 모델을 선택하세요.",
+      "recommendation": "추천: {{model}}",
+      "unsupported": "이 제공자 그룹은 아직 모델 사용 비율 제한을 지원하지 않습니다.",
+      "basis": "최근 7일(오늘 포함) · 캐시 제외 입력＋출력 토큰",
+      "maxPercent": "개인 사용량 중 최대 비율",
+      "empty": "기록된 사용량 없음",
+      "recorded": "기록된 사용량",
+      "enable": "모델 사용 비율 제한 활성화",
+      "active": "활성화됨",
+      "draft": "초안 · 비활성화",
+      "window": "집계 기간: {{start}} — {{end}}",
+      "draftExceeded": "현재 기록이 상한에 도달했습니다. 초안은 요청을 차단하지 않습니다.",
+      "pausedOnSave": "제한을 활성화하여 저장하면 이 모델의 새 요청이 중지됩니다.",
+      "enforcement": "이후 메시지에 적용됩니다. 진행 중인 사용량은 한도를 넘을 수 있습니다.",
+      "modelUnavailable": "모델을 사용할 수 없음"
     }
   },
   "providerGroup": {
@@ -734,6 +766,8 @@
     },
     "rebalance": {
       "title": "{{label}}(으)로 바꿔서 계속할까요?",
+      "fallbackTitle": "요약으로 {{label}}에서 계속할까요?",
+      "fallbackDescription": "기존 대화를 완전히 복원하지 못했습니다. 요약에는 이전 세부 사항과 도구 결과가 누락될 수 있습니다. 취소하면 원래 컴퓨터에서 전송합니다.",
       "description": "각 계정의 할당량을 고르게 쓰기 위해 이 메시지는 {{label}}에서 보내는 것을 권장합니다({{quota}}). 최근 몇 번의 대화와 요약은 이어지지만, 그 이전의 세부 내용은 빠질 수 있습니다.",
       "quota": "{{left}}% 남음",
       "quotaReset": "{{left}}% 남음 · {{reset}}",
@@ -12178,6 +12212,7 @@
         "toggleHint": "인계 내용 보기",
         "handoffTitle": "인계 내용——전환 시 새 엔진에 전송된 컨텍스트 요약(대화 기록에 포함되지 않으며 여기에서만 표시)",
         "handoffTitleEnglishSource": "인계 내용——전환 시 새 엔진에 전송된 컨텍스트 요약. 원문은 영어(대화 기록에 포함되지 않으며 여기에서만 표시)",
+        "fallbackBadge": "요약으로 이어감",
         "resumedBadge": "세션 재개됨",
         "relocatedHere": "이제 Agent가 이 컴퓨터에서 실행됩니다",
         "relocatedTo": "이제 Agent가 {{device}}에서 실행됩니다",
@@ -12425,6 +12460,7 @@
       "REMOTE_WORKDIR_UNAVAILABLE": "원격 작업 디렉터리를 지금 사용할 수 없습니다. 그 컴퓨터에 폴더가 아직 있는지 확인한 뒤 다시 시도하세요.",
       "REMOTE_OPTIMISTIC_SESSION_STATE_UNAVAILABLE": "컴퓨터에서 이 메시지가 이미 전송됐는지 아직 확인할 수 없습니다. 잠시 후 다시 시도하고, 같은 메시지를 중복으로 보내지 마세요.",
       "REMOTE_AGENT_UNAVAILABLE": "Agent를 실행하는 컴퓨터에 연결할 수 없습니다. 그 컴퓨터가 온라인이고 원격 제어를 허용하는지 확인한 뒤 다시 시도하세요.",
+      "REMOTE_AGENT_FORK_FAILED": "Agent를 실행하는 컴퓨터에서 여기서 새 세션을 시작하지 못했습니다. 다시 시도하거나 다른 메시지로 시도해 주세요.",
       "REMOTE_AGENT_PEER_TOO_OLD": "상대 컴퓨터의 {{appName}} 버전이 오래되어 이 작업을 지원하지 않습니다. 먼저 그 컴퓨터에서 {{appName}}를 업데이트하세요.",
       "REMOTE_AGENT_EXPIRED": "이 세션은 Agent를 실행하는 컴퓨터에서 이미 종료되었습니다. 다시 보내 주세요.",
       "REMOTE_AGENT_NOT_FOUND": "이 세션은 Agent를 실행하는 컴퓨터에서 이미 종료되었습니다. 다시 보내 주세요.",
@@ -17196,5 +17232,12 @@
     "avatarUnavailable": "아바타 변경 및 삭제는 아직 지원되지 않습니다.",
     "avatarPresetOnly": "갤러리에서 아바타를 선택할 수 있습니다. 이미지 업로드와 아바타 삭제는 아직 지원되지 않습니다.",
     "displayNameSync": "표시 이름을 계정 서비스에 저장하면 다른 기기에도 동기화됩니다."
+  },
+  "subscriptionFastPolicy": {
+    "label": "Fast 허용",
+    "providerHint": "끄면 이 구독 계정의 본인 및 공유 작업이 일반 속도로 실행됩니다. Ultrafast에도 적용됩니다.",
+    "groupHint": "끄면 이 그룹을 통해 실행하는 모든 작업이 일반 속도로 실행됩니다. Ultrafast에도 적용됩니다.",
+    "pending": "일부 컴퓨터가 설정을 확인하지 않았습니다. 연결을 유지하고 이 설정을 지원하지 않는 그룹 컴퓨터를 업데이트하세요.",
+    "saveFailed": "설정은 저장되었을 수 있지만 일부 실행 중인 작업이 일반 속도 전환을 확인하지 않았습니다. 연결을 확인한 후 다시 시도하세요."
   }
 }

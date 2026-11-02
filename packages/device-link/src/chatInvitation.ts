@@ -7,7 +7,6 @@
  */
 export const CHAT_INVITATION_PATH = '/chat-invite/join';
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
-const CUSTOM_SCHEME_PREFIX = 'cindy://chat-invite/';
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /**
@@ -15,12 +14,14 @@ const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
  * link in shared text. Anything else (query, user info, extra fragment segments, unknown
  * app hint, other schemes, several invitation links) is null.
  */
-export function parseChatInvitationToken(input: string): string | null {
+export function parseChatInvitationToken(input: string, schemes: readonly string[] = ['cindy']): string | null {
   if (typeof input !== 'string' || input.length > 8192) return null;
   const text = input.trim();
   if (TOKEN.test(text)) return text;
-  if (text.startsWith(CUSTOM_SCHEME_PREFIX)) {
-    const token = text.slice(CUSTOM_SCHEME_PREFIX.length);
+  // 产品入口显式传入自己注册的 scheme；默认保留上游共享合同。
+  const prefix = schemes.map(scheme => `${scheme}://chat-invite/`).find(value => text.startsWith(value));
+  if (prefix) {
+    const token = text.slice(prefix.length);
     return TOKEN.test(token) ? token : null;
   }
   // Trailing sentence punctuation is not part of a link; it can never complete a token.
@@ -36,7 +37,7 @@ export function parseChatInvitationToken(input: string): string | null {
     if (url.username || url.password || url.search) return null;
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK.has(url.hostname))) return null;
     const [token, hint, extra] = url.hash.slice(1).split('?');
-    if (extra !== undefined || (hint !== undefined && !/^app=(cindy|cindycn|cindydev)$/.test(hint))) return null;
+    if (extra !== undefined || (hint !== undefined && !/^app=(cindy|cindycn|cindydev|olume|olumecn|olumedev)$/.test(hint))) return null;
     return TOKEN.test(token) ? token : null;
   } catch {
     return null;

@@ -228,6 +228,9 @@
     "closeAllDescription": "所有訪客將無法繼續存取，任務記錄保留。"
   },
   "providerShare": {
+    "owned": {
+      "title": "我分享的供應商"
+    },
     "modelAccess": {
       "title": "允許遠端呼叫的模型",
       "description": "僅限制遠端呼叫，不影響本機使用。儲存後，建立任務、切換模型及傳送下一輪訊息時生效。",
@@ -557,6 +560,35 @@
       "updated": "更新於 {{time}}",
       "usageTitle": "用量明細",
       "allowUsageDescription": "開啟後，此分享的所有使用者都能查看分享者及其他所有使用者的暱稱和歷史用量明細。"
+    },
+    "memberBudget": {
+      "recommended": "推薦模型",
+      "none": "不指定",
+      "unavailable": "用量資料無法取得",
+      "title": "個人模型占比",
+      "chooseModels": "選擇模型",
+      "used": "目前占比 {{percent}}%",
+      "addGroup": "新增模型上限",
+      "remove": "移除",
+      "removeGroup": "移除第 {{index}} 條上限",
+      "invalid": "請選擇模型，並填寫 1–100% 的整數占比。",
+      "yourBudget": "我的模型占比上限",
+      "progress": "目前占比 {{used}}% · 上限 {{limit}}%",
+      "paused": "此模型已暫停，請選擇其他可用模型。",
+      "recommendation": "推薦使用 {{model}}",
+      "unsupported": "此供應商群組暫不支援模型占比限制。",
+      "basis": "近 7 個自然日 · 輸入＋輸出 token，不含快取",
+      "maxPercent": "占個人用量的上限",
+      "empty": "尚無用量資料",
+      "recorded": "已記錄用量",
+      "enable": "啟用模型占比限制",
+      "active": "已啟用",
+      "draft": "草稿 · 未啟用",
+      "window": "統計日期：{{start}} — {{end}}",
+      "draftExceeded": "依目前記錄已達上限；草稿尚未啟用，不會攔截。",
+      "pausedOnSave": "儲存並啟用後，將暫停此模型的新請求。",
+      "enforcement": "對後續訊息生效；已開始的用量可能超過上限。",
+      "modelUnavailable": "模型無法使用"
     }
   },
   "providerGroup": {
@@ -734,6 +766,8 @@
     },
     "rebalance": {
       "title": "換到 {{label}} 繼續？",
+      "fallbackTitle": "用摘要換到 {{label}} 繼續？",
+      "fallbackDescription": "無法完整接續原來的對話。使用摘要繼續可能遺漏早期細節和工具結果；取消則留在原電腦傳送。",
       "description": "為了平均用完各帳號的配額，建議這則訊息換到 {{label}} 傳送（{{quota}}）。換過去會帶上最近幾輪對話和摘要，更早的細節可能記不全。",
       "quota": "還剩 {{left}}%",
       "quotaReset": "還剩 {{left}}%，{{reset}}",
@@ -12177,6 +12211,7 @@
         "toggleHint": "檢視交接內容",
         "handoffTitle": "交接內容——切換時傳送給新引擎的上下文摘要(不計入對話記錄，僅在此展示)",
         "handoffTitleEnglishSource": "交接內容——切換時傳送給新引擎的上下文摘要，原文為英文(不計入對話記錄，僅在此展示)",
+        "fallbackBadge": "已用摘要接續",
         "resumedBadge": "已續接原任務",
         "relocatedHere": "Agent 已改到這台電腦上執行",
         "relocatedTo": "Agent 已改到 {{device}} 上執行",
@@ -12424,6 +12459,7 @@
       "REMOTE_WORKDIR_UNAVAILABLE": "遠端工作目錄現在無法使用。請確認那台電腦上的目錄還在，然後重試。",
       "REMOTE_OPTIMISTIC_SESSION_STATE_UNAVAILABLE": "電腦端暫時無法確認這則訊息是否已經送出。請稍後再試，不要重複傳送同一則。",
       "REMOTE_AGENT_UNAVAILABLE": "暫時連不上執行 Agent 的電腦。確認那臺電腦在線並允許遠端控制後重試。",
+      "REMOTE_AGENT_FORK_FAILED": "執行 Agent 的電腦沒能從這裡開啟新任務。請重試，或換一則訊息再試。",
       "REMOTE_AGENT_PEER_TOO_OLD": "那臺電腦上的 {{appName}} 版本過舊，暫不支援此操作。請先在那臺電腦上更新 {{appName}}。",
       "REMOTE_AGENT_EXPIRED": "這個任務在執行 Agent 的電腦上已經結束。請重新傳送。",
       "REMOTE_AGENT_NOT_FOUND": "這個任務在執行 Agent 的電腦上已經結束。請重新傳送。",
@@ -17196,5 +17232,12 @@
     "avatarUnavailable": "暫不支援更換或清除頭像。",
     "avatarPresetOnly": "可從頭像庫選擇。暫不支援上傳圖片或清除頭像。",
     "displayNameSync": "顯示名稱儲存至帳戶服務後，會同步到你的其他裝置。"
+  },
+  "subscriptionFastPolicy": {
+    "label": "允許使用 Fast",
+    "providerHint": "關閉後，此訂閱帳號使用普通模式，包括自己使用和分享使用。也適用於 Ultrafast。",
+    "groupHint": "關閉後，經此組執行的任務使用普通模式，也適用於 Ultrafast。",
+    "pending": "部分電腦尚未確認設定。請保持連線，並更新不支援此設定的組內電腦。",
+    "saveFailed": "設定可能已儲存，但執行中的任務尚未全部確認切換為普通模式。請檢查連線後重試。"
   }
 }

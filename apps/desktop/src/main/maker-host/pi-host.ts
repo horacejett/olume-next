@@ -3,7 +3,7 @@ import { listCindyManagedSkills } from './managed-skills.js';
 import { scanLocalCustomizations } from '../skillhub/customizationScanHost';
 import { resolveCompanionRuntimeEnvironment } from '../bot-import/runtime.js';
 import { readCachedGenericOAuthAccessToken } from './generic-oauth.js';
-import { providerPresetModelRecord, providerModelAdapterId } from '@cindy/model-providers';
+import { providerPresetModelRecord, providerModelAdapterId, providerBaseUrlForApi } from '@cindy/model-providers';
 import { mergeByokNativeConfigs } from '../model-access/byokProvider.js';
 import { readDisabledSkillPaths } from '../skillhub/activationPreferences';
 import { subscriptionAccountKind, subscriptionAccountState, isXaiSubscriptionProviderId } from './subscription-account-auth.js';
@@ -181,11 +181,13 @@ const PI_NATIVE_APIS = new Set<PiNativeApi>([
  * authenticated loopback proxy replaces it with the real host-owned token and
  * account id before forwarding upstream.
  */
-function piOpenaiProxyPlaceholderJwt(): string {
+function piOpenaiProxyPlaceholderJwt(providerId = 'openai'): string {
   const encode = (value: unknown): string =>
     Buffer.from(JSON.stringify(value)).toString('base64url');
   return `${encode({ alg: 'none', typ: 'JWT' })}.${encode({
-    'https://api.openai.com/auth': { chatgpt_account_id: 'cindy-pi-proxy' },
+    // Pi caches sockets by native session + account id, without comparing headers.
+    // Separate logical accounts must therefore have separate placeholder identities.
+    'https://api.openai.com/auth': { chatgpt_account_id: providerId === 'openai' ? 'cindy-pi-proxy' : `cindy-pi-proxy:${providerId}` },
   })}.`;
 }
 
@@ -724,8 +726,12 @@ export function buildPiSubscriptionNativeProviders(
       retainedProviderId === account.id ? retainedOpenAiModel : null,
     ).providers.find((provider) => provider.sourceProviderId === brand);
     if (!projected) continue;
+    const openaiKeyEnv = brand === 'openai'
+      ? `CINDY_PI_KEY_OPENAI_PROXY_${Buffer.from(account.id).toString('hex').toUpperCase()}` : undefined;
+    if (openaiKeyEnv) env[openaiKeyEnv] = piOpenaiProxyPlaceholderJwt(account.id);
     providers.push({
       ...projected,
+      ...(openaiKeyEnv ? { apiKeyEnvVar: openaiKeyEnv } : {}),
       id: `${brand === 'openai' ? 'openai-codex' : brand}-${account.id}`,
       sourceProviderId: account.id,
       name: account.name,
@@ -1423,12 +1429,27 @@ export function buildPiNativeProvidersFromConfigs(
         const explicitRouteApi = explicitRoute
           ? wireProtocolToPiApi(explicitRoute.wireProtocol)
           : undefined;
-        // bundled/official rows may lend protocol-compatible capabilities, but never routing.
+        // Bundled/official rows may lend protocol-compatible capabilities, but never routing.
         // A same-origin URL is not the same endpoint: replacing /proxy/v1 with /v1 can bypass
-        // the user's proxy. Only the model's own explicit route may create a model-level baseUrl.
+        // the user's proxy. Keep explicit model routes, except for protocol-specific SDK roots:
+        // Google uses /v1beta instead of its discovery /v1beta/openai path, while Anthropic
+        // appends /v1/messages and needs an inherited trailing /v1 removed.
+        const nativeGoogleBaseUrl =
+          modelApi === 'google-generative-ai' && !m.route?.requestPath && !rt.requestPath
+            ? providerBaseUrlForApi(rt.baseUrl, modelApi) : undefined;
+        const inheritedAnthropicBaseUrl = explicitRoute?.baseUrl ?? rt.baseUrl;
+        const nativeAnthropicBaseUrl =
+          authMethod !== 'oauth' &&
+          modelApi === 'anthropic-messages' &&
+          !m.route?.requestPath && !rt.requestPath &&
+          (!m.route || m.route.baseUrl === rt.baseUrl) &&
+          /\/v1\/?$/.test(inheritedAnthropicBaseUrl)
+            ? inheritedAnthropicBaseUrl.replace(/\/v1\/?$/, '')
+            : undefined;
         const modelBaseUrl =
-          m.api && m.route ? m.route.baseUrl :
-          m.route && explicitRouteApi === modelApi ? explicitRoute?.baseUrl : undefined;
+          nativeAnthropicBaseUrl ??
+          (m.api && m.route ? m.route.baseUrl :
+            m.route && explicitRouteApi === modelApi ? explicitRoute?.baseUrl : nativeGoogleBaseUrl);
         const spec = {
           id: m.id,
           ...(authMethod === 'oauth' ? { cacheIdentityBaseUrl: modelBaseUrl ?? rt.baseUrl } : {}),

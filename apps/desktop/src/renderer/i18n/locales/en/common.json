@@ -228,6 +228,9 @@
     "closeAllDescription": "Guests will lose access. Task history is kept."
   },
   "providerShare": {
+    "owned": {
+      "title": "Providers I Share"
+    },
     "modelAccess": {
       "title": "Models allowed for remote use",
       "description": "Only limits remote use. Local use is unchanged. Saved changes apply when creating a task, switching models, or sending the next message.",
@@ -561,6 +564,35 @@
       "updated": "Updated {{time}}",
       "usageTitle": "Usage Details",
       "allowUsageDescription": "When enabled, everyone using this shared provider can view the sharer's and every other user's display names and detailed usage history."
+    },
+    "memberBudget": {
+      "recommended": "Recommended model",
+      "none": "No recommendation",
+      "unavailable": "Usage data unavailable",
+      "title": "Personal model share",
+      "chooseModels": "Choose a model",
+      "used": "Current share {{percent}}%",
+      "addGroup": "Add model limit",
+      "remove": "Remove",
+      "removeGroup": "Remove model limit {{index}}",
+      "invalid": "Choose a model and a whole-number share from 1 to 100%.",
+      "yourBudget": "My model share limits",
+      "progress": "Current share {{used}}% · limit {{limit}}%",
+      "paused": "This model is paused. Choose another available model.",
+      "recommendation": "Recommended: {{model}}",
+      "unsupported": "Model share limits are not yet supported for this provider group.",
+      "basis": "Last 7 calendar days · input + output tokens, excluding cache",
+      "maxPercent": "Maximum share of personal usage",
+      "empty": "No usage recorded",
+      "recorded": "Recorded usage",
+      "enable": "Enable model share limits",
+      "active": "Enabled",
+      "draft": "Draft · disabled",
+      "window": "Date range: {{start}} — {{end}}",
+      "draftExceeded": "Current records meet the limit. This draft does not block requests.",
+      "pausedOnSave": "Saving with limits enabled will pause new requests for this model.",
+      "enforcement": "Applies to subsequent messages. Usage already in progress may exceed the limit.",
+      "modelUnavailable": "Model unavailable"
     }
   },
   "providerGroup": {
@@ -744,6 +776,8 @@
     },
     "rebalance": {
       "title": "Continue on {{label}}?",
+      "fallbackTitle": "Continue on {{label}} with a summary?",
+      "fallbackDescription": "The original conversation could not be fully restored. A summary may omit earlier details and tool results. Cancel to send on the original computer.",
       "description": "To use every account’s quota evenly, send this message from {{label}} ({{quota}}). The last few messages and a summary carry over; older details may be lost.",
       "quota": "{{left}}% left",
       "quotaReset": "{{left}}% left · {{reset}}",
@@ -12217,6 +12251,7 @@
         "toggleHint": "View handoff context",
         "handoffTitle": "Handoff — the context summary sent to the new engine at switch time (not part of the chat transcript; shown only here)",
         "handoffTitleEnglishSource": "Handoff — the context summary sent to the new engine at switch time (not part of the chat transcript; shown only here)",
+        "fallbackBadge": "Continued from summary",
         "resumedBadge": "session resumed",
         "relocatedHere": "Agent now runs on this computer",
         "relocatedTo": "Agent now runs on {{device}}",
@@ -12464,6 +12499,7 @@
       "REMOTE_WORKDIR_UNAVAILABLE": "The remote working directory is unavailable. Check that the folder still exists on that computer, then try again.",
       "REMOTE_OPTIMISTIC_SESSION_STATE_UNAVAILABLE": "The computer cannot yet confirm whether this message was sent. Wait a moment and try again. Do not send the same message twice.",
       "REMOTE_AGENT_UNAVAILABLE": "Can't reach the computer running the Agent. Make sure it's online and allows remote control, then try again.",
+      "REMOTE_AGENT_FORK_FAILED": "The computer running the Agent couldn’t start a new session from here. Try again, or try a different message.",
       "REMOTE_AGENT_PEER_TOO_OLD": "{{appName}} on the other computer is too old for this action. Update {{appName}} there first.",
       "REMOTE_AGENT_EXPIRED": "This session already ended on the computer running the Agent. Send your message again.",
       "REMOTE_AGENT_NOT_FOUND": "This session already ended on the computer running the Agent. Send your message again.",
@@ -17250,5 +17286,12 @@
     "avatarUnavailable": "Changing or removing your avatar is not available yet.",
     "avatarPresetOnly": "Choose an avatar from the gallery. Uploading or removing an avatar is not available yet.",
     "displayNameSync": "Your display name syncs to your other devices after it is saved to the account service."
+  },
+  "subscriptionFastPolicy": {
+    "label": "Allow Fast",
+    "providerHint": "When off, this subscription account uses standard speed for your own and shared tasks, including Ultrafast.",
+    "groupHint": "When off, all tasks routed through this group use standard speed, including Ultrafast.",
+    "pending": "Some computers have not confirmed the setting. Keep them connected and update group computers that do not support this setting.",
+    "saveFailed": "The setting may be saved, but some running tasks have not confirmed standard speed. Check the connection and retry."
   }
 }

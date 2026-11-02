@@ -47,7 +47,7 @@ describe('Chat Server invitation contract', () => {
   const groupId = '10000000-0000-4000-8000-000000000001';
   const selfId = '30000000-0000-4000-8000-000000000001';
   const token = 'a'.repeat(43);
-  const link = `cindy://chat-invite/${token}`;
+  const link = `olume-next://chat-invite/${token}`;
   const clientId = '40000000-0000-4000-8000-000000000001';
   let service: BotGroupChatService;
   let expiresAt: unknown;
@@ -84,7 +84,7 @@ describe('Chat Server invitation contract', () => {
     expect(await service.chatServer!.createInvite({ groupId, clientId })).toEqual({ ok: false, errorCode: 'CHAT_RESPONSE_INVALID' });
   });
   it('previews and accepts the public page link through this account’s own Chat Server with only the token', async () => {
-    const page = `https://device-link.other-region.example/chat-invite/join#${token}?app=cindycn`;
+    const page = `https://device-link.other-region.example/chat-invite/join#${token}?app=olumecn`;
     fixture.urls.length = 0;
     expect((await service.chatServer!.previewInvite({ link: `邀请你加入群聊：${page}` })).ok).toBe(true);
     const accepted = vi.fn(() => ({ body: { groupId } }));
@@ -98,6 +98,7 @@ describe('Chat Server invitation contract', () => {
     expect(fixture.urls.some(url => url.includes(token))).toBe(false);
   });
   it.each([
+    ...['cindy', 'cindycn', 'cindydev', 'xdt-maker', 'olume'].map(scheme => `${scheme}://chat-invite/${token}`),
     `https://relay.example.test/chat-invite/join?t=1#${token}`,
     `https://user@relay.example.test/chat-invite/join#${token}`,
     `https://relay.example.test/chat-invite/join#${token}?app=other`,
