@@ -1,5 +1,5 @@
 import type { Actor, GroupRoom } from "./state.ts";
-import { requireGroupManager } from "./groups.ts";
+import { requireGroupManager, requireNotDissolved } from "./groups.ts";
 import { requireValue } from "./store.ts";
 
 export function dissolutionResult(room: GroupRoom) {
@@ -36,7 +36,7 @@ export function dissolveGroup(
     "REVISION_CONFLICT",
     { revision: room.revision },
   );
-  requireValue(!room.dissolved_at, 409, "GROUP_DISSOLVED");
+  requireNotDissolved(room);
   room.dissolved_at = date;
   room.dissolved_by = actor.id;
   room.archived = true;

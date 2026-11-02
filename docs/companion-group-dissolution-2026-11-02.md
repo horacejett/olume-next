@@ -71,3 +71,4 @@ macOS Node22实际HTTP/对象字节/持久重启已验证；Windows/Linux未实�
 - 接通真人owner解散、独立能力声明、永久身份/时间和归档兼容。
 - 同事务停止所有执行、延期轮和分工、撤销邀请；拒绝旧回执与后续业务写入。
 - 向房间与成员本人发送原客户端识别的终态事件；保留合法历史与个人列表操作。
+- code-simplifier独立复核：群设置与解散写入共用requireNotDissolved，去掉重复终态判断，保持原错误码、检查顺序和全部断言；类型检查及37文件/247项再次通过，`.codex-audit/group-dissolution-simplified.log`。
