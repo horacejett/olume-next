@@ -25,6 +25,7 @@ async function main(): Promise<void> {
   const shutdown = new AbortController();
   const server = createAccountHttpServer({
     publicUrl: config.publicUrl,
+    trustLoopbackProxy: config.trustLoopbackProxy,
     handle,
     shutdownSignal: shutdown.signal,
   });

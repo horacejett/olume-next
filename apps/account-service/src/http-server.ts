@@ -6,6 +6,7 @@ import {
 } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { resolveRequestAddress } from "./request-address.ts";
 
 async function* streamChunks(
   body: ReadableStream<Uint8Array>,
@@ -34,6 +35,8 @@ async function* streamChunks(
 /** 生产与离线验收共用的 HTTP 桥；创建时不监听端口或读取配置。 */
 export function createAccountHttpServer(options: {
   publicUrl: string;
+  /** 只信任精确回环监听和回环 socket 上单一合法的 X-Real-IP；默认关闭。 */
+  trustLoopbackProxy?: boolean;
   shutdownSignal?: AbortSignal;
   /** true 表示模块接管正文与响应；返回 false 前不得消费正文或写入响应。 */
   beforeHandle?: (
@@ -92,10 +95,16 @@ export function createAccountHttpServer(options: {
           ? { body: Buffer.concat(chunks) }
           : {}),
       });
-      const response = await options.handle(
-        request,
-        incoming.socket.remoteAddress ?? "unknown",
-      );
+      const listener = server.address();
+      // Node 达到数量上限时会截断 rawHeaders；无法证明字段唯一时不信代理头。
+      const headersComplete = !server.maxHeadersCount || incoming.rawHeaders.length < server.maxHeadersCount * 2;
+      const remoteAddress = resolveRequestAddress({
+        trustLoopbackProxy: options.trustLoopbackProxy === true && headersComplete,
+        listenAddress: listener && typeof listener !== "string" ? listener.address : undefined,
+        remoteAddress: incoming.socket.remoteAddress,
+        rawHeaders: incoming.rawHeaders,
+      });
+      const response = await options.handle(request, remoteAddress);
       response.headers.forEach((value, key) => outgoing.setHeader(key, value));
       outgoing.statusCode = response.status;
       if (response.body)

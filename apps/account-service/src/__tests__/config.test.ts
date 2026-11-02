@@ -53,3 +53,14 @@ it("独立 issuer 隔离产品令牌命名空间，不借用旧产品固定名�
   expect(first.tokenNamespace).toBe(readConfig(env).tokenNamespace);
   expect(first.tokenNamespace).not.toBe("olume-next");
 });
+
+it("代理信任默认关闭；只能显式开启并使用精确回环监听地址", () => {
+  expect(readConfig(env).trustLoopbackProxy).toBe(false);
+  expect(readConfig({ ...env, OLUME_ACCOUNT_TRUST_LOOPBACK_PROXY: "false", OLUME_ACCOUNT_HOST: "0.0.0.0" }).trustLoopbackProxy).toBe(false);
+  for (const host of ["127.0.0.1", "::1"])
+    expect(readConfig({ ...env, OLUME_ACCOUNT_TRUST_LOOPBACK_PROXY: "true", OLUME_ACCOUNT_HOST: host }).trustLoopbackProxy).toBe(true);
+  for (const host of ["0.0.0.0", "::", "localhost", "127.0.0.2", "::ffff:127.0.0.1", "192.0.2.1"])
+    expect(() => readConfig({ ...env, OLUME_ACCOUNT_TRUST_LOOPBACK_PROXY: "true", OLUME_ACCOUNT_HOST: host })).toThrow();
+  for (const value of ["", "1", "TRUE", "yes"])
+    expect(() => readConfig({ ...env, OLUME_ACCOUNT_TRUST_LOOPBACK_PROXY: value })).toThrow();
+});
