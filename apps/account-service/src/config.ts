@@ -5,6 +5,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { deploymentSchema } from "./state-schema.ts";
+import { isExactLoopbackAddress } from "./request-address.ts";
 import {
   parseListModelsResponse,
   type ListModelsResponseV5,
@@ -94,6 +95,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     .max(65535)
     .parse(env.OLUME_ACCOUNT_PORT ?? "8787");
   const host = env.OLUME_ACCOUNT_HOST ?? "127.0.0.1";
+  const trustLoopbackProxy = z.enum(["true", "false"])
+    .parse(env.OLUME_ACCOUNT_TRUST_LOOPBACK_PROXY ?? "false") === "true";
+  if (trustLoopbackProxy && !isExactLoopbackAddress(host))
+    throw new Error("信任回环代理时监听地址必须为 127.0.0.1 或 ::1");
   let catalog: ListModelsResponseV5 | undefined;
   if (env.OLUME_MODEL_CATALOG_FILE) {
     const parsed = parseListModelsResponse(
@@ -117,6 +122,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     dataDirectory,
     port,
     host,
+    trustLoopbackProxy,
     catalog,
   };
 }

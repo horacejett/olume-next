@@ -60,6 +60,7 @@ export function inspectPreflight(config: ServiceConfig, reference?: ServiceConfi
     tokenNamespace: config.tokenNamespace,
     publicTransport: config.publicUrl.startsWith("https:") ? "https" : "loopback-http",
     listener: ["127.0.0.1", "::1", "localhost"].includes(config.host) ? "loopback" : "non-loopback",
+    trustLoopbackProxy: config.trustLoopbackProxy,
     catalogModelCount: config.catalog?.models.length ?? 0,
     blockingIssues, externalChecks,
   };
