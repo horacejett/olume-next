@@ -1,6 +1,6 @@
 # 托管语音宿主与配置整合
 
-状态：源码30候选正在验收，未部署。实际服务仍26，正式客户端语音端点未开放，没有真实ASR/润色/麦克风调用。原生手机仍按维护者决定暂缓。
+状态：源码30整合及竞态修复已通过类型/行为，干净发布验收待做，未部署。实际服务仍26，正式客户端语音端点未开放，没有真实ASR/润色/麦克风调用。原生手机仍按维护者决定暂缓。
 
 ## 固定基线与分工
 
@@ -42,3 +42,12 @@ C独立语音基线`baa63861d295dd4282ab22418ccd9a856073ab4d`串行引入为`ede
 首轮根验收已完成：`pnpm typecheck`通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm exec vitest run services/speech-cloud services/speech-configuration.test.ts services/runtime.test.ts services/full-backup.test.ts --maxWorkers=2`为7文件106项（speech43、config4、runtime19、backup40），无skip。包括真实PKCE/JWT、有限名单403且零supplier、允许者实际回环WS/SSE、注销关闭WS、重启旧会话404、配置失败不遗留账户锁。日志`cloud30-{typecheck-first,related-first}.log`。类型/行为通过不消除随后代码审出的异步准入竞态，最终提交需包含修复后重新验收。
 
 `code-simplifier`按本批边界复核：沿用模块与原测试，仅拆私有配置解析/读取/准入；HTTP/upgrade与close都接同一实例，根函数参数和排空清单换行以便审阅，没有更换成熟框架、持久格式或扩大原生范围。
+
+
+## 竞态修复与最终源码验收
+
+C独立补丁`fa2227b0ec70cb64300cdb55aeba6c7d2d3fc5c4`已串行整合`7e2e1642d`，在异步准入完成后重新验证真实账户会话，比较owner/region/session/device，不能只看JWT未到期；已断开请求不迟到读取正文。红测明确证明旧实现会接受等待期间注销的身份，修复后拒绝；取消晚到不打开供应商。此补丁没有混入尚未接线的外部额度adapter或新的启动门禁。
+
+根最终`pnpm typecheck`通过；相同相关命令为7文件108项（speech45/config4/runtime19/backup40），所有消费者互操作启用且无skip。日志`.codex-audit/cloud30-{typecheck,related}.log`。此前106与后续108有重叠，不累加。原v121487项及51消费者仍对应相同固定基线，不重复跑整个原应用。
+
+源码30具备独立发布验收条件，尚未完成本批同SHA双平台冷恢复；真实ASR、无额外消费的预热、持久计费、采样率实机与手机原生仍未验证。C后续heartbeat/外部预留接口属于下一候选，不能将接口当账本已实现。
