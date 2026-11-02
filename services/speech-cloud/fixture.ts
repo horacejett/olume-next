@@ -8,7 +8,7 @@ import { once } from "node:events";
 import { WebSocket, WebSocketServer } from "ws";
 import type { AddressInfo } from "node:net";
 import { createSpeechCloud } from "./index.ts";
-import type { SpeechConfig } from "./config.ts";
+import type { SpeechConfig, SpeechOptions } from "./config.ts";
 
 export const provider = "litellm-qwen3-asr-flash-realtime";
 export const sessionBody = {
@@ -50,6 +50,7 @@ export async function fixture(
   const behavior: {
     http?: (req: IncomingMessage, res: ServerResponse) => void;
     ws?: (socket: WebSocket) => void;
+    authorize?: SpeechOptions["authorize"];
   } = {};
   const gateway = createServer(async (request, response) => {
     if (behavior.http) {
@@ -133,6 +134,7 @@ export async function fixture(
   }
   service = createSpeechCloud({
     config: disabled ? undefined : config,
+    authorize: principal => behavior.authorize?.(principal) ?? true,
     now: () => clock.value,
     authenticate: async (token) => {
       if (

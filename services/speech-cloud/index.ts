@@ -17,7 +17,7 @@ export type { SpeechConfig, SpeechLimits, SpeechOptions } from "./config.ts";
 export function createSpeechCloud(options: SpeechOptions) {
   const config = validateSpeechConfig(options.config);
   const store = config
-    ? new SpeechSessions(config, options.authenticate, options.now ?? Date.now)
+    ? new SpeechSessions(config, options.authenticate, options.now ?? Date.now, options.authorize)
     : undefined;
   const websocket = new WebSocketServer({
     noServer: true,

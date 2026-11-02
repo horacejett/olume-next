@@ -99,3 +99,10 @@ PATH=/Users/horacejett/.cache/olume-next-tools/bin:/opt/homebrew/bin:$PATH \
 7. **blocked：TTS、语音词典云同步、音频文件/会议转写**。它们属于其他明确链路；本轮没有补全或公开这些能力。
 
 回退边界：宿主不挂载或移除 `config` 即关闭；卸载独立模块不迁移用户数据。根文档/版本更新由总控处理，不在本专项越界修改。
+
+
+## 04:24 独立名单准入补丁
+
+`SpeechOptions.authorize?(principal): boolean | Promise<boolean>` 新增为可选业务准入钩子，缺省不限制原行为。它只在 `CloudAuthenticate` 与区域/到期验证后执行；false 返回 **403/FORBIDDEN**，不作为 401 触发客户端刷新。ASR claim、定期复验和 refine 继续通过同一个 `identity()`，因此移出名单会拒绝未用票据并关闭活跃供应商调用。传入 principal 为副本，准入回调不能更改已验证身份。
+
+仅此钩子及专用 5 项 BDD 测试作为独立提交供根先集成；不包含后续心跳/外部额度接口工作。`config/asr/limits` 数据结构未变。验证在提交树的独立临时镜像执行，避免用尚未提交的 transport 改动证明本补丁。
