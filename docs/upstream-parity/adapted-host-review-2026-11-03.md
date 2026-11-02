@@ -4,6 +4,8 @@
 
 上游固定为 [makecindy/cindy v0.1.121](https://github.com/makecindy/cindy/tree/727afb1ad6902176e2ec55254154b900c489a998)，commit `727afb1ad6902176e2ec55254154b900c489a998`，Apache-2.0；本轮核对本地固定 Git tree 与 LICENSE。客户端实际包版本为 0.0.34，云为 0.1.26。既有 auth-client 源基线仍为 `6e12261af3121a1fc8f56a23481f3b99bb32787c`，本次不将整个认证包标为 v121。未复制或修改业务源码；测试构建按完整 SHA 从 Git tree 读取源码，与工作树当前 HEAD 无关。关键指纹与实际依赖见 [manifest](adapted-host-review/manifest.json)。
 
+根客户端44 `d5f35eb73fd5c3fbb1493ba7deed2cf8c183f9da` 的 Host、API、prepared、exportGhostPackage、serverApiClient 和 putObject 六个文件 SHA-256 均与本次固定审阅一致，详见 manifest 的 rootClientEquivalence。这里只做源码一致性比较，没有将其包版本或全应用测试冒充本次执行对象。
+
 ## 行为与源码映射
 
 | 行为 | 固定上游 → D 适配源码 | 云侧入口及验收 | 实施状态 |
