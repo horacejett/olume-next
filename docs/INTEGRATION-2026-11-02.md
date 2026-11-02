@@ -6,7 +6,7 @@
 
 总控 `pnpm typecheck` 全通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test` **80文件874项通过**，含完整原消费者/HTTP/WS预检、跨成员事件、冷恢复及回执/撤权。未重复前批未改的1616模型原包。code-simplifier保留独立角色目标检查和离群清理helper，无新框架/依赖。
 
-实际发布smoke新增第二合成账户入群→转让→原数据宿主离群→旧邀请失效/手机head→全冷恢复后新主仍owner/原主与伙伴left→新主解散；干净同SHA macOS/Ubuntu结果待补。私人伙伴工具权不随群角色转移，公开资料通知只给合法当前成员，已离群宿主不再收到后续群事件。旧binary不能加载新owner状态，不能直接回退。外部伙伴/访客分工和原生UI仍未完成。
+实际发布smoke新增第二合成账户入群→转让→原数据宿主离群→旧邀请失效/手机head→全冷恢复后新主仍owner/原主与伙伴left→新主解散；干净同SHA0138012502f8d3477e9253ef4f393f2b5d414efb的99文件发布包在macOS/Ubuntu全部通过，00:58已启用。公网PKCE/WSS/媒体/名片/目录及changes.head/分页cursor复验通过；临时设备清理，未在公网创建演练群。私人伙伴工具权不随群角色转移，公开资料通知只给合法当前成员，已离群宿主不再收到后续群事件。旧binary不能加载新owner状态，不能直接回退。外部伙伴/访客分工和原生UI仍未完成。
 
 ## 0.1.19 公共目录整合
 

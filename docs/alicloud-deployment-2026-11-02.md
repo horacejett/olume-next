@@ -240,3 +240,12 @@ TLS第一正向exit0但20发15收、lost5，peer记录20唯一回显、无拒绝
 匿名真实HTTPS目录使用**当前正式客户端源码的parseCatalog、projectRegistryV5和loadCatalogWithSource**复验：V6 revision `2026-10-27T15:16:20.193Z`、67个interfaceProfiles；V5与原精确投影相等，ETag304/HEAD字节长度通过。原消费者单次V6请求命中remote，合成断网重建IO从按URL隔离LKG恢复同快照；账户models及credentials未认证仍401，无模型调用。记录 `.codex-audit/public-catalog-0.1.19.log`；这是实际公网+原纯逻辑消费者，不是Electron UI运行。
 
 旧私有V1–V4冻结产物仍未知、Global未部署、网关/APNs未配置；没有因公共目录上线宣称账户模型推理或所有上游版本完成。客户端39独立公共目录字段接此服务，modelAccess保持空；旧生产和手机原生未动。
+
+
+## 0.1.20 实际部署（2026-11-03 00:58）
+
+干净源码 `0138012502f8d3477e9253ef4f393f2b5d414efb` 已精确同步GitHub。99文件同SHA包在macOS与Ubuntu完成完整发布/冷恢复，新增双合成账户转让、原宿主及其伙伴离群/旧邀请撤权、恢复后新主解散与手机changes.head断言。目录 `/opt/olume-cloud/releases/0.1.20-013801250`，release.json SHA256 `7fa8688fd8d9e1e329a975d3efa3178ec9c00ff7f1552efb88034ebc19f2e16e`。
+
+固定helper停服→冷备create/verify `cold-20261102T165830Z-d7788252f4724f4e8b5dd1939dd58a01`（8文件6069B）→activate-cloud→active/running。公网原账户/PKCE/WSS/1MiB媒体/名片和公共目录复验通过，追加当前身份的changes.head数值游标及head≥分页cursor检查。临时设备/媒体清理，未修改真实群成员或生产用户资料；群交接行为证据来自同SHA隔离发布演练，不能当成手机/Electron已验。
+
+TURN配置保持启用，APNs/模型仍关闭。新owner存储形态不能由旧binary直接加载，回退只能采用兼容修复版或审阅完整恢复，禁止盲目降级。日志 `.codex-audit/{build-clean,smoke-clean,smoke-ubuntu,deploy,https-canary,identity-card-enabled,public-catalog}-0.1.20.log`。旧生产和手机原生未动。
