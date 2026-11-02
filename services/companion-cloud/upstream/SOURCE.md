@@ -18,3 +18,7 @@
 ## 群昵称与头像验证（2026-11-03）
 
 `verify-upstream-member-profile.ts` 从同一固定 `727afb1ad6902176e2ec55254154b900c489a998` Git tree读取完整profileEdit/ossPublicUpload原测试、HDR依赖及所需原图夹具，并提取完整chatServer.manage、完整手机chatServerClient/chatServerSubscription。原函数体/原测试断言保持，最小宿主注入API、图片解码和账号时效边界；产物只在ignored `.codex-audit`。Apache-2.0及原版权沿用本目录LICENSE；群后端为公开合同适配，详细来源和差异见 `docs/companion-member-profile-2026-11-02.md`。
+
+## 默认资料投影验证（2026-11-03）
+
+`verify-upstream-profile-projection.ts` 从相同固定Git tree提取完整 `chatServer.refreshProfile`、`publishActorProfile`，打包原 `ossPublicUpload` 和完整手机 `chatServerClient`/`chatServerSubscription`。最小宿主适配本地房间失效回调和图片读取，保留原函数体。详细行为与实际HTTP/WS证据见 `docs/companion-profile-projection-2026-11-03.md`。
