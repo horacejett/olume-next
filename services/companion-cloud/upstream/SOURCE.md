@@ -22,3 +22,7 @@
 ## 默认资料投影验证（2026-11-03）
 
 `verify-upstream-profile-projection.ts` 从相同固定Git tree提取完整 `chatServer.refreshProfile`、`publishActorProfile`，打包原 `ossPublicUpload` 和完整手机 `chatServerClient`/`chatServerSubscription`。最小宿主适配本地房间失效回调和图片读取，保留原函数体。详细行为与实际HTTP/WS证据见 `docs/companion-profile-projection-2026-11-03.md`。
+
+## 群主转让验证（2026-11-03）
+
+`verify-upstream-group-ownership.ts` 从固定v0.1.121 Git tree提取完整 `chatServer.manage`、`managementActor`，运行原五种目标/legacy场景；打包完整手机客户端/订阅器，并直接提取 `useChatServer.ts` 群焦点订阅的完整ready预检函数。原函数体保持，最小宿主注入API/视图引用及回调；原renderer和原生hook生命周期未运行，服务旧伙伴群主迁移未实现。映射、差异与真实HTTP/WS证据见 `docs/companion-group-ownership-2026-11-03.md`。

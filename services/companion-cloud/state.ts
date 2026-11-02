@@ -447,13 +447,22 @@ export function validateState(value: unknown): void {
                 validGroupAvatar(member.groupAvatar),
             );
           }
+          const groupOwners = memberships.filter((m) => m.role === "owner");
           requireValue(
-            memberships.every((m) =>
-              m.actorId === human.id
-                ? m.role === "owner" && m.state === "joined"
-                : m.role !== "owner",
-            ),
+            groupOwners.length === 1 &&
+              groupOwners[0]!.state === "joined" &&
+              humanIds.has(groupOwners[0]!.actorId),
           );
+          if (
+            memberships.some(
+              (m) => m.state === "joined" && !humanIds.has(m.actorId),
+            )
+          )
+            requireValue(
+              memberships.some(
+                (m) => m.actorId === human.id && m.state === "joined",
+              ) && !human.disabled,
+            );
           requireValue(
             memberships.filter((m) => m.state === "joined").length <= 7,
           );
@@ -1023,7 +1032,14 @@ export function validateState(value: unknown): void {
             date(room.dissolved_at);
             requireValue(
               room.archived &&
-                room.dissolved_by === human.id &&
+                rows(room.members)
+                  .map(record)
+                  .some(
+                    (member) =>
+                      member.actorId === room.dissolved_by &&
+                      member.role === "owner" &&
+                      member.state === "joined",
+                  ) &&
                 rows(room.rounds)
                   .map(record)
                   .every(

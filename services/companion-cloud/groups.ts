@@ -186,6 +186,11 @@ export function changeGroupMember(
       "MEMBER_UNAVAILABLE",
     );
     requireValue(member?.state !== "banned", 403, "MEMBER_BANNED");
+    requireValue(
+      groupMember(r, o.human.id).state === "joined" && !o.human.disabled,
+      409,
+      "BOT_OWNER_NOT_IN_GROUP",
+    );
     if (member?.state === "joined") return member;
     requireValue(
       r.members.filter((m) => m.state === "joined").length < 7,
@@ -219,6 +224,21 @@ export function changeGroupMember(
     else member.state = "removed";
   }
   member.accessRevision++;
+  if (
+    target.kind === "human" &&
+    target.id === o.human.id &&
+    member.state !== "joined"
+  ) {
+    for (const bot of o.actors) {
+      const dependent = r.members.find(
+        (value) => value.actorId === bot.id && value.state === "joined",
+      );
+      if (!dependent) continue;
+      dependent.state = "left";
+      dependent.accessRevision++;
+      if (r.organizer_id === bot.id) r.organizer_id = null;
+    }
+  }
   if (member.state !== "joined" && r.organizer_id === id) r.organizer_id = null;
   r.revision++;
   return member;
