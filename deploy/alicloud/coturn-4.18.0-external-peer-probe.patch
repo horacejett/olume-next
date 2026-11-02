@@ -1,0 +1,127 @@
+--- a/src/apps/uclient/mainuclient.c
++++ b/src/apps/uclient/mainuclient.c
+@@ -59,6 +59,7 @@
+ bool do_not_use_channel = false;
+ bool c2c = false;
+ bool olume_public_probe = false;
++bool olume_external_peer_probe = false;
+ int clnet_verbose = TURN_VERBOSE_NONE;
+ bool use_tcp = false;
+ bool use_sctp = false;
+@@ -217,6 +218,10 @@
+     puts("olume-public-turn-v1");
+     return 0;
+   }
++  if (argc == 2 && !strcmp(argv[1], "--olume-external-probe-version")) {
++    puts("olume-external-turn-v1");
++    return 0;
++  }
+   uint16_t port = 0;
+   int messagenumber = 5;
+   char local_addr[256];
+@@ -274,17 +279,22 @@
+    * historical single-letter getopt(3) namespace. New options should
+    * generally be added here. Mirrored to a short letter where one is
+    * still free (currently: -K for --listener-threads). */
+-  enum { UCLIENT_OPT_SENDER_THREADS = 256, UCLIENT_OPT_NO_EVEN_PORT, OLUME_PUBLIC_PROBE };
++  enum { UCLIENT_OPT_SENDER_THREADS = 256, UCLIENT_OPT_NO_EVEN_PORT, OLUME_PUBLIC_PROBE, OLUME_EXTERNAL_PEER_PROBE };
+   static const struct option uclient_long_opts[] = {
+       {"listener-threads", required_argument, NULL, 'K'},
+       {"sender-threads", required_argument, NULL, UCLIENT_OPT_SENDER_THREADS},
+       {"no-even-port", no_argument, NULL, UCLIENT_OPT_NO_EVEN_PORT},
+       {"olume-public-probe", no_argument, NULL, OLUME_PUBLIC_PROBE},
++      {"olume-external-peer-probe", no_argument, NULL, OLUME_EXTERNAL_PEER_PROBE},
+       {NULL, 0, NULL, 0}};
+
+   while ((c = getopt_long(argc, argv, "a:d:p:l:n:L:m:e:r:u:w:i:k:z:W:C:E:F:o:Y:K:bZvsyhcxXgtTSAPDNOUMRIGBJ",
+                           uclient_long_opts, NULL)) != -1) {
+     switch (c) {
++    case OLUME_EXTERNAL_PEER_PROBE:
++      olume_external_peer_probe = true;
++      olume_public_probe = true;
++      break;
+     case OLUME_PUBLIC_PROBE:
+       olume_public_probe = true;
+       break;
+@@ -507,7 +517,12 @@
+     olume_read_credential((char *)g_upwd, sizeof(g_upwd));
+     if (fgetc(stdin) != EOF) return 73;
+     /* 同步释放依赖单线程；此配置只用于低流量公网验收。 */
+-    if (!c2c || !no_rtcp || !no_even_port || mclient != 2 || messagenumber != 10 ||
++    if (olume_external_peer_probe) {
++      /* 独立 peer 只用原 ChannelData，单客户端 20 包，不进入 c2c。 */
++      if (c2c || mclient != 1 || messagenumber != 20 || clmessage_length != 64 ||
++          !peer_address[0] || !peer_port || do_not_use_channel || (use_secure && !use_tcp)) return 73;
++    } else if (!c2c || mclient != 2 || messagenumber != 10) return 73;
++    if (!no_rtcp || !no_even_port ||
+         use_sctp || relay_transport != STUN_ATTRIBUTE_TRANSPORT_UDP_VALUE ||
+         num_listener_threads || num_sender_threads || hang_on || negative_test ||
+         negative_protocol_test || dos || random_disconnect || mobility || no_permissions ||
+--- a/src/apps/uclient/startuclient.c
++++ b/src/apps/uclient/startuclient.c
+@@ -1141,7 +1141,8 @@
+   char remote_address[1025];
+   STRCPY(remote_address, remote_address0);
+
+-  clnet_allocate(verbose, clnet_info_probe, &relay_addr, default_address_family, remote_address, &clnet_remote_port);
++  const int probe_result = clnet_allocate(verbose, clnet_info_probe, &relay_addr, default_address_family, remote_address, &clnet_remote_port);
++  if (olume_public_probe && (probe_result < 0 || turn_refresh_allocation(false, clnet_info_probe, 0) < 0)) exit(77);
+
+   /* Real: */
+
+--- a/src/apps/uclient/uclient.c
++++ b/src/apps/uclient/uclient.c
+@@ -41,6 +41,7 @@
+ #include "uclient.h"
+
+ extern bool olume_public_probe;
++extern bool olume_external_peer_probe;
+ #include "apputils.h"
+ #include "ns_turn_ioalib.h"
+ #include "ns_turn_utils.h"
+@@ -159,6 +160,7 @@
+  * anything stamped here would be shared between sessions. Per-send fields go
+  * into the outgoing packet via stamp_message_info(). */
+ static char payload_template[65536] = "\0";
++static uint32_t olume_peer_echo_mask = 0;
+
+ static int total_clients = 0;
+
+@@ -1623,6 +1625,8 @@
+         buffers = (int)elem->in_buffer.len / clmessage_length;
+       }
+     } else if (stun_is_indication(&(elem->in_buffer))) {
++      /* 独立 peer profile 只接收已经绑定精确 peer 的 ChannelData。 */
++      if (olume_external_peer_probe) return -1;
+
+       uint16_t method = stun_get_method(&elem->in_buffer);
+
+@@ -1731,6 +1735,17 @@
+         }
+
+         memcpy(&mi, elem->in_buffer.buf + 4, sizeof(message_info));
++        if (olume_external_peer_probe) {
++          /* 本轮随机值和唯一序号均匹配才计数，旧包/重复/伪造回显不能补足 20 包。 */
++          if (mi.msgnum < 0 || mi.msgnum >= 20 || mi.msgnum >= elem->wmsgnum ||
++              memcmp(elem->in_buffer.buf + 4 + sizeof(mi), payload_template + sizeof(mi),
++                     clmessage_length - sizeof(mi)) || (olume_peer_echo_mask & (1u << mi.msgnum))) {
++            puts("OLUME_PEER_ECHO_REJECTED");
++            return -1;
++          }
++          olume_peer_echo_mask |= 1u << mi.msgnum;
++          puts("OLUME_PEER_ECHO_VERIFIED");
++        }
+         miset = true;
+         applen = elem->in_buffer.len - 4;
+       }
+@@ -2757,5 +2772,10 @@
+   reset_load_generator_rate_stats();
+
+   memset(payload_template, 7, clmessage_length);
++  if (olume_external_peer_probe) {
++    olume_peer_echo_mask = 0;
++    if (RAND_bytes((unsigned char *)payload_template + sizeof(message_info),
++                   clmessage_length - sizeof(message_info)) != 1) exit(78);
++  }
+
+   client_event_base = turn_event_base_new();
