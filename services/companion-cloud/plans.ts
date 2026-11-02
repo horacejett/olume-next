@@ -178,6 +178,7 @@ export function createPlans({ now, notice, append }: Dependencies) {
       source &&
         source.authorId === a.id &&
         source.origin === "user" &&
+        source.threadRootId === null &&
         !hasControlCard(source.content),
       400,
       "INVALID_PLAN_SOURCE",
@@ -397,6 +398,7 @@ export function createPlans({ now, notice, append }: Dependencies) {
     blocks: Block[],
   ) {
     requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
+    requireValue(!hasControlCard(blocks), 501, "UNSUPPORTED_CONTENT");
     authorizePlan(r, a, plan);
     requireValue(
       plan.status === "running" ||

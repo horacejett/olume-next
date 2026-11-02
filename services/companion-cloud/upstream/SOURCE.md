@@ -6,3 +6,7 @@
 - `quoteTypes.ts`：仅保留被引用模块访问的UI字段；`botGroupMessageSummaryText` 函数体来自 `packages/maker-shared/src/botGroupTask.ts`。没有引入任务执行、React、SQLite或UI状态。
 
 这部分为公开客户端纯函数的边界适配，不表示移植了私有 Chat Server。
+
+- `threadShare.ts`：同一固定commit的 `packages/maker-shared/src/botGroupChat.ts:218–262`，完整贴回常量、builder/parser/幂等operationId函数体；无外部依赖。
+- `threadShare.test.ts`：原 `packages/maker-shared/src/__tests__/botGroupThreadShare.test.ts` 完整11项断言，仅改导入路径。
+- `verify-upstream-threads.ts`另外按固定Git blob运行完整原 `chatServerThreads.test.ts`（35项），并打包原Thread投影与完整移动消费者做HTTP互操作；审计产物不提交。

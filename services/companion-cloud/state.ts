@@ -1,5 +1,6 @@
 import { readBotGroupQuoteCard } from "./upstream/botGroupQuote.ts";
 import { validateQuoteBody } from "./quotes.ts";
+import { readBotGroupThreadShareCard } from "./upstream/threadShare.ts";
 
 export interface Actor {
   id: string;
@@ -13,7 +14,7 @@ export interface Actor {
 }
 export interface Block {
   type: "text" | "media" | "card";
-  namespace?: "cindy.plan" | "cindy.quote";
+  namespace?: "cindy.plan" | "cindy.quote" | "cindy.thread-share";
   schemaRevision?: 1;
   fallback?: string;
   data?: Record<string, unknown>;
@@ -34,7 +35,7 @@ export interface Message {
   content: Block[];
   createdAt: string;
   deleted: boolean;
-  threadRootId: null;
+  threadRootId: string | null;
   origin: string;
   sourceId?: string;
   mentions?: string[];
@@ -148,6 +149,10 @@ export interface GroupPlan {
   created_at: string;
   updated_at: string;
 }
+export interface ThreadRead {
+  readSeq: string;
+  following: boolean;
+}
 export interface GroupRoom extends RoomBase {
   region?: "cn" | "global";
   invitations?: Invitation[];
@@ -160,6 +165,7 @@ export interface GroupRoom extends RoomBase {
   organizer_id: string | null;
   dissolved_at: string | null;
   reads: Record<string, string>;
+  threadReads?: Record<string, Record<string, ThreadRead>>;
 }
 export type Room = DirectRoom | GroupRoom;
 interface Preference {
@@ -506,8 +512,23 @@ export function validateState(value: unknown): void {
           requireValue(
             roomActors.has(message.authorId) &&
               message.deleted === false &&
-              message.threadRootId === null,
+              (message.threadRootId === null ||
+                typeof message.threadRootId === "string"),
           );
+          if (message.threadRootId !== null) {
+            const root = messages.get(String(message.threadRootId));
+            requireValue(
+              room.kind === "group" &&
+                root &&
+                root.threadRootId === null &&
+                root.origin !== "system" &&
+                !rows(root.content).some(
+                  (block) =>
+                    record(block).type === "card" &&
+                    record(block).namespace !== "cindy.quote",
+                ),
+            );
+          }
           if (message.reactionActors !== undefined) {
             requireValue(room.kind === "group");
             const reactions = rows(message.reactionActors).map(record);
@@ -543,6 +564,28 @@ export function validateState(value: unknown): void {
             );
             if (block.type === "text") string(block.text);
             else if (block.type === "card") {
+              if (block.namespace === "cindy.thread-share") {
+                const share = readBotGroupThreadShareCard({
+                  threadRootId: message.threadRootId,
+                  content: blocks as Block[],
+                });
+                const source = share && messages.get(share.messageId);
+                requireValue(
+                  room.kind === "group" &&
+                    share &&
+                    source &&
+                    source.threadRootId === share.threadRootId &&
+                    source.origin !== "system" &&
+                    !source.deleted &&
+                    rows(message.mentions).length === 1 &&
+                    rows(message.mentions)[0] === message.authorId,
+                );
+                string(block.fallback);
+                requireValue(
+                  block.fallback.length > 0 && block.fallback.length <= 4000,
+                );
+                continue;
+              }
               if (block.namespace === "cindy.quote") {
                 requireValue(readBotGroupQuoteCard(block));
                 string(block.fallback);
@@ -578,6 +621,32 @@ export function validateState(value: unknown): void {
             sourceIds.add(message.sourceId);
           }
           messages.set(message.id, message);
+        }
+        if (room.threadReads !== undefined) {
+          requireValue(room.kind === "group");
+          for (const [actorId, roots] of Object.entries(
+            record(room.threadReads),
+          )) {
+            requireValue(roomActors.has(actorId));
+            for (const [rootId, rawRead] of Object.entries(record(roots))) {
+              const root = messages.get(rootId),
+                read = record(rawRead);
+              requireValue(
+                root &&
+                  root.threadRootId === null &&
+                  typeof read.readSeq === "string" &&
+                  /^\d{1,16}$/.test(read.readSeq) &&
+                  typeof read.following === "boolean",
+              );
+              const lastReply =
+                [...messages.values()]
+                  .filter((message) => message.threadRootId === rootId)
+                  .at(-1) ?? root;
+              requireValue(
+                BigInt(String(read.readSeq)) <= BigInt(String(lastReply.seq)),
+              );
+            }
+          }
         }
         const rounds = new Map<string, Record<string, unknown>>();
         if (room.kind === "group")
@@ -622,6 +691,7 @@ export function validateState(value: unknown): void {
             const source = messages.get(String(plan.source_message_id))!;
             requireValue(
               source.origin === "user" &&
+                source.threadRootId === null &&
                 !rows(source.content).some(
                   (block) =>
                     record(block).type === "card" &&
@@ -703,7 +773,8 @@ export function validateState(value: unknown): void {
               requireValue(
                 source &&
                   BigInt(String(source.seq)) < BigInt(String(message.seq)) &&
-                  source.threadRootId === null &&
+                  (source.threadRootId === null ||
+                    source.threadRootId === message.threadRootId) &&
                   source.origin !== "system" &&
                   !rows(source.content).some(
                     (b) => record(b).namespace === "cindy.plan",
@@ -718,6 +789,7 @@ export function validateState(value: unknown): void {
           }
         requireValue(planCards.size === plans.size);
         const activePlans = new Set<string>();
+        const activeLanes = new Set<string>();
         const executions = new Set<string>();
         for (const rawExecution of rows(room.executions)) {
           const execution = record(rawExecution);
@@ -774,6 +846,11 @@ export function validateState(value: unknown): void {
                   typeof execution[key] === "boolean",
               );
           } else requireValue(source?.seq === execution.context_seq);
+          if (execution.status === "running") {
+            const lane = `${execution.bot_id}:${execution.plan_id ? `plan:${execution.plan_id}` : `thread:${source.threadRootId ?? "main"}`}`;
+            requireValue(!activeLanes.has(lane));
+            activeLanes.add(lane);
+          }
           executions.add(execution.id);
           integer(execution.epoch);
           integer(execution.leaseUntil);
@@ -813,7 +890,8 @@ export function validateState(value: unknown): void {
             const output = messages.get(String(execution.output_message_id));
             requireValue(
               execution.status === "completed" &&
-                output?.authorId === execution.bot_id,
+                output?.authorId === execution.bot_id &&
+                output?.threadRootId === source.threadRootId,
             );
           }
           if (execution.status === "running")

@@ -3,7 +3,11 @@ import { object, requireValue, text } from "./store.ts";
 import { readBotGroupQuoteCard } from "./upstream/botGroupQuote.ts";
 
 /** 引用是成员提供的内容快照；不从它推导作者身份、接收人、角色或工具权。 */
-export function quoteBlock(value: Record<string, unknown>, room: Room): Block {
+export function quoteBlock(
+  value: Record<string, unknown>,
+  room: Room,
+  threadRootId: string | null = null,
+): Block {
   requireValue(value.namespace === "cindy.quote", 501, "UNSUPPORTED_CONTENT");
   requireValue(
     Object.keys(value).every((key) =>
@@ -18,7 +22,7 @@ export function quoteBlock(value: Record<string, unknown>, room: Room): Block {
   requireValue(
     source &&
       !source.deleted &&
-      source.threadRootId === null &&
+      (source.threadRootId === null || source.threadRootId === threadRootId) &&
       source.origin !== "system" &&
       !source.content.some((block) => block.namespace === "cindy.plan"),
     400,
