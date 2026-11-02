@@ -27,7 +27,7 @@ release-id 严格为 ASCII `[A-Za-z0-9][A-Za-z0-9._-]{0,95}`，单个参数，�
 - `/opt/olume-cloud/releases` 及其发布子树可由 root 或 olume-admin 所有。其他用户不可写，不允许 setuid/setgid/sticky 位、symlink、hardlink、FIFO/设备等特殊文件；服务用户 olume 不应拥有发布文件。允许发布者上传新目录，不做 root 递归 cp/chown。
 - helper、sudoers、Python/标准库、systemctl、nginx、Node、unit 与它们的父目录须是可信 root 安装内容。helper 不从发布目录读取管理代码。不要把 `.py` 直接留在可写 releases 后授予 root 执行。
 - cloud unit 文件固定 `/etc/systemd/system/olume-cloud.service`，有效 User/Group 均为 `olume`（实际 UID/GID 必须非零），`WorkingDirectory=/opt/olume-cloud/current`，ExecStart 必须精确为现有 `/opt/olume-runtime/node-v22.22.3-linux-x64/bin/node --env-file=/etc/olume-cloud/cloud.env /opt/olume-cloud/current/start.mjs`。要求 `NoNewPrivileges=true` 或 `yes`，无额外 AmbientCapabilities/SupplementaryGroups。
-- turn unit 文件固定 `/etc/systemd/system/olume-turnserver.service`，有效 User/Group 均为 `turnserver`，ExecStart 是 `/opt/olume-turnserver/` 下 root 控制的 `turnserver` 程序。参数来自 root 审核的 unit，操作员不能传入。
+- turn unit 文件固定 `/etc/systemd/system/olume-turnserver.service`，有效 User/Group 均为 `olume-turn`（按总控已运行的专用身份修正；拒绝旧 `turnserver/turnserver` 合同），ExecStart 是 `/opt/olume-turnserver/` 下 root 控制的 `turnserver` 程序。参数来自 root 审核的 unit，操作员不能传入。
 - 两个 unit 均不允许 drop-in、未 reload 的配置、额外 ExecStartPre/Post/Condition/Stop/Reload 等 Exec 指令；不接受 `+`、`!` 等逐命令提权前缀。root 负责审核并安装最终 unit，然后 daemon-reload。本批不修改现有 unit。若新 TURN unit 需要其他身份、路径或 hook，先明确用途并审查合同再更新 helper，不能为了让检查通过开放任意命令。
 - nginx 配置树及文件链接目标由 root 控制；配置目录链接拒绝，常规 sites-enabled 的文件软链可用。外部模块、证书、日志、所有 include 与 nginx.service 仍须由安装者审核并保护，helper 不解析完整 nginx 配置依赖，也不替代对 root 配置的信任。
 - `/run/olume-admin.lock` 由 helper 以 0600 创建，flock 串行管理操作；现有恶意链接、其他 owner、宽权限或锁占用均拒绝。它不代替云数据 service.lock，不会删除数据锁。
