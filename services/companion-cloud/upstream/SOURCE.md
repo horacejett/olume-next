@@ -10,3 +10,7 @@
 - `threadShare.ts`：同一固定commit的 `packages/maker-shared/src/botGroupChat.ts:218–262`，完整贴回常量、builder/parser/幂等operationId函数体；无外部依赖。
 - `threadShare.test.ts`：原 `packages/maker-shared/src/__tests__/botGroupThreadShare.test.ts` 完整11项断言，仅改导入路径。
 - `verify-upstream-threads.ts`另外按固定Git blob运行完整原 `chatServerThreads.test.ts`（35项），并打包原Thread投影与完整移动消费者做HTTP互操作；审计产物不提交。
+
+## 个人列表投影（2026-11-02）
+
+`chatConversationList.ts` 与完整6项原测试来自 makecindy/cindy v0.1.121 `727afb1ad6902176e2ec55254154b900c489a998` 的 `packages/maker-shared/src/chatConversationList.ts` 与 `src/__tests__/chatConversationList.test.ts`；仅调整测试相对导入。Apache-2.0，沿用本目录 LICENSE。该公开消费者用于互操作验证，不宣称取得私有后端。

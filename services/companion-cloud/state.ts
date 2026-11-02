@@ -1,3 +1,7 @@
+import {
+  hasListMembership,
+  type ConversationListState,
+} from "./conversationList.ts";
 import { readBotGroupQuoteCard } from "./upstream/botGroupQuote.ts";
 import { validateQuoteBody } from "./quotes.ts";
 import { readBotGroupThreadShareCard } from "./upstream/threadShare.ts";
@@ -205,6 +209,7 @@ export interface Change {
   data: unknown;
 }
 export interface Owner {
+  conversationList?: Record<string, ConversationListState>;
   human: Actor;
   actors: Actor[];
   rooms: Room[];
@@ -1040,6 +1045,23 @@ export function validateState(value: unknown): void {
         );
         previousSeq = seq;
         record(change.data);
+      }
+    }
+    // 房间与跨账号成员全部通过校验后，再核对个人投影的历史成员资格。
+    for (const [ownerKey, rawOwner] of Object.entries(owners)) {
+      const owner = record(rawOwner);
+      if (owner.conversationList === undefined) continue;
+      for (const [roomId, rawRow] of Object.entries(
+        record(owner.conversationList),
+      )) {
+        id(roomId);
+        const row = record(rawRow);
+        requireValue(
+          row.conversationId === roomId &&
+            typeof row.hidden === "boolean" &&
+            hasListMembership(value as State, ownerKey, roomId),
+        );
+        integer(row.revision, 1);
       }
     }
   } catch {
