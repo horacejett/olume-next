@@ -61,7 +61,7 @@ export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
   const store = openStore<SkillHubState>(
     options.dataDir,
     () => ({
-      schemaVersion: 1,
+      schemaVersion: 2,
       authority: options.authority,
       region: options.region,
       revision: 0,
@@ -418,6 +418,12 @@ export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
           package: metadata,
           status: "pending",
           displayName: fresh.displayName,
+          presentation: {
+            displayName:
+              input.displayName ?? previous?.displayName ?? inspected.name,
+            summary: input.summary ?? previous?.summary ?? "",
+            description: input.description ?? previous?.description ?? "",
+          },
           changelog: input.changelog ?? "",
           createdAt: now(),
           decidedAt: null,
@@ -474,6 +480,8 @@ export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
     commit,
     review,
     authenticate,
+    refreshIdentity: current,
+    assertIdentity: knownOwner,
     verifiedObject,
     snapshot: () => structuredClone(store.read()),
     close,

@@ -85,6 +85,13 @@ const release = z
     package: packageMetadata,
     status: z.enum(["pending", "approved", "rejected", "revoked"]),
     displayName: z.string().max(100),
+    presentation: z
+      .object({
+        displayName: z.string().max(256),
+        summary: z.string().max(4096),
+        description: z.string().max(65536),
+      })
+      .strict(),
     changelog: z.string().max(16384),
     createdAt: time,
     decidedAt: time.nullable(),
@@ -93,7 +100,7 @@ const release = z
   .strict();
 const schema = z
   .object({
-    schemaVersion: z.literal(1),
+    schemaVersion: z.literal(2),
     authority: z.string().url(),
     region: z.enum(["cn", "global"]),
     revision: z.number().int().nonnegative(),
