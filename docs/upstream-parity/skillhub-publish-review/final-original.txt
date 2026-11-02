@@ -1,0 +1,39 @@
+
+ RUN  v3.2.7 /Users/horacejett/Documents/OLume-cloud-worktrees/account/.codex-audit/skillhub-publish-review-2026-11-03/final/snapshot/apps/desktop
+
+ ❯ |standard| src/main/skillhub/__tests__/auditPublishRecovery.test.ts (3 tests | 1 failed) 37ms
+   × 独立审查：两次读取之间的用户编辑不能被失败回滚清除 22ms
+     → expected { success: false, …(2) } to match object { Object (errorCode) }
+(2 matching properties omitted from actual)
+   ✓ 独立审查：取得回执锁前取消不能继续提交到云端 2ms
+   ✓ 独立审查：init 的 401 重试不能使用新账号发送旧发布请求 10ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  |standard| src/main/skillhub/__tests__/auditPublishRecovery.test.ts > 独立审查：两次读取之间的用户编辑不能被失败回滚清除
+AssertionError: expected { success: false, …(2) } to match object { Object (errorCode) }
+(2 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  {
+-   "errorCode": "PUBLISH_RECOVERY_REQUIRED",
++   "errorCode": "INTERNAL",
+  }
+
+ ❯ src/main/skillhub/__tests__/auditPublishRecovery.test.ts:173:45
+    171|   });
+    172|   dropCommit = true;
+    173|   expect(await publisher().publish(params)).toMatchObject({
+       |                                             ^
+    174|     errorCode: "PUBLISH_RECOVERY_REQUIRED",
+    175|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed (3)
+   Start at  04:50:16
+   Duration  285ms (transform 67ms, setup 0ms, collect 118ms, tests 37ms, environment 0ms, prepare 26ms)

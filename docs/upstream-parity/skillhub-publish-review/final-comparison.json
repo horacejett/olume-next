@@ -1,0 +1,58 @@
+{
+  "initialSourceCommit": "900746b738fca9325ea71829c54e74b3e745752c",
+  "finalSourceCommit": "97e9d32f8c6e59f1bf300a6bb64064932dd15da3",
+  "changed": [
+    {
+      "path": "apps/desktop/src/main/skillhub/__tests__/publishRecovery.test.ts",
+      "initial": {
+        "path": "apps/desktop/src/main/skillhub/__tests__/publishRecovery.test.ts",
+        "sha256": "95ff0f223d954f4388fa8a66ae007e1f7d62342a932b5cbc48ef404bf3833feb",
+        "bytes": 13949
+      },
+      "final": {
+        "path": "apps/desktop/src/main/skillhub/__tests__/publishRecovery.test.ts",
+        "sha256": "6a4e85b3f8061a74530477879f21aa5ea6a88c2a70a9e092867e728fffa8f704",
+        "bytes": 16185
+      }
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/__tests__/publishService.test.ts",
+      "initial": {
+        "path": "apps/desktop/src/main/skillhub/__tests__/publishService.test.ts",
+        "sha256": "75538a8a734a46a9ea734bbda3bfdf20e4b43518187ffa188905154ce8f7e254",
+        "bytes": 45635
+      },
+      "final": {
+        "path": "apps/desktop/src/main/skillhub/__tests__/publishService.test.ts",
+        "sha256": "7b773562598ef3f2ebb74e947e9672e1730c64809c8d4c47ebac465ebc36ce77",
+        "bytes": 45676
+      }
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/publishService.ts",
+      "initial": {
+        "path": "apps/desktop/src/main/skillhub/publishService.ts",
+        "sha256": "ec224ff89f92325575baafa5fe18d09427aa026b18f19645b1029e080dcee8b2",
+        "bytes": 35016
+      },
+      "final": {
+        "path": "apps/desktop/src/main/skillhub/publishService.ts",
+        "sha256": "78f0e330a83b6501688c9e2a4aac00d1551eb140dc9762baea1d477f084caef2",
+        "bytes": 35545
+      }
+    },
+    {
+      "path": "docs/upstream-parity/2026-11-02-client.md",
+      "initial": {
+        "path": "docs/upstream-parity/2026-11-02-client.md",
+        "sha256": "e7d2e1ca5e578b4de5847ca3e79e63c73788737f14005620e4e084b618bf40e6",
+        "bytes": 265914
+      },
+      "final": {
+        "path": "docs/upstream-parity/2026-11-02-client.md",
+        "sha256": "3f94f2761cb280f8706e9784583c1af2d388f9d9594fef96d0a170d3e5b1545c",
+        "bytes": 280872
+      }
+    }
+  ]
+}

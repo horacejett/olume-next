@@ -1,0 +1,99 @@
+{
+  "date": "2026-11-03",
+  "initialHead": "900746b738fca9325ea71829c54e74b3e745752c",
+  "finalCommit": "97e9d32f8c6e59f1bf300a6bb64064932dd15da3",
+  "upstreamCommit": "727afb1ad6902176e2ec55254154b900c489a998",
+  "cloudCommit": "af4c2071c8f0ce964be457b74ccc0b5077da1533",
+  "runtime": {
+    "node": "22.22.3",
+    "vitest": "3.2.7",
+    "typescript": "5.9.3"
+  },
+  "findings": {
+    "F1": "closed: original edit retained; before-write rejection; init/upload/commit all zero",
+    "F2": "closed: unchanged independent case; CANCELLED and zero network writes",
+    "F3": "closed: unchanged independent case; no new-owner request"
+  },
+  "pinnedConsumerFiles": 47,
+  "logs": [
+    {
+      "path": ".codex-audit/skillhub-publish-review-2026-11-03/initial/baseline-tests.log",
+      "exitCode": 0,
+      "summary": "108 passed; initial four suites",
+      "sha256": "9dd4d3dd512b3dc39f74f77ab868f18ab64df859bad69e13aa42e21acc8ebd2a",
+      "bytes": 669
+    },
+    {
+      "path": ".codex-audit/skillhub-publish-review-2026-11-03/initial/related-tests.log",
+      "exitCode": 0,
+      "summary": "245 passed; initial seven suites; supersedes overlapping 108",
+      "sha256": "bb6bce01af7d9a3262c150a3d476e250b472bcf3245f03a8ee686745dd5d5c7e",
+      "bytes": 1086
+    },
+    {
+      "path": ".codex-audit/skillhub-publish-review-2026-11-03/initial/independent-red.log",
+      "exitCode": 1,
+      "summary": "3 failed; independent findings",
+      "sha256": "942bea37731041b78dc5fa23705baf4613846641f2630e18e623f344addec8e2",
+      "bytes": 3471
+    },
+    {
+      "path": ".codex-audit/skillhub-publish-review-2026-11-03/initial/typecheck.log",
+      "exitCode": 2,
+      "summary": "audit dependency wiring missing package-local undici/ipaddr; corrected in next run",
+      "sha256": "d91fa07bb02a3af23d810072f3f4be26a08f5c11bba63faed60d7f18d7c3bc70",
+      "bytes": 6084
+    },
+    {
+      "path": ".codex-audit/skillhub-publish-review-2026-11-03/initial/typecheck-final.log",
+      "exitCode": 0,
+      "summary": "initial desktop tsc passed",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": ".codex-audit/skillhub-publish-review-2026-11-03/final/original-cases.log",
+      "exitCode": 1,
+      "summary": "byte-identical original tests: 2 passed; F1 expected later commit instead of earlier rejection",
+      "sha256": "1705ca184463cd91562a31fe4970c2c8a64f5daa2d854faab2a04f566772b804",
+      "bytes": 1668
+    },
+    {
+      "path": ".codex-audit/skillhub-publish-review-2026-11-03/final/related-and-independent.log",
+      "exitCode": 0,
+      "summary": "253 passed, 0 skipped: 250 existing and 3 independent, only F1 prewrite assertions adjusted",
+      "sha256": "9208aa693b559c3fb079d4e9b64e8ba9a50c1914e5569ba6057532d4a53d0854",
+      "bytes": 1171
+    },
+    {
+      "path": ".codex-audit/skillhub-publish-review-2026-11-03/final/typecheck.log",
+      "exitCode": 0,
+      "summary": "final desktop tsc passed, includes independent tests",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": ".codex-audit/skillhub-publish-review-2026-11-03/final/http-interop.log",
+      "exitCode": 0,
+      "summary": "not counted as pinned-consumer evidence: nested Git root yielded empty source manifest",
+      "sha256": "6b0fd4bfc0c621ed618d1a048503bc66d170b3765aef13bb2d23406e11e78470",
+      "bytes": 1046
+    },
+    {
+      "path": ".codex-audit/skillhub-publish-review-2026-11-03/final/http-fixed-source.log",
+      "exitCode": 0,
+      "summary": "6 HTTP passed, 2 obsolete negative assertions skipped; 47 fixed Git source files verified",
+      "sha256": "d69a33c93cc553f05c1801fe2b0ce3e465c137a8ad4eec72e9b0e1910b5e6ae2",
+      "bytes": 1046
+    }
+  ],
+  "evidenceHashes": {
+    "fixture.ts": "dbf6938f766eb725899cde66ee31a2196ed5f0ebe97ddd34d409d4b2dcd01923",
+    "recovery.case.ts": "d8c004d86c305852740c9b9b7ae642fe127c01c9977267466e1e75af0d929264",
+    "prewrite-expectation.patch": "f5261cd0e913bec75533a080a25417fe7c03112b6e6901ac0d59373470cba85b",
+    "snapshot.patch": "a359758570d5fafccadeac78fef1fb95491cb62f7626b86530bce19b20ac14c7",
+    "snapshot.json": "f27738c51c002a0ac1076d47711fc2eaf3a55b1cb57535e2d8e2a715466889ab",
+    "final-snapshot.json": "29fd636ba9a876a59cb3a03e9c420f22810cddc997d7d73dcf7516f06ddca9fe",
+    "consumer-source.json": "eb124abebdd7c9fca18bfb16a058cbc9975984fd05791580f9e8a81605f30351"
+  }
+}
