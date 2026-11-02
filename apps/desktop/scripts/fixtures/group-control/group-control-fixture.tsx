@@ -18,6 +18,7 @@ interface GroupData {
   wrappedReactions?: boolean;
   /** A single-speaker server group: nobody was named, so everyone answers in turn (bot-group-chat.md §4.0/§7.0). */
   arrangement?: Queue;
+  replyMode?: 'all' | 'mentioned';
   /** Open the group settings drawer as its owner. */
   settings?: boolean;
   /** Server read state: unread thread entries and the in-chat 话题 hint. */
@@ -194,7 +195,7 @@ function groupFrom(data: GroupData) {
   return {
     id: 'fixture-group',
     name: data.name,
-    replyMode: 'all',
+    replyMode: data.replyMode ?? 'all',
     speakingMode: 'auto',
     members: [...(data.settings ? [{ botId: '', actorId: 'me', actorKind: 'user', name: 'You', isSelf: true, isOwned: true, role: 'owner', avatar: '', avatarColor: 'gray', status: 'active' }] : []),
       ...data.members.map((member) => ({

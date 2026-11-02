@@ -139,11 +139,11 @@ export function ChatGroupSettings({ group }: { group: BotGroupSummary }) {
           onChange={topic => editGroup({ topic })} />}</FormField>
         <FormField label={t(key('description'))}>{props => <Input {...props} value={description} maxLength={2000} disabled={!manager || busy || awaitingSnapshot}
           onChange={description => editGroup({ description })} />}</FormField>
-        {/* One teammate at a time: who answers follows @ (everyone queues when nobody is named), not a group mode. */}
-        {group.singleSpeaker ? null : <>
+        {/* 是否响应未点名消息与伙伴发言顺序独立。 */}
         <FormField label={t(shared('replyMode'))}>{props => <Select {...props} label={t(shared('replyMode'))} value={replyMode}
           disabled={!manager || busy || awaitingSnapshot} options={(['all', 'mentioned'] as const).map(value => ({ value, label: t(REPLY_MODE_LABELS[value]) }))}
           onValueChange={value => editGroup({ replyMode: value as typeof replyMode })} />}</FormField>
+        {group.singleSpeaker ? null : <>
         <FormField label={t(shared('speakingMode'))}>{props => <Select {...props} label={t(shared('speakingMode'))} value={speakingMode}
           disabled={!manager || busy || awaitingSnapshot} options={(['auto', 'sequential'] as const).map(value => ({ value, label: t(SPEAKING_MODE_LABELS[value]) }))}
           onValueChange={value => editGroup({ speakingMode: value as typeof speakingMode })} />}</FormField>

@@ -2423,11 +2423,10 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     const plans = await plansRead;
     const openPlan = plans.find(p => ['proposed','running','waiting'].includes(p.status));
     const proposed = openPlan?.status === 'proposed' && openPlan.creator_id === selfId;
-    // A single-speaker server arranges turns itself (several named teammates, or everyone when
-    // nobody is named); the send no longer asks a helper model whether to divide the work first.
+    // single-speaker 服务器在符合回复条件时自行排队，无需先调用辅助模型判断分工。
     if (i.division && openPlan && !proposed && !singleSpeaker) throw new Error('PLAN_OPEN');
-    // A single-speaker server has no reply modes: every request is answered, named or not (§4.0).
-    const canTrigger = singleSpeaker || i.division || s.room.response_mode !== 'mentioned' || !namesNobody(i.mentions);
+    // 回复方式决定消息是否触发工作；single-speaker 只决定回答顺序。
+    const canTrigger = (!singleSpeaker && i.division) || s.room.response_mode !== 'mentioned' || !namesNobody(i.mentions);
     // A queue waiting for 继续 gives way to a new request; only a turn under way takes additions (§4.0).
     const commentPlan = canTrigger && openPlan && openPlan.status !== 'proposed' && !(singleSpeaker && openPlan.kind === 'talk' && openPlan.status === 'waiting') && !i.mentions.botIds.length && !i.mentions.all && (openPlan.creator_id === selfId || s.members.some(m => m.id === selfId && ['owner','admin'].includes(m.role))) ? openPlan : undefined;
     const shouldPlan = canTrigger && !singleSpeaker && !!deps.decidePlan && (i.division || (!i.mentions.botIds.length && (!proposed || !i.mentions.all)))
