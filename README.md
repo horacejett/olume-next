@@ -4,7 +4,7 @@
 
 每轮版本开发先核验最新上游正式版并直接整合可复用源码/测试，实质冲突单独评估。完整基线仍为v0.1.115，v0.1.121正在逐项整合，V6模型目录、Pi意图与其余差异尚未完成。源码/验证映射见 [客户端报告](docs/upstream-parity/2026-11-02-client.md)。
 
-服务独立维护在 [codex/olume-cloud](https://github.com/horacejett/olume-next/tree/codex/olume-cloud)，实际新机为0.1.13 @fd6e5e210，已验证独立账户、WSS、附件、真人群邀请、反应/引用与历史补读；0.1.14分享/Thread源码正在验包。模型网关未配置、APNs/公网TURN关闭、8443独立中转未初始化。手机原生变更已明确暂缓，完整跨设备和手机远控未实测。状态与缺口见 [持续云对齐](docs/olume/CONTINUOUS-CLOUD-PARITY.md)。
+服务独立维护在 [codex/olume-cloud](https://github.com/horacejett/olume-next/tree/codex/olume-cloud)，实际新机为0.1.14 @08ec661e4，已验证独立账户、WSS、附件、真人群邀请、反应/引用与历史补读；0.1.14 Thread/排队已部署，分享签名密钥未初始化，相关能力关闭；0.1.15受限管理工具双平台验证后待安装。模型网关未配置、APNs/公网TURN关闭、8443独立中转未初始化。手机原生变更已明确暂缓，完整跨设备和手机远控未实测。状态与缺口见 [持续云对齐](docs/olume/CONTINUOUS-CLOUD-PARITY.md)。
 
 下一代 OLUME AI 工作台。以成熟的本地 Agent、伙伴（Bot）、技能、工具和自动化能力为基础，统一接入 OLUME 品牌与账户服务。
 
