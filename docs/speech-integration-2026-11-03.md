@@ -1,6 +1,6 @@
 # 托管语音宿主与配置整合
 
-状态：源码30整合及竞态修复已通过类型/行为，干净发布验收待做，未部署。实际服务仍26，正式客户端语音端点未开放，没有真实ASR/润色/麦克风调用。原生手机仍按维护者决定暂缓。
+状态：源码30整合、竞态修复和同SHA双平台完整发布/冷恢复已通过，未部署。实际服务仍26，正式客户端语音端点未开放，没有真实ASR/润色/麦克风调用。原生手机仍按维护者决定暂缓。
 
 ## 固定基线与分工
 
@@ -51,3 +51,17 @@ C独立补丁`fa2227b0ec70cb64300cdb55aeba6c7d2d3fc5c4`已串行整合`7e2e1642d
 根最终`pnpm typecheck`通过；相同相关命令为7文件108项（speech45/config4/runtime19/backup40），所有消费者互操作启用且无skip。日志`.codex-audit/cloud30-{typecheck,related}.log`。此前106与后续108有重叠，不累加。原v121487项及51消费者仍对应相同固定基线，不重复跑整个原应用。
 
 源码30具备独立发布验收条件，尚未完成本批同SHA双平台冷恢复；真实ASR、无额外消费的预热、持久计费、采样率实机与手机原生仍未验证。C后续heartbeat/外部预留接口属于下一候选，不能将接口当账本已实现。
+
+
+## 同SHA双平台独立发布与冷恢复
+
+固定源码 `992b25ad537eafaddaa1242c95974fc3bf74c7ff`（已DCO并精确同步GitHub），141文件、`sourceDirty:false`，manifest SHA256 `8258cb12c0c054969de511eb79c57e38057d982656e3f7f997ba333ec3678af5`。macOS与Ubuntu均通过独立启动、账户/WS/媒体、市场和技能审核/下载、停机及全服务加密冷恢复。两种外置配置从规范化恢复目录读取；原OAuth与语音配置已删除，准入拒绝仍正确，不能回指原文件冒充恢复成功。
+
+根命令：`node scripts/build-release.mjs /tmp/olume-cloud30-release-20261103`，`node apps/account-service/scripts/deployment-smoke.mjs --cloud --release /tmp/olume-cloud30-release-20261103`。Ubuntu以普通管理用户在`/home/olume-admin/cloud30-check-992b25ad5/release`运行同包，先核对141文件精确集合、文件类型/散列，再跑固定smoke bundle（SHA256 `1ad065ecf7459cf3668c7f4c313a3f8b6331caba82dda597d84a64d73ffd6435`），日志为`.codex-audit/cloud30-{release-build,release-smoke,ubuntu-smoke,push}.log`。原应用、真实供应商、当前业务目录及生产配置未参与。
+
+发布烟测对语音验证的是配置载入、未准入拒绝及独立冷恢复；允许者的真实PKCE/WS/SSE/注销链另由108项主线回归和A独立用例提供证据，不能把拒绝测试称作真实识别。实际current仍26，尚未启用OAuth/语音供应商或正式客户端端点。此前市场26系统安装未答复，保持原载荷/批准有效，不在此时静默切current。
+
+C后续transport `4b10596b6` / 报告`e4ff959f0`在独立分支，含外部预留/结算接口及“无adapter不得生产构造”的新前置条件；真实账本尚无实现。根没有将它混进30，已要求将可独立复用的心跳/传输修复拆成保持现有限定试用配置合同的下一候选。该接口不计为持久额度完成。
+
+
+A独立审阅`c84cbaf95f1e6ee946c530f11cd8510b4b013390`已归档到[固定报告](upstream-parity/cloud30-speech-review/REPORT.md)：108项既有行为加4项独立用例为112项、0跳过，两套类型和完整恢复通过；独立HTTP红测200在fa222后转为401。验证包括润色流注销、未使用票据撤销、删除原配置后新会话正常与旧会话/票据失效、FIFO/大小边界。审阅冻结与根最终源码的四项差异明确保留，不能冒充根同SHA双平台结果；本批未发现新的阻断问题。
