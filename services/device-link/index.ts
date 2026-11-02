@@ -14,6 +14,8 @@ import {
   ROUTED_KINDS,
   WS_MAX_PAYLOAD_BYTES,
   SERVER_CAPABILITY_NOTIFY,
+  PROVIDER_SHARE_RELAY_CAPABILITY,
+  parseProviderShareScope,
   type Envelope,
   type PresenceSnapshot,
   type RelayErrorCode,
@@ -40,6 +42,12 @@ import {
   providerDelegationAction,
   type ProviderDelegationOptions,
 } from "./provider-delegations.ts";
+import {
+  ProviderSharing,
+  PROVIDER_SHARE_PATH,
+  type ProviderSharingOptions,
+} from "./provider-sharing.ts";
+import { ProviderShareError } from "./provider-share-store.ts";
 
 const PREFIX = "/api/device-link";
 const MAX_QUEUE_BYTES = 8 * 1024 * 1024;
@@ -68,6 +76,8 @@ export interface DeviceLinkOptions {
   media?: AccountMediaOptions;
   /** 真实分享/成员权威库接线前不配置；仅开放委派 REST，不声明 scoped relay。 */
   providerDelegations?: ProviderDelegationOptions;
+  /** 同区域供应商分享：身份名片发行者、公钥与当前会员映射均须来自账户层。 */
+  providerSharing?: ProviderSharingOptions;
 }
 interface Connection {
   ws: WebSocket;
@@ -115,14 +125,14 @@ function snapshot(row: DeviceRecord, online: boolean): PresenceSnapshot {
 }
 async function readBody(
   request: IncomingMessage,
-  options: { allowEmpty?: boolean } = {},
+  options: { allowEmpty?: boolean; maxBytes?: number } = {},
 ): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
     size += bytes.length;
-    if (size > 4096) throw new Error("BAD_REQUEST");
+    if (size > (options.maxBytes ?? 4096)) throw new Error("BAD_REQUEST");
     chunks.push(bytes);
   }
   if (size === 0 && options.allowEmpty) return {};
@@ -131,6 +141,9 @@ async function readBody(
 
 /** 可组合的 HTTP/WS 模块；宿主持有端口、TLS、账户实现与总关闭顺序。 */
 export function createDeviceLinkService(options: DeviceLinkOptions) {
+  const sharing = options.providerSharing
+    ? new ProviderSharing(options.dataDirectory, options.providerSharing)
+    : undefined;
   const delegations = options.providerDelegations
     ? new ProviderDelegations(options.providerDelegations)
     : undefined;
@@ -205,12 +218,13 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
   function relayError(
     connection: Connection,
     code: RelayErrorCode,
-    frame?: Pick<Envelope, "id" | "dst">,
+    frame?: Pick<Envelope, "id" | "dst" | "providerShare">,
   ): void {
     send(connection, {
       v: PROTOCOL_VERSION,
       kind: "relay-error",
       id: frame?.id,
+      ...(frame?.providerShare ? { providerShare: frame.providerShare } : {}),
       payload: {
         code,
         message: code,
@@ -322,6 +336,8 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       ? {
           id: text(value.id) ? value.id : undefined,
           dst: text(value.dst) ? value.dst : undefined,
+          ...(value.sharedTask === undefined && parseProviderShareScope(value.providerShare)
+            ? { providerShare: parseProviderShareScope(value.providerShare)! } : {}),
         }
       : undefined;
     if (bytes.length > MAX_FRAME_BYTES) {
@@ -333,7 +349,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       disconnect(connection, 4400, "protocol version mismatch");
       return;
     }
-    const frame = parseFrame(value);
+    const frame = parseFrame(value, !!sharing);
     if (!frame) {
       relayError(connection, "BAD_REQUEST", reference);
       return;
@@ -375,10 +391,49 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
           serverProtocolVersion: PROTOCOL_VERSION,
           deviceId: row.deviceId,
           userId: row.ownerId,
-          capabilities: push ? [SERVER_CAPABILITY_NOTIFY] : [],
+          capabilities: [
+            ...(push ? [SERVER_CAPABILITY_NOTIFY] : []),
+            ...(sharing ? [PROVIDER_SHARE_RELAY_CAPABILITY] : []),
+          ],
         },
       });
       broadcast(row, true);
+    } else if (frame.providerShare && sharing) {
+      const route = sharing.store.route(connection.principal, frame);
+      const destination = route && routes.get(deviceKey(route.destination));
+      if (!route || !destination || !(await current(destination))) {
+        relayError(connection, "DEVICE_OFFLINE", frame);
+        return;
+      }
+      if (!(await current(connection))) return;
+      const fresh = sharing.store.route(connection.principal, frame);
+      if (
+        !fresh || fresh.version !== route.version ||
+        routes.get(deviceKey(destination.principal)) !== destination ||
+        routes.get(deviceKey(connection.principal)) !== connection ||
+        destination.closed || destination.principal.expiresAt <= Date.now()
+      ) {
+        relayError(connection, "DEVICE_OFFLINE", frame);
+        return;
+      }
+      if (![connection, destination].every(peer =>
+        peer.row?.hello.capabilities?.includes(PROVIDER_SHARE_RELAY_CAPABILITY),
+      )) {
+        relayError(connection, "VERSION_MISMATCH", frame);
+        return;
+      }
+      if (
+        fresh.scope.target.role === "host" &&
+        ["link-open", "invoke"].includes(frame.kind) &&
+        !destination.row?.hello.remoteControlEnabled
+      ) {
+        relayError(connection, "REMOTE_DISABLED", frame);
+        return;
+      }
+      // 鉴权 await 后重新读取成员代次，登记与投递间无 await；不能把 scope 降格成同账号连接。
+      const committed = sharing.store.route(connection.principal, frame, true);
+      if (!committed || !send(destination, { ...frame, src: connection.principal.deviceId, providerShare: committed.scope }))
+        relayError(connection, "DEVICE_OFFLINE", frame);
     } else if (frame.kind === "ping") {
       if (frame.payload !== undefined && frame.payload !== null) {
         relayError(connection, "BAD_REQUEST", frame);
@@ -503,6 +558,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
   }
   const maintenance = setInterval(() => {
     media?.maintain();
+    try { sharing?.store.maintain(); } catch { console.warn("[device-link] 分享过期清理失败，接口仍按期限拒绝授权"); }
     if (sweeping || stopped) return;
     sweeping = true;
     void Promise.all(
@@ -538,10 +594,33 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       response: ServerResponse,
     ): Promise<boolean> {
       const pathname = routePath(request);
+      if (sharing && pathname === "/provider-share/join") {
+        if (stopped) {
+          json(response, 503, { error: "SERVICE_UNAVAILABLE" });
+          return true;
+        }
+        if (request.method !== "GET" && request.method !== "HEAD") {
+          json(response, 405, { error: "METHOD_NOT_ALLOWED" });
+          return true;
+        }
+        response.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+          "Content-Security-Policy": sharing.page.csp,
+          "Referrer-Policy": "no-referrer",
+          "X-Content-Type-Options": "nosniff",
+        });
+        response.end(request.method === "HEAD" ? undefined : sharing.page.html);
+        return true;
+      }
       if (pathname !== PREFIX && !pathname.startsWith(PREFIX + "/"))
         return false;
       if (stopped) {
         json(response, 503, { error: "SERVICE_UNAVAILABLE" });
+        return true;
+      }
+      if (sharing && (pathname === PROVIDER_SHARE_PATH + "/x" || pathname.startsWith(PROVIDER_SHARE_PATH + "/x/"))) {
+        json(response, 403, { error: { code: "PROVIDER_SHARE_CROSS_REGION_DISABLED", message: "PROVIDER_SHARE_CROSS_REGION_DISABLED" } });
         return true;
       }
       if (media && pathname.startsWith(BLOB_PATH_PREFIX)) {
@@ -573,6 +652,26 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
             200,
             delegations.execute(delegationAction, input, principal),
           );
+        } else if (
+          sharing && (pathname === PROVIDER_SHARE_PATH || pathname.startsWith(PROVIDER_SHARE_PATH + "/"))
+        ) {
+          const original = principal;
+          const input = request.method === "POST"
+            ? await readBody(request, { maxBytes: 16 * 1024 }) : undefined;
+          const commit = await sharing.prepare(
+            request.method ?? "GET", pathname, input, principal,
+            device => {
+              const peer = routes.get(deviceKey(device));
+              return {
+                online: !!peer && !peer.closed && peer.principal.expiresAt > Date.now(),
+                capable: !!peer?.row?.hello.capabilities?.includes(PROVIDER_SHARE_RELAY_CAPABILITY),
+              };
+            },
+          );
+          principal = await authenticate(token);
+          if (deviceKey(principal) !== deviceKey(original) || principal.sessionId !== original.sessionId)
+            throw new Error("UNAUTHORIZED");
+          json(response, 200, commit());
         } else if (
           media &&
           ((request.method === "POST" &&
@@ -706,6 +805,8 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
           }
           removing.add(key);
           try {
+            // 先持久化分享撤权，再提交账户撤销；磁盘失败不能留下可在重启后复活的分享。
+            sharing?.store.revokeDevice({ ...principal, deviceId });
             await options.revokeDeviceSessions(principal, deviceId);
             delegations?.revokeDevice(principal, deviceId);
             // 撤销是不可回滚的账户事实；即使随后磁盘故障也不恢复旧会话或路由。
@@ -728,7 +829,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       } catch (error) {
         if (
           error instanceof RelayError ||
-          error instanceof ProviderDelegationError
+          error instanceof ProviderDelegationError || error instanceof ProviderShareError
         ) {
           json(response, error.status, {
             error: { code: error.code, message: error.code },
@@ -810,6 +911,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       stopped = true;
       clearInterval(maintenance);
       delegations?.close();
+      sharing?.close();
       await media?.close();
       await push?.close();
       const pending = [...sockets].flatMap((connection) => [
