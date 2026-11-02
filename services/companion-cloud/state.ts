@@ -226,8 +226,12 @@ export function validateState(value: unknown): void {
           requireValue(blocks.length > 0 && blocks.length <= 40);
           for (const rawBlock of blocks) {
             const block = record(rawBlock);
-            requireValue(block.type === "text");
-            string(block.text);
+            requireValue(block.type === "text" || block.type === "media");
+            if (block.type === "text") string(block.text);
+            else {
+              id(block.mediaId);
+              if (block.caption !== undefined) string(block.caption);
+            }
           }
           requireValue(["user", "import"].includes(String(message.origin)));
           if (message.sourceId !== undefined) {
