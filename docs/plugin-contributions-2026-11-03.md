@@ -170,3 +170,11 @@ await verifyPluginMarketRecovery({
 预验首次把 Unix socket 放在过深的仓库审计目录，路径超过 macOS Unix socket 上限，bind 后完整路径 chmod 返回 ENOENT；改用 `/tmp/olume-market-helper-*` 短目录后通过。根的 macOS 冷恢复临时根须保证 `plugin-market/review.sock` 完整路径不过长；不要把这个限制误记成对象或身份验证失败。本批未超范围修改审核服务。
 
 code-simplifier 已复核本 helper：包构造、HTTP、CLI、首次发布和恢复分别为短函数，没有再引入抽象或更改功能。既有市场实现未修改。
+
+## 审核 socket 长路径修复
+
+根真实 PKCE 宿主与本专项编译预验均复现 macOS Unix socket 路径截断：listen 看似成功，随后完整路径 chmod 报 ENOENT。依据 [Node 官方 IPC 路径说明](https://nodejs.org/download/release/v25.4.0/docs/api/net.html#identifying-paths-for-ipc-connections)，Unix 路径会按平台长度截断，典型可用长度为 Linux 107 字节、macOS 103 字节。本服务在 `startReviewControl` 创建 server 之前及 `sendReviewCommand` connect 之前按 UTF-8 字节检查，Linux 上限 107，其余支持的 Unix 保守使用 103；超限明确返回 `LOCAL_REVIEW_SOCKET_PATH_TOO_LONG`，不尝试监听，不创建截断路径。Windows 仍不提供此本机审核接口。chmod 失败时等待 server.close 完成再报告原错误。
+
+`review-control.test.ts`：ASCII 和中文超长路径均先红测复现 ENOENT，修后明确拒绝并核对整个临时子树无新增文件；中文用例字符数小于上限而字节数超限，防止误用 string.length；恰好本机上限的 socket 实际收发审核命令，close 后文件清除。macOS **3 项路径测试 + 31 项服务测试通过**（market-socket-green.log），类型通过（market-socket-typecheck.log），编译产物 helper 的真实 CLI 与恢复再次通过（market-socket-compiled.log）。Linux 分支待根 Ubuntu 实测，不以常量检查冒充实测。
+
+code-simplifier 复核保留一个服务/客户端共用的长度守卫，没有重复校验分支或新的状态层。净范围仅 review-control.ts、新专项测试及本报告；未修改根 runtime fixture、备份、构建或依赖。
