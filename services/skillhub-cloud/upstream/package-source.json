@@ -70,6 +70,27 @@
       "sha256": "cd3684b3922a3e530d153dba9cd52271405bdbd3c10f09cf561e0985c66d85cd",
       "status": "adapted-port",
       "adaptation": "测试仅适配相对导入；原函数和断言保留"
+    },
+    {
+      "source": "apps/desktop/src/shared/skillhubCatalog.ts",
+      "target": "services/skillhub-cloud/upstream/shared/skillhubCatalog.ts",
+      "sha256": "e7cb57118aa7c0efebb72786074ab5939699feacd5d935168907b8ee4db769d9",
+      "status": "direct-port",
+      "adaptation": "仅适配本地导入；完整原类型、函数与断言"
+    },
+    {
+      "source": "apps/desktop/src/main/skillhub/infoMapping.ts",
+      "target": "services/skillhub-cloud/upstream/skillhub/infoMapping.ts",
+      "sha256": "83bdd5c98358696656224e47ceebdd90a058f868fbfb2fef6a0b2702687b15b2",
+      "status": "adapted-port",
+      "adaptation": "仅适配本地导入；完整原类型、函数与断言"
+    },
+    {
+      "source": "apps/desktop/src/main/skillhub/__tests__/infoMapping.test.ts",
+      "target": "services/skillhub-cloud/upstream/skillhub/__tests__/infoMapping.test.ts",
+      "sha256": "0c91b75fd31827e787a296ad3c02e33914f1efa4b363ef63285faabe80ca863c",
+      "status": "adapted-port",
+      "adaptation": "仅适配本地导入；完整原类型、函数与断言"
     }
   ],
   "olumeBoundary": {

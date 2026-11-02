@@ -7,3 +7,5 @@ makecindy/cindy v0.1.121，commit `727afb1ad6902176e2ec55254154b900c489a998`，A
 私有 cindy-skill-hub-server 不在已取得的公开仓库中；后续云实现只可记 adapted-port 公共合同，不能冒称直接移植私有服务。版本重用、目录 scope、folderHash/ZIP SHA 与插件社区投稿不同，不共享其状态模型。
 
 包校验复用文件与适配逐项见 package-source.json；folderHash、packageIgnore、zipPacker 原断言一并保留。testLogger 只服务合成打包互操作，生产校验不引用打包器。云校验不会把结构检查称为 AI 安全扫描。
+
+目录读取模块复用完整 infoMapping/skillhubCatalog 与原测试；新 catalog 读路径是公开合同 adapted-port，还未接入网络服务或原安装器。
