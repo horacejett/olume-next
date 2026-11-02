@@ -13,11 +13,10 @@ import { createObjects, type ObjectOptions } from "./objects.ts";
 import { handleInvitationPage } from "./invitationPage.ts";
 import type { InvitationPolicy } from "./invitations.ts";
 import {
-  accountGeneration,
-  type InvitationAccountProof,
+  readInvitationAccountProof,
   type ReadAccountAuthorization,
 } from "./invitationAccount.ts";
-import { createModel } from "./model.ts";
+import { createModel, type Context } from "./model.ts";
 import { CloudError, object, requireValue, text } from "./store.ts";
 
 export interface CompanionCloudOptions {
@@ -193,11 +192,11 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
       requireValue(sameIdentity(initial, p), 401, "UNAUTHENTICATED");
       const acting = req.headers["x-chat-actor"];
       requireValue(!acting || typeof acting === "string");
-      const ctx = {
+      const ctx: Context = {
         principal: p,
         actorId: acting as string | undefined,
         approvedHomeDeviceId,
-        invitationAccountProof: undefined as InvitationAccountProof | undefined,
+        invitationAccountProof: undefined,
       };
       const invitationAccount = model.invitationAccount(
         ctx,
@@ -206,22 +205,10 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
         body,
       );
       if (invitationAccount) {
-        requireValue(
+        ctx.invitationAccountProof = readInvitationAccountProof(
           options.readAccountAuthorization,
-          503,
-          "INVITATION_ACCOUNT_CHECK_UNAVAILABLE",
+          invitationAccount,
         );
-        const access = options.readAccountAuthorization(invitationAccount);
-        requireValue(
-          access && access.active === true,
-          409,
-          "INVITATION_UNAVAILABLE",
-        );
-        ctx.invitationAccountProof = {
-          ...invitationAccount,
-          generation: access.generation,
-        };
-        accountGeneration(ctx.invitationAccountProof, invitationAccount);
       }
       const media =
         /^\/v1\/conversations\/([^/]+)\/media(?:\/([^/]+)(\/complete)?)?$/.exec(

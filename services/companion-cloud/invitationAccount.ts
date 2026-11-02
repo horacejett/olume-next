@@ -18,6 +18,19 @@ export interface InvitationAccountProof extends InvitationAccountRef {
   generation: number;
 }
 
+/** 最终会话鉴权后同步读取账户正本，返回仅供当前邀请事务使用的证明。 */
+export function readInvitationAccountProof(
+  read: ReadAccountAuthorization | undefined,
+  account: InvitationAccountRef,
+): InvitationAccountProof {
+  requireValue(read, 503, "INVITATION_ACCOUNT_CHECK_UNAVAILABLE");
+  const access = read(account);
+  requireValue(access && access.active === true, 409, "INVITATION_UNAVAILABLE");
+  const proof = { ...account, generation: access.generation };
+  accountGeneration(proof, account);
+  return proof;
+}
+
 export function accountGeneration(
   proof: InvitationAccountProof | undefined,
   account: InvitationAccountRef,
