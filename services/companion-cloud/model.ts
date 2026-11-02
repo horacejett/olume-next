@@ -54,7 +54,9 @@ import { readBotGroupThreadShareCard } from "./upstream/threadShare.ts";
 import {
   accountGeneration,
   type InvitationAccountProof,
+  type ReadAccountAuthorization,
 } from "./invitationAccount.ts";
+import { changeGuestAccess, createGuestAuthorization } from "./guestAccess.ts";
 export interface Context {
   principal: CloudPrincipal;
   actorId?: string;
@@ -91,6 +93,7 @@ const publicExecution = ({
   continueDiscussion: _continue,
   delivered: _delivered,
   stopRequested,
+  requesterAuthorization: _requester,
   ...e
 }: Execution) => ({
   ...e,
@@ -139,6 +142,7 @@ export function createModel(
   },
   singleSpeaker = false,
   invitationPolicy: InvitationPolicy = { lifetimeMs: null },
+  readAccountAuthorization?: ReadAccountAuthorization,
 ) {
   const store = openStore<State>(
     dataDir,
@@ -274,11 +278,14 @@ export function createModel(
     });
   }
   const plans = createPlans({ now, notice, append });
+  const guestAuthorization = createGuestAuthorization(readAccountAuthorization);
   const groupRounds = createGroupRounds({
     now,
     notice,
     singleSpeaker,
     releaseDiscussion: plans.discussion,
+    executionRevoked: guestAuthorization.executionRevoked,
+    requesterCurrent: guestAuthorization.current,
   });
   function disableActor(o: Owner, target: Actor) {
     target.disabled = true;
@@ -432,7 +439,7 @@ export function createModel(
         nickname: null,
         ownerActorId: account.human.id,
         ownerName: account.human.name,
-        guestAccess: "none",
+        guestAccess: membership?.guestAccess ?? "none",
         accessRevision: membership?.accessRevision ?? 1,
       };
     });
@@ -982,6 +989,19 @@ export function createModel(
               return roomView(o, r);
             }
             if (
+              parts[2] === "bot-access" &&
+              parts.length === 3 &&
+              method === "POST"
+            ) {
+              const changed = changeGuestAccess(o, r, a, b);
+              groupRounds.maintain(o, r);
+              plans.maintain(o, r);
+              notice(o, r, "membership.changed", changed.actorId, {});
+              return members(o, r, state, caller).find(
+                (m) => m.id === changed.actorId,
+              );
+            }
+            if (
               parts[2] === "members" &&
               parts.length === 3 &&
               method === "POST"
@@ -1053,7 +1073,7 @@ export function createModel(
                 return publicMessage(shared, a.id, r);
               }
               if (a.id !== o.human.id) {
-                // 本批未授予外部真人使用伙伴的权限，也不让其取消主人的执行或计划。
+                // 访客请求独立进入轮次，不能补充、停止或升级主人的计划。
                 requireValue(
                   b.deferExecution !== true,
                   501,
@@ -1064,11 +1084,7 @@ export function createModel(
                   400,
                   "INVALID_MENTION",
                 );
-                requireValue(
-                  !mentions.some((id) => o.actors.some((bot) => bot.id === id)),
-                  403,
-                  "GUEST_ACCESS_DENIED",
-                );
+                const proof = guestAuthorization.capture(state, o, r, a.id);
                 const m = append(
                   o,
                   r,
@@ -1079,6 +1095,7 @@ export function createModel(
                   rootId,
                 );
                 m.mentions = [...new Set(mentions as string[])];
+                groupRounds.start(o, r, m, m.mentions, false, false, proof);
                 return publicMessage(m, a.id);
               }
               const open =
@@ -1359,6 +1376,12 @@ export function createModel(
           home(actor(o, e.bot_id), ctx.principal);
           requireValue(a.id === e.bot_id, 403, "PERMISSION_DENIED");
           requireValue(parts.length === 4, 501, "UNSUPPORTED_CAPABILITY");
+          if (r.kind === "group")
+            requireValue(
+              guestAuthorization.executionCurrent(o, r, e) && !r.archived,
+              409,
+              "STALE_EXECUTOR",
+            );
           const update = () => {
             requireValue(
               e.executorId === b.executorId &&
@@ -1512,7 +1535,8 @@ export function createModel(
                 (item.e.status === "queued" && earlier < index)),
           ) &&
           (r.kind === "direct" ||
-            (e.plan_id ? plans.canClaim(r, e) : groupRounds.canClaim(r, e))),
+            ((e.plan_id ? plans.canClaim(r, e) : groupRounds.canClaim(r, e)) &&
+              guestAuthorization.executionCurrent(o, r, e))),
       );
     }
     const all = candidates(o, a);
@@ -1535,8 +1559,17 @@ export function createModel(
       const executorId = text(b.executorId);
       const cached = o.receipts[receiptKey]?.result as
         { execution?: Execution } | undefined;
-      if (cached?.execution)
-        requireRoomAccess(o, room(o, cached.execution.conversation_id), a);
+      if (cached?.execution) {
+        const r = room(o, cached.execution.conversation_id);
+        requireRoomAccess(o, r, a);
+        const e = r.executions.find((e) => e.id === cached.execution!.id);
+        if (r.kind === "group")
+          requireValue(
+            e && guestAuthorization.executionCurrent(o, r, e),
+            409,
+            "STALE_EXECUTOR",
+          );
+      }
       return once(
         o,
         a,

@@ -41,6 +41,7 @@ export interface Message {
   mentions?: string[];
 }
 export interface Execution {
+  requesterAuthorization?: RequesterAuthorization;
   id: string;
   conversation_id: string;
   source_message_id: string;
@@ -50,7 +51,7 @@ export interface Execution {
   attachment_after_seq?: string;
   epoch: number;
   status: "queued" | "running" | "completed" | "failed" | "cancelled";
-  access_mode: "owner";
+  access_mode: "owner" | "chat" | "tools";
   access_revision: number;
   executorId?: string;
   deviceId?: string;
@@ -101,6 +102,7 @@ export interface Invitation {
   usedBy: string | null;
 }
 export interface GroupMember {
+  guestAccess?: "none" | "chat" | "tools";
   foreignOwner?: string;
   actorId: string;
   role: "owner" | "admin" | "member";
@@ -109,6 +111,7 @@ export interface GroupMember {
   nickname: string | null;
 }
 export interface GroupRound {
+  requesterAuthorization?: RequesterAuthorization;
   id: string;
   sourceId: string;
   botIds: string[];
@@ -118,6 +121,12 @@ export interface GroupRound {
   cancelled: boolean;
   deferredUntil?: number;
   singleSpeaker?: true;
+}
+export interface RequesterAuthorization {
+  ownerId: string;
+  region: "cn" | "global";
+  generation: number;
+  memberRevision: number;
 }
 export interface GroupPlanStep {
   position: number;
@@ -200,7 +209,7 @@ export interface State {
 }
 
 import { createHmac } from "node:crypto";
-import { CloudError, hash, requireValue } from "./store.ts";
+import { canonical, CloudError, hash, requireValue } from "./store.ts";
 
 function record(value: unknown): Record<string, unknown> {
   requireValue(
@@ -401,6 +410,13 @@ export function validateState(value: unknown): void {
                 ["owner", "admin", "member"].includes(String(member.role)),
             );
             integer(member.accessRevision, 1);
+            requireValue(
+              member.guestAccess === undefined ||
+                (!humanIds.has(member.actorId) &&
+                  ["none", "chat", "tools"].includes(
+                    String(member.guestAccess),
+                  )),
+            );
             requireValue(
               member.nickname === null || typeof member.nickname === "string",
             );
@@ -648,6 +664,32 @@ export function validateState(value: unknown): void {
             }
           }
         }
+        function validateRequesterAuthorization(
+          requesterId: unknown,
+          value: unknown,
+        ) {
+          if (requesterId === human.id) {
+            requireValue(value === undefined);
+            return;
+          }
+          requireValue(room.kind === "group" && humanIds.has(requesterId));
+          const proof = record(value);
+          const member = rows(room.members)
+            .map(record)
+            .find((m) => m.actorId === requesterId)!;
+          const identity = record(
+            record(owners[String(member.foreignOwner)]).human,
+          );
+          requireValue(
+            proof.ownerId === identity.externalId &&
+              proof.region === room.region,
+          );
+          integer(proof.generation);
+          integer(proof.memberRevision, 1);
+          requireValue(
+            Number(proof.memberRevision) <= Number(member.accessRevision),
+          );
+        }
         const rounds = new Map<string, Record<string, unknown>>();
         if (room.kind === "group")
           for (const rawRound of rows(room.rounds)) {
@@ -655,11 +697,15 @@ export function validateState(value: unknown): void {
             id(round.id);
             requireValue(
               !rounds.has(String(round.id)) &&
-                messages.get(String(round.sourceId))?.authorId === human.id,
+                humanIds.has(messages.get(String(round.sourceId))?.authorId),
+            );
+            validateRequesterAuthorization(
+              messages.get(String(round.sourceId))?.authorId,
+              round.requesterAuthorization,
             );
             requireValue(
               rows(round.botIds).every(
-                (id) => roomActors.has(id) && id !== human.id,
+                (id) => roomActors.has(id) && !humanIds.has(id),
               ),
             );
             requireValue(
@@ -799,14 +845,24 @@ export function validateState(value: unknown): void {
             !executions.has(execution.id) &&
               execution.conversation_id === room.id &&
               roomActors.has(execution.bot_id) &&
-              execution.bot_id !== human.id &&
-              execution.requester_id === human.id &&
+              !humanIds.has(execution.bot_id) &&
+              humanIds.has(execution.requester_id) &&
               source !== undefined &&
-              source.authorId === human.id &&
+              source.authorId === execution.requester_id &&
               typeof execution.context_seq === "string" &&
               /^\d{1,16}$/.test(execution.context_seq) &&
               BigInt(execution.context_seq) >= BigInt(String(source.seq)) &&
               BigInt(execution.context_seq) <= BigInt(Number(owner.seq)),
+          );
+          validateRequesterAuthorization(
+            execution.requester_id,
+            execution.requesterAuthorization,
+          );
+          requireValue(
+            execution.requester_id === human.id
+              ? execution.access_mode === "owner"
+              : room.kind === "group" &&
+                  ["chat", "tools"].includes(String(execution.access_mode)),
           );
           if (room.kind === "group" && execution.plan_id !== undefined) {
             const plan = plans.get(String(execution.plan_id));
@@ -833,6 +889,10 @@ export function validateState(value: unknown): void {
             const round = rounds.get(String(execution.roundId));
             requireValue(
               round && round.sourceId === execution.source_message_id,
+            );
+            requireValue(
+              canonical(round.requesterAuthorization) ===
+                canonical(execution.requesterAuthorization),
             );
             integer(execution.cycle, 1);
             integer(execution.position);
@@ -866,14 +926,9 @@ export function validateState(value: unknown): void {
                   BigInt(String(execution.context_seq)),
             );
           requireValue(
-            execution.access_mode === "owner" &&
-              [
-                "queued",
-                "running",
-                "completed",
-                "failed",
-                "cancelled",
-              ].includes(String(execution.status)),
+            ["queued", "running", "completed", "failed", "cancelled"].includes(
+              String(execution.status),
+            ),
           );
           date(execution.created_at);
           date(execution.updated_at);

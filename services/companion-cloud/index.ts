@@ -27,7 +27,7 @@ export interface CompanionCloudOptions {
   /** 逐项验收后由宿主显式启用；缺省保留旧群轮次，避免切换既有实例行为。 */
   groupSingleSpeaker?: boolean;
   invitations?: InvitationPolicy;
-  /** 缺省拒绝创建/读取/接受邀请；不能把本地Actor状态当账户启用状态。 */
+  /** 邀请及访客执行的账户正本；缺省拒绝这些授权操作，不能用本地Actor状态代替。 */
   readAccountAuthorization?: ReadAccountAuthorization;
   realtimeLimits?: Partial<RealtimeLimits>;
   objects?: ObjectOptions;
@@ -95,6 +95,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
       : undefined,
     options.groupSingleSpeaker === true,
     options.invitations,
+    options.readAccountAuthorization,
   );
   let closed = false;
   async function authenticate(token: string) {

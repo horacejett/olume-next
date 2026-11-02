@@ -5,13 +5,21 @@ import type {
   GroupRound,
   Message,
   Owner,
+  RequesterAuthorization,
 } from "./state.ts";
+import { guestMode } from "./guestAccess.ts";
 import { planOpen, planRows } from "./plans.ts";
 import { groupMember } from "./groups.ts";
 import { requireValue } from "./store.ts";
 import { executionStatus, requestExecutionStop } from "./executionState.ts";
 
 interface RoundDependencies {
+  executionRevoked(o: Owner, r: GroupRoom, e: Execution): boolean;
+  requesterCurrent(
+    r: GroupRoom,
+    requesterId: string,
+    proof?: RequesterAuthorization,
+  ): boolean;
   now(): number;
   singleSpeaker?: boolean;
   releaseDiscussion?(
@@ -33,6 +41,8 @@ export function createGroupRounds({
   notice,
   singleSpeaker = false,
   releaseDiscussion,
+  executionRevoked,
+  requesterCurrent,
 }: RoundDependencies) {
   const active = (e: Execution) =>
     !e.plan_id && (e.status === "queued" || e.status === "running");
@@ -67,13 +77,28 @@ export function createGroupRounds({
   }
   function schedule(o: Owner, r: GroupRoom, round: GroupRound) {
     const source = r.messages.find((m) => m.id === round.sourceId)!;
+    if (
+      source.authorId !== o.human.id &&
+      !requesterCurrent(r, source.authorId, round.requesterAuthorization)
+    ) {
+      cancel(o, r, round);
+      return;
+    }
     const eligible = round.botIds.filter(
       (id) =>
         groupMember(r, id).state === "joined" &&
-        o.actors.some((a) => a.id === id && !a.disabled && a.homeDeviceId),
+        o.actors.some((a) => a.id === id && !a.disabled && a.homeDeviceId) &&
+        guestMode(o, r, source.authorId, id) !== null &&
+        !r.executions.some(
+          (e) =>
+            e.roundId === round.id &&
+            e.bot_id === id &&
+            e.access_revision !== groupMember(r, id).accessRevision,
+        ),
     );
     if (
       !source.threadRootId &&
+      source.authorId === o.human.id &&
       round.singleSpeaker &&
       releaseDiscussion?.(o, r, round, eligible)
     )
@@ -91,8 +116,11 @@ export function createGroupRounds({
         context_seq: source.seq,
         epoch: 0,
         status: "queued",
-        access_mode: "owner",
+        access_mode: guestMode(o, r, source.authorId, botId)!,
         access_revision: groupMember(r, botId).accessRevision,
+        ...(round.requesterAuthorization
+          ? { requesterAuthorization: round.requesterAuthorization }
+          : {}),
         leaseUntil: 0,
         created_at: date,
         updated_at: date,
@@ -111,6 +139,7 @@ export function createGroupRounds({
     mentions: string[],
     defer: boolean,
     sequential = false,
+    requesterAuthorization?: RequesterAuthorization,
   ) {
     const joined = r.members
       .filter((m) => m.state === "joined")
@@ -120,8 +149,19 @@ export function createGroupRounds({
       400,
       "INVALID_MENTION",
     );
-    const bots = joined.filter((id) =>
-      o.actors.some((a) => a.id === id && !a.disabled && a.homeDeviceId),
+    const bots = joined.filter(
+      (id) =>
+        o.actors.some((a) => a.id === id && !a.disabled && a.homeDeviceId) &&
+        guestMode(o, r, source.authorId, id) !== null,
+    );
+    requireValue(
+      !mentions.some(
+        (id) =>
+          o.actors.some((a) => a.id === id) &&
+          guestMode(o, r, source.authorId, id) === null,
+      ),
+      403,
+      "GUEST_ACCESS_DENIED",
     );
     const recipients = mentions.filter((id) => bots.includes(id));
     let botIds = r.response_mode === "all" ? bots : [];
@@ -140,6 +180,7 @@ export function createGroupRounds({
       cycle: 1,
       replies: 0,
       cancelled: false,
+      ...(requesterAuthorization ? { requesterAuthorization } : {}),
       ...(defer ? { deferredUntil: now() + 120000 } : {}),
       ...(singleSpeaker ? { singleSpeaker: true as const } : {}),
     };
@@ -148,12 +189,7 @@ export function createGroupRounds({
     return round;
   }
   function memberAccessLost(o: Owner, r: GroupRoom, e: Execution) {
-    const member = groupMember(r, e.bot_id);
-    return (
-      member.state !== "joined" ||
-      member.accessRevision !== e.access_revision ||
-      o.actors.find((a) => a.id === e.bot_id)?.disabled
-    );
+    return executionRevoked(o, r, e);
   }
   function needsMaintenance(o: Owner, r: GroupRoom) {
     return (

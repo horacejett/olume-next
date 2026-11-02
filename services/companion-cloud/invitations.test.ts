@@ -109,7 +109,7 @@ test("Given 群链接 When 预览、显式加入和重启 Then 不提前授权�
       expect.objectContaining({
         id: bot,
         ownerActorId: human,
-        guestAccess: "none",
+        guestAccess: "chat",
       }),
     ]),
   );
@@ -186,7 +186,7 @@ test("Given 群链接 When 预览、显式加入和重启 Then 不提前授权�
         bot,
       )
     ).data.execution,
-  ).toBeNull();
+  ).toMatchObject({ access_mode: "chat", requester_id: guest });
   expect(await readFile(path.join(h.root, "state.json"), "utf8")).not.toContain(
     invite.token,
   );
@@ -467,6 +467,12 @@ test("Given 外部真人管理角色 When 邀请/降权/归档/跨群撤销 Then
 test("Given 主人正在执行 When 访客发言/点名/停止/分工 Then 不改变owner租约或权限", async () => {
   const h = await harness(undefined, { groupSingleSpeaker: true });
   const { room, bot, invite } = await invitedGroup(h);
+  await h.call(`/conversations/${room}/bot-access`, "POST", {
+    operationId: randomUUID(),
+    actorId: bot,
+    access: "none",
+    expectedRevision: 1,
+  });
   await accept(h, invite.token);
   await h.call(`/conversations/${room}/messages`, "POST", {
     operationId: "owner-message",
