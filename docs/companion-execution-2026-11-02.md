@@ -67,3 +67,5 @@ pnpm exec vitest run services/companion-cloud --maxWorkers=2
 ## CHANGELOG / 交付边界
 
 2026-11-02：修复跨房间领取顺序、公开成功/停止状态、输出消息引用、原取消确认与幂等重试、主力停用CAS组合及直接房间状态撤销；增加固定原双设备harness可复现工具。仅C专项目录和本报告，根版本/公共文档由总控集成时处理。完整伙伴云仍部分完成。
+
+code-simplifier：功能DCO提交 `7a3561ce86908cc0c86b19865630dbe3316daeb5` 后独立整理，抽出停用时的执行清理，状态投影只传所需字段，修正函数注释位置；未改测试断言或行为。整理后TypeScript通过，同一 **14文件86项** 回归以及明确适配领取合同的原双设备 **2项** 再次通过，记录于 `.codex-audit/execution-simplifier.log` / `execution-current-claims.log`。原版1失败/1通过的边界保持不变。

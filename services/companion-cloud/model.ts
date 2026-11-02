@@ -58,7 +58,7 @@ const publicExecution = ({
   ...e
 }: Execution) => ({
   ...e,
-  status: executionStatus({ ...e, stopRequested }),
+  status: executionStatus({ status: e.status, stopRequested }),
   output_message_id: e.output_message_id ?? null,
 });
 const publicMessage = ({ sourceId: _source, ...message }: Message) => message;
@@ -177,6 +177,27 @@ export function createModel(
     singleSpeaker,
     releaseDiscussion: plans.discussion,
   });
+  function disableActor(o: Owner, target: Actor) {
+    target.disabled = true;
+    for (const r of o.rooms) {
+      if (r.kind === "group") {
+        groupRounds.maintain(o, r);
+        plans.maintain(o, r);
+      } else if (r.botId === target.id) {
+        for (const e of r.executions)
+          if (e.status === "queued" || e.status === "running") {
+            e.status = "cancelled";
+            e.epoch++;
+            delete e.stopRequested;
+            e.updated_at = new Date(now()).toISOString();
+            notice(o, r, "execution.changed", e.id, {
+              status: e.status,
+              botId: target.id,
+            });
+          }
+      }
+    }
+  }
   function once<T>(
     o: Owner,
     a: Actor,
@@ -492,25 +513,7 @@ export function createModel(
         }
         if ("disabled" in b) {
           requireValue(b.disabled === true);
-          target.disabled = true;
-          for (const r of o.rooms) {
-            if (r.kind === "group") {
-              groupRounds.maintain(o, r);
-              plans.maintain(o, r);
-            } else if (r.botId === target.id) {
-              for (const e of r.executions)
-                if (e.status === "queued" || e.status === "running") {
-                  e.status = "cancelled";
-                  e.epoch++;
-                  delete e.stopRequested;
-                  e.updated_at = new Date(now()).toISOString();
-                  notice(o, r, "execution.changed", e.id, {
-                    status: e.status,
-                    botId: target.id,
-                  });
-                }
-            }
-          }
+          disableActor(o, target);
         }
         event(o, `actor:${o.human.id}`, "actor.changed", target.id, {});
         return target;

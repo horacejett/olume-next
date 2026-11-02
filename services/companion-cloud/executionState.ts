@@ -1,10 +1,10 @@
 import type { Execution } from "./state.ts";
 
-/** 保留旧 JSON 的 completed 字段，对外使用 v121 的状态名称。 */
 interface ExecutionStatusInput {
   status: Execution["status"] | "succeeded" | "stopping";
   stopRequested?: true;
 }
+/** 保留旧 JSON 的 completed 字段，对外使用 v121 的状态名称。 */
 export function executionStatus(execution: ExecutionStatusInput) {
   if (execution.stopRequested) return "stopping";
   return execution.status === "completed" ? "succeeded" : execution.status;
