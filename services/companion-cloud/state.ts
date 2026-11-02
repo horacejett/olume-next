@@ -188,6 +188,7 @@ export interface GroupRoom extends RoomBase {
   description: string;
   organizer_id: string | null;
   dissolved_at: string | null;
+  dissolved_by?: string | null;
   reads: Record<string, string>;
   threadReads?: Record<string, Record<string, ThreadRead>>;
 }
@@ -1007,6 +1008,40 @@ export function validateState(value: unknown): void {
           if (execution.status === "running")
             for (const key of ["executorId", "deviceId", "sessionId"])
               string(execution[key]);
+        }
+        if (room.kind === "group") {
+          if (room.dissolved_at !== null) {
+            date(room.dissolved_at);
+            requireValue(
+              room.archived &&
+                room.dissolved_by === human.id &&
+                rows(room.rounds)
+                  .map(record)
+                  .every(
+                    (round) =>
+                      round.cancelled === true &&
+                      round.deferredUntil === undefined,
+                  ) &&
+                rows(room.executions)
+                  .map(record)
+                  .every(
+                    (execution) =>
+                      !["queued", "running"].includes(String(execution.status)),
+                  ) &&
+                [...plans.values()].every(
+                  (plan) =>
+                    !["proposed", "running", "waiting"].includes(
+                      String(plan.status),
+                    ),
+                ) &&
+                rows(room.invitations ?? [])
+                  .map(record)
+                  .every((invite) => invite.revokedAt !== null),
+            );
+          } else
+            requireValue(
+              room.dissolved_by === undefined || room.dissolved_by === null,
+            );
         }
         requireValue(
           [...plans.values()].every(

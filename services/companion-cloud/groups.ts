@@ -12,18 +12,19 @@ export function roomMemberIds(o: Owner, r: Room): string[] {
     ? [o.human.id, r.botId]
     : r.members.filter((m) => m.state === "joined").map((m) => m.actorId);
 }
+export function requireNotDissolved(r: Room) {
+  requireValue(r.kind !== "group" || !r.dissolved_at, 409, "GROUP_DISSOLVED");
+}
 export function requireRoomAccess(o: Owner, r: Room, a: Actor, write = false) {
   requireValue(
     !a.disabled && roomMemberIds(o, r).includes(a.id),
     403,
     "NOT_MEMBER",
   );
-  if (write)
-    requireValue(
-      !r.archived && !(r.kind === "group" && r.dissolved_at),
-      409,
-      "CONVERSATION_ARCHIVED",
-    );
+  if (write) {
+    requireNotDissolved(r);
+    requireValue(!r.archived, 409, "CONVERSATION_ARCHIVED");
+  }
 }
 export function groupMember(r: GroupRoom, id: string): GroupMember {
   const found = r.members.find((m) => m.actorId === id);
@@ -72,6 +73,7 @@ export function createGroup(
     description: "",
     organizer_id: null,
     dissolved_at: null,
+    dissolved_by: null,
     messages: [],
     executions: [],
     rounds: [],
