@@ -13,6 +13,15 @@ import { createSkillTickets } from "./tickets.ts";
 import { requireSkillHub, SkillHubError } from "./errors.ts";
 import type { SkillHubIdentity } from "./identity.ts";
 
+export {
+  validateSkillHubBackup,
+  validateSkillHubBackupEntries,
+  validateSkillHubBackupInventory,
+  skillHubBackupContract,
+  isSkillHubTransientPath,
+  assertSkillHubRestorePreservesSecurity,
+} from "./backup.ts";
+
 export interface SkillHubOptions extends SkillHubRepositoryOptions {
   publicBaseUrl: string;
   allowLoopbackHttp?: boolean;

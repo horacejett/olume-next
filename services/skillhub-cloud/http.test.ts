@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, request as httpRequest } from "node:http";
 import { z } from "zod";
+import { mkdtemp, mkdir, cp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {
+  skillHubBackupContract,
+  validateSkillHubBackup,
+  validateSkillHubBackupInventory,
+} from "./backup.ts";
 import { createSkillHub } from "./index.ts";
 import {
   fixture,
@@ -124,6 +132,71 @@ async function serverFixture() {
 }
 
 describe("SkillHub 实际 HTTP 发布/读取合同", () => {
+  it("按完整备份合同冷复制并换会话后，旧 URL 失效而新下载仍是获批原字节", async () => {
+    const f = await serverFixture();
+    const first = await f.publish("1.0.0", {
+      displayName: "冷恢复",
+      summary: "已批准",
+      description: "备份原字节",
+    });
+    review(f.service.repository, first.releaseId, "approved");
+    const old = z
+      .object({ url: z.string() })
+      .parse(
+        await (
+          await f.request(
+            "/api/skills-hub/skills/test-skill/download?scope=market",
+            "two",
+          )
+        ).json(),
+      );
+    const snapshot = f.service.repository.snapshot();
+    await f.service.close();
+    const destination = await mkdtemp(
+      path.join(os.tmpdir(), "olume-skill-http-cold-"),
+    );
+    services.push(async () => {
+      await rm(destination, { recursive: true, force: true });
+    });
+    const contract = skillHubBackupContract(snapshot, f.f.options);
+    validateSkillHubBackupInventory(snapshot, f.f.options, contract.required);
+    for (const name of contract.required) {
+      await mkdir(path.dirname(path.join(destination, name)), {
+        recursive: true,
+      });
+      await cp(
+        path.join(f.f.options.dataDir, name),
+        path.join(destination, name),
+      );
+    }
+    await validateSkillHubBackup(snapshot, f.f.options, (id) =>
+      readFile(path.join(destination, "objects", `${id}.zip`)),
+    );
+    f.f.options.dataDir = destination;
+    f.f.principals.set("two", {
+      ...f.f.principals.get("two")!,
+      sessionId: "new-cold-session",
+    });
+    await f.restart();
+    expect((await fetch(old.url)).status).toBe(403);
+    const renewed = z
+      .object({ url: z.string() })
+      .parse(
+        await (
+          await f.request(
+            "/api/skills-hub/skills/test-skill/download?scope=market",
+            "two",
+          )
+        ).json(),
+      );
+    expect(Buffer.from(await (await fetch(renewed.url)).arrayBuffer())).toEqual(
+      await bytes("1.0.0"),
+    );
+    expect(f.service.repository.snapshot().skills[0].marketReleaseId).toBe(
+      first.releaseId,
+    );
+  });
+
   it("签名下载交付原字节，重启后旧 PUT/GET 失效但新目录下载正常", async () => {
     const f = await serverFixture();
     const first = await f.publish("1.0.0", {
@@ -316,15 +389,13 @@ describe("SkillHub 实际 HTTP 发布/读取合同", () => {
 
   it("停机主动中断尚未结束的上传请求并清理临时对象", async () => {
     const f = await serverFixture();
-    const input = z
-      .object({ uploadUrl: z.string() })
-      .parse(
-        await (
-          await f.request("/api/skills-hub/skills/publish/init", "one", {
-            slug: "test-skill",
-          })
-        ).json(),
-      );
+    const input = z.object({ uploadUrl: z.string() }).parse(
+      await (
+        await f.request("/api/skills-hub/skills/publish/init", "one", {
+          slug: "test-skill",
+        })
+      ).json(),
+    );
     let sent!: () => void;
     const started = new Promise<void>((resolve) => {
       sent = resolve;
