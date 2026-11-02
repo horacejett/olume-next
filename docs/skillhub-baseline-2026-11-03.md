@@ -184,3 +184,15 @@ code-simplifier 复核限定新 HTTP：JSON/令牌/query 与票据解析独立�
 新增 6 项 backup BDD，以及 1 项实际 HTTP 全冷复制：按合同从停止服务的数据目录复制到另一空目录，严格字节校验、换新会话再启动，旧 URL 403，新签名下载与原包完全一致；持锁、缺对象、错摘要、被篡改 folderHash/清单、错 identity/schema、回滚 revoke 均有拒绝证据。**11 文件 / 130 项通过**，tsc 通过；日志 `skillhub-backup-full.log` / `skillhub-backup-typecheck.log`。没有替代根加密归档或阿里云实测。
 
 code-simplifier 复核：身份/引用沿单一 state validator；清单元数据与实际字节入口明确分层，公用最终对象关联校验，不重复写安全投影或静默恢复分支。
+
+## 固定原发布器与安装器的真实 HTTP 互操作
+
+`verify-consumer.ts` 从固定 v121 Git tree 完整打包 46 个原模块，实际加载清单与 SHA256 在 `upstream/consumer-source.json`。包括 publishService、marketService、hubApi/serverApiClient、zipPacker/folderHash、snapshot、全部 registry、共享下载器、安装器、共享锁及偏好写入。未替换业务函数或网络请求：原函数通过真实 loopback HTTP 与新服务交互。
+
+外部环境限定合成 Electron（net.fetch/Node HTTP、隔离 appData/userData）、签名 JWT 的当前账户、独立 endpoint，以及全局链接/原生生命周期边界；实际身份签名、issuer/audience、session/device/member 撤销均由合成服务器核验。所有路径位于临时目录，安装明确指定 custom installPath；未运行真实 Electron、用户全局链接或真实登录。全局技能链接适配不能算原生跨平台验收。
+
+3 项实际消费者 BDD 通过：原 publish 打包→init→PUT→commit→pending 不公开→人工批准→原 market/files/file→原 downloader 大小/SHA→原 installer staging/final switch→真实文件及原 registry/folderHash；新待审版本不覆盖公共旧字段/正文；撤销会话拒绝后续安装。原 infoMapping 输出名为 latestVersion，原 installer 把服务 401 映射 DOWNLOAD_FAILED（本地无身份才 AUTH_REQUIRED），测试遵守这些原语义，未改原代码。
+
+**发现并保留上游恢复缺口**：commit 已成功但 HTTP 回执丢失，服务持久记录仍为 pending。原 publisher 的 initCache/packCache 属一次 publish 内部状态，finally 清 current；再次调用（包括服务重启后）同版本在 init 得 VERSION_RACE，原客户端不能自动找回原 ossKey。测试复现此行为并保留一个 release、一次 PUT；使用已知 ossKey 调原 HTTP commit 则返回同一 releaseId。服务幂等不等于原 UI 冷恢复闭环，需由客户端专项补持久操作恢复，不能以自动 bump 或另一份发布遮掩缺口。
+
+验证命令：`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm exec vitest run services/skillhub-cloud/consumer-interop.test.ts --maxWorkers=1` 3/3，`pnpm exec tsc --noEmit` 通过；日志 `skillhub-consumer-tests.log` / `skillhub-consumer-typecheck.log`。code-simplifier 复核保持一个独立环境构建器和端到端夹具，不拆改固定原函数；未引入依赖。
