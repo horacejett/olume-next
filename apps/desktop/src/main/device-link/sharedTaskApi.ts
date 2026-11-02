@@ -1,3 +1,4 @@
+import { invitationLinkApp } from '../../shared/invitationApp.js';
 import { buildSharedTaskInvitationLink, createSharedTaskApi, parseSharedTaskInvitation, sharedTaskAccountName, SharedTaskScopeChangedError } from '@cindy/device-link';
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { getAccessToken, getActiveAuthRealm, getAuthState, getCurrentUserId } from '../authManager.js';
@@ -53,9 +54,7 @@ export const sharedTaskApi = {
     const endpoint = getClientEndpoint('deviceLinkApiBaseUrl');
     const result = await accountApi.invite(sharedTaskId);
     // Keep the bare token for older controlling clients; new clients copy the link.
-    const region = import.meta.env.VITE_CINDY_AUTH_REGION;
-    const app = region === 'cn' ? 'cindycn' : region === 'dev' ? 'cindydev' : 'cindy';
-    return { ...result, invitationLink: buildSharedTaskInvitationLink(result.invitation, endpoint, app) };
+    return { ...result, invitationLink: buildSharedTaskInvitationLink(result.invitation, endpoint, invitationLinkApp()) };
   },
   async join(input: string, _displayName: string) {
     const parsed = parseSharedTaskInvitation(input, getClientEndpoint('deviceLinkApiBaseUrl'));

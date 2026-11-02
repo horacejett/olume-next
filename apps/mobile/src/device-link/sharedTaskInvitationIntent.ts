@@ -17,7 +17,7 @@ export function clearSharedTaskInvitationIntent(): void {
 }
 
 export function receiveSharedTaskInvitationIntent(url: string): boolean {
-  const value = parseSharedTaskInvitationIntent(url);
+  const value = parseSharedTaskInvitationIntent(url, ['olume', 'olumecn', 'olumedev']);
   if (!value) return false;
   clearSharedTaskInvitationIntent();
   let owner = getMobileAuthOwner();
@@ -25,7 +25,8 @@ export function receiveSharedTaskInvitationIntent(url: string): boolean {
   pending = { ...value, expiresAt: Date.now() + 15 * 60_000 };
   stopWatching = subscribeMobileAuthOwner(() => {
     const next = getMobileAuthOwner();
-    if (next.switching || (owner.accountKey && !isMobileAuthOwnerCurrent(owner))) clearSharedTaskInvitationIntent();
+    // 首次登录也会发布 switching；尚未归属账号的邀请由首次登录接手。
+    if (owner.accountKey && !isMobileAuthOwnerCurrent(owner)) clearSharedTaskInvitationIntent();
     else if (next.accountKey) owner = next; // The first login claims an unsigned intent.
   });
   expiry = setTimeout(clearSharedTaskInvitationIntent, 15 * 60_000);

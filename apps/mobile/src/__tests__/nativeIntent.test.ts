@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/config/env', () => ({
+  APP_SCHEME: 'olumecn',
   WECHAT_APP_ID: 'wx-test-mobile',
   WECHAT_UNIVERSAL_LINK: 'https://login.example.com/app/',
 }));
@@ -16,10 +17,10 @@ import { clearRelayJoinIntent, getPendingRelayJoinIntent } from '@/device-link/r
 import { redirectSystemPath } from '../../app/+native-intent';
 
 const invitation = 'A'.repeat(43);
-const incoming = 'cindy://shared-session?invitation=' + invitation + '&server=https%3A%2F%2Frelay.example.test';
+const incoming = 'olume://shared-session?invitation=' + invitation + '&server=https%3A%2F%2Frelay.example.test';
 const shareInvitation = 'B'.repeat(43);
-const shareIncoming = 'cindy://provider-share/join?invitation=' + shareInvitation + '&server=https%3A%2F%2Frelay.example.test%2Fdl';
-const shareWebLink = 'https://relay.example.test/dl/provider-share/join#' + shareInvitation;
+const shareIncoming = 'olume://provider-share/join?invitation=' + shareInvitation + '&server=https%3A%2F%2Frelay.example.test%2Fdl';
+const shareWebLink = 'https://relay.example.test/dl/provider-share/join#' + shareInvitation + '?app=olume';
 const relayCode = 'R'.repeat(43);
 const relayOwnerKey = 'Q'.repeat(43);
 const relayPairSecret = 'S'.repeat(43);
@@ -38,7 +39,7 @@ describe('mobile native deep-link redirects', () => {
     expect(getPendingSharedTaskInvitationIntent()).toBeNull();
   });
   it('handles a warm path and expires an unclaimed invitation', () => {
-    redirectSystemPath({ path: incoming.replace('cindy:/', ''), initial: false });
+    redirectSystemPath({ path: incoming.replace('olume:/', ''), initial: false });
     expect(getPendingSharedTaskInvitationIntent()).not.toBeNull();
     vi.advanceTimersByTime(15 * 60_000);
     expect(getPendingSharedTaskInvitationIntent()).toBeNull();
@@ -61,10 +62,9 @@ describe('mobile native deep-link redirects', () => {
   it.each([true, false])('sends provider-share links to the computer-only notice without the token (initial=%s)', initial => {
     for (const [path, link] of [
       [shareIncoming, shareWebLink],
-      [shareIncoming.replace('cindy://', 'cindycn://'), shareWebLink + '?app=cindycn'],
-      [shareIncoming.replace('cindy://', 'cindydev://'), shareWebLink + '?app=cindydev'],
-      [shareIncoming.replace('cindy://', 'xdt-maker://'), shareWebLink],
-      [shareIncoming.replace('cindy:/', ''), shareWebLink],
+      [shareIncoming.replace('olume://', 'olumecn://'), shareWebLink + 'cn'],
+      [shareIncoming.replace('olume://', 'olumedev://'), shareWebLink + 'dev'],
+      [shareIncoming.replace('olume:/', ''), shareWebLink + 'cn'],
     ]) {
       const route = redirectSystemPath({ path, initial });
       expect(route).toBe('/provider-share');
@@ -79,6 +79,9 @@ describe('mobile native deep-link redirects', () => {
     redirectSystemPath({ path: shareIncoming, initial: false });
     for (const path of [
       shareIncoming + '&invitation=bad',
+      shareIncoming.replace('olume:', 'cindy:'),
+      shareIncoming.replace('olume:', 'xdt-maker:'),
+      shareIncoming.replace('olume:', 'https:'),
       shareIncoming + '#fragment',
       'cindy://provider-share/join?invitation=short&server=https%3A%2F%2Frelay.example.test',
       'cindy://provider-share/join?invitation=' + shareInvitation + '&server=http%3A%2F%2Frelay.example.test',
@@ -227,4 +230,24 @@ describe('mobile native deep-link redirects', () => {
       initial: false,
     })).toBe('/sessions/session-1');
   });
+});
+
+// tier: unit。与 AuthContext 首次登录的 switching → setOwner 发布顺序一致。
+it('未登录共享邀请跨首次登录保留，后续换账号立即清理', () => {
+  redirectSystemPath({ path: incoming, initial: true });
+  invalidateMobileAuthOwnerForSwitch();
+  expect(getPendingSharedTaskInvitationIntent()).toMatchObject({ invitation });
+  setMobileAuthOwner('first');
+  expect(getPendingSharedTaskInvitationIntent()).toMatchObject({ invitation });
+  invalidateMobileAuthOwnerForSwitch();
+  expect(getPendingSharedTaskInvitationIntent()).toBeNull();
+});
+
+it.each(['olume', 'olumecn', 'olumedev'])('手机接收 %s 共享邀请，其他产品仅脱敏而不持有凭据', scheme => {
+  redirectSystemPath({ path: incoming.replace('olume:', `${scheme}:`), initial: true });
+  expect(getPendingSharedTaskInvitationIntent()).toMatchObject({ invitation });
+  for (const other of ['cindy', 'cindycn', 'xdt-maker', 'olume-next']) {
+    expect(redirectSystemPath({ path: incoming.replace('olume:', `${other}:`), initial: false })).toBe('/shared-session');
+    expect(getPendingSharedTaskInvitationIntent()).toBeNull();
+  }
 });

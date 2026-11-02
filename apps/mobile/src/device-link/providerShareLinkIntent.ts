@@ -1,6 +1,6 @@
 /**
- * 手机收到的供应商分享链接(`cindy://provider-share/join?invitation=…&server=…`,
- * 以及 cindycn / cindydev / xdt-maker 等 scheme 与 Router 去掉 scheme 后的路径形式)。
+ * 手机收到的供应商分享链接(`olume://provider-share/join?invitation=…&server=…`,
+ * 以及 olumecn / olumedev scheme 与 Router 去掉 scheme 后的路径形式)。
  *
  * 供应商分享只能在电脑上申请和使用(产品规则 provider-sharing.md §3、§4.1):手机只提示到电脑上
  * 打开,并可以把链接复制出来发到电脑。手机**不**申请、不访问服务端。
@@ -12,8 +12,10 @@ import {
   buildProviderShareLink,
   parseProviderShareInvitationIntent,
   PROVIDER_SHARE_LINK_TTL_MS,
+  type SharedTaskInvitationApp,
 } from '@cindy/device-link';
 
+import { APP_SCHEME } from '@/config/env';
 import { getMobileAuthOwner, subscribeMobileAuthOwner } from '@/auth/authOwnerGeneration';
 
 /** 提示页路由;不带任何参数。 */
@@ -56,19 +58,22 @@ export function isProviderShareLinkPath(path: string): boolean {
   return providerSharePath(path) !== null;
 }
 
-function appHint(path: string): 'cindy' | 'cindycn' | 'cindydev' {
+function appHint(path: string): SharedTaskInvitationApp | null {
   const scheme = /^([a-zA-Z][\w+.-]*):/.exec(path)?.[1]?.toLowerCase();
-  return scheme === 'cindycn' || scheme === 'cindydev' ? scheme : 'cindy';
+  if (!scheme) return APP_SCHEME;
+  return scheme === 'olume' || scheme === 'olumecn' || scheme === 'olumedev' ? scheme : null;
 }
 
 /** 合法链接 → 重建成可以发到电脑上打开的分享网页链接;其余一律 null。 */
 function shareableLink(path: string): string | null {
   const parts = providerSharePath(path);
   if (!parts || parts.pathname !== `${PROVIDER_SHARE_LINK_ROUTE}/join` || parts.hash) return null;
-  const intent = parseProviderShareInvitationIntent(`cindy://provider-share/join?${parts.query}`);
+  const app = appHint(path);
+  if (!app) return null;
+  const intent = parseProviderShareInvitationIntent(`olume://provider-share/join?${parts.query}`, ['olume']);
   if (!intent) return null;
   try {
-    return buildProviderShareLink(intent.invitation, intent.server, appHint(path));
+    return buildProviderShareLink(intent.invitation, intent.server, app);
   } catch {
     return null;
   }

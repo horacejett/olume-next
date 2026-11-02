@@ -1,3 +1,4 @@
+import { invitationLinkApp } from '../../../shared/invitationApp';
 import { drainPendingDeepLinks } from '@/lib/pendingDeepLinks';
 import { ChatInviteHost, reportMalformedChatInvite, requestChatInvite } from '@/features/bots/ChatInviteHost';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -720,7 +721,7 @@ export function MainLayout() {
         return;
       }
       if (payload.type === 'shared-task-join') {
-        setSharedTaskInvitation({ link: buildSharedTaskInvitationLink(payload.invitation, payload.server), id: ++invitationSequence.current });
+        setSharedTaskInvitation({ link: buildSharedTaskInvitationLink(payload.invitation, payload.server, invitationLinkApp()), id: ++invitationSequence.current });
         return;
       }
       if (payload.type === 'session') {

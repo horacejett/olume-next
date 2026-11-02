@@ -21,7 +21,7 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: h.t }) }));
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: vi.fn(async () => null), setItem: vi.fn(async () => undefined) } }));
-vi.mock('@/config/env', () => ({ DEVICE_LINK_API_BASE_URL: 'https://relay.example.test', APP_SCHEME: 'cindy' }));
+vi.mock('@/config/env', () => ({ DEVICE_LINK_API_BASE_URL: 'https://relay.example.test', APP_SCHEME: 'olumecn' }));
 vi.mock('@/i18n', () => ({ i18n: { t: (key: string) => key } }));
 vi.mock('lucide-react-native', () => ({ Check: () => null, Laptop: () => null, Link: () => null, Users: () => null, Clock: () => null, FileText: () => null, Square: () => null, X: () => null }));
 vi.mock('@/device-link/accessRevoked', () => ({ markDeviceAccessRevoked: h.revoked }));
@@ -163,7 +163,7 @@ it('does not show unknown offline shares and restores a confirmed ordinary share
   expect(h.link.openLink).not.toHaveBeenCalled();
 });
 const invitationLink = 'https://relay.example.test/shared-task/join#' + 'A'.repeat(43);
-const invitationIntent = 'cindy://shared-session?invitation=' + 'A'.repeat(43) + '&server=https%3A%2F%2Frelay.example.test';
+const invitationIntent = 'olumecn://shared-session?invitation=' + 'A'.repeat(43) + '&server=https%3A%2F%2Frelay.example.test';
 it.each([
   ['cindy-make', false], ['cindy-make-merge', false],
   ['cindy-make', true], ['cindy-make-merge', true],
@@ -215,7 +215,7 @@ it('copies a shareable invitation message with a link accepted by automatic and 
   await render(); await click('sharedTask.invite');
   const content = vi.mocked(writeClipboardText).mock.lastCall![0];
   expect(content).toContain('Design review');
-  expect(content).toContain(invitationLink);
+  expect(content).toContain(invitationLink + '?app=olumecn');
   expect(content).toContain('paste it into Join Shared Task in Cindy');
   expect(parseSharedTaskInvitation(content, 'https://relay.example.test')).toEqual({ ok: true, invitation: 'A'.repeat(43) });
 });

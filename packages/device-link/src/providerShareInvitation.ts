@@ -7,7 +7,7 @@ import { sharedTaskInvitationServer, type SharedTaskInvitationApp } from './shar
 
 export const PROVIDER_SHARE_INVITATION_PATH = '/provider-share/join';
 export const PROVIDER_SHARE_LINK_TTL_MS = 5 * 60_000;
-const APPS = new Set(['cindy', 'cindycn', 'cindydev']);
+const APPS = new Set(['cindy', 'cindycn', 'cindydev', 'olume', 'olumecn', 'olumedev']);
 
 export function buildProviderShareLink(invitation: string, server: string, app: SharedTaskInvitationApp = 'cindy'): string {
   const base = sharedTaskInvitationServer(server);
@@ -53,7 +53,7 @@ export function parseProviderShareLink(input: string): ProviderShareInvitationIn
     const url = new URL(links[0].replace(/[.,;!?]+$/, ''));
     if (url.search || url.username || url.password) return null;
     const [invitation, hint, extra] = url.hash.slice(1).split('?');
-    if (extra !== undefined || (hint !== undefined && !/^app=(cindy|cindycn|cindydev)$/.test(hint))) return null;
+    if (extra !== undefined || (hint !== undefined && !/^app=(cindy|cindycn|cindydev|olume|olumecn|olumedev)$/.test(hint))) return null;
     if (!isProviderShareInvitation(invitation)) return null;
     const server = sharedTaskInvitationServer(url.origin + url.pathname.slice(0, -PROVIDER_SHARE_INVITATION_PATH.length));
     return server ? { invitation, server } : null;

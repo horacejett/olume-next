@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({ key: 'account:1', endpoint: 'https://relay.example.test', authenticated: true, boundary: false, accountId: 'owner', region: 'global', token: 'test-old-token' }));
 const http = vi.hoisted(() => vi.fn());
@@ -8,6 +8,8 @@ vi.mock('../../authManager.js', () => ({ getAuthState: () => ({ isAuthenticated:
 vi.mock('../../clientEndpointsService.js', () => ({ getClientEndpoint: () => state.endpoint }));
 vi.mock('../../serverApiClient.js', () => ({ serverApiFetch: http }));
 import { captureSharedTaskBoundaryClose, sharedTaskApi } from '../sharedTaskApi.js';
+import { providerShareLinkFor } from '../providerShareApi.js';
+afterEach(() => vi.unstubAllEnvs());
 
 beforeEach(() => {
   state.key = 'account:1'; state.endpoint = 'https://relay.example.test'; state.authenticated = true; state.boundary = false;
@@ -15,11 +17,13 @@ beforeEach(() => {
   http.mockReset();
 });
 describe('sharedTask Main HTTP adapter', () => {
-  it('adds a fragment invitation link without changing the legacy invite result', async () => {
+  it.each([['global', 'olume'], ['cn', 'olumecn'], ['dev', 'olumedev'], ['', 'olume']])('shares from %s with the OLUME app hint %s without changing the bare token', async (region, app) => {
+    vi.stubEnv('VITE_CINDY_AUTH_REGION', region);
     const invitation = 'A'.repeat(43);
     http.mockResolvedValue({ sharedTaskId: 'shared', invitation });
     await expect(sharedTaskApi.invite('shared')).resolves.toEqual({ sharedTaskId: 'shared', invitation,
-      invitationLink: state.endpoint + '/shared-task/join#' + invitation });
+      invitationLink: state.endpoint + '/shared-task/join#' + invitation + '?app=' + app });
+    expect(providerShareLinkFor(invitation)).toBe(state.endpoint + '/provider-share/join#' + invitation + '?app=' + app);
   });
   it('joins a link using the account nickname even when an old caller supplies a custom name', async () => {
     const invitation = 'A'.repeat(43);

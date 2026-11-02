@@ -1,3 +1,4 @@
+import { buildDeepLink, DEEP_LINK_SCHEMES } from '../../shared/deepLinkSchemes.js';
 import { createConversationListState } from '@cindy/maker-shared/chatConversationList';
 /** Production chat transport. The server owns messages and execution leases;
  * local group rows only supply Agent lane metadata and the upgrade source. */
@@ -2132,9 +2133,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     try { return { ok: true as const, ...await fn() }; }
     catch (error) { return { ok: false as const, errorCode: error instanceof z.ZodError ? 'INVALID_INPUT' : error instanceof Error ? missingGroupCode(error.message) : 'REQUEST_FAILED' }; }
   };
-  // Bare token, cindy://chat-invite/<token> or the public https page link; only the token
-  // reaches this account's own Chat Server. An unreadable link is INVALID_INPUT.
-  const inviteToken = (link: string) => z.string().regex(/^[A-Za-z0-9_-]{43}$/).parse(parseChatInvitationToken(link) ?? '');
+  // 裸口令、OLUME 原生链接或公开页面只提取口令，始终请求当前账号的 Chat Server。
+  const inviteToken = (link: string) => z.string().regex(/^[A-Za-z0-9_-]{43}$/).parse(parseChatInvitationToken(link, DEEP_LINK_SCHEMES) ?? '');
   // Null is the server's non-expiring contract; omitted/invalid dates are never
   // treated as permanent links. Older servers keep their dated, single-use links.
   const inviteExpiry = z.string().refine(value => Number.isFinite(Date.parse(value))).nullable();
@@ -2313,7 +2313,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       const invite = inviteResponse(z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/), ...inviteFields }).refine(validInvite),
         await api(`/conversations/${i.groupId}/invite-links`, 'POST', { operationId: i.clientId }, managementActor(await groupSnapshot(i.groupId)), false, 200),
       );
-      return { link: `cindy://chat-invite/${invite.token}`, expiresAt: invite.expiresAt, ...(invite.reusable !== undefined ? { reusable: invite.reusable } : {}) };
+      return { link: buildDeepLink(`chat-invite/${invite.token}`), expiresAt: invite.expiresAt, ...(invite.reusable !== undefined ? { reusable: invite.reusable } : {}) };
     }),
     revokeInvite: input => result(async () => {
       const i = z.object({ groupId: id, link: z.string(), clientId: z.string().uuid() }).strict().parse(input);

@@ -21,7 +21,7 @@ import {
   receiveProviderShareLinkIntent,
 } from '@/device-link/providerShareLinkIntent';
 import { isRelayJoinPath, RELAY_JOIN_ROUTE, receiveRelayJoinIntent } from '@/device-link/relayJoinIntent';
-import { WECHAT_APP_ID, WECHAT_UNIVERSAL_LINK } from '@/config/env';
+import { APP_SCHEME, WECHAT_APP_ID, WECHAT_UNIVERSAL_LINK } from '@/config/env';
 import { isWechatSdkCallback } from '@/auth/wechatCallback';
 
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string | null {
@@ -39,7 +39,7 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
     // 加入自建中转(扫电脑上的二维码):加入码只留在内存,加入页不带参数;不合法的链接同样
     // 落到加入页显示「链接无效」,什么都不留。
     if (receiveRelayJoinIntent(path)) return RELAY_JOIN_ROUTE;
-    const invitationUrl = /^\/(?:shared-session|shared-task\/join)\?/.test(path) ? `cindy:/${path}` : path;
+    const invitationUrl = /^\/(?:shared-session|shared-task\/join)\?/.test(path) ? `${APP_SCHEME}:/${path}` : path;
     if (receiveSharedTaskInvitationIntent(invitationUrl)) return '/shared-session';
     // path 可能是完整 URL('cindycn://auth?code=...')或路径('/auth?code=...'),统一取出 pathname。
     const noScheme = path.replace(/^[a-zA-Z][\w+.-]*:\/\//, '/');
