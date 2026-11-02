@@ -228,6 +228,9 @@
     "closeAllDescription": "모든 게스트의 접근이 차단됩니다. 작업 기록은 유지됩니다."
   },
   "providerShare": {
+    "owned": {
+      "title": "내가 공유한 제공자"
+    },
     "modelAccess": {
       "title": "원격 호출을 허용할 모델",
       "description": "원격 사용만 제한하며 로컬 사용에는 영향이 없습니다. 저장 후 작업 생성, 모델 변경, 다음 메시지 전송 시 적용됩니다.",

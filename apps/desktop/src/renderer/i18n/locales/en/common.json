@@ -228,6 +228,9 @@
     "closeAllDescription": "Guests will lose access. Task history is kept."
   },
   "providerShare": {
+    "owned": {
+      "title": "Providers I Share"
+    },
     "modelAccess": {
       "title": "Models allowed for remote use",
       "description": "Only limits remote use. Local use is unchanged. Saved changes apply when creating a task, switching models, or sending the next message.",
