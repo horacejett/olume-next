@@ -24,7 +24,12 @@ const raw = read("apps/desktop/src/main/maker-ipc/chatServer.ts");
 const tests = read(
   "apps/desktop/src/main/maker-ipc/__tests__/chatServerParity.test.ts",
 );
-const audit = path.resolve(".codex-audit");
+const lane = process.argv[2];
+if (lane !== undefined && lane !== "thread") throw Error("未知附件审计分组");
+const audit = path.resolve(
+  ".codex-audit",
+  lane === "thread" ? "thread-attachments" : "",
+);
 await mkdir(audit, { recursive: true });
 const consumer = await build({
   stdin: {
@@ -88,7 +93,7 @@ await writeFile(
 );
 await writeFile(
   path.join(audit, "watermark-upstream.config.mjs"),
-  "export default {test:{include:['.codex-audit/watermark-original.test.mjs']}};\n",
+  `export default {test:{include:[${JSON.stringify(path.relative(process.cwd(), path.join(audit, "watermark-original.test.mjs")).split(path.sep).join("/"))}]}};\n`,
 );
 console.log(
   "已生成固定原附件收集算法与两项原断言；调度、lane 和下载使用合成依赖。",

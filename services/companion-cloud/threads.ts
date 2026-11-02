@@ -1,0 +1,67 @@
+import type { Execution, GroupRoom, Message, Room } from "./state.ts";
+import { requireValue, text } from "./store.ts";
+import { hasControlCard } from "./quotes.ts";
+
+/** 话题只能挂在当前群的普通主时间线消息上。 */
+export function threadRoot(room: Room, value: unknown): Message {
+  requireValue(room.kind === "group", 400, "NOT_A_GROUP");
+  const root = room.messages.find((message) => message.id === text(value));
+  requireValue(root, 404, "MESSAGE_NOT_FOUND");
+  requireValue(
+    !root.deleted &&
+      root.threadRootId === null &&
+      root.origin !== "system" &&
+      !hasControlCard(root.content),
+    400,
+    "INVALID_THREAD_ROOT",
+  );
+  return root;
+}
+
+export function executionLane(room: Room, execution: Execution): string {
+  if (execution.plan_id) return `plan:${execution.plan_id}`;
+  const source = room.messages.find(
+    (message) => message.id === execution.source_message_id,
+  );
+  return source?.threadRootId ? `thread:${source.threadRootId}` : "main";
+}
+
+export function threadReadStates(room: GroupRoom, actorId: string) {
+  return [
+    { thread_key: "main", read_seq: room.reads[actorId] ?? "0" },
+    ...Object.entries(room.threadReads?.[actorId] ?? {}).map(
+      ([rootId, read]) => ({
+        thread_key: rootId,
+        read_seq: read.readSeq,
+        following: read.following,
+      }),
+    ),
+  ];
+}
+
+export function writeThreadRead(
+  room: GroupRoom,
+  actorId: string,
+  body: Record<string, unknown>,
+) {
+  const root = threadRoot(room, body.threadRootId);
+  const latest =
+    room.messages
+      .filter((message) => message.threadRootId === root.id)
+      .at(-1) ?? root;
+  requireValue(
+    typeof body.readSeq === "string" &&
+      /^\d{1,16}$/.test(body.readSeq) &&
+      BigInt(body.readSeq) <= BigInt(latest.seq),
+  );
+  requireValue(
+    body.following === undefined || typeof body.following === "boolean",
+  );
+  const reads = (room.threadReads ??= {});
+  const own = (reads[actorId] ??= {});
+  const current = (own[root.id] ??= { readSeq: "0", following: false });
+  if (BigInt(body.readSeq) > BigInt(current.readSeq))
+    current.readSeq = body.readSeq;
+  if (typeof body.following === "boolean") current.following = body.following;
+  return { readSeq: current.readSeq, following: current.following };
+}

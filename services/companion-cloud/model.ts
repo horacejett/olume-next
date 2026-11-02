@@ -43,6 +43,14 @@ import { reactionSummary, reactorPage, setReaction } from "./reactions.ts";
 import { quoteBlock, validateQuoteBody } from "./quotes.ts";
 import { executionStatus, requestExecutionStop } from "./executionState.ts";
 import { attachmentWatermark } from "./attachmentWatermark.ts";
+import {
+  executionLane,
+  threadRoot,
+  threadReadStates,
+  writeThreadRead,
+} from "./threads.ts";
+import { threadShareBlock, isThreadShare } from "./threadShares.ts";
+import { readBotGroupThreadShareCard } from "./upstream/threadShare.ts";
 export interface Context {
   principal: CloudPrincipal;
   actorId?: string;
@@ -82,10 +90,20 @@ const publicExecution = ({
   status: executionStatus({ status: e.status, stopRequested }),
   output_message_id: e.output_message_id ?? null,
 });
-function publicMessage(stored: Message, actorId: string) {
+function publicMessage(stored: Message, actorId: string, room?: Room) {
   const { sourceId: _source, reactionActors: _reactors, ...message } = stored;
   const reactions = reactionSummary(stored, actorId);
-  return { ...message, ...(reactions === undefined ? {} : { reactions }) };
+  const replyCount =
+    room?.kind === "group" && !stored.threadRootId
+      ? room.messages.filter(
+          (reply) => reply.threadRootId === stored.id && !reply.deleted,
+        ).length
+      : undefined;
+  return {
+    ...message,
+    ...(reactions === undefined ? {} : { reactions }),
+    ...(replyCount === undefined ? {} : { replyCount }),
+  };
 }
 // 公开错误码合同：Cindy / packages/maker-shared/src/botGroupChat.ts，Apache-2.0；来源见专项文档。
 const failureCodes = new Set([
@@ -303,7 +321,12 @@ export function createModel(
     }
     return result;
   }
-  function content(value: unknown, ctx: Context, roomId: string): Block[] {
+  function content(
+    value: unknown,
+    ctx: Context,
+    roomId: string,
+    threadRootId: string | null = null,
+  ): Block[] {
     requireValue(
       Array.isArray(value) && value.length > 0 && value.length <= 40,
     );
@@ -319,7 +342,15 @@ export function createModel(
           actor(caller, ctx.actorId),
           roomId,
         );
-        return quoteBlock(b, room(host, roomId));
+        if (b.namespace === "cindy.thread-share") {
+          requireValue(
+            actor(caller, ctx.actorId).kind === "human",
+            403,
+            "PERMISSION_DENIED",
+          );
+          return threadShareBlock(b, room(host, roomId));
+        }
+        return quoteBlock(b, room(host, roomId), threadRootId);
       }
       if (b.type === "media") {
         requireValue(media, 501, "MEDIA_NOT_IMPLEMENTED");
@@ -352,6 +383,7 @@ export function createModel(
     blocks: Block[],
     date: string,
     sourceId?: string,
+    threadRootId: string | null = null,
   ): Message {
     const m: Message = {
       id: randomUUID(),
@@ -361,13 +393,14 @@ export function createModel(
       content: blocks,
       createdAt: date,
       deleted: false,
-      threadRootId: null,
+      threadRootId,
       origin: sourceId ? "import" : author.kind === "bot" ? "bot" : "user",
       ...(sourceId ? { sourceId } : {}),
     };
     r.messages.push(m);
     r.updated_at = new Date(now()).toISOString();
     notice(o, r, "message.created", m.id, {});
+    if (threadRootId) notice(o, r, "message.updated", threadRootId, {});
     return m;
   }
   function members(o: Owner, r: Room, state = store.read(), viewer = o) {
@@ -409,6 +442,7 @@ export function createModel(
       rounds: _rounds,
       plans: _plans,
       reads: _reads,
+      threadReads: _threadReads,
       region: _region,
       invitations: _invitations,
       ...view
@@ -418,11 +452,12 @@ export function createModel(
 
   function page(r: Room, query: URLSearchParams, actorId: string) {
     requireValue(
-      !query.has("threadRootId") &&
-        (!query.has("all") || query.get("all") === "true"),
-      501,
-      "UNSUPPORTED_CAPABILITY",
+      (!query.has("all") || query.get("all") === "true") &&
+        !(query.has("all") && query.has("threadRootId")),
     );
+    const rootId = query.has("threadRootId")
+      ? threadRoot(r, query.get("threadRootId")).id
+      : null;
     const limit = Number(query.get("limit") ?? 100);
     const before = query.get("before");
     requireValue(
@@ -433,9 +468,10 @@ export function createModel(
     );
     return [...r.messages]
       .reverse()
+      .filter((m) => query.get("all") === "true" || m.threadRootId === rootId)
       .filter((m) => !before || BigInt(m.seq) < BigInt(before))
       .slice(0, limit)
-      .map((message) => publicMessage(message, actorId));
+      .map((message) => publicMessage(message, actorId, r));
   }
   function actorRequest(
     ctx: Context,
@@ -874,6 +910,30 @@ export function createModel(
               method === "POST"
             ) {
               requireValue(
+                Object.keys(b).every((key) =>
+                  [
+                    "operationId",
+                    "readSeq",
+                    "threadRootId",
+                    "following",
+                  ].includes(key),
+                ),
+                501,
+                "UNSUPPORTED_CAPABILITY",
+              );
+              if (b.threadRootId !== undefined) {
+                const read = writeThreadRead(r, a.id, b);
+                event(
+                  owner(state, ctx.principal),
+                  `actor:${a.id}`,
+                  "read.changed",
+                  r.id,
+                  { conversationId: r.id },
+                );
+                return read;
+              }
+              requireValue(b.following === undefined);
+              requireValue(
                 typeof b.readSeq === "string" &&
                   /^\d{1,16}$/.test(b.readSeq) &&
                   BigInt(b.readSeq) <= BigInt(o.seq),
@@ -887,7 +947,13 @@ export function createModel(
               );
               if (BigInt(b.readSeq) > BigInt(r.reads[a.id] ?? "0"))
                 r.reads[a.id] = b.readSeq;
-              notice(o, r, "read.changed", a.id, {});
+              event(
+                owner(state, ctx.principal),
+                `actor:${a.id}`,
+                "read.changed",
+                r.id,
+                { conversationId: r.id },
+              );
               return { readSeq: r.reads[a.id] ?? "0" };
             }
             if (parts.length === 2 && method === "PATCH") {
@@ -928,6 +994,7 @@ export function createModel(
                     "content",
                     "mentions",
                     "deferExecution",
+                    "threadRootId",
                   ].includes(key),
                 ),
                 501,
@@ -942,7 +1009,33 @@ export function createModel(
                 Array.isArray(mentions) &&
                   mentions.every((id) => typeof id === "string"),
               );
-              const blocks = content(b.content, ctx, r.id);
+              const rootId =
+                b.threadRootId === undefined
+                  ? null
+                  : threadRoot(r, b.threadRootId).id;
+              requireValue(!rootId || b.deferExecution !== true);
+              const blocks = content(b.content, ctx, r.id, rootId);
+              if (isThreadShare(blocks, rootId, mentions, a.id)) {
+                const sourceId = readBotGroupThreadShareCard({
+                  content: blocks,
+                })!.messageId;
+                const existing = r.messages.find(
+                  (message) =>
+                    message.authorId === a.id &&
+                    readBotGroupThreadShareCard(message)?.messageId ===
+                      sourceId,
+                );
+                if (existing) return publicMessage(existing, a.id, r);
+                const shared = append(
+                  o,
+                  r,
+                  a,
+                  blocks,
+                  new Date(now()).toISOString(),
+                );
+                shared.mentions = [a.id];
+                return publicMessage(shared, a.id, r);
+              }
               if (a.id !== o.human.id) {
                 // 本批未授予外部真人使用伙伴的权限，也不让其取消主人的执行或计划。
                 requireValue(
@@ -966,13 +1059,16 @@ export function createModel(
                   a,
                   blocks,
                   new Date(now()).toISOString(),
+                  undefined,
+                  rootId,
                 );
                 m.mentions = [...new Set(mentions as string[])];
                 return publicMessage(m, a.id);
               }
-              const open = singleSpeaker
-                ? planRows(r).find(planOpen)
-                : undefined;
+              const open =
+                singleSpeaker && !rootId
+                  ? planRows(r).find(planOpen)
+                  : undefined;
               const unaddressed =
                 mentions.length === 0 && r.response_mode === "all";
               if (
@@ -1001,8 +1097,15 @@ export function createModel(
                 (unaddressed || addressed)
               )
                 plans.stop(o, r, open);
-              groupRounds.cancel(o, r);
-              const m = append(o, r, a, blocks, new Date(now()).toISOString());
+              const m = append(
+                o,
+                r,
+                a,
+                blocks,
+                new Date(now()).toISOString(),
+                undefined,
+                rootId,
+              );
               m.mentions = [...new Set(mentions as string[])];
               groupRounds.start(o, r, m, m.mentions, b.deferExecution === true);
               return publicMessage(m, a.id);
@@ -1021,7 +1124,11 @@ export function createModel(
               );
               if (parts[4] === "continue") {
                 requireValue(a.id === o.human.id, 403, "GUEST_ACCESS_DENIED");
-                requireValue(!planRows(r).some(planOpen), 409, "PLAN_OPEN");
+                requireValue(
+                  source.threadRootId || !planRows(r).some(planOpen),
+                  409,
+                  "PLAN_OPEN",
+                );
                 groupRounds.resume(o, r, source);
                 return { id: source.id };
               }
@@ -1048,17 +1155,13 @@ export function createModel(
           return {
             room: roomView(o, r),
             members: members(o, r, state, caller),
-            messages: page(r, new URLSearchParams(), requester.id),
+            messages: page(
+              r,
+              new URLSearchParams({ all: "true" }),
+              requester.id,
+            ),
             cursor: String(o.seq),
-            reads:
-              r.kind === "group"
-                ? [
-                    {
-                      thread_key: "main",
-                      read_seq: r.reads[requester.id] ?? "0",
-                    },
-                  ]
-                : [],
+            reads: r.kind === "group" ? threadReadStates(r, requester.id) : [],
           };
         if (parts[2] === "members" && parts.length === 3)
           return members(o, r, state, caller);
@@ -1085,7 +1188,7 @@ export function createModel(
           if (parts[3]) {
             const m = r.messages.find((m) => m.id === parts[3]);
             requireValue(m, 404, "MESSAGE_NOT_FOUND");
-            return publicMessage(m, requester.id);
+            return publicMessage(m, requester.id, r);
           }
           return page(r, query, requester.id);
         }
@@ -1297,8 +1400,17 @@ export function createModel(
                       o,
                       r,
                       a,
-                      content(b.content, ctx, r.id),
+                      content(
+                        b.content,
+                        ctx,
+                        r.id,
+                        r.messages.find((m) => m.id === e.source_message_id)!
+                          .threadRootId,
+                      ),
                       new Date(now()).toISOString(),
+                      undefined,
+                      r.messages.find((m) => m.id === e.source_message_id)!
+                        .threadRootId,
                     )
                   : undefined;
                 if (reply) e.output_message_id = reply.id;
@@ -1357,24 +1469,30 @@ export function createModel(
             .filter(
               (e) => e.bot_id === a.id && (!e.plan_id || b.planVersion === 1),
             )
-            .map((e) => ({ r, e })),
+            .map((e, position) => ({ r, e, position })),
         )
         .sort(
           (left, right) =>
             left.e.created_at.localeCompare(right.e.created_at) ||
+            (left.r.id === right.r.id
+              ? left.position - right.position
+              : Number(
+                  BigInt(left.e.context_seq) - BigInt(right.e.context_seq),
+                )) ||
             left.e.id.localeCompare(right.e.id),
         );
     }
     function findQueued(all: ReturnType<typeof candidates>) {
       return all.find(
-        ({ r, e }) =>
+        ({ r, e }, index) =>
           e.status === "queued" &&
           (!b.executionId || e.id === b.executionId) &&
           !all.some(
-            (item) =>
+            (item, earlier) =>
               item.r.id === r.id &&
-              item.e.plan_id === e.plan_id &&
-              item.e.status === "running",
+              executionLane(r, item.e) === executionLane(r, e) &&
+              (item.e.status === "running" ||
+                (item.e.status === "queued" && earlier < index)),
           ) &&
           (r.kind === "direct" ||
             (e.plan_id ? plans.canClaim(r, e) : groupRounds.canClaim(r, e))),

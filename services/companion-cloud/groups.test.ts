@@ -225,19 +225,20 @@ test("Given 多伙伴自动续圈 When 达到回复额度 Then 最多三圈十�
   for (const bot of bots) expect(await claim(again, bot)).toBeNull();
 });
 
-test("Given 插话、停止和移除成员 When 旧执行迟到 Then 无旧回复落盘且新请求可运行", async () => {
+test("Given 主群排队、停止和移除成员 When 新消息与旧执行交付 Then 不丢运行任务且明确撤权仍拒绝交付", async () => {
   const h = await harness();
   const { room, bots } = await group(h);
   await send(h, room);
   const old = (await claim(h, bots[0]!))!;
   await send(h, room);
+  expect(await claim(h, bots[0]!)).toBeNull();
   expect(
     (
       await finish(h, room, old, {
-        content: [{ type: "text", text: "不应出现" }],
+        content: [{ type: "text", text: "已运行任务正常完成" }],
       })
     ).status,
-  ).toBe(409);
+  ).toBe(200);
   const next = (await claim(h, bots[0]!))!;
   expect(
     (
@@ -270,7 +271,7 @@ test("Given 插话、停止和移除成员 When 旧执行迟到 Then 无旧回�
     ).status,
   ).toBe(200);
   expect((await finish(h, room, other)).status).toBe(409);
-  expect(await messages(h, room)).toHaveLength(2);
+  expect(await messages(h, room)).toHaveLength(3);
 });
 
 test("Given owner 边界、撤销与成员角色 When 管理或读取 Then 不越权且拒绝不改变群", async () => {

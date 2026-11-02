@@ -72,7 +72,11 @@ export function createGroupRounds({
         groupMember(r, id).state === "joined" &&
         o.actors.some((a) => a.id === id && !a.disabled && a.homeDeviceId),
     );
-    if (round.singleSpeaker && releaseDiscussion?.(o, r, round, eligible))
+    if (
+      !source.threadRootId &&
+      round.singleSpeaker &&
+      releaseDiscussion?.(o, r, round, eligible)
+    )
       return;
     const shift = (round.cycle - 1) % (eligible.length || 1);
     const ordered = [...eligible.slice(shift), ...eligible.slice(0, shift)];
@@ -264,7 +268,17 @@ export function createGroupRounds({
       schedule(o, r, round);
       return round;
     }
-    requireValue(!r.executions.some(active), 409, "EXECUTION_BUSY");
+    requireValue(
+      !r.executions.some(
+        (e) =>
+          active(e) &&
+          !e.plan_id &&
+          r.messages.find((m) => m.id === e.source_message_id)?.threadRootId ===
+            source.threadRootId,
+      ),
+      409,
+      "EXECUTION_BUSY",
+    );
     return start(o, r, source, source.mentions ?? [], false, true);
   }
   return {
