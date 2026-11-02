@@ -6,9 +6,6 @@ import { harness, setup } from "./testHarness.ts";
 import type { Execution, State, GroupPlan } from "./state.ts";
 import { validateState } from "./state.ts";
 type H = Awaited<ReturnType<typeof harness>>;
-interface Run extends Execution {
-  attachment_after_seq?: string;
-}
 async function fixture() {
   const h = await harness(undefined, { canUseHomeDevice: async () => true });
   const { human, bot } = await setup(h);
@@ -51,11 +48,11 @@ async function claim(
     token,
   );
   expect(reply.status).toBe(200);
-  return reply.data.execution as Run | null;
+  return reply.data.execution as Execution | null;
 }
 const finish = (
   h: H,
-  run: Run,
+  run: Execution,
   action = "complete",
   token = "one:a",
   extra: Record<string, unknown> = {},
@@ -230,7 +227,7 @@ test("Given 成功记录持久化与旧JSON缺字段 When 重启再领取 Then �
   const old = JSON.parse(await readFile(file, "utf8")) as State;
   for (const o of Object.values(old.owners))
     for (const r of o.rooms)
-      for (const e of r.executions) delete (e as Run).attachment_after_seq;
+      for (const e of r.executions) delete e.attachment_after_seq;
   await writeFile(file, JSON.stringify(old));
   const legacy = await harness(dir);
   await post(legacy, f.room, f.bot);

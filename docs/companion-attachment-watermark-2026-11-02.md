@@ -65,4 +65,4 @@ pnpm exec vitest run services/companion-cloud --maxWorkers=2
 
 - 群执行增加可选attachment_after_seq，成功记录按现有授权与步骤范围推导，领取回执冻结。
 - 增加原附件算法与原断言复现、8项服务BDD和3项消费者验证；保留缺失文件与旧数据的真实语义。
-- code-simplifier复核在功能提交后进行，限定本批文件，保留原算法/原断言。
+- code-simplifier复核独立于功能提交：删除测试中重复声明水位字段的Run接口与多余类型断言，直接复用正式Execution；生产水位函数保持单一职责，不增加抽象。简化后类型检查与24文件/141项再次通过，`.codex-audit/watermark-simplified.log`；原算法/原断言未改。
