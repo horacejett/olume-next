@@ -1,5 +1,7 @@
 # 固定账户管理委派候选（2026-11-02，尚未安装）
 
+**兼容性修订**：旧 `ec399b817` 的数据路径不符合实际部署，禁止直接安装旧 SHA。已按根 0.1.13 修正并完成 19 项测试；请使用 [当前兼容性及安装报告](account-admin-013-2026-11-02.md) 中的固定候选与步骤。
+
 本批仅新增 `deploy/alicloud/olume-account-admin.py`、独立 sudoers 示例、专项测试和本报告。未修改既有 olume-admin、备份 wrapper、共享 sudoers、账户算法、runtime、版本或真实主机。固定管理入口仍是待安装候选，不能据此宣称真实账户开通/停用已经可用。
 
 ## 基线与调用链
@@ -27,7 +29,7 @@
 | current 指向的 release | root/olume-admin 控制，不可组写/其他用户写，不允许继续经软链；manifest name=olume-cloud、nodeMajor=22、sourceDirty=false、40 位 sourceCommit |
 | `operations.mjs` 与 `apps/account-service/src/operations-cli.mjs` | 摘要必须匹配 release.json；前者必须是固定单行 import，不能重定向到其他脚本 |
 | `/etc/olume-cloud/cloud.env` | root:olume 0640，单硬链接普通文件、父目录 root 控制；wrapper 只查元数据，由原 CLI 读取配置 |
-| `/var/lib/olume-cloud` 与 state.enc | 目录归 olume:olume 且无组/其他用户写；state.enc 为 olume:olume 0600 单硬链接普通文件；与固定服务配置对应 |
+| `/var/lib/olume-cloud` 与 `/var/lib/olume-cloud/data` | 固定两层目录归 olume:olume 且无组/其他用户写，上级由 root 控制；实际 `data/state.enc` 为 olume:olume 0600 单硬链接普通文件 |
 
 root 管理的配置是原服务和 CLI 的共同输入。wrapper 额外检查固定数据目录的锁，原 CLI preflight/操作继续核对配置实际数据目录和同一个实例锁；不在 Python 重写 .env 或状态解密规则。文件读取采用大小限制与 O_NOFOLLOW；current 为唯一允许的受控软链。管理员作为既有发布者仍能发布 olume 应用代码，摘要是完整性检查，不把可写 release 当作独立的发布者认证或防篡改存储。
 
@@ -68,34 +70,7 @@ sudo -n -u olume /usr/local/libexec/olume-account-admin account-disable < /secur
 
 ## 用户控制台的一次性安装步骤（尚未执行）
 
-前提：总控已把包含这两个候选文件的 clean V5 云发布包置为 current，根 full-backup 也已完成 V5 集成。用户通过已有云控制台进入 root 会话，核对固定运行时、配置/数据权限与 sudo 版本。下面只安装新 wrapper 和新的独立规则，不替换既有共享文件，不创建通用 sudo。
-
-先复制到 root 私密暂存目录并校验**暂存副本**，再安装，避免从管理员可写发布目录边校验边安装。若哈希或语法检查失败，立即停止；最终全局检查失败时只移除本次新建规则。
-
-```sh
-(
-  set -eu
-  test ! -e /etc/sudoers.d/olume-account-admin
-  test ! -L /etc/sudoers.d/olume-account-admin
-  install -d -o root -g root -m 0700 /root/olume-account-admin-review
-  install -o root -g root -m 0600 /opt/olume-cloud/current/deploy/alicloud/olume-account-admin.py /root/olume-account-admin-review/wrapper.py
-  install -o root -g root -m 0600 /opt/olume-cloud/current/deploy/alicloud/olume-account-admin.sudoers.example /root/olume-account-admin-review/sudoers
-  printf '%s\n' \
-    '34f856690cd851b1dd0f4fe1556261bc94bf08fd331cdb69e9ddf67c70f87dc6  /root/olume-account-admin-review/wrapper.py' \
-    'fb909fbfabda9163bf2418f5f54e69b954dd378c7ffdc2b2594771e51e7a4632  /root/olume-account-admin-review/sudoers' | sha256sum -c -
-  /usr/sbin/visudo -c -f /root/olume-account-admin-review/sudoers
-  install -d -o root -g root -m 0755 /usr/local/libexec
-  install -o root -g root -m 0755 /root/olume-account-admin-review/wrapper.py /usr/local/libexec/olume-account-admin
-  install -o root -g root -m 0440 /root/olume-account-admin-review/sudoers /etc/sudoers.d/olume-account-admin
-  if ! /usr/sbin/visudo -c; then
-    rm /etc/sudoers.d/olume-account-admin
-    /usr/sbin/visudo -c
-    exit 1
-  fi
-)
-```
-
-安装后由第二个 olume-admin 会话先做不含秘密的负例：root 身份运行、restore、附加路径、任意 Node 应拒绝；服务在线时四操作拒绝。再在停机窗口对明确授权的测试账户验收四操作和服务恢复，核验 sudo 输入日志未记录载荷。本批没有真实安装、停服或创建测试账户；实际安装必须由用户控制台完成，不能凭当前普通 SSH 权限继续。
+旧版此处依赖 current 内含 wrapper，且其数据目录有误，已撤下旧命令。新的两个候选文件独立暂存，不要求业务重发包；精确哈希、前置条件、安装和撤销委派见 [0.1.13 兼容性报告](account-admin-013-2026-11-02.md)。仍只授予 `(olume)` 四个固定账户操作，不增加 root 或通用解释器权限。
 
 ## 验证结果
 
