@@ -33,26 +33,22 @@ export class SpeechSessions {
     private readonly authorizePrincipal?: SpeechOptions["authorize"],
   ) {}
 
-  async identity(token: string): Promise<CloudPrincipal> {
+  private async authenticatedPrincipal(token: string): Promise<CloudPrincipal> {
     let principal: CloudPrincipal;
-    try {
-      principal = await this.authenticate(token);
-    } catch {
-      throw new SpeechError(401, "UNAUTHORIZED");
-    }
-    requireSpeech(
-      principal.region === this.config.region &&
-        principal.expiresAt > this.now(),
-      401,
-      "UNAUTHORIZED",
-    );
-    if (this.authorizePrincipal) {
-      // 业务准入在可信身份与区域校验后执行，禁止将拒绝混成登录失效。
-      const allowed = await this.authorizePrincipal(structuredClone(principal));
-      requireSpeech(allowed === true, 403, "FORBIDDEN");
-      requireSpeech(principal.expiresAt > this.now(), 401, "UNAUTHORIZED");
-    }
+    try { principal = await this.authenticate(token); }
+    catch { throw new SpeechError(401, "UNAUTHORIZED"); }
+    requireSpeech(principal.region === this.config.region && principal.expiresAt > this.now(), 401, "UNAUTHORIZED");
     return principal;
+  }
+  async identity(token: string): Promise<CloudPrincipal> {
+    const principal = await this.authenticatedPrincipal(token);
+    if (!this.authorizePrincipal) return principal;
+    const allowed = await this.authorizePrincipal(structuredClone(principal));
+    requireSpeech(allowed === true, 403, "FORBIDDEN");
+    // 准入可能异步等待；到期时间仍有效不代表账户会话尚未注销。
+    const current = await this.authenticatedPrincipal(token);
+    requireSpeech(current.ownerId === principal.ownerId && current.region === principal.region && current.sessionId === principal.sessionId && current.deviceId === principal.deviceId, 401, "UNAUTHORIZED");
+    return current;
   }
   async allocate(input: Record<string, unknown>, token: string) {
     requireSpeech(

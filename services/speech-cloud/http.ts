@@ -37,6 +37,7 @@ export async function readBody(
   request: IncomingMessage,
   maxBytes = 128 * 1024,
 ): Promise<Record<string, unknown>> {
+  requireSpeech(!request.destroyed && !request.aborted, 499, "CANCELLED");
   const bytes = await new Promise<Buffer>((resolve, reject) => {
     let size = 0;
     const chunks: Buffer[] = [];

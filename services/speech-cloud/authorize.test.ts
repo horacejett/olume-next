@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { once } from "node:events";
+import { SpeechSessions } from "./sessions.ts";
 import { fixture, connect, refineBody, sessionBody } from "./fixture.ts";
 const active: Array<Awaited<ReturnType<typeof fixture>>> = [];
 async function start() {
@@ -96,5 +97,66 @@ describe("给定按真实身份执行的可选语音准入钩子", () => {
     allowed = false;
     expect((await request).status).toBe(403);
     await expect.poll(() => upstreamClosed).toBe(true);
+  });
+  it("异步准入等待期间注销，必须重新校验真实会话", async () => {
+    const f = await start();
+    let revoked = false;
+    let release!: () => void;
+    const store = new SpeechSessions(
+      f.config,
+      async () => {
+        if (revoked) throw Error("synthetic-revoked");
+        return {
+          ownerId: "alice",
+          sessionId: "s",
+          deviceId: "d",
+          region: "cn",
+          expiresAt: Date.now() + 60000,
+        };
+      },
+      Date.now,
+      async () => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return true;
+      },
+    );
+    const identity = store.identity("synthetic-token");
+    await expect.poll(() => !!release).toBe(true);
+    revoked = true;
+    release();
+    await expect(identity).rejects.toMatchObject({
+      status: 401,
+      code: "UNAUTHORIZED",
+    });
+    expect(f.socketCalls).toHaveLength(0);
+    expect(f.gatewayCalls).toHaveLength(0);
+  });
+
+  it("准入等待期间取消HTTP，迟到允许不读取旧正文或调用供应商", async () => {
+    const f = await start();
+    let release!: () => void;
+    f.behavior.authorize = () =>
+      new Promise<boolean>((resolve) => {
+        release = () => resolve(true);
+      });
+    const controller = new AbortController();
+    const result = fetch(f.origin + "/api/voice/sessions", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer alice",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(sessionBody),
+      signal: controller.signal,
+    }).catch(() => null);
+    await expect.poll(() => !!release).toBe(true);
+    controller.abort();
+    await result;
+    release();
+    await f.service.close();
+    expect(f.socketCalls).toHaveLength(0);
+    expect(f.gatewayCalls).toHaveLength(0);
   });
 });
