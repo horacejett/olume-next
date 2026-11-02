@@ -471,7 +471,8 @@ export async function runFullBackup(args) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Node 会规范化模块路径；临时目录（如 macOS /var）或命令软链接也应执行入口。
+if (process.argv[1] && await fs.realpath(process.argv[1]).catch(() => undefined) === fileURLToPath(import.meta.url)) {
   try { console.info(JSON.stringify(await runFullBackup(process.argv.slice(2)))); }
   catch (error) {
     const code = /** @type {NodeJS.ErrnoException} */ (error).code;

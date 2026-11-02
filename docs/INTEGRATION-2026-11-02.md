@@ -1,5 +1,18 @@
 # 0.1.4 云能力整合验收
 
+## 0.1.7 当前增量验收
+
+上游2026-11-02 19:14再核验：正式v121 `727afb1ad6902176e2ec55254154b900c489a998` 未变；main快照93510e028不是已集成基线。B TURN `9d780bc10` → `57bcedd05`、A full backup `b416b681e` → `454b5388c` 串行整合，来源见 `upstream-turn-2026-11-02.md`、`full-backup-2026-11-02.md`。
+
+- runtime在获取状态锁前读取显式 `OLUME_TURN_CONFIG_FILE`；配置失败不留下新锁。缺省空ICE；启用后按已认证会话寿命签发。宿主覆盖默认/开启/退出撤销。已建立coturn分配不因账户退出立即撤销，保留TTL边界。
+- `pnpm typecheck` 通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test` 23文件277项通过，包括固定v121消费者。
+- 发布冷备CLI首轮因macOS /var与/private规范路径不同静默退出，JSON解析失败；已规范入口路径、补软链接CLI回归，子进程等待close排空并分离stdout。修复后备份/宿主31项通过，严格JS类型检查与根TypeScript再次通过。
+- `pnpm smoke:deployment` 最终通过：真实发布子进程停止后create/verify/restore，恢复新目录后重新启动、登录身份不变、快照令牌401、额外文件字节一致，日志不含合成秘密。
+- code-simplifier复核：宿主仅注入现有配置，备份保持单独Node命令，沿用原账户校验/撤销，无新依赖或第二套账户schema。
+- clean Linux产物、实际冷备和TURN网络结果另记；管理sudo收窄、群聊候选及手机入口继续推进。无Electron/手机/付费模型验收。
+
+## 历史批次
+
 > 以下0.1.4章节保留当时证据。0.1.5已于同日实际部署；0.1.6增量和独立检查见文末，不以历史 preparing 状态替代当前部署记录。
 
 2026-11-02，Node 22.22.3 / pnpm 10.33.2。当前结论：**本地服务链路部分完成，阿里云基础环境已准备，业务尚未上线**。新能力不代表全部云对齐，也不代表手机 UI 已验收。

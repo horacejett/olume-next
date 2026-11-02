@@ -61,7 +61,10 @@ export async function buildRelease(destination, { cloud = false } = {}) {
   await cp(path.join(service, "deploy"), path.join(output, "deploy"), {
     recursive: true,
   });
-  if (cloud) await cp(path.join(repository, "deploy"), path.join(output, "deploy"), { recursive: true });
+  if (cloud) {
+    await cp(path.join(repository, "deploy"), path.join(output, "deploy"), { recursive: true });
+    await cp(path.join(repository, "scripts/full-backup.mjs"), path.join(output, "full-backup.mjs"));
+  }
   await cp(
     path.join(service, ".env.example"),
     path.join(output, "deploy/account.env.example"),

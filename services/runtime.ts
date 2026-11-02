@@ -8,17 +8,21 @@ import { createSessions } from '../apps/account-service/src/sessions.ts';
 import { openFileStore } from '../apps/account-service/src/store.ts';
 import { createCloudAuthenticate, createCloudReadAccountProfile, createCloudRevokeDeviceSessions } from '../apps/account-service/src/cloud-authenticate.ts';
 import { createDeviceLinkService } from './device-link/index.ts';
+import { readTurnConfiguration } from './device-link/turn.ts';
 import { createCompanionCloud } from './companion-cloud/index.ts';
 
 export interface CloudRuntimeOptions {
   config: ReturnType<typeof readConfig>;
   gateway: GatewayAdapter;
+  /** 由宿主显式提供的仓库外文件；缺省不启用 TURN。 */
+  turnConfigurationFile?: string;
   /** 集成测试可缩短排空期，生产默认保留 10 秒。 */
   drainTimeoutMs?: number;
 }
 
 /** 同一实例锁、身份库与监听端口；模块保持自己的合同和存储边界。 */
-export async function createCloudRuntime({ config, gateway, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
+export async function createCloudRuntime({ config, gateway, turnConfigurationFile, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
+  const turn = readTurnConfiguration(turnConfigurationFile);
   const account = openFileStore(config.dataDirectory, config.storageKey, config);
   let deviceLink: ReturnType<typeof createDeviceLinkService> | undefined;
   let companions: ReturnType<typeof createCompanionCloud> | undefined;
@@ -28,6 +32,7 @@ export async function createCloudRuntime({ config, gateway, drainTimeoutMs = 10_
     deviceLink = createDeviceLinkService({
       authenticate, region: config.region, dataDirectory: path.join(config.dataDirectory, 'device-link'),
       revokeDeviceSessions: createCloudRevokeDeviceSessions(sessions),
+      turn,
     });
     companions = createCompanionCloud({
       authenticate, region: config.region, dataDir: path.join(config.dataDirectory, 'companions'),

@@ -6,6 +6,7 @@ async function main(): Promise<void> {
   const config = readConfig();
   const runtime = await createCloudRuntime({
     config,
+    turnConfigurationFile: process.env.OLUME_TURN_CONFIG_FILE,
     gateway: createNewApiAdapter({
       baseUrl: config.gatewayUrl,
       region: config.region,

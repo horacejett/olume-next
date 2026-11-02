@@ -14,7 +14,7 @@ import { createCloudRuntime } from './runtime.ts';
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
-async function fixture(directory?: string, trustLoopbackProxy = false) {
+async function fixture(directory?: string, trustLoopbackProxy = false, turnConfigurationFile?: string) {
   const root = directory ?? await mkdtemp(path.join(os.tmpdir(), 'olume-cloud-integration-'));
   if (!directory) cleanup.push(() => rm(root, { recursive: true, force: true }));
   const config = readConfig({
@@ -35,7 +35,7 @@ async function fixture(directory?: string, trustLoopbackProxy = false) {
     },
     infer: unexpected, models: unexpected, usage: unexpected,
   };
-  const runtime = await createCloudRuntime({ config, gateway, drainTimeoutMs: 100 });
+  const runtime = await createCloudRuntime({ config, gateway, turnConfigurationFile, drainTimeoutMs: 100 });
   cleanup.push(() => runtime.close());
   runtime.server.listen(0, '127.0.0.1');
   await once(runtime.server, 'listening');
@@ -94,6 +94,30 @@ test('统一宿主将可信回环代理开关接到真实授权限流，来源�
   for (let index = 0; index < 60; index++) expect(await authorize('198.51.100.10')).toBe(200);
   expect(await authorize('198.51.100.10')).toBe(429);
   expect(await authorize('198.51.100.11')).toBe(200);
+});
+
+test('统一宿主从显式文件下发 TURN，未配置保持空列表，退出后不能再领取', async () => {
+  const unconfigured = await fixture();
+  const noTurnAccount = await unconfigured.login('alice', 'without-turn');
+  expect(await (await unconfigured.request('/api/device-link/ice-servers', noTurnAccount.accessToken)).json())
+    .toEqual({ iceServers: [], expiresAt: null });
+  const filename = path.join(unconfigured.root, 'synthetic-turn.json');
+  const secret = 'synthetic-turn-secret-for-integration';
+  await writeFile(filename, JSON.stringify({
+    enabled: true, urls: ['turn:turn.test.invalid:3478?transport=udp'], sharedSecret: secret, ttlSeconds: 600,
+  }), { mode: 0o600 });
+  const f = await fixture(undefined, false, filename);
+  const login = await f.login('alice', 'with-turn');
+  const response = await f.request('/api/device-link/ice-servers', login.accessToken);
+  const body = await response.text();
+  expect(response.status).toBe(200);
+  expect(body).not.toContain(secret);
+  expect(JSON.parse(body)).toMatchObject({
+    iceServers: [{ urls: ['turn:turn.test.invalid:3478?transport=udp'], username: expect.any(String), credential: expect.any(String) }],
+    expiresAt: expect.any(String),
+  });
+  expect((await f.request('/api/auth/logout', login.accessToken, {})).status).toBe(200);
+  expect((await f.request('/api/device-link/ice-servers', login.accessToken)).status).toBe(401);
 });
 
 async function connect(base: string, token: string) {

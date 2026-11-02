@@ -47,3 +47,17 @@
 - 这里上线的是已实现的账户/设备/伙伴宿主。独立8443证书relay尚未初始化或启动；TURN、群聊、市场、托管语音等仍缺。不可把域名200称作完整云对齐。
 
 当前新实例没有旧生产用户。失败回退先停止 olume-cloud 并恢复 nginx-preparing.conf，再保留完整数据与密钥排查；0.1.4不支持disabled网关配置，不能直接切回它并假定兼容。引导sudo收窄、完整备份恢复与可信反代限流仍列待办。
+
+## 0.1.6 实际启用与下一批
+
+clean `0.1.6 @7cfbb792f059299b51d3465af416ae6fba7e1ff9` 已核实GitHub、生成55文件发布包，上传后逐文件SHA-256一致。Ubuntu以olume执行同一完整发布smoke通过，然后切换current到 `/opt/olume-cloud/releases/0.1.6-7cfbb792f`；preflight、Nginx语法及实际User/Group/active检查通过。
+
+升级前停止服务，在root专用0700目录 `/var/backups/olume-cloud/pre-0.1.6` 保存整套data与cloud.env冷副本，没有读回或输出秘密。它是同机回退副本，不是已演练的异地灾备；A的完整加密冷备恢复工具继续开发。新版本范围、失败边界与原数据兼容已经审查，未回滚或覆盖旧生产。
+
+- 显式启用 `OLUME_ACCOUNT_TRUST_LOOPBACK_PROXY=true`，监听仍为127.0.0.1:8787。真实Nginx TLS请求反复伪造不同X-Real-IP/XFF，前60次授权页200，第61次仍429，证明前端覆写生效，不能靠伪造头换桶。
+- 公网HTTPS账户canary重新通过（独立密码、mobile PKCE合同、资料、refresh/logout、gateway disabled、WSS与设备撤销）；临时device清理。公网healthz 200/TLS0。
+- Range/HEAD/取消与头像发布已随本版上线，证据仍为本地原消费者及Linux产物测试，未把真实用户媒体上传列为已验收。头像retention仍retain。
+- 独立relay bundle新增8443签名链接/Range/重启/信号测试通过；它尚无正式主人初始化，8443仍未启动。
+- 19:14再次核验上游正式v121及commit未变，main快照为 `93510e02816196e577a40a660cd6e17322a514da`，不直接上线main。下一批接TURN临时凭据、全备恢复及管理sudo收窄；客户端自有CN域名另批接入。原生手机身份候选按冷更规则待维护者明确确认，其他工作继续。
+
+TURN准备：核对Ubuntu候选coturn4.6.1后，采用官方4.18.0固定源码 `23c6c1d32a3d2b21a56cee65d3203bcc4ea82d2b`，BSD-3-Clause；正在独立构建，尚未启动或下发TURN配置。构建依赖使用已查询Ubuntu源的cmake3.28.3-1build7、pkg-config1.8.1-2build1、libssl-dev3.0.13-0ubuntu3.16、libevent-dev2.1.12-stable-9ubuntu2.2，无全系统升级。来源：[coturn发布](https://github.com/coturn/coturn/releases/tag/4.18.0)。

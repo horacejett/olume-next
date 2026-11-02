@@ -9,6 +9,7 @@ import { createHash, randomBytes } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { parseEnv } from "node:util";
 import WebSocket from "ws";
 
 // 统一宿主复用同一套真实产物演练；额外核对业务模块使用账户颁发的身份。
@@ -78,18 +79,21 @@ function launch(file, env, args = []) {
   });
   children.add(child);
   let output = "";
+  let stdout = "";
   child.stdout.on("data", (chunk) => {
     output += chunk;
+    stdout += chunk;
   });
   child.stderr.on("data", (chunk) => {
     output += chunk;
   });
   const exited = new Promise((resolve, reject) => {
     child.once("error", reject);
-    child.once("exit", (code, signal) => {
+    // close 在 stdio 排空后触发；exit 可能早于最后一段 JSON 输出。
+    child.once("close", (code, signal) => {
       children.delete(child);
       logs.push(output);
-      resolve({ code, signal, output });
+      resolve({ code, signal, output, stdout });
     });
   });
   return { child, exited, output: () => output };
@@ -190,6 +194,7 @@ try {
         },
       ],
     }),
+    { mode: 0o600 },
   );
   const env = {
     PATH: path.dirname(process.execPath),
@@ -228,8 +233,8 @@ try {
   });
   assert.equal(preflight.code, 0);
   assert.equal(JSON.parse(preflight.output).status, "checked");
-  async function start() {
-    const running = launch(path.join(release, "start.mjs"), env);
+  async function start(configurationEnv = env) {
+    const running = launch(path.join(release, "start.mjs"), configurationEnv);
     await bounded(
       (async () => {
         while (!running.output().includes("已启动")) {
@@ -483,6 +488,37 @@ try {
   await bounded(closedStream);
   await bounded(ended);
   await pendingSocketClosed;
+  if (cloud) {
+    step = "full-cold-backup-restore";
+    const key = randomBytes(32).toString("hex");
+    secrets.push(key);
+    const keyFile = path.join(temporary, "cold-backup.key");
+    await writeFile(keyFile, key, { mode: 0o600 });
+    const probe = randomBytes(1024);
+    await writeFile(path.join(data, "cold-probe.bin"), probe, { mode: 0o600 });
+    const archive = path.join(temporary, "cold-backup");
+    const target = path.join(temporary, "cold-restored");
+    const fullBackup = async (args) => {
+      const result = await bounded(launch(path.join(release, "full-backup.mjs"), env, args).exited);
+      assert.equal(result.code, 0);
+      const report = JSON.parse(result.stdout);
+      assert.equal(report.status, "ok");
+      return report;
+    };
+    await fullBackup(["create", "--release", release, "--config", configuration,
+      "--key-file", keyFile, "--output", archive]);
+    await fullBackup(["verify", "--backup", archive, "--key-file", keyFile]);
+    assert.equal((await fullBackup(["restore", "--release", release, "--backup", archive,
+      "--key-file", keyFile, "--target", target])).sessionsRevoked, true);
+    assert.deepEqual(await readFile(path.join(target, "data/cold-probe.bin")), probe);
+    assert.deepEqual(await readFile(path.join(data, "cold-probe.bin")), probe);
+    const recovered = parseEnv(await readFile(path.join(target, "config/account.env"), "utf8"));
+    running = await start({ ...env, ...recovered });
+    assert.equal((await request("/api/me", restored.accessToken)).status, 401);
+    const recoveredLogin = await login("password", independentPassword);
+    assert.equal(recoveredLogin.membership.id, first.membership.id);
+    await stop(running);
+  }
   step = "redaction";
   for (const secret of secrets) assert.ok(!logs.join("\n").includes(secret));
   assert.ok(
@@ -511,7 +547,7 @@ try {
         "backup-restore",
         "active-shutdown",
         "redaction",
-        ...(cloud ? ["cloud-identity", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown"] : []),
+        ...(cloud ? ["cloud-identity", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore"] : []),
       ],
     }),
   );

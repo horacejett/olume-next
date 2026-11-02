@@ -1,5 +1,7 @@
 # OLUME Cloud
 
+当前源码 **0.1.7 / 账户 0.0.15**；新服务器已部署 **0.1.6 @7cfbb792f**。0.1.7 新增可选短期 TURN 凭据及完整加密冷备恢复，已通过本地发布包演练；实际 TURN 网络与 Linux 新版部署结果另记。下述旧版本说明保留历史，不代替本行当前状态。
+
 2026-11-02起持续对齐最新正式上游，每轮先查版本/源码再直接复用。当前核验v0.1.121，独立自建relay已直接引入，不能替代全部账户/伙伴云。新阿里云 `c.olume.cn` 已启用独立账户/设备/伙伴宿主 0.1.5，非 root 运行，HTTPS 账户与 WebSocket 合同验证通过；模型网关明确未配置，独立8443中转未初始化。旧生产保持隔离。持续矩阵见客户端分支 `docs/olume/CONTINUOUS-CLOUD-PARITY.md`，服务侧见 [当前状态](docs/PROJECT-STATE.md)。
 
 OLUME 自有云服务的独立源码分支。客户端保留在 `codex/olume-foundation`；服务端独立开发、版本与发布，当前同属私有 GitHub 仓库 `horacejett/olume-next` 的 `codex/olume-cloud` 分支。

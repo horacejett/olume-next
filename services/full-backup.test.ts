@@ -369,3 +369,13 @@ test('显式空 TURN 引用不等于未配置，不得静默跳过', async () =>
   await expect(f.create()).rejects.toThrow('EXTERNAL_CONFIG_EMPTY');
   await missing(f.backup);
 });
+
+// 行为：发布包从软链接入口运行仍输出结果，不能以 code 0 静默跳过操作。
+test('发布包冷备份 CLI 支持规范化之前的入口路径', async () => {
+  const f = await fixture();
+  await f.create();
+  const alias = path.join(f.root, 'cold-cli.mjs');
+  await fs.symlink(path.join(release, 'full-backup.mjs'), alias);
+  const { stdout } = await execute(process.execPath, [alias, 'verify', '--backup', f.backup, '--key-file', f.key]);
+  expect(JSON.parse(stdout)).toMatchObject({ status: 'ok', operation: 'verify' });
+});
