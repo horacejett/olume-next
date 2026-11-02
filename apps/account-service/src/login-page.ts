@@ -29,7 +29,7 @@ export function loginPage(
     <p>3–64 个英文字母、数字、点、下划线或短横线，不区分大小写。</p>
     <label for="new-password">新的独立密码</label><input id="new-password" name="newPassword" type="password" autocomplete="new-password" maxlength="256" required>
     <label for="confirm-password">再次输入新密码</label><input id="confirm-password" name="confirmPassword" type="password" autocomplete="new-password" maxlength="256" required>
-    <p>15–128 个字符，可使用空格或 Unicode 字符。请保存到密码管理器。当前不提供密码找回或密码修改。</p><button type="submit">验证并设置独立密码</button></form></details>
+    <p>15–128 个字符，可使用空格或 Unicode 字符。请保存到密码管理器。当前不提供密码找回；密码修改可在新版桌面应用的账户安全中完成。</p><button type="submit">验证并设置独立密码</button></form></details>
 ` : passwordForm;
   const recovery = restartUrl
     ? `<p>本次表单已过期。<a href="${escape(restartUrl)}">重新打开登录表单</a>；若应用已取消等待，请回到应用重新发起登录。</p>`
