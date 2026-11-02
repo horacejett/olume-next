@@ -113,3 +113,45 @@ PATH=/Users/horacejett/.cache/olume-next-tools/bin:/opt/homebrew/bin:$PATH \
 根复核发现 authorize 等待期间的注销未被 expiresAt 检查识别；本专项红测复现为 1 failed / 5 passed（`.codex-audit/speech-authorize-logout-before.log`）。本补丁在准入允许后再次调用真实 authenticate，并校验 owner/region/session/device 一致及当前 expiry。false 仍为 403/FORBIDDEN；等待期间注销为 401/UNAUTHORIZED。另在 readBody 开始前拒绝已取消请求，防止迟到允许重新等待已断开的旧正文。
 
 本补丁只包含身份复验、取消边界与 2 项回归测试。**没有外部 ledger 接口、生产启动门禁、心跳或 config/asr/limits 变更**；它们保留在下一独立候选，不能阻塞根30当前的配置合同验收。真实生产供应商与账本仍未启用。
+
+## 无账本 transport 拆分（2026-11-03）
+
+本批分支为 `codex/cloud-speech-liveness`，直接基于 `fa2227b0ec70cb64300cdb55aeba6c7d2d3fc5c4`。从原 transport 候选 `4b10596b650e20cc6fc6053fb9ebe1c3cddd523a` 拆出心跳、帧数保护、取消及外部依赖等待时限，供宿主独立整合。原 `codex/cloud-speech-transport` 的 reserve/settle 接口、生产构造器门禁及说明提交 `e4ff959f0c0dfeef91e240eea5e3363b8b05b4d3` 原样保留；没有改写其已推送历史。
+
+### 启用合同与边界
+
+`config.ts` 与 fa2227 完全相同，`SpeechOptions`、`config/asr/limits` 和缺省关闭行为不变。显式配置的有限试用仍按原有准入策略启用；本补丁没有 `SpeechAdmission`、reserve/settle、operationId、外部账本依赖或新增构造器门禁。`dependency.test.ts` 使用公共 HTTPS、`wss://asr.invalid/realtime` 和显式 enabled 验证独立构造成功，且构造过程不调用身份或供应商。这是配置合同测试，不向 `.invalid` 地址联网，也不表示已开生产服务。
+
+### 固定来源与行为映射
+
+本轮复核正式上游仍为 `makecindy/cindy` v0.1.121、commit `727afb1ad6902176e2ec55254154b900c489a998`（2026-11-03 核验）；Apache-2.0 / XD Inc. 许可证原文及 SHA-256 与固定树一致。新增 `upstream/transport-source.json` 记录两个原 provider 文件哈希，`upstream/SOURCE.md` 记录适配边界。原消费者与原测试仍从固定 Git tree 读取，未更改业务断言。
+
+| 行为 | 上游来源 | OLUME 实现与证据 | 状态 |
+| --- | --- | --- | --- |
+| 25 秒 ping、8 秒 pong 时限及清理 | `RealtimeAsrWebSocketProvider.ts`、`VolcengineSaucAsrProvider.ts` 的 startKeepAlive/stopKeepAlive/armPongTimeout/clearPongTimeout；同名原测试 | `upstream/keepAlive.ts`、`websocket.ts`；`transport.test.ts` 检查两端不回 pong、正常多周期传输 | adapted-port：实例字段改为每连接闭包；代理两端独立检查 |
+| 故障停止整条代理链路 | 原 provider 的超时 terminate 与 error/close 清理 | `websocket.ts` 的 finish；供应商拒绝升级、永不升级及心跳失败均结束两端 | intentional-divergence：代理不能用自身自动 pong 掩盖供应商失活；ping 抛错立即结束，原 provider 此处只记日志 |
+| 空帧资源上限 | 原消费者的帧/回放队列提示代理资源边界，公开树无服务端实现 | `websocket.ts`；`transport.test.ts` 的握手排队空帧、`frames.test.ts` 的双向活动空帧边界 | intentional-divergence：最多排队 1024 个数据帧，每方向最多 250000 个数据帧；包括零字节帧，不改变既有字节/单帧限制 |
+| 身份与业务准入的有界等待 | 原客户端取消及过期会话保护；私有服务端依赖策略不可见 | `deadline.ts`、`sessions.ts`；`dependency.test.ts` 的挂起验证/准入、异常、停机和迟到回调 | intentional-divergence：每次外部调用沿用 gatewayTimeoutMs；超时为 503/DEPENDENCY_TIMEOUT，准入异常为 503/AUTHORIZATION_UNAVAILABLE，false 仍为 403 |
+| HTTP、upgrade、活跃 ASR 与润色取消 | 原客户端断开/停止及 refiner AbortSignal 路径 | `index.ts`、`websocket.ts`、`refiner.ts`、`sessions.ts`；取消/停机与原 fa2227 注销竞态测试 | intentional-divergence：合并请求与服务生命周期；已完成 SSE 的 response.close 不误判为取消 |
+| 真实账户日额度、成本及结算 | 私有 `cindy-server` 不可访问 | 本分支没有账本接口或实现；原 transport 候选独立保留 | blocked：不能把内存限额或接口草案当作真实账本 |
+
+差异影响：空帧超限的客户端收到 1013（握手排队）或 1008（累计帧数）；故障关闭时供应商立即 terminate，客户端关闭握手最多等待 1 秒。正常音频编码、供应商参数及用户侧重试仍由原消费者负责。外部身份/准入回调的签名保持原样，无法强行终止其内部工作；本服务会停止等待并忽略迟到结果，不让迟到允许继续分配会话或打开供应商。依赖超时不会被误报为需要刷新登录的 401。
+
+### 验收与回退
+
+```sh
+export PATH=/Users/horacejett/.cache/olume-next-tools/bin:/opt/homebrew/bin:$PATH
+export OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next
+./apps/account-service/node_modules/.bin/tsx services/speech-cloud/verify-consumer.ts
+./apps/account-service/node_modules/.bin/tsx services/speech-cloud/verify-upstream.ts
+pnpm exec tsc -p tsconfig.json
+pnpm exec vitest run services/speech-cloud --maxWorkers=2
+pnpm exec vitest run --config .codex-audit/speech-upstream.config.mjs --maxWorkers=2
+git diff --check
+```
+
+本批服务验收 **7 文件 / 63 项通过**，包括原消费者 6 项真实 loopback HTTP/WS 互操作；固定上游 **30 文件 / 487 项通过**；TypeScript 检查通过。心跳测试只把时钟缩短至 60/25 ms，仍使用真实 socket/ping/pong；双向空帧测试各发送 250000 帧并确认仍然连通，第 250001 帧关闭。没有调用真实 ASR/模型、麦克风、Electron 或手机。日志为 ignored `.codex-audit/speech-liveness-{test,typecheck,upstream-test,frames-test}.log`。
+
+已按 code-simplifier 审查变更：依赖时限集中在单一 helper，连接清理集中在 finish，HTTP 与 upgrade 保留各自明确生命周期，不引入账本抽象或额外依赖。现有分层足够直接，没有为压缩行数进行无关重构。所有变化限于语音服务及本专项报告，根运行时、配置、备份、版本和公共文档由总控维护。
+
+回退可以只撤销本批独立提交，恢复 fa2227 的启用合同和原代理行为，不需要数据迁移。真实账本、供应商配置、成本保护与实机音频兼容仍待专项实施；本次只验证 macOS Node 22 合成服务路径，未实测 Windows/Linux 或原生应用。完整托管语音仍是**部分完成**，本拆分不构成上线或切换端点的依据。

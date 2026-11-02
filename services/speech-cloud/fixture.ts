@@ -6,8 +6,10 @@ import {
 } from "node:http";
 import { once } from "node:events";
 import { WebSocket, WebSocketServer } from "ws";
+import type { Duplex } from "node:stream";
 import type { AddressInfo } from "node:net";
 import { createSpeechCloud } from "./index.ts";
+import type { CloudAuthenticate } from "../cloud-contract.ts";
 import type { SpeechConfig, SpeechOptions } from "./config.ts";
 
 export const provider = "litellm-qwen3-asr-flash-realtime";
@@ -50,7 +52,10 @@ export async function fixture(
   const behavior: {
     http?: (req: IncomingMessage, res: ServerResponse) => void;
     ws?: (socket: WebSocket) => void;
+    authenticate?: CloudAuthenticate;
     authorize?: SpeechOptions["authorize"];
+    beforeUpgrade?: () => Promise<void>;
+    upgradeStatus?: number;
   } = {};
   const gateway = createServer(async (request, response) => {
     if (behavior.http) {
@@ -71,7 +76,27 @@ export async function fixture(
       `data: ${JSON.stringify({ model: "synthetic-refiner", choices: [{ delta: { content: JSON.stringify({ text: "合成润色" }) } }], usage: { prompt_tokens: 3, completion_tokens: 2 } })}\n\ndata: [DONE]\n\n`,
     );
   });
-  const gatewayWs = new WebSocketServer({ server: gateway });
+  const gatewayWs = new WebSocketServer({ noServer: true });
+  const gatewayUpgrades = new Set<Duplex>();
+  gateway.on("upgrade", (request, socket, head) => {
+    gatewayUpgrades.add(socket);
+    socket.on("error", () => {});
+    socket.once("close", () => gatewayUpgrades.delete(socket));
+    void (async () => {
+      await behavior.beforeUpgrade?.();
+      if (socket.destroyed) return;
+      if (behavior.upgradeStatus) {
+        socket.end(
+          `HTTP/1.1 ${behavior.upgradeStatus} Rejected\r\nLocation: /must-not-follow\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`,
+        );
+        return;
+      }
+      gatewayWs.handleUpgrade(request, socket, head, (ws) => {
+        gatewayUpgrades.delete(socket);
+        gatewayWs.emit("connection", ws, request);
+      });
+    })().catch(() => socket.destroy());
+  });
   gatewayWs.on("connection", (socket, request) => {
     socket.on("error", () => {});
     socketCalls.push(request.headers);
@@ -134,9 +159,10 @@ export async function fixture(
   }
   service = createSpeechCloud({
     config: disabled ? undefined : config,
-    authorize: principal => behavior.authorize?.(principal) ?? true,
+    authorize: (principal) => behavior.authorize?.(principal) ?? true,
     now: () => clock.value,
     authenticate: async (token) => {
+      if (behavior.authenticate) return behavior.authenticate(token);
       if (
         revoked.has(token) ||
         ![
@@ -181,6 +207,7 @@ export async function fixture(
     config,
     origin,
     gatewayOrigin,
+    gatewayWs,
     post,
     allocate,
     revoked,
@@ -190,6 +217,7 @@ export async function fixture(
     behavior,
     async close() {
       await service.close();
+      for (const socket of gatewayUpgrades) socket.destroy();
       for (const socket of gatewayWs.clients) socket.terminate();
       gatewayWs.close();
       server.closeAllConnections();
@@ -201,9 +229,14 @@ export async function fixture(
     },
   };
 }
-export function connect(session: SessionReply, ticket = session.ticket) {
+export function connect(
+  session: SessionReply,
+  ticket = session.ticket,
+  autoPong = true,
+) {
   const socket = new WebSocket(session.asr.websocketUrl, {
     headers: { Authorization: `Bearer ${ticket}` },
+    autoPong,
   });
   socket.on("error", () => {});
   return new Promise<WebSocket>((resolve, reject) => {

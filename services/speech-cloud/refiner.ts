@@ -42,6 +42,9 @@ export async function proxyRefiner(
   session.refines++;
   const controller = new AbortController();
   const abort = () => controller.abort(new SpeechError(499, "CANCELLED"));
+  const onResponseClose = () => {
+    if (!response.writableFinished) abort();
+  };
   let checking = false;
   const timer = setTimeout(
     () => controller.abort(new SpeechError(504, "UPSTREAM_TIMEOUT")),
@@ -51,14 +54,14 @@ export async function proxyRefiner(
     if (checking) return;
     checking = true;
     void store
-      .authorize(session, token)
+      .authorize(session, token, controller.signal)
       .catch((error) => controller.abort(error))
       .finally(() => {
         checking = false;
       });
   }, config.limits.authCheckMs);
   session.cancel.add(abort);
-  response.once("close", abort);
+  response.once("close", onResponseClose);
   request.once("aborted", abort);
   try {
     const upstream = await fetch(route.url, {
@@ -91,7 +94,7 @@ export async function proxyRefiner(
         upstream.status === 429 ? "RATE_LIMITED" : "UPSTREAM_UNAVAILABLE",
       );
     }
-    await store.authorize(session, token);
+    await store.authorize(session, token, controller.signal);
     const type = upstream.headers.get("content-type")?.split(";")[0];
     if (type !== "text/event-stream" && type !== "application/json") {
       await upstream.body.cancel();
@@ -146,7 +149,7 @@ export async function proxyRefiner(
     clearTimeout(timer);
     clearInterval(authTimer);
     session.cancel.delete(abort);
-    response.off("close", abort);
+    response.off("close", onResponseClose);
     request.off("aborted", abort);
     session.refining = false;
   }

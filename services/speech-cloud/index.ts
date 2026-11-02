@@ -17,7 +17,12 @@ export type { SpeechConfig, SpeechLimits, SpeechOptions } from "./config.ts";
 export function createSpeechCloud(options: SpeechOptions) {
   const config = validateSpeechConfig(options.config);
   const store = config
-    ? new SpeechSessions(config, options.authenticate, options.now ?? Date.now, options.authorize)
+    ? new SpeechSessions(
+        config,
+        options.authenticate,
+        options.now ?? Date.now,
+        options.authorize,
+      )
     : undefined;
   const websocket = new WebSocketServer({
     noServer: true,
@@ -42,6 +47,14 @@ export function createSpeechCloud(options: SpeechOptions) {
     url: URL,
   ) {
     requests.add(request);
+    const lifetime = new AbortController();
+    const cancel = () => lifetime.abort(new SpeechError(499, "CANCELLED"));
+    const onClose = () => {
+      if (!response.writableFinished) cancel();
+    };
+    request.once("aborted", cancel);
+    response.once("close", onClose);
+    if (request.aborted || response.destroyed) cancel();
     try {
       requireSpeech(!closing && config && store, 503, "SERVICE_UNAVAILABLE");
       requireSpeech(request.method === "POST", 405, "METHOD_NOT_ALLOWED");
@@ -53,14 +66,14 @@ export function createSpeechCloud(options: SpeechOptions) {
         requireSpeech(!url.search);
         const token = bearer(request);
         // 先验证再读正文；分配时再次验证，避免慢上传越过撤销窗口。
-        await store.identity(token);
+        await store.identity(token, lifetime.signal);
         const body = await readBody(request, 4096);
         requireSpeech(
           !closing && !response.destroyed,
           503,
           "SERVICE_UNAVAILABLE",
         );
-        const allocated = await store.allocate(body, token);
+        const allocated = await store.allocate(body, token, lifetime.signal);
         if (closing || response.destroyed) {
           store.remove(store.get(allocated.sessionId));
           return;
@@ -74,9 +87,9 @@ export function createSpeechCloud(options: SpeechOptions) {
         );
       requireSpeech(match, 404, "NOT_FOUND");
       const token = bearer(request);
-      await store.identity(token);
+      await store.identity(token, lifetime.signal);
       const session = store.get(match[1]);
-      await store.authorize(session, token);
+      await store.authorize(session, token, lifetime.signal);
       if (match[2] === "refine-warmup")
         throw new SpeechError(503, "REFINER_WARMUP_UNAVAILABLE");
       requireSpeech(
@@ -84,7 +97,7 @@ export function createSpeechCloud(options: SpeechOptions) {
           url.searchParams.get("provider") === "auto",
       );
       const body = await readBody(request);
-      await store.authorize(session, token);
+      await store.authorize(session, token, lifetime.signal);
       requireSpeech(
         !closing && !response.destroyed,
         503,
@@ -102,6 +115,9 @@ export function createSpeechCloud(options: SpeechOptions) {
     } catch (error) {
       fail(response, error);
     } finally {
+      request.off("aborted", cancel);
+      response.off("close", onClose);
+      cancel();
       requests.delete(request);
     }
   }
@@ -112,6 +128,10 @@ export function createSpeechCloud(options: SpeechOptions) {
     url: URL,
   ) {
     upgrades.add(socket);
+    const lifetime = new AbortController();
+    const cancel = () => lifetime.abort(new SpeechError(499, "CANCELLED"));
+    socket.once("close", cancel);
+    if (socket.destroyed) cancel();
     try {
       requireSpeech(!closing && config && store, 503, "SERVICE_UNAVAILABLE");
       const match = /^\/api\/voice\/sessions\/([a-f0-9-]{36})\/asr$/.exec(
@@ -122,7 +142,11 @@ export function createSpeechCloud(options: SpeechOptions) {
         404,
         "NOT_FOUND",
       );
-      const session = await store.claim(match[1], bearer(request));
+      const session = await store.claim(
+        match[1],
+        bearer(request),
+        lifetime.signal,
+      );
       requireSpeech(!closing && !socket.destroyed, 503, "SERVICE_UNAVAILABLE");
       websocket.handleUpgrade(request, socket, head, (client) => {
         try {
@@ -138,6 +162,8 @@ export function createSpeechCloud(options: SpeechOptions) {
           `HTTP/1.1 ${status} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
         );
     } finally {
+      socket.off("close", cancel);
+      cancel();
       upgrades.delete(socket);
     }
   }

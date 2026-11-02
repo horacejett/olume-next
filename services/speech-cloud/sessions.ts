@@ -9,6 +9,8 @@ import {
   requireSpeech,
 } from "./config.ts";
 
+import { withDeadline } from "./deadline.ts";
+
 export interface VoiceSession {
   id: string;
   principal: CloudPrincipal;
@@ -24,6 +26,7 @@ export interface VoiceSession {
 }
 /** 录音与票据仅在内存；重启全部失效，客户端必须重新申请。 */
 export class SpeechSessions {
+  private readonly stopping = new AbortController();
   readonly records = new Map<string, VoiceSession>();
   private readonly rates = new Map<string, { count: number; until: number }>();
   constructor(
@@ -33,24 +36,68 @@ export class SpeechSessions {
     private readonly authorizePrincipal?: SpeechOptions["authorize"],
   ) {}
 
-  private async authenticatedPrincipal(token: string): Promise<CloudPrincipal> {
+  private async authenticatedPrincipal(
+    token: string,
+    signal: AbortSignal,
+  ): Promise<CloudPrincipal> {
     let principal: CloudPrincipal;
-    try { principal = await this.authenticate(token); }
-    catch { throw new SpeechError(401, "UNAUTHORIZED"); }
-    requireSpeech(principal.region === this.config.region && principal.expiresAt > this.now(), 401, "UNAUTHORIZED");
+    try {
+      principal = await withDeadline(
+        () => this.authenticate(token),
+        this.config.limits.gatewayTimeoutMs,
+        signal,
+      );
+    } catch (error) {
+      if (signal.aborted) throw signal.reason;
+      if (error instanceof SpeechError && error.code === "DEPENDENCY_TIMEOUT")
+        throw error;
+      throw new SpeechError(401, "UNAUTHORIZED");
+    }
+    requireSpeech(
+      principal.region === this.config.region &&
+        principal.expiresAt > this.now(),
+      401,
+      "UNAUTHORIZED",
+    );
     return principal;
   }
-  async identity(token: string): Promise<CloudPrincipal> {
-    const principal = await this.authenticatedPrincipal(token);
+  async identity(token: string, signal?: AbortSignal): Promise<CloudPrincipal> {
+    const lifetime = signal
+      ? AbortSignal.any([this.stopping.signal, signal])
+      : this.stopping.signal;
+    const principal = await this.authenticatedPrincipal(token, lifetime);
     if (!this.authorizePrincipal) return principal;
-    const allowed = await this.authorizePrincipal(structuredClone(principal));
+    let allowed: boolean;
+    try {
+      allowed = await withDeadline(
+        () =>
+          Promise.resolve(this.authorizePrincipal!(structuredClone(principal))),
+        this.config.limits.gatewayTimeoutMs,
+        lifetime,
+      );
+    } catch (error) {
+      if (lifetime.aborted) throw lifetime.reason;
+      if (error instanceof SpeechError) throw error;
+      throw new SpeechError(503, "AUTHORIZATION_UNAVAILABLE");
+    }
     requireSpeech(allowed === true, 403, "FORBIDDEN");
     // 准入可能异步等待；到期时间仍有效不代表账户会话尚未注销。
-    const current = await this.authenticatedPrincipal(token);
-    requireSpeech(current.ownerId === principal.ownerId && current.region === principal.region && current.sessionId === principal.sessionId && current.deviceId === principal.deviceId, 401, "UNAUTHORIZED");
+    const current = await this.authenticatedPrincipal(token, lifetime);
+    requireSpeech(
+      current.ownerId === principal.ownerId &&
+        current.region === principal.region &&
+        current.sessionId === principal.sessionId &&
+        current.deviceId === principal.deviceId,
+      401,
+      "UNAUTHORIZED",
+    );
     return current;
   }
-  async allocate(input: Record<string, unknown>, token: string) {
+  async allocate(
+    input: Record<string, unknown>,
+    token: string,
+    signal?: AbortSignal,
+  ) {
     requireSpeech(
       input.mode === "dictation" &&
         ["desktop", "mobile"].includes(String(input.client)) &&
@@ -70,7 +117,7 @@ export class SpeechSessions {
     );
     const provider = input.asrProvider as AsrProviderId;
     requireSpeech(this.config.asr[provider], 503, "PROVIDER_UNAVAILABLE");
-    const principal = await this.identity(token);
+    const principal = await this.identity(token, signal);
     this.sweep();
     const account = `${principal.region}:${principal.ownerId}`;
     const count = [...this.records.values()].filter(
@@ -142,8 +189,12 @@ export class SpeechSessions {
     );
     return session;
   }
-  async authorize(session: VoiceSession, token = session.token) {
-    const principal = await this.identity(token);
+  async authorize(
+    session: VoiceSession,
+    token = session.token,
+    signal?: AbortSignal,
+  ) {
+    const principal = await this.identity(token, signal);
     const bound = session.principal;
     requireSpeech(
       principal.ownerId === bound.ownerId &&
@@ -160,7 +211,11 @@ export class SpeechSessions {
       "SESSION_NOT_FOUND",
     );
   }
-  async claim(id: string, ticket: string): Promise<VoiceSession> {
+  async claim(
+    id: string,
+    ticket: string,
+    signal?: AbortSignal,
+  ): Promise<VoiceSession> {
     const session = this.get(id);
     requireSpeech(
       session.ticketHash !== null &&
@@ -171,7 +226,7 @@ export class SpeechSessions {
     );
     // 在第一个 await 前消费，阻止并发重放；失败重试按原消费者重新申请。
     session.ticketHash = null;
-    await this.authorize(session);
+    await this.authorize(session, undefined, signal);
     return session;
   }
   remove(session: VoiceSession) {
@@ -188,6 +243,7 @@ export class SpeechSessions {
       if (rate.until <= this.now()) this.rates.delete(account);
   }
   close() {
+    this.stopping.abort(new SpeechError(503, "SERVICE_UNAVAILABLE"));
     for (const session of this.records.values()) this.remove(session);
     this.rates.clear();
   }
