@@ -69,3 +69,4 @@ pnpm exec vitest run services/companion-cloud --maxWorkers=2
 - 接通群内昵称/头像入口、独立能力与有效成员投影。
 - 群引用纳入头像回收保护，支持旧JSON、冷恢复及严格当前资格的幂等回执。
 - 保存原公开图片/上传完整测试，验证原桌面入口、完整手机消费者与WS。
+- code-simplifier独立提交：将多层flatMap头像收集改为显式账号/群/成员遍历，保留引用顺序、去重、历史保护和所有断言；类型检查及39文件/271项再次通过，`.codex-audit/member-profile-simplified.log`。功能提交为 `232c8ed8329102eb9967027dc5032e58388452f6`。
