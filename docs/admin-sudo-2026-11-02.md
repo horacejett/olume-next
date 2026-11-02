@@ -1,6 +1,6 @@
 # 新机最小运维 sudo 候选（2026-11-02）
 
-本批仅新增 `deploy/alicloud/olume-admin.py`、sudoers 样例、合成测试和本报告。未安装到服务器，未修改真实 sudoers、unit、配置、当前链接或临时管理员权限。总控须在基础服务配置完成、另一个管理通道可用且逐项验收通过之后，再撤销原引导 sudo；本报告不是已经收权的证明。
+本报告覆盖 `deploy/alicloud/olume-admin.py`、sudoers 样例与合成测试，包含固定 TURN issuer 开关增量。专项未安装到服务器，未修改真实 sudoers、unit、配置、当前链接或临时管理员权限。总控须在基础服务配置完成、另一个管理通道可用且逐项验收通过之后，再撤销原引导 sudo；本报告不是已经收权的证明。
 
 ## 权限边界与固定接口
 
@@ -14,6 +14,7 @@
 | `nginx-test` | 固定 `/etc/nginx/nginx.conf` 语法检查 | 不接受 `-c/-p/-g/-s` 等额外参数、不修改配置 |
 | `nginx-reload` | 检查成功后 reload 固定 nginx.service | 不安装模块、不写配置、不重启其他服务 |
 | `activate-cloud <release-id>` | 校验新产物，停 cloud，原子切 current，以固定 unit 启动并检查本机健康；失败停机并保留审计信息，等待恢复审核 | 不部署 TURN 程序、不执行 root 发布脚本、不修改 env/数据、不任意复制或 chown |
+| `configure-turn enabled` / `configure-turn disabled` | 只修改固定 `/etc/olume-cloud/turn-issuer.json` 的 enabled 布尔；重启 cloud 并检查健康，失败恢复原配置并停机待审核 | 无任意路径/JSON/secret 参数，不修改 cloud.env、URL、TTL、共享密钥、binary、数据或防火墙 |
 
 防火墙 unit 仅开放状态读取，`start/stop/restart olume-turn-firewall` 全部拒绝；不能传完整 unit 名或其他 unit。TURN 的已审核 systemd 依赖仍由 root 固定配置，不允许操作员编辑依赖或防火墙规则。
 
@@ -49,6 +50,31 @@ release-id 严格为 ASCII `[A-Za-z0-9][A-Za-z0-9._-]{0,95}`，单个参数，�
 发布目录仍可由发布者修改，校验只能证明读取时的快照，不能把可写目录称为不可变/签名产物。若需要防恶意发布者的持久完整性，另建 root/CI 控制的不可变产物提升流程，不能在这里加入对任意上传路径的 root 递归复制。
 
 SIGKILL、断电或主机失联不能保证停机与失败记录完成；current 的替换是原子的，重连后先查看 current 和固定 unit 状态，结合 prepared 审计记录及数据兼容性确定恢复，不能直接重启旧版本。所有数据恢复由独立工具和恢复流程处理，不自动清理现场。
+
+## 固定 TURN issuer 开关
+
+`configure-turn` 为 OLUME 自有运维扩展，状态 `intentional-divergence`，没有上游配置管理器移植。映射为 `services/server.ts` 的 `OLUME_TURN_CONFIG_FILE` → `services/device-link/turn.ts` 的 enabled 开关 → helper `configure_turn` / `read_turn_config` / `replace_turn_config` → `TurnConfigTests` 13 项行为测试。配置业务校验继续由 cloud 的原入口完成，不在 root helper 重写 URL、TTL 或 secret 校验器。
+
+安装前由总控确保以下固定条件，helper 不创建或修复这些资源：
+
+- `/etc/olume-cloud` 为 **root:olume 0750**，`turn-issuer.json` 为 **root:olume 0640**，所有父级均由 root 控制且不可组写/其他用户写；拒绝任何路径软链、文件硬链接及非普通文件。文件上限 16 KiB，必须是无重复键、无 NaN/Infinity 的 JSON 对象，且已有 enabled 为布尔值。
+- root 预先将 `/etc/olume-cloud/cloud.env` 改为 root:olume 0640，并显式配置 `OLUME_TURN_CONFIG_FILE=/etc/olume-cloud/turn-issuer.json`。helper 不读取或修改 cloud.env；总控须验证实际环境引用，不能把健康检查当成引用正确的证明。
+- URL、TTL、sharedSecret 已由 root 审核并与固定 coturn 部署匹配；生产 TURN unit 使用 `olume-turn/olume-turn`。只有总控完成获准的公网网络验收后才调用 enabled，unit active 本身不能证明公网可用。
+
+两个参数均为 sudoers 精确枚举，没有通配 JSON 或配置文件路径：
+
+```sh
+sudo -n /usr/local/sbin/olume-admin configure-turn enabled
+sudo -n /usr/local/sbin/olume-admin configure-turn disabled
+```
+
+操作先核对 cloud 和 TURN 的固定 unit 合同；cloud 处于过渡状态时拒绝，enabled 额外要求 TURN active。disabled 在 TURN 已停止时仍可用。所有修改在已有全局运维 flock 内执行；直接读取固定目录 fd 下的普通文件，不跟随链接。配置已是目标值时返回 unchanged，不重写或重启。
+
+变更时只更改 enabled，保留其他 JSON 字段和值；JSON 排版可能统一为缩进格式。root 在同目录以 O_EXCL/0600 创建临时文件，完整写入后设置 root:olume 0640、fsync，再相对已打开的目录 fd 原子替换固定文件并 fsync 目录。只删除本次临时文件，不写其他配置或审计副本。成功后仅 restart 固定 cloud 并执行现有 loopback 健康检查，返回 status，不返回配置内容。
+
+写入/重启/健康检查失败时，尝试原子恢复**原始配置字节**，随后停止 cloud。不会恢复二进制、数据或自动重启旧 loader。恢复与停机均成功返回 `TURN_CONFIG_FAILED_REVIEW_REQUIRED`；任一未确认返回 `TURN_CONFIG_FAILED_RECOVERY_UNCONFIRMED`，仅附 `restoreConfirmed` / `stopConfirmed` 布尔。预检失败尚未写入，不停止现有服务。日志、错误和 stdout 均不包含 URL、TTL、sharedSecret 或原始异常内容。
+
+SIGKILL、进程被终止、断电或存储故障可能阻止配置恢复/停机；本能力没有跨进程恢复框架，也不声称在这些情况下自动恢复。总控通过独立管理通道核对实际配置和固定 unit，按错误状态审核恢复。失败后的配置与停机状态不能通过一次 unchanged 推定已恢复运行。
 
 ## 总控安装与收权顺序
 
@@ -92,8 +118,8 @@ python3 -I -B deploy/alicloud/test_olume_admin.py
 pnpm exec tsc -p tsconfig.json
 ```
 
-macOS / Python 3.9.6 / visudo 1.9.17p2：30 项合成测试通过，sudoers 语法通过，根 TypeScript 检查通过。发布树、SHA、链接替换使用真实 OS 临时文件，systemd/nginx/root ownership 使用模拟边界；没有调用 sudo、真实 systemctl/nginx 或网络服务。另用真实 build-release 构建器验证完整 bundle 的文件合同，合成副本为测试而清除 dirty 元数据，不能拿它作生产发布物。
+macOS / Python 3.9.6 / visudo 1.9.17p2：43 项合成测试通过，sudoers 语法通过，根 TypeScript 检查通过。发布树、SHA、链接替换、TURN 配置 fd 读写/权限与原子替换使用真实 OS 临时文件，systemd/nginx/root ownership 使用模拟边界；没有调用 sudo、真实 systemctl/nginx 或网络服务。另用真实 build-release 构建器验证完整 bundle 的文件合同，合成副本为测试而清除 dirty 元数据，不能拿它作生产发布物。
 
-覆盖命令枚举、额外参数、注入/穿越/Unicode/id 长度、坏/重复 manifest、损坏/缺失/额外文件、静态和 stat/open 间 symlink、hardlink/FIFO、宽权限/setuid、入口变造、unit root 身份/drop-in/提权前缀/hook、固定环境/无 shell、当前链接越界、成功切换及启动/健康/原子切换/停机失败后的不重启旧版、失败审计及停机未确认。code-simplifier 复核仅新增内容，保留单文件 helper、固定子进程边界和独立产物校验，未增加通用部署框架。
+覆盖命令枚举、额外参数、注入/穿越/Unicode/id 长度、坏/重复 manifest、损坏/缺失/额外文件、静态和 stat/open 间 symlink、hardlink/FIFO、宽权限/setuid、入口变造、unit root 身份/drop-in/提权前缀/hook、固定环境/无 shell、当前链接越界、成功切换及启动/健康/原子切换/停机失败后的不重启旧版、失败审计及停机未确认。TURN 增量覆盖只改布尔、保留其他字段、幂等、固定身份/权限、无效 JSON、错误 unit/未活动 TURN、重启/健康/replace/fsync 失败的原字节恢复与停机，以及恢复失败/停机失败的明确回报。code-simplifier 复核仅新增内容，保留单文件 helper、固定子进程边界和独立产物校验，未增加通用部署或配置管理框架。
 
 尚未实测：Ubuntu 实际 Python/sudo/systemd 版本、root ownership 与 unit 有效配置、真实权限拒绝、真实服务失败后的停机与审计、nginx 配置依赖及 sudo 撤销后的第二会话。总控安装验收前状态为**候选完成，生产收权未执行**。
