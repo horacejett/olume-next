@@ -1,0 +1,102 @@
+{
+  "repository": "https://github.com/makecindy/cindy",
+  "tag": "v0.1.121",
+  "commit": "727afb1ad6902176e2ec55254154b900c489a998",
+  "license": "Apache-2.0",
+  "verifiedAt": "2026-11-03",
+  "files": [
+    {
+      "path": "apps/desktop/src/main/cindy-brain/ghostOauthBroker.ts",
+      "sha256": "35189ff7d60214884996820a6ac6d515c0389529809383336003690f4df21836"
+    },
+    {
+      "path": "apps/desktop/src/main/cindy-brain/ghostOauthFlow.ts",
+      "sha256": "9fda5714dd53a88d74b7eb6c8b005f11f98eae323345d1441e0507254586991b"
+    },
+    {
+      "path": "apps/desktop/src/main/cindy-brain/ghostOauthAccounts.ts",
+      "sha256": "fff527851f91e3074904c0b11b52fcb00b8a604bdd8a4f4e496e03859b37f723"
+    },
+    {
+      "path": "apps/desktop/src/main/cindy-brain/ghostFirstPartyPrivilege.ts",
+      "sha256": "5c6fcd46c2d157a7904ddee0ab852055cdd8d6bd3b580dac7cc3a366b917d3b2"
+    },
+    {
+      "path": "apps/desktop/src/main/cindy-brain/ghostBrokerRedirectPort.ts",
+      "sha256": "d8f89686fa2be3b378fffd6d26fb2f8987eb9ede1e14364e772715221f73256e"
+    },
+    {
+      "path": "apps/desktop/src/main/cindy-brain/ghostOauthMutationLock.ts",
+      "sha256": "e634d94f1f96ca330f98db3ebaf8e09f1c5bd45313e5bd6e865badc6cc6433b1"
+    },
+    {
+      "path": "apps/desktop/src/main/cindy-brain/ghostOauthOwnerReconciliation.ts",
+      "sha256": "1bf933ec6269637f0d9a4ba683da516b24b3b95bfb22f903826c48e0fa7efbd3"
+    },
+    {
+      "path": "apps/desktop/src/main/cindy-brain/networkSlot.ts",
+      "sha256": "b951ae07a49bca20e1addf44bbba42d22cc9b52e0b363da37b68a198951670ea"
+    },
+    {
+      "path": "apps/desktop/src/main/cindy-brain/index.ts",
+      "sha256": "4f5c6a31f88b5f5c4e1753cb84fd646d46a8b215964556c1aedd4797af2601bf"
+    },
+    {
+      "path": "apps/desktop/src/main/cindy-brain/runtime/ghostOauthEndpoint.ts",
+      "sha256": "2085416b2d9037ff1ed835fb6dea1505a22cf979a438a94860ddd39bdd6f873a"
+    },
+    {
+      "path": "apps/desktop/src/main/cindy-brain/runtime/electronSandboxAdapter.ts",
+      "sha256": "0d7761761082bedda67e009c51fd3ccbc41a32eff5bae5ffc325d61c3b60edeb"
+    },
+    {
+      "path": "apps/desktop/src/main/cindy-brain/__tests__/ghostOauthBroker.test.ts",
+      "sha256": "e3434de95efdb6691afacc88a089a9e016c1ed2643672269a82229e1b8d59b07"
+    },
+    {
+      "path": "apps/desktop/src/main/cindy-brain/__tests__/ghostOauthFlow.test.ts",
+      "sha256": "eea2312b50f194a30c2fc300b2c116449749a7564219a3c9e6b22f450c757163"
+    },
+    {
+      "path": "apps/desktop/src/renderer/features/plugin/GhostPluginDetailView.tsx",
+      "sha256": "e38571ad8551fcb5252a4c0c9f616cd93f95a7771f572fad84cd62546079a569"
+    },
+    {
+      "path": "apps/desktop/src/main/serverApiClient.ts",
+      "sha256": "bf76405b9feee32289947a5afcc9e71618c1b01bd5173f891656a70487b3836d"
+    },
+    {
+      "path": "apps/desktop/src/main/clientEndpointsService.ts",
+      "sha256": "ca009b73664ba4f12d20014c623f45544bbb0fdba9ff4c040694978bd2736f59"
+    },
+    {
+      "path": "apps/desktop/src/shared/ghost.ts",
+      "sha256": "f18ed5fb8fbd868906b2d16d9bd1c6e7c0a8d98c5aa86e547e3971d3f6db19e4"
+    },
+    {
+      "path": "LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "apps/desktop/src/main/cindy-brain/__tests__/ghostOauthAccounts.test.ts",
+      "sha256": "70ae19492633c3c2672b922a850a0be8b5df7a1cec248f18ddff9b1cb433618e"
+    },
+    {
+      "path": "apps/desktop/src/main/secrets/providerSecretStore.ts",
+      "sha256": "6d249aed2c1f864bddf7409fd40f49cb611129566452d5ce187c6b64f12b6a94"
+    },
+    {
+      "path": "apps/desktop/src/renderer/cindy-brain/GhostSettingsWebview.tsx",
+      "sha256": "e7a200b2e7631ab3047a93e41b86b1945cea98f7f7b889bd77744bd090b4f0a0"
+    }
+  ],
+  "verification": {
+    "upstreamTests": 155,
+    "httpIntegrationTests": 8,
+    "failed": 0,
+    "skipped": 0,
+    "typecheck": "passed",
+    "runtime": "Node 22.22.3 / macOS arm64",
+    "consumerBoundary": "原broker/flow/accounts/设置协议源码；浏览器/vault/CloudAuthenticate/provider为合成注入，无Electron"
+  }
+}
