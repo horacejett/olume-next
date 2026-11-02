@@ -203,3 +203,20 @@ keyring未初始化，sharing不开放；A fixed账户/key wrapper未安装。�
 TLS第一正向exit0但20发15收、lost5，peer记录20唯一回显、无拒绝、认证/释放各2、双映射和精确往返通过，无486；EXTERNAL_INCOMPLETE_TRANSFER使整矩阵失败。finally关闭ICE成功、临时凭据删除。当前publicRelayPoolVerified=false；A正在以受控TLS合包/拆包复现官方uclient分帧，不先增加等待或降低判据。日志.codex-audit/turn-independent-public-0.1.16.log。
 
 同生产user8/total40/max-bps1048576/cap4194304的本地coturn对照证实：Refresh(0)成功回执后配额约1秒以后才由timer扣减，连续c2c测试会在4份带宽预留耗尽时得到486；独立peer少一份actual allocation。本地明确区分数量/带宽两类486；生产未开放reason-string，不能断言此前每次486都来自同一分支。没有改生产配额或恢复宽sudo。
+
+
+## 0.1.17 实际部署（2026-11-03 00:14）
+
+干净源码 `d5e669bc52f7f7795d4479c0147537cc4d043256` 已精确同步GitHub。同一发布包在macOS与Ubuntu通过全发布/冷恢复演练，新增入群/个人隐藏/群解散、SharedTask双合成账户邀请加入、独立附件传输及完整冷恢复撤权；`server.ts`明确启用sharedTasks，runtime库默认仍关闭。真实目录 `/opt/olume-cloud/releases/0.1.17-d5e669bc5`，release.json SHA256 `8e3de77d43b340d5fd8af9bacd4e7f4f5797f624fa58a1863bd254837760dd2b`。
+
+固定helper stop→冷备create/verify `cold-20261102T161427Z-f84df974f6984bcba5adbf6d0392ae67`（8文件6070B）→activate-cloud→active/running。公网原账户/PKCE/WSS/媒体/名片canary通过；新验证SharedTask鉴权列表200、公开OLUME邀请页200及CSP connect-none、hello shared-task-v2、伙伴groupLifecycleVersion/conversationListStateVersion。未在公网建立双真实账户执行任务，双账户字节/冷恢复证据来自上述同SHA隔离发布演练，未启动原生应用。
+
+第一轮新增解散恢复断言误用room.dissolvedAt，实际wire为room.dissolved_at；仅修正测试字段后重跑通过，没有改服务响应。B在下一轮受额度限制停止且工作树干净，实际入口及完整冷恢复由总控接续完成，不能把B记为持续运行。
+
+## TURN 公网验收通过并正式启用（2026-11-03 00:17–00:22）
+
+官方coturn服务端及生产配额未改。客户端测试工具采用固定4.18.0来源及最小TLS分帧修复：官方长度解码器处理SSL_read中的合帧/半帧，保留未消费字节；本地4项控制TLS测试包括故意丢1包仍失败，13项独立peer/配额回归通过。源码与原始失败见 [TLS专项](turn-tls-framing-2026-11-03.md)。修正uclient SHA256 `c37b03fed1c9109a17f8f39e16da23ecb19ff882d3072b5ec30c66fe7db43ab2`，peer SHA256 `73d9ba1b70806ff0fa0d3a8af59c69e8b66fa41e06333d1e2b8118291f89c0d1`。
+
+总控使用新短期凭据复跑独立公网peer全矩阵：UDP、TCP、TLS各正向→错密拒绝→恢复，六个正向阶段全部sent20/received20/lost0/dropped0；每阶段认证Allocate及Refresh(0)ACK各2，同socket STUN检查2次，nonce PUNCH、精确relay返回和20个唯一回显全部通过，TLS校验c.olume.cn主机名。结果publicRelayPoolVerified=true；只证明本次在批准地址/端口池上的独立公网链，不证明池中每个端口、任意NAT或手机可用。日志 `.codex-audit/turn-independent-public-tls-fixed-0.1.17.log`。
+
+探针finally首先关闭ICE；验收通过后总控使用固定helper正式configure-turn enabled，再领取UDP/TCP/TLS短期ICE，注销后旧JWT领取被拒绝，healthz200。最终ICE已开启，APNs/模型仍关闭。没有扩配额、放宽超时/20包标准、开放新端口或修改旧生产。回退仅固定configure-turn disabled停止新凭据发放；已经发放凭据仍按短有效期到期，不能宣称瞬时撤销所有TURN分配。手机原生仍明确暂缓，手机远控端到端验收未执行。

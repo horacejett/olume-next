@@ -394,6 +394,7 @@ try {
     const currentProfile = await profile.json();
     assert.equal(currentProfile.actor.kind, "human");
     assert.equal(currentProfile.capabilities.groupSingleSpeaker, 1);
+    assert.equal(currentProfile.capabilities.groupMemberAvatar, 1);
   }
   if (cloud) {
     step = "cloud-bundle-ws-revocation";
@@ -429,6 +430,25 @@ try {
     const guestGrant = await guestGrantResponse.json();
     assert.equal(guestGrant.guestAccess, "tools");
     assert.equal(guestGrant.accessRevision, 2);
+    // 群资料必须在真正发布入口写入，并随完整冷备恢复；不能仅验证内存模型。
+    const groupAvatarBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8N8AAAAASUVORK5CYII=", "base64");
+    const avatarUploadResponse = await request("/api/oss/presign-put", first.accessToken, {
+      scene: "avatar", contentType: "image/png", size: groupAvatarBytes.length,
+    });
+    assert.equal(avatarUploadResponse.status, 200);
+    const avatarUpload = await avatarUploadResponse.json();
+    assert.equal((await fetch(avatarUpload.putUrl, {
+      method: "PUT", headers: avatarUpload.headers, body: groupAvatarBytes,
+    })).status, 200);
+    const profileResponse = await request(`/v1/conversations/${group.id}/nickname`, first.accessToken, {
+      operationId: "release-group-profile", actorId: bot.id, nickname: "群内验收伙伴", avatar: avatarUpload.publicUrl,
+    });
+    assert.equal(profileResponse.status, 200);
+    const groupProfile = await profileResponse.json();
+    assert.equal(groupProfile.nickname, "群内验收伙伴");
+    assert.equal(groupProfile.avatar, avatarUpload.publicUrl);
+    assert.equal(groupProfile.displayName, bot.name);
+    assert.equal(groupProfile.accessRevision, guestGrant.accessRevision);
     const inviteResponse = await request(`/v1/conversations/${group.id}/invite-links`, first.accessToken, {
       operationId: "release-invite",
     });
@@ -491,7 +511,7 @@ try {
     const range = await fetch(get.getUrl, { headers: { Range: "bytes=7-22" } });
     assert.equal(range.status, 206);
     assert.deepEqual(Buffer.from(await range.arrayBuffer()), bytes.subarray(7, 23));
-    cloudArtifacts = { hidden, retiredGroup, dissolved, botId: bot.id, guestGrant, groupId: group.id, messageId: message.id, quotedId: quoted.id, quotedContent, planId: plan.id, thread, invite, key: put.key, bytes };
+    cloudArtifacts = { groupProfile, groupAvatarBytes, hidden, retiredGroup, dissolved, botId: bot.id, guestGrant, groupId: group.id, messageId: message.id, quotedId: quoted.id, quotedContent, planId: plan.id, thread, invite, key: put.key, bytes };
   }
   const models = await (
     await request("/api/model-access/models?schemaVersion=5", first.accessToken)
@@ -649,6 +669,13 @@ try {
     const recoveredGrant = recoveredMembers.find(member => member.id === cloudArtifacts.botId);
     assert.equal(recoveredGrant.guestAccess, cloudArtifacts.guestGrant.guestAccess);
     assert.equal(recoveredGrant.accessRevision, cloudArtifacts.guestGrant.accessRevision);
+    assert.equal(recoveredGrant.nickname, cloudArtifacts.groupProfile.nickname);
+    assert.equal(recoveredGrant.groupAvatar, cloudArtifacts.groupProfile.avatar);
+    assert.equal(recoveredGrant.avatar, cloudArtifacts.groupProfile.avatar);
+    assert.equal(recoveredGrant.displayName, cloudArtifacts.groupProfile.displayName);
+    const recoveredAvatar = await fetch(recoveredGrant.avatar);
+    assert.equal(recoveredAvatar.status, 200);
+    assert.deepEqual(Buffer.from(await recoveredAvatar.arrayBuffer()), cloudArtifacts.groupAvatarBytes);
     const restoredList = await (await request("/v1/conversation-list-state", recoveredLogin.accessToken)).json();
     assert.deepEqual(restoredList.find(row => row.conversationId === cloudArtifacts.groupId), cloudArtifacts.hidden);
     const retiredSnapshot = await (await request(`/v1/conversations/${cloudArtifacts.retiredGroup.id}/snapshot`, recoveredLogin.accessToken)).json();
@@ -721,7 +748,7 @@ try {
         "backup-restore",
         "active-shutdown",
         "redaction",
-        ...(cloud ? ["cloud-identity", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
+        ...(cloud ? ["cloud-identity", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "group-member-profile-and-avatar-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
       ],
     }),
   );
