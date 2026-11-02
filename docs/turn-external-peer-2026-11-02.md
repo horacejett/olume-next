@@ -1,5 +1,7 @@
 # 独立 TURN peer 合成验收与 Mac 公网路径评估（2026-11-02）
 
+**后续本地同 socket STUN 适配见 [同 socket 验证报告](turn-mapped-peer-2026-11-02.md)，公网缺口保留。**
+
 **本地独立 peer 链路已通过；公网 relay 端口池仍未验证。** 本批用固定 coturn 的原 `turnutils_peer` 和 `turnutils_uclient` 单客户端 peer 模式，完成 UDP/TCP/TLS 各 20/20、错密码拒绝及恢复，并验证错误源端口、错误/旧随机值与重复包不能充当成功。只连接 `127.0.0.1/localhost`，没有连接新 ECS/生产、领取真实凭据、改配置或新增付费服务器。
 
 ## 固定来源与完整链路
@@ -61,7 +63,7 @@ Mac 与新 ECS 可以构成两个不同网络位置的 peer，现阶段缺的是
 2. 每次 Binding 使用新鲜随机 96-bit transaction ID，只接受本轮 ID、Binding success、精确已请求 server IP/port、长度/属性合法的 XOR-MAPPED-ADDRESS；旧回包、错误源、非法/缺失属性和超时都不产生可用映射。未认证 STUN 不具有服务端加密身份认证，不能把事务匹配称作身份认证。
 3. 映射只在内存中短期有效；再次确认映射变化或 socket/网络变化立即终止。不能由两次对 listener 的稳定映射推断 endpoint-independent NAT。
 4. 真实 Allocate 后取得本轮 relay endpoint，经受限私密管道交给同 fd peer。仅向该 endpoint 做有限开口探针，只接受该精确源 IP/port、本轮随机值及唯一序号；禁止任意目的地址、无界 UDP echo 或公网日志。若 NAT 对 relay 端口重映射导致 ChannelBind 的 peer tuple 不符，必须报路径不可用，不能接受另一个来源或扩大允许范围。
-5. 只有确认 20 个新鲜唯一数据包经 relay 池与 Mac peer 往返，再验证错误凭据、恢复与释放，才计为独立公网 peer 成功。当前本地新 profile 可复用其 payload/来源校验及释放逻辑，**同 fd STUN/映射交接尚未实现**；本地合成没有模拟真实运营商 NAT。
+5. 只有确认 20 个新鲜唯一数据包经 relay 池与 Mac peer 往返，再验证错误凭据、恢复与释放，才计为独立公网 peer 成功。当前本地新 profile 可复用其 payload/来源校验及释放逻辑，**本报告阶段同 fd STUN/映射交接尚未实现**；后续 [同 socket 候选](turn-mapped-peer-2026-11-02.md) 仅在回环实现并验证，仍未模拟真实运营商 NAT。
 
 此路线可控但需要增加 peer 的 STUN 与 fd 生命周期适配。若目标是尽快使用现有 Mac/ECS 验证真实公网池，Chromium 的完整 ICE 实现是另一条更少手写 NAT 逻辑的候选：
 

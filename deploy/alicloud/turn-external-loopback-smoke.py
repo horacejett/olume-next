@@ -54,7 +54,7 @@ def checked_tools(directory: Path) -> Path:
 
 
 @contextlib.contextmanager
-def local_environment(tools: Path, openssl: Path):
+def local_environment(tools: Path, openssl: Path, *, stun: bool = False):
     with tempfile.TemporaryDirectory(prefix='turn-external-local-') as temporary:
         root = Path(temporary).resolve()
         certificate, key = root / 'cert.pem', root / 'key.pem'
@@ -70,6 +70,8 @@ def local_environment(tools: Path, openssl: Path):
         with loop.reserved_ports() as (port, minimum, maximum, sockets):
             command = loop.server_command(tools / 'turnserver', port, minimum, maximum, secret)
             command.remove('--no-tls')
+            if stun:
+                command.remove('--no-stun')
             command += ['--tls-listening-port=' + str(port + 1), '--cert=' + str(certificate), '--pkey=' + str(key)]
             for descriptor in sockets:
                 descriptor.close()

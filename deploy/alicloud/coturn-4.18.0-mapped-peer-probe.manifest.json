@@ -1,0 +1,34 @@
+{
+  "sourceRepository": "https://github.com/coturn/coturn",
+  "sourceTag": "4.18.0",
+  "sourceCommit": "23c6c1d32a3d2b21a56cee65d3203bcc4ea82d2b",
+  "license": "BSD-3-Clause",
+  "scope": "same-socket-stun-independent-peer-loopback-only",
+  "requiresPatches": {
+    "coturn-4.18.0-public-probe.patch": "c3790919cfa26a7fcef6ca95dbab23ef65d946a22f903279873574090d0ed54f",
+    "coturn-4.18.0-external-peer-probe.patch": "02873981927e9bc2173370cae6ffb191ca613086eb3226dca62143ffaa439f65"
+  },
+  "patchSha256": "2fd6a5197dbbd9aaedecbf149706706b460104c4fa6d8f5ee6ef26be4b12bb13",
+  "files": {
+    "src/apps/uclient/mainuclient.c": {
+      "beforeSha256": "e1770e1cc0a778906a9f579db9bab4ad55abea1c4ff4d7c723df1bee978eafa3",
+      "afterSha256": "2a6cdc7428956196ccc1f9f3b1ef7dd6603d1836fb6d0ad6368ef061ebf94d52"
+    },
+    "src/apps/uclient/startuclient.c": {
+      "beforeSha256": "367432f5bdeb3436cd9f8142a434af5e08114ee29cef67bb64c1b57c00a1b538",
+      "afterSha256": "20a0d109bcb3da86578ea8826a43490fef9d54eaeeddf2c57203edb129f9486e"
+    },
+    "src/apps/uclient/uclient.c": {
+      "beforeSha256": "21de0d53530f94de786cf59e04e9cef9a306dafe0c071074aba1b8c1e351481f",
+      "afterSha256": "68699f7ff90b124cbf0cc3c9ce5845836f1cca31a5732a0fe9cb88528f883936"
+    },
+    "src/apps/peer/mainudpserver.c": {
+      "beforeSha256": "d96ec1aa07cb3975b5c61dbefe46e985cf3b70b31434cc42149514b298f2e726",
+      "afterSha256": "e6bb6e982153ee4bca6d6db9e0b31c4cf4405ad087849505b7ee3c4f25d96fc4"
+    },
+    "src/apps/peer/udpserver.c": {
+      "beforeSha256": "8d8bdff912ef5c317ccaa9ca4a1fb71ebe9140b780947cf983b985423a7c5e8b",
+      "afterSha256": "aa0445f60e49b34a6a66a3cd9e6781f7e714d9efef8d021bb0e71b8f07fe0e8c"
+    }
+  }
+}

@@ -1,0 +1,323 @@
+diff --git a/src/apps/uclient/mainuclient.c b/src/apps/uclient/mainuclient.c
+--- a/src/apps/uclient/mainuclient.c
++++ b/src/apps/uclient/mainuclient.c
+@@ -60,6 +60,8 @@
+ bool c2c = false;
+ bool olume_public_probe = false;
+ bool olume_external_peer_probe = false;
++bool olume_mapped_peer_probe = false;
++unsigned char olume_mapped_challenge[48];
+ int clnet_verbose = TURN_VERBOSE_NONE;
+ bool use_tcp = false;
+ bool use_sctp = false;
+@@ -222,6 +224,10 @@
+     puts("olume-external-turn-v1");
+     return 0;
+   }
++  if (argc == 2 && !strcmp(argv[1], "--olume-mapped-probe-version")) {
++    puts("olume-mapped-turn-v1");
++    return 0;
++  }
+   uint16_t port = 0;
+   int messagenumber = 5;
+   char local_addr[256];
+@@ -279,18 +285,22 @@
+    * historical single-letter getopt(3) namespace. New options should
+    * generally be added here. Mirrored to a short letter where one is
+    * still free (currently: -K for --listener-threads). */
+-  enum { UCLIENT_OPT_SENDER_THREADS = 256, UCLIENT_OPT_NO_EVEN_PORT, OLUME_PUBLIC_PROBE, OLUME_EXTERNAL_PEER_PROBE };
++  enum { UCLIENT_OPT_SENDER_THREADS = 256, UCLIENT_OPT_NO_EVEN_PORT, OLUME_PUBLIC_PROBE, OLUME_EXTERNAL_PEER_PROBE, OLUME_MAPPED_PEER_PROBE };
+   static const struct option uclient_long_opts[] = {
+       {"listener-threads", required_argument, NULL, 'K'},
+       {"sender-threads", required_argument, NULL, UCLIENT_OPT_SENDER_THREADS},
+       {"no-even-port", no_argument, NULL, UCLIENT_OPT_NO_EVEN_PORT},
+       {"olume-public-probe", no_argument, NULL, OLUME_PUBLIC_PROBE},
+       {"olume-external-peer-probe", no_argument, NULL, OLUME_EXTERNAL_PEER_PROBE},
++      {"olume-mapped-peer-probe", no_argument, NULL, OLUME_MAPPED_PEER_PROBE},
+       {NULL, 0, NULL, 0}};
+
+   while ((c = getopt_long(argc, argv, "a:d:p:l:n:L:m:e:r:u:w:i:k:z:W:C:E:F:o:Y:K:bZvsyhcxXgtTSAPDNOUMRIGBJ",
+                           uclient_long_opts, NULL)) != -1) {
+     switch (c) {
++    case OLUME_MAPPED_PEER_PROBE:
++      olume_mapped_peer_probe = true;
++      /* fall through */
+     case OLUME_EXTERNAL_PEER_PROBE:
+       olume_external_peer_probe = true;
+       olume_public_probe = true;
+@@ -511,11 +521,30 @@
+     }
+   }
+
++  if (olume_mapped_peer_probe) {
++#if defined(_WIN32)
++    return 79;
++#else
++    /* 本层仅本地合成验证；不接受公网目标或长时间等待控制管道。 */
++    if (sizeof(message_info) != 16 || optind + 1 != argc || strcmp(argv[optind], "localhost") ||
++        strcmp(local_addr, "127.0.0.1") || strcmp(peer_address, "127.0.0.1") || client_ifname[0] ||
++        port < 20000 || port > 40039 || peer_port < 20000 || peer_port > 40039) return 79;
++    alarm(20);
++#endif
++  }
+   if (olume_public_probe) {
+     if (g_uname[0] || g_upwd[0] || g_use_auth_secret_with_timestamp) return 73;
+     olume_read_credential((char *)g_uname, sizeof(g_uname));
+     olume_read_credential((char *)g_upwd, sizeof(g_upwd));
+-    if (fgetc(stdin) != EOF) return 73;
++    if (olume_mapped_peer_probe) {
++      char challenge[98];
++      olume_read_credential(challenge, sizeof(challenge));
++      if (strlen(challenge) != 96 || strspn(challenge, "0123456789abcdef") != 96) return 79;
++      for (int i = 0; i < 48; ++i) {
++        char pair[3] = {challenge[2 * i], challenge[2 * i + 1], 0};
++        olume_mapped_challenge[i] = (unsigned char)strtoul(pair, NULL, 16);
++      }
++    } else if (fgetc(stdin) != EOF) return 73;
+     /* 同步释放依赖单线程；此配置只用于低流量公网验收。 */
+     if (olume_external_peer_probe) {
+       /* 独立 peer 只用原 ChannelData，单客户端 20 包，不进入 c2c。 */
+diff --git a/src/apps/uclient/startuclient.c b/src/apps/uclient/startuclient.c
+--- a/src/apps/uclient/startuclient.c
++++ b/src/apps/uclient/startuclient.c
+@@ -44,6 +44,7 @@
+ #include "uclient.h"
+
+ extern bool olume_public_probe;
++extern bool olume_mapped_peer_probe;
+
+ #if defined(__MINGW32__)
+ #ifndef usleep
+@@ -1166,6 +1167,20 @@
+     exit(-1);
+   }
+
++  if (olume_mapped_peer_probe) {
++    /* 地址来自通过完整性校验的实际 Allocate；私密控制管道先让 peer 钉住来源。 */
++    char address[256], ready[16];
++    addr_to_string_no_port(&relay_addr, address);
++    if (relay_addr.ss.sa_family != AF_INET || strcmp(address, "127.0.0.1") ||
++        addr_get_port(&relay_addr) < 20000 || addr_get_port(&relay_addr) > 40039) exit(79);
++    printf("OLUME_RELAY_ENDPOINT %s %u\n", address, addr_get_port(&relay_addr));
++    fflush(stdout);
++    if (!fgets(ready, sizeof(ready), stdin) || strcmp(ready, "READY\n") || fgetc(stdin) != EOF) {
++      if (turn_refresh_allocation(false, clnet_info, 0) < 0) exit(77);
++      exit(79);
++    }
++  }
++
+   if (rare_event()) {
+     return 0;
+   }
+diff --git a/src/apps/uclient/uclient.c b/src/apps/uclient/uclient.c
+--- a/src/apps/uclient/uclient.c
++++ b/src/apps/uclient/uclient.c
+@@ -42,6 +42,8 @@
+
+ extern bool olume_public_probe;
+ extern bool olume_external_peer_probe;
++extern bool olume_mapped_peer_probe;
++extern unsigned char olume_mapped_challenge[48];
+ #include "apputils.h"
+ #include "ns_turn_ioalib.h"
+ #include "ns_turn_utils.h"
+@@ -2774,8 +2776,10 @@
+   memset(payload_template, 7, clmessage_length);
+   if (olume_external_peer_probe) {
+     olume_peer_echo_mask = 0;
+-    if (RAND_bytes((unsigned char *)payload_template + sizeof(message_info),
+-                   clmessage_length - sizeof(message_info)) != 1) exit(78);
++    if (olume_mapped_peer_probe) {
++      memcpy(payload_template + sizeof(message_info), olume_mapped_challenge, 48);
++    } else if (RAND_bytes((unsigned char *)payload_template + sizeof(message_info),
++                          clmessage_length - sizeof(message_info)) != 1) exit(78);
+   }
+
+   client_event_base = turn_event_base_new();
+diff --git a/src/apps/peer/mainudpserver.c b/src/apps/peer/mainudpserver.c
+--- a/src/apps/peer/mainudpserver.c
++++ b/src/apps/peer/mainudpserver.c
+@@ -47,6 +47,8 @@
+ #include <unistd.h>
+ #endif
+
++uint16_t olume_stun_port = 0;
++
+ //////////////// local definitions /////////////////
+
+ static char Usage[] = "Usage: server [options]\n"
+@@ -58,7 +60,18 @@
+
+ //////////////////////////////////////////////////
+
++static uint16_t olume_local_port(const char *value) {
++  if (strlen(value) != 5 || strspn(value, "0123456789") != 5) exit(79);
++  const unsigned long port = strtoul(value, NULL, 10);
++  if (port < 20000 || port > 40039) exit(79);
++  return (uint16_t)port;
++}
++
+ int main(int argc, char **argv) {
++  if (argc == 2 && !strcmp(argv[1], "--olume-mapped-peer-version")) {
++    puts("olume-mapped-peer-v1");
++    return 0;
++  }
+   uint16_t port = PEER_DEFAULT_PORT;
+   char **local_addr_list = NULL;
+   size_t las = 0;
+@@ -76,7 +89,21 @@
+   set_no_stdout_log(1);
+   set_system_parameters(0);
+
+-  while ((c = getopt(argc, argv, "d:p:L:v")) != -1) {
++  if (argc > 1 && !strcmp(argv[1], "--olume-mapped-peer")) {
++#if defined(_WIN32)
++    return 79;
++#else
++    if (argc != 4) return 79;
++    olume_stun_port = olume_local_port(argv[2]);
++    port = olume_local_port(argv[3]);
++    if (port == olume_stun_port) return 79;
++    local_addr_list = (char **)turn_malloc(sizeof(char *));
++    local_addr_list[0] = turn_strdup("127.0.0.1");
++    las = 1;
++    alarm(15);
++#endif
++  }
++  while (!olume_stun_port && (c = getopt(argc, argv, "d:p:L:v")) != -1) {
+     switch (c) {
+     case 'd':
+       STRCPY(ifname, optarg);
+diff --git a/src/apps/peer/udpserver.c b/src/apps/peer/udpserver.c
+--- a/src/apps/peer/udpserver.c
++++ b/src/apps/peer/udpserver.c
+@@ -41,6 +41,11 @@
+ #include "stun_buffer.h"
+ #include <errno.h>
+ #include <string.h>
++#include <openssl/rand.h>
++#include <stdio.h>
++#include <stdlib.h>
++
++extern uint16_t olume_stun_port;
+
+ #include <limits.h> // for USHRT_MAX
+
+@@ -339,6 +344,101 @@
+
+ ///////////////////// operations //////////////////////////
+
++#if !defined(_WIN32)
++/* OLUME：复用原 peer 已绑定的 fd 与官方 STUN 编解码；仅 IPv4 回环合成 profile。 */
++static int olume_mapped_binding(evutil_socket_t fd, ioa_addr *mapping) {
++  ioa_addr server, source;
++  stun_buffer request, response;
++  stun_tid wanted, received;
++  if (make_ioa_addr((const uint8_t *)"127.0.0.1", olume_stun_port, &server) < 0) return -1;
++  stun_prepare_binding_request(&request);
++  if (RAND_bytes(wanted.tsx_id, sizeof(wanted.tsx_id)) != 1) return -1;
++  stun_tid_message_cpy(request.buf, &wanted);
++  if (sendto(fd, request.buf, request.len, 0, &server.ss, get_ioa_addr_len(&server)) != (ssize_t)request.len) return -1;
++  socklen_t size = sizeof(source);
++  const ssize_t length = recvfrom(fd, response.buf, 2048, 0, &source.ss, &size);
++  if (length < 20 || !addr_eq(&source, &server)) return -1;
++  response.len = (size_t)length;
++  if (!stun_is_command_message_str(response.buf, response.len) ||
++      !stun_is_success_response(&response) || stun_get_method(&response) != STUN_METHOD_BINDING) return -1;
++  stun_tid_from_message(&response, &received);
++  if (!stun_tid_equals(&wanted, &received)) return -1;
++  unsigned int mapped_count = 0;
++  for (size_t offset = 20; offset < response.len;) {
++    if (response.len - offset < 4) return -1;
++    const uint8_t *attribute = response.buf + offset;
++    const unsigned int type = ((unsigned int)attribute[0] << 8) | attribute[1];
++    const size_t len = ((unsigned int)attribute[2] << 8) | attribute[3];
++    const size_t padded = (len + 3) & ~(size_t)3;
++    if (padded > response.len - offset - 4) return -1;
++    if (type == STUN_ATTRIBUTE_XOR_MAPPED_ADDRESS) {
++      if (++mapped_count != 1 || len != 8 || attribute[4] != 0 || attribute[5] != 1 ||
++          !stun_attr_get_addr(&response, attribute, mapping, NULL)) return -1;
++    }
++    offset += 4 + padded;
++  }
++  char address[256];
++  if (mapped_count != 1 || mapping->ss.sa_family != AF_INET ||
++      !stun_is_command_message_full_check_str(response.buf, response.len, false, NULL)) return -1;
++  addr_to_string_no_port(mapping, address);
++  if (strcmp(address, "127.0.0.1") || addr_get_port(mapping) < 20000 || addr_get_port(mapping) > 40039) return -1;
++  puts("OLUME_STUN_MAPPING_VERIFIED");
++  fflush(stdout);
++  return 0;
++}
++
++static int olume_mapped_echo(evutil_socket_t fd) {
++  char challenge[98], relay_line[64], canonical[64];
++  unsigned char nonce[48];
++  if (!fgets(challenge, sizeof(challenge), stdin) || strlen(challenge) != 97 || challenge[96] != '\n' ||
++      strspn(challenge, "0123456789abcdef") != 96) return 79;
++  for (int i = 0; i < 48; ++i) {
++    char pair[3] = {challenge[2 * i], challenge[2 * i + 1], 0};
++    nonce[i] = (unsigned char)strtoul(pair, NULL, 16);
++  }
++  struct timeval timeout = {3, 0};
++  if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0) return 79;
++  ioa_addr initial, latest, relay, source;
++  if (olume_mapped_binding(fd, &initial) < 0) return 79;
++  printf("OLUME_STUN_MAPPING 127.0.0.1 %u\n", addr_get_port(&initial));
++  fflush(stdout);
++  unsigned int relay_port = 0;
++  if (!fgets(relay_line, sizeof(relay_line), stdin) ||
++      sscanf(relay_line, "127.0.0.1 %u", &relay_port) != 1 || relay_port < 20000 || relay_port > 40039) return 79;
++  snprintf(canonical, sizeof(canonical), "127.0.0.1 %u\n", relay_port);
++  if (strcmp(relay_line, canonical) || fgetc(stdin) != EOF ||
++      make_ioa_addr((const uint8_t *)"127.0.0.1", (uint16_t)relay_port, &relay) < 0) return 79;
++  if (olume_mapped_binding(fd, &latest) < 0 || !addr_eq(&initial, &latest)) return 79;
++  /* 原 uclient 会随机延迟 1–6 秒开始发送；保持该行为并单独限定数据等待。 */
++  timeout.tv_sec = 8;
++  if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0) return 79;
++  puts("OLUME_MAPPED_PEER_READY");
++  fflush(stdout);
++  uint32_t accepted = 0;
++  for (unsigned int attempts = 0; attempts < 100; ++attempts) {
++    unsigned char packet[65];
++    socklen_t size = sizeof(source);
++    const ssize_t length = recvfrom(fd, packet, sizeof(packet), 0, &source.ss, &size);
++    if (length < 0) return 79;
++    int32_t sequence = -1;
++    if (length == 64) memcpy(&sequence, packet, sizeof(sequence));
++    if (length != 64 || !addr_eq(&source, &relay) || sequence < 0 || sequence >= 20 ||
++        memcmp(packet + 16, nonce, 48) || (accepted & (1u << sequence))) {
++      puts("OLUME_MAPPED_PEER_REJECTED");
++      fflush(stdout);
++      continue;
++    }
++    if (sendto(fd, packet, (size_t)length, 0, &relay.ss, get_ioa_addr_len(&relay)) != length) return 79;
++    accepted |= 1u << sequence;
++    puts("OLUME_MAPPED_PEER_ECHO_VERIFIED");
++    fflush(stdout);
++    if (accepted == ((1u << 20) - 1)) return 0;
++  }
++  return 79;
++}
++
++#endif
++
+ static int udp_create_server_socket(server_type *const server, const char *const ifname,
+                                     const char *const local_address, const uint16_t port) {
+
+@@ -375,5 +475,15 @@
+   if (addr_bind(udp_fd, server_addr, 1, 1, UDP_SOCKET) < 0) {
+     goto cleanup;
+   }
++
++#if !defined(_WIN32)
++  if (olume_stun_port) {
++    const int result = olume_mapped_echo(udp_fd);
++    socket_closesocket(udp_fd);
++    free(server_addr);
++    exit(result);
++  }
++
++#endif
+
+   socket_set_nonblocking(udp_fd);
