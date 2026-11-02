@@ -1,3 +1,4 @@
+import { changedProfileRooms } from "./profileProjection.ts";
 import {
   authorizeMemberProfile,
   updateMemberProfile,
@@ -288,6 +289,8 @@ export function createModel(
     const value = store.transaction((s) => {
       const o = owner(s, ctx.principal);
       const result = action(o, actor(o, ctx.actorId), s);
+      for (const { owner, room } of changedProfileRooms(s, store.read()))
+        notice(owner, room, "conversation.updated", room.id, {});
       notifySharedMembers(s, store.read());
       for (const record of Object.values(s.owners))
         requireValue(
