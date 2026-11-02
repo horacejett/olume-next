@@ -430,8 +430,20 @@ try {
     });
     assert.equal(groupMessage.status, 200);
     const message = await groupMessage.json();
+    assert.equal((await request(`/v1/conversations/${group.id}/messages/${message.id}/reactions`, first.accessToken, {
+      operationId: 'release-reaction', emoji: '👍', present: true,
+    })).status, 200);
+    const quotedContent = [{ type: 'card', namespace: 'cindy.quote', schemaRevision: 1,
+      fallback: '> SYNTHETIC group snapshot', data: { messageId: message.id, authorName: message.author.name,
+        authorKind: 'user', excerpt: 'SYNTHETIC group snapshot', attachmentCount: 0, attachmentName: null, seq: message.seq } },
+      { type: 'text', text: 'SYNTHETIC quoted reply' }];
+    const quotedResponse = await request(`/v1/conversations/${group.id}/messages`, first.accessToken, {
+      operationId: 'release-quote', content: quotedContent, deferExecution: true,
+    });
+    assert.equal(quotedResponse.status, 200);
+    const quoted = await quotedResponse.json();
     const planResponse = await request(`/v1/conversations/${group.id}/plans`, first.accessToken, {
-      operationId: "release-plan", sourceMessageId: message.id, organizerId: bot.id,
+      operationId: "release-plan", sourceMessageId: quoted.id, organizerId: bot.id,
       request: "SYNTHETIC work plan", steps: [{ botId: bot.id, task: "等待合成验收" }],
     });
     assert.equal(planResponse.status, 200);
@@ -446,7 +458,7 @@ try {
     const range = await fetch(get.getUrl, { headers: { Range: "bytes=7-22" } });
     assert.equal(range.status, 206);
     assert.deepEqual(Buffer.from(await range.arrayBuffer()), bytes.subarray(7, 23));
-    cloudArtifacts = { groupId: group.id, planId: plan.id, invite, key: put.key, bytes };
+    cloudArtifacts = { groupId: group.id, messageId: message.id, quotedId: quoted.id, quotedContent, planId: plan.id, invite, key: put.key, bytes };
   }
   const models = await (
     await request("/api/model-access/models?schemaVersion=5", first.accessToken)
@@ -591,6 +603,9 @@ try {
     const groupRestored = await (await request(`/v1/conversations/${cloudArtifacts.groupId}/snapshot`, recoveredLogin.accessToken)).json();
     assert.equal(groupRestored.room.kind, "group");
     assert.ok(JSON.stringify(groupRestored.messages).includes("SYNTHETIC group snapshot"));
+    assert.deepEqual(groupRestored.messages.find(message => message.id === cloudArtifacts.messageId).reactions,
+      [{ emoji: '👍', count: 1, me: true }]);
+    assert.deepEqual(groupRestored.messages.find(message => message.id === cloudArtifacts.quotedId).content, cloudArtifacts.quotedContent);
     const recoveredInvite = await request(`/v1/conversations/${cloudArtifacts.groupId}/invite-links`, recoveredLogin.accessToken, {
       operationId: "release-invite",
     });

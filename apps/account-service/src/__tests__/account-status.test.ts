@@ -216,6 +216,13 @@ describe("V5 持久停用与明确恢复", () => {
     fs.writeFileSync(snapshot, old);
     expect(() => runOperation(["restore", snapshot], f.env)).toThrow("RESTORE_WOULD_WEAKEN_ACCOUNT_STATUS");
     expect(fs.readFileSync(f.stateFile)).toEqual(current);
+    // 也不能先抹掉已恢复账户，再从更旧快照带回相同UUID和旧代次。
+    const missing = f.read();
+    delete missing.accounts[f.accountId];
+    missing.bindings = Object.fromEntries(Object.entries(missing.bindings).filter(([, value]) => value.accountId !== f.accountId));
+    fs.writeFileSync(snapshot, sealState(missing, f.config.storageKey));
+    expect(() => runOperation(["restore", snapshot], f.env)).toThrow("RESTORE_WOULD_WEAKEN_ACCOUNT_STATUS");
+    expect(fs.readFileSync(f.stateFile)).toEqual(current);
   });
 
   it("独立产物 CLI 停用/恢复可重复执行，输入不能夹带密码或额外权限", async () => {

@@ -27,7 +27,7 @@ export function assertRestorePreservesDisabledAccounts(current: StoredState | un
   for (const [id, account] of Object.entries(current.accounts)) {
     const candidate = restored.accounts[id];
     // 账户重新启用后也不能回退代次，否则保留在业务模块中的旧授权会重新有效。
-    if (candidate && candidate.statusChangedAt < account.statusChangedAt)
+    if (!candidate || candidate.statusChangedAt < account.statusChangedAt)
       throw new ServiceError("RESTORE_WOULD_WEAKEN_ACCOUNT_STATUS", 409);
     if (account.status !== "disabled") continue;
     if (candidate?.status !== "disabled" || candidate.region !== account.region ||
