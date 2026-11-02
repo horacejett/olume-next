@@ -49,14 +49,41 @@ export function createSkillObjects(dataDir: string) {
       closeSync(fd);
     }
   }
+  function size(id: string): number | null {
+    let fd: number;
+    try {
+      fd = openSync(
+        filename(id),
+        constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+    try {
+      const stat = fstatSync(fd);
+      requireSkillHub(
+        stat.isFile() &&
+          stat.size > 0 &&
+          stat.size <= SKILL_PACKAGE_LIMITS.zipBytes,
+        503,
+        "STORAGE_UNAVAILABLE",
+      );
+      return stat.size;
+    } finally {
+      closeSync(fd);
+    }
+  }
   async function write(
     id: string,
     source: AsyncIterable<Uint8Array>,
     assertCurrent: () => Promise<void>,
     assertReady: () => void,
+    reserve: (sizeBytes: number) => void,
   ) {
     const temporary = path.join(directory, `${randomUUID()}.tmp`);
-    const file = await open(temporary, "wx", 0o600);
+    const replay = existsSync(filename(id));
+    const file = replay ? null : await open(temporary, "wx", 0o600);
     let sizeBytes = 0;
     const hash = createHash("sha256");
     try {
@@ -67,16 +94,17 @@ export function createSkillObjects(dataDir: string) {
           413,
           "SKILL_FILE_TOO_LARGE",
         );
+        reserve(sizeBytes);
         hash.update(chunk);
-        await file.writeFile(chunk);
+        await file?.writeFile(chunk);
       }
       requireSkillHub(sizeBytes > 0, 400, "MANIFEST_INVALID");
       const sha256 = hash.digest("hex");
-      await file.sync();
-      await file.close();
+      await file?.sync();
+      await file?.close();
       await assertCurrent();
       assertReady();
-      if (existsSync(filename(id))) {
+      if (replay) {
         const previous = read(id);
         requireSkillHub(
           previous.length === sizeBytes &&
@@ -97,7 +125,7 @@ export function createSkillObjects(dataDir: string) {
       }
       return { sizeBytes, sha256 };
     } finally {
-      await file.close().catch(() => {});
+      await file?.close().catch(() => {});
       try {
         unlinkSync(temporary);
       } catch {
@@ -112,5 +140,5 @@ export function createSkillObjects(dataDir: string) {
         unlinkSync(path.join(directory, name));
     }
   }
-  return { read, write, sweep };
+  return { read, write, sweep, size };
 }
