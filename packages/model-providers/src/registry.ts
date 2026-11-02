@@ -95,6 +95,8 @@ export type ModelDiscoveryFailureState = Partial<
 
 /** 供应商 + 连接状态。 */
 export interface ProviderView extends Provider {
+  /** 订阅 Fast 的有效策略，仅影响能力展示。 */
+  subscriptionFastPolicy?: { allowFast: boolean; groupAllowsFast: boolean };
   /** 本机是否允许同账号另一台电脑调用该供应商；缺省等同关闭。 */
   remoteInvocationEnabled?: boolean;
   /** Exact model IDs offered to remote Agents. Absent preserves the legacy unrestricted scope. */

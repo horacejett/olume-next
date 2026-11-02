@@ -13,5 +13,5 @@
     "sourceMap": true,
     "baseUrl": "."
   },
-  "include": ["src/**/*"]
+  "include": ["src/**/*", "../lizi-mcps/src/vite-env.d.ts"]
 }

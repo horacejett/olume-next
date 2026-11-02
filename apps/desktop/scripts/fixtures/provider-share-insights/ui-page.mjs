@@ -12,7 +12,7 @@ export default {
       partial: 'export const useProviders = () => ({ providers: [], loading: false });',
     },
     'src/renderer/hooks/useDeviceProviders': {
-      partial: `export const useDeviceProviders = () => ({ providers: [{ id: 'xd', name: 'Cindy AI', routing: {}, models: { 'claude-code': [{ id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' }, { id: 'claude-opus-4-6', name: 'Claude Opus 4.6' }], codex: [{ id: 'gpt-5.5', name: 'GPT-5.5' }] } }], loading: false, error: null, unsupported: false });`,
+      partial: `export const useDeviceProviders = () => ({ providers: [{ id: 'xd', name: 'OLUME', routing: {}, models: { 'claude-code': [{ id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' }, { id: 'claude-opus-4-6', name: 'Claude Opus 4.6' }], codex: [{ id: 'gpt-5.5', name: 'GPT-5.5' }] } }], loading: false, error: null, unsupported: false });`,
     },
   },
   cases: {
@@ -57,11 +57,11 @@ export default {
   },
   async check(page, ui) {
     if (ui.case === 'owner') {
-      // The owner page reads idle-release settings on mount. A missing fixture reply
-      // used to turn that read into a forbidden operation and render an error.
-      const idleMinutes = page.getByTestId('remote-agent-idle-release-minutes');
+      // The owner page reads run limits (including idle reclaim) on mount. A missing fixture
+      // reply would turn that read into a forbidden operation and render an error.
+      const idleMinutes = page.getByTestId('remote-agent-limit-idleMinutes');
       await idleMinutes.waitFor();
-      assert.equal(await idleMinutes.inputValue(), '0');
+      assert.equal(await idleMinutes.inputValue(), '30');
       assert.equal(await page.getByRole('alert').count(), 0);
       const quota = page.getByRole('switch', {
         name: await ui.t('providerShare.insights.allowQuota'),
