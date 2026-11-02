@@ -1,6 +1,6 @@
 {
   "name": "@cindy/maker-core",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "private": true,
   "description": "Cindy core: agent abstractions, session orchestration, zero Electron deps",
   "type": "module",
