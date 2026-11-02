@@ -1,0 +1,23 @@
+{
+  "afterCommit": "c0c9fa82cb5f4f4c236494b558fa7ed38721c352",
+  "prerequisitePatchSha256": "a2357da973488dc3be895f518b1d1acae4d9c05d01c61e2b462887156a6038a4",
+  "files": {
+    "services/device-link/index.ts": {
+      "beforeSha256": "1632cc9fc14c0547bba95f066d8e0a15ffb24917bc31b29772f9ea91adb1bcb4",
+      "afterSha256": "45ab170a66f00c8fc5295bcd41f6cb1d8d34c510694549888f6d214ddebd99a9"
+    },
+    "services/device-link/provider-sharing.ts": {
+      "beforeSha256": "4e8707256667007f4a6f13c69dbe5853c462bd71ae80e9c000aef6ee19c35441",
+      "afterSha256": "ee81ea0f69aa57f10775c3c2c952c43c371a78219165aaa56cf490555827ed95"
+    },
+    "services/device-link/provider-sharing-fixture.ts": {
+      "beforeSha256": "51b1d1401af32076ca33c3498543c2a1a5a9b71aaecef5204001891063dbe7ba",
+      "afterSha256": "c1025b42235daffea0ed3fab245e9fb69c7c23c56b36d240a158f9c62d9a34ad"
+    },
+    "services/device-link/provider-sharing.test.ts": {
+      "beforeSha256": "a8b677ab1c59108c7331be8185eb5174cfbe2d5a8cd07e4cf26b4ade0104ba5c",
+      "afterSha256": "11b3e9a1e13f54c7173fac1a059b06b8701cee4498cebd1d983df38cf1b63a13"
+    }
+  },
+  "patchSha256": "a155208f6e10de743db83e942819ca4a0128509fa20486d2d887bb127a893f1f"
+}

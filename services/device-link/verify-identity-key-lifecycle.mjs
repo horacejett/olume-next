@@ -17,6 +17,10 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 const local = fileURLToPath(new URL("../../", import.meta.url));
 const source = process.argv[2];
+const sessionFence = process.argv[3] === "--session-fence";
+if (process.argv.length > 4 || (process.argv[3] && !sessionFence))
+  throw Error("未知验证参数");
+let fenceDigest;
 if (!source || !path.isAbsolute(source))
   throw Error("请提供已有依赖的云源码仓绝对路径");
 const patches = path.join(local, "docs/patches"),
@@ -93,6 +97,36 @@ try {
   for (const [name, hashes] of Object.entries(manifest.files))
     if (digest(readFileSync(path.join(temporary, name))) !== hashes.afterSha256)
       throw Error("目标摘要不符：" + name);
+  if (sessionFence) {
+    const fence = JSON.parse(
+      readFileSync(
+        path.join(patches, "provider-session-fence-2026-11-02.json"),
+        "utf8",
+      ),
+    );
+    const fencePatch = path.join(
+      patches,
+      "provider-session-fence-2026-11-02.patch",
+    );
+    fenceDigest = digest(readFileSync(fencePatch));
+    if (
+      fenceDigest !== fence.patchSha256 ||
+      fence.prerequisitePatchSha256 !== manifest.patchSha256
+    )
+      throw Error("会话补丁前置或摘要不匹配");
+    for (const [name, hashes] of Object.entries(fence.files))
+      if (
+        digest(readFileSync(path.join(temporary, name))) !== hashes.beforeSha256
+      )
+        throw Error("会话补丁基线不符：" + name);
+    run("git", ["apply", "--check", fencePatch]);
+    run("git", ["apply", fencePatch]);
+    for (const [name, hashes] of Object.entries(fence.files))
+      if (
+        digest(readFileSync(path.join(temporary, name))) !== hashes.afterSha256
+      )
+        throw Error("会话补丁结果不符：" + name);
+  }
   for (const directory of [
     "",
     "apps/account-service",
@@ -119,15 +153,19 @@ try {
     path.join(source, "node_modules/vitest/vitest.mjs"),
     "run",
     "--maxWorkers=2",
-    "services/device-link/identity-keys",
+    ...(!sessionFence
+      ? [
+          "services/device-link/identity-keys",
+          "apps/account-service/src/__tests__/identity-cards.test.ts",
+          "apps/account-service/src/__tests__/account-status.test.ts",
+          "services/full-backup.test.ts",
+        ]
+      : []),
     "services/device-link/provider-account-integration.test.ts",
-    "apps/account-service/src/__tests__/identity-cards.test.ts",
-    "apps/account-service/src/__tests__/account-status.test.ts",
     "services/device-link/provider-sharing.test.ts",
     "services/device-link/provider-delegations.test.ts",
     "services/device-link/provider-direct.test.ts",
     "services/runtime.test.ts",
-    "services/full-backup.test.ts",
   ]);
   const result = {
     rootHead: manifest.rootHead,
@@ -136,12 +174,18 @@ try {
     prerequisiteSha256: manifest.prerequisiteSha256,
     typecheck: "passed",
     integration: "passed",
-    releaseCliAndColdBackup: "passed",
+    releaseCliAndColdBackup: sessionFence
+      ? "previously-verified-at-c0c9fa82c"
+      : "passed",
+    ...(sessionFence ? { sessionFenceSha256: fenceDigest } : {}),
     signing: "HS256 access unchanged; RS256 card keyring",
     sourceWorkspace: "read-only",
     deployment: "not-performed",
   };
-  const evidence = path.join(local, ".codex-audit/key-lifecycle");
+  const evidence = path.join(
+    local,
+    sessionFence ? ".codex-audit/session-fence" : ".codex-audit/key-lifecycle",
+  );
   mkdirSync(evidence, { recursive: true });
   writeFileSync(
     path.join(evidence, "patch-verification.json"),
