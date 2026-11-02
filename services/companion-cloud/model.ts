@@ -42,6 +42,7 @@ import { createGroupRounds } from "./groupRounds.ts";
 import { reactionSummary, reactorPage, setReaction } from "./reactions.ts";
 import { quoteBlock, validateQuoteBody } from "./quotes.ts";
 import { executionStatus, requestExecutionStop } from "./executionState.ts";
+import { attachmentWatermark } from "./attachmentWatermark.ts";
 export interface Context {
   principal: CloudPrincipal;
   actorId?: string;
@@ -1433,6 +1434,8 @@ export function createModel(
               r.rounds.find((item) => item.id === e.roundId)?.sequential)
           )
             e.context_seq = r.messages.at(-1)?.seq ?? e.context_seq;
+          if (r.kind === "group")
+            e.attachment_after_seq = attachmentWatermark(r, e);
           e.epoch++;
           e.status = "running";
           e.executorId = executorId;
