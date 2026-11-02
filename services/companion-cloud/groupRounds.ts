@@ -9,6 +9,7 @@ import type {
 import { planOpen, planRows } from "./plans.ts";
 import { groupMember } from "./groups.ts";
 import { requireValue } from "./store.ts";
+import { executionStatus, requestExecutionStop } from "./executionState.ts";
 
 interface RoundDependencies {
   now(): number;
@@ -38,11 +39,16 @@ export function createGroupRounds({
   function changed(o: Owner, r: GroupRoom, e: Execution) {
     e.updated_at = new Date(now()).toISOString();
     notice(o, r, "execution.changed", e.id, {
-      status: e.status,
+      status: executionStatus(e),
       botId: e.bot_id,
     });
   }
-  function cancel(o: Owner, r: GroupRoom, round?: GroupRound) {
+  function cancel(
+    o: Owner,
+    r: GroupRoom,
+    round?: GroupRound,
+    options: { waitForExecutor?: boolean } = {},
+  ) {
     for (const item of r.rounds)
       if (!round || item.id === round.id) {
         item.cancelled = true;
@@ -50,8 +56,12 @@ export function createGroupRounds({
       }
     for (const e of r.executions)
       if (active(e) && (!round || e.roundId === round.id)) {
-        e.status = "cancelled";
-        e.epoch++;
+        if (options.waitForExecutor) requestExecutionStop(e);
+        else {
+          e.status = "cancelled";
+          e.epoch++;
+          delete e.stopRequested;
+        }
         changed(o, r, e);
       }
   }
@@ -169,10 +179,12 @@ export function createGroupRounds({
         if (memberAccessLost(o, r, e)) {
           e.status = "cancelled";
           e.epoch++;
+          delete e.stopRequested;
           changed(o, r, e);
         } else if (e.status === "running" && e.leaseUntil <= now()) {
-          e.status = "failed";
-          e.failure_code = "RUNTIME_TIMEOUT";
+          e.status = e.stopRequested ? "cancelled" : "failed";
+          if (!e.stopRequested) e.failure_code = "RUNTIME_TIMEOUT";
+          delete e.stopRequested;
           changed(o, r, e);
         }
       }

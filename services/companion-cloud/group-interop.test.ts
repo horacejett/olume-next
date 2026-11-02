@@ -239,6 +239,10 @@ test.skipIf(!source)(
       desktop.updateExecution({ execution: next }, "complete", {
         content: [{ type: "text", text: "迟到" }],
       }),
+    ).rejects.toThrow("STOP_REQUESTED");
+    await desktop.updateExecution({ execution: next }, "cancel");
+    await expect(
+      desktop.updateExecution({ execution: next }, "complete"),
     ).rejects.toThrow("STALE_EXECUTOR");
     await desktop.setMembers({ groupId: room, botIds: ["local-bot"] });
     const removed = await mobile.groupSettings(room);

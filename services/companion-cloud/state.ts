@@ -49,6 +49,8 @@ export interface Execution {
   created_at: string;
   updated_at: string;
   failure_code?: string;
+  stopRequested?: true;
+  output_message_id?: string | null;
   plan_id?: string;
   plan_step?: number;
   roundId?: string;
@@ -628,6 +630,22 @@ export function validateState(value: unknown): void {
           );
           date(execution.created_at);
           date(execution.updated_at);
+          requireValue(
+            execution.stopRequested === undefined ||
+              (execution.stopRequested === true &&
+                execution.status === "running" &&
+                execution.plan_id === undefined),
+          );
+          if (
+            execution.output_message_id !== undefined &&
+            execution.output_message_id !== null
+          ) {
+            const output = messages.get(String(execution.output_message_id));
+            requireValue(
+              execution.status === "completed" &&
+                output?.authorId === execution.bot_id,
+            );
+          }
           if (execution.status === "running")
             for (const key of ["executorId", "deviceId", "sessionId"])
               string(execution[key]);
