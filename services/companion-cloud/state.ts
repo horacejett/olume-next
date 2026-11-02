@@ -596,7 +596,6 @@ export function validateState(value: unknown): void {
                 requireValue(
                   room.kind === "group" && message.origin === "system",
                 );
-                joinedTrigger(message as unknown as Message);
                 string(block.fallback);
                 continue;
               } else if (block.namespace === "cindy.thread-share") {

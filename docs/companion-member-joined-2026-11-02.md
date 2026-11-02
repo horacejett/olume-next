@@ -73,3 +73,4 @@ pnpm exec vitest run services/companion-cloud --maxWorkers=2
 - 新增真实人类加入的持久系统notice与授权欢迎执行，保持名称和成员代次快照。
 - 接通memberJoinedVersion协商、旧端普通任务兼容及运行中事件的同lane互斥。
 - 禁止伪造事件、自动续轮和历史重放触发；保留静默/取消/重启回执语义。
+- code-simplifier独立复核：消息追加选项提取为具名interface；system卡片在整条消息校验处统一检查，去掉同一纯校验的重复调用。原断言未改，类型检查与32文件/215项再次通过，`.codex-audit/member-joined-simplified.log`。
