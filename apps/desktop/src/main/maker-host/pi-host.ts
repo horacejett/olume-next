@@ -3,7 +3,7 @@ import { listCindyManagedSkills } from './managed-skills.js';
 import { scanLocalCustomizations } from '../skillhub/customizationScanHost';
 import { resolveCompanionRuntimeEnvironment } from '../bot-import/runtime.js';
 import { readCachedGenericOAuthAccessToken } from './generic-oauth.js';
-import { providerPresetModelRecord, providerModelAdapterId } from '@cindy/model-providers';
+import { providerPresetModelRecord, providerModelAdapterId, providerBaseUrlForApi } from '@cindy/model-providers';
 import { mergeByokNativeConfigs } from '../model-access/byokProvider.js';
 import { readDisabledSkillPaths } from '../skillhub/activationPreferences';
 import { subscriptionAccountKind, subscriptionAccountState, isXaiSubscriptionProviderId } from './subscription-account-auth.js';
@@ -1429,12 +1429,27 @@ export function buildPiNativeProvidersFromConfigs(
         const explicitRouteApi = explicitRoute
           ? wireProtocolToPiApi(explicitRoute.wireProtocol)
           : undefined;
-        // bundled/official rows may lend protocol-compatible capabilities, but never routing.
+        // Bundled/official rows may lend protocol-compatible capabilities, but never routing.
         // A same-origin URL is not the same endpoint: replacing /proxy/v1 with /v1 can bypass
-        // the user's proxy. Only the model's own explicit route may create a model-level baseUrl.
+        // the user's proxy. Keep explicit model routes, except for protocol-specific SDK roots:
+        // Google uses /v1beta instead of its discovery /v1beta/openai path, while Anthropic
+        // appends /v1/messages and needs an inherited trailing /v1 removed.
+        const nativeGoogleBaseUrl =
+          modelApi === 'google-generative-ai' && !m.route?.requestPath && !rt.requestPath
+            ? providerBaseUrlForApi(rt.baseUrl, modelApi) : undefined;
+        const inheritedAnthropicBaseUrl = explicitRoute?.baseUrl ?? rt.baseUrl;
+        const nativeAnthropicBaseUrl =
+          authMethod !== 'oauth' &&
+          modelApi === 'anthropic-messages' &&
+          !m.route?.requestPath && !rt.requestPath &&
+          (!m.route || m.route.baseUrl === rt.baseUrl) &&
+          /\/v1\/?$/.test(inheritedAnthropicBaseUrl)
+            ? inheritedAnthropicBaseUrl.replace(/\/v1\/?$/, '')
+            : undefined;
         const modelBaseUrl =
-          m.api && m.route ? m.route.baseUrl :
-          m.route && explicitRouteApi === modelApi ? explicitRoute?.baseUrl : undefined;
+          nativeAnthropicBaseUrl ??
+          (m.api && m.route ? m.route.baseUrl :
+            m.route && explicitRouteApi === modelApi ? explicitRoute?.baseUrl : nativeGoogleBaseUrl);
         const spec = {
           id: m.id,
           ...(authMethod === 'oauth' ? { cacheIdentityBaseUrl: modelBaseUrl ?? rt.baseUrl } : {}),
