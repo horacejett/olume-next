@@ -1,0 +1,577 @@
+--- a/apps/account-service/.env.example
++++ b/apps/account-service/.env.example
+@@ -27,3 +27,5 @@
+ 
+ # 统一云宿主专用：缺省第三方授权关闭。只读私有配置，并纳入全服务加密冷备。
+ # OLUME_OAUTH_BROKER_CONFIG_FILE=/absolute/private/oauth-broker.json
++# 托管语音默认关闭；显式私有文件需固定供应商、个人准入名单及全部限额。
++# OLUME_SPEECH_CONFIG_FILE=/absolute/private/speech.json
+--- a/apps/account-service/scripts/deployment-smoke.mjs
++++ b/apps/account-service/scripts/deployment-smoke.mjs
+@@ -4,7 +4,7 @@
+ import { once } from "node:events";
+ import { createServer } from "node:http";
+ import { spawn } from "node:child_process";
+-import { mkdtemp, mkdir, readFile, writeFile, rm, access } from "node:fs/promises";
++import { mkdtemp, mkdir, readFile, writeFile, rm, access, stat, realpath } from "node:fs/promises";
+ import { createHash, randomBytes } from "node:crypto";
+ import os from "node:os";
+ import path from "node:path";
+@@ -74,6 +74,15 @@
+     assert.equal(response.status, provider === "jira" ? 403 : 503);
+     assert.equal((await response.json()).error.code, provider === "jira" ? "BROKER_FORBIDDEN" : "BROKER_UNAVAILABLE");
+   }
++}
++async function verifySpeechAdmission(request, token) {
++  const route = '/api/voice/sessions';
++  const body = { mode: 'dictation', language: 'zh-CN', client: 'desktop', clientVersion: 'synthetic-release',
++    asrProvider: 'litellm-qwen3-asr-flash-realtime' };
++  assert.equal((await request(route, '', body)).status, 401);
++  const denied = await request(route, token, body);
++  assert.equal(denied.status, 403);
++  assert.equal((await denied.json()).error.code, 'FORBIDDEN');
+ }
+ async function listen(server) {
+   server.listen(0, "127.0.0.1");
+@@ -241,6 +250,20 @@
+         clientId: 'synthetic-release-client', clientSecret: appSecret,
+         redirectUris: ['http://127.0.0.1:4111/callback'], allowedMembershipIds: ['synthetic-never-issued-member'],
+       } } }), { mode: 0o600 });
++    const asrSecret = 'SYNTHETIC_RELEASE_ASR_SECRET';
++    secrets.push(asrSecret);
++    env.OLUME_SPEECH_CONFIG_FILE = path.join(temporary, 'speech.json');
++    await writeFile(env.OLUME_SPEECH_CONFIG_FILE, JSON.stringify({ schemaVersion: 1, enabled: true,
++      publicBaseUrl: origin, region: 'global', usagePolicy: 'limited-pilot',
++      allowedMembershipIds: ['synthetic-never-issued-member'],
++      asr: { 'litellm-qwen3-asr-flash-realtime': {
++        url: 'wss://synthetic-asr.invalid/realtime', headers: { Authorization: `Bearer ${asrSecret}` },
++      } },
++      limits: { maxSessions: 20, maxSessionsPerAccount: 2, sessionsPerMinute: 5,
++        ticketTtlMs: 10000, sessionTtlMs: 30000, maxAudioBytes: 1048576, maxFrameBytes: 65536,
++        maxBufferedBytes: 65536, maxRefinesPerSession: 2, maxRefinerBytes: 65536,
++        gatewayTimeoutMs: 1000, authCheckMs: 100 },
++    }), { mode: 0o600 });
+   }
+ 
+   const configuration = path.join(temporary, "candidate.env");
+@@ -696,6 +719,7 @@
+     step = "plugin-market-release-entry";
+     const marketOwner = await login("password", independentPassword);
+     await verifyBrokerAdmission(request, marketOwner.accessToken);
++    await verifySpeechAdmission(request, marketOwner.accessToken);
+     const savedMarket = await preparePluginMarketRecovery({ fetch, request, origin,
+       token: marketOwner.accessToken, dataDir: path.join(data, "plugin-market"), releaseDir: release, secrets });
+     step = "skillhub-release-entry";
+@@ -726,6 +750,14 @@
+     assert.deepEqual(await readFile(path.join(target, "data/cold-probe.bin")), probe);
+     assert.deepEqual(await readFile(path.join(data, "cold-probe.bin")), probe);
+     const recovered = parseEnv(await readFile(path.join(target, "config/account.env"), "utf8"));
++    // 防止恢复环境意外仍引用原文件而让烟测假通过；仅删除本演练创建的合成配置。
++    for (const [variable, filename] of [['OLUME_OAUTH_BROKER_CONFIG_FILE', 'oauth-broker.json'], ['OLUME_SPEECH_CONFIG_FILE', 'speech.json']]) {
++      const restoredFile = path.join(await realpath(target), 'config', filename);
++      assert.equal(recovered[variable], restoredFile);
++      assert.deepEqual(await readFile(restoredFile), await readFile(env[variable]));
++      assert.equal((await stat(restoredFile)).mode & 0o777, 0o600);
++      await rm(env[variable]);
++    }
+     running = await start({ ...env, ...recovered });
+     assert.equal((await request("/api/me", restored.accessToken)).status, 401);
+     await login("password", disabledPassword, "status-device", { ...disabledLogin, expectedStatus: 401 });
+@@ -742,6 +774,7 @@
+     const recoveredLogin = await login("password", independentPassword);
+     assert.equal(recoveredLogin.membership.id, first.membership.id);
+     await verifyBrokerAdmission(request, recoveredLogin.accessToken);
++    await verifySpeechAdmission(request, recoveredLogin.accessToken);
+     step = "plugin-market-cold-recovery";
+     await verifyPluginMarketRecovery({ saved: savedMarket, fetch, request, origin,
+       token: recoveredLogin.accessToken, secrets });
+@@ -833,7 +866,7 @@
+         "backup-restore",
+         "active-shutdown",
+         "redaction",
+-        ...(cloud ? ["plugin-market-upload-review-list-download-and-cold-recovery", "oauth-broker-config-and-admission-after-cold-recovery", "skillhub-publish-review-download-and-cold-recovery"] : []),
++        ...(cloud ? ["plugin-market-upload-review-list-download-and-cold-recovery", "oauth-broker-config-and-admission-after-cold-recovery", "skillhub-publish-review-download-and-cold-recovery", "speech-config-admission-and-cold-recovery"] : []),
+         ...(cloud ? ["cloud-identity", "public-registry-v6-and-v5", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "group-member-profile-and-avatar-recovery", "group-ownership-external-bot-and-cold-recovery", "shared-plan-authority-and-cold-recovery", "account-password-session-and-cold-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
+       ],
+     }),
+--- a/scripts/full-backup.mjs
++++ b/scripts/full-backup.mjs
+@@ -19,6 +19,7 @@
+   { env: 'OLUME_TURN_CONFIG_FILE', name: 'turn-issuer.json' },
+   { env: 'OLUME_PUSH_CONFIG_FILE', name: 'push.json' },
+   { env: 'OLUME_OAUTH_BROKER_CONFIG_FILE', name: 'oauth-broker.json' },
++  { env: 'OLUME_SPEECH_CONFIG_FILE', name: 'speech.json' },
+ ];
+ const LAYOUT = ['device-link', 'companions', 'companions/objects', 'companions/objects/bytes'];
+ const skillUuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+@@ -337,6 +338,13 @@
+       { region: env.OLUME_ACCOUNT_REGION, authority: env.OLUME_ACCOUNT_PUBLIC_URL });
+   }
+   await checkObjectBytes(manifest, backup, key);
++  if (env.OLUME_SPEECH_CONFIG_FILE) {
++    requireValue(env.OLUME_ACCOUNT_REGION === 'cn' || env.OLUME_ACCOUNT_REGION === 'global', 'INVALID_SPEECH_REGION');
++    requireValue(typeof env.OLUME_ACCOUNT_PUBLIC_URL === 'string', 'INVALID_SPEECH_AUTHORITY');
++    const { parseSpeechConfiguration } = await import('../services/speech-configuration.ts');
++    parseSpeechConfiguration(JSON.parse((await smallEntry(manifest, backup, key, 'config/speech.json')).toString()),
++      { region: env.OLUME_ACCOUNT_REGION, authority: env.OLUME_ACCOUNT_PUBLIC_URL });
++  }
+   await checkMarketBytes(manifest, backup, key, env);
+   await checkSkillHubBytes(manifest, backup, key, env);
+   return manifest;
+--- a/services/full-backup.test.ts
++++ b/services/full-backup.test.ts
+@@ -21,6 +21,7 @@
+ import { digest } from '../apps/account-service/src/sessions.ts';
+ import { CindyAuthClient } from '../packages/auth-client/src/index.ts';
+ import { createCloudRuntime } from './runtime.ts';
++import { syntheticSpeechConfiguration } from './speech-configuration.fixture.ts';
+ import { createServer } from 'node:http';
+ import { preparePluginMarketRecovery, verifyPluginMarketRecovery } from './plugin-market/deployment-smoke.mjs';
+ import { createMarketModel } from './plugin-market/model.ts';
+@@ -577,7 +578,30 @@
+     expect((await fs.readFile(path.join(f.backup, 'files', name))).includes(Buffer.from(sharedSecret))).toBe(false);
+ });
+ 
+-test.each(['TURN', 'PUSH', 'OAUTH_BROKER'])('显式引用的 %s 文件缺失或过宽权限时禁止生成完整备份', async (kind) => {
++test('语音仅备份显式配置，恢复密钥和个人准入且拒绝跨区域，不声称恢复录音或旧票据', async () => {
++  const f = await fixture();
++  const source = path.join(f.root, 'speech.json');
++  const config = syntheticSpeechConfiguration(f.env.OLUME_ACCOUNT_PUBLIC_URL, f.env.OLUME_ACCOUNT_REGION as 'cn' | 'global');
++  const bytes = JSON.stringify(config);
++  await fs.writeFile(source, bytes, { mode: 0o600 });
++  await fs.appendFile(f.config, `\nOLUME_SPEECH_CONFIG_FILE=${JSON.stringify(source)}\n`);
++  await f.create(); await f.restore();
++  const restored = parseEnv(await fs.readFile(path.join(f.target, 'config/account.env'), 'utf8'));
++  const restoredFile = restored.OLUME_SPEECH_CONFIG_FILE!;
++  expect(restoredFile).toBe(path.join(f.target, 'config/speech.json'));
++  expect(await fs.readFile(restoredFile, 'utf8')).toBe(bytes);
++  expect((await fs.stat(restoredFile)).mode & 0o777).toBe(0o600);
++  for (const name of await fs.readdir(path.join(f.backup, 'files')))
++    expect((await fs.readFile(path.join(f.backup, 'files', name))).includes(Buffer.from('SYNTHETIC_ASR_SECRET'))).toBe(false);
++  await fs.rm(source);
++  const verified = await execute(process.execPath, [path.join(release, 'full-backup.mjs'), 'verify', '--backup', f.backup, '--key-file', f.key]);
++  expect(JSON.parse(verified.stdout)).toMatchObject({ status: 'ok' });
++  await fs.writeFile(source, JSON.stringify({ ...config, region: config.region === 'cn' ? 'global' : 'cn' }), { mode: 0o600 });
++  await expect(f.create(path.join(f.root, 'wrong-speech-region'))).rejects.toThrow('SPEECH_CONFIG_INVALID');
++  await sourceUnlocked(f.data);
++}, 15000);
++
++test.each(['TURN', 'PUSH', 'OAUTH_BROKER', 'SPEECH'])('显式引用的 %s 文件缺失或过宽权限时禁止生成完整备份', async (kind) => {
+   const f = await fixture();
+   const turn = path.join(f.root, 'missing-turn.json');
+   await fs.appendFile(f.config, `\nOLUME_${kind}_CONFIG_FILE=${JSON.stringify(turn)}\n`);
+--- a/services/runtime.test.ts
++++ b/services/runtime.test.ts
+@@ -4,7 +4,8 @@
+ import { mkdtemp, rm, mkdir, writeFile, access } from 'node:fs/promises';
+ import os from 'node:os';
+ import path from 'node:path';
+-import WebSocket from 'ws';
++import WebSocket, { WebSocketServer } from 'ws';
++import { createServer } from 'node:http';
+ import { generateKeyPairSync, randomUUID } from 'node:crypto';
+ import { createServer as createHttp2Server, type Http2Session } from 'node:http2';
+ import { CindyAuthClient } from '../packages/auth-client/src/index.ts';
+@@ -13,13 +14,15 @@
+ import { digest } from '../apps/account-service/src/sessions.ts';
+ import { runAccountLifecycleOperation } from '../apps/account-service/src/account-lifecycle.ts';
+ import { createCloudRuntime, type CloudRuntimeOptions } from './runtime.ts';
++import { syntheticSpeechConfiguration } from './speech-configuration.fixture.ts';
++import { sessionBody as voiceBody, refineBody } from './speech-cloud/fixture.ts';
+ 
+ // 集成：用真实 PKCE/JWT/账户存储走同一端口，防止模块各自通过却未接入同一身份。
+ const cleanup: Array<() => Promise<unknown>> = [];
+ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+ 
+ async function fixture(directory?: string, trustLoopbackProxy = false, turnConfigurationFile?: string,
+-  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker' | 'oauthConfigurationFile' | 'skillHub'> = {}) {
++  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker' | 'oauthConfigurationFile' | 'speechConfigurationFile' | 'skillHub'> = {}) {
+   // macOS 的临时目录可能超过 Unix socket 的路径上限；仅市场用例使用私有短目录。
+   const temporary = (push.pluginMarket || push.skillHub) && process.platform !== 'win32' ? '/tmp' : os.tmpdir();
+   const root = directory ?? await mkdtemp(path.join(temporary, 'olume-cloud-integration-'));
+@@ -160,6 +163,71 @@
+   await expect(access(path.join(initial.root, 'service.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
+   await expect(createCloudRuntime({ config: initial.config, gateway: initial.gateway, oauthConfigurationFile: filename, oauthBroker: {} })).rejects.toThrow('OAUTH_CONFIG_CONFLICT');
+ });
++
++test('托管语音默认关闭，显式配置绑定真实会员；注销终止WS且重启不恢复旧票据', async () => {
++  const initial = await fixture();
++  const alice = await initial.login('alice', 'voice-a');
++  const bob = await initial.login('bob', 'voice-b');
++  expect((await initial.request('/api/voice/sessions', alice.accessToken, voiceBody)).status).toBe(503);
++  await initial.runtime.close();
++  let socketCalls = 0;
++  let refineCalls = 0;
++  const supplier = createServer(async (req, res) => {
++    expect(req.headers.authorization).toBe('Bearer SYNTHETIC_REFINER_SECRET');
++    const chunks: Buffer[] = []; for await (const part of req) chunks.push(Buffer.from(part));
++    expect(JSON.parse(Buffer.concat(chunks).toString()).model).toBe('synthetic-refiner');
++    refineCalls++;
++    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
++    res.end('data: {"choices":[{"delta":{"content":"SYNTHETIC"}}]}\n\ndata: [DONE]\n\n');
++  });
++  const sockets = new WebSocketServer({ server: supplier });
++  sockets.on('connection', (client, req) => {
++    expect(req.headers.authorization).toBe('Bearer SYNTHETIC_ASR_SECRET');
++    socketCalls++; client.on('error', () => {});
++    client.on('message', (bytes, binary) => client.send(bytes, { binary }));
++  });
++  supplier.listen(0, '127.0.0.1'); await once(supplier, 'listening');
++  cleanup.push(async () => {
++    for (const client of sockets.clients) client.terminate();
++    await new Promise<void>(resolve => sockets.close(() => resolve()));
++    await new Promise<void>(resolve => supplier.close(() => resolve()));
++  });
++  const address = supplier.address(); if (!address || typeof address === 'string') throw new Error('缺少合成端口');
++  const configuration = syntheticSpeechConfiguration(initial.config.publicUrl);
++  configuration.allowedMembershipIds = [alice.membership.id];
++  configuration.asr['litellm-qwen3-asr-flash-realtime'].url = `ws://127.0.0.1:${address.port}/realtime`;
++  configuration.refiner.url = `http://127.0.0.1:${address.port}/chat`;
++  const filename = path.join(initial.root, 'voice.json');
++  await writeFile(filename, JSON.stringify(configuration), { mode: 0o600 });
++  const active = await fixture(initial.root, false, undefined, { speechConfigurationFile: filename });
++  expect((await active.request('/api/voice/sessions', bob.accessToken, voiceBody)).status).toBe(403);
++  expect((await active.request('/api/voice/sessions', '', voiceBody)).status).toBe(401);
++  expect(socketCalls).toBe(0); expect(refineCalls).toBe(0);
++  const created = await active.request('/api/voice/sessions', alice.accessToken, voiceBody);
++  expect(created.status).toBe(200);
++  const session = await created.json();
++  const wsUrl = active.base.replace('http', 'ws') + new URL(session.asr.websocketUrl).pathname;
++  const client = new WebSocket(wsUrl, { headers: { Authorization: `Bearer ${session.ticket}` } });
++  client.on('error', () => {}); cleanup.push(async () => client.terminate());
++  await once(client, 'open');
++  const message = once(client, 'message'); client.send(Buffer.from('SYNTHETIC_AUDIO_BYTES'));
++  expect(String((await message)[0])).toBe('SYNTHETIC_AUDIO_BYTES');
++  const refined = await active.request(`/api/voice/sessions/${session.sessionId}/refine?provider=auto`, alice.accessToken, refineBody);
++  expect(refined.status).toBe(200); expect(await refined.text()).toContain('SYNTHETIC');
++  expect(socketCalls).toBe(1); expect(refineCalls).toBe(1);
++  const closed = once(client, 'close');
++  await active.request('/api/auth/logout', alice.accessToken, { refreshToken: alice.refreshToken });
++  expect((await closed)[0]).toBe(1008);
++  expect((await active.request('/api/voice/sessions', alice.accessToken, voiceBody)).status).toBe(401);
++  await active.runtime.close();
++  const restarted = await fixture(initial.root, false, undefined, { speechConfigurationFile: filename });
++  const fresh = await restarted.login('alice', 'voice-new-session');
++  expect((await restarted.request(`/api/voice/sessions/${session.sessionId}/refine?provider=auto`, fresh.accessToken, refineBody)).status).toBe(404);
++  await restarted.runtime.close();
++  await writeFile(filename, JSON.stringify({ ...configuration, region: 'global' }));
++  await expect(createCloudRuntime({ config: initial.config, gateway: initial.gateway, speechConfigurationFile: filename })).rejects.toThrow('SPEECH_CONFIG_INVALID');
++  await expect(access(path.join(initial.root, 'service.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
++}, 15000);
+ 
+ test('OAuth broker 在统一入口默认关闭，缺登录不进入服务商', async () => {
+   const f = await fixture();
+--- a/services/runtime.ts
++++ b/services/runtime.ts
+@@ -18,6 +18,8 @@
+ import { createOAuthBroker, type OAuthBrokerOptions } from './oauth-broker/index.ts';
+ import { readOAuthConfiguration, createConfiguredOAuthBroker } from './oauth-broker/config.ts';
+ import { createSkillHub, startSkillHubReviewControl, createSkillHubReviewController } from './skillhub-cloud/index.ts';
++import { createSpeechCloud } from './speech-cloud/index.ts';
++import { readSpeechConfiguration, createSpeechAdmission } from './speech-configuration.ts';
+ 
+ export interface CloudRuntimeOptions {
+   config: ReturnType<typeof readConfig>;
+@@ -31,6 +33,8 @@
+   oauthBroker?: Omit<OAuthBrokerOptions, 'authenticate'>;
+   /** 与显式依赖注入互斥；缺省保持关闭。 */
+   oauthConfigurationFile?: string;
++  /** 私有语音配置；缺省关闭，不读取用户录音或自动配置付费供应商。 */
++  speechConfigurationFile?: string;
+   /** 独立个人技能市场；库默认关闭，由统一发布入口显式启用。 */
+   skillHub?: boolean;
+   gateway: GatewayAdapter;
+@@ -45,9 +49,10 @@
+ }
+ 
+ /** 同一实例锁、身份库与监听端口；模块保持自己的合同和存储边界。 */
+-export async function createCloudRuntime({ config, gateway, identityCards, sharedTasks, pluginMarket, oauthBroker, oauthConfigurationFile, skillHub, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
++export async function createCloudRuntime({ config, gateway, identityCards, sharedTasks, pluginMarket, oauthBroker, oauthConfigurationFile, speechConfigurationFile, skillHub, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
+   if (oauthConfigurationFile !== undefined && oauthBroker !== undefined) throw new Error('OAUTH_CONFIG_CONFLICT');
+   const oauth = readOAuthConfiguration(oauthConfigurationFile, { authority: config.publicUrl, region: config.region });
++  const voice = readSpeechConfiguration(speechConfigurationFile, { authority: config.publicUrl, region: config.region });
+   const turn = readTurnConfiguration(turnConfigurationFile);
+   const push = readPushConfiguration(pushConfigurationFile);
+   const account = openFileStore(config.dataDirectory, config.storageKey, config);
+@@ -56,6 +61,7 @@
+   let companions: ReturnType<typeof createCompanionCloud> | undefined;
+   let market: ReturnType<typeof createPluginMarket> | undefined;
+   let broker: ReturnType<typeof createOAuthBroker> | undefined;
++  let speech: ReturnType<typeof createSpeechCloud> | undefined;
+   let skills: ReturnType<typeof createSkillHub> | undefined;
+   let skillReview: Awaited<ReturnType<typeof startSkillHubReviewControl>> | undefined;
+   async function closeSkills() {
+@@ -66,6 +72,8 @@
+     const sessions = createSessions({ ...config, store: account.store, issuer: config.publicUrl });
+     const authenticate = createCloudAuthenticate(sessions);
+     broker = createOAuthBroker({ ...(oauthBroker ?? createConfiguredOAuthBroker(oauth, sessions.readMembership)), authenticate });
++    speech = createSpeechCloud({ config: voice?.service, authenticate,
++      authorize: createSpeechAdmission(voice, sessions.readMembership) });
+     keyring = await openIdentityKeyring({ directory: config.dataDirectory, storageKey: config.storageKey,
+       issuer: config.publicUrl, region: config.region, assertLocked: account.assertLocked });
+     if (identityCards && keyring) throw Error("不能同时配置持久名片密钥与注入材料");
+@@ -166,6 +174,7 @@
+         if (market && await market.handle(request, response)) return true;
+         if (broker && await broker.handle(request, response)) return true;
+         if (skills && await skills.handle(request, response)) return true;
++        if (speech && await speech.handleHttp(request, response)) return true;
+         for (const module of modules) if (await module.handleHttp(request, response)) return true;
+         return false;
+       },
+@@ -182,6 +191,7 @@
+       const failed = () => socket.destroy();
+       socket.on('error', failed);
+       void (async () => {
++        if (speech?.handleUpgrade(request, socket, head)) return;
+         for (const module of modules) if (await module.handleUpgrade(request, socket, head)) return;
+         socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+       })().catch(failed);
+@@ -199,7 +209,7 @@
+         }, drainTimeoutMs);
+         timeout.unref();
+         try {
+-          const results = await Promise.allSettled([...modules.map((module) => module.close()), market?.close(), broker?.close(), closeSkills(), httpClosed]);
++          const results = await Promise.allSettled([...modules.map((module) => module.close()), market?.close(), broker?.close(), speech?.close(), closeSkills(), httpClosed]);
+           if (results.some((result) => result.status === 'rejected')) throw new Error('云服务关闭未完成');
+         } finally {
+           clearTimeout(timeout);
+@@ -214,7 +224,7 @@
+     }
+     return { server, close };
+   } catch (error) {
+-    await Promise.allSettled([deviceLink?.close(), companions?.close(), market?.close(), broker?.close(), closeSkills()]);
++    await Promise.allSettled([deviceLink?.close(), companions?.close(), market?.close(), broker?.close(), speech?.close(), closeSkills()]);
+     keyring?.close();
+     account.close();
+     throw error;
+--- a/services/server.ts
++++ b/services/server.ts
+@@ -11,6 +11,7 @@
+     pluginMarket: true,
+     skillHub: true,
+     oauthConfigurationFile: process.env.OLUME_OAUTH_BROKER_CONFIG_FILE,
++    speechConfigurationFile: process.env.OLUME_SPEECH_CONFIG_FILE,
+     turnConfigurationFile: process.env.OLUME_TURN_CONFIG_FILE,
+     pushConfigurationFile: process.env.OLUME_PUSH_CONFIG_FILE,
+     gateway: createNewApiAdapter({
+--- /dev/null
++++ b/deploy/speech.example.json
+@@ -0,0 +1,4 @@
++{
++  "schemaVersion": 1,
++  "enabled": false
++}
+--- /dev/null
++++ b/docs/speech-integration-2026-11-03.md
+@@ -0,0 +1,39 @@
++# 托管语音宿主与配置整合
++
++状态：源码30候选正在验收，未部署。实际服务仍26，正式客户端语音端点未开放，没有真实ASR/润色/麦克风调用。原生手机仍按维护者决定暂缓。
++
++## 固定基线与分工
++
++2026-11-03 04:15 CST再次访问官方GitHub：正式`makecindy/cindy v0.1.121 @727afb1ad6902176e2ec55254154b900c489a998`，Apache-2.0，LICENSE blob `d645695673349e3947e8e5ae42332d0ac3164cd7`；未发布main `e1bed8973a72a7555405fccc297ecf832851a05e`未作正式基线。响应留在`.codex-audit/upstream-before-cloud30.json`。
++
++C独立语音基线`baa63861d295dd4282ab22418ccd9a856073ab4d`串行引入为`edefd6ff8`。原公开入口/UI、IPC、状态、录音/恢复、设备转写与跨平台边界详见[源码映射](speech-baseline-2026-11-03.md)。公开库未提供私有语音后端，不能称直接移植后端。根复跑固定30文件487项原测试通过，51个固定原消费者构建通过，无依赖安装。
++
++## 本批映射
++
++| 行为 | 实际入口/实现 | 方式与边界 |
++| --- | --- | --- |
++| session/refine/warmup HTTP及ASR upgrade | 原桌面/手机consumer→统一`services/runtime.ts`→`speech-cloud` | intentional-divergence：公开合同重建；默认503，warmup明确未实现 |
++| 真实账户与个人准入 | 原账户JWT验证→`sessions.readMembership`→`createSpeechAdmission` | intentional-divergence：显式limited-pilot名单，普通登录不自动拥有付费语音；403不假装会话过期 |
++| 私有服务配置 | `OLUME_SPEECH_CONFIG_FILE`→`speech-configuration.ts`→模块既有配置验证 | intentional-divergence：仅启动读取，绑定authority/region，全部资源预算显式配置 |
++| 关闭/注销 | runtime统一close、模块会话持续复验与WS/refine取消 | adapted-port：复用已验账户生命周期；模块自己的合成取消/资源测试保持 |
++| 全冷备 | `full-backup.mjs`的显式外置配置清单与身份校验 | adapted-port：只保存加密配置，重定位私有文件；无录音/票据数据恢复承诺 |
++| 发布物独立恢复 | `deployment-smoke.mjs` | intentional-divergence：合成配置从恢复目录读取，删除原配置后再启动；真实平台和用户数据不参与 |
++
++## 配置和恢复边界
++
++缺省不设置语音配置，[关闭示例](../deploy/speech.example.json)只有schemaVersion1/enabledfalse。启用必须固定服务publicBaseUrl与region、`usagePolicy: limited-pilot`、1–1000个去重个人membership ID、至少一个支持的ASR route和完整limits；可选固定refiner模型/路由。不得从请求选择供应商或凭据，不存储、返回或记录供应商secret。原有三种ASR协议元数据沿用固定消费者。
++
++文件为绝对路径、非链接、普通单链接、0600/0640，最大64KiB；坏格式、宽权限、无准入、未知字段、跨区域、未固定预算拒绝启动，错误静态化。生产要求TLS；仅当账户服务本身是明确回环HTTP开发地址时允许同类回环测试，无用户可控`allowLoopback`字段。
++
++当前限流是内存会话/次数/帧/字节/并发保护，不是持久账户额度、套餐或费用账本。没有账本和真实供应商配额合同前，仅保留明确的受控试用配置能力，不提供全员开通开关。启用生产仍依赖供应商注册、受限凭据和实际预算决定；此批没有填写或使用真实材料。
++
++全冷备只包含显式引用的加密`config/speech.json`，恢复后重定位为0600文件。语音session、单次ticket及音频不落盘；重启后旧会话/票据失效，需要客户端重新申请，不能恢复录音。空目标恢复不知道快照后供应商key轮换、名单撤回及费用决定，切入前须核对。
++
++## 验收进展
++
++- 根复跑固定v121：`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm exec vitest run --config .codex-audit/speech-upstream.config.mjs --maxWorkers=2`，30文件487项通过；消费者构建51模块通过。
++- 根真实PKCE/JWT宿主红测已复现：接入准入钩子之前，未准入bob申请session错误返回200而非403，`.codex-audit/cloud30-admission-before.log`。C正补可选准入钩子，根不把当前未完成候选当可用功能。
++- 私有配置4项、全备份40项合计44通过，包含独立编译CLI验证与删除原配置后的验包；与后续统一回归有重叠，不相加。
++- A独立审阅29发现原完整烟测可能误引用原OAuth文件仍通过；根30新增精确恢复路径/字节/0600断言，并删除原OAuth和语音文件后再启动。这是测试覆盖加固，未声称29恢复实现已坏。
++
++后续：接收C固定钩子/transport提交，统一类型及实际账户HTTP/WS/注销/重启回归；根串行更新版本与公共文档，再制作同SHA双平台发布/完整冷恢复。真实ASR、预热、持久计费、手机/桌面原生和正式端点仍单列未验。
+--- /dev/null
++++ b/services/speech-configuration.fixture.ts
+@@ -0,0 +1,15 @@
++/** 只供合成测试：所有密钥、账户和供应商地址都是占位值。 */
++export function syntheticSpeechConfiguration(publicBaseUrl = 'https://voice.example.test', region: 'cn' | 'global' = 'cn') {
++  return {
++    schemaVersion: 1, enabled: true, publicBaseUrl, region, usagePolicy: 'limited-pilot',
++    allowedMembershipIds: ['synthetic-member'],
++    asr: { 'litellm-qwen3-asr-flash-realtime': {
++      url: 'wss://asr.example.test/realtime', headers: { Authorization: 'Bearer SYNTHETIC_ASR_SECRET' },
++    } },
++    refiner: { url: 'https://asr.example.test/chat', headers: { Authorization: 'Bearer SYNTHETIC_REFINER_SECRET' }, model: 'synthetic-refiner' },
++    limits: { maxSessions: 50, maxSessionsPerAccount: 10, sessionsPerMinute: 20,
++      ticketTtlMs: 10000, sessionTtlMs: 60000, maxAudioBytes: 1048576, maxFrameBytes: 65536,
++      maxBufferedBytes: 65536, maxRefinesPerSession: 10, maxRefinerBytes: 65536,
++      gatewayTimeoutMs: 1000, authCheckMs: 20 },
++  };
++}
+--- /dev/null
++++ b/services/speech-configuration.test.ts
+@@ -0,0 +1,64 @@
++import { afterEach, expect, test, vi } from 'vitest';
++import { mkdtempSync, writeFileSync, chmodSync, symlinkSync, linkSync, rmSync } from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import type { CloudPrincipal } from './cloud-contract.ts';
++import { parseSpeechConfiguration, readSpeechConfiguration, createSpeechAdmission } from './speech-configuration.ts';
++import { syntheticSpeechConfiguration } from './speech-configuration.fixture.ts';
++
++const identity = { authority: 'https://voice.example.test', region: 'cn' as const };
++const principal: CloudPrincipal = { ownerId: 'internal-owner', region: 'cn', sessionId: 'session', deviceId: 'desktop', expiresAt: Date.now() + 60000 };
++const directories: string[] = [];
++afterEach(() => { for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true }); });
++function file(bytes = JSON.stringify(syntheticSpeechConfiguration())) {
++  const dir = mkdtempSync(path.join(os.tmpdir(), 'olume-speech-config-')); directories.push(dir);
++  const target = path.join(dir, 'speech.json'); writeFileSync(target, bytes, { mode: 0o600 }); return target;
++}
++
++test('语音缺省关闭；私有配置精确绑定服务与区域且不允许扩大为全部账户', () => {
++  expect(readSpeechConfiguration(undefined, identity)).toBeUndefined();
++  expect(parseSpeechConfiguration({ schemaVersion: 1, enabled: false }, identity)).toBeUndefined();
++  expect(parseSpeechConfiguration(syntheticSpeechConfiguration('https://VOICE.example.test:443/'), identity)?.service.publicBaseUrl).toBe(identity.authority);
++  for (const change of [
++    { region: 'global' }, { publicBaseUrl: 'https://other.test' }, { usagePolicy: 'unlimited' },
++    { allowedMembershipIds: [] }, { allowedMembershipIds: ['*'] }, { allowedMembershipIds: ['x', 'x'] },
++    { allowLoopback: true }, { asr: {} }, { asr: { unknown: { url: 'wss://example.test', headers: {} } } },
++    { limits: {} }, { limits: { ...syntheticSpeechConfiguration().limits, maxSessions: 10001 } },
++  ]) expect(() => parseSpeechConfiguration({ ...syntheticSpeechConfiguration(), ...change }, identity)).toThrow('SPEECH_CONFIG_INVALID');
++});
++
++test('生产配置拒绝非TLS/重复认证头；本地回环由服务身份显式允许且不泄漏供应商secret', () => {
++  const provider = 'litellm-qwen3-asr-flash-realtime';
++  for (const route of [
++    { url: 'ws://127.0.0.1:12345/realtime', headers: { Authorization: 'SYNTHETIC' } },
++    { url: 'wss://asr.test/realtime', headers: { Authorization: 'SYNTHETIC', authorization: 'OTHER' } },
++    { url: 'wss://asr.test/realtime', headers: { Authorization: 'SYNTHETIC\r\n' } },
++  ]) expect(() => parseSpeechConfiguration({ ...syntheticSpeechConfiguration(), asr: { [provider]: route } }, identity)).toThrow(/^SPEECH_CONFIG_INVALID$/);
++  const local = syntheticSpeechConfiguration('http://127.0.0.1:8787');
++  local.asr[provider].url = 'ws://127.0.0.1:12345/realtime';
++  expect(parseSpeechConfiguration(local, { ...identity, authority: local.publicBaseUrl })?.service.allowLoopback).toBe(true);
++});
++
++test('每次语音准入查询当前个人membership，内部sub/组织/跨区和未准入者都拒绝', async () => {
++  const config = parseSpeechConfiguration(syntheticSpeechConfiguration(), identity)!;
++  const member = vi.fn(() => ({ id: 'synthetic-member', kind: 'personal' }));
++  const authorize = createSpeechAdmission(config, member);
++  config.allowedMembershipIds.push('internal-owner');
++  expect(await authorize(principal)).toBe(true);
++  member.mockReturnValue({ id: 'internal-owner', kind: 'personal' }); expect(await authorize(principal)).toBe(false);
++  member.mockReturnValue({ id: 'synthetic-member', kind: 'org' }); expect(await authorize(principal)).toBe(false);
++  expect(await authorize({ ...principal, region: 'global' })).toBe(false);
++  member.mockImplementation(() => { throw new Error('账户已停用'); });
++  await expect(authorize(principal)).rejects.toThrow('账户已停用');
++});
++
++test('语音配置只读私有普通单链接文件，拒绝宽权限、损坏和超限', () => {
++  const target = file(); expect(readSpeechConfiguration(target, identity)).toBeDefined();
++  chmodSync(target, 0o640); expect(readSpeechConfiguration(target, identity)).toBeDefined();
++  chmodSync(target, 0o644); expect(() => readSpeechConfiguration(target, identity)).toThrow('SPEECH_CONFIG_UNREADABLE');
++  chmodSync(target, 0o600); symlinkSync(target, target + '.symlink');
++  expect(() => readSpeechConfiguration(target + '.symlink', identity)).toThrow('SPEECH_CONFIG_UNREADABLE');
++  linkSync(target, target + '.hard'); expect(() => readSpeechConfiguration(target, identity)).toThrow('SPEECH_CONFIG_UNREADABLE');
++  for (const filename of ['', 'relative.json', path.dirname(target), file('SYNTHETIC_BAD_JSON'), file('x'.repeat(65537))])
++    expect(() => readSpeechConfiguration(filename, identity)).toThrow(/^SPEECH_CONFIG_UNREADABLE$/);
++});
+--- /dev/null
++++ b/services/speech-configuration.ts
+@@ -0,0 +1,84 @@
++/** 托管语音使用显式私有配置和个人试用名单；内存限流不能冒充持久计费。 */
++import { constants, openSync, closeSync, fstatSync, readSync } from 'node:fs';
++import path from 'node:path';
++import { z } from 'zod';
++import { serviceUrl } from '../apps/account-service/src/config.ts';
++import type { CloudPrincipal } from './cloud-contract.ts';
++import { validateSpeechConfig, type SpeechConfig } from './speech-cloud/config.ts';
++
++const route = z.object({
++  url: z.string().min(1).max(2048),
++  headers: z.record(z.string().max(128), z.string().min(1).max(16384)),
++}).strict();
++const integer = z.number().int().positive();
++const schema = z.discriminatedUnion('enabled', [
++  z.object({ schemaVersion: z.literal(1), enabled: z.literal(false) }).strict(),
++  z.object({
++    schemaVersion: z.literal(1), enabled: z.literal(true),
++    publicBaseUrl: z.string(), region: z.enum(['cn', 'global']),
++    // 无持久额度账本时，只能明确接入受控试用，不能给全部账户自动开通。
++    usagePolicy: z.literal('limited-pilot'),
++    allowedMembershipIds: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/))
++      .min(1).max(1000).refine(ids => new Set(ids).size === ids.length),
++    asr: z.object({
++      'litellm-volcengine-sauc-asr': route.optional(),
++      'litellm-qwen3-asr-flash-realtime': route.optional(),
++      'litellm-gpt-realtime-whisper': route.optional(),
++    }).strict(),
++    refiner: route.extend({ model: z.string().min(1).max(200) }).optional(),
++    limits: z.object({
++      maxSessions: integer, maxSessionsPerAccount: integer, sessionsPerMinute: integer,
++      ticketTtlMs: integer, sessionTtlMs: integer, maxAudioBytes: integer,
++      maxFrameBytes: integer, maxBufferedBytes: integer, maxRefinesPerSession: integer,
++      maxRefinerBytes: integer, gatewayTimeoutMs: integer, authCheckMs: integer,
++    }).strict(),
++  }).strict(),
++]);
++export interface SpeechConfigurationIdentity { authority: string; region: CloudPrincipal['region']; }
++export interface SpeechConfiguration { service: SpeechConfig; allowedMembershipIds: string[]; }
++
++/** 也用于已认证解密的备份；静态错误不能带回供应商密钥或完整配置。 */
++export function parseSpeechConfiguration(value: unknown, identity: SpeechConfigurationIdentity): SpeechConfiguration | undefined {
++  try {
++    const parsed = schema.parse(value);
++    if (!parsed.enabled) return undefined;
++    const { schemaVersion: _version, usagePolicy: _usage, allowedMembershipIds, ...service } = parsed;
++    if (serviceUrl(service.publicBaseUrl, 'voice') !== serviceUrl(identity.authority, 'authority') ||
++      service.region !== identity.region) throw new Error();
++    const config = validateSpeechConfig({ ...service, allowLoopback: new URL(identity.authority).protocol === 'http:' });
++    if (!config) throw new Error();
++    return { service: config, allowedMembershipIds };
++  } catch { throw new Error('SPEECH_CONFIG_INVALID'); }
++}
++
++export function readSpeechConfiguration(filename: string | undefined, identity: SpeechConfigurationIdentity): SpeechConfiguration | undefined {
++  if (filename === undefined) return undefined;
++  let input: unknown;
++  let fd: number | undefined;
++  try {
++    if (!path.isAbsolute(filename)) throw new Error();
++    fd = openSync(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
++    const before = fstatSync(fd);
++    if (!before.isFile() || before.nlink !== 1 || before.size > 65536 || (before.mode & 0o137) !== 0) throw new Error();
++    const buffer = Buffer.alloc(65537);
++    const size = readSync(fd, buffer, 0, buffer.length, 0);
++    const after = fstatSync(fd);
++    if (size !== before.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) throw new Error();
++    input = JSON.parse(buffer.subarray(0, size).toString('utf8'));
++  } catch { throw new Error('SPEECH_CONFIG_UNREADABLE'); }
++  finally { if (fd !== undefined) closeSync(fd); }
++  return parseSpeechConfiguration(input, identity);
++}
++
++export function createSpeechAdmission(
++  config: SpeechConfiguration | undefined,
++  readMembership: (principal: CloudPrincipal) => { id: string; kind: string } | Promise<{ id: string; kind: string }>,
++) {
++  const allowed = new Set(config?.allowedMembershipIds);
++  const region = config?.service.region;
++  return async (principal: CloudPrincipal): Promise<boolean> => {
++    if (principal.region !== region) return false;
++    const membership = await readMembership(principal);
++    return membership.kind === 'personal' && allowed.has(membership.id);
++  };
++}
