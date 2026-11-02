@@ -11,8 +11,9 @@ import path from 'node:path';
 import WebSocket from 'ws';
 import { runFullBackup } from '../scripts/full-backup.mjs';
 import { runBootstrapOperation } from '../apps/account-service/src/account-bootstrap.ts';
+import { runAccountLifecycleOperation } from '../apps/account-service/src/account-lifecycle.ts';
 import { readConfig } from '../apps/account-service/src/config.ts';
-import { unsealState } from '../apps/account-service/src/store.ts';
+import { sealState, unsealState } from '../apps/account-service/src/store.ts';
 import { createNewApiAdapter } from '../apps/account-service/src/new-api.ts';
 import { digest } from '../apps/account-service/src/sessions.ts';
 import { CindyAuthClient } from '../packages/auth-client/src/index.ts';
@@ -104,6 +105,56 @@ async function missing(filename: string) { await expect(fs.access(filename)).rej
 async function sourceUnlocked(data: string) {
   for (const name of ['service.lock', 'companions/.writer.lock', 'companions/objects/.writer.lock']) await missing(path.join(data, name));
 }
+
+test('V5 全冷备恢复保留停用状态与密码，明确恢复后才允许新登录', async () => {
+  const f = await fixture();
+  const first = await serve(f.env);
+  const tokens = await first.login();
+  await first.runtime.close();
+  const key = Buffer.from(f.env.OLUME_ACCOUNT_STORAGE_KEY, 'hex');
+  const before = unsealState(await fs.readFile(path.join(f.data, 'state.enc')), key);
+  if (before.version !== 5) throw new Error('合成账户应为V5');
+  const accountId = Object.keys(before.accounts)[0];
+  await runAccountLifecycleOperation(['account-disable', f.config], Readable.from([JSON.stringify({ accountId })]));
+  const disabled = unsealState(await fs.readFile(path.join(f.data, 'state.enc')), key);
+  await f.create(); await f.restore();
+  const restoredConfig = path.join(f.target, 'config/account.env');
+  const recovered = parseEnv(await fs.readFile(restoredConfig, 'utf8'));
+  const restored = unsealState(await fs.readFile(path.join(f.target, 'data/state.enc')), key);
+  expect(restored.accounts).toEqual(disabled.accounts);
+  expect(restored.sessions).toEqual({});
+  if (restored.version !== 5) throw new Error('恢复必须保留V5安全语义');
+  expect(restored.accounts[accountId]).toMatchObject({ status: 'disabled', passwordCredential: before.accounts[accountId].passwordCredential });
+  const locked = await serve(recovered);
+  expect((await locked.request('/api/me', tokens.accessToken)).status).toBe(401);
+  await locked.runtime.close();
+  await runAccountLifecycleOperation(['account-enable', restoredConfig], Readable.from([JSON.stringify({ accountId })]));
+  const enabled = await serve(recovered);
+  expect((await enabled.request('/api/me', tokens.accessToken)).status).toBe(401);
+  expect((await enabled.login()).membership.id).toBe(before.accounts[accountId].membership.id);
+});
+
+test('V4 未迁移数据不能生成当前冷备，显式启动迁移保留旧密文后方可创建', async () => {
+  const f = await fixture();
+  const key = Buffer.from(f.env.OLUME_ACCOUNT_STORAGE_KEY, 'hex');
+  const file = path.join(f.data, 'state.enc');
+  const state = unsealState(await fs.readFile(file), key);
+  if (state.version !== 5) throw new Error('合成账户应为V5');
+  const accounts = Object.fromEntries(Object.entries(state.accounts).map(([id, account]) => {
+    const { status, statusChangedAt, ...legacy } = account;
+    return [id, legacy];
+  }));
+  const legacyBytes = sealState({ ...state, version: 4, accounts }, key);
+  await fs.writeFile(file, legacyBytes, { mode: 0o600 });
+  await expect(f.create()).rejects.toThrow('ACCOUNT_SCHEMA_UNSUPPORTED');
+  expect(await fs.readFile(file)).toEqual(legacyBytes);
+  await missing(path.join(f.backup, 'COMPLETE'));
+  await sourceUnlocked(f.data);
+  const migrated = await serve(f.env); await migrated.runtime.close();
+  expect(await fs.readFile(path.join(f.data, 'state.v4-backup.enc'))).toEqual(legacyBytes);
+  expect(unsealState(await fs.readFile(file), key).version).toBe(5);
+  expect(await f.create(path.join(f.root, 'v5-backup'))).toMatchObject({ status: 'ok' });
+});
 
 // 行为：真实 HTTP/WS 写入四类数据，恢复新目录后仍可登录、查设备/伙伴并下载原附件。
 test('完整冷备份恢复账户、设备、伙伴、对象和密钥，撤销旧会话并保留身份', async () => {

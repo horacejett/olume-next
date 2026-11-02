@@ -71,12 +71,16 @@ async function close(server) {
   server.closeAllConnections();
   await closed;
 }
-function launch(file, env, args = []) {
+function launch(file, env, args = [], input) {
   const child = spawn(process.execPath, [file, ...args], {
     cwd: temporary,
     env,
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
   });
+  if (input !== undefined) {
+    child.stdin.on("error", () => {}); // 拒绝命令可提前关闭stdin；退出码仍需严格检查。
+    child.stdin.end(input);
+  }
   children.add(child);
   let output = "";
   let stdout = "";
@@ -226,6 +230,14 @@ try {
       launch(path.join(release, "operations.mjs"), configurationEnv, args)
         .exited,
     );
+  const lifecycle = async (operation, input, configFile = configuration) => {
+    const result = await bounded(launch(path.join(release, "operations.mjs"), env,
+      [operation, configFile], JSON.stringify(input)).exited);
+    assert.equal(result.code, 0);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.status, "ok");
+    return report;
+  };
   step = "preflight";
   const preflight = await cli(["preflight", configuration], {
     PATH: env.PATH,
@@ -287,7 +299,7 @@ try {
     assert.equal(ack.kind, "hello-ack");
     return socket;
   }
-  async function login(method = "gateway", password = secrets[0], deviceId = "smoke-device") {
+  async function login(method = "gateway", password = secrets[0], deviceId = "smoke-device", options = {}) {
     const verifier = "v".repeat(64);
     const authorized = await fetch(
       origin +
@@ -318,14 +330,18 @@ try {
         authorization: field("authorization"),
         csrf: field("csrf"),
         method,
-        username: method === "password" ? "synthetic.local" : "synthetic",
+        username: options.username ?? (method === "password" ? "synthetic.local" : "synthetic"),
         password,
         login: "synthetic.local",
         newPassword: independentPassword,
         confirmPassword: independentPassword,
       }),
     });
-    assert.equal(submitted.status, 303);
+    assert.equal(submitted.status, options.expectedStatus ?? 303);
+    if (options.expectedStatus && options.expectedStatus !== 303) {
+      await submitted.body?.cancel();
+      return null;
+    }
     const code = new URL(submitted.headers.get("location")).searchParams.get(
       "code",
     );
@@ -522,6 +538,21 @@ try {
   await bounded(ended);
   await pendingSocketClosed;
   if (cloud) {
+    step = "account-status-before-cold-restore";
+    const disabledPassword = "SYNTHETIC disabled account password";
+    secrets.push(disabledPassword);
+    const disabledLogin = { username: "synthetic.disabled" };
+    const secondary = await lifecycle("account-create", {
+      login: disabledLogin.username, password: disabledPassword, displayName: "合成停用身份",
+    });
+    running = await start();
+    const secondaryTokens = await login("password", disabledPassword, "status-device", disabledLogin);
+    await stop(running);
+    assert.equal((await lifecycle("account-disable", { accountId: secondary.accountId })).accountStatus, "disabled");
+    running = await start();
+    await login("password", disabledPassword, "status-device", { ...disabledLogin, expectedStatus: 401 });
+    assert.equal((await request("/api/me", secondaryTokens.accessToken)).status, 401);
+    await stop(running);
     step = "full-cold-backup-restore";
     const key = randomBytes(32).toString("hex");
     secrets.push(key);
@@ -548,6 +579,7 @@ try {
     const recovered = parseEnv(await readFile(path.join(target, "config/account.env"), "utf8"));
     running = await start({ ...env, ...recovered });
     assert.equal((await request("/api/me", restored.accessToken)).status, 401);
+    await login("password", disabledPassword, "status-device", { ...disabledLogin, expectedStatus: 401 });
     const recoveredLogin = await login("password", independentPassword);
     assert.equal(recoveredLogin.membership.id, first.membership.id);
     const groupRestored = await (await request(`/v1/conversations/${cloudArtifacts.groupId}/snapshot`, recoveredLogin.accessToken)).json();
@@ -559,6 +591,14 @@ try {
     const mediaRestored = await (await request("/api/device-link/media/presign-get", recoveredLogin.accessToken,
       { key: cloudArtifacts.key })).json();
     assert.deepEqual(Buffer.from(await (await fetch(mediaRestored.getUrl)).arrayBuffer()), cloudArtifacts.bytes);
+    await stop(running);
+    step = "account-status-explicit-enable";
+    assert.equal((await lifecycle("account-enable", { accountId: secondary.accountId },
+      path.join(target, "config/account.env"))).accountStatus, "active");
+    running = await start({ ...env, ...recovered });
+    const enabled = await login("password", disabledPassword, "status-device", disabledLogin);
+    assert.equal(enabled.membership.id, secondaryTokens.membership.id);
+    assert.equal((await request("/api/me", secondaryTokens.accessToken)).status, 401);
     await stop(running);
   }
   step = "redaction";
@@ -589,7 +629,7 @@ try {
         "backup-restore",
         "active-shutdown",
         "redaction",
-        ...(cloud ? ["cloud-identity", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery"] : []),
+        ...(cloud ? ["cloud-identity", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "account-disabled-recovery-and-explicit-enable"] : []),
       ],
     }),
   );

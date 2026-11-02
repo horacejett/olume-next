@@ -1,3 +1,13 @@
+## 0.1.11 集中验收
+
+固定正式上游v0.1.121 @727afb1ad6902176e2ec55254154b900c489a998（13:15Z再次核验）、Apache-2.0；账户私有后端没有公开源码，本项为有映射的intentional-divergence。A合同22c424b44与实现42366fed9分别串行为0ab51b727/eca091f8b。详细入口映射与旧loader证据见 [V5合同](account-status-v5-2026-11-02.md)。
+
+- 根full-backup的账户check仅接受schemaVersion=5且无待迁移；没有放宽旧格式创建或让旧工具理解新状态。新增完整宿主BDD验证停用状态/密码/身份冷恢复、旧会话撤销和显式enable；V4拒绝创建后原密文/锁状态不变，显式启动迁移才生成V5及原密文备份。
+- `pnpm typecheck` 根及全部包通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test` 37文件410项全部通过。新增两项先因旧schema门禁失败，修正当前版本约束后全绿。
+- `pnpm smoke:deployment`通过，真实编译CLI创建第二个合成身份→停用→重启401→完整冷恢复仍401→明确enable→同密码/同身份重新登录且旧token401。日志无合成秘密，子进程清理；执行为dirty开发包，不当成正式部署证据。
+- code-simplifier复核：沿用既有login/launch/stop及四动作CLI，冷备仅改变准确schema门禁；状态与restore约束保持小模块，未加新存储、依赖、旁路身份库或通用运维框架。无需无关重构。
+- 固定运维管理入口未因源码升级自动增加权限。旧V4全备必须由旧发布包在隔离目录恢复再迁移；V5启用后禁止自动旧binary回退，新目录恢复还须核对快照之后的停用记录。clean包、Ubuntu和实际部署证据另记。
+
 # 云能力整合验收（2026-11-02）
 
 ## 0.1.10 集中验收
