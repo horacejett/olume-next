@@ -50,7 +50,7 @@ pnpm exec vitest run --config .codex-audit/quote-upstream.config.mjs --maxWorker
 - 两项移动原发送断言另行通过：新引用取当前名字/伙伴接收人并拒绝已删原文；丢响应重试不重建已冻结content。断言不改，生成产物只放 `.codex-audit/`。
 - 红灯 `.codex-audit/quotes-red.log` 4项服务缺口失败；最终 `.codex-audit/quotes-full.log`。完整回归曾发现未知控制卡错误码被改成400，已恢复旧501合同，未改原断言。
 - 取消覆盖带引用的在途执行：stop后heartbeat仍STOP_REQUESTED。缺失/越权、无实质正文、重复引用、错误schema/字段、退出成员、冻结回执冲突、JSON重启/损坏均有服务BDD。
-- 无依赖安装；保留来源许可证和原代码注释。Jotai/UI/根版本/锁文件未触及，本服务沿用JSON和JSONL体系，无本地数据库。
+- 无依赖安装；保留来源许可证和原代码注释。Jotai/UI/根版本/锁文件未触及，本服务沿用JSON文件，无本地数据库。
 
 ## 保留差异与未验证项
 
@@ -65,4 +65,4 @@ pnpm exec vitest run --config .codex-audit/quote-upstream.config.mjs --maxWorker
 
 - 接通引用内容保存、当前房间校验、幂等恢复、计划请求/补充与执行交付。
 - 移植原引用纯函数及15项原测试；加入完整手机消费者、桌面原引用函数与原移动发送断言验收。
-- code-simplifier复核另行提交，限制在本批适配代码，保留上游函数与原断言。
+- code-simplifier复核另行提交，限制在本批适配代码：共用引用校验的状态读取，保留上游函数与原断言。简化后类型检查与22文件/130项再次通过，日志 `.codex-audit/quotes-simplified.log`。
