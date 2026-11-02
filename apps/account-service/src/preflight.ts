@@ -28,14 +28,17 @@ function containsDirectory(parent: string, child: string): boolean {
 /** 比较的是提供的配置，不据此推定生产配置、卷权限、密钥来源或远端健康状态。 */
 export function inspectPreflight(config: ServiceConfig, reference?: ServiceConfig) {
   const blockingIssues: string[] = [];
-  if (config.publicUrl === config.gatewayUrl) blockingIssues.push("PUBLIC_GATEWAY_ORIGIN_COLLISION");
-  if (!config.catalog) blockingIssues.push("MODEL_CATALOG_MISSING");
-  else if (config.catalog.models.length === 0) blockingIssues.push("MODEL_CATALOG_EMPTY");
+  if (config.gatewayMode !== "disabled") {
+    if (config.publicUrl === config.gatewayUrl) blockingIssues.push("PUBLIC_GATEWAY_ORIGIN_COLLISION");
+    if (!config.catalog) blockingIssues.push("MODEL_CATALOG_MISSING");
+    else if (config.catalog.models.length === 0) blockingIssues.push("MODEL_CATALOG_EMPTY");
+  }
   if (reference) {
     if (containsDirectory(config.dataDirectory, reference.dataDirectory) ||
         containsDirectory(reference.dataDirectory, config.dataDirectory)) blockingIssues.push("DATA_DIRECTORY_OVERLAP");
     if (config.publicUrl === reference.publicUrl) blockingIssues.push("ISSUER_REUSED");
-    if (config.tokenNamespace === reference.tokenNamespace) blockingIssues.push("TOKEN_NAMESPACE_REUSED");
+    if (config.gatewayUrl && reference.gatewayUrl && config.tokenNamespace === reference.tokenNamespace)
+      blockingIssues.push("TOKEN_NAMESPACE_REUSED");
     const referenceKeys = [reference.signingKey, reference.storageKey];
     if ([config.signingKey, config.storageKey].some(value => referenceKeys.some(other => value.equals(other))))
       blockingIssues.push("KEY_MATERIAL_REUSED");
@@ -44,8 +47,7 @@ export function inspectPreflight(config: ServiceConfig, reference?: ServiceConfi
     "SINGLE_INSTANCE_VOLUME_LOCK",
     "KEY_PROVENANCE_ACCESS_BACKUP",
     "EDGE_TLS_ORIGIN_RATE_LIMIT_STREAMING",
-    "GATEWAY_LOGIN_TOKEN_QUOTA",
-    "CATALOG_ENTITLEMENT_PROTOCOL",
+    ...(config.gatewayMode === "disabled" ? [] : ["GATEWAY_LOGIN_TOKEN_QUOTA", "CATALOG_ENTITLEMENT_PROTOCOL"]),
     "CLIENT_CANARY_ROLLBACK",
   ];
   if (!reference) externalChecks.unshift("REFERENCE_CONFIGURATION_REQUIRED");
@@ -53,7 +55,8 @@ export function inspectPreflight(config: ServiceConfig, reference?: ServiceConfi
     operation: "preflight", status: blockingIssues.length ? "blocked" : "checked",
     scope: "offline-configuration-only", mode: "single-instance", region: config.region,
     isolationCompared: !!reference,
-    gatewayShared: reference ? config.gatewayUrl === reference.gatewayUrl : null,
+    gatewayMode: config.gatewayMode,
+    gatewayShared: reference ? !!config.gatewayUrl && config.gatewayUrl === reference.gatewayUrl : null,
     tokenNamespace: config.tokenNamespace,
     publicTransport: config.publicUrl.startsWith("https:") ? "https" : "loopback-http",
     listener: ["127.0.0.1", "::1", "localhost"].includes(config.host) ? "loopback" : "non-loopback",

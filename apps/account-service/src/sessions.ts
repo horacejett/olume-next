@@ -42,13 +42,18 @@ export function createSessions(options: {
   signingKey: Uint8Array;
   issuer: string;
   region: Region;
-  deployment: GatewayDeployment;
+  deployment?: GatewayDeployment;
   now?: () => number;
 }) {
   const now = options.now ?? Date.now;
   const duration = 30 * 24 * 60 * 60_000;
   const { store } = options;
-  ensureDeployment(store.read(), options.deployment);
+  if (options.deployment) ensureDeployment(store.read(), options.deployment);
+
+  function requireDeployment(): GatewayDeployment {
+    if (!options.deployment) throw new ServiceError("GATEWAY_NOT_CONFIGURED", 503);
+    return options.deployment;
+  }
 
   async function tokens(
     session: SessionRecord,
@@ -84,7 +89,7 @@ export function createSessions(options: {
 
   function findBinding(state: ServiceState, accountId: string): GatewayBinding | undefined {
     return Object.values(state.bindings).find((binding) =>
-      binding.accountId === accountId && binding.deploymentId === options.deployment.id,
+      binding.accountId === accountId && binding.deploymentId === options.deployment?.id,
     );
   }
 
@@ -104,9 +109,10 @@ export function createSessions(options: {
   }
 
   function resolveGateway(state: ServiceState, session: SessionRecord): GatewayAccount {
+    const deployment = requireDeployment();
     const binding = session.bindingId ? state.bindings[session.bindingId] : undefined;
     if (!binding || binding.accountId !== session.accountId ||
-        binding.deploymentId !== options.deployment.id)
+        binding.deploymentId !== deployment.id)
       throw new ServiceError("GATEWAY_BINDING_REQUIRED", 409);
     return binding.gateway;
   }
@@ -115,10 +121,11 @@ export function createSessions(options: {
     async register(gateway: GatewayAccount, signal?: AbortSignal): Promise<string> {
       return store.transaction((state) => {
         if (signal?.aborted) throw new ServiceError("USER_CANCELLED", 409);
-        ensureDeployment(state, options.deployment);
+        const deployment = requireDeployment();
+        ensureDeployment(state, deployment);
         const existing = Object.entries(state.accounts).find(([, account]) =>
           account.loginIdentities.some((identity) =>
-            identity.deploymentId === options.deployment.id && identity.gatewayUserId === gateway.id),
+            identity.deploymentId === deployment.id && identity.gatewayUserId === gateway.id),
         );
         if (existing) {
           const [accountId, account] = existing;
@@ -131,12 +138,12 @@ export function createSessions(options: {
           return accountId;
         }
         if (Object.values(state.bindings).some((binding) =>
-          binding.deploymentId === options.deployment.id && binding.gateway.id === gateway.id))
+          binding.deploymentId === deployment.id && binding.gateway.id === gateway.id))
           throw new ServiceError("LOGIN_IDENTITY_NOT_ENROLLED", 409);
         const accountId = randomUUID();
         state.accounts[accountId] = {
           region: options.region,
-          loginIdentities: [{ deploymentId: options.deployment.id, gatewayUserId: gateway.id }],
+          loginIdentities: [{ deploymentId: deployment.id, gatewayUserId: gateway.id }],
           membership: {
             id: randomUUID(), passportId: randomUUID(),
             kind: "personal", role: "owner", displayName: gateway.displayName,
@@ -145,7 +152,7 @@ export function createSessions(options: {
         };
         const bindingId = randomUUID();
         state.bindings[bindingId] = {
-          id: bindingId, accountId, deploymentId: options.deployment.id, gateway,
+          id: bindingId, accountId, deploymentId: deployment.id, gateway,
         };
         return accountId;
       });
@@ -154,9 +161,10 @@ export function createSessions(options: {
       return store.transaction(async (state) => {
         const account = state.accounts[accountId];
         const binding = findBinding(state, accountId);
+        const deployment = options.deployment;
         if (!account || account.region !== options.region ||
             (gatewayUserId !== undefined && !account.loginIdentities.some((identity) =>
-              identity.deploymentId === options.deployment.id && identity.gatewayUserId === gatewayUserId)) ||
+              identity.deploymentId === deployment?.id && identity.gatewayUserId === gatewayUserId)) ||
             (credentialRevision !== undefined && account.passwordCredential?.revision !== credentialRevision))
           throw new ServiceError("INVALID_GRANT", 401);
         for (const [id, session] of Object.entries(state.sessions)) {
@@ -190,9 +198,10 @@ export function createSessions(options: {
     ): Promise<string> {
       return store.transaction((state) => {
         if (signal?.aborted || expiresAt <= now()) throw new ServiceError("AUTHORIZATION_EXPIRED", 401);
+        const deployment = requireDeployment();
         const existing = Object.entries(state.accounts).find(([, account]) =>
           account.region === options.region && account.loginIdentities.some((identity) =>
-            identity.deploymentId === options.deployment.id && identity.gatewayUserId === gatewayUserId),
+            identity.deploymentId === deployment.id && identity.gatewayUserId === gatewayUserId),
         );
         if (!existing) throw new ServiceError("LOGIN_IDENTITY_NOT_ENROLLED", 409);
         const [accountId, account] = existing;
@@ -302,9 +311,11 @@ export function createSessions(options: {
     binding(sessionId: string) {
       const state = store.read();
       const session = requireSession(state, sessionId);
+      if (!options.deployment) return { deploymentId: null, binding: null, configured: false };
       const binding = findBinding(state, session.accountId);
+      const deployment = options.deployment;
       return {
-        deploymentId: options.deployment.id,
+        deploymentId: deployment.id,
         binding: binding ? {
           id: binding.id,
           gatewayUserId: binding.gateway.id,
@@ -321,19 +332,20 @@ export function createSessions(options: {
       await store.transaction((state) => {
         const session = requireSession(state, sessionId);
         if (signal?.aborted) throw new ServiceError("USER_CANCELLED", 409);
-        ensureDeployment(state, options.deployment);
+        const deployment = requireDeployment();
+        ensureDeployment(state, deployment);
         const current = findBinding(state, session.accountId);
         if ((current?.id ?? null) !== expectedBindingId)
           throw new ServiceError("GATEWAY_BINDING_CHANGED", 409);
         const conflict = Object.values(state.bindings).find((binding) =>
-          binding.deploymentId === options.deployment.id && binding.gateway.id === gateway.id &&
+          binding.deploymentId === deployment.id && binding.gateway.id === gateway.id &&
           binding.accountId !== session.accountId,
         );
         if (conflict) throw new ServiceError("GATEWAY_BINDING_IN_USE", 409);
         const id = current?.gateway.id === gateway.id ? current.id : randomUUID();
         if (current && current.id !== id) delete state.bindings[current.id];
         state.bindings[id] = {
-          id, accountId: session.accountId, deploymentId: options.deployment.id, gateway,
+          id, accountId: session.accountId, deploymentId: deployment.id, gateway,
         };
         session.bindingId = id;
         session.inferenceToken = `olume_${secret()}`;

@@ -31,12 +31,17 @@ const modelSchema = z.object({
 
 /** New API 管理协议的唯一边界；换网关版本只替换此实现和合同测试。 */
 export function createNewApiAdapter(options: {
-  baseUrl: string;
+  baseUrl?: string;
   region: Region;
   tokenNamespace: string;
   fetch?: typeof fetch;
   catalog?: ListModelsResponseV5;
 }): GatewayAdapter {
+  // readConfig 仅在显式 disabled 时省略地址；禁用适配器不持有 transport 或访问网络。
+  if (options.baseUrl === undefined) {
+    const unavailable = async (): Promise<never> => { throw new ServiceError("GATEWAY_NOT_CONFIGURED", 503); };
+    return { authenticateIdentity: unavailable, login: unavailable, models: unavailable, usage: unavailable, infer: unavailable };
+  }
   const base = options.baseUrl.replace(/\/+$/, "");
   if (!/^olume-[a-zA-Z0-9-]{1,24}$/.test(options.tokenNamespace))
     throw new Error("产品令牌命名空间无效");

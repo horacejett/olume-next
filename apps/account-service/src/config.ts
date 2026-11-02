@@ -57,14 +57,18 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     env.OLUME_ACCOUNT_PUBLIC_URL,
     "OLUME_ACCOUNT_PUBLIC_URL",
   );
-  const gatewayUrl = serviceUrl(env.OLUME_GATEWAY_URL, "OLUME_GATEWAY_URL");
-  const deployment = deploymentSchema.parse({
+  const gatewayMode = z.enum(["new-api", "disabled"]).parse(env.OLUME_GATEWAY_MODE ?? "new-api");
+  if (gatewayMode === "disabled" && [env.OLUME_GATEWAY_URL, env.OLUME_GATEWAY_DEPLOYMENT_ID,
+      env.OLUME_ACCOUNT_MIGRATE_V1_FROM, env.OLUME_MODEL_CATALOG_FILE].some(Boolean))
+    throw new Error("网关禁用时须移除网关地址、部署 ID、V1 迁移来源与模型目录配置");
+  const gatewayUrl = gatewayMode === "disabled" ? undefined : serviceUrl(env.OLUME_GATEWAY_URL, "OLUME_GATEWAY_URL");
+  const deployment = gatewayUrl === undefined ? undefined : deploymentSchema.parse({
     id: env.OLUME_GATEWAY_DEPLOYMENT_ID,
     url: gatewayUrl,
   });
   // issuer 和部署共同隔离产品令牌名，不接管旧产品或另一套账户服务的 Key。
   const namespaceHash = createHash("sha256")
-    .update(JSON.stringify([publicUrl, deployment.id])).digest("hex").slice(0, 12);
+    .update(JSON.stringify([publicUrl, deployment?.id ?? null])).digest("hex").slice(0, 12);
   const tokenNamespace = `olume-${namespaceHash}`;
   const legacyGatewayUrl = env.OLUME_ACCOUNT_MIGRATE_V1_FROM
     ? serviceUrl(env.OLUME_ACCOUNT_MIGRATE_V1_FROM, "OLUME_ACCOUNT_MIGRATE_V1_FROM")
@@ -102,6 +106,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   }
   return {
     publicUrl,
+    gatewayMode,
     gatewayUrl,
     deployment,
     tokenNamespace,

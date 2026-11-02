@@ -3,7 +3,7 @@ import type { GatewayDeployment, Region, ServiceState, StoredState } from "./con
 import { deploymentSchema, stateSchema } from "./state-schema.ts";
 
 export interface StoreOptions {
-  deployment: GatewayDeployment;
+  deployment?: GatewayDeployment;
   region: Region;
   legacyGatewayUrl?: string;
   now?: () => number;
@@ -27,7 +27,7 @@ export function ensureDeployment(state: ServiceState, deployment: GatewayDeploym
 export function prepareState(input: StoredState, options: StoreOptions): ServiceState {
   if (input.version === 3 || input.version === 4) {
     const state: ServiceState = { ...structuredClone(input), version: 4 };
-    ensureDeployment(state, options.deployment);
+    if (options.deployment) ensureDeployment(state, options.deployment);
     return stateSchema.parse(state);
   }
   // V2 无历史认证锚点：仅冻结当前事实，升级前须确认其可信，不能恢复曾被换绑的原身份。
@@ -41,17 +41,19 @@ export function prepareState(input: StoredState, options: StoreOptions): Service
           .map((binding) => ({ deploymentId: binding.deploymentId, gatewayUserId: binding.gateway.id })),
       };
     }
-    ensureDeployment(state, options.deployment);
+    if (options.deployment) ensureDeployment(state, options.deployment);
     return stateSchema.parse(state);
   }
   const nonempty = Object.keys(input.accounts).length > 0 || Object.keys(input.sessions).length > 0;
-  if (nonempty && options.legacyGatewayUrl !== options.deployment.url)
+  const deployment = options.deployment;
+  if (nonempty && (!deployment || options.legacyGatewayUrl !== deployment.url))
     throw new Error("V1 迁移必须通过 OLUME_ACCOUNT_MIGRATE_V1_FROM 明确原网关地址");
   const state = emptyState();
-  ensureDeployment(state, options.deployment);
+  if (deployment) ensureDeployment(state, deployment);
   const migratedAt = (options.now ?? Date.now)();
   const subjects = new Map<string, { accountId: string; bindingId: string }>();
   for (const [legacyId, account] of Object.entries(input.accounts)) {
+    if (!deployment) throw new Error("非空 V1 状态迁移需要明确网关部署");
     if (legacyId !== `${options.region}:${account.gateway.id}`)
       throw new Error("V1 账户区域或网关身份不一致，不能自动迁移");
     const accountId = randomUUID();
@@ -59,11 +61,11 @@ export function prepareState(input: StoredState, options: StoreOptions): Service
     subjects.set(legacyId, { accountId, bindingId });
     state.accounts[accountId] = {
       region: options.region,
-      loginIdentities: [{ deploymentId: options.deployment.id, gatewayUserId: account.gateway.id }],
+      loginIdentities: [{ deploymentId: deployment.id, gatewayUserId: account.gateway.id }],
       membership: structuredClone(account.membership),
     };
     state.bindings[bindingId] = {
-      id: bindingId, accountId, deploymentId: options.deployment.id,
+      id: bindingId, accountId, deploymentId: deployment.id,
       gateway: structuredClone(account.gateway),
     };
   }
