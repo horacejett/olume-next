@@ -54,6 +54,11 @@ it("Given 独立账户中继与上游自建中转，同时运行时不互认凭�
   const service = createDeviceLinkService({
     dataDirectory: path.join(dataDir, "account"),
     region: "global",
+    isSessionActive: (identity) =>
+      identity.ownerId === "test-account" &&
+      identity.region === "global" &&
+      identity.sessionId === "test-session" &&
+      identity.deviceId === "test-owner",
     authenticate: async (token) => {
       if (token !== accountToken) throw new Error("合成账户认证拒绝");
       return {
