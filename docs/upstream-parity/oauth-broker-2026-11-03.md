@@ -71,4 +71,4 @@ node node_modules/typescript/bin/tsc --noEmit --strict --skipLibCheck --target E
 
 根新BDD先证明统一入口404（1失败，其余15项因定向过滤未运行），接线后runtime16/16通过：默认关闭、真实PKCE登录和token rotation响应、服务商等待中logout拒绝返回、关闭取消并释放账户锁。专用原消费者155+HTTP8复跑163/163，全pnpm typecheck通过。日志cloud27-runtime-red/green、cloud27-consumers、cloud27-typecheck；未运行真实第三方请求、Electron或手机。按code-simplifier复核只复用既有宿主生命周期与fixture，没有新框架或持久化。
 
-独立发布演练新增实际bundle在冷恢复前后返回503的检查，尚待干净提交构建执行。真实provider transport与受控配置仍在A专项后续开发；默认关闭入口不能冒称云OAuth完成。当前市场系统安装器固定26，实际服务器不切换；以后部署任何新release须同步核对管理批准记录。
+独立发布演练新增实际bundle在冷恢复前后返回503的检查：干净源码 c0c0015d20662acafb02be854e3cac1c3062feb4 的127文件发布包在macOS完整通过既有账户/设备/媒体/群/市场及全冷恢复，两个broker路由在恢复前后均保持鉴权拒绝和配置缺失503。sourceDirty=false；日志cloud27-release-build/smoke。未做本批Ubuntu验证或实际部署，不把macOS合成结果写成上线。真实provider transport与受控配置仍在A专项后续开发；默认关闭入口不能冒称云OAuth完成。当前市场系统安装器固定26，实际服务器不切换；以后部署任何新release须同步核对管理批准记录。
