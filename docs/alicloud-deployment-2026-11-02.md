@@ -1,5 +1,7 @@
 # 新阿里云部署执行记录
 
+**最新部署：0.1.7 @7376716bc6635ef852a30716f75db98538e2f7d2。** Linux独立发布smoke、公网HTTPS/WSS及新实例完整加密冷备恢复启动通过。TURN本机已运行，但公网端口超时、账户ICE签发未启用；引导sudo正在收窄。下文按时间保留历史，最后章节为当前事实。
+
 用户授权自主部署，明确这是全新 Ubuntu，正式访问统一使用 `c.olume.cn`，不直接使用 root。2026-11-02 DNS 核对指向用户提供的 `120.76.219.42`；IP 仅作首次身份与解析核验，不写入客户端服务地址。
 
 ## 已执行
@@ -61,3 +63,25 @@ clean `0.1.6 @7cfbb792f059299b51d3465af416ae6fba7e1ff9` 已核实GitHub、生成
 - 19:14再次核验上游正式v121及commit未变，main快照为 `93510e02816196e577a40a660cd6e17322a514da`，不直接上线main。下一批接TURN临时凭据、全备恢复及管理sudo收窄；客户端自有CN域名另批接入。原生手机身份候选按冷更规则待维护者明确确认，其他工作继续。
 
 TURN准备：核对Ubuntu候选coturn4.6.1后，采用官方4.18.0固定源码 `23c6c1d32a3d2b21a56cee65d3203bcc4ea82d2b`，BSD-3-Clause；正在独立构建，尚未启动或下发TURN配置。构建依赖使用已查询Ubuntu源的cmake3.28.3-1build7、pkg-config1.8.1-2build1、libssl-dev3.0.13-0ubuntu3.16、libevent-dev2.1.12-stable-9ubuntu2.2，无全系统升级。来源：[coturn发布](https://github.com/coturn/coturn/releases/tag/4.18.0)。
+
+## 0.1.7 实际部署与冷备恢复
+
+clean源码 `7376716bc6635ef852a30716f75db98538e2f7d2` 已精确同步GitHub，56文件发布物逐项SHA-256一致，路径 `/opt/olume-cloud/releases/0.1.7-7376716bc`。新Ubuntu以olume运行同版完整smoke通过，包含全冷备CLI、恢复后重新启动、登录及撤销旧令牌。打包测试助手首轮误将构建模块打入导致找不到esbuild；修正为保留未执行的动态构建导入后重跑成功，没有在运行机器安装构建依赖或修改产物断言。
+
+真实新实例在明确停机窗口以新工具create/verify/restore成功：档案 `/var/backups/olume-cloud/encrypted/cold-0.1.7-20261102`，恢复候选 `/var/lib/olume-cloud-restores/cold-0.1.7-20261102`。当前新实例仍几乎为空（4文件1625字节），这个结果不冒充大规模数据恢复；多伙伴/媒体完整内容由合成BDD另证。恢复副本在127.0.0.1:8877启动健康200，随后正常SIGTERM退出；未替换原数据，原8787实例继续运行。预检首次因活跃实例锁拒绝，按设计停服务后通过，没有清锁绕过。
+
+加密档案已复制到维护者本机 `/Users/horacejett/.config/olume-cloud/c.olume.cn/backups/cold-0.1.7-20261102.tar.gz`，SHA-256 `4cbbe6ca81a0d94abe41b8ed89a17766b083cd852b4ded3350aa1c8c99a9ff11`，本机独立verify通过。解密密钥单独0600文件保管，不入Git/聊天/命令参数；同机备份及密钥不能抵御整机失陷。没有声明自动定时备份、异地保留策略或恢复时间目标已经完成。
+
+current已切0.1.7，olume-cloud active/User=olume。HTTPS PKCE/独立密码/资料/refresh/logout、网关明确503、Nginx WSS及设备撤销再次通过；临时device已删。无真实模型或桌面/手机UI验收。
+
+## TURN 基础部署（公网转发待验）
+
+- 官方coturn4.18.0固定源码 `23c6c1d32a3d2b21a56cee65d3203bcc4ea82d2b`；归档SHA-256 `7a0a7aaf4ff97ab53ada0053af5735e7b2a9877cef348fcfee21b4bdd2f47002` 两端一致。CMake先遇MicroHTTPD及pkg-config配置问题，未宣称CMake通过；改用官方configure/Makefile，无源码重写。`make check` RFC5769与OAuth测试通过，实际binary版本4.18.0。仅安装已查询的构建依赖（另含libmicrohttpd-dev1.0.0-2.1ubuntu2），无全系统升级。
+- root拥有的二进制 `/opt/olume-turnserver/releases/4.18.0-23c6c1d32/bin/turnserver`；`olume-turnserver.service`以专用 `olume-turn` nologin用户运行，已启用开机启动。无root应用、无CLI管理端口、DTLS未启用。
+- 服务监听内部NAT网卡10.0.0.30的UDP/TCP3478及TLS5349，UDP中转池49160–49259。内部external-ip映射120.76.219.42仅用于NAT声明；客户端URL全部c.olume.cn。单身份8分配/总40，单会话1MiB/s/总4MiB/s，属于初始保护上限，未做容量压测。
+- 私密TURN配置 `/etc/olume-turnserver/turnserver.conf`，独立随机shared secret仅服务器生成；`/etc/olume-cloud/turn-issuer.json` 当前enabled=false，宿主环境尚未引用，客户端仍收到空ICE。
+- 专用UID的防火墙原子设置自有链；只限制TURN新的对端转发，不修改全局策略或其他用户。私网、回环、元数据与IPv6拒绝；自己的公网地址仅允许中转UDP端口池，保留已建立客户端连接的响应。真实olume-turn进程对127.0.0.1:8787、169.254.169.254及100.100.100.200访问已拒绝。
+- 本机UDP/TCP/TLS无凭据Allocate均返回401，TLS校验c.olume.cn证书通过。续期hook固定复制证书到root:olume-turn的私有目录后仅重启TURN，续期dry-run结果后续补记。
+- 本机以外连接3478/5349超时；已请维护者为这台新实例放行TCP3478/5349、UDP3478/49160–49259。没有把超时直接写成已确认安全组原因，也没有用这些本机检查冒称公网转发、NAT穿透或手机可用。
+
+下一步：原官方工具隔离中转数据验证、实际公网认证转发、开启ICE配置、sudo收窄。独立8443 relay仍待真实主人初始化；模型网关disabled、其他云矩阵缺口继续推进。

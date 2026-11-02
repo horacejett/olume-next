@@ -1,5 +1,6 @@
 import {
   cp,
+  chmod,
   mkdir,
   readFile,
   readdir,
@@ -119,14 +120,19 @@ export async function buildRelease(destination, { cloud = false } = {}) {
   );
   const files = {};
   async function hashTree(directory) {
+    // 源工作树可能允许同组写入；发布物统一为运行用户可读、非拥有者不可写。
+    await chmod(directory, 0o755);
     for (const name of (await readdir(directory)).sort()) {
       const file = path.join(directory, name);
-      if ((await stat(file)).isDirectory()) await hashTree(file);
-      else
+      const info = await stat(file);
+      if (info.isDirectory()) await hashTree(file);
+      else {
+        await chmod(file, info.mode & 0o111 ? 0o755 : 0o644);
         files[path.relative(output, file).split(path.sep).join("/")] =
           createHash("sha256")
             .update(await readFile(file))
             .digest("hex");
+      }
     }
   }
   await hashTree(output);
@@ -162,6 +168,7 @@ export async function buildRelease(destination, { cloud = false } = {}) {
       2,
     ) + "\n",
   );
+  await chmod(path.join(output, "release.json"), 0o644);
   return {
     status: "built",
     version: pkg.version,

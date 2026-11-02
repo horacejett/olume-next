@@ -1,5 +1,13 @@
 # 0.1.4 云能力整合验收
 
+## 0.1.8 运维增量
+
+19:49再次核验正式上游仍为v121/727afb1ad6902176e2ec55254154b900c489a998。A helper `ba52c93cd`、`587f67338`、`a010dd596` 串行合入；根补官方coturn部署、防火墙/证书及构建权限规范化。`python3 -m unittest discover -s deploy/alicloud -p test_olume_admin.py` 30项通过，`pnpm typecheck`通过。完整发布smoke在本批代码上通过（执行时版本元数据尚为0.1.7），后续clean产物另记；不将旧版本号的结果伪写成已部署0.1.8。
+
+首轮helper真实构建合同因根工作树既有664/775权限失败；构建器统一权限后转绿，未放宽helper检查。Ubuntu实际helper又拒绝macOS tar携带的76个AppleDouble元数据文件，全部56个业务散列仍正确；以禁用元数据重新传输的同SHA目录验证并激活，原目录保留。固定服务重启、Nginx检查与reload通过。源码/服务运行身份与失败停机策略已复核，尚未撤销bootstrap宽sudo。
+
+code-simplifier复核：固定命令/路径与root所有权边界集中管理；发布清单继续原构建器，目录模式在现有递归中规范，不另加构建框架。TURN仅影响专用UID；Nginx公用代理指令提升至server，两个location继承，只有blob路由扩大正文上限。实际Nginx语法、HTTPS健康与helper验收通过。
+
 ## 0.1.7 当前增量验收
 
 上游2026-11-02 19:14再核验：正式v121 `727afb1ad6902176e2ec55254154b900c489a998` 未变；main快照93510e028不是已集成基线。B TURN `9d780bc10` → `57bcedd05`、A full backup `b416b681e` → `454b5388c` 串行整合，来源见 `upstream-turn-2026-11-02.md`、`full-backup-2026-11-02.md`。

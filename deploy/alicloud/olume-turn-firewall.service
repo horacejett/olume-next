@@ -1,0 +1,16 @@
+[Unit]
+Description=OLUME TURN restricted outbound peers
+Before=olume-turnserver.service
+After=network-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/olume-turn-firewall
+RemainAfterExit=yes
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
