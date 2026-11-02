@@ -579,6 +579,23 @@ describe('provider group relay for shared users', () => {
     void a;
   });
 
+  it('尚未支持直连委派时拒绝新清理协议，保留现有受邀者任务', async () => {
+    const env = setup({ plans: [{ kind: 'member', ...MEMBER_MINI }] });
+    const { client } = await openAsGuest(env, GUEST_A, openPayload(SESSION));
+    const guestHome = env.memberStarted.mini[0].input.guestHome!;
+
+    await expect(env.members.mini.handle(OWNER_DEVICE, {
+      op: 'forget',
+      directGuest: {
+        shareId: 'share-a', memberId: 'member-a', guestDeviceId: 'guest-a',
+        forgetId: '11111111-1111-4111-8111-111111111111', cleanupEpoch: 1,
+      },
+    })).rejects.toThrow(/REMOTE_AGENT_UNSUPPORTED/);
+    expect(fs.existsSync(guestHome)).toBe(true);
+    expect((await env.members.mini.handle(OWNER_DEVICE, { op: 'caps' }))).not.toHaveProperty('directGuestExecution');
+    await client.close('close', 'navigation');
+  });
+
   it('runs a relayed task from a same-account computer as a shared user, never with owner trust', async () => {
     const started: Started[] = [];
     const member = fakeAgentHost('member', started, { trust: () => 'owner' });

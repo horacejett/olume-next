@@ -2303,6 +2303,8 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
         return caps;
       }
       case 'forget':
+        // 直连委派宿主尚未接入时明确拒绝新请求，不能按旧 relay 清理协议误处理。
+        if (!('relay' in request)) fail('REMOTE_AGENT_UNSUPPORTED', 'direct guest cleanup is unavailable');
         // 组所在电脑删掉了某个受邀者：清掉替它运行过的任务。只作用于调用方自己的 relay。
         await forgetRelay(controller, request.relay);
         return {};
