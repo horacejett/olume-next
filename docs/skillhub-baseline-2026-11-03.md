@@ -165,3 +165,22 @@ HTTP 连接空闲 30 秒超时；JSON 正文 256 KiB；会员 API 每分钟 240 
 本批实际 HTTP 7 项覆盖原字节下载、旧 PUT/GET 重启失效、新票据、篡改/跨资源/到期/撤销、同版本新旧 attempt、commit 丢回执后用持久 ossKey 冷重启重放、停机中断上传、普通 HTTP 不能审核、元数据私密反例。**10 文件 / 123 项通过**，tsc 通过，日志 `skillhub-http-full.log` / `skillhub-http-typecheck.log`。这些是合成账户回调与真实 HTTP，不等同根真实签发器或原消费者；原发布器/安装器互操作、审核 CLI、备份 validator、管理写入仍在后续批次。
 
 code-simplifier 复核限定新 HTTP：JSON/令牌/query 与票据解析独立，路由仅编排原仓储/目录方法；没有另写一套业务权限判断。根接线仍需配置专用数据目录、cindySkillHubApiBaseUrl、路由顺序、200 MiB 原包上传反代上限、停机调用、构建和完整备份。
+
+## 根完整备份/恢复接线合同
+
+`backup.ts` 的以下导出已同时从 index.ts 导出，根可直接从独立 bundle 调用：
+
+- `skillHubBackupContract(snapshot, {authority, region})` → schemaVersion 2、required/optional **POSIX 相对路径白名单**。state.json 和所有已提交对象必需，未提交对象可选；旧审核版本对象仍需保存。
+- `isSkillHubTransientPath(relative)` 仅辨识 `.writer.lock`、`review.sock`、`state.json.{uuid}.tmp` 和 `objects/{uuid}.tmp`。返回 false 不等于允许备份；最终必须按白名单收集。
+- `validateSkillHubBackupInventory(snapshot, identity, actualPaths)` 验根实际归档清单，缺必需文件、重复路径、未知/孤立对象、跨目录路径及误夹瞬时文件均拒绝。
+- `validateSkillHubBackupEntries(snapshot, identity, readMetadata)` 接受 `{sizeBytes, sha256}|null`；**只可来自根已经认证解密并实际验 hash 的清单**。不能将归档里自报 hash 直接传入。逐项校验身份/引用、必需对象/大小/hash；可选未提交 ZIP 不冒称已经业务校验。
+- `await validateSkillHubBackup(snapshot, identity, readObject)` 为严格入口，逐包读取真实 Buffer（回调也可异步），重验 ZIP、CRC/展开大小/敏感路径/清单和 folderHash，完整比对已提交 package 元数据。根正式恢复建议使用此入口；每次只保留一个包，不将整批字节驻留内存。
+- `assertSkillHubRestorePreservesSecurity(current|undefined, restored, identity)`：已有目标的会员绑定、私密/公共、删除/下架、当前公开版本、版本内容/展示快照、审核状态和审计链必须相同，否则明确拒绝；不按随机 ID 猜先后，不自动拼合。
+
+根应在停机并完成实例锁检查后收集；恢复先验证路径清单、认证后的真实字节与目标安全决策，再原子切换整套根数据。不能复制活跃锁，也不能因排除了锁文件而忽略目标仍被持有。需同时清空账户会话；SkillHub 的 HMAC key 完全在进程内，无 secret 文件，重启/恢复使旧 PUT/GET 票据失效。
+
+**空目标限制**：validator 无法推断快照之后在旧机器发生的撤回/撤权。因此空目录可以恢复快照中的 approved 事实，新的有效登录也可能重新看到该快照公开内容；旧 URL 失效不等于抹掉快照的公开决策。不能将此写成已阻止未知历史复活，根需按已有恢复政策核对决策。本批有明确的 existing-target 拒绝与 empty-target 接受用例。
+
+新增 6 项 backup BDD，以及 1 项实际 HTTP 全冷复制：按合同从停止服务的数据目录复制到另一空目录，严格字节校验、换新会话再启动，旧 URL 403，新签名下载与原包完全一致；持锁、缺对象、错摘要、被篡改 folderHash/清单、错 identity/schema、回滚 revoke 均有拒绝证据。**11 文件 / 130 项通过**，tsc 通过；日志 `skillhub-backup-full.log` / `skillhub-backup-typecheck.log`。没有替代根加密归档或阿里云实测。
+
+code-simplifier 复核：身份/引用沿单一 state validator；清单元数据与实际字节入口明确分层，公用最终对象关联校验，不重复写安全投影或静默恢复分支。
