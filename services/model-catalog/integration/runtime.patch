@@ -1,0 +1,26 @@
+--- a/services/runtime.ts
++++ b/services/runtime.ts
+@@ -13,6 +13,7 @@
+ import { readTurnConfiguration } from './device-link/turn.ts';
+ import { readPushConfiguration } from './device-link/apns.ts';
+ import { createCompanionCloud } from './companion-cloud/index.ts';
++import { createPublicModelCatalog } from './model-catalog/index.ts';
+
+ export interface CloudRuntimeOptions {
+   config: ReturnType<typeof readConfig>;
+@@ -96,6 +97,7 @@
+       },
+     });
+     const modules = [deviceLink, companions];
++    const modelCatalog = createPublicModelCatalog();
+     const shutdown = new AbortController();
+     const upgradeSockets = new Set<Duplex>();
+     let closing: Promise<void> | undefined;
+@@ -115,6 +117,7 @@
+           response.end('{"error":{"code":"SERVICE_STOPPING"}}');
+           return true;
+         }
++        if (modelCatalog.handleHttp(request, response)) return true;
+         for (const module of modules) if (await module.handleHttp(request, response)) return true;
+         return false;
+       },
