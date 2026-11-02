@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   mkdirSync,
   openSync,
@@ -23,8 +23,6 @@ export function canonical(value: unknown): string {
       .join(",")}}`;
   return JSON.stringify(value) ?? "null";
 }
-export const hash = (value: string) =>
-  createHash("sha256").update(value).digest("hex");
 
 /** 单实例锁不自动抢占；崩溃后由运维确认进程退出，再移除锁，避免双写。 */
 export function openStore<T>(

@@ -94,4 +94,3 @@ export function hasNonCanonicalZipPath(name: string): boolean {
     (seg, i) => seg === '.' || seg === '..' || (seg === '' && i !== segments.length - 1),
   );
 }
-
