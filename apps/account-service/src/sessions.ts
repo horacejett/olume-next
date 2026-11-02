@@ -83,7 +83,8 @@ export function createSessions(options: {
       !!session &&
       session.expiresAt > now() &&
       session.issuer === options.issuer &&
-      state.accounts[session.accountId]?.region === options.region
+      state.accounts[session.accountId]?.region === options.region &&
+      state.accounts[session.accountId]?.status === "active"
     );
   }
 
@@ -143,6 +144,7 @@ export function createSessions(options: {
           const [accountId, account] = existing;
           if (account.region !== options.region)
             throw new ServiceError("GATEWAY_ACCOUNT_REGION_MISMATCH", 409);
+          if (account.status !== "active") throw new ServiceError("INVALID_CREDENTIALS", 401);
           const binding = findBinding(state, accountId);
           // 重新登录只更新相同模型账户的凭据，不改变用户显式选择的模型绑定。
           if (binding?.gateway.id === gateway.id) binding.gateway = gateway;
@@ -154,6 +156,7 @@ export function createSessions(options: {
           throw new ServiceError("LOGIN_IDENTITY_NOT_ENROLLED", 409);
         const accountId = randomUUID();
         state.accounts[accountId] = {
+          status: "active", statusChangedAt: now(),
           region: options.region,
           loginIdentities: [{ deploymentId: deployment.id, gatewayUserId: gateway.id }],
           membership: {
@@ -174,7 +177,7 @@ export function createSessions(options: {
         const account = state.accounts[accountId];
         const binding = findBinding(state, accountId);
         const deployment = options.deployment;
-        if (!account || account.region !== options.region ||
+        if (!account || account.status !== "active" || account.region !== options.region ||
             (gatewayUserId !== undefined && !account.loginIdentities.some((identity) =>
               identity.deploymentId === deployment?.id && identity.gatewayUserId === gatewayUserId)) ||
             (credentialRevision !== undefined && account.passwordCredential?.revision !== credentialRevision))
@@ -217,6 +220,7 @@ export function createSessions(options: {
         );
         if (!existing) throw new ServiceError("LOGIN_IDENTITY_NOT_ENROLLED", 409);
         const [accountId, account] = existing;
+        if (account.status !== "active") throw new ServiceError("INVALID_CREDENTIALS", 401);
         if (account.passwordCredential) throw new ServiceError("PASSWORD_ALREADY_ENROLLED", 409);
         if (Object.values(state.accounts).some((item) => item.passwordCredential?.login === credential.login))
           throw new ServiceError("LOGIN_NAME_UNAVAILABLE", 409);
@@ -233,7 +237,7 @@ export function createSessions(options: {
       try { normalized = normalizeLogin(login); }
       catch { normalized = ""; }
       const existing = Object.entries(store.read().accounts).find(([, account]) =>
-        account.region === options.region && account.passwordCredential?.login === normalized,
+        account.region === options.region && account.status === "active" && account.passwordCredential?.login === normalized,
       );
       const credential = existing?.[1].passwordCredential;
       if (!await verifyPassword(password, credential) || !existing || !credential)

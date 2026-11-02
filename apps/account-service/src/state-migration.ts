@@ -10,7 +10,7 @@ export interface StoreOptions {
 }
 
 export function emptyState(): ServiceState {
-  return { version: 4, accounts: {}, sessions: {}, bindings: {}, deployments: {} };
+  return { version: 5, accounts: {}, sessions: {}, bindings: {}, deployments: {} };
 }
 
 export function ensureDeployment(state: ServiceState, deployment: GatewayDeployment): void {
@@ -25,17 +25,26 @@ export function ensureDeployment(state: ServiceState, deployment: GatewayDeploym
 
 /** 完整构造并校验后由文件层一次提交；失败不修改输入或发布半迁移状态。 */
 export function prepareState(input: StoredState, options: StoreOptions): ServiceState {
+  if (input.version === 5) {
+    const state = structuredClone(input);
+    if (options.deployment) ensureDeployment(state, options.deployment);
+    return stateSchema.parse(state);
+  }
+  const statusChangedAt = (options.now ?? Date.now)();
   if (input.version === 3 || input.version === 4) {
-    const state: ServiceState = { ...structuredClone(input), version: 4 };
+    const state: ServiceState = { ...structuredClone(input), version: 5, accounts: {} };
+    for (const [id, account] of Object.entries(input.accounts))
+      state.accounts[id] = { ...structuredClone(account), status: "active", statusChangedAt };
     if (options.deployment) ensureDeployment(state, options.deployment);
     return stateSchema.parse(state);
   }
   // V2 无历史认证锚点：仅冻结当前事实，升级前须确认其可信，不能恢复曾被换绑的原身份。
   if (input.version === 2) {
-    const state: ServiceState = { ...structuredClone(input), version: 4, accounts: {} };
+    const state: ServiceState = { ...structuredClone(input), version: 5, accounts: {} };
     for (const [id, account] of Object.entries(input.accounts)) {
       state.accounts[id] = {
         ...structuredClone(account),
+        status: "active", statusChangedAt,
         loginIdentities: Object.values(input.bindings)
           .filter((binding) => binding.accountId === id)
           .map((binding) => ({ deploymentId: binding.deploymentId, gatewayUserId: binding.gateway.id })),
@@ -60,6 +69,7 @@ export function prepareState(input: StoredState, options: StoreOptions): Service
     const bindingId = randomUUID();
     subjects.set(legacyId, { accountId, bindingId });
     state.accounts[accountId] = {
+      status: "active", statusChangedAt,
       region: options.region,
       loginIdentities: [{ deploymentId: deployment.id, gatewayUserId: account.gateway.id }],
       membership: structuredClone(account.membership),

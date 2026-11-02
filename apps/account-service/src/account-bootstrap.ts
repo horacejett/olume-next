@@ -39,13 +39,14 @@ export async function runBootstrapOperation(args: string[], stdin: AsyncIterable
   try {
     const file = path.join(config.dataDirectory, "state.enc");
     const original = existsSync(file) ? unsealState(readFileSync(file), config.storageKey) : emptyState();
-    if (original.version !== 4)
+    if (original.version !== 5)
       throw new ServiceError("BOOTSTRAP_REQUIRES_CURRENT_EMPTY_STATE", 409);
     if (Object.keys(original.accounts).length || Object.keys(original.sessions).length || Object.keys(original.bindings).length)
       throw new ServiceError("BOOTSTRAP_REQUIRES_EMPTY_STATE", 409);
     const state = prepareState(original, config);
     const credential = await createPasswordCredential(input.login, input.password, Date.now());
     state.accounts[randomUUID()] = {
+      status: "active", statusChangedAt: Date.now(),
       region: config.region,
       loginIdentities: [],
       passwordCredential: credential,
@@ -55,7 +56,7 @@ export async function runBootstrapOperation(args: string[], stdin: AsyncIterable
         displayName: input.displayName, email: null, orgId: null, orgName: null,
       },
     };
-    // 复用 V4 加密和原子持久化；全部校验成功前不写状态或迁移旧库。
+    // 复用 V5 加密和原子持久化；全部校验成功前不写状态或迁移旧库。
     writeAtomic(file, sealState(stateSchema.parse(state), config.storageKey));
     return { operation: "bootstrap-account", status: "ok", region: config.region, localAccountCreated: true };
   } finally {
