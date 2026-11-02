@@ -16,6 +16,7 @@ import { createCompanionCloud } from './companion-cloud/index.ts';
 import { createPublicModelCatalog } from './model-catalog/index.ts';
 import { createPluginMarket } from './plugin-market/index.ts';
 import { createOAuthBroker, type OAuthBrokerOptions } from './oauth-broker/index.ts';
+import { readOAuthConfiguration, createConfiguredOAuthBroker } from './oauth-broker/config.ts';
 import { createSkillHub, startSkillHubReviewControl, createSkillHubReviewController } from './skillhub-cloud/index.ts';
 
 export interface CloudRuntimeOptions {
@@ -28,6 +29,8 @@ export interface CloudRuntimeOptions {
   pluginMarket?: boolean;
   /** 显式服务商和准入策略；缺省仅提供关闭响应，不启用第三方授权。 */
   oauthBroker?: Omit<OAuthBrokerOptions, 'authenticate'>;
+  /** 与显式依赖注入互斥；缺省保持关闭。 */
+  oauthConfigurationFile?: string;
   /** 独立个人技能市场；库默认关闭，由统一发布入口显式启用。 */
   skillHub?: boolean;
   gateway: GatewayAdapter;
@@ -42,7 +45,9 @@ export interface CloudRuntimeOptions {
 }
 
 /** 同一实例锁、身份库与监听端口；模块保持自己的合同和存储边界。 */
-export async function createCloudRuntime({ config, gateway, identityCards, sharedTasks, pluginMarket, oauthBroker, skillHub, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
+export async function createCloudRuntime({ config, gateway, identityCards, sharedTasks, pluginMarket, oauthBroker, oauthConfigurationFile, skillHub, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
+  if (oauthConfigurationFile !== undefined && oauthBroker !== undefined) throw new Error('OAUTH_CONFIG_CONFLICT');
+  const oauth = readOAuthConfiguration(oauthConfigurationFile, { authority: config.publicUrl, region: config.region });
   const turn = readTurnConfiguration(turnConfigurationFile);
   const push = readPushConfiguration(pushConfigurationFile);
   const account = openFileStore(config.dataDirectory, config.storageKey, config);
@@ -60,7 +65,7 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
   try {
     const sessions = createSessions({ ...config, store: account.store, issuer: config.publicUrl });
     const authenticate = createCloudAuthenticate(sessions);
-    broker = createOAuthBroker({ ...oauthBroker, authenticate });
+    broker = createOAuthBroker({ ...(oauthBroker ?? createConfiguredOAuthBroker(oauth, sessions.readMembership)), authenticate });
     keyring = await openIdentityKeyring({ directory: config.dataDirectory, storageKey: config.storageKey,
       issuer: config.publicUrl, region: config.region, assertLocked: account.assertLocked });
     if (identityCards && keyring) throw Error("不能同时配置持久名片密钥与注入材料");

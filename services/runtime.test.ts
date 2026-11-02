@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
 import { mkdtemp, rm, mkdir, writeFile, access } from 'node:fs/promises';
@@ -19,7 +19,7 @@ const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
 async function fixture(directory?: string, trustLoopbackProxy = false, turnConfigurationFile?: string,
-  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker' | 'skillHub'> = {}) {
+  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker' | 'oauthConfigurationFile' | 'skillHub'> = {}) {
   // macOS 的临时目录可能超过 Unix socket 的路径上限；仅市场用例使用私有短目录。
   const temporary = (push.pluginMarket || push.skillHub) && process.platform !== 'win32' ? '/tmp' : os.tmpdir();
   const root = directory ?? await mkdtemp(path.join(temporary, 'olume-cloud-integration-'));
@@ -111,6 +111,54 @@ test('投稿入口可匿名发现真实登录issuer，转发头不能改写主�
   expect(head.status).toBe(200);
   expect(await head.text()).toBe('');
   expect((await f.http(route, { method: 'POST' })).status).toBe(401);
+});
+
+test('受控 OAuth 文件接真实会员准入，普通登录或内部 sub 不获得服务商调用权', async () => {
+  const initial = await fixture();
+  const alice = await initial.login('alice', 'oauth-profile-a');
+  const bob = await initial.login('bob', 'oauth-profile-b');
+  await initial.runtime.close();
+  const filename = path.join(initial.root, 'oauth-profile.json');
+  const config = { schemaVersion: 1, enabled: true, authority: initial.config.publicUrl, region: 'cn', providers: { jira: {
+    clientId: 'SYNTHETIC_CLIENT', clientSecret: 'SYNTHETIC_SECRET', redirectUris: ['http://127.0.0.1:4111/callback'],
+    allowedMembershipIds: [alice.membership.id],
+  } } };
+  await writeFile(filename, JSON.stringify(config), { mode: 0o600 });
+  const originalFetch = globalThis.fetch;
+  let providerCalls = 0;
+  const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const target = new URL(String(input));
+    if (target.origin === 'https://auth.atlassian.com') {
+      expect(target.href).toBe('https://auth.atlassian.com/oauth/token');
+      expect(JSON.parse(String(init?.body))).toMatchObject({ client_id: 'SYNTHETIC_CLIENT', client_secret: 'SYNTHETIC_SECRET' });
+      providerCalls++;
+      return Response.json({ access_token: 'SYNTHETIC_ACCESS', refresh_token: 'SYNTHETIC_REFRESH', expires_in: 300 });
+    }
+    expect(target.hostname).toBe('127.0.0.1');
+    return originalFetch(input, init);
+  });
+  cleanup.push(async () => spy.mockRestore());
+  const active = await fixture(initial.root, false, undefined, { oauthConfigurationFile: filename });
+  const route = '/api/integrations/jira/oauth/exchange';
+  const body = { code: 'SYNTHETIC_CODE', redirectUri: 'http://127.0.0.1:4111/callback' };
+  expect((await active.request(route, bob.accessToken, body)).status).toBe(403);
+  expect(providerCalls).toBe(0);
+  const response = await active.request(route, alice.accessToken, body);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ accessToken: 'SYNTHETIC_ACCESS', refreshToken: 'SYNTHETIC_REFRESH' });
+  expect(providerCalls).toBe(1);
+  await active.request('/api/auth/logout', alice.accessToken, { refreshToken: alice.refreshToken });
+  expect((await active.request(route, alice.accessToken, body)).status).toBe(401);
+  expect(providerCalls).toBe(1);
+  await active.runtime.close();
+  const restarted = await fixture(initial.root, false, undefined, { oauthConfigurationFile: filename });
+  expect((await restarted.request(route, alice.accessToken, body)).status).toBe(401);
+  expect(providerCalls).toBe(1);
+  await restarted.runtime.close();
+  await writeFile(filename, JSON.stringify({ ...config, region: 'global' }), { mode: 0o600 });
+  await expect(createCloudRuntime({ config: initial.config, gateway: initial.gateway, oauthConfigurationFile: filename })).rejects.toThrow('OAUTH_CONFIG_INVALID');
+  await expect(access(path.join(initial.root, 'service.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
+  await expect(createCloudRuntime({ config: initial.config, gateway: initial.gateway, oauthConfigurationFile: filename, oauthBroker: {} })).rejects.toThrow('OAUTH_CONFIG_CONFLICT');
 });
 
 test('OAuth broker 在统一入口默认关闭，缺登录不进入服务商', async () => {

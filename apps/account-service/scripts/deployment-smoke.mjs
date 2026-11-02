@@ -66,13 +66,13 @@ async function bounded(promise, ms = 5000) {
     clearTimeout(timer);
   }
 }
-async function verifyBrokerDisabled(request, token) {
+async function verifyBrokerAdmission(request, token) {
   for (const provider of ["feishu", "jira"]) {
     const route = `/api/integrations/${provider}/oauth/exchange`;
     assert.equal((await request(route, "", {})).status, 401);
     const response = await request(route, token, {});
-    assert.equal(response.status, 503);
-    assert.equal((await response.json()).error.code, "BROKER_UNAVAILABLE");
+    assert.equal(response.status, provider === "jira" ? 403 : 503);
+    assert.equal((await response.json()).error.code, provider === "jira" ? "BROKER_FORBIDDEN" : "BROKER_UNAVAILABLE");
   }
 }
 async function listen(server) {
@@ -232,6 +232,17 @@ try {
     OLUME_ACCOUNT_STORAGE_KEY: randomBytes(32).toString("hex"),
   };
   secrets.push(env.OLUME_ACCOUNT_SIGNING_KEY, env.OLUME_ACCOUNT_STORAGE_KEY);
+  if (cloud) {
+    const appSecret = 'SYNTHETIC_RELEASE_OAUTH_APP_SECRET';
+    secrets.push(appSecret);
+    env.OLUME_OAUTH_BROKER_CONFIG_FILE = path.join(temporary, 'oauth-broker.json');
+    await writeFile(env.OLUME_OAUTH_BROKER_CONFIG_FILE, JSON.stringify({ schemaVersion: 1, enabled: true,
+      authority: origin, region: 'global', providers: { jira: {
+        clientId: 'synthetic-release-client', clientSecret: appSecret,
+        redirectUris: ['http://127.0.0.1:4111/callback'], allowedMembershipIds: ['synthetic-never-issued-member'],
+      } } }), { mode: 0o600 });
+  }
+
   const configuration = path.join(temporary, "candidate.env");
   await writeFile(
     configuration,
@@ -684,7 +695,7 @@ try {
     const savedSecurity = await prepareAccountSecurityRecovery({ request, login, secrets });
     step = "plugin-market-release-entry";
     const marketOwner = await login("password", independentPassword);
-    await verifyBrokerDisabled(request, marketOwner.accessToken);
+    await verifyBrokerAdmission(request, marketOwner.accessToken);
     const savedMarket = await preparePluginMarketRecovery({ fetch, request, origin,
       token: marketOwner.accessToken, dataDir: path.join(data, "plugin-market"), releaseDir: release, secrets });
     step = "skillhub-release-entry";
@@ -730,7 +741,7 @@ try {
     step = "group-cold-recovery";
     const recoveredLogin = await login("password", independentPassword);
     assert.equal(recoveredLogin.membership.id, first.membership.id);
-    await verifyBrokerDisabled(request, recoveredLogin.accessToken);
+    await verifyBrokerAdmission(request, recoveredLogin.accessToken);
     step = "plugin-market-cold-recovery";
     await verifyPluginMarketRecovery({ saved: savedMarket, fetch, request, origin,
       token: recoveredLogin.accessToken, secrets });
@@ -822,7 +833,7 @@ try {
         "backup-restore",
         "active-shutdown",
         "redaction",
-        ...(cloud ? ["plugin-market-upload-review-list-download-and-cold-recovery", "oauth-broker-disabled-after-cold-recovery", "skillhub-publish-review-download-and-cold-recovery"] : []),
+        ...(cloud ? ["plugin-market-upload-review-list-download-and-cold-recovery", "oauth-broker-config-and-admission-after-cold-recovery", "skillhub-publish-review-download-and-cold-recovery"] : []),
         ...(cloud ? ["cloud-identity", "public-registry-v6-and-v5", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "group-member-profile-and-avatar-recovery", "group-ownership-external-bot-and-cold-recovery", "shared-plan-authority-and-cold-recovery", "account-password-session-and-cold-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
       ],
     }),

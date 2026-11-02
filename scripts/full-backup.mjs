@@ -18,6 +18,7 @@ const EXTERNAL_CONFIGS = [
   { env: 'OLUME_MODEL_CATALOG_FILE', name: 'model-catalog.json' },
   { env: 'OLUME_TURN_CONFIG_FILE', name: 'turn-issuer.json' },
   { env: 'OLUME_PUSH_CONFIG_FILE', name: 'push.json' },
+  { env: 'OLUME_OAUTH_BROKER_CONFIG_FILE', name: 'oauth-broker.json' },
 ];
 const LAYOUT = ['device-link', 'companions', 'companions/objects', 'companions/objects/bytes'];
 const skillUuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
@@ -327,6 +328,13 @@ async function verifyBackup(backup, key, complete = true) {
     requireValue(env[file.env] !== '', 'EXTERNAL_CONFIG_EMPTY');
     const present = manifest.files.some((entry) => entry.path === 'config/' + file.name);
     requireValue(Boolean(env[file.env]) === present, 'EXTERNAL_CONFIG_MISSING');
+  }
+  if (env.OLUME_OAUTH_BROKER_CONFIG_FILE) {
+    requireValue(env.OLUME_ACCOUNT_REGION === 'cn' || env.OLUME_ACCOUNT_REGION === 'global', 'INVALID_OAUTH_REGION');
+    requireValue(typeof env.OLUME_ACCOUNT_PUBLIC_URL === 'string', 'INVALID_OAUTH_AUTHORITY');
+    const { parseOAuthConfiguration } = await import('../services/oauth-broker/config.ts');
+    parseOAuthConfiguration(JSON.parse((await smallEntry(manifest, backup, key, 'config/oauth-broker.json')).toString()),
+      { region: env.OLUME_ACCOUNT_REGION, authority: env.OLUME_ACCOUNT_PUBLIC_URL });
   }
   await checkObjectBytes(manifest, backup, key);
   await checkMarketBytes(manifest, backup, key, env);

@@ -10,6 +10,7 @@ async function main(): Promise<void> {
     sharedTasks: true,
     pluginMarket: true,
     skillHub: true,
+    oauthConfigurationFile: process.env.OLUME_OAUTH_BROKER_CONFIG_FILE,
     turnConfigurationFile: process.env.OLUME_TURN_CONFIG_FILE,
     pushConfigurationFile: process.env.OLUME_PUSH_CONFIG_FILE,
     gateway: createNewApiAdapter({

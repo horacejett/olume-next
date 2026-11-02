@@ -527,6 +527,33 @@ test('外置模型目录随配置备份并重定位，独立 Node CLI 可验包'
 });
 
 
+test('OAuth app配置随全冷备加密恢复，严格保留服务身份和个人准入而不调用真实服务商', async () => {
+  const f = await fixture();
+  const source = path.join(f.root, 'oauth.json');
+  const secret = 'SYNTHETIC_OAUTH_SECRET_ONLY_IN_ENCRYPTED_BACKUP';
+  const config = { schemaVersion: 1, enabled: true, authority: f.env.OLUME_ACCOUNT_PUBLIC_URL,
+    region: f.env.OLUME_ACCOUNT_REGION, providers: { jira: {
+      clientId: 'synthetic-client', clientSecret: secret, redirectUris: ['http://127.0.0.1:4111/callback'],
+      allowedMembershipIds: ['synthetic-not-the-login-member'],
+    } } };
+  const bytes = JSON.stringify(config);
+  await fs.writeFile(source, bytes, { mode: 0o640 });
+  await fs.appendFile(f.config, `\nOLUME_OAUTH_BROKER_CONFIG_FILE=${JSON.stringify(source)}\n`);
+  await f.create(); await f.restore();
+  const restored = parseEnv(await fs.readFile(path.join(f.target, 'config/account.env'), 'utf8'));
+  const restoredFile = restored.OLUME_OAUTH_BROKER_CONFIG_FILE!;
+  expect(restoredFile).toBe(path.join(f.target, 'config/oauth-broker.json'));
+  expect(await fs.readFile(restoredFile, 'utf8')).toBe(bytes);
+  expect((await fs.stat(restoredFile)).mode & 0o777).toBe(0o600);
+  for (const name of await fs.readdir(path.join(f.backup, 'files')))
+    expect((await fs.readFile(path.join(f.backup, 'files', name))).includes(Buffer.from(secret))).toBe(false);
+  const result = await execute(process.execPath, [path.join(release, 'full-backup.mjs'), 'verify', '--backup', f.backup, '--key-file', f.key]);
+  expect(JSON.parse(result.stdout)).toMatchObject({ status: 'ok' });
+  await fs.writeFile(source, JSON.stringify({ ...config, authority: 'https://other-authority.test' }));
+  await expect(f.create(path.join(f.root, 'wrong-oauth-authority'))).rejects.toThrow('OAUTH_CONFIG_INVALID');
+  await sourceUnlocked(f.data);
+}, 15000);
+
 test.each([
   ['TURN', 'turn-issuer.json'], ['PUSH', 'push.json'],
 ])('显式 %s 文件的秘密加密保留并在恢复时重定位', async (kind, destination) => {
@@ -550,7 +577,7 @@ test.each([
     expect((await fs.readFile(path.join(f.backup, 'files', name))).includes(Buffer.from(sharedSecret))).toBe(false);
 });
 
-test.each(['TURN', 'PUSH'])('显式引用的 %s 文件缺失或过宽权限时禁止生成完整备份', async (kind) => {
+test.each(['TURN', 'PUSH', 'OAUTH_BROKER'])('显式引用的 %s 文件缺失或过宽权限时禁止生成完整备份', async (kind) => {
   const f = await fixture();
   const turn = path.join(f.root, 'missing-turn.json');
   await fs.appendFile(f.config, `\nOLUME_${kind}_CONFIG_FILE=${JSON.stringify(turn)}\n`);

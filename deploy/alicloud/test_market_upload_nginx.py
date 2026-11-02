@@ -12,6 +12,13 @@ SOURCE = Path(__file__).parent
 
 @unittest.skipUnless(sys.platform == 'linux', '安装器使用Ubuntu GNU工具，macOS仅检查Shell语法')
 class MarketNginxInstallerTests(unittest.TestCase):
+    candidate_file = 'nginx-cloud.conf'
+    installer_file = 'install-market-upload-nginx.sh'
+    addition_pattern = r'    # 个人投稿原包上限128MiB[^\n]*\n    location = /api/plugin-uploads \{\n(?:[^\n]*\n){4}    \}\n'
+    stage = 'olume-market-nginx-20261103'
+    upload_file = 'market-nginx-candidate-20261103.conf'
+    route = 'location = /api/plugin-uploads'
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='olume-market-nginx-test-')
         self.addCleanup(temporary.cleanup)
@@ -19,21 +26,21 @@ class MarketNginxInstallerTests(unittest.TestCase):
         for name in ['root', 'home/olume-admin', 'etc/nginx/sites-available', 'etc/nginx/sites-enabled']:
             (self.root / name).mkdir(parents=True, exist_ok=True)
         self.target = self.root / 'etc/nginx/sites-available/olume-cloud'
-        self.candidate = (SOURCE / 'nginx-cloud.conf').read_text()
+        self.candidate = (SOURCE / self.candidate_file).read_text()
         self.original, count = re.subn(
-            r'    # 个人投稿原包上限128MiB[^\n]*\n    location = /api/plugin-uploads \{\n(?:[^\n]*\n){4}    \}\n',
+            self.addition_pattern,
             '', self.candidate,
         )
         self.assertEqual(count, 1)
         self.target.write_text(self.original)
         self.target.chmod(0o644)
         (self.root / 'etc/nginx/sites-enabled/olume-cloud').symlink_to(self.target)
-        self.upload = self.root / 'home/olume-admin/market-nginx-candidate-20261103.conf'
+        self.upload = self.root / 'home/olume-admin' / self.upload_file
         self.upload.write_text(self.candidate)
         # 仅模拟特权外部命令；文件复制/散列/原子替换和回退均实际执行。
         nginx = self.root / 'fake-nginx'
         nginx.write_text('#!/bin/sh\n' +
-            f'if test -e "{self.root}/fail-test" && grep -q "location = /api/plugin-uploads" "{self.target}"; then exit 1; fi\n')
+            f'if test -e "{self.root}/fail-test" && grep -q "{self.route}" "{self.target}"; then exit 1; fi\n')
         systemd = self.root / 'fake-systemctl'
         systemd.write_text('#!/bin/sh\n' +
             'test "$1 $2" = "reload nginx.service" || exit 2\n' +
@@ -41,7 +48,7 @@ class MarketNginxInstallerTests(unittest.TestCase):
             f'if test -e "{self.root}/fail-reload"; then rm "{self.root}/fail-reload"; exit 1; fi\n')
         nginx.chmod(0o700)
         systemd.chmod(0o700)
-        source = (SOURCE / 'install-market-upload-nginx.sh').read_text()
+        source = (SOURCE / self.installer_file).read_text()
         # Ubuntu中仍使用真正stat/install/mv；将唯一root检查改成当前合成UID。
         source = source.replace('test "$(id -u)" = 0', f'test "$(id -u)" = {os.getuid()}')
         source = source.replace('-o root -g root', f'-o {os.getuid()} -g {os.getgid()}')
@@ -60,7 +67,7 @@ class MarketNginxInstallerTests(unittest.TestCase):
         result = self.run_installer()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.target.read_text(), self.candidate)
-        self.assertEqual((self.root / 'root/olume-market-nginx-20261103/original.conf').read_text(), self.original)
+        self.assertEqual((self.root / 'root' / self.stage / 'original.conf').read_text(), self.original)
         self.assertEqual((self.root / 'reloads').read_text(), 'reload\n')
 
     def test_candidate_hash_change_refused(self):
@@ -91,7 +98,7 @@ class MarketNginxInstallerTests(unittest.TestCase):
         self.assertEqual((self.root / 'reloads').read_text(), 'reload\nreload\n')
 
     def test_existing_stage_refused(self):
-        (self.root / 'root/olume-market-nginx-20261103').mkdir()
+        (self.root / 'root' / self.stage).mkdir()
         self.assertNotEqual(self.run_installer().returncode, 0)
         self.assertEqual(self.target.read_text(), self.original)
 
