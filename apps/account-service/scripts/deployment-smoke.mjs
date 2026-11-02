@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, readFile, writeFile, rm, access } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile, rm, access, stat, realpath } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
@@ -74,6 +74,15 @@ async function verifyBrokerAdmission(request, token) {
     assert.equal(response.status, provider === "jira" ? 403 : 503);
     assert.equal((await response.json()).error.code, provider === "jira" ? "BROKER_FORBIDDEN" : "BROKER_UNAVAILABLE");
   }
+}
+async function verifySpeechAdmission(request, token) {
+  const route = '/api/voice/sessions';
+  const body = { mode: 'dictation', language: 'zh-CN', client: 'desktop', clientVersion: 'synthetic-release',
+    asrProvider: 'litellm-qwen3-asr-flash-realtime' };
+  assert.equal((await request(route, '', body)).status, 401);
+  const denied = await request(route, token, body);
+  assert.equal(denied.status, 403);
+  assert.equal((await denied.json()).error.code, 'FORBIDDEN');
 }
 async function listen(server) {
   server.listen(0, "127.0.0.1");
@@ -241,6 +250,20 @@ try {
         clientId: 'synthetic-release-client', clientSecret: appSecret,
         redirectUris: ['http://127.0.0.1:4111/callback'], allowedMembershipIds: ['synthetic-never-issued-member'],
       } } }), { mode: 0o600 });
+    const asrSecret = 'SYNTHETIC_RELEASE_ASR_SECRET';
+    secrets.push(asrSecret);
+    env.OLUME_SPEECH_CONFIG_FILE = path.join(temporary, 'speech.json');
+    await writeFile(env.OLUME_SPEECH_CONFIG_FILE, JSON.stringify({ schemaVersion: 1, enabled: true,
+      publicBaseUrl: origin, region: 'global', usagePolicy: 'limited-pilot',
+      allowedMembershipIds: ['synthetic-never-issued-member'],
+      asr: { 'litellm-qwen3-asr-flash-realtime': {
+        url: 'wss://synthetic-asr.invalid/realtime', headers: { Authorization: `Bearer ${asrSecret}` },
+      } },
+      limits: { maxSessions: 20, maxSessionsPerAccount: 2, sessionsPerMinute: 5,
+        ticketTtlMs: 10000, sessionTtlMs: 30000, maxAudioBytes: 1048576, maxFrameBytes: 65536,
+        maxBufferedBytes: 65536, maxRefinesPerSession: 2, maxRefinerBytes: 65536,
+        gatewayTimeoutMs: 1000, authCheckMs: 100 },
+    }), { mode: 0o600 });
   }
 
   const configuration = path.join(temporary, "candidate.env");
@@ -696,6 +719,7 @@ try {
     step = "plugin-market-release-entry";
     const marketOwner = await login("password", independentPassword);
     await verifyBrokerAdmission(request, marketOwner.accessToken);
+    await verifySpeechAdmission(request, marketOwner.accessToken);
     const savedMarket = await preparePluginMarketRecovery({ fetch, request, origin,
       token: marketOwner.accessToken, dataDir: path.join(data, "plugin-market"), releaseDir: release, secrets });
     step = "skillhub-release-entry";
@@ -726,6 +750,14 @@ try {
     assert.deepEqual(await readFile(path.join(target, "data/cold-probe.bin")), probe);
     assert.deepEqual(await readFile(path.join(data, "cold-probe.bin")), probe);
     const recovered = parseEnv(await readFile(path.join(target, "config/account.env"), "utf8"));
+    // 防止恢复环境意外仍引用原文件而让烟测假通过；仅删除本演练创建的合成配置。
+    for (const [variable, filename] of [['OLUME_OAUTH_BROKER_CONFIG_FILE', 'oauth-broker.json'], ['OLUME_SPEECH_CONFIG_FILE', 'speech.json']]) {
+      const restoredFile = path.join(await realpath(target), 'config', filename);
+      assert.equal(recovered[variable], restoredFile);
+      assert.deepEqual(await readFile(restoredFile), await readFile(env[variable]));
+      assert.equal((await stat(restoredFile)).mode & 0o777, 0o600);
+      await rm(env[variable]);
+    }
     running = await start({ ...env, ...recovered });
     assert.equal((await request("/api/me", restored.accessToken)).status, 401);
     await login("password", disabledPassword, "status-device", { ...disabledLogin, expectedStatus: 401 });
@@ -742,6 +774,7 @@ try {
     const recoveredLogin = await login("password", independentPassword);
     assert.equal(recoveredLogin.membership.id, first.membership.id);
     await verifyBrokerAdmission(request, recoveredLogin.accessToken);
+    await verifySpeechAdmission(request, recoveredLogin.accessToken);
     step = "plugin-market-cold-recovery";
     await verifyPluginMarketRecovery({ saved: savedMarket, fetch, request, origin,
       token: recoveredLogin.accessToken, secrets });
@@ -833,7 +866,7 @@ try {
         "backup-restore",
         "active-shutdown",
         "redaction",
-        ...(cloud ? ["plugin-market-upload-review-list-download-and-cold-recovery", "oauth-broker-config-and-admission-after-cold-recovery", "skillhub-publish-review-download-and-cold-recovery"] : []),
+        ...(cloud ? ["plugin-market-upload-review-list-download-and-cold-recovery", "oauth-broker-config-and-admission-after-cold-recovery", "skillhub-publish-review-download-and-cold-recovery", "speech-config-admission-and-cold-recovery"] : []),
         ...(cloud ? ["cloud-identity", "public-registry-v6-and-v5", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "group-member-profile-and-avatar-recovery", "group-ownership-external-bot-and-cold-recovery", "shared-plan-authority-and-cold-recovery", "account-password-session-and-cold-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
       ],
     }),

@@ -21,6 +21,7 @@ import { createNewApiAdapter } from '../apps/account-service/src/new-api.ts';
 import { digest } from '../apps/account-service/src/sessions.ts';
 import { CindyAuthClient } from '../packages/auth-client/src/index.ts';
 import { createCloudRuntime } from './runtime.ts';
+import { syntheticSpeechConfiguration } from './speech-configuration.fixture.ts';
 import { createServer } from 'node:http';
 import { preparePluginMarketRecovery, verifyPluginMarketRecovery } from './plugin-market/deployment-smoke.mjs';
 import { createMarketModel } from './plugin-market/model.ts';
@@ -577,7 +578,30 @@ test.each([
     expect((await fs.readFile(path.join(f.backup, 'files', name))).includes(Buffer.from(sharedSecret))).toBe(false);
 });
 
-test.each(['TURN', 'PUSH', 'OAUTH_BROKER'])('显式引用的 %s 文件缺失或过宽权限时禁止生成完整备份', async (kind) => {
+test('语音仅备份显式配置，恢复密钥和个人准入且拒绝跨区域，不声称恢复录音或旧票据', async () => {
+  const f = await fixture();
+  const source = path.join(f.root, 'speech.json');
+  const config = syntheticSpeechConfiguration(f.env.OLUME_ACCOUNT_PUBLIC_URL, f.env.OLUME_ACCOUNT_REGION as 'cn' | 'global');
+  const bytes = JSON.stringify(config);
+  await fs.writeFile(source, bytes, { mode: 0o600 });
+  await fs.appendFile(f.config, `\nOLUME_SPEECH_CONFIG_FILE=${JSON.stringify(source)}\n`);
+  await f.create(); await f.restore();
+  const restored = parseEnv(await fs.readFile(path.join(f.target, 'config/account.env'), 'utf8'));
+  const restoredFile = restored.OLUME_SPEECH_CONFIG_FILE!;
+  expect(restoredFile).toBe(path.join(f.target, 'config/speech.json'));
+  expect(await fs.readFile(restoredFile, 'utf8')).toBe(bytes);
+  expect((await fs.stat(restoredFile)).mode & 0o777).toBe(0o600);
+  for (const name of await fs.readdir(path.join(f.backup, 'files')))
+    expect((await fs.readFile(path.join(f.backup, 'files', name))).includes(Buffer.from('SYNTHETIC_ASR_SECRET'))).toBe(false);
+  await fs.rm(source);
+  const verified = await execute(process.execPath, [path.join(release, 'full-backup.mjs'), 'verify', '--backup', f.backup, '--key-file', f.key]);
+  expect(JSON.parse(verified.stdout)).toMatchObject({ status: 'ok' });
+  await fs.writeFile(source, JSON.stringify({ ...config, region: config.region === 'cn' ? 'global' : 'cn' }), { mode: 0o600 });
+  await expect(f.create(path.join(f.root, 'wrong-speech-region'))).rejects.toThrow('SPEECH_CONFIG_INVALID');
+  await sourceUnlocked(f.data);
+}, 15000);
+
+test.each(['TURN', 'PUSH', 'OAUTH_BROKER', 'SPEECH'])('显式引用的 %s 文件缺失或过宽权限时禁止生成完整备份', async (kind) => {
   const f = await fixture();
   const turn = path.join(f.root, 'missing-turn.json');
   await fs.appendFile(f.config, `\nOLUME_${kind}_CONFIG_FILE=${JSON.stringify(turn)}\n`);

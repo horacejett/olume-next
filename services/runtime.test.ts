@@ -4,7 +4,8 @@ import { Readable } from 'node:stream';
 import { mkdtemp, rm, mkdir, writeFile, access } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import WebSocket from 'ws';
+import WebSocket, { WebSocketServer } from 'ws';
+import { createServer } from 'node:http';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { createServer as createHttp2Server, type Http2Session } from 'node:http2';
 import { CindyAuthClient } from '../packages/auth-client/src/index.ts';
@@ -13,13 +14,15 @@ import type { GatewayAdapter } from '../apps/account-service/src/contracts.ts';
 import { digest } from '../apps/account-service/src/sessions.ts';
 import { runAccountLifecycleOperation } from '../apps/account-service/src/account-lifecycle.ts';
 import { createCloudRuntime, type CloudRuntimeOptions } from './runtime.ts';
+import { syntheticSpeechConfiguration } from './speech-configuration.fixture.ts';
+import { sessionBody as voiceBody, refineBody } from './speech-cloud/fixture.ts';
 
 // 集成：用真实 PKCE/JWT/账户存储走同一端口，防止模块各自通过却未接入同一身份。
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
 async function fixture(directory?: string, trustLoopbackProxy = false, turnConfigurationFile?: string,
-  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker' | 'oauthConfigurationFile' | 'skillHub'> = {}) {
+  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker' | 'oauthConfigurationFile' | 'speechConfigurationFile' | 'skillHub'> = {}) {
   // macOS 的临时目录可能超过 Unix socket 的路径上限；仅市场用例使用私有短目录。
   const temporary = (push.pluginMarket || push.skillHub) && process.platform !== 'win32' ? '/tmp' : os.tmpdir();
   const root = directory ?? await mkdtemp(path.join(temporary, 'olume-cloud-integration-'));
@@ -160,6 +163,71 @@ test('受控 OAuth 文件接真实会员准入，普通登录或内部 sub 不�
   await expect(access(path.join(initial.root, 'service.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
   await expect(createCloudRuntime({ config: initial.config, gateway: initial.gateway, oauthConfigurationFile: filename, oauthBroker: {} })).rejects.toThrow('OAUTH_CONFIG_CONFLICT');
 });
+
+test('托管语音默认关闭，显式配置绑定真实会员；注销终止WS且重启不恢复旧票据', async () => {
+  const initial = await fixture();
+  const alice = await initial.login('alice', 'voice-a');
+  const bob = await initial.login('bob', 'voice-b');
+  expect((await initial.request('/api/voice/sessions', alice.accessToken, voiceBody)).status).toBe(503);
+  await initial.runtime.close();
+  let socketCalls = 0;
+  let refineCalls = 0;
+  const supplier = createServer(async (req, res) => {
+    expect(req.headers.authorization).toBe('Bearer SYNTHETIC_REFINER_SECRET');
+    const chunks: Buffer[] = []; for await (const part of req) chunks.push(Buffer.from(part));
+    expect(JSON.parse(Buffer.concat(chunks).toString()).model).toBe('synthetic-refiner');
+    refineCalls++;
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.end('data: {"choices":[{"delta":{"content":"SYNTHETIC"}}]}\n\ndata: [DONE]\n\n');
+  });
+  const sockets = new WebSocketServer({ server: supplier });
+  sockets.on('connection', (client, req) => {
+    expect(req.headers.authorization).toBe('Bearer SYNTHETIC_ASR_SECRET');
+    socketCalls++; client.on('error', () => {});
+    client.on('message', (bytes, binary) => client.send(bytes, { binary }));
+  });
+  supplier.listen(0, '127.0.0.1'); await once(supplier, 'listening');
+  cleanup.push(async () => {
+    for (const client of sockets.clients) client.terminate();
+    await new Promise<void>(resolve => sockets.close(() => resolve()));
+    await new Promise<void>(resolve => supplier.close(() => resolve()));
+  });
+  const address = supplier.address(); if (!address || typeof address === 'string') throw new Error('缺少合成端口');
+  const configuration = syntheticSpeechConfiguration(initial.config.publicUrl);
+  configuration.allowedMembershipIds = [alice.membership.id];
+  configuration.asr['litellm-qwen3-asr-flash-realtime'].url = `ws://127.0.0.1:${address.port}/realtime`;
+  configuration.refiner.url = `http://127.0.0.1:${address.port}/chat`;
+  const filename = path.join(initial.root, 'voice.json');
+  await writeFile(filename, JSON.stringify(configuration), { mode: 0o600 });
+  const active = await fixture(initial.root, false, undefined, { speechConfigurationFile: filename });
+  expect((await active.request('/api/voice/sessions', bob.accessToken, voiceBody)).status).toBe(403);
+  expect((await active.request('/api/voice/sessions', '', voiceBody)).status).toBe(401);
+  expect(socketCalls).toBe(0); expect(refineCalls).toBe(0);
+  const created = await active.request('/api/voice/sessions', alice.accessToken, voiceBody);
+  expect(created.status).toBe(200);
+  const session = await created.json();
+  const wsUrl = active.base.replace('http', 'ws') + new URL(session.asr.websocketUrl).pathname;
+  const client = new WebSocket(wsUrl, { headers: { Authorization: `Bearer ${session.ticket}` } });
+  client.on('error', () => {}); cleanup.push(async () => client.terminate());
+  await once(client, 'open');
+  const message = once(client, 'message'); client.send(Buffer.from('SYNTHETIC_AUDIO_BYTES'));
+  expect(String((await message)[0])).toBe('SYNTHETIC_AUDIO_BYTES');
+  const refined = await active.request(`/api/voice/sessions/${session.sessionId}/refine?provider=auto`, alice.accessToken, refineBody);
+  expect(refined.status).toBe(200); expect(await refined.text()).toContain('SYNTHETIC');
+  expect(socketCalls).toBe(1); expect(refineCalls).toBe(1);
+  const closed = once(client, 'close');
+  await active.request('/api/auth/logout', alice.accessToken, { refreshToken: alice.refreshToken });
+  expect((await closed)[0]).toBe(1008);
+  expect((await active.request('/api/voice/sessions', alice.accessToken, voiceBody)).status).toBe(401);
+  await active.runtime.close();
+  const restarted = await fixture(initial.root, false, undefined, { speechConfigurationFile: filename });
+  const fresh = await restarted.login('alice', 'voice-new-session');
+  expect((await restarted.request(`/api/voice/sessions/${session.sessionId}/refine?provider=auto`, fresh.accessToken, refineBody)).status).toBe(404);
+  await restarted.runtime.close();
+  await writeFile(filename, JSON.stringify({ ...configuration, region: 'global' }));
+  await expect(createCloudRuntime({ config: initial.config, gateway: initial.gateway, speechConfigurationFile: filename })).rejects.toThrow('SPEECH_CONFIG_INVALID');
+  await expect(access(path.join(initial.root, 'service.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
+}, 15000);
 
 test('OAuth broker 在统一入口默认关闭，缺登录不进入服务商', async () => {
   const f = await fixture();

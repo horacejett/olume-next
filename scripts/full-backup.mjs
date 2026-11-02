@@ -19,6 +19,7 @@ const EXTERNAL_CONFIGS = [
   { env: 'OLUME_TURN_CONFIG_FILE', name: 'turn-issuer.json' },
   { env: 'OLUME_PUSH_CONFIG_FILE', name: 'push.json' },
   { env: 'OLUME_OAUTH_BROKER_CONFIG_FILE', name: 'oauth-broker.json' },
+  { env: 'OLUME_SPEECH_CONFIG_FILE', name: 'speech.json' },
 ];
 const LAYOUT = ['device-link', 'companions', 'companions/objects', 'companions/objects/bytes'];
 const skillUuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
@@ -334,6 +335,13 @@ async function verifyBackup(backup, key, complete = true) {
     requireValue(typeof env.OLUME_ACCOUNT_PUBLIC_URL === 'string', 'INVALID_OAUTH_AUTHORITY');
     const { parseOAuthConfiguration } = await import('../services/oauth-broker/config.ts');
     parseOAuthConfiguration(JSON.parse((await smallEntry(manifest, backup, key, 'config/oauth-broker.json')).toString()),
+      { region: env.OLUME_ACCOUNT_REGION, authority: env.OLUME_ACCOUNT_PUBLIC_URL });
+  }
+  if (env.OLUME_SPEECH_CONFIG_FILE) {
+    requireValue(env.OLUME_ACCOUNT_REGION === 'cn' || env.OLUME_ACCOUNT_REGION === 'global', 'INVALID_SPEECH_REGION');
+    requireValue(typeof env.OLUME_ACCOUNT_PUBLIC_URL === 'string', 'INVALID_SPEECH_AUTHORITY');
+    const { parseSpeechConfiguration } = await import('../services/speech-configuration.ts');
+    parseSpeechConfiguration(JSON.parse((await smallEntry(manifest, backup, key, 'config/speech.json')).toString()),
       { region: env.OLUME_ACCOUNT_REGION, authority: env.OLUME_ACCOUNT_PUBLIC_URL });
   }
   await checkObjectBytes(manifest, backup, key);

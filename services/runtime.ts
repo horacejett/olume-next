@@ -18,6 +18,8 @@ import { createPluginMarket } from './plugin-market/index.ts';
 import { createOAuthBroker, type OAuthBrokerOptions } from './oauth-broker/index.ts';
 import { readOAuthConfiguration, createConfiguredOAuthBroker } from './oauth-broker/config.ts';
 import { createSkillHub, startSkillHubReviewControl, createSkillHubReviewController } from './skillhub-cloud/index.ts';
+import { createSpeechCloud } from './speech-cloud/index.ts';
+import { readSpeechConfiguration, createSpeechAdmission } from './speech-configuration.ts';
 
 export interface CloudRuntimeOptions {
   config: ReturnType<typeof readConfig>;
@@ -31,6 +33,8 @@ export interface CloudRuntimeOptions {
   oauthBroker?: Omit<OAuthBrokerOptions, 'authenticate'>;
   /** 与显式依赖注入互斥；缺省保持关闭。 */
   oauthConfigurationFile?: string;
+  /** 私有语音配置；缺省关闭，不读取用户录音或自动配置付费供应商。 */
+  speechConfigurationFile?: string;
   /** 独立个人技能市场；库默认关闭，由统一发布入口显式启用。 */
   skillHub?: boolean;
   gateway: GatewayAdapter;
@@ -45,9 +49,14 @@ export interface CloudRuntimeOptions {
 }
 
 /** 同一实例锁、身份库与监听端口；模块保持自己的合同和存储边界。 */
-export async function createCloudRuntime({ config, gateway, identityCards, sharedTasks, pluginMarket, oauthBroker, oauthConfigurationFile, skillHub, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
+export async function createCloudRuntime({
+  config, gateway, identityCards, sharedTasks, pluginMarket, oauthBroker,
+  oauthConfigurationFile, speechConfigurationFile, skillHub, turnConfigurationFile,
+  pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000,
+}: CloudRuntimeOptions) {
   if (oauthConfigurationFile !== undefined && oauthBroker !== undefined) throw new Error('OAUTH_CONFIG_CONFLICT');
   const oauth = readOAuthConfiguration(oauthConfigurationFile, { authority: config.publicUrl, region: config.region });
+  const voice = readSpeechConfiguration(speechConfigurationFile, { authority: config.publicUrl, region: config.region });
   const turn = readTurnConfiguration(turnConfigurationFile);
   const push = readPushConfiguration(pushConfigurationFile);
   const account = openFileStore(config.dataDirectory, config.storageKey, config);
@@ -56,6 +65,7 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
   let companions: ReturnType<typeof createCompanionCloud> | undefined;
   let market: ReturnType<typeof createPluginMarket> | undefined;
   let broker: ReturnType<typeof createOAuthBroker> | undefined;
+  let speech: ReturnType<typeof createSpeechCloud> | undefined;
   let skills: ReturnType<typeof createSkillHub> | undefined;
   let skillReview: Awaited<ReturnType<typeof startSkillHubReviewControl>> | undefined;
   async function closeSkills() {
@@ -66,6 +76,8 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
     const sessions = createSessions({ ...config, store: account.store, issuer: config.publicUrl });
     const authenticate = createCloudAuthenticate(sessions);
     broker = createOAuthBroker({ ...(oauthBroker ?? createConfiguredOAuthBroker(oauth, sessions.readMembership)), authenticate });
+    speech = createSpeechCloud({ config: voice?.service, authenticate,
+      authorize: createSpeechAdmission(voice, sessions.readMembership) });
     keyring = await openIdentityKeyring({ directory: config.dataDirectory, storageKey: config.storageKey,
       issuer: config.publicUrl, region: config.region, assertLocked: account.assertLocked });
     if (identityCards && keyring) throw Error("不能同时配置持久名片密钥与注入材料");
@@ -166,6 +178,7 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
         if (market && await market.handle(request, response)) return true;
         if (broker && await broker.handle(request, response)) return true;
         if (skills && await skills.handle(request, response)) return true;
+        if (speech && await speech.handleHttp(request, response)) return true;
         for (const module of modules) if (await module.handleHttp(request, response)) return true;
         return false;
       },
@@ -182,6 +195,7 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
       const failed = () => socket.destroy();
       socket.on('error', failed);
       void (async () => {
+        if (speech?.handleUpgrade(request, socket, head)) return;
         for (const module of modules) if (await module.handleUpgrade(request, socket, head)) return;
         socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       })().catch(failed);
@@ -199,7 +213,10 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
         }, drainTimeoutMs);
         timeout.unref();
         try {
-          const results = await Promise.allSettled([...modules.map((module) => module.close()), market?.close(), broker?.close(), closeSkills(), httpClosed]);
+          const results = await Promise.allSettled([
+            ...modules.map((module) => module.close()), market?.close(), broker?.close(),
+            speech?.close(), closeSkills(), httpClosed,
+          ]);
           if (results.some((result) => result.status === 'rejected')) throw new Error('云服务关闭未完成');
         } finally {
           clearTimeout(timeout);
@@ -214,7 +231,7 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
     }
     return { server, close };
   } catch (error) {
-    await Promise.allSettled([deviceLink?.close(), companions?.close(), market?.close(), broker?.close(), closeSkills()]);
+    await Promise.allSettled([deviceLink?.close(), companions?.close(), market?.close(), broker?.close(), speech?.close(), closeSkills()]);
     keyring?.close();
     account.close();
     throw error;
