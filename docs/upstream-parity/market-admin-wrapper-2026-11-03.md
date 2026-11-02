@@ -42,6 +42,8 @@ pluginId 使用实际存储 `c` + 24 位小写字母数字；release/account 使
 
 必须核对 current 的 release.json 为干净发布、Node 22、真实 40 位 sourceCommit，manifest 本身的 SHA 与 root 批准记录匹配；entry/bundle SHA 与该清单一致，已安装 root CLI 副本与 bundle SHA 相同。**不从管理员可写的发布目录直接执行 Node 代码**：即使校验成功，检查后替换仍可能绕过；固定 root 拥有的 CLI 副本用于消除这条路径。current 切换到未批准发布时关闭管理入口，不能自动相信新 manifest 的自报散列。
 
+维护影响：**每次 current 更新（包括只改其他云模块的版本），原批准记录都会使全部九个管理动作关闭，包含 pending/inspect**。发布流程需在管理员批准后安装对应 root CLI 副本、更新精确 release/commit/manifest SHA 批准记录，并确认服务实际运行该版，才能恢复管理通道。任一步尚未匹配时保持关闭，不自动更新批准、不执行发布目录副本、不回退旧 CLI。此限制只影响委派管理入口，不会由 wrapper 停止正常云服务或修改市场状态。回滚 current 同样需明确匹配的批准记录与数据兼容性审阅；不能用恢复旧批准记录绕过业务恢复边界。
+
 wrapper 实/有效 UID/GID 必须为 olume，sudo 发起者为 olume-admin；固定目录逐层拒绝可写上级、符号链接/硬链接与不符属主。data/socket 由 olume 拥有，market 目录 0700、socket 0600。子进程清空环境，固定 cwd，无 shell，无 NODE_OPTIONS/LD/PYTHON/OLUME 覆盖。已验证 JSON 从匿名私有临时文件作为子进程 stdin 传给固定 `/dev/stdin` 参数，不接收任意命令文件路径。
 
 此外通过固定 `systemctl show olume-cloud.service` 核对 active/running，使用 `/proc/<MainPID>/{cwd,exe,status}` 确认当前在线进程确实运行已批准发布、固定 Node 与 olume UID/GID；输入结束后再次 preflight，避免输入期间切版。wrapper 不启动/停止服务。数据目录依据 `docs/alicloud-deployment-2026-11-02.md:44` 和 runtime 的 `path.join(config.dataDirectory, 'plugin-market')`；总控已更正早先 HOME 根路径口误，本候选没有读取实际 `.env`。
