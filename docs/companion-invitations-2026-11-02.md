@@ -22,7 +22,7 @@ C 专项，分支 codex/cloud-invitations，基于执行候选 3c3795d1b29d9d2ce
 
 默认按新版响应发长期可复用链接；配置到期策略用于有限期单次链接。能力口令用每库随机密钥和随机邀请ID派生，持久记录仅摘要/ID；回执不保存明文token。密钥与JSON同属0600私有目录，完整备份是恢复条件。邀请最多100条/群，成员上限沿用现有7人；容量不足明确失败。
 
-页面路径由C提供可复用handler并单独验收，统一根宿主路由归总控；客户端品牌scheme接入归D/总控，不能把模块的loopback页面当线上入口已经修好。
+页面路径由C提供可复用handler并单独验收，统一根宿主集成/发布归总控；客户端品牌scheme接入归D/总控，不能把模块的loopback页面当线上入口已经修好。
 
 ## 本批实际实施矩阵
 
@@ -34,7 +34,7 @@ C 专项，分支 codex/cloud-invitations，基于执行候选 3c3795d1b29d9d2ce
 | 私有附件授权与撤回 | objects.ts跨账户只读已经发布到同一房间的sealed媒体；上传/封存必须仍归上传账户；票据和上传绑定成员accessRevision | adapted-port；双向媒体、未发布草稿、跨账户写、移除/再加入后旧GET/PUT票据和旧prepare回执均测试 |
 | WS scope/恢复 | room事件继续用room宿主游标，个人actor scope收到本账户通知；每次推送重验成员；移除后终止旧连接 | adapted-port；共享成员独立两个scope、注销/移除、陌生账户原错误语义均回归 |
 | JSON持久化/口令幂等 | state.ts验证region-owner关系、外部human身份、全局Actor/邀请ID唯一、HMAC摘要一致性；invitationSecret随机32bytes，token不进入明文回执 | adapted-port；重启恢复与篡改归属拒绝启动，不覆盖损坏快照 |
-| chat-invite/join公开页 | invitationPage.ts / invitation-page.test.ts；严格fragment、无外部资源、no-store/no-referrer/CSP hash；仅明确点击复制口令，应用中预览后接受 | adapted-port；页面源码未公开，采用手动转交合同；根宿主未接线、未宣称线上已修 |
+| chat-invite/join公开页 | invitationPage.ts / invitation-page.test.ts；严格fragment、无外部资源、no-store/no-referrer/CSP hash；仅明确点击复制口令，应用中预览后接受 | adapted-port；页面源码未公开，采用手动转交合同；根候选尚未整合发布、未宣称线上已修 |
 | 外部伙伴、chat/tools预授权与非主人分工；入群系统事件和欢迎；跨region | 明确拒绝相关调用，保留guestAccess=none | not-started / blocked；本批没有伪造私有协议或放宽owner |
 
 ## 验证命令与结果
@@ -59,7 +59,7 @@ pnpm exec vitest run services/companion-cloud --maxWorkers=2
 2. **intentional-divergence：伙伴保持guestAccess=none。** 原v121默认chat及可选tools均有公开客户端，但真正授权后端不可得。本批不扩大现有owner执行；访客可正常聊天和媒体，显式点名伙伴返回GUEST_ACCESS_DENIED，外部分工返回GUEST_PLANS_UNSUPPORTED。访客不能取消主人执行/计划，也不能通过自己的Bot冒充成员；私人Profile、preferences及direct继续owner隔离。下一批应单独完成chat/tools授权版本、主力领取、撤权停止及真实消费者映射。
 3. **intentional-divergence：群容量沿用7个joined成员，邀请记录最多100条/群；未实现清理管理接口。** 达到限额明确失败；不宣称上游服务限额一致。默认长期可复用；`CompanionCloudOptions.invitations.lifetimeMs`可选正整数时发有限期单次链接，既有记录不因配置改变而重写。
 4. **intentional-divergence：邀请发行人的权限版本绑定。** 降权/离群/停用使其旧链接不可用，重新升权不会恢复旧权限版本的链接。明确撤销永不复活，且不移除已加入成员。已移除真人可通过仍有效的长期链接再次明确接受；旧operationId不能重新加入，封禁时任何接受均失败。
-5. **根接入仅一条公共路由**：统一宿主把精确 `/chat-invite/join` 交给 `companionCloud.handleHttp`；现有 `/v1` 和对象路由不新增根鉴权合同。页面不使用品牌scheme，复制口令兼容原“输入邀请链接…”入口；自动唤起/已安装应用探测/手机加入UI仍未实现。C未修改根runtime，线上缺路由仍需总控关闭。
+5. **根集成复验一条公共路由**：只读核对当前总控 `services/runtime.ts`，`beforeHandle` 已遍历 deviceLink/companions，精确 `/chat-invite/join` 可由本模块接手，无需新增根鉴权合同。整合后仍须由总控验证发布产物和反代可达。页面不使用品牌scheme，复制口令兼容原“输入邀请链接…”入口；自动唤起/已安装应用探测/手机加入UI仍未实现。C未修改根runtime，未验证部署；线上缺路由仍需总控在集成发布后关闭。
 6. JSON版本仍兼容旧数据，但包含foreignOwner成员的新快照不能交给旧binary；回退需恢复发布前一致快照，含对象目录及邀请密钥。内存媒体票据重启即失效，新票据重新鉴权；已传输字节不可撤回。
 7. macOS上的Node22 loopback已运行；Windows/Linux只核对Node标准crypto/fs/path/HTTP，无新增Shell/图标/二进制依赖，未运行其CI/安装包。没有真实Electron/手机、原生深链、模型、付费接口、IM或生产验收。私有后端和公开落地页源码仍不可读。
 
@@ -67,3 +67,5 @@ pnpm exec vitest run services/companion-cloud --maxWorkers=2
 
 2026-11-02：增加同区域真人群邀请、精确撤销与有限期策略、JSON成员归属、共享房间访问/通知、媒体发布授权和成员版本票据；补手动口令转交页和原Desktop/Mobile消费者互通。仅C目录与本报告。完整跨账户伙伴云仍部分完成。
 
+
+code-simplifier：功能DCO提交 `457bc15a57100b2711dd00a8b36e464ba2e3540b` 后，独立抽出共享成员通知，明确当前/旧成员列表并去掉多余类型断言；邀请有效性分成发行人权限与单次使用状态，去除未使用别名。未改测试或行为。整理后TypeScript与同一 **17文件99项** 全部通过，日志 `.codex-audit/invitations-simplifier.log`。

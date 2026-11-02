@@ -174,6 +174,42 @@ export function createModel(
       ...object(data),
     });
   }
+  /** 房间事件使用宿主游标，成员账户只收到自己的 actor scope 通知。 */
+  function notifySharedMembers(state: State, previous: State) {
+    for (const [key, host] of Object.entries(state.owners)) {
+      const before = previous.owners[key];
+      const changedRooms = new Set(
+        host.changes
+          .filter(
+            (c) =>
+              Number(c.seq) > (before?.seq ?? 0) &&
+              c.scope.startsWith("conversation:"),
+          )
+          .map((c) => c.scope.slice(13)),
+      );
+      for (const id of changedRooms) {
+        const current = room(host, id);
+        if (current.kind !== "group") continue;
+        const oldRoom = before?.rooms.find((r) => r.id === id);
+        const oldMembers = oldRoom?.kind === "group" ? oldRoom.members : [];
+        for (const member of current.members) {
+          if (!member.foreignOwner) continue;
+          const justRemoved = oldMembers.some(
+            (old) => old.actorId === member.actorId && old.state === "joined",
+          );
+          if (member.state !== "joined" && !justRemoved) continue;
+          const account = state.owners[member.foreignOwner]!;
+          event(
+            account,
+            `actor:${account.human.id}`,
+            "conversation.changed",
+            id,
+            { conversationId: id },
+          );
+        }
+      }
+    }
+  }
   function write<T>(
     ctx: Context,
     action: (o: Owner, a: Actor, state: State) => T,
@@ -181,44 +217,7 @@ export function createModel(
     const value = store.transaction((s) => {
       const o = owner(s, ctx.principal);
       const result = action(o, actor(o, ctx.actorId), s);
-      // 房间事件留在宿主游标；共享成员只收到自己 actor scope 下的房间变更提示。
-      for (const [key, host] of Object.entries(s.owners)) {
-        const previous = store.read().owners[key]?.seq ?? 0;
-        const changedRooms = new Set(
-          host.changes
-            .filter(
-              (c) =>
-                Number(c.seq) > previous && c.scope.startsWith("conversation:"),
-            )
-            .map((c) => c.scope.slice(13)),
-        );
-        for (const id of changedRooms) {
-          const r = room(host, id);
-          if (r.kind !== "group") continue;
-          for (const m of r.members)
-            if (
-              m.foreignOwner &&
-              (m.state === "joined" ||
-                (
-                  store
-                    .read()
-                    .owners[key]?.rooms.find((old) => old.id === id) as
-                    GroupRoom | undefined
-                )?.members?.some(
-                  (old) => old.actorId === m.actorId && old.state === "joined",
-                ))
-            ) {
-              const memberOwner = s.owners[m.foreignOwner]!;
-              event(
-                memberOwner,
-                `actor:${memberOwner.human.id}`,
-                "conversation.changed",
-                id,
-                { conversationId: id },
-              );
-            }
-        }
-      }
+      notifySharedMembers(s, store.read());
       for (const record of Object.values(s.owners))
         requireValue(
           Buffer.byteLength(JSON.stringify(record)) <= 8 * 1024 * 1024,
@@ -641,7 +640,6 @@ export function createModel(
     const state = store.read();
     const caller = owner(state, ctx.principal);
     const requester = actor(caller, ctx.actorId);
-    const o = caller;
     const parts = route.split("/").filter(Boolean);
     if (route === "/conversations" && method === "GET") {
       const limit = Number(query.get("limit") ?? 100);
