@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from '@/lib/toast';
 import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { __resetTabGroupsForTest, getTabGroup } from '../../tabGroups';
 
@@ -77,6 +78,17 @@ describe('side chat task entry', () => {
     expect(mocks.save.mock.invocationCallOrder[0]).toBeLessThan(open.mock.invocationCallOrder[0]);
     expect(mocks.tabs).toContainEqual(expect.objectContaining({ state: { sessionId: 'child', deviceId: null } }));
     expect(mocks.reveal).toHaveBeenCalledExactlyOnceWith('close', { sessionId: 'child', animate: false });
+  });
+
+  // unit：分叉失败应显示可操作原因，未知远程码不能泄露诊断正文；原测试只覆盖创建成功。
+  it.each([
+    ['REMOTE_AGENT_FORK_FAILED', 'chat.remoteError.REMOTE_AGENT_FORK_FAILED'],
+    ['REMOTE_AGENT_FUTURE_CODE', 'chat.sideChat.failed'],
+  ])('分叉失败 %s 显示对应提示且不创建侧栏入口', async (code, messageKey) => {
+    mocks.create.mockRejectedValueOnce(new Error(`[${code}] /private/diagnostic`));
+    expect(await openSideChatTab('parent')).toBe(false);
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(messageKey);
+    expect(mocks.add).not.toHaveBeenCalled();
   });
 
   it('pins the remote child before exposing its quote and editor', async () => {
