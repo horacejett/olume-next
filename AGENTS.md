@@ -11,6 +11,7 @@
 - A 独占 apps/account-service 和其部署产物；B 独占 services/device-link 及新 packages/device-link-relay；C 独占 services/companion-cloud；总控维护根版本、锁文件、服务宿主、services/cloud-contract.ts 与公共文档。各自工作树，提交串行整合，不覆盖其他分支。
 - 共享任务只能路由已授权单任务scope，不能据此授予整机远控或普通账户媒体。runtime库的sharedTasks默认关闭，统一server在完成同版发布/冷恢复验收后显式启用；任务关闭、host会话撤销或账户代次变化后，旧成员/邀请码/媒体票据不能复活。已发字节不可追回；正式开启必须有真实入口与同版冷恢复证据。
 - 框架沿用 Node 22、pnpm、TypeScript 和既有库。依赖优先复用锁定版本；新依赖先核验来源和版本。原协议包内部 @cindy 名称保留以维持兼容，许可证/NOTICE/来源必须可追溯。
+- 公共ModelRegistry与账户模型合同分开：匿名/api/model-catalog/catalog的registrySchemaVersion=6/5只发布静态非秘密数据；/api/model-access/models仍schemaVersion=5，凭据/成员资格不得由公共目录推断。固定快照同revision不可悄悄换内容，V5必须原投影；旧私有冻结版本缺证据须明示缺口。
 - 服务端按已核验的公开客户端合同实现；记录路径、请求/响应、错误、状态/重连及测试映射。未知行为标缺口，不编造成功或 capabilities。不能声称从客户端还原了私有后端实现。
 - 默认模块化单实例服务，业务服务注入 CloudAuthenticate；每次验证签名、issuer、audience、区域、会话归属与撤销。不能仅 decode JWT，不能由请求自报 owner。WebSocket 要验证绑定设备及持续会话有效性。
 - 单实例持久目录在仓库外；合成验证用临时目录、loopback 和假网关。不读取实际 .env、生产凭据、旧数据或已登录演示资料。机密不得入 Git/日志，上传对象必须 owner 隔离、限额且可回收。

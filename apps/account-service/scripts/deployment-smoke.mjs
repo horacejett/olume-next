@@ -389,6 +389,21 @@ try {
     const devices = await request("/api/device-link/devices", first.accessToken);
     assert.equal(devices.status, 200);
     assert.deepEqual((await devices.json()).devices, []);
+    // 匿名公共目录与账户模型接口分离，真实编译宿主必须包含完整V6和精确V5投影。
+    const publicCatalogPath = "/api/model-catalog/catalog?registryMedia=1&registryLocalRuntimes=1&registrySchemaVersion=";
+    const catalogV6Response = await request(publicCatalogPath + "6", "");
+    assert.equal(catalogV6Response.status, 200);
+    const catalogV6 = await catalogV6Response.json();
+    const catalogV5Response = await request(publicCatalogPath + "5", "");
+    assert.equal(catalogV5Response.status, 200);
+    const catalogV5 = await catalogV5Response.json();
+    assert.equal(catalogV6.modelRegistry.schemaVersion, 6);
+    assert.equal(catalogV5.modelRegistry.schemaVersion, 5);
+    assert.equal(catalogV6.modelRegistry.updatedAt, catalogV5.modelRegistry.updatedAt);
+    assert.ok(catalogV6.modelRegistry.interfaceProfiles.length > 0);
+    assert.equal(catalogV5.modelRegistry.interfaceProfiles, undefined);
+    assert.equal((await request("/api/model-access/models?schemaVersion=5", "")).status, 401);
+
     const profile = await request("/v1/me", first.accessToken);
     assert.equal(profile.status, 200);
     const currentProfile = await profile.json();
@@ -748,7 +763,7 @@ try {
         "backup-restore",
         "active-shutdown",
         "redaction",
-        ...(cloud ? ["cloud-identity", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "group-member-profile-and-avatar-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
+        ...(cloud ? ["cloud-identity", "public-registry-v6-and-v5", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "group-member-profile-and-avatar-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
       ],
     }),
   );
