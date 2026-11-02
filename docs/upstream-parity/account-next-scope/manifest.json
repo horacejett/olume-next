@@ -1,0 +1,88 @@
+{
+  "reviewedCommit": "aadb8983c217b9f3194b6151efa3e4d8cd6f6d35",
+  "reviewMode": "read-only-source-assessment",
+  "authPackageUpstreamCommit": "6e12261af3121a1fc8f56a23481f3b99bb32787c",
+  "connectionConsumerUpstreamCommit": "727afb1ad6902176e2ec55254154b900c489a998",
+  "license": "Apache-2.0",
+  "implementationStarted": false,
+  "newTestsRun": false,
+  "productionChanged": false,
+  "files": [
+    {
+      "path": "apps/account-service/src/account-bootstrap.ts",
+      "sha256": "043c2289e54eda3b3a80c0c5f1819352088a9cbc567224daae8c35f2d2f2dc6e"
+    },
+    {
+      "path": "apps/account-service/src/account-lifecycle.ts",
+      "sha256": "1d05ff9d8028678fd2b2705d5483fe0180ab2b17e8a83213487ff735f32e0dc1"
+    },
+    {
+      "path": "apps/account-service/src/passwords.ts",
+      "sha256": "63068dcc3118c8f348b2b2b40ada60ca1c8eae69e0f985936765e56e97164ca1"
+    },
+    {
+      "path": "apps/account-service/src/account-security.ts",
+      "sha256": "83ed5690e31b8d82a4b42e07063403c56cc115afd3b9adbda72437a0130fa754"
+    },
+    {
+      "path": "apps/account-service/src/account-security-restore.ts",
+      "sha256": "f3ddc107d4114f0558892a71b41402429179b88fc0c542c4b74db535f5f7e8a3"
+    },
+    {
+      "path": "apps/account-service/src/account-status.ts",
+      "sha256": "40c3dc054cf9bfaaf89b350c76c7ff2f107a9e687a9d34f9f5289905a38333aa"
+    },
+    {
+      "path": "apps/account-service/src/sessions.ts",
+      "sha256": "c64d7d7ad009ae14e829a9d94238231b4f6930f22d75ed3536b6b432653a4eda"
+    },
+    {
+      "path": "apps/account-service/src/service.ts",
+      "sha256": "c92a1cf57c7c89699ef373e2b3738276b623623ca5f2740ddd17e40e1cbcc2c3"
+    },
+    {
+      "path": "apps/account-service/src/login-page.ts",
+      "sha256": "d76429d1cd2ec49bbbee198175aea7157d7ee36671abf3c9c1affebb3e5ab77c"
+    },
+    {
+      "path": "apps/account-service/src/contracts.ts",
+      "sha256": "49b32efe6c2ecde4f41d59eb673abb057386df6c3f9aa626484d95edf9d10840"
+    },
+    {
+      "path": "apps/account-service/src/state-schema.ts",
+      "sha256": "dc64dc529db22f2ecc7882a5f379fda7ca2fbe5a70062848437cee331ecdd378"
+    },
+    {
+      "path": "apps/account-service/src/connection-tokens.ts",
+      "sha256": "5b1d8109bb0993cdf400f1aed0631bbf04121ee98023d3d92a0f5fc142028512"
+    },
+    {
+      "path": "services/runtime.ts",
+      "sha256": "4c3946269d5777620b9cd66fe377cff3923892fa090c195cbc5c74037a97f283"
+    },
+    {
+      "path": "services/cloud-contract.ts",
+      "sha256": "59a19ca602393013cf62cc7733dffd63a9308c5c25cfb38f649b8ed0ecceb91b"
+    },
+    {
+      "path": "scripts/full-backup.mjs",
+      "sha256": "5a4a2e7c4893545a24f97ff6691a6fbf94c48c27f79c93ee97a1acf1e2cec529"
+    },
+    {
+      "path": "packages/auth-client/src/types.ts",
+      "sha256": "e39c6aafdf5636ee1e148133275bf3875e36c32902f2983a63b9f08032e97eef"
+    },
+    {
+      "path": "packages/auth-client/src/client.ts",
+      "sha256": "5911d64cb1b85d8b0e0c6839478e1983f9b0606a08abe1f40f0b04847235d6b6"
+    },
+    {
+      "path": "deploy/alicloud/olume-account-admin.py",
+      "sha256": "31cb7e62ced870031c168fb55990b892ec3a66553d1a96562d678d1a7f374207"
+    },
+    {
+      "path": "deploy/alicloud/olume-account-admin.sudoers.example",
+      "sha256": "55182c35d22805687ba4c66f1f2f8c628acb329c9fdbeb2082c6dd2266f80d21"
+    }
+  ]
+}
