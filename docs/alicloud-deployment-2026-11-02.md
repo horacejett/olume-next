@@ -112,3 +112,14 @@ clean `4348732580c038f4d67a134da98449c614af8559`（0.1.9 / 账户0.0.17）70文�
 真实HTTPS合成canary通过：独立密码、mobile PKCE合同、资料、refresh/logout、未配置模型503、Nginx WSS及设备撤销，新增1MiB预签名PUT、Range206、HEAD长度和DELETE。临时媒体已删除、临时device已移除。公网健康与TLS正常；未启动Electron/手机、模型/ASR/IM。群聊部署的行为证据仍为同产物Linux合成链，不冒充实机聊天演示。
 
 TURN公网TCP3478/5349复查仍超时，issuer保持false；旧生产未动。APNs、讨论/分工与桌面直连新候选留下一批；0.1.9尚不等于完整上游云对齐。
+
+
+## 21:03 0.1.10 实际启用
+
+clean `e13e79dc2d465243d661ed3f1d0ac796664c0633`（服务0.1.10 / 账户0.0.18）70文件发布包已精确同步GitHub。同一产物在macOS与Ubuntu的独立发布smoke通过，包含proposed分工卡/计划、群消息和中继附件全冷备恢复；Ubuntu合成演练由olume-admin运行，正式服务仍为olume。
+
+受限管理入口完成stop → olume固定冷备create/verify → activate-cloud。升级前档案 `cold-20261102T130153Z-2c6ab3029773411c8ee989041c4eb990`（5文件1929字节）保存0.1.9状态；current切到 `/opt/olume-cloud/releases/0.1.10-e13e79dc2`，状态active/running。未恢复宽sudo、未修改旧生产。
+
+公网HTTPS/WSS复验通过：密码与mobile PKCE合同、资料、刷新/退出、未配置模型明确503、设备移除撤销、1MiB媒体PUT/Range/HEAD/删除。另核实 `/v1/me` 声明groupSingleSpeaker=1，WSS hello未声明notify。临时设备和媒体已清理；没有在真实账户建立测试群或调用模型。
+
+讨论/分工的行为证据为真实账户合同下的本地集成与同SHA Linux合成发布演练；不是Electron/手机交互验收。APNs源码与加密注册已接入，但主机没有推送配置/Apple凭据，仍关闭；TURN issuer仍false，公网转发待验。账户create/revoke CLI在产物中，主机固定管理入口尚未授权这两项，不能冒称可直接运维开通。
