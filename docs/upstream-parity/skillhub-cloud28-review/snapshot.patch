@@ -1,0 +1,605 @@
+diff --git a/apps/account-service/package.json b/apps/account-service/package.json
+index 014da8d43..588b2df52 100644
+--- a/apps/account-service/package.json
++++ b/apps/account-service/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "@olume/account-service",
+-  "version": "0.0.27",
++  "version": "0.0.28",
+   "private": true,
+   "type": "module",
+   "license": "Apache-2.0",
+diff --git a/apps/account-service/scripts/build-release.mjs b/apps/account-service/scripts/build-release.mjs
+index 2a81a82d8..6a6006432 100644
+--- a/apps/account-service/scripts/build-release.mjs
++++ b/apps/account-service/scripts/build-release.mjs
+@@ -39,6 +39,7 @@ export async function buildRelease(destination, { cloud = false } = {}) {
+       ...(cloud ? {
+         "cloud-server": "services/server.ts", "identity-keys-cli": "services/device-link/identity-keys/cli.ts",
+         "market-review-cli": "services/plugin-market/review-cli.ts",
++        "skillhub-review-cli": "services/skillhub-cloud/review-cli.ts",
+       } : {}),
+     },
+     outdir: source,
+@@ -132,6 +133,8 @@ export async function buildRelease(destination, { cloud = false } = {}) {
+     'import "./apps/account-service/src/identity-keys-cli.mjs";\n');
+   if (cloud) await writeFile(path.join(output, "market-review.mjs"),
+     'import "./apps/account-service/src/market-review-cli.mjs";\n');
++  if (cloud) await writeFile(path.join(output, "skillhub-review.mjs"),
++    'import "./apps/account-service/src/skillhub-review-cli.mjs";\n');
+   const files = {};
+   async function hashTree(directory) {
+     // 源工作树可能允许同组写入；发布物统一为运行用户可读、非拥有者不可写。
+diff --git a/apps/account-service/scripts/deployment-smoke.mjs b/apps/account-service/scripts/deployment-smoke.mjs
+index 8e895bb2e..ca846b713 100644
+--- a/apps/account-service/scripts/deployment-smoke.mjs
++++ b/apps/account-service/scripts/deployment-smoke.mjs
+@@ -15,6 +15,7 @@ import { prepareSharedTaskRecovery, verifySharedTaskRecovery } from "./deploymen
+ import { prepareOwnershipRecovery, verifyOwnershipRecovery } from "./deployment-group-ownership-smoke.mjs";
+ import { securityInitialPassword, prepareAccountSecurityRecovery, verifyAccountSecurityRecovery } from "./deployment-account-security-smoke.mjs";
+ import { prepareSharedPlanRecovery, verifySharedPlanRecovery } from "./deployment-shared-plan-smoke.mjs";
++import { prepareSkillHubRecovery, verifySkillHubRecovery } from "./deployment-skillhub-smoke.mjs";
+ import { preparePluginMarketRecovery, verifyPluginMarketRecovery } from "../../../services/plugin-market/deployment-smoke.mjs";
+ 
+ // 统一宿主复用同一套真实产物演练；额外核对业务模块使用账户颁发的身份。
+@@ -686,6 +687,9 @@ try {
+     await verifyBrokerDisabled(request, marketOwner.accessToken);
+     const savedMarket = await preparePluginMarketRecovery({ fetch, request, origin,
+       token: marketOwner.accessToken, dataDir: path.join(data, "plugin-market"), releaseDir: release, secrets });
++    step = "skillhub-release-entry";
++    const savedSkills = await prepareSkillHubRecovery({ fetch, request, origin, token: marketOwner.accessToken,
++      dataDir: path.join(data, "skillhub"), releaseDir: release, secrets });
+     await stop(running);
+     step = "full-cold-backup-restore";
+     const key = randomBytes(32).toString("hex");
+@@ -730,6 +734,8 @@ try {
+     step = "plugin-market-cold-recovery";
+     await verifyPluginMarketRecovery({ saved: savedMarket, fetch, request, origin,
+       token: recoveredLogin.accessToken, secrets });
++    step = "skillhub-cold-recovery";
++    await verifySkillHubRecovery({ saved: savedSkills, fetch, request, origin, token: recoveredLogin.accessToken, secrets });
+     step = "group-cold-recovery";
+     const groupRestored = await (await request(`/v1/conversations/${cloudArtifacts.groupId}/snapshot`, recoveredLogin.accessToken)).json();
+     assert.equal(groupRestored.room.kind, "group");
+@@ -816,7 +822,7 @@ try {
+         "backup-restore",
+         "active-shutdown",
+         "redaction",
+-        ...(cloud ? ["plugin-market-upload-review-list-download-and-cold-recovery", "oauth-broker-disabled-after-cold-recovery"] : []),
++        ...(cloud ? ["plugin-market-upload-review-list-download-and-cold-recovery", "oauth-broker-disabled-after-cold-recovery", "skillhub-publish-review-download-and-cold-recovery"] : []),
+         ...(cloud ? ["cloud-identity", "public-registry-v6-and-v5", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "group-member-profile-and-avatar-recovery", "group-ownership-external-bot-and-cold-recovery", "shared-plan-authority-and-cold-recovery", "account-password-session-and-cold-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
+       ],
+     }),
+diff --git a/apps/account-service/src/sessions.ts b/apps/account-service/src/sessions.ts
+index 623442f90..a7313c615 100644
+--- a/apps/account-service/src/sessions.ts
++++ b/apps/account-service/src/sessions.ts
+@@ -137,6 +137,13 @@ export function createSessions(options: {
+ 
+   return {
+     isSessionActiveSync,
++    /** 当前会话绑定的最小会员身份；不向业务模块暴露账户正本。 */
++    readMembership(actor: CloudPrincipal): Pick<AccountRecord['membership'], 'id' | 'kind'> {
++      const state = store.read();
++      const session = requireActor(state, actor);
++      const membership = state.accounts[session.accountId].membership;
++      return { id: membership.id, kind: membership.kind };
++    },
+     /** 仅会员公开字段；subject来自membership.id，绝不是内部ownerId或请求自报。 */
+     readIdentityCardProfile(actor: CloudPrincipal): IdentityCardProfile {
+       const state = store.read();
+diff --git a/package.json b/package.json
+index c0987f7ee..81d66d374 100644
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "olume-cloud",
+-  "version": "0.1.27",
++  "version": "0.1.28",
+   "private": true,
+   "type": "module",
+   "description": "OLUME 独立云服务",
+diff --git a/scripts/full-backup.mjs b/scripts/full-backup.mjs
+index 5cb98b498..3dd787895 100644
+--- a/scripts/full-backup.mjs
++++ b/scripts/full-backup.mjs
+@@ -13,16 +13,18 @@ const FORMAT = 'olume-cloud-cold-backup-v1';
+ const MANIFEST_AAD = Buffer.from(FORMAT + ':manifest');
+ const MAX_MANIFEST = 16 * 1024 * 1024;
+ const MAX_BYTES = 64 * 1024 ** 3;
+-const LOCKS = ['service.lock', 'companions/.writer.lock', 'companions/objects/.writer.lock', 'plugin-market/.writer.lock'];
++const LOCKS = ['service.lock', 'companions/.writer.lock', 'companions/objects/.writer.lock', 'plugin-market/.writer.lock', 'skillhub/.writer.lock'];
+ const EXTERNAL_CONFIGS = [
+   { env: 'OLUME_MODEL_CATALOG_FILE', name: 'model-catalog.json' },
+   { env: 'OLUME_TURN_CONFIG_FILE', name: 'turn-issuer.json' },
+   { env: 'OLUME_PUSH_CONFIG_FILE', name: 'push.json' },
+ ];
+ const LAYOUT = ['device-link', 'companions', 'companions/objects', 'companions/objects/bytes'];
++const skillUuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
++const skillTransient = new RegExp(`^skillhub/(?:state\\.json\\.${skillUuid}\\.tmp|objects/${skillUuid}\\.tmp)$`);
+ /** @param {string} name */
+ const transient = (name) => LOCKS.includes(name) || name === 'plugin-market/review.sock' ||
+-  (name.startsWith('plugin-market/') && name.endsWith('.tmp'));
++  (name.startsWith('plugin-market/') && name.endsWith('.tmp')) || name === 'skillhub/review.sock' || skillTransient.test(name);
+ /** @typedef {{path: string, size: number, sha256: string}} Entry */
+ /** @typedef {{format: string, id: string, createdAt: string, release: {version: string, sourceCommit: string}, directories: string[], files: Entry[]}} Manifest */
+ /** @typedef {{path: string, file: string, stamp: string}} Source */
+@@ -254,7 +256,7 @@ async function lockSource(root) {
+     for (const name of LOCKS) {
+       const lock = path.join(root, name);
+       // 兼容尚未使用市场的旧卷；存在目录时仍须取得真实独占锁。
+-      if (name === 'plugin-market/.writer.lock') {
++      if (name === 'plugin-market/.writer.lock' || name === 'skillhub/.writer.lock') {
+         try { await fs.lstat(path.dirname(lock)); }
+         catch (error) { if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') continue; throw error; }
+       }
+@@ -328,9 +330,33 @@ async function verifyBackup(backup, key, complete = true) {
+   }
+   await checkObjectBytes(manifest, backup, key);
+   await checkMarketBytes(manifest, backup, key, env);
++  await checkSkillHubBytes(manifest, backup, key, env);
+   return manifest;
+ }
+ 
++/** @param {Manifest} manifest @param {string} backup @param {Buffer} key @param {NodeJS.ProcessEnv} env */
++async function checkSkillHubBytes(manifest, backup, key, env) {
++  const prefix = 'data/skillhub/';
++  const paths = manifest.files.filter(entry => entry.path.startsWith(prefix)).map(entry => entry.path.slice(prefix.length));
++  if (!paths.includes('state.json')) {
++    requireValue(paths.length === 0, 'SKILLHUB_STATE_MISSING');
++    return;
++  }
++  requireValue(env.OLUME_ACCOUNT_REGION === 'cn' || env.OLUME_ACCOUNT_REGION === 'global', 'INVALID_SKILLHUB_REGION');
++  requireValue(typeof env.OLUME_ACCOUNT_PUBLIC_URL === 'string', 'INVALID_SKILLHUB_AUTHORITY');
++  const { serviceUrl } = await import('../apps/account-service/src/config.ts');
++  const { validateSkillHubBackupInventory, validateSkillHubBackup } = await import('../services/skillhub-cloud/backup.ts');
++  const identity = { authority: serviceUrl(env.OLUME_ACCOUNT_PUBLIC_URL, 'OLUME_ACCOUNT_PUBLIC_URL'), region: env.OLUME_ACCOUNT_REGION };
++  const snapshot = JSON.parse((await smallEntry(manifest, backup, key, prefix + 'state.json', 64 * 1024 ** 2)).toString());
++  validateSkillHubBackupInventory(snapshot, identity, paths);
++  const files = new Set(paths);
++  // 清单和各文件已解密认证；进一步逐包重验 ZIP、CRC、展开限额与 folderHash，不信任自报包摘要。
++  await validateSkillHubBackup(snapshot, identity, async id => {
++    const name = `objects/${id}.zip`;
++    return files.has(name) ? smallEntry(manifest, backup, key, prefix + name, 200 * 1024 ** 2) : null;
++  });
++}
++
+ /** @param {Manifest} manifest @param {string} backup @param {Buffer} key @param {NodeJS.ProcessEnv} env */
+ async function checkMarketBytes(manifest, backup, key, env) {
+   const statePath = 'data/plugin-market/state.json';
+diff --git a/services/companion-cloud/discussions.test.ts b/services/companion-cloud/discussions.test.ts
+index daa3faaaf..db3bf5875 100644
+--- a/services/companion-cloud/discussions.test.ts
++++ b/services/companion-cloud/discussions.test.ts
+@@ -91,7 +91,7 @@ async function finish(
+ test("Given 六位伙伴与单发言能力 When 顺序回答含 NO_REPLY Then 前五位自动、第六位人工继续且重启不续圈", async () => {
+   const h = await harness(undefined, { groupSingleSpeaker: true });
+   expect((await h.call("/me")).data).toMatchObject({
+-    capabilities: { groupSingleSpeaker: 1 },
++    capabilities: { groupSingleSpeaker: 1, groupCancelPlanning: 1 },
+   });
+   expect((await h.call("/me")).data).not.toHaveProperty(
+     "capabilities.groupDiscussionParity",
+diff --git a/services/companion-cloud/groups.test.ts b/services/companion-cloud/groups.test.ts
+index a8e683bc5..0bcb00722 100644
+--- a/services/companion-cloud/groups.test.ts
++++ b/services/companion-cloud/groups.test.ts
+@@ -420,17 +420,24 @@ test("Given 只点名真人或空闲群 When 持续领取 Then 不扩大接收
+   expect((await stat(filename)).mtimeMs).toBe(modified);
+ });
+ 
+-test("Given 延期恢复、取消与归档 When 超时派发或读历史 Then 取消不复活且归档保留已读", async () => {
+-  const h = await harness();
++test.each([false, true])("Given 单发言=%s 的延期请求 When 取消后重启超时领取 Then 不复活且归档保留已读", async (groupSingleSpeaker) => {
++  const h = await harness(undefined, { groupSingleSpeaker });
++  expect((await h.call("/me")).data).toMatchObject({ capabilities: { groupCancelPlanning: 1 } });
+   const { room, bots } = await group(h);
+   const cancelled = await send(h, room, { deferExecution: true });
+-  await h.call(
++  expect((await h.call(
+     `/conversations/${room}/messages/${cancelled.id}/cancel-planning`,
+     "POST",
+     { operationId: "cancel" },
+-  );
++    bots[0],
++  )).status).toBe(403);
++  expect((await h.call(
++    `/conversations/${room}/messages/${cancelled.id}/cancel-planning`,
++    "POST",
++    { operationId: "cancel" },
++  )).status).toBe(200);
+   await h.close();
+-  const restored = await harness(h.root);
++  const restored = await harness(h.root, { groupSingleSpeaker });
+   restored.advance(121000);
+   expect(await claim(restored, bots[0]!)).toBeNull();
+   const deferred = await send(restored, room, { deferExecution: true });
+diff --git a/services/companion-cloud/model.ts b/services/companion-cloud/model.ts
+index b1c866e60..e056855f9 100644
+--- a/services/companion-cloud/model.ts
++++ b/services/companion-cloud/model.ts
+@@ -2009,6 +2009,8 @@ export function createModel(
+           directRoomClaim: true,
+           conversationListStateVersion: 1,
+           groupLifecycleVersion: 1,
++          // 取消挂起与单发言编排独立协商，不能用讨论能力代替。
++          groupCancelPlanning: 1,
+           ...(media ? { groupMemberAvatar: 1 } : {}),
+           ...(singleSpeaker ? { groupSingleSpeaker: 1 } : {}),
+         },
+diff --git a/services/full-backup.test.ts b/services/full-backup.test.ts
+index c35c36f2e..6cbb1dc3a 100644
+--- a/services/full-backup.test.ts
++++ b/services/full-backup.test.ts
+@@ -24,6 +24,7 @@ import { createCloudRuntime } from './runtime.ts';
+ import { createServer } from 'node:http';
+ import { preparePluginMarketRecovery, verifyPluginMarketRecovery } from './plugin-market/deployment-smoke.mjs';
+ import { createMarketModel } from './plugin-market/model.ts';
++import { prepareSkillHubRecovery, verifySkillHubRecovery } from '../apps/account-service/scripts/deployment-skillhub-smoke.mjs';
+ 
+ const execute = promisify(execFile);
+ const repository = fileURLToPath(new URL('../', import.meta.url));
+@@ -43,13 +44,13 @@ afterEach(async () => {
+ });
+ afterAll(async () => { if (releaseRoot) await fs.rm(releaseRoot, { recursive: true, force: true }); });
+ 
+-async function serve(env: NodeJS.ProcessEnv, pluginMarket = false) {
++async function serve(env: NodeJS.ProcessEnv, pluginMarket = false, skillHub = false) {
+   const config = readConfig(env);
+-  const runtime = await createCloudRuntime({ config, pluginMarket, drainTimeoutMs: 100, gateway: createNewApiAdapter({
++  const runtime = await createCloudRuntime({ config, pluginMarket, skillHub, drainTimeoutMs: 100, gateway: createNewApiAdapter({
+     baseUrl: config.gatewayUrl, region: config.region, tokenNamespace: config.tokenNamespace,
+   }) });
+   cleanups.push(() => runtime.close());
+-  runtime.server.listen(pluginMarket ? Number(new URL(config.publicUrl).port) : 0, '127.0.0.1');
++  runtime.server.listen(pluginMarket || skillHub ? Number(new URL(config.publicUrl).port) : 0, '127.0.0.1');
+   await once(runtime.server, 'listening');
+   const address = runtime.server.address();
+   if (!address || typeof address === 'string') throw new Error('合成监听失败');
+@@ -118,9 +119,52 @@ async function fixture(pluginMarket = false, publicUrl?: string) {
+ }
+ async function missing(filename: string) { await expect(fs.access(filename)).rejects.toMatchObject({ code: 'ENOENT' }); }
+ async function sourceUnlocked(data: string) {
+-  for (const name of ['service.lock', 'companions/.writer.lock', 'companions/objects/.writer.lock', 'plugin-market/.writer.lock']) await missing(path.join(data, name));
++  for (const name of ['service.lock', 'companions/.writer.lock', 'companions/objects/.writer.lock', 'plugin-market/.writer.lock', 'skillhub/.writer.lock']) await missing(path.join(data, name));
+ }
+ 
++test('SkillHub 全冷备恢复批准版本和真实字节，拒绝缺对象、未知文件和活跃写锁', async () => {
++  const f = await fixture(true);
++  const active = await serve(f.env, false, true);
++  const token = await active.login();
++  const saved = await prepareSkillHubRecovery({ fetch, request: active.request, origin: active.base,
++    token: token.accessToken, dataDir: path.join(f.data, 'skillhub'), releaseDir: release });
++  await active.runtime.close();
++  const temporary = 'state.json.00000000-0000-0000-0000-000000000000.tmp';
++  await fs.writeFile(path.join(f.data, 'skillhub', temporary), 'SYNTHETIC temporary');
++  await fs.writeFile(path.join(f.data, 'skillhub/review.sock'), 'SYNTHETIC stale socket');
++  await f.create();
++  const checked = await execute(process.execPath, [path.join(release, 'full-backup.mjs'), 'verify',
++    '--backup', f.backup, '--key-file', f.key], { timeout: 15000 });
++  expect(JSON.parse(checked.stdout)).toMatchObject({ status: 'ok' });
++  await f.restore();
++  for (const name of [temporary, 'review.sock', '.writer.lock']) await missing(path.join(f.target, 'data/skillhub', name));
++  const recoveredEnv = parseEnv(await fs.readFile(path.join(f.target, 'config/account.env'), 'utf8'));
++  const recovered = await serve(recoveredEnv, false, true);
++  expect((await recovered.request('/api/me', token.accessToken)).status).toBe(401);
++  const renewed = await recovered.login();
++  await verifySkillHubRecovery({ saved, fetch, request: recovered.request, origin: recovered.base, token: renewed.accessToken });
++  await recovered.runtime.close();
++  const object = path.join(f.data, 'skillhub/objects', saved.uploadId + '.zip');
++  const bytes = await fs.readFile(object);
++  await fs.rm(object);
++  await expect(f.create(path.join(f.root, 'missing-skill-object'))).rejects.toThrow('SKILLHUB_BACKUP_OBJECT_MISSING');
++  await sourceUnlocked(f.data);
++  await fs.writeFile(object, Buffer.alloc(bytes.length));
++  await expect(f.create(path.join(f.root, 'bad-skill-object'))).rejects.toThrow('SKILLHUB_BACKUP_OBJECT_MISMATCH');
++  await sourceUnlocked(f.data);
++  await fs.writeFile(object, bytes);
++  const orphan = path.join(f.data, 'skillhub/objects/orphan.zip');
++  await fs.writeFile(orphan, bytes);
++  await expect(f.create(path.join(f.root, 'orphan-skill-object'))).rejects.toThrow('INVALID_SKILLHUB_BACKUP_PATHS');
++  await fs.rm(orphan);
++  const lock = path.join(f.data, 'skillhub/.writer.lock');
++  await fs.writeFile(lock, 'SYNTHETIC other writer');
++  await expect(f.create(path.join(f.root, 'locked-skillhub'))).rejects.toMatchObject({ code: 'EEXIST' });
++  expect(await fs.readFile(lock, 'utf8')).toBe('SYNTHETIC other writer');
++  await fs.rm(lock);
++  await sourceUnlocked(f.data);
++}, 25000);
++
+ test('完整冷备使用实际审核CLI保留市场回执和对象，排除临时socket，缺字节或市场锁时拒绝', async () => {
+   const f = await fixture(true);
+   const active = await serve(f.env, true);
+diff --git a/services/runtime.test.ts b/services/runtime.test.ts
+index d58e3fcda..81c5638e2 100644
+--- a/services/runtime.test.ts
++++ b/services/runtime.test.ts
+@@ -19,9 +19,9 @@ const cleanup: Array<() => Promise<unknown>> = [];
+ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+ 
+ async function fixture(directory?: string, trustLoopbackProxy = false, turnConfigurationFile?: string,
+-  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker'> = {}) {
++  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker' | 'skillHub'> = {}) {
+   // macOS 的临时目录可能超过 Unix socket 的路径上限；仅市场用例使用私有短目录。
+-  const temporary = push.pluginMarket && process.platform !== 'win32' ? '/tmp' : os.tmpdir();
++  const temporary = (push.pluginMarket || push.skillHub) && process.platform !== 'win32' ? '/tmp' : os.tmpdir();
+   const root = directory ?? await mkdtemp(path.join(temporary, 'olume-cloud-integration-'));
+   if (!directory) cleanup.push(() => rm(root, { recursive: true, force: true }));
+   const env = {
+@@ -182,6 +182,27 @@ test('OAuth broker 跟随统一宿主关闭取消在途操作并释放账户锁'
+   await expect(access(path.join(f.root, 'service.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
+ });
+ 
++test('SkillHub 使用账户正本会员而非 JWT sub，注销后票据失效并关闭审核锁', async () => {
++  const f = await fixture(undefined, false, undefined, { skillHub: true });
++  const pair = await f.login('alice', 'skillhub-owner');
++  const route = '/api/skills-hub/skills/publish/init';
++  expect((await f.request(route, '', { slug: 'runtime-skill' })).status).toBe(401);
++  const initialized = await f.request(route, pair.accessToken, { slug: 'runtime-skill' });
++  expect(initialized.status).toBe(200);
++  const upload = await initialized.json();
++  const claim = JSON.parse(Buffer.from(new URL(upload.uploadUrl).searchParams.get('ticket')!.split('.')[0], 'base64url').toString());
++  expect(claim.membership).toEqual({ id: pair.membership.id, kind: 'personal' });
++  expect(claim.principal.ownerId).not.toBe(pair.membership.id);
++  expect((await f.request('/api/auth/logout', pair.accessToken, {})).status).toBe(200);
++  const url = new URL(upload.uploadUrl);
++  expect((await f.http(url.pathname + url.search, { method: 'PUT', body: 'SYNTHETIC_BYTES' })).status).toBe(403);
++  expect((await f.request('/api/skills-hub/users/published', pair.accessToken)).status).toBe(401);
++  await access(path.join(f.root, 'skillhub/review.sock'));
++  await f.runtime.close();
++  for (const file of ['service.lock', 'skillhub/.writer.lock', 'skillhub/review.sock'])
++    await expect(access(path.join(f.root, file))).rejects.toMatchObject({ code: 'ENOENT' });
++});
++
+ test('统一市场入口使用真实会员身份并跟随会话撤销，关闭时清理审核socket和市场锁', async () => {
+   const f = await fixture(undefined, false, undefined, { pluginMarket: true });
+   const route = '/api/plugin-contributions/preflight?ghostId=runtime-plugin&version=1.0.0';
+diff --git a/services/runtime.ts b/services/runtime.ts
+index d8266df99..1e45f4f69 100644
+--- a/services/runtime.ts
++++ b/services/runtime.ts
+@@ -16,6 +16,7 @@ import { createCompanionCloud } from './companion-cloud/index.ts';
+ import { createPublicModelCatalog } from './model-catalog/index.ts';
+ import { createPluginMarket } from './plugin-market/index.ts';
+ import { createOAuthBroker, type OAuthBrokerOptions } from './oauth-broker/index.ts';
++import { createSkillHub, startSkillHubReviewControl, createSkillHubReviewController } from './skillhub-cloud/index.ts';
+ 
+ export interface CloudRuntimeOptions {
+   config: ReturnType<typeof readConfig>;
+@@ -27,6 +28,8 @@ export interface CloudRuntimeOptions {
+   pluginMarket?: boolean;
+   /** 显式服务商和准入策略；缺省仅提供关闭响应，不启用第三方授权。 */
+   oauthBroker?: Omit<OAuthBrokerOptions, 'authenticate'>;
++  /** 独立个人技能市场；库默认关闭，由统一发布入口显式启用。 */
++  skillHub?: boolean;
+   gateway: GatewayAdapter;
+   /** 由宿主显式提供的仓库外文件；缺省不启用 TURN。 */
+   turnConfigurationFile?: string;
+@@ -39,7 +42,7 @@ export interface CloudRuntimeOptions {
+ }
+ 
+ /** 同一实例锁、身份库与监听端口；模块保持自己的合同和存储边界。 */
+-export async function createCloudRuntime({ config, gateway, identityCards, sharedTasks, pluginMarket, oauthBroker, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
++export async function createCloudRuntime({ config, gateway, identityCards, sharedTasks, pluginMarket, oauthBroker, skillHub, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
+   const turn = readTurnConfiguration(turnConfigurationFile);
+   const push = readPushConfiguration(pushConfigurationFile);
+   const account = openFileStore(config.dataDirectory, config.storageKey, config);
+@@ -48,6 +51,12 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
+   let companions: ReturnType<typeof createCompanionCloud> | undefined;
+   let market: ReturnType<typeof createPluginMarket> | undefined;
+   let broker: ReturnType<typeof createOAuthBroker> | undefined;
++  let skills: ReturnType<typeof createSkillHub> | undefined;
++  let skillReview: Awaited<ReturnType<typeof startSkillHubReviewControl>> | undefined;
++  async function closeSkills() {
++    try { await skillReview?.close(); }
++    finally { await skills?.close(); }
++  }
+   try {
+     const sessions = createSessions({ ...config, store: account.store, issuer: config.publicUrl });
+     const authenticate = createCloudAuthenticate(sessions);
+@@ -116,6 +125,16 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
+       });
+       await market.startReviewControl();
+     }
++    if (skillHub) {
++      const dataDir = path.join(config.dataDirectory, 'skillhub');
++      skills = createSkillHub({
++        dataDir, region: config.region, authority: config.publicUrl, publicBaseUrl: config.publicUrl,
++        authenticate, readAccountProfile: createCloudReadAccountProfile(sessions),
++        readMembership: async principal => sessions.readMembership(principal),
++        allowLoopbackHttp: new URL(config.publicUrl).protocol === 'http:',
++      });
++      skillReview = await startSkillHubReviewControl(dataDir, createSkillHubReviewController(skills.repository));
++    }
+     const modelCatalog = createPublicModelCatalog();
+     const shutdown = new AbortController();
+     const upgradeSockets = new Set<Duplex>();
+@@ -128,7 +147,8 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
+         milliseconds: 300_000,
+         matches: (request) => request.method === 'PUT' &&
+           ((request.url ?? '').startsWith('/api/device-link/relay/blob/') ||
+-            (Boolean(market) && ['/api/plugin-uploads', '/dev-local/member-upload'].includes((request.url ?? '').split('?')[0]))),
++            (Boolean(market) && ['/api/plugin-uploads', '/dev-local/member-upload'].includes((request.url ?? '').split('?')[0])) ||
++            (Boolean(skills) && (request.url ?? '').startsWith('/api/skills-hub/uploads/'))),
+       },
+       handle: createAccountService({ ...config, store: account.store, gateway, identityCards: cards }),
+       async beforeHandle(request, response) {
+@@ -140,6 +160,7 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
+         if (modelCatalog.handleHttp(request, response)) return true;
+         if (market && await market.handle(request, response)) return true;
+         if (broker && await broker.handle(request, response)) return true;
++        if (skills && await skills.handle(request, response)) return true;
+         for (const module of modules) if (await module.handleHttp(request, response)) return true;
+         return false;
+       },
+@@ -173,7 +194,7 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
+         }, drainTimeoutMs);
+         timeout.unref();
+         try {
+-          const results = await Promise.allSettled([...modules.map((module) => module.close()), market?.close(), broker?.close(), httpClosed]);
++          const results = await Promise.allSettled([...modules.map((module) => module.close()), market?.close(), broker?.close(), closeSkills(), httpClosed]);
+           if (results.some((result) => result.status === 'rejected')) throw new Error('云服务关闭未完成');
+         } finally {
+           clearTimeout(timeout);
+@@ -188,7 +209,7 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
+     }
+     return { server, close };
+   } catch (error) {
+-    await Promise.allSettled([deviceLink?.close(), companions?.close(), market?.close(), broker?.close()]);
++    await Promise.allSettled([deviceLink?.close(), companions?.close(), market?.close(), broker?.close(), closeSkills()]);
+     keyring?.close();
+     account.close();
+     throw error;
+diff --git a/services/server.ts b/services/server.ts
+index 46f97e051..67752a1d6 100644
+--- a/services/server.ts
++++ b/services/server.ts
+@@ -9,6 +9,7 @@ async function main(): Promise<void> {
+     // 统一发布入口显式开放单任务协作；鉴权、范围和恢复撤销由宿主统一处理。
+     sharedTasks: true,
+     pluginMarket: true,
++    skillHub: true,
+     turnConfigurationFile: process.env.OLUME_TURN_CONFIG_FILE,
+     pushConfigurationFile: process.env.OLUME_PUSH_CONFIG_FILE,
+     gateway: createNewApiAdapter({
+diff --git a/apps/account-service/scripts/deployment-skillhub-smoke.d.mts b/apps/account-service/scripts/deployment-skillhub-smoke.d.mts
+new file mode 100644
+--- /dev/null
++++ b/apps/account-service/scripts/deployment-skillhub-smoke.d.mts
+@@ -0,0 +1,25 @@
++interface SkillHubRecoveryContext {
++  fetch: typeof globalThis.fetch;
++  request: (route: string, token: string, body?: unknown) => Promise<Response>;
++  origin: string;
++  token: string;
++  secrets?: string[];
++}
++interface SkillHubRecoveryRecord {
++  slug: string;
++  version: string;
++  uploadId: string;
++  releaseId: string;
++  membershipId: string;
++  sha256: string;
++  sizeBytes: number;
++  oldUploadUrl: string;
++  oldDownloadUrl: string;
++}
++export function prepareSkillHubRecovery(context: SkillHubRecoveryContext & {
++  dataDir: string;
++  releaseDir: string;
++}): Promise<SkillHubRecoveryRecord>;
++export function verifySkillHubRecovery(context: SkillHubRecoveryContext & {
++  saved: SkillHubRecoveryRecord;
++}): Promise<Pick<SkillHubRecoveryRecord, 'slug' | 'releaseId' | 'sha256'>>;
+diff --git a/apps/account-service/scripts/deployment-skillhub-smoke.mjs b/apps/account-service/scripts/deployment-skillhub-smoke.mjs
+new file mode 100644
+--- /dev/null
++++ b/apps/account-service/scripts/deployment-skillhub-smoke.mjs
+@@ -0,0 +1,104 @@
++// 统一发布产物的个人技能闭环；仅合成回环 HTTP，不安装到用户技能目录或执行包内容。
++import assert from 'node:assert/strict';
++import { createHash, randomUUID } from 'node:crypto';
++import { execFile } from 'node:child_process';
++import { promisify } from 'node:util';
++import { mkdtemp, writeFile, rm } from 'node:fs/promises';
++import os from 'node:os';
++import path from 'node:path';
++import JSZip from 'jszip';
++
++const execute = promisify(execFile);
++const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
++function transport({ fetch, request, origin, token, secrets = [] }) {
++  const base = new URL(origin);
++  assert.equal(base.protocol, 'http:');
++  assert.ok(['127.0.0.1', '[::1]'].includes(base.hostname));
++  assert.equal(base.origin, origin);
++  return {
++    request: (route, body) => request('/api/skills-hub' + route, token, body),
++    fetch(url, options = {}) {
++      assert.equal(new URL(url).origin, origin);
++      const ticket = new URL(url).searchParams.get('ticket');
++      if (ticket) secrets.push(url, ticket);
++      return fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(20_000) });
++    },
++  };
++}
++async function json(response) {
++  assert.equal(response.status, 200, '合成SkillHub请求失败');
++  return response.json();
++}
++async function review(releaseDir, dataDir, command) {
++  assert.ok(path.isAbsolute(releaseDir) && path.isAbsolute(dataDir));
++  const temporary = await mkdtemp(path.join(os.tmpdir(), 'olume-skill-review-smoke-'));
++  try {
++    const filename = path.join(temporary, 'command.json');
++    await writeFile(filename, JSON.stringify(command), { mode: 0o600 });
++    const result = await execute(process.execPath,
++      [path.join(releaseDir, 'skillhub-review.mjs'), dataDir, filename],
++      { encoding: 'utf8', timeout: 10_000, maxBuffer: 1024 * 1024, env: { PATH: process.env.PATH ?? '' } });
++    return JSON.parse(result.stdout);
++  } finally { await rm(temporary, { recursive: true, force: true }); }
++}
++async function published(api, saved) {
++  const detail = await json(await api.request(`/skills/${saved.slug}?scope=market`));
++  assert.equal(detail.version, saved.version);
++  assert.equal(detail.owner.slug, saved.membershipId);
++  const ticket = await json(await api.request(`/skills/${saved.slug}/download?scope=market`));
++  assert.equal(ticket.zipSha256, saved.sha256);
++  assert.equal(ticket.fileSize, saved.sizeBytes);
++  const response = await api.fetch(ticket.url);
++  assert.equal(response.status, 200);
++  const bytes = Buffer.from(await response.arrayBuffer());
++  assert.equal(bytes.length, saved.sizeBytes);
++  assert.equal(sha256(bytes), saved.sha256);
++  return ticket.url;
++}
++export async function prepareSkillHubRecovery(context) {
++  const api = transport(context);
++  const slug = 'smoke-' + randomUUID().replaceAll('-', '').slice(0, 24);
++  const zip = new JSZip();
++  zip.file('SKILL.md', `---\nname: ${slug}\ndescription: 合成冷恢复技能\n---\n静态验收内容，不执行。\n`);
++  const bytes = await zip.generateAsync({ type: 'nodebuffer' });
++  const initialized = await json(await api.request('/skills/publish/init', { slug, version: '1.0.0' }));
++  const upload = await api.fetch(initialized.uploadUrl, { method: 'PUT', body: bytes });
++  assert.equal(upload.status, 200);
++  await upload.body?.cancel();
++  const receipt = await json(await api.request('/skills/publish/commit', {
++    slug, version: initialized.nextVersion, ossKey: initialized.ossKey, visibility: 'public', tags: [],
++  }));
++  assert.equal(receipt.status, 'pending');
++  const before = await json(await api.request('/skills?scope=market'));
++  assert.ok(!before.items.some(item => item.slug === slug));
++  const pending = await review(context.releaseDir, context.dataDir, { action: 'pending' });
++  const item = pending.items.find(item => item.releaseId === receipt.releaseId);
++  assert.ok(item);
++  const inspected = await review(context.releaseDir, context.dataDir, { action: 'inspect', releaseId: receipt.releaseId });
++  assert.equal(inspected.release.package.zipSha256, sha256(bytes));
++  assert.equal(inspected.release.package.files.length, 1);
++  const approved = await review(context.releaseDir, context.dataDir, { action: 'review',
++    releaseId: receipt.releaseId, expectedRevision: inspected.revision, decision: 'approved',
++    actor: 'synthetic-release-check', reason: '已核对本次合成静态包' });
++  assert.equal(approved.status, 'approved');
++  const saved = { slug, version: initialized.nextVersion, uploadId: initialized.ossKey,
++    releaseId: receipt.releaseId, membershipId: item.membershipId, sha256: sha256(bytes), sizeBytes: bytes.length,
++    oldUploadUrl: initialized.uploadUrl, oldDownloadUrl: '' };
++  saved.oldDownloadUrl = await published(api, saved);
++  return saved;
++}
++export async function verifySkillHubRecovery(context) {
++  const api = transport(context);
++  const { saved } = context;
++  for (const [url, method] of [[saved.oldUploadUrl, 'PUT'], [saved.oldDownloadUrl, 'GET']]) {
++    const response = await api.fetch(url, { method });
++    assert.equal(response.status, 403, '旧进程对象票据应失效');
++    await response.body?.cancel();
++  }
++  const receipt = await json(await api.request('/skills/publish/commit', {
++    slug: saved.slug, version: saved.version, ossKey: saved.uploadId, visibility: 'public', tags: [],
++  }));
++  assert.equal(receipt.releaseId, saved.releaseId);
++  await published(api, saved);
++  return { slug: saved.slug, releaseId: saved.releaseId, sha256: saved.sha256 };
++}

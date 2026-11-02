@@ -1,0 +1,365 @@
+{
+  "capturedAt": "2026-11-02T19:46:19.081689+00:00",
+  "sourceCommit": "bb8fb7687423de5296d946600f62239e11fb0dce",
+  "sourceStatus": " M apps/account-service/package.json\n M apps/account-service/scripts/build-release.mjs\n M apps/account-service/scripts/deployment-smoke.mjs\n M apps/account-service/src/sessions.ts\n M package.json\n M scripts/full-backup.mjs\n M services/companion-cloud/discussions.test.ts\n M services/companion-cloud/groups.test.ts\n M services/companion-cloud/model.ts\n M services/full-backup.test.ts\n M services/runtime.test.ts\n M services/runtime.ts\n M services/server.ts\n?? apps/account-service/scripts/deployment-skillhub-smoke.d.mts\n?? apps/account-service/scripts/deployment-skillhub-smoke.mjs\n",
+  "fullSnapshotFiles": 1002,
+  "fullSnapshotManifestSha256": "3b7fb672f095010e3c44793659ade213d6b178275903394c9fd6da6182d3971c",
+  "snapshotPatchSha256": "2674fb227a350c14f19cf686f70b03a30d4083f4cc370c00fdd57f28cf25c1e4",
+  "files": [
+    {
+      "path": "apps/account-service/package.json",
+      "sha256": "1f9c92efc27603f2a845a71131da14229a1afa1ddc98d958209c057ae0dbe44e",
+      "bytes": 673
+    },
+    {
+      "path": "apps/account-service/scripts/build-release.mjs",
+      "sha256": "2bddf1e6efcb4010cdbfe6d42a1265f2a5639324eab52f8d4bd547ceddd8c8ac",
+      "bytes": 7747
+    },
+    {
+      "path": "apps/account-service/scripts/deployment-skillhub-smoke.d.mts",
+      "sha256": "dbaa6627692da9c01192a2bcdcfe7c1159bf234e1018a07ffb5224283b46e793",
+      "bytes": 775
+    },
+    {
+      "path": "apps/account-service/scripts/deployment-skillhub-smoke.mjs",
+      "sha256": "339a0c447806a068a7344a47ea387a1ace7a3aa85704a28b492a1fa55902b6c3",
+      "bytes": 5513
+    },
+    {
+      "path": "apps/account-service/scripts/deployment-smoke.mjs",
+      "sha256": "605bf2de4d2a03d1119b20a5cc69313c47c3f510dc0ef1b01340e7637873995a",
+      "bytes": 42011
+    },
+    {
+      "path": "apps/account-service/src/cloud-authenticate.ts",
+      "sha256": "ceb4040efa5549713c0460ff5b220a985a2a346977786f85a619628159ce62ba",
+      "bytes": 1999
+    },
+    {
+      "path": "apps/account-service/src/http-server.ts",
+      "sha256": "b7923aca436c037eec52111ff708e1c86a886271022f5e1391e61bdc4399928a",
+      "bytes": 6372
+    },
+    {
+      "path": "apps/account-service/src/sessions.ts",
+      "sha256": "5b3c765adca4f8640e3aeb4ffac7df0e9bdf402b81cb85a42435933f7f8ff3b2",
+      "bytes": 20540
+    },
+    {
+      "path": "package.json",
+      "sha256": "a1f7ce94e39fb9dc7edf4277d9db47c0bf0998405745886f852b504841b5af76",
+      "bytes": 1875
+    },
+    {
+      "path": "pnpm-lock.yaml",
+      "sha256": "d9fa840540fafbe8404c575a784c97c2f853d154d614a0562e611bbfc79b36dd",
+      "bytes": 104046
+    },
+    {
+      "path": "scripts/build-release.mjs",
+      "sha256": "a883738cc7dd77219678dd008895001c315ed62de5983281062b214429ab03d5",
+      "bytes": 304
+    },
+    {
+      "path": "scripts/full-backup.mjs",
+      "sha256": "5d2b519585304aea912ccb68b76258d21b589d0b1762420bb1f61bef8c2c9637",
+      "bytes": 35092
+    },
+    {
+      "path": "services/cloud-contract.ts",
+      "sha256": "59a19ca602393013cf62cc7733dffd63a9308c5c25cfb38f649b8ed0ecceb91b",
+      "bytes": 1322
+    },
+    {
+      "path": "services/companion-cloud/discussions.test.ts",
+      "sha256": "dc1353e02f32145da9affcc3153d4093dca4f64b08f6cc72a014eed53a6c18b1",
+      "bytes": 7927
+    },
+    {
+      "path": "services/companion-cloud/groups.test.ts",
+      "sha256": "375f84a56cbb05d45329c73bff7f9e0a878bba3535bce454d6ca50cc426b515a",
+      "bytes": 22275
+    },
+    {
+      "path": "services/companion-cloud/model.ts",
+      "sha256": "6d38ecdd3a827a3cc45e7af8e077de326909eaab60f5ef8391fd96ff80bdbb5d",
+      "bytes": 78594
+    },
+    {
+      "path": "services/full-backup.test.ts",
+      "sha256": "dfe8aacbe586ff33235e5224c8e0fb35d35867bed39d59d9f7f78010669f3fe6",
+      "bytes": 41664
+    },
+    {
+      "path": "services/runtime.test.ts",
+      "sha256": "f976f202353aa5a1ad0396f935e01eaf4d584530ae3bbd268ef81651e35fcc72",
+      "bytes": 35986
+    },
+    {
+      "path": "services/runtime.ts",
+      "sha256": "339bc79f65d8ec6718fdf9746412eecfbd404e388f3cb8df4e5448bccd673ffc",
+      "bytes": 11730
+    },
+    {
+      "path": "services/server.ts",
+      "sha256": "c5002875814d8a7fe5aa61c8380098b1fc15708025cc1252354f9e4afed5237a",
+      "bytes": 1492
+    },
+    {
+      "path": "services/skillhub-cloud/backup.test.ts",
+      "sha256": "5e5c5ae24d35523805e91e63fbd8f8ff0b42a525711b7d9ecc41a3f50454061d",
+      "bytes": 7365
+    },
+    {
+      "path": "services/skillhub-cloud/backup.ts",
+      "sha256": "eab50cdb411ba5db30fed85837ebd1990ff005ee4e44a3c67255d370b7bd5b34",
+      "bytes": 6621
+    },
+    {
+      "path": "services/skillhub-cloud/catalog.test.ts",
+      "sha256": "ea13e8bb7705b2000c47af1c834e21c6dd5c4cc6c85f9fcd1005c5cf80a77aa8",
+      "bytes": 11301
+    },
+    {
+      "path": "services/skillhub-cloud/catalog.ts",
+      "sha256": "d69ced1188f52e6ad95b54ee64e41f9d5d3c45d346beb6db9c63e0ba3d8c72da",
+      "bytes": 12164
+    },
+    {
+      "path": "services/skillhub-cloud/consumer-interop.test.ts",
+      "sha256": "da34f2a67ce9e9b2b9699f96e32cf74e4d44f3b5616453a6ae52dd617deb1f41",
+      "bytes": 14841
+    },
+    {
+      "path": "services/skillhub-cloud/errors.ts",
+      "sha256": "af17966cae1ebd75f41b47a9c2174810d7fa629f7f867d3fb32451005468ea49",
+      "bytes": 407
+    },
+    {
+      "path": "services/skillhub-cloud/http.test.ts",
+      "sha256": "5f5558c67ba51292c635f70ef1b76dd5a31e4a9a370f6d7ae7499696d240f5d7",
+      "bytes": 15162
+    },
+    {
+      "path": "services/skillhub-cloud/identity.ts",
+      "sha256": "42b4ca2ba2d2f52b2e9e8997cab22a88f360dc5c8ed34a39bb808f92096d891f",
+      "bytes": 2923
+    },
+    {
+      "path": "services/skillhub-cloud/index.ts",
+      "sha256": "7b6fc904b519182d7fb8520601ef9aad532655115ef42d5f693b4d5fda04e2eb",
+      "bytes": 13286
+    },
+    {
+      "path": "services/skillhub-cloud/objects.ts",
+      "sha256": "b52730bbafe27a39b6df92627c05af52cc216c8c7dcbc6d5414dd3a2603684a2",
+      "bytes": 4078
+    },
+    {
+      "path": "services/skillhub-cloud/package.test.ts",
+      "sha256": "ad08ce9df1246a3f7222458b8be1f39b07497226a3958f0aff9f6c3899f68eb0",
+      "bytes": 9008
+    },
+    {
+      "path": "services/skillhub-cloud/package.ts",
+      "sha256": "bf700ea97df0fdc7a6fe1937b0d8ed1604f2a46ce48eaad7bdcc8ce5a24b94c1",
+      "bytes": 5607
+    },
+    {
+      "path": "services/skillhub-cloud/packageLimits.ts",
+      "sha256": "8879573b0659306b7732efd989551532fb5283a2a48e26bbdde99ecad79282e1",
+      "bytes": 882
+    },
+    {
+      "path": "services/skillhub-cloud/repository.test.ts",
+      "sha256": "cf988d40c964d6b290ef418f04947a33159c4b4230124075ec3f0a432277a0c0",
+      "bytes": 12396
+    },
+    {
+      "path": "services/skillhub-cloud/repository.ts",
+      "sha256": "ed1e811180a42b4bfbd0cd0d19a4b8de1291d2ec3d604e74672947c8f28540a0",
+      "bytes": 14760
+    },
+    {
+      "path": "services/skillhub-cloud/review-cli.ts",
+      "sha256": "3127746bff62b2ce08634c1e1ebc4ba9b8bcf93eb50fcdabcabb72ed16755acf",
+      "bytes": 723
+    },
+    {
+      "path": "services/skillhub-cloud/review-control.test.ts",
+      "sha256": "4bbe3fca97f4ac764fea83db0ff4cf6f01e0bd644750ef3b7ec7e5bd191ef132",
+      "bytes": 8505
+    },
+    {
+      "path": "services/skillhub-cloud/review-control.ts",
+      "sha256": "615a12373c7a82b629f6cdf045cbf3d3b4243112c68f501cb6707a99f3727304",
+      "bytes": 8466
+    },
+    {
+      "path": "services/skillhub-cloud/review.ts",
+      "sha256": "166450beddca7904c25557859edbc81c91e186274e8273f15d726e14d554080b",
+      "bytes": 2710
+    },
+    {
+      "path": "services/skillhub-cloud/state.ts",
+      "sha256": "312a656854cda1b57c174809b5ea21bf606178055bb76968540eccb788141c7f",
+      "bytes": 7481
+    },
+    {
+      "path": "services/skillhub-cloud/storageBudget.test.ts",
+      "sha256": "a825ed92829036eb9b8725bf04d9a4f70e16a7b710501af9d945b7235740d753",
+      "bytes": 5310
+    },
+    {
+      "path": "services/skillhub-cloud/storageBudget.ts",
+      "sha256": "9ffbff531545d5b9c8ec069d9a3fb7795f85de230d6f8f6474ff585e440ee17b",
+      "bytes": 3312
+    },
+    {
+      "path": "services/skillhub-cloud/store.ts",
+      "sha256": "48bb1b70ad1b462369dbae1ec1ef3f0596ece999d34ec8eb81301bfbc6143de3",
+      "bytes": 3217
+    },
+    {
+      "path": "services/skillhub-cloud/testFixtures.ts",
+      "sha256": "04f2ee30c8d07071357202459b27eced812ec1904ecdc5720de912d7cc9f6f03",
+      "bytes": 4256
+    },
+    {
+      "path": "services/skillhub-cloud/testLogger.ts",
+      "sha256": "63b66ffb06d709fecbe6351a574ee1134ecca9b4dc661ee08b0d51f6ca3eeba0",
+      "bytes": 187
+    },
+    {
+      "path": "services/skillhub-cloud/tickets.test.ts",
+      "sha256": "964ea5ec4096edd6d69b254e795d2bb81830cbc71a75154f0a7b60fa43aedf5e",
+      "bytes": 1203
+    },
+    {
+      "path": "services/skillhub-cloud/tickets.ts",
+      "sha256": "b92644c6e0e3dcc40aa900545361d964395fc9aef66c0255421defb758b13d5f",
+      "bytes": 4610
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "bytes": 11358
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/SOURCE.md",
+      "sha256": "56f40b574697b0f27108b1a319009c02fcbf18283752240b61688fcb45cee932",
+      "bytes": 1464
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/consumer-source.json",
+      "sha256": "9953828c46d071e6d84cbea2a7c66a8d7eacf972756469fb11343a71a714499d",
+      "bytes": 7837
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/package-source.json",
+      "sha256": "2524f6bed3372c0e4330f3bac89af398e0045a464e07010dd1c828067ae8e931",
+      "bytes": 5884
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/security/sensitivePath.ts",
+      "sha256": "0ba2eeed7e78158fad54a1b0e6374ca109786f0adcf94122556ff8b3a676247e",
+      "bytes": 3607
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/shared/skillhubCatalog.ts",
+      "sha256": "e7cb57118aa7c0efebb72786074ab5939699feacd5d935168907b8ee4db769d9",
+      "bytes": 961
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/skillhub/__tests__/folderHash.test.ts",
+      "sha256": "2aa0284698636e4d90e518d365c6000aac2e3df4258a1b80eb7e7058b01a5e03",
+      "bytes": 8868
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/skillhub/__tests__/infoMapping.test.ts",
+      "sha256": "37799bbb434a1ef904c49df30ea4e8c73bafcd63871aea6bd5273e9e64dd129b",
+      "bytes": 5340
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/skillhub/__tests__/packageIgnore.test.ts",
+      "sha256": "49b52be9c3dbd7b939001ae05b621faf522134dae6c83cc6f3bb2c1e439d60cd",
+      "bytes": 5694
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/skillhub/__tests__/versionUtils.test.ts",
+      "sha256": "af0ee01bfc3fec089ecc9b78d0d629e28a99fe97e1b76f0dc5d92f7bd605b032",
+      "bytes": 2536
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/skillhub/__tests__/zipPacker.test.ts",
+      "sha256": "de4e9676c373d585b70330ca2f1366f4164db8f573a2fc902189005a861326ea",
+      "bytes": 14506
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/skillhub/folderHash.ts",
+      "sha256": "b8e0a26edd4026d3e7f8c7afdc55dad0050eb97c369f8eb8514203649f0f27f9",
+      "bytes": 3855
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/skillhub/frontmatterValidation.ts",
+      "sha256": "6caa1b62eeda6c0b6072af4f6fbd05e1c754ad3ad284eaad81235bd642021d83",
+      "bytes": 3479
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/skillhub/infoMapping.ts",
+      "sha256": "b2591cde781bf6dc519514c8b430c7515d9b4c3a58f9008b8ca5285b2a73dd2f",
+      "bytes": 2778
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/skillhub/packageIgnore.ts",
+      "sha256": "fc1dd90c242fe350f05e54124db2b9dae56c04477fe61ecf9b520174e68a183f",
+      "bytes": 2012
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/skillhub/versionUtils.ts",
+      "sha256": "d0e1d4aef708560240e549ed85f3494fec6e3c03110f47f15e69ec5b5e3fa64a",
+      "bytes": 4024
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/skillhub/zipPacker.ts",
+      "sha256": "d493ab0f0560b76694a4dcecae8c77d9dad9b4e9dc3152311294c6b0d2f277b0",
+      "bytes": 6333
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/source-manifest.json",
+      "sha256": "698543938c9dc8f63f85c72b49f7fd94d269a480106f65ad86b7ad3d68d24b7b",
+      "bytes": 43355
+    },
+    {
+      "path": "services/skillhub-cloud/upstream/source-suite.config.mjs",
+      "sha256": "d2ba843276ce71554a82a99543f840ec320e77b3c6089d425ea1d3931f31be23",
+      "bytes": 5619
+    },
+    {
+      "path": "services/skillhub-cloud/verify-consumer.ts",
+      "sha256": "fd7e82ae70c42e2fee690528f1a94d67622e559580f1ef9bc49a25b3bc7d646a",
+      "bytes": 6410
+    },
+    {
+      "path": "services/skillhub-cloud/verify-upstream.ts",
+      "sha256": "32d4e18eecb309817e11217ea86731b76e9e03f140461a95961f9de12e9a69de",
+      "bytes": 904
+    },
+    {
+      "path": "services/skillhub-cloud/yamlMatter.ts",
+      "sha256": "cd04a2ba22b29a24820b83505388957605bf03e326cdfd04b70b48d60027fb26",
+      "bytes": 394
+    },
+    {
+      "path": "services/skillhub-cloud/zipDirectory.ts",
+      "sha256": "04933aa0814823fbb209a6635d57bf1b1b2dd66a800fd15f03a3d790d6022722",
+      "bytes": 5486
+    },
+    {
+      "path": "vitest.config.ts",
+      "sha256": "d823093058c2f000db30c902dc2e21f5d13b3d467e40a87a85392885462c8b4f",
+      "bytes": 236
+    }
+  ]
+}
