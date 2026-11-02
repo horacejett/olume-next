@@ -74,3 +74,4 @@ pnpm exec vitest run services/companion-cloud --maxWorkers=2
 - 原入口自带start，互操作测试遵守原语义，未在服务放宽重复start；chat工具校验按原逻辑拒绝，未改为成功。
 - 原事务/提示词4项通过；旧服务入口501红灯已记录。当前专项21项BDD及9项原消费者互操作，完整回归结果在收尾追加。
 - 功能阶段类型检查通过，完整伙伴服务 **47文件381项通过**（shared-plans-final.log，52.28秒）；既有媒体/订阅/取消/话题/群主/成员测试一并通过。未新增依赖，根版本由总控串行整合递增。
+- 独立code-simplifier复核：点名伙伴只解析一次身份，旧步骤只查询一次成员，移除requireCreatorIntent已保证的重复授权守卫；状态语义/测试断言保持。类型检查及 **47文件381项再次通过**（shared-plans-simplified.log，53.23秒）。固定原工具授权 **12项通过**（shared-plans-original-authority.log）。功能提交 `5b47da951e7e830f045572a1ad8e13fa3af6e930`。

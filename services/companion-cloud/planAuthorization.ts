@@ -96,13 +96,11 @@ export function stepAuthorization(
   step: GroupPlanStep,
 ): PlanStepAuthorization {
   if (step.authorization) return step.authorization;
+  const member = groupMember(r, step.botId);
   requireValue(
-    plan.creator_id === o.human.id && !groupMember(r, step.botId).foreignOwner,
+    plan.creator_id === o.human.id && !member.foreignOwner,
     409,
     "PLAN_AUTHORIZATION_REQUIRED",
   );
-  return {
-    access_mode: "owner",
-    access_revision: groupMember(r, step.botId).accessRevision,
-  };
+  return { access_mode: "owner", access_revision: member.accessRevision };
 }

@@ -436,11 +436,6 @@ export function createPlans({
           403,
           "MEMBER_UNAVAILABLE",
         );
-        requireValue(
-          plan.requesterAuthorization || !groupMember(r, bot.id).foreignOwner,
-          409,
-          "PLAN_AUTHORIZATION_REQUIRED",
-        );
         step.authorization = authorizeStep(o, r, plan.creator_id, bot.id);
         step.botId = bot.id;
         step.botName = bot.name;
