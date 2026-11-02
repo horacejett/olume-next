@@ -1,0 +1,105 @@
+{
+  "reviewedCommit": "aa6921419e2a44aa6807e45b5ec26a654d889cd8",
+  "capturedAt": "2026-11-02T18:48:09.327028+00:00",
+  "upstreamCommit": "727afb1ad6902176e2ec55254154b900c489a998",
+  "files": [
+    {
+      "path": "apps/account-service/scripts/build-release.mjs",
+      "sha256": "4779a76f9cbb5d2a57eab2bb5188316f6a1b017dcc50034dea1ef5c45f988b38"
+    },
+    {
+      "path": "scripts/full-backup.mjs",
+      "sha256": "9682fea4b830a2574f9d0e165a42a794d355dd83872c9b475ffff2bb62c9a212"
+    },
+    {
+      "path": "services/plugin-market/backup.ts",
+      "sha256": "aba9e49194192a98ce7886add6b52ef937f3f401c8d9d31da242991f7fd6e5aa"
+    },
+    {
+      "path": "services/plugin-market/model.ts",
+      "sha256": "a813a35b22c9e1d5b276cb893fb829ba810bc4c6088ee43a7eeccadde4db9b14"
+    },
+    {
+      "path": "services/plugin-market/review-cli.ts",
+      "sha256": "69a50d6b54382544a4cdf475ac32ba829390ec02fb44feb987751697421e1a76"
+    },
+    {
+      "path": "services/plugin-market/review-control.ts",
+      "sha256": "cc4e5f2a4287f6effff12a7428b7d7e5cfb2aed5ae09a95b06e6011bc70bbe4f"
+    },
+    {
+      "path": "services/plugin-market/state.ts",
+      "sha256": "0191906b7b46ef2a7d1ded5bcbd122fd0e735a1d33f2876f80f4ef1b41c137c2"
+    },
+    {
+      "path": "services/runtime.ts",
+      "sha256": "4c3946269d5777620b9cd66fe377cff3923892fa090c195cbc5c74037a97f283"
+    },
+    {
+      "path": "services/server.ts",
+      "sha256": "783aa328b8a99a0e56df55759e23f45d8d3057b09ca8176b909190cf639e6a5a"
+    },
+    {
+      "path": "apps/account-service/src/config.ts",
+      "sha256": "a2388aa7383ade0e77900336751a64f208388f08f4292ff668f32ba9a2068606"
+    }
+  ],
+  "baselineVerification": {
+    "nodeVersion": "22.22.3",
+    "platform": "darwin-arm64",
+    "passed": 3,
+    "failed": 3,
+    "total": 6,
+    "sourceChangesDuringRun": false
+  },
+  "productionValidated": false,
+  "fixedVerification": {
+    "capturedAt": "2026-11-02T18:54:19.195304+00:00",
+    "head": "aa6921419e2a44aa6807e45b5ec26a654d889cd8",
+    "sourceWasDirty": true,
+    "files": [
+      {
+        "path": "apps/account-service/src/config.ts",
+        "sha256": "90c5ad60609f70cf1b37a9928b80735c7ad3722bba2d4ef5819c02d1461f8078"
+      },
+      {
+        "path": "scripts/full-backup.mjs",
+        "sha256": "5a4a2e7c4893545a24f97ff6691a6fbf94c48c27f79c93ee97a1acf1e2cec529"
+      },
+      {
+        "path": "services/plugin-market/model.ts",
+        "sha256": "3ef0d29cf5af9ed0ffee9851c486a6281e255786f3be25579f1aac040893c5f0"
+      },
+      {
+        "path": "services/runtime.ts",
+        "sha256": "4c3946269d5777620b9cd66fe377cff3923892fa090c195cbc5c74037a97f283"
+      },
+      {
+        "path": "apps/account-service/scripts/build-release.mjs",
+        "sha256": "4779a76f9cbb5d2a57eab2bb5188316f6a1b017dcc50034dea1ef5c45f988b38"
+      },
+      {
+        "path": "package.json",
+        "sha256": "e588ab4091661c6fbed60d020d9941e75a9e785eeea1681a9a8a6688eb624e1d"
+      },
+      {
+        "path": "apps/account-service/package.json",
+        "sha256": "7ea38d5e93944180919c086bbbed7b2ec8dee3e75c2ed4e879304e58dcf8b4a6"
+      }
+    ],
+    "passed": 6,
+    "failed": 0,
+    "sourceChangesDuringRun": false,
+    "productionValidated": false
+  },
+  "committedVerification": {
+    "commit": "aadb8983c217b9f3194b6151efa3e4d8cd6f6d35",
+    "sourceDirty": false,
+    "matchesFixedFileHashes": true,
+    "nodeVersion": "22.22.3",
+    "platform": "darwin-arm64",
+    "passed": 6,
+    "failed": 0,
+    "productionValidated": false
+  }
+}
