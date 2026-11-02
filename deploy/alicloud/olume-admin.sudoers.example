@@ -16,4 +16,7 @@ Cmnd_Alias OLUME_ADMIN = /usr/local/sbin/olume-admin status olume-cloud, \
     /usr/local/sbin/olume-admin ^activate-cloud [A-Za-z0-9][A-Za-z0-9._-]{0,95}$
 Defaults!OLUME_ADMIN env_reset, secure_path="/usr/sbin:/usr/bin:/sbin:/bin"
 olume-admin ALL=(root) NOPASSWD: NOSETENV: OLUME_ADMIN
+Cmnd_Alias OLUME_COLD_BACKUP = /usr/local/libexec/olume-cloud-backup create
+Defaults!OLUME_COLD_BACKUP env_reset, secure_path="/usr/bin:/bin"
+olume-admin ALL=(olume) NOPASSWD: NOSETENV: OLUME_COLD_BACKUP
 # 不包含通用 systemctl、解释器、shell、编辑器、cp/chown、发布脚本或 root restore。
