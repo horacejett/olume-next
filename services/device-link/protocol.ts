@@ -1,6 +1,7 @@
 import {
   PROTOCOL_VERSION,
   ROUTED_KINDS,
+  parseProviderShareScope,
   type Envelope,
   type HelloPayload,
   type PresenceSetPayload,
@@ -17,12 +18,27 @@ export function text(value: unknown, limit = 128): value is string {
     !/[\u0000-\u001f]/.test(value)
   );
 }
-export function parseFrame(value: unknown): Envelope | null {
+export function parseFrame(
+  value: unknown,
+  providerSharing = false,
+): Envelope | null {
   if (!record(value) || value.v !== PROTOCOL_VERSION || !text(value.kind, 32))
     return null;
   if (value.id !== undefined && !text(value.id)) return null;
   // 未实现跨账号授权时绝不能把 scoped 帧降格为同账号帧。
-  if (value.sharedTask !== undefined || value.providerShare !== undefined)
+  if (
+    value.sharedTask !== undefined ||
+    (!providerSharing && value.providerShare !== undefined)
+  )
+    return null;
+  const scope =
+    value.providerShare === undefined
+      ? undefined
+      : parseProviderShareScope(value.providerShare);
+  if (
+    scope === null ||
+    (scope && !ROUTED_KINDS.has(value.kind as Envelope["kind"]))
+  )
     return null;
   const kind = value.kind as Envelope["kind"];
   if (
@@ -37,6 +53,7 @@ export function parseFrame(value: unknown): Envelope | null {
     ...(value.id ? { id: value.id as string } : {}),
     ...(value.dst ? { dst: value.dst as string } : {}),
     ...(value.payload !== undefined ? { payload: value.payload } : {}),
+    ...(scope ? { providerShare: scope } : {}),
   };
 }
 export function parseHello(
@@ -89,6 +106,9 @@ export function parseHello(
     appVersion: value.appVersion,
     remoteControlEnabled: value.remoteControlEnabled,
     busy: value.busy,
+    ...(Array.isArray(value.capabilities)
+      ? { capabilities: [...value.capabilities] as string[] }
+      : {}),
     ...(deviceInfo ? { deviceInfo } : {}),
   };
 }
