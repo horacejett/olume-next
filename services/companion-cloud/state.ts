@@ -86,6 +86,11 @@ export interface DirectRoom extends RoomBase {
   botId: string;
 }
 export interface Invitation {
+  issuerAuthorization?: {
+    ownerId: string;
+    region: "cn" | "global";
+    generation: number;
+  };
   id: string;
   tokenHash: string;
   inviterId: string;
@@ -437,6 +442,21 @@ export function validateState(value: unknown): void {
             );
             globalInviteIds.add(invite.id);
             integer(invite.inviterRevision, 1);
+            if (invite.issuerAuthorization !== undefined) {
+              const authorization = record(invite.issuerAuthorization);
+              const membership = memberships.find(
+                (m) => m.actorId === invite.inviterId,
+              )!;
+              const issuer = membership.foreignOwner
+                ? record(record(state.owners)[String(membership.foreignOwner)])
+                : owner;
+              const issuerHuman = record(issuer.human);
+              requireValue(
+                authorization.ownerId === issuerHuman.externalId &&
+                  authorization.region === room.region,
+              );
+              integer(authorization.generation);
+            }
             requireValue(
               hash(
                 createHmac(
