@@ -1,6 +1,6 @@
 # 语音连接与取消保护整合
 
-状态：源码31已整合并通过类型及定向行为验收，未部署；完整发布验收另行补记。实际current仍0.1.26/aadb8983c。账户代码本批未改，保持0.0.30；没有启用任何真实供应商。
+状态：源码31类型、定向行为和同SHA双平台完整发布/冷恢复已通过，未部署。实际current仍0.1.26/aadb8983c。账户代码本批未改，保持0.0.30；没有启用任何真实供应商。
 
 ## 固定来源与范围
 
@@ -24,3 +24,11 @@ C独立候选`825cbd82d8cc22e05c9ba942feaa1546b3c81241`整合为`406a8333f`，13
 专项同固定源码的63项服务行为和30文件487项上游原测试通过；服务63项包含在主线86项内，不累加。原源码文件散列已复核。未更改配置与备份实现，因此没有为这次传输补丁重复全部40项备份单测；完整产物验收另记。
 
 code-simplifier复核：单一deadline helper、连接finish集中清理，HTTP与upgrade分别管理生命周期，无新增通用框架、账本抽象或不必要改写。未启动Electron/手机、麦克风或真实供应商，没有修改实际current、账户库、令牌和旧生产。
+
+## 固定产物双平台验收
+
+源码`19788acabc4226fff2ea3ad66f8e09999e1d5b07`已DCO并精确同步GitHub；141文件、sourceDirty:false，manifest SHA256 `fe1a81ba4bd0ce4f51e93b25541da1feb51ac1ad04aeed40e294f8cc85cafae9`。macOS与Ubuntu均通过同一产物的独立启动、账户/媒体/WS、市场和技能审核/下载、关闭及完整加密冷恢复。Ubuntu先逐一核对精确文件集合、散列、文件类型及固定smoke脚本SHA，普通管理用户执行，无系统安装或业务切换。
+
+命令：`node scripts/build-release.mjs /tmp/olume-cloud31-release-20261103`及`node apps/account-service/scripts/deployment-smoke.mjs --cloud --release /tmp/olume-cloud31-release-20261103`；Ubuntu隔离目录`/home/olume-admin/cloud31-check-19788acab/release`。烟测脚本与30相同，SHA256 `1ad065ecf7459cf3668c7f4c313a3f8b6331caba82dda597d84a64d73ffd6435`；日志`.codex-audit/cloud31-{release-build,release-smoke,ubuntu-smoke,push}.log`。语音允许者HTTP/WS与新增传输边界由主线86项提供；发布烟测验证配置准入/冷恢复，不能称真实识别已通过。
+
+市场26系统规则仍等待安装；控制台因Mac锁屏无法代执行，现有受限SSH不能安装sudo规则。没有改动已下发材料或切换current以使其失效。客户端回执三项独立审阅问题正在最终固定提交复验，正式技能端点仍未开放。
