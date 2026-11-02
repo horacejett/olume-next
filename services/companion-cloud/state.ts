@@ -1,3 +1,4 @@
+import { validGroupAvatar } from "./groupMemberProfile.ts";
 import {
   hasListMembership,
   type ConversationListState,
@@ -124,6 +125,7 @@ export interface GroupMember {
   state: "joined" | "left" | "removed" | "banned";
   accessRevision: number;
   nickname: string | null;
+  groupAvatar?: string | null;
 }
 export interface GroupRound {
   requesterAuthorization?: RequesterAuthorization;
@@ -435,7 +437,14 @@ export function validateState(value: unknown): void {
                   )),
             );
             requireValue(
-              member.nickname === null || typeof member.nickname === "string",
+              member.nickname === null ||
+                (typeof member.nickname === "string" &&
+                  member.nickname.length <= 40),
+            );
+            requireValue(
+              member.groupAvatar === undefined ||
+                member.groupAvatar === null ||
+                validGroupAvatar(member.groupAvatar),
             );
           }
           requireValue(

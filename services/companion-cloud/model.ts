@@ -1,4 +1,8 @@
 import {
+  authorizeMemberProfile,
+  updateMemberProfile,
+} from "./groupMemberProfile.ts";
+import {
   dissolveGroup,
   dissolutionResult,
   validateDissolutionRequest,
@@ -468,8 +472,14 @@ export function createModel(
       return {
         id: a.id,
         kind: a.kind,
-        name: a.name,
-        avatar: a.avatar,
+        name: membership?.nickname || a.name,
+        avatar: membership?.groupAvatar ?? a.avatar,
+        ...(membership
+          ? {
+              groupAvatar: membership.groupAvatar ?? null,
+              defaultAvatarUrl: a.avatar,
+            }
+          : {}),
         disabled: a.disabled,
         ...(account.human.id === viewer.human.id
           ? { externalId: a.externalId, homeDeviceId: a.homeDeviceId }
@@ -477,7 +487,7 @@ export function createModel(
         state: membership?.state ?? "joined",
         role: membership?.role ?? (a.kind === "human" ? "owner" : "member"),
         displayName: a.name,
-        nickname: null,
+        nickname: membership?.nickname ?? null,
         ownerActorId: account.human.id,
         ownerName: account.human.name,
         guestAccess: membership?.guestAccess ?? "none",
@@ -935,7 +945,27 @@ export function createModel(
               requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
             else authorizePlan(r, a, getPlan(r, parts[3]!));
           }
+          const profileMember =
+            parts.length === 3 && parts[2] === "nickname" && method === "POST"
+              ? authorizeMemberProfile(state, o, r, caller, b)
+              : undefined;
           return once(o, a, route, b, () => {
+            if (profileMember) {
+              if (
+                updateMemberProfile(
+                  r,
+                  profileMember,
+                  b,
+                  media
+                    ? (url) => media.assertAvatar(ctx.principal, url)
+                    : undefined,
+                )
+              )
+                notice(o, r, "membership.changed", profileMember.actorId, {});
+              return members(o, r, state, caller).find(
+                (m) => m.id === profileMember.actorId,
+              );
+            }
             if (
               parts[2] === "messages" &&
               parts.length === 5 &&
@@ -1780,6 +1810,7 @@ export function createModel(
           directRoomClaim: true,
           conversationListStateVersion: 1,
           groupLifecycleVersion: 1,
+          ...(media ? { groupMemberAvatar: 1 } : {}),
           ...(singleSpeaker ? { groupSingleSpeaker: 1 } : {}),
         },
       };
@@ -1963,9 +1994,16 @@ export function createModel(
     },
     referencedAvatars() {
       return new Set(
-        Object.values(store.read().owners).flatMap((o) =>
-          [o.human, ...o.actors].flatMap((a) => (a.avatar ? [a.avatar] : [])),
-        ),
+        Object.values(store.read().owners).flatMap((o) => [
+          ...[o.human, ...o.actors].flatMap((a) =>
+            a.avatar ? [a.avatar] : [],
+          ),
+          ...o.rooms.flatMap((r) =>
+            r.kind === "group"
+              ? r.members.flatMap((m) => (m.groupAvatar ? [m.groupAvatar] : []))
+              : [],
+          ),
+        ]),
       );
     },
     refreshProfile(
