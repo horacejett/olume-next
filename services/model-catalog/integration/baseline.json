@@ -1,0 +1,10 @@
+{
+  "baseCommit": "0e9c713b7d4d8005391746d3cd837494c5edcf7c",
+  "runtimeBeforeSha256": "66bd8cc9fbb0a1f90d21fc12910941ed9d849dd6eb5f8745ef6e9ce4598da1a7",
+  "runtimeAfterSha256": "76d554522713886bef27bc89fd10dac756f91a6393eb635592bd3317bcab3d04",
+  "rootWritten": false,
+  "patchSha256": {
+    "runtime.patch": "b5f7f726041c89c6b75b48a1fcb0d0d2743bdfb209aa01e852bbf58ef77b59f5",
+    "package-version.patch": "53e2dbb06c57bb5aaba496350b72431e1b2144b3c2dc238108df91f7bc91a6a6"
+  }
+}
