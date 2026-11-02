@@ -112,3 +112,5 @@ code-simplifier 复核：将限额、原始 ZIP 目录核对、逐条流式内�
 - 服务关闭会拒绝正在处理操作的最终写入，并等待操作结束；HTTP 宿主接线时必须中断未结束的请求流，不能仅等待恶意客户端自行结束。当前没有启动网络监听。
 
 本次命令 `pnpm exec vitest run services/skillhub-cloud --maxWorkers=2` **6 文件 / 93 项通过**（包校验 37、发布事务 17、原规则 39）；`pnpm exec tsc --noEmit` 通过。日志 `.codex-audit/skillhub-repository-{tests,typecheck}.log`。code-simplifier 已复核职责：身份、对象、状态校验、原子 store 各自独立；审核动作还能从 repository 独立抽出，将另作纯重构提交并保持这些断言不变。
+
+独立 code-simplifier 增量：`review.ts` 抽出完整审核 schema、动作和回执投影，repository 仅组合。TypeScript AST printer 去注释比较审核/回执函数主体完全相同；没有修改测试断言。重跑 6 文件 / 93 项及 tsc 均通过，日志 `skillhub-simplify-{tests,typecheck}.log`。
