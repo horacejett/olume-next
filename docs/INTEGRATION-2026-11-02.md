@@ -1,3 +1,11 @@
+## 0.1.23 共享讨论与分工整合
+
+01:32:05官方GitHub API核验正式release/tag仍v0.1.121/727afb1ad6902176e2ec55254154b900c489a998，Apache-2.0；未发布main e1bed8973a72a7555405fccc297ecf832851a05e不引入。C5b47da951e7e830f045572a1ad8e13fa3af6e930与6376e4c80顺序整合bd617eb43/e29d56dca，仅伙伴模块与专项文档；现有readAccountAuthorization/groupSingleSpeaker宿主接线足够，无新依赖/框架。完整映射与保守差异见[共享计划](companion-shared-plans-2026-11-03.md)。
+
+`pnpm typecheck`全部通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test` **86文件963项全部通过**。包括上批设备计时fixture和新增两组共享计划/原消费者回归；专项固定工具授权12项已通过不重复跑。服务为adapted-port，原计划入口/状态机与工具/lane消费者验证不冒充私有后端源码或完整桌面引擎。
+
+根新增`deployment-shared-plan-smoke.mjs`，通过真正编译宿主创建两个独立合成伙伴，外部真人发起两步计划，完整冷恢复后重新登录，按chat→owner领取/交付/继续并验最终done和内部证明不外露。无实际模型调用；同SHA包macOS/Ubuntu验收及部署结果随后追加。code-simplifier复核保留独立授权小模块、现有状态机与测试host，不额外重构。旧binary不能读取新增外部创建者与授权快照，回退须核对完整恢复目标及快照后撤权，不直接降级或只删字段。
+
 ## 0.1.22 个人账户安全整合
 
 固定v121/727afb1ad6902176e2ec55254154b900c489a998与原auth-client源码链见 [账户安全映射](upstream-parity/account-password-sessions-2026-11-03.md)。A89c436be5整合9f075aea9；service与operations两个补丁内容及修改前后SHA全部验证，保留当前根20/21接线，账户0.0.23。公开上游没有独立密码修改合同，本批是intentional-divergence的OLUME扩展。
