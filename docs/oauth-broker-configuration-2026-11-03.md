@@ -58,3 +58,14 @@ A transport `0239877d333da2a14526edd1d1705f65b69d8ed5` 串行引入为 `8aca1a3a
 审计日志：`.codex-audit/cloud29-{typecheck,transport,related}.log`、`cloud29-admin-{build-r2,wrapper-r2,installer,typecheck-r2,ubuntu}.log`、`cloud29-nginx-ubuntu.log`、`cloud29-nginx-ubuntu-syntax.log`。干净发布及独立审阅仍单列后续证据，不从本表推定已部署。
 
 SkillHub代理候选以已交维护者的市场128MiB配置为前提：原市场模板SHA256 `e08a7996fdd7b4e06d37b51b7425717877a1b798304677254de70d49bdb540fd` 保持；技能候选 `0d4deeac93dcf917ebbc7b43254553b20d0f948d85a65ded90503224a27e8849`。当前线上仍旧100MiB配置，不能直接应用技能候选或悄悄跳过待执行的市场安装。
+
+
+## 干净发布与同SHA双平台冷恢复（04:16 CST）
+
+源码 `78a036cbc742625867e5a65f0ccb20566ddbd290` 已DCO提交并精确同步GitHub。140文件发布包 `sourceDirty:false`，release manifest SHA256 `fb44b6149a7d012f8bcbe2c6327a67b48a0af6b68fd7b33403e2bdb4ba054030`；同一字节包在macOS与Ubuntu均完成完整独立服务启动、PKCE、HTTP/WS、市场和技能审核/下载、停机、全加密冷备及空目标恢复。OAuth合成配置在恢复后重新读取，未准入仍403、未配置provider503，零真实平台调用。
+
+命令：`pnpm exec vitest run --config services/oauth-broker/vitest.config.ts`（203项）；`pnpm exec vitest run services/oauth-broker/config.test.ts services/runtime.test.ts services/full-backup.test.ts --maxWorkers=2`（60项）；`node scripts/build-release.mjs /tmp/olume-cloud29-release-20261103`；`node apps/account-service/scripts/deployment-smoke.mjs --cloud --release /tmp/olume-cloud29-release-20261103`。Linux独立smoke bundle SHA256 `a1a5ffd1eaa2f1ab8c651fc137bd8da2ce3bcb94ced9869c648fac083e52e7bd`，先逐文件核验清单与精确目录，再以普通管理用户在`/home/olume-admin/cloud29-check-78a036cbc`合成目录执行。不是正式业务用户/数据/系统配置的上线验收。
+
+日志 `.codex-audit/cloud29-{release-build,release-smoke,ubuntu-smoke,push}.log`；Ubuntu核验脚本 `cloud29-ubuntu-runner.py`。基于这份clean包生成的技能管理安装候选在 `/tmp/olume-cloud29-skillhub-install-20261103`，摘要归档 `cloud29-skillhub-install-artifact.json`；要求future current为精确29，当前26不能执行。未下发新系统安装命令，未修改此前市场26脚本。
+
+实际部署仍 `0.1.26/aadb8983c`。29已具备可复验产物，生产切换、平台app配置、正式客户端授权端点、技能运维与200MiB代理实际安装仍分别保留；独立审阅由A继续，语音与客户端回执恢复继续推进。

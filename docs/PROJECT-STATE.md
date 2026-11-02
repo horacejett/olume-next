@@ -1,6 +1,6 @@
 # 云服务状态
 
-**04:13源码29候选（未部署）**：A transport 0239877d3→8aca1a3a9、技能受限管理96e76df87→fd39e9fd9已串行整合；根补私有OAuth配置、真实membership准入、宿主启动与加密全冷备。类型/授权203项/配置宿主冷备60项通过；管理20+7项同SHA双平台、Ubuntu代理16项及非特权Nginx语法通过。干净发布尚待收口，真实provider/客户端端点未启用，技能200MiB代理/管理尚未安装。本轮只读复核：actual current26/aadb8983c，账户七条管理与TURN均正常，市场26工具仍未安装，不改变已下发载荷。client46 @899026cc已精确同步；D继续技能丢回执恢复，C已交默认关闭语音baa63861d待根审阅并继续独立transport，A只读审本批接线。详见[29配置与证据](oauth-broker-configuration-2026-11-03.md)。
+**04:13源码29候选（未部署）**：A transport 0239877d3→8aca1a3a9、技能受限管理96e76df87→fd39e9fd9已串行整合；根补私有OAuth配置、真实membership准入、宿主启动与加密全冷备。类型/授权203项/配置宿主冷备60项通过；管理20+7项同SHA双平台、Ubuntu代理16项及非特权Nginx语法通过。78a036cbc的140文件干净包已同SHA通过macOS/Ubuntu完整发布与冷恢复，精确同步GitHub；真实provider/客户端端点未启用，技能200MiB代理/管理尚未安装。本轮只读复核：actual current26/aadb8983c，账户七条管理与TURN均正常，市场26工具仍未安装，不改变已下发载荷。client46 @899026cc已精确同步；D继续技能丢回执恢复，C已交默认关闭语音baa63861d待根审阅并继续独立transport，A只读审本批接线。详见[29配置与证据](oauth-broker-configuration-2026-11-03.md)。
 
 **03:58源码28候选（未部署）**：C SkillHub 基线至 af4c2071c 已串行整合（schema 3），根接真实账户 membership、统一宿主/关闭清理、审核 CLI 与严格全加密冷备；群独立声明 groupCancelPlanning:1。全服务/协议类型、20文件250项统一回归通过；A独立5项审阅已固定0020421d3并归档；干净d486e26dc的129文件同SHA产物已通过macOS/Ubuntu完整发布与冷恢复，GitHub精确同步。实际部署仍待完成，actual current 仍26/aadb8983c；此前市场26系统安装仍待答复，03:49再次核实未安装，账户七条工具和TURN正常。client45 @0570043已推送，D正在收口停止/替换修复，再补SkillHub发布丢回执恢复。C转托管语音公开合同，A准备技能专属受限审核工具。完整边界见[28整合](skillhub-integration-2026-11-03.md)。
 
