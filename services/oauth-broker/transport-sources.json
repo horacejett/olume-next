@@ -1,0 +1,36 @@
+{
+  "verifiedAt": "2026-11-02T19:37:05.330334+00:00",
+  "sources": [
+    {
+      "url": "https://open.feishu.cn/document/authentication-management/access-token/obtain-oauth-code.md",
+      "sha256": "e3c062d6370f31c5c7814e8476442417e2935c8bdb6dd8d845d1dbb856ff4b3e",
+      "bytes": 11239
+    },
+    {
+      "url": "https://open.feishu.cn/document/authentication-management/access-token/get-user-access-token.md",
+      "sha256": "7f82948e37809a5c531fcdfb90cbd507a6930267bc0a782d9facd6cf1ae31a94",
+      "bytes": 17013
+    },
+    {
+      "url": "https://open.feishu.cn/document/authentication-management/access-token/refresh-user-access-token.md",
+      "sha256": "1ab7c372a44f44132ffb97e8aa2ac52359b84ea679f4dfff374bf17dff402c7d",
+      "bytes": 13822
+    },
+    {
+      "url": "https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/authentication-management/access-token/get-user-access-token-v3.md",
+      "sha256": "cb57fd82dbc6a6e8294f0f03b0d883eaafacaa17aa0d1212af607cd37f4556d1",
+      "bytes": 16339
+    },
+    {
+      "url": "https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/authentication-management/access-token/refresh-user-access-token-v3.md",
+      "sha256": "4f585459cbce99ac09ad0c42f2fcafe950e5c11c0ec02a316e52886b2ba79c59",
+      "bytes": 13798
+    },
+    {
+      "url": "https://developer.atlassian.com/cloud/jira/platform/oauth-2-3lo-apps/",
+      "sha256": "67ddd74c52baab9eafc99cf3b7db93f9ca252ed0bb34a57de9136969d7f5e949",
+      "bytes": 403282
+    }
+  ],
+  "clientUpstreamCommit": "727afb1ad6902176e2ec55254154b900c489a998"
+}
