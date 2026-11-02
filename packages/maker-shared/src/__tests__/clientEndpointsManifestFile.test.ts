@@ -43,7 +43,9 @@ describe.each(['cn', 'global'] as const)('OLUME 随包端点 %s', region => {
     expect(manifest.endpointDiscovery).toBe('bundled');
     expect(manifest.websiteUrl).toBe(region === 'cn' ? 'https://olume.cn' : 'https://olume.ai');
     for (const key of CLIENT_ENDPOINT_KEYS) {
-      if (key !== 'websiteUrl') expect(manifest[key], key).toBe('');
+      if (key === 'websiteUrl') continue;
+      const deployedCn = ['authApiBaseUrl', 'chatApiBaseUrl', 'deviceLinkApiBaseUrl', 'ossApiBaseUrl', 'modelCatalogApiBaseUrl'];
+      expect(manifest[key], key).toBe(region === 'cn' && deployedCn.includes(key) ? 'https://c.olume.cn' : '');
     }
   });
 

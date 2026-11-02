@@ -5,6 +5,18 @@ import { TEST_CLIENT_ENDPOINTS } from '../../test/vitest/clientEndpointsFixture'
 import { isLocalDbOwnerCurrent, legacyMigrationOwner } from '../appSessionPolicy';
 
 describe('local app-session policy', () => {
+  it('Given 仅公共目录和对象服务 When 已登录 Then 不开放网关/账单/账户任意头像', () => {
+    const capabilities = deriveAppCapabilities('cloud', false, {
+      authApiBaseUrl: 'https://account.test.invalid',
+      modelCatalogApiBaseUrl: 'https://catalog.test.invalid',
+      ossApiBaseUrl: 'https://objects.test.invalid',
+    });
+    expect(capabilities.canUseCindyAccountServices).toBe(true);
+    expect(capabilities.canUseCindyGateway).toBe(false);
+    expect(capabilities.canUseCindyBilling).toBe(false);
+    expect(capabilities.canEditCloudAvatar).toBe(false);
+  });
+
   it('disables every Cindy account capability in local mode', () => {
     expect(deriveAppCapabilities('local')).toEqual({
       canUseCindyAccountServices: false,

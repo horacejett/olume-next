@@ -89,6 +89,9 @@ export const CLIENT_ENDPOINT_KEYS = [
   'xHookWsUrl',
   'slackHookWsUrl',
   'websiteUrl',
+  // 公共模型目录可独立部署；缺省仍沿原 modelAccessApiBaseUrl，不改变网关能力。
+  // 纯增可选字段，老清单补空、旧解析器忽略，不提升 schemaVersion。
+  'modelCatalogApiBaseUrl',
   // model-access-server(登录后自动下发 LLM 网关凭据)的 API 基址。
   'modelAccessApiBaseUrl',
   // voice-server（一期开通免费语音输入的数据面）API 基址。
@@ -161,6 +164,7 @@ const FIELD_PROTOCOLS: Record<ClientEndpointKey, readonly string[]> = {
   xHookWsUrl: ['wss:'],
   slackHookWsUrl: ['wss:'],
   websiteUrl: ['https:'],
+  modelCatalogApiBaseUrl: ['https:'],
   modelAccessApiBaseUrl: ['https:'],
   voiceApiBaseUrl: ['https:'],
   githubApiBaseUrl: ['https:'],

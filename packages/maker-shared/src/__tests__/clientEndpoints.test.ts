@@ -21,6 +21,7 @@ const VALID_MANIFEST = {
   xHookWsUrl: 'wss://x-hook.example.com',
   slackHookWsUrl: 'wss://slack-hook.example.com',
   websiteUrl: 'https://www.example.com',
+  modelCatalogApiBaseUrl: 'https://catalog.example.com',
   modelAccessApiBaseUrl: 'https://model-access.example.com',
   voiceApiBaseUrl: 'https://voice.example.com',
   githubApiBaseUrl: 'https://github-api.example.com',

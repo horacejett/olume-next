@@ -7,6 +7,8 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
+  catalogEndpoint: '',
+  buildCatalogEndpoint: '',
   endpoint: 'https://model.cn.example',
   buildEndpoint: 'https://model.cn.example',
   owner: 'owner-default',
@@ -86,8 +88,8 @@ vi.mock('../../manifestService.js', () => ({
   getBaseUrl: () => 'https://legacy-build-cdn.example',
 }));
 vi.mock('../../clientEndpointsService.js', () => ({
-  getBuildClientEndpoint: () => h.buildEndpoint,
-  getClientEndpoint: () => h.endpoint,
+  getBuildClientEndpoint: (key: string) => key === 'modelCatalogApiBaseUrl' ? h.buildCatalogEndpoint : h.buildEndpoint,
+  getClientEndpoint: (key: string) => key === 'modelCatalogApiBaseUrl' ? h.catalogEndpoint : h.endpoint,
 }));
 vi.mock('../../logger.js', () => ({
   createLogger: () => ({
@@ -1337,4 +1339,39 @@ describe('provider catalog realm reload', () => {
     await expect(h.catalogIo!.fetchText!('https://catalog.example.test', 100)).rejects.toThrow('HTTP 404');
     expect(request.abort).toHaveBeenCalledTimes(1);
   });
+});
+
+
+it('Given 独立公共目录且网关未配 When 启动与切区域 Then 仅目录可读且旧区域响应不能回流', async () => {
+  const saved = { endpoint: h.endpoint, buildEndpoint: h.buildEndpoint, gateway: h.canUseCindyGateway };
+  h.endpoint = '';
+  h.buildEndpoint = '';
+  h.canUseCindyGateway = false;
+  h.catalogEndpoint = 'https://catalog.cn.example';
+  h.buildCatalogEndpoint = h.catalogEndpoint;
+  const cn = reloadActiveCatalogForEndpointChange();
+  const cnLoad = h.loads.at(-1)!;
+  expect(cnLoad.source).toMatchObject({ baseUrl: h.catalogEndpoint, remoteBudgetMs: 15000 });
+  h.catalogEndpoint = 'https://catalog.global.example';
+  const global = reloadActiveCatalogForEndpointChange();
+  const globalLoad = h.loads.at(-1)!;
+  expect(globalLoad.source).toMatchObject({ baseUrl: h.catalogEndpoint, fallbackBaseUrl: undefined });
+  cnLoad.resolve(catalogNamed('stale-public-cn'));
+  await cn;
+  expect(activeMarker()).not.toBe('stale-public-cn');
+  globalLoad.resolve(catalogNamed('current-public-global'));
+  await global;
+  expect(activeMarker()).toBe('current-public-global');
+  expect(h.endpoint).toBe('');
+  expect(h.canUseCindyGateway).toBe(false);
+  h.catalogEndpoint = '';
+  h.buildCatalogEndpoint = '';
+  h.endpoint = saved.endpoint;
+  h.buildEndpoint = saved.buildEndpoint;
+  h.canUseCindyGateway = saved.gateway;
+  const legacy = reloadActiveCatalogForEndpointChange();
+  const legacyLoad = h.loads.at(-1)!;
+  expect(legacyLoad.source.baseUrl).toBe(saved.endpoint);
+  legacyLoad.resolve(catalogNamed('legacy-model-access-public-catalog'));
+  await legacy;
 });

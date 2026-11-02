@@ -371,8 +371,10 @@ const io: CatalogIO = {
  */
 function buildSource(): CatalogSourceConfig {
   const explicitUrl = process.env.XDT_MODELS_URL;
-  const baseUrl = getClientEndpoint('modelAccessApiBaseUrl');
-  const usesBuildRealm = baseUrl === getBuildClientEndpoint('modelAccessApiBaseUrl');
+  // 公共静态目录不代表已开通账户网关；独立目录缺省时保留原上游地址合同。
+  const baseUrl = getClientEndpoint('modelCatalogApiBaseUrl') || getClientEndpoint('modelAccessApiBaseUrl');
+  const buildBaseUrl = getBuildClientEndpoint('modelCatalogApiBaseUrl') || getBuildClientEndpoint('modelAccessApiBaseUrl');
+  const usesBuildRealm = baseUrl === buildBaseUrl;
   return {
     url: explicitUrl,
     localPath: process.env.XDT_MODELS_PATH,

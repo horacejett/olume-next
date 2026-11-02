@@ -1,5 +1,7 @@
 # OLUME：项目工作约定
 
+- **公共模型目录与网关分离**：modelCatalogApiBaseUrl只供匿名Catalog；空时沿上游modelAccessApiBaseUrl兼容回退。不得以目录可读开启canUseCindyGateway、账户凭据或付费模型；CN和Global信任边界/LKG隔离不变。OSS对象端点不自动开放账户任意头像编辑，群头像UI须单独完成原入口移植。
+
 - **0.0.38思考意图约束**：Pi模型/来源切换的thinking意图与effort独立；第七IPC参数仍为位置/窗口options，第八才是thinking。镜像只接当前owner/代次，退出运行态清空未确认意图；显式false与模型不支持思考不能混同。复用上游队列/恢复链，不绕过实时模型和账户授权。
 
 - **2026-10-31 云服务优先、独立迭代**：后续服务开发放在 `/Users/horacejett/Documents/OLume-cloud`、`codex/olume-cloud` 服务专用分支，与客户端独立版本、依赖、构建和发布。不得整体互相 merge；本仓 `apps/account-service` 保留来源快照，后续服务修复只进服务分支。A/B/C 并行开发账户部署、设备中继、云伙伴，D 同步修客户端及遗漏品牌；先本地合成开发，取得新机器后再执行具体部署核验。协议标识、用户内容及必要版权声明保持真实语义，旧生产保护不变。当前分工以 [云开发交接](docs/olume/CLOUD-DEVELOPMENT-2026-10-31.md) 为准，覆盖下文早期“在本仓开发账户服务”的位置约定。

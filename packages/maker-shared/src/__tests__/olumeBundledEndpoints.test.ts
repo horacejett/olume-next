@@ -10,6 +10,7 @@ describe('OLUME 自有服务随包启动边界', () => {
     const baseUrl = region === 'cn' ? 'https://c.olume.cn' : '';
     expect(result).toMatchObject({ ok: true, source: 'bundled', parsed: { region, endpoints: {
       authApiBaseUrl: baseUrl, chatApiBaseUrl: baseUrl, deviceLinkApiBaseUrl: baseUrl,
+      ossApiBaseUrl: baseUrl, modelCatalogApiBaseUrl: baseUrl,
       cdnBaseUrl: '', modelAccessApiBaseUrl: '', voiceApiBaseUrl: '', mobileUpdateBaseUrl: '',
     } } });
     expect(fetchText).not.toHaveBeenCalled();
@@ -24,6 +25,14 @@ describe('OLUME 自有服务随包启动边界', () => {
     expect(parseTrustedEndpointSnapshot(JSON.stringify({ ...manifest, region: 'global' }), 'global')).toBeNull();
     for (const chatApiBaseUrl of ['https://c.olume.cn.evil.example', 'https://chat.cindy.app']) {
       expect(parseTrustedEndpointSnapshot(JSON.stringify({ ...manifest, chatApiBaseUrl }), 'cn')).toBeNull();
+    }
+  });
+
+  it('公共目录仍校验HTTPS、无凭据与区域归属，旧清单缺省兼容', () => {
+    const manifest = { schemaVersion: 1, region: 'cn' };
+    expect(parseTrustedEndpointSnapshot(JSON.stringify(manifest), 'cn')?.endpoints.modelCatalogApiBaseUrl).toBe('');
+    for (const modelCatalogApiBaseUrl of ['http://c.olume.cn', 'https://a:b@c.olume.cn', 'https://c.olume.cn.evil.example', 'https://catalog.cindy.app', 'https://catalog.olume.ai']) {
+      expect(parseTrustedEndpointSnapshot(JSON.stringify({ ...manifest, modelCatalogApiBaseUrl }), 'cn')).toBeNull();
     }
   });
 
