@@ -1,20 +1,18 @@
 # 云服务状态
 
-**当前优先正本：源码0.1.8 / 账户0.0.16；已部署0.1.7 @7376716bc（portable发布目录）。** 全新实例完整冷备、恢复副本隔离启动和本机离机档案verify已实测，HTTPS/WSS通过。TURN本机运行、TLS/401/私网隔离检查通过，公网3478/5349超时，已询问用户安全组放行，ICE disabled。受限helper已安装验收；A正在补固定TURN配置开关后，根撤销准确的 `/etc/sudoers.d/olume-bootstrap` 宽授权并验证拒绝通用root命令。完整部署证据见 alicloud-deployment 文末。
+**当前工作：0.1.9 / 账户0.0.17候选；实际部署仍是0.1.7 @7376716bc（portable发布目录）。** 0.1.8已提交同步；0.1.9正在整合账户中继媒体和同账户群聊，不能据代码存在宣称已上线。完整部署证据见 [部署记录](alicloud-deployment-2026-11-02.md)。
 
-下一轮根整合：B `25d499888` 账户中继媒体需runtime接线和分路由接收超时；C `679b256f4`、`1e1697b8f` 同账户群聊候选已审读，待合并与宿主/恢复验证。A在补官方coturn工具的隔离中转演练和固定TURN开关；B继续推送注册/APNs合同，C继续talk/work计划，D继续原直连委派宿主。手机原生身份候选仍等明确冷更确认，不影响其他工作。
+本轮已串行引入 B `25d499888`、C `679b256f4` / `1e1697b8f`；宿主媒体接线及普通30秒/媒体PUT五分钟接收期限已完成。冷备BDD发现的成功PUT紧接停机误删竞态已由B `2803b34ee` → `ed61e4718` 修复，最终统一typecheck、26文件330项和群聊/附件冷恢复发布演练通过。根接着生成clean产物、Ubuntu验收及新机发布。
 
-**最新增量：源码 0.1.7 / 账户 0.0.15，已部署 0.1.6 @7cfbb792f。** B `9d780bc10` → `57bcedd05` 短期 TURN 签发、A `b416b681e` → `454b5388c` 全服务加密冷备恢复已串行整合；根接入显式配置、独立发布及恢复后启动验收。全服务277项通过；修复CLI规范路径后31项定向检查与发布smoke通过。接着执行clean Linux产物验收、TURN实际网络、冷备实演及sudo收窄；手机冷更候选等维护者明确确认，群聊候选继续审阅。历史章节不代表最新部署状态。
+已核验的新机能力：独立账户/设备/伙伴HTTPS与WSS、全新实例加密冷备、恢复副本隔离启动及本机离机档案verify；TURN本机TLS/401/私网隔离，以及Ubuntu隔离实例UDP/TCP认证转发、错密钥拒绝通过。TURN测试客户端含明确记录的退出flush补丁，不是未经修改的官方客户端；公网3478/5349仍待放行与验证，ICE保持disabled。
 
-**2026-11-02当前执行**：持续云对齐与新阿里云部署已授权。最新正式v0.1.121 `727afb1ad6902176e2ec55254154b900c489a998`已锁定；设备协议与独立relay已直接引入，不能等同整应用已升级。新Ubuntu的c.olume.cn已启用独立账户/设备/伙伴宿主，olume-admin管理、olume运行；TLS/续期、实际发布包 Linux smoke、HTTPS账户与WSS验证通过。引导sudo收窄与全数据恢复仍待完成。持续heartbeat olume每30分钟接续；批次验收提交不是停点。
+运维helper、固定TURN开关和olume身份备份入口已安装验收。真实新机create/verify完成（5文件1929字节），离机加密副本本地verify通过。已撤销准确的 `/etc/sudoers.d/olume-bootstrap` 宽授权，新SSH会话验证：状态/Nginx检查允许；通用shell、其他systemd单元、任意运行用户Node和restore拒绝。管理用户可上传新发布，不能直接读服务配置。
 
-最后核验：2026-11-02。当前源码 **0.1.6**，账户包 **0.0.14**；已部署 **0.1.5 @e9f1b6d8e**，独立分支 `codex/olume-cloud`。客户端位于 `codex/olume-foundation`，不互相整体 merge，不共享发布版本。
+上游正式基线：2026-11-02核验 `makecindy/cindy v0.1.121 @727afb1ad6902176e2ec55254154b900c489a998`，Apache-2.0。设备协议/独立relay直接引入；私有云按公开消费者适配；整应用尚未全部升级。服务独立分支 `codex/olume-cloud`，客户端 `codex/olume-foundation`，不互相整体merge。
 
-本批正本：[11月2日集成验收](INTEGRATION-2026-11-02.md)、[新服务器执行记录](alicloud-deployment-2026-11-02.md)。移动认证、账户资料、伙伴对象和可信主力资格已接线；HTTPS账户canary覆盖真实PKCE、独立密码、资料、refresh/logout、模型明确503，以及Nginx WSS和设备撤销。临时device清理完成，没有Electron/手机UI或真实模型验收。
+四条专项继续：A账户生命周期；B推送/APNs与媒体停机修复；C讨论/分工计划；D直连委派宿主和剩余v121差异。手机原生身份候选仍待用户明确冷更确认。真实模型、手机/Electron、旧生产切流均未验收或执行。
 
-0.1.6 增量：A `ca83a7dbc` → `48be2cc69` 可信回环反代来源，统一runtime已接线；B `9a8d0863d` → `dd0a2e667` 独立8443模板；C `09b170e2` → `860f986eb` Range/HEAD/ETag/取消、原头像发布入口及保守回收。新批最终检查/部署结果在验收记录追加。A继续全数据冷备份，B继续TURN，C继续群聊，D继续手机入口与自有域名。
-
-新增 v121 设备协议与测试证据见 [源码映射](upstream-device-link-2026-11-02.md)。clean 0.1.5已在新Ubuntu逐文件验散列、独立smoke并实际启用，服务重启后健康恢复；后续源码不能借用它的部署证据。
+测试明细与历史批次见 [集成验收](INTEGRATION-2026-11-02.md)、CHANGELOG及下方历史；历史版本的验收不替代新产物结果。
 
 ## 0.1.2 历史完成与证据（本轮增量见上述正本）
 
@@ -31,9 +29,9 @@
 
 ## 下一步优先顺序
 
-1. 完成0.1.6类型/行为/发布包验收，再部署可信代理与Range；按新实例实际证据更新客户端端点。保留avatarRetention默认retain。
-2. 继续手机原入口、TURN、群聊及完整冷备恢复；协议互操作不是手机可用证明。8443独立证书relay必须由真实主人初始化，不能留合成owner作为正式身份。
-3. 收窄新机引导sudo、验证全数据恢复/回退和容量；新机器上线不授予旧生产切流权限。
+1. 构建0.1.9 clean产物、Ubuntu独立验收及升级前全备，通过后切换。群聊新状态不保证旧loader可读，不能自动回滚旧binary。
+2. 公网TURN放行后再验真实认证转发并决定启用ICE。8443独立证书relay须由真实主人初始化，不留合成owner；固定备份只含create/verify，灾备恢复须另审具体目标与兼容方案。
+3. 分批审阅专项新候选；手机原生身份与安全组仍等用户输入，不阻塞其他源码工作；新机器上线不授予旧生产切流权限。
 4. 公共 Registry、技能/插件市场、托管语音、OAuth broker、账单支付、IM 桥、更新/OTA 等逐项单独实施。用户自配服务不等于缺失自有后端；TapDB 永久不开发。
 
 A/B/C 对应工作树 `../OLume-cloud-worktrees/account`、`device-link`、`companions`，当前分支 `codex/cloud-mobile-auth` / `codex/cloud-upstream-relay` / `codex/cloud-media-parity`。首批由总控串行 cherry-pick，不用整体 merge。后续恢复先核对实际 HEAD、工作区与专项是否还在运行。

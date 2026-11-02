@@ -137,6 +137,17 @@ test('完整冷备份恢复账户、设备、伙伴、对象和密钥，撤销�
   expect((await first.request(`/v1/conversations/${room.id}/messages`, tokens.accessToken, {
     operationId: 'cold-message', content: [{ type: 'media', mediaId: media.id }],
   })).status).toBe(200);
+  const group = await (await first.request('/v1/conversations', tokens.accessToken, {
+    operationId: 'cold-group', kind: 'group', name: '冷备群聊', participants: [bot.id],
+  })).json();
+  expect((await first.request(`/v1/conversations/${group.id}/messages`, tokens.accessToken, {
+    operationId: 'cold-group-message', content: [{ type: 'text', text: '合成群聊恢复内容' }],
+  })).status).toBe(200);
+  const relay = await (await first.request('/api/device-link/media/presign-put', tokens.accessToken, {
+    size: Buffer.byteLength(bytes), ext: 'txt', contentType: 'text/plain',
+  })).json();
+  const relayPut = new URL(relay.putUrl);
+  expect((await first.http(relayPut.pathname + relayPut.search, { method: 'PUT', body: bytes })).status).toBe(200);
   await first.runtime.close();
   const originalAccount = await fs.readFile(path.join(f.data, 'state.enc'));
   const before = unsealState(originalAccount, Buffer.from(f.env.OLUME_ACCOUNT_STORAGE_KEY, 'hex'));
@@ -154,6 +165,14 @@ test('完整冷备份恢复账户、设备、伙伴、对象和密钥，撤销�
   expect(after.accounts).toEqual(before.accounts);
   expect(after.sessions).toEqual({});
   expect(await fs.readFile(path.join(f.data, 'state.enc'))).toEqual(originalAccount);
+  const relaySource = path.join(f.data, 'device-link', 'media');
+  const relayTarget = path.join(f.target, 'data', 'device-link', 'media');
+  const relayFiles = await fs.readdir(relaySource, { recursive: true });
+  expect(await fs.readdir(relayTarget, { recursive: true })).toEqual(relayFiles);
+  for (const name of relayFiles) {
+    if ((await fs.stat(path.join(relaySource, name))).isFile())
+      expect(await fs.readFile(path.join(relayTarget, name))).toEqual(await fs.readFile(path.join(relaySource, name)));
+  }
   for (const name of ['device-link/devices.json', 'companions/state.json', 'companions/objects/state.json', `companions/objects/bytes/${media.id}`])
     expect(await fs.readFile(path.join(f.target, 'data', name))).toEqual(await fs.readFile(path.join(f.data, name)));
   const second = await serve(restoredEnv);
@@ -166,6 +185,14 @@ test('完整冷备份恢复账户、设备、伙伴、对象和密钥，撤销�
   const restoredMedia = await (await second.request(`/v1/conversations/${room.id}/media/${media.id}`, renewed.accessToken)).json();
   const download = new URL(restoredMedia.url);
   expect(await (await second.http(download.pathname + download.search)).text()).toBe(bytes);
+  const groupRestored = await (await second.request(`/v1/conversations/${group.id}/snapshot`, renewed.accessToken)).json();
+  expect(groupRestored.room.kind).toBe('group');
+  expect(JSON.stringify(groupRestored.messages)).toContain('合成群聊恢复内容');
+  const relayResponse = await second.request('/api/device-link/media/presign-get', renewed.accessToken, { key: relay.key });
+  const relayGet = await relayResponse.json();
+  expect(relayResponse.status, JSON.stringify(relayGet)).toBe(200);
+  const relayDownload = new URL(relayGet.getUrl);
+  expect(await (await second.http(relayDownload.pathname + relayDownload.search)).text()).toBe(bytes);
   for (const file of ['manifest.enc', ...(await fs.readdir(path.join(f.backup, 'files'))).map((name) => 'files/' + name)]) {
     const encrypted = await fs.readFile(path.join(f.backup, file));
     for (const secret of [f.env.OLUME_ACCOUNT_SIGNING_KEY, f.env.OLUME_ACCOUNT_STORAGE_KEY, credentials.password, '冷备份伙伴'])

@@ -25,7 +25,19 @@ code-simplifier复核：固定命令/路径与root所有权边界集中管理；
 
 2026-11-02，Node 22.22.3 / pnpm 10.33.2。当前结论：**本地服务链路部分完成，阿里云基础环境已准备，业务尚未上线**。新能力不代表全部云对齐，也不代表手机 UI 已验收。
 
-## 来源和入口
+## 0.1.9 集中验收（服务端）
+
+基线仍为公开 `makecindy/cindy v0.1.121 @727afb1ad6902176e2ec55254154b900c489a998`（Apache-2.0）。账户媒体 B `25d499888` → `12ed5f9b2`，群聊 C `679b256f4` → `bc101b53f` / `1e1697b8f` → `306f873cb`，媒体关闭修复 B `2803b34ee` → `ed61e4718`。关键源码链与差异分别见 [账户媒体](upstream-account-media-2026-11-02.md)、[关闭竞态](device-media-shutdown-2026-11-02.md)、[群聊](companion-groups-2026-11-02.md)。
+
+- `runtime.ts`真实账户鉴权注入媒体，原字节入口在JSON正文收集前分派；普通接收30秒，只有PUT字节入口五分钟。新增真实HTTP慢正文/完整正文长响应验证，不全局取消超时。
+- 群聊按固定公共模型适配，同owner角色、成员、旧轮次、归档和租约；talk/work、跨owner及完整手机交互仍不属于本批完成范围。
+- `pnpm typecheck`全部通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test`：26文件330项通过，无跳过。原65MiB消费者流式上传、Range、完整性与删除通过。
+- `pnpm smoke:deployment`通过，独立编译产物含真实PKCE、HTTP/WS/SSE、取消、会话撤销、完整冷备恢复后的群消息与中继附件。此处为dirty候选验收，clean SHA/Linux证据另记。
+- 冷备BDD首轮失败定位到200后异步账户复核与停机清理的竞态；已修复成功边界，未加sleep或削弱断言。恢复测试继续逐字节核对媒体目录及重新签名读取。
+- code-simplifier复核：宿主只组合原服务；接收计时与响应流分离；媒体最终确认复用标准ServerResponse而不改原流式内核；没有新数据库、依赖或第二套账户状态。
+- 管理helper43项、固定备份14项通过。实际新机收权与冷备证据见 [部署记录](alicloud-deployment-2026-11-02.md)；TURN公网、Electron/手机、付费模型/ASR/IM均未由本批测试证明可用。
+
+## 0.1.4 来源和入口（历史）
 
 锁定公开上游 `makecindy/cindy v0.1.121 @727afb1ad6902176e2ec55254154b900c489a998`，Apache-2.0。设备协议与自建 relay 直接复用；私有账户/伙伴后端没有取得公开实现，按固定客户端消费合同适配。许可证和来源未去除。
 

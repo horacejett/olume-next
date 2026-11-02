@@ -365,6 +365,7 @@ try {
   assert.ok((await avatar.arrayBuffer()).byteLength > 100);
   step = "login-stream-cancel";
   const first = await login();
+  let cloudArtifacts;
   if (cloud) {
     assert.equal((await request("/api/device-link/devices", "")).status, 401);
     assert.equal((await request("/v1/me", "")).status, 401);
@@ -392,6 +393,27 @@ try {
     // 正文交由伙伴模块处理，不能先被账户 16 KiB 限额截断。
     const unsupported = await request("/v1/files", first.accessToken, { content: "x".repeat(20_000) });
     assert.equal(unsupported.status, 501);
+    step = "cloud-group-and-media";
+    const bot = await (await request("/v1/actors", first.accessToken, {
+      operationId: "release-bot", kind: "bot", externalId: "release-bot", name: "发布演练伙伴",
+    })).json();
+    const group = await (await request("/v1/conversations", first.accessToken, {
+      operationId: "release-group", kind: "group", name: "发布演练群", participants: [bot.id],
+    })).json();
+    assert.equal(group.kind, "group");
+    assert.equal((await request(`/v1/conversations/${group.id}/messages`, first.accessToken, {
+      operationId: "release-group-message", content: [{ type: "text", text: "SYNTHETIC group snapshot" }],
+    })).status, 200);
+    const bytes = Buffer.alloc(1024 * 1024, 0x71);
+    const put = await (await request("/api/device-link/media/presign-put", first.accessToken, {
+      size: bytes.length, ext: "txt", contentType: "text/plain",
+    })).json();
+    assert.equal((await fetch(put.putUrl, { method: "PUT", body: bytes })).status, 200);
+    const get = await (await request("/api/device-link/media/presign-get", first.accessToken, { key: put.key })).json();
+    const range = await fetch(get.getUrl, { headers: { Range: "bytes=7-22" } });
+    assert.equal(range.status, 206);
+    assert.deepEqual(Buffer.from(await range.arrayBuffer()), bytes.subarray(7, 23));
+    cloudArtifacts = { groupId: group.id, key: put.key, bytes };
   }
   const models = await (
     await request("/api/model-access/models?schemaVersion=5", first.accessToken)
@@ -517,6 +539,12 @@ try {
     assert.equal((await request("/api/me", restored.accessToken)).status, 401);
     const recoveredLogin = await login("password", independentPassword);
     assert.equal(recoveredLogin.membership.id, first.membership.id);
+    const groupRestored = await (await request(`/v1/conversations/${cloudArtifacts.groupId}/snapshot`, recoveredLogin.accessToken)).json();
+    assert.equal(groupRestored.room.kind, "group");
+    assert.ok(JSON.stringify(groupRestored.messages).includes("SYNTHETIC group snapshot"));
+    const mediaRestored = await (await request("/api/device-link/media/presign-get", recoveredLogin.accessToken,
+      { key: cloudArtifacts.key })).json();
+    assert.deepEqual(Buffer.from(await (await fetch(mediaRestored.getUrl)).arrayBuffer()), cloudArtifacts.bytes);
     await stop(running);
   }
   step = "redaction";
@@ -547,7 +575,7 @@ try {
         "backup-restore",
         "active-shutdown",
         "redaction",
-        ...(cloud ? ["cloud-identity", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore"] : []),
+        ...(cloud ? ["cloud-identity", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery"] : []),
       ],
     }),
   );

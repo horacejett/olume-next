@@ -80,6 +80,30 @@ async function fixture(directory?: string, trustLoopbackProxy = false, turnConfi
   return { runtime, root, base, http, request, login, config, gateway };
 }
 
+test('账户中继媒体经真实登录和统一字节入口流式读取，跨账户与撤销拒绝、重启后可重新签名', async () => {
+  const f = await fixture();
+  const alice = await f.login('alice', 'media-one');
+  const bob = await f.login('bob', 'media-other');
+  const bytes = Buffer.alloc(20 * 1024, 0x51);
+  const put = await (await f.request('/api/device-link/media/presign-put', alice.accessToken,
+    { size: bytes.length, ext: 'txt', contentType: 'text/plain' })).json();
+  const route = (url: string) => { const parsed = new URL(url); return parsed.pathname + parsed.search; };
+  expect((await f.http(route(put.putUrl), { method: 'PUT', body: bytes })).status).toBe(200);
+  expect((await f.request('/api/device-link/media/presign-get', bob.accessToken, { key: put.key })).status).toBe(404);
+  const get = await (await f.request('/api/device-link/media/presign-get', alice.accessToken, { key: put.key })).json();
+  const ranged = await f.http(route(get.getUrl), { headers: { Range: 'bytes=10-25' } });
+  expect(ranged.status).toBe(206);
+  expect(Buffer.from(await ranged.arrayBuffer())).toEqual(bytes.subarray(10, 26));
+  expect((await f.request('/api/auth/logout', alice.accessToken, {})).status).toBe(200);
+  expect((await f.http(route(get.getUrl))).status).toBe(403);
+  await f.runtime.close();
+  const restored = await fixture(f.root);
+  const again = await restored.login('alice', 'media-one');
+  expect((await restored.http(route(get.getUrl))).status).toBe(403);
+  const newGet = await (await restored.request('/api/device-link/media/presign-get', again.accessToken, { key: put.key })).json();
+  expect(Buffer.from(await (await restored.http(route(newGet.getUrl))).arrayBuffer())).toEqual(bytes);
+});
+
 test('统一宿主将可信回环代理开关接到真实授权限流，来源各自独立', async () => {
   const f = await fixture(undefined, true);
   const target = '/api/auth/account/authorize?' + new URLSearchParams({

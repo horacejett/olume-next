@@ -85,3 +85,20 @@ current已切0.1.7，olume-cloud active/User=olume。HTTPS PKCE/独立密码/资
 - 本机以外连接3478/5349超时；已请维护者为这台新实例放行TCP3478/5349、UDP3478/49160–49259。没有把超时直接写成已确认安全组原因，也没有用这些本机检查冒称公网转发、NAT穿透或手机可用。
 
 下一步：原官方工具隔离中转数据验证、实际公网认证转发、开启ICE配置、sudo收窄。独立8443 relay仍待真实主人初始化；模型网关disabled、其他云矩阵缺口继续推进。
+
+## 20:27 运维与 TURN 增量（0.1.7仍在线）
+
+- 实际current为 `/opt/olume-cloud/releases/0.1.7-7376716bc-portable`。Mac归档使用 `COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs`，严格逐文件校验通过；保留最初含AppleDouble附加项的旧目录，未把附加项加入白名单。
+- `/etc/olume-cloud/cloud.env` 已改root:olume 0640，显式引用 `/etc/olume-cloud/turn-issuer.json`；issuer仍false。固定 `olume-admin configure-turn disabled` 实机返回unchanged，未启用ICE。Nginx仅为字节路由准备2GiB限制；0.1.7尚无该媒体后端。
+- `certbot renew --dry-run --run-deploy-hooks` 已成功，日志 `/home/olume-admin/cert-renew-0.1.7.log`；证书复制/TURN重启及Nginx重载hook通过。
+- coturn官方4.18.0测试客户端在Linux退出时先关socket再flush，产生两个控制报文发送失败。基于固定源码仅在独立副本给uclient增加关闭前flush，来源和最小复现见 [专项记录](turn-loopback-smoke-2026-11-02.md)。生产turnserver未修改。
+- Ubuntu真实隔离实例复跑：UDP、TCP及错密钥拒绝后的再次UDP均发送20/接收20/lost0/dropped0，错密钥明确拒绝。测试客户端SHA-256 `80f7c93cf6cde283c730f38102bfbbd35abcfe2915d9cf820d59f7cc5db4a5ba`，原服务端SHA-256 `116162752b8c0dba5752250480f646b792be626c07b48265adc980bb7e0307d3`。仅临时端口、临时配置和合成密钥；所有子进程清理。不能等同公网/NAT/手机验证。
+- 受限helper已通过服务状态/启停、portable发布切换、Nginx检查重载。临时宽sudo仍存在；固定备份委派验收后再撤销，保留此未完成状态。
+
+## 20:35 固定备份与最终收权
+
+固定 `/usr/local/libexec/olume-cloud-backup` root:root0755及新sudoers已安装，全局visudo检查通过。以olume执行真实停机create/verify成功，档案ID `cold-20261102T123211Z-63c6c9c35a4543e0bb26842f4512f76a`，5文件1929字节，包含显式TURN配置；随后原0.1.7服务正常启动。加密副本已保存本机私有backups目录，SHA-256 `44bb99eaf9781dd13c5e7f5aea5003f67decd3717f94415a0104032bcb5a15f5`，本机独立verify通过。未读取明文配置或复制秘密到Git。
+
+核实bootstrap文件只含 `olume-admin ALL=(ALL) NOPASSWD: ALL` 后，删除准确的 `/etc/sudoers.d/olume-bootstrap`；全局visudo再次通过。独立新SSH会话验证：云服务状态和Nginx检查成功；root shell、其他服务的systemctl、任意olume Node、backup restore均拒绝。olume-admin不在sudo组，不能直接读取cloud.env。
+
+为保留正常发布能力，仅 `/opt/olume-cloud/releases` 父目录交给olume-admin:olume-admin0755，既有root发布不递归改权；`/opt/olume-cloud`及current仍root控制。新包经既有helper散列/权限校验后由olume运行。没有给root解释器或通用文件写入授权。固定备份不含restore、自动定时、异地保留管理；这些仍需独立实现/验收。

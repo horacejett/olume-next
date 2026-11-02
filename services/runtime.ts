@@ -33,6 +33,10 @@ export async function createCloudRuntime({ config, gateway, turnConfigurationFil
       authenticate, region: config.region, dataDirectory: path.join(config.dataDirectory, 'device-link'),
       revokeDeviceSessions: createCloudRevokeDeviceSessions(sessions),
       turn,
+      media: {
+        publicBaseUrl: config.publicUrl,
+        allowLoopback: new URL(config.publicUrl).protocol === 'http:',
+      },
     });
     companions = createCompanionCloud({
       authenticate, region: config.region, dataDir: path.join(config.dataDirectory, 'companions'),
@@ -52,6 +56,11 @@ export async function createCloudRuntime({ config, gateway, turnConfigurationFil
       publicUrl: config.publicUrl,
       trustLoopbackProxy: config.trustLoopbackProxy,
       shutdownSignal: shutdown.signal,
+      extendedBodyTimeout: {
+        milliseconds: 300_000,
+        matches: (request) => request.method === 'PUT' &&
+          (request.url ?? '').startsWith('/api/device-link/relay/blob/'),
+      },
       handle: createAccountService({ ...config, store: account.store, gateway }),
       async beforeHandle(request, response) {
         if (closing) {

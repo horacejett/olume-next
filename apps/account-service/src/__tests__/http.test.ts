@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { createServer, type IncomingMessage, type Server } from "node:http";
+import { createServer, request as httpRequest, type IncomingMessage, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { CindyAuthClient, tokenPairSchema } from "@cindy/auth-client";
 import type { ListModelsResponseV5 } from "@cindy/model-providers";
@@ -34,6 +34,37 @@ async function body(request: IncomingMessage): Promise<Record<string, unknown>> 
   for await (const chunk of request) chunks.push(Buffer.from(chunk));
   return JSON.parse(Buffer.concat(chunks).toString());
 }
+
+it("慢JSON仍受短期限约束，允许媒体流更久接收，完整正文的长响应不被误杀", async () => {
+  const bridge = createAccountHttpServer({
+    publicUrl: "http://127.0.0.1:8787",
+    bodyTimeoutMs: 80,
+    extendedBodyTimeout: { milliseconds: 500, matches: (req) => req.method === "PUT" && req.url === "/blob" },
+    async handle(request) {
+      if (new URL(request.url).pathname === "/slow-response")
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      return new Response(await request.text());
+    },
+  });
+  const origin = await listen(bridge);
+  const upload = (route: string, method: string, delay: number) => new Promise<{ status: number; text: string }>((resolve, reject) => {
+    const request = httpRequest(origin + route, { method, headers: { "Content-Length": "2" } }, (response) => {
+      const chunks: Buffer[] = [];
+      response.on("data", (chunk: Buffer) => chunks.push(chunk));
+      response.on("end", () => resolve({ status: response.statusCode!, text: Buffer.concat(chunks).toString() }));
+      response.on("error", reject);
+    });
+    request.on("error", reject);
+    request.write("a");
+    const timer = setTimeout(() => request.end("b"), delay);
+    request.once("close", () => clearTimeout(timer));
+  });
+  expect((await upload("/ordinary", "POST", 150)).status).toBe(408);
+  expect((await upload("/blob", "POST", 150)).status).toBe(408);
+  expect(await upload("/blob", "PUT", 150)).toEqual({ status: 200, text: "ab" });
+  expect((await upload("/blob", "PUT", 700)).status).toBe(408);
+  expect(await upload("/slow-response", "POST", 0)).toEqual({ status: 200, text: "ab" });
+});
 
 interface MockToken {
   id: number;

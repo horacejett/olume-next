@@ -38,6 +38,12 @@ export function createAccountHttpServer(options: {
   /** 只信任精确回环监听和回环 socket 上单一合法的 X-Real-IP；默认关闭。 */
   trustLoopbackProxy?: boolean;
   shutdownSignal?: AbortSignal;
+  /** 正文接收期限与响应流寿命分开；普通请求默认30秒。 */
+  bodyTimeoutMs?: number;
+  extendedBodyTimeout?: {
+    milliseconds: number;
+    matches: (incoming: IncomingMessage) => boolean;
+  };
   /** true 表示模块接管正文与响应；返回 false 前不得消费正文或写入响应。 */
   beforeHandle?: (
     incoming: IncomingMessage,
@@ -45,6 +51,10 @@ export function createAccountHttpServer(options: {
   ) => Promise<boolean>;
   handle: (request: Request, remoteAddress: string) => Promise<Response>;
 }): Server {
+  const bodyTimeoutMs = options.bodyTimeoutMs ?? 30_000;
+  const maximumBodyTimeout = Math.max(bodyTimeoutMs, options.extendedBodyTimeout?.milliseconds ?? bodyTimeoutMs);
+  if (![bodyTimeoutMs, maximumBodyTimeout].every((value) => Number.isSafeInteger(value) && value > 0))
+    throw new Error("正文接收期限必须是正整数");
   const server = createServer(async (incoming, outgoing) => {
     const controller = new AbortController();
     const signal = options.shutdownSignal
@@ -54,6 +64,21 @@ export function createAccountHttpServer(options: {
     outgoing.on("close", () => {
       if (!outgoing.writableEnded) controller.abort();
     });
+    const deadline = options.extendedBodyTimeout?.matches(incoming) ? maximumBodyTimeout : bodyTimeoutMs;
+    const bodyTimer = setTimeout(() => {
+      // GET或已收完整正文的长响应不属于慢上传，不能误杀SSE/下载。
+      if (incoming.complete) return;
+      controller.abort();
+      if (outgoing.headersSent) incoming.destroy();
+      else {
+        outgoing.writeHead(408, { "Content-Type": "application/json", Connection: "close" });
+        outgoing.end('{"error":{"code":"REQUEST_TIMEOUT"}}', () => incoming.destroy());
+      }
+    }, deadline);
+    bodyTimer.unref();
+    const received = () => clearTimeout(bodyTimer);
+    incoming.once("end", received);
+    incoming.once("close", received);
     try {
       const target = incoming.url ?? "/";
       // Host 与 absolute-form 不决定服务地址，避免反向代理和开放重定向歧义。
@@ -128,7 +153,8 @@ export function createAccountHttpServer(options: {
       }
     }
   });
-  server.requestTimeout = 30_000;
+  // Node的全局上限保留非零；逐请求计时器维持普通入口的更短期限。
+  server.requestTimeout = maximumBodyTimeout;
   server.headersTimeout = 15_000;
   server.maxHeadersCount = 64;
   return server;
