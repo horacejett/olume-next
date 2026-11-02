@@ -2238,10 +2238,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     canEditAvatarPreset: boolean;
     accountScopeKey: string;
   }> => ipcRenderer.invoke('profile:get-state'),
-  profileChooseAvatar: (): Promise<{
+  profileChooseAvatar: (purpose?: 'account' | 'group'): Promise<{
     canceled: boolean;
     previewDataUrl?: string;
-  }> => ipcRenderer.invoke('profile:choose-avatar'),
+  }> => ipcRenderer.invoke('profile:choose-avatar', purpose),
   profileUpdate: (params: {
     name: string | null;
     accountScopeKey?: string;
