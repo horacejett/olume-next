@@ -146,3 +146,22 @@ code-simplifier 复核：将限额、原始 ZIP 目录核对、逐条流式内�
 状态 schema 升为 **2**。此前 schema 1 都是未部署候选；字段已被覆盖时无法可靠还原旧审核版本，故拒绝自动迁移，不能把最新 private 元数据回填为旧 approved 快照。任何 schema 1 演练数据须明确重建/人工迁移，根不能把它作为已支持恢复格式。
 
 固定层 BDD 与 HTTP 原型反例修复后通过；当前完整工作区 **10 文件 / 117 项通过**及 tsc 通过，其中 HTTP 原型 1 项随后续接线提交，已提交模块自身为 9 文件 / 116 项。日志 `skillhub-metadata-green.log`、`skillhub-metadata-typecheck.log`。code-simplifier 复核：同一 selection 决定内容、元数据与检索投影，避免各端点分别补丁；未改原测试断言。
+
+## 独立 HTTP 与签名对象入口（尚未接统一宿主）
+
+`createSkillHub(options)` 返回 handle/close，配置继承个人可信身份合同并要求 publicBaseUrl；生产只接受 HTTPS origin，合成验证须显式 allowLoopbackHttp 且仅 127.0.0.1/::1。所有路径固定在 `/api/skills-hub/`，不读请求 Host 生成票据。
+
+| 入口 | 权限/行为 | 错误或保留状态 |
+| --- | --- | --- |
+| POST skills/publish/init、commit | 每次验证当前会员，init 只返回原 nextVersion/ossKey/uploadUrl；真实 PUT 后才 commit | AUTH_REQUIRED、NAME_TAKEN、VERSION_RACE、MANIFEST_INVALID、OSS_OBJECT_NOT_FOUND、RATE_LIMITED |
+| PUT uploads/{id}?ticket | 每进程随机 HMAC key，绑定操作/会员/会话/过期；实际流大小/配额/最后异步身份校验后原子落盘 | OSS_PUT_EXPIRED、CHECKSUM_MISMATCH、STORAGE_UNAVAILABLE；过期/撤销不会落盘 |
+| GET skills、users/published；POST skills/list、batch-detail | 原分页/search/scope 请求；native 本人，market 已批准版本；available 排除本人及本机已装 slug | 未知/越界参数 INVALID_PARAMS；无权资源 NOT_FOUND |
+| GET skills/{slug}[ /files /file /versions /scan /download ] | scope 跟随，签名下载参数保留原 fileSize/zipSha256/fileHash；scan 只声明 manual，未发明 gates/scorecard | 待审/私有不可 market 读取；未配分类/个人团队为空 |
+| GET objects/{releaseId}?ticket | 当前签名票据 + 会话 + fresh scope/releaseId + 实际 SHA/大小；最后 await 后再核对过期和可见性，立刻写响应 | 旧进程票据 403；撤销会话/发布 401/404；同版本不同 attempt 的旧票据 403 |
+| 普通 HTTP 的审核、auto-install 与管理写入 | 没有授予普通 Access Token 管理权限 | 当前 NOT_FOUND；不能宣称完整管理端点已实现 |
+
+HTTP 连接空闲 30 秒超时；JSON 正文 256 KiB；会员 API 每分钟 240 请求（签名对象仍受独立并发、字节和有效期控制）。同时最多 2 个 ZIP 下载，名额保持到响应 finish/close，避免慢消费者无限占据 Buffer。停机主动销毁未完成请求流，等待本模块操作完成再释放 writer lock。
+
+本批实际 HTTP 7 项覆盖原字节下载、旧 PUT/GET 重启失效、新票据、篡改/跨资源/到期/撤销、同版本新旧 attempt、commit 丢回执后用持久 ossKey 冷重启重放、停机中断上传、普通 HTTP 不能审核、元数据私密反例。**10 文件 / 123 项通过**，tsc 通过，日志 `skillhub-http-full.log` / `skillhub-http-typecheck.log`。这些是合成账户回调与真实 HTTP，不等同根真实签发器或原消费者；原发布器/安装器互操作、审核 CLI、备份 validator、管理写入仍在后续批次。
+
+code-simplifier 复核限定新 HTTP：JSON/令牌/query 与票据解析独立，路由仅编排原仓储/目录方法；没有另写一套业务权限判断。根接线仍需配置专用数据目录、cindySkillHubApiBaseUrl、路由顺序、200 MiB 原包上传反代上限、停机调用、构建和完整备份。
