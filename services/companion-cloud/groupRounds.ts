@@ -6,11 +6,19 @@ import type {
   Message,
   Owner,
 } from "./state.ts";
+import { planOpen, planRows } from "./plans.ts";
 import { groupMember } from "./groups.ts";
 import { requireValue } from "./store.ts";
 
 interface RoundDependencies {
   now(): number;
+  singleSpeaker?: boolean;
+  releaseDiscussion?(
+    o: Owner,
+    r: GroupRoom,
+    round: GroupRound,
+    bots: string[],
+  ): boolean;
   notice(
     o: Owner,
     r: GroupRoom,
@@ -19,9 +27,14 @@ interface RoundDependencies {
     data: Record<string, unknown>,
   ): void;
 }
-export function createGroupRounds({ now, notice }: RoundDependencies) {
+export function createGroupRounds({
+  now,
+  notice,
+  singleSpeaker = false,
+  releaseDiscussion,
+}: RoundDependencies) {
   const active = (e: Execution) =>
-    e.status === "queued" || e.status === "running";
+    !e.plan_id && (e.status === "queued" || e.status === "running");
   function changed(o: Owner, r: GroupRoom, e: Execution) {
     e.updated_at = new Date(now()).toISOString();
     notice(o, r, "execution.changed", e.id, {
@@ -49,6 +62,8 @@ export function createGroupRounds({ now, notice }: RoundDependencies) {
         groupMember(r, id).state === "joined" &&
         o.actors.some((a) => a.id === id && !a.disabled && a.homeDeviceId),
     );
+    if (round.singleSpeaker && releaseDiscussion?.(o, r, round, eligible))
+      return;
     const shift = (round.cycle - 1) % (eligible.length || 1);
     const ordered = [...eligible.slice(shift), ...eligible.slice(0, shift)];
     for (const [position, botId] of ordered.entries()) {
@@ -97,16 +112,22 @@ export function createGroupRounds({ now, notice }: RoundDependencies) {
     const recipients = mentions.filter((id) => bots.includes(id));
     let botIds = r.response_mode === "all" ? bots : [];
     if (mentions.length) botIds = [...new Set(recipients)];
+    else if (singleSpeaker && planRows(r).some(planOpen))
+      botIds = botIds.slice(0, 1);
     const round: GroupRound = {
       id: randomUUID(),
       sourceId: source.id,
       botIds,
       sequential:
-        sequential || recipients.length > 0 || r.speaking_mode === "sequential",
+        singleSpeaker ||
+        sequential ||
+        recipients.length > 0 ||
+        r.speaking_mode === "sequential",
       cycle: 1,
       replies: 0,
       cancelled: false,
       ...(defer ? { deferredUntil: now() + 120000 } : {}),
+      ...(singleSpeaker ? { singleSpeaker: true as const } : {}),
     };
     r.rounds.push(round);
     if (!defer) schedule(o, r, round);
@@ -176,6 +197,7 @@ export function createGroupRounds({ now, notice }: RoundDependencies) {
       if (
         !executions.length ||
         executions.some(active) ||
+        round.singleSpeaker ||
         round.cycle >= 3 ||
         round.botIds.length < 2
       )
