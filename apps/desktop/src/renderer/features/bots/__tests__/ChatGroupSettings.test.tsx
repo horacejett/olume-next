@@ -35,6 +35,25 @@ vi.mock('../BotAvatar', () => ({ BotAvatar: () => null }));
 vi.mock('../botGroupStore', () => ({ refreshBotGroups: mocks.refresh }));
 vi.mock('@/contexts/dataOwnerGeneration', () => ({ getDataOwnerGeneration: () => 1, isDataOwnerGenerationCurrent: () => true }));
 const key = (name: string) => `bots.groupChat.server.settings.${name}`;
+it('自动接续保存失败可重试，成功后按新快照显示开关', async () => {
+  const update = vi.fn().mockResolvedValueOnce({ ok: false, errorCode: 'REQUEST_FAILED' })
+    .mockResolvedValueOnce({ ok: true });
+  Object.defineProperty(window, 'electronAPI', { configurable: true,
+    value: { maker: { chatServer: mocks, updateBotGroup: update } } });
+  const initial = { ...group(true), singleSpeaker: true, autoContinue: false };
+  const { rerender } = render(<MemoryRouter><ChatGroupSettings group={initial} /></MemoryRouter>);
+  const toggle = screen.getByTestId('bot-group-auto-continue');
+  fireEvent.click(toggle);
+  await screen.findByText('bots.groupChat.settings.autoContinueSaveFailed');
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  expect(mocks.refresh).not.toHaveBeenCalled();
+  fireEvent.click(toggle);
+  await waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce());
+  expect(update.mock.calls).toEqual([[{ groupId: 'room', autoContinue: true }], [{ groupId: 'room', autoContinue: true }]]);
+  expect(mocks.manage).not.toHaveBeenCalled();
+  rerender(<MemoryRouter><ChatGroupSettings group={{ ...initial, autoContinue: true }} /></MemoryRouter>);
+  expect(toggle.getAttribute('aria-checked')).toBe('true');
+});
 it('keeps saved fields until a newer snapshot arrives and retries the read without repeating the write', async () => {
   const initial = { ...group(true), topic: 'Old topic', description: 'Old description' };
   const { rerender } = render(<MemoryRouter><ChatGroupSettings group={initial} /></MemoryRouter>);
@@ -228,12 +247,15 @@ it('labels reply and speaking modes with the same words as the local group setti
   expect(screen.queryByText(key('replyMode'))).toBeNull();
 });
 
-it('saves mention-only replies for single-speaker groups without restoring orchestration settings', async () => {
+// bot-group-chat.md §4.0 (2026-10-23): single-speaker groups keep 「只有被 @ 的回答」 and the
+// 分工 settings (organizer, project folder); only the speaking mode no longer applies.
+it('keeps reply mode and 分工 settings for single-speaker groups and saves mention-only replies', async () => {
   render(<MemoryRouter><ChatGroupSettings group={{ ...group(true), singleSpeaker: true, replyMode: 'all', speakingMode: 'auto' }} /></MemoryRouter>);
+  expect(screen.queryByRole('combobox', { name: 'bots.groupChat.settings.speakingMode' })).toBeNull();
+  expect(screen.getByRole('combobox', { name: 'bots.groupChat.organizer' })).toBeTruthy();
+  expect(screen.getByText('bots.groupChat.settings.projectDir')).toBeTruthy();
   fireEvent.click(screen.getByRole('combobox', { name: 'bots.groupChat.settings.replyMode' }));
   fireEvent.click(screen.getByRole('option', { name: 'bots.groupChat.settings.replyModeMentioned' }));
-  expect(screen.queryByRole('combobox', { name: 'bots.groupChat.settings.speakingMode' })).toBeNull();
-  expect(screen.queryByRole('combobox', { name: 'bots.groupChat.organizer' })).toBeNull();
   fireEvent.submit(screen.getByRole('textbox', { name: key('name') }).closest('form')!);
   await waitFor(() => expect(mocks.manage).toHaveBeenCalledWith({ groupId: 'room', action: expect.objectContaining({
     type: 'update', responseMode: 'mentioned', expectedRevision: 1,
