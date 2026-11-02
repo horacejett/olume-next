@@ -4,8 +4,8 @@
 
 - `pnpm typecheck` 根及全部相关包通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test` **41文件434项通过**，包含真实原桌面/手机邀请消费者合同。
 - 新账户视图/代次/旧快照限制先红后绿，21项定向通过；真实PKCE/JWT两账户邀请停用与恢复、明确重新签发及冷恢复共20文件146项通过。
-- `pnpm smoke:deployment` 增加真实编译产物邀请创建、全冷备、恢复后同token回执及预览，开发包通过；clean同SHA macOS/Ubuntu与部署仍单独记录。
-- `python3 -I -B deploy/alicloud/test_turn_public_smoke.py` 12项通过。实际公网首轮本地打包错误已修复，重测明确INCOMPLETE_TRANSFER，均自动关闭ICE；不隐去失败、不以401或本机20/20替代公网数据转发。
+- `pnpm smoke:deployment` 增加真实编译产物邀请创建、全冷备、恢复后同token回执及预览，开发包通过；clean同SHA d7e39c414的macOS/Ubuntu与部署已通过，详见部署记录。
+- `python3 -I -B deploy/alicloud/test_turn_public_smoke.py` 12项通过，后续脱敏诊断扩展15项与根typecheck也通过。实际公网首轮本地打包错误已修复，重测明确INCOMPLETE_TRANSFER，均自动关闭ICE；不隐去失败、不以401或本机20/20替代公网数据转发。
 - code-simplifier保持原事务、模块和构建器；V5状态视图仅返回active/generation，未暴露会话或凭据。旧版本自动回退及旧生产切流未执行。
 
 ## 0.1.11 集中验收

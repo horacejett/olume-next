@@ -1,6 +1,6 @@
 # 新阿里云部署执行记录
 
-**最新部署：0.1.11 @98f486668db2241a2dcf0ed68fb19f92654a28db。** 同SHA macOS/Ubuntu发布演练、V4升级前与V5迁移后冷备、公网HTTPS/WSS/媒体均通过。固定运维/备份已验证且宽sudo已撤销。新机已独立安全组，TURN公网UDP/TCP/TLS未认证401通过，认证转发仍待验、ICE关闭；下文时间记录不互相替代。
+**最新部署：0.1.12 @d7e39c4147965efdbe354c67c35b6eb02e3d3e49。** 同SHA macOS/Ubuntu发布演练、升级前V5冷备及公网HTTPS/WSS/媒体均通过。固定运维/备份已验证且宽sudo已撤销。新机专用安全组已生效；TURN认证分配/释放通过但UDP发送20接收0，ICE关闭，修复仍待限定安装与复验；下文时间记录不互相替代。
 
 用户授权自主部署，明确这是全新 Ubuntu，正式访问统一使用 `c.olume.cn`，不直接使用 root。2026-11-02 DNS 核对指向用户提供的 `120.76.219.42`；IP 仅作首次身份与解析核验，不写入客户端服务地址。
 
@@ -147,3 +147,11 @@ clean `98f486668db2241a2dcf0ed68fb19f92654a28db` 已精确同步GitHub。相同7
 仅通过固定helper暂启ICE，使用新版验收身份经HTTPS/PKCE领取短凭据，退出后旧JWT无法再领取。原响应存仓库外0600文件，验收结束删除；不读取shared secret。第一次本地脚本含无用ws导入引发ESM打包错误，未发转发请求即回退；移除后第二次进入真实coturn探针，报INCOMPLETE_TRANSFER，未满足20/20门槛。两次均自动configure-turn disabled且健康检查通过。当前ICE关闭，正在增加仅含统计的失败诊断；未声明手机远控完成。
 
 工具复用固定coturn4.18.0 + 已审私密stdin/TLS/释放回执补丁，本机binary SHA为30a8f3d4fd19d01b1ab68b540f0eb206c33c144457676325eb738b9b5c7d8148。未降低判据、开放额外端口或改变旧服务器。
+
+## 22:17 0.1.12 群邀请实际部署
+
+clean `d7e39c4147965efdbe354c67c35b6eb02e3d3e49` 精确同步GitHub；同一发布包在macOS与Ubuntu通过包括邀请创建、全冷备恢复后同token回执/预览的完整演练。真实账户hook及严格代次已打入产物。固定入口stop→V5冷备create/verify→activate-cloud→status成功，目录 `/opt/olume-cloud/releases/0.1.12-d7e39c414`，运行仍为olume。升级前档案 `cold-20261102T141634Z-e1766c1e1e4b490f8f9d56429b570c44`，6文件2676字节。
+
+公网HTTPS/PKCE/密码/refresh/logout、WSS设备移除撤销、1MiB媒体PUT/Range/HEAD/DELETE复验通过，临时device/media清理。邀请双账户和停用恢复证据来自同源码HTTP集成与Linux发布演练，没有在真实身份下创建测试群，未做Electron/手机验收。
+
+22:18使用新增脱敏诊断再次短时开启ICE并领取新凭据，实际UDP结果为exit0、sent20、received0、lost20、dropped0、认证Allocate3、释放ACK3。失败后固定helper关闭ICE，私密临时文件删除。源码表明同一server的public/private映射会把peer转回本机10.0.0.30；当前UID规则拒绝10/8，候选修复须仅允许精确本机地址与UDP relay池互通。尚未安装，不能写成已证实修复；公网外部peer端口池还须另验。旧业务无变动。
