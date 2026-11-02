@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, writeFile, rm, access } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile, rm, access } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
@@ -33,6 +33,8 @@ const fetch = (url, init = {}) => {
 };
 
 const temporary = await mkdtemp(path.join(os.tmpdir(), "olume-deployment-"));
+const isolatedHome = path.join(temporary, "home");
+await mkdir(isolatedHome);
 const release = suppliedRelease ?? path.join(temporary, "release");
 const children = new Set();
 const sockets = new Set();
@@ -98,6 +100,7 @@ try {
     await buildRelease(release, { cloud });
     await assert.rejects(() => buildRelease(release)); // 已有产物不覆盖。
   }
+  step = "manifest";
   const manifest = JSON.parse(
     await readFile(path.join(release, "release.json"), "utf8"),
   );
@@ -190,7 +193,7 @@ try {
   );
   const env = {
     PATH: path.dirname(process.execPath),
-    HOME: temporary,
+    HOME: isolatedHome,
     TMPDIR: temporary,
     OLUME_ACCOUNT_REGION: "global",
     OLUME_ACCOUNT_PUBLIC_URL: origin,
@@ -218,9 +221,10 @@ try {
       launch(path.join(release, "operations.mjs"), configurationEnv, args)
         .exited,
     );
+  step = "preflight";
   const preflight = await cli(["preflight", configuration], {
     PATH: env.PATH,
-    HOME: temporary,
+    HOME: isolatedHome,
   });
   assert.equal(preflight.code, 0);
   assert.equal(JSON.parse(preflight.output).status, "checked");

@@ -11,7 +11,7 @@ OLUME 自有云服务的独立源码分支。客户端保留在 `codex/olume-fou
 - `services/cloud-contract.ts`：同一账户验证结果供设备与伙伴服务使用的内部合同。
 - `services/device-link`：同账户设备目录、认证 WebSocket 中继、presence、原版 DeviceLinkClient 分片/重连与设备撤销。
 - `services/companion-cloud`：伙伴资料 JSON、账户资料同步、文本/媒体一对一、历史/镜像、附件与公开头像对象、执行租约及可信远端主力；群聊、Range 与完整头像回收尚未实现。
-- `services/runtime.ts` / `server.ts`：同一身份库、实例锁与端口的统一宿主，停机清理与独立 Node 发布产物。版本 **0.1.4**，账户包 0.0.12；设备协议已引入 v121，其他云服务仍按下述边界推进。基础环境已部署，业务未开放，不表示完整自有云或真实手机可用。
+- `services/runtime.ts` / `server.ts`：同一身份库、实例锁与端口的统一宿主，停机清理与独立 Node 发布产物。版本 **0.1.5**，账户包 0.0.13；设备协议已引入 v121，其他云服务仍按下述边界推进。基础环境已部署，业务未开放，不表示完整自有云或真实手机可用。
 
 ```sh
 pnpm install --frozen-lockfile

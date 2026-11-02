@@ -5,6 +5,7 @@
 ## 已执行
 
 - 用户在阿里云控制台建立 `olume-admin`（SSH 管理）及 `olume`（nologin 运行用户）。专用 SSH 密钥只留本机，仓库不包含私钥、密码、账户令牌或实际环境文件。
+- 接续用管理账号 `olume-admin@c.olume.cn:22`，本机专用密钥路径 `/Users/horacejett/.ssh/olume_cloud_ed25519`；只引用路径，不复制或输出私钥。SSH 首次主机键已登记到本机 known_hosts，后续保持严格核对。
 - SSH 以 `olume-admin` 登录，只读核对 Ubuntu 24.04.5 LTS / x86_64，约 4 GiB 内存、40 GiB 根卷（32 GiB 空闲），初始只有 22/DNS 监听及阿里系统服务，没有已有应用或 80/443 业务。未停止或修改阿里系统进程。
 - 根据 Ubuntu 官方包信息安装 nginx `1.24.0-2ubuntu7.19`、certbot `2.9.0-1`；没有全系统升级。Node `22.22.3` 与本地验收版本一致，官方 Linux x64 tar.xz SHA-256 `2e5d13569282d016861fae7c8f935e741693c269101a5bebcf761a5376d1f99f` 核对通过，放入 `/opt/olume-runtime/node-v22.22.3-linux-x64`。
 - 用新机器 HTTP-01 为 `c.olume.cn` 签发 TLS 证书，期限至 2027-01-31。首次公网 `https://c.olume.cn/` 校验 `TLS_VERIFY=0`，返回明确 `503 {"service":"OLUME","status":"preparing"}`，不伪报云功能就绪。
@@ -25,3 +26,11 @@
 6. 完整备份、恢复、异常锁清理和回滚仍须验证；当前账户 backup/restore 不等于伙伴/附件全数据快照。
 
 旧版 DNS、账户库、密钥、额度、令牌、更新源、IM 和真实用户数据均未使用。尚未执行 Electron/手机/真实模型/付费 ASR/IM。以上是基础环境准备证据，尚不是全部云服务已部署可用。
+
+## Linux 发布包验证
+
+已上传 clean `0.1.4 @5faa4d4a6711c38860a531be719dfaee219fb103`，54 个文件散列逐项一致，无 node_modules；新机器目录 `/opt/olume-cloud/releases/0.1.4-5faa4d4a6`，产物 root 只读拥有，应用测试以 `olume` 运行。复用原部署 smoke 的 `--release` 模式，HTTP/WS/SSE、取消、PKCE、账户备份恢复、持久化/刷新、双开拒绝、SIGINT/SIGTERM/未认证连接停机与日志检查全部通过；假网关、随机密钥和数据均在临时目录，结束清理，没有写正式数据目录。
+
+首次 Linux 验证在 preflight 失败：fixture 把 `HOME` 与配置父目录设为同一个临时根，触发“配置不可直接放 HOME”的既有保护；macOS canonical 路径差异掩盖了这个问题。仅把测试 HOME 改为临时根下 `home/`，不放宽产品校验，重跑同一 clean 产物通过。修正后的测试入口随下一批提交保留。
+
+空库身份代码已由 A 交付并整合，正在验证 0.1.5；此记录不把 0.1.4 的 Linux 结果移记到新产物。
