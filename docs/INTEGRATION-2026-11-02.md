@@ -1,3 +1,11 @@
+## 0.1.21 外部伙伴普通执行整合
+
+2026-11-03 01:01官方GitHub API核验正式版仍v0.1.121/727afb1ad6902176e2ec55254154b900c489a998、Apache-2.0；未发布main e1bed8973a72a7555405fccc297ecf832851a05e不引入。C功能4c5445e02与独立简化db04f50c0整合为8ccf9475d/2f41c4cf8，仅消除invitationAccount重复import的文本冲突，保留当前根接线。
+
+`pnpm typecheck`全通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test` **82文件912项通过**。C原工具授权12项及全消费者证据见[外部伙伴映射](companion-external-companions-2026-11-03.md)。本批服务是公开合同adapted-port，消费者使用固定原函数；不是复制私有后端。
+
+根发布smoke新增第二账户自有伙伴入群、正确ownerActorId、群主越权授予tools拒绝、实际主人授权、原宿主转让/离群后外部伙伴仍joined及全冷恢复保持归属/授权。同SHA双平台产物和部署待补。外部讨论/分工继续501，groupDiscussionParity未开启；旧binary不能安全读取新foreignOwner/停止范围，不直接降级。
+
 ## 0.1.17集中验收（2026-11-03）
 
 ## 0.1.20 群主转让与默认资料投影

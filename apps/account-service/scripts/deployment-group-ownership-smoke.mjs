@@ -21,6 +21,22 @@ export async function prepareOwnershipRecovery({ request, shared, botId, secrets
   await ok(await request('/v1/invite-links/accept', guestToken, {
     operationId: 'release-ownership-join', token: invitation.token,
   }));
+  const externalBot = await ok(await request('/v1/actors', guestToken, {
+    operationId: 'release-external-bot', kind: 'bot', externalId: 'release-external-bot', name: '合成来宾伙伴',
+  }));
+  await ok(await request(`/v1/conversations/${room.id}/members`, guestToken, {
+    operationId: 'release-external-bot-invite', actorId: externalBot.id, action: 'invite',
+  }));
+  const members = await ok(await request(`/v1/conversations/${room.id}/members`, ownerToken));
+  const externalMember = members.find(member => member.id === externalBot.id);
+  assert.equal(externalMember.ownerActorId, successor);
+  assert.equal(externalMember.guestAccess, 'chat');
+  assert.equal((await request(`/v1/conversations/${room.id}/bot-access`, ownerToken, {
+    operationId: 'release-external-forged-grant', actorId: externalBot.id, access: 'tools', expectedRevision: externalMember.accessRevision,
+  })).status, 403);
+  await ok(await request(`/v1/conversations/${room.id}/bot-access`, guestToken, {
+    operationId: 'release-external-owner-grant', actorId: externalBot.id, access: 'tools', expectedRevision: externalMember.accessRevision,
+  }));
   await ok(await request(`/v1/conversations/${room.id}/transfer`, ownerToken, {
     operationId: 'release-ownership-transfer', actorId: successor,
   }));
@@ -32,7 +48,7 @@ export async function prepareOwnershipRecovery({ request, shared, botId, secrets
   const changes = await ok(await request(`/v1/changes?scope=actor:${successor}&after=0&limit=1`, guestToken));
   assert.equal(typeof changes.head, 'string');
   assert.ok(BigInt(changes.head) >= BigInt(changes.cursor));
-  return { roomId: room.id, former, successor, botId, invitation: invitation.token };
+  return { roomId: room.id, former, successor, botId, externalBotId: externalBot.id, invitation: invitation.token };
 }
 
 /** 完整冷恢复保留新群主/离群撤权，新主仍能通过原入口解散。 */
@@ -44,6 +60,10 @@ export async function verifyOwnershipRecovery({ saved, request, login, ownerPass
   assert.equal(snapshot.members.find(member => member.id === saved.successor).role, 'owner');
   assert.equal(snapshot.members.find(member => member.id === saved.former).state, 'left');
   assert.equal(snapshot.members.find(member => member.id === saved.botId).state, 'left');
+  const members = await ok(await request(`/v1/conversations/${saved.roomId}/members`, successor.accessToken));
+  assert.equal(members.find(member => member.id === saved.externalBotId).state, 'joined');
+  assert.equal(members.find(member => member.id === saved.externalBotId).ownerActorId, saved.successor);
+  assert.equal(members.find(member => member.id === saved.externalBotId).guestAccess, 'tools');
   assert.equal((await request('/v1/invite-links/preview', successor.accessToken, { token: saved.invitation })).status, 409);
   await ok(await request(`/v1/conversations/${saved.roomId}/dissolve`, successor.accessToken, {
     operationId: 'release-successor-dissolve', expectedRevision: snapshot.room.revision,
