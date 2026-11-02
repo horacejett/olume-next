@@ -1,0 +1,62 @@
+{
+  "sourceRepository": "https://github.com/coturn/coturn",
+  "sourceTag": "4.18.0",
+  "sourceCommit": "23c6c1d32a3d2b21a56cee65d3203bcc4ea82d2b",
+  "license": "BSD-3-Clause",
+  "approvedTarget": {
+    "hostname": "c.olume.cn",
+    "ipv4": "120.76.219.42",
+    "udpAndTcpPort": 3478,
+    "tlsPort": 5349,
+    "relayUdpPool": [
+      49160,
+      49259
+    ]
+  },
+  "publicVerificationRun": false,
+  "productionProfile": "olume-public-independent-v1",
+  "syntheticProfile": "olume-public-independent-synthetic-v1",
+  "requiresPatches": {
+    "coturn-4.18.0-public-probe.patch": "c3790919cfa26a7fcef6ca95dbab23ef65d946a22f903279873574090d0ed54f",
+    "coturn-4.18.0-external-peer-probe.patch": "02873981927e9bc2173370cae6ffb191ca613086eb3226dca62143ffaa439f65",
+    "coturn-4.18.0-mapped-peer-probe.patch": "2fd6a5197dbbd9aaedecbf149706706b460104c4fa6d8f5ee6ef26be4b12bb13"
+  },
+  "patchSha256": "0f05dcad5dedd45a38f4a88cdad27d8f283bd7bb69a48d60b68d5264437eb7d0",
+  "files": {
+    "Makefile.in": {
+      "beforeSha256": "b60f40fc8e5412a9502e4fa66b7583a147975dbb41cdb6e232642bbc35a810ee",
+      "afterSha256": "500abdf6eb36a0b062f7138a7e02119b2741d3ab4b2bff3573e29bd39e6caa14"
+    },
+    "src/apps/common/olume_peer_probe.h": {
+      "beforeSha256": null,
+      "afterSha256": "56db4d0342dd16f9dd84f831864f0c618ec13b2e84438e73f4c7eb4c10990433"
+    },
+    "src/apps/uclient/mainuclient.c": {
+      "beforeSha256": "2a6cdc7428956196ccc1f9f3b1ef7dd6603d1836fb6d0ad6368ef061ebf94d52",
+      "afterSha256": "e152aa1c0d4439675dfe2ffaf358abe295291525586dc9465dd3b82b81133a3d"
+    },
+    "src/apps/uclient/startuclient.c": {
+      "beforeSha256": "20a0d109bcb3da86578ea8826a43490fef9d54eaeeddf2c57203edb129f9486e",
+      "afterSha256": "a8bd6ee86659dc9340199da4fa1e87bbd4d77963644135e2bde4148ba007d7a4"
+    },
+    "src/apps/peer/mainudpserver.c": {
+      "beforeSha256": "e6bb6e982153ee4bca6d6db9e0b31c4cf4405ad087849505b7ee3c4f25d96fc4",
+      "afterSha256": "d489acc430562f0110a11831dd569a7763892c14ec3ad1099b60c63e41e70d37"
+    },
+    "src/apps/peer/udpserver.c": {
+      "beforeSha256": "aa0445f60e49b34a6a66a3cd9e6781f7e714d9efef8d021bb0e71b8f07fe0e8c",
+      "afterSha256": "88a82e15a1588e2ff6a79f3a5a261733f774d35e2e2a9b1fcd326c75a99e3eb3"
+    }
+  },
+  "macosArm64Binaries": {
+    "turnutils_uclient": "64fb211ee98f5345925433dd51d6f6849fed6eb7a65def8f9d6d780eff4cfb25",
+    "turnutils_peer": "73d9ba1b70806ff0fa0d3a8af59c69e8b66fa41e06333d1e2b8118291f89c0d1"
+  },
+  "runnerFiles": {
+    "turn-independent-public-smoke.py": "d0c495cb18276e3ea861bc57ec11d7690316b004b1d4686ef4c7802fcfe74636",
+    "turn-mapped-loopback-smoke.py": "c9da3d06f2fabb398599618da2f5e7a2f45f4ca0fab1f9e9c560e1068cfaaf7a",
+    "turn-external-loopback-smoke.py": "ea2127f3c210fcfcfbaedb8724351af8487a2ae9f2875aacd8a8acb3b9f0e1d9",
+    "turn-public-smoke.py": "33fa6eba963d75df5d6f86bb523df89165f6b9a862cb17d4924bd18ddab1d2f0",
+    "turn-loopback-smoke.py": "5e1ccae8cb51a3ee03f80e51bcb2c6bdca73194919332fa4f674ecfbd1171608"
+  }
+}
