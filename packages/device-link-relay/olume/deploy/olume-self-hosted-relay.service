@@ -1,0 +1,34 @@
+# 独立自建中转；先由真实主人初始化 schema 2，不能使用测试身份启动公网服务。
+[Unit]
+Description=OLUME self-hosted relay (upstream 0.3.0)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=olume
+Group=olume
+WorkingDirectory=/opt/olume-self-hosted-relay/current
+ExecStartPre=/usr/bin/test -s /var/lib/olume-self-hosted-relay/relay-state.json
+# 保留锁文件路径；所有实例必须遵守此锁。no-fork 让 Node 直接接收 systemd 信号。
+ExecStart=/usr/bin/flock --nonblock --no-fork /var/lib/olume-self-hosted-relay/instance.lock /usr/bin/node /opt/olume-self-hosted-relay/current/relay.mjs serve --data /var/lib/olume-self-hosted-relay --host 127.0.0.1 --port 47820 --public-url https://c.olume.cn:8443 --trust-proxy
+Restart=always
+RestartSec=5
+KillMode=control-group
+KillSignal=SIGTERM
+TimeoutStopSec=45
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/olume-self-hosted-relay
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

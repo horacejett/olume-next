@@ -17,6 +17,7 @@ import { createDeviceCredential } from "../src/credentials";
 const directory = await mkdtemp(path.join(tmpdir(), "olume-relay-bundle-"));
 const bundle = path.join(directory, "relay.mjs");
 const data = path.join(directory, "data");
+const publicUrl = "https://c.olume.cn:8443";
 const owner = createDeviceCredential();
 const key = createRelaySigningKey(crypto);
 const relayId = randomUUID();
@@ -58,6 +59,9 @@ async function serve() {
     "127.0.0.1",
     "--port",
     "0",
+    "--public-url",
+    publicUrl,
+    "--trust-proxy",
   ]);
   let pending = "";
   return new Promise<{ child: ReturnType<typeof spawn>; url: string }>(
@@ -99,6 +103,58 @@ async function stop(
     clearTimeout(timeout);
   }
 }
+
+/** 保留签名路径与查询串，仅将请求发往临时回环实例，绝不访问部署域名。 */
+function localMediaUrl(signedUrl: string, localUrl: string): URL {
+  const url = new URL(signedUrl);
+  assert.equal(url.origin, publicUrl);
+  assert.ok(url.pathname.startsWith("/api/device-link/relay/blob/"));
+  return new URL(url.pathname + url.search, localUrl);
+}
+
+async function verifyMedia(localUrl: string, authorization: string) {
+  const body = "olume-relay-media";
+  const headers = {
+    authorization,
+    "content-type": "application/json",
+    "x-forwarded-host": "unexpected.example.invalid:9999",
+    "x-forwarded-proto": "http",
+  };
+  const presignPut = await fetch(`${localUrl}/api/device-link/media/presign-put`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      size: Buffer.byteLength(body),
+      ext: "txt",
+      contentType: "text/plain",
+    }),
+  });
+  assert.equal(presignPut.status, 200);
+  const upload = (await presignPut.json()) as { putUrl: string; key: string };
+  const uploaded = await fetch(localMediaUrl(upload.putUrl, localUrl), {
+    method: "PUT",
+    headers: { "content-type": "text/plain" },
+    body,
+  });
+  assert.equal(uploaded.status, 200);
+  const presignGet = await fetch(`${localUrl}/api/device-link/media/presign-get`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ key: upload.key }),
+  });
+  assert.equal(presignGet.status, 200);
+  const download = (await presignGet.json()) as { getUrl: string };
+  const downloaded = await fetch(localMediaUrl(download.getUrl, localUrl), {
+    headers: { Range: "bytes=6-10" },
+  });
+  assert.equal(downloaded.status, 206);
+  assert.equal(
+    downloaded.headers.get("content-range"),
+    `bytes 6-10/${Buffer.byteLength(body)}`,
+  );
+  assert.equal(await downloaded.text(), "relay");
+}
+
 try {
   await copyFile(new URL("../dist/relay.mjs", import.meta.url), bundle);
   await run(["--version"]);
@@ -129,6 +185,7 @@ try {
     await fetch(`${first.url}/api/device-link/relay/info`)
   ).json()) as { relayId: string };
   assert.equal(info.relayId, relayId);
+  await verifyMedia(first.url, headers.authorization);
   const ws = new WebSocket(
     `${first.url.replace(/^http/, "ws")}/api/device-link/ws`,
     { headers },
@@ -177,7 +234,7 @@ try {
     assert.equal(saved.includes(secret), false);
   }
   console.log(
-    "独立 bundle 验证通过：初始化、HTTP/WS、改名、重启、SIGTERM/SIGINT、凭证不入日志",
+    "独立 bundle 验证通过：初始化、HTTP/WS、HTTPS/8443 签名链接、回环上传/Range、改名、重启、SIGTERM/SIGINT、凭证不入日志",
   );
 } finally {
   for (const ws of sockets) ws.terminate();

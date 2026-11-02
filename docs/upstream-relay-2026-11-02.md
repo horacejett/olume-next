@@ -77,3 +77,21 @@ node /opt/olume-self-hosted-relay/relay.mjs serve \
 - 真实 Docker Nginx、Linux systemd/SSH 安装与回滚、CA 签发/自动续期、阿里云安全组、Windows、手机/桌面 UI 未实测。Docker 与新服务器连接信息是所缺条件，不影响已完成本地验证。
 - 上游媒体是 24 小时临时中转，不替代伙伴附件；TURN、推送、跨账号分享等原本不支持项仍保留，不把它们标成完成。
 - 回退停掉独立新进程并恢复匹配 schema 2 的产物/完整数据快照；不得把其目录导入旧账户服务。账户数据、旧生产 DNS/服务、更新源和真实令牌未触碰。
+
+## 同日续批：c.olume.cn:8443 部署适配
+
+开始本轮时再次查询最新正式 release，仍为 v0.1.121 / `727afb1ad6902176e2ec55254154b900c489a998`。原移植提交为 `da6b5f354fc2da2e5cbda516f984927c91041e92`，总控已整合为 `281f50484`；总控报告新 workspace importer 已补齐、离线 frozen 安装通过。B 不修改根锁文件，也不把总控安装结果冒充本工作树执行结果。
+
+新机信息已由总控核验；本专项改为准备独立部署候选，未连接新机。配置在 [olume/deploy](../packages/device-link-relay/olume/deploy/README.md)：Nginx 使用同域名独立 8443 TLS 入口，后端 `127.0.0.1:47820`，独立 `/opt/olume-self-hosted-relay` 程序、`/var/lib/olume-self-hosted-relay` 状态和 systemd unit。原 443 账户 `/api/device-link` 不转发到此服务，不新建 DNS。真实主人初始化、公网端口和证书由总控后续落实。
+
+| 上游行为 / 源码 | 本轮文件 | 采用状态与理由 |
+| --- | --- | --- |
+| `src/nginx.ts:location()` 的 WS、覆盖转发头、无缓冲媒体、关闭签名 URL 日志 | `olume/deploy/nginx-8443.conf` | adapted-port；独立 8443 listener/命名和固定上游；复用同域名证书，避免接管现有 443；关闭代理重试以避免重放一次性上传 |
+| Desktop `selfHostedRelayDeploy.ts` 的 systemd 非 root Node、Restart=always、只读系统与可写数据目录 | `olume/deploy/olume-self-hosted-relay.service` | adapted-port；独立 OLUME 路径和运行用户，增加初始化检查、持久路径 flock --no-fork、45 秒停机等待；不启动原自动部署器 |
+| `src/server.ts:externalBase()` / `src/media.ts` 与原 `relay.test.ts` 的 publicUrl/上传/Range 行为 | `scripts/bundle-smoke.ts` | adapted-port 验证；在原 bundle CLI 启动参数中传入候选 public-url/trust-proxy，签名路径转回临时回环请求；上游实现仍逐字节 direct-port |
+
+本轮新增验证：`pnpm --filter @cindy/device-link-relay typecheck` 通过；`pnpm --filter @olume/account-service exec tsx ../../packages/device-link-relay/scripts/bundle-smoke.ts` 通过，包含 HTTPS/8443 URL 不受伪造 Host 影响、真实字节上传、206/Content-Range、原 HTTP/WS/重启/停机及凭证检查。网络请求全部指向临时回环服务，没有访问 c.olume.cn。`node packages/device-link-relay/scripts/verify-upstream.mjs` 再次 23/23 通过；前批 45/45 原测试及并存验证保留，不把本轮配置检查写成重跑全套测试。
+
+code-simplifier 复核将媒体验证收为一个具名函数，URL 转回回环的边界集中检查；unit 使用 --no-fork 直接管理 Node，锁文件留在持久数据目录，避免运行目录清理造成锁文件路径被替换。原 23 文件、依赖和服务业务逻辑未改。源 package version 0.0.0 / RELAY_VERSION 0.3.0 保持原值，根版本/CHANGELOG 由总控串行整合。
+
+本批只完成可审查候选与本地行为验证，部署仍未完成：`nginx -t`、`systemd-analyze verify`、Linux 文件锁/权限、8443 TLS/WSS、安全组、证书续期、真实主人及手机/桌面客户端待新机验证。回退停独立 unit、撤独立 8443 配置并校验 reload；不覆盖账户入口或数据。详细操作与共享 UID 边界已在候选说明列明。
