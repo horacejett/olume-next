@@ -1,7 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
 
 const mocks = vi.hoisted(() => ({
-  ownerId: 'owner-a', generation: 1, boundaryPending: false,
+  root: '', ownerId: 'owner-a', generation: 1, boundaryPending: false,
   api: vi.fn(), snapshot: vi.fn(), getInstall: vi.fn(), addInstall: vi.fn(), updateInstall: vi.fn(),
   identity: vi.fn(), pack: vi.fn(),
 }));
@@ -15,8 +18,10 @@ vi.mock('../../authManager', () => ({
 vi.mock('../../appSessionState', () => ({
   activeOwnerScopeKey: () => `cloud:${mocks.ownerId}:${mocks.generation}`,
   isAppSessionBoundaryPending: () => mocks.boundaryPending,
+  ownerScopedUserDataPath: (...parts: string[]) => path.join(mocks.root, mocks.ownerId, ...parts),
 }));
 vi.mock('../../appCapabilities.js', () => ({ getAppCapabilities: () => ({ canUseSkillHubCloud: true }) }));
+vi.mock('../../clientEndpointsService', () => ({ getClientEndpoint: () => 'https://owner-publish.invalid' }));
 vi.mock('../identityPolicy', () => ({ currentSkillhubIdentityPolicy: mocks.identity }));
 vi.mock('../hubApi', () => ({ skillhubApiFetch: mocks.api }));
 vi.mock('../folderHash', () => ({ computeFolderHash: vi.fn(async () => 'folder-hash') }));
@@ -35,8 +40,13 @@ function deferred() {
   return { promise, resolve };
 }
 
+let root: string;
+beforeAll(async () => { root = await fs.mkdtemp(path.join(os.tmpdir(), 'skillhub-publish-owner-')); });
+afterAll(async () => { await fs.rm(root, { recursive: true, force: true }); });
+
 describe('publication owner across commit reconciliation', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    mocks.root = await fs.mkdtemp(path.join(root, 'case-'));
     vi.resetAllMocks();
     vi.useFakeTimers();
     Object.assign(mocks, { ownerId: 'owner-a', generation: 1, boundaryPending: false });

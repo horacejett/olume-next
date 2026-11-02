@@ -1,0 +1,97 @@
+
+ RUN  v3.2.7 /Users/horacejett/Documents/OLume-cloud-worktrees/account/.codex-audit/skillhub-publish-review-2026-11-03/initial/snapshot/apps/desktop
+
+ ❯ |standard| src/main/skillhub/__tests__/auditPublishRecovery.test.ts (3 tests | 3 failed) 40ms
+   × 独立审查：两次读取之间的用户编辑不能被失败回滚清除 26ms
+     → expected '---\nname: review-helper\ndescription…' to be '---\nname: review-helper\ndescription…' // Object.is equality
+   × 独立审查：取得回执锁前取消不能继续提交到云端 7ms
+     → expected { …(4) } to match object { …(4) }
+(3 matching properties omitted from actual)
+   × 独立审查：init 的 401 重试不能使用新账号发送旧发布请求 5ms
+     → expected [ 'Bearer synthetic-owner-a', …(1) ] to deeply equal [ 'Bearer synthetic-owner-a' ]
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  |standard| src/main/skillhub/__tests__/auditPublishRecovery.test.ts > 独立审查：两次读取之间的用户编辑不能被失败回滚清除
+AssertionError: expected '---\nname: review-helper\ndescription…' to be '---\nname: review-helper\ndescription…' // Object.is equality
+
+- Expected
++ Received
+
+  ---
+  name: review-helper
+  description: 测试
+  version: 1.0.0
+  ---
+- 原正文
+- 用户在版本更新前刚保存的新正文
++ 原正文
+
+
+ ❯ src/main/skillhub/__tests__/auditPublishRecovery.test.ts:177:47
+    175|   });
+    176|   expect(commits).toHaveLength(1);
+    177|   expect(await fs.readFile(manifest, "utf8")).toBe(edited);
+       |                                               ^
+    178| });
+    179|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  |standard| src/main/skillhub/__tests__/auditPublishRecovery.test.ts > 独立审查：取得回执锁前取消不能继续提交到云端
+AssertionError: expected { …(4) } to match object { …(4) }
+(3 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  {
+-   "commits": 0,
+-   "inits": 0,
++   "commits": 1,
++   "inits": 1,
+    "result": {
+-     "errorCode": "CANCELLED",
+-     "success": false,
++     "success": true,
+    },
+-   "uploads": 0,
++   "uploads": 1,
+  }
+
+ ❯ src/main/skillhub/__tests__/auditPublishRecovery.test.ts:191:6
+    189|     uploads,
+    190|     commits: commits.length,
+    191|   }).toMatchObject({
+       |      ^
+    192|     result: { success: false, errorCode: "CANCELLED" },
+    193|     inits: 0,
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  |standard| src/main/skillhub/__tests__/auditPublishRecovery.test.ts > 独立审查：init 的 401 重试不能使用新账号发送旧发布请求
+AssertionError: expected [ 'Bearer synthetic-owner-a', …(1) ] to deeply equal [ 'Bearer synthetic-owner-a' ]
+
+- Expected
++ Received
+
+  [
+    "Bearer synthetic-owner-a",
++   "Bearer synthetic-owner-b",
+  ]
+
+ ❯ src/main/skillhub/__tests__/auditPublishRecovery.test.ts:228:30
+    226|   expect(uploads).toBe(0);
+    227|   expect(commits).toHaveLength(0);
+    228|   expect(initAuthorizations).toEqual(["Bearer synthetic-owner-a"]);
+       |                              ^
+    229| });
+    230|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  3 failed (3)
+   Start at  04:46:34
+   Duration  286ms (transform 68ms, setup 0ms, collect 112ms, tests 40ms, environment 0ms, prepare 22ms)

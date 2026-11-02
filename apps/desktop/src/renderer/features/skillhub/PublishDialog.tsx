@@ -757,6 +757,7 @@ export function PublishDialog({
         if (res.success) {
           if (activePublishNameRef.current !== params.name) return;
           if (res.result) {
+            if (res.result.recovered) toast.info(t('skillhub.publishDialog.recoveredPublication', { version: res.result.version }));
             dispatch({ type: 'START_SCANNING', slug: res.result.name, version: res.result.version });
           }
           return;
@@ -775,7 +776,7 @@ export function PublishDialog({
           event: buildPublishFailureEvent(params.name, 'INTERNAL', err),
         });
       });
-  }, [dialogOwner]);
+  }, [dialogOwner, t]);
 
   // ── Submit ────────────────────────────────────────────────────────────────
   const handleSubmit = useCallback(async () => {
@@ -892,6 +893,14 @@ export function PublishDialog({
   const handleFailureAction = useCallback(
     async (action: PublishActionType) => {
       switch (action) {
+        case 'recover-publish': {
+          if (!isDataOwnerGenerationCurrent(dialogOwner)) return;
+          const eff = effectiveSkill();
+          dispatch({ type: 'RETRY_FULL' });
+          const submitName = effectiveFirstPublish ? form.name.replace(/^-+|-+$/g, '') : eff.name;
+          runPublish({ ...buildCurrentPublishParams(eff.absolutePath, submitName), recoverPending: true });
+          break;
+        }
         case 'retry':
           dispatch({ type: 'RETRY_FULL' });
           void handleSubmit();
@@ -936,7 +945,7 @@ export function PublishDialog({
           break;
       }
     },
-    [handleSubmit, effectiveSkill, form.name, effectiveFirstPublish, buildCurrentPublishParams, runPublish, onOpenChange, notifyRenameAndReset, navigate, confirm, t],
+    [handleSubmit, effectiveSkill, form.name, effectiveFirstPublish, buildCurrentPublishParams, runPublish, onOpenChange, notifyRenameAndReset, navigate, confirm, t, dialogOwner],
   );
 
   // ── Derived UI flags ──────────────────────────────────────────────────────

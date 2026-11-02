@@ -1,9 +1,11 @@
 # OLUME 项目状态与接续
 
-**04:00客户端46已验收**：D0fb976d01取消协商5净路径已整合，652项回归与6项真实TLS/HTTP通过，完整desktop类型、2项TapDB、18品牌/文档与29源码构建通过；client45原分工能力保持。云28 d486e26dc已精确同步GitHub，129文件干净包macOS完整冷恢复通过，Ubuntu同SHA隔离验收已通过；实际仍26，待市场系统安装答复后再审current批准，不使旧安装器静默失效。A准备技能受限审核工具，D续做SkillHub原发布器丢回执恢复，C开始托管语音源码链；手机原生仍暂缓，旧生产不动。
+**当前客户端47已验收、云源码31未部署**：root0.0.47/desktop0.0.31/mcps0.0.2已整合固定97e9d32f的技能发布回执恢复。独立审阅7501159fe三项竞态已关闭；主线两包类型、382+17项、6项实际回环HTTP、Chromium30项和29源码目标通过。回执只恢复原发布，不覆盖后改文件；正式技能端点保持为空。云31/19788acab的141文件同SHA产物已通过macOS/Ubuntu完整发布与冷恢复，实际仍26/aadb8983c；账户旧七条管理与TURN r2已核验完成，不需重装。市场26管理/代理待安装，Mac锁屏不能代执行；不得让已下发脚本失效。真实OAuth/ASR、持久语音计费、原生手机仍有缺口。D继续三项固定上游技能源码差异，A独立审阅已交付，C传输已整合；详见[技能恢复整合](iterations/skillhub-publish-recovery.md)。
+
+**上一客户端46与云源码30快照**：client899026ccf（root0.0.46/desktop0.0.30/shared0.0.10）保留群分工与取消修复；实际云端仍26/aadb8983c。独立cloud29 OAuth私有配置/个人准入/全冷备与技能审核工具已完成，30托管语音真实账户/HTTP/WS/注销及配置冷备已整合；992b25ad5的141文件同SHA包已通过macOS/Ubuntu完整发布/冷恢复，主线类型/108项及独立112项通过（有重叠）。真实OAuth/ASR、持久语音计费与客户端端点仍未启用；市场26管理/代理待安装，技能专属工具/200MiB代理也未安装，不静默切current使已下发脚本失效。A转预审技能回执，D修复并验收原发布器丢回执/重启恢复与本地改动保护，C拆分可独立引入的语音传输修复；手机原生仍暂缓，旧生产不动。云详细来源/测试/未完成项见服务分支docs/PROJECT-STATE.md及speech-integration-2026-11-03.md。
 
 
-**当前client0.0.45 / desktop0.0.29 / maker-shared0.0.10**：D5a2c84846群分工/本机自动接续已按22净路径合入，根19文件871项、两包类型、29源码目标、18品牌/文档项和门禁通过。35条五语增量保持既有文案，未改云current26。D继续实际Host/合成HTTP核查取消planning兼容，A交OAuth候选，C补SkillHub原消费者与冷备。市场管理安装仍待答复；尝试代操作时Mac锁屏且自动解锁不可用，未操作控制台。详见[群分工整合](iterations/group-division.md)。
+**上一client0.0.45 / desktop0.0.29 / maker-shared0.0.10**：D5a2c84846群分工/本机自动接续已按22净路径合入，根19文件871项、两包类型、29源码目标、18品牌/文档项和门禁通过。35条五语增量保持既有文案，未改云current26。D继续实际Host/合成HTTP核查取消planning兼容，A交OAuth候选，C补SkillHub原消费者与冷备。市场管理安装仍待答复；尝试代操作时Mac锁屏且自动解锁不可用，未操作控制台。详见[群分工整合](iterations/group-division.md)。
 
 **上一客户端0.0.44 / desktop0.0.28 / cindy-tools0.0.1 / plugin-protocol0.0.1 / maker-shared0.0.9（2026-11-03）**：D708de4327完整个人投稿93净路径及b576f0380语音fixture时序修复已串行整合。CN插件端点接c.olume.cn，原账户安全错误与五语/群路由保留。四包类型、桌面1582项/协议94项/工具91项/额外边界163项、TapDB2项、随包端点5项、源码29bundle、品牌/端点/门禁与18项文档合同通过；专项UI证据/未覆盖项见[整合记录](iterations/plugin-contributions.md)。A独立 adapted Host→实际TLS/HTTP验证3/3，根复跑3/3，原回执恢复无重复prepare/PUT/commit；尚未启动Electron/手机或发布安装包。
 

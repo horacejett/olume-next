@@ -15205,9 +15205,9 @@
       "publishedToastV": "已发布 v{{version}}",
       "done": "完成",
       "cancelDialog": {
-        "title": "确认取消审核？",
-        "description": "本次审核会立即中止，可以稍后重新发布。",
-        "confirm": "取消审核",
+        "title": "停止等待发布？",
+        "description": "停止本次等待。已提交的发布可能仍在处理，稍后可恢复确认结果。",
+        "confirm": "停止等待",
         "cancel": "继续等待"
       },
       "pendingPublishDialog": {
@@ -15235,7 +15235,8 @@
       "audienceOwnerTag": "发布团队",
       "audienceRequired": "请选择至少一个可见团队或部门",
       "noTeamsHint": "你不在任何团队或部门中，仅支持以个人身份公开发布",
-      "versionVisibilityHint": "更新版本不会改变可见范围，如需调整请到市场详情页的管理菜单中修改。"
+      "versionVisibilityHint": "更新版本不会改变可见范围，如需调整请到市场详情页的管理菜单中修改。",
+      "recoveredPublication": "已确认上次发布的 {{version}}。本地文件保持原样，后来的修改尚未发布。"
     },
     "publishError": {
       "actions": {
@@ -15246,7 +15247,8 @@
         "fix": "去改",
         "republish": "重新发布",
         "abandonPending": "放弃等待",
-        "editPublication": "修改发布信息"
+        "editPublication": "修改发布信息",
+        "recoverPublication": "恢复上次发布"
       },
       "API_KEY_MISSING": {
         "title": "未配置 API key",
@@ -15363,6 +15365,18 @@
       "REQUEST_REJECTED": {
         "title": "发布请求被拒绝",
         "message": "请检查发布信息后重新发布；持续失败时请联系支持"
+      },
+      "PUBLISH_RECOVERY_STORAGE_FAILED": {
+        "title": "无法保存发布恢复记录",
+        "message": "请检查本地存储是否可用，并先处理已有的待确认发布。为保留恢复能力，本次未继续提交。"
+      },
+      "PUBLISH_RECOVERY_REQUIRED": {
+        "message": "使用原内容和版本确认上次发布。本次本地修改不会上传。",
+        "title": "上次发布结果待确认"
+      },
+      "PUBLISH_RECOVERY_NOT_FOUND": {
+        "message": "当前账号和服务下没有该技能的待确认发布。请刷新发布记录后再操作。",
+        "title": "未找到待恢复的发布"
       }
     },
     "scanResult": {

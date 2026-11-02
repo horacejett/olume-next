@@ -97,6 +97,7 @@ vi.mock('../../authManager', () => ({
 vi.mock('../../appSessionState', () => ({
   activeOwnerScopeKey: () => `signed-in:${authState.ownerId}:${authState.generation}`,
   isAppSessionBoundaryPending: () => authState.boundaryPending,
+  ownerScopedUserDataPath: (...parts: string[]) => [TEST_ROOT, 'owners', authState.ownerId, ...parts].join('/'),
 }));
 
 vi.mock('../../appCapabilities.js', () => ({
@@ -328,6 +329,7 @@ describe('SkillPublishService', () => {
     expect(result.success).toBe(true);
     expect(serverApiFetch).toHaveBeenCalledWith('/api/skills-hub/skills/publish/init', {
       method: 'POST',
+      bodyFactory: expect.any(Function),
       body: { slug: 'lark-task', version: '1.1.0' },
       baseUrl: expect.any(Function),
       logLabel: '/api/skills-hub', // 不外泄 skill 身份进 serverApiClient 日志(2026-08-06 review)
@@ -415,6 +417,8 @@ describe('SkillPublishService', () => {
     expect(result.success).toBe(true);
     expect(serverApiFetch).toHaveBeenCalledWith('/api/skills-hub/skills/publish/commit', {
       method: 'POST',
+      bodyFactory: expect.any(Function),
+      timeoutMs: 30_000,
       baseUrl: expect.any(Function),
       logLabel: '/api/skills-hub',
       body: expect.objectContaining({
@@ -503,6 +507,8 @@ describe('SkillPublishService', () => {
     expect(result.success).toBe(true);
     expect(serverApiFetch).toHaveBeenCalledWith('/api/skills-hub/skills/publish/commit', {
       method: 'POST',
+      bodyFactory: expect.any(Function),
+      timeoutMs: 30_000,
       baseUrl: expect.any(Function),
       logLabel: '/api/skills-hub',
       body: expect.objectContaining({
@@ -586,6 +592,8 @@ describe('SkillPublishService', () => {
     expect(result.success).toBe(true);
     expect(serverApiFetch).toHaveBeenCalledWith('/api/skills-hub/skills/publish/commit', {
       method: 'POST',
+      bodyFactory: expect.any(Function),
+      timeoutMs: 30_000,
       baseUrl: expect.any(Function),
       logLabel: '/api/skills-hub',
       body: expect.objectContaining({

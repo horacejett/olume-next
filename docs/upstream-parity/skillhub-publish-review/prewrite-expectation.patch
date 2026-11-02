@@ -1,0 +1,21 @@
+diff --git a/apps/desktop/src/main/skillhub/__tests__/auditPublishRecovery.test.ts b/apps/desktop/src/main/skillhub/__tests__/auditPublishRecovery.test.ts
+--- a/apps/desktop/src/main/skillhub/__tests__/auditPublishRecovery.test.ts
++++ b/apps/desktop/src/main/skillhub/__tests__/auditPublishRecovery.test.ts
+@@ -170,10 +170,13 @@
+     return content;
+   });
+   dropCommit = true;
+-  expect(await publisher().publish(params)).toMatchObject({
+-    errorCode: "PUBLISH_RECOVERY_REQUIRED",
+-  });
+-  expect(commits).toHaveLength(1);
++  // 修复后在版本写入前拒绝变化：保留新正文，且尚未产生网络副作用。
++  expect(await publisher().publish(params)).toMatchObject({ success: false });
++  expect({ inits, uploads, commits: commits.length }).toEqual({
++    inits: 0,
++    uploads: 0,
++    commits: 0,
++  });
+   expect(await fs.readFile(manifest, "utf8")).toBe(edited);
+ });
+ 

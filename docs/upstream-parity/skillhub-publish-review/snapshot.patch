@@ -1,0 +1,1770 @@
+diff --git a/apps/desktop/package.json b/apps/desktop/package.json
+--- a/apps/desktop/package.json
++++ b/apps/desktop/package.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "desktop",
+   "productName": "OLUMENext",
+-  "version": "0.0.37",
++  "version": "0.0.38",
+   "description": "OLUME desktop workspace",
+   "main": ".vite/build/index.js",
+   "private": true,
+diff --git a/apps/desktop/scripts/fixtures/skillhub/publish-recovery-fixture.tsx b/apps/desktop/scripts/fixtures/skillhub/publish-recovery-fixture.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/desktop/scripts/fixtures/skillhub/publish-recovery-fixture.tsx
+@@ -0,0 +1,64 @@
++import { useState } from 'react';
++import { mountPage, subscription } from '../../ui-page/harness';
++import type { UiPageContext } from '../../ui-page/harness';
++import { ToastContainer } from '../../../src/renderer/components/ui/toast/ToastContainer';
++import { PublishDialog } from '../../../src/renderer/features/skillhub/PublishDialog';
++import { setDataOwnerGeneration } from '../../../src/renderer/contexts/dataOwnerGeneration';
++
++setDataOwnerGeneration('recovery-owner', 1);
++const skill = {
++  id: 'meeting-notes',
++  urlKey: 'meeting-notes',
++  engine: 'claude-code' as const,
++  linkedEngines: [],
++  kind: 'skill' as const,
++  scope: 'global' as const,
++  mdPath: '/fixture/meeting-notes/SKILL.md',
++  files: [],
++  registryEntry: null,
++  name: 'meeting-notes',
++  absolutePath: '/fixture/meeting-notes',
++  frontmatter: { version: '1.0.2', description: 'Meeting notes with local edits.' },
++};
++function Fixture() {
++  const [open, setOpen] = useState(true);
++  return (
++    <div className="h-screen bg-content-area text-foreground">
++      <ToastContainer />
++      <PublishDialog
++        open={open}
++        onOpenChange={setOpen}
++        skill={skill}
++        isFirstPublish={false}
++        latestVersion="1.0.1"
++      />
++    </div>
++  );
++}
++mountPage({
++  route: '/skillhub/local',
++  host: (ctx: UiPageContext) => ({
++    skillhub: {
++      listCategories: async () => ({ success: true, categories: [] }),
++      onPublishProgress: subscription('skillhub:publish-progress'),
++      cancelPublish: async () => ({ success: true }),
++      publish: async (params: { recoverPending?: boolean; version?: string }) => {
++        ctx.data.calls = Number(ctx.data.calls ?? 0) + 1;
++        if (params.recoverPending) {
++          ctx.data.recovered = true;
++          return { success: true, result: { name: skill.name, version: '1.0.1', recovered: true } };
++        }
++        return {
++          success: false,
++          errorCode:
++            ctx.case === 'missing'
++              ? 'PUBLISH_RECOVERY_NOT_FOUND'
++              : ctx.case === 'storage'
++                ? 'PUBLISH_RECOVERY_STORAGE_FAILED'
++                : 'PUBLISH_RECOVERY_REQUIRED',
++        };
++      },
++    },
++  }),
++  render: () => <Fixture />,
++});
+diff --git a/apps/desktop/scripts/fixtures/skillhub/recovery.integration.test.ts b/apps/desktop/scripts/fixtures/skillhub/recovery.integration.test.ts
+--- a/apps/desktop/scripts/fixtures/skillhub/recovery.integration.test.ts
++++ b/apps/desktop/scripts/fixtures/skillhub/recovery.integration.test.ts
+@@ -1,12 +1,14 @@
+ import { expect, it } from 'vitest';
+ import path from 'node:path';
+-import { readFile } from 'node:fs/promises';
++import { readFile, writeFile, appendFile } from 'node:fs/promises';
++import { fork } from 'node:child_process';
+ import { fixture } from 'olume-skillhub-review/consumer';
+ 
+ // 手工 HTTP tier：复现原测试未覆盖的版本回滚与发布器实例重建。
+ // 最小输入是本地 1.0.0 发布 1.0.1，服务 commit 落盘后在回包前断开连接。
+ // 固定消费者中的原六项测试随夹具导入运行；本用例记录尚未修复的行为。
+-it('丢回执后恢复旧 SKILL.md，新发布器仍无法取回已提交版本', async () => {
++const fixedRecovery = process.env.OLUME_SKILLHUB_RECOVERY_FIXED === '1';
++it.skipIf(fixedRecovery)('丢回执后恢复旧 SKILL.md，新发布器仍无法取回已提交版本', async () => {
+   const f = await fixture();
+   const params = { ...f.params, version: '1.0.1' };
+   const manifest = path.join(params.absolutePath, 'SKILL.md');
+@@ -29,3 +31,77 @@
+     status: 'pending',
+   });
+ });
++
++// 固定模式替换原消费者的“无法恢复”断言，其他五项原 HTTP 场景仍运行。
++it.skipIf(!fixedRecovery)(
++  '丢回执后经新的 Node 进程显式恢复，服务只保留原 release 和一次上传',
++  async () => {
++    const f = await fixture();
++    const params = { ...f.params, version: '1.0.1' };
++    f.dropNextCommit();
++    expect(await f.publisher().publish(params)).toMatchObject({
++      success: false,
++      errorCode: 'PUBLISH_RECOVERY_REQUIRED',
++    });
++    const before = f.service.repository.snapshot().releases[0]!;
++    await appendFile(path.join(params.absolutePath, 'SKILL.md'), '回包丢失后的本地编辑\n');
++    const changed = await readFile(path.join(params.absolutePath, 'SKILL.md'), 'utf8');
++    await f.restart();
++
++    const worker = path.join(f.root, 'recover-worker.mjs');
++    await writeFile(
++      worker,
++      `
++    process.once('message', async ({ configuration, bundle, params }) => {
++      globalThis.__olumeSkillHubConsumer = configuration;
++      try {
++        const { SkillPublishService } = await import(bundle);
++        const publisher = new SkillPublishService();
++        const result = await publisher.publish({ ...params, recoverPending: true });
++        publisher.stopScanPoll();
++        process.send(result, () => process.disconnect());
++      } catch { process.send({ workerError: true }, () => process.disconnect()); }
++    });
++  `,
++    );
++    const configuration = (
++      globalThis as unknown as { __olumeSkillHubConsumer: Record<string, unknown> }
++    ).__olumeSkillHubConsumer;
++    const result = await new Promise<unknown>((resolve, reject) => {
++      const child = fork(worker, [], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
++      const timer = setTimeout(() => {
++        child.kill();
++        reject(new Error('恢复子进程超时'));
++      }, 5000);
++      let message: unknown;
++      child.on('message', (value) => {
++        message = value;
++      });
++      child.on('error', (error) => {
++        clearTimeout(timer);
++        reject(error);
++      });
++      child.on('exit', (code) => {
++        clearTimeout(timer);
++        if (code === 0) resolve(message);
++        else reject(new Error('恢复子进程异常退出'));
++      });
++      child.send({
++        configuration,
++        bundle: path.resolve('.codex-audit/skillhub-consumer.mjs'),
++        params,
++      });
++    });
++    expect(result).toMatchObject({
++      success: true,
++      result: { name: params.name, version: params.version, recovered: true },
++    });
++    expect(f.uploads).toBe(1);
++    expect(f.service.repository.snapshot().releases).toHaveLength(1);
++    expect(f.service.repository.snapshot().releases[0]).toEqual(before);
++    expect(await readFile(path.join(params.absolutePath, 'SKILL.md'), 'utf8')).toBe(changed);
++    expect(
++      await f.original.registryService.getInstall(params.name, params.absolutePath),
++    ).toBeNull();
++  },
++);
+diff --git a/apps/desktop/scripts/fixtures/skillhub/run-consumer-review.mjs b/apps/desktop/scripts/fixtures/skillhub/run-consumer-review.mjs
+--- a/apps/desktop/scripts/fixtures/skillhub/run-consumer-review.mjs
++++ b/apps/desktop/scripts/fixtures/skillhub/run-consumer-review.mjs
+@@ -22,9 +22,18 @@
+   );
+ const cloudCommit = 'af4c2071c8f0ce964be457b74ccc0b5077da1533';
+ const upstreamCommit = '727afb1ad6902176e2ec55254154b900c489a998';
+-const clientCommit = process.env.OLUME_SKILLHUB_CLIENT_COMMIT ?? upstreamCommit;
++const clientCommit =
++  process.env.OLUME_SKILLHUB_CLIENT_TREE ??
++  process.env.OLUME_SKILLHUB_CLIENT_COMMIT ??
++  upstreamCommit;
++const fixedRecovery = process.env.OLUME_SKILLHUB_RECOVERY_FIXED === '1';
+ if (!/^[0-9a-f]{40}$/.test(clientCommit)) throw new Error('客户端验收基线必须为完整 Git commit');
+-execFileSync('git', ['cat-file', '-e', `${clientCommit}^{commit}`], { cwd: clientSource });
++const clientObjectType = execFileSync('git', ['cat-file', '-t', clientCommit], {
++  cwd: clientSource,
++  encoding: 'utf8',
++}).trim();
++if (!['commit', 'tree'].includes(clientObjectType))
++  throw new Error('客户端基线必须是 commit 或已暂存 tree');
+ const temporary = mkdtempSync(path.join(os.tmpdir(), 'olume-skillhub-review-'));
+ try {
+   // 两端均读取不可变 Git tree，不在服务 checkout 写缓存或生成文件。
+@@ -69,13 +78,20 @@
+     `export default ${JSON.stringify({
+       cacheDir: path.join(temporary, '.vite'),
+       resolve: { alias: { 'olume-skillhub-review/consumer': consumer } },
+-      test: { environment: 'node', include: ['recovery.integration.test.ts'], maxWorkers: 1 },
++      test: {
++        environment: 'node',
++        include: ['recovery.integration.test.ts'],
++        maxWorkers: 1,
++        ...(fixedRecovery ? { testNamePattern: '^(?!.*如实保留原发布器丢回执).*$' } : {}),
++      },
+     })};`,
+   );
+   console.log(
+     JSON.stringify({
+       cloudCommit,
+       clientCommit,
++      clientObjectType,
++      fixedRecovery,
+       engine: 'Node + HTTP loopback',
+       source: '完整发布器、市场服务、安装器与下载器；合成 Electron/账户/端点/原生链接边界',
+     }),
+@@ -96,9 +112,12 @@
+   );
+   const evidence = path.join(clientSource, '.codex-audit/upstream-v121/skillhub');
+   mkdirSync(evidence, { recursive: true });
++  const manifest = JSON.parse(
++    readFileSync(path.join(temporary, '.codex-audit/skillhub-consumer-source.json'), 'utf8'),
++  );
+   writeFileSync(
+     path.join(evidence, `consumer-source-${clientCommit}.json`),
+-    readFileSync(path.join(temporary, '.codex-audit/skillhub-consumer-source.json')),
++    JSON.stringify({ ...manifest, clientObjectType }, null, 2),
+   );
+   if (result.error) throw result.error;
+   process.exitCode = result.status ?? 1;
+diff --git a/apps/desktop/scripts/fixtures/skillhub/ui-page.mjs b/apps/desktop/scripts/fixtures/skillhub/ui-page.mjs
+new file mode 100644
+--- /dev/null
++++ b/apps/desktop/scripts/fixtures/skillhub/ui-page.mjs
+@@ -0,0 +1,78 @@
++import assert from 'node:assert/strict';
++export default {
++  name: 'skillhub-publish-recovery',
++  entry: './publish-recovery-fixture.tsx',
++  viewport: { width: 900, height: 820 },
++  real: 'PublishDialog, publishErrorMap, translations, form, confirmation and explicit recovery interaction',
++  notCovered:
++    'Synthetic owner and IPC; no Electron or production service. Full publisher/network/process recovery has a separate HTTP fixture.',
++  stubs: {
++    'src/renderer/contexts/AuthContext': `export const useAuth = () => ({ dataOwnerId: 'recovery-owner', dataOwnerGeneration: 1, user: { membershipKind: 'personal', orgSlug: null }, mode: 'cloud' });`,
++    'src/renderer/features/skillhub/hooks/useSkillhub': 'export const refresh = async () => [];',
++    'src/renderer/features/skillhub/hooks/useSkillSync':
++      'export const triggerIncrementalSync = async () => {};',
++    'src/renderer/features/skillhub/hooks/useSkillFolderHash':
++      'export const invalidateHash = () => {};',
++  },
++  cases: {
++    default: { about: 'Unknown commit outcome requires explicit recovery of the original version' },
++    missing: { about: 'Another account or service has no matching pending operation' },
++    storage: { about: 'Unavailable recovery storage stops submission without losing records' },
++  },
++  async check(page, ui) {
++    assert.equal(await page.evaluate(() => window.__uiPage.ctx.data.calls ?? 0), 0);
++    await page
++      .getByPlaceholder(await ui.t('skillhub.publishDialog.changelogPlaceholder'))
++      .fill('Local edits remain on this computer.');
++    await page
++      .getByRole('button', { name: await ui.t('skillhub.publishDialog.startPublish'), exact: true })
++      .click();
++    await page
++      .getByRole('button', {
++        name: await ui.t('skillhub.publishDialog.confirmPublish'),
++        exact: true,
++      })
++      .click();
++    const code =
++      ui.case === 'missing'
++        ? 'PUBLISH_RECOVERY_NOT_FOUND'
++        : ui.case === 'storage'
++          ? 'PUBLISH_RECOVERY_STORAGE_FAILED'
++          : 'PUBLISH_RECOVERY_REQUIRED';
++    await page
++      .getByText(await ui.t(`skillhub.publishError.${code}.title`), { exact: true })
++      .waitFor();
++    assert.equal(await page.evaluate(() => window.__uiPage.ctx.data.calls), 1);
++    await ui.capture('recovery-result');
++    const recover = page.getByRole('button', {
++      name: await ui.t('skillhub.publishError.actions.recoverPublication'),
++      exact: true,
++    });
++    if (ui.case !== 'default') {
++      assert.equal(await recover.count(), 0);
++      return;
++    }
++    await recover.click();
++    await page
++      .getByText(await ui.t('skillhub.publishDialog.recoveredPublication', { version: '1.0.1' }), {
++        exact: true,
++      })
++      .waitFor();
++    assert.equal(await page.evaluate(() => window.__uiPage.ctx.data.calls), 2);
++    await page.evaluate(() =>
++      window.__uiPage.emit('skillhub:publish-progress', {
++        phase: 'scan-result',
++        name: 'meeting-notes',
++        status: 'pending',
++        gates: [],
++      }),
++    );
++    await page
++      .getByPlaceholder(await ui.t('skillhub.publishDialog.changelogPlaceholder'))
++      .waitFor({ state: 'hidden' });
++    await page.evaluate(
++      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
++    );
++    await ui.capture('original-version-confirmed');
++  },
++};
+diff --git a/apps/desktop/src/main/skillhub/__tests__/agentTools.test.ts b/apps/desktop/src/main/skillhub/__tests__/agentTools.test.ts
+--- a/apps/desktop/src/main/skillhub/__tests__/agentTools.test.ts
++++ b/apps/desktop/src/main/skillhub/__tests__/agentTools.test.ts
+@@ -187,3 +187,14 @@
+     expect(f.publish).not.toHaveBeenCalled();
+   });
+ });
++
++
++it('Agent 显式恢复复用原发布器，不把已经存在的原发布当作新名称冲突', async () => {
++  const f = fixture();
++  f.getInfo.mockResolvedValue({ success: true, info: f.info });
++  f.publish.mockResolvedValue({ success: true, result: { name: 'release-notes', version: '1.0.1', recovered: true } });
++  expect(await f.execute({ action: 'publish', input: { path: skillPath, name: 'release-notes', mode: 'create', recover_pending: true } }, f.context))
++    .toMatchObject({ ok: true, version: '1.0.1', guidance: expect.stringContaining('Local files were not changed or uploaded') });
++  expect(f.getInfo).not.toHaveBeenCalled();
++  expect(f.publish).toHaveBeenCalledWith(expect.objectContaining({ absolutePath: skillPath, name: 'release-notes', recoverPending: true }), undefined, { isCurrent: expect.any(Function) });
++});
+diff --git a/apps/desktop/src/main/skillhub/__tests__/publishRecovery.test.ts b/apps/desktop/src/main/skillhub/__tests__/publishRecovery.test.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/desktop/src/main/skillhub/__tests__/publishRecovery.test.ts
+@@ -0,0 +1,383 @@
++import fs from 'node:fs/promises';
++import os from 'node:os';
++import path from 'node:path';
++import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
++
++const state = vi.hoisted(() => ({
++  root: '',
++  owner: 'owner-a',
++  generation: 1,
++  endpoint: 'https://hub.invalid',
++  refresh: vi.fn(),
++  fetch: vi.fn(),
++  snapshot: vi.fn(),
++  addInstall: vi.fn(),
++  updateInstall: vi.fn(),
++}));
++vi.mock('electron', () => ({
++  app: { getPath: (name: string) => path.join(state.root, name) },
++  net: { fetch: state.fetch },
++}));
++vi.mock('../../logger', () => ({
++  createLogger: () => ({ debug() {}, info() {}, warn() {}, error() {} }),
++  maskPath: () => '[测试路径]',
++}));
++vi.mock('../../i18n', () => ({ getResolvedMainLocale: () => 'zh-CN' }));
++vi.mock('../../authManager', () => ({
++  getCurrentDataOwnerId: () => state.owner,
++  getCurrentUserId: () => `${state.owner}-membership`,
++  getAccessToken: () => `synthetic-${state.owner}`,
++  refresh: () => state.refresh(),
++  invalidateSession: vi.fn(),
++}));
++vi.mock('../../appSessionState', () => ({
++  activeOwnerScopeKey: () => `${state.owner}:${state.generation}`,
++  isAppSessionBoundaryPending: () => false,
++  ownerScopedUserDataPath: (...parts: string[]) =>
++    path.join(state.root, 'userData', 'owners', state.owner, ...parts),
++}));
++vi.mock('../../appCapabilities.js', () => ({
++  getAppCapabilities: () => ({ canUseSkillHubCloud: true }),
++}));
++vi.mock('../../clientEndpointsService', () => ({ getClientEndpoint: () => state.endpoint }));
++vi.mock('../identityPolicy', () => ({
++  currentSkillhubIdentityPolicy: () => ({
++    canWrite: true,
++    allowedVisibilities: ['PUBLIC', 'PRIVATE'],
++  }),
++}));
++vi.mock('../snapshot', () => ({ writeSnapshot: state.snapshot }));
++vi.mock('../registry', () => ({
++  registryService: {
++    getInstall: async () => null,
++    addInstall: state.addInstall,
++    updateInstall: state.updateInstall,
++  },
++}));
++
++import { SkillPublishService, type PublishParams } from '../publishService';
++import { PublishReceipts } from '../publishReceipts';
++
++let suiteRoot: string;
++let params: PublishParams;
++let dropCommit: boolean;
++let commitError: string | null;
++let uploads: number;
++let inits: number;
++let commits: Record<string, unknown>[];
++let onCommit: (() => Promise<void>) | undefined;
++const publishers: SkillPublishService[] = [];
++function publisher() {
++  const service = new SkillPublishService();
++  publishers.push(service);
++  return service;
++}
++function deferred() {
++  let resolve!: () => void;
++  const promise = new Promise<void>((done) => {
++    resolve = done;
++  });
++  return { promise, resolve };
++}
++const receiptPath = () =>
++  path.join(state.root, 'userData', 'owners', 'owner-a', 'skillhub', 'publish-receipts.json');
++
++beforeAll(async () => {
++  suiteRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'olume-publish-recovery-'));
++});
++afterAll(async () => {
++  await fs.rm(suiteRoot, { recursive: true, force: true });
++});
++beforeEach(async () => {
++  vi.clearAllMocks();
++  state.snapshot.mockResolvedValue(undefined);
++  state.refresh.mockResolvedValue(false);
++  state.root = await fs.mkdtemp(path.join(suiteRoot, 'case-'));
++  Object.assign(state, { owner: 'owner-a', generation: 1, endpoint: 'https://hub.invalid' });
++  dropCommit = false;
++  commitError = null;
++  uploads = 0;
++  inits = 0;
++  commits = [];
++  onCommit = undefined;
++  params = {
++    absolutePath: path.join(state.root, 'skill'),
++    name: 'review-helper',
++    isFirstPublish: true,
++    version: '1.0.1',
++    visibility: 'PRIVATE',
++    summary: '原摘要',
++  };
++  await fs.mkdir(params.absolutePath);
++  await fs.writeFile(
++    path.join(params.absolutePath, 'SKILL.md'),
++    '---\nname: review-helper\ndescription: 测试\nversion: 1.0.0\n---\n原正文\n',
++  );
++  state.fetch.mockImplementation(async (url: string, options: RequestInit) => {
++    if (options.method === 'PUT') {
++      uploads++;
++      return new Response('', { status: 200 });
++    }
++    if (url.endsWith('/publish/init')) {
++      inits++;
++      return Response.json({
++        nextVersion: '1.0.1',
++        ossKey: `object-${inits}`,
++        uploadUrl: 'https://upload.invalid/signed?secret=synthetic-ticket',
++      });
++    }
++    if (url.endsWith('/publish/commit')) {
++      commits.push(JSON.parse(String(options.body)) as Record<string, unknown>);
++      const pause = onCommit;
++      onCommit = undefined;
++      await pause?.();
++      if (dropCommit) {
++        dropCommit = false;
++        throw new Error('合成回包丢失');
++      }
++      if (commitError) {
++        const code = commitError;
++        commitError = null;
++        return Response.json({ error: { code, message: '合成业务拒绝' } }, { status: 400 });
++      }
++      return Response.json({ releaseId: 'release-1', status: 'pending' });
++    }
++    throw new Error(`意外请求 ${url}`);
++  });
++});
++afterEach(() => {
++  vi.restoreAllMocks();
++  for (const service of publishers.splice(0)) service.stopScanPoll();
++});
++
++// 正常入口、真实打包与回执文件；只替换外部网络、登录和完成后的既有投影。
++// 历史缺口：commit 已落库但丢响应，下一次 publish 丢失 ossKey 并撞版本。
++describe('发布操作的持久恢复', () => {
++  it('只有明确恢复才重放原 commit，后改文件和表单都不成为旧发布内容', async () => {
++    dropCommit = true;
++    expect(await publisher().publish(params)).toMatchObject({
++      success: false,
++      errorCode: 'PUBLISH_RECOVERY_REQUIRED',
++    });
++    const record = await fs.readFile(receiptPath(), 'utf8');
++    expect(record).not.toContain('synthetic-ticket');
++    expect(record).not.toContain('synthetic-owner-a');
++    const manifest = path.join(params.absolutePath, 'SKILL.md');
++    await fs.appendFile(manifest, '后来编辑\n');
++    const changed = await fs.readFile(manifest, 'utf8');
++    const next = { ...params, version: '9.0.0', summary: '新摘要' };
++    const restarted = publisher();
++    expect(await restarted.publish(next)).toMatchObject({ errorCode: 'PUBLISH_RECOVERY_REQUIRED' });
++    expect(commits).toHaveLength(1);
++    expect(await restarted.publish({ ...next, recoverPending: true })).toMatchObject({
++      success: true,
++      result: { name: params.name, version: '1.0.1', recovered: true },
++    });
++    expect(commits).toHaveLength(2);
++    expect(commits[1]).toEqual(commits[0]);
++    expect(inits).toBe(1);
++    expect(uploads).toBe(1);
++    expect(await fs.readFile(manifest, 'utf8')).toBe(changed);
++    expect(state.snapshot).not.toHaveBeenCalled();
++    expect(state.addInstall).not.toHaveBeenCalled();
++  });
++
++  it.each(['owner', 'endpoint'] as const)('恢复不跨 %s，返回原边界后仍可恢复', async (boundary) => {
++    dropCommit = true;
++    await publisher().publish(params);
++    if (boundary === 'owner') state.owner = 'owner-b';
++    else state.endpoint = 'https://other.invalid';
++    const recovery = { ...params, recoverPending: true };
++    expect(await publisher().publish(recovery)).toMatchObject({
++      success: false,
++      errorCode: 'PUBLISH_RECOVERY_NOT_FOUND',
++    });
++    expect(commits).toHaveLength(1);
++    state.owner = 'owner-a';
++    state.endpoint = 'https://hub.invalid';
++    expect(await publisher().publish(recovery)).toMatchObject({
++      success: true,
++      result: { recovered: true },
++    });
++  });
++
++  it('commit 在途取消保留未知结果，后来显式恢复才继续', async () => {
++    const entered = deferred(),
++      resume = deferred();
++    onCommit = async () => {
++      entered.resolve();
++      await resume.promise;
++    };
++    dropCommit = true;
++    const service = publisher();
++    const publishing = service.publish(params);
++    await entered.promise;
++    service.cancel();
++    resume.resolve();
++    expect(await publishing).toMatchObject({ success: false, errorCode: 'CANCELLED' });
++    expect(await publisher().publish({ ...params, recoverPending: true })).toMatchObject({
++      success: true,
++    });
++    expect(inits).toBe(1);
++    expect(uploads).toBe(1);
++  });
++
++  it('损坏回执不能降级为空状态并重新发布', async () => {
++    dropCommit = true;
++    await publisher().publish(params);
++    await fs.writeFile(receiptPath(), '{broken');
++    expect(await publisher().publish(params)).toMatchObject({
++      errorCode: 'PUBLISH_RECOVERY_STORAGE_FAILED',
++    });
++    expect(inits).toBe(1);
++    expect(uploads).toBe(1);
++    expect(commits).toHaveLength(1);
++  });
++
++  it('独立发布器实例不会并发覆盖同一账号的在途操作', async () => {
++    const entered = deferred(),
++      resume = deferred();
++    onCommit = async () => {
++      entered.resolve();
++      await resume.promise;
++    };
++    const publishing = publisher().publish(params);
++    await entered.promise;
++    try {
++      expect(await publisher().publish(params)).toMatchObject({
++        success: false,
++        errorCode: 'PUBLISH_BUSY',
++      });
++    } finally {
++      resume.resolve();
++      await publishing;
++    }
++    expect(inits).toBe(1);
++    expect(uploads).toBe(1);
++    expect(commits).toHaveLength(1);
++  });
++
++  it('明确业务拒绝后可修改再发布，成功回包不留下未决操作', async () => {
++    commitError = 'MANIFEST_INVALID';
++    expect(await publisher().publish(params)).toMatchObject({ errorCode: 'MANIFEST_INVALID' });
++    expect(await publisher().publish(params)).toMatchObject({ success: true });
++    expect(await publisher().publish({ ...params, recoverPending: true })).toMatchObject({
++      errorCode: 'PUBLISH_RECOVERY_NOT_FOUND',
++    });
++    expect(inits).toBe(2);
++    expect(uploads).toBe(2);
++    expect(commits).toHaveLength(2);
++  });
++});
++
++it('401 刷新跨账号时不发送旧 commit，回到原账号后才可恢复', async () => {
++  commitError = 'UNAUTHORIZED';
++  const originalFetch = state.fetch.getMockImplementation()!;
++  state.fetch.mockImplementation(async (url: string, options: RequestInit) => {
++    const response = (await originalFetch(url, options)) as Response;
++    if (response.status !== 400) return response;
++    return new Response(await response.text(), { status: 401 });
++  });
++  state.refresh.mockImplementation(async () => {
++    state.owner = 'owner-b';
++    state.generation++;
++    return true;
++  });
++  expect(await publisher().publish(params)).toMatchObject({
++    success: false,
++    errorCode: 'CANCELLED',
++  });
++  expect(commits).toHaveLength(1);
++  expect(inits).toBe(1);
++  expect(uploads).toBe(1);
++  state.owner = 'owner-a';
++  state.generation++;
++  expect(await publisher().publish({ ...params, recoverPending: true })).toMatchObject({
++    success: true,
++    result: { recovered: true },
++  });
++  expect(commits[1]).toEqual(commits[0]);
++});
++
++it('回执达到数量上限后拒绝新 commit，不丢弃未决操作', async () => {
++  dropCommit = true;
++  await publisher().publish(params);
++  const saved = JSON.parse(await fs.readFile(receiptPath(), 'utf8')) as {
++    version: number;
++    receipts: Array<{ body: Record<string, unknown> }>;
++  };
++  saved.receipts = Array.from({ length: 32 }, (_, index) => ({
++    ...saved.receipts[0]!,
++    body: { ...saved.receipts[0]!.body, slug: `pending-${index}` },
++  }));
++  await fs.writeFile(receiptPath(), JSON.stringify(saved));
++  expect(await publisher().publish(params)).toMatchObject({
++    errorCode: 'PUBLISH_RECOVERY_STORAGE_FAILED',
++  });
++  expect(commits).toHaveLength(1);
++  expect(JSON.parse(await fs.readFile(receiptPath(), 'utf8'))).toEqual(saved);
++});
++
++it.each(['edit', 'replace'] as const)(
++  '回包失败不能回滚等待期间已 %s 的 SKILL.md',
++  async (change) => {
++    const manifest = path.join(params.absolutePath, 'SKILL.md');
++    let expected = '';
++    onCommit = async () => {
++      const current = await fs.readFile(manifest, 'utf8');
++      if (change === 'edit') await fs.appendFile(manifest, '提交等待时的新编辑\n');
++      else {
++        await fs.rename(manifest, `${manifest}.old`);
++        await fs.writeFile(manifest, current);
++      }
++      expected = await fs.readFile(manifest, 'utf8');
++    };
++    dropCommit = true;
++    expect(await publisher().publish(params)).toMatchObject({
++      errorCode: 'PUBLISH_RECOVERY_REQUIRED',
++    });
++    expect(expected).toContain('1.0.1');
++    expect(await fs.readFile(manifest, 'utf8')).toBe(expected);
++  },
++);
++
++it('同名另一目录必须明确恢复原操作，不发布该目录的新内容', async () => {
++  dropCommit = true;
++  await publisher().publish(params);
++  const otherPath = path.join(state.root, 'other-skill');
++  await fs.mkdir(otherPath);
++  const manifest = path.join(otherPath, 'SKILL.md');
++  const content = '---\nname: review-helper\nversion: 9.0.0\n---\n另一目录的内容\n';
++  await fs.writeFile(manifest, content);
++  const other = { ...params, absolutePath: otherPath, version: '9.0.0' };
++  expect(await publisher().publish(other)).toMatchObject({
++    errorCode: 'PUBLISH_RECOVERY_REQUIRED',
++  });
++  expect(await publisher().publish({ ...other, recoverPending: true })).toMatchObject({
++    success: true,
++    result: { version: '1.0.1', recovered: true },
++  });
++  expect(commits[1]).toEqual(commits[0]);
++  expect(uploads).toBe(1);
++  expect(await fs.readFile(manifest, 'utf8')).toBe(content);
++  expect(state.snapshot).not.toHaveBeenCalled();
++});
++
++it('确认成功但回执清理失败不改报失败，下次仍只恢复同一操作', async () => {
++  dropCommit = true;
++  await publisher().publish(params);
++  vi.spyOn(PublishReceipts.prototype, 'clear').mockImplementationOnce(() => {
++    throw new Error('合成磁盘不可写');
++  });
++  const recovery = { ...params, recoverPending: true };
++  expect(await publisher().publish(recovery)).toMatchObject({ success: true });
++  expect(await publisher().publish(params)).toMatchObject({
++    errorCode: 'PUBLISH_RECOVERY_REQUIRED',
++  });
++  expect(await publisher().publish(recovery)).toMatchObject({ success: true });
++  expect(commits).toHaveLength(3);
++  expect(commits[2]).toEqual(commits[0]);
++  expect(inits).toBe(1);
++  expect(uploads).toBe(1);
++  expect(JSON.parse(await fs.readFile(receiptPath(), 'utf8')).receipts).toEqual([]);
++});
+diff --git a/apps/desktop/src/main/skillhub/__tests__/publishService.test.ts b/apps/desktop/src/main/skillhub/__tests__/publishService.test.ts
+--- a/apps/desktop/src/main/skillhub/__tests__/publishService.test.ts
++++ b/apps/desktop/src/main/skillhub/__tests__/publishService.test.ts
+@@ -97,6 +97,7 @@
+ vi.mock('../../appSessionState', () => ({
+   activeOwnerScopeKey: () => `signed-in:${authState.ownerId}:${authState.generation}`,
+   isAppSessionBoundaryPending: () => authState.boundaryPending,
++  ownerScopedUserDataPath: (...parts: string[]) => [TEST_ROOT, 'owners', authState.ownerId, ...parts].join('/'),
+ }));
+ 
+ vi.mock('../../appCapabilities.js', () => ({
+@@ -415,6 +416,8 @@
+     expect(result.success).toBe(true);
+     expect(serverApiFetch).toHaveBeenCalledWith('/api/skills-hub/skills/publish/commit', {
+       method: 'POST',
++      bodyFactory: expect.any(Function),
++      timeoutMs: 30_000,
+       baseUrl: expect.any(Function),
+       logLabel: '/api/skills-hub',
+       body: expect.objectContaining({
+@@ -503,6 +506,8 @@
+     expect(result.success).toBe(true);
+     expect(serverApiFetch).toHaveBeenCalledWith('/api/skills-hub/skills/publish/commit', {
+       method: 'POST',
++      bodyFactory: expect.any(Function),
++      timeoutMs: 30_000,
+       baseUrl: expect.any(Function),
+       logLabel: '/api/skills-hub',
+       body: expect.objectContaining({
+@@ -586,6 +591,8 @@
+     expect(result.success).toBe(true);
+     expect(serverApiFetch).toHaveBeenCalledWith('/api/skills-hub/skills/publish/commit', {
+       method: 'POST',
++      bodyFactory: expect.any(Function),
++      timeoutMs: 30_000,
+       baseUrl: expect.any(Function),
+       logLabel: '/api/skills-hub',
+       body: expect.objectContaining({
+diff --git a/apps/desktop/src/main/skillhub/__tests__/publishServiceOwner.test.ts b/apps/desktop/src/main/skillhub/__tests__/publishServiceOwner.test.ts
+--- a/apps/desktop/src/main/skillhub/__tests__/publishServiceOwner.test.ts
++++ b/apps/desktop/src/main/skillhub/__tests__/publishServiceOwner.test.ts
+@@ -1,7 +1,10 @@
+-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
++import fs from 'node:fs/promises';
++import path from 'node:path';
++import os from 'node:os';
+ 
+ const mocks = vi.hoisted(() => ({
+-  ownerId: 'owner-a', generation: 1, boundaryPending: false,
++  root: '', ownerId: 'owner-a', generation: 1, boundaryPending: false,
+   api: vi.fn(), snapshot: vi.fn(), getInstall: vi.fn(), addInstall: vi.fn(), updateInstall: vi.fn(),
+   identity: vi.fn(), pack: vi.fn(),
+ }));
+@@ -15,8 +18,10 @@
+ vi.mock('../../appSessionState', () => ({
+   activeOwnerScopeKey: () => `cloud:${mocks.ownerId}:${mocks.generation}`,
+   isAppSessionBoundaryPending: () => mocks.boundaryPending,
++  ownerScopedUserDataPath: (...parts: string[]) => path.join(mocks.root, mocks.ownerId, ...parts),
+ }));
+ vi.mock('../../appCapabilities.js', () => ({ getAppCapabilities: () => ({ canUseSkillHubCloud: true }) }));
++vi.mock('../../clientEndpointsService', () => ({ getClientEndpoint: () => 'https://owner-publish.invalid' }));
+ vi.mock('../identityPolicy', () => ({ currentSkillhubIdentityPolicy: mocks.identity }));
+ vi.mock('../hubApi', () => ({ skillhubApiFetch: mocks.api }));
+ vi.mock('../folderHash', () => ({ computeFolderHash: vi.fn(async () => 'folder-hash') }));
+@@ -35,8 +40,13 @@
+   return { promise, resolve };
+ }
+ 
++let root: string;
++beforeAll(async () => { root = await fs.mkdtemp(path.join(os.tmpdir(), 'skillhub-publish-owner-')); });
++afterAll(async () => { await fs.rm(root, { recursive: true, force: true }); });
++
+ describe('publication owner across commit reconciliation', () => {
+-  beforeEach(() => {
++  beforeEach(async () => {
++    mocks.root = await fs.mkdtemp(path.join(root, 'case-'));
+     vi.resetAllMocks();
+     vi.useFakeTimers();
+     Object.assign(mocks, { ownerId: 'owner-a', generation: 1, boundaryPending: false });
+diff --git a/apps/desktop/src/main/skillhub/__tests__/registerIpcUsage.test.ts b/apps/desktop/src/main/skillhub/__tests__/registerIpcUsage.test.ts
+--- a/apps/desktop/src/main/skillhub/__tests__/registerIpcUsage.test.ts
++++ b/apps/desktop/src/main/skillhub/__tests__/registerIpcUsage.test.ts
+@@ -707,7 +707,7 @@
+     },
+   );
+ 
+-  it('carries a scanned user Skill grant across rename into immediate publish', async () => {
++  it.each([false, true])('carries a scanned user Skill grant across rename into publish or explicit recovery: %s', async (recoverPending) => {
+     resolveExistingSkillPathForGrant.mockImplementation((candidate: string) => {
+       if (candidate.includes('/authorized/demo')) return '/physical/demo';
+       if (candidate === '/physical/renamed') return '/physical/renamed';
+@@ -739,6 +739,7 @@
+       absolutePath: '/physical/renamed',
+       name: 'renamed',
+       isFirstPublish: true,
++      ...(recoverPending ? { recoverPending: true } : {}),
+     };
+ 
+     await expect(handlers.get('skillhub:publish')!({ sender }, publishParams))
+diff --git a/apps/desktop/src/main/skillhub/agentTools.ts b/apps/desktop/src/main/skillhub/agentTools.ts
+--- a/apps/desktop/src/main/skillhub/agentTools.ts
++++ b/apps/desktop/src/main/skillhub/agentTools.ts
+@@ -100,7 +100,7 @@
+       const input = request.input;
+       if (!path.isAbsolute(input.path) || input.path.includes('\0')) return fail('INVALID_ARGS', 'path must be an absolute local Skill folder.');
+       const visibility = input.visibility === 'shared' ? 'DEPARTMENT_SCOPED' : input.visibility === 'public' ? 'PUBLIC' : 'PRIVATE';
+-      if (input.mode === 'create' && (!input.visibility || !host.policy().allowedVisibilities.includes(visibility))) {
++      if (!input.recover_pending && input.mode === 'create' && (!input.visibility || !host.policy().allowedVisibilities.includes(visibility))) {
+         return fail('INVALID_VISIBILITY', 'Choose a visibility supported by the signed-in identity; list_my_published_skills returns the available choices.');
+       }
+       if (input.mode === 'update' && (input.visibility || input.visible_slugs || input.tags)) {
+@@ -144,20 +144,23 @@
+       }
+       if (!isAuthorized()) return changed();
+ 
+-      let existing: Awaited<ReturnType<SkillhubMarketService['info']>> | undefined;
+-      try { existing = await host.market.info(input.name); }
+-      catch (error) {
+-        if (!['NOT_FOUND', 'SKILL_NOT_FOUND'].includes(host.errorCode(error))) throw error;
++      if (!input.recover_pending) {
++        let existing: Awaited<ReturnType<SkillhubMarketService['info']>> | undefined;
++        try { existing = await host.market.info(input.name); }
++        catch (error) {
++          if (!['NOT_FOUND', 'SKILL_NOT_FOUND'].includes(host.errorCode(error))) throw error;
++        }
++        if (!isAuthorized()) return changed();
++        const info = existing && 'info' in existing ? existing.info : undefined;
++        if (input.mode === 'create' && info) return fail('NAME_TAKEN', 'That Skill already exists. Use update only if you are its original author, or choose another name.');
++        if (input.mode === 'update' && !info) return fail('NOT_FOUND', 'The published Skill was not found. Check its exact name.');
++        if (input.mode === 'update' && info?.isCreator !== true) return fail('NOT_AUTHOR', 'Original authorship could not be confirmed. Only the original author can publish a new version of this Skill.');
++        if (input.mode === 'update' && info?.canManage !== true) return fail('PERMISSION_DENIED', 'This account does not have management access to the published Skill.');
+       }
+-      if (!isAuthorized()) return changed();
+-      const info = existing && 'info' in existing ? existing.info : undefined;
+-      if (input.mode === 'create' && info) return fail('NAME_TAKEN', 'That Skill already exists. Use update only if you are its original author, or choose another name.');
+-      if (input.mode === 'update' && !info) return fail('NOT_FOUND', 'The published Skill was not found. Check its exact name.');
+-      if (input.mode === 'update' && info?.isCreator !== true) return fail('NOT_AUTHOR', 'Original authorship could not be confirmed. Only the original author can publish a new version of this Skill.');
+-      if (input.mode === 'update' && info?.canManage !== true) return fail('PERMISSION_DENIED', 'This account does not have management access to the published Skill.');
+ 
+       const result = await host.publisher.publish({
+         absolutePath, name: input.name, isFirstPublish: input.mode === 'create',
++        ...(input.recover_pending ? { recoverPending: true } : {}),
+         displayName: input.display_name, summary: input.summary,
+         description: frontmatter.description.trim(), changelog: input.changelog,
+         // Ownership comes from the signed-in identity; visibleSlugs only selects the audience.
+@@ -166,9 +169,13 @@
+       // A committed publication remains successful even if the task closes afterwards.
+       if (result.success && result.result) return {
+         ok: true, name: result.result.name, version: result.result.version, status: 'uploaded',
+-        guidance: 'The version was uploaded. Use get_skill_publish_status to check scan/review status; upload success does not mean public approval.',
++        guidance: result.result.recovered
++          ? 'The previous publication was confirmed using its original content. Local files were not changed or uploaded. Check get_skill_publish_status for review status.'
++          : 'The version was uploaded. Use get_skill_publish_status to check scan/review status; upload success does not mean public approval.',
+       };
+-      return fail(result.errorCode ?? 'INTERNAL', 'Skill upload did not complete. Check the existing version/status before retrying.');
++      return fail(result.errorCode ?? 'INTERNAL', result.errorCode === 'PUBLISH_RECOVERY_REQUIRED'
++        ? 'Use publish_skill with recover_pending=true to confirm the original operation. Do not start another version; current local edits will not be uploaded.'
++        : 'Skill upload did not complete. Check the existing version/status before retrying.');
+     } catch (error) {
+       if (!isCurrent()) return changed();
+       const localCode = (error as NodeJS.ErrnoException)?.code;
+diff --git a/apps/desktop/src/main/skillhub/publishReceipts.ts b/apps/desktop/src/main/skillhub/publishReceipts.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/desktop/src/main/skillhub/publishReceipts.ts
+@@ -0,0 +1,123 @@
++import crypto from 'node:crypto';
++import fs from 'node:fs';
++import path from 'node:path';
++import { z } from 'zod';
++import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile';
++import { withCrossProcessLock, type LockStatus } from '../device-link/crossProcessLock';
++
++const MAX_RECEIPTS = 32;
++const MAX_BODY_BYTES = 256 * 1024;
++const MAX_STORE_BYTES = 9 * 1024 * 1024;
++const text = z.string().max(MAX_BODY_BYTES);
++const commitSchema = z
++  .object({
++    ossKey: z.string().min(1).max(4096),
++    slug: z.string().min(1).max(128),
++    version: z.string().min(1).max(128),
++    changelog: text.optional(),
++    displayName: text.optional(),
++    summary: text.optional(),
++    description: text.optional(),
++    tags: z.array(text).max(100).optional(),
++    visibility: z.enum(['public', 'private', 'shared']).optional(),
++    deptTeamSlug: text.optional(),
++    teamSlug: text.optional(),
++    visibleSlugs: z.array(text).max(100).optional(),
++  })
++  .strict();
++const receiptSchema = z
++  .object({
++    scope: z.string().regex(/^[a-f0-9]{64}$/),
++    createdAt: z.number().int().nonnegative(),
++    sourcePath: z.string().max(4096),
++    folderHash: z.string().max(128),
++    zipHash: z.string().max(128),
++    body: commitSchema,
++  })
++  .strict();
++const storeSchema = z
++  .object({ version: z.literal(1), receipts: z.array(receiptSchema).max(MAX_RECEIPTS) })
++  .strict();
++export type PublishReceipt = z.infer<typeof receiptSchema>;
++
++/** 仅保存原操作；不是凭证、文件写入授权或新的发布队列。 */
++export class PublishReceipts {
++  private readonly scope: string;
++  constructor(
++    private readonly file: string,
++    ownerId: string,
++    authorId: string,
++    endpoint: string,
++  ) {
++    this.scope = crypto
++      .createHash('sha256')
++      .update(JSON.stringify([ownerId, authorId, endpoint]))
++      .digest('hex');
++  }
++
++  async exclusively<T>(run: (status: LockStatus) => Promise<T>): Promise<T> {
++    fs.mkdirSync(path.dirname(this.file), { recursive: true });
++    return withCrossProcessLock(`${this.file}.lock`, { label: 'skillhub:publish', waitMs: 0 }, run);
++  }
++
++  private read(): PublishReceipt[] {
++    // 原子写工具可能从备份恢复；主文件和备份都先限制大小，损坏不能按空数据处理。
++    for (const file of [this.file, `${this.file}.bak`]) {
++      try {
++        const stat = fs.lstatSync(file);
++        if (!stat.isFile() || stat.size > MAX_STORE_BYTES) throw new Error('发布恢复记录不可读');
++      } catch (error) {
++        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
++      }
++    }
++    const raw = readAtomicFileSync(this.file);
++    if (raw === null) return [];
++    const records = storeSchema.parse(JSON.parse(raw)).receipts;
++    const keys = records.map((record) => JSON.stringify([record.scope, record.body.slug]));
++    if (new Set(keys).size !== keys.length) throw new Error('发布恢复记录重复');
++    return records;
++  }
++
++  private save(receipts: PublishReceipt[]): void {
++    const data = JSON.stringify(storeSchema.parse({ version: 1, receipts }));
++    if (Buffer.byteLength(data) > MAX_STORE_BYTES) throw new Error('发布恢复记录已满');
++    atomicWriteFileSync(this.file, data);
++  }
++
++  pending(slug: string): PublishReceipt | undefined {
++    return this.read().find((record) => record.scope === this.scope && record.body.slug === slug);
++  }
++
++  prepare(
++    body: Record<string, unknown>,
++    sourcePath: string,
++    folderHash: string,
++    zipHash: string,
++  ): void {
++    if (Buffer.byteLength(JSON.stringify(body)) > MAX_BODY_BYTES)
++      throw new Error('发布恢复记录过大');
++    const records = this.read();
++    const receipt = receiptSchema.parse({
++      scope: this.scope,
++      createdAt: Date.now(),
++      sourcePath,
++      folderHash,
++      zipHash,
++      body,
++    });
++    if (
++      records.some(
++        (record) => record.scope === this.scope && record.body.slug === receipt.body.slug,
++      )
++    )
++      throw new Error('已有待确认发布');
++    this.save([...records, receipt]);
++  }
++
++  clear(slug: string): void {
++    // 写空集合而非删除文件，避免异常清理后旧 .bak 重新成为有效回执。
++    this.save(
++      this.read().filter((record) => record.scope !== this.scope || record.body.slug !== slug),
++    );
++  }
++}
+diff --git a/apps/desktop/src/main/skillhub/publishService.ts b/apps/desktop/src/main/skillhub/publishService.ts
+--- a/apps/desktop/src/main/skillhub/publishService.ts
++++ b/apps/desktop/src/main/skillhub/publishService.ts
+@@ -5,9 +5,8 @@
+  *   - 编排全部在 main 进程（决策1）
+  *   - renderer 仅订阅 skillhub:publish-progress 切状态机
+  *   - zip buffer 仅 main 持有（不跨进程传递）
+- *   - OSS PUT 失败时缓存 packCache+initCache，重试不重打包
+- *   - Hub 远端扫描由 main 持久化 pending state 后后台收尾，避免 renderer
+- *     关闭/重启导致本地 snapshot/registry 悬空。
++ *   - 同次版本竞争重试复用 packCache；commit 前持久化原操作，跨调用只显式恢复
++ *   - 普通成功沿用 snapshot/registry；恢复仅确认原云端操作，不将后改文件作为旧快照。
+  */
+ 
+ import fs from 'node:fs';
+@@ -23,7 +22,9 @@
+ import { registryService } from './registry';
+ import type { SkillhubCatalogScope } from '../../shared/skillhubCatalog';
+ import { getCurrentDataOwnerId, getCurrentUserId } from '../authManager';
+-import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState';
++import { activeOwnerScopeKey, isAppSessionBoundaryPending, ownerScopedUserDataPath } from '../appSessionState';
++import { getClientEndpoint } from '../clientEndpointsService';
++import { PublishReceipts } from './publishReceipts';
+ import { getAppCapabilities } from '../appCapabilities.js';
+ import { currentSkillhubIdentityPolicy } from './identityPolicy';
+ 
+@@ -50,6 +51,15 @@
+   teamSlug?: string;
+   tags?: string[];
+   changelog?: string;
++  /** 显式确认上次操作；不使用本次表单或本地新内容再次发布。 */
++  recoverPending?: boolean;
++}
++
++export interface PublishServiceResult {
++  success: boolean;
++  result?: { name: string; version: string; recovered?: boolean };
++  errorCode?: string;
++  error?: string;
+ }
+ 
+ export type PublishErrorCode = SkillhubPublishErrorCode;
+@@ -68,9 +78,9 @@
+ 
+ interface InternalState {
+   abortController: AbortController;
+-  /** 失败重试不重打包 */
++  /** 同一次 publish 的版本竞争重试不重打包 */
+   packCache?: PackResult;
+-  /** 失败重试不重走 init（除非 OSS_PUT_EXPIRED） */
++  /** 本次 publish 的上传目标；跨调用恢复使用持久回执 */
+   initCache?: { nextVersion: string; ossKey: string; uploadUrl: string };
+ }
+ 
+@@ -103,15 +113,16 @@
+ 
+ // ── gray-matter SKILL.md 解析 ─────────────────────────────────────────────────
+ 
+-async function updateSkillMdVersion(absolutePath: string, version: string): Promise<void> {
++async function updateSkillMdVersion(absolutePath: string, version: string): Promise<string> {
+   const skillMdPath = path.join(absolutePath, 'SKILL.md');
+   const content = await fs.promises.readFile(skillMdPath, 'utf-8');
+   const grayMatter = await import('gray-matter');
+   const parsed = grayMatter.default(content);
+-  if (parsed.data.version === version) return;
+-  parsed.data.version = version;
+-  const updated = grayMatter.default.stringify(parsed.content, parsed.data);
++  if (parsed.data.version === version) return content;
++  // gray-matter 会缓存解析结果；不修改缓存，避免重试时跳过版本写入。
++  const updated = grayMatter.default.stringify(parsed.content, { ...parsed.data, version });
+   await fs.promises.writeFile(skillMdPath, updated, 'utf-8');
++  return updated;
+ }
+ 
+ // ── errorCode 映射 ────────────────────────────────────────────────────────────
+@@ -130,6 +141,22 @@
+ function unhandledPublishErrorToCode(err: unknown): PublishErrorCode {
+   if (err instanceof ServerApiError) return serverErrorToCode(err);
+   return 'INTERNAL';
++}
++
++function pendingCommitErrorCode(error: unknown): PublishErrorCode {
++  // 保留已有业务/鉴权/限流原因；没有有效响应才显示专门的恢复操作。
++  if (!(error instanceof ServerApiError) || error.statusCode === 0 || error.code === 'EMPTY_RESPONSE') {
++    return 'PUBLISH_RECOVERY_REQUIRED';
++  }
++  return serverErrorToCode(error);
++}
++
++function isDefinitiveCommitRejection(error: unknown): boolean {
++  if (!(error instanceof ServerApiError)) return false;
++  if (serverErrorToCode(error) === 'SKILL_DELETED') return true;
++  return error.statusCode >= 400 && error.statusCode < 500
++    && ![401, 403, 408, 429].includes(error.statusCode)
++    && !/^HTTP_/.test(error.code);
+ }
+ 
+ function normalizePublishTags(tags?: string[]): string[] {
+@@ -209,16 +236,39 @@
+     this.current?.abortController.abort();
+   }
+ 
+-  async publish(
++  async publish(params: PublishParams, onProgress: ProgressCb = () => {}, execution: { isCurrent?: () => boolean } = {}): Promise<PublishServiceResult> {
++    const owner = getCurrentDataOwnerId();
++    const ownerScope = activeOwnerScopeKey();
++    const endpoint = getClientEndpoint('cindySkillHubApiBaseUrl');
++    const isCurrent = () => !isAppSessionBoundaryPending() && activeOwnerScopeKey() === ownerScope
++      && getClientEndpoint('cindySkillHubApiBaseUrl') === endpoint && execution.isCurrent?.() !== false;
++    const failed = (errorCode: PublishErrorCode) => {
++      this.emitProgress({ phase: 'failed', name: params.name, errorCode, message: '' }, onProgress, ownerScope);
++      return { success: false, errorCode };
++    };
++    if (params.recoverPending !== undefined && typeof params.recoverPending !== 'boolean') return failed('INVALID_PARAMS');
++    if (!owner || !endpoint || !getAppCapabilities().canUseSkillHubCloud) {
++      return this.publishCurrent(params, onProgress, { isCurrent });
++    }
++    try {
++      const receipts = new PublishReceipts(ownerScopedUserDataPath('skillhub', 'publish-receipts.json'),
++        owner, getCurrentUserId() ?? '', endpoint);
++      return await receipts.exclusively(async (lock) => {
++        if (!isCurrent()) return failed('CANCELLED');
++        if (!lock.held) return failed(lock.reason === 'busy' ? 'PUBLISH_BUSY' : 'PUBLISH_RECOVERY_STORAGE_FAILED');
++        return this.publishCurrent(params, onProgress, { isCurrent }, receipts);
++      });
++    } catch {
++      return failed(isCurrent() ? 'PUBLISH_RECOVERY_STORAGE_FAILED' : 'CANCELLED');
++    }
++  }
++
++  private async publishCurrent(
+     params: PublishParams,
+     onProgress: ProgressCb = () => {},
+     execution: { isCurrent?: () => boolean } = {},
+-  ): Promise<{
+-    success: boolean;
+-    result?: { name: string; version: string };
+-    errorCode?: string;
+-    error?: string;
+-  }> {
++    receipts?: PublishReceipts,
++  ): Promise<PublishServiceResult> {
+     // Capture before identity hydration: every await belongs to this publication's owner.
+     const publishOwnerScope = activeOwnerScopeKey();
+     const publishOwnerId = getCurrentDataOwnerId();
+@@ -302,17 +352,56 @@
+       !isPublishOwnerCurrent();
+ 
+     let originalSkillMd: string | null = null;
++    let writtenSkillMd: string | null = null;
++    let originalSkillIdentity: { dev: number; ino: number } | null = null;
+     let publishSucceeded = false;
+     try {
++      let pending;
++      try { pending = receipts?.pending(params.name); }
++      catch {
++        emitProgress({ phase: 'failed', name: params.name, errorCode: 'PUBLISH_RECOVERY_STORAGE_FAILED', message: '' });
++        return { success: false, errorCode: 'PUBLISH_RECOVERY_STORAGE_FAILED' };
++      }
++      if (pending || params.recoverPending) {
++        if (!params.recoverPending || !pending) {
++          const errorCode = pending ? 'PUBLISH_RECOVERY_REQUIRED' : 'PUBLISH_RECOVERY_NOT_FOUND';
++          emitProgress({ phase: 'failed', name: params.name, errorCode, message: '' });
++          return { success: false, errorCode };
++        }
++        emitProgress({ phase: 'commit' });
++        try {
++          await skillhubApiFetch('/api/skills-hub/skills/publish/commit', {
++            method: 'POST', body: pending.body, timeoutMs: 30_000,
++            bodyFactory: () => {
++              if (isCancelled()) throw new Error('发布恢复身份已失效');
++              return pending.body;
++            },
++          });
++        } catch (error) {
++          const definitive = isDefinitiveCommitRejection(error);
++          if (definitive) receipts?.clear(params.name);
++          const errorCode = isCancelled() ? 'CANCELLED' : pendingCommitErrorCode(error);
++          emitProgress({ phase: 'failed', name: params.name, errorCode, message: publicServerErrorMessage(error, errorCode) });
++          return { success: false, errorCode };
++        }
++        // 恢复只确认原云端操作；本地可能早已修改，不重写版本、快照或 registry。
++        publishSucceeded = true;
++        try { receipts?.clear(params.name); } catch { log.warn('发布已确认，恢复记录待清理'); }
++        emitProgress({ phase: 'done', name: params.name, version: pending.body.version });
++        this.startScanPoll(params.name, pending.body.version, publishOwnerScope);
++        return { success: true, result: { name: params.name, version: pending.body.version, recovered: true } };
++      }
++
+       // ── 步骤 0: 把版本号写入 SKILL.md ──────────────────────────────────────
+       if (params.version) {
+         const skillMdPath = path.join(params.absolutePath, 'SKILL.md');
+         try {
++          originalSkillIdentity = fs.lstatSync(skillMdPath);
+           originalSkillMd = await fs.promises.readFile(skillMdPath, 'utf-8');
+         } catch {
+           /* 文件不存在则无需回滚 */
+         }
+-        await updateSkillMdVersion(params.absolutePath, params.version);
++        writtenSkillMd = await updateSkillMdVersion(params.absolutePath, params.version);
+       }
+ 
+       // ── 步骤 1: folderHash（registry sync 需要） ───────────────────────────
+@@ -555,10 +644,19 @@
+               `firstPublish=${params.isFirstPublish}`,
+           );
+ 
++          try { receipts?.prepare(commitBody, params.absolutePath, folderHash, state.packCache.sha256); }
++          catch {
++            emitProgress({ phase: 'failed', name: params.name, errorCode: 'PUBLISH_RECOVERY_STORAGE_FAILED', message: '' });
++            return { success: false, errorCode: 'PUBLISH_RECOVERY_STORAGE_FAILED' };
++          }
+           await skillhubApiFetch('/api/skills-hub/skills/publish/commit', {
+-            method: 'POST',
+-            body: commitBody,
++            method: 'POST', body: commitBody, timeoutMs: 30_000,
++            bodyFactory: () => {
++              if (isCancelled()) throw new Error('发布身份已失效');
++              return commitBody;
++            },
+           });
++          try { receipts?.clear(params.name); } catch { log.warn('发布已确认，恢复记录待清理'); }
+ 
+           // ── 步骤 7: commit 成功 → 立刻确认本地 ───────────────────────────
+           const publishedVersion = state.initCache!.nextVersion;
+@@ -590,6 +688,8 @@
+           this.startScanPoll(params.name, publishedVersion, publishOwnerScope);
+           return { success: true, result: { name: params.name, version: publishedVersion } };
+         } catch (err) {
++          const definitive = isDefinitiveCommitRejection(err);
++          if (definitive) receipts?.clear(params.name);
+           if (isCancelled()) {
+             emitProgress(
+               { phase: 'failed', name: params.name, errorCode: 'CANCELLED', message: '已取消' },
+@@ -603,7 +703,7 @@
+               continue;
+             }
+           }
+-          const code = serverErrorToCode(err);
++          const code = receipts ? pendingCommitErrorCode(err) : serverErrorToCode(err);
+           const message = publicServerErrorMessage(err, code);
+           emitProgress(
+             {
+@@ -637,11 +737,29 @@
+       if (this.current === state) {
+         this.current = null;
+       }
+-      if (!publishSucceeded && originalSkillMd !== null) {
+-        const skillMdPath = path.join(params.absolutePath, 'SKILL.md');
+-        await fs.promises.writeFile(skillMdPath, originalSkillMd, 'utf-8').catch((err) => {
+-          log.warn(`[publish] SKILL.md restore on failure failed: ${err}`);
+-        });
++      if (!publishSucceeded && originalSkillMd !== null && writtenSkillMd !== null && originalSkillIdentity) {
++        // 仅回滚本次写过、身份和字节均未改变的文件；失败等待期间的新编辑必须保留。
++        let descriptor: number | undefined;
++        try {
++          descriptor = fs.openSync(path.join(params.absolutePath, 'SKILL.md'), fs.constants.O_RDWR | (fs.constants.O_NOFOLLOW ?? 0));
++          const current = fs.fstatSync(descriptor);
++          if (current.isFile() && current.dev === originalSkillIdentity.dev && current.ino === originalSkillIdentity.ino
++            && fs.readFileSync(descriptor, 'utf8') === writtenSkillMd) {
++            const original = Buffer.from(originalSkillMd);
++            let offset = 0;
++            while (offset < original.length) {
++              const written = fs.writeSync(descriptor, original, offset, original.length - offset, offset);
++              if (!written) throw new Error('SKILL.md 回滚写入中断');
++              offset += written;
++            }
++            fs.ftruncateSync(descriptor, original.length);
++          }
++        } catch { log.warn('发布失败后未改动已变化或不可读的 SKILL.md'); }
++        finally {
++          if (descriptor !== undefined) {
++            try { fs.closeSync(descriptor); } catch { log.warn('SKILL.md 回滚句柄关闭失败'); }
++          }
++        }
+       }
+     }
+   }
+diff --git a/apps/desktop/src/preload/preload.ts b/apps/desktop/src/preload/preload.ts
+--- a/apps/desktop/src/preload/preload.ts
++++ b/apps/desktop/src/preload/preload.ts
+@@ -3683,9 +3683,10 @@
+       deptTeamSlug?: string;
+       teamSlug?: string;
+       changelog?: string;
++      recoverPending?: boolean;
+     }): Promise<{
+       success: boolean;
+-      result?: { name: string; version: string };
++      result?: { name: string; version: string; recovered?: boolean };
+       error?: string;
+       errorCode?: string;
+     }> => ipcRenderer.invoke('skillhub:publish', params),
+diff --git a/apps/desktop/src/renderer/features/skillhub/PublishDialog.tsx b/apps/desktop/src/renderer/features/skillhub/PublishDialog.tsx
+--- a/apps/desktop/src/renderer/features/skillhub/PublishDialog.tsx
++++ b/apps/desktop/src/renderer/features/skillhub/PublishDialog.tsx
+@@ -757,6 +757,7 @@
+         if (res.success) {
+           if (activePublishNameRef.current !== params.name) return;
+           if (res.result) {
++            if (res.result.recovered) toast.info(t('skillhub.publishDialog.recoveredPublication', { version: res.result.version }));
+             dispatch({ type: 'START_SCANNING', slug: res.result.name, version: res.result.version });
+           }
+           return;
+@@ -775,7 +776,7 @@
+           event: buildPublishFailureEvent(params.name, 'INTERNAL', err),
+         });
+       });
+-  }, [dialogOwner]);
++  }, [dialogOwner, t]);
+ 
+   // ── Submit ────────────────────────────────────────────────────────────────
+   const handleSubmit = useCallback(async () => {
+@@ -892,6 +893,14 @@
+   const handleFailureAction = useCallback(
+     async (action: PublishActionType) => {
+       switch (action) {
++        case 'recover-publish': {
++          if (!isDataOwnerGenerationCurrent(dialogOwner)) return;
++          const eff = effectiveSkill();
++          dispatch({ type: 'RETRY_FULL' });
++          const submitName = effectiveFirstPublish ? form.name.replace(/^-+|-+$/g, '') : eff.name;
++          runPublish({ ...buildCurrentPublishParams(eff.absolutePath, submitName), recoverPending: true });
++          break;
++        }
+         case 'retry':
+           dispatch({ type: 'RETRY_FULL' });
+           void handleSubmit();
+@@ -936,7 +945,7 @@
+           break;
+       }
+     },
+-    [handleSubmit, effectiveSkill, form.name, effectiveFirstPublish, buildCurrentPublishParams, runPublish, onOpenChange, notifyRenameAndReset, navigate, confirm, t],
++    [handleSubmit, effectiveSkill, form.name, effectiveFirstPublish, buildCurrentPublishParams, runPublish, onOpenChange, notifyRenameAndReset, navigate, confirm, t, dialogOwner],
+   );
+ 
+   // ── Derived UI flags ──────────────────────────────────────────────────────
+diff --git a/apps/desktop/src/renderer/features/skillhub/__tests__/PublishDialog.feedback.test.tsx b/apps/desktop/src/renderer/features/skillhub/__tests__/PublishDialog.feedback.test.tsx
+--- a/apps/desktop/src/renderer/features/skillhub/__tests__/PublishDialog.feedback.test.tsx
++++ b/apps/desktop/src/renderer/features/skillhub/__tests__/PublishDialog.feedback.test.tsx
+@@ -14,7 +14,7 @@
+ vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
+ vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { membershipKind: 'personal', orgSlug: null } }) }));
+ vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm: mocks.confirm }) }));
+-vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn() } }));
++vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn(), info: vi.fn() } }));
+ vi.mock('../hooks/useSkillhub', () => ({ refresh: mocks.refresh }));
+ vi.mock('../hooks/useSkillSync', () => ({ triggerIncrementalSync: mocks.sync }));
+ vi.mock('../hooks/useSkillFolderHash', () => ({ invalidateHash: vi.fn() }));
+@@ -22,6 +22,7 @@
+ 
+ import { PublishDialog, type PublishDialogProps } from '../PublishDialog';
+ import { getPublishErrorCopy } from '../lib/publishErrorMap';
++import { toast } from '@/lib/toast';
+ 
+ let progress!: (event: SkillhubPublishProgressEvent) => void;
+ const feedback: SkillhubPublishProgressEvent = {
+@@ -281,3 +282,29 @@
+     },
+   );
+ });
++
++
++describe('未决发布的明确恢复操作', () => {
++  it('打开页面不自动提交，用户点击恢复后才确认原发布并说明本地更改未上传', async () => {
++    mocks.publish.mockResolvedValueOnce({ success: false, errorCode: 'PUBLISH_RECOVERY_REQUIRED' })
++      .mockResolvedValueOnce({ success: true, result: { name: 'review-helper', version: '1.0.1', recovered: true } });
++    mountPublication();
++    expect(mocks.publish).not.toHaveBeenCalled();
++    fireEvent.click(screen.getByRole('button', { name: 'skillhub.publishDialog.startPublish' }));
++    const recover = await screen.findByRole('button', { name: getPublishErrorCopy('PUBLISH_RECOVERY_REQUIRED').primaryAction.label });
++    expect(mocks.publish).toHaveBeenCalledTimes(1);
++    fireEvent.click(recover);
++    await waitFor(() => expect(mocks.publish).toHaveBeenCalledTimes(2));
++    expect(mocks.publish.mock.calls[1]![0]).toMatchObject({ absolutePath: '/fixture/review-helper', name: 'review-helper', recoverPending: true });
++    await waitFor(() => expect(toast.info).toHaveBeenCalledWith('skillhub.publishDialog.recoveredPublication'));
++  });
++
++  it('旧账号的恢复按钮不能在账号切换后发起请求', async () => {
++    mocks.publish.mockResolvedValueOnce({ success: false, errorCode: 'PUBLISH_RECOVERY_REQUIRED' });
++    await startPublication();
++    const recover = await screen.findByRole('button', { name: getPublishErrorCopy('PUBLISH_RECOVERY_REQUIRED').primaryAction.label });
++    setDataOwnerGeneration('owner-b', 2);
++    fireEvent.click(recover);
++    expect(mocks.publish).toHaveBeenCalledTimes(1);
++  });
++});
+diff --git a/apps/desktop/src/renderer/features/skillhub/lib/publishErrorMap.ts b/apps/desktop/src/renderer/features/skillhub/lib/publishErrorMap.ts
+--- a/apps/desktop/src/renderer/features/skillhub/lib/publishErrorMap.ts
++++ b/apps/desktop/src/renderer/features/skillhub/lib/publishErrorMap.ts
+@@ -11,6 +11,7 @@
+ 
+ export type PublishActionType =
+   | 'retry'
++  | 'recover-publish'
+   | 'retry-upload'      // 重试（不重审核不重打包）
+   | 'republish'         // 重新发布（重走 init）
+   | 'go-settings'       // 去设置页
+@@ -32,6 +33,7 @@
+ 
+ type PublishActionLabelKey =
+   | 'cancel'
++  | 'recoverPublication'
+   | 'retry'
+   | 'openSettings'
+   | 'rename'
+@@ -80,6 +82,9 @@
+   RATE_LIMITED: { primaryAction: RETRY_ACTION, secondaryAction: CLOSE_ACTION },
+   SERVICE_UNAVAILABLE: { primaryAction: RETRY_ACTION, secondaryAction: CLOSE_ACTION },
+   PUBLISH_BUSY: { primaryAction: CLOSE_ACTION },
++  PUBLISH_RECOVERY_REQUIRED: { primaryAction: { labelKey: 'recoverPublication', type: 'recover-publish' }, secondaryAction: CLOSE_ACTION },
++  PUBLISH_RECOVERY_NOT_FOUND: { primaryAction: CLOSE_ACTION },
++  PUBLISH_RECOVERY_STORAGE_FAILED: { primaryAction: CLOSE_ACTION },
+   REQUEST_REJECTED: { primaryAction: { labelKey: 'editPublication', type: 'republish' }, secondaryAction: CLOSE_ACTION },
+   INVALID_DEPT: {
+     primaryAction: CLOSE_ACTION,
+diff --git a/apps/desktop/src/renderer/i18n/locales/en/common.json b/apps/desktop/src/renderer/i18n/locales/en/common.json
+--- a/apps/desktop/src/renderer/i18n/locales/en/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/en/common.json
+@@ -15194,6 +15194,7 @@
+       "symlinkHint": "link → Claude + Codex"
+     },
+     "publishDialog": {
++      "recoveredPublication": "Previous publication {{version}} confirmed. Local files are unchanged; later edits remain unpublished.",
+       "title": "Publish to Market",
+       "closeAria": "Close",
+       "subtitleFirst": "{{name}} · First publish",
+@@ -15245,9 +15246,9 @@
+       "publishedToastV": "Published v{{version}}",
+       "done": "Done",
+       "cancelDialog": {
+-        "title": "Cancel review?",
+-        "description": "The current review will stop immediately. You can retry later.",
+-        "confirm": "Cancel review",
++        "title": "Stop waiting for publication?",
++        "description": "Stop waiting now. A submitted publication may still be processing; you can recover its result later.",
++        "confirm": "Stop waiting",
+         "cancel": "Keep waiting"
+       },
+       "pendingPublishDialog": {
+@@ -15279,6 +15280,7 @@
+     },
+     "publishError": {
+       "actions": {
++        "recoverPublication": "Recover previous publication",
+         "cancel": "Cancel",
+         "retry": "Retry",
+         "openSettings": "Open Settings",
+@@ -15395,6 +15397,18 @@
+       "SERVICE_UNAVAILABLE": {
+         "title": "Publishing Service Unavailable",
+         "message": "Retry publishing later. Contact support if the problem continues."
++      },
++      "PUBLISH_RECOVERY_REQUIRED": {
++        "title": "Previous publication needs confirmation",
++        "message": "Confirm the previous publication using its original content and version. Your current local changes will not be uploaded."
++      },
++      "PUBLISH_RECOVERY_NOT_FOUND": {
++        "title": "No publication to recover",
++        "message": "There is no pending publication for this Skill under the current account and service. Refresh the publication history before continuing."
++      },
++      "PUBLISH_RECOVERY_STORAGE_FAILED": {
++        "title": "Cannot save publication recovery records",
++        "message": "Check local storage and resolve existing pending publications first. Submission has stopped to preserve recovery."
+       },
+       "PUBLISH_BUSY": {
+         "title": "Another Skill Is Being Published",
+diff --git a/apps/desktop/src/renderer/i18n/locales/ja/common.json b/apps/desktop/src/renderer/i18n/locales/ja/common.json
+--- a/apps/desktop/src/renderer/i18n/locales/ja/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/ja/common.json
+@@ -15145,6 +15145,7 @@
+       "symlinkHint": "link → Claude + Codex"
+     },
+     "publishDialog": {
++      "recoveredPublication": "前回の公開 {{version}} を確認しました。ローカルファイルは変更されず、その後の編集はまだ公開されていません。",
+       "title": "マーケットに公開",
+       "closeAria": "閉じる",
+       "subtitleFirst": "{{name}} · 初回公開",
+@@ -15196,9 +15197,9 @@
+       "publishedToastV": "v{{version}} を公開しました",
+       "done": "完了",
+       "cancelDialog": {
+-        "title": "審査をキャンセルしますか?",
+-        "description": "今回の審査は直ちに中断されます。後で再公開できます。",
+-        "confirm": "キャンセル",
++        "title": "公開の待機を停止しますか？",
++        "description": "待機を停止します。送信済みの公開は処理中の可能性があり、後から結果を復旧して確認できます。",
++        "confirm": "待機を停止",
+         "cancel": "待ち続ける"
+       },
+       "pendingPublishDialog": {
+@@ -15230,6 +15231,7 @@
+     },
+     "publishError": {
+       "actions": {
++        "recoverPublication": "前回の公開を復旧",
+         "cancel": "キャンセル",
+         "retry": "再試行",
+         "openSettings": "設定へ",
+@@ -15346,6 +15348,18 @@
+       "SERVICE_UNAVAILABLE": {
+         "title": "公開サービスを利用できません",
+         "message": "時間をおいて公開を再試行してください。問題が続く場合はサポートにお問い合わせください。"
++      },
++      "PUBLISH_RECOVERY_REQUIRED": {
++        "title": "前回の公開結果を確認してください",
++        "message": "元の内容とバージョンで前回の公開結果を確認します。現在のローカル変更はアップロードされません。"
++      },
++      "PUBLISH_RECOVERY_NOT_FOUND": {
++        "title": "復旧する公開がありません",
++        "message": "現在のアカウントとサービスには、このスキルの未確認の公開がありません。公開履歴を更新してください。"
++      },
++      "PUBLISH_RECOVERY_STORAGE_FAILED": {
++        "title": "公開の復旧記録を保存できません",
++        "message": "ローカルストレージを確認し、既存の未確認の公開を先に解決してください。復旧できる状態を保つため、送信を停止しました。"
+       },
+       "PUBLISH_BUSY": {
+         "title": "別のスキルを公開中です",
+diff --git a/apps/desktop/src/renderer/i18n/locales/ko/common.json b/apps/desktop/src/renderer/i18n/locales/ko/common.json
+--- a/apps/desktop/src/renderer/i18n/locales/ko/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/ko/common.json
+@@ -15145,6 +15145,7 @@
+       "symlinkHint": "link → Claude + Codex"
+     },
+     "publishDialog": {
++      "recoveredPublication": "이전 게시 {{version}}을 확인했습니다. 로컬 파일은 변경되지 않았으며 이후 편집 내용은 아직 게시되지 않았습니다.",
+       "title": "마켓에 게시",
+       "closeAria": "닫기",
+       "subtitleFirst": "{{name}} · 첫 게시",
+@@ -15196,9 +15197,9 @@
+       "publishedToastV": "v{{version}} 게시됨",
+       "done": "완료",
+       "cancelDialog": {
+-        "title": "심사를 취소하시겠습니까?",
+-        "description": "이번 심사는 즉시 중단됩니다. 나중에 다시 게시할 수 있습니다.",
+-        "confirm": "심사 취소",
++        "title": "게시 대기를 중단할까요?",
++        "description": "대기를 중단합니다. 제출한 게시는 아직 처리 중일 수 있으며, 나중에 결과를 복구하여 확인할 수 있습니다.",
++        "confirm": "대기 중단",
+         "cancel": "계속 대기"
+       },
+       "pendingPublishDialog": {
+@@ -15230,6 +15231,7 @@
+     },
+     "publishError": {
+       "actions": {
++        "recoverPublication": "이전 게시 복구",
+         "cancel": "취소",
+         "retry": "재시도",
+         "openSettings": "설정으로",
+@@ -15346,6 +15348,18 @@
+       "SERVICE_UNAVAILABLE": {
+         "title": "게시 서비스를 사용할 수 없음",
+         "message": "나중에 게시를 다시 시도하세요. 문제가 계속되면 지원팀에 문의하세요."
++      },
++      "PUBLISH_RECOVERY_REQUIRED": {
++        "title": "이전 게시 결과 확인 필요",
++        "message": "원래 내용과 버전으로 이전 게시 결과를 확인합니다. 현재 로컬 변경 사항은 업로드되지 않습니다."
++      },
++      "PUBLISH_RECOVERY_NOT_FOUND": {
++        "title": "복구할 게시 없음",
++        "message": "현재 계정과 서비스에 이 스킬의 미확인 게시가 없습니다. 게시 기록을 새로 고친 후 계속하세요."
++      },
++      "PUBLISH_RECOVERY_STORAGE_FAILED": {
++        "title": "게시 복구 기록을 저장할 수 없음",
++        "message": "로컬 저장소를 확인하고 기존의 미확인 게시를 먼저 처리하세요. 복구 가능성을 유지하기 위해 제출을 중단했습니다."
+       },
+       "PUBLISH_BUSY": {
+         "title": "다른 스킬을 게시 중",
+diff --git a/apps/desktop/src/renderer/i18n/locales/zh-CN/common.json b/apps/desktop/src/renderer/i18n/locales/zh-CN/common.json
+--- a/apps/desktop/src/renderer/i18n/locales/zh-CN/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/zh-CN/common.json
+@@ -15145,6 +15145,7 @@
+       "symlinkHint": "link → Claude + Codex"
+     },
+     "publishDialog": {
++      "recoveredPublication": "已确认上次发布的 {{version}}。本地文件保持原样，后来的修改尚未发布。",
+       "title": "发布到市场",
+       "closeAria": "关闭",
+       "subtitleFirst": "{{name}} · 首次发布",
+@@ -15196,9 +15197,9 @@
+       "publishedToastV": "已发布 v{{version}}",
+       "done": "完成",
+       "cancelDialog": {
+-        "title": "确认取消审核？",
+-        "description": "本次审核会立即中止，可以稍后重新发布。",
+-        "confirm": "取消审核",
++        "title": "停止等待发布？",
++        "description": "停止本次等待。已提交的发布可能仍在处理，稍后可恢复确认结果。",
++        "confirm": "停止等待",
+         "cancel": "继续等待"
+       },
+       "pendingPublishDialog": {
+@@ -15230,6 +15231,7 @@
+     },
+     "publishError": {
+       "actions": {
++        "recoverPublication": "恢复上次发布",
+         "cancel": "取消",
+         "retry": "重试",
+         "openSettings": "去设置",
+@@ -15346,6 +15348,18 @@
+       "SERVICE_UNAVAILABLE": {
+         "title": "发布服务暂不可用",
+         "message": "请稍后重试发布；持续失败时请联系支持"
++      },
++      "PUBLISH_RECOVERY_REQUIRED": {
++        "title": "上次发布结果待确认",
++        "message": "使用原内容和版本确认上次发布。本次本地修改不会上传。"
++      },
++      "PUBLISH_RECOVERY_NOT_FOUND": {
++        "title": "未找到待恢复的发布",
++        "message": "当前账号和服务下没有该技能的待确认发布。请刷新发布记录后再操作。"
++      },
++      "PUBLISH_RECOVERY_STORAGE_FAILED": {
++        "title": "无法保存发布恢复记录",
++        "message": "请检查本地存储是否可用，并先处理已有的待确认发布。为保留恢复能力，本次未继续提交。"
+       },
+       "PUBLISH_BUSY": {
+         "title": "已有技能正在发布",
+diff --git a/apps/desktop/src/renderer/i18n/locales/zh-TW/common.json b/apps/desktop/src/renderer/i18n/locales/zh-TW/common.json
+--- a/apps/desktop/src/renderer/i18n/locales/zh-TW/common.json
++++ b/apps/desktop/src/renderer/i18n/locales/zh-TW/common.json
+@@ -15145,6 +15145,7 @@
+       "symlinkHint": "link → Claude + Codex"
+     },
+     "publishDialog": {
++      "recoveredPublication": "已確認上次發佈的 {{version}}。本機檔案保持原樣，後來的修改尚未發佈。",
+       "title": "釋出到市場",
+       "closeAria": "關閉",
+       "subtitleFirst": "{{name}} · 首次釋出",
+@@ -15196,9 +15197,9 @@
+       "publishedToastV": "已釋出 v{{version}}",
+       "done": "完成",
+       "cancelDialog": {
+-        "title": "確認取消稽核？",
+-        "description": "本次稽核會立即中止，可以稍後重新發布。",
+-        "confirm": "取消稽核",
++        "title": "停止等待發佈？",
++        "description": "停止本次等待。已提交的發佈可能仍在處理，稍後可恢復確認結果。",
++        "confirm": "停止等待",
+         "cancel": "繼續等待"
+       },
+       "pendingPublishDialog": {
+@@ -15230,6 +15231,7 @@
+     },
+     "publishError": {
+       "actions": {
++        "recoverPublication": "恢復上次發佈",
+         "cancel": "取消",
+         "retry": "重試",
+         "openSettings": "去設定",
+@@ -15346,6 +15348,18 @@
+       "SERVICE_UNAVAILABLE": {
+         "title": "發布服務暫時無法使用",
+         "message": "請稍後重試發布；若持續失敗，請聯絡支援"
++      },
++      "PUBLISH_RECOVERY_REQUIRED": {
++        "title": "上次發佈結果待確認",
++        "message": "使用原內容和版本確認上次發佈。本次本機修改不會上傳。"
++      },
++      "PUBLISH_RECOVERY_NOT_FOUND": {
++        "title": "找不到待恢復的發佈",
++        "message": "目前帳號和服務下沒有此技能的待確認發佈。請重新整理發佈記錄後再操作。"
++      },
++      "PUBLISH_RECOVERY_STORAGE_FAILED": {
++        "title": "無法儲存發佈恢復記錄",
++        "message": "請檢查本機儲存是否可用，並先處理既有的待確認發佈。為保留恢復能力，本次未繼續提交。"
+       },
+       "PUBLISH_BUSY": {
+         "title": "已有技能正在發布",
+diff --git a/apps/desktop/src/renderer/vite-env.d.ts b/apps/desktop/src/renderer/vite-env.d.ts
+--- a/apps/desktop/src/renderer/vite-env.d.ts
++++ b/apps/desktop/src/renderer/vite-env.d.ts
+@@ -3737,7 +3737,7 @@
+     publish: (params: SkillhubPublishParams) => Promise<{
+       success: boolean;
+       error?: string;
+-      result?: { name: string; version: string };
++      result?: { name: string; version: string; recovered?: boolean };
+       errorCode?: string;
+     }>;
+     cancelPublish: () => Promise<{ success: boolean }>;
+@@ -7659,6 +7659,7 @@
+   /** 发布者为普通团队时的团队归属 slug */
+   teamSlug?: string;
+   changelog?: string;
++  recoverPending?: boolean;
+ }
+ 
+ type SkillhubPublishErrorCode = import('../shared/skillhubPublishErrors').SkillhubPublishErrorCode;
+diff --git a/apps/desktop/src/shared/skillhubPublishErrors.ts b/apps/desktop/src/shared/skillhubPublishErrors.ts
+--- a/apps/desktop/src/shared/skillhubPublishErrors.ts
++++ b/apps/desktop/src/shared/skillhubPublishErrors.ts
+@@ -7,6 +7,7 @@
+   'API_KEY_MISSING', 'CANCELLED', 'SKILL_HUB_READ_ONLY', 'INVALID_VISIBILITY',
+   'NETWORK_ERROR', 'RATE_LIMITED', 'SERVICE_UNAVAILABLE', 'PUBLISH_BUSY',
+   'REQUEST_REJECTED', 'INTERNAL',
++  'PUBLISH_RECOVERY_REQUIRED', 'PUBLISH_RECOVERY_NOT_FOUND', 'PUBLISH_RECOVERY_STORAGE_FAILED',
+ ] as const;
+ 
+ export type SkillhubPublishErrorCode = typeof SKILLHUB_PUBLISH_ERROR_CODES[number];
+diff --git a/packages/lizi-mcps/package.json b/packages/lizi-mcps/package.json
+--- a/packages/lizi-mcps/package.json
++++ b/packages/lizi-mcps/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "@cindy/mcps",
+-  "version": "0.0.1",
++  "version": "0.0.2",
+   "private": true,
+   "description": "Reusable MCP servers for Cindy and other hosts",
+   "type": "module",
+diff --git a/packages/lizi-mcps/src/__tests__/skillhubTools.test.ts b/packages/lizi-mcps/src/__tests__/skillhubTools.test.ts
+--- a/packages/lizi-mcps/src/__tests__/skillhubTools.test.ts
++++ b/packages/lizi-mcps/src/__tests__/skillhubTools.test.ts
+@@ -109,3 +109,11 @@
+     expect(execute).not.toHaveBeenCalled();
+   });
+ });
++
++
++it('原 publish_skill 工具接受显式恢复，不要求为旧操作重新选择可见范围', async () => {
++  const f = fixture();
++  const input = { path: publication.path, name: publication.name, mode: 'create', recover_pending: true };
++  expect((await f.registry.call('publish_skill', input)).isError).toBeUndefined();
++  expect(f.execute).toHaveBeenCalledWith({ action: 'publish', input }, f.context);
++});
+diff --git a/packages/lizi-mcps/src/xdt-helper/skillhub.ts b/packages/lizi-mcps/src/xdt-helper/skillhub.ts
+--- a/packages/lizi-mcps/src/xdt-helper/skillhub.ts
++++ b/packages/lizi-mcps/src/xdt-helper/skillhub.ts
+@@ -9,6 +9,7 @@
+   path: z.string().trim().min(1).max(4096),
+   name: slug,
+   mode: z.enum(['create', 'update']),
++  recover_pending: z.boolean().optional(),
+   visibility: z.enum(['public', 'private', 'shared']).optional(),
+   display_name: z.string().trim().min(1).max(200).optional(),
+   summary: z.string().trim().min(1).max(1000).optional(),
+@@ -60,10 +61,10 @@
+   });
+   registry.register({
+     name: 'publish_skill', category: 'skills',
+-    description: 'Upload a local Skill folder to SkillHub or publish a new version of your own Skill. Use only when the user requests upload/publication. path must contain SKILL.md; name must match its frontmatter. mode=create requires explicit visibility; ownership comes from the signed-in identity, and visible_slugs selects only the shared audience. mode=update requires confirmed authorship and management access and preserves visibility and ownership. Version is assigned by the server. Success means uploaded, not necessarily approved. If the result is uncertain, check status before retrying.',
++    description: 'Upload a local Skill folder to SkillHub or publish a new version of your own Skill. Use only when the user requests upload/publication. path must contain SKILL.md; name must match its frontmatter. mode=create requires explicit visibility; ownership comes from the signed-in identity, and visible_slugs selects only the shared audience. mode=update requires confirmed authorship and management access and preserves visibility and ownership. Version is assigned by the server. Success means uploaded, not necessarily approved. If the result is uncertain, use recover_pending=true to confirm the original pending publication with its saved content and version. This does not upload current local edits or start a new version.',
+     inputShape: publishShape,
+     handler: async (input) => {
+-      if (input.mode === 'create' && !input.visibility) return errorPayload('INVALID_ARGS', 'First publication requires the user’s visibility choice.');
++      if (!input.recover_pending && input.mode === 'create' && !input.visibility) return errorPayload('INVALID_ARGS', 'First publication requires the user’s visibility choice.');
+       if (input.mode === 'update' && (input.visibility || input.visible_slugs || input.tags)) return errorPayload('INVALID_ARGS', 'Updates preserve visibility, ownership and tags. Omit those fields.');
+       if (input.visibility !== 'shared' && input.visible_slugs) return errorPayload('INVALID_ARGS', 'Sharing targets require shared visibility.');
+       return execute({ action: 'publish', input });

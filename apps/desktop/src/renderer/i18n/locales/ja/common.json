@@ -15205,9 +15205,9 @@
       "publishedToastV": "v{{version}} を公開しました",
       "done": "完了",
       "cancelDialog": {
-        "title": "審査をキャンセルしますか?",
-        "description": "今回の審査は直ちに中断されます。後で再公開できます。",
-        "confirm": "キャンセル",
+        "title": "公開の待機を停止しますか？",
+        "description": "待機を停止します。送信済みの公開は処理中の可能性があり、後から結果を復旧して確認できます。",
+        "confirm": "待機を停止",
         "cancel": "待ち続ける"
       },
       "pendingPublishDialog": {
@@ -15235,7 +15235,8 @@
       "audienceOwnerTag": "公開チーム",
       "audienceRequired": "1 つ以上のチームまたは部署を選択してください",
       "noTeamsHint": "チームにも部署にも所属していないため、個人としての公開のみ可能です",
-      "versionVisibilityHint": "バージョン更新では公開範囲は変わりません。変更はマーケット詳細ページの管理メニューから行ってください。"
+      "versionVisibilityHint": "バージョン更新では公開範囲は変わりません。変更はマーケット詳細ページの管理メニューから行ってください。",
+      "recoveredPublication": "前回の公開 {{version}} を確認しました。ローカルファイルは変更されず、その後の編集はまだ公開されていません。"
     },
     "publishError": {
       "actions": {
@@ -15246,7 +15247,8 @@
         "fix": "修正へ",
         "republish": "再公開",
         "abandonPending": "待機をやめる",
-        "editPublication": "公開情報を修正"
+        "editPublication": "公開情報を修正",
+        "recoverPublication": "前回の公開を復旧"
       },
       "API_KEY_MISSING": {
         "title": "API key が未設定",
@@ -15363,6 +15365,18 @@
       "REQUEST_REJECTED": {
         "title": "公開リクエストが拒否されました",
         "message": "公開情報を確認して再公開してください。繰り返し失敗する場合はサポートにお問い合わせください。"
+      },
+      "PUBLISH_RECOVERY_STORAGE_FAILED": {
+        "title": "公開の復旧記録を保存できません",
+        "message": "ローカルストレージを確認し、既存の未確認の公開を先に解決してください。復旧できる状態を保つため、送信を停止しました。"
+      },
+      "PUBLISH_RECOVERY_REQUIRED": {
+        "message": "元の内容とバージョンで前回の公開結果を確認します。現在のローカル変更はアップロードされません。",
+        "title": "前回の公開結果を確認してください"
+      },
+      "PUBLISH_RECOVERY_NOT_FOUND": {
+        "message": "現在のアカウントとサービスには、このスキルの未確認の公開がありません。公開履歴を更新してください。",
+        "title": "復旧する公開がありません"
       }
     },
     "scanResult": {

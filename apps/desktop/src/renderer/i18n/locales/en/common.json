@@ -15254,9 +15254,9 @@
       "publishedToastV": "Published v{{version}}",
       "done": "Done",
       "cancelDialog": {
-        "title": "Cancel review?",
-        "description": "The current review will stop immediately. You can retry later.",
-        "confirm": "Cancel review",
+        "title": "Stop waiting for publication?",
+        "description": "Stop waiting now. A submitted publication may still be processing; you can recover its result later.",
+        "confirm": "Stop waiting",
         "cancel": "Keep waiting"
       },
       "pendingPublishDialog": {
@@ -15284,7 +15284,8 @@
       "audienceOwnerTag": "Publishing team",
       "audienceRequired": "Select at least one team or department",
       "noTeamsHint": "You are not in any team or department; you can only publish publicly as yourself",
-      "versionVisibilityHint": "Publishing a new version does not change visibility. To adjust it, use the manage menu on the market detail page."
+      "versionVisibilityHint": "Publishing a new version does not change visibility. To adjust it, use the manage menu on the market detail page.",
+      "recoveredPublication": "Previous publication {{version}} confirmed. Local files are unchanged; later edits remain unpublished."
     },
     "publishError": {
       "actions": {
@@ -15295,7 +15296,8 @@
         "fix": "Fix",
         "republish": "Re-publish",
         "abandonPending": "Stop waiting",
-        "editPublication": "Edit Publication Details"
+        "editPublication": "Edit Publication Details",
+        "recoverPublication": "Recover previous publication"
       },
       "API_KEY_MISSING": {
         "title": "API key not configured",
@@ -15412,6 +15414,18 @@
       "REQUEST_REJECTED": {
         "title": "Publication Request Rejected",
         "message": "Check the publication details and publish again. If it keeps failing, contact support."
+      },
+      "PUBLISH_RECOVERY_STORAGE_FAILED": {
+        "title": "Cannot save publication recovery records",
+        "message": "Check local storage and resolve existing pending publications first. Submission has stopped to preserve recovery."
+      },
+      "PUBLISH_RECOVERY_REQUIRED": {
+        "message": "Confirm the previous publication using its original content and version. Your current local changes will not be uploaded.",
+        "title": "Previous publication needs confirmation"
+      },
+      "PUBLISH_RECOVERY_NOT_FOUND": {
+        "message": "There is no pending publication for this Skill under the current account and service. Refresh the publication history before continuing.",
+        "title": "No publication to recover"
       }
     },
     "scanResult": {
