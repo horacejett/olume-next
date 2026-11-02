@@ -136,11 +136,14 @@ class FilesystemTests(unittest.TestCase):
         approval_file = self.base / 'approval.json'; installed = self.base / 'sealed-cli.mjs'
         entry = release / admin.ENTRY; bundle = release / admin.BUNDLE; bundle.parent.mkdir(parents=True)
         entry.write_text('import "./' + admin.BUNDLE + '";\n'); bundle.write_text('// 合成已批准 bundle\n'); installed.write_bytes(bundle.read_bytes())
+        # 合成产物使用明确权限，不继承宿主 umask 002 的组写权限。
+        for file in (entry, bundle, installed): file.chmod(0o600)
         manifest_file = release / 'release.json'
         def publish_pin():
             manifest = {'name': 'olume-cloud', 'nodeMajor': 22, 'sourceDirty': False, 'sourceCommit': 'a' * 40,
                         'files': {admin.ENTRY: hashlib.sha256(entry.read_bytes()).hexdigest(), admin.BUNDLE: hashlib.sha256(bundle.read_bytes()).hexdigest()}}
             manifest_file.write_text(json.dumps(manifest))
+            manifest_file.chmod(0o600)
             approval_file.write_text(json.dumps({'schemaVersion': 1, 'release': release.name, 'sourceCommit': 'a' * 40,
                                                 'manifestSha256': hashlib.sha256(manifest_file.read_bytes()).hexdigest()}))
             approval_file.chmod(0o640)
