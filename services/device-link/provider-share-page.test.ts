@@ -84,6 +84,16 @@ describe("供应商分享 / 公开邀请页", () => {
     ]);
     expect(f.nodes.download!.hidden).toBe(true);
   });
+  it.each(["olume", "olumecn", "olumedev", "cindy", "cindycn", "cindydev"])(
+    "Given %s构建参数，Then 原兼容和新品牌都可唤起桌面与复制",
+    async (app) => {
+      const f = page("en", false, token + "?app=" + app);
+      expect(new URL(f.navigations[0]!).protocol).toBe("olume-next:");
+      await f.nodes.copy!.onclick!();
+      expect(f.copied[0]).toContain("?app=" + app);
+      expect(page("en", true, token + "?app=" + app).navigations).toEqual([]);
+    },
+  );
   it.each(["zh-CN", "zh-TW", "en", "ja", "ko"])(
     "Given %s 手机，Then 只提示在电脑打开且可复制",
     async (language) => {

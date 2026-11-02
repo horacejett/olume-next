@@ -1,6 +1,6 @@
 /**
  * v121 的 G（访客）/O（分享主机）/M（同账号执行机）短期委派边界。
- * 权威分享库尚未接线时不得构造本模块；它不负责邀请审批，也不开放 scoped relay。
+ * 权威分享库尚未接线时不得构造本模块；邀请审批和信令路由由其他模块负责。
  */
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
@@ -25,6 +25,7 @@ export interface ProviderDelegationDevice {
   ownerId: string;
   region: CloudPrincipal["region"];
   deviceId: string;
+  sessionId: string;
   /** 设备撤销/重新登记必须变化，不能只复用物理 deviceId。 */
   generation: string;
   authorized: boolean;
@@ -138,6 +139,7 @@ function validDevice(value: unknown): value is ProviderDelegationDevice {
     record(value) &&
     text(value.ownerId) &&
     text(value.deviceId) &&
+    text(value.sessionId) &&
     text(value.generation) &&
     (value.region === "cn" || value.region === "global") &&
     typeof value.authorized === "boolean"
@@ -175,6 +177,7 @@ function sameAuthority(
     DEVICES.every((field) => {
       return (
         deviceKey(left[field]) === deviceKey(right[field]) &&
+        left[field].sessionId === right[field].sessionId &&
         left[field].generation === right[field].generation
       );
     })
@@ -261,6 +264,12 @@ export class ProviderDelegations {
       value.host.deviceId === value.executor.deviceId
     )
       return null;
+    if (
+      ![value.host, value.guest, value.executor].every((device) =>
+        this.activeSession(device),
+      )
+    )
+      return null;
     return {
       shareId: request.shareId,
       memberId: request.memberId,
@@ -335,7 +344,11 @@ export class ProviderDelegations {
       return {};
     }
     if (action === "check") {
-      if (!lease || deviceKey(actor) !== deviceKey(lease.authority.executor))
+      if (
+        !lease ||
+        deviceKey(actor) !== deviceKey(lease.authority.executor) ||
+        actor.sessionId !== lease.authority.executor.sessionId
+      )
         return { active: false };
       if (!this.current(lease)) {
         this.leases.delete(id);
@@ -353,6 +366,8 @@ export class ProviderDelegations {
       throw new ProviderDelegationError("NOT_FOUND");
     if (deviceKey(facts.host) !== deviceKey(actor))
       throw new ProviderDelegationError("PROVIDER_SHARE_NOT_HOST_DEVICE");
+    if (facts.host.sessionId !== actor.sessionId)
+      throw new ProviderDelegationError("UNAUTHORIZED");
     this.limit(actor, id);
     const granted: Lease = {
       input: {
@@ -370,6 +385,35 @@ export class ProviderDelegations {
     // 权威读取到提交间无 await；每个 G/M 对只有当前 generation，与原消费者一致。
     this.leases.set(id, granted);
     return { generation: granted.generation, expiresAt: granted.expiresAt };
+  }
+
+  /** 同步最终核权；调用者只用此返回值选择G/M，不能从客户端自报owner构建路由。 */
+  authorizePeer(
+    request: ProviderDelegationInput,
+    actor: CloudPrincipal,
+  ): { authority: ProviderDelegationAuthority; generation: string } | null {
+    if (
+      this.stopped ||
+      actor.expiresAt <= this.now() ||
+      !this.activeSession(identity(actor))
+    )
+      return null;
+    const id = key(request, actor.region),
+      lease = this.leases.get(id);
+    if (
+      !lease ||
+      ![lease.authority.guest, lease.authority.executor].some(
+        (device) =>
+          deviceKey(device) === deviceKey(actor) &&
+          device.sessionId === actor.sessionId,
+      )
+    )
+      return null;
+    if (!this.current(lease)) {
+      this.leases.delete(id);
+      return null;
+    }
+    return { authority: lease.authority, generation: lease.generation };
   }
 
   revokeDevice(

@@ -13,6 +13,7 @@ export interface ShareDevice {
   deviceId: string;
 }
 export interface Share {
+  ownerGeneration: string | null;
   shareId: string;
   ownerId: string;
   region: CloudPrincipal["region"];
@@ -26,6 +27,7 @@ export interface Share {
   version: string;
 }
 export interface Member {
+  ownerGeneration: string | null;
   memberId: string;
   shareId: string;
   ownerId: string;
@@ -47,6 +49,7 @@ export interface Link {
   endedAt: number | null;
 }
 export interface RequestRow {
+  ownerGeneration: string | null;
   requestId: string;
   shareId: string;
   linkId: string;
@@ -60,7 +63,7 @@ export interface RequestRow {
   endedAt: number | null;
 }
 export interface State {
-  version: 1;
+  version: 2;
   shares: Share[];
   members: Member[];
   links: Link[];
@@ -88,8 +91,13 @@ function validPerson(value: unknown): value is SharePerson {
     return false;
   }
 }
-export function validateShareState(value: unknown): value is State {
-  if (!record(value) || value.version !== 1) return false;
+function validateShareState(value: unknown): boolean {
+  if (!record(value) || (value.version !== 1 && value.version !== 2))
+    return false;
+  const generation = (row: Record<string, unknown>) =>
+    value.version === 1 ||
+    row.ownerGeneration === null ||
+    text(row.ownerGeneration);
   for (const name of ["shares", "members", "links", "requests"] as const)
     if (!Array.isArray(value[name]) || value[name].length > 20_000)
       return false;
@@ -112,6 +120,7 @@ export function validateShareState(value: unknown): value is State {
   for (const s of shares) {
     if (
       !record(s) ||
+      !generation(s) ||
       !unique(s.shareId) ||
       !text(s.ownerId) ||
       !text(s.hostDeviceId) ||
@@ -140,6 +149,7 @@ export function validateShareState(value: unknown): value is State {
   for (const m of members) {
     if (
       !record(m) ||
+      !generation(m) ||
       !unique(m.memberId) ||
       !text(m.shareId) ||
       !shareIds.has(String(m.shareId)) ||
@@ -200,6 +210,7 @@ export function validateShareState(value: unknown): value is State {
   for (const r of requests) {
     if (
       !record(r) ||
+      !generation(r) ||
       !unique(r.requestId) ||
       !text(r.shareId) ||
       !text(r.linkId) ||
@@ -242,4 +253,16 @@ export function validateShareState(value: unknown): value is State {
   return [...linkIndex].every(
     ([id, link]) => link.status !== "pending" || requestedLinks.has(id),
   );
+}
+
+/** v1没有账户安全代次，不能凭当前active状态把历史授权追认为新授权。 */
+export function loadShareState(value: unknown): State {
+  if (!validateShareState(value)) throw Error("分享配置损坏");
+  const state = value as State;
+  if ((state as { version: number }).version === 1) {
+    for (const row of [...state.shares, ...state.members, ...state.requests])
+      row.ownerGeneration = null;
+    state.version = 2;
+  }
+  return state;
 }

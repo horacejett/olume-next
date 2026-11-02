@@ -41,7 +41,7 @@ const t=texts[key];document.documentElement.lang=key;
 const get=id=>document.getElementById(id),mobile=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
 function render(){
 get("open").hidden=true;get("copy").hidden=true;get("copy").onclick=null;get("copy-status").textContent="";
-const match=location.search?null:/^([A-Za-z0-9_-]{43})(?:\\?app=(cindy|cindycn|cindydev))?$/.exec(location.hash.slice(1));
+const match=location.search?null:/^([A-Za-z0-9_-]{43})(?:\\?app=(olume|olumecn|olumedev|cindy|cindycn|cindydev))?$/.exec(location.hash.slice(1));
 get("title").textContent=match?(mobile?t[2]:t[0]):t[7];get("description").textContent=match?(mobile?t[3]:t[1]):t[8];get("footer").textContent=t[11];
 get("open").textContent=t[4];get("copy").textContent=t[5];get("download").textContent=t[6];
 if(config.download){get("download").href=config.download;get("download").hidden=false;}

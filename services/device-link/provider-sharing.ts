@@ -11,9 +11,16 @@ import {
   type SharePerson,
 } from "./provider-share-store.ts";
 import { providerSharePage } from "./provider-share-page.ts";
+import type { ProviderDelegationOptions } from "./provider-delegations.ts";
+
+import type { ReadProviderAccountStatus } from "./provider-account-status.ts";
 
 export const PROVIDER_SHARE_PATH = "/api/device-link/provider-shares";
 export interface ProviderSharingOptions {
+  /** 持久账户安全代次；不能用某一session有效性代替owner撤销状态。 */
+  readAccountStatus: ReadProviderAccountStatus;
+  /** 同步读取真实账户当前状态；配置后才开放O/M委派及直接信令。 */
+  direct?: { isSessionActive: ProviderDelegationOptions["isSessionActive"] };
   /** 固定公开服务根地址；不能从 Host/X-Forwarded-* 或邀请参数推断。 */
   publicBaseUrl: string;
   /** 已发布的真实下载页；未提供时不渲染虚构下载入口。 */
@@ -51,6 +58,7 @@ export class ProviderSharing {
     )
       throw Error("分享公开地址无效");
     if (
+      typeof options.readAccountStatus !== "function" ||
       !options.identity.issuer ||
       typeof options.identity.readKeys !== "function" ||
       typeof options.identity.readSubject !== "function"
@@ -59,7 +67,7 @@ export class ProviderSharing {
     this.publicBaseUrl = base.toString().replace(/\/$/, "");
     this.page = providerSharePage(this.publicBaseUrl, options.downloadUrl);
     this.now = options.now ?? Date.now;
-    this.store = new ProviderShareStore(directory, this.now);
+    this.store = new ProviderShareStore(directory, this.now, options.readAccountStatus);
   }
   private limit(actor: CloudPrincipal): void {
     const now = performance.now();

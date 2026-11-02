@@ -17,11 +17,12 @@ try {
     writeFileSync(target, execFileSync('git', ['-C', repository, 'show', `${commit}:${name}`]));
   }
   const config = path.join(temporary, 'vitest.config.mjs');
-  const tests = ['providerShare', 'sharedTask', 'sharedTaskApi', 'sharedTaskEnvelope', 'sharedTaskInvitation', 'chatInvitation'];
+  const direct = process.argv.includes('--direct');
+  const tests = direct ? ['client', 'directRuntimeBridge'] : ['providerShare', 'sharedTask', 'sharedTaskApi', 'sharedTaskEnvelope', 'sharedTaskInvitation', 'chatInvitation'];
   writeFileSync(config, 'export default ' + JSON.stringify({
     root: temporary,
     resolve: { alias: { '@cindy/device-link-protocol': path.join(temporary, 'packages/device-link-protocol/src/index.ts') } },
-    test: { environment: 'node', include: tests.map((name) => `packages/device-link/src/__tests__/${name}.test.ts`) },
+    test: { environment: 'node', include: tests.map((name) => `packages/device-link/src/__tests__/${name}.test.ts`), ...(direct ? { testNamePattern: 'automatic LAN connection through platform bridges|direct path|DirectRuntime|direct runtime|bridge' } : {}) },
   }));
   const result = spawnSync(process.execPath, [path.join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', config, '--maxWorkers=1'], { cwd: root, stdio: 'inherit' });
   if (result.error) throw result.error;

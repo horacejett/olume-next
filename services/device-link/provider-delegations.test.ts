@@ -33,6 +33,7 @@ function authority(): ProviderDelegationAuthority {
     ownerId,
     deviceId,
     region: "global" as const,
+    sessionId: `${ownerId}-${deviceId}-global`,
     generation: "registered-1",
     authorized: true,
   });
