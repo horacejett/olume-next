@@ -203,7 +203,13 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
         else if (req.method === "POST" && media[3])
           result = objects.complete(p, media[1]!, media[2]!, ctx.actorId, body);
         else if (req.method === "GET" && media[2] && !media[3])
-          result = objects.metadata(p, token, media[1]!, media[2]!);
+          result = objects.metadata(
+            p,
+            token,
+            media[1]!,
+            media[2]!,
+            ctx.actorId,
+          );
         else requireValue(false, 405, "METHOD_NOT_ALLOWED");
       } else
         result = model.request(

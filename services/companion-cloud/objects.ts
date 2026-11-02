@@ -49,6 +49,7 @@ interface Ticket {
   token: string;
   principal: CloudPrincipal;
   expiresAt: number;
+  actor?: string;
 }
 export interface ObjectOptions {
   publicBaseUrl: string;
@@ -278,6 +279,7 @@ export function createObjects(deps: ObjectDependencies) {
     method: "GET" | "PUT",
     principal: CloudPrincipal,
     token: string,
+    actor?: string,
   ) {
     for (const [key, ticket] of tickets)
       if (ticket.expiresAt <= now()) tickets.delete(key);
@@ -288,6 +290,7 @@ export function createObjects(deps: ObjectDependencies) {
       method,
       principal,
       token,
+      actor,
       expiresAt: Math.min(now() + 5 * 60_000, principal.expiresAt),
     });
     return `${origin}/objects/${entry.id}?ticket=${key}`;
@@ -454,6 +457,8 @@ export function createObjects(deps: ObjectDependencies) {
           "OBJECT_URL_EXPIRED",
         );
         authorize(current, entry, req.method === "PUT");
+        if (ticket.actor && entry.room && req.method !== "PUT")
+          deps.authorize(current, entry.room, ticket.actor, false);
       };
       verify = check;
       if (req.method === "PUT") {
@@ -739,13 +744,15 @@ export function createObjects(deps: ObjectDependencies) {
       token: string,
       room: string,
       id: string,
+      actor?: string,
     ) {
+      deps.authorize(principal, room, actor, false);
       const entry = media(principal, room, id);
       return {
         name: entry.name,
         type: entry.type,
         size: entry.size,
-        url: mint(entry, "GET", principal, token),
+        url: mint(entry, "GET", principal, token, actor),
       };
     },
     assertMedia(principal: CloudPrincipal, room: string, id: string) {

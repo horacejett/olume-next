@@ -341,7 +341,7 @@ test("Given 同主力确认与停止 When 租约仍在运行 Then 确认不撤�
   ).toBe(409);
 });
 
-test("Given 首批缺失功能 When 发送附件或创建群 Then 明确拒绝且不写入消息", async () => {
+test("Given 未配置媒体或未知房间类型 When 请求 Then 明确拒绝且不写入消息", async () => {
   const h = await harness();
   const { bot, room } = await setup(h);
   expect(
@@ -359,7 +359,7 @@ test("Given 首批缺失功能 When 发送附件或创建群 Then 明确拒绝�
     (
       await h.call("/conversations", "POST", {
         operationId: "group",
-        kind: "group",
+        kind: "channel",
         name: "群",
         participants: [bot],
       })

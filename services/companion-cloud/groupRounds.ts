@@ -1,0 +1,247 @@
+import { randomUUID } from "node:crypto";
+import type {
+  Execution,
+  GroupRoom,
+  GroupRound,
+  Message,
+  Owner,
+} from "./state.ts";
+import { groupMember } from "./groups.ts";
+import { requireValue } from "./store.ts";
+
+interface RoundDependencies {
+  now(): number;
+  notice(
+    o: Owner,
+    r: GroupRoom,
+    type: string,
+    id: string,
+    data: Record<string, unknown>,
+  ): void;
+}
+export function createGroupRounds({ now, notice }: RoundDependencies) {
+  const active = (e: Execution) =>
+    e.status === "queued" || e.status === "running";
+  function changed(o: Owner, r: GroupRoom, e: Execution) {
+    e.updated_at = new Date(now()).toISOString();
+    notice(o, r, "execution.changed", e.id, {
+      status: e.status,
+      botId: e.bot_id,
+    });
+  }
+  function cancel(o: Owner, r: GroupRoom, round?: GroupRound) {
+    for (const item of r.rounds)
+      if (!round || item.id === round.id) {
+        item.cancelled = true;
+        delete item.deferredUntil;
+      }
+    for (const e of r.executions)
+      if (active(e) && (!round || e.roundId === round.id)) {
+        e.status = "cancelled";
+        e.epoch++;
+        changed(o, r, e);
+      }
+  }
+  function schedule(o: Owner, r: GroupRoom, round: GroupRound) {
+    const source = r.messages.find((m) => m.id === round.sourceId)!;
+    const eligible = round.botIds.filter(
+      (id) =>
+        groupMember(r, id).state === "joined" &&
+        o.actors.some((a) => a.id === id && !a.disabled && a.homeDeviceId),
+    );
+    const shift = (round.cycle - 1) % (eligible.length || 1);
+    const ordered = [...eligible.slice(shift), ...eligible.slice(0, shift)];
+    for (const [position, botId] of ordered.entries()) {
+      const date = new Date(now()).toISOString();
+      const e: Execution = {
+        id: randomUUID(),
+        conversation_id: r.id,
+        source_message_id: source.id,
+        bot_id: botId,
+        requester_id: source.authorId,
+        context_seq: source.seq,
+        epoch: 0,
+        status: "queued",
+        access_mode: "owner",
+        access_revision: groupMember(r, botId).accessRevision,
+        leaseUntil: 0,
+        created_at: date,
+        updated_at: date,
+        roundId: round.id,
+        cycle: round.cycle,
+        position,
+      };
+      r.executions.push(e);
+      changed(o, r, e);
+    }
+  }
+  function start(
+    o: Owner,
+    r: GroupRoom,
+    source: Message,
+    mentions: string[],
+    defer: boolean,
+    sequential = false,
+  ) {
+    const joined = r.members
+      .filter((m) => m.state === "joined")
+      .map((m) => m.actorId);
+    requireValue(
+      mentions.every((id) => joined.includes(id)),
+      400,
+      "INVALID_MENTION",
+    );
+    const bots = joined.filter((id) =>
+      o.actors.some((a) => a.id === id && !a.disabled && a.homeDeviceId),
+    );
+    const recipients = mentions.filter((id) => bots.includes(id));
+    const botIds = mentions.length
+      ? [...new Set(recipients)]
+      : r.response_mode === "all"
+        ? bots
+        : [];
+    const round: GroupRound = {
+      id: randomUUID(),
+      sourceId: source.id,
+      botIds,
+      sequential:
+        sequential || recipients.length > 0 || r.speaking_mode === "sequential",
+      cycle: 1,
+      replies: 0,
+      cancelled: false,
+      ...(defer ? { deferredUntil: now() + 120000 } : {}),
+    };
+    r.rounds.push(round);
+    if (!defer) schedule(o, r, round);
+    return round;
+  }
+  function needsMaintenance(o: Owner, r: GroupRoom) {
+    return (
+      r.rounds.some(
+        (round) =>
+          !round.cancelled &&
+          round.deferredUntil !== undefined &&
+          round.deferredUntil <= now(),
+      ) ||
+      r.executions.some(
+        (e) =>
+          active(e) &&
+          (r.archived ||
+            r.dissolved_at ||
+            groupMember(r, e.bot_id).state !== "joined" ||
+            groupMember(r, e.bot_id).accessRevision !== e.access_revision ||
+            o.actors.find((a) => a.id === e.bot_id)?.disabled ||
+            (e.status === "running" && e.leaseUntil <= now())),
+      )
+    );
+  }
+  function maintain(o: Owner, r: GroupRoom) {
+    if (r.archived || r.dissolved_at) {
+      cancel(o, r);
+      return;
+    }
+    for (const e of r.executions)
+      if (active(e)) {
+        const member = groupMember(r, e.bot_id);
+        if (
+          member.state !== "joined" ||
+          member.accessRevision !== e.access_revision ||
+          o.actors.find((a) => a.id === e.bot_id)?.disabled
+        ) {
+          e.status = "cancelled";
+          e.epoch++;
+          changed(o, r, e);
+        } else if (e.status === "running" && e.leaseUntil <= now()) {
+          e.status = "failed";
+          e.failure_code = "RUNTIME_TIMEOUT";
+          changed(o, r, e);
+        }
+      }
+    for (const round of r.rounds) {
+      if (round.cancelled) continue;
+      if (round.deferredUntil !== undefined) {
+        if (round.deferredUntil > now()) continue;
+        delete round.deferredUntil;
+        schedule(o, r, round);
+      }
+      const executions = r.executions.filter(
+        (e) => e.roundId === round.id && e.cycle === round.cycle,
+      );
+      if (round.replies >= 10) {
+        for (const e of executions)
+          if (e.status === "queued") {
+            e.status = "cancelled";
+            changed(o, r, e);
+          }
+        continue;
+      }
+      if (
+        !executions.length ||
+        executions.some(active) ||
+        round.cycle >= 3 ||
+        round.botIds.length < 2
+      )
+        continue;
+      if (executions.some((e) => e.continueDiscussion && e.delivered)) {
+        round.cycle++;
+        round.sequential = true;
+        schedule(o, r, round);
+      }
+    }
+  }
+  function canClaim(r: GroupRoom, e: Execution) {
+    const round = r.rounds.find((item) => item.id === e.roundId);
+    if (!round || round.cancelled || round.deferredUntil !== undefined)
+      return false;
+    const peers = r.executions.filter((item) => item.roundId === round.id);
+    if (
+      round.replies +
+        peers.filter((item) => item.status === "running").length >=
+      10
+    )
+      return false;
+    if (
+      round.sequential &&
+      peers.some(
+        (item) =>
+          item.cycle === e.cycle &&
+          (item.position ?? 0) < (e.position ?? 0) &&
+          active(item),
+      )
+    )
+      return false;
+    return true;
+  }
+  function finish(
+    o: Owner,
+    r: GroupRoom,
+    e: Execution,
+    delivered: boolean,
+    continueDiscussion: boolean,
+  ) {
+    const round = r.rounds.find((item) => item.id === e.roundId)!;
+    e.delivered = delivered;
+    e.continueDiscussion = continueDiscussion;
+    if (delivered) round.replies++;
+    maintain(o, r);
+  }
+  function resume(o: Owner, r: GroupRoom, source: Message) {
+    const round = r.rounds.filter((item) => item.sourceId === source.id).at(-1);
+    if (round?.deferredUntil !== undefined && !round.cancelled) {
+      delete round.deferredUntil;
+      schedule(o, r, round);
+      return round;
+    }
+    requireValue(!r.executions.some(active), 409, "EXECUTION_BUSY");
+    return start(o, r, source, source.mentions ?? [], false, true);
+  }
+  return {
+    start,
+    cancel,
+    needsMaintenance,
+    maintain,
+    canClaim,
+    finish,
+    resume,
+  };
+}

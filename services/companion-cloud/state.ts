@@ -25,6 +25,7 @@ export interface Message {
   threadRootId: null;
   origin: string;
   sourceId?: string;
+  mentions?: string[];
 }
 export interface Execution {
   id: string;
@@ -44,21 +45,56 @@ export interface Execution {
   created_at: string;
   updated_at: string;
   failure_code?: string;
+  roundId?: string;
+  cycle?: number;
+  position?: number;
+  continueDiscussion?: boolean;
+  delivered?: boolean;
 }
-export interface Room {
+interface RoomBase {
   id: string;
   name: string;
-  kind: "direct";
   revision: number;
-  archived: false;
+  archived: boolean;
   created_at: string;
   updated_at: string;
-  response_mode: "all";
-  speaking_mode: "auto";
-  botId: string;
+  response_mode: "all" | "mentioned";
+  speaking_mode: "auto" | "sequential";
   messages: Message[];
   executions: Execution[];
 }
+export interface DirectRoom extends RoomBase {
+  kind: "direct";
+  botId: string;
+}
+export interface GroupMember {
+  actorId: string;
+  role: "owner" | "admin" | "member";
+  state: "joined" | "left" | "removed" | "banned";
+  accessRevision: number;
+  nickname: string | null;
+}
+export interface GroupRound {
+  id: string;
+  sourceId: string;
+  botIds: string[];
+  sequential: boolean;
+  cycle: number;
+  replies: number;
+  cancelled: boolean;
+  deferredUntil?: number;
+}
+export interface GroupRoom extends RoomBase {
+  kind: "group";
+  members: GroupMember[];
+  rounds: GroupRound[];
+  topic: string;
+  description: string;
+  organizer_id: string | null;
+  dissolved_at: string | null;
+  reads: Record<string, string>;
+}
+export type Room = DirectRoom | GroupRoom;
 interface Preference {
   key: string;
   value: unknown;
@@ -194,18 +230,71 @@ export function validateState(value: unknown): void {
         id(room.id);
         requireValue(
           !roomIds.has(room.id) &&
-            room.kind === "direct" &&
-            actorIds.has(room.botId) &&
-            room.botId !== human.id &&
-            room.archived === false,
+            ["direct", "group"].includes(String(room.kind)) &&
+            typeof room.archived === "boolean",
         );
+        let roomActors = new Set<unknown>([human.id]);
+        if (room.kind === "direct") {
+          requireValue(
+            actorIds.has(room.botId) &&
+              room.botId !== human.id &&
+              room.archived === false,
+          );
+          roomActors.add(room.botId);
+        } else {
+          const memberships = rows(room.members).map(record);
+          roomActors = new Set(memberships.map((m) => m.actorId));
+          requireValue(
+            memberships.length === roomActors.size && roomActors.has(human.id),
+          );
+          for (const member of memberships) {
+            requireValue(
+              actorIds.has(member.actorId) &&
+                ["joined", "left", "removed", "banned"].includes(
+                  String(member.state),
+                ) &&
+                ["owner", "admin", "member"].includes(String(member.role)),
+            );
+            integer(member.accessRevision, 1);
+            requireValue(
+              member.nickname === null || typeof member.nickname === "string",
+            );
+          }
+          requireValue(
+            memberships.every((m) =>
+              m.actorId === human.id
+                ? m.role === "owner" && m.state === "joined"
+                : m.role !== "owner",
+            ),
+          );
+          requireValue(
+            memberships.filter((m) => m.state === "joined").length <= 7,
+          );
+          string(room.topic);
+          string(room.description);
+          requireValue(
+            room.organizer_id === null || roomActors.has(room.organizer_id),
+          );
+          requireValue(
+            room.dissolved_at === null || typeof room.dissolved_at === "string",
+          );
+          for (const [actorId, read] of Object.entries(record(room.reads))) {
+            requireValue(
+              roomActors.has(actorId) &&
+                typeof read === "string" &&
+                /^\d{1,16}$/.test(read) &&
+                BigInt(read) <= BigInt(Number(owner.seq)),
+            );
+          }
+        }
         roomIds.add(room.id);
         string(room.name);
         integer(room.revision, 1);
         date(room.created_at);
         date(room.updated_at);
         requireValue(
-          room.response_mode === "all" && room.speaking_mode === "auto",
+          ["all", "mentioned"].includes(String(room.response_mode)) &&
+            ["auto", "sequential"].includes(String(room.speaking_mode)),
         );
         const messages = new Map<string, Record<string, unknown>>();
         const sourceIds = new Set<string>();
@@ -221,7 +310,7 @@ export function validateState(value: unknown): void {
           );
           previousSeq = seq;
           requireValue(
-            [human.id, room.botId].includes(message.authorId) &&
+            roomActors.has(message.authorId) &&
               message.deleted === false &&
               message.threadRootId === null,
           );
@@ -242,7 +331,13 @@ export function validateState(value: unknown): void {
               if (block.caption !== undefined) string(block.caption);
             }
           }
-          requireValue(["user", "import"].includes(String(message.origin)));
+          requireValue(
+            ["user", "import", "bot"].includes(String(message.origin)),
+          );
+          if (message.mentions !== undefined)
+            requireValue(
+              rows(message.mentions).every((id) => roomActors.has(id)),
+            );
           if (message.sourceId !== undefined) {
             string(message.sourceId);
             requireValue(!sourceIds.has(message.sourceId));
@@ -250,6 +345,32 @@ export function validateState(value: unknown): void {
           }
           messages.set(message.id, message);
         }
+        const rounds = new Map<string, Record<string, unknown>>();
+        if (room.kind === "group")
+          for (const rawRound of rows(room.rounds)) {
+            const round = record(rawRound);
+            id(round.id);
+            requireValue(
+              !rounds.has(String(round.id)) &&
+                messages.get(String(round.sourceId))?.authorId === human.id,
+            );
+            requireValue(
+              rows(round.botIds).every(
+                (id) => roomActors.has(id) && id !== human.id,
+              ),
+            );
+            requireValue(
+              typeof round.cancelled === "boolean" &&
+                typeof round.sequential === "boolean",
+            );
+            integer(round.cycle, 1);
+            integer(round.replies);
+            requireValue(
+              Number(round.cycle) <= 3 && Number(round.replies) <= 10,
+            );
+            if (round.deferredUntil !== undefined) integer(round.deferredUntil);
+            rounds.set(String(round.id), round);
+          }
         const executions = new Set<string>();
         for (const rawExecution of rows(room.executions)) {
           const execution = record(rawExecution);
@@ -258,11 +379,33 @@ export function validateState(value: unknown): void {
           requireValue(
             !executions.has(execution.id) &&
               execution.conversation_id === room.id &&
-              execution.bot_id === room.botId &&
+              roomActors.has(execution.bot_id) &&
+              execution.bot_id !== human.id &&
               execution.requester_id === human.id &&
-              source?.authorId === human.id &&
-              source?.seq === execution.context_seq,
+              source !== undefined &&
+              source.authorId === human.id &&
+              typeof execution.context_seq === "string" &&
+              /^\d{1,16}$/.test(execution.context_seq) &&
+              BigInt(execution.context_seq) >= BigInt(String(source.seq)) &&
+              BigInt(execution.context_seq) <= BigInt(Number(owner.seq)),
           );
+          if (room.kind === "group") {
+            const round = rounds.get(String(execution.roundId));
+            requireValue(
+              round && round.sourceId === execution.source_message_id,
+            );
+            integer(execution.cycle, 1);
+            integer(execution.position);
+            requireValue(
+              Number(execution.cycle) <= Number(round.cycle) &&
+                rows(round.botIds).includes(execution.bot_id),
+            );
+            for (const key of ["continueDiscussion", "delivered"])
+              requireValue(
+                execution[key] === undefined ||
+                  typeof execution[key] === "boolean",
+              );
+          } else requireValue(source?.seq === execution.context_seq);
           executions.add(execution.id);
           integer(execution.epoch);
           integer(execution.leaseUntil);

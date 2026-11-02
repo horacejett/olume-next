@@ -19,6 +19,17 @@ import type {
   State,
 } from "./state.ts";
 import { validateState } from "./state.ts";
+import {
+  createGroup,
+  updateGroup,
+  changeGroupMember,
+  groupMember,
+  requireGroupManager,
+  requireRoomAccess,
+  roomMemberIds,
+  ownedActor,
+} from "./groups.ts";
+import { createGroupRounds } from "./groupRounds.ts";
 export interface Context {
   principal: CloudPrincipal;
   actorId?: string;
@@ -30,6 +41,11 @@ const publicExecution = ({
   deviceId: _d,
   sessionId: _s,
   leaseUntil: _l,
+  roundId: _round,
+  cycle: _cycle,
+  position: _position,
+  continueDiscussion: _continue,
+  delivered: _delivered,
   ...e
 }: Execution) => e;
 const publicMessage = ({ sourceId: _source, ...message }: Message) => message;
@@ -140,12 +156,14 @@ export function createModel(
     for (const listener of listeners) listener();
     return value;
   }
+  const groupRounds = createGroupRounds({ now, notice });
   function once<T>(
     o: Owner,
     a: Actor,
     route: string,
     body: Record<string, unknown>,
     action: () => T,
+    remember: (result: T) => boolean = () => true,
   ): T {
     const id = text(body.operationId, 240);
     const key = hash(`${a.id}\0${route}\0${id}`);
@@ -155,9 +173,15 @@ export function createModel(
       requireValue(known.digest === digest, 409, "OPERATION_CONFLICT");
       return known.result as T;
     }
-    requireValue(Object.keys(o.receipts).length < 20000, 507, "STORAGE_LIMIT");
     const result = action();
-    o.receipts[key] = { digest, result };
+    if (remember(result)) {
+      requireValue(
+        Object.keys(o.receipts).length < 20000,
+        507,
+        "STORAGE_LIMIT",
+      );
+      o.receipts[key] = { digest, result };
+    }
     return result;
   }
   function content(value: unknown, ctx: Context, roomId: string): Block[] {
@@ -206,7 +230,7 @@ export function createModel(
       createdAt: date,
       deleted: false,
       threadRootId: null,
-      origin: sourceId ? "import" : "user",
+      origin: sourceId ? "import" : author.kind === "bot" ? "bot" : "user",
       ...(sourceId ? { sourceId } : {}),
     };
     r.messages.push(m);
@@ -215,24 +239,39 @@ export function createModel(
     return m;
   }
   function members(o: Owner, r: Room) {
-    return [o.human, actor(o, r.botId)].map((a) => ({
+    const identities =
+      r.kind === "direct"
+        ? [o.human, actor(o, r.botId)]
+        : r.members.map((m) => ownedActor(o, m.actorId));
+    return identities.map((a) => ({
       ...a,
-      state: "joined",
-      role: a.kind === "human" ? "owner" : "member",
+      state: r.kind === "group" ? groupMember(r, a.id).state : "joined",
+      role:
+        r.kind === "group"
+          ? groupMember(r, a.id).role
+          : a.kind === "human"
+            ? "owner"
+            : "member",
       displayName: a.name,
       nickname: null,
       ownerActorId: o.human.id,
       ownerName: o.human.name,
       guestAccess: "none",
-      accessRevision: 1,
+      accessRevision:
+        r.kind === "group" ? groupMember(r, a.id).accessRevision : 1,
     }));
   }
   function roomView(o: Owner, r: Room) {
-    const { messages: _m, executions: _e, botId: _b, ...view } = r;
+    const { messages: _m, executions: _e, ...stored } = r;
+    const view =
+      stored.kind === "direct"
+        ? (({ botId: _bot, ...value }) => value)(stored)
+        : (({ members: _members, rounds: _rounds, reads: _reads, ...value }) =>
+            value)(stored);
     return {
       ...view,
-      topic: "",
-      description: "",
+      topic: r.kind === "group" ? r.topic : "",
+      description: r.kind === "group" ? r.description : "",
       state: "joined",
       head: String(o.seq),
     };
@@ -378,9 +417,11 @@ export function createModel(
           const changedHome = target.homeDeviceId !== b.homeDeviceId;
           target.homeDeviceId = text(b.homeDeviceId);
           if (changedHome)
-            for (const r of o.rooms.filter((r) => r.botId === target.id))
+            for (const r of o.rooms.filter((r) =>
+              roomMemberIds(o, r).includes(target.id),
+            )) {
               for (const e of r.executions.filter(
-                (e) => e.status === "running",
+                (e) => e.bot_id === target.id && e.status === "running",
               )) {
                 e.status = "failed";
                 e.updated_at = new Date(now()).toISOString();
@@ -391,6 +432,8 @@ export function createModel(
                   botId: e.bot_id,
                 });
               }
+              if (r.kind === "group") groupRounds.maintain(o, r);
+            }
         } else {
           home(target, ctx.principal);
           if ("expectedHomeDeviceId" in b)
@@ -419,6 +462,8 @@ export function createModel(
           if ("disabled" in b) {
             requireValue(b.disabled === true);
             target.disabled = true;
+            for (const r of o.rooms)
+              if (r.kind === "group") groupRounds.maintain(o, r);
           }
         }
         event(o, `actor:${o.human.id}`, "actor.changed", target.id, {});
@@ -470,6 +515,7 @@ export function createModel(
       const limit = Number(query.get("limit") ?? 100);
       requireValue(Number.isInteger(limit) && limit > 0 && limit <= 100);
       return o.rooms
+        .filter((r) => roomMemberIds(o, r).includes(actor(o, ctx.actorId).id))
         .filter((r) => !query.get("after") || r.id > query.get("after")!)
         .sort((a, b) => a.id.localeCompare(b.id))
         .slice(0, limit)
@@ -478,6 +524,26 @@ export function createModel(
     if (route === "/conversations" && method === "POST")
       return write(ctx, (o, a) =>
         once(o, a, route, b, () => {
+          if (b.kind === "group") {
+            requireValue(
+              Object.keys(b).every((key) =>
+                ["operationId", "kind", "name", "participants"].includes(key),
+              ),
+              501,
+              "UNSUPPORTED_CAPABILITY",
+            );
+            requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
+            const r = createGroup(
+              o,
+              b.name,
+              b.participants,
+              new Date(now()).toISOString(),
+            );
+            requireValue(r.name);
+            o.rooms.push(r);
+            notice(o, r, "membership.changed", r.id, {});
+            return roomView(o, r);
+          }
           requireValue(
             a.kind === "human" && b.kind === "direct",
             501,
@@ -490,7 +556,9 @@ export function createModel(
           );
           const bot = actor(o, text(b.sourceId));
           requireValue(bot.kind === "bot");
-          const existing = o.rooms.find((r) => r.botId === bot.id);
+          const existing = o.rooms.find(
+            (r) => r.kind === "direct" && r.botId === bot.id,
+          );
           if (existing) return roomView(o, existing);
           const date = new Date(now()).toISOString();
           const r: Room = {
@@ -514,6 +582,119 @@ export function createModel(
       );
     if (parts[0] === "conversations" && parts.length >= 2) {
       const r = room(o, parts[1]!);
+      const requester = actor(o, ctx.actorId);
+      requireRoomAccess(o, r, requester);
+      if (r.kind === "group" && method !== "GET" && parts[2] !== "executions") {
+        return write(ctx, (o, a) => {
+          const r = room(o, parts[1]!);
+          requireValue(r.kind === "group");
+          requireRoomAccess(o, r, a, parts.length !== 2 && parts[2] !== "read");
+          // 幂等重放仍须满足当前角色，降权不保留旧管理权。
+          if (parts.length === 2 && method === "PATCH")
+            requireGroupManager(r, a);
+          if (parts[2] === "members" && b.action !== "leave")
+            requireGroupManager(r, a, b.action === "role");
+          return once(o, a, route, b, () => {
+            if (
+              parts[2] === "read" &&
+              parts.length === 3 &&
+              method === "POST"
+            ) {
+              requireValue(
+                typeof b.readSeq === "string" &&
+                  /^\d{1,16}$/.test(b.readSeq) &&
+                  BigInt(b.readSeq) <= BigInt(o.seq),
+              );
+              requireValue(
+                Object.keys(b).every((key) =>
+                  ["operationId", "readSeq"].includes(key),
+                ),
+                501,
+                "UNSUPPORTED_CAPABILITY",
+              );
+              if (BigInt(b.readSeq) > BigInt(r.reads[a.id] ?? "0"))
+                r.reads[a.id] = b.readSeq;
+              notice(o, r, "read.changed", a.id, {});
+              return { readSeq: r.reads[a.id] ?? "0" };
+            }
+            if (parts.length === 2 && method === "PATCH") {
+              updateGroup(o, r, a, b);
+              if (r.archived) groupRounds.cancel(o, r);
+              notice(o, r, "conversation.changed", r.id, {});
+              return roomView(o, r);
+            }
+            if (
+              parts[2] === "members" &&
+              parts.length === 3 &&
+              method === "POST"
+            ) {
+              const changed = changeGroupMember(o, r, a, b);
+              groupRounds.maintain(o, r);
+              notice(o, r, "membership.changed", changed.actorId, {});
+              return members(o, r).find((m) => m.id === changed.actorId);
+            }
+            if (
+              parts[2] === "messages" &&
+              parts.length === 3 &&
+              method === "POST"
+            ) {
+              requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
+              requireValue(
+                Object.keys(b).every((key) =>
+                  [
+                    "operationId",
+                    "content",
+                    "mentions",
+                    "deferExecution",
+                  ].includes(key),
+                ),
+                501,
+                "UNSUPPORTED_CAPABILITY",
+              );
+              requireValue(
+                b.deferExecution === undefined ||
+                  typeof b.deferExecution === "boolean",
+              );
+              const mentions = b.mentions ?? [];
+              requireValue(
+                Array.isArray(mentions) &&
+                  mentions.every((id) => typeof id === "string"),
+              );
+              const blocks = content(b.content, ctx, r.id);
+              groupRounds.cancel(o, r);
+              const m = append(o, r, a, blocks, new Date(now()).toISOString());
+              m.mentions = [...new Set(mentions as string[])];
+              groupRounds.start(o, r, m, m.mentions, b.deferExecution === true);
+              return publicMessage(m);
+            }
+            if (
+              parts[2] === "messages" &&
+              parts.length === 5 &&
+              method === "POST"
+            ) {
+              const source = r.messages.find((m) => m.id === parts[3]);
+              requireValue(source, 404, "MESSAGE_NOT_FOUND");
+              requireValue(
+                source.authorId === a.id && a.kind === "human",
+                403,
+                "PERMISSION_DENIED",
+              );
+              if (parts[4] === "continue") {
+                groupRounds.resume(o, r, source);
+                return { id: source.id };
+              }
+              if (parts[4] === "cancel-planning") {
+                const round = r.rounds
+                  .filter((item) => item.sourceId === source.id)
+                  .at(-1);
+                if (round) groupRounds.cancel(o, r, round);
+                return { id: source.id };
+              }
+            }
+            requireValue(false, 501, "UNSUPPORTED_CAPABILITY");
+          });
+        });
+      }
       if (method === "GET") {
         if (parts[2] === "snapshot" && parts.length === 3)
           return {
@@ -521,9 +702,19 @@ export function createModel(
             members: members(o, r),
             messages: page(r, new URLSearchParams()),
             cursor: String(o.seq),
-            reads: [],
+            reads:
+              r.kind === "group"
+                ? [
+                    {
+                      thread_key: "main",
+                      read_seq: r.reads[requester.id] ?? "0",
+                    },
+                  ]
+                : [],
           };
         if (parts[2] === "members" && parts.length === 3) return members(o, r);
+        if (parts[2] === "plans" && parts.length === 3 && r.kind === "group")
+          return [];
         if (parts[2] === "messages" && parts.length <= 4) {
           if (parts[3]) {
             const m = r.messages.find((m) => m.id === parts[3]);
@@ -544,6 +735,11 @@ export function createModel(
       if (parts[2] === "import" && parts.length === 3 && method === "POST")
         return write(ctx, (o, a) => {
           const r = room(o, parts[1]!);
+          requireValue(
+            r.kind === "direct",
+            501,
+            "GROUP_IMPORT_NOT_IMPLEMENTED",
+          );
           home(actor(o, r.botId), ctx.principal);
           requireValue(a.id === o.human.id);
           return once(o, a, route, b, () => {
@@ -581,6 +777,7 @@ export function createModel(
       if (parts[2] === "messages" && parts.length === 3 && method === "POST")
         return write(ctx, (o, a) => {
           const r = room(o, parts[1]!);
+          requireValue(r.kind === "direct");
           requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
           const bot = actor(o, r.botId);
           requireValue(bot.homeDeviceId, 409, "HOME_REQUIRED");
@@ -632,13 +829,26 @@ export function createModel(
       if (parts[2] === "executions" && parts[3] && method === "POST")
         return write(ctx, (o, a) => {
           const r = room(o, parts[1]!);
+          requireRoomAccess(o, r, a);
           const e = r.executions.find((e) => e.id === parts[3]);
           requireValue(e, 404, "EXECUTION_NOT_FOUND");
           if (parts[4] === "control" && parts.length === 5) {
-            requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
+            requireValue(
+              a.kind === "human" || (r.kind === "group" && a.id === e.bot_id),
+              403,
+              "PERMISSION_DENIED",
+            );
             requireValue(b.action === "stop");
             return once(o, a, route, b, () => {
               if (["queued", "running"].includes(e.status)) {
+                if (r.kind === "group") {
+                  groupRounds.cancel(
+                    o,
+                    r,
+                    r.rounds.find((item) => item.id === e.roundId),
+                  );
+                  return { id: e.id, status: e.status };
+                }
                 e.status = "cancelled";
                 e.updated_at = new Date(now()).toISOString();
                 e.epoch++;
@@ -665,16 +875,57 @@ export function createModel(
               "STALE_EXECUTOR",
             );
             requireValue(
-              ["heartbeat", "complete", "fail"].includes(String(b.action)),
+              [
+                "heartbeat",
+                "complete",
+                "fail",
+                ...(r.kind === "group" ? ["cancel"] : []),
+              ].includes(String(b.action)),
             );
             requireValue(
-              !b.content,
+              r.kind === "group" || !b.content,
               501,
               "DIRECT_COMPLETION_CONTENT_UNSUPPORTED",
             );
             if (b.action === "heartbeat") e.leaseUntil = now() + 60000;
             else {
-              e.status = b.action === "complete" ? "completed" : "failed";
+              e.status =
+                b.action === "complete"
+                  ? "completed"
+                  : b.action === "cancel"
+                    ? "cancelled"
+                    : "failed";
+              if (r.kind === "group") {
+                const member = groupMember(r, e.bot_id);
+                requireValue(
+                  member.state === "joined" &&
+                    member.accessRevision === e.access_revision &&
+                    !r.archived,
+                  409,
+                  "STALE_EXECUTOR",
+                );
+                requireValue(
+                  b.continueDiscussion === undefined ||
+                    typeof b.continueDiscussion === "boolean",
+                );
+                const delivered =
+                  b.action === "complete" && b.content !== undefined;
+                if (delivered)
+                  append(
+                    o,
+                    r,
+                    a,
+                    content(b.content, ctx, r.id),
+                    new Date(now()).toISOString(),
+                  );
+                groupRounds.finish(
+                  o,
+                  r,
+                  e,
+                  delivered,
+                  b.continueDiscussion === true,
+                );
+              }
               if (e.status === "failed") e.failure_code = failureCode(b.detail);
               notice(o, r, "execution.changed", e.id, {
                 status: e.status,
@@ -701,72 +952,96 @@ export function createModel(
     const a = actor(o, ctx.actorId);
     home(a, ctx.principal);
     requireValue(
-      b.directRoomVersion === 1,
+      b.directRoomVersion === 1 || b.accessPolicyVersion === 1,
       501,
       "DIRECT_ROOM_VERSION_REQUIRED",
     );
     text(b.executorId);
     const operation = text(b.operationId, 240);
     const receiptKey = hash(`${a.id}\0${route}\0${operation}`);
-    const executions = o.rooms
-      .filter((room) => room.botId === a.id)
-      .flatMap((room) => room.executions);
-    const expired = executions.some(
-      (execution) =>
-        execution.status === "running" && execution.leaseUntil <= now(),
-    );
-    const running = executions.some(
-      (execution) => execution.status === "running",
-    );
-    const queued = executions.some(
-      (execution) =>
-        execution.status === "queued" &&
-        (!b.executionId || execution.id === b.executionId),
-    );
-    if (!o.receipts[receiptKey] && !expired && (running || !queued))
+    function candidates(o: Owner, a: Actor) {
+      return o.rooms
+        .filter(
+          (r) =>
+            roomMemberIds(o, r).includes(a.id) &&
+            (r.kind === "group" || b.directRoomVersion === 1),
+        )
+        .flatMap((r) =>
+          r.executions.filter((e) => e.bot_id === a.id).map((e) => ({ r, e })),
+        );
+    }
+    function findQueued(all: ReturnType<typeof candidates>) {
+      return all.find(
+        ({ r, e }) =>
+          e.status === "queued" &&
+          (!b.executionId || e.id === b.executionId) &&
+          !all.some(
+            (item) => item.r.id === r.id && item.e.status === "running",
+          ) &&
+          (r.kind === "direct" || groupRounds.canClaim(r, e)),
+      );
+    }
+    const all = candidates(o, a);
+    const maintenance =
+      o.rooms.some(
+        (r) => r.kind === "group" && groupRounds.needsMaintenance(o, r),
+      ) || all.some(({ e }) => e.status === "running" && e.leaseUntil <= now());
+    // 空轮询不落盘、不消耗幂等额度；延期到期与租约超时仍进入事务。
+    if (!o.receipts[receiptKey] && !maintenance && !findQueued(all))
       return { execution: null };
     return write(ctx, (o, a) => {
       home(a, ctx.principal);
       requireValue(
-        b.directRoomVersion === 1,
+        b.directRoomVersion === 1 || b.accessPolicyVersion === 1,
         501,
         "DIRECT_ROOM_VERSION_REQUIRED",
       );
       const executorId = text(b.executorId);
-      return once(o, a, route, b, () => {
-        const all = o.rooms
-          .filter((r) => r.botId === a.id)
-          .flatMap((r) => r.executions.map((e) => ({ r, e })));
-        for (const { r, e } of all)
-          if (e.status === "running" && e.leaseUntil <= now()) {
-            e.status = "failed";
-            e.updated_at = new Date(now()).toISOString();
-            e.failure_code = "RUNTIME_TIMEOUT";
-            notice(o, r, "execution.changed", e.id, {
-              status: e.status,
-              botId: a.id,
-            });
-          }
-        if (all.some(({ e }) => e.status === "running"))
-          return { execution: null };
-        const found = all.find(
-          ({ e }) =>
-            e.status === "queued" && (!b.executionId || e.id === b.executionId),
-        );
-        if (!found) return { execution: null };
-        const { r, e } = found;
-        e.epoch++;
-        e.status = "running";
-        e.executorId = executorId;
-        e.deviceId = ctx.principal.deviceId;
-        e.sessionId = ctx.principal.sessionId;
-        e.leaseUntil = now() + 60000;
-        notice(o, r, "execution.changed", e.id, {
-          status: "running",
-          botId: a.id,
-        });
-        return { execution: publicExecution(e) };
-      });
+      const cached = o.receipts[receiptKey]?.result as
+        { execution?: Execution } | undefined;
+      if (cached?.execution)
+        requireRoomAccess(o, room(o, cached.execution.conversation_id), a);
+      return once(
+        o,
+        a,
+        route,
+        b,
+        () => {
+          for (const r of o.rooms)
+            if (r.kind === "group") groupRounds.maintain(o, r);
+          const all = candidates(o, a);
+          for (const { r, e } of all)
+            if (e.status === "running" && e.leaseUntil <= now()) {
+              e.status = "failed";
+              e.updated_at = new Date(now()).toISOString();
+              e.failure_code = "RUNTIME_TIMEOUT";
+              notice(o, r, "execution.changed", e.id, {
+                status: e.status,
+                botId: a.id,
+              });
+            }
+          const found = findQueued(all);
+          if (!found) return { execution: null };
+          const { r, e } = found;
+          if (
+            r.kind === "group" &&
+            r.rounds.find((item) => item.id === e.roundId)?.sequential
+          )
+            e.context_seq = r.messages.at(-1)?.seq ?? e.context_seq;
+          e.epoch++;
+          e.status = "running";
+          e.executorId = executorId;
+          e.deviceId = ctx.principal.deviceId;
+          e.sessionId = ctx.principal.sessionId;
+          e.leaseUntil = now() + 60000;
+          notice(o, r, "execution.changed", e.id, {
+            status: "running",
+            botId: a.id,
+          });
+          return { execution: publicExecution(e) };
+        },
+        (result) => result.execution !== null,
+      );
     });
   }
   function request(
@@ -808,11 +1083,7 @@ export function createModel(
       requireValue(o, 404, "CONVERSATION_NOT_FOUND");
       const r = room(o, roomId);
       const a = actor(o, actorId);
-      requireValue(
-        a.id === o.human.id || a.id === r.botId,
-        403,
-        "PERMISSION_DENIED",
-      );
+      requireRoomAccess(o, r, a, writeAccess);
       if (writeAccess && a.kind === "bot") home(a, principal);
     },
     referencedMedia() {
