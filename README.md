@@ -1,10 +1,10 @@
 # OLUME
 
-当前源码 **0.0.45 / desktop0.0.29 / maker-shared0.0.10**：恢复群内“安排分工”、负责人和项目文件夹；写明每位伙伴任务可直接建卡，默认关闭的自动接续只作用本机发起的分工。已有账户安全、群草稿 CAS、个人插件发布与原回执恢复保持。类型与相关行为由主线集中验收，实际结果见 [群分工整合](docs/olume/iterations/group-division.md)；未发布新安装包或运行 Electron/手机。
+当前源码 **0.0.46 / desktop0.0.30 / maker-shared0.0.10**：补齐群规划停止/替换的独立能力协商，避免“停止成功后超时再次执行旧请求”。保留分工、默认关闭的本机自动接续和单发言无法安排时立即回复。实际生效需云端同时声明取消能力；新云28尚未部署，当前26仍有旧兼容行为。类型和行为由主线验收，证据见[群分工与取消](docs/olume/iterations/group-division.md)；没有运行 Electron/手机或发布安装包。
 
-每轮先核验最新正式上游并直接复用源码/测试。2026-11-03 03:29 核验正式版仍为 v0.1.121 @727afb1ad6902176e2ec55254154b900c489a998，Apache-2.0；未发布 main e1bed8973a72a7555405fccc297ecf832851a05e 未整合。全应用基线仍为 v0.1.115，v121 按完整子链逐项引入，不称全量对齐。
+每轮先核验最新正式上游并直接复用源码/测试。2026-11-03 03:53 核验正式版仍为 v0.1.121 @727afb1ad6902176e2ec55254154b900c489a998，Apache-2.0；未发布 main e1bed8973a72a7555405fccc297ecf832851a05e 未整合。全应用基线仍为 v0.1.115，v121 按完整子链逐项引入，不称全量对齐。
 
-独立服务 [codex/olume-cloud](https://github.com/horacejett/olume-next/tree/codex/olume-cloud) 实际部署 **0.1.26 @aadb8983c**。账户、设备/WSS、媒体、名片、群聊/共享任务、公开模型目录、个人插件待审回执已通过对应合成或公网验证；插件审核管理委派与128MiB代理规则尚待管理员安装。TURN 公网 UDP/TCP/TLS 矩阵通过、ICE开启，但完整跨账户桌面与手机远控仍未实测。模型网关/APNs无配置、组织Connection无真实authority，保持关闭；SkillHub和OAuth broker正在独立开发。见 [持续云对齐](docs/olume/CONTINUOUS-CLOUD-PARITY.md)。
+独立服务 [codex/olume-cloud](https://github.com/horacejett/olume-next/tree/codex/olume-cloud) 实际部署 **0.1.26 @aadb8983c**。账户、设备/WSS、媒体、名片、群聊/共享任务、公开模型目录、个人插件待审回执已通过对应合成或公网验证；插件审核管理委派与128MiB代理规则尚待管理员安装。TURN 公网 UDP/TCP/TLS 矩阵通过、ICE开启，但完整跨账户桌面与手机远控仍未实测。模型网关/APNs无配置、组织Connection无真实authority，保持关闭；SkillHub云28已完成源码集成和本地冷恢复，OAuth broker缺真实provider配置仍关闭；正式端点尚未开放。见 [持续云对齐](docs/olume/CONTINUOUS-CLOUD-PARITY.md)。
 
 下一代 OLUME AI 工作台。以成熟的本地 Agent、伙伴（Bot）、技能、工具和自动化能力为基础，统一接入 OLUME 品牌与账户服务。
 

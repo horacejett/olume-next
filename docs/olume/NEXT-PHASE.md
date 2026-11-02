@@ -1,5 +1,8 @@
 # 专项会话与交接入口
 
+**04:00客户端46已验收**：D0fb976d01取消协商5净路径已整合，652项回归与6项真实TLS/HTTP通过，完整desktop类型、2项TapDB、18品牌/文档与29源码构建通过；client45原分工能力保持。云28 d486e26dc已精确同步GitHub，129文件干净包macOS完整冷恢复通过，Ubuntu同SHA隔离验收已通过；实际仍26，待市场系统安装答复后再审current批准，不使旧安装器静默失效。A准备技能受限审核工具，D续做SkillHub原发布器丢回执恢复，C开始托管语音源码链；手机原生仍暂缓，旧生产不动。
+
+
 **03:34接续**：根整合D5a2c84846的群分工与自动接续为client45，类型/871项/29构建及门禁通过；D随后核查自有cloud已有cancel-planning与客户端singleSpeaker限制的实际兼容。A交OAuth broker候选、根串行宿主/端点；C继续SkillHub原消费者HTTP/全冷备。线上current26不变，市场系统安装未完成、Mac锁屏无法代操作；手机原生继续暂缓。
 
 **2026-11-03 03:12接续**：client44整合个人投稿与CN端点，类型/定向/源码构建通过；cloud26已部署并公网小包待审/撤回验收，市场九条管理委派/128MiB代理待管理员答复。A已验证 adapted Host→cloud HTTP丢回执恢复3/3，根复跑通过，继续OAuth broker；C开发SkillHub目录读写/发布/审核合同；D接群分工与自动接续。B额度停止；总控独占共享文案/版本/宿主/部署。手机原生持续暂缓。详见[投稿整合](iterations/plugin-contributions.md)。

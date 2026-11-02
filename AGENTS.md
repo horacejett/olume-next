@@ -1,5 +1,6 @@
 # OLUME：项目工作约定
 
+- **群规划取消必须显式协商**：groupCancelPlanning 精确为1才解除单发言的held替换限制；原groupDiscussionParity只保留旧取消合同。停止/替换复用现有真人source权限、重试与owner代次，不把局部能力冒充完整讨论；单发言显式分工无卡仍立即回答。客户端与云声明须同时到位，单方通过不算线上修复。
 - **群分工与本机自动接续**：沿固定 v121 完整建卡/权限/执行合同；显式分工标签才发起 work，不把普通点名变分工。自动接续默认关闭，仅作用当前端点、owner 和本机记录的最近 50 张本人创建卡；关闭先落盘，CAS 防重复启动，失败/末步/停止仍停下。来源写入失败退回手动，不撤销已创建卡；手机原生暂缓。
 
 - **个人社区插件投稿**：沿 v121 完整 UI/Host/Agent 合同，可信登录 discovery 协商 OLUME membership，不能把 accountId 当 membershipId。未知提交先核对原操作回执，禁止重复上传占用版本；成功提交仅为待审，审核和上架分开。投稿 IPC 仅可信桌面窗口，不给手机/访客或 restricted helper 借用个人身份。存量安装/批准/Library 不迁移；本批独立服务、验证和未完成项见 [投稿整合](docs/olume/iterations/plugin-contributions.md)。

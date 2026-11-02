@@ -33,3 +33,17 @@
 当前仍沿上游将singleSpeaker服务视为不能撤销planning的兼容路径。自有cloud26实际存在`cancel-planning`，D正在单独用真实Host/合成HTTP核查；在有证据前不新增能力字段或改变所有singleSpeaker服务器行为。云实际仍26，未为本批切服务、修改任何真实账户或旧生产。
 
 真实Electron、Windows/Linux实机、安装包、真实分工模型执行、手机原生和任意网络手机远控未验。手机原生候选继续暂缓。后续执行进度/打开原任务及其他v121增量继续单列。
+
+## 0.0.46 群规划取消的兼容修正
+
+固定来源仍为 v0.1.121 `727afb1ad6902176e2ec55254154b900c489a998`（Apache-2.0）；2026-11-03 03:53 再查正式版本未变，未发布 main `e1bed8973a72a7555405fccc297ecf832851a05e` 不作为整应用对齐证据。响应记录 `.codex-audit/upstream-before-client46.json`。
+
+D `0fb976d0182acc724be4fcd8b9fe85f2129f9e39` 的 5 净路径从 `5a2c84846` 按原字节核对并整合，保留当前主线其他功能；版本由根递增为 root0.0.46/desktop0.0.30。实现为 adapted-port：原 `chatServer.ts` 的 `cancelPlanning`、register、sendMessage、settleExplicitRequest 只增加独立 `groupCancelPlanning:1` 协商，复用已有取消、操作ID、重试、owner代次链，不修改存储或手机身份。
+
+真实缺陷为：单发言服务已实现取消路由，但客户端只看完整讨论能力，停止返回成功后仍留 deferred source，超过120秒并 claim 后重新执行。新能力仅允许取消自己的 source；旧端不声明时保持原兼容行为。显式分工无法安排仍立即回答原请求，不能把“停止”修复变成丢问题。只有客户端修复和云声明同时生效才解决线上行为；目前新云28尚未切入，不能声称当前26已修复。
+
+主线复跑 14 文件652项回归、6项 Node+真实TLS/HTTP验收通过；前3项复现固定cloud26旧行为，后3项仅在 `/me` 加新声明，其他云路由来自不可变 `aadb8983c217b9f3194b6151efa3e4d8cd6f6d35`。停止后推进120001ms再claim无旧执行，替换后仅新source执行，真人作者200/伙伴403。未使用真实账号、生产认证或模型，不能替代原生UI和云持久恢复验收。
+
+命令及完整映射见 [第二十三批](../../upstream-parity/2026-11-02-client.md)。根日志 `.codex-audit/client46-{related,http,typecheck,build,guards}.log`。code-simplifier复核保留一套取消管理和现有重试，不引入新框架。没有renderer变化，本批不重复组件预览或启动Electron。
+
+根46最终检查：desktop完整类型通过；652项业务回归、6项TLS/HTTP、2项TapDB禁用、18项品牌/文档检查、363文件测试门禁及29源码构建目标通过。构建保留既有大chunk提示，没有新增依赖或UI改动。云28同SHA双平台129文件发布/冷恢复已通过，实际部署仍26。

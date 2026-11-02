@@ -1,5 +1,8 @@
 # OLUME 项目状态与接续
 
+**04:00客户端46已验收**：D0fb976d01取消协商5净路径已整合，652项回归与6项真实TLS/HTTP通过，完整desktop类型、2项TapDB、18品牌/文档与29源码构建通过；client45原分工能力保持。云28 d486e26dc已精确同步GitHub，129文件干净包macOS完整冷恢复通过，Ubuntu同SHA隔离验收已通过；实际仍26，待市场系统安装答复后再审current批准，不使旧安装器静默失效。A准备技能受限审核工具，D续做SkillHub原发布器丢回执恢复，C开始托管语音源码链；手机原生仍暂缓，旧生产不动。
+
+
 **当前client0.0.45 / desktop0.0.29 / maker-shared0.0.10**：D5a2c84846群分工/本机自动接续已按22净路径合入，根19文件871项、两包类型、29源码目标、18品牌/文档项和门禁通过。35条五语增量保持既有文案，未改云current26。D继续实际Host/合成HTTP核查取消planning兼容，A交OAuth候选，C补SkillHub原消费者与冷备。市场管理安装仍待答复；尝试代操作时Mac锁屏且自动解锁不可用，未操作控制台。详见[群分工整合](iterations/group-division.md)。
 
 **上一客户端0.0.44 / desktop0.0.28 / cindy-tools0.0.1 / plugin-protocol0.0.1 / maker-shared0.0.9（2026-11-03）**：D708de4327完整个人投稿93净路径及b576f0380语音fixture时序修复已串行整合。CN插件端点接c.olume.cn，原账户安全错误与五语/群路由保留。四包类型、桌面1582项/协议94项/工具91项/额外边界163项、TapDB2项、随包端点5项、源码29bundle、品牌/端点/门禁与18项文档合同通过；专项UI证据/未覆盖项见[整合记录](iterations/plugin-contributions.md)。A独立 adapted Host→实际TLS/HTTP验证3/3，根复跑3/3，原回执恢复无重复prepare/PUT/commit；尚未启动Electron/手机或发布安装包。
