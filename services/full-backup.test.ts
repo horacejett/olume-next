@@ -23,6 +23,7 @@ import { CindyAuthClient } from '../packages/auth-client/src/index.ts';
 import { createCloudRuntime } from './runtime.ts';
 import { createServer } from 'node:http';
 import { preparePluginMarketRecovery, verifyPluginMarketRecovery } from './plugin-market/deployment-smoke.mjs';
+import { createMarketModel } from './plugin-market/model.ts';
 
 const execute = promisify(execFile);
 const repository = fileURLToPath(new URL('../', import.meta.url));
@@ -83,7 +84,7 @@ async function serve(env: NodeJS.ProcessEnv, pluginMarket = false) {
   return { runtime, http, request, login, base };
 }
 
-async function fixture(pluginMarket = false) {
+async function fixture(pluginMarket = false, publicUrl?: string) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(pluginMarket ? '/tmp' : os.tmpdir(), 'olume-cold-backup-')));
   cleanups.push(() => fs.rm(root, { recursive: true, force: true }));
   const data = path.join(root, 'source');
@@ -92,11 +93,11 @@ async function fixture(pluginMarket = false) {
   const backup = path.join(root, 'backup');
   const target = path.join(root, 'restored');
   const env = {
-    OLUME_ACCOUNT_PUBLIC_URL: 'http://127.0.0.1:8787', OLUME_ACCOUNT_DATA_DIR: data,
+    OLUME_ACCOUNT_PUBLIC_URL: publicUrl ?? 'http://127.0.0.1:8787', OLUME_ACCOUNT_DATA_DIR: data,
     OLUME_ACCOUNT_REGION: 'cn', OLUME_GATEWAY_MODE: 'disabled',
     OLUME_ACCOUNT_SIGNING_KEY: '11'.repeat(32), OLUME_ACCOUNT_STORAGE_KEY: '22'.repeat(32),
   };
-  if (pluginMarket) {
+  if (pluginMarket && !publicUrl) {
     const reservation = createServer();
     reservation.listen(0, '127.0.0.1');
     await once(reservation, 'listening');
@@ -160,6 +161,26 @@ test('完整冷备使用实际审核CLI保留市场回执和对象，排除临�
   await fs.rm(writerLock);
   await sourceUnlocked(f.data);
 }, 20000);
+
+test.each(['https://market.example.test/', 'https://MARKET.example.test:443', 'http://localhost:8787/'])(
+  '市场冷备沿用账户URL规范化并支持既有回环配置 %s', async publicUrl => {
+    const f = await fixture(true, publicUrl);
+    const config = readConfig(f.env);
+    const unexpected = async (): Promise<never> => { throw new Error('合成空市场不访问身份或账户'); };
+    const model = createMarketModel({ dataDir: path.join(f.data, 'plugin-market'), region: config.region,
+      authority: config.publicUrl, publicBaseUrl: config.publicUrl, allowLoopbackHttp: true,
+      authenticate: unexpected, readAccountProfile: unexpected, readSubject: unexpected });
+    try { model.store.transaction(() => undefined); } finally { await model.close(); }
+    const runtime = await createCloudRuntime({ config, pluginMarket: true, drainTimeoutMs: 100,
+      gateway: createNewApiAdapter({ region: config.region, tokenNamespace: config.tokenNamespace }) });
+    await runtime.close();
+    expect(await f.create()).toMatchObject({ status: 'ok' });
+    const checked = await execute(process.execPath, [path.join(release, 'full-backup.mjs'), 'verify',
+      '--backup', f.backup, '--key-file', f.key], { timeout: 15000 });
+    expect(JSON.parse(checked.stdout)).toMatchObject({ status: 'ok' });
+    expect(await f.restore()).toMatchObject({ status: 'ok' });
+  },
+);
 
 test('V5 全冷备恢复保留停用状态与密码，明确恢复后才允许新登录', async () => {
   const f = await fixture();

@@ -1,5 +1,7 @@
 # 云服务状态
 
+**源码0.1.26 / account0.0.26候选**：A独立复核在切换前发现25合法URL备份规范化及localhost启动两项问题，根已修正；类型与4文件82项通过。25同SHA127文件双平台完整演练成功仍不作为部署依据，26将以新SHA复验；线上仍24。A管理fixture权限补丁已合入，管理/代理安装未执行，25旧安装候选不会给用户执行。
+
 **源码0.1.25 / account0.0.25候选**：C个人市场和A独立审阅/固定审核管理工具已串行整合；根接统一宿主、发布CLI和全冷备。类型、宿主/冷备45项、市场247项、显式原消费者/账户4项与独立审阅7项通过。实际线上仍24/816bd6b49；25双平台发布、部署和代理/管理安装正在收口，详见[本轮整合](plugin-market-integration-2026-11-03.md)。客户端43已推送，D完整投稿候选待审。C继续SkillHub独立合同，A审阅根接线，B额度停止。
 
 **源码0.1.24 / account0.0.24**：根补齐投稿issuer发现和公开membership兼容合同；A e7d77654b的Connection模块/路由已串行整合，默认关闭。全类型通过，完整首轮999/1000，旧头像fixture修正后5文件91项通过。没有新增组织源或生产Connection密钥，没有切换历史sub；816bd6b49同SHA99文件macOS/Ubuntu完整冷恢复通过，02:19已部署并公网复验；部署细节见台账。映射见 [membership合同](upstream-parity/membership-discovery-2026-11-03.md) 与 [Connection](upstream-parity/connection-jwt-2026-11-03.md)。

@@ -11,7 +11,7 @@ import {
   type ListModelsResponseV5,
 } from "@cindy/model-providers";
 
-function serviceUrl(value: string | undefined, label: string): string {
+export function serviceUrl(value: string | undefined, label: string): string {
   if (!value) throw new Error(`缺少 ${label}`);
   const url = new URL(value);
   const loopback = ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname);

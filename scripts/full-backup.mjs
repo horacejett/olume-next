@@ -343,8 +343,11 @@ async function checkMarketBytes(manifest, backup, key, env) {
   const snapshot = JSON.parse((await smallEntry(manifest, backup, key, statePath, 64 * 1024 * 1024)).toString());
   // 发布构建将此模块一并打包；测试由Vitest加载源码，不在服务器解释TS。
   const { validatePluginMarketBackupEntries } = await import('../services/plugin-market/backup.ts');
+  const { serviceUrl } = await import('../apps/account-service/src/config.ts');
+  // 与正式宿主共用规范化；尾斜杠、主机大小写及缺省端口不能改变同一issuer。
+  const authority = serviceUrl(env.OLUME_ACCOUNT_PUBLIC_URL, 'OLUME_ACCOUNT_PUBLIC_URL');
   const files = new Map(manifest.files.map(entry => [entry.path, entry]));
-  validatePluginMarketBackupEntries(snapshot, { authority: env.OLUME_ACCOUNT_PUBLIC_URL, region: env.OLUME_ACCOUNT_REGION }, (operationId, kind) => {
+  validatePluginMarketBackupEntries(snapshot, { authority, region: env.OLUME_ACCOUNT_REGION }, (operationId, kind) => {
     const entry = files.get(`data/plugin-market/objects/${operationId}.${kind === 'package' ? 'cindy' : 'icon'}`);
     // verifyBackup已经逐文件解密认证并计算实际摘要，不信任未经验证的manifest值。
     return entry ? { sizeBytes: entry.size, sha256: entry.sha256 } : null;

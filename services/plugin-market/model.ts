@@ -67,7 +67,7 @@ export function createMarketModel(options: PluginMarketOptions) {
     origin.protocol === "https:" ||
       (options.allowLoopbackHttp === true &&
         origin.protocol === "http:" &&
-        ["127.0.0.1", "[::1]"].includes(origin.hostname)),
+        ["127.0.0.1", "[::1]", "localhost"].includes(origin.hostname)),
     500,
     "INVALID_PUBLIC_URL",
   );
