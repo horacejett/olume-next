@@ -1395,22 +1395,18 @@ export function createModel(
                 );
                 const delivered =
                   b.action === "complete" && b.content !== undefined;
+                const threadRootId = r.messages.find(
+                  (message) => message.id === e.source_message_id,
+                )!.threadRootId;
                 const reply = delivered
                   ? append(
                       o,
                       r,
                       a,
-                      content(
-                        b.content,
-                        ctx,
-                        r.id,
-                        r.messages.find((m) => m.id === e.source_message_id)!
-                          .threadRootId,
-                      ),
+                      content(b.content, ctx, r.id, threadRootId),
                       new Date(now()).toISOString(),
                       undefined,
-                      r.messages.find((m) => m.id === e.source_message_id)!
-                        .threadRootId,
+                      threadRootId,
                     )
                   : undefined;
                 if (reply) e.output_message_id = reply.id;
@@ -1469,7 +1465,12 @@ export function createModel(
             .filter(
               (e) => e.bot_id === a.id && (!e.plan_id || b.planVersion === 1),
             )
-            .map((e, position) => ({ r, e, position })),
+            .map((e, position) => ({
+              r,
+              e,
+              position,
+              lane: executionLane(r, e),
+            })),
         )
         .sort(
           (left, right) =>
@@ -1484,13 +1485,13 @@ export function createModel(
     }
     function findQueued(all: ReturnType<typeof candidates>) {
       return all.find(
-        ({ r, e }, index) =>
+        ({ r, e, lane }, index) =>
           e.status === "queued" &&
           (!b.executionId || e.id === b.executionId) &&
           !all.some(
             (item, earlier) =>
               item.r.id === r.id &&
-              executionLane(r, item.e) === executionLane(r, e) &&
+              item.lane === lane &&
               (item.e.status === "running" ||
                 (item.e.status === "queued" && earlier < index)),
           ) &&
