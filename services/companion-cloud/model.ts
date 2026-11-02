@@ -1355,16 +1355,20 @@ export function createModel(
                   a.id,
                 );
               }
-              const addressed = mentions.some(
-                (id) =>
-                  r.members.some(
+              const addressed = mentions.some((id) => {
+                if (
+                  !r.members.some(
                     (m) => m.actorId === id && m.state === "joined",
-                  ) &&
-                  memberIdentity(state, o, r, String(id)).actor.kind ===
-                    "bot" &&
-                  !memberIdentity(state, o, r, String(id)).actor.disabled &&
-                  memberIdentity(state, o, r, String(id)).actor.homeDeviceId,
-              );
+                  )
+                )
+                  return false;
+                const bot = memberIdentity(state, o, r, String(id)).actor;
+                return (
+                  bot.kind === "bot" &&
+                  !bot.disabled &&
+                  Boolean(bot.homeDeviceId)
+                );
+              });
               if (
                 managesOpen &&
                 open?.kind === "talk" &&
