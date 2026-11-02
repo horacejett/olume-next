@@ -1,6 +1,6 @@
 # 新阿里云部署执行记录
 
-**最新部署：0.1.10 @e13e79dc2d465243d661ed3f1d0ac796664c0633。** 同SHA macOS/Ubuntu发布演练、公网HTTPS/WSS/媒体通过；受限运维/备份已验证且宽sudo已撤销。21:40新服务器已独立安全组，TURN公网UDP/TCP/TLS未认证401通过，认证转发仍待验、ICE仍关闭。0.1.11 V5源码已验，尚未部署；下文时间记录不互相替代。
+**最新部署：0.1.11 @98f486668db2241a2dcf0ed68fb19f92654a28db。** 同SHA macOS/Ubuntu发布演练、V4升级前与V5迁移后冷备、公网HTTPS/WSS/媒体均通过。固定运维/备份已验证且宽sudo已撤销。新机已独立安全组，TURN公网UDP/TCP/TLS未认证401通过，认证转发仍待验、ICE关闭；下文时间记录不互相替代。
 
 用户授权自主部署，明确这是全新 Ubuntu，正式访问统一使用 `c.olume.cn`，不直接使用 root。2026-11-02 DNS 核对指向用户提供的 `120.76.219.42`；IP 仅作首次身份与解析核验，不写入客户端服务地址。
 
@@ -132,3 +132,12 @@ clean `e13e79dc2d465243d661ed3f1d0ac796664c0633`（服务0.1.10 / 账户0.0.18�
 新增规则仅允许来源0.0.0.0/0的TCP3478、TCP5349、UDP3478、UDP49160–49259，逐条预览再提交。原SSH22/HTTP80/HTTPS443/RDP3389/ICMP继承；未新增3389监听。新实例不再与旧实例同组互通，当前服务不依赖该内网通路。
 
 本机公网重新连接22/443/3478/5349成功；TLS5349校验c.olume.cn证书，协商TLS1.2。随后标准Allocate请求通过UDP3478、TCP3478、TLS5349均得到与请求transaction一致的401，证明入口可达且未认证请求拒绝；不是认证中转/端口池可达或手机验证。issuer仍disabled；待短期账户凭据认证分配、真实收发、负向拒绝与释放后再决定正式启用。
+
+
+## 21:49 0.1.11 V5实际部署
+
+clean `98f486668db2241a2dcf0ed68fb19f92654a28db` 已精确同步GitHub。相同70文件产物先在macOS、再在Ubuntu以olume-admin运行全发布smoke通过，新增停用账户全冷恢复/明确恢复登录/旧令牌失效链；实际systemd仍由olume运行。路径 `/opt/olume-cloud/releases/0.1.11-98f486668`，helper全文件散列/权限核对通过。
+
+固定入口顺序：stop→旧0.1.10工具冷备create/verify→activate-cloud→stop→新V5工具冷备create/verify→start/status。升级前档案 `cold-20261102T134838Z-40a724c822b04da6abb7bcd275a24aa5`（5文件1929字节）；升级后 `cold-20261102T134840Z-d95029a4c175462dbbf9d0f00f7ada87`（6文件2650字节）。迁移保留V4密文，第二次备份通过准确V5门禁；未读出账户状态或密钥，未对真实账号执行disable/enable。
+
+公网HTTPS合成canary再次通过：独立密码/mobile PKCE合同、资料、refresh/logout、模型未配置503、WSS设备移除撤销、1MiB附件PUT/Range206/HEAD/DELETE及groupSingleSpeaker=1、notify缺省关闭；临时设备/媒体清理。healthz200。0.1.10只保留作为旧V4档案隔离恢复工具，不允许直接回切读取V5。新快照后的安全决策仍须在灾难恢复开放前核对；本批没有新增固定账户管理授权、Electron/手机或模型调用。
