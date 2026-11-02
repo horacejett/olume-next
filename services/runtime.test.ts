@@ -86,6 +86,31 @@ async function fixture(directory?: string, trustLoopbackProxy = false, turnConfi
   return { runtime, root, base, http, request, login, config, gateway, env };
 }
 
+test('投稿入口可匿名发现真实登录issuer，转发头不能改写主体来源或公开登录密钥', async () => {
+  const f = await fixture();
+  const route = '/.well-known/openid-configuration';
+  const discovered = await f.http(route, { headers: {
+    'X-Forwarded-Host': 'untrusted.example.invalid',
+    'X-Forwarded-Proto': 'https',
+    Authorization: 'Bearer SYNTHETIC_INVALID_TOKEN',
+  } });
+  expect(discovered.status).toBe(200);
+  expect(discovered.headers.get('cache-control')).toBe('no-store');
+  expect(discovered.headers.get('set-cookie')).toBeNull();
+  const metadata = await discovered.json();
+  // 仅开放原投稿消费者所需issuer，不声称完整OIDC或暴露对称登录签名材料。
+  expect(metadata).toEqual({ issuer: f.config.publicUrl, olume_membership_v: 1 });
+  const pair = await f.login('alice', 'issuer-desktop');
+  const claims = JSON.parse(Buffer.from(pair.accessToken.split('.')[1], 'base64url').toString('utf8'));
+  expect(claims.iss).toBe(metadata.issuer);
+  expect(claims.sub).not.toBe(pair.membership.id);
+  expect(claims).toMatchObject({ olume_membership_v: 1, membership_id: pair.membership.id, ctx: 'personal' });
+  const head = await f.http(route, { method: 'HEAD' });
+  expect(head.status).toBe(200);
+  expect(await head.text()).toBe('');
+  expect((await f.http(route, { method: 'POST' })).status).toBe(401);
+});
+
 test('真实账户停用恢复和服务重启后，旧群邀请不复活，新邀请仍可明确接受', async () => {
   const first = await fixture();
   const alice = await first.login('alice', 'invite-desktop');

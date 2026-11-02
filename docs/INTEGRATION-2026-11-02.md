@@ -1,3 +1,11 @@
+## 0.1.24 投稿身份与受限组织发证整合
+
+02:02:16再核验v0.1.121/727afb1ad6902176e2ec55254154b900c489a998，Apache-2.0。根真实入口发现discovery缺失及内部sub与公开membership不一致，保留原登录签名/sub并增加显式协商；映射见[membership报告](upstream-parity/membership-discovery-2026-11-03.md)。A e7d77654bd3e49ec7b32652e87da2396a469ae12的11文件及route按散列串行接入，原消费者字节保持，交接patch规范为零上下文并保存原散列。
+
+`pnpm typecheck`全部通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test`89文件999通过/1失败。唯一头像测试在身份类型变更后仍复用旧令牌；保留旧token401，并重新登录测org头像写入403。随后`pnpm exec vitest run apps/account-service/src/__tests__/{avatar-presets,cloud-authenticate,connection-tokens}.test.ts apps/account-service/acceptance/connection-tokens-http.test.ts services/runtime.test.ts --maxWorkers=2`5文件91项通过；账户最终typecheck通过。原Connection provider4项包含在前述完整轮内，不重复计数。
+
+发布smoke新增每次启动GET/HEAD discovery、每次PKCE新登录claims及缺authority默认503/未认证401断言。没有更改既有状态文件格式、配置或生产密钥；实际同SHA发布/冷恢复结果另记。code-simplifier保持现有会话函数与Connection分层，没有新依赖/框架。完整组织目录、授权管理、独立keyring与接收服务仍缺，个人投稿UI和市场持久服务正在独立专项完成，不把本批接口当产品已可用。
+
 ## 0.1.23 共享讨论与分工整合
 
 01:32:05官方GitHub API核验正式release/tag仍v0.1.121/727afb1ad6902176e2ec55254154b900c489a998，Apache-2.0；未发布main e1bed8973a72a7555405fccc297ecf832851a05e不引入。C5b47da951e7e830f045572a1ad8e13fa3af6e930与6376e4c80顺序整合bd617eb43/e29d56dca，仅伙伴模块与专项文档；现有readAccountAuthorization/groupSingleSpeaker宿主接线足够，无新依赖/框架。完整映射与保守差异见[共享计划](companion-shared-plans-2026-11-03.md)。

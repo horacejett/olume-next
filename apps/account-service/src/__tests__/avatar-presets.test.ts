@@ -144,7 +144,9 @@ describe("个人内置头像合同", () => {
     await app.store.transaction((state) => {
       Object.values(state.accounts).find(({ membership }) => membership.id === b.membership.id)!.membership.kind = "org";
     });
-    expect((await app.patch(b.accessToken, { avatarUrl: preset() })).status).toBe(403);
+    expect((await app.patch(b.accessToken, { avatarUrl: preset() })).status).toBe(401);
+    const organization = await app.login(2);
+    expect((await app.patch(organization.accessToken, { avatarUrl: preset() })).status).toBe(403);
   });
 
   it("持久化失败不发布部分资料；重试同值和合并改名可恢复", async () => {

@@ -1,0 +1,13 @@
+{
+  "base": "67b6ea09e293a5726f540dd55c768d4979cd10b0",
+  "patchSha256": "0875f021cb7cb50c1daf1cd8d49827cdea0b97b07b74594facecd6270a168522",
+  "files": [
+    {
+      "path": "apps/account-service/src/service.ts",
+      "baseSha256": "511de0376f71a9fa27de26da077064f9267f653fc8529e0f2866d6d2491f84d0",
+      "candidateSha256": "a0289d356c1ac5f29cf91ff10f644bcbdb8fb1e2dcaec5660869f468d1a35519"
+    }
+  ],
+  "sourcePatchSha256": "0b4aa77ab75fbe3a240f33a5f812acadff06f2e1f9685496a7a9c98e6aeca071",
+  "applyOption": "--unidiff-zero"
+}

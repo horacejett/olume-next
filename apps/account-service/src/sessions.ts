@@ -59,11 +59,16 @@ export function createSessions(options: {
 
   async function tokens(
     session: SessionRecord,
+    account: AccountRecord,
   ): Promise<{ accessToken: string; refreshToken: string }> {
     const seconds = Math.floor(now() / 1000);
     const accessToken = await new SignJWT({
       sid: session.id,
       region: options.region,
+      // 保留内部sub兼容已有服务；客户端以显式附加合同核对公开membership。
+      olume_membership_v: 1,
+      membership_id: account.membership.id,
+      ctx: account.membership.kind,
     })
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })
       .setIssuer(options.issuer)
@@ -228,7 +233,7 @@ export function createSessions(options: {
           refreshHash: "",
           inferenceToken: `olume_${secret()}`,
         };
-        const pair = await tokens(session);
+        const pair = await tokens(session, account);
         state.sessions[session.id] = session;
         return { ...pair, membership: account.membership };
       });
@@ -293,7 +298,7 @@ export function createSessions(options: {
         if (hash !== session.refreshHash) return null;
         session.previousRefreshHash = session.refreshHash;
         session.previousRefreshUntil = now() + 30_000;
-        session.rotatedTokens = await tokens(session);
+        session.rotatedTokens = await tokens(session, account);
         return { ...session.rotatedTokens, membership: account.membership };
       });
       if (!outcome) throw new ServiceError("INVALID_REFRESH_TOKEN", 401);
@@ -323,6 +328,9 @@ export function createSessions(options: {
         if (!currentSubject && !legacySubject) throw new Error("invalid");
         const account = state.accounts[session.accountId];
         if (!account) throw new Error("invalid");
+        if (payload.olume_membership_v !== undefined &&
+            (payload.olume_membership_v !== 1 || payload.membership_id !== account.membership.id ||
+              payload.ctx !== account.membership.kind)) throw new Error("invalid");
         return { session, account, expiresAt: Math.min(payload.exp * 1000, session.expiresAt) };
       } catch {
         throw new ServiceError("UNAUTHORIZED", 401);

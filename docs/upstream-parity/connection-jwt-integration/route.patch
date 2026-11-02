@@ -1,0 +1,15 @@
+diff --git a/apps/account-service/src/service.ts b/apps/account-service/src/service.ts
+--- a/apps/account-service/src/service.ts
++++ b/apps/account-service/src/service.ts
+@@ -17,0 +18 @@
++import type { ConnectionTokens } from "./connection-tokens.ts";
+@@ -105,0 +107 @@
++  connectionTokens?: ConnectionTokens;
+@@ -391,0 +394,7 @@
++    if (route === "POST /api/auth/connections/token") {
++      // 只有宿主显式提供真实组织授权源和独立签名器时才可启用。
++      if (!options.connectionTokens) throw new ServiceError("CONNECTION_AUTHORITY_UNAVAILABLE", 503);
++      limit(`connection-token:${session.accountId}`, 60);
++      const input: unknown = JSON.parse(new TextDecoder().decode(await readBoundedBody(request, 2048)));
++      return json(await options.connectionTokens.issue(bearer(request), input, request.signal));
++    }

@@ -261,6 +261,12 @@ try {
       })(),
     );
     assert.equal((await fetch(origin + "/healthz")).status, 200);
+    const discovery = await fetch(origin + "/.well-known/openid-configuration");
+    assert.equal(discovery.status, 200);
+    assert.deepEqual(await discovery.json(), { issuer: origin, olume_membership_v: 1 });
+    const discoveryHead = await fetch(origin + "/.well-known/openid-configuration", { method: "HEAD" });
+    assert.equal(discoveryHead.status, 200);
+    assert.equal(await discoveryHead.text(), "");
     return running;
   }
   async function stop(running, signal = "SIGTERM") {
@@ -358,6 +364,12 @@ try {
     assert.equal(exchanged.status, 200);
     const tokens = await exchanged.json();
     secrets.push(tokens.accessToken, tokens.refreshToken);
+    const claims = JSON.parse(Buffer.from(tokens.accessToken.split(".")[1], "base64url").toString());
+    assert.equal(claims.iss, origin);
+    assert.equal(claims.olume_membership_v, 1);
+    assert.equal(claims.membership_id, tokens.membership.id);
+    assert.equal(claims.ctx, tokens.membership.kind);
+    assert.notEqual(claims.sub, claims.membership_id);
     return tokens;
   }
   step = "start-lock";
@@ -385,6 +397,9 @@ try {
   assert.ok((await avatar.arrayBuffer()).byteLength > 100);
   step = "login-stream-cancel";
   const first = await login();
+  // 未配置真实组织授权源时，发布宿主不得开放组织发证。
+  assert.equal((await request("/api/auth/connections/token", "", { audience: "synthetic:plugin" })).status, 401);
+  assert.equal((await request("/api/auth/connections/token", first.accessToken, { audience: "synthetic:plugin" })).status, 503);
   let cloudArtifacts;
   if (cloud) {
     assert.equal((await request("/api/device-link/devices", "")).status, 401);

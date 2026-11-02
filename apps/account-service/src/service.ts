@@ -15,6 +15,7 @@ import { isPresetAvatarUrl, servePresetAvatar } from "./preset-avatars.ts";
 import { validateAuthRedirect } from "./auth-redirect.ts";
 
 import type { IdentityCardIssuer } from "./identity-cards.ts";
+import type { ConnectionTokens } from "./connection-tokens.ts";
 
 interface Authorization {
   deviceId: string;
@@ -103,6 +104,7 @@ export function createAccountService(options: {
   deployment?: GatewayDeployment;
   now?: () => number;
   identityCards?: IdentityCardIssuer;
+  connectionTokens?: ConnectionTokens;
 }) {
   const now = options.now ?? Date.now;
   const origin = new URL(options.publicUrl).origin;
@@ -188,6 +190,12 @@ export function createAccountService(options: {
       throw new ServiceError("ORIGIN_REJECTED", 403);
     if (path.startsWith("/assets/avatars/"))
       return servePresetAvatar(request);
+    if (path === "/.well-known/openid-configuration" && ["GET", "HEAD"].includes(request.method)) {
+      // 原投稿消费者只需可信issuer；不宣称完整OIDC，也不把名片JWKS当登录密钥。
+      return new Response(request.method === "HEAD" ? null : JSON.stringify({ issuer: origin, olume_membership_v: 1 }), {
+        headers: { ...jsonHeaders, "X-Content-Type-Options": "nosniff" },
+      });
+    }
     if (route === "GET /.well-known/jwks.json" && options.identityCards) {
       if (!options.identityCards.ready()) throw new ServiceError("IDENTITY_CARD_UNAVAILABLE", 503);
       try { return json(options.identityCards.readKeys()); }
@@ -389,6 +397,13 @@ export function createAccountService(options: {
       );
     }
     const { account, session, expiresAt } = await sessions.authenticate(bearer(request));
+    if (route === "POST /api/auth/connections/token") {
+      // 只有宿主显式提供真实组织授权源和独立签名器时才可启用。
+      if (!options.connectionTokens) throw new ServiceError("CONNECTION_AUTHORITY_UNAVAILABLE", 503);
+      limit(`connection-token:${session.accountId}`, 60);
+      const input: unknown = JSON.parse(new TextDecoder().decode(await readBoundedBody(request, 2048)));
+      return json(await options.connectionTokens.issue(bearer(request), input, request.signal));
+    }
     if (route === "POST /api/olume/account/password" || route === "POST /api/olume/account/sessions/revoke") {
       limit(`account-security:${session.accountId}`, 10);
       const body = JSON.parse(new TextDecoder().decode(await readBoundedBody(request, 4096)));

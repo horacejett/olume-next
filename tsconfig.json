@@ -19,6 +19,7 @@
   },
   "include": [
     "services/**/*.ts",
-    "apps/account-service/integration/**/*.ts"
+    "apps/account-service/integration/**/*.ts",
+    "apps/account-service/acceptance/**/*.ts"
   ]
 }

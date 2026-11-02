@@ -27,6 +27,25 @@ async function setup(persist?: (state: ServiceState) => void) {
 }
 
 describe("云业务统一身份验证", () => {
+  it("附加会员合同保持内部sub与旧会话兼容，刷新获得真实公开主体且不信错误标记", async () => {
+    const app = await setup();
+    const claims = decodeJwt(app.tokens.accessToken);
+    expect(claims.sub).toBe(app.ownerId);
+    expect(claims).toMatchObject({ olume_membership_v: 1, membership_id: app.tokens.membership.id, ctx: 'personal' });
+    expect(claims.membership_id).not.toBe(app.ownerId);
+    const legacy = await app.signed({ olume_membership_v: undefined, membership_id: undefined, ctx: undefined });
+    expect(await app.authenticate(legacy)).toEqual(await app.authenticate(app.tokens.accessToken));
+    const refreshed = await app.sessions.refresh(app.tokens.refreshToken, 'synthetic-device');
+    expect(decodeJwt(refreshed.accessToken)).toMatchObject({ sub: app.ownerId, olume_membership_v: 1,
+      membership_id: app.tokens.membership.id, ctx: 'personal' });
+    expect((await app.authenticate(legacy)).ownerId).toBe(app.ownerId);
+    for (const changed of [{ olume_membership_v: 2 }, { membership_id: app.ownerId }, { ctx: 'org' }])
+      await expect(app.authenticate(await app.signed(changed))).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    await app.sessions.revoke(app.sessionId);
+    for (const token of [legacy, app.tokens.accessToken, refreshed.accessToken])
+      await expect(app.authenticate(token)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+  });
+
   it("持久授权只读账户状态代次，不因会话退出失效，也不暴露账户或凭据", async () => {
     const app = await setup();
     const read = createCloudReadAccountAuthorization(app.sessions);

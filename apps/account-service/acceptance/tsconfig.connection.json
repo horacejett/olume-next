@@ -1,0 +1,4 @@
+{
+  "extends": "../tsconfig.json",
+  "include": ["connection-tokens-http.test.ts", "vitest.connection.config.ts", "../src/**/*.ts"]
+}
