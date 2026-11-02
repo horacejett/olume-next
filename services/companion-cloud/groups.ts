@@ -82,6 +82,7 @@ export function createGroup(
       role: a.kind === "human" ? "owner" : "member",
       accessRevision: 1,
       nickname: null,
+      ...(a.kind === "bot" ? { guestAccess: "chat" as const } : {}),
     })),
   };
 }
@@ -196,6 +197,7 @@ export function changeGroupMember(
         role: "member",
         accessRevision: 0,
         nickname: null,
+        guestAccess: "chat",
       };
       r.members.push(member);
     }

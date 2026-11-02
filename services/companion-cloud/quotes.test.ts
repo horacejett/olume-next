@@ -177,6 +177,12 @@ test("Given 无正文/畸形/多重引用 When 提交 Then 明确拒绝且未知
 
 test("Given 访客引用 When 未授权点名伙伴或撤权后重放 Then 当前权限不能被引用卡绕过", async () => {
   const f = await fixture();
+  await f.h.call(`/conversations/${f.room}/bot-access`, "POST", {
+    operationId: randomUUID(),
+    actorId: f.bot,
+    access: "none",
+    expectedRevision: 1,
+  });
   const invite = (
     await f.h.call(`/conversations/${f.room}/invite-links`, "POST", {
       operationId: randomUUID(),

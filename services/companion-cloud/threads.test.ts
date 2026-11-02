@@ -366,6 +366,12 @@ test("Given Thread引用与计划 When 引用同话题/主群或另一话题 The
 
 test("Given 外部真人进入Thread When 读写/关注/撤权与重放 Then 个人状态不广播且不获得伙伴工具权", async () => {
   const f = await fixture();
+  await f.h.call(`/conversations/${f.room}/bot-access`, "POST", {
+    operationId: randomUUID(),
+    actorId: f.bot,
+    access: "none",
+    expectedRevision: 1,
+  });
   const root = await post(f.h, f.room);
   const invitation = (
     await f.h.call(`/conversations/${f.room}/invite-links`, "POST", {
