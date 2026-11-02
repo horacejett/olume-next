@@ -1,6 +1,6 @@
 # 新阿里云部署执行记录
 
-**最新部署：0.1.13 @fd6e5e210182bb9b6dbcf858797b7e95c9ec8eb0。** 同SHA macOS/Ubuntu发布演练、升级前V5冷备及公网HTTPS/WSS/媒体均通过。固定运维/备份已验证且宽sudo已撤销。新机专用安全组已生效；TURN认证分配/释放通过但UDP发送20接收0，ICE关闭，修复仍待限定安装与复验；下文时间记录不互相替代。
+**最新部署：0.1.26 @aadb8983c217b9f3194b6151efa3e4d8cd6f6d35（2026-11-03 02:58）。** 同SHA双平台完整市场/发布/冷恢复和公网新旧合同通过；固定运维/备份已验证，宽sudo已撤销。TURN三传输独立公网矩阵通过、ICE已启用；九条市场审核委派和128MiB上传代理安装仍待维护者执行。下文历史快照不代表当前状态。
 
 用户授权自主部署，明确这是全新 Ubuntu，正式访问统一使用 `c.olume.cn`，不直接使用 root。2026-11-02 DNS 核对指向用户提供的 `120.76.219.42`；IP 仅作首次身份与解析核验，不写入客户端服务地址。
 
@@ -277,3 +277,13 @@ TURN保持启用，模型/APNs未配置，手机原生及旧生产未动。旧bi
 固定helper停服→冷备create/verify `cold-20261102T181913Z-836abce4b2b04f72abbffeff091d5bc4`（8文件6069B）→activate-cloud→active/running。公网新增issuer GET/HEAD/no-store、membership与当前profile一致、内部sub保留、Connection关闭503通过；既有独立密码/PKCE/刷新/退出/WSS/设备移除/1MiB媒体/SharedTask/changes.head/无密码证明拒绝、RS256名片与HS256登录分离、公共V6/精确V5/ETag/当前客户端LKG全部通过，临时设备/媒体清理。
 
 没有更改账户持久格式、实际初始密码或组织身份，不生成Connection密钥，不宣称完整OIDC或组织可用；TURN保持启用、模型/APNs未配、旧生产及原生手机未动。市场模块与客户端投稿链尚未整合。日志 `.codex-audit/{build-clean,smoke-clean,smoke-ubuntu,deploy,https-canary,identity-card-enabled,public-catalog,push}-0.1.24.log`；现有全状态/快照后撤权回退边界保持。
+
+## 2026-11-03 02:58：个人市场26正式部署
+
+发布 `/opt/olume-cloud/releases/0.1.26-aadb8983c`，干净源码aadb8983c217b9f3194b6151efa3e4d8cd6f6d35已精确同步GitHub；127文件，release.json SHA256 d5683ff43696b02f330c4aaf030b6d2772b5c76c60db0878e21187a6e1bff846。macOS/Ubuntu完整产物演练含真实包提审/本机审核/上架/字节下载/全冷恢复通过，管理20项最终双平台通过。25在独立复核发现配置问题后未部署；26复用账户URL规范化并支持原localhost开发配置。
+
+首次停机冷备cold-20261102T185743Z-b06845f99cec45e4930dfadd016453e4后，激活被RELEASE_DIRECTORY拒绝；仅上传根继承umask002为0775，current仍24，已立即恢复24。核对精确文件集无附加或缺失、只改新发布根0755；第二次停服→冷备create/verify cold-20261102T185843Z-5684396db421484a81efc151db582f8e（8文件6069B）→activate26→active/running。后续新目录明确mkdir -m 0755，在停服前核验模式和文件集，不放宽管理校验。
+
+公网新验收账户小包prepare/HTTPS PUT/commit/回执/pending不公开/本人撤回通过；合成包不执行、不自动审核上架，保留其撤回记录。原账户/PKCE/资料/刷新/注销/WSS/设备移除/1MiB媒体/共享任务/changes.head、独立名片、公共目录均通过。首轮旧探针断言失败已保留，公开响应正确，重建当前探针后串行通过；未据此改服务。03:00用26固定备份入口实际create/verify cold-20261102T190039Z-5d08882c0119473f9bca42b548f09318（10文件11618B），含市场状态和原包；随后start/status正常。
+
+市场九条受限审核、精确发布批准记录及128MiB Nginx规则已准备上传，安装器5项/代理8项合成及实际nginx语法通过；因现有固定SSH权限不能安装系统规则，已请求维护者一次性管理员执行。当前尚未安装，代理仍100MiB；具体散列、回退和验收见 plugin-market-integration-2026-11-03.md。没有读取旧用户数据、改旧生产、运行Electron/手机/真实插件或付费模型。

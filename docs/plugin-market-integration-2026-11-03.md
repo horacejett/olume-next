@@ -1,5 +1,20 @@
 # 个人社区插件市场整合（2026-11-03）
 
+## 实际26部署与待安装项
+
+2026-11-03 02:58，`0.1.26 @aadb8983c217b9f3194b6151efa3e4d8cd6f6d35` 已部署 `/opt/olume-cloud/releases/0.1.26-aadb8983c`。127文件、sourceDirty=false，release.json SHA256 `d5683ff43696b02f330c4aaf030b6d2772b5c76c60db0878e21187a6e1bff846`。同SHA macOS/Ubuntu完整发布、实际审核CLI/批准与上架分离、原字节下载、完整冷备恢复及旧票据拒绝全部通过；A6项独立复核正式commit通过。管理20项在两个平台最终bundle均通过，生成安装器的五种隔离场景也通过，来源见[安装器验收脚本](upstream-parity/market-root-review/installer-smoke.py)。
+
+首次激活被固定helper的RELEASE_DIRECTORY拒绝：新建解包根继承umask002为0775，未改变current；立即恢复24并确认active。静态目录审计仅根权限不符，附加/缺失文件均为0；仅修新目录0755，再冷备并激活成功。后续必须 `mkdir -m 0755`，在停服务前核对目录权限和精确文件集。不要因模式错误放宽helper。
+
+公网独立新验收账户完成 prepare→HTTPS PUT→commit→精确回执→pending不公开→本人撤回，小型合成包不执行、不审核上架；保留其撤回历史和原包供冷备核验。既有账户、可信membership、组织关闭503、WSS/临时设备删除、1MiB媒体PUT/Range/HEAD/DELETE、RS256名片、公共V6/精确V5/LKG通过。原账户探针首轮断言失败，公开GET/HEAD响应核验正确，按当前探针源重建后串行通过，未因此改服务。03:00真实新机10文件11618字节冷备create/verify通过，服务重新active。
+
+以下两项已上传、核对散列、完成前置测试，**仍未实际安装**，已一次性请求维护者管理员控制台执行，其他工作继续：
+
+- 管理安装器 `/home/olume-admin/market-admin-20261103/install-market-admin-20261103.sh`，SHA256 `4ccb98f478ca72d8094bac8a491e09c3afc8f71255f54d25fe364692d9b3dc48`，只固定26发布/CLI及九动作，无自动审核。
+- Nginx安装器 `/home/olume-admin/install-market-upload-nginx-20261103.sh`，SHA256 `941079a674ae3d03a39265521f19330ee56b35824a792a1779d4dedf439af99c`，候选配置e08a7996...，仅上传路径128MiB。
+
+完成答复后核验root文件属性、sudo精确九项/非法动作拒绝、实际pending空或明确已撤回记录、Nginx精确规则及公网限额。当前仍为原100MiB代理限制；实际128MiB上传未验，不能把小包成功写成全限额通过。每次current更新后管理批准必须重新核对，因此待安装期间不要让26固定安装命令静默指向别版。
+
 ## 26部署前修正
 
 25/aa6921419同SHA127文件已在macOS与Ubuntu完成完整发布、实际审核CLI/上架/下载和全冷恢复，但A独立复核发现原始PUBLIC_URL尾斜杠/主机大小写/默认端口导致冷备校验失败，以及既有localhost配置被新市场拒绝。切换前已拦截，**25未部署、安装器未授权执行**。26只导出复用现有serviceUrl并补回环localhost；类型及4文件82项通过，三种配置各执行实际runtime、create、独立bundle verify与restore。
