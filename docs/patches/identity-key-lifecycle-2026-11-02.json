@@ -1,0 +1,68 @@
+{
+  "rootHead": "fd6e5e210182bb9b6dbcf858797b7e95c9ec8eb0",
+  "deviceHead": "1266a0e0f059f6276214738d8ce07f6be9fa8753",
+  "prerequisitePatch": "provider-account-integration-2026-11-02.patch",
+  "prerequisiteSha256": "a2834fb535539f370d014cca2c23ed9d5b03fe8c397ebde76dd2c936aae0e156",
+  "moduleFiles": {
+    "services/device-link/identity-keys/cli.ts": "8f4f81c31cffa925590253959537049ab5c9c719ba23e0b540d318074bf754e2",
+    "services/device-link/identity-keys/keyring.test.ts": "0dd544c7b9847432c4495b853a337cf413c2a181cd5429f7d59d3714cbb18500",
+    "services/device-link/identity-keys/keyring.ts": "7cef4bd6064e85bda05c3933c564deae0da31a92c026d382b2528210aa3ca22a",
+    "services/device-link/identity-keys/operations.ts": "12d1623408b496a558441611c628b5c6223a8b58f377a2350ab79d7b69ce31b1",
+    "services/device-link/identity-keys/persistence.ts": "598d8d1a35d9c8a9d260436a34435067693af150302b89e4f89b67041ed2e328"
+  },
+  "files": {
+    "apps/account-service/src/identity-cards.ts": {
+      "beforeSha256": "2abd7d768aaf462836ce86413e49bf6a60eba47467f071c8f6a405238fb328ae",
+      "afterSha256": "b0419b78c529a428bd67e0f9a64620239e4eae17e0483b178a034246a01139d1"
+    },
+    "apps/account-service/src/store.ts": {
+      "beforeSha256": "62583d1010e0e1037f4592d2200f969aad6d6c64b767a4b87da7f666edc08d49",
+      "afterSha256": "f1c9edb679dc647748e9e7adbdf657583e0d25edd206069ae87c72545995d9c2"
+    },
+    "apps/account-service/src/service.ts": {
+      "beforeSha256": "626cd2c02eba51cf6ea17475452685e52a8ce4bb03193b96d6bd25517730618f",
+      "afterSha256": "8631c265b5958185a69e9d8974ae5ef027ecda535f695d330694f327afa2f747"
+    },
+    "apps/account-service/src/__tests__/identity-cards.test.ts": {
+      "beforeSha256": "b22b410077d5d43129316edddef24b122e742ecf475041d0ab22385d5956872f",
+      "afterSha256": "51a261fe86db391cd3f885f0620631f4b5db07c369676101611b6abf6a1c9de3"
+    },
+    "services/runtime.ts": {
+      "beforeSha256": "5bca5130b00d8692d627390a7a4f033885891f188e2eb890ef438bf46bc0f297",
+      "afterSha256": "c27f175b702707c79947d79aaea3593bcbfc4201ee1d8c8e23e661d2e6e0476e"
+    },
+    "services/device-link/provider-sharing.ts": {
+      "beforeSha256": "b84f79f6e105cdc94cbe69b5ddf02e3346dcef6dd714ed811a102e45966575f5",
+      "afterSha256": "4e8707256667007f4a6f13c69dbe5853c462bd71ae80e9c000aef6ee19c35441"
+    },
+    "services/device-link/provider-share-store.ts": {
+      "beforeSha256": "fa0a0fe736681a414ccf9e528b99602bfad653f2415aad747bb670cff5b51982",
+      "afterSha256": "f44bcd7a237abf0dca1355cc4b832ee049043e458ff988de0d3693732268c051"
+    },
+    "services/device-link/index.ts": {
+      "beforeSha256": "85bf55842c5e577789b7593aee3be5f03815d15d7058a1b5a4a6ebd944ceb91a",
+      "afterSha256": "1632cc9fc14c0547bba95f066d8e0a15ffb24917bc31b29772f9ea91adb1bcb4"
+    },
+    "services/device-link/provider-account-integration.test.ts": {
+      "beforeSha256": "e2deb7f96ef3612575894b132dbc98ed9449c2bd287d3321b8bacaa607b8059c",
+      "afterSha256": "d1f43829918f2da460fc0dd4b4ba6d1d33d253656041ba60ef055e23631da965"
+    },
+    "services/device-link/identity-keys/operations.test.ts": {
+      "beforeSha256": null,
+      "afterSha256": "27d6af3f4ab14c6c105c289bc8ae3f2e02c76b48071fa3c14e2f470ba3440d71"
+    },
+    "apps/account-service/scripts/build-release.mjs": {
+      "beforeSha256": "340cc0c872dd8b76bd45fdd79c44b052165f43aa0e7a0aab75b9a7075e4a74da",
+      "afterSha256": "c3bae57d3be08bd829a21d6df820500e947f7adac1d43507085c8f058fa19a10"
+    },
+    "scripts/full-backup.mjs": {
+      "beforeSha256": "cd63cab208bfc93265593bcb94fa2939e5be3d44bd0e1bc98c7cf5824368efbd",
+      "afterSha256": "d70b18eb1a786af2a45b45e651e6a54861f36ce34efa6c4e03c9a9f146388f05"
+    },
+    "services/full-backup.test.ts": {
+      "beforeSha256": "80948f1c2b5d4d1feef15ba8ecaa25ff7a0c2d83e8aabe095fe31a8103624262",
+      "afterSha256": "cb1f6bb86c79971e40774ef7023d15590008c48203d837aad6bbdae1d08fe6c7"
+    }
+  },
+  "patchSha256": "a2357da973488dc3be895f518b1d1acae4d9c05d01c61e2b462887156a6038a4"
+}

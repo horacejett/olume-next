@@ -1,0 +1,629 @@
+diff --git a/apps/account-service/src/identity-cards.ts b/apps/account-service/src/identity-cards.ts
+--- a/apps/account-service/src/identity-cards.ts
++++ b/apps/account-service/src/identity-cards.ts
+@@ -1,9 +1,10 @@
+-/** v121身份名片合同。只使用宿主显式注入的RSA材料，不生成/持久化密钥，不改变HS256登录令牌。 */
++/** v121身份名片合同。支持宿主注入的RSA材料或持久keyring，不改变HS256登录令牌。 */
+ import {
+   SignJWT,
+   createLocalJWKSet,
+   jwtVerify,
+   type JWK,
++  type JWTPayload,
+   type JSONWebKeySet,
+ } from "jose";
+ import { z } from "zod";
+@@ -19,7 +20,13 @@
+   privateKey: CryptoKey;
+   publicJwk: JWK;
+ }
++export interface IdentityCardSigner {
++  ready(): boolean;
++  readKeys(): JSONWebKeySet;
++  sign(claims: JWTPayload): Promise<string>;
++}
+ export interface IdentityCardIssuer {
++  ready(): boolean;
+   readKeys(): JSONWebKeySet;
+   issue(
+     profile: IdentityCardProfile,
+@@ -84,27 +91,32 @@
+     audience: "olume-key-check",
+     currentDate: new Date(now()),
+   });
++  let ready = true;
++  return createIdentityCardIssuerFromSigner({
++    ready: () => ready,
++    readKeys: () => structuredClone(publicKeys),
++    async sign(claims) {
++      try {
++        return await new SignJWT(claims).setProtectedHeader({ alg: "RS256", kid: jwk.kid, typ: "JWT" }).sign(key);
++      } catch { ready = false; throw Error("名片签名失败"); }
++    },
++  }, issuer, now);
++}
++
++/** 会员映射和名片声明只维护一份；密钥来源负责签名、轮换及健康状态。 */
++export function createIdentityCardIssuerFromSigner(
++  signer: IdentityCardSigner, issuer: string, now: () => number = Date.now,
++): IdentityCardIssuer {
+   return {
+-    readKeys: () => structuredClone(publicKeys),
++    ready: () => signer.ready(),
++    readKeys: () => signer.readKeys(),
+     async issue(profile, raw) {
+-      const input = requestSchema.parse(raw),
+-        issuedAt = Math.floor(now() / 1000),
+-        expiresAt = issuedAt + 300;
+-      const card = await new SignJWT({
+-        typ: "identity-card",
+-        name: profile.displayName,
+-        picture: profile.avatarUrl,
+-        region: profile.region,
+-        purpose: input.purpose,
+-        nonce: input.nonce,
+-      })
+-        .setProtectedHeader({ alg: "RS256", kid: jwk.kid, typ: "JWT" })
+-        .setIssuer(issuer)
+-        .setAudience(input.audience)
+-        .setSubject(profile.subject)
+-        .setIssuedAt(issuedAt)
+-        .setExpirationTime(expiresAt)
+-        .sign(key);
++      if (!signer.ready()) throw Error("名片签名不可用");
++      const input = requestSchema.parse(raw), issuedAt = Math.floor(now() / 1000), expiresAt = issuedAt + 300;
++      const card = await signer.sign({ typ: "identity-card", name: profile.displayName, picture: profile.avatarUrl,
++        region: profile.region, purpose: input.purpose, nonce: input.nonce,
++        iss: issuer, aud: input.audience, sub: profile.subject, iat: issuedAt, exp: expiresAt });
++      if (!signer.ready()) throw Error("名片签名不可用");
+       return { card, expiresAt: new Date(expiresAt * 1000).toISOString() };
+     },
+   };
+diff --git a/apps/account-service/src/store.ts b/apps/account-service/src/store.ts
+--- a/apps/account-service/src/store.ts
++++ b/apps/account-service/src/store.ts
+@@ -147,7 +147,7 @@
+   directory: string,
+   key: Buffer,
+   options: StoreOptions,
+-): { store: StateStore; close(): void } {
++): { store: StateStore; assertLocked(): void; close(): void } {
+   const close = lockDirectory(directory);
+   let isOpen = true;
+   const file = path.join(directory, "state.enc");
+@@ -167,6 +167,7 @@
+     });
+     return {
+       store,
++      assertLocked() { if (!isOpen) throw new Error("账户存储已关闭"); },
+       close() {
+         isOpen = false;
+         close();
+diff --git a/apps/account-service/src/service.ts b/apps/account-service/src/service.ts
+--- a/apps/account-service/src/service.ts
++++ b/apps/account-service/src/service.ts
+@@ -186,8 +186,11 @@
+       throw new ServiceError("ORIGIN_REJECTED", 403);
+     if (path.startsWith("/assets/avatars/"))
+       return servePresetAvatar(request);
+-    if (route === "GET /.well-known/jwks.json" && options.identityCards)
+-      return json(options.identityCards.readKeys());
++    if (route === "GET /.well-known/jwks.json" && options.identityCards) {
++      if (!options.identityCards.ready()) throw new ServiceError("IDENTITY_CARD_UNAVAILABLE", 503);
++      try { return json(options.identityCards.readKeys()); }
++      catch { throw new ServiceError("IDENTITY_CARD_UNAVAILABLE", 503); }
++    }
+     if (route === "GET /healthz")
+       return json({ status: "ok", region: options.region });
+     if (route === "GET /api/auth/providers")
+@@ -385,12 +388,16 @@
+     }
+     const { account, session, expiresAt } = await sessions.authenticate(bearer(request));
+     if (route === "POST /api/me/identity-card" && options.identityCards) {
++      if (!options.identityCards.ready()) throw new ServiceError("IDENTITY_CARD_UNAVAILABLE", 503);
+       limit(`identity-card:${session.accountId}`, 60);
+       const input: unknown = JSON.parse(new TextDecoder().decode(await readBoundedBody(request, 2048)));
+       const principal = { ownerId: session.accountId, region: account.region, deviceId: session.deviceId,
+         sessionId: session.id, expiresAt };
+       const profile = sessions.readIdentityCardProfile(principal);
+-      const result = await options.identityCards.issue(profile, input);
++      const result = await options.identityCards.issue(profile, input).catch(error => {
++        if (!options.identityCards!.ready()) throw new ServiceError("IDENTITY_CARD_UNAVAILABLE", 503);
++        throw error;
++      });
+       // 签名是异步操作，返回前必须再次核实同一会话，禁止迟到成功。
+       sessions.readIdentityCardProfile(principal);
+       if (request.signal.aborted) throw new ServiceError("USER_CANCELLED", 409);
+diff --git a/apps/account-service/src/__tests__/identity-cards.test.ts b/apps/account-service/src/__tests__/identity-cards.test.ts
+--- a/apps/account-service/src/__tests__/identity-cards.test.ts
++++ b/apps/account-service/src/__tests__/identity-cards.test.ts
+@@ -132,6 +132,7 @@
+         publicUrl: f.options.issuer,
+         gateway: f.gateway,
+         identityCards: {
++          ready: f.cards.ready,
+           readKeys: f.cards.readKeys,
+           async issue(profile, input) {
+             const card = await f.cards.issue(profile, input);
+@@ -167,15 +168,9 @@
+         f.options.issuer,
+       ),
+     ).rejects.toThrow("名片签名材料无效");
++    const publicJwk = { ...f.material.publicJwk, unrelatedSecret: "must-not-publish" };
+     const cards = await createIdentityCardIssuer(
+-      {
+-        ...f.material,
+-        publicJwk: {
+-          ...f.material.publicJwk,
+-          unrelatedSecret: "must-not-publish",
+-        },
+-      },
+-      f.options.issuer,
++      { ...f.material, publicJwk }, f.options.issuer,
+     );
+     expect(JSON.stringify(cards.readKeys())).not.toContain("must-not-publish");
+     const keys = cards.readKeys();
+diff --git a/services/runtime.ts b/services/runtime.ts
+--- a/services/runtime.ts
++++ b/services/runtime.ts
+@@ -4,11 +4,12 @@
+ import type { GatewayAdapter } from '../apps/account-service/src/contracts.ts';
+ import { createAccountHttpServer } from '../apps/account-service/src/http-server.ts';
+ import { createAccountService } from '../apps/account-service/src/service.ts';
+-import { createIdentityCardIssuer, type IdentityCardKey } from '../apps/account-service/src/identity-cards.ts';
++import { createIdentityCardIssuer, createIdentityCardIssuerFromSigner, type IdentityCardKey } from '../apps/account-service/src/identity-cards.ts';
+ import { createSessions } from '../apps/account-service/src/sessions.ts';
+ import { openFileStore } from '../apps/account-service/src/store.ts';
+ import { createCloudAuthenticate, createCloudReadAccountProfile, createCloudRevokeDeviceSessions, createCloudIsSessionActive, createCloudReadAccountAuthorization } from '../apps/account-service/src/cloud-authenticate.ts';
+ import { createDeviceLinkService } from './device-link/index.ts';
++import { openIdentityKeyring, type IdentityKeyring } from './device-link/identity-keys/keyring.ts';
+ import { readTurnConfiguration } from './device-link/turn.ts';
+ import { readPushConfiguration } from './device-link/apns.ts';
+ import { createCompanionCloud } from './companion-cloud/index.ts';
+@@ -33,17 +34,23 @@
+   const turn = readTurnConfiguration(turnConfigurationFile);
+   const push = readPushConfiguration(pushConfigurationFile);
+   const account = openFileStore(config.dataDirectory, config.storageKey, config);
++  let keyring: IdentityKeyring | undefined;
+   let deviceLink: ReturnType<typeof createDeviceLinkService> | undefined;
+   let companions: ReturnType<typeof createCompanionCloud> | undefined;
+   try {
+     const sessions = createSessions({ ...config, store: account.store, issuer: config.publicUrl });
+     const authenticate = createCloudAuthenticate(sessions);
+-    const cards = identityCards ? await createIdentityCardIssuer(identityCards, config.publicUrl) : undefined;
++    keyring = await openIdentityKeyring({ directory: config.dataDirectory, storageKey: config.storageKey,
++      issuer: config.publicUrl, region: config.region, assertLocked: account.assertLocked });
++    if (identityCards && keyring) throw Error("不能同时配置持久名片密钥与注入材料");
++    const cards = keyring ? createIdentityCardIssuerFromSigner(keyring, config.publicUrl)
++      : identityCards ? await createIdentityCardIssuer(identityCards, config.publicUrl) : undefined;
+     const readAuthorization = createCloudReadAccountAuthorization(sessions);
+     deviceLink = createDeviceLinkService({
+       authenticate, region: config.region, dataDirectory: path.join(config.dataDirectory, 'device-link'),
+       revokeDeviceSessions: createCloudRevokeDeviceSessions(sessions),
+       providerSharing: cards ? {
++        available: cards.ready,
+         publicBaseUrl: config.publicUrl,
+         identity: { issuer: config.publicUrl, readKeys: cards.readKeys,
+           readSubject: principal => sessions.readIdentityCardProfile(principal).subject },
+@@ -137,6 +144,7 @@
+           shutdown.abort();
+           server.closeAllConnections();
+           for (const socket of upgradeSockets) socket.destroy();
++          keyring?.close();
+           account.close();
+         }
+       })();
+@@ -145,6 +153,7 @@
+     return { server, close };
+   } catch (error) {
+     await Promise.allSettled([deviceLink?.close(), companions?.close()]);
++    keyring?.close();
+     account.close();
+     throw error;
+   }
+diff --git a/services/device-link/provider-sharing.ts b/services/device-link/provider-sharing.ts
+--- a/services/device-link/provider-sharing.ts
++++ b/services/device-link/provider-sharing.ts
+@@ -17,6 +17,8 @@
+ 
+ export const PROVIDER_SHARE_PATH = "/api/device-link/provider-shares";
+ export interface ProviderSharingOptions {
++  /** 名片签名故障后，新的能力声明与已有分享操作同时关闭。 */
++  available?(): boolean;
+   /** 持久账户安全代次；不能用某一session有效性代替owner撤销状态。 */
+   readAccountStatus: ReadProviderAccountStatus;
+   /** 同步读取真实账户当前状态；配置后才开放O/M委派及直接信令。 */
+@@ -69,6 +71,10 @@
+     this.now = options.now ?? Date.now;
+     this.store = new ProviderShareStore(directory, this.now, options.readAccountStatus);
+   }
++  ready(): boolean {
++    try { return this.options.available?.() ?? true; } catch { return false; }
++  }
++  assertReady(): void { if (!this.ready()) throw new ProviderShareError("SERVICE_UNAVAILABLE"); }
+   private limit(actor: CloudPrincipal): void {
+     const now = performance.now();
+     for (const [key, rate] of this.rates)
+@@ -176,6 +182,7 @@
+     actor: CloudPrincipal,
+     presence: (device: ShareDevice) => { online: boolean; capable: boolean },
+   ): Promise<() => unknown> {
++    this.assertReady();
+     const route = pathname.slice(PROVIDER_SHARE_PATH.length);
+     this.limit(actor);
+     let person: SharePerson | undefined;
+@@ -207,8 +214,10 @@
+         actor,
+       );
+     }
+-    return () =>
+-      this.store.execute(method, route, body, actor, person, presence);
++    return () => {
++      this.assertReady();
++      return this.store.execute(method, route, body, actor, person, presence);
++    };
+   }
+   close(): void {
+     this.store.close();
+diff --git a/services/device-link/provider-share-store.ts b/services/device-link/provider-share-store.ts
+--- a/services/device-link/provider-share-store.ts
++++ b/services/device-link/provider-share-store.ts
+@@ -61,6 +61,7 @@
+   CONFLICT: 409,
+   RATE_LIMITED: 429,
+   INTERNAL: 500,
++  SERVICE_UNAVAILABLE: 503,
+ } as const;
+ export class ProviderShareError extends Error {
+   constructor(readonly code: keyof typeof errors) {
+diff --git a/services/device-link/index.ts b/services/device-link/index.ts
+--- a/services/device-link/index.ts
++++ b/services/device-link/index.ts
+@@ -153,7 +153,7 @@
+   let delegations: ProviderDelegations | undefined;
+   if (integratedDirect) {
+     delegations = new ProviderDelegations({
+-      readAuthority: input => sharing.store.delegationAuthority(input, directory),
++      readAuthority: input => sharing.ready() ? sharing.store.delegationAuthority(input, directory) : null,
+       isSessionActive: integratedDirect.isSessionActive,
+       now: options.providerSharing?.now,
+     });
+@@ -161,7 +161,7 @@
+     delegations = new ProviderDelegations(options.providerDelegations);
+   }
+   const shareRoute = (actor: CloudPrincipal, frame: Envelope, register = false) => {
+-    if (!sharing) return null;
++    if (!sharing?.ready()) return null;
+     return providerDirectRoute(sharing.store, integratedDirect ? delegations : undefined, actor, frame, register);
+   };
+   const issueTurnCredentials = createTurnCredentialIssuer(options.turn);
+@@ -410,8 +410,8 @@
+           userId: row.ownerId,
+           capabilities: [
+             ...(push ? [SERVER_CAPABILITY_NOTIFY] : []),
+-            ...(sharing ? [PROVIDER_SHARE_RELAY_CAPABILITY] : []),
+-            ...(integratedDirect ? [PROVIDER_SHARE_DIRECT_SIGNAL_CAPABILITY] : []),
++            ...(sharing?.ready() ? [PROVIDER_SHARE_RELAY_CAPABILITY] : []),
++            ...(integratedDirect && sharing?.ready() ? [PROVIDER_SHARE_DIRECT_SIGNAL_CAPABILITY] : []),
+           ],
+         },
+       });
+@@ -658,6 +658,7 @@
+       try {
+         const delegationAction = providerDelegationAction(pathname);
+         if (delegations && delegationAction && request.method === "POST") {
++          if (integratedDirect) sharing.assertReady();
+           const original = principal;
+           const input = await readBody(request);
+           principal = await authenticate(token);
+@@ -666,6 +667,7 @@
+             principal.sessionId !== original.sessionId
+           )
+             throw new Error("UNAUTHORIZED");
++          if (integratedDirect) sharing.assertReady();
+           json(
+             response,
+             200,
+diff --git a/services/device-link/provider-account-integration.test.ts b/services/device-link/provider-account-integration.test.ts
+--- a/services/device-link/provider-account-integration.test.ts
++++ b/services/device-link/provider-account-integration.test.ts
+@@ -1,4 +1,4 @@
+-import { afterEach, describe, expect, it } from "vitest";
++import { afterEach, describe, expect, it, vi } from "vitest";
+ import { once } from "node:events";
+ import { mkdtemp, rm, writeFile } from "node:fs/promises";
+ import os from "node:os";
+@@ -23,13 +23,17 @@
+ import type { GatewayAdapter } from "../../apps/account-service/src/contracts.ts";
+ import { createCloudRuntime } from "../runtime.ts";
+ 
++import { openFileStore } from "../../apps/account-service/src/store.ts";
++import { runIdentityKeyOperation } from "./identity-keys/operations.ts";
++
+ const cleanup: Array<() => Promise<unknown>> = [];
+ afterEach(async () => {
++  vi.restoreAllMocks();
+   for (const close of cleanup.splice(0).reverse()) await close();
+ });
+ const hash = (value: string) =>
+   createHash("sha256").update(value).digest("hex");
+-async function fixture(enabled = true) {
++async function fixture(enabled: boolean | "persistent" = true) {
+   const directory = await mkdtemp(
+     path.join(os.tmpdir(), "olume-account-share-"),
+   );
+@@ -44,6 +48,12 @@
+     OLUME_GATEWAY_DEPLOYMENT_ID: "synthetic",
+   };
+   const config = readConfig(env);
++  const keyConfig = path.join(directory, "synthetic-keys.env");
++  if (enabled === "persistent") {
++    await writeFile(keyConfig, Object.entries(env).map(([key, value]) => key + "=" + JSON.stringify(value)).join("\n"), { mode: 0o600 });
++    openFileStore(config.dataDirectory, config.storageKey, config).close();
++    await runIdentityKeyOperation(["init", keyConfig]);
++  }
+   const keys = await generateKeyPair("RS256");
+   const identityCards = {
+     privateKey: keys.privateKey,
+@@ -78,7 +88,7 @@
+     createCloudRuntime({
+       config,
+       gateway,
+-      ...(enabled ? { identityCards } : {}),
++      ...(enabled === true ? { identityCards } : {}),
+       drainTimeoutMs: 50,
+     });
+   let runtime = await start(),
+@@ -195,8 +205,8 @@
+         },
+       }),
+     );
+-    await next(frames, "hello-ack");
+-    return { ws, frames };
++    const hello = await next(frames, "hello-ack");
++    return { ws, frames, hello };
+   };
+   return {
+     directory,
+@@ -208,6 +218,11 @@
+     api,
+     card,
+     connect,
++    async rotate() {
++      await runtime.close();
++      const result = await runIdentityKeyOperation(["rotate", keyConfig]);
++      runtime = await start(); await listen(); return result;
++    },
+     async restart() {
+       await runtime.close();
+       runtime = await start();
+@@ -489,3 +504,32 @@
+     ).toBe(400);
+   });
+ });
++
++
++describe("持久名片keyring真实HTTP/WS接线", () => {
++  it("Given 持久材料与真实HS256登录，Then 重启kid相同，轮换新kid且旧卡仍可验签", async () => {
++    const f = await fixture("persistent"), owner = await f.login("owner", "key-owner");
++    const first = await f.card(owner.accessToken, "share-link", "before"), kid = decodeProtectedHeader(first.card).kid;
++    expect(decodeProtectedHeader(owner.accessToken).alg).toBe("HS256");
++    const keys = await (await f.http("/.well-known/jwks.json")).json();
++    await f.restart(); expect(await (await f.http("/.well-known/jwks.json")).json()).toEqual(keys);
++    expect(decodeProtectedHeader((await f.card(owner.accessToken, "share-link", "restart")).card).kid).toBe(kid);
++    const rotated = await f.rotate(); expect(rotated).toMatchObject({ status: "ready", previousKeys: 1 });
++    const current = await f.card(owner.accessToken, "share-link", "after"), afterKeys = await (await f.http("/.well-known/jwks.json")).json();
++    expect(decodeProtectedHeader(current.card).kid).not.toBe(kid);
++    await expect(jwtVerify(first.card, createLocalJWKSet(afterKeys))).resolves.toBeDefined();
++    await expect(jwtVerify(current.card, createLocalJWKSet(afterKeys))).resolves.toBeDefined();
++    expect((await f.request("/api/me", owner.accessToken)).status).toBe(200);
++  });
++  it("Given 在线签名异常，Then HTTP/JWKS/分享拒绝且新WS不宣称分享能力，HS256仍有效", async () => {
++    const f = await fixture("persistent"), owner = await f.login("owner", "fault-owner");
++    vi.spyOn(crypto.subtle, "sign").mockRejectedValueOnce(Error("合成签名失败"));
++    const response = await f.request("/api/me/identity-card", owner.accessToken, { audience: "cindy-provider-share", purpose: "share-link", nonce: "fault" });
++    expect(response.status).toBe(503);
++    expect((await f.http("/.well-known/jwks.json")).status).toBe(503);
++    expect((await f.request("/api/device-link/provider-shares/links", owner.accessToken)).status).toBe(503);
++    const peer = await f.connect(owner.accessToken, owner.deviceId);
++    expect(peer.hello.payload).toMatchObject({ capabilities: [] }); peer.ws.close();
++    expect((await f.request("/api/me", owner.accessToken)).status).toBe(200);
++  });
++});
+diff --git a/services/device-link/identity-keys/operations.test.ts b/services/device-link/identity-keys/operations.test.ts
+new file mode 100644
+--- /dev/null
++++ b/services/device-link/identity-keys/operations.test.ts
+@@ -0,0 +1,77 @@
++import { afterEach, expect, it } from "vitest";
++import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import os from "node:os";
++import path from "node:path";
++import { readConfig } from "../../../apps/account-service/src/config.ts";
++import {
++  lockDirectory,
++  openFileStore,
++} from "../../../apps/account-service/src/store.ts";
++import { runIdentityKeyOperation } from "./operations.ts";
++const cleanups: Array<() => void> = [];
++afterEach(() => {
++  for (const close of cleanups.splice(0).reverse()) close();
++});
++function fixture() {
++  const root = mkdtempSync(path.join(os.tmpdir(), "olume-key-cli-"));
++  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
++  const env = {
++    OLUME_ACCOUNT_PUBLIC_URL: "http://127.0.0.1:8787",
++    OLUME_ACCOUNT_REGION: "cn",
++    OLUME_GATEWAY_MODE: "disabled",
++    OLUME_ACCOUNT_DATA_DIR: path.join(root, "data"),
++    OLUME_ACCOUNT_SIGNING_KEY: "11".repeat(32),
++    OLUME_ACCOUNT_STORAGE_KEY: "22".repeat(32),
++  };
++  const file = path.join(root, "cloud.env");
++  writeFileSync(
++    file,
++    Object.entries(env)
++      .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
++      .join("\n"),
++    { mode: 0o600 },
++  );
++  const config = readConfig(env);
++  openFileStore(config.dataDirectory, config.storageKey, config).close();
++  return { config, file };
++}
++it("Given 离线V5数据，When 初始化/重跑/轮换，Then key稳定、显式轮换且账户和配置逐字节不变", async () => {
++  const f = fixture(),
++    stateFile = path.join(f.config.dataDirectory, "state.enc");
++  const before = readFileSync(stateFile),
++    envBefore = readFileSync(f.file);
++  expect(await runIdentityKeyOperation(["check", f.file])).toEqual({
++    operation: "check",
++    status: "disabled",
++  });
++  await expect(runIdentityKeyOperation(["rotate", f.file])).rejects.toThrow(
++    "尚未初始化",
++  );
++  const initial = await runIdentityKeyOperation(["init", f.file]);
++  expect(initial.status).toBe("ready");
++  expect(await runIdentityKeyOperation(["init", f.file])).toEqual(initial);
++  const rotated = await runIdentityKeyOperation(["rotate", f.file]);
++  expect(rotated).toMatchObject({
++    status: "ready",
++    revision: 2,
++    previousKeys: 1,
++  });
++  if (rotated.status !== "ready" || initial.status !== "ready") throw Error("应已启用");
++  expect(rotated.kid).not.toBe(initial.kid);
++  expect(readFileSync(stateFile)).toEqual(before);
++  expect(readFileSync(f.file)).toEqual(envBefore);
++});
++it("Given 服务锁或不完整账户库，Then 拒绝离线命令且不清锁、不生成密钥", async () => {
++  const f = fixture(),
++    unlock = lockDirectory(f.config.dataDirectory);
++  try {
++    await expect(runIdentityKeyOperation(["init", f.file])).rejects.toThrow();
++  } finally {
++    unlock();
++  }
++  rmSync(path.join(f.config.dataDirectory, "state.enc"));
++  await expect(runIdentityKeyOperation(["init", f.file])).rejects.toThrow();
++  expect(
++    await runIdentityKeyOperation(["wrong", f.file]).catch(() => "invalid"),
++  ).toBe("invalid");
++});
+diff --git a/apps/account-service/scripts/build-release.mjs b/apps/account-service/scripts/build-release.mjs
+--- a/apps/account-service/scripts/build-release.mjs
++++ b/apps/account-service/scripts/build-release.mjs
+@@ -36,7 +36,7 @@
+     entryPoints: {
+       server: "apps/account-service/src/server.ts",
+       "operations-cli": "apps/account-service/src/operations-cli.ts",
+-      ...(cloud ? { "cloud-server": "services/server.ts" } : {}),
++      ...(cloud ? { "cloud-server": "services/server.ts", "identity-keys-cli": "services/device-link/identity-keys/cli.ts" } : {}),
+     },
+     outdir: source,
+     outExtension: { ".js": ".mjs" },
+@@ -118,6 +118,8 @@
+     path.join(output, "operations.mjs"),
+     'import "./apps/account-service/src/operations-cli.mjs";\n',
+   );
++  if (cloud) await writeFile(path.join(output, "identity-keys.mjs"),
++    'import "./apps/account-service/src/identity-keys-cli.mjs";\n');
+   const files = {};
+   async function hashTree(directory) {
+     // 源工作树可能允许同组写入；发布物统一为运行用户可读、非拥有者不可写。
+diff --git a/scripts/full-backup.mjs b/scripts/full-backup.mjs
+--- a/scripts/full-backup.mjs
++++ b/scripts/full-backup.mjs
+@@ -265,7 +265,7 @@
+   const files = record(manifest.files);
+   requireValue(manifest.name === 'olume-cloud' && manifest.nodeMajor === 22 &&
+     typeof manifest.version === 'string' && typeof manifest.sourceCommit === 'string', 'INVALID_RELEASE');
+-  for (const name of ['operations.mjs', 'apps/account-service/src/operations-cli.mjs', 'apps/account-service/src/cloud-server.mjs']) {
++  for (const name of ['operations.mjs', 'apps/account-service/src/operations-cli.mjs', 'apps/account-service/src/cloud-server.mjs', 'identity-keys.mjs', 'apps/account-service/src/identity-keys-cli.mjs']) {
+     const bytes = await readSmall(path.join(release, name), 64 * 1024 * 1024);
+     requireValue(createHash('sha256').update(bytes).digest('hex') === files[name], 'RELEASE_DIGEST_MISMATCH');
+   }
+@@ -363,6 +363,20 @@
+       requireValue(result.sessionsRevoked === true, 'REVOCATION_FAILED');
+     } else await fs.copyFile(snapshot, path.join(data, 'state.enc'), constants.COPYFILE_EXCL);
+     await accountOperation(release, ['check'], env);
++    // 在隔离副本验证keyring，源目录仍被全冷备锁保护，不让CLI争抢同一实例锁。
++    const keyNames = ['identity-card-keys.enc', 'identity-card-keys.required'];
++    const keyIndexes = keyNames.map(name => manifest.files.findIndex(entry => entry.path === 'data/' + name));
++    if (keyIndexes.some(index => index >= 0)) {
++      requireValue(keyIndexes.every(index => index >= 0), 'IDENTITY_KEYS_INCOMPLETE');
++      for (const [position, index] of keyIndexes.entries())
++        await decryptFile(payloadPath(backup, index), manifest.files[index], key, manifest.id, path.join(data, keyNames[position]));
++      const validationConfig = path.join(validation, 'identity.env');
++      await writePrivate(validationConfig, Object.entries(env).map(([name, value]) => name + '=' + JSON.stringify(value)).join('\n'));
++      const { stdout } = await execute(process.execPath, [path.join(release, 'identity-keys.mjs'), 'check', validationConfig], {
++        env: {}, timeout: 30000, maxBuffer: 65536,
++      });
++      requireValue(record(JSON.parse(stdout)).status === 'ready', 'IDENTITY_KEYS_INVALID');
++    }
+     if (revoke) await fs.rename(path.join(data, 'state.enc'), path.join(root, 'data/state.enc'));
+   } finally { await fs.rm(validation, { recursive: true, force: true }); }
+ }
+diff --git a/services/full-backup.test.ts b/services/full-backup.test.ts
+--- a/services/full-backup.test.ts
++++ b/services/full-backup.test.ts
+@@ -9,6 +9,9 @@
+ import os from 'node:os';
+ import path from 'node:path';
+ import WebSocket from 'ws';
++import { createLocalJWKSet, decodeProtectedHeader, jwtVerify } from 'jose';
++import { runIdentityKeyOperation } from './device-link/identity-keys/operations.ts';
++import { runOperation } from '../apps/account-service/src/operations.ts';
+ import { runFullBackup } from '../scripts/full-backup.mjs';
+ import { runBootstrapOperation } from '../apps/account-service/src/account-bootstrap.ts';
+ import { runAccountLifecycleOperation } from '../apps/account-service/src/account-lifecycle.ts';
+@@ -486,3 +489,47 @@
+   const { stdout } = await execute(process.execPath, [alias, 'verify', '--backup', f.backup, '--key-file', f.key]);
+   expect(JSON.parse(stdout)).toMatchObject({ status: 'ok', operation: 'verify' });
+ });
++
++
++test('名片keyring由独立发布CLI初始化，账户单文件恢复保留当前key，真实全冷备恢复保持公钥和kid', async () => {
++  const f = await fixture();
++  const init = await execute(process.execPath, [path.join(release, 'identity-keys.mjs'), 'init', f.config], { env: {}, timeout: 30000 });
++  expect(JSON.parse(init.stdout)).toMatchObject({ status: 'ready', revision: 1 });
++  const first = await serve(f.env), token = await first.login();
++  const issued = await (await first.request('/api/me/identity-card', token.accessToken, {
++    audience: 'cindy-provider-share', purpose: 'share-link', nonce: 'cold-key',
++  })).json();
++  const originalKeys = await (await first.http('/.well-known/jwks.json')).json();
++  await first.runtime.close();
++  const accountBackup = path.join(f.root, 'account-only.enc');
++  runOperation(['backup', accountBackup], f.env);
++  await runIdentityKeyOperation(['rotate', f.config]);
++  const keyFile = path.join(f.data, 'identity-card-keys.enc'), bytes = await fs.readFile(keyFile);
++  runOperation(['restore', accountBackup], f.env);
++  expect(await fs.readFile(keyFile)).toEqual(bytes);
++  await f.create(); expect(await f.verify()).toMatchObject({ status: 'ok' }); await f.restore();
++  const restoredConfig = path.join(f.target, 'config/account.env'), restoredEnv = parseEnv(await fs.readFile(restoredConfig, 'utf8'));
++  expect(await fs.readFile(path.join(f.target, 'data/identity-card-keys.enc'))).toEqual(bytes);
++  const restarted = await serve(restoredEnv), fresh = await restarted.login();
++  const keys = await (await restarted.http('/.well-known/jwks.json')).json();
++  expect(keys.keys).toHaveLength(2); expect(keys.keys).toContainEqual(originalKeys.keys[0]);
++  await expect(jwtVerify(issued.card, createLocalJWKSet(keys))).resolves.toBeDefined();
++  const card = await (await restarted.request('/api/me/identity-card', fresh.accessToken, {
++    audience: 'cindy-provider-share', purpose: 'share-link', nonce: 'restored-key',
++  })).json();
++  expect(decodeProtectedHeader(card.card).kid).toBe(keys.keys[0].kid);
++  expect(decodeProtectedHeader(fresh.accessToken).alg).toBe('HS256');
++  expect((await restarted.request('/api/me', token.accessToken)).status).toBe(401);
++  await restarted.runtime.close();
++  await expect(f.restore()).rejects.toThrow();
++});
++
++test('名片密文损坏或marker遗漏时，全冷备拒绝生成完成标记且释放源锁', async () => {
++  const f = await fixture(); await runIdentityKeyOperation(['init', f.config]);
++  const file = path.join(f.data, 'identity-card-keys.enc'), bytes = await fs.readFile(file), broken = Buffer.from(bytes);
++  broken[broken.length - 1] ^= 1; await fs.writeFile(file, broken, { mode: 0o600 });
++  await expect(f.create()).rejects.toThrow(); await missing(path.join(f.backup, 'COMPLETE')); await sourceUnlocked(f.data);
++  await fs.writeFile(file, bytes, { mode: 0o600 }); await fs.unlink(path.join(f.data, 'identity-card-keys.required'));
++  await expect(f.create(path.join(f.root, 'missing-marker-backup'))).rejects.toThrow('IDENTITY_KEYS_INCOMPLETE');
++  await sourceUnlocked(f.data);
++});
