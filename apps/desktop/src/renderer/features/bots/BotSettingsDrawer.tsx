@@ -27,12 +27,18 @@ export function BotSettingsDrawer() {
     (item) =>
       item.id === remoteMatch?.params.botId && item.deviceId === remoteMatch?.params.deviceId,
   );
+  // 群路由保持 /bots/groups/:id，避免通用匹配把 groups 误认成伙伴 ID。
+  const groupMatch = matchPath('/bots/groups/:groupId', location.pathname);
   const match =
-    matchPath('/bots/:botId/*', location.pathname) ?? matchPath('/bots/:botId', location.pathname);
+    remoteMatch || groupMatch
+      ? null
+      : (matchPath('/bots/:botId/*', location.pathname) ??
+        matchPath('/bots/:botId', location.pathname));
   const cloud = useCompanionCloud();
+  const settingsBotId = groupMatch ? searchParams.get('settingsBot') : null;
   const localBot = remoteMatch
     ? null
-    : (bots.find((candidate) => candidate.id === match?.params.botId) ?? null);
+    : (bots.find((candidate) => candidate.id === (settingsBotId ?? match?.params.botId)) ?? null);
   // A demoted copy (the companion runs on another computer) is read-only: edits here would never
   // reach the companion. Its settings live on the main computer (the banner on its task links there).
   const bot = localBot && cloud.demotedBotIds.includes(localBot.id) ? null : localBot;
@@ -85,9 +91,26 @@ export function BotSettingsDrawer() {
     };
   }, [blocker]);
 
+  const clearSettingsParams = () => {
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.delete('settings');
+        next.delete('settingsPage');
+        next.delete('settingsBot');
+        return next;
+      },
+      { replace: true },
+    );
+  };
   const performClose = (alreadyChecked = true) => {
     // These callers already passed BotSettings' async save/draft guard.
     allowNavigation.current = alreadyChecked;
+    // 从群内打开时保留底层群聊，关闭不能走暂停或归档伙伴的私聊重定向。
+    if (groupMatch) {
+      clearSettingsParams();
+      return;
+    }
     if (bot?.status === 'archived') {
       navigate('/bots', { replace: true });
       return;
@@ -98,15 +121,7 @@ export function BotSettingsDrawer() {
       navigate('/bots/list', { replace: true });
       return;
     }
-    setSearchParams(
-      (current) => {
-        const next = new URLSearchParams(current);
-        next.delete('settings');
-        next.delete('settingsPage');
-        return next;
-      },
-      { replace: true },
-    );
+    clearSettingsParams();
   };
 
   // Header, Escape and overlay dismissal take the same route guard as Back
@@ -143,6 +158,11 @@ export function BotSettingsDrawer() {
                 <X size={17} />
               </Dialog.Close>
             </header>
+            {groupMatch && bot ? (
+              <p className="shrink-0 border-b border-[var(--border-default)] px-5 py-3 text-12 leading-5 text-[var(--text-secondary)]">
+                {t('bots.groupChat.server.settings.capabilityScope', { name: bot.name })}
+              </p>
+            ) : null}
             {remoteBot ? (
               <RemoteBotSettings
                 key={`${remoteBot.deviceId}:${remoteBot.id}:${open}:${initialPage}`}
