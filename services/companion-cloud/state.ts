@@ -1,3 +1,6 @@
+import { readBotGroupQuoteCard } from "./upstream/botGroupQuote.ts";
+import { validateQuoteBody } from "./quotes.ts";
+
 export interface Actor {
   id: string;
   kind: "human" | "bot";
@@ -10,10 +13,10 @@ export interface Actor {
 }
 export interface Block {
   type: "text" | "media" | "card";
-  namespace?: "cindy.plan";
+  namespace?: "cindy.plan" | "cindy.quote";
   schemaRevision?: 1;
   fallback?: string;
-  data?: { planId: string };
+  data?: Record<string, unknown>;
   text?: string;
   mediaId?: string;
   caption?: string;
@@ -539,6 +542,14 @@ export function validateState(value: unknown): void {
             );
             if (block.type === "text") string(block.text);
             else if (block.type === "card") {
+              if (block.namespace === "cindy.quote") {
+                requireValue(readBotGroupQuoteCard(block));
+                string(block.fallback);
+                requireValue(
+                  block.fallback.length > 0 && block.fallback.length <= 4000,
+                );
+                continue;
+              }
               requireValue(
                 room.kind === "group" &&
                   message.authorId === human.id &&
@@ -552,6 +563,7 @@ export function validateState(value: unknown): void {
               if (block.caption !== undefined) string(block.caption);
             }
           }
+          validateQuoteBody(blocks as Block[]);
           requireValue(
             ["user", "import", "bot"].includes(String(message.origin)),
           );
@@ -610,7 +622,9 @@ export function validateState(value: unknown): void {
             requireValue(
               source.origin === "user" &&
                 !rows(source.content).some(
-                  (block) => record(block).type === "card",
+                  (block) =>
+                    record(block).type === "card" &&
+                    record(block).namespace !== "cindy.quote",
                 ),
             );
             requireValue(
@@ -664,7 +678,9 @@ export function validateState(value: unknown): void {
                     message !== undefined &&
                     message.authorId === human.id &&
                     !rows(message.content).some(
-                      (block) => record(block).type === "card",
+                      (block) =>
+                        record(block).type === "card" &&
+                        record(block).namespace !== "cindy.quote",
                     )
                   );
                 }),
@@ -680,7 +696,20 @@ export function validateState(value: unknown): void {
         for (const message of messages.values())
           for (const raw of rows(message.content)) {
             const block = record(raw);
-            if (block.type === "card") {
+            if (block.type === "card" && block.namespace === "cindy.quote") {
+              const quote = readBotGroupQuoteCard(block)!;
+              const source = messages.get(quote.messageId);
+              requireValue(
+                source &&
+                  BigInt(String(source.seq)) < BigInt(String(message.seq)) &&
+                  source.threadRootId === null &&
+                  source.origin !== "system" &&
+                  !rows(source.content).some(
+                    (b) => record(b).namespace === "cindy.plan",
+                  ),
+              );
+            }
+            if (block.type === "card" && block.namespace === "cindy.plan") {
               const planId = String(record(block.data).planId);
               requireValue(plans.has(planId) && !planCards.has(planId));
               planCards.add(planId);
