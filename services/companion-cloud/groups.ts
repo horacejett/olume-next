@@ -206,9 +206,9 @@ export function changeGroupMember(
     } else if (action === "unban") {
       requireValue(member.state === "banned", 409, "MEMBER_NOT_BANNED");
       member.state = "removed";
-    } else
-      member.state =
-        action === "leave" ? "left" : action === "ban" ? "banned" : "removed";
+    } else if (action === "leave") member.state = "left";
+    else if (action === "ban") member.state = "banned";
+    else member.state = "removed";
   }
   member.accessRevision++;
   if (member.state !== "joined" && r.organizer_id === id) r.organizer_id = null;

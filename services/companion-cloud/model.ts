@@ -243,39 +243,37 @@ export function createModel(
       r.kind === "direct"
         ? [o.human, actor(o, r.botId)]
         : r.members.map((m) => ownedActor(o, m.actorId));
-    return identities.map((a) => ({
-      ...a,
-      state: r.kind === "group" ? groupMember(r, a.id).state : "joined",
-      role:
-        r.kind === "group"
-          ? groupMember(r, a.id).role
-          : a.kind === "human"
-            ? "owner"
-            : "member",
-      displayName: a.name,
-      nickname: null,
-      ownerActorId: o.human.id,
-      ownerName: o.human.name,
-      guestAccess: "none",
-      accessRevision:
-        r.kind === "group" ? groupMember(r, a.id).accessRevision : 1,
-    }));
+    return identities.map((a) => {
+      const membership = r.kind === "group" ? groupMember(r, a.id) : undefined;
+      return {
+        ...a,
+        state: membership?.state ?? "joined",
+        role: membership?.role ?? (a.kind === "human" ? "owner" : "member"),
+        displayName: a.name,
+        nickname: null,
+        ownerActorId: o.human.id,
+        ownerName: o.human.name,
+        guestAccess: "none",
+        accessRevision: membership?.accessRevision ?? 1,
+      };
+    });
   }
   function roomView(o: Owner, r: Room) {
     const { messages: _m, executions: _e, ...stored } = r;
-    const view =
-      stored.kind === "direct"
-        ? (({ botId: _bot, ...value }) => value)(stored)
-        : (({ members: _members, rounds: _rounds, reads: _reads, ...value }) =>
-            value)(stored);
-    return {
-      ...view,
-      topic: r.kind === "group" ? r.topic : "",
-      description: r.kind === "group" ? r.description : "",
-      state: "joined",
-      head: String(o.seq),
-    };
+    const common = { state: "joined", head: String(o.seq) };
+    if (stored.kind === "direct") {
+      const { botId: _bot, ...view } = stored;
+      return { ...view, topic: "", description: "", ...common };
+    }
+    const {
+      members: _members,
+      rounds: _rounds,
+      reads: _reads,
+      ...view
+    } = stored;
+    return { ...view, ...common };
   }
+
   function page(r: Room, query: URLSearchParams) {
     requireValue(
       !query.has("threadRootId") &&

@@ -101,3 +101,5 @@ OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm exec vitest run 
 ### 本批验收行
 
 2026-11-02：`pnpm exec tsc -p tsconfig.json` 通过；带 `OLUME_CLIENT_SOURCE` 的伙伴服务全量 **9文件65项通过**，含16项群BDD和1项固定v121群消费者互操作。上游原 shared **2文件85项通过**。代码结构复核按 code-simplifier，仅涉及本次修改；可读性调整单独提交并重新运行上述伙伴回归，不扩展到其他服务。
+
+code-simplifier 后验收：成员DTO只查一次成员记录，room投影改用直接分支，撤权条件复用命名函数，接收人和成员终态去掉嵌套三元。未修改测试断言；类型检查与同一 **9文件65项** 回归再次通过，日志 `.codex-audit/groups-simplifier.log`。功能提交 `679b256f4` 与可读性整理分开，便于总控串行整合。
