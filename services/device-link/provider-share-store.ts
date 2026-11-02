@@ -19,11 +19,16 @@ import type {
 } from "../../packages/device-link-protocol/src/index.ts";
 import { parseTransportAck } from "../../packages/device-link/src/transport.ts";
 import { scrubProviderShareLabel } from "../../packages/device-link/src/providerShareCatalog.ts";
-import { deviceKey } from "./directory.ts";
+import { deviceKey, type DeviceDirectory } from "./directory.ts";
+import type {
+  ProviderDelegationInput,
+  ProviderDelegationAuthority,
+} from "./provider-delegations.ts";
+import { PROVIDER_SHARE_RELAY_CAPABILITY } from "../../packages/device-link-protocol/src/index.ts";
 import { record, text } from "./protocol.ts";
 
 import {
-  validateShareState,
+  loadShareState,
   type Share,
   type Member,
   type RequestRow,
@@ -31,6 +36,10 @@ import {
   type ShareDevice,
   type SharePerson,
 } from "./provider-share-state.ts";
+import {
+  readProviderAccountStatus,
+  type ReadProviderAccountStatus,
+} from "./provider-account-status.ts";
 export type { ShareDevice, SharePerson } from "./provider-share-state.ts";
 
 export interface ShareRoute {
@@ -90,7 +99,7 @@ function token(value: unknown): string {
 /** 单实例 JSON 事务：先 durable rename，再发布新内存视图。失败不返回成功。 */
 export class ProviderShareStore {
   private state: State = {
-    version: 1,
+    version: 2,
     shares: [],
     members: [],
     links: [],
@@ -102,7 +111,8 @@ export class ProviderShareStore {
   private lastMaintenance = 0;
   constructor(
     directory: string,
-    private readonly now: () => number = Date.now,
+    private readonly now: () => number,
+    private readonly readAccountStatus: ReadProviderAccountStatus,
   ) {
     if (!path.isAbsolute(directory)) throw Error("分享目录须为绝对路径");
     mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -111,9 +121,8 @@ export class ProviderShareStore {
       if (statSync(this.filename).size > 8 * 1024 * 1024)
         throw Error("分享配置超过容量");
       const value: unknown = JSON.parse(readFileSync(this.filename, "utf8"));
-      if (!validateShareState(value)) throw Error("分享配置损坏");
-      this.state = value;
-      this.saved = JSON.stringify(value);
+      this.state = loadShareState(value);
+      this.saved = JSON.stringify(this.state);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
@@ -121,6 +130,7 @@ export class ProviderShareStore {
   private transaction<T>(action: (state: State) => T): T {
     if (this.stopped) throw new ProviderShareError("CONFLICT");
     const state = structuredClone(this.state);
+    this.invalidateAccounts(state);
     this.expire(state);
     const result = action(state),
       bytes = JSON.stringify(state);
@@ -166,6 +176,58 @@ export class ProviderShareStore {
       }
     }
     return result;
+  }
+  private generation(
+    ownerId: string,
+    region: CloudPrincipal["region"],
+  ): string | null {
+    const current = readProviderAccountStatus(this.readAccountStatus, {
+      ownerId,
+      region,
+    });
+    return current?.active ? current.generation : null;
+  }
+  private currentOwner(
+    row: { ownerId: string; ownerGeneration: string | null },
+    region: CloudPrincipal["region"],
+  ): boolean {
+    return (
+      row.ownerGeneration !== null &&
+      this.generation(row.ownerId, region) === row.ownerGeneration
+    );
+  }
+  private currentShare(share: Share): boolean {
+    return share.active && this.currentOwner(share, share.region);
+  }
+  private currentMember(member: Member): boolean {
+    return this.currentOwner(member, member.person.region);
+  }
+  private invalidateAccounts(state: State): void {
+    for (const share of state.shares)
+      if (share.active && !this.currentShare(share)) {
+        share.active = false;
+        share.version = randomUUID();
+      }
+    for (const member of state.members)
+      if (
+        ["active", "paused"].includes(member.status) &&
+        !this.currentMember(member)
+      ) {
+        member.status = "removed";
+        member.version = randomUUID();
+        member.devices = [];
+      }
+    for (const request of state.requests)
+      if (
+        request.status === "pending" &&
+        !this.currentOwner(request, request.person.region)
+      ) {
+        request.status = "expired";
+        request.endedAt = this.now();
+        const link = state.links.find((row) => row.linkId === request.linkId)!;
+        link.status = "expired";
+        link.endedAt = this.now();
+      }
   }
   private expire(state: State): void {
     const now = this.now(),
@@ -224,6 +286,8 @@ export class ProviderShareStore {
   ): unknown {
     return this.transaction((state) => {
       const now = this.now();
+      const ownerGeneration = this.generation(actor.ownerId, actor.region);
+      if (!ownerGeneration) throw new ProviderShareError("NOT_FOUND");
       const own = (s: Share) =>
         s.active &&
         s.region === actor.region &&
@@ -329,6 +393,7 @@ export class ProviderShareStore {
           )
             throw new ProviderShareError("RATE_LIMITED");
           s = {
+            ownerGeneration,
             shareId: randomUUID(),
             ownerId: actor.ownerId,
             region: actor.region,
@@ -410,6 +475,7 @@ export class ProviderShareStore {
         if (!person)
           throw new ProviderShareError("PROVIDER_SHARE_IDENTITY_INVALID");
         const r: RequestRow = {
+          ownerGeneration,
           requestId: randomUUID(),
           shareId: s.shareId,
           linkId: link.linkId,
@@ -433,7 +499,12 @@ export class ProviderShareStore {
       if (requestMatch) {
         const r = state.requests.find((r) => r.requestId === requestMatch[1]),
           action = requestMatch[2];
-        if (!r || r.person.region !== actor.region)
+        if (
+          !r ||
+          r.person.region !== actor.region ||
+          !this.currentOwner(r, r.person.region) ||
+          !findShare(r.shareId)?.active
+        )
           throw new ProviderShareError("NOT_FOUND");
         if (method === "GET" && !action && r.ownerId === actor.ownerId)
           return requestView(r);
@@ -463,6 +534,7 @@ export class ProviderShareStore {
           );
           if (!m) {
             m = {
+              ownerGeneration: r.ownerGeneration,
               memberId: randomUUID(),
               shareId: r.shareId,
               ownerId: r.ownerId,
@@ -474,6 +546,7 @@ export class ProviderShareStore {
             };
             state.members.push(m);
           } else if (["removed", "left"].includes(m.status)) {
+            m.ownerGeneration = r.ownerGeneration;
             m.status = "active";
             m.joinedAt = Math.max(now, m.joinedAt + 1);
             m.version = randomUUID();
@@ -529,28 +602,134 @@ export class ProviderShareStore {
     });
   }
 
+  delegationAuthority(
+    request: Readonly<ProviderDelegationInput>,
+    directory: Pick<DeviceDirectory, "get">,
+  ): ProviderDelegationAuthority | null {
+    if (this.stopped) return null;
+    const share = this.state.shares.find(
+      (s) => s.shareId === request.shareId && this.currentShare(s),
+    );
+    const member = this.state.members.find(
+      (m) =>
+        m.shareId === request.shareId &&
+        m.memberId === request.memberId &&
+        m.status === "active" &&
+        this.currentMember(m),
+    );
+    if (!share || !member || !member.devices.includes(request.guestDeviceId))
+      return null;
+    const device = (ownerId: string, deviceId: string, guest = false) => {
+      const row = directory.get({ ownerId, region: share.region, deviceId });
+      if (!row?.authorization) return null;
+      return {
+        ownerId,
+        region: share.region,
+        deviceId,
+        ...row.authorization,
+        authorized:
+          !!row.hello.capabilities?.includes(PROVIDER_SHARE_RELAY_CAPABILITY) &&
+          (guest || row.hello.remoteControlEnabled),
+      };
+    };
+    const host = device(share.ownerId, share.hostDeviceId),
+      guest = device(member.ownerId, request.guestDeviceId, true),
+      executor = device(share.ownerId, request.executorDeviceId);
+    if (!host || !guest || !executor) return null;
+    return {
+      shareId: share.shareId,
+      memberId: member.memberId,
+      joinedAt: iso(member.joinedAt),
+      accessVersion: share.version + ":" + member.version,
+      active: true,
+      host,
+      guest,
+      executor,
+    };
+  }
+
+  /** 只从权威成员关系推导G/M，HTTP/WS发送者不能自报owner或member归属。 */
+  delegatedInput(
+    actor: CloudPrincipal,
+    frame: Envelope,
+  ): ProviderDelegationInput | null {
+    if (this.stopped || !frame.providerShare || !frame.dst) return null;
+    const scope = frame.providerShare,
+      share = this.state.shares.find(
+        (s) =>
+          s.shareId === scope.shareId &&
+          this.currentShare(s) &&
+          s.region === actor.region,
+      );
+    if (!share) return null;
+    if (scope.target.role === "host") {
+      const member = this.state.members.find(
+        (m) =>
+          m.shareId === share.shareId &&
+          m.ownerId === actor.ownerId &&
+          m.status === "active" &&
+          this.currentMember(m),
+      );
+      if (
+        !member ||
+        frame.dst === share.hostDeviceId ||
+        !member.devices.includes(actor.deviceId)
+      )
+        return null;
+      return {
+        shareId: share.shareId,
+        memberId: member.memberId,
+        guestDeviceId: actor.deviceId,
+        executorDeviceId: frame.dst,
+      };
+    }
+    const memberId = scope.target.memberId;
+    const member = this.state.members.find(
+      (m) =>
+        m.shareId === share.shareId &&
+        m.memberId === memberId &&
+        m.status === "active" &&
+        this.currentMember(m),
+    );
+    if (
+      actor.ownerId !== share.ownerId ||
+      actor.deviceId === share.hostDeviceId ||
+      !member ||
+      !member.devices.includes(frame.dst)
+    )
+      return null;
+    return {
+      shareId: share.shareId,
+      memberId: member.memberId,
+      guestDeviceId: frame.dst,
+      executorDeviceId: actor.deviceId,
+    };
+  }
+
   route(
     actor: CloudPrincipal,
     frame: Envelope,
     register = false,
+    directSignal = false,
   ): ShareRoute | null {
     if (this.stopped || !frame.providerShare || !frame.dst) return null;
     const scope = frame.providerShare,
       s = this.state.shares.find((s) => s.shareId === scope.shareId);
-    if (!s?.active || s.region !== actor.region) return null;
+    if (!s || !this.currentShare(s) || s.region !== actor.region) return null;
     if (scope.target.role === "host") {
       const m = this.state.members.find(
         (m) =>
           m.shareId === s.shareId &&
           m.ownerId === actor.ownerId &&
-          m.status === "active",
+          m.status === "active" &&
+          this.currentMember(m),
       );
       if (
         !m ||
         actor.ownerId === s.ownerId ||
         frame.dst !== s.hostDeviceId ||
         !["link-open", "link-close", "invoke", "push"].includes(frame.kind) ||
-        (frame.kind === "push" && !parseTransportAck(frame))
+        (frame.kind === "push" && !parseTransportAck(frame) && !directSignal)
       )
         return null;
       if (!m.devices.includes(actor.deviceId)) {
@@ -588,6 +767,7 @@ export class ProviderShareStore {
           deviceId: s.hostDeviceId,
         }) ||
       !m ||
+      !this.currentMember(m) ||
       !m.devices.includes(frame.dst) ||
       !["link-accept", "link-close", "invoke-result", "push"].includes(
         frame.kind,

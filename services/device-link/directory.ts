@@ -22,6 +22,8 @@ export interface DeviceRecord {
   hello: HelloPayload;
   manualName: string | null;
   lastSeenAt: number;
+  /** 当前认证登记；旧v1记录须重新hello后才能参与委派。 */
+  authorization?: { generation: string; sessionId: string };
 }
 export function ownerKey(
   principal: Pick<CloudPrincipal, "ownerId" | "region">,
@@ -59,7 +61,7 @@ export class DeviceDirectory {
     const saved: unknown = JSON.parse(source);
     if (
       !record(saved) ||
-      saved.version !== 1 ||
+      (saved.version !== 1 && saved.version !== 2) ||
       !Array.isArray(saved.devices) ||
       saved.devices.length > 10_000
     )
@@ -77,6 +79,19 @@ export class DeviceDirectory {
         throw new Error("设备目录损坏");
       const hello = parseHello(value.hello, value.deviceId);
       if (!hello) throw new Error("设备目录损坏");
+      let authorization: DeviceRecord["authorization"];
+      if (saved.version === 2 && value.authorization !== undefined) {
+        if (
+          !record(value.authorization) ||
+          !text(value.authorization.generation) ||
+          !text(value.authorization.sessionId)
+        )
+          throw new Error("设备登记代次损坏");
+        authorization = {
+          generation: value.authorization.generation,
+          sessionId: value.authorization.sessionId,
+        };
+      }
       const row = {
         ownerId: value.ownerId,
         region: value.region as CloudPrincipal["region"],
@@ -84,6 +99,7 @@ export class DeviceDirectory {
         hello,
         manualName: value.manualName as string | null,
         lastSeenAt: value.lastSeenAt,
+        ...(authorization ? { authorization } : {}),
       };
       if (this.rows.has(deviceKey(row))) throw new Error("设备目录存在重复项");
       this.rows.set(deviceKey(row), row);
@@ -94,8 +110,24 @@ export class DeviceDirectory {
       (row) => ownerKey(row) === ownerKey(principal),
     );
   }
-  get(principal: CloudPrincipal): DeviceRecord | undefined {
+  get(
+    principal: Pick<CloudPrincipal, "ownerId" | "region" | "deviceId">,
+  ): DeviceRecord | undefined {
     return this.rows.get(deviceKey(principal));
+  }
+  authorization(
+    principal: CloudPrincipal,
+    hello: HelloPayload,
+  ): NonNullable<DeviceRecord["authorization"]> {
+    const row = this.get(principal),
+      previous = row?.authorization;
+    const capabilities = (value: HelloPayload) =>
+      JSON.stringify([...new Set(value.capabilities ?? [])].sort());
+    return previous?.sessionId === principal.sessionId &&
+      row?.hello.remoteControlEnabled === hello.remoteControlEnabled &&
+      capabilities(row.hello) === capabilities(hello)
+      ? previous
+      : { generation: randomUUID(), sessionId: principal.sessionId };
   }
   remove(principal: CloudPrincipal): void {
     const key = deviceKey(principal);
@@ -133,7 +165,7 @@ export class DeviceDirectory {
     const temporary = `${this.filename}.${randomUUID()}.tmp`;
     try {
       const bytes = JSON.stringify({
-        version: 1,
+        version: 2,
         devices: [...this.rows.values()],
       });
       if (Buffer.byteLength(bytes) > 8 * 1024 * 1024)

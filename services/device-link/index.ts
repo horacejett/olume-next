@@ -15,6 +15,7 @@ import {
   WS_MAX_PAYLOAD_BYTES,
   SERVER_CAPABILITY_NOTIFY,
   PROVIDER_SHARE_RELAY_CAPABILITY,
+  PROVIDER_SHARE_DIRECT_SIGNAL_CAPABILITY,
   parseProviderShareScope,
   type Envelope,
   type PresenceSnapshot,
@@ -48,6 +49,7 @@ import {
   type ProviderSharingOptions,
 } from "./provider-sharing.ts";
 import { ProviderShareError } from "./provider-share-store.ts";
+import { providerDirectRoute } from "./provider-direct.ts";
 
 const PREFIX = "/api/device-link";
 const MAX_QUEUE_BYTES = 8 * 1024 * 1024;
@@ -141,12 +143,27 @@ async function readBody(
 
 /** 可组合的 HTTP/WS 模块；宿主持有端口、TLS、账户实现与总关闭顺序。 */
 export function createDeviceLinkService(options: DeviceLinkOptions) {
+  if (options.providerDelegations && options.providerSharing?.direct)
+    throw Error("分享委派不能配置两个权威来源");
+  const directory = new DeviceDirectory(options.dataDirectory);
   const sharing = options.providerSharing
     ? new ProviderSharing(options.dataDirectory, options.providerSharing)
     : undefined;
-  const delegations = options.providerDelegations
-    ? new ProviderDelegations(options.providerDelegations)
-    : undefined;
+  const integratedDirect = sharing && options.providerSharing?.direct;
+  let delegations: ProviderDelegations | undefined;
+  if (integratedDirect) {
+    delegations = new ProviderDelegations({
+      readAuthority: input => sharing.store.delegationAuthority(input, directory),
+      isSessionActive: integratedDirect.isSessionActive,
+      now: options.providerSharing?.now,
+    });
+  } else if (options.providerDelegations) {
+    delegations = new ProviderDelegations(options.providerDelegations);
+  }
+  const shareRoute = (actor: CloudPrincipal, frame: Envelope, register = false) => {
+    if (!sharing) return null;
+    return providerDirectRoute(sharing.store, integratedDirect ? delegations : undefined, actor, frame, register);
+  };
   const issueTurnCredentials = createTurnCredentialIssuer(options.turn);
   const media = options.media
     ? new AccountMedia(
@@ -155,7 +172,6 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
         authenticate,
       )
     : undefined;
-  const directory = new DeviceDirectory(options.dataDirectory);
   const push = createDevicePush(options.dataDirectory, options.push);
   const sockets = new Set<Connection>();
   const routes = new Map<string, Connection>();
@@ -374,6 +390,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
         region: connection.principal.region,
         deviceId: connection.principal.deviceId,
         hello,
+        authorization: directory.authorization(connection.principal, hello),
         manualName: directory.get(connection.principal)?.manualName ?? null,
         lastSeenAt: Date.now(),
       };
@@ -394,19 +411,20 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
           capabilities: [
             ...(push ? [SERVER_CAPABILITY_NOTIFY] : []),
             ...(sharing ? [PROVIDER_SHARE_RELAY_CAPABILITY] : []),
+            ...(integratedDirect ? [PROVIDER_SHARE_DIRECT_SIGNAL_CAPABILITY] : []),
           ],
         },
       });
       broadcast(row, true);
     } else if (frame.providerShare && sharing) {
-      const route = sharing.store.route(connection.principal, frame);
+      const route = shareRoute(connection.principal, frame);
       const destination = route && routes.get(deviceKey(route.destination));
       if (!route || !destination || !(await current(destination))) {
         relayError(connection, "DEVICE_OFFLINE", frame);
         return;
       }
       if (!(await current(connection))) return;
-      const fresh = sharing.store.route(connection.principal, frame);
+      const fresh = shareRoute(connection.principal, frame);
       if (
         !fresh || fresh.version !== route.version ||
         routes.get(deviceKey(destination.principal)) !== destination ||
@@ -431,7 +449,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
         return;
       }
       // 鉴权 await 后重新读取成员代次，登记与投递间无 await；不能把 scope 降格成同账号连接。
-      const committed = sharing.store.route(connection.principal, frame, true);
+      const committed = shareRoute(connection.principal, frame, true);
       if (!committed || !send(destination, { ...frame, src: connection.principal.deviceId, providerShare: committed.scope }))
         relayError(connection, "DEVICE_OFFLINE", frame);
     } else if (frame.kind === "ping") {
@@ -451,6 +469,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
         hello: { ...connection.row!.hello, ...patch },
         lastSeenAt: Date.now(),
       };
+      row.authorization = directory.authorization(connection.principal, row.hello);
       directory.save(row);
       connection.row = row;
       broadcast(row, true);
