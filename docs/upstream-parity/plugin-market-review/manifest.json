@@ -1,0 +1,70 @@
+{
+  "upstreamCommit": "727afb1ad6902176e2ec55254154b900c489a998",
+  "before": {
+    "capturedAt": "2026-11-02T18:17:22.059877+00:00",
+    "head": "00fdcd5cbbab25e36b80343bffd27872e048ebcb",
+    "files": [
+      {
+        "path": "services/plugin-market/model.ts",
+        "sha256": "72219bec3ab283ca85071c95ac5ef3431a535960df5fd8ffe8793269a92abe0f"
+      },
+      {
+        "path": "services/plugin-market/objects.ts",
+        "sha256": "47782e0d3db5b49bf4330e9b5e4be155417b4f77ff3e12b48ece17f9a82acefd"
+      },
+      {
+        "path": "services/plugin-market/review-cli.ts",
+        "sha256": "69a50d6b54382544a4cdf475ac32ba829390ec02fb44feb987751697421e1a76"
+      },
+      {
+        "path": "services/plugin-market/review-control.ts",
+        "sha256": "3ea55bca5cad0a0af7af4b526acdbf9361b1a42ffb5a5e2996f4322878f094fb"
+      },
+      {
+        "path": "services/plugin-market/state.ts",
+        "sha256": "dfa24bcebab30cc4cbc12c11e320893e7131042eee0b71347d901f8e4ff6269d"
+      },
+      {
+        "path": "services/plugin-market/store.ts",
+        "sha256": "e17826e87fbaace1cc846ed011361f029fa56bf8d8f1eb14c4dba937a9f839a4"
+      }
+    ]
+  },
+  "after": {
+    "capturedAt": "2026-11-02T18:27:01.472764+00:00",
+    "head": "00fdcd5cbbab25e36b80343bffd27872e048ebcb",
+    "files": [
+      {
+        "path": "services/plugin-market/model.ts",
+        "sha256": "911ccb474c550cb1030ae16e458863a2052f3023af9046e2f3509c540e630310"
+      },
+      {
+        "path": "services/plugin-market/objects.ts",
+        "sha256": "cd3ec5d17a1e2e684b6664d632146831b78cb4e656672f8769013d69148eecc7"
+      },
+      {
+        "path": "services/plugin-market/review-cli.ts",
+        "sha256": "69a50d6b54382544a4cdf475ac32ba829390ec02fb44feb987751697421e1a76"
+      },
+      {
+        "path": "services/plugin-market/review-control.ts",
+        "sha256": "3ea55bca5cad0a0af7af4b526acdbf9361b1a42ffb5a5e2996f4322878f094fb"
+      },
+      {
+        "path": "services/plugin-market/state.ts",
+        "sha256": "0191906b7b46ef2a7d1ded5bcbd122fd0e735a1d33f2876f80f4ef1b41c137c2"
+      },
+      {
+        "path": "services/plugin-market/store.ts",
+        "sha256": "9450f4af8e072dc8e45e975b0956305e9f99925ff8f4941664695d9a15d67fd6"
+      }
+    ]
+  },
+  "red": {
+    "failed": 2,
+    "passed": 3
+  },
+  "fixedServiceTests": 29,
+  "fixedIndependentTests": 7,
+  "productionValidated": false
+}
