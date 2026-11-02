@@ -74,3 +74,9 @@ python3 -I deploy/alicloud/test_olume_market_admin.py
 最终日志 `.codex-audit/market-admin/tests-final.log`：20 tests / OK；测试 bundle 来自 review-control/CLI 的上述固定散列。根合入后可将 build 输入直接换为正式 `services/plugin-market/review-cli.ts` 和 `deploy/alicloud/olume-market-admin-test-server.ts`，用最终 release 的 bundle 再验。code-simplifier 有限复核保留纯输入映射、发布核验、主机核验、子进程执行与输出投影分工；沿用账户 helper 的明确校验方式，不抽出共享模块影响已安装的账户入口。没有通用 shell 或新依赖。
 
 当前 root CLI bundle 路径和最终发布 SHA 尚未生成，因此不填造可用批准记录，不生成可直接执行的生产 installer。最终管理员安装将与根 Nginx 精确 `/api/plugin-uploads` 限额候选一起审阅。安装脚本如需 shell，所有安全 guard 必须单独检查并立即失败，不用 `test A && test B` 依赖 `set -e`。
+
+## Ubuntu umask 002 的合成权限修正
+
+根报告云25最终 bundle 的 Ubuntu 检查为 19/20，`test_root_approval_pins_manifest_and_installed_cli_not_self_reported_hash` 在读取合成 manifest 时被 `FILE_NOT_APPROVED` 拒绝。A 在 macOS 显式设置 `umask(0o002)` 后复现同一失败；原因是测试写入的 entry/bundle/installed CLI/manifest 继承了组写权限。仅为这四个合成文件显式设置 0600，批准记录仍为原有 0640，生产 wrapper 与 sudoers 未修改。code-simplifier 复核保持直接的两处 chmod，不增加权限绕过或通用 fixture 框架。
+
+同一 umask 002 下，本地实际 Node 22.22.3、CLI/control socket 的完整 20/20 通过、零跳过。证据：`.codex-audit/market-admin/umask-002-before.log` 与 `umask-002-after.log`。本次 A 未在 Ubuntu 重跑；该平台的最终 bundle 复验仍由根完成。
