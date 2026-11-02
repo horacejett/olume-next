@@ -23,3 +23,10 @@ export function createCloudRevokeDeviceSessions(
 ): ReturnType<typeof createSessions>["revokeDeviceSessions"] {
   return sessions.revokeDeviceSessions;
 }
+
+/** 与 CloudReadAccountProfile 同形；只返回当前公开字段，不向伙伴模块交付账户库。 */
+export function createCloudReadAccountProfile(
+  sessions: Pick<ReturnType<typeof createSessions>, "readAccountProfile">,
+): ReturnType<typeof createSessions>["readAccountProfile"] {
+  return sessions.readAccountProfile;
+}

@@ -3,6 +3,14 @@ import type { ListModelsResponseV5 } from "@cindy/model-providers";
 
 export type Region = "cn" | "global";
 
+/** 只读公开资料；同形兼容总控的 CloudAccountProfile，不包含 membership 或认证秘密。 */
+export interface AccountPublicProfile {
+  ownerId: string;
+  region: Region;
+  displayName: string;
+  avatarUrl: string | null;
+}
+
 /** 网关边界只在服务端流转，永远不作为客户端响应体。 */
 export interface GatewayAccount {
   id: number;
