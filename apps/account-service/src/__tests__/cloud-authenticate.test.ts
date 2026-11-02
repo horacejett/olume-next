@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { SignJWT, decodeJwt } from "jose";
 import { createSessions } from "../sessions.ts";
 import { createStateStore } from "../store.ts";
-import { createCloudAuthenticate, createCloudRevokeDeviceSessions } from "../cloud-authenticate.ts";
+import { createCloudAuthenticate, createCloudRevokeDeviceSessions, createCloudReadAccountAuthorization } from "../cloud-authenticate.ts";
+import { changeAccountStatus } from "../account-status.ts";
 import type { ServiceState } from "../contracts.ts";
 
 // unit：业务模块的新 DI 边界，真实签名/生产会话校验。既有 HTTP 测试不验证最小 principal
@@ -26,6 +27,43 @@ async function setup(persist?: (state: ServiceState) => void) {
 }
 
 describe("云业务统一身份验证", () => {
+  it("持久授权只读账户状态代次，不因会话退出失效，也不暴露账户或凭据", async () => {
+    const app = await setup();
+    const read = createCloudReadAccountAuthorization(app.sessions);
+    const identity = { ownerId: app.ownerId, region: "global" as const };
+    expect(read(identity)).toEqual({ active: true, generation: app.now });
+    await app.sessions.revoke(app.sessionId);
+    expect(read(identity)).toEqual({ active: true, generation: app.now });
+    expect(read({ ...identity, region: "cn" })).toBeNull();
+    for (const ownerId of ["unknown", "__proto__", "constructor"])
+      expect(read({ ...identity, ownerId })).toBeNull();
+    const result = read(identity)!;
+    result.active = false;
+    expect(read(identity)?.active).toBe(true);
+    await app.store.transaction((state) => changeAccountStatus(state, app.ownerId, "disabled", app.now));
+    expect(read(identity)).toEqual({ active: false, generation: app.now + 1 });
+    await app.store.transaction((state) => changeAccountStatus(state, app.ownerId, "active", app.now - 100));
+    expect(read(identity)).toEqual({ active: true, generation: app.now + 2 });
+    const restarted = createSessions({ store: createStateStore(app.store.read()), signingKey: new Uint8Array(32),
+      issuer: "https://account.example.invalid", region: "global" });
+    expect(createCloudReadAccountAuthorization(restarted)(identity)).toEqual(read(identity));
+  });
+
+  it("账户代次溢出或非法时间拒绝整次事务，不部分停用或撤销会话", async () => {
+    const app = await setup();
+    for (const now of [NaN, Infinity, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      const before = app.store.read();
+      await expect(app.store.transaction((state) => changeAccountStatus(state, app.ownerId, "disabled", now)))
+        .rejects.toMatchObject({ code: "INVALID_ACCOUNT_STATUS_GENERATION" });
+      expect(app.store.read()).toEqual(before);
+    }
+    await app.store.transaction((state) => { state.accounts[app.ownerId].statusChangedAt = Number.MAX_SAFE_INTEGER; });
+    const before = app.store.read();
+    await expect(app.store.transaction((state) => changeAccountStatus(state, app.ownerId, "disabled", app.now)))
+      .rejects.toMatchObject({ code: "INVALID_ACCOUNT_STATUS_GENERATION" });
+    expect(app.store.read()).toEqual(before);
+  });
+
   it("只返回固定 owner/region/session/device 与较早到期时间，模型连接不作为身份", async () => {
     const app = await setup();
     const principal = await app.authenticate(app.tokens.accessToken);

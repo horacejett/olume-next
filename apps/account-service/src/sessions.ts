@@ -6,7 +6,7 @@ import {
 } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 import type { AuthTokenPair } from "@cindy/auth-client";
-import type { CloudPrincipal } from "../../../services/cloud-contract.ts";
+import type { CloudAccountAuthorization, CloudPrincipal } from "../../../services/cloud-contract.ts";
 import {
   ServiceError,
   type AccountRecord,
@@ -119,6 +119,16 @@ export function createSessions(options: {
   }
 
   return {
+    /** 最小只读视图；持久分享不能用旧登录会话代替账户状态检查。 */
+    readAccountAuthorization(
+      identity: Pick<CloudPrincipal, "ownerId" | "region">,
+    ): CloudAccountAuthorization | null {
+      if (identity.region !== options.region) return null;
+      const { accounts } = store.read();
+      const account = Object.hasOwn(accounts, identity.ownerId) ? accounts[identity.ownerId] : undefined;
+      if (!account || account.region !== identity.region || !Number.isSafeInteger(account.statusChangedAt)) return null;
+      return { active: account.status === "active", generation: account.statusChangedAt };
+    },
     /** 供加密推送注册表逐次复核；使用持久会话期限，不沿用注册时的 JWT 到期时间。 */
     async isSessionActive(
       identity: Pick<CloudPrincipal, "ownerId" | "region" | "deviceId" | "sessionId">,

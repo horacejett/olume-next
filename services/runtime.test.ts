@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'vitest';
 import { once } from 'node:events';
+import { Readable } from 'node:stream';
 import { mkdtemp, rm, mkdir, writeFile, access } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +11,7 @@ import { CindyAuthClient } from '../packages/auth-client/src/index.ts';
 import { readConfig } from '../apps/account-service/src/config.ts';
 import type { GatewayAdapter } from '../apps/account-service/src/contracts.ts';
 import { digest } from '../apps/account-service/src/sessions.ts';
+import { runAccountLifecycleOperation } from '../apps/account-service/src/account-lifecycle.ts';
 import { createCloudRuntime, type CloudRuntimeOptions } from './runtime.ts';
 
 // 集成：用真实 PKCE/JWT/账户存储走同一端口，防止模块各自通过却未接入同一身份。
@@ -20,7 +22,7 @@ async function fixture(directory?: string, trustLoopbackProxy = false, turnConfi
   push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint'> = {}) {
   const root = directory ?? await mkdtemp(path.join(os.tmpdir(), 'olume-cloud-integration-'));
   if (!directory) cleanup.push(() => rm(root, { recursive: true, force: true }));
-  const config = readConfig({
+  const env = {
     OLUME_ACCOUNT_PUBLIC_URL: 'http://127.0.0.1:8787',
     OLUME_ACCOUNT_DATA_DIR: root,
     OLUME_ACCOUNT_REGION: 'cn',
@@ -29,7 +31,8 @@ async function fixture(directory?: string, trustLoopbackProxy = false, turnConfi
     OLUME_ACCOUNT_STORAGE_KEY: '22'.repeat(32),
     OLUME_GATEWAY_URL: 'https://synthetic.invalid',
     OLUME_GATEWAY_DEPLOYMENT_ID: 'synthetic',
-  });
+  };
+  const config = readConfig(env);
   const unexpected = async (): Promise<never> => { throw new Error('禁止合成网关外调用'); };
   const gateway: GatewayAdapter = {
     async login(username, password) {
@@ -80,8 +83,58 @@ async function fixture(directory?: string, trustLoopbackProxy = false, turnConfi
     if (!('accessToken' in result)) throw new Error('合成个人账户不应要求选择组织');
     return result;
   }
-  return { runtime, root, base, http, request, login, config, gateway };
+  return { runtime, root, base, http, request, login, config, gateway, env };
 }
+
+test('真实账户停用恢复和服务重启后，旧群邀请不复活，新邀请仍可明确接受', async () => {
+  const first = await fixture();
+  const alice = await first.login('alice', 'invite-desktop');
+  const bob = await first.login('bob', 'invite-phone');
+  const bot = await (await first.request('/v1/actors', alice.accessToken, {
+    operationId: 'invite-bot', kind: 'bot', externalId: 'invite-bot', name: '合成伙伴',
+  })).json();
+  const group = await (await first.request('/v1/conversations', alice.accessToken, {
+    operationId: 'invite-group', kind: 'group', name: '真实账户邀请', participants: [bot.id],
+  })).json();
+  const route = `/v1/conversations/${group.id}/invite-links`;
+  const created = await first.request(route, alice.accessToken, { operationId: 'invite-create' });
+  expect(created.status).toBe(200);
+  const invite = await created.json();
+  expect((await first.request('/v1/invite-links/preview', bob.accessToken, { token: invite.token })).status).toBe(200);
+  expect((await first.request(`/v1/conversations/${group.id}/snapshot`, bob.accessToken)).status).toBe(404);
+  const profile = await (await first.request('/v1/me', alice.accessToken)).json();
+  const accountId = profile.actor.externalId;
+  expect(typeof accountId).toBe('string');
+  await first.runtime.close();
+  const maintenance = path.join(first.root, 'synthetic-maintenance.env');
+  await writeFile(maintenance, Object.entries(first.env).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join('\n'), { mode: 0o600 });
+  const change = (command: string) => runAccountLifecycleOperation([command, maintenance], Readable.from([JSON.stringify({ accountId })]));
+  await change('account-disable');
+  const disabled = await fixture(first.root);
+  expect((await disabled.request('/v1/me', alice.accessToken)).status).toBe(401);
+  for (const action of ['preview', 'accept']) {
+    const response = await disabled.request(`/v1/invite-links/${action}`, bob.accessToken, {
+      token: invite.token, ...(action === 'accept' ? { operationId: 'disabled-accept' } : {}),
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: 'INVITATION_UNAVAILABLE' } });
+  }
+  await disabled.runtime.close();
+  await change('account-enable');
+  const enabled = await fixture(first.root);
+  const renewed = await enabled.login('alice', 'invite-desktop');
+  expect((await enabled.request('/v1/me', alice.accessToken)).status).toBe(401);
+  expect((await enabled.request('/v1/invite-links/preview', bob.accessToken, { token: invite.token })).status).toBe(409);
+  expect((await enabled.request(route, renewed.accessToken, { operationId: 'invite-create' })).status).toBe(409);
+  const fresh = await enabled.request(route, renewed.accessToken, { operationId: 'invite-reissue' });
+  expect(fresh.status).toBe(200);
+  const next = await fresh.json();
+  expect(next.token).not.toBe(invite.token);
+  const accepted = await enabled.request('/v1/invite-links/accept', bob.accessToken, { token: next.token, operationId: 'fresh-accept' });
+  expect(accepted.status).toBe(200);
+  expect(await accepted.json()).toEqual({ groupId: group.id });
+  expect((await enabled.request(`/v1/conversations/${group.id}/snapshot`, bob.accessToken)).status).toBe(200);
+});
 
 test('真实账户群聊按讨论计划顺序领取，重启恢复剩余步骤且完成状态符合原客户端', async () => {
   const f = await fixture();

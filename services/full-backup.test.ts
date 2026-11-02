@@ -192,6 +192,10 @@ test('完整冷备份恢复账户、设备、伙伴、对象和密钥，撤销�
   const group = await (await first.request('/v1/conversations', tokens.accessToken, {
     operationId: 'cold-group', kind: 'group', name: '冷备群聊', participants: [bot.id],
   })).json();
+  const invitationRoute = `/v1/conversations/${group.id}/invite-links`;
+  const invitationResponse = await first.request(invitationRoute, tokens.accessToken, { operationId: 'cold-invitation' });
+  expect(invitationResponse.status).toBe(200);
+  const invitation = await invitationResponse.json();
   expect((await first.request(`/v1/conversations/${group.id}/messages`, tokens.accessToken, {
     operationId: 'cold-group-message', content: [{ type: 'text', text: '合成群聊恢复内容' }],
   })).status).toBe(200);
@@ -249,6 +253,12 @@ test('完整冷备份恢复账户、设备、伙伴、对象和密钥，撤销�
   const groupRestored = await (await second.request(`/v1/conversations/${group.id}/snapshot`, renewed.accessToken)).json();
   expect(groupRestored.room.kind).toBe('group');
   expect(JSON.stringify(groupRestored.messages)).toContain('合成群聊恢复内容');
+  const recoveredInvitation = await second.request(invitationRoute, renewed.accessToken, { operationId: 'cold-invitation' });
+  expect(recoveredInvitation.status).toBe(200);
+  expect(await recoveredInvitation.json()).toEqual(invitation);
+  const preview = await second.request('/v1/invite-links/preview', renewed.accessToken, { token: invitation.token });
+  expect(preview.status).toBe(200);
+  expect(await preview.json()).toMatchObject({ groupId: group.id, joined: true });
   const plans = await (await second.request(`/v1/conversations/${group.id}/plans`, renewed.accessToken)).json();
   expect(plans[0]).toMatchObject({ id: plan.id, status: 'proposed', kind: 'work' });
   const relayResponse = await second.request('/api/device-link/media/presign-get', renewed.accessToken, { key: relay.key });

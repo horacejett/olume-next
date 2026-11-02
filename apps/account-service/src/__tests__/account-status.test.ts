@@ -206,6 +206,18 @@ describe("V5 持久停用与明确恢复", () => {
     await expect(restarted.sessions.passwordLogin("first", password)).rejects.toMatchObject({ code: "INVALID_CREDENTIALS" });
   });
 
+  it("停用再恢复后，原地旧快照不能回退代次而复活持久分享授权", async () => {
+    const f = await setup();
+    const old = fs.readFileSync(f.stateFile);
+    await f.run("account-disable", f.accountId);
+    await f.run("account-enable", f.accountId);
+    const current = fs.readFileSync(f.stateFile);
+    const snapshot = path.join(f.directory, "before-disable.enc");
+    fs.writeFileSync(snapshot, old);
+    expect(() => runOperation(["restore", snapshot], f.env)).toThrow("RESTORE_WOULD_WEAKEN_ACCOUNT_STATUS");
+    expect(fs.readFileSync(f.stateFile)).toEqual(current);
+  });
+
   it("独立产物 CLI 停用/恢复可重复执行，输入不能夹带密码或额外权限", async () => {
     const f = await setup();
     const release = path.join(f.directory, "release");

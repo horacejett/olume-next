@@ -419,6 +419,12 @@ try {
       operationId: "release-group", kind: "group", name: "发布演练群", participants: [bot.id],
     })).json();
     assert.equal(group.kind, "group");
+    const inviteResponse = await request(`/v1/conversations/${group.id}/invite-links`, first.accessToken, {
+      operationId: "release-invite",
+    });
+    assert.equal(inviteResponse.status, 200);
+    const invite = await inviteResponse.json();
+    secrets.push(invite.token);
     const groupMessage = await request(`/v1/conversations/${group.id}/messages`, first.accessToken, {
       operationId: "release-group-message", content: [{ type: "text", text: "SYNTHETIC group snapshot" }],
     });
@@ -440,7 +446,7 @@ try {
     const range = await fetch(get.getUrl, { headers: { Range: "bytes=7-22" } });
     assert.equal(range.status, 206);
     assert.deepEqual(Buffer.from(await range.arrayBuffer()), bytes.subarray(7, 23));
-    cloudArtifacts = { groupId: group.id, planId: plan.id, key: put.key, bytes };
+    cloudArtifacts = { groupId: group.id, planId: plan.id, invite, key: put.key, bytes };
   }
   const models = await (
     await request("/api/model-access/models?schemaVersion=5", first.accessToken)
@@ -585,6 +591,14 @@ try {
     const groupRestored = await (await request(`/v1/conversations/${cloudArtifacts.groupId}/snapshot`, recoveredLogin.accessToken)).json();
     assert.equal(groupRestored.room.kind, "group");
     assert.ok(JSON.stringify(groupRestored.messages).includes("SYNTHETIC group snapshot"));
+    const recoveredInvite = await request(`/v1/conversations/${cloudArtifacts.groupId}/invite-links`, recoveredLogin.accessToken, {
+      operationId: "release-invite",
+    });
+    assert.equal(recoveredInvite.status, 200);
+    assert.deepEqual(await recoveredInvite.json(), cloudArtifacts.invite);
+    const previewInvite = await request('/v1/invite-links/preview', recoveredLogin.accessToken, { token: cloudArtifacts.invite.token });
+    assert.equal(previewInvite.status, 200);
+    assert.equal((await previewInvite.json()).groupId, cloudArtifacts.groupId);
     const restoredPlans = await (await request(`/v1/conversations/${cloudArtifacts.groupId}/plans`, recoveredLogin.accessToken)).json();
     assert.equal(restoredPlans[0].id, cloudArtifacts.planId);
     assert.equal(restoredPlans[0].status, "proposed");

@@ -1,3 +1,13 @@
+## 0.1.12 集中验收
+
+固定上游v121与账户/邀请映射见 [本批集成说明](account-invitation-integration-2026-11-02.md)。C邀请及账户守卫4提交串行为6240d845f、46652393e、cd2c2a664、935ee3423；A公网验收工具b16540f55串行为5eb4918e4。
+
+- `pnpm typecheck` 根及全部相关包通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test` **41文件434项通过**，包含真实原桌面/手机邀请消费者合同。
+- 新账户视图/代次/旧快照限制先红后绿，21项定向通过；真实PKCE/JWT两账户邀请停用与恢复、明确重新签发及冷恢复共20文件146项通过。
+- `pnpm smoke:deployment` 增加真实编译产物邀请创建、全冷备、恢复后同token回执及预览，开发包通过；clean同SHA macOS/Ubuntu与部署仍单独记录。
+- `python3 -I -B deploy/alicloud/test_turn_public_smoke.py` 12项通过。实际公网首轮本地打包错误已修复，重测明确INCOMPLETE_TRANSFER，均自动关闭ICE；不隐去失败、不以401或本机20/20替代公网数据转发。
+- code-simplifier保持原事务、模块和构建器；V5状态视图仅返回active/generation，未暴露会话或凭据。旧版本自动回退及旧生产切流未执行。
+
 ## 0.1.11 集中验收
 
 固定正式上游v0.1.121 @727afb1ad6902176e2ec55254154b900c489a998（13:15Z再次核验）、Apache-2.0；账户私有后端没有公开源码，本项为有映射的intentional-divergence。A合同22c424b44与实现42366fed9分别串行为0ab51b727/eca091f8b。详细入口映射与旧loader证据见 [V5合同](account-status-v5-2026-11-02.md)。

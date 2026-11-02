@@ -141,3 +141,9 @@ clean `98f486668db2241a2dcf0ed68fb19f92654a28db` 已精确同步GitHub。相同7
 固定入口顺序：stop→旧0.1.10工具冷备create/verify→activate-cloud→stop→新V5工具冷备create/verify→start/status。升级前档案 `cold-20261102T134838Z-40a724c822b04da6abb7bcd275a24aa5`（5文件1929字节）；升级后 `cold-20261102T134840Z-d95029a4c175462dbbf9d0f00f7ada87`（6文件2650字节）。迁移保留V4密文，第二次备份通过准确V5门禁；未读出账户状态或密钥，未对真实账号执行disable/enable。
 
 公网HTTPS合成canary再次通过：独立密码/mobile PKCE合同、资料、refresh/logout、模型未配置503、WSS设备移除撤销、1MiB附件PUT/Range206/HEAD/DELETE及groupSingleSpeaker=1、notify缺省关闭；临时设备/媒体清理。healthz200。0.1.10只保留作为旧V4档案隔离恢复工具，不允许直接回切读取V5。新快照后的安全决策仍须在灾难恢复开放前核对；本批没有新增固定账户管理授权、Electron/手机或模型调用。
+
+## 22:06 公网TURN严格数据验收失败与回退
+
+仅通过固定helper暂启ICE，使用新版验收身份经HTTPS/PKCE领取短凭据，退出后旧JWT无法再领取。原响应存仓库外0600文件，验收结束删除；不读取shared secret。第一次本地脚本含无用ws导入引发ESM打包错误，未发转发请求即回退；移除后第二次进入真实coturn探针，报INCOMPLETE_TRANSFER，未满足20/20门槛。两次均自动configure-turn disabled且健康检查通过。当前ICE关闭，正在增加仅含统计的失败诊断；未声明手机远控完成。
+
+工具复用固定coturn4.18.0 + 已审私密stdin/TLS/释放回执补丁，本机binary SHA为30a8f3d4fd19d01b1ab68b540f0eb206c33c144457676325eb738b9b5c7d8148。未降低判据、开放额外端口或改变旧服务器。

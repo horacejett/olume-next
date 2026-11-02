@@ -6,7 +6,7 @@ import { createAccountHttpServer } from '../apps/account-service/src/http-server
 import { createAccountService } from '../apps/account-service/src/service.ts';
 import { createSessions } from '../apps/account-service/src/sessions.ts';
 import { openFileStore } from '../apps/account-service/src/store.ts';
-import { createCloudAuthenticate, createCloudReadAccountProfile, createCloudRevokeDeviceSessions, createCloudIsSessionActive } from '../apps/account-service/src/cloud-authenticate.ts';
+import { createCloudAuthenticate, createCloudReadAccountProfile, createCloudRevokeDeviceSessions, createCloudIsSessionActive, createCloudReadAccountAuthorization } from '../apps/account-service/src/cloud-authenticate.ts';
 import { createDeviceLinkService } from './device-link/index.ts';
 import { readTurnConfiguration } from './device-link/turn.ts';
 import { readPushConfiguration } from './device-link/apns.ts';
@@ -53,6 +53,7 @@ export async function createCloudRuntime({ config, gateway, turnConfigurationFil
     companions = createCompanionCloud({
       authenticate, region: config.region, dataDir: path.join(config.dataDirectory, 'companions'),
       readAccountProfile: createCloudReadAccountProfile(sessions),
+      readAccountAuthorization: createCloudReadAccountAuthorization(sessions),
       canUseHomeDevice: deviceLink.canUseHomeDevice,
       groupSingleSpeaker: true,
       objects: {

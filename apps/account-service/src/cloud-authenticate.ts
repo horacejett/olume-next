@@ -1,4 +1,4 @@
-import type { CloudAuthenticate } from "../../../services/cloud-contract.ts";
+import type { CloudAuthenticate, CloudReadAccountAuthorization } from "../../../services/cloud-contract.ts";
 import type { createSessions } from "./sessions.ts";
 
 /** 同宿主业务只获得当前有效的最小身份；每次调用均重验会话，不缓存 bearer。 */
@@ -36,4 +36,11 @@ export function createCloudIsSessionActive(
   sessions: Pick<ReturnType<typeof createSessions>, "isSessionActive">,
 ): ReturnType<typeof createSessions>["isSessionActive"] {
   return sessions.isSessionActive;
+}
+
+/** 业务模块只读账户的启用状态及代次，不持有账户库或发行人的会话。 */
+export function createCloudReadAccountAuthorization(
+  sessions: Pick<ReturnType<typeof createSessions>, "readAccountAuthorization">,
+): CloudReadAccountAuthorization {
+  return sessions.readAccountAuthorization;
 }

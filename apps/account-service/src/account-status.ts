@@ -6,8 +6,11 @@ export function changeAccountStatus(state: ServiceState, accountId: string, stat
   if (!account) throw new ServiceError("ACCOUNT_NOT_FOUND", 404);
   const changed = account.status !== status;
   if (changed) {
+    const generation = Math.max(now, account.statusChangedAt + 1);
+    if (!Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(generation))
+      throw new ServiceError("INVALID_ACCOUNT_STATUS_GENERATION", 409);
     account.status = status;
-    account.statusChangedAt = now;
+    account.statusChangedAt = generation;
   }
   let revokedSessionCount = 0;
   for (const [id, session] of Object.entries(state.sessions)) {
@@ -18,12 +21,15 @@ export function changeAccountStatus(state: ServiceState, accountId: string, stat
   return { changed, revokedSessionCount };
 }
 
-/** 原地恢复不能释放已停用身份；隔离空目录只能保留快照时点，后续决策须另行核对。 */
+/** 原地恢复不能释放停用身份或回退授权代次；空目录仅保留快照时点，后续决策须另行核对。 */
 export function assertRestorePreservesDisabledAccounts(current: StoredState | undefined, restored: ServiceState): void {
   if (current?.version !== 5) return;
   for (const [id, account] of Object.entries(current.accounts)) {
-    if (account.status !== "disabled") continue;
     const candidate = restored.accounts[id];
+    // 账户重新启用后也不能回退代次，否则保留在业务模块中的旧授权会重新有效。
+    if (candidate && candidate.statusChangedAt < account.statusChangedAt)
+      throw new ServiceError("RESTORE_WOULD_WEAKEN_ACCOUNT_STATUS", 409);
+    if (account.status !== "disabled") continue;
     if (candidate?.status !== "disabled" || candidate.region !== account.region ||
         candidate.passwordCredential?.login !== account.passwordCredential?.login ||
         !account.loginIdentities.every((identity) => candidate.loginIdentities.some((value) =>

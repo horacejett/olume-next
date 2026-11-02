@@ -21,3 +21,14 @@ export interface CloudAccountProfile {
 
 /** 每次读取重新校验该身份的当前会话与归属。 */
 export type CloudReadAccountProfile = (principal: CloudPrincipal) => Promise<CloudAccountProfile>;
+
+/** 持久授权只核对账户生命周期，不依赖发行时的会话是否过期或退出。 */
+export interface CloudAccountAuthorization {
+  active: boolean;
+  /** 每次停用/恢复严格递增；旧分享不能在恢复账户后复活。 */
+  generation: number;
+}
+
+export type CloudReadAccountAuthorization = (
+  identity: Pick<CloudPrincipal, "ownerId" | "region">,
+) => CloudAccountAuthorization | null;
