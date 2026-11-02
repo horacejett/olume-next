@@ -1,4 +1,5 @@
 import { createPasswordCredential } from "./passwords.ts";
+import { createAccountSecurity } from "./account-security.ts";
 import { loginPage } from "./login-page.ts";
 import { z } from "zod";
 import { parseListModelsResponse } from "@cindy/model-providers";
@@ -106,6 +107,7 @@ export function createAccountService(options: {
   const now = options.now ?? Date.now;
   const origin = new URL(options.publicUrl).origin;
   const sessions = createSessions({ ...options, issuer: origin });
+  const accountSecurity = createAccountSecurity({ ...options, issuer: origin });
   const pending = new Map<string, Authorization>();
   const codes = new Map<string, AuthorizationCode>();
   const limits = new Map<string, { count: number; until: number }>();
@@ -387,6 +389,17 @@ export function createAccountService(options: {
       );
     }
     const { account, session, expiresAt } = await sessions.authenticate(bearer(request));
+    if (route === "POST /api/olume/account/password" || route === "POST /api/olume/account/sessions/revoke") {
+      limit(`account-security:${session.accountId}`, 10);
+      const body = JSON.parse(new TextDecoder().decode(await readBoundedBody(request, 4096)));
+      const password = z.string().min(1).max(1024);
+      if (route === "POST /api/olume/account/password") {
+        const input = z.object({ currentPassword: password, newPassword: password }).strict().parse(body);
+        return json(await accountSecurity.changePassword(bearer(request), input.currentPassword, input.newPassword, request.signal));
+      }
+      const input = z.object({ currentPassword: password }).strict().parse(body);
+      return json(await accountSecurity.revokeAllSessions(bearer(request), input.currentPassword, request.signal));
+    }
     if (route === "POST /api/me/identity-card" && options.identityCards) {
       if (!options.identityCards.ready()) throw new ServiceError("IDENTITY_CARD_UNAVAILABLE", 503);
       limit(`identity-card:${session.accountId}`, 60);

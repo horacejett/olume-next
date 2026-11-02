@@ -18,6 +18,7 @@
     ]
   },
   "include": [
-    "services/**/*.ts"
+    "services/**/*.ts",
+    "apps/account-service/integration/**/*.ts"
   ]
 }

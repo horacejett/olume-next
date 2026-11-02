@@ -668,8 +668,10 @@ describe("Device Link 真实 HTTP/WS 合同", () => {
     await vi.waitFor(() => expect(waiting.closedCodes).toContain(4408));
     const idle = await f.connect(f.token("idle"));
     await vi.waitFor(() => expect(idle.closedCodes).toContain(4408));
-    const expiring = await f.connect(
-      f.token("expires", "synthetic-owner", "global", 70),
+    // 到期测试使用独立的正常心跳窗口，避免70/80ms两种关闭原因在同一维护tick竞争。
+    const expiry = await fixture();
+    const expiring = await expiry.connect(
+      expiry.token("expires", "synthetic-owner", "global", 200),
     );
     await vi.waitFor(() => expect(expiring.closedCodes).toContain(4401));
   });

@@ -6,6 +6,7 @@ import { emptyState, prepareState } from "./state-migration.ts";
 import { lockDirectory, sealState, unsealState, writeAtomic, writeBackup } from "./store.ts";
 import { inspectPreflight, readPreflightConfig } from "./preflight.ts";
 import { assertRestorePreservesDisabledAccounts } from "./account-status.ts";
+import { assertRestorePreservesPasswordCredentials } from "./account-security-restore.ts";
 
 function backupPath(value: string | undefined): string {
   if (!value || !path.isAbsolute(value)) throw new Error("备份路径必须是仓库外的绝对文件路径");
@@ -60,6 +61,7 @@ export function runOperation(args: string[], env: NodeJS.ProcessEnv) {
     const restored = prepareState(unsealState(readFileSync(targetFile), config.storageKey), config);
     const current = existsSync(file) ? unsealState(readFileSync(file), config.storageKey) : undefined;
     assertRestorePreservesDisabledAccounts(current, restored);
+    assertRestorePreservesPasswordCredentials(current, restored);
     // 备份可能早于一次退出；恢复不复活旧 access/refresh/inference 凭据。
     restored.sessions = {};
     const rollback = existsSync(file)

@@ -1,10 +1,20 @@
+## 0.1.22 个人账户安全整合
+
+固定v121/727afb1ad6902176e2ec55254154b900c489a998与原auth-client源码链见 [账户安全映射](upstream-parity/account-password-sessions-2026-11-03.md)。A89c436be5整合9f075aea9；service与operations两个补丁内容及修改前后SHA全部验证，保留当前根20/21接线，账户0.0.23。公开上游没有独立密码修改合同，本批是intentional-divergence的OLUME扩展。
+
+`pnpm typecheck`全部通过，新增integration目录纳入标准root tsconfig；最后 `pnpm exec tsc --noEmit -p tsconfig.json`通过。全服务首轮84文件 **932通过/1失败**；服务策略未改，失败来自已有TTL70ms与idle80ms在25ms维护tick竞争，可能先得4408。单独使用正常idle窗口的到期fixture后 `pnpm exec vitest run services/device-link/service.test.ts --maxWorkers=2` **29/29通过**，原关闭码断言都保持。`pnpm exec vitest run --config apps/account-service/integration/account-security.config.ts` **10/10通过**，含真实PKCE/HTTP/WS、原地恢复拒绝回退、同版全冷恢复两项。29项与932有重叠，不能相加声称971条不同测试。A的固定原auth-client131项未改，不重复运行。
+
+根发布smoke新增第三个独立合成账户：改密后两个设备access/refresh拒绝、旧密码失败、新密码可登录；全部退出后仍用新密码重登；同版完整冷恢复保留新密码/身份且旧会话不复活。与21外部伙伴共享最终同SHA发布包，双平台/部署另记；21只完成本机clean包，不另做生产切换。未在实际服务器执行用户改密或全设备退出操作。
+
+code-simplifier保留A证明/提交及纯恢复守卫小模块，无新依赖/框架。原地恢复不静默拼接凭据，空目录灾备边界如实保留；密码UI尚由A独立接续，不能把API部署当完整产品路径。
+
 ## 0.1.21 外部伙伴普通执行整合
 
 2026-11-03 01:01官方GitHub API核验正式版仍v0.1.121/727afb1ad6902176e2ec55254154b900c489a998、Apache-2.0；未发布main e1bed8973a72a7555405fccc297ecf832851a05e不引入。C功能4c5445e02与独立简化db04f50c0整合为8ccf9475d/2f41c4cf8，仅消除invitationAccount重复import的文本冲突，保留当前根接线。
 
 `pnpm typecheck`全通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test` **82文件912项通过**。C原工具授权12项及全消费者证据见[外部伙伴映射](companion-external-companions-2026-11-03.md)。本批服务是公开合同adapted-port，消费者使用固定原函数；不是复制私有后端。
 
-根发布smoke新增第二账户自有伙伴入群、正确ownerActorId、群主越权授予tools拒绝、实际主人授权、原宿主转让/离群后外部伙伴仍joined及全冷恢复保持归属/授权。同SHA双平台产物和部署待补。外部讨论/分工继续501，groupDiscussionParity未开启；旧binary不能安全读取新foreignOwner/停止范围，不直接降级。
+根发布smoke新增第二账户自有伙伴入群、正确ownerActorId、群主越权授予tools拒绝、实际主人授权、原宿主转让/离群后外部伙伴仍joined及全冷恢复保持归属/授权。本机clean 5fda59613053294998c5328593d59e06d540ee1d发布/全恢复通过；未单独跑Linux或部署21，将随22最终同SHA包统一验收。外部讨论/分工继续501，groupDiscussionParity未开启；旧binary不能安全读取新foreignOwner/停止范围，不直接降级。
 
 ## 0.1.17集中验收（2026-11-03）
 
