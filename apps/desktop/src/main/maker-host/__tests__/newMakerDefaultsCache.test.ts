@@ -11,6 +11,9 @@ import {
   syncNewMakerDraftCache,
   getNewMakerModelTuning,
   setProviderModelMemoryCache,
+  syncProviderModelMemoryCache,
+  clearProviderModelMemoryCache,
+  setThinkingEnabledInMemory,
   type NewMakerDraftSnapshot,
 } from '../newMakerDefaultsCache.js';
 
@@ -135,6 +138,97 @@ describe('getRemoteNewMakerDefaults (device-link 远程草稿镜像)', () => {
     expect(getThinkingEnabledFromMemory('pi', null, 'qwen3.8:27b-mxfp8')).toBeUndefined();
   });
 
+  it('writes a single thinking switch into the mirror without dropping other entries', () => {
+    setProviderModelMemoryCache({
+      'pi:cindy-local-ollama': {
+        effortByModel: { 'qwen3.8:27b-mxfp8': 'high' },
+        fastByModel: { 'qwen3.8:27b-mxfp8': true },
+        thinkingByModel: { 'qwen3.8:27b-mxfp8': false },
+      },
+      'codex:openai': { effortByModel: {}, fastByModel: {} },
+    });
+
+    // 跨引擎切换提交后主进程局部写入：普通 send 的 lazy-create 只读该镜像。
+    setThinkingEnabledInMemory('pi', 'cindy-local-ollama', 'qwen3.8:27b-mxfp8', true);
+
+    expect(getThinkingEnabledFromMemory('pi', 'cindy-local-ollama', 'qwen3.8:27b-mxfp8')).toBe(true);
+    expect(getThinkingEnabledFromMemory('codex', 'openai', 'gpt-5')).toBeUndefined();
+
+    // renderer 随后追上该选择（快照带上同一个值）：钉子撤销，不再是压住后续改动。
+    setProviderModelMemoryCache({
+      'pi:cindy-local-ollama': {
+        effortByModel: { 'qwen3.8:27b-mxfp8': 'high' },
+        fastByModel: { 'qwen3.8:27b-mxfp8': true },
+        thinkingByModel: { 'qwen3.8:27b-mxfp8': true },
+      },
+    });
+    expect(getThinkingEnabledFromMemory('pi', 'cindy-local-ollama', 'qwen3.8:27b-mxfp8')).toBe(true);
+  });
+
+  it('keeps a committed thinking switch across a stale full-snapshot push until the renderer catches up', () => {
+    setProviderModelMemoryCache({
+      'pi:cindy-local-ollama': {
+        effortByModel: {},
+        fastByModel: {},
+        thinkingByModel: { 'qwen3.8:27b-mxfp8': true },
+      },
+    });
+    // 跨引擎提交写入 off，而 renderer 的全量快照可能仍基于尚未学习到该选择的状态。
+    setThinkingEnabledInMemory('pi', 'cindy-local-ollama', 'qwen3.8:27b-mxfp8', false);
+
+    // 迟到的旧快照不得抹掉刚提交的选择。
+    setProviderModelMemoryCache({
+      'pi:cindy-local-ollama': {
+        effortByModel: {},
+        fastByModel: {},
+        thinkingByModel: { 'qwen3.8:27b-mxfp8': true },
+      },
+    });
+    expect(getThinkingEnabledFromMemory('pi', 'cindy-local-ollama', 'qwen3.8:27b-mxfp8')).toBe(false);
+
+    // 快照连该模型的键都还没带上，也不能抹掉。
+    setProviderModelMemoryCache({
+      'pi:cindy-local-ollama': { effortByModel: {}, fastByModel: {} },
+    });
+    expect(getThinkingEnabledFromMemory('pi', 'cindy-local-ollama', 'qwen3.8:27b-mxfp8')).toBe(false);
+
+    // renderer 追上该选择后撤钉：之后 renderer 的新改动重新生效。
+    setProviderModelMemoryCache({
+      'pi:cindy-local-ollama': {
+        effortByModel: {},
+        fastByModel: {},
+        thinkingByModel: { 'qwen3.8:27b-mxfp8': false },
+      },
+    });
+    setProviderModelMemoryCache({
+      'pi:cindy-local-ollama': {
+        effortByModel: {},
+        fastByModel: {},
+        thinkingByModel: { 'qwen3.8:27b-mxfp8': true },
+      },
+    });
+    expect(getThinkingEnabledFromMemory('pi', 'cindy-local-ollama', 'qwen3.8:27b-mxfp8')).toBe(true);
+  });
+
+  it('已提交的思考选择不被全局模型偏好遮住，回流后继续接受用户修改', () => {
+    const snapshot = (enabled: boolean) => ({
+      'pi:*': { effortByModel: { target: 'high' }, fastByModel: {}, thinkingByModel: { target: enabled } },
+      'pi:provider': { effortByModel: {}, fastByModel: {}, thinkingByModel: { target: enabled } },
+    });
+    setProviderModelMemoryCache(snapshot(true));
+    setThinkingEnabledInMemory('pi', 'provider', 'target', false);
+    expect(getThinkingEnabledFromMemory('pi', 'provider', 'target')).toBe(false);
+    expect(getThinkingEnabledFromMemory('pi', 'other-provider', 'target')).toBe(false);
+    setProviderModelMemoryCache(snapshot(true));
+    expect(getThinkingEnabledFromMemory('pi', 'provider', 'target')).toBe(false);
+    expect(getRemoteNewMakerDefaults('pi').providerModelMemory?.['pi:*']).toMatchObject({
+      effortByModel: { target: 'high' }, thinkingByModel: { target: false },
+    });
+    setProviderModelMemoryCache(snapshot(false));
+    setProviderModelMemoryCache(snapshot(true));
+    expect(getThinkingEnabledFromMemory('pi', 'provider', 'target')).toBe(true);
+  });
+
   it('providerModelMemory 镜像就绪时随返回(device-link 草稿列表行的真实读源)', () => {
     setProviderModelMemoryCache({
       'claude-code:anthropic': { effortByModel: { 'claude-opus-4-8': 'low' }, fastByModel: { 'claude-opus-4-8': true } },
@@ -228,4 +322,33 @@ it('reads remembered tuning only from the matching owner snapshot, with preset-f
   expect(getNewMakerModelTuning('B:4', 'codex', 'provider', 'target')).toEqual({});
   expect(syncNewMakerDraftCache(payload, { dataOwnerId: 'B', ownerGeneration: 4 }, 'B:4', false)).toBe(false);
   expect(getNewMakerModelTuning('B:4', 'codex', 'provider', 'target')).toEqual({});
+});
+
+
+describe('思考意图的账号边界', () => {
+  const ownerA = { dataOwnerId: 'owner-a', ownerGeneration: 1 };
+  const ownerB = { dataOwnerId: 'owner-b', ownerGeneration: 2 };
+  const snapshot = (thinking: boolean) => ({
+    'pi:*': { effortByModel: {}, fastByModel: {}, thinkingByModel: { model: thinking } },
+    'pi:provider': { effortByModel: {}, fastByModel: {}, thinkingByModel: { model: thinking } },
+  });
+
+  it('退出旧运行态时清空镜像和未确认意图，新账号可以采用自己的偏好', () => {
+    setProviderModelMemoryCache(snapshot(true));
+    setThinkingEnabledInMemory('pi', 'provider', 'model', false);
+    clearProviderModelMemoryCache();
+    expect(getThinkingEnabledFromMemory('pi', 'provider', 'model')).toBeUndefined();
+    expect(syncProviderModelMemoryCache(snapshot(true), ownerB, ownerB, false)).toBe(true);
+    expect(getThinkingEnabledFromMemory('pi', 'provider', 'model')).toBe(true);
+  });
+
+  it('拒绝缺少身份、过期账号、同账号旧代次和切换期间的快照', () => {
+    clearProviderModelMemoryCache();
+    expect(syncProviderModelMemoryCache(snapshot(true), ownerB, ownerB, false)).toBe(true);
+    for (const stamp of [undefined, ownerA, { ...ownerB, ownerGeneration: 1 }]) {
+      expect(syncProviderModelMemoryCache(snapshot(false), stamp, ownerB, false)).toBe(false);
+    }
+    expect(syncProviderModelMemoryCache(snapshot(false), ownerB, ownerB, true)).toBe(false);
+    expect(getThinkingEnabledFromMemory('pi', 'provider', 'model')).toBe(true);
+  });
 });
