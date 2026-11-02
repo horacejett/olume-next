@@ -1,0 +1,617 @@
+{
+  "capturedAt": "2026-11-02T20:11:45.263566+00:00",
+  "sourceDirectory": "/Users/horacejett/Documents/OLume-cloud",
+  "sourceCommit": "fd39e9fd9205db27b67cf280fa82ecdf2dbe65cf",
+  "sourceStatus": " M apps/account-service/.env.example\n M apps/account-service/scripts/deployment-smoke.mjs\n M deploy/alicloud/test_market_upload_nginx.py\n M scripts/full-backup.mjs\n M services/full-backup.test.ts\n M services/runtime.test.ts\n M services/runtime.ts\n M services/server.ts\n?? deploy/alicloud/install-skillhub-upload-nginx.sh\n?? deploy/alicloud/nginx-skillhub-cloud.conf\n?? deploy/alicloud/test_skillhub_upload_nginx.py\n?? deploy/oauth-broker.example.json\n?? docs/oauth-broker-configuration-2026-11-03.md\n?? services/oauth-broker/config.test.ts\n?? services/oauth-broker/config.ts\n",
+  "fullManifestSha256": "ddfd089306cfe4f843ad8a60fb81db8ec37c0988832a8d3fe7b194ca2b16833a",
+  "fullManifestFileCount": 1032,
+  "cloud29Commit": "78a036cbc742625867e5a65f0ccb20566ddbd290",
+  "files": [
+    {
+      "path": "apps/account-service/.env.example",
+      "sha256": "2c51e3e72a24be3722bc55fb730409f4a8dd3967390b62a5bd6f165715010a77",
+      "bytes": 1954,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/scripts/build-release.mjs",
+      "sha256": "2bddf1e6efcb4010cdbfe6d42a1265f2a5639324eab52f8d4bd547ceddd8c8ac",
+      "bytes": 7747,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/scripts/deployment-smoke.mjs",
+      "sha256": "e1979d59ca0d602b3ad3fd082bfc35fc312b0f4adfb000b622b31ce0b944de5b",
+      "bytes": 42678,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/account-bootstrap.test.ts",
+      "sha256": "ea20d0378db188984aa9e898b0fc7fc0ae60de43ad90e6a0f4386cde75b00f42",
+      "bytes": 13644,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/account-lifecycle.test.ts",
+      "sha256": "ffc05a9d957935d8f795c2c614566bc7cfa4e39392dfce3ae44260feef3cc78a",
+      "bytes": 17067,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/account-security-restore.test.ts",
+      "sha256": "999a59bc8e69b2ae916713f0db8d793c372bc90f15df286839e63097f0ced558",
+      "bytes": 3408,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/account-security.test.ts",
+      "sha256": "8bfc04b9e48a3b599ec57f2e8740e5264c330d51b936bc14b12cc4bf92b1b924",
+      "bytes": 13266,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/account-status.test.ts",
+      "sha256": "0d26539bef6325bb2e76c6daf66021ed8c108b489f33e2338c4d78dddc6bd568",
+      "bytes": 16579,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/avatar-presets.test.ts",
+      "sha256": "d6f3ac4125a8c544c67d620c3368df697cdf20df2d8290a2dcd6c29a6808426b",
+      "bytes": 13562,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/cloud-authenticate.test.ts",
+      "sha256": "a4f18ce70baeeef3998e41703dde5b8274c8c980b1b2204bc11d3d27825681c4",
+      "bytes": 17293,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/config.test.ts",
+      "sha256": "c828ce7f45dd9ce0782cbacd4302771824855728cecfa7b3fff58dddf461aac4",
+      "bytes": 3143,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/connection-tokens.test.ts",
+      "sha256": "cb399261a87e47c57d9fe656ed47eea169001c342e321c75f1c8ddd12144dd28",
+      "bytes": 11991,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/fixtures/desktop-avatar-digests.json",
+      "sha256": "f95946c4cb32b8d77cb73005445181b955409f3fa81035733992f8a01191d278",
+      "bytes": 2821,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/http.test.ts",
+      "sha256": "76f2e2a651468e5d22adb7fdafc1b6327c59bbed2e3467ada2ed14037684b55a",
+      "bytes": 35436,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/identity-cards.test.ts",
+      "sha256": "51a261fe86db391cd3f885f0620631f4b5db07c369676101611b6abf6a1c9de3",
+      "bytes": 6669,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/mobile-auth.test.ts",
+      "sha256": "a3278b3c340794a4271162c63f0c58288cdafd08a3f8231bddb434cbf8e0ae48",
+      "bytes": 14902,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/new-api.test.ts",
+      "sha256": "71d50b5edaf1a429d163fb3fda068e94bd3cf0883e6760c2c937595dfc25e943",
+      "bytes": 12010,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/preflight.test.ts",
+      "sha256": "5737369e7dad9fac534cd5c6946c221934b730d07073cbe984d8ee9f93ebefc3",
+      "bytes": 10413,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/service.test.ts",
+      "sha256": "3c1657586170c949b74775b959f49dbfdca354797d83d422e88d140cd8454729",
+      "bytes": 18847,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/session-active.test.ts",
+      "sha256": "498e5da44af4bea3c36e91d634cf090f3e381327c8dcd82972f718a28b359f1b",
+      "bytes": 5800,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/state-v5.test.ts",
+      "sha256": "ceb0d9cb5455656b3035eabdeec4bdcb4bde495040b545638b94ca512d68e901",
+      "bytes": 7668,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/store.test.ts",
+      "sha256": "9eff09b4e0ec761aa242bf353ae6a510b8bb3d49166e962709625bb1f41ecf4e",
+      "bytes": 26120,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/trusted-proxy.test.ts",
+      "sha256": "3bc636d85bd5277288fe104262210492d1add0efe24b0dc300eaee6247eb7a06",
+      "bytes": 7571,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/upstream-connection/NOTICE.md",
+      "sha256": "68d777f9750ca377a781240150cb80d990352ff9a371c44134019a58931e1f7e",
+      "bytes": 521,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/upstream-connection/__tests__/connectionTokenProvider.test.ts",
+      "sha256": "0d96f79ffb4c57c10e79261a4534b355502bbc63bb74f2f6950d87b43b9a798e",
+      "bytes": 3732,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/upstream-connection/connectionTokenProvider.ts",
+      "sha256": "408f23b5848ce74eb0afad9652b2d95ad4ab400c9f34c66cda0a05b837a5ddb5",
+      "bytes": 3230,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/upstream-mobile/NOTICE.md",
+      "sha256": "83bf62ba7ded100dc02d80a0677641de68cc9863b48a0bc6864ad3c9ac9cd7c4",
+      "bytes": 639,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/upstream-mobile/oauthCallback.test.ts",
+      "sha256": "2d8f49b461061d5c539797f1ba7ad9a01546feb0656789d80a6da64904e74d0a",
+      "bytes": 2005,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/upstream-mobile/oauthCallback.ts",
+      "sha256": "172342687acb311b90b5b6228594a70a0cbdc979d70ffe3e3aec4b4f459a5c45",
+      "bytes": 1333,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/__tests__/upstream-mobile/pkce.ts.fixture",
+      "sha256": "7a273282d839842ec21058769b3feaf69263ef067c206eb9a86bdedb0594b091",
+      "bytes": 1525,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/account-bootstrap.ts",
+      "sha256": "043c2289e54eda3b3a80c0c5f1819352088a9cbc567224daae8c35f2d2f2dc6e",
+      "bytes": 3177,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/account-lifecycle.ts",
+      "sha256": "1d05ff9d8028678fd2b2705d5483fe0180ab2b17e8a83213487ff735f32e0dc1",
+      "bytes": 5290,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/account-security-restore.ts",
+      "sha256": "f3ddc107d4114f0558892a71b41402429179b88fc0c542c4b74db535f5f7e8a3",
+      "bytes": 924,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/account-security.ts",
+      "sha256": "83ed5690e31b8d82a4b42e07063403c56cc115afd3b9adbda72437a0130fa754",
+      "bytes": 3745,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/account-status.ts",
+      "sha256": "40c3dc054cf9bfaaf89b350c76c7ff2f107a9e687a9d34f9f5289905a38333aa",
+      "bytes": 2374,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/auth-redirect.ts",
+      "sha256": "7898e958ba90c21562c5d24134f62af3f45c67723938a615867ee39f253b94bc",
+      "bytes": 837,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/cloud-authenticate.ts",
+      "sha256": "ceb4040efa5549713c0460ff5b220a985a2a346977786f85a619628159ce62ba",
+      "bytes": 1999,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/config.ts",
+      "sha256": "90c5ad60609f70cf1b37a9928b80735c7ad3722bba2d4ef5819c02d1461f8078",
+      "bytes": 5061,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/connection-tokens.ts",
+      "sha256": "5b1d8109bb0993cdf400f1aed0631bbf04121ee98023d3d92a0f5fc142028512",
+      "bytes": 10094,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/contracts.ts",
+      "sha256": "49b32efe6c2ecde4f41d59eb673abb057386df6c3f9aa626484d95edf9d10840",
+      "bytes": 4565,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/gateway-errors.ts",
+      "sha256": "76883644c3b850236fef18adf4533375c8027581b7f3443f70c0595159980fe6",
+      "bytes": 2930,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/http-server.ts",
+      "sha256": "b7923aca436c037eec52111ff708e1c86a886271022f5e1391e61bdc4399928a",
+      "bytes": 6372,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/identity-cards.ts",
+      "sha256": "b0419b78c529a428bd67e0f9a64620239e4eae17e0483b178a034246a01139d1",
+      "bytes": 4020,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/login-page.ts",
+      "sha256": "0384b8f76f2313951ace343c17d8b42379f73c7b12e71a767caf204bb157b316",
+      "bytes": 4705,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/new-api.ts",
+      "sha256": "31b4bc4a232433a2e002e79fe0f6f15d4bfa444d622e52505c919c9fa3c43369",
+      "bytes": 11108,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/operations-cli.ts",
+      "sha256": "1511d4e584090ebae5dfd22c5653f8af3233fbe0817d05d81809ea3c799dc591",
+      "bytes": 1279,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/operations.ts",
+      "sha256": "985ae20f0c0cab4485088420bea4acae525cb63192515f05d43c8046896fc1ed",
+      "bytes": 4162,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/passwords.ts",
+      "sha256": "63068dcc3118c8f348b2b2b40ada60ca1c8eae69e0f985936765e56e97164ca1",
+      "bytes": 2548,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/preflight.ts",
+      "sha256": "ab7e847e9aa5ac1e3eefd7db6bd8e36ef5a022984f858fdab75cc5d7adfb312a",
+      "bytes": 3753,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/preset-avatars.ts",
+      "sha256": "f756b930a70eb204b974a6acef6b3be66ddf3fb6514ba527993c72c73d9fae65",
+      "bytes": 1252,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/request-address.ts",
+      "sha256": "f7472370e53ab6c91071920b4653aef0465d3a4167594abf515d8dc79ffc04a2",
+      "bytes": 1388,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/server.ts",
+      "sha256": "4548327a74e0052b0291427ffe6c8e93297bf185d001ced1b1d90888a65451c3",
+      "bytes": 1764,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/service.ts",
+      "sha256": "c92a1cf57c7c89699ef373e2b3738276b623623ca5f2740ddd17e40e1cbcc2c3",
+      "bytes": 23226,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/sessions.ts",
+      "sha256": "5b3c765adca4f8640e3aeb4ffac7df0e9bdf402b81cb85a42435933f7f8ff3b2",
+      "bytes": 20540,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/state-migration.ts",
+      "sha256": "2b8140ca63cb9ffcef2b90bcecc31a4b730040df732372bef009f21ff09f5214",
+      "bytes": 4465,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/state-schema.ts",
+      "sha256": "dc64dc529db22f2ecc7882a5f379fda7ca2fbe5a70062848437cee331ecdd378",
+      "bytes": 6970,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/src/store.ts",
+      "sha256": "f1c9edb679dc647748e9e7adbdf657583e0d25edd206069ae87c72545995d9c2",
+      "bytes": 5871,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "apps/account-service/tsconfig.json",
+      "sha256": "06d7f05d51661e1d08db1d92ef1adebb71a30d101ebdbcd8739bdb7a9e7653dd",
+      "bytes": 362,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "deploy/alicloud/install-skillhub-upload-nginx.sh",
+      "sha256": "6f49926423127635f216a9e94c0e4313ac8ed3c6e777950f4c05492a8fd4f199",
+      "bytes": 1744,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "deploy/alicloud/nginx-cloud.conf",
+      "sha256": "e08a7996fdd7b4e06d37b51b7425717877a1b798304677254de70d49bdb540fd",
+      "bytes": 2321,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "deploy/alicloud/nginx-skillhub-cloud.conf",
+      "sha256": "0d4deeac93dcf917ebbc7b43254553b20d0f948d85a65ded90503224a27e8849",
+      "bytes": 2618,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "deploy/alicloud/test_market_upload_nginx.py",
+      "sha256": "c6ad32fa026802ecba19977baa894ff233875c15255a6b4bca89c460ee5c6369",
+      "bytes": 5817,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "deploy/alicloud/test_skillhub_upload_nginx.py",
+      "sha256": "31970c6a81996e300bb3d65576e831143aa42aa276b499c630de0b640b827ef6",
+      "bytes": 689,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "deploy/oauth-broker.example.json",
+      "sha256": "d6bf7711eabe5880f29216273ba636058315a0af04202225d0f27e275d5592be",
+      "bytes": 45,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "docs/oauth-broker-configuration-2026-11-03.md",
+      "sha256": "1ac133bbe2c3d4445811032ebbf9c03e6d57aa238c8a74580e3046343786d59c",
+      "bytes": 5223,
+      "sameAsCloud29": false
+    },
+    {
+      "path": "package.json",
+      "sha256": "a1f7ce94e39fb9dc7edf4277d9db47c0bf0998405745886f852b504841b5af76",
+      "bytes": 1875,
+      "sameAsCloud29": false
+    },
+    {
+      "path": "packages/auth-client/src/__tests__/accountMetadata.test.ts",
+      "sha256": "8fa8eb709fa71fcaf596a21e744e2aa55ee98557bb002f5776ad072ddd817cc5",
+      "bytes": 2361,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "packages/auth-client/src/__tests__/client.test.ts",
+      "sha256": "b93d7749d5196b3fd76bb7d740108c76c3c953033fc1bfe9bd8ce300b96c34f0",
+      "bytes": 28353,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "packages/auth-client/src/__tests__/email.test.ts",
+      "sha256": "e0e4e2171e800b640b2d5b1937331882e3e3351bc5a60ea69c6d1deb0f58f059",
+      "bytes": 1125,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "packages/auth-client/src/__tests__/emailLoginDiscovery.test.ts",
+      "sha256": "deb05845fa617cd4e7eab795ce8ab58a8f37f0f13190c1adb0f15759753cc72b",
+      "bytes": 9174,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "packages/auth-client/src/__tests__/ssoOrgHistory.test.ts",
+      "sha256": "c16e9627861ed8172a81aca8c6e1eee1216ad5322785091a4498426f79415489",
+      "bytes": 2088,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "packages/auth-client/src/accountMetadata.ts",
+      "sha256": "cb22a669a0c3511d304049715257be828b982be95b877352e79861e57fd6abb9",
+      "bytes": 3778,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "packages/auth-client/src/client.ts",
+      "sha256": "5911d64cb1b85d8b0e0c6839478e1983f9b0606a08abe1f40f0b04847235d6b6",
+      "bytes": 20415,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "packages/auth-client/src/email.ts",
+      "sha256": "c1785866490575322997822ddfe1aa495a46ec6250c76fce04cb49592c337233",
+      "bytes": 1980,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "packages/auth-client/src/emailLoginDiscovery.ts",
+      "sha256": "7e2321676608dbebe227e90cabf0af30daaec0a77e352405a083f2818487810e",
+      "bytes": 2536,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "packages/auth-client/src/index.ts",
+      "sha256": "4e0be4f936750291bffdef463ff695dd90371933a84cf154c9681b26757deb39",
+      "bytes": 2513,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "packages/auth-client/src/orgRealmDiscovery.ts",
+      "sha256": "81a4da6933641936ebe192625aace0a5f15f01ea355c580839b1147c10d3c748",
+      "bytes": 2090,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "packages/auth-client/src/sessionRealm.ts",
+      "sha256": "43ed996e9e781cabd6f4669a58ff96149b07f7fe7b46c8faac29fdcfcf0df6ec",
+      "bytes": 2696,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "packages/auth-client/src/ssoOrgHistory.ts",
+      "sha256": "e38ba0c3986f5c0452a4b2a20e75c6d8d02bad5d00aa3b2230d9b4dcf4a6a2ce",
+      "bytes": 2293,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "packages/auth-client/src/types.ts",
+      "sha256": "e39c6aafdf5636ee1e148133275bf3875e36c32902f2983a63b9f08032e97eef",
+      "bytes": 16352,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "scripts/build-release.mjs",
+      "sha256": "a883738cc7dd77219678dd008895001c315ed62de5983281062b214429ab03d5",
+      "bytes": 304,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "scripts/full-backup.mjs",
+      "sha256": "77dd65a679ac603190f5381a97d0b17158b64eaafe8ae6ad167cdc118240ec1b",
+      "bytes": 35725,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "services/cloud-contract.ts",
+      "sha256": "59a19ca602393013cf62cc7733dffd63a9308c5c25cfb38f649b8ed0ecceb91b",
+      "bytes": 1322,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "services/full-backup.test.ts",
+      "sha256": "9daebc59b17322c9dcc072bf96283b262192e2a4468245850c7bf5e21cd8b4f4",
+      "bytes": 43549,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "services/oauth-broker/NOTICE.md",
+      "sha256": "0630f368b952f0a8afa24743708f4f5bf29eaa2e9d8b9babf5fbd5d6a3fbaa78",
+      "bytes": 1173,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "services/oauth-broker/TRANSPORT.md",
+      "sha256": "5353b076af648972462851ac9e420272ad6d421ff261594e78e157fa4717b2e4",
+      "bytes": 10214,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "services/oauth-broker/build-consumers.ts",
+      "sha256": "8afb252ec887e4d7d883aa9f6931ff06d85873a56927ac0ade6b4722b669b4e0",
+      "bytes": 2658,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "services/oauth-broker/config.test.ts",
+      "sha256": "982adc66aa2b70c09ae4ab2df70a9b9cd3ffacac5426c334fcf318c7a0a786da",
+      "bytes": 4864,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "services/oauth-broker/config.ts",
+      "sha256": "a46fea96f509ac98924fae08debc08367c71e5509a2b41c56823f16e7d379961",
+      "bytes": 4368,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "services/oauth-broker/index.ts",
+      "sha256": "e41668656e2ee3365c2e930f56cc93e05457967dfe15a491366017ccca88e920",
+      "bytes": 12486,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "services/oauth-broker/service.integration.ts",
+      "sha256": "41e9f19ce22e98f55357ae4d27de31390e3fa9f5bf3a1e5591be3ec4afcd04fb",
+      "bytes": 16581,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "services/oauth-broker/transport-sources.json",
+      "sha256": "48dfc84b522eee360fc389ed65d895330b61d0500330cf373351d716a6ada378",
+      "bytes": 1553,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "services/oauth-broker/transport.integration.ts",
+      "sha256": "828c648cf08324e2cbff51b6dc314de980d46459f16d893617db756d9a7125f1",
+      "bytes": 21712,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "services/oauth-broker/transport.ts",
+      "sha256": "ee5d0ec415440cda33e517943ddde0919c1911e0b863c4d31072f7721e787a0d",
+      "bytes": 10854,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "services/oauth-broker/upstream.integration.ts",
+      "sha256": "e15d86c2e78d83e4c49f6f27eeaddd2beac90017ce1783cdaeaa846ea0f65aa2",
+      "bytes": 417,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "services/oauth-broker/vitest.config.ts",
+      "sha256": "0c8bafd762bc22af7d2130b4874af24304e17161d52c8ffbc5ba038acf0e2897",
+      "bytes": 329,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "services/runtime.test.ts",
+      "sha256": "c42a295f7c2eeaa45c3cb0b62eafa98eb818479d1bc4feea594764e6721f3bdb",
+      "bytes": 39199,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "services/runtime.ts",
+      "sha256": "ff50d247b2b46959babed1dc97133929f6102c4adaca65cd978224c24dce9ec2",
+      "bytes": 12246,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "services/server.ts",
+      "sha256": "149672f6c48ea7a62aec67f14cae9d917d82f92f67c41e6e227e4eb2085a086b",
+      "bytes": 1564,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "tsconfig.json",
+      "sha256": "c05999a98bf41aa2cda3352f94e560b58538446a77799065bbe93073f99032f3",
+      "bytes": 500,
+      "sameAsCloud29": true
+    },
+    {
+      "path": "vitest.config.ts",
+      "sha256": "d823093058c2f000db30c902dc2e21f5d13b3d467e40a87a85392885462c8b4f",
+      "bytes": 236,
+      "sameAsCloud29": true
+    }
+  ]
+}

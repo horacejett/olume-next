@@ -1,0 +1,94 @@
+{
+  "sourceManifest": "snapshot.json",
+  "platform": "darwin-arm64",
+  "node": "22.22.3",
+  "vitest": "3.2.7",
+  "typescript": "5.9.3",
+  "baselineTests": {
+    "passed": 60,
+    "failed": 0
+  },
+  "independentTests": {
+    "passed": 3,
+    "failed": 0
+  },
+  "typechecks": {
+    "root": 0,
+    "account": 0
+  },
+  "smoke": {
+    "detached": {
+      "exitCode": 0,
+      "result": "passed"
+    },
+    "fallback": {
+      "exitCode": 0,
+      "result": "fault-missed"
+    },
+    "coverageFallback": {
+      "exitCode": 1,
+      "result": "expected-red",
+      "assertion": "actual 0; expected 1"
+    },
+    "coverageGuarded": {
+      "exitCode": 0,
+      "result": "wrong-recovery-path-rejected"
+    }
+  },
+  "nginx": {
+    "shellSyntax": "passed",
+    "exactPreconditionAndCandidateHashes": "passed",
+    "onlySkillUploadBlockAdded": "passed",
+    "backend200MiBLimit": "passed",
+    "macosInstallerTestsSkipped": 8,
+    "realNginx": "not-run"
+  },
+  "releaseProvenanceWarning": "嵌套审查产物标记祖先工作树96e76，不是根29同SHA发布包；来源以冻结清单为准。",
+  "logs": [
+    {
+      "path": ".codex-audit/cloud29-oauth-review-2026-11-03/baseline-tests.log",
+      "sha256": "6488de15d3ed440e605673155ea3ebe3ef299552ef52ef5a93018d519780bb2d",
+      "bytes": 3015
+    },
+    {
+      "path": ".codex-audit/cloud29-oauth-review-2026-11-03/independent-tests.log",
+      "sha256": "ad4684a3097548bd1f316f485516d93b1f82e01b5ef98909e83fa6bf68ce73a0",
+      "bytes": 673
+    },
+    {
+      "path": ".codex-audit/cloud29-oauth-review-2026-11-03/typecheck-root.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": ".codex-audit/cloud29-oauth-review-2026-11-03/typecheck-account.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": ".codex-audit/cloud29-oauth-review-2026-11-03/release-build.log",
+      "sha256": "c4ff6135980738b792832b0963037ba25acacba461a437a9e269fc4e575a1f53",
+      "bytes": 50
+    },
+    {
+      "path": ".codex-audit/cloud29-oauth-review-2026-11-03/smoke-fallback.log",
+      "sha256": "d5bd749de8d22b7f5b7e72d9bde220c4200a45a289c3e3c392aabf48c84bac16",
+      "bytes": 1023
+    },
+    {
+      "path": ".codex-audit/cloud29-oauth-review-2026-11-03/smoke-detached.log",
+      "sha256": "d5bd749de8d22b7f5b7e72d9bde220c4200a45a289c3e3c392aabf48c84bac16",
+      "bytes": 1023
+    },
+    {
+      "path": ".codex-audit/cloud29-oauth-review-2026-11-03/smoke-red.log",
+      "sha256": "df516e5359b0bc9468a225b6f64d89b510fa48fe652e3695e20f136013f26945",
+      "bytes": 721
+    },
+    {
+      "path": ".codex-audit/cloud29-oauth-review-2026-11-03/smoke-guarded.log",
+      "sha256": "519a479b08efe71d2a8861db3bca7831384e7c6347bf671694cc988f5d8f7f22",
+      "bytes": 79
+    }
+  ]
+}

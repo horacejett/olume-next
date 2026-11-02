@@ -1,0 +1,685 @@
+--- a/apps/account-service/.env.example
++++ b/apps/account-service/.env.example
+@@ -24,3 +24,6 @@
+ # OLUME_ACCOUNT_DATA_DIR=/absolute/private/olume-account/global
+ # 已核实的 v5 模型目录；缺失时模型列表明确报告未配置。
+ # OLUME_MODEL_CATALOG_FILE=/absolute/private/olume-account/global/models.json
++
++# 统一云宿主专用：缺省第三方授权关闭。只读私有配置，并纳入全服务加密冷备。
++# OLUME_OAUTH_BROKER_CONFIG_FILE=/absolute/private/oauth-broker.json
+--- a/apps/account-service/scripts/deployment-smoke.mjs
++++ b/apps/account-service/scripts/deployment-smoke.mjs
+@@ -66,13 +66,13 @@
+     clearTimeout(timer);
+   }
+ }
+-async function verifyBrokerDisabled(request, token) {
++async function verifyBrokerAdmission(request, token) {
+   for (const provider of ["feishu", "jira"]) {
+     const route = `/api/integrations/${provider}/oauth/exchange`;
+     assert.equal((await request(route, "", {})).status, 401);
+     const response = await request(route, token, {});
+-    assert.equal(response.status, 503);
+-    assert.equal((await response.json()).error.code, "BROKER_UNAVAILABLE");
++    assert.equal(response.status, provider === "jira" ? 403 : 503);
++    assert.equal((await response.json()).error.code, provider === "jira" ? "BROKER_FORBIDDEN" : "BROKER_UNAVAILABLE");
+   }
+ }
+ async function listen(server) {
+@@ -232,6 +232,17 @@
+     OLUME_ACCOUNT_STORAGE_KEY: randomBytes(32).toString("hex"),
+   };
+   secrets.push(env.OLUME_ACCOUNT_SIGNING_KEY, env.OLUME_ACCOUNT_STORAGE_KEY);
++  if (cloud) {
++    const appSecret = 'SYNTHETIC_RELEASE_OAUTH_APP_SECRET';
++    secrets.push(appSecret);
++    env.OLUME_OAUTH_BROKER_CONFIG_FILE = path.join(temporary, 'oauth-broker.json');
++    await writeFile(env.OLUME_OAUTH_BROKER_CONFIG_FILE, JSON.stringify({ schemaVersion: 1, enabled: true,
++      authority: origin, region: 'global', providers: { jira: {
++        clientId: 'synthetic-release-client', clientSecret: appSecret,
++        redirectUris: ['http://127.0.0.1:4111/callback'], allowedMembershipIds: ['synthetic-never-issued-member'],
++      } } }), { mode: 0o600 });
++  }
++
+   const configuration = path.join(temporary, "candidate.env");
+   await writeFile(
+     configuration,
+@@ -684,7 +695,7 @@
+     const savedSecurity = await prepareAccountSecurityRecovery({ request, login, secrets });
+     step = "plugin-market-release-entry";
+     const marketOwner = await login("password", independentPassword);
+-    await verifyBrokerDisabled(request, marketOwner.accessToken);
++    await verifyBrokerAdmission(request, marketOwner.accessToken);
+     const savedMarket = await preparePluginMarketRecovery({ fetch, request, origin,
+       token: marketOwner.accessToken, dataDir: path.join(data, "plugin-market"), releaseDir: release, secrets });
+     step = "skillhub-release-entry";
+@@ -730,7 +741,7 @@
+     step = "group-cold-recovery";
+     const recoveredLogin = await login("password", independentPassword);
+     assert.equal(recoveredLogin.membership.id, first.membership.id);
+-    await verifyBrokerDisabled(request, recoveredLogin.accessToken);
++    await verifyBrokerAdmission(request, recoveredLogin.accessToken);
+     step = "plugin-market-cold-recovery";
+     await verifyPluginMarketRecovery({ saved: savedMarket, fetch, request, origin,
+       token: recoveredLogin.accessToken, secrets });
+@@ -822,7 +833,7 @@
+         "backup-restore",
+         "active-shutdown",
+         "redaction",
+-        ...(cloud ? ["plugin-market-upload-review-list-download-and-cold-recovery", "oauth-broker-disabled-after-cold-recovery", "skillhub-publish-review-download-and-cold-recovery"] : []),
++        ...(cloud ? ["plugin-market-upload-review-list-download-and-cold-recovery", "oauth-broker-config-and-admission-after-cold-recovery", "skillhub-publish-review-download-and-cold-recovery"] : []),
+         ...(cloud ? ["cloud-identity", "public-registry-v6-and-v5", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "group-member-profile-and-avatar-recovery", "group-ownership-external-bot-and-cold-recovery", "shared-plan-authority-and-cold-recovery", "account-password-session-and-cold-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
+       ],
+     }),
+--- a/deploy/alicloud/test_market_upload_nginx.py
++++ b/deploy/alicloud/test_market_upload_nginx.py
+@@ -12,6 +12,13 @@
+ 
+ @unittest.skipUnless(sys.platform == 'linux', '安装器使用Ubuntu GNU工具，macOS仅检查Shell语法')
+ class MarketNginxInstallerTests(unittest.TestCase):
++    candidate_file = 'nginx-cloud.conf'
++    installer_file = 'install-market-upload-nginx.sh'
++    addition_pattern = r'    # 个人投稿原包上限128MiB[^\n]*\n    location = /api/plugin-uploads \{\n(?:[^\n]*\n){4}    \}\n'
++    stage = 'olume-market-nginx-20261103'
++    upload_file = 'market-nginx-candidate-20261103.conf'
++    route = 'location = /api/plugin-uploads'
++
+     def setUp(self):
+         temporary = tempfile.TemporaryDirectory(prefix='olume-market-nginx-test-')
+         self.addCleanup(temporary.cleanup)
+@@ -19,21 +26,21 @@
+         for name in ['root', 'home/olume-admin', 'etc/nginx/sites-available', 'etc/nginx/sites-enabled']:
+             (self.root / name).mkdir(parents=True, exist_ok=True)
+         self.target = self.root / 'etc/nginx/sites-available/olume-cloud'
+-        self.candidate = (SOURCE / 'nginx-cloud.conf').read_text()
++        self.candidate = (SOURCE / self.candidate_file).read_text()
+         self.original, count = re.subn(
+-            r'    # 个人投稿原包上限128MiB[^\n]*\n    location = /api/plugin-uploads \{\n(?:[^\n]*\n){4}    \}\n',
++            self.addition_pattern,
+             '', self.candidate,
+         )
+         self.assertEqual(count, 1)
+         self.target.write_text(self.original)
+         self.target.chmod(0o644)
+         (self.root / 'etc/nginx/sites-enabled/olume-cloud').symlink_to(self.target)
+-        self.upload = self.root / 'home/olume-admin/market-nginx-candidate-20261103.conf'
++        self.upload = self.root / 'home/olume-admin' / self.upload_file
+         self.upload.write_text(self.candidate)
+         # 仅模拟特权外部命令；文件复制/散列/原子替换和回退均实际执行。
+         nginx = self.root / 'fake-nginx'
+         nginx.write_text('#!/bin/sh\n' +
+-            f'if test -e "{self.root}/fail-test" && grep -q "location = /api/plugin-uploads" "{self.target}"; then exit 1; fi\n')
++            f'if test -e "{self.root}/fail-test" && grep -q "{self.route}" "{self.target}"; then exit 1; fi\n')
+         systemd = self.root / 'fake-systemctl'
+         systemd.write_text('#!/bin/sh\n' +
+             'test "$1 $2" = "reload nginx.service" || exit 2\n' +
+@@ -41,7 +48,7 @@
+             f'if test -e "{self.root}/fail-reload"; then rm "{self.root}/fail-reload"; exit 1; fi\n')
+         nginx.chmod(0o700)
+         systemd.chmod(0o700)
+-        source = (SOURCE / 'install-market-upload-nginx.sh').read_text()
++        source = (SOURCE / self.installer_file).read_text()
+         # Ubuntu中仍使用真正stat/install/mv；将唯一root检查改成当前合成UID。
+         source = source.replace('test "$(id -u)" = 0', f'test "$(id -u)" = {os.getuid()}')
+         source = source.replace('-o root -g root', f'-o {os.getuid()} -g {os.getgid()}')
+@@ -60,7 +67,7 @@
+         result = self.run_installer()
+         self.assertEqual(result.returncode, 0, result.stderr)
+         self.assertEqual(self.target.read_text(), self.candidate)
+-        self.assertEqual((self.root / 'root/olume-market-nginx-20261103/original.conf').read_text(), self.original)
++        self.assertEqual((self.root / 'root' / self.stage / 'original.conf').read_text(), self.original)
+         self.assertEqual((self.root / 'reloads').read_text(), 'reload\n')
+ 
+     def test_candidate_hash_change_refused(self):
+@@ -91,7 +98,7 @@
+         self.assertEqual((self.root / 'reloads').read_text(), 'reload\nreload\n')
+ 
+     def test_existing_stage_refused(self):
+-        (self.root / 'root/olume-market-nginx-20261103').mkdir()
++        (self.root / 'root' / self.stage).mkdir()
+         self.assertNotEqual(self.run_installer().returncode, 0)
+         self.assertEqual(self.target.read_text(), self.original)
+ 
+--- a/scripts/full-backup.mjs
++++ b/scripts/full-backup.mjs
+@@ -18,6 +18,7 @@
+   { env: 'OLUME_MODEL_CATALOG_FILE', name: 'model-catalog.json' },
+   { env: 'OLUME_TURN_CONFIG_FILE', name: 'turn-issuer.json' },
+   { env: 'OLUME_PUSH_CONFIG_FILE', name: 'push.json' },
++  { env: 'OLUME_OAUTH_BROKER_CONFIG_FILE', name: 'oauth-broker.json' },
+ ];
+ const LAYOUT = ['device-link', 'companions', 'companions/objects', 'companions/objects/bytes'];
+ const skillUuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+@@ -327,6 +328,13 @@
+     requireValue(env[file.env] !== '', 'EXTERNAL_CONFIG_EMPTY');
+     const present = manifest.files.some((entry) => entry.path === 'config/' + file.name);
+     requireValue(Boolean(env[file.env]) === present, 'EXTERNAL_CONFIG_MISSING');
++  }
++  if (env.OLUME_OAUTH_BROKER_CONFIG_FILE) {
++    requireValue(env.OLUME_ACCOUNT_REGION === 'cn' || env.OLUME_ACCOUNT_REGION === 'global', 'INVALID_OAUTH_REGION');
++    requireValue(typeof env.OLUME_ACCOUNT_PUBLIC_URL === 'string', 'INVALID_OAUTH_AUTHORITY');
++    const { parseOAuthConfiguration } = await import('../services/oauth-broker/config.ts');
++    parseOAuthConfiguration(JSON.parse((await smallEntry(manifest, backup, key, 'config/oauth-broker.json')).toString()),
++      { region: env.OLUME_ACCOUNT_REGION, authority: env.OLUME_ACCOUNT_PUBLIC_URL });
+   }
+   await checkObjectBytes(manifest, backup, key);
+   await checkMarketBytes(manifest, backup, key, env);
+--- a/services/full-backup.test.ts
++++ b/services/full-backup.test.ts
+@@ -527,6 +527,33 @@
+ });
+ 
+ 
++test('OAuth app配置随全冷备加密恢复，严格保留服务身份和个人准入而不调用真实服务商', async () => {
++  const f = await fixture();
++  const source = path.join(f.root, 'oauth.json');
++  const secret = 'SYNTHETIC_OAUTH_SECRET_ONLY_IN_ENCRYPTED_BACKUP';
++  const config = { schemaVersion: 1, enabled: true, authority: f.env.OLUME_ACCOUNT_PUBLIC_URL,
++    region: f.env.OLUME_ACCOUNT_REGION, providers: { jira: {
++      clientId: 'synthetic-client', clientSecret: secret, redirectUris: ['http://127.0.0.1:4111/callback'],
++      allowedMembershipIds: ['synthetic-not-the-login-member'],
++    } } };
++  const bytes = JSON.stringify(config);
++  await fs.writeFile(source, bytes, { mode: 0o640 });
++  await fs.appendFile(f.config, `\nOLUME_OAUTH_BROKER_CONFIG_FILE=${JSON.stringify(source)}\n`);
++  await f.create(); await f.restore();
++  const restored = parseEnv(await fs.readFile(path.join(f.target, 'config/account.env'), 'utf8'));
++  const restoredFile = restored.OLUME_OAUTH_BROKER_CONFIG_FILE!;
++  expect(restoredFile).toBe(path.join(f.target, 'config/oauth-broker.json'));
++  expect(await fs.readFile(restoredFile, 'utf8')).toBe(bytes);
++  expect((await fs.stat(restoredFile)).mode & 0o777).toBe(0o600);
++  for (const name of await fs.readdir(path.join(f.backup, 'files')))
++    expect((await fs.readFile(path.join(f.backup, 'files', name))).includes(Buffer.from(secret))).toBe(false);
++  const result = await execute(process.execPath, [path.join(release, 'full-backup.mjs'), 'verify', '--backup', f.backup, '--key-file', f.key]);
++  expect(JSON.parse(result.stdout)).toMatchObject({ status: 'ok' });
++  await fs.writeFile(source, JSON.stringify({ ...config, authority: 'https://other-authority.test' }));
++  await expect(f.create(path.join(f.root, 'wrong-oauth-authority'))).rejects.toThrow('OAUTH_CONFIG_INVALID');
++  await sourceUnlocked(f.data);
++}, 15000);
++
+ test.each([
+   ['TURN', 'turn-issuer.json'], ['PUSH', 'push.json'],
+ ])('显式 %s 文件的秘密加密保留并在恢复时重定位', async (kind, destination) => {
+@@ -550,7 +577,7 @@
+     expect((await fs.readFile(path.join(f.backup, 'files', name))).includes(Buffer.from(sharedSecret))).toBe(false);
+ });
+ 
+-test.each(['TURN', 'PUSH'])('显式引用的 %s 文件缺失或过宽权限时禁止生成完整备份', async (kind) => {
++test.each(['TURN', 'PUSH', 'OAUTH_BROKER'])('显式引用的 %s 文件缺失或过宽权限时禁止生成完整备份', async (kind) => {
+   const f = await fixture();
+   const turn = path.join(f.root, 'missing-turn.json');
+   await fs.appendFile(f.config, `\nOLUME_${kind}_CONFIG_FILE=${JSON.stringify(turn)}\n`);
+--- a/services/runtime.test.ts
++++ b/services/runtime.test.ts
+@@ -1,4 +1,4 @@
+-import { afterEach, expect, test } from 'vitest';
++import { afterEach, expect, test, vi } from 'vitest';
+ import { once } from 'node:events';
+ import { Readable } from 'node:stream';
+ import { mkdtemp, rm, mkdir, writeFile, access } from 'node:fs/promises';
+@@ -19,7 +19,7 @@
+ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+ 
+ async function fixture(directory?: string, trustLoopbackProxy = false, turnConfigurationFile?: string,
+-  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker' | 'skillHub'> = {}) {
++  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker' | 'oauthConfigurationFile' | 'skillHub'> = {}) {
+   // macOS 的临时目录可能超过 Unix socket 的路径上限；仅市场用例使用私有短目录。
+   const temporary = (push.pluginMarket || push.skillHub) && process.platform !== 'win32' ? '/tmp' : os.tmpdir();
+   const root = directory ?? await mkdtemp(path.join(temporary, 'olume-cloud-integration-'));
+@@ -111,6 +111,54 @@
+   expect(head.status).toBe(200);
+   expect(await head.text()).toBe('');
+   expect((await f.http(route, { method: 'POST' })).status).toBe(401);
++});
++
++test('受控 OAuth 文件接真实会员准入，普通登录或内部 sub 不获得服务商调用权', async () => {
++  const initial = await fixture();
++  const alice = await initial.login('alice', 'oauth-profile-a');
++  const bob = await initial.login('bob', 'oauth-profile-b');
++  await initial.runtime.close();
++  const filename = path.join(initial.root, 'oauth-profile.json');
++  const config = { schemaVersion: 1, enabled: true, authority: initial.config.publicUrl, region: 'cn', providers: { jira: {
++    clientId: 'SYNTHETIC_CLIENT', clientSecret: 'SYNTHETIC_SECRET', redirectUris: ['http://127.0.0.1:4111/callback'],
++    allowedMembershipIds: [alice.membership.id],
++  } } };
++  await writeFile(filename, JSON.stringify(config), { mode: 0o600 });
++  const originalFetch = globalThis.fetch;
++  let providerCalls = 0;
++  const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
++    const target = new URL(String(input));
++    if (target.origin === 'https://auth.atlassian.com') {
++      expect(target.href).toBe('https://auth.atlassian.com/oauth/token');
++      expect(JSON.parse(String(init?.body))).toMatchObject({ client_id: 'SYNTHETIC_CLIENT', client_secret: 'SYNTHETIC_SECRET' });
++      providerCalls++;
++      return Response.json({ access_token: 'SYNTHETIC_ACCESS', refresh_token: 'SYNTHETIC_REFRESH', expires_in: 300 });
++    }
++    expect(target.hostname).toBe('127.0.0.1');
++    return originalFetch(input, init);
++  });
++  cleanup.push(async () => spy.mockRestore());
++  const active = await fixture(initial.root, false, undefined, { oauthConfigurationFile: filename });
++  const route = '/api/integrations/jira/oauth/exchange';
++  const body = { code: 'SYNTHETIC_CODE', redirectUri: 'http://127.0.0.1:4111/callback' };
++  expect((await active.request(route, bob.accessToken, body)).status).toBe(403);
++  expect(providerCalls).toBe(0);
++  const response = await active.request(route, alice.accessToken, body);
++  expect(response.status).toBe(200);
++  expect(await response.json()).toMatchObject({ accessToken: 'SYNTHETIC_ACCESS', refreshToken: 'SYNTHETIC_REFRESH' });
++  expect(providerCalls).toBe(1);
++  await active.request('/api/auth/logout', alice.accessToken, { refreshToken: alice.refreshToken });
++  expect((await active.request(route, alice.accessToken, body)).status).toBe(401);
++  expect(providerCalls).toBe(1);
++  await active.runtime.close();
++  const restarted = await fixture(initial.root, false, undefined, { oauthConfigurationFile: filename });
++  expect((await restarted.request(route, alice.accessToken, body)).status).toBe(401);
++  expect(providerCalls).toBe(1);
++  await restarted.runtime.close();
++  await writeFile(filename, JSON.stringify({ ...config, region: 'global' }), { mode: 0o600 });
++  await expect(createCloudRuntime({ config: initial.config, gateway: initial.gateway, oauthConfigurationFile: filename })).rejects.toThrow('OAUTH_CONFIG_INVALID');
++  await expect(access(path.join(initial.root, 'service.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
++  await expect(createCloudRuntime({ config: initial.config, gateway: initial.gateway, oauthConfigurationFile: filename, oauthBroker: {} })).rejects.toThrow('OAUTH_CONFIG_CONFLICT');
+ });
+ 
+ test('OAuth broker 在统一入口默认关闭，缺登录不进入服务商', async () => {
+--- a/services/runtime.ts
++++ b/services/runtime.ts
+@@ -16,6 +16,7 @@
+ import { createPublicModelCatalog } from './model-catalog/index.ts';
+ import { createPluginMarket } from './plugin-market/index.ts';
+ import { createOAuthBroker, type OAuthBrokerOptions } from './oauth-broker/index.ts';
++import { readOAuthConfiguration, createConfiguredOAuthBroker } from './oauth-broker/config.ts';
+ import { createSkillHub, startSkillHubReviewControl, createSkillHubReviewController } from './skillhub-cloud/index.ts';
+ 
+ export interface CloudRuntimeOptions {
+@@ -28,6 +29,8 @@
+   pluginMarket?: boolean;
+   /** 显式服务商和准入策略；缺省仅提供关闭响应，不启用第三方授权。 */
+   oauthBroker?: Omit<OAuthBrokerOptions, 'authenticate'>;
++  /** 与显式依赖注入互斥；缺省保持关闭。 */
++  oauthConfigurationFile?: string;
+   /** 独立个人技能市场；库默认关闭，由统一发布入口显式启用。 */
+   skillHub?: boolean;
+   gateway: GatewayAdapter;
+@@ -42,7 +45,9 @@
+ }
+ 
+ /** 同一实例锁、身份库与监听端口；模块保持自己的合同和存储边界。 */
+-export async function createCloudRuntime({ config, gateway, identityCards, sharedTasks, pluginMarket, oauthBroker, skillHub, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
++export async function createCloudRuntime({ config, gateway, identityCards, sharedTasks, pluginMarket, oauthBroker, oauthConfigurationFile, skillHub, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
++  if (oauthConfigurationFile !== undefined && oauthBroker !== undefined) throw new Error('OAUTH_CONFIG_CONFLICT');
++  const oauth = readOAuthConfiguration(oauthConfigurationFile, { authority: config.publicUrl, region: config.region });
+   const turn = readTurnConfiguration(turnConfigurationFile);
+   const push = readPushConfiguration(pushConfigurationFile);
+   const account = openFileStore(config.dataDirectory, config.storageKey, config);
+@@ -60,7 +65,7 @@
+   try {
+     const sessions = createSessions({ ...config, store: account.store, issuer: config.publicUrl });
+     const authenticate = createCloudAuthenticate(sessions);
+-    broker = createOAuthBroker({ ...oauthBroker, authenticate });
++    broker = createOAuthBroker({ ...(oauthBroker ?? createConfiguredOAuthBroker(oauth, sessions.readMembership)), authenticate });
+     keyring = await openIdentityKeyring({ directory: config.dataDirectory, storageKey: config.storageKey,
+       issuer: config.publicUrl, region: config.region, assertLocked: account.assertLocked });
+     if (identityCards && keyring) throw Error("不能同时配置持久名片密钥与注入材料");
+--- a/services/server.ts
++++ b/services/server.ts
+@@ -10,6 +10,7 @@
+     sharedTasks: true,
+     pluginMarket: true,
+     skillHub: true,
++    oauthConfigurationFile: process.env.OLUME_OAUTH_BROKER_CONFIG_FILE,
+     turnConfigurationFile: process.env.OLUME_TURN_CONFIG_FILE,
+     pushConfigurationFile: process.env.OLUME_PUSH_CONFIG_FILE,
+     gateway: createNewApiAdapter({
+--- /dev/null
++++ b/deploy/alicloud/install-skillhub-upload-nginx.sh
+@@ -0,0 +1,37 @@
++#!/bin/sh
++# 仅替换新机精确站点；先核对现状及候选，不修改其他站点或sudo授权。
++set -eu
++PATH=/usr/sbin:/usr/bin:/sbin:/bin
++export PATH
++umask 077
++test "$(id -u)" = 0
++skillhub_stage=/root/olume-skillhub-nginx-20261103
++skillhub_target=/etc/nginx/sites-available/olume-cloud
++skillhub_next=/etc/nginx/sites-available/.olume-skillhub-20261103.new
++test ! -e "$skillhub_stage"
++test ! -L "$skillhub_stage"
++test ! -e "$skillhub_next"
++test ! -L "$skillhub_next"
++test -f "$skillhub_target"
++test ! -L "$skillhub_target"
++test "$(stat -c '%U:%G:%a:%h' "$skillhub_target")" = root:root:644:1
++test "$(readlink /etc/nginx/sites-enabled/olume-cloud)" = "$skillhub_target"
++install -d -o root -g root -m 0700 "$skillhub_stage"
++install -o root -g root -m 0600 "$skillhub_target" "$skillhub_stage/original.conf"
++install -o root -g root -m 0600 /home/olume-admin/skillhub-nginx-candidate-20261103.conf "$skillhub_stage/candidate.conf"
++printf '%s\n' \
++  'e08a7996fdd7b4e06d37b51b7425717877a1b798304677254de70d49bdb540fd  /root/olume-skillhub-nginx-20261103/original.conf' \
++  '0d4deeac93dcf917ebbc7b43254553b20d0f948d85a65ded90503224a27e8849  /root/olume-skillhub-nginx-20261103/candidate.conf' | sha256sum -c -
++/usr/sbin/nginx -t
++install -o root -g root -m 0644 "$skillhub_stage/candidate.conf" "$skillhub_next"
++mv -T "$skillhub_next" "$skillhub_target"
++if /usr/sbin/nginx -t && /usr/bin/systemctl reload nginx.service; then
++  printf '%s\n' 'SKILLHUB_UPLOAD_NGINX_INSTALLED'
++else
++  install -o root -g root -m 0644 "$skillhub_stage/original.conf" "$skillhub_next"
++  mv -T "$skillhub_next" "$skillhub_target"
++  /usr/sbin/nginx -t
++  /usr/bin/systemctl reload nginx.service
++  printf '%s\n' 'SKILLHUB_UPLOAD_NGINX_FAILED_ROLLED_BACK'
++  exit 1
++fi
+--- /dev/null
++++ b/deploy/alicloud/nginx-skillhub-cloud.conf
+@@ -0,0 +1,71 @@
++# 仅为新环境模板，放入 nginx http 上下文；不要覆盖旧生产配置。
++# WebSocket Upgrade 头必须显式转发：https://nginx.org/en/docs/http/websocket.html
++map $http_upgrade $olume_connection_upgrade {
++    default upgrade;
++    '' close;
++}
++log_format olume_cloud '$request_method $status $request_time';
++server {
++    listen 443 ssl;
++    ssl_protocols TLSv1.2 TLSv1.3;
++    server_name c.olume.cn;
++    ssl_certificate /etc/letsencrypt/live/c.olume.cn/fullchain.pem;
++    ssl_certificate_key /etc/letsencrypt/live/c.olume.cn/privkey.pem;
++    access_log /var/log/nginx/olume-cloud-access.log olume_cloud;
++    # 避免标准错误日志收录带令牌的 URL；需另设仅状态/进程的告警。
++    error_log /dev/null;
++    client_max_body_size 100m;
++    client_body_timeout 30s;
++    proxy_http_version 1.1;
++    proxy_set_header Upgrade $http_upgrade;
++    proxy_set_header Connection $olume_connection_upgrade;
++    proxy_set_header Host $host;
++    proxy_set_header X-Real-IP $remote_addr;
++    proxy_set_header X-Forwarded-For $remote_addr;
++    proxy_buffering off;
++    proxy_request_buffering off;
++    proxy_cache off;
++    proxy_ignore_client_abort off;
++    proxy_next_upstream off;
++    proxy_intercept_errors off;
++    proxy_connect_timeout 5s;
++    proxy_send_timeout 30s;
++    proxy_read_timeout 910s;
++    send_timeout 910s;
++    gzip off;
++    # 仅预签名字节路由允许原协议的2GiB对象；JSON入口仍受原限额约束。
++    # 后端未接入该模块时不提供对象能力，不能仅据此认为媒体已可用。
++    location ^~ /api/device-link/relay/blob/ {
++        client_max_body_size 2g;
++        proxy_pass http://127.0.0.1:8787;
++    }
++    # 个人投稿原包上限128MiB；只扩展精确上传路由，JSON和其他入口保持原限制。
++    location = /api/plugin-uploads {
++        client_max_body_size 128m;
++        client_body_timeout 300s;
++        proxy_send_timeout 300s;
++        proxy_pass http://127.0.0.1:8787;
++    }
++    # 个人技能原包上限200MiB；仅预签名上传路径扩展，JSON请求仍由服务限制。
++    location ^~ /api/skills-hub/uploads/ {
++        client_max_body_size 200m;
++        client_body_timeout 300s;
++        proxy_send_timeout 300s;
++        proxy_pass http://127.0.0.1:8787;
++    }
++    location / {
++        proxy_pass http://127.0.0.1:8787;
++    }
++}
++
++server {
++    listen 80;
++    server_name c.olume.cn;
++    access_log off;
++    error_log /dev/null;
++    location ^~ /.well-known/acme-challenge/ {
++        root /var/www/olume-acme;
++        default_type text/plain;
++    }
++    location / { return 301 https://c.olume.cn$request_uri; }
++}
+--- /dev/null
++++ b/deploy/alicloud/test_skillhub_upload_nginx.py
+@@ -0,0 +1,16 @@
++"""复用市场安装器的真实复制/散列/原子替换/回退验收，只替换本批路径和候选。"""
++import unittest
++import test_market_upload_nginx as market
++
++
++class SkillHubNginxInstallerTests(market.MarketNginxInstallerTests):
++    candidate_file = 'nginx-skillhub-cloud.conf'
++    installer_file = 'install-skillhub-upload-nginx.sh'
++    addition_pattern = r'    # 个人技能原包上限200MiB[^\n]*\n    location \^~ /api/skills-hub/uploads/ \{\n(?:[^\n]*\n){4}    \}\n'
++    stage = 'olume-skillhub-nginx-20261103'
++    upload_file = 'skillhub-nginx-candidate-20261103.conf'
++    route = 'location ^~ /api/skills-hub/uploads/'
++
++
++if __name__ == '__main__':
++    unittest.main()
+--- /dev/null
++++ b/deploy/oauth-broker.example.json
+@@ -0,0 +1,4 @@
++{
++  "schemaVersion": 1,
++  "enabled": false
++}
+--- /dev/null
++++ b/docs/oauth-broker-configuration-2026-11-03.md
+@@ -0,0 +1,46 @@
++# 第三方授权的服务端配置与上线条件
++
++源码29候选，未部署。客户端正式 OAuth 端点仍为空，实际云端仍26；没有飞书/Jira真实应用注册、秘密或授权验证。不得把 transport 和配置通过合成验证写成用户已经能授权。
++
++## 固定来源
++
++2026-11-03 03:59 CST 重新核验官方 GitHub：正式 `makecindy/cindy v0.1.121 @727afb1ad6902176e2ec55254154b900c489a998`、Apache-2.0，LICENSE blob `d645695673349e3947e8e5ae42332d0ac3164cd7`；未发布main `e1bed8973a72a7555405fccc297ecf832851a05e` 未作为对齐基线。原始响应 `.codex-audit/upstream-before-cloud29.json`。
++
++A transport `0239877d333da2a14526edd1d1705f65b69d8ed5` 串行引入为 `8aca1a3a9`。固定原消费者完整链和155项原测试见 [来源报告](upstream-parity/oauth-broker-2026-11-03.md)，真实传输编码、取消、轮换与错误白名单见 [服务商合同](../services/oauth-broker/TRANSPORT.md)。公开仓库没有私有后端，服务端适配是 intentional-divergence，不能声称直接复用了未知实现。
++
++根另读飞书v3官方文档及Jira官方3LO文档，核对固定端点、表单/JSON编码与成功响应；飞书文档 SHA256 `cb57fd82dbc6a6e8294f0f03b0d883eaafacaa17aa0d1212af607cd37f4556d1`，全文只在忽略审计目录，不进发行包。注册回调与客户端所声明clientId的一致性仍须在真实启用前核验。
++
++## 配置合同
++
++缺省不设置 `OLUME_OAUTH_BROKER_CONFIG_FILE`，统一宿主仍关闭服务商能力；有登录但未配置返回503，没登录401。可用 [关闭示例](../deploy/oauth-broker.example.json) 明确禁用。配置只在启动时读取，不热重载或自动切服务商版本。
++
++启用配置需包含：
++
++| 字段 | 要求 |
++| --- | --- |
++| schemaVersion / enabled | 1 / true |
++| authority / region | 与当前账户服务规范化public URL及cn/global精确匹配 |
++| providers.feishu | clientId、clientSecret、redirectUris、allowedMembershipIds、显式tokenVersion=v2或v3 |
++| providers.jira | clientId、clientSecret、redirectUris、allowedMembershipIds |
++| redirectUris | 1–16个已注册的HTTPS或带端口127.0.0.1 HTTP回调，逐字匹配，无userinfo/query/hash |
++| allowedMembershipIds | 1–1000个去重的个人membership ID；不是内部owner/sub、用户名、组织或通配符 |
++
++只接受已支持的字段及provider，不允许配置任意token URL。秘密不放env命令行、不入Git；独立文件必须绝对路径、普通单链接且0600/0640，最大64KiB。链接、目录、宽权限、畸形、跨区域/authority、空准入名单或未知字段均拒绝启动，错误只有静态码，不回显路径/secret。
++
++`config.ts` 复用 transport 既有profile与回调验证，构造不发网络请求。`createConfiguredOAuthBroker` 固定当前profile和准入集合；每次请求通过 `sessions.readMembership` 重验账户正本及会话，不把最初登录结果或JWT内部sub缓存为准入事实。原broker仍在异步准入前后重验会话，保持注销/停机边界。库依赖注入与文件配置互斥，避免一部分profile来自文件、另一部分来自意外覆盖。
++
++**准入名单只是服务使用权限，不是插件安装证明。** 原Host仍负责已安装插件、manifest、当前owner、回调state/PKCE及保险库。原wire不传clientId，单provider只配一个受控app；正式开启前必须核对Host/插件声明与该app匹配。多app选择、公开回调bounce及真实平台政策不在本批实现。
++
++## 加密备份与恢复
++
++`scripts/full-backup.mjs` 将显式引用配置归档为加密 `config/oauth-broker.json`，验证真实解密内容及服务身份，恢复时重定位为目标私有0600文件。配置无引用时不自动扫描或收集秘密；账户数据仍V5，第三方用户token继续只在客户端保险库，不新增服务端token库。
++
++空目标恢复不知道快照之后的app secret轮换、准入收回或平台撤权。切入前必须复核这些外部决定；旧快照不能当作恢复授权的依据。未提供配置仍关闭，不能因恢复中出现历史app资料就替维护者决定启用。
++
++## 验收与保留项
++
++源码行为包括：未配置关闭、严格配置及文件边界、真实PKCE登录的会员准入、未准入用户403且零provider调用、当前用户成功、注销/重启旧token拒绝、跨区域构造失败释放锁、完整加密配置恢复和独立bundle验证。第三方响应为合成替身；没有向真实服务商换取或刷新token。
++
++验收命令与最终结果随批次收口记录。原transport203项已根复跑通过；首次配置/宿主22项、备份定向2项通过，均与后续完整回归有重叠，不累加。正式发布演练将使用无任何真实会员命中的合成准入名单，证明有配置也不能靠普通登录调用provider，冷恢复后同样拒绝。
++
++下一步：完成同SHA干净发布/恢复；拿到真实平台app和回调信息后核对clientId/权限/区域，明确个人测试范围，再通过正式Host完成授权、轮换和注销验收。技能市场管理工具、200MiB代理与发布回执恢复并行推进；旧生产及手机原生保持原授权边界。
+--- /dev/null
++++ b/services/oauth-broker/config.test.ts
+@@ -0,0 +1,70 @@
++import { afterEach, expect, test, vi } from 'vitest';
++import { mkdtempSync, writeFileSync, chmodSync, symlinkSync, linkSync, rmSync } from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import { parseOAuthConfiguration, readOAuthConfiguration, createConfiguredOAuthBroker } from './config.ts';
++import type { CloudPrincipal } from '../cloud-contract.ts';
++
++const identity = { authority: 'https://c.example.test', region: 'cn' as const };
++const principal: CloudPrincipal = { ownerId: 'internal-owner', region: 'cn', sessionId: 'session', deviceId: 'desktop', expiresAt: Date.now() + 60000 };
++const configuration = () => ({ schemaVersion: 1, enabled: true, ...identity, providers: { jira: {
++  clientId: 'SYNTHETIC_CLIENT', clientSecret: 'SYNTHETIC_APP_SECRET', redirectUris: ['http://127.0.0.1:4111/callback'],
++  allowedMembershipIds: ['member-a'],
++} } });
++const directories: string[] = [];
++afterEach(() => { for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true }); });
++function file(bytes = JSON.stringify(configuration())) {
++  const dir = mkdtempSync(path.join(os.tmpdir(), 'olume-oauth-config-')); directories.push(dir);
++  const target = path.join(dir, 'oauth.json'); writeFileSync(target, bytes, { mode: 0o600 }); return target;
++}
++
++test('未配置或明确禁用时没有服务商；无秘密的关闭配置也严格拒绝未知字段', () => {
++  expect(readOAuthConfiguration(undefined, identity)).toBeUndefined();
++  expect(parseOAuthConfiguration({ schemaVersion: 1, enabled: false }, identity)).toBeUndefined();
++  expect(createConfiguredOAuthBroker(undefined, () => { throw new Error('不应调用'); })).toEqual({});
++  expect(() => parseOAuthConfiguration({ schemaVersion: 1, enabled: false, clientSecret: 'SYNTHETIC' }, identity)).toThrow('OAUTH_CONFIG_INVALID');
++});
++
++test('区域与规范化服务身份必须匹配；无白名单、不受控端点和回调不能启用', () => {
++  expect(parseOAuthConfiguration({ ...configuration(), authority: 'https://C.example.test:443/' }, identity)).toBeDefined();
++  for (const input of [
++    { ...configuration(), region: 'global' }, { ...configuration(), authority: 'https://other.test' },
++    { ...configuration(), providers: {} },
++    ...[
++      { allowedMembershipIds: [] }, { allowedMembershipIds: ['*'] }, { allowedMembershipIds: ['a', 'a'] },
++      { redirectUris: ['http://public.example/callback'] }, { redirectUris: ['https://example.test/cb?q=secret'] },
++      { tokenUrl: 'https://untrusted.example' }, { clientSecret: '' },
++    ].map(change => ({ ...configuration(), providers: { jira: { ...configuration().providers.jira, ...change } } })),
++  ]) expect(() => parseOAuthConfiguration(input, identity)).toThrow('OAUTH_CONFIG_INVALID');
++});
++
++test('每次准入读取当前个人membership，内部sub/组织/跨区不能代替；配置构造后不漂移', async () => {
++  const config = parseOAuthConfiguration(configuration(), identity)!;
++  const membership = vi.fn(() => ({ id: 'member-a', kind: 'personal' }));
++  const broker = createConfiguredOAuthBroker(config, membership);
++  config.providers.jira!.allowedMembershipIds.push('internal-owner');
++  expect(await broker.authorize!(principal, 'jira')).toBe(true);
++  membership.mockReturnValue({ id: 'internal-owner', kind: 'personal' });
++  expect(await broker.authorize!(principal, 'jira')).toBe(false);
++  membership.mockReturnValue({ id: 'member-a', kind: 'org' });
++  expect(await broker.authorize!(principal, 'jira')).toBe(false);
++  expect(await broker.authorize!({ ...principal, region: 'global' }, 'jira')).toBe(false);
++  expect(await broker.authorize!(principal, 'feishu')).toBe(false);
++  membership.mockImplementation(() => { throw new Error('会话已撤销'); });
++  await expect(broker.authorize!(principal, 'jira')).rejects.toThrow('会话已撤销');
++});
++
++test('只读0600或0640普通单链接文件，拒绝超限、路径别名、目录及宽权限且不回显秘密', () => {
++  const target = file();
++  expect(readOAuthConfiguration(target, identity)?.providers.jira?.clientId).toBe('SYNTHETIC_CLIENT');
++  chmodSync(target, 0o640); expect(readOAuthConfiguration(target, identity)).toBeDefined();
++  chmodSync(target, 0o644); expect(() => readOAuthConfiguration(target, identity)).toThrow('OAUTH_CONFIG_UNREADABLE');
++  chmodSync(target, 0o600);
++  const alias = target + '.symlink'; symlinkSync(target, alias);
++  expect(() => readOAuthConfiguration(alias, identity)).toThrow('OAUTH_CONFIG_UNREADABLE');
++  const hard = target + '.hard'; linkSync(target, hard);
++  expect(() => readOAuthConfiguration(target, identity)).toThrow('OAUTH_CONFIG_UNREADABLE');
++  for (const filename of ['', 'relative.json', path.dirname(target), file('SYNTHETIC_SECRET_BAD_JSON'), file('x'.repeat(65537))]) {
++    expect(() => readOAuthConfiguration(filename, identity)).toThrow(/^OAUTH_CONFIG_UNREADABLE$/);
++  }
++});
+--- /dev/null
++++ b/services/oauth-broker/config.ts
+@@ -0,0 +1,88 @@
++/** 受控配置只提供服务端 app 和个人账户准入，不把登录等同于插件安装证明。 */
++import { constants, openSync, closeSync, fstatSync, readSync } from 'node:fs';
++import path from 'node:path';
++import { z } from 'zod';
++import { serviceUrl } from '../../apps/account-service/src/config.ts';
++import type { CloudPrincipal } from '../cloud-contract.ts';
++import type { OAuthBrokerOptions } from './index.ts';
++import { createOAuthBrokerProviders, type OAuthTransportOptions } from './transport.ts';
++
++const profile = z.object({
++  clientId: z.string().min(1).max(512),
++  clientSecret: z.string().min(1).max(16384),
++  redirectUris: z.array(z.string().max(2048)).min(1).max(16),
++  allowedMembershipIds: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/))
++    .min(1).max(1000).refine(ids => new Set(ids).size === ids.length),
++}).strict();
++const schema = z.discriminatedUnion('enabled', [
++  z.object({ schemaVersion: z.literal(1), enabled: z.literal(false) }).strict(),
++  z.object({
++    schemaVersion: z.literal(1), enabled: z.literal(true),
++    authority: z.string(), region: z.enum(['cn', 'global']),
++    providers: z.object({
++      feishu: profile.extend({ tokenVersion: z.enum(['v2', 'v3']) }).optional(),
++      jira: profile.optional(),
++    }).strict().refine(providers => Boolean(providers.feishu || providers.jira)),
++  }).strict(),
++]);
++export interface OAuthConfigurationIdentity {
++  authority: string;
++  region: CloudPrincipal['region'];
++}
++export interface OAuthConfiguration extends Extract<z.infer<typeof schema>, { enabled: true }> {}
++
++/** 校验也用于已认证解密后的备份；只抛静态错误，不带 secret 或 Zod 输入。 */
++export function parseOAuthConfiguration(value: unknown, identity: OAuthConfigurationIdentity): OAuthConfiguration | undefined {
++  try {
++    const config = schema.parse(value);
++    if (!config.enabled) return undefined;
++    if (serviceUrl(config.authority, 'authority') !== serviceUrl(identity.authority, 'authority') ||
++      config.region !== identity.region) throw new Error();
++    createOAuthBrokerProviders(config.providers); // 复用成熟 profile/redirect 验证；构造不发请求。
++    return config;
++  } catch { throw new Error('OAUTH_CONFIG_INVALID'); }
++}
++
++/** 只读非链接、单链接、0600/0640 的有界文件，错误不输出绝对路径。 */
++export function readOAuthConfiguration(filename: string | undefined, identity: OAuthConfigurationIdentity): OAuthConfiguration | undefined {
++  if (filename === undefined) return undefined;
++  let input: unknown;
++  let fd: number | undefined;
++  try {
++    if (!path.isAbsolute(filename)) throw new Error();
++    fd = openSync(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
++    const before = fstatSync(fd);
++    if (!before.isFile() || before.nlink !== 1 || before.size > 65536 || (before.mode & 0o137) !== 0) throw new Error();
++    const buffer = Buffer.alloc(65537);
++    const size = readSync(fd, buffer, 0, buffer.length, 0);
++    const bytes = buffer.subarray(0, size);
++    const after = fstatSync(fd);
++    if (bytes.length !== before.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) throw new Error();
++    input = JSON.parse(bytes.toString('utf8'));
++  } catch { throw new Error('OAUTH_CONFIG_UNREADABLE'); }
++  finally { if (fd !== undefined) closeSync(fd); }
++  return parseOAuthConfiguration(input, identity);
++}
++
++export function createConfiguredOAuthBroker(
++  config: OAuthConfiguration | undefined,
++  readMembership: (principal: CloudPrincipal) => { id: string; kind: string } | Promise<{ id: string; kind: string }>,
++  transport?: OAuthTransportOptions,
++): Omit<OAuthBrokerOptions, 'authenticate'> {
++  if (!config) return {};
++  const providers = createOAuthBrokerProviders(config.providers, transport);
++  const allowed = {
++    feishu: new Set(config.providers.feishu?.allowedMembershipIds),
++    jira: new Set(config.providers.jira?.allowedMembershipIds),
++  };
++  const region = config.region;
++  return {
++    providers,
++    async authorize(principal, slug) {
++      if (principal.region !== region) return false;
++      // 每次由账户服务重验当前会话；不缓存首次登录的 member 或内部 sub。
++      const membership = await readMembership(principal);
++      return membership.kind === 'personal' && allowed[slug].has(membership.id);
++    },
++  };
++}
