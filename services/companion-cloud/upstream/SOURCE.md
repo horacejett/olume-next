@@ -14,3 +14,7 @@
 ## 个人列表投影（2026-11-02）
 
 `chatConversationList.ts` 与完整6项原测试来自 makecindy/cindy v0.1.121 `727afb1ad6902176e2ec55254154b900c489a998` 的 `packages/maker-shared/src/chatConversationList.ts` 与 `src/__tests__/chatConversationList.test.ts`；仅调整测试相对导入。Apache-2.0，沿用本目录 LICENSE。该公开消费者用于互操作验证，不宣称取得私有后端。
+
+## 群昵称与头像验证（2026-11-03）
+
+`verify-upstream-member-profile.ts` 从同一固定 `727afb1ad6902176e2ec55254154b900c489a998` Git tree读取完整profileEdit/ossPublicUpload原测试、HDR依赖及所需原图夹具，并提取完整chatServer.manage、完整手机chatServerClient/chatServerSubscription。原函数体/原测试断言保持，最小宿主注入API、图片解码和账号时效边界；产物只在ignored `.codex-audit`。Apache-2.0及原版权沿用本目录LICENSE；群后端为公开合同适配，详细来源和差异见 `docs/companion-member-profile-2026-11-02.md`。
