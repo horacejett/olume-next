@@ -12,6 +12,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseEnv } from "node:util";
 import WebSocket from "ws";
 import { prepareSharedTaskRecovery, verifySharedTaskRecovery } from "./deployment-shared-task-smoke.mjs";
+import { prepareOwnershipRecovery, verifyOwnershipRecovery } from "./deployment-group-ownership-smoke.mjs";
 
 // 统一宿主复用同一套真实产物演练；额外核对业务模块使用账户颁发的身份。
 const cloud = process.argv.includes("--cloud");
@@ -644,6 +645,8 @@ try {
     step = "shared-task-release-entry";
     const savedSharedTask = await prepareSharedTaskRecovery({ request, login, deviceSocket, fetch,
       ownerPassword: independentPassword, guestPassword, secrets });
+    step = "group-ownership-release-entry";
+    const savedOwnership = await prepareOwnershipRecovery({ request, shared: savedSharedTask, botId: cloudArtifacts.botId, secrets });
     await stop(running);
     step = "full-cold-backup-restore";
     const key = randomBytes(32).toString("hex");
@@ -675,6 +678,8 @@ try {
     step = "shared-task-cold-recovery";
     await access(path.join(target, "data/device-link/shared-task/shared-tasks.json"));
     await verifySharedTaskRecovery({ saved: savedSharedTask, request, login, fetch, ownerPassword: independentPassword, guestPassword });
+    step = "group-ownership-cold-recovery";
+    await verifyOwnershipRecovery({ saved: savedOwnership, request, login, ownerPassword: independentPassword, guestPassword });
     step = "group-cold-recovery";
     const recoveredLogin = await login("password", independentPassword);
     assert.equal(recoveredLogin.membership.id, first.membership.id);
@@ -763,7 +768,7 @@ try {
         "backup-restore",
         "active-shutdown",
         "redaction",
-        ...(cloud ? ["cloud-identity", "public-registry-v6-and-v5", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "group-member-profile-and-avatar-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
+        ...(cloud ? ["cloud-identity", "public-registry-v6-and-v5", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "group-member-profile-and-avatar-recovery", "group-ownership-leave-and-cold-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
       ],
     }),
   );

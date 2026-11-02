@@ -1,5 +1,13 @@
 ## 0.1.17集中验收（2026-11-03）
 
+## 0.1.20 群主转让与默认资料投影
+
+固定v121/727afb1ad6902176e2ec55254154b900c489a998、Apache-2.0，C在11月3日00:35再次核验最新正式release。默认投影9cf517891/6a607c8f2→6a67d5212/4c22617d6；转让2c9c418b9/764915980→1aa3dc030/f389cdd9d。映射及来源分歧见 [投影](companion-profile-projection-2026-11-03.md) 和 [转让](companion-group-ownership-2026-11-03.md)。
+
+总控 `pnpm typecheck` 全通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test` **80文件874项通过**，含完整原消费者/HTTP/WS预检、跨成员事件、冷恢复及回执/撤权。未重复前批未改的1616模型原包。code-simplifier保留独立角色目标检查和离群清理helper，无新框架/依赖。
+
+实际发布smoke新增第二合成账户入群→转让→原数据宿主离群→旧邀请失效/手机head→全冷恢复后新主仍owner/原主与伙伴left→新主解散；干净同SHA macOS/Ubuntu结果待补。私人伙伴工具权不随群角色转移，公开资料通知只给合法当前成员，已离群宿主不再收到后续群事件。旧binary不能加载新owner状态，不能直接回退。外部伙伴/访客分工和原生UI仍未完成。
+
 ## 0.1.19 公共目录整合
 
 A交付0c8bb0d0c整合为b3021a526；runtime补丁按0e9c713b7基点前后SHA验证，model-providers版本0.0.1由总控应用。固定v121/727afb1ad6902176e2ec55254154b900c489a998的114文件散列一致，旧V4公开快照散列一致；来源/缺口详见 [公共目录映射](upstream-parity/model-catalog-2026-11-03.md)。
