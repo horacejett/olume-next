@@ -19,7 +19,7 @@ const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
 async function fixture(directory?: string, trustLoopbackProxy = false, turnConfigurationFile?: string,
-  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket'> = {}) {
+  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker'> = {}) {
   // macOS 的临时目录可能超过 Unix socket 的路径上限；仅市场用例使用私有短目录。
   const temporary = push.pluginMarket && process.platform !== 'win32' ? '/tmp' : os.tmpdir();
   const root = directory ?? await mkdtemp(path.join(temporary, 'olume-cloud-integration-'));
@@ -111,6 +111,75 @@ test('投稿入口可匿名发现真实登录issuer，转发头不能改写主�
   expect(head.status).toBe(200);
   expect(await head.text()).toBe('');
   expect((await f.http(route, { method: 'POST' })).status).toBe(401);
+});
+
+test('OAuth broker 在统一入口默认关闭，缺登录不进入服务商', async () => {
+  const f = await fixture();
+  const route = '/api/integrations/feishu/oauth/exchange';
+  expect((await f.request(route, '', {})).status).toBe(401);
+  const pair = await f.login('alice', 'broker-default');
+  const response = await f.request(route, pair.accessToken, {});
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({ error: { code: 'BROKER_UNAVAILABLE' } });
+});
+
+test('OAuth broker 共用真实 PKCE 会话，撤销期间的服务商结果不能返回', async () => {
+  let entered!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  let refreshes = 0;
+  const f = await fixture(undefined, false, undefined, { oauthBroker: {
+    authorize: async principal => principal.region === 'cn',
+    providers: { feishu: {
+      redirectUris: ['http://127.0.0.1:49152/oauth/callback'], requirePkce: true,
+      async exchange() { entered(); await waiting; return { accessToken: 'SYNTHETIC_PROVIDER_TOKEN' }; },
+      async refresh() { refreshes++; return { accessToken: 'SYNTHETIC_REFRESHED', refreshToken: 'SYNTHETIC_ROTATED' }; },
+    } },
+  } });
+  const pair = await f.login('alice', 'broker-enabled');
+  const refreshRoute = '/api/integrations/feishu/oauth/refresh';
+  const success = await f.request(refreshRoute, pair.accessToken, { refreshToken: 'SYNTHETIC_OLD' });
+  expect(success.status).toBe(200);
+  expect(await success.json()).toEqual({ accessToken: 'SYNTHETIC_REFRESHED', refreshToken: 'SYNTHETIC_ROTATED' });
+  const pending = f.request('/api/integrations/feishu/oauth/exchange', pair.accessToken, {
+    code: 'SYNTHETIC_CODE', redirectUri: 'http://127.0.0.1:49152/oauth/callback', codeVerifier: 'v'.repeat(64),
+  });
+  await started;
+  expect((await f.request('/api/auth/logout', pair.accessToken, {})).status).toBe(200);
+  release();
+  const revoked = await pending;
+  expect(revoked.status).toBe(401);
+  expect(await revoked.json()).toMatchObject({ error: { code: 'UNAUTHORIZED' } });
+  expect((await f.request(refreshRoute, pair.accessToken, { refreshToken: 'SYNTHETIC_ROTATED' })).status).toBe(401);
+  expect(refreshes).toBe(1);
+});
+
+test('OAuth broker 跟随统一宿主关闭取消在途操作并释放账户锁', async () => {
+  let entered!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  let aborted = false;
+  const f = await fixture(undefined, false, undefined, { oauthBroker: {
+    authorize: async () => true,
+    providers: { jira: {
+      redirectUris: ['http://127.0.0.1:49152/oauth/callback'], requirePkce: false,
+      async exchange() { throw Error('不应调用exchange'); },
+      async refresh(_token, signal) {
+        entered();
+        await new Promise<never>((_resolve, reject) => signal.addEventListener('abort', () => {
+          aborted = true; reject(Error('SYNTHETIC_CANCELLED'));
+        }, { once: true }));
+        return { accessToken: 'UNREACHABLE' };
+      },
+    } },
+  } });
+  const pair = await f.login('alice', 'broker-shutdown');
+  const pending = f.request('/api/integrations/jira/oauth/refresh', pair.accessToken, { refreshToken: 'SYNTHETIC_REFRESH' });
+  await started;
+  await f.runtime.close();
+  expect(aborted).toBe(true);
+  expect((await pending).status).toBe(503);
+  await expect(access(path.join(f.root, 'service.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 test('统一市场入口使用真实会员身份并跟随会话撤销，关闭时清理审核socket和市场锁', async () => {

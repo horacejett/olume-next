@@ -63,3 +63,12 @@ node node_modules/typescript/bin/tsc --noEmit --strict --skipLibCheck --target E
 完整产品链仍缺：根 runtime/端点与生命周期接线、受控 provider 配置加载、真实上游传输、配套 app 注册/回调/平台政策、原生保险库与 UI 验收、Linux/Windows 运行和发布包资源检查。当前服务只依赖 Node HTTP/类型合同，不调用 Shell/原生二进制、没有自定义平台路径；这些静态事实不替代平台实测。
 
 按 code-simplifier 完成本轮局部复核：保留纯请求解析/令牌投影/取消小函数及单一 handler；固定候选目录，无通用服务框架、无数据库、无默认重试。ROOT README/AGENTS/版本和共享 runtime 由总控维护，本轮没有修改。
+
+
+## 根宿主整合（0.1.27候选，尚未部署）
+
+原候选7b178f100已串行合入d71bcee12；0b7f32f82登录页纠正合为a19bf8cb6。根services/runtime.ts显式构建broker并注入同一createCloudAuthenticate，在账户正文解析前处理其固定路由，正常关闭和构造失败均取消在途操作。可选oauthBroker只接服务商与准入，不能替换根authenticate；server.ts没有注入真实provider，因此缺配置仍503，正式客户端端点不变。
+
+根新BDD先证明统一入口404（1失败，其余15项因定向过滤未运行），接线后runtime16/16通过：默认关闭、真实PKCE登录和token rotation响应、服务商等待中logout拒绝返回、关闭取消并释放账户锁。专用原消费者155+HTTP8复跑163/163，全pnpm typecheck通过。日志cloud27-runtime-red/green、cloud27-consumers、cloud27-typecheck；未运行真实第三方请求、Electron或手机。按code-simplifier复核只复用既有宿主生命周期与fixture，没有新框架或持久化。
+
+独立发布演练新增实际bundle在冷恢复前后返回503的检查，尚待干净提交构建执行。真实provider transport与受控配置仍在A专项后续开发；默认关闭入口不能冒称云OAuth完成。当前市场系统安装器固定26，实际服务器不切换；以后部署任何新release须同步核对管理批准记录。

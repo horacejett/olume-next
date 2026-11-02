@@ -15,6 +15,7 @@ import { readPushConfiguration } from './device-link/apns.ts';
 import { createCompanionCloud } from './companion-cloud/index.ts';
 import { createPublicModelCatalog } from './model-catalog/index.ts';
 import { createPluginMarket } from './plugin-market/index.ts';
+import { createOAuthBroker, type OAuthBrokerOptions } from './oauth-broker/index.ts';
 
 export interface CloudRuntimeOptions {
   config: ReturnType<typeof readConfig>;
@@ -24,6 +25,8 @@ export interface CloudRuntimeOptions {
   sharedTasks?: boolean;
   /** 个人社区市场与本机审核；统一发布入口显式启用，不授予组织发证能力。 */
   pluginMarket?: boolean;
+  /** 显式服务商和准入策略；缺省仅提供关闭响应，不启用第三方授权。 */
+  oauthBroker?: Omit<OAuthBrokerOptions, 'authenticate'>;
   gateway: GatewayAdapter;
   /** 由宿主显式提供的仓库外文件；缺省不启用 TURN。 */
   turnConfigurationFile?: string;
@@ -36,7 +39,7 @@ export interface CloudRuntimeOptions {
 }
 
 /** 同一实例锁、身份库与监听端口；模块保持自己的合同和存储边界。 */
-export async function createCloudRuntime({ config, gateway, identityCards, sharedTasks, pluginMarket, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
+export async function createCloudRuntime({ config, gateway, identityCards, sharedTasks, pluginMarket, oauthBroker, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
   const turn = readTurnConfiguration(turnConfigurationFile);
   const push = readPushConfiguration(pushConfigurationFile);
   const account = openFileStore(config.dataDirectory, config.storageKey, config);
@@ -44,9 +47,11 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
   let deviceLink: ReturnType<typeof createDeviceLinkService> | undefined;
   let companions: ReturnType<typeof createCompanionCloud> | undefined;
   let market: ReturnType<typeof createPluginMarket> | undefined;
+  let broker: ReturnType<typeof createOAuthBroker> | undefined;
   try {
     const sessions = createSessions({ ...config, store: account.store, issuer: config.publicUrl });
     const authenticate = createCloudAuthenticate(sessions);
+    broker = createOAuthBroker({ ...oauthBroker, authenticate });
     keyring = await openIdentityKeyring({ directory: config.dataDirectory, storageKey: config.storageKey,
       issuer: config.publicUrl, region: config.region, assertLocked: account.assertLocked });
     if (identityCards && keyring) throw Error("不能同时配置持久名片密钥与注入材料");
@@ -134,6 +139,7 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
         }
         if (modelCatalog.handleHttp(request, response)) return true;
         if (market && await market.handle(request, response)) return true;
+        if (broker && await broker.handle(request, response)) return true;
         for (const module of modules) if (await module.handleHttp(request, response)) return true;
         return false;
       },
@@ -167,7 +173,7 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
         }, drainTimeoutMs);
         timeout.unref();
         try {
-          const results = await Promise.allSettled([...modules.map((module) => module.close()), market?.close(), httpClosed]);
+          const results = await Promise.allSettled([...modules.map((module) => module.close()), market?.close(), broker?.close(), httpClosed]);
           if (results.some((result) => result.status === 'rejected')) throw new Error('云服务关闭未完成');
         } finally {
           clearTimeout(timeout);
@@ -182,7 +188,7 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
     }
     return { server, close };
   } catch (error) {
-    await Promise.allSettled([deviceLink?.close(), companions?.close(), market?.close()]);
+    await Promise.allSettled([deviceLink?.close(), companions?.close(), market?.close(), broker?.close()]);
     keyring?.close();
     account.close();
     throw error;
