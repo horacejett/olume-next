@@ -311,6 +311,9 @@ module.exports = (context = {}) => {
     android: {
       ...baseConfig.android,
       package: regional.androidPackage,
+      // 当前构建身份自己的公开 Firebase 配置；不继承上游应用或用户安装包配置。
+      ...(process.env.CINDY_ANDROID_GOOGLE_SERVICES_FILE?.trim()
+        ? { googleServicesFile: process.env.CINDY_ANDROID_GOOGLE_SERVICES_FILE.trim() } : {}),
     },
     // 非自建线的 EAS Update 入口:由下发的 projectId 推导;自建分支下方会把它覆写成
     // selfhost 占位(真实地址运行时由 mobileUpdateBaseUrl 注入)。projectId 缺省则不配 OTA。

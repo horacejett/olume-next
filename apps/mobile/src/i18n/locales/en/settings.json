@@ -106,8 +106,9 @@
     "sectionTitle": "Notifications",
     "taskDone": "Task Completion Notifications",
     "taskDoneHint": "Get notified when a task on your computer finishes, fails, or needs your reply, with the latest response.",
-    "permissionDenied": "Notifications are off. Allow them in iOS Settings → Notifications → {{appName}}.",
-    "unregisterQueued": "Turned off. Unregistering will finish once you’re back online."
+    "permissionDenied": "Allow OLUME notifications in your system settings.",
+    "unregisterQueued": "Turned off. Unregistering will finish once you’re back online.",
+    "googleUnavailable": "Google push is currently unavailable. This device cannot receive system push notifications."
   },
   "about": {
     "sectionTitle": "About This Phone",

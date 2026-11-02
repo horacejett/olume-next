@@ -106,8 +106,9 @@
     "sectionTitle": "通知",
     "taskDone": "任務完成通知",
     "taskDoneHint": "電腦上的任務完成、出錯或等你回覆時推送通知，並附上最新回覆。",
-    "permissionDenied": "通知權限未開啟，請在 iOS「設定 → 通知 → {{appName}}」中允許。",
-    "unregisterQueued": "已關閉，連網後自動完成註銷。"
+    "permissionDenied": "通知權限未開啟，請在系統設定中允許 OLUME 傳送通知。",
+    "unregisterQueued": "已關閉，連網後自動完成註銷。",
+    "googleUnavailable": "Google 推播暫時無法使用，目前裝置無法接收系統推播通知。"
   },
   "about": {
     "sectionTitle": "關於這臺手機",

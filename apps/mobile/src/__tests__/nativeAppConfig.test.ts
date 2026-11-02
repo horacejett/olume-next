@@ -28,6 +28,7 @@ const managedEnvKeys = [
   'CINDY_SELF_HOST_REGIONS_FILE',
   'CINDY_MOBILE_OTA_NATIVE',
   'CINDY_MOBILE_UPDATES_URL',
+  'CINDY_ANDROID_GOOGLE_SERVICES_FILE',
 ];
 let previousEnv: Record<string, string | undefined>;
 const temporaryDirs: string[] = [];
@@ -51,6 +52,13 @@ afterEach(() => {
 });
 
 describe('mobile native app config', () => {
+  it('Android 推送只读取显式注入的本产品 Firebase 文件', () => {
+    const buildConfig = require(resolve(process.cwd(), 'app.config.js'));
+    expect(buildConfig().android.googleServicesFile).toBeUndefined();
+    process.env.CINDY_ANDROID_GOOGLE_SERVICES_FILE = ' /synthetic/olume-google-services.json ';
+    expect(buildConfig().android.googleServicesFile).toBe('/synthetic/olume-google-services.json');
+  });
+
   it('generates all three official WeChat query schemes without dropping existing callbacks', async () => {
     const withWechatLogin = require(resolve(process.cwd(), 'modules/xdt-wechat-login/plugin/index.js'));
     const config = withWechatLogin({ name: 'Test app', slug: 'test-app' }, {

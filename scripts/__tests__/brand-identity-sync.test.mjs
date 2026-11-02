@@ -151,3 +151,12 @@ test('新产品系统身份不与旧 OLume / Cindy 的安装与数据目录重�
   assert.match(brandIdentitySource, /const NO_LEGACY_NAMES[^=]*= Object\.freeze\(\[\]\)/);
   assert.match(brandIdentitySource, /legacySchemes:\s*NO_LEGACY_NAMES/);
 });
+
+test('手机原生凭据不把账户令牌发往上游，未部署区域明确不可用', () => {
+  const source = readSource('apps/mobile/modules/cindy-remote-credentials/android/src/main/java/app/cindy/credentials/CredentialDirectory.kt');
+  const cn = JSON.parse(readSource('config/endpoint.json'));
+  const urls = [...source.matchAll(/"(https:\/\/[^"\s]+)"/g)].map(match => match[1]);
+  assert.deepEqual(urls, [cn.deviceLinkApiBaseUrl]);
+  assert.match(source, /"global"\s*->\s*throw CredentialFailure\("CREDENTIAL_UNAVAILABLE"\)/);
+  assert.ok(source.includes('connection.instanceFollowRedirects = false'));
+});

@@ -106,8 +106,9 @@
     "sectionTitle": "通知",
     "taskDone": "タスク完了通知",
     "taskDoneHint": "パソコンのタスクが完了・失敗・返信待ちになると、最新の返信とともに通知します。",
-    "permissionDenied": "通知がオフです。iOS の「設定 → 通知 → {{appName}}」で許可してください。",
-    "unregisterQueued": "オフにしました。オンラインになると登録解除が完了します。"
+    "permissionDenied": "システム設定で OLUME の通知を許可してください。",
+    "unregisterQueued": "オフにしました。オンラインになると登録解除が完了します。",
+    "googleUnavailable": "Google プッシュ通知を現在利用できません。この端末ではシステムのプッシュ通知を受信できません。"
   },
   "about": {
     "sectionTitle": "このスマートフォンについて",

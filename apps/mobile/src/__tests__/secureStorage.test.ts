@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const platform = vi.hoisted(() => ({ os: 'web' }));
 const secureStore = vi.hoisted(() => ({
   getItemAsync: vi.fn(),
   setItemAsync: vi.fn(),
   deleteItemAsync: vi.fn(),
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 7,
 }));
 
 vi.mock('react-native', () => ({ Platform: { get OS() { return platform.os; } } }));
@@ -12,6 +13,7 @@ vi.mock('expo-secure-store', () => secureStore);
 
 describe('secureStorage', () => {
   const webItems = new Map<string, string>();
+  afterEach(() => vi.unstubAllGlobals());
 
   beforeEach(() => {
     platform.os = 'web';
@@ -47,5 +49,14 @@ describe('secureStorage', () => {
 
     expect(secureStore.setItemAsync).toHaveBeenCalledWith('k', 'v');
     expect(secureStore.deleteItemAsync).toHaveBeenCalledWith('k');
+  });
+
+  it('中转秘密通过原生适配层声明仅本机解锁可读且不随备份迁移', async () => {
+    platform.os = 'ios';
+    const { setSecureItem } = await import('@/auth/secureStorage');
+    await setSecureItem('synthetic-relay-key', 'synthetic-secret', { thisDeviceOnly: true });
+    expect(secureStore.setItemAsync).toHaveBeenCalledWith('synthetic-relay-key', 'synthetic-secret', {
+      keychainAccessible: secureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    });
   });
 });

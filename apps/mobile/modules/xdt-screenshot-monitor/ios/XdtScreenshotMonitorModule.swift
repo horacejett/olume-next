@@ -151,7 +151,7 @@ private final class ConversationShareHtmlRenderer: NSObject, WKNavigationDelegat
     }
     timeoutWorkItem = timeout
     DispatchQueue.main.asyncAfter(deadline: .now() + conversationShareRenderTimeout, execute: timeout)
-    webView.loadHTMLString(html, baseURL: URL(string: "https://cindy-mobile.local"))
+    webView.loadHTMLString(html, baseURL: URL(string: "https://olume-mobile.invalid"))
   }
 
   func cancel() {

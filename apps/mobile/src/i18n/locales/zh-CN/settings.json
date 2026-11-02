@@ -106,8 +106,9 @@
     "sectionTitle": "通知",
     "taskDone": "任务完成通知",
     "taskDoneHint": "电脑上的任务完成、出错或等你回复时推送通知，并附上最新回复。",
-    "permissionDenied": "通知权限未开启，请在 iOS「设置 → 通知 → {{appName}}」中允许。",
-    "unregisterQueued": "已关闭，联网后自动完成注销。"
+    "permissionDenied": "通知权限未开启，请在系统设置中允许 OLUME 发送通知。",
+    "unregisterQueued": "已关闭，联网后自动完成注销。",
+    "googleUnavailable": "Google 推送暂不可用，当前设备无法接收系统推送通知。"
   },
   "about": {
     "sectionTitle": "关于这台手机",

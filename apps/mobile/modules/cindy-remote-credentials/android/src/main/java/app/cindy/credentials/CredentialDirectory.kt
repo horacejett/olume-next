@@ -90,8 +90,9 @@ private fun acquireExclusivePublishLock(lock: File, marker: File): Boolean {
 
 internal class CredentialDirectory(private val realm: String, private val member: String) {
   private val origin = when (realm) {
-    "global" -> "https://device-link.cindy.app"
-    "cn" -> "https://device-link.cindy.com.cn"
+    // 原生凭据请求携带账户 token，只能发送到本产品对应区域的服务。
+    "cn" -> "https://c.olume.cn"
+    "global" -> throw CredentialFailure("CREDENTIAL_UNAVAILABLE")
     else -> throw CredentialFailure("CREDENTIAL_INVALID_IDENTITY")
   }
   private suspend fun request(path: String, method: String, token: String, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {

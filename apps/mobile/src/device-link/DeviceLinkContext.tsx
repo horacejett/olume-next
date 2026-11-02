@@ -44,6 +44,13 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { deviceLinkWsUrl, DEVICE_LINK_API_BASE_URL } from '@/config/env';
 import { MOBILE_VISUAL_MOCK_ENABLED } from '@/config/env';
 import { useAuth } from '@/auth/AuthContext';
+import { useSelfHostedRelayRouteGeneration } from './selfHostedRelay';
+import { currentSelfHostedRelayFrameAuth } from './selfHostedRelayFrameAuth';
+import {
+  getActiveSelfHostedRelay,
+  getSelfHostedRelayRouteGeneration,
+  waitForSelfHostedRelayRoute,
+} from './selfHostedRelayRouting';
 import { getMobileAuthOwner, isMobileAuthOwnerCurrent } from '@/auth/authOwnerGeneration';
 import { useSharedTaskApi } from './useSharedTaskApi';
 import {
@@ -385,6 +392,8 @@ export function DeviceLinkProvider({ children }: { children: ReactNode }) {
   }
 
   const auth = useAuth();
+  // 中转切换复用账号切换的连接重建路径。
+  const relayRouteGeneration = useSelfHostedRelayRouteGeneration();
   const sharedTaskApi = useSharedTaskApi();
   const currentDataOwnerIdRef = useRef<string | null>(auth.user?.id ?? null);
   currentDataOwnerIdRef.current = auth.user?.id ?? null;
@@ -952,9 +961,23 @@ export function DeviceLinkProvider({ children }: { children: ReactNode }) {
     // 新账号/新 client 必须从空的 peer 生命周期表开始；旧连接迟到的恢复结果
     // 会被 scheduler generation 丢弃，不能写回新账号。
     peerRecoverySchedulerRef.current?.clear();
+    // 旧连接的问题和凭证属于旧路由；先等本账号设置恢复，再读取同代凭证。
+    setConnectionIssue(null);
+    const clientRelayRoute = getSelfHostedRelayRouteGeneration();
+    const getAccessToken = auth.getAccessToken;
     const client = new DeviceLinkClient({
       getWsUrl: () => deviceLinkWsUrl(),
-      getToken: auth.getAccessToken,
+      getToken: async () => {
+        await waitForSelfHostedRelayRoute();
+        if (getSelfHostedRelayRouteGeneration() !== clientRelayRoute) return null;
+        const relay = getActiveSelfHostedRelay();
+        if (relay) return relay.credential;
+        const token = await getAccessToken();
+        return getSelfHostedRelayRouteGeneration() === clientRelayRoute ? token : null;
+      },
+      authorizationScheme: () => (getActiveSelfHostedRelay() ? 'CindyRelay' : 'Bearer'),
+      // 收到的消息也核对主人签发的证书与帧签名，防止中转替换审批文案。
+      frameAuth: currentSelfHostedRelayFrameAuth,
       getHello: () => ({
         capabilities: [SHARED_TASK_CAPABILITY],
         deviceName: mobileDeviceName(),
@@ -1492,6 +1515,7 @@ export function DeviceLinkProvider({ children }: { children: ReactNode }) {
     auth.accountGeneration,
     auth.getAccessToken,
     auth.isAuthenticated,
+    relayRouteGeneration,
     clearPerAccountDeviceLinkState,
     clearOnePresenceWipeTimer,
     clearAllPresenceWipeTimers,
