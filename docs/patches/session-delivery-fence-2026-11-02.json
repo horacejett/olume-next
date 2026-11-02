@@ -1,0 +1,47 @@
+{
+  "rootHead": "08ec661e4ba58fbe22f6855f3a2ac68a8323f84d",
+  "upstreamCommit": "727afb1ad6902176e2ec55254154b900c489a998",
+  "patchSha256": "f46467b7957ce126d2626817dacad93f6c16c034254e710e456229b3137a9124",
+  "files": {
+    "services/device-link/index.ts": {
+      "beforeSha256": "45ab170a66f00c8fc5295bcd41f6cb1d8d34c510694549888f6d214ddebd99a9",
+      "afterSha256": "9fc0c7653c4e91f2489ba5ac0a7b6de3f2859628d7d14a5d39d148accefff015"
+    },
+    "services/device-link/service.test.ts": {
+      "beforeSha256": "087e3835fa90962227beb453d50443cc10bc883b46060e5452b3b21aac39b245",
+      "afterSha256": "af0c29a643f115f0e55518f74165bfd37f02edcc67db34ae2e0973a660dfe799"
+    },
+    "services/device-link/media.test.ts": {
+      "beforeSha256": "6b921e2000ae3e0da974c52b265f1951e425565c0c86b27decbd96ddd759ccf9",
+      "afterSha256": "846885d81ab9b663e46547904f25727111708a4c51e5beba12de0e10ed26c814"
+    },
+    "services/device-link/push.test.ts": {
+      "beforeSha256": "90862829d8ad31650d1310051857373abe408bd56db448243f61d50dbb3d3cba",
+      "afterSha256": "d0f226e831cff822f5fc35b9615c69ade3ac260a9231c272c46eca8a1fdf528b"
+    },
+    "services/device-link/provider-delegations.test.ts": {
+      "beforeSha256": "bde42f0e02da88e1e3170566fa64e2e95a4c04e85a9086315e54fdda823d6fd9",
+      "afterSha256": "57aead520a957f6c755fbf4b14e79f22193f169178154f7f139666a9b7d1a3e8"
+    },
+    "services/device-link/provider-sharing-fixture.ts": {
+      "beforeSha256": "e9bdc496f4dd0bbe82dfde31c081249c36c220ba54a4a46f2c9084611ff5aab0",
+      "afterSha256": "9a6c1c6ec7848267e7586c1d30c5303a35e4065f0f5bfe2a830dbbb42611197c"
+    },
+    "services/device-link/provider-sharing.test.ts": {
+      "beforeSha256": "11b3e9a1e13f54c7173fac1a059b06b8701cee4498cebd1d983df38cf1b63a13",
+      "afterSha256": "9ed253d8e71a9d3475a760f80e968fe0a3d901b3bc93fccf6a1ab4f5c234a96a"
+    },
+    "services/device-link/provider-direct-smoke.mjs": {
+      "beforeSha256": "22cefcc940074c34c74ad9590ab863c7494d37cdb908d05cb034772e91b6689b",
+      "afterSha256": "dfc85b08e028e52ed0be9785c3dc34801abc99c121d7785b3c0b6d7599d2f017"
+    },
+    "services/device-link/verify-media-client.mjs": {
+      "beforeSha256": "c7718caf2b0703883c53dbfbad15aec35c177058a012ba8004228cd0c64b9ca2",
+      "afterSha256": "82aab106b54669eb2114ca9558a19b6e1cfd536a87ff0be12e0e55f30fee8bc1"
+    },
+    "services/runtime.ts": {
+      "beforeSha256": "c27f175b702707c79947d79aaea3593bcbfc4201ee1d8c8e23e661d2e6e0476e",
+      "afterSha256": "46e96d2b108f3c51c05035a8d4796054635c61bca1cbfb6bb7dfd38abeb7fee4"
+    }
+  }
+}

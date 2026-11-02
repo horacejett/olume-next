@@ -1,0 +1,542 @@
+diff --git a/services/device-link/index.ts b/services/device-link/index.ts
+--- a/services/device-link/index.ts
++++ b/services/device-link/index.ts
+@@ -59,6 +59,8 @@
+   /** 显式配置 APNs 与账户会话校验后才开放 notify。 */
+   push?: DevicePushOptions;
+   authenticate: CloudAuthenticate;
++  /** 最终投递只读同步复核；所有中继都必须提供，独立于分享和keyring。 */
++  isSessionActive: ProviderDelegationOptions["isSessionActive"];
+   region: CloudPrincipal["region"];
+   dataDirectory: string;
+   /** 显式配置后才下发短期 TURN 凭据；默认仍为空 ICE 列表。 */
+@@ -143,9 +145,14 @@
+ 
+ /** 可组合的 HTTP/WS 模块；宿主持有端口、TLS、账户实现与总关闭顺序。 */
+ export function createDeviceLinkService(options: DeviceLinkOptions) {
++  if (typeof options.isSessionActive !== "function")
++    throw Error("设备中继需要同步会话核验器");
+   if (options.providerDelegations && options.providerSharing?.direct)
+     throw Error("分享委派不能配置两个权威来源");
+-  const isSharingSessionActive = options.providerSharing?.isSessionActive ?? options.providerSharing?.direct?.isSessionActive;
++  const isSharingSessionActive =
++    options.providerSharing?.isSessionActive ??
++    options.providerSharing?.direct?.isSessionActive ??
++    options.isSessionActive;
+   if (options.providerSharing && typeof isSharingSessionActive !== "function")
+     throw Error("分享中继需要同步会话核验器");
+   const directory = new DeviceDirectory(options.dataDirectory);
+@@ -274,6 +281,22 @@
+       return false;
+     }
+   }
++  /** 所有异步鉴权结束后使用；检查到send之间不能再await。 */
++  function currentForDelivery(peer: Connection): boolean {
++    try {
++      return (
++        !stopped &&
++        !peer.closed &&
++        peer.ws.readyState === WebSocket.OPEN &&
++        peer.principal.expiresAt > Date.now() &&
++        !removing.has(deviceKey(peer.principal)) &&
++        routes.get(deviceKey(peer.principal)) === peer &&
++        options.isSessionActive(peer.principal) === true
++      );
++    } catch {
++      return false;
++    }
++  }
+   function broadcast(row: DeviceRecord, online: boolean): void {
+     const presence = snapshot(row, online);
+     for (const connection of routes.values()) {
+@@ -429,10 +452,10 @@
+       if (!(await current(connection))) return;
+       const fresh = shareRoute(connection.principal, frame);
+       if (
+-        !fresh || fresh.version !== route.version ||
+-        routes.get(deviceKey(destination.principal)) !== destination ||
+-        routes.get(deviceKey(connection.principal)) !== connection ||
+-        destination.closed || destination.principal.expiresAt <= Date.now()
++        !fresh ||
++        fresh.version !== route.version ||
++        !currentForDelivery(connection) ||
++        !currentForDelivery(destination)
+       ) {
+         relayError(connection, "DEVICE_OFFLINE", frame);
+         return;
+@@ -512,11 +535,7 @@
+         return;
+       }
+       if (!(await current(connection))) return;
+-      if (
+-        routes.get(deviceKey(destination.principal)) !== destination ||
+-        destination.closed ||
+-        destination.principal.expiresAt <= Date.now()
+-      ) {
++      if (!currentForDelivery(connection) || !currentForDelivery(destination)) {
+         relayError(connection, "DEVICE_OFFLINE", frame);
+         return;
+       }
+diff --git a/services/device-link/service.test.ts b/services/device-link/service.test.ts
+--- a/services/device-link/service.test.ts
++++ b/services/device-link/service.test.ts
+@@ -69,8 +69,20 @@
+       throw new Error("合成认证拒绝");
+     return { ...principal };
+   });
++  const isSessionActive = vi.fn(
++    (identity: Parameters<DeviceLinkOptions["isSessionActive"]>[0]) =>
++      [...sessions.values()].some(
++        (saved) =>
++          saved.ownerId === identity.ownerId &&
++          saved.region === identity.region &&
++          saved.deviceId === identity.deviceId &&
++          saved.sessionId === identity.sessionId &&
++          saved.expiresAt > Date.now(),
++      ),
++  );
+   const service = createDeviceLinkService({
+     authenticate,
++    isSessionActive,
+     region: "global",
+     dataDirectory,
+     maintenanceIntervalMs: 25,
+@@ -157,6 +169,7 @@
+     token,
+     sessions,
+     authenticate,
++    isSessionActive,
+     request,
+     connect,
+     close,
+@@ -820,6 +833,239 @@
+     await vi.waitFor(() => expect(a.closedCodes).toContain(4401));
+     expect(b.frames.some((frame) => frame.id === "stale-owner")).toBe(false);
+   });
++
++  it.each([
++    ["a", "b", "destination"],
++    ["b", "a", "destination"],
++    ["a", "b", "source"],
++    ["b", "a", "source"],
++  ] as const)(
++    "普通%s→%s：最后一次来源鉴权等待时%s注销，迟到帧不得投递",
++    async (source, target, revoked) => {
++      const f = await fixture({ maintenanceIntervalMs: 60_000 });
++      const sourceToken = f.token(source),
++        targetToken = f.token(target);
++      const sender = await f.connect(sourceToken),
++        receiver = await f.connect(targetToken);
++      const original = f.authenticate.getMockImplementation()!;
++      let release!: () => void,
++        reached!: () => void,
++        calls = 0;
++      const blocked = new Promise<void>((resolve) => {
++        release = resolve;
++      });
++      const entered = new Promise<void>((resolve) => {
++        reached = resolve;
++      });
++      f.authenticate.mockImplementation(async (token) => {
++        const principal = await original(token);
++        if (token === sourceToken && ++calls === 2) {
++          reached();
++          await blocked;
++        }
++        return principal;
++      });
++      sender.send({
++        v: 1,
++        kind: source === "a" ? "invoke" : "invoke-result",
++        id: "late-revoked",
++        dst: target,
++        payload: {},
++      });
++      await entered;
++      f.sessions.delete(revoked === "source" ? sourceToken : targetToken);
++      release();
++      if (revoked === "destination") {
++        sender.send({ v: 1, kind: "ping", id: "processed" });
++        await vi.waitFor(() =>
++          expect(
++            sender.frames.some(
++              (frame) => frame.id === "processed" && frame.kind === "pong",
++            ),
++          ).toBe(true),
++        );
++        expect(
++          receiver.frames.some((frame) => frame.id === "late-revoked"),
++        ).toBe(false);
++      }
++      await vi.waitFor(() =>
++        expect(
++          sender.frames.some(
++            (frame) =>
++              frame.id === "late-revoked" && frame.kind === "relay-error",
++          ),
++        ).toBe(true),
++      );
++      expect(receiver.frames.some((frame) => frame.id === "late-revoked")).toBe(
++        false,
++      );
++    },
++  );
++
++  it("未配置同步会话核验器时明确拒绝启动普通中继", async () => {
++    await expect(fixture({ isSessionActive: undefined })).rejects.toThrow(
++      "设备中继需要同步会话核验器",
++    );
++  });
++  it.each(["false", "throw", "async"] as const)(
++    "普通投递同步核验%s时失败关闭",
++    async (mode) => {
++      const f = await fixture({ maintenanceIntervalMs: 60_000 }),
++        sender = await f.connect(f.token("a")),
++        receiver = await f.connect(f.token("b"));
++      f.isSessionActive.mockImplementation(() => {
++        if (mode === "throw") throw Error("合成核验失败");
++        return mode === "async"
++          ? (Promise.resolve(true) as unknown as boolean)
++          : false;
++      });
++      sender.send({
++        v: 1,
++        kind: "invoke",
++        id: "invalid-checker",
++        dst: "b",
++        payload: {},
++      });
++      await vi.waitFor(() =>
++        expect(
++          sender.frames.some(
++            (frame) =>
++              frame.id === "invalid-checker" && frame.kind === "relay-error",
++          ),
++        ).toBe(true),
++      );
++      expect(
++        receiver.frames.some((frame) => frame.id === "invalid-checker"),
++      ).toBe(false);
++    },
++  );
++  it.each(["source", "destination"] as const)(
++    "普通投递最终时点的%s令牌到期不依赖账户session存活",
++    async (expired) => {
++      const f = await fixture({ maintenanceIntervalMs: 60_000 }),
++        ta = f.token("a"),
++        tb = f.token("b");
++      const sender = await f.connect(ta),
++        receiver = await f.connect(tb),
++        original = f.authenticate.getMockImplementation()!;
++      let release!: () => void,
++        reached!: () => void,
++        calls = 0;
++      const blocked = new Promise<void>((resolve) => {
++          release = resolve;
++        }),
++        entered = new Promise<void>((resolve) => {
++          reached = resolve;
++        });
++      f.authenticate.mockImplementation(async (token) => {
++        const principal = await original(token);
++        if (token === (expired === "source" ? ta : tb))
++          principal.expiresAt = Date.now() + 10_000;
++        if (token === ta && ++calls === 2) {
++          reached();
++          await blocked;
++        }
++        return principal;
++      });
++      sender.send({
++        v: 1,
++        kind: "invoke",
++        id: "expired-delivery",
++        dst: "b",
++        payload: {},
++      });
++      await entered;
++      const realNow = Date.now;
++      const clock = vi
++        .spyOn(Date, "now")
++        .mockImplementation(() => realNow() + 20_000);
++      try {
++        release();
++        if (expired === "source") {
++          // 来源到期先被异步鉴权拒绝并断开；不要求向失效连接发送错误帧。
++          await vi.waitFor(() => expect(sender.closedCodes).toContain(4401));
++        } else {
++          await vi.waitFor(() =>
++            expect(
++              sender.frames.some(
++                (frame) =>
++                  frame.id === "expired-delivery" &&
++                  frame.kind === "relay-error",
++              ),
++            ).toBe(true),
++          );
++        }
++        expect(
++          receiver.frames.some((frame) => frame.id === "expired-delivery"),
++        ).toBe(false);
++      } finally {
++        clock.mockRestore();
++      }
++    },
++  );
++
++  it.each(["replace", "close"] as const)(
++    "普通投递等待时目的连接%s，不把旧帧送到失效或替代路由",
++    async (action) => {
++      const f = await fixture({ maintenanceIntervalMs: 60_000 }),
++        ta = f.token("a"),
++        tb = f.token("b");
++      const sender = await f.connect(ta),
++        receiver = await f.connect(tb),
++        original = f.authenticate.getMockImplementation()!;
++      let release!: () => void,
++        reached!: () => void,
++        calls = 0;
++      const blocked = new Promise<void>((resolve) => {
++          release = resolve;
++        }),
++        entered = new Promise<void>((resolve) => {
++          reached = resolve;
++        });
++      f.authenticate.mockImplementation(async (token) => {
++        const principal = await original(token);
++        if (token === ta && ++calls === 2) {
++          reached();
++          await blocked;
++        }
++        return principal;
++      });
++      sender.send({
++        v: 1,
++        kind: "invoke",
++        id: "replaced-delivery",
++        dst: "b",
++        payload: {},
++      });
++      await entered;
++      let replacement: Awaited<ReturnType<typeof f.connect>> | undefined;
++      if (action === "replace") replacement = await f.connect(tb);
++      else {
++        receiver.ws.close();
++        await once(receiver.ws, "close");
++      }
++      release();
++      sender.send({ v: 1, kind: "ping", id: "replacement-barrier" });
++      await vi.waitFor(() =>
++        expect(
++          sender.frames.some(
++            (frame) =>
++              frame.id === "replacement-barrier" && frame.kind === "pong",
++          ),
++        ).toBe(true),
++      );
++      expect(
++        sender.frames.find((frame) => frame.id === "replaced-delivery")
++          ?.payload,
++      ).toMatchObject({ code: "DEVICE_OFFLINE" });
++      expect(
++        [...receiver.frames, ...(replacement?.frames ?? [])].some(
++          (frame) => frame.id === "replaced-delivery",
++        ),
++      ).toBe(false);
++    },
++  );
++
+   it("待处理帧有界；鉴权阻塞时超额连接被关闭且健康 peer 不受影响", async () => {
+     const f = await fixture({ authTimeoutMs: 120 });
+     const ta = f.token("a");
+@@ -857,6 +1103,7 @@
+     expect(() =>
+       createDeviceLinkService({
+         authenticate: f.authenticate,
++        isSessionActive: f.isSessionActive,
+         region: "global",
+         dataDirectory: f.dataDirectory,
+       }),
+diff --git a/services/device-link/media.test.ts b/services/device-link/media.test.ts
+--- a/services/device-link/media.test.ts
++++ b/services/device-link/media.test.ts
+@@ -75,6 +75,15 @@
+   const service = createDeviceLinkService({
+     dataDirectory,
+     region: "global",
++    isSessionActive: (identity) =>
++      [...sessions.values()].some(
++        (saved) =>
++          saved.ownerId === identity.ownerId &&
++          saved.region === identity.region &&
++          saved.deviceId === identity.deviceId &&
++          saved.sessionId === identity.sessionId &&
++          saved.expiresAt > Date.now(),
++      ),
+     media: media ?? undefined,
+     maintenanceIntervalMs: 20,
+     authenticate: async (value) => {
+diff --git a/services/device-link/push.test.ts b/services/device-link/push.test.ts
+--- a/services/device-link/push.test.ts
++++ b/services/device-link/push.test.ts
+@@ -108,6 +108,15 @@
+   const service = createDeviceLinkService({
+     dataDirectory: directory,
+     region: "global",
++    isSessionActive: (identity) =>
++      [...sessions.values()].some(
++        (saved) =>
++          saved.ownerId === identity.ownerId &&
++          saved.region === identity.region &&
++          saved.deviceId === identity.deviceId &&
++          saved.sessionId === identity.sessionId &&
++          saved.expiresAt > Date.now(),
++      ),
+     maintenanceIntervalMs: 20,
+     authenticate: async (value) => {
+       const principal = tokens.get(value);
+diff --git a/services/device-link/provider-delegations.test.ts b/services/device-link/provider-delegations.test.ts
+--- a/services/device-link/provider-delegations.test.ts
++++ b/services/device-link/provider-delegations.test.ts
+@@ -124,6 +124,7 @@
+     dataDirectory: directory,
+     region: "global",
+     providerDelegations: enabled ? h.options : undefined,
++    isSessionActive: h.options.isSessionActive,
+     authenticate: async (token) => {
+       const actor = h.sessions.get(token);
+       if (!actor) throw new Error("UNAUTHORIZED");
+diff --git a/services/device-link/provider-sharing-fixture.ts b/services/device-link/provider-sharing-fixture.ts
+--- a/services/device-link/provider-sharing-fixture.ts
++++ b/services/device-link/provider-sharing-fixture.ts
+@@ -60,6 +60,7 @@
+   }
+   const options = {
+     dataDirectory: directory,
++    isSessionActive,
+     region: "global" as const,
+     authenticate: async (token: string) => {
+       const result = sessions.get(token);
+diff --git a/services/device-link/provider-sharing.test.ts b/services/device-link/provider-sharing.test.ts
+--- a/services/device-link/provider-sharing.test.ts
++++ b/services/device-link/provider-sharing.test.ts
+@@ -507,7 +507,8 @@
+ 
+ 
+   it("Given relay-only分享未提供同步会话核验，Then 启动拒绝而不虚报可安全路由", async () => {
+-    const f = await fixture(); Reflect.deleteProperty(f.options.providerSharing, "isSessionActive");
++    const f = await fixture();
++    Reflect.deleteProperty(f.options, "isSessionActive");
+     await expect(f.restart()).rejects.toThrow("同步会话核验器");
+   });
+   it.each(["false", "throw", "async"] as const)("Given 同步会话核验返回%s，Then 最终投递失败关闭", async mode => {
+diff --git a/services/device-link/provider-direct-smoke.mjs b/services/device-link/provider-direct-smoke.mjs
+--- a/services/device-link/provider-direct-smoke.mjs
++++ b/services/device-link/provider-direct-smoke.mjs
+@@ -59,7 +59,18 @@
+   const sessions = new Map(
+     Object.values(actors).map((actor) => [actor.sessionId, actor]),
+   );
++  const isSessionActive = (identity) => {
++    const current = sessions.get(identity.sessionId);
++    return (
++      !!current &&
++      current.ownerId === identity.ownerId &&
++      current.region === identity.region &&
++      current.deviceId === identity.deviceId &&
++      current.expiresAt > Date.now()
++    );
++  };
+   service = createDeviceLinkService({
++    isSessionActive,
+     region: "global",
+     dataDirectory: directory,
+     authenticate: async (token) => {
+@@ -79,16 +90,7 @@
+         readSubject: (actor) => "membership:" + actor.ownerId,
+       },
+       direct: {
+-        isSessionActive: (identity) => {
+-          const current = sessions.get(identity.sessionId);
+-          return (
+-            !!current &&
+-            current.ownerId === identity.ownerId &&
+-            current.region === identity.region &&
+-            current.deviceId === identity.deviceId &&
+-            current.expiresAt > Date.now()
+-          );
+-        },
++        isSessionActive,
+       },
+     },
+   });
+diff --git a/services/device-link/verify-media-client.mjs b/services/device-link/verify-media-client.mjs
+--- a/services/device-link/verify-media-client.mjs
++++ b/services/device-link/verify-media-client.mjs
+@@ -55,6 +55,11 @@
+   service = createDeviceLinkService({
+     dataDirectory: path.join(directory, "data"),
+     region: "global",
++    isSessionActive: (identity) =>
++      identity.ownerId === "synthetic" &&
++      identity.region === "global" &&
++      identity.deviceId === "desktop" &&
++      identity.sessionId === "session",
+     media: { publicBaseUrl: origin, allowLoopback: true },
+     authenticate: async (value) => {
+       assert.equal(value, token);
+diff --git a/services/runtime.ts b/services/runtime.ts
+--- a/services/runtime.ts
++++ b/services/runtime.ts
+@@ -47,19 +47,30 @@
+       : identityCards ? await createIdentityCardIssuer(identityCards, config.publicUrl) : undefined;
+     const readAuthorization = createCloudReadAccountAuthorization(sessions);
+     deviceLink = createDeviceLinkService({
+-      authenticate, region: config.region, dataDirectory: path.join(config.dataDirectory, 'device-link'),
++      authenticate,
++      region: config.region,
++      dataDirectory: path.join(config.dataDirectory, "device-link"),
++      isSessionActive: (identity) => sessions.isSessionActiveSync(identity),
+       revokeDeviceSessions: createCloudRevokeDeviceSessions(sessions),
+-      providerSharing: cards ? {
+-        available: cards.ready,
+-        publicBaseUrl: config.publicUrl,
+-        identity: { issuer: config.publicUrl, readKeys: cards.readKeys,
+-          readSubject: principal => sessions.readIdentityCardProfile(principal).subject },
+-        readAccountStatus: identity => {
+-          const state = readAuthorization(identity);
+-          return state ? { active: state.active, generation: String(state.generation) } : null;
+-        },
+-        direct: { isSessionActive: sessions.isSessionActiveSync },
+-      } : undefined,
++      providerSharing: cards
++        ? {
++            available: cards.ready,
++            publicBaseUrl: config.publicUrl,
++            identity: {
++              issuer: config.publicUrl,
++              readKeys: cards.readKeys,
++              readSubject: (principal) =>
++                sessions.readIdentityCardProfile(principal).subject,
++            },
++            readAccountStatus: (identity) => {
++              const state = readAuthorization(identity);
++              return state
++                ? { active: state.active, generation: String(state.generation) }
++                : null;
++            },
++            direct: { isSessionActive: sessions.isSessionActiveSync },
++          }
++        : undefined,
+       turn,
+       push: {
+         configuration: push,
+@@ -69,7 +80,7 @@
+       },
+       media: {
+         publicBaseUrl: config.publicUrl,
+-        allowLoopback: new URL(config.publicUrl).protocol === 'http:',
++        allowLoopback: new URL(config.publicUrl).protocol === "http:",
+       },
+     });
+     companions = createCompanionCloud({
