@@ -1993,18 +1993,18 @@ export function createModel(
       );
     },
     referencedAvatars() {
-      return new Set(
-        Object.values(store.read().owners).flatMap((o) => [
-          ...[o.human, ...o.actors].flatMap((a) =>
-            a.avatar ? [a.avatar] : [],
-          ),
-          ...o.rooms.flatMap((r) =>
-            r.kind === "group"
-              ? r.members.flatMap((m) => (m.groupAvatar ? [m.groupAvatar] : []))
-              : [],
-          ),
-        ]),
-      );
+      const avatars = new Set<string>();
+      for (const owner of Object.values(store.read().owners)) {
+        for (const actor of [owner.human, ...owner.actors])
+          if (actor.avatar) avatars.add(actor.avatar);
+        // 历史成员仍有可见资料，离群或解散不等于删除头像引用。
+        for (const room of owner.rooms) {
+          if (room.kind !== "group") continue;
+          for (const member of room.members)
+            if (member.groupAvatar) avatars.add(member.groupAvatar);
+        }
+      }
+      return avatars;
     },
     refreshProfile(
       ctx: Context,
