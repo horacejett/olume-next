@@ -127,7 +127,7 @@ macOS Node HTTP、真实磁盘、签名、ZIP、下载器和 Unix socket 实跑�
 2. **已有目标恢复**：导出的 `assertPluginMarketRestorePreservesSecurity(current, restored, {authority, region})` 在任何备份覆盖前比较主体绑定、固定作者/提交 ACL、目录状态/现行版本、发布修订/审核/撤回/曾上架事实；任一差异返回 409 `RESTORE_WOULD_WEAKEN_PLUGIN_MARKET_SECURITY`，不按时间猜新旧、不静默合并。这是保守的完全相同安全决策要求；包括一些不会削弱权限的差异也拒绝。撤回、下架、撤权三项守卫已实测，**根恢复 CLI 尚未接线**。直接手工覆盖 JSON 会绕过守卫，不能声称具备防回退。
 3. **空目录恢复**：没有快照后的撤权正本，无法判断后来发生的撤回/下架/ACL 变化。旧票据仍因新 bootId 失效，但若重新认证后，快照仍声称包已上架，服务会签发新下载票据。此限制已有明确测试，不能把旧票据失效宣称为全部防回放。根恢复必须沿既有原则清空账户会话，隔离恢复候选并核对快照后的安全决策，再开放服务。
 
-根可导入 `validatePluginMarketBackup(snapshot, {authority,region}, readObject)`，`readObject(operationId, kind)` 返回实际对象 Buffer 或不存在时 null；只把 ENOENT 转 null，其他读取错误传播。函数核验完整状态引用、所有 succeeded 操作的原包大小/SHA、所有声明图标大小/SHA，未上传操作可缺包；未完成操作有包时仍校验。不得用清单里的 SHA 代替实际读取。导出函数没有启动服务、创建目录或写入文件的副作用。
+根可导入 `validatePluginMarketBackupEntries(snapshot, {authority,region}, readMetadata)`，每次取得 `{sizeBytes,sha256}` 或 null；**只能使用根已逐文件解密认证并校验实际 hash 的清单元数据**，不能直接信任未验证备份中的字段。此入口复用同一状态/引用不变量，不缓存最多 4 GiB 对象。原 `validatePluginMarketBackup(snapshot, {authority,region}, readObject)` 保留，逐个计算大小/SHA 后调用同一元数据入口；`readObject(operationId, kind)` 返回实际对象 Buffer 或不存在时 null；只把 ENOENT 转 null，其他读取错误传播。函数核验完整状态引用、所有 succeeded 操作的原包大小/SHA、所有声明图标大小/SHA，未上传操作可缺包；未完成操作有包时仍校验。不得用清单里的 SHA 代替实际读取。导出函数没有启动服务、创建目录或写入文件的副作用。
 
 必须备份 `<dataDir>/state.json`（含持久 HMAC secret、subjects、operation/receipt/release/history/audit）、`objects/{operationId}.cindy`、声明图标 `objects/{operationId}.icon`。snapshot 中 `operations[].request` 为原包大小/SHA，`releases[].operationId` 关联原包，`releases[].icon` 为图标元数据。成功提交的包永久保留；failed/expired 操作的孤儿包可清扫；awaiting_upload/validating 可没有包。排除 `.writer.lock`、`review.sock`、`*.tmp`，停机快照或等效一致性协调。进程 bootId 不持久化、不备份，也不需要新外部密钥。JSON HMAC secret 为敏感数据，使用根现有加密备份机制；发布代码不携带实际 secret。
 
@@ -141,3 +141,5 @@ macOS Node HTTP、真实磁盘、签名、ZIP、下载器和 Unix socket 实跑�
 - 安全专项：先复现上传/下载异步到期红测（market-expiry-red.log），修后服务 22 项通过；增加进程票据、三种恢复边界及备份校验后市场 18 文件 246 项通过（market-security-all.log）。
 
 - 功能提交前最终验证：`pnpm exec tsc --noEmit` 通过（market-feature-typecheck.log）；市场 **18 文件 248 项通过**（market-feature-green.log）。组合回归的伙伴服务 **47 文件 381 项通过**；同次市场唯一失败为新增 ACL 测试误写 403，公开合同实际为 409，已修正断言并整批市场重跑通过。该次组合日志保留为 market-feature-full.log，不冒称原失败运行全绿。
+
+- 根冷备适配：新增 `validatePluginMarketBackupEntries`，实际字节入口只计算大小/SHA 后复用，元数据及缺包/错 hash 拒绝有回归；不改变任何投稿或下载合同。
