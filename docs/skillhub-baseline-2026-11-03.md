@@ -208,3 +208,5 @@ code-simplifier 复核：身份/引用沿单一 state validator；清单元数�
 7 项 BDD 实测独立编译 CLI 的默认待审、inspect、approve/revoke、审核链落盘、陈旧修订/重复动作拒绝、分页、损坏对象、目录权限、关闭/重启以及长 ASCII/UTF-8 路径。完整 `OLUME_CLIENT_SOURCE=... pnpm exec vitest run services/skillhub-cloud --maxWorkers=2` **13 文件 / 140 项通过**，tsc 通过；日志 `skillhub-review-full.log` / `skillhub-review-typecheck.log`。code-simplifier 复核：复用成熟 socket IO、SkillHub 审阅投影独立，没有创建通用审核框架；未改原函数断言。
 
 当前剩余：PATCH 资料、set-visibility、unpublish、delete 尚未实现；原 publisher 丢 commit 回执的自动恢复为已确认上游缺口；真实根身份注入、统一宿主/全加密恢复、完整部署产物与 Linux/Windows 验收由根接线。个人首发/更新、人工审核、市场目录、原安装消费者和独立完整恢复 validator 已有证据，不能概括成全部 SkillHub 已完成。
+
+独立开发源兼容修复：根账户配置支持 `http://localhost`，SkillHub `allowLoopbackHttp` 现同时允许 URL 规范化后的精确 localhost、127.0.0.1、[::1]，仍须显式开启。15 项独立用例覆盖默认拒绝、大小写规范化、IPv4/IPv6、正式 HTTPS，以及拒绝子域/后缀/公网或 LAN HTTP、userinfo、路径、query/hash。没有把 localhost 后缀或任意 HTTP 放行；不包含进行中的 schema 3 管理增量。定向 `pnpm exec vitest run services/skillhub-cloud/tickets.test.ts --maxWorkers=1` 15/15。
