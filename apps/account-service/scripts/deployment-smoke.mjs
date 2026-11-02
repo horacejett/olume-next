@@ -374,7 +374,9 @@ try {
     assert.deepEqual((await devices.json()).devices, []);
     const profile = await request("/v1/me", first.accessToken);
     assert.equal(profile.status, 200);
-    assert.equal((await profile.json()).actor.kind, "human");
+    const currentProfile = await profile.json();
+    assert.equal(currentProfile.actor.kind, "human");
+    assert.equal(currentProfile.capabilities.groupSingleSpeaker, 1);
   }
   if (cloud) {
     step = "cloud-bundle-ws-revocation";
@@ -401,9 +403,18 @@ try {
       operationId: "release-group", kind: "group", name: "发布演练群", participants: [bot.id],
     })).json();
     assert.equal(group.kind, "group");
-    assert.equal((await request(`/v1/conversations/${group.id}/messages`, first.accessToken, {
+    const groupMessage = await request(`/v1/conversations/${group.id}/messages`, first.accessToken, {
       operationId: "release-group-message", content: [{ type: "text", text: "SYNTHETIC group snapshot" }],
-    })).status, 200);
+    });
+    assert.equal(groupMessage.status, 200);
+    const message = await groupMessage.json();
+    const planResponse = await request(`/v1/conversations/${group.id}/plans`, first.accessToken, {
+      operationId: "release-plan", sourceMessageId: message.id, organizerId: bot.id,
+      request: "SYNTHETIC work plan", steps: [{ botId: bot.id, task: "等待合成验收" }],
+    });
+    assert.equal(planResponse.status, 200);
+    const plan = await planResponse.json();
+    assert.equal(plan.status, "proposed");
     const bytes = Buffer.alloc(1024 * 1024, 0x71);
     const put = await (await request("/api/device-link/media/presign-put", first.accessToken, {
       size: bytes.length, ext: "txt", contentType: "text/plain",
@@ -413,7 +424,7 @@ try {
     const range = await fetch(get.getUrl, { headers: { Range: "bytes=7-22" } });
     assert.equal(range.status, 206);
     assert.deepEqual(Buffer.from(await range.arrayBuffer()), bytes.subarray(7, 23));
-    cloudArtifacts = { groupId: group.id, key: put.key, bytes };
+    cloudArtifacts = { groupId: group.id, planId: plan.id, key: put.key, bytes };
   }
   const models = await (
     await request("/api/model-access/models?schemaVersion=5", first.accessToken)
@@ -542,6 +553,9 @@ try {
     const groupRestored = await (await request(`/v1/conversations/${cloudArtifacts.groupId}/snapshot`, recoveredLogin.accessToken)).json();
     assert.equal(groupRestored.room.kind, "group");
     assert.ok(JSON.stringify(groupRestored.messages).includes("SYNTHETIC group snapshot"));
+    const restoredPlans = await (await request(`/v1/conversations/${cloudArtifacts.groupId}/plans`, recoveredLogin.accessToken)).json();
+    assert.equal(restoredPlans[0].id, cloudArtifacts.planId);
+    assert.equal(restoredPlans[0].status, "proposed");
     const mediaRestored = await (await request("/api/device-link/media/presign-get", recoveredLogin.accessToken,
       { key: cloudArtifacts.key })).json();
     assert.deepEqual(Buffer.from(await (await fetch(mediaRestored.getUrl)).arrayBuffer()), cloudArtifacts.bytes);

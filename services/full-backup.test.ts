@@ -5,6 +5,7 @@ import { promisify, parseEnv } from 'node:util';
 import { Readable } from 'node:stream';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
+import { generateKeyPairSync } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
@@ -143,6 +144,15 @@ test('完整冷备份恢复账户、设备、伙伴、对象和密钥，撤销�
   expect((await first.request(`/v1/conversations/${group.id}/messages`, tokens.accessToken, {
     operationId: 'cold-group-message', content: [{ type: 'text', text: '合成群聊恢复内容' }],
   })).status).toBe(200);
+  const source = await (await first.request(`/v1/conversations/${group.id}/messages`, tokens.accessToken, {
+    operationId: 'cold-plan-source', deferExecution: true,
+    content: [{ type: 'text', text: '合成分工恢复' }],
+  })).json();
+  const plan = await (await first.request(`/v1/conversations/${group.id}/plans`, tokens.accessToken, {
+    operationId: 'cold-plan', sourceMessageId: source.id, organizerId: bot.id,
+    request: '合成分工恢复', steps: [{ botId: bot.id, task: '等待验收' }],
+  })).json();
+  expect(plan.status).toBe('proposed');
   const relay = await (await first.request('/api/device-link/media/presign-put', tokens.accessToken, {
     size: Buffer.byteLength(bytes), ext: 'txt', contentType: 'text/plain',
   })).json();
@@ -188,6 +198,8 @@ test('完整冷备份恢复账户、设备、伙伴、对象和密钥，撤销�
   const groupRestored = await (await second.request(`/v1/conversations/${group.id}/snapshot`, renewed.accessToken)).json();
   expect(groupRestored.room.kind).toBe('group');
   expect(JSON.stringify(groupRestored.messages)).toContain('合成群聊恢复内容');
+  const plans = await (await second.request(`/v1/conversations/${group.id}/plans`, renewed.accessToken)).json();
+  expect(plans[0]).toMatchObject({ id: plan.id, status: 'proposed', kind: 'work' });
   const relayResponse = await second.request('/api/device-link/media/presign-get', renewed.accessToken, { key: relay.key });
   const relayGet = await relayResponse.json();
   expect(relayResponse.status, JSON.stringify(relayGet)).toBe(200);
@@ -334,26 +346,33 @@ test('外置模型目录随配置备份并重定位，独立 Node CLI 可验包'
 });
 
 
-test('显式 TURN 文件和 shared secret 加密保留，恢复重定位；未配置不猜测默认路径', async () => {
+test.each([
+  ['TURN', 'turn-issuer.json'], ['PUSH', 'push.json'],
+])('显式 %s 文件的秘密加密保留并在恢复时重定位', async (kind, destination) => {
   const f = await fixture();
-  const turn = path.join(f.root, 'turn.json');
-  const sharedSecret = 'SYNTHETIC_TURN_SECRET_'.repeat(3);
-  const bytes = JSON.stringify({ enabled: true, urls: ['turn:turn.test.invalid:3478?transport=udp'], sharedSecret, ttlSeconds: 600 });
+  const turn = path.join(f.root, 'external.json');
+  const sharedSecret = kind === 'PUSH'
+    ? generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+    : 'SYNTHETIC_TURN_SECRET_'.repeat(3);
+  const bytes = JSON.stringify(kind === 'PUSH'
+    ? { enabled: true, applications: [{ appVariant: 'cn', environment: 'sandbox', topic: 'cn.olume.synthetic', teamId: 'TEAM123456', keyId: 'KEY1234567', privateKey: sharedSecret }] }
+    : { enabled: true, urls: ['turn:turn.test.invalid:3478?transport=udp'], sharedSecret, ttlSeconds: 600 });
   await fs.writeFile(turn, bytes, { mode: 0o640 });
-  await fs.appendFile(f.config, `\nOLUME_TURN_CONFIG_FILE=${JSON.stringify(turn)}\n`);
+  const variable = `OLUME_${kind}_CONFIG_FILE`;
+  await fs.appendFile(f.config, `\n${variable}=${JSON.stringify(turn)}\n`);
   await f.create(); await f.restore();
   const restored = parseEnv(await fs.readFile(path.join(f.target, 'config/account.env'), 'utf8'));
-  expect(restored.OLUME_TURN_CONFIG_FILE).toBe(path.join(f.target, 'config/turn-issuer.json'));
-  expect(await fs.readFile(restored.OLUME_TURN_CONFIG_FILE!, 'utf8')).toBe(bytes);
-  expect((await fs.stat(restored.OLUME_TURN_CONFIG_FILE!)).mode & 0o777).toBe(0o600);
+  expect(restored[variable]).toBe(path.join(f.target, 'config', destination));
+  expect(await fs.readFile(restored[variable]!, 'utf8')).toBe(bytes);
+  expect((await fs.stat(restored[variable]!)).mode & 0o777).toBe(0o600);
   for (const name of await fs.readdir(path.join(f.backup, 'files')))
     expect((await fs.readFile(path.join(f.backup, 'files', name))).includes(Buffer.from(sharedSecret))).toBe(false);
 });
 
-test('显式引用的 TURN 文件缺失或过宽权限时禁止生成完整备份', async () => {
+test.each(['TURN', 'PUSH'])('显式引用的 %s 文件缺失或过宽权限时禁止生成完整备份', async (kind) => {
   const f = await fixture();
   const turn = path.join(f.root, 'missing-turn.json');
-  await fs.appendFile(f.config, `\nOLUME_TURN_CONFIG_FILE=${JSON.stringify(turn)}\n`);
+  await fs.appendFile(f.config, `\nOLUME_${kind}_CONFIG_FILE=${JSON.stringify(turn)}\n`);
   await expect(f.create()).rejects.toMatchObject({ code: 'ENOENT' });
   await fs.writeFile(turn, '{}', { mode: 0o644 });
   await expect(f.create()).rejects.toThrow('CONFIG_PERMISSIONS');
@@ -390,9 +409,9 @@ test('发布物校验失败或来源版本不匹配时不创建恢复目标', as
   await missing(f.target);
 });
 
-test('显式空 TURN 引用不等于未配置，不得静默跳过', async () => {
+test.each(['TURN', 'PUSH'])('显式空 %s 引用不等于未配置，不得静默跳过', async (kind) => {
   const f = await fixture();
-  await fs.appendFile(f.config, '\nOLUME_TURN_CONFIG_FILE=\n');
+  await fs.appendFile(f.config, `\nOLUME_${kind}_CONFIG_FILE=\n`);
   await expect(f.create()).rejects.toThrow('EXTERNAL_CONFIG_EMPTY');
   await missing(f.backup);
 });

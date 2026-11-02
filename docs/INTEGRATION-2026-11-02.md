@@ -1,4 +1,18 @@
-# 0.1.4 云能力整合验收
+# 云能力整合验收（2026-11-02）
+
+## 0.1.10 集中验收
+
+20:41再次核验正式上游v0.1.121 @727afb1ad6902176e2ec55254154b900c489a998、Apache-2.0未变。C计划7c70a562a/01ddc262e、执行7a3561ce8/3c3795d1b，B推送018e53a99，A会话60cad4c12/账户CLI8ce5d2d17已串行引入。私有后端不可读，服务行为仍为公开消费者合同适配，不能称直接移植私有服务。
+
+- 关键映射见 [讨论与分工](companion-plans-2026-11-02.md)、[账户生命周期](account-lifecycle-2026-11-02.md)及设备推送/执行专项报告。runtime启用groupSingleSpeaker；/me能力、真实PKCE/JWT两伙伴顺序claim/complete、重启后剩余步骤均验证。完整groupDiscussionParity仍未声明。
+- 可选OLUME_PUSH_CONFIG_FILE只由宿主显式读取，注入原账户加密密钥及只读会话hook；无配置不开启notify。真实注册持久化/重启/注销链走临时HTTP2与合成P8，未访问Apple。推送配置与秘密纳入加密冷备，恢复为私有权限的新路径；原TURN和模型目录行为保留。
+- `pnpm typecheck`：根及全部相关包通过。`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test`：35文件399项通过，无跳过。
+- `OLUME_CLIENT_DEPENDENCIES=/Users/horacejett/Documents/OLume-next node services/device-link/verify-push-upstream.mjs`：固定原推送注册与桌面通知48项通过。
+- `OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next node --experimental-transform-types services/companion-cloud/verify-upstream-executions.ts --current-claim-contract`：2项通过。未经修改twoDevices夹具1通过1失败（旧非主力领取预期与directRoomVersion缺失），适配明确记录，不写成全部原测试通过。
+- 账户新增离线create/revoke CLI源码及行为测试已集成；实际新机受限helper尚未暴露它们，不能称管理操作已可用。
+- code-simplifier复核：宿主只读显式配置并注入原会话函数；推送、执行投影与计划保持模块边界；外置配置冷备复用同一列表/验证。无新增依赖、并行身份库或无关重构。
+- dirty发布smoke通过，新增proposed计划/卡片完整冷备恢复验证；clean产物、Linux及实际部署证据追加部署记录。计划新数据不能让旧binary直接读取；回退需先停机并审查一致快照，不自动降级。
+
 
 ## 0.1.8 运维增量
 

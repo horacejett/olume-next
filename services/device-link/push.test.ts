@@ -376,7 +376,7 @@ describe("账户推送真实 HTTP/WS + 合成 APNs", () => {
     await vi.waitFor(() => expect(f.received).toHaveLength(1));
     expect(JSON.stringify(f.received[0]!.body)).not.toContain("合成正文");
     expect(f.received[0]!.body).toMatchObject({
-      aps: { alert: { title: "OLume" } },
+      aps: { alert: { title: "OLUME" } },
     });
     expect(f.received[0]!.body.sender).toBeUndefined();
   });

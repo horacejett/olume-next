@@ -6,9 +6,10 @@ import { createAccountHttpServer } from '../apps/account-service/src/http-server
 import { createAccountService } from '../apps/account-service/src/service.ts';
 import { createSessions } from '../apps/account-service/src/sessions.ts';
 import { openFileStore } from '../apps/account-service/src/store.ts';
-import { createCloudAuthenticate, createCloudReadAccountProfile, createCloudRevokeDeviceSessions } from '../apps/account-service/src/cloud-authenticate.ts';
+import { createCloudAuthenticate, createCloudReadAccountProfile, createCloudRevokeDeviceSessions, createCloudIsSessionActive } from '../apps/account-service/src/cloud-authenticate.ts';
 import { createDeviceLinkService } from './device-link/index.ts';
 import { readTurnConfiguration } from './device-link/turn.ts';
+import { readPushConfiguration } from './device-link/apns.ts';
 import { createCompanionCloud } from './companion-cloud/index.ts';
 
 export interface CloudRuntimeOptions {
@@ -16,13 +17,18 @@ export interface CloudRuntimeOptions {
   gateway: GatewayAdapter;
   /** 由宿主显式提供的仓库外文件；缺省不启用 TURN。 */
   turnConfigurationFile?: string;
+  /** 可选推送配置；无配置不声明notify，不连接Apple。 */
+  pushConfigurationFile?: string;
+  /** 仅合成测试显式覆盖，适配器只接受回环HTTP；环境配置不能提供该地址。 */
+  pushTestEndpoint?: string;
   /** 集成测试可缩短排空期，生产默认保留 10 秒。 */
   drainTimeoutMs?: number;
 }
 
 /** 同一实例锁、身份库与监听端口；模块保持自己的合同和存储边界。 */
-export async function createCloudRuntime({ config, gateway, turnConfigurationFile, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
+export async function createCloudRuntime({ config, gateway, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
   const turn = readTurnConfiguration(turnConfigurationFile);
+  const push = readPushConfiguration(pushConfigurationFile);
   const account = openFileStore(config.dataDirectory, config.storageKey, config);
   let deviceLink: ReturnType<typeof createDeviceLinkService> | undefined;
   let companions: ReturnType<typeof createCompanionCloud> | undefined;
@@ -33,6 +39,12 @@ export async function createCloudRuntime({ config, gateway, turnConfigurationFil
       authenticate, region: config.region, dataDirectory: path.join(config.dataDirectory, 'device-link'),
       revokeDeviceSessions: createCloudRevokeDeviceSessions(sessions),
       turn,
+      push: {
+        configuration: push,
+        storageKey: config.storageKey,
+        isSessionActive: createCloudIsSessionActive(sessions),
+        testEndpoint: pushTestEndpoint,
+      },
       media: {
         publicBaseUrl: config.publicUrl,
         allowLoopback: new URL(config.publicUrl).protocol === 'http:',
@@ -42,6 +54,7 @@ export async function createCloudRuntime({ config, gateway, turnConfigurationFil
       authenticate, region: config.region, dataDir: path.join(config.dataDirectory, 'companions'),
       readAccountProfile: createCloudReadAccountProfile(sessions),
       canUseHomeDevice: deviceLink.canUseHomeDevice,
+      groupSingleSpeaker: true,
       objects: {
         publicBaseUrl: config.publicUrl,
         // 配置校验仅允许回环 HTTP，正式服务仍要求 HTTPS；不从请求 Host 推导签名 URL。

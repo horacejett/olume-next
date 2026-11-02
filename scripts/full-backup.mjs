@@ -17,6 +17,7 @@ const LOCKS = ['service.lock', 'companions/.writer.lock', 'companions/objects/.w
 const EXTERNAL_CONFIGS = [
   { env: 'OLUME_MODEL_CATALOG_FILE', name: 'model-catalog.json' },
   { env: 'OLUME_TURN_CONFIG_FILE', name: 'turn-issuer.json' },
+  { env: 'OLUME_PUSH_CONFIG_FILE', name: 'push.json' },
 ];
 const LAYOUT = ['device-link', 'companions', 'companions/objects', 'companions/objects/bytes'];
 /** @typedef {{path: string, size: number, sha256: string}} Entry */

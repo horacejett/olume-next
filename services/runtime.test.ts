@@ -4,17 +4,20 @@ import { mkdtemp, rm, mkdir, writeFile, access } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { createServer as createHttp2Server, type Http2Session } from 'node:http2';
 import { CindyAuthClient } from '../packages/auth-client/src/index.ts';
 import { readConfig } from '../apps/account-service/src/config.ts';
 import type { GatewayAdapter } from '../apps/account-service/src/contracts.ts';
 import { digest } from '../apps/account-service/src/sessions.ts';
-import { createCloudRuntime } from './runtime.ts';
+import { createCloudRuntime, type CloudRuntimeOptions } from './runtime.ts';
 
 // 集成：用真实 PKCE/JWT/账户存储走同一端口，防止模块各自通过却未接入同一身份。
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
-async function fixture(directory?: string, trustLoopbackProxy = false, turnConfigurationFile?: string) {
+async function fixture(directory?: string, trustLoopbackProxy = false, turnConfigurationFile?: string,
+  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint'> = {}) {
   const root = directory ?? await mkdtemp(path.join(os.tmpdir(), 'olume-cloud-integration-'));
   if (!directory) cleanup.push(() => rm(root, { recursive: true, force: true }));
   const config = readConfig({
@@ -35,7 +38,7 @@ async function fixture(directory?: string, trustLoopbackProxy = false, turnConfi
     },
     infer: unexpected, models: unexpected, usage: unexpected,
   };
-  const runtime = await createCloudRuntime({ config, gateway, turnConfigurationFile, drainTimeoutMs: 100 });
+  const runtime = await createCloudRuntime({ config, gateway, turnConfigurationFile, ...push, drainTimeoutMs: 100 });
   cleanup.push(() => runtime.close());
   runtime.server.listen(0, '127.0.0.1');
   await once(runtime.server, 'listening');
@@ -79,6 +82,110 @@ async function fixture(directory?: string, trustLoopbackProxy = false, turnConfi
   }
   return { runtime, root, base, http, request, login, config, gateway };
 }
+
+test('真实账户群聊按讨论计划顺序领取，重启恢复剩余步骤且完成状态符合原客户端', async () => {
+  const f = await fixture();
+  const account = await f.login('alice', 'plan-desktop');
+  const call = async (route: string, body?: unknown, actor?: string, active = f, token = account.accessToken) => {
+    const response = await active.http('/v1' + route, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(actor ? { 'x-chat-actor': actor } : {}) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  expect((await call('/me')).capabilities.groupSingleSpeaker).toBe(1);
+  const bots: string[] = [];
+  for (let i = 0; i < 2; i++) {
+    const bot = await call('/actors', { operationId: `plan-bot-${i}`, kind: 'bot', externalId: `plan-${i}`, name: `合成伙伴${i}` });
+    bots.push(bot.id);
+    expect((await f.http(`/v1/actors/${bot.id}`, { method: 'PATCH', headers: {
+      Authorization: `Bearer ${account.accessToken}`, 'Content-Type': 'application/json',
+    }, body: JSON.stringify({ homeDeviceId: 'plan-desktop', expectedHomeDeviceId: null }) })).status).toBe(200);
+  }
+  const group = await call('/conversations', { operationId: 'plan-group', kind: 'group', name: '恢复讨论', participants: bots });
+  await call(`/conversations/${group.id}/messages`, { operationId: 'plan-message', content: [{ type: 'text', text: '合成讨论' }] });
+  const [plan] = await call(`/conversations/${group.id}/plans`);
+  expect(plan).toMatchObject({ kind: 'talk', status: 'running', current_step: 0 });
+  const claim = { operationId: randomUUID(), executorId: 'plan-host', accessPolicyVersion: 1, planVersion: 1 };
+  expect((await call('/executions/claim', claim, bots[1])).execution).toBeNull();
+  const first = (await call('/executions/claim', { ...claim, operationId: randomUUID() }, bots[0])).execution;
+  expect(first).toMatchObject({ plan_id: plan.id, plan_step: 0 });
+  expect(await call(`/conversations/${group.id}/executions/${first.id}`, {
+    operationId: 'plan-first-complete', executorId: 'plan-host', epoch: first.epoch,
+    action: 'complete', content: [{ type: 'text', text: '第一步完成' }],
+  }, bots[0])).toMatchObject({ status: 'succeeded' });
+  await f.runtime.close();
+  const restored = await fixture(f.root);
+  const renewed = await restored.login('alice', 'plan-desktop');
+  const second = (await call('/executions/claim', { ...claim, operationId: randomUUID() }, bots[1], restored, renewed.accessToken)).execution;
+  expect(second).toMatchObject({ plan_id: plan.id, plan_step: 1 });
+  expect(await call(`/conversations/${group.id}/executions/${second.id}`, {
+    operationId: 'plan-second-complete', executorId: 'plan-host', epoch: second.epoch, action: 'complete',
+  }, bots[1], restored, renewed.accessToken)).toMatchObject({ status: 'succeeded' });
+  expect((await call(`/conversations/${group.id}/plans`, undefined, undefined, restored, renewed.accessToken))[0])
+    .toMatchObject({ id: plan.id, status: 'done', current_step: 1 });
+});
+
+test('推送配置与真实会话接线：持久注册恢复，注销接收设备后不再发送', async () => {
+  const sessions = new Set<Http2Session>();
+  const delivered: string[] = [];
+  const provider = createHttp2Server();
+  provider.on('session', (session) => { sessions.add(session); session.once('close', () => sessions.delete(session)); });
+  provider.on('stream', (stream, headers) => {
+    stream.on('error', () => undefined);
+    stream.resume();
+    stream.on('end', () => {
+      delivered.push(String(headers[':path']));
+      stream.respond({ ':status': 200 }); stream.end();
+      provider.emit('synthetic-notification');
+    });
+  });
+  provider.listen(0, '127.0.0.1'); await once(provider, 'listening');
+  cleanup.push(async () => {
+    for (const session of sessions) session.destroy();
+    await new Promise<void>((resolve) => provider.close(() => resolve()));
+  });
+  const address = provider.address();
+  if (!address || typeof address === 'string') throw new Error('合成provider未监听');
+  const configRoot = await mkdtemp(path.join(os.tmpdir(), 'olume-push-config-'));
+  cleanup.push(() => rm(configRoot, { recursive: true, force: true }));
+  const pushConfigurationFile = path.join(configRoot, 'push.json');
+  const privateKey = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  await writeFile(pushConfigurationFile, JSON.stringify({ enabled: true, applications: [{
+    appVariant: 'cn', environment: 'sandbox', topic: 'cn.olume.synthetic', teamId: 'TEAM123456', keyId: 'KEY1234567', privateKey,
+  }] }), { mode: 0o600 });
+  const push = { pushConfigurationFile, pushTestEndpoint: `http://127.0.0.1:${address.port}` };
+  const f = await fixture(undefined, false, undefined, push);
+  const phone = await f.login('alice', 'push-phone');
+  const register = async (active: typeof f, token: string, deviceToken: string) => {
+    expect((await active.http('/api/device-link/push-token', { method: 'PUT', headers: {
+      Authorization: `Bearer ${token}`, 'Content-Type': 'application/json',
+    }, body: JSON.stringify({ token: deviceToken, platform: 'ios', provider: 'apns', appVariant: 'cn', apnsEnv: 'sandbox' }) })).status).toBe(204);
+  };
+  await register(f, phone.accessToken, 'ab'.repeat(32));
+  await f.runtime.close();
+  const restored = await fixture(f.root, false, undefined, push);
+  const desktop = await restored.login('alice', 'push-desktop');
+  const ws = new WebSocket(restored.base.replace('http:', 'ws:') + '/api/device-link/ws', {
+    headers: { Authorization: `Bearer ${desktop.accessToken}` },
+  });
+  cleanup.push(async () => ws.terminate());
+  await once(ws, 'open'); const ack = once(ws, 'message');
+  ws.send(JSON.stringify({ v: 1, kind: 'hello', payload: { deviceName: '合成桌面', platform: 'darwin', appVersion: 'test', busy: false, remoteControlEnabled: false } }));
+  expect(JSON.parse(String((await ack)[0]))).toMatchObject({ kind: 'hello-ack', payload: { capabilities: ['notify'] } });
+  const send = () => ws.send(JSON.stringify({ v: 1, kind: 'notify', id: randomUUID(), payload: {
+    category: 'session-done', title: '合成通知', body: '合成内容', deepLink: '/sessions/one?deviceId=push-desktop', collapseId: randomUUID(),
+  } }));
+  const first = once(provider, 'synthetic-notification', { signal: AbortSignal.timeout(5000) }); send(); await first;
+  expect(delivered).toEqual(['/3/device/' + 'ab'.repeat(32)]);
+  expect((await restored.request('/api/auth/logout', phone.accessToken, {})).status).toBe(200);
+  const activePhone = await restored.login('alice', 'push-active-phone');
+  await register(restored, activePhone.accessToken, 'cd'.repeat(32));
+  const second = once(provider, 'synthetic-notification', { signal: AbortSignal.timeout(5000) }); send(); await second;
+  expect(delivered).toEqual(['/3/device/' + 'ab'.repeat(32), '/3/device/' + 'cd'.repeat(32)]);
+});
 
 test('账户中继媒体经真实登录和统一字节入口流式读取，跨账户与撤销拒绝、重启后可重新签名', async () => {
   const f = await fixture();

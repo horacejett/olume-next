@@ -126,7 +126,7 @@ export function notificationBody(
   const body = JSON.stringify({
     aps: {
       alert: {
-        title: preview ? payload.title : "OLume",
+        title: preview ? payload.title : "OLUME",
         body: preview ? (payload.body ?? "") : "",
       },
       sound: "default",
