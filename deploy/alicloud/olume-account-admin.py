@@ -21,7 +21,8 @@ WRAPPER = Path('/usr/local/libexec/olume-account-admin')
 ROOT = Path('/opt/olume-cloud')
 NODE = Path('/opt/olume-runtime/node-v22.22.3-linux-x64/bin/node')
 CONFIG = Path('/etc/olume-cloud/cloud.env')
-DATA = Path('/var/lib/olume-cloud')
+DATA_ROOT = Path('/var/lib/olume-cloud')
+DATA = DATA_ROOT / 'data'
 SYSTEMCTL = Path('/usr/bin/systemctl')
 COMMANDS = ('account-create', 'account-revoke-sessions', 'account-disable', 'account-enable')
 CLEAN_ENV = {'PATH': '/usr/bin:/bin', 'LANG': 'C', 'LC_ALL': 'C'}
@@ -119,10 +120,12 @@ def preflight(args: list[str]) -> Path:
         require(filename.is_file() and os.access(filename, os.X_OK), 'EXECUTABLE_NOT_APPROVED')
     trusted_path(CONFIG.parent)
     private_file(CONFIG, 0, group, 0o640)
-    trusted_path(DATA.parent)
-    info = DATA.lstat()
-    require(stat.S_ISDIR(info.st_mode) and info.st_uid == user.pw_uid and info.st_gid == group
-            and not info.st_mode & 0o7022, 'DATA_DIRECTORY_NOT_APPROVED')
+    # HOME 由服务用户拥有；仅固定 HOME/data 两层允许 olume，上级仍须 root 控制。
+    trusted_path(DATA_ROOT.parent)
+    for directory in (DATA_ROOT, DATA):
+        info = directory.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == user.pw_uid and info.st_gid == group
+                and not info.st_mode & 0o7022, 'DATA_DIRECTORY_NOT_APPROVED')
     private_file(DATA / 'state.enc', user.pw_uid, group, 0o600)
     admin_uid = pwd.getpwnam('olume-admin').pw_uid
     require(admin_uid > 0 and admin_uid != user.pw_uid, 'PUBLISHER_IDENTITY_REQUIRED')

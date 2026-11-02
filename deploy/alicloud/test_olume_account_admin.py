@@ -24,6 +24,7 @@ spec.loader.exec_module(admin)
 ACCOUNT_ID = '12345678-1234-4234-8234-123456789abc'
 CREATE = {'login': 'second.local', 'password': 'SYNTHETIC private password 2026', 'displayName': '合成用户'}
 REAL_NODE = shutil.which('node')
+REAL_CLOUD_RELEASE = os.environ.get('OLUME_ACCOUNT_TEST_RELEASE')
 
 FAKE_EXECUTABLE = '''#!/usr/bin/python3 -I
 import json, os, signal, sys, time
@@ -46,7 +47,7 @@ if operation == 'preflight':
     result = {'operation':'preflight','status':'checked','stateCheck':'checked','schemaVersion':5,'migrationRequired':False,'blockingIssues':[],'region':'cn'}
     if mode == 'v4': result.update(schemaVersion=4,migrationRequired=True)
     if mode == 'blocked': result.update(status='blocked',stateCheck='skipped',blockingIssues=['SYNTHETIC'])
-    if mode == 'lock-race': (root / 'data/service.lock').write_text('SYNTHETIC lock')
+    if mode == 'lock-race': (root / 'var/lib/olume-cloud/data/service.lock').write_text('SYNTHETIC lock')
     print(json.dumps(result))
     raise SystemExit(0)
 payload = json.load(sys.stdin)
@@ -96,7 +97,9 @@ class AdminTests(unittest.TestCase):
         self.write_manifest()
         self.current = self.cloud / 'current'
         self.current.symlink_to(self.release)
-        self.data = self.root / 'data'
+        self.data_root = self.root / 'var/lib/olume-cloud'
+        self.data_root.mkdir(parents=True, mode=0o700)
+        self.data = self.data_root / 'data'
         self.data.mkdir(mode=0o700)
         self.state = self.data / 'state.enc'
         self.state.write_bytes(b'SYNTHETIC_ENCRYPTED_STATE_NOT_READ_BY_WRAPPER')
@@ -115,9 +118,11 @@ class AdminTests(unittest.TestCase):
         self.admin_uid = os.getuid()
         self.uid = self.admin_uid + 100
         self.gid = os.getgid() + 100
-        for name, value in [('ROOT', self.cloud), ('NODE', self.node), ('CONFIG', self.config), ('DATA', self.data),
+        for name, value in [('ROOT', self.cloud), ('NODE', self.node), ('CONFIG', self.config),
+                            ('DATA_ROOT', self.data_root), ('DATA', self.data),
                             ('SYSTEMCTL', self.systemctl), ('WRAPPER', self.wrapper)]:
             self.enter(patch.object(admin, name, value))
+        self.real_trusted = admin.trusted_path
         self.trusted = self.enter(patch.object(admin, 'trusted_path'))
         self.enter(patch.dict(os.environ, {}, clear=True))
         self.enter(patch.object(admin.pwd, 'getpwnam', side_effect=lambda name: SimpleNamespace(pw_uid=self.uid if name == 'olume' else self.admin_uid)))
@@ -131,7 +136,7 @@ class AdminTests(unittest.TestCase):
             values = {name: getattr(info, name) for name in dir(info) if name.startswith('st_')}
             if filename in (self.current, self.config):
                 values.update(st_uid=0, st_gid=self.gid)
-            if filename in (self.data, self.state):
+            if filename in (self.data_root, self.data, self.state):
                 values.update(st_uid=self.uid, st_gid=self.gid)
             return SimpleNamespace(**values)
         self.enter(patch.object(Path, 'lstat', installed))
@@ -278,7 +283,8 @@ class AdminTests(unittest.TestCase):
         self.assertEqual(self.traces(), [])
 
     def test_private_files_modes_links_and_data_permissions_reject(self):
-        for filename, mode, restore in ((self.config, 0o666, 0o640), (self.state, 0o644, 0o600), (self.data, 0o777, 0o700)):
+        for filename, mode, restore in ((self.config, 0o666, 0o640), (self.state, 0o644, 0o600),
+                                        (self.data_root, 0o777, 0o700), (self.data, 0o777, 0o700)):
             filename.chmod(mode)
             with self.assertRaises(admin.AccountAdminError):
                 self.execute()
@@ -292,6 +298,26 @@ class AdminTests(unittest.TestCase):
         with self.assertRaisesRegex(admin.AccountAdminError, 'PRIVATE_FILE_NOT_APPROVED'):
             self.execute()
         self.assertEqual(self.traces(), [])
+
+    def test_service_home_and_data_pass_real_ancestor_walk_without_allowing_other_owners(self):
+        installed = Path.lstat
+        def root_owned_ancestors(filename):
+            info = installed(filename)
+            values = {name: getattr(info, name) for name in dir(info) if name.startswith('st_')}
+            if filename not in (self.data_root, self.data, self.state):
+                values['st_uid'] = 0
+            return SimpleNamespace(**values)
+        with patch.object(Path, 'lstat', root_owned_ancestors), patch.object(admin, 'trusted_path', self.real_trusted):
+            self.assertEqual(admin.preflight(['account-create']), self.release)
+            ancestor = self.data_root.parent
+            ancestor.chmod(0o777)
+            with self.assertRaisesRegex(admin.AccountAdminError, 'UNTRUSTED_PATH'):
+                admin.preflight(['account-create'])
+            ancestor.chmod(0o755)
+        # 错放 HOME 根的文件不能补足正式 data/state.enc。
+        self.state.rename(self.data_root / 'state.enc')
+        with self.assertRaises(FileNotFoundError):
+            admin.preflight(['account-create'])
 
     def test_nonzero_or_invalid_output_never_echoes_raw_secret(self):
         for mode in ('fail', 'empty', 'malformed', 'huge', 'extra', 'wrong-owner', 'wrong-region', 'wrong-operation', 'wrong-status', 'boolean'):
@@ -316,9 +342,24 @@ class AdminTests(unittest.TestCase):
         # 这里只模拟主机安装/停机检查；调用真实 Node、发布器、V5 CLI 与加密存储。
         repository = SCRIPT.resolve().parents[2]
         release = self.root / 'real-release'
-        built = subprocess.run([REAL_NODE, str(repository / 'apps/account-service/scripts/build-release.mjs'), str(release)],
-                               env=admin.CLEAN_ENV, capture_output=True, text=True, timeout=20)
-        self.assertEqual(built.returncode, 0, built.stderr)
+        if REAL_CLOUD_RELEASE:
+            # 只读既有精确发布物，副本与所有合成状态均留在本测试临时目录。
+            shutil.copytree(REAL_CLOUD_RELEASE, release)
+            manifest = json.loads((release / 'release.json').read_text())
+            self.assertEqual(manifest['version'], '0.1.13')
+            self.assertEqual(manifest['sourceCommit'], 'fd6e5e210182bb9b6dbcf858797b7e95c9ec8eb0')
+            self.assertIs(manifest['sourceDirty'], False)
+            for name, expected in manifest['files'].items():
+                self.assertEqual(hashlib.sha256((release / name).read_bytes()).hexdigest(), expected)
+            self.current.unlink()
+            installed_release = self.cloud / 'releases/current-013'
+            shutil.copytree(release, installed_release)
+            self.current.symlink_to(installed_release)
+            self.assertEqual(admin.current_release(self.admin_uid), installed_release)
+        else:
+            built = subprocess.run([REAL_NODE, str(repository / 'apps/account-service/scripts/build-release.mjs'), str(release)],
+                                   env=admin.CLEAN_ENV, capture_output=True, text=True, timeout=20)
+            self.assertEqual(built.returncode, 0, built.stderr)
         real_data = self.root / 'real-data'
         env = {'OLUME_ACCOUNT_REGION': 'cn', 'OLUME_GATEWAY_MODE': 'disabled',
                'OLUME_ACCOUNT_PUBLIC_URL': 'https://synthetic.test.invalid', 'OLUME_ACCOUNT_SIGNING_KEY': '11' * 32,
@@ -367,6 +408,10 @@ class AdminTests(unittest.TestCase):
 
 
 class BoundaryTests(unittest.TestCase):
+    def test_deployment_paths_match_service_home_and_data_subdirectory(self):
+        self.assertEqual(admin.DATA_ROOT, Path('/var/lib/olume-cloud'))
+        self.assertEqual(admin.DATA, Path('/var/lib/olume-cloud/data'))
+
     def test_trusted_paths_reject_wrong_owner_mode_symlink_hardlink(self):
         for mode, uid, links in ((stat.S_IFREG | 0o644, 501, 1), (stat.S_IFREG | 0o664, 0, 1),
                                  (stat.S_IFLNK | 0o777, 0, 1), (stat.S_IFREG | 0o644, 0, 2)):
