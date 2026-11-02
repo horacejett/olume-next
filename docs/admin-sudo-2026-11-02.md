@@ -13,7 +13,7 @@
 | `stop olume-cloud` / `stop olume-turnserver` | 停止固定 unit | 不停止其他业务、不清锁、不改启动策略 |
 | `nginx-test` | 固定 `/etc/nginx/nginx.conf` 语法检查 | 不接受 `-c/-p/-g/-s` 等额外参数、不修改配置 |
 | `nginx-reload` | 检查成功后 reload 固定 nginx.service | 不安装模块、不写配置、不重启其他服务 |
-| `activate-cloud <release-id>` | 校验新旧产物，停 cloud，原子切 current，以固定 unit 启动并检查本机健康；可捕获的失败回退链接 | 不部署 TURN 程序、不执行 root 发布脚本、不修改 env/数据、不任意复制或 chown |
+| `activate-cloud <release-id>` | 校验新产物，停 cloud，原子切 current，以固定 unit 启动并检查本机健康；失败停机并保留审计信息，等待恢复审核 | 不部署 TURN 程序、不执行 root 发布脚本、不修改 env/数据、不任意复制或 chown |
 
 防火墙 unit 仅开放状态读取，`start/stop/restart olume-turn-firewall` 全部拒绝；不能传完整 unit 名或其他 unit。TURN 的已审核 systemd 依赖仍由 root 固定配置，不允许操作员编辑依赖或防火墙规则。
 
@@ -35,17 +35,20 @@ release-id 严格为 ASCII `[A-Za-z0-9][A-Za-z0-9._-]{0,95}`，单个参数，�
 ## activate 行为与故障边界
 
 1. 校验有效 unit 与可信执行路径；服务处于 activating/deactivating 等中间状态时拒绝。
-2. 对新旧 release 做只读校验：name=olume-cloud、Node 22、正常三段版本、40 位源码 SHA、sourceDirty=false；manifest 拒绝重复键。逐文件 SHA-256 与文件集合必须完全一致；入口须是构建器固定的 cloud import，并存在统一服务/运维 bundle。
+2. 对新 release 做只读校验：name=olume-cloud、Node 22、正常三段版本、40 位源码 SHA、sourceDirty=false；manifest 拒绝重复键。逐文件 SHA-256 与文件集合必须完全一致；入口须是构建器固定的 cloud import，并存在统一服务/运维 bundle。
 3. 使用已打开的目录句柄和 `O_NOFOLLOW` 逐级读文件，拒绝目录/文件链接、跨设备子树、非普通文件、共享硬链接和读取期间变化；限制最多 1 万目录项、512 MiB 内容、1 MiB manifest/入口。不会跟随发布者换出的 symlink 去读取树外 root 文件。
 4. 停止 cloud，在 root 控制的父目录生成随机临时链接，`os.replace` 原子替换 current 并 fsync。启动只调用固定 systemd unit，因此 Node 由 `User=olume` 运行；没有 root Node 或 root 运维脚本预检。
 5. 检查固定 `127.0.0.1:8787/healthz`（不跟随重定向，响应限制 4 KiB）及 unit active。它是启动存活检查，不代表账户、模型、WS 或 TURN 全链路验收；原有部署 smoke 仍要单独执行。
-6. 切换/启动/健康检查抛出异常时，先停新实例，再恢复旧链接；旧实例原来 active 才重新启动并检查健康。原来 inactive/failed 时保持停止。不等停机成功就切旧链接会有混跑风险，因此停新失败时保留现场并返回 `ROLLBACK_FAILED`，不会假称已回退。
+6. 停机/切换/启动/健康检查抛出异常时，只尝试停止当前 cloud；保留 current 当时实际指向及 previous 目录，不切回或重启旧 loader。已确认停机返回 `ACTIVATION_FAILED_REVIEW_REQUIRED`，停机失败返回 `ACTIVATION_FAILED_STOP_UNCONFIRMED`。固定错误 JSON 包含 previousRelease、attemptedRelease、currentRelease、phase 和 stopConfirmed。
+7. 操作前在 root 控制的 `/opt/olume-cloud/activation-state.json` 原子记录 prepared 信息，成功后记录 active，失败后记录 review-required，权限 0600；失败记录也写不出时，错误 JSON 增加 recordWriteFailed，原准备记录仍供审核。记录不包含密钥或数据内容，也不删除任一 release。
 
 重复 activate 当前 id 返回 unchanged，不隐式重启；需要启动已停止的当前版本，使用固定 start/restart 命令。日志仅为 JSON 操作状态/版本/SHA 或固定错误码，子进程 stderr 不转发，以免配置秘密进入输出；详细系统诊断通过受控管理通道进行。
 
-该流程只回退二进制入口。新程序若已修改数据，恢复链接不能逆转数据迁移；有 schema 变更须先停机完成全服务备份并评估向后兼容。发布目录仍可由发布者修改，因此校验只能证明读取时的快照，不能把可写目录称为不可变/签名产物；修改发布内容或已有版本目录应遵守发布纪律。若需要防恶意发布者的持久完整性，另建 root/CI 控制的不可变产物提升流程，不能在这里加入对任意上传路径的 root 递归复制。
+**没有跨版本 schema 兼容证明，因此没有自动旧版本回滚。** 新程序可能已经写入群聊等旧 direct-only loader 无法读取的状态；即使只是健康检查失败，也不能假定数据未变化。总控根据完整冷备份、实际写入及兼容证据单独决定修复、前进或恢复；helper 不覆盖数据、不清数据锁、不自动读取旧快照。
 
-SIGKILL、断电或主机失联不能保证 Python 异常回滚执行；current 的替换是原子的，重连后先查看 current 和固定 unit 状态，再使用经过校验的 activate/restart 恢复。所有数据恢复由独立工具和恢复流程处理，不自动清理现场。
+发布目录仍可由发布者修改，校验只能证明读取时的快照，不能把可写目录称为不可变/签名产物。若需要防恶意发布者的持久完整性，另建 root/CI 控制的不可变产物提升流程，不能在这里加入对任意上传路径的 root 递归复制。
+
+SIGKILL、断电或主机失联不能保证停机与失败记录完成；current 的替换是原子的，重连后先查看 current 和固定 unit 状态，结合 prepared 审计记录及数据兼容性确定恢复，不能直接重启旧版本。所有数据恢复由独立工具和恢复流程处理，不自动清理现场。
 
 ## 总控安装与收权顺序
 
@@ -70,7 +73,7 @@ sudo -n /usr/local/sbin/olume-admin status olume-turnserver
 sudo -n /usr/local/sbin/olume-admin status olume-turn-firewall
 sudo -n /usr/local/sbin/olume-admin nginx-test
 # 在批准的合成维护窗口内，再验证固定 start/stop/restart/nginx-reload 和 activate。
-# release-id 使用干净、已核验产物；坏 manifest/链接/失败启动须在隔离合成实例上演练。
+# release-id 使用干净、已核验产物；坏 manifest/链接/失败启动后的停机/审计须在隔离合成实例上演练。
 ```
 
 全部已授权服务操作可用、基础服务配置完成且恢复通道验证后，总控再编辑**原临时授权的准确文件/规则**，撤销该 olume-admin 的宽 sudo；本候选不会寻找或删除它。最终重新运行全局 visudo、`sudo -l -U olume-admin` 并从第二会话检查固定命令允许、root shell/其他 unit/用户脚本拒绝。仅新增本文件不会覆盖其他 sudoers 或组继承授权，必须核对有效权限后才能声称已经收窄。
@@ -89,8 +92,8 @@ python3 -I -B deploy/alicloud/test_olume_admin.py
 pnpm exec tsc -p tsconfig.json
 ```
 
-macOS / Python 3.9.6 / visudo 1.9.17p2：29 项合成测试通过，sudoers 语法通过，根 TypeScript 检查通过。发布树、SHA、链接替换使用真实 OS 临时文件，systemd/nginx/root ownership 使用模拟边界；没有调用 sudo、真实 systemctl/nginx 或网络服务。另用真实 build-release 构建器验证完整 bundle 的文件合同，合成副本为测试而清除 dirty 元数据，不能拿它作生产发布物。
+macOS / Python 3.9.6 / visudo 1.9.17p2：30 项合成测试通过，sudoers 语法通过，根 TypeScript 检查通过。发布树、SHA、链接替换使用真实 OS 临时文件，systemd/nginx/root ownership 使用模拟边界；没有调用 sudo、真实 systemctl/nginx 或网络服务。另用真实 build-release 构建器验证完整 bundle 的文件合同，合成副本为测试而清除 dirty 元数据，不能拿它作生产发布物。
 
-覆盖命令枚举、额外参数、注入/穿越/Unicode/id 长度、坏/重复 manifest、损坏/缺失/额外文件、静态和 stat/open 间 symlink、hardlink/FIFO、宽权限/setuid、入口变造、unit root 身份/drop-in/提权前缀/hook、固定环境/无 shell、当前链接越界、成功切换及启动/健康/原子切换/停机/回滚失败。code-simplifier 复核仅新增内容，保留单文件 helper、固定子进程边界和独立产物校验，未增加通用部署框架。
+覆盖命令枚举、额外参数、注入/穿越/Unicode/id 长度、坏/重复 manifest、损坏/缺失/额外文件、静态和 stat/open 间 symlink、hardlink/FIFO、宽权限/setuid、入口变造、unit root 身份/drop-in/提权前缀/hook、固定环境/无 shell、当前链接越界、成功切换及启动/健康/原子切换/停机失败后的不重启旧版、失败审计及停机未确认。code-simplifier 复核仅新增内容，保留单文件 helper、固定子进程边界和独立产物校验，未增加通用部署框架。
 
-尚未实测：Ubuntu 实际 Python/sudo/systemd 版本、root ownership 与 unit 有效配置、真实权限拒绝、真实服务启动回滚、nginx 配置依赖及 sudo 撤销后的第二会话。总控安装验收前状态为**候选完成，生产收权未执行**。
+尚未实测：Ubuntu 实际 Python/sudo/systemd 版本、root ownership 与 unit 有效配置、真实权限拒绝、真实服务失败后的停机与审计、nginx 配置依赖及 sudo 撤销后的第二会话。总控安装验收前状态为**候选完成，生产收权未执行**。

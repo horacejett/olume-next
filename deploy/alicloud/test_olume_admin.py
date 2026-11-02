@@ -234,48 +234,78 @@ class AdminTests(unittest.TestCase):
         self.assertEqual(commands, [[admin.SYSTEMCTL, 'stop', admin.CLOUD], [admin.SYSTEMCTL, 'start', admin.CLOUD]])
         self.assertFalse(list(self.root.glob('.current-*')))
 
-    def test_start_failure_rolls_back_and_restarts_previous_active_service(self):
+    def test_start_failure_stops_and_keeps_failed_release_for_review(self):
         self.failures = ['start']
-        with self.assertRaisesRegex(admin.AdminError, 'ACTIVATION_FAILED_ROLLED_BACK'):
+        with self.assertRaisesRegex(admin.AdminError, 'ACTIVATION_FAILED_REVIEW_REQUIRED') as caught:
             admin.activate('next', self.uid)
-        self.assertEqual(self.current(), 'old')
-        self.assertEqual(self.state, 'active')
+        self.assertEqual(self.current(), 'next')
+        self.assertEqual(self.state, 'inactive')
+        self.assertEqual(caught.exception.details['previousRelease'], 'old')
+        receipt = json.loads((self.root / 'activation-state.json').read_text())
+        self.assertEqual(receipt, caught.exception.details)
+        self.assertEqual(receipt['phase'], 'review-required')
+        self.assertTrue(receipt['stopConfirmed'])
+        self.assertEqual([call[1] for call in self.calls if call[1] != '--no-pager'], ['stop', 'start', 'stop'])
+        self.assertEqual((self.root / 'activation-state.json').stat().st_mode & 0o777, 0o600)
+        self.assertFalse(list(self.root.glob('.activation-*')))
         self.assertFalse(list(self.root.glob('.current-*')))
 
-    def test_health_failure_rolls_back(self):
-        admin.healthy_cloud.side_effect = [admin.AdminError('HEALTH_CHECK_FAILED'), None]
-        with self.assertRaisesRegex(admin.AdminError, 'ACTIVATION_FAILED_ROLLED_BACK'):
+    def test_health_failure_stops_without_starting_old_loader(self):
+        admin.healthy_cloud.side_effect = admin.AdminError('HEALTH_CHECK_FAILED')
+        with self.assertRaisesRegex(admin.AdminError, 'ACTIVATION_FAILED_REVIEW_REQUIRED'):
             admin.activate('next', self.uid)
-        self.assertEqual(self.current(), 'old')
-        self.assertEqual(self.state, 'active')
+        self.assertEqual(self.current(), 'next')
+        self.assertEqual(self.state, 'inactive')
+        admin.healthy_cloud.assert_called_once_with()
 
-    def test_previously_inactive_service_stays_inactive_on_rollback(self):
+    def test_previously_inactive_service_stays_stopped_on_failure(self):
         self.state = 'inactive'
         self.failures = ['start']
-        with self.assertRaisesRegex(admin.AdminError, 'ACTIVATION_FAILED_ROLLED_BACK'):
+        with self.assertRaisesRegex(admin.AdminError, 'ACTIVATION_FAILED_REVIEW_REQUIRED'):
             admin.activate('next', self.uid)
-        self.assertEqual(self.current(), 'old')
+        self.assertEqual(self.current(), 'next')
         self.assertEqual(self.state, 'inactive')
 
     def test_stop_failure_does_not_switch(self):
-        self.failures = ['stop']
-        with self.assertRaisesRegex(admin.AdminError, 'COMMAND_FAILED'):
+        self.failures = ['stop', 'stop']
+        with self.assertRaisesRegex(admin.AdminError, 'ACTIVATION_FAILED_STOP_UNCONFIRMED'):
             admin.activate('next', self.uid)
         self.assertEqual(self.current(), 'old')
+        self.assertFalse(any(call[1] == 'start' for call in self.calls))
 
-    def test_failed_rollback_does_not_claim_success(self):
+    def test_failed_stop_reports_unconfirmed_and_never_starts_old_loader(self):
         self.failures = ['start', 'stop']
-        with self.assertRaisesRegex(admin.AdminError, 'ROLLBACK_FAILED'):
+        with self.assertRaisesRegex(admin.AdminError, 'ACTIVATION_FAILED_STOP_UNCONFIRMED') as caught:
             admin.activate('next', self.uid)
         self.assertEqual(self.current(), 'next')
+        self.assertFalse(caught.exception.details['stopConfirmed'])
+        self.assertEqual(sum(call[1] == 'start' for call in self.calls), 1)
 
-    def test_failed_atomic_switch_recovers_old_link(self):
-        with patch.object(admin, 'switch_current', side_effect=[OSError('SYNTHETIC I/O error'), None]) as switch:
-            with self.assertRaisesRegex(admin.AdminError, 'ACTIVATION_FAILED_ROLLED_BACK'):
+    def test_failed_atomic_switch_keeps_old_pointer_but_does_not_start_it(self):
+        with patch.object(admin, 'switch_current', side_effect=OSError('SYNTHETIC I/O error')) as switch:
+            with self.assertRaisesRegex(admin.AdminError, 'ACTIVATION_FAILED_REVIEW_REQUIRED'):
                 admin.activate('next', self.uid)
-            self.assertEqual(switch.call_args_list[-1].args, ('old',))
+            switch.assert_called_once_with('next')
         self.assertEqual(self.current(), 'old')
-        self.assertEqual(self.state, 'active')
+        self.assertEqual(self.state, 'inactive')
+        self.assertFalse(any(call[1] == 'start' for call in self.calls))
+
+    def test_failed_receipt_write_preserves_prepared_evidence_and_stops(self):
+        original = admin.record_activation
+        def fail_final_record(receipt):
+            if receipt['phase'] != 'prepared':
+                raise OSError('SYNTHETIC storage failure')
+            original(receipt)
+        with patch.object(admin, 'record_activation', side_effect=fail_final_record):
+            with self.assertRaisesRegex(admin.AdminError, 'ACTIVATION_FAILED_REVIEW_REQUIRED') as caught:
+                admin.activate('next', self.uid)
+        self.assertTrue(caught.exception.details['recordWriteFailed'])
+        self.assertEqual(self.state, 'inactive')
+        prepared = json.loads((self.root / 'activation-state.json').read_text())
+        self.assertEqual(prepared['phase'], 'prepared')
+        self.assertEqual(prepared['previousRelease'], 'old')
+        self.assertEqual(self.current(), 'next')
+        self.assertEqual(sum(call[1] == 'start' for call in self.calls), 1)
 
     def test_foreign_current_refused(self):
         (self.root / 'current').unlink()
