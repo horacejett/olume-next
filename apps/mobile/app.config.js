@@ -2,7 +2,7 @@
 //
 // - 标准开发脚本默认显式注入 global；这里无 env 时仍保留 cn 原生基线，避免仅为
 //   默认值翻转触发一次全量冷更。下次计划内冷更再单独迁移该兼容基线。
-// - cn:com.xd.cindycn + cindycn://auth;global:com.xd.cindy + cindy://auth。
+// - OLUME 独立移动身份：cn=olumecn://auth，global=olume://auth，不接管 Cindy 安装。
 // - beta 只改显示名,不改变所选 region 的身份。
 // - production / TestFlight 必须由发布环境注入对应 App Store 数字 ID,缺失即中止。
 // - 本地 Xcode / Simulator 与自建分发变体共用 scripts/self-host-regions.json 的 app 身份、
@@ -135,20 +135,20 @@ function resolvePeerManifestBaseUrl(region) {
 
 const REGION_CONFIG = {
   cn: {
-    scheme: 'cindycn',
-    iosBundleIdentifier: 'com.xd.cindycn',
-    androidPackage: 'com.xd.cindycn',
+    scheme: 'olumecn',
+    iosBundleIdentifier: 'com.olume.next.mobile.cn',
+    androidPackage: 'com.olume.next.mobile.cn',
   },
   global: {
-    scheme: 'cindy',
-    iosBundleIdentifier: 'com.xd.cindy',
-    androidPackage: 'com.xd.cindy',
+    scheme: 'olume',
+    iosBundleIdentifier: 'com.olume.next.mobile',
+    androidPackage: 'com.olume.next.mobile',
   },
   // dev 第三目标(与 desktop CindyDev 同一套身份命名,可同机三装)。
   dev: {
-    scheme: 'cindydev',
-    iosBundleIdentifier: 'com.xd.cindydev',
-    androidPackage: 'com.xd.cindydev',
+    scheme: 'olumedev',
+    iosBundleIdentifier: 'com.olume.next.mobile.dev',
+    androidPackage: 'com.olume.next.mobile.dev',
   },
 };
 
@@ -300,6 +300,7 @@ module.exports = (context = {}) => {
   const easProjectId = process.env.EAS_PROJECT_ID?.trim();
   let next = {
     ...baseConfig,
+    name: region === 'cn' ? 'OLUME 中国大陆版' : region === 'dev' ? 'OLUME Dev' : 'OLUME',
     ...(easOwner ? { owner: easOwner } : {}),
     scheme: regional.scheme,
     ios: {

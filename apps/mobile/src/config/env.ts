@@ -57,7 +57,7 @@ export const AUTH_REGION: CindyAuthRegion = (() => {
 })();
 export const BUILD_AUTH_REGION: ClientEndpointRegion =
   AUTH_REGION === 'global' ? 'global' : 'cn';
-export const APP_SCHEME = { cn: 'cindycn', global: 'cindy', dev: 'cindydev' }[
+export const APP_SCHEME = { cn: 'olumecn', global: 'olume', dev: 'olumedev' }[
   AUTH_REGION
 ];
 export const MOBILE_REDIRECT_URL = `${APP_SCHEME}://auth`;

@@ -259,6 +259,7 @@ export type MobileLoginAction =
       code: string;
     }
   | { type: 'start-sso'; connectionId: string; label: string }
+  | { type: 'start-account-browser'; label: string }
   | {
       type: 'start-social-browser';
       provider: SocialProvider;
@@ -2027,20 +2028,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             action.type === 'discover' ||
             action.type === 'request-code' ||
             action.type === 'verify-code' ||
+            action.type === 'start-account-browser' ||
             action.type === 'start-social-browser' ||
             action.type === 'native-social';
           if (startsBuildRealmFlow && action.type !== 'request-code') {
             pendingAuthRealmRef.current = null;
             if (!additionalLoginRef.current) resetMobileSessionRealm();
           }
-          if (action.type === 'start-social-browser' || action.type === 'native-social') {
+          if (
+            action.type === 'start-account-browser' ||
+            action.type === 'start-social-browser' ||
+            action.type === 'native-social'
+          ) {
             handledLoginEmailRef.current = null;
           }
           const loginRealm = pendingAuthRealmRef.current ?? BUILD_AUTH_REGION;
           const client = authClientFor(did, loginRealm);
           const startBrowserAuthorization = async (input: {
             previousState: AuthFlowState;
-            kind: 'social' | 'sso';
+            kind: 'social' | 'sso' | 'account';
             providerOrConnectionId: string;
             label: string;
           }): Promise<boolean> => {
@@ -2388,6 +2394,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               expectedLoginFlowEpoch,
             );
             return true;
+          }
+          if (action.type === 'start-account-browser') {
+            const previousState = loginStateRef.current;
+            if (previousState?.step !== 'identifier' || !previousState.providers.account) {
+              throw authCodeError('INVALID_AUTH_ACTION');
+            }
+            // 复用浏览器授权的 PKCE、取消、冷启动恢复与账号代次保护。
+            return startBrowserAuthorization({
+              previousState,
+              kind: 'account',
+              providerOrConnectionId: 'olume',
+              label: action.label,
+            });
           }
           if (action.type === 'start-social-browser') {
             const previousState = loginStateRef.current;

@@ -160,7 +160,7 @@ describe('mobile auth-server login', () => {
     // scheme 派生 2026-07-20 起为三区域查表(cn/global/dev),断言仍锚定
     // 「按区域取回调 scheme」这一形状。
     expect(envSource).toContain(
-      "{ cn: 'cindycn', global: 'cindy', dev: 'cindydev' }",
+      "{ cn: 'olumecn', global: 'olume', dev: 'olumedev' }",
     );
     expect(envSource).toContain('AUTH_REGION\n];');
   });

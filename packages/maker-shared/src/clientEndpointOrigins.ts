@@ -30,8 +30,8 @@ export const REGION_ENDPOINT_DOMAIN: Readonly<Record<'cn' | 'global', string>> =
   };
 
 /**
- * 跨区共享的聊天及 hook 服务:两份清单(含 CN)都指向 cindy.app。Chat Server
- * 显式信任两区 issuer 并按 issuer 隔离账号身份，让用户跨区互邀。这个集合之外
+ * 聊天及 hook 允许使用 Global 服务。OLUME 的 CN 聊天也可使用本区统一宿主；
+ * hook 仍保持原 Global 域约束。这个集合之外
  * 的所有端点(尤其 auth / device-link / oauth-broker / model-access / voice)必须锁在
  * 本构建区域,否则就回到上面说的跨区 token 误发。
  */
@@ -50,14 +50,13 @@ export interface CachedEndpointOriginPolicy {
   crossRegionDomain: string;
 }
 
-/** 某个 key 允许落在的域。 */
-function allowedDomainForKey(
+/** CN 聊天可使用本区统一宿主，账户端点与 hook 的信任范围保持原规则。 */
+function allowedDomainsForKey(
   key: string,
   policy: CachedEndpointOriginPolicy,
-): string {
-  return CROSS_REGION_ENDPOINT_KEYS.has(key)
-    ? policy.crossRegionDomain
-    : policy.regionDomain;
+): readonly string[] {
+  if (key === 'chatApiBaseUrl') return [policy.regionDomain, policy.crossRegionDomain];
+  return [CROSS_REGION_ENDPOINT_KEYS.has(key) ? policy.crossRegionDomain : policy.regionDomain];
 }
 
 function hostOf(rawUrl: string): string | null {
@@ -111,7 +110,7 @@ export function findUntrustedCachedEndpoint(
     if (!value) continue;
     const host = hostOf(value);
     if (host === null) return key;
-    if (!isHostWithinDomain(host, [allowedDomainForKey(key, policy)]))
+    if (!isHostWithinDomain(host, allowedDomainsForKey(key, policy)))
       return key;
   }
   return null;

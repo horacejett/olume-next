@@ -18,7 +18,9 @@ const native = vi.hoisted(() => ({
   appStates: new Set<(state: string) => void>(),
   links: new Set<(event: { url: string }) => void>(),
   open: vi.fn(),
+  authorize: vi.fn(),
   exchange: vi.fn(),
+  commitSession: vi.fn(),
   selectAccount: vi.fn(),
   requestBinding: vi.fn(),
   requestVerification: vi.fn(),
@@ -56,7 +58,7 @@ vi.mock('expo-web-browser', () => ({
 }));
 vi.mock('expo-modules-core', () => ({ requireNativeModule: () => ({ addCustomField() {} }) }));
 vi.mock('@/config/env', () => ({
-  BUILD_AUTH_REGION: 'cn', MOBILE_REDIRECT_URL: 'cindycn://auth',
+  BUILD_AUTH_REGION: 'cn', MOBILE_REDIRECT_URL: 'olumecn://auth',
   WECHAT_APP_ID: '', WECHAT_UNIVERSAL_LINK: '',
   IS_OTA_SELFHOST: false, MOBILE_VISUAL_MOCK_ENABLED: false,
   OAUTH_BROKER_API_BASE_URL: 'https://auth.example.invalid',
@@ -73,7 +75,7 @@ vi.mock('@cindy/auth-client', async (importOriginal) => {
       getProviders = native.providers;
       requestCode = native.requestCode;
       discoverSsoOrg = native.discoverOrganization;
-      buildAuthorizeUrl = ({ state }: { state: string }) => `https://auth.example.invalid/authorize?state=${state}`;
+      buildAuthorizeUrl = native.authorize;
       exchangeAuthorizationCode = native.exchange;
       selectAccount = native.selectAccount;
       requestBindingCode = native.requestBinding;
@@ -94,6 +96,7 @@ vi.mock('@/auth/pkce', () => ({
 vi.mock('@/auth/deviceId', () => ({ ensureDeviceId: async () => 'fixture-device', hasStoredDeviceId: async () => true }));
 vi.mock('@/auth/mobileAccountVault', () => ({
   readMobileAccountVault: async () => null,
+  commitMobileLoginSessions: native.commitSession,
   clearMobileLoginCredentialsForLogout: native.logoutCleanup,
   listMobileSavedAccounts: () => [],
   reconcileMobileActiveAuthSession: async () => null,
@@ -103,7 +106,7 @@ vi.mock('@/auth/nativeSocial', () => ({}));
 vi.mock('@/auth/ssoOrgHistory', () => ({ rememberSsoOrgIdentifier: async () => {} }));
 vi.mock('@/auth/canaryChannelSync', () => ({}));
 vi.mock('@/auth/xdOrgBetaDefault', () => ({}));
-vi.mock('@/analytics/mobileTapdb', () => ({ clearTapdbUser: async () => {}, stopMobileTapdbReporting: async () => {} }));
+vi.mock('@/analytics/mobileTapdb', () => ({ setTapdbUser: async () => {}, clearTapdbUser: async () => {}, stopMobileTapdbReporting: async () => {} }));
 vi.mock('@/analytics/analyticsConsentStore', () => ({ clearAnalyticsConsent: async () => {} }));
 vi.mock('@/notifications/pushNotifications', () => ({ unregisterPushTokenBestEffort: native.unregisterPush }));
 vi.mock('@/session/agentCapabilitiesCache', () => ({ resetAgentCapabilitiesCache: async () => {} }));
@@ -166,7 +169,7 @@ async function mountLoginScreen(key: string) {
 }
 
 function callbackUrl(state = JSON.parse(native.storage.get(pendingKey)!).state as string) {
-  return `cindycn://auth?code=fixture-code&state=${state}`;
+  return `olumecn://auth?code=fixture-code&state=${state}`;
 }
 
 async function start(kind: 'sso' | 'social' = 'sso') {
@@ -207,7 +210,9 @@ describe('browser auth session lifecycle (real AuthProvider, mocked native/netwo
     native.readSecure.mockReset().mockImplementation(async (key: string) => native.storage.get(key) ?? null);
     native.state = 0;
     native.open.mockReset().mockResolvedValue({ type: 'dismiss' });
+    native.authorize.mockReset().mockImplementation(({ state }: { state: string }) => `https://auth.example.invalid/authorize?state=${state}`);
     native.exchange.mockReset().mockResolvedValue(verifiedOutcome);
+    native.commitSession.mockReset().mockImplementation(async (_input: unknown, persist: () => Promise<void>) => persist());
     native.selectAccount.mockReset().mockResolvedValue(verifiedOutcome);
     native.requestBinding.mockReset().mockResolvedValue(undefined);
     native.requestVerification.mockReset().mockResolvedValue(undefined);
@@ -222,6 +227,67 @@ describe('browser auth session lifecycle (real AuthProvider, mocked native/netwo
     expect(native.links.size).toBe(0);
     expect(native.appStates.size).toBe(0);
     vi.restoreAllMocks();
+  });
+
+  it('自有账户入口必须由当前服务声明，不可绕过 providers', async () => {
+    await act(async () => {
+      expect(await auth.dispatchLoginAction({ type: 'start-account-browser', label: 'OLUME' })).toBe(false);
+    });
+    expect(native.open).not.toHaveBeenCalled();
+    expect(native.storage.has(pendingKey)).toBe(false);
+  });
+
+  it.each(['warm', 'cold', 'cancel'] as const)('自有账户浏览器登录复用 %s 回跳与取消语义', async (entry) => {
+    native.providers.mockResolvedValue({ region: 'cn', attribution: 'email', social: [], phone: false, email: false, account: true });
+    await act(async () => {
+      await auth.dispatchLoginAction({ type: 'reset' });
+      expect(await auth.dispatchLoginAction({ type: 'start-account-browser', label: 'OLUME' })).toBe(true);
+    });
+    expect(native.authorize).toHaveBeenCalledExactlyOnceWith({
+      kind: 'account', providerOrConnectionId: 'olume', redirectUri: 'olumecn://auth',
+      codeChallenge: 'fixture-challenge', state: 'fixture-state-1',
+    });
+    expect(native.open.mock.calls[0]?.[1]).toBe('olumecn://auth');
+    expect(auth.loginState).toEqual({ step: 'browser-redirect', label: 'OLUME' });
+    const callback = callbackUrl();
+    if (entry === 'cold') {
+      await restartProvider();
+      await mountLoginScreen('account-cold');
+      expect(auth.loginState).toEqual({ step: 'browser-redirect', label: 'OLUME' });
+    }
+    if (entry === 'cancel') {
+      await act(async () => { await auth.dispatchLoginAction({ type: 'reset' }); });
+      await emitLink(callback);
+      expect(native.exchange).not.toHaveBeenCalled();
+      expect(native.storage.has(pendingKey)).toBe(false);
+      return;
+    }
+    await emitLink(callback.replace('olumecn:', 'cindycn:'));
+    expect(native.exchange).not.toHaveBeenCalled();
+    await emitLink(callback);
+    expect(native.exchange).toHaveBeenCalledExactlyOnceWith('fixture-code', 'fixture-verifier');
+    expect(auth.loginState?.step).toBe('sso-verification');
+  });
+
+  it.each([false, true])('自有账户成功回跳只在持久会话提交成功后发布 owner（写入失败=%s）', async (storageFails) => {
+    const membership = { id: 'olume-owner', passportId: 'olume-passport', kind: 'personal', role: 'owner',
+      displayName: 'Synthetic OLUME', email: null, avatarUrl: null, orgId: null, orgName: null };
+    native.providers.mockResolvedValue({ region: 'cn', attribution: 'email', social: [], phone: false, email: false, account: true });
+    native.exchange.mockResolvedValue({ status: 'ok', accessToken: 'fixture-access', refreshToken: 'fixture-refresh',
+      expiresIn: 3600, membership });
+    if (storageFails) native.commitSession.mockRejectedValueOnce(new Error('fixture storage failed'));
+    await act(async () => {
+      await auth.dispatchLoginAction({ type: 'reset' });
+      await auth.dispatchLoginAction({ type: 'start-account-browser', label: 'OLUME' });
+    });
+    await emitLink(callbackUrl());
+    expect(native.commitSession).toHaveBeenCalledOnce();
+    expect(native.commitSession.mock.calls[0][0]).toMatchObject({ realm: 'cn', passportId: 'olume-passport' });
+    expect(auth.isAuthenticated).toBe(!storageFails);
+    expect(auth.user?.id ?? null).toBe(storageFails ? null : 'olume-owner');
+    const stored = native.storage.get('cindy.mobile.auth.session.v1');
+    if (storageFails) expect(stored).toBeUndefined();
+    else expect(JSON.parse(stored!)).toMatchObject({ realm: 'cn', refreshToken: 'fixture-refresh' });
   });
 
   it('retries voiceprint cleanup on startup and foreground while signed out', async () => {
@@ -280,7 +346,7 @@ describe('browser auth session lifecycle (real AuthProvider, mocked native/netwo
   it.each(['access_denied', 'missing-code'])('surfaces a current terminal callback after dismiss (%s)', async error => {
     await start();
     const state = JSON.parse(native.storage.get(pendingKey)!).state;
-    await emitLink(`cindycn://auth?state=${state}${error === 'access_denied' ? '&error=access_denied' : ''}`);
+    await emitLink(`olumecn://auth?state=${state}${error === 'access_denied' ? '&error=access_denied' : ''}`);
     expect(native.exchange).not.toHaveBeenCalled();
     expect(auth.loginState?.step).toBe('error');
     expect(auth.authError).toBe(error === 'access_denied' ? error : 'INVALID_AUTH_CODE');
@@ -296,7 +362,7 @@ describe('browser auth session lifecycle (real AuthProvider, mocked native/netwo
   it.each(['wrong-state', 'missing-state'])('ignores an unowned error callback (%s)', async state => {
     await start();
     const pending = native.storage.get(pendingKey);
-    await emitLink(`cindycn://auth?error=access_denied${state === 'wrong-state' ? '&state=old-state' : ''}`);
+    await emitLink(`olumecn://auth?error=access_denied${state === 'wrong-state' ? '&state=old-state' : ''}`);
     expect(auth.loginState?.step).toBe('browser-redirect');
     expect(auth.authError).toBeNull();
     expect(native.storage.get(pendingKey)).toBe(pending);
@@ -389,7 +455,7 @@ describe('browser auth session lifecycle (real AuthProvider, mocked native/netwo
   it('handles a terminal native success redirect on iOS through the same error path', async () => {
     native.platform = 'ios';
     native.open.mockImplementationOnce(async (url: string) => ({
-      type: 'success', url: `cindycn://auth?state=${new URL(url).searchParams.get('state')}&error=access_denied`,
+      type: 'success', url: `olumecn://auth?state=${new URL(url).searchParams.get('state')}&error=access_denied`,
     }));
     await act(async () => {
       await auth.dispatchLoginAction({type: 'start-social-browser', provider: 'wechat', label: 'WeChat'}).catch(() => undefined);

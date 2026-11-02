@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "Cindy",
-    "slug": "xdt-maker-mobile",
-    "scheme": "cindycn",
+    "name": "OLUME 中国大陆版",
+    "slug": "olume-next-mobile",
+    "scheme": "olumecn",
     "version": "0.1.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
@@ -11,7 +11,7 @@
       "policy": "fingerprint"
     },
     "ios": {
-      "bundleIdentifier": "com.xd.cindycn",
+      "bundleIdentifier": "com.olume.next.mobile.cn",
       "usesAppleSignIn": true,
       "buildNumber": "2026072301",
       "entitlements": {
@@ -36,7 +36,7 @@
       "supportsTablet": true
     },
     "android": {
-      "package": "com.xd.cindycn",
+      "package": "com.olume.next.mobile.cn",
       "adaptiveIcon": {
         "backgroundColor": "#F70121",
         "foregroundImage": "./assets/android-icon-foreground.png",

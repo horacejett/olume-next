@@ -61,7 +61,7 @@ describe('mobile native app config', () => {
       ...config,
       modResults: {
         LSApplicationQueriesSchemes: ['existing-app', 'weixin'],
-        CFBundleURLTypes: [{ CFBundleURLSchemes: ['cindycn'] }],
+        CFBundleURLTypes: [{ CFBundleURLSchemes: ['olumecn'] }],
       },
       modRequest: { platform: 'ios', modName: 'infoPlist' },
     });
@@ -69,7 +69,7 @@ describe('mobile native app config', () => {
       'existing-app', 'weixin', 'weixinULAPI', 'weixinURLParamsAPI',
     ]);
     expect(result.modResults.CFBundleURLTypes).toEqual([
-      { CFBundleURLSchemes: ['cindycn'] },
+      { CFBundleURLSchemes: ['olumecn'] },
       { CFBundleURLName: 'wx-test-mobile', CFBundleURLSchemes: ['wx-test-mobile'] },
     ]);
   });
@@ -110,26 +110,26 @@ describe('mobile native app config', () => {
     const buildConfig = require(resolve(process.cwd(), 'app.config.js'));
 
     const cn = buildConfig({ config: appJson.expo });
-    expect(cn.scheme).toBe('cindycn');
-    expect(cn.ios.bundleIdentifier).toBe('com.xd.cindycn');
-    expect(cn.android.package).toBe('com.xd.cindycn');
+    expect(cn.scheme).toBe('olumecn');
+    expect(cn.ios.bundleIdentifier).toBe('com.olume.next.mobile.cn');
+    expect(cn.android.package).toBe('com.olume.next.mobile.cn');
     expect(cn.extra.cindy.authRegion).toBe('cn');
 
     process.env.EXPO_PUBLIC_CINDY_AUTH_REGION = 'global';
     const global = buildConfig({ config: appJson.expo });
-    expect(global.scheme).toBe('cindy');
-    expect(global.ios.bundleIdentifier).toBe('com.xd.cindy');
-    expect(global.android.package).toBe('com.xd.cindy');
+    expect(global.scheme).toBe('olume');
+    expect(global.ios.bundleIdentifier).toBe('com.olume.next.mobile');
+    expect(global.android.package).toBe('com.olume.next.mobile');
     expect(global.extra.cindy.authRegion).toBe('global');
 
     process.env.EXPO_PUBLIC_APP_VARIANT = 'beta';
     process.env.EXPO_PUBLIC_BETA_DEV = 'carol';
     expect(buildConfig({ config: appJson.expo }).name).toBe(
-      'Cindy Beta (carol)',
+      'OLUME Beta (carol)',
     );
   });
 
-  it('injects the peer manifest URL into Metro without adding it to the Expo fingerprint', () => {
+  it('自有随包端点不注入上游 OTA 与跨区域清单地址', () => {
     const appJson = JSON.parse(
       readFileSync(resolve(process.cwd(), 'app.json'), 'utf8'),
     );
@@ -138,11 +138,11 @@ describe('mobile native app config', () => {
     const cn = buildConfig({ config: appJson.expo });
     expect(
       process.env.EXPO_PUBLIC_ENDPOINT_MANIFEST_PEER_BASE_URL,
-    ).toBe('https://hotfix.cindy.app/cindy');
+    ).toBe('');
     expect(cn.extra.xdtProductionEnv).toEqual({
       EXPO_PUBLIC_CINDY_AUTH_REGION: 'cn',
       EXPO_PUBLIC_ENDPOINT_MANIFEST_BASE_URL:
-        'https://hotfix.cindy.com.cn/cindy',
+        '',
     });
     expect(cn.extra.xdtProductionEnv).not.toHaveProperty(
       'EXPO_PUBLIC_ENDPOINT_MANIFEST_PEER_BASE_URL',
@@ -226,13 +226,13 @@ describe('mobile native app config', () => {
     const regionsPath = join(configDir, 'regions.json');
     writeFileSync(regionsPath, JSON.stringify({
       cn: {
-        iosBundleId: 'com.xd.cindycn',
-        androidPackage: 'com.xd.cindycn',
+        iosBundleId: 'com.olume.next.mobile.cn',
+        androidPackage: 'com.olume.next.mobile.cn',
         tapdb: { clientId: 'json-id', clientToken: 'json-token' },
       },
       global: {
-        iosBundleId: 'com.xd.cindy',
-        androidPackage: 'com.xd.cindy',
+        iosBundleId: 'com.olume.next.mobile',
+        androidPackage: 'com.olume.next.mobile',
         google: {
           webClientId: 'web.apps.googleusercontent.com',
           iosClientId: 'ios.apps.googleusercontent.com',
@@ -258,8 +258,8 @@ describe('mobile native app config', () => {
     expect(selfHosted.updates).not.toHaveProperty('requestHeaders');
     expect(JSON.stringify(selfHosted)).not.toContain('must-not-be-baked.example.com');
     // 自建 app 身份按 region 从 self-host-regions.json(.example 回落)取,而非写死。
-    expect(selfHosted.ios.bundleIdentifier).toBe('com.xd.cindycn');
-    expect(selfHosted.android.package).toBe('com.xd.cindycn');
+    expect(selfHosted.ios.bundleIdentifier).toBe('com.olume.next.mobile.cn');
+    expect(selfHosted.android.package).toBe('com.olume.next.mobile.cn');
     expect(selfHosted.android.permissions).toContain('android.permission.REQUEST_INSTALL_PACKAGES');
     expect(selfHosted.extra.cindy.tapdb).toEqual({
       clientId: 'json-id',
@@ -273,8 +273,8 @@ describe('mobile native app config', () => {
 
     process.env.EXPO_PUBLIC_CINDY_AUTH_REGION = 'global';
     const selfHostedGlobal = buildConfig({ config: appJson.expo });
-    expect(selfHostedGlobal.ios.bundleIdentifier).toBe('com.xd.cindy');
-    expect(selfHostedGlobal.android.package).toBe('com.xd.cindy');
+    expect(selfHostedGlobal.ios.bundleIdentifier).toBe('com.olume.next.mobile');
+    expect(selfHostedGlobal.android.package).toBe('com.olume.next.mobile');
     expect(selfHostedGlobal.android.permissions).toContain('android.permission.REQUEST_INSTALL_PACKAGES');
     expect(selfHostedGlobal.extra.cindy.tapdb.region).toBe('global');
     expect(selfHostedGlobal.extra.cindy.google).toEqual({
@@ -296,7 +296,7 @@ describe('mobile native app config', () => {
     temporaryDirs.push(directory);
     process.env.CINDY_SELF_HOST_REGIONS_FILE = join(directory, 'regions.json');
     writeFileSync(process.env.CINDY_SELF_HOST_REGIONS_FILE, JSON.stringify({ cn: {
-      iosBundleId: 'com.xd.cindycn', androidPackage: 'com.xd.cindycn',
+      iosBundleId: 'com.olume.next.mobile.cn', androidPackage: 'com.olume.next.mobile.cn',
       tapdb: { clientId: 'test-id', clientToken: 'test-token' },
     } }));
     process.env.CINDY_MOBILE_OTA_NATIVE = '1';
@@ -472,8 +472,8 @@ describe('mobile native app config', () => {
     process.env.CINDY_USE_LOCAL_REGION_CONFIG = '1';
 
     const cn = buildConfig({ config: appJson.expo });
-    expect(cn.ios.bundleIdentifier).toBe('com.xd.cindycn');
-    expect(cn.android.package).toBe('com.xd.cindycn');
+    expect(cn.ios.bundleIdentifier).toBe('com.olume.next.mobile.cn');
+    expect(cn.android.package).toBe('com.olume.next.mobile.cn');
     expect(cn.extra.cindy.regionConfigSource).toBe('self-host-regions');
     expect(cn.extra.cindy).not.toHaveProperty('tapdb');
     expect(cn.extra.cindy).not.toHaveProperty('google');

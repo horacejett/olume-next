@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "authApiBaseUrl": "",
-  "chatApiBaseUrl": "",
-  "deviceLinkApiBaseUrl": "",
+  "authApiBaseUrl": "https://c.olume.cn",
+  "chatApiBaseUrl": "https://c.olume.cn",
+  "deviceLinkApiBaseUrl": "https://c.olume.cn",
   "oauthBrokerApiBaseUrl": "",
   "ossApiBaseUrl": "",
   "heartbeatUrl": "",

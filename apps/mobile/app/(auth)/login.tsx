@@ -471,6 +471,41 @@ export function LoginScreen({
     const state = auth.loginState;
     if (state?.step !== 'identifier') return null;
     const providers = state.providers;
+    if (providers.account) {
+      return (
+        <>
+          <LoginPanel testID="login.panel.account">
+            <LoginTitleBlock
+              title={loginText('title')}
+              subtitle={loginText('accountServiceSubtitle')}
+              titleTestID="login.title"
+            />
+            <LoginPrimaryButton
+              busy={auth.isBusy}
+              disabled={disabled}
+              label={loginText('accountServiceContinue')}
+              onPress={() => {
+                if (disabled) return;
+                requireConsent(() => void auth.dispatchLoginAction({
+                  type: 'start-account-browser',
+                  label: loginText('title'),
+                }));
+              }}
+              testID="login.accountButton"
+            />
+            {accountRecoveryNode}
+            {errorNode}
+          </LoginPanel>
+          <LoginConsentRow
+            checked={consentAccepted}
+            onToggle={() => setConsentAccepted((prev) => !prev)}
+            statement={loginText('consentStatement')}
+            onOpenTerms={() => openLegalLink('terms')}
+            onOpenPrivacy={() => openLegalLink('privacy')}
+          />
+        </>
+      );
+    }
     const socialProviders = providers.social.filter((provider) =>
       socialProviderModes.has(provider),
     );

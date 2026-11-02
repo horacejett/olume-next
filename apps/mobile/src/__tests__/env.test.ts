@@ -126,6 +126,9 @@ describe('mobile env', () => {
           },
         });
         expect(exports.AUTH_REGION).toBe(region);
+        const scheme = { cn: 'olumecn', global: 'olume', dev: 'olumedev' }[region];
+        expect(exports.APP_SCHEME).toBe(scheme);
+        expect(exports.MOBILE_REDIRECT_URL).toBe(`${scheme}://auth`);
         expect(exports.AUTH_API_BASE_URL).toBe(dev ? `https://${region}.example.invalid` : '');
         expect(loaded).toHaveLength(dev ? 1 : 0);
       }

@@ -90,6 +90,22 @@ function control(tree: any, id: string): any {
 }
 
 describe('production login state renderers', () => {
+  it('自有账户服务显示实际入口，经同意后发起浏览器登录', () => {
+    const requireConsent = vi.fn();
+    const state = { step: 'identifier', providers: { social: [], phone: false, email: false, account: true } };
+    const rendered = productionRender('renderIdentifier', state, { requireConsent });
+    expect(control(rendered.tree, 'login.identifierInput')).toBeUndefined();
+    expect(control(rendered.tree, 'login.ssoEntryButton')).toBeUndefined();
+    control(rendered.tree, 'login.accountButton').onPress();
+    expect(requireConsent).toHaveBeenCalledOnce();
+    expect(rendered.bindings.auth.dispatchLoginAction).not.toHaveBeenCalled();
+    requireConsent.mock.calls[0][0]();
+    expect(rendered.bindings.auth.dispatchLoginAction).toHaveBeenCalledWith({ type: 'start-account-browser', label: 'title' });
+    const busy = productionRender('renderIdentifier', state, { requireConsent, disabled: true });
+    control(busy.tree, 'login.accountButton').onPress();
+    expect(requireConsent).toHaveBeenCalledOnce();
+  });
+
   // Browser launch can fail or remain pending without a native surface. The real
   // wait renderer must expose the failure and let its owner abandon that epoch.
   it.each(['failure', 'pending'])('keeps the browser %s recoverable through the production wait renderer', (kind) => {

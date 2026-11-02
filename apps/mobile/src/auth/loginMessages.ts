@@ -15,7 +15,9 @@ export type LoginLocale = "zh-CN" | "zh-TW" | "en" | "ja" | "ko";
 
 const messages = {
   "zh-TW": {
-    title: "登入 Cindy",
+    title: "登入 OLUME",
+    accountServiceSubtitle: "在瀏覽器中登入 OLUME 帳號。",
+    accountServiceContinue: "前往登入",
     phonePlaceholder: "輸入手機號",
     emailPlaceholder: "輸入電子郵件地址",
     invalidEmail: "請輸入正確的電子郵件地址",
@@ -35,7 +37,7 @@ const messages = {
       "我已閱讀並同意 <terms>服務條款</terms> 和 <privacy>隱私政策</privacy>",
     consentDialogTitle: "服務條款和隱私政策",
     consentDialogBody:
-      "請閱讀並同意 Cindy 的以下協議後繼續：<terms>服務條款</terms>、<privacy>隱私政策</privacy>",
+      "請閱讀並同意 OLUME 的以下協議後繼續：<terms>服務條款</terms>、<privacy>隱私政策</privacy>",
     consentAgree: "同意",
     consentDisagree: "暫不同意",
     ssoOrgTitle: "企業 SSO 登入",
@@ -50,9 +52,9 @@ const messages = {
     realmConsentEnterpriseLogin: "企業 SSO",
     realmConsentContinuePersonal: "繼續個人登入",
     realmConsentBodyCn:
-      "你的企業位於中國大陸區。\n繼續後，Cindy 會連線該區域。",
+      "你的企業位於中國大陸區。\n繼續後，OLUME 會連線該區域。",
     realmConsentBodyGlobal:
-      "你的企業位於國際區。\n繼續後，Cindy 會連線該區域。",
+      "你的企業位於國際區。\n繼續後，OLUME 會連線該區域。",
     realmConsentAgree: "繼續登入",
     realmConsentDisagree: "取消",
     ssoVerificationTitle: "驗證企業聯絡方式",
@@ -79,7 +81,7 @@ const messages = {
     back: "返回",
     cancel: "取消",
     browserTitle: "請在瀏覽器中完成登入",
-    browserSubtitle: "完成後會自動返回 Cindy。",
+    browserSubtitle: "完成後會自動返回 OLUME。",
     working: "處理中…",
     configTitle: "登入設定未完成",
     accountDeletionPendingTitle: "帳號正在等待刪除",
@@ -88,8 +90,8 @@ const messages = {
     accountDeletionPendingCopy:
       "預計於 {date} 永久刪除。現在重新登入即可取消刪除。",
     accountDeletionProcessingCopy:
-      "Cindy 登入帳號正在刪除，處理完成後將永久刪除。",
-    accountDeletionCompletedCopy: "Cindy 登入帳號已刪除。",
+      "OLUME 登入帳號正在刪除，處理完成後將永久刪除。",
+    accountDeletionCompletedCopy: "OLUME 登入帳號已刪除。",
     accountDeletionDismiss: "我知道了",
     accountDeletionSettingsAction: "刪除帳號",
     accountDeletionScreenTitle: "刪除帳號",
@@ -100,7 +102,7 @@ const messages = {
     accountDeletionCodeSent: "驗證碼已傳送至 {target}，10 分鐘內有效。",
     accountDeletionAcknowledgeA11y: "確認瞭解刪除帳號的影響",
     accountDeletionAcknowledgeCopy:
-      "我已瞭解：這臺手機會立即登出；其他客戶端會在登入狀態失效後登出；30 天內重新登入可撤銷刪除；到期後 Cindy 登入帳號將永久刪除且無法恢復。",
+      "我已瞭解：這臺手機會立即登出；其他客戶端會在登入狀態失效後登出；30 天內重新登入可撤銷刪除；到期後 OLUME 登入帳號將永久刪除且無法恢復。",
     accountDeletionConfirmingA11y: "正在確認刪除帳號",
     accountDeletionConfirmA11y: "確認刪除帳號",
     accountDeletionConfirming: "確認中",
@@ -111,9 +113,9 @@ const messages = {
     accountDeletionImpactGrace:
       "帳號進入 30 天等待期；期間重新登入即可取消刪除。",
     accountDeletionImpactPermanent:
-      "等待期結束後，Cindy 登入帳號將被永久刪除。",
+      "等待期結束後，OLUME 登入帳號將被永久刪除。",
     accountDeletionAppleNotice:
-      "使用 Apple 登入的授權可能需要你在 Apple ID 設定中手動停止使用 Cindy。",
+      "使用 Apple 登入的授權可能需要你在 Apple ID 設定中手動停止使用 OLUME。",
     accountDeletionCodeWillSend: "驗證碼將傳送至 {target}。",
     accountDeletionSendingCode: "傳送中",
     accountDeletionErrorChallenge: "驗證碼錯誤或已過期，請檢查後重試。",
@@ -126,7 +128,7 @@ const messages = {
     accountDeletionErrorFallback: "操作未完成，請稍後重試。",
     accountDeletionRestoredTitle: "帳號已恢復",
     accountDeletionRestoredCopy:
-      "本次登入已取消刪除帳號，Cindy 登入帳號將繼續保留。",
+      "本次登入已取消刪除帳號，OLUME 登入帳號將繼續保留。",
     errorFallback: "登入未完成，請重試。",
     endpointGateTitle: "無法取得伺服器設定",
     endpointGateSubtitle: "請檢查網路連線後重試({reason})",
@@ -135,7 +137,9 @@ const messages = {
     configIssueAuthBaseUrl: "登入服務地址必須是 http(s) URL。",
   },
   "zh-CN": {
-    title: "登录 Cindy",
+    title: "登录 OLUME",
+    accountServiceSubtitle: "在浏览器中登录 OLUME 账号。",
+    accountServiceContinue: "前往登录",
     phonePlaceholder: "输入手机号",
     emailPlaceholder: "输入邮箱地址",
     invalidEmail: "请输入正确邮箱",
@@ -155,7 +159,7 @@ const messages = {
       "我已阅读并同意 <terms>服务条款</terms> 和 <privacy>隐私协议</privacy>",
     consentDialogTitle: "服务条款和隐私协议",
     consentDialogBody:
-      "请阅读并同意 Cindy 的以下协议后继续：<terms>服务条款</terms>、<privacy>隐私协议</privacy>",
+      "请阅读并同意 OLUME 的以下协议后继续：<terms>服务条款</terms>、<privacy>隐私协议</privacy>",
     consentAgree: "同意",
     consentDisagree: "暂不同意",
     ssoOrgTitle: "企业 SSO 登录",
@@ -170,9 +174,9 @@ const messages = {
     realmConsentEnterpriseLogin: "企业 SSO",
     realmConsentContinuePersonal: "继续个人登录",
     realmConsentBodyCn:
-      "你的企业位于中国大陆区。\n继续后，Cindy 会连接该区域。",
+      "你的企业位于中国大陆区。\n继续后，OLUME 会连接该区域。",
     realmConsentBodyGlobal:
-      "你的企业位于国际区。\n继续后，Cindy 会连接该区域。",
+      "你的企业位于国际区。\n继续后，OLUME 会连接该区域。",
     realmConsentAgree: "继续登录",
     realmConsentDisagree: "取消",
     ssoVerificationTitle: "验证企业联系方式",
@@ -199,7 +203,7 @@ const messages = {
     back: "返回",
     cancel: "取消",
     browserTitle: "请在浏览器中完成登录",
-    browserSubtitle: "完成后会自动返回 Cindy。",
+    browserSubtitle: "完成后会自动返回 OLUME。",
     working: "处理中…",
     configTitle: "登录配置未完成",
     accountDeletionPendingTitle: "账号正在等待注销",
@@ -208,8 +212,8 @@ const messages = {
     accountDeletionPendingCopy:
       "预计于 {date} 永久删除。现在重新登录即可取消注销。",
     accountDeletionProcessingCopy:
-      "Cindy 登录账号正在删除，处理完成后将永久注销。",
-    accountDeletionCompletedCopy: "Cindy 登录账号已删除。",
+      "OLUME 登录账号正在删除，处理完成后将永久注销。",
+    accountDeletionCompletedCopy: "OLUME 登录账号已删除。",
     accountDeletionDismiss: "我知道了",
     accountDeletionSettingsAction: "注销账号",
     accountDeletionScreenTitle: "注销账号",
@@ -220,7 +224,7 @@ const messages = {
     accountDeletionCodeSent: "验证码已发送至 {target}，10 分钟内有效。",
     accountDeletionAcknowledgeA11y: "确认了解账号注销影响",
     accountDeletionAcknowledgeCopy:
-      "我已了解：这台手机会立即退出；其他客户端会在登录状态失效后退出；30 天内重新登录可撤销；到期后 Cindy 登录账号将永久删除且无法恢复。",
+      "我已了解：这台手机会立即退出；其他客户端会在登录状态失效后退出；30 天内重新登录可撤销；到期后 OLUME 登录账号将永久删除且无法恢复。",
     accountDeletionConfirmingA11y: "正在确认注销",
     accountDeletionConfirmA11y: "确认注销账号",
     accountDeletionConfirming: "确认中",
@@ -231,9 +235,9 @@ const messages = {
     accountDeletionImpactGrace:
       "账号进入 30 天等待期；期间重新登录即可取消注销。",
     accountDeletionImpactPermanent:
-      "等待期结束后，Cindy 登录账号将被永久删除。",
+      "等待期结束后，OLUME 登录账号将被永久删除。",
     accountDeletionAppleNotice:
-      "使用 Apple 登录的授权可能需要你在 Apple ID 设置中手动停止使用 Cindy。",
+      "使用 Apple 登录的授权可能需要你在 Apple ID 设置中手动停止使用 OLUME。",
     accountDeletionCodeWillSend: "验证码将发送至 {target}。",
     accountDeletionSendingCode: "发送中",
     accountDeletionErrorChallenge: "验证码错误或已过期，请检查后重试。",
@@ -246,7 +250,7 @@ const messages = {
     accountDeletionErrorFallback: "操作未完成，请稍后重试。",
     accountDeletionRestoredTitle: "账号已恢复",
     accountDeletionRestoredCopy:
-      "本次登录已取消账号注销，Cindy 登录账号将继续保留。",
+      "本次登录已取消账号注销，OLUME 登录账号将继续保留。",
     errorFallback: "登录未完成，请重试。",
     endpointGateTitle: "无法获取服务器配置",
     endpointGateSubtitle: "请检查网络连接后重试({reason})",
@@ -255,7 +259,9 @@ const messages = {
     configIssueAuthBaseUrl: "登录服务地址必须是 http(s) URL。",
   },
   en: {
-    title: "Sign in to Cindy",
+    title: "Sign in to OLUME",
+    accountServiceSubtitle: "Sign in to your OLUME account in your browser.",
+    accountServiceContinue: "Continue to sign in",
     phonePlaceholder: "Phone number",
     emailPlaceholder: "Email address",
     invalidEmail: "Please enter a valid email address",
@@ -275,7 +281,7 @@ const messages = {
       "I have read and agree to the <terms>Terms of Service</terms> and <privacy>Privacy Policy</privacy>",
     consentDialogTitle: "Terms of Service & Privacy Policy",
     consentDialogBody:
-      "Read and agree to Cindy's <terms>Terms of Service</terms> and <privacy>Privacy Policy</privacy> to continue.",
+      "Read and agree to OLUME's <terms>Terms of Service</terms> and <privacy>Privacy Policy</privacy> to continue.",
     consentAgree: "Agree",
     consentDisagree: "Not Now",
     ssoOrgTitle: "Enterprise SSO",
@@ -292,9 +298,9 @@ const messages = {
     realmConsentEnterpriseLogin: "Enterprise SSO",
     realmConsentContinuePersonal: "Continue personal",
     realmConsentBodyCn:
-      "Your enterprise is in Mainland China.\nContinue to connect Cindy to this region.",
+      "Your enterprise is in Mainland China.\nContinue to connect OLUME to this region.",
     realmConsentBodyGlobal:
-      "Your enterprise is in the Global region.\nContinue to connect Cindy to this region.",
+      "Your enterprise is in the Global region.\nContinue to connect OLUME to this region.",
     realmConsentAgree: "Continue sign-in",
     realmConsentDisagree: "Cancel",
     ssoVerificationTitle: "Verify your work identity",
@@ -324,7 +330,7 @@ const messages = {
     back: "Back",
     cancel: "Cancel",
     browserTitle: "Finish signing in in your browser",
-    browserSubtitle: "You will return to Cindy automatically.",
+    browserSubtitle: "You will return to OLUME automatically.",
     working: "Working…",
     configTitle: "Sign-in configuration is incomplete",
     accountDeletionPendingTitle: "Account scheduled for deletion",
@@ -333,9 +339,9 @@ const messages = {
     accountDeletionPendingCopy:
       "Scheduled for permanent deletion on {date}. Sign in now to cancel deletion.",
     accountDeletionProcessingCopy:
-      "Your Cindy sign-in account is being deleted and will be permanently deleted when processing is complete.",
+      "Your OLUME sign-in account is being deleted and will be permanently deleted when processing is complete.",
     accountDeletionCompletedCopy:
-      "Your Cindy sign-in account has been deleted.",
+      "Your OLUME sign-in account has been deleted.",
     accountDeletionDismiss: "Got it",
     accountDeletionSettingsAction: "Delete account",
     accountDeletionScreenTitle: "Delete account",
@@ -348,7 +354,7 @@ const messages = {
     accountDeletionAcknowledgeA11y:
       "Acknowledge the effects of account deletion",
     accountDeletionAcknowledgeCopy:
-      "I understand: this phone will sign out immediately; other clients will sign out when their sign-in session becomes invalid; signing in within 30 days cancels deletion; after that, the Cindy sign-in account is permanently deleted and cannot be recovered.",
+      "I understand: this phone will sign out immediately; other clients will sign out when their sign-in session becomes invalid; signing in within 30 days cancels deletion; after that, the OLUME sign-in account is permanently deleted and cannot be recovered.",
     accountDeletionConfirmingA11y: "Confirming account deletion",
     accountDeletionConfirmA11y: "Confirm account deletion",
     accountDeletionConfirming: "Confirming",
@@ -359,9 +365,9 @@ const messages = {
     accountDeletionImpactGrace:
       "The account enters a 30-day waiting period. Signing in during this period cancels deletion.",
     accountDeletionImpactPermanent:
-      "After the waiting period, the Cindy sign-in account is permanently deleted.",
+      "After the waiting period, the OLUME sign-in account is permanently deleted.",
     accountDeletionAppleNotice:
-      "If you use Sign in with Apple, you may also need to stop using Cindy in your Apple ID settings.",
+      "If you use Sign in with Apple, you may also need to stop using OLUME in your Apple ID settings.",
     accountDeletionCodeWillSend: "We will send a code to {target}.",
     accountDeletionSendingCode: "Sending",
     accountDeletionErrorChallenge:
@@ -378,7 +384,7 @@ const messages = {
       "The action did not complete. Try again later.",
     accountDeletionRestoredTitle: "Account restored",
     accountDeletionRestoredCopy:
-      "This sign-in canceled account deletion. Your Cindy sign-in account will be kept.",
+      "This sign-in canceled account deletion. Your OLUME sign-in account will be kept.",
     errorFallback: "Sign-in did not complete. Please try again.",
     endpointGateTitle: "Unable to load server configuration",
     endpointGateSubtitle:
@@ -389,7 +395,9 @@ const messages = {
       "The sign-in service address must be an http(s) URL.",
   },
   ja: {
-    title: "Cindy にログイン",
+    title: "OLUME にログイン",
+    accountServiceSubtitle: "ブラウザで OLUME アカウントにログインします。",
+    accountServiceContinue: "ログインに進む",
     phonePlaceholder: "携帯電話番号",
     emailPlaceholder: "メールアドレスを入力",
     invalidEmail: "正しいメールアドレスを入力してください",
@@ -409,7 +417,7 @@ const messages = {
       "<terms>利用規約</terms>と<privacy>プライバシーポリシー</privacy>を読み、同意します",
     consentDialogTitle: "利用規約とプライバシーポリシー",
     consentDialogBody:
-      "続行するには、Cindyの<terms>利用規約</terms>と<privacy>プライバシーポリシー</privacy>を確認し、同意してください。",
+      "続行するには、OLUMEの<terms>利用規約</terms>と<privacy>プライバシーポリシー</privacy>を確認し、同意してください。",
     consentAgree: "同意する",
     consentDisagree: "同意しない",
     ssoOrgTitle: "エンタープライズ SSO",
@@ -426,9 +434,9 @@ const messages = {
     realmConsentEnterpriseLogin: "企業 SSO",
     realmConsentContinuePersonal: "個人で続ける",
     realmConsentBodyCn:
-      "この企業は中国本土リージョンにあります。\n続行すると Cindy はこの地域に接続します。",
+      "この企業は中国本土リージョンにあります。\n続行すると OLUME はこの地域に接続します。",
     realmConsentBodyGlobal:
-      "この企業はグローバルリージョンにあります。\n続行すると Cindy はこの地域に接続します。",
+      "この企業はグローバルリージョンにあります。\n続行すると OLUME はこの地域に接続します。",
     realmConsentAgree: "ログインを続ける",
     realmConsentDisagree: "キャンセル",
     ssoVerificationTitle: "企業の連絡先を確認",
@@ -456,7 +464,7 @@ const messages = {
     back: "戻る",
     cancel: "キャンセル",
     browserTitle: "ブラウザでログインを完了してください",
-    browserSubtitle: "完了すると自動的に Cindy に戻ります。",
+    browserSubtitle: "完了すると自動的に OLUME に戻ります。",
     working: "処理中…",
     configTitle: "ログイン設定が未完了です",
     accountDeletionPendingTitle: "アカウントは削除待機中です",
@@ -465,8 +473,8 @@ const messages = {
     accountDeletionPendingCopy:
       "{date} に完全に削除される予定です。今すぐ再ログインすると削除を取り消せます。",
     accountDeletionProcessingCopy:
-      "Cindy ログインアカウントを削除しています。処理が完了すると完全に削除されます。",
-    accountDeletionCompletedCopy: "Cindy ログインアカウントは削除されました。",
+      "OLUME ログインアカウントを削除しています。処理が完了すると完全に削除されます。",
+    accountDeletionCompletedCopy: "OLUME ログインアカウントは削除されました。",
     accountDeletionDismiss: "了解しました",
     accountDeletionSettingsAction: "アカウントを削除",
     accountDeletionScreenTitle: "アカウントを削除",
@@ -479,7 +487,7 @@ const messages = {
       "認証コードを {target} に送信しました。10 分間有効です。",
     accountDeletionAcknowledgeA11y: "アカウント削除の影響を理解したことを確認",
     accountDeletionAcknowledgeCopy:
-      "理解しています：この端末はすぐにログアウトします。他のクライアントはログイン状態が無効になった後にログアウトします。30 日以内に再ログインすれば取り消せます。期限が過ぎると Cindy ログインアカウントは完全に削除され、復元できません。",
+      "理解しています：この端末はすぐにログアウトします。他のクライアントはログイン状態が無効になった後にログアウトします。30 日以内に再ログインすれば取り消せます。期限が過ぎると OLUME ログインアカウントは完全に削除され、復元できません。",
     accountDeletionConfirmingA11y: "アカウント削除を確認しています",
     accountDeletionConfirmA11y: "アカウント削除を確認",
     accountDeletionConfirming: "確認中",
@@ -490,9 +498,9 @@ const messages = {
     accountDeletionImpactGrace:
       "アカウントは 30 日間の待機期間に入ります。この期間に再ログインすると削除を取り消せます。",
     accountDeletionImpactPermanent:
-      "待機期間が終了すると、Cindy ログインアカウントは完全に削除されます。",
+      "待機期間が終了すると、OLUME ログインアカウントは完全に削除されます。",
     accountDeletionAppleNotice:
-      "Apple でサインインを利用している場合は、Apple ID の設定で Cindy の利用停止を手動で行う必要がある場合があります。",
+      "Apple でサインインを利用している場合は、Apple ID の設定で OLUME の利用停止を手動で行う必要がある場合があります。",
     accountDeletionCodeWillSend: "認証コードを {target} に送信します。",
     accountDeletionSendingCode: "送信中",
     accountDeletionErrorChallenge:
@@ -511,7 +519,7 @@ const messages = {
       "操作が完了しませんでした。しばらくしてからお試しください。",
     accountDeletionRestoredTitle: "アカウントを復元しました",
     accountDeletionRestoredCopy:
-      "今回のログインでアカウント削除を取り消しました。Cindy ログインアカウントは引き続き保持されます。",
+      "今回のログインでアカウント削除を取り消しました。OLUME ログインアカウントは引き続き保持されます。",
     errorFallback: "ログインが完了しませんでした。もう一度お試しください。",
     endpointGateTitle: "サーバー設定を取得できません",
     endpointGateSubtitle:
@@ -522,7 +530,9 @@ const messages = {
       "ログインサービスのアドレスは http(s) URL である必要があります。",
   },
   ko: {
-    title: "Cindy 로그인",
+    title: "OLUME 로그인",
+    accountServiceSubtitle: "브라우저에서 OLUME 계정에 로그인하세요.",
+    accountServiceContinue: "로그인 계속",
     phonePlaceholder: "휴대전화 번호",
     emailPlaceholder: "이메일 주소 입력",
     invalidEmail: "올바른 이메일 주소를 입력하세요",
@@ -542,7 +552,7 @@ const messages = {
       "<terms>서비스 이용약관</terms> 및 <privacy>개인정보 처리방침</privacy>을 읽고 동의합니다",
     consentDialogTitle: "서비스 이용약관 및 개인정보 처리방침",
     consentDialogBody:
-      "계속하려면 Cindy의 <terms>서비스 이용약관</terms> 및 <privacy>개인정보 처리방침</privacy>을 읽고 동의해 주세요.",
+      "계속하려면 OLUME의 <terms>서비스 이용약관</terms> 및 <privacy>개인정보 처리방침</privacy>을 읽고 동의해 주세요.",
     consentAgree: "동의",
     consentDisagree: "동의 안 함",
     ssoOrgTitle: "기업 SSO 로그인",
@@ -558,9 +568,9 @@ const messages = {
     realmConsentEnterpriseLogin: "기업 SSO",
     realmConsentContinuePersonal: "개인 로그인 계속",
     realmConsentBodyCn:
-      "이 기업은 중국 본토 지역에 있습니다.\n계속하면 Cindy가 해당 지역에 연결됩니다.",
+      "이 기업은 중국 본토 지역에 있습니다.\n계속하면 OLUME가 해당 지역에 연결됩니다.",
     realmConsentBodyGlobal:
-      "이 기업은 글로벌 지역에 있습니다.\n계속하면 Cindy가 해당 지역에 연결됩니다.",
+      "이 기업은 글로벌 지역에 있습니다.\n계속하면 OLUME가 해당 지역에 연결됩니다.",
     realmConsentAgree: "로그인 계속",
     realmConsentDisagree: "취소",
     ssoVerificationTitle: "기업 신원 확인",
@@ -587,7 +597,7 @@ const messages = {
     back: "뒤로",
     cancel: "취소",
     browserTitle: "브라우저에서 로그인을 완료하세요",
-    browserSubtitle: "완료되면 자동으로 Cindy로 돌아갑니다.",
+    browserSubtitle: "완료되면 자동으로 OLUME로 돌아갑니다.",
     working: "처리 중…",
     configTitle: "로그인 설정이 완료되지 않았습니다",
     accountDeletionPendingTitle: "계정이 삭제 대기 중입니다",
@@ -596,8 +606,8 @@ const messages = {
     accountDeletionPendingCopy:
       "{date}에 영구 삭제될 예정입니다. 지금 다시 로그인하면 삭제를 취소할 수 있습니다.",
     accountDeletionProcessingCopy:
-      "Cindy 로그인 계정을 삭제하고 있습니다. 처리가 완료되면 영구적으로 삭제됩니다.",
-    accountDeletionCompletedCopy: "Cindy 로그인 계정이 삭제되었습니다.",
+      "OLUME 로그인 계정을 삭제하고 있습니다. 처리가 완료되면 영구적으로 삭제됩니다.",
+    accountDeletionCompletedCopy: "OLUME 로그인 계정이 삭제되었습니다.",
     accountDeletionDismiss: "확인",
     accountDeletionSettingsAction: "계정 삭제",
     accountDeletionScreenTitle: "계정 삭제",
@@ -610,7 +620,7 @@ const messages = {
       "인증 코드를 {target}(으)로 보냈습니다. 10분간 유효합니다.",
     accountDeletionAcknowledgeA11y: "계정 삭제의 영향을 이해했음을 확인",
     accountDeletionAcknowledgeCopy:
-      "이해합니다: 이 기기는 즉시 로그아웃됩니다. 다른 클라이언트는 로그인 상태가 무효화된 후 로그아웃됩니다. 30일 이내에 다시 로그인하면 취소할 수 있습니다. 기한이 지나면 Cindy 로그인 계정은 영구적으로 삭제되며 복구할 수 없습니다.",
+      "이해합니다: 이 기기는 즉시 로그아웃됩니다. 다른 클라이언트는 로그인 상태가 무효화된 후 로그아웃됩니다. 30일 이내에 다시 로그인하면 취소할 수 있습니다. 기한이 지나면 OLUME 로그인 계정은 영구적으로 삭제되며 복구할 수 없습니다.",
     accountDeletionConfirmingA11y: "계정 삭제를 확인하는 중",
     accountDeletionConfirmA11y: "계정 삭제 확인",
     accountDeletionConfirming: "확인 중",
@@ -621,9 +631,9 @@ const messages = {
     accountDeletionImpactGrace:
       "계정은 30일 대기 기간에 들어갑니다. 이 기간에 다시 로그인하면 삭제가 취소됩니다.",
     accountDeletionImpactPermanent:
-      "대기 기간이 끝나면 Cindy 로그인 계정은 영구적으로 삭제됩니다.",
+      "대기 기간이 끝나면 OLUME 로그인 계정은 영구적으로 삭제됩니다.",
     accountDeletionAppleNotice:
-      "Apple로 로그인을 사용하는 경우 Apple ID 설정에서 Cindy 사용 중지를 직접 해야 할 수 있습니다.",
+      "Apple로 로그인을 사용하는 경우 Apple ID 설정에서 OLUME 사용 중지를 직접 해야 할 수 있습니다.",
     accountDeletionCodeWillSend: "인증 코드를 {target}(으)로 보냅니다.",
     accountDeletionSendingCode: "보내는 중",
     accountDeletionErrorChallenge:
@@ -641,7 +651,7 @@ const messages = {
       "작업이 완료되지 않았습니다. 잠시 후 다시 시도해 주세요.",
     accountDeletionRestoredTitle: "계정이 복구되었습니다",
     accountDeletionRestoredCopy:
-      "이번 로그인으로 계정 삭제가 취소되었습니다. Cindy 로그인 계정은 계속 유지됩니다.",
+      "이번 로그인으로 계정 삭제가 취소되었습니다. OLUME 로그인 계정은 계속 유지됩니다.",
     errorFallback: "로그인이 완료되지 않았습니다. 다시 시도해 주세요.",
     endpointGateTitle: "서버 설정을 가져올 수 없습니다",
     endpointGateSubtitle:
@@ -870,7 +880,7 @@ export const authErrorMessages: Record<string, Record<LoginLocale, string>> = {
   ORG_REALM_UNAVAILABLE: {
     "zh-CN": "暂时无法确认企业所在区域，请检查网络后重试。",
     "zh-TW": "暫時無法確認企業所在區域，請檢查網路後重試。",
-    en: "Cindy cannot verify the enterprise region right now. Check your connection and retry.",
+    en: "OLUME cannot verify the enterprise region right now. Check your connection and retry.",
     ja: "企業の地域を現在確認できません。ネットワークを確認して再試行してください。",
     ko: "현재 기업 지역을 확인할 수 없습니다. 네트워크를 확인한 후 다시 시도하세요.",
   },
