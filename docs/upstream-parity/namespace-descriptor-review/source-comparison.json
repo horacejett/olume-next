@@ -1,0 +1,205 @@
+{
+  "candidate": "46689aac7cecb6f089503acc2831a4e0f9745352",
+  "parent": "97e9d32f8c6e59f1bf300a6bb64064932dd15da3",
+  "upstream": "727afb1ad6902176e2ec55254154b900c489a998",
+  "files": [
+    {
+      "path": "apps/desktop/help-knowledge/skills.md",
+      "candidateSha256": "30687ff482acc944d8567a9f0c3865fa0d9df79b4758ba24683f7461abba3b64",
+      "upstreamSha256": "d3630af8ab7a8cc5f2f62a1913da0a4cdd1c7a70e0353334dde3a76a3e3ad143",
+      "exactUpstream": false
+    },
+    {
+      "path": "apps/desktop/src/main/__tests__/serverApiClient.test.ts",
+      "candidateSha256": "add8534aff9204d6578cc0e49fc1bb9456bf86ddd004ebf88a66c936c28f08a3",
+      "upstreamSha256": "3dfdbbc5d7b641bbab911421be7db3d4ab2f9ee9cbc8a3da1b940d4e877b2a44",
+      "exactUpstream": false
+    },
+    {
+      "path": "apps/desktop/src/main/__tests__/sharedGlobalSkills.test.ts",
+      "candidateSha256": "4850e134d27e6b92346af994bc15e5cbda0640e4c1943e0fbab34ec050253a28",
+      "upstreamSha256": "4850e134d27e6b92346af994bc15e5cbda0640e4c1943e0fbab34ec050253a28",
+      "exactUpstream": true
+    },
+    {
+      "path": "apps/desktop/src/main/bootstrap-electron.ts",
+      "candidateSha256": "7d78601d6363e7f8bead416ae45850dcd7dd931284aba0307c8e6de39408668a",
+      "upstreamSha256": "360c0e093b0391ae0df7ce556735965f72fe8b397299650774ec6aef102d073d",
+      "exactUpstream": false
+    },
+    {
+      "path": "apps/desktop/src/main/learn-host/__tests__/skillsIndex.test.ts",
+      "candidateSha256": "6664c25677b7c905d521c62a4ebf855a350fef0bcb7d0abf3a978ffae0dcfbde",
+      "upstreamSha256": "6664c25677b7c905d521c62a4ebf855a350fef0bcb7d0abf3a978ffae0dcfbde",
+      "exactUpstream": true
+    },
+    {
+      "path": "apps/desktop/src/main/learn-host/skillsIndex.ts",
+      "candidateSha256": "7f4e722fe82cc896a3ebb17632d33f5e769f1e1d13d5a918bc422dbaa5392057",
+      "upstreamSha256": "7f4e722fe82cc896a3ebb17632d33f5e769f1e1d13d5a918bc422dbaa5392057",
+      "exactUpstream": true
+    },
+    {
+      "path": "apps/desktop/src/main/maker-host/__tests__/built-in-skills.test.ts",
+      "candidateSha256": "d24f7e12e55739a1f6ae1e51d722e10796f6128c9e4f4fe5afe2fe1cc30a1cd7",
+      "upstreamSha256": "a99d2d76af2099323869773fd763e1353a900c90a5196e6e1c9146ed18bfde7f",
+      "exactUpstream": false
+    },
+    {
+      "path": "apps/desktop/src/main/maker-host/shared-global-skills.ts",
+      "candidateSha256": "ccdc300b948cc5f2c43ed69f9547b03fcf62872927fa1d9e1b763a389094abd1",
+      "upstreamSha256": "ccdc300b948cc5f2c43ed69f9547b03fcf62872927fa1d9e1b763a389094abd1",
+      "exactUpstream": true
+    },
+    {
+      "path": "apps/desktop/src/main/maker-ipc/helpKnowledge.generated.ts",
+      "candidateSha256": "8cde08bc554a0e91001b8cac3db70e6a98ffeb1ad406e3e196c808ea823c6a4b",
+      "upstreamSha256": "8ddab487eeacdb3fdaeba336116c039633016e5941828faf03b874899a03f54c",
+      "exactUpstream": false
+    },
+    {
+      "path": "apps/desktop/src/main/maker-ipc/register.ts",
+      "candidateSha256": "f7b29315cdc8facaf158be2251b205cbfcef8f3dddde76a5833602e2b36a5aad",
+      "upstreamSha256": "ff0053a6e8562cdc6cdf574b70e374d882b838ce88f7cd0630fa97de1593a5b4",
+      "exactUpstream": false
+    },
+    {
+      "path": "apps/desktop/src/main/serverApiClient.ts",
+      "candidateSha256": "25da24fdfcd0a7f358647770e41d7fa7e42d4828d5180249e2a7ecbb5c33b9e6",
+      "upstreamSha256": "bf76405b9feee32289947a5afcc9e71618c1b01bd5173f891656a70487b3836d",
+      "exactUpstream": false
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/__tests__/activationPreferences.test.ts",
+      "candidateSha256": "65717ca59c07bec2a582bcab63a50f148dcbe12b9c005cc99b22fce13f41cf9d",
+      "upstreamSha256": "ea1efe97ca823220935fcd0fe445ad07e4c7c806497833d57cbb08cc11bce751",
+      "exactUpstream": false
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/__tests__/installService.test.ts",
+      "candidateSha256": "56061de6f78c454703b8323a905ca113171ded5d069a8335534b76c9a6db36e7",
+      "upstreamSha256": "825752d4c57033bc20c2f5798df67a09ac8e3c9f04512aec0e0c80f05a906a85",
+      "exactUpstream": false
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/__tests__/localSkillTarget.test.ts",
+      "candidateSha256": "3826b69d3ad35b4adf55d6b8e00c945098a6da22b8bfd57e33092424569089c8",
+      "upstreamSha256": "3826b69d3ad35b4adf55d6b8e00c945098a6da22b8bfd57e33092424569089c8",
+      "exactUpstream": true
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/__tests__/scanner.test.ts",
+      "candidateSha256": "d8573c5d01bca52a47da1ba4d5a4cee008ac6965ffbd1362f068699f141053a9",
+      "upstreamSha256": "27cf899cf6fb281b0e5e4b63197bf405ecb25d73c65e428e94a4bd893ae323ef",
+      "exactUpstream": false
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/activationPreferences.ts",
+      "candidateSha256": "f2f18a822a47408e7c3e89d908ee0e2d09964135082b8923e224f27b605df6ec",
+      "upstreamSha256": "f2f18a822a47408e7c3e89d908ee0e2d09964135082b8923e224f27b605df6ec",
+      "exactUpstream": true
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/localSkillTarget.ts",
+      "candidateSha256": "e7681204b59e521638b0ec9a95c8d138479270982a622209784e50e3c46f3e25",
+      "upstreamSha256": "e7681204b59e521638b0ec9a95c8d138479270982a622209784e50e3c46f3e25",
+      "exactUpstream": true
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/scanner.ts",
+      "candidateSha256": "d1b3044be4ea8adbbc8c6d2db0a71f28bcf82b49c7bf1e45d59277d92f9424c9",
+      "upstreamSha256": "d1b3044be4ea8adbbc8c6d2db0a71f28bcf82b49c7bf1e45d59277d92f9424c9",
+      "exactUpstream": true
+    },
+    {
+      "path": "apps/desktop/src/main/usage/__tests__/organizationQuotaApi.test.ts",
+      "candidateSha256": "ce124605fdc2cf291e387155d832ed1e496f9ec9f303ab808f93324a1af59150",
+      "upstreamSha256": "ce124605fdc2cf291e387155d832ed1e496f9ec9f303ab808f93324a1af59150",
+      "exactUpstream": true
+    },
+    {
+      "path": "apps/desktop/src/main/usage/organizationAccountUsage.ts",
+      "candidateSha256": "262b9eba31580ed36ca0f21c91afaab2659dc9fb3c54ab917a9505371da81706",
+      "upstreamSha256": "663334f6f1dd478fd87bf3ed2b4962b94c0df6dc82532b1097289960808db815",
+      "exactUpstream": false
+    },
+    {
+      "path": "docs/upstream-parity/2026-11-02-client.md",
+      "candidateSha256": "73248737e3d16da5c16f2450794b2bb0fb34d6a3496afc71ac6a5d88f9fb2034",
+      "upstreamSha256": null,
+      "exactUpstream": false
+    },
+    {
+      "path": "packages/maker-core/package.json",
+      "candidateSha256": "4966451ee9c12570d3742b9133270a855de5a16c78f5e67a3d4d8597c4442467",
+      "upstreamSha256": "238fba1f0f0b3c03bf6b6ac5086512e233bc299ec65c061d7258e939a27fb38e",
+      "exactUpstream": false
+    },
+    {
+      "path": "packages/maker-core/src/agents/pi/__tests__/customization-scanner.test.ts",
+      "candidateSha256": "95875e3810cae5120be3dbce4b78a28111e22a60e5c79373bedb2b76f9f00735",
+      "upstreamSha256": "95875e3810cae5120be3dbce4b78a28111e22a60e5c79373bedb2b76f9f00735",
+      "exactUpstream": true
+    },
+    {
+      "path": "packages/maker-core/src/agents/pi/__tests__/project-resource-cli.test.ts",
+      "candidateSha256": "2590a86d0fd5a1375c37d84ed9669090ef0f016c8ab06ee959cd66deb4189967",
+      "upstreamSha256": "087f1d098a99d1f5e65dd40b1b9947fc2d7e1f3efb2a3c20ba44f431c66119dc",
+      "exactUpstream": false
+    },
+    {
+      "path": "packages/maker-core/src/agents/pi/customization-scanner.ts",
+      "candidateSha256": "8b459b139357c1670c7601bd2e462080a852c1e8bda4538ceeee7ad00b0f4405",
+      "upstreamSha256": "8b459b139357c1670c7601bd2e462080a852c1e8bda4538ceeee7ad00b0f4405",
+      "exactUpstream": true
+    },
+    {
+      "path": "packages/maker-core/src/agents/pi/project-resource-cli.ts",
+      "candidateSha256": "fdfe7c48bb4d875ea6e6ad118f6ca1ee32696df50134f321731f586031435b30",
+      "upstreamSha256": "aee7a3d96314cc31ad1f31948d9ff02c3f98f5566ce23d13dfbf133f96de3841",
+      "exactUpstream": false
+    },
+    {
+      "path": "packages/maker-core/src/agents/shared/customization-scanner.test.ts",
+      "candidateSha256": "85d2876772579f83e4df526913d60c2d0c3e63b01f11ddf25315502e136657d7",
+      "upstreamSha256": "85d2876772579f83e4df526913d60c2d0c3e63b01f11ddf25315502e136657d7",
+      "exactUpstream": true
+    },
+    {
+      "path": "packages/maker-core/src/agents/shared/customization-scanner.ts",
+      "candidateSha256": "63f8c58961c2ab4e285af4e53e08519411c0b38029a95992d01adad91f2d00b2",
+      "upstreamSha256": "63f8c58961c2ab4e285af4e53e08519411c0b38029a95992d01adad91f2d00b2",
+      "exactUpstream": true
+    },
+    {
+      "path": "packages/maker-core/src/agents/shared/palette-scanner.test.ts",
+      "candidateSha256": "0e9bb05e7aa311e8e96dd5732efef4b116021762b3c591613c005226093a92a8",
+      "upstreamSha256": "0e9bb05e7aa311e8e96dd5732efef4b116021762b3c591613c005226093a92a8",
+      "exactUpstream": true
+    },
+    {
+      "path": "packages/maker-core/src/agents/shared/palette-scanner.ts",
+      "candidateSha256": "0680f41cdc0d924e0d0c745f4f3b2886a00ff98690adfcf432d1ece9dddc7c58",
+      "upstreamSha256": "0680f41cdc0d924e0d0c745f4f3b2886a00ff98690adfcf432d1ece9dddc7c58",
+      "exactUpstream": true
+    },
+    {
+      "path": "packages/maker-core/src/agents/shared/remote-skill-scanner.test.ts",
+      "candidateSha256": "1d9ed9e1155bd865016b57e3706efeae1f8fa031b0c3603e5b5525267e033ffe",
+      "upstreamSha256": "1d9ed9e1155bd865016b57e3706efeae1f8fa031b0c3603e5b5525267e033ffe",
+      "exactUpstream": true
+    },
+    {
+      "path": "packages/maker-core/src/agents/shared/remote-skill-scanner.ts",
+      "candidateSha256": "f4dc55e72af2503a35b2187e649fb52b3e9446c3fce1264637e8e3216f4b4e25",
+      "upstreamSha256": "f4dc55e72af2503a35b2187e649fb52b3e9446c3fce1264637e8e3216f4b4e25",
+      "exactUpstream": true
+    },
+    {
+      "path": "packages/maker-core/src/agents/shared/skill-scan-limits.ts",
+      "candidateSha256": "fe8ebcb184395c180610d24800e6d3f0a9e31cb0656dd51cb7ed626c1691cc92",
+      "upstreamSha256": "fe8ebcb184395c180610d24800e6d3f0a9e31cb0656dd51cb7ed626c1691cc92",
+      "exactUpstream": true
+    }
+  ]
+}
