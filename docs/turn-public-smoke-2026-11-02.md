@@ -20,7 +20,7 @@
 | 释放 allocation | 原 `turn_refresh_allocation(...,0)` → 原同步 transaction ID/method/完整性校验 → 确认 LIFETIME=0 → 固定标记 | `adapted-port`：提前释放原探测 allocation；两条数据连接结束后等待释放回执，要求 3/3 |
 | 非阻塞 TLS 释放等待 | 原 `recv_buffer` 同步 TLS 路径、原 `wait_fd` | `intentional-divergence`：专用 profile 下等待可读；修复原 100 次 WANT_READ 忙转过早失败，未重写 TLS/STUN 协议 |
 | 取消、超时、凭据保护 | 新 `run_tool/read_credentials` | `intentional-divergence`：有界内存日志、独立进程组、固定错误；异常时不声称服务端 allocation 已释放 |
-| c.olume.cn 公网、真实账户签发 | 总控安装/启用服务后用 HTTPS 响应文件运行 | `blocked`：总控回报 UDP 首轮 `INCOMPLETE_TRANSFER`；尚无安全收发明细，TCP/TLS 正向未执行，待脱敏诊断重测 |
+| c.olume.cn 公网、真实账户签发 | 总控安装/启用服务后用 HTTPS 响应文件运行 | `blocked`：总控用 `331dcd895` 重测 UDP exit0、sent20/received0/lost20/dropped0、认证/释放各3；TCP/TLS 正向未执行，ICE 已恢复 disabled，待最小防火墙候选验收 |
 
 关键源码：[mainuclient.c](https://github.com/coturn/coturn/blob/23c6c1d32a3d2b21a56cee65d3203bcc4ea82d2b/src/apps/uclient/mainuclient.c)、[startuclient.c](https://github.com/coturn/coturn/blob/23c6c1d32a3d2b21a56cee65d3203bcc4ea82d2b/src/apps/uclient/startuclient.c)、[uclient.c](https://github.com/coturn/coturn/blob/23c6c1d32a3d2b21a56cee65d3203bcc4ea82d2b/src/apps/uclient/uclient.c)。已覆盖参数/初始化、TLS、鉴权挑战与 HMAC 校验、Allocate/ChannelBind、事件与线程、收发统计、同步/异步 Refresh、关闭与失败路径；本工具无 UI/IPC/业务持久化或迁移。
 
