@@ -297,6 +297,37 @@ export function createModel(
           return result;
         }),
       );
+    if (
+      parts[0] === "actors" &&
+      parts.length === 3 &&
+      parts[2] === "profile" &&
+      method === "POST"
+    )
+      return write(ctx, (o, a) => {
+        requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
+        const target = actor(o, parts[1]);
+        home(target, ctx.principal);
+        requireValue(
+          Object.keys(b).every((key) =>
+            ["name", "avatar", "avatarSource"].includes(key),
+          ),
+        );
+        const name = text(b.name, 160);
+        requireValue(
+          b.avatarSource === null ||
+            (typeof b.avatarSource === "string" &&
+              /^[a-f\d]{64}$/.test(b.avatarSource)),
+        );
+        if (b.avatar !== null) {
+          requireValue(media, 501, "AVATAR_NOT_IMPLEMENTED");
+          media.assertAvatar(ctx.principal, text(b.avatar, 2048));
+        }
+        target.name = name;
+        target.avatar = b.avatar as string | null;
+        target.avatarSource = b.avatarSource as string | null;
+        event(o, `actor:${o.human.id}`, "actor.changed", target.id, {});
+        return target;
+      });
     if (parts[0] === "actors" && parts.length === 2 && method === "PATCH")
       return write(ctx, (o, a) => {
         requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
@@ -383,6 +414,7 @@ export function createModel(
               media.assertAvatar(ctx.principal, text(b.avatar, 2048));
             }
             target.avatar = b.avatar as string | null;
+            target.avatarSource = null;
           }
           if ("disabled" in b) {
             requireValue(b.disabled === true);
@@ -791,6 +823,13 @@ export function createModel(
               m.content.flatMap((b) => (b.mediaId ? [b.mediaId] : [])),
             ),
           ),
+        ),
+      );
+    },
+    referencedAvatars() {
+      return new Set(
+        Object.values(store.read().owners).flatMap((o) =>
+          [o.human, ...o.actors].flatMap((a) => (a.avatar ? [a.avatar] : [])),
         ),
       );
     },

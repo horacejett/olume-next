@@ -21,6 +21,7 @@ import {
   text,
 } from "./store.ts";
 import { sameIdentity } from "./realtime.ts";
+import { byteRange, matchesEntityTag } from "./objectRange.ts";
 
 interface StoredObject {
   id: string;
@@ -35,6 +36,8 @@ interface StoredObject {
   digest?: string;
   receipt: string;
   requestHash: string;
+  avatarManaged?: true;
+  unreferencedAt?: number;
 }
 interface ObjectState {
   version: 1;
@@ -54,6 +57,8 @@ export interface ObjectOptions {
   totalBytes?: number;
   uploadLifetimeMs?: number;
   orphanLifetimeMs?: number;
+  /** 仅在宿主保证账户及其他业务不引用新上传头像时启用；旧对象仍保留。 */
+  avatarRetention?: "retain" | "companion-only";
 }
 interface ObjectDependencies {
   dataDir: string;
@@ -67,6 +72,7 @@ interface ObjectDependencies {
     write: boolean,
   ) => void;
   referenced: () => Set<string>;
+  referencedAvatars: () => Set<string>;
 }
 const ownerKey = (principal: CloudPrincipal) =>
   hash(`${principal.region}\0${principal.ownerId}`);
@@ -113,6 +119,12 @@ export function createObjects(deps: ObjectDependencies) {
   const totalBytes = options.totalBytes ?? 10 * 1024 ** 3;
   const uploadLifetime = options.uploadLifetimeMs ?? 15 * 60_000;
   const orphanLifetime = options.orphanLifetimeMs ?? 24 * 3600_000;
+  requireValue(
+    options.avatarRetention === undefined ||
+      ["retain", "companion-only"].includes(options.avatarRetention),
+    500,
+    "INVALID_AVATAR_RETENTION",
+  );
   for (const limit of [ownerBytes, totalBytes, uploadLifetime, orphanLifetime])
     requireValue(
       Number.isSafeInteger(limit) && limit > 0,
@@ -178,6 +190,16 @@ export function createObjects(deps: ObjectDependencies) {
             500,
             "INVALID_OBJECT_STORE",
           );
+        requireValue(
+          (row.avatarManaged === undefined ||
+            (row.avatarManaged === true && row.room === null)) &&
+            (row.unreferencedAt === undefined ||
+              (row.avatarManaged === true &&
+                Number.isSafeInteger(row.unreferencedAt) &&
+                Number(row.unreferencedAt) >= 0)),
+          500,
+          "INVALID_OBJECT_STORE",
+        );
       }
     },
   );
@@ -206,8 +228,9 @@ export function createObjects(deps: ObjectDependencies) {
   const downloads = new Map<ServerResponse, string>();
   const stopping = new AbortController();
   let authenticating = 0;
-  async function authenticateTicket(token: string) {
+  async function authenticateTicket(token: string, signal?: AbortSignal) {
     requireValue(!closed && authenticating < 32, 503, "OBJECT_AUTH_BUSY");
+    requireValue(!signal?.aborted, 503, "DOWNLOAD_CANCELLED");
     authenticating++;
     const request = Promise.resolve()
       .then(() => deps.authenticate(token))
@@ -219,6 +242,7 @@ export function createObjects(deps: ObjectDependencies) {
     const deadline = new Promise<never>((_resolve, reject) => {
       aborted = () => reject(new Error("对象服务已停止"));
       stopping.signal.addEventListener("abort", aborted, { once: true });
+      signal?.addEventListener("abort", aborted, { once: true });
       timer = setTimeout(() => reject(new Error("对象认证超时")), 10_000);
     });
     try {
@@ -226,6 +250,7 @@ export function createObjects(deps: ObjectDependencies) {
     } finally {
       clearTimeout(timer);
       stopping.signal.removeEventListener("abort", aborted);
+      signal?.removeEventListener("abort", aborted);
     }
   }
   function row(id: string) {
@@ -338,6 +363,9 @@ export function createObjects(deps: ObjectDependencies) {
         status: "pending",
         receipt,
         requestHash,
+        ...(!room && options.avatarRetention === "companion-only"
+          ? { avatarManaged: true as const }
+          : {}),
       };
       store.transaction((draft) => draft.objects.push(entry!));
     }
@@ -396,10 +424,10 @@ export function createObjects(deps: ObjectDependencies) {
     );
     if (!match) return false;
     const entry = row(match[2]!);
-    let verify: () => Promise<void> = async () => {};
+    let verify: (signal?: AbortSignal) => Promise<void> = async () => {};
     if (match[1] === "public/avatars") {
       requireValue(
-        req.method === "GET" &&
+        (req.method === "GET" || req.method === "HEAD") &&
           entry.room === null &&
           entry.status === "sealed",
         404,
@@ -410,13 +438,14 @@ export function createObjects(deps: ObjectDependencies) {
       requireValue(
         ticket &&
           ticket.id === entry.id &&
-          ticket.method === req.method &&
+          (ticket.method === req.method ||
+            (ticket.method === "GET" && req.method === "HEAD")) &&
           ticket.expiresAt > now(),
         403,
         "OBJECT_URL_EXPIRED",
       );
-      const check = async () => {
-        const current = await authenticateTicket(ticket.token);
+      const check = async (signal?: AbortSignal) => {
+        const current = await authenticateTicket(ticket.token, signal);
         requireValue(
           !closed &&
             sameIdentity(current, ticket.principal) &&
@@ -427,8 +456,10 @@ export function createObjects(deps: ObjectDependencies) {
         authorize(current, entry, req.method === "PUT");
       };
       verify = check;
-      await check();
-      if (req.method === "PUT") return upload(req, res, entry, check);
+      if (req.method === "PUT") {
+        await check();
+        return upload(req, res, entry, check);
+      }
       requireValue(entry.status === "sealed", 404, "MEDIA_NOT_FOUND");
     }
     return download(req, res, entry, verify);
@@ -525,12 +556,18 @@ export function createObjects(deps: ObjectDependencies) {
     req: IncomingMessage,
     res: ServerResponse,
     entry: StoredObject,
-    verify: () => Promise<void>,
+    verify: (signal?: AbortSignal) => Promise<void>,
   ) {
     requireValue(downloads.size < 4, 429, "DOWNLOAD_BUSY");
     downloads.set(res, entry.id);
+    const cancelled = new AbortController();
+    const cancel = () => cancelled.abort();
+    res.once("close", cancel);
+    if (res.destroyed) cancel();
     const timeout = setTimeout(() => res.destroy(), 60_000);
     try {
+      await verify(cancelled.signal);
+      cancelled.signal.throwIfAborted();
       requireValue(
         statSync(fileOf(entry.id)).size === entry.size,
         503,
@@ -539,33 +576,83 @@ export function createObjects(deps: ObjectDependencies) {
       const checksum = createHash("sha256");
       for await (const chunk of createReadStream(fileOf(entry.id), {
         highWaterMark: 64 * 1024,
+        signal: cancelled.signal,
       })) {
         requireValue(!closed && !res.destroyed, 503, "SERVICE_CLOSED");
         checksum.update(chunk);
       }
-      await verify();
+      await verify(cancelled.signal);
+      cancelled.signal.throwIfAborted();
       requireValue(
         !closed && checksum.digest("hex") === entry.digest,
         503,
         "OBJECT_UNAVAILABLE",
       );
-      res.writeHead(200, {
+      const tag = `"sha256-${entry.digest}"`;
+      const headers = {
         "Content-Type": entry.type,
-        "Content-Length": entry.size,
+        "Accept-Ranges": "bytes",
+        ETag: tag,
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "no-store",
         "Content-Disposition": entry.room
           ? `attachment; filename*=UTF-8''${encodeURIComponent(entry.name)}`
           : "inline",
         "Content-Security-Policy": "default-src 'none'; sandbox",
+      };
+      if (
+        req.headers["if-match"] &&
+        !matchesEntityTag(req.headers["if-match"], tag)
+      ) {
+        res.writeHead(412, { ...headers, "Content-Length": 0 });
+        res.end();
+        return true;
+      }
+      if (matchesEntityTag(req.headers["if-none-match"], tag, true)) {
+        res.writeHead(304, headers);
+        res.end();
+        return true;
+      }
+      const range =
+        req.method === "GET" &&
+        (!req.headers["if-range"] || req.headers["if-range"] === tag)
+          ? byteRange(req.headers.range, entry.size)
+          : undefined;
+      if (range === "unsatisfiable") {
+        res.writeHead(416, {
+          ...headers,
+          "Content-Range": `bytes */${entry.size}`,
+          "Content-Length": 0,
+        });
+        res.end();
+        return true;
+      }
+      res.writeHead(range ? 206 : 200, {
+        ...headers,
+        "Content-Length": range ? range.end - range.start + 1 : entry.size,
+        ...(range
+          ? {
+              "Content-Range": `bytes ${range.start}-${range.end}/${entry.size}`,
+            }
+          : {}),
       });
+      if (req.method === "HEAD") {
+        res.end();
+        return true;
+      }
       await pipeline(
-        createReadStream(fileOf(entry.id), { highWaterMark: 64 * 1024 }),
+        createReadStream(fileOf(entry.id), {
+          highWaterMark: 64 * 1024,
+          ...range,
+          signal: cancelled.signal,
+        }),
         res,
+        { signal: cancelled.signal },
       );
       return true;
     } finally {
       clearTimeout(timeout);
+      res.removeListener("close", cancel);
       downloads.delete(res);
     }
   }
@@ -573,18 +660,58 @@ export function createObjects(deps: ObjectDependencies) {
   function collect() {
     if (closed) return;
     const referenced = deps.referenced();
-    const expired = store
-      .read()
-      .objects.filter(
-        (entry) =>
-          !active.has(entry.id) &&
-          ![...downloads.values()].includes(entry.id) &&
-          (entry.status !== "sealed"
-            ? entry.createdAt + uploadLifetime <= now()
-            : entry.room !== null &&
-              !referenced.has(entry.id) &&
-              entry.createdAt + orphanLifetime <= now()),
+    const avatars = new Set<string>();
+    for (const url of deps.referencedAvatars()) {
+      // 迁移公开域名后，旧资料中的同一对象 URL 也必须保留引用。
+      try {
+        const id = /^\/public\/avatars\/([a-f\d-]+)$/.exec(
+          new URL(url).pathname,
+        )?.[1];
+        if (id) avatars.add(id);
+      } catch {
+        /* 外部头像不是本对象服务的引用。 */
+      }
+    }
+    const managedAvatars =
+      options.avatarRetention === "companion-only"
+        ? store
+            .read()
+            .objects.filter(
+              (entry) => entry.avatarManaged && entry.status === "sealed",
+            )
+        : [];
+    const referenceChanges = managedAvatars.filter((entry) =>
+      avatars.has(entry.id)
+        ? entry.unreferencedAt !== undefined
+        : entry.unreferencedAt === undefined,
+    );
+    if (referenceChanges.length) {
+      const changes = new Set(referenceChanges.map((entry) => entry.id));
+      store.transaction((draft) => {
+        for (const entry of draft.objects)
+          if (changes.has(entry.id)) {
+            if (avatars.has(entry.id)) delete entry.unreferencedAt;
+            else entry.unreferencedAt = now();
+          }
+      });
+    }
+    const expired = store.read().objects.filter((entry) => {
+      if (active.has(entry.id) || [...downloads.values()].includes(entry.id))
+        return false;
+      if (entry.status !== "sealed")
+        return entry.createdAt + uploadLifetime <= now();
+      if (entry.room !== null)
+        return (
+          !referenced.has(entry.id) && entry.createdAt + orphanLifetime <= now()
+        );
+      return (
+        options.avatarRetention === "companion-only" &&
+        entry.avatarManaged &&
+        !avatars.has(entry.id) &&
+        entry.unreferencedAt !== undefined &&
+        entry.unreferencedAt + orphanLifetime <= now()
       );
+    });
     if (!expired.length) return;
     const ids = new Set(expired.map((entry) => entry.id));
     store.transaction((draft) => {
@@ -634,6 +761,12 @@ export function createObjects(deps: ObjectDependencies) {
         400,
         "INVALID_AVATAR",
       );
+      // 先撤销回收候选标记；即使后续资料事务失败，也只会延后回收，不会误删。
+      if (entry.unreferencedAt !== undefined)
+        store.transaction((draft) => {
+          delete draft.objects.find((value) => value.id === entry.id)!
+            .unreferencedAt;
+        });
     },
     async close() {
       closed = true;

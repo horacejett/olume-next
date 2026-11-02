@@ -4,6 +4,7 @@ export interface Actor {
   externalId: string;
   name: string;
   avatar: string | null;
+  avatarSource?: string | null;
   homeDeviceId: string | null;
   disabled: boolean;
 }
@@ -136,6 +137,14 @@ function validateActor(value: unknown) {
   );
   requireValue(
     actor.avatar === null || typeof actor.avatar === "string",
+    500,
+    "INVALID_STORE",
+  );
+  requireValue(
+    actor.avatarSource === undefined ||
+      actor.avatarSource === null ||
+      (typeof actor.avatarSource === "string" &&
+        /^[a-f\d]{64}$/.test(actor.avatarSource)),
     500,
     "INVALID_STORE",
   );

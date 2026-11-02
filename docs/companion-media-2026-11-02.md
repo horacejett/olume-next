@@ -105,3 +105,44 @@ code-simplifier 复核范围仅本批：对象传输拆成认证分派、upload�
 - 24小时未引用私有对象回收是可配置策略；超期离线 outbox 仍引用已回收对象时会明确失败，需要客户端重新选择/上传，不能虚假发送成功。重新评估留存策略后可调大 orphanLifetimeMs。
 - 元数据与字节双文件不是数据库事务，采用先字节、后元数据，启动回收中间态；注入故障/真实断电耐久性仍需目标卷验收。目录fsync依赖平台；本机macOS实测，Windows/Linux没有运行证据。
 - 回退前备份完整dataDir；含media块的快照不能直接用旧文本-only校验器打开。回退代码必须保留本次 media schema读取与对象目录，或恢复部署前完整备份，不能只回退一个JSON文件。
+
+## 第二批：Range 与头像引用生命周期（实施前）
+
+2026-11-02 再核验官方 tags：正式 v0.1.121 仍指向 `727afb1ad6902176e2ec55254154b900c489a998`；新 `v0.1.122-beta` 为预发布，不替换正式基线。继续在 C 专项工作树提交；总控已合入第一批为 `3b48322cb`。总控正在调整显式 HTTP loopback 白名单（localhost / 127.0.0.1 / [::1]），本批不改该配置段及其边界测试，整合后保留。
+
+| 行为与来源 | 实施计划 | 初始状态 |
+| --- | --- | --- |
+| desktop `maker-ipc/chatServerMedia.ts:download` 完整 GET；mobile `session/remoteMediaDiskCacheExpo.ts:downloadCancellable` 原生下载/取消 | 保留完整 GET，增加单段 bytes Range、HEAD、强 ETag / If-Range；断连取消校验和传输并释放预算 | not-started |
+| RFC 9110 §§13.1.5 / 14：206、416、不可识别或不支持 Range 的退回行为 | 本地服务增强，标 intentional-divergence，不冒称私有后端移植；不实现 multipart Range 或分片 PUT | not-started |
+| desktop `profileEdit.ts` 的 upload → account PATCH 与 `companion-cloud/avatarCache.ts` 公开 URL 缓存 | 核对实际账户接口能否持有上传对象；伙伴资料引用不得覆盖账户资料引用；默认保留未知引用 | not-started |
+| 本服务 `model.ts` 伙伴 avatar；真实账户 `apps/account-service/src/service.ts` 只接受内置预设头像 | 仅在宿主明确声明新上传头像限伙伴使用时启用新对象回收；默认及旧对象保留，未知账户引用不推测 | not-started |
+
+HTTP 标准来源：[RFC 9110 Range](https://www.rfc-editor.org/rfc/rfc9110.html#name-range)。未安装依赖；没有可移植的公开对象服务实现，原客户端上传/下载互操作测试继续运行。
+
+### 第二批结果与第一批纠正
+
+第一批验证了 `uploadPublicAsset` 和手工 PATCH，却漏掉 `maker-ipc/chatServer.ts:publishActorProfile` 真正使用的 `POST /actors/:id/profile`。因此第一批的头像闭环仅覆盖字节和手工资料写入，不能等同桌面自动发布可用。本批补齐该入口及 `avatarSource`；测试从锁定 Git blob 原样截取该函数，和原 `uploadPublicAsset` 一起执行，注入媒体字节/会话/loopback 宿主，验证上传 → 原 POST → 服务保存 → 读取 → 原函数不重复上传。未启动完整桌面、手机或访问真实媒体库。
+
+| 行为 | 最终状态 | 服务与证据 |
+| --- | --- | --- |
+| 伙伴头像发布真实入口与来源 hash | adapted-port | `model.ts` / `state.ts`；`avatarLifecycle.test.ts` 原 publishActorProfile + uploadPublicAsset；主力/owner 检查、坏输入原子失败、来源持久化 |
+| 完整 GET / HEAD、单段闭区间/开放尾部/后缀 Range、强 ETag / If-Range、If-Match / If-None-Match | intentional-divergence：HTTP 读取增强 | `objectRange.ts` / `objects.ts`；`objectHttp.test.ts` 200/206/304/412/416、字节拼接、条件优先、错误权限、对象损坏 |
+| 取消读取和等待鉴权 | adapted-port：客户端取消的服务边界适配 | `objects.ts`；四个慢流取消后释放槽、等待鉴权时断连释放下载槽；底层未完成鉴权仍保留认证预算，晚到不发送字节 |
+| 新伙伴专用头像的引用回收 | intentional-divergence：显式宿主策略 | `model.referencedAvatars` + `objects.collect`；共享引用、最后引用解除后宽限期、重启、换域名、停用保留、活动下载保护、释放配额 |
+| 账户/外部公开头像全局引用生命周期 | blocked | A 当前只允许预设头像；没有可遍历且与写入原子协调的账户对象引用合同。本批没有杜撰账户 getter 或将单次 profile 快照当全量引用表 |
+
+`objects.avatarRetention` 缺省或 `retain` 仍保留所有 sealed 公开头像。只有宿主能保证**所有新上传头像仅由伙伴模块使用**时才显式设 `companion-only`。该模式只为开启后创建的对象写入 `avatarManaged:true`，旧对象永远不因开关被自动收编；未引用宽限期首次观察时开始，使用 `orphanLifetimeMs`（默认24小时），重绑定会清除候选时间。现存 human/bot（含停用）头像均保留；域名迁移按对象路径保守保留引用。切回 retain 立即停止这类回收。未来账户若允许自定义上传头像，必须先保持 retain 并建立完整引用协议，不能只补一个账户读取回调就继续回收。
+
+Range 只支持一个 bytes 区间；未知单位、无效语法、多区间及超过512字符的 Range 退回完整200。合法不可满足区间返回416及 `Content-Range: bytes */<size>`。If-Range 只接受完全相同强 ETag；弱标签、日期或不匹配标签退回完整200；HEAD 忽略 Range 并返回完整长度、无正文。未实现 multipart/byteranges、分片PUT、上传续传、日期条件请求。每次读取（包括 HEAD/Range）仍先分块校验完整文件，因此节省网络传输但不减少磁盘校验工作；保持4下载槽和64 KiB分块。没有改变生产HTTPS检查及总控的loopback配置段。
+
+验证命令：
+
+```sh
+pnpm exec tsc -p tsconfig.json
+OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next \
+  pnpm exec vitest run services/companion-cloud --maxWorkers=2
+```
+
+2026-11-02最终结果：TypeScript通过，7文件/46项全部通过（日志 `.codex-audit/media-range-all.log`）。保留上一批全部断言；新增6项读取行为、7项头像行为。code-simplifier复核将 Range 解析与ETag匹配放入独立纯函数，回收条件用顺序判断，继续复用现有文件存储和身份验证；未改依赖/根版本/宿主或旧生产目录。
+
+第二批覆盖前文第一批的 Range 未实现项；**全云仍部分完成**。默认不开头像GC，旧头像和账户引用清理仍保留缺口；群聊/线程、阿里云对象后端、多副本、真实断电/目标卷、Windows/Linux实机和完整客户端验收仍未完成或未验证。新增字段向后兼容读入旧快照；回退第二批代码会停止新头像回收并退回完整GET，已回收文件不能凭元数据恢复，仍需完整卷备份。

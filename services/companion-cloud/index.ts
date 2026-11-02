@@ -229,6 +229,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
         authenticate,
         authorize: model.authorizeMedia,
         referenced: model.referencedMedia,
+        referencedAvatars: model.referencedAvatars,
       });
   } catch (error) {
     model.close();
