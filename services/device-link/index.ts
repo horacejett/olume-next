@@ -34,6 +34,13 @@ import {
 } from "./protocol.ts";
 import { createTurnCredentialIssuer, type TurnConfiguration } from "./turn.ts";
 
+import {
+  ProviderDelegations,
+  ProviderDelegationError,
+  providerDelegationAction,
+  type ProviderDelegationOptions,
+} from "./provider-delegations.ts";
+
 const PREFIX = "/api/device-link";
 const MAX_QUEUE_BYTES = 8 * 1024 * 1024;
 const MAX_TOTAL_QUEUE_BYTES = 64 * 1024 * 1024;
@@ -59,6 +66,8 @@ export interface DeviceLinkOptions {
   maxConnections?: number;
   /** 缺省不启用账户媒体；宿主提供固定公共 origin 和磁盘预算。 */
   media?: AccountMediaOptions;
+  /** 真实分享/成员权威库接线前不配置；仅开放委派 REST，不声明 scoped relay。 */
+  providerDelegations?: ProviderDelegationOptions;
 }
 interface Connection {
   ws: WebSocket;
@@ -122,6 +131,9 @@ async function readBody(
 
 /** 可组合的 HTTP/WS 模块；宿主持有端口、TLS、账户实现与总关闭顺序。 */
 export function createDeviceLinkService(options: DeviceLinkOptions) {
+  const delegations = options.providerDelegations
+    ? new ProviderDelegations(options.providerDelegations)
+    : undefined;
   const issueTurnCredentials = createTurnCredentialIssuer(options.turn);
   const media = options.media
     ? new AccountMedia(
@@ -546,7 +558,22 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
         return true;
       }
       try {
-        if (
+        const delegationAction = providerDelegationAction(pathname);
+        if (delegations && delegationAction && request.method === "POST") {
+          const original = principal;
+          const input = await readBody(request);
+          principal = await authenticate(token);
+          if (
+            deviceKey(principal) !== deviceKey(original) ||
+            principal.sessionId !== original.sessionId
+          )
+            throw new Error("UNAUTHORIZED");
+          json(
+            response,
+            200,
+            delegations.execute(delegationAction, input, principal),
+          );
+        } else if (
           media &&
           ((request.method === "POST" &&
             [PREFIX + "/media/presign-put", PREFIX + "/media/presign-get"].includes(pathname)) ||
@@ -680,6 +707,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
           removing.add(key);
           try {
             await options.revokeDeviceSessions(principal, deviceId);
+            delegations?.revokeDevice(principal, deviceId);
             // 撤销是不可回滚的账户事实；即使随后磁盘故障也不恢复旧会话或路由。
             const peer = routes.get(key);
             if (peer) disconnect(peer, 4410, "device removed");
@@ -698,7 +726,10 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
           json(response, 501, { error: "NOT_SUPPORTED" });
         }
       } catch (error) {
-        if (error instanceof RelayError) {
+        if (
+          error instanceof RelayError ||
+          error instanceof ProviderDelegationError
+        ) {
           json(response, error.status, {
             error: { code: error.code, message: error.code },
           });
@@ -778,6 +809,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       if (stopped) return;
       stopped = true;
       clearInterval(maintenance);
+      delegations?.close();
       await media?.close();
       await push?.close();
       const pending = [...sockets].flatMap((connection) => [
