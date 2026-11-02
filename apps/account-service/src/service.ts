@@ -11,9 +11,11 @@ import {
 } from "./contracts.ts";
 import { createSessions, digest, equalSecret, secret } from "./sessions.ts";
 import { isPresetAvatarUrl, servePresetAvatar } from "./preset-avatars.ts";
+import { validateAuthRedirect } from "./auth-redirect.ts";
 
 interface Authorization {
   deviceId: string;
+  clientType: "desktop" | "mobile";
   redirectUri: string;
   challenge: string;
   state: string;
@@ -129,7 +131,7 @@ export function createAccountService(options: {
   ): Response {
     // 额外保留过期请求上下文，供用户显式重新打开表单；不延长授权有效期。
     const restartUrl = auth.expiresAt <= now() ? "/api/auth/account/authorize?" + new URLSearchParams({
-      device_id: auth.deviceId, client_type: "desktop", client_state: auth.state,
+      device_id: auth.deviceId, client_type: auth.clientType, client_state: auth.state,
       code_challenge_method: "S256", code_challenge: auth.challenge, redirect_uri: auth.redirectUri,
     }).toString() : undefined;
     const content = loginPage(id, auth.csrf, error, restartUrl);
@@ -193,34 +195,26 @@ export function createAccountService(options: {
       });
     if (route === "GET /api/auth/account/authorize") {
       limit(`authorize:${clientAddress}`, 60);
+      if (new Set(url.searchParams.keys()).size !== [...url.searchParams.keys()].length)
+        throw new ServiceError("INVALID_REQUEST");
       const query = Object.fromEntries(url.searchParams);
       const input = z
         .object({
           device_id: nonempty,
-          client_type: z.literal("desktop"),
+          client_type: z.enum(["desktop", "mobile"]),
           client_state: nonempty,
           code_challenge_method: z.literal("S256"),
           code_challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
           redirect_uri: z.string().url().max(512),
         })
         .parse(query);
-      const redirect = new URL(input.redirect_uri);
-      if (
-        redirect.protocol !== "http:" ||
-        redirect.hostname !== "127.0.0.1" ||
-        !redirect.port ||
-        redirect.pathname !== "/auth/callback" ||
-        redirect.username ||
-        redirect.password ||
-        redirect.search ||
-        redirect.hash
-      )
-        throw new ServiceError("INVALID_REDIRECT_URI");
+      validateAuthRedirect(input.redirect_uri, input.client_type, options.region);
       if (pending.size >= 1000 || codes.size >= 1000)
         throw new ServiceError("SERVICE_CAPACITY", 503);
       const id = secret();
       const auth: Authorization = {
         deviceId: input.device_id,
+        clientType: input.client_type,
         redirectUri: input.redirect_uri,
         challenge: input.code_challenge,
         state: input.client_state,
@@ -357,12 +351,19 @@ export function createAccountService(options: {
         code.deviceId !== input.deviceId ||
         !equalSecret(code.challenge, digest(input.codeVerifier))
       )
-        throw new ServiceError("INVALID_GRANT", 401);
+        throw new ServiceError("INVALID_AUTH_CODE", 401);
       codes.delete(key);
-      return json({
-        status: "ok",
-        ...(await sessions.issue(code.accountId, code.deviceId, code.gatewayUserId, code.credentialRevision)),
-      });
+      try {
+        return json({
+          status: "ok",
+          ...(await sessions.issue(code.accountId, code.deviceId, code.gatewayUserId, code.credentialRevision)),
+        });
+      } catch (error) {
+        // 手机消费者用此终止码清理 PendingOAuth，允许重新发起登录。
+        if (error instanceof ServiceError && error.code === "INVALID_GRANT")
+          throw new ServiceError("INVALID_AUTH_CODE", 401);
+        throw error;
+      }
     }
     if (path.startsWith("/gateway/")) {
       const key = request.headers.has("authorization")

@@ -10,6 +10,7 @@ import type { CloudPrincipal } from "../../../services/cloud-contract.ts";
 import {
   ServiceError,
   type AccountRecord,
+  type AccountPublicProfile,
   type GatewayAccount,
   type GatewayDeployment,
   type GatewayBinding,
@@ -90,6 +91,15 @@ export function createSessions(options: {
   function requireSession(state: ServiceState, id: string): SessionRecord {
     const session = state.sessions[id];
     if (!active(session, state)) throw new ServiceError("UNAUTHORIZED", 401);
+    return session;
+  }
+
+  function requireActor(state: ServiceState, actor: CloudPrincipal): SessionRecord {
+    const session = requireSession(state, actor.sessionId);
+    if (actor.ownerId !== session.accountId || actor.region !== options.region ||
+        actor.deviceId !== session.deviceId || !Number.isFinite(actor.expiresAt) ||
+        actor.expiresAt <= now())
+      throw new ServiceError("UNAUTHORIZED", 401);
     return session;
   }
 
@@ -352,17 +362,24 @@ export function createSessions(options: {
     async revokeDeviceSessions(actor: CloudPrincipal, deviceId: string): Promise<void> {
       await store.transaction((state) => {
         // actor 来自可信鉴权注入；必须在执行事务时重验，不能沿用排队前的会话状态。
-        const current = requireSession(state, actor.sessionId);
-        if (actor.ownerId !== current.accountId || actor.region !== options.region ||
-            actor.deviceId !== current.deviceId || !Number.isFinite(actor.expiresAt) ||
-            actor.expiresAt <= now())
-          throw new ServiceError("UNAUTHORIZED", 401);
+        const current = requireActor(state, actor);
         // owner 与区域已由当前账户核实，连同其他 issuer 遗留的同设备会话一并撤销。
         for (const [id, session] of Object.entries(state.sessions)) {
           if (session.accountId === current.accountId && session.deviceId === deviceId)
             delete state.sessions[id];
         }
       });
+    },
+    async readAccountProfile(actor: CloudPrincipal): Promise<AccountPublicProfile> {
+      const state = store.read();
+      const session = requireActor(state, actor);
+      const account = state.accounts[session.accountId];
+      return {
+        ownerId: session.accountId,
+        region: account.region,
+        displayName: account.membership.displayName,
+        avatarUrl: account.membership.avatarUrl ?? null,
+      };
     },
     async rotateInference(sessionId: string): Promise<string> {
       return store.transaction((state) => {
