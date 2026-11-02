@@ -1813,8 +1813,9 @@ describe('Chat Server result delivery and refresh', () => {
     describe('安排分工', () => {
       const sourceId = '50000000-0000-4000-8000-000000000031', planId = '80000000-0000-4000-8000-000000000031';
       const named = () => members().map(m => m.id === otherBot ? { ...m, name: 'Nova' } : m);
-      function divisionServer(open: object[] = []) {
+      function divisionServer(open: object[] = [], cancelVersion?: number, discussionParity = false) {
         singleSpeaker((route, method) => {
+          if (route === '/me') return { body: { actor: { id: selfId }, capabilities: { groupSingleSpeaker: 1, groupCancelPlanning: cancelVersion, groupDiscussionParity: discussionParity ? 1 : undefined } } };
           if (route.endsWith('/snapshot')) return { body: { room: room(roomId), members: named(), messages: [], cursor: '1' } };
           if (route === `/conversations/${roomId}/messages` && method === 'POST') return { body: { id: sourceId } };
           if (route === `/conversations/${roomId}/plans` && method === 'POST') return { body: { id: planId, revision: 1 } };
@@ -1898,13 +1899,95 @@ describe('Chat Server result delivery and refresh', () => {
       });
 
       // The server cannot release a held request, so a newer message must not replace one still being arranged.
-      it('refuses a newer message while the organizer is arranging', async () => {
-        divisionServer();
+      it.each([[undefined, false], [2, false], [undefined, true]] as const)('取消能力版本 %s / 旧讨论能力 %s 未明确协商时仍拒绝替换挂起请求', async (cancelVersion, discussionParity) => {
+        divisionServer([], cancelVersion, discussionParity);
         deps.decidePlan = vi.fn(() => new Promise<never>(() => {}));
         await send('Make a draft');
         expect(await service.sendMessage({ groupId: roomId, text: 'Another thing', clientId: 'after-division', mentions: { all: false, botIds: [] } }))
           .toMatchObject({ ok: false, errorCode: 'PLAN_OPEN' });
         expect(posts().filter(([route]) => route === `/conversations/${roomId}/messages`)).toHaveLength(1);
+      });
+
+      // cloud26 实际 HTTP 复现：停止未发 cancel 后，defer 到期重新执行。
+      // 原测试只覆盖 groupDiscussionParity；以下 standard 用例验证独立能力与现有恢复边界。
+      it('协商取消能力后，新请求替换旧意图并以真人身份取消旧 source', async () => {
+        divisionServer([], 1);
+        deps.decidePlan = vi.fn(() => new Promise<never>(() => {}));
+        await send('Make a draft');
+        expect(await service.sendMessage({ groupId: roomId, text: 'Another thing', clientId: 'replacement-division', mentions: { all: false, botIds: [] } }))
+          .toMatchObject({ ok: true });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(posts().filter(([route]) => route === `/conversations/${roomId}/messages`)).toHaveLength(2);
+        const cancel = fixture.requests.find(request => request.url.endsWith(`/messages/${sourceId}/cancel-planning`));
+        expect(cancel).toMatchObject({ token: 'Bearer isolated-test-token' });
+        expect(cancel?.actor).toBeUndefined();
+        expect(posts().find(([route]) => route.endsWith('/cancel-planning'))?.[2]).toMatchObject({ failed: false });
+      });
+
+      it('独立取消能力的停止会取消挂起请求，迟到决定不能建卡', async () => {
+        divisionServer([], 1);
+        let finish!: (value: null) => void;
+        deps.decidePlan = vi.fn(() => new Promise<null>(resolve => { finish = resolve; }));
+        await send('Make a draft');
+        expect(await service.stopRound(roomId)).toMatchObject({ ok: true });
+        expect(posts().filter(([route]) => route.endsWith('/cancel-planning'))).toHaveLength(1);
+        finish(null);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(posts().some(([route]) => route === `/conversations/${roomId}/plans` || route.endsWith('/continue'))).toBe(false);
+      });
+
+      it.each(['reconnect', 'owner-change'] as const)('取消暂时失败后 %s 仍遵守重试与身份边界', async mode => {
+        let ownerCurrent = true;
+        if (mode === 'owner-change') {
+          service.dispose();
+          deps.captureOwnerScope = () => ({}) as ReturnType<NonNullable<typeof deps.captureOwnerScope>>;
+          deps.isOwnerScopeCurrent = () => ownerCurrent;
+          service = withChatServer({ listGroups: async () => ({ ok: true, groups: [] }), dispose: vi.fn() } as unknown as BotGroupChatService, deps);
+        }
+        divisionServer([], 1);
+        const base = fixture.handle.getMockImplementation()!;
+        let attempts = 0;
+        fixture.handle.mockImplementation((route, method, body) => route.endsWith('/cancel-planning')
+          ? (++attempts <= 2 ? { status: 503, body: { error: { code: 'UNAVAILABLE' } } } : { body: {} })
+          : base(route, method, body));
+        deps.decidePlan = vi.fn(() => new Promise<never>(() => {}));
+        await send('Make a draft');
+        if (mode === 'reconnect') await vi.advanceTimersByTimeAsync(2_000);
+        expect(await service.sendMessage({ groupId: roomId, text: 'Another thing', clientId: 'retry-division', mentions: { all: false, botIds: [] } }))
+          .toMatchObject({ ok: true });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(attempts).toBe(2);
+        if (mode === 'reconnect') {
+          fixture.sockets.at(-1)!.emit('close');
+          await vi.advanceTimersByTimeAsync(500);
+          fixture.sockets.at(-1)!.emit('message', JSON.stringify({ type: 'ready' }));
+        } else {
+          ownerCurrent = false;
+          fixture.token = 'other-owner-token';
+        }
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(attempts).toBe(mode === 'reconnect' ? 3 : 2);
+        const requests = fixture.requests.filter(request => request.url.endsWith('/cancel-planning'));
+        expect(requests.every(request => request.token === 'Bearer isolated-test-token' && !request.actor)).toBe(true);
+        if (mode === 'reconnect') {
+          const cancels = posts().filter(([route]) => route.endsWith('/cancel-planning'));
+          expect(cancels.every(([, , body]) => JSON.stringify(body) === JSON.stringify(cancels[0]![2]))).toBe(true);
+        }
+      });
+
+      it('有取消能力时，未产卡的显式分工仍立即回答；修订提议则释放 hold', async () => {
+        divisionServer([], 1);
+        deps.decidePlan = vi.fn(async () => null);
+        await send('Make a draft');
+        expect(posts().some(([route]) => route.endsWith('/continue'))).toBe(true);
+        expect(posts().some(([route]) => route.endsWith('/cancel-planning'))).toBe(false);
+        const proposed = { id: planId, revision: 1, creator_id: selfId, status: 'proposed' };
+        divisionServer([proposed], 1);
+        const from = fixture.handle.mock.calls.length;
+        await send('Revise the draft');
+        const writes = fixture.handle.mock.calls.slice(from).filter(([, method]) => method === 'POST');
+        expect(writes.some(([route]) => route.endsWith('/cancel-planning'))).toBe(true);
+        expect(writes.some(([route]) => route.endsWith('/continue'))).toBe(false);
       });
 
       it('asks the organizer when the steps are not written out', async () => {

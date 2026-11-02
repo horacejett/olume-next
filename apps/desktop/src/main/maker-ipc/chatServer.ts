@@ -379,9 +379,11 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   let groupDiscussionParity = false;
   /** One teammate per request; several take turns on an arrangement (server capability groupSingleSpeaker). */
   let singleSpeaker = false;
+  // 取消 planning 独立协商；不借单发言模式推断服务是否支持取消。
+  let supportsCancelPlanning = false;
   const pendingPlanCancels = new Map<string, Map<string, boolean>>();
   async function cancelPlanning(roomId: string, sourceId: string, failed = false) {
-    if (!groupDiscussionParity) return;
+    if (!groupDiscussionParity && !supportsCancelPlanning) return;
     let pending = pendingPlanCancels.get(roomId);
     if (!pending) { pending = new Map(); pendingPlanCancels.set(roomId, pending); }
     pending.set(sourceId, failed);
@@ -750,12 +752,13 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     refreshActors = (async () => {
       actorsStale = false;
       profiles = await getDbClient().drizzle.select().from(botProfiles).where(undefined);
-      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupDiscussionParity?: number; groupSingleSpeaker?: number; companionHome?: boolean; directRoomClaim?: boolean; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupMemberAvatar?: number } }>('/me'); selfId = me.actor.id;
+      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; directRoomClaim?: boolean; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupMemberAvatar?: number } }>('/me'); selfId = me.actor.id;
       supportsDissolve = me.capabilities?.groupLifecycleVersion === 1;
       supportsListRemoval = me.capabilities?.conversationListStateVersion === 1;
       supportsMemberAvatar = me.capabilities?.groupMemberAvatar === 1;
       groupDiscussionParity = me.capabilities?.groupDiscussionParity === 1;
       singleSpeaker = me.capabilities?.groupSingleSpeaker === 1;
+      supportsCancelPlanning = me.capabilities?.groupCancelPlanning === 1;
       selfDeviceId = typeof me.deviceId === 'string' && me.deviceId ? me.deviceId : null;
       companionHome = !!deps.companionCloud && me.capabilities?.companionHome === true && !!selfDeviceId;
       // Work in a 1:1 room is only claimed by a copy that hands it to the companion's main task;
@@ -1482,13 +1485,12 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     return quoteLine && text.length + quoteLine.length + 2 <= 8000 ? `${text}\n\n${quoteLine}` : text;
   }
   /**
-   * A 分工 with no card. Servers that can cancel a planning hold are told so. A single-speaker
-   * server cannot, and would queue the held request two minutes later; a 「安排分工」 request is
-   * answered right away instead (named teammates, else the first), and a note on your proposed
-   * card stays a note.
+   * 未生成卡片的分工：旧讨论协议上报取消；单发言服务立即回答显式请求。
+   * 仅修订提议而不需回答时，支持独立取消能力的服务释放 hold，避免超时另起讨论。
+   * 未协商能力的旧单发言服务仍沿用上游兼容行为。
    */
   async function settleExplicitRequest(roomId: string, sourceId: string, answer: boolean) {
-    if (!singleSpeaker) return cancelPlanning(roomId, sourceId, true);
+    if (!singleSpeaker || (!answer && supportsCancelPlanning)) return cancelPlanning(roomId, sourceId, true);
     if (answer) await api(`/conversations/${roomId}/messages/${sourceId}/continue`, 'POST', { operationId: `discuss:${sourceId}` });
   }
   /** Steps a 分工 request wrote out (§7.0), as teammates this account may give work to. */
@@ -2523,9 +2525,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       quote: z.object({ messageId: id }).strict().optional() }).parse(input);
     i.groupId = await resolveGroup(i.groupId);
     if (!i.text.trim() && !i.attachments?.length) throw new Error('INVALID_INPUT');
-    // A single-speaker server cannot release a held request (no cancel-planning): a newer message
-    // replacing a 分工 still being arranged would leave it to be queued two minutes later. Wait for its card.
-    if (singleSpeaker && planIntents.get(i.groupId)?.sourceId) throw new Error('PLAN_OPEN');
+    // 未声明取消能力的旧单发言服务仍须等待，避免被替换的请求在超时后重新执行。
+    if (singleSpeaker && !supportsCancelPlanning && planIntents.get(i.groupId)?.sourceId) throw new Error('PLAN_OPEN');
     // An attempted send must not cancel a valid decision until its message exists.
     const intentVersion = ++nextIntentVersion;
     // The reads a send needs share one round trip (none for a snapshot the live subscription
