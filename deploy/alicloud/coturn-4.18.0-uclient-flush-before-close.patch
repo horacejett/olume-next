@@ -1,0 +1,10 @@
+diff --git a/src/apps/uclient/uclient.c b/src/apps/uclient/uclient.c
+--- a/src/apps/uclient/uclient.c
++++ b/src/apps/uclient/uclient.c
+@@ -1938 +1938,6 @@ static int client_shutdown(app_ur_session *elem) {
++#if defined(__linux__)
++  /* 关闭 socket 前发送已入队的 Refresh(0)，避免在已关闭 fd 上 flush。 */
++  uclient_tx_flush();
++#endif
++
+   remove_all_from_ss(elem);

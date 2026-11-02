@@ -76,3 +76,30 @@ macOS / Python 3.9.6：11 项编排行为测试通过，含真实 OS 临时文�
 helper 的 TURN 身份修正 `587f6733886f02df2460473dfa2b1f486110ea00`、激活失败停止并等待审核 `a010dd596cca79cc047ee4b1677b384865c48835` 已交总控整合。后者保留 attempted/current/previous 信息，**不自动重启旧 loader**；本脚本不调整该恢复策略。发布文件权限修正、根版本与共享文档由总控维护。
 
 下一验收条件：总控使用固定官方二进制运行一次上述隔离命令，记录实际主机/Python/工具 SHA、计数和退出码。真实公网端口、TLS/DTLS、NAT、生产防火墙、账户凭据与浏览器/手机仍分别保留未验证状态，不能由回环结果推定完成。
+
+## Ubuntu 实跑反馈与 uclient 退出顺序修正
+
+2026-11-02 总控反馈：首次因工具文件为 0775，被 `INVALID_TOOL_FILE` 正确拒绝；复制到专用 0755 工具目录后，真实 UDP 最终发送/接收均 20、lost=0，但 send dropped=2，脚本按 `INCOMPLETE_TRANSFER` 失败。工具目录 `/home/olume-admin/coturn-smoke-tools`、合成日志目录 `/tmp/olume-turn-loopback-20261102-2018`；本专项没有登录服务器或读取该目录。这个失败结果仍保留，不能当成全部验收通过。
+
+固定 v4.18.0 的 `src/apps/uclient/uclient.c` SHA-256 为 `ac4189f3517eafa7c51523b892c889f51d9a323e4246f4dbd1992fd15e4dcfa7`。完整调用顺序证明 send dropped 不是单纯预热指标：
+
+1. `timer_handler` / `sender_timer_handler` 在一轮开始调用 `uclient_send_batch_begin`，一轮末尾才调用 `uclient_send_batch_end`。
+2. `client_timer_handler` 在收发完成时调用 `refresh_channel(elem, 0, 0)`，即释放 Allocation 的 Refresh(0)，随后立即 `client_shutdown`。
+3. Linux `send_buffer` 把这个控制报文放进线程本地队列；`client_shutdown` → `remove_all_from_ss` → `uc_delete_session_elem_data` 已关闭相应 fd。
+4. 下一个 fd 入队或一轮结束才 flush；`sendmmsg` 以及 fallback `send` 都面对已关闭 fd。`uclient_tx_flush` 每次实际发送失败递增 send dropped，每个客户端一次。统计包括控制发送失败，不能从该数字直接判断媒体丢包，也不能忽略它。
+
+源码定位：[batching 与 flush](https://github.com/coturn/coturn/blob/23c6c1d32a3d2b21a56cee65d3203bcc4ea82d2b/src/apps/uclient/uclient.c#L429)、[shutdown](https://github.com/coturn/coturn/blob/23c6c1d32a3d2b21a56cee65d3203bcc4ea82d2b/src/apps/uclient/uclient.c#L1926)、[完成时释放与 timer 顺序](https://github.com/coturn/coturn/blob/23c6c1d32a3d2b21a56cee65d3203bcc4ea82d2b/src/apps/uclient/uclient.c#L2567)。原参数没有禁用 Linux batching 的开关；单线程路径也进入 batching。`-s` 只改 Send Indication/ChannelData，不能消除 Refresh(0) 的排队；`-h` 会不退出且没有最终摘要，不能用超时替代成功。
+
+候选补丁 `deploy/alicloud/coturn-4.18.0-uclient-flush-before-close.patch` 只在 Linux `client_shutdown` 关闭 socket 前 flush 当前线程待发队列，保留所有发送失败计数和最终严格断言。状态为 `adapted-port`：客户端是固定官方源码加这个可追溯修正，不能再称未经修改的官方客户端；服务端源码与生产 unit 不改。补丁不是直接将 dropped 清零，也不在 Python 中扣掉 2。
+
+本地证明命令：
+
+```sh
+python3 -I -B deploy/alicloud/test_coturn_uclient_shutdown.py \
+  --source-dir /absolute/coturn-4.18.0-source \
+  --cc /usr/bin/cc
+```
+
+脚本先检查固定 C 文件散列，只在临时副本 `git apply --check` 和 apply；逐字提取 batching 与 shutdown 编译，保留原源树只读。macOS / Apple Clang 21 实测：修正前控制发送 dropped=2、接收=0；修正后 dropped=0、接收=2；两者故意向坏 fd 发送都仍计 dropped=1。用真实回环 UDP socket，模拟 session 清理只保留 close 副作用；macOS 的 sendmmsg 适配逐条调用 sendmsg，本用例单报文不进入 GSO。**这是源码片段/退出顺序复现，不是完整 Linux coturn 互通或 GSO 验证。**
+
+总控下一步：在固定源码的独立构建副本应用该补丁，仅重编 `turnutils_uclient`；记录原 commit、补丁 SHA 与新工具 SHA，保留原许可证。将已审核的新客户端与原服务端置于专用不可组写的工具目录，然后换新临时目录运行原 loopback 命令。保留原 20/20、lost=0、dropped=0、错密钥拒绝和拒绝后再次收发判定；完整 UDP/TCP/负向结果仍需这次真实运行提供，不据片段复现提前通过。
