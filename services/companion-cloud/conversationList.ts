@@ -6,6 +6,10 @@ export interface ConversationListState {
   hidden: boolean;
   revision: number;
 }
+interface ListStateInput extends Record<string, unknown> {
+  hidden: boolean;
+  expectedRevision: number;
+}
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** 只证明本人曾是成员；不授予群快照、消息或执行权限。 */
@@ -51,7 +55,9 @@ export function conversationListPage(owner: Owner, query: URLSearchParams) {
     .slice(0, limit);
 }
 
-export function validateListBody(body: Record<string, unknown>) {
+export function validateListBody(
+  body: Record<string, unknown>,
+): asserts body is ListStateInput {
   requireValue(
     Object.keys(body).every((key) =>
       ["operationId", "hidden", "expectedRevision"].includes(key),
@@ -65,7 +71,7 @@ export function validateListBody(body: Record<string, unknown>) {
 export function setConversationListState(
   owner: Owner,
   roomId: string,
-  body: Record<string, unknown>,
+  body: ListStateInput,
 ) {
   const previous = owner.conversationList?.[roomId];
   requireValue(
@@ -79,7 +85,7 @@ export function setConversationListState(
   requireValue(Number.isSafeInteger(revision), 409, "REVISION_CONFLICT");
   const row: ConversationListState = {
     conversationId: roomId,
-    hidden: body.hidden as boolean,
+    hidden: body.hidden,
     revision,
   };
   (owner.conversationList ??= {})[roomId] = row;
