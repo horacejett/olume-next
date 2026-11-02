@@ -45,6 +45,19 @@ function resolve(file) {
     file + ".json",
   ].find((candidate) => files.has(candidate));
 }
+function packageEntry(id) {
+  const [name, ...sub] = id.slice(7).split("/");
+  const manifest = `packages/${name}/package.json`;
+  if (!files.has(manifest)) return;
+  const pkg = JSON.parse(read(manifest));
+  const value =
+    pkg.exports?.[sub.length ? "./" + sub.join("/") : "."] ?? pkg.main;
+  const target =
+    typeof value === "string"
+      ? value
+      : (value?.import ?? value?.default ?? value?.types);
+  return target ? path.posix.join("packages", name, target) : undefined;
+}
 const electron = path.resolve(".codex-audit/market-electron.mjs");
 fs.writeFileSync(electron, "export const app={isPackaged:true};\n");
 // 保持原目录，使测试中的 import.meta.url 夹具读取仍指向固定 Git 内容。
@@ -85,21 +98,7 @@ export default {
             .relative(root, path.resolve(path.dirname(importer), id))
             .split(path.sep)
             .join("/");
-        else if (id.startsWith("@cindy/")) {
-          const [name, ...sub] = id.slice(7).split("/"),
-            manifest = `packages/${name}/package.json`;
-          if (files.has(manifest)) {
-            const pkg = JSON.parse(read(manifest));
-            const value =
-              pkg.exports?.[sub.length ? "./" + sub.join("/") : "."] ??
-              pkg.main;
-            const target =
-              typeof value === "string"
-                ? value
-                : (value?.import ?? value?.default ?? value?.types);
-            if (target) file = path.posix.join("packages", name, target);
-          }
-        }
+        else if (id.startsWith("@cindy/")) file = packageEntry(id);
         if (file) {
           const candidate = resolve(file);
           if (candidate) return materialize(candidate);
