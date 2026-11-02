@@ -114,3 +114,15 @@ code-simplifier 复核：将限额、原始 ZIP 目录核对、逐条流式内�
 本次命令 `pnpm exec vitest run services/skillhub-cloud --maxWorkers=2` **6 文件 / 93 项通过**（包校验 37、发布事务 17、原规则 39）；`pnpm exec tsc --noEmit` 通过。日志 `.codex-audit/skillhub-repository-{tests,typecheck}.log`。code-simplifier 已复核职责：身份、对象、状态校验、原子 store 各自独立；审核动作还能从 repository 独立抽出，将另作纯重构提交并保持这些断言不变。
 
 独立 code-simplifier 增量：`review.ts` 抽出完整审核 schema、动作和回执投影，repository 仅组合。TypeScript AST printer 去注释比较审核/回执函数主体完全相同；没有修改测试断言。重跑 6 文件 / 93 项及 tsc 均通过，日志 `skillhub-simplify-{tests,typecheck}.log`。
+
+## 目录读取与后续资源隔离增量（尚无 HTTP 接线）
+
+`catalog.ts` 将 native（省略 scope 的本人管理）、market（已批准公共目录）与 team 分开选版本；`infoMapping.ts` 和原 7 项断言完整复用，只改相对导入。9 项 BDD 覆盖真实发布对象下的目录、列表/分页/搜索、批量、版本、文件清单/正文、scan 状态与读期间撤销。
+
+- **adapted-port**：每次读取都走可信身份；native 只允许实际提交会员，market 只允许当前公开 Skill 中 approved 的版本。本人新待审/拒绝版本不进入公共文件、版本、详情、scan 或后续下载选择；不因同名或缺 scope 回退另一个目录。私有包即使人工批准仍不可公共读取。
+- **direct-port / adapted-port**：完整原 shared/skillhubCatalog、infoMapping DTO/映射与原测试，固定来源/哈希新增于 package-source.json；生成 DTO 直接交原 mapHubSkillInfoToDesktopInfo 验证会员作者、scope 与 folderHash/ZIP SHA。
+- **adapted-port**：actual ZIP 的正文只收集前 256 KiB，显示 truncated 和原大小，原包字节不变；异步读取后再次鉴权、重新选 scope/version，若版本变化或被撤销则拒绝旧结果。
+- **intentional-divergence**：当前没有真实下载量/热度记录，因此不编造 stats。trending/downloads 请求暂按更新时间稳定排序；分类未配置时无匹配条目；文件语法 language 暂为 plaintext。均待后续能力接线，不声称完整搜索/排名或语言检测。
+- **blocked / not-started**：个人没有团队结果，不构造 team membership；组织身份仍明确不支持。真实 HTTP、签名下载、下载计数、原安装器对云对象互操作、set-visibility/unpublish/delete/PATCH、审核 CLI 与完整备份恢复仍未完成。
+
+独立夹具重构 `ebbe31a30` 先于目录增量提交，仅移动合成身份和临时目录工厂；17 项原事务断言未改且通过。目录增量验证 `pnpm exec vitest run services/skillhub-cloud --maxWorkers=2` **8 文件 / 109 项通过**，`pnpm exec tsc --noEmit` 通过，日志 `skillhub-catalog-{tests,typecheck}.log`。code-simplifier 复核保留一个集中 selectSkill 授权函数和独立 DTO 投影，全部后续入口沿同一 scope 规则；没有为不同接口重复写另一套权限条件。
