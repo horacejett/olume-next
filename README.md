@@ -1,10 +1,10 @@
 # OLUME
 
-当前源码 **0.0.41 / desktop0.0.25 / maker-shared0.0.7（core仍0.0.6）**：群设置可选图、裁剪、保存或重置本群头像，保持账户预设能力及本人/自有伙伴权限；转让只允许真人。相关两包类型、655项行为、8项品牌脚本及29bundle通过，专项80个五语/深浅Chromium组合通过。原生Electron/手机未验，40的[本机应用API](docs/local-agent-api.md)等能力保持。
+当前源码 **0.0.42 / desktop0.0.26 / maker-shared0.0.8（core仍0.0.6）**：设置中的账户安全可修改密码或退出本人全部设备，复用原账户清理，网络结果不明不自动重发；群设置保存保持字段/版本一致，仅点名回复与发言顺序独立。两包类型、611项行为、8项品牌脚本及29bundle通过；专项160个账户安全 Chromium 组合和群交互矩阵通过。原生Electron/手机未验，既有群头像及[本机应用API](docs/local-agent-api.md)保持。
 
-每轮版本开发先核验最新上游正式版并直接整合源码/测试。2026-11-03 01:32核验正式版仍为v0.1.121 @727afb1ad6902176e2ec55254154b900c489a998，Apache-2.0。完整基线仍为v0.1.115，v121分项移植；Pi意图、LocalAgent及群头像已整合，群设置草稿/CAS及其余差异继续推进。映射见 [客户端报告](docs/upstream-parity/2026-11-02-client.md)。
+每轮版本开发先核验最新上游正式版并直接整合源码/测试。2026-11-03 01:43核验正式版仍为v0.1.121 @727afb1ad6902176e2ec55254154b900c489a998，Apache-2.0。完整基线仍为v0.1.115，v121分项移植；群设置草稿/CAS和点名回复已整合，其余差异继续。映射见 [客户端报告](docs/upstream-parity/2026-11-02-client.md) 和 [账户安全入口](docs/upstream-parity/2026-11-03-account-security-desktop.md)。
 
-独立服务 [codex/olume-cloud](https://github.com/horacejett/olume-next/tree/codex/olume-cloud) 已部署0.1.23 @67b6ea09e，双平台干净发布/完整冷恢复及公网账户、WSS、媒体、名片签名复验通过，共享任务、群内昵称/头像、群主转让/离群撤权、外部伙伴普通执行/共享讨论分工、本人改密/全部资源会话退出与手机订阅游标已启用；正式客户端群头像入口已合入，账户安全UI仍待增量。受限账户/key管理和TURN r2已安装；独立公网peer的UDP/TCP/TLS完整矩阵全部20/20、零丢包，ICE已正式启用。模型网关/APNs未配置、8443未初始化；公共Registry V6/V5已上线，账号模型API仍V5且网关未配。手机原生暂缓，完整跨账户客户端与手机远控尚未实测。见 [持续云对齐](docs/olume/CONTINUOUS-CLOUD-PARITY.md)。
+独立服务 [codex/olume-cloud](https://github.com/horacejett/olume-next/tree/codex/olume-cloud) 已部署0.1.23 @67b6ea09e，双平台干净发布/完整冷恢复及公网账户、WSS、媒体、名片签名复验通过，共享任务、群内昵称/头像、群主转让/离群撤权、外部伙伴普通执行/共享讨论分工、本人改密/全部资源会话退出与手机订阅游标已启用；正式客户端群头像和账户安全入口均已合入，原生交互仍未验。受限账户/key管理和TURN r2已安装；独立公网peer的UDP/TCP/TLS完整矩阵全部20/20、零丢包，ICE已正式启用。模型网关/APNs未配置、8443未初始化；公共Registry V6/V5已上线，账号模型API仍V5且网关未配。手机原生暂缓，完整跨账户客户端与手机远控尚未实测。见 [持续云对齐](docs/olume/CONTINUOUS-CLOUD-PARITY.md)。
 
 下一代 OLUME AI 工作台。以成熟的本地 Agent、伙伴（Bot）、技能、工具和自动化能力为基础，统一接入 OLUME 品牌与账户服务。
 

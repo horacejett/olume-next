@@ -1,7 +1,7 @@
 import { Button } from '@/components/ui/button';
 import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Building2, Copy, LogOut, Pencil, UserPlus, UserRound } from 'lucide-react';
+import { Building2, Copy, LogOut, Pencil, ShieldCheck, UserPlus, UserRound } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { cn } from '@/lib/utils';
@@ -10,6 +10,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { useLogout } from '@/hooks/useLogout';
 import { ProfileEditDialog } from './ProfileEditDialog';
+import { AccountSecurityDialog } from './AccountSecurityDialog';
 
 const ORGANIZATION_ROLE_I18N_KEYS = {
   owner: 'settings.userProfile.organization.roles.owner',
@@ -41,6 +42,7 @@ export function UserProfileCard() {
   const [avatarError, setAvatarError] = useState(false);
   const [orgLogoError, setOrgLogoError] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [securityOpen, setSecurityOpen] = useState(false);
   const { t } = useTranslation();
   // aria-label(动作)会覆盖子文本作为可访问名称;可见的 ID 文本经 aria-describedby
   // 暴露给辅助技术,让读屏用户复制前也能核对 ID。
@@ -273,6 +275,18 @@ export function UserProfileCard() {
 
       {mode === 'cloud' && (
         <div className="flex shrink-0 flex-col items-stretch gap-2">
+          {user.membershipKind === 'personal' && (
+            <Button
+              variant="secondary"
+              size="md"
+              compact
+              type="button"
+              onClick={() => setSecurityOpen(true)}
+            >
+              <ShieldCheck size={14} aria-hidden="true" />
+              {t('accountSecurity:title')}
+            </Button>
+          )}
           <Button
             variant="secondary"
             size="md"
@@ -299,6 +313,13 @@ export function UserProfileCard() {
       )}
 
       <ProfileEditDialog open={editOpen} onOpenChange={setEditOpen} />
+      {securityOpen && (
+        <AccountSecurityDialog
+          open={securityOpen}
+          onOpenChange={setSecurityOpen}
+          beforeSubmit={confirmRunningTaskInterruption}
+        />
+      )}
     </div>
   );
 }

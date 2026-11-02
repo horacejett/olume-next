@@ -19,10 +19,15 @@ import { initReactI18next } from 'react-i18next';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 
 import enGatewayBinding from './locales/en/gatewayBinding.json';
+import enAccountSecurity from './locales/en/accountSecurity.json';
 import zhCNGatewayBinding from './locales/zh-CN/gatewayBinding.json';
+import zhCNAccountSecurity from './locales/zh-CN/accountSecurity.json';
 import zhTWGatewayBinding from './locales/zh-TW/gatewayBinding.json';
+import zhTWAccountSecurity from './locales/zh-TW/accountSecurity.json';
 import jaGatewayBinding from './locales/ja/gatewayBinding.json';
+import jaAccountSecurity from './locales/ja/accountSecurity.json';
 import koGatewayBinding from './locales/ko/gatewayBinding.json';
+import koAccountSecurity from './locales/ko/accountSecurity.json';
 
 import enCommon from './locales/en/common.json';
 import enAiRename from './locales/en/aiRename.json';
@@ -59,6 +64,7 @@ const resources = {
     aiRename: enAiRename,
     legacyOlumeImport: enLegacyOlumeImport,
     gatewayBinding: enGatewayBinding,
+    accountSecurity: enAccountSecurity,
   },
   'zh-CN': {
     common: {
@@ -71,6 +77,7 @@ const resources = {
     aiRename: zhCNAiRename,
     legacyOlumeImport: zhCNLegacyOlumeImport,
     gatewayBinding: zhCNGatewayBinding,
+    accountSecurity: zhCNAccountSecurity,
   },
   'zh-TW': {
     common: {
@@ -83,6 +90,7 @@ const resources = {
     aiRename: zhTWAIName,
     legacyOlumeImport: zhTWLegacyOlumeImport,
     gatewayBinding: zhTWGatewayBinding,
+    accountSecurity: zhTWAccountSecurity,
   },
   ja: {
     common: {
@@ -95,6 +103,7 @@ const resources = {
     aiRename: jaAiRename,
     legacyOlumeImport: jaLegacyOlumeImport,
     gatewayBinding: jaGatewayBinding,
+    accountSecurity: jaAccountSecurity,
   },
   ko: {
     common: {
@@ -107,6 +116,7 @@ const resources = {
     aiRename: koAiRename,
     legacyOlumeImport: koLegacyOlumeImport,
     gatewayBinding: koGatewayBinding,
+    accountSecurity: koAccountSecurity,
   },
 } as const;
 
@@ -118,7 +128,7 @@ void i18n.use(initReactI18next).init({
   // 缺 key 回退英文。
   fallbackLng: { default: [DEFAULT_LOCALE] },
   defaultNS: 'common',
-  ns: ['common', 'aiRename', 'legacyOlumeImport', 'gatewayBinding'],
+  ns: ['common', 'aiRename', 'legacyOlumeImport', 'gatewayBinding', 'accountSecurity'],
   interpolation: {
     escapeValue: false, // React 已转义
     // 品牌名单一事实源:locale 文案里的 {{appName}} 全部由此注入,改名只改

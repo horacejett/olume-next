@@ -1147,6 +1147,7 @@ type ElectronLocalDbSessionListUsageOptions = Omit<
 interface ElectronAPI {
   localAgent: import('../shared/localAgent').LocalAgentSettingsApi;
   gatewayBinding: import('../shared/gatewayBinding').GatewayBindingApi;
+  accountSecurity: import('../shared/accountSecurity').AccountSecurityApi;
   legacyOlumeImport: import('../shared/legacyOlumeImport.js').LegacyOlumeImportApi;
   botMarket: import('../shared/botMarket').BotMarketApi;
   companionImport: import('@cindy/maker-shared/companion-import').CompanionImportApi;

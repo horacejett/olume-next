@@ -1060,6 +1060,15 @@
     "handoffWindow": "代输入 · {{app}}"
   },
   "ipcError": {
+    "ACCOUNT_SECURITY_UNAUTHENTICATED": "请重新登录后管理此账户",
+    "ACCOUNT_SECURITY_UNAVAILABLE": "当前账户服务不支持此操作",
+    "ACCOUNT_SECURITY_CURRENT_PASSWORD_WRONG": "当前密码不正确",
+    "ACCOUNT_SECURITY_NEW_PASSWORD_INVALID": "请使用 15–128 个字符，不要重复单个字符或只使用登录名",
+    "ACCOUNT_SECURITY_PASSWORD_NOT_ENROLLED": "此账户尚未设置 OLUME 独立密码",
+    "ACCOUNT_SECURITY_CONFLICT": "账户状态已变化，请重新打开账户安全",
+    "ACCOUNT_SECURITY_RATE_LIMITED": "操作过于频繁，请等待后再提交",
+    "ACCOUNT_SECURITY_RESULT_UNKNOWN": "结果尚未确认，更改可能已生效。请退出并重新登录核对，不要重复提交。",
+    "ACCOUNT_SECURITY_SIGNOUT_FAILED": "本机退出尚未完成，请先完成退出再继续。",
     "DEVICE_LINK_BUSY": "远端繁忙，请稍后重试。",
     "INVALID_PARAMS": "参数无效，请检查后重试。",
     "PRECONDITION_FAILED": "当前状态下无法执行此操作，请稍后重试。",

@@ -1082,6 +1082,7 @@ import {
 } from './appearance-settings-ipc.js';
 import { registerBillingIpc } from './billing/index.js';
 import { initGatewayBinding } from './gateway-binding/index.js';
+import { initAccountSecurity } from './account-security/index.js';
 import {
   initModelAccess,
   noteManualXdKeySaved,
@@ -9111,6 +9112,7 @@ app.on('ready', async () => {
   // (依赖 modelAccessApiBaseUrl 端点)、renderer auth:initialize 之前装订阅。
   initModelAccess();
   initGatewayBinding();
+  initAccountSecurity();
 
   initializeUpdatePresentationRecovery();
 

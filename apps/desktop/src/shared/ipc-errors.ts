@@ -1,4 +1,5 @@
 import type { BrowserOpenForLoginErrorCode } from './browserBackend';
+import { ACCOUNT_SECURITY_ERROR_CODES } from './accountSecurity';
 
 /** main / preload / renderer 共用的 IPC 错误类型。 */
 
@@ -70,6 +71,7 @@ export const COMPANION_IMPORT_ERROR_CODES = [
 ] as const;
 
 export type IpcErrorCode =
+  | (typeof ACCOUNT_SECURITY_ERROR_CODES)[number]
   | (typeof COMPANION_IMPORT_ERROR_CODES)[number]
   // 通用错误
   | 'INVALID_PARAMS'
@@ -332,6 +334,7 @@ export interface IpcError {
 }
 
 const IPC_ERROR_CODES: ReadonlySet<IpcErrorCode> = new Set<IpcErrorCode>([
+  ...ACCOUNT_SECURITY_ERROR_CODES,
   ...COMPANION_IMPORT_ERROR_CODES,
   'INVALID_PARAMS',
   'NOT_FOUND',

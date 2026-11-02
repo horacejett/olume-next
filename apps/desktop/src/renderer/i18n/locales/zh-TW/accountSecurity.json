@@ -1,0 +1,22 @@
+{
+  "title": "帳戶安全",
+  "operation": "操作",
+  "changePassword": "修改密碼",
+  "revokeSessions": "登出所有裝置",
+  "currentPassword": "目前密碼",
+  "newPassword": "新密碼",
+  "confirmation": "再次輸入新密碼",
+  "passwordLength": "使用 15–128 個字元",
+  "passwordMismatch": "兩次輸入的密碼不一致",
+  "required": "請輸入目前密碼",
+  "passwordEffect": "修改後，此帳戶將在所有裝置上登出，包括目前裝置。其他已儲存帳戶不受影響。",
+  "sessionsEffect": "此帳戶將在所有裝置上登出，包括目前裝置。密碼保持不變，其他已儲存帳戶不受影響。",
+  "close": "關閉",
+  "signOutToCheck": "登出並確認",
+  "passwordChanged": "密碼已修改，請重新登入此帳戶",
+  "sessionsRevoked": "所有裝置已登出，請重新登入此帳戶",
+  "signedOut": "此帳戶已登出",
+  "retryAfter": "請等待 {{seconds}} 秒後再送出",
+  "genericError": "無法完成帳戶安全操作",
+  "confirmedChange": "伺服器已確認操作，但本機登出尚未完成。請完成登出，不要再次提交操作。"
+}

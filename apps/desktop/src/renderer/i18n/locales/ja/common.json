@@ -1060,6 +1060,15 @@
     "handoffWindow": "代理入力 · {{app}}"
   },
   "ipcError": {
+    "ACCOUNT_SECURITY_UNAUTHENTICATED": "このアカウントを管理するには、再度ログインしてください。",
+    "ACCOUNT_SECURITY_UNAVAILABLE": "このアカウントサービスはこの操作に対応していません。",
+    "ACCOUNT_SECURITY_CURRENT_PASSWORD_WRONG": "現在のパスワードが正しくありません。",
+    "ACCOUNT_SECURITY_NEW_PASSWORD_INVALID": "15～128 文字で、同じ文字の繰り返しやログイン名だけの使用を避けてください。",
+    "ACCOUNT_SECURITY_PASSWORD_NOT_ENROLLED": "このアカウントには OLUME のパスワードが設定されていません。",
+    "ACCOUNT_SECURITY_CONFLICT": "アカウントの状態が変わりました。セキュリティ画面を開き直してください。",
+    "ACCOUNT_SECURITY_RATE_LIMITED": "操作回数が多すぎます。時間をおいてから送信してください。",
+    "ACCOUNT_SECURITY_RESULT_UNKNOWN": "結果を確認できません。変更はすでに適用されている可能性があります。同じ操作を繰り返さず、ログアウトして再度ログインし、確認してください。",
+    "ACCOUNT_SECURITY_SIGNOUT_FAILED": "このデバイスでのログアウトが完了していません。先にログアウトを完了してください。",
     "DEVICE_LINK_BUSY": "接続先のコンピュータが混み合っています。しばらくしてから再試行してください。",
     "INVALID_PARAMS": "パラメータが無効です。確認して再試行してください。",
     "PRECONDITION_FAILED": "現在の状態ではこの操作を実行できません。しばらくしてから再試行してください。",

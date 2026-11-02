@@ -1072,6 +1072,15 @@
     "handoffWindow": "Input handoff · {{app}}"
   },
   "ipcError": {
+    "ACCOUNT_SECURITY_UNAUTHENTICATED": "Sign in again to manage this account.",
+    "ACCOUNT_SECURITY_UNAVAILABLE": "This account service does not support this operation.",
+    "ACCOUNT_SECURITY_CURRENT_PASSWORD_WRONG": "The current password is incorrect.",
+    "ACCOUNT_SECURITY_NEW_PASSWORD_INVALID": "Use 15–128 characters. Do not repeat one character or use only your login name.",
+    "ACCOUNT_SECURITY_PASSWORD_NOT_ENROLLED": "This account does not have an OLUME password.",
+    "ACCOUNT_SECURITY_CONFLICT": "The account changed. Reopen Account Security.",
+    "ACCOUNT_SECURITY_RATE_LIMITED": "Too many attempts. Wait before submitting again.",
+    "ACCOUNT_SECURITY_RESULT_UNKNOWN": "The result is unknown and may already have taken effect. Sign out and sign in again to check; do not repeat the request.",
+    "ACCOUNT_SECURITY_SIGNOUT_FAILED": "Local sign-out is unfinished. Complete sign-out before trying again.",
     "DEVICE_LINK_BUSY": "The remote computer is busy. Please try again shortly.",
     "INVALID_PARAMS": "Invalid input. Please check and try again.",
     "PRECONDITION_FAILED": "This action is unavailable in the current state. Please try again.",
