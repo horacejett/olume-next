@@ -2,6 +2,8 @@
 
 总控回报首次完整公网运行在 UDP 第一轮出现 `INCOMPLETE_TRANSFER`，退出 trap 已将 ICE 恢复 disabled；独立的未认证 UDP/TCP/TLS 401 与真实 TLS 证书验证通过。本报告没有读取该次原始日志、凭据或服务器私密配置，具体收发计数仍待重测，不能用以下合成例子填补公网证据。
 
+**后续真实重测（总控回报）**：使用 `331dcd895` 后，UDP 返回 exit=0、sent=20、received=0、lost=20、dropped=0、authenticatedAllocations=3、releaseAcknowledgements=3。新的账户 HTTPS 短凭据签发成功，logout 后旧 JWT 返回 401；退出 trap 已恢复 ICE disabled。总控另确认实机安装的 firewall 模板及 `10.0.0.30` 配置一致。上述是总控实际执行的结果，本专项没有领取凭据或登录主机。TCP/TLS 认证数据轮因首错停止而仍未运行。
+
 ## 本次变化
 
 仅修改 `deploy/alicloud/turn-public-smoke.py`、其 BDD 与本专项报告。失败时新增 `diagnostics`，严格限制为八个字段：
@@ -17,7 +19,7 @@
 
 这些字段来自有界内存解析，不输出日志摘录、地址、端口、路径、时间戳或凭据。数值只接受最多十位十进制；不存在用原始错误文本兜底的输出路径。超时、输出超限和 SIGTERM 也保留已观察到的脱敏信息。启动前校验没有 transport 时不添加该对象。
 
-例如下列是 **BDD 合成失败**，不是已取得的公网数据：
+以下 JSON 最初作为 **BDD 合成失败**；后续总控真实重测回报的八项计数与此一致（证据来源见上），合成测试本身仍不作为公网执行证据：
 
 ```json
 {"status":"error","code":"INCOMPLETE_TRANSFER","cleanupConfirmed":false,"diagnostics":{"transport":"udp","exitCode":0,"sent":20,"received":0,"lost":20,"dropped":0,"authenticatedAllocations":3,"releaseAcknowledgements":3}}
@@ -46,6 +48,8 @@
 对照总控根工作树的公开部署文件：`deploy/alicloud/turnserver.conf.example` 使用 public/private 映射；`deploy/alicloud/olume-turn-firewall.sh` 放行 ESTABLISHED/RELATED，以及自身公网地址的 UDP relay 端口池，但拒绝新的私网目的地址。**若实机与该模板一致，coturn 内部映回的本机私网 peer 新流量会命中 UID 防火墙拒绝，公网地址的例外不匹配它。** 这是基于源码和候选规则的具体排查方向，不是已实测归因；实际生效规则、连接跟踪状态与部署配置形态仍须总控确认。
 
 public/private 形式还将自身私网 IP 加入 coturn 白名单，所以普通 `denied-peer-ip` 的私网段未必会拒绝这一本机地址；独立 UID 防火墙继续承担边界。如果无匹配白名单且地址被 coturn 自身拒绝，ChannelBind 会得到 403，而非完整数据传输。不得为让探针通过而取消私网保护；本次没有修改或建议直接放宽规则。
+
+后续总控明确要求准备候选后，另交付了 [本机 relay 双端 UDP 池限定补丁](turn-local-relay-pool-2026-11-02.md)；仅修改精确地址/端口范围的候选规则，不取消私网保护，未部署，实机结果仍待验证。
 
 若最终没有匹配 public→private 映射，数据才可能发往自身公网 EIP，届时需要核查 EIP 回环、NAT、主机防火墙和安全组。官方 [EIP 文档](https://www.alibabacloud.com/help/en/eip/elastic-ip-address)不能证明这台 ECS 的同 EIP UDP 回环能力；本次未找到适用于该部署的官方保证，不把 ACK/Terway 容器网络行为套用到 ECS TURN。
 
