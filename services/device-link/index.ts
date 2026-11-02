@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
+import { createDevicePush, type DevicePushOptions } from "./push.ts";
+import { PushError } from "./apns.ts";
 import WebSocket, { WebSocketServer, type RawData } from "ws";
 import {
   CONTROL_KINDS,
@@ -7,6 +9,7 @@ import {
   PROTOCOL_VERSION,
   ROUTED_KINDS,
   WS_MAX_PAYLOAD_BYTES,
+  SERVER_CAPABILITY_NOTIFY,
   type Envelope,
   type PresenceSnapshot,
   type RelayErrorCode,
@@ -32,6 +35,8 @@ const MAX_QUEUE_BYTES = 8 * 1024 * 1024;
 const MAX_TOTAL_QUEUE_BYTES = 64 * 1024 * 1024;
 
 export interface DeviceLinkOptions {
+  /** 显式配置 APNs 与账户会话校验后才开放 notify。 */
+  push?: DevicePushOptions;
   authenticate: CloudAuthenticate;
   region: CloudPrincipal["region"];
   dataDirectory: string;
@@ -93,7 +98,10 @@ function snapshot(row: DeviceRecord, online: boolean): PresenceSnapshot {
     remoteControlEnabled: row.hello.remoteControlEnabled,
   };
 }
-async function readBody(request: IncomingMessage): Promise<unknown> {
+async function readBody(
+  request: IncomingMessage,
+  options: { allowEmpty?: boolean } = {},
+): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
@@ -102,6 +110,7 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
     if (size > 4096) throw new Error("BAD_REQUEST");
     chunks.push(bytes);
   }
+  if (size === 0 && options.allowEmpty) return {};
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
@@ -109,6 +118,7 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
 export function createDeviceLinkService(options: DeviceLinkOptions) {
   const issueTurnCredentials = createTurnCredentialIssuer(options.turn);
   const directory = new DeviceDirectory(options.dataDirectory);
+  const push = createDevicePush(options.dataDirectory, options.push);
   const sockets = new Set<Connection>();
   const routes = new Map<string, Connection>();
   const removing = new Set<string>();
@@ -340,7 +350,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
           serverProtocolVersion: PROTOCOL_VERSION,
           deviceId: row.deviceId,
           userId: row.ownerId,
-          capabilities: [],
+          capabilities: push ? [SERVER_CAPABILITY_NOTIFY] : [],
         },
       });
       broadcast(row, true);
@@ -364,6 +374,23 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       directory.save(row);
       connection.row = row;
       broadcast(row, true);
+    } else if (frame.kind === "notify" && push) {
+      try {
+        push.notify(
+          connection.principal, frame.id, frame.payload,
+          () => current(connection),
+          code => {
+            if (!connection.closed) relayError(connection, code, frame);
+          },
+        );
+      } catch (error) {
+        relayError(
+          connection,
+          error instanceof PushError && error.code !== "NOT_SUPPORTED"
+            ? error.code : "INTERNAL",
+          frame,
+        );
+      }
     } else if (ROUTED_KINDS.has(frame.kind)) {
       const destination = routes.get(
         deviceKey({ ...connection.principal, deviceId: frame.dst! }),
@@ -501,7 +528,25 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
         return true;
       }
       try {
-        if (pathname === PREFIX + "/devices" && request.method === "GET") {
+        if (
+          pathname === PREFIX + "/push-token" &&
+          ["PUT", "DELETE"].includes(request.method ?? "")
+        ) {
+          if (!push) {
+            json(response, 501, { error: "NOT_SUPPORTED" });
+            return true;
+          }
+          const input = await readBody(request, { allowEmpty: request.method === "DELETE" });
+          const current = await authenticate(token);
+          if (
+            deviceKey(current) !== deviceKey(principal) ||
+            current.sessionId !== principal.sessionId
+          ) throw new Error("UNAUTHORIZED");
+          if (request.method === "PUT") await push.register(current, input);
+          else await push.unregister(current, input);
+          response.writeHead(204, { "Cache-Control": "no-store" });
+          response.end();
+        } else if (pathname === PREFIX + "/devices" && request.method === "GET") {
           // 读目录前确认在线路由；离线元数据仍保留，重启后不会伪报在线。
           await Promise.all(
             [...routes.values()]
@@ -601,6 +646,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
             const peer = routes.get(key);
             if (peer) disconnect(peer, 4410, "device removed");
             directory.remove(target);
+            push?.revokeDevice(principal, deviceId);
             json(response, 200, { deviceId, deleted: true });
           } finally {
             removing.delete(key);
@@ -614,6 +660,13 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
           json(response, 501, { error: "NOT_SUPPORTED" });
         }
       } catch (error) {
+        if (error instanceof PushError) {
+          const status = {
+            BAD_REQUEST: 400, RATE_LIMITED: 429, INTERNAL: 500, NOT_SUPPORTED: 501,
+          }[error.code];
+          json(response, status, { error: { code: error.code, message: error.code } });
+          return true;
+        }
         const invalid =
           error instanceof SyntaxError ||
           error instanceof URIError ||
@@ -681,6 +734,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       if (stopped) return;
       stopped = true;
       clearInterval(maintenance);
+      await push?.close();
       const pending = [...sockets].flatMap((connection) => [
         connection.queue,
         connection.notifications,
