@@ -53,7 +53,7 @@ export function createSkillTickets(
       (base.protocol === "https:" ||
         (allowLoopbackHttp &&
           base.protocol === "http:" &&
-          ["127.0.0.1", "[::1]"].includes(base.hostname))),
+          ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname))),
     500,
     "INVALID_PUBLIC_URL",
   );
