@@ -249,3 +249,14 @@ TLS第一正向exit0但20发15收、lost5，peer记录20唯一回显、无拒绝
 固定helper停服→冷备create/verify `cold-20261102T165830Z-d7788252f4724f4e8b5dd1939dd58a01`（8文件6069B）→activate-cloud→active/running。公网原账户/PKCE/WSS/1MiB媒体/名片和公共目录复验通过，追加当前身份的changes.head数值游标及head≥分页cursor检查。临时设备/媒体清理，未修改真实群成员或生产用户资料；群交接行为证据来自同SHA隔离发布演练，不能当成手机/Electron已验。
 
 TURN配置保持启用，APNs/模型仍关闭。新owner存储形态不能由旧binary直接加载，回退只能采用兼容修复版或审阅完整恢复，禁止盲目降级。日志 `.codex-audit/{build-clean,smoke-clean,smoke-ubuntu,deploy,https-canary,identity-card-enabled,public-catalog}-0.1.20.log`。旧生产和手机原生未动。
+
+
+## 0.1.22 实际部署（2026-11-03 01:24）
+
+干净源码 `81a8d61c3828c6317f3de5de09dc679954da73b5` 已精确同步GitHub。21与22合为一次部署，21没有单独启用。99文件同SHA发布包在macOS/Ubuntu完成完整发布及冷恢复，新增外部伙伴真实归属/本人授权保持、第三个合成账户改密/全部退出/恢复后新密码与身份保持、旧access/refresh失效。目录 `/opt/olume-cloud/releases/0.1.22-81a8d61c3`，release.json SHA256 `3cc9cce70865df0fe9d9a6cb64b141c9f657537c5e60772da9fdd1e28efbf958`，sourceDirty=false。
+
+固定helper停服→冷备create/verify `cold-20261102T172437Z-6e19eba0285944e9a43a7c82ae3221c6`（8文件6069B）→activate-cloud→active/running，healthz200。公网独立密码/PKCE/profile/refresh/logout、WSS/移除设备撤会话、1MiB PUT/Range/HEAD/DELETE、SharedTask公开入口/CSP和能力声明、changes.head与分页cursor均通过。两个账户安全接口使用空正文均400，之后当前会话仍200；没有改变实际初始账户密码或撤销其所有会话，密码写行为仅在同SHA隔离演练验证。临时设备和媒体均清理。
+
+公网JWKS仅公钥、RS256名片与HS256登录分离及注销401通过；匿名V6的67个interfaceProfiles/revision2026-10-27T15:16:20.193Z、精确V5、ETag304/HEAD、当前客户端原parser/source及断网LKG恢复均通过。账户模型/凭据保持鉴权，模型/APNs仍未配置；TURN启用配置保持，未改生产coturn或配额。日志 `.codex-audit/{build-clean,smoke-clean,smoke-ubuntu,deploy,https-canary,identity-card-enabled,public-catalog}-0.1.22.log`。
+
+01:22:35官方GitHub API再次核验最新正式release/tag仍v121/727afb1ad6902176e2ec55254154b900c489a998。旧binary不兼容新群owner/外部伙伴状态，不能盲目降级；账户原地恢复拒绝当前密码凭据差异，空目录灾备须另核对快照后改密/停用/撤权。旧生产、手机原生未动，账户安全客户端入口及跨账户实际应用操作尚未验收。

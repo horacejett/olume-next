@@ -4,7 +4,9 @@
 
 `pnpm typecheck`全部通过，新增integration目录纳入标准root tsconfig；最后 `pnpm exec tsc --noEmit -p tsconfig.json`通过。全服务首轮84文件 **932通过/1失败**；服务策略未改，失败来自已有TTL70ms与idle80ms在25ms维护tick竞争，可能先得4408。单独使用正常idle窗口的到期fixture后 `pnpm exec vitest run services/device-link/service.test.ts --maxWorkers=2` **29/29通过**，原关闭码断言都保持。`pnpm exec vitest run --config apps/account-service/integration/account-security.config.ts` **10/10通过**，含真实PKCE/HTTP/WS、原地恢复拒绝回退、同版全冷恢复两项。29项与932有重叠，不能相加声称971条不同测试。A的固定原auth-client131项未改，不重复运行。
 
-根发布smoke新增第三个独立合成账户：改密后两个设备access/refresh拒绝、旧密码失败、新密码可登录；全部退出后仍用新密码重登；同版完整冷恢复保留新密码/身份且旧会话不复活。与21外部伙伴共享最终同SHA发布包，双平台/部署另记；21只完成本机clean包，不另做生产切换。未在实际服务器执行用户改密或全设备退出操作。
+根发布smoke新增第三个独立合成账户：改密后两个设备access/refresh拒绝、旧密码失败、新密码可登录；全部退出后仍用新密码重登；同版完整冷恢复保留新密码/身份且旧会话不复活。最终81a8d61c3828c6317f3de5de09dc679954da73b5的99文件干净包在macOS/Ubuntu全部通过，同时覆盖外部伙伴真实归属/权限的全冷恢复；01:24已部署。21只完成本机clean包，合入22统一验收和切换。
+
+公网PKCE/WSS/媒体/名片/公共目录及changes.head复验通过；两个账户安全接口收到空正文均400，随后原会话仍200。未在实际服务器执行用户改密或全设备退出操作；这些写行为证据来自同SHA隔离发布包。实际目录、manifest、冷备和边界见[部署记录](alicloud-deployment-2026-11-02.md#0122-实际部署2026-11-03-0124)。01:22:35再次核验正式release/tag仍v121/727afb1ad；没有引入未发布main。
 
 code-simplifier保留A证明/提交及纯恢复守卫小模块，无新依赖/框架。原地恢复不静默拼接凭据，空目录灾备边界如实保留；密码UI尚由A独立接续，不能把API部署当完整产品路径。
 
