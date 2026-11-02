@@ -170,3 +170,17 @@ PATH=/Users/horacejett/.cache/olume-next-tools/bin:/opt/homebrew/bin:$PATH \
 code-simplifier 复核：身份复验抽为单一 authenticatedPrincipal，心跳闭包管理单条连接，额度接口集中在 admission gate，取消/超时共用 deadline。未引入额外依赖、持久存储或供应商协议重写。只保留与本轮生命周期直接相关的抽象；config/asr/limits 未扩张。
 
 回退：回退本候选到 fa2227 仍保留已验收的独立名单与异步准入注销/取消修复，只移除本候选的外部账本接口、心跳及新增资源边界。生产语音仍应关闭。真实 ASR、手机/桌面原生应用、真实供应商采样/模型兼容、warmup、持久计费和跨平台打包仍为 blocked。
+
+### 相对根30/fa2227 的构造器行为差异（破坏性启用变化）
+
+| 输入与运行条件 | fa2227 / 根30名单补丁 | 本 transport 候选 |
+| --- | --- | --- |
+| `config` 缺省 | 构造成功，语音 disabled | 相同，无账本调用 |
+| 合法启用配置，非 loopback，无 `admission` | 可构造服务；根以有限个人名单约束测试/试点合同，不代表真实账本完成 | **在 createSpeechCloud 构造阶段直接抛错**，不是收到语音请求后才返回 503；宿主必须处理该异常 |
+| `allowLoopback:true`，但任一 URL 为 `asr.invalid` 或公共 HTTPS | flag 只影响 TLS/本机地址验证 | 仍属于非纯 loopback，缺 adapter 同样构造失败，即使 `.invalid` 永远不会实际访问 |
+| public、ASR、refiner 全部为 loopback，且显式允许 | 可构造本机合成服务 | 保留无 adapter 的测试例外，不代表具备账本 |
+| 非 loopback 且提供 adapter | 无该接口 | 构造可通过，但仍需真实持久实现与供应商验证；签名正确的 no-op 并不能证明实现了账本 |
+
+因此“config/asr/limits 字段未变”**不等于兼容原启用行为**。根30当前私有 reader 不能从 JSON 变出 `reserve/check/settle` 函数；不得直接取本候选替换 fa2227 后宣称原配置链无需改变。候选独立保留，根30冷备/发布只接已固定的名单与竞态补丁。
+
+实际接入门槛：根新增受控 adapter 注入位置；实现并验证可原子预留的持久额度账本、预留超时回收与崩溃恢复；真实模型网关接受 operationId 关联、输出权威计量并完成幂等对账；运维接入未结算状态与重试；完成真实身份/取消/撤权/冷启动的宿主测试，再在已获授权且有真实供应商凭据的环境验证协议兼容。当前专项只实现接口和生命周期，未实现这些后端，也未访问真实供应商。
