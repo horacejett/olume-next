@@ -1,0 +1,15 @@
+# 独立增量候选；不替换账户管理、备份或根管理规则。
+# wrapper/root CLI 副本/发布批准记录必须按专项报告安装，当前尚未安装。
+Cmnd_Alias OLUME_MARKET_READ = /usr/local/libexec/olume-market-admin pending, \
+    /usr/local/libexec/olume-market-admin inspect
+Cmnd_Alias OLUME_MARKET_WRITE = /usr/local/libexec/olume-market-admin approve, \
+    /usr/local/libexec/olume-market-admin reject, \
+    /usr/local/libexec/olume-market-admin list, \
+    /usr/local/libexec/olume-market-admin unlist, \
+    /usr/local/libexec/olume-market-admin revoke, \
+    /usr/local/libexec/olume-market-admin grant-submit, \
+    /usr/local/libexec/olume-market-admin revoke-submit
+Defaults!OLUME_MARKET_READ env_reset, secure_path="/usr/bin:/bin", !log_input, !log_stdin
+Defaults!OLUME_MARKET_WRITE env_reset, secure_path="/usr/bin:/bin", !log_input, !log_stdin
+olume-admin ALL=(olume) NOPASSWD: NOSETENV: NOLOG_INPUT: OLUME_MARKET_READ, OLUME_MARKET_WRITE
+# 不授予 root、通用解释器、任意路径、restore、服务启停或用户自报 actor。
