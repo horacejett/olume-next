@@ -4,7 +4,7 @@
 
 - 上游再核验：2026-11-03 00:10 CST，正式v0.1.121/727afb1ad6902176e2ec55254154b900c489a998、Apache-2.0不变，C完整来源链见 [群资料映射](companion-member-profile-2026-11-02.md)。群资料232c8ed83/3a9691cd7串行整合为6d2f7b324/6b90b1d08；TLS探针1b0acdb5e整合为f0a574234。
 - 群nickname/avatar、当前本人资格、原幂等回执、群与账户资料隔离、对象归属及所有历史群引用，沿原消费者和现有JSON事务适配。服务私有实现不可见，不称直接复制私有云；原profileEdit/ossPublicUpload43项、完整桌面manage/手机模块消费者保持。
-- 总控 `pnpm typecheck` 全通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test` **74文件805项通过**；原头像/上传 **2文件43项通过**。日志 `.codex-audit/{typecheck,test,member-profile-upstream}-0.1.18.log`。真实发布入口/完整冷恢复新增群昵称、头像URL与原字节断言，干净发布结果随后补记。
+- 总控 `pnpm typecheck` 全通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test` **74文件805项通过**；原头像/上传 **2文件43项通过**。日志 `.codex-audit/{typecheck,test,member-profile-upstream}-0.1.18.log`。真实发布入口/完整冷恢复新增群昵称、头像URL与原字节断言，99文件干净发布包同SHA在macOS/Ubuntu通过全恢复，00:29新机已启用并公网复验。
 - code-simplifier仅复核新模块/引用遍历，无额外架构改造。旧binary不理解群头像引用，回滚不能直接启动旧回收逻辑；须兼容修复版或完整隔离恢复。Electron/手机/真实图片选择仍未验。
 - TURN公网严格三传输已通过并正式启用ICE，具体来源、配额、工具散列及回退边界见部署台账。通过不等于任意NAT/手机远控完成。0.1.17已实际部署，不再记为待接入口；B额度中止后由总控完成入口/完整冷恢复。
 

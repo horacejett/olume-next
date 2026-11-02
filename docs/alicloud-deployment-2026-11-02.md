@@ -220,3 +220,12 @@ TLS第一正向exit0但20发15收、lost5，peer记录20唯一回显、无拒绝
 总控使用新短期凭据复跑独立公网peer全矩阵：UDP、TCP、TLS各正向→错密拒绝→恢复，六个正向阶段全部sent20/received20/lost0/dropped0；每阶段认证Allocate及Refresh(0)ACK各2，同socket STUN检查2次，nonce PUNCH、精确relay返回和20个唯一回显全部通过，TLS校验c.olume.cn主机名。结果publicRelayPoolVerified=true；只证明本次在批准地址/端口池上的独立公网链，不证明池中每个端口、任意NAT或手机可用。日志 `.codex-audit/turn-independent-public-tls-fixed-0.1.17.log`。
 
 探针finally首先关闭ICE；验收通过后总控使用固定helper正式configure-turn enabled，再领取UDP/TCP/TLS短期ICE，注销后旧JWT领取被拒绝，healthz200。最终ICE已开启，APNs/模型仍关闭。没有扩配额、放宽超时/20包标准、开放新端口或修改旧生产。回退仅固定configure-turn disabled停止新凭据发放；已经发放凭据仍按短有效期到期，不能宣称瞬时撤销所有TURN分配。手机原生仍明确暂缓，手机远控端到端验收未执行。
+
+
+## 0.1.18 实际部署（2026-11-03 00:29）
+
+干净源码 `b771c43322f38619449619311e8049dc9c23bfb7` 已精确同步GitHub，99文件同版发布包通过macOS/Ubuntu全发布演练，新增真实入口写群昵称/头像、完整冷恢复后的群投影与头像原字节检查。目录 `/opt/olume-cloud/releases/0.1.18-b771c4332`，release.json SHA256 `5758c7f3795c33b6da79006668f16851cfcc4c23f2646cd9f128d34450949117`。
+
+固定helper停服→冷备create/verify `cold-20261102T162930Z-c070787b03b14b7988547b8c6cb578b8`（8文件6069B，包含当前已启用TURN设置）→activate-cloud→active/running。公网账户/PKCE/WSS/共享任务声明/媒体复验通过，并核实groupMemberAvatar=1、独立RS256名片/HS256登录；新短ICE和注销拒绝再次通过，TURN保持启用。没有在实际账户创建演练群，群资料字节证据为同SHA隔离发布链，不冒称真实UI验收。
+
+首轮公网canary本地打包遗漏createRequire兼容banner，在ws装载时报错且未访问服务；按既有Node22及banner重打包后通过。部署和服务未因本地脚本错误回滚。旧生产、手机原生、模型/APNs配置均未改。
