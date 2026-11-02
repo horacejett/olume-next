@@ -1,0 +1,15 @@
+{
+  "baseCommit": "ca483c615ff14600b6dd1a1868ce4e4428ebd60f",
+  "serviceBeforeSha256": "8631c265b5958185a69e9d8974ae5ef027ecda535f695d330694f327afa2f747",
+  "serviceAfterSha256": "511de0376f71a9fa27de26da077064f9267f653fc8529e0f2866d6d2491f84d0",
+  "patchSha256": "8a70c5868b22d18441cf86481b808af1e028a9e7540971ca20bd309c2cd46726",
+  "rootWritten": false,
+  "packageBeforeVersion": "0.0.22",
+  "packageAfterVersion": "0.0.23",
+  "packagePatchSha256": "1b5f20e9f90671652e91a8953f340444a550ceab54037c8f81819e214129b823",
+  "initialBaseCommit": "0138012502f8d3477e9253ef4f393f2b5d414efb",
+  "operationsBeforeSha256": "393c186ddbf3f1e80decba0e973708f2b04b6e3e5b1f502fa28a321921fbf08a",
+  "operationsAfterSha256": "985ae20f0c0cab4485088420bea4acae525cb63192515f05d43c8046896fc1ed",
+  "restorePatchSha256": "72b78001673cd3470fd641160b18092cabb741105a7f8b4682fb3ad77a28c0c1",
+  "applyCheckCommit": "2f41c4cf8269604e2bb80a761aeb8d27f7877e83"
+}

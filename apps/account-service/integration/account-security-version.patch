@@ -1,0 +1,10 @@
+--- a/apps/account-service/package.json
++++ b/apps/account-service/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "@olume/account-service",
+-  "version": "0.0.22",
++  "version": "0.0.23",
+   "private": true,
+   "type": "module",
+   "license": "Apache-2.0",
