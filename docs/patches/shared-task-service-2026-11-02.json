@@ -1,0 +1,53 @@
+{
+  "rootHead": "277fbd9ed94ffa35faf866123f6cca3351db6308",
+  "fixtureCommit": "b5427020348665f3d3ff831c8ab5786b5c87acfd",
+  "upstreamCommit": "727afb1ad6902176e2ec55254154b900c489a998",
+  "patchSha256": "2254912139199c42e14760d73b9de65bb5a17b6dafa22b55ae391ba58fd39790",
+  "files": {
+    "services/device-link/index.ts": {
+      "beforeSha256": "9fc0c7653c4e91f2489ba5ac0a7b6de3f2859628d7d14a5d39d148accefff015",
+      "afterSha256": "efa70dcc5539adecac5df4e181779811c65ff955d5021eaffb78a0369bc75fb1"
+    },
+    "services/device-link/protocol.ts": {
+      "beforeSha256": "c255c6ec12ad36b6c4eec4a676bffd0e8332cb6a1b94a467d2c2a85424469ead",
+      "afterSha256": "ca2e8099afedfb8cf790a5fe505b037fe731924c56adc73b59048d507df6e6f0"
+    },
+    "services/device-link/media.ts": {
+      "beforeSha256": "c044650e575735ea35cbcae846cb3dcb46484fc657e2f1044217da0e7659d686",
+      "afterSha256": "367167351db64950e3fe40100aaf49bc48bb6040a3630c0ac5349abdc4c9069c"
+    },
+    "services/runtime.ts": {
+      "beforeSha256": "b6fae30455845b231e735b77cb3ffc08c492ebf986d923d690d780b783311b9b",
+      "afterSha256": "66bd8cc9fbb0a1f90d21fc12910941ed9d849dd6eb5f8745ef6e9ce4598da1a7"
+    },
+    "packages/device-link-relay/src/media.ts": {
+      "beforeSha256": "36e49c384fd4133b191e7ca75a92d21a9b2881f4767eddbba4dae72ac4dedbce",
+      "afterSha256": "a31a4b7154cb266c96b3d6c484ff8719916a193f55db216da5abe7440d58ea01"
+    },
+    "services/device-link/shared-task/fixture.ts": {
+      "beforeSha256": null,
+      "afterSha256": "c62d2e4786543e837a9f3066ebe1863a89b0836c01e62601c7ff33478a45357d"
+    },
+    "services/device-link/shared-task/integration.test.ts": {
+      "beforeSha256": null,
+      "afterSha256": "0238fe660b8388c53545d991ed372dde0d41feedd768693d577a2770239e418a"
+    },
+    "services/device-link/shared-task/runtime.test.ts": {
+      "beforeSha256": null,
+      "afterSha256": "b38103644a69e1201e9783cbc17916afa7dafe982ebd4d536c068786a6b71cfe"
+    }
+  },
+  "moduleFiles": {
+    "services/device-link/shared-task/store.test.ts": "9be3d0ebe6080673d8c0a862a9eb013297797a555cab87cc28b4b7c140fa766d",
+    "services/device-link/shared-task/page.ts": "ecc9dba34cfd0cd421eaef6880b555c0321ff3d3da16a6c3cec0b21ed861900e",
+    "services/device-link/shared-task/page.test.ts": "e2227213429ab49f253fc8815a880a062c22e30c68fc505ad88e8758b0bfcf70",
+    "services/device-link/shared-task/persistence.ts": "5c4246aa4059a24e32cb487641fb4506ba8624083315e2f7f59ec2e65d7f1ecc",
+    "services/device-link/shared-task/media.ts": "88cc2a60c7801df1f867875f81e52153f875c2596e31c682800eed8c9a49b514",
+    "services/device-link/shared-task/service.ts": "7cec65fcfa8dd7233b38c5e10ec9fb459c24ea1da3c340f1e72a28f820154545",
+    "services/device-link/shared-task/store.ts": "b6f35973f0b5135db4b69d1734c4fa03e4acc44b46c6ea10e1c96c6f34c5d380",
+    "packages/device-link-relay/olume/coexistence.test.ts": "a11345f9824f062b9ca27852416d99613f97228f2ef02a0fcb993a2cd83fcb92"
+  },
+  "moduleBaseSha256": {
+    "packages/device-link-relay/olume/coexistence.test.ts": "258eec41a954e4a41c56e5dab361a75e5a4027932b3d1fda98c9073276d40f5d"
+  }
+}

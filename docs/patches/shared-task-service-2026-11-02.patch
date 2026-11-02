@@ -1,0 +1,1568 @@
+diff --git a/services/device-link/index.ts b/services/device-link/index.ts
+--- a/services/device-link/index.ts
++++ b/services/device-link/index.ts
+@@ -17,6 +17,8 @@
+   PROVIDER_SHARE_RELAY_CAPABILITY,
+   PROVIDER_SHARE_DIRECT_SIGNAL_CAPABILITY,
+   parseProviderShareScope,
++  parseSharedTaskScope,
++  SHARED_TASK_RELAY_CAPABILITY,
+   type Envelope,
+   type PresenceSnapshot,
+   type RelayErrorCode,
+@@ -51,6 +53,10 @@
+ import { ProviderShareError } from "./provider-share-store.ts";
+ import { providerDirectRoute } from "./provider-direct.ts";
+ 
++import { SharedTaskService, SHARED_TASK_PATH, type SharedTaskConfiguration } from "./shared-task/service.ts";
++import { SharedTaskError } from "./shared-task/store.ts";
++import { SHARED_MEDIA_PREFIX, SHARED_MEDIA_QUERY } from "./shared-task/media.ts";
++
+ const PREFIX = "/api/device-link";
+ const MAX_QUEUE_BYTES = 8 * 1024 * 1024;
+ const MAX_TOTAL_QUEUE_BYTES = 64 * 1024 * 1024;
+@@ -58,6 +64,8 @@
+ export interface DeviceLinkOptions {
+   /** 显式配置 APNs 与账户会话校验后才开放 notify。 */
+   push?: DevicePushOptions;
++  /** 显式提供全部账户/锁适配及媒体配置后才开放任务scope。 */
++  sharedTasks?: SharedTaskConfiguration;
+   authenticate: CloudAuthenticate;
+   /** 最终投递只读同步复核；所有中继都必须提供，独立于分享和keyring。 */
+   isSessionActive: ProviderDelegationOptions["isSessionActive"];
+@@ -155,6 +163,7 @@
+     options.isSessionActive;
+   if (options.providerSharing && typeof isSharingSessionActive !== "function")
+     throw Error("分享中继需要同步会话核验器");
++  if (options.sharedTasks && !options.media) throw Error("共享任务需要专用媒体接线");
+   const directory = new DeviceDirectory(options.dataDirectory);
+   const sharing = options.providerSharing
+     ? new ProviderSharing(options.dataDirectory, options.providerSharing)
+@@ -192,6 +201,12 @@
+     perMessageDeflate: false,
+   });
+   let stopped = false;
++  const tasks = options.sharedTasks && options.media ? new SharedTaskService(
++    path.join(options.dataDirectory, "shared-task"), { ...options.sharedTasks,
++      isSessionActive: options.isSessionActive,
++      hostOnline: identity => { const peer = routes.get(deviceKey(identity)); return !!peer?.row && currentForDelivery(peer); },
++    }, options.media, authenticate,
++  ) : undefined;
+   let queuedBytes = 0;
+   let pendingUpgrades = 0;
+   let sweeping = false;
+@@ -244,13 +259,14 @@
+   function relayError(
+     connection: Connection,
+     code: RelayErrorCode,
+-    frame?: Pick<Envelope, "id" | "dst" | "providerShare">,
++    frame?: Pick<Envelope, "id" | "dst" | "providerShare" | "sharedTask">,
+   ): void {
+     send(connection, {
+       v: PROTOCOL_VERSION,
+       kind: "relay-error",
+       id: frame?.id,
+       ...(frame?.providerShare ? { providerShare: frame.providerShare } : {}),
++      ...(frame?.sharedTask ? { sharedTask: frame.sharedTask } : {}),
+       payload: {
+         code,
+         message: code,
+@@ -336,6 +352,10 @@
+     const key = deviceKey(connection.principal);
+     if (routes.get(key) === connection) {
+       routes.delete(key);
++      if (!stopped) {
++        try { tasks?.presenceChanged(); }
++        catch { console.warn("[device-link] 共享任务离线状态保存失败"); }
++      }
+       if (connection.row) {
+         // 心跳只更新内存；断线持久化最后活动时间，避免每次 ping 重写目录。
+         try {
+@@ -378,6 +398,8 @@
+       ? {
+           id: text(value.id) ? value.id : undefined,
+           dst: text(value.dst) ? value.dst : undefined,
++          ...(value.providerShare === undefined && parseSharedTaskScope(value.sharedTask)
++            ? { sharedTask: parseSharedTaskScope(value.sharedTask)! } : {}),
+           ...(value.sharedTask === undefined && parseProviderShareScope(value.providerShare)
+             ? { providerShare: parseProviderShareScope(value.providerShare)! } : {}),
+         }
+@@ -391,7 +413,7 @@
+       disconnect(connection, 4400, "protocol version mismatch");
+       return;
+     }
+-    const frame = parseFrame(value, !!sharing);
++    const frame = parseFrame(value, !!sharing, !!tasks);
+     if (!frame) {
+       relayError(connection, "BAD_REQUEST", reference);
+       return;
+@@ -426,6 +448,8 @@
+       connection.row = row;
+       // 先发布新路由，旧连接清理不能覆盖新元数据或广播过时的离线状态。
+       routes.set(key, connection);
++      try { tasks?.presenceChanged(); }
++      catch { console.warn("[device-link] 共享任务重连状态保存失败"); }
+       if (previous) disconnect(previous, 4409, "replaced");
+       send(connection, {
+         v: PROTOCOL_VERSION,
+@@ -436,12 +460,31 @@
+           userId: row.ownerId,
+           capabilities: [
+             ...(push ? [SERVER_CAPABILITY_NOTIFY] : []),
++            ...(tasks?.store.ready() ? [SHARED_TASK_RELAY_CAPABILITY] : []),
+             ...(sharing?.ready() ? [PROVIDER_SHARE_RELAY_CAPABILITY] : []),
+             ...(integratedDirect && sharing?.ready() ? [PROVIDER_SHARE_DIRECT_SIGNAL_CAPABILITY] : []),
+           ],
+         },
+       });
+       broadcast(row, true);
++    } else if (frame.sharedTask && tasks) {
++      const route = tasks.store.route(connection.principal, frame);
++      const destination = route && routes.get(deviceKey(route.destination));
++      if (!route || !destination || !(await current(destination))) {
++        relayError(connection, "DEVICE_OFFLINE", frame); return;
++      }
++      if (!(await current(connection))) return;
++      const fresh = tasks.store.route(connection.principal, frame);
++      if (!fresh || fresh.generation !== route.generation ||
++        !currentForDelivery(connection) || !currentForDelivery(destination)) {
++        relayError(connection, "DEVICE_OFFLINE", frame); return;
++      }
++      if (![connection, destination].every(peer => peer.row?.hello.capabilities?.includes(SHARED_TASK_RELAY_CAPABILITY))) {
++        relayError(connection, "VERSION_MISMATCH", frame); return;
++      }
++      // 任务作用域由成员关系授权，独立于同账号整机远控开关；客户端仍须校验具体任务操作。
++      if (!send(destination, { ...frame, src: connection.principal.deviceId, sharedTask: fresh.scope }))
++        relayError(connection, "DEVICE_OFFLINE", frame);
+     } else if (frame.providerShare && sharing) {
+       const route = shareRoute(connection.principal, frame);
+       const destination = route && routes.get(deviceKey(route.destination));
+@@ -609,6 +652,7 @@
+   }
+   const maintenance = setInterval(() => {
+     media?.maintain();
++    try { tasks?.maintain(); } catch { console.warn("[device-link] 共享任务维护失败，继续失败关闭"); }
+     try { sharing?.store.maintain(); } catch { console.warn("[device-link] 分享过期清理失败，接口仍按期限拒绝授权"); }
+     if (sweeping || stopped) return;
+     sweeping = true;
+@@ -645,6 +689,12 @@
+       response: ServerResponse,
+     ): Promise<boolean> {
+       const pathname = routePath(request);
++      if (tasks && pathname === "/shared-task/join") {
++        if (stopped || !tasks.store.ready()) { json(response, 503, { error: "SERVICE_UNAVAILABLE" }); return true; }
++        if (!["GET", "HEAD"].includes(request.method ?? "")) { json(response, 405, { error: "METHOD_NOT_ALLOWED" }); return true; }
++        response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": tasks.page.csp, "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" });
++        response.end(request.method === "HEAD" ? undefined : tasks.page.html); return true;
++      }
+       if (sharing && pathname === "/provider-share/join") {
+         if (stopped) {
+           json(response, 503, { error: "SERVICE_UNAVAILABLE" });
+@@ -675,7 +725,9 @@
+         return true;
+       }
+       if (media && pathname.startsWith(BLOB_PATH_PREFIX)) {
+-        await media.handleBlob(request, response);
++        const scoped = new URL(request.url!, "http://localhost").searchParams.has(SHARED_MEDIA_QUERY);
++        if (scoped && !tasks) { json(response, 403, { error: "FORBIDDEN" }); return true; }
++        await (scoped ? tasks!.media : media).handleBlob(request, response);
+         return true;
+       }
+       let principal: CloudPrincipal;
+@@ -689,7 +741,13 @@
+       }
+       try {
+         const delegationAction = providerDelegationAction(pathname);
+-        if (delegations && delegationAction && request.method === "POST") {
++        if (tasks && (pathname === SHARED_TASK_PATH || pathname.startsWith(SHARED_TASK_PATH + "/"))) {
++          const original = principal;
++          const input = request.method === "POST" ? await readBody(request, { maxBytes: 16 * 1024 }) : undefined;
++          principal = await authenticate(token);
++          if (deviceKey(principal) !== deviceKey(original) || principal.sessionId !== original.sessionId) throw Error("UNAUTHORIZED");
++          json(response, 200, tasks.execute(request.method ?? "GET", pathname, input, principal));
++        } else if (delegations && delegationAction && request.method === "POST") {
+           if (integratedDirect) sharing.assertReady();
+           const original = principal;
+           const input = await readBody(request);
+@@ -733,16 +791,19 @@
+         ) {
+           const input = await readBody(request);
+           if (!record(input)) throw new Error("BAD_REQUEST");
++          const scoped = input.sharedTaskId !== undefined || (typeof input.key === "string" && input.key.startsWith(SHARED_MEDIA_PREFIX));
++          if (scoped && !tasks) { json(response, 501, { error: "NOT_SUPPORTED" }); return true; }
++          const selected = scoped ? tasks!.media : media;
+           if (pathname.endsWith("/presign-put")) {
+-            json(response, 200, await media.presignPut(token, principal, input));
++            json(response, 200, await selected.presignPut(token, principal, input));
+           } else if (pathname.endsWith("/presign-get")) {
+             json(
+               response,
+               200,
+-              await media.presignGet(token, principal, input.key),
++              await selected.presignGet(token, principal, input.key),
+             );
+           } else {
+-            await media.delete(token, principal, input.key);
++            await selected.delete(token, principal, input.key);
+             json(response, 200, { deleted: true });
+           }
+         } else if (
+@@ -859,6 +920,8 @@
+           removing.add(key);
+           try {
+             // 先持久化分享撤权，再提交账户撤销；磁盘失败不能留下可在重启后复活的分享。
++            tasks?.store.removeDevice(principal, deviceId);
++            tasks?.media.maintain();
+             sharing?.store.revokeDevice({ ...principal, deviceId });
+             await options.revokeDeviceSessions(principal, deviceId);
+             delegations?.revokeDevice(principal, deviceId);
+@@ -881,6 +944,7 @@
+         }
+       } catch (error) {
+         if (
++          error instanceof SharedTaskError ||
+           error instanceof RelayError ||
+           error instanceof ProviderDelegationError || error instanceof ProviderShareError
+         ) {
+@@ -899,7 +963,7 @@
+         const invalid =
+           error instanceof SyntaxError ||
+           error instanceof URIError ||
+-          (error instanceof Error && error.message === "BAD_REQUEST");
++          (error instanceof Error && ["BAD_REQUEST", "INVALID_PARAMS"].includes(error.message));
+         const unauthorized =
+           error instanceof Error && error.message === "UNAUTHORIZED";
+         if (invalid) response.shouldKeepAlive = false;
+@@ -965,6 +1029,7 @@
+       clearInterval(maintenance);
+       delegations?.close();
+       sharing?.close();
++      await tasks?.close();
+       await media?.close();
+       await push?.close();
+       const pending = [...sockets].flatMap((connection) => [
+diff --git a/services/device-link/protocol.ts b/services/device-link/protocol.ts
+--- a/services/device-link/protocol.ts
++++ b/services/device-link/protocol.ts
+@@ -2,6 +2,7 @@
+   PROTOCOL_VERSION,
+   ROUTED_KINDS,
+   parseProviderShareScope,
++  parseSharedTaskScope,
+   type Envelope,
+   type HelloPayload,
+   type PresenceSetPayload,
+@@ -21,14 +22,25 @@
+ export function parseFrame(
+   value: unknown,
+   providerSharing = false,
++  sharedTasks = false,
+ ): Envelope | null {
+   if (!record(value) || value.v !== PROTOCOL_VERSION || !text(value.kind, 32))
+     return null;
+   if (value.id !== undefined && !text(value.id)) return null;
+   // 未实现跨账号授权时绝不能把 scoped 帧降格为同账号帧。
+   if (
+-    value.sharedTask !== undefined ||
++    (!sharedTasks && value.sharedTask !== undefined) ||
++    (value.sharedTask !== undefined && value.providerShare !== undefined) ||
+     (!providerSharing && value.providerShare !== undefined)
++  )
++    return null;
++  const sharedTask =
++    value.sharedTask === undefined
++      ? undefined
++      : parseSharedTaskScope(value.sharedTask);
++  if (
++    sharedTask === null ||
++    (sharedTask && !ROUTED_KINDS.has(value.kind as Envelope["kind"]))
+   )
+     return null;
+   const scope =
+@@ -54,6 +66,7 @@
+     ...(value.dst ? { dst: value.dst as string } : {}),
+     ...(value.payload !== undefined ? { payload: value.payload } : {}),
+     ...(scope ? { providerShare: scope } : {}),
++    ...(sharedTask ? { sharedTask } : {}),
+   };
+ }
+ export function parseHello(
+diff --git a/services/device-link/media.ts b/services/device-link/media.ts
+--- a/services/device-link/media.ts
++++ b/services/device-link/media.ts
+@@ -17,6 +17,8 @@
+ import { deviceKey, ownerKey } from "./directory.ts";
+ 
+ export interface AccountMediaOptions {
++  /** 作用域媒体在最终副作用及每块传输前同步复核；未配置时保留普通账户合同。 */
++  isCurrent?(token: string, principal: Readonly<CloudPrincipal>): boolean;
+   publicBaseUrl: string;
+   /** 仅本地合成验证允许回环 HTTP。 */
+   allowLoopback?: boolean;
+@@ -99,7 +101,7 @@
+ 
+   constructor(
+     private readonly directory: string,
+-    options: AccountMediaOptions,
++    private readonly options: AccountMediaOptions,
+     private readonly authenticate: CloudAuthenticate,
+   ) {
+     if (!path.isAbsolute(directory))
+@@ -171,6 +173,15 @@
+       throw forbidden();
+     return principal;
+   }
++  private assertCurrent(token: string, principal: CloudPrincipal): void {
++    if (this.stopped || principal.expiresAt <= this.now()) throw forbidden();
++    if (!this.options.isCurrent) return;
++    try {
++      if (this.options.isCurrent(token, principal) !== true) throw forbidden();
++    } catch {
++      throw forbidden();
++    }
++  }
+   private mint(
+     url: string,
+     ticket: Omit<Ticket, "expiresAt" | "started" | "committed">,
+@@ -212,6 +223,7 @@
+       used + input.size > this.maxTotalBytes
+     )
+       throw new RelayError("QUOTA_EXCEEDED", "media storage is full");
++    this.assertCurrent(token, principal);
+     const result = bucket.store.presignPut(input, this.origin);
+     const link = this.mint(result.putUrl, {
+       token,
+@@ -238,6 +250,7 @@
+       )
+     )
+       throw new RelayError("NOT_FOUND", "media object not found");
++    this.assertCurrent(token, principal);
+     const link = this.mint(result.getUrl, {
+       token,
+       principal,
+@@ -253,18 +266,27 @@
+     key: unknown,
+   ): Promise<void> {
+     const bucket = await this.bucket(identity);
+-    await this.current(token, identity);
++    const principal = await this.current(token, identity);
++    this.assertCurrent(token, principal);
+     if (typeof key !== "string")
+       throw new RelayError("BAD_REQUEST", "invalid key");
+     const existing = bucket.deleting.get(key);
+     if (existing) return existing;
+-    const deleting = this.remove(bucket, key).finally(() =>
+-      bucket.deleting.delete(key),
+-    );
++    const deleting = this.remove(
++      bucket,
++      key,
++      this.options.isCurrent
++        ? () => this.assertCurrent(token, principal)
++        : undefined,
++    ).finally(() => bucket.deleting.delete(key));
+     bucket.deleting.set(key, deleting);
+     return deleting;
+   }
+-  private async remove(bucket: Bucket, key: string): Promise<void> {
++  private async remove(
++    bucket: Bucket,
++    key: string,
++    assertCurrent?: () => void,
++  ): Promise<void> {
+     for (const [id, ticket] of this.tickets)
+       if (ticket.bucket === bucket && ticket.key === key)
+         this.tickets.delete(id);
+@@ -274,7 +296,8 @@
+     );
+     for (const transfer of active) this.cancel(transfer);
+     await Promise.all(active.map((transfer) => transfer.done));
+-    await bucket.store.delete(key);
++    assertCurrent?.();
++    await bucket.store.delete(key, assertCurrent);
+   }
+   private cancel(transfer: Transfer): void {
+     // 维护鉴权可能晚于传输完成；迟到结果不能撤回已经确认成功的对象。
+@@ -329,6 +352,7 @@
+           ))
+       )
+         throw new RelayError("CONFLICT", "media upload is already running");
++      this.assertCurrent(ticket.token, ticket.principal);
+       await this.runTransfer(ticket, request, response, url);
+     } catch (error) {
+       if (response.destroyed) return;
+@@ -377,7 +401,14 @@
+     const storeResponse =
+       ticket.op === "put" ? new ServerResponse(request) : response;
+     try {
+-      await ticket.bucket.store.handleBlobRequest(request, storeResponse, url);
++      await ticket.bucket.store.handleBlobRequest(
++        request,
++        storeResponse,
++        url,
++        this.options.isCurrent
++          ? () => this.assertCurrent(ticket.token, ticket.principal)
++          : undefined,
++      );
+       if (ticket.op === "put") {
+         try {
+           await this.current(ticket.token, ticket.principal);
+@@ -391,6 +422,7 @@
+         )
+           throw forbidden();
+         // 最终鉴权、提交标记和真实响应之间没有 await，停机只能取消尚未提交的传输。
++        this.assertCurrent(ticket.token, ticket.principal);
+         ticket.committed = true;
+         response.writeHead(storeResponse.statusCode, { "Content-Length": "0" });
+         response.end();
+diff --git a/services/runtime.ts b/services/runtime.ts
+--- a/services/runtime.ts
++++ b/services/runtime.ts
+@@ -18,6 +18,8 @@
+   config: ReturnType<typeof readConfig>;
+   /** 根/A显式提供既有RSA名片材料；缺省不启用分享，不改变登录签名配置。 */
+   identityCards?: IdentityCardKey;
++  /** 共享任务独立能力；默认关闭，不随keyring或环境配置自动启用。 */
++  sharedTasks?: boolean;
+   gateway: GatewayAdapter;
+   /** 由宿主显式提供的仓库外文件；缺省不启用 TURN。 */
+   turnConfigurationFile?: string;
+@@ -30,7 +32,7 @@
+ }
+ 
+ /** 同一实例锁、身份库与监听端口；模块保持自己的合同和存储边界。 */
+-export async function createCloudRuntime({ config, gateway, identityCards, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
++export async function createCloudRuntime({ config, gateway, identityCards, sharedTasks, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
+   const turn = readTurnConfiguration(turnConfigurationFile);
+   const push = readPushConfiguration(pushConfigurationFile);
+   const account = openFileStore(config.dataDirectory, config.storageKey, config);
+@@ -50,6 +52,14 @@
+       authenticate, region: config.region, dataDirectory: path.join(config.dataDirectory, 'device-link'),
+       isSessionActive: (identity) => sessions.isSessionActiveSync(identity),
+       revokeDeviceSessions: createCloudRevokeDeviceSessions(sessions),
++      sharedTasks: sharedTasks ? {
++        assertLocked: account.assertLocked,
++        readSubject: principal => sessions.readIdentityCardProfile(principal).subject,
++        readAccountStatus: identity => {
++          const state = readAuthorization(identity);
++          return state ? { active: state.active, generation: String(state.generation) } : null;
++        },
++      } : undefined,
+       providerSharing: cards ? {
+         available: cards.ready,
+         publicBaseUrl: config.publicUrl,
+diff --git a/packages/device-link-relay/src/media.ts b/packages/device-link-relay/src/media.ts
+--- a/packages/device-link-relay/src/media.ts
++++ b/packages/device-link-relay/src/media.ts
+@@ -162,14 +162,14 @@
+     return { getUrl: this.signedUrl(baseUrl, 'get', key, expiresAt), expiresAt: new Date(expiresAt).toISOString() };
+   }
+ 
+-  async delete(key: unknown): Promise<void> {
++  async delete(key: unknown, assertCurrent?: () => void): Promise<void> {
+     if (typeof key !== 'string' || !KEY_PATTERN.test(key)) throw new RelayError('BAD_REQUEST', 'invalid key');
+     this.reservations.delete(key);
+-    await this.removeObject(key);
++    await this.removeObject(key, assertCurrent);
+   }
+ 
+   /** 处理签名地址上的 PUT / GET / HEAD。签名、有效期或 key 不对一律 403,不区分原因。 */
+-  async handleBlobRequest(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
++  async handleBlobRequest(req: IncomingMessage, res: ServerResponse, url: URL, assertCurrent?: () => void): Promise<void> {
+     const key = decodeURIComponent(url.pathname.slice(BLOB_PATH_PREFIX.length));
+     const op = url.searchParams.get('op');
+     const exp = Number(url.searchParams.get('exp'));
+@@ -186,11 +186,11 @@
+     ) {
+       throw new RelayError('FORBIDDEN', 'invalid or expired media link');
+     }
+-    if (expectedOp === 'put') await this.receive(req, res, key);
+-    else await this.serve(req, res, key, method === 'HEAD');
+-  }
+-
+-  private async receive(req: IncomingMessage, res: ServerResponse, key: string): Promise<void> {
++    if (expectedOp === 'put') await this.receive(req, res, key, assertCurrent);
++    else await this.serve(req, res, key, method === 'HEAD', assertCurrent);
++  }
++
++  private async receive(req: IncomingMessage, res: ServerResponse, key: string, assertCurrent?: () => void): Promise<void> {
+     const reservation = this.reservations.get(key);
+     if (!reservation || reservation.expiresAt < this.now()) {
+       throw new RelayError('CONFLICT', 'media link was already used or has expired');
+@@ -205,6 +205,8 @@
+     let received = 0;
+     const limiter = new Transform({
+       transform(chunk: Buffer, _encoding, callback) {
++        // OLUME边界适配：每个输入块仍须属于当前有效的任务成员。
++        try { assertCurrent?.(); } catch { callback(new RelayError('FORBIDDEN', 'media authority changed')); return; }
+         received += chunk.length;
+         if (received > reservation.size) {
+           callback(new RelayError('PAYLOAD_TOO_LARGE', 'upload is larger than the presigned size'));
+@@ -234,8 +236,9 @@
+     res.end();
+   }
+ 
+-  private async serve(req: IncomingMessage, res: ServerResponse, key: string, headOnly: boolean): Promise<void> {
++  private async serve(req: IncomingMessage, res: ServerResponse, key: string, headOnly: boolean, assertCurrent?: () => void): Promise<void> {
+     const meta = await this.readMeta(key);
++    assertCurrent?.();
+     if (!meta) throw new RelayError('NOT_FOUND', 'media object not found');
+     const range = parseRange(req.headers.range, meta.size);
+     if (range === 'unsatisfiable') {
+@@ -257,7 +260,14 @@
+       res.end();
+       return;
+     }
+-    await pipeline(createReadStream(this.dataPath(key), { start, end }), res);
++    const stream = createReadStream(this.dataPath(key), { start, end });
++    // OLUME边界适配：保持原Range与对象格式，在数据离开进程前同步复核。
++    if (assertCurrent) {
++      const guard = new Transform({ transform(chunk: Buffer, _encoding, callback) {
++        try { assertCurrent(); callback(null, chunk); } catch { callback(new RelayError('FORBIDDEN', 'media authority changed')); }
++      } });
++      await pipeline(stream, guard, res);
++    } else await pipeline(stream, res);
+   }
+ 
+   private expireReservations(): void {
+@@ -310,17 +320,18 @@
+     }
+   }
+ 
+-  private removeObject(key: string): Promise<void> {
++  private removeObject(key: string, assertCurrent?: () => void): Promise<void> {
+     const pending = this.removals.get(key);
+     if (pending) return pending;
+     // DELETE 与过期清理共用同一次删除，不能各自减掉同一份 meta.size。
+-    const removing = this.removeObjectOnce(key).finally(() => { this.removals.delete(key); });
++    const removing = this.removeObjectOnce(key, assertCurrent).finally(() => { this.removals.delete(key); });
+     this.removals.set(key, removing);
+     return removing;
+   }
+ 
+-  private async removeObjectOnce(key: string): Promise<void> {
++  private async removeObjectOnce(key: string, assertCurrent?: () => void): Promise<void> {
+     const meta = await this.readMeta(key);
++    assertCurrent?.();
+     await rm(this.dataPath(key), { force: true }).catch(() => undefined);
+     await rm(this.metaPath(key), { force: true }).catch(() => undefined);
+     if (meta) this.usedBytes = Math.max(0, this.usedBytes - meta.size);
+diff --git a/services/device-link/shared-task/fixture.ts b/services/device-link/shared-task/fixture.ts
+new file mode 100644
+--- /dev/null
++++ b/services/device-link/shared-task/fixture.ts
+@@ -0,0 +1,213 @@
++import { afterEach, expect, vi } from "vitest";
++import { createServer } from "node:http";
++import { once } from "node:events";
++import { mkdtemp, rm } from "node:fs/promises";
++import path from "node:path";
++import { tmpdir } from "node:os";
++import WebSocket from "ws";
++import type { CloudPrincipal } from "../../cloud-contract.ts";
++import type { Envelope } from "../../../packages/device-link-protocol/src/index.ts";
++import { createSharedTaskApi } from "../../../packages/device-link/src/sharedTaskApi.ts";
++import { createDeviceLinkService } from "../index.ts";
++const closes: (() => Promise<unknown>)[] = [];
++afterEach(async () => {
++  vi.restoreAllMocks();
++  for (const close of closes.splice(0).reverse()) await close();
++});
++export async function sharedTaskFixture(enabled = true) {
++  const directory = await mkdtemp(path.join(tmpdir(), "olume-task-wire-"));
++  closes.push(() => rm(directory, { recursive: true, force: true }));
++  let now = Date.now(),
++    locked = true;
++  const sessions = new Map<string, CloudPrincipal>(),
++    accounts = new Map<string, { active: boolean; generation: string }>();
++  const actor = (ownerId: string, deviceId = ownerId + "-desktop") => {
++    const value: CloudPrincipal = {
++      ownerId,
++      deviceId,
++      region: "global",
++      sessionId: ownerId + ":" + deviceId,
++      expiresAt: Date.now() + 3_600_000,
++    };
++    sessions.set(value.sessionId, value);
++    accounts.set(
++      ownerId,
++      accounts.get(ownerId) ?? { active: true, generation: "1" },
++    );
++    return value;
++  };
++  const host = actor("host"),
++    guest = actor("guest"),
++    outsider = actor("outsider");
++  const isSessionActive = (
++    who: Pick<CloudPrincipal, "ownerId" | "region" | "deviceId" | "sessionId">,
++  ) => {
++    const saved = sessions.get(who.sessionId);
++    return (
++      !!saved &&
++      accounts.get(saved.ownerId)?.active === true &&
++      saved.ownerId === who.ownerId &&
++      saved.region === who.region &&
++      saved.deviceId === who.deviceId &&
++      saved.expiresAt > Date.now()
++    );
++  };
++  const authenticate = vi.fn(async (token: string) => {
++    const principal = sessions.get(token);
++    if (!principal || !isSessionActive(principal)) throw Error("UNAUTHORIZED");
++    return { ...principal };
++  });
++  let service: ReturnType<typeof createDeviceLinkService>;
++  const server = createServer((request, response) => {
++    void service.handleHttp(request, response).then((handled) => {
++      if (!handled) {
++        response.writeHead(404);
++        response.end();
++      }
++    });
++  });
++  server.on("upgrade", (request, socket, head) => {
++    void service.handleUpgrade(request, socket, head);
++  });
++  server.listen(0, "127.0.0.1");
++  await once(server, "listening");
++  const address = server.address();
++  if (!address || typeof address === "string") throw Error("合成端口无效");
++  const base = "http://127.0.0.1:" + address.port;
++  const options = {
++    authenticate,
++    isSessionActive,
++    dataDirectory: directory,
++    region: "global" as const,
++    maintenanceIntervalMs: 60_000,
++    revokeDeviceSessions: async (who: CloudPrincipal, deviceId: string) => {
++      for (const [id, saved] of sessions)
++        if (saved.ownerId === who.ownerId && saved.deviceId === deviceId)
++          sessions.delete(id);
++    },
++    media: {
++      publicBaseUrl: base,
++      allowLoopback: true,
++      maxObjectBytes: 1024 * 1024,
++      maxOwnerBytes: 2 * 1024 * 1024,
++      maxTotalBytes: 4 * 1024 * 1024,
++    },
++    ...(enabled
++      ? {
++          sharedTasks: {
++            assertLocked() {
++              if (!locked) throw Error("合成锁已释放");
++            },
++            readSubject: (who: CloudPrincipal) => "membership-" + who.ownerId,
++            readAccountStatus: (
++              who: Pick<CloudPrincipal, "ownerId" | "region">,
++            ) =>
++              who.region === "global"
++                ? (accounts.get(who.ownerId) ?? null)
++                : null,
++            now: () => now,
++          },
++        }
++      : {}),
++  };
++  service = createDeviceLinkService(options);
++  closes.push(async () => {
++    await service.close();
++    server.closeAllConnections();
++    await new Promise<void>((resolve) => server.close(() => resolve()));
++  });
++  const raw = (
++    who: CloudPrincipal,
++    route: string,
++    body?: unknown,
++    method = body === undefined ? "GET" : "POST",
++  ) =>
++    fetch(base + route, {
++      method,
++      headers: {
++        Authorization: "Bearer " + who.sessionId,
++        "Content-Type": "application/json",
++      },
++      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
++      signal: AbortSignal.timeout(5000),
++    });
++  const api = (who: CloudPrincipal) =>
++    createSharedTaskApi({
++      captureScope: () => ({ isCurrent: () => true }),
++      request: async (route, input) => {
++        const response = await raw(who, route, input.body, input.method),
++          body: unknown = await response.json();
++        if (!response.ok) throw Error(JSON.stringify(body));
++        return body;
++      },
++    });
++  const connect = async (who: CloudPrincipal, capable = true) => {
++    const ws = new WebSocket(
++      base.replace("http:", "ws:") + "/api/device-link/ws",
++      { headers: { Authorization: "Bearer " + who.sessionId } },
++    );
++    const frames: Envelope[] = [],
++      closed: number[] = [];
++    ws.on("message", (bytes) => frames.push(JSON.parse(bytes.toString())));
++    ws.on("close", (code) => closed.push(code));
++    await once(ws, "open");
++    ws.send(
++      JSON.stringify({
++        v: 1,
++        kind: "hello",
++        payload: {
++          deviceName: who.deviceId,
++          platform: "darwin",
++          appVersion: "synthetic",
++          remoteControlEnabled: false,
++          busy: false,
++          capabilities: capable ? ["shared-task-v2"] : [],
++        },
++      }),
++    );
++    await vi.waitFor(() =>
++      expect(frames.some((frame) => frame.kind === "hello-ack")).toBe(true),
++    );
++    return {
++      ws,
++      frames,
++      closed,
++      send(frame: Envelope) {
++        ws.send(JSON.stringify(frame));
++      },
++    };
++  };
++  const join = async () => {
++    const connection = await connect(host);
++    const task = await api(host).create("local-session", "共同任务"),
++      invite = await api(host).invite(task.sharedTaskId),
++      member = await api(guest).join(invite.invitation, "访客");
++    return { ...task, invite, member, connection };
++  };
++  return {
++    directory,
++    base,
++    options,
++    authenticate,
++    sessions,
++    accounts,
++    host,
++    guest,
++    outsider,
++    actor,
++    raw,
++    api,
++    connect,
++    join,
++    advance(ms: number) {
++      now += ms;
++    },
++    unlock() {
++      locked = false;
++    },
++    async restart() {
++      await service.close();
++      service = createDeviceLinkService(options);
++    },
++  };
++}
+diff --git a/services/device-link/shared-task/integration.test.ts b/services/device-link/shared-task/integration.test.ts
+new file mode 100644
+--- /dev/null
++++ b/services/device-link/shared-task/integration.test.ts
+@@ -0,0 +1,580 @@
++import { describe, expect, it, vi } from "vitest";
++import { once } from "node:events";
++import { createHash } from "node:crypto";
++import { request as httpRequest } from "node:http";
++import { readdir } from "node:fs/promises";
++import path from "node:path";
++import WebSocket from "ws";
++import { DeviceLinkClient } from "../../../packages/device-link/src/client.ts";
++import { sharedTaskHostPeer } from "../../../packages/device-link/src/sharedTaskPeer.ts";
++import type { InvokePayload } from "../../../packages/device-link/src/protocol.ts";
++import { MediaStore } from "../../../packages/device-link-relay/src/media.ts";
++import { sharedTaskFixture } from "./fixture.ts";
++import type { Envelope } from "../../../packages/device-link-protocol/src/index.ts";
++interface PutLink {
++  key: string;
++  putUrl: string;
++}
++interface GetLink {
++  getUrl: string;
++}
++const media = "/api/device-link/media";
++const shared = "/api/device-link/shared-tasks";
++describe("SharedTask真实HTTP/WS/附件", () => {
++  it("Given 删除已进入字节内核后注销，Then 最终删除拒绝且文件保留", async () => {
++    const f = await sharedTaskFixture(),
++      task = await f.join();
++    const put = (await (
++      await f.raw(f.guest, media + "/presign-put", {
++        sharedTaskId: task.sharedTaskId,
++        size: 5,
++        ext: "txt",
++        contentType: "text/plain",
++      })
++    ).json()) as PutLink;
++    await fetch(put.putUrl, { method: "PUT", body: "hello" });
++    const original = MediaStore.prototype.delete;
++    const deleting = vi
++      .spyOn(MediaStore.prototype, "delete")
++      .mockImplementation(async function (
++        this: MediaStore,
++        key,
++        assertCurrent,
++      ) {
++        if (assertCurrent) f.sessions.delete(f.guest.sessionId);
++        return original.call(this, key, assertCurrent);
++      });
++    try {
++      expect(
++        (await f.raw(f.guest, media, { key: put.key }, "DELETE")).status,
++      ).toBe(403);
++    } finally {
++      deleting.mockRestore();
++    }
++    const get = (await (
++      await f.raw(f.host, media + "/presign-get", { key: put.key })
++    ).json()) as GetLink;
++    expect(await (await fetch(get.getUrl)).text()).toBe("hello");
++  });
++
++  it("Given 固定原DeviceLinkClient，Then 共享peer的可靠分片/ACK保持独立且执行一次", async () => {
++    const f = await sharedTaskFixture(),
++      task = await f.join();
++    let executions = 0;
++    const clients: DeviceLinkClient[] = [],
++      sockets: WebSocket[] = [];
++    const connect = (who: typeof f.host) => {
++      const client = new DeviceLinkClient({
++        getWsUrl: () => f.base.replace("http:", "ws:") + "/api/device-link/ws",
++        getToken: async () => who.sessionId,
++        getHello: () => ({
++          deviceName: who.deviceId,
++          platform: "darwin",
++          appVersion: "test",
++          remoteControlEnabled: false,
++          busy: false,
++          capabilities: ["shared-task-v2"],
++        }),
++        createWebSocket: (url, headers) => {
++          const socket = new WebSocket(url, { headers });
++          sockets.push(socket);
++          return socket;
++        },
++        timing: {
++          reconnectBaseMs: 30,
++          reconnectMaxMs: 100,
++          requestTimeoutMs: 4000,
++          pingIntervalMs: 1000,
++          transportRetryIntervalMs: 100,
++        },
++        logger: { debug() {}, info() {}, warn() {}, error() {} },
++      });
++      clients.push(client);
++      client.onFrame((frame) => {
++        if (!frame.src || !frame.id) return;
++        if (frame.kind === "link-open")
++          client.sendLinkAccept(frame.src, frame.id, {
++            appVersion: "test",
++            allowlistHash: "synthetic-task",
++          });
++        if (frame.kind === "invoke") {
++          executions++;
++          client.sendInvokeResult(frame.src, frame.id, {
++            ok: true,
++            result: (frame.payload as InvokePayload).args,
++          });
++        }
++      });
++      client.start();
++      return client;
++    };
++    try {
++      const host = connect(f.host),
++        guest = connect(f.guest);
++      await vi.waitFor(() =>
++        expect([host.getStatus(), guest.getStatus()]).toEqual([
++          "online",
++          "online",
++        ]),
++      );
++      const target = sharedTaskHostPeer(task.sharedTaskId, f.host.deviceId);
++      await guest.openLink(target, {
++        controllerName: "合成访客",
++        protocolVersion: 1,
++        appVersion: "test",
++      });
++      const payload = "任务分片".repeat(95_000);
++      const reply = await guest.invoke(target, {
++        channel: "local-db:messages:list",
++        args: [payload],
++      });
++      expect(reply.ok).toBe(true);
++      if (!reply.ok) throw Error("原客户端未收到成功回执");
++      const args = reply.result as unknown[];
++      const digest = (value: string) =>
++        createHash("sha256").update(value).digest("hex");
++      expect(typeof args[0]).toBe("string");
++      expect(digest(args[0] as string)).toBe(digest(payload));
++      // 原客户端对历史读取自动附加内容引用协商，不改变任务内容。
++      expect(args[1]).toEqual({ messageBodies: { known: [], version: 1 } });
++      expect(executions).toBe(1);
++      await f.api(f.host).remove(task.sharedTaskId, task.member.memberId);
++      await expect(
++        guest.invoke(target, { channel: "local-db:messages:list", args: [] }),
++      ).rejects.toThrow();
++      expect(executions).toBe(1);
++    } finally {
++      for (const client of clients) client.stop();
++      for (const socket of sockets) socket.terminate();
++    }
++  });
++  it("Given 下载进入字节内核后会话撤销，Then metadata await后的同步检查阻止响应", async () => {
++    const f = await sharedTaskFixture(),
++      task = await f.join();
++    const put = (await (
++      await f.raw(f.guest, media + "/presign-put", {
++        sharedTaskId: task.sharedTaskId,
++        size: 5,
++        ext: "txt",
++        contentType: "text/plain",
++      })
++    ).json()) as PutLink;
++    await fetch(put.putUrl, { method: "PUT", body: "hello" });
++    const get = (await (
++      await f.raw(f.guest, media + "/presign-get", { key: put.key })
++    ).json()) as GetLink;
++    const original = MediaStore.prototype.handleBlobRequest;
++    vi.spyOn(MediaStore.prototype, "handleBlobRequest").mockImplementation(
++      async function (this: MediaStore, request, response, url, assertCurrent) {
++        f.sessions.delete(f.guest.sessionId);
++        return original.call(this, request, response, url, assertCurrent);
++      },
++    );
++    const response = await fetch(get.getUrl);
++    expect(response.status).toBe(403);
++    expect(await response.text()).not.toBe("hello");
++  });
++
++  it("Given 未显式配置，Then 不广告capability、不开放API或共享媒体兜底", async () => {
++    const f = await sharedTaskFixture(false),
++      peer = await f.connect(f.host);
++    expect(
++      peer.frames.find((frame) => frame.kind === "hello-ack")?.payload,
++    ).not.toMatchObject({
++      capabilities: expect.arrayContaining(["shared-task-v2"]),
++    });
++    expect((await f.raw(f.host, shared)).status).toBe(501);
++    expect(
++      (
++        await f.raw(f.host, media + "/presign-put", {
++          sharedTaskId: "task",
++          size: 2,
++          ext: "txt",
++          contentType: "text/plain",
++        })
++      ).status,
++    ).toBe(501);
++    expect((await fetch(f.base + "/shared-task/join")).status).toBe(404);
++  });
++  it("Given 原API消费者，Then 创建/分享/目录/移除/重启均使用公开membership身份", async () => {
++    const f = await sharedTaskFixture(),
++      task = await f.join();
++    expect(task.connection.frames[0]?.payload).toMatchObject({
++      capabilities: expect.arrayContaining(["shared-task-v2"]),
++    });
++    expect((await f.api(f.guest).get(task.sharedTaskId)).ownerAccountId).toBe(
++      "membership-host",
++    );
++    expect(await f.api(f.outsider).list()).toEqual([]);
++    await f.restart();
++    await f.connect(f.host);
++    expect(
++      (await f.api(f.guest).list()).map((item) => item.sharedTaskId),
++    ).toEqual([task.sharedTaskId]);
++    await f.api(f.host).remove(task.sharedTaskId, task.member.memberId);
++    await expect(f.api(f.guest).get(task.sharedTaskId)).rejects.toThrow(
++      "NOT_FOUND",
++    );
++    await f.api(f.host).close(task.sharedTaskId);
++    expect((await f.api(f.host).get(task.sharedTaskId)).status).toBe("closed");
++  });
++  it("Given scoped双向帧，Then 重写来源且不依赖整机开关、跨scope不降级", async () => {
++    const f = await sharedTaskFixture(),
++      task = await f.join(),
++      guest = await f.connect(f.guest);
++    guest.send({
++      v: 1,
++      kind: "invoke",
++      id: "request",
++      src: "forged",
++      dst: f.host.deviceId,
++      sharedTask: {
++        sharedTaskId: task.sharedTaskId,
++        target: { role: "host" },
++        source: { role: "host" },
++      },
++      payload: { channel: "local-db:sessions:get", args: ["local-session"] },
++    });
++    await vi.waitFor(() =>
++      expect(
++        task.connection.frames.some((frame) => frame.id === "request"),
++      ).toBe(true),
++    );
++    expect(
++      task.connection.frames.find((frame) => frame.id === "request"),
++    ).toMatchObject({
++      src: f.guest.deviceId,
++      sharedTask: { source: { role: "guest", memberId: task.member.memberId } },
++    });
++    task.connection.send({
++      v: 1,
++      kind: "invoke-result",
++      id: "reply",
++      dst: f.guest.deviceId,
++      sharedTask: {
++        sharedTaskId: task.sharedTaskId,
++        target: { role: "guest", memberId: task.member.memberId },
++      },
++      payload: { ok: true },
++    });
++    await vi.waitFor(() =>
++      expect(guest.frames.some((frame) => frame.id === "reply")).toBe(true),
++    );
++    guest.send({
++      v: 1,
++      kind: "invoke",
++      id: "unscoped",
++      dst: f.host.deviceId,
++      payload: {},
++    });
++    guest.send({
++      v: 1,
++      kind: "invoke",
++      id: "mixed",
++      dst: f.host.deviceId,
++      sharedTask: { sharedTaskId: task.sharedTaskId, target: { role: "host" } },
++      providerShare: { shareId: "other", target: { role: "host" } },
++      payload: {},
++    });
++    await vi.waitFor(() =>
++      expect(
++        guest.frames.some(
++          (frame) => frame.id === "mixed" && frame.kind === "relay-error",
++        ),
++      ).toBe(true),
++    );
++    expect(
++      task.connection.frames.some((frame) =>
++        ["unscoped", "mixed"].includes(frame.id ?? ""),
++      ),
++    ).toBe(false);
++  });
++  it("Given 目的缺少新能力，Then 明确拒绝不会回退普通远控", async () => {
++    const f = await sharedTaskFixture(),
++      task = await f.join(),
++      guest = await f.connect(f.guest, false);
++    guest.send({
++      v: 1,
++      kind: "invoke",
++      id: "old",
++      dst: f.host.deviceId,
++      sharedTask: { sharedTaskId: task.sharedTaskId, target: { role: "host" } },
++      payload: {},
++    });
++    await vi.waitFor(() =>
++      expect(
++        guest.frames.find((frame) => frame.id === "old")?.payload,
++      ).toMatchObject({ code: "VERSION_MISMATCH" }),
++    );
++    expect(task.connection.frames.some((frame) => frame.id === "old")).toBe(
++      false,
++    );
++  });
++  it.each(["host-to-guest", "guest-to-host"] as const)(
++    "Given %s最终await期间目的注销，Then 不投递迟到帧",
++    async (direction) => {
++      const f = await sharedTaskFixture(),
++        task = await f.join(),
++        guest = await f.connect(f.guest);
++      const toHost = direction === "guest-to-host",
++        sender = toHost ? guest : task.connection,
++        receiver = toHost ? task.connection : guest;
++      const source = toHost ? f.guest : f.host,
++        target = toHost ? f.host : f.guest,
++        original = f.authenticate.getMockImplementation()!;
++      let release!: () => void,
++        reached!: () => void,
++        count = 0;
++      const blocked = new Promise<void>((resolve) => {
++          release = resolve;
++        }),
++        entered = new Promise<void>((resolve) => {
++          reached = resolve;
++        });
++      f.authenticate.mockImplementation(async (token) => {
++        const principal = await original(token);
++        if (token === source.sessionId && ++count === 2) {
++          reached();
++          await blocked;
++        }
++        return principal;
++      });
++      sender.send({
++        v: 1,
++        kind: toHost ? "invoke" : "invoke-result",
++        id: "late",
++        dst: target.deviceId,
++        sharedTask: {
++          sharedTaskId: task.sharedTaskId,
++          target: toHost
++            ? { role: "host" }
++            : { role: "guest", memberId: task.member.memberId },
++        },
++        payload: {},
++      });
++      await entered;
++      f.sessions.delete(target.sessionId);
++      release();
++      sender.send({ v: 1, kind: "ping", id: "barrier" });
++      await vi.waitFor(() =>
++        expect(
++          sender.frames.some(
++            (frame) => frame.id === "barrier" && frame.kind === "pong",
++          ),
++        ).toBe(true),
++      );
++      expect(receiver.frames.some((frame) => frame.id === "late")).toBe(false);
++      expect(
++        sender.frames.find((frame) => frame.id === "late")?.payload,
++      ).toMatchObject({ code: "DEVICE_OFFLINE" });
++    },
++  );
++  it("Given 成员移除提交于转发等待，Then 当前帧和之后帧均不可达", async () => {
++    const f = await sharedTaskFixture(),
++      task = await f.join(),
++      guest = await f.connect(f.guest),
++      original = f.authenticate.getMockImplementation()!;
++    let release!: () => void,
++      reached!: () => void,
++      count = 0;
++    const blocked = new Promise<void>((resolve) => {
++        release = resolve;
++      }),
++      entered = new Promise<void>((resolve) => {
++        reached = resolve;
++      });
++    f.authenticate.mockImplementation(async (token) => {
++      const principal = await original(token);
++      if (token === f.guest.sessionId && ++count === 2) {
++        reached();
++        await blocked;
++      }
++      return principal;
++    });
++    const frame: Envelope = {
++      v: 1,
++      kind: "invoke",
++      id: "removed",
++      dst: f.host.deviceId,
++      sharedTask: { sharedTaskId: task.sharedTaskId, target: { role: "host" } },
++      payload: {},
++    };
++    guest.send(frame);
++    await entered;
++    await f.api(f.host).remove(task.sharedTaskId, task.member.memberId);
++    release();
++    await vi.waitFor(() =>
++      expect(
++        guest.frames.some(
++          (item) => item.id === "removed" && item.kind === "relay-error",
++        ),
++      ).toBe(true),
++    );
++    expect(task.connection.frames.some((item) => item.id === "removed")).toBe(
++      false,
++    );
++  });
++  it("Given 附件由访客上传，Then 房主/当前成员能读取，其他任务/账户与普通桶不能读取", async () => {
++    const f = await sharedTaskFixture(),
++      task = await f.join();
++    const putResponse = await f.raw(f.guest, media + "/presign-put", {
++      sharedTaskId: task.sharedTaskId,
++      size: 5,
++      ext: "txt",
++      contentType: "text/plain",
++    });
++    expect(putResponse.status).toBe(200);
++    const put = (await putResponse.json()) as PutLink;
++    expect(put.key).toMatch(
++      new RegExp(
++        "^cindy/device-link/shared-task/" +
++          task.sharedTaskId +
++          "/membership-guest/",
++      ),
++    );
++    expect(
++      (await fetch(put.putUrl, { method: "PUT", body: "hello" })).status,
++    ).toBe(200);
++    const response = await f.raw(f.host, media + "/presign-get", {
++      key: put.key,
++    });
++    expect(response.status).toBe(200);
++    const get = (await response.json()) as GetLink;
++    expect(await (await fetch(get.getUrl)).text()).toBe("hello");
++    const range = await fetch(get.getUrl, { headers: { Range: "bytes=1-3" } });
++    expect(range.status).toBe(206);
++    expect(await range.text()).toBe("ell");
++    expect(
++      (await f.raw(f.outsider, media + "/presign-get", { key: put.key }))
++        .status,
++    ).toBe(404);
++    expect(
++      (
++        await f.raw(f.host, media + "/presign-get", {
++          key: put.key.split("/").at(-1),
++        })
++      ).status,
++    ).toBe(404);
++    expect(
++      (
++        await f.raw(f.host, media + "/presign-get", {
++          key: put.key.replace(task.sharedTaskId, "other"),
++        })
++      ).status,
++    ).toBe(404);
++    const bare = new URL(get.getUrl);
++    bare.searchParams.delete("sharedTaskMedia");
++    expect((await fetch(bare)).status).toBe(403);
++  });
++  it.each(["leave", "close", "session"] as const)(
++    "Given 已签附件票据后%s，Then 上传和下载票据均失效",
++    async (revoke) => {
++      const f = await sharedTaskFixture(),
++        task = await f.join();
++      const input = {
++        sharedTaskId: task.sharedTaskId,
++        size: 5,
++        ext: "txt",
++        contentType: "text/plain",
++      };
++      const uploaded = (await (
++        await f.raw(f.guest, media + "/presign-put", input)
++      ).json()) as PutLink;
++      await fetch(uploaded.putUrl, { method: "PUT", body: "hello" });
++      const get = (await (
++        await f.raw(f.guest, media + "/presign-get", { key: uploaded.key })
++      ).json()) as GetLink;
++      const pending = (await (
++        await f.raw(f.guest, media + "/presign-put", input)
++      ).json()) as PutLink;
++      if (revoke === "leave") await f.api(f.guest).leave(task.sharedTaskId);
++      else if (revoke === "close") await f.api(f.host).close(task.sharedTaskId);
++      else f.sessions.delete(f.guest.sessionId);
++      expect((await fetch(get.getUrl)).status).toBe(403);
++      expect(
++        (await fetch(pending.putUrl, { method: "PUT", body: "hello" })).status,
++      ).toBe(403);
++    },
++  );
++  it("Given 上传中退出，Then 取消流并清理临时字节，不能提交成功对象", async () => {
++    const f = await sharedTaskFixture(),
++      task = await f.join();
++    const put = (await (
++      await f.raw(f.guest, media + "/presign-put", {
++        sharedTaskId: task.sharedTaskId,
++        size: 1000,
++        ext: "txt",
++        contentType: "text/plain",
++      })
++    ).json()) as PutLink;
++    const req = httpRequest(put.putUrl, { method: "PUT" });
++    req.on("error", () => undefined);
++    req.on("response", (res) => res.resume());
++    req.write("x");
++    const files = async () => {
++      const root = path.join(f.directory, "shared-task/media");
++      const buckets = await readdir(root);
++      return (
++        await Promise.all(
++          buckets.map(async (bucket) =>
++            (await readdir(path.join(root, bucket))).map((file) => file),
++          ),
++        )
++      ).flat();
++    };
++    await vi.waitFor(async () =>
++      expect((await files()).some((name) => name.startsWith(".part-"))).toBe(
++        true,
++      ),
++    );
++    const closed = new Promise<void>((resolve) => req.once("close", resolve));
++    await f.api(f.guest).leave(task.sharedTaskId);
++    await closed;
++    await vi.waitFor(async () =>
++      expect((await files()).some((name) => name.startsWith(".part-"))).toBe(
++        false,
++      ),
++    );
++    expect(
++      (await f.raw(f.host, media + "/presign-get", { key: put.key })).status,
++    ).toBe(404);
++  });
++  it("Given 新服务重启，Then 对象保留、旧票据失效，当前成员可重新签发", async () => {
++    const f = await sharedTaskFixture(),
++      task = await f.join();
++    const put = (await (
++      await f.raw(f.guest, media + "/presign-put", {
++        sharedTaskId: task.sharedTaskId,
++        size: 5,
++        ext: "txt",
++        contentType: "text/plain",
++      })
++    ).json()) as PutLink;
++    await fetch(put.putUrl, { method: "PUT", body: "hello" });
++    const old = (await (
++      await f.raw(f.host, media + "/presign-get", { key: put.key })
++    ).json()) as GetLink;
++    await f.restart();
++    await f.connect(f.host);
++    expect((await fetch(old.getUrl)).status).toBe(403);
++    const current = (await (
++      await f.raw(f.host, media + "/presign-get", { key: put.key })
++    ).json()) as GetLink;
++    expect(await (await fetch(current.getUrl)).text()).toBe("hello");
++  });
++  it("Given 公开邀请页，Then 无需登录、拒绝修改方法、不向网络发送fragment", async () => {
++    const f = await sharedTaskFixture(),
++      response = await fetch(f.base + "/shared-task/join");
++    expect(response.status).toBe(200);
++    expect(response.headers.get("content-security-policy")).toContain(
++      "connect-src 'none'",
++    );
++    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
++    const html = await response.text();
++    expect(html).toContain("olume-next://shared-task/join");
++    expect(html).not.toMatch(/fetch\(|XMLHttpRequest|localStorage/);
++    expect(
++      (await fetch(f.base + "/shared-task/join", { method: "POST" })).status,
++    ).toBe(405);
++  });
++});
+diff --git a/services/device-link/shared-task/runtime.test.ts b/services/device-link/shared-task/runtime.test.ts
+new file mode 100644
+--- /dev/null
++++ b/services/device-link/shared-task/runtime.test.ts
+@@ -0,0 +1,211 @@
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { mkdtemp, rm } from "node:fs/promises";
++import { tmpdir } from "node:os";
++import path from "node:path";
++import { once } from "node:events";
++import WebSocket from "ws";
++import { CindyAuthClient } from "../../../packages/auth-client/src/index.ts";
++import { createSharedTaskApi } from "../../../packages/device-link/src/sharedTaskApi.ts";
++import type { Envelope } from "../../../packages/device-link-protocol/src/index.ts";
++import { createCloudRuntime } from "../../runtime.ts";
++import { readConfig } from "../../../apps/account-service/src/config.ts";
++import { digest } from "../../../apps/account-service/src/sessions.ts";
++import type { GatewayAdapter } from "../../../apps/account-service/src/contracts.ts";
++const cleanup: (() => Promise<unknown>)[] = [];
++afterEach(async () => {
++  for (const close of cleanup.splice(0).reverse()) await close();
++});
++async function fixture(enabled = true) {
++  const directory = await mkdtemp(path.join(tmpdir(), "olume-task-account-"));
++  cleanup.push(() => rm(directory, { recursive: true, force: true }));
++  const config = readConfig({
++    OLUME_ACCOUNT_PUBLIC_URL: "http://127.0.0.1:8787",
++    OLUME_ACCOUNT_DATA_DIR: directory,
++    OLUME_ACCOUNT_REGION: "cn",
++    OLUME_ACCOUNT_SIGNING_KEY: "11".repeat(32),
++    OLUME_ACCOUNT_STORAGE_KEY: "22".repeat(32),
++    OLUME_GATEWAY_URL: "https://synthetic.invalid",
++    OLUME_GATEWAY_DEPLOYMENT_ID: "synthetic",
++  });
++  const unexpected = async (): Promise<never> => {
++    throw Error("不得访问真实模型网关");
++  };
++  const gateway: GatewayAdapter = {
++    async login(username, password) {
++      if (
++        !["owner", "guest"].includes(username) ||
++        password !== "SYNTHETIC_PASSWORD"
++      )
++        throw Error("合成账户拒绝");
++      return {
++        id: username === "owner" ? 1 : 2,
++        username,
++        displayName: username,
++        cookie: "SYNTHETIC_COOKIE",
++        apiKey: "SYNTHETIC_GATEWAY_KEY",
++      };
++    },
++    models: unexpected,
++    usage: unexpected,
++    infer: unexpected,
++  };
++  const runtime = await createCloudRuntime({
++    config,
++    gateway,
++    sharedTasks: enabled,
++    drainTimeoutMs: 50,
++  });
++  cleanup.push(() => runtime.close());
++  runtime.server.listen(0, "127.0.0.1");
++  await once(runtime.server, "listening");
++  const address = runtime.server.address();
++  if (!address || typeof address === "string") throw Error("端口无效");
++  const base = "http://127.0.0.1:" + address.port;
++  const http = (route: string, input?: RequestInit) =>
++    fetch(base + route, { ...input, signal: AbortSignal.timeout(5000) });
++  async function login(username: string, deviceId: string) {
++    const client = new CindyAuthClient({
++      baseUrl: config.publicUrl,
++      region: "cn",
++      deviceId,
++      clientType: "desktop",
++      fetch(target, init) {
++        const url = new URL(target);
++        return http(url.pathname + url.search, init);
++      },
++    });
++    const verifier = "v".repeat(64),
++      url = new URL(
++        client.buildAuthorizeUrl({
++          kind: "account",
++          providerOrConnectionId: "olume",
++          redirectUri: "http://127.0.0.1:49152/auth/callback",
++          codeChallenge: digest(verifier),
++          state: "synthetic",
++        }),
++      );
++    const page = await http(url.pathname + url.search),
++      html = await page.text();
++    const authorization = /name="authorization" value="([^"]+)"/.exec(
++        html,
++      )![1]!,
++      csrf = /name="csrf" value="([^"]+)"/.exec(html)![1]!;
++    const submit = await http("/api/auth/account/submit", {
++      method: "POST",
++      redirect: "manual",
++      headers: {
++        Origin: config.publicUrl,
++        Cookie: page.headers.get("set-cookie")!.split(";")[0]!,
++        "Content-Type": "application/x-www-form-urlencoded",
++      },
++      body: new URLSearchParams({
++        authorization,
++        csrf,
++        username,
++        password: "SYNTHETIC_PASSWORD",
++      }),
++    });
++    expect(submit.status).toBe(303);
++    await submit.body?.cancel();
++    const pair = await client.exchangeAuthorizationCode(
++      new URL(submit.headers.get("location")!).searchParams.get("code")!,
++      verifier,
++    );
++    if (!("accessToken" in pair)) throw Error("合成个人账户不应进入组织选择");
++    return { ...pair, deviceId, client };
++  }
++  const api = (token: string) =>
++    createSharedTaskApi({
++      captureScope: () => ({ isCurrent: () => true }),
++      request: async (route, input) => {
++        const response = await http(route, {
++          method: input.method,
++          headers: {
++            Authorization: "Bearer " + token,
++            "Content-Type": "application/json",
++          },
++          ...(input.body === undefined
++            ? {}
++            : { body: JSON.stringify(input.body) }),
++        });
++        const body: unknown = await response.json();
++        if (!response.ok) throw Error(JSON.stringify(body));
++        return body;
++      },
++    });
++  const connect = async (token: string) => {
++    const ws = new WebSocket(
++      base.replace("http:", "ws:") + "/api/device-link/ws",
++      { headers: { Authorization: "Bearer " + token } },
++    );
++    const frames: Envelope[] = [];
++    ws.on("message", (data) => frames.push(JSON.parse(data.toString())));
++    await once(ws, "open");
++    ws.send(
++      JSON.stringify({
++        v: 1,
++        kind: "hello",
++        payload: {
++          deviceName: "合成桌面",
++          platform: "darwin",
++          appVersion: "test",
++          remoteControlEnabled: false,
++          busy: false,
++          capabilities: ["shared-task-v2"],
++        },
++      }),
++    );
++    await vi.waitFor(() =>
++      expect(frames.some((frame) => frame.kind === "hello-ack")).toBe(true),
++    );
++    return { ws, frames };
++  };
++  return { api, login, connect, http };
++}
++describe("真实账户PKCE与共享任务独立接线", () => {
++  it("Given 未初始化名片keyring，Then 显式共享任务仍可用且公开身份是membership", async () => {
++    const f = await fixture(),
++      host = await f.login("owner", "host-device"),
++      guest = await f.login("guest", "guest-device");
++    const connection = await f.connect(host.accessToken);
++    expect(
++      connection.frames.find((frame) => frame.kind === "hello-ack")?.payload,
++    ).toMatchObject({ capabilities: ["shared-task-v2"] });
++    const api = f.api(host.accessToken),
++      task = await api.create("local-session", "共享任务"),
++      invitation = await api.invite(task.sharedTaskId);
++    const admitted = await f
++      .api(guest.accessToken)
++      .join(invitation.invitation, "访客");
++    const detail = await api.get(task.sharedTaskId);
++    expect(detail.ownerAccountId).toBe(host.membership.id);
++    expect(detail.guests[0]?.accountId).toBe(guest.membership.id);
++    await guest.client.logout(guest.accessToken);
++    await expect(
++      f.api(guest.accessToken).get(task.sharedTaskId),
++    ).rejects.toThrow("UNAUTHORIZED");
++    // 访客注销不释放成员名额；同账号新登录恢复仍有效的成员资格。
++    const next = await f.login("guest", "guest-device");
++    expect(
++      (await f.api(next.accessToken).join(invitation.invitation, "访客"))
++        .memberId,
++    ).toBe(admitted.memberId);
++    await host.client.logout(host.accessToken);
++    expect(await f.api(next.accessToken).list()).toEqual([]);
++    const owner = await f.login("owner", "host-device");
++    expect((await f.api(owner.accessToken).get(task.sharedTaskId)).status).toBe(
++      "closed",
++    );
++  });
++  it("Given 根选项关闭，Then 不因登录或可用账户库自动开放新能力", async () => {
++    const f = await fixture(false),
++      host = await f.login("owner", "host-device"),
++      connection = await f.connect(host.accessToken);
++    expect(
++      connection.frames.find((frame) => frame.kind === "hello-ack")?.payload,
++    ).toMatchObject({ capabilities: [] });
++    await expect(
++      f.api(host.accessToken).create("session", "任务"),
++    ).rejects.toThrow("NOT_SUPPORTED");
++  });
++});
