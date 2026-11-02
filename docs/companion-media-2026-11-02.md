@@ -63,7 +63,7 @@ createCompanionCloud({
 
 - `objects` 不注入时维持原有 501 行为。注入后没有额外监听端口，使用原 `handleHttp/handleUpgrade/close`。
 - 新增路由须在账户 JSON body 限额前分派：`/api/oss/presign-put`、`/objects/:id`、`/public/avatars/:id`、`/v1/conversations/:room/media[/:id[/complete]]`。
-- `publicBaseUrl` 的反代必须将上述字节路径路由回同一单实例；不要从请求 Host 构造 URL。测试可显式 `allowLoopback:true`，且仅 `http://127.0.0.1:<port>`；原客户端生产的 HTTPS 检查不改。
+- `publicBaseUrl` 的反代必须将上述字节路径路由回同一单实例；不要从请求 Host 构造 URL。测试可显式 `allowLoopback:true`；主线为兼容账户原配置，允许 127.0.0.1、localhost、[::1] 三种明确回环 HTTP，公网 HTTP 仍拒绝；原客户端生产的 HTTPS 检查不改。
 - `readAccountProfile` 类型为共享的 `CloudReadAccountProfile`，返回 `{ownerId,region,displayName,avatarUrl}`，服务再次比对 owner/region。不会取网关 Key、账户库或用户凭据。未接 A 不声称真实账户昵称已联通。
 - `collectObjects()` 是同步维护入口，默认每分钟也执行一次；宿主不需要另起清理进程。
 - 静态 URL `/public/avatars/:id` 是公开头像产品合同，任何人可读；不得把私有附件映射到这个路由。

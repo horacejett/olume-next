@@ -116,6 +116,70 @@ test('同端口登录签发的身份可访问设备和伙伴，退出立即同�
   expect((await f.request('/v1/me', bob.accessToken)).status).toBe(200);
 });
 
+test('真实账户资料、附件字节与远端主力通过统一宿主接线，跨 owner 和退出后访问被拒绝', async () => {
+  const f = await fixture();
+  const alice = await f.login('alice', 'desktop-one');
+  const second = await f.login('alice', 'desktop-two');
+  const bob = await f.login('bob', 'bob-desktop');
+  await connect(f.base, second.accessToken);
+  await connect(f.base, bob.accessToken);
+  const json = (route: string, method: string, body: unknown, actor?: string) => f.http(route, {
+    method,
+    headers: { Authorization: `Bearer ${alice.accessToken}`, 'Content-Type': 'application/json',
+      ...(actor ? { 'X-Chat-Actor': actor } : {}) },
+    body: JSON.stringify(body),
+  });
+  const me = await (await f.request('/v1/me', alice.accessToken)).json();
+  expect(me.actor.name).toBe('alice');
+  const botResponse = await json('/v1/actors', 'POST', {
+    operationId: 'bot', kind: 'bot', externalId: 'integrated-bot', name: '合成伙伴',
+  });
+  expect(botResponse.status).toBe(200);
+  const bot = (await botResponse.json()).id as string;
+  expect((await json(`/v1/actors/${bot}`, 'PATCH', {
+    homeDeviceId: 'desktop-one', expectedHomeDeviceId: null,
+  })).status).toBe(200);
+  expect((await json('/v1/preferences', 'POST', {
+    operationId: 'profile', key: 'companion.profile.v1', expectedRevision: 0,
+    value: { name: '合成伙伴', description: '', soul: '', systemPrompt: '', user: '' },
+  }, bot)).status).toBe(200);
+  expect((await json(`/v1/actors/${bot}`, 'PATCH', {
+    homeDeviceId: 'bob-desktop', expectedHomeDeviceId: 'desktop-one',
+  })).status).toBe(403);
+  expect((await json(`/v1/actors/${bot}`, 'PATCH', {
+    homeDeviceId: 'desktop-two', expectedHomeDeviceId: 'desktop-one',
+  })).status).toBe(200);
+  const roomResponse = await json('/v1/conversations', 'POST', {
+    operationId: 'room', kind: 'direct', name: '合成对话', participants: [bot], sourceId: bot,
+  });
+  expect(roomResponse.status).toBe(200);
+  const room = (await roomResponse.json()).id as string;
+  const bytes = 'x'.repeat(20 * 1024);
+  const prepared = await json(`/v1/conversations/${room}/media`, 'POST', {
+    operationId: 'attachment', name: 'synthetic.txt', type: 'text/plain', size: Buffer.byteLength(bytes),
+  });
+  expect(prepared.status).toBe(200);
+  const media = await prepared.json() as { id: string; uploadUrl: string };
+  const uploadUrl = new URL(media.uploadUrl);
+  expect(uploadUrl.origin).toBe(f.config.publicUrl);
+  // 仅传输适配到动态 loopback 端口，签名路径和票据不改；证明正文未被账户 16KiB 读取器截断。
+  expect((await f.http(uploadUrl.pathname + uploadUrl.search, {
+    method: 'PUT', headers: { 'Content-Type': 'text/plain' }, body: bytes,
+  })).status).toBe(200);
+  expect((await json(`/v1/conversations/${room}/media/${media.id}/complete`, 'POST', { operationId: 'seal' })).status).toBe(200);
+  expect((await json(`/v1/conversations/${room}/messages`, 'POST', {
+    operationId: 'message', content: [{ type: 'media', mediaId: media.id }],
+  })).status).toBe(200);
+  const metadataRoute = `/v1/conversations/${room}/media/${media.id}`;
+  expect((await f.request(metadataRoute, bob.accessToken)).status).toBe(404);
+  const metadata = await (await f.request(metadataRoute, alice.accessToken)).json();
+  const download = new URL(metadata.url);
+  expect(await (await f.http(download.pathname + download.search)).text()).toBe(bytes);
+  expect((await f.request('/api/auth/logout', alice.accessToken, {})).status).toBe(200);
+  expect((await f.http(download.pathname + download.search)).status).toBe(401);
+  expect((await f.request('/v1/me', second.accessToken)).status).toBe(200);
+});
+
 test('单实例锁拒绝双开，关闭后同一数据重启恢复伙伴身份且设备不伪报在线', async () => {
   const first = await fixture();
   const tokens = await first.login('alice', 'desktop-one');

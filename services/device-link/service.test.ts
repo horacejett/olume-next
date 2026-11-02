@@ -162,6 +162,37 @@ async function fixture(
 }
 
 describe("Device Link 真实 HTTP/WS 合同", () => {
+  it("主力资格只接受同 owner/区域的在线桌面，随远控关闭、会话撤销与停机失效", async () => {
+    const f = await fixture({ maintenanceIntervalMs: 60_000 });
+    const callerToken = f.token("phone");
+    const caller = await f.authenticate(callerToken);
+    const targetToken = f.token("desktop");
+    expect(await f.service.canUseHomeDevice(caller, "desktop")).toBe(false);
+    const target = await f.connect(targetToken);
+    expect(await f.service.canUseHomeDevice(caller, "desktop")).toBe(true);
+    expect(await f.service.canUseHomeDevice({ ...caller, ownerId: "other" }, "desktop")).toBe(false);
+    expect(await f.service.canUseHomeDevice({ ...caller, region: "cn" }, "desktop")).toBe(false);
+    expect(await f.service.canUseHomeDevice({ ...caller, expiresAt: 0 }, "desktop")).toBe(false);
+    target.send({ v: 1, kind: "presence-set", payload: { remoteControlEnabled: false } });
+    await vi.waitFor(async () => expect(await f.service.canUseHomeDevice(caller, "desktop")).toBe(false));
+    target.send({ v: 1, kind: "presence-set", payload: { remoteControlEnabled: true } });
+    await vi.waitFor(async () => expect(await f.service.canUseHomeDevice(caller, "desktop")).toBe(true));
+    f.sessions.delete(targetToken);
+    expect(await f.service.canUseHomeDevice(caller, "desktop")).toBe(false);
+    await f.close();
+    expect(await f.service.canUseHomeDevice(caller, "desktop")).toBe(false);
+  });
+
+  it("手机和未完成 hello 的连接不能成为伙伴主力", async () => {
+    const f = await fixture();
+    const caller = await f.authenticate(f.token("caller"));
+    const mobile = await f.connect(f.token("mobile"), false);
+    expect(await f.service.canUseHomeDevice(caller, "mobile")).toBe(false);
+    mobile.send({ v: 1, kind: "hello", payload: { ...hello, platform: "ios" } });
+    await vi.waitFor(() => expect(mobile.frames.some(frame => frame.kind === "hello-ack")).toBe(true));
+    expect(await f.service.canUseHomeDevice(caller, "mobile")).toBe(false);
+  });
+
   it("固定原客户端互控/可靠分片/push/断线恢复；单 peer 断开不影响第二控制端", async () => {
     const f = await fixture();
     function originalClient(id: string, controlled = true) {

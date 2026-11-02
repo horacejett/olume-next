@@ -6,7 +6,7 @@ import { createAccountHttpServer } from '../apps/account-service/src/http-server
 import { createAccountService } from '../apps/account-service/src/service.ts';
 import { createSessions } from '../apps/account-service/src/sessions.ts';
 import { openFileStore } from '../apps/account-service/src/store.ts';
-import { createCloudAuthenticate, createCloudRevokeDeviceSessions } from '../apps/account-service/src/cloud-authenticate.ts';
+import { createCloudAuthenticate, createCloudReadAccountProfile, createCloudRevokeDeviceSessions } from '../apps/account-service/src/cloud-authenticate.ts';
 import { createDeviceLinkService } from './device-link/index.ts';
 import { createCompanionCloud } from './companion-cloud/index.ts';
 
@@ -31,6 +31,13 @@ export async function createCloudRuntime({ config, gateway, drainTimeoutMs = 10_
     });
     companions = createCompanionCloud({
       authenticate, region: config.region, dataDir: path.join(config.dataDirectory, 'companions'),
+      readAccountProfile: createCloudReadAccountProfile(sessions),
+      canUseHomeDevice: deviceLink.canUseHomeDevice,
+      objects: {
+        publicBaseUrl: config.publicUrl,
+        // 配置校验仅允许回环 HTTP，正式服务仍要求 HTTPS；不从请求 Host 推导签名 URL。
+        allowLoopback: new URL(config.publicUrl).protocol === 'http:',
+      },
     });
     const modules = [deviceLink, companions];
     const shutdown = new AbortController();

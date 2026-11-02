@@ -1,6 +1,6 @@
 {
   "name": "olume-cloud",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "type": "module",
   "description": "OLUME 独立云服务",
@@ -15,9 +15,11 @@
     "build:release": "node scripts/build-release.mjs",
     "smoke:deployment": "node apps/account-service/scripts/deployment-smoke.mjs --cloud",
     "start:account": "pnpm --filter @olume/account-service start",
-    "typecheck": "tsc -p tsconfig.json && pnpm -r --if-present typecheck && pnpm --filter @cindy/auth-client build && pnpm --filter @cindy/model-providers build && pnpm --filter @cindy/device-link-protocol build && pnpm --filter @cindy/device-link build",
+    "typecheck": "tsc -p tsconfig.json && pnpm -r --if-present typecheck && pnpm --filter @cindy/auth-client build && pnpm --filter @cindy/model-providers build && pnpm --filter @cindy/device-link-protocol build && pnpm --filter @cindy/device-link build && tsc --noEmit -p packages/device-link-relay/olume/tsconfig.json",
     "test": "vitest run --maxWorkers=2",
-    "test:device-link": "vitest run --config vitest.device-link.config.ts --maxWorkers=2"
+    "test:device-link": "vitest run --config vitest.device-link.config.ts --maxWorkers=2",
+    "test:relay": "pnpm --filter @cindy/device-link-relay test",
+    "test:relay-interop": "node packages/device-link-relay/scripts/verify-interop.mjs"
   },
   "devDependencies": {
     "@types/node": "22.20.1",

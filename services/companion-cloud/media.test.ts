@@ -13,6 +13,16 @@ const settings: ObjectOptions = {
 async function create(dir?: string, extra: Partial<ObjectOptions> = {}) {
   return harness(dir, { objects: { ...settings, ...extra } });
 }
+
+test("显式本地模式兼容账户原有的三种回环地址，公网 HTTP 始终拒绝", async () => {
+  for (const host of ["127.0.0.1", "localhost", "[::1]"]) {
+    const h = await create(undefined, { publicBaseUrl: `http://${host}:8787`, allowLoopback: true });
+    await h.close();
+  }
+  await expect(create(undefined, { publicBaseUrl: "http://public.example", allowLoopback: true })).rejects.toThrow();
+  await expect(create(undefined, { publicBaseUrl: "http://localhost:8787" })).rejects.toThrow();
+});
+
 type H = Awaited<ReturnType<typeof harness>>;
 interface Prepared {
   id: string;

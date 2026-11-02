@@ -1,0 +1,39 @@
+# 0.1.4 云能力整合验收
+
+2026-11-02，Node 22.22.3 / pnpm 10.33.2。当前结论：**本地服务链路部分完成，阿里云基础环境已准备，业务尚未上线**。新能力不代表全部云对齐，也不代表手机 UI 已验收。
+
+## 来源和入口
+
+锁定公开上游 `makecindy/cindy v0.1.121 @727afb1ad6902176e2ec55254154b900c489a998`，Apache-2.0。设备协议与自建 relay 直接复用；私有账户/伙伴后端没有取得公开实现，按固定客户端消费合同适配。许可证和来源未去除。
+
+| 行为 | 来源/实现 | 入口与实际证据 |
+| --- | --- | --- |
+| 手机 PKCE、回跳/错误码、当前账户公开资料 | A `0cd0e8e32` → `5049f4c05`；[源码映射](mobile-auth-2026-11-02.md) | `createCloudReadAccountProfile(sessions)` 接入伙伴；mobile 服务支持固定区域 scheme，原生入口另由客户端接线 |
+| 独立证书中转 | B `da6b5f354` → `281f50484`；[映射](upstream-relay-2026-11-02.md) | 23 个原文件字节不变；独立进程、端口、数据与凭证，不把 Bearer 当作设备证书 |
+| 附件、头像、资料与远程主力接口 | C `43b26c7fa` → `3b48322cb`；[映射](companion-media-2026-11-02.md) | `runtime.ts` 注入账户资料、可信设备资格、固定配置 origin；对象路径在账户 JSON 读取前分派 |
+| 远程主力资格 | v121 `docs/product-rules/cloud-companions.md §3.1`、桌面 runtime、手机 chatServerClient | 复用现有中继认证路由；同 owner/region、在线桌面、启用远控，并重验目标当前会话。目标实时状态是资格检查时快照，后续变化由执行/重连链路处理 |
+| 原合法本地配置 | 账户 `config.ts` 原允许三种 loopback | 对象显式本地模式同步允许 localhost、127.0.0.1、[::1]；公网 HTTP 仍拒绝 |
+| 新域名/非 root 用户/证书 | 用户提供的全新服务器 | [部署执行记录](alicloud-deployment-2026-11-02.md)。TLS 真实可达，但返回 preparing/503；业务 systemd 仍 inactive |
+
+`canUseHomeDevice` 接收内部可信 CloudPrincipal，不能从请求 JSON 直接调用；伙伴服务在读取资料/设备资格后再次验证调用方身份，并在事务内执行 expectedHomeDeviceId 比较。自建证书 relay 的设备不被偷偷登记成账户中继设备，二者需要分别验收。
+
+## 检查与结果
+
+- `pnpm typecheck`：根服务、账户、共享包、自建 relay 及并存测试通过。
+- `OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test`：17 文件 / **202 项通过**。两个伙伴互操作测试从固定 Git commit 读取 v121 完整消费者，避免当前 checkout 混版；没有跳过消费者项。
+- 新宿主闭环验证真实 PKCE/JWT/账户资料 → 远端主力资格 → 20 KiB 上传/完成/消息引用/下载 → 跨 owner 拒绝 → 退出后已有签名链接失效。20 KiB 字节穿过统一路由，不被账户正文限额截断；不是合成 authenticate 代替实际账户。
+- `pnpm --filter @cindy/device-link-relay test`：45/45（44 原测试 + 并存）；`verify-interop.mjs`：固定原端到端签名/重连测试 1/1；`verify-upstream.mjs`：23/23 原文件一致。
+- 共享设备完整原测试 1114 项已于 0.1.3 通过，本次未修改那些源码，不重复运行凑数量。
+- 新 workspace importer 仅复用现有锁解析版本；原 package.json 不改。干净临时源码目录 `pnpm install --offline --frozen-lockfile` 通过，无新依赖版本。
+- `pnpm smoke:deployment`：独立产物子进程、PKCE、WS、SSE、取消、停机、重启/refresh、账户备份恢复通过。此执行为 dirty 开发产物；clean 发布与 Linux 运行证据后续独立记录。
+- code-simplifier：宿主只组合已有模块/合同；设备资格沿用 current/route 检查；无第二套身份库、客户端替身或新的部署框架。
+
+新增 `deployment-smoke.mjs --cloud --release /absolute/release` 只跳过重复构建，校验已构建 manifest 后执行相同原断言，供目标 Linux 复用。该入口的运行结果须另记，不用上面默认构建模式的通过冒充。
+
+## 未完成与回退
+
+- 空库独立身份初始化、无网关配置正在 A 专项处理；新服务不能靠旧生产凭据或假网关启动并声称可用。
+- 手机/桌面新入口、自建 relay 主人初始化和系统权限未验；TURN、推送、跨账户分享、群聊、Registry/市场、托管语音、支付/账单、OAuth/IM 桥、移动 OTA 等持续矩阵项尚未全部实现。
+- 私有媒体 Range/断点续传、公开头像引用回收、账户删除、完整数据备份、崩溃锁恢复、容量和公网限流仍有缺口。当前后台回收和账户 backup 不能替代这些。
+- 媒体消息新增读取结构。回退前停新服务并保留完整账户/伙伴/对象目录；不能用旧文本-only 校验器打开含 media 的快照，不能只恢复账户密文。
+- 没有启动 Electron/手机或调用真实模型/ASR/IM。旧版生产、用户数据和更新源保持隔离。

@@ -104,7 +104,7 @@ export function createObjects(deps: ObjectDependencies) {
       (base.protocol === "https:" ||
         (options.allowLoopback &&
           base.protocol === "http:" &&
-          base.hostname === "127.0.0.1")),
+          ["127.0.0.1", "localhost", "[::1]"].includes(base.hostname))),
     500,
     "INVALID_PUBLIC_BASE_URL",
   );

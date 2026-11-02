@@ -9,11 +9,14 @@ import { createHash, randomBytes } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { buildRelease } from "./build-release.mjs";
 import WebSocket from "ws";
 
 // 统一宿主复用同一套真实产物演练；额外核对业务模块使用账户颁发的身份。
 const cloud = process.argv.includes("--cloud");
+const releaseArgument = process.argv.indexOf("--release");
+const suppliedRelease = releaseArgument < 0 ? undefined : process.argv[releaseArgument + 1];
+if (releaseArgument >= 0 && (!suppliedRelease || !path.isAbsolute(suppliedRelease)))
+  throw new Error("--release 必须指向已构建产物的绝对目录");
 
 // 合成演练只允许回环 HTTP；每次请求设上限，挂起流不会让失败清理永久等待。
 const fetch = (url, init = {}) => {
@@ -30,7 +33,7 @@ const fetch = (url, init = {}) => {
 };
 
 const temporary = await mkdtemp(path.join(os.tmpdir(), "olume-deployment-"));
-const release = path.join(temporary, "release");
+const release = suppliedRelease ?? path.join(temporary, "release");
 const children = new Set();
 const sockets = new Set();
 const logs = [];
@@ -90,11 +93,15 @@ function launch(file, env, args = []) {
   return { child, exited, output: () => output };
 }
 try {
-  await buildRelease(release, { cloud });
-  await assert.rejects(() => buildRelease(release)); // 已有产物不覆盖。
+  if (!suppliedRelease) {
+    const { buildRelease } = await import("./build-release.mjs");
+    await buildRelease(release, { cloud });
+    await assert.rejects(() => buildRelease(release)); // 已有产物不覆盖。
+  }
   const manifest = JSON.parse(
     await readFile(path.join(release, "release.json"), "utf8"),
   );
+  assert.equal(manifest.name, cloud ? "olume-cloud" : "@olume/account-service");
   for (const [file, hash] of Object.entries(manifest.files)) {
     assert.equal(
       createHash("sha256")

@@ -464,6 +464,18 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
   maintenance.unref();
 
   return {
+    /** 仅接收账户模块已验证的身份；伙伴服务提交前还会重验调用方会话。 */
+    async canUseHomeDevice(principal: CloudPrincipal, deviceId: string): Promise<boolean> {
+      if (stopped || principal.region !== options.region || !text(deviceId) ||
+          !Number.isFinite(principal.expiresAt) || principal.expiresAt <= Date.now()) return false;
+      const key = deviceKey({ ...principal, deviceId });
+      const peer = routes.get(key);
+      if (!peer || !(await current(peer))) return false;
+      // 异步鉴权期间可能重连、被移除或修改远控设置，只接受仍在用的这一代连接。
+      return routes.get(key) === peer && peer.ws.readyState === WebSocket.OPEN &&
+        !!peer.row && ["darwin", "linux", "win32"].includes(peer.row.hello.platform) &&
+        peer.row.hello.remoteControlEnabled;
+    },
     async handleHttp(
       request: IncomingMessage,
       response: ServerResponse,
