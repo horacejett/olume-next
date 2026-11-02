@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 export const invitationPageScript = `(() => {
   const status = document.getElementById('status');
   const copy = document.getElementById('copy');
-  const match = /^#([A-Za-z0-9_-]{43})(?:\\?app=(cindy|cindycn|cindydev))?$/.exec(location.hash);
+  const match = /^#([A-Za-z0-9_-]{43})(?:\\?app=(cindy|cindycn|cindydev|olume|olumecn|olumedev))?$/.exec(location.hash);
   history.replaceState(null, '', location.pathname);
   if (!match) { status.textContent = '邀请口令不完整或格式不对，请向邀请人重新获取链接。'; return; }
   const token = match[1];
