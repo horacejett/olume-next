@@ -4,7 +4,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readdir } from "node:fs/promises";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import { ServerResponse, type IncomingMessage } from "node:http";
 import path from "node:path";
 import {
   BLOB_PATH_PREFIX,
@@ -42,6 +42,7 @@ interface Ticket {
   op: "put" | "get";
   expiresAt: number;
   started: boolean;
+  committed: boolean;
 }
 interface Transfer {
   ticket: Ticket;
@@ -172,7 +173,7 @@ export class AccountMedia {
   }
   private mint(
     url: string,
-    ticket: Omit<Ticket, "expiresAt" | "started">,
+    ticket: Omit<Ticket, "expiresAt" | "started" | "committed">,
   ): { url: string; expiresAt: string } {
     if (this.tickets.size >= MAX_TICKETS)
       throw new RelayError("RATE_LIMITED", "too many media links");
@@ -181,7 +182,12 @@ export class AccountMedia {
       this.now() + this.limits.urlTtlMs,
     );
     const id = randomBytes(32).toString("base64url");
-    this.tickets.set(id, { ...ticket, expiresAt, started: false });
+    this.tickets.set(id, {
+      ...ticket,
+      expiresAt,
+      started: false,
+      committed: false,
+    });
     const signed = new URL(url);
     signed.searchParams.set("ticket", id);
     return { url: signed.href, expiresAt: new Date(expiresAt).toISOString() };
@@ -220,7 +226,17 @@ export class AccountMedia {
     const bucket = await this.bucket(identity);
     const result = await bucket.store.presignGet(key, this.origin);
     const principal = await this.current(token, identity);
-    if (typeof key !== "string" || bucket.deleting.has(key))
+    if (
+      typeof key !== "string" ||
+      bucket.deleting.has(key) ||
+      [...this.transfers].some(
+        (transfer) =>
+          transfer.ticket.bucket === bucket &&
+          transfer.ticket.key === key &&
+          transfer.ticket.op === "put" &&
+          !transfer.ticket.committed,
+      )
+    )
       throw new RelayError("NOT_FOUND", "media object not found");
     const link = this.mint(result.getUrl, {
       token,
@@ -261,6 +277,8 @@ export class AccountMedia {
     await bucket.store.delete(key);
   }
   private cancel(transfer: Transfer): void {
+    // 维护鉴权可能晚于传输完成；迟到结果不能撤回已经确认成功的对象。
+    if (!this.transfers.has(transfer) || transfer.ticket.committed) return;
     transfer.canceled = true;
     transfer.request.destroy();
     transfer.response.destroy();
@@ -302,12 +320,13 @@ export class AccountMedia {
         throw forbidden();
       if (
         ticket.op === "put" &&
-        [...this.transfers].some(
-          (transfer) =>
-            transfer.ticket.bucket === ticket.bucket &&
-            transfer.ticket.key === ticket.key &&
-            transfer.ticket.op === "put",
-        )
+        (ticket.committed ||
+          [...this.transfers].some(
+            (transfer) =>
+              transfer.ticket.bucket === ticket.bucket &&
+              transfer.ticket.key === ticket.key &&
+              transfer.ticket.op === "put",
+          ))
       )
         throw new RelayError("CONFLICT", "media upload is already running");
       await this.runTransfer(ticket, request, response, url);
@@ -354,16 +373,38 @@ export class AccountMedia {
     };
     this.transfers.add(transfer);
     response.setHeader("Cache-Control", "no-store");
+    // 原内核 PUT 只有零长度成功响应；先接到无 socket 的响应对象，避免提前发出 200。
+    const storeResponse =
+      ticket.op === "put" ? new ServerResponse(request) : response;
     try {
-      await ticket.bucket.store.handleBlobRequest(request, response, url);
-    } finally {
-      if (ticket.op === "put" && !transfer.canceled) {
+      await ticket.bucket.store.handleBlobRequest(request, storeResponse, url);
+      if (ticket.op === "put") {
         try {
           await this.current(ticket.token, ticket.principal);
         } catch {
-          transfer.canceled = true;
+          throw forbidden();
         }
+        if (
+          transfer.canceled ||
+          response.destroyed ||
+          ticket.expiresAt <= this.now()
+        )
+          throw forbidden();
+        // 最终鉴权、提交标记和真实响应之间没有 await，停机只能取消尚未提交的传输。
+        ticket.committed = true;
+        response.writeHead(storeResponse.statusCode, { "Content-Length": "0" });
+        response.end();
       }
+    } catch (error) {
+      if (
+        ticket.op === "put" &&
+        storeResponse.writableEnded &&
+        !ticket.committed
+      )
+        transfer.canceled = true;
+      throw error;
+    } finally {
+      if (storeResponse !== response) storeResponse.destroy();
       // 取消可能发生在字节读完、metadata 写入之前；等内核收尾后再次删除。
       try {
         if (transfer.canceled && ticket.op === "put")

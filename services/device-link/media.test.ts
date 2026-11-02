@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createServer, request as httpRequest } from "node:http";
+import {
+  createServer,
+  request as httpRequest,
+  type ServerResponse,
+} from "node:http";
 import { once } from "node:events";
 import {
   mkdtemp,
@@ -13,9 +17,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createDeviceLinkService, type DeviceLinkOptions } from "./index.ts";
 import type { CloudPrincipal } from "../cloud-contract.ts";
+import { MediaStore } from "../../packages/device-link-relay/src/media.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const close of cleanup.splice(0).reverse()) await close();
 });
 interface PutLink {
@@ -26,6 +32,14 @@ interface PutLink {
 interface GetLink {
   getUrl: string;
   expiresAt: string;
+}
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
 }
 
 async function fixture(
@@ -56,18 +70,22 @@ async function fixture(
     return value;
   };
   const auth = token();
+  let authGate: (() => Promise<void>) | undefined;
+  let blobResponse: ServerResponse | undefined;
   const service = createDeviceLinkService({
     dataDirectory,
     region: "global",
     media: media ?? undefined,
     maintenanceIntervalMs: 20,
     authenticate: async (value) => {
+      await authGate?.();
       const principal = sessions.get(value);
       if (!principal) throw new Error("合成撤销");
       return { ...principal };
     },
   });
   const server = createServer((req, res) => {
+    if (req.method === "PUT") blobResponse = res;
     void service.handleHttp(req, res).then((handled) => {
       if (!handled) {
         res.writeHead(404);
@@ -146,6 +164,12 @@ async function fixture(
   };
   return {
     service,
+    gateAuthentication(gate?: () => Promise<void>) {
+      authGate = gate;
+    },
+    get blobResponse() {
+      return blobResponse;
+    },
     sessions,
     token,
     auth,
@@ -331,6 +355,140 @@ describe("账户媒体 / 固定 v121 MediaStore 行为适配", () => {
         ).toBe(200);
       }
       req.destroy();
+    },
+  );
+
+  it("Given 上传已返回 200，When 立即停机再恢复，Then 成功对象和内容仍存在", async () => {
+    const f = await fixture();
+    const put = await f.presign();
+    const response = await fetch(f.local(put.putUrl), {
+      method: "PUT",
+      body: "hello self",
+    });
+    expect(response.status).toBe(200);
+    await f.close();
+    const restored = await fixture(
+      { publicBaseUrl: "https://media.example" },
+      f.dataDirectory,
+    );
+    const get = await restored.get(put.key);
+    expect(await (await fetch(restored.local(get.getUrl))).text()).toBe(
+      "hello self",
+    );
+  });
+
+  it.each(["commit", "shutdown", "revoke", "delete"])(
+    "Given 文件落盘但最终鉴权挂起，When %s，Then 未提前返回成功且取消无迟到对象",
+    async (action) => {
+      const f = await fixture();
+      const put = await f.presign();
+      const entered = deferred();
+      const release = deferred();
+      const original = MediaStore.prototype.handleBlobRequest;
+      vi.spyOn(MediaStore.prototype, "handleBlobRequest").mockImplementation(
+        async function (this: MediaStore, req, res, url) {
+          await original.call(this, req, res, url);
+          if (req.method === "PUT")
+            f.gateAuthentication(async () => {
+              entered.resolve();
+              await release.promise;
+            });
+        },
+      );
+      const upload = fetch(f.local(put.putUrl), {
+        method: "PUT",
+        body: "hello self",
+      }).then(
+        (response) => response.status,
+        () => 0,
+      );
+      let closing: Promise<void> | undefined;
+      let deleting: Promise<Response> | undefined;
+      try {
+        await entered.promise;
+        expect(f.blobResponse?.headersSent).toBe(false);
+        // 原内核已经完成两个文件；对外成功仍须等待账户最终复核。
+        expect(
+          (await f.files()).map((file) => path.basename(file)).sort(),
+        ).toEqual([put.key, put.key + ".meta.json"].sort());
+        f.gateAuthentication();
+        expect((await f.api("/presign-get", { key: put.key })).status).toBe(
+          404,
+        );
+        if (action === "shutdown") closing = f.close();
+        if (action === "revoke") f.sessions.delete(f.auth);
+        if (action === "delete") {
+          deleting = f.api("", { key: put.key }, f.auth, "DELETE");
+          await once(f.blobResponse!, "close");
+        }
+        release.resolve();
+        const status = await upload;
+        if (action === "commit") {
+          expect(status).toBe(200);
+          await f.close();
+          const restored = await fixture(
+            { publicBaseUrl: "https://media.example" },
+            f.dataDirectory,
+          );
+          const get = await restored.get(put.key);
+          expect(await (await fetch(restored.local(get.getUrl))).text()).toBe(
+            "hello self",
+          );
+        } else {
+          expect([0, 403]).toContain(status);
+          await closing;
+          if (deleting) expect((await deleting).status).toBe(200);
+          await vi.waitFor(async () => expect(await f.files()).toEqual([]));
+        }
+      } finally {
+        f.gateAuthentication();
+        release.resolve();
+        await upload;
+        await closing;
+        await deleting;
+      }
+    },
+  );
+
+  it.each(["shutdown", "revoke"])(
+    "Given 维护鉴权跨越上传成功边界，When %s，Then 迟到维护结果不删除已确认对象",
+    async (action) => {
+      const f = await fixture();
+      const put = await f.presign();
+      const req = await f.pendingUpload(put);
+      const entered = deferred();
+      const release = deferred();
+      let checks = 0;
+      f.gateAuthentication(async () => {
+        checks++;
+        if (checks === 1) {
+          entered.resolve();
+          await release.promise;
+        }
+      });
+      let closing: Promise<void> | undefined;
+      try {
+        await entered.promise;
+        const response = once(req, "response");
+        req.end("hello");
+        expect((await response)[0].statusCode).toBe(200);
+        if (action === "revoke") f.sessions.delete(f.auth);
+        closing = f.close();
+        release.resolve();
+        await closing;
+        const restored = await fixture(
+          { publicBaseUrl: "https://media.example" },
+          f.dataDirectory,
+        );
+        const get = await restored.get(put.key);
+        expect(await (await fetch(restored.local(get.getUrl))).text()).toBe(
+          "xhello",
+        );
+      } finally {
+        release.resolve();
+        await closing;
+        req.destroy();
+      }
     },
   );
 
