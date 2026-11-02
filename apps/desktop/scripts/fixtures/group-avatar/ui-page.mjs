@@ -9,11 +9,15 @@ export default {
     'Real login, image uploads, server persistence and mobile rendering; network and stores use fixture data',
   stubs: {
     'src/renderer/features/bots/botStore': 'export const useBotProfiles = () => [];',
-    'src/renderer/features/bots/botGroupStore': 'export const refreshBotGroups = () => {};',
+    'src/renderer/features/bots/botGroupStore':
+      'export const refreshBotGroups = () => { const ctx = window.__uiPage?.ctx; if (ctx) ctx.data.refreshes = (ctx.data.refreshes ?? 0) + 1; };',
     'src/renderer/features/bots/ChatServerControls':
       'export const chatErrorKey = () => "bots.groupChat.server.requestFailed";',
   },
   cases: {
+    'settings-snapshot': {
+      about: 'Saved group fields wait for a new snapshot; repeated save retries only the read',
+    },
     default: { about: 'Group-only avatar editor, without account profile controls' },
     narrow: {
       about: 'Group avatar editor fits a narrow window',
@@ -28,6 +32,57 @@ export default {
   },
   async check(page, ui) {
     const key = 'bots.groupChat.server.settings.';
+    if (ui.case === 'settings-snapshot') {
+      const name = page.getByRole('textbox', { name: await ui.t(key + 'name'), exact: true });
+      const topic = page.getByRole('textbox', { name: await ui.t(key + 'topic'), exact: true });
+      const form = page.locator('form').filter({ has: name });
+      const save = form.getByRole('button', { name: await ui.t(key + 'save'), exact: true });
+      await name.fill('Saved group');
+      await topic.fill('Saved topic');
+      await save.click();
+      await page.waitForFunction(() => window.__uiPage.ctx.data.refreshes === 1);
+      assert.equal(await name.inputValue(), 'Saved group');
+      assert.equal(await topic.inputValue(), 'Saved topic');
+      assert.equal(await name.isDisabled(), true);
+      await ui.capture('saved-awaiting-snapshot');
+      await save.click();
+      await page.waitForFunction(() => window.__uiPage.ctx.data.refreshes === 2);
+      const calls = await page.evaluate(() => window.__uiPage.ctx.data.updateCalls);
+      assert.deepEqual(calls, [
+        {
+          type: 'update',
+          name: 'Saved group',
+          topic: 'Saved topic',
+          description: '',
+          responseMode: 'all',
+          speakingMode: 'auto',
+          expectedRevision: 1,
+        },
+      ]);
+      await page.evaluate(() => {
+        window.__uiPage.ctx.data.applySnapshot({
+          revision: 2,
+          name: 'Saved group',
+          topic: 'Saved topic',
+        });
+      });
+      await page.waitForFunction(() => !document.querySelector('form input').disabled);
+      assert.equal(await name.inputValue(), 'Saved group');
+      await ui.capture('new-snapshot-ready');
+      await topic.fill('Next draft');
+      await save.click();
+      await page.waitForFunction(() => window.__uiPage.ctx.data.updateCalls.length === 2);
+      assert.deepEqual(await page.evaluate(() => window.__uiPage.ctx.data.updateCalls[1]), {
+        type: 'update',
+        name: 'Saved group',
+        topic: 'Next draft',
+        description: '',
+        responseMode: 'all',
+        speakingMode: 'auto',
+        expectedRevision: 2,
+      });
+      return;
+    }
     if (ui.case === 'human-owner') {
       await page.getByRole('button', { name: /Companion/ }).click();
       assert.equal(

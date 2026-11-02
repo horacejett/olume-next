@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import { mountPage, forbid } from '../../ui-page/harness';
+import type { UiPageContext } from '../../ui-page/harness/types';
 import { ChatGroupSettings } from '../../../src/renderer/features/bots/ChatGroupSettings';
 import { ToastContainer } from '../../../src/renderer/components/ui/toast/ToastContainer';
 import type { BotGroupSummary, ChatGroupAction } from '../../../src/shared/botGroupChat';
@@ -39,15 +41,46 @@ const group = {
   ],
 } as BotGroupSummary;
 
+// 由检查器投递服务端快照，覆盖写入回执先于列表刷新到达的真实组件行为。
+function SnapshotSettings({ ctx }: { ctx: UiPageContext }) {
+  const [current, setCurrent] = useState<BotGroupSummary>({
+    ...group,
+    members: [
+      { ...group.members[0]!, role: 'owner' },
+      { ...group.members[1]!, role: 'member' },
+    ],
+  });
+  useEffect(() => {
+    ctx.data.applySnapshot = (change: Partial<BotGroupSummary>) => {
+      setCurrent((current) => ({ ...current, ...change }));
+    };
+    return () => {
+      delete ctx.data.applySnapshot;
+    };
+  }, [ctx]);
+  return <ChatGroupSettings group={current} />;
+}
+
 mountPage({
   route: '/bots/groups/group-avatar-fixture',
   host: (ctx) => {
     ctx.data.avatarCalls = [];
+    const updateCalls: ChatGroupAction[] = [];
+    ctx.data.updateCalls = updateCalls;
+    ctx.data.refreshes = 0;
     return {
       maker: {
         chatServer: {
           ownedBots: async () => ({ ok: true, bots: [] }),
           manage: async (input: { groupId: string; action: ChatGroupAction }) => {
+            if (
+              ctx.case === 'settings-snapshot' &&
+              input.groupId === group.id &&
+              input.action.type === 'update'
+            ) {
+              updateCalls.push(input.action);
+              return { ok: true };
+            }
             if (
               input.groupId !== group.id ||
               input.action.type !== 'avatar' ||
@@ -81,34 +114,38 @@ mountPage({
   },
   render: (ctx) => (
     <>
-      <ChatGroupSettings
-        group={
-          ctx.case === 'human-owner'
-            ? {
-                ...group,
-                members: [
-                  { ...group.members[0]!, role: 'owner' },
-                  { ...group.members[1]!, role: 'member' },
-                  {
-                    actorId: 'companion',
-                    botId: 'companion',
-                    actorKind: 'bot',
-                    name: 'Companion',
-                    role: 'member',
-                    ownerName: 'Nana',
-                  },
-                ],
-              }
-            : {
-                ...group,
-                supportsMemberAvatar: ctx.case !== 'older-server',
-                members:
-                  ctx.case === 'reset'
-                    ? [{ ...group.members[0]!, groupAvatar: imageSource }, group.members[1]!]
-                    : group.members,
-              }
-        }
-      />
+      {ctx.case === 'settings-snapshot' ? (
+        <SnapshotSettings ctx={ctx} />
+      ) : (
+        <ChatGroupSettings
+          group={
+            ctx.case === 'human-owner'
+              ? {
+                  ...group,
+                  members: [
+                    { ...group.members[0]!, role: 'owner' },
+                    { ...group.members[1]!, role: 'member' },
+                    {
+                      actorId: 'companion',
+                      botId: 'companion',
+                      actorKind: 'bot',
+                      name: 'Companion',
+                      role: 'member',
+                      ownerName: 'Nana',
+                    },
+                  ],
+                }
+              : {
+                  ...group,
+                  supportsMemberAvatar: ctx.case !== 'older-server',
+                  members:
+                    ctx.case === 'reset'
+                      ? [{ ...group.members[0]!, groupAvatar: imageSource }, group.members[1]!]
+                      : group.members,
+                }
+          }
+        />
+      )}
       <ToastContainer />
     </>
   ),
