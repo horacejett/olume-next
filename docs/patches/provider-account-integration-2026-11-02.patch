@@ -1,0 +1,992 @@
+diff --git a/apps/account-service/src/identity-cards.ts b/apps/account-service/src/identity-cards.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/account-service/src/identity-cards.ts
+@@ -0,0 +1,111 @@
++/** v121身份名片合同。只使用宿主显式注入的RSA材料，不生成/持久化密钥，不改变HS256登录令牌。 */
++import {
++  SignJWT,
++  createLocalJWKSet,
++  jwtVerify,
++  type JWK,
++  type JSONWebKeySet,
++} from "jose";
++import { z } from "zod";
++import type { Region } from "./contracts.ts";
++
++export interface IdentityCardProfile {
++  subject: string;
++  displayName: string;
++  avatarUrl: string | null;
++  region: Region;
++}
++export interface IdentityCardKey {
++  privateKey: CryptoKey;
++  publicJwk: JWK;
++}
++export interface IdentityCardIssuer {
++  readKeys(): JSONWebKeySet;
++  issue(
++    profile: IdentityCardProfile,
++    input: unknown,
++  ): Promise<{ card: string; expiresAt: string }>;
++}
++const requestSchema = z
++  .object({
++    audience: z.literal("cindy-provider-share"),
++    purpose: z.enum(["share-link", "share-request", "share-session"]),
++    nonce: z.string().min(1).max(128),
++  })
++  .strict();
++
++/** 启动即核对公私钥一致，避免名片签发成功但同宿主无法验签。 */
++export async function createIdentityCardIssuer(
++  material: IdentityCardKey,
++  issuer: string,
++  now: () => number = Date.now,
++): Promise<IdentityCardIssuer> {
++  const jwk = structuredClone(material.publicJwk),
++    key = material.privateKey;
++  const algorithm = key.algorithm as RsaHashedKeyAlgorithm;
++  if (
++    key.type !== "private" ||
++    !key.usages.includes("sign") ||
++    algorithm.name !== "RSASSA-PKCS1-v1_5" ||
++    algorithm.hash?.name !== "SHA-256" ||
++    algorithm.modulusLength < 2048 ||
++    jwk.kty !== "RSA" ||
++    typeof jwk.kid !== "string" ||
++    !jwk.kid ||
++    jwk.kid.length > 128 ||
++    (jwk.alg !== undefined && jwk.alg !== "RS256") ||
++    (jwk.use !== undefined && jwk.use !== "sig") ||
++    ["d", "p", "q", "dp", "dq", "qi", "oth"].some((field) => field in jwk)
++  )
++    throw Error("名片签名材料无效");
++  const publicKeys = {
++    keys: [
++      {
++        kty: "RSA",
++        n: jwk.n,
++        e: jwk.e,
++        kid: jwk.kid,
++        alg: "RS256",
++        use: "sig",
++      },
++    ],
++  };
++  const seconds = Math.floor(now() / 1000);
++  const proof = await new SignJWT({ typ: "key-check" })
++    .setProtectedHeader({ alg: "RS256", kid: jwk.kid })
++    .setIssuer(issuer)
++    .setAudience("olume-key-check")
++    .setIssuedAt(seconds)
++    .setExpirationTime(seconds + 60)
++    .sign(key);
++  await jwtVerify(proof, createLocalJWKSet(publicKeys), {
++    algorithms: ["RS256"],
++    issuer,
++    audience: "olume-key-check",
++    currentDate: new Date(now()),
++  });
++  return {
++    readKeys: () => structuredClone(publicKeys),
++    async issue(profile, raw) {
++      const input = requestSchema.parse(raw),
++        issuedAt = Math.floor(now() / 1000),
++        expiresAt = issuedAt + 300;
++      const card = await new SignJWT({
++        typ: "identity-card",
++        name: profile.displayName,
++        picture: profile.avatarUrl,
++        region: profile.region,
++        purpose: input.purpose,
++        nonce: input.nonce,
++      })
++        .setProtectedHeader({ alg: "RS256", kid: jwk.kid, typ: "JWT" })
++        .setIssuer(issuer)
++        .setAudience(input.audience)
++        .setSubject(profile.subject)
++        .setIssuedAt(issuedAt)
++        .setExpirationTime(expiresAt)
++        .sign(key);
++      return { card, expiresAt: new Date(expiresAt * 1000).toISOString() };
++    },
++  };
++}
+diff --git a/apps/account-service/src/sessions.ts b/apps/account-service/src/sessions.ts
+--- a/apps/account-service/src/sessions.ts
++++ b/apps/account-service/src/sessions.ts
+@@ -24,6 +24,8 @@
+ import { normalizeLogin, verifyPassword } from "./passwords.ts";
+ import { ensureDeployment } from "./state-migration.ts";
+ 
++import type { IdentityCardProfile } from "./identity-cards.ts";
++
+ interface ProfilePatch {
+   displayName?: string;
+   avatarUrl?: string;
+@@ -118,7 +120,26 @@
+     return binding.gateway;
+   }
+ 
++  function isSessionActiveSync(identity: Pick<CloudPrincipal, "ownerId" | "region" | "deviceId" | "sessionId">): boolean {
++      const state = store.read();
++      const session = state.sessions[identity.sessionId];
++      return active(session, state) &&
++        session.id === identity.sessionId &&
++        session.accountId === identity.ownerId &&
++        session.deviceId === identity.deviceId &&
++        identity.region === options.region;
++  }
++
+   return {
++    isSessionActiveSync,
++    /** 仅会员公开字段；subject来自membership.id，绝不是内部ownerId或请求自报。 */
++    readIdentityCardProfile(actor: CloudPrincipal): IdentityCardProfile {
++      const state = store.read();
++      const session = requireActor(state, actor);
++      const account = state.accounts[session.accountId];
++      return { subject: account.membership.id, displayName: account.membership.displayName,
++        avatarUrl: account.membership.avatarUrl ?? null, region: account.region };
++    },
+     /** 最小只读视图；持久分享不能用旧登录会话代替账户状态检查。 */
+     readAccountAuthorization(
+       identity: Pick<CloudPrincipal, "ownerId" | "region">,
+@@ -133,13 +154,7 @@
+     async isSessionActive(
+       identity: Pick<CloudPrincipal, "ownerId" | "region" | "deviceId" | "sessionId">,
+     ): Promise<boolean> {
+-      const state = store.read();
+-      const session = state.sessions[identity.sessionId];
+-      return active(session, state) &&
+-        session.id === identity.sessionId &&
+-        session.accountId === identity.ownerId &&
+-        session.deviceId === identity.deviceId &&
+-        identity.region === options.region;
++      return isSessionActiveSync(identity);
+     },
+     async register(gateway: GatewayAccount, signal?: AbortSignal): Promise<string> {
+       return store.transaction((state) => {
+diff --git a/apps/account-service/src/service.ts b/apps/account-service/src/service.ts
+--- a/apps/account-service/src/service.ts
++++ b/apps/account-service/src/service.ts
+@@ -12,6 +12,8 @@
+ import { createSessions, digest, equalSecret, secret } from "./sessions.ts";
+ import { isPresetAvatarUrl, servePresetAvatar } from "./preset-avatars.ts";
+ import { validateAuthRedirect } from "./auth-redirect.ts";
++
++import type { IdentityCardIssuer } from "./identity-cards.ts";
+ 
+ interface Authorization {
+   deviceId: string;
+@@ -99,6 +101,7 @@
+   region: Region;
+   deployment?: GatewayDeployment;
+   now?: () => number;
++  identityCards?: IdentityCardIssuer;
+ }) {
+   const now = options.now ?? Date.now;
+   const origin = new URL(options.publicUrl).origin;
+@@ -183,6 +186,8 @@
+       throw new ServiceError("ORIGIN_REJECTED", 403);
+     if (path.startsWith("/assets/avatars/"))
+       return servePresetAvatar(request);
++    if (route === "GET /.well-known/jwks.json" && options.identityCards)
++      return json(options.identityCards.readKeys());
+     if (route === "GET /healthz")
+       return json({ status: "ok", region: options.region });
+     if (route === "GET /api/auth/providers")
+@@ -378,7 +383,19 @@
+         path.slice("/gateway".length),
+       );
+     }
+-    const { account, session } = await sessions.authenticate(bearer(request));
++    const { account, session, expiresAt } = await sessions.authenticate(bearer(request));
++    if (route === "POST /api/me/identity-card" && options.identityCards) {
++      limit(`identity-card:${session.accountId}`, 60);
++      const input: unknown = JSON.parse(new TextDecoder().decode(await readBoundedBody(request, 2048)));
++      const principal = { ownerId: session.accountId, region: account.region, deviceId: session.deviceId,
++        sessionId: session.id, expiresAt };
++      const profile = sessions.readIdentityCardProfile(principal);
++      const result = await options.identityCards.issue(profile, input);
++      // 签名是异步操作，返回前必须再次核实同一会话，禁止迟到成功。
++      sessions.readIdentityCardProfile(principal);
++      if (request.signal.aborted) throw new ServiceError("USER_CANCELLED", 409);
++      return json(result);
++    }
+     if (route === "GET /api/olume/gateway-binding")
+       return json(sessions.binding(session.id));
+     if (route === "POST /api/olume/gateway-binding") {
+diff --git a/apps/account-service/src/__tests__/identity-cards.test.ts b/apps/account-service/src/__tests__/identity-cards.test.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/account-service/src/__tests__/identity-cards.test.ts
+@@ -0,0 +1,202 @@
++import { describe, expect, it } from "vitest";
++import { exportJWK, generateKeyPair } from "jose";
++import { createSessions } from "../sessions.ts";
++import { createStateStore } from "../store.ts";
++import { createCloudAuthenticate } from "../cloud-authenticate.ts";
++import { createIdentityCardIssuer } from "../identity-cards.ts";
++import { createAccountService } from "../service.ts";
++import { changeAccountStatus } from "../account-status.ts";
++import type { GatewayAdapter } from "../contracts.ts";
++
++async function fixture() {
++  let now = Date.now();
++  const store = createStateStore(),
++    options = {
++      store,
++      region: "cn" as const,
++      signingKey: Buffer.alloc(32, 17),
++      issuer: "https://account.example.invalid",
++      deployment: { id: "synthetic", url: "https://gateway.example.invalid" },
++      now: () => now,
++    };
++  const sessions = createSessions(options);
++  const accountId = await sessions.register({
++    id: 1,
++    username: "owner",
++    displayName: "公开昵称",
++    cookie: "SYNTHETIC_COOKIE",
++    apiKey: "SYNTHETIC_API_KEY",
++  });
++  const pair = await sessions.issue(accountId, "device"),
++    principal = await createCloudAuthenticate(sessions)(pair.accessToken);
++  const keys = await generateKeyPair("RS256"),
++    material = {
++      privateKey: keys.privateKey,
++      publicJwk: { ...(await exportJWK(keys.publicKey)), kid: "synthetic" },
++    };
++  const cards = await createIdentityCardIssuer(
++    material,
++    options.issuer,
++    options.now,
++  );
++  const unexpected = async (): Promise<never> => {
++    throw Error("禁止外部服务");
++  };
++  const gateway: GatewayAdapter = {
++    login: unexpected,
++    models: unexpected,
++    usage: unexpected,
++    infer: unexpected,
++  };
++  return {
++    options,
++    gateway,
++    cards,
++    material,
++    sessions,
++    store,
++    accountId,
++    principal,
++    pair,
++    advance(ms: number) {
++      now += ms;
++    },
++    request(
++      body: unknown = {
++        audience: "cindy-provider-share",
++        purpose: "share-link",
++        nonce: "nonce",
++      },
++    ) {
++      return new Request(options.issuer + "/api/me/identity-card", {
++        method: "POST",
++        headers: { Authorization: "Bearer " + pair.accessToken },
++        body: JSON.stringify(body),
++      });
++    },
++  };
++}
++describe("账户名片与只读接线边界", () => {
++  it("Given 实际账户和会员，Then 同步视图只给四个公开字段且回查完整session归属", async () => {
++    const f = await fixture(),
++      current = f.sessions.readIdentityCardProfile(f.principal);
++    expect(current).toEqual({
++      subject: f.pair.membership.id,
++      displayName: "公开昵称",
++      avatarUrl: null,
++      region: "cn",
++    });
++    current.subject = "changed";
++    expect(f.sessions.readIdentityCardProfile(f.principal).subject).toBe(
++      f.pair.membership.id,
++    );
++    expect(f.sessions.isSessionActiveSync(f.principal)).toBe(true);
++    expect(f.sessions.isSessionActiveSync(f.principal)).not.toBeInstanceOf(
++      Promise,
++    );
++    for (const patch of [
++      { deviceId: "other" },
++      { ownerId: "other" },
++      { region: "global" as const },
++      { sessionId: "other" },
++    ]) {
++      expect(f.sessions.isSessionActiveSync({ ...f.principal, ...patch })).toBe(
++        false,
++      );
++      expect(() =>
++        f.sessions.readIdentityCardProfile({ ...f.principal, ...patch }),
++      ).toThrow("UNAUTHORIZED");
++    }
++    f.advance(3600_001);
++    expect(() => f.sessions.readIdentityCardProfile(f.principal)).toThrow(
++      "UNAUTHORIZED",
++    );
++    // 长期session仍活跃，不把旧JWT到期当推送/短期许可的会话撤销。
++    expect(f.sessions.isSessionActiveSync(f.principal)).toBe(true);
++    f.advance(30 * 24 * 3600_000);
++    expect(f.sessions.isSessionActiveSync(f.principal)).toBe(false);
++  });
++  it.each(["logout", "disabled"] as const)(
++    "Given 签名等待时发生%s，Then 迟到成功不能把名片返回给已失效会话",
++    async (action) => {
++      const f = await fixture();
++      let release!: () => void, reached!: () => void;
++      const blocked = new Promise<void>((resolve) => {
++          release = resolve;
++        }),
++        entered = new Promise<void>((resolve) => {
++          reached = resolve;
++        });
++      const handle = createAccountService({
++        ...f.options,
++        publicUrl: f.options.issuer,
++        gateway: f.gateway,
++        identityCards: {
++          readKeys: f.cards.readKeys,
++          async issue(profile, input) {
++            const card = await f.cards.issue(profile, input);
++            reached();
++            await blocked;
++            return card;
++          },
++        },
++      });
++      const pending = handle(f.request());
++      await entered;
++      if (action === "logout") await f.sessions.revoke(f.principal.sessionId);
++      else
++        await f.store.transaction((state) =>
++          changeAccountStatus(state, f.accountId, "disabled", Date.now()),
++        );
++      release();
++      expect((await pending).status).toBe(401);
++    },
++  );
++  it("Given 错配公私钥/私密JWK，Then 启动即拒绝；公钥响应按白名单复制", async () => {
++    const f = await fixture(),
++      other = await generateKeyPair("RS256");
++    await expect(
++      createIdentityCardIssuer(
++        { ...f.material, privateKey: other.privateKey },
++        f.options.issuer,
++      ),
++    ).rejects.toThrow();
++    await expect(
++      createIdentityCardIssuer(
++        { ...f.material, publicJwk: { ...f.material.publicJwk, d: "private" } },
++        f.options.issuer,
++      ),
++    ).rejects.toThrow("名片签名材料无效");
++    const cards = await createIdentityCardIssuer(
++      {
++        ...f.material,
++        publicJwk: {
++          ...f.material.publicJwk,
++          unrelatedSecret: "must-not-publish",
++        },
++      },
++      f.options.issuer,
++    );
++    expect(JSON.stringify(cards.readKeys())).not.toContain("must-not-publish");
++    const keys = cards.readKeys();
++    keys.keys[0]!.kid = "mutated";
++    expect(cards.readKeys().keys[0]!.kid).toBe("synthetic");
++  });
++  it("Given 同账号名片过量、非法或超大正文，Then 使用既有限流与有界body", async () => {
++    const f = await fixture(),
++      handle = createAccountService({
++        ...f.options,
++        publicUrl: f.options.issuer,
++        gateway: f.gateway,
++        identityCards: f.cards,
++      });
++    expect((await handle(f.request({ data: "x".repeat(2049) }))).status).toBe(
++      413,
++    );
++    for (let i = 0; i < 59; i++)
++      expect((await handle(f.request())).status).toBe(200);
++    const denied = await handle(f.request());
++    expect(denied.status).toBe(429);
++    expect(denied.headers.get("retry-after")).toBe("600");
++  });
++});
+diff --git a/services/runtime.ts b/services/runtime.ts
+--- a/services/runtime.ts
++++ b/services/runtime.ts
+@@ -4,6 +4,7 @@
+ import type { GatewayAdapter } from '../apps/account-service/src/contracts.ts';
+ import { createAccountHttpServer } from '../apps/account-service/src/http-server.ts';
+ import { createAccountService } from '../apps/account-service/src/service.ts';
++import { createIdentityCardIssuer, type IdentityCardKey } from '../apps/account-service/src/identity-cards.ts';
+ import { createSessions } from '../apps/account-service/src/sessions.ts';
+ import { openFileStore } from '../apps/account-service/src/store.ts';
+ import { createCloudAuthenticate, createCloudReadAccountProfile, createCloudRevokeDeviceSessions, createCloudIsSessionActive, createCloudReadAccountAuthorization } from '../apps/account-service/src/cloud-authenticate.ts';
+@@ -14,6 +15,8 @@
+ 
+ export interface CloudRuntimeOptions {
+   config: ReturnType<typeof readConfig>;
++  /** 根/A显式提供既有RSA名片材料；缺省不启用分享，不改变登录签名配置。 */
++  identityCards?: IdentityCardKey;
+   gateway: GatewayAdapter;
+   /** 由宿主显式提供的仓库外文件；缺省不启用 TURN。 */
+   turnConfigurationFile?: string;
+@@ -26,7 +29,7 @@
+ }
+ 
+ /** 同一实例锁、身份库与监听端口；模块保持自己的合同和存储边界。 */
+-export async function createCloudRuntime({ config, gateway, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
++export async function createCloudRuntime({ config, gateway, identityCards, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
+   const turn = readTurnConfiguration(turnConfigurationFile);
+   const push = readPushConfiguration(pushConfigurationFile);
+   const account = openFileStore(config.dataDirectory, config.storageKey, config);
+@@ -35,9 +38,21 @@
+   try {
+     const sessions = createSessions({ ...config, store: account.store, issuer: config.publicUrl });
+     const authenticate = createCloudAuthenticate(sessions);
++    const cards = identityCards ? await createIdentityCardIssuer(identityCards, config.publicUrl) : undefined;
++    const readAuthorization = createCloudReadAccountAuthorization(sessions);
+     deviceLink = createDeviceLinkService({
+       authenticate, region: config.region, dataDirectory: path.join(config.dataDirectory, 'device-link'),
+       revokeDeviceSessions: createCloudRevokeDeviceSessions(sessions),
++      providerSharing: cards ? {
++        publicBaseUrl: config.publicUrl,
++        identity: { issuer: config.publicUrl, readKeys: cards.readKeys,
++          readSubject: principal => sessions.readIdentityCardProfile(principal).subject },
++        readAccountStatus: identity => {
++          const state = readAuthorization(identity);
++          return state ? { active: state.active, generation: String(state.generation) } : null;
++        },
++        direct: { isSessionActive: sessions.isSessionActiveSync },
++      } : undefined,
+       turn,
+       push: {
+         configuration: push,
+@@ -53,7 +68,7 @@
+     companions = createCompanionCloud({
+       authenticate, region: config.region, dataDir: path.join(config.dataDirectory, 'companions'),
+       readAccountProfile: createCloudReadAccountProfile(sessions),
+-      readAccountAuthorization: createCloudReadAccountAuthorization(sessions),
++      readAccountAuthorization: readAuthorization,
+       canUseHomeDevice: deviceLink.canUseHomeDevice,
+       groupSingleSpeaker: true,
+       objects: {
+@@ -75,7 +90,7 @@
+         matches: (request) => request.method === 'PUT' &&
+           (request.url ?? '').startsWith('/api/device-link/relay/blob/'),
+       },
+-      handle: createAccountService({ ...config, store: account.store, gateway }),
++      handle: createAccountService({ ...config, store: account.store, gateway, identityCards: cards }),
+       async beforeHandle(request, response) {
+         if (closing) {
+           response.writeHead(503, { 'Content-Type': 'application/json', 'Connection': 'close' });
+diff --git a/services/device-link/provider-account-integration.test.ts b/services/device-link/provider-account-integration.test.ts
+new file mode 100644
+--- /dev/null
++++ b/services/device-link/provider-account-integration.test.ts
+@@ -0,0 +1,491 @@
++import { afterEach, describe, expect, it } from "vitest";
++import { once } from "node:events";
++import { mkdtemp, rm, writeFile } from "node:fs/promises";
++import os from "node:os";
++import path from "node:path";
++import { Readable } from "node:stream";
++import { createHash } from "node:crypto";
++import WebSocket from "ws";
++import {
++  decodeJwt,
++  decodeProtectedHeader,
++  exportJWK,
++  generateKeyPair,
++  jwtVerify,
++  createLocalJWKSet,
++  SignJWT,
++} from "jose";
++import { CindyAuthClient } from "../../packages/auth-client/src/index.ts";
++import { createProviderShareApi } from "../../packages/device-link/src/providerShareApi.ts";
++import { readConfig } from "../../apps/account-service/src/config.ts";
++import { digest } from "../../apps/account-service/src/sessions.ts";
++import { runAccountLifecycleOperation } from "../../apps/account-service/src/account-lifecycle.ts";
++import type { GatewayAdapter } from "../../apps/account-service/src/contracts.ts";
++import { createCloudRuntime } from "../runtime.ts";
++
++const cleanup: Array<() => Promise<unknown>> = [];
++afterEach(async () => {
++  for (const close of cleanup.splice(0).reverse()) await close();
++});
++const hash = (value: string) =>
++  createHash("sha256").update(value).digest("hex");
++async function fixture(enabled = true) {
++  const directory = await mkdtemp(
++    path.join(os.tmpdir(), "olume-account-share-"),
++  );
++  cleanup.push(() => rm(directory, { recursive: true, force: true }));
++  const env = {
++    OLUME_ACCOUNT_PUBLIC_URL: "http://127.0.0.1:8787",
++    OLUME_ACCOUNT_DATA_DIR: directory,
++    OLUME_ACCOUNT_REGION: "cn",
++    OLUME_ACCOUNT_SIGNING_KEY: "11".repeat(32),
++    OLUME_ACCOUNT_STORAGE_KEY: "22".repeat(32),
++    OLUME_GATEWAY_URL: "https://synthetic.invalid",
++    OLUME_GATEWAY_DEPLOYMENT_ID: "synthetic",
++  };
++  const config = readConfig(env);
++  const keys = await generateKeyPair("RS256");
++  const identityCards = {
++    privateKey: keys.privateKey,
++    publicJwk: {
++      ...(await exportJWK(keys.publicKey)),
++      kid: "synthetic-card-key",
++    },
++  };
++  const unexpected = async (): Promise<never> => {
++    throw Error("不得访问真实模型或网关");
++  };
++  const gateway: GatewayAdapter = {
++    async login(username, password) {
++      if (
++        !["owner", "guest"].includes(username) ||
++        password !== "SYNTHETIC_PASSWORD"
++      )
++        throw Error("拒绝");
++      return {
++        id: username === "owner" ? 1 : 2,
++        username,
++        displayName: username,
++        cookie: "SYNTHETIC_COOKIE",
++        apiKey: "SYNTHETIC_GATEWAY_KEY",
++      };
++    },
++    models: unexpected,
++    usage: unexpected,
++    infer: unexpected,
++  };
++  const start = () =>
++    createCloudRuntime({
++      config,
++      gateway,
++      ...(enabled ? { identityCards } : {}),
++      drainTimeoutMs: 50,
++    });
++  let runtime = await start(),
++    base = "";
++  const listen = async () => {
++    runtime.server.listen(0, "127.0.0.1");
++    await once(runtime.server, "listening");
++    const address = runtime.server.address();
++    if (!address || typeof address === "string") throw Error("端口无效");
++    base = "http://127.0.0.1:" + address.port;
++  };
++  await listen();
++  cleanup.push(() => runtime.close());
++  const http = (route: string, init?: RequestInit) =>
++    fetch(base + route, { ...init, signal: AbortSignal.timeout(5000) });
++  const request = (route: string, token: string, body?: unknown) =>
++    http(route, {
++      method: body === undefined ? "GET" : "POST",
++      headers: {
++        Authorization: "Bearer " + token,
++        "Content-Type": "application/json",
++      },
++      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
++    });
++  async function login(username: string, deviceId: string) {
++    const client = new CindyAuthClient({
++      baseUrl: config.publicUrl,
++      region: "cn",
++      deviceId,
++      clientType: "desktop",
++      fetch(target, init) {
++        const url = new URL(target);
++        return http(url.pathname + url.search, init);
++      },
++    });
++    const verifier = "v".repeat(64),
++      url = new URL(
++        client.buildAuthorizeUrl({
++          kind: "account",
++          providerOrConnectionId: "olume",
++          redirectUri: "http://127.0.0.1:49152/auth/callback",
++          codeChallenge: digest(verifier),
++          state: "synthetic",
++        }),
++      );
++    const page = await http(url.pathname + url.search),
++      html = await page.text();
++    const authorization = /name="authorization" value="([^"]+)"/.exec(
++        html,
++      )![1]!,
++      csrf = /name="csrf" value="([^"]+)"/.exec(html)![1]!;
++    const submit = await http("/api/auth/account/submit", {
++      method: "POST",
++      redirect: "manual",
++      headers: {
++        Origin: config.publicUrl,
++        Cookie: page.headers.get("set-cookie")!.split(";")[0]!,
++        "Content-Type": "application/x-www-form-urlencoded",
++      },
++      body: new URLSearchParams({
++        authorization,
++        csrf,
++        username,
++        password: "SYNTHETIC_PASSWORD",
++      }),
++    });
++    expect(submit.status).toBe(303);
++    await submit.body?.cancel();
++    const pair = await client.exchangeAuthorizationCode(
++      new URL(submit.headers.get("location")!).searchParams.get("code")!,
++      verifier,
++    );
++    if (!("accessToken" in pair)) throw Error("合成个人账户不应进入组织选择");
++    return { ...pair, deviceId, client };
++  }
++  const api = (token: string) =>
++    createProviderShareApi({
++      captureScope: () => ({ isCurrent: () => true }),
++      request: async (route, input) => {
++        const response = await request(route, token, input.body);
++        const result = await response.json();
++        if (!response.ok) throw Error(JSON.stringify(result));
++        return result;
++      },
++    });
++  const card = async (token: string, purpose: string, nonce: string) => {
++    const response = await request("/api/me/identity-card", token, {
++      audience: "cindy-provider-share",
++      purpose,
++      nonce,
++    });
++    expect(response.status).toBe(200);
++    return (await response.json()) as { card: string; expiresAt: string };
++  };
++  const connect = async (token: string, deviceId: string) => {
++    const ws = new WebSocket(
++      base.replace("http:", "ws:") + "/api/device-link/ws",
++      { headers: { Authorization: "Bearer " + token } },
++    );
++    const frames: Array<Record<string, unknown>> = [];
++    ws.on("message", (data) => frames.push(JSON.parse(data.toString())));
++    await once(ws, "open");
++    ws.send(
++      JSON.stringify({
++        v: 1,
++        kind: "hello",
++        payload: {
++          deviceName: deviceId,
++          platform: "darwin",
++          appVersion: "test",
++          remoteControlEnabled: true,
++          busy: false,
++          capabilities: ["provider-share-v1"],
++        },
++      }),
++    );
++    await next(frames, "hello-ack");
++    return { ws, frames };
++  };
++  return {
++    directory,
++    config,
++    identityCards,
++    request,
++    http,
++    login,
++    api,
++    card,
++    connect,
++    async restart() {
++      await runtime.close();
++      runtime = await start();
++      await listen();
++    },
++    async status(accountId: string, active: boolean) {
++      await runtime.close();
++      const filename = path.join(directory, "synthetic-maintenance.env");
++      await writeFile(
++        filename,
++        Object.entries(env)
++          .map(([key, value]) => key + "=" + JSON.stringify(value))
++          .join("\n"),
++        { mode: 0o600 },
++      );
++      await runAccountLifecycleOperation(
++        [active ? "account-enable" : "account-disable", filename],
++        Readable.from([JSON.stringify({ accountId })]),
++      );
++      runtime = await start();
++      await listen();
++    },
++  };
++}
++async function next(frames: Array<Record<string, unknown>>, kind: string) {
++  const until = Date.now() + 2000;
++  while (Date.now() < until) {
++    const i = frames.findIndex((frame) => frame.kind === kind);
++    if (i >= 0) return frames.splice(i, 1)[0]!;
++    await new Promise((resolve) => setTimeout(resolve, 5));
++  }
++  throw Error("未收到合成帧：" + kind);
++}
++async function admitted() {
++  const f = await fixture(),
++    owner = await f.login("owner", "owner-desktop"),
++    guest = await f.login("guest", "guest-desktop"),
++    executor = await f.login("owner", "executor-desktop");
++  const identity = await f.card(
++    owner.accessToken,
++    "share-link",
++    hash(owner.deviceId + ":provider"),
++  );
++  const link = await f
++    .api(owner.accessToken)
++    .createLink({
++      providerId: "provider",
++      providerLabel: "合成",
++      deviceName: "合成O",
++      identityCard: identity.card,
++    });
++  const guestCard = await f.card(
++    guest.accessToken,
++    "share-request",
++    hash(link.invitation),
++  );
++  const request = await f
++    .api(guest.accessToken)
++    .sendRequest(link.invitation, guestCard.card);
++  const member = await f.api(owner.accessToken).approve(request.requestId);
++  return { ...f, owner, guest, executor, link, member };
++}
++describe("真实账户/JWKS可选接线 / HTTP与WS BDD", () => {
++  it("Given 真实PKCE登录，Then 保持HS256 access且名片只签会员公开字段、五分钟RS256", async () => {
++    const f = await fixture(),
++      user = await f.login("owner", "desktop");
++    expect(decodeProtectedHeader(user.accessToken).alg).toBe("HS256");
++    const result = await f.card(
++      user.accessToken,
++      "share-link",
++      "synthetic-nonce",
++    );
++    const jwks = await f.http("/.well-known/jwks.json");
++    expect(jwks.status).toBe(200);
++    const publicKeys = await jwks.json();
++    expect(JSON.stringify(publicKeys)).not.toContain('"d":');
++    const { payload, protectedHeader } = await jwtVerify(
++      result.card,
++      createLocalJWKSet(publicKeys),
++      {
++        algorithms: ["RS256"],
++        issuer: f.config.publicUrl,
++        audience: "cindy-provider-share",
++      },
++    );
++    expect(protectedHeader.kid).toBe("synthetic-card-key");
++    expect(payload).toMatchObject({
++      typ: "identity-card",
++      sub: user.membership.id,
++      name: "owner",
++      picture: null,
++      region: "cn",
++      purpose: "share-link",
++      nonce: "synthetic-nonce",
++    });
++    expect(payload.sub).not.toBe(decodeJwt(user.accessToken).sub);
++    expect(Object.keys(payload).sort()).toEqual(
++      [
++        "typ",
++        "sub",
++        "name",
++        "picture",
++        "region",
++        "purpose",
++        "nonce",
++        "iss",
++        "aud",
++        "iat",
++        "exp",
++      ].sort(),
++    );
++    expect(payload.exp! - payload.iat!).toBe(300);
++    expect(Date.parse(result.expiresAt)).toBe(payload.exp! * 1000);
++    expect((await f.request("/api/me", user.accessToken)).status).toBe(200);
++  });
++  it("Given 名片审批与真实三端会话，Then O签发/M核权和G-M转发使用同一账户库", async () => {
++    const f = await admitted();
++    const o = await f.connect(f.owner.accessToken, f.owner.deviceId),
++      g = await f.connect(f.guest.accessToken, f.guest.deviceId),
++      m = await f.connect(f.executor.accessToken, f.executor.deviceId);
++    const frame = {
++      v: 1,
++      kind: "link-open",
++      id: "enrol",
++      dst: f.owner.deviceId,
++      providerShare: { shareId: f.member.shareId, target: { role: "host" } },
++      payload: {},
++    };
++    g.ws.send(JSON.stringify(frame));
++    await next(o.frames, "link-open");
++    const input = {
++        ...f.member,
++        guestDeviceId: f.guest.deviceId,
++        executorDeviceId: f.executor.deviceId,
++      },
++      endpoint = "/api/device-link/provider-shares/delegations";
++    const grant = await f.request(endpoint, f.owner.accessToken, input);
++    expect(grant.status).toBe(200);
++    const lease = await grant.json();
++    expect(
++      await (
++        await f.request(endpoint + "/check", f.executor.accessToken, input)
++      ).json(),
++    ).toMatchObject({ active: true, generation: lease.generation });
++    g.ws.send(
++      JSON.stringify({ ...frame, dst: f.executor.deviceId, id: "direct" }),
++    );
++    expect((await next(m.frames, "link-open")).providerShare).toMatchObject({
++      source: { role: "guest", memberId: f.member.memberId },
++    });
++    expect(o.frames.some((frame) => frame.id === "direct")).toBe(false);
++    await f.request("/api/auth/logout", f.owner.accessToken, {});
++    expect(
++      await (
++        await f.request(endpoint + "/check", f.executor.accessToken, input)
++      ).json(),
++    ).toEqual({ active: false });
++    expect(await f.api(f.guest.accessToken).listReceived()).toHaveLength(1);
++  });
++  it("Given 账户停用恢复与重启，Then 旧名片身份/邀请不复活，新登录需重新审批", async () => {
++    const f = await admitted(),
++      ownerId = decodeJwt(f.owner.accessToken).sub!;
++    await f.status(ownerId, false);
++    expect(
++      (
++        await f.request("/api/me/identity-card", f.owner.accessToken, {
++          audience: "cindy-provider-share",
++          purpose: "share-link",
++          nonce: "new",
++        })
++      ).status,
++    ).toBe(401);
++    expect(await f.api(f.guest.accessToken).listReceived()).toEqual([]);
++    await expect(
++      f.api(f.guest.accessToken).preview(f.link.invitation),
++    ).rejects.toThrow("NOT_FOUND");
++    await f.status(ownerId, true);
++    await f.restart();
++    const renewed = await f.login("owner", f.owner.deviceId);
++    expect((await f.request("/api/me", f.owner.accessToken)).status).toBe(401);
++    await expect(
++      f.api(f.guest.accessToken).preview(f.link.invitation),
++    ).rejects.toThrow("NOT_FOUND");
++    const fresh = await f.card(
++      renewed.accessToken,
++      "share-link",
++      hash(renewed.deviceId + ":provider"),
++    );
++    const link = await f
++      .api(renewed.accessToken)
++      .createLink({
++        providerId: "provider",
++        providerLabel: "合成",
++        deviceName: "合成O",
++        identityCard: fresh.card,
++      });
++    const request = await f
++      .api(f.guest.accessToken)
++      .sendRequest(
++        link.invitation,
++        (
++          await f.card(
++            f.guest.accessToken,
++            "share-request",
++            hash(link.invitation),
++          )
++        ).card,
++      );
++    await f.api(renewed.accessToken).approve(request.requestId);
++    expect(await f.api(f.guest.accessToken).listReceived()).toHaveLength(1);
++  });
++  it("Given 未配置名片签名材料，Then 普通登录保持可用且不广告分享能力", async () => {
++    const f = await fixture(false),
++      user = await f.login("owner", "desktop");
++    expect((await f.request("/api/me", user.accessToken)).status).toBe(200);
++    expect(
++      (await f.request("/api/me/identity-card", user.accessToken, {})).status,
++    ).toBe(404);
++    expect((await f.http("/.well-known/jwks.json")).status).not.toBe(200);
++    expect((await f.http("/provider-share/join")).status).not.toBe(200);
++  });
++  it.each([
++    { audience: "other" },
++    { purpose: "invalid" },
++    { nonce: "" },
++    { nonce: "a".repeat(129) },
++    { subject: "spoof" },
++  ])("Given 非法名片输入 %j，Then 不信任自报身份或扩展用途", async (patch) => {
++    const f = await fixture(),
++      user = await f.login("owner", "desktop");
++    const response = await f.request(
++      "/api/me/identity-card",
++      user.accessToken,
++      {
++        audience: "cindy-provider-share",
++        purpose: "share-link",
++        nonce: "n",
++        ...patch,
++      },
++    );
++    expect(response.status).toBe(400);
++  });
++  it("Given 名片被当access、异账号名片或伪HS256名片，Then 不混用签名和subject", async () => {
++    const f = await fixture(),
++      owner = await f.login("owner", "desktop"),
++      guest = await f.login("guest", "guest");
++    const card = await f.card(
++      guest.accessToken,
++      "share-link",
++      hash("desktop:provider"),
++    );
++    expect((await f.request("/api/me", card.card)).status).toBe(401);
++    const body = {
++      providerId: "provider",
++      providerLabel: "test",
++      deviceName: "desktop",
++      identityCard: card.card,
++    };
++    expect(
++      (
++        await f.request(
++          "/api/device-link/provider-shares/links",
++          owner.accessToken,
++          body,
++        )
++      ).status,
++    ).toBe(400);
++    const forged = await new SignJWT(decodeJwt(card.card))
++      .setProtectedHeader({ alg: "HS256", kid: "synthetic-card-key" })
++      .sign(f.config.signingKey);
++    expect(
++      (
++        await f.request(
++          "/api/device-link/provider-shares/links",
++          guest.accessToken,
++          { ...body, identityCard: forged },
++        )
++      ).status,
++    ).toBe(400);
++  });
++});

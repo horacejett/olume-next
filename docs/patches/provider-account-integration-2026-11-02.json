@@ -1,0 +1,32 @@
+{
+  "rootHead": "d7e39c4147965efdbe354c67c35b6eb02e3d3e49",
+  "deviceHead": "1266a0e0f059f6276214738d8ce07f6be9fa8753",
+  "rootWorkingFiles": {},
+  "files": {
+    "apps/account-service/src/identity-cards.ts": {
+      "beforeSha256": null,
+      "afterSha256": "2abd7d768aaf462836ce86413e49bf6a60eba47467f071c8f6a405238fb328ae"
+    },
+    "apps/account-service/src/sessions.ts": {
+      "beforeSha256": "c579d97ff8596292b660d59f1d44ff6f2edb1aee7d3c45b593bcfdd769891f6c",
+      "afterSha256": "66c24302018f443061e64c93bfe005a14ef2ca8fb237bced9b4d88bcb0fe2522"
+    },
+    "apps/account-service/src/service.ts": {
+      "beforeSha256": "28f84d54b479b1dfe579f500fd51adf4f5a240d5774f6377f5adc434e34f08ea",
+      "afterSha256": "626cd2c02eba51cf6ea17475452685e52a8ce4bb03193b96d6bd25517730618f"
+    },
+    "apps/account-service/src/__tests__/identity-cards.test.ts": {
+      "beforeSha256": null,
+      "afterSha256": "b22b410077d5d43129316edddef24b122e742ecf475041d0ab22385d5956872f"
+    },
+    "services/runtime.ts": {
+      "beforeSha256": "6a334ec8c31b9f952c9563e085f314c2a8973edcefbf9757df627000df6405b6",
+      "afterSha256": "5bca5130b00d8692d627390a7a4f033885891f188e2eb890ef438bf46bc0f297"
+    },
+    "services/device-link/provider-account-integration.test.ts": {
+      "beforeSha256": null,
+      "afterSha256": "e2deb7f96ef3612575894b132dbc98ed9449c2bd287d3321b8bacaa607b8059c"
+    }
+  },
+  "patchSha256": "a2834fb535539f370d014cca2c23ed9d5b03fe8c397ebde76dd2c936aae0e156"
+}
