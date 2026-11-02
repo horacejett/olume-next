@@ -72,3 +72,4 @@ pnpm exec vitest run services/companion-cloud --maxWorkers=2
 - 补跨账户主力切换/停用、主人授权证明和旧轮次不自动刷新授权，保留资料/私有配置边界。
 - 补原stopRound所需的只停止自己的伙伴与当前管理员全部停止语义，跨主人分工保留未完成状态。
 - 完整回归 **45文件350项通过**，类型检查通过（external-companions-final.log）；随后复核补admin伙伴降权后的旧invite回执守卫，专项 **28项BDD +10项原消费者 =38项通过**（external-companions-focused.log）。独立原botGroupToolAuthorization **12项通过**（external-companions-upstream-authority.log）。简化后再完整回归。
+- code-simplifier独立提交：将两处重复的伙伴可用性查找收为availableBot，确保一次解析归属；清除夹具未用导入，无权限/状态语义改变。类型检查及完整 **45文件351项再次通过**（external-companions-simplified.log）。功能提交 `4c5445e02d3aa7d0d970c3f361379f734a162564`；所有旧测试断言未改。
