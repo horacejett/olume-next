@@ -2,7 +2,7 @@
 
 本批新增 `deploy/alicloud/turn-loopback-smoke.py` 和 11 项编排测试。脚本使用 coturn 官方 `turnserver`、`turnutils_uclient`，不自行实现 TURN/STUN。仅在新建私密临时目录启动独立回环实例，使用每次生成的合成密钥；不读取生产配置、凭据、数据或 systemd unit，不控制已部署服务，不修改防火墙或开放公网端口。
 
-当前状态：**编排实现与本地合成测试完成，官方二进制真实转发待总控在服务器执行。** 本机未安装 coturn、cmake、pkg-config，本批未安装或构建依赖。测试中的 Python 替身只提供进程、端口和日志行为，不能证明 TURN 互通。
+当前状态：**本地编排测试完成；总控已报告 Ubuntu 固定服务端 + 最小退出修正客户端的真实回环验收通过，证据见文末。** 本机未安装 coturn、cmake、pkg-config，本专项未安装或构建依赖。测试中的 Python 替身只提供进程、端口和日志行为，不能证明 TURN 互通。
 
 ## 固定上游与源码映射
 
@@ -18,7 +18,7 @@
 | 跳过配置、关闭 CLI/管理/TLS/DTLS、禁止默认 PID/日志文件 | `src/apps/relay/mainrelay.c`、`README.turnserver` | `server_command`、版本读取、目录副作用检查；参数/版本/环境用例 | `adapted-port`：限定独立临时服务 |
 | 静态合成 secret，无 DB 配置 | `src/apps/relay/userdb.c`、`src/apps/relay/dbdrivers/dbdriver.c` | `-n`、`--use-auth-secret`、`--static-auth-secret`；不传 userdb、不接受临时目录出现 DB/PID | `adapted-port`：沿用官方静态鉴权路径 |
 | 临时端口、目录、身份与子进程生命周期 | 官方工具以前台进程运行；CLI 不启用 daemon | `prepare_paths`、`reserved_ports`、`child`、`stop_process`；目录保护、身份拒绝、超时、SIGTERM、强制终止用例 | `intentional-divergence`：OLume 自有运维隔离；不改工具协议 |
-| 真实 Linux/coturn UDP/TCP 转发 | 上述固定官方构建 | 总控执行下节命令并保留 `result.json` 与日志 | `not-started`：本专项没有服务器执行证据 |
+| 真实 Linux/coturn UDP/TCP 转发 | 上述固定服务端与文末最小退出修正客户端 | 总控执行下节命令并保留结果 | `adapted-port`：总控已报告 Ubuntu 回环通过，工具 SHA 见文末 |
 | TLS/DTLS、公网 NAT、生产 UID 防火墙、浏览器/手机、账户 owner/凭据到期 | 不属于本脚本覆盖链路 | 另行验收 | `not-started` |
 
 参数依据：[固定 README.turnutils](https://github.com/coturn/coturn/blob/23c6c1d32a3d2b21a56cee65d3203bcc4ea82d2b/README.turnutils)、[固定 README.turnserver](https://github.com/coturn/coturn/blob/23c6c1d32a3d2b21a56cee65d3203bcc4ea82d2b/README.turnserver)。4.18.0 已移除旧 `--no-cli`/`--no-dtls`，使用 `--cli=0`/`--dtls=0`；`--version` 在加载配置前退出，实际服务使用 `-n` 跳过默认配置。允许回环 peer 是测试专用差异，不能复制到生产配置。
@@ -75,7 +75,7 @@ macOS / Python 3.9.6：11 项编排行为测试通过，含真实 OS 临时文�
 
 helper 的 TURN 身份修正 `587f6733886f02df2460473dfa2b1f486110ea00`、激活失败停止并等待审核 `a010dd596cca79cc047ee4b1677b384865c48835` 已交总控整合。后者保留 attempted/current/previous 信息，**不自动重启旧 loader**；本脚本不调整该恢复策略。发布文件权限修正、根版本与共享文档由总控维护。
 
-下一验收条件：总控使用固定官方二进制运行一次上述隔离命令，记录实际主机/Python/工具 SHA、计数和退出码。真实公网端口、TLS/DTLS、NAT、生产防火墙、账户凭据与浏览器/手机仍分别保留未验证状态，不能由回环结果推定完成。
+初始交接要求：总控使用固定二进制运行上述隔离命令，记录实际主机/Python/工具 SHA、计数和退出码；后续执行结果见下节。真实公网端口、TLS/DTLS、NAT、生产防火墙、账户凭据与浏览器/手机仍分别保留未验证状态，不能由回环结果推定完成。
 
 ## Ubuntu 实跑反馈与 uclient 退出顺序修正
 
@@ -103,3 +103,12 @@ python3 -I -B deploy/alicloud/test_coturn_uclient_shutdown.py \
 脚本先检查固定 C 文件散列，只在临时副本 `git apply --check` 和 apply；逐字提取 batching 与 shutdown 编译，保留原源树只读。macOS / Apple Clang 21 实测：修正前控制发送 dropped=2、接收=0；修正后 dropped=0、接收=2；两者故意向坏 fd 发送都仍计 dropped=1。用真实回环 UDP socket，模拟 session 清理只保留 close 副作用；macOS 的 sendmmsg 适配逐条调用 sendmsg，本用例单报文不进入 GSO。**这是源码片段/退出顺序复现，不是完整 Linux coturn 互通或 GSO 验证。**
 
 总控下一步：在固定源码的独立构建副本应用该补丁，仅重编 `turnutils_uclient`；记录原 commit、补丁 SHA 与新工具 SHA，保留原许可证。将已审核的新客户端与原服务端置于专用不可组写的工具目录，然后换新临时目录运行原 loopback 命令。保留原 20/20、lost=0、dropped=0、错密钥拒绝和拒绝后再次收发判定；完整 UDP/TCP/负向结果仍需这次真实运行提供，不据片段复现提前通过。
+
+### 后续总控 Ubuntu 结果
+
+2026-11-02 总控报告已整合补丁为 `945b68af2`，在独立源码副本仅修正 uclient，保留原官方服务端。UDP、TCP 和错密钥拒绝后的再次收发均为 20 发/20 收、lost=0、dropped=0，`wrongSecretRejected=true`。原失败记录仍保留；这属于总控服务器执行证据，本专项没有登录服务器。
+
+- `turnutils_uclient` SHA-256：`80f7c93cf6cde283c730f38102bfbbd35abcfe2915d9cf820d59f7cc5db4a5ba`
+- `turnserver` SHA-256：`116162752b8c0dba5752250480f646b792be626c07b48265adc980bb7e0307d3`
+
+矩阵中的真实 Linux/coturn 回环项据此关闭；公网端口/NAT、TLS/DTLS、生产 UID 防火墙、账户 owner/到期及真实浏览器/手机仍未验证，生产 issuer 保持 disabled。
