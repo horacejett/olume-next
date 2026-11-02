@@ -68,3 +68,4 @@ pnpm exec tsc --noEmit -p tsconfig.json
 - 复跑完整plugin-protocol及社区投稿核心原测试，形成后续改造前的可审查基线。
 - 未接root端点、未安装依赖、未改账户UI、未申请或调用真实模型/外部审核/生产服务。
 - 验证工具补齐Git路径分隔符规范化及绝对导入固定源码检查；类型检查通过，**19文件299项再次通过**（market-upstream-final.log）。Windows/Linux仅静态检查，未写为实跑。
+- 独立code-simplifier复核：将包exports解析从Vite resolveId分支抽成短函数，固定源码及平台路径行为不变。类型检查通过，原 **19文件299项再次通过**（market-upstream-simplified.log）。基线提交 `40049b5e7e4ec70e8bc6973d55a1d96199263a48`。
