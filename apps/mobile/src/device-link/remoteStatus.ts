@@ -118,6 +118,7 @@ export function describeAgentAuthError(error: string | null | undefined): string
 /** 自动恢复类连接错误保留结构化 marker 做状态分类，展示文案则复用 Mobile i18n。 */
 function localizedConnectionRecoveryCopy(error: unknown): string | null {
   const formatted = typeof error === 'string' ? error : formatRemoteErrorShared(error);
+  if (formatted.includes('[REMOTE_AGENT_MEMBER_BUDGET_PAUSED]')) return i18n.t('session.remoteError.REMOTE_AGENT_MEMBER_BUDGET_PAUSED');
   if (formatted.includes('DEVICE_OFFLINE')) return i18n.t('session.menu.aiRenameOffline');
   if (formatted.includes('NOT_CONNECTED')) return i18n.t('session.screen.networkReconnecting');
   return null;

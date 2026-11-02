@@ -70,6 +70,7 @@ export function autoReviewUnavailableGuidanceCode(sessionSource: unknown): strin
 
 /** Unknown provider messages stay in diagnostic details, never in the localized summary. */
 export function unclassifiedAgentErrorI18nKey(message: string, sessionSource?: unknown): string {
+  if (message.includes('[REMOTE_AGENT_MEMBER_BUDGET_PAUSED]')) return 'session.remoteError.REMOTE_AGENT_MEMBER_BUDGET_PAUSED';
   const limitReason = /\[REMOTE_AGENT_BUSY\] \[(DEVICE_LIMIT|TOTAL_LIMIT)\]/.exec(message)?.[1];
   if (limitReason) return `session.remoteError.REMOTE_AGENT_${limitReason}`;
   const parsed = parseAgentErrorCode(message);
@@ -89,6 +90,7 @@ export function localizeUnclassifiedAgentError(message: string, sessionSource?: 
 
 /** Resending unchanged content cannot fix these explicit configuration failures. */
 export function requiresAgentErrorConfigurationChange(message: string): boolean {
+  if (message.includes('[REMOTE_AGENT_MEMBER_BUDGET_PAUSED]')) return true;
   const code = parseAgentErrorCode(message)?.code;
   return code === 'REMOTE_LOCAL_ATTACHMENT_UNSUPPORTED'
     || code === 'REMOTE_COMPAT_MODE_UNSUPPORTED'
