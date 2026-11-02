@@ -18,7 +18,12 @@ export interface Block {
   mediaId?: string;
   caption?: string;
 }
+export interface StoredReaction {
+  emoji: string;
+  actorIds: string[];
+}
 export interface Message {
+  reactionActors?: StoredReaction[];
   id: string;
   seq: string;
   authorId: string;
@@ -479,6 +484,26 @@ export function validateState(value: unknown): void {
               message.deleted === false &&
               message.threadRootId === null,
           );
+          if (message.reactionActors !== undefined) {
+            requireValue(room.kind === "group");
+            const reactions = rows(message.reactionActors).map(record);
+            const emojis = new Set<string>();
+            for (const reaction of reactions) {
+              string(reaction.emoji);
+              requireValue(
+                String(reaction.emoji).length > 0 &&
+                  String(reaction.emoji).length <= 128 &&
+                  !emojis.has(reaction.emoji),
+              );
+              emojis.add(reaction.emoji);
+              const reactors = rows(reaction.actorIds);
+              requireValue(
+                reactors.length > 0 &&
+                  new Set(reactors).size === reactors.length &&
+                  reactors.every((id) => roomActors.has(id)),
+              );
+            }
+          }
           const author = record(message.author);
           requireValue(
             author.kind === (humanIds.has(message.authorId) ? "human" : "bot"),
