@@ -1,6 +1,7 @@
 import { readBotGroupQuoteCard } from "./upstream/botGroupQuote.ts";
 import { validateQuoteBody } from "./quotes.ts";
 import { readBotGroupThreadShareCard } from "./upstream/threadShare.ts";
+import { joinedTrigger, validateJoinedExecution } from "./memberJoined.ts";
 
 export interface Actor {
   id: string;
@@ -14,7 +15,8 @@ export interface Actor {
 }
 export interface Block {
   type: "text" | "media" | "card";
-  namespace?: "cindy.plan" | "cindy.quote" | "cindy.thread-share";
+  namespace?:
+    "cindy.plan" | "cindy.quote" | "cindy.thread-share" | "cindy.membership";
   schemaRevision?: 1;
   fallback?: string;
   data?: Record<string, unknown>;
@@ -27,6 +29,7 @@ export interface StoredReaction {
   actorIds: string[];
 }
 export interface Message {
+  admissionRevision?: number;
   reactionActors?: StoredReaction[];
   id: string;
   seq: string;
@@ -41,6 +44,8 @@ export interface Message {
   mentions?: string[];
 }
 export interface Execution {
+  trigger_type?: "member.joined";
+  trigger?: MemberJoinedTrigger;
   requesterAuthorization?: RequesterAuthorization;
   id: string;
   conversation_id: string;
@@ -69,6 +74,12 @@ export interface Execution {
   position?: number;
   continueDiscussion?: boolean;
   delivered?: boolean;
+}
+export interface MemberJoinedTrigger {
+  type: "member.joined";
+  messageId: string;
+  actorId: string;
+  displayName: string;
 }
 interface RoomBase {
   id: string;
@@ -514,6 +525,7 @@ export function validateState(value: unknown): void {
         );
         const messages = new Map<string, Record<string, unknown>>();
         const sourceIds = new Set<string>();
+        const admissions = new Set<string>();
         let previousSeq = 0;
         for (const rawMessage of rows(room.messages)) {
           const message = record(rawMessage);
@@ -580,7 +592,14 @@ export function validateState(value: unknown): void {
             );
             if (block.type === "text") string(block.text);
             else if (block.type === "card") {
-              if (block.namespace === "cindy.thread-share") {
+              if (block.namespace === "cindy.membership") {
+                requireValue(
+                  room.kind === "group" && message.origin === "system",
+                );
+                joinedTrigger(message as unknown as Message);
+                string(block.fallback);
+                continue;
+              } else if (block.namespace === "cindy.thread-share") {
                 const share = readBotGroupThreadShareCard({
                   threadRootId: message.threadRootId,
                   content: blocks as Block[],
@@ -625,8 +644,30 @@ export function validateState(value: unknown): void {
           }
           validateQuoteBody(blocks as Block[]);
           requireValue(
-            ["user", "import", "bot"].includes(String(message.origin)),
+            ["user", "import", "bot", "system"].includes(
+              String(message.origin),
+            ),
           );
+          if (message.origin === "system") {
+            requireValue(
+              room.kind === "group" &&
+                message.reactionActors === undefined &&
+                message.sourceId === undefined &&
+                message.mentions === undefined,
+            );
+            joinedTrigger(message as unknown as Message);
+            integer(message.admissionRevision, 1);
+            const membership = rows(room.members)
+              .map(record)
+              .find((m) => m.actorId === message.authorId)!;
+            requireValue(
+              Number(message.admissionRevision) <=
+                Number(membership.accessRevision),
+            );
+            const key = `${message.authorId}:${message.admissionRevision}`;
+            requireValue(!admissions.has(key));
+            admissions.add(key);
+          } else requireValue(message.admissionRevision === undefined);
           if (message.mentions !== undefined)
             requireValue(
               rows(message.mentions).every((id) => roomActors.has(id)),
@@ -650,6 +691,12 @@ export function validateState(value: unknown): void {
               requireValue(
                 root &&
                   root.threadRootId === null &&
+                  root.origin !== "system" &&
+                  !rows(root.content).some(
+                    (block) =>
+                      record(block).type === "card" &&
+                      record(block).namespace !== "cindy.quote",
+                  ) &&
                   typeof read.readSeq === "string" &&
                   /^\d{1,16}$/.test(read.readSeq) &&
                   typeof read.following === "boolean",
@@ -857,6 +904,10 @@ export function validateState(value: unknown): void {
           validateRequesterAuthorization(
             execution.requester_id,
             execution.requesterAuthorization,
+          );
+          validateJoinedExecution(
+            execution as unknown as Execution,
+            source as unknown as Message,
           );
           requireValue(
             execution.requester_id === human.id
