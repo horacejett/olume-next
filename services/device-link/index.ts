@@ -1,5 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
+import path from "node:path";
+import { AccountMedia, type AccountMediaOptions } from "./media.ts";
+import { BLOB_PATH_PREFIX } from "../../packages/device-link-relay/src/media.ts";
+import { RelayError } from "../../packages/device-link-relay/src/errors.ts";
 import WebSocket, { WebSocketServer, type RawData } from "ws";
 import {
   CONTROL_KINDS,
@@ -45,6 +49,8 @@ export interface DeviceLinkOptions {
   helloTimeoutMs?: number;
   authTimeoutMs?: number;
   maxConnections?: number;
+  /** 缺省不启用账户媒体；宿主提供固定公共 origin 和磁盘预算。 */
+  media?: AccountMediaOptions;
 }
 interface Connection {
   ws: WebSocket;
@@ -104,6 +110,13 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
 
 /** 可组合的 HTTP/WS 模块；宿主持有端口、TLS、账户实现与总关闭顺序。 */
 export function createDeviceLinkService(options: DeviceLinkOptions) {
+  const media = options.media
+    ? new AccountMedia(
+        path.join(options.dataDirectory, "media"),
+        options.media,
+        authenticate,
+      )
+    : undefined;
   const directory = new DeviceDirectory(options.dataDirectory);
   const sockets = new Set<Connection>();
   const routes = new Map<string, Connection>();
@@ -446,6 +459,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
     });
   }
   const maintenance = setInterval(() => {
+    media?.maintain();
     if (sweeping || stopped) return;
     sweeping = true;
     void Promise.all(
@@ -487,6 +501,10 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
         json(response, 503, { error: "SERVICE_UNAVAILABLE" });
         return true;
       }
+      if (media && pathname.startsWith(BLOB_PATH_PREFIX)) {
+        await media.handleBlob(request, response);
+        return true;
+      }
       let principal: CloudPrincipal;
       let token: string;
       try {
@@ -497,7 +515,27 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
         return true;
       }
       try {
-        if (pathname === PREFIX + "/devices" && request.method === "GET") {
+        if (
+          media &&
+          ((request.method === "POST" &&
+            [PREFIX + "/media/presign-put", PREFIX + "/media/presign-get"].includes(pathname)) ||
+            (request.method === "DELETE" && pathname === PREFIX + "/media"))
+        ) {
+          const input = await readBody(request);
+          if (!record(input)) throw new Error("BAD_REQUEST");
+          if (pathname.endsWith("/presign-put")) {
+            json(response, 200, await media.presignPut(token, principal, input));
+          } else if (pathname.endsWith("/presign-get")) {
+            json(
+              response,
+              200,
+              await media.presignGet(token, principal, input.key),
+            );
+          } else {
+            await media.delete(token, principal, input.key);
+            json(response, 200, { deleted: true });
+          }
+        } else if (pathname === PREFIX + "/devices" && request.method === "GET") {
           // 读目录前确认在线路由；离线元数据仍保留，重启后不会伪报在线。
           await Promise.all(
             [...routes.values()]
@@ -610,6 +648,12 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
           json(response, 501, { error: "NOT_SUPPORTED" });
         }
       } catch (error) {
+        if (error instanceof RelayError) {
+          json(response, error.status, {
+            error: { code: error.code, message: error.code },
+          });
+          return true;
+        }
         const invalid =
           error instanceof SyntaxError ||
           error instanceof URIError ||
@@ -677,6 +721,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       if (stopped) return;
       stopped = true;
       clearInterval(maintenance);
+      await media?.close();
       const pending = [...sockets].flatMap((connection) => [
         connection.queue,
         connection.notifications,
