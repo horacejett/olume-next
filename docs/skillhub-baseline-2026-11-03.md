@@ -1,6 +1,6 @@
 # 2026-11-03 SkillHub 独立服务审查基线
 
-本批新增 `services/skillhub-cloud/**` 验证工具、固定来源记录、独立包校验及本报告，**尚未接通 SkillHub 云发布后端**。分支 `codex/cloud-skillhub-baseline`，基于插件候选 `cf07ec61427b3fbb6902f7417bb9bef4daee7d20`。已有 services/plugin-market、根宿主、依赖、版本、构建、备份及公共文档保持冻结；不以插件社区投稿可用冒称 SkillHub 已完成。
+本批新增 `services/skillhub-cloud/**` 验证工具、固定来源记录、独立包校验、发布持久化事务及本报告，**尚未接通 SkillHub 云发布后端**。分支 `codex/cloud-skillhub-baseline`，基于插件候选 `cf07ec61427b3fbb6902f7417bb9bef4daee7d20`。已有 services/plugin-market、根宿主、依赖、版本、构建、备份及公共文档保持冻结；不以插件社区投稿可用冒称 SkillHub 已完成。
 
 ## 固定来源与复用边界
 
@@ -87,3 +87,28 @@ code-simplifier 复核限定本批验证工具：保留固定 Git 提取、资�
 验证：`pnpm exec vitest run services/skillhub-cloud --maxWorkers=2` **4 文件 / 67 项通过**（37 新 BDD、30 原断言）；`pnpm exec tsc --noEmit` 通过。日志 `.codex-audit/skillhub-package-{tests,typecheck}.log`。原 pack→新校验→原 hash 是合成文件互操作，未启动 Electron、手机、真实组织或生产账号。依赖复用市场批次已核验的 JSZip 3.10.2 / gray-matter 4.0.3 与 js-yaml 3.15.2 override；没有安装依赖或改根锁文件。
 
 code-simplifier 复核：将限额、原始 ZIP 目录核对、逐条流式内容检查、原规则分别保留为职责清楚的小模块；没有创建通用框架。当前原始目录函数较长但按 ZIP 字段读取顺序直行，暂不为缩行拆散验证先后关系。没有修改原测试断言。
+
+## 发布持久化事务增量（尚无 HTTP / 宿主入口）
+
+包校验提交 `b02e70ec214e35493faaff1649f34a1adc566b92` 已同步 GitHub，commit/tree 一致。本增量继续只改 SkillHub 新目录和本报告，根版本/依赖/宿主仍由总控接线。
+
+| 行为 → 原来源 | OLume 实现/验证 | 状态 |
+| --- | --- | --- |
+| 发布 init/commit、本人归属 → publishService.ts、identityPolicy.ts、公开 membership 合同 | identity.ts、repository.ts；可信 authenticate + readAccountProfile + readMembership 重新验会话；accountId 与 membership.id 分开绑定 | adapted-port 个人事务；当前只有合成回调，根真实身份适配待接 |
+| 原始 ZIP PUT、丢回执重试 → publishService initCache/packCache | objects.ts；临时文件 0600、刷盘、最后异步身份复核后同步过期门禁、原子 rename；同上传 ID 只接受相同字节重放 | adapted-port；HTTP 签名票据 not-started，内部方法不可直接暴露给请求 |
+| 被拒版本可用、占用版本 bump → renderer/versionUtils.ts | 完整原 versionUtils + 原 9 项；独立 releaseId 保留每次拒绝与对象；两个会话竞争同版本仅一个 commit 成功，其余 VERSION_RACE | direct-port 纯版本函数 / adapted-port 事务 |
+| commit 成功即服务事实，恢复回执 → publishService.ts:540 后 | store.ts、state.ts、repository.ts；JSON 临时文件 fsync/rename、单写锁、引用和审核链校验；重启复读 ossKey 返回原提审记录 | adapted-port；已知 ossKey 的恢复通过，完整原发布器冷恢复互操作仍待做 |
+| pending 人工审核、私有/公开、后续版本 → publishService/marketService/infoMapping | pending 不进入公共版本；本地内部审核函数按精确 revision approve/reject/revoke；私有批准仍私有，较旧版本晚批准不降级公共当前版本 | adapted-port 明确人工审核；审核 CLI、scope HTTP、用户可达性 not-started |
+| 重启/对象完整性与双写 → 原 JSON manifest 原子路径 + OLume 既有持久化边界 | 载入时全引用校验、实际对象 SHA/大小核验；缺失/错摘要拒绝启动，失败释放本次锁；临时/过期未提交对象启动回收 | adapted-port；完整根加密备份/恢复接线 not-started |
+
+本批没有将 91/93 项合成测试称为真实登录验收。`readMembership` 必须由根账户服务重验会话并返回正本 id/kind；org 明确 UNSUPPORTED_CAPABILITY。上传签名 URL 尚未实现，`repository.upload` 的 actor 只能由可信宿主提供；审核方法只能接本地受控入口，不能注册为普通 HTTP 管理接口。
+
+保留差异和待处理项：
+
+- 私有与公开首发都先记录 pending，由实际人工决定；没有私有扫描后端，因此不自动给私有包伪造机器通过。审核响应仍需在 HTTP 层准确声明人工，不提供虚构 gates/scorecard。
+- 本实例个人 slug 统一占用，错误沿 NAME_TAKEN；不创建组织 namespace、团队 membership 或跨 authority 合并。不同 catalogScope 的读授权仍待实现，不能用这层存储代替目录权限。
+- 未配置平台 tags/categories 时只接受空 tags；不自动造分类。首发不传 visibility 时先私有，实际 v121 UI 会明确传所选范围。新版本不得借 commit 改已有范围；专用 set-visibility API 待实现。
+- 上传初始化没有上游预声明 SHA/大小字段，首次收到的原始对象固定后才提交；重复 PUT 不许换内容。重启保留未到期上传对象以补 commit，不保留 Access Token。HTTP 层还需签名 URL 的 boot 绑定、过期、撤销、来源与限流/总容量控制。
+- 服务关闭会拒绝正在处理操作的最终写入，并等待操作结束；HTTP 宿主接线时必须中断未结束的请求流，不能仅等待恶意客户端自行结束。当前没有启动网络监听。
+
+本次命令 `pnpm exec vitest run services/skillhub-cloud --maxWorkers=2` **6 文件 / 93 项通过**（包校验 37、发布事务 17、原规则 39）；`pnpm exec tsc --noEmit` 通过。日志 `.codex-audit/skillhub-repository-{tests,typecheck}.log`。code-simplifier 已复核职责：身份、对象、状态校验、原子 store 各自独立；审核动作还能从 repository 独立抽出，将另作纯重构提交并保持这些断言不变。

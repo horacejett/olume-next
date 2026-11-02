@@ -56,6 +56,20 @@
       "sha256": "da1697ceb7a9488389a949d93bb63fa009474b8357d172ce3dd8cdf8ca7f6c6d",
       "status": "adapted-port",
       "adaptation": "只适配模块导入；原函数和断言保留"
+    },
+    {
+      "source": "apps/desktop/src/renderer/features/skillhub/versionUtils.ts",
+      "target": "services/skillhub-cloud/upstream/skillhub/versionUtils.ts",
+      "sha256": "d0e1d4aef708560240e549ed85f3494fec6e3c03110f47f15e69ec5b5e3fa64a",
+      "status": "direct-port",
+      "adaptation": "测试仅适配相对导入；原函数和断言保留"
+    },
+    {
+      "source": "apps/desktop/src/renderer/features/skillhub/__tests__/versionUtils.test.ts",
+      "target": "services/skillhub-cloud/upstream/skillhub/__tests__/versionUtils.test.ts",
+      "sha256": "cd3684b3922a3e530d153dba9cd52271405bdbd3c10f09cf561e0985c66d85cd",
+      "status": "adapted-port",
+      "adaptation": "测试仅适配相对导入；原函数和断言保留"
     }
   ],
   "olumeBoundary": {
@@ -63,5 +77,17 @@
     "commit": "cf07ec61427b3fbb6902f7417bb9bef4daee7d20",
     "target": "services/skillhub-cloud/zipDirectory.ts",
     "adaptation": "复制本项目已验收目录核对边界，不修改市场文件；改为 Skill 安装器上限，保留目录 metadata，增加原/本地 CRC 与非普通文件核对。"
+  },
+  "olumeStorageBoundary": {
+    "commit": "cf07ec61427b3fbb6902f7417bb9bef4daee7d20",
+    "sources": [
+      "services/plugin-market/store.ts",
+      "services/plugin-market/objects.ts"
+    ],
+    "targets": [
+      "services/skillhub-cloud/store.ts",
+      "services/skillhub-cloud/objects.ts"
+    ],
+    "adaptation": "独立复制本项目原子 JSON/文件写边界，市场文件冻结不改；Skill 提交事务增加全量状态校验，上传按原 init 合同无预声明 SHA，但固定同一上传对象首次落盘内容并保留重复 PUT 校验。"
   }
 }
