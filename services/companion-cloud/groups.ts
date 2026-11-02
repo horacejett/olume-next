@@ -155,9 +155,9 @@ export function changeGroupMember(
   r: GroupRoom,
   a: Actor,
   b: Record<string, unknown>,
+  target = ownedActor(o, text(b.actorId)),
 ) {
   const id = text(b.actorId);
-  const target = ownedActor(o, id);
   const action = String(b.action);
   requireValue(
     ["invite", "remove", "leave", "role", "ban", "unban"].includes(action),
@@ -173,6 +173,11 @@ export function changeGroupMember(
   requireValue(member?.role !== "owner", 403, "OWNER_REQUIRED");
   if (action === "invite") {
     requireValue(
+      a.id === o.human.id || o.actors.some((bot) => bot.id === a.id),
+      403,
+      "PERMISSION_DENIED",
+    );
+    requireValue(
       target.kind === "bot" && !target.disabled,
       403,
       "MEMBER_UNAVAILABLE",
@@ -180,8 +185,7 @@ export function changeGroupMember(
     requireValue(member?.state !== "banned", 403, "MEMBER_BANNED");
     if (member?.state === "joined") return member;
     requireValue(
-      r.members.filter((m) => m.state === "joined" && m.actorId !== o.human.id)
-        .length < 6,
+      r.members.filter((m) => m.state === "joined").length < 7,
       409,
       "MEMBER_LIMIT",
     );

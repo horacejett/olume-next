@@ -75,7 +75,18 @@ export interface DirectRoom extends RoomBase {
   kind: "direct";
   botId: string;
 }
+export interface Invitation {
+  id: string;
+  tokenHash: string;
+  inviterId: string;
+  inviterRevision: number;
+  expiresAt: string | null;
+  reusable: boolean;
+  revokedAt: string | null;
+  usedBy: string | null;
+}
 export interface GroupMember {
+  foreignOwner?: string;
   actorId: string;
   role: "owner" | "admin" | "member";
   state: "joined" | "left" | "removed" | "banned";
@@ -124,6 +135,8 @@ export interface GroupPlan {
   updated_at: string;
 }
 export interface GroupRoom extends RoomBase {
+  region?: "cn" | "global";
+  invitations?: Invitation[];
   plans?: GroupPlan[];
   kind: "group";
   members: GroupMember[];
@@ -161,11 +174,13 @@ export interface Owner {
   changes: Change[];
 }
 export interface State {
+  invitationSecret?: string;
   version: 1;
   owners: Record<string, Owner>;
 }
 
-import { CloudError, requireValue } from "./store.ts";
+import { createHmac } from "node:crypto";
+import { CloudError, hash, requireValue } from "./store.ts";
 
 function record(value: unknown): Record<string, unknown> {
   requireValue(
@@ -277,6 +292,21 @@ export function validateState(value: unknown): void {
   try {
     const state = record(value);
     requireValue(state.version === 1);
+    requireValue(
+      state.invitationSecret === undefined ||
+        (typeof state.invitationSecret === "string" &&
+          /^[a-f\d]{64}$/.test(state.invitationSecret)),
+    );
+    const owners = record(state.owners);
+    const globalIds = new Set<unknown>();
+    const globalInviteIds = new Set<unknown>();
+    for (const raw of Object.values(owners)) {
+      const o = record(raw);
+      for (const actor of [o.human, ...rows(o.actors)].map(record)) {
+        requireValue(!globalIds.has(actor.id));
+        globalIds.add(actor.id);
+      }
+    }
     for (const [key, rawOwner] of Object.entries(record(state.owners))) {
       requireValue(/^[a-f\d]{64}$/.test(key));
       const owner = record(rawOwner);
@@ -314,6 +344,7 @@ export function validateState(value: unknown): void {
             typeof room.archived === "boolean",
         );
         let roomActors = new Set<unknown>([human.id]);
+        const humanIds = new Set<unknown>([human.id]);
         if (room.kind === "direct") {
           requireValue(
             actorIds.has(room.botId) &&
@@ -328,8 +359,22 @@ export function validateState(value: unknown): void {
             memberships.length === roomActors.size && roomActors.has(human.id),
           );
           for (const member of memberships) {
+            if (member.foreignOwner !== undefined) {
+              requireValue(
+                ["cn", "global"].includes(String(room.region)) &&
+                  member.foreignOwner !== key,
+              );
+              const foreign = record(owners[String(member.foreignOwner)]);
+              const identity = record(foreign.human);
+              requireValue(
+                identity.id === member.actorId &&
+                  hash(`${room.region}\0${identity.externalId}`) ===
+                    member.foreignOwner,
+              );
+              humanIds.add(member.actorId);
+            }
             requireValue(
-              actorIds.has(member.actorId) &&
+              (actorIds.has(member.actorId) || humanIds.has(member.actorId)) &&
                 ["joined", "left", "removed", "banned"].includes(
                   String(member.state),
                 ) &&
@@ -350,6 +395,46 @@ export function validateState(value: unknown): void {
           requireValue(
             memberships.filter((m) => m.state === "joined").length <= 7,
           );
+          requireValue(
+            room.region === undefined ||
+              ["cn", "global"].includes(String(room.region)),
+          );
+          const invitations =
+            room.invitations === undefined
+              ? []
+              : rows(room.invitations).map(record);
+          requireValue(
+            invitations.length <= 100 &&
+              (!invitations.length || (state.invitationSecret && room.region)),
+          );
+          if (room.region)
+            requireValue(hash(`${room.region}\0${human.externalId}`) === key);
+          for (const invite of invitations) {
+            id(invite.id);
+            requireValue(
+              !globalInviteIds.has(invite.id) &&
+                roomActors.has(invite.inviterId) &&
+                typeof invite.tokenHash === "string" &&
+                /^[a-f\d]{64}$/.test(invite.tokenHash) &&
+                typeof invite.reusable === "boolean" &&
+                (invite.expiresAt !== null || invite.reusable) &&
+                (invite.usedBy === null || humanIds.has(invite.usedBy)),
+            );
+            globalInviteIds.add(invite.id);
+            integer(invite.inviterRevision, 1);
+            requireValue(
+              hash(
+                createHmac(
+                  "sha256",
+                  Buffer.from(String(state.invitationSecret), "hex"),
+                )
+                  .update(String(invite.id))
+                  .digest("base64url"),
+              ) === invite.tokenHash,
+            );
+            if (invite.expiresAt !== null) date(invite.expiresAt);
+            if (invite.revokedAt !== null) date(invite.revokedAt);
+          }
           string(room.topic);
           string(room.description);
           requireValue(
@@ -396,7 +481,7 @@ export function validateState(value: unknown): void {
           );
           const author = record(message.author);
           requireValue(
-            author.kind === (message.authorId === human.id ? "human" : "bot"),
+            author.kind === (humanIds.has(message.authorId) ? "human" : "bot"),
           );
           string(author.name);
           date(message.createdAt);
