@@ -1,0 +1,181 @@
+{
+  "repository": "https://github.com/makecindy/cindy",
+  "commit": "727afb1ad6902176e2ec55254154b900c489a998",
+  "license": "Apache-2.0",
+  "files": [
+    {
+      "source": "packages/plugin-protocol/src/__tests__/delivery.author.test.ts",
+      "target": "services/plugin-market/upstream/protocol/src/__tests__/delivery.author.test.ts",
+      "sha256": "d94d862c29427245bbf360da7cea1c4687ba9aa3876edc68c633403e20ca70a1",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/__tests__/delivery.localObject.test.ts",
+      "target": "services/plugin-market/upstream/protocol/src/__tests__/delivery.localObject.test.ts",
+      "sha256": "6640d782135dbb4fae15941613e1f2d9a0404cf6a05683be59b4b66684aba56c",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/__tests__/delivery.test.ts",
+      "target": "services/plugin-market/upstream/protocol/src/__tests__/delivery.test.ts",
+      "sha256": "efe1fa5d3b51a752cbd8564113053cb2c59761caaad81b6f73516df044fcb13e",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/__tests__/fixtures/namespace.ts",
+      "target": "services/plugin-market/upstream/protocol/src/__tests__/fixtures/namespace.ts",
+      "sha256": "66f434556167035f4a6f6c4a825f2453e1b012c867bd7bca1c1dc65f01c9d215",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/__tests__/manifest.forward-compat.test.ts",
+      "target": "services/plugin-market/upstream/protocol/src/__tests__/manifest.forward-compat.test.ts",
+      "sha256": "c7029aae4139a408cebcbcf9969452ec19dc464d7ea111db91f988771e3f9efe",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/__tests__/manifest.test.ts",
+      "target": "services/plugin-market/upstream/protocol/src/__tests__/manifest.test.ts",
+      "sha256": "df33dc5fd31c40eb3752464f3606395ee4c6ff621aaa8d36e25e5ce98df11ac8",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/__tests__/memberUpload.test.ts",
+      "target": "services/plugin-market/upstream/protocol/src/__tests__/memberUpload.test.ts",
+      "sha256": "66642d332f12650cbb7f9064ceabb6d588206e5b3dbf8b6b54d46c59fbd418e9",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/__tests__/memberUploadExports.test.ts",
+      "target": "services/plugin-market/upstream/protocol/src/__tests__/memberUploadExports.test.ts",
+      "sha256": "0d25930e3cea38e13549cbf2995b46da71c8942cc6968df1f0f321923967201d",
+      "mode": "adapted-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/__tests__/namespace.test.ts",
+      "target": "services/plugin-market/upstream/protocol/src/__tests__/namespace.test.ts",
+      "sha256": "d910075b62d898e94f03890c73a6318354df283a9858daf717d46a5b21a2a619",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/__tests__/namespaceDelivery.test.ts",
+      "target": "services/plugin-market/upstream/protocol/src/__tests__/namespaceDelivery.test.ts",
+      "sha256": "6ae57b479149628d5efd1bb51653a8ab97d74922a35e559e4e69eeaa3f86d6ff",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/__tests__/publicPresentation.test.ts",
+      "target": "services/plugin-market/upstream/protocol/src/__tests__/publicPresentation.test.ts",
+      "sha256": "b3ff7626f9badcb1e45950646355cd0737b1fa91e64f4b55631c2de8f47a5348",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/__tests__/recommendations.test.ts",
+      "target": "services/plugin-market/upstream/protocol/src/__tests__/recommendations.test.ts",
+      "sha256": "34ce1da5edcdc11987bb9bd58888bbb3ba90539aab9906c11edcac62444c6c04",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/__tests__/usageAck.test.ts",
+      "target": "services/plugin-market/upstream/protocol/src/__tests__/usageAck.test.ts",
+      "sha256": "ffa77e59c67488b333187cbe486de5d64e09b54e56ac5a856d674e68bace7193",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/__tests__/usageServerFixtures.test.ts",
+      "target": "services/plugin-market/upstream/protocol/src/__tests__/usageServerFixtures.test.ts",
+      "sha256": "59bcf40bf22bc99c63c1c723c61293bbcf0abb3891523d497c7e20c132468915",
+      "mode": "adapted-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/__tests__/usageStatistics.test.ts",
+      "target": "services/plugin-market/upstream/protocol/src/__tests__/usageStatistics.test.ts",
+      "sha256": "504a8689b22ea8fe272562b2a577fdecd9656b87ca31d3d10f3dd0dee8ce3306",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/delivery.ts",
+      "target": "services/plugin-market/upstream/protocol/src/delivery.ts",
+      "sha256": "db922dc1369deb6d45b8cac1c58011a962eddbf9e35f365a1b55b9d0f7c43459",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/deliveryObjectUrl.ts",
+      "target": "services/plugin-market/upstream/protocol/src/deliveryObjectUrl.ts",
+      "sha256": "065b457d23a7bddd51f70f2c26d03b027e5123e8170aa90f65139f7847b7825d",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/index.ts",
+      "target": "services/plugin-market/upstream/protocol/src/index.ts",
+      "sha256": "90f658a32ea8c59eb597a279678f589721585cccc07d37b330efbb2a9899d260",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/internal/namespace.ts",
+      "target": "services/plugin-market/upstream/protocol/src/internal/namespace.ts",
+      "sha256": "829c9a303107107e82b92654c8ade1966536707e3288b1e95ded31573c96eaf5",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/internal/parse.ts",
+      "target": "services/plugin-market/upstream/protocol/src/internal/parse.ts",
+      "sha256": "ff741eb2fdf4672921c24d3207c93cb32aa2dfedc49986b8816bfd820b779e59",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/internal/pluginResourceId.ts",
+      "target": "services/plugin-market/upstream/protocol/src/internal/pluginResourceId.ts",
+      "sha256": "19ded5eb2da38d37c88b4cbba222f7e28f5c78f30822ab7c5b9690756e79c257",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/localSharing.ts",
+      "target": "services/plugin-market/upstream/protocol/src/localSharing.ts",
+      "sha256": "6ca78b4df5d8a3a09731aebfb386f627ccb5925251b22386058b6c30b3262182",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/manifest.ts",
+      "target": "services/plugin-market/upstream/protocol/src/manifest.ts",
+      "sha256": "29236f8ffd95195de31a141b5c00fcc70ac46529201178861e50aee74d4c8de9",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/memberUpload.ts",
+      "target": "services/plugin-market/upstream/protocol/src/memberUpload.ts",
+      "sha256": "4d2828af8cceef50f1602da1f671c5497f90bdf3f55f7221ed8d9a4039a64588",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/publicPresentation.ts",
+      "target": "services/plugin-market/upstream/protocol/src/publicPresentation.ts",
+      "sha256": "ad866d86d1d3c594dfd48ab334a11b143d7b43430e9050685e7ae4127442dc9e",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/recommendations.ts",
+      "target": "services/plugin-market/upstream/protocol/src/recommendations.ts",
+      "sha256": "508182b7fb6d8ccd734e82007779b983e1913f1222bfd381ea264e7b9e329a79",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/routineEvents.ts",
+      "target": "services/plugin-market/upstream/protocol/src/routineEvents.ts",
+      "sha256": "ad78c19afba799a02aa5f3ce6b1cc367e0448ea107c0af25057154b49b7dec0e",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/secretCheck.ts",
+      "target": "services/plugin-market/upstream/protocol/src/secretCheck.ts",
+      "sha256": "7109c5448484c41a65fe673a6cdb3f8e3c10c921fbc6e96c8885c9c68e90cdfb",
+      "mode": "direct-port"
+    },
+    {
+      "source": "packages/plugin-protocol/src/usage.ts",
+      "target": "services/plugin-market/upstream/protocol/src/usage.ts",
+      "sha256": "2dc197486c74f77ef32d4ba5564e5cf0ea45b6e4ae618edac1a2bfc1833cb6b8",
+      "mode": "direct-port"
+    }
+  ]
+}

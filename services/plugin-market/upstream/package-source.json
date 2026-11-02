@@ -1,0 +1,96 @@
+{
+  "commit": "727afb1ad6902176e2ec55254154b900c489a998",
+  "files": [
+    {
+      "source": "apps/desktop/src/shared/pluginContributionContract.ts",
+      "target": "services/plugin-market/upstream/pluginContributionContract.ts",
+      "sha256": "a25b7590a7800f4d4df01b85601915fcd26467a6e9cb82696cfd4a7be438b20f",
+      "status": "direct-port"
+    },
+    {
+      "source": "apps/desktop/src/main/cindy-brain/ghostZipPermissions.ts",
+      "target": "services/plugin-market/upstream/package/ghostZipPermissions.ts",
+      "sha256": "0ff78d24b3d641529d0be414ed3d1f995fe7d1e56ec83247a66186720e8bcbe3",
+      "status": "direct-port"
+    },
+    {
+      "source": "apps/desktop/src/main/cindy-brain/ghostManualValidation.ts",
+      "target": "services/plugin-market/upstream/package/ghostManualValidation.ts",
+      "sha256": "9c92154daaaf2a2d21471dda8b0e7f6b69dcfc099c1b620db47c674852ce79a2",
+      "status": "adapted-port"
+    },
+    {
+      "source": "apps/desktop/src/main/cindy-brain/ghostSignature.ts",
+      "target": "services/plugin-market/upstream/package/ghostSignature.ts",
+      "sha256": "6f1b3e5c293c176e54d2e66910e08de906d5c8ec12f5707ca6d01608b7f1bb0c",
+      "status": "adapted-port"
+    },
+    {
+      "source": "apps/desktop/src/shared/ghost.ts",
+      "symbols": [
+        "GhostTrustLevel",
+        "GhostTrustInfo"
+      ],
+      "target": "services/plugin-market/upstream/package/ghostTrust.ts",
+      "sha256": "f18ed5fb8fbd868906b2d16d9bd1c6e7c0a8d98c5aa86e547e3971d3f6db19e4",
+      "status": "adapted-port"
+    },
+    {
+      "source": "apps/desktop/src/main/cindy-brain/GhostManager.ts",
+      "symbols": [
+        "readZipEntryBufferWithLimit",
+        "assertZipUncompressedLimit",
+        "consumeZipEntry",
+        "detectSingleTopFolderPrefix",
+        "hasNonCanonicalZipPath"
+      ],
+      "target": "services/plugin-market/upstream/package/zipValidation.ts",
+      "sha256": "66780280c1941d9caa0bd7b97093506e4c56a724b4cb16df5854267d6bf6737e",
+      "status": "adapted-port"
+    },
+    {
+      "source": "apps/desktop/src/main/skillhub/frontmatterValidation.ts",
+      "target": "services/plugin-market/upstream/package/frontmatterValidation.ts",
+      "sha256": "8c6e3f9a41a4373a1da2f1bff83a5a6c91b8ae8b8efe1c6074829ee0095663bf",
+      "status": "adapted-port"
+    },
+    {
+      "source": "apps/desktop/src/main/cindy-brain/skillSlot.ts",
+      "target": "services/plugin-market/upstream/package/skillConsistency.ts",
+      "symbols": [
+        "checkSkillMdConsistency"
+      ],
+      "sha256": "70c7d591ec58fd0fc471ba5953840d90aec8373d242afc7282c8bf0d96acef5b",
+      "status": "adapted-port"
+    },
+    {
+      "source": "apps/desktop/src/shared/ghost.ts",
+      "target": "services/plugin-market/upstream/package/localeValidation.ts",
+      "symbols": [
+        "GhostManifestLocaleResource",
+        "isPlainObject",
+        "GhostSchemaLocaleText",
+        "GhostSchemaLocaleShape",
+        "GHOST_SCHEMA_MAP_KEYWORDS",
+        "GHOST_SCHEMA_SINGLE_KEYWORDS",
+        "GHOST_SCHEMA_ARRAY_KEYWORDS",
+        "ghostJsonPointerChild",
+        "collectGhostSchemaLocaleShape",
+        "validateGhostManifestLocaleResource"
+      ],
+      "sha256": "f18ed5fb8fbd868906b2d16d9bd1c6e7c0a8d98c5aa86e547e3971d3f6db19e4",
+      "status": "adapted-port",
+      "adaptation": "完整类型/函数体，AST按依赖摘取；导入改为同版本公开协议类型"
+    },
+    {
+      "source": "apps/desktop/src/shared/ghost.ts",
+      "target": "services/plugin-market/upstream/package/reservedId.ts",
+      "symbols": [
+        "GHOST_OFFICIAL_ID_PREFIX",
+        "isUserInstallReservedGhostId"
+      ],
+      "sha256": "f18ed5fb8fbd868906b2d16d9bd1c6e7c0a8d98c5aa86e547e3971d3f6db19e4",
+      "status": "direct-port"
+    }
+  ]
+}
