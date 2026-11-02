@@ -58,5 +58,40 @@
     "failed": 0,
     "typecheck": "passed",
     "runtime": "Node 22.22.3 / macOS arm64"
+  },
+  "rootClientEquivalence": {
+    "commit": "d5f35eb73fd5c3fbb1493ba7deed2cf8c183f9da",
+    "checks": [
+      {
+        "path": "apps/desktop/src/main/plugin-contributions/host.ts",
+        "sha256": "cada954f8e23639d37e7eff7417e542d6c38a332faad5ec4307f15134c597006",
+        "matchesReviewed": true
+      },
+      {
+        "path": "apps/desktop/src/main/plugin-contributions/api.ts",
+        "sha256": "3b14c10e40d2184071be12736a023de7f1a2c42d9634c67d61f62b1e9a78f9aa",
+        "matchesReviewed": true
+      },
+      {
+        "path": "apps/desktop/src/main/plugin-contributions/prepared.ts",
+        "sha256": "9ea855056e1e8870c1395750088e8bdb08db36d2548fcd5a956f854ac71e58ef",
+        "matchesReviewed": true
+      },
+      {
+        "path": "apps/desktop/src/main/cindy-brain/exportGhostPackage.ts",
+        "sha256": "f2c094efd3f242ed1493005cf5097fb238d5048f5e16a8878a976b520003e5eb",
+        "matchesReviewed": true
+      },
+      {
+        "path": "apps/desktop/src/main/serverApiClient.ts",
+        "sha256": "8925f363c248ab3b12386f0d44790aded4ccd8e9647df07407104b6c0113a830",
+        "matchesReviewed": true
+      },
+      {
+        "path": "apps/desktop/src/main/plugin-publisher/putObject.ts",
+        "sha256": "b6f917472e203532dfe096e886bbab0973954050bbc91cd6e4b8e558428bc957",
+        "matchesReviewed": true
+      }
+    ]
   }
 }
