@@ -41,6 +41,6 @@ export function memberIdentity(s: State, o: Owner, r: GroupRoom, id: string) {
   const member = r.members.find((m) => m.actorId === id);
   if (!member?.foreignOwner) return { actor: ownedActor(o, id), owner: o };
   const foreign = s.owners[member.foreignOwner];
-  requireValue(foreign?.human.id === id, 500, "INVALID_STORE");
-  return { actor: foreign.human, owner: foreign };
+  requireValue(foreign, 500, "INVALID_STORE");
+  return { actor: ownedActor(foreign, id), owner: foreign };
 }

@@ -74,7 +74,11 @@ import {
   type InvitationAccountProof,
   type ReadAccountAuthorization,
 } from "./invitationAccount.ts";
-import { changeGuestAccess, createGuestAuthorization } from "./guestAccess.ts";
+import {
+  guestMode,
+  changeGuestAccess,
+  createGuestAuthorization,
+} from "./guestAccess.ts";
 import { validateJoinedExecution } from "./memberJoined.ts";
 export interface Context {
   principal: CloudPrincipal;
@@ -118,6 +122,7 @@ const publicExecution = ({
   delivered: _delivered,
   stopRequested,
   requesterAuthorization: _requester,
+  botOwnerAuthorization: _botOwner,
   ...e
 }: Execution) => ({
   ...e,
@@ -267,6 +272,11 @@ export function createModel(
         for (const member of current.members) {
           const isHost = member.actorId === host.human.id;
           if (!member.foreignOwner && !isHost) continue;
+          if (
+            member.foreignOwner &&
+            state.owners[member.foreignOwner]?.human.id !== member.actorId
+          )
+            continue;
           const justRemoved = oldMembers.some(
             (old) => old.actorId === member.actorId && old.state === "joined",
           );
@@ -321,15 +331,31 @@ export function createModel(
   }
   const plans = createPlans({ now, notice, append });
   const guestAuthorization = createGuestAuthorization(readAccountAuthorization);
-  const groupRounds = createGroupRounds({
-    now,
-    notice,
-    singleSpeaker,
-    releaseDiscussion: plans.discussion,
-    executionRevoked: guestAuthorization.executionRevoked,
-    requesterCurrent: guestAuthorization.current,
-  });
+  function groupRounds(state: State) {
+    return createGroupRounds({
+      now,
+      notice,
+      singleSpeaker,
+      bot: (o, r, id) => memberIdentity(state, o, r, id).actor,
+      mode: (o, r, requester, bot) => guestMode(state, o, r, requester, bot),
+      botAuthorization: (o, r, id) =>
+        guestAuthorization.capture(
+          state,
+          o,
+          r,
+          memberIdentity(state, o, r, id).owner.human.id,
+        ),
+      // 跨主人分工尚未验收，不把外部伙伴放入旧owner-only计划。
+      releaseDiscussion: (o, r, round, bots) =>
+        bots.every((id) => !groupMember(r, id).foreignOwner) &&
+        plans.discussion(o, r, round, bots),
+      executionRevoked: (o, r, e) =>
+        guestAuthorization.executionRevoked(state, o, r, e),
+      requesterCurrent: guestAuthorization.current,
+    });
+  }
   function retireDepartedMembers(
+    state: State,
     o: Owner,
     r: GroupRoom,
     joined: ReadonlySet<string>,
@@ -346,7 +372,7 @@ export function createModel(
         ) ||
         round.botIds.some((id) => departed.has(id))
       )
-        groupRounds.cancel(o, r, round);
+        groupRounds(state).cancel(o, r, round);
     for (const plan of planRows(r))
       if (
         departed.has(plan.creator_id) ||
@@ -357,12 +383,30 @@ export function createModel(
       if (departed.has(invite.inviterId))
         invite.revokedAt ??= new Date(now()).toISOString();
   }
-  function disableActor(o: Owner, target: Actor) {
+  function actorRooms(state: State, account: Owner, actorId: string) {
+    return Object.values(state.owners).flatMap((host) =>
+      host.rooms
+        .filter(
+          (r) =>
+            roomMemberIds(host, r).includes(actorId) &&
+            (host === account ||
+              (r.kind === "group" &&
+                r.members.some(
+                  (m) =>
+                    m.actorId === actorId &&
+                    m.foreignOwner &&
+                    state.owners[m.foreignOwner] === account,
+                ))),
+        )
+        .map((r) => ({ host, r })),
+    );
+  }
+  function disableActor(state: State, o: Owner, target: Actor) {
     target.disabled = true;
-    for (const r of o.rooms) {
+    for (const { host, r } of actorRooms(state, o, target.id)) {
       if (r.kind === "group") {
-        groupRounds.maintain(o, r);
-        plans.maintain(o, r);
+        groupRounds(state).maintain(host, r);
+        plans.maintain(host, r);
       } else if (r.botId === target.id) {
         for (const e of r.executions)
           if (e.status === "queued" || e.status === "running") {
@@ -645,7 +689,7 @@ export function createModel(
         return target;
       });
     if (parts[0] === "actors" && parts.length === 2 && method === "PATCH")
-      return write(ctx, (o, a) => {
+      return write(ctx, (o, a, state) => {
         requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
         const target = actor(o, parts[1]);
         requireValue(target.kind === "bot");
@@ -700,9 +744,7 @@ export function createModel(
           const changedHome = target.homeDeviceId !== b.homeDeviceId;
           target.homeDeviceId = text(b.homeDeviceId);
           if (changedHome)
-            for (const r of o.rooms.filter((r) =>
-              roomMemberIds(o, r).includes(target.id),
-            )) {
+            for (const { host, r } of actorRooms(state, o, target.id)) {
               for (const e of r.executions.filter(
                 (e) => e.bot_id === target.id && e.status === "running",
               )) {
@@ -711,15 +753,15 @@ export function createModel(
                 e.failure_code = "RUNTIME_ERROR";
                 delete e.stopRequested;
                 e.epoch++;
-                notice(o, r, "execution.changed", e.id, {
+                notice(host, r, "execution.changed", e.id, {
                   status: e.status,
                   botId: e.bot_id,
                 });
-                if (r.kind === "group" && e.plan_id) plans.finish(o, r, e);
+                if (r.kind === "group" && e.plan_id) plans.finish(host, r, e);
               }
               if (r.kind === "group") {
-                groupRounds.maintain(o, r);
-                plans.maintain(o, r);
+                groupRounds(state).maintain(host, r);
+                plans.maintain(host, r);
               }
             }
         } else {
@@ -750,7 +792,7 @@ export function createModel(
         }
         if ("disabled" in b) {
           requireValue(b.disabled === true);
-          disableActor(o, target);
+          disableActor(state, o, target);
         }
         event(o, `actor:${o.human.id}`, "actor.changed", target.id, {});
         return target;
@@ -953,7 +995,7 @@ export function createModel(
               b,
               new Date(now()).toISOString(),
             );
-            groupRounds.cancel(o, group);
+            groupRounds(state).cancel(o, group);
             plans.maintain(o, group);
             notice(o, group, "conversation.updated", group.id, result);
             return result;
@@ -969,7 +1011,10 @@ export function createModel(
           // 幂等重放仍须满足当前角色，降权不保留旧管理权。
           if (parts.length === 2 && method === "PATCH")
             requireGroupManager(r, a);
-          if (parts[2] === "members" && b.action !== "leave")
+          if (
+            parts[2] === "members" &&
+            !["leave", "invite"].includes(String(b.action))
+          )
             requireGroupManager(r, a, b.action === "role");
           if (parts[2] === "plans") {
             requireValue(
@@ -983,6 +1028,34 @@ export function createModel(
             if (parts.length === 3)
               requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
             else authorizePlan(r, a, getPlan(r, parts[3]!));
+          }
+          const inviteTarget =
+            parts[2] === "members" && b.action === "invite"
+              ? ownedActor(owner(state, ctx.principal), text(b.actorId))
+              : undefined;
+          if (inviteTarget) {
+            if (a.kind !== "human") requireGroupManager(r, a);
+            requireValue(
+              inviteTarget.kind === "bot" && !inviteTarget.disabled,
+              403,
+              "MEMBER_UNAVAILABLE",
+            );
+            const account = owner(state, ctx.principal);
+            requireValue(
+              r.members.find((m) => m.actorId === inviteTarget.id)?.state !==
+                "banned",
+              403,
+              "MEMBER_BANNED",
+            );
+            requireValue(
+              r.members.some(
+                (m) => m.actorId === account.human.id && m.state === "joined",
+              ),
+              409,
+              "BOT_OWNER_NOT_IN_GROUP",
+            );
+            if (account !== o)
+              guestAuthorization.capture(state, o, r, account.human.id);
           }
           const profileMember =
             parts.length === 3 && parts[2] === "nickname" && method === "POST"
@@ -1002,7 +1075,7 @@ export function createModel(
                 readAccountAuthorization,
                 new Date(now()).toISOString(),
               );
-              groupRounds.maintain(o, r);
+              groupRounds(state).maintain(o, r);
               plans.maintain(o, r);
               notice(o, r, "conversation.updated", r.id, result);
               return result;
@@ -1049,7 +1122,7 @@ export function createModel(
                 const round = r.rounds.find(
                   (round) => round.sourceId === plan.source_message_id,
                 );
-                if (round) groupRounds.cancel(o, r, round);
+                if (round) groupRounds(state).cancel(o, r, round);
                 return plan;
               }
               const plan = getPlan(r, parts[3]!);
@@ -1135,7 +1208,7 @@ export function createModel(
             if (parts.length === 2 && method === "PATCH") {
               updateGroup(o, r, a, b);
               if (r.archived) {
-                groupRounds.cancel(o, r);
+                groupRounds(state).cancel(o, r);
                 plans.maintain(o, r);
               }
               notice(o, r, "conversation.changed", r.id, {});
@@ -1146,8 +1219,9 @@ export function createModel(
               parts.length === 3 &&
               method === "POST"
             ) {
-              const changed = changeGuestAccess(o, r, a, b);
-              groupRounds.maintain(o, r);
+              const identity = memberIdentity(state, o, r, text(b.actorId));
+              const changed = changeGuestAccess(identity.owner, r, a, b);
+              groupRounds(state).maintain(o, r);
               plans.maintain(o, r);
               notice(o, r, "membership.changed", changed.actorId, {});
               return members(o, r, state, caller).find(
@@ -1159,14 +1233,23 @@ export function createModel(
               parts.length === 3 &&
               method === "POST"
             ) {
-              const target = r.members.some((m) => m.actorId === b.actorId)
-                ? memberIdentity(state, o, r, text(b.actorId)).actor
-                : ownedActor(o, text(b.actorId));
+              const identity = inviteTarget
+                ? { actor: inviteTarget, owner: owner(state, ctx.principal) }
+                : memberIdentity(state, o, r, text(b.actorId));
+              const target = identity.actor;
               const joined = new Set(roomMemberIds(o, r));
-              const changed = changeGroupMember(o, r, a, b, target);
+              const changed = changeGroupMember(
+                o,
+                r,
+                a,
+                b,
+                target,
+                identity.owner,
+                identity.owner === o ? undefined : keyOf(ctx.principal),
+              );
               if (target.kind === "human" && changed.state !== "joined")
-                retireDepartedMembers(o, r, joined);
-              groupRounds.maintain(o, r);
+                retireDepartedMembers(state, o, r, joined);
+              groupRounds(state).maintain(o, r);
               plans.maintain(o, r);
               notice(o, r, "membership.changed", changed.actorId, {});
               return members(o, r, state, caller).find(
@@ -1250,7 +1333,7 @@ export function createModel(
                   { threadRootId: rootId },
                 );
                 m.mentions = [...new Set(mentions as string[])];
-                groupRounds.start(o, r, m, m.mentions, false, {
+                groupRounds(state).start(o, r, m, m.mentions, false, {
                   requesterAuthorization: proof,
                 });
                 return publicMessage(m, a.id);
@@ -1291,7 +1374,13 @@ export function createModel(
                 threadRootId: rootId,
               });
               m.mentions = [...new Set(mentions as string[])];
-              groupRounds.start(o, r, m, m.mentions, b.deferExecution === true);
+              groupRounds(state).start(
+                o,
+                r,
+                m,
+                m.mentions,
+                b.deferExecution === true,
+              );
               return publicMessage(m, a.id);
             }
             if (
@@ -1312,20 +1401,39 @@ export function createModel(
                   400,
                   "INVALID_EXECUTION_TRIGGER",
                 );
-                requireValue(a.id === o.human.id, 403, "GUEST_ACCESS_DENIED");
+                requireValue(
+                  a.id === o.human.id ||
+                    r.rounds
+                      .filter((round) => round.sourceId === source.id)
+                      .at(-1)
+                      ?.botIds.every(
+                        (id) =>
+                          memberIdentity(state, o, r, id).owner.human.id ===
+                          a.id,
+                      ),
+                  403,
+                  "GUEST_ACCESS_DENIED",
+                );
                 requireValue(
                   source.threadRootId || !planRows(r).some(planOpen),
                   409,
                   "PLAN_OPEN",
                 );
-                groupRounds.resume(o, r, source);
+                groupRounds(state).resume(
+                  o,
+                  r,
+                  source,
+                  a.id === o.human.id
+                    ? undefined
+                    : guestAuthorization.capture(state, o, r, a.id),
+                );
                 return { id: source.id };
               }
               if (parts[4] === "cancel-planning") {
                 const round = r.rounds
                   .filter((item) => item.sourceId === source.id)
                   .at(-1);
-                if (round) groupRounds.cancel(o, r, round);
+                if (round) groupRounds(state).cancel(o, r, round);
                 const proposal = planRows(r).find(
                   (plan) =>
                     plan.source_message_id === source.id &&
@@ -1492,13 +1600,22 @@ export function createModel(
           const e = r.executions.find((e) => e.id === parts[3]);
           requireValue(e, 404, "EXECUTION_NOT_FOUND");
           if (parts[4] === "control" && parts.length === 5) {
+            const manager =
+              r.kind === "group" &&
+              ["owner", "admin"].includes(groupMember(r, a.id).role);
             requireValue(
-              a.kind === "human" || (r.kind === "group" && a.id === e.bot_id),
+              manager ||
+                a.kind === "human" ||
+                (r.kind === "group" && a.id === e.bot_id),
               403,
               "PERMISSION_DENIED",
             );
             requireValue(
-              a.id === o.human.id ||
+              manager ||
+                (r.kind === "group"
+                  ? a.id ===
+                    memberIdentity(state, o, r, e.bot_id).owner.human.id
+                  : a.id === o.human.id) ||
                 a.id === e.bot_id ||
                 a.id === e.requester_id,
               403,
@@ -1512,12 +1629,14 @@ export function createModel(
                     plans.stop(o, r, getPlan(r, e.plan_id));
                     return { id: e.id, status: e.status };
                   }
-                  groupRounds.cancel(
-                    o,
-                    r,
-                    r.rounds.find((item) => item.id === e.roundId),
-                    { waitForExecutor: true },
-                  );
+                  if (manager || a.id === e.requester_id)
+                    groupRounds(state).cancel(
+                      o,
+                      r,
+                      r.rounds.find((item) => item.id === e.roundId),
+                      { waitForExecutor: true },
+                    );
+                  else groupRounds(state).stopBot(o, r, e);
                   return { id: e.id, status: executionStatus(e) };
                 }
                 requestExecutionStop(e);
@@ -1530,7 +1649,7 @@ export function createModel(
               return { id: e.id, status: executionStatus(e) };
             });
           }
-          home(actor(o, e.bot_id), ctx.principal);
+          home(a, ctx.principal);
           requireValue(a.id === e.bot_id, 403, "PERMISSION_DENIED");
           requireValue(parts.length === 4, 501, "UNSUPPORTED_CAPABILITY");
           validateJoinedExecution(
@@ -1539,7 +1658,8 @@ export function createModel(
           );
           if (r.kind === "group")
             requireValue(
-              guestAuthorization.executionCurrent(o, r, e) && !r.archived,
+              guestAuthorization.executionCurrent(state, o, r, e) &&
+                !r.archived,
               409,
               "STALE_EXECUTOR",
             );
@@ -1611,7 +1731,7 @@ export function createModel(
                 if (reply) e.output_message_id = reply.id;
                 if (e.plan_id) plans.finish(o, r, e, reply?.id);
                 else
-                  groupRounds.finish(
+                  groupRounds(state).finish(
                     o,
                     r,
                     e,
@@ -1641,7 +1761,8 @@ export function createModel(
     route: string,
     b: Record<string, unknown>,
   ): unknown {
-    const o = owner(store.read(), ctx.principal);
+    const state = store.read();
+    const o = owner(state, ctx.principal);
     const a = actor(o, ctx.actorId);
     home(a, ctx.principal);
     requireValue(
@@ -1655,14 +1776,10 @@ export function createModel(
     );
     const operation = text(b.operationId, 240);
     const receiptKey = hash(`${a.id}\0${route}\0${operation}`);
-    function candidates(o: Owner, a: Actor) {
-      return o.rooms
-        .filter(
-          (r) =>
-            roomMemberIds(o, r).includes(a.id) &&
-            (r.kind === "group" || b.directRoomVersion === 1),
-        )
-        .flatMap((r) =>
+    function candidates(state: State, o: Owner, a: Actor) {
+      return actorRooms(state, o, a.id)
+        .filter(({ r }) => r.kind === "group" || b.directRoomVersion === 1)
+        .flatMap(({ host, r }) =>
           r.executions
             .filter(
               (e) =>
@@ -1673,6 +1790,7 @@ export function createModel(
                   e.status !== "queued"),
             )
             .map((e, position) => ({
+              host,
               r,
               e,
               position,
@@ -1690,9 +1808,9 @@ export function createModel(
             left.e.id.localeCompare(right.e.id),
         );
     }
-    function findQueued(all: ReturnType<typeof candidates>) {
+    function findQueued(state: State, all: ReturnType<typeof candidates>) {
       return all.find(
-        ({ r, e, lane }, index) =>
+        ({ host, r, e, lane }, index) =>
           e.status === "queued" &&
           (!b.executionId || e.id === b.executionId) &&
           !all.some(
@@ -1703,21 +1821,24 @@ export function createModel(
                 (item.e.status === "queued" && earlier < index)),
           ) &&
           (r.kind === "direct" ||
-            ((e.plan_id ? plans.canClaim(r, e) : groupRounds.canClaim(r, e)) &&
-              guestAuthorization.executionCurrent(o, r, e))),
+            ((e.plan_id
+              ? plans.canClaim(r, e)
+              : groupRounds(state).canClaim(r, e)) &&
+              guestAuthorization.executionCurrent(state, host, r, e))),
       );
     }
-    const all = candidates(o, a);
+    const all = candidates(state, o, a);
     const maintenance =
-      o.rooms.some(
-        (r) =>
+      actorRooms(state, o, a.id).some(
+        ({ host, r }) =>
           r.kind === "group" &&
-          (groupRounds.needsMaintenance(o, r) || plans.needsMaintenance(o, r)),
+          (groupRounds(state).needsMaintenance(host, r) ||
+            plans.needsMaintenance(host, r)),
       ) || all.some(({ e }) => e.status === "running" && e.leaseUntil <= now());
     // 空轮询不落盘、不消耗幂等额度；延期到期与租约超时仍进入事务。
-    if (!o.receipts[receiptKey] && !maintenance && !findQueued(all))
+    if (!o.receipts[receiptKey] && !maintenance && !findQueued(state, all))
       return { execution: null };
-    return write(ctx, (o, a) => {
+    return write(ctx, (o, a, state) => {
       home(a, ctx.principal);
       requireValue(
         b.directRoomVersion === 1 || b.accessPolicyVersion === 1,
@@ -1728,13 +1849,19 @@ export function createModel(
       const cached = o.receipts[receiptKey]?.result as
         { execution?: Execution } | undefined;
       if (cached?.execution) {
-        const r = room(o, cached.execution.conversation_id);
-        requireRoomAccess(o, r, a);
+        const host = roomOwner(
+          state,
+          ctx.principal,
+          a,
+          cached.execution.conversation_id,
+        );
+        const r = room(host, cached.execution.conversation_id);
+        requireRoomAccess(host, r, a);
         requireNotDissolved(r);
         const e = r.executions.find((e) => e.id === cached.execution!.id);
         if (r.kind === "group")
           requireValue(
-            e && guestAuthorization.executionCurrent(o, r, e),
+            e && guestAuthorization.executionCurrent(state, host, r, e),
             409,
             "STALE_EXECUTOR",
           );
@@ -1745,26 +1872,26 @@ export function createModel(
         route,
         b,
         () => {
-          for (const r of o.rooms)
+          for (const { host, r } of actorRooms(state, o, a.id))
             if (r.kind === "group") {
-              groupRounds.maintain(o, r);
-              plans.maintain(o, r);
+              groupRounds(state).maintain(host, r);
+              plans.maintain(host, r);
             }
-          const all = candidates(o, a);
-          for (const { r, e } of all)
+          const all = candidates(state, o, a);
+          for (const { host, r, e } of all)
             if (e.status === "running" && e.leaseUntil <= now()) {
               e.status = e.stopRequested ? "cancelled" : "failed";
               e.updated_at = new Date(now()).toISOString();
               if (!e.stopRequested) e.failure_code = "RUNTIME_TIMEOUT";
               delete e.stopRequested;
-              notice(o, r, "execution.changed", e.id, {
+              notice(host, r, "execution.changed", e.id, {
                 status: e.status,
                 botId: a.id,
               });
             }
-          const found = findQueued(all);
+          const found = findQueued(state, all);
           if (!found) return { execution: null };
-          const { r, e } = found;
+          const { host, r, e } = found;
           if (
             r.kind === "group" &&
             !e.trigger &&
@@ -1781,7 +1908,7 @@ export function createModel(
           e.sessionId = ctx.principal.sessionId;
           e.leaseUntil = now() + 60000;
           e.updated_at = new Date(now()).toISOString();
-          notice(o, r, "execution.changed", e.id, {
+          notice(host, r, "execution.changed", e.id, {
             status: "running",
             botId: a.id,
           });
@@ -1976,7 +2103,7 @@ export function createModel(
                 { system: true },
               );
               source.admissionRevision = groupMember(r, a.id).accessRevision;
-              groupRounds.start(o, r, source, [], false, {
+              groupRounds(state).start(o, r, source, [], false, {
                 requesterAuthorization: proof,
               });
             }

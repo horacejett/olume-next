@@ -26,3 +26,9 @@
 ## 群主转让验证（2026-11-03）
 
 `verify-upstream-group-ownership.ts` 从固定v0.1.121 Git tree提取完整 `chatServer.manage`、`managementActor`，运行原五种目标/legacy场景；打包完整手机客户端/订阅器，并直接提取 `useChatServer.ts` 群焦点订阅的完整ready预检函数。原函数体保持，最小宿主注入API/视图引用及回调；原renderer和原生hook生命周期未运行，服务旧伙伴群主迁移未实现。映射、差异与真实HTTP/WS证据见 `docs/companion-group-ownership-2026-11-03.md`。
+
+## 2026-11-03 外部伙伴普通执行与生命周期
+
+固定同一v0.1.121 / 727afb1ad6902176e2ec55254154b900c489a998，Apache-2.0。
+`verify-upstream-external-companions.ts`从Git tree提取chatServer完整manage、managementActor、setMembers、stopRound，构建完整手机chatServerClient/Subscription；复用verify-upstream-guest的完整执行授权及工具授权消费者，均通过真实HTTP。最小宿主不执行分工/真实引擎/SQLite；这些边界明确保留。服务按public contract改造JSON身份、执行与撤权，非私有后端direct-port。
+源码映射与回退见 `docs/companion-external-companions-2026-11-03.md`；原additive测试场景chatServer.test.ts:501–511和普通成员invite不代演合同已重放。群主/主人在群约束来源docs/dev-rules/protocol-compatibility.md:37–47，停止范围来源chatServer.ts:3102–3142及bot-group-chat §4/§10。

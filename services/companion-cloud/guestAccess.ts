@@ -17,12 +17,14 @@ import { CloudError, requireValue, text } from "./store.ts";
 
 /** 历史数据未保存授权时保持原来的拒绝行为，不静默扩大访问范围。 */
 export function guestMode(
+  state: State,
   o: Owner,
   r: GroupRoom,
   requesterId: string,
   botId: string,
 ) {
-  if (requesterId === o.human.id) return "owner" as const;
+  if (requesterId === memberIdentity(state, o, r, botId).owner.human.id)
+    return "owner" as const;
   const access = groupMember(r, botId).guestAccess ?? "none";
   return access === "none" ? null : access;
 }
@@ -127,20 +129,36 @@ export function createGuestAuthorization(
     const access = account(proof);
     return access?.active === true && access.generation === proof.generation;
   }
-  function executionCurrent(o: Owner, r: GroupRoom, e: Execution) {
+  function executionCurrent(
+    state: State,
+    o: Owner,
+    r: GroupRoom,
+    e: Execution,
+  ) {
     const member = groupMember(r, e.bot_id);
+    const identity = memberIdentity(state, o, r, e.bot_id);
+    const botOwner = groupMember(r, identity.owner.human.id);
     return (
       member.state === "joined" &&
       member.accessRevision === e.access_revision &&
-      !o.actors.find((a) => a.id === e.bot_id)?.disabled &&
-      guestMode(o, r, e.requester_id, e.bot_id) === e.access_mode &&
+      !identity.actor.disabled &&
+      !identity.owner.human.disabled &&
+      botOwner.state === "joined" &&
+      (!member.foreignOwner ||
+        current(r, botOwner.actorId, e.botOwnerAuthorization)) &&
+      guestMode(state, o, r, e.requester_id, e.bot_id) === e.access_mode &&
       (e.requester_id === o.human.id ||
         current(r, e.requester_id, e.requesterAuthorization))
     );
   }
-  function executionRevoked(o: Owner, r: GroupRoom, e: Execution) {
+  function executionRevoked(
+    state: State,
+    o: Owner,
+    r: GroupRoom,
+    e: Execution,
+  ) {
     try {
-      return !executionCurrent(o, r, e);
+      return !executionCurrent(state, o, r, e);
     } catch (error) {
       // 账户查询故障不是撤权；保留租约供重试，实际领取/交付仍必须严格复核。
       if (
