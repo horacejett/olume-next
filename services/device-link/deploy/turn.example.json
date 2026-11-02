@@ -1,0 +1,10 @@
+{
+  "enabled": false,
+  "urls": [
+    "turn:c.olume.cn:3478?transport=udp",
+    "turn:c.olume.cn:3478?transport=tcp",
+    "turns:c.olume.cn:5349?transport=tcp"
+  ],
+  "sharedSecret": "",
+  "ttlSeconds": 600
+}
