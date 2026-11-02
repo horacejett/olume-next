@@ -1,0 +1,26 @@
+{
+  "sourceRepository": "https://github.com/coturn/coturn",
+  "sourceTag": "4.18.0",
+  "sourceCommit": "23c6c1d32a3d2b21a56cee65d3203bcc4ea82d2b",
+  "license": "BSD-3-Clause",
+  "change": "TLS record boundaries are not TURN frame boundaries; retain and drain bounded per-SSL input",
+  "requiresPatches": {
+    "coturn-4.18.0-public-probe.patch": "c3790919cfa26a7fcef6ca95dbab23ef65d946a22f903279873574090d0ed54f",
+    "coturn-4.18.0-external-peer-probe.patch": "02873981927e9bc2173370cae6ffb191ca613086eb3226dca62143ffaa439f65",
+    "coturn-4.18.0-mapped-peer-probe.patch": "2fd6a5197dbbd9aaedecbf149706706b460104c4fa6d8f5ee6ef26be4b12bb13",
+    "coturn-4.18.0-independent-public-peer.patch": "0f05dcad5dedd45a38f4a88cdad27d8f283bd7bb69a48d60b68d5264437eb7d0"
+  },
+  "patchSha256": "1fd092791f6778b5b491c26e4f9bbb5eac8eb0c283d16752c7460927a566d9f5",
+  "files": {
+    "src/apps/uclient/uclient.c": {
+      "beforeSha256": "68699f7ff90b124cbf0cc3c9ce5845836f1cca31a5732a0fe9cb88528f883936",
+      "afterSha256": "7215bdf535304e6d59efa52d7433c76a9124dcdee846f5562d14f66be703a7d6"
+    }
+  },
+  "macosArm64Binaries": {
+    "turnutils_uclient": "c37b03fed1c9109a17f8f39e16da23ecb19ff882d3072b5ec30c66fe7db43ab2",
+    "turnutils_peer": "73d9ba1b70806ff0fa0d3a8af59c69e8b66fa41e06333d1e2b8118291f89c0d1"
+  },
+  "runnerSha256": "d0c495cb18276e3ea861bc57ec11d7690316b004b1d4686ef4c7802fcfe74636",
+  "publicTlsFixVerified": false
+}

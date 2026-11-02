@@ -46,6 +46,9 @@ def synthetic_environment():
             for port in range(TEST_PORT, TEST_POOL[1] + 1):
                 for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
                     item = socket.socket(socket.AF_INET, kind)
+                    if kind == socket.SOCK_STREAM:
+                        # 可复用夹具关闭后的TIME_WAIT；仍拒绝已有监听端口，UDP保持独占。
+                        item.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     reserved.append(item)
                     stack.callback(item.close)
                     item.bind(('127.0.0.1', port))
