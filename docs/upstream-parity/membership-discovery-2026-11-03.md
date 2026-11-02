@@ -22,4 +22,4 @@ discovery 仅返回 `{issuer, olume_membership_v:1}`，不是完整 OIDC 授权�
 
 `pnpm typecheck` 全部通过。完整服务首轮 **89 文件，999/1000 通过**；唯一旧头像测试在切换账户类型后仍拿旧 token 测权限，现明确先断言旧 token401、重新登录后组织写头像403，没有放宽服务校验。修正后指定头像、鉴权、Connection、实际 HTTP、runtime 的 **5 文件91项全部通过**，账户最终 typecheck 通过。测试有重叠，不相加，不声称单次1000全绿。日志在 `.codex-audit/*-0.1.24.log`。
 
-code-simplifier 复核保留现有 tokens/authenticate 小函数，只附加必要字段和检查；无新依赖、存储迁移或额外认证服务。旧 token 不强制退出，新客户端需要发现 marker 后一次刷新；旧程序忽略附加 JWT 字段的兼容性来自源码审阅，未运行旧 binary。现有已部署版本仍23，24的同 SHA 发布/冷恢复和公网结果另记。没有真实密码修改、组织账户创建、模型调用或手机/桌面原生验收。
+code-simplifier 复核保留现有 tokens/authenticate 小函数，只附加必要字段和检查；无新依赖、存储迁移或额外认证服务。旧 token 不强制退出，新客户端需要发现 marker 后一次刷新；旧程序忽略附加 JWT 字段的兼容性来自源码审阅，未运行旧 binary。最终816bd6b49同SHA99文件包在macOS/Ubuntu完整发布与冷恢复通过，02:19已部署24；公网GET/HEAD/新claims/组织关闭及旧合同全部通过，详见部署台账。没有真实密码修改、组织账户创建、模型调用或手机/桌面原生验收。

@@ -269,3 +269,11 @@ TURN配置保持启用，APNs/模型仍关闭。新owner存储形态不能由旧
 固定helper停服→冷备create/verify `cold-20261102T173809Z-99e5c12fb7b74a1d9281c0074eab36b0`（8文件6069B）→activate-cloud→active/running。healthz、既有22公网PKCE/密码/刷新/退出/WSS/设备移除、1MiB媒体、SharedTask/CSP、changes.head、安全接口空证明拒绝及会话不变、RS256名片/HS256登录、匿名目录V6/V5/ETag/当前客户端LKG均通过。临时设备/媒体清理，没有公网创建演练群、修改初始密码或执行全部退出；共享计划写行为证据来自同SHA隔离发布进程。
 
 TURN保持启用，模型/APNs未配置，手机原生及旧生产未动。旧binary不能直接加载新的外部创建者/步骤证明，恢复须结合完整账户分桶及快照后的改密/撤权核对；不盲目降级。日志 `.codex-audit/{build-clean,smoke-clean,smoke-ubuntu,deploy,https-canary,identity-card-enabled,public-catalog}-0.1.23.log`。仍不声明groupDiscussionParity或原生跨账户完整可用。
+
+## 0.1.24 实际部署（2026-11-03 02:19）
+
+干净源码 `816bd6b494fa8d78571b9a35dd8db60975b41589` 已精确同步GitHub。99文件同SHA发布包在macOS/Ubuntu通过完整发布与冷恢复；每次启动新增discovery GET/HEAD，每次PKCE登录验证公开membership附加字段、内部sub保持不同，未注入组织authority始终503。目录 `/opt/olume-cloud/releases/0.1.24-816bd6b49`，release.json SHA256 `02e84bebf0f97f8573363650a45d11310663e7b6ab0124c76067d3710d11b338`，sourceDirty=false。
+
+固定helper停服→冷备create/verify `cold-20261102T181913Z-836abce4b2b04f72abbffeff091d5bc4`（8文件6069B）→activate-cloud→active/running。公网新增issuer GET/HEAD/no-store、membership与当前profile一致、内部sub保留、Connection关闭503通过；既有独立密码/PKCE/刷新/退出/WSS/设备移除/1MiB媒体/SharedTask/changes.head/无密码证明拒绝、RS256名片与HS256登录分离、公共V6/精确V5/ETag/当前客户端LKG全部通过，临时设备/媒体清理。
+
+没有更改账户持久格式、实际初始密码或组织身份，不生成Connection密钥，不宣称完整OIDC或组织可用；TURN保持启用、模型/APNs未配、旧生产及原生手机未动。市场模块与客户端投稿链尚未整合。日志 `.codex-audit/{build-clean,smoke-clean,smoke-ubuntu,deploy,https-canary,identity-card-enabled,public-catalog,push}-0.1.24.log`；现有全状态/快照后撤权回退边界保持。

@@ -4,7 +4,7 @@
 
 `pnpm typecheck`全部通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test`89文件999通过/1失败。唯一头像测试在身份类型变更后仍复用旧令牌；保留旧token401，并重新登录测org头像写入403。随后`pnpm exec vitest run apps/account-service/src/__tests__/{avatar-presets,cloud-authenticate,connection-tokens}.test.ts apps/account-service/acceptance/connection-tokens-http.test.ts services/runtime.test.ts --maxWorkers=2`5文件91项通过；账户最终typecheck通过。原Connection provider4项包含在前述完整轮内，不重复计数。
 
-发布smoke新增每次启动GET/HEAD discovery、每次PKCE新登录claims及缺authority默认503/未认证401断言。没有更改既有状态文件格式、配置或生产密钥；实际同SHA发布/冷恢复结果另记。code-simplifier保持现有会话函数与Connection分层，没有新依赖/框架。完整组织目录、授权管理、独立keyring与接收服务仍缺，个人投稿UI和市场持久服务正在独立专项完成，不把本批接口当产品已可用。
+发布smoke新增每次启动GET/HEAD discovery、每次PKCE新登录claims及缺authority默认503/未认证401断言。没有更改既有状态文件格式、配置或生产密钥；816bd6b49同SHA99文件macOS/Ubuntu全部发布/冷恢复通过，02:19新机切换并公网复验；详细manifest/备份见部署台账。code-simplifier保持现有会话函数与Connection分层，没有新依赖/框架。完整组织目录、授权管理、独立keyring与接收服务仍缺，个人投稿UI和市场持久服务正在独立专项完成，不把本批接口当产品已可用。
 
 ## 0.1.23 共享讨论与分工整合
 

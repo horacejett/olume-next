@@ -2,7 +2,7 @@
 
 本批先锁定公开消费者，形成默认关闭的受限发证候选。**组织成员来源、组织授权目录和真实接收服务均未配置，组织产品链为部分完成**；不生成生产密钥、不修改真实账户、不把个人账户改为组织成员，不扩展根 `CloudPrincipal`。
 
-根整合补记：0.1.24已纳入e7d77654b模块和可选路由，account0.0.24；标准typecheck/测试配置包含真实HTTP验收。根没有注入authority，正式宿主继续503。本页下方not-started/未接线为专项交付快照，不代表根仍未接线；真实组织源等blocked项保持。新增membership合同及根检查结果见[membership报告](membership-discovery-2026-11-03.md)，尚未部署24。
+根整合补记：0.1.24已纳入e7d77654b模块和可选路由，account0.0.24；标准typecheck/测试配置包含真实HTTP验收。根没有注入authority，正式宿主继续503。本页下方not-started/未接线为专项交付快照，不代表根仍未接线；真实组织源等blocked项保持。新增membership合同及根检查结果见[membership报告](membership-discovery-2026-11-03.md)，24已在02:19同SHA双平台完整恢复后部署，未配置authority的503边界经公网验证。
 
 ## 可复现来源
 
