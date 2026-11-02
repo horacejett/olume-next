@@ -61,11 +61,19 @@ export function assertPluginMarketRestorePreservesSecurity(
   );
 }
 
-/** 停机快照：成功回执的包/图标必须齐全；未提交操作允许尚未上传，有对象时仍核验大小和 SHA。 */
-export function validatePluginMarketBackup(
+export interface MarketBackupObjectMetadata {
+  sizeBytes: number;
+  sha256: string;
+}
+
+/** 仅接受根已逐文件认证/验 hash 的清单元数据；不能直接信任未验证的快照清单。 */
+export function validatePluginMarketBackupEntries(
   snapshot: unknown,
   identity: MarketSnapshotIdentity,
-  readObject: (operationId: string, kind: "package" | "icon") => Buffer | null,
+  readMetadata: (
+    operationId: string,
+    kind: "package" | "icon",
+  ) => MarketBackupObjectMetadata | null,
 ): void {
   validateState(snapshot, identity.authority, identity.region);
   function verify(
@@ -74,16 +82,16 @@ export function validatePluginMarketBackup(
     expected: { sizeBytes: number; sha256: string },
     required: boolean,
   ) {
-    const bytes = readObject(operationId, kind);
+    const metadata = readMetadata(operationId, kind);
     requireMarket(
-      !required || bytes !== null,
+      !required || metadata !== null,
       500,
       "MARKET_BACKUP_OBJECT_MISSING",
     );
-    if (bytes !== null)
+    if (metadata !== null)
       requireMarket(
-        bytes.length === expected.sizeBytes &&
-          packageHash(bytes) === expected.sha256,
+        metadata.sizeBytes === expected.sizeBytes &&
+          metadata.sha256 === expected.sha256,
         500,
         "MARKET_BACKUP_OBJECT_MISMATCH",
       );
@@ -100,4 +108,18 @@ export function validatePluginMarketBackup(
   }
   for (const release of snapshot.releases)
     if (release.icon) verify(release.operationId, "icon", release.icon, true);
+}
+
+/** 停机快照：逐个读取实际字节后复用同一状态/对象引用校验，不保留整批包。 */
+export function validatePluginMarketBackup(
+  snapshot: unknown,
+  identity: MarketSnapshotIdentity,
+  readObject: (operationId: string, kind: "package" | "icon") => Buffer | null,
+): void {
+  validatePluginMarketBackupEntries(snapshot, identity, (operationId, kind) => {
+    const bytes = readObject(operationId, kind);
+    return bytes === null
+      ? null
+      : { sizeBytes: bytes.length, sha256: packageHash(bytes) };
+  });
 }

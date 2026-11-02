@@ -603,4 +603,5 @@ export function createPluginMarket(options: PluginMarketOptions) {
 export {
   assertPluginMarketRestorePreservesSecurity,
   validatePluginMarketBackup,
+  validatePluginMarketBackupEntries,
 } from "./backup.ts";

@@ -16,6 +16,7 @@ import { createPluginMarket, type PluginMarketOptions } from "./index.ts";
 import {
   assertPluginMarketRestorePreservesSecurity,
   validatePluginMarketBackup,
+  validatePluginMarketBackupEntries,
 } from "./backup.ts";
 import { packageBytes } from "./testFixtures.ts";
 import { packageHash } from "./package.ts";
@@ -510,6 +511,25 @@ describe("个人社区投稿 HTTP 行为", () => {
     expect(() =>
       validatePluginMarketBackup(snapshot, options, readObject),
     ).not.toThrow();
+    const readMetadata = (id: string, kind: "package" | "icon") => {
+      const bytes = readObject(id, kind);
+      return bytes === null
+        ? null
+        : { sizeBytes: bytes.length, sha256: packageHash(bytes) };
+    };
+    expect(() =>
+      validatePluginMarketBackupEntries(snapshot, options, readMetadata),
+    ).not.toThrow();
+    expect(() =>
+      validatePluginMarketBackupEntries(snapshot, options, () => null),
+    ).toThrow("MARKET_BACKUP_OBJECT_MISSING");
+    expect(() =>
+      validatePluginMarketBackupEntries(snapshot, options, (id, kind) => {
+        const metadata = readMetadata(id, kind);
+        return metadata && { ...metadata, sha256: "0".repeat(64) };
+      }),
+    ).toThrow("MARKET_BACKUP_OBJECT_MISMATCH");
+
     expect(() =>
       validatePluginMarketBackup(snapshot, options, () => null),
     ).toThrow("MARKET_BACKUP_OBJECT_MISSING");
