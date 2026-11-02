@@ -17,6 +17,7 @@ import type {
   Room,
   Owner,
   State,
+  GroupRoom,
 } from "./state.ts";
 import { validateState } from "./state.ts";
 import {
@@ -43,7 +44,23 @@ export interface Context {
   actorId?: string;
   approvedHomeDeviceId?: string;
 }
-const keyOf = (p: CloudPrincipal) => hash(`${p.region}\0${p.ownerId}`);
+import {
+  memberIdentity,
+  ownerKey as keyOf,
+  roomOwner,
+} from "./sharedGroups.ts";
+import {
+  availableInvitation,
+  createInvitation,
+  findInvitation,
+  inviteBody,
+  inviteManager,
+  invitationToken,
+  joinInvitation,
+  previewInvitation,
+  tokenHash,
+  type InvitationPolicy,
+} from "./invitations.ts";
 const publicExecution = ({
   executorId: _x,
   deviceId: _d,
@@ -88,6 +105,7 @@ export function createModel(
     assertAvatar(principal: CloudPrincipal, url: string): void;
   },
   singleSpeaker = false,
+  invitationPolicy: InvitationPolicy = { lifetimeMs: null },
 ) {
   const store = openStore<State>(
     dataDir,
@@ -156,19 +174,72 @@ export function createModel(
       ...object(data),
     });
   }
-  function write<T>(ctx: Context, action: (o: Owner, a: Actor) => T): T {
+  function write<T>(
+    ctx: Context,
+    action: (o: Owner, a: Actor, state: State) => T,
+  ): T {
     const value = store.transaction((s) => {
       const o = owner(s, ctx.principal);
-      const result = action(o, actor(o, ctx.actorId));
-      requireValue(
-        Buffer.byteLength(JSON.stringify(o)) <= 8 * 1024 * 1024,
-        507,
-        "OWNER_STORAGE_LIMIT",
-      );
+      const result = action(o, actor(o, ctx.actorId), s);
+      // 房间事件留在宿主游标；共享成员只收到自己 actor scope 下的房间变更提示。
+      for (const [key, host] of Object.entries(s.owners)) {
+        const previous = store.read().owners[key]?.seq ?? 0;
+        const changedRooms = new Set(
+          host.changes
+            .filter(
+              (c) =>
+                Number(c.seq) > previous && c.scope.startsWith("conversation:"),
+            )
+            .map((c) => c.scope.slice(13)),
+        );
+        for (const id of changedRooms) {
+          const r = room(host, id);
+          if (r.kind !== "group") continue;
+          for (const m of r.members)
+            if (
+              m.foreignOwner &&
+              (m.state === "joined" ||
+                (
+                  store
+                    .read()
+                    .owners[key]?.rooms.find((old) => old.id === id) as
+                    GroupRoom | undefined
+                )?.members?.some(
+                  (old) => old.actorId === m.actorId && old.state === "joined",
+                ))
+            ) {
+              const memberOwner = s.owners[m.foreignOwner]!;
+              event(
+                memberOwner,
+                `actor:${memberOwner.human.id}`,
+                "conversation.changed",
+                id,
+                { conversationId: id },
+              );
+            }
+        }
+      }
+      for (const record of Object.values(s.owners))
+        requireValue(
+          Buffer.byteLength(JSON.stringify(record)) <= 8 * 1024 * 1024,
+          507,
+          "OWNER_STORAGE_LIMIT",
+        );
       return result;
     });
     for (const listener of listeners) listener();
     return value;
+  }
+  function writeRoom<T>(
+    ctx: Context,
+    id: string,
+    action: (o: Owner, a: Actor, state: State) => T,
+  ): T {
+    return write(ctx, (_caller, a, state) => {
+      const host = roomOwner(state, ctx.principal, a, id);
+      requireRoomAccess(host, room(host, id), a);
+      return action(host, a, state);
+    });
   }
   const plans = createPlans({ now, notice, append });
   const groupRounds = createGroupRounds({
@@ -279,21 +350,28 @@ export function createModel(
     notice(o, r, "message.created", m.id, {});
     return m;
   }
-  function members(o: Owner, r: Room) {
+  function members(o: Owner, r: Room, state = store.read(), viewer = o) {
     const identities =
       r.kind === "direct"
-        ? [o.human, actor(o, r.botId)]
-        : r.members.map((m) => ownedActor(o, m.actorId));
-    return identities.map((a) => {
+        ? [o.human, actor(o, r.botId)].map((actor) => ({ actor, owner: o }))
+        : r.members.map((m) => memberIdentity(state, o, r, m.actorId));
+    return identities.map(({ actor: a, owner: account }) => {
       const membership = r.kind === "group" ? groupMember(r, a.id) : undefined;
       return {
-        ...a,
+        id: a.id,
+        kind: a.kind,
+        name: a.name,
+        avatar: a.avatar,
+        disabled: a.disabled,
+        ...(account.human.id === viewer.human.id
+          ? { externalId: a.externalId, homeDeviceId: a.homeDeviceId }
+          : {}),
         state: membership?.state ?? "joined",
         role: membership?.role ?? (a.kind === "human" ? "owner" : "member"),
         displayName: a.name,
         nickname: null,
-        ownerActorId: o.human.id,
-        ownerName: o.human.name,
+        ownerActorId: account.human.id,
+        ownerName: account.human.name,
         guestAccess: "none",
         accessRevision: membership?.accessRevision ?? 1,
       };
@@ -311,6 +389,8 @@ export function createModel(
       rounds: _rounds,
       plans: _plans,
       reads: _reads,
+      region: _region,
+      invitations: _invitations,
       ...view
     } = stored;
     return { ...view, ...common };
@@ -558,17 +638,35 @@ export function createModel(
     b: Record<string, unknown>,
     query: URLSearchParams,
   ): unknown {
-    const o = owner(store.read(), ctx.principal);
+    const state = store.read();
+    const caller = owner(state, ctx.principal);
+    const requester = actor(caller, ctx.actorId);
+    const o = caller;
     const parts = route.split("/").filter(Boolean);
     if (route === "/conversations" && method === "GET") {
       const limit = Number(query.get("limit") ?? 100);
       requireValue(Number.isInteger(limit) && limit > 0 && limit <= 100);
-      return o.rooms
-        .filter((r) => roomMemberIds(o, r).includes(actor(o, ctx.actorId).id))
-        .filter((r) => !query.get("after") || r.id > query.get("after")!)
-        .sort((a, b) => a.id.localeCompare(b.id))
+      return Object.values(state.owners)
+        .flatMap((host) =>
+          host.rooms
+            .filter(
+              (r) =>
+                roomMemberIds(host, r).includes(requester.id) &&
+                (host === caller ||
+                  (r.kind === "group" &&
+                    r.region === ctx.principal.region &&
+                    r.members.some(
+                      (m) =>
+                        m.actorId === requester.id &&
+                        m.foreignOwner === keyOf(ctx.principal),
+                    ))),
+            )
+            .map((r) => ({ host, r })),
+        )
+        .filter(({ r }) => !query.get("after") || r.id > query.get("after")!)
+        .sort((a, b) => a.r.id.localeCompare(b.r.id))
         .slice(0, limit)
-        .map((r) => roomView(o, r));
+        .map(({ host, r }) => roomView(host, r));
     }
     if (route === "/conversations" && method === "POST")
       return write(ctx, (o, a) =>
@@ -588,6 +686,7 @@ export function createModel(
               b.participants,
               new Date(now()).toISOString(),
             );
+            r.region = ctx.principal.region;
             requireValue(r.name);
             o.rooms.push(r);
             notice(o, r, "membership.changed", r.id, {});
@@ -630,11 +729,55 @@ export function createModel(
         }),
       );
     if (parts[0] === "conversations" && parts.length >= 2) {
+      const o = roomOwner(state, ctx.principal, requester, parts[1]!);
       const r = room(o, parts[1]!);
-      const requester = actor(o, ctx.actorId);
       requireRoomAccess(o, r, requester);
+      if (
+        r.kind === "group" &&
+        parts[2] === "invite-links" &&
+        method === "POST"
+      )
+        return writeRoom(ctx, r.id, (o, a, state) => {
+          const group = room(o, r.id) as GroupRoom;
+          inviteManager(group, a);
+          inviteBody(
+            b,
+            parts.length === 3 ? ["operationId"] : ["operationId", "token"],
+          );
+          if (parts.length === 3) {
+            const receipt = once(o, a, route, b, () => ({
+              id: createInvitation(
+                state,
+                group,
+                a,
+                ctx.principal,
+                now(),
+                invitationPolicy,
+              ).id,
+            }));
+            const invite = group.invitations!.find((i) => i.id === receipt.id)!;
+            availableInvitation(group, invite, a, now());
+            return {
+              token: invitationToken(state, invite),
+              expiresAt: invite.expiresAt,
+              reusable: invite.reusable,
+            };
+          }
+          requireValue(
+            parts.length === 4 && parts[3] === "revoke",
+            404,
+            "NOT_FOUND",
+          );
+          const digest = tokenHash(b.token);
+          const invite = group.invitations?.find((i) => i.tokenHash === digest);
+          requireValue(invite, 404, "INVITATION_NOT_FOUND");
+          return once(o, a, route, { ...b, token: digest }, () => {
+            invite.revokedAt ??= new Date(now()).toISOString();
+            return { revoked: true };
+          });
+        });
       if (r.kind === "group" && method !== "GET" && parts[2] !== "executions") {
-        return write(ctx, (o, a) => {
+        return writeRoom(ctx, parts[1]!, (o, a, state) => {
           const r = room(o, parts[1]!);
           requireValue(r.kind === "group");
           requireRoomAccess(o, r, a, parts.length !== 2 && parts[2] !== "read");
@@ -644,6 +787,11 @@ export function createModel(
           if (parts[2] === "members" && b.action !== "leave")
             requireGroupManager(r, a, b.action === "role");
           if (parts[2] === "plans") {
+            requireValue(
+              a.id === o.human.id || o.actors.some((bot) => bot.id === a.id),
+              501,
+              "GUEST_PLANS_UNSUPPORTED",
+            );
             if (parts.length === 3)
               requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
             else authorizePlan(r, a, getPlan(r, parts[3]!));
@@ -721,11 +869,16 @@ export function createModel(
               parts.length === 3 &&
               method === "POST"
             ) {
-              const changed = changeGroupMember(o, r, a, b);
+              const target = r.members.some((m) => m.actorId === b.actorId)
+                ? memberIdentity(state, o, r, text(b.actorId)).actor
+                : ownedActor(o, text(b.actorId));
+              const changed = changeGroupMember(o, r, a, b, target);
               groupRounds.maintain(o, r);
               plans.maintain(o, r);
               notice(o, r, "membership.changed", changed.actorId, {});
-              return members(o, r).find((m) => m.id === changed.actorId);
+              return members(o, r, state, caller).find(
+                (m) => m.id === changed.actorId,
+              );
             }
             if (
               parts[2] === "messages" &&
@@ -755,6 +908,33 @@ export function createModel(
                   mentions.every((id) => typeof id === "string"),
               );
               const blocks = content(b.content, ctx, r.id);
+              if (a.id !== o.human.id) {
+                // 本批未授予外部真人使用伙伴的权限，也不让其取消主人的执行或计划。
+                requireValue(
+                  b.deferExecution !== true,
+                  501,
+                  "GUEST_PLANS_UNSUPPORTED",
+                );
+                requireValue(
+                  mentions.every((id) => roomMemberIds(o, r).includes(id)),
+                  400,
+                  "INVALID_MENTION",
+                );
+                requireValue(
+                  !mentions.some((id) => o.actors.some((bot) => bot.id === id)),
+                  403,
+                  "GUEST_ACCESS_DENIED",
+                );
+                const m = append(
+                  o,
+                  r,
+                  a,
+                  blocks,
+                  new Date(now()).toISOString(),
+                );
+                m.mentions = [...new Set(mentions as string[])];
+                return publicMessage(m);
+              }
               const open = singleSpeaker
                 ? planRows(r).find(planOpen)
                 : undefined;
@@ -802,6 +982,7 @@ export function createModel(
                 "PERMISSION_DENIED",
               );
               if (parts[4] === "continue") {
+                requireValue(a.id === o.human.id, 403, "GUEST_ACCESS_DENIED");
                 requireValue(!planRows(r).some(planOpen), 409, "PLAN_OPEN");
                 groupRounds.resume(o, r, source);
                 return { id: source.id };
@@ -828,7 +1009,7 @@ export function createModel(
         if (parts[2] === "snapshot" && parts.length === 3)
           return {
             room: roomView(o, r),
-            members: members(o, r),
+            members: members(o, r, state, caller),
             messages: page(r, new URLSearchParams()),
             cursor: String(o.seq),
             reads:
@@ -841,7 +1022,8 @@ export function createModel(
                   ]
                 : [],
           };
-        if (parts[2] === "members" && parts.length === 3) return members(o, r);
+        if (parts[2] === "members" && parts.length === 3)
+          return members(o, r, state, caller);
         if (parts[2] === "plans" && parts.length === 3 && r.kind === "group") {
           const ids = query.get("ids")?.split(",");
           requireValue(
@@ -869,7 +1051,7 @@ export function createModel(
             .map(publicExecution);
       }
       if (parts[2] === "import" && parts.length === 3 && method === "POST")
-        return write(ctx, (o, a) => {
+        return writeRoom(ctx, parts[1]!, (o, a, state) => {
           const r = room(o, parts[1]!);
           requireValue(
             r.kind === "direct",
@@ -911,7 +1093,7 @@ export function createModel(
           });
         });
       if (parts[2] === "messages" && parts.length === 3 && method === "POST")
-        return write(ctx, (o, a) => {
+        return writeRoom(ctx, parts[1]!, (o, a, state) => {
           const r = room(o, parts[1]!);
           requireValue(r.kind === "direct");
           requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
@@ -963,7 +1145,7 @@ export function createModel(
           });
         });
       if (parts[2] === "executions" && parts[3] && method === "POST")
-        return write(ctx, (o, a) => {
+        return writeRoom(ctx, parts[1]!, (o, a, state) => {
           const r = room(o, parts[1]!);
           requireRoomAccess(o, r, a);
           const e = r.executions.find((e) => e.id === parts[3]);
@@ -971,6 +1153,13 @@ export function createModel(
           if (parts[4] === "control" && parts.length === 5) {
             requireValue(
               a.kind === "human" || (r.kind === "group" && a.id === e.bot_id),
+              403,
+              "PERMISSION_DENIED",
+            );
+            requireValue(
+              a.id === o.human.id ||
+                a.id === e.bot_id ||
+                a.id === e.requester_id,
               403,
               "PERMISSION_DENIED",
             );
@@ -1237,6 +1426,49 @@ export function createModel(
           ...(singleSpeaker ? { groupSingleSpeaker: 1 } : {}),
         },
       };
+    if (parts[0] === "invite-links" && method === "POST") {
+      const a = actor(o, ctx.actorId);
+      requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
+      inviteBody(
+        b,
+        route === "/invite-links/preview"
+          ? ["token"]
+          : ["token", "operationId"],
+      );
+      const found = findInvitation(store.read(), ctx.principal, b.token);
+      availableInvitation(found.r, found.invite, a, now());
+      if (route === "/invite-links/preview")
+        return previewInvitation(
+          store.read(),
+          found.o,
+          found.r,
+          found.invite,
+          a,
+        );
+      requireValue(route === "/invite-links/accept", 404, "NOT_FOUND");
+      return write(ctx, (caller, a, state) => {
+        const { o, r, invite } = findInvitation(state, ctx.principal, b.token);
+        availableInvitation(r, invite, a, now());
+        const result = once(
+          caller,
+          a,
+          route,
+          { ...b, token: invite.tokenHash },
+          () => {
+            joinInvitation(r, invite, a, ctx.principal);
+            notice(o, r, "membership.changed", a.id, {});
+            return { groupId: r.id };
+          },
+        );
+        // 已退出/移除后的旧接受回执只能报失效；新的用户确认必须使用新的操作ID。
+        requireValue(
+          groupMember(r, a.id).state === "joined",
+          409,
+          "INVITATION_UNAVAILABLE",
+        );
+        return result;
+      });
+    }
     if (parts[0] === "actors" || route === "/preferences")
       return actorRequest(ctx, route, method, b);
     if (parts[0] === "conversations")
@@ -1255,10 +1487,20 @@ export function createModel(
     ) {
       const o = store.read().owners[keyOf(principal)];
       requireValue(o, 404, "CONVERSATION_NOT_FOUND");
-      const r = room(o, roomId);
       const a = actor(o, actorId);
-      requireRoomAccess(o, r, a, writeAccess);
+      const host = roomOwner(store.read(), principal, a, roomId);
+      const r = room(host, roomId);
+      requireRoomAccess(host, r, a, writeAccess);
       if (writeAccess && a.kind === "bot") home(a, principal);
+      return `${r.id}:${a.id}:${r.kind === "group" ? groupMember(r, a.id).accessRevision : 1}`;
+    },
+    publishedMedia(principal: CloudPrincipal, roomId: string, id: string) {
+      const caller = store.read().owners[keyOf(principal)];
+      requireValue(caller, 404, "MEDIA_NOT_FOUND");
+      const host = roomOwner(store.read(), principal, actor(caller), roomId);
+      return room(host, roomId).messages.some((m) =>
+        m.content.some((b) => b.type === "media" && b.mediaId === id),
+      );
     },
     referencedMedia() {
       return new Set(
@@ -1320,13 +1562,19 @@ export function createModel(
       };
     },
     changes(ctx: Context, scope: string, after: string) {
-      const o = owner(store.read(), ctx.principal);
-      requireValue(
-        scope === `actor:${o.human.id}` ||
-          o.rooms.some((r) => scope === `conversation:${r.id}`),
-        403,
-        "PERMISSION_DENIED",
-      );
+      const caller = owner(store.read(), ctx.principal);
+      const a = actor(caller, ctx.actorId);
+      let o = caller;
+      if (scope !== `actor:${caller.human.id}`) {
+        requireValue(
+          scope.startsWith("conversation:"),
+          403,
+          "PERMISSION_DENIED",
+        );
+        const id = scope.slice(13);
+        o = roomOwner(store.read(), ctx.principal, a, id, "PERMISSION_DENIED");
+        requireRoomAccess(o, room(o, id), a);
+      }
       requireValue(/^\d{1,16}$/.test(after) && BigInt(after) <= BigInt(o.seq));
       const first = o.changes[0];
       requireValue(

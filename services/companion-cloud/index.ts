@@ -10,6 +10,8 @@ import type {
   CloudReadAccountProfile,
 } from "../cloud-contract.ts";
 import { createObjects, type ObjectOptions } from "./objects.ts";
+import { handleInvitationPage } from "./invitationPage.ts";
+import type { InvitationPolicy } from "./invitations.ts";
 import { createModel } from "./model.ts";
 import { CloudError, object, requireValue, text } from "./store.ts";
 
@@ -20,6 +22,7 @@ export interface CompanionCloudOptions {
   now?: () => number;
   /** 逐项验收后由宿主显式启用；缺省保留旧群轮次，避免切换既有实例行为。 */
   groupSingleSpeaker?: boolean;
+  invitations?: InvitationPolicy;
   realtimeLimits?: Partial<RealtimeLimits>;
   objects?: ObjectOptions;
   readAccountProfile?: CloudReadAccountProfile;
@@ -60,6 +63,14 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
   const now = options.now ?? Date.now;
   for (const value of Object.values(options.realtimeLimits ?? {}))
     requireValue(Number.isSafeInteger(value) && value > 0);
+  const lifetime = options.invitations?.lifetimeMs;
+  requireValue(
+    lifetime === undefined ||
+      lifetime === null ||
+      (Number.isSafeInteger(lifetime) &&
+        lifetime > 0 &&
+        lifetime <= 365 * 86400000),
+  );
   let objects: ReturnType<typeof createObjects> | undefined;
   const model = createModel(
     options.dataDir,
@@ -77,6 +88,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
         }
       : undefined,
     options.groupSingleSpeaker === true,
+    options.invitations,
   );
   let closed = false;
   async function authenticate(token: string) {
@@ -113,6 +125,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
     res: ServerResponse,
   ): Promise<boolean> => {
     const url = new URL(req.url ?? "/", "http://localhost");
+    if (handleInvitationPage(req, res, url)) return true;
     const objectPath =
       url.pathname.startsWith("/objects/") ||
       url.pathname.startsWith("/public/avatars/");
@@ -237,6 +250,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
         now,
         authenticate,
         authorize: model.authorizeMedia,
+        published: model.publishedMedia,
         referenced: model.referencedMedia,
         referencedAvatars: model.referencedAvatars,
       });

@@ -24,6 +24,7 @@ import { sameIdentity } from "./realtime.ts";
 import { byteRange, matchesEntityTag } from "./objectRange.ts";
 
 interface StoredObject {
+  accessKey?: string;
   id: string;
   owner: string;
   room: string | null;
@@ -44,6 +45,7 @@ interface ObjectState {
   objects: StoredObject[];
 }
 interface Ticket {
+  accessKey?: string;
   id: string;
   method: "GET" | "PUT";
   token: string;
@@ -71,7 +73,8 @@ interface ObjectDependencies {
     room: string,
     actor: string | undefined,
     write: boolean,
-  ) => void;
+  ) => string;
+  published: (principal: CloudPrincipal, room: string, id: string) => boolean;
   referenced: () => Set<string>;
   referencedAvatars: () => Set<string>;
 }
@@ -154,6 +157,11 @@ export function createObjects(deps: ObjectDependencies) {
           "INVALID_OBJECT_STORE",
         );
         ids.add(row.id);
+        requireValue(
+          row.accessKey === undefined || typeof row.accessKey === "string",
+          500,
+          "INVALID_OBJECT_STORE",
+        );
         requireValue(
           typeof row.owner === "string" &&
             /^[a-f\d]{64}$/.test(row.owner) &&
@@ -265,14 +273,29 @@ export function createObjects(deps: ObjectDependencies) {
     write = false,
   ) {
     requireValue(!closed, 503, "SERVICE_CLOSED");
-    requireValue(entry.owner === ownerKey(principal), 404, "MEDIA_NOT_FOUND");
-    if (entry.room)
-      deps.authorize(
+    if (entry.owner !== ownerKey(principal)) {
+      requireValue(!write && entry.room, 404, "MEDIA_NOT_FOUND");
+      deps.authorize(principal, entry.room, undefined, false);
+      requireValue(
+        deps.published(principal, entry.room, entry.id),
+        404,
+        "MEDIA_NOT_FOUND",
+      );
+    }
+    if (entry.room) {
+      const currentAccess = deps.authorize(
         principal,
         entry.room,
         write ? (entry.actor ?? undefined) : undefined,
         write,
       );
+      if (write && entry.accessKey)
+        requireValue(
+          currentAccess === entry.accessKey,
+          403,
+          "MEDIA_ACCESS_REVOKED",
+        );
+    }
   }
   function mint(
     entry: StoredObject,
@@ -291,6 +314,14 @@ export function createObjects(deps: ObjectDependencies) {
       principal,
       token,
       actor,
+      accessKey: entry.room
+        ? deps.authorize(
+            principal,
+            entry.room,
+            method === "PUT" ? (entry.actor ?? undefined) : actor,
+            method === "PUT",
+          )
+        : undefined,
       expiresAt: Math.min(now() + 5 * 60_000, principal.expiresAt),
     });
     return `${origin}/objects/${entry.id}?ticket=${key}`;
@@ -303,8 +334,10 @@ export function createObjects(deps: ObjectDependencies) {
     actor?: string,
   ) {
     const body = object(input);
-    if (room) deps.authorize(principal, room, actor, true);
-    else requireValue(body.scene === "avatar");
+    const accessKey = room
+      ? deps.authorize(principal, room, actor, true)
+      : undefined;
+    if (!room) requireValue(body.scene === "avatar");
     const type = text(room ? body.type : body.contentType, 150);
     requireValue(/^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/.test(type));
     requireValue(room || imageTypes.has(type), 415, "UNSUPPORTED_IMAGE_TYPE");
@@ -325,6 +358,7 @@ export function createObjects(deps: ObjectDependencies) {
     const requestHash = hash(canonical({ name, type, size }));
     let entry = store.read().objects.find((value) => value.receipt === receipt);
     if (entry) {
+      authorize(principal, entry, true);
       requireValue(
         entry.requestHash === requestHash,
         409,
@@ -358,6 +392,7 @@ export function createObjects(deps: ObjectDependencies) {
         id: randomUUID(),
         owner: ownerKey(principal),
         room,
+        accessKey,
         actor: actor ?? null,
         name,
         type,
@@ -457,8 +492,17 @@ export function createObjects(deps: ObjectDependencies) {
           "OBJECT_URL_EXPIRED",
         );
         authorize(current, entry, req.method === "PUT");
-        if (ticket.actor && entry.room && req.method !== "PUT")
-          deps.authorize(current, entry.room, ticket.actor, false);
+        if (entry.room)
+          requireValue(
+            deps.authorize(
+              current,
+              entry.room,
+              req.method === "PUT" ? (entry.actor ?? undefined) : ticket.actor,
+              req.method === "PUT",
+            ) === ticket.accessKey,
+            403,
+            "MEDIA_ACCESS_REVOKED",
+          );
       };
       verify = check;
       if (req.method === "PUT") {
