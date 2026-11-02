@@ -13,6 +13,40 @@ import { mapHubSkillInfoToDesktopInfo } from "./upstream/skillhub/infoMapping.ts
 afterEach(cleanupSkillFixtures);
 
 describe("给定同名 Skill 的 native 与 market 视图", () => {
+  it("后续提审元数据和搜索词只在 native 可见，公共展示锁定获批版本快照", async () => {
+    const f = await fixture();
+    const first = await f.prepare();
+    const released = await f.repo.commit("one", {
+      ...commitInput(first.upload),
+      displayName: "已批准",
+      summary: "公开摘要",
+      description: "公开说明",
+    });
+    review(f.repo, released.releaseId, "approved");
+    const catalog = createSkillCatalog(f.repo);
+    const before = await catalog.info("two", "test-skill", "market");
+    f.advance(1000);
+    const second = await f.prepare("2.0.0");
+    const pending = await f.repo.commit("one", {
+      ...commitInput(second.upload),
+      displayName: "未批准",
+      summary: "private-metadata",
+      description: "不能提前公开",
+    });
+    for (const reject of [false, true]) {
+      if (reject) review(f.repo, pending.releaseId, "rejected");
+      expect(await catalog.info("two", "test-skill", "market")).toEqual(before);
+      expect(await catalog.list("two", { q: "private-metadata" })).toEqual({
+        items: [],
+        total: 0,
+      });
+      expect((await catalog.list("two")).items[0]).toEqual(before);
+      expect(await catalog.info("one", "test-skill")).toMatchObject({
+        summary: "private-metadata",
+      });
+    }
+  });
+
   it("私有待审仅本人 native 可读，所有 market 后续入口均拒绝", async () => {
     const f = await fixture();
     const prepared = await f.prepare();

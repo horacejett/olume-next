@@ -134,3 +134,15 @@ code-simplifier 复核：将限额、原始 ZIP 目录核对、逐条流式内�
 冷启动按实际文件大小恢复预算；新 init 在没有对象读写/commit 时回收过期未提交对象和临时文件，已经提交的版本与审核证据保留。总量/会员量耗尽返回原错误映射可识别的 STORAGE_UNAVAILABLE，并保留原对象；并发与操作数门禁返回 RATE_LIMITED。缩小预算不会删除已有对象，但会拒绝新增超额数据。
 
 6 项新增 BDD 覆盖会员/全局/在途配额、重启计费、过期回收、同对象无额外临时空间重试、读取正文前并发拒绝与失败清理。定向 **9 文件 / 115 项通过**，tsc 通过，日志 `skillhub-budget-{tests,typecheck}.log`。code-simplifier 复核：预算只管理对象计量，文件写入与身份/版本事务仍留原模块；没有引入数据库或额外依赖。HTTP 的总请求限流、连接超时与停机中断仍待接线。
+
+## 根预审发现的元数据隔离缺陷与修复
+
+根只读审查 `ab82f0080` 指出公共旧版本仍投影最新 skill 元数据。已通过实际 loopback HTTP init→PUT→commit→本地批准 v1→提审 v2→另一会员 list/info/search 复现：版本号仍为 1.0.0，但 displayName/summary/description/updatedAt 已变为 v2 的待审私有字段。保留 `.codex-audit/skillhub-metadata-red.log`，没有改旧失败证据。
+
+固定 v121 `SkillhubMarketDetailView.test.tsx:125` 明确 scoped catalog 不公开 unapproved versions；`marketService.ts` 与其原测试单独定义 PATCH updatePublished，和 publishService 的新版本 commit 是不同动作。私有服务源码未公开，未找到允许“提审顺带提前公开元数据”的源码依据，不能借独立 PATCH 的存在豁免发布链路隔离。
+
+修复采用每个 release 的 `presentation` 快照；market 详情、列表、批量、搜索词与更新时间/排序只从已批准 release 读取。native 仍显示本人当前提审资料。pending/rejected 的新字段不再影响公共旧版本。独立 PATCH 的公开语义后续单独实现和验证，不与提审混合。
+
+状态 schema 升为 **2**。此前 schema 1 都是未部署候选；字段已被覆盖时无法可靠还原旧审核版本，故拒绝自动迁移，不能把最新 private 元数据回填为旧 approved 快照。任何 schema 1 演练数据须明确重建/人工迁移，根不能把它作为已支持恢复格式。
+
+固定层 BDD 与 HTTP 原型反例修复后通过；当前完整工作区 **10 文件 / 117 项通过**及 tsc 通过，其中 HTTP 原型 1 项随后续接线提交，已提交模块自身为 9 文件 / 116 项。日志 `skillhub-metadata-green.log`、`skillhub-metadata-typecheck.log`。code-simplifier 复核：同一 selection 决定内容、元数据与检索投影，避免各端点分别补丁；未改原测试断言。

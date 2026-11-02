@@ -92,6 +92,7 @@ function infoView(
   scope: SkillCatalogScope,
 ): HubSkillInfoForDesktop {
   const { skill, release } = selection;
+  const presentation = scope === "market" ? release.presentation : skill;
   const isMine = own(skill, actor);
   const market = state.releases.find((row) => row.id === skill.marketReleaseId);
   const pending =
@@ -104,9 +105,9 @@ function infoView(
       : undefined;
   return {
     slug: skill.slug,
-    displayName: skill.displayName,
-    summary: skill.summary,
-    description: skill.description,
+    displayName: presentation.displayName,
+    summary: presentation.summary,
+    description: presentation.description,
     version: release.version,
     ...(market ? { marketVersion: market.version } : {}),
     ...(pending
@@ -134,7 +135,11 @@ function infoView(
     publisher: { name: release.displayName },
     visibility: skill.visibility,
     moderationStatus: release.status,
-    updatedAt: new Date(skill.updatedAt).toISOString(),
+    updatedAt: new Date(
+      scope === "market"
+        ? (release.decidedAt ?? release.createdAt)
+        : skill.updatedAt,
+    ).toISOString(),
     isMine,
     isCreator: isMine,
     canManage: isMine,
@@ -179,34 +184,44 @@ export function createSkillCatalog(
         : "market";
     const installed = new Set(input.installedSkills.map((row) => row.slug));
     const results: SkillSelection[] = [];
+    const query = input.q.trim().toLowerCase();
     for (const skill of state.skills) {
       if (
         input.category ||
         (input.available && (own(skill, actor) || installed.has(skill.slug)))
       )
         continue;
-      const query = input.q.trim().toLowerCase();
-      if (
-        query &&
-        ![skill.slug, skill.displayName, skill.summary, skill.description].some(
-          (field) => field.toLowerCase().includes(query),
-        )
-      )
-        continue;
       try {
-        results.push(selectSkill(state, actor, skill.slug, scope));
+        const selected = selectSkill(state, actor, skill.slug, scope);
+        const presentation =
+          scope === "market" ? selected.release.presentation : skill;
+        if (
+          query &&
+          ![
+            skill.slug,
+            presentation.displayName,
+            presentation.summary,
+            presentation.description,
+          ].some((field) => field.toLowerCase().includes(query))
+        )
+          continue;
+        results.push(selected);
       } catch (error) {
         if (!(error instanceof SkillHubError && error.status === 404))
           throw error;
       }
     }
     const direction = input.order === "asc" ? 1 : -1;
+    const updatedAt = (item: SkillSelection) =>
+      scope === "market"
+        ? (item.release.decidedAt ?? item.release.createdAt)
+        : item.skill.updatedAt;
     results.sort(
       (a, b) =>
         direction *
         ((input.sort === "created_at"
           ? a.skill.createdAt - b.skill.createdAt
-          : a.skill.updatedAt - b.skill.updatedAt) ||
+          : updatedAt(a) - updatedAt(b)) ||
           a.skill.slug.localeCompare(b.skill.slug)),
     );
     const offset = (input.page - 1) * input.pageSize;
