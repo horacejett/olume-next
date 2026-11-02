@@ -10,6 +10,7 @@ import type {
   Execution,
   GroupPlan,
   GroupRoom,
+  GroupRound,
   Message,
   Owner,
 } from "./state.ts";
@@ -61,10 +62,36 @@ export function createPlans({ now, notice, append }: Dependencies) {
     });
   }
   function available(o: Owner, r: GroupRoom, botId: string) {
+    if (groupMember(r, botId).state !== "joined") return false;
+    const bot = ownedActor(o, botId);
+    return !bot.disabled && Boolean(bot.homeDeviceId);
+  }
+  function accessLost(o: Owner, r: GroupRoom, e: Execution) {
     return (
-      groupMember(r, botId).state === "joined" &&
-      !ownedActor(o, botId).disabled &&
-      Boolean(ownedActor(o, botId).homeDeviceId)
+      !available(o, r, e.bot_id) ||
+      groupMember(r, e.bot_id).accessRevision !== e.access_revision
+    );
+  }
+  function appendPlanCard(
+    o: Owner,
+    r: GroupRoom,
+    author: Actor,
+    plan: GroupPlan,
+  ) {
+    append(
+      o,
+      r,
+      author,
+      [
+        {
+          type: "card",
+          namespace: "cindy.plan",
+          schemaRevision: 1,
+          fallback: plan.kind === "work" ? "分工安排" : "讨论队列",
+          data: { planId: plan.id },
+        },
+      ],
+      date(),
     );
   }
   function begin(
@@ -216,28 +243,14 @@ export function createPlans({ now, notice, append }: Dependencies) {
     };
     if (open) stop(o, r, open, "superseded");
     (r.plans ??= []).push(plan);
-    append(
-      o,
-      r,
-      a,
-      [
-        {
-          type: "card",
-          namespace: "cindy.plan",
-          schemaRevision: 1,
-          fallback: "分工安排",
-          data: { planId: plan.id },
-        },
-      ],
-      date(),
-    );
+    appendPlanCard(o, r, a, plan);
     notice(o, r, "plan.created", plan.id, { status: plan.status });
     return plan;
   }
   function discussion(
     o: Owner,
     r: GroupRoom,
-    round: import("./state.ts").GroupRound,
+    round: GroupRound,
     botIds: string[],
   ) {
     if (botIds.length < 2 || planRows(r).some(planOpen)) return false;
@@ -269,21 +282,7 @@ export function createPlans({ now, notice, append }: Dependencies) {
     };
     (r.plans ??= []).push(plan);
     round.cancelled = true;
-    append(
-      o,
-      r,
-      o.human,
-      [
-        {
-          type: "card",
-          namespace: "cindy.plan",
-          schemaRevision: 1,
-          fallback: "讨论队列",
-          data: { planId: plan.id },
-        },
-      ],
-      date(),
-    );
+    appendPlanCard(o, r, o.human, plan);
     begin(o, r, plan, 0);
     notice(o, r, "plan.created", plan.id, { status: plan.status });
     return true;
@@ -457,8 +456,7 @@ export function createPlans({ now, notice, append }: Dependencies) {
       (e) =>
         e.plan_id &&
         active(e) &&
-        (!available(o, r, e.bot_id) ||
-          groupMember(r, e.bot_id).accessRevision !== e.access_revision ||
+        (accessLost(o, r, e) ||
           (e.status === "running" && e.leaseUntil <= now())),
     );
   }
@@ -469,9 +467,7 @@ export function createPlans({ now, notice, append }: Dependencies) {
     }
     for (const e of r.executions)
       if (e.plan_id && active(e)) {
-        const lost =
-          !available(o, r, e.bot_id) ||
-          groupMember(r, e.bot_id).accessRevision !== e.access_revision;
+        const lost = accessLost(o, r, e);
         if (!lost && !(e.status === "running" && e.leaseUntil <= now()))
           continue;
         e.status = lost ? "cancelled" : "failed";
@@ -487,7 +483,6 @@ export function createPlans({ now, notice, append }: Dependencies) {
     act,
     addNote,
     stop,
-    begin,
     finish,
     canClaim,
     needsMaintenance,

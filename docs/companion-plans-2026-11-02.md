@@ -79,3 +79,7 @@ pnpm exec vitest run services/companion-cloud --maxWorkers=2
 - Windows/Linux仅静态核对本批生产代码使用Node标准库、现有JSON/HTTP模块，无新增Shell/图标/平台二进制；未执行两平台CI/安装包/进程终止。Ubuntu部署归总控，本批不能沿用旧发布证明新计划功能。
 
 根集成、真实Desktop/手机、私有后端语义、跨账户和长期容量仍未验收；这些缺口均未标成完成。
+
+### code-simplifier 后验收
+
+功能提交 `7c70a562ae389acca7bf996f12a18087be3c1f22` 后，单独提取共享卡片构造、访问失效判断与计划进度校验，移除内部begin的不必要导出；保留原有事务顺序、错误与事件。未改任何测试断言。`pnpm exec tsc -p tsconfig.json` 通过；带OLUME_CLIENT_SOURCE的同一 **12文件79项** 全量再次通过，日志位于忽略目录 `.codex-audit/plans-regression.log`。上游原测试的可重复脚本已纳入专项目录，**4项通过**。

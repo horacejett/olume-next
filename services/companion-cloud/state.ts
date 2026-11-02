@@ -230,6 +230,46 @@ function validateActor(value: unknown) {
   return actor;
 }
 
+function validatePlanProgress(
+  plan: Record<string, unknown>,
+  steps: Array<Record<string, unknown>>,
+) {
+  if (plan.current_step !== null) {
+    integer(plan.current_step);
+    requireValue(Number(plan.current_step) < steps.length);
+  }
+  requireValue(
+    !["running", "waiting", "done"].includes(String(plan.status)) ||
+      plan.current_step !== null,
+  );
+  if (plan.status === "proposed")
+    requireValue(
+      plan.current_step === null &&
+        steps.every((step) => step.status === "pending"),
+    );
+  if (plan.status === "done")
+    requireValue(
+      plan.current_step === steps.length - 1 &&
+        steps.every((step) => step.status === "done"),
+    );
+  if (plan.status === "running" || plan.status === "waiting") {
+    const current = Number(plan.current_step);
+    requireValue(
+      steps.slice(0, current).every((step) => step.status === "done") &&
+        steps.slice(current + 1).every((step) => step.status === "pending"),
+    );
+    requireValue(
+      plan.status === "running"
+        ? steps[current]!.status === "running"
+        : ["done", "failed"].includes(String(steps[current]!.status)),
+    );
+  }
+  requireValue(
+    steps.filter((step) => step.status === "running").length ===
+      (plan.status === "running" ? 1 : 0),
+  );
+}
+
 /** 失败即停服，不能把语法正确但结构损坏的快照当空库覆盖。 */
 export function validateState(value: unknown): void {
   try {
@@ -482,44 +522,7 @@ export function validateState(value: unknown): void {
                   (result && result.authorId !== human.id),
               );
             }
-            if (plan.current_step !== null) {
-              integer(plan.current_step);
-              requireValue(Number(plan.current_step) < steps.length);
-            }
-            requireValue(
-              !["running", "waiting", "done"].includes(String(plan.status)) ||
-                plan.current_step !== null,
-            );
-            if (plan.status === "proposed")
-              requireValue(
-                plan.current_step === null &&
-                  steps.every((step) => step.status === "pending"),
-              );
-            if (plan.status === "done")
-              requireValue(
-                plan.current_step === steps.length - 1 &&
-                  steps.every((step) => step.status === "done"),
-              );
-            if (plan.status === "running" || plan.status === "waiting") {
-              const current = Number(plan.current_step);
-              requireValue(
-                steps
-                  .slice(0, current)
-                  .every((step) => step.status === "done") &&
-                  steps
-                    .slice(current + 1)
-                    .every((step) => step.status === "pending"),
-              );
-              requireValue(
-                plan.status === "running"
-                  ? steps[current]!.status === "running"
-                  : ["done", "failed"].includes(String(steps[current]!.status)),
-              );
-            }
-            requireValue(
-              steps.filter((step) => step.status === "running").length ===
-                (plan.status === "running" ? 1 : 0),
-            );
+            validatePlanProgress(plan, steps);
             const notes = rows(plan.note_message_ids);
             requireValue(
               new Set(notes).size === notes.length &&
