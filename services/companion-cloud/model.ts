@@ -22,6 +22,7 @@ import { validateState } from "./state.ts";
 export interface Context {
   principal: CloudPrincipal;
   actorId?: string;
+  approvedHomeDeviceId?: string;
 }
 const keyOf = (p: CloudPrincipal) => hash(`${p.region}\0${p.ownerId}`);
 const publicExecution = ({
@@ -50,7 +51,14 @@ function failureCode(detail: unknown): string {
   const code = detail.slice("cindy-runtime-error:".length);
   return failureCodes.has(code) ? code : "RUNTIME_ERROR";
 }
-export function createModel(dataDir: string, now: () => number) {
+export function createModel(
+  dataDir: string,
+  now: () => number,
+  media?: {
+    assertMedia(principal: CloudPrincipal, room: string, id: string): void;
+    assertAvatar(principal: CloudPrincipal, url: string): void;
+  },
+) {
   const store = openStore<State>(
     dataDir,
     () => ({ version: 1, owners: {} }),
@@ -152,14 +160,29 @@ export function createModel(dataDir: string, now: () => number) {
     o.receipts[key] = { digest, result };
     return result;
   }
-  function content(value: unknown): Block[] {
+  function content(value: unknown, ctx: Context, roomId: string): Block[] {
     requireValue(
       Array.isArray(value) && value.length > 0 && value.length <= 40,
     );
     requireValue(Buffer.byteLength(JSON.stringify(value)) <= 64 * 1024);
     return value.map((v) => {
       const b = object(v);
-      requireValue(b.type === "text", 501, "MEDIA_NOT_IMPLEMENTED");
+      if (b.type === "media") {
+        requireValue(media, 501, "MEDIA_NOT_IMPLEMENTED");
+        const mediaId = text(b.mediaId);
+        media.assertMedia(ctx.principal, roomId, mediaId);
+        requireValue(
+          Object.keys(b).every((key) =>
+            ["type", "mediaId", "caption"].includes(key),
+          ),
+        );
+        return {
+          type: "media",
+          mediaId,
+          ...(b.caption === undefined ? {} : { caption: text(b.caption, 240) }),
+        };
+      }
+      requireValue(b.type === "text", 501, "UNSUPPORTED_CONTENT");
       requireValue(
         Object.keys(b).every((key) => ["type", "text"].includes(key)),
       );
@@ -295,13 +318,17 @@ export function createModel(dataDir: string, now: () => number) {
             "HOME_DEVICE_CONFLICT",
             { homeDeviceId: target.homeDeviceId },
           );
-          // 首批仅允许经过鉴权的本设备接管，不相信客户端自报其他设备归属。
+          // 其他目标设备必须经过宿主可信目录验证，仍在当前事务内执行 CAS。
           requireValue(
-            b.homeDeviceId === ctx.principal.deviceId,
+            b.homeDeviceId === ctx.principal.deviceId ||
+              b.homeDeviceId === ctx.approvedHomeDeviceId,
             501,
             "REMOTE_HOME_NOT_IMPLEMENTED",
           );
-          if (target.homeDeviceId && target.homeDeviceId !== b.homeDeviceId)
+          if (
+            (target.homeDeviceId && target.homeDeviceId !== b.homeDeviceId) ||
+            b.homeDeviceId !== ctx.principal.deviceId
+          )
             requireValue(
               o.preferences[target.id]?.some(
                 (p) =>
@@ -317,8 +344,8 @@ export function createModel(dataDir: string, now: () => number) {
               409,
               "PROFILE_REQUIRED",
             );
-          const changedHome = target.homeDeviceId !== ctx.principal.deviceId;
-          target.homeDeviceId = ctx.principal.deviceId;
+          const changedHome = target.homeDeviceId !== b.homeDeviceId;
+          target.homeDeviceId = text(b.homeDeviceId);
           if (changedHome)
             for (const r of o.rooms.filter((r) => r.botId === target.id))
               for (const e of r.executions.filter(
@@ -351,8 +378,11 @@ export function createModel(dataDir: string, now: () => number) {
           );
           if ("name" in b) target.name = text(b.name, 160);
           if ("avatar" in b) {
-            requireValue(b.avatar === null, 501, "AVATAR_NOT_IMPLEMENTED");
-            target.avatar = null;
+            if (b.avatar !== null) {
+              requireValue(media, 501, "AVATAR_NOT_IMPLEMENTED");
+              media.assertAvatar(ctx.principal, text(b.avatar, 2048));
+            }
+            target.avatar = b.avatar as string | null;
           }
           if ("disabled" in b) {
             requireValue(b.disabled === true);
@@ -498,7 +528,7 @@ export function createModel(dataDir: string, now: () => number) {
               );
               const date = text(m.createdAt, 40);
               requireValue(Number.isFinite(Date.parse(date)));
-              const blocks = content(m.content);
+              const blocks = content(m.content, ctx, r.id);
               const previous = r.messages.find((v) => v.sourceId === source);
               if (previous) {
                 requireValue(
@@ -540,7 +570,7 @@ export function createModel(dataDir: string, now: () => number) {
               o,
               r,
               a,
-              content(b.content),
+              content(b.content, ctx, r.id),
               new Date(now()).toISOString(),
             );
             const date = new Date(now()).toISOString();
@@ -736,6 +766,68 @@ export function createModel(dataDir: string, now: () => number) {
   }
   return {
     request,
+    authorizeMedia(
+      principal: CloudPrincipal,
+      roomId: string,
+      actorId: string | undefined,
+      writeAccess: boolean,
+    ) {
+      const o = store.read().owners[keyOf(principal)];
+      requireValue(o, 404, "CONVERSATION_NOT_FOUND");
+      const r = room(o, roomId);
+      const a = actor(o, actorId);
+      requireValue(
+        a.id === o.human.id || a.id === r.botId,
+        403,
+        "PERMISSION_DENIED",
+      );
+      if (writeAccess && a.kind === "bot") home(a, principal);
+    },
+    referencedMedia() {
+      return new Set(
+        Object.values(store.read().owners).flatMap((o) =>
+          o.rooms.flatMap((r) =>
+            r.messages.flatMap((m) =>
+              m.content.flatMap((b) => (b.mediaId ? [b.mediaId] : [])),
+            ),
+          ),
+        ),
+      );
+    },
+    refreshProfile(
+      ctx: Context,
+      profile: {
+        ownerId: string;
+        region: string;
+        displayName: string;
+        avatarUrl: string | null;
+      },
+    ) {
+      requireValue(
+        profile.ownerId === ctx.principal.ownerId &&
+          profile.region === ctx.principal.region,
+        403,
+        "PROFILE_OWNER_MISMATCH",
+      );
+      text(profile.displayName, 160);
+      requireValue(
+        profile.avatarUrl === null ||
+          (typeof profile.avatarUrl === "string" &&
+            profile.avatarUrl.length <= 2048),
+      );
+      const existing = store.read().owners[keyOf(ctx.principal)]?.human;
+      if (
+        existing?.name === profile.displayName &&
+        existing.avatar === profile.avatarUrl
+      )
+        return { actor: existing };
+      return write(ctx, (o) => {
+        o.human.name = profile.displayName;
+        o.human.avatar = profile.avatarUrl;
+        event(o, `actor:${o.human.id}`, "actor.changed", o.human.id, {});
+        return { actor: o.human };
+      });
+    },
     close: () => store.close(),
     listen(fn: () => void) {
       listeners.add(fn);

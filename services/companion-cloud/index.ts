@@ -4,7 +4,12 @@ import {
   sameIdentity,
   type RealtimeLimits,
 } from "./realtime.ts";
-import type { CloudAuthenticate, CloudPrincipal } from "../cloud-contract.ts";
+import type {
+  CloudAuthenticate,
+  CloudPrincipal,
+  CloudReadAccountProfile,
+} from "../cloud-contract.ts";
+import { createObjects, type ObjectOptions } from "./objects.ts";
 import { createModel } from "./model.ts";
 import { CloudError, object, requireValue, text } from "./store.ts";
 
@@ -14,6 +19,12 @@ export interface CompanionCloudOptions {
   authenticate: CloudAuthenticate;
   now?: () => number;
   realtimeLimits?: Partial<RealtimeLimits>;
+  objects?: ObjectOptions;
+  readAccountProfile?: CloudReadAccountProfile;
+  canUseHomeDevice?: (
+    principal: CloudPrincipal,
+    deviceId: string,
+  ) => Promise<boolean>;
 }
 function errorPayload(error: unknown) {
   const e =
@@ -47,7 +58,23 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
   const now = options.now ?? Date.now;
   for (const value of Object.values(options.realtimeLimits ?? {}))
     requireValue(Number.isSafeInteger(value) && value > 0);
-  const model = createModel(options.dataDir, now);
+  let objects: ReturnType<typeof createObjects> | undefined;
+  const model = createModel(
+    options.dataDir,
+    now,
+    options.objects
+      ? {
+          assertMedia: (principal, room, id) => {
+            requireValue(objects, 503, "OBJECTS_UNAVAILABLE");
+            objects.assertMedia(principal, room, id);
+          },
+          assertAvatar: (principal, url) => {
+            requireValue(objects, 503, "OBJECTS_UNAVAILABLE");
+            objects.assertAvatar(principal, url);
+          },
+        }
+      : undefined,
+  );
   let closed = false;
   async function authenticate(token: string) {
     let p: CloudPrincipal;
@@ -67,6 +94,10 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
   }
   function respond(res: ServerResponse, status: number, body: unknown) {
     if (res.destroyed || res.writableEnded) return;
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
     res.writeHead(status, {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
@@ -79,26 +110,109 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
     res: ServerResponse,
   ): Promise<boolean> => {
     const url = new URL(req.url ?? "/", "http://localhost");
-    if (!url.pathname.startsWith("/v1/")) return false;
+    const objectPath =
+      url.pathname.startsWith("/objects/") ||
+      url.pathname.startsWith("/public/avatars/");
+    const presign = url.pathname === "/api/oss/presign-put";
+    if (!url.pathname.startsWith("/v1/") && !objectPath && !presign)
+      return false;
     try {
       requireValue(!closed, 503, "SERVICE_CLOSED");
+      if (objectPath) {
+        requireValue(objects, 501, "OBJECTS_UNAVAILABLE");
+        return await objects.transfer(req, res, url);
+      }
       const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
       requireValue(token, 401, "UNAUTHENTICATED");
       const initial = await authenticate(token);
       const body = ["POST", "PATCH"].includes(req.method ?? "")
         ? await jsonBody(req)
         : undefined;
+      let profile:
+        | Awaited<
+            ReturnType<NonNullable<CompanionCloudOptions["readAccountProfile"]>>
+          >
+        | undefined;
+      if (
+        (url.pathname === "/v1/profile/refresh" && req.method === "POST") ||
+        (url.pathname === "/v1/me" &&
+          req.method === "GET" &&
+          options.readAccountProfile)
+      ) {
+        requireValue(
+          options.readAccountProfile,
+          501,
+          "PROFILE_SYNC_UNAVAILABLE",
+        );
+        profile = await options.readAccountProfile(initial);
+      }
+      let approvedHomeDeviceId: string | undefined;
+      if (
+        req.method === "PATCH" &&
+        /^\/v1\/actors\/[^/]+$/.test(url.pathname) &&
+        object(body).homeDeviceId !== undefined &&
+        object(body).homeDeviceId !== initial.deviceId
+      ) {
+        requireValue(
+          options.canUseHomeDevice,
+          501,
+          "REMOTE_HOME_NOT_IMPLEMENTED",
+        );
+        const target = text(object(body).homeDeviceId);
+        requireValue(
+          await options.canUseHomeDevice(initial, target),
+          403,
+          "HOME_DEVICE_INELIGIBLE",
+        );
+        approvedHomeDeviceId = target;
+      }
       const p = await authenticate(token);
       requireValue(sameIdentity(initial, p), 401, "UNAUTHENTICATED");
       const acting = req.headers["x-chat-actor"];
       requireValue(!acting || typeof acting === "string");
-      const result = model.request(
-        { principal: p, actorId: acting as string | undefined },
-        url.pathname.slice(3),
-        req.method ?? "GET",
-        body,
-        url.searchParams,
-      );
+      const ctx = {
+        principal: p,
+        actorId: acting as string | undefined,
+        approvedHomeDeviceId,
+      };
+      const media =
+        /^\/v1\/conversations\/([^/]+)\/media(?:\/([^/]+)(\/complete)?)?$/.exec(
+          url.pathname,
+        );
+      let result: unknown;
+      if (profile) model.refreshProfile(ctx, profile);
+      if (profile && url.pathname === "/v1/profile/refresh")
+        result = {
+          actor: (
+            model.request(
+              ctx,
+              "/me",
+              "GET",
+              undefined,
+              new URLSearchParams(),
+            ) as { actor: unknown }
+          ).actor,
+        };
+      else if (presign && req.method === "POST") {
+        requireValue(objects, 501, "OBJECTS_UNAVAILABLE");
+        result = objects.prepare(p, token, body, null);
+      } else if (media) {
+        requireValue(objects, 501, "MEDIA_NOT_IMPLEMENTED");
+        if (req.method === "POST" && !media[2])
+          result = objects.prepare(p, token, body, media[1]!, ctx.actorId);
+        else if (req.method === "POST" && media[3])
+          result = objects.complete(p, media[1]!, media[2]!, ctx.actorId, body);
+        else if (req.method === "GET" && media[2] && !media[3])
+          result = objects.metadata(p, token, media[1]!, media[2]!);
+        else requireValue(false, 405, "METHOD_NOT_ALLOWED");
+      } else
+        result = model.request(
+          ctx,
+          url.pathname.slice(3),
+          req.method ?? "GET",
+          body,
+          url.searchParams,
+        );
       respond(res, 200, result);
     } catch (error) {
       const e = errorPayload(error);
@@ -106,21 +220,50 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
     }
     return true;
   };
-  const realtime = createRealtime({
-    model,
-    authenticate,
-    errorBody: (error) => errorPayload(error).body,
-    limits: options.realtimeLimits,
-  });
+  try {
+    if (options.objects)
+      objects = createObjects({
+        dataDir: options.dataDir,
+        options: options.objects,
+        now,
+        authenticate,
+        authorize: model.authorizeMedia,
+        referenced: model.referencedMedia,
+      });
+  } catch (error) {
+    model.close();
+    throw error;
+  }
+  let realtime: ReturnType<typeof createRealtime>;
+  try {
+    realtime = createRealtime({
+      model,
+      authenticate,
+      errorBody: (error) => errorPayload(error).body,
+      limits: options.realtimeLimits,
+    });
+  } catch (error) {
+    void objects?.close().catch(() => {});
+    model.close();
+    throw error;
+  }
   let closing: Promise<void> | undefined;
   return {
+    collectObjects: () => objects?.collect(),
     handleHttp,
     handleUpgrade: realtime.handleUpgrade,
     close() {
       closing ??= (async () => {
         closed = true;
-        await realtime.close();
-        model.close();
+        try {
+          await realtime.close();
+        } finally {
+          try {
+            await objects?.close();
+          } finally {
+            model.close();
+          }
+        }
       })();
       return closing;
     },

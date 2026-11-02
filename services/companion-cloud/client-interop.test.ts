@@ -1,3 +1,4 @@
+import { pinnedClient } from "./pinnedClient.ts";
 import { expect, test } from "vitest";
 import { mkdtemp, rm, mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -9,25 +10,6 @@ test.skipIf(!clientRoot)(
   "Given 固定真实 Desktop/Mobile 消费者 When 连接合成服务器 Then 登记/建房/发信/读历史兼容",
   async () => {
     const { execFileSync } = await import("node:child_process");
-    // 工作目录可前进；被实际调用的公开消费者及其共享依赖必须与固定提交逐字一致。
-    expect(
-      execFileSync(
-        "git",
-        [
-          "diff",
-          "53ff7082bd52481f3724e633eee6d7cfb0dac713",
-          "--",
-          "apps/mobile/src/chat",
-          "apps/desktop/src/main/companion-cloud",
-          "apps/desktop/src/main/localDb/conversationSearch.pure.ts",
-          "apps/desktop/src/main/utils/atomicWriteFile.ts",
-          "apps/desktop/src/shared/imMessageSource.ts",
-          "apps/desktop/src/shared/interruptedTurn.ts",
-          "packages/maker-shared",
-        ],
-        { cwd: clientRoot, encoding: "utf8" },
-      ),
-    ).toBe("");
     type Api = <T>(
       route: string,
       method?: string,
@@ -104,24 +86,10 @@ test.skipIf(!clientRoot)(
       format: "esm",
       write: false,
       metafile: true,
+      plugins: [
+        pinnedClient(clientRoot!, "727afb1ad6902176e2ec55254154b900c489a998"),
+      ],
     });
-    // 对实际 bundle 读取的每个仓库源码做字节核验，包含传递依赖。
-    for (const file of Object.keys(built.metafile!.inputs)) {
-      const absolute = path.resolve(file);
-      if (
-        !absolute.startsWith(clientRoot! + path.sep) ||
-        file.includes("node_modules")
-      )
-        continue;
-      const relative = path.relative(clientRoot!, absolute);
-      expect(await readFile(absolute)).toEqual(
-        execFileSync(
-          "git",
-          ["show", `53ff7082bd52481f3724e633eee6d7cfb0dac713:${relative}`],
-          { cwd: clientRoot, maxBuffer: 10 * 1024 * 1024 },
-        ),
-      );
-    }
     await mkdir(path.join(process.cwd(), ".codex-audit"), { recursive: true });
     const bundleDir = await mkdtemp(
       path.join(process.cwd(), ".codex-audit/consumer-"),
