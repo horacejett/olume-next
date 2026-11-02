@@ -11,4 +11,3 @@ export interface GhostTrustInfo {
   /** 包含 review 声明但当前客户端不认识该审核 key，不因此抬高等级。 */
   unknownReviewer?: boolean;
 }
-

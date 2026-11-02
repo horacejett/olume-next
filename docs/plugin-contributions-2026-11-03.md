@@ -143,3 +143,5 @@ macOS Node HTTP、真实磁盘、签名、ZIP、下载器和 Unix socket 实跑�
 - 功能提交前最终验证：`pnpm exec tsc --noEmit` 通过（market-feature-typecheck.log）；市场 **18 文件 248 项通过**（market-feature-green.log）。组合回归的伙伴服务 **47 文件 381 项通过**；同次市场唯一失败为新增 ACL 测试误写 403，公开合同实际为 409，已修正断言并整批市场重跑通过。该次组合日志保留为 market-feature-full.log，不冒称原失败运行全绿。
 
 - 根冷备适配：新增 `validatePluginMarketBackupEntries`，实际字节入口只计算大小/SHA 后复用，元数据及缺包/错 hash 拒绝有回归；不改变任何投稿或下载合同。
+
+- 独立 code-simplifier：使用 TypeScript AST 将事件记录与六个本机审核/运营动作移入 reviewActions.ts，model.ts 从 1129 行降为 902 行；七个函数的 AST 打印内容前后完全相同。移除未引用 hash helper，三个摘取文件仅清理 EOF 空行，不改上游函数体。类型检查通过；市场 **18 文件 248 项通过**（market-simplify-tests.log），固定原测试 **19 文件 299 项通过**（market-simplify-upstream.log）。功能提交 `779944d027e6dc292cbb4027681e579487fca287`，冷备元数据入口 `461d91c1350fe02a70b660337d91f1d73c42bf92`，简化单独提交。
