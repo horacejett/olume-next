@@ -1,0 +1,577 @@
+{
+  "capturedAt": "2026-11-02T20:32:42.869075+00:00",
+  "sourceDirectory": "/Users/horacejett/Documents/OLume-cloud",
+  "sourceCommit": "1f47029b0099acc0bf97541bc1833a7f29154ef7",
+  "sourceStatus": " M apps/account-service/.env.example\n M apps/account-service/scripts/deployment-smoke.mjs\n M scripts/full-backup.mjs\n M services/full-backup.test.ts\n M services/runtime.test.ts\n M services/runtime.ts\n M services/server.ts\n?? deploy/speech.example.json\n?? docs/speech-integration-2026-11-03.md\n?? services/speech-configuration.fixture.ts\n?? services/speech-configuration.test.ts\n?? services/speech-configuration.ts\n",
+  "fullManifestSha256": "feaf889fb7a3c2a3972a72910af8e19301267ed3d2b1c129e07c6e1c85219ffe",
+  "fullManifestFileCount": 1064,
+  "files": [
+    {
+      "path": "apps/account-service/.env.example",
+      "sha256": "3428b5863cc38cb97fd7be553e79dff45ffd50fb3200a4b181e58bb261eb1d33",
+      "bytes": 2116
+    },
+    {
+      "path": "apps/account-service/scripts/build-release.mjs",
+      "sha256": "2bddf1e6efcb4010cdbfe6d42a1265f2a5639324eab52f8d4bd547ceddd8c8ac",
+      "bytes": 7747
+    },
+    {
+      "path": "apps/account-service/scripts/deployment-smoke.mjs",
+      "sha256": "56fd976a2bb5e45b05c411e13a9ccd763c428dedf7d016ad1d9cda51c3c2510c",
+      "bytes": 44835
+    },
+    {
+      "path": "apps/account-service/src/__tests__/account-bootstrap.test.ts",
+      "sha256": "ea20d0378db188984aa9e898b0fc7fc0ae60de43ad90e6a0f4386cde75b00f42",
+      "bytes": 13644
+    },
+    {
+      "path": "apps/account-service/src/__tests__/account-lifecycle.test.ts",
+      "sha256": "ffc05a9d957935d8f795c2c614566bc7cfa4e39392dfce3ae44260feef3cc78a",
+      "bytes": 17067
+    },
+    {
+      "path": "apps/account-service/src/__tests__/account-security-restore.test.ts",
+      "sha256": "999a59bc8e69b2ae916713f0db8d793c372bc90f15df286839e63097f0ced558",
+      "bytes": 3408
+    },
+    {
+      "path": "apps/account-service/src/__tests__/account-security.test.ts",
+      "sha256": "8bfc04b9e48a3b599ec57f2e8740e5264c330d51b936bc14b12cc4bf92b1b924",
+      "bytes": 13266
+    },
+    {
+      "path": "apps/account-service/src/__tests__/account-status.test.ts",
+      "sha256": "0d26539bef6325bb2e76c6daf66021ed8c108b489f33e2338c4d78dddc6bd568",
+      "bytes": 16579
+    },
+    {
+      "path": "apps/account-service/src/__tests__/avatar-presets.test.ts",
+      "sha256": "d6f3ac4125a8c544c67d620c3368df697cdf20df2d8290a2dcd6c29a6808426b",
+      "bytes": 13562
+    },
+    {
+      "path": "apps/account-service/src/__tests__/cloud-authenticate.test.ts",
+      "sha256": "a4f18ce70baeeef3998e41703dde5b8274c8c980b1b2204bc11d3d27825681c4",
+      "bytes": 17293
+    },
+    {
+      "path": "apps/account-service/src/__tests__/config.test.ts",
+      "sha256": "c828ce7f45dd9ce0782cbacd4302771824855728cecfa7b3fff58dddf461aac4",
+      "bytes": 3143
+    },
+    {
+      "path": "apps/account-service/src/__tests__/connection-tokens.test.ts",
+      "sha256": "cb399261a87e47c57d9fe656ed47eea169001c342e321c75f1c8ddd12144dd28",
+      "bytes": 11991
+    },
+    {
+      "path": "apps/account-service/src/__tests__/fixtures/desktop-avatar-digests.json",
+      "sha256": "f95946c4cb32b8d77cb73005445181b955409f3fa81035733992f8a01191d278",
+      "bytes": 2821
+    },
+    {
+      "path": "apps/account-service/src/__tests__/http.test.ts",
+      "sha256": "76f2e2a651468e5d22adb7fdafc1b6327c59bbed2e3467ada2ed14037684b55a",
+      "bytes": 35436
+    },
+    {
+      "path": "apps/account-service/src/__tests__/identity-cards.test.ts",
+      "sha256": "51a261fe86db391cd3f885f0620631f4b5db07c369676101611b6abf6a1c9de3",
+      "bytes": 6669
+    },
+    {
+      "path": "apps/account-service/src/__tests__/mobile-auth.test.ts",
+      "sha256": "a3278b3c340794a4271162c63f0c58288cdafd08a3f8231bddb434cbf8e0ae48",
+      "bytes": 14902
+    },
+    {
+      "path": "apps/account-service/src/__tests__/new-api.test.ts",
+      "sha256": "71d50b5edaf1a429d163fb3fda068e94bd3cf0883e6760c2c937595dfc25e943",
+      "bytes": 12010
+    },
+    {
+      "path": "apps/account-service/src/__tests__/preflight.test.ts",
+      "sha256": "5737369e7dad9fac534cd5c6946c221934b730d07073cbe984d8ee9f93ebefc3",
+      "bytes": 10413
+    },
+    {
+      "path": "apps/account-service/src/__tests__/service.test.ts",
+      "sha256": "3c1657586170c949b74775b959f49dbfdca354797d83d422e88d140cd8454729",
+      "bytes": 18847
+    },
+    {
+      "path": "apps/account-service/src/__tests__/session-active.test.ts",
+      "sha256": "498e5da44af4bea3c36e91d634cf090f3e381327c8dcd82972f718a28b359f1b",
+      "bytes": 5800
+    },
+    {
+      "path": "apps/account-service/src/__tests__/state-v5.test.ts",
+      "sha256": "ceb0d9cb5455656b3035eabdeec4bdcb4bde495040b545638b94ca512d68e901",
+      "bytes": 7668
+    },
+    {
+      "path": "apps/account-service/src/__tests__/store.test.ts",
+      "sha256": "9eff09b4e0ec761aa242bf353ae6a510b8bb3d49166e962709625bb1f41ecf4e",
+      "bytes": 26120
+    },
+    {
+      "path": "apps/account-service/src/__tests__/trusted-proxy.test.ts",
+      "sha256": "3bc636d85bd5277288fe104262210492d1add0efe24b0dc300eaee6247eb7a06",
+      "bytes": 7571
+    },
+    {
+      "path": "apps/account-service/src/__tests__/upstream-connection/NOTICE.md",
+      "sha256": "68d777f9750ca377a781240150cb80d990352ff9a371c44134019a58931e1f7e",
+      "bytes": 521
+    },
+    {
+      "path": "apps/account-service/src/__tests__/upstream-connection/__tests__/connectionTokenProvider.test.ts",
+      "sha256": "0d96f79ffb4c57c10e79261a4534b355502bbc63bb74f2f6950d87b43b9a798e",
+      "bytes": 3732
+    },
+    {
+      "path": "apps/account-service/src/__tests__/upstream-connection/connectionTokenProvider.ts",
+      "sha256": "408f23b5848ce74eb0afad9652b2d95ad4ab400c9f34c66cda0a05b837a5ddb5",
+      "bytes": 3230
+    },
+    {
+      "path": "apps/account-service/src/__tests__/upstream-mobile/NOTICE.md",
+      "sha256": "83bf62ba7ded100dc02d80a0677641de68cc9863b48a0bc6864ad3c9ac9cd7c4",
+      "bytes": 639
+    },
+    {
+      "path": "apps/account-service/src/__tests__/upstream-mobile/oauthCallback.test.ts",
+      "sha256": "2d8f49b461061d5c539797f1ba7ad9a01546feb0656789d80a6da64904e74d0a",
+      "bytes": 2005
+    },
+    {
+      "path": "apps/account-service/src/__tests__/upstream-mobile/oauthCallback.ts",
+      "sha256": "172342687acb311b90b5b6228594a70a0cbdc979d70ffe3e3aec4b4f459a5c45",
+      "bytes": 1333
+    },
+    {
+      "path": "apps/account-service/src/__tests__/upstream-mobile/pkce.ts.fixture",
+      "sha256": "7a273282d839842ec21058769b3feaf69263ef067c206eb9a86bdedb0594b091",
+      "bytes": 1525
+    },
+    {
+      "path": "apps/account-service/src/account-bootstrap.ts",
+      "sha256": "043c2289e54eda3b3a80c0c5f1819352088a9cbc567224daae8c35f2d2f2dc6e",
+      "bytes": 3177
+    },
+    {
+      "path": "apps/account-service/src/account-lifecycle.ts",
+      "sha256": "1d05ff9d8028678fd2b2705d5483fe0180ab2b17e8a83213487ff735f32e0dc1",
+      "bytes": 5290
+    },
+    {
+      "path": "apps/account-service/src/account-security-restore.ts",
+      "sha256": "f3ddc107d4114f0558892a71b41402429179b88fc0c542c4b74db535f5f7e8a3",
+      "bytes": 924
+    },
+    {
+      "path": "apps/account-service/src/account-security.ts",
+      "sha256": "83ed5690e31b8d82a4b42e07063403c56cc115afd3b9adbda72437a0130fa754",
+      "bytes": 3745
+    },
+    {
+      "path": "apps/account-service/src/account-status.ts",
+      "sha256": "40c3dc054cf9bfaaf89b350c76c7ff2f107a9e687a9d34f9f5289905a38333aa",
+      "bytes": 2374
+    },
+    {
+      "path": "apps/account-service/src/auth-redirect.ts",
+      "sha256": "7898e958ba90c21562c5d24134f62af3f45c67723938a615867ee39f253b94bc",
+      "bytes": 837
+    },
+    {
+      "path": "apps/account-service/src/cloud-authenticate.ts",
+      "sha256": "ceb4040efa5549713c0460ff5b220a985a2a346977786f85a619628159ce62ba",
+      "bytes": 1999
+    },
+    {
+      "path": "apps/account-service/src/config.ts",
+      "sha256": "90c5ad60609f70cf1b37a9928b80735c7ad3722bba2d4ef5819c02d1461f8078",
+      "bytes": 5061
+    },
+    {
+      "path": "apps/account-service/src/connection-tokens.ts",
+      "sha256": "5b1d8109bb0993cdf400f1aed0631bbf04121ee98023d3d92a0f5fc142028512",
+      "bytes": 10094
+    },
+    {
+      "path": "apps/account-service/src/contracts.ts",
+      "sha256": "49b32efe6c2ecde4f41d59eb673abb057386df6c3f9aa626484d95edf9d10840",
+      "bytes": 4565
+    },
+    {
+      "path": "apps/account-service/src/gateway-errors.ts",
+      "sha256": "76883644c3b850236fef18adf4533375c8027581b7f3443f70c0595159980fe6",
+      "bytes": 2930
+    },
+    {
+      "path": "apps/account-service/src/http-server.ts",
+      "sha256": "b7923aca436c037eec52111ff708e1c86a886271022f5e1391e61bdc4399928a",
+      "bytes": 6372
+    },
+    {
+      "path": "apps/account-service/src/identity-cards.ts",
+      "sha256": "b0419b78c529a428bd67e0f9a64620239e4eae17e0483b178a034246a01139d1",
+      "bytes": 4020
+    },
+    {
+      "path": "apps/account-service/src/login-page.ts",
+      "sha256": "0384b8f76f2313951ace343c17d8b42379f73c7b12e71a767caf204bb157b316",
+      "bytes": 4705
+    },
+    {
+      "path": "apps/account-service/src/new-api.ts",
+      "sha256": "31b4bc4a232433a2e002e79fe0f6f15d4bfa444d622e52505c919c9fa3c43369",
+      "bytes": 11108
+    },
+    {
+      "path": "apps/account-service/src/operations-cli.ts",
+      "sha256": "1511d4e584090ebae5dfd22c5653f8af3233fbe0817d05d81809ea3c799dc591",
+      "bytes": 1279
+    },
+    {
+      "path": "apps/account-service/src/operations.ts",
+      "sha256": "985ae20f0c0cab4485088420bea4acae525cb63192515f05d43c8046896fc1ed",
+      "bytes": 4162
+    },
+    {
+      "path": "apps/account-service/src/passwords.ts",
+      "sha256": "63068dcc3118c8f348b2b2b40ada60ca1c8eae69e0f985936765e56e97164ca1",
+      "bytes": 2548
+    },
+    {
+      "path": "apps/account-service/src/preflight.ts",
+      "sha256": "ab7e847e9aa5ac1e3eefd7db6bd8e36ef5a022984f858fdab75cc5d7adfb312a",
+      "bytes": 3753
+    },
+    {
+      "path": "apps/account-service/src/preset-avatars.ts",
+      "sha256": "f756b930a70eb204b974a6acef6b3be66ddf3fb6514ba527993c72c73d9fae65",
+      "bytes": 1252
+    },
+    {
+      "path": "apps/account-service/src/request-address.ts",
+      "sha256": "f7472370e53ab6c91071920b4653aef0465d3a4167594abf515d8dc79ffc04a2",
+      "bytes": 1388
+    },
+    {
+      "path": "apps/account-service/src/server.ts",
+      "sha256": "4548327a74e0052b0291427ffe6c8e93297bf185d001ced1b1d90888a65451c3",
+      "bytes": 1764
+    },
+    {
+      "path": "apps/account-service/src/service.ts",
+      "sha256": "c92a1cf57c7c89699ef373e2b3738276b623623ca5f2740ddd17e40e1cbcc2c3",
+      "bytes": 23226
+    },
+    {
+      "path": "apps/account-service/src/sessions.ts",
+      "sha256": "5b3c765adca4f8640e3aeb4ffac7df0e9bdf402b81cb85a42435933f7f8ff3b2",
+      "bytes": 20540
+    },
+    {
+      "path": "apps/account-service/src/state-migration.ts",
+      "sha256": "2b8140ca63cb9ffcef2b90bcecc31a4b730040df732372bef009f21ff09f5214",
+      "bytes": 4465
+    },
+    {
+      "path": "apps/account-service/src/state-schema.ts",
+      "sha256": "dc64dc529db22f2ecc7882a5f379fda7ca2fbe5a70062848437cee331ecdd378",
+      "bytes": 6970
+    },
+    {
+      "path": "apps/account-service/src/store.ts",
+      "sha256": "f1c9edb679dc647748e9e7adbdf657583e0d25edd206069ae87c72545995d9c2",
+      "bytes": 5871
+    },
+    {
+      "path": "apps/account-service/tsconfig.json",
+      "sha256": "06d7f05d51661e1d08db1d92ef1adebb71a30d101ebdbcd8739bdb7a9e7653dd",
+      "bytes": 362
+    },
+    {
+      "path": "deploy/speech.example.json",
+      "sha256": "d6bf7711eabe5880f29216273ba636058315a0af04202225d0f27e275d5592be",
+      "bytes": 45
+    },
+    {
+      "path": "docs/speech-baseline-2026-11-03.md",
+      "sha256": "2548e950efa03e910ca9c63525849bcbe9b8391fb6aada924d0d6225a4d493c7",
+      "bytes": 16717
+    },
+    {
+      "path": "docs/speech-integration-2026-11-03.md",
+      "sha256": "596245b550cd6b5ba033c5edf10c7b277e74fb7d98ee92c5528815807e26341c",
+      "bytes": 4928
+    },
+    {
+      "path": "package.json",
+      "sha256": "577aa59271d222e0216f375c4904db733962c04676de6f96d44d9dc9ffeec85b",
+      "bytes": 1875
+    },
+    {
+      "path": "packages/auth-client/src/__tests__/accountMetadata.test.ts",
+      "sha256": "8fa8eb709fa71fcaf596a21e744e2aa55ee98557bb002f5776ad072ddd817cc5",
+      "bytes": 2361
+    },
+    {
+      "path": "packages/auth-client/src/__tests__/client.test.ts",
+      "sha256": "b93d7749d5196b3fd76bb7d740108c76c3c953033fc1bfe9bd8ce300b96c34f0",
+      "bytes": 28353
+    },
+    {
+      "path": "packages/auth-client/src/__tests__/email.test.ts",
+      "sha256": "e0e4e2171e800b640b2d5b1937331882e3e3351bc5a60ea69c6d1deb0f58f059",
+      "bytes": 1125
+    },
+    {
+      "path": "packages/auth-client/src/__tests__/emailLoginDiscovery.test.ts",
+      "sha256": "deb05845fa617cd4e7eab795ce8ab58a8f37f0f13190c1adb0f15759753cc72b",
+      "bytes": 9174
+    },
+    {
+      "path": "packages/auth-client/src/__tests__/ssoOrgHistory.test.ts",
+      "sha256": "c16e9627861ed8172a81aca8c6e1eee1216ad5322785091a4498426f79415489",
+      "bytes": 2088
+    },
+    {
+      "path": "packages/auth-client/src/accountMetadata.ts",
+      "sha256": "cb22a669a0c3511d304049715257be828b982be95b877352e79861e57fd6abb9",
+      "bytes": 3778
+    },
+    {
+      "path": "packages/auth-client/src/client.ts",
+      "sha256": "5911d64cb1b85d8b0e0c6839478e1983f9b0606a08abe1f40f0b04847235d6b6",
+      "bytes": 20415
+    },
+    {
+      "path": "packages/auth-client/src/email.ts",
+      "sha256": "c1785866490575322997822ddfe1aa495a46ec6250c76fce04cb49592c337233",
+      "bytes": 1980
+    },
+    {
+      "path": "packages/auth-client/src/emailLoginDiscovery.ts",
+      "sha256": "7e2321676608dbebe227e90cabf0af30daaec0a77e352405a083f2818487810e",
+      "bytes": 2536
+    },
+    {
+      "path": "packages/auth-client/src/index.ts",
+      "sha256": "4e0be4f936750291bffdef463ff695dd90371933a84cf154c9681b26757deb39",
+      "bytes": 2513
+    },
+    {
+      "path": "packages/auth-client/src/orgRealmDiscovery.ts",
+      "sha256": "81a4da6933641936ebe192625aace0a5f15f01ea355c580839b1147c10d3c748",
+      "bytes": 2090
+    },
+    {
+      "path": "packages/auth-client/src/sessionRealm.ts",
+      "sha256": "43ed996e9e781cabd6f4669a58ff96149b07f7fe7b46c8faac29fdcfcf0df6ec",
+      "bytes": 2696
+    },
+    {
+      "path": "packages/auth-client/src/ssoOrgHistory.ts",
+      "sha256": "e38ba0c3986f5c0452a4b2a20e75c6d8d02bad5d00aa3b2230d9b4dcf4a6a2ce",
+      "bytes": 2293
+    },
+    {
+      "path": "packages/auth-client/src/types.ts",
+      "sha256": "e39c6aafdf5636ee1e148133275bf3875e36c32902f2983a63b9f08032e97eef",
+      "bytes": 16352
+    },
+    {
+      "path": "scripts/build-release.mjs",
+      "sha256": "a883738cc7dd77219678dd008895001c315ed62de5983281062b214429ab03d5",
+      "bytes": 304
+    },
+    {
+      "path": "scripts/full-backup.mjs",
+      "sha256": "50e59c3e0abc79baa7dba501af2f305e485557e823990be23e42bcd253ed2914",
+      "bytes": 36339
+    },
+    {
+      "path": "services/cloud-contract.ts",
+      "sha256": "59a19ca602393013cf62cc7733dffd63a9308c5c25cfb38f649b8ed0ecceb91b",
+      "bytes": 1322
+    },
+    {
+      "path": "services/full-backup.test.ts",
+      "sha256": "2cb6ba3c958bf8166a265375e4a46de9c2c59c1ecbed7a9ae7eb039ef0926d28",
+      "bytes": 45281
+    },
+    {
+      "path": "services/runtime.test.ts",
+      "sha256": "ba988f8b2c7333c8af8d61a84ba892cd932b1df81e730a0c767e7aa1ef7563cd",
+      "bytes": 43926
+    },
+    {
+      "path": "services/runtime.ts",
+      "sha256": "ab80362487ab38a77c12365d063ab1b73e1c02e4684d5005816e06304a3a4d7d",
+      "bytes": 13071
+    },
+    {
+      "path": "services/server.ts",
+      "sha256": "4464561ebb84d6ff4eff970184809d0239aba5d1bf5f1dc0b47b6d19f120a413",
+      "bytes": 1631
+    },
+    {
+      "path": "services/speech-cloud/authorize.test.ts",
+      "sha256": "ae5837140ce9eafced18f33e58295f7b91246d5c6f399a98205b210b9042ac80",
+      "bytes": 5355
+    },
+    {
+      "path": "services/speech-cloud/config.ts",
+      "sha256": "739a8e1909c4674ba972b0003b91c491c7cb87dfb4aa3b6f773e226df4edcd9e",
+      "bytes": 5924
+    },
+    {
+      "path": "services/speech-cloud/consumer.test.ts",
+      "sha256": "fbe5653623565559c739a904e7b7bcec5bdfa87e247cda2d67dc25583b610530",
+      "bytes": 8789
+    },
+    {
+      "path": "services/speech-cloud/fixture.ts",
+      "sha256": "6595f406ed6f128b2c4ade3db3f0a4a71b181acefb730e5913fdf27748da8454",
+      "bytes": 6891
+    },
+    {
+      "path": "services/speech-cloud/http.ts",
+      "sha256": "f663c5aaf91039b21d5bf1fbc1474ad38569f2499e4a403dc637230a2e7e0682",
+      "bytes": 3033
+    },
+    {
+      "path": "services/speech-cloud/index.ts",
+      "sha256": "fb81c8dfac430c112aac865500527c5efc836ed8ceb1a8b019c804b5ea52bde0",
+      "bytes": 6021
+    },
+    {
+      "path": "services/speech-cloud/lifecycle.test.ts",
+      "sha256": "949273b8a31ef73e7e6f6adb83885ff48467502f29e10e70d317bc73bc0d3a6d",
+      "bytes": 5595
+    },
+    {
+      "path": "services/speech-cloud/refiner.ts",
+      "sha256": "a53761f4dc4a6d0dfb904de117605fd06da9519486d0c007c99c148d87868033",
+      "bytes": 4659
+    },
+    {
+      "path": "services/speech-cloud/service.test.ts",
+      "sha256": "46dcce00ff031d75898e3964ae244f341fde504b060e081410ab5cc949b29b4e",
+      "bytes": 11636
+    },
+    {
+      "path": "services/speech-cloud/sessions.ts",
+      "sha256": "579fb442dff046ad3826c3c5f5b9ba43ff30dbc1fee8465c7f0d6b5de84bdb79",
+      "bytes": 6756
+    },
+    {
+      "path": "services/speech-cloud/upstream/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "bytes": 11358
+    },
+    {
+      "path": "services/speech-cloud/upstream/SOURCE.md",
+      "sha256": "d22e9d5a58759c56121a33dd8a1ba066ac692e4f83a5052730790ee1f36111b6",
+      "bytes": 1025
+    },
+    {
+      "path": "services/speech-cloud/upstream/consumer-source.json",
+      "sha256": "49050d6b89a072a0aa417e9a8be2771b41ab2a89b5e67b24ebcfac53c4162791",
+      "bytes": 8999
+    },
+    {
+      "path": "services/speech-cloud/upstream/source-suite.config.mjs",
+      "sha256": "fcfa2b1b162dd66bdb1b9b0a280ba612c7b0518c6723e2b4ea084150576835e7",
+      "bytes": 7031
+    },
+    {
+      "path": "services/speech-cloud/verify-consumer.ts",
+      "sha256": "682b21940ba0159418bfee4733a99894c4d088cc6b4f96da5fffb4b461163595",
+      "bytes": 5838
+    },
+    {
+      "path": "services/speech-cloud/verify-upstream.ts",
+      "sha256": "eb5f8003c25987dd6c5b1af77354a155a3856d2813e238c952558f121dae2d3e",
+      "bytes": 904
+    },
+    {
+      "path": "services/speech-cloud/websocket.ts",
+      "sha256": "ef4a9786787c233f994fbd46d3c4fe7bac17e0debc0ba6ffa8092f99b877b940",
+      "bytes": 3832
+    },
+    {
+      "path": "services/speech-configuration.fixture.ts",
+      "sha256": "0de0ea80a02bc249c6e8c7ce29e89fccf9299b7d411723378b29ffb66fc1013d",
+      "bytes": 980
+    },
+    {
+      "path": "services/speech-configuration.test.ts",
+      "sha256": "497fd9bf25b48ace8067485eaf8b010a49b112e02021c76a401fc72701481282",
+      "bytes": 4896
+    },
+    {
+      "path": "services/speech-configuration.ts",
+      "sha256": "9bda1d8b9e5c4d4d9a65acafa60c1d852e1af42794222369931dc0c1546ab0c4",
+      "bytes": 4558
+    },
+    {
+      "path": "tsconfig.json",
+      "sha256": "c05999a98bf41aa2cda3352f94e560b58538446a77799065bbe93073f99032f3",
+      "bytes": 500
+    },
+    {
+      "path": "vitest.config.ts",
+      "sha256": "d823093058c2f000db30c902dc2e21f5d13b3d467e40a87a85392885462c8b4f",
+      "bytes": 236
+    }
+  ],
+  "beforeAuthorize": {
+    "capturedAt": "2026-11-02T20:24:07.831110+00:00",
+    "sourceCommit": "df5dc1ed1819560f2b52fb75082e2dabfe777095",
+    "sourceStatus": " M apps/account-service/.env.example\n M apps/account-service/scripts/deployment-smoke.mjs\n M scripts/full-backup.mjs\n M services/full-backup.test.ts\n M services/runtime.test.ts\n M services/runtime.ts\n M services/server.ts\n?? deploy/speech.example.json\n?? docs/speech-integration-2026-11-03.md\n?? services/speech-configuration.fixture.ts\n?? services/speech-configuration.test.ts\n?? services/speech-configuration.ts\n",
+    "fullManifestSha256": "179351ab53113788e0960a11c197223870bef3430e29c04f85c196655d3a7f04",
+    "files": [
+      {
+        "path": "services/runtime.test.ts",
+        "sha256": "ba988f8b2c7333c8af8d61a84ba892cd932b1df81e730a0c767e7aa1ef7563cd",
+        "bytes": 43926
+      },
+      {
+        "path": "services/runtime.ts",
+        "sha256": "ab80362487ab38a77c12365d063ab1b73e1c02e4684d5005816e06304a3a4d7d",
+        "bytes": 13071
+      },
+      {
+        "path": "services/speech-cloud/config.ts",
+        "sha256": "8543a2607ca8f8f622350c222aa86f70efc08da010fe617b799c5d46a8616b98",
+        "bytes": 5835
+      },
+      {
+        "path": "services/speech-cloud/index.ts",
+        "sha256": "584c2f12af475307dbe336b499b28182a141bbc5bdf84905dc6812b7b2f03cf0",
+        "bytes": 6002
+      },
+      {
+        "path": "services/speech-cloud/sessions.ts",
+        "sha256": "457880b4b22fb896bd6d80473f6f178f04eea0ff53dfd2fda1622662611bbedc",
+        "bytes": 5998
+      }
+    ]
+  },
+  "parentSnapshotManifestSha256": "144d2f15939e99275726d7292c1bb5d86458e632abf91f58bf88ffe521edd4a7",
+  "patchCommit": "fa2227b0ec70cb64300cdb55aeba6c7d2d3fc5c4",
+  "patchFiles": [
+    "docs/speech-baseline-2026-11-03.md",
+    "services/speech-cloud/authorize.test.ts",
+    "services/speech-cloud/http.ts",
+    "services/speech-cloud/sessions.ts"
+  ],
+  "rootEquivalentCommit": "7e2e1642d08e7b0a9361616d3fa48f51659e7187"
+}

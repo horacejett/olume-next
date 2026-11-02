@@ -1,0 +1,135 @@
+{
+  "platform": "darwin-arm64",
+  "node": "22.22.3",
+  "vitest": "3.2.7",
+  "typescript": "5.9.3",
+  "beforeAuthorize": {
+    "configAndBackupPassed": 44,
+    "knownAdmissionFailed": 1,
+    "unselected": 18
+  },
+  "afterAuthorize": {
+    "baselinePassed": 100,
+    "initialConsumerSkipped": 6,
+    "consumerPassedAfterBuild": 6,
+    "independentPassed": 3,
+    "typechecks": {
+      "root": 0,
+      "account": 0
+    },
+    "deploymentSmoke": "passed",
+    "releaseFiles": 141
+  },
+  "logs": [
+    {
+      "path": ".codex-audit/cloud30-speech-review-2026-11-03/before-authorize/config-backup.log",
+      "sha256": "c8b13b649a408a3a7b8ab53bd3dcd872ebd5129971903cd88ac6707f0472f0e4",
+      "bytes": 3114
+    },
+    {
+      "path": ".codex-audit/cloud30-speech-review-2026-11-03/before-authorize/known-admission-red.log",
+      "sha256": "29c78bf58a74b25ddcd47f422f76fcf58c96b4daf1fd55cfe28b4c3f9572c072",
+      "bytes": 3337
+    },
+    {
+      "path": ".codex-audit/cloud30-speech-review-2026-11-03/after-authorize/baseline-tests.log",
+      "sha256": "df9c01b5f787c405b65c4f01943d93ee0c646713a66127b391a6967f298a8dfc",
+      "bytes": 3535
+    },
+    {
+      "path": ".codex-audit/cloud30-speech-review-2026-11-03/after-authorize/independent-tests.log",
+      "sha256": "05b360a59c609cb007238c23c10a8aea5d243124fc27a8955aaa76e50ab129f8",
+      "bytes": 670
+    },
+    {
+      "path": ".codex-audit/cloud30-speech-review-2026-11-03/after-authorize/typecheck-root.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": ".codex-audit/cloud30-speech-review-2026-11-03/after-authorize/typecheck-account.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": ".codex-audit/cloud30-speech-review-2026-11-03/after-authorize/consumer-build.log",
+      "sha256": "3643cb725032f45154c280f0da206723d3506dd120a17103e870add94f480804",
+      "bytes": 80
+    },
+    {
+      "path": ".codex-audit/cloud30-speech-review-2026-11-03/after-authorize/consumer-tests.log",
+      "sha256": "db5519a17b98ee60f4cd2ed94ea8c18b407f9764dcefab3f4dc4d2e1fa46e443",
+      "bytes": 386
+    },
+    {
+      "path": ".codex-audit/cloud30-speech-review-2026-11-03/after-authorize/release-build.log",
+      "sha256": "8ba223e800641abe566505d6896bd52535f5a60d60978e5d5e24a950e08219d7",
+      "bytes": 50
+    },
+    {
+      "path": ".codex-audit/cloud30-speech-review-2026-11-03/after-authorize/deployment-smoke.log",
+      "sha256": "c75fed3db78a7d45b5b8b84a3e0eee272ac721ba4cbe3b400ea6ed5576ca1c06",
+      "bytes": 1067
+    },
+    {
+      "path": ".codex-audit/cloud30-speech-review-2026-11-03/after-authorize/known-race-red.log",
+      "sha256": "4f93e3ca616cabe7953605df7746d423df449a98a5ce61a897bd77399d6fc831",
+      "bytes": 1265
+    },
+    {
+      "path": ".codex-audit/cloud30-speech-review-2026-11-03/after-race/final-tests.log",
+      "sha256": "1cfa1c0253d6d6d479ffbc6d1094383b5b16320b505093bf62b68e4117bdd715",
+      "bytes": 3904
+    },
+    {
+      "path": ".codex-audit/cloud30-speech-review-2026-11-03/after-race/typecheck-root.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": ".codex-audit/cloud30-speech-review-2026-11-03/after-race/typecheck-account.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": ".codex-audit/cloud30-speech-review-2026-11-03/after-race/consumer-build.log",
+      "sha256": "3643cb725032f45154c280f0da206723d3506dd120a17103e870add94f480804",
+      "bytes": 80
+    },
+    {
+      "path": ".codex-audit/cloud30-speech-review-2026-11-03/after-race/release-build.log",
+      "sha256": "8ba223e800641abe566505d6896bd52535f5a60d60978e5d5e24a950e08219d7",
+      "bytes": 50
+    },
+    {
+      "path": ".codex-audit/cloud30-speech-review-2026-11-03/after-race/deployment-smoke.log",
+      "sha256": "c75fed3db78a7d45b5b8b84a3e0eee272ac721ba4cbe3b400ea6ed5576ca1c06",
+      "bytes": 1067
+    }
+  ],
+  "knownRace": {
+    "reportedBy": "协调者根审查",
+    "independentlyReproduced": true,
+    "before": "200 instead of 401",
+    "fixedCommit": "fa2227b0ec70cb64300cdb55aeba6c7d2d3fc5c4",
+    "after": "401 UNAUTHORIZED; zero supplier calls"
+  },
+  "afterRace": {
+    "sourceManifestSha256": "feaf889fb7a3c2a3972a72910af8e19301267ed3d2b1c129e07c6e1c85219ffe",
+    "passed": 112,
+    "failed": 0,
+    "skipped": 0,
+    "files": 10,
+    "seconds": 35.31,
+    "existingTests": 108,
+    "independentTests": 4,
+    "typechecks": {
+      "root": 0,
+      "account": 0
+    },
+    "consumerModulesBuilt": 51,
+    "deploymentSmoke": "passed",
+    "releaseFiles": 141,
+    "releaseProvenance": "冻结审查产物为0.1.29且嵌套Git元数据指向c80；不是根30干净同SHA发布包。"
+  }
+}
