@@ -78,4 +78,4 @@ pnpm exec vitest run services/companion-cloud --maxWorkers=2
 - 接通群Thread、每lane排队和同话题输出；修复新主群消息取消旧执行的历史差异。
 - 新增个人话题已读/主动关注、原贴回卡与幂等、同Thread引用；重启和当前授权继续约束读取与重放。
 - 移植11项原贴回测试，运行35项原Thread投影测试，增加10项BDD/3项真实HTTP原消费者链。
-- code-simplifier在功能提交后单独复核，保持原消费者和原断言。
+- code-simplifier独立复核：完成路径只解析一次可信源Thread；候选创建时计算lane，队列筛选复用它，避免每次比较重复扫描消息。没有改取消、授权、顺序、回执或原断言。简化后类型检查与27文件/165项再次通过，`.codex-audit/threads-simplified.log`。
