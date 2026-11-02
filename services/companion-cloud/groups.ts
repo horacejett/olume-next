@@ -95,7 +95,7 @@ export function updateGroup(
   b: Record<string, unknown>,
 ) {
   requireGroupManager(r, a);
-  requireValue(!r.dissolved_at, 409, "GROUP_DISSOLVED");
+  requireNotDissolved(r);
   requireValue(b.expectedRevision === r.revision, 409, "REVISION_CONFLICT", {
     revision: r.revision,
   });
