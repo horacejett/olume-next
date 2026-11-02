@@ -3,7 +3,10 @@
 Cmnd_Alias OLUME_ACCOUNT_ADMIN = /usr/local/libexec/olume-account-admin account-create, \
     /usr/local/libexec/olume-account-admin account-revoke-sessions, \
     /usr/local/libexec/olume-account-admin account-disable, \
-    /usr/local/libexec/olume-account-admin account-enable
+    /usr/local/libexec/olume-account-admin account-enable, \
+    /usr/local/libexec/olume-account-admin identity-key-init, \
+    /usr/local/libexec/olume-account-admin identity-key-check, \
+    /usr/local/libexec/olume-account-admin identity-key-rotate
 Defaults!OLUME_ACCOUNT_ADMIN env_reset, secure_path="/usr/bin:/bin", !log_input, !log_stdin
 olume-admin ALL=(olume) NOPASSWD: NOSETENV: NOLOG_INPUT: OLUME_ACCOUNT_ADMIN
 # 不授予 root、通用 Node/Python/shell、restore、任意路径或 systemctl。
