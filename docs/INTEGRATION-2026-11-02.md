@@ -1,3 +1,11 @@
+## 0.1.15受限管理工具验收
+
+23:18再次查询官方GitHub release/tag/LICENSE，仍v0.1.121 / 727afb1ad6902176e2ec55254154b900c489a998 / Apache-2.0（LICENSE blob d645695673349e3947e8e5ae42332d0ac3164cd7）。
+
+A ec399b817/2f58581b7/c3b6bb388已依序整合4af5b84cd/7ca917de4/8259ccbab。root固定安装脚本锁定实际current14，先复制root私有副本并验SHA，sudoers最后生效；回退只撤销本次委派。代码映射和显式运维分歧见account-key-admin报告。macOS及Ubuntu各26/26合成检查，sudoers与sh语法通过，根TypeScript通过；实际安装及真实密钥初始化仍待管理员入口。测试失败/修正证据不隐藏。
+
+0.1.14 clean08ec661e4已双平台发布恢复演练通过并部署，公网HTTPS/WSS/媒体复验通过；详见部署记录。普通非scoped路由目的注销竞态已另外派B修复，旧WebRTC离线链也不承诺即时撤销。
+
 ## 0.1.14 集中验收
 
 2026-11-02T14:46:26Z再核验正式基线v0.1.121 / 727afb1ad6902176e2ec55254154b900c489a998 / Apache-2.0。B分享、委派、账户接线、keyring及会话投递补丁按顺序串行整合；C水位及Thread四提交整合为68964da25、2e342b706、494bea323、f55dba313。私有后端仍是公开合同适配，原协议/纯函数/原测试直接复用。

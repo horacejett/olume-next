@@ -168,3 +168,12 @@ TURN防火墙安装脚本已上传并核验固定SHA，等待管理员控制台�
 ## TURN安装核验修正（2026-11-02 23:00）
 
 维护者回复第一次安装完成后，SSH核验目标仍为旧脚本：实际旧SHA为8db732ff11d901195bc45497772dad29ed62f14d7e94e45c98969fabc0073b91，原安装器误写b7fef4b33，导致安全停止，没有替换规则。候选SHA仍a03118bf4c078118a3e7c02576c49956daf6a6a504bd3cea94589faa02f6423d。总控修正仓库安装器，独立r2 staging/临时路径，不复用首次失败目录；上传/home/olume-admin/install-turn-local-relay-pool-20261102-r2.sh并核验SHA84e035cf2570708ce9849f2e38e32a73d62e2ede66e6ea12c45ef2f18279ef20。需要管理员控制台执行；当前固定helper没有替换权限，未绕过限制或恢复宽sudo。浏览器正被用户使用，未抢占。尚未安装/复验成功，ICE仍关闭。
+
+
+## 0.1.14实际部署（2026-11-02 23:10）
+
+干净源码08ec661e4ba58fbe22f6855f3a2ac68a8323f84d / sourceDirty=false，GitHub同SHA已核验。/opt/olume-cloud/releases/0.1.14-08ec661e4；release.json SHA77235595941d64c2e13288e2330b2e492ea8b483a33bd2e3b427aa50b4470451。本机macOS及新机Ubuntu Node22完整发布/恢复演练通过，包含真实CLI、群Thread历史/水位/冷恢复与身份密钥CLI。
+
+既有固定helper停服后创建并verify冷备cold-20261102T151047Z-19489a2d24e04c5091a6ef61a6f88090（6文件2676B），随后activate-cloud并确认active/running。公网canary验证TLS、PKCE/独立密码、资料、刷新/注销、明确网关503、Nginx WSS、移除设备撤销、1MiB媒体PUT/Range/HEAD/DELETE、groupSingleSpeaker及APNs关闭；临时设备删除。没有触碰旧生产或启动实际客户端。
+
+keyring未初始化，sharing不开放；A fixed账户/key wrapper未安装。当前普通同owner非scoped路由仍有与scoped类似的目的注销竞态，B已优先接续修复，不能将本批撤权证据扩大到该路径。TURN脚本仍旧SHA8db...，r2待管理员执行；不以服务更新推断防火墙已替换。

@@ -129,3 +129,10 @@ git diff --check
 code-simplifier 复核限定 wrapper 与测试：复用原预检/固定子进程函数，密钥操作用明确三项映射、独立结果白名单；发布物验证用两组固定入口，无通用脚本执行器、重复锁实现或新依赖。根版本、README、AGENTS、CHANGELOG 由总控串行维护。
 
 尚未验证：新 clean 云发布物完整门禁与真实 Ubuntu 安装、sudo 实际生效/输入日志、systemd 元数据、真实名片初始化/轮换、线上 JWKS/客户端和灾备恢复。新 clean 发布物生成后应使用 `OLUME_IDENTITY_TEST_RELEASE=<该发布物绝对路径>` 复跑真实 CLI 项及当前发布物哈希门禁；不得把本地 dirty 整合测试报告成上线验收。Windows 不支持此 Linux 运维 wrapper，Linux 实际运行仍待总控。
+
+
+## 总控干净发布与Ubuntu复验补记
+
+0.1.14 / 08ec661e4ba58fbe22f6855f3a2ac68a8323f84d已在新机部署，current及release.json SHA77235595941d64c2e13288e2330b2e492ea8b483a33bd2e3b427aa50b4470451均经SSH核实。wrapper31cb7...和sudoers55182...字节保持不变。上文仅允许current13的历史脚本不应再直接运行；当前具体候选为`deploy/alicloud/install-account-key-admin-014.sh`（SHA 5e0738e5e25f85e8c3c494c944786df1540b49a5f970cc687049d9943ee89dc3），首次安装检查精确current14/manifest/不存在目标，再在root私有目录校验并启用七条固定olume动作；独立回退脚本`remove-account-key-admin.sh`只撤销本次委派，不回滚数据。尚未安装或执行真实账户/密钥操作。
+
+根以原clean13和新clean14进行macOS 26/26与Ubuntu 26/26合成复验；都包含实际CLI子进程/加密持久化，但安装身份和systemd由夹具模拟。Ubuntu首轮4项失败来自交互SSH的002 umask生成664文件，以及/tmp1777作为模拟/opt的祖先；现固定夹具umask077，并只对夹具外祖先模拟预期root755，内部宽权限/错误owner/链接拒绝保留。生产wrapper未放宽。Ubuntu真实sudo安装、账户停用/初始化与JWKS在线联调仍未完成。

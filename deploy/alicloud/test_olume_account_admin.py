@@ -93,6 +93,9 @@ print(json.dumps(result))
 
 class AdminTests(unittest.TestCase):
     def setUp(self):
+        # 夹具模拟私有发布文件，不继承交互SSH常见的002 umask。
+        previous_umask = os.umask(0o077)
+        self.addCleanup(os.umask, previous_umask)
         self.temporary = tempfile.TemporaryDirectory(prefix='olume-account-wrapper-')
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
@@ -422,6 +425,9 @@ class AdminTests(unittest.TestCase):
             values = {name: getattr(info, name) for name in dir(info) if name.startswith('st_')}
             if filename not in (self.data_root, self.data, self.state):
                 values['st_uid'] = 0
+            # 合成安装树之外模拟受控的root祖先；Linux /tmp的1777不是实际/opt。
+            if filename != self.root and not filename.is_relative_to(self.root):
+                values['st_mode'] = stat.S_IFMT(info.st_mode) | 0o755
             return SimpleNamespace(**values)
         with patch.object(Path, 'lstat', root_owned_ancestors), patch.object(admin, 'trusted_path', self.real_trusted):
             self.assertEqual(admin.preflight(['account-create']), self.release)
