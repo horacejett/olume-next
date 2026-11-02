@@ -33,3 +33,5 @@ node services/device-link/verify-session-delivery-patch.mjs /absolute/path/to/OL
 code-simplifier复核已完成：两个投递分支共用单一同步判断，测试和smoke复用各自真实合成会话Map，无新缓存、依赖、存储格式或重试循环。改动只涉及本批路径，既有来源帧、src覆写、远控开关、能力和分享代次校验均保留。
 
 以上为macOS Node22上的合成账户状态和真实HTTP/WS验收。Linux/Windows未运行；本补丁无新增平台分支、Shell、原生依赖或打包资源。未启动Electron/手机、调用模型、初始化生产密钥或部署。该检查保证帧投递时有效性；已经发送的数据、已离线建立的WebRTC连接不由本批追溯撤回。共享任务云服务继续独立开发，未随本补丁开放新capability。
+
+补充：扩大到独立relay包回归时发现 `packages/device-link-relay/olume/coexistence.test.ts` 是根服务测试范围以外的另一个构造器调用方。后续小提交仅为该合成账户夹具提供同一owner/region/device/session的同步核验，不修改运行时或原十文件patch。固定根+原patch+此夹具在 `pnpm exec vitest run --root .codex-audit/same-owner/stage/packages/device-link-relay --maxWorkers=2` 下4文件45/45通过。原263项与补充45项是不同范围，报告分别保留；总控整合时应一并带入此夹具修改。
