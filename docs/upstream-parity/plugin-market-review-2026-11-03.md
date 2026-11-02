@@ -114,3 +114,7 @@ pnpm exec vitest run --config docs/upstream-parity/plugin-market-review/vitest.c
 ```
 
 原红测按快照运行的命令和日志仍在 ignored 审计目录。首次收集修复快照时遗漏 C 新增的 reservedId.ts，补齐全部 70 个源文件后重跑；这是快照准备错误，不记为产品失败。未修改 C 的代码，未启动实际服务或原生应用，未执行生产审核。
+
+## 已提交版本最终复验
+
+2026-11-03 02:44 针对根已合入的准确 commit `6cc10046b93762da8233fdc07acba2cb190cc1ab`，通过 Git 对象独立提取 70 个相关文件，按同一 7 项用例再次复验，**7/7 通过**。证据为 `.codex-audit/plugin-market-review/manifest-6cc.json` 与 `review-6cc.log`；不依赖持续变化的工作文件。该 commit 的 review-cli/control SHA 与上文冻结合同完全一致。该结果补足提交级证据，不替代根实际 PKCE、发布 bundle、Ubuntu、完整备份或安装委派验收。
