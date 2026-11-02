@@ -48,7 +48,7 @@ test("Given 原JSON无个人状态 When 隐藏/恢复及重启 Then 两设备共
     capabilities: Record<string, unknown>;
   };
   expect(capabilities.capabilities.conversationListStateVersion).toBe(1);
-  expect(capabilities.capabilities.groupLifecycleVersion).toBeUndefined();
+  expect(capabilities.capabilities.groupLifecycleVersion).toBe(1);
   expect(capabilities.capabilities.groupDiscussionParity).toBeUndefined();
   expect((await set(f.h, f.room, true, 0)).data).toEqual({
     conversationId: f.room,

@@ -1,4 +1,9 @@
 import {
+  dissolveGroup,
+  dissolutionResult,
+  validateDissolutionRequest,
+} from "./groupDissolution.ts";
+import {
   conversationListPage,
   hasListMembership,
   setConversationListState,
@@ -34,6 +39,7 @@ import {
   groupMember,
   requireGroupManager,
   requireRoomAccess,
+  requireNotDissolved,
   roomMemberIds,
   ownedActor,
 } from "./groups.ts";
@@ -246,6 +252,10 @@ export function createModel(
         if (current.kind !== "group") continue;
         const oldRoom = before?.rooms.find((r) => r.id === id);
         const oldMembers = oldRoom?.kind === "group" ? oldRoom.members : [];
+        const dissolved =
+          current.dissolved_at &&
+          oldRoom?.kind === "group" &&
+          !oldRoom.dissolved_at;
         for (const member of current.members) {
           if (!member.foreignOwner) continue;
           const justRemoved = oldMembers.some(
@@ -256,9 +266,12 @@ export function createModel(
           event(
             account,
             `actor:${account.human.id}`,
-            "conversation.changed",
+            dissolved ? "conversation.updated" : "conversation.changed",
             id,
-            { conversationId: id },
+            {
+              conversationId: id,
+              ...(dissolved ? dissolutionResult(current) : {}),
+            },
           );
         }
       }
@@ -882,10 +895,30 @@ export function createModel(
             return { revoked: true };
           });
         });
+      if (parts.length === 3 && parts[2] === "dissolve" && method === "POST") {
+        requireValue(r.kind === "group", 404, "CONVERSATION_NOT_FOUND");
+        return writeRoom(ctx, r.id, (o, a) => {
+          const group = room(o, r.id) as GroupRoom;
+          validateDissolutionRequest(group, a, b);
+          return once(o, a, route, b, () => {
+            const result = dissolveGroup(
+              group,
+              a,
+              b,
+              new Date(now()).toISOString(),
+            );
+            groupRounds.cancel(o, group);
+            plans.maintain(o, group);
+            notice(o, group, "conversation.updated", group.id, result);
+            return result;
+          });
+        });
+      }
       if (r.kind === "group" && method !== "GET" && parts[2] !== "executions") {
         return writeRoom(ctx, parts[1]!, (o, a, state) => {
           const r = room(o, parts[1]!);
           requireValue(r.kind === "group");
+          if (parts[2] !== "read") requireNotDissolved(r);
           requireRoomAccess(o, r, a, parts.length !== 2 && parts[2] !== "read");
           // 幂等重放仍须满足当前角色，降权不保留旧管理权。
           if (parts.length === 2 && method === "PATCH")
@@ -1365,6 +1398,7 @@ export function createModel(
         return writeRoom(ctx, parts[1]!, (o, a, state) => {
           const r = room(o, parts[1]!);
           requireRoomAccess(o, r, a);
+          requireNotDissolved(r);
           const e = r.executions.find((e) => e.id === parts[3]);
           requireValue(e, 404, "EXECUTION_NOT_FOUND");
           if (parts[4] === "control" && parts.length === 5) {
@@ -1606,6 +1640,7 @@ export function createModel(
       if (cached?.execution) {
         const r = room(o, cached.execution.conversation_id);
         requireRoomAccess(o, r, a);
+        requireNotDissolved(r);
         const e = r.executions.find((e) => e.id === cached.execution!.id);
         if (r.kind === "group")
           requireValue(
@@ -1744,6 +1779,7 @@ export function createModel(
           companionHome: true,
           directRoomClaim: true,
           conversationListStateVersion: 1,
+          groupLifecycleVersion: 1,
           ...(singleSpeaker ? { groupSingleSpeaker: 1 } : {}),
         },
       };

@@ -111,7 +111,7 @@ test.skipIf(!source)(
     await mobile.syncListState();
     expect(mobile.lifecycleCapabilities()).toMatchObject({
       supportsListRemoval: true,
-      supportsDissolve: false,
+      supportsDissolve: true,
     });
     expect(await mobile.list()).toContainEqual(
       expect.objectContaining({ id: f.room }),
