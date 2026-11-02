@@ -1,0 +1,371 @@
+import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
+import fs from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify, parseEnv } from 'node:util';
+import { Readable } from 'node:stream';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
+import os from 'node:os';
+import path from 'node:path';
+import WebSocket from 'ws';
+import { runFullBackup } from '../scripts/full-backup.mjs';
+import { runBootstrapOperation } from '../apps/account-service/src/account-bootstrap.ts';
+import { readConfig } from '../apps/account-service/src/config.ts';
+import { unsealState } from '../apps/account-service/src/store.ts';
+import { createNewApiAdapter } from '../apps/account-service/src/new-api.ts';
+import { digest } from '../apps/account-service/src/sessions.ts';
+import { CindyAuthClient } from '../packages/auth-client/src/index.ts';
+import { createCloudRuntime } from './runtime.ts';
+
+const execute = promisify(execFile);
+const repository = fileURLToPath(new URL('../', import.meta.url));
+const script = path.join(repository, 'scripts/full-backup.mjs');
+const cleanups: Array<() => Promise<unknown>> = [];
+const credentials = { login: 'synthetic.local', password: 'SYNTHETIC cold restore password 2026', displayName: '恢复测试身份' };
+let releaseRoot: string;
+let release: string;
+beforeAll(async () => {
+  releaseRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'olume-cold-release-'));
+  release = path.join(releaseRoot, 'release');
+  await execute(process.execPath, ['scripts/build-release.mjs', release], { cwd: repository, timeout: 30000 });
+}, 35000);
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const close of cleanups.splice(0).reverse()) await close();
+});
+afterAll(async () => { if (releaseRoot) await fs.rm(releaseRoot, { recursive: true, force: true }); });
+
+async function serve(env: NodeJS.ProcessEnv) {
+  const config = readConfig(env);
+  const runtime = await createCloudRuntime({ config, drainTimeoutMs: 100, gateway: createNewApiAdapter({
+    baseUrl: config.gatewayUrl, region: config.region, tokenNamespace: config.tokenNamespace,
+  }) });
+  cleanups.push(() => runtime.close());
+  runtime.server.listen(0, '127.0.0.1');
+  await once(runtime.server, 'listening');
+  const address = runtime.server.address();
+  if (!address || typeof address === 'string') throw new Error('合成监听失败');
+  const base = `http://127.0.0.1:${address.port}`;
+  const http = (route: string, init?: RequestInit) => fetch(base + route, { ...init, signal: AbortSignal.timeout(5000) });
+  const request = (route: string, token: string, body?: unknown) => http(route, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  async function login() {
+    const client = new CindyAuthClient({ baseUrl: config.publicUrl, region: config.region, clientType: 'desktop', deviceId: 'cold-desktop',
+      fetch(input, init) { const url = new URL(input); return http(url.pathname + url.search, init); } });
+    const verifier = 'v'.repeat(64);
+    const pageUrl = new URL(client.buildAuthorizeUrl({ kind: 'account', providerOrConnectionId: 'olume',
+      redirectUri: 'http://127.0.0.1:49152/auth/callback', codeChallenge: digest(verifier), state: 'cold-restore' }));
+    const page = await http(pageUrl.pathname + pageUrl.search);
+    const html = await page.text();
+    const field = (name: string) => new RegExp(`name="${name}" value="([^"]+)"`).exec(html)![1];
+    const submitted = await http('/api/auth/account/submit', { method: 'POST', redirect: 'manual', headers: {
+      Origin: config.publicUrl, Cookie: page.headers.get('set-cookie')!.split(';')[0],
+      'Content-Type': 'application/x-www-form-urlencoded',
+    }, body: new URLSearchParams({ method: 'password', authorization: field('authorization'), csrf: field('csrf'),
+      username: credentials.login, password: credentials.password }) });
+    expect(submitted.status).toBe(303);
+    await submitted.body?.cancel();
+    const callback = new URL(submitted.headers.get('location')!);
+    const tokens = await client.exchangeAuthorizationCode(callback.searchParams.get('code')!, verifier);
+    if (!('accessToken' in tokens)) throw new Error('合成个人账户不应选择组织');
+    return tokens;
+  }
+  return { runtime, http, request, login, base };
+}
+
+async function fixture() {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'olume-cold-backup-')));
+  cleanups.push(() => fs.rm(root, { recursive: true, force: true }));
+  const data = path.join(root, 'source');
+  const config = path.join(root, 'account.env');
+  const key = path.join(root, 'backup.key');
+  const backup = path.join(root, 'backup');
+  const target = path.join(root, 'restored');
+  const env = {
+    OLUME_ACCOUNT_PUBLIC_URL: 'http://127.0.0.1:8787', OLUME_ACCOUNT_DATA_DIR: data,
+    OLUME_ACCOUNT_REGION: 'cn', OLUME_GATEWAY_MODE: 'disabled',
+    OLUME_ACCOUNT_SIGNING_KEY: '11'.repeat(32), OLUME_ACCOUNT_STORAGE_KEY: '22'.repeat(32),
+  };
+  await fs.writeFile(config, Object.entries(env).map(([name, value]) => `${name}=${JSON.stringify(value)}`).join('\n'), { mode: 0o600 });
+  await fs.writeFile(key, '33'.repeat(32) + '\n', { mode: 0o600 });
+  await runBootstrapOperation(['bootstrap-account', config], Readable.from([JSON.stringify(credentials)]));
+  const server = await serve(env);
+  await server.runtime.close();
+  const create = (output = backup) => runFullBackup(['create', '--release', release, '--config', config, '--key-file', key, '--output', output]);
+  const verify = () => runFullBackup(['verify', '--backup', backup, '--key-file', key]);
+  const restore = () => runFullBackup(['restore', '--release', release, '--backup', backup, '--key-file', key, '--target', target]);
+  return { root, data, config, key, backup, target, env, create, verify, restore };
+}
+async function missing(filename: string) { await expect(fs.access(filename)).rejects.toMatchObject({ code: 'ENOENT' }); }
+async function sourceUnlocked(data: string) {
+  for (const name of ['service.lock', 'companions/.writer.lock', 'companions/objects/.writer.lock']) await missing(path.join(data, name));
+}
+
+// 行为：真实 HTTP/WS 写入四类数据，恢复新目录后仍可登录、查设备/伙伴并下载原附件。
+test('完整冷备份恢复账户、设备、伙伴、对象和密钥，撤销旧会话并保留身份', async () => {
+  const f = await fixture();
+  const first = await serve(f.env);
+  const tokens = await first.login();
+  const socket = new WebSocket(first.base.replace('http:', 'ws:') + '/api/device-link/ws', { headers: { Authorization: `Bearer ${tokens.accessToken}` } });
+  cleanups.push(async () => { socket.terminate(); });
+  await once(socket, 'open');
+  const ready = once(socket, 'message');
+  socket.send(JSON.stringify({ v: 1, kind: 'hello', payload: {
+    deviceName: '冷备份设备', platform: 'darwin', appVersion: 'test', busy: false, remoteControlEnabled: true,
+  } }));
+  expect(JSON.parse(String((await ready)[0])).kind).toBe('hello-ack');
+  const profile = await (await first.request('/v1/me', tokens.accessToken)).json();
+  const bot = await (await first.request('/v1/actors', tokens.accessToken, {
+    operationId: 'cold-bot', kind: 'bot', externalId: 'cold-bot', name: '冷备份伙伴',
+  })).json();
+  expect((await first.http(`/v1/actors/${bot.id}`, { method: 'PATCH', headers: {
+    Authorization: `Bearer ${tokens.accessToken}`, 'Content-Type': 'application/json',
+  }, body: JSON.stringify({ homeDeviceId: 'cold-desktop', expectedHomeDeviceId: null }) })).status).toBe(200);
+  const room = await (await first.request('/v1/conversations', tokens.accessToken, {
+    operationId: 'cold-room', kind: 'direct', name: '冷备份对话', participants: [bot.id], sourceId: bot.id,
+  })).json();
+  const bytes = '合成附件内容，禁止任何真实资料。'.repeat(2048);
+  const media = await (await first.request(`/v1/conversations/${room.id}/media`, tokens.accessToken, {
+    operationId: 'cold-media', name: 'synthetic.txt', type: 'text/plain', size: Buffer.byteLength(bytes),
+  })).json();
+  const upload = new URL(media.uploadUrl);
+  expect((await first.http(upload.pathname + upload.search, { method: 'PUT', headers: { 'Content-Type': 'text/plain' }, body: bytes })).status).toBe(200);
+  expect((await first.request(`/v1/conversations/${room.id}/media/${media.id}/complete`, tokens.accessToken, { operationId: 'cold-seal' })).status).toBe(200);
+  expect((await first.request(`/v1/conversations/${room.id}/messages`, tokens.accessToken, {
+    operationId: 'cold-message', content: [{ type: 'media', mediaId: media.id }],
+  })).status).toBe(200);
+  await first.runtime.close();
+  const originalAccount = await fs.readFile(path.join(f.data, 'state.enc'));
+  const before = unsealState(originalAccount, Buffer.from(f.env.OLUME_ACCOUNT_STORAGE_KEY, 'hex'));
+  expect(Object.keys(before.sessions).length).toBeGreaterThan(0);
+  await fs.writeFile(path.join(f.data, 'operator-note.txt'), '需随全目录保留的合成内容');
+  expect(await f.create()).toMatchObject({ operation: 'create', status: 'ok' });
+  expect(await f.verify()).toMatchObject({ operation: 'verify', status: 'ok' });
+  expect(await f.restore()).toMatchObject({ status: 'ok', sessionsRevoked: true });
+  const restoredEnv = parseEnv(await fs.readFile(path.join(f.target, 'config/account.env'), 'utf8'));
+  expect(restoredEnv.OLUME_ACCOUNT_SIGNING_KEY).toBe(f.env.OLUME_ACCOUNT_SIGNING_KEY);
+  expect(restoredEnv.OLUME_ACCOUNT_STORAGE_KEY).toBe(f.env.OLUME_ACCOUNT_STORAGE_KEY);
+  expect(restoredEnv.OLUME_ACCOUNT_DATA_DIR).toBe(path.join(f.target, 'data'));
+  expect(await fs.readFile(path.join(f.target, 'data/operator-note.txt'), 'utf8')).toBe('需随全目录保留的合成内容');
+  const after = unsealState(await fs.readFile(path.join(f.target, 'data/state.enc')), Buffer.from(f.env.OLUME_ACCOUNT_STORAGE_KEY, 'hex'));
+  expect(after.accounts).toEqual(before.accounts);
+  expect(after.sessions).toEqual({});
+  expect(await fs.readFile(path.join(f.data, 'state.enc'))).toEqual(originalAccount);
+  for (const name of ['device-link/devices.json', 'companions/state.json', 'companions/objects/state.json', `companions/objects/bytes/${media.id}`])
+    expect(await fs.readFile(path.join(f.target, 'data', name))).toEqual(await fs.readFile(path.join(f.data, name)));
+  const second = await serve(restoredEnv);
+  expect((await second.request('/v1/me', tokens.accessToken)).status).toBe(401);
+  expect((await second.request('/api/auth/refresh', '', { refreshToken: tokens.refreshToken, deviceId: 'cold-desktop' })).status).toBe(401);
+  const renewed = await second.login();
+  expect((await (await second.request('/v1/me', renewed.accessToken)).json()).actor.id).toBe(profile.actor.id);
+  const devices = await (await second.request('/api/device-link/devices', renewed.accessToken)).json();
+  expect(devices.devices[0]).toMatchObject({ deviceId: 'cold-desktop', online: false });
+  const restoredMedia = await (await second.request(`/v1/conversations/${room.id}/media/${media.id}`, renewed.accessToken)).json();
+  const download = new URL(restoredMedia.url);
+  expect(await (await second.http(download.pathname + download.search)).text()).toBe(bytes);
+  for (const file of ['manifest.enc', ...(await fs.readdir(path.join(f.backup, 'files'))).map((name) => 'files/' + name)]) {
+    const encrypted = await fs.readFile(path.join(f.backup, file));
+    for (const secret of [f.env.OLUME_ACCOUNT_SIGNING_KEY, f.env.OLUME_ACCOUNT_STORAGE_KEY, credentials.password, '冷备份伙伴'])
+      expect(encrypted.includes(Buffer.from(secret))).toBe(false);
+    expect((await fs.stat(path.join(f.backup, file))).mode & 0o777).toBe(0o600);
+  }
+}, 15000);
+
+test('运行中根锁及遗留子锁拒绝备份，不删除已有锁或留下自身锁', async () => {
+  const f = await fixture();
+  const server = await serve(f.env);
+  await expect(f.create()).rejects.toMatchObject({ code: 'EEXIST' });
+  await fs.access(path.join(f.data, 'service.lock'));
+  await missing(f.backup);
+  await server.runtime.close();
+  const nested = path.join(f.data, 'companions/objects/.writer.lock');
+  await fs.writeFile(nested, 'other-instance');
+  await expect(f.create()).rejects.toMatchObject({ code: 'EEXIST' });
+  expect(await fs.readFile(nested, 'utf8')).toBe('other-instance');
+  await missing(path.join(f.data, 'service.lock'));
+  await missing(path.join(f.data, 'companions/.writer.lock'));
+});
+
+test.each(['empty', 'nonempty', 'file'])('恢复拒绝已有 %s 目标，原内容完全不变', async (kind) => {
+  const f = await fixture(); await f.create();
+  if (kind === 'file') await fs.writeFile(f.target, 'existing');
+  else { await fs.mkdir(f.target); if (kind === 'nonempty') await fs.writeFile(path.join(f.target, 'keep'), 'existing'); }
+  await expect(f.restore()).rejects.toThrow('TARGET_EXISTS');
+  if (kind === 'file') expect(await fs.readFile(f.target, 'utf8')).toBe('existing');
+  else expect(await fs.readdir(f.target)).toEqual(kind === 'empty' ? [] : ['keep']);
+  await expect(f.create()).rejects.toThrow('TARGET_EXISTS');
+  await f.verify();
+});
+
+test.each(['tamper', 'truncated', 'missing', 'extra', 'wrong-key'])('备份 %s 时完整性校验拒绝，恢复目标尚未创建', async (kind) => {
+  const f = await fixture(); await f.create();
+  const first = path.join(f.backup, 'files', (await fs.readdir(path.join(f.backup, 'files')))[0]);
+  if (kind === 'tamper') { const bytes = await fs.readFile(first); bytes[12] ^= 1; await fs.writeFile(first, bytes); }
+  if (kind === 'truncated') await fs.truncate(first, 12);
+  if (kind === 'missing') await fs.unlink(first);
+  if (kind === 'extra') await fs.writeFile(path.join(f.backup, 'files/extra.enc'), 'x');
+  if (kind === 'wrong-key') await fs.writeFile(f.key, '44'.repeat(32));
+  await expect(f.verify()).rejects.toThrow();
+  await expect(f.restore()).rejects.toThrow();
+  await missing(f.target);
+  await sourceUnlocked(f.data);
+});
+
+test('EXDEV 发布失败保留未完成备份，原文件不变且释放源锁', async () => {
+  const f = await fixture();
+  const original = await fs.readFile(path.join(f.data, 'state.enc'));
+  vi.spyOn(fs, 'link').mockRejectedValueOnce(Object.assign(new Error('合成跨卷失败'), { code: 'EXDEV' }));
+  await expect(f.create()).rejects.toMatchObject({ code: 'EXDEV' });
+  await fs.access(path.join(f.backup, 'INCOMPLETE'));
+  await missing(path.join(f.backup, 'COMPLETE'));
+  expect(await fs.readFile(path.join(f.data, 'state.enc'))).toEqual(original);
+  await sourceUnlocked(f.data);
+});
+
+test('恢复撤销会话的 rename 遇到 EXDEV 时保留启动屏障，备份仍可重试', async () => {
+  const f = await fixture(); await f.create();
+  vi.spyOn(fs, 'rename').mockRejectedValueOnce(Object.assign(new Error('合成跨卷失败'), { code: 'EXDEV' }));
+  await expect(f.restore()).rejects.toMatchObject({ code: 'EXDEV' });
+  await fs.access(path.join(f.target, 'RESTORE_INCOMPLETE'));
+  await fs.access(path.join(f.target, 'data/service.lock'));
+  await missing(path.join(f.target, 'config/account.env'));
+  await expect(f.restore()).rejects.toThrow('TARGET_EXISTS');
+  await f.verify();
+  await expect(runFullBackup(['restore', '--release', release, '--backup', f.backup, '--key-file', f.key,
+    '--target', path.join(f.root, 'retry')])).resolves.toMatchObject({ status: 'ok', sessionsRevoked: true });
+});
+
+test.each(['symlink', 'hardlink'])('拒绝源数据中的 %s，不遍历外部内容', async (kind) => {
+  const f = await fixture();
+  const external = path.join(f.root, 'external'); await fs.writeFile(external, 'outside');
+  if (kind === 'symlink') await fs.symlink(external, path.join(f.data, 'escape'));
+  else await fs.link(external, path.join(f.data, 'escape'));
+  await expect(f.create()).rejects.toThrow();
+  expect(await fs.readFile(external, 'utf8')).toBe('outside');
+  await sourceUnlocked(f.data);
+  await missing(f.backup);
+});
+
+test('独立密钥权限、密钥复用、路径重叠和重复选项均显式拒绝', async () => {
+  const f = await fixture();
+  await fs.chmod(f.key, 0o644);
+  await expect(f.create()).rejects.toThrow('BACKUP_KEY_PERMISSIONS');
+  await fs.chmod(f.key, 0o600);
+  await fs.writeFile(f.key, f.env.OLUME_ACCOUNT_STORAGE_KEY);
+  await expect(f.create()).rejects.toThrow('BACKUP_KEY_REUSED');
+  await fs.writeFile(f.key, '33'.repeat(32));
+  await expect(f.create(path.join(f.data, 'backup'))).rejects.toThrow('PATH_OVERLAP');
+  await expect(runFullBackup(['verify', '--backup', f.backup, '--key-file', f.key, '--key-file', f.key])).rejects.toThrow('DUPLICATE_ARGUMENT');
+  await missing(f.backup);
+});
+
+test('账户密钥不匹配时既有 CLI 拒绝完成备份，CLI 错误不泄漏配置或路径', async () => {
+  const f = await fixture();
+  const text = await fs.readFile(f.config, 'utf8');
+  await fs.writeFile(f.config, text.replace(f.env.OLUME_ACCOUNT_STORAGE_KEY, '55'.repeat(32)));
+  await expect(f.create()).rejects.toThrow();
+  await missing(path.join(f.backup, 'COMPLETE'));
+  await sourceUnlocked(f.data);
+  try {
+    await execute(process.execPath, [script, 'verify', '--backup', f.backup, '--key-file', f.key]);
+    throw new Error('应拒绝不完整备份');
+  } catch (error) {
+    const result = error as { code: number; stdout: string; stderr: string };
+    expect(result.code).toBe(1); expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('云服务冷备份操作失败');
+    for (const secret of [f.root, f.env.OLUME_ACCOUNT_SIGNING_KEY, '55'.repeat(32)]) expect(result.stderr).not.toContain(secret);
+  }
+});
+
+test('已上传对象缺字节或摘要错误时拒绝完整备份', async () => {
+  const f = await fixture();
+  await fs.writeFile(path.join(f.data, 'companions/objects/state.json'), JSON.stringify({ version: 1, objects: [{
+    id: '00000000-0000-4000-8000-000000000000', status: 'sealed', size: 3, digest: '0'.repeat(64),
+  }] }));
+  await expect(f.create()).rejects.toThrow('OBJECT_BYTES_MISMATCH');
+  await missing(path.join(f.backup, 'COMPLETE'));
+  await sourceUnlocked(f.data);
+});
+
+test('外置模型目录随配置备份并重定位，独立 Node CLI 可验包', async () => {
+  const f = await fixture();
+  const catalog = path.join(f.root, 'catalog.json');
+  await fs.writeFile(catalog, JSON.stringify({ schemaVersion: 5, accountTier: 'not_applicable', models: [] }), { mode: 0o640 });
+  const config = (await fs.readFile(f.config, 'utf8')).replace('OLUME_GATEWAY_MODE="disabled"', 'OLUME_GATEWAY_MODE="new-api"') +
+    `\nOLUME_GATEWAY_URL=https://gateway.test.invalid\nOLUME_GATEWAY_DEPLOYMENT_ID=synthetic\nOLUME_MODEL_CATALOG_FILE=${JSON.stringify(catalog)}\n`;
+  await fs.writeFile(f.config, config);
+  await f.create(); await f.restore();
+  const restored = parseEnv(await fs.readFile(path.join(f.target, 'config/account.env'), 'utf8'));
+  expect(restored.OLUME_MODEL_CATALOG_FILE).toBe(path.join(f.target, 'config/model-catalog.json'));
+  expect(await fs.readFile(restored.OLUME_MODEL_CATALOG_FILE!)).toEqual(await fs.readFile(catalog));
+  const verified = await execute(process.execPath, [script, 'verify', '--backup', f.backup, '--key-file', f.key], { cwd: f.root });
+  expect(JSON.parse(verified.stdout)).toMatchObject({ operation: 'verify', status: 'ok' });
+  expect(verified.stderr).toBe('');
+});
+
+
+test('显式 TURN 文件和 shared secret 加密保留，恢复重定位；未配置不猜测默认路径', async () => {
+  const f = await fixture();
+  const turn = path.join(f.root, 'turn.json');
+  const sharedSecret = 'SYNTHETIC_TURN_SECRET_'.repeat(3);
+  const bytes = JSON.stringify({ enabled: true, urls: ['turn:turn.test.invalid:3478?transport=udp'], sharedSecret, ttlSeconds: 600 });
+  await fs.writeFile(turn, bytes, { mode: 0o640 });
+  await fs.appendFile(f.config, `\nOLUME_TURN_CONFIG_FILE=${JSON.stringify(turn)}\n`);
+  await f.create(); await f.restore();
+  const restored = parseEnv(await fs.readFile(path.join(f.target, 'config/account.env'), 'utf8'));
+  expect(restored.OLUME_TURN_CONFIG_FILE).toBe(path.join(f.target, 'config/turn-issuer.json'));
+  expect(await fs.readFile(restored.OLUME_TURN_CONFIG_FILE!, 'utf8')).toBe(bytes);
+  expect((await fs.stat(restored.OLUME_TURN_CONFIG_FILE!)).mode & 0o777).toBe(0o600);
+  for (const name of await fs.readdir(path.join(f.backup, 'files')))
+    expect((await fs.readFile(path.join(f.backup, 'files', name))).includes(Buffer.from(sharedSecret))).toBe(false);
+});
+
+test('显式引用的 TURN 文件缺失或过宽权限时禁止生成完整备份', async () => {
+  const f = await fixture();
+  const turn = path.join(f.root, 'missing-turn.json');
+  await fs.appendFile(f.config, `\nOLUME_TURN_CONFIG_FILE=${JSON.stringify(turn)}\n`);
+  await expect(f.create()).rejects.toMatchObject({ code: 'ENOENT' });
+  await fs.writeFile(turn, '{}', { mode: 0o644 });
+  await expect(f.create()).rejects.toThrow('CONFIG_PERMISSIONS');
+  await missing(f.backup);
+  await sourceUnlocked(f.data);
+});
+
+
+test('恢复末尾解除屏障失败时继续保持候选不可启动', async () => {
+  const f = await fixture(); await f.create();
+  const unlink = fs.unlink;
+  vi.spyOn(fs, 'unlink').mockImplementation(async (filename) => {
+    if (filename === path.join(f.target, 'data/service.lock')) throw Object.assign(new Error('合成 I/O 故障'), { code: 'EIO' });
+    return unlink(filename);
+  });
+  await expect(f.restore()).rejects.toMatchObject({ code: 'EIO' });
+  await fs.access(path.join(f.target, 'RESTORE_INCOMPLETE'));
+  await fs.access(path.join(f.target, 'data/service.lock'));
+  await f.verify();
+});
+
+test('发布物校验失败或来源版本不匹配时不创建恢复目标', async () => {
+  const f = await fixture(); await f.create();
+  const alternate = path.join(f.root, 'alternate-release');
+  await fs.cp(release, alternate, { recursive: true });
+  const filename = path.join(alternate, 'release.json');
+  const manifest = JSON.parse(await fs.readFile(filename, 'utf8'));
+  manifest.sourceCommit = '0'.repeat(40);
+  await fs.writeFile(filename, JSON.stringify(manifest));
+  const args = ['restore', '--release', alternate, '--backup', f.backup, '--key-file', f.key, '--target', f.target];
+  await expect(runFullBackup(args)).rejects.toThrow('RESTORE_RELEASE_MISMATCH');
+  await fs.appendFile(path.join(alternate, 'operations.mjs'), '\n// changed');
+  await expect(runFullBackup(args)).rejects.toThrow('RELEASE_DIGEST_MISMATCH');
+  await missing(f.target);
+});
+
+test('显式空 TURN 引用不等于未配置，不得静默跳过', async () => {
+  const f = await fixture();
+  await fs.appendFile(f.config, '\nOLUME_TURN_CONFIG_FILE=\n');
+  await expect(f.create()).rejects.toThrow('EXTERNAL_CONFIG_EMPTY');
+  await missing(f.backup);
+});
