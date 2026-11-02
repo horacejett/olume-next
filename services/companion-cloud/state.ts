@@ -9,7 +9,11 @@ export interface Actor {
   disabled: boolean;
 }
 export interface Block {
-  type: "text" | "media";
+  type: "text" | "media" | "card";
+  namespace?: "cindy.plan";
+  schemaRevision?: 1;
+  fallback?: string;
+  data?: { planId: string };
   text?: string;
   mediaId?: string;
   caption?: string;
@@ -45,6 +49,8 @@ export interface Execution {
   created_at: string;
   updated_at: string;
   failure_code?: string;
+  plan_id?: string;
+  plan_step?: number;
   roundId?: string;
   cycle?: number;
   position?: number;
@@ -83,8 +89,40 @@ export interface GroupRound {
   replies: number;
   cancelled: boolean;
   deferredUntil?: number;
+  singleSpeaker?: true;
+}
+export interface GroupPlanStep {
+  position: number;
+  botId: string;
+  botName: string;
+  task: string;
+  status: "pending" | "running" | "done" | "failed";
+  resultMessageId: string | null;
+}
+export interface GroupPlan {
+  id: string;
+  revision: number;
+  source_message_id: string;
+  request_text: string;
+  organizer_id: string;
+  creator_id: string;
+  status:
+    | "proposed"
+    | "running"
+    | "waiting"
+    | "done"
+    | "stopped"
+    | "dismissed"
+    | "superseded";
+  current_step: number | null;
+  steps: GroupPlanStep[];
+  kind: "work" | "talk";
+  note_message_ids: string[];
+  created_at: string;
+  updated_at: string;
 }
 export interface GroupRoom extends RoomBase {
+  plans?: GroupPlan[];
   kind: "group";
   members: GroupMember[];
   rounds: GroupRound[];
@@ -324,9 +362,20 @@ export function validateState(value: unknown): void {
           requireValue(blocks.length > 0 && blocks.length <= 40);
           for (const rawBlock of blocks) {
             const block = record(rawBlock);
-            requireValue(block.type === "text" || block.type === "media");
+            requireValue(
+              ["text", "media", "card"].includes(String(block.type)),
+            );
             if (block.type === "text") string(block.text);
-            else {
+            else if (block.type === "card") {
+              requireValue(
+                room.kind === "group" &&
+                  message.authorId === human.id &&
+                  block.namespace === "cindy.plan" &&
+                  block.schemaRevision === 1,
+              );
+              string(block.fallback);
+              id(record(block.data).planId);
+            } else {
               id(block.mediaId);
               if (block.caption !== undefined) string(block.caption);
             }
@@ -369,8 +418,141 @@ export function validateState(value: unknown): void {
               Number(round.cycle) <= 3 && Number(round.replies) <= 10,
             );
             if (round.deferredUntil !== undefined) integer(round.deferredUntil);
+            requireValue(
+              round.singleSpeaker === undefined || round.singleSpeaker === true,
+            );
             rounds.set(String(round.id), round);
           }
+        const plans = new Map<string, Record<string, unknown>>();
+        if (room.kind === "group")
+          for (const value of rows(room.plans ?? [])) {
+            const plan = record(value);
+            id(plan.id);
+            requireValue(
+              !plans.has(plan.id) &&
+                messages.get(String(plan.source_message_id))?.authorId ===
+                  human.id &&
+                plan.creator_id === human.id,
+            );
+            const source = messages.get(String(plan.source_message_id))!;
+            requireValue(
+              source.origin === "user" &&
+                !rows(source.content).some(
+                  (block) => record(block).type === "card",
+                ),
+            );
+            requireValue(
+              roomActors.has(plan.organizer_id) &&
+                plan.organizer_id !== human.id,
+            );
+            requireValue(
+              ["work", "talk"].includes(String(plan.kind)) &&
+                [
+                  "proposed",
+                  "running",
+                  "waiting",
+                  "done",
+                  "stopped",
+                  "dismissed",
+                  "superseded",
+                ].includes(String(plan.status)),
+            );
+            integer(plan.revision, 1);
+            string(plan.request_text);
+            date(plan.created_at);
+            date(plan.updated_at);
+            const steps = rows(plan.steps).map(record);
+            requireValue(steps.length > 0 && steps.length <= 6);
+            for (const [position, step] of steps.entries()) {
+              requireValue(
+                step.position === position &&
+                  roomActors.has(step.botId) &&
+                  step.botId !== human.id,
+              );
+              string(step.botName);
+              string(step.task);
+              requireValue(
+                ["pending", "running", "done", "failed"].includes(
+                  String(step.status),
+                ),
+              );
+              const result = messages.get(String(step.resultMessageId));
+              requireValue(
+                step.resultMessageId === null ||
+                  (result && result.authorId !== human.id),
+              );
+            }
+            if (plan.current_step !== null) {
+              integer(plan.current_step);
+              requireValue(Number(plan.current_step) < steps.length);
+            }
+            requireValue(
+              !["running", "waiting", "done"].includes(String(plan.status)) ||
+                plan.current_step !== null,
+            );
+            if (plan.status === "proposed")
+              requireValue(
+                plan.current_step === null &&
+                  steps.every((step) => step.status === "pending"),
+              );
+            if (plan.status === "done")
+              requireValue(
+                plan.current_step === steps.length - 1 &&
+                  steps.every((step) => step.status === "done"),
+              );
+            if (plan.status === "running" || plan.status === "waiting") {
+              const current = Number(plan.current_step);
+              requireValue(
+                steps
+                  .slice(0, current)
+                  .every((step) => step.status === "done") &&
+                  steps
+                    .slice(current + 1)
+                    .every((step) => step.status === "pending"),
+              );
+              requireValue(
+                plan.status === "running"
+                  ? steps[current]!.status === "running"
+                  : ["done", "failed"].includes(String(steps[current]!.status)),
+              );
+            }
+            requireValue(
+              steps.filter((step) => step.status === "running").length ===
+                (plan.status === "running" ? 1 : 0),
+            );
+            const notes = rows(plan.note_message_ids);
+            requireValue(
+              new Set(notes).size === notes.length &&
+                notes.every((id) => {
+                  const message = messages.get(String(id));
+                  return (
+                    message !== undefined &&
+                    message.authorId === human.id &&
+                    !rows(message.content).some(
+                      (block) => record(block).type === "card",
+                    )
+                  );
+                }),
+            );
+            plans.set(plan.id, plan);
+          }
+        requireValue(
+          [...plans.values()].filter((p) =>
+            ["proposed", "running", "waiting"].includes(String(p.status)),
+          ).length <= 1,
+        );
+        const planCards = new Set<string>();
+        for (const message of messages.values())
+          for (const raw of rows(message.content)) {
+            const block = record(raw);
+            if (block.type === "card") {
+              const planId = String(record(block.data).planId);
+              requireValue(plans.has(planId) && !planCards.has(planId));
+              planCards.add(planId);
+            }
+          }
+        requireValue(planCards.size === plans.size);
+        const activePlans = new Set<string>();
         const executions = new Set<string>();
         for (const rawExecution of rows(room.executions)) {
           const execution = record(rawExecution);
@@ -389,7 +571,28 @@ export function validateState(value: unknown): void {
               BigInt(execution.context_seq) >= BigInt(String(source.seq)) &&
               BigInt(execution.context_seq) <= BigInt(Number(owner.seq)),
           );
-          if (room.kind === "group") {
+          if (room.kind === "group" && execution.plan_id !== undefined) {
+            const plan = plans.get(String(execution.plan_id));
+            requireValue(
+              plan &&
+                plan.source_message_id === execution.source_message_id &&
+                execution.roundId === undefined,
+            );
+            integer(execution.plan_step);
+            requireValue(Number(execution.plan_step) < rows(plan.steps).length);
+            if (["queued", "running"].includes(String(execution.status))) {
+              const step = record(
+                rows(plan.steps)[Number(execution.plan_step)],
+              );
+              requireValue(
+                plan.status === "running" &&
+                  plan.current_step === execution.plan_step &&
+                  step.botId === execution.bot_id &&
+                  !activePlans.has(String(plan.id)),
+              );
+              activePlans.add(String(plan.id));
+            }
+          } else if (room.kind === "group") {
             const round = rounds.get(String(execution.roundId));
             requireValue(
               round && round.sourceId === execution.source_message_id,
@@ -426,6 +629,12 @@ export function validateState(value: unknown): void {
             for (const key of ["executorId", "deviceId", "sessionId"])
               string(execution[key]);
         }
+        requireValue(
+          [...plans.values()].every(
+            (plan) =>
+              plan.status !== "running" || activePlans.has(String(plan.id)),
+          ),
+        );
       }
       const receipts = Object.entries(record(owner.receipts));
       requireValue(receipts.length <= 20000);

@@ -29,6 +29,13 @@ import {
   roomMemberIds,
   ownedActor,
 } from "./groups.ts";
+import {
+  createPlans,
+  getPlan,
+  planRows,
+  planOpen,
+  authorizePlan,
+} from "./plans.ts";
 import { createGroupRounds } from "./groupRounds.ts";
 export interface Context {
   principal: CloudPrincipal;
@@ -74,6 +81,7 @@ export function createModel(
     assertMedia(principal: CloudPrincipal, room: string, id: string): void;
     assertAvatar(principal: CloudPrincipal, url: string): void;
   },
+  singleSpeaker = false,
 ) {
   const store = openStore<State>(
     dataDir,
@@ -156,7 +164,13 @@ export function createModel(
     for (const listener of listeners) listener();
     return value;
   }
-  const groupRounds = createGroupRounds({ now, notice });
+  const plans = createPlans({ now, notice, append });
+  const groupRounds = createGroupRounds({
+    now,
+    notice,
+    singleSpeaker,
+    releaseDiscussion: plans.discussion,
+  });
   function once<T>(
     o: Owner,
     a: Actor,
@@ -268,6 +282,7 @@ export function createModel(
     const {
       members: _members,
       rounds: _rounds,
+      plans: _plans,
       reads: _reads,
       ...view
     } = stored;
@@ -429,8 +444,12 @@ export function createModel(
                   status: e.status,
                   botId: e.bot_id,
                 });
+                if (r.kind === "group" && e.plan_id) plans.finish(o, r, e);
               }
-              if (r.kind === "group") groupRounds.maintain(o, r);
+              if (r.kind === "group") {
+                groupRounds.maintain(o, r);
+                plans.maintain(o, r);
+              }
             }
         } else {
           home(target, ctx.principal);
@@ -461,7 +480,10 @@ export function createModel(
             requireValue(b.disabled === true);
             target.disabled = true;
             for (const r of o.rooms)
-              if (r.kind === "group") groupRounds.maintain(o, r);
+              if (r.kind === "group") {
+                groupRounds.maintain(o, r);
+                plans.maintain(o, r);
+              }
           }
         }
         event(o, `actor:${o.human.id}`, "actor.changed", target.id, {});
@@ -592,7 +614,48 @@ export function createModel(
             requireGroupManager(r, a);
           if (parts[2] === "members" && b.action !== "leave")
             requireGroupManager(r, a, b.action === "role");
+          if (parts[2] === "plans") {
+            if (parts.length === 3)
+              requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
+            else authorizePlan(r, a, getPlan(r, parts[3]!));
+          }
           return once(o, a, route, b, () => {
+            if (parts[2] === "plans" && method === "POST") {
+              if (parts.length === 3) {
+                const plan = plans.create(o, r, a, b);
+                const round = r.rounds.find(
+                  (round) => round.sourceId === plan.source_message_id,
+                );
+                if (round) groupRounds.cancel(o, r, round);
+                return plan;
+              }
+              const plan = getPlan(r, parts[3]!);
+              if (parts.length === 4) return plans.act(o, r, a, plan, b);
+              if (parts.length === 5 && parts[4] === "messages") {
+                requireValue(
+                  Object.keys(b).every((key) =>
+                    [
+                      "operationId",
+                      "content",
+                      "mentions",
+                      "deferExecution",
+                    ].includes(key),
+                  ),
+                  501,
+                  "UNSUPPORTED_CAPABILITY",
+                );
+                requireValue(
+                  b.mentions === undefined ||
+                    (Array.isArray(b.mentions) && b.mentions.length === 0),
+                );
+                requireValue(
+                  b.deferExecution === undefined || b.deferExecution === false,
+                );
+                return publicMessage(
+                  plans.addNote(o, r, a, plan, content(b.content, ctx, r.id)),
+                );
+              }
+            }
             if (
               parts[2] === "read" &&
               parts.length === 3 &&
@@ -617,7 +680,10 @@ export function createModel(
             }
             if (parts.length === 2 && method === "PATCH") {
               updateGroup(o, r, a, b);
-              if (r.archived) groupRounds.cancel(o, r);
+              if (r.archived) {
+                groupRounds.cancel(o, r);
+                plans.maintain(o, r);
+              }
               notice(o, r, "conversation.changed", r.id, {});
               return roomView(o, r);
             }
@@ -628,6 +694,7 @@ export function createModel(
             ) {
               const changed = changeGroupMember(o, r, a, b);
               groupRounds.maintain(o, r);
+              plans.maintain(o, r);
               notice(o, r, "membership.changed", changed.actorId, {});
               return members(o, r).find((m) => m.id === changed.actorId);
             }
@@ -659,6 +726,34 @@ export function createModel(
                   mentions.every((id) => typeof id === "string"),
               );
               const blocks = content(b.content, ctx, r.id);
+              const open = singleSpeaker
+                ? planRows(r).find(planOpen)
+                : undefined;
+              const unaddressed =
+                mentions.length === 0 && r.response_mode === "all";
+              if (
+                open &&
+                unaddressed &&
+                (open.status === "running" ||
+                  (open.kind === "work" && open.status === "waiting"))
+              ) {
+                return publicMessage(plans.addNote(o, r, a, open, blocks));
+              }
+              const addressed = mentions.some((id) =>
+                o.actors.some(
+                  (bot) =>
+                    bot.id === id &&
+                    !bot.disabled &&
+                    bot.homeDeviceId &&
+                    roomMemberIds(o, r).includes(bot.id),
+                ),
+              );
+              if (
+                open?.kind === "talk" &&
+                open.status === "waiting" &&
+                (unaddressed || addressed)
+              )
+                plans.stop(o, r, open);
               groupRounds.cancel(o, r);
               const m = append(o, r, a, blocks, new Date(now()).toISOString());
               m.mentions = [...new Set(mentions as string[])];
@@ -678,6 +773,7 @@ export function createModel(
                 "PERMISSION_DENIED",
               );
               if (parts[4] === "continue") {
+                requireValue(!planRows(r).some(planOpen), 409, "PLAN_OPEN");
                 groupRounds.resume(o, r, source);
                 return { id: source.id };
               }
@@ -686,6 +782,12 @@ export function createModel(
                   .filter((item) => item.sourceId === source.id)
                   .at(-1);
                 if (round) groupRounds.cancel(o, r, round);
+                const proposal = planRows(r).find(
+                  (plan) =>
+                    plan.source_message_id === source.id &&
+                    plan.status === "proposed",
+                );
+                if (proposal) plans.stop(o, r, proposal, "dismissed");
                 return { id: source.id };
               }
             }
@@ -711,8 +813,15 @@ export function createModel(
                 : [],
           };
         if (parts[2] === "members" && parts.length === 3) return members(o, r);
-        if (parts[2] === "plans" && parts.length === 3 && r.kind === "group")
-          return [];
+        if (parts[2] === "plans" && parts.length === 3 && r.kind === "group") {
+          const ids = query.get("ids")?.split(",");
+          requireValue(
+            !ids ||
+              (ids.length <= 100 &&
+                ids.every((id) => /^[a-f\d-]{36}$/i.test(id))),
+          );
+          return planRows(r).filter((plan) => !ids || ids.includes(plan.id));
+        }
         if (parts[2] === "messages" && parts.length <= 4) {
           if (parts[3]) {
             const m = r.messages.find((m) => m.id === parts[3]);
@@ -840,6 +949,10 @@ export function createModel(
             return once(o, a, route, b, () => {
               if (["queued", "running"].includes(e.status)) {
                 if (r.kind === "group") {
+                  if (e.plan_id) {
+                    plans.stop(o, r, getPlan(r, e.plan_id));
+                    return { id: e.id, status: e.status };
+                  }
                   groupRounds.cancel(
                     o,
                     r,
@@ -885,6 +998,8 @@ export function createModel(
               501,
               "DIRECT_COMPLETION_CONTENT_UNSUPPORTED",
             );
+            if (r.kind === "group" && e.plan_id)
+              requireValue(plans.canClaim(r, e), 409, "STALE_EXECUTOR");
             if (b.action === "heartbeat") e.leaseUntil = now() + 60000;
             else {
               e.status =
@@ -908,21 +1023,24 @@ export function createModel(
                 );
                 const delivered =
                   b.action === "complete" && b.content !== undefined;
-                if (delivered)
-                  append(
+                const reply = delivered
+                  ? append(
+                      o,
+                      r,
+                      a,
+                      content(b.content, ctx, r.id),
+                      new Date(now()).toISOString(),
+                    )
+                  : undefined;
+                if (e.plan_id) plans.finish(o, r, e, reply?.id);
+                else
+                  groupRounds.finish(
                     o,
                     r,
-                    a,
-                    content(b.content, ctx, r.id),
-                    new Date(now()).toISOString(),
+                    e,
+                    delivered,
+                    b.continueDiscussion === true,
                   );
-                groupRounds.finish(
-                  o,
-                  r,
-                  e,
-                  delivered,
-                  b.continueDiscussion === true,
-                );
               }
               if (e.status === "failed") e.failure_code = failureCode(b.detail);
               notice(o, r, "execution.changed", e.id, {
@@ -965,7 +1083,11 @@ export function createModel(
             (r.kind === "group" || b.directRoomVersion === 1),
         )
         .flatMap((r) =>
-          r.executions.filter((e) => e.bot_id === a.id).map((e) => ({ r, e })),
+          r.executions
+            .filter(
+              (e) => e.bot_id === a.id && (!e.plan_id || b.planVersion === 1),
+            )
+            .map((e) => ({ r, e })),
         );
     }
     function findQueued(all: ReturnType<typeof candidates>) {
@@ -974,15 +1096,21 @@ export function createModel(
           e.status === "queued" &&
           (!b.executionId || e.id === b.executionId) &&
           !all.some(
-            (item) => item.r.id === r.id && item.e.status === "running",
+            (item) =>
+              item.r.id === r.id &&
+              item.e.plan_id === e.plan_id &&
+              item.e.status === "running",
           ) &&
-          (r.kind === "direct" || groupRounds.canClaim(r, e)),
+          (r.kind === "direct" ||
+            (e.plan_id ? plans.canClaim(r, e) : groupRounds.canClaim(r, e))),
       );
     }
     const all = candidates(o, a);
     const maintenance =
       o.rooms.some(
-        (r) => r.kind === "group" && groupRounds.needsMaintenance(o, r),
+        (r) =>
+          r.kind === "group" &&
+          (groupRounds.needsMaintenance(o, r) || plans.needsMaintenance(o, r)),
       ) || all.some(({ e }) => e.status === "running" && e.leaseUntil <= now());
     // 空轮询不落盘、不消耗幂等额度；延期到期与租约超时仍进入事务。
     if (!o.receipts[receiptKey] && !maintenance && !findQueued(all))
@@ -1006,7 +1134,10 @@ export function createModel(
         b,
         () => {
           for (const r of o.rooms)
-            if (r.kind === "group") groupRounds.maintain(o, r);
+            if (r.kind === "group") {
+              groupRounds.maintain(o, r);
+              plans.maintain(o, r);
+            }
           const all = candidates(o, a);
           for (const { r, e } of all)
             if (e.status === "running" && e.leaseUntil <= now()) {
@@ -1023,7 +1154,8 @@ export function createModel(
           const { r, e } = found;
           if (
             r.kind === "group" &&
-            r.rounds.find((item) => item.id === e.roundId)?.sequential
+            (e.plan_id ||
+              r.rounds.find((item) => item.id === e.roundId)?.sequential)
           )
             e.context_seq = r.messages.at(-1)?.seq ?? e.context_seq;
           e.epoch++;
@@ -1059,7 +1191,11 @@ export function createModel(
       return {
         actor: o.human,
         deviceId: ctx.principal.deviceId,
-        capabilities: { companionHome: true, directRoomClaim: true },
+        capabilities: {
+          companionHome: true,
+          directRoomClaim: true,
+          ...(singleSpeaker ? { groupSingleSpeaker: 1 } : {}),
+        },
       };
     if (parts[0] === "actors" || route === "/preferences")
       return actorRequest(ctx, route, method, b);

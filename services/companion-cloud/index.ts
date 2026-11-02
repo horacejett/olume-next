@@ -18,6 +18,8 @@ export interface CompanionCloudOptions {
   region: CloudPrincipal["region"];
   authenticate: CloudAuthenticate;
   now?: () => number;
+  /** 逐项验收后由宿主显式启用；缺省保留旧群轮次，避免切换既有实例行为。 */
+  groupSingleSpeaker?: boolean;
   realtimeLimits?: Partial<RealtimeLimits>;
   objects?: ObjectOptions;
   readAccountProfile?: CloudReadAccountProfile;
@@ -74,6 +76,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
           },
         }
       : undefined,
+    options.groupSingleSpeaker === true,
   );
   let closed = false;
   async function authenticate(token: string) {
