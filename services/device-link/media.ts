@@ -17,6 +17,8 @@ import type { CloudAuthenticate, CloudPrincipal } from "../cloud-contract.ts";
 import { deviceKey, ownerKey } from "./directory.ts";
 
 export interface AccountMediaOptions {
+  /** 作用域媒体在最终副作用及每块传输前同步复核；未配置时保留普通账户合同。 */
+  isCurrent?(token: string, principal: Readonly<CloudPrincipal>): boolean;
   publicBaseUrl: string;
   /** 仅本地合成验证允许回环 HTTP。 */
   allowLoopback?: boolean;
@@ -99,7 +101,7 @@ export class AccountMedia {
 
   constructor(
     private readonly directory: string,
-    options: AccountMediaOptions,
+    private readonly options: AccountMediaOptions,
     private readonly authenticate: CloudAuthenticate,
   ) {
     if (!path.isAbsolute(directory))
@@ -171,6 +173,15 @@ export class AccountMedia {
       throw forbidden();
     return principal;
   }
+  private assertCurrent(token: string, principal: CloudPrincipal): void {
+    if (this.stopped || principal.expiresAt <= this.now()) throw forbidden();
+    if (!this.options.isCurrent) return;
+    try {
+      if (this.options.isCurrent(token, principal) !== true) throw forbidden();
+    } catch {
+      throw forbidden();
+    }
+  }
   private mint(
     url: string,
     ticket: Omit<Ticket, "expiresAt" | "started" | "committed">,
@@ -212,6 +223,7 @@ export class AccountMedia {
       used + input.size > this.maxTotalBytes
     )
       throw new RelayError("QUOTA_EXCEEDED", "media storage is full");
+    this.assertCurrent(token, principal);
     const result = bucket.store.presignPut(input, this.origin);
     const link = this.mint(result.putUrl, {
       token,
@@ -238,6 +250,7 @@ export class AccountMedia {
       )
     )
       throw new RelayError("NOT_FOUND", "media object not found");
+    this.assertCurrent(token, principal);
     const link = this.mint(result.getUrl, {
       token,
       principal,
@@ -253,18 +266,27 @@ export class AccountMedia {
     key: unknown,
   ): Promise<void> {
     const bucket = await this.bucket(identity);
-    await this.current(token, identity);
+    const principal = await this.current(token, identity);
+    this.assertCurrent(token, principal);
     if (typeof key !== "string")
       throw new RelayError("BAD_REQUEST", "invalid key");
     const existing = bucket.deleting.get(key);
     if (existing) return existing;
-    const deleting = this.remove(bucket, key).finally(() =>
-      bucket.deleting.delete(key),
-    );
+    const deleting = this.remove(
+      bucket,
+      key,
+      this.options.isCurrent
+        ? () => this.assertCurrent(token, principal)
+        : undefined,
+    ).finally(() => bucket.deleting.delete(key));
     bucket.deleting.set(key, deleting);
     return deleting;
   }
-  private async remove(bucket: Bucket, key: string): Promise<void> {
+  private async remove(
+    bucket: Bucket,
+    key: string,
+    assertCurrent?: () => void,
+  ): Promise<void> {
     for (const [id, ticket] of this.tickets)
       if (ticket.bucket === bucket && ticket.key === key)
         this.tickets.delete(id);
@@ -274,7 +296,8 @@ export class AccountMedia {
     );
     for (const transfer of active) this.cancel(transfer);
     await Promise.all(active.map((transfer) => transfer.done));
-    await bucket.store.delete(key);
+    assertCurrent?.();
+    await bucket.store.delete(key, assertCurrent);
   }
   private cancel(transfer: Transfer): void {
     // 维护鉴权可能晚于传输完成；迟到结果不能撤回已经确认成功的对象。
@@ -329,6 +352,7 @@ export class AccountMedia {
           ))
       )
         throw new RelayError("CONFLICT", "media upload is already running");
+      this.assertCurrent(ticket.token, ticket.principal);
       await this.runTransfer(ticket, request, response, url);
     } catch (error) {
       if (response.destroyed) return;
@@ -377,7 +401,14 @@ export class AccountMedia {
     const storeResponse =
       ticket.op === "put" ? new ServerResponse(request) : response;
     try {
-      await ticket.bucket.store.handleBlobRequest(request, storeResponse, url);
+      await ticket.bucket.store.handleBlobRequest(
+        request,
+        storeResponse,
+        url,
+        this.options.isCurrent
+          ? () => this.assertCurrent(ticket.token, ticket.principal)
+          : undefined,
+      );
       if (ticket.op === "put") {
         try {
           await this.current(ticket.token, ticket.principal);
@@ -391,6 +422,7 @@ export class AccountMedia {
         )
           throw forbidden();
         // 最终鉴权、提交标记和真实响应之间没有 await，停机只能取消尚未提交的传输。
+        this.assertCurrent(ticket.token, ticket.principal);
         ticket.committed = true;
         response.writeHead(storeResponse.statusCode, { "Content-Length": "0" });
         response.end();

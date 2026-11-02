@@ -162,14 +162,14 @@ export class MediaStore {
     return { getUrl: this.signedUrl(baseUrl, 'get', key, expiresAt), expiresAt: new Date(expiresAt).toISOString() };
   }
 
-  async delete(key: unknown): Promise<void> {
+  async delete(key: unknown, assertCurrent?: () => void): Promise<void> {
     if (typeof key !== 'string' || !KEY_PATTERN.test(key)) throw new RelayError('BAD_REQUEST', 'invalid key');
     this.reservations.delete(key);
-    await this.removeObject(key);
+    await this.removeObject(key, assertCurrent);
   }
 
   /** 处理签名地址上的 PUT / GET / HEAD。签名、有效期或 key 不对一律 403,不区分原因。 */
-  async handleBlobRequest(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  async handleBlobRequest(req: IncomingMessage, res: ServerResponse, url: URL, assertCurrent?: () => void): Promise<void> {
     const key = decodeURIComponent(url.pathname.slice(BLOB_PATH_PREFIX.length));
     const op = url.searchParams.get('op');
     const exp = Number(url.searchParams.get('exp'));
@@ -186,11 +186,11 @@ export class MediaStore {
     ) {
       throw new RelayError('FORBIDDEN', 'invalid or expired media link');
     }
-    if (expectedOp === 'put') await this.receive(req, res, key);
-    else await this.serve(req, res, key, method === 'HEAD');
+    if (expectedOp === 'put') await this.receive(req, res, key, assertCurrent);
+    else await this.serve(req, res, key, method === 'HEAD', assertCurrent);
   }
 
-  private async receive(req: IncomingMessage, res: ServerResponse, key: string): Promise<void> {
+  private async receive(req: IncomingMessage, res: ServerResponse, key: string, assertCurrent?: () => void): Promise<void> {
     const reservation = this.reservations.get(key);
     if (!reservation || reservation.expiresAt < this.now()) {
       throw new RelayError('CONFLICT', 'media link was already used or has expired');
@@ -205,6 +205,8 @@ export class MediaStore {
     let received = 0;
     const limiter = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
+        // OLUME边界适配：每个输入块仍须属于当前有效的任务成员。
+        try { assertCurrent?.(); } catch { callback(new RelayError('FORBIDDEN', 'media authority changed')); return; }
         received += chunk.length;
         if (received > reservation.size) {
           callback(new RelayError('PAYLOAD_TOO_LARGE', 'upload is larger than the presigned size'));
@@ -234,8 +236,9 @@ export class MediaStore {
     res.end();
   }
 
-  private async serve(req: IncomingMessage, res: ServerResponse, key: string, headOnly: boolean): Promise<void> {
+  private async serve(req: IncomingMessage, res: ServerResponse, key: string, headOnly: boolean, assertCurrent?: () => void): Promise<void> {
     const meta = await this.readMeta(key);
+    assertCurrent?.();
     if (!meta) throw new RelayError('NOT_FOUND', 'media object not found');
     const range = parseRange(req.headers.range, meta.size);
     if (range === 'unsatisfiable') {
@@ -257,7 +260,14 @@ export class MediaStore {
       res.end();
       return;
     }
-    await pipeline(createReadStream(this.dataPath(key), { start, end }), res);
+    const stream = createReadStream(this.dataPath(key), { start, end });
+    // OLUME边界适配：保持原Range与对象格式，在数据离开进程前同步复核。
+    if (assertCurrent) {
+      const guard = new Transform({ transform(chunk: Buffer, _encoding, callback) {
+        try { assertCurrent(); callback(null, chunk); } catch { callback(new RelayError('FORBIDDEN', 'media authority changed')); }
+      } });
+      await pipeline(stream, guard, res);
+    } else await pipeline(stream, res);
   }
 
   private expireReservations(): void {
@@ -310,17 +320,18 @@ export class MediaStore {
     }
   }
 
-  private removeObject(key: string): Promise<void> {
+  private removeObject(key: string, assertCurrent?: () => void): Promise<void> {
     const pending = this.removals.get(key);
     if (pending) return pending;
     // DELETE 与过期清理共用同一次删除，不能各自减掉同一份 meta.size。
-    const removing = this.removeObjectOnce(key).finally(() => { this.removals.delete(key); });
+    const removing = this.removeObjectOnce(key, assertCurrent).finally(() => { this.removals.delete(key); });
     this.removals.set(key, removing);
     return removing;
   }
 
-  private async removeObjectOnce(key: string): Promise<void> {
+  private async removeObjectOnce(key: string, assertCurrent?: () => void): Promise<void> {
     const meta = await this.readMeta(key);
+    assertCurrent?.();
     await rm(this.dataPath(key), { force: true }).catch(() => undefined);
     await rm(this.metaPath(key), { force: true }).catch(() => undefined);
     if (meta) this.usedBytes = Math.max(0, this.usedBytes - meta.size);

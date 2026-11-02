@@ -56,3 +56,10 @@ node services/device-link/verify-shared-task-service.mjs /absolute/path/to/OLume
 code-simplifier复核：权威存储、持久化、媒体、公开页和HTTP限流分成独立模块；创建/加入提取为明确方法；共享媒体复用原字节内核，只加可选同步授权边界；既有普通媒体未配置检查时保留原合同。没有新增框架、数据库、依赖或一套任务执行引擎。根README/AGENTS/版本由总控在整合后更新，本专项没有直接修改。
 
 宿主补丁已去除无关格式改动：runtime只改12行，index改81行；TypeScript AST核对确认去除格式噪声没有改变实现行为。最后基于干净0.1.16重建patch，保留根已有调整，没有整体复制或覆盖根文件。
+
+
+## 总控实际入口与冷恢复接续（2026-11-03）
+
+B入口后续在00:06因usage limit失败，工作树没有未提交变更；总控接续root17。库的显式sharedTasks选项保持，统一server.ts传true，沿新机完整云部署授权，不添加宽sudo或环境旁路。发布smoke使用新临时账户和原CLI，通过搬离仓库的start.mjs验证公开member身份、邀请/加入与实际附件字节；全冷备恢复后所有会话被撤销，任务关闭且旧成员/邀请码/媒体拒绝，身份保持。检查逻辑独立在deployment-shared-task-smoke.mjs，复用原bounded登录/HTTP/进程清理。新共享状态文件确实随全冷备恢复，不以静态递归推断替代执行。
+
+root全部类型/781项及原relay45项通过，最终server接线后根类型与开发产物完整发布演练通过；clean与实际新机证据见部署记录。运行入口已有可验路径，真实Desktop/Mobile任务invoke/文件/审批及网页唤起仍未实测，不能称全部原生SharedTask已验收。

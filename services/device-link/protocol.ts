@@ -2,6 +2,7 @@ import {
   PROTOCOL_VERSION,
   ROUTED_KINDS,
   parseProviderShareScope,
+  parseSharedTaskScope,
   type Envelope,
   type HelloPayload,
   type PresenceSetPayload,
@@ -21,14 +22,25 @@ export function text(value: unknown, limit = 128): value is string {
 export function parseFrame(
   value: unknown,
   providerSharing = false,
+  sharedTasks = false,
 ): Envelope | null {
   if (!record(value) || value.v !== PROTOCOL_VERSION || !text(value.kind, 32))
     return null;
   if (value.id !== undefined && !text(value.id)) return null;
   // 未实现跨账号授权时绝不能把 scoped 帧降格为同账号帧。
   if (
-    value.sharedTask !== undefined ||
+    (!sharedTasks && value.sharedTask !== undefined) ||
+    (value.sharedTask !== undefined && value.providerShare !== undefined) ||
     (!providerSharing && value.providerShare !== undefined)
+  )
+    return null;
+  const sharedTask =
+    value.sharedTask === undefined
+      ? undefined
+      : parseSharedTaskScope(value.sharedTask);
+  if (
+    sharedTask === null ||
+    (sharedTask && !ROUTED_KINDS.has(value.kind as Envelope["kind"]))
   )
     return null;
   const scope =
@@ -54,6 +66,7 @@ export function parseFrame(
     ...(value.dst ? { dst: value.dst as string } : {}),
     ...(value.payload !== undefined ? { payload: value.payload } : {}),
     ...(scope ? { providerShare: scope } : {}),
+    ...(sharedTask ? { sharedTask } : {}),
   };
 }
 export function parseHello(

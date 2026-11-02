@@ -17,6 +17,8 @@ import {
   PROVIDER_SHARE_RELAY_CAPABILITY,
   PROVIDER_SHARE_DIRECT_SIGNAL_CAPABILITY,
   parseProviderShareScope,
+  parseSharedTaskScope,
+  SHARED_TASK_RELAY_CAPABILITY,
   type Envelope,
   type PresenceSnapshot,
   type RelayErrorCode,
@@ -51,6 +53,10 @@ import {
 import { ProviderShareError } from "./provider-share-store.ts";
 import { providerDirectRoute } from "./provider-direct.ts";
 
+import { SharedTaskService, SHARED_TASK_PATH, type SharedTaskConfiguration } from "./shared-task/service.ts";
+import { SharedTaskError } from "./shared-task/store.ts";
+import { SHARED_MEDIA_PREFIX, SHARED_MEDIA_QUERY } from "./shared-task/media.ts";
+
 const PREFIX = "/api/device-link";
 const MAX_QUEUE_BYTES = 8 * 1024 * 1024;
 const MAX_TOTAL_QUEUE_BYTES = 64 * 1024 * 1024;
@@ -58,6 +64,8 @@ const MAX_TOTAL_QUEUE_BYTES = 64 * 1024 * 1024;
 export interface DeviceLinkOptions {
   /** 显式配置 APNs 与账户会话校验后才开放 notify。 */
   push?: DevicePushOptions;
+  /** 显式提供全部账户/锁适配及媒体配置后才开放任务scope。 */
+  sharedTasks?: SharedTaskConfiguration;
   authenticate: CloudAuthenticate;
   /** 最终投递只读同步复核；所有中继都必须提供，独立于分享和keyring。 */
   isSessionActive: ProviderDelegationOptions["isSessionActive"];
@@ -155,6 +163,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
     options.isSessionActive;
   if (options.providerSharing && typeof isSharingSessionActive !== "function")
     throw Error("分享中继需要同步会话核验器");
+  if (options.sharedTasks && !options.media) throw Error("共享任务需要专用媒体接线");
   const directory = new DeviceDirectory(options.dataDirectory);
   const sharing = options.providerSharing
     ? new ProviderSharing(options.dataDirectory, options.providerSharing)
@@ -192,6 +201,12 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
     perMessageDeflate: false,
   });
   let stopped = false;
+  const tasks = options.sharedTasks && options.media ? new SharedTaskService(
+    path.join(options.dataDirectory, "shared-task"), { ...options.sharedTasks,
+      isSessionActive: options.isSessionActive,
+      hostOnline: identity => { const peer = routes.get(deviceKey(identity)); return !!peer?.row && currentForDelivery(peer); },
+    }, options.media, authenticate,
+  ) : undefined;
   let queuedBytes = 0;
   let pendingUpgrades = 0;
   let sweeping = false;
@@ -244,13 +259,14 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
   function relayError(
     connection: Connection,
     code: RelayErrorCode,
-    frame?: Pick<Envelope, "id" | "dst" | "providerShare">,
+    frame?: Pick<Envelope, "id" | "dst" | "providerShare" | "sharedTask">,
   ): void {
     send(connection, {
       v: PROTOCOL_VERSION,
       kind: "relay-error",
       id: frame?.id,
       ...(frame?.providerShare ? { providerShare: frame.providerShare } : {}),
+      ...(frame?.sharedTask ? { sharedTask: frame.sharedTask } : {}),
       payload: {
         code,
         message: code,
@@ -336,6 +352,10 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
     const key = deviceKey(connection.principal);
     if (routes.get(key) === connection) {
       routes.delete(key);
+      if (!stopped) {
+        try { tasks?.presenceChanged(); }
+        catch { console.warn("[device-link] 共享任务离线状态保存失败"); }
+      }
       if (connection.row) {
         // 心跳只更新内存；断线持久化最后活动时间，避免每次 ping 重写目录。
         try {
@@ -378,6 +398,8 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       ? {
           id: text(value.id) ? value.id : undefined,
           dst: text(value.dst) ? value.dst : undefined,
+          ...(value.providerShare === undefined && parseSharedTaskScope(value.sharedTask)
+            ? { sharedTask: parseSharedTaskScope(value.sharedTask)! } : {}),
           ...(value.sharedTask === undefined && parseProviderShareScope(value.providerShare)
             ? { providerShare: parseProviderShareScope(value.providerShare)! } : {}),
         }
@@ -391,7 +413,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       disconnect(connection, 4400, "protocol version mismatch");
       return;
     }
-    const frame = parseFrame(value, !!sharing);
+    const frame = parseFrame(value, !!sharing, !!tasks);
     if (!frame) {
       relayError(connection, "BAD_REQUEST", reference);
       return;
@@ -426,6 +448,8 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       connection.row = row;
       // 先发布新路由，旧连接清理不能覆盖新元数据或广播过时的离线状态。
       routes.set(key, connection);
+      try { tasks?.presenceChanged(); }
+      catch { console.warn("[device-link] 共享任务重连状态保存失败"); }
       if (previous) disconnect(previous, 4409, "replaced");
       send(connection, {
         v: PROTOCOL_VERSION,
@@ -436,12 +460,31 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
           userId: row.ownerId,
           capabilities: [
             ...(push ? [SERVER_CAPABILITY_NOTIFY] : []),
+            ...(tasks?.store.ready() ? [SHARED_TASK_RELAY_CAPABILITY] : []),
             ...(sharing?.ready() ? [PROVIDER_SHARE_RELAY_CAPABILITY] : []),
             ...(integratedDirect && sharing?.ready() ? [PROVIDER_SHARE_DIRECT_SIGNAL_CAPABILITY] : []),
           ],
         },
       });
       broadcast(row, true);
+    } else if (frame.sharedTask && tasks) {
+      const route = tasks.store.route(connection.principal, frame);
+      const destination = route && routes.get(deviceKey(route.destination));
+      if (!route || !destination || !(await current(destination))) {
+        relayError(connection, "DEVICE_OFFLINE", frame); return;
+      }
+      if (!(await current(connection))) return;
+      const fresh = tasks.store.route(connection.principal, frame);
+      if (!fresh || fresh.generation !== route.generation ||
+        !currentForDelivery(connection) || !currentForDelivery(destination)) {
+        relayError(connection, "DEVICE_OFFLINE", frame); return;
+      }
+      if (![connection, destination].every(peer => peer.row?.hello.capabilities?.includes(SHARED_TASK_RELAY_CAPABILITY))) {
+        relayError(connection, "VERSION_MISMATCH", frame); return;
+      }
+      // 任务作用域由成员关系授权，独立于同账号整机远控开关；客户端仍须校验具体任务操作。
+      if (!send(destination, { ...frame, src: connection.principal.deviceId, sharedTask: fresh.scope }))
+        relayError(connection, "DEVICE_OFFLINE", frame);
     } else if (frame.providerShare && sharing) {
       const route = shareRoute(connection.principal, frame);
       const destination = route && routes.get(deviceKey(route.destination));
@@ -609,6 +652,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
   }
   const maintenance = setInterval(() => {
     media?.maintain();
+    try { tasks?.maintain(); } catch { console.warn("[device-link] 共享任务维护失败，继续失败关闭"); }
     try { sharing?.store.maintain(); } catch { console.warn("[device-link] 分享过期清理失败，接口仍按期限拒绝授权"); }
     if (sweeping || stopped) return;
     sweeping = true;
@@ -645,6 +689,12 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       response: ServerResponse,
     ): Promise<boolean> {
       const pathname = routePath(request);
+      if (tasks && pathname === "/shared-task/join") {
+        if (stopped || !tasks.store.ready()) { json(response, 503, { error: "SERVICE_UNAVAILABLE" }); return true; }
+        if (!["GET", "HEAD"].includes(request.method ?? "")) { json(response, 405, { error: "METHOD_NOT_ALLOWED" }); return true; }
+        response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": tasks.page.csp, "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" });
+        response.end(request.method === "HEAD" ? undefined : tasks.page.html); return true;
+      }
       if (sharing && pathname === "/provider-share/join") {
         if (stopped) {
           json(response, 503, { error: "SERVICE_UNAVAILABLE" });
@@ -675,7 +725,9 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
         return true;
       }
       if (media && pathname.startsWith(BLOB_PATH_PREFIX)) {
-        await media.handleBlob(request, response);
+        const scoped = new URL(request.url!, "http://localhost").searchParams.has(SHARED_MEDIA_QUERY);
+        if (scoped && !tasks) { json(response, 403, { error: "FORBIDDEN" }); return true; }
+        await (scoped ? tasks!.media : media).handleBlob(request, response);
         return true;
       }
       let principal: CloudPrincipal;
@@ -689,7 +741,13 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       }
       try {
         const delegationAction = providerDelegationAction(pathname);
-        if (delegations && delegationAction && request.method === "POST") {
+        if (tasks && (pathname === SHARED_TASK_PATH || pathname.startsWith(SHARED_TASK_PATH + "/"))) {
+          const original = principal;
+          const input = request.method === "POST" ? await readBody(request, { maxBytes: 16 * 1024 }) : undefined;
+          principal = await authenticate(token);
+          if (deviceKey(principal) !== deviceKey(original) || principal.sessionId !== original.sessionId) throw Error("UNAUTHORIZED");
+          json(response, 200, tasks.execute(request.method ?? "GET", pathname, input, principal));
+        } else if (delegations && delegationAction && request.method === "POST") {
           if (integratedDirect) sharing.assertReady();
           const original = principal;
           const input = await readBody(request);
@@ -733,16 +791,19 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
         ) {
           const input = await readBody(request);
           if (!record(input)) throw new Error("BAD_REQUEST");
+          const scoped = input.sharedTaskId !== undefined || (typeof input.key === "string" && input.key.startsWith(SHARED_MEDIA_PREFIX));
+          if (scoped && !tasks) { json(response, 501, { error: "NOT_SUPPORTED" }); return true; }
+          const selected = scoped ? tasks!.media : media;
           if (pathname.endsWith("/presign-put")) {
-            json(response, 200, await media.presignPut(token, principal, input));
+            json(response, 200, await selected.presignPut(token, principal, input));
           } else if (pathname.endsWith("/presign-get")) {
             json(
               response,
               200,
-              await media.presignGet(token, principal, input.key),
+              await selected.presignGet(token, principal, input.key),
             );
           } else {
-            await media.delete(token, principal, input.key);
+            await selected.delete(token, principal, input.key);
             json(response, 200, { deleted: true });
           }
         } else if (
@@ -859,6 +920,8 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
           removing.add(key);
           try {
             // 先持久化分享撤权，再提交账户撤销；磁盘失败不能留下可在重启后复活的分享。
+            tasks?.store.removeDevice(principal, deviceId);
+            tasks?.media.maintain();
             sharing?.store.revokeDevice({ ...principal, deviceId });
             await options.revokeDeviceSessions(principal, deviceId);
             delegations?.revokeDevice(principal, deviceId);
@@ -881,6 +944,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
         }
       } catch (error) {
         if (
+          error instanceof SharedTaskError ||
           error instanceof RelayError ||
           error instanceof ProviderDelegationError || error instanceof ProviderShareError
         ) {
@@ -899,7 +963,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
         const invalid =
           error instanceof SyntaxError ||
           error instanceof URIError ||
-          (error instanceof Error && error.message === "BAD_REQUEST");
+          (error instanceof Error && ["BAD_REQUEST", "INVALID_PARAMS"].includes(error.message));
         const unauthorized =
           error instanceof Error && error.message === "UNAUTHORIZED";
         if (invalid) response.shouldKeepAlive = false;
@@ -965,6 +1029,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       clearInterval(maintenance);
       delegations?.close();
       sharing?.close();
+      await tasks?.close();
       await media?.close();
       await push?.close();
       const pending = [...sockets].flatMap((connection) => [

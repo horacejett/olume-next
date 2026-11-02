@@ -1,3 +1,17 @@
+## 0.1.17集中验收（2026-11-03）
+
+23:58官方GitHub核验最新正式release/tag仍v121/727afb1ad6902176e2ec55254154b900c489a998、Apache-2.0；未发布main5b12f32cffb4b43fd7df2a9af1ce8f164b1d0fd0不合入。C 36d/023/15b9/f687/5843/ccb按依赖串行整合，B5856与b542共存夹具整合；SharedTask八文件patch逐一核对before/after SHA后应用，未重放会话补丁。A external/mapped/independent四层来源与实际二进制指纹可复现，根脱敏诊断保持。
+
+- `pnpm typecheck`全部通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test`72文件781项通过；`pnpm --filter @cindy/device-link-relay test`4文件45项通过。
+- `python3 -I -B deploy/alicloud/test_turn_independent_public.py --tools-dir .../synthetic-coturn/bin --openssl /opt/homebrew/opt/openssl@3/bin/openssl --output ...`13项通过，93.966秒。真实公网结果另见部署记录，TLS没有通过。
+- C原函数/完整手机HTTP消费者、解散心跳竞态与恢复证据在三个专项报告。B独立patch验证包含原SharedTask118项；根781项覆盖实际统一宿主PKCE、最终会话核验、真实分片/媒体撤权。没有运行Electron/手机或付费模型。
+- root发布smoke新增个人隐藏与解散终态完整冷恢复。首轮因验收脚本将snapshot的dissolved_at误写为事件的dissolvedAt而失败；按实际公开合同修正断言，没有修改产品响应来迎合脚本。最终结果另记。
+- code-simplifier复核保持事件/个人列表/解散/任务权限/媒体模块职责，业务沿单一JSON事务和原队列；原MediaStore只加可选同步授权边界，无新增依赖/第二执行引擎。SharedTask默认关闭且不能只凭module存在标上线；实际入口/冷恢复继续补。
+
+总控补记：B在00:06因usage limit中断，后续入口工作未落代码，总控接管。沿既有createCloudRuntime布尔选项，在统一server.ts显式sharedTasks:true；不新增环境开关/运维权限或借keyring自动开启。库默认false仍保留，回退可构建同格式关闭入口的修正版，不允许用旧binary解释新群终态。
+
+最终根typecheck通过；dirty开发发布fc8125a3b/sourceDirty=true再次完整smoke通过，增加独立mjs辅助模块验证真实start.mjs的双账户创建/邀请/加入/会员身份、跨账户真实媒体字节、完整冷备携带shared-tasks.json，以及恢复撤销所有会话后任务closed、旧guest/invitation/media票据拒绝。个人列表/解散断言修正后同轮通过。干净同SHA/macOS/Ubuntu结果另记，当前尚未将这些源码证据写成实际部署。
+
 ## 0.1.16集中验收
 
 固定v0.1.121 / 727afb1ad6902176e2ec55254154b900c489a998 / Apache-2.0基线延续23:18核验。C 81ac82a77/2f557c6f0串行合入0b6b7bf3b/e27a8237b；只解决model.ts重复invitationAccount import，保留根旧账户proof并新增ReadAccountAuthorization。B f9aad3f05元数据合入b35b5b8b7，按精确patch应用普通投递核验器/根runtime及真实合成会话fixture。映射见companion-guest-access与session-delivery-fence报告，服务仍为公开合同adapted-port。

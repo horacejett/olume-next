@@ -188,3 +188,18 @@ keyring未初始化，sharing不开放；A fixed账户/key wrapper未安装。�
 ## 23:38 TURN r2与公网复验
 
 用户执行r2后，目标脚本已确认SHAa03118bf4c078118a3e7c02576c49956daf6a6a504bd3cea94589faa02f6423d，firewall active/exited、turnserver active/running。首次完整矩阵UDP提前exit255（认证2/释放1，无数据总结），ICE自动关闭；随后fresh凭据只测UDP诊断完整20发20收、lost/drop0、认证/释放各3、无STUN错误码；再次完整矩阵UDP提前exit255（认证1/释放1），继续定位。每次使用新短凭据并清理私有临时文件，全部finally关闭ICE。单次UDP成功仅证明该次公网控制/c2c UDP relay链，不替代持续三传输/独立外部peer、手机或公网整个relay池验收。
+
+
+## 0.1.16实际部署（2026-11-02 23:57）
+
+干净源码277fbd9ed94ffa35faf866123f6cca3351db6308已精确同步GitHub，85文件发布包sourceDirty=false。macOS与Ubuntu同SHA全发布/恢复演练通过，新增访客授权模式/revision冷恢复断言；实际目录/opt/olume-cloud/releases/0.1.16-277fbd9ed，release.json SHA6b5da429b6bb62effbadb0768aa58e9a5eb7c3c41cb19dacce7c78abfabafa3c。
+
+固定helper stop→冷备create/verify cold-20261102T155654Z-128dfad2dec14e98b03bcfd44b9a50bb（8文件6070B，含keyring）→activate-cloud→active/running。公网HTTPS密码/PKCE/profile/refresh/logout、网关503、WSS设备移除、1MiB媒体PUT/Range/HEAD/DELETE、groupSingleSpeaker/APNs关闭复验通过；JWKS公开字段/RS256名片/HS256登录及注销再验通过。没有开启付费模型或原生客户端。
+
+## 2026-11-03 00:00独立公网peer验收
+
+使用72a0bcb22固定生产profile、uclient SHA64fb211e...、peer SHA73d9ba1b...；仅新机固定helper暂启ICE，短期凭据仓库外0600临时文件经stdin传入，退出账户后旧JWT不能领取。UDP/TCP分别正向→错误密码拒绝→恢复全通过，四次正向各20/20、无lost/drop、认证/释放各2，双同fd STUN、nonce PUNCH、精确relay返回及20唯一回显通过。确认这次独立公网链实际使用批准EIP/49160–49259池，不扩大为所有网络或手机验收。
+
+TLS第一正向exit0但20发15收、lost5，peer记录20唯一回显、无拒绝、认证/释放各2、双映射和精确往返通过，无486；EXTERNAL_INCOMPLETE_TRANSFER使整矩阵失败。finally关闭ICE成功、临时凭据删除。当前publicRelayPoolVerified=false；A正在以受控TLS合包/拆包复现官方uclient分帧，不先增加等待或降低判据。日志.codex-audit/turn-independent-public-0.1.16.log。
+
+同生产user8/total40/max-bps1048576/cap4194304的本地coturn对照证实：Refresh(0)成功回执后配额约1秒以后才由timer扣减，连续c2c测试会在4份带宽预留耗尽时得到486；独立peer少一份actual allocation。本地明确区分数量/带宽两类486；生产未开放reason-string，不能断言此前每次486都来自同一分支。没有改生产配额或恢复宽sudo。

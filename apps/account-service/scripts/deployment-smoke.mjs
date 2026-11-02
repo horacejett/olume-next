@@ -11,6 +11,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseEnv } from "node:util";
 import WebSocket from "ws";
+import { prepareSharedTaskRecovery, verifySharedTaskRecovery } from "./deployment-shared-task-smoke.mjs";
 
 // 统一宿主复用同一套真实产物演练；额外核对业务模块使用账户颁发的身份。
 const cloud = process.argv.includes("--cloud");
@@ -290,11 +291,11 @@ try {
     socket.send(JSON.stringify(frame));
     return JSON.parse(String((await received)[0]));
   }
-  async function deviceSocket(token) {
+  async function deviceSocket(token, extra = {}) {
     const socket = await connectSocket("/api/device-link/ws", token);
     const ack = await socketFrame(socket, { v: 1, kind: "hello", payload: {
       deviceName: "合成产物电脑", platform: "darwin", appVersion: "smoke",
-      busy: false, remoteControlEnabled: true,
+      busy: false, remoteControlEnabled: true, ...extra,
     } });
     assert.equal(ack.kind, "hello-ack");
     return socket;
@@ -468,6 +469,19 @@ try {
     assert.equal((await request(`/v1/conversations/${group.id}/read`, first.accessToken, {
       operationId: 'release-thread-read', threadRootId: message.id, readSeq: thread.seq, following: true,
     })).status, 200);
+    const hiddenResponse = await request(`/v1/conversations/${group.id}/list-state`, first.accessToken, {
+      operationId: "release-hide", hidden: true, expectedRevision: 0,
+    });
+    assert.equal(hiddenResponse.status, 200);
+    const hidden = await hiddenResponse.json();
+    const retiredGroup = await (await request("/v1/conversations", first.accessToken, {
+      operationId: "release-retired-group", kind: "group", name: "发布演练终态", participants: [bot.id],
+    })).json();
+    const dissolvedResponse = await request(`/v1/conversations/${retiredGroup.id}/dissolve`, first.accessToken, {
+      operationId: "release-dissolve", expectedRevision: retiredGroup.revision,
+    });
+    assert.equal(dissolvedResponse.status, 200);
+    const dissolved = await dissolvedResponse.json();
     const bytes = Buffer.alloc(1024 * 1024, 0x71);
     const put = await (await request("/api/device-link/media/presign-put", first.accessToken, {
       size: bytes.length, ext: "txt", contentType: "text/plain",
@@ -477,7 +491,7 @@ try {
     const range = await fetch(get.getUrl, { headers: { Range: "bytes=7-22" } });
     assert.equal(range.status, 206);
     assert.deepEqual(Buffer.from(await range.arrayBuffer()), bytes.subarray(7, 23));
-    cloudArtifacts = { botId: bot.id, guestGrant, groupId: group.id, messageId: message.id, quotedId: quoted.id, quotedContent, planId: plan.id, thread, invite, key: put.key, bytes };
+    cloudArtifacts = { hidden, retiredGroup, dissolved, botId: bot.id, guestGrant, groupId: group.id, messageId: message.id, quotedId: quoted.id, quotedContent, planId: plan.id, thread, invite, key: put.key, bytes };
   }
   const models = await (
     await request("/api/model-access/models?schemaVersion=5", first.accessToken)
@@ -579,6 +593,9 @@ try {
     const disabledPassword = "SYNTHETIC disabled account password";
     secrets.push(disabledPassword);
     const disabledLogin = { username: "synthetic.disabled" };
+    const guestPassword = "SYNTHETIC shared guest password";
+    secrets.push(guestPassword);
+    await lifecycle("account-create", { login: "synthetic.shared", password: guestPassword, displayName: "合成共享访客" });
     const secondary = await lifecycle("account-create", {
       login: disabledLogin.username, password: disabledPassword, displayName: "合成停用身份",
     });
@@ -589,6 +606,9 @@ try {
     running = await start();
     await login("password", disabledPassword, "status-device", { ...disabledLogin, expectedStatus: 401 });
     assert.equal((await request("/api/me", secondaryTokens.accessToken)).status, 401);
+    step = "shared-task-release-entry";
+    const savedSharedTask = await prepareSharedTaskRecovery({ request, login, deviceSocket, fetch,
+      ownerPassword: independentPassword, guestPassword, secrets });
     await stop(running);
     step = "full-cold-backup-restore";
     const key = randomBytes(32).toString("hex");
@@ -617,6 +637,10 @@ try {
     running = await start({ ...env, ...recovered });
     assert.equal((await request("/api/me", restored.accessToken)).status, 401);
     await login("password", disabledPassword, "status-device", { ...disabledLogin, expectedStatus: 401 });
+    step = "shared-task-cold-recovery";
+    await access(path.join(target, "data/device-link/shared-task/shared-tasks.json"));
+    await verifySharedTaskRecovery({ saved: savedSharedTask, request, login, fetch, ownerPassword: independentPassword, guestPassword });
+    step = "group-cold-recovery";
     const recoveredLogin = await login("password", independentPassword);
     assert.equal(recoveredLogin.membership.id, first.membership.id);
     const groupRestored = await (await request(`/v1/conversations/${cloudArtifacts.groupId}/snapshot`, recoveredLogin.accessToken)).json();
@@ -625,6 +649,14 @@ try {
     const recoveredGrant = recoveredMembers.find(member => member.id === cloudArtifacts.botId);
     assert.equal(recoveredGrant.guestAccess, cloudArtifacts.guestGrant.guestAccess);
     assert.equal(recoveredGrant.accessRevision, cloudArtifacts.guestGrant.accessRevision);
+    const restoredList = await (await request("/v1/conversation-list-state", recoveredLogin.accessToken)).json();
+    assert.deepEqual(restoredList.find(row => row.conversationId === cloudArtifacts.groupId), cloudArtifacts.hidden);
+    const retiredSnapshot = await (await request(`/v1/conversations/${cloudArtifacts.retiredGroup.id}/snapshot`, recoveredLogin.accessToken)).json();
+    assert.equal(retiredSnapshot.room.dissolved_at, cloudArtifacts.dissolved.dissolvedAt);
+    const retiredWrite = await request(`/v1/conversations/${cloudArtifacts.retiredGroup.id}/messages`, recoveredLogin.accessToken, {
+      operationId: "release-retired-write", content: [{ type: "text", text: "SYNTHETIC must not resume" }],
+    });
+    assert.equal((await retiredWrite.json()).error.code, "GROUP_DISSOLVED");
     assert.ok(JSON.stringify(groupRestored.messages).includes("SYNTHETIC group snapshot"));
     assert.deepEqual(groupRestored.messages.find(message => message.id === cloudArtifacts.messageId).reactions,
       [{ emoji: '👍', count: 1, me: true }]);
@@ -689,7 +721,7 @@ try {
         "backup-restore",
         "active-shutdown",
         "redaction",
-        ...(cloud ? ["cloud-identity", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "account-disabled-recovery-and-explicit-enable"] : []),
+        ...(cloud ? ["cloud-identity", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
       ],
     }),
   );

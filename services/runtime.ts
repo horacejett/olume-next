@@ -18,6 +18,8 @@ export interface CloudRuntimeOptions {
   config: ReturnType<typeof readConfig>;
   /** 根/A显式提供既有RSA名片材料；缺省不启用分享，不改变登录签名配置。 */
   identityCards?: IdentityCardKey;
+  /** 共享任务独立能力；默认关闭，不随keyring或环境配置自动启用。 */
+  sharedTasks?: boolean;
   gateway: GatewayAdapter;
   /** 由宿主显式提供的仓库外文件；缺省不启用 TURN。 */
   turnConfigurationFile?: string;
@@ -30,7 +32,7 @@ export interface CloudRuntimeOptions {
 }
 
 /** 同一实例锁、身份库与监听端口；模块保持自己的合同和存储边界。 */
-export async function createCloudRuntime({ config, gateway, identityCards, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
+export async function createCloudRuntime({ config, gateway, identityCards, sharedTasks, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
   const turn = readTurnConfiguration(turnConfigurationFile);
   const push = readPushConfiguration(pushConfigurationFile);
   const account = openFileStore(config.dataDirectory, config.storageKey, config);
@@ -50,6 +52,14 @@ export async function createCloudRuntime({ config, gateway, identityCards, turnC
       authenticate, region: config.region, dataDirectory: path.join(config.dataDirectory, 'device-link'),
       isSessionActive: (identity) => sessions.isSessionActiveSync(identity),
       revokeDeviceSessions: createCloudRevokeDeviceSessions(sessions),
+      sharedTasks: sharedTasks ? {
+        assertLocked: account.assertLocked,
+        readSubject: principal => sessions.readIdentityCardProfile(principal).subject,
+        readAccountStatus: identity => {
+          const state = readAuthorization(identity);
+          return state ? { active: state.active, generation: String(state.generation) } : null;
+        },
+      } : undefined,
       providerSharing: cards ? {
         available: cards.ready,
         publicBaseUrl: config.publicUrl,
