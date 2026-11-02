@@ -21,7 +21,6 @@ vi.mock('@/config/env', () => ({ setDeviceLinkApiBaseOverride: vi.fn() }));
 vi.mock('@/debug/mobileDebugLog', () => ({ mobileDebugLog: vi.fn() }));
 
 async function boot(account = 'owner-a') {
-  vi.resetModules();
   const owner = await import('@/auth/authOwnerGeneration');
   const relay = await import('@/device-link/selfHostedRelay');
   const route = await import('@/device-link/selfHostedRelayRouting');
@@ -33,7 +32,11 @@ const relayInput = {
   relayId: 'relay-1', name: 'Synthetic relay', baseUrl: 'https://relay.example.invalid:8443',
   deviceId: 'phone-1', ownerPublicKey: 'A'.repeat(43), credential: 'synthetic-relay-credential', seed: 'B'.repeat(43),
 };
-beforeEach(() => {
+beforeEach(async () => {
+  const owner = await import('@/auth/authOwnerGeneration');
+  const route = await import('@/device-link/selfHostedRelayRouting');
+  owner.invalidateMobileAuthOwnerForSwitch();
+  await route.waitForSelfHostedRelayRoute();
   storage.config.clear(); storage.secrets.clear();
   storage.writeConfig.mockReset().mockImplementation(async (key: string, value: string) => { storage.config.set(key, value); });
   storage.removeConfig.mockReset().mockImplementation(async (key: string) => { storage.config.delete(key); });
@@ -49,6 +52,8 @@ it('同账号重启恢复签名身份；普通配置不含秘密，秘密仅保�
   const config = [...storage.config.values()].join();
   expect(config).not.toContain(relayInput.credential);
   expect(config).not.toContain(relayInput.seed);
+  // reset-modules: 模拟应用重启，重新装载认证与中转模块，验证磁盘恢复而非内存缓存。
+  vi.resetModules();
   const restarted = await boot();
   expect(restarted.route.getActiveSelfHostedRelay()).toMatchObject({ credential: relayInput.credential,
     signing: { deviceId: 'phone-1', seed: relayInput.seed } });
@@ -83,6 +88,8 @@ it('恢复备份时缺本机秘密则保留设置并阻断请求，不能用账�
   const f = await boot();
   await f.relay.saveSelfHostedRelay({ ...relayInput, owner: f.owner.getMobileAuthOwner() });
   storage.secrets.clear();
+  // reset-modules: 模拟应用重启，重新装载认证与中转模块，验证磁盘恢复而非内存缓存。
+  vi.resetModules();
   const restarted = await boot();
   expect(restarted.route.getActiveSelfHostedRelay()).toMatchObject({ credential: null, signing: null });
   expect(restarted.route.selfHostedRelayAuthorizationFor(relayInput.baseUrl)).toEqual({ kind: 'blocked' });
