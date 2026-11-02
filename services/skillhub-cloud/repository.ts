@@ -4,6 +4,10 @@ import { z } from "zod";
 import { openStore, canonical } from "./store.ts";
 import { createSkillObjects } from "./objects.ts";
 import {
+  createSkillStorageBudget,
+  type SkillStorageLimits,
+} from "./storageBudget.ts";
+import {
   inspectSkillPackage,
   skillPackageHash,
   type InspectedSkillPackage,
@@ -30,6 +34,7 @@ import {
 export interface SkillHubRepositoryOptions extends SkillHubIdentityOptions {
   dataDir: string;
   authority: string;
+  storageLimits?: Partial<SkillStorageLimits>;
 }
 
 const initInput = z
@@ -69,6 +74,7 @@ export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
     (value) => validateSkillHubState(value, options.authority, options.region),
   );
   let objects: ReturnType<typeof createSkillObjects>;
+  let budget: ReturnType<typeof createSkillStorageBudget>;
   try {
     objects = createSkillObjects(options.dataDir);
     for (const release of store.read().releases) verifiedObject(release);
@@ -81,6 +87,15 @@ export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
           )
           .map((upload) => upload.id),
       ),
+    );
+    budget = createSkillStorageBudget(
+      store.read().uploads.flatMap((upload) => {
+        const sizeBytes = objects.size(upload.id);
+        return sizeBytes === null
+          ? []
+          : [{ id: upload.id, ownerId: upload.ownerId, sizeBytes }];
+      }),
+      options.storageLimits,
     );
   } catch (error) {
     store.close();
@@ -203,6 +218,16 @@ export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
       const input = initInput.parse(raw);
       const actor = await authenticate(token);
       writableSkill(input.slug, actor);
+      if (!writing.size && !committing.size) {
+        const keep = new Set(
+          store
+            .read()
+            .uploads.filter((row) => row.releaseId || row.expiresAt > now())
+            .map((row) => row.id),
+        );
+        objects.sweep(keep);
+        budget.forgetExcept(keep);
+      }
       const releases = store
         .read()
         .releases.filter((row) => row.slug === input.slug);
@@ -241,6 +266,16 @@ export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
             canonical(row.principal) === canonical(actor.principal),
         );
       if (existing) return { upload: structuredClone(existing), actor };
+      const outstanding = store
+        .read()
+        .uploads.filter((row) => !row.releaseId && row.expiresAt > now());
+      requireSkillHub(
+        outstanding.length < 4096 &&
+          outstanding.filter((row) => row.ownerId === actor.principal.ownerId)
+            .length < 128,
+        429,
+        "RATE_LIMITED",
+      );
       const upload: SkillUpload = {
         id: randomUUID(),
         ownerId: actor.principal.ownerId,
@@ -277,6 +312,7 @@ export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
         409,
         "PUBLISH_BUSY",
       );
+      budget.begin(id, actor.principal.ownerId);
       writing.add(id);
       try {
         return await objects.write(
@@ -288,9 +324,11 @@ export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
           () => {
             writableUpload(id, actor);
           },
+          (sizeBytes) => budget.reserve(id, sizeBytes),
         );
       } finally {
         writing.delete(id);
+        budget.finish(id, objects.size(id));
       }
     });
   }
@@ -310,7 +348,9 @@ export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
         );
       requireSkillHub(upload.expiresAt > now(), 403, "OSS_PUT_EXPIRED");
       requireSkillHub(
-        !writing.has(upload.id) && !committing.has(upload.id),
+        !writing.has(upload.id) &&
+          !committing.has(upload.id) &&
+          committing.size < 2,
         409,
         "PUBLISH_BUSY",
       );

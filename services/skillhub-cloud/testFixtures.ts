@@ -30,7 +30,9 @@ export async function* chunks(buffer: Buffer) {
   yield buffer;
 }
 
-export async function fixture() {
+export async function fixture(
+  overrides: Pick<SkillHubRepositoryOptions, "storageLimits"> = {},
+) {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), "olume-skill-repo-"));
   roots.push(dataDir);
   let clock = 1_700_000_000_000;
@@ -69,6 +71,7 @@ export async function fixture() {
     authority: "https://synthetic.example",
     region: "cn",
     now: () => clock,
+    ...overrides,
     authenticate: async (token) => {
       const principal = principals.get(token);
       if (!principal) throw Error("合成令牌无效");

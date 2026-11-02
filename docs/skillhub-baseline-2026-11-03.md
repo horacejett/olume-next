@@ -126,3 +126,11 @@ code-simplifier 复核：将限额、原始 ZIP 目录核对、逐条流式内�
 - **blocked / not-started**：个人没有团队结果，不构造 team membership；组织身份仍明确不支持。真实 HTTP、签名下载、下载计数、原安装器对云对象互操作、set-visibility/unpublish/delete/PATCH、审核 CLI 与完整备份恢复仍未完成。
 
 独立夹具重构 `ebbe31a30` 先于目录增量提交，仅移动合成身份和临时目录工厂；17 项原事务断言未改且通过。目录增量验证 `pnpm exec vitest run services/skillhub-cloud --maxWorkers=2` **8 文件 / 109 项通过**，`pnpm exec tsc --noEmit` 通过，日志 `skillhub-catalog-{tests,typecheck}.log`。code-simplifier 复核保留一个集中 selectSkill 授权函数和独立 DTO 投影，全部后续入口沿同一 scope 规则；没有为不同接口重复写另一套权限条件。
+
+## HTTP 暴露前的存储预算
+
+`storageBudget.ts` 为当前实例加独立预算（intentional-divergence：公开客户端未提供私有后端配额，不能伪称上游固定值）：默认每会员 2 GiB、总对象 10 GiB、同时上传 2 个，支持可信宿主显式配置。上传的在途字节也计入剩余量；同对象重试仅流式重算 hash，不另写一份临时包。包校验 commit 同时最多 2 个；未完成 init 默认每会员 128、全局 4096，避免只建操作耗尽索引。
+
+冷启动按实际文件大小恢复预算；新 init 在没有对象读写/commit 时回收过期未提交对象和临时文件，已经提交的版本与审核证据保留。总量/会员量耗尽返回原错误映射可识别的 STORAGE_UNAVAILABLE，并保留原对象；并发与操作数门禁返回 RATE_LIMITED。缩小预算不会删除已有对象，但会拒绝新增超额数据。
+
+6 项新增 BDD 覆盖会员/全局/在途配额、重启计费、过期回收、同对象无额外临时空间重试、读取正文前并发拒绝与失败清理。定向 **9 文件 / 115 项通过**，tsc 通过，日志 `skillhub-budget-{tests,typecheck}.log`。code-simplifier 复核：预算只管理对象计量，文件写入与身份/版本事务仍留原模块；没有引入数据库或额外依赖。HTTP 的总请求限流、连接超时与停机中断仍待接线。
