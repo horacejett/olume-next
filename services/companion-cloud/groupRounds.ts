@@ -22,6 +22,12 @@ interface RoundDependencies {
     requester: string,
     bot: string,
   ): Execution["access_mode"] | null;
+  botAuthorizationCurrent(
+    o: Owner,
+    r: GroupRoom,
+    id: string,
+    proof: RequesterAuthorization,
+  ): boolean;
   botAuthorization(
     o: Owner,
     r: GroupRoom,
@@ -58,6 +64,7 @@ export function createGroupRounds({
   bot,
   mode,
   botAuthorization,
+  botAuthorizationCurrent,
   notice,
   singleSpeaker = false,
   releaseDiscussion,
@@ -129,6 +136,13 @@ export function createGroupRounds({
       const member = groupMember(r, id);
       return (
         !round.stoppedBotIds?.includes(id) &&
+        (!round.botOwnerAuthorizations?.[id] ||
+          botAuthorizationCurrent(
+            o,
+            r,
+            id,
+            round.botOwnerAuthorizations[id]!,
+          )) &&
         member.state === "joined" &&
         availableBot(o, r, id) &&
         mode(o, r, source.authorId, id) !== null &&
@@ -143,7 +157,7 @@ export function createGroupRounds({
     });
     if (
       !source.threadRootId &&
-      source.authorId === o.human.id &&
+      source.origin === "user" &&
       round.singleSpeaker &&
       releaseDiscussion?.(o, r, round, eligible)
     )
@@ -164,7 +178,11 @@ export function createGroupRounds({
         access_mode: mode(o, r, source.authorId, botId)!,
         access_revision: groupMember(r, botId).accessRevision,
         ...(groupMember(r, botId).foreignOwner
-          ? { botOwnerAuthorization: botAuthorization(o, r, botId) }
+          ? {
+              botOwnerAuthorization:
+                round.botOwnerAuthorizations?.[botId] ??
+                botAuthorization(o, r, botId),
+            }
           : {}),
         ...(source.origin === "system"
           ? {
@@ -225,15 +243,19 @@ export function createGroupRounds({
       planRows(r).some(planOpen)
     )
       botIds = botIds.slice(0, 1);
-    requireValue(
-      !defer || botIds.every((id) => !groupMember(r, id).foreignOwner),
-      501,
-      "GUEST_PLANS_UNSUPPORTED",
-    );
     const round: GroupRound = {
       id: randomUUID(),
       sourceId: source.id,
       botIds,
+      ...(defer
+        ? {
+            botOwnerAuthorizations: Object.fromEntries(
+              botIds
+                .filter((id) => groupMember(r, id).foreignOwner)
+                .map((id) => [id, botAuthorization(o, r, id)!]),
+            ),
+          }
+        : {}),
       sequential:
         singleSpeaker ||
         sequential ||

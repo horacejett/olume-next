@@ -430,7 +430,7 @@ test.each(["proposed", "running", "waiting"])(
 );
 
 test.each(["stop", "dismiss"])(
-  "Given 新群主不是伙伴主人 When 对共享分工%s Then 可终止而不能开启他人伙伴执行",
+  "Given 新群主不是伙伴主人 When 对共享分工%s Then 可终止但不能修改他人伙伴授权",
   async (action) => {
     const { h, room, guest, bot } = await guestFixture();
     const source = (
@@ -448,18 +448,19 @@ test.each(["stop", "dismiss"])(
     expect(
       (
         await h.call(
-          endpoint,
+          `/conversations/${room}/bot-access`,
           "POST",
           {
             operationId: randomUUID(),
-            action: "start",
-            expectedRevision: created.data.revision,
+            actorId: bot,
+            access: "tools",
+            expectedRevision: 1,
           },
           undefined,
           "two:a",
         )
       ).data.error.code,
-    ).toBe("GUEST_PLANS_UNSUPPORTED");
+    ).toBe("OWNER_REQUIRED");
     expect(
       (
         await h.call(

@@ -129,6 +129,7 @@ export interface GroupMember {
   groupAvatar?: string | null;
 }
 export interface GroupRound {
+  botOwnerAuthorizations?: Record<string, RequesterAuthorization>;
   stoppedBotIds?: string[];
   requesterAuthorization?: RequesterAuthorization;
   id: string;
@@ -147,7 +148,13 @@ export interface RequesterAuthorization {
   generation: number;
   memberRevision: number;
 }
+export interface PlanStepAuthorization {
+  access_mode: Execution["access_mode"];
+  access_revision: number;
+  botOwnerAuthorization?: RequesterAuthorization;
+}
 export interface GroupPlanStep {
+  authorization?: PlanStepAuthorization;
   position: number;
   botId: string;
   botName: string;
@@ -156,6 +163,7 @@ export interface GroupPlanStep {
   resultMessageId: string | null;
 }
 export interface GroupPlan {
+  requesterAuthorization?: RequesterAuthorization;
   id: string;
   revision: number;
   source_message_id: string;
@@ -664,7 +672,7 @@ export function validateState(value: unknown): void {
               }
               requireValue(
                 room.kind === "group" &&
-                  message.authorId === human.id &&
+                  humanIds.has(message.authorId) &&
                   block.namespace === "cindy.plan" &&
                   block.schemaRevision === 1,
               );
@@ -748,18 +756,16 @@ export function validateState(value: unknown): void {
           requesterId: unknown,
           value: unknown,
         ) {
-          if (requesterId === human.id) {
-            requireValue(value === undefined);
-            return;
-          }
+          if (requesterId === human.id && value === undefined) return;
           requireValue(room.kind === "group" && humanIds.has(requesterId));
           const proof = record(value);
           const member = rows(room.members)
             .map(record)
             .find((m) => m.actorId === requesterId)!;
-          const identity = record(
-            record(owners[String(member.foreignOwner)]).human,
-          );
+          const identity =
+            requesterId === human.id
+              ? human
+              : record(record(owners[String(member.foreignOwner)]).human);
           requireValue(
             proof.ownerId === identity.externalId &&
               proof.region === room.region,
@@ -788,6 +794,15 @@ export function validateState(value: unknown): void {
                 (id) => roomActors.has(id) && !humanIds.has(id),
               ),
             );
+            if (round.botOwnerAuthorizations !== undefined)
+              for (const [id, proof] of Object.entries(
+                record(round.botOwnerAuthorizations),
+              )) {
+                requireValue(
+                  rows(round.botIds).includes(id) && botOwners.has(id),
+                );
+                validateRequesterAuthorization(botOwners.get(id)!.id, proof);
+              }
             if (round.stoppedBotIds !== undefined) {
               const stopped = rows(round.stoppedBotIds);
               requireValue(
@@ -818,8 +833,12 @@ export function validateState(value: unknown): void {
             requireValue(
               !plans.has(plan.id) &&
                 messages.get(String(plan.source_message_id))?.authorId ===
-                  human.id &&
-                plan.creator_id === human.id,
+                  plan.creator_id &&
+                humanIds.has(plan.creator_id),
+            );
+            validateRequesterAuthorization(
+              plan.creator_id,
+              plan.requesterAuthorization,
             );
             const source = messages.get(String(plan.source_message_id))!;
             requireValue(
@@ -833,7 +852,7 @@ export function validateState(value: unknown): void {
             );
             requireValue(
               roomActors.has(plan.organizer_id) &&
-                plan.organizer_id !== human.id,
+                !humanIds.has(plan.organizer_id),
             );
             requireValue(
               ["work", "talk"].includes(String(plan.kind)) &&
@@ -857,7 +876,7 @@ export function validateState(value: unknown): void {
               requireValue(
                 step.position === position &&
                   roomActors.has(step.botId) &&
-                  step.botId !== human.id,
+                  !humanIds.has(step.botId),
               );
               string(step.botName);
               string(step.task);
@@ -869,7 +888,37 @@ export function validateState(value: unknown): void {
               const result = messages.get(String(step.resultMessageId));
               requireValue(
                 step.resultMessageId === null ||
-                  (result && result.authorId !== human.id),
+                  (result && !humanIds.has(result.authorId)),
+              );
+            }
+            for (const step of steps) {
+              if (step.authorization === undefined) {
+                requireValue(
+                  plan.creator_id === human.id && !botOwners.has(step.botId),
+                );
+                continue;
+              }
+              const grant = record(step.authorization),
+                botOwner = botOwners.get(step.botId) ?? human;
+              requireValue(
+                plan.creator_id === botOwner.id
+                  ? grant.access_mode === "owner"
+                  : ["chat", "tools"].includes(String(grant.access_mode)),
+              );
+              integer(grant.access_revision, 1);
+              const member = rows(room.members)
+                .map(record)
+                .find((m) => m.actorId === step.botId)!;
+              requireValue(
+                Number(grant.access_revision) <= Number(member.accessRevision),
+              );
+              requireValue(
+                (plan.creator_id === human.id && botOwner.id === human.id) ||
+                  grant.botOwnerAuthorization !== undefined,
+              );
+              validateRequesterAuthorization(
+                botOwner.id,
+                grant.botOwnerAuthorization,
               );
             }
             validatePlanProgress(plan, steps);
@@ -880,7 +929,7 @@ export function validateState(value: unknown): void {
                   const message = messages.get(String(id));
                   return (
                     message !== undefined &&
-                    message.authorId === human.id &&
+                    humanIds.has(message.authorId) &&
                     !rows(message.content).some(
                       (block) =>
                         record(block).type === "card" &&
@@ -916,7 +965,11 @@ export function validateState(value: unknown): void {
             }
             if (block.type === "card" && block.namespace === "cindy.plan") {
               const planId = String(record(block.data).planId);
-              requireValue(plans.has(planId) && !planCards.has(planId));
+              requireValue(
+                plans.has(planId) &&
+                  !planCards.has(planId) &&
+                  message.authorId === plans.get(planId)!.creator_id,
+              );
               planCards.add(planId);
             }
           }
@@ -950,7 +1003,10 @@ export function validateState(value: unknown): void {
             source as unknown as Message,
           );
           const botOwner = botOwners.get(execution.bot_id) ?? human;
-          if (botOwner.id !== human.id)
+          if (
+            botOwner.id !== human.id ||
+            execution.botOwnerAuthorization !== undefined
+          )
             validateRequesterAuthorization(
               botOwner.id,
               execution.botOwnerAuthorization,

@@ -13,12 +13,27 @@ import type {
   GroupRound,
   Message,
   Owner,
+  RequesterAuthorization,
+  PlanStepAuthorization,
 } from "./state.ts";
-import { groupMember, ownedActor, requireGroupManager } from "./groups.ts";
+import { groupMember, requireGroupManager } from "./groups.ts";
+import { requestExecutionStop } from "./executionState.ts";
+import { stepAuthorization } from "./planAuthorization.ts";
 import { object, requireValue, text } from "./store.ts";
 import { hasControlCard } from "./quotes.ts";
 
 interface Dependencies {
+  actor(o: Owner, r: GroupRoom, id: string): Actor;
+  creator(o: Owner, r: GroupRoom, id: string): RequesterAuthorization;
+  step(
+    o: Owner,
+    r: GroupRoom,
+    creator: string,
+    id: string,
+  ): PlanStepAuthorization;
+  creatorCurrent(o: Owner, r: GroupRoom, plan: GroupPlan): boolean;
+  creatorRevoked(o: Owner, r: GroupRoom, plan: GroupPlan): boolean;
+  executionRevoked(o: Owner, r: GroupRoom, e: Execution): boolean;
   now(): number;
   notice(
     o: Owner,
@@ -46,7 +61,17 @@ export function getPlan(r: GroupRoom, id: string) {
 export function authorizePlan(r: GroupRoom, a: Actor, plan: GroupPlan) {
   if (plan.creator_id !== a.id) requireGroupManager(r, a);
 }
-export function createPlans({ now, notice, append }: Dependencies) {
+export function createPlans({
+  now,
+  notice,
+  append,
+  actor,
+  creator,
+  step: authorizeStep,
+  creatorCurrent,
+  creatorRevoked,
+  executionRevoked,
+}: Dependencies) {
   const date = () => new Date(now()).toISOString();
   const active = (e: Execution) =>
     e.status === "queued" || e.status === "running";
@@ -62,15 +87,32 @@ export function createPlans({ now, notice, append }: Dependencies) {
       botId: e.bot_id,
     });
   }
+  function requireCreatorIntent(
+    o: Owner,
+    r: GroupRoom,
+    a: Actor,
+    plan: GroupPlan,
+  ) {
+    if (!plan.requesterAuthorization) {
+      requireValue(
+        a.id === plan.creator_id,
+        409,
+        "PLAN_AUTHORIZATION_REQUIRED",
+      );
+      plan.requesterAuthorization = creator(o, r, plan.creator_id);
+    }
+    requireValue(creatorCurrent(o, r, plan), 409, "PLAN_AUTHORIZATION_REVOKED");
+  }
   function available(o: Owner, r: GroupRoom, botId: string) {
     if (groupMember(r, botId).state !== "joined") return false;
-    const bot = ownedActor(o, botId);
+    const bot = actor(o, r, botId);
     return !bot.disabled && Boolean(bot.homeDeviceId);
   }
   function accessLost(o: Owner, r: GroupRoom, e: Execution) {
     return (
       !available(o, r, e.bot_id) ||
-      groupMember(r, e.bot_id).accessRevision !== e.access_revision
+      groupMember(r, e.bot_id).accessRevision !== e.access_revision ||
+      executionRevoked(o, r, e)
     );
   }
   function appendPlanCard(
@@ -117,15 +159,21 @@ export function createPlans({ now, notice, append }: Dependencies) {
       context_seq: r.messages.at(-1)?.seq ?? source.seq,
       epoch: 0,
       status: "queued",
-      access_mode: "owner",
-      access_revision: groupMember(r, step.botId).accessRevision,
+      ...stepAuthorization(o, r, plan, step),
+      ...(plan.requesterAuthorization
+        ? { requesterAuthorization: plan.requesterAuthorization }
+        : {}),
       leaseUntil: 0,
       created_at: date(),
       updated_at: date(),
       plan_id: plan.id,
       plan_step: position,
     };
-    if (!available(o, r, step.botId)) {
+    if (
+      !available(o, r, step.botId) ||
+      executionRevoked(o, r, e) ||
+      creatorRevoked(o, r, plan)
+    ) {
       e.status = "failed";
       e.failure_code = "RUNTIME_ERROR";
       step.status = "failed";
@@ -193,7 +241,7 @@ export function createPlans({ now, notice, append }: Dependencies) {
       409,
       "PLAN_OPEN",
     );
-    const organizer = ownedActor(o, text(b.organizerId));
+    const organizer = actor(o, r, text(b.organizerId));
     requireValue(
       organizer.kind === "bot" &&
         !organizer.disabled &&
@@ -209,7 +257,7 @@ export function createPlans({ now, notice, append }: Dependencies) {
       requireValue(
         Object.keys(draft).every((key) => ["botId", "task"].includes(key)),
       );
-      const bot = ownedActor(o, text(draft.botId));
+      const bot = actor(o, r, text(draft.botId));
       requireValue(
         bot.kind === "bot" &&
           !bot.disabled &&
@@ -223,6 +271,7 @@ export function createPlans({ now, notice, append }: Dependencies) {
         position,
         botId: bot.id,
         botName: bot.name,
+        authorization: authorizeStep(o, r, a.id, bot.id),
         task,
         status: "pending" as const,
         resultMessageId: null,
@@ -235,6 +284,7 @@ export function createPlans({ now, notice, append }: Dependencies) {
       request_text: text(b.request, 8000),
       organizer_id: organizer.id,
       creator_id: a.id,
+      requesterAuthorization: creator(o, r, a.id),
       status: "proposed",
       current_step: null,
       steps,
@@ -267,12 +317,14 @@ export function createPlans({ now, notice, append }: Dependencies) {
         .join("\n"),
       organizer_id: botIds[0]!,
       creator_id: source.authorId,
+      requesterAuthorization: creator(o, r, source.authorId),
       status: "proposed",
       current_step: null,
       steps: botIds.map((botId, position) => ({
         position,
         botId,
-        botName: ownedActor(o, botId).name,
+        botName: actor(o, r, botId).name,
+        authorization: authorizeStep(o, r, source.authorId, botId),
         task: "",
         status: "pending",
         resultMessageId: null,
@@ -284,7 +336,7 @@ export function createPlans({ now, notice, append }: Dependencies) {
     };
     (r.plans ??= []).push(plan);
     round.cancelled = true;
-    appendPlanCard(o, r, o.human, plan);
+    appendPlanCard(o, r, actor(o, r, source.authorId), plan);
     begin(o, r, plan, 0);
     notice(o, r, "plan.created", plan.id, { status: plan.status });
     return true;
@@ -327,6 +379,7 @@ export function createPlans({ now, notice, append }: Dependencies) {
       stop(o, r, plan, "dismissed");
       return plan;
     }
+    requireCreatorIntent(o, r, a, plan);
     if (action === "start") {
       requireValue(plan.status === "proposed", 409, "PLAN_CLOSED");
       begin(o, r, plan, 0);
@@ -375,7 +428,7 @@ export function createPlans({ now, notice, append }: Dependencies) {
           409,
           "PLAN_CLOSED",
         );
-        const bot = ownedActor(o, text(b.botId));
+        const bot = actor(o, r, text(b.botId));
         requireValue(
           bot.kind === "bot" &&
             !bot.disabled &&
@@ -383,6 +436,12 @@ export function createPlans({ now, notice, append }: Dependencies) {
           403,
           "MEMBER_UNAVAILABLE",
         );
+        requireValue(
+          plan.requesterAuthorization || !groupMember(r, bot.id).foreignOwner,
+          409,
+          "PLAN_AUTHORIZATION_REQUIRED",
+        );
+        step.authorization = authorizeStep(o, r, plan.creator_id, bot.id);
         step.botId = bot.id;
         step.botName = bot.name;
       }
@@ -406,6 +465,7 @@ export function createPlans({ now, notice, append }: Dependencies) {
       409,
       "PLAN_CLOSED",
     );
+    requireCreatorIntent(o, r, a, plan);
     const message = append(o, r, a, blocks, date());
     plan.note_message_ids.push(message.id);
     if (plan.status === "waiting") begin(o, r, plan, plan.current_step!, true);
@@ -454,13 +514,23 @@ export function createPlans({ now, notice, append }: Dependencies) {
     }
     changed(o, r, plan);
   }
+  function stopStep(o: Owner, r: GroupRoom, e: Execution) {
+    requestExecutionStop(e);
+    executionChanged(o, r, e);
+    if (e.status === "cancelled") finish(o, r, e);
+  }
   function needsMaintenance(o: Owner, r: GroupRoom) {
-    return r.executions.some(
-      (e) =>
-        e.plan_id &&
-        active(e) &&
-        (accessLost(o, r, e) ||
-          (e.status === "running" && e.leaseUntil <= now())),
+    return (
+      planRows(r).some(
+        (plan) => planOpen(plan) && creatorRevoked(o, r, plan),
+      ) ||
+      r.executions.some(
+        (e) =>
+          e.plan_id &&
+          active(e) &&
+          (accessLost(o, r, e) ||
+            (e.status === "running" && e.leaseUntil <= now())),
+      )
     );
   }
   function maintain(o: Owner, r: GroupRoom) {
@@ -468,6 +538,8 @@ export function createPlans({ now, notice, append }: Dependencies) {
       for (const plan of planRows(r)) stop(o, r, plan);
       return;
     }
+    for (const plan of planRows(r))
+      if (planOpen(plan) && creatorRevoked(o, r, plan)) stop(o, r, plan);
     for (const e of r.executions)
       if (e.plan_id && active(e)) {
         const lost = accessLost(o, r, e);
@@ -483,6 +555,7 @@ export function createPlans({ now, notice, append }: Dependencies) {
   return {
     create,
     discussion,
+    stopStep,
     act,
     addNote,
     stop,

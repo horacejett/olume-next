@@ -32,3 +32,8 @@
 固定同一v0.1.121 / 727afb1ad6902176e2ec55254154b900c489a998，Apache-2.0。
 `verify-upstream-external-companions.ts`从Git tree提取chatServer完整manage、managementActor、setMembers、stopRound，构建完整手机chatServerClient/Subscription；复用verify-upstream-guest的完整执行授权及工具授权消费者，均通过真实HTTP。最小宿主不执行分工/真实引擎/SQLite；这些边界明确保留。服务按public contract改造JSON身份、执行与撤权，非私有后端direct-port。
 源码映射与回退见 `docs/companion-external-companions-2026-11-03.md`；原additive测试场景chatServer.test.ts:501–511和普通成员invite不代演合同已重放。群主/主人在群约束来源docs/dev-rules/protocol-compatibility.md:37–47，停止范围来源chatServer.ts:3102–3142及bot-group-chat §4/§10。
+
+## 2026-11-03 跨主人讨论与分工
+
+固定同一makecindy/cindy v0.1.121 / 727afb1ad6902176e2ec55254154b900c489a998，Apache-2.0。
+`verify-upstream-shared-plans.ts`从固定Git tree提取chatServer完整managementActor、planView、actPlan、openWrittenPlan、claim、updateExecution及runExecution内完整laneSetup异步块，并打包完整手机chatServerClient。原函数体保持；最小宿主注入合成目录/内存元数据，不能当作原生引擎验收。复用verify-upstream-plans的原botGroupsTx/botGroupDivision测试与verify-upstream-guest的完整实时执行授权和工具授权验证器，实际计划租约走真实HTTP。后端计划状态、授权快照和JSON存储属于公开合同adapted-port；映射/限制/回退见docs/companion-shared-plans-2026-11-03.md。

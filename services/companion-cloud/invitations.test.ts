@@ -520,7 +520,7 @@ test("Given 主人正在执行 When 访客发言/点名/停止/分工 Then 不�
         "two:a",
       )
     ).data.error.code,
-  ).toBe("GUEST_PLANS_UNSUPPORTED");
+  ).toBe("INVALID_PLAN_SOURCE");
   expect(
     (
       await h.call(
