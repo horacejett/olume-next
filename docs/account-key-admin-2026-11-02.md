@@ -2,7 +2,7 @@
 
 本候选在 `2f58581b7784acccfbb3cbbeab52d2aecce43442` 的固定账户 wrapper 上只增加 `identity-key-init`、`identity-key-check`、`identity-key-rotate`。保持 `(olume)` 执行身份、固定 Node/配置/current、停机及 V5 检查，复用 B 的 CLI 和原账户实例锁。没有更改账户/密钥算法、cloud.env、根工作树、共享运维 helper、已上传 TURN 候选或真实主机。
 
-**这是管理入口候选，未安装、未初始化实际密钥。** 目前精确 0.1.13 发布物不包含 identity-keys.mjs；四个账户命令继续可用，三个密钥命令在执行子进程前拒绝。新版业务发布物必须先由总控提交、构建并以 `sourceDirty=false` 验收，不能通过改 manifest 把合成测试副本当成发布物。
+**这是管理入口候选，未安装、未初始化实际密钥。** 精确 0.1.13 发布物不包含 identity-keys.mjs；四个账户命令继续可用，三个密钥命令在执行子进程前拒绝。随后已补验总控 clean 0.1.14 发布物：完整 manifest、实际入口门禁和真实名片 CLI 通过，详见末节；这仍不代表服务器安装或真实初始化。不能通过改 manifest 把合成测试副本当成发布物。
 
 ## 固定源码与行为映射
 
@@ -38,13 +38,14 @@ sudo -n -u olume /usr/local/libexec/olume-account-admin identity-key-rotate < /d
 
 ## 精确候选、首次安装与回退
 
-为避免改动已上传的 TURN 文件，使用全新、独立暂存目录。总控先准备两个精确文件到 `/home/olume-admin/account-key-admin-candidate-20261102/`，统一安排控制台安装；本专项没有上传它们。当前脚本仅供 wrapper/规则均不存在、业务 current 仍为精确 0.1.13 的首次安装。若总控已切换新版 current 或已安装旧 wrapper，应停止并重制有对应前后哈希的安装候选，不放宽检查或盲改版本参数。
+为避免改动已上传的 TURN 文件，使用全新、独立暂存目录。总控先准备两个精确文件到 `/home/olume-admin/account-key-admin-candidate-20261102/`，统一安排控制台安装；本专项没有上传它们。当前脚本仅供 wrapper/规则均不存在、业务 current 为下列两个精确已验产物之一的首次安装。若已切换其他 current 或已安装旧 wrapper，应停止并重制有对应前后哈希的安装候选，不放宽检查或盲改版本参数。候选 wrapper/sudoers 哈希未随补验改变。
 
 | 暂存文件 | SHA-256 |
 | --- | --- |
 | wrapper.py（`deploy/alicloud/olume-account-admin.py`） | `31cb7e62ced870031c168fb55990b892ec3a66553d1a96562d678d1a7f374207` |
 | sudoers（`deploy/alicloud/olume-account-admin.sudoers.example`） | `55182c35d22805687ba4c66f1f2f8c628acb329c9fdbeb2082c6dd2266f80d21` |
 | 已核验 0.1.13 的 release.json | `62599c95bc7f24eb12016a9673de78d2822d529ade56bad81f1ffbc4a1c16de2` |
+| 已核验 0.1.14 的 release.json | `77235595941d64c2e13288e2330b2e492ea8b483a33bd2e3b427aa50b4470451` |
 
 以下由维护者 root 控制台一次执行，不恢复 olume-admin 的宽 sudo，不运行任何账户或密钥操作，也不自动停止/启动服务。文件先复制到新建 root 私有目录再核对 SHA，避免用户可写暂存文件在校验后被替换；sudoers 最后启用。
 
@@ -60,8 +61,15 @@ sudo -n -u olume /usr/local/libexec/olume-account-admin identity-key-rotate < /d
   for target in /usr/local/libexec/olume-account-admin /etc/sudoers.d/olume-account-admin /etc/sudoers.d/.olume-account-admin.new; do
     test ! -e "$target" && test ! -L "$target"
   done
-  test "$(readlink -f /opt/olume-cloud/current)" = /opt/olume-cloud/releases/0.1.13-fd6e5e210
-  printf '%s\n' '62599c95bc7f24eb12016a9673de78d2822d529ade56bad81f1ffbc4a1c16de2  /opt/olume-cloud/releases/0.1.13-fd6e5e210/release.json' | sha256sum -c -
+  account_release=$(readlink -f /opt/olume-cloud/current)
+  case "$account_release" in
+    /opt/olume-cloud/releases/0.1.13-fd6e5e210)
+      account_manifest=62599c95bc7f24eb12016a9673de78d2822d529ade56bad81f1ffbc4a1c16de2 ;;
+    /opt/olume-cloud/releases/0.1.14-08ec661e4)
+      account_manifest=77235595941d64c2e13288e2330b2e492ea8b483a33bd2e3b427aa50b4470451 ;;
+    *) exit 1 ;;
+  esac
+  printf '%s  %s/release.json\n' "$account_manifest" "$account_release" | sha256sum -c -
   /usr/sbin/visudo -c
   install -d -o root -g root -m 0700 "$account_stage"
   install -o root -g root -m 0600 /home/olume-admin/account-key-admin-candidate-20261102/wrapper.py "$account_stage/wrapper.py"
@@ -128,4 +136,17 @@ git diff --check
 
 code-simplifier 复核限定 wrapper 与测试：复用原预检/固定子进程函数，密钥操作用明确三项映射、独立结果白名单；发布物验证用两组固定入口，无通用脚本执行器、重复锁实现或新依赖。根版本、README、AGENTS、CHANGELOG 由总控串行维护。
 
-尚未验证：新 clean 云发布物完整门禁与真实 Ubuntu 安装、sudo 实际生效/输入日志、systemd 元数据、真实名片初始化/轮换、线上 JWKS/客户端和灾备恢复。新 clean 发布物生成后应使用 `OLUME_IDENTITY_TEST_RELEASE=<该发布物绝对路径>` 复跑真实 CLI 项及当前发布物哈希门禁；不得把本地 dirty 整合测试报告成上线验收。Windows 不支持此 Linux 运维 wrapper，Linux 实际运行仍待总控。
+尚未验证：真实 Ubuntu 安装、sudo 实际生效/输入日志、systemd 元数据、真实名片初始化/轮换、线上 JWKS/客户端和灾备恢复。后续其他 clean 发布物仍应使用 `OLUME_IDENTITY_TEST_RELEASE=<该发布物绝对路径>` 复跑真实 CLI 项及当前发布物哈希门禁；不得把本地 dirty 整合测试报告成上线验收。Windows 不支持此 Linux 运维 wrapper，Linux 实际运行仍待总控。
+
+## 后续 clean 0.1.14 补验
+
+总控产物 `/private/tmp/olume-cloud-0.1.14-08ec661e4` 固定为 `0.1.14 / 08ec661e4ba58fbe22f6855f3a2ac68a8323f84d`、`sourceDirty=false`。逐项核对整个 manifest 的 SHA 全部相符；manifest SHA 为 `77235595941d64c2e13288e2330b2e492ea8b483a33bd2e3b427aa50b4470451`，密钥 bundle 与上节整合测试的 SHA 完全一致。
+
+```sh
+PATH="/Users/horacejett/.cache/olume-next-tools/bin:/opt/homebrew/bin:$PATH" \
+  OLUME_IDENTITY_TEST_RELEASE=/private/tmp/olume-cloud-0.1.14-08ec661e4 \
+  python3 -I -B deploy/alicloud/test_olume_account_admin.py \
+  AdminTests.test_real_key_cli_init_check_rotate_recovery_and_account_config_unchanged
+```
+
+真实 Node CLI 单项通过（无跳过）。本次使用干净发布物，在合成安装布局内真实经过 `current_release(identity_keys=True)` 对四个入口/bundle 的摘要检查；随后完成初始化、幂等、检查、轮换、锁/损坏密文拒绝及 state/env 不变验证。UID/主机所有权与 systemd 仍模拟，未接入服务器。首次安装步骤的 current 白名单已精确增加这一个发布路径及其 manifest SHA；两个候选文件和回退哈希保持不变，没有更改任何已上传 TURN 文件。
