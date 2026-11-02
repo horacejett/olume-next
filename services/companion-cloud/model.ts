@@ -310,9 +310,10 @@ export function createModel(
     const blocks: Block[] = value.map((v) => {
       const b = object(v);
       if (b.type === "card") {
-        const caller = owner(store.read(), ctx.principal);
+        const state = store.read();
+        const caller = owner(state, ctx.principal);
         const host = roomOwner(
-          store.read(),
+          state,
           ctx.principal,
           actor(caller, ctx.actorId),
           roomId,
