@@ -18,9 +18,11 @@ import {
   grant,
 } from "./guestTestHarness.ts";
 type H = Awaited<ReturnType<typeof harness>>;
-const executions = async (h: H, room: string) =>
-  (await h.call(`/conversations/${room}/executions`))
-    .data as unknown as Execution[];
+const ordinaryExecutions = async (h: H, room: string) =>
+  (
+    (await h.call(`/conversations/${room}/executions`))
+      .data as unknown as Execution[]
+  ).filter((e) => !e.trigger);
 
 test("Given 新群与访客 When 默认chat和所有者分别发言 Then 模式由真实身份决定且不泄露账户证明", async () => {
   const f = await guestFixture();
@@ -118,10 +120,9 @@ test("Given tools运行与排队请求 When 改none再tools并重启 Then 旧运
   const restarted = await harness(f.h.root);
   expect((await guestClaim(restarted, f.bot, operation)).status).toBe(409);
   expect((await guestClaim(restarted, f.bot)).data.execution).toBeNull();
-  expect((await executions(restarted, f.room)).map((e) => e.status)).toEqual([
-    "cancelled",
-    "cancelled",
-  ]);
+  expect(
+    (await ordinaryExecutions(restarted, f.room)).map((e) => e.status),
+  ).toEqual(["cancelled", "cancelled"]);
   await guestPost(restarted, f.room, f.bot);
   expect((await guestClaim(restarted, f.bot)).data.execution).toMatchObject({
     access_mode: "tools",
@@ -153,7 +154,7 @@ test("Given 访客离群又入群 When 旧请求未被轮询 Then 成员代次�
       )
     ).status,
   ).toBe(200);
-  const old = await executions(f.h, f.room);
+  const old = await ordinaryExecutions(f.h, f.room);
   expect(old[0]?.status).toBe("cancelled");
   expect((await guestClaim(f.h, f.bot)).data.execution).toMatchObject({
     requester_id: f.human,
@@ -176,7 +177,7 @@ test("Given 发起账户停用再恢复且期间无请求 When 重启领取或�
   const h = await harness(f.h.root, options);
   expect((await guestFinish(h, old, "heartbeat")).status).toBe(409);
   expect((await guestClaim(h, f.bot)).data.execution).toBeNull();
-  expect((await executions(h, f.room)).map((e) => e.status)).toEqual([
+  expect((await ordinaryExecutions(h, f.room)).map((e) => e.status)).toEqual([
     "cancelled",
     "cancelled",
   ]);
@@ -234,14 +235,17 @@ test("Given 持久访客执行 When 篡改owner模式/请求者/账户证明/授
   ) as State;
   for (const mutate of [
     (r: GroupRoom) => {
-      r.executions[0]!.access_mode = "owner";
+      r.executions.find((e) => !e.trigger)!.access_mode = "owner";
     },
     (r: GroupRoom) => {
-      r.executions[0]!.requester_id = f.human;
+      r.executions.find((e) => !e.trigger)!.requester_id = f.human;
     },
     (r: GroupRoom) => {
       (
-        r.executions[0] as unknown as Record<string, unknown>
+        r.executions.find((e) => !e.trigger) as unknown as Record<
+          string,
+          unknown
+        >
       ).requesterAuthorization = {
         ownerId: "one",
         region: "cn",
@@ -279,7 +283,7 @@ test("Given 账户查询不可用或丢失 When 排队领取与主人撤权 Then
   unavailable = true;
   expect((await guestClaim(f.h, f.bot)).status).toBe(503);
   expect((await grant(f.h, f.room, f.bot, "none", 1)).status).toBe(200);
-  expect((await executions(f.h, f.room))[0]?.status).toBe("cancelled");
+  expect((await ordinaryExecutions(f.h, f.room))[0]?.status).toBe("cancelled");
   unavailable = false;
   await grant(f.h, f.room, f.bot, "tools", 2);
   await guestPost(f.h, f.room, f.bot);

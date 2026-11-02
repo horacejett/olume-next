@@ -168,7 +168,7 @@ export function joinInvitation(
 ) {
   requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
   let member = r.members.find((m) => m.actorId === a.id);
-  if (member?.state === "joined") return;
+  if (member?.state === "joined") return false;
   requireValue(
     r.members.filter((m) => m.state === "joined").length < 7,
     409,
@@ -190,6 +190,7 @@ export function joinInvitation(
   member.accessRevision++;
   invite.usedBy ??= a.id;
   r.revision++;
+  return true;
 }
 export function inviteBody(b: Record<string, unknown>, fields: string[]) {
   requireValue(Object.keys(b).every((key) => fields.includes(key)));

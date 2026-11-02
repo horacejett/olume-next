@@ -57,6 +57,7 @@ import {
   type ReadAccountAuthorization,
 } from "./invitationAccount.ts";
 import { changeGuestAccess, createGuestAuthorization } from "./guestAccess.ts";
+import { validateJoinedExecution } from "./memberJoined.ts";
 export interface Context {
   principal: CloudPrincipal;
   actorId?: string;
@@ -101,7 +102,12 @@ const publicExecution = ({
   output_message_id: e.output_message_id ?? null,
 });
 function publicMessage(stored: Message, actorId: string, room?: Room) {
-  const { sourceId: _source, reactionActors: _reactors, ...message } = stored;
+  const {
+    sourceId: _source,
+    admissionRevision: _admission,
+    reactionActors: _reactors,
+    ...message
+  } = stored;
   const reactions = reactionSummary(stored, actorId);
   const replyCount =
     room?.kind === "group" && !stored.threadRootId
@@ -396,8 +402,11 @@ export function createModel(
     author: Actor,
     blocks: Block[],
     date: string,
-    sourceId?: string,
-    threadRootId: string | null = null,
+    {
+      sourceId,
+      threadRootId = null,
+      system,
+    }: { sourceId?: string; threadRootId?: string | null; system?: true } = {},
   ): Message {
     const m: Message = {
       id: randomUUID(),
@@ -408,12 +417,24 @@ export function createModel(
       createdAt: date,
       deleted: false,
       threadRootId,
-      origin: sourceId ? "import" : author.kind === "bot" ? "bot" : "user",
+      origin: system
+        ? "system"
+        : sourceId
+          ? "import"
+          : author.kind === "bot"
+            ? "bot"
+            : "user",
       ...(sourceId ? { sourceId } : {}),
     };
     r.messages.push(m);
     r.updated_at = new Date(now()).toISOString();
-    notice(o, r, "message.created", m.id, {});
+    notice(
+      o,
+      r,
+      system ? "message.system.created" : "message.created",
+      m.id,
+      {},
+    );
     if (threadRootId) notice(o, r, "message.updated", threadRootId, {});
     return m;
   }
@@ -883,6 +904,11 @@ export function createModel(
             ) {
               const target = r.messages.find((m) => m.id === parts[3]);
               requireValue(target && !target.deleted, 404, "MESSAGE_NOT_FOUND");
+              requireValue(
+                target.origin !== "system",
+                400,
+                "INVALID_REACTION_TARGET",
+              );
               if (setReaction(target, a.id, b))
                 notice(o, r, "reaction.changed", target.id, {
                   emoji: b.emoji,
@@ -1091,8 +1117,7 @@ export function createModel(
                   a,
                   blocks,
                   new Date(now()).toISOString(),
-                  undefined,
-                  rootId,
+                  { threadRootId: rootId },
                 );
                 m.mentions = [...new Set(mentions as string[])];
                 groupRounds.start(o, r, m, m.mentions, false, {
@@ -1132,15 +1157,9 @@ export function createModel(
                 (unaddressed || addressed)
               )
                 plans.stop(o, r, open);
-              const m = append(
-                o,
-                r,
-                a,
-                blocks,
-                new Date(now()).toISOString(),
-                undefined,
-                rootId,
-              );
+              const m = append(o, r, a, blocks, new Date(now()).toISOString(), {
+                threadRootId: rootId,
+              });
               m.mentions = [...new Set(mentions as string[])];
               groupRounds.start(o, r, m, m.mentions, b.deferExecution === true);
               return publicMessage(m, a.id);
@@ -1158,6 +1177,11 @@ export function createModel(
                 "PERMISSION_DENIED",
               );
               if (parts[4] === "continue") {
+                requireValue(
+                  source.origin === "user",
+                  400,
+                  "INVALID_EXECUTION_TRIGGER",
+                );
                 requireValue(a.id === o.human.id, 403, "GUEST_ACCESS_DENIED");
                 requireValue(
                   source.threadRootId || !planRows(r).some(planOpen),
@@ -1272,7 +1296,7 @@ export function createModel(
                 );
                 continue;
               }
-              append(o, r, author, blocks, date, source);
+              append(o, r, author, blocks, date, { sourceId: source });
               imported++;
             }
             return { imported };
@@ -1378,6 +1402,10 @@ export function createModel(
           home(actor(o, e.bot_id), ctx.principal);
           requireValue(a.id === e.bot_id, 403, "PERMISSION_DENIED");
           requireValue(parts.length === 4, 501, "UNSUPPORTED_CAPABILITY");
+          validateJoinedExecution(
+            e,
+            r.messages.find((m) => m.id === e.source_message_id)!,
+          );
           if (r.kind === "group")
             requireValue(
               guestAuthorization.executionCurrent(o, r, e) && !r.archived,
@@ -1446,8 +1474,7 @@ export function createModel(
                       a,
                       content(b.content, ctx, r.id, threadRootId),
                       new Date(now()).toISOString(),
-                      undefined,
-                      threadRootId,
+                      { threadRootId },
                     )
                   : undefined;
                 if (reply) e.output_message_id = reply.id;
@@ -1492,6 +1519,9 @@ export function createModel(
       "DIRECT_ROOM_VERSION_REQUIRED",
     );
     text(b.executorId);
+    requireValue(
+      b.memberJoinedVersion === undefined || b.memberJoinedVersion === 1,
+    );
     const operation = text(b.operationId, 240);
     const receiptKey = hash(`${a.id}\0${route}\0${operation}`);
     function candidates(o: Owner, a: Actor) {
@@ -1504,7 +1534,12 @@ export function createModel(
         .flatMap((r) =>
           r.executions
             .filter(
-              (e) => e.bot_id === a.id && (!e.plan_id || b.planVersion === 1),
+              (e) =>
+                e.bot_id === a.id &&
+                (!e.plan_id || b.planVersion === 1) &&
+                (!e.trigger ||
+                  b.memberJoinedVersion === 1 ||
+                  e.status !== "queued"),
             )
             .map((e, position) => ({
               r,
@@ -1600,6 +1635,7 @@ export function createModel(
           const { r, e } = found;
           if (
             r.kind === "group" &&
+            !e.trigger &&
             (e.plan_id ||
               r.rounds.find((item) => item.id === e.roundId)?.sequential)
           )
@@ -1746,7 +1782,34 @@ export function createModel(
           route,
           { ...b, token: invite.tokenHash },
           () => {
-            joinInvitation(r, invite, a, ctx.principal);
+            const joined = joinInvitation(r, invite, a, ctx.principal);
+            if (joined) {
+              const proof = guestAuthorization.capture(state, o, r, a.id);
+              const source = append(
+                o,
+                r,
+                a,
+                [
+                  {
+                    type: "card",
+                    namespace: "cindy.membership",
+                    schemaRevision: 1,
+                    fallback: `${a.name} 加入了群聊`,
+                    data: {
+                      type: "member.joined",
+                      actorId: a.id,
+                      displayName: a.name,
+                    },
+                  },
+                ],
+                new Date(now()).toISOString(),
+                { system: true },
+              );
+              source.admissionRevision = groupMember(r, a.id).accessRevision;
+              groupRounds.start(o, r, source, [], false, {
+                requesterAuthorization: proof,
+              });
+            }
             notice(o, r, "membership.changed", a.id, {});
             return { groupId: r.id };
           },

@@ -169,7 +169,9 @@ test("Given 群链接 When 预览、显式加入和重启 Then 不提前授权�
     expect.objectContaining({
       authorId: guest,
       author: { kind: "human", name: "OLUME" },
+      origin: "user",
     }),
+    expect.objectContaining({ authorId: guest, origin: "system" }),
   ]);
   expect(
     (

@@ -8,6 +8,7 @@ import type {
   RequesterAuthorization,
 } from "./state.ts";
 import { guestMode } from "./guestAccess.ts";
+import { joinedTrigger } from "./memberJoined.ts";
 import { planOpen, planRows } from "./plans.ts";
 import { groupMember } from "./groups.ts";
 import { requireValue } from "./store.ts";
@@ -124,6 +125,12 @@ export function createGroupRounds({
         status: "queued",
         access_mode: guestMode(o, r, source.authorId, botId)!,
         access_revision: groupMember(r, botId).accessRevision,
+        ...(source.origin === "system"
+          ? {
+              trigger_type: "member.joined" as const,
+              trigger: joinedTrigger(source),
+            }
+          : {}),
         ...(round.requesterAuthorization
           ? { requesterAuthorization: round.requesterAuthorization }
           : {}),
@@ -169,9 +176,14 @@ export function createGroupRounds({
       "GUEST_ACCESS_DENIED",
     );
     const recipients = mentions.filter((id) => bots.includes(id));
-    let botIds = r.response_mode === "all" ? bots : [];
+    let botIds =
+      source.origin === "system" || r.response_mode === "all" ? bots : [];
     if (mentions.length) botIds = [...new Set(recipients)];
-    else if (singleSpeaker && planRows(r).some(planOpen))
+    else if (
+      source.origin !== "system" &&
+      singleSpeaker &&
+      planRows(r).some(planOpen)
+    )
       botIds = botIds.slice(0, 1);
     const round: GroupRound = {
       id: randomUUID(),
@@ -295,7 +307,7 @@ export function createGroupRounds({
   ) {
     const round = r.rounds.find((item) => item.id === e.roundId)!;
     e.delivered = delivered;
-    e.continueDiscussion = continueDiscussion;
+    e.continueDiscussion = !e.trigger && continueDiscussion;
     if (delivered) round.replies++;
     maintain(o, r);
   }

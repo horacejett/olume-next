@@ -94,6 +94,9 @@ async function message(
 test("Given 两账户真人 When 添加/取消/重放 Then 聚合me按当前读者且不触发执行", async () => {
   const h = await harness();
   const f = await fixture(h);
+  const initialExecutions = (
+    await h.call(`/conversations/${f.room}/executions`)
+  ).data;
   const operation = randomUUID();
   expect((await react(h, f.route, true, "one:a", "👍", operation)).status).toBe(
     200,
@@ -136,7 +139,7 @@ test("Given 两账户真人 When 添加/取消/重放 Then 聚合me按当前读�
     createdAt: f.message.createdAt,
   });
   expect((await h.call(`/conversations/${f.room}/executions`)).data).toEqual(
-    [],
+    initialExecutions,
   );
   const file = path.join(h.root, "state.json");
   const before = await stat(file);

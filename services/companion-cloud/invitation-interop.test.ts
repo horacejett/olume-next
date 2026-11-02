@@ -171,7 +171,8 @@ test.skipIf(!source)(
     });
     expect(sent.id).toBeTruthy();
     expect((await mobile.load(room)).messages).toEqual([
-      expect.objectContaining({ authorId: guest }),
+      expect.objectContaining({ authorId: guest, origin: "user" }),
+      expect.objectContaining({ authorId: guest, origin: "system" }),
     ]);
     expect(
       await other.revokeInvite({ groupId: room, link, clientId: randomUUID() }),
