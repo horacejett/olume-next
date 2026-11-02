@@ -1,7 +1,7 @@
 {
   "name": "desktop",
   "productName": "OLUMENext",
-  "version": "0.0.16",
+  "version": "0.0.17",
   "description": "OLUME desktop workspace",
   "main": ".vite/build/index.js",
   "private": true,
@@ -55,6 +55,7 @@
     "@cindy/auth-client": "workspace:*",
     "@cindy/browser-control-runtime": "workspace:*",
     "@cindy/device-link": "workspace:*",
+    "@cindy/device-link-relay": "workspace:*",
     "@cindy/embedding-client": "workspace:*",
     "@cindy/file-browser-core": "workspace:*",
     "@cindy/github-client": "workspace:*",

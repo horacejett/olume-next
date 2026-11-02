@@ -5,6 +5,11 @@ const state = vi.hoisted(() => ({
   boundaryPending: false,
   ownerStable: true,
   endpoints: {} as Record<string, string>,
+  hasSelfHostedRelay: false,
+}));
+
+vi.mock('../device-link/selfHostedRelayRouting.js', () => ({
+  activeSelfHostedRelay: () => state.hasSelfHostedRelay ? { relayId: 'test-relay' } : null,
 }));
 
 vi.mock('../appSessionState.js', () => ({
@@ -29,6 +34,24 @@ describe('requireAppCapability IPC errors', () => {
     state.boundaryPending = false;
     state.ownerStable = true;
     state.endpoints = { ...TEST_CLIENT_ENDPOINTS };
+    state.hasSelfHostedRelay = false;
+  });
+
+  it('自建中转只开放当前云 owner 的设备能力，切换账户和本地模式仍拒绝', () => {
+    state.endpoints = {};
+    state.hasSelfHostedRelay = true;
+    expect(getAppCapabilities().canUseDeviceLink).toBe(false);
+    state.mode = 'cloud';
+    expect(() => requireAppCapability('canUseDeviceLink')).not.toThrow();
+    expect(getAppCapabilities()).toMatchObject({
+      canUseCindyGateway: false, canUseCindyAccountServices: false,
+      canUseSkillHubCloud: false, canUseCindyBilling: false,
+    });
+    state.boundaryPending = true;
+    expect(() => requireAppCapability('canUseDeviceLink')).toThrow(/\[PRECONDITION_FAILED\]/);
+    state.boundaryPending = false;
+    state.hasSelfHostedRelay = false;
+    expect(() => requireAppCapability('canUseDeviceLink')).toThrow(/\[UNSUPPORTED_CAPABILITY\]/);
   });
 
   it('仅账户与模型部署时，不开放其它云服务且报告未支持', () => {
