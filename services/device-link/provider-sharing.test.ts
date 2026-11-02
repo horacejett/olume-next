@@ -507,7 +507,8 @@ describe("供应商分享 / 原消费者真实 HTTP 与多账户 WS", () => {
 
 
   it("Given relay-only分享未提供同步会话核验，Then 启动拒绝而不虚报可安全路由", async () => {
-    const f = await fixture(); Reflect.deleteProperty(f.options.providerSharing, "isSessionActive");
+    const f = await fixture();
+    Reflect.deleteProperty(f.options, "isSessionActive");
     await expect(f.restart()).rejects.toThrow("同步会话核验器");
   });
   it.each(["false", "throw", "async"] as const)("Given 同步会话核验返回%s，Then 最终投递失败关闭", async mode => {

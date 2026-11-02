@@ -75,6 +75,15 @@ async function fixture(
   const service = createDeviceLinkService({
     dataDirectory,
     region: "global",
+    isSessionActive: (identity) =>
+      [...sessions.values()].some(
+        (saved) =>
+          saved.ownerId === identity.ownerId &&
+          saved.region === identity.region &&
+          saved.deviceId === identity.deviceId &&
+          saved.sessionId === identity.sessionId &&
+          saved.expiresAt > Date.now(),
+      ),
     media: media ?? undefined,
     maintenanceIntervalMs: 20,
     authenticate: async (value) => {

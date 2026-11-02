@@ -55,6 +55,11 @@ try {
   service = createDeviceLinkService({
     dataDirectory: path.join(directory, "data"),
     region: "global",
+    isSessionActive: (identity) =>
+      identity.ownerId === "synthetic" &&
+      identity.region === "global" &&
+      identity.deviceId === "desktop" &&
+      identity.sessionId === "session",
     media: { publicBaseUrl: origin, allowLoopback: true },
     authenticate: async (value) => {
       assert.equal(value, token);

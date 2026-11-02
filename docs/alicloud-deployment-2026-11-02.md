@@ -177,3 +177,14 @@ TURN防火墙安装脚本已上传并核验固定SHA，等待管理员控制台�
 既有固定helper停服后创建并verify冷备cold-20261102T151047Z-19489a2d24e04c5091a6ef61a6f88090（6文件2676B），随后activate-cloud并确认active/running。公网canary验证TLS、PKCE/独立密码、资料、刷新/注销、明确网关503、Nginx WSS、移除设备撤销、1MiB媒体PUT/Range/HEAD/DELETE、groupSingleSpeaker及APNs关闭；临时设备删除。没有触碰旧生产或启动实际客户端。
 
 keyring未初始化，sharing不开放；A fixed账户/key wrapper未安装。当前普通同owner非scoped路由仍有与scoped类似的目的注销竞态，B已优先接续修复，不能将本批撤权证据扩大到该路径。TURN脚本仍旧SHA8db...，r2待管理员执行；不以服务更新推断防火墙已替换。
+
+
+## 23:29受限管理及名片密钥启用
+
+维护者执行安装后，已核验wrapper SHA31cb7e62...、root:root0755单链接与sudo规则仅七条olume命令。sudo -l检查root shell、任意Node、restore均拒绝；在线identity-key-check返回ACCOUNT_LOCK_PRESENT，未操作数据。
+
+固定helper停服→冷备cold-20261102T152905Z-bfcb676843c9476b920fc4fe16387890（6文件2676B）→check disabled→init/check ready revision1→冷备cold-20261102T152908Z-97cb0f40e93d49678ef8561d1e246803（8文件6070B，包含keyring/marker且verify）→start active/running。未改cloud.env/登录签名或任何旧用户，未输出私钥。公网canary验证JWKS只含公钥、RS256卡的issuer/aud/purpose/nonce/membership/五分钟期限、access仍HS256、logout后401。首次紧接start的canary在login断言失败；服务health200后重试通过，启动状态不替代HTTP就绪。启用前canary最初误期待公开JWKS404，实际按无材料代码分支返回401；修正准确断言后缺材料401/已登录签发404通过。没有隐去这些验收脚本假设错误。
+
+## 23:38 TURN r2与公网复验
+
+用户执行r2后，目标脚本已确认SHAa03118bf4c078118a3e7c02576c49956daf6a6a504bd3cea94589faa02f6423d，firewall active/exited、turnserver active/running。首次完整矩阵UDP提前exit255（认证2/释放1，无数据总结），ICE自动关闭；随后fresh凭据只测UDP诊断完整20发20收、lost/drop0、认证/释放各3、无STUN错误码；再次完整矩阵UDP提前exit255（认证1/释放1），继续定位。每次使用新短凭据并清理私有临时文件，全部finally关闭ICE。单次UDP成功仅证明该次公网控制/c2c UDP relay链，不替代持续三传输/独立外部peer、手机或公网整个relay池验收。

@@ -419,6 +419,15 @@ try {
       operationId: "release-group", kind: "group", name: "发布演练群", participants: [bot.id],
     })).json();
     assert.equal(group.kind, "group");
+    const membersBefore = await (await request(`/v1/conversations/${group.id}/members`, first.accessToken)).json();
+    assert.equal(membersBefore.find(member => member.id === bot.id).guestAccess, "chat");
+    const guestGrantResponse = await request(`/v1/conversations/${group.id}/bot-access`, first.accessToken, {
+      operationId: "release-guest-grant", actorId: bot.id, access: "tools", expectedRevision: 1,
+    });
+    assert.equal(guestGrantResponse.status, 200);
+    const guestGrant = await guestGrantResponse.json();
+    assert.equal(guestGrant.guestAccess, "tools");
+    assert.equal(guestGrant.accessRevision, 2);
     const inviteResponse = await request(`/v1/conversations/${group.id}/invite-links`, first.accessToken, {
       operationId: "release-invite",
     });
@@ -468,7 +477,7 @@ try {
     const range = await fetch(get.getUrl, { headers: { Range: "bytes=7-22" } });
     assert.equal(range.status, 206);
     assert.deepEqual(Buffer.from(await range.arrayBuffer()), bytes.subarray(7, 23));
-    cloudArtifacts = { groupId: group.id, messageId: message.id, quotedId: quoted.id, quotedContent, planId: plan.id, thread, invite, key: put.key, bytes };
+    cloudArtifacts = { botId: bot.id, guestGrant, groupId: group.id, messageId: message.id, quotedId: quoted.id, quotedContent, planId: plan.id, thread, invite, key: put.key, bytes };
   }
   const models = await (
     await request("/api/model-access/models?schemaVersion=5", first.accessToken)
@@ -612,6 +621,10 @@ try {
     assert.equal(recoveredLogin.membership.id, first.membership.id);
     const groupRestored = await (await request(`/v1/conversations/${cloudArtifacts.groupId}/snapshot`, recoveredLogin.accessToken)).json();
     assert.equal(groupRestored.room.kind, "group");
+    const recoveredMembers = await (await request(`/v1/conversations/${cloudArtifacts.groupId}/members`, recoveredLogin.accessToken)).json();
+    const recoveredGrant = recoveredMembers.find(member => member.id === cloudArtifacts.botId);
+    assert.equal(recoveredGrant.guestAccess, cloudArtifacts.guestGrant.guestAccess);
+    assert.equal(recoveredGrant.accessRevision, cloudArtifacts.guestGrant.accessRevision);
     assert.ok(JSON.stringify(groupRestored.messages).includes("SYNTHETIC group snapshot"));
     assert.deepEqual(groupRestored.messages.find(message => message.id === cloudArtifacts.messageId).reactions,
       [{ emoji: '👍', count: 1, me: true }]);
@@ -676,7 +689,7 @@ try {
         "backup-restore",
         "active-shutdown",
         "redaction",
-        ...(cloud ? ["cloud-identity", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "account-disabled-recovery-and-explicit-enable"] : []),
+        ...(cloud ? ["cloud-identity", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "account-disabled-recovery-and-explicit-enable"] : []),
       ],
     }),
   );

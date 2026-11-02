@@ -59,6 +59,8 @@ export interface DeviceLinkOptions {
   /** 显式配置 APNs 与账户会话校验后才开放 notify。 */
   push?: DevicePushOptions;
   authenticate: CloudAuthenticate;
+  /** 最终投递只读同步复核；所有中继都必须提供，独立于分享和keyring。 */
+  isSessionActive: ProviderDelegationOptions["isSessionActive"];
   region: CloudPrincipal["region"];
   dataDirectory: string;
   /** 显式配置后才下发短期 TURN 凭据；默认仍为空 ICE 列表。 */
@@ -143,9 +145,14 @@ async function readBody(
 
 /** 可组合的 HTTP/WS 模块；宿主持有端口、TLS、账户实现与总关闭顺序。 */
 export function createDeviceLinkService(options: DeviceLinkOptions) {
+  if (typeof options.isSessionActive !== "function")
+    throw Error("设备中继需要同步会话核验器");
   if (options.providerDelegations && options.providerSharing?.direct)
     throw Error("分享委派不能配置两个权威来源");
-  const isSharingSessionActive = options.providerSharing?.isSessionActive ?? options.providerSharing?.direct?.isSessionActive;
+  const isSharingSessionActive =
+    options.providerSharing?.isSessionActive ??
+    options.providerSharing?.direct?.isSessionActive ??
+    options.isSessionActive;
   if (options.providerSharing && typeof isSharingSessionActive !== "function")
     throw Error("分享中继需要同步会话核验器");
   const directory = new DeviceDirectory(options.dataDirectory);
@@ -271,6 +278,22 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       return true;
     } catch {
       disconnect(connection, 4401, "unauthorized");
+      return false;
+    }
+  }
+  /** 所有异步鉴权结束后使用；检查到send之间不能再await。 */
+  function currentForDelivery(peer: Connection): boolean {
+    try {
+      return (
+        !stopped &&
+        !peer.closed &&
+        peer.ws.readyState === WebSocket.OPEN &&
+        peer.principal.expiresAt > Date.now() &&
+        !removing.has(deviceKey(peer.principal)) &&
+        routes.get(deviceKey(peer.principal)) === peer &&
+        options.isSessionActive(peer.principal) === true
+      );
+    } catch {
       return false;
     }
   }
@@ -429,10 +452,10 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       if (!(await current(connection))) return;
       const fresh = shareRoute(connection.principal, frame);
       if (
-        !fresh || fresh.version !== route.version ||
-        routes.get(deviceKey(destination.principal)) !== destination ||
-        routes.get(deviceKey(connection.principal)) !== connection ||
-        destination.closed || destination.principal.expiresAt <= Date.now()
+        !fresh ||
+        fresh.version !== route.version ||
+        !currentForDelivery(connection) ||
+        !currentForDelivery(destination)
       ) {
         relayError(connection, "DEVICE_OFFLINE", frame);
         return;
@@ -512,11 +535,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
         return;
       }
       if (!(await current(connection))) return;
-      if (
-        routes.get(deviceKey(destination.principal)) !== destination ||
-        destination.closed ||
-        destination.principal.expiresAt <= Date.now()
-      ) {
+      if (!currentForDelivery(connection) || !currentForDelivery(destination)) {
         relayError(connection, "DEVICE_OFFLINE", frame);
         return;
       }

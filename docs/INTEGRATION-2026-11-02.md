@@ -1,3 +1,13 @@
+## 0.1.16集中验收
+
+固定v0.1.121 / 727afb1ad6902176e2ec55254154b900c489a998 / Apache-2.0基线延续23:18核验。C 81ac82a77/2f557c6f0串行合入0b6b7bf3b/e27a8237b；只解决model.ts重复invitationAccount import，保留根旧账户proof并新增ReadAccountAuthorization。B f9aad3f05元数据合入b35b5b8b7，按精确patch应用普通投递核验器/根runtime及真实合成会话fixture。映射见companion-guest-access与session-delivery-fence报告，服务仍为公开合同adapted-port。
+
+- `pnpm typecheck` 全部通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test` 61文件661项通过，此结果在最后普通路由patch前。补丁后 `pnpm exec tsc -p tsconfig.json`、账户typecheck以及 `pnpm exec vitest run services/device-link services/runtime.test.ts --maxWorkers=2` 13文件263项通过。
+- 固定 `verify-upstream-guest.ts` 及生成vitest配置，12项原授权断言通过，服务套件含完整原manage/current-authority消费者HTTP互操作；未运行完整Electron私密文件隔离链。
+- `python3 -I -B deploy/alicloud/test_turn_public_smoke.py` 16项通过；错误仅输出限定STUN数字/阶段/系统枚举，测试验证远端自由文本/用户名/地址不泄漏。真实公网486分配配额拒绝已经记录，重启仍重现；完整矩阵未通过，没有变更配额。
+- code-simplifier复核保留现有状态机与名义字段：访客proof只来自持久成员/可信账户hook，公开响应剥离；临时账户读故障保留租约但拒绝执行，确定代次撤权不可复活。最终投递共用一个同步函数，真实宿主无条件接sessions事实，不依赖RSA/keyring，未新增缓存/存储/依赖。
+- 新群默认chat，旧JSON缺字段保持none为有记录的保守迁移分歧。外部伙伴加入、跨owner执行、访客分工、入群事件、跨区域、完整群讨论及真实模型/客户端仍缺；新chat/tools状态不自动交旧binary解释。clean双平台演练/发布与真实运行结果另记。
+
 ## 0.1.15受限管理工具验收
 
 23:18再次查询官方GitHub release/tag/LICENSE，仍v0.1.121 / 727afb1ad6902176e2ec55254154b900c489a998 / Apache-2.0（LICENSE blob d645695673349e3947e8e5ae42332d0ac3164cd7）。

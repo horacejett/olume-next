@@ -69,8 +69,20 @@ async function fixture(
       throw new Error("合成认证拒绝");
     return { ...principal };
   });
+  const isSessionActive = vi.fn(
+    (identity: Parameters<DeviceLinkOptions["isSessionActive"]>[0]) =>
+      [...sessions.values()].some(
+        (saved) =>
+          saved.ownerId === identity.ownerId &&
+          saved.region === identity.region &&
+          saved.deviceId === identity.deviceId &&
+          saved.sessionId === identity.sessionId &&
+          saved.expiresAt > Date.now(),
+      ),
+  );
   const service = createDeviceLinkService({
     authenticate,
+    isSessionActive,
     region: "global",
     dataDirectory,
     maintenanceIntervalMs: 25,
@@ -157,6 +169,7 @@ async function fixture(
     token,
     sessions,
     authenticate,
+    isSessionActive,
     request,
     connect,
     close,
@@ -820,6 +833,239 @@ describe("Device Link 真实 HTTP/WS 合同", () => {
     await vi.waitFor(() => expect(a.closedCodes).toContain(4401));
     expect(b.frames.some((frame) => frame.id === "stale-owner")).toBe(false);
   });
+
+  it.each([
+    ["a", "b", "destination"],
+    ["b", "a", "destination"],
+    ["a", "b", "source"],
+    ["b", "a", "source"],
+  ] as const)(
+    "普通%s→%s：最后一次来源鉴权等待时%s注销，迟到帧不得投递",
+    async (source, target, revoked) => {
+      const f = await fixture({ maintenanceIntervalMs: 60_000 });
+      const sourceToken = f.token(source),
+        targetToken = f.token(target);
+      const sender = await f.connect(sourceToken),
+        receiver = await f.connect(targetToken);
+      const original = f.authenticate.getMockImplementation()!;
+      let release!: () => void,
+        reached!: () => void,
+        calls = 0;
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const entered = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      f.authenticate.mockImplementation(async (token) => {
+        const principal = await original(token);
+        if (token === sourceToken && ++calls === 2) {
+          reached();
+          await blocked;
+        }
+        return principal;
+      });
+      sender.send({
+        v: 1,
+        kind: source === "a" ? "invoke" : "invoke-result",
+        id: "late-revoked",
+        dst: target,
+        payload: {},
+      });
+      await entered;
+      f.sessions.delete(revoked === "source" ? sourceToken : targetToken);
+      release();
+      if (revoked === "destination") {
+        sender.send({ v: 1, kind: "ping", id: "processed" });
+        await vi.waitFor(() =>
+          expect(
+            sender.frames.some(
+              (frame) => frame.id === "processed" && frame.kind === "pong",
+            ),
+          ).toBe(true),
+        );
+        expect(
+          receiver.frames.some((frame) => frame.id === "late-revoked"),
+        ).toBe(false);
+      }
+      await vi.waitFor(() =>
+        expect(
+          sender.frames.some(
+            (frame) =>
+              frame.id === "late-revoked" && frame.kind === "relay-error",
+          ),
+        ).toBe(true),
+      );
+      expect(receiver.frames.some((frame) => frame.id === "late-revoked")).toBe(
+        false,
+      );
+    },
+  );
+
+  it("未配置同步会话核验器时明确拒绝启动普通中继", async () => {
+    await expect(fixture({ isSessionActive: undefined })).rejects.toThrow(
+      "设备中继需要同步会话核验器",
+    );
+  });
+  it.each(["false", "throw", "async"] as const)(
+    "普通投递同步核验%s时失败关闭",
+    async (mode) => {
+      const f = await fixture({ maintenanceIntervalMs: 60_000 }),
+        sender = await f.connect(f.token("a")),
+        receiver = await f.connect(f.token("b"));
+      f.isSessionActive.mockImplementation(() => {
+        if (mode === "throw") throw Error("合成核验失败");
+        return mode === "async"
+          ? (Promise.resolve(true) as unknown as boolean)
+          : false;
+      });
+      sender.send({
+        v: 1,
+        kind: "invoke",
+        id: "invalid-checker",
+        dst: "b",
+        payload: {},
+      });
+      await vi.waitFor(() =>
+        expect(
+          sender.frames.some(
+            (frame) =>
+              frame.id === "invalid-checker" && frame.kind === "relay-error",
+          ),
+        ).toBe(true),
+      );
+      expect(
+        receiver.frames.some((frame) => frame.id === "invalid-checker"),
+      ).toBe(false);
+    },
+  );
+  it.each(["source", "destination"] as const)(
+    "普通投递最终时点的%s令牌到期不依赖账户session存活",
+    async (expired) => {
+      const f = await fixture({ maintenanceIntervalMs: 60_000 }),
+        ta = f.token("a"),
+        tb = f.token("b");
+      const sender = await f.connect(ta),
+        receiver = await f.connect(tb),
+        original = f.authenticate.getMockImplementation()!;
+      let release!: () => void,
+        reached!: () => void,
+        calls = 0;
+      const blocked = new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+        entered = new Promise<void>((resolve) => {
+          reached = resolve;
+        });
+      f.authenticate.mockImplementation(async (token) => {
+        const principal = await original(token);
+        if (token === (expired === "source" ? ta : tb))
+          principal.expiresAt = Date.now() + 10_000;
+        if (token === ta && ++calls === 2) {
+          reached();
+          await blocked;
+        }
+        return principal;
+      });
+      sender.send({
+        v: 1,
+        kind: "invoke",
+        id: "expired-delivery",
+        dst: "b",
+        payload: {},
+      });
+      await entered;
+      const realNow = Date.now;
+      const clock = vi
+        .spyOn(Date, "now")
+        .mockImplementation(() => realNow() + 20_000);
+      try {
+        release();
+        if (expired === "source") {
+          // 来源到期先被异步鉴权拒绝并断开；不要求向失效连接发送错误帧。
+          await vi.waitFor(() => expect(sender.closedCodes).toContain(4401));
+        } else {
+          await vi.waitFor(() =>
+            expect(
+              sender.frames.some(
+                (frame) =>
+                  frame.id === "expired-delivery" &&
+                  frame.kind === "relay-error",
+              ),
+            ).toBe(true),
+          );
+        }
+        expect(
+          receiver.frames.some((frame) => frame.id === "expired-delivery"),
+        ).toBe(false);
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
+
+  it.each(["replace", "close"] as const)(
+    "普通投递等待时目的连接%s，不把旧帧送到失效或替代路由",
+    async (action) => {
+      const f = await fixture({ maintenanceIntervalMs: 60_000 }),
+        ta = f.token("a"),
+        tb = f.token("b");
+      const sender = await f.connect(ta),
+        receiver = await f.connect(tb),
+        original = f.authenticate.getMockImplementation()!;
+      let release!: () => void,
+        reached!: () => void,
+        calls = 0;
+      const blocked = new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+        entered = new Promise<void>((resolve) => {
+          reached = resolve;
+        });
+      f.authenticate.mockImplementation(async (token) => {
+        const principal = await original(token);
+        if (token === ta && ++calls === 2) {
+          reached();
+          await blocked;
+        }
+        return principal;
+      });
+      sender.send({
+        v: 1,
+        kind: "invoke",
+        id: "replaced-delivery",
+        dst: "b",
+        payload: {},
+      });
+      await entered;
+      let replacement: Awaited<ReturnType<typeof f.connect>> | undefined;
+      if (action === "replace") replacement = await f.connect(tb);
+      else {
+        receiver.ws.close();
+        await once(receiver.ws, "close");
+      }
+      release();
+      sender.send({ v: 1, kind: "ping", id: "replacement-barrier" });
+      await vi.waitFor(() =>
+        expect(
+          sender.frames.some(
+            (frame) =>
+              frame.id === "replacement-barrier" && frame.kind === "pong",
+          ),
+        ).toBe(true),
+      );
+      expect(
+        sender.frames.find((frame) => frame.id === "replaced-delivery")
+          ?.payload,
+      ).toMatchObject({ code: "DEVICE_OFFLINE" });
+      expect(
+        [...receiver.frames, ...(replacement?.frames ?? [])].some(
+          (frame) => frame.id === "replaced-delivery",
+        ),
+      ).toBe(false);
+    },
+  );
+
   it("待处理帧有界；鉴权阻塞时超额连接被关闭且健康 peer 不受影响", async () => {
     const f = await fixture({ authTimeoutMs: 120 });
     const ta = f.token("a");
@@ -857,6 +1103,7 @@ describe("Device Link 真实 HTTP/WS 合同", () => {
     expect(() =>
       createDeviceLinkService({
         authenticate: f.authenticate,
+        isSessionActive: f.isSessionActive,
         region: "global",
         dataDirectory: f.dataDirectory,
       }),

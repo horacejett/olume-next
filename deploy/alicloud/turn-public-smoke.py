@@ -166,9 +166,26 @@ def safe_diagnostics(transport: str, code: int | None, log: str) -> dict[str, ob
                         r'total send dropped ([0-9]{1,10})(?: \([0-9.]+%\))?\r?(?=\n|$)', log)
     sent, received = map(int, counts[-1]) if counts else (None, None)
     lost, dropped = map(int, losses[-1]) if losses else (None, None)
-    return {'transport': transport, 'exitCode': code, 'sent': sent, 'received': received, 'lost': lost, 'dropped': dropped,
-            'authenticatedAllocations': marker_count(log, 'OLUME_ALLOCATE_AUTHENTICATED'),
-            'releaseAcknowledgements': marker_count(log, 'OLUME_RELEASE_ACKNOWLEDGED')}
+    result = {'transport': transport, 'exitCode': code, 'sent': sent, 'received': received, 'lost': lost, 'dropped': dropped,
+              'authenticatedAllocations': marker_count(log, 'OLUME_ALLOCATE_AUTHENTICATED'),
+              'releaseAcknowledgements': marker_count(log, 'OLUME_RELEASE_ACKNOWLEDGED')}
+    # 仅返回协议数字和固定枚举；服务端错误文本、地址、用户名与原日志均不输出。
+    errors = sorted({int(value) for value in re.findall(r'\berror ([345][0-9]{2}) \(', log)})
+    stages = [name for text, name in (
+        ('Cannot complete Allocation', 'allocation'), ('Cannot complete Refresh', 'refresh'),
+        ('Allocation Bandwidth Quota Reached', 'allocation-bandwidth-quota'),
+        ('channel bind error', 'channel-bind'), ('create permission error', 'permission'),
+        ('recv:', 'receive'), ('send:', 'send'), ('bind:', 'bind'), ('connect:', 'connect'),
+    ) if text in log]
+    system_errors = [name for text, name in (
+        ('Resource temporarily unavailable', 'temporarily-unavailable'),
+        ('Connection refused', 'connection-refused'), ('Network is unreachable', 'network-unreachable'),
+        ('Operation timed out', 'timed-out'), ('Address already in use', 'address-in-use'),
+    ) if text in log]
+    if errors: result['stunErrorCodes'] = errors
+    if stages: result['failureStages'] = stages
+    if system_errors: result['systemErrors'] = system_errors
+    return result
 
 
 def transfer_result(code: int, log: str, transport: str) -> dict[str, object]:

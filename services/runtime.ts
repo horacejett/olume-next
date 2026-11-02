@@ -48,6 +48,7 @@ export async function createCloudRuntime({ config, gateway, identityCards, turnC
     const readAuthorization = createCloudReadAccountAuthorization(sessions);
     deviceLink = createDeviceLinkService({
       authenticate, region: config.region, dataDirectory: path.join(config.dataDirectory, 'device-link'),
+      isSessionActive: (identity) => sessions.isSessionActiveSync(identity),
       revokeDeviceSessions: createCloudRevokeDeviceSessions(sessions),
       providerSharing: cards ? {
         available: cards.ready,

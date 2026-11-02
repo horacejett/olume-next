@@ -167,6 +167,19 @@ class PublicSmokeTests(unittest.TestCase):
             self.assertNotIn(secret, result.stderr)
         self.assertEqual(len((self.root/'trace').read_text().splitlines()), 1)
 
+    def test_protocol_errors_are_bounded_codes_and_fixed_stages_without_remote_text(self):
+        raw = ('error 486 (Allocation Bandwidth Quota Reached NEVER_RETURN_THIS username=private)\n'
+               'create permission error 403 (peer=198.51.100.17)\n'
+               'error 486 (duplicate) error 123456789 (bad)\n'
+               'Cannot complete Allocation\nrecv: Connection refused private.invalid\n')
+        result = smoke.safe_diagnostics('udp', 255, raw)
+        self.assertEqual(result['stunErrorCodes'], [403, 486])
+        self.assertEqual(result['failureStages'], ['allocation', 'allocation-bandwidth-quota', 'permission', 'receive'])
+        self.assertEqual(result['systemErrors'], ['connection-refused'])
+        encoded = json.dumps(result)
+        for forbidden in ('NEVER_RETURN_THIS', 'username', '198.51.100.17', 'private.invalid', '123456789'):
+            self.assertNotIn(forbidden, encoded)
+
     def test_failed_transport_and_exit_code_are_preserved(self):
         payload, _ = smoke.read_credentials(self.credentials)
         for transport in ('udp', 'tcp', 'tls'):

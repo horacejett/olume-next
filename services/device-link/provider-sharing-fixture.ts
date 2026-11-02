@@ -60,6 +60,7 @@ export async function sharingFixture(direct = false) {
   }
   const options = {
     dataDirectory: directory,
+    isSessionActive,
     region: "global" as const,
     authenticate: async (token: string) => {
       const result = sessions.get(token);

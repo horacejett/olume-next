@@ -124,6 +124,7 @@ async function httpFixture(enabled = true) {
     dataDirectory: directory,
     region: "global",
     providerDelegations: enabled ? h.options : undefined,
+    isSessionActive: h.options.isSessionActive,
     authenticate: async (token) => {
       const actor = h.sessions.get(token);
       if (!actor) throw new Error("UNAUTHORIZED");

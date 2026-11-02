@@ -59,7 +59,18 @@ try {
   const sessions = new Map(
     Object.values(actors).map((actor) => [actor.sessionId, actor]),
   );
+  const isSessionActive = (identity) => {
+    const current = sessions.get(identity.sessionId);
+    return (
+      !!current &&
+      current.ownerId === identity.ownerId &&
+      current.region === identity.region &&
+      current.deviceId === identity.deviceId &&
+      current.expiresAt > Date.now()
+    );
+  };
   service = createDeviceLinkService({
+    isSessionActive,
     region: "global",
     dataDirectory: directory,
     authenticate: async (token) => {
@@ -79,16 +90,7 @@ try {
         readSubject: (actor) => "membership:" + actor.ownerId,
       },
       direct: {
-        isSessionActive: (identity) => {
-          const current = sessions.get(identity.sessionId);
-          return (
-            !!current &&
-            current.ownerId === identity.ownerId &&
-            current.region === identity.region &&
-            current.deviceId === identity.deviceId &&
-            current.expiresAt > Date.now()
-          );
-        },
+        isSessionActive,
       },
     },
   });
