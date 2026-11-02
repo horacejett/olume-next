@@ -115,6 +115,7 @@ describe("给定按真实身份执行的可选语音准入钩子", () => {
         };
       },
       Date.now,
+      undefined,
       async () => {
         await new Promise<void>((resolve) => {
           release = resolve;

@@ -113,3 +113,60 @@ PATH=/Users/horacejett/.cache/olume-next-tools/bin:/opt/homebrew/bin:$PATH \
 根复核发现 authorize 等待期间的注销未被 expiresAt 检查识别；本专项红测复现为 1 failed / 5 passed（`.codex-audit/speech-authorize-logout-before.log`）。本补丁在准入允许后再次调用真实 authenticate，并校验 owner/region/session/device 一致及当前 expiry。false 仍为 403/FORBIDDEN；等待期间注销为 401/UNAUTHORIZED。另在 readBody 开始前拒绝已取消请求，防止迟到允许重新等待已断开的旧正文。
 
 本补丁只包含身份复验、取消边界与 2 项回归测试。**没有外部 ledger 接口、生产启动门禁、心跳或 config/asr/limits 变更**；它们保留在下一独立候选，不能阻塞根30当前的配置合同验收。真实生产供应商与账本仍未启用。
+
+
+## 04:28 传输、异步撤权与外部账本接口收口
+
+**下一候选，仅供后续审查，不应混入根30的名单/配置合同验收。** 分支 `codex/cloud-speech-transport` 基于已独立交付的竞态补丁 `fa2227b0ec70cb64300cdb55aeba6c7d2d3fc5c4`；根30可停在 fa2227，不依赖此候选。
+
+独立名单提交 `3c48a7d3149fcd8fbb2a0202dd5e2dc623a23c73` 镜像 37 项 + TypeScript 通过；竞态提交 fa2227 镜像 **45 项（原43+2）+ TypeScript 通过**，日志 `.codex-audit/speech-race-commit-test.log`、`speech-race-commit-types.log`。本候选继续只修改独立语音模块与本报告，不改变根 runtime、私有配置 reader、公共版本或备份。
+
+### 再核验与实现状态
+
+本轮重新读取 GitHub 最新正式 release、tag ref，仍为 v121 / `727afb1ad6902176e2ec55254154b900c489a998`；公开固定 commit 的 LICENSE 与本目录全文逐字相同，SHA-256 保持上述值。真实供应商私有后端仍不可公开获取。
+
+| 可观察行为/差异 | 固定上游来源 | 本轮实现与证据 | 状态 |
+| --- | --- | --- | --- |
+| 25s ping / 8s pong，失联 terminate | 两个桌面 provider 的 startKeepAlive/stopKeepAlive/armPongTimeout/clearPongTimeout | `upstream/keepAlive.ts`、`websocket.ts`；`transport.test.ts` 两端失联、持续活跃 | adapted-port；双代理连接分别检测，避免代理代答掩盖供应商断线 |
+| 原三种 ASR 编码/解析/恢复 | 上述完整 provider、固定消费者 51 模块 | 原消费者互操作继续通过，协议帧仍透明转发 | direct-port（消费者）；代理生命周期为边界适配 |
+| 异步业务准入后注销 | 客户端仅有账户错误消费合同，服务端身份库不公开 | `sessions.ts` 在 authorize 返回允许后再调用真实 authenticate 并核对 owner/region/session/device；`authorize.test.ts` | intentional-divergence：关闭公开 async 接口的竞态，不靠 expiresAt 猜测撤销 |
+| 取消、迟到允许、挂起依赖 | 原 provider 停止/恢复语义 | `deadline.ts`、`http.ts`、`sessions.ts`、`refiner.ts`；取消/超时/停机测试 | intentional-divergence：外部调用使用既有 gatewayTimeoutMs 限时；已断开的正文立即取消 |
+| WebSocket 资源上限 | 原客户端有限回放，不存在公开服务端资源策略 | 既有字节/帧上限之外，握手前最多 1024 待发帧，每方向最多 250000 数据帧；`transport.test.ts` 零字节洪泛 | intentional-divergence：防止零字节帧绕过字节预算无限占用队列；不改变 config/asr/limits 字段 |
+| 生产预算、准入与真实网关关联 | 私有账本/计费缺失 | `admission.ts` 的真实注入接口、operationId 网关头、预留期限、幂等结算/失败重试边界；`admission.test.ts` | intentional-divergence（接口与生命周期）；真实持久账本实现仍 blocked |
+
+### 保持的宿主 API 与新增接口
+
+`SpeechConfig`、`asr`、`limits` 字段结构保持不变。心跳使用上述上游固定常量，没有新增私有配置字段。配置校验现在要求至少存在真正的凭据头（Authorization/api-key/x-api-key/x-api-access-key）；只有资源标识或模型头不算认证。
+
+`SpeechOptions.authorize?(principal)` 保持可选，缺省不施加业务名单限制；false 始终 **403/FORBIDDEN**。异步准入前后都验证真实账户会话，准入后身份不一致/已撤销为 **401/UNAUTHORIZED**，身份或准入依赖挂起明确 **503**。传入身份为副本，既有 claim、周期校验、refine 均经过该链。
+
+新增可选 `SpeechOptions.admission: SpeechAdmission`，与名单独立：
+
+- `reserve(request, signal)`：携带 server-generated `operationId`、voiceSessionId、已验证 principal、asr/refine、固定 provider/model、期限、最大传输字节及润色最大输出 1024 token。适配器必须在真实账本原子、持久地预留，返回不超过请求期限的 `expiresAt`；拒绝额度用 `SpeechError(429,'RATE_LIMITED')`。ASR 在分配 ticket 前预留，refine 在发送供应商请求前独立预留。
+- `check(operationId, signal)`：供应商开始前与活跃期间复验。明确期限另有计时器，不能仅等下一次轮询才截止。名单/真实会话在外部额度检查等异步边界后再次复验，迟到成功不能复活已注销或取消的传输。
+- `settle(result, signal)`：按 operationId 幂等；结果只有 completed/cancelled/failed/expired 和**传输诊断** receivedBytes/sentBytes/elapsedMs。这些不是音频时长、token 或费用。`x-olume-speech-operation-id` 同时注入供应商请求，真实网关必须用此 ID 与独立计量对账。
+- `admissionStatus()` 返回 configured/reservingOperations/pendingSettlements/unsettledOperationIds；失败结算保留为未完成并阻止新预留，`retrySettlements()` 显式幂等重试。挂起预留、活跃操作及待结算总量限制为 `2 * maxSessions`；适配器忽略取消也不能无限堆积。停机不将失败结算伪称成功。
+
+**生产启用门禁**：非本地合成端点的显式配置没有 `admission` 时启动拒绝。只有 `allowLoopback:true` 且 public URL、全部 ASR/refiner 端点都是 loopback，才允许测试无账本；flag 单独存在不能放行远端。这是代码边界，不是“已实现账本”的声明。根可继续接默认关闭配置；真实计量适配器、持久账本与供应商凭据仍未具备，不得通过 no-op 适配器启用真实模型。
+
+尚无任何生产账本实现。预留/结算接口测试使用明确的 synthetic adapter；没有创建余额、单价、账单或推断实际用量。外部真实账本必须独立实现预留自动到期回收、网关真实计量、幂等结算和崩溃对账；模块的失败重试记录只有内存，不能替代账本恢复，主机崩溃不会保存或恢复录音。
+
+### 红测、修复与最终验证
+
+根指出的异步准入竞态已在本专项复现：`.codex-audit/speech-authorize-logout-before.log` 为 **1 failed / 5 passed**，旧代码返回已注销 principal。增加准入后的 authenticate 复验后通过。另修复正常 SSE 响应 close 误触发取消：现在只在 `!response.writableFinished` 时按客户端取消处理，完整传输正确记 completed。
+
+2026-11-03 04:28：以下验证 **6 files / 70 tests passed**，4.21 s；TypeScript 通过。日志 `.codex-audit/speech-transport-test.log`、`.codex-audit/speech-typecheck.log`。
+
+```sh
+PATH=/Users/horacejett/.cache/olume-next-tools/bin:/opt/homebrew/bin:$PATH \
+ OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next \
+ pnpm exec vitest run services/speech-cloud --maxWorkers=2
+PATH=/Users/horacejett/.cache/olume-next-tools/bin:/opt/homebrew/bin:$PATH \
+ pnpm exec tsc -p tsconfig.json
+```
+
+新 70 项包含原 38 项，勿相加当作 108 项。原上游 487 项首轮已通过，根本轮也复跑通过；本增量未修改原消费者 bundle/断言。真实会员宿主、私有配置、完整冷备由根另验，不用专项 synthetic 身份代替。
+
+code-simplifier 复核：身份复验抽为单一 authenticatedPrincipal，心跳闭包管理单条连接，额度接口集中在 admission gate，取消/超时共用 deadline。未引入额外依赖、持久存储或供应商协议重写。只保留与本轮生命周期直接相关的抽象；config/asr/limits 未扩张。
+
+回退：回退本候选到 fa2227 仍保留已验收的独立名单与异步准入注销/取消修复，只移除本候选的外部账本接口、心跳及新增资源边界。生产语音仍应关闭。真实 ASR、手机/桌面原生应用、真实供应商采样/模型兼容、warmup、持久计费和跨平台打包仍为 blocked。

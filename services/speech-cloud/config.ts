@@ -1,4 +1,5 @@
 import type { CloudAuthenticate, CloudPrincipal } from "../cloud-contract.ts";
+import type { SpeechAdmission } from "./admission.ts";
 
 /** 协议元数据改编自 makecindy/cindy v0.1.121 的 voiceInputAsrProfiles.ts。
  * Copyright XD Inc. / Apache-2.0；详见 upstream/SOURCE.md。
@@ -58,6 +59,7 @@ export interface SpeechOptions {
   authenticate: CloudAuthenticate;
   config?: SpeechConfig;
   now?: () => number;
+  admission?: SpeechAdmission;
   authorize?: (principal: CloudPrincipal) => boolean | Promise<boolean>;
 }
 
@@ -174,5 +176,11 @@ function validateRoute(
   );
   if (Object.keys(normalized).length !== Object.keys(route.headers).length)
     throw Error("网关认证头不得用不同大小写重复配置");
+  if (
+    !Object.keys(normalized).some((key) =>
+      /^(authorization|api-key|x-api-key|x-api-access-key)$/.test(key),
+    )
+  )
+    throw Error("语音网关缺少认证凭据头");
   route.headers = normalized;
 }

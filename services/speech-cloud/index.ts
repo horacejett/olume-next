@@ -8,16 +8,37 @@ import {
   validateSpeechConfig,
 } from "./config.ts";
 import { bearer, fail, json, readBody } from "./http.ts";
-import { SpeechSessions } from "./sessions.ts";
+import { SpeechSessions, type VoiceSession } from "./sessions.ts";
 import { proxyAsr } from "./websocket.ts";
 import { proxyRefiner } from "./refiner.ts";
+import { SpeechAdmissionGate } from "./admission.ts";
+export type {
+  SpeechAdmission,
+  SpeechReservationRequest,
+  SpeechReservation,
+  SpeechSettlement,
+} from "./admission.ts";
+export { SpeechError } from "./config.ts";
 export type { SpeechConfig, SpeechLimits, SpeechOptions } from "./config.ts";
 
 /** 宿主显式挂载 HTTP/upgrade；默认关闭，不读取环境或自动公开 capabilities。 */
 export function createSpeechCloud(options: SpeechOptions) {
   const config = validateSpeechConfig(options.config);
+  const admission = config
+    ? new SpeechAdmissionGate(
+        config,
+        options.admission,
+        options.now ?? Date.now,
+      )
+    : undefined;
   const store = config
-    ? new SpeechSessions(config, options.authenticate, options.now ?? Date.now, options.authorize)
+    ? new SpeechSessions(
+        config,
+        options.authenticate,
+        options.now ?? Date.now,
+        admission,
+        options.authorize,
+      )
     : undefined;
   const websocket = new WebSocketServer({
     noServer: true,
@@ -112,6 +133,8 @@ export function createSpeechCloud(options: SpeechOptions) {
     url: URL,
   ) {
     upgrades.add(socket);
+    let session: VoiceSession | undefined;
+    let proxied = false;
     try {
       requireSpeech(!closing && config && store, 503, "SERVICE_UNAVAILABLE");
       const match = /^\/api\/voice\/sessions\/([a-f0-9-]{36})\/asr$/.exec(
@@ -122,11 +145,12 @@ export function createSpeechCloud(options: SpeechOptions) {
         404,
         "NOT_FOUND",
       );
-      const session = await store.claim(match[1], bearer(request));
+      session = await store.claim(match[1], bearer(request));
       requireSpeech(!closing && !socket.destroyed, 503, "SERVICE_UNAVAILABLE");
       websocket.handleUpgrade(request, socket, head, (client) => {
         try {
-          proxyAsr(client, session, store, config);
+          proxyAsr(client, session!, store, config);
+          proxied = true;
         } catch {
           client.terminate();
         }
@@ -138,11 +162,15 @@ export function createSpeechCloud(options: SpeechOptions) {
           `HTTP/1.1 ${status} Rejected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
         );
     } finally {
+      if (session?.asrLease && !proxied)
+        store?.admission.finish(session.asrLease, "cancelled");
       upgrades.delete(socket);
     }
   }
   return {
     enabled: !!config,
+    admissionStatus: () => admission?.status(),
+    retrySettlements: () => admission?.retrySettlements() ?? Promise.resolve(),
     handleHttp(
       request: IncomingMessage,
       response: ServerResponse,
@@ -173,6 +201,7 @@ export function createSpeechCloud(options: SpeechOptions) {
       closePromise = (async () => {
         await Promise.allSettled([...pending]);
         store?.close();
+        await admission?.close();
         await new Promise<void>((resolve) => websocket.close(() => resolve()));
       })();
       return closePromise;
