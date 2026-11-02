@@ -196,3 +196,15 @@ code-simplifier 复核：身份/引用沿单一 state validator；清单元数�
 **发现并保留上游恢复缺口**：commit 已成功但 HTTP 回执丢失，服务持久记录仍为 pending。原 publisher 的 initCache/packCache 属一次 publish 内部状态，finally 清 current；再次调用（包括服务重启后）同版本在 init 得 VERSION_RACE，原客户端不能自动找回原 ossKey。测试复现此行为并保留一个 release、一次 PUT；使用已知 ossKey 调原 HTTP commit 则返回同一 releaseId。服务幂等不等于原 UI 冷恢复闭环，需由客户端专项补持久操作恢复，不能以自动 bump 或另一份发布遮掩缺口。
 
 验证命令：`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm exec vitest run services/skillhub-cloud/consumer-interop.test.ts --maxWorkers=1` 3/3，`pnpm exec tsc --noEmit` 通过；日志 `skillhub-consumer-tests.log` / `skillhub-consumer-typecheck.log`。code-simplifier 复核保持一个独立环境构建器和端到端夹具，不拆改固定原函数；未引入依赖。
+
+## 私有 Unix socket 审核控制面与独立 CLI
+
+新增 `review-control.ts` / `review-cli.ts`，IO 边界适配自本仓已冻结 `cf07ec61427b3fbb6902f7417bb9bef4daee7d20:services/plugin-market/review-control.ts`，没有改旧市场。SkillHub 命令独立：pending（默认只读、最多 50 条）、inspect（精确 releaseId、实际 ZIP 摘要复核、文件清单分页最多 100）、review（approved/rejected/revoked、精确 expectedRevision、必填 actor/reason）。只展示静态清单，不运行包内容。
+
+根可从 index 导入 `startSkillHubReviewControl(dataDir, createSkillHubReviewController(service.repository))`，关闭时先 close 控制面再 close 服务。独立 CLI 入口 `services/skillhub-cloud/review-cli.ts` 可 bundle 为 ESM，用法 `node skillhub-review-cli.mjs /绝对SkillHub目录 [命令.json]`；省略命令只列待审，不自动批准。人工读完整静态包后才显式提交审批；无 HTTP 管理 API。
+
+目录必须是当前服务 UID 的非符号链接私有目录（0700），socket 0600，仅 Unix；Windows 控制面明确 LOCAL_REVIEW_UNSUPPORTED，不冒称已验 Named Pipe。listen/connect 前按 UTF-8 验 macOS 103 / Linux 107 字节上限，避免 Node 静默截断。输入 64 KiB、响应 4 MiB、5 秒超时，错误只有 code；actor 前缀记录 local-uid。平台权限限制的是同 UID 信任边界，不是跨操作者账号鉴权。
+
+7 项 BDD 实测独立编译 CLI 的默认待审、inspect、approve/revoke、审核链落盘、陈旧修订/重复动作拒绝、分页、损坏对象、目录权限、关闭/重启以及长 ASCII/UTF-8 路径。完整 `OLUME_CLIENT_SOURCE=... pnpm exec vitest run services/skillhub-cloud --maxWorkers=2` **13 文件 / 140 项通过**，tsc 通过；日志 `skillhub-review-full.log` / `skillhub-review-typecheck.log`。code-simplifier 复核：复用成熟 socket IO、SkillHub 审阅投影独立，没有创建通用审核框架；未改原函数断言。
+
+当前剩余：PATCH 资料、set-visibility、unpublish、delete 尚未实现；原 publisher 丢 commit 回执的自动恢复为已确认上游缺口；真实根身份注入、统一宿主/全加密恢复、完整部署产物与 Linux/Windows 验收由根接线。个人首发/更新、人工审核、市场目录、原安装消费者和独立完整恢复 validator 已有证据，不能概括成全部 SkillHub 已完成。

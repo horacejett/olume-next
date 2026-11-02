@@ -422,3 +422,8 @@ export function createSkillHub(options: SkillHubOptions) {
   }
   return { handle, close, repository };
 }
+
+export {
+  startReviewControl as startSkillHubReviewControl,
+  createReviewController as createSkillHubReviewController,
+} from "./review-control.ts";
