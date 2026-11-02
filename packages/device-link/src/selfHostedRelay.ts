@@ -10,7 +10,6 @@
  *
  * 中转端契约见 `packages/device-link-relay`(`/api/device-link/relay/*`)与 docs/self-hosted-relay-plan.md §6.3。
  */
-import type { SharedTaskInvitationApp } from './sharedTaskInvitation.js';
 import {
   computeRelayPairProof,
   createRelaySigningKey,
@@ -60,15 +59,15 @@ export function buildRelayJoinLink(input: {
   code: string;
   ownerPublicKey: string;
   pairSecret: string;
-  app: SharedTaskInvitationApp;
-}): string {
+  app: string;
+}, schemes: readonly string[] = [...RELAY_APPS]): string {
   const baseUrl = normalizeRelayBaseUrl(input.baseUrl);
   if (
     !baseUrl ||
     !JOIN_CODE_PATTERN.test(input.code) ||
     !isRelayPublicKey(input.ownerPublicKey) ||
     !PAIR_SECRET_PATTERN.test(input.pairSecret) ||
-    !RELAY_APPS.has(input.app)
+    !schemes.includes(input.app)
   ) {
     throw new Error('Invalid relay join link');
   }
@@ -80,12 +79,12 @@ export function buildRelayJoinLink(input: {
  * 解析加入链接。同时接受完整链接 `cindy://relay/join?...` 与路由层收到的路径形态 `/relay/join?...`
  * (Expo Router 的 native intent 只给 path)。不合法一律返回 null。
  */
-export function parseRelayJoinLink(value: string): RelayJoinLink | null {
+export function parseRelayJoinLink(value: string, schemes: readonly string[] = [...RELAY_APPS]): RelayJoinLink | null {
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > MAX_LINK_LENGTH) return null;
-  const match = /^(?:([a-z]+):\/\/relay|\/relay)\/join\/?\?(.*)$/i.exec(trimmed);
+  const match = /^(?:([a-z][a-z0-9+.-]*):\/\/relay|\/relay)\/join\/?\?(.*)$/i.exec(trimmed);
   if (!match) return null;
-  if (match[1] && !RELAY_APPS.has(match[1].toLowerCase())) return null;
+  if (match[1] && !schemes.includes(match[1].toLowerCase())) return null;
   const params = new URLSearchParams(match[2]);
   const rawBase = params.get('u');
   const code = params.get('c');

@@ -5,6 +5,7 @@
  */
 import type { ClientEndpointMap } from '@cindy/maker-shared/client-endpoints';
 import { getClientEndpoint } from './clientEndpointsService.js';
+import { activeSelfHostedRelay } from './device-link/selfHostedRelayRouting.js';
 import {
   getActiveAppSession,
   isAppSessionBoundaryPending,
@@ -30,13 +31,14 @@ export function deriveAppCapabilities(
   mode: AppSessionMode,
   boundaryPending = false,
   endpoints: Partial<ClientEndpointMap> = {},
+  hasSelfHostedRelay = false,
 ): AppCapabilities {
   const cloud = mode === 'cloud' && !boundaryPending;
   const configured = (key: keyof ClientEndpointMap): boolean => cloud && !!endpoints[key]?.trim();
   return {
     canUseCindyAccountServices: configured('authApiBaseUrl'),
     canUseCindyGateway: configured('modelAccessApiBaseUrl'),
-    canUseDeviceLink: configured('deviceLinkApiBaseUrl'),
+    canUseDeviceLink: configured('deviceLinkApiBaseUrl') || (cloud && hasSelfHostedRelay),
     canUseSkillHubCloud: configured('cindySkillHubApiBaseUrl'),
     canUseCindyOAuthBroker: configured('oauthBrokerApiBaseUrl'),
     canUseCindyHeartbeat: configured('heartbeatUrl'),
@@ -61,7 +63,7 @@ export function getAppCapabilities(): AppCapabilities {
     cindySkillHubApiBaseUrl: getClientEndpoint('cindySkillHubApiBaseUrl'),
     oauthBrokerApiBaseUrl: getClientEndpoint('oauthBrokerApiBaseUrl'),
     heartbeatUrl: getClientEndpoint('heartbeatUrl'),
-  });
+  }, activeSelfHostedRelay() !== null);
 }
 
 export function requireAppCapability(

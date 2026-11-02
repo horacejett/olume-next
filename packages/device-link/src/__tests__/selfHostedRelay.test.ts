@@ -19,6 +19,19 @@ const keys = { ownerPublicKey: OWNER, pairSecret: SECRET };
 const keyQuery = `&o=${OWNER}&s=${SECRET}`;
 
 describe('relay join links', () => {
+  it('宿主显式指定 OLUME scheme 后可生成和解析，默认解析不认领其他产品', () => {
+    const schemes = ['olume', 'olumecn', 'olumedev', 'olume-next'];
+    for (const app of schemes) {
+      const input = { baseUrl: 'https://relay.test.invalid', code: CODE, ...keys, app };
+      expect(() => buildRelayJoinLink(input)).toThrow('Invalid relay join link');
+      const link = buildRelayJoinLink(input, schemes);
+      expect(link.startsWith(`${app}://relay/join?`)).toBe(true);
+      expect(parseRelayJoinLink(link)).toBeNull();
+      expect(parseRelayJoinLink(link, schemes)).toEqual({ baseUrl: input.baseUrl, code: CODE, ...keys });
+      expect(parseRelayJoinLink(link.replace(`${app}:`, 'cindy:'), schemes)).toBeNull();
+    }
+  });
+
   it('round-trips through every app scheme and the router path form', () => {
     for (const app of ['cindy', 'cindycn', 'cindydev'] as const) {
       const link = buildRelayJoinLink({ baseUrl: 'http://192.168.1.20:47820/', code: CODE, ...keys, app });
