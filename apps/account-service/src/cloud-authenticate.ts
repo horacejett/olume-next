@@ -30,3 +30,10 @@ export function createCloudReadAccountProfile(
 ): ReturnType<typeof createSessions>["readAccountProfile"] {
   return sessions.readAccountProfile;
 }
+
+/** 推送仅获得只读会话复核能力，不暴露账户存储或复用过期的 access JWT。 */
+export function createCloudIsSessionActive(
+  sessions: Pick<ReturnType<typeof createSessions>, "isSessionActive">,
+): ReturnType<typeof createSessions>["isSessionActive"] {
+  return sessions.isSessionActive;
+}

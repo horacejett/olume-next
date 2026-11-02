@@ -118,6 +118,18 @@ export function createSessions(options: {
   }
 
   return {
+    /** 供加密推送注册表逐次复核；使用持久会话期限，不沿用注册时的 JWT 到期时间。 */
+    async isSessionActive(
+      identity: Pick<CloudPrincipal, "ownerId" | "region" | "deviceId" | "sessionId">,
+    ): Promise<boolean> {
+      const state = store.read();
+      const session = state.sessions[identity.sessionId];
+      return active(session, state) &&
+        session.id === identity.sessionId &&
+        session.accountId === identity.ownerId &&
+        session.deviceId === identity.deviceId &&
+        identity.region === options.region;
+    },
     async register(gateway: GatewayAccount, signal?: AbortSignal): Promise<string> {
       return store.transaction((state) => {
         if (signal?.aborted) throw new ServiceError("USER_CANCELLED", 409);
