@@ -98,10 +98,7 @@ export function createGuestAuthorization(
     const member = groupMember(r, requesterId),
       identity = memberIdentity(state, o, r, requesterId);
     requireValue(
-      member.foreignOwner &&
-        member.state === "joined" &&
-        identity.actor.kind === "human" &&
-        r.region,
+      member.state === "joined" && identity.actor.kind === "human" && r.region,
       403,
       "GUEST_ACCESS_DENIED",
     );
@@ -118,12 +115,13 @@ export function createGuestAuthorization(
     r: GroupRoom,
     requesterId: string,
     proof?: RequesterAuthorization,
+    ignoreMemberRevision = false,
   ): boolean {
     if (!proof) return false;
     const member = groupMember(r, requesterId);
     if (
       member.state !== "joined" ||
-      member.accessRevision !== proof.memberRevision
+      (!ignoreMemberRevision && member.accessRevision !== proof.memberRevision)
     )
       return false;
     const access = account(proof);
@@ -144,11 +142,20 @@ export function createGuestAuthorization(
       !identity.actor.disabled &&
       !identity.owner.human.disabled &&
       botOwner.state === "joined" &&
-      (!member.foreignOwner ||
+      ((!member.foreignOwner && !e.botOwnerAuthorization) ||
         current(r, botOwner.actorId, e.botOwnerAuthorization)) &&
       guestMode(state, o, r, e.requester_id, e.bot_id) === e.access_mode &&
-      (e.requester_id === o.human.id ||
-        current(r, e.requester_id, e.requesterAuthorization))
+      ((e.requester_id === o.human.id && !e.requesterAuthorization) ||
+        current(
+          r,
+          e.requester_id,
+          e.requesterAuthorization,
+          Boolean(
+            e.plan_id &&
+            e.requester_id === o.human.id &&
+            e.access_mode === "owner",
+          ),
+        ))
     );
   }
   function executionRevoked(

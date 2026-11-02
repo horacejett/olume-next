@@ -605,24 +605,21 @@ test("Given 外部伙伴等待领取 When 主人正本撤权 Then 新主力轮�
   );
 });
 
-test("Given 外部伙伴群 When 请求跨主人延期分工 Then 明确拒绝且不持久化消息或旧计划", async () => {
-  const f = await fixture(),
-    before = await current(f.h, f.room);
-  expect(
-    (
-      await guestPost(f.h, f.room, f.external, "one:a", {
-        deferExecution: true,
-      })
-    ).data.error.code,
-  ).toBe("GUEST_PLANS_UNSUPPORTED");
-  expect(await current(f.h, f.room)).toEqual(before);
-  expect(
-    (
-      await guestPost(f.h, f.room, f.external, "two:a", {
-        deferExecution: true,
-      })
-    ).data.error.code,
-  ).toBe("GUEST_PLANS_UNSUPPORTED");
+test("Given 外部伙伴群 When 请求跨主人延期分工 Then 保存请求和主人证明但不立即执行", async () => {
+  const f = await fixture();
+  for (const token of ["one:a", "two:a"]) {
+    const result = await guestPost(f.h, f.room, f.external, token, {
+      deferExecution: true,
+    });
+    expect(result.status).toBe(200);
+    const r = await current(f.h, f.room),
+      round = r.rounds.find((round) => round.sourceId === result.data.id)!;
+    expect(round.deferredUntil).toBeGreaterThan(0);
+    expect(round.botOwnerAuthorizations?.[f.external]?.ownerId).toBe("two");
+    expect(
+      r.executions.some((e) => e.source_message_id === result.data.id),
+    ).toBe(false);
+  }
 });
 
 test("Given 外部主人角色变化 When 当前群主转让 Then 旧执行证明失效而新请求按实际主人重建", async () => {

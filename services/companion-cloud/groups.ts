@@ -93,6 +93,7 @@ export function updateGroup(
   r: GroupRoom,
   a: Actor,
   b: Record<string, unknown>,
+  resolveActor = (id: string) => ownedActor(o, id),
 ) {
   requireGroupManager(r, a);
   requireNotDissolved(r);
@@ -140,7 +141,7 @@ export function updateGroup(
       const id = text(b.organizerId);
       requireValue(
         groupMember(r, id).state === "joined" &&
-          ownedActor(o, id).kind === "bot",
+          resolveActor(id).kind === "bot",
         400,
         "INVALID_ORGANIZER",
       );
