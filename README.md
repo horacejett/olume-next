@@ -1,12 +1,10 @@
 # OLUME
 
-客户端 0.0.44 已接入个人插件发布、本人版本/审核管理和 Agent 投稿入口，CN 使用 OLUME 自有服务。成功提交进入待审，审核与上架分开；完整应用/手机实机仍未验收，具体证据和管理工具安装状态见 [投稿整合](docs/olume/iterations/plugin-contributions.md)。
+当前源码 **0.0.45 / desktop0.0.29 / maker-shared0.0.10**：恢复群内“安排分工”、负责人和项目文件夹；写明每位伙伴任务可直接建卡，默认关闭的自动接续只作用本机发起的分工。已有账户安全、群草稿 CAS、个人插件发布与原回执恢复保持。类型与相关行为由主线集中验收，实际结果见 [群分工整合](docs/olume/iterations/group-division.md)；未发布新安装包或运行 Electron/手机。
 
-当前源码 **0.0.43 / desktop0.0.27 / maker-shared0.0.8（core仍0.0.6）**：群内打开伙伴能力设置保持群聊，关闭后回原群，保留原保存/取消守卫并明确授权作用于伙伴自身。桌面完整类型、144项相关行为、8项品牌脚本及五语/测试门禁通过；复核专项Chromium50/50和456/456，矩阵有重叠。42账户安全/群草稿与点名回复保持，未启动Electron/手机。
+每轮先核验最新正式上游并直接复用源码/测试。2026-11-03 03:29 核验正式版仍为 v0.1.121 @727afb1ad6902176e2ec55254154b900c489a998，Apache-2.0；未发布 main e1bed8973a72a7555405fccc297ecf832851a05e 未整合。全应用基线仍为 v0.1.115，v121 按完整子链逐项引入，不称全量对齐。
 
-每轮版本开发先核验最新上游正式版并直接整合源码/测试。2026-11-03 02:17核验正式版仍为v0.1.121 @727afb1ad6902176e2ec55254154b900c489a998，Apache-2.0。完整基线仍为v0.1.115，v121分项移植；群草稿/CAS、点名回复和群内能力路由已整合，其余差异继续。映射见 [客户端报告](docs/upstream-parity/2026-11-02-client.md) 和 [账户安全入口](docs/upstream-parity/2026-11-03-account-security-desktop.md)。
-
-独立服务 [codex/olume-cloud](https://github.com/horacejett/olume-next/tree/codex/olume-cloud) 已部署0.1.24 @816bd6b49，双平台干净发布/完整冷恢复及公网账户、WSS、媒体、名片签名复验通过，共享任务、群内昵称/头像、群主转让/离群撤权、外部伙伴普通执行/共享讨论分工、本人改密/全部资源会话退出与手机订阅游标已启用；正式客户端群头像和账户安全入口均已合入，issuer/membership兼容合同已上线，组织发证默认关闭；市场投稿链仍在开发，原生交互未验。受限账户/key管理和TURN r2已安装；独立公网peer的UDP/TCP/TLS完整矩阵全部20/20、零丢包，ICE已正式启用。模型网关/APNs未配置、8443未初始化；公共Registry V6/V5已上线，账号模型API仍V5且网关未配。手机原生暂缓，完整跨账户客户端与手机远控尚未实测。见 [持续云对齐](docs/olume/CONTINUOUS-CLOUD-PARITY.md)。
+独立服务 [codex/olume-cloud](https://github.com/horacejett/olume-next/tree/codex/olume-cloud) 实际部署 **0.1.26 @aadb8983c**。账户、设备/WSS、媒体、名片、群聊/共享任务、公开模型目录、个人插件待审回执已通过对应合成或公网验证；插件审核管理委派与128MiB代理规则尚待管理员安装。TURN 公网 UDP/TCP/TLS 矩阵通过、ICE开启，但完整跨账户桌面与手机远控仍未实测。模型网关/APNs无配置、组织Connection无真实authority，保持关闭；SkillHub和OAuth broker正在独立开发。见 [持续云对齐](docs/olume/CONTINUOUS-CLOUD-PARITY.md)。
 
 下一代 OLUME AI 工作台。以成熟的本地 Agent、伙伴（Bot）、技能、工具和自动化能力为基础，统一接入 OLUME 品牌与账户服务。
 

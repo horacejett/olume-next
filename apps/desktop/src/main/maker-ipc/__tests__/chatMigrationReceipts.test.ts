@@ -32,7 +32,13 @@ it('restores device workspace choices in the same account without sharing them w
   const store = chatServerWorkspaces('https://chat.example.test', 'alice', () => current);
   store.save(room, value);
   expect(chatServerWorkspaces('https://chat.example.test', 'alice', () => true).read(room)).toEqual(value);
+  // 旧记录保持默认关闭；新选择和本机发起记录必须经真实 JSON 落盘后完整恢复。
+  const enabled = { ...value, autoContinue: true, startedHere: ['80000000-0000-4000-8000-000000000009'] };
+  store.save(room, enabled);
+  expect(chatServerWorkspaces('https://chat.example.test', 'alice', () => true).read(room)).toEqual(enabled);
   expect(chatServerWorkspaces('https://chat.example.test', 'bob', () => true).read(room)).toBeNull();
+  expect(chatServerWorkspaces('https://other.example.test', 'alice', () => true).read(room)).toBeNull();
   current = false;
+  expect(() => store.read(room)).toThrow('OWNER_CHANGED');
   expect(() => store.save(room, value)).toThrow('OWNER_CHANGED');
 });

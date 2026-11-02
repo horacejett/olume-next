@@ -1,6 +1,6 @@
 {
   "name": "@cindy/maker-shared",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "private": true,
   "description": "OLUME shared presentation and contract models for desktop and mobile clients.",
   "type": "module",

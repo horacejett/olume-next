@@ -9889,7 +9889,9 @@
         "placeholderQueueRunning": "说的话会带给正在说的{{name}}…",
         "tooManyAttachments": "附件太多了，一条消息最多 {{max}} 个",
         "attachmentsFailed": "附件没能发出去，请检查文件是否还在，或移除后重试",
-        "folderNotSupported": "文件夹不能作为附件，请选择其中的文件"
+        "folderNotSupported": "文件夹不能作为附件，请选择其中的文件",
+        "placeholderDivisionSteps": "写好谁做什么（@A 出方案，@B 实现），或只说目标让负责人来分…",
+        "divisionDescriptionSteps": "按你写的步骤，或由负责人来分；伙伴们一步步做"
       },
       "outbox": {
         "sending": "发送中…",
@@ -9986,7 +9988,10 @@
         "projectDirChange": "更换",
         "projectDirClear": "清除",
         "projectDirNote": "分工做事时，伙伴们在这里干活。不选也行，会用这个群自己的文件夹；选了 git 项目，每次分工会新开一个 worktree 和分支，不动你手上的代码。",
-        "projectDirSaveFailed": "项目文件夹没能保存，确认文件夹还在后再试"
+        "projectDirSaveFailed": "项目文件夹没能保存，确认文件夹还在后再试",
+        "handoff": "分工交接",
+        "autoContinueNote": "开着时，你在这个群发起的分工做完一步就自动交给下一位；关着时每一步都等你点「继续」。只在这台电脑上生效。",
+        "autoContinueSaveFailed": "分工交接没能保存，请再试一次"
       },
       "errors": {
         "memberLimit": "一个群需要 2–6 位伙伴",
@@ -10039,7 +10044,9 @@
         "stepSpoken": "说完了",
         "allTurns_one": "共 {{count}} 位",
         "allTurns_other": "共 {{count}} 位",
-        "foldTurns": "收起"
+        "foldTurns": "收起",
+        "autoContinue": "做完一步自动交给下一位",
+        "autoNote": "做完一步会自动交给下一位。"
       },
       "speaking": {
         "planning": "正在安排…"
