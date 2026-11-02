@@ -1,3 +1,9 @@
+import {
+  conversationListPage,
+  hasListMembership,
+  setConversationListState,
+  validateListBody,
+} from "./conversationList.ts";
 import { randomUUID } from "node:crypto";
 import type { CloudPrincipal } from "../cloud-contract.ts";
 import {
@@ -1737,9 +1743,41 @@ export function createModel(
         capabilities: {
           companionHome: true,
           directRoomClaim: true,
+          conversationListStateVersion: 1,
           ...(singleSpeaker ? { groupSingleSpeaker: 1 } : {}),
         },
       };
+    if (route === "/conversation-list-state" && method === "GET")
+      return conversationListPage(o, query);
+    if (
+      parts.length === 3 &&
+      parts[0] === "conversations" &&
+      parts[2] === "list-state" &&
+      method === "POST"
+    ) {
+      validateListBody(b);
+      return write(ctx, (caller, _acting, state) => {
+        const roomId = parts[1]!;
+        requireValue(
+          hasListMembership(state, keyOf(ctx.principal), roomId),
+          404,
+          "CONVERSATION_NOT_FOUND",
+        );
+        // 代演身份不改变个人列表归属；回执与事件都绑定账号的真人。
+        return once(caller, caller.human, route, b, () => {
+          const { row, changed } = setConversationListState(caller, roomId, b);
+          if (changed)
+            event(
+              caller,
+              `actor:${caller.human.id}`,
+              "conversation.list.changed",
+              roomId,
+              row,
+            );
+          return row;
+        });
+      });
+    }
     if (parts[0] === "invite-links" && method === "POST") {
       const a = actor(o, ctx.actorId);
       requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
