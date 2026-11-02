@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { CloudPrincipal } from "../cloud-contract.ts";
 import {
   canonical,
+  CloudError,
   hash,
   object,
   openStore,
@@ -38,6 +39,7 @@ import {
   authorizePlan,
 } from "./plans.ts";
 import { createGroupRounds } from "./groupRounds.ts";
+import { reactionSummary, reactorPage, setReaction } from "./reactions.ts";
 import { executionStatus, requestExecutionStop } from "./executionState.ts";
 import {
   accountGeneration,
@@ -85,7 +87,11 @@ const publicExecution = ({
   status: executionStatus({ status: e.status, stopRequested }),
   output_message_id: e.output_message_id ?? null,
 });
-const publicMessage = ({ sourceId: _source, ...message }: Message) => message;
+function publicMessage(stored: Message, actorId: string) {
+  const { sourceId: _source, reactionActors: _reactors, ...message } = stored;
+  const reactions = reactionSummary(stored, actorId);
+  return { ...message, ...(reactions === undefined ? {} : { reactions }) };
+}
 // 公开错误码合同：Cindy / packages/maker-shared/src/botGroupChat.ts，Apache-2.0；来源见专项文档。
 const failureCodes = new Set([
   "IMAGE_INPUT_UNSUPPORTED",
@@ -402,7 +408,7 @@ export function createModel(
     return { ...view, ...common };
   }
 
-  function page(r: Room, query: URLSearchParams) {
+  function page(r: Room, query: URLSearchParams, actorId: string) {
     requireValue(
       !query.has("threadRootId") &&
         (!query.has("all") || query.get("all") === "true"),
@@ -421,7 +427,7 @@ export function createModel(
       .reverse()
       .filter((m) => !before || BigInt(m.seq) < BigInt(before))
       .slice(0, limit)
-      .map(publicMessage);
+      .map((message) => publicMessage(message, actorId));
   }
   function actorRequest(
     ctx: Context,
@@ -811,6 +817,21 @@ export function createModel(
             else authorizePlan(r, a, getPlan(r, parts[3]!));
           }
           return once(o, a, route, b, () => {
+            if (
+              parts[2] === "messages" &&
+              parts.length === 5 &&
+              parts[4] === "reactions" &&
+              method === "POST"
+            ) {
+              const target = r.messages.find((m) => m.id === parts[3]);
+              requireValue(target && !target.deleted, 404, "MESSAGE_NOT_FOUND");
+              if (setReaction(target, a.id, b))
+                notice(o, r, "reaction.changed", target.id, {
+                  emoji: b.emoji,
+                  present: b.present,
+                });
+              return {};
+            }
             if (parts[2] === "plans" && method === "POST") {
               if (parts.length === 3) {
                 const plan = plans.create(o, r, a, b);
@@ -844,6 +865,7 @@ export function createModel(
                 );
                 return publicMessage(
                   plans.addNote(o, r, a, plan, content(b.content, ctx, r.id)),
+                  a.id,
                 );
               }
             }
@@ -947,7 +969,7 @@ export function createModel(
                   new Date(now()).toISOString(),
                 );
                 m.mentions = [...new Set(mentions as string[])];
-                return publicMessage(m);
+                return publicMessage(m, a.id);
               }
               const open = singleSpeaker
                 ? planRows(r).find(planOpen)
@@ -960,7 +982,10 @@ export function createModel(
                 (open.status === "running" ||
                   (open.kind === "work" && open.status === "waiting"))
               ) {
-                return publicMessage(plans.addNote(o, r, a, open, blocks));
+                return publicMessage(
+                  plans.addNote(o, r, a, open, blocks),
+                  a.id,
+                );
               }
               const addressed = mentions.some((id) =>
                 o.actors.some(
@@ -981,7 +1006,7 @@ export function createModel(
               const m = append(o, r, a, blocks, new Date(now()).toISOString());
               m.mentions = [...new Set(mentions as string[])];
               groupRounds.start(o, r, m, m.mentions, b.deferExecution === true);
-              return publicMessage(m);
+              return publicMessage(m, a.id);
             }
             if (
               parts[2] === "messages" &&
@@ -1024,7 +1049,7 @@ export function createModel(
           return {
             room: roomView(o, r),
             members: members(o, r, state, caller),
-            messages: page(r, new URLSearchParams()),
+            messages: page(r, new URLSearchParams(), requester.id),
             cursor: String(o.seq),
             reads:
               r.kind === "group"
@@ -1047,13 +1072,23 @@ export function createModel(
           );
           return planRows(r).filter((plan) => !ids || ids.includes(plan.id));
         }
+        if (
+          parts[2] === "messages" &&
+          parts.length === 5 &&
+          parts[4] === "reactions"
+        ) {
+          requireValue(r.kind === "group", 400, "NOT_A_GROUP");
+          const target = r.messages.find((m) => m.id === parts[3]);
+          requireValue(target && !target.deleted, 404, "MESSAGE_NOT_FOUND");
+          return reactorPage(target, query);
+        }
         if (parts[2] === "messages" && parts.length <= 4) {
           if (parts[3]) {
             const m = r.messages.find((m) => m.id === parts[3]);
             requireValue(m, 404, "MESSAGE_NOT_FOUND");
-            return publicMessage(m);
+            return publicMessage(m, requester.id);
           }
-          return page(r, query);
+          return page(r, query, requester.id);
         }
         if (parts[2] === "executions" || parts[2] === "execution-failures")
           return r.executions
@@ -1155,7 +1190,7 @@ export function createModel(
               status: "queued",
               botId: r.botId,
             });
-            return publicMessage(m);
+            return publicMessage(m, a.id);
           });
         });
       if (parts[2] === "executions" && parts[3] && method === "POST")
@@ -1417,6 +1452,31 @@ export function createModel(
       );
     });
   }
+  function changes(ctx: Context, scope: string, after: string) {
+    const caller = owner(store.read(), ctx.principal);
+    const a = actor(caller, ctx.actorId);
+    let o = caller;
+    if (scope !== `actor:${caller.human.id}`) {
+      requireValue(scope.startsWith("conversation:"), 403, "PERMISSION_DENIED");
+      const id = scope.slice(13);
+      o = roomOwner(store.read(), ctx.principal, a, id, "PERMISSION_DENIED");
+      requireRoomAccess(o, room(o, id), a);
+    }
+    requireValue(/^\d{1,16}$/.test(after) && BigInt(after) <= BigInt(o.seq));
+    const first = o.changes[0];
+    requireValue(
+      !first || after === "0" || BigInt(after) >= BigInt(first.seq) - 1n,
+      409,
+      "RESET_REQUIRED",
+      { head: String(o.seq) },
+    );
+    return {
+      cursor: String(o.seq),
+      changes: o.changes.filter(
+        (c) => c.scope === scope && BigInt(c.seq) > BigInt(after),
+      ),
+    };
+  }
   function request(
     ctx: Context,
     route: string,
@@ -1496,6 +1556,38 @@ export function createModel(
         );
         return result;
       });
+    }
+    if (route === "/changes" && method === "GET") {
+      requireValue(
+        [...query.keys()].every((key) =>
+          ["scope", "after", "limit"].includes(key),
+        ),
+      );
+      const scope = text(query.get("scope"));
+      const after = query.get("after") ?? "0";
+      const limit = Number(query.get("limit") ?? 100);
+      requireValue(
+        /^\d{1,16}$/.test(after) &&
+          Number.isInteger(limit) &&
+          limit >= 1 &&
+          limit <= 100,
+      );
+      let batch: ReturnType<typeof changes>;
+      try {
+        batch = changes(ctx, scope, after);
+      } catch (error) {
+        // 原持久历史消费者通过此码重新bootstrap，WS保留既有游标错误合同。
+        if (error instanceof CloudError && error.code === "INVALID_INPUT")
+          throw new CloudError(409, "CURSOR_AHEAD");
+        throw error;
+      }
+      const page = batch.changes.slice(0, limit);
+      const hasMore = batch.changes.length > page.length;
+      return {
+        cursor: hasMore ? page.at(-1)!.seq : batch.cursor,
+        changes: page,
+        hasMore,
+      };
     }
     if (parts[0] === "actors" || route === "/preferences")
       return actorRequest(ctx, route, method, b);
@@ -1607,34 +1699,6 @@ export function createModel(
         listeners.delete(fn);
       };
     },
-    changes(ctx: Context, scope: string, after: string) {
-      const caller = owner(store.read(), ctx.principal);
-      const a = actor(caller, ctx.actorId);
-      let o = caller;
-      if (scope !== `actor:${caller.human.id}`) {
-        requireValue(
-          scope.startsWith("conversation:"),
-          403,
-          "PERMISSION_DENIED",
-        );
-        const id = scope.slice(13);
-        o = roomOwner(store.read(), ctx.principal, a, id, "PERMISSION_DENIED");
-        requireRoomAccess(o, room(o, id), a);
-      }
-      requireValue(/^\d{1,16}$/.test(after) && BigInt(after) <= BigInt(o.seq));
-      const first = o.changes[0];
-      requireValue(
-        !first || after === "0" || BigInt(after) >= BigInt(first.seq) - 1n,
-        409,
-        "RESET_REQUIRED",
-        { head: String(o.seq) },
-      );
-      return {
-        cursor: String(o.seq),
-        changes: o.changes.filter(
-          (c) => c.scope === scope && BigInt(c.seq) > BigInt(after),
-        ),
-      };
-    },
+    changes,
   };
 }
