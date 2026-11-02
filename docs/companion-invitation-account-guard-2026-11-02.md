@@ -60,4 +60,4 @@ OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm exec vitest run 
 
 - 增加发行账户同步只读授权视图与持久代次校验，覆盖创建、预览、接受及重放。
 - 接受自有OLume app分享提示并保留旧提示兼容，保持手动复制、无自动唤起。
-- 新增真实HTTP账户负向BDD和真实DOM fragment复制测试；code-simplifier复核另行提交。
+- 新增真实HTTP账户负向BDD和真实DOM fragment复制测试；code-simplifier复核另行提交：将同步账户读取/证明校验抽出，使用Context类型替代undefined类型断言，不改变检查顺序或错误码。类型检查及18文件/106项再次通过，日志 `.codex-audit/invitation-account-simplified.log`。
