@@ -1095,7 +1095,9 @@ export function createModel(
                   rootId,
                 );
                 m.mentions = [...new Set(mentions as string[])];
-                groupRounds.start(o, r, m, m.mentions, false, false, proof);
+                groupRounds.start(o, r, m, m.mentions, false, {
+                  requesterAuthorization: proof,
+                });
                 return publicMessage(m, a.id);
               }
               const open =

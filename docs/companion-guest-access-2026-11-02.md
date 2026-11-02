@@ -73,3 +73,4 @@ pnpm exec vitest run services/companion-cloud --maxWorkers=2
 - 新增伙伴访客授权端点与成员 CAS；主群和 Thread 执行携带可信 chat/tools 模式与 grant revision。
 - 持久发起人账户/成员代次，防止停用恢复、离群重入、撤权再授权和旧领取回执恢复任务。
 - 增加11项BDD、2项原消费者HTTP链与12项独立原授权断言；保留历史未授权负向覆盖。
+- code-simplifier独立复核：轮次开始的连续布尔参数改为命名选项，资格筛选每个伙伴只读一次成员，并移除无语义增益的撤权转发函数；不改授权判断、顺序、取消、回执或原断言。简化后类型检查和30文件/185项再次通过，`.codex-audit/guest-simplified.log`。

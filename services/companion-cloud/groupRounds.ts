@@ -36,6 +36,10 @@ interface RoundDependencies {
     data: Record<string, unknown>,
   ): void;
 }
+interface StartOptions {
+  sequential?: boolean;
+  requesterAuthorization?: RequesterAuthorization;
+}
 export function createGroupRounds({
   now,
   notice,
@@ -84,18 +88,20 @@ export function createGroupRounds({
       cancel(o, r, round);
       return;
     }
-    const eligible = round.botIds.filter(
-      (id) =>
-        groupMember(r, id).state === "joined" &&
+    const eligible = round.botIds.filter((id) => {
+      const member = groupMember(r, id);
+      return (
+        member.state === "joined" &&
         o.actors.some((a) => a.id === id && !a.disabled && a.homeDeviceId) &&
         guestMode(o, r, source.authorId, id) !== null &&
         !r.executions.some(
           (e) =>
             e.roundId === round.id &&
             e.bot_id === id &&
-            e.access_revision !== groupMember(r, id).accessRevision,
-        ),
-    );
+            e.access_revision !== member.accessRevision,
+        )
+      );
+    });
     if (
       !source.threadRootId &&
       source.authorId === o.human.id &&
@@ -138,8 +144,7 @@ export function createGroupRounds({
     source: Message,
     mentions: string[],
     defer: boolean,
-    sequential = false,
-    requesterAuthorization?: RequesterAuthorization,
+    { sequential = false, requesterAuthorization }: StartOptions = {},
   ) {
     const joined = r.members
       .filter((m) => m.state === "joined")
@@ -188,9 +193,6 @@ export function createGroupRounds({
     if (!defer) schedule(o, r, round);
     return round;
   }
-  function memberAccessLost(o: Owner, r: GroupRoom, e: Execution) {
-    return executionRevoked(o, r, e);
-  }
   function needsMaintenance(o: Owner, r: GroupRoom) {
     return (
       r.rounds.some(
@@ -204,7 +206,7 @@ export function createGroupRounds({
           active(e) &&
           (r.archived ||
             r.dissolved_at ||
-            memberAccessLost(o, r, e) ||
+            executionRevoked(o, r, e) ||
             (e.status === "running" && e.leaseUntil <= now())),
       )
     );
@@ -216,7 +218,7 @@ export function createGroupRounds({
     }
     for (const e of r.executions)
       if (active(e)) {
-        if (memberAccessLost(o, r, e)) {
+        if (executionRevoked(o, r, e)) {
           e.status = "cancelled";
           e.epoch++;
           delete e.stopRequested;
@@ -315,7 +317,9 @@ export function createGroupRounds({
       409,
       "EXECUTION_BUSY",
     );
-    return start(o, r, source, source.mentions ?? [], false, true);
+    return start(o, r, source, source.mentions ?? [], false, {
+      sequential: true,
+    });
   }
   return {
     start,
