@@ -15145,6 +15145,7 @@
       "symlinkHint": "link → Claude + Codex"
     },
     "publishDialog": {
+      "recoveredPublication": "이전 게시 {{version}}을 확인했습니다. 로컬 파일은 변경되지 않았으며 이후 편집 내용은 아직 게시되지 않았습니다.",
       "title": "마켓에 게시",
       "closeAria": "닫기",
       "subtitleFirst": "{{name}} · 첫 게시",
@@ -15196,9 +15197,9 @@
       "publishedToastV": "v{{version}} 게시됨",
       "done": "완료",
       "cancelDialog": {
-        "title": "심사를 취소하시겠습니까?",
-        "description": "이번 심사는 즉시 중단됩니다. 나중에 다시 게시할 수 있습니다.",
-        "confirm": "심사 취소",
+        "title": "게시 대기를 중단할까요?",
+        "description": "대기를 중단합니다. 제출한 게시는 아직 처리 중일 수 있으며, 나중에 결과를 복구하여 확인할 수 있습니다.",
+        "confirm": "대기 중단",
         "cancel": "계속 대기"
       },
       "pendingPublishDialog": {
@@ -15230,6 +15231,7 @@
     },
     "publishError": {
       "actions": {
+        "recoverPublication": "이전 게시 복구",
         "cancel": "취소",
         "retry": "재시도",
         "openSettings": "설정으로",
@@ -15346,6 +15348,18 @@
       "SERVICE_UNAVAILABLE": {
         "title": "게시 서비스를 사용할 수 없음",
         "message": "나중에 게시를 다시 시도하세요. 문제가 계속되면 지원팀에 문의하세요."
+      },
+      "PUBLISH_RECOVERY_REQUIRED": {
+        "title": "이전 게시 결과 확인 필요",
+        "message": "원래 내용과 버전으로 이전 게시 결과를 확인합니다. 현재 로컬 변경 사항은 업로드되지 않습니다."
+      },
+      "PUBLISH_RECOVERY_NOT_FOUND": {
+        "title": "복구할 게시 없음",
+        "message": "현재 계정과 서비스에 이 스킬의 미확인 게시가 없습니다. 게시 기록을 새로 고친 후 계속하세요."
+      },
+      "PUBLISH_RECOVERY_STORAGE_FAILED": {
+        "title": "게시 복구 기록을 저장할 수 없음",
+        "message": "로컬 저장소를 확인하고 기존의 미확인 게시를 먼저 처리하세요. 복구 가능성을 유지하기 위해 제출을 중단했습니다."
       },
       "PUBLISH_BUSY": {
         "title": "다른 스킬을 게시 중",

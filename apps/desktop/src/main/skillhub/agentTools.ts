@@ -100,7 +100,7 @@ export function createSkillhubAgentTools(deps: {
       const input = request.input;
       if (!path.isAbsolute(input.path) || input.path.includes('\0')) return fail('INVALID_ARGS', 'path must be an absolute local Skill folder.');
       const visibility = input.visibility === 'shared' ? 'DEPARTMENT_SCOPED' : input.visibility === 'public' ? 'PUBLIC' : 'PRIVATE';
-      if (input.mode === 'create' && (!input.visibility || !host.policy().allowedVisibilities.includes(visibility))) {
+      if (!input.recover_pending && input.mode === 'create' && (!input.visibility || !host.policy().allowedVisibilities.includes(visibility))) {
         return fail('INVALID_VISIBILITY', 'Choose a visibility supported by the signed-in identity; list_my_published_skills returns the available choices.');
       }
       if (input.mode === 'update' && (input.visibility || input.visible_slugs || input.tags)) {
@@ -144,20 +144,23 @@ export function createSkillhubAgentTools(deps: {
       }
       if (!isAuthorized()) return changed();
 
-      let existing: Awaited<ReturnType<SkillhubMarketService['info']>> | undefined;
-      try { existing = await host.market.info(input.name); }
-      catch (error) {
-        if (!['NOT_FOUND', 'SKILL_NOT_FOUND'].includes(host.errorCode(error))) throw error;
+      if (!input.recover_pending) {
+        let existing: Awaited<ReturnType<SkillhubMarketService['info']>> | undefined;
+        try { existing = await host.market.info(input.name); }
+        catch (error) {
+          if (!['NOT_FOUND', 'SKILL_NOT_FOUND'].includes(host.errorCode(error))) throw error;
+        }
+        if (!isAuthorized()) return changed();
+        const info = existing && 'info' in existing ? existing.info : undefined;
+        if (input.mode === 'create' && info) return fail('NAME_TAKEN', 'That Skill already exists. Use update only if you are its original author, or choose another name.');
+        if (input.mode === 'update' && !info) return fail('NOT_FOUND', 'The published Skill was not found. Check its exact name.');
+        if (input.mode === 'update' && info?.isCreator !== true) return fail('NOT_AUTHOR', 'Original authorship could not be confirmed. Only the original author can publish a new version of this Skill.');
+        if (input.mode === 'update' && info?.canManage !== true) return fail('PERMISSION_DENIED', 'This account does not have management access to the published Skill.');
       }
-      if (!isAuthorized()) return changed();
-      const info = existing && 'info' in existing ? existing.info : undefined;
-      if (input.mode === 'create' && info) return fail('NAME_TAKEN', 'That Skill already exists. Use update only if you are its original author, or choose another name.');
-      if (input.mode === 'update' && !info) return fail('NOT_FOUND', 'The published Skill was not found. Check its exact name.');
-      if (input.mode === 'update' && info?.isCreator !== true) return fail('NOT_AUTHOR', 'Original authorship could not be confirmed. Only the original author can publish a new version of this Skill.');
-      if (input.mode === 'update' && info?.canManage !== true) return fail('PERMISSION_DENIED', 'This account does not have management access to the published Skill.');
 
       const result = await host.publisher.publish({
         absolutePath, name: input.name, isFirstPublish: input.mode === 'create',
+        ...(input.recover_pending ? { recoverPending: true } : {}),
         displayName: input.display_name, summary: input.summary,
         description: frontmatter.description.trim(), changelog: input.changelog,
         // Ownership comes from the signed-in identity; visibleSlugs only selects the audience.
@@ -166,9 +169,13 @@ export function createSkillhubAgentTools(deps: {
       // A committed publication remains successful even if the task closes afterwards.
       if (result.success && result.result) return {
         ok: true, name: result.result.name, version: result.result.version, status: 'uploaded',
-        guidance: 'The version was uploaded. Use get_skill_publish_status to check scan/review status; upload success does not mean public approval.',
+        guidance: result.result.recovered
+          ? 'The previous publication was confirmed using its original content. Local files were not changed or uploaded. Check get_skill_publish_status for review status.'
+          : 'The version was uploaded. Use get_skill_publish_status to check scan/review status; upload success does not mean public approval.',
       };
-      return fail(result.errorCode ?? 'INTERNAL', 'Skill upload did not complete. Check the existing version/status before retrying.');
+      return fail(result.errorCode ?? 'INTERNAL', result.errorCode === 'PUBLISH_RECOVERY_REQUIRED'
+        ? 'Use publish_skill with recover_pending=true to confirm the original operation. Do not start another version; current local edits will not be uploaded.'
+        : 'Skill upload did not complete. Check the existing version/status before retrying.');
     } catch (error) {
       if (!isCurrent()) return changed();
       const localCode = (error as NodeJS.ErrnoException)?.code;

@@ -9,6 +9,7 @@ const publishShape = {
   path: z.string().trim().min(1).max(4096),
   name: slug,
   mode: z.enum(['create', 'update']),
+  recover_pending: z.boolean().optional(),
   visibility: z.enum(['public', 'private', 'shared']).optional(),
   display_name: z.string().trim().min(1).max(200).optional(),
   summary: z.string().trim().min(1).max(1000).optional(),
@@ -60,10 +61,10 @@ export function registerSkillhubTools(registry: XdtHelperToolRegistry, deps: {
   });
   registry.register({
     name: 'publish_skill', category: 'skills',
-    description: 'Upload a local Skill folder to SkillHub or publish a new version of your own Skill. Use only when the user requests upload/publication. path must contain SKILL.md; name must match its frontmatter. mode=create requires explicit visibility; ownership comes from the signed-in identity, and visible_slugs selects only the shared audience. mode=update requires confirmed authorship and management access and preserves visibility and ownership. Version is assigned by the server. Success means uploaded, not necessarily approved. If the result is uncertain, check status before retrying.',
+    description: 'Upload a local Skill folder to SkillHub or publish a new version of your own Skill. Use only when the user requests upload/publication. path must contain SKILL.md; name must match its frontmatter. mode=create requires explicit visibility; ownership comes from the signed-in identity, and visible_slugs selects only the shared audience. mode=update requires confirmed authorship and management access and preserves visibility and ownership. Version is assigned by the server. Success means uploaded, not necessarily approved. If the result is uncertain, use recover_pending=true to confirm the original pending publication with its saved content and version. This does not upload current local edits or start a new version.',
     inputShape: publishShape,
     handler: async (input) => {
-      if (input.mode === 'create' && !input.visibility) return errorPayload('INVALID_ARGS', 'First publication requires the user’s visibility choice.');
+      if (!input.recover_pending && input.mode === 'create' && !input.visibility) return errorPayload('INVALID_ARGS', 'First publication requires the user’s visibility choice.');
       if (input.mode === 'update' && (input.visibility || input.visible_slugs || input.tags)) return errorPayload('INVALID_ARGS', 'Updates preserve visibility, ownership and tags. Omit those fields.');
       if (input.visibility !== 'shared' && input.visible_slugs) return errorPayload('INVALID_ARGS', 'Sharing targets require shared visibility.');
       return execute({ action: 'publish', input });

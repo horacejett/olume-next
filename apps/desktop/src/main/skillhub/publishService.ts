@@ -5,9 +5,8 @@
  *   - 编排全部在 main 进程（决策1）
  *   - renderer 仅订阅 skillhub:publish-progress 切状态机
  *   - zip buffer 仅 main 持有（不跨进程传递）
- *   - OSS PUT 失败时缓存 packCache+initCache，重试不重打包
- *   - Hub 远端扫描由 main 持久化 pending state 后后台收尾，避免 renderer
- *     关闭/重启导致本地 snapshot/registry 悬空。
+ *   - 同次版本竞争重试复用 packCache；commit 前持久化原操作，跨调用只显式恢复
+ *   - 普通成功沿用 snapshot/registry；恢复仅确认原云端操作，不将后改文件作为旧快照。
  */
 
 import fs from 'node:fs';
@@ -23,7 +22,9 @@ import type { PackResult } from './zipPacker';
 import { registryService } from './registry';
 import type { SkillhubCatalogScope } from '../../shared/skillhubCatalog';
 import { getCurrentDataOwnerId, getCurrentUserId } from '../authManager';
-import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState';
+import { activeOwnerScopeKey, isAppSessionBoundaryPending, ownerScopedUserDataPath } from '../appSessionState';
+import { getClientEndpoint } from '../clientEndpointsService';
+import { PublishReceipts } from './publishReceipts';
 import { getAppCapabilities } from '../appCapabilities.js';
 import { currentSkillhubIdentityPolicy } from './identityPolicy';
 
@@ -50,6 +51,15 @@ export interface PublishParams {
   teamSlug?: string;
   tags?: string[];
   changelog?: string;
+  /** 显式确认上次操作；不使用本次表单或本地新内容再次发布。 */
+  recoverPending?: boolean;
+}
+
+export interface PublishServiceResult {
+  success: boolean;
+  result?: { name: string; version: string; recovered?: boolean };
+  errorCode?: string;
+  error?: string;
 }
 
 export type PublishErrorCode = SkillhubPublishErrorCode;
@@ -68,9 +78,9 @@ type ProgressCb = (e: PublishProgressEvent) => void;
 
 interface InternalState {
   abortController: AbortController;
-  /** 失败重试不重打包 */
+  /** 同一次 publish 的版本竞争重试不重打包 */
   packCache?: PackResult;
-  /** 失败重试不重走 init（除非 OSS_PUT_EXPIRED） */
+  /** 本次 publish 的上传目标；跨调用恢复使用持久回执 */
   initCache?: { nextVersion: string; ossKey: string; uploadUrl: string };
 }
 
@@ -103,15 +113,51 @@ interface InitResponse {
 
 // ── gray-matter SKILL.md 解析 ─────────────────────────────────────────────────
 
-async function updateSkillMdVersion(absolutePath: string, version: string): Promise<void> {
-  const skillMdPath = path.join(absolutePath, 'SKILL.md');
-  const content = await fs.promises.readFile(skillMdPath, 'utf-8');
+interface SkillMdVersionWrite {
+  before: string;
+  after: string;
+  dev: number;
+  ino: number;
+}
+
+function writeSkillMd(descriptor: number, content: string): void {
+  const bytes = Buffer.from(content);
+  let offset = 0;
+  while (offset < bytes.length) {
+    const written = fs.writeSync(descriptor, bytes, offset, bytes.length - offset, offset);
+    if (!written) throw new Error('SKILL.md 写入中断');
+    offset += written;
+  }
+  fs.ftruncateSync(descriptor, bytes.length);
+}
+
+function closeSkillMd(descriptor: number): void {
+  try { fs.closeSync(descriptor); } catch { log.warn('SKILL.md 文件句柄关闭失败'); }
+}
+
+async function updateSkillMdVersion(absolutePath: string, version: string): Promise<SkillMdVersionWrite> {
   const grayMatter = await import('gray-matter');
-  const parsed = grayMatter.default(content);
-  if (parsed.data.version === version) return;
-  parsed.data.version = version;
-  const updated = grayMatter.default.stringify(parsed.content, parsed.data);
-  await fs.promises.writeFile(skillMdPath, updated, 'utf-8');
+  const skillMdPath = path.join(absolutePath, 'SKILL.md');
+  const descriptor = fs.openSync(skillMdPath, fs.constants.O_RDWR | (fs.constants.O_NOFOLLOW ?? 0));
+  try {
+    const identity = fs.fstatSync(descriptor);
+    const before = await fs.promises.readFile(skillMdPath, 'utf-8');
+    const current = fs.lstatSync(skillMdPath);
+    // 读取期间若文件被编辑或替换，停止发布；回滚基线只能来自实际写入的那份内容。
+    if (!identity.isFile() || current.dev !== identity.dev || current.ino !== identity.ino
+      || fs.readFileSync(descriptor, 'utf8') !== before) {
+      throw new Error('发布准备期间 SKILL.md 已变化，请重新发布');
+    }
+    const parsed = grayMatter.default(before);
+    // 不修改 gray-matter 的解析缓存，避免重试时跳过版本写入。
+    const after = parsed.data.version === version
+      ? before
+      : grayMatter.default.stringify(parsed.content, { ...parsed.data, version });
+    if (after !== before) writeSkillMd(descriptor, after);
+    return { before, after, dev: identity.dev, ino: identity.ino };
+  } finally {
+    closeSkillMd(descriptor);
+  }
 }
 
 // ── errorCode 映射 ────────────────────────────────────────────────────────────
@@ -130,6 +176,22 @@ function publicServerErrorMessage(err: unknown, code: PublishErrorCode): string 
 function unhandledPublishErrorToCode(err: unknown): PublishErrorCode {
   if (err instanceof ServerApiError) return serverErrorToCode(err);
   return 'INTERNAL';
+}
+
+function pendingCommitErrorCode(error: unknown): PublishErrorCode {
+  // 保留已有业务/鉴权/限流原因；没有有效响应才显示专门的恢复操作。
+  if (!(error instanceof ServerApiError) || error.statusCode === 0 || error.code === 'EMPTY_RESPONSE') {
+    return 'PUBLISH_RECOVERY_REQUIRED';
+  }
+  return serverErrorToCode(error);
+}
+
+function isDefinitiveCommitRejection(error: unknown): boolean {
+  if (!(error instanceof ServerApiError)) return false;
+  if (serverErrorToCode(error) === 'SKILL_DELETED') return true;
+  return error.statusCode >= 400 && error.statusCode < 500
+    && ![401, 403, 408, 429].includes(error.statusCode)
+    && !/^HTTP_/.test(error.code);
 }
 
 function normalizePublishTags(tags?: string[]): string[] {
@@ -213,12 +275,47 @@ export class SkillPublishService {
     params: PublishParams,
     onProgress: ProgressCb = () => {},
     execution: { isCurrent?: () => boolean } = {},
-  ): Promise<{
-    success: boolean;
-    result?: { name: string; version: string };
-    errorCode?: string;
-    error?: string;
-  }> {
+  ): Promise<PublishServiceResult> {
+    const owner = getCurrentDataOwnerId();
+    const ownerScope = activeOwnerScopeKey();
+    const endpoint = getClientEndpoint('cindySkillHubApiBaseUrl');
+    const failed = (errorCode: PublishErrorCode) => {
+      this.emitProgress({ phase: 'failed', name: params.name, errorCode, message: '' }, onProgress, ownerScope);
+      return { success: false, errorCode };
+    };
+    if (params.recoverPending !== undefined && typeof params.recoverPending !== 'boolean') return failed('INVALID_PARAMS');
+    if (this.current) return failed('PUBLISH_BUSY');
+    // 首个 await 前建立同一个取消句柄，覆盖回执锁和身份检查等待期。
+    const state: InternalState = { abortController: new AbortController() };
+    this.current = state;
+    const isCurrent = () => !state.abortController.signal.aborted
+      && !isAppSessionBoundaryPending() && activeOwnerScopeKey() === ownerScope
+      && getClientEndpoint('cindySkillHubApiBaseUrl') === endpoint && execution.isCurrent?.() !== false;
+    try {
+      if (!owner || !endpoint || !getAppCapabilities().canUseSkillHubCloud) {
+        return await this.publishCurrent(params, state, onProgress, { isCurrent });
+      }
+      const receipts = new PublishReceipts(ownerScopedUserDataPath('skillhub', 'publish-receipts.json'),
+        owner, getCurrentUserId() ?? '', endpoint);
+      return await receipts.exclusively(async (lock) => {
+        if (!isCurrent()) return failed('CANCELLED');
+        if (!lock.held) return failed(lock.reason === 'busy' ? 'PUBLISH_BUSY' : 'PUBLISH_RECOVERY_STORAGE_FAILED');
+        return this.publishCurrent(params, state, onProgress, { isCurrent }, receipts);
+      });
+    } catch {
+      return failed(isCurrent() ? 'PUBLISH_RECOVERY_STORAGE_FAILED' : 'CANCELLED');
+    } finally {
+      if (this.current === state) this.current = null;
+    }
+  }
+
+  private async publishCurrent(
+    params: PublishParams,
+    state: InternalState,
+    onProgress: ProgressCb = () => {},
+    execution: { isCurrent?: () => boolean } = {},
+    receipts?: PublishReceipts,
+  ): Promise<PublishServiceResult> {
     // Capture before identity hydration: every await belongs to this publication's owner.
     const publishOwnerScope = activeOwnerScopeKey();
     const publishOwnerId = getCurrentDataOwnerId();
@@ -278,21 +375,7 @@ export class SkillPublishService {
       return { success: false, errorCode: 'CANCELLED' };
     }
     const tags = params.isFirstPublish ? normalizePublishTags(params.tags) : undefined;
-    if (this.current) {
-      emitProgress(
-        {
-          phase: 'failed',
-          name: params.name,
-          errorCode: 'PUBLISH_BUSY',
-          message: '已有发布任务进行中，请等待当前发布结束后重试',
-        },
-      );
-      return { success: false, errorCode: 'PUBLISH_BUSY' };
-    }
-
-    const abortController = new AbortController();
-    const state: InternalState = { abortController };
-    this.current = state;
+    const abortController = state.abortController;
 
     const signal = abortController.signal;
     const isCancelled = (): boolean =>
@@ -301,18 +384,48 @@ export class SkillPublishService {
       execution.isCurrent?.() === false ||
       !isPublishOwnerCurrent();
 
-    let originalSkillMd: string | null = null;
+    let skillMdWrite: SkillMdVersionWrite | undefined;
     let publishSucceeded = false;
     try {
+      let pending;
+      try { pending = receipts?.pending(params.name); }
+      catch {
+        emitProgress({ phase: 'failed', name: params.name, errorCode: 'PUBLISH_RECOVERY_STORAGE_FAILED', message: '' });
+        return { success: false, errorCode: 'PUBLISH_RECOVERY_STORAGE_FAILED' };
+      }
+      if (pending || params.recoverPending) {
+        if (!params.recoverPending || !pending) {
+          const errorCode = pending ? 'PUBLISH_RECOVERY_REQUIRED' : 'PUBLISH_RECOVERY_NOT_FOUND';
+          emitProgress({ phase: 'failed', name: params.name, errorCode, message: '' });
+          return { success: false, errorCode };
+        }
+        emitProgress({ phase: 'commit' });
+        try {
+          await skillhubApiFetch('/api/skills-hub/skills/publish/commit', {
+            method: 'POST', body: pending.body, timeoutMs: 30_000,
+            bodyFactory: () => {
+              if (isCancelled()) throw new Error('发布恢复身份已失效');
+              return pending.body;
+            },
+          });
+        } catch (error) {
+          const definitive = isDefinitiveCommitRejection(error);
+          if (definitive) receipts?.clear(params.name);
+          const errorCode = isCancelled() ? 'CANCELLED' : pendingCommitErrorCode(error);
+          emitProgress({ phase: 'failed', name: params.name, errorCode, message: publicServerErrorMessage(error, errorCode) });
+          return { success: false, errorCode };
+        }
+        // 恢复只确认原云端操作；本地可能早已修改，不重写版本、快照或 registry。
+        publishSucceeded = true;
+        try { receipts?.clear(params.name); } catch { log.warn('发布已确认，恢复记录待清理'); }
+        emitProgress({ phase: 'done', name: params.name, version: pending.body.version });
+        this.startScanPoll(params.name, pending.body.version, publishOwnerScope);
+        return { success: true, result: { name: params.name, version: pending.body.version, recovered: true } };
+      }
+
       // ── 步骤 0: 把版本号写入 SKILL.md ──────────────────────────────────────
       if (params.version) {
-        const skillMdPath = path.join(params.absolutePath, 'SKILL.md');
-        try {
-          originalSkillMd = await fs.promises.readFile(skillMdPath, 'utf-8');
-        } catch {
-          /* 文件不存在则无需回滚 */
-        }
-        await updateSkillMdVersion(params.absolutePath, params.version);
+        skillMdWrite = await updateSkillMdVersion(params.absolutePath, params.version);
       }
 
       // ── 步骤 1: folderHash（registry sync 需要） ───────────────────────────
@@ -374,6 +487,10 @@ export class SkillPublishService {
               {
                 method: 'POST',
                 body: { slug: params.name, ...(params.version && { version: params.version }) },
+                bodyFactory: () => {
+                  if (isCancelled()) throw new Error('发布初始化身份已失效');
+                  return { slug: params.name, ...(params.version && { version: params.version }) };
+                },
               },
             );
             state.initCache = initResp;
@@ -555,10 +672,19 @@ export class SkillPublishService {
               `firstPublish=${params.isFirstPublish}`,
           );
 
+          try { receipts?.prepare(commitBody, params.absolutePath, folderHash, state.packCache.sha256); }
+          catch {
+            emitProgress({ phase: 'failed', name: params.name, errorCode: 'PUBLISH_RECOVERY_STORAGE_FAILED', message: '' });
+            return { success: false, errorCode: 'PUBLISH_RECOVERY_STORAGE_FAILED' };
+          }
           await skillhubApiFetch('/api/skills-hub/skills/publish/commit', {
-            method: 'POST',
-            body: commitBody,
+            method: 'POST', body: commitBody, timeoutMs: 30_000,
+            bodyFactory: () => {
+              if (isCancelled()) throw new Error('发布身份已失效');
+              return commitBody;
+            },
           });
+          try { receipts?.clear(params.name); } catch { log.warn('发布已确认，恢复记录待清理'); }
 
           // ── 步骤 7: commit 成功 → 立刻确认本地 ───────────────────────────
           const publishedVersion = state.initCache!.nextVersion;
@@ -590,6 +716,8 @@ export class SkillPublishService {
           this.startScanPoll(params.name, publishedVersion, publishOwnerScope);
           return { success: true, result: { name: params.name, version: publishedVersion } };
         } catch (err) {
+          const definitive = isDefinitiveCommitRejection(err);
+          if (definitive) receipts?.clear(params.name);
           if (isCancelled()) {
             emitProgress(
               { phase: 'failed', name: params.name, errorCode: 'CANCELLED', message: '已取消' },
@@ -603,7 +731,7 @@ export class SkillPublishService {
               continue;
             }
           }
-          const code = serverErrorToCode(err);
+          const code = receipts ? pendingCommitErrorCode(err) : serverErrorToCode(err);
           const message = publicServerErrorMessage(err, code);
           emitProgress(
             {
@@ -634,14 +762,18 @@ export class SkillPublishService {
       );
       return { success: false, errorCode: code, error: message };
     } finally {
-      if (this.current === state) {
-        this.current = null;
-      }
-      if (!publishSucceeded && originalSkillMd !== null) {
-        const skillMdPath = path.join(params.absolutePath, 'SKILL.md');
-        await fs.promises.writeFile(skillMdPath, originalSkillMd, 'utf-8').catch((err) => {
-          log.warn(`[publish] SKILL.md restore on failure failed: ${err}`);
-        });
+      if (!publishSucceeded && skillMdWrite) {
+        // 仅回滚本次写过、身份和字节均未改变的文件；失败等待期间的新编辑必须保留。
+        let descriptor: number | undefined;
+        try {
+          descriptor = fs.openSync(path.join(params.absolutePath, 'SKILL.md'), fs.constants.O_RDWR | (fs.constants.O_NOFOLLOW ?? 0));
+          const current = fs.fstatSync(descriptor);
+          if (current.isFile() && current.dev === skillMdWrite.dev && current.ino === skillMdWrite.ino
+            && fs.readFileSync(descriptor, 'utf8') === skillMdWrite.after) {
+            writeSkillMd(descriptor, skillMdWrite.before);
+          }
+        } catch { log.warn('发布失败后未改动已变化或不可读的 SKILL.md'); }
+        finally { if (descriptor !== undefined) closeSkillMd(descriptor); }
       }
     }
   }

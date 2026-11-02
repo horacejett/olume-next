@@ -3683,9 +3683,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
       deptTeamSlug?: string;
       teamSlug?: string;
       changelog?: string;
+      recoverPending?: boolean;
     }): Promise<{
       success: boolean;
-      result?: { name: string; version: string };
+      result?: { name: string; version: string; recovered?: boolean };
       error?: string;
       errorCode?: string;
     }> => ipcRenderer.invoke('skillhub:publish', params),

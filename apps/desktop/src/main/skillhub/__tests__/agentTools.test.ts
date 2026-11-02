@@ -187,3 +187,14 @@ describe('SkillHub agent host adapter', () => {
     expect(f.publish).not.toHaveBeenCalled();
   });
 });
+
+
+it('Agent 显式恢复复用原发布器，不把已经存在的原发布当作新名称冲突', async () => {
+  const f = fixture();
+  f.getInfo.mockResolvedValue({ success: true, info: f.info });
+  f.publish.mockResolvedValue({ success: true, result: { name: 'release-notes', version: '1.0.1', recovered: true } });
+  expect(await f.execute({ action: 'publish', input: { path: skillPath, name: 'release-notes', mode: 'create', recover_pending: true } }, f.context))
+    .toMatchObject({ ok: true, version: '1.0.1', guidance: expect.stringContaining('Local files were not changed or uploaded') });
+  expect(f.getInfo).not.toHaveBeenCalled();
+  expect(f.publish).toHaveBeenCalledWith(expect.objectContaining({ absolutePath: skillPath, name: 'release-notes', recoverPending: true }), undefined, { isCurrent: expect.any(Function) });
+});

@@ -3737,7 +3737,7 @@ interface ElectronAPI {
     publish: (params: SkillhubPublishParams) => Promise<{
       success: boolean;
       error?: string;
-      result?: { name: string; version: string };
+      result?: { name: string; version: string; recovered?: boolean };
       errorCode?: string;
     }>;
     cancelPublish: () => Promise<{ success: boolean }>;
@@ -7659,6 +7659,7 @@ interface SkillhubPublishParams {
   /** 发布者为普通团队时的团队归属 slug */
   teamSlug?: string;
   changelog?: string;
+  recoverPending?: boolean;
 }
 
 type SkillhubPublishErrorCode = import('../shared/skillhubPublishErrors').SkillhubPublishErrorCode;

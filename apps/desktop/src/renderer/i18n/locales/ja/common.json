@@ -15145,6 +15145,7 @@
       "symlinkHint": "link → Claude + Codex"
     },
     "publishDialog": {
+      "recoveredPublication": "前回の公開 {{version}} を確認しました。ローカルファイルは変更されず、その後の編集はまだ公開されていません。",
       "title": "マーケットに公開",
       "closeAria": "閉じる",
       "subtitleFirst": "{{name}} · 初回公開",
@@ -15196,9 +15197,9 @@
       "publishedToastV": "v{{version}} を公開しました",
       "done": "完了",
       "cancelDialog": {
-        "title": "審査をキャンセルしますか?",
-        "description": "今回の審査は直ちに中断されます。後で再公開できます。",
-        "confirm": "キャンセル",
+        "title": "公開の待機を停止しますか？",
+        "description": "待機を停止します。送信済みの公開は処理中の可能性があり、後から結果を復旧して確認できます。",
+        "confirm": "待機を停止",
         "cancel": "待ち続ける"
       },
       "pendingPublishDialog": {
@@ -15230,6 +15231,7 @@
     },
     "publishError": {
       "actions": {
+        "recoverPublication": "前回の公開を復旧",
         "cancel": "キャンセル",
         "retry": "再試行",
         "openSettings": "設定へ",
@@ -15346,6 +15348,18 @@
       "SERVICE_UNAVAILABLE": {
         "title": "公開サービスを利用できません",
         "message": "時間をおいて公開を再試行してください。問題が続く場合はサポートにお問い合わせください。"
+      },
+      "PUBLISH_RECOVERY_REQUIRED": {
+        "title": "前回の公開結果を確認してください",
+        "message": "元の内容とバージョンで前回の公開結果を確認します。現在のローカル変更はアップロードされません。"
+      },
+      "PUBLISH_RECOVERY_NOT_FOUND": {
+        "title": "復旧する公開がありません",
+        "message": "現在のアカウントとサービスには、このスキルの未確認の公開がありません。公開履歴を更新してください。"
+      },
+      "PUBLISH_RECOVERY_STORAGE_FAILED": {
+        "title": "公開の復旧記録を保存できません",
+        "message": "ローカルストレージを確認し、既存の未確認の公開を先に解決してください。復旧できる状態を保つため、送信を停止しました。"
       },
       "PUBLISH_BUSY": {
         "title": "別のスキルを公開中です",

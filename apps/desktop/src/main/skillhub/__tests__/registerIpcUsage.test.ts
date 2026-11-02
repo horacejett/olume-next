@@ -707,7 +707,7 @@ describe('registerSkillhubIpc usage handlers', () => {
     },
   );
 
-  it('carries a scanned user Skill grant across rename into immediate publish', async () => {
+  it.each([false, true])('carries a scanned user Skill grant across rename into publish or explicit recovery: %s', async (recoverPending) => {
     resolveExistingSkillPathForGrant.mockImplementation((candidate: string) => {
       if (candidate.includes('/authorized/demo')) return '/physical/demo';
       if (candidate === '/physical/renamed') return '/physical/renamed';
@@ -739,6 +739,7 @@ describe('registerSkillhubIpc usage handlers', () => {
       absolutePath: '/physical/renamed',
       name: 'renamed',
       isFirstPublish: true,
+      ...(recoverPending ? { recoverPending: true } : {}),
     };
 
     await expect(handlers.get('skillhub:publish')!({ sender }, publishParams))

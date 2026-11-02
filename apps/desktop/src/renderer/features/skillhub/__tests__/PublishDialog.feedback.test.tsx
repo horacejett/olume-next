@@ -14,7 +14,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { membershipKind: 'personal', orgSlug: null } }) }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm: mocks.confirm }) }));
-vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn(), info: vi.fn() } }));
 vi.mock('../hooks/useSkillhub', () => ({ refresh: mocks.refresh }));
 vi.mock('../hooks/useSkillSync', () => ({ triggerIncrementalSync: mocks.sync }));
 vi.mock('../hooks/useSkillFolderHash', () => ({ invalidateHash: vi.fn() }));
@@ -22,6 +22,7 @@ vi.mock('../components/PlatformTagSelector', () => ({ PlatformTagSelector: () =>
 
 import { PublishDialog, type PublishDialogProps } from '../PublishDialog';
 import { getPublishErrorCopy } from '../lib/publishErrorMap';
+import { toast } from '@/lib/toast';
 
 let progress!: (event: SkillhubPublishProgressEvent) => void;
 const feedback: SkillhubPublishProgressEvent = {
@@ -280,4 +281,30 @@ describe('PublishDialog result delivery', () => {
       expect(view.onScanResult).not.toHaveBeenCalled();
     },
   );
+});
+
+
+describe('未决发布的明确恢复操作', () => {
+  it('打开页面不自动提交，用户点击恢复后才确认原发布并说明本地更改未上传', async () => {
+    mocks.publish.mockResolvedValueOnce({ success: false, errorCode: 'PUBLISH_RECOVERY_REQUIRED' })
+      .mockResolvedValueOnce({ success: true, result: { name: 'review-helper', version: '1.0.1', recovered: true } });
+    mountPublication();
+    expect(mocks.publish).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'skillhub.publishDialog.startPublish' }));
+    const recover = await screen.findByRole('button', { name: getPublishErrorCopy('PUBLISH_RECOVERY_REQUIRED').primaryAction.label });
+    expect(mocks.publish).toHaveBeenCalledTimes(1);
+    fireEvent.click(recover);
+    await waitFor(() => expect(mocks.publish).toHaveBeenCalledTimes(2));
+    expect(mocks.publish.mock.calls[1]![0]).toMatchObject({ absolutePath: '/fixture/review-helper', name: 'review-helper', recoverPending: true });
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith('skillhub.publishDialog.recoveredPublication'));
+  });
+
+  it('旧账号的恢复按钮不能在账号切换后发起请求', async () => {
+    mocks.publish.mockResolvedValueOnce({ success: false, errorCode: 'PUBLISH_RECOVERY_REQUIRED' });
+    await startPublication();
+    const recover = await screen.findByRole('button', { name: getPublishErrorCopy('PUBLISH_RECOVERY_REQUIRED').primaryAction.label });
+    setDataOwnerGeneration('owner-b', 2);
+    fireEvent.click(recover);
+    expect(mocks.publish).toHaveBeenCalledTimes(1);
+  });
 });

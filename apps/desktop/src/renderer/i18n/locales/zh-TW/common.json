@@ -15145,6 +15145,7 @@
       "symlinkHint": "link → Claude + Codex"
     },
     "publishDialog": {
+      "recoveredPublication": "已確認上次發佈的 {{version}}。本機檔案保持原樣，後來的修改尚未發佈。",
       "title": "釋出到市場",
       "closeAria": "關閉",
       "subtitleFirst": "{{name}} · 首次釋出",
@@ -15196,9 +15197,9 @@
       "publishedToastV": "已釋出 v{{version}}",
       "done": "完成",
       "cancelDialog": {
-        "title": "確認取消稽核？",
-        "description": "本次稽核會立即中止，可以稍後重新發布。",
-        "confirm": "取消稽核",
+        "title": "停止等待發佈？",
+        "description": "停止本次等待。已提交的發佈可能仍在處理，稍後可恢復確認結果。",
+        "confirm": "停止等待",
         "cancel": "繼續等待"
       },
       "pendingPublishDialog": {
@@ -15230,6 +15231,7 @@
     },
     "publishError": {
       "actions": {
+        "recoverPublication": "恢復上次發佈",
         "cancel": "取消",
         "retry": "重試",
         "openSettings": "去設定",
@@ -15346,6 +15348,18 @@
       "SERVICE_UNAVAILABLE": {
         "title": "發布服務暫時無法使用",
         "message": "請稍後重試發布；若持續失敗，請聯絡支援"
+      },
+      "PUBLISH_RECOVERY_REQUIRED": {
+        "title": "上次發佈結果待確認",
+        "message": "使用原內容和版本確認上次發佈。本次本機修改不會上傳。"
+      },
+      "PUBLISH_RECOVERY_NOT_FOUND": {
+        "title": "找不到待恢復的發佈",
+        "message": "目前帳號和服務下沒有此技能的待確認發佈。請重新整理發佈記錄後再操作。"
+      },
+      "PUBLISH_RECOVERY_STORAGE_FAILED": {
+        "title": "無法儲存發佈恢復記錄",
+        "message": "請檢查本機儲存是否可用，並先處理既有的待確認發佈。為保留恢復能力，本次未繼續提交。"
       },
       "PUBLISH_BUSY": {
         "title": "已有技能正在發布",

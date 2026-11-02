@@ -15194,6 +15194,7 @@
       "symlinkHint": "link → Claude + Codex"
     },
     "publishDialog": {
+      "recoveredPublication": "Previous publication {{version}} confirmed. Local files are unchanged; later edits remain unpublished.",
       "title": "Publish to Market",
       "closeAria": "Close",
       "subtitleFirst": "{{name}} · First publish",
@@ -15245,9 +15246,9 @@
       "publishedToastV": "Published v{{version}}",
       "done": "Done",
       "cancelDialog": {
-        "title": "Cancel review?",
-        "description": "The current review will stop immediately. You can retry later.",
-        "confirm": "Cancel review",
+        "title": "Stop waiting for publication?",
+        "description": "Stop waiting now. A submitted publication may still be processing; you can recover its result later.",
+        "confirm": "Stop waiting",
         "cancel": "Keep waiting"
       },
       "pendingPublishDialog": {
@@ -15279,6 +15280,7 @@
     },
     "publishError": {
       "actions": {
+        "recoverPublication": "Recover previous publication",
         "cancel": "Cancel",
         "retry": "Retry",
         "openSettings": "Open Settings",
@@ -15395,6 +15397,18 @@
       "SERVICE_UNAVAILABLE": {
         "title": "Publishing Service Unavailable",
         "message": "Retry publishing later. Contact support if the problem continues."
+      },
+      "PUBLISH_RECOVERY_REQUIRED": {
+        "title": "Previous publication needs confirmation",
+        "message": "Confirm the previous publication using its original content and version. Your current local changes will not be uploaded."
+      },
+      "PUBLISH_RECOVERY_NOT_FOUND": {
+        "title": "No publication to recover",
+        "message": "There is no pending publication for this Skill under the current account and service. Refresh the publication history before continuing."
+      },
+      "PUBLISH_RECOVERY_STORAGE_FAILED": {
+        "title": "Cannot save publication recovery records",
+        "message": "Check local storage and resolve existing pending publications first. Submission has stopped to preserve recovery."
       },
       "PUBLISH_BUSY": {
         "title": "Another Skill Is Being Published",

@@ -109,3 +109,11 @@ describe('SkillHub helper tools', () => {
     expect(execute).not.toHaveBeenCalled();
   });
 });
+
+
+it('原 publish_skill 工具接受显式恢复，不要求为旧操作重新选择可见范围', async () => {
+  const f = fixture();
+  const input = { path: publication.path, name: publication.name, mode: 'create', recover_pending: true };
+  expect((await f.registry.call('publish_skill', input)).isError).toBeUndefined();
+  expect(f.execute).toHaveBeenCalledWith({ action: 'publish', input }, f.context);
+});

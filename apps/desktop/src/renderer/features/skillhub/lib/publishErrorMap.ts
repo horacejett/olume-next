@@ -11,6 +11,7 @@ import { publishErrorDetail } from '../../../../shared/skillhubPublishErrors';
 
 export type PublishActionType =
   | 'retry'
+  | 'recover-publish'
   | 'retry-upload'      // 重试（不重审核不重打包）
   | 'republish'         // 重新发布（重走 init）
   | 'go-settings'       // 去设置页
@@ -32,6 +33,7 @@ export interface PublishErrorCopy {
 
 type PublishActionLabelKey =
   | 'cancel'
+  | 'recoverPublication'
   | 'retry'
   | 'openSettings'
   | 'rename'
@@ -80,6 +82,9 @@ const errorMap: Record<SkillhubPublishErrorCode, PublishErrorSpec> = {
   RATE_LIMITED: { primaryAction: RETRY_ACTION, secondaryAction: CLOSE_ACTION },
   SERVICE_UNAVAILABLE: { primaryAction: RETRY_ACTION, secondaryAction: CLOSE_ACTION },
   PUBLISH_BUSY: { primaryAction: CLOSE_ACTION },
+  PUBLISH_RECOVERY_REQUIRED: { primaryAction: { labelKey: 'recoverPublication', type: 'recover-publish' }, secondaryAction: CLOSE_ACTION },
+  PUBLISH_RECOVERY_NOT_FOUND: { primaryAction: CLOSE_ACTION },
+  PUBLISH_RECOVERY_STORAGE_FAILED: { primaryAction: CLOSE_ACTION },
   REQUEST_REJECTED: { primaryAction: { labelKey: 'editPublication', type: 'republish' }, secondaryAction: CLOSE_ACTION },
   INVALID_DEPT: {
     primaryAction: CLOSE_ACTION,

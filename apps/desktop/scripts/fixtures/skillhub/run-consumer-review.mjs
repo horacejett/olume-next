@@ -22,9 +22,18 @@ if (!cloudSource || !path.isAbsolute(cloudSource))
   );
 const cloudCommit = 'af4c2071c8f0ce964be457b74ccc0b5077da1533';
 const upstreamCommit = '727afb1ad6902176e2ec55254154b900c489a998';
-const clientCommit = process.env.OLUME_SKILLHUB_CLIENT_COMMIT ?? upstreamCommit;
+const clientCommit =
+  process.env.OLUME_SKILLHUB_CLIENT_TREE ??
+  process.env.OLUME_SKILLHUB_CLIENT_COMMIT ??
+  upstreamCommit;
+const fixedRecovery = process.env.OLUME_SKILLHUB_RECOVERY_FIXED === '1';
 if (!/^[0-9a-f]{40}$/.test(clientCommit)) throw new Error('客户端验收基线必须为完整 Git commit');
-execFileSync('git', ['cat-file', '-e', `${clientCommit}^{commit}`], { cwd: clientSource });
+const clientObjectType = execFileSync('git', ['cat-file', '-t', clientCommit], {
+  cwd: clientSource,
+  encoding: 'utf8',
+}).trim();
+if (!['commit', 'tree'].includes(clientObjectType))
+  throw new Error('客户端基线必须是 commit 或已暂存 tree');
 const temporary = mkdtempSync(path.join(os.tmpdir(), 'olume-skillhub-review-'));
 try {
   // 两端均读取不可变 Git tree，不在服务 checkout 写缓存或生成文件。
@@ -69,13 +78,20 @@ try {
     `export default ${JSON.stringify({
       cacheDir: path.join(temporary, '.vite'),
       resolve: { alias: { 'olume-skillhub-review/consumer': consumer } },
-      test: { environment: 'node', include: ['recovery.integration.test.ts'], maxWorkers: 1 },
+      test: {
+        environment: 'node',
+        include: ['recovery.integration.test.ts'],
+        maxWorkers: 1,
+        ...(fixedRecovery ? { testNamePattern: '^(?!.*如实保留原发布器丢回执).*$' } : {}),
+      },
     })};`,
   );
   console.log(
     JSON.stringify({
       cloudCommit,
       clientCommit,
+      clientObjectType,
+      fixedRecovery,
       engine: 'Node + HTTP loopback',
       source: '完整发布器、市场服务、安装器与下载器；合成 Electron/账户/端点/原生链接边界',
     }),
@@ -96,9 +112,12 @@ try {
   );
   const evidence = path.join(clientSource, '.codex-audit/upstream-v121/skillhub');
   mkdirSync(evidence, { recursive: true });
+  const manifest = JSON.parse(
+    readFileSync(path.join(temporary, '.codex-audit/skillhub-consumer-source.json'), 'utf8'),
+  );
   writeFileSync(
     path.join(evidence, `consumer-source-${clientCommit}.json`),
-    readFileSync(path.join(temporary, '.codex-audit/skillhub-consumer-source.json')),
+    JSON.stringify({ ...manifest, clientObjectType }, null, 2),
   );
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
