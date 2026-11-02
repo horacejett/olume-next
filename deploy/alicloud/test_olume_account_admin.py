@@ -25,6 +25,7 @@ ACCOUNT_ID = '12345678-1234-4234-8234-123456789abc'
 CREATE = {'login': 'second.local', 'password': 'SYNTHETIC private password 2026', 'displayName': '合成用户'}
 REAL_NODE = shutil.which('node')
 REAL_CLOUD_RELEASE = os.environ.get('OLUME_ACCOUNT_TEST_RELEASE')
+REAL_KEY_RELEASE = os.environ.get('OLUME_IDENTITY_TEST_RELEASE')
 
 FAKE_EXECUTABLE = '''#!/usr/bin/python3 -I
 import json, os, signal, sys, time
@@ -50,8 +51,14 @@ if operation == 'preflight':
     if mode == 'lock-race': (root / 'var/lib/olume-cloud/data/service.lock').write_text('SYNTHETIC lock')
     print(json.dumps(result))
     raise SystemExit(0)
-payload = json.load(sys.stdin)
-if mode == 'timeout':
+raw = sys.stdin.read()
+if operation in ('init', 'check', 'rotate'):
+    assert raw == ''
+    payload = {}
+else:
+    payload = json.loads(raw)
+if mode in ('timeout', 'key-timeout'):
+    if mode == 'key-timeout': (root / 'var/lib/olume-cloud/data/service.lock').write_text('SYNTHETIC interrupted operation lock')
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     time.sleep(30)
 if mode == 'interrupt':
@@ -71,6 +78,9 @@ if mode == 'huge':
 result = {'operation':operation,'status':'ok','accountId':payload.get('accountId','12345678-1234-4234-8234-123456789abc'),'region':'cn'}
 if operation != 'account-create': result['revokedSessionCount'] = 2
 if operation in ('account-disable','account-enable'): result['accountStatus'] = 'disabled' if operation == 'account-disable' else 'active'
+if operation in ('init', 'check', 'rotate'):
+    result = {'operation':operation,'status':'ready','kid':'12345678-1234-4234-8234-123456789abc','revision':1,'previousKeys':0}
+    if mode == 'disabled': result = {'operation':operation,'status':'disabled'}
 if mode == 'extra': result['secret'] = 'SYNTHETIC_RAW_SECRET'
 if mode == 'wrong-owner': result['accountId'] = '22345678-1234-4234-8234-123456789abc'
 if mode == 'wrong-region': result['region'] = 'global'
@@ -93,6 +103,10 @@ class AdminTests(unittest.TestCase):
         self.entry.write_text('import "./apps/account-service/src/operations-cli.mjs";\n')
         self.bundle = self.release / admin.OPERATIONS
         self.bundle.write_text('// 合成候选，由假 Node 返回测试合同\n')
+        self.key_entry = self.release / 'identity-keys.mjs'
+        self.key_entry.write_text('import "./apps/account-service/src/identity-keys-cli.mjs";\n')
+        self.key_bundle = self.release / admin.IDENTITY_KEYS
+        self.key_bundle.write_text('// 合成名片 CLI\n')
         self.manifest = self.release / 'release.json'
         self.write_manifest()
         self.current = self.cloud / 'current'
@@ -148,7 +162,7 @@ class AdminTests(unittest.TestCase):
 
     def write_manifest(self, **changes):
         value = {'name': 'olume-cloud', 'nodeMajor': 22, 'sourceDirty': False, 'sourceCommit': 'a' * 40,
-                 'files': {str(file.relative_to(self.release)): hashlib.sha256(file.read_bytes()).hexdigest() for file in (self.entry, self.bundle)}}
+                 'files': {str(file.relative_to(self.release)): hashlib.sha256(file.read_bytes()).hexdigest() for file in (self.entry, self.bundle, self.key_entry, self.key_bundle) if file.exists()}}
         value.update(changes)
         self.manifest.write_text(json.dumps(value))
 
@@ -157,6 +171,8 @@ class AdminTests(unittest.TestCase):
         return [json.loads(line) for line in filename.read_text().splitlines()] if filename.exists() else []
 
     def execute(self, command='account-disable', value=None, raw=None):
+        if command in admin.KEY_OPERATIONS and raw is None:
+            raw = b''
         if value is None:
             value = CREATE if command == 'account-create' else {'accountId': ACCOUNT_ID}
         read_fd, write_fd = os.pipe()
@@ -167,7 +183,7 @@ class AdminTests(unittest.TestCase):
 
     def test_four_commands_use_same_release_fixed_config_and_clean_environment(self):
         with patch.dict(os.environ, {'HOME': '/SYNTHETIC', 'PATH': '/SYNTHETIC', 'SYNTHETIC_SECRET': 'never-inherit'}):
-            for command in admin.COMMANDS:
+            for command in admin.ACCOUNT_COMMANDS:
                 result = self.execute(command)
                 self.assertEqual(result['operation'], command)
                 self.assertEqual(result['accountId'], ACCOUNT_ID)
@@ -186,8 +202,108 @@ class AdminTests(unittest.TestCase):
             else:
                 self.assertEqual(trace['args'], ['show', 'olume-cloud.service', '--no-pager', '--property=LoadState,ActiveState,SubState,MainPID'])
 
+    def test_three_key_commands_use_fixed_entry_config_and_empty_child_input(self):
+        for command, operation in admin.KEY_OPERATIONS.items():
+            result = self.execute(command)
+            self.assertEqual(result, {'operation': operation, 'status': 'ready', 'kid': ACCOUNT_ID,
+                                      'revision': 1, 'previousKeys': 0})
+        traces = self.traces()
+        self.assertEqual(len(traces), 12)
+        for trace in traces:
+            self.assertEqual(trace['cwd'], '/')
+            self.assertEqual(trace['env']['PATH'], '/usr/bin:/bin')
+            if trace['kind'] == 'node':
+                expected = self.entry if trace['args'][1] == 'preflight' else self.key_entry
+                self.assertEqual(trace['args'][0], str(expected))
+                self.assertEqual(trace['args'][2:], [str(self.config)])
+        # 直接在终端调用无需输入；真实 CLI 的 stdin 仍由 invoke 固定为 /dev/null。
+        result = admin.run(['identity-key-check'], SimpleNamespace(isatty=lambda: True))
+        self.assertEqual(result['operation'], 'check')
+
+    def test_key_payload_extra_paths_identity_and_environment_are_rejected(self):
+        for command in admin.KEY_OPERATIONS:
+            for raw in (b'{}', b'/arbitrary/config', b' ', b'x' * 4097):
+                with self.assertRaises(admin.AccountAdminError):
+                    self.execute(command, raw=raw)
+            with patch.object(admin.os, 'geteuid', return_value=0):
+                with self.assertRaisesRegex(admin.AccountAdminError, 'OLUME_IDENTITY_REQUIRED'):
+                    self.execute(command)
+            with patch.dict(os.environ, {'NODE_OPTIONS': '--import=/arbitrary/file'}):
+                with self.assertRaisesRegex(admin.AccountAdminError, 'ENV_OVERRIDE_FORBIDDEN'):
+                    self.execute(command)
+        self.assertEqual(self.traces(), [])
+
+    def test_key_commands_require_stopped_v5_and_preserve_racing_lock(self):
+        for command in admin.KEY_OPERATIONS:
+            for mode in ('active', 'activating', 'failed', 'unit-unknown', 'unit-fail', 'v4', 'blocked'):
+                self.mode.write_text(mode)
+                with self.assertRaises(admin.AccountAdminError):
+                    self.execute(command)
+        self.assertTrue(all(trace['args'][1] == 'preflight' for trace in self.traces() if trace['kind'] == 'node'))
+        self.mode.write_text('lock-race')
+        with self.assertRaisesRegex(admin.AccountAdminError, 'ACCOUNT_LOCK_PRESENT'):
+            self.execute('identity-key-init')
+        lock = self.data / 'service.lock'
+        self.assertEqual(lock.read_text(), 'SYNTHETIC lock')
+        self.mode.write_text('ok')
+        for command in admin.KEY_OPERATIONS:
+            with self.assertRaisesRegex(admin.AccountAdminError, 'ACCOUNT_LOCK_PRESENT'):
+                self.execute(command)
+        self.assertEqual(lock.read_text(), 'SYNTHETIC lock')
+
+    def test_key_entry_and_bundle_hashes_are_required_without_breaking_account_only_release(self):
+        for filename in (self.key_entry, self.key_bundle):
+            before = filename.read_bytes()
+            filename.write_bytes(before + b'changed')
+            with self.assertRaisesRegex(admin.AccountAdminError, 'IDENTITY_KEYS_DIGEST_MISMATCH'):
+                self.execute('identity-key-init')
+            filename.write_bytes(before)
+        self.key_entry.write_text('import "/arbitrary/file.mjs";\n')
+        self.write_manifest()
+        with self.assertRaisesRegex(admin.AccountAdminError, 'INVALID_IDENTITY_KEYS_ENTRY'):
+            self.execute('identity-key-check')
+        self.key_entry.unlink()
+        self.key_bundle.unlink()
+        self.write_manifest()
+        with self.assertRaises(FileNotFoundError):
+            self.execute('identity-key-rotate')
+        self.assertEqual(self.traces(), [])
+        self.assertEqual(self.execute()['status'], 'ok')
+
+    def test_key_output_accepts_only_bounded_metadata_and_disabled_check(self):
+        self.mode.write_text('disabled')
+        self.assertEqual(self.execute('identity-key-check'), {'operation': 'check', 'status': 'disabled'})
+        for command in ('identity-key-init', 'identity-key-rotate'):
+            with self.assertRaisesRegex(admin.AccountAdminError, 'INVALID_IDENTITY_KEY_RESULT'):
+                self.execute(command)
+        base = {'operation': 'check', 'status': 'ready', 'kid': ACCOUNT_ID, 'revision': 1, 'previousKeys': 0}
+        changes = ({'kid': 'private-key'}, {'revision': True}, {'revision': 0}, {'revision': 9007199254740992},
+                   {'previousKeys': -1}, {'previousKeys': 9}, {'previousKeys': False}, {'secret': 'SYNTHETIC'},
+                   {'status': 'ok'}, {'operation': 'rotate'})
+        for change in changes:
+            with self.assertRaisesRegex(admin.AccountAdminError, 'INVALID_IDENTITY_KEY_RESULT'):
+                admin.safe_key_result(json.dumps({**base, **change}).encode(), 'check')
+        for mode in ('fail', 'empty', 'malformed', 'huge', 'extra', 'wrong-operation'):
+            self.mode.write_text(mode)
+            with self.assertRaises(admin.AccountAdminError) as caught:
+                self.execute('identity-key-check')
+            self.assertNotIn('SYNTHETIC', str(caught.exception))
+
+    def test_key_timeout_does_not_retry_clear_lock_or_change_account_state(self):
+        self.mode.write_text('key-timeout')
+        before = self.state.read_bytes()
+        with patch.object(admin, 'TIMEOUT', 0.5):
+            with self.assertRaisesRegex(admin.AccountAdminError, 'ACCOUNT_COMMAND_TIMEOUT'):
+                self.execute('identity-key-rotate')
+        self.assertEqual((self.data / 'service.lock').read_text(), 'SYNTHETIC interrupted operation lock')
+        self.assertEqual(self.state.read_bytes(), before)
+        self.assertEqual(len([trace for trace in self.traces() if trace['kind'] == 'node' and trace['args'][1] == 'rotate']), 1)
+        for trace in self.traces():
+            with self.assertRaises(ProcessLookupError):
+                os.kill(trace['pid'], 0)
+
     def test_extra_arguments_restore_paths_and_root_identity_never_execute(self):
-        for args in ([], ['restore'], ['node'], ['account-create', '/elsewhere'], ['account-disable', '--env-file=/elsewhere']):
+        for args in ([], ['restore'], ['node'], ['account-create', '/elsewhere'], ['account-disable', '--env-file=/elsewhere'], ['identity-key-init', '/elsewhere'], ['identity-key-check', '--env-file=/elsewhere'], ['identity-key-rotate', 'SYNTHETIC_SECRET'], ['init'], ['identity-key-delete']):
             with self.assertRaisesRegex(admin.AccountAdminError, 'INVALID_COMMAND'):
                 admin.preflight(args)
         for name, value in (('getuid', 0), ('geteuid', 0), ('getuid', self.uid + 1), ('getegid', 0)):
@@ -389,6 +505,74 @@ class AdminTests(unittest.TestCase):
             self.assertEqual(state.read_bytes(), before)
             self.assertNotIn(CREATE['password'].encode(), before)
 
+    @unittest.skipUnless(REAL_NODE and REAL_KEY_RELEASE, '真实名片 CLI 验证需显式指定已构建候选，不自动构建根工作树')
+    def test_real_key_cli_init_check_rotate_recovery_and_account_config_unchanged(self):
+        release = self.root / 'key-release'
+        shutil.copytree(REAL_KEY_RELEASE, release)
+        manifest = json.loads((release / 'release.json').read_text())
+        for name in ('operations.mjs', admin.OPERATIONS, 'identity-keys.mjs', admin.IDENTITY_KEYS):
+            self.assertEqual(hashlib.sha256((release / name).read_bytes()).hexdigest(), manifest['files'][name])
+        installed_release = self.cloud / 'releases/identity-candidate'
+        shutil.copytree(release, installed_release)
+        self.current.unlink()
+        self.current.symlink_to(installed_release)
+        if manifest['sourceDirty']:
+            # 未提交整合物仅测试 CLI，绝不能通过真实委派的发布门禁。
+            with self.assertRaisesRegex(admin.AccountAdminError, 'INVALID_RELEASE'):
+                admin.current_release(self.admin_uid, identity_keys=True)
+        else:
+            self.assertEqual(admin.current_release(self.admin_uid, identity_keys=True), installed_release)
+        real_data = self.root / 'real-key-data'
+        env = {'OLUME_ACCOUNT_REGION': 'cn', 'OLUME_GATEWAY_MODE': 'disabled',
+               'OLUME_ACCOUNT_PUBLIC_URL': 'https://synthetic.test.invalid', 'OLUME_ACCOUNT_SIGNING_KEY': '11' * 32,
+               'OLUME_ACCOUNT_STORAGE_KEY': '22' * 32, 'OLUME_ACCOUNT_DATA_DIR': str(real_data)}
+        self.config.write_text('\n'.join(key + '=' + json.dumps(value) for key, value in env.items()))
+        seeded = subprocess.run([REAL_NODE, str(release / 'operations.mjs'), 'bootstrap-account', str(self.config)],
+                                input=json.dumps({**CREATE, 'login': 'first.local'}), env=admin.CLEAN_ENV,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(seeded.returncode, 0)
+        state = real_data / 'state.enc'
+        state_before, config_before = state.read_bytes(), self.config.read_bytes()
+        with patch.object(admin, 'preflight', return_value=release), patch.object(admin, 'require_stopped'), patch.object(admin, 'NODE', Path(REAL_NODE)):
+            self.assertEqual(self.execute('identity-key-check'), {'operation': 'check', 'status': 'disabled'})
+            self.assertFalse((real_data / 'identity-card-keys.enc').exists())
+            with self.assertRaisesRegex(admin.AccountAdminError, 'ACCOUNT_COMMAND_FAILED'):
+                self.execute('identity-key-rotate')
+            initial = self.execute('identity-key-init')
+            self.assertEqual(initial['revision'], 1)
+            self.assertEqual(self.execute('identity-key-init'), initial)
+            checked = self.execute('identity-key-check')
+            self.assertEqual({**checked, 'operation': 'init'}, initial)
+            rotated = self.execute('identity-key-rotate')
+            self.assertEqual(rotated['revision'], 2)
+            self.assertEqual(rotated['previousKeys'], 1)
+            self.assertNotEqual(rotated['kid'], initial['kid'])
+            self.assertEqual(self.execute('identity-key-check')['kid'], rotated['kid'])
+            key_file = real_data / 'identity-card-keys.enc'
+            marker = real_data / 'identity-card-keys.required'
+            key_before, marker_before = key_file.read_bytes(), marker.read_bytes()
+            for filename in (key_file, marker):
+                self.assertEqual(stat.S_IMODE(filename.stat().st_mode), 0o600)
+            lock = real_data / 'service.lock'
+            lock.write_text('SYNTHETIC existing lock')
+            for command in admin.KEY_OPERATIONS:
+                with self.assertRaisesRegex(admin.AccountAdminError, 'ACCOUNT_COMMAND_FAILED'):
+                    self.execute(command)
+            self.assertEqual(lock.read_text(), 'SYNTHETIC existing lock')
+            lock.unlink()  # 只由测试清理由自己创建的合成锁，wrapper 不清锁。
+            self.assertEqual(key_file.read_bytes(), key_before)
+            self.assertEqual(marker.read_bytes(), marker_before)
+            key_file.write_bytes(b'SYNTHETIC CORRUPT CIPHERTEXT')
+            for command in admin.KEY_OPERATIONS:
+                with self.assertRaisesRegex(admin.AccountAdminError, 'ACCOUNT_COMMAND_FAILED'):
+                    self.execute(command)
+            self.assertEqual(key_file.read_bytes(), b'SYNTHETIC CORRUPT CIPHERTEXT')
+            self.assertEqual(marker.read_bytes(), marker_before)
+            key_file.write_bytes(key_before)  # 仅合成测试恢复；不暴露运维恢复命令。
+            self.assertEqual(self.execute('identity-key-check')['kid'], rotated['kid'])
+            self.assertEqual(state.read_bytes(), state_before)
+            self.assertEqual(self.config.read_bytes(), config_before)
+
     def test_interruption_returns_fixed_error_and_stops_owned_child(self):
         self.mode.write_text('interrupt')
         read_fd, write_fd = os.pipe()
@@ -425,10 +609,13 @@ class BoundaryTests(unittest.TestCase):
         self.assertEqual(result.stdout, '')
         self.assertEqual(json.loads(result.stderr), {'status': 'error', 'code': 'INVALID_COMMAND'})
 
-    def test_sudoers_is_exact_four_commands_only_as_olume(self):
+    def test_sudoers_is_exact_seven_commands_only_as_olume(self):
         filename = SCRIPT.with_name('olume-account-admin.sudoers.example')
         text = filename.read_text()
         self.assertEqual(text.count('/usr/local/libexec/olume-account-admin account-'), 4)
+        self.assertEqual(text.count('/usr/local/libexec/olume-account-admin identity-key-'), 3)
+        for command in admin.COMMANDS:
+            self.assertEqual(text.count('/usr/local/libexec/olume-account-admin ' + command), 1)
         self.assertIn('olume-admin ALL=(olume) NOPASSWD: NOSETENV: NOLOG_INPUT: OLUME_ACCOUNT_ADMIN', text)
         self.assertIn('!log_input, !log_stdin', text)
         self.assertNotIn('ALL=(root)', text)

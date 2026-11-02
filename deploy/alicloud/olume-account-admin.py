@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""固定 olume 身份的离线账户入口；账户规则与原子锁仍由同版 V5 CLI 执行。"""
+"""固定 olume 身份的离线账户/名片密钥入口；规则与原子锁由同版 V5 CLI 执行。"""
 from __future__ import annotations
 
 import grp
@@ -24,12 +24,15 @@ CONFIG = Path('/etc/olume-cloud/cloud.env')
 DATA_ROOT = Path('/var/lib/olume-cloud')
 DATA = DATA_ROOT / 'data'
 SYSTEMCTL = Path('/usr/bin/systemctl')
-COMMANDS = ('account-create', 'account-revoke-sessions', 'account-disable', 'account-enable')
+ACCOUNT_COMMANDS = ('account-create', 'account-revoke-sessions', 'account-disable', 'account-enable')
+KEY_OPERATIONS = {'identity-key-init': 'init', 'identity-key-check': 'check', 'identity-key-rotate': 'rotate'}
+COMMANDS = (*ACCOUNT_COMMANDS, *KEY_OPERATIONS)
 CLEAN_ENV = {'PATH': '/usr/bin:/bin', 'LANG': 'C', 'LC_ALL': 'C'}
 LIMIT = 4096
 TIMEOUT = 30
 RELEASE_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', re.ASCII)
 OPERATIONS = 'apps/account-service/src/operations-cli.mjs'
+IDENTITY_KEYS = 'apps/account-service/src/identity-keys-cli.mjs'
 
 
 class AccountAdminError(Exception):
@@ -86,7 +89,7 @@ def read_release_file(filename: Path, admin_uid: int, maximum: int) -> bytes:
         return raw
 
 
-def current_release(admin_uid: int) -> Path:
+def current_release(admin_uid: int, *, identity_keys: bool = False) -> Path:
     trusted_path(ROOT)
     current = ROOT / 'current'
     info = current.lstat()
@@ -100,11 +103,15 @@ def current_release(admin_uid: int) -> Path:
     require(isinstance(manifest, dict) and manifest.get('name') == 'olume-cloud' and manifest.get('nodeMajor') == 22
             and manifest.get('sourceDirty') is False and isinstance(manifest.get('files'), dict)
             and isinstance(manifest.get('sourceCommit'), str) and re.fullmatch(r'[0-9a-f]{40}', manifest['sourceCommit']), 'INVALID_RELEASE')
-    for name in ('operations.mjs', OPERATIONS):
-        raw = read_release_file(release / name, admin_uid, 64 * 1024 * 1024)
-        require(hashlib.sha256(raw).hexdigest() == manifest['files'].get(name), 'OPERATIONS_DIGEST_MISMATCH')
-        if name == 'operations.mjs':
-            require(raw == b'import "./apps/account-service/src/operations-cli.mjs";\n', 'INVALID_OPERATIONS_ENTRY')
+    entries = [('operations.mjs', OPERATIONS, 'OPERATIONS')]
+    if identity_keys:
+        entries.append(('identity-keys.mjs', IDENTITY_KEYS, 'IDENTITY_KEYS'))
+    for entry, bundle, code in entries:
+        for name in (entry, bundle):
+            raw = read_release_file(release / name, admin_uid, 64 * 1024 * 1024)
+            require(hashlib.sha256(raw).hexdigest() == manifest['files'].get(name), code + '_DIGEST_MISMATCH')
+            if name == entry:
+                require(raw == ('import "./' + bundle + '";\n').encode(), 'INVALID_' + code + '_ENTRY')
     return release
 
 
@@ -129,7 +136,7 @@ def preflight(args: list[str]) -> Path:
     private_file(DATA / 'state.enc', user.pw_uid, group, 0o600)
     admin_uid = pwd.getpwnam('olume-admin').pw_uid
     require(admin_uid > 0 and admin_uid != user.pw_uid, 'PUBLISHER_IDENTITY_REQUIRED')
-    return current_release(admin_uid)
+    return current_release(admin_uid, identity_keys=args[0] in KEY_OPERATIONS)
 
 
 def read_bounded(fd: int, deadline: float, maximum: int, timeout_code: str) -> bytes:
@@ -243,11 +250,33 @@ def safe_result(raw: bytes, command: str, region: str, request: dict[str, object
     return result
 
 
+def safe_key_result(raw: bytes, operation: str) -> dict[str, object]:
+    result = decode_json(raw)
+    require(isinstance(result, dict) and result.get('operation') == operation, 'INVALID_IDENTITY_KEY_RESULT')
+    if result.get('status') == 'disabled':
+        require(operation == 'check' and result.keys() == {'operation', 'status'}, 'INVALID_IDENTITY_KEY_RESULT')
+        return result
+    require(result.keys() == {'operation', 'status', 'kid', 'revision', 'previousKeys'} and result.get('status') == 'ready'
+            and valid_uuid(result.get('kid')) and type(result.get('revision')) is int
+            and 1 <= result['revision'] <= 9007199254740991 and type(result.get('previousKeys')) is int
+            and 0 <= result['previousKeys'] <= 8, 'INVALID_IDENTITY_KEY_RESULT')
+    return result
+
+
 def run(args: list[str], stdin) -> dict[str, object]:
     release = preflight(args)
-    require(not stdin.isatty(), 'PIPE_INPUT_REQUIRED')
-    raw = read_bounded(stdin.fileno(), time.monotonic() + TIMEOUT, LIMIT, 'ACCOUNT_INPUT_TIMEOUT')
-    request = parse_input(args[0], raw)
+    key_operation = KEY_OPERATIONS.get(args[0])
+    raw = None
+    request = {}
+    if key_operation:
+        # 密钥命令无输入；终端无需等待，管道必须 EOF，子进程永远接 /dev/null。
+        if not stdin.isatty():
+            require(read_bounded(stdin.fileno(), time.monotonic() + TIMEOUT, LIMIT, 'ACCOUNT_INPUT_TIMEOUT') == b'',
+                    'IDENTITY_KEY_INPUT_FORBIDDEN')
+    else:
+        require(not stdin.isatty(), 'PIPE_INPUT_REQUIRED')
+        raw = read_bounded(stdin.fileno(), time.monotonic() + TIMEOUT, LIMIT, 'ACCOUNT_INPUT_TIMEOUT')
+        request = parse_input(args[0], raw)
     require_stopped()
     entry = str(release / 'operations.mjs')
     inspection = decode_json(invoke([str(NODE), entry, 'preflight', str(CONFIG)]))
@@ -256,6 +285,9 @@ def run(args: list[str], stdin) -> dict[str, object]:
             and inspection.get('schemaVersion') == 5 and inspection.get('migrationRequired') is False
             and inspection.get('blockingIssues') == [] and inspection.get('region') in ('cn', 'global'), 'V5_PREFLIGHT_REQUIRED')
     require_stopped()
+    if key_operation:
+        result = invoke([str(NODE), str(release / 'identity-keys.mjs'), key_operation, str(CONFIG)])
+        return safe_key_result(result, key_operation)
     result = invoke([str(NODE), entry, args[0], str(CONFIG)], raw)
     return safe_result(result, args[0], inspection['region'], request)
 
