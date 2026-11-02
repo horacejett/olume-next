@@ -37,6 +37,7 @@ import {
   authorizePlan,
 } from "./plans.ts";
 import { createGroupRounds } from "./groupRounds.ts";
+import { executionStatus, requestExecutionStop } from "./executionState.ts";
 export interface Context {
   principal: CloudPrincipal;
   actorId?: string;
@@ -53,8 +54,13 @@ const publicExecution = ({
   position: _position,
   continueDiscussion: _continue,
   delivered: _delivered,
+  stopRequested,
   ...e
-}: Execution) => e;
+}: Execution) => ({
+  ...e,
+  status: executionStatus({ ...e, stopRequested }),
+  output_message_id: e.output_message_id ?? null,
+});
 const publicMessage = ({ sourceId: _source, ...message }: Message) => message;
 // 公开错误码合同：Cindy / packages/maker-shared/src/botGroupChat.ts，Apache-2.0；来源见专项文档。
 const failureCodes = new Set([
@@ -388,7 +394,9 @@ export function createModel(
         if ("homeDeviceId" in b) {
           requireValue(
             Object.keys(b).every((key) =>
-              ["homeDeviceId", "expectedHomeDeviceId"].includes(key),
+              ["homeDeviceId", "expectedHomeDeviceId", "disabled"].includes(
+                key,
+              ),
             ),
           );
           requireValue(
@@ -401,6 +409,10 @@ export function createModel(
             "HOME_DEVICE_CONFLICT",
             { homeDeviceId: target.homeDeviceId },
           );
+          if ("disabled" in b) {
+            home(target, ctx.principal);
+            requireValue(b.homeDeviceId === target.homeDeviceId);
+          }
           // 其他目标设备必须经过宿主可信目录验证，仍在当前事务内执行 CAS。
           requireValue(
             b.homeDeviceId === ctx.principal.deviceId ||
@@ -439,6 +451,7 @@ export function createModel(
                 e.status = "failed";
                 e.updated_at = new Date(now()).toISOString();
                 e.failure_code = "RUNTIME_ERROR";
+                delete e.stopRequested;
                 e.epoch++;
                 notice(o, r, "execution.changed", e.id, {
                   status: e.status,
@@ -476,14 +489,27 @@ export function createModel(
             target.avatar = b.avatar as string | null;
             target.avatarSource = null;
           }
-          if ("disabled" in b) {
-            requireValue(b.disabled === true);
-            target.disabled = true;
-            for (const r of o.rooms)
-              if (r.kind === "group") {
-                groupRounds.maintain(o, r);
-                plans.maintain(o, r);
-              }
+        }
+        if ("disabled" in b) {
+          requireValue(b.disabled === true);
+          target.disabled = true;
+          for (const r of o.rooms) {
+            if (r.kind === "group") {
+              groupRounds.maintain(o, r);
+              plans.maintain(o, r);
+            } else if (r.botId === target.id) {
+              for (const e of r.executions)
+                if (e.status === "queued" || e.status === "running") {
+                  e.status = "cancelled";
+                  e.epoch++;
+                  delete e.stopRequested;
+                  e.updated_at = new Date(now()).toISOString();
+                  notice(o, r, "execution.changed", e.id, {
+                    status: e.status,
+                    botId: target.id,
+                  });
+                }
+            }
           }
         }
         event(o, `actor:${o.human.id}`, "actor.changed", target.id, {});
@@ -957,18 +983,18 @@ export function createModel(
                     o,
                     r,
                     r.rounds.find((item) => item.id === e.roundId),
+                    { waitForExecutor: true },
                   );
-                  return { id: e.id, status: e.status };
+                  return { id: e.id, status: executionStatus(e) };
                 }
-                e.status = "cancelled";
+                requestExecutionStop(e);
                 e.updated_at = new Date(now()).toISOString();
-                e.epoch++;
                 notice(o, r, "execution.changed", e.id, {
-                  status: e.status,
+                  status: executionStatus(e),
                   botId: e.bot_id,
                 });
               }
-              return { id: e.id, status: e.status };
+              return { id: e.id, status: executionStatus(e) };
             });
           }
           home(actor(o, e.bot_id), ctx.principal);
@@ -986,12 +1012,14 @@ export function createModel(
               "STALE_EXECUTOR",
             );
             requireValue(
-              [
-                "heartbeat",
-                "complete",
-                "fail",
-                ...(r.kind === "group" ? ["cancel"] : []),
-              ].includes(String(b.action)),
+              ["heartbeat", "complete", "fail", "cancel"].includes(
+                String(b.action),
+              ),
+            );
+            requireValue(
+              !e.stopRequested || b.action === "cancel",
+              409,
+              "STOP_REQUESTED",
             );
             requireValue(
               r.kind === "group" || !b.content,
@@ -1002,6 +1030,7 @@ export function createModel(
               requireValue(plans.canClaim(r, e), 409, "STALE_EXECUTOR");
             if (b.action === "heartbeat") e.leaseUntil = now() + 60000;
             else {
+              delete e.stopRequested;
               e.status =
                 b.action === "complete"
                   ? "completed"
@@ -1032,6 +1061,7 @@ export function createModel(
                       new Date(now()).toISOString(),
                     )
                   : undefined;
+                if (reply) e.output_message_id = reply.id;
                 if (e.plan_id) plans.finish(o, r, e, reply?.id);
                 else
                   groupRounds.finish(
@@ -1044,17 +1074,17 @@ export function createModel(
               }
               if (e.status === "failed") e.failure_code = failureCode(b.detail);
               notice(o, r, "execution.changed", e.id, {
-                status: e.status,
+                status: executionStatus(e),
                 botId: e.bot_id,
               });
             }
             e.updated_at = new Date(now()).toISOString();
-            return { id: e.id, status: e.status, epoch: e.epoch };
+            return { id: e.id, status: executionStatus(e), epoch: e.epoch };
           };
           text(b.operationId, 240);
-          return b.action === "heartbeat"
-            ? update()
-            : once(o, a, route, b, update);
+          const result =
+            b.action === "heartbeat" ? update() : once(o, a, route, b, update);
+          return { ...result, status: executionStatus(result) };
         });
     }
     requireValue(false, 501, "UNSUPPORTED_CAPABILITY");
@@ -1088,6 +1118,11 @@ export function createModel(
               (e) => e.bot_id === a.id && (!e.plan_id || b.planVersion === 1),
             )
             .map((e) => ({ r, e })),
+        )
+        .sort(
+          (left, right) =>
+            left.e.created_at.localeCompare(right.e.created_at) ||
+            left.e.id.localeCompare(right.e.id),
         );
     }
     function findQueued(all: ReturnType<typeof candidates>) {
@@ -1141,9 +1176,10 @@ export function createModel(
           const all = candidates(o, a);
           for (const { r, e } of all)
             if (e.status === "running" && e.leaseUntil <= now()) {
-              e.status = "failed";
+              e.status = e.stopRequested ? "cancelled" : "failed";
               e.updated_at = new Date(now()).toISOString();
-              e.failure_code = "RUNTIME_TIMEOUT";
+              if (!e.stopRequested) e.failure_code = "RUNTIME_TIMEOUT";
+              delete e.stopRequested;
               notice(o, r, "execution.changed", e.id, {
                 status: e.status,
                 botId: a.id,
@@ -1164,6 +1200,7 @@ export function createModel(
           e.deviceId = ctx.principal.deviceId;
           e.sessionId = ctx.principal.sessionId;
           e.leaseUntil = now() + 60000;
+          e.updated_at = new Date(now()).toISOString();
           notice(o, r, "execution.changed", e.id, {
             status: "running",
             botId: a.id,
