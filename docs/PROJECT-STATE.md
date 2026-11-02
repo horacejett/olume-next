@@ -1,14 +1,14 @@
 # 云服务状态
 
-**2026-11-02当前执行**：持续云对齐与新阿里云部署已授权。最新正式v0.1.121 `727afb1ad6902176e2ec55254154b900c489a998`已锁定；设备协议与独立relay已直接引入，不能等同整应用已升级。新Ubuntu的c.olume.cn已通过olume-admin接入，olume为独立运行用户，HTTPS与续期演练通过，业务仍处准备状态。应用不得以root运行；引导sudo部署完成后收窄。持续heartbeat olume每30分钟接续；批次验收提交不是停点。
+**2026-11-02当前执行**：持续云对齐与新阿里云部署已授权。最新正式v0.1.121 `727afb1ad6902176e2ec55254154b900c489a998`已锁定；设备协议与独立relay已直接引入，不能等同整应用已升级。新Ubuntu的c.olume.cn已启用独立账户/设备/伙伴宿主，olume-admin管理、olume运行；TLS/续期、实际发布包 Linux smoke、HTTPS账户与WSS验证通过。引导sudo收窄与全数据恢复仍待完成。持续heartbeat olume每30分钟接续；批次验收提交不是停点。
 
-最后核验：2026-11-02。当前服务 **0.1.5**，账户包 **0.0.13**；独立分支 `codex/olume-cloud`。客户端位于 `codex/olume-foundation`，不互相整体 merge，不共享发布版本。
+最后核验：2026-11-02。当前源码 **0.1.6**，账户包 **0.0.14**；已部署 **0.1.5 @e9f1b6d8e**，独立分支 `codex/olume-cloud`。客户端位于 `codex/olume-foundation`，不互相整体 merge，不共享发布版本。
 
-本批正本：[11月2日集成验收](INTEGRATION-2026-11-02.md)、[新服务器执行记录](alicloud-deployment-2026-11-02.md)。移动认证、账户资料、伙伴对象和可信主力资格已接线，原独立relay已引入；202项服务、45项relay/并存和1项签名互通通过。HTTPS准备中响应与证书续期已实测，业务尚未开放。下一批优先A空库身份/无网关、C Range/头像引用生命周期、B 8443独立配置、D真实客户端入口。
+本批正本：[11月2日集成验收](INTEGRATION-2026-11-02.md)、[新服务器执行记录](alicloud-deployment-2026-11-02.md)。移动认证、账户资料、伙伴对象和可信主力资格已接线；HTTPS账户canary覆盖真实PKCE、独立密码、资料、refresh/logout、模型明确503，以及Nginx WSS和设备撤销。临时device清理完成，没有Electron/手机UI或真实模型验收。
 
-0.1.5 增量：A `558473a5b` → `a61995c7f` 空库独立身份和显式禁用网关已整合；根/各包typecheck与208项服务测试通过。clean 0.1.4产物在Ubuntu以olume运行的完整smoke通过；0.1.5待生成clean包并独立复验。A继续可信反代限流，B交付8443候选并研究TURN，C继续Range/头像引用，D继续客户端原入口。
+0.1.6 增量：A `ca83a7dbc` → `48be2cc69` 可信回环反代来源，统一runtime已接线；B `9a8d0863d` → `dd0a2e667` 独立8443模板；C `09b170e2` → `860f986eb` Range/HEAD/ETag/取消、原头像发布入口及保守回收。新批最终检查/部署结果在验收记录追加。A继续全数据冷备份，B继续TURN，C继续群聊，D继续手机入口与自有域名。
 
-新增 v121 设备协议与测试证据见 [源码映射](upstream-device-link-2026-11-02.md)。原统一宿主发布产物仍为 0.1.2；下一次完整服务集成后再重建发布产物，不能将旧产物标为 0.1.3。
+新增 v121 设备协议与测试证据见 [源码映射](upstream-device-link-2026-11-02.md)。clean 0.1.5已在新Ubuntu逐文件验散列、独立smoke并实际启用，服务重启后健康恢复；后续源码不能借用它的部署证据。
 
 ## 0.1.2 历史完成与证据（本轮增量见上述正本）
 
@@ -25,9 +25,9 @@
 
 ## 下一步优先顺序
 
-1. 补伙伴附件与头像对象服务、账户资料同步，验证真实上传/下载消费者和 owner/房间权限，再补远程主力资格查询。不要先开不完整 capabilities。
-2. 沿现有手机认证消费者补自己的授权回跳与配置，逐项核验设备中继、ICE/TURN、平台系统权限；协议互操作不是手机可用证明。
-3. 新服务器到位后，按 deploy/README.md 填写具体独立资源和发布路径，先测试账户灰度。旧生产无默认切流授权。
+1. 完成0.1.6类型/行为/发布包验收，再部署可信代理与Range；按新实例实际证据更新客户端端点。保留avatarRetention默认retain。
+2. 继续手机原入口、TURN、群聊及完整冷备恢复；协议互操作不是手机可用证明。8443独立证书relay必须由真实主人初始化，不能留合成owner作为正式身份。
+3. 收窄新机引导sudo、验证全数据恢复/回退和容量；新机器上线不授予旧生产切流权限。
 4. 公共 Registry、技能/插件市场、托管语音、OAuth broker、账单支付、IM 桥、更新/OTA 等逐项单独实施。用户自配服务不等于缺失自有后端；TapDB 永久不开发。
 
 A/B/C 对应工作树 `../OLume-cloud-worktrees/account`、`device-link`、`companions`，当前分支 `codex/cloud-mobile-auth` / `codex/cloud-upstream-relay` / `codex/cloud-media-parity`。首批由总控串行 cherry-pick，不用整体 merge。后续恢复先核对实际 HEAD、工作区与专项是否还在运行。

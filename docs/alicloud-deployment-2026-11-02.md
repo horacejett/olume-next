@@ -34,3 +34,16 @@
 首次 Linux 验证在 preflight 失败：fixture 把 `HOME` 与配置父目录设为同一个临时根，触发“配置不可直接放 HOME”的既有保护；macOS canonical 路径差异掩盖了这个问题。仅把测试 HOME 改为临时根下 `home/`，不放宽产品校验，重跑同一 clean 产物通过。修正后的测试入口随下一批提交保留。
 
 空库身份代码已由 A 交付并整合，正在验证 0.1.5；此记录不把 0.1.4 的 Linux 结果移记到新产物。
+
+## 0.1.5 实际启用
+
+已部署 clean `0.1.5 @e9f1b6d8eef77f081bc60c90abef2b2b07a42ecf` 到 `/opt/olume-cloud/releases/0.1.5-e9f1b6d8e`，`current` 指向此版本。该包单独在 Ubuntu 以 olume 运行相同全套发布 smoke，通过；没有借用前一版结果。
+
+- 正式数据目录为 `/var/lib/olume-cloud/data`。初次 preflight 拒绝把数据直接放在 olume 的 HOME `/var/lib/olume-cloud`；在任何状态写入前改为子目录并重新通过预检，原目录保护不变。
+- 新机器生成相互独立的签名/存储密钥，保存在 `/etc/olume-cloud/cloud.env`（olume 所有、0600）；没有读回或打印秘密。区域 cn、公开 origin `https://c.olume.cn`、监听127.0.0.1:8787、gateway mode disabled。
+- 空库离线 bootstrap 已由运行用户执行成功。首个独立账户凭据只存维护者本机 `/Users/horacejett/.config/olume-cloud/c.olume.cn/initial-account.json`，0600；不在本文件列密码。没有创建默认弱密码或使用旧生产账号。
+- `olume-cloud.service` 已启用，实际 `User=olume` / `Group=olume` / active。Nginx 从 preparing 候选切到 `deploy/alicloud/nginx-cloud.conf`，语法检查通过；公网站点 `/healthz` 返回200且TLS校验成功。
+- 通过固定原 `CindyAuthClient` 在 HTTPS 上执行 mobile PKCE 合同、独立密码、资料、refresh/logout、未配置模型显式503，并以真实WSS验证设备hello及DELETE撤销。临时验证device已删除，会话已退出；未运行Electron/手机UI或真实模型。
+- 这里上线的是已实现的账户/设备/伙伴宿主。独立8443证书relay尚未初始化或启动；TURN、群聊、市场、托管语音等仍缺。不可把域名200称作完整云对齐。
+
+当前新实例没有旧生产用户。失败回退先停止 olume-cloud 并恢复 nginx-preparing.conf，再保留完整数据与密钥排查；0.1.4不支持disabled网关配置，不能直接切回它并假定兼容。引导sudo收窄、完整备份恢复与可信反代限流仍列待办。

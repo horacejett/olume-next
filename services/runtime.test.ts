@@ -14,13 +14,14 @@ import { createCloudRuntime } from './runtime.ts';
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
-async function fixture(directory?: string) {
+async function fixture(directory?: string, trustLoopbackProxy = false) {
   const root = directory ?? await mkdtemp(path.join(os.tmpdir(), 'olume-cloud-integration-'));
   if (!directory) cleanup.push(() => rm(root, { recursive: true, force: true }));
   const config = readConfig({
     OLUME_ACCOUNT_PUBLIC_URL: 'http://127.0.0.1:8787',
     OLUME_ACCOUNT_DATA_DIR: root,
     OLUME_ACCOUNT_REGION: 'cn',
+    OLUME_ACCOUNT_TRUST_LOOPBACK_PROXY: String(trustLoopbackProxy),
     OLUME_ACCOUNT_SIGNING_KEY: '11'.repeat(32),
     OLUME_ACCOUNT_STORAGE_KEY: '22'.repeat(32),
     OLUME_GATEWAY_URL: 'https://synthetic.invalid',
@@ -78,6 +79,22 @@ async function fixture(directory?: string) {
   }
   return { runtime, root, base, http, request, login, config, gateway };
 }
+
+test('统一宿主将可信回环代理开关接到真实授权限流，来源各自独立', async () => {
+  const f = await fixture(undefined, true);
+  const target = '/api/auth/account/authorize?' + new URLSearchParams({
+    client_type: 'mobile', device_id: 'proxy-integration', client_state: 'synthetic-state',
+    code_challenge_method: 'S256', code_challenge: digest('synthetic-verifier'), redirect_uri: 'olumecn://auth',
+  });
+  const authorize = async (address: string) => {
+    const response = await f.http(target, { headers: { 'X-Real-IP': address } });
+    await response.body?.cancel();
+    return response.status;
+  };
+  for (let index = 0; index < 60; index++) expect(await authorize('198.51.100.10')).toBe(200);
+  expect(await authorize('198.51.100.10')).toBe(429);
+  expect(await authorize('198.51.100.11')).toBe(200);
+});
 
 async function connect(base: string, token: string) {
   const socket = new WebSocket(base.replace('http:', 'ws:') + '/api/device-link/ws', { headers: { Authorization: `Bearer ${token}` } });

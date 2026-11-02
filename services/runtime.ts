@@ -45,6 +45,7 @@ export async function createCloudRuntime({ config, gateway, drainTimeoutMs = 10_
     let closing: Promise<void> | undefined;
     const server = createAccountHttpServer({
       publicUrl: config.publicUrl,
+      trustLoopbackProxy: config.trustLoopbackProxy,
       shutdownSignal: shutdown.signal,
       handle: createAccountService({ ...config, store: account.store, gateway }),
       async beforeHandle(request, response) {
