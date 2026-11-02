@@ -81,6 +81,16 @@ describe.skipIf(process.platform === "win32")(
         ],
       });
       expect(f.repo.snapshot().skills[0].marketReleaseId).toBeNull();
+      expect(
+        await f.cli({ action: "inspect", releaseId: f.receipt.releaseId }),
+      ).toMatchObject({
+        publication: {
+          visibility: "private",
+          requestedVisibility: "public",
+          deletedAt: null,
+          unpublishedAt: null,
+        },
+      });
       const inspected = z
         .object({
           revision: z.number(),

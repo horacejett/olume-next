@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, request as httpRequest } from "node:http";
 import { z } from "zod";
-import { mkdtemp, mkdir, cp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, cp, readFile, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -396,18 +396,23 @@ describe("SkillHub 实际 HTTP 发布/读取合同", () => {
         })
       ).json(),
     );
-    let sent!: () => void;
-    const started = new Promise<void>((resolve) => {
-      sent = resolve;
-    });
     const request = httpRequest(input.uploadUrl, { method: "PUT" });
     request.on("error", () => {});
-    request.write(await bytes(), () => sent());
-    await started;
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    const closed = new Promise<void>((resolve) =>
+      request.once("close", resolve),
+    );
+    request.write(await bytes());
+    // 等服务端确实创建未完成对象，再停机；客户端 close 经 TCP 异步传播。
+    const objects = path.join(f.f.dataDir, "objects");
+    await expect
+      .poll(async () =>
+        (await readdir(objects)).some((name) => name.endsWith(".tmp")),
+      )
+      .toBe(true);
     await f.service.close();
+    await closed;
     expect(request.destroyed).toBe(true);
-    request.destroy();
+    expect(await readdir(objects)).toEqual([]);
     await f.restart();
     expect(f.service.repository.snapshot().releases).toEqual([]);
   });

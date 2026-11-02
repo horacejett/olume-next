@@ -87,6 +87,7 @@ describe("给定同名 Skill 的 native 与 market 视图", () => {
     review(f.repo, committed.releaseId, "approved");
     const catalog = createSkillCatalog(f.repo);
     const hub = await catalog.info("two", "test-skill", "market");
+    if ("deleted" in hub) throw Error("获批公共技能不应是删除回执");
     const desktop = mapHubSkillInfoToDesktopInfo(hub, {
       catalogScope: "market",
     });

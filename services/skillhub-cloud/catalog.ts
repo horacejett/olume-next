@@ -92,7 +92,10 @@ function infoView(
   scope: SkillCatalogScope,
 ): HubSkillInfoForDesktop {
   const { skill, release } = selection;
-  const presentation = scope === "market" ? release.presentation : skill;
+  const presentation =
+    scope === "market"
+      ? { ...release.presentation, ...skill.publicMetadata }
+      : skill;
   const isMine = own(skill, actor);
   const market = state.releases.find((row) => row.id === skill.marketReleaseId);
   const pending =
@@ -103,6 +106,9 @@ function infoView(
           ),
         )
       : undefined;
+  const visibilityRequest = state.visibilityRequests
+    .filter((row) => row.slug === skill.slug)
+    .at(-1);
   return {
     slug: skill.slug,
     displayName: presentation.displayName,
@@ -118,10 +124,16 @@ function infoView(
           visibilityReview: {
             requestedVisibility: "public" as const,
             status:
+              visibilityRequest?.status === "rejected" ||
               release.status === "rejected"
                 ? ("rejected" as const)
                 : ("pending" as const),
-            ...(release.reason ? { reason: release.reason } : {}),
+            ...((visibilityRequest?.reason ?? release.reason)
+              ? {
+                  reason:
+                    visibilityRequest?.reason ?? release.reason ?? undefined,
+                }
+              : {}),
           },
         }
       : {}),
@@ -137,7 +149,9 @@ function infoView(
     moderationStatus: release.status,
     updatedAt: new Date(
       scope === "market"
-        ? (release.decidedAt ?? release.createdAt)
+        ? (skill.publicMetadata?.updatedAt ??
+            release.decidedAt ??
+            release.createdAt)
         : skill.updatedAt,
     ).toISOString(),
     isMine,
@@ -170,8 +184,24 @@ export function createSkillCatalog(
     };
   }
   async function info(token: string, slug: string, scope?: SkillCatalogScope) {
-    const value = await selection(token, slug, scope);
-    return infoView(value.state, value.actor, value.selected, value.scope);
+    skillSlug.parse(slug);
+    const parsedScope = scopeInput.parse(scope);
+    const actor = await repository.authenticate(token);
+    const state = repository.snapshot();
+    const skill = state.skills.find((row) => row.slug === slug);
+    if (
+      parsedScope === "native" &&
+      skill?.deletedAt !== null &&
+      skill &&
+      own(skill, actor)
+    )
+      return { deleted: true as const };
+    return infoView(
+      state,
+      actor,
+      selectSkill(state, actor, slug, parsedScope),
+      parsedScope,
+    );
   }
   async function list(token: string, raw: unknown = {}) {
     const input = listInput.parse(raw);
@@ -194,7 +224,9 @@ export function createSkillCatalog(
       try {
         const selected = selectSkill(state, actor, skill.slug, scope);
         const presentation =
-          scope === "market" ? selected.release.presentation : skill;
+          scope === "market"
+            ? { ...selected.release.presentation, ...skill.publicMetadata }
+            : skill;
         if (
           query &&
           ![
@@ -214,7 +246,9 @@ export function createSkillCatalog(
     const direction = input.order === "asc" ? 1 : -1;
     const updatedAt = (item: SkillSelection) =>
       scope === "market"
-        ? (item.release.decidedAt ?? item.release.createdAt)
+        ? (item.skill.publicMetadata?.updatedAt ??
+          item.release.decidedAt ??
+          item.release.createdAt)
         : item.skill.updatedAt;
     results.sort(
       (a, b) =>

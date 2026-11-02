@@ -32,9 +32,42 @@ const command = z.discriminatedUnion("action", [
       actor: z.string().trim().min(1).max(200),
     })
     .strict(),
+  z
+    .object({
+      action: z.literal("pending-visibility"),
+      after: z.string().uuid().optional(),
+      limit: z.number().int().min(1).max(50).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("inspect-visibility"),
+      requestId: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("review-visibility"),
+      requestId: z.string().uuid(),
+      expectedRevision: z.number().int().nonnegative(),
+      decision: z.enum(["approved", "rejected"]),
+      reason: z.string().trim().min(1).max(4096),
+      actor: z.string().trim().min(1).max(200),
+    })
+    .strict(),
 ]);
 export type ReviewCommand = z.infer<typeof command>;
 export interface ReviewController {
+  pendingVisibility(
+    input: Extract<ReviewCommand, { action: "pending-visibility" }>,
+  ): unknown;
+  inspectVisibility(requestId: string): unknown;
+  reviewVisibility(
+    input: Omit<
+      Extract<ReviewCommand, { action: "review-visibility" }>,
+      "action"
+    >,
+  ): unknown;
   pendingReviews(input: Extract<ReviewCommand, { action: "pending" }>): unknown;
   inspectReview(input: Extract<ReviewCommand, { action: "inspect" }>): unknown;
   review(
@@ -58,6 +91,9 @@ export function createReviewController(
       const page = pending.slice(start, start + limit);
       return {
         revision: snapshot.revision,
+        pendingVisibilityCount: snapshot.visibilityRequests.filter(
+          (row) => row.status === "pending",
+        ).length,
         items: page.map(
           ({
             id,
@@ -88,8 +124,16 @@ export function createReviewController(
       // 实际摘要与大小再验；只输出静态清单，不解包运行脚本。
       repository.verifiedObject(release);
       const { package: archive, ...metadata } = release;
+      const skill = snapshot.skills.find((row) => row.slug === release.slug)!;
       return {
         revision: snapshot.revision,
+        publication: {
+          visibility: skill.visibility,
+          requestedVisibility: skill.requestedVisibility,
+          deletedAt: skill.deletedAt,
+          unpublishedAt: skill.unpublishedAt,
+          marketReleaseId: skill.marketReleaseId,
+        },
         release: {
           ...metadata,
           package: {
@@ -105,6 +149,48 @@ export function createReviewController(
       };
     },
     review: repository.review,
+    pendingVisibility({ after, limit = 20 }) {
+      const state = repository.snapshot();
+      const pending = state.visibilityRequests.filter(
+        (row) => row.status === "pending",
+      );
+      const start = after
+        ? pending.findIndex((row) => row.id === after) + 1
+        : 0;
+      requireSkillHub(!after || start > 0, 400, "INVALID_REVIEW_CURSOR");
+      const page = pending.slice(start, start + limit);
+      return {
+        revision: state.revision,
+        items: page.map(({ id, slug, releaseId, createdAt }) => ({
+          requestId: id,
+          slug,
+          releaseId,
+          createdAt,
+        })),
+        nextCursor: start + limit < pending.length ? page.at(-1)?.id : null,
+      };
+    },
+    inspectVisibility(requestId) {
+      const state = repository.snapshot(),
+        request = state.visibilityRequests.find((row) => row.id === requestId);
+      requireSkillHub(request, 404, "NOT_FOUND");
+      const release = state.releases.find(
+        (row) => row.id === request.releaseId,
+      )!;
+      repository.verifiedObject(release);
+      return {
+        revision: state.revision,
+        request,
+        release: {
+          id: release.id,
+          version: release.version,
+          status: release.status,
+          zipSha256: release.package.zipSha256,
+          sizeBytes: release.package.sizeBytes,
+        },
+      };
+    },
+    reviewVisibility: repository.management.reviewVisibility,
   };
 }
 
@@ -171,6 +257,20 @@ export async function startReviewControl(
           case "inspect":
             result = controller.inspectReview(value);
             break;
+          case "pending-visibility":
+            result = controller.pendingVisibility(value);
+            break;
+          case "inspect-visibility":
+            result = controller.inspectVisibility(value.requestId);
+            break;
+          case "review-visibility": {
+            const { action: _action, ...review } = value;
+            result = controller.reviewVisibility({
+              ...review,
+              actor: localActor,
+            });
+            break;
+          }
           case "review": {
             const { action: _action, ...review } = value;
             result = controller.review({ ...review, actor: localActor });

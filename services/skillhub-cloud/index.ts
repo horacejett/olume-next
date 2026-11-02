@@ -312,6 +312,61 @@ export function createSkillHub(options: SkillHubOptions) {
         });
         return;
       }
+      const managed =
+        /^\/api\/skills-hub\/skills\/([^/]+)(?:\/(set-visibility|visibility|unpublish))?$/.exec(
+          pathname,
+        );
+      if (managed) {
+        const slug = decodeURIComponent(managed[1]);
+        if (!managed[2] && method === "PATCH") {
+          json(
+            response,
+            200,
+            await repository.management.update(
+              token,
+              slug,
+              await jsonBody(request),
+            ),
+          );
+          return;
+        }
+        if (!managed[2] && method === "DELETE") {
+          json(
+            response,
+            200,
+            await repository.management.hide(token, slug, "deleted"),
+          );
+          return;
+        }
+        if (managed[2] === "unpublish" && method === "POST") {
+          json(
+            response,
+            200,
+            await repository.management.hide(token, slug, "unpublished"),
+          );
+          return;
+        }
+        if (managed[2] === "set-visibility" && method === "POST") {
+          json(
+            response,
+            200,
+            await repository.management.changeVisibility(
+              token,
+              slug,
+              await jsonBody(request),
+            ),
+          );
+          return;
+        }
+        if (managed[2] === "visibility" && method === "GET") {
+          json(
+            response,
+            200,
+            await repository.management.visibility(token, slug),
+          );
+          return;
+        }
+      }
       const skill =
         /^\/api\/skills-hub\/skills\/([^/]+)(?:\/(files|file|versions|scan|download))?$/.exec(
           pathname,

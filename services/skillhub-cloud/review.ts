@@ -51,21 +51,34 @@ export function createSkillReview(
         "REVIEW_CONFLICT",
       );
       const skill = draft.skills.find((row) => row.slug === release.slug)!;
+      requireSkillHub(
+        command.decision !== "approved" ||
+          (skill.deletedAt === null && skill.unpublishedAt === null),
+        409,
+        "REVIEW_CONFLICT",
+      );
       release.status = command.decision;
-      release.decidedAt = now();
+      const decidedAt = now();
+      release.decidedAt = decidedAt;
       release.reason = command.reason;
       if (
         command.decision === "approved" &&
-        (skill.requestedVisibility === "public" ||
-          skill.visibility === "public")
+        !draft.visibilityRequests.some(
+          (row) => row.slug === skill.slug && row.status === "pending",
+        ) &&
+        (skill.visibility === "public" ||
+          (skill.requestedVisibility === "public" &&
+            !draft.visibilityRequests.some((row) => row.slug === skill.slug)))
       ) {
         const current = draft.releases.find(
           (row) => row.id === skill.marketReleaseId,
         );
         skill.visibility = "public";
         skill.requestedVisibility = null;
-        if (!current || semverCompare(release.version, current.version) > 0)
+        if (!current || semverCompare(release.version, current.version) > 0) {
           skill.marketReleaseId = release.id;
+          skill.publicMetadata = null;
+        }
       }
       if (
         command.decision === "revoked" &&
@@ -77,7 +90,7 @@ export function createSkillReview(
         actor: command.actor,
         action: command.decision,
         releaseId: release.id,
-        at: now(),
+        at: decidedAt,
         reason: command.reason,
       });
       skill.updatedAt = now();

@@ -1,3 +1,4 @@
+import { createSkillManagement } from "./management.ts";
 import { createSkillReview, receipt } from "./review.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -61,7 +62,7 @@ export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
   const store = openStore<SkillHubState>(
     options.dataDir,
     () => ({
-      schemaVersion: 2,
+      schemaVersion: 3,
       authority: options.authority,
       region: options.region,
       revision: 0,
@@ -69,6 +70,8 @@ export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
       uploads: [],
       skills: [],
       releases: [],
+      visibilityRequests: [],
+      managementAudit: [],
       audit: [],
     }),
     (value) => validateSkillHubState(value, options.authority, options.region),
@@ -106,6 +109,13 @@ export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
   const committing = new Set<string>();
   const work = new Set<Promise<unknown>>();
   const review = createSkillReview(store, now, active);
+  const management = createSkillManagement({
+    store,
+    authenticate,
+    run,
+    active,
+    now,
+  });
 
   function active() {
     requireSkillHub(!closed, 503, "SERVICE_UNAVAILABLE");
@@ -439,6 +449,8 @@ export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
               displayName: input.displayName ?? inspected.name,
               summary: input.summary ?? "",
               description: input.description ?? "",
+              contentLocale: null,
+              publicMetadata: null,
               visibility: "private",
               requestedVisibility:
                 input.visibility === "public" ? "public" : null,
@@ -479,6 +491,7 @@ export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
     upload,
     commit,
     review,
+    management,
     authenticate,
     refreshIdentity: current,
     assertIdentity: knownOwner,
