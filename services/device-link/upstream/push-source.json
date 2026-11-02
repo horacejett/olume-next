@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/makecindy/cindy",
+  "tag": "v0.1.121",
+  "commit": "727afb1ad6902176e2ec55254154b900c489a998",
+  "license": "Apache-2.0",
+  "source": "apps/mobile/src/notifications/pushRegistrationModel.ts",
+  "sha256": "6739700b7244af724ee120573600dec915901858a99115b809640589445d4480"
+}
