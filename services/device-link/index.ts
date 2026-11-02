@@ -25,6 +25,7 @@ import {
   record,
   text,
 } from "./protocol.ts";
+import { createTurnCredentialIssuer, type TurnConfiguration } from "./turn.ts";
 
 const PREFIX = "/api/device-link";
 const MAX_QUEUE_BYTES = 8 * 1024 * 1024;
@@ -34,6 +35,8 @@ export interface DeviceLinkOptions {
   authenticate: CloudAuthenticate;
   region: CloudPrincipal["region"];
   dataDirectory: string;
+  /** 显式配置后才下发短期 TURN 凭据；默认仍为空 ICE 列表。 */
+  turn?: TurnConfiguration;
   /** 账户层原子撤销该 owner/region/device 的全部现存会话；缺省时不开放 DELETE。 */
   revokeDeviceSessions?: (
     actor: CloudPrincipal,
@@ -104,6 +107,7 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
 
 /** 可组合的 HTTP/WS 模块；宿主持有端口、TLS、账户实现与总关闭顺序。 */
 export function createDeviceLinkService(options: DeviceLinkOptions) {
+  const issueTurnCredentials = createTurnCredentialIssuer(options.turn);
   const directory = new DeviceDirectory(options.dataDirectory);
   const sockets = new Set<Connection>();
   const routes = new Map<string, Connection>();
@@ -605,7 +609,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
           pathname === PREFIX + "/ice-servers" &&
           request.method === "GET"
         ) {
-          json(response, 200, { iceServers: [], expiresAt: null });
+          json(response, 200, issueTurnCredentials(principal));
         } else {
           json(response, 501, { error: "NOT_SUPPORTED" });
         }

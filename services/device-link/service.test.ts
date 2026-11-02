@@ -5,6 +5,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rename,
   rm,
   writeFile,
@@ -24,6 +25,7 @@ import {
   type InvokePayload,
 } from "../../packages/device-link/src/index.ts";
 import { parseDesktopIceConfig } from "../../packages/device-link/src/remoteDesktopIceConfig.ts";
+import type { TurnIceConfiguration } from "./turn.ts";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -162,6 +164,102 @@ async function fixture(
 }
 
 describe("Device Link 真实 HTTP/WS 合同", () => {
+  it("启用 TURN 后按当前账户签发，忽略请求自报归属；凭据不缓存、不落盘、不写日志", async () => {
+    const secret = "synthetic-turn-secret-for-tests-only-0001";
+    const turn = {
+      enabled: true,
+      urls: ["turn:relay.example.test:3478?transport=udp"],
+      sharedSecret: secret,
+    };
+    const logs = (["log", "info", "warn", "error"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => {}),
+    );
+    try {
+      const f = await fixture({ turn });
+      const value = f.token("desktop", "synthetic-owner", "global", 3600_000);
+      const response = await f.request(
+        "/ice-servers?ownerId=forged&region=cn&deviceId=forged",
+        value,
+      );
+      const body = (await response.json()) as TurnIceConfiguration;
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(Object.keys(body).sort()).toEqual(["expiresAt", "iceServers"]);
+      expect(parseDesktopIceConfig(body)).toEqual(body.iceServers);
+      expect(body.iceServers[0].username?.split(":")[1]).toBe(
+        "7aba2a7511602093367ff13d07ed232d9ebc4b4c4faf230922d712516148dba4",
+      );
+      const another = (await (
+        await f.request(
+          "/ice-servers",
+          f.token("desktop", "other-owner", "global", 3600_000),
+        )
+      ).json()) as TurnIceConfiguration;
+      expect(another.iceServers[0].username?.split(":")[1]).not.toBe(
+        body.iceServers[0].username?.split(":")[1],
+      );
+      expect(f.authenticate).toHaveBeenCalledTimes(2);
+      expect(await readdir(f.dataDirectory)).toEqual([]);
+      for (const privateValue of [
+        secret,
+        value,
+        "synthetic-owner",
+        "session-desktop",
+      ]) {
+        expect(JSON.stringify(body)).not.toContain(privateValue);
+        expect(JSON.stringify(logs.map((log) => log.mock.calls))).not.toContain(
+          privateValue,
+        );
+      }
+      expect(JSON.stringify(logs.map((log) => log.mock.calls))).not.toContain(
+        body.iceServers[0].credential,
+      );
+    } finally {
+      for (const log of logs) log.mockRestore();
+    }
+  });
+
+  it("每次领取 TURN 都重验账户；撤销、过期、跨区域或错误凭据不能领取", async () => {
+    const f = await fixture({
+      turn: {
+        enabled: true,
+        urls: ["turn:relay.example.test:3478"],
+        sharedSecret: "synthetic-turn-secret-for-tests-only-0001",
+      },
+    });
+    const value = f.token("desktop", "owner", "global", 3600_000);
+    expect((await f.request("/ice-servers", value)).status).toBe(200);
+    f.sessions.delete(value);
+    for (const rejected of [
+      undefined,
+      value,
+      f.token("expired", "owner", "global", -1),
+      f.token("cn", "owner", "cn", 3600_000),
+    ]) {
+      const response = await f.request("/ice-servers", rejected);
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ error: "UNAUTHORIZED" });
+    }
+    expect(
+      (
+        await fetch(f.url + "/api/device-link/ice-servers", {
+          headers: {
+            authorization: "CindyRelay synthetic-self-hosted-credential",
+          },
+        })
+      ).status,
+    ).toBe(401);
+    const nearExpiry = await f.request(
+      "/ice-servers",
+      f.token("near-expiry", "owner", "global", 150_000),
+    );
+    expect(nearExpiry.status).toBe(200);
+    expect(await nearExpiry.json()).toEqual({
+      iceServers: [],
+      expiresAt: null,
+    });
+  });
+
   it("主力资格只接受同 owner/区域的在线桌面，随远控关闭、会话撤销与停机失效", async () => {
     const f = await fixture({ maintenanceIntervalMs: 60_000 });
     const callerToken = f.token("phone");
