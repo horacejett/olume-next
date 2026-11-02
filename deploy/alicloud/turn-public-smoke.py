@@ -28,7 +28,11 @@ URLS = {'turn:c.olume.cn:3478?transport=udp', 'turn:c.olume.cn:3478?transport=tc
 
 
 class SmokeError(Exception):
-    """只携带固定错误码，不包含文件内容或原工具输出。"""
+    """只携带固定错误码与脱敏计数，不包含文件内容或原工具输出。"""
+
+    def __init__(self, code: str, diagnostics: dict[str, object] | None = None):
+        super().__init__(code)
+        self.diagnostics = diagnostics
 
 
 def require(condition: object, code: str) -> None:
@@ -100,7 +104,7 @@ def stop_process(process: subprocess.Popen) -> None:
     process.wait(timeout=2)
 
 
-def run_tool(argv: list[str], payload: bytes = b'') -> tuple[int, str]:
+def run_tool(argv: list[str], payload: bytes = b'', *, transport: str | None = None) -> tuple[int, str]:
     # 原始日志仅在有界内存中解析，不落盘、不转发；秘密只经过 stdin。
     process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                cwd='/', env=CLEAN_ENV, close_fds=True, start_new_session=True, shell=False)
@@ -124,8 +128,15 @@ def run_tool(argv: list[str], payload: bytes = b'') -> tuple[int, str]:
             require(len(output) <= MAX_OUTPUT, 'TOOL_OUTPUT_LIMIT_CLEANUP_UNCONFIRMED')
         code = process.wait(timeout=max(0.001, deadline - time.monotonic()))
         return code, output.decode('utf-8', errors='replace')
-    except subprocess.TimeoutExpired:
-        raise SmokeError('TOOL_TIMEOUT_CLEANUP_UNCONFIRMED') from None
+    except Exception as error:
+        if isinstance(error, SmokeError):
+            code = str(error)
+        elif isinstance(error, subprocess.TimeoutExpired):
+            code = 'TOOL_TIMEOUT_CLEANUP_UNCONFIRMED'
+        else:
+            code = 'TOOL_FAILED_CLEANUP_UNCONFIRMED'
+        diagnostics = safe_diagnostics(transport, process.poll(), output.decode('utf-8', errors='replace')) if transport else None
+        raise SmokeError(code, diagnostics) from None
     finally:
         stop_process(process)
         try:
@@ -145,6 +156,19 @@ def client_command(tool: Path, transport: str, ca_file: Path | None) -> list[str
 
 def marker_count(log: str, marker: str) -> int:
     return log.splitlines().count(marker)
+
+
+def safe_diagnostics(transport: str, code: int | None, log: str) -> dict[str, object]:
+    """只取固定格式的最终统计；msz 进度行不能冒充最终结果，缺失用 null。"""
+    counts = re.findall(r'(?:^|\n)(?:[^\n]* start_mclient: )?'
+                        r'tot_send_msgs=([0-9]{1,10}), tot_recv_msgs=([0-9]{1,10})\r?(?=\n|$)', log)
+    losses = re.findall(r'(?:^|\n)(?:[^\n]* INFO )?Total lost packets ([0-9]{1,10}) \([0-9.]+%\), '
+                        r'total send dropped ([0-9]{1,10})(?: \([0-9.]+%\))?\r?(?=\n|$)', log)
+    sent, received = map(int, counts[-1]) if counts else (None, None)
+    lost, dropped = map(int, losses[-1]) if losses else (None, None)
+    return {'transport': transport, 'exitCode': code, 'sent': sent, 'received': received, 'lost': lost, 'dropped': dropped,
+            'authenticatedAllocations': marker_count(log, 'OLUME_ALLOCATE_AUTHENTICATED'),
+            'releaseAcknowledgements': marker_count(log, 'OLUME_RELEASE_ACKNOWLEDGED')}
 
 
 def transfer_result(code: int, log: str, transport: str) -> dict[str, object]:
@@ -167,16 +191,27 @@ def rejection_result(code: int, log: str, transport: str) -> None:
     require(transport != 'tls' or marker_count(log, 'OLUME_TLS_VERIFIED') == 1, 'TLS_IDENTITY_NOT_PROVEN')
 
 
+def run_case(tool: Path, transport: str, payload: bytes, ca_file: Path | None,
+             *, negative: bool = False) -> dict[str, object] | None:
+    code, log = run_tool(client_command(tool, transport, ca_file), payload, transport=transport)
+    try:
+        if negative:
+            rejection_result(code, log, transport)
+            return None
+        return transfer_result(code, log, transport)
+    except SmokeError as error:
+        raise SmokeError(str(error), safe_diagnostics(transport, code, log)) from None
+
+
 def execute_cases(tool: Path, payload: bytes, expires: float, ca_file: Path | None) -> dict[str, object]:
     results = {}
     username = payload.split(b'\n', 1)[0]
     wrong = username + b'\n' + secrets.token_urlsafe(24).encode('ascii') + b'\n'
     for transport in ('udp', 'tcp', 'tls'):
         require(expires - time.time() > 3 * TIMEOUT + 10, 'ICE_CREDENTIALS_EXPIRE_DURING_TEST')
-        argv = client_command(tool, transport, ca_file)
-        before = transfer_result(*run_tool(argv, payload), transport)
-        rejection_result(*run_tool(argv, wrong), transport)
-        after = transfer_result(*run_tool(argv, payload), transport)
+        before = run_case(tool, transport, payload, ca_file)
+        run_case(tool, transport, wrong, ca_file, negative=True)
+        after = run_case(tool, transport, payload, ca_file)
         results[transport] = {'before': before, 'wrongPasswordRejected': True, 'after': after}
     return results
 
@@ -211,7 +246,10 @@ def main() -> int:
         return 0
     except Exception as error:
         code = str(error) if isinstance(error, SmokeError) else 'PUBLIC_TURN_SMOKE_FAILED'
-        print(json.dumps({'status': 'error', 'code': code, 'cleanupConfirmed': False}), file=sys.stderr)
+        result = {'status': 'error', 'code': code, 'cleanupConfirmed': False}
+        if isinstance(error, SmokeError) and error.diagnostics is not None:
+            result['diagnostics'] = error.diagnostics
+        print(json.dumps(result), file=sys.stderr)
         return 1
 
 

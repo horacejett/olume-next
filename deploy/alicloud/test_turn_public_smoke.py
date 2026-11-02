@@ -35,6 +35,8 @@ if mode in ('timeout','interrupt'):
     time.sleep(10)
 if mode=='huge': print('x'*2000000); raise SystemExit(0)
 print('SYNTHETIC_SECRET_RAW_LOG_MUST_NOT_ESCAPE')
+print(raw.decode())
+print('peer=198.51.100.17:49170 url=turn:private.invalid secret=NEVER_RETURN_THIS')
 if '-S' in sys.argv:
     print('OLUME_TLS_VERIFIED')
 wrong=raw.splitlines()[1] != b'SSSSSSSSSSSSSSSSSSSSSSSSSSS='
@@ -45,8 +47,8 @@ if '-S' in sys.argv: print('OLUME_TLS_VERIFIED\\nOLUME_TLS_VERIFIED')
 for _ in range(3): print('OLUME_ALLOCATE_AUTHENTICATED')
 if mode!='no-release':
     for _ in range(3): print('OLUME_RELEASE_ACKNOWLEDGED')
-print('tot_send_msgs=20, tot_recv_msgs='+('19' if mode=='lost' else '20'))
-print('Total lost packets 0 (0.000000%), total send dropped 0')
+print('tot_send_msgs=20, tot_recv_msgs='+('0' if mode=='pool' else '19' if mode=='lost' else '20'))
+print('Total lost packets '+('20' if mode=='pool' else '0')+' (0.000000%), total send dropped 0')
 '''
 
 
@@ -152,13 +154,50 @@ class PublicSmokeTests(unittest.TestCase):
             with self.assertRaises(smoke.SmokeError): smoke.transfer_result(0, changed, 'udp')
         with self.assertRaisesRegex(smoke.SmokeError, 'TLS_IDENTITY'): smoke.transfer_result(0, log, 'tls')
 
+    def test_failed_cli_reports_only_allowed_numeric_diagnostics(self):
+        self.mode.write_text('pool')
+        result = self.cli()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, '')
+        self.assertEqual(json.loads(result.stderr), {'status': 'error', 'code': 'INCOMPLETE_TRANSFER',
+            'cleanupConfirmed': False, 'diagnostics': {'transport': 'udp', 'exitCode': 0,
+            'sent': 20, 'received': 0, 'lost': 20, 'dropped': 0,
+            'authenticatedAllocations': 3, 'releaseAcknowledgements': 3}})
+        for secret in (PASSWORD, self.value['iceServers'][0]['username'], '198.51.100.17', 'private.invalid', 'NEVER_RETURN_THIS'):
+            self.assertNotIn(secret, result.stderr)
+        self.assertEqual(len((self.root/'trace').read_text().splitlines()), 1)
+
+    def test_failed_transport_and_exit_code_are_preserved(self):
+        payload, _ = smoke.read_credentials(self.credentials)
+        for transport in ('udp', 'tcp', 'tls'):
+            with patch.object(smoke, 'run_tool', return_value=(7, 'raw secret and address')):
+                with self.assertRaises(smoke.SmokeError) as caught:
+                    smoke.run_case(self.tool, transport, payload, None)
+            self.assertEqual(caught.exception.diagnostics, {'transport': transport, 'exitCode': 7,
+                'sent': None, 'received': None, 'lost': None, 'dropped': None,
+                'authenticatedAllocations': 0, 'releaseAcknowledgements': 0})
+
+    def test_diagnostics_use_final_summary_not_progress_or_malformed_counts(self):
+        progress = '2026-11-02T22:00:00 INFO start_mclient: msz=2, tot_send_msgs=10, tot_recv_msgs=8\n'
+        partial = smoke.safe_diagnostics('udp', None, progress + 'OLUME_ALLOCATE_AUTHENTICATED\n')
+        self.assertIsNone(partial['sent'])
+        self.assertIsNone(partial['exitCode'])
+        self.assertEqual(partial['authenticatedAllocations'], 1)
+        complete = progress + '2026-11-02T22:00:01 INFO start_mclient: tot_send_msgs=20, tot_recv_msgs=0\n'
+        complete += '2026-11-02T22:00:01 INFO Total lost packets 20 (100.000000%), total send dropped 0 (0.000000%)\n'
+        diagnostics = smoke.safe_diagnostics('udp', 0, complete)
+        self.assertEqual([diagnostics[key] for key in ('sent', 'received', 'lost', 'dropped')], [20, 0, 20, 0])
+        self.assertIsNone(smoke.safe_diagnostics('udp', 0, complete.replace('=20,', '=200000000000000000000,'))['sent'])
+
     def test_timeout_and_output_limit_fail_and_reap_owned_child(self):
         payload, _ = smoke.read_credentials(self.credentials)
         for mode, code in (('timeout', 'TOOL_TIMEOUT'), ('huge', 'TOOL_OUTPUT_LIMIT')):
             self.mode.write_text(mode)
             with patch.object(smoke, 'TIMEOUT', 1):
-                with self.assertRaisesRegex(smoke.SmokeError, code):
-                    smoke.run_tool(smoke.client_command(self.tool, 'udp', None), payload)
+                with self.assertRaisesRegex(smoke.SmokeError, code) as caught:
+                    smoke.run_tool(smoke.client_command(self.tool, 'udp', None), payload, transport='udp')
+            self.assertEqual(caught.exception.diagnostics['transport'], 'udp')
+            self.assertIsNone(caught.exception.diagnostics['sent'])
             if mode == 'timeout':
                 with self.assertRaises(ProcessLookupError): os.kill(int((self.root/'child.pid').read_text()), 0)
 
@@ -167,6 +206,7 @@ class PublicSmokeTests(unittest.TestCase):
         result = self.cli()
         self.assertEqual(result.returncode, 1)
         self.assertEqual(json.loads(result.stderr)['code'], 'INTERRUPTED_CLEANUP_UNCONFIRMED')
+        self.assertEqual(json.loads(result.stderr)['diagnostics']['transport'], 'udp')
         self.assertEqual(result.stdout, '')
         with self.assertRaises(ProcessLookupError): os.kill(int((self.root/'child.pid').read_text()), 0)
 
