@@ -1,0 +1,22 @@
+{
+  "title": "계정 보안",
+  "operation": "작업",
+  "changePassword": "비밀번호 변경",
+  "revokeSessions": "모든 기기에서 로그아웃",
+  "currentPassword": "현재 비밀번호",
+  "newPassword": "새 비밀번호",
+  "confirmation": "새 비밀번호 확인",
+  "passwordLength": "15~128자로 입력하세요.",
+  "passwordMismatch": "입력한 비밀번호가 일치하지 않습니다.",
+  "required": "현재 비밀번호를 입력하세요.",
+  "passwordEffect": "변경하면 현재 기기를 포함한 모든 기기에서 이 계정이 로그아웃됩니다. 저장된 다른 계정에는 영향을 주지 않습니다.",
+  "sessionsEffect": "현재 기기를 포함한 모든 기기에서 이 계정이 로그아웃됩니다. 비밀번호와 저장된 다른 계정은 변경되지 않습니다.",
+  "close": "닫기",
+  "signOutToCheck": "로그아웃 후 확인",
+  "passwordChanged": "비밀번호가 변경되었습니다. 이 계정에 다시 로그인하세요.",
+  "sessionsRevoked": "모든 기기에서 로그아웃되었습니다. 이 계정에 다시 로그인하세요.",
+  "signedOut": "이 계정에서 로그아웃되었습니다.",
+  "retryAfter": "다시 제출하려면 {{seconds}}초 기다리세요.",
+  "genericError": "계정 보안 작업을 완료하지 못했습니다.",
+  "confirmedChange": "서버에서 작업을 확인했지만 이 기기의 로그아웃이 완료되지 않았습니다. 작업을 다시 전송하지 말고 로그아웃을 완료하세요."
+}

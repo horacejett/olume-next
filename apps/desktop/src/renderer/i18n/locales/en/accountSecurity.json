@@ -1,0 +1,22 @@
+{
+  "title": "Account Security",
+  "operation": "Operation",
+  "changePassword": "Change Password",
+  "revokeSessions": "Sign Out All Devices",
+  "currentPassword": "Current Password",
+  "newPassword": "New Password",
+  "confirmation": "Confirm New Password",
+  "passwordLength": "Use 15–128 characters.",
+  "passwordMismatch": "The passwords do not match.",
+  "required": "Enter your current password.",
+  "passwordEffect": "Changing your password signs this account out on every device, including this one. Other saved accounts stay available.",
+  "sessionsEffect": "Signs this account out on every device, including this one. Your password stays the same. Other saved accounts stay available.",
+  "close": "Close",
+  "signOutToCheck": "Sign Out and Check",
+  "passwordChanged": "Password changed. Sign in again to use this account.",
+  "sessionsRevoked": "All devices signed out. Sign in again to use this account.",
+  "signedOut": "This account is signed out.",
+  "retryAfter": "Wait {{seconds}} seconds before submitting again.",
+  "genericError": "The account security operation could not be completed.",
+  "confirmedChange": "The server confirmed the change, but local sign-out is unfinished. Complete sign-out without sending the change again."
+}

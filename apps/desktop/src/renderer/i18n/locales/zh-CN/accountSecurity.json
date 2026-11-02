@@ -1,0 +1,22 @@
+{
+  "title": "账户安全",
+  "operation": "操作",
+  "changePassword": "修改密码",
+  "revokeSessions": "退出所有设备",
+  "currentPassword": "当前密码",
+  "newPassword": "新密码",
+  "confirmation": "再次输入新密码",
+  "passwordLength": "使用 15–128 个字符",
+  "passwordMismatch": "两次输入的密码不一致",
+  "required": "请输入当前密码",
+  "passwordEffect": "修改后，此账户将在所有设备上退出，包括当前设备。其他已保存账户不受影响。",
+  "sessionsEffect": "此账户将在所有设备上退出，包括当前设备。密码保持不变，其他已保存账户不受影响。",
+  "close": "关闭",
+  "signOutToCheck": "退出并核对",
+  "passwordChanged": "密码已修改，请重新登录此账户",
+  "sessionsRevoked": "所有设备已退出，请重新登录此账户",
+  "signedOut": "此账户已退出",
+  "retryAfter": "请等待 {{seconds}} 秒后再提交",
+  "genericError": "未能完成账户安全操作",
+  "confirmedChange": "服务端已确认操作，但本机退出尚未完成。请完成退出，不要再次提交操作。"
+}

@@ -1060,6 +1060,15 @@
     "handoffWindow": "代輸入 · {{app}}"
   },
   "ipcError": {
+    "ACCOUNT_SECURITY_UNAUTHENTICATED": "請重新登入後管理此帳戶",
+    "ACCOUNT_SECURITY_UNAVAILABLE": "目前的帳戶服務不支援此操作",
+    "ACCOUNT_SECURITY_CURRENT_PASSWORD_WRONG": "目前密碼不正確",
+    "ACCOUNT_SECURITY_NEW_PASSWORD_INVALID": "請使用 15–128 個字元，不要重複單一字元或只使用登入名稱",
+    "ACCOUNT_SECURITY_PASSWORD_NOT_ENROLLED": "此帳戶尚未設定 OLUME 獨立密碼",
+    "ACCOUNT_SECURITY_CONFLICT": "帳戶狀態已變更，請重新開啟帳戶安全",
+    "ACCOUNT_SECURITY_RATE_LIMITED": "操作過於頻繁，請稍候再送出",
+    "ACCOUNT_SECURITY_RESULT_UNKNOWN": "結果尚未確認，變更可能已生效。請登出並重新登入確認，不要重複送出。",
+    "ACCOUNT_SECURITY_SIGNOUT_FAILED": "本機登出尚未完成，請先完成登出再繼續。",
     "DEVICE_LINK_BUSY": "遠端忙碌中，請稍後再試。",
     "INVALID_PARAMS": "引數無效，請檢查後重試。",
     "PRECONDITION_FAILED": "目前狀態下無法執行此操作，請稍後再試。",
