@@ -12,6 +12,11 @@ import type {
 import { createObjects, type ObjectOptions } from "./objects.ts";
 import { handleInvitationPage } from "./invitationPage.ts";
 import type { InvitationPolicy } from "./invitations.ts";
+import {
+  accountGeneration,
+  type InvitationAccountProof,
+  type ReadAccountAuthorization,
+} from "./invitationAccount.ts";
 import { createModel } from "./model.ts";
 import { CloudError, object, requireValue, text } from "./store.ts";
 
@@ -23,6 +28,8 @@ export interface CompanionCloudOptions {
   /** 逐项验收后由宿主显式启用；缺省保留旧群轮次，避免切换既有实例行为。 */
   groupSingleSpeaker?: boolean;
   invitations?: InvitationPolicy;
+  /** 缺省拒绝创建/读取/接受邀请；不能把本地Actor状态当账户启用状态。 */
+  readAccountAuthorization?: ReadAccountAuthorization;
   realtimeLimits?: Partial<RealtimeLimits>;
   objects?: ObjectOptions;
   readAccountProfile?: CloudReadAccountProfile;
@@ -190,7 +197,32 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
         principal: p,
         actorId: acting as string | undefined,
         approvedHomeDeviceId,
+        invitationAccountProof: undefined as InvitationAccountProof | undefined,
       };
+      const invitationAccount = model.invitationAccount(
+        ctx,
+        url.pathname.slice(3),
+        req.method ?? "GET",
+        body,
+      );
+      if (invitationAccount) {
+        requireValue(
+          options.readAccountAuthorization,
+          503,
+          "INVITATION_ACCOUNT_CHECK_UNAVAILABLE",
+        );
+        const access = options.readAccountAuthorization(invitationAccount);
+        requireValue(
+          access && access.active === true,
+          409,
+          "INVITATION_UNAVAILABLE",
+        );
+        ctx.invitationAccountProof = {
+          ...invitationAccount,
+          generation: access.generation,
+        };
+        accountGeneration(ctx.invitationAccountProof, invitationAccount);
+      }
       const media =
         /^\/v1\/conversations\/([^/]+)\/media(?:\/([^/]+)(\/complete)?)?$/.exec(
           url.pathname,

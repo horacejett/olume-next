@@ -4,6 +4,10 @@ import type { Actor, GroupRoom, Invitation, Owner, State } from "./state.ts";
 import { groupMember } from "./groups.ts";
 import { memberIdentity, ownerKey } from "./sharedGroups.ts";
 import { hash, requireValue, text } from "./store.ts";
+import {
+  accountGeneration,
+  type InvitationAccountProof,
+} from "./invitationAccount.ts";
 
 export interface InvitationPolicy {
   /** null 为长期可复用；有限期链接为单次，匹配旧客户端显示合同。 */
@@ -39,12 +43,14 @@ export function createInvitation(
   p: CloudPrincipal,
   now: number,
   policy: InvitationPolicy,
+  issuerAuthorization: InvitationAccountProof,
 ): Invitation {
   inviteManager(r, a);
   requireValue((r.invitations?.length ?? 0) < 100, 507, "INVITATION_LIMIT");
   s.invitationSecret ??= randomBytes(32).toString("hex");
   r.region ??= p.region;
   const invite: Invitation = {
+    issuerAuthorization: { ...issuerAuthorization },
     id: randomUUID(),
     tokenHash: "",
     inviterId: a.id,
@@ -60,6 +66,36 @@ export function createInvitation(
   invite.tokenHash = hash(invitationToken(s, invite));
   (r.invitations ??= []).push(invite);
   return invite;
+}
+/** 发行人来自当前房间的持久成员归属；接受者不能选择待查账户。 */
+export function invitationAccount(
+  s: State,
+  o: Owner,
+  r: GroupRoom,
+  invite: Invitation,
+) {
+  return {
+    ownerId: memberIdentity(s, o, r, invite.inviterId).owner.human.externalId,
+    region: r.region!,
+  };
+}
+export function verifyInvitationAccount(
+  s: State,
+  o: Owner,
+  r: GroupRoom,
+  invite: Invitation,
+  proof: InvitationAccountProof | undefined,
+) {
+  const account = invitationAccount(s, o, r, invite);
+  accountGeneration(proof, account);
+  requireValue(invite.issuerAuthorization, 409, "INVITATION_REISSUE_REQUIRED");
+  requireValue(
+    invite.issuerAuthorization.ownerId === account.ownerId &&
+      invite.issuerAuthorization.region === account.region,
+    409,
+    "INVITATION_UNAVAILABLE",
+  );
+  accountGeneration(proof, account, invite.issuerAuthorization.generation);
 }
 export function findInvitation(s: State, p: CloudPrincipal, token: unknown) {
   const digest = tokenHash(token);

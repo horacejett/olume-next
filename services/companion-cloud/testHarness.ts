@@ -36,6 +36,8 @@ export async function harness(
     dataDir: root,
     region: "cn",
     now: () => clock,
+    // 测试专用正本：合成账户均处于同一有效代次；负向测试显式覆盖。
+    readAccountAuthorization: () => ({ active: true, generation: 1 }),
     authenticate: async (token) => {
       if (
         revoked.has(token) ||

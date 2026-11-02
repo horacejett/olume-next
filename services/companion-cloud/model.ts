@@ -39,10 +39,15 @@ import {
 } from "./plans.ts";
 import { createGroupRounds } from "./groupRounds.ts";
 import { executionStatus, requestExecutionStop } from "./executionState.ts";
+import {
+  accountGeneration,
+  type InvitationAccountProof,
+} from "./invitationAccount.ts";
 export interface Context {
   principal: CloudPrincipal;
   actorId?: string;
   approvedHomeDeviceId?: string;
+  invitationAccountProof?: InvitationAccountProof;
 }
 import {
   memberIdentity,
@@ -56,6 +61,8 @@ import {
   inviteBody,
   inviteManager,
   invitationToken,
+  invitationAccount,
+  verifyInvitationAccount,
   joinInvitation,
   previewInvitation,
   tokenHash,
@@ -743,6 +750,7 @@ export function createModel(
             parts.length === 3 ? ["operationId"] : ["operationId", "token"],
           );
           if (parts.length === 3) {
+            accountGeneration(ctx.invitationAccountProof, ctx.principal);
             const receipt = once(o, a, route, b, () => ({
               id: createInvitation(
                 state,
@@ -751,9 +759,17 @@ export function createModel(
                 ctx.principal,
                 now(),
                 invitationPolicy,
+                ctx.invitationAccountProof!,
               ).id,
             }));
             const invite = group.invitations!.find((i) => i.id === receipt.id)!;
+            verifyInvitationAccount(
+              state,
+              o,
+              group,
+              invite,
+              ctx.invitationAccountProof,
+            );
             availableInvitation(group, invite, a, now());
             return {
               token: invitationToken(state, invite),
@@ -1434,6 +1450,13 @@ export function createModel(
           : ["token", "operationId"],
       );
       const found = findInvitation(store.read(), ctx.principal, b.token);
+      verifyInvitationAccount(
+        store.read(),
+        found.o,
+        found.r,
+        found.invite,
+        ctx.invitationAccountProof,
+      );
       availableInvitation(found.r, found.invite, a, now());
       if (route === "/invite-links/preview")
         return previewInvitation(
@@ -1446,6 +1469,13 @@ export function createModel(
       requireValue(route === "/invite-links/accept", 404, "NOT_FOUND");
       return write(ctx, (caller, a, state) => {
         const { o, r, invite } = findInvitation(state, ctx.principal, b.token);
+        verifyInvitationAccount(
+          state,
+          o,
+          r,
+          invite,
+          ctx.invitationAccountProof,
+        );
         availableInvitation(r, invite, a, now());
         const result = once(
           caller,
@@ -1477,6 +1507,24 @@ export function createModel(
   }
   return {
     request,
+    invitationAccount(
+      ctx: Context,
+      route: string,
+      method: string,
+      body: unknown,
+    ) {
+      if (method !== "POST") return null;
+      if (/^\/conversations\/[^/]+\/invite-links$/.test(route))
+        return { ownerId: ctx.principal.ownerId, region: ctx.principal.region };
+      if (route !== "/invite-links/preview" && route !== "/invite-links/accept")
+        return null;
+      const { o, r, invite } = findInvitation(
+        store.read(),
+        ctx.principal,
+        object(body).token,
+      );
+      return invitationAccount(store.read(), o, r, invite);
+    },
     authorizeMedia(
       principal: CloudPrincipal,
       roomId: string,
