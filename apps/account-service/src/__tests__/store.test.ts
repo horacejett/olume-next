@@ -72,7 +72,7 @@ describe("加密事务存储", () => {
     });
     await expect(
       store.transaction((state) => {
-        state.accounts[a] = { region: "cn", membership, loginIdentities: [] };
+        state.accounts[a] = { status: "active", statusChangedAt: 0, region: "cn", membership, loginIdentities: [] };
       }),
     ).rejects.toThrow();
     expect(store.read().accounts).toEqual({});
@@ -81,7 +81,7 @@ describe("加密事务存储", () => {
       [a, b].map((id) =>
         store.transaction(async (state) => {
           await Promise.resolve();
-          state.accounts[id] = { region: "cn", membership, loginIdentities: [] };
+          state.accounts[id] = { status: "active", statusChangedAt: 0, region: "cn", membership, loginIdentities: [] };
         }),
       ),
     );
@@ -259,7 +259,7 @@ it("迁移缺少原网关确认或持久化失败时保留 V1，解除故障后�
   expect(existsSync(path.join(fixture.directory, "service.lock"))).toBe(false);
   rename.mockClear();
   const recovered = openFileStore(fixture.directory, key, options);
-  try { expect(recovered.store.read().version).toBe(4); }
+  try { expect(recovered.store.read().version).toBe(5); }
   finally { recovered.close(); }
 });
 

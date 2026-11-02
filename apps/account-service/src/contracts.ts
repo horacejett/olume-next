@@ -54,6 +54,8 @@ export interface LoginIdentity {
 }
 
 export interface AccountRecord {
+  status: "active" | "disabled";
+  statusChangedAt: number;
   loginIdentities: LoginIdentity[];
   passwordCredential?: PasswordCredential;
   membership: AuthMembership;
@@ -102,7 +104,7 @@ export interface LegacyServiceState {
 
 export interface LegacyServiceStateV2 {
   version: 2;
-  accounts: Record<string, Omit<AccountRecord, "loginIdentities" | "passwordCredential">>;
+  accounts: Record<string, Omit<AccountRecord, "loginIdentities" | "passwordCredential" | "status" | "statusChangedAt">>;
   bindings: Record<string, GatewayBinding>;
   deployments: Record<string, GatewayDeployment>;
   sessions: Record<string, SessionRecord & { bindingId: string }>;
@@ -111,7 +113,16 @@ export interface LegacyServiceStateV2 {
 
 export interface LegacyServiceStateV3 {
   version: 3;
-  accounts: Record<string, Omit<AccountRecord, "passwordCredential">>;
+  accounts: Record<string, Omit<AccountRecord, "passwordCredential" | "status" | "statusChangedAt">>;
+  bindings: Record<string, GatewayBinding>;
+  deployments: Record<string, GatewayDeployment>;
+  sessions: Record<string, SessionRecord>;
+  migratedAt?: number;
+}
+
+export interface LegacyServiceStateV4 {
+  version: 4;
+  accounts: Record<string, Omit<AccountRecord, "status" | "statusChangedAt">>;
   bindings: Record<string, GatewayBinding>;
   deployments: Record<string, GatewayDeployment>;
   sessions: Record<string, SessionRecord>;
@@ -119,7 +130,7 @@ export interface LegacyServiceStateV3 {
 }
 
 export interface ServiceState {
-  version: 4;
+  version: 5;
   accounts: Record<string, AccountRecord>;
   bindings: Record<string, GatewayBinding>;
   deployments: Record<string, GatewayDeployment>;
@@ -127,7 +138,7 @@ export interface ServiceState {
   migratedAt?: number;
 }
 
-export type StoredState = LegacyServiceState | LegacyServiceStateV2 | LegacyServiceStateV3 | ServiceState;
+export type StoredState = LegacyServiceState | LegacyServiceStateV2 | LegacyServiceStateV3 | LegacyServiceStateV4 | ServiceState;
 
 export interface StateStore {
   read(): ServiceState;

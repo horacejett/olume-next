@@ -3,7 +3,7 @@ import { runBootstrapOperation } from "./account-bootstrap.ts";
 import { runAccountLifecycleOperation } from "./account-lifecycle.ts";
 
 async function dispatchOperation(args: string[]) {
-  const accountOperation = args[0] === "account-create" || args[0] === "account-revoke-sessions";
+  const accountOperation = ["account-create", "account-revoke-sessions", "account-disable", "account-enable"].includes(args[0]);
   if ((accountOperation || args[0] === "bootstrap-account") && process.stdin.isTTY)
     throw new Error("账户操作输入必须从标准输入管道提供，避免终端回显");
   if (accountOperation) return runAccountLifecycleOperation(args, process.stdin);

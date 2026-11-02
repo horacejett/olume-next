@@ -42,7 +42,7 @@ function fixture() {
   const stateFile = path.join(config.dataDirectory, "state.enc");
   const read = () => {
     const state = unsealState(fs.readFileSync(stateFile), config.storageKey);
-    if (state.version !== 4) throw new Error("合成版本错误");
+    if (state.version !== 5) throw new Error("合成版本错误");
     return state;
   };
   const run = (command: string, value: unknown) => runAccountLifecycleOperation([command, configFile], input(value));
@@ -176,7 +176,7 @@ describe("已初始化账户库的离线生命周期", () => {
     for (const value of ["invalid-json", "x".repeat(4097)])
       await expect(runAccountLifecycleOperation(["account-create", f.configFile], Readable.from([value]))).rejects.toThrow();
     await expect(runAccountLifecycleOperation(["account-create", f.configFile, second.password], input(second))).rejects.toThrow();
-    await expect(f.run("account-disable", { accountId: randomUUID() })).rejects.toThrow();
+    await expect(f.run("account-reset-password", { accountId: randomUUID() })).rejects.toThrow();
     expect(fs.readFileSync(f.stateFile)).toEqual(before);
     expect(fs.existsSync(path.join(f.config.dataDirectory, "service.lock"))).toBe(false);
   });

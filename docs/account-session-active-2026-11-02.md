@@ -1,5 +1,7 @@
 # 推送发送前的账户会话复核（2026-11-02）
 
+后续状态：[V5 专项](account-status-v5-2026-11-02.md) 已把持久 disabled 接入共享 active()，因此该 hook 现已拒绝停用账户；本报告以下保留初次 V4 交付证据。
+
 供总控 APNs 候选 `018e53a99` 接线的独立账户增量，不含 push、runtime、根 contract、版本或部署修改，不依赖本轮尚未提交的 account-create/account-revoke-sessions。
 
 ## 接口

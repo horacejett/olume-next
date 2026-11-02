@@ -1,5 +1,7 @@
 # 账户生命周期与离线多账号开通（2026-11-02）
 
+后续状态：本报告保留 V4 批次证据；持久停用/恢复与当前格式已在 [V5 专项](account-status-v5-2026-11-02.md) 实现，旧版本边界不再代表当前源码。真实固定维护入口仍待总控接入。
+
 实施前基线：Cindy [v0.1.121](https://github.com/makecindy/cindy/releases/tag/v0.1.121)，固定 commit `727afb1ad6902176e2ec55254154b900c489a998`。2026-11-02 核验官方 API 与固定 LICENSE 为 Apache-2.0；仓库身份 makecindy/cindy confirmed，API 快照 stars=8984、pushed_at=`2026-11-02T12:10:23Z`，记录核验时间 `2026-11-02T12:31:53Z`。星数不作成熟度评分。读取固定源码，不以功能名称或发行说明替代分析。
 
 本专项只修改账户独立模块、operations CLI、测试和本报告；不修改 http-server、build-release、根 runtime、版本、共享文档或真实账户。只在当前专项工作树和合成临时目录执行，不使用旧生产网关。

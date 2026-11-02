@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ServiceState } from "./contracts.ts";
+import type { LoginIdentity, PasswordCredential, ServiceState } from "./contracts.ts";
 import { membershipSchema } from "@cindy/auth-client";
 
 // V1 历史合同保持原样，新版本只追加独立 schema。
@@ -67,7 +67,7 @@ const legacyStateSchemaV2Base = z.object({
 export const legacyStateSchemaV2 = legacyStateSchemaV2Base.superRefine(validateReferences);
 
 function validateReferences(
-  state: Pick<ServiceState, "accounts" | "bindings" | "deployments" | "sessions"> | z.infer<typeof legacyStateSchemaV2Base>,
+  state: Pick<ServiceState, "bindings" | "deployments" | "sessions"> & { accounts: Record<string, unknown> },
   context: z.RefinementCtx,
 ) {
   const linkedUsers = new Set<string>();
@@ -113,7 +113,7 @@ export const legacyStateSchemaV3 = z.object({
 }).superRefine(validateReferences).superRefine(validateLoginIdentities);
 
 function validateLoginIdentities(
-  state: Pick<ServiceState, "accounts" | "deployments">,
+  state: Pick<ServiceState, "deployments"> & { accounts: Record<string, { loginIdentities: LoginIdentity[] }> },
   context: z.RefinementCtx,
 ) {
   const identities = new Set<string>();
@@ -128,7 +128,7 @@ function validateLoginIdentities(
 }
 
 // V4 单独标记密码字段，V3 不能静默忽略后覆盖持久凭据。
-export const stateSchema = z.object({
+export const legacyStateSchemaV4 = z.object({
   ...legacyStateSchemaV3.shape,
   version: z.literal(4),
   accounts: z.record(z.string().uuid(), legacyStateSchemaV3.shape.accounts.valueType.extend({
@@ -141,7 +141,12 @@ export const stateSchema = z.object({
       createdAt: z.number().finite(),
     }).optional(),
   })),
-}).superRefine(validateReferences).superRefine(validateLoginIdentities).superRefine((state, context) => {
+}).superRefine(validateReferences).superRefine(validateLoginIdentities).superRefine(validatePasswordLogins);
+
+function validatePasswordLogins(
+  state: { accounts: Record<string, { passwordCredential?: PasswordCredential }> },
+  context: z.RefinementCtx,
+) {
   // 固定认证锚点与密码登录名分别保持唯一，不重复解析整个历史状态。
   const logins = new Set<string>();
   for (const account of Object.values(state.accounts)) {
@@ -150,6 +155,16 @@ export const stateSchema = z.object({
     if (logins.has(login)) context.addIssue({ code: "custom", message: "登录名重复" });
     logins.add(login);
   }
-});
+}
 
-export const storedStateSchema = z.union([legacyStateSchema, legacyStateSchemaV2, legacyStateSchemaV3, stateSchema]);
+// V5 的停用语义必须显式存在；旧 loader 因版本拒绝，不能丢字段后恢复账户权限。
+export const stateSchema = z.object({
+  ...legacyStateSchemaV4.shape,
+  version: z.literal(5),
+  accounts: z.record(z.string().uuid(), legacyStateSchemaV4.shape.accounts.valueType.extend({
+    status: z.enum(["active", "disabled"]),
+    statusChangedAt: z.number().finite().int().nonnegative(),
+  })),
+}).superRefine(validateReferences).superRefine(validateLoginIdentities).superRefine(validatePasswordLogins);
+
+export const storedStateSchema = z.union([legacyStateSchema, legacyStateSchemaV2, legacyStateSchemaV3, legacyStateSchemaV4, stateSchema]);
