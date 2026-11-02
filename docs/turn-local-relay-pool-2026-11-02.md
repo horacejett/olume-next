@@ -45,6 +45,8 @@ python3 -I -B deploy/alicloud/test_turn_local_relay_pool.py \
 
 ## 总控整合与安装影响
 
+总控已应用精确补丁到受 Git 管理的正式模板，并将下述安装流程保存为 `deploy/alicloud/install-turn-local-relay-pool.sh`，额外固定 PATH 与私有 umask。7项离线BDD及脚本语法再次通过；服务器安装状态仍单独记录，源码准备不等于实机生效。
+
 总控可在根工作树先检查再应用候选：
 
 ```sh
