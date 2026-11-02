@@ -264,9 +264,24 @@ export function getProfileEditState(deps: ProfileEditDeps): ProfileEditState {
  * 取景源即转换后的 SDR 像素;编辑器从它导出上传字节,updateProfile 不再二次转换。
  * 这里**不**上传——renderer 调整好取景、用户点「保存」才走 OSS 直传,取消弹窗零副作用。
  */
-export async function chooseAvatarFile(deps: ProfileEditDeps): Promise<ChooseAvatarResult> {
+export async function chooseAvatarFile(
+  deps: ProfileEditDeps,
+  purpose: unknown = 'account',
+): Promise<ChooseAvatarResult> {
   requireUserId(deps);
-  requireProfileField(deps, 'avatar');
+  if (purpose !== 'account' && purpose !== 'group')
+    throwIpcError('INVALID_PARAMS', 'unknown avatar destination');
+  if (purpose === 'account') requireProfileField(deps, 'avatar');
+  const accountScope = deps.getAccountScopeKey();
+  const result = await chooseAvatarSource(deps);
+  requireSameAccount(deps, accountScope);
+  return result;
+}
+
+/** 仅准备本地裁剪源；不读取资料、不上传，也不授予账户头像写权限。 */
+export async function chooseAvatarSource(
+  deps: Pick<ProfileEditDeps, 'showAvatarOpenDialog' | 'readFile' | 'toSdrAvatar'>,
+): Promise<ChooseAvatarResult> {
   const filePath = await deps.showAvatarOpenDialog();
   if (!filePath) return { canceled: true };
   const mime = avatarMimeForPath(filePath);
@@ -291,6 +306,37 @@ export async function chooseAvatarFile(deps: ProfileEditDeps): Promise<ChooseAva
     canceled: false,
     previewDataUrl: `data:${preview.mimeType};base64,${preview.buffer.toString('base64')}`,
   };
+}
+
+/** Validate cropped avatar bytes before either account or group upload. */
+export function validateAvatarUpload(
+  { data, mimeType }: Extract<AvatarAction, { type: 'set' }>,
+  decodeAvatarImage: ProfileEditDeps['decodeAvatarImage'],
+): void {
+  if (data.byteLength === 0 || data.byteLength > AVATAR_MAX_BYTES) {
+    throwIpcError('INVALID_PARAMS', `avatar data size out of range: ${data.byteLength}`);
+  }
+  if (!avatarBytesMatchMime(data, mimeType)) {
+    throwIpcError('INVALID_PARAMS', `avatar data does not match type: ${mimeType}`);
+  }
+  // renderer 不是安全边界:先按文件头限尺寸,再在 main 完整解码,尺寸一致才上传。
+  const declared = readAvatarDimensions(data, mimeType);
+  if (
+    !declared ||
+    declared.width < 1 ||
+    declared.height < 1 ||
+    declared.width > AVATAR_UPLOAD_MAX_EDGE_PX ||
+    declared.height > AVATAR_UPLOAD_MAX_EDGE_PX
+  ) {
+    throwIpcError(
+      'INVALID_PARAMS',
+      `avatar dimensions out of range: ${declared ? `${declared.width}x${declared.height}` : '<unreadable>'}`,
+    );
+  }
+  const decoded = decodeAvatarImage({ buffer: data, mimeType });
+  if (!decoded || decoded.width !== declared.width || decoded.height !== declared.height) {
+    throwIpcError('INVALID_PARAMS', 'avatar data failed to decode');
+  }
 }
 
 /**
@@ -354,30 +400,7 @@ export async function updateProfile(
     nextAvatarUrl = url;
   } else if (avatarAction.type === 'set') {
     const { data, mimeType } = avatarAction;
-    if (data.byteLength === 0 || data.byteLength > AVATAR_MAX_BYTES) {
-      throwIpcError('INVALID_PARAMS', `avatar data size out of range: ${data.byteLength}`);
-    }
-    if (!avatarBytesMatchMime(data, mimeType)) {
-      throwIpcError('INVALID_PARAMS', `avatar data does not match type: ${mimeType}`);
-    }
-    // renderer 不是安全边界:先按文件头限尺寸,再在 main 完整解码,尺寸一致才上传。
-    const declared = readAvatarDimensions(data, mimeType);
-    if (
-      !declared ||
-      declared.width < 1 ||
-      declared.height < 1 ||
-      declared.width > AVATAR_UPLOAD_MAX_EDGE_PX ||
-      declared.height > AVATAR_UPLOAD_MAX_EDGE_PX
-    ) {
-      throwIpcError(
-        'INVALID_PARAMS',
-        `avatar dimensions out of range: ${declared ? `${declared.width}x${declared.height}` : '<unreadable>'}`,
-      );
-    }
-    const decoded = deps.decodeAvatarImage({ buffer: data, mimeType });
-    if (!decoded || decoded.width !== declared.width || decoded.height !== declared.height) {
-      throwIpcError('INVALID_PARAMS', 'avatar data failed to decode');
-    }
+    validateAvatarUpload(avatarAction, deps.decodeAvatarImage);
     requireSameAccount(deps, accountScope);
     const uploaded = await deps.uploadAvatar({ buffer: data, mimeType });
     if (!uploaded.ok) {

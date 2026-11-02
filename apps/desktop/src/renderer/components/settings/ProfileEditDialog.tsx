@@ -41,6 +41,13 @@ import {
 interface ProfileEditDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Explicit group destination; no account reads or writes in this mode. */
+  avatarEditor?: {
+    title: string;
+    hint: string;
+    getState(): Promise<ProfileState>;
+    save(avatar: Exclude<Parameters<Window['electronAPI']['profileUpdate']>[0]['avatar'], { type: 'preset' }>): Promise<void>;
+  };
 }
 
 type AvatarDraft =
@@ -66,6 +73,7 @@ interface CropSession {
 interface ProfileState {
   name: string;
   avatarUrl: string | null;
+  defaultAvatarUrl?: string | null;
   // 兼容尚未携带能力字段的宿主，缺失时关闭写入。
   canEditDisplayName?: boolean;
   canEditAvatar?: boolean;
@@ -76,7 +84,7 @@ interface ProfileState {
 // Tooltip 默认 z-[60],会被 z-[10000] 的弹窗盖住(DESIGN §4 Dialog & Modal)。
 const DIALOG_TIP_CLASS = 'z-[10001]';
 
-export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps) {
+export function ProfileEditDialog({ open, onOpenChange, avatarEditor }: ProfileEditDialogProps) {
   const { t } = useTranslation();
   const [state, setState] = useState<ProfileState | null>(null);
   const [name, setName] = useState('');
@@ -157,8 +165,8 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
     setAvatarDraft({ type: 'keep' });
   }, [endCropSession, setAvatarDraft]);
 
-  // 打开时拉预填数据并复位草稿(异步取数期间不渲染内容,避免半空帧;
-  // 数据都在本地 main,毫秒级返回,无需 loading 态 —— 规则 7)。
+  // 打开时拉预填数据；群资料刷新只更新默认值，保留正在编辑的头像。
+  // 草稿由关闭 / 卸载清理；切换群时父组件通过 key 重新挂载编辑器。
   useEffect(() => {
     if (!open) {
       chooseGenerationRef.current += 1;
@@ -170,13 +178,12 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
     setServiceUnavailable(false);
     let stale = false;
     const generation = chooseGenerationRef.current;
-    void window.electronAPI
-      .profileGetState()
+    void (avatarEditor ? avatarEditor.getState() : window.electronAPI.profileGetState())
       .then((s) => {
         if (stale || generation !== chooseGenerationRef.current) return;
         setState(s);
         setName(s.name);
-        releaseAll();
+        if (!avatarEditor) releaseAll();
       })
       .catch((error) => {
         if (stale || generation !== chooseGenerationRef.current) return;
@@ -189,7 +196,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
     return () => {
       stale = true;
     };
-  }, [open, onOpenChange, releaseAll, t]);
+  }, [open, onOpenChange, releaseAll, t, avatarEditor]);
 
   useEffect(
     () => () => {
@@ -221,15 +228,17 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
     }
   }, [inCrop]);
 
+  const canEditAvatar = !!avatarEditor || state?.canEditAvatar === true;
+
   const handleChooseAvatar = useCallback(async (presetDataUrl?: string) => {
-    if (choosingRef.current || !state?.canEditAvatar) return;
+    if (choosingRef.current || !canEditAvatar) return;
     choosingRef.current = true;
     const generation = chooseGenerationRef.current;
     const isCurrent = () => generation === chooseGenerationRef.current && openRef.current;
     try {
       const result = presetDataUrl
         ? { canceled: false, previewDataUrl: presetDataUrl }
-        : await window.electronAPI.profileChooseAvatar();
+        : await window.electronAPI.profileChooseAvatar(avatarEditor ? 'group' : undefined);
       if (!isCurrent() || result.canceled || !result.previewDataUrl) return;
       // 先解码再切到调整步骤:编辑台第一帧就有图,解码失败则留在表单提示。
       const source = await loadAvatarSource(result.previewDataUrl);
@@ -244,7 +253,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
       // 作废的请求不动守卫:关闭时已复位,新一轮打开可能已在选图。
       if (generation === chooseGenerationRef.current) choosingRef.current = false;
     }
-  }, [startCropSession, state?.canEditAvatar, t]);
+  }, [startCropSession, canEditAvatar, t, avatarEditor]);
 
   const handleAdjustAvatar = useCallback(() => {
     const draft = draftRef.current;
@@ -282,7 +291,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
   }, [leaveCrop, setAvatarDraft, t]);
 
   const handleSave = useCallback(async () => {
-    if (!state || savingRef.current || (!state.canEditDisplayName && !state.canEditAvatar && !state.canEditAvatarPreset)) return;
+    if (!state || savingRef.current || (!state.canEditDisplayName && !canEditAvatar && !state.canEditAvatarPreset)) return;
     const generation = chooseGenerationRef.current;
     savingRef.current = true; // await 之前同步置位,拦住 Radix Action 的同步关闭
     setSaving(true);
@@ -290,14 +299,19 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
     try {
       const trimmed = name.trim();
       const draft = draftRef.current;
-      await window.electronAPI.profileUpdate({
-        name: trimmed === '' ? null : trimmed,
-        ...(state.accountScopeKey ? { accountScopeKey: state.accountScopeKey } : {}),
-        avatar:
-          draft.type === 'set'
-            ? { type: 'set', data: draft.exported.bytes, mimeType: draft.exported.mimeType }
-            : draft.type === 'preset' ? { type: 'preset', id: draft.id } : { type: draft.type },
-      });
+      const avatar = draft.type === 'set'
+        ? { type: 'set' as const, data: draft.exported.bytes, mimeType: draft.exported.mimeType }
+        : draft.type === 'preset' ? { type: 'preset' as const, id: draft.id } : { type: draft.type };
+      if (avatarEditor) {
+        if (avatar.type === 'preset') throw new Error('Group avatars require cropped bytes');
+        await avatarEditor.save(avatar);
+      } else {
+        await window.electronAPI.profileUpdate({
+          name: trimmed === '' ? null : trimmed,
+          ...(state.accountScopeKey ? { accountScopeKey: state.accountScopeKey } : {}),
+          avatar,
+        });
+      }
       if (generation !== chooseGenerationRef.current) return;
       savingRef.current = false;
       setSaving(false);
@@ -311,7 +325,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
       toast.error(t(unavailable ? 'cloudServiceAvailability.profileUnavailable'
         : 'settings.userProfile.edit.saveFailed'));
     }
-  }, [state, name, onOpenChange, t]);
+  }, [state, name, onOpenChange, t, avatarEditor, canEditAvatar]);
 
   if (!state) return null;
 
@@ -360,8 +374,8 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
     : avatarDraft.type === 'set'
       ? avatarDraft.previewUrl
       : avatarDraft.type === 'reset'
-        ? null
-        : state.avatarUrl;
+        ? state.defaultAvatarUrl ?? null
+        : state.avatarUrl ?? state.defaultAvatarUrl ?? null;
   const effectiveName =
     name.trim() !== '' ? name.trim() : state.name || t('settings.userProfile.fallbackName');
   const initial = effectiveName.charAt(0).toUpperCase();
@@ -377,15 +391,15 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
     <ConfirmDialog
       open={open}
       onOpenChange={handleOpenChange}
-      title={t('settings.userProfile.edit.title')}
+      title={avatarEditor?.title ?? t('settings.userProfile.edit.title')}
       description={serviceUnavailable
         ? t('cloudServiceAvailability.profileUnavailable')
-        : !state.canEditDisplayName ? t('cloudServiceAvailability.profileNotConfigured') : undefined}
+        : !avatarEditor && !state.canEditDisplayName ? t('cloudServiceAvailability.profileNotConfigured') : undefined}
       confirmText={t('settings.userProfile.edit.save')}
       cancelText={t('settings.userProfile.edit.cancel')}
       autoFocusConfirm
       loading={saving}
-      confirmDisabled={!state.canEditDisplayName && !state.canEditAvatar && !state.canEditAvatarPreset}
+      confirmDisabled={!state.canEditDisplayName && !canEditAvatar && !state.canEditAvatarPreset}
       onConfirm={() => void handleSave()}
       content={
         <div className={cn('flex flex-col gap-4', stepSwitched && 'animate-fade-in')}>
@@ -420,7 +434,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
                   size="sm"
                   compact
                   type="button"
-                  disabled={saving || !state.canEditAvatar}
+                  disabled={saving || !canEditAvatar}
                   onClick={() => void handleChooseAvatar()}
                 >
                   {t('settings.userProfile.edit.changeAvatar')}
@@ -430,7 +444,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
                   selected={avatarDraft.type === 'preset' ? avatarDraft.id : undefined}
                   onSelect={id => setAvatarDraft({ type: 'preset', id })}
                 /> : <BotPortraitPicker
-                  disabled={saving || !state.canEditAvatar}
+                  disabled={saving || !canEditAvatar}
                   onChange={(dataUrl) => void handleChooseAvatar(dataUrl)}
                   onUpload={() => void handleChooseAvatar()}
                   contentClassName="z-[10001]"
@@ -440,7 +454,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
                       size="sm"
                       compact
                       type="button"
-                      disabled={saving || !state.canEditAvatar}
+                      disabled={saving || !canEditAvatar}
                     >
                       {t('settings.userProfile.edit.choosePreset')}
                     </Button>
@@ -452,7 +466,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
                     size="sm"
                     compact
                     type="button"
-                    disabled={saving || !state.canEditAvatar}
+                    disabled={saving || !canEditAvatar}
                     onClick={handleAdjustAvatar}
                   >
                     {t('settings.userProfile.edit.adjustAvatar')}
@@ -462,14 +476,14 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
               {canResetAvatar && (
                 <button
                   type="button"
-                  disabled={saving || !state.canEditAvatar}
+                  disabled={saving || !canEditAvatar}
                   onClick={() => setAvatarDraft({ type: 'reset' })}
                   className={linkClass}
                 >
                   {t('settings.userProfile.edit.resetAvatar')}
                 </button>
               )}
-              {!state.canEditAvatar && (
+              {!canEditAvatar && (
                 <p className="text-11 leading-relaxed text-[var(--text-tertiary)]">
                   {t(state.canEditAvatarPreset ? 'cloudServiceAvailability.avatarPresetOnly' : 'cloudServiceAvailability.avatarUnavailable')}
                 </p>
@@ -478,7 +492,7 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
           </div>
 
           {/* 名字行:预填当前名字,留空 = 不改名 */}
-          <label className="flex flex-col gap-1.5">
+          {!avatarEditor && <label className="flex flex-col gap-1.5">
             <span className="text-12 text-[var(--text-secondary)]">
               {t('settings.userProfile.edit.nameLabel')}
             </span>
@@ -498,11 +512,11 @@ export function ProfileEditDialog({ open, onOpenChange }: ProfileEditDialogProps
             <span className="text-11 text-[var(--text-tertiary)]">
               {t('settings.userProfile.edit.nameHint')}
             </span>
-          </label>
+          </label>}
 
           {/* 资料跨设备同步的透明化说明 */}
           <p className="text-11 leading-relaxed text-[var(--text-tertiary)]">
-            {t(state.canEditAvatar || state.canEditAvatarPreset ? 'settings.userProfile.edit.syncHint'
+            {avatarEditor?.hint ?? t(canEditAvatar || state.canEditAvatarPreset ? 'settings.userProfile.edit.syncHint'
               : state.canEditDisplayName ? 'cloudServiceAvailability.displayNameSync'
                 : 'cloudServiceAvailability.localAlternative')}
           </p>

@@ -471,6 +471,42 @@ describe('readAvatarDimensions(文件头尺寸)', () => {
 });
 
 describe('chooseAvatarFile(选图预校验,不上传)', () => {
+  // 群头像复用选图，但不能由账户上传能力拦截，也不能放开账户资料写入。
+  it('群用途只返回裁剪源，账户上传关闭时仍不读取或改写账户资料', async () => {
+    const { deps } = makeDeps({
+      requireProfileWrite: undefined,
+      getServerProfile: vi.fn(() => ({ name: 'Account', avatar: null })),
+      showAvatarOpenDialog: vi.fn(async () => '/pics/group.png'),
+      readFile: vi.fn(async () => Buffer.from(avatarPng)),
+    });
+    await expect(chooseAvatarFile(deps, 'group')).resolves.toMatchObject({ canceled: false });
+    expect(deps.getServerProfile).not.toHaveBeenCalled();
+    expect(deps.uploadAvatar).not.toHaveBeenCalled();
+    expect(deps.patchProfile).not.toHaveBeenCalled();
+    await expect(chooseAvatarFile(deps)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+  });
+
+  it('群选图取消不读文件；未知用途在系统选择器前拒绝', async () => {
+    const { deps } = makeDeps({ requireProfileWrite: undefined });
+    await expect(chooseAvatarFile(deps, 'group')).resolves.toEqual({ canceled: true });
+    expect(deps.readFile).not.toHaveBeenCalled();
+    vi.mocked(deps.showAvatarOpenDialog).mockClear();
+    await expect(chooseAvatarFile(deps, 'profile-bypass')).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    expect(deps.showAvatarOpenDialog).not.toHaveBeenCalled();
+  });
+
+  it('群选图期间 owner 变化，旧图片不返回新账号', async () => {
+    let owner = 'before';
+    const { deps } = makeDeps({
+      getAccountScopeKey: () => owner,
+      showAvatarOpenDialog: vi.fn(async () => { owner = 'after'; return '/pics/group.png'; }),
+      readFile: vi.fn(async () => Buffer.from(avatarPng)),
+    });
+    await expect(chooseAvatarFile(deps, 'group')).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+    expect(deps.uploadAvatar).not.toHaveBeenCalled();
+    expect(deps.patchProfile).not.toHaveBeenCalled();
+  });
+
   it('取消选择返回 canceled,不读文件', async () => {
     const { deps } = makeDeps();
     await expect(chooseAvatarFile(deps)).resolves.toEqual({ canceled: true });

@@ -6221,9 +6221,10 @@ const registerIpcHandlers = () => {
     return profileEdit.getProfileEditState(profileEditDeps);
   });
 
-  ipcMain.handle('profile:choose-avatar', async () => {
+  ipcMain.handle('profile:choose-avatar', async (event, purpose: unknown = 'account') => {
+    assertTrustedAppRendererEvent(event);
     requireCloudProfile();
-    return profileEdit.chooseAvatarFile(profileEditDeps);
+    return profileEdit.chooseAvatarFile(profileEditDeps, purpose);
   });
 
   ipcMain.handle('profile:update', async (_event, params: unknown) => {

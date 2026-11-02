@@ -2242,7 +2242,7 @@ interface ElectronAPI {
     canEditAvatarPreset: boolean;
     accountScopeKey: string;
   }>;
-  profileChooseAvatar: () => Promise<{
+  profileChooseAvatar: (purpose?: 'account' | 'group') => Promise<{
     canceled: boolean;
     previewDataUrl?: string;
   }>;
