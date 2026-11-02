@@ -41,7 +41,7 @@ export function runOperation(args: string[], env: NodeJS.ProcessEnv) {
   if (operation === "check") {
     return {
       operation, status: "ok", mode: "single-instance", ...checkState(config),
-      region: config.region, deploymentId: config.deployment.id,
+      region: config.region, deploymentId: config.deployment?.id ?? null, gatewayMode: config.gatewayMode,
       tokenNamespace: config.tokenNamespace, catalogConfigured: !!config.catalog,
     };
   }

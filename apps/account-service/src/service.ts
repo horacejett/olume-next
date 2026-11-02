@@ -97,7 +97,7 @@ export function createAccountService(options: {
   signingKey: Uint8Array;
   publicUrl: string;
   region: Region;
-  deployment: GatewayDeployment;
+  deployment?: GatewayDeployment;
   now?: () => number;
 }) {
   const now = options.now ?? Date.now;
@@ -134,7 +134,7 @@ export function createAccountService(options: {
       device_id: auth.deviceId, client_type: auth.clientType, client_state: auth.state,
       code_challenge_method: "S256", code_challenge: auth.challenge, redirect_uri: auth.redirectUri,
     }).toString() : undefined;
-    const content = loginPage(id, auth.csrf, error, restartUrl);
+    const content = loginPage(id, auth.csrf, error, restartUrl, { gatewayConfigured: !!options.deployment });
     return new Response(content, {
       status,
       headers: {
@@ -147,6 +147,7 @@ export function createAccountService(options: {
   function browserFailure(id: string, auth: Authorization, error: unknown): Response {
     const failure = error instanceof ServiceError ? error : new ServiceError("SERVICE_UNAVAILABLE", 503);
     const messages: Record<string, string> = {
+      GATEWAY_NOT_CONFIGURED: "当前未配置通道登录，请使用独立 OLUME 密码。",
       INVALID_CREDENTIALS: "暂时无法登录，请检查账户信息。",
       ACCOUNT_DISABLED: "此通道账户暂不可用，请联系通道服务方。",
       MFA_REQUIRED: "此账户需要二次验证，当前登录入口尚不支持。",
@@ -381,6 +382,7 @@ export function createAccountService(options: {
     if (route === "GET /api/olume/gateway-binding")
       return json(sessions.binding(session.id));
     if (route === "POST /api/olume/gateway-binding") {
+      if (!options.deployment) throw new ServiceError("GATEWAY_NOT_CONFIGURED", 503);
       limit(`binding:${session.accountId}`, 10);
       const input = z.object({
         deploymentId: nonempty,

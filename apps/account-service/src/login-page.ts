@@ -13,14 +13,16 @@ export function loginPage(
   csrf: string,
   error: string,
   restartUrl?: string | null,
+  options = { gatewayConfigured: true },
 ): string {
   const fields = (method: string) =>
     `<input type="hidden" name="authorization" value="${escape(id)}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="method" value="${method}">`;
   const credentials = (prefix: string, label: string) =>
     `<label for="${prefix}-username">${label}</label><input id="${prefix}-username" name="username" autocomplete="username" maxlength="128" required><label for="${prefix}-password">密码</label><input id="${prefix}-password" name="password" type="password" autocomplete="current-password" maxlength="1024" required>`;
-  const forms = `
+  const passwordForm = `<p>使用 OLUME 登录名和独立密码登录。</p><form method="post" action="/api/auth/account/submit">${fields("password")}${credentials("local", "OLUME 登录名")}<button type="submit">使用 OLUME 密码登录</button></form>`;
+  const forms = options.gatewayConfigured ? `
     <p>已有通道账户可继续登录。</p><form method="post" action="/api/auth/account/submit">${fields("gateway")}${credentials("gateway", "通道账户")}<button type="submit">使用通道账户登录</button></form>
-    <details${error ? " open" : ""}><summary>使用独立 OLUME 密码登录</summary><p>适用于已设置独立密码的用户。模型连接不可用时，仍可登录原账户。</p><form method="post" action="/api/auth/account/submit">${fields("password")}${credentials("local", "OLUME 登录名")}<button type="submit">使用 OLUME 密码登录</button></form></details>
+    <details${error ? " open" : ""}><summary>使用独立 OLUME 密码登录</summary>${passwordForm}</details>
     <details${error ? " open" : ""}><summary>为现有身份设置独立密码</summary><p>重新验证原登录通道账户后，为同一 OLUME 身份设置登录名和新密码。更换模型连接不能更换登录身份。设置成功将退出已有设备会话，并在当前设备重新登录。</p>
     <form method="post" action="/api/auth/account/submit">${fields("enroll")}${credentials("enroll", "原登录通道账户")}
     <label for="login">新的 OLUME 登录名</label><input id="login" name="login" autocomplete="off" pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,63}" maxlength="64" required>
@@ -28,7 +30,7 @@ export function loginPage(
     <label for="new-password">新的独立密码</label><input id="new-password" name="newPassword" type="password" autocomplete="new-password" maxlength="256" required>
     <label for="confirm-password">再次输入新密码</label><input id="confirm-password" name="confirmPassword" type="password" autocomplete="new-password" maxlength="256" required>
     <p>15–128 个字符，可使用空格或 Unicode 字符。请保存到密码管理器。当前不提供密码找回或密码修改。</p><button type="submit">验证并设置独立密码</button></form></details>
-`;
+` : passwordForm;
   const recovery = restartUrl
     ? `<p>本次表单已过期。<a href="${escape(restartUrl)}">重新打开登录表单</a>；若应用已取消等待，请回到应用重新发起登录。</p>`
     : "<p>该登录请求已失效，请回到应用重新发起登录。</p>";
