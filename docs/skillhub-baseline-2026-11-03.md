@@ -1,6 +1,6 @@
 # 2026-11-03 SkillHub 独立服务审查基线
 
-本批新增 `services/skillhub-cloud/**` 验证工具、固定来源记录、独立包校验、发布持久化事务及本报告，**尚未接通 SkillHub 云发布后端**。分支 `codex/cloud-skillhub-baseline`，基于插件候选 `cf07ec61427b3fbb6902f7417bb9bef4daee7d20`。已有 services/plugin-market、根宿主、依赖、版本、构建、备份及公共文档保持冻结；不以插件社区投稿可用冒称 SkillHub 已完成。
+当前独立候选已覆盖个人发布、scope 目录、签名对象、人工审核、资料/可见性/下架/删除，以及严格备份恢复校验；当前状态与差异见文末「个人管理增量与当前收口矩阵」。分支 `codex/cloud-skillhub-baseline`，净范围基于 `cf07ec61427b3fbb6902f7417bb9bef4daee7d20`，仅本服务与本报告。根正在独立接统一宿主，本文不声称已经部署。插件市场、根宿主/依赖/版本/公共文档不在本专项写入范围。原发布器丢 commit 回执仍有客户端恢复缺口。
 
 ## 固定来源与复用边界
 
@@ -8,9 +8,9 @@
 
 没有取得私有 cindy-skill-hub-server 源码。可直接复用公开 DTO、纯校验器、打包/目录 hash/版本选择函数、原消费端和原测试；云端事务、审核与对象交付只能按公开合同做 adapted-port。未取得的机器扫描/Platform 管理后台不能声称已移植或自动通过。独立服务使用当前真实个人会员，不创建组织成员关系或冒用官方内容身份。
 
-## 链路映射与实施状态
+## 初始链路映射（历史基线）
 
-路径相对固定上游 tree；表中 OLume 服务尚未开始的项目明确保留 not-started。
+路径相对固定上游 tree；下表保留实施前状态，当前逐项结果见文末收口矩阵。
 
 | 行为及上游源码/测试 | 已读约束及拟采用方式 | OLume 状态 |
 | --- | --- | --- |
@@ -210,3 +210,50 @@ code-simplifier 复核：身份/引用沿单一 state validator；清单元数�
 当前剩余：PATCH 资料、set-visibility、unpublish、delete 尚未实现；原 publisher 丢 commit 回执的自动恢复为已确认上游缺口；真实根身份注入、统一宿主/全加密恢复、完整部署产物与 Linux/Windows 验收由根接线。个人首发/更新、人工审核、市场目录、原安装消费者和独立完整恢复 validator 已有证据，不能概括成全部 SkillHub 已完成。
 
 独立开发源兼容修复：根账户配置支持 `http://localhost`，SkillHub `allowLoopbackHttp` 现同时允许 URL 规范化后的精确 localhost、127.0.0.1、[::1]，仍须显式开启。15 项独立用例覆盖默认拒绝、大小写规范化、IPv4/IPv6、正式 HTTPS，以及拒绝子域/后缀/公网或 LAN HTTP、userinfo、路径、query/hash。没有把 localhost 后缀或任意 HTTP 放行；不包含进行中的 schema 3 管理增量。定向 `pnpm exec vitest run services/skillhub-cloud/tickets.test.ts --maxWorkers=1` 15/15。
+
+## 个人管理增量与当前收口矩阵
+
+固定上游仍为 v0.1.121 / `727afb1ad6902176e2ec55254154b900c489a998`。本批完整读取 `main/skillhub/marketService.ts`、`__tests__/marketService.test.ts`，以及 `renderer/features/skillhub/components/MarketInfoEditDialog.tsx`、`VisibilityEditorDialog.tsx`、`hooks/useMarketManagement.tsx`。原资料窗口实际传 displayName/summary/description/contentLocale/tags；可见性窗口由当前 membership 固定归属，public 响应允许 private+requestedVisibility+pending；删除详情允许 `{deleted:true}`。没有私有后端源码，以下服务器实现均为 adapted-port，具体差异明列。
+
+| 公开行为/来源 | 当前 OLume 实现与证据 | 状态 |
+| --- | --- | --- |
+| publishService 原 pack/init/PUT/commit，拒绝重发 | repository/objects/package；原完整 publisher 对真实 HTTP，取消 PUT 后不 commit、同操作重试只建一份 release | adapted-port 服务；原消费者不改业务 |
+| marketService/infoMapping 的 scope/list/info/files/scan/download | catalog/index/tickets；全部 follow-up 继续 scope，pending/rejected 元数据隔离；原 downloader/installer 验 SHA、落盘、原 registry | adapted-port；缺热度/统计，分类为空、language plaintext |
+| updatePublished 的 PATCH | management.update；显式字段覆写、记录审计与 locale，原 release.presentation 不修改；待审新版本不能顺带公开其他字段 | adapted-port；明示 PATCH 字段立即影响公共资料，保留版包快照；后续新版本获批时清旧覆写 |
+| setPublishedVisibility / visibility | management.changeVisibility/visibility；个人 public/private，GET 空团队/部门；public 请求固定版本及资料快照，独立本机决定 | adapted-port；shared/团队写入 UNSUPPORTED_CAPABILITY |
+| unpublish/deletePublished | management.hide、native info tombstone；立即撤销旧公共 URL，用户列表移除删除项，晚审批不复活 | adapted-port；删除为保留审计/对象的 tombstone，slug 不复用，不自动释放对象配额；不是物理擦除 |
+| 私有包公开审核 | visibilityRequests + managementAudit；pending、拒绝、取消与重提均保存；版本批准不能绕过公开拒绝 | adapted-port；个人手工审核，不伪造机器扫描 |
+| 固定源纯函数/测试 | upstream 原规则、49 文件 775 项原测试、46 模块原消费者哈希 | direct-port / 导入适配 adapted-port，详见原来源清单 |
+| 状态恢复与完整对象 | state schema 3、backup 严格 ZIP/摘要/清单、全部管理安全状态；实际 HTTP 冷复制与新会话下载 | adapted-port；根加密归档/实际签发器由根接线，不能替代其验收 |
+| 原 publisher commit 丢回执自动恢复 | 原完整函数实际失败、服务已持久 pending；手工已知 ossKey 重放只证明服务幂等 | **blocked 客户端缺口**，未修原 UI，不称已恢复 |
+| 组织、auto-install、原生 UI/手机、Linux/Windows 原生安装 | 无真实组织或扫描后台，未启动用户原生应用 | blocked / 未验证；不创建假身份或成功状态 |
+
+新增 HTTP 全部复验当前签名身份与会员：`PATCH /api/skills-hub/skills/{slug}`、`DELETE .../{slug}`、`POST .../{slug}/unpublish`、`POST .../{slug}/set-visibility`、`GET .../{slug}/visibility`。跨会员资源统一 NOT_FOUND；失效会话 AUTH_REQUIRED；未知字段 INVALID_PARAMS；非空未配 tags 为 INVALID_TAGS；无可发布版本 NO_PUBLISHABLE_VERSION；公开审批先要求版本 approved，否则 VERSION_NOT_APPROVED；陈旧审核修订或已取消请求 REVIEW_CONFLICT。普通 HTTP 不提供审核路由。
+
+有意保留的管理语义：
+
+- PATCH 仅合并本次明确提交的资料字段，不将其他 native 待审字段复制到市场；显式用户编辑与新版本 publication 分开记账。市场搜索与更新时间同样使用这一投影。contentLocale 持久记录，当前无翻译服务；tags 仍仅接受空数组。
+- public 请求记录当时的 releaseId 和资料快照；资料更改、改私有、下架或删除会取消旧请求，须重新申请。已有公开申请被拒后，后续版本批准不能旁路拒绝。新版本发布不自动改可见性。
+- 下架保留本人管理读取；用户可显式改私有继续管理，或重提公开审核。删除保留对象和审计，不重用 slug；之后 init 返回 SKILL_DELETED。公开票据每次读取都复验，因此改变可见性后即失效。
+- 原发布器 PUT 没有传其 AbortSignal；实际取消会在 PUT 返回后停止 commit，临时未提交对象按既有 TTL 回收，不声称网络传输立即中断。实际重试复用同一上传，避免重复提审。
+
+### schema 3 与根接线合同
+
+**schema 2 未部署候选数据明确拒绝，不自动迁移。** schema 3 增加 skill.publicMetadata/contentLocale、visibilityRequests、managementAudit；只恢复明确的 schema 3 完整快照，不能把旧数据猜成已审核管理事实。备份路径集合仍为 state.json、已提交 objects/{id}.zip 必需及未提交对象可选，瞬时排除规则未变。
+
+根已有调用无需改函数签名：`skillHubBackupContract`、`validateSkillHubBackupInventory`、`validateSkillHubBackupEntries`、`validateSkillHubBackup`、`assertSkillHubRestorePreservesSecurity` 与 `isSkillHubTransientPath` 保留原参数，contract.schemaVersion 现为 3。安全投影包含完整 skills、可见性请求、管理审计和原 release/audit；不能用恢复撤销私有、删除、公开拒绝或显式资料覆写。已有目标拒绝不同安全事实；空目标未知快照后历史的限制仍适用。
+
+审核 socket/CLI 增加精确动作：
+
+- `{"action":"pending-visibility","after":"可选request UUID","limit":20}`（after 可省略、limit 1–50）。默认 pending 仍列版本待审，另给 pendingVisibilityCount 提示；不会默认批准。
+- `{"action":"inspect-visibility","requestId":"UUID"}` → revision、完整 request 资料快照、release 的 id/version/status/zipSha256/sizeBytes；文件内容清单仍用原 inspect releaseId 分页读取。
+- `{"action":"review-visibility","requestId":"UUID","expectedRevision":123,"decision":"approved","actor":"审核员标签","reason":"明确审核理由"}`。decision 仅 approved/rejected；服务加真实 local-uid 前缀。取消由用户管理动作产生，CLI 不可强行批准已取消请求。
+- 原 pending/inspect/review 不改入参；inspect 增加 publication（当前 visibility/requestedVisibility、删除/下架、当前公开版本），让操作者看到批准后的范围。
+
+验证：完整 `OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm exec vitest run services/skillhub-cloud --maxWorkers=2` **15 文件 / 167 项通过**，其中原消费者真实 HTTP 6 项（包括独立 CLI 公开审核、取消、损坏下载和丢回执缺口）；9 项新管理 BDD，原规则 46 项保持。最后仅增加 CLI 只读范围投影，定向 7 项复验通过；`pnpm exec tsc --noEmit`、`git diff --check` 通过。日志 `skillhub-management-{full,typecheck}.log`、`skillhub-management-consumer.log`、`skillhub-management-review-final.log`。
+
+完整回归发现原停机测试在服务 close 后立即查看客户端 destroyed 有 TCP 事件竞态：现等待实际未完成临时对象出现、服务关闭及客户端 close 事件，保持销毁断言并新增临时对象确实清空断言，去掉任意 20ms sleep。未放宽服务行为。审核时间也固定为同一事件时间，新增递增时钟测试防跨毫秒导致状态校验误拒绝。
+
+独立 Node 22 ESM 服务/CLI 构建通过，服务 bundle 的 createRequire banner 与根既有构建一致（gray-matter 的 CommonJS fs 依赖需要）；实际 import、合成 init、schema 3 备份合同、关闭和 JSON 落盘通过。产物仅放 .codex-audit，正式发布、根真实身份、全加密恢复与 Linux 部署由根执行。macOS 已测 Node 文件/HTTP/Unix socket；Windows 本机审核明确 unsupported，未声称其他平台实测。
+
+code-simplifier 复核：管理操作集中到独立 management.ts；发布、资料覆写和可见性请求分别保留，不复用一枚状态隐藏差异。共同 owner 校验、事务和审计入口明确，保留必要错误分支；没有新依赖、数据库、通用框架或原业务函数改写。净路径仍限定 `services/skillhub-cloud/**` 与本报告。

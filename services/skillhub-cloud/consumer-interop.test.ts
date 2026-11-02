@@ -1,5 +1,12 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+import { build } from "esbuild";
+import {
+  startReviewControl,
+  createReviewController,
+  type ReviewCommand,
+} from "./review-control.ts";
 import { createServer } from "node:http";
 import {
   copyFile,
@@ -41,6 +48,7 @@ interface Publisher {
     progress?: (event: Progress) => void,
   ): Promise<{ success: boolean; errorCode?: string; error?: string }>;
   stopScanPoll(): void;
+  cancel(): void;
 }
 interface Consumer {
   configure(input: Record<string, unknown>): void;
@@ -54,6 +62,24 @@ interface Consumer {
       q?: string;
     }): Promise<{ items: unknown[] }>;
     info(name: string, scope?: "market"): Promise<unknown>;
+    updatePublished(
+      name: string,
+      fields: {
+        displayName?: string;
+        summary?: string;
+        description?: string;
+        contentLocale?: string;
+        tags?: string[];
+      },
+    ): Promise<unknown>;
+    setPublishedVisibility(input: {
+      name: string;
+      visibility: "private" | "public";
+      previousCatalogScope?: "market";
+    }): Promise<unknown>;
+    getPublishedVisibility(name: string): Promise<unknown>;
+    deletePublished(name: string): Promise<unknown>;
+    unpublishPublished(name: string): Promise<unknown>;
     getPublishedFiles(input: {
       name: string;
       catalogScope: "market";
@@ -86,7 +112,7 @@ interface Consumer {
 
 const closes: Array<() => Promise<void>> = [];
 const source = process.env.OLUME_CLIENT_SOURCE;
-beforeAll(() => {
+beforeAll(async () => {
   if (source)
     execFileSync(
       process.execPath,
@@ -96,13 +122,25 @@ beforeAll(() => {
       ],
       { stdio: "pipe" },
     );
+  await build({
+    entryPoints: ["services/skillhub-cloud/review-cli.ts"],
+    outfile: ".codex-audit/skillhub-consumer-review-cli.mjs",
+    bundle: true,
+    platform: "node",
+    format: "esm",
+  });
 }, 30_000);
 afterEach(async () => {
   for (const close of closes.splice(0).reverse()) await close();
 });
 
 async function fixture() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "skillhub-original-"));
+  const root = await mkdtemp(
+    path.join(
+      process.platform === "win32" ? os.tmpdir() : "/tmp",
+      "skillhub-original-",
+    ),
+  );
   const key = randomBytes(32);
   const accountId = randomUUID(),
     membershipId = randomUUID(),
@@ -112,8 +150,28 @@ async function fixture() {
   let dropCommit = false,
     revoked = false,
     uploads = 0;
+  let onUpload: (() => void) | undefined;
+  let corruptDownload = false;
   const server = createServer((request, response) => {
-    if (request.method === "PUT") uploads++;
+    if (request.method === "PUT") {
+      uploads++;
+      const callback = onUpload;
+      onUpload = undefined;
+      callback?.();
+    }
+    if (
+      corruptDownload &&
+      request.url?.startsWith("/api/skills-hub/objects/")
+    ) {
+      corruptDownload = false;
+      const end = response.end.bind(response);
+      response.end = ((body: unknown) => {
+        if (!Buffer.isBuffer(body)) return end();
+        const changed = Buffer.from(body);
+        changed[changed.length - 1] ^= 1;
+        return end(changed);
+      }) as typeof response.end;
+    }
     if (dropCommit && request.url === "/api/skills-hub/skills/publish/commit") {
       dropCommit = false;
       response.end = (() => {
@@ -264,6 +322,12 @@ async function fixture() {
     get uploads() {
       return uploads;
     },
+    onNextUpload(callback: () => void) {
+      onUpload = callback;
+    },
+    corruptNextDownload() {
+      corruptDownload = true;
+    },
     dropNextCommit() {
       dropCommit = true;
     },
@@ -273,6 +337,23 @@ async function fixture() {
     async restart() {
       await service.close();
       service = createSkillHub(options);
+    },
+    async reviewCLI() {
+      const control = await startReviewControl(
+        options.dataDir,
+        createReviewController(service.repository),
+      );
+      closes.push(() => control.close());
+      return async (command: ReviewCommand) => {
+        const file = path.join(root, "synthetic-review.json");
+        await writeFile(file, JSON.stringify(command));
+        const { stdout } = await promisify(execFile)(process.execPath, [
+          path.resolve(".codex-audit/skillhub-consumer-review-cli.mjs"),
+          options.dataDir,
+          file,
+        ]);
+        return JSON.parse(stdout) as unknown;
+      };
     },
     market: new original.SkillhubMarketService(),
   };
@@ -434,6 +515,167 @@ describe.skipIf(!source)(
       expect(await f.market.info("test-skill")).toMatchObject({
         info: { latestVersion: "2.0.0", displayName: "未批准名称" },
       });
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "原管理客户端经实际 HTTP 修改资料、申请公开，独立 CLI 审核后可私有/下架/删除",
+      async () => {
+        const f = await fixture();
+        expect(
+          await f.publisher().publish({ ...f.params, visibility: "PRIVATE" }),
+        ).toMatchObject({ success: true });
+        const cli = await f.reviewCLI();
+        const first = f.service.repository.snapshot().releases[0];
+        await cli({
+          action: "review",
+          releaseId: first.id,
+          expectedRevision: f.service.repository.snapshot().revision,
+          decision: "approved",
+          actor: "synthetic-reviewer",
+          reason: "静态包已读",
+        });
+        expect(
+          await f.market.getPublishedVisibility("test-skill"),
+        ).toMatchObject({ success: true, sharedTeams: [], visibleDepts: [] });
+        expect(
+          await f.market.setPublishedVisibility({
+            name: "test-skill",
+            visibility: "public",
+          }),
+        ).toMatchObject({
+          success: true,
+          result: {
+            visibility: "private",
+            requestedVisibility: "public",
+            reviewStatus: "pending",
+          },
+        });
+        const requests = z
+          .object({ items: z.array(z.object({ requestId: z.string() })) })
+          .parse(await cli({ action: "pending-visibility" }));
+        const inspected = z
+          .object({
+            revision: z.number(),
+            request: z.object({
+              presentation: z.object({ displayName: z.string() }),
+            }),
+          })
+          .parse(
+            await cli({
+              action: "inspect-visibility",
+              requestId: requests.items[0].requestId,
+            }),
+          );
+        expect(inspected.request.presentation.displayName).toBe("获批名称");
+        await cli({
+          action: "review-visibility",
+          requestId: requests.items[0].requestId,
+          expectedRevision: inspected.revision,
+          decision: "approved",
+          actor: "synthetic-reviewer",
+          reason: "公开资料已读",
+        });
+        expect(await f.market.info("test-skill", "market")).toMatchObject({
+          info: { latestVersion: "1.0.0", publishedVisibility: "public" },
+        });
+        expect(
+          await f.market.updatePublished("test-skill", {
+            displayName: "用户显式改名",
+            summary: "用户显式改摘要",
+            description: "用户显式改说明",
+            contentLocale: "zh-CN",
+            tags: [],
+          }),
+        ).toMatchObject({ success: true, result: { updated: true } });
+        expect(await f.market.info("test-skill", "market")).toMatchObject({
+          info: { displayName: "用户显式改名" },
+        });
+        const ticket = z
+          .object({ url: z.string() })
+          .parse(
+            await (
+              await fetch(
+                `${f.origin}/api/skills-hub/skills/test-skill/download?scope=market`,
+                { headers: { Authorization: `Bearer ${f.token}` } },
+              )
+            ).json(),
+          );
+        expect(
+          await f.market.setPublishedVisibility({
+            name: "test-skill",
+            visibility: "private",
+            previousCatalogScope: "market",
+          }),
+        ).toMatchObject({ success: true, result: { visibility: "private" } });
+        expect((await fetch(ticket.url)).status).toBe(404);
+        expect((await f.market.listMarket({ scope: "market" })).items).toEqual(
+          [],
+        );
+        expect(await f.market.unpublishPublished("test-skill")).toMatchObject({
+          success: true,
+          result: { unpublished: true },
+        });
+        expect(await f.market.info("test-skill")).toMatchObject({
+          success: true,
+          info: { displayName: "用户显式改名" },
+        });
+        expect(await f.market.deletePublished("test-skill")).toMatchObject({
+          success: true,
+          result: { deleted: true },
+        });
+        expect(await f.market.info("test-skill")).toEqual({
+          success: true,
+          deleted: true,
+        });
+        expect((await f.market.listMarket({ mine: true })).items).toEqual([]);
+      },
+    );
+
+    it("原发布器在实际 PUT 期间取消后不 commit，重试复用同一上传而仅建一份提审", async () => {
+      const f = await fixture(),
+        publisher = f.publisher();
+      f.onNextUpload(() => publisher.cancel());
+      expect(await publisher.publish(f.params)).toMatchObject({
+        success: false,
+        errorCode: "CANCELLED",
+      });
+      const before = f.service.repository.snapshot();
+      expect(before.releases).toEqual([]);
+      expect(before.uploads).toHaveLength(1);
+      expect(await publisher.publish(f.params)).toMatchObject({
+        success: true,
+      });
+      const after = f.service.repository.snapshot();
+      expect(after.uploads).toHaveLength(1);
+      expect(after.releases).toHaveLength(1);
+      expect(after.releases[0].uploadId).toBe(before.uploads[0].id);
+      expect(f.uploads).toBe(2);
+    });
+
+    it("实际下载被改一个字节时，原安装器报告校验错误且不写安装或 registry", async () => {
+      const f = await fixture();
+      expect(await f.publisher().publish(f.params)).toMatchObject({
+        success: true,
+      });
+      review(
+        f.service.repository,
+        f.service.repository.snapshot().releases[0].id,
+        "approved",
+      );
+      f.corruptNextDownload();
+      const installPath = path.join(f.root, "bad-install", "test-skill");
+      expect(
+        await f.original.installer.install(
+          { name: "test-skill", catalogScope: "market", installPath },
+          () => {},
+        ),
+      ).toMatchObject({ success: false, errorCode: "CHECKSUM_MISMATCH" });
+      await expect(
+        readFile(path.join(installPath, "SKILL.md")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      expect(
+        await f.original.registryService.getInstall("test-skill", installPath),
+      ).toBeNull();
     });
 
     it("如实保留原发布器丢回执后的恢复缺口，已知 ossKey 的服务重放仍返回同一提审", async () => {

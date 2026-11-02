@@ -82,9 +82,10 @@ describe("SkillHub 停机快照与冷恢复验证合同", () => {
         authority: "https://wrong.example",
       }),
     ).toThrow();
-    expect(() =>
-      skillHubBackupContract({ ...snapshot, schemaVersion: 1 }, f.options),
-    ).toThrow();
+    for (const schemaVersion of [1, 2])
+      expect(() =>
+        skillHubBackupContract({ ...snapshot, schemaVersion }, f.options),
+      ).toThrow();
   });
 
   it("有目标时不能回滚已撤回发布；空目标不假装知道快照之后的历史", async () => {

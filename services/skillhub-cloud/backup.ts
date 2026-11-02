@@ -42,7 +42,7 @@ export function skillHubBackupContract(
   const optional = snapshot.uploads
     .filter((row) => row.releaseId === null)
     .map((row) => `objects/${row.id}.zip`);
-  return { schemaVersion: 2 as const, required, optional };
+  return { schemaVersion: 3 as const, required, optional };
 }
 
 /** 根完成瞬时文件排除后，逐一核对实际清单；未知对象/路径/重复项全部拒绝。 */
@@ -72,27 +72,9 @@ export function validateSkillHubBackupInventory(
 function securityProjection(state: SkillHubState) {
   return {
     subjects: state.subjects,
-    skills: state.skills.map(
-      ({
-        slug,
-        ownerId,
-        membershipId,
-        visibility,
-        requestedVisibility,
-        deletedAt,
-        unpublishedAt,
-        marketReleaseId,
-      }) => ({
-        slug,
-        ownerId,
-        membershipId,
-        visibility,
-        requestedVisibility,
-        deletedAt,
-        unpublishedAt,
-        marketReleaseId,
-      }),
-    ),
+    skills: state.skills,
+    visibilityRequests: state.visibilityRequests,
+    managementAudit: state.managementAudit,
     releases: state.releases.map(
       ({
         id,
