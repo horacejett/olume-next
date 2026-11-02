@@ -4,7 +4,7 @@
 
 `pnpm typecheck`全部通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test` **86文件963项全部通过**。包括上批设备计时fixture和新增两组共享计划/原消费者回归；专项固定工具授权12项已通过不重复跑。服务为adapted-port，原计划入口/状态机与工具/lane消费者验证不冒充私有后端源码或完整桌面引擎。
 
-根新增`deployment-shared-plan-smoke.mjs`，通过真正编译宿主创建两个独立合成伙伴，外部真人发起两步计划，完整冷恢复后重新登录，按chat→owner领取/交付/继续并验最终done和内部证明不外露。无实际模型调用；同SHA包macOS/Ubuntu验收及部署结果随后追加。code-simplifier复核保留独立授权小模块、现有状态机与测试host，不额外重构。旧binary不能读取新增外部创建者与授权快照，回退须核对完整恢复目标及快照后撤权，不直接降级或只删字段。
+根新增`deployment-shared-plan-smoke.mjs`，通过真正编译宿主创建两个独立合成伙伴，外部真人发起两步计划，完整冷恢复后重新登录，按chat→owner领取/交付/继续并验最终done和内部证明不外露。无实际模型调用；67b6ea09e同SHA99文件clean包macOS/Ubuntu全部通过，01:38已部署并公网复验。code-simplifier复核保留独立授权小模块、现有状态机与测试host，不额外重构。旧binary不能读取新增外部创建者与授权快照，回退须核对完整恢复目标及快照后撤权，不直接降级或只删字段。
 
 ## 0.1.22 个人账户安全整合
 

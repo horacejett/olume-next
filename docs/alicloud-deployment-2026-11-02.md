@@ -260,3 +260,12 @@ TURN配置保持启用，APNs/模型仍关闭。新owner存储形态不能由旧
 公网JWKS仅公钥、RS256名片与HS256登录分离及注销401通过；匿名V6的67个interfaceProfiles/revision2026-10-27T15:16:20.193Z、精确V5、ETag304/HEAD、当前客户端原parser/source及断网LKG恢复均通过。账户模型/凭据保持鉴权，模型/APNs仍未配置；TURN启用配置保持，未改生产coturn或配额。日志 `.codex-audit/{build-clean,smoke-clean,smoke-ubuntu,deploy,https-canary,identity-card-enabled,public-catalog}-0.1.22.log`。
 
 01:22:35官方GitHub API再次核验最新正式release/tag仍v121/727afb1ad6902176e2ec55254154b900c489a998。旧binary不兼容新群owner/外部伙伴状态，不能盲目降级；账户原地恢复拒绝当前密码凭据差异，空目录灾备须另核对快照后改密/停用/撤权。旧生产、手机原生未动，账户安全客户端入口及跨账户实际应用操作尚未验收。
+
+
+## 0.1.23 实际部署（2026-11-03 01:38）
+
+干净源码 `67b6ea09e293a5726f540dd55c768d4979cd10b0` 已精确同步GitHub。同SHA99文件发布包在macOS/Ubuntu完成所有发布与完整冷恢复，新增外部真人创建跨主人计划、恢复后重新登录并按chat→owner领取/交付/继续到done，公共响应不泄露内部授权证明。目录 `/opt/olume-cloud/releases/0.1.23-67b6ea09e`，release.json SHA256 `05dce9a45a792eee80da3002304e8500fed3149f8f888a1b0a222a21a5f7f726`，sourceDirty=false；没有模型调用。
+
+固定helper停服→冷备create/verify `cold-20261102T173809Z-99e5c12fb7b74a1d9281c0074eab36b0`（8文件6069B）→activate-cloud→active/running。healthz、既有22公网PKCE/密码/刷新/退出/WSS/设备移除、1MiB媒体、SharedTask/CSP、changes.head、安全接口空证明拒绝及会话不变、RS256名片/HS256登录、匿名目录V6/V5/ETag/当前客户端LKG均通过。临时设备/媒体清理，没有公网创建演练群、修改初始密码或执行全部退出；共享计划写行为证据来自同SHA隔离发布进程。
+
+TURN保持启用，模型/APNs未配置，手机原生及旧生产未动。旧binary不能直接加载新的外部创建者/步骤证明，恢复须结合完整账户分桶及快照后的改密/撤权核对；不盲目降级。日志 `.codex-audit/{build-clean,smoke-clean,smoke-ubuntu,deploy,https-canary,identity-card-enabled,public-catalog}-0.1.23.log`。仍不声明groupDiscussionParity或原生跨账户完整可用。
