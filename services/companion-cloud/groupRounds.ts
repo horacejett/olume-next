@@ -66,6 +66,12 @@ export function createGroupRounds({
 }: RoundDependencies) {
   const active = (e: Execution) =>
     !e.plan_id && (e.status === "queued" || e.status === "running");
+  function availableBot(o: Owner, r: GroupRoom, id: string) {
+    const actor = bot(o, r, id);
+    return (
+      actor.kind === "bot" && !actor.disabled && Boolean(actor.homeDeviceId)
+    );
+  }
   function changed(o: Owner, r: GroupRoom, e: Execution) {
     e.updated_at = new Date(now()).toISOString();
     notice(o, r, "execution.changed", e.id, {
@@ -124,9 +130,7 @@ export function createGroupRounds({
       return (
         !round.stoppedBotIds?.includes(id) &&
         member.state === "joined" &&
-        bot(o, r, id).kind === "bot" &&
-        !bot(o, r, id).disabled &&
-        bot(o, r, id).homeDeviceId &&
+        availableBot(o, r, id) &&
         mode(o, r, source.authorId, id) !== null &&
         !r.executions.some(
           (e) =>
@@ -200,10 +204,7 @@ export function createGroupRounds({
     );
     const bots = joined.filter(
       (id) =>
-        bot(o, r, id).kind === "bot" &&
-        !bot(o, r, id).disabled &&
-        bot(o, r, id).homeDeviceId &&
-        mode(o, r, source.authorId, id) !== null,
+        availableBot(o, r, id) && mode(o, r, source.authorId, id) !== null,
     );
     requireValue(
       !mentions.some(

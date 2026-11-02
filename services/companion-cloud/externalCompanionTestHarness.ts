@@ -1,7 +1,6 @@
 import { expect } from "vitest";
 import { randomUUID } from "node:crypto";
-import { guestFixture, guestPost } from "./guestTestHarness.ts";
-import { harness } from "./testHarness.ts";
+import type { harness } from "./testHarness.ts";
 import type { Execution } from "./state.ts";
 type H = Awaited<ReturnType<typeof harness>>;
 export async function externalBot(h: H, token = "two:a") {
