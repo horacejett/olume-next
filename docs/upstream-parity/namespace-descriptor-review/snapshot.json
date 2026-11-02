@@ -1,0 +1,308 @@
+{
+  "capturedAt": "2026-11-02T21:04:09.590729+00:00",
+  "sourceDirectory": "/Users/horacejett/Documents/OLume-next-worktrees/feature-parity",
+  "sourceCommit": "46689aac7cecb6f089503acc2831a4e0f9745352",
+  "sourceParent": "97e9d32f8c6e59f1bf300a6bb64064932dd15da3",
+  "archiveOmissionsRestoredFromGit": [
+    "apps/mobile/scripts/release-lib.mjs"
+  ],
+  "fullManifestSha256": "9440e7f4cb0ef6da42559da776b0fab80a206a49a198a6e33fe737cbf8b07d39",
+  "fullFileCount": 15716,
+  "files": [
+    {
+      "path": "LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "bytes": 11358
+    },
+    {
+      "path": "NOTICE",
+      "sha256": "77ad73b2535cd4011ed8b509aa51d7c745ae5a6f411370d8f94337562c03cd97",
+      "bytes": 282
+    },
+    {
+      "path": "apps/desktop/help-knowledge/skills.md",
+      "sha256": "30687ff482acc944d8567a9f0c3865fa0d9df79b4758ba24683f7461abba3b64",
+      "bytes": 11663
+    },
+    {
+      "path": "apps/desktop/package.json",
+      "sha256": "e0a099f5d1138924b0f7c7f062ccd405c423ddeda78c3982ad7acb04364999d4",
+      "bytes": 9751
+    },
+    {
+      "path": "apps/desktop/src/main/__tests__/serverApiClient.test.ts",
+      "sha256": "add8534aff9204d6578cc0e49fc1bb9456bf86ddd004ebf88a66c936c28f08a3",
+      "bytes": 20287
+    },
+    {
+      "path": "apps/desktop/src/main/__tests__/sharedGlobalSkills.test.ts",
+      "sha256": "4850e134d27e6b92346af994bc15e5cbda0640e4c1943e0fbab34ec050253a28",
+      "bytes": 30709
+    },
+    {
+      "path": "apps/desktop/src/main/appSessionState.ts",
+      "sha256": "28636cecfb1a02aa6f9fc97c03d9320aab5bdd8180a9a041e582740b3e59dc6a",
+      "bytes": 8818
+    },
+    {
+      "path": "apps/desktop/src/main/bootstrap-electron.ts",
+      "sha256": "7d78601d6363e7f8bead416ae45850dcd7dd931284aba0307c8e6de39408668a",
+      "bytes": 484636
+    },
+    {
+      "path": "apps/desktop/src/main/learn-host/__tests__/skillsIndex.test.ts",
+      "sha256": "6664c25677b7c905d521c62a4ebf855a350fef0bcb7d0abf3a978ffae0dcfbde",
+      "bytes": 10596
+    },
+    {
+      "path": "apps/desktop/src/main/learn-host/skillsIndex.ts",
+      "sha256": "7f4e722fe82cc896a3ebb17632d33f5e769f1e1d13d5a918bc422dbaa5392057",
+      "bytes": 6892
+    },
+    {
+      "path": "apps/desktop/src/main/maker-host/__tests__/built-in-skills.test.ts",
+      "sha256": "d24f7e12e55739a1f6ae1e51d722e10796f6128c9e4f4fe5afe2fe1cc30a1cd7",
+      "bytes": 50631
+    },
+    {
+      "path": "apps/desktop/src/main/maker-host/built-in-skill-activation.ts",
+      "sha256": "190a19426026a0df8e534782033eea0c9375e823aa121d8179421242e348d844",
+      "bytes": 2399
+    },
+    {
+      "path": "apps/desktop/src/main/maker-host/built-in-skills.ts",
+      "sha256": "cacdc8db08eba45e79eec4ab9d61fe23071ebd00edea35f4c4cbbca03c4bcc89",
+      "bytes": 47684
+    },
+    {
+      "path": "apps/desktop/src/main/maker-host/shared-global-skills.ts",
+      "sha256": "ccdc300b948cc5f2c43ed69f9547b03fcf62872927fa1d9e1b763a389094abd1",
+      "bytes": 23014
+    },
+    {
+      "path": "apps/desktop/src/main/maker-ipc/__tests__/agentSkillListIpcBoundary.test.ts",
+      "sha256": "d21bd42188727ca7570299c1a750bcc6af9b88f6c3a69634ebfc25babdc93697",
+      "bytes": 2125
+    },
+    {
+      "path": "apps/desktop/src/main/maker-ipc/helpKnowledge.generated.ts",
+      "sha256": "8cde08bc554a0e91001b8cac3db70e6a98ffeb1ad406e3e196c808ea823c6a4b",
+      "bytes": 79499
+    },
+    {
+      "path": "apps/desktop/src/main/maker-ipc/register.ts",
+      "sha256": "f7b29315cdc8facaf158be2251b205cbfcef8f3dddde76a5833602e2b36a5aad",
+      "bytes": 1207563
+    },
+    {
+      "path": "apps/desktop/src/main/serverApiClient.ts",
+      "sha256": "25da24fdfcd0a7f358647770e41d7fa7e42d4828d5180249e2a7ecbb5c33b9e6",
+      "bytes": 9972
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/__tests__/activationPreferences.test.ts",
+      "sha256": "65717ca59c07bec2a582bcab63a50f148dcbe12b9c005cc99b22fce13f41cf9d",
+      "bytes": 18270
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/__tests__/allowedProjectRoots.test.ts",
+      "sha256": "ee22f1093ea263ea8d916a6f45b6079a8fc78d9e2964a459d9719cd89afb7706",
+      "bytes": 723
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/__tests__/customizationScanClient.test.ts",
+      "sha256": "c1b33f8e16dda2a4fbcdde794d0d57a217c8886ed48a0f6cecba1cc1ca4ab2d0",
+      "bytes": 7769
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/__tests__/customizationScanHost.test.ts",
+      "sha256": "d143ffa4a099c74f7fb987bd680070aeec35344a92d63a7f1afc6e577dcd5fe1",
+      "bytes": 3311
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/__tests__/installService.test.ts",
+      "sha256": "56061de6f78c454703b8323a905ca113171ded5d069a8335534b76c9a6db36e7",
+      "bytes": 124470
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/__tests__/localSkillTarget.test.ts",
+      "sha256": "3826b69d3ad35b4adf55d6b8e00c945098a6da22b8bfd57e33092424569089c8",
+      "bytes": 7998
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/__tests__/registerIpcUsage.test.ts",
+      "sha256": "4978948a258a50f137ff5020142f2605d05ede992450c6acd0266c4114a5a0d3",
+      "bytes": 64559
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/__tests__/scanIsolation.test.ts",
+      "sha256": "360234b08e3896d93c56f75645c8d50c06f0c74402b033a4c94b960785938990",
+      "bytes": 2139
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/__tests__/scanner.test.ts",
+      "sha256": "d8573c5d01bca52a47da1ba4d5a4cee008ac6965ffbd1362f068699f141053a9",
+      "bytes": 48450
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/activationPreferences.ts",
+      "sha256": "f2f18a822a47408e7c3e89d908ee0e2d09964135082b8923e224f27b605df6ec",
+      "bytes": 8844
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/allowedProjectRoots.ts",
+      "sha256": "d4004f049dce46e290e51c218b2014ee9ed9ee6e3601d67e86c556d20c8a8148",
+      "bytes": 1421
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/installService.ts",
+      "sha256": "13f8b0fc4c4fe4ede40bb866d883b23d266fcf1f7581d3c3c6c4fc03f8ebc664",
+      "bytes": 56289
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/localSkillTarget.ts",
+      "sha256": "e7681204b59e521638b0ec9a95c8d138479270982a622209784e50e3c46f3e25",
+      "bytes": 4573
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/packageIgnore.ts",
+      "sha256": "f44fb0cd768bbe1b09b6e937997504a4f6d56c9eae8d9ccc5599d3bb9c1c07b3",
+      "bytes": 2009
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/publishReceipts.ts",
+      "sha256": "45b8a5a102381c86f0186d386c4a8420443713869e96c4caa469e2c0dc2823d4",
+      "bytes": 4287
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/publishService.ts",
+      "sha256": "78f0e330a83b6501688c9e2a4aac00d1551eb140dc9762baea1d477f084caef2",
+      "bytes": 35545
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/registerIpc.ts",
+      "sha256": "a1ac542c8b382999920f95079c4f73d8d64b0bd1da00303d062bb8a6a1f4dc38",
+      "bytes": 56146
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/scanner.ts",
+      "sha256": "d1b3044be4ea8adbbc8c6d2db0a71f28bcf82b49c7bf1e45d59277d92f9424c9",
+      "bytes": 30365
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/skillListProjection.ts",
+      "sha256": "7a7b44c71ae81acb90a05cf50dbc8d62dfefc9e3b35265c331fdac15076cec9a",
+      "bytes": 13995
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/skillPathPolicy.ts",
+      "sha256": "f8c976de4fd64c977ec8edd4c140c8e78c0975c654612d22c07c92d77c73004f",
+      "bytes": 2245
+    },
+    {
+      "path": "apps/desktop/src/main/skillhub/skillScanGrants.ts",
+      "sha256": "f004ffd23edf180050fb01644c340e221d93feec4a5a13be0ed611746f2bad71",
+      "bytes": 5143
+    },
+    {
+      "path": "apps/desktop/src/main/usage/__tests__/organizationQuotaApi.test.ts",
+      "sha256": "ce124605fdc2cf291e387155d832ed1e496f9ec9f303ab808f93324a1af59150",
+      "bytes": 1900
+    },
+    {
+      "path": "apps/desktop/src/main/usage/organizationAccountUsage.ts",
+      "sha256": "262b9eba31580ed36ca0f21c91afaab2659dc9fb3c54ab917a9505371da81706",
+      "bytes": 1779
+    },
+    {
+      "path": "apps/desktop/tsconfig.json",
+      "sha256": "afcd2f82ef6596e8e1492239fbf82d63c277530ba8df6410ffb2027c77aaf8be",
+      "bytes": 474
+    },
+    {
+      "path": "apps/desktop/vitest.config.ts",
+      "sha256": "bfa6bf12dbdcf2de5824b016bfe52bcca29df27a89649736e4a55dca3a4925b1",
+      "bytes": 6073
+    },
+    {
+      "path": "docs/upstream-parity/2026-11-02-client.md",
+      "sha256": "73248737e3d16da5c16f2450794b2bb0fb34d6a3496afc71ac6a5d88f9fb2034",
+      "bytes": 296363
+    },
+    {
+      "path": "packages/maker-core/package.json",
+      "sha256": "4966451ee9c12570d3742b9133270a855de5a16c78f5e67a3d4d8597c4442467",
+      "bytes": 1510
+    },
+    {
+      "path": "packages/maker-core/src/agents/claude-code/customization-scanner.test.ts",
+      "sha256": "60579efb2c89168e8eb5d248b08ae1ec25308bfa56825acc096024935b8eb8fe",
+      "bytes": 4434
+    },
+    {
+      "path": "packages/maker-core/src/agents/pi/__tests__/customization-scanner.test.ts",
+      "sha256": "95875e3810cae5120be3dbce4b78a28111e22a60e5c79373bedb2b76f9f00735",
+      "bytes": 14061
+    },
+    {
+      "path": "packages/maker-core/src/agents/pi/__tests__/project-resource-cli.test.ts",
+      "sha256": "2590a86d0fd5a1375c37d84ed9669090ef0f016c8ab06ee959cd66deb4189967",
+      "bytes": 10062
+    },
+    {
+      "path": "packages/maker-core/src/agents/pi/customization-scanner.ts",
+      "sha256": "8b459b139357c1670c7601bd2e462080a852c1e8bda4538ceeee7ad00b0f4405",
+      "bytes": 4929
+    },
+    {
+      "path": "packages/maker-core/src/agents/pi/project-resource-cli.ts",
+      "sha256": "fdfe7c48bb4d875ea6e6ad118f6ca1ee32696df50134f321731f586031435b30",
+      "bytes": 9400
+    },
+    {
+      "path": "packages/maker-core/src/agents/shared/customization-isolation.test.ts",
+      "sha256": "e5f5543f34e5b059f46bd231229efc89fd343573b2e04a4faea2873253e7c930",
+      "bytes": 2068
+    },
+    {
+      "path": "packages/maker-core/src/agents/shared/customization-scanner.test.ts",
+      "sha256": "85d2876772579f83e4df526913d60c2d0c3e63b01f11ddf25315502e136657d7",
+      "bytes": 5378
+    },
+    {
+      "path": "packages/maker-core/src/agents/shared/customization-scanner.ts",
+      "sha256": "63f8c58961c2ab4e285af4e53e08519411c0b38029a95992d01adad91f2d00b2",
+      "bytes": 9246
+    },
+    {
+      "path": "packages/maker-core/src/agents/shared/palette-scanner.test.ts",
+      "sha256": "0e9bb05e7aa311e8e96dd5732efef4b116021762b3c591613c005226093a92a8",
+      "bytes": 6606
+    },
+    {
+      "path": "packages/maker-core/src/agents/shared/palette-scanner.ts",
+      "sha256": "0680f41cdc0d924e0d0c745f4f3b2886a00ff98690adfcf432d1ece9dddc7c58",
+      "bytes": 11786
+    },
+    {
+      "path": "packages/maker-core/src/agents/shared/remote-skill-scanner.test.ts",
+      "sha256": "1d9ed9e1155bd865016b57e3706efeae1f8fa031b0c3603e5b5525267e033ffe",
+      "bytes": 6041
+    },
+    {
+      "path": "packages/maker-core/src/agents/shared/remote-skill-scanner.ts",
+      "sha256": "f4dc55e72af2503a35b2187e649fb52b3e9446c3fce1264637e8e3216f4b4e25",
+      "bytes": 8111
+    },
+    {
+      "path": "packages/maker-core/src/agents/shared/skill-scan-limits.ts",
+      "sha256": "fe8ebcb184395c180610d24800e6d3f0a9e31cb0656dd51cb7ed626c1691cc92",
+      "bytes": 843
+    },
+    {
+      "path": "packages/maker-core/tsconfig.json",
+      "sha256": "862ce584c175ce7f1a905b3cf7fc3c681035c3cbca6e17673a6717b719419f1c",
+      "bytes": 384
+    }
+  ]
+}

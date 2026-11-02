@@ -1,0 +1,232 @@
+{
+  "candidate": "46689aac7cecb6f089503acc2831a4e0f9745352",
+  "parent": "97e9d32f8c6e59f1bf300a6bb64064932dd15da3",
+  "upstream": {
+    "repository": "https://github.com/makecindy/cindy",
+    "tag": "v0.1.121",
+    "commit": "727afb1ad6902176e2ec55254154b900c489a998",
+    "license": "Apache-2.0",
+    "licenseBlob": "d645695673349e3947e8e5ae42332d0ac3164cd7"
+  },
+  "runtime": {
+    "node": "22.22.3",
+    "vitest": "3.2.7",
+    "typescript": "5.9.3"
+  },
+  "snapshotRoot": "/Users/horacejett/Documents/OLume-cloud-worktrees/account/.codex-audit/namespace-descriptor-review-2026-11-03/candidate/snapshot",
+  "summary": {
+    "passed": 436,
+    "skipped": 0,
+    "independentNewCases": 3,
+    "originalProjectRootCases": 1,
+    "newBlockingFindings": 0,
+    "desktopTypecheck": "passed",
+    "coreTypecheck": "passed"
+  },
+  "integrity": {
+    "scopedFileCount": 59,
+    "sourceComparisonFiles": 33,
+    "exactUpstreamFiles": 18,
+    "fullSourceFileCount": 15716,
+    "fullManifestSha256": "9440e7f4cb0ef6da42559da776b0fab80a206a49a198a6e33fe737cbf8b07d39",
+    "independentTestSha256": "9d09ab08d864db2a8a8e0395d7e6e2649aedc5967fee3e7cba46785649ecd01a",
+    "preparationSyntaxAndIdempotentRunExitCode": 0,
+    "sourceComparisonVerificationExitCode": 0
+  },
+  "runs": [
+    {
+      "log": ".codex-audit/namespace-descriptor-review-2026-11-03/candidate/desktop-related.log",
+      "cwd": "apps/desktop",
+      "command": [
+        "/Users/horacejett/.cache/olume-next-tools/node-v22.22.3-darwin-arm64/bin/node",
+        "../../node_modules/vitest/vitest.mjs",
+        "run",
+        "--config",
+        "audit.vitest.config.ts",
+        "src/main/__tests__/serverApiClient.test.ts",
+        "src/main/__tests__/sharedGlobalSkills.test.ts",
+        "src/main/learn-host/__tests__/skillsIndex.test.ts",
+        "src/main/skillhub/__tests__/activationPreferences.test.ts",
+        "src/main/skillhub/__tests__/localSkillTarget.test.ts",
+        "src/main/skillhub/__tests__/scanner.test.ts",
+        "src/main/skillhub/__tests__/installService.test.ts",
+        "src/main/maker-host/__tests__/built-in-skills.test.ts",
+        "src/main/usage/__tests__/organizationQuotaApi.test.ts",
+        "src/main/skillhub/__tests__/scanIsolation.test.ts",
+        "src/main/skillhub/__tests__/customizationScanHost.test.ts",
+        "src/main/skillhub/__tests__/customizationScanClient.test.ts",
+        "src/main/skillhub/__tests__/registerIpcUsage.test.ts",
+        "src/main/maker-ipc/__tests__/agentSkillListIpcBoundary.test.ts"
+      ],
+      "exitCode": 0,
+      "logBytes": 1768,
+      "logSha256": "4ddcf940422dfa1d1f8ac342593e8863ad41c7d4a76ec0472b2ab7e2337aeaec",
+      "passed": 381,
+      "testFiles": 14,
+      "skipped": 0,
+      "countedInFinalTotal": true
+    },
+    {
+      "log": ".codex-audit/namespace-descriptor-review-2026-11-03/candidate/core-related.log",
+      "cwd": "packages/maker-core",
+      "command": [
+        "/Users/horacejett/.cache/olume-next-tools/node-v22.22.3-darwin-arm64/bin/node",
+        "../../node_modules/vitest/vitest.mjs",
+        "run",
+        "--config",
+        "audit.vitest.config.ts",
+        "src/agents/shared/customization-scanner.test.ts",
+        "src/agents/shared/palette-scanner.test.ts",
+        "src/agents/shared/remote-skill-scanner.test.ts",
+        "src/agents/pi/__tests__/customization-scanner.test.ts",
+        "src/agents/pi/__tests__/project-resource-cli.test.ts",
+        "src/agents/claude-code/customization-scanner.test.ts",
+        "src/agents/shared/customization-isolation.test.ts"
+      ],
+      "exitCode": 1,
+      "logBytes": 1950,
+      "logSha256": "1935a919d1dc94da537b6b077d044a7eede8824694bf01b3e7c24ec75eb92cb7",
+      "note": "审查配置误引用不存在的 ./vitest.config，启动阶段失败、未执行测试；仅修正审查配置后复跑。"
+    },
+    {
+      "log": ".codex-audit/namespace-descriptor-review-2026-11-03/candidate/core-related-final.log",
+      "cwd": "packages/maker-core",
+      "command": [
+        "/Users/horacejett/.cache/olume-next-tools/node-v22.22.3-darwin-arm64/bin/node",
+        "../../node_modules/vitest/vitest.mjs",
+        "run",
+        "--config",
+        "audit.vitest.config.ts",
+        "src/agents/shared/customization-scanner.test.ts",
+        "src/agents/shared/palette-scanner.test.ts",
+        "src/agents/shared/remote-skill-scanner.test.ts",
+        "src/agents/pi/__tests__/customization-scanner.test.ts",
+        "src/agents/pi/__tests__/project-resource-cli.test.ts",
+        "src/agents/claude-code/customization-scanner.test.ts",
+        "src/agents/shared/customization-isolation.test.ts"
+      ],
+      "exitCode": 0,
+      "logBytes": 837,
+      "logSha256": "9ac0327e65c2947fe66ec6f14d110b165422e13558c714cbe7e7559d97fb684f",
+      "passed": 51,
+      "testFiles": 7,
+      "skipped": 0,
+      "countedInFinalTotal": true
+    },
+    {
+      "log": ".codex-audit/namespace-descriptor-review-2026-11-03/candidate/independent.log",
+      "cwd": "apps/desktop",
+      "command": [
+        "/Users/horacejett/.cache/olume-next-tools/node-v22.22.3-darwin-arm64/bin/node",
+        "../../node_modules/vitest/vitest.mjs",
+        "run",
+        "--config",
+        "audit.vitest.config.ts",
+        "src/main/skillhub/__tests__/auditNamespaceDescriptor.test.ts"
+      ],
+      "exitCode": 0,
+      "logBytes": 430,
+      "logSha256": "a4a87562f818a071022ccc19f5bbd2f252cbb0a0d2841b1e9b6f9e579a33a335",
+      "passed": 3,
+      "testFiles": 1,
+      "skipped": 0,
+      "countedInFinalTotal": false,
+      "note": "三个独立行为首次通过；与最终组合运行重叠，不重复计数。"
+    },
+    {
+      "log": ".codex-audit/namespace-descriptor-review-2026-11-03/candidate/independent-final.log",
+      "cwd": "apps/desktop",
+      "command": [
+        "/Users/horacejett/.cache/olume-next-tools/node-v22.22.3-darwin-arm64/bin/node",
+        "../../node_modules/vitest/vitest.mjs",
+        "run",
+        "--config",
+        "audit.vitest.config.ts",
+        "src/main/skillhub/__tests__/auditNamespaceDescriptor.test.ts",
+        "src/main/skillhub/__tests__/allowedProjectRoots.test.ts"
+      ],
+      "exitCode": 0,
+      "logBytes": 516,
+      "logSha256": "3d4d7ad33d9adf0d0595ac149a8a9b66f66ac47d2892bbbdef5ec99f7189988b",
+      "passed": 4,
+      "testFiles": 2,
+      "skipped": 0,
+      "countedInFinalTotal": true,
+      "note": "格式化后的同字节独立测试三项，加原 allowedProjectRoots 一项。"
+    },
+    {
+      "log": ".codex-audit/namespace-descriptor-review-2026-11-03/candidate/desktop-typecheck.log",
+      "cwd": "apps/desktop",
+      "command": [
+        "/Users/horacejett/.cache/olume-next-tools/node-v22.22.3-darwin-arm64/bin/node",
+        "../../node_modules/typescript/bin/tsc",
+        "--noEmit",
+        "--allowImportingTsExtensions",
+        "-p",
+        "tsconfig.json"
+      ],
+      "exitCode": 0,
+      "logBytes": 0,
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "note": "首次原源码类型检查通过，早于独立文件生成。",
+      "environment": {
+        "NODE_OPTIONS": "--max-old-space-size=12288"
+      }
+    },
+    {
+      "log": ".codex-audit/namespace-descriptor-review-2026-11-03/candidate/desktop-typecheck-final.log",
+      "cwd": "apps/desktop",
+      "command": [
+        "/Users/horacejett/.cache/olume-next-tools/node-v22.22.3-darwin-arm64/bin/node",
+        "../../node_modules/typescript/bin/tsc",
+        "--noEmit",
+        "--allowImportingTsExtensions",
+        "-p",
+        "tsconfig.json"
+      ],
+      "exitCode": null,
+      "logBytes": 0,
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "note": "包含独立文件的早前复跑日志为空，但恢复时原会话已关闭；不单凭空日志计算最终类型检查通过，另存 confirmed 运行。",
+      "environment": {
+        "NODE_OPTIONS": "--max-old-space-size=12288"
+      }
+    },
+    {
+      "log": ".codex-audit/namespace-descriptor-review-2026-11-03/candidate/core-typecheck.log",
+      "cwd": "packages/maker-core",
+      "command": [
+        "/Users/horacejett/.cache/olume-next-tools/node-v22.22.3-darwin-arm64/bin/node",
+        "../../node_modules/typescript/bin/tsc",
+        "--noEmit"
+      ],
+      "exitCode": 0,
+      "logBytes": 0,
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "log": ".codex-audit/namespace-descriptor-review-2026-11-03/candidate/desktop-typecheck-confirmed.log",
+      "cwd": "apps/desktop",
+      "command": [
+        "/Users/horacejett/.cache/olume-next-tools/node-v22.22.3-darwin-arm64/bin/node",
+        "../../node_modules/typescript/bin/tsc",
+        "--noEmit",
+        "--allowImportingTsExtensions",
+        "-p",
+        "tsconfig.json"
+      ],
+      "environment": {
+        "NODE_OPTIONS": "--max-old-space-size=12288"
+      },
+      "exitCode": 0,
+      "logBytes": 0,
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "note": "恢复后补跑并显式记录成功退出码，包含独立测试文件；本次作为最终桌面类型检查依据。"
+    }
+  ],
+  "limitations": [
+    "测试使用隔离源码、合成文件和替代外部边界，不访问真实用户配置或生产数据。",
+    "未启动 Electron；Windows/Linux 原生、真实 SSH 和打包未实测。",
+    "未重复客户端 47 的 HTTP、Chromium 或打包矩阵。"
+  ]
+}
