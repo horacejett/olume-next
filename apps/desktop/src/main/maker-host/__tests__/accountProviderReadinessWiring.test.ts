@@ -265,6 +265,12 @@ describe('account provider readiness wiring', () => {
     expect(closeDb).toBeGreaterThan(sweep);
   });
 
+  it('清理账号运行态时清空模型偏好镜像及未确认思考意图', () => {
+    const reset = makerHostSource.slice(makerHostSource.indexOf('export function resetMaker(): void'));
+    expect(reset.indexOf('clearProviderModelMemoryCache();')).toBeLessThan(reset.indexOf('_maker = null;'));
+    expect(reset).toContain('clearProviderModelMemoryCache();');
+  });
+
   it('refuses Subagent control for a run owned by another live instance', () => {
     // stop / steer / follow_up all fall through to the same control write, so
     // gating once between the resume early-return and that write covers all

@@ -630,7 +630,7 @@ describe('sendToSession ordering', () => {
     // Protect the SET_MODEL wire argument order. Other preload APIs (including
     // voice preferences) also accept `selection` and are outside this contract.
     const preloadSetModel = extractBetween(preloadSource, '    setModel: (', '    switchSessionAgent: (');
-    expect(preloadSetModel).toContain("selection?: { effort: string | null; fastMode: boolean | 'ultrafast' },");
+    expect(preloadSetModel).toContain("selection?: { effort: string | null; fastMode: boolean | 'ultrafast'; thinking?: boolean },");
     expectOrder(
       preloadSetModel,
       'expectedAgentSwitchRevision,',

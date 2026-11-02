@@ -170,7 +170,7 @@ import { buildPiVisionBridgeEnv } from '../vision-bridge/pi-vision-bridge-env.js
 import { captureCodexLocalAuthPolicy, resolveVisionBackendRoute, setVisionGatewayKeyReader } from './provider-route.js';
 import { resolveSessionCcDebugFile, trackSessionCcDebugFile } from '../logger.js';
 import { resetProviderModelAutoRefreshCooldowns } from './provider-model-auto-refresh.js';
-import { getThinkingEnabledFromMemory } from './newMakerDefaultsCache.js';
+import { clearProviderModelMemoryCache, getThinkingEnabledFromMemory } from './newMakerDefaultsCache.js';
 import { registerUsagePricing, clearUsagePricing } from './model-usage-pricing.js';
 import { getSessionFastMode } from './session-effort-store.js';
 import { createSshDaemonTransport } from './codex-remote-transport.js';
@@ -3310,6 +3310,7 @@ export async function preflightBotRuntimeResources(
  * 重置 Maker 单例（切账号 / 测试用）。
  */
 export function resetMaker(): void {
+  clearProviderModelMemoryCache();
   // A disconnected remote handle may reject detach without emitting closed.
   // Retire its Desktop input/turn observers before dropping the owning Maker;
   // otherwise a relogin inherits the old dispatch-busy and abort boundaries.

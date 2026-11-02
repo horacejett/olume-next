@@ -276,7 +276,12 @@ export function App() {
   // 启动推一次 + 变化增量推,fire-and-forget;无控制者订阅时 main 端转发近似 no-op。
   useEffect(() => {
     const sync = () => {
-      window.electronAPI.syncProviderModelMemory(snapshotForSeed());
+      const owner = getDataOwnerGeneration();
+      const snapshot = snapshotForSeed(owner.dataOwnerId);
+      if (!snapshot) return;
+      window.electronAPI.syncProviderModelMemory(snapshot, {
+        dataOwnerId: owner.dataOwnerId, ownerGeneration: owner.generation,
+      });
       syncNewMakerPrefs();
     };
     sync();
