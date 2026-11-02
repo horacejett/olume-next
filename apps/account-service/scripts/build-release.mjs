@@ -36,7 +36,10 @@ export async function buildRelease(destination, { cloud = false } = {}) {
     entryPoints: {
       server: "apps/account-service/src/server.ts",
       "operations-cli": "apps/account-service/src/operations-cli.ts",
-      ...(cloud ? { "cloud-server": "services/server.ts", "identity-keys-cli": "services/device-link/identity-keys/cli.ts" } : {}),
+      ...(cloud ? {
+        "cloud-server": "services/server.ts", "identity-keys-cli": "services/device-link/identity-keys/cli.ts",
+        "market-review-cli": "services/plugin-market/review-cli.ts",
+      } : {}),
     },
     outdir: source,
     outExtension: { ".js": ".mjs" },
@@ -64,7 +67,14 @@ export async function buildRelease(destination, { cloud = false } = {}) {
   });
   if (cloud) {
     await cp(path.join(repository, "deploy"), path.join(output, "deploy"), { recursive: true });
-    await cp(path.join(repository, "scripts/full-backup.mjs"), path.join(output, "full-backup.mjs"));
+    // 冷备内含同版市场状态/对象校验器；独立产物无需运行时TS或仓库node_modules。
+    const backup = await build({
+      absWorkingDir: repository, entryPoints: ["scripts/full-backup.mjs"],
+      outfile: path.join(output, "full-backup.mjs"), bundle: true, platform: "node", format: "esm",
+      target: "node22", metafile: true, legalComments: "eof", logLevel: "silent",
+      banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
+    });
+    Object.assign(result.metafile.inputs, backup.metafile.inputs);
   }
   await cp(
     path.join(service, ".env.example"),
@@ -120,6 +130,8 @@ export async function buildRelease(destination, { cloud = false } = {}) {
   );
   if (cloud) await writeFile(path.join(output, "identity-keys.mjs"),
     'import "./apps/account-service/src/identity-keys-cli.mjs";\n');
+  if (cloud) await writeFile(path.join(output, "market-review.mjs"),
+    'import "./apps/account-service/src/market-review-cli.mjs";\n');
   const files = {};
   async function hashTree(directory) {
     // 源工作树可能允许同组写入；发布物统一为运行用户可读、非拥有者不可写。

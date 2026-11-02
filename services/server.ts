@@ -8,6 +8,7 @@ async function main(): Promise<void> {
     config,
     // 统一发布入口显式开放单任务协作；鉴权、范围和恢复撤销由宿主统一处理。
     sharedTasks: true,
+    pluginMarket: true,
     turnConfigurationFile: process.env.OLUME_TURN_CONFIG_FILE,
     pushConfigurationFile: process.env.OLUME_PUSH_CONFIG_FILE,
     gateway: createNewApiAdapter({

@@ -13,13 +13,16 @@ const FORMAT = 'olume-cloud-cold-backup-v1';
 const MANIFEST_AAD = Buffer.from(FORMAT + ':manifest');
 const MAX_MANIFEST = 16 * 1024 * 1024;
 const MAX_BYTES = 64 * 1024 ** 3;
-const LOCKS = ['service.lock', 'companions/.writer.lock', 'companions/objects/.writer.lock'];
+const LOCKS = ['service.lock', 'companions/.writer.lock', 'companions/objects/.writer.lock', 'plugin-market/.writer.lock'];
 const EXTERNAL_CONFIGS = [
   { env: 'OLUME_MODEL_CATALOG_FILE', name: 'model-catalog.json' },
   { env: 'OLUME_TURN_CONFIG_FILE', name: 'turn-issuer.json' },
   { env: 'OLUME_PUSH_CONFIG_FILE', name: 'push.json' },
 ];
 const LAYOUT = ['device-link', 'companions', 'companions/objects', 'companions/objects/bytes'];
+/** @param {string} name */
+const transient = (name) => LOCKS.includes(name) || name === 'plugin-market/review.sock' ||
+  (name.startsWith('plugin-market/') && name.endsWith('.tmp'));
 /** @typedef {{path: string, size: number, sha256: string}} Entry */
 /** @typedef {{format: string, id: string, createdAt: string, release: {version: string, sourceCommit: string}, directories: string[], files: Entry[]}} Manifest */
 /** @typedef {{path: string, file: string, stamp: string}} Source */
@@ -200,14 +203,14 @@ function validateManifest(raw) {
   requireValue(names.size === directories.length && names.has('config') && names.has('data'), 'INVALID_MANIFEST');
   for (const name of names) requireValue(
     (name === 'config' || name === 'data' || names.has(path.posix.dirname(name))) &&
-    !LOCKS.some((lock) => name === 'data/' + lock), 'INVALID_MANIFEST');
+    !transient(String(name).slice(5)), 'INVALID_MANIFEST');
   const directoryNames = new Set(names);
   let size = 0;
   for (const rawEntry of value.files) {
     const entry = record(rawEntry);
     requireValue(typeof entry.path === 'string' && safeRelative(entry.path) && !names.has(entry.path) &&
       (entry.path.startsWith('data/') || ['config/account.env', ...EXTERNAL_CONFIGS.map((file) => 'config/' + file.name)].includes(entry.path)) &&
-      !LOCKS.some((lock) => entry.path === 'data/' + lock) &&
+      !transient(String(entry.path).slice(5)) &&
       Number.isSafeInteger(entry.size) && Number(entry.size) >= 0 &&
       typeof entry.sha256 === 'string' && /^[a-f\d]{64}$/.test(entry.sha256), 'INVALID_MANIFEST');
     requireValue(directoryNames.has(path.posix.dirname(entry.path)), 'INVALID_MANIFEST');
@@ -226,7 +229,7 @@ async function scanData(root) {
   async function walk(directory, relative) {
     for (const name of (await fs.readdir(directory)).sort()) {
       const rel = relative ? relative + '/' + name : name;
-      if (LOCKS.includes(rel)) continue;
+      if (transient(rel)) continue;
       const file = path.join(directory, name); const stat = await fs.lstat(file);
       requireValue(stat.dev === device, 'CROSS_DEVICE_SOURCE');
       requireValue(!stat.isSymbolicLink() && safeRelative(rel), 'SYMLINK_OR_PATH_REJECTED');
@@ -250,6 +253,11 @@ async function lockSource(root) {
   try {
     for (const name of LOCKS) {
       const lock = path.join(root, name);
+      // 兼容尚未使用市场的旧卷；存在目录时仍须取得真实独占锁。
+      if (name === 'plugin-market/.writer.lock') {
+        try { await fs.lstat(path.dirname(lock)); }
+        catch (error) { if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') continue; throw error; }
+      }
       requireValue(await fs.realpath(path.dirname(lock)) === path.dirname(lock), 'SYMLINK_REJECTED');
       const file = await fs.open(lock, 'wx', 0o600);
       owned.push(lock);
@@ -319,7 +327,28 @@ async function verifyBackup(backup, key, complete = true) {
     requireValue(Boolean(env[file.env]) === present, 'EXTERNAL_CONFIG_MISSING');
   }
   await checkObjectBytes(manifest, backup, key);
+  await checkMarketBytes(manifest, backup, key, env);
   return manifest;
+}
+
+/** @param {Manifest} manifest @param {string} backup @param {Buffer} key @param {NodeJS.ProcessEnv} env */
+async function checkMarketBytes(manifest, backup, key, env) {
+  const statePath = 'data/plugin-market/state.json';
+  if (!manifest.files.some((entry) => entry.path === statePath)) {
+    requireValue(!manifest.files.some((entry) => entry.path.startsWith('data/plugin-market/')), 'MARKET_STATE_MISSING');
+    return;
+  }
+  requireValue(env.OLUME_ACCOUNT_REGION === 'cn' || env.OLUME_ACCOUNT_REGION === 'global', 'INVALID_MARKET_REGION');
+  requireValue(typeof env.OLUME_ACCOUNT_PUBLIC_URL === 'string', 'INVALID_MARKET_AUTHORITY');
+  const snapshot = JSON.parse((await smallEntry(manifest, backup, key, statePath, 64 * 1024 * 1024)).toString());
+  // 发布构建将此模块一并打包；测试由Vitest加载源码，不在服务器解释TS。
+  const { validatePluginMarketBackupEntries } = await import('../services/plugin-market/backup.ts');
+  const files = new Map(manifest.files.map(entry => [entry.path, entry]));
+  validatePluginMarketBackupEntries(snapshot, { authority: env.OLUME_ACCOUNT_PUBLIC_URL, region: env.OLUME_ACCOUNT_REGION }, (operationId, kind) => {
+    const entry = files.get(`data/plugin-market/objects/${operationId}.${kind === 'package' ? 'cindy' : 'icon'}`);
+    // verifyBackup已经逐文件解密认证并计算实际摘要，不信任未经验证的manifest值。
+    return entry ? { sizeBytes: entry.size, sha256: entry.sha256 } : null;
+  });
 }
 
 /** @param {Manifest} manifest @param {string} backup @param {Buffer} key */

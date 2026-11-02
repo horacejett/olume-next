@@ -21,6 +21,8 @@ import { createNewApiAdapter } from '../apps/account-service/src/new-api.ts';
 import { digest } from '../apps/account-service/src/sessions.ts';
 import { CindyAuthClient } from '../packages/auth-client/src/index.ts';
 import { createCloudRuntime } from './runtime.ts';
+import { createServer } from 'node:http';
+import { preparePluginMarketRecovery, verifyPluginMarketRecovery } from './plugin-market/deployment-smoke.mjs';
 
 const execute = promisify(execFile);
 const repository = fileURLToPath(new URL('../', import.meta.url));
@@ -40,13 +42,13 @@ afterEach(async () => {
 });
 afterAll(async () => { if (releaseRoot) await fs.rm(releaseRoot, { recursive: true, force: true }); });
 
-async function serve(env: NodeJS.ProcessEnv) {
+async function serve(env: NodeJS.ProcessEnv, pluginMarket = false) {
   const config = readConfig(env);
-  const runtime = await createCloudRuntime({ config, drainTimeoutMs: 100, gateway: createNewApiAdapter({
+  const runtime = await createCloudRuntime({ config, pluginMarket, drainTimeoutMs: 100, gateway: createNewApiAdapter({
     baseUrl: config.gatewayUrl, region: config.region, tokenNamespace: config.tokenNamespace,
   }) });
   cleanups.push(() => runtime.close());
-  runtime.server.listen(0, '127.0.0.1');
+  runtime.server.listen(pluginMarket ? Number(new URL(config.publicUrl).port) : 0, '127.0.0.1');
   await once(runtime.server, 'listening');
   const address = runtime.server.address();
   if (!address || typeof address === 'string') throw new Error('合成监听失败');
@@ -81,8 +83,8 @@ async function serve(env: NodeJS.ProcessEnv) {
   return { runtime, http, request, login, base };
 }
 
-async function fixture() {
-  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'olume-cold-backup-')));
+async function fixture(pluginMarket = false) {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(pluginMarket ? '/tmp' : os.tmpdir(), 'olume-cold-backup-')));
   cleanups.push(() => fs.rm(root, { recursive: true, force: true }));
   const data = path.join(root, 'source');
   const config = path.join(root, 'account.env');
@@ -94,6 +96,15 @@ async function fixture() {
     OLUME_ACCOUNT_REGION: 'cn', OLUME_GATEWAY_MODE: 'disabled',
     OLUME_ACCOUNT_SIGNING_KEY: '11'.repeat(32), OLUME_ACCOUNT_STORAGE_KEY: '22'.repeat(32),
   };
+  if (pluginMarket) {
+    const reservation = createServer();
+    reservation.listen(0, '127.0.0.1');
+    await once(reservation, 'listening');
+    const address = reservation.address();
+    if (!address || typeof address === 'string') throw new Error('合成端口未就绪');
+    env.OLUME_ACCOUNT_PUBLIC_URL = `http://127.0.0.1:${address.port}`;
+    await new Promise<void>((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()));
+  }
   await fs.writeFile(config, Object.entries(env).map(([name, value]) => `${name}=${JSON.stringify(value)}`).join('\n'), { mode: 0o600 });
   await fs.writeFile(key, '33'.repeat(32) + '\n', { mode: 0o600 });
   await runBootstrapOperation(['bootstrap-account', config], Readable.from([JSON.stringify(credentials)]));
@@ -106,8 +117,49 @@ async function fixture() {
 }
 async function missing(filename: string) { await expect(fs.access(filename)).rejects.toMatchObject({ code: 'ENOENT' }); }
 async function sourceUnlocked(data: string) {
-  for (const name of ['service.lock', 'companions/.writer.lock', 'companions/objects/.writer.lock']) await missing(path.join(data, name));
+  for (const name of ['service.lock', 'companions/.writer.lock', 'companions/objects/.writer.lock', 'plugin-market/.writer.lock']) await missing(path.join(data, name));
 }
+
+test('完整冷备使用实际审核CLI保留市场回执和对象，排除临时socket，缺字节或市场锁时拒绝', async () => {
+  const f = await fixture(true);
+  const active = await serve(f.env, true);
+  const token = await active.login();
+  const saved = await preparePluginMarketRecovery({ fetch, request: active.request, origin: active.base,
+    token: token.accessToken, dataDir: path.join(f.data, 'plugin-market'), releaseDir: release });
+  await active.runtime.close();
+  await fs.writeFile(path.join(f.data, 'plugin-market/stale.tmp'), 'SYNTHETIC temporary');
+  await fs.writeFile(path.join(f.data, 'plugin-market/review.sock'), 'SYNTHETIC stale socket marker');
+  await f.create();
+  // 实际搬离仓库的bundle也能验证带市场的备份，不依赖服务器加载TypeScript源码。
+  const checked = await execute(process.execPath, [path.join(release, 'full-backup.mjs'), 'verify',
+    '--backup', f.backup, '--key-file', f.key], { timeout: 15000 });
+  expect(JSON.parse(checked.stdout)).toMatchObject({ status: 'ok' });
+  await f.restore();
+  for (const name of ['stale.tmp', 'review.sock', '.writer.lock'])
+    await missing(path.join(f.target, 'data/plugin-market', name));
+  const recoveredEnv = parseEnv(await fs.readFile(path.join(f.target, 'config/account.env'), 'utf8'));
+  const recovered = await serve(recoveredEnv, true);
+  expect((await recovered.request('/api/me', token.accessToken)).status).toBe(401);
+  const renewed = await recovered.login();
+  await verifyPluginMarketRecovery({ saved, fetch, request: recovered.request, origin: recovered.base,
+    token: renewed.accessToken });
+  await recovered.runtime.close();
+  const objectPath = path.join(f.data, 'plugin-market/objects', `${saved.operationId}.cindy`);
+  const bytes = await fs.readFile(objectPath);
+  await fs.rm(objectPath);
+  await expect(f.create(path.join(f.root, 'missing-market-object'))).rejects.toThrow('MARKET_BACKUP_OBJECT_MISSING');
+  await sourceUnlocked(f.data);
+  await fs.writeFile(objectPath, Buffer.alloc(bytes.length));
+  await expect(f.create(path.join(f.root, 'changed-market-object'))).rejects.toThrow('MARKET_BACKUP_OBJECT_MISMATCH');
+  await sourceUnlocked(f.data);
+  await fs.writeFile(objectPath, bytes);
+  const writerLock = path.join(f.data, 'plugin-market/.writer.lock');
+  await fs.writeFile(writerLock, 'SYNTHETIC other writer');
+  await expect(f.create(path.join(f.root, 'locked-market'))).rejects.toMatchObject({ code: 'EEXIST' });
+  expect(await fs.readFile(writerLock, 'utf8')).toBe('SYNTHETIC other writer');
+  await fs.rm(writerLock);
+  await sourceUnlocked(f.data);
+}, 20000);
 
 test('V5 全冷备恢复保留停用状态与密码，明确恢复后才允许新登录', async () => {
   const f = await fixture();

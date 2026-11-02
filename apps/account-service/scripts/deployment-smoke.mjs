@@ -15,6 +15,7 @@ import { prepareSharedTaskRecovery, verifySharedTaskRecovery } from "./deploymen
 import { prepareOwnershipRecovery, verifyOwnershipRecovery } from "./deployment-group-ownership-smoke.mjs";
 import { securityInitialPassword, prepareAccountSecurityRecovery, verifyAccountSecurityRecovery } from "./deployment-account-security-smoke.mjs";
 import { prepareSharedPlanRecovery, verifySharedPlanRecovery } from "./deployment-shared-plan-smoke.mjs";
+import { preparePluginMarketRecovery, verifyPluginMarketRecovery } from "../../../services/plugin-market/deployment-smoke.mjs";
 
 // 统一宿主复用同一套真实产物演练；额外核对业务模块使用账户颁发的身份。
 const cloud = process.argv.includes("--cloud");
@@ -37,7 +38,8 @@ const fetch = (url, init = {}) => {
   });
 };
 
-const temporary = await mkdtemp(path.join(os.tmpdir(), "olume-deployment-"));
+// Unix审核socket需要短路径；mkdtemp仍为每轮创建独立私有目录。
+const temporary = await mkdtemp(path.join(cloud && process.platform !== "win32" ? "/tmp" : os.tmpdir(), "olume-deployment-"));
 const isolatedHome = path.join(temporary, "home");
 await mkdir(isolatedHome);
 const release = suppliedRelease ?? path.join(temporary, "release");
@@ -670,6 +672,10 @@ try {
     const savedSharedPlan = await prepareSharedPlanRecovery({ fetch, origin, shared: savedSharedTask, secrets });
     step = "account-security-release-entry";
     const savedSecurity = await prepareAccountSecurityRecovery({ request, login, secrets });
+    step = "plugin-market-release-entry";
+    const marketOwner = await login("password", independentPassword);
+    const savedMarket = await preparePluginMarketRecovery({ fetch, request, origin,
+      token: marketOwner.accessToken, dataDir: path.join(data, "plugin-market"), releaseDir: release, secrets });
     await stop(running);
     step = "full-cold-backup-restore";
     const key = randomBytes(32).toString("hex");
@@ -710,6 +716,10 @@ try {
     step = "group-cold-recovery";
     const recoveredLogin = await login("password", independentPassword);
     assert.equal(recoveredLogin.membership.id, first.membership.id);
+    step = "plugin-market-cold-recovery";
+    await verifyPluginMarketRecovery({ saved: savedMarket, fetch, request, origin,
+      token: recoveredLogin.accessToken, secrets });
+    step = "group-cold-recovery";
     const groupRestored = await (await request(`/v1/conversations/${cloudArtifacts.groupId}/snapshot`, recoveredLogin.accessToken)).json();
     assert.equal(groupRestored.room.kind, "group");
     const recoveredMembers = await (await request(`/v1/conversations/${cloudArtifacts.groupId}/members`, recoveredLogin.accessToken)).json();
@@ -795,6 +805,7 @@ try {
         "backup-restore",
         "active-shutdown",
         "redaction",
+        ...(cloud ? ["plugin-market-upload-review-list-download-and-cold-recovery"] : []),
         ...(cloud ? ["cloud-identity", "public-registry-v6-and-v5", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "group-member-profile-and-avatar-recovery", "group-ownership-external-bot-and-cold-recovery", "shared-plan-authority-and-cold-recovery", "account-password-session-and-cold-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
       ],
     }),

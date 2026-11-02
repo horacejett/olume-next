@@ -1,6 +1,6 @@
 {
   "name": "olume-cloud",
-  "version": "0.1.24",
+  "version": "0.1.25",
   "private": true,
   "type": "module",
   "description": "OLUME 独立云服务",
@@ -30,11 +30,15 @@
   },
   "dependencies": {
     "ws": "8.21.1",
-    "jose": "6.2.3"
+    "jose": "6.2.3",
+    "jszip": "3.10.2",
+    "gray-matter": "4.0.3",
+    "zod": "4.3.6"
   },
   "pnpm": {
     "overrides": {
-      "zod": "4.3.6"
+      "zod": "4.3.6",
+      "gray-matter>js-yaml": "3.15.2"
     },
     "patchedDependencies": {
       "rollup@4.62.2": "dependency-patches/rollup@4.62.2.patch"

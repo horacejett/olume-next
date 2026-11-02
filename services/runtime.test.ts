@@ -19,8 +19,10 @@ const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
 async function fixture(directory?: string, trustLoopbackProxy = false, turnConfigurationFile?: string,
-  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint'> = {}) {
-  const root = directory ?? await mkdtemp(path.join(os.tmpdir(), 'olume-cloud-integration-'));
+  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket'> = {}) {
+  // macOS 的临时目录可能超过 Unix socket 的路径上限；仅市场用例使用私有短目录。
+  const temporary = push.pluginMarket && process.platform !== 'win32' ? '/tmp' : os.tmpdir();
+  const root = directory ?? await mkdtemp(path.join(temporary, 'olume-cloud-integration-'));
   if (!directory) cleanup.push(() => rm(root, { recursive: true, force: true }));
   const env = {
     OLUME_ACCOUNT_PUBLIC_URL: 'http://127.0.0.1:8787',
@@ -109,6 +111,22 @@ test('投稿入口可匿名发现真实登录issuer，转发头不能改写主�
   expect(head.status).toBe(200);
   expect(await head.text()).toBe('');
   expect((await f.http(route, { method: 'POST' })).status).toBe(401);
+});
+
+test('统一市场入口使用真实会员身份并跟随会话撤销，关闭时清理审核socket和市场锁', async () => {
+  const f = await fixture(undefined, false, undefined, { pluginMarket: true });
+  const route = '/api/plugin-contributions/preflight?ghostId=runtime-plugin&version=1.0.0';
+  expect((await f.request(route, '')).status).toBe(401);
+  const pair = await f.login('alice', 'market-desktop');
+  const response = await f.request(route, pair.accessToken);
+  expect(response.status).toBe(200);
+  expect((await response.json()).subject).toEqual({ authority: f.config.publicUrl, membershipId: pair.membership.id });
+  expect((await f.request('/api/auth/logout', pair.accessToken, {})).status).toBe(200);
+  expect((await f.request(route, pair.accessToken)).status).toBe(401);
+  await access(path.join(f.root, 'plugin-market/review.sock'));
+  await f.runtime.close();
+  for (const file of ['service.lock', 'plugin-market/.writer.lock', 'plugin-market/review.sock'])
+    await expect(access(path.join(f.root, file))).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 test('真实账户停用恢复和服务重启后，旧群邀请不复活，新邀请仍可明确接受', async () => {

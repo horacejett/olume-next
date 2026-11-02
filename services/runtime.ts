@@ -14,6 +14,7 @@ import { readTurnConfiguration } from './device-link/turn.ts';
 import { readPushConfiguration } from './device-link/apns.ts';
 import { createCompanionCloud } from './companion-cloud/index.ts';
 import { createPublicModelCatalog } from './model-catalog/index.ts';
+import { createPluginMarket } from './plugin-market/index.ts';
 
 export interface CloudRuntimeOptions {
   config: ReturnType<typeof readConfig>;
@@ -21,6 +22,8 @@ export interface CloudRuntimeOptions {
   identityCards?: IdentityCardKey;
   /** 共享任务独立能力；默认关闭，不随keyring或环境配置自动启用。 */
   sharedTasks?: boolean;
+  /** 个人社区市场与本机审核；统一发布入口显式启用，不授予组织发证能力。 */
+  pluginMarket?: boolean;
   gateway: GatewayAdapter;
   /** 由宿主显式提供的仓库外文件；缺省不启用 TURN。 */
   turnConfigurationFile?: string;
@@ -33,13 +36,14 @@ export interface CloudRuntimeOptions {
 }
 
 /** 同一实例锁、身份库与监听端口；模块保持自己的合同和存储边界。 */
-export async function createCloudRuntime({ config, gateway, identityCards, sharedTasks, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
+export async function createCloudRuntime({ config, gateway, identityCards, sharedTasks, pluginMarket, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
   const turn = readTurnConfiguration(turnConfigurationFile);
   const push = readPushConfiguration(pushConfigurationFile);
   const account = openFileStore(config.dataDirectory, config.storageKey, config);
   let keyring: IdentityKeyring | undefined;
   let deviceLink: ReturnType<typeof createDeviceLinkService> | undefined;
   let companions: ReturnType<typeof createCompanionCloud> | undefined;
+  let market: ReturnType<typeof createPluginMarket> | undefined;
   try {
     const sessions = createSessions({ ...config, store: account.store, issuer: config.publicUrl });
     const authenticate = createCloudAuthenticate(sessions);
@@ -97,6 +101,16 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
       },
     });
     const modules = [deviceLink, companions];
+    if (pluginMarket) {
+      market = createPluginMarket({
+        dataDir: path.join(config.dataDirectory, 'plugin-market'), region: config.region,
+        authority: config.publicUrl, publicBaseUrl: config.publicUrl,
+        authenticate, readAccountProfile: createCloudReadAccountProfile(sessions),
+        readSubject: principal => sessions.readIdentityCardProfile(principal).subject,
+        allowLoopbackHttp: new URL(config.publicUrl).protocol === 'http:',
+      });
+      await market.startReviewControl();
+    }
     const modelCatalog = createPublicModelCatalog();
     const shutdown = new AbortController();
     const upgradeSockets = new Set<Duplex>();
@@ -108,7 +122,8 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
       extendedBodyTimeout: {
         milliseconds: 300_000,
         matches: (request) => request.method === 'PUT' &&
-          (request.url ?? '').startsWith('/api/device-link/relay/blob/'),
+          ((request.url ?? '').startsWith('/api/device-link/relay/blob/') ||
+            (Boolean(market) && ['/api/plugin-uploads', '/dev-local/member-upload'].includes((request.url ?? '').split('?')[0]))),
       },
       handle: createAccountService({ ...config, store: account.store, gateway, identityCards: cards }),
       async beforeHandle(request, response) {
@@ -118,6 +133,7 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
           return true;
         }
         if (modelCatalog.handleHttp(request, response)) return true;
+        if (market && await market.handle(request, response)) return true;
         for (const module of modules) if (await module.handleHttp(request, response)) return true;
         return false;
       },
@@ -151,7 +167,7 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
         }, drainTimeoutMs);
         timeout.unref();
         try {
-          const results = await Promise.allSettled([...modules.map((module) => module.close()), httpClosed]);
+          const results = await Promise.allSettled([...modules.map((module) => module.close()), market?.close(), httpClosed]);
           if (results.some((result) => result.status === 'rejected')) throw new Error('云服务关闭未完成');
         } finally {
           clearTimeout(timeout);
@@ -166,7 +182,7 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
     }
     return { server, close };
   } catch (error) {
-    await Promise.allSettled([deviceLink?.close(), companions?.close()]);
+    await Promise.allSettled([deviceLink?.close(), companions?.close(), market?.close()]);
     keyring?.close();
     account.close();
     throw error;
