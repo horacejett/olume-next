@@ -4,6 +4,7 @@ import {
   asrProfiles,
   type AsrProviderId,
   type SpeechConfig,
+  type SpeechOptions,
   SpeechError,
   requireSpeech,
 } from "./config.ts";
@@ -29,6 +30,7 @@ export class SpeechSessions {
     readonly config: SpeechConfig,
     private readonly authenticate: CloudAuthenticate,
     private readonly now: () => number,
+    private readonly authorizePrincipal?: SpeechOptions["authorize"],
   ) {}
 
   async identity(token: string): Promise<CloudPrincipal> {
@@ -44,6 +46,12 @@ export class SpeechSessions {
       401,
       "UNAUTHORIZED",
     );
+    if (this.authorizePrincipal) {
+      // 业务准入在可信身份与区域校验后执行，禁止将拒绝混成登录失效。
+      const allowed = await this.authorizePrincipal(structuredClone(principal));
+      requireSpeech(allowed === true, 403, "FORBIDDEN");
+      requireSpeech(principal.expiresAt > this.now(), 401, "UNAUTHORIZED");
+    }
     return principal;
   }
   async allocate(input: Record<string, unknown>, token: string) {

@@ -1,4 +1,4 @@
-import type { CloudAuthenticate } from "../cloud-contract.ts";
+import type { CloudAuthenticate, CloudPrincipal } from "../cloud-contract.ts";
 
 /** 协议元数据改编自 makecindy/cindy v0.1.121 的 voiceInputAsrProfiles.ts。
  * Copyright XD Inc. / Apache-2.0；详见 upstream/SOURCE.md。
@@ -58,6 +58,7 @@ export interface SpeechOptions {
   authenticate: CloudAuthenticate;
   config?: SpeechConfig;
   now?: () => number;
+  authorize?: (principal: CloudPrincipal) => boolean | Promise<boolean>;
 }
 
 export class SpeechError extends Error {
