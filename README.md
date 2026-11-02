@@ -1,12 +1,12 @@
 # OLUME
 
-每轮版本开发先核验最新上游正式版并直接整合可复用源码/测试，实质冲突单独评估。当前已核验v0.1.121、已整合仍为v0.1.115；四专项持续补齐云能力，新阿里云部署已获授权，等待连接资料。完整状态与完成条件见 [持续云对齐](docs/olume/CONTINUOUS-CLOUD-PARITY.md)。
+每轮版本开发先核验最新上游正式版并直接整合可复用源码/测试，实质冲突单独评估。完整基线仍为v0.1.115，设备协议及自建中转桌面链路已部分引入v0.1.121，整应用升级尚未完成。新阿里云 `c.olume.cn` 已部署独立账户/设备/伙伴宿主。完整状态与完成条件见 [持续云对齐](docs/olume/CONTINUOUS-CLOUD-PARITY.md)。
 
-当前优先补齐自有云能力。服务端独立维护在 [codex/olume-cloud](https://github.com/horacejett/olume-next/tree/codex/olume-cloud)，分开版本、依赖、构建和发布；0.1.2已接入账户、设备中继和伙伴文本统一服务，相关类型/174项和独立Node产物smoke通过，客户端同步完成本轮遗漏品牌修复。附件/头像对象、手机授权/实际远控及其余云能力仍有缺口；准备新服务器部署，当前未上线。详见 [本轮交接](docs/olume/CLOUD-DEVELOPMENT-2026-10-31.md)。
+服务端独立维护在 [codex/olume-cloud](https://github.com/horacejett/olume-next/tree/codex/olume-cloud)，分开版本、依赖、构建和发布。新机0.1.5以olume用户运行，Linux发布包、HTTPS独立账户与WSS设备撤销已验证；模型网关明确未配置，8443独立证书中转未初始化。源码0.1.6继续补可信代理限流与媒体Range。手机真实入口、TURN、群聊和其余云能力仍待完成，旧生产保持隔离。
 
 下一代 OLUME AI 工作台。以成熟的本地 Agent、伙伴（Bot）、技能、工具和自动化能力为基础，统一接入 OLUME 品牌与账户服务。
 
-桌面 0.0.15 已补齐登录/加载页、原生菜单、设备版本展示及内置模型服务图标，并补入首次安装所需内核目录；保留已安装内核和原更新仲裁。完成类型、定向行为和 Chromium 组件检查；正式安装包与手机远控仍待实机验收。见 [客户端实施记录](docs/olume/iterations/formal-client-fixes.md)。
+桌面 0.0.17 已引入上游自建中转设置、IPC、主人配对/证书、安全存储、REST/WS路由和随包CLI；保留OLUME身份、空端点能力边界与TapDB禁用。合入后桌面类型及103项定向回归通过。源码/Chromium证据与未验证项见 [v121客户端映射](docs/upstream-parity/2026-11-02-client.md)；正式安装包与手机远控仍待实机验收。
 
 后续合并 Cindy 更新时，以其能力与源码实现为默认方案，连同测试直接整合；仅在与 OLUME 自有功能、数据兼容或既定原则发生实质冲突时，评估影响并由维护者决定处理方式。规则与执行步骤见 [AGENTS](AGENTS.md) 和 [上游升级流程](docs/olume/iterations/release-readiness.md#7-u01-可重复上游升级流程)。
 
