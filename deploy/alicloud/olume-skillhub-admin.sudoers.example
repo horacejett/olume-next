@@ -1,0 +1,11 @@
+# SkillHub 独立六项委派；不替换现有 market/account/backup 规则。
+Cmnd_Alias OLUME_SKILLHUB_READ = /usr/local/libexec/olume-skillhub-admin pending, \
+    /usr/local/libexec/olume-skillhub-admin inspect, \
+    /usr/local/libexec/olume-skillhub-admin pending-visibility, \
+    /usr/local/libexec/olume-skillhub-admin inspect-visibility
+Cmnd_Alias OLUME_SKILLHUB_WRITE = /usr/local/libexec/olume-skillhub-admin review, \
+    /usr/local/libexec/olume-skillhub-admin review-visibility
+Defaults!OLUME_SKILLHUB_READ env_reset, secure_path="/usr/bin:/bin", !log_input, !log_stdin
+Defaults!OLUME_SKILLHUB_WRITE env_reset, secure_path="/usr/bin:/bin", !log_input, !log_stdin
+olume-admin ALL=(olume) NOPASSWD: NOSETENV: NOLOG_INPUT: OLUME_SKILLHUB_READ, OLUME_SKILLHUB_WRITE
+# 无 root 身份、任意路径、通用解释器、restore、服务启停或用户自报 actor。

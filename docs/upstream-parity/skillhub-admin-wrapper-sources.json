@@ -1,0 +1,56 @@
+{
+  "license": "Apache-2.0",
+  "skillHubCommit": "af4c2071c8f0ce964be457b74ccc0b5077da1533",
+  "files": [
+    {
+      "commit": "bb8fb7687423de5296d946600f62239e11fb0dce",
+      "path": "deploy/alicloud/olume-market-admin.py",
+      "sha256": "43197e85ea09a60fc3489953b1749ae64121324aae3da964e2ccf0c54c9943c1"
+    },
+    {
+      "commit": "bb8fb7687423de5296d946600f62239e11fb0dce",
+      "path": "deploy/alicloud/olume-market-admin.sudoers.example",
+      "sha256": "c7e073ecf76c269595690a6501858cb61598d06bcc025f8685d03113ec824f3e"
+    },
+    {
+      "commit": "bb8fb7687423de5296d946600f62239e11fb0dce",
+      "path": "deploy/alicloud/prepare-market-admin-install.py",
+      "sha256": "62c1a2e12badcd5995ae612395caa9f00a46687d9a545cfa9c8fdd0b12585289"
+    },
+    {
+      "commit": "bb8fb7687423de5296d946600f62239e11fb0dce",
+      "path": "deploy/alicloud/test_olume_market_admin.py",
+      "sha256": "d0210828b4c3c479c3ba7ec489aaef351238dc26e7611ac7fbe3c7be11d70bfd"
+    },
+    {
+      "commit": "bb8fb7687423de5296d946600f62239e11fb0dce",
+      "path": "docs/upstream-parity/market-root-review/installer-smoke.py",
+      "sha256": "ac13db7ba8597ca337688ec9a6615e8b0badbc507a07bb140aedf970893f9d80"
+    },
+    {
+      "commit": "af4c2071c8f0ce964be457b74ccc0b5077da1533",
+      "path": "services/skillhub-cloud/review-control.ts",
+      "sha256": "e5666bf1a01acf4d829960ae96d5840ebd3b452257bd2ef61cbef1b82241cfee"
+    },
+    {
+      "commit": "af4c2071c8f0ce964be457b74ccc0b5077da1533",
+      "path": "services/skillhub-cloud/review-cli.ts",
+      "sha256": "3127746bff62b2ce08634c1e1ebc4ba9b8bcf93eb50fcdabcabb72ed16755acf"
+    },
+    {
+      "commit": "af4c2071c8f0ce964be457b74ccc0b5077da1533",
+      "path": "services/skillhub-cloud/review.ts",
+      "sha256": "66b229b7eac66e93106033363154cb378d8ce2ee78e606b6b5d02547e8e142e4"
+    },
+    {
+      "commit": "af4c2071c8f0ce964be457b74ccc0b5077da1533",
+      "path": "services/skillhub-cloud/management.ts",
+      "sha256": "bea1435bd4c201643d542688635e6e2e05fb522a653c7a913c6592a6b471e806"
+    },
+    {
+      "commit": "af4c2071c8f0ce964be457b74ccc0b5077da1533",
+      "path": "services/skillhub-cloud/state.ts",
+      "sha256": "cca2ecc21c935c206293ccfdc04ead16dadc5f7cd169e6b6ad1a0c338621609c"
+    }
+  ]
+}
