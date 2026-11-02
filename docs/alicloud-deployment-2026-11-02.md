@@ -1,6 +1,6 @@
 # 新阿里云部署执行记录
 
-**最新部署：0.1.12 @d7e39c4147965efdbe354c67c35b6eb02e3d3e49。** 同SHA macOS/Ubuntu发布演练、升级前V5冷备及公网HTTPS/WSS/媒体均通过。固定运维/备份已验证且宽sudo已撤销。新机专用安全组已生效；TURN认证分配/释放通过但UDP发送20接收0，ICE关闭，修复仍待限定安装与复验；下文时间记录不互相替代。
+**最新部署：0.1.13 @fd6e5e210182bb9b6dbcf858797b7e95c9ec8eb0。** 同SHA macOS/Ubuntu发布演练、升级前V5冷备及公网HTTPS/WSS/媒体均通过。固定运维/备份已验证且宽sudo已撤销。新机专用安全组已生效；TURN认证分配/释放通过但UDP发送20接收0，ICE关闭，修复仍待限定安装与复验；下文时间记录不互相替代。
 
 用户授权自主部署，明确这是全新 Ubuntu，正式访问统一使用 `c.olume.cn`，不直接使用 root。2026-11-02 DNS 核对指向用户提供的 `120.76.219.42`；IP 仅作首次身份与解析核验，不写入客户端服务地址。
 
@@ -155,3 +155,11 @@ clean `d7e39c4147965efdbe354c67c35b6eb02e3d3e49` 精确同步GitHub；同一发�
 公网HTTPS/PKCE/密码/refresh/logout、WSS设备移除撤销、1MiB媒体PUT/Range/HEAD/DELETE复验通过，临时device/media清理。邀请双账户和停用恢复证据来自同源码HTTP集成与Linux发布演练，没有在真实身份下创建测试群，未做Electron/手机验收。
 
 22:18使用新增脱敏诊断再次短时开启ICE并领取新凭据，实际UDP结果为exit0、sent20、received0、lost20、dropped0、认证Allocate3、释放ACK3。失败后固定helper关闭ICE，私密临时文件删除。源码表明同一server的public/private映射会把peer转回本机10.0.0.30；当前UID规则拒绝10/8，候选修复须仅允许精确本机地址与UDP relay池互通。尚未安装，不能写成已证实修复；公网外部peer端口池还须另验。旧业务无变动。
+
+## 22:37 0.1.13 消息反应与引用实际部署
+
+clean `fd6e5e210182bb9b6dbcf858797b7e95c9ec8eb0` 已精确同步GitHub；同一产物先后在macOS与Ubuntu完成全发布smoke，覆盖反应、引用、邀请、分工卡的完整冷恢复。固定入口stop→冷备create/verify→activate-cloud→status成功，实际路径 `/opt/olume-cloud/releases/0.1.13-fd6e5e210`，服务active/running，由olume运行。升级前V5档案 `cold-20261102T143733Z-6e3eed44372047c1baa14fa4743d01d3`，6文件2676字节。
+
+公网HTTPS/PKCE/密码/资料/refresh/logout、网关明确503、WSS设备移除撤销、1MiB媒体PUT/Range/HEAD/DELETE复验通过，临时device/media已清理。新反应/引用的功能证据来自同SHA合成HTTP与Linux发布演练；没有真实群或手机/Electron验收。普通群消息取消旧轮次与v121排队尚有差异，不据本批声明完整群讨论。
+
+TURN防火墙安装脚本已上传并核验固定SHA，等待管理员控制台执行；尚未收到安装完成，不重新开启ICE。跨账户分享/JWKS、Thread/附件水位及客户端候选仍分别推进，未借部署包替代这些验收。
