@@ -420,17 +420,24 @@ test("Given 只点名真人或空闲群 When 持续领取 Then 不扩大接收�
   expect((await stat(filename)).mtimeMs).toBe(modified);
 });
 
-test("Given 延期恢复、取消与归档 When 超时派发或读历史 Then 取消不复活且归档保留已读", async () => {
-  const h = await harness();
+test.each([false, true])("Given 单发言=%s 的延期请求 When 取消后重启超时领取 Then 不复活且归档保留已读", async (groupSingleSpeaker) => {
+  const h = await harness(undefined, { groupSingleSpeaker });
+  expect((await h.call("/me")).data).toMatchObject({ capabilities: { groupCancelPlanning: 1 } });
   const { room, bots } = await group(h);
   const cancelled = await send(h, room, { deferExecution: true });
-  await h.call(
+  expect((await h.call(
     `/conversations/${room}/messages/${cancelled.id}/cancel-planning`,
     "POST",
     { operationId: "cancel" },
-  );
+    bots[0],
+  )).status).toBe(403);
+  expect((await h.call(
+    `/conversations/${room}/messages/${cancelled.id}/cancel-planning`,
+    "POST",
+    { operationId: "cancel" },
+  )).status).toBe(200);
   await h.close();
-  const restored = await harness(h.root);
+  const restored = await harness(h.root, { groupSingleSpeaker });
   restored.advance(121000);
   expect(await claim(restored, bots[0]!)).toBeNull();
   const deferred = await send(restored, room, { deferExecution: true });

@@ -15,6 +15,7 @@ import { prepareSharedTaskRecovery, verifySharedTaskRecovery } from "./deploymen
 import { prepareOwnershipRecovery, verifyOwnershipRecovery } from "./deployment-group-ownership-smoke.mjs";
 import { securityInitialPassword, prepareAccountSecurityRecovery, verifyAccountSecurityRecovery } from "./deployment-account-security-smoke.mjs";
 import { prepareSharedPlanRecovery, verifySharedPlanRecovery } from "./deployment-shared-plan-smoke.mjs";
+import { prepareSkillHubRecovery, verifySkillHubRecovery } from "./deployment-skillhub-smoke.mjs";
 import { preparePluginMarketRecovery, verifyPluginMarketRecovery } from "../../../services/plugin-market/deployment-smoke.mjs";
 
 // 统一宿主复用同一套真实产物演练；额外核对业务模块使用账户颁发的身份。
@@ -686,6 +687,9 @@ try {
     await verifyBrokerDisabled(request, marketOwner.accessToken);
     const savedMarket = await preparePluginMarketRecovery({ fetch, request, origin,
       token: marketOwner.accessToken, dataDir: path.join(data, "plugin-market"), releaseDir: release, secrets });
+    step = "skillhub-release-entry";
+    const savedSkills = await prepareSkillHubRecovery({ fetch, request, origin, token: marketOwner.accessToken,
+      dataDir: path.join(data, "skillhub"), releaseDir: release, secrets });
     await stop(running);
     step = "full-cold-backup-restore";
     const key = randomBytes(32).toString("hex");
@@ -730,6 +734,8 @@ try {
     step = "plugin-market-cold-recovery";
     await verifyPluginMarketRecovery({ saved: savedMarket, fetch, request, origin,
       token: recoveredLogin.accessToken, secrets });
+    step = "skillhub-cold-recovery";
+    await verifySkillHubRecovery({ saved: savedSkills, fetch, request, origin, token: recoveredLogin.accessToken, secrets });
     step = "group-cold-recovery";
     const groupRestored = await (await request(`/v1/conversations/${cloudArtifacts.groupId}/snapshot`, recoveredLogin.accessToken)).json();
     assert.equal(groupRestored.room.kind, "group");
@@ -816,7 +822,7 @@ try {
         "backup-restore",
         "active-shutdown",
         "redaction",
-        ...(cloud ? ["plugin-market-upload-review-list-download-and-cold-recovery", "oauth-broker-disabled-after-cold-recovery"] : []),
+        ...(cloud ? ["plugin-market-upload-review-list-download-and-cold-recovery", "oauth-broker-disabled-after-cold-recovery", "skillhub-publish-review-download-and-cold-recovery"] : []),
         ...(cloud ? ["cloud-identity", "public-registry-v6-and-v5", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "group-member-profile-and-avatar-recovery", "group-ownership-external-bot-and-cold-recovery", "shared-plan-authority-and-cold-recovery", "account-password-session-and-cold-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
       ],
     }),

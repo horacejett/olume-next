@@ -24,6 +24,7 @@ import { createCloudRuntime } from './runtime.ts';
 import { createServer } from 'node:http';
 import { preparePluginMarketRecovery, verifyPluginMarketRecovery } from './plugin-market/deployment-smoke.mjs';
 import { createMarketModel } from './plugin-market/model.ts';
+import { prepareSkillHubRecovery, verifySkillHubRecovery } from '../apps/account-service/scripts/deployment-skillhub-smoke.mjs';
 
 const execute = promisify(execFile);
 const repository = fileURLToPath(new URL('../', import.meta.url));
@@ -43,13 +44,13 @@ afterEach(async () => {
 });
 afterAll(async () => { if (releaseRoot) await fs.rm(releaseRoot, { recursive: true, force: true }); });
 
-async function serve(env: NodeJS.ProcessEnv, pluginMarket = false) {
+async function serve(env: NodeJS.ProcessEnv, pluginMarket = false, skillHub = false) {
   const config = readConfig(env);
-  const runtime = await createCloudRuntime({ config, pluginMarket, drainTimeoutMs: 100, gateway: createNewApiAdapter({
+  const runtime = await createCloudRuntime({ config, pluginMarket, skillHub, drainTimeoutMs: 100, gateway: createNewApiAdapter({
     baseUrl: config.gatewayUrl, region: config.region, tokenNamespace: config.tokenNamespace,
   }) });
   cleanups.push(() => runtime.close());
-  runtime.server.listen(pluginMarket ? Number(new URL(config.publicUrl).port) : 0, '127.0.0.1');
+  runtime.server.listen(pluginMarket || skillHub ? Number(new URL(config.publicUrl).port) : 0, '127.0.0.1');
   await once(runtime.server, 'listening');
   const address = runtime.server.address();
   if (!address || typeof address === 'string') throw new Error('合成监听失败');
@@ -118,8 +119,51 @@ async function fixture(pluginMarket = false, publicUrl?: string) {
 }
 async function missing(filename: string) { await expect(fs.access(filename)).rejects.toMatchObject({ code: 'ENOENT' }); }
 async function sourceUnlocked(data: string) {
-  for (const name of ['service.lock', 'companions/.writer.lock', 'companions/objects/.writer.lock', 'plugin-market/.writer.lock']) await missing(path.join(data, name));
+  for (const name of ['service.lock', 'companions/.writer.lock', 'companions/objects/.writer.lock', 'plugin-market/.writer.lock', 'skillhub/.writer.lock']) await missing(path.join(data, name));
 }
+
+test('SkillHub 全冷备恢复批准版本和真实字节，拒绝缺对象、未知文件和活跃写锁', async () => {
+  const f = await fixture(true);
+  const active = await serve(f.env, false, true);
+  const token = await active.login();
+  const saved = await prepareSkillHubRecovery({ fetch, request: active.request, origin: active.base,
+    token: token.accessToken, dataDir: path.join(f.data, 'skillhub'), releaseDir: release });
+  await active.runtime.close();
+  const temporary = 'state.json.00000000-0000-0000-0000-000000000000.tmp';
+  await fs.writeFile(path.join(f.data, 'skillhub', temporary), 'SYNTHETIC temporary');
+  await fs.writeFile(path.join(f.data, 'skillhub/review.sock'), 'SYNTHETIC stale socket');
+  await f.create();
+  const checked = await execute(process.execPath, [path.join(release, 'full-backup.mjs'), 'verify',
+    '--backup', f.backup, '--key-file', f.key], { timeout: 15000 });
+  expect(JSON.parse(checked.stdout)).toMatchObject({ status: 'ok' });
+  await f.restore();
+  for (const name of [temporary, 'review.sock', '.writer.lock']) await missing(path.join(f.target, 'data/skillhub', name));
+  const recoveredEnv = parseEnv(await fs.readFile(path.join(f.target, 'config/account.env'), 'utf8'));
+  const recovered = await serve(recoveredEnv, false, true);
+  expect((await recovered.request('/api/me', token.accessToken)).status).toBe(401);
+  const renewed = await recovered.login();
+  await verifySkillHubRecovery({ saved, fetch, request: recovered.request, origin: recovered.base, token: renewed.accessToken });
+  await recovered.runtime.close();
+  const object = path.join(f.data, 'skillhub/objects', saved.uploadId + '.zip');
+  const bytes = await fs.readFile(object);
+  await fs.rm(object);
+  await expect(f.create(path.join(f.root, 'missing-skill-object'))).rejects.toThrow('SKILLHUB_BACKUP_OBJECT_MISSING');
+  await sourceUnlocked(f.data);
+  await fs.writeFile(object, Buffer.alloc(bytes.length));
+  await expect(f.create(path.join(f.root, 'bad-skill-object'))).rejects.toThrow('SKILLHUB_BACKUP_OBJECT_MISMATCH');
+  await sourceUnlocked(f.data);
+  await fs.writeFile(object, bytes);
+  const orphan = path.join(f.data, 'skillhub/objects/orphan.zip');
+  await fs.writeFile(orphan, bytes);
+  await expect(f.create(path.join(f.root, 'orphan-skill-object'))).rejects.toThrow('INVALID_SKILLHUB_BACKUP_PATHS');
+  await fs.rm(orphan);
+  const lock = path.join(f.data, 'skillhub/.writer.lock');
+  await fs.writeFile(lock, 'SYNTHETIC other writer');
+  await expect(f.create(path.join(f.root, 'locked-skillhub'))).rejects.toMatchObject({ code: 'EEXIST' });
+  expect(await fs.readFile(lock, 'utf8')).toBe('SYNTHETIC other writer');
+  await fs.rm(lock);
+  await sourceUnlocked(f.data);
+}, 25000);
 
 test('完整冷备使用实际审核CLI保留市场回执和对象，排除临时socket，缺字节或市场锁时拒绝', async () => {
   const f = await fixture(true);

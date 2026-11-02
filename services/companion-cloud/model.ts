@@ -2009,6 +2009,8 @@ export function createModel(
           directRoomClaim: true,
           conversationListStateVersion: 1,
           groupLifecycleVersion: 1,
+          // 取消挂起与单发言编排独立协商，不能用讨论能力代替。
+          groupCancelPlanning: 1,
           ...(media ? { groupMemberAvatar: 1 } : {}),
           ...(singleSpeaker ? { groupSingleSpeaker: 1 } : {}),
         },

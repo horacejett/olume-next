@@ -91,7 +91,7 @@ async function finish(
 test("Given 六位伙伴与单发言能力 When 顺序回答含 NO_REPLY Then 前五位自动、第六位人工继续且重启不续圈", async () => {
   const h = await harness(undefined, { groupSingleSpeaker: true });
   expect((await h.call("/me")).data).toMatchObject({
-    capabilities: { groupSingleSpeaker: 1 },
+    capabilities: { groupSingleSpeaker: 1, groupCancelPlanning: 1 },
   });
   expect((await h.call("/me")).data).not.toHaveProperty(
     "capabilities.groupDiscussionParity",

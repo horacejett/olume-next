@@ -137,6 +137,13 @@ export function createSessions(options: {
 
   return {
     isSessionActiveSync,
+    /** 当前会话绑定的最小会员身份；不向业务模块暴露账户正本。 */
+    readMembership(actor: CloudPrincipal): Pick<AccountRecord['membership'], 'id' | 'kind'> {
+      const state = store.read();
+      const session = requireActor(state, actor);
+      const membership = state.accounts[session.accountId].membership;
+      return { id: membership.id, kind: membership.kind };
+    },
     /** 仅会员公开字段；subject来自membership.id，绝不是内部ownerId或请求自报。 */
     readIdentityCardProfile(actor: CloudPrincipal): IdentityCardProfile {
       const state = store.read();

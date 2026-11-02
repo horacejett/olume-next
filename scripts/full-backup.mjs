@@ -13,16 +13,18 @@ const FORMAT = 'olume-cloud-cold-backup-v1';
 const MANIFEST_AAD = Buffer.from(FORMAT + ':manifest');
 const MAX_MANIFEST = 16 * 1024 * 1024;
 const MAX_BYTES = 64 * 1024 ** 3;
-const LOCKS = ['service.lock', 'companions/.writer.lock', 'companions/objects/.writer.lock', 'plugin-market/.writer.lock'];
+const LOCKS = ['service.lock', 'companions/.writer.lock', 'companions/objects/.writer.lock', 'plugin-market/.writer.lock', 'skillhub/.writer.lock'];
 const EXTERNAL_CONFIGS = [
   { env: 'OLUME_MODEL_CATALOG_FILE', name: 'model-catalog.json' },
   { env: 'OLUME_TURN_CONFIG_FILE', name: 'turn-issuer.json' },
   { env: 'OLUME_PUSH_CONFIG_FILE', name: 'push.json' },
 ];
 const LAYOUT = ['device-link', 'companions', 'companions/objects', 'companions/objects/bytes'];
+const skillUuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+const skillTransient = new RegExp(`^skillhub/(?:state\\.json\\.${skillUuid}\\.tmp|objects/${skillUuid}\\.tmp)$`);
 /** @param {string} name */
 const transient = (name) => LOCKS.includes(name) || name === 'plugin-market/review.sock' ||
-  (name.startsWith('plugin-market/') && name.endsWith('.tmp'));
+  (name.startsWith('plugin-market/') && name.endsWith('.tmp')) || name === 'skillhub/review.sock' || skillTransient.test(name);
 /** @typedef {{path: string, size: number, sha256: string}} Entry */
 /** @typedef {{format: string, id: string, createdAt: string, release: {version: string, sourceCommit: string}, directories: string[], files: Entry[]}} Manifest */
 /** @typedef {{path: string, file: string, stamp: string}} Source */
@@ -254,7 +256,7 @@ async function lockSource(root) {
     for (const name of LOCKS) {
       const lock = path.join(root, name);
       // 兼容尚未使用市场的旧卷；存在目录时仍须取得真实独占锁。
-      if (name === 'plugin-market/.writer.lock') {
+      if (name === 'plugin-market/.writer.lock' || name === 'skillhub/.writer.lock') {
         try { await fs.lstat(path.dirname(lock)); }
         catch (error) { if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') continue; throw error; }
       }
@@ -328,7 +330,31 @@ async function verifyBackup(backup, key, complete = true) {
   }
   await checkObjectBytes(manifest, backup, key);
   await checkMarketBytes(manifest, backup, key, env);
+  await checkSkillHubBytes(manifest, backup, key, env);
   return manifest;
+}
+
+/** @param {Manifest} manifest @param {string} backup @param {Buffer} key @param {NodeJS.ProcessEnv} env */
+async function checkSkillHubBytes(manifest, backup, key, env) {
+  const prefix = 'data/skillhub/';
+  const paths = manifest.files.filter(entry => entry.path.startsWith(prefix)).map(entry => entry.path.slice(prefix.length));
+  if (!paths.includes('state.json')) {
+    requireValue(paths.length === 0, 'SKILLHUB_STATE_MISSING');
+    return;
+  }
+  requireValue(env.OLUME_ACCOUNT_REGION === 'cn' || env.OLUME_ACCOUNT_REGION === 'global', 'INVALID_SKILLHUB_REGION');
+  requireValue(typeof env.OLUME_ACCOUNT_PUBLIC_URL === 'string', 'INVALID_SKILLHUB_AUTHORITY');
+  const { serviceUrl } = await import('../apps/account-service/src/config.ts');
+  const { validateSkillHubBackupInventory, validateSkillHubBackup } = await import('../services/skillhub-cloud/backup.ts');
+  const identity = { authority: serviceUrl(env.OLUME_ACCOUNT_PUBLIC_URL, 'OLUME_ACCOUNT_PUBLIC_URL'), region: env.OLUME_ACCOUNT_REGION };
+  const snapshot = JSON.parse((await smallEntry(manifest, backup, key, prefix + 'state.json', 64 * 1024 ** 2)).toString());
+  validateSkillHubBackupInventory(snapshot, identity, paths);
+  const files = new Set(paths);
+  // 清单和各文件已解密认证；进一步逐包重验 ZIP、CRC、展开限额与 folderHash，不信任自报包摘要。
+  await validateSkillHubBackup(snapshot, identity, async id => {
+    const name = `objects/${id}.zip`;
+    return files.has(name) ? smallEntry(manifest, backup, key, prefix + name, 200 * 1024 ** 2) : null;
+  });
 }
 
 /** @param {Manifest} manifest @param {string} backup @param {Buffer} key @param {NodeJS.ProcessEnv} env */

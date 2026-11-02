@@ -16,6 +16,7 @@ import { createCompanionCloud } from './companion-cloud/index.ts';
 import { createPublicModelCatalog } from './model-catalog/index.ts';
 import { createPluginMarket } from './plugin-market/index.ts';
 import { createOAuthBroker, type OAuthBrokerOptions } from './oauth-broker/index.ts';
+import { createSkillHub, startSkillHubReviewControl, createSkillHubReviewController } from './skillhub-cloud/index.ts';
 
 export interface CloudRuntimeOptions {
   config: ReturnType<typeof readConfig>;
@@ -27,6 +28,8 @@ export interface CloudRuntimeOptions {
   pluginMarket?: boolean;
   /** 显式服务商和准入策略；缺省仅提供关闭响应，不启用第三方授权。 */
   oauthBroker?: Omit<OAuthBrokerOptions, 'authenticate'>;
+  /** 独立个人技能市场；库默认关闭，由统一发布入口显式启用。 */
+  skillHub?: boolean;
   gateway: GatewayAdapter;
   /** 由宿主显式提供的仓库外文件；缺省不启用 TURN。 */
   turnConfigurationFile?: string;
@@ -39,7 +42,7 @@ export interface CloudRuntimeOptions {
 }
 
 /** 同一实例锁、身份库与监听端口；模块保持自己的合同和存储边界。 */
-export async function createCloudRuntime({ config, gateway, identityCards, sharedTasks, pluginMarket, oauthBroker, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
+export async function createCloudRuntime({ config, gateway, identityCards, sharedTasks, pluginMarket, oauthBroker, skillHub, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
   const turn = readTurnConfiguration(turnConfigurationFile);
   const push = readPushConfiguration(pushConfigurationFile);
   const account = openFileStore(config.dataDirectory, config.storageKey, config);
@@ -48,6 +51,12 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
   let companions: ReturnType<typeof createCompanionCloud> | undefined;
   let market: ReturnType<typeof createPluginMarket> | undefined;
   let broker: ReturnType<typeof createOAuthBroker> | undefined;
+  let skills: ReturnType<typeof createSkillHub> | undefined;
+  let skillReview: Awaited<ReturnType<typeof startSkillHubReviewControl>> | undefined;
+  async function closeSkills() {
+    try { await skillReview?.close(); }
+    finally { await skills?.close(); }
+  }
   try {
     const sessions = createSessions({ ...config, store: account.store, issuer: config.publicUrl });
     const authenticate = createCloudAuthenticate(sessions);
@@ -116,6 +125,16 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
       });
       await market.startReviewControl();
     }
+    if (skillHub) {
+      const dataDir = path.join(config.dataDirectory, 'skillhub');
+      skills = createSkillHub({
+        dataDir, region: config.region, authority: config.publicUrl, publicBaseUrl: config.publicUrl,
+        authenticate, readAccountProfile: createCloudReadAccountProfile(sessions),
+        readMembership: async principal => sessions.readMembership(principal),
+        allowLoopbackHttp: new URL(config.publicUrl).protocol === 'http:',
+      });
+      skillReview = await startSkillHubReviewControl(dataDir, createSkillHubReviewController(skills.repository));
+    }
     const modelCatalog = createPublicModelCatalog();
     const shutdown = new AbortController();
     const upgradeSockets = new Set<Duplex>();
@@ -128,7 +147,8 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
         milliseconds: 300_000,
         matches: (request) => request.method === 'PUT' &&
           ((request.url ?? '').startsWith('/api/device-link/relay/blob/') ||
-            (Boolean(market) && ['/api/plugin-uploads', '/dev-local/member-upload'].includes((request.url ?? '').split('?')[0]))),
+            (Boolean(market) && ['/api/plugin-uploads', '/dev-local/member-upload'].includes((request.url ?? '').split('?')[0])) ||
+            (Boolean(skills) && (request.url ?? '').startsWith('/api/skills-hub/uploads/'))),
       },
       handle: createAccountService({ ...config, store: account.store, gateway, identityCards: cards }),
       async beforeHandle(request, response) {
@@ -140,6 +160,7 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
         if (modelCatalog.handleHttp(request, response)) return true;
         if (market && await market.handle(request, response)) return true;
         if (broker && await broker.handle(request, response)) return true;
+        if (skills && await skills.handle(request, response)) return true;
         for (const module of modules) if (await module.handleHttp(request, response)) return true;
         return false;
       },
@@ -173,7 +194,7 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
         }, drainTimeoutMs);
         timeout.unref();
         try {
-          const results = await Promise.allSettled([...modules.map((module) => module.close()), market?.close(), broker?.close(), httpClosed]);
+          const results = await Promise.allSettled([...modules.map((module) => module.close()), market?.close(), broker?.close(), closeSkills(), httpClosed]);
           if (results.some((result) => result.status === 'rejected')) throw new Error('云服务关闭未完成');
         } finally {
           clearTimeout(timeout);
@@ -188,7 +209,7 @@ export async function createCloudRuntime({ config, gateway, identityCards, share
     }
     return { server, close };
   } catch (error) {
-    await Promise.allSettled([deviceLink?.close(), companions?.close(), market?.close(), broker?.close()]);
+    await Promise.allSettled([deviceLink?.close(), companions?.close(), market?.close(), broker?.close(), closeSkills()]);
     keyring?.close();
     account.close();
     throw error;

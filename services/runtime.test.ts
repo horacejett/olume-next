@@ -19,9 +19,9 @@ const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
 async function fixture(directory?: string, trustLoopbackProxy = false, turnConfigurationFile?: string,
-  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker'> = {}) {
+  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker' | 'skillHub'> = {}) {
   // macOS 的临时目录可能超过 Unix socket 的路径上限；仅市场用例使用私有短目录。
-  const temporary = push.pluginMarket && process.platform !== 'win32' ? '/tmp' : os.tmpdir();
+  const temporary = (push.pluginMarket || push.skillHub) && process.platform !== 'win32' ? '/tmp' : os.tmpdir();
   const root = directory ?? await mkdtemp(path.join(temporary, 'olume-cloud-integration-'));
   if (!directory) cleanup.push(() => rm(root, { recursive: true, force: true }));
   const env = {
@@ -180,6 +180,27 @@ test('OAuth broker 跟随统一宿主关闭取消在途操作并释放账户锁'
   expect(aborted).toBe(true);
   expect((await pending).status).toBe(503);
   await expect(access(path.join(f.root, 'service.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+test('SkillHub 使用账户正本会员而非 JWT sub，注销后票据失效并关闭审核锁', async () => {
+  const f = await fixture(undefined, false, undefined, { skillHub: true });
+  const pair = await f.login('alice', 'skillhub-owner');
+  const route = '/api/skills-hub/skills/publish/init';
+  expect((await f.request(route, '', { slug: 'runtime-skill' })).status).toBe(401);
+  const initialized = await f.request(route, pair.accessToken, { slug: 'runtime-skill' });
+  expect(initialized.status).toBe(200);
+  const upload = await initialized.json();
+  const claim = JSON.parse(Buffer.from(new URL(upload.uploadUrl).searchParams.get('ticket')!.split('.')[0], 'base64url').toString());
+  expect(claim.membership).toEqual({ id: pair.membership.id, kind: 'personal' });
+  expect(claim.principal.ownerId).not.toBe(pair.membership.id);
+  expect((await f.request('/api/auth/logout', pair.accessToken, {})).status).toBe(200);
+  const url = new URL(upload.uploadUrl);
+  expect((await f.http(url.pathname + url.search, { method: 'PUT', body: 'SYNTHETIC_BYTES' })).status).toBe(403);
+  expect((await f.request('/api/skills-hub/users/published', pair.accessToken)).status).toBe(401);
+  await access(path.join(f.root, 'skillhub/review.sock'));
+  await f.runtime.close();
+  for (const file of ['service.lock', 'skillhub/.writer.lock', 'skillhub/review.sock'])
+    await expect(access(path.join(f.root, file))).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 test('统一市场入口使用真实会员身份并跟随会话撤销，关闭时清理审核socket和市场锁', async () => {
