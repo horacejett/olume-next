@@ -1,6 +1,6 @@
 # 公网 TURN 严格验收工具（2026-11-02）
 
-本批交付 Python 标准库编排工具 `deploy/alicloud/turn-public-smoke.py`、coturn 专用验收补丁、许可证和测试。**真实 coturn 合成回环已通过；c.olume.cn 公网凭据验收尚未执行。** 未登录服务器、领取凭据、开启 ICE、修改服务/防火墙/共享 helper、安装账号 wrapper 或改动账户源码。总控负责已登录账户 HTTPS 领取短期 ICE 响应，并在仓库外保存为当前用户所有的 0600 文件。
+本批交付 Python 标准库编排工具 `deploy/alicloud/turn-public-smoke.py`、coturn 专用验收补丁、许可证和测试。**真实 coturn 合成回环已通过；总控回报 c.olume.cn 首次公网认证测试在 UDP 第一轮以 `INCOMPLETE_TRANSFER` 失败，退出 trap 已恢复 ICE disabled。公网验收未通过。** 本专项未登录服务器、领取凭据、开启 ICE、修改服务/防火墙/共享 helper、安装账号 wrapper 或改动账户源码。新增脱敏诊断与同服务器 c2c 地址映射分析见 [诊断报告](turn-public-diagnostics-2026-11-02.md)；总控负责用新的短期 ICE 响应重测。
 
 ## 固定来源与采用方式
 
@@ -20,7 +20,7 @@
 | 释放 allocation | 原 `turn_refresh_allocation(...,0)` → 原同步 transaction ID/method/完整性校验 → 确认 LIFETIME=0 → 固定标记 | `adapted-port`：提前释放原探测 allocation；两条数据连接结束后等待释放回执，要求 3/3 |
 | 非阻塞 TLS 释放等待 | 原 `recv_buffer` 同步 TLS 路径、原 `wait_fd` | `intentional-divergence`：专用 profile 下等待可读；修复原 100 次 WANT_READ 忙转过早失败，未重写 TLS/STUN 协议 |
 | 取消、超时、凭据保护 | 新 `run_tool/read_credentials` | `intentional-divergence`：有界内存日志、独立进程组、固定错误；异常时不声称服务端 allocation 已释放 |
-| c.olume.cn 公网、真实账户签发 | 总控安装/启用服务后用 HTTPS 响应文件运行 | `not-started`：当前无公网实际结果 |
+| c.olume.cn 公网、真实账户签发 | 总控安装/启用服务后用 HTTPS 响应文件运行 | `blocked`：总控回报 UDP 首轮 `INCOMPLETE_TRANSFER`；尚无安全收发明细，TCP/TLS 正向未执行，待脱敏诊断重测 |
 
 关键源码：[mainuclient.c](https://github.com/coturn/coturn/blob/23c6c1d32a3d2b21a56cee65d3203bcc4ea82d2b/src/apps/uclient/mainuclient.c)、[startuclient.c](https://github.com/coturn/coturn/blob/23c6c1d32a3d2b21a56cee65d3203bcc4ea82d2b/src/apps/uclient/startuclient.c)、[uclient.c](https://github.com/coturn/coturn/blob/23c6c1d32a3d2b21a56cee65d3203bcc4ea82d2b/src/apps/uclient/uclient.c)。已覆盖参数/初始化、TLS、鉴权挑战与 HMAC 校验、Allocate/ChannelBind、事件与线程、收发统计、同步/异步 Refresh、关闭与失败路径；本工具无 UI/IPC/业务持久化或迁移。
 
@@ -90,10 +90,10 @@ pnpm exec tsc -p tsconfig.json
 git diff --cached --check
 ```
 
-- **12 项编排 BDD 通过**：私密文件、严格输入/expiry/URL、digest/profile、三 transport 调用顺序、密码不进入 argv/log/result、匿名旁路/普通断连/丢包/缺失释放拒绝、TLS 标记缺失、超时/输出上限、SIGTERM 与子进程回收。
+- **15 项编排 BDD 通过**：私密文件、严格输入/expiry/URL、digest/profile、三 transport 调用顺序、密码不进入 argv/log/result、匿名旁路/普通断连/丢包/缺失释放拒绝、TLS 标记缺失、超时/输出上限、SIGTERM 与子进程回收；新增失败 CLI 固定字段/机密排除、transport/退出码及最终统计解析。
 - **真实 coturn 回环通过**：本机 macOS、Python 3.9.6、coturn 固定源码 + 专用补丁、libevent 2.1.13、OpenSSL 3.6.3。UDP/TCP/TLS 共 6 次正向，各 20/20、lost/dropped=0、Allocate=3、release ACK=3；3 次错密码各明确拒绝；TLS hostname 不匹配及不受信证书均在 Allocate 前拒绝。结果保存在 `.codex-audit/turn-public/real-result.json`，只含统计，无凭据。
 - **根 typecheck 通过**。编译只有既有 unused function、SNI const cast 及本机重复链接库警告；没有编译错误。首次完整构建因本机 libevent 未启用 SSL 失败，重新以既有 OpenSSL 启用后通过；首次 TLS 释放失败暴露自动 listener 竞争和非阻塞 WANT_READ 忙转，补丁限定 profile 修复后重新完成真实全链验收，未放宽判据。
-- **未验证**：真实账户 HTTPS 签发到公网 c.olume.cn、NAT/安全组/生产 UID 防火墙、公网丢包、Ubuntu 本补丁构建运行、Windows、浏览器/桌面/手机。Linux 已静态核对单线程、批量发送 begin/end、路径与 TERM/KILL 进程组；没有伪称 Linux 实测。Windows 不支持本 POSIX 编排工具。
+- **公网未通过**：总控首次运行已触达 UDP 正向，但数据收发不完整；不能由 listener 401 或证书通过推导 relay 端口池可用。NAT/安全组/生产 UID 防火墙的具体失败原因未确认，TCP/TLS 正向及真实外部 peer 未验。Ubuntu 本补丁构建运行、浏览器/桌面/手机未验；Linux 已静态核对单线程、批量发送 begin/end、路径与 TERM/KILL 进程组，没有伪称 Linux 实测。Windows 不支持本 POSIX 编排工具。
 - 总控提供的 Playwright + Chromium 方案可另验 `iceTransportPolicy:relay`、selected candidate pair、DataChannel；本批保留原生 uclient 以直接核对 lost/dropped 与释放回执，没有把回环合成消费者写成桌面/手机验收。
 
 code-simplifier 复核仅限新增工具/补丁/测试：文件校验、有限进程、结果判定与三 transport 编排分离；原协议逻辑仍在 coturn，无第二套 TURN 实现。不新增后台任务、配置框架、共享 helper 或账户状态算法。账号 wrapper `ec399b817` 继续留待后续审核，未安装。
