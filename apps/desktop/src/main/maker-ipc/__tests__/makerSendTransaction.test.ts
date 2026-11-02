@@ -13,6 +13,7 @@ import {
   type UserMessage,
 } from '@cindy/maker-core';
 import { CODEX_RESUME_NOT_READY_WIRE_MESSAGE, projectPersistedAgentFacingUserText } from '@cindy/maker-shared/agent-input-projection';
+import { BRAND_IDENTITY } from '@cindy/maker-shared/brand-identity';
 import { formatQuotesForSend, stripChatQuoteMarkerLines } from '@cindy/maker-shared/chat-quotes';
 import type { AgentInputQueuedMessage } from '../../../shared/agentInputQueue';
 import { parseOrcaRemoteLead } from '../../../shared/orcaRemoteWorker';
@@ -63,6 +64,45 @@ function withUiLanguageNote(content: string): string {
 function withUiLanguageUserMessage(content: string): { type: 'user'; content: string } {
   return { type: 'user', content: withUiLanguageNote(content) };
 }
+
+describe('local application task takeover', () => {
+  // OLUME：只读旧归档必须先拒绝，不能先关闭或交接任何外部运行态。
+  it('rejects imported history before external takeover or model dispatch', async () => {
+    const { deps, session } = createDeps();
+    deps.prepareExternalInput = vi.fn(async () => {});
+    await expect(createMakerSendTransaction(deps).sendToAgentAccepted(
+      'legacy-olume-chat-fixture', '新输入', undefined,
+    )).rejects.toThrow('read-only');
+    expect(deps.prepareExternalInput).not.toHaveBeenCalled();
+    expect(session.send).not.toHaveBeenCalled();
+  });
+  // #7631 review P0. Runtime tests do not cover the ordinary send transaction.
+  // Minimal regression (unit): a live external Session must be retired before
+  // selecting the send target; failed handoff must never dispatch Cindy input.
+  it.each([false, true])('does not reuse the external runtime (handoff fails=%s)', async (fails) => {
+    const { deps, session } = createDeps();
+    const replacement = createSession();
+    let live: typeof session | undefined = session;
+    deps.getSession = () => live;
+    deps.bootstrapSession = vi.fn(async () => {
+      live = replacement;
+      return { session: replacement, didInjectOrcaInstructions: false, didInjectProjectContext: false };
+    });
+    deps.prepareExternalInput = async () => {
+      if (fails) throw new Error('handoff unavailable');
+      live = undefined;
+    };
+    const send = createMakerSendTransaction(deps).sendToAgentAccepted(
+      'session-1', 'private Cindy input', { id: 'session-1', agentKind: 'codex', workingDir: '/repo' },
+    );
+    if (fails) await expect(send).rejects.toThrow('handoff unavailable');
+    else {
+      await send;
+      expect(replacement.send).toHaveBeenCalledOnce();
+    }
+    expect(session.send).not.toHaveBeenCalled();
+  });
+});
 describe('MCP App next-turn context', () => {
   it('keeps ordinary user intent when validating App context without a replacement intent', async () => {
     const assertCurrent = vi.fn(async () => {});
@@ -3070,7 +3110,7 @@ describe('session-agent-switch handoff injection', () => {
   // unit: reference-bearing owner input previously stamped an empty receipt,
   // losing both task-action authorship and the Auto reviewer's current request.
   it.each([false, true])('preserves the owner request beside a long message reference (deviceLink=%s)', async deviceLink => {
-    const href = 'cindy://session/referenced-task?message=quoted-message';
+    const href = `${BRAND_IDENTITY.primaryScheme}://session/referenced-task?message=quoted-message`;
     const request = '请开个独立任务做原型，用 opus5.5。';
     const content = {
       text: `${href} ${request}`, images: [], files: [],

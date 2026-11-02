@@ -1145,6 +1145,7 @@ type ElectronLocalDbSessionListUsageOptions = Omit<
 };
 
 interface ElectronAPI {
+  localAgent: import('../shared/localAgent').LocalAgentSettingsApi;
   gatewayBinding: import('../shared/gatewayBinding').GatewayBindingApi;
   legacyOlumeImport: import('../shared/legacyOlumeImport.js').LegacyOlumeImportApi;
   botMarket: import('../shared/botMarket').BotMarketApi;

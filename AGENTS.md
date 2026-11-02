@@ -1,5 +1,7 @@
 # OLUME：项目工作约定
 
+- **本机应用API边界**：只监听loopback，授权必须来自当前可信本机窗口；应用名不证明身份。按profile/owner/授权隔离，撤权等待启动中执行关闭。旧归档先拒绝写入再处理接管；不因可见任务而授予应用访问其他任务。连接码及wire字段保持原协议，目录/深链遵循OLUMENext独立身份；手机来源标签仍待移植。
+
 - **公共模型目录与网关分离**：modelCatalogApiBaseUrl只供匿名Catalog；空时沿上游modelAccessApiBaseUrl兼容回退。不得以目录可读开启canUseCindyGateway、账户凭据或付费模型；CN和Global信任边界/LKG隔离不变。OSS对象端点不自动开放账户任意头像编辑，群头像UI须单独完成原入口移植。
 
 - **0.0.38思考意图约束**：Pi模型/来源切换的thinking意图与effort独立；第七IPC参数仍为位置/窗口options，第八才是thinking。镜像只接当前owner/代次，退出运行态清空未确认意图；显式false与模型不支持思考不能混同。复用上游队列/恢复链，不绕过实时模型和账户授权。
