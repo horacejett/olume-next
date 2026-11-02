@@ -1,0 +1,32 @@
+{
+  "repository": "https://github.com/makecindy/cindy",
+  "tag": "v0.1.121",
+  "commit": "727afb1ad6902176e2ec55254154b900c489a998",
+  "license": "Apache-2.0",
+  "files": [
+    {
+      "file": "apps/desktop/src/main/voice-input/RealtimeAsrWebSocketProvider.ts",
+      "sha256": "f9cfd6f687dc7e15c02d0a04808d1cdfd6a5a20de09ff0aa832caa43425b3f08",
+      "methods": [
+        "startKeepAlive",
+        "stopKeepAlive",
+        "armPongTimeout",
+        "clearPongTimeout"
+      ],
+      "implementation": "services/speech-cloud/upstream/keepAlive.ts",
+      "status": "adapted-port"
+    },
+    {
+      "file": "apps/desktop/src/main/voice-input/VolcengineSaucAsrProvider.ts",
+      "sha256": "46f0523335546767ad6c2c8c1c0630ef25672ccb56d2032ab093acb28a5c4dea",
+      "methods": [
+        "startKeepAlive",
+        "stopKeepAlive",
+        "armPongTimeout",
+        "clearPongTimeout"
+      ],
+      "implementation": "services/speech-cloud/upstream/keepAlive.ts",
+      "status": "adapted-port"
+    }
+  ]
+}
