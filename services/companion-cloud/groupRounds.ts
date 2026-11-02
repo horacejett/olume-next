@@ -95,11 +95,8 @@ export function createGroupRounds({ now, notice }: RoundDependencies) {
       o.actors.some((a) => a.id === id && !a.disabled && a.homeDeviceId),
     );
     const recipients = mentions.filter((id) => bots.includes(id));
-    const botIds = mentions.length
-      ? [...new Set(recipients)]
-      : r.response_mode === "all"
-        ? bots
-        : [];
+    let botIds = r.response_mode === "all" ? bots : [];
+    if (mentions.length) botIds = [...new Set(recipients)];
     const round: GroupRound = {
       id: randomUUID(),
       sourceId: source.id,
@@ -115,6 +112,14 @@ export function createGroupRounds({ now, notice }: RoundDependencies) {
     if (!defer) schedule(o, r, round);
     return round;
   }
+  function memberAccessLost(o: Owner, r: GroupRoom, e: Execution) {
+    const member = groupMember(r, e.bot_id);
+    return (
+      member.state !== "joined" ||
+      member.accessRevision !== e.access_revision ||
+      o.actors.find((a) => a.id === e.bot_id)?.disabled
+    );
+  }
   function needsMaintenance(o: Owner, r: GroupRoom) {
     return (
       r.rounds.some(
@@ -128,9 +133,7 @@ export function createGroupRounds({ now, notice }: RoundDependencies) {
           active(e) &&
           (r.archived ||
             r.dissolved_at ||
-            groupMember(r, e.bot_id).state !== "joined" ||
-            groupMember(r, e.bot_id).accessRevision !== e.access_revision ||
-            o.actors.find((a) => a.id === e.bot_id)?.disabled ||
+            memberAccessLost(o, r, e) ||
             (e.status === "running" && e.leaseUntil <= now())),
       )
     );
@@ -142,12 +145,7 @@ export function createGroupRounds({ now, notice }: RoundDependencies) {
     }
     for (const e of r.executions)
       if (active(e)) {
-        const member = groupMember(r, e.bot_id);
-        if (
-          member.state !== "joined" ||
-          member.accessRevision !== e.access_revision ||
-          o.actors.find((a) => a.id === e.bot_id)?.disabled
-        ) {
+        if (memberAccessLost(o, r, e)) {
           e.status = "cancelled";
           e.epoch++;
           changed(o, r, e);
