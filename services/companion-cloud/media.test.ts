@@ -432,3 +432,60 @@ test("Given 对象鉴权阻塞 When 关闭服务 Then 立即中断等待且晚�
   await new Promise<void>((resolve) => setImmediate(resolve));
   expect(await readdir(path.join(h.root, "objects/bytes"))).toEqual([]);
 });
+
+test("Given 群附件与伙伴读票据 When 成员被移除 Then 旧下载票据撤权而主人保留可见性", async () => {
+  const h = await create();
+  const { bot } = await setup(h);
+  const room = (
+    await h.call("/conversations", "POST", {
+      operationId: "group",
+      kind: "group",
+      name: "附件群",
+      participants: [bot],
+    })
+  ).data.id;
+  const file = await upload(h, room);
+  const old = (
+    await h.call(
+      `/conversations/${room}/media/${file.id}`,
+      "GET",
+      undefined,
+      bot,
+    )
+  ).data as unknown as { url: string };
+  expect((await transfer(h, old.url)).status).toBe(200);
+  expect(
+    (
+      await h.call(`/conversations/${room}/members`, "POST", {
+        operationId: "remove",
+        actorId: bot,
+        action: "remove",
+      })
+    ).status,
+  ).toBe(200);
+  expect((await transfer(h, old.url)).status).toBe(403);
+  expect(
+    (
+      await h.call(
+        `/conversations/${room}/media/${file.id}`,
+        "GET",
+        undefined,
+        bot,
+      )
+    ).status,
+  ).toBe(403);
+  const owner = (await h.call(`/conversations/${room}/media/${file.id}`))
+    .data as unknown as { url: string };
+  expect(await (await transfer(h, owner.url)).text()).toBe("hello");
+  expect(
+    (
+      await h.call(
+        `/conversations/${room}/media/${file.id}`,
+        "GET",
+        undefined,
+        undefined,
+        "two:a",
+      )
+    ).status,
+  ).toBe(404);
+});
