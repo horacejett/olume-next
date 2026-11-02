@@ -2,6 +2,8 @@
 
 状态：client47已完成主线验收；正式SkillHub端点仍为空，实际云服务为26，不称已线上可发布。Electron/手机原生、真实账号与模型、Windows/Linux原生运行未验。
 
+产品提交`dad8bef85e42f9c5a1bf8ebf87fc5bf62758e7c9`已DCO并精确同步GitHub的`codex/olume-foundation`；包含本次源码、长期原则和A独立审阅材料。后续文档提交不改变已验产品字节。
+
 ## 基线与实现
 
 固定上游`makecindy/cindy v0.1.121 @727afb1ad6902176e2ec55254154b900c489a998`，Apache-2.0；2026-11-03 04:44官方API复核正式版未变，未发布main不作为基线。完整入口、UI、IPC、权限、打包、持久化、取消/重试及原测试映射见[专项第24/25批](../../upstream-parity/2026-11-02-client.md)。保留原版权与NOTICE。
