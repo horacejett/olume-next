@@ -70,6 +70,16 @@ export interface ReviewController {
     input: Extract<ReviewCommand, { action: "submit-permission" }>,
   ): unknown;
 }
+/** Node 会静默截断超长 Unix 路径；必须在 listen/connect 之前按 UTF-8 字节检查。 */
+function assertSocketPathLength(socketPath: string): void {
+  const maximumBytes = process.platform === "linux" ? 107 : 103;
+  requireMarket(
+    Buffer.byteLength(socketPath, "utf8") <= maximumBytes,
+    500,
+    "LOCAL_REVIEW_SOCKET_PATH_TOO_LONG",
+  );
+}
+
 /** 本机服务 UID 的受控审核入口；不监听 TCP，不增加普通 Access Token 的权限。 */
 export async function startReviewControl(
   dataDir: string,
@@ -90,6 +100,7 @@ export async function startReviewControl(
     "PRIVATE_REVIEW_DIRECTORY_REQUIRED",
   );
   const socketPath = path.join(dataDir, "review.sock");
+  assertSocketPathLength(socketPath);
   const sockets = new Set<Socket>();
   const server = createServer((socket) => {
     sockets.add(socket);
@@ -162,7 +173,7 @@ export async function startReviewControl(
   try {
     chmodSync(socketPath, 0o600);
   } catch (error) {
-    server.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     throw error;
   }
   server.on("error", () => {});
@@ -183,6 +194,7 @@ export function sendReviewCommand(
   input: ReviewCommand,
 ): Promise<unknown> {
   command.parse(input);
+  assertSocketPathLength(socketPath);
   return new Promise((resolve, reject) => {
     const socket = createConnection(socketPath);
     let response = Buffer.alloc(0);
