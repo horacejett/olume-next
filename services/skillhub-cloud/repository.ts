@@ -1,3 +1,4 @@
+import { createSkillReview, receipt } from "./review.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { openStore, canonical } from "./store.ts";
@@ -47,15 +48,6 @@ const commitInput = z
     tags: z.array(z.string()).max(0).optional(),
   })
   .strict();
-const reviewInput = z
-  .object({
-    releaseId: z.string().uuid(),
-    expectedRevision: z.number().int().nonnegative(),
-    decision: z.enum(["approved", "rejected", "revoked"]),
-    actor: z.string().min(1).max(256),
-    reason: z.string().trim().min(1).max(4096),
-  })
-  .strict();
 
 /** 仅可信宿主可调用；HTTP/签名上传票据与本地审核入口在下一层接线。 */
 export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
@@ -98,6 +90,7 @@ export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
   const writing = new Set<string>();
   const committing = new Set<string>();
   const work = new Set<Promise<unknown>>();
+  const review = createSkillReview(store, now, active);
 
   function active() {
     requireSkillHub(!closed, 503, "SERVICE_UNAVAILABLE");
@@ -204,14 +197,6 @@ export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
     work.add(pending);
     void pending.finally(() => work.delete(pending)).catch(() => {});
     return pending;
-  }
-  function receipt(release: SkillRelease) {
-    return {
-      slug: release.slug,
-      version: release.version,
-      status: release.status,
-      releaseId: release.id,
-    };
   }
   function init(token: string, raw: unknown) {
     return run(async () => {
@@ -435,62 +420,6 @@ export function createSkillHubRepository(options: SkillHubRepositoryOptions) {
       } finally {
         committing.delete(upload.id);
       }
-    });
-  }
-  /** 只供本地审核控制面；HTTP 不得直接暴露。 */
-  function review(raw: unknown) {
-    active();
-    const command = reviewInput.parse(raw);
-    return store.transaction((draft) => {
-      requireSkillHub(
-        draft.revision === command.expectedRevision,
-        409,
-        "REVIEW_CONFLICT",
-      );
-      const release = draft.releases.find(
-        (row) => row.id === command.releaseId,
-      );
-      requireSkillHub(release, 404, "NOT_FOUND");
-      requireSkillHub(
-        command.decision === "revoked"
-          ? release.status === "approved"
-          : release.status === "pending",
-        409,
-        "REVIEW_CONFLICT",
-      );
-      const skill = draft.skills.find((row) => row.slug === release.slug)!;
-      release.status = command.decision;
-      release.decidedAt = now();
-      release.reason = command.reason;
-      if (
-        command.decision === "approved" &&
-        (skill.requestedVisibility === "public" ||
-          skill.visibility === "public")
-      ) {
-        const current = draft.releases.find(
-          (row) => row.id === skill.marketReleaseId,
-        );
-        skill.visibility = "public";
-        skill.requestedVisibility = null;
-        if (!current || semverCompare(release.version, current.version) > 0)
-          skill.marketReleaseId = release.id;
-      }
-      if (
-        command.decision === "revoked" &&
-        skill.marketReleaseId === release.id
-      )
-        skill.marketReleaseId = null;
-      draft.audit.push({
-        id: randomUUID(),
-        actor: command.actor,
-        action: command.decision,
-        releaseId: release.id,
-        at: now(),
-        reason: command.reason,
-      });
-      skill.updatedAt = now();
-      draft.revision++;
-      return receipt(release);
     });
   }
   async function close() {
