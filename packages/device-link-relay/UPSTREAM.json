@@ -1,0 +1,31 @@
+{
+  "repository": "https://github.com/makecindy/cindy",
+  "tag": "v0.1.121",
+  "commit": "727afb1ad6902176e2ec55254154b900c489a998",
+  "license": "Apache-2.0",
+  "files": {
+    "build.mjs": "a2f9607606f439a505b2f65b0948c6a08fd7d770f3487c7cd2c3c057254a46c6",
+    "package.json": "69343379ab3053230842f7552b01dfa0d80884666ec5a4a062c5a06535297a33",
+    "scripts/nginx-interop.ts": "7931d207bb130371e31d775d497505c3909ba983eebb9776151e938a579f748b",
+    "scripts/run-interop.ts": "7ee7411dbe6524b2768646cd21bc050d3e72f68ca59b9737763a0ded30e7c9c1",
+    "src/__tests__/certificates.test.ts": "a25cca8200a1776afa12a86112db8f00f15f66a0c6962c7358b04a4e110c67a3",
+    "src/__tests__/nginx.test.ts": "a3e9849c94b0cbb4e13647bca0c611cb98d85196925698ec6c69aaf387423a7d",
+    "src/__tests__/relay.test.ts": "17f9577037be965f08fd2a10f1e953ed3070ccb224b58c296cbf5eaa27c039c9",
+    "src/acme.ts": "ee5433d505604bac0ef56d7f2260f99dd3e346272c24543661e692d0ff001d81",
+    "src/certificates.ts": "571d13c22fe92fa261953802c5c3244779e26439dfeca62d4526969bc570923a",
+    "src/cli.ts": "f5254c9ce38e721ce539fe9e45f747a9f1c02d0ea2a93837a0261bc299478d9b",
+    "src/credentials.ts": "920ea47827676928b5bbae3f2f2c4c2ef51cde6a4a1c738130ddb594191de9ec",
+    "src/csr.ts": "328f1f40364b178f1db2154f7a7c46694237b455eb4be7680fb88dfe89a6ba7c",
+    "src/errors.ts": "846c7280d6b08082a884e6ca89b6d1b5c8e55271d7fe40ea029b7ce02571e57a",
+    "src/hub.ts": "e17137141f39ed4423af26060730c959e091907ff2db5ee00b56ea611fc6d173",
+    "src/index.ts": "c2ed30fac532abdb757e10ce52eb99996daac4752d23cd713c1340b3723a7b15",
+    "src/logger.ts": "d580c4885dff8cad6fb4ceddfbff5da455c44ba69f02cf84e90afae86d230ffa",
+    "src/media.ts": "36e49c384fd4133b191e7ca75a92d21a9b2881f4767eddbba4dae72ac4dedbce",
+    "src/nginx.ts": "4ab852c04fe7573674938abf2edee1d1fafe96e6f150c3c89aad01c842e66f08",
+    "src/pairing.ts": "a7dd7eb94978920542356d010f31db96d8be1a7130fe2357b380aa3163f78e5e",
+    "src/server.ts": "75d2b6f8b6b11fefbb1c3b5755ea352bc1572dd5c84a8fa35350deb08dc58375",
+    "src/store.ts": "389e2f39fe04c58a8e4b21e0d8d8a193e8aa72eab4d953eec233e4b1a6b5398a",
+    "src/version.ts": "f3358b50962d99c972644e706e0357bcb0809938d935d94f9255e1c85ae0490d",
+    "tsconfig.json": "4c7c12c64b8f0968aa5d191b77567c76cb295e3c984ce46948f6b390654d0d7b"
+  }
+}
