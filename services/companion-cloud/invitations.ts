@@ -84,23 +84,26 @@ export function availableInvitation(
   a: Actor,
   now: number,
 ) {
+  const member = r.members.find((m) => m.actorId === a.id);
+  const issuerAuthorized = r.members.some(
+    (m) =>
+      m.actorId === invite.inviterId &&
+      m.state === "joined" &&
+      m.accessRevision === invite.inviterRevision &&
+      ["owner", "admin"].includes(m.role),
+  );
+  const usable =
+    invite.reusable ||
+    invite.usedBy === null ||
+    (invite.usedBy === a.id && member?.state === "joined");
   requireValue(
     !r.archived &&
       !r.dissolved_at &&
       !invite.revokedAt &&
       (invite.expiresAt === null || Date.parse(invite.expiresAt) > now) &&
-      (invite.reusable ||
-        invite.usedBy === null ||
-        (invite.usedBy === a.id &&
-          r.members.some((m) => m.actorId === a.id && m.state === "joined"))) &&
-      r.members.some(
-        (m) =>
-          m.actorId === invite.inviterId &&
-          m.state === "joined" &&
-          m.accessRevision === invite.inviterRevision &&
-          ["owner", "admin"].includes(m.role),
-      ) &&
-      r.members.find((m) => m.actorId === a.id)?.state !== "banned",
+      usable &&
+      issuerAuthorized &&
+      member?.state !== "banned",
     409,
     "INVITATION_UNAVAILABLE",
   );
