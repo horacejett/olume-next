@@ -1,0 +1,64 @@
+# 2026-11-03 SkillHub 独立服务审查基线
+
+本批只新增 `services/skillhub-cloud/**` 验证工具、固定来源记录及本报告，**尚未实现或接通 SkillHub 后端**。分支 `codex/cloud-skillhub-baseline`，基于插件候选 `cf07ec61427b3fbb6902f7417bb9bef4daee7d20`。已有 services/plugin-market、根宿主、依赖、版本、构建、备份及公共文档保持冻结；不以插件社区投稿可用冒称 SkillHub 已完成。
+
+## 固定来源与复用边界
+
+上游 makecindy/cindy v0.1.121，commit `727afb1ad6902176e2ec55254154b900c489a998`；沿 2026-11-03 已核验的仓库/tag/Apache-2.0 身份，不切到浮动 main。完整 LICENSE 在 services/skillhub-cloud/upstream/LICENSE，SHA-256 `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`。原文件索引和 SHA 在 services/skillhub-cloud/upstream/source-manifest.json；源码由固定 Git 对象提取，不把本地 OLume-next checkout 当固定版本。
+
+没有取得私有 cindy-skill-hub-server 源码。可直接复用公开 DTO、纯校验器、打包/目录 hash/版本选择函数、原消费端和原测试；云端事务、审核与对象交付只能按公开合同做 adapted-port。未取得的机器扫描/Platform 管理后台不能声称已移植或自动通过。独立服务使用当前真实个人会员，不创建组织成员关系或冒用官方内容身份。
+
+## 链路映射与实施状态
+
+路径相对固定上游 tree；表中 OLume 服务尚未开始的项目明确保留 not-started。
+
+| 行为及上游源码/测试 | 已读约束及拟采用方式 | OLume 状态 |
+| --- | --- | --- |
+| SkillhubHomeView、SkillhubMarketListView/DetailView、hooks/useMarketList/useSkillhub/useSkillSync | 本地安装与远端目录分开；每次 owner generation 变化使在飞响应失效；scope、mine、available、分页各自保留；useMarketList/同步与详情映射不能折成单一列表 | 服务 not-started；UI 只读映射，不在本专项移植 |
+| PublishDialog.tsx、lib/publishForm、versionUtils、publishedStatus | 默认 PUBLIC；当前 membership 固定归属；首发才传 visibility/tags，发新版本不能隐式改范围；拒绝版本可重用；发布成功进入 scanning/pending，关闭对话框不撤销服务事实 | 原纯规则测试通过；服务 not-started |
+| preload/preload.ts:3363 起、main/skillhub/registerIpc.ts:632–1163 | scan/read/list/管理/发布/install 独立 IPC；发布必须有真实扫描 grant，内置 Skill 不许发布；安装参数白名单，进度沿原事件 | 原主进程测试通过；真实 Electron/IPC UI 未运行 |
+| hubApi.ts、identityPolicy.ts、shared/skillhubIdentityPolicy | 仅 cindySkillHubApiBaseUrl，绝不回落旧组织 SkillHub；普通 Access Token；个人 public/private，组织 public/shared；客户端只投影，最终授权属服务 | 原 API/身份测试通过；服务 not-started，组织 blocked |
+| marketService.ts、infoMapping/syncMapping、shared/skillhubCatalog | page/pageSize；native 本人管理、market 公共目录、team 团队目录三套视图；文件/版本/scan/download follow-up 必须带原 catalogScope；batch-detail 每批 100 | 原市场/映射测试通过；服务 not-started |
+| publishService.ts:315–610、zipPacker.ts、folderHash/packageIgnore、frontmatterValidation | folderHash 与 ZIP SHA 是不同算法；确定性 ZIP（固定 UTC 日期、无隐含目录）；init 只发 slug/version，PUT 原字节，commit 用 ossKey/slug/nextVersion；不接受自报作者 | 原发布/打包/hash测试通过；完整函数复用候选，服务 not-started |
+| publishService.ts 的 pack/init 缓存、VERSION_RACE、cancel/owner scope | PUT 失败可复用缓存；403/过期清掉缓存；VERSION_RACE 最多两次重新 init；commit 成功后不能报 CANCELLED，snapshot/registry 失败只作后续修复；账号切换抑制旧进度 | 原发布 56 项及 owner 17 项通过；云幂等/恢复 not-started |
+| publishService.ts:670–725、scanStatus/scanResultPresentation | pass/approved/published 与 rejected/blocked 等终态；pending 表示等待人工，停止本轮轮询；不伪造 scorecard、机器扫描或已公开状态 | 原展示/轮询测试通过；私有扫描后台 blocked，明确人工审核适配待实现 |
+| installService.ts:525–940、downloader、skillPathPolicy/installLock/sharedMutationLease | 按 url/fileSize/zipSha256 实际校验；staging 完成才 final switch；覆盖前备份，失败回滚文件/registry/启用偏好；owner 改变、取消、远端 guard 再验 | 原安装 82 项通过；云真实字节消费者 not-started；不等同原生安装验收 |
+| registry/manifestIO/registryService/migrations、snapshot.ts、uninstallJournal | 本地 manifests JSON 原子 rename、发布 snapshot、卸载 journal；旧记录 catalogScope 迁到 team，不能悄悄指向新公共市场；发布后 snapshot 失败不回滚 commit | 原 registry/snapshot/卸载测试通过；这些是客户端持久化，云存储另行适配 |
+| autoSyncService、autoSyncPreferences、organizationAutoInstall、docs/skillhub-organization-distribution.md | 产品默认列表为空；组织 auto-install 候选来自受信 membership 与两类 audience，最多 100/页；策略移除不自动删除本地文件；404/暂态故障不清偏好；取消清理需持久恢复 | 原自动同步/组织消费者测试通过；真实组织分发 blocked，不伪造候选 |
+| remoteManagement/remoteCatalog/remoteManagementHost | remote resource identity、精确 revision、控制者专属回执、确认/取消；服务端市场与设备远端管理分层 | 原远端管理/目录测试通过；手机实机未验收 |
+| Windows/Linux/macOS、打包与依赖 | POSIX 相对路径及 SHA 无换行转换；Windows junction/大小写/锁测试有平台分支；当前只跑 macOS Node 合成文件测试；后端将独立 bundle 接线 | Windows/Linux/完整发布产物未验收；新服务 not-started |
+
+重要差异不能从插件社区服务照搬：
+
+- 插件社区提审成功后版本永久消耗；SkillHub versionUtils 明确将 rejected/failed/fail/blocked 版本视为可重用。后端若复用插件唯一版本约束，会破坏原客户端重发流程。重发应保留历史审核事实，不能覆盖旧审核证据。
+- 同名 slug 必须结合 native/market/team 视图；最新本人待审版本不能遮蔽已批准公共版本，私有内容不能被 public file/scan/download 入口间接读出。
+- folderHash 是排序后的 `relativePath:fileSHA256` 行再 SHA256；fileHash/zipSha256 是压缩包字节，不得混用。
+- zipPacker 注释写“小于 10 MB”，但该函数没有相应执行上限；实际 installer 常量为 ZIP 200 MiB、解压 500 MiB、10,000 条目。不能仅凭旧注释将后端限额定为 10 MiB，也不能声称这些客户端常量证明私有服务器全部配额。实施上限及必要差异须单独记录、验真实边界。
+
+## 新模块与根接线边界
+
+拟新增 `services/skillhub-cloud/**` 独立服务，状态与 ZIP 放独立 dataDir，JSON/对象文件、单写锁、临时文件、审核记录分别管理；不复用 plugin-market state.json 的模型或票据，不修改其既有源码。依赖优先沿根已核验 JSZip/gray-matter/Zod，未安装新依赖。
+
+服务入口限定 `/api/skills-hub/*`；上传/对象路径、Nginx 上限、配置键、启动/关闭、审核 CLI 与完整备份接线由根在下一批串行处理，不能混进正在发布的 cloud25。原客户端只把独立 cindySkillHubApiBaseUrl 当 SkillHub 目标；初期与统一宿主同 origin 可以，但不得回退旧组织端点。
+
+所需可信注入：authenticate、readAccountProfile、issuer/region/publicBaseUrl、**readMembership(principal) 返回当前 membership.id 与 kind**。现有根 readIdentityCardProfile 只提供 subject/displayName，不能从 membershipId 文本、包作者或 accountId 猜 kind。新模块将仅接受已核验 personal；组织 kinds 及 team/dept/audience 写入返回明确不支持。根可后续提供最小只读 membership 适配，本专项不扩 CloudPrincipal 或改账户接口。
+
+首个实施批次目标：个人 private/public 发布 init→真实 PUT→commit→本人版本/文件/审核状态→受控人工审核公共目录→实际原安装消费者下载校验→停机恢复；未知/失败扫描不进公共目录。结构/路径/大小/SHA/敏感文件检查可复用公开实现，不能把它包装成未执行的 AI 安全审计。分类未配置时可为空，不捏造平台推荐、热度、下载数或组织关系。所有未实施行为仍在上表保留 not-started/blocked。
+
+## 原测试验证及范围
+
+工具 `verify-upstream.ts` 生成 ignored 配置；source-suite.config.mjs 每个模块从固定 Git tree 提取，完整原测试/断言保留。主进程 40 文件 694 项通过，补版本选择、发布表单、审核状态等 9 个纯规则文件后 **49 文件 775 项通过**（skillhub-source-final.log）。
+
+```sh
+export PATH="/Users/horacejett/.cache/olume-next-tools/bin:/opt/homebrew/bin:$PATH"
+export OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next
+node --experimental-strip-types services/skillhub-cloud/verify-upstream.ts
+pnpm exec vitest run --config .codex-audit/skillhub-upstream.config.mjs --maxWorkers=2
+pnpm exec tsc --noEmit
+```
+
+环境适配记录：复用上游完整 Electron test stub，仅将默认临时目录加 PID 隔离；真实登录边界替换为无账号/无 Access Token 的合成模块，原测试自己已有 vi.mock 仍优先。防止无关 authManager 导入当前未安装的旧模型传输包，也避免读取真实账号；这不是实际签发器验收。补原 `@/` alias、original-fs→node:fs 和 ?raw 资源加载。没有修改 SkillhubMarketService、publish/install 或原断言来让测试通过。早期 263/657 项运行的失败来自测试加载环境（缺 raw、Electron getPath、旧模型依赖、首次变换超时），相应日志保留；最终结果不重复累加。
+
+没有启动 Electron/手机，没有真实模型、付费服务、IM、生产账户或真实组织。原测试的 mock 后端不证明云后端已存在；UI截图、原安装器对新云真实对象的互操作、完整发布宿主和 Linux/Windows 均待实施验收。
+
+code-simplifier 复核限定本批验证工具：保留固定 Git 提取、资源解析与外部登录隔离的独立职责，没有为减少行数合并错误分支或改动原测试；无需额外重构。`pnpm exec tsc --noEmit` 与 `git diff --check` 通过。

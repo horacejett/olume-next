@@ -1,0 +1,959 @@
+{
+  "commit": "727afb1ad6902176e2ec55254154b900c489a998",
+  "license": "Apache-2.0",
+  "files": [
+    {
+      "file": "apps/desktop/src/main/security/sensitivePath.ts",
+      "sha256": "0ba2eeed7e78158fad54a1b0e6374ca109786f0adcf94122556ff8b3a676247e"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/activationPreferences.test.ts",
+      "sha256": "ea1efe97ca823220935fcd0fe445ad07e4c7c806497833d57cbb08cc11bce751"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/agentTools.test.ts",
+      "sha256": "92513815a1a65a64abea7573e5aff99c136e0d91d82244860a14b5c8321a829a"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/allowedProjectRoots.test.ts",
+      "sha256": "ee22f1093ea263ea8d916a6f45b6079a8fc78d9e2964a459d9719cd89afb7706"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/autoSyncService.test.ts",
+      "sha256": "cff14b9e137441e3addc2dd5a74d203282a5e7542324de44cd932104a3b6fbe7"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/customizationScanClient.test.ts",
+      "sha256": "c1b33f8e16dda2a4fbcdde794d0d57a217c8886ed48a0f6cecba1cc1ca4ab2d0"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/customizationScanHost.test.ts",
+      "sha256": "d143ffa4a099c74f7fb987bd680070aeec35344a92d63a7f1afc6e577dcd5fe1"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/fixtures/published-content.json",
+      "sha256": "8fe28e831fca8578468c1744a86c59a3f7c62e3c6449040999f75fc8bee6f802"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/folderHash.test.ts",
+      "sha256": "44b119d5b3ea7719fb23c66145da4ce891caa8c2bde7613109834e7fca29556d"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/hubApi.test.ts",
+      "sha256": "753415571f9d36448a70f20f42b71872cf4edeee56af336e8944042ad18b3295"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/identityPolicy.test.ts",
+      "sha256": "23385431a564fe044cca17b6e234e27377e1187b2c8d4c71e4c8bd956fd6c3f9"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/importLocalSkill.pure.test.ts",
+      "sha256": "ce0b16ebe6f1500a89819c4d33ff631e925b4b5f1f5ac4978d05bdb7e850da10"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/importLocalSkill.test.ts",
+      "sha256": "72f42a5e14c6413e1b3650afb74a785c376b868a098aee4dfb5e1377603b079e"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/infoMapping.test.ts",
+      "sha256": "0c91b75fd31827e787a296ad3c02e33914f1efa4b363ef63285faabe80ca863c"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/installLock.test.ts",
+      "sha256": "847402661a88480d2b46b8b23f233c94f31dfce2eeb6fce772b37ced7fa3818c"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/installService.test.ts",
+      "sha256": "825752d4c57033bc20c2f5798df67a09ac8e3c9f04512aec0e0c80f05a906a85"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/localSkillTarget.test.ts",
+      "sha256": "3826b69d3ad35b4adf55d6b8e00c945098a6da22b8bfd57e33092424569089c8"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/marketService.test.ts",
+      "sha256": "53f591a5a3925d3cc99d2ffa2de2e44e4815045edc895d9186e9e004bc01de4c"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/organizationAutoInstall.test.ts",
+      "sha256": "eb109884dc95230e30c26a427ff393df30621043607483d993a9dbf7c036d9a9"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/packageIgnore.test.ts",
+      "sha256": "30914059567f7fdc1a46101aa48be72dd8ef67d33c3c35c14e47d7b28f795142"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/publishService.test.ts",
+      "sha256": "0517e6bc69123cadc715f2b30f2d669eaff55b58e033605d6a90804945dbc5fe"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/publishServiceOwner.test.ts",
+      "sha256": "c0104a8f71cc8a944a0ffe91c4d93a501617270c62894d91358c93dad28a24a3"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/publishedComparison.test.ts",
+      "sha256": "2a61fa181cec64fae0f0ff25b336e155f0c97219a8f3d037111aaa18e35c3e8e"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/reconcileMineRegistry.test.ts",
+      "sha256": "454af85d07498d55e8459a7c37e89dd2306a7a431af92ab98fc483f0efb5506d"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/registerIpcUsage.test.ts",
+      "sha256": "5c78515a8a72a044b1e65705d8382f6f8901dc539c490ebfa1575bc68478a822"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/registryReconciliation.test.ts",
+      "sha256": "62a041c485e523ea9147d61a2654f7f64f5246dbdc03a4694bc7e04d925c842d"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/remoteCatalog.test.ts",
+      "sha256": "247c3d59ca2a224ac1fee81c77f8ddda8567bb6a34c25a52e408c9e4677bbbad"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/remoteManagement.test.ts",
+      "sha256": "819674c1e772accb3dfe62adc8a8ca14ad16dce1b8e219a0fa4b23689a6afa0f"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/scanIsolation.test.ts",
+      "sha256": "360234b08e3896d93c56f75645c8d50c06f0c74402b033a4c94b960785938990"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/scanner.test.ts",
+      "sha256": "27cf899cf6fb281b0e5e4b63197bf405ecb25d73c65e428e94a4bd893ae323ef"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/sharedMutationLease.test.ts",
+      "sha256": "faaf1f97f4f3551563b1f1851a5b1b40f8fff2e2eaee859ed5070d0d32d8f9c6"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/snapshot.test.ts",
+      "sha256": "9393643b02f80c6aa0d66bcbcaa24b88f1f0c9ad2526de5de062971cef95b2b0"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/syncMapping.test.ts",
+      "sha256": "c218e26f38036201f5c0f44e7ec8879bcfd22a15b3f62fd38ce76678f8e915d2"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/twoDirDiff.test.ts",
+      "sha256": "46d6e350c32bd59efc5d7a3451a4b611ec73b5c0617041893b9df0c3ae0608fd"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/usageAnalyzer.test.ts",
+      "sha256": "17dc32f92d1e825d945228217f38ae679505e947755315571c2557c189eb5b95"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/usageIndexer.test.ts",
+      "sha256": "f5709c4c3e2d826998e847574a3cd6354b7bb2d09317827057d77381b75b9946"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/usageStore.test.ts",
+      "sha256": "3b88dc1647ada05654c52aa863518d21c8e831576f2b6107fc697c19392c9c84"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/__tests__/zipPacker.test.ts",
+      "sha256": "da1697ceb7a9488389a949d93bb63fa009474b8357d172ce3dd8cdf8ca7f6c6d"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/activationPreferences.ts",
+      "sha256": "f2f18a822a47408e7c3e89d908ee0e2d09964135082b8923e224f27b605df6ec"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/agentTools.ts",
+      "sha256": "8e53c3d995f16d516ac8d79078deed0d23abfd414151f15117f1deee863ee696"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/allowedProjectRoots.ts",
+      "sha256": "d4004f049dce46e290e51c218b2014ee9ed9ee6e3601d67e86c556d20c8a8148"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/autoSyncPreferences.ts",
+      "sha256": "d2dd865afd6b1416db5a61b6433184dfa81555ed5b59ac33e7ebec26876d8e06"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/autoSyncService.ts",
+      "sha256": "f05e1d809ad06714b5f84e1975eb8c917b09e31ecc1aca73552413c3674cea23"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/customizationScanClient.ts",
+      "sha256": "9f238474857fb2df9c25f09e93db33a57a81f9241995d3c7b02f6c8f400fdd39"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/customizationScanHost.ts",
+      "sha256": "eeed6ca2e1065c420e5fd99e8d28536acf48dfcb29af10c404fd1f0823f35cec"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/customizationScanProcess.ts",
+      "sha256": "f3791b8d20203c8c36203a415c1176032aa356d9e074b1c6987fec63790177c4"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/customizationScanProtocol.ts",
+      "sha256": "c92de02b4aa714af8be5188ad62940dfa83bf0bf0e9bc5ecf25b31011ccbb19a"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/folderHash.ts",
+      "sha256": "b5eb15d4bc293c64517126290a0d71a05623e6261a5f888e87f872f0c8527f49"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/frontmatterValidation.ts",
+      "sha256": "8c6e3f9a41a4373a1da2f1bff83a5a6c91b8ae8b8efe1c6074829ee0095663bf"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/hubApi.ts",
+      "sha256": "2814c5bf3916ca49884dd09bcf5b37dc5662e288339616d64f56ca489a742915"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/identityPolicy.ts",
+      "sha256": "9c2f418188412925bc54181f7f18ecbea4cbc9006ce67478dbe024f1b277af8e"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/importLocalSkill.pure.ts",
+      "sha256": "63b752aa71264ca6c0ed741d7a48d6618c8fd3874ad3161b4882e5ad6818e75f"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/importLocalSkill.ts",
+      "sha256": "c49bfb1577bcaec589f89f283c3fa11f17b7d933730a6da276a2a03cc4422ab9"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/infoMapping.ts",
+      "sha256": "83bdd5c98358696656224e47ceebdd90a058f868fbfb2fef6a0b2702687b15b2"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/installLock.ts",
+      "sha256": "cef4683ac440a6e15ab10f1562ab9e50b4c97757d69d037d1467e2bb63d70667"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/installService.ts",
+      "sha256": "13f8b0fc4c4fe4ede40bb866d883b23d266fcf1f7581d3c3c6c4fc03f8ebc664"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/localSkillTarget.ts",
+      "sha256": "e7681204b59e521638b0ec9a95c8d138479270982a622209784e50e3c46f3e25"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/marketService.ts",
+      "sha256": "85b5b986849e42c85a34d4f1da0d789f62a64bd88c999bba765f4b7703d61936"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/organizationAutoInstall.ts",
+      "sha256": "7de37c5e26fe03da41f782259935b98441787d72a12dc8ef54b0a75fb77abfcd"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/packageIgnore.ts",
+      "sha256": "f44fb0cd768bbe1b09b6e937997504a4f6d56c9eae8d9ccc5599d3bb9c1c07b3"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/publishService.ts",
+      "sha256": "0ed41aaee50458f66a46543615ebb6840ef2906958f321cab90b246ecc66da5a"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/publishedComparison.ts",
+      "sha256": "2acbcb7649409d118a6009c2ba87f5f017c5f68c8850a27c9cf759a169554a86"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/reconcileMineRegistry.ts",
+      "sha256": "58897625f2d23badbecc830693332693805ebe64b78152e4f1ece8049120052f"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registerIpc.ts",
+      "sha256": "a1ac542c8b382999920f95079c4f73d8d64b0bd1da00303d062bb8a6a1f4dc38"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registry/__tests__/derivations.test.ts",
+      "sha256": "3cb96a665bd8aa101f837394584212e721b647b92eb1b47bf53856d75c1fd141"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registry/__tests__/lock.test.ts",
+      "sha256": "058f706f0272965f5f564768bac5f7ea68f103aa264ea9699c6170d46e4e1dd3"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registry/__tests__/manifestIO.test.ts",
+      "sha256": "8e025d00e9ed2ff29a049389a24df6dd7bfa8a3b6cab720a9727e1fea5fff74c"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registry/__tests__/registryService.test.ts",
+      "sha256": "2e1eefe9fb7153d7d881c481baf08f9b7c9f8062eae84595402a6d4835be18ec"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registry/derivations.ts",
+      "sha256": "6552fa3c29bb1371aae8e8d8814b7f7ea7ba75d7a1acf7843144eb12d5dac1e2"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registry/index.ts",
+      "sha256": "6cf6980a3f5d424d24f7a43fab5c111f10466315a2f52c828ee090a484b634c5"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registry/lock.ts",
+      "sha256": "142d9a29f3e293c8d7b5f084f7cc8c779244360b499ff6236e6d056bd9100790"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registry/manifestIO.ts",
+      "sha256": "bea089ed654978d4589882f06f5a3e87e3091f79dd3d601615ab01b7697de4c0"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registry/migrations.ts",
+      "sha256": "715dcc5f766ef89b7aeb3c317d55310ef5285151710c41e048df0dcc989cf4ae"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registry/registryService.ts",
+      "sha256": "96bc000919275e2537243cb514caccf22714c9b6248b041a6f110a75fb9e4df7"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registry/types.ts",
+      "sha256": "35dee1482ebaa11dda6207ca4480ea68e53783303fbdbe213abb598a6e45b88d"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registryReconciliation.ts",
+      "sha256": "3719798183d09db52ed317f84ebb90d240d316dd9a406f82b5f87a18257d0b40"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/remoteCatalog.ts",
+      "sha256": "2eac6ec86fcaa356a5acfe19344ffa4937230c055623ba268d95725d31a91dd4"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/remoteManagement.ts",
+      "sha256": "f6b518002e00294f7e3749c62be53634e2a54967b9f60b031016c7f5ffaf16bb"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/remoteManagementHost.ts",
+      "sha256": "89d444c83a9df37268b7e97f91c45e9ac77508a41155fdacaa233d989f8d627d"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/scanner.ts",
+      "sha256": "d1b3044be4ea8adbbc8c6d2db0a71f28bcf82b49c7bf1e45d59277d92f9424c9"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/sharedMutationLease.ts",
+      "sha256": "fe11a45110a53e47e8736cca4a1a339cf7f55e03289192a7741acee5dfa20284"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/skillListProjection.ts",
+      "sha256": "7a7b44c71ae81acb90a05cf50dbc8d62dfefc9e3b35265c331fdac15076cec9a"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/skillPathPolicy.ts",
+      "sha256": "f8c976de4fd64c977ec8edd4c140c8e78c0975c654612d22c07c92d77c73004f"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/skillScanGrants.ts",
+      "sha256": "f004ffd23edf180050fb01644c340e221d93feec4a5a13be0ed611746f2bad71"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/snapshot.ts",
+      "sha256": "2a7a06316667fe5dd467d6c30cfaec6581f85b547d1e83a32d7bf7fc037315b4"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/syncMapping.ts",
+      "sha256": "3d24fa7128beb4703ab7809287a5003208a358643325adf50859a52143b7d037"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/uninstallJournal.ts",
+      "sha256": "35a2511b75a51b8911b8e3bdd9ff15dd526cef242f83fbdefd0ec2bbf133f9f7"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/usageAnalyzer.ts",
+      "sha256": "6d986303aaf8cecc68cbc210c944d38a49c57d8691d7df828295a5700a27cfb8"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/usageIndexer.ts",
+      "sha256": "0727d1988d0baaf420ce1ae25b93d24caabe06fa151434867a49526e877235fb"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/usageStore.ts",
+      "sha256": "21e8a6caac465f6780b498c00783d60f321cb5b00cb1c1095ac41abc17c73155"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/usageWindow.ts",
+      "sha256": "7d3a3f9edffbfece9c8c078bfca20861dd41b9e491674d35ab361b0fe2abea13"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/zipPacker.ts",
+      "sha256": "b0b7b0e726ed301b7880167c9f7bdca90ba19af0eae00d24da1c6d61730ecba0"
+    },
+    {
+      "file": "apps/desktop/src/preload/preload.ts",
+      "sha256": "cc5dc6d0e9989d62755c1804e2279fa0b790543c21414e52065ff20721a95630"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/PublishDialog.tsx",
+      "sha256": "5c25b20f45d7a7059687fb3d40a5164f2eb74a58bc0d72f0193310f55ea12f21"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/RemoteSkillsPage.tsx",
+      "sha256": "ea7daa6c17d6f83cea1536d1ab968b1e2dc1e097a2b993e7dc40de3887e05006"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/ReviewVerdictDialog.tsx",
+      "sha256": "5ad60fa66dc7e7606b136b97b6ec804c7de58bafab30921400d371b403748409"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/ScanResultDialog.tsx",
+      "sha256": "2f80a7c4a787ff3aa9f5173326033fd092c399a1761d0a462d188bacc3b52d38"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/SkillPublishUpdateHint.tsx",
+      "sha256": "ac37559c5fd482807086af12beee60794becf887e5e47420e2ad7c151e543cd5"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/SkillhubDetailRoute.tsx",
+      "sha256": "c9597e5db91b1224ecdf3d30a9535324f15f500574f4d54512d01d15c64a1bef"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/SkillhubDetailView.tsx",
+      "sha256": "0da1e7bb0be8bf24f25770f180a6fb6b5af0e49afc3eda90d42cb6b6477c9ecd"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/SkillhubDiffPanel.tsx",
+      "sha256": "5d57ddfb4a1097882f32f86aaea264f39f9010f3cec95ddfcb5f842da23319a3"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/SkillhubFeatureLayout.tsx",
+      "sha256": "651e64f0fca0e09296a1daf3a9475725b05738914cdf9a9c95f34d70e2b0448d"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/SkillhubHomeView.tsx",
+      "sha256": "a6a3f4449f8d3502f91d657bd9ab141fa6a7b9be3cc5e2abb574ab888d408d84"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/SkillhubLocalLayout.tsx",
+      "sha256": "200820ecbfdcef8956e23e3bdf5fcbdac6a7a51dc8628b4c7f294303d733a50a"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/SkillhubMarketDetailView.tsx",
+      "sha256": "27a222ef8acacad9610ce725d639765750871c39e5caefa253c081415506c0ac"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/SkillhubMarketListView.tsx",
+      "sha256": "0b709d6eadab743fefd45021f37a42364fe00930d86c32ad4122fbd0a8316a93"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/SkillhubTargetContext.ts",
+      "sha256": "085199fa242ad0d414aa1b1ebdbfafda499ace37c18eca6c82e8700a05824243"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/__tests__/PublishDialog.feedback.test.tsx",
+      "sha256": "2f7e0f3853791fb4fde7a291d11d5222e2f3023590b06f2336c3d6778fc3677e"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/__tests__/RemoteSkillsPage.test.tsx",
+      "sha256": "7317b5d7f9f01a6ebc94aabf6e201dcae7b17b443cc284ba6b8ff907afbfe986"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/__tests__/ScanResultDialog.test.tsx",
+      "sha256": "8b4638957e4444b1dfe47910913bb660f513c1a7e4be381e682e8b6d08aeceb1"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/__tests__/SkillPublishUpdateHint.test.tsx",
+      "sha256": "d87ca696ce72915b0a1ca2fba3151966f1031d204b1c3bd72df6eaa937d46112"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/__tests__/SkillhubDetailRoute.test.tsx",
+      "sha256": "171faec3cc79a62af814bc653b4b9f8eac313af119cf1315780cb21fd6299ffc"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/__tests__/SkillhubDiffPanel.published.test.tsx",
+      "sha256": "c7fa1d43e6361f3a65bf1ce9f65a10ae5208b8b46cbd0ab1afc0319417a53bf8"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/__tests__/SkillhubHomeNavigation.test.tsx",
+      "sha256": "f3bac529acba2d6078a0adbcd7a8da45e663f637f5c4fd44e213864c5fd25cae"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/__tests__/SkillhubMarketDetailView.test.tsx",
+      "sha256": "46f41bc3f32b94dcdea2bd9507676fda30bb6a37fccf0879a0e2b0e339cef9dc"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/__tests__/SkillhubStoreSync.test.tsx",
+      "sha256": "477a3d420f05efcf97a4ca436fd849c61a8d2c0f968b5ce14c7dee36b2398449"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/__tests__/versionUtils.test.ts",
+      "sha256": "cd3684b3922a3e530d153dba9cd52271405bdbd3c10f09cf561e0985c66d85cd"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/HomeMarketCard.tsx",
+      "sha256": "977da312e2c9ee40dc832102870acebf53a4edb826e4004ecccbc8165b62377f"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/InstallTargetPicker.tsx",
+      "sha256": "8ec3dd8264906bb671688dc379e90359600078fa804fab520618bad94f5cfc9c"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/LocalSkillControls.tsx",
+      "sha256": "a8577c237384b62bd0e9776a3b6ac8f8d14191a801c599242e985585f257822e"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/MarketCard.tsx",
+      "sha256": "d66f295e41e31010bbdb13dc7f7473301e5224e653c588ae8724c60bd25745ac"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/MarketInfoEditDialog.tsx",
+      "sha256": "92fb053052c49bb9aa3aaba20913c91a276918ea2ab63a4d5994df4f209066ca"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/MarketInstallStatus.tsx",
+      "sha256": "0cfb7f80555b1dddd2abb9d213d4cba9e4a7cf02979dfb8074aa6257bde1b9b5"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/MarketListError.tsx",
+      "sha256": "cba4e0978e6e5a98fbfbf3d370715de16f1ebaf792cd37560a1191a7b0cd8a35"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/MarketLocalSkills.tsx",
+      "sha256": "98b05742bef976e88664063785354e14a174e0cba39b5e224eec575b067aa085"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/MarketPreviewTree.tsx",
+      "sha256": "e3fa14dd79c7717601c3d9f4270c9bbea3ed40b30be7fd3c340891b8dff89661"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/OfficialSkillBadge.tsx",
+      "sha256": "220a5c220f1e0ef617767ea5ed0f9dda657abe38a0c3ba2fd4fe816ad2fbc26c"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/PlatformTagSelector.tsx",
+      "sha256": "935cfc2324e59d98f5d143289f79443888c344c84c649114b803180e8a895c57"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/SkillCategoryFilterBar.tsx",
+      "sha256": "040de1c84740dde204c156035a4419d071a87d3212ee9972616d7359bf4c9e8f"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/SkillDetailLayout.tsx",
+      "sha256": "3665875d0ca1649a6aabdd67b2ec94d34606b09d86d12f0ace99b5b6c5d589a5"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/SkillIcon.tsx",
+      "sha256": "dfa181b501984aa7ea1d8e2e59bf46722f48f13e0e964ddbc6b8f5cbcd29c1c9"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/SkillTagList.tsx",
+      "sha256": "247a5c662115e14be17f02bb7c1850988c318d17b36fd8d64a15c1f543745f07"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/TeamScopePicker.tsx",
+      "sha256": "c7f2e36267b047fc6328d9a81957da409abcc1e9aa023d89e6646df438640835"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/VisibilityEditorDialog.tsx",
+      "sha256": "eecebbb92b8a78ebbec3439d7c8a0a758e773a0c06f750c4711d5d089b194769"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/__tests__/InstallTargetPicker.test.tsx",
+      "sha256": "d6a5e3517cc4a4133a18b82bbe06bc60dbb757638c824a245629fc140d34e647"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/__tests__/LocalSkillControls.test.tsx",
+      "sha256": "fffbef2dbc333cc91b686c249314000a2046be975b4a293b00ac0fe07c68c42e"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/__tests__/MarketCard.test.tsx",
+      "sha256": "f98fac1cb7c6dd13a6375d23d021a3f5ae7663f2976b9d97c965d6ac44a589d2"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/__tests__/MarketLocalSkills.test.tsx",
+      "sha256": "91a37fa36cf3d1063dbc67718f8537f435b942cdc24a2b21a19bc62fba4a1c26"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/__tests__/PlatformTagSelector.test.tsx",
+      "sha256": "0da9a8902459f4fa806006a3b7a90393aac0cc261b3973fc33f442d51aadb0ce"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/__tests__/SkillCategoryFilterBar.test.tsx",
+      "sha256": "39aa8e3f77caad69fef82a6c9a96d24d643356bf6fa634a0cc125e4d9edffe42"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/components/__tests__/SkillTagList.test.tsx",
+      "sha256": "aaa32ce5e11948c00a0461360976329a6fee37e9c7bbe03b53cd74543b5b4955"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/__tests__/useCategoryList.test.tsx",
+      "sha256": "5f31512c10af4b6e56374d54bfffafa0180f2be6ce24ffc4e09428e0a6598d05"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/__tests__/useMarketList.test.tsx",
+      "sha256": "41ea55d07a9070a47b3f1db536c93af76fd281603612642a0f1f3b53d08aedbc"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/__tests__/useMarketSkillUpdate.test.tsx",
+      "sha256": "0f5aa4467ea286c9fed75b68302c26feb78af22ffed435a0d26edc75fe07fddd"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/__tests__/useProjectsForPicker.test.tsx",
+      "sha256": "cc8f7f7e1053d7d4f74c263390263299da079662c75334c61cb952956abfe1f2"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/__tests__/useRejectionFeedback.test.ts",
+      "sha256": "152f6719e76a1d1b6cab521fd0cd07b43225d55d4cfd74b8d81d6f45654e44f4"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/__tests__/useSkillPublishComparison.test.tsx",
+      "sha256": "da5a5158bc53378f7eedc28c389e1b46609408019b0d62624eb0c645dbdaef55"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/__tests__/useSkillSyncOwner.test.ts",
+      "sha256": "62f02b2d60761b0d78b6feea2c76fa872d4d0ff34a18fa46fdefbf8ab070c062"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/__tests__/useSkillhubIdentityPolicy.test.ts",
+      "sha256": "f1a6b690db3138a4a77e1e67c898991f09fa151da192041cdaafbcb0f4d6a4f3"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/__tests__/useSkillhubOwner.test.ts",
+      "sha256": "b29c5436867fe72918fa7670c033722495bd2736c9281881ecacb3e186d14434"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/useMarketList.ts",
+      "sha256": "81cb0e2b351b7db56a7653afe893ce7069ab1821c84fa3a8814e706860686998"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/useMarketManagement.tsx",
+      "sha256": "fd8d826b58c9e59f9b20ef4b3953259bc21a0585a1e3b8fb609bdb66e2b8e0ac"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/useMarketSelection.ts",
+      "sha256": "7e07bd2006b37ffdf29ffa9390427f19893a0de06b8a81a55f51bdec7eadd2b0"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/useMarketSkillUpdate.ts",
+      "sha256": "6c047b33b7040cd1cf09eacef1d8d5070a35a31ecd12be65767469264ef4cf30"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/useMetaColumnResize.ts",
+      "sha256": "36dfbc35189ca12983f2263b8b8480a2a2497a7c2cdfef2ff55ea8ca272a8341"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/useProjectsForPicker.ts",
+      "sha256": "6f27ac6db5d82be9912083aba3471c7fcf584b929962df3d75096d42b37a5018"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/useRejectionFeedback.ts",
+      "sha256": "9155d6588de148fd3852b468faaf97840aa018376460e5b05318da7361e1b5d3"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/useSkillFolderHash.ts",
+      "sha256": "cd6adf4a54e3e49c1b96abe259edacb2ac49c5584ecf25aac801230b9ad12b5f"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/useSkillPublishComparison.ts",
+      "sha256": "6fae34b16b3ac4d597186f7da98430132338562288c9102592fc6783902e3857"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/useSkillSync.ts",
+      "sha256": "2fc2a5f7bd5f3db418dd22657afb7f1c40a4494913c129b19e9db9b86f5d3b45"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/useSkillhub.ts",
+      "sha256": "88f17211df9a8796571439afcdc129764464d8e1f3039f97cc0f11938fd95542"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/useSkillhubHomeNavigation.ts",
+      "sha256": "f4bda42e7ea7408a30dc40cd8523ab6e86940553cb9d37f1c2b38ca003d78d7a"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/hooks/useSkillhubIdentityPolicy.ts",
+      "sha256": "dbf904013f220c38aed6418c01e847fb6fbf6d557ac511de692d0069df595d27"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/builtInSkillPresentation.test.ts",
+      "sha256": "15555bdcf1af2576b54c26bf8399cf85d493959f977c5e28da46f79b53c4bea4"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/deriveCardState.test.ts",
+      "sha256": "1c8733543416144a498d77d896493d41fceff4a42941f3e160d6954e0726f1f5"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/detailButtons.test.ts",
+      "sha256": "25d3371720c01e943a1b137fff184314ca8d86f98d45cc279641e35f7184a4e6"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/detailRoutes.test.ts",
+      "sha256": "3cc85f89725cbc954828169f1e4524a7bd9113d8427402fc19b18241c98c9b33"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/homeMarketFilter.test.ts",
+      "sha256": "8c90274f4151e1f78fa71da1163593e853b59a6a11a1ad37a26bf334cfcafd42"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/installTargetPaths.test.ts",
+      "sha256": "12169936da4f1c583bebcec8dd8bd0a7775af736656f1cb3f946f33a1dfa5acf"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/localRoutes.test.ts",
+      "sha256": "9c184dd1f1bd07128117b87a39f564e29ba4866e15c4757937dadf0dcd1c57d6"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/manageGuard.test.ts",
+      "sha256": "7551b2094a128d4d79d00314622a7d01c94c9b64af041b40351c247a6e4bbb3a"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/marketDetailViewModel.test.ts",
+      "sha256": "8d1fcc999e07a411ae61452562896d6c284dc813d56d6569303cd4d443378947"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/marketManagementAcceptanceCases.md",
+      "sha256": "ddd68950327f3f0ae3e1dca923a106b776e158cf5564bb9f1a0e0c518ccf1289"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/marketPreviewSelection.test.ts",
+      "sha256": "37d789cc079e0d1f042dbeca51f6342b34b98b6c0c43e4b01b0f25b3d9182079"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/marketPreviewSync.test.ts",
+      "sha256": "29b8b14a4f4b68d12f652c5c839f074bc59f48058bd597e1df3c2e6c34666669"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/marketRelativeTime.test.ts",
+      "sha256": "bdb4cc91cde170d22d5cea98756b2bca9ed25d6f0fbdeaa444e285ba2e6ecd02"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/marketRoutes.test.ts",
+      "sha256": "804631f47abb03252cadcedbcf98da816b5f9480379e680dbc2d0d818bff52ff"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/marketVisibility.test.ts",
+      "sha256": "e2f7e6442b6e6d599042279fa7772750969fd899889b14d4ab0239d5eea727f7"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/mineGrouping.test.ts",
+      "sha256": "de152d6287fb0176b5df243acae3405f545faa8c61653284a36442dd23f26e28"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/pathDerivations.test.ts",
+      "sha256": "0cd20ada1795fd153c21ad11cabdfb09e9df14c1cc6224929a758fd37c0a634b"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/publishFailureFallback.test.ts",
+      "sha256": "0baf299cf8ea7792c4cf7dbf3a19cf563d512e3fd7e3ed70cf7d2e0973919657"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/publishForm.test.ts",
+      "sha256": "ea35b5a46033e24006ca86aec0fb442543de878294e50c5518ee633b78909cd2"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/publishProgressFilter.test.ts",
+      "sha256": "da19663392d06b595501fb00170a1f68cebb7bf47f27029b068485b134ba54a0"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/publishedStatus.test.ts",
+      "sha256": "578b1379f1ad5ef946a73f4a23914603e9e25ca9d2f1b45110f6c740afc8024a"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/publisherLabel.test.ts",
+      "sha256": "55c42b78c91793647782619dd03a086a2e8de0f38ec55635c8fa5dcbaac933b3"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/scanResultPresentation.test.ts",
+      "sha256": "6db9c7862af7158ded4f3d4fc623f1aa2772ab0568bab29f2bac2b7e99c540da"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/scanStatus.test.ts",
+      "sha256": "be3622a5afb8e9c1b494f2745ee24cc1ca1c41cac2f82b940efa487a011cf906"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/skillSource.test.ts",
+      "sha256": "ac957536ab65bfb3551232319e1f09bdec039652bf0167ef9d0152de7c18bd83"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/skillUsageState.test.ts",
+      "sha256": "b37d527100c767e08e71e356f2c800da294db8e714ea39920b69c56cac8a1d74"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/skillUsageTrend.test.ts",
+      "sha256": "3d7a8120fa9f5706d591c679545e90fe5f399e4723b49356a7a2f0ed7cdc32e8"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/skillUsageViewModel.test.ts",
+      "sha256": "2ef39d61d765c4083dd0c4e8e35f6eec3dbf8e66942382d7e67b4423e60edcb8"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/skillhubManagementE2EScript.test.ts",
+      "sha256": "b1cfe5dbad343942a4ba284518c9da10ea97779602bf16ddcdf3b5bc41870553"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/__tests__/userTeams.test.ts",
+      "sha256": "fa986c750b86c7875debb635ed398dcb59d2d5fd6f036aa7660ba486514ae0a0"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/builtInSkillPresentation.ts",
+      "sha256": "09bbc5b86a59441d4fef5a4e11769d8bfc8f02d6bff43bd8f2ee23835e8ff83f"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/detailButtons.ts",
+      "sha256": "da46e5aac08ac723936d9353a32fca56567f99db26b7687fee13e880f028516f"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/detailRoutes.ts",
+      "sha256": "3b01f08eddf323b94730ff702bfebd4fcee782aff8a873ff1a74a832494a14ed"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/homeMarketFilter.ts",
+      "sha256": "9ef750e1679ba6b6563663da57a3174d3e668ed41065f864a70b834dccd47317"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/infoDedupe.ts",
+      "sha256": "c7531ad16b4b824951f3727236e163f578f02f75dd84474f0bcd62ca8aab5526"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/installTargetPaths.ts",
+      "sha256": "551925fa0d419d6a02983aad1ffcf8816668227de65a73fe5cdfd5ee94797795"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/localRoutes.ts",
+      "sha256": "8f03a901a1404d0f5f1d826494b6fd789d6d60cb3b6e3fcadd5e9a71bd56bf3f"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/manageGuard.ts",
+      "sha256": "46be3a9089b6442ee434e9a8e1afbeb90a79589f009cd310816fc362cbfb7942"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/marketDetailViewModel.ts",
+      "sha256": "71a286b864686edd072b20b20da1ba6ba4abcb4e4501ee4c3038c0948b0cf8f1"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/marketErrors.ts",
+      "sha256": "56eceb439a484926000e88301ede261313ed827f2de029be823b73ea1765bd11"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/marketInfoViewModel.ts",
+      "sha256": "678050d91a46ec241961b20bc185af105bb7ae9b72257b9dc24e0fb9dd9227d5"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/marketLocalCopies.ts",
+      "sha256": "4987b314717b26e761586f9ca7663304e54d8d4e5824877375a856891433be86"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/marketPreviewSelection.ts",
+      "sha256": "65ccd355151d467fa55a919a9236fe01ab542e23274b642e5b046225c5a9776d"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/marketPreviewSync.ts",
+      "sha256": "db7bc971518feb68ab1a79a20c477f9d16476dc6f85828ed0274966e0f05a1b0"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/marketVisibility.ts",
+      "sha256": "ccbc9f3da4cf93422f6cc62c4d1a92085961bf64e33da7a620d427d573ce9c45"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/mineGrouping.ts",
+      "sha256": "75758c939a29bd7b8dc51503a0bef14d5e0f3ad6ac2236a82b710bd5b5a7caf5"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/pathDerivations.ts",
+      "sha256": "24d3ac29d411d035e2991c3c31126770afc8430c395dd487e252f6bd8adb7be9"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/projectHash.ts",
+      "sha256": "c6c347ff37c982af75e68ec052e0767d1e397525cdc21c9ac495f2026c749261"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/publishErrorMap.ts",
+      "sha256": "07f7d83cad7b6ce68d09136d5425d2658a1a7f82b845a22f6ebcf2c1fa59853d"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/publishFailureFallback.ts",
+      "sha256": "1cefa92eef7121a3fa56deb8cd5907efe4844991497b3de9540616f161bd0fbc"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/publishForm.ts",
+      "sha256": "8adbd3f747c92bc2fccbec422a2a51a0cacd282a08ec0577a929b41d8f8ea057"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/publishProgressFilter.ts",
+      "sha256": "625ff3651997327b4f291d81782ad3dfec67739a2948074978c5d3b1660a5d6e"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/publishUpdateState.ts",
+      "sha256": "d6455fe96129f018b19e7655d12798953e6af7ff1285f411026e5869a332ed4d"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/publishedStatus.ts",
+      "sha256": "2985496c4d37497cc01820eb370b57f643e142d79518d0aadf807366ca36aafd"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/publisherLabel.ts",
+      "sha256": "e8070be007591c9e641f241b920c857c0dd9cc1704533ced145603957fcedf56"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/scanResultPresentation.ts",
+      "sha256": "a23b2e0e27d422df7714ac71c9e8a3ddd06c272b213c72e9afd4f644a36759dc"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/scanStatus.ts",
+      "sha256": "9459c3889ad440ba23818043518ea1103838a632849bc6c3e579bd6cf4ee2357"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/skillContentCache.ts",
+      "sha256": "91ff6530f6f4ab53f88ebb86d3a8c7a1622903bb25b798f5be84b8aedda43d74"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/skillSource.ts",
+      "sha256": "4fc79d99ff72d9508c2a7eee447c6d9b0cf7c8d8c5cf5b1618786385fdfdb051"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/skillUsageState.ts",
+      "sha256": "9871f1bd1bf9f2e07d392fba3a5a09794bed37faa2faa66bac8201889735ca33"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/skillUsageTrend.ts",
+      "sha256": "bd0069af39033208368eb38a93920ceb57d9aa55766a9be71a917fc970a85136"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/skillUsageViewModel.ts",
+      "sha256": "d679f116fc5083efb867c414292a4e6f715fab9f6588b6bb69479456cd400a09"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/uninstallCleanupNotifications.ts",
+      "sha256": "5f4c5b1b0652fa01d92082d53cf187ba34ed3878606b1b0701fc72f0fc6a3c90"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/lib/userTeams.ts",
+      "sha256": "1d99bbe035b8cc537513c7fe590a6237e4144d9574681490d587bf7e4761da3c"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/remoteSkillsClient.ts",
+      "sha256": "4213a98ef860c75cb6e04f4a1044fbf4e6e870cf7159fb2298d84d6e21998292"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/skillhub-home.css",
+      "sha256": "d856efc07c7147dd6d36e0cbebbb4dedc7c717f3cd54545a637dedfdfd9f7b31"
+    },
+    {
+      "file": "apps/desktop/src/renderer/features/skillhub/versionUtils.ts",
+      "sha256": "d0e1d4aef708560240e549ed85f3494fec6e3c03110f47f15e69ec5b5e3fa64a"
+    },
+    {
+      "file": "apps/desktop/src/shared/skillhubCatalog.ts",
+      "sha256": "e7cb57118aa7c0efebb72786074ab5939699feacd5d935168907b8ee4db769d9"
+    },
+    {
+      "file": "apps/desktop/src/shared/skillhubCategory.ts",
+      "sha256": "497551320b25a638545898032c967710fe30c35fa856ac50617ea3b6b2828d27"
+    },
+    {
+      "file": "apps/desktop/src/shared/skillhubIdentityPolicy.ts",
+      "sha256": "f803ddbf445a50e6a968b39f61c026cca44f6e4cb7650d19411cee596ddaa2ad"
+    },
+    {
+      "file": "apps/desktop/src/shared/skillhubPublishComparison.ts",
+      "sha256": "fc1f8943ef7f2afcdfca525db5d8587bcadcf6da05e765e738421488ad914cff"
+    },
+    {
+      "file": "apps/desktop/src/shared/skillhubPublishErrors.ts",
+      "sha256": "6d305fd14ac4ba3e11019f569a68b6cb999c3e95f87dc381b8570cf9fa99a766"
+    },
+    {
+      "file": "apps/desktop/src/shared/skillhubPublishedStatus.ts",
+      "sha256": "d2cbe39efb3f958ea0e921f5d715c758f39462dc779912d8fdc67672f43fbfae"
+    },
+    {
+      "file": "apps/desktop/src/test/vitest/electron-stub.ts",
+      "sha256": "711ab7e2c2c88f49f0002b9020f165cf64f2e73b0e2e6256721615b65b092bb3"
+    },
+    {
+      "file": "docs/skillhub-organization-distribution.md",
+      "sha256": "d9822441e30439b69c12c07e77517866c29c1e85a07b92f1d379d85a5595c41e"
+    }
+  ],
+  "coverage": "SkillHub 主进程、共享合同、renderer 模块及入口/边界来源；包括待实施消费端，不代表已完整移植。原 Electron stub 哈希不含运行时 PID 隔离改动。"
+}
