@@ -46,6 +46,7 @@ export interface Execution {
   bot_id: string;
   requester_id: string;
   context_seq: string;
+  attachment_after_seq?: string;
   epoch: number;
   status: "queued" | "running" | "completed" | "failed" | "cancelled";
   access_mode: "owner";
@@ -777,6 +778,16 @@ export function validateState(value: unknown): void {
           integer(execution.epoch);
           integer(execution.leaseUntil);
           integer(execution.access_revision, 1);
+          if (execution.attachment_after_seq !== undefined)
+            requireValue(
+              room.kind === "group" &&
+                execution.status !== "queued" &&
+                Number(execution.epoch) > 0 &&
+                typeof execution.attachment_after_seq === "string" &&
+                /^\d{1,16}$/.test(execution.attachment_after_seq) &&
+                BigInt(execution.attachment_after_seq) <=
+                  BigInt(String(execution.context_seq)),
+            );
           requireValue(
             execution.access_mode === "owner" &&
               [
