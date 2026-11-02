@@ -1,6 +1,6 @@
 {
   "name": "@cindy/device-link-protocol",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
   "description": "device-link relay-layer wire protocol (single source of truth): envelope, routing semantics, connection-layer payloads. Zero runtime deps",
   "type": "module",

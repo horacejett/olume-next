@@ -10,3 +10,14 @@ export interface CloudPrincipal {
 
 /** 验证失败或已撤销时拒绝 Promise；令牌不得进入日志或持久化记录。 */
 export type CloudAuthenticate = (accessToken: string) => Promise<CloudPrincipal>;
+
+/** 伙伴资料同步只读视图，不包含账户库、网关绑定或凭据。 */
+export interface CloudAccountProfile {
+  ownerId: string;
+  region: CloudPrincipal["region"];
+  displayName: string;
+  avatarUrl: string | null;
+}
+
+/** 每次读取重新校验该身份的当前会话与归属。 */
+export type CloudReadAccountProfile = (principal: CloudPrincipal) => Promise<CloudAccountProfile>;

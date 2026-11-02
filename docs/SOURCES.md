@@ -1,5 +1,7 @@
 # 来源与分析工具
 
+- 2026-11-02：设备客户端和 wire protocol 升级至 `makecindy/cindy@727afb1ad6902176e2ec55254154b900c489a998`（v0.1.121，Apache-2.0）。认证/模型包仍保留既有来源，不将局部升级标成全部上游已对齐。行为映射、原测试和适配见 [设备协议证据](upstream-device-link-2026-11-02.md)。
+
 - OLUME 源基线：`horacejett/olume-next@53ff7082bd52481f3724e633eee6d7cfb0dac713`。
 - 0.1.1 从相同源基线提取完整 `packages/device-link`，供真实 DeviceLinkClient 互操作验证；原包类型检查、测试和源码保留，依赖固定源锁解析版本。
 - 上游客户端：`makecindy/cindy@6e12261af3121a1fc8f56a23481f3b99bb32787c`，Apache-2.0。认证、模型与设备协议直接保留；服务端行为须依照公开客户端合同独立实现，不冒称取得上游私有服务源码。
