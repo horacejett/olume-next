@@ -119,11 +119,16 @@ class AdminTests(unittest.TestCase):
                 admin.parse_command([action, 'olume-turn-firewall'])
         for value in ('v0.1.7-abc', '20261102_001', 'a' * 96):
             self.assertEqual(admin.parse_command(['activate-cloud', value]), ('activate-cloud', value))
+        for value in ('enabled', 'disabled'):
+            self.assertEqual(admin.parse_command(['configure-turn', value]), ('configure-turn', value))
         bad = [[], ['sh'], ['restart', 'nginx'], ['stop', 'olume-cloud.service'], ['status', 'olume-cloud', '--root=/tmp'],
                ['nginx-test', '-c', '/tmp/evil'], ['activate-cloud', '../evil'], ['activate-cloud', '/tmp/x'],
                ['activate-cloud', 'x;id'], ['activate-cloud', '$(id)'], ['activate-cloud', '--help'],
                ['activate-cloud', 'x\ny'], ['activate-cloud', 'a/b'], ['activate-cloud', 'a' * 97],
-               ['activate-cloud', '中文'], ['activate-cloud', 'x', 'extra']]
+               ['activate-cloud', '中文'], ['activate-cloud', 'x', 'extra'],
+               ['configure-turn'], ['configure-turn', 'true'], ['configure-turn', 'ENABLED'],
+               ['configure-turn', '/tmp/config'], ['configure-turn', 'enabled;id'],
+               ['configure-turn', 'enabled', '{"sharedSecret":"SYNTHETIC"}']]
         for args in bad:
             with self.subTest(args=args), self.assertRaises(admin.AdminError):
                 admin.parse_command(args)
@@ -376,6 +381,230 @@ class AdminTests(unittest.TestCase):
         self.assertEqual(self.calls, [[admin.SYSTEMCTL, 'reload', 'nginx.service']])
 
 
+class TurnConfigTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix='olume-turn-config-synthetic-')
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name).resolve() / 'config'
+        self.directory.mkdir(mode=0o750)
+        self.config = self.directory / 'turn-issuer.json'
+        self.value = {'enabled': False, 'urls': ['turn:synthetic.invalid:3478?transport=udp'],
+                      'sharedSecret': 'SYNTHETIC_SECRET_' * 4, 'ttlSeconds': 600, 'future': {'keep': ['原值', 1]}}
+        self.original = (json.dumps(self.value) + '\n').encode()
+        self.config.write_bytes(self.original)
+        self.config.chmod(0o640)
+        self.group = 1001
+        self.states = {'olume-cloud': 'active', 'olume-turnserver': 'active'}
+        self.calls = []
+        self.failures = []
+        self.real_fstat = os.fstat
+        self.enter(patch.object(admin, 'TURN_CONFIG', self.config))
+        # 只模拟本机无法设置的 root owner/group；文件权限、链接、fd 读写与 replace 均真实执行。
+        self.trust = self.enter(patch.object(admin, 'trusted_path'))
+        self.enter(patch.object(admin.grp, 'getgrnam', return_value=SimpleNamespace(gr_gid=self.group)))
+        self.stat = self.enter(patch.object(admin.os, 'fstat', side_effect=self.root_stat))
+        self.chown = self.enter(patch.object(admin.os, 'fchown'))
+        self.units = self.enter(patch.object(admin, 'check_unit', side_effect=lambda name: {'ActiveState': self.states[name]}))
+        self.health = self.enter(patch.object(admin, 'healthy_cloud'))
+        self.enter(patch.object(admin, 'run', side_effect=self.fake_run))
+
+    def enter(self, context):
+        value = context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
+        return value
+
+    def root_stat(self, descriptor):
+        info = self.real_fstat(descriptor)
+        values = {name: getattr(info, name) for name in dir(info) if name.startswith('st_')}
+        values.update(st_uid=0, st_gid=self.group)
+        return SimpleNamespace(**values)
+
+    def fake_run(self, argv):
+        self.calls.append(argv)
+        if self.failures and argv[1] == self.failures[0]:
+            self.failures.pop(0)
+            raise admin.AdminError('COMMAND_FAILED')
+        self.states['olume-cloud'] = 'inactive' if argv[1] == 'stop' else 'active'
+        return ''
+
+    def assert_restored_and_stopped(self, error):
+        self.assertEqual(str(error), 'TURN_CONFIG_FAILED_REVIEW_REQUIRED')
+        self.assertEqual(error.details, {'restoreConfirmed': True, 'stopConfirmed': True})
+        self.assertEqual(self.config.read_bytes(), self.original)
+        self.assertEqual(self.config.stat().st_mode & 0o7777, 0o640)
+        self.assertEqual(self.states['olume-cloud'], 'inactive')
+        self.assertEqual(list(self.directory.iterdir()), [self.config])
+        self.assertNotIn('SYNTHETIC_SECRET', json.dumps({'code': str(error), **error.details}))
+
+    def test_enable_disable_changes_only_boolean_and_restarts_fixed_cloud(self):
+        for target in ('enabled', 'disabled'):
+            inode = self.config.stat().st_ino
+            with self.config.open('rb') as previous:
+                original = previous.read()
+                self.assertEqual(admin.dispatch('configure-turn', target, 1002), {'status': 'ok'})
+                previous.seek(0)
+                self.assertEqual(previous.read(), original)
+            actual = json.loads(self.config.read_bytes())
+            self.assertEqual(actual, {**self.value, 'enabled': target == 'enabled'})
+            self.assertNotEqual(self.config.stat().st_ino, inode)
+            self.assertEqual(self.config.stat().st_mode & 0o7777, 0o640)
+        self.assertEqual(self.calls, [[admin.SYSTEMCTL, 'restart', admin.CLOUD]] * 2)
+        self.assertEqual([call.args[0] for call in self.units.call_args_list], ['olume-cloud', 'olume-turnserver'] * 2)
+        self.assertTrue(all(call.args[1:] == (0, self.group) for call in self.chown.call_args_list))
+        self.assertEqual(self.chown.call_count, 2)
+        self.assertEqual(self.health.call_count, 2)
+        self.trust.assert_called_with(self.config)
+        self.assertEqual(list(self.directory.iterdir()), [self.config])
+
+    def test_unchanged_does_not_restart_or_rewrite(self):
+        inode = self.config.stat().st_ino
+        self.assertEqual(admin.configure_turn('disabled'), {'status': 'unchanged'})
+        self.assertEqual(self.config.read_bytes(), self.original)
+        self.assertEqual(self.config.stat().st_ino, inode)
+        self.assertEqual(self.calls, [])
+        self.chown.assert_not_called()
+        self.health.assert_not_called()
+
+    def test_enable_requires_approved_units_and_active_turn_before_write(self):
+        for name, state, code in [('olume-turnserver', 'inactive', 'TURN_NOT_ACTIVE'),
+                                  ('olume-turnserver', 'failed', 'TURN_NOT_ACTIVE'),
+                                  ('olume-cloud', 'activating', 'UNIT_BUSY')]:
+            with self.subTest(name=name, state=state):
+                self.states = {'olume-cloud': 'active', 'olume-turnserver': 'active', name: state}
+                with self.assertRaisesRegex(admin.AdminError, code):
+                    admin.configure_turn('enabled')
+                self.assertEqual(self.config.read_bytes(), self.original)
+        self.units.side_effect = admin.AdminError('UNIT_NOT_APPROVED')
+        with self.assertRaisesRegex(admin.AdminError, 'UNIT_NOT_APPROVED'):
+            admin.configure_turn('enabled')
+        self.assertEqual(self.calls, [])
+
+    def test_disable_is_available_when_turn_is_stopped(self):
+        self.config.write_text(json.dumps({**self.value, 'enabled': True}))
+        self.states['olume-turnserver'] = 'inactive'
+        self.assertEqual(admin.configure_turn('disabled'), {'status': 'ok'})
+        self.assertEqual(json.loads(self.config.read_bytes()), self.value)
+        self.assertEqual(self.calls, [[admin.SYSTEMCTL, 'restart', admin.CLOUD]])
+
+    def test_invalid_json_boolean_duplicates_and_size_fail_before_restart(self):
+        for raw in (b'[]', b'{}', b'{"enabled":1}', b'{"enabled":"false"}', b'\xff',
+                    b'{"enabled":false,"enabled":true}', b'{"enabled":false,"ttlSeconds":NaN}', b' ' * 16385):
+            with self.subTest(raw=raw[:30]):
+                self.config.write_bytes(raw)
+                with self.assertRaises(admin.AdminError):
+                    admin.configure_turn('enabled')
+                self.assertEqual(self.config.read_bytes(), raw)
+        self.assertEqual(self.calls, [])
+        self.chown.assert_not_called()
+
+    def test_config_symlink_hardlink_and_fifo_are_rejected(self):
+        outside = self.directory.parent / 'outside'
+        outside.write_bytes(self.original)
+        outside.chmod(0o640)
+        for kind in ('symlink', 'hardlink', 'fifo'):
+            with self.subTest(kind=kind):
+                self.config.unlink()
+                if kind == 'symlink':
+                    self.config.symlink_to(outside)
+                elif kind == 'hardlink':
+                    os.link(outside, self.config)
+                else:
+                    os.mkfifo(self.config, 0o640)
+                with self.assertRaises((admin.AdminError, OSError)):
+                    admin.configure_turn('enabled')
+                self.assertEqual(outside.read_bytes(), self.original)
+        self.assertEqual(self.calls, [])
+
+    def test_wrong_file_and_directory_modes_or_owner_are_rejected(self):
+        for path, modes in ((self.config, (0o644, 0o660, 0o4640)), (self.directory, (0o755, 0o770, 0o2750))):
+            for mode in modes:
+                path.chmod(mode)
+                with self.assertRaises(admin.AdminError):
+                    admin.configure_turn('enabled')
+            path.chmod(0o640 if path == self.config else 0o750)
+        for field, value in (('st_uid', 1002), ('st_gid', 0)):
+            def bad_file_owner(descriptor):
+                info = self.root_stat(descriptor)
+                if stat.S_ISREG(info.st_mode):
+                    setattr(info, field, value)
+                return info
+            self.stat.side_effect = bad_file_owner
+            with self.assertRaisesRegex(admin.AdminError, 'TURN_CONFIG_NOT_APPROVED'):
+                admin.configure_turn('enabled')
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.config.read_bytes(), self.original)
+
+    def test_restart_failure_restores_original_bytes_then_stops_for_review(self):
+        self.failures = ['restart']
+        with self.assertRaises(admin.AdminError) as caught:
+            admin.configure_turn('enabled')
+        self.assert_restored_and_stopped(caught.exception)
+        self.assertEqual([call[1] for call in self.calls], ['restart', 'stop'])
+        self.health.assert_not_called()
+
+    def test_health_failure_restores_and_never_restarts_after_restore(self):
+        self.health.side_effect = ValueError('SYNTHETIC_SECRET never expose')
+        with self.assertRaises(admin.AdminError) as caught:
+            admin.configure_turn('enabled')
+        self.assert_restored_and_stopped(caught.exception)
+        self.assertEqual([call[1] for call in self.calls], ['restart', 'stop'])
+
+    def test_atomic_replace_failure_preserves_previous_and_stops(self):
+        replace = os.replace
+        count = 0
+        def fail_first(*args, **kwargs):
+            nonlocal count
+            count += 1
+            if count == 1:
+                raise OSError('SYNTHETIC replace failure')
+            return replace(*args, **kwargs)
+        with patch.object(admin.os, 'replace', side_effect=fail_first):
+            with self.assertRaises(admin.AdminError) as caught:
+                admin.configure_turn('enabled')
+        self.assert_restored_and_stopped(caught.exception)
+        self.assertEqual(self.calls, [[admin.SYSTEMCTL, 'stop', admin.CLOUD]])
+
+    def test_directory_fsync_failure_after_replace_restores_and_stops(self):
+        fsync = os.fsync
+        count = 0
+        def fail_directory_once(descriptor):
+            nonlocal count
+            count += 1
+            if count == 2:
+                raise OSError('SYNTHETIC fsync failure')
+            return fsync(descriptor)
+        with patch.object(admin.os, 'fsync', side_effect=fail_directory_once):
+            with self.assertRaises(admin.AdminError) as caught:
+                admin.configure_turn('enabled')
+        self.assert_restored_and_stopped(caught.exception)
+        self.assertEqual(self.calls, [[admin.SYSTEMCTL, 'stop', admin.CLOUD]])
+
+    def test_failed_restore_still_stops_and_reports_unconfirmed(self):
+        replace = admin.replace_turn_config
+        count = 0
+        def fail_restore(*args):
+            nonlocal count
+            count += 1
+            if count == 2:
+                raise OSError('SYNTHETIC restore failure')
+            return replace(*args)
+        self.failures = ['restart']
+        with patch.object(admin, 'replace_turn_config', side_effect=fail_restore):
+            with self.assertRaisesRegex(admin.AdminError, 'TURN_CONFIG_FAILED_RECOVERY_UNCONFIRMED') as caught:
+                admin.configure_turn('enabled')
+        self.assertEqual(caught.exception.details, {'restoreConfirmed': False, 'stopConfirmed': True})
+        self.assertTrue(json.loads(self.config.read_bytes())['enabled'])
+        self.assertEqual(self.states['olume-cloud'], 'inactive')
+
+    def test_failed_stop_is_explicit_and_configuration_is_restored(self):
+        self.failures = ['restart', 'stop']
+        with self.assertRaisesRegex(admin.AdminError, 'TURN_CONFIG_FAILED_RECOVERY_UNCONFIRMED') as caught:
+            admin.configure_turn('enabled')
+        self.assertEqual(caught.exception.details, {'restoreConfirmed': True, 'stopConfirmed': False})
+        self.assertEqual(self.config.read_bytes(), self.original)
+        self.assertEqual([call[1] for call in self.calls], ['restart', 'stop'])
+
+
 class BoundaryTests(unittest.TestCase):
     def test_root_subprocess_allowlist_fixed_environment_and_no_shell(self):
         with patch.object(admin, 'trusted_path'), patch.object(admin.subprocess, 'run') as run:
@@ -434,6 +663,8 @@ class BoundaryTests(unittest.TestCase):
         self.assertNotIn('NOPASSWD: ALL', content)
         self.assertIn('NOSETENV:', content)
         self.assertIn('^activate-cloud [A-Za-z0-9][A-Za-z0-9._-]{0,95}$', content)
+        self.assertIn('/usr/local/sbin/olume-admin configure-turn enabled,', content)
+        self.assertIn('/usr/local/sbin/olume-admin configure-turn disabled,', content)
         visudo = shutil.which('visudo') or '/usr/sbin/visudo'
         result = subprocess.run([visudo, '-c', '-f', str(filename)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)

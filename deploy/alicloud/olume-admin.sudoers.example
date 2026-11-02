@@ -11,6 +11,8 @@ Cmnd_Alias OLUME_ADMIN = /usr/local/sbin/olume-admin status olume-cloud, \
     /usr/local/sbin/olume-admin status olume-turn-firewall, \
     /usr/local/sbin/olume-admin nginx-test, \
     /usr/local/sbin/olume-admin nginx-reload, \
+    /usr/local/sbin/olume-admin configure-turn enabled, \
+    /usr/local/sbin/olume-admin configure-turn disabled, \
     /usr/local/sbin/olume-admin ^activate-cloud [A-Za-z0-9][A-Za-z0-9._-]{0,95}$
 Defaults!OLUME_ADMIN env_reset, secure_path="/usr/sbin:/usr/bin:/sbin:/bin"
 olume-admin ALL=(root) NOPASSWD: NOSETENV: OLUME_ADMIN
