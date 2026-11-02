@@ -1,0 +1,204 @@
+{
+  "commit": "727afb1ad6902176e2ec55254154b900c489a998",
+  "files": [
+    {
+      "file": "apps/desktop/src/main/log-upload/redact.ts",
+      "sha256": "2df676271616e911d5ecd9cb260e23431f42f149851eba21385b4629c4a9c6f5"
+    },
+    {
+      "file": "apps/desktop/src/main/requestErrorMessage.ts",
+      "sha256": "a381c7008d9915e5c0f8fe4cb4aa309c9b91349e21bf7f81a8e3bd06bfb2751e"
+    },
+    {
+      "file": "apps/desktop/src/main/serverApiClient.ts",
+      "sha256": "bf76405b9feee32289947a5afcc9e71618c1b01bd5173f891656a70487b3836d"
+    },
+    {
+      "file": "apps/desktop/src/shared/skillhubPublishErrors.ts",
+      "sha256": "6d305fd14ac4ba3e11019f569a68b6cb999c3e95f87dc381b8570cf9fa99a766"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/hubApi.ts",
+      "sha256": "2814c5bf3916ca49884dd09bcf5b37dc5662e288339616d64f56ca489a742915"
+    },
+    {
+      "file": "apps/desktop/src/main/security/sensitivePath.ts",
+      "sha256": "0ba2eeed7e78158fad54a1b0e6374ca109786f0adcf94122556ff8b3a676247e"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/packageIgnore.ts",
+      "sha256": "f44fb0cd768bbe1b09b6e937997504a4f6d56c9eae8d9ccc5599d3bb9c1c07b3"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/folderHash.ts",
+      "sha256": "b5eb15d4bc293c64517126290a0d71a05623e6261a5f888e87f872f0c8527f49"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/snapshot.ts",
+      "sha256": "2a7a06316667fe5dd467d6c30cfaec6581f85b547d1e83a32d7bf7fc037315b4"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/zipPacker.ts",
+      "sha256": "b0b7b0e726ed301b7880167c9f7bdca90ba19af0eae00d24da1c6d61730ecba0"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registry/types.ts",
+      "sha256": "35dee1482ebaa11dda6207ca4480ea68e53783303fbdbe213abb598a6e45b88d"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registry/derivations.ts",
+      "sha256": "6552fa3c29bb1371aae8e8d8814b7f7ea7ba75d7a1acf7843144eb12d5dac1e2"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registry/manifestIO.ts",
+      "sha256": "bea089ed654978d4589882f06f5a3e87e3091f79dd3d601615ab01b7697de4c0"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registry/lock.ts",
+      "sha256": "142d9a29f3e293c8d7b5f084f7cc8c779244360b499ff6236e6d056bd9100790"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registry/migrations.ts",
+      "sha256": "715dcc5f766ef89b7aeb3c317d55310ef5285151710c41e048df0dcc989cf4ae"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registry/registryService.ts",
+      "sha256": "96bc000919275e2537243cb514caccf22714c9b6248b041a6f110a75fb9e4df7"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/registry/index.ts",
+      "sha256": "6cf6980a3f5d424d24f7a43fab5c111f10466315a2f52c828ee090a484b634c5"
+    },
+    {
+      "file": "apps/desktop/src/shared/skillhubIdentityPolicy.ts",
+      "sha256": "f803ddbf445a50e6a968b39f61c026cca44f6e4cb7650d19411cee596ddaa2ad"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/identityPolicy.ts",
+      "sha256": "9c2f418188412925bc54181f7f18ecbea4cbc9006ce67478dbe024f1b277af8e"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/publishService.ts",
+      "sha256": "0ed41aaee50458f66a46543615ebb6840ef2906958f321cab90b246ecc66da5a"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/infoMapping.ts",
+      "sha256": "83bdd5c98358696656224e47ceebdd90a058f868fbfb2fef6a0b2702687b15b2"
+    },
+    {
+      "file": "apps/desktop/src/shared/skillhubCatalog.ts",
+      "sha256": "e7cb57118aa7c0efebb72786074ab5939699feacd5d935168907b8ee4db769d9"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/syncMapping.ts",
+      "sha256": "3d24fa7128beb4703ab7809287a5003208a358643325adf50859a52143b7d037"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/marketService.ts",
+      "sha256": "85b5b986849e42c85a34d4f1da0d789f62a64bd88c999bba765f4b7703d61936"
+    },
+    {
+      "file": "apps/desktop/src/main/downloader/types.ts",
+      "sha256": "e1f6b49d19e9894ba51963d9052a94c9ba2dde0d3225f17564cb369203db530e"
+    },
+    {
+      "file": "apps/desktop/src/main/downloader/integrity.ts",
+      "sha256": "090f1c09c8ff2be081f4432e3425484cdbc005f9d3c5f1790304227b809a482f"
+    },
+    {
+      "file": "apps/desktop/src/main/downloader/http.ts",
+      "sha256": "db052800ee9b6a941340e581c795c52e052ea55d5671cfca3542bb82836d3fd8"
+    },
+    {
+      "file": "apps/desktop/src/main/downloader/resume.ts",
+      "sha256": "3f49870bc55d0fad77ebb404416872a5246567dee7230c7902bd5d5937dcc1a4"
+    },
+    {
+      "file": "apps/desktop/src/main/downloader/progress.ts",
+      "sha256": "90f509b5a77ec030b03045c12e8c77056bb96833e55fa4e120ae935960088710"
+    },
+    {
+      "file": "apps/desktop/src/main/windowsAtomicRename.ts",
+      "sha256": "02a3cf831d4ede126b7612e68fec561ad52eacc12a2fd422e9d54d35a25c20f4"
+    },
+    {
+      "file": "apps/desktop/src/main/utils/replaceFile.ts",
+      "sha256": "832d8b7c807f3453a2ee6522564af8ef1716e82cff000d661897a3652fb8b521"
+    },
+    {
+      "file": "apps/desktop/src/main/downloader/transport.ts",
+      "sha256": "7a5992a04ce177809df9fa18058caf25c0745e82bd3586b6beaa30d920a48539"
+    },
+    {
+      "file": "apps/desktop/src/main/downloader/retry.ts",
+      "sha256": "4156d454a61d0a84311071cf3e3d0e4034c0b658bc3a05a2f546c708d2fa17a1"
+    },
+    {
+      "file": "apps/desktop/src/main/downloader/scheduler.ts",
+      "sha256": "dd907f8a57c488251fb53e3a143a15fed5c9ac2aa6feb6d805d5d71cf3fa0330"
+    },
+    {
+      "file": "apps/desktop/src/main/downloader/index.ts",
+      "sha256": "cfecfc43f236f6cba491c12f26d77bc3a84d661e9e37f0dce71c4e49d22a4f5d"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/localSkillTarget.ts",
+      "sha256": "e7681204b59e521638b0ec9a95c8d138479270982a622209784e50e3c46f3e25"
+    },
+    {
+      "file": "apps/desktop/src/main/utils/readBoundedFile.ts",
+      "sha256": "febd17811c01c6403fc9e7b71b14b1ebd85d800e4e08c26ab0eaf1d66b4b57d3"
+    },
+    {
+      "file": "apps/desktop/src/main/device-link/crossProcessLock.ts",
+      "sha256": "c0615b411459c547444d272d25c102c9443d14632453c34ae3dad0a73540286c"
+    },
+    {
+      "file": "apps/desktop/src/main/maker-host/override-settings-file.ts",
+      "sha256": "25dcd239fcf825bd591b39ecc7e1fde44b8c0b181ba0beacd47ae801ddbfc9a9"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/activationPreferences.ts",
+      "sha256": "f2f18a822a47408e7c3e89d908ee0e2d09964135082b8923e224f27b605df6ec"
+    },
+    {
+      "file": "apps/desktop/src/main/utils/atomicWriteFile.ts",
+      "sha256": "c496d482624cfaefc04ca8f9be0c5b6b7e98cb79e50248458cc9b3739d850a91"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/installLock.ts",
+      "sha256": "cef4683ac440a6e15ab10f1562ab9e50b4c97757d69d037d1467e2bb63d70667"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/sharedMutationLease.ts",
+      "sha256": "fe11a45110a53e47e8736cca4a1a339cf7f55e03289192a7741acee5dfa20284"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/uninstallJournal.ts",
+      "sha256": "35a2511b75a51b8911b8e3bdd9ff15dd526cef242f83fbdefd0ec2bbf133f9f7"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/autoSyncPreferences.ts",
+      "sha256": "d2dd865afd6b1416db5a61b6433184dfa81555ed5b59ac33e7ebec26876d8e06"
+    },
+    {
+      "file": "apps/desktop/src/main/skillhub/installService.ts",
+      "sha256": "13f8b0fc4c4fe4ede40bb866d883b23d266fcf1f7581d3c3c6c4fc03f8ebc664"
+    }
+  ],
+  "boundaries": [
+    "electron",
+    "/authManager",
+    "/clientEndpointsService",
+    "/logger",
+    "/i18n",
+    "/appSessionState",
+    "/appCapabilities",
+    "/authBoundaryQuarantine",
+    "/maker-host/shared-global-skills",
+    "/maker-host/built-in-skills",
+    "/maker-host/built-in-skill-activation",
+    "/maker-host/outbound-fetch",
+    "/lifecycle"
+  ]
+}
