@@ -1,10 +1,10 @@
 # OLUME
 
-当前源码 **0.0.36 / desktop0.0.20**：CN桌面接入自有 `c.olume.cn` 账户、伙伴及账户设备中继，本批补齐分享应用身份、成员预算/Fast管理、远端来源与周额度、原生会话迁移及Pi订阅链。四包类型、3383项行为测试、20个Chromium组件变体与29目标源码构建通过；14项原条件测试跳过，未启动Electron或安装包。
+当前源码 **0.0.37 / desktop0.0.21**：新增 V6 模型多接口选择、严格目录校验和按账户隔离的任务接口快照；恢复旧任务保留原协议，模型凭据与撤权仍即时读取。主线四包类型及4043项行为测试通过，13项既有条件跳过；未运行Electron或安装包。
 
-每轮版本开发先核验最新上游正式版并直接整合可复用源码/测试，实质冲突单独评估。完整基线仍为v0.1.115，v0.1.121正在逐项整合，V6模型目录、Pi意图与其余差异尚未完成。源码/验证映射见 [客户端报告](docs/upstream-parity/2026-11-02-client.md)。
+每轮版本开发先核验最新上游正式版并直接整合源码/测试。2026-11-02 23:58核验正式版仍为v0.1.121 @727afb1ad6902176e2ec55254154b900c489a998，Apache-2.0。完整基线仍为v0.1.115，v121分项移植；Pi意图、LocalAgent和其余差异继续推进。映射见 [客户端报告](docs/upstream-parity/2026-11-02-client.md)。
 
-服务独立维护在 [codex/olume-cloud](https://github.com/horacejett/olume-next/tree/codex/olume-cloud)，实际新机为0.1.14 @08ec661e4，已验证独立账户、WSS、附件、真人群邀请、反应/引用与历史补读；0.1.14 Thread/排队已部署，分享签名密钥未初始化，相关能力关闭；0.1.15受限管理工具双平台验证后待安装。模型网关未配置、APNs/公网TURN关闭、8443独立中转未初始化。手机原生变更已明确暂缓，完整跨设备和手机远控未实测。状态与缺口见 [持续云对齐](docs/olume/CONTINUOUS-CLOUD-PARITY.md)。
+独立服务 [codex/olume-cloud](https://github.com/horacejett/olume-next/tree/codex/olume-cloud) 已部署0.1.16 @277fbd9ed，双平台干净发布/恢复及公网账户、WSS、媒体、独立名片签名复验通过。受限账户/key管理和TURN r2均已安装，分享密钥已初始化；跨账户完整客户端链仍未验。公网独立peer的UDP/TCP完整通过，TLS20发15收未通过，ICE继续关闭；模型网关/APNs未配置、8443未初始化。公共Registry服务正在补齐，账号模型API仍是V5，两者不可混同。手机原生明确暂缓，完整手机远控未实测。见 [持续云对齐](docs/olume/CONTINUOUS-CLOUD-PARITY.md)。
 
 下一代 OLUME AI 工作台。以成熟的本地 Agent、伙伴（Bot）、技能、工具和自动化能力为基础，统一接入 OLUME 品牌与账户服务。
 
