@@ -1,6 +1,10 @@
 # 云服务状态
 
-最后核验：2026-10-31。当前服务 **0.1.2**，账户包 **0.0.10**；独立分支 `codex/olume-cloud`。客户端位于 `codex/olume-foundation`，不互相整体 merge，不共享发布版本。
+**2026-11-02当前执行**：持续云对齐与新阿里云部署已授权。最新正式v0.1.121 `727afb1ad6902176e2ec55254154b900c489a998`核验，当前服务0.1.3，设备协议已引入v121；独立relay/客户端等候选仍开发中。A手机认证/profile、B公开独立relay、C伙伴对象/资料、D客户端上游合并并行；根共享设备协议按v121提取且1114项设备测试/174项服务回归通过，不能将其等同整应用已升级。缺连接信息不阻断本地工作。持续heartbeat olume已创建，每30分钟接续；批次验收提交不是停点。
+
+最后核验：2026-11-02。当前服务 **0.1.3**，账户包 **0.0.10**；独立分支 `codex/olume-cloud`。客户端位于 `codex/olume-foundation`，不互相整体 merge，不共享发布版本。
+
+新增 v121 设备协议与测试证据见 [源码映射](upstream-device-link-2026-11-02.md)。原统一宿主发布产物仍为 0.1.2；下一次完整服务集成后再重建发布产物，不能将旧产物标为 0.1.3。
 
 ## 当前完成与证据
 
@@ -22,7 +26,7 @@
 3. 新服务器到位后，按 deploy/README.md 填写具体独立资源和发布路径，先测试账户灰度。旧生产无默认切流授权。
 4. 公共 Registry、技能/插件市场、托管语音、OAuth broker、账单支付、IM 桥、更新/OTA 等逐项单独实施。用户自配服务不等于缺失自有后端；TapDB 永久不开发。
 
-A/B/C 对应工作树 `../OLume-cloud-worktrees/account`、`device-link`、`companions`，分支 `codex/cloud-account` / `codex/cloud-device-link` / `codex/cloud-companions`。首批由总控串行 cherry-pick，不用整体 merge。后续恢复先核对实际 HEAD、工作区与专项是否还在运行。
+A/B/C 对应工作树 `../OLume-cloud-worktrees/account`、`device-link`、`companions`，当前分支 `codex/cloud-mobile-auth` / `codex/cloud-upstream-relay` / `codex/cloud-media-parity`。首批由总控串行 cherry-pick，不用整体 merge。后续恢复先核对实际 HEAD、工作区与专项是否还在运行。
 
 ## 来源与历史
 
