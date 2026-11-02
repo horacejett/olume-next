@@ -21,6 +21,7 @@ export function changedProfileRooms(
         changed.add(actor.id);
     }
   }
+  if (!changed.size) return [];
   const affected: ProfileProjectionRoom[] = [];
   for (const owner of Object.values(state.owners)) {
     for (const room of owner.rooms) {
