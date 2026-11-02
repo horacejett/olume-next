@@ -44,3 +44,7 @@ node node_modules/typescript/bin/tsc --noEmit --strict --skipLibCheck --target E
 OLume 内部 accountId sub 保留，通过可信 discovery 显式协商公开 membership 合同；这是已说明的边界适配，不是将上游私有身份库原样移植。新增 confirmed recovery 保留版本占用事实，只读还原先前成功结果。
 
 Windows/Linux 未运行本夹具；临时目录使用 `/tmp`，测试依赖现有 openssl，故不能声称跨平台通过。Electron UI/IPC、真实安装器、代理设置、账户切换竞争、系统关机、原生打包、生产 Nginx/管理规则安装不在本次验收。当前没有这些路径的实测证据；本报告不宣称个人投稿全链路完成。
+
+## 根串行整合复验
+
+候选2befce8fb与5d4a2d13d已合入596a961b5与b2324476a。2026-11-03 03:21在OLume-cloud根显式传入两个新仓绝对路径，按上面的固定SHA命令复跑3/3通过（7.74秒），专项严格tsc通过；未改变服务运行代码或线上current26。根日志为.codex-audit/client44-host-review-root.log及同前缀-types.log。
