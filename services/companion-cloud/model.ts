@@ -40,6 +40,7 @@ import {
 } from "./plans.ts";
 import { createGroupRounds } from "./groupRounds.ts";
 import { reactionSummary, reactorPage, setReaction } from "./reactions.ts";
+import { quoteBlock, validateQuoteBody } from "./quotes.ts";
 import { executionStatus, requestExecutionStop } from "./executionState.ts";
 export interface Context {
   principal: CloudPrincipal;
@@ -306,8 +307,18 @@ export function createModel(
       Array.isArray(value) && value.length > 0 && value.length <= 40,
     );
     requireValue(Buffer.byteLength(JSON.stringify(value)) <= 64 * 1024);
-    return value.map((v) => {
+    const blocks: Block[] = value.map((v) => {
       const b = object(v);
+      if (b.type === "card") {
+        const caller = owner(store.read(), ctx.principal);
+        const host = roomOwner(
+          store.read(),
+          ctx.principal,
+          actor(caller, ctx.actorId),
+          roomId,
+        );
+        return quoteBlock(b, room(host, roomId));
+      }
       if (b.type === "media") {
         requireValue(media, 501, "MEDIA_NOT_IMPLEMENTED");
         const mediaId = text(b.mediaId);
@@ -329,6 +340,8 @@ export function createModel(
       );
       return { type: "text", text: text(b.text, 64000) };
     });
+    validateQuoteBody(blocks);
+    return blocks;
   }
   function append(
     o: Owner,

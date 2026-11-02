@@ -16,6 +16,7 @@ import type {
 } from "./state.ts";
 import { groupMember, ownedActor, requireGroupManager } from "./groups.ts";
 import { object, requireValue, text } from "./store.ts";
+import { hasControlCard } from "./quotes.ts";
 
 interface Dependencies {
   now(): number;
@@ -177,7 +178,7 @@ export function createPlans({ now, notice, append }: Dependencies) {
       source &&
         source.authorId === a.id &&
         source.origin === "user" &&
-        !source.content.some((block) => block.type === "card"),
+        !hasControlCard(source.content),
       400,
       "INVALID_PLAN_SOURCE",
     );
