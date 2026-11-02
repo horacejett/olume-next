@@ -71,3 +71,4 @@ pnpm exec vitest run services/companion-cloud --maxWorkers=2
 - 新增账号个人会话列表状态、CAS与幂等回执，接通conversationListStateVersion:1。
 - 历史成员离群后可移除列表；隐藏/恢复不授予群历史或改变成员资格和任务。
 - 新增本人actor事件、稳定分页及旧JSON恢复校验，复用完整原投影测试和真实消费者。
+- code-simplifier独立复核：以ListStateInput标记已通过边界校验的输入，写入函数直接接收确定类型，移除boolean强转；不改运行时逻辑或任何断言。类型检查及35文件/233项再次通过，`.codex-audit/conversation-list-simplified.log`。
