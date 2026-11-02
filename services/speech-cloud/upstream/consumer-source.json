@@ -1,0 +1,226 @@
+{
+  "commit": "727afb1ad6902176e2ec55254154b900c489a998",
+  "files": [
+    {
+      "file": "apps/desktop/src/main/log-upload/redact.ts",
+      "sha256": "2df676271616e911d5ecd9cb260e23431f42f149851eba21385b4629c4a9c6f5"
+    },
+    {
+      "file": "apps/desktop/src/main/requestErrorMessage.ts",
+      "sha256": "a381c7008d9915e5c0f8fe4cb4aa309c9b91349e21bf7f81a8e3bd06bfb2751e"
+    },
+    {
+      "file": "apps/desktop/src/main/serverApiClient.ts",
+      "sha256": "bf76405b9feee32289947a5afcc9e71618c1b01bd5173f891656a70487b3836d"
+    },
+    {
+      "file": "apps/desktop/src/main/voice-input/CindyVoiceSessionClient.ts",
+      "sha256": "8e7a105bc0bf18f50453aec908354d18e1f8bb603eba643efcb933f51104fd2c"
+    },
+    {
+      "file": "apps/desktop/src/main/voice-input/language.ts",
+      "sha256": "562a06cc1cfbd6e10dba36251413a2c51174e5f85563c905d4580b4049ae6be4"
+    },
+    {
+      "file": "apps/desktop/src/shared/voiceInputAsrProfiles.ts",
+      "sha256": "6a1a04400f2ebf17fa6e0051613fb75c9d958086a0be6cdbccbbe39598473d04"
+    },
+    {
+      "file": "apps/desktop/src/main/voice-input/voiceInputAsrConfig.ts",
+      "sha256": "cb4736dc8973cff71028c90f1c7e41a69831992c7e9440eaf5b29d4d16a0701a"
+    },
+    {
+      "file": "apps/desktop/src/main/voice-input/RealtimeAsrWebSocketProvider.ts",
+      "sha256": "f9cfd6f687dc7e15c02d0a04808d1cdfd6a5a20de09ff0aa832caa43425b3f08"
+    },
+    {
+      "file": "packages/voice-input-core/src/types.ts",
+      "sha256": "ccd5e71edcfbb78cd8167dca987f1ac945793a711945232dd224f3638d034964"
+    },
+    {
+      "file": "packages/voice-input-core/src/BufferedAsrProvider.ts",
+      "sha256": "2ce24ae1c05def95bf7d7c3bd798ee9359e385fe0b9453607d4ce0a9156abd87"
+    },
+    {
+      "file": "packages/voice-input-core/src/SpeakerGate.ts",
+      "sha256": "2f3526c5edf5ba73edbebea06a10535c02fd4058b52a93e95a79e8f58b9e6813"
+    },
+    {
+      "file": "packages/voice-input-core/src/speakerEnrollment.ts",
+      "sha256": "0347ba240326232c3c7c0ce4f5c30b4af0aa9f81d3e4d27097c50fc17869808b"
+    },
+    {
+      "file": "packages/voice-input-core/src/speakerModels.ts",
+      "sha256": "da77f2571173e598a6e604fbc7d13d2a4a8ccde03fe63b4d1742cd624a206034"
+    },
+    {
+      "file": "packages/voice-input-core/src/speaker-onnx/kaldiFbank.ts",
+      "sha256": "d1454a4698ab8f7dedccb00f433ed0ae6dceaa4084b93b2c740bc89201d915ad"
+    },
+    {
+      "file": "packages/voice-input-core/src/speaker-onnx/onnxSpeakerEngine.ts",
+      "sha256": "d65c92b6269438be6f5b03dbabee73057a815f2b6e72362ed81f40369a85f091"
+    },
+    {
+      "file": "packages/voice-input-core/src/pauseRefinement.ts",
+      "sha256": "bb07e7be18ad41254d43580c857ff2c0b8cd9067bc862eaaeee0b0054f120c08"
+    },
+    {
+      "file": "packages/voice-input-core/src/VoiceInputController.ts",
+      "sha256": "06054228c5cbbfdd77c1ed32d16a39a5c7d6db84f6e4ae118d8b37ba9a76234b"
+    },
+    {
+      "file": "packages/voice-input-core/src/VoiceTimelineLogger.ts",
+      "sha256": "b5c62cd2f9c042e86c5253a54b950680ea487fd037d2209bc2d6bd855056e930"
+    },
+    {
+      "file": "packages/voice-input-core/src/refinementContext.ts",
+      "sha256": "01ed15eea77c3231a1111dae90e6c770cd2e76f950bb550cd61117848d6f1bbf"
+    },
+    {
+      "file": "packages/voice-input-core/src/DictationRefiner.ts",
+      "sha256": "ae111e0408ca8241fc99b308920532a52aed2c1b15cd6b68851ca64a9f5366b1"
+    },
+    {
+      "file": "packages/voice-input-core/src/DictationExternalEditInspector.ts",
+      "sha256": "2ac4ebdc0f20cf970c9bc9b3f4a50de49fecfa0ebd0807ecffe57a9fba616941"
+    },
+    {
+      "file": "packages/voice-input-core/src/DictationDictionaryAdvisor.ts",
+      "sha256": "42d786b67cda4c0759df640a55abb6ca6cf87da45b05ba0d67a391fea662b32f"
+    },
+    {
+      "file": "packages/voice-input-core/src/dictionary-sync/text.ts",
+      "sha256": "c0d70d4ea3f6a8a491917a9442efb7414bb543ae39ec94ca6b06ea3c9a8e57a9"
+    },
+    {
+      "file": "packages/voice-input-core/src/dictionaryLearningPolicy.ts",
+      "sha256": "a82044af1b355c8e0c3cb5f5f955f28f6b3c319bde2b3ef07bac33c3fc359541"
+    },
+    {
+      "file": "packages/voice-input-core/src/dictionary-sync/hlc.ts",
+      "sha256": "374c484d7cc1272cc837fdda10f1d7b530128da70324bb4aefd351ed6e4b8dad"
+    },
+    {
+      "file": "packages/voice-input-core/src/dictionary-sync/types.ts",
+      "sha256": "5384e0df40d77b1b09692f3c5039805d03fb7dc0482e66fe9df9faba31567c6e"
+    },
+    {
+      "file": "packages/voice-input-core/src/dictionary-sync/merge.ts",
+      "sha256": "b3d38d4c61a4b4ec8ae7e759c855966f2030156e77777ac4fb713b1078486a7c"
+    },
+    {
+      "file": "packages/voice-input-core/src/dictionary-sync/move-tag.ts",
+      "sha256": "e57644c5d46d51a3c900135cac6afbbaad26f91265e6a1f687836392cdc9b732"
+    },
+    {
+      "file": "packages/voice-input-core/src/dictionary-sync/moved-aliases.ts",
+      "sha256": "de647175a4602b0d6575eda3f6e07516efbac79f544c6498bb613d3d084cf22a"
+    },
+    {
+      "file": "packages/voice-input-core/src/dictionary-sync/alias-removal.ts",
+      "sha256": "db51427b9a28334a7c97dd666b367d2b5849e054765d2cfda0586297ce18f27f"
+    },
+    {
+      "file": "packages/voice-input-core/src/dictionary-sync/materialize.ts",
+      "sha256": "bda64f7cbfdde91d856a4b1ec0b078f22888bc0d63f1c697caabb2974069d508"
+    },
+    {
+      "file": "packages/voice-input-core/src/dictionary-sync/mutate.ts",
+      "sha256": "ffe5fcb5583a82b014a6f94f46bdd26bc5e73fd99073e8ed4a650195f16f55ca"
+    },
+    {
+      "file": "packages/voice-input-core/src/dictionary-sync/reconcile.ts",
+      "sha256": "0e19a892f2802344287a9f232e324eba030c20484777c2dab6cf180337bc475b"
+    },
+    {
+      "file": "packages/voice-input-core/src/dictionary-sync/index.ts",
+      "sha256": "f4439c1efdaab57aebcc5a6b3810f505453203343c9cf2388b88f62e770fc7b1"
+    },
+    {
+      "file": "packages/voice-input-core/src/streamingJson.ts",
+      "sha256": "a2046f196620753146ed34b3f2bed45e31c1abcf544ba2751f71d8d91aada7d1"
+    },
+    {
+      "file": "packages/voice-input-core/src/pcmActivity.ts",
+      "sha256": "1d0380ed8fd228bd7b57babd9d5d51a28d3c2fcb1f21eeea4ec6d1cb2761d777"
+    },
+    {
+      "file": "packages/voice-input-core/src/conversationActivity.ts",
+      "sha256": "8d94c6665eb19738cd238022d952ed4b349d0d45236360ab567eeadab78e0545"
+    },
+    {
+      "file": "packages/voice-input-core/src/VoiceConversationInput.ts",
+      "sha256": "00563ebfd5e491f3f5f538b76a4a115d599f61fd5358ade4071eefa037ee687f"
+    },
+    {
+      "file": "packages/voice-input-core/src/index.ts",
+      "sha256": "2b18453149473fb879dbcb68e0f7f348436cc4fdfe9ecfb4e1b9e28c129ae59c"
+    },
+    {
+      "file": "apps/desktop/src/main/voice-input/transcriptMerge.ts",
+      "sha256": "95b2bb068b61cb56bddfc8734af47e125e61dcc3baef5309813cfdd1839affdd"
+    },
+    {
+      "file": "apps/desktop/src/main/voice-input/webSocketHandshakeTiming.ts",
+      "sha256": "4c086ac861b1fc1aa8d2c2a0055a5ee78d882121d4e89a1addf00aca839cdb9e"
+    },
+    {
+      "file": "apps/desktop/src/main/voice-input/VolcengineSaucAsrProvider.ts",
+      "sha256": "46f0523335546767ad6c2c8c1c0630ef25672ccb56d2032ab093acb28a5c4dea"
+    },
+    {
+      "file": "apps/desktop/src/main/voice-input/refinerErrorKind.ts",
+      "sha256": "408e503189641df2a626c075c83ebd11dd0a59568ede5dd7db1a520e815f28bc"
+    },
+    {
+      "file": "apps/desktop/src/main/voice-input/refinerHttpDispatcher.ts",
+      "sha256": "4f7fda354317f9aa5eea33c067bd367beeb8559a4adb7f0ba70b2c8f430af1d8"
+    },
+    {
+      "file": "apps/desktop/src/main/voice-input/streamingJson.ts",
+      "sha256": "d028fffee533d3de141b36a6dbe8225f9813aca30caf4ac473b7bb2c2a70a6c0"
+    },
+    {
+      "file": "apps/desktop/src/main/voice-input/LiteLlmTextModelClient.ts",
+      "sha256": "eab329e179e11a1153a237c983be7db08483c8681e1ddddf0717bb605aba4231"
+    },
+    {
+      "file": "apps/mobile/src/api/client.ts",
+      "sha256": "5448d5494f61a2cc03632a53f16767e1fac9c7ffb7843b173d9753c5ca7a4fc9"
+    },
+    {
+      "file": "apps/mobile/src/session/mobileVoiceCredentialRedaction.ts",
+      "sha256": "70c17880c70dbe675a396ea638f8f0e4366a6bb86f483999a6fdaeba74d00987"
+    },
+    {
+      "file": "apps/mobile/src/session/mobileVoiceCredentialStore.ts",
+      "sha256": "75960a981d52f4eece11ea97dc9e67de0dcdf1b858c9d32dc5b1bc97a7fc1e3f"
+    },
+    {
+      "file": "apps/mobile/src/session/mobileVoiceLanguage.ts",
+      "sha256": "0461ec9e13dcfdae99ab35d5c873d99c36ec10878a2f90843d08e8c315c87882"
+    },
+    {
+      "file": "apps/mobile/src/session/mobileCindyVoiceSession.ts",
+      "sha256": "c6e021f244790f6a13d28d3b55dc3cde71e8e7dd8bec0d577e4f0c798cdac1d2"
+    }
+  ],
+  "boundaries": [
+    "electron",
+    "expo-constants",
+    "/authManager",
+    "/clientEndpointsService",
+    "/appCapabilities",
+    "/logger",
+    "/i18n",
+    "/maker-host/outbound-fetch",
+    "/model-access/gatewayKeyRejection",
+    "/voice-input/VoiceInputSessionRecorder",
+    "/config/env",
+    "/auth/secureStorage",
+    "/session/mobileVoiceHistoryStore",
+    "/debug/mobileDebugLog",
+    "/device-link/selfHostedRelayRouting"
+  ]
+}

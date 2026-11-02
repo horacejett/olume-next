@@ -1,0 +1,120 @@
+import { randomUUID } from "node:crypto";
+import { WebSocket, type RawData } from "ws";
+import { asrProfiles, type SpeechConfig } from "./config.ts";
+import type { SpeechSessions, VoiceSession } from "./sessions.ts";
+
+/** 原始帧透明转发；只添加服务端配置的认证，不使用客户端请求头选路。 */
+export function proxyAsr(
+  client: WebSocket,
+  session: VoiceSession,
+  store: SpeechSessions,
+  config: SpeechConfig,
+) {
+  const route = config.asr[session.provider]!;
+  const limits = config.limits;
+  const upstream = new WebSocket(route.url, {
+    headers: {
+      ...(session.provider === "litellm-gpt-realtime-whisper"
+        ? { "x-litellm-model": asrProfiles[session.provider].model }
+        : {}),
+      ...route.headers,
+      ...(session.provider === "litellm-volcengine-sauc-asr"
+        ? {
+            "x-api-connect-id": randomUUID(),
+            "x-api-resource-id": asrProfiles[session.provider].resourceId,
+          }
+        : {}),
+    },
+    followRedirects: false,
+    handshakeTimeout: limits.gatewayTimeoutMs,
+    maxPayload: limits.maxFrameBytes,
+    perMessageDeflate: false,
+  });
+  let closed = false;
+  let queuedBytes = 0;
+  let receivedBytes = 0;
+  let sentBytes = 0;
+  let checking = false;
+  const queue: Array<{ data: RawData; binary: boolean }> = [];
+  function finish(code = 1011) {
+    if (closed) return;
+    closed = true;
+    clearInterval(authTimer);
+    session.cancel.delete(cancel);
+    queue.length = 0;
+    if (upstream.readyState !== WebSocket.CLOSED) upstream.terminate();
+    if (client.readyState === WebSocket.OPEN) {
+      client.close(code, code === 1000 ? "" : "SPEECH_STREAM_CLOSED");
+      const timeout = setTimeout(() => client.terminate(), 1000);
+      timeout.unref();
+      client.once("close", () => clearTimeout(timeout));
+    } else if (client.readyState !== WebSocket.CLOSED) client.terminate();
+  }
+  const cancel = () => finish(1008);
+  const authTimer = setInterval(() => {
+    if (checking || closed) return;
+    checking = true;
+    void store
+      .authorize(session)
+      .catch(cancel)
+      .finally(() => {
+        checking = false;
+      });
+  }, limits.authCheckMs);
+  authTimer.unref();
+  session.cancel.add(cancel);
+  function send(target: WebSocket, data: RawData, binary: boolean) {
+    if (closed) return;
+    if (
+      target.readyState !== WebSocket.OPEN ||
+      target.bufferedAmount + byteLength(data) > limits.maxBufferedBytes
+    ) {
+      finish(1013);
+      return;
+    }
+    target.send(data, { binary }, (error) => {
+      if (error) finish();
+    });
+  }
+  client.on("message", (data, binary) => {
+    receivedBytes += byteLength(data);
+    if (receivedBytes > limits.maxAudioBytes) {
+      finish(1008);
+      return;
+    }
+    if (upstream.readyState === WebSocket.CONNECTING) {
+      queuedBytes += byteLength(data);
+      if (queuedBytes > limits.maxBufferedBytes) {
+        finish(1013);
+        return;
+      }
+      queue.push({ data, binary });
+    } else send(upstream, data, binary);
+  });
+  upstream.on("open", () => {
+    for (const frame of queue) send(upstream, frame.data, frame.binary);
+    queue.length = 0;
+    queuedBytes = 0;
+  });
+  upstream.on("message", (data, binary) => {
+    sentBytes += byteLength(data);
+    if (sentBytes > limits.maxAudioBytes) {
+      finish(1008);
+      return;
+    }
+    send(client, data, binary);
+  });
+  upstream.on("unexpected-response", (_request, response) => {
+    response.resume();
+    finish();
+  });
+  upstream.on("error", () => finish());
+  client.on("error", () => finish());
+  upstream.on("close", (code) => finish(code === 1000 ? 1000 : 1011));
+  client.on("close", () => finish(1000));
+}
+function byteLength(data: RawData): number {
+  return Array.isArray(data)
+    ? data.reduce((size, part) => size + part.length, 0)
+    : data.byteLength;
+}
