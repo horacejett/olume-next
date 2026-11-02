@@ -102,3 +102,13 @@ current已切0.1.7，olume-cloud active/User=olume。HTTPS PKCE/独立密码/资
 核实bootstrap文件只含 `olume-admin ALL=(ALL) NOPASSWD: ALL` 后，删除准确的 `/etc/sudoers.d/olume-bootstrap`；全局visudo再次通过。独立新SSH会话验证：云服务状态和Nginx检查成功；root shell、其他服务的systemctl、任意olume Node、backup restore均拒绝。olume-admin不在sudo组，不能直接读取cloud.env。
 
 为保留正常发布能力，仅 `/opt/olume-cloud/releases` 父目录交给olume-admin:olume-admin0755，既有root发布不递归改权；`/opt/olume-cloud`及current仍root控制。新包经既有helper散列/权限校验后由olume运行。没有给root解释器或通用文件写入授权。固定备份不含restore、自动定时、异地保留管理；这些仍需独立实现/验收。
+
+## 20:39 0.1.9 实际启用
+
+clean `4348732580c038f4d67a134da98449c614af8559`（0.1.9 / 账户0.0.17）70文件发布包已精确核验GitHub。macOS和新Ubuntu对同一产物运行全发布smoke通过，新增群消息与中继附件完整冷备恢复后的读取。Ubuntu此次合成smoke由olume-admin在临时目录执行；正式systemd继续User/Group=olume，不把两种身份混写。
+
+撤销宽sudo后，新SSH只用固定helper执行stop → olume备份create/verify → activate-cloud，成功切到 `/opt/olume-cloud/releases/0.1.9-434873258`。升级前档案ID `cold-20261102T123845Z-b831e41b360742bb9520c92e851613d0`（5文件1929字节），证明收权后的备份/部署动作仍可用。helper逐文件散列与权限检查通过；应用active。
+
+真实HTTPS合成canary通过：独立密码、mobile PKCE合同、资料、refresh/logout、未配置模型503、Nginx WSS及设备撤销，新增1MiB预签名PUT、Range206、HEAD长度和DELETE。临时媒体已删除、临时device已移除。公网健康与TLS正常；未启动Electron/手机、模型/ASR/IM。群聊部署的行为证据仍为同产物Linux合成链，不冒充实机聊天演示。
+
+TURN公网TCP3478/5349复查仍超时，issuer保持false；旧生产未动。APNs、讨论/分工与桌面直连新候选留下一批；0.1.9尚不等于完整上游云对齐。
