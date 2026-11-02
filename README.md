@@ -1,5 +1,7 @@
 # OLUME
 
+每轮版本开发先核验最新上游正式版并直接整合可复用源码/测试，实质冲突单独评估。当前已核验v0.1.121、已整合仍为v0.1.115；四专项持续补齐云能力，新阿里云部署已获授权，等待连接资料。完整状态与完成条件见 [持续云对齐](docs/olume/CONTINUOUS-CLOUD-PARITY.md)。
+
 当前优先补齐自有云能力。服务端独立维护在 [codex/olume-cloud](https://github.com/horacejett/olume-next/tree/codex/olume-cloud)，分开版本、依赖、构建和发布；0.1.2已接入账户、设备中继和伙伴文本统一服务，相关类型/174项和独立Node产物smoke通过，客户端同步完成本轮遗漏品牌修复。附件/头像对象、手机授权/实际远控及其余云能力仍有缺口；准备新服务器部署，当前未上线。详见 [本轮交接](docs/olume/CLOUD-DEVELOPMENT-2026-10-31.md)。
 
 下一代 OLUME AI 工作台。以成熟的本地 Agent、伙伴（Bot）、技能、工具和自动化能力为基础，统一接入 OLUME 品牌与账户服务。

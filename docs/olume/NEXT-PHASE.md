@@ -1,5 +1,7 @@
 # 专项会话与交接入口
 
+**2026-11-02 D20覆盖旧轮次停止描述**：四专项恢复：A手机认证/profile，B上游独立relay，C伙伴对象/资料，D v121客户端整合。分支/当前基线/矩阵见 [持续云对齐](CONTINUOUS-CLOUD-PARITY.md)。旧批次完成不是整体停工依据，后续完整批次检查提交后继续推进。
+
 R03 客户端候选 `2437b4212` 已合入 `36f1ae24c`（桌面 0.0.15），报告见 [formal-client-fixes](iterations/formal-client-fixes.md)；D 本批完成，正式安装包/手机仍未实测。A/B/C首批已集成到服务0.1.2 `b16c5c44c`，相关类型、174项及独立产物smoke通过；下一批缺口和产物路径见云开发交接。客户端端点不随服务代码存在而自动开放。
 
 **当前分工已更新（D19，2026-10-31）**：A/B/C 分别使用 `/Users/horacejett/Documents/OLume-cloud-worktrees/account`（`codex/cloud-account`）、`device-link`（`codex/cloud-device-link`）、`companions`（`codex/cloud-companions`），统一基线 `c47b3a077`，负责账户部署/鉴权、设备中继、云伙伴。D 留在客户端 `feature-parity` / `codex/formal-client-fixes` 修复品牌与通用问题。总控串行维护根版本、锁文件、公共文档和服务宿主，不跨分支整体合并。详细交接见 [云服务开发](CLOUD-DEVELOPMENT-2026-10-31.md)。下方恢复时的 A/D 两线安排保留为历史快照，已被此分工覆盖。
