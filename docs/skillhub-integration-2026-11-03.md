@@ -39,3 +39,13 @@ code-simplifier 复核：成熟服务模块不改框架；根只组合真实鉴�
 2. 技能审核的受限管理工具及独立 200 MiB 上传代理；沿用普通运行用户与固定批准规则，不开放通用 root。
 3. 目前已提交给维护者的插件市场安装器固定在 cloud26；未收到安装答复，不能悄悄切换 current 使其失效。该待办与已安装的七条账户管理/TURN r2 分开。
 4. 正式客户端接线和发布回执恢复完成后再开技能端点；原生实机、不同 NAT 手机远控另验，不以服务 HTTP 通过替代。
+
+## 干净发布与独立复核补记（03:58）
+
+源码 `d486e26dc275d3b95527108887c321bc7058be12` 已 DCO 提交并核实 GitHub 分支精确同 SHA；129 文件发布包 `sourceDirty:false`，manifest SHA256 `65ad67254d465003d70afe91899a2b4da7fa0a42ad1a1b0e676bb8d0068f43a8`。macOS 与新服务器 Ubuntu 使用**同一份**发布包完成全部独立产物演练及完整加密冷恢复；两端均包括技能实际 CLI 审核、下载字节、冷恢复后原回执/旧票据失效，OAuth 恢复前后保持关闭。
+
+Ubuntu 演练由非 root 的 olume-admin 在 `/home/olume-admin/cloud28-check-d486e26dc` 与随机 `/tmp` 合成目录执行，先核验精确文件集合、全部散列及不可组写模式；没有使用真实运行卷或配置、没有切换 current，实际业务仍是 olume 用户的26。日志 `.codex-audit/cloud28-{release-build,release-smoke,ubuntu-smoke,push}.log`，本地产物路径保存在 `cloud28-release-path.txt`。
+
+A 独立审查 `0020421d3298edff3e0524a6b0de51ccee2be2bc` 的固定快照/71文件指纹/5项新验收已随文档串行整合，见 [独立报告](upstream-parity/skillhub-cloud28-review/REPORT.md)。它针对 schema2 接线快照，**不是最终 schema3 干净包证据**；schema3 则由根250项及上述同SHA双平台发布验证。审查实证新空目录恢复会恢复快照当时的 approved，不能自动保留之后 revoke；该限制保留在切换条件中。
+
+上线仍等待专属审核与上传代理运维交付、当前待安装的market26批准核对、正式客户端端点和回执恢复。没有把双平台 Node 演练写成手机或 Electron 验收。
