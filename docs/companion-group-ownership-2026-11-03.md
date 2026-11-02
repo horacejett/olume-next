@@ -86,3 +86,4 @@ pnpm exec vitest run services/companion-cloud --maxWorkers=2
 - 解耦存储宿主权限，补主人离群的伙伴/执行/分工/邀请撤权及再加入路径。
 - 接通新主停止共享分工并保留伙伴私有授权边界；补手机订阅真实依赖的changes.head。
 - 伙伴云完整 **43文件/313项通过**，`.codex-audit/group-ownership-final.log`，未删除或修改旧测试断言。新增head为兼容的只读响应字段，所有旧消费者与原公开测试仍通过。
+- code-simplifier独立复核：把成员写入口中的离群轮次/分工/邀请清理移入retireDepartedMembers，保留语句顺序、条件与所有断言；类型检查及43文件/313项再次通过（group-ownership-simplified.log）。功能提交 `2c9c418b91451f93642fc080312f3042cbb777a3`。

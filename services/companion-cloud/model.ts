@@ -329,6 +329,34 @@ export function createModel(
     executionRevoked: guestAuthorization.executionRevoked,
     requesterCurrent: guestAuthorization.current,
   });
+  function retireDepartedMembers(
+    o: Owner,
+    r: GroupRoom,
+    joined: ReadonlySet<string>,
+  ) {
+    const departed = new Set(
+      r.members
+        .filter((m) => joined.has(m.actorId) && m.state !== "joined")
+        .map((m) => m.actorId),
+    );
+    for (const round of r.rounds)
+      if (
+        departed.has(
+          r.messages.find((m) => m.id === round.sourceId)!.authorId,
+        ) ||
+        round.botIds.some((id) => departed.has(id))
+      )
+        groupRounds.cancel(o, r, round);
+    for (const plan of planRows(r))
+      if (
+        departed.has(plan.creator_id) ||
+        plan.steps.some((step) => departed.has(step.botId))
+      )
+        plans.stop(o, r, plan);
+    for (const invite of r.invitations ?? [])
+      if (departed.has(invite.inviterId))
+        invite.revokedAt ??= new Date(now()).toISOString();
+  }
   function disableActor(o: Owner, target: Actor) {
     target.disabled = true;
     for (const r of o.rooms) {
@@ -1136,32 +1164,8 @@ export function createModel(
                 : ownedActor(o, text(b.actorId));
               const joined = new Set(roomMemberIds(o, r));
               const changed = changeGroupMember(o, r, a, b, target);
-              if (target.kind === "human" && changed.state !== "joined") {
-                const departed = new Set(
-                  r.members
-                    .filter(
-                      (m) => joined.has(m.actorId) && m.state !== "joined",
-                    )
-                    .map((m) => m.actorId),
-                );
-                for (const round of r.rounds)
-                  if (
-                    departed.has(
-                      r.messages.find((m) => m.id === round.sourceId)!.authorId,
-                    ) ||
-                    round.botIds.some((id) => departed.has(id))
-                  )
-                    groupRounds.cancel(o, r, round);
-                for (const plan of planRows(r))
-                  if (
-                    departed.has(plan.creator_id) ||
-                    plan.steps.some((step) => departed.has(step.botId))
-                  )
-                    plans.stop(o, r, plan);
-                for (const invite of r.invitations ?? [])
-                  if (departed.has(invite.inviterId))
-                    invite.revokedAt ??= new Date(now()).toISOString();
-              }
+              if (target.kind === "human" && changed.state !== "joined")
+                retireDepartedMembers(o, r, joined);
               groupRounds.maintain(o, r);
               plans.maintain(o, r);
               notice(o, r, "membership.changed", changed.actorId, {});
