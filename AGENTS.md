@@ -5,6 +5,7 @@
 - 每次恢复先读 README、docs/PROJECT-STATE.md 与自己的专项报告；核对实际目录、分支及未提交修改。旧 OLume开发 仓与用户数据只读。
 - 2026-11-02 维护者要求持续推进直到云能力逐项对齐，批次提交后继续下一项；每轮先核验最新正式上游tag/commit/LICENSE与完整源码链，默认直接引入公开实现及原测试，仅实质自有冲突单列。新公开relay优先复用，不因已有自写实现排斥。
 - 维护者已授权本地云能力开发、并行专项、创建服务分支及及时同步 GitHub，并授权在其提供的阿里云新服务器自主部署与新版客户端接入。新 Ubuntu 已核对无既有业务，通过 olume-admin@c.olume.cn 管理、olume 用户运行；不得直接 root 登录或以 root 运行应用。专用连接路径、真实部署版本与回退见 docs/alicloud-deployment-2026-11-02.md；2026-11-02已撤销bootstrap宽sudo，使用固定管理helper和olume身份备份入口，不恢复通用root授权。未批准的旧生产 DNS、账户库、密钥、额度、令牌、旧更新源与在用 IM 均不可变更，无需重复请求已给出的新机部署许可。
+- 身份名片使用独立持久RS256密钥，不改变HS256登录签名。普通启动只读取现有keyring，不自动生成；缺失或损坏须关闭分享能力。init/check/rotate只能走明确离线管理入口，运行实例锁、精确发布包和配置边界仍有效。加密冷备包含keyring与required标记，但空目录旧快照恢复不能推断快照之后的轮换/撤销决定。禁止借备份wrapper或启动脚本绕过受限权限。
 - V5账户格式有必填active/disabled状态。升级前保留旧格式全冷备，迁移后建立V5冷备；不可让旧binary读取新状态或自动回退。账户原地恢复不能遗漏当前V5账户或回退授权代次，避免分步复活旧分享。新目录恢复须核对快照之后的停用决定，不能靠会话清空宣称安全决策已恢复。固定账户维护wrapper候选未安装前，不声称服务器已委派账户管理。
 - 0.1.2 已将账户、设备中继、伙伴文本链路接入统一宿主；实际检查与下一批缺口见 docs/INTEGRATION.md。正式客户端端点不因后端代码存在而自动开放；账户 backup/restore 不等于全服务数据恢复。
 - A 独占 apps/account-service 和其部署产物；B 独占 services/device-link 及新 packages/device-link-relay；C 独占 services/companion-cloud；总控维护根版本、锁文件、服务宿主、services/cloud-contract.ts 与公共文档。各自工作树，提交串行整合，不覆盖其他分支。

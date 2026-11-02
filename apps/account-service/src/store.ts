@@ -147,7 +147,7 @@ export function openFileStore(
   directory: string,
   key: Buffer,
   options: StoreOptions,
-): { store: StateStore; close(): void } {
+): { store: StateStore; assertLocked(): void; close(): void } {
   const close = lockDirectory(directory);
   let isOpen = true;
   const file = path.join(directory, "state.enc");
@@ -167,6 +167,7 @@ export function openFileStore(
     });
     return {
       store,
+      assertLocked() { if (!isOpen) throw new Error("账户存储已关闭"); },
       close() {
         isOpen = false;
         close();

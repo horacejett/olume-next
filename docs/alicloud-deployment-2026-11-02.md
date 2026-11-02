@@ -163,3 +163,8 @@ clean `fd6e5e210182bb9b6dbcf858797b7e95c9ec8eb0` 已精确同步GitHub；同一�
 公网HTTPS/PKCE/密码/资料/refresh/logout、网关明确503、WSS设备移除撤销、1MiB媒体PUT/Range/HEAD/DELETE复验通过，临时device/media已清理。新反应/引用的功能证据来自同SHA合成HTTP与Linux发布演练；没有真实群或手机/Electron验收。普通群消息取消旧轮次与v121排队尚有差异，不据本批声明完整群讨论。
 
 TURN防火墙安装脚本已上传并核验固定SHA，等待管理员控制台执行；尚未收到安装完成，不重新开启ICE。跨账户分享/JWKS、Thread/附件水位及客户端候选仍分别推进，未借部署包替代这些验收。
+
+
+## TURN安装核验修正（2026-11-02 23:00）
+
+维护者回复第一次安装完成后，SSH核验目标仍为旧脚本：实际旧SHA为8db732ff11d901195bc45497772dad29ed62f14d7e94e45c98969fabc0073b91，原安装器误写b7fef4b33，导致安全停止，没有替换规则。候选SHA仍a03118bf4c078118a3e7c02576c49956daf6a6a504bd3cea94589faa02f6423d。总控修正仓库安装器，独立r2 staging/临时路径，不复用首次失败目录；上传/home/olume-admin/install-turn-local-relay-pool-20261102-r2.sh并核验SHA84e035cf2570708ce9849f2e38e32a73d62e2ede66e6ea12c45ef2f18279ef20。需要管理员控制台执行；当前固定helper没有替换权限，未绕过限制或恢复宽sudo。浏览器正被用户使用，未抢占。尚未安装/复验成功，ICE仍关闭。

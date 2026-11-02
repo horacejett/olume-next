@@ -61,6 +61,7 @@ const errors = {
   CONFLICT: 409,
   RATE_LIMITED: 429,
   INTERNAL: 500,
+  SERVICE_UNAVAILABLE: 503,
 } as const;
 export class ProviderShareError extends Error {
   constructor(readonly code: keyof typeof errors) {

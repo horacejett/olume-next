@@ -9,6 +9,9 @@ import { generateKeyPairSync } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
+import { createLocalJWKSet, decodeProtectedHeader, jwtVerify } from 'jose';
+import { runIdentityKeyOperation } from './device-link/identity-keys/operations.ts';
+import { runOperation } from '../apps/account-service/src/operations.ts';
 import { runFullBackup } from '../scripts/full-backup.mjs';
 import { runBootstrapOperation } from '../apps/account-service/src/account-bootstrap.ts';
 import { runAccountLifecycleOperation } from '../apps/account-service/src/account-lifecycle.ts';
@@ -485,4 +488,48 @@ test('发布包冷备份 CLI 支持规范化之前的入口路径', async () => 
   await fs.symlink(path.join(release, 'full-backup.mjs'), alias);
   const { stdout } = await execute(process.execPath, [alias, 'verify', '--backup', f.backup, '--key-file', f.key]);
   expect(JSON.parse(stdout)).toMatchObject({ status: 'ok', operation: 'verify' });
+});
+
+
+test('名片keyring由独立发布CLI初始化，账户单文件恢复保留当前key，真实全冷备恢复保持公钥和kid', async () => {
+  const f = await fixture();
+  const init = await execute(process.execPath, [path.join(release, 'identity-keys.mjs'), 'init', f.config], { env: {}, timeout: 30000 });
+  expect(JSON.parse(init.stdout)).toMatchObject({ status: 'ready', revision: 1 });
+  const first = await serve(f.env), token = await first.login();
+  const issued = await (await first.request('/api/me/identity-card', token.accessToken, {
+    audience: 'cindy-provider-share', purpose: 'share-link', nonce: 'cold-key',
+  })).json();
+  const originalKeys = await (await first.http('/.well-known/jwks.json')).json();
+  await first.runtime.close();
+  const accountBackup = path.join(f.root, 'account-only.enc');
+  runOperation(['backup', accountBackup], f.env);
+  await runIdentityKeyOperation(['rotate', f.config]);
+  const keyFile = path.join(f.data, 'identity-card-keys.enc'), bytes = await fs.readFile(keyFile);
+  runOperation(['restore', accountBackup], f.env);
+  expect(await fs.readFile(keyFile)).toEqual(bytes);
+  await f.create(); expect(await f.verify()).toMatchObject({ status: 'ok' }); await f.restore();
+  const restoredConfig = path.join(f.target, 'config/account.env'), restoredEnv = parseEnv(await fs.readFile(restoredConfig, 'utf8'));
+  expect(await fs.readFile(path.join(f.target, 'data/identity-card-keys.enc'))).toEqual(bytes);
+  const restarted = await serve(restoredEnv), fresh = await restarted.login();
+  const keys = await (await restarted.http('/.well-known/jwks.json')).json();
+  expect(keys.keys).toHaveLength(2); expect(keys.keys).toContainEqual(originalKeys.keys[0]);
+  await expect(jwtVerify(issued.card, createLocalJWKSet(keys))).resolves.toBeDefined();
+  const card = await (await restarted.request('/api/me/identity-card', fresh.accessToken, {
+    audience: 'cindy-provider-share', purpose: 'share-link', nonce: 'restored-key',
+  })).json();
+  expect(decodeProtectedHeader(card.card).kid).toBe(keys.keys[0].kid);
+  expect(decodeProtectedHeader(fresh.accessToken).alg).toBe('HS256');
+  expect((await restarted.request('/api/me', token.accessToken)).status).toBe(401);
+  await restarted.runtime.close();
+  await expect(f.restore()).rejects.toThrow();
+});
+
+test('名片密文损坏或marker遗漏时，全冷备拒绝生成完成标记且释放源锁', async () => {
+  const f = await fixture(); await runIdentityKeyOperation(['init', f.config]);
+  const file = path.join(f.data, 'identity-card-keys.enc'), bytes = await fs.readFile(file), broken = Buffer.from(bytes);
+  broken[broken.length - 1] ^= 1; await fs.writeFile(file, broken, { mode: 0o600 });
+  await expect(f.create()).rejects.toThrow(); await missing(path.join(f.backup, 'COMPLETE')); await sourceUnlocked(f.data);
+  await fs.writeFile(file, bytes, { mode: 0o600 }); await fs.unlink(path.join(f.data, 'identity-card-keys.required'));
+  await expect(f.create(path.join(f.root, 'missing-marker-backup'))).rejects.toThrow('IDENTITY_KEYS_INCOMPLETE');
+  await sourceUnlocked(f.data);
 });

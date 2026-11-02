@@ -145,6 +145,9 @@ async function readBody(
 export function createDeviceLinkService(options: DeviceLinkOptions) {
   if (options.providerDelegations && options.providerSharing?.direct)
     throw Error("分享委派不能配置两个权威来源");
+  const isSharingSessionActive = options.providerSharing?.isSessionActive ?? options.providerSharing?.direct?.isSessionActive;
+  if (options.providerSharing && typeof isSharingSessionActive !== "function")
+    throw Error("分享中继需要同步会话核验器");
   const directory = new DeviceDirectory(options.dataDirectory);
   const sharing = options.providerSharing
     ? new ProviderSharing(options.dataDirectory, options.providerSharing)
@@ -153,7 +156,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
   let delegations: ProviderDelegations | undefined;
   if (integratedDirect) {
     delegations = new ProviderDelegations({
-      readAuthority: input => sharing.store.delegationAuthority(input, directory),
+      readAuthority: input => sharing.ready() ? sharing.store.delegationAuthority(input, directory) : null,
       isSessionActive: integratedDirect.isSessionActive,
       now: options.providerSharing?.now,
     });
@@ -161,7 +164,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
     delegations = new ProviderDelegations(options.providerDelegations);
   }
   const shareRoute = (actor: CloudPrincipal, frame: Envelope, register = false) => {
-    if (!sharing) return null;
+    if (!sharing?.ready()) return null;
     return providerDirectRoute(sharing.store, integratedDirect ? delegations : undefined, actor, frame, register);
   };
   const issueTurnCredentials = createTurnCredentialIssuer(options.turn);
@@ -410,8 +413,8 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
           userId: row.ownerId,
           capabilities: [
             ...(push ? [SERVER_CAPABILITY_NOTIFY] : []),
-            ...(sharing ? [PROVIDER_SHARE_RELAY_CAPABILITY] : []),
-            ...(integratedDirect ? [PROVIDER_SHARE_DIRECT_SIGNAL_CAPABILITY] : []),
+            ...(sharing?.ready() ? [PROVIDER_SHARE_RELAY_CAPABILITY] : []),
+            ...(integratedDirect && sharing?.ready() ? [PROVIDER_SHARE_DIRECT_SIGNAL_CAPABILITY] : []),
           ],
         },
       });
@@ -446,6 +449,16 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
         !destination.row?.hello.remoteControlEnabled
       ) {
         relayError(connection, "REMOTE_DISABLED", frame);
+        return;
+      }
+      // 最后一个await之后同步复核双方会话；轮流await查询不能构成同一投递时点的检查。
+      try {
+        if (![connection, destination].every(peer => isSharingSessionActive?.(peer.principal) === true)) {
+          relayError(connection, "DEVICE_OFFLINE", frame);
+          return;
+        }
+      } catch {
+        relayError(connection, "DEVICE_OFFLINE", frame);
         return;
       }
       // 鉴权 await 后重新读取成员代次，登记与投递间无 await；不能把 scope 降格成同账号连接。
@@ -658,6 +671,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       try {
         const delegationAction = providerDelegationAction(pathname);
         if (delegations && delegationAction && request.method === "POST") {
+          if (integratedDirect) sharing.assertReady();
           const original = principal;
           const input = await readBody(request);
           principal = await authenticate(token);
@@ -666,6 +680,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
             principal.sessionId !== original.sessionId
           )
             throw new Error("UNAUTHORIZED");
+          if (integratedDirect) sharing.assertReady();
           json(
             response,
             200,

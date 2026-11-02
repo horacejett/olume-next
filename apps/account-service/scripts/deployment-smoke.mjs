@@ -449,6 +449,16 @@ try {
     assert.equal(planResponse.status, 200);
     const plan = await planResponse.json();
     assert.equal(plan.status, "proposed");
+    const threadResponse = await request(`/v1/conversations/${group.id}/messages`, first.accessToken, {
+      operationId: 'release-thread', threadRootId: message.id,
+      content: [{ type: 'text', text: 'SYNTHETIC thread snapshot' }], mentions: [],
+    });
+    assert.equal(threadResponse.status, 200);
+    const thread = await threadResponse.json();
+    assert.equal(thread.threadRootId, message.id);
+    assert.equal((await request(`/v1/conversations/${group.id}/read`, first.accessToken, {
+      operationId: 'release-thread-read', threadRootId: message.id, readSeq: thread.seq, following: true,
+    })).status, 200);
     const bytes = Buffer.alloc(1024 * 1024, 0x71);
     const put = await (await request("/api/device-link/media/presign-put", first.accessToken, {
       size: bytes.length, ext: "txt", contentType: "text/plain",
@@ -458,7 +468,7 @@ try {
     const range = await fetch(get.getUrl, { headers: { Range: "bytes=7-22" } });
     assert.equal(range.status, 206);
     assert.deepEqual(Buffer.from(await range.arrayBuffer()), bytes.subarray(7, 23));
-    cloudArtifacts = { groupId: group.id, messageId: message.id, quotedId: quoted.id, quotedContent, planId: plan.id, invite, key: put.key, bytes };
+    cloudArtifacts = { groupId: group.id, messageId: message.id, quotedId: quoted.id, quotedContent, planId: plan.id, thread, invite, key: put.key, bytes };
   }
   const models = await (
     await request("/api/model-access/models?schemaVersion=5", first.accessToken)
@@ -606,6 +616,14 @@ try {
     assert.deepEqual(groupRestored.messages.find(message => message.id === cloudArtifacts.messageId).reactions,
       [{ emoji: '👍', count: 1, me: true }]);
     assert.deepEqual(groupRestored.messages.find(message => message.id === cloudArtifacts.quotedId).content, cloudArtifacts.quotedContent);
+    const threadPage = await (await request(`/v1/conversations/${cloudArtifacts.groupId}/messages?threadRootId=${cloudArtifacts.messageId}`, recoveredLogin.accessToken)).json();
+    assert.equal(threadPage.length, 1);
+    assert.equal(threadPage[0].id, cloudArtifacts.thread.id);
+    assert.deepEqual(threadPage[0].content, cloudArtifacts.thread.content);
+    assert.equal(groupRestored.messages.find(message => message.id === cloudArtifacts.messageId).replyCount, 1);
+    assert.ok(groupRestored.reads.some(read => read.thread_key === cloudArtifacts.messageId && read.read_seq === cloudArtifacts.thread.seq && read.following === true));
+    const mainPage = await (await request(`/v1/conversations/${cloudArtifacts.groupId}/messages`, recoveredLogin.accessToken)).json();
+    assert.ok(!mainPage.some(message => message.id === cloudArtifacts.thread.id));
     const recoveredInvite = await request(`/v1/conversations/${cloudArtifacts.groupId}/invite-links`, recoveredLogin.accessToken, {
       operationId: "release-invite",
     });

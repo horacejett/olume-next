@@ -13,6 +13,8 @@ import { createSessions, digest, equalSecret, secret } from "./sessions.ts";
 import { isPresetAvatarUrl, servePresetAvatar } from "./preset-avatars.ts";
 import { validateAuthRedirect } from "./auth-redirect.ts";
 
+import type { IdentityCardIssuer } from "./identity-cards.ts";
+
 interface Authorization {
   deviceId: string;
   clientType: "desktop" | "mobile";
@@ -99,6 +101,7 @@ export function createAccountService(options: {
   region: Region;
   deployment?: GatewayDeployment;
   now?: () => number;
+  identityCards?: IdentityCardIssuer;
 }) {
   const now = options.now ?? Date.now;
   const origin = new URL(options.publicUrl).origin;
@@ -183,6 +186,11 @@ export function createAccountService(options: {
       throw new ServiceError("ORIGIN_REJECTED", 403);
     if (path.startsWith("/assets/avatars/"))
       return servePresetAvatar(request);
+    if (route === "GET /.well-known/jwks.json" && options.identityCards) {
+      if (!options.identityCards.ready()) throw new ServiceError("IDENTITY_CARD_UNAVAILABLE", 503);
+      try { return json(options.identityCards.readKeys()); }
+      catch { throw new ServiceError("IDENTITY_CARD_UNAVAILABLE", 503); }
+    }
     if (route === "GET /healthz")
       return json({ status: "ok", region: options.region });
     if (route === "GET /api/auth/providers")
@@ -378,7 +386,23 @@ export function createAccountService(options: {
         path.slice("/gateway".length),
       );
     }
-    const { account, session } = await sessions.authenticate(bearer(request));
+    const { account, session, expiresAt } = await sessions.authenticate(bearer(request));
+    if (route === "POST /api/me/identity-card" && options.identityCards) {
+      if (!options.identityCards.ready()) throw new ServiceError("IDENTITY_CARD_UNAVAILABLE", 503);
+      limit(`identity-card:${session.accountId}`, 60);
+      const input: unknown = JSON.parse(new TextDecoder().decode(await readBoundedBody(request, 2048)));
+      const principal = { ownerId: session.accountId, region: account.region, deviceId: session.deviceId,
+        sessionId: session.id, expiresAt };
+      const profile = sessions.readIdentityCardProfile(principal);
+      const result = await options.identityCards.issue(profile, input).catch(error => {
+        if (!options.identityCards!.ready()) throw new ServiceError("IDENTITY_CARD_UNAVAILABLE", 503);
+        throw error;
+      });
+      // 签名是异步操作，返回前必须再次核实同一会话，禁止迟到成功。
+      sessions.readIdentityCardProfile(principal);
+      if (request.signal.aborted) throw new ServiceError("USER_CANCELLED", 409);
+      return json(result);
+    }
     if (route === "GET /api/olume/gateway-binding")
       return json(sessions.binding(session.id));
     if (route === "POST /api/olume/gateway-binding") {

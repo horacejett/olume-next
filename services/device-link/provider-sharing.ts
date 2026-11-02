@@ -17,6 +17,10 @@ import type { ReadProviderAccountStatus } from "./provider-account-status.ts";
 
 export const PROVIDER_SHARE_PATH = "/api/device-link/provider-shares";
 export interface ProviderSharingOptions {
+  /** 只读同步会话核验；relay-only宿主必须提供，已配置direct时复用其同一核验器。 */
+  isSessionActive?: ProviderDelegationOptions["isSessionActive"];
+  /** 名片签名故障后，新的能力声明与已有分享操作同时关闭。 */
+  available?(): boolean;
   /** 持久账户安全代次；不能用某一session有效性代替owner撤销状态。 */
   readAccountStatus: ReadProviderAccountStatus;
   /** 同步读取真实账户当前状态；配置后才开放O/M委派及直接信令。 */
@@ -69,6 +73,10 @@ export class ProviderSharing {
     this.now = options.now ?? Date.now;
     this.store = new ProviderShareStore(directory, this.now, options.readAccountStatus);
   }
+  ready(): boolean {
+    try { return this.options.available?.() ?? true; } catch { return false; }
+  }
+  assertReady(): void { if (!this.ready()) throw new ProviderShareError("SERVICE_UNAVAILABLE"); }
   private limit(actor: CloudPrincipal): void {
     const now = performance.now();
     for (const [key, rate] of this.rates)
@@ -176,6 +184,7 @@ export class ProviderSharing {
     actor: CloudPrincipal,
     presence: (device: ShareDevice) => { online: boolean; capable: boolean },
   ): Promise<() => unknown> {
+    this.assertReady();
     const route = pathname.slice(PROVIDER_SHARE_PATH.length);
     this.limit(actor);
     let person: SharePerson | undefined;
@@ -207,8 +216,10 @@ export class ProviderSharing {
         actor,
       );
     }
-    return () =>
-      this.store.execute(method, route, body, actor, person, presence);
+    return () => {
+      this.assertReady();
+      return this.store.execute(method, route, body, actor, person, presence);
+    };
   }
   close(): void {
     this.store.close();

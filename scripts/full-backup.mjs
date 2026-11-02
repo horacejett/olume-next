@@ -265,7 +265,7 @@ async function checkRelease(release) {
   const files = record(manifest.files);
   requireValue(manifest.name === 'olume-cloud' && manifest.nodeMajor === 22 &&
     typeof manifest.version === 'string' && typeof manifest.sourceCommit === 'string', 'INVALID_RELEASE');
-  for (const name of ['operations.mjs', 'apps/account-service/src/operations-cli.mjs', 'apps/account-service/src/cloud-server.mjs']) {
+  for (const name of ['operations.mjs', 'apps/account-service/src/operations-cli.mjs', 'apps/account-service/src/cloud-server.mjs', 'identity-keys.mjs', 'apps/account-service/src/identity-keys-cli.mjs']) {
     const bytes = await readSmall(path.join(release, name), 64 * 1024 * 1024);
     requireValue(createHash('sha256').update(bytes).digest('hex') === files[name], 'RELEASE_DIGEST_MISMATCH');
   }
@@ -363,6 +363,20 @@ async function validateAccount(release, backup, manifest, key, root, revoke) {
       requireValue(result.sessionsRevoked === true, 'REVOCATION_FAILED');
     } else await fs.copyFile(snapshot, path.join(data, 'state.enc'), constants.COPYFILE_EXCL);
     await accountOperation(release, ['check'], env);
+    // 在隔离副本验证keyring，源目录仍被全冷备锁保护，不让CLI争抢同一实例锁。
+    const keyNames = ['identity-card-keys.enc', 'identity-card-keys.required'];
+    const keyIndexes = keyNames.map(name => manifest.files.findIndex(entry => entry.path === 'data/' + name));
+    if (keyIndexes.some(index => index >= 0)) {
+      requireValue(keyIndexes.every(index => index >= 0), 'IDENTITY_KEYS_INCOMPLETE');
+      for (const [position, index] of keyIndexes.entries())
+        await decryptFile(payloadPath(backup, index), manifest.files[index], key, manifest.id, path.join(data, keyNames[position]));
+      const validationConfig = path.join(validation, 'identity.env');
+      await writePrivate(validationConfig, Object.entries(env).map(([name, value]) => name + '=' + JSON.stringify(value)).join('\n'));
+      const { stdout } = await execute(process.execPath, [path.join(release, 'identity-keys.mjs'), 'check', validationConfig], {
+        env: {}, timeout: 30000, maxBuffer: 65536,
+      });
+      requireValue(record(JSON.parse(stdout)).status === 'ready', 'IDENTITY_KEYS_INVALID');
+    }
     if (revoke) await fs.rename(path.join(data, 'state.enc'), path.join(root, 'data/state.enc'));
   } finally { await fs.rm(validation, { recursive: true, force: true }); }
 }

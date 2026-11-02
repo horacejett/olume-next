@@ -1,3 +1,16 @@
+## 0.1.14 集中验收
+
+2026-11-02T14:46:26Z再核验正式基线v0.1.121 / 727afb1ad6902176e2ec55254154b900c489a998 / Apache-2.0。B分享、委派、账户接线、keyring及会话投递补丁按顺序串行整合；C水位及Thread四提交整合为68964da25、2e342b706、494bea323、f55dba313。私有后端仍是公开合同适配，原协议/纯函数/原测试直接复用。
+
+关键映射与状态：`provider-account-integration-2026-11-02.md`、`identity-key-lifecycle-2026-11-02.md`、`provider-session-fence-2026-11-02.md`及Thread专项报告。B补丁依次应用原账户→keyring→会话复核；会话fixture仅整理缩进。根另外在真实编译产物smoke加入主群排除Thread回复、线程回复历史/读水位/关注和冷恢复断言。
+
+- `pnpm typecheck` 全部通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test` 59文件642项通过（最后会话竞态补丁前的全量结果）。
+- `node services/device-link/verify-share-upstream.mjs` 固定原分享134项通过；`node --experimental-strip-types services/companion-cloud/verify-upstream-threads.ts` 及生成配置46项原Thread断言通过。
+- `pnpm smoke:deployment` 开发产物通过，包含独立密钥init/rotate/冷备/恢复和Thread队列；该结果的metadata为dirty source 62c278e9d，不能冒称干净0.1.14发布。
+- 最后G→O/O→G迟到帧补丁先受控复现失败再修复；来源FIFO屏障复核同步双方会话，不依赖定时器碰巧关闭socket。根最终 `pnpm typecheck` 通过，`pnpm exec vitest run --maxWorkers=2 services/device-link/provider-account-integration.test.ts services/device-link/provider-sharing.test.ts services/device-link/provider-delegations.test.ts services/device-link/provider-direct.test.ts services/runtime.test.ts` 5文件117项通过。
+- code-simplifier复核沿用既有账户实例锁、keyring小模块、统一生命周期和队列通道计算，不新增存储框架/依赖。签名与登录密钥用途隔离，普通启动不生成密钥；无密钥/故障时动态关闭分享，不能用路由存在宣称启用。
+- 保留差异：O/M委派重启失效，已离线WebRTC不承诺即时撤销；跨区域、shared-task完整服务、guest Bot/完整群讨论、实际模型及手机均未完成。keyring旧快照空目录恢复须核对之后轮换/撤销，不宣称required标记可以抵御整个数据目录回退。Linux干净发布、实际部署和固定管理入口另记。
+
 ## 0.1.13 集中验收
 
 2026-11-02T14:27:09Z重新核验最新正式版本v0.1.121 / 727afb1ad6902176e2ec55254154b900c489a998、Apache-2.0。C反应b0fec0202/3c528d1e7与引用b26fd126e/c275ef7b4分别串行合入aa0ffac29/ea8532982/e2ac4229f/b5aff9cc7，未覆盖上一批账户邀请钩子。完整源码映射、采用状态与限制见反应/引用专项报告。

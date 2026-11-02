@@ -45,6 +45,19 @@ export async function sharingFixture(direct = false) {
     guest = actor("guest", "desktop"),
     sibling = actor("owner", "sibling"),
     outsider = actor("outsider", "desktop");
+  function isSessionActive(
+    identity: Pick<CloudPrincipal, "ownerId" | "region" | "deviceId" | "sessionId">,
+  ) {
+    const saved = sessions.get(identity.sessionId);
+    return (
+      !!saved &&
+      !disabledOwners.has(saved.ownerId) &&
+      saved.ownerId === identity.ownerId &&
+      saved.region === identity.region &&
+      saved.deviceId === identity.deviceId &&
+      saved.expiresAt > now
+    );
+  }
   const options = {
     dataDirectory: directory,
     region: "global" as const,
@@ -60,6 +73,7 @@ export async function sharingFixture(direct = false) {
           sessions.delete(id);
     },
     providerSharing: {
+      isSessionActive,
       readAccountStatus: (owner: Pick<CloudPrincipal, "ownerId" | "region">) =>
         owner.region === "global" && accountGenerations.has(owner.ownerId)
           ? {
@@ -72,22 +86,7 @@ export async function sharingFixture(direct = false) {
       ...(direct
         ? {
             direct: {
-              isSessionActive(
-                identity: Pick<
-                  CloudPrincipal,
-                  "ownerId" | "region" | "deviceId" | "sessionId"
-                >,
-              ) {
-                const saved = sessions.get(identity.sessionId);
-                return (
-                  !!saved &&
-                  !disabledOwners.has(saved.ownerId) &&
-                  saved.ownerId === identity.ownerId &&
-                  saved.region === identity.region &&
-                  saved.deviceId === identity.deviceId &&
-                  saved.expiresAt > now
-                );
-              },
+              isSessionActive,
             },
           }
         : {}),

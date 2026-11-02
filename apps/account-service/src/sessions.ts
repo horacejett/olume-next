@@ -24,6 +24,8 @@ import {
 import { normalizeLogin, verifyPassword } from "./passwords.ts";
 import { ensureDeployment } from "./state-migration.ts";
 
+import type { IdentityCardProfile } from "./identity-cards.ts";
+
 interface ProfilePatch {
   displayName?: string;
   avatarUrl?: string;
@@ -118,7 +120,26 @@ export function createSessions(options: {
     return binding.gateway;
   }
 
+  function isSessionActiveSync(identity: Pick<CloudPrincipal, "ownerId" | "region" | "deviceId" | "sessionId">): boolean {
+      const state = store.read();
+      const session = state.sessions[identity.sessionId];
+      return active(session, state) &&
+        session.id === identity.sessionId &&
+        session.accountId === identity.ownerId &&
+        session.deviceId === identity.deviceId &&
+        identity.region === options.region;
+  }
+
   return {
+    isSessionActiveSync,
+    /** 仅会员公开字段；subject来自membership.id，绝不是内部ownerId或请求自报。 */
+    readIdentityCardProfile(actor: CloudPrincipal): IdentityCardProfile {
+      const state = store.read();
+      const session = requireActor(state, actor);
+      const account = state.accounts[session.accountId];
+      return { subject: account.membership.id, displayName: account.membership.displayName,
+        avatarUrl: account.membership.avatarUrl ?? null, region: account.region };
+    },
     /** 最小只读视图；持久分享不能用旧登录会话代替账户状态检查。 */
     readAccountAuthorization(
       identity: Pick<CloudPrincipal, "ownerId" | "region">,
@@ -133,13 +154,7 @@ export function createSessions(options: {
     async isSessionActive(
       identity: Pick<CloudPrincipal, "ownerId" | "region" | "deviceId" | "sessionId">,
     ): Promise<boolean> {
-      const state = store.read();
-      const session = state.sessions[identity.sessionId];
-      return active(session, state) &&
-        session.id === identity.sessionId &&
-        session.accountId === identity.ownerId &&
-        session.deviceId === identity.deviceId &&
-        identity.region === options.region;
+      return isSessionActiveSync(identity);
     },
     async register(gateway: GatewayAccount, signal?: AbortSignal): Promise<string> {
       return store.transaction((state) => {

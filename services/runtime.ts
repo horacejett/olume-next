@@ -4,16 +4,20 @@ import type { readConfig } from '../apps/account-service/src/config.ts';
 import type { GatewayAdapter } from '../apps/account-service/src/contracts.ts';
 import { createAccountHttpServer } from '../apps/account-service/src/http-server.ts';
 import { createAccountService } from '../apps/account-service/src/service.ts';
+import { createIdentityCardIssuer, createIdentityCardIssuerFromSigner, type IdentityCardKey } from '../apps/account-service/src/identity-cards.ts';
 import { createSessions } from '../apps/account-service/src/sessions.ts';
 import { openFileStore } from '../apps/account-service/src/store.ts';
 import { createCloudAuthenticate, createCloudReadAccountProfile, createCloudRevokeDeviceSessions, createCloudIsSessionActive, createCloudReadAccountAuthorization } from '../apps/account-service/src/cloud-authenticate.ts';
 import { createDeviceLinkService } from './device-link/index.ts';
+import { openIdentityKeyring, type IdentityKeyring } from './device-link/identity-keys/keyring.ts';
 import { readTurnConfiguration } from './device-link/turn.ts';
 import { readPushConfiguration } from './device-link/apns.ts';
 import { createCompanionCloud } from './companion-cloud/index.ts';
 
 export interface CloudRuntimeOptions {
   config: ReturnType<typeof readConfig>;
+  /** 根/A显式提供既有RSA名片材料；缺省不启用分享，不改变登录签名配置。 */
+  identityCards?: IdentityCardKey;
   gateway: GatewayAdapter;
   /** 由宿主显式提供的仓库外文件；缺省不启用 TURN。 */
   turnConfigurationFile?: string;
@@ -26,18 +30,36 @@ export interface CloudRuntimeOptions {
 }
 
 /** 同一实例锁、身份库与监听端口；模块保持自己的合同和存储边界。 */
-export async function createCloudRuntime({ config, gateway, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
+export async function createCloudRuntime({ config, gateway, identityCards, turnConfigurationFile, pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000 }: CloudRuntimeOptions) {
   const turn = readTurnConfiguration(turnConfigurationFile);
   const push = readPushConfiguration(pushConfigurationFile);
   const account = openFileStore(config.dataDirectory, config.storageKey, config);
+  let keyring: IdentityKeyring | undefined;
   let deviceLink: ReturnType<typeof createDeviceLinkService> | undefined;
   let companions: ReturnType<typeof createCompanionCloud> | undefined;
   try {
     const sessions = createSessions({ ...config, store: account.store, issuer: config.publicUrl });
     const authenticate = createCloudAuthenticate(sessions);
+    keyring = await openIdentityKeyring({ directory: config.dataDirectory, storageKey: config.storageKey,
+      issuer: config.publicUrl, region: config.region, assertLocked: account.assertLocked });
+    if (identityCards && keyring) throw Error("不能同时配置持久名片密钥与注入材料");
+    const cards = keyring ? createIdentityCardIssuerFromSigner(keyring, config.publicUrl)
+      : identityCards ? await createIdentityCardIssuer(identityCards, config.publicUrl) : undefined;
+    const readAuthorization = createCloudReadAccountAuthorization(sessions);
     deviceLink = createDeviceLinkService({
       authenticate, region: config.region, dataDirectory: path.join(config.dataDirectory, 'device-link'),
       revokeDeviceSessions: createCloudRevokeDeviceSessions(sessions),
+      providerSharing: cards ? {
+        available: cards.ready,
+        publicBaseUrl: config.publicUrl,
+        identity: { issuer: config.publicUrl, readKeys: cards.readKeys,
+          readSubject: principal => sessions.readIdentityCardProfile(principal).subject },
+        readAccountStatus: identity => {
+          const state = readAuthorization(identity);
+          return state ? { active: state.active, generation: String(state.generation) } : null;
+        },
+        direct: { isSessionActive: sessions.isSessionActiveSync },
+      } : undefined,
       turn,
       push: {
         configuration: push,
@@ -53,7 +75,7 @@ export async function createCloudRuntime({ config, gateway, turnConfigurationFil
     companions = createCompanionCloud({
       authenticate, region: config.region, dataDir: path.join(config.dataDirectory, 'companions'),
       readAccountProfile: createCloudReadAccountProfile(sessions),
-      readAccountAuthorization: createCloudReadAccountAuthorization(sessions),
+      readAccountAuthorization: readAuthorization,
       canUseHomeDevice: deviceLink.canUseHomeDevice,
       groupSingleSpeaker: true,
       objects: {
@@ -75,7 +97,7 @@ export async function createCloudRuntime({ config, gateway, turnConfigurationFil
         matches: (request) => request.method === 'PUT' &&
           (request.url ?? '').startsWith('/api/device-link/relay/blob/'),
       },
-      handle: createAccountService({ ...config, store: account.store, gateway }),
+      handle: createAccountService({ ...config, store: account.store, gateway, identityCards: cards }),
       async beforeHandle(request, response) {
         if (closing) {
           response.writeHead(503, { 'Content-Type': 'application/json', 'Connection': 'close' });
@@ -122,6 +144,7 @@ export async function createCloudRuntime({ config, gateway, turnConfigurationFil
           shutdown.abort();
           server.closeAllConnections();
           for (const socket of upgradeSockets) socket.destroy();
+          keyring?.close();
           account.close();
         }
       })();
@@ -130,6 +153,7 @@ export async function createCloudRuntime({ config, gateway, turnConfigurationFil
     return { server, close };
   } catch (error) {
     await Promise.allSettled([deviceLink?.close(), companions?.close()]);
+    keyring?.close();
     account.close();
     throw error;
   }

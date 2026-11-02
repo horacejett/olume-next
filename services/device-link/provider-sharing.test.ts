@@ -475,6 +475,56 @@ describe("供应商分享 / 原消费者真实 HTTP 与多账户 WS", () => {
     ).toBe(false);
   });
 
+
+  it.each(["guest-to-host", "host-to-guest"] as const)("Given %s来源末次鉴权挂起，When 目标注销，Then 不向已撤销目标投递迟到帧", async direction => {
+    const f = await fixture(), link = await f.link(), request = await f.apply(link.invitation), admitted = await f.api(f.host).approve(request.requestId);
+    const host = await f.connect(f.host), guest = await f.connect(f.guest);
+    guest.ws.send(JSON.stringify({ v: 1, kind: "link-open", id: "establish", dst: f.host.deviceId,
+      providerShare: { shareId: link.shareId, target: { role: "host" } }, payload: {} }));
+    await next(host.ws, host.messages, "link-open");
+    const sender = direction === "guest-to-host" ? f.guest : f.host;
+    const receiver = direction === "guest-to-host" ? f.host : f.guest;
+    const peer = direction === "guest-to-host" ? guest : host;
+    const targetPeer = direction === "guest-to-host" ? host : guest;
+    const original = f.options.authenticate;
+    let release!: () => void, reached!: () => void, sourceChecks = 0;
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    const entered = new Promise<void>(resolve => { reached = resolve; });
+    f.options.authenticate = async token => {
+      const result = await original(token);
+      if (token === sender.sessionId && ++sourceChecks === 2) { reached(); await blocked; }
+      return result;
+    };
+    peer.ws.send(JSON.stringify({ v: 1, kind: direction === "guest-to-host" ? "link-open" : "link-accept", id: "late-logout", dst: receiver.deviceId,
+      providerShare: { shareId: link.shareId, target: direction === "guest-to-host" ? { role: "host" } : { role: "guest", memberId: admitted.memberId } }, payload: {} }));
+    await entered; f.sessions.delete(receiver.sessionId); release();
+    // 来源FIFO的pong作为帧处理屏障，不依赖sleep或定时维护来掩盖竞态。
+    peer.ws.send(JSON.stringify({ v: 1, kind: "ping", id: "fence" }));
+    await next(peer.ws, peer.messages, "pong");
+    expect(targetPeer.messages.some(value => (value as Envelope).id === "late-logout")).toBe(false);
+    expect((await next(peer.ws, peer.messages, "relay-error")).payload).toMatchObject({ code: "DEVICE_OFFLINE" });
+  });
+
+
+  it("Given relay-only分享未提供同步会话核验，Then 启动拒绝而不虚报可安全路由", async () => {
+    const f = await fixture(); Reflect.deleteProperty(f.options.providerSharing, "isSessionActive");
+    await expect(f.restart()).rejects.toThrow("同步会话核验器");
+  });
+  it.each(["false", "throw", "async"] as const)("Given 同步会话核验返回%s，Then 最终投递失败关闭", async mode => {
+    const f = await fixture(), link = await f.link(), request = await f.apply(link.invitation);
+    await f.api(f.host).approve(request.requestId);
+    f.options.providerSharing.isSessionActive = () => {
+      if (mode === "throw") throw Error("合成核验失败");
+      if (mode === "async") return Promise.resolve(true) as unknown as boolean;
+      return false;
+    };
+    await f.restart(); const host = await f.connect(f.host), guest = await f.connect(f.guest);
+    guest.ws.send(JSON.stringify({ v: 1, kind: "link-open", id: "invalid-checker", dst: f.host.deviceId,
+      providerShare: { shareId: link.shareId, target: { role: "host" } }, payload: {} }));
+    expect((await next(guest.ws, guest.messages, "relay-error")).payload).toMatchObject({ code: "DEVICE_OFFLINE" });
+    expect(host.messages.some(value => (value as Envelope).id === "invalid-checker")).toBe(false);
+  });
+
   it("Given 成员已有64台登记设备，Then 第65台不能建立scope连接且重启保留限额", async () => {
     const f = await fixture(),
       link = await f.link(),

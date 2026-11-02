@@ -112,7 +112,7 @@ export async function openIdentityKeyring(
     },
     readKeys() {
       available();
-      // 过期旧公钥不重新出现；持久清理也使同revision的旧快照恢复检查有依据。
+      // 过期旧公钥从当前状态移除并持久化；完整旧快照仍须由恢复流程核对轮换记录。
       const previous = current.previous.filter(
         (row) => row.verifyUntil > lastTime,
       );
