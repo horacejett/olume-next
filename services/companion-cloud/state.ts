@@ -491,8 +491,8 @@ export function validateState(value: unknown): void {
             for (const reaction of reactions) {
               string(reaction.emoji);
               requireValue(
-                String(reaction.emoji).length > 0 &&
-                  String(reaction.emoji).length <= 128 &&
+                reaction.emoji.length > 0 &&
+                  reaction.emoji.length <= 128 &&
                   !emojis.has(reaction.emoji),
               );
               emojis.add(reaction.emoji);

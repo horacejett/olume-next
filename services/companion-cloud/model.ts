@@ -1461,6 +1461,38 @@ export function createModel(
       ),
     };
   }
+  function changePage(ctx: Context, query: URLSearchParams) {
+    requireValue(
+      [...query.keys()].every((key) =>
+        ["scope", "after", "limit"].includes(key),
+      ),
+    );
+    const scope = text(query.get("scope"));
+    const after = query.get("after") ?? "0";
+    const limit = Number(query.get("limit") ?? 100);
+    requireValue(
+      /^\d{1,16}$/.test(after) &&
+        Number.isInteger(limit) &&
+        limit >= 1 &&
+        limit <= 100,
+    );
+    let batch: ReturnType<typeof changes>;
+    try {
+      batch = changes(ctx, scope, after);
+    } catch (error) {
+      // 原持久历史消费者通过此码重新bootstrap，WS保留既有游标错误合同。
+      if (error instanceof CloudError && error.code === "INVALID_INPUT")
+        throw new CloudError(409, "CURSOR_AHEAD");
+      throw error;
+    }
+    const page = batch.changes.slice(0, limit);
+    const hasMore = batch.changes.length > page.length;
+    return {
+      cursor: hasMore ? page.at(-1)!.seq : batch.cursor,
+      changes: page,
+      hasMore,
+    };
+  }
   function request(
     ctx: Context,
     route: string,
@@ -1527,38 +1559,7 @@ export function createModel(
         return result;
       });
     }
-    if (route === "/changes" && method === "GET") {
-      requireValue(
-        [...query.keys()].every((key) =>
-          ["scope", "after", "limit"].includes(key),
-        ),
-      );
-      const scope = text(query.get("scope"));
-      const after = query.get("after") ?? "0";
-      const limit = Number(query.get("limit") ?? 100);
-      requireValue(
-        /^\d{1,16}$/.test(after) &&
-          Number.isInteger(limit) &&
-          limit >= 1 &&
-          limit <= 100,
-      );
-      let batch: ReturnType<typeof changes>;
-      try {
-        batch = changes(ctx, scope, after);
-      } catch (error) {
-        // 原持久历史消费者通过此码重新bootstrap，WS保留既有游标错误合同。
-        if (error instanceof CloudError && error.code === "INVALID_INPUT")
-          throw new CloudError(409, "CURSOR_AHEAD");
-        throw error;
-      }
-      const page = batch.changes.slice(0, limit);
-      const hasMore = batch.changes.length > page.length;
-      return {
-        cursor: hasMore ? page.at(-1)!.seq : batch.cursor,
-        changes: page,
-        hasMore,
-      };
-    }
+    if (route === "/changes" && method === "GET") return changePage(ctx, query);
     if (parts[0] === "actors" || route === "/preferences")
       return actorRequest(ctx, route, method, b);
     if (parts[0] === "conversations")

@@ -72,4 +72,4 @@ pnpm exec vitest run --config .codex-audit/reaction-upstream.config.mjs --maxWor
 
 - 完成消息反应的服务适配、历史成员分页和当前读者投影，保持取消/旧请求重试/持久化边界。
 - 原完整历史缓存验收发现并补齐HTTP增量恢复入口，复用已有WS授权与回放日志。
-- 固定上游消费者/原测试与本服务BDD构成可重复证据；后续code-simplifier变更单独提交，不改行为断言。
+- 固定上游消费者/原测试与本服务BDD构成可重复证据；code-simplifier变更单独提交，不改行为断言：抽出HTTP分页处理，移除反应字符串完成类型校验后的重复转换。简化后类型检查及19文件/108项再次通过，日志 `.codex-audit/reactions-simplified.log`。
