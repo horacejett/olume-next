@@ -106,3 +106,10 @@ PATH=/Users/horacejett/.cache/olume-next-tools/bin:/opt/homebrew/bin:$PATH \
 `SpeechOptions.authorize?(principal): boolean | Promise<boolean>` 新增为可选业务准入钩子，缺省不限制原行为。它只在 `CloudAuthenticate` 与区域/到期验证后执行；false 返回 **403/FORBIDDEN**，不作为 401 触发客户端刷新。ASR claim、定期复验和 refine 继续通过同一个 `identity()`，因此移出名单会拒绝未用票据并关闭活跃供应商调用。传入 principal 为副本，准入回调不能更改已验证身份。
 
 仅此钩子及专用 5 项 BDD 测试作为独立提交供根先集成；不包含后续心跳/外部额度接口工作。`config/asr/limits` 数据结构未变。验证在提交树的独立临时镜像执行，避免用尚未提交的 transport 改动证明本补丁。
+
+
+## 异步准入竞态独立补丁（在 3c48 之后）
+
+根复核发现 authorize 等待期间的注销未被 expiresAt 检查识别；本专项红测复现为 1 failed / 5 passed（`.codex-audit/speech-authorize-logout-before.log`）。本补丁在准入允许后再次调用真实 authenticate，并校验 owner/region/session/device 一致及当前 expiry。false 仍为 403/FORBIDDEN；等待期间注销为 401/UNAUTHORIZED。另在 readBody 开始前拒绝已取消请求，防止迟到允许重新等待已断开的旧正文。
+
+本补丁只包含身份复验、取消边界与 2 项回归测试。**没有外部 ledger 接口、生产启动门禁、心跳或 config/asr/limits 变更**；它们保留在下一独立候选，不能阻塞根30当前的配置合同验收。真实生产供应商与账本仍未启用。
