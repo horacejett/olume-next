@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type {
+  Actor,
   Execution,
   GroupRoom,
   GroupRound,
@@ -7,7 +8,6 @@ import type {
   Owner,
   RequesterAuthorization,
 } from "./state.ts";
-import { guestMode } from "./guestAccess.ts";
 import { joinedTrigger } from "./memberJoined.ts";
 import { planOpen, planRows } from "./plans.ts";
 import { groupMember } from "./groups.ts";
@@ -15,6 +15,18 @@ import { requireValue } from "./store.ts";
 import { executionStatus, requestExecutionStop } from "./executionState.ts";
 
 interface RoundDependencies {
+  bot(o: Owner, r: GroupRoom, id: string): Actor;
+  mode(
+    o: Owner,
+    r: GroupRoom,
+    requester: string,
+    bot: string,
+  ): Execution["access_mode"] | null;
+  botAuthorization(
+    o: Owner,
+    r: GroupRoom,
+    id: string,
+  ): RequesterAuthorization | undefined;
   executionRevoked(o: Owner, r: GroupRoom, e: Execution): boolean;
   requesterCurrent(
     r: GroupRoom,
@@ -43,6 +55,9 @@ interface StartOptions {
 }
 export function createGroupRounds({
   now,
+  bot,
+  mode,
+  botAuthorization,
   notice,
   singleSpeaker = false,
   releaseDiscussion,
@@ -80,6 +95,21 @@ export function createGroupRounds({
         changed(o, r, e);
       }
   }
+  function stopBot(o: Owner, r: GroupRoom, e: Execution) {
+    const round = r.rounds.find((item) => item.id === e.roundId)!;
+    round.stoppedBotIds = [
+      ...new Set([...(round.stoppedBotIds ?? []), e.bot_id]),
+    ];
+    for (const item of r.executions)
+      if (
+        item.roundId === round.id &&
+        item.bot_id === e.bot_id &&
+        active(item)
+      ) {
+        requestExecutionStop(item);
+        changed(o, r, item);
+      }
+  }
   function schedule(o: Owner, r: GroupRoom, round: GroupRound) {
     const source = r.messages.find((m) => m.id === round.sourceId)!;
     if (
@@ -92,14 +122,18 @@ export function createGroupRounds({
     const eligible = round.botIds.filter((id) => {
       const member = groupMember(r, id);
       return (
+        !round.stoppedBotIds?.includes(id) &&
         member.state === "joined" &&
-        o.actors.some((a) => a.id === id && !a.disabled && a.homeDeviceId) &&
-        guestMode(o, r, source.authorId, id) !== null &&
+        bot(o, r, id).kind === "bot" &&
+        !bot(o, r, id).disabled &&
+        bot(o, r, id).homeDeviceId &&
+        mode(o, r, source.authorId, id) !== null &&
         !r.executions.some(
           (e) =>
             e.roundId === round.id &&
             e.bot_id === id &&
-            e.access_revision !== member.accessRevision,
+            (e.access_revision !== member.accessRevision ||
+              (member.foreignOwner && executionRevoked(o, r, e))),
         )
       );
     });
@@ -123,8 +157,11 @@ export function createGroupRounds({
         context_seq: source.seq,
         epoch: 0,
         status: "queued",
-        access_mode: guestMode(o, r, source.authorId, botId)!,
+        access_mode: mode(o, r, source.authorId, botId)!,
         access_revision: groupMember(r, botId).accessRevision,
+        ...(groupMember(r, botId).foreignOwner
+          ? { botOwnerAuthorization: botAuthorization(o, r, botId) }
+          : {}),
         ...(source.origin === "system"
           ? {
               trigger_type: "member.joined" as const,
@@ -163,14 +200,16 @@ export function createGroupRounds({
     );
     const bots = joined.filter(
       (id) =>
-        o.actors.some((a) => a.id === id && !a.disabled && a.homeDeviceId) &&
-        guestMode(o, r, source.authorId, id) !== null,
+        bot(o, r, id).kind === "bot" &&
+        !bot(o, r, id).disabled &&
+        bot(o, r, id).homeDeviceId &&
+        mode(o, r, source.authorId, id) !== null,
     );
     requireValue(
       !mentions.some(
         (id) =>
-          o.actors.some((a) => a.id === id) &&
-          guestMode(o, r, source.authorId, id) === null,
+          bot(o, r, id).kind === "bot" &&
+          mode(o, r, source.authorId, id) === null,
       ),
       403,
       "GUEST_ACCESS_DENIED",
@@ -185,6 +224,11 @@ export function createGroupRounds({
       planRows(r).some(planOpen)
     )
       botIds = botIds.slice(0, 1);
+    requireValue(
+      !defer || botIds.every((id) => !groupMember(r, id).foreignOwner),
+      501,
+      "GUEST_PLANS_UNSUPPORTED",
+    );
     const round: GroupRound = {
       id: randomUUID(),
       sourceId: source.id,
@@ -311,7 +355,12 @@ export function createGroupRounds({
     if (delivered) round.replies++;
     maintain(o, r);
   }
-  function resume(o: Owner, r: GroupRoom, source: Message) {
+  function resume(
+    o: Owner,
+    r: GroupRoom,
+    source: Message,
+    requesterAuthorization?: RequesterAuthorization,
+  ) {
     const round = r.rounds.filter((item) => item.sourceId === source.id).at(-1);
     if (round?.deferredUntil !== undefined && !round.cancelled) {
       delete round.deferredUntil;
@@ -331,11 +380,13 @@ export function createGroupRounds({
     );
     return start(o, r, source, source.mentions ?? [], false, {
       sequential: true,
+      requesterAuthorization,
     });
   }
   return {
     start,
     cancel,
+    stopBot,
     needsMaintenance,
     maintain,
     canClaim,

@@ -159,6 +159,8 @@ export function changeGroupMember(
   a: Actor,
   b: Record<string, unknown>,
   target = ownedActor(o, text(b.actorId)),
+  targetOwner = o,
+  foreignOwner?: string,
 ) {
   const id = text(b.actorId);
   const action = String(b.action);
@@ -171,12 +173,14 @@ export function changeGroupMember(
     ),
   );
   if (action === "leave") requireValue(a.id === id, 403, "PERMISSION_DENIED");
-  else requireGroupManager(r, a, action === "role");
+  else if (action !== "invite") requireGroupManager(r, a, action === "role");
   let member = r.members.find((m) => m.actorId === id);
   requireValue(member?.role !== "owner", 403, "OWNER_REQUIRED");
   if (action === "invite") {
     requireValue(
-      a.id === o.human.id || o.actors.some((bot) => bot.id === a.id),
+      a.id === targetOwner.human.id ||
+        (targetOwner.actors.some((bot) => bot.id === a.id) &&
+          ["owner", "admin"].includes(groupMember(r, a.id).role)),
       403,
       "PERMISSION_DENIED",
     );
@@ -187,7 +191,9 @@ export function changeGroupMember(
     );
     requireValue(member?.state !== "banned", 403, "MEMBER_BANNED");
     requireValue(
-      groupMember(r, o.human.id).state === "joined" && !o.human.disabled,
+      r.members.some(
+        (m) => m.actorId === targetOwner.human.id && m.state === "joined",
+      ) && !targetOwner.human.disabled,
       409,
       "BOT_OWNER_NOT_IN_GROUP",
     );
@@ -205,11 +211,14 @@ export function changeGroupMember(
         accessRevision: 0,
         nickname: null,
         guestAccess: "chat",
+        ...(foreignOwner ? { foreignOwner } : {}),
       };
       r.members.push(member);
     }
     member.state = "joined";
     member.role = "member";
+    // 重新入群重新开始，不恢复上次的工具授权。
+    member.guestAccess = "chat";
   } else {
     requireValue(member, 404, "MEMBER_NOT_FOUND");
     if (action === "role") {
@@ -226,10 +235,10 @@ export function changeGroupMember(
   member.accessRevision++;
   if (
     target.kind === "human" &&
-    target.id === o.human.id &&
+    target.id === targetOwner.human.id &&
     member.state !== "joined"
   ) {
-    for (const bot of o.actors) {
+    for (const bot of targetOwner.actors) {
       const dependent = r.members.find(
         (value) => value.actorId === bot.id && value.state === "joined",
       );

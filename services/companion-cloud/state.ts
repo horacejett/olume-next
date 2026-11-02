@@ -49,6 +49,7 @@ export interface Message {
   mentions?: string[];
 }
 export interface Execution {
+  botOwnerAuthorization?: RequesterAuthorization;
   trigger_type?: "member.joined";
   trigger?: MemberJoinedTrigger;
   requesterAuthorization?: RequesterAuthorization;
@@ -128,6 +129,7 @@ export interface GroupMember {
   groupAvatar?: string | null;
 }
 export interface GroupRound {
+  stoppedBotIds?: string[];
   requesterAuthorization?: RequesterAuthorization;
   id: string;
   sourceId: string;
@@ -393,6 +395,8 @@ export function validateState(value: unknown): void {
         );
         let roomActors = new Set<unknown>([human.id]);
         const humanIds = new Set<unknown>([human.id]);
+        const foreignActorIds = new Set<unknown>();
+        const botOwners = new Map<unknown, Record<string, unknown>>();
         if (room.kind === "direct") {
           requireValue(
             actorIds.has(room.botId) &&
@@ -415,14 +419,20 @@ export function validateState(value: unknown): void {
               const foreign = record(owners[String(member.foreignOwner)]);
               const identity = record(foreign.human);
               requireValue(
-                identity.id === member.actorId &&
+                (identity.id === member.actorId ||
+                  rows(foreign.actors).some(
+                    (a) => record(a).id === member.actorId,
+                  )) &&
                   hash(`${room.region}\0${identity.externalId}`) ===
                     member.foreignOwner,
               );
-              humanIds.add(member.actorId);
+              foreignActorIds.add(member.actorId);
+              if (identity.id === member.actorId) humanIds.add(member.actorId);
+              else botOwners.set(member.actorId, identity);
             }
             requireValue(
-              (actorIds.has(member.actorId) || humanIds.has(member.actorId)) &&
+              (actorIds.has(member.actorId) ||
+                foreignActorIds.has(member.actorId)) &&
                 ["joined", "left", "removed", "banned"].includes(
                   String(member.state),
                 ) &&
@@ -453,16 +463,16 @@ export function validateState(value: unknown): void {
               groupOwners[0]!.state === "joined" &&
               humanIds.has(groupOwners[0]!.actorId),
           );
-          if (
-            memberships.some(
-              (m) => m.state === "joined" && !humanIds.has(m.actorId),
-            )
-          )
+          for (const member of memberships.filter(
+            (m) => m.state === "joined" && !humanIds.has(m.actorId),
+          )) {
+            const botOwner = botOwners.get(member.actorId) ?? human;
             requireValue(
               memberships.some(
-                (m) => m.actorId === human.id && m.state === "joined",
-              ) && !human.disabled,
+                (m) => m.actorId === botOwner.id && m.state === "joined",
+              ) && !botOwner.disabled,
             );
+          }
           requireValue(
             memberships.filter((m) => m.state === "joined").length <= 7,
           );
@@ -778,6 +788,13 @@ export function validateState(value: unknown): void {
                 (id) => roomActors.has(id) && !humanIds.has(id),
               ),
             );
+            if (round.stoppedBotIds !== undefined) {
+              const stopped = rows(round.stoppedBotIds);
+              requireValue(
+                new Set(stopped).size === stopped.length &&
+                  stopped.every((id) => rows(round.botIds).includes(id)),
+              );
+            }
             requireValue(
               typeof round.cancelled === "boolean" &&
                 typeof round.sequential === "boolean",
@@ -932,8 +949,15 @@ export function validateState(value: unknown): void {
             execution as unknown as Execution,
             source as unknown as Message,
           );
+          const botOwner = botOwners.get(execution.bot_id) ?? human;
+          if (botOwner.id !== human.id)
+            validateRequesterAuthorization(
+              botOwner.id,
+              execution.botOwnerAuthorization,
+            );
+          else requireValue(execution.botOwnerAuthorization === undefined);
           requireValue(
-            execution.requester_id === human.id
+            execution.requester_id === botOwner.id
               ? execution.access_mode === "owner"
               : room.kind === "group" &&
                   ["chat", "tools"].includes(String(execution.access_mode)),
