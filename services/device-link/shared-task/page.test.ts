@@ -41,6 +41,25 @@ function page(hash: string, search = "") {
   return { output, script, get, copied, location, refresh: () => changed() };
 }
 describe("共享邀请页fragment边界", () => {
+  it.each(["olume", "olumecn", "olumedev"])(
+    "Given 当前 OLUME 客户端 app=%s，Then 可打开桌面且复制保留区域提示",
+    async (app) => {
+      const token = "b".repeat(43),
+        fragment = "#" + token + "?app=" + app;
+      const f = page(fragment);
+      expect(f.get("open").hidden).toBe(false);
+      expect(
+        parseSharedTaskInvitationIntent(f.get("open").href, ["olume-next"]),
+      ).toEqual({
+        invitation: token,
+        server: "https://cloud.example.invalid",
+      });
+      await f.get("copy").onclick?.();
+      expect(f.copied).toEqual([
+        "https://cloud.example.invalid/shared-task/join" + fragment,
+      ]);
+    },
+  );
   it("Given 合法原邀请，Then 固定OLume scheme和服务origin并支持用户复制", async () => {
     const token = "a".repeat(43),
       f = page("#" + token + "?app=cindycn");

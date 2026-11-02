@@ -11,7 +11,7 @@ export function sharedTaskPage(publicBaseUrl: string) {
 const base=${JSON.stringify(base).replace(/</g, "\\u003c")}, open=document.getElementById("open"), copy=document.getElementById("copy"), status=document.getElementById("status");
 function render(){
 open.hidden=true;copy.hidden=true;copy.onclick=null;
-const match=location.search?null:/^([A-Za-z0-9_-]{43})(?:\\?app=(cindy|cindycn|cindydev))?$/.exec(location.hash.slice(1));
+const match=location.search?null:/^([A-Za-z0-9_-]{43})(?:\\?app=(cindy|cindycn|cindydev|olume|olumecn|olumedev))?$/.exec(location.hash.slice(1));
 status.textContent=match?"在 OLUME 中登录后加入共享任务。也可以复制链接，在客户端的「加入共享任务」中粘贴。":"邀请链接不完整，请向分享者索取完整链接。";
 if(!match)return;
 open.href="olume-next://shared-task/join?invitation="+encodeURIComponent(match[1])+"&server="+encodeURIComponent(base);open.hidden=false;copy.hidden=false;

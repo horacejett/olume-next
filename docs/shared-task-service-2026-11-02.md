@@ -1,5 +1,7 @@
 # SharedTask 独立云服务候选与代码级证据
 
+> 本文为11月2日候选记录。root 0.1.17的实际启动接线、后续冷恢复证据和当前客户端缺口见 [11月3日增量验收](shared-task-deployment-2026-11-03.md)；以下“入口未开放/全冷备未验”仅描述当时状态。
+
 本批完成公开服务合同的独立候选，**整体SharedTask仍为部分完成**：原生Desktop/Mobile任务操作、真正网页唤起、混合版本、Linux/Windows和新格式灾备尚未实测；生产未启用。它独立于companion group，不修改根/A工作树、版本、共享合同或生产配置。根接线只以八文件精确patch交付，默认 `CloudRuntimeOptions.sharedTasks` 为关闭；不依赖keyring，不自动借名片上线开放新capability。
 
 ## 固定基线与来源

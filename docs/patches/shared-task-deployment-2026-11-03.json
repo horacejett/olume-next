@@ -1,0 +1,28 @@
+{
+  "rootHead": "d5e669bc52f7f7795d4479c0147537cc4d043256",
+  "upstream": {
+    "repository": "makecindy/cindy",
+    "tag": "v0.1.121",
+    "commit": "727afb1ad6902176e2ec55254154b900c489a998",
+    "license": "Apache-2.0"
+  },
+  "clientHead": "1fb4ec744d270c513295f329d4813fd1e450b5de",
+  "patchSha256": "b92d0bac330595d11508a855fa94c5dab50995ce6ec531aa2915b27a56e6a377",
+  "files": {
+    "apps/account-service/scripts/deployment-smoke.mjs": {
+      "beforeSha256": "40209e0dc9cc1382ce54d2a686cb767312a4870ca927f3bf45082dfce1da155e",
+      "afterSha256": "65328dc335856edb2705f44170a7853331a0ef669b909622ad308678444ed791"
+    }
+  },
+  "moduleFiles": {
+    "services/device-link/shared-task/page.ts": "81fcd8e3b499e349882545cddaaec1e7799e43f8211f8161b80dbf1a3d8daa4f",
+    "services/device-link/shared-task/page.test.ts": "233cf54ee434de6fa1d6471fa1ae6fc8b6463ad2665aa79e512c8f5a2e2363aa",
+    "services/device-link/shared-task/release-probe.mjs": "bb7c7e16de9536e3cdb333b674d44f9cf3fdaa8210386f396a0bdc28e40f1f90"
+  },
+  "moduleBaseSha256": {
+    "services/device-link/shared-task/page.ts": "ecc9dba34cfd0cd421eaef6880b555c0321ff3d3da16a6c3cec0b21ed861900e",
+    "services/device-link/shared-task/page.test.ts": "e2227213429ab49f253fc8815a880a062c22e30c68fc505ad88e8758b0bfcf70"
+  },
+  "entry": "Existing root17 services/server.ts explicitly enables sharedTasks; this patch preserves it.",
+  "deployment": "Synthetic clean release only; actual Ubuntu activation remains coordinator-owned."
+}

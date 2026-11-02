@@ -1,0 +1,603 @@
+{
+  "clientCommit": "1fb4ec744d270c513295f329d4813fd1e450b5de",
+  "upstreamCommit": "727afb1ad6902176e2ec55254154b900c489a998",
+  "files": [
+    {
+      "path": "LICENSE",
+      "upstreamBlob": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+      "localSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/__tests__/sharedTaskAccess.test.ts",
+      "upstreamBlob": "8acf2bbf9f0a68b37ee42f7b07a7c992b875fc6d",
+      "localSha256": "52783fcaeff267c54d2750bdba89ccd0dca06e7d0605d05a56cd55c0dbbbaf69",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/__tests__/sharedTaskAccountBoundary.test.ts",
+      "upstreamBlob": "7ea0eeb99781f155db6f89a79240a931dbdac29e",
+      "localSha256": "8e5b5c58114ddfd2375b6f4d57f1c2bc675bc5ac52d1526403f2cb40ce90ec4d",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/__tests__/sharedTaskApi.test.ts",
+      "upstreamBlob": "a9d3c6eefbcc6a4efbc9610de53ddc01cd532984",
+      "localSha256": "2a4f6818abd1696bf21046113f9fade095849365ecb7100a25a02f27bd30d270",
+      "exact": false
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/__tests__/sharedTaskAvailability.test.ts",
+      "upstreamBlob": "ef3abc4f310c60a29246fa086a76b4c6468dd2fc",
+      "localSha256": "a637f7af6369a172f4ae75ce856768a3bb82aa8661d178c6c31800e55535ae4f",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/__tests__/sharedTaskCommands.test.ts",
+      "upstreamBlob": "e0ff66888047f9217485604fbfa8f69d6dcee151",
+      "localSha256": "40bb20edc3434c911859576122b52c3faf43e112419b9f6701633624fe7f8ef8",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/__tests__/sharedTaskDispatch.test.ts",
+      "upstreamBlob": "7c1c7da9975c7dc760802f44861fb39aa727f654",
+      "localSha256": "310a14a74eddedcc0ccd96eccae124be67d64f3f117b325c867b94bdefe58f8f",
+      "exact": false
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/__tests__/sharedTaskFileAccess.test.ts",
+      "upstreamBlob": "cd690e412bc4c2029de8e12181686d3085bcc3f1",
+      "localSha256": "dcfffb2ea60dad91738253c39d04ee7d9756123f107cef52dd3c4723f3e2eb4d",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/__tests__/sharedTaskHost.test.ts",
+      "upstreamBlob": "f7119b77a157d6b7af470a3f77158750dc5e5f47",
+      "localSha256": "92d3edb0f28dee56e274318435f29b4bc81f76fa3f476d0fed0b738d7973a672",
+      "exact": false
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/__tests__/sharedTaskIpc.test.ts",
+      "upstreamBlob": "6a9e1061d2b749b1689c4ad2cdd45c3daf1927b6",
+      "localSha256": "373b085c516705cefcc5f8c75de8cded2ce6b2334572a22fde175c682fca84c1",
+      "exact": false
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/__tests__/sharedTaskMcpApps.test.ts",
+      "upstreamBlob": "dbc0f442c9f62aa13afefb018af6dd37bba00eea",
+      "localSha256": "637e4c7466fb41e7f426dcff912514bef91d59e8270a3efd4adc4c5ba751959f",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/__tests__/sharedTaskMediaAccess.test.ts",
+      "upstreamBlob": "329716f1bb368c20b149fc6e6d3ce0693da29c42",
+      "localSha256": "713985c87f581b89f5fe2394635c2ecda908fe147db24ca3ac62134893be298f",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/__tests__/sharedTaskPush.test.ts",
+      "upstreamBlob": "277c74ed0bf9695cabc47d2f2ae7044e9ef70983",
+      "localSha256": "99fd508c61a086cc42204e889fe58e7323c2cd9f3267b6a0a671447395689087",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/__tests__/sharedTaskRuntime.test.ts",
+      "upstreamBlob": "cc9cf2d2d348b4ee370dca4278437cf365cf5ab6",
+      "localSha256": "d315a8d34ed8f404e73e24e1d50eed2405856d6b1a32da5c4fb023b15311c9db",
+      "exact": false
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/__tests__/sharedTaskTransientAccess.test.ts",
+      "upstreamBlob": "ba205573a607b6c0719b1513848062a723eadd6a",
+      "localSha256": "24d9b445bf997430d2322e6e72e0bde45e7b6f4b707aca2f4443b03dff3c94cd",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/sharedTaskAccess.ts",
+      "upstreamBlob": "6fcc7986107846c724aba9390b0c888c6de5ecc8",
+      "localSha256": "6166ef175acc75c37c5377d4f57efe1a434f261e44c33f80f934dc4b1660063a",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/sharedTaskAccountBoundary.ts",
+      "upstreamBlob": "6b222e92d786abfaf6c02270f19e5ae17fd82571",
+      "localSha256": "09b3d8e26f032f8a0266340b89e63e710e91487412704d5af909589c61334a0d",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/sharedTaskApi.ts",
+      "upstreamBlob": "1cef9d01d394ab10cf33d6a8bb8b292c97f4dafb",
+      "localSha256": "1094369f1190feb87ac2052ec1e7d6afbd6d48fd37499e87a9e09b0434be1c83",
+      "exact": false
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/sharedTaskCommands.ts",
+      "upstreamBlob": "10230f260e5416ebd2ef3fdefa05b880cda28702",
+      "localSha256": "d85f485921d6d707457a7cff8bb3769b8f63766d954d2594251f1f6b726bf487",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/sharedTaskDispatch.ts",
+      "upstreamBlob": "c7fb2d95497ea36d0c274481e209749a7be3d4df",
+      "localSha256": "8809651d63013a52b1a8dafedb4709cf940d898a7a9eb9556f39152eb62fdbfd",
+      "exact": false
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/sharedTaskFileAccess.ts",
+      "upstreamBlob": "8898783cce1a72faa19312f9ed34828116ef11fa",
+      "localSha256": "a27b21d922a4911971d7c83750caf2862810b69ecc89ed0a9b172e32c7fdafec",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/sharedTaskFileReferences.ts",
+      "upstreamBlob": "d705b3e87da233d6d04f9886af624cea22ec5280",
+      "localSha256": "0c3088b25592a169e351706b8aad77ae9bb1498719987a28a10a1021fc0e4667",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/sharedTaskHost.ts",
+      "upstreamBlob": "888b3d9df835113e8f1d39d9a76d7b391645ef46",
+      "localSha256": "fd2ec9d161754f52793de2dcc3c46e872cf78b5a2d430036d371e39e28ee38e8",
+      "exact": false
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/sharedTaskIpc.ts",
+      "upstreamBlob": "463e6bcd2093f4a59a1d97a6c4a9fbeec933688c",
+      "localSha256": "b3e3221896d2d5660c7b07b3416e4106f8a661efbc1f68bbea70c31a3010b12b",
+      "exact": false
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/sharedTaskMediaAccess.ts",
+      "upstreamBlob": "105eb24dad92140789bf7b88445132d0b74fb136",
+      "localSha256": "d86d3b257cdee6ff83da672c0e7827f04bc2b93895af6d59de47919cbffc19d8",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/sharedTaskMediaContext.ts",
+      "upstreamBlob": "1db6a988c8ad15f52410a35d9378e118c7b1a690",
+      "localSha256": "9888755493e9cd97c15e16500cf0d597de7fe25021e33419c3d2f58e2480c905",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/sharedTaskMessageOrigin.ts",
+      "upstreamBlob": "a106e8f162299da84ca2b0d42ed1b630c4292ac5",
+      "localSha256": "fbf4f39ff9d349d45f3e627c53510cced5111b8b87c82704f81bc3dc63ce08d0",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/device-link/sharedTaskRuntime.ts",
+      "upstreamBlob": "38643bc0c8fb9a605f9e8c358d1648283dfee710",
+      "localSha256": "562330d9a197c80e3266645bc391a7ff7dea054f7f9e189cd4d7ee529050bf18",
+      "exact": false
+    },
+    {
+      "path": "apps/desktop/src/main/localDb/__tests__/sharedTasks.test.ts",
+      "upstreamBlob": "e018ecb3769160790ae9492346b2ef30e099232b",
+      "localSha256": "dfea3fe8a89a678c867a6dc077820d684b09b05741ee8dac3e0c8dffda4d0f4b",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/localDb/sharedTaskClosureSql.ts",
+      "upstreamBlob": "4b7c29f6190d06ac5704a7a8e37a7ba4a9a67e16",
+      "localSha256": "66631b4b0bc9a1e56aaccdca868c78f0585a10804fdefd2f86bf2132f3f8662a",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/localDb/sharedTasks.ts",
+      "upstreamBlob": "8b23402ce83414feb1ce9a54fd79251f34703996",
+      "localSha256": "ee0c6c73fdc157bbe93addf265caf5d8871b27273cb22cff166d793d47e4131d",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/maker-ipc/__tests__/sharedTaskContextUsage.test.ts",
+      "upstreamBlob": "9e140f3f36850e6a40b89f83a27cb0d0f44e5f8a",
+      "localSha256": "b68647bb242a4e3a950f4391ca926b6d5ebf845165687154b1346f7b86ef7a65",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/maker-ipc/__tests__/sharedTaskInput.test.ts",
+      "upstreamBlob": "b1c2bfaf617b7ec676b8bfe6b2ed7bf206c258f6",
+      "localSha256": "bdcf21b6bc4e002edbf6a3c0926ef5d97c4a3757335bee160cf3d90a82c5475b",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/maker-ipc/__tests__/sharedTaskSetting.test.ts",
+      "upstreamBlob": "19cbb8588cf9cd5c87bb9120ff1c2cb38cf6ef73",
+      "localSha256": "bc22adafb155f8ff3332e1573609750f1e7d9830fbae5242a7d3a1fb4fa16249",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/maker-ipc/sharedTaskContextUsage.ts",
+      "upstreamBlob": "d07254e170c870c71f4e64853e40bb54df53ea7f",
+      "localSha256": "125a7a5f3c400555acc49d451b79fc7337799a19a8144c35c70988b91487cf88",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/maker-ipc/sharedTaskInput.ts",
+      "upstreamBlob": "b629dea361b7a471549939a05b5cac43e8965c4c",
+      "localSha256": "169bb0a9468e7d48452d21bc7aa4ec286d7d749f6482d282fe1fbbb39a573d7d",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/main/maker-ipc/sharedTaskSetting.ts",
+      "upstreamBlob": "1ff86670c45d4fefe84f41d7059309c8dee6a17c",
+      "localSha256": "2bf17314d77d550203f4e9dce8041689cf663f041cc5052b6d72f43c256b26d9",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/renderer/components/settings/SharedTasks.settings-search.ts",
+      "upstreamBlob": "4e0d789958466f3583c1762798d691135a29eebe",
+      "localSha256": "29b92c781bad61a3aca0abb131bc079faaa43114fa9607b973c39478ec7ce81c",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/renderer/features/cc-agent/__tests__/sharedTaskArchiveGuard.test.ts",
+      "upstreamBlob": "939788a695fe47d92f2b645d1b82e1a057030d33",
+      "localSha256": "4943c717b7cc25db5d2f396073ccc5795b2e313193c809b9fdeb2fde762a4b95",
+      "exact": false
+    },
+    {
+      "path": "apps/desktop/src/renderer/features/device-link/JoinSharedTaskDialog.tsx",
+      "upstreamBlob": "0a087550c91236b2edd2cc86323d9c2bdfbf9529",
+      "localSha256": "508d595ca6b7d88bde8d3a1dfe311bacc2b3407bb972822438293a2d7e7bead1",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/renderer/features/device-link/SharedTaskButton.tsx",
+      "upstreamBlob": "7543501a530a3d20fe3c6f416f9fae31b1553c99",
+      "localSha256": "0471401c7d45f7bfe6c343e8741a4a08adda41a89846b9c285fdcdf339a06f9a",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/renderer/features/device-link/SharedTaskDialog.tsx",
+      "upstreamBlob": "54b75eff7b498c67291a659eb40e7acd4d1fb8e4",
+      "localSha256": "11fabcebf3b7d27d09d8fa622e968d11e2d9f8f4a8cd35f887f6cf5c2ca04d02",
+      "exact": false
+    },
+    {
+      "path": "apps/desktop/src/renderer/features/device-link/SharedTaskEndedNotice.tsx",
+      "upstreamBlob": "15e42e776aaa701a481b6ea02f5636f6d8b4f9e6",
+      "localSha256": "0853cd8a8f1f0ef741a73c4ff1a88d48129ddb67501e87ff45764afb2a0949dc",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/renderer/features/device-link/SharedTaskExitDialog.tsx",
+      "upstreamBlob": "0eed71c35f1fc156db858ab4d67b1406bfec67fc",
+      "localSha256": "1b6efed89942ea59ee09ab0224ca5fdf3bdcfbd31ca7471f03d3cc39487d1956",
+      "exact": false
+    },
+    {
+      "path": "apps/desktop/src/renderer/features/device-link/SharedTasksSection.tsx",
+      "upstreamBlob": "8f1b72dd49fbe328e28dee240d629d9b7aabb3b0",
+      "localSha256": "d35276416e24c49c5189095e37077e2871a233bfb4238257010d492d3135dd1d",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/renderer/features/device-link/__tests__/JoinSharedTaskDialog.test.tsx",
+      "upstreamBlob": "a6b687d0f4034ee3ec0bc8f521e17b22583648c8",
+      "localSha256": "f4aeac9de222428632c3a3888e8be6ff9c6fe64d062d06247b79e7806f8f0614",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/renderer/features/device-link/__tests__/SharedTaskButton.test.tsx",
+      "upstreamBlob": "8d4d49ac6b888a86f360c8d1a2dcc7b1a4e43950",
+      "localSha256": "6b05e6a45941dfec6d7f5bebe0f64bbb12f964705ecff729914fbe9e7422fd93",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/renderer/features/device-link/__tests__/SharedTaskEndedNotice.test.tsx",
+      "upstreamBlob": "d33f5a39ea147e653fcb516c5f518c1bbcda2527",
+      "localSha256": "20eee1a08c75849a94e4f5eab7f76ee7c505e122a6653ffe736f9a0923ee35d8",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/renderer/features/device-link/__tests__/SharedTasksSection.test.tsx",
+      "upstreamBlob": "0e05d15a048ec19cbb98002a950b44109e172187",
+      "localSha256": "fc15546e05be6f2cb57187fe5859215975f7ca345c64e1679c3d797a1f0e58a6",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/renderer/features/device-link/__tests__/sharedTaskCompatibility.test.ts",
+      "upstreamBlob": "e7a62c4efb3c87b722390b60e882aba95c7411c5",
+      "localSha256": "b2fd53206e046ea2e2eac6ef3e60ce84ab5c1f2b11d27db251f7113096d946a5",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/renderer/features/device-link/__tests__/useSharedTaskTasks.test.tsx",
+      "upstreamBlob": "6b302d614ff3b33388730e4fbe5edaaabbbcf6fe",
+      "localSha256": "4e05874ae75a4a8a834e96b5c5fecde12f1ee5386b336347d08ea0ae71c2d994",
+      "exact": false
+    },
+    {
+      "path": "apps/desktop/src/renderer/features/device-link/closeOwnedSharedTask.ts",
+      "upstreamBlob": "888ae4b53f5df6d5a08b10247e8dfccbf4267ad2",
+      "localSha256": "3f58abd8393327fbdcc31c0f50b6a2e4b75b1280af6c695138d360c81328d732",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/renderer/features/device-link/sharedTaskCompatibility.ts",
+      "upstreamBlob": "b7cabbe86f42710151307e300e60c286ac54ac08",
+      "localSha256": "e2d7593df9b528e8a67dbfd251515adba555bf3df25c9d6909cc098dec7c7d20",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/renderer/features/device-link/sharedTaskVisibility.ts",
+      "upstreamBlob": "63b9c75d2098731924f708112a00daddabd67246",
+      "localSha256": "ae6457c10b60bc492c414e6d20d9ebab067c8ef3b6de6f2f5cdd07309ab744b1",
+      "exact": true
+    },
+    {
+      "path": "apps/desktop/src/renderer/features/device-link/useSharedTaskTasks.ts",
+      "upstreamBlob": "899993e341930cac7990a1655ceca99024788449",
+      "localSha256": "515540b9ec804f3cd31573972ada1c3949ea0d04ec7b8db0685dd5450ea3d960",
+      "exact": false
+    },
+    {
+      "path": "apps/mobile/src/__tests__/mobileHomeSharedTasks.test.ts",
+      "upstreamBlob": "f8d203a5978b0498c7e8cd6700520e3be312e6fb",
+      "localSha256": "727946ded935516932383ffa364121a13faa5527d47f1f608302b326d8bc47fb",
+      "exact": false
+    },
+    {
+      "path": "apps/mobile/src/__tests__/sharedTaskAccessWatch.test.ts",
+      "upstreamBlob": "767660bab9796970c6dfd24ea63e6a7da68ce3c8",
+      "localSha256": "b891fa2cb711803ebe172d11c2f6c568bdcac58e6e30adf846c34ec3ff15a26b",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/__tests__/sharedTaskApiAccountScope.test.ts",
+      "upstreamBlob": "b18311b334a2e1490adf8d29b9012ac3e385c590",
+      "localSha256": "3fb30bce798d8a390472fb252c642e3f56734da55697cf0a17ecee5a02c19d29",
+      "exact": false
+    },
+    {
+      "path": "apps/mobile/src/__tests__/sharedTaskCompatibility.test.ts",
+      "upstreamBlob": "494215bbf8bcb7876fcb9428f494d463226e892c",
+      "localSha256": "37b714a8123aa6d47520c39d4ea34081e4262524493ee4033ecc3b381f5b5aaf",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/__tests__/sharedTaskConfirmation.test.tsx",
+      "upstreamBlob": "60ded1ce4c79553958d2152d361a9562dc6462c1",
+      "localSha256": "ab2a45c4fa7d295585e183315696aaeb1d4508edff5f0602d64c6950e6da8e98",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/__tests__/sharedTaskFlow.test.tsx",
+      "upstreamBlob": "08f618057ba322c81cdf0238ec320fe7b20efee8",
+      "localSha256": "4090a9ed7110b266ad0196d7b43d2bbe3a9defa52776f27a2b5ad8c618aeb250",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/__tests__/useLeaveSharedTask.test.tsx",
+      "upstreamBlob": "f3c748344d84ef71e8521ce8313200eb784e44d0",
+      "localSha256": "1e8399e7f0263f253ef4ddd482d9e8c816703832f36b7e221368600c8192f9c2",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/__tests__/useSharedTasks.test.tsx",
+      "upstreamBlob": "01a14fb9d8583feca6c855709c00fe14bbe9ac49",
+      "localSha256": "57d62f6237303071919481cbc00899c5dc28d0cfe9fa5111f1cfdb7274bdeabb",
+      "exact": false
+    },
+    {
+      "path": "apps/mobile/src/device-link/sharedTaskAccessWatch.ts",
+      "upstreamBlob": "1f264c3ab85a59b68f4543e143c24314e2c31e52",
+      "localSha256": "8484858dc10691c51f2a0d7cf98a2be9ce94e71b480f179557e8d9d2fbd9db07",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/device-link/sharedTaskCompatibility.ts",
+      "upstreamBlob": "defbe60630429fecb93b35accf50a05ac3402523",
+      "localSha256": "a973f64f65e2f3e70b96cf0fe42e095c2b7047903e81b530dd9b4f4576639f60",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/device-link/sharedTaskInvitationIntent.ts",
+      "upstreamBlob": "6ea5bf4284d57975e8650465eacb4142a573af29",
+      "localSha256": "cd8db705345551399a13b2984c87398427ad36114c5b29cc34dba56c00d74f7f",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/device-link/sharedTaskVisibility.ts",
+      "upstreamBlob": "923b172d2c85e48d1effc83343f232e51c70f3d0",
+      "localSha256": "c9c6fcd90e00a06b416dcbe76a45680c44a74f063db6f6e6de95535e02cbdd41",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/device-link/useLeaveSharedTask.ts",
+      "upstreamBlob": "a31b1ed457135df976a9844a53d60e3530e009ce",
+      "localSha256": "be8f2ede76efb4ee8e4b4f8d483a4e0860bea4dbc389b894fd880c132e82a7b2",
+      "exact": false
+    },
+    {
+      "path": "apps/mobile/src/device-link/useSharedTaskAccess.ts",
+      "upstreamBlob": "c4e30c7475b260bd5c89a351b632be4d6759627e",
+      "localSha256": "980d21f2ecf8918c9359adedd4fb657e8b43a9c774c6c42d6f1494e622401283",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/device-link/useSharedTaskApi.ts",
+      "upstreamBlob": "f7a73a3504cb8f66428620c9fb6a66194d9442d3",
+      "localSha256": "0372ae9dea21ee81d9d5c1e79d9b84a716de582b81988752c303c3e35519dceb",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/device-link/useSharedTasks.ts",
+      "upstreamBlob": "89b8f807f1950535149a2c38768d18ff3b221c3e",
+      "localSha256": "d1dbe56e116b4730126501cfb770704f022c4fef148c8da55913e61a56c7478c",
+      "exact": false
+    },
+    {
+      "path": "apps/mobile/src/i18n/locales/en/sharedTask.json",
+      "upstreamBlob": "0a03391d78cd579a00fbf5cdd0f66f2f6cd78993",
+      "localSha256": "bec3dfd6714cd31bcb77feba2164349ba9fb3b1476f305ca8af69a6151531b87",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/i18n/locales/ja/sharedTask.json",
+      "upstreamBlob": "0405208274736e7ada30ad0c84f255992f255190",
+      "localSha256": "8b79c592c248371218b51fb8b275ab8dea036fa59aac1447a8817dff16c8f0df",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/i18n/locales/ko/sharedTask.json",
+      "upstreamBlob": "210105c1cfef7c17b5138887eb0f8dbac179b367",
+      "localSha256": "747d63c104baf3396bee84ddb2bfaab90971269fd96ce36ef0ae66b3cfe00cca",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/i18n/locales/zh-CN/sharedTask.json",
+      "upstreamBlob": "d2d4f43be9919d275b56dc38fed0f7076788e1b2",
+      "localSha256": "305b1834154fe554bf276046f7849decea9c3b842cdd20d5d70b43fcb43a036c",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/i18n/locales/zh-TW/sharedTask.json",
+      "upstreamBlob": "5ef398e993916be72b536ebec31312433f60f2b0",
+      "localSha256": "c7022f6e8f4684cbe29c45127e418a7a93196d068f0f10626372709500ef2385",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/session/SharedTaskAdmissionDialog.tsx",
+      "upstreamBlob": "5dfe92d6deaeb9358475b3cd792c5640dc8cc527",
+      "localSha256": "b0820b1d5a87ca5bea10eae329edb1baf7c9471dfd4590444fc7a5003340cc08",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/session/SharedTaskEndedState.tsx",
+      "upstreamBlob": "e65195f062f25c55b8dc458e7276e250aedb8fc4",
+      "localSha256": "4ce4b66ae3842b6986794c42a5ec55249709c5a9fb01cf02c6e3f6f2b66b1de8",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/session/SharedTaskScreen.tsx",
+      "upstreamBlob": "80666ce3b5efb22e5365864a548cbf687d9ec2a2",
+      "localSha256": "438d601afc40e1c95c9ab2c3733b91996d126225b3c8afb096f6d176c728f415",
+      "exact": true
+    },
+    {
+      "path": "apps/mobile/src/session/useSharedTaskConfirmation.tsx",
+      "upstreamBlob": "2b19f3f31d4db5a936f74696a3e88a734489aebf",
+      "localSha256": "5e01fa46f4ef77411c1ff73aaedc824fee8d829dd5278cf6f10e3aeee80ba558",
+      "exact": true
+    },
+    {
+      "path": "docs/product-rules/shared-task-mode.md",
+      "upstreamBlob": "10dae8783ce2c5a37857e06812ea7b185207c5a6",
+      "localSha256": "66f0a69f6969cb712a05626b27c7f0ab3a38e48aa4b74c4eb47ef31fedc136c1",
+      "exact": false
+    },
+    {
+      "path": "packages/device-link-protocol/src/sharedTask.ts",
+      "upstreamBlob": "547aacf2bb90d6f9e0e937ea54fc95b173a932c9",
+      "localSha256": "482cc28a65deceffe9b91aed1422ff538470c62a97bddf73248c6486c959edde",
+      "exact": true
+    },
+    {
+      "path": "packages/device-link/src/__tests__/sharedTask.test.ts",
+      "upstreamBlob": "9da3932b30f6bccdbe19042986252e58b3fe1b4d",
+      "localSha256": "97ae4bb0a9d0633ab45a3ec9d41d81c8ce32827685627a2d3829d7686d56dd88",
+      "exact": true
+    },
+    {
+      "path": "packages/device-link/src/__tests__/sharedTaskApi.test.ts",
+      "upstreamBlob": "487668180861c65ab85b6b3bff9e0a05b17c559f",
+      "localSha256": "9364119ced8100a25ca422ceceac45cf2cd5d5ebebd143b649e64d5d36e2a711",
+      "exact": true
+    },
+    {
+      "path": "packages/device-link/src/__tests__/sharedTaskDeviceId.test.ts",
+      "upstreamBlob": "07131f4f06e7c942c1a3b726a8a01cbb7f527e90",
+      "localSha256": "e52db31290ac9529b6f7863c8f7d44c23c04244d77cb89cfdcebab2c7e4f53c5",
+      "exact": true
+    },
+    {
+      "path": "packages/device-link/src/__tests__/sharedTaskEnvelope.test.ts",
+      "upstreamBlob": "9777529a18cf2bad8ce30ea822a29eb772f23d55",
+      "localSha256": "beb4199c634f10f8df9307fb08ca5cd76dfbc0c67d3ddf24c167a900c69d3fac",
+      "exact": true
+    },
+    {
+      "path": "packages/device-link/src/__tests__/sharedTaskInvitation.test.ts",
+      "upstreamBlob": "c27220be7f5e3a776db68513eb3835a6311f3877",
+      "localSha256": "23a7276daf63a0fdb18a1c038f0fc05fe433d88fbe4022250d5e0ae47829856f",
+      "exact": false
+    },
+    {
+      "path": "packages/device-link/src/__tests__/sharedTaskListPoller.test.ts",
+      "upstreamBlob": "d3a21d26f0b58f817fce29d161f297051b17e6ff",
+      "localSha256": "b38a20546e3a751d19ac19ed9c027299d60325276fa2cd29e54853207fd7c867",
+      "exact": true
+    },
+    {
+      "path": "packages/device-link/src/__tests__/sharedTaskProbe.test.ts",
+      "upstreamBlob": "9b43478927fcaa82073cf1b144dc1779c4610965",
+      "localSha256": "2383db91cf20572778f5823fb647ddba42a40b2b980027cc63979269261aa31b",
+      "exact": true
+    },
+    {
+      "path": "packages/device-link/src/sharedTask.ts",
+      "upstreamBlob": "542a913e2d427112341d86ab3c6bfb34cf7a1d0d",
+      "localSha256": "996a327447b7c3e931ca62013860ed0cba25a4b00f9ea78275f98e598503eb99",
+      "exact": true
+    },
+    {
+      "path": "packages/device-link/src/sharedTaskApi.ts",
+      "upstreamBlob": "c98983057e5012bc6d794872e5c25e6434fadc01",
+      "localSha256": "d8ecdfbec70c79321b97add3a02a4c6c69909ecc293800b5a5c331ef29b768a2",
+      "exact": true
+    },
+    {
+      "path": "packages/device-link/src/sharedTaskEnvelope.ts",
+      "upstreamBlob": "4a254398539ee822dd6d05c5b2f962fb4e945ae2",
+      "localSha256": "ad442d9b44257795347ca64130520e5619cba3533122cd7f90c11b974c440794",
+      "exact": true
+    },
+    {
+      "path": "packages/device-link/src/sharedTaskInvitation.ts",
+      "upstreamBlob": "ffb18ceadb65748604d698052f2595501b2a2386",
+      "localSha256": "f025777239264ca8429ce58df2559ff15a3f4e1485bc374bb96b82a39dd3fea6",
+      "exact": false
+    },
+    {
+      "path": "packages/device-link/src/sharedTaskListPoller.ts",
+      "upstreamBlob": "1cf6ef49aa89d706bd83c83bdd0d01ec3675f23a",
+      "localSha256": "41cb8844faf17e7fedc99a4fd86e5f4acad63eeb65280cee0b813a32031e792b",
+      "exact": true
+    },
+    {
+      "path": "packages/device-link/src/sharedTaskPeer.ts",
+      "upstreamBlob": "5596199ecb980fa7b70efe483824923cbedc884f",
+      "localSha256": "c653a09b8b4f3629cd6388500332e832578344d7282ab4deb6f74f808caa41fe",
+      "exact": true
+    },
+    {
+      "path": "packages/device-link/src/sharedTaskProbe.ts",
+      "upstreamBlob": "875062e14a3d097e1f01337309bdf1aad24972ec",
+      "localSha256": "bb14e4cb885e8ed27aebb1af89befdd2f6488f3bc0c4dba8160cd9f0484716d9",
+      "exact": true
+    },
+    {
+      "path": "packages/maker-shared/src/__tests__/cindyMakeSharedTasks.test.ts",
+      "upstreamBlob": "60030096b970a5c6664c393bf1e3eaf21d99b93b",
+      "localSha256": "3fc7ec928efb8ef745ed4f95d3d666a6d40ccdc5085a0d2d21d736c9b3093760",
+      "exact": true
+    },
+    {
+      "path": "packages/maker-shared/src/sharedTask.ts",
+      "upstreamBlob": "7ad15ebbd01c80bea4bac8f5967cfd992bd5348a",
+      "localSha256": "b603372b78541f16ea65b4dce066afbe93e7458732cd1744f17d86485e071f05",
+      "exact": true
+    }
+  ],
+  "verifiedAt": "2026-11-02T16:05:40.536865+00:00",
+  "repository": "makecindy/cindy",
+  "tag": "v0.1.121",
+  "license": "Apache-2.0",
+  "scope": "Source audit only; no Electron or mobile process started. Exact matches are per-file evidence, not whole-product parity.",
+  "missingClientFiles": [
+    "apps/desktop/help-knowledge/shared-tasks.md",
+    "apps/mobile/src/device-link/sharedTaskMembershipSignal.ts"
+  ]
+}

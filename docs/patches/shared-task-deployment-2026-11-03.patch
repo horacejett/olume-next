@@ -1,0 +1,87 @@
+diff --git a/apps/account-service/scripts/deployment-smoke.mjs b/apps/account-service/scripts/deployment-smoke.mjs
+index 32a400ba2..c0b2f3813 100644
+--- a/apps/account-service/scripts/deployment-smoke.mjs
++++ b/apps/account-service/scripts/deployment-smoke.mjs
+@@ -11,6 +11,7 @@ import path from "node:path";
+ import { setTimeout as delay } from "node:timers/promises";
+ import { parseEnv } from "node:util";
+ import WebSocket from "ws";
++import { createSharedTaskReleaseProbe, sharedTaskFiles } from "../../../services/device-link/shared-task/release-probe.mjs";
+ import { prepareSharedTaskRecovery, verifySharedTaskRecovery } from "./deployment-shared-task-smoke.mjs";
+ 
+ // 统一宿主复用同一套真实产物演练；额外核对业务模块使用账户颁发的身份。
+@@ -357,6 +358,9 @@ try {
+     secrets.push(tokens.accessToken, tokens.refreshToken);
+     return tokens;
+   }
++  const sharedTaskProbe = cloud ? createSharedTaskReleaseProbe({
++    request, fetch, connectSocket, socketFrame, bounded, secrets, origin,
++  }) : undefined;
+   step = "start-lock";
+   let running = await start();
+   const conflict = await bounded(
+@@ -610,6 +614,26 @@ try {
+     const savedSharedTask = await prepareSharedTaskRecovery({ request, login, deviceSocket, fetch,
+       ownerPassword: independentPassword, guestPassword, secrets });
+     await stop(running);
++    step = "shared-task-before-cold-restore";
++    const sharedGuestPassword = "SYNTHETIC shared guest password";
++    secrets.push(sharedGuestPassword);
++    await lifecycle("account-create", {
++      login: "synthetic.sharedguest", password: sharedGuestPassword, displayName: "合成共享访客",
++    });
++    const sharedLogin = async () => ({
++      host: { ...await login("password", independentPassword, "shared-host-device"), deviceId: "shared-host-device" },
++      guest: { ...await login("password", sharedGuestPassword, "shared-guest-device", {
++        username: "synthetic.sharedguest",
++      }), deviceId: "shared-guest-device" },
++    });
++    running = await start();
++    const sharedIdentity = await sharedLogin();
++    const sharedArtifact = await sharedTaskProbe.create(sharedIdentity.host, sharedIdentity.guest);
++    await stop(running);
++    running = await start();
++    await sharedTaskProbe.restarted(sharedArtifact);
++    await stop(running);
++    const sharedBefore = await sharedTaskFiles(data);
+     step = "full-cold-backup-restore";
+     const key = randomBytes(32).toString("hex");
+     secrets.push(key);
+@@ -633,6 +657,8 @@ try {
+       "--key-file", keyFile, "--target", target])).sessionsRevoked, true);
+     assert.deepEqual(await readFile(path.join(target, "data/cold-probe.bin")), probe);
+     assert.deepEqual(await readFile(path.join(data, "cold-probe.bin")), probe);
++    assert.deepEqual(await sharedTaskFiles(data), sharedBefore);
++    assert.deepEqual(await sharedTaskFiles(path.join(target, "data")), sharedBefore);
+     const recovered = parseEnv(await readFile(path.join(target, "config/account.env"), "utf8"));
+     running = await start({ ...env, ...recovered });
+     assert.equal((await request("/api/me", restored.accessToken)).status, 401);
+@@ -642,6 +668,9 @@ try {
+     await verifySharedTaskRecovery({ saved: savedSharedTask, request, login, fetch, ownerPassword: independentPassword, guestPassword });
+     step = "group-cold-recovery";
+     const recoveredLogin = await login("password", independentPassword);
++    step = "shared-task-cold-restore-terminal";
++    const sharedRecoveredIdentity = await sharedLogin();
++    await sharedTaskProbe.recovered(sharedArtifact, sharedRecoveredIdentity.host, sharedRecoveredIdentity.guest);
+     assert.equal(recoveredLogin.membership.id, first.membership.id);
+     const groupRestored = await (await request(`/v1/conversations/${cloudArtifacts.groupId}/snapshot`, recoveredLogin.accessToken)).json();
+     assert.equal(groupRestored.room.kind, "group");
+@@ -690,6 +719,9 @@ try {
+     running = await start({ ...env, ...recovered });
+     const enabled = await login("password", disabledPassword, "status-device", disabledLogin);
+     assert.equal(enabled.membership.id, secondaryTokens.membership.id);
++    step = "shared-task-terminal-after-second-restart";
++    await sharedTaskProbe.recovered(sharedArtifact, sharedRecoveredIdentity.host, sharedRecoveredIdentity.guest, { reopen: false });
++    assert.deepEqual(await sharedTaskFiles(data), sharedBefore);
+     assert.equal((await request("/api/me", secondaryTokens.accessToken)).status, 401);
+     await stop(running);
+   }
+@@ -721,7 +753,7 @@ try {
+         "backup-restore",
+         "active-shutdown",
+         "redaction",
+-        ...(cloud ? ["cloud-identity", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
++        ...(cloud ? ["cloud-identity", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable", "shared-task-dual-account-ws-media", "shared-task-restart", "shared-task-full-cold-terminal", "shared-task-old-links-and-media-denied", "shared-task-new-task-after-restore"] : []),
+       ],
+     }),
+   );
