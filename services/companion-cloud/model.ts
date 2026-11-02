@@ -64,6 +64,11 @@ export interface Context {
   approvedHomeDeviceId?: string;
   invitationAccountProof?: InvitationAccountProof;
 }
+interface AppendOptions {
+  sourceId?: string;
+  threadRootId?: string | null;
+  system?: true;
+}
 import {
   memberIdentity,
   ownerKey as keyOf,
@@ -402,11 +407,7 @@ export function createModel(
     author: Actor,
     blocks: Block[],
     date: string,
-    {
-      sourceId,
-      threadRootId = null,
-      system,
-    }: { sourceId?: string; threadRootId?: string | null; system?: true } = {},
+    { sourceId, threadRootId = null, system }: AppendOptions = {},
   ): Message {
     const m: Message = {
       id: randomUUID(),
