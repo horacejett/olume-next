@@ -1,0 +1,2 @@
+# 原始 unified diff 的空上下文行需要保留单个空格。
+snapshot.patch -whitespace
