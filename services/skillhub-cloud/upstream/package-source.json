@@ -1,0 +1,67 @@
+{
+  "commit": "727afb1ad6902176e2ec55254154b900c489a998",
+  "files": [
+    {
+      "source": "apps/desktop/src/main/security/sensitivePath.ts",
+      "target": "services/skillhub-cloud/upstream/security/sensitivePath.ts",
+      "sha256": "0ba2eeed7e78158fad54a1b0e6374ca109786f0adcf94122556ff8b3a676247e",
+      "status": "direct-port",
+      "adaptation": "原文件完整保留"
+    },
+    {
+      "source": "apps/desktop/src/main/skillhub/folderHash.ts",
+      "target": "services/skillhub-cloud/upstream/skillhub/folderHash.ts",
+      "sha256": "b5eb15d4bc293c64517126290a0d71a05623e6261a5f888e87f872f0c8527f49",
+      "status": "adapted-port",
+      "adaptation": "只适配模块导入；原函数和断言保留"
+    },
+    {
+      "source": "apps/desktop/src/main/skillhub/packageIgnore.ts",
+      "target": "services/skillhub-cloud/upstream/skillhub/packageIgnore.ts",
+      "sha256": "f44fb0cd768bbe1b09b6e937997504a4f6d56c9eae8d9ccc5599d3bb9c1c07b3",
+      "status": "adapted-port",
+      "adaptation": "只适配模块导入；原函数和断言保留"
+    },
+    {
+      "source": "apps/desktop/src/main/skillhub/frontmatterValidation.ts",
+      "target": "services/skillhub-cloud/upstream/skillhub/frontmatterValidation.ts",
+      "sha256": "8c6e3f9a41a4373a1da2f1bff83a5a6c91b8ae8b8efe1c6074829ee0095663bf",
+      "status": "adapted-port",
+      "adaptation": "完整字段规则和函数体保留；gray-matter 导入替换为只允许 YAML 的 wrapper。云入口额外先解析，损坏 YAML 不采用编辑器忽略语义。"
+    },
+    {
+      "source": "apps/desktop/src/main/skillhub/zipPacker.ts",
+      "target": "services/skillhub-cloud/upstream/skillhub/zipPacker.ts",
+      "sha256": "b0b7b0e726ed301b7880167c9f7bdca90ba19af0eae00d24da1c6d61730ecba0",
+      "status": "adapted-port",
+      "adaptation": "保留完整打包函数，仅适配导入；仅供合成互操作测试，日志适配为静默，避免打印包内容和临时路径。"
+    },
+    {
+      "source": "apps/desktop/src/main/skillhub/__tests__/folderHash.test.ts",
+      "target": "services/skillhub-cloud/upstream/skillhub/__tests__/folderHash.test.ts",
+      "sha256": "44b119d5b3ea7719fb23c66145da4ce891caa8c2bde7613109834e7fca29556d",
+      "status": "adapted-port",
+      "adaptation": "只适配模块导入；原函数和断言保留"
+    },
+    {
+      "source": "apps/desktop/src/main/skillhub/__tests__/packageIgnore.test.ts",
+      "target": "services/skillhub-cloud/upstream/skillhub/__tests__/packageIgnore.test.ts",
+      "sha256": "30914059567f7fdc1a46101aa48be72dd8ef67d33c3c35c14e47d7b28f795142",
+      "status": "adapted-port",
+      "adaptation": "只适配模块导入；原函数和断言保留"
+    },
+    {
+      "source": "apps/desktop/src/main/skillhub/__tests__/zipPacker.test.ts",
+      "target": "services/skillhub-cloud/upstream/skillhub/__tests__/zipPacker.test.ts",
+      "sha256": "da1697ceb7a9488389a949d93bb63fa009474b8357d172ce3dd8cdf8ca7f6c6d",
+      "status": "adapted-port",
+      "adaptation": "只适配模块导入；原函数和断言保留"
+    }
+  ],
+  "olumeBoundary": {
+    "source": "services/plugin-market/zipDirectory.ts",
+    "commit": "cf07ec61427b3fbb6902f7417bb9bef4daee7d20",
+    "target": "services/skillhub-cloud/zipDirectory.ts",
+    "adaptation": "复制本项目已验收目录核对边界，不修改市场文件；改为 Skill 安装器上限，保留目录 metadata，增加原/本地 CRC 与非普通文件核对。"
+  }
+}

@@ -1,6 +1,6 @@
 # 2026-11-03 SkillHub 独立服务审查基线
 
-本批只新增 `services/skillhub-cloud/**` 验证工具、固定来源记录及本报告，**尚未实现或接通 SkillHub 后端**。分支 `codex/cloud-skillhub-baseline`，基于插件候选 `cf07ec61427b3fbb6902f7417bb9bef4daee7d20`。已有 services/plugin-market、根宿主、依赖、版本、构建、备份及公共文档保持冻结；不以插件社区投稿可用冒称 SkillHub 已完成。
+本批新增 `services/skillhub-cloud/**` 验证工具、固定来源记录、独立包校验及本报告，**尚未接通 SkillHub 云发布后端**。分支 `codex/cloud-skillhub-baseline`，基于插件候选 `cf07ec61427b3fbb6902f7417bb9bef4daee7d20`。已有 services/plugin-market、根宿主、依赖、版本、构建、备份及公共文档保持冻结；不以插件社区投稿可用冒称 SkillHub 已完成。
 
 ## 固定来源与复用边界
 
@@ -62,3 +62,28 @@ pnpm exec tsc --noEmit
 没有启动 Electron/手机，没有真实模型、付费服务、IM、生产账户或真实组织。原测试的 mock 后端不证明云后端已存在；UI截图、原安装器对新云真实对象的互操作、完整发布宿主和 Linux/Windows 均待实施验收。
 
 code-simplifier 复核限定本批验证工具：保留固定 Git 提取、资源解析与外部登录隔离的独立职责，没有为减少行数合并错误分支或改动原测试；无需额外重构。`pnpm exec tsc --noEmit` 与 `git diff --check` 通过。
+
+## 独立包校验增量（未接线）
+
+基线提交 `502484632dba3a44406131833283646776d82cd1` 已同步 GitHub，远端与本地 commit/tree 相同。后续实现限定新目录，旧市场源码未变。
+
+| 行为 | OLume 文件与测试 | 状态 |
+| --- | --- | --- |
+| 原敏感路径、packageIgnore 规则 | upstream/security/sensitivePath.ts、upstream/skillhub/packageIgnore.ts；原 packageIgnore 4 项 | direct-port 敏感规则、adapted-port 导入路径；公共包若仍含应排除条目，拒绝整包 |
+| 原 folderHash、确定性打包与测试 | upstream/skillhub/folderHash.ts、zipPacker.ts；原 11 + 15 项；package.test.ts 原 pack→新校验→原 hash 互操作 | adapted-port 导入及合成日志边界；原函数/断言保留，不替代原生安装验证 |
+| SKILL.md 必填字段 | upstream/skillhub/frontmatterValidation.ts、yamlMatter.ts、package.ts；字段缺失/类型、损坏 YAML、JS 引擎和非法 UTF-8 用例 | adapted-port 原规则；上传与本地编辑器的损坏 YAML 语义有意不同 |
+| 原包字节、目录/本地头、大小、CRC、SHA、folderHash | zipDirectory.ts、packageLimits.ts、package.ts、package.test.ts | adapted-port 公共安装合同；公共云边界加固见下 |
+| 发布、对象持久化、审核、原真实下载消费者、全冷恢复 | 尚无服务入口 | not-started；不得把上述纯模块标为云可用 |
+
+校验保留原 ZIP 字节，逐条流式计算真实大小、CRC 与 SHA；仅根 SKILL.md 保留文本。目录 hash 按原 `relativePath:fileSHA` 排序换行算法，不能拿压缩包 SHA 代替。取消时销毁当前流，绝不返回半成品。
+
+有依据的边界差异：
+
+- ZIP 总量 200 MiB、展开总量 500 MiB、10,000 条目沿固定安装器常量；这不是对私有服务器配额的推断。新增根 SKILL.md 1 MiB 限额，避免把大型二进制作为元数据处理；超限明确失败，不截断。可向下配置，不可越过硬上限；如需扩大须更新包边界及测试。
+- 上游编辑器遇到损坏 YAML 返回空问题，允许用户继续编辑；上传必须先成功解析再用同一字段规则。JavaScript frontmatter 永不执行。未知 YAML 字段、数字/缺省版本保持允许。
+- 上游打包器自动跳过敏感/生成路径；云端收到这些路径时拒绝整包，不能静默删文件后造成原字节、SHA 与 folderHash 不一致。
+- 原安装器路径检查之外，公共上传拒绝同名/大小写/NFC 碰撞、Windows 保留名、非普通 Unix 文件、歧义目录/本地头、ZIP64/多卷。当前 200 MiB/10,000 预算不需要 ZIP64。保持包字节且跨平台可一致安装；不做危险路径重写。回退应为客户端重打包修正，而非关闭校验。
+
+验证：`pnpm exec vitest run services/skillhub-cloud --maxWorkers=2` **4 文件 / 67 项通过**（37 新 BDD、30 原断言）；`pnpm exec tsc --noEmit` 通过。日志 `.codex-audit/skillhub-package-{tests,typecheck}.log`。原 pack→新校验→原 hash 是合成文件互操作，未启动 Electron、手机、真实组织或生产账号。依赖复用市场批次已核验的 JSZip 3.10.2 / gray-matter 4.0.3 与 js-yaml 3.15.2 override；没有安装依赖或改根锁文件。
+
+code-simplifier 复核：将限额、原始 ZIP 目录核对、逐条流式内容检查、原规则分别保留为职责清楚的小模块；没有创建通用框架。当前原始目录函数较长但按 ZIP 字段读取顺序直行，暂不为缩行拆散验证先后关系。没有修改原测试断言。
