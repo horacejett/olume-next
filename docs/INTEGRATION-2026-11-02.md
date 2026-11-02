@@ -4,7 +4,7 @@
 
 A交付0c8bb0d0c整合为b3021a526；runtime补丁按0e9c713b7基点前后SHA验证，model-providers版本0.0.1由总控应用。固定v121/727afb1ad6902176e2ec55254154b900c489a998的114文件散列一致，旧V4公开快照散列一致；来源/缺口详见 [公共目录映射](upstream-parity/model-catalog-2026-11-03.md)。
 
-`pnpm typecheck`全通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test`76文件832项；`pnpm exec vitest run --config services/model-catalog/upstream-tests.config.ts`61文件1643项通过。两组含相同27项公共服务测试，不重复累计。原账户V5测试仍通过，真实发布smoke增加匿名V6/V5和账户未认证401；clean双平台/公网结果随后补记。
+`pnpm typecheck`全通过；`OLUME_CLIENT_SOURCE=/Users/horacejett/Documents/OLume-next pnpm test`76文件832项；`pnpm exec vitest run --config services/model-catalog/upstream-tests.config.ts`61文件1643项通过。两组含相同27项公共服务测试，不重复累计。原账户V5测试仍通过，真实发布smoke增加匿名V6/V5和账户未认证401；同SHA clean双平台/全恢复通过，00:47部署并用公网当前客户端parser/source验V6/V5、ETag/HEAD和LKG恢复，账户接口仍401。
 
 code-simplifier审阅静态快照准备与HTTP模块，保留原parser/projection/source预算/LKG，没有自创模型路由或新依赖。服务私有冻结V1–V4仍缺，手机/真实推理均未验；当前client38群昵称可达、群头像UI缺失已登记D，不混用固定v121消费者与主线实际入口。
 

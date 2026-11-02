@@ -229,3 +229,14 @@ TLS第一正向exit0但20发15收、lost5，peer记录20唯一回显、无拒绝
 固定helper停服→冷备create/verify `cold-20261102T162930Z-c070787b03b14b7988547b8c6cb578b8`（8文件6069B，包含当前已启用TURN设置）→activate-cloud→active/running。公网账户/PKCE/WSS/共享任务声明/媒体复验通过，并核实groupMemberAvatar=1、独立RS256名片/HS256登录；新短ICE和注销拒绝再次通过，TURN保持启用。没有在实际账户创建演练群，群资料字节证据为同SHA隔离发布链，不冒称真实UI验收。
 
 首轮公网canary本地打包遗漏createRequire兼容banner，在ws装载时报错且未访问服务；按既有Node22及banner重打包后通过。部署和服务未因本地脚本错误回滚。旧生产、手机原生、模型/APNs配置均未改。
+
+
+## 0.1.19 实际部署（2026-11-03 00:47）
+
+干净源码 `0e9b8024a69efde7ca08cd6a15dc79f03ae9db2d` 已精确同步GitHub。同版macOS/Ubuntu完整发布/冷恢复通过，匿名V6/V5目录与账户未认证401新增断言通过；发布目录 `/opt/olume-cloud/releases/0.1.19-0e9b8024a`，release.json SHA256 `aef52d93b10e25fcc9f2e5f5c35e31fc995b1273c9793fbceb89b465e77be433`。
+
+固定helper停服→冷备create/verify `cold-20261102T164735Z-a199b34a91034ad8ba2ce5341d90f9fe`（8文件6069B）→activate-cloud→active/running。公网原账户/密码/PKCE/WSS/媒体/名片canary通过，既有TURN配置保持。
+
+匿名真实HTTPS目录使用**当前正式客户端源码的parseCatalog、projectRegistryV5和loadCatalogWithSource**复验：V6 revision `2026-10-27T15:16:20.193Z`、67个interfaceProfiles；V5与原精确投影相等，ETag304/HEAD字节长度通过。原消费者单次V6请求命中remote，合成断网重建IO从按URL隔离LKG恢复同快照；账户models及credentials未认证仍401，无模型调用。记录 `.codex-audit/public-catalog-0.1.19.log`；这是实际公网+原纯逻辑消费者，不是Electron UI运行。
+
+旧私有V1–V4冻结产物仍未知、Global未部署、网关/APNs未配置；没有因公共目录上线宣称账户模型推理或所有上游版本完成。客户端39独立公共目录字段接此服务，modelAccess保持空；旧生产和手机原生未动。
