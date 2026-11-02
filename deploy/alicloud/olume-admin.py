@@ -37,7 +37,11 @@ CLEAN_ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C', 'LC_ALL': 'C'
 
 
 class AdminError(Exception):
-    """只携带固定错误码，不向操作员回显配置或子进程日志。"""
+    """只携带固定错误码与 release 审计信息，不回显配置或子进程日志。"""
+
+    def __init__(self, code: str, details: dict[str, object] | None = None):
+        super().__init__(code)
+        self.details = details or {}
 
 
 def require(value: object, code: str) -> None:
@@ -278,30 +282,61 @@ def healthy_cloud() -> None:
     raise AdminError('HEALTH_CHECK_FAILED')
 
 
+def record_activation(receipt: dict[str, object]) -> None:
+    temporary = ROOT / ('.activation-' + uuid.uuid4().hex)
+    try:
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, 'w', encoding='utf-8') as output:
+            json.dump(receipt, output)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, ROOT / 'activation-state.json')
+        descriptor = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
 def activate(release_id: str, admin_uid: int) -> dict[str, object]:
     state = check_unit('olume-cloud')
     require(state.get('ActiveState') in ('active', 'inactive', 'failed'), 'UNIT_BUSY')
     info = check_release(release_id, admin_uid)
     previous = current_release()
-    check_release(previous, admin_uid)
     if previous == release_id:
         return {'status': 'unchanged', **info}
-    run([SYSTEMCTL, 'stop', CLOUD])
+    receipt: dict[str, object] = {'previousRelease': previous, 'attemptedRelease': release_id,
+                                  'currentRelease': previous, 'phase': 'prepared'}
+    record_activation(receipt)
     try:
+        run([SYSTEMCTL, 'stop', CLOUD])
         switch_current(release_id)
         run([SYSTEMCTL, 'start', CLOUD])
         healthy_cloud()
+        receipt.update(currentRelease=release_id, phase='active')
+        record_activation(receipt)
     except Exception:
+        # 没有 schema 兼容证明时只停机；绝不自动运行旧 loader 或回写数据。
+        stopped = False
         try:
-            # 无法停下新进程时不切旧链接，不制造同时运行的两个版本。
             run([SYSTEMCTL, 'stop', CLOUD])
-            switch_current(previous)
-            if state['ActiveState'] == 'active':
-                run([SYSTEMCTL, 'start', CLOUD])
-                healthy_cloud()
+            stopped = True
         except Exception:
-            raise AdminError('ROLLBACK_FAILED') from None
-        raise AdminError('ACTIVATION_FAILED_ROLLED_BACK') from None
+            pass
+        try:
+            receipt['currentRelease'] = current_release()
+        except Exception:
+            receipt['currentRelease'] = 'unknown'
+        receipt.update(phase='review-required', stopConfirmed=stopped)
+        code = 'ACTIVATION_FAILED_REVIEW_REQUIRED' if stopped else 'ACTIVATION_FAILED_STOP_UNCONFIRMED'
+        try:
+            record_activation(receipt)
+        except Exception:
+            receipt['recordWriteFailed'] = True
+        raise AdminError(code, receipt) from None
     return {'status': 'ok', **info}
 
 
@@ -348,7 +383,7 @@ def main(args: list[str]) -> int:
         return 0
     except Exception as error:
         code = str(error) if isinstance(error, AdminError) else 'OPERATION_FAILED'
-        print(json.dumps({'status': 'error', 'code': code}), file=sys.stderr)
+        print(json.dumps({'status': 'error', 'code': code, **(error.details if isinstance(error, AdminError) else {})}), file=sys.stderr)
         return 1
 
 
