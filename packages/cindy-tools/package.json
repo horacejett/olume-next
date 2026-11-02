@@ -1,6 +1,6 @@
 {
   "name": "cindy-tools",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
   "description": "Cindy 意识系统的内部工具集(MCP),包含 ghost 总机(ghost_list / ghost_info / ghost_manual / ghost_call);意识系统新工具统一放入本包。",
   "type": "module",

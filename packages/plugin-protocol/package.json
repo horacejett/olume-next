@@ -1,6 +1,6 @@
 {
   "name": "@cindy/plugin-protocol",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
   "description": "Cindy Ghost manifest and desktop plugin delivery contracts. Zero runtime dependencies",
   "type": "module",

@@ -3110,3 +3110,12 @@ Desktop 既有 `chatServer.manage` 增加 `avatar` action；本机校验裁剪�
 
 
 OLUME 0.0.41 接入上述桌面行为；固定来源 v0.1.121 /727afb1ad6902176e2ec55254154b900c489a998。手机投影尚未移植、原生身份明确暂缓；账户头像仍限预设，群选图只新增可选用途参数，不授予账户上传权限。实际服务群头像已随0.1.18部署，桌面源码/组件验收与原生端到端验收分开记录。
+
+
+## OLUME 个人社区投稿（客户端 0.0.44）
+
+复用固定 v0.1.121 的 v2 HTTP/DTO 合同和原测试，正文见 [投稿合同](../plugin-community-contribution-contract.md)。CN pluginApiBaseUrl 指向独立 c.olume.cn；Global 保持未配置。普通身份只能管理自己的投稿，不能借此使用组织发布或官方发布。
+
+OLUME 身份分支仅由 Host 可信登录端点 discovery 的 olume_membership_v=1 启用；登录 JWT 的 sub 保留 accountId，membership_id/ctx 必须匹配当前 AuthState，旧无标记会话仅经原 refresh 一次。无 discovery 标记的上游保持原 sub/ctx 合同，不以 JWT 自报标记切换身份规则。签名与 ACL 由服务端实时校验。
+
+commit 结果不明后，本地按原 owner、精确安装/批准/内容与原请求读取不可变 operation 回执；版本已占用不再盲发 prepare/PUT/commit。新 IPC 仅 trusted Desktop renderer，不加入远控 allowlist，不表示手机新增发布页。新增 releaseNotes 为可选字段，不要求存量插件重装或重新授权。其余边界和验证见 [整合记录](../olume/iterations/plugin-contributions.md)。

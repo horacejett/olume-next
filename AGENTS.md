@@ -1,5 +1,7 @@
 # OLUME：项目工作约定
 
+- **个人社区插件投稿**：沿 v121 完整 UI/Host/Agent 合同，可信登录 discovery 协商 OLUME membership，不能把 accountId 当 membershipId。未知提交先核对原操作回执，禁止重复上传占用版本；成功提交仅为待审，审核和上架分开。投稿 IPC 仅可信桌面窗口，不给手机/访客或 restricted helper 借用个人身份。存量安装/批准/Library 不迁移；本批独立服务、验证和未完成项见 [投稿整合](docs/olume/iterations/plugin-contributions.md)。
+
 - **群内伙伴能力设置**：从群内打开自己的伙伴能力页时保留群路由和场景，关闭清理settings/settingsPage/settingsBot；不能把groups当伙伴ID。编辑的是伙伴自身工具授权，不是群专属授权，沿原保存/取消守卫及demoted只读规则。
 
 - **账户安全与群设置版本**：改密/本人全部设备退出仅从 Main 取当前个人云身份、端点和令牌，要求当前密码证明；网络结果不明不得自动重发，完成后复用原 logout/owner 清理，不清其他账户。群草稿与 expectedRevision 同源，保存后等待权威新快照，不重放旧 CAS；仅点名回复决定是否触发工作，singleSpeaker 只决定发言顺序。

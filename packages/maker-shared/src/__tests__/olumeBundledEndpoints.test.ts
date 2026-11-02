@@ -10,7 +10,7 @@ describe('OLUME 自有服务随包启动边界', () => {
     const baseUrl = region === 'cn' ? 'https://c.olume.cn' : '';
     expect(result).toMatchObject({ ok: true, source: 'bundled', parsed: { region, endpoints: {
       authApiBaseUrl: baseUrl, chatApiBaseUrl: baseUrl, deviceLinkApiBaseUrl: baseUrl,
-      ossApiBaseUrl: baseUrl, modelCatalogApiBaseUrl: baseUrl,
+      ossApiBaseUrl: baseUrl, modelCatalogApiBaseUrl: baseUrl, pluginApiBaseUrl: baseUrl,
       cdnBaseUrl: '', modelAccessApiBaseUrl: '', voiceApiBaseUrl: '', mobileUpdateBaseUrl: '',
     } } });
     expect(fetchText).not.toHaveBeenCalled();

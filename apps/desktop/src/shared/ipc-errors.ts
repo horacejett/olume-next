@@ -1,5 +1,6 @@
 import type { BrowserOpenForLoginErrorCode } from './browserBackend';
 import { ACCOUNT_SECURITY_ERROR_CODES } from './accountSecurity';
+import { CONTRIBUTION_ERROR_CODES } from './pluginContributionContract';
 
 /** main / preload / renderer 共用的 IPC 错误类型。 */
 
@@ -72,6 +73,8 @@ export const COMPANION_IMPORT_ERROR_CODES = [
 
 export type IpcErrorCode =
   | (typeof ACCOUNT_SECURITY_ERROR_CODES)[number]
+  | (typeof CONTRIBUTION_ERROR_CODES)[number]
+  | 'OFFICIAL_PLUGIN_GITHUB_REQUIRED' // 客户端提审限制，不扩展服务端 wire 错误
   | (typeof COMPANION_IMPORT_ERROR_CODES)[number]
   // 通用错误
   | 'INVALID_PARAMS'
@@ -335,6 +338,8 @@ export interface IpcError {
 
 const IPC_ERROR_CODES: ReadonlySet<IpcErrorCode> = new Set<IpcErrorCode>([
   ...ACCOUNT_SECURITY_ERROR_CODES,
+  ...CONTRIBUTION_ERROR_CODES,
+  'OFFICIAL_PLUGIN_GITHUB_REQUIRED',
   ...COMPANION_IMPORT_ERROR_CODES,
   'INVALID_PARAMS',
   'NOT_FOUND',

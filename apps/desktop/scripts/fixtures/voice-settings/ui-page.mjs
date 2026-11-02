@@ -188,6 +188,14 @@ export default {
         1,
       );
       await page.keyboard.press('Escape');
+      // 等菜单关闭并归还焦点，避免异步恢复焦点触发下一步音色输入的失焦保存。
+      await page.getByRole('listbox').waitFor({ state: 'hidden' });
+      await page.waitForFunction(
+        (label) =>
+          document.activeElement?.getAttribute('role') === 'combobox' &&
+          document.activeElement?.getAttribute('aria-label') === label,
+        modelLabel,
+      );
       if (ui.data.menu)
         await page
           .getByRole('button', { name: await ui.t('bots.voiceMode.voice'), exact: true })

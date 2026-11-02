@@ -16,7 +16,7 @@
   "githubApiBaseUrl": "",
   "skillhubApiBaseUrl": "",
   "cindySkillHubApiBaseUrl": "",
-  "pluginApiBaseUrl": "",
+  "pluginApiBaseUrl": "https://c.olume.cn",
   "cdnBaseUrl": "",
   "mobileUpdateBaseUrl": "",
   "authDesktopCallbackUrl": "",
