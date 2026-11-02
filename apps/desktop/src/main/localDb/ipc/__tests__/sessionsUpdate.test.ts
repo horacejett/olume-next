@@ -1,3 +1,5 @@
+import { BUNDLED_CATALOG, buildUserProvider } from '@cindy/model-providers';
+import { configureSessionModelInterfaceStorage, sessionModelInterface } from '../../../maker-host/session-model-interface.js';
 import { registerMakerSessionCreateHandler } from '../../../maker-ipc/sessionCreateHandler';
 import { MAKER_INVOKE } from '../../../maker-ipc/channels';
 import { withSendToSessionLock } from '../../../maker-ipc/sendToSessionLock';
@@ -395,6 +397,31 @@ afterEach(async () => {
 });
 
 describe('local-db:sessions:update handler wiring', () => {
+  // integration：真实 IPC 终态写入必须连到接口快照生命周期；此前只有通用附件清理断言。
+  // 最小输入为同一任务 archive → delete，目录默认值在中间变化。
+  it('归档保留接口快照，删除后不再恢复旧选择', async () => {
+    const registry = structuredClone(BUNDLED_CATALOG.modelRegistry!);
+    const config = { id: 'lifecycle-kimi', name: 'Kimi', runtimes: { codex: {
+      catalogPresetId: 'moonshot-kimi-code', baseUrl: 'https://api.kimi.com/coding/v1',
+      wireProtocol: 'openai-chat' as const, models: [{ id: 'k3.1-pro', name: 'Kimi' }],
+    } } };
+    const select = () => sessionModelInterface('codex-local', config.id, 'codex',
+      buildUserProvider(config, { modelRegistry: registry }).models.codex![0], registry);
+    try {
+      configureSessionModelInterfaceStorage(() => path.join(h.userDataDir!, 'interfaces'));
+      expect(select()?.api).toBe('openai-responses');
+      const route = registry.models.flatMap(entry => entry.routes).find(item => item.providerId === 'moonshot-kimi-code' && item.modelId === 'k3.1-pro')!;
+      route.preferredInterfaces!.codex = ['moonshot-kimi-code-anthropic-messages'];
+      await invokeUpdate('codex-local', { status: 'archived' });
+      configureSessionModelInterfaceStorage(() => path.join(h.userDataDir!, 'interfaces'));
+      expect(select()?.api).toBe('openai-responses');
+      await invokeUpdate('codex-local', { status: 'deleted' });
+      expect(select()?.api).toBe('anthropic-messages');
+    } finally {
+      configureSessionModelInterfaceStorage(() => null);
+    }
+  });
+
   it('Given 只读归档 When 清空入口或更新 clearedAt Then 在访问数据库和清空边界前拒绝', async () => {
     const id = 'legacy-olume-' + 'b'.repeat(32);
     h.sqlite!.prepare('UPDATE sessions SET id = ? WHERE id = ?').run(id, 'codex-local');

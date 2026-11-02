@@ -1,6 +1,6 @@
 {
   "name": "@cindy/anthropic-compat-proxy",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "description": "Loopback HTTP proxy that strips Anthropic-only request fields when the target model is non-Anthropic. Lets Claude Code SDK talk to gateways routing to OpenAI/Azure/etc backends.",
   "type": "module",
