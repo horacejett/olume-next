@@ -1,0 +1,179 @@
+diff --git a/services/device-link/index.ts b/services/device-link/index.ts
+--- a/services/device-link/index.ts
++++ b/services/device-link/index.ts
+@@ -145,6 +145,9 @@
+ export function createDeviceLinkService(options: DeviceLinkOptions) {
+   if (options.providerDelegations && options.providerSharing?.direct)
+     throw Error("分享委派不能配置两个权威来源");
++  const isSharingSessionActive = options.providerSharing?.isSessionActive ?? options.providerSharing?.direct?.isSessionActive;
++  if (options.providerSharing && typeof isSharingSessionActive !== "function")
++    throw Error("分享中继需要同步会话核验器");
+   const directory = new DeviceDirectory(options.dataDirectory);
+   const sharing = options.providerSharing
+     ? new ProviderSharing(options.dataDirectory, options.providerSharing)
+@@ -446,6 +449,16 @@
+         !destination.row?.hello.remoteControlEnabled
+       ) {
+         relayError(connection, "REMOTE_DISABLED", frame);
++        return;
++      }
++      // 最后一个await之后同步复核双方会话；轮流await查询不能构成同一投递时点的检查。
++      try {
++        if (![connection, destination].every(peer => isSharingSessionActive?.(peer.principal) === true)) {
++          relayError(connection, "DEVICE_OFFLINE", frame);
++          return;
++        }
++      } catch {
++        relayError(connection, "DEVICE_OFFLINE", frame);
+         return;
+       }
+       // 鉴权 await 后重新读取成员代次，登记与投递间无 await；不能把 scope 降格成同账号连接。
+diff --git a/services/device-link/provider-sharing.ts b/services/device-link/provider-sharing.ts
+--- a/services/device-link/provider-sharing.ts
++++ b/services/device-link/provider-sharing.ts
+@@ -17,6 +17,8 @@
+ 
+ export const PROVIDER_SHARE_PATH = "/api/device-link/provider-shares";
+ export interface ProviderSharingOptions {
++  /** 只读同步会话核验；relay-only宿主必须提供，已配置direct时复用其同一核验器。 */
++  isSessionActive?: ProviderDelegationOptions["isSessionActive"];
+   /** 名片签名故障后，新的能力声明与已有分享操作同时关闭。 */
+   available?(): boolean;
+   /** 持久账户安全代次；不能用某一session有效性代替owner撤销状态。 */
+diff --git a/services/device-link/provider-sharing-fixture.ts b/services/device-link/provider-sharing-fixture.ts
+--- a/services/device-link/provider-sharing-fixture.ts
++++ b/services/device-link/provider-sharing-fixture.ts
+@@ -45,34 +45,7 @@
+     guest = actor("guest", "desktop"),
+     sibling = actor("owner", "sibling"),
+     outsider = actor("outsider", "desktop");
+-  const options = {
+-    dataDirectory: directory,
+-    region: "global" as const,
+-    authenticate: async (token: string) => {
+-      const result = sessions.get(token);
+-      if (!result || disabledOwners.has(result.ownerId))
+-        throw Error("UNAUTHORIZED");
+-      return { ...result };
+-    },
+-    revokeDeviceSessions: async (who: CloudPrincipal, deviceId: string) => {
+-      for (const [id, value] of sessions)
+-        if (value.ownerId === who.ownerId && value.deviceId === deviceId)
+-          sessions.delete(id);
+-    },
+-    providerSharing: {
+-      readAccountStatus: (owner: Pick<CloudPrincipal, "ownerId" | "region">) =>
+-        owner.region === "global" && accountGenerations.has(owner.ownerId)
+-          ? {
+-              active: !disabledOwners.has(owner.ownerId),
+-              generation: String(accountGenerations.get(owner.ownerId)),
+-            }
+-          : null,
+-      publicBaseUrl: "https://sharing.example.invalid",
+-      now: () => now,
+-      ...(direct
+-        ? {
+-            direct: {
+-              isSessionActive(
++  function isSessionActive(
+                 identity: Pick<
+                   CloudPrincipal,
+                   "ownerId" | "region" | "deviceId" | "sessionId"
+@@ -87,7 +60,36 @@
+                   saved.deviceId === identity.deviceId &&
+                   saved.expiresAt > now
+                 );
+-              },
++              }
++  const options = {
++    dataDirectory: directory,
++    region: "global" as const,
++    authenticate: async (token: string) => {
++      const result = sessions.get(token);
++      if (!result || disabledOwners.has(result.ownerId))
++        throw Error("UNAUTHORIZED");
++      return { ...result };
++    },
++    revokeDeviceSessions: async (who: CloudPrincipal, deviceId: string) => {
++      for (const [id, value] of sessions)
++        if (value.ownerId === who.ownerId && value.deviceId === deviceId)
++          sessions.delete(id);
++    },
++    providerSharing: {
++      isSessionActive,
++      readAccountStatus: (owner: Pick<CloudPrincipal, "ownerId" | "region">) =>
++        owner.region === "global" && accountGenerations.has(owner.ownerId)
++          ? {
++              active: !disabledOwners.has(owner.ownerId),
++              generation: String(accountGenerations.get(owner.ownerId)),
++            }
++          : null,
++      publicBaseUrl: "https://sharing.example.invalid",
++      now: () => now,
++      ...(direct
++        ? {
++            direct: {
++              isSessionActive,
+             },
+           }
+         : {}),
+diff --git a/services/device-link/provider-sharing.test.ts b/services/device-link/provider-sharing.test.ts
+--- a/services/device-link/provider-sharing.test.ts
++++ b/services/device-link/provider-sharing.test.ts
+@@ -473,6 +473,56 @@
+     expect(
+       host.messages.some((value) => (value as Envelope).kind === "link-open"),
+     ).toBe(false);
++  });
++
++
++  it.each(["guest-to-host", "host-to-guest"] as const)("Given %s来源末次鉴权挂起，When 目标注销，Then 不向已撤销目标投递迟到帧", async direction => {
++    const f = await fixture(), link = await f.link(), request = await f.apply(link.invitation), admitted = await f.api(f.host).approve(request.requestId);
++    const host = await f.connect(f.host), guest = await f.connect(f.guest);
++    guest.ws.send(JSON.stringify({ v: 1, kind: "link-open", id: "establish", dst: f.host.deviceId,
++      providerShare: { shareId: link.shareId, target: { role: "host" } }, payload: {} }));
++    await next(host.ws, host.messages, "link-open");
++    const sender = direction === "guest-to-host" ? f.guest : f.host;
++    const receiver = direction === "guest-to-host" ? f.host : f.guest;
++    const peer = direction === "guest-to-host" ? guest : host;
++    const targetPeer = direction === "guest-to-host" ? host : guest;
++    const original = f.options.authenticate;
++    let release!: () => void, reached!: () => void, sourceChecks = 0;
++    const blocked = new Promise<void>(resolve => { release = resolve; });
++    const entered = new Promise<void>(resolve => { reached = resolve; });
++    f.options.authenticate = async token => {
++      const result = await original(token);
++      if (token === sender.sessionId && ++sourceChecks === 2) { reached(); await blocked; }
++      return result;
++    };
++    peer.ws.send(JSON.stringify({ v: 1, kind: direction === "guest-to-host" ? "link-open" : "link-accept", id: "late-logout", dst: receiver.deviceId,
++      providerShare: { shareId: link.shareId, target: direction === "guest-to-host" ? { role: "host" } : { role: "guest", memberId: admitted.memberId } }, payload: {} }));
++    await entered; f.sessions.delete(receiver.sessionId); release();
++    // 来源FIFO的pong作为帧处理屏障，不依赖sleep或定时维护来掩盖竞态。
++    peer.ws.send(JSON.stringify({ v: 1, kind: "ping", id: "fence" }));
++    await next(peer.ws, peer.messages, "pong");
++    expect(targetPeer.messages.some(value => (value as Envelope).id === "late-logout")).toBe(false);
++    expect((await next(peer.ws, peer.messages, "relay-error")).payload).toMatchObject({ code: "DEVICE_OFFLINE" });
++  });
++
++
++  it("Given relay-only分享未提供同步会话核验，Then 启动拒绝而不虚报可安全路由", async () => {
++    const f = await fixture(); Reflect.deleteProperty(f.options.providerSharing, "isSessionActive");
++    await expect(f.restart()).rejects.toThrow("同步会话核验器");
++  });
++  it.each(["false", "throw", "async"] as const)("Given 同步会话核验返回%s，Then 最终投递失败关闭", async mode => {
++    const f = await fixture(), link = await f.link(), request = await f.apply(link.invitation);
++    await f.api(f.host).approve(request.requestId);
++    f.options.providerSharing.isSessionActive = () => {
++      if (mode === "throw") throw Error("合成核验失败");
++      if (mode === "async") return Promise.resolve(true) as unknown as boolean;
++      return false;
++    };
++    await f.restart(); const host = await f.connect(f.host), guest = await f.connect(f.guest);
++    guest.ws.send(JSON.stringify({ v: 1, kind: "link-open", id: "invalid-checker", dst: f.host.deviceId,
++      providerShare: { shareId: link.shareId, target: { role: "host" } }, payload: {} }));
++    expect((await next(guest.ws, guest.messages, "relay-error")).payload).toMatchObject({ code: "DEVICE_OFFLINE" });
++    expect(host.messages.some(value => (value as Envelope).id === "invalid-checker")).toBe(false);
+   });
+ 
+   it("Given 成员已有64台登记设备，Then 第65台不能建立scope连接且重启保留限额", async () => {
