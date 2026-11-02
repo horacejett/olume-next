@@ -314,12 +314,16 @@ class AdminTests(unittest.TestCase):
 
     def test_turn_start_stop_restart_use_nonroot_fixed_unit(self):
         unit = 'olume-turnserver.service'
-        (self.unitdir / unit).write_text('[Service]\nUser=turnserver\nGroup=turnserver\n'
-            'ExecStart=/opt/olume-turnserver/current/bin/turnserver -c /etc/olume-turnserver/turnserver.conf\n')
+        (self.unitdir / unit).write_text('[Service]\nUser=olume-turn\nGroup=olume-turn\n'
+            'ExecStart=/opt/olume-turnserver/current/bin/turnserver -c /etc/olume-turnserver/turnserver.conf\nNoNewPrivileges=true\n')
         for action in ('start', 'stop', 'restart'):
             self.assertEqual(admin.dispatch(action, 'olume-turnserver', self.uid), {'status': 'ok'})
         self.assertTrue(all(call[-1] == unit for call in self.calls))
         self.assertEqual([call[1] for call in self.calls if call[1] != '--no-pager'], ['start', 'stop', 'restart'])
+        filename = self.unitdir / unit
+        filename.write_text(filename.read_text().replace('User=olume-turn', 'User=turnserver').replace('Group=olume-turn', 'Group=turnserver'))
+        with self.assertRaisesRegex(admin.AdminError, 'UNIT_IDENTITY_MISMATCH'):
+            admin.check_unit('olume-turnserver')
 
     def test_firewall_can_only_be_queried(self):
         with patch.object(admin, 'run', return_value='LoadState=loaded\nActiveState=active\nSubState=exited\n') as run:
