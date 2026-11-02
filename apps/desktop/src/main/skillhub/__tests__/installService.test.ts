@@ -189,14 +189,19 @@ describe('skillhub/installService', () => {
     return { source, target: inspectLocalSkillTarget(source, [source])! };
   }
 
-  it('trashes an unregistered scanned skill and clears its Cindy override', async () => {
-    const { source, target } = await localFixture('unregistered');
+  // 行为回归：namespace 技能走原卸载器；回收技能时必须保留容器和旁边的技能。
+  it.each(['unregistered', path.join('@scope', 'unregistered')])('trashes only the unregistered scanned skill and clears its override (%s)', async (name) => {
+    const { source, target } = await localFixture(name);
+    const sibling = path.join(path.dirname(source), 'keep', 'SKILL.md');
+    fs.mkdirSync(path.dirname(sibling), { recursive: true });
+    fs.writeFileSync(sibling, 'keep this sibling');
     const { setCindySkillEnabled, isCindySkillEnabled } = await import('../activationPreferences');
     const { uninstall } = await import('../installService');
     await setCindySkillEnabled(source, false);
     expect(await uninstall(source, target)).toEqual({ success: true });
     expect(fs.existsSync(source)).toBe(false);
     expect(isCindySkillEnabled(source)).toBe(true);
+    expect(fs.readFileSync(sibling, 'utf8')).toBe('keep this sibling');
   });
 
   it('keeps files intact when a remote approval expires after the uninstall leases are acquired', async () => {
