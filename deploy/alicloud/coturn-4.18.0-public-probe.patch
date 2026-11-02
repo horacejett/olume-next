@@ -1,0 +1,213 @@
+--- a/src/apps/uclient/mainuclient.c
++++ b/src/apps/uclient/mainuclient.c
+@@ -58,6 +58,7 @@
+ int clmessage_length = 100;
+ bool do_not_use_channel = false;
+ bool c2c = false;
++bool olume_public_probe = false;
+ int clnet_verbose = TURN_VERBOSE_NONE;
+ bool use_tcp = false;
+ bool use_sctp = false;
+@@ -200,7 +201,22 @@
+
+ //////////////////////////////////////////////////
+
++/* OLUME: 私密管道输入；不把临时 ICE 凭据写入 argv/env 或日志。 */
++static void olume_read_credential(char *value, size_t size) {
++  if (!fgets(value, (int)size, stdin)) exit(73);
++  const size_t length = strlen(value);
++  if (length < 2 || value[length - 1] != '\n') exit(73);
++  value[length - 1] = 0;
++  for (size_t i = 0; i + 1 < length; ++i) {
++    if ((unsigned char)value[i] < 33 || (unsigned char)value[i] > 126) exit(73);
++  }
++}
++
+ int main(int argc, char **argv) {
++  if (argc == 2 && !strcmp(argv[1], "--olume-probe-version")) {
++    puts("olume-public-turn-v1");
++    return 0;
++  }
+   uint16_t port = 0;
+   int messagenumber = 5;
+   char local_addr[256];
+@@ -258,16 +274,20 @@
+    * historical single-letter getopt(3) namespace. New options should
+    * generally be added here. Mirrored to a short letter where one is
+    * still free (currently: -K for --listener-threads). */
+-  enum { UCLIENT_OPT_SENDER_THREADS = 256, UCLIENT_OPT_NO_EVEN_PORT };
++  enum { UCLIENT_OPT_SENDER_THREADS = 256, UCLIENT_OPT_NO_EVEN_PORT, OLUME_PUBLIC_PROBE };
+   static const struct option uclient_long_opts[] = {
+       {"listener-threads", required_argument, NULL, 'K'},
+       {"sender-threads", required_argument, NULL, UCLIENT_OPT_SENDER_THREADS},
+       {"no-even-port", no_argument, NULL, UCLIENT_OPT_NO_EVEN_PORT},
++      {"olume-public-probe", no_argument, NULL, OLUME_PUBLIC_PROBE},
+       {NULL, 0, NULL, 0}};
+
+   while ((c = getopt_long(argc, argv, "a:d:p:l:n:L:m:e:r:u:w:i:k:z:W:C:E:F:o:Y:K:bZvsyhcxXgtTSAPDNOUMRIGBJ",
+                           uclient_long_opts, NULL)) != -1) {
+     switch (c) {
++    case OLUME_PUBLIC_PROBE:
++      olume_public_probe = true;
++      break;
+     case 'J': {
+
+       oauth = 1;
+@@ -479,6 +499,21 @@
+       fprintf(stderr, "%s\n", Usage);
+       exit(1);
+     }
++  }
++
++  if (olume_public_probe) {
++    if (g_uname[0] || g_upwd[0] || g_use_auth_secret_with_timestamp) return 73;
++    olume_read_credential((char *)g_uname, sizeof(g_uname));
++    olume_read_credential((char *)g_upwd, sizeof(g_upwd));
++    if (fgetc(stdin) != EOF) return 73;
++    /* 同步释放依赖单线程；此配置只用于低流量公网验收。 */
++    if (!c2c || !no_rtcp || !no_even_port || mclient != 2 || messagenumber != 10 ||
++        use_sctp || relay_transport != STUN_ATTRIBUTE_TRANSPORT_UDP_VALUE ||
++        num_listener_threads || num_sender_threads || hang_on || negative_test ||
++        negative_protocol_test || dos || random_disconnect || mobility || no_permissions ||
++        extra_requests || dual_allocation || oauth || is_load_generator_mode()) return 73;
++    num_listener_threads_explicit = true;
++    num_sender_threads_explicit = true;
+   }
+
+   if (dual_allocation) {
+@@ -686,6 +721,15 @@
+     }
+   }
+
++  if (olume_public_probe && use_secure) {
++    for (int i = 0; i < root_tls_ctx_num; ++i) {
++      if (SSL_CTX_set_min_proto_version(root_tls_ctx[i], TLS1_2_VERSION) != 1 ||
++          (ca_cert_file[0] ? SSL_CTX_load_verify_locations(root_tls_ctx[i], ca_cert_file, NULL)
++                           : SSL_CTX_set_default_verify_paths(root_tls_ctx[i])) != 1) return 74;
++      SSL_CTX_set_verify(root_tls_ctx[i], SSL_VERIFY_PEER, NULL);
++    }
++  }
++
+   start_mclient(argv[optind], port, client_ifname, local_addr, messagenumber, mclient);
+
+   return 0;
+--- a/src/apps/uclient/startuclient.c
++++ b/src/apps/uclient/startuclient.c
+@@ -43,6 +43,8 @@
+ #include "startuclient.h"
+ #include "uclient.h"
+
++extern bool olume_public_probe;
++
+ #if defined(__MINGW32__)
+ #ifndef usleep
+ #define usleep Sleep
+@@ -107,6 +109,9 @@
+   const int ctxtype = (int)(((unsigned long)turn_random_number()) % root_tls_ctx_num);
+
+   SSL *const ssl = SSL_new(root_tls_ctx[ctxtype]);
++  /* SNI 不等于 hostname 校验；在实际承载 TURN 的同一 TLS 连接强制验证。 */
++  if (olume_public_probe && (!ssl || !remote_host || !remote_host[0] ||
++      SSL_set1_host(ssl, remote_host) != 1)) exit(74);
+
+   SSL_set_alpn_protos(ssl, kALPNProtos, kALPNProtosLen);
+
+@@ -163,6 +168,10 @@
+     } while (rc < 0 && socket_eintr());
+     const int orig_errno = socket_errno();
+     if (rc > 0) {
++      if (olume_public_probe) {
++        if (SSL_get_verify_result(ssl) != X509_V_OK) exit(74);
++        puts("OLUME_TLS_VERIFIED");
++      }
+       TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s: client session connected with cipher %s, method=%s\n", __FUNCTION__,
+                     SSL_get_cipher(ssl), turn_get_ssl_method(ssl, NULL));
+ #if (OPENSSL_VERSION_NUMBER >= 0x30000000L)
+@@ -520,6 +529,7 @@
+           if (stun_is_success_response(response_message)) {
+             allocate_received = true;
+             allocate_finished = true;
++            if (olume_public_probe && !clnet_info->nonce[0]) exit(75);
+
+             if (clnet_info->nonce[0]) {
+               if (check_integrity(clnet_info, response_message) < 0) {
+@@ -592,10 +602,15 @@
+             }
+
+             read_mobility_ticket(clnet_info, response_message);
++            if (olume_public_probe) puts("OLUME_ALLOCATE_AUTHENTICATED");
+
+           } else if (stun_is_challenge_response_str(response_message->buf, response_message->len, &err_code, err_msg,
+                                                     sizeof(err_msg), clnet_info->realm, clnet_info->nonce,
+                                                     clnet_info->server_name, &(clnet_info->oauth))) {
++            if (olume_public_probe && err_code == 401 && af_cycle > 1) {
++              puts("OLUME_AUTH_REJECTED_401");
++              exit(76);
++            }
+             goto beg_allocate;
+           } else if (stun_is_error_response(response_message, &err_code, err_msg, sizeof(err_msg))) {
+
+@@ -1070,6 +1085,17 @@
+           goto done;
+         }
+       }
++      if (olume_public_probe && lifetime == 0) {
++        const stun_attr_ref attr = stun_attr_get_first_by_type(response_message, STUN_ATTRIBUTE_LIFETIME);
++        uint32_t remaining = 1;
++        if (!attr || stun_attr_get_len(attr) != 4 || stun_get_method(response_message) != STUN_METHOD_REFRESH) {
++          ret = -1;
++          goto done;
++        }
++        memcpy(&remaining, stun_attr_get_value(attr), 4);
++        if (remaining != 0) { ret = -1; goto done; }
++        puts("OLUME_RELEASE_ACKNOWLEDGED");
++      }
+       if (verbose) {
+         TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "refresh success: lifetime=%u\n", lifetime);
+       }
+@@ -1383,7 +1409,8 @@
+   char remote_address[1025];
+   STRCPY(remote_address, remote_address0);
+
+-  clnet_allocate(verbose, clnet_info_probe, &relay_addr1, default_address_family, remote_address, &clnet_remote_port);
++  const int probe_result = clnet_allocate(verbose, clnet_info_probe, &relay_addr1, default_address_family, remote_address, &clnet_remote_port);
++  if (olume_public_probe && (probe_result < 0 || turn_refresh_allocation(false, clnet_info_probe, 0) < 0)) exit(77);
+
+   if (rare_event()) {
+     return 0;
+--- a/src/apps/uclient/uclient.c
++++ b/src/apps/uclient/uclient.c
+@@ -39,6 +39,8 @@
+ #endif
+
+ #include "uclient.h"
++
++extern bool olume_public_probe;
+ #include "apputils.h"
+ #include "ns_turn_ioalib.h"
+ #include "ns_turn_utils.h"
+@@ -1440,6 +1442,8 @@
+     bool message_received = false;
+     int cycle = 0;
+     while (!message_received && cycle++ < 100) {
++      /* 非阻塞 TLS 在同步释放时等待可读，避免 WANT_READ 忙转耗尽重试。 */
++      if (olume_public_probe && sync && SSL_pending(ssl) == 0 && wait_fd(fd, 1) <= 0) return -1;
+
+       if (SSL_get_shutdown(ssl)) {
+         return -1;
+@@ -2606,7 +2610,14 @@
+           completion_jitter_add(uclient_atomic_exchange_u64(&elem->jitter, (uint64_t)0));
+           elem->completed = 1;
+           if (!hang_on) {
+-            refresh_channel(elem, 0, 0);
++            if (olume_public_probe) {
++              /* 使用原同步 Refresh 路径并等待带完整性校验的 lifetime=0 回执。 */
++              uclient_send_batch_end();
++              if (turn_refresh_allocation(false, &elem->pinfo, 0) < 0) exit(77);
++              uclient_send_batch_begin();
++            } else {
++              refresh_channel(elem, 0, 0);
++            }
+             client_shutdown(elem);
+             return 1;
+           } else {
