@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { readConfig } from "../config.ts";
+import { inspectPreflight } from "../preflight.ts";
 const temporary = mkdtempSync(path.join(os.tmpdir(), "olume-config-"));
 afterAll(() => rmSync(temporary, { recursive: true, force: true }));
 const env = {
@@ -63,4 +64,29 @@ it("代理信任默认关闭；只能显式开启并使用精确回环监听地�
     expect(() => readConfig({ ...env, OLUME_ACCOUNT_TRUST_LOOPBACK_PROXY: "true", OLUME_ACCOUNT_HOST: host })).toThrow();
   for (const value of ["", "1", "TRUE", "yes"])
     expect(() => readConfig({ ...env, OLUME_ACCOUNT_TRUST_LOOPBACK_PROXY: value })).toThrow();
+});
+
+it.each([
+  ["cn", "https://api.olume.cn", "https://api.olume.ai"],
+  ["global", "https://api.olume.ai", "https://api.olume.cn"],
+])("仅身份验证模式 %s 必须显式配置本区来源，无需模型目录", (region, source, otherRegion) => {
+  const selected = { ...env, OLUME_ACCOUNT_REGION: region, OLUME_GATEWAY_MODE: "identity-only",
+    OLUME_GATEWAY_URL: source };
+  const config = readConfig(selected);
+  expect(config).toMatchObject({ gatewayMode: "identity-only", region, gatewayUrl: source, catalog: undefined });
+  const preflight = inspectPreflight(config);
+  expect(preflight).toMatchObject({ status: "checked", catalogModelCount: 0, blockingIssues: [] });
+  expect(preflight.externalChecks).toContain("GATEWAY_IDENTITY_PROVIDER_APPROVAL");
+  expect(preflight.externalChecks).not.toContain("GATEWAY_LOGIN_TOKEN_QUOTA");
+  for (const override of [
+    { OLUME_GATEWAY_URL: otherRegion },
+    { OLUME_GATEWAY_URL: undefined },
+    { OLUME_GATEWAY_URL: "https://other.example.invalid" },
+    { OLUME_MODEL_CATALOG_FILE: "/synthetic-not-opened" },
+  ])
+    expect(() => readConfig({ ...selected, ...override })).toThrow();
+  const loopback = readConfig({ ...selected, OLUME_GATEWAY_URL: "http://127.0.0.1:8788" });
+  expect(loopback.gatewayUrl).toBe("http://127.0.0.1:8788");
+  const fullGateway = readConfig({ ...selected, OLUME_GATEWAY_MODE: "new-api" });
+  expect(inspectPreflight(fullGateway).blockingIssues).toContain("MODEL_CATALOG_MISSING");
 });
