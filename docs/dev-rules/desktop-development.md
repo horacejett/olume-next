@@ -156,21 +156,20 @@ checkout 的启动器顶掉）。因此并行多开的标准姿势是：**每个
 Agent 自身仍只走 restart 命令，不直接调 human-only 的 `dev:desktop*`。共享同一 userData
 多开时，非 primary 实例用 `--passive` 让出定时任务调度（见上）。
 
-### 使用统计（TapDB）在 dev 下不上报
+### 开发深链与系统关联
 
-dev 构建**默认不初始化 TapDB**，与用户是否同意《隐私政策》、统计开关是否打开无关。闸在
-main 侧 `analytics-settings-store.ts` 的 `isReportingBuild()`（`app.isPackaged !== true`
-默认关），renderer 只消费 `allowed` 这个结论。
+打包版负责 `olume-next://` 的 OS 默认处理程序和 Windows 协议显示名。未打包版保持系统关联，即使 `process.defaultApp` 缺失也如此。`--isolated` 只隔离应用数据目录，系统关联会留在当前用户的系统配置中。
 
-原因：TapDB Web SDK 的设备身份（`device_id`）写在 renderer 的 localStorage 里，而
-localStorage 按 **origin + userData 目录** 分家——dev 的 renderer 从
-`http://localhost:<vite 端口>` 加载（并行多开时端口自增），`--isolated[=<名字>]` 与
-`XDT_USER_DATA_DIR` 每条沙箱又各有一份。于是一个开发者一天能凭空造出几十台「新增设备」，
-把线上新增设备／转化率／次日留存全部带偏（2026-07-26 复盘：某地区单人一天 78 台设备、
-新增账号 1、次日留存 2.6%）。dev 与 release 目前共用同一个 TapDB appId，只能在闸上区分。
+macOS 的协议名由打包时写入 `Info.plist`。`setAsDefaultProtocolClient` 的路径和参数仅适用于 Windows。若已有开发实例覆盖了关联，关闭该实例，再从实际安装位置退出并重新启动目标 OLUME 打包版。Windows 仍异常时检查默认应用的 `olume-next` 关联。退出时调用移除 API 只会清理当前处理器，无法保证恢复之前的应用。参见 [Electron 协议注册 API](https://www.electronjs.org/docs/latest/api/app#appsetasdefaultprotocolclientprotocol-path-args)。
 
-要验证上报链路本身时，手动设 `XDT_TAPDB_DEV=1` 放行（严格等于 `1`，其它值一律视为关）。
-**这会把 dev 数据打进线上 app，用完即撤，不要写进任何脚本或 `.env`。**
+- URL / argv 解析、登录前 pending 和导航分发使用既有入口，运行深链定向测试可验证这些行为。
+- 浏览器点击、冷启动和运行中唤起需要打包版验收。多个已安装的 OLUME 区域或开发包共享同一个 `olume-next` scheme，并装验收时核对系统当前选中的版本。
+
+实现与回归见 [deepLink.ts](../../apps/desktop/src/main/deepLink.ts) 和 [deepLink.test.ts](../../apps/desktop/src/main/__tests__/deepLink.test.ts)。
+
+### OLUME 使用统计（TapDB）永久禁用
+
+`BRAND_ANALYTICS_ENABLED` 固定为 `false`，覆盖桌面开发版和发行版。用户设置、同意状态或 `XDT_TAPDB_DEV` 均无法启用采集。验证使用现有禁用回归。长期约定见 [AGENTS.md](../../AGENTS.md)。
 
 ## 何时需要重启
 
