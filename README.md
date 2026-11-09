@@ -1,5 +1,7 @@
 # OLUME Cloud
 
+当前云源码 0.1.32 支持旧站身份验证与模型绑定分离。`identity-only` 可先开启对应区域的身份接入，现有账户仍使用 OLUME 会话和独立密码。线上 `c.olume.cn` 仍运行 0.1.26。 [实现与验收](docs/upstream-parity/account-login-model-separation-2026-11-10.md) · [双区配置](docs/model-gateway-rc21-regions-2026-11-10.md)
+
 **跨Agent/模型先读 [统一开发交接](https://github.com/horacejett/olume-next/blob/codex/olume-foundation/docs/olume/HANDOVER.md)**（本机客户端 `docs/olume/HANDOVER.md`）。维护者要求每次进展更新该正本；本仓状态/专项报告保留服务证据，由整合者串行回写综合状态，避免两套全文漂移。2026-11-04只读复核实际部署仍26、云/TURN active，市场/技能管理工具仍未装；本批只整理文档。
 
 源码 **0.1.31（未部署）**：语音代理补双向心跳、空帧上限与身份/准入有界等待，保持30的有限试用配置合同。全类型及9文件86项相关回归通过，19788acab的141文件干净产物已通过macOS/Ubuntu同SHA完整发布与冷恢复；真实供应商、持久账本、原生应用仍未验，实际current仍26。详见[31传输整合](docs/speech-transport-integration-2026-11-03.md)。

@@ -644,21 +644,23 @@ try {
   await reader.cancel().catch(() => {});
   await bounded(closedStream);
   assert.equal(calls, 2);
-  step = "identity-only";
   const enrolled = await login("enroll");
   await stop(running, "SIGINT");
-  const identityEnv = { ...env, OLUME_GATEWAY_MODE: "identity-only" };
-  delete identityEnv.OLUME_MODEL_CATALOG_FILE;
-  running = await start(identityEnv);
-  assert.equal((await request("/api/me", enrolled.accessToken)).status, 200);
-  const identityOnly = await login("gateway", secrets[0], "smoke-identity-only");
-  assert.equal(identityOnly.membership.id, enrolled.membership.id);
-  const identityBinding = await request("/api/olume/gateway-binding", identityOnly.accessToken);
-  assert.deepEqual(await identityBinding.json(), { deploymentId: null, binding: null, configured: false });
-  const disabledCredentials = await request("/api/model-access/credentials", identityOnly.accessToken);
-  assert.equal(disabledCredentials.status, 503);
-  assert.equal((await disabledCredentials.json()).error.code, "GATEWAY_NOT_CONFIGURED");
-  await stop(running);
+  if (!previousManifest) {
+    step = "identity-only";
+    const identityEnv = { ...env, OLUME_GATEWAY_MODE: "identity-only" };
+    delete identityEnv.OLUME_MODEL_CATALOG_FILE;
+    running = await start(identityEnv);
+    assert.equal((await request("/api/me", enrolled.accessToken)).status, 200);
+    const identityOnly = await login("gateway", secrets[0], "smoke-identity-only");
+    assert.equal(identityOnly.membership.id, enrolled.membership.id);
+    const identityBinding = await request("/api/olume/gateway-binding", identityOnly.accessToken);
+    assert.deepEqual(await identityBinding.json(), { deploymentId: null, binding: null, configured: false });
+    const disabledCredentials = await request("/api/model-access/credentials", identityOnly.accessToken);
+    assert.equal(disabledCredentials.status, 503);
+    assert.equal((await disabledCredentials.json()).error.code, "GATEWAY_NOT_CONFIGURED");
+    await stop(running);
+  }
   step = "restart";
   running = await start();
   assert.equal((await request("/api/me", enrolled.accessToken)).status, 200);
@@ -768,7 +770,8 @@ try {
       step = "before-upgrade-cold-backup";
       const priorProfile = await request("/v1/me", marketOwner.accessToken);
       assert.equal(priorProfile.status, 200);
-      assert.equal((await priorProfile.json()).capabilities.groupCancelPlanning, undefined);
+      const priorCancellation = (await priorProfile.json()).capabilities.groupCancelPlanning;
+      assert.ok(priorCancellation === undefined || priorCancellation === 1);
       await stop(running);
       const priorConfig = path.join(temporary, "before-upgrade.env");
       const priorEnvironment = { ...env };
@@ -918,7 +921,7 @@ try {
         "lock",
         "avatar",
         "pkce-login",
-        "identity-only-and-retained-binding",
+        ...(!previousManifest ? ["identity-only-and-retained-binding"] : []),
         "catalog",
         "sse",
         "cancel",

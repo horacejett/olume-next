@@ -1,5 +1,7 @@
 # 云服务状态
 
+**2026-11-10 独立登录接续**。云源码 0.1.32 合入 V5 的首次身份验证、独立密码设置、显式模型绑定和可选 `identity-only`。真实旧站的公开状态均报告 RC21。两区身份与模型按固定部署独立验收。该候选与已入库云31及独立恢复码 V6 分开，线上仍26。 [账户实现](upstream-parity/account-login-model-separation-2026-11-10.md) · [双区接入](model-gateway-rc21-regions-2026-11-10.md)
+
 **2026-11-10 夜间接续**。云26→31固定产物同数据目录升级及两次冷备已在 macOS/Ubuntu 隔离通过。云31已放入新机发布目录。市场批准更新、技能审核工具、200MiB代理材料已核验上传。实际current仍26，市场26管理员安装等待执行。账户恢复码与新版网关适配使用独立候选。详见 [云31升级与市场安装](cloud31-upgrade-2026-11-10.md)。
 
 **2026-11-04交接整理**：跨项目最新综合状态与用户要求集中到客户端分支 [HANDOVER.md](https://github.com/horacejett/olume-next/blob/codex/olume-foundation/docs/olume/HANDOVER.md)，每次进展必须同步；本文保留阶段证据。12:16左右只读核对current为0.1.26/aadb8983c，云和TURN active、账户管理规则root:root0440，市场/技能管理工具仍缺。A/C/D最后轮次已完成停靠，下文历史“正在开发”不表示后台还在运行。源码31与实际部署均未因本批文档改变。
