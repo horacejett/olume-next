@@ -23,13 +23,13 @@
 | 配置 | 国内 | 国际 |
 | --- | --- | --- |
 | `OLUME_ACCOUNT_REGION` | `cn` | `global` |
-| `OLUME_GATEWAY_MODE` | 测试计划批准启用时为 `new-api` | 测试计划批准启用时为 `new-api` |
+| `OLUME_GATEWAY_MODE` | 首次身份联调用 `identity-only`，模型联调才用 `new-api` | 首次身份联调用 `identity-only`，模型联调才用 `new-api` |
 | `OLUME_GATEWAY_URL` | `https://api.olume.cn`，真实联调用该区独立授权测试账号 | `https://api.olume.ai`，真实联调用该区独立授权测试账号 |
 | `OLUME_GATEWAY_DEPLOYMENT_ID` | 启用前分配持久、唯一的国内部署 ID | 独立的国际部署 ID |
 | `OLUME_ACCOUNT_PUBLIC_URL` | 正式已知 origin 为 `https://c.olume.cn`，隔离试验需独立候选 origin | 正式独立 HTTPS origin 待确认 |
 | `OLUME_ACCOUNT_DATA_DIR` | 国内专属绝对数据目录 | 不重叠的国际专属绝对数据目录 |
 | `OLUME_ACCOUNT_SIGNING_KEY`、`OLUME_ACCOUNT_STORAGE_KEY` | 两把独立密钥，由运营注入 | 另两把独立密钥，由运营注入 |
-| `OLUME_MODEL_CATALOG_FILE` | 私有绝对路径，国内 V5 审核目录 | 私有绝对路径，国际 V5 审核目录 |
+| `OLUME_MODEL_CATALOG_FILE` | `new-api` 模式使用国内 V5 私有审核目录，`identity-only` 删除该配置项 | `new-api` 模式使用国际 V5 私有审核目录，`identity-only` 删除该配置项 |
 
 各区 V5 文件独立列出已核实的模型 ID、协议、引擎和上下文限制。供应商模型列表只提供授权集合，不能据此推断协议。已知公共 Registry 是独立合同。模型实际推理权限和额度由 New API 控制，审核目录仅决定 OLUME 可发现的模型。正式配置样例见 [账户 env](../apps/account-service/.env.example)。
 
@@ -50,4 +50,4 @@ node /absolute/release/operations.mjs preflight /absolute/private/global.env /ab
 1. 确认两个区域的独立测试账户、授权模型、管理登录策略、可接受的产品 token 增量和用量上限。现有账号与令牌保护按原生产约定。两区分别授权测试，禁止向两个 origin 同时递交一次登录口令。
 2. 先做登录、账号归属、V5 目录与原始额度检查。核对产品 token 的命名空间及账户绑定。额度获准后做一次受限推理和一次流式取消，记录首次响应与扣费。公网 Cookie、TLS 和供应商响应属于现场验收。
 3. 账号绑定通过后按区域逐一开放客户端模型地址。同步核对自动触发的账单、组织额度或共享额度请求。原始 `/api/olume/usage` 按独立接口验收。
-4. 回退时撤回新版客户端相应区域模型入口并把该区网关配置恢复为 `disabled`。禁用时按现有校验移除该区 URL、部署 ID、旧状态迁移来源和模型目录配置。保留该区账户服务的 issuer、密钥和数据目录，确认已建立的独立密码身份可续期与重新登录。
+4. 模型联调失败时撤回客户端相应区域模型入口。服务端可回到 `identity-only`，保留该区原网关地址、固定部署 ID、issuer、密钥和数据目录，移除模型目录配置。既有绑定和会话保留。复验独立密码登录、会话续期、原站身份验证与模型入口拒绝。
