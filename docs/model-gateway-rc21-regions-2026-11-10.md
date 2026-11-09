@@ -12,10 +12,11 @@
 | --- | --- |
 | 两份环境互作离线预检参照 | 独立 issuer、密钥、数据目录、网关 origin 及产品命名空间。两份结果均 `checked`、`isolationCompared:true`、`gatewayShared:false`，检查不出站。 |
 | 两区各自登录同名同数值 ID 的网关用户 | 两个真实 HTTP 账户实例分别执行 PKCE，提交只访问选定的回环网关。两个网关均返回用户名 `alice` 和数字 ID `1`，两侧 OLUME membership、passport、产品命名空间分别生成。双方的 access、refresh 和推理凭据在对方均被拒绝。 |
+| 两区独立 OLUME 身份显式绑网关 | 用预先建立的合成本地密码账号分别完成 PKCE。模型凭据在未绑定时明确拒绝，提交对区部署 ID 也在出站前拒绝。正确的 `POST /api/olume/gateway-binding` 只向所选区提交一次密码并建立模型凭据，OLUME membership 保持原值。该用例验证已有本地身份的独立绑定入口。首次通道身份验证仍由账户专项验证。 |
 | 账户模型目录和推理 | 各区使用自己的产品 Key 读取 `/v1/models`，返回与该区 V5 审核目录的交集。未审核模型与审核但未获网关授权的模型均从目录排除。两区均用自身的模型和 Key 接收 SSE；现有回归覆盖首帧取消及上游连接释放。 |
 | 网关掉线 | 两区分别预设独立密码。网关不可用时，已建立 OLUME 身份仍能续期、查询自身资料及用独立密码登录，登录路径不访问网关。模型目录返回独立网关错误。 |
 
-`pnpm exec vitest run apps/account-service/src/__tests__/{http,preflight,new-api}.test.ts --maxWorkers=2` 共 54 项通过。`pnpm --filter @olume/account-service typecheck` 通过。新增两项复用原生产 HTTP 桥、New API 适配器和运维预检。code-simplifier 复核保留同一回环夹具与一套预检，业务代码及数据版本沿基线。
+`pnpm exec vitest run apps/account-service/src/__tests__/{http,preflight,new-api}.test.ts --maxWorkers=2` 共 55 项通过。`pnpm --filter @olume/account-service typecheck` 通过。新增三项复用原生产 HTTP 桥、New API 适配器和运维预检。code-simplifier 复核保留同一回环夹具与一套预检，业务代码及数据版本沿基线。
 
 ## 配置工作表
 

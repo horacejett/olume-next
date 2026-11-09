@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, request as httpRequest, type IncomingMessage, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
@@ -6,6 +7,7 @@ import type { ListModelsResponseV5 } from "@cindy/model-providers";
 import type { Region } from "../contracts.ts";
 import { createAccountHttpServer } from "../http-server.ts";
 import { createNewApiAdapter } from "../new-api.ts";
+import { createPasswordCredential } from "../passwords.ts";
 import { createAccountService } from "../service.ts";
 import { digest } from "../sessions.ts";
 import { createStateStore } from "../store.ts";
@@ -87,7 +89,7 @@ interface MockFailure {
   retryAfter?: string;
 }
 
-async function setup(isolatedRegion?: Region) {
+async function setup(isolatedRegion?: Region, localPassword?: string) {
   const region = isolatedRegion ?? "cn";
   const modelId = isolatedRegion ? `${region}-test-model` : "test-model";
   const tokenNamespace = isolatedRegion ? `olume-rc21-${region}` : "olume-next";
@@ -233,6 +235,22 @@ async function setup(isolatedRegion?: Region) {
   const publicUrl = await listen(service);
   httpOptions.publicUrl = publicUrl;
   const store = createStateStore();
+  if (localPassword !== undefined) {
+    const passwordCredential = await createPasswordCredential("alice.local", localPassword, time);
+    await store.transaction((state) => {
+      state.accounts[randomUUID()] = {
+        region,
+        status: "active",
+        statusChangedAt: time,
+        loginIdentities: [],
+        passwordCredential,
+        membership: {
+          id: randomUUID(), passportId: randomUUID(), kind: "personal", role: "owner",
+          displayName: "alice", email: null, orgId: null, orgName: null,
+        },
+      };
+    });
+  }
   const handle = createAccountService({
     deployment: isolatedRegion ? { id: `rc21-${region}`, url: gatewayUrl }
       : { id: "gateway-one", url: "https://gateway.example.invalid" },
@@ -574,6 +592,37 @@ describe("账户服务真实 HTTP 离线闭环", () => {
         await app.req("/api/model-access/models?schemaVersion=5", local.tokens.accessToken),
         502, "GATEWAY_UNAVAILABLE",
       );
+    }
+  }, 15_000);
+
+  it("两区独立身份登录后，只在显式换绑时访问选定网关", async () => {
+    const password = "SYNTHETIC explicit binding password";
+    const cn = await setup("cn", password);
+    const global = await setup("global", password);
+    for (const { app, other, region, otherRegion } of [
+      { app: cn, other: global, region: "cn", otherRegion: "global" },
+      { app: global, other: cn, region: "global", otherRegion: "cn" },
+    ]) {
+      const otherRequests = other.managementRequests.length;
+      const local = await app.finishBrowser(await app.browserSubmit("alice.local", `${region}-local`, {
+        method: "password", password,
+      }));
+      const accessToken = local.tokens.accessToken;
+      const bind = (deploymentId: string) => app.req("/api/olume/gateway-binding", accessToken, {
+        deploymentId, expectedBindingId: null, username: "alice", password: "SYNTHETIC_PASSWORD",
+      });
+      await expectError(await app.req("/api/model-access/credentials", accessToken), 409, "GATEWAY_BINDING_REQUIRED");
+      await expectError(await bind(`rc21-${otherRegion}`), 409, "GATEWAY_DEPLOYMENT_CHANGED");
+      expect(app.managementRequests).toHaveLength(0);
+      const bound = await bind(`rc21-${region}`);
+      expect(bound.status).toBe(200);
+      expect(await bound.json()).toMatchObject({ deploymentId: `rc21-${region}`, binding: { gatewayUserId: 1 } });
+      expect(app.managementRequests.filter((request) => request.path === "/api/user/login")).toHaveLength(1);
+      expect(other.managementRequests).toHaveLength(otherRequests);
+      expect((await local.auth.getMe(accessToken)).membership.id).toBe(local.tokens.membership.id);
+      const credentials = await app.req("/api/model-access/credentials", accessToken);
+      expect(credentials.status).toBe(200);
+      expect(await credentials.json()).toMatchObject({ endpoint: app.publicUrl + "/gateway", apiKey: expect.any(String) });
     }
   }, 15_000);
 
