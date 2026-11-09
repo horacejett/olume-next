@@ -6,7 +6,7 @@ import type { LegacyServiceStateV4 } from "../contracts.ts";
 import { createStateStore, openFileStore, sealState, unsealState } from "../store.ts";
 import { createSessions } from "../sessions.ts";
 import { createPasswordCredential } from "../passwords.ts";
-import { legacyStateSchemaV4, stateSchema } from "../state-schema.ts";
+import { legacyStateSchemaV4, legacyStateSchemaV5, stateSchema } from "../state-schema.ts";
 import { runOperation } from "../operations.ts";
 import { runAccountLifecycleOperation } from "../account-lifecycle.ts";
 import { Readable } from "node:stream";
@@ -70,6 +70,7 @@ describe("V6 安全语义迁移与备份边界", () => {
     expect((await sessions.passwordLogin("first", f.password)).accountId).toBe(f.accountId);
     await expect(sessions.refresh(f.tokens.refreshToken, "phone")).resolves.toHaveProperty("accessToken");
     expect(legacyStateSchemaV4.safeParse(state).success).toBe(false);
+    expect(legacyStateSchemaV5.safeParse(state).success).toBe(false);
     disk.close();
     const before = fs.readFileSync(f.file);
     const reopened = f.open();

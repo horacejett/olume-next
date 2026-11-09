@@ -468,13 +468,14 @@ class AdminTests(unittest.TestCase):
             # 只读既有精确发布物，副本与所有合成状态均留在本测试临时目录。
             shutil.copytree(REAL_CLOUD_RELEASE, release)
             manifest = json.loads((release / 'release.json').read_text())
-            self.assertEqual(manifest['version'], '0.1.13')
-            self.assertEqual(manifest['sourceCommit'], 'fd6e5e210182bb9b6dbcf858797b7e95c9ec8eb0')
+            self.assertEqual(manifest['version'], json.loads((repository / 'package.json').read_text())['version'])
+            current_commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repository, text=True).strip()
+            self.assertEqual(manifest['sourceCommit'], current_commit)
             self.assertIs(manifest['sourceDirty'], False)
             for name, expected in manifest['files'].items():
                 self.assertEqual(hashlib.sha256((release / name).read_bytes()).hexdigest(), expected)
             self.current.unlink()
-            installed_release = self.cloud / 'releases/current-013'
+            installed_release = self.cloud / 'releases/current-v6-candidate'
             shutil.copytree(release, installed_release)
             self.current.symlink_to(installed_release)
             self.assertEqual(admin.current_release(self.admin_uid), installed_release)
