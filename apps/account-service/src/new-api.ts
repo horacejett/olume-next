@@ -206,22 +206,23 @@ export function createNewApiAdapter(options: {
       throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
     if (user.data.status !== undefined && user.data.status !== 1)
       throw new ServiceError("ACCOUNT_DISABLED", 403);
-    const cookie = response.headers
-      .getSetCookie()
-      .map((value) => value.split(";")[0])
-      .find((value) => value.startsWith("session="));
-    if (!cookie) throw new ServiceError("GATEWAY_COOKIE_MISSING", 502);
-    return { id: user.data.id, cookie, username: user.data.username,
-      displayName: user.data.display_name || user.data.username };
+    return { user: user.data, responseHeaders: response.headers };
   }
 
   return {
     async authenticateIdentity(username, password, signal) {
-      const identity = await authenticate(username, password, signal);
-      return { id: identity.id };
+      const { user } = await authenticate(username, password, signal);
+      // 固定身份来源沿已核验的 RC21 成功响应，完整启用状态足以作为身份凭据。
+      if (user.status !== 1) throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+      return { id: user.id, displayName: user.display_name || user.username };
     },
     async login(username, password, signal) {
-      const identity = await authenticate(username, password, signal);
+      const { user, responseHeaders } = await authenticate(username, password, signal);
+      const cookie = responseHeaders.getSetCookie()
+        .map((value) => value.split(";")[0])
+        .find((value) => value.startsWith("session=") && value.length > "session=".length);
+      if (!cookie) throw new ServiceError("GATEWAY_COOKIE_MISSING", 502);
+      const identity = { id: user.id, cookie, username: user.username, displayName: user.display_name || user.username };
       let provisioning = provisionings.get(identity.id);
       if (!provisioning) {
         provisioning = provision(identity, signal);

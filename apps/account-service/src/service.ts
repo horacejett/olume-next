@@ -301,13 +301,15 @@ export function createAccountService(options: {
           if (auth.expiresAt <= now() || request.signal.aborted)
             throw new ServiceError("AUTHORIZATION_EXPIRED", 401);
           const credential = await createPasswordCredential(input.login, input.newPassword, now());
-          const accountId = await sessions.enrollPassword(verified.id, credential, auth.expiresAt, request.signal);
+          const accountId = await sessions.enrollPassword(verified, credential, auth.expiresAt, request.signal);
           identity = { accountId, credentialRevision: credential.revision };
         } else {
-          const account = await options.gateway.login(input.username, input.password, request.signal);
+          if (!options.gateway.authenticateIdentity)
+            throw new ServiceError("IDENTITY_VERIFICATION_UNAVAILABLE", 503);
+          const account = await options.gateway.authenticateIdentity(input.username, input.password, request.signal);
           if (auth.expiresAt <= now() || request.signal.aborted)
             throw new ServiceError("AUTHORIZATION_EXPIRED", 401);
-          identity = { accountId: await sessions.register(account, request.signal), gatewayUserId: account.id };
+          identity = { accountId: await sessions.registerIdentity(account, auth.expiresAt, request.signal), gatewayUserId: account.id };
         }
         if (auth.expiresAt <= now() || request.signal.aborted)
           throw new ServiceError("AUTHORIZATION_EXPIRED", 401);

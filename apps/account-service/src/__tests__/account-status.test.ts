@@ -48,7 +48,7 @@ async function setup() {
     cleanups.push(disk.close);
     const sessions = createSessions({ ...config, store: disk.store, issuer: config.publicUrl });
     const adapter = { ...createNewApiAdapter({ baseUrl: config.gatewayUrl, region: config.region, tokenNamespace: config.tokenNamespace }),
-      login: vi.fn(async () => gateway), authenticateIdentity: vi.fn(async () => ({ id: gateway.id })) };
+      login: vi.fn(async () => gateway), authenticateIdentity: vi.fn(async () => gateway) };
     const handle = createAccountService({ ...config, store: disk.store, gateway: adapter });
     const transport: typeof fetch = async (url, init) => handle(new Request(url, init));
     const client = new CindyAuthClient({ baseUrl: config.publicUrl, region: config.region, clientType: "mobile", deviceId: "phone", fetch: transport });
@@ -68,7 +68,7 @@ async function setup() {
   }
   const app = open();
   const accountId = await app.sessions.register(gateway);
-  await app.sessions.enrollPassword(gateway.id, await createPasswordCredential("first", password, Date.now()), Date.now() + 60_000);
+  await app.sessions.enrollPassword(gateway, await createPasswordCredential("first", password, Date.now()), Date.now() + 60_000);
   const otherId = await app.sessions.register({ ...gateway, id: 2, username: "second" });
   app.disk.close();
   return { directory, env, configFile, config, stateFile, accountId, otherId, run, read, open };
@@ -150,7 +150,7 @@ describe("V5 持久停用与明确恢复", () => {
     await expect(app.sessions.rebind(sessionId, session.bindingId, { ...gateway, id: 3 })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(app.sessions.rotateInference(sessionId)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     await expect(app.sessions.revokeDeviceSessions(actor, "phone")).rejects.toMatchObject({ code: "UNAUTHORIZED" });
-    await expect(app.sessions.enrollPassword(1, await createPasswordCredential("replacement", password, Date.now()), Date.now() + 60_000))
+    await expect(app.sessions.enrollPassword(gateway, await createPasswordCredential("replacement", password, Date.now()), Date.now() + 60_000))
       .rejects.toMatchObject({ code: "INVALID_CREDENTIALS" });
     app.disk.close();
     expect(await f.run("account-enable", f.accountId)).toMatchObject({ revokedSessionCount: 1 });

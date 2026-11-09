@@ -14,6 +14,7 @@ import {
   type GatewayAccount,
   type GatewayDeployment,
   type GatewayBinding,
+  type GatewayLoginIdentity,
   type ServiceState,
   type Region,
   type SessionRecord,
@@ -101,6 +102,39 @@ export function createSessions(options: {
     );
   }
 
+  function resolveLoginIdentity(state: ServiceState, gateway: GatewayLoginIdentity) {
+    if (!Number.isSafeInteger(gateway.id) || gateway.id <= 0)
+      throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+    const deployment = requireDeployment();
+    ensureDeployment(state, deployment);
+    const existing = Object.entries(state.accounts).find(([, account]) =>
+      account.loginIdentities.some((identity) =>
+        identity.deploymentId === deployment.id && identity.gatewayUserId === gateway.id),
+    );
+    if (existing) {
+      const [accountId, account] = existing;
+      if (account.region !== options.region)
+        throw new ServiceError("GATEWAY_ACCOUNT_REGION_MISMATCH", 409);
+      if (account.status !== "active") throw new ServiceError("INVALID_CREDENTIALS", 401);
+      return { accountId, account, deployment, created: false };
+    }
+    // 已作为模型绑定的身份不能用来接管既有账户，也不能在未核对归属时创建第二个账户。
+    if (Object.values(state.bindings).some((binding) =>
+      binding.deploymentId === deployment.id && binding.gateway.id === gateway.id))
+      throw new ServiceError("LOGIN_IDENTITY_NOT_ENROLLED", 409);
+    const accountId = randomUUID();
+    const account: AccountRecord = {
+      status: "active", statusChangedAt: now(), region: options.region,
+      loginIdentities: [{ deploymentId: deployment.id, gatewayUserId: gateway.id }],
+      membership: {
+        id: randomUUID(), passportId: randomUUID(), kind: "personal", role: "owner",
+        displayName: gateway.displayName, email: null, orgId: null, orgName: null,
+      },
+    };
+    state.accounts[accountId] = account;
+    return { accountId, account, deployment, created: true };
+  }
+
   function requireSession(state: ServiceState, id: string): SessionRecord {
     const session = state.sessions[id];
     if (!active(session, state)) throw new ServiceError("UNAUTHORIZED", 401);
@@ -168,40 +202,25 @@ export function createSessions(options: {
     ): Promise<boolean> {
       return isSessionActiveSync(identity);
     },
+    async registerIdentity(gateway: GatewayLoginIdentity, expiresAt: number, signal?: AbortSignal): Promise<string> {
+      return store.transaction((state) => {
+        if (signal?.aborted || expiresAt <= now()) throw new ServiceError("AUTHORIZATION_EXPIRED", 401);
+        const { accountId, account } = resolveLoginIdentity(state, gateway);
+        if (!account.displayNameSet) account.membership.displayName = gateway.displayName;
+        return accountId;
+      });
+    },
+    /** 保留已带模型绑定的内部夹具合同。托管登录使用 registerIdentity。 */
     async register(gateway: GatewayAccount, signal?: AbortSignal): Promise<string> {
       return store.transaction((state) => {
         if (signal?.aborted) throw new ServiceError("USER_CANCELLED", 409);
-        const deployment = requireDeployment();
-        ensureDeployment(state, deployment);
-        const existing = Object.entries(state.accounts).find(([, account]) =>
-          account.loginIdentities.some((identity) =>
-            identity.deploymentId === deployment.id && identity.gatewayUserId === gateway.id),
-        );
-        if (existing) {
-          const [accountId, account] = existing;
-          if (account.region !== options.region)
-            throw new ServiceError("GATEWAY_ACCOUNT_REGION_MISMATCH", 409);
-          if (account.status !== "active") throw new ServiceError("INVALID_CREDENTIALS", 401);
+        const { accountId, account, deployment, created } = resolveLoginIdentity(state, gateway);
+        if (!created) {
           const binding = findBinding(state, accountId);
-          // 重新登录只更新相同模型账户的凭据，不改变用户显式选择的模型绑定。
           if (binding?.gateway.id === gateway.id) binding.gateway = gateway;
           if (!account.displayNameSet) account.membership.displayName = gateway.displayName;
           return accountId;
         }
-        if (Object.values(state.bindings).some((binding) =>
-          binding.deploymentId === deployment.id && binding.gateway.id === gateway.id))
-          throw new ServiceError("LOGIN_IDENTITY_NOT_ENROLLED", 409);
-        const accountId = randomUUID();
-        state.accounts[accountId] = {
-          status: "active", statusChangedAt: now(),
-          region: options.region,
-          loginIdentities: [{ deploymentId: deployment.id, gatewayUserId: gateway.id }],
-          membership: {
-            id: randomUUID(), passportId: randomUUID(),
-            kind: "personal", role: "owner", displayName: gateway.displayName,
-            email: null, orgId: null, orgName: null,
-          },
-        };
         const bindingId = randomUUID();
         state.bindings[bindingId] = {
           id: bindingId, accountId, deploymentId: deployment.id, gateway,
@@ -246,18 +265,11 @@ export function createSessions(options: {
       });
     },
     async enrollPassword(
-      gatewayUserId: number, credential: PasswordCredential, expiresAt: number, signal?: AbortSignal,
+      gateway: GatewayLoginIdentity, credential: PasswordCredential, expiresAt: number, signal?: AbortSignal,
     ): Promise<string> {
       return store.transaction((state) => {
         if (signal?.aborted || expiresAt <= now()) throw new ServiceError("AUTHORIZATION_EXPIRED", 401);
-        const deployment = requireDeployment();
-        const existing = Object.entries(state.accounts).find(([, account]) =>
-          account.region === options.region && account.loginIdentities.some((identity) =>
-            identity.deploymentId === deployment.id && identity.gatewayUserId === gatewayUserId),
-        );
-        if (!existing) throw new ServiceError("LOGIN_IDENTITY_NOT_ENROLLED", 409);
-        const [accountId, account] = existing;
-        if (account.status !== "active") throw new ServiceError("INVALID_CREDENTIALS", 401);
+        const { accountId, account } = resolveLoginIdentity(state, gateway);
         if (account.passwordCredential) throw new ServiceError("PASSWORD_ALREADY_ENROLLED", 409);
         if (Object.values(state.accounts).some((item) => item.passwordCredential?.login === credential.login))
           throw new ServiceError("LOGIN_NAME_UNAVAILABLE", 409);

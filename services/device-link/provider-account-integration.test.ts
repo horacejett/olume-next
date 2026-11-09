@@ -66,7 +66,7 @@ async function fixture(enabled: boolean | "persistent" = true) {
     throw Error("不得访问真实模型或网关");
   };
   const gateway: GatewayAdapter = {
-    async login(username, password) {
+    async authenticateIdentity(username, password) {
       if (
         !["owner", "guest"].includes(username) ||
         password !== "SYNTHETIC_PASSWORD"
@@ -80,6 +80,7 @@ async function fixture(enabled: boolean | "persistent" = true) {
         apiKey: "SYNTHETIC_GATEWAY_KEY",
       };
     },
+    login: unexpected,
     models: unexpected,
     usage: unexpected,
     infer: unexpected,

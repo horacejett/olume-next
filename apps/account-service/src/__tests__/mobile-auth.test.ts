@@ -64,11 +64,12 @@ async function fixture(region: Region = "cn") {
     store, region, signingKey: new Uint8Array(32).fill(region === "cn" ? 5 : 6), publicUrl: origin,
     deployment: { id: "synthetic", url: "https://gateway.example.invalid" }, now: () => time,
     gateway: {
-      async login(username: string, password: string) {
+      async authenticateIdentity(username: string, password: string) {
         if (password !== "SYNTHETIC_PASSWORD") throw new Error("合成拒绝");
         return { id: username === "other" ? 2 : 1, username, displayName: "合成姓名",
           cookie: "SYNTHETIC_COOKIE", apiKey: "SYNTHETIC_KEY" };
       },
+      async login(): Promise<never> { throw new Error("禁止模型密钥开通"); },
       async models(): Promise<never> { throw new Error("禁止模型调用"); },
       async usage(): Promise<never> { throw new Error("禁止用量调用"); },
       async infer(): Promise<never> { throw new Error("禁止推理调用"); },

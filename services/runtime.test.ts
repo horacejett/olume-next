@@ -40,10 +40,11 @@ async function fixture(directory?: string, trustLoopbackProxy = false, turnConfi
   const config = readConfig(env);
   const unexpected = async (): Promise<never> => { throw new Error('禁止合成网关外调用'); };
   const gateway: GatewayAdapter = {
-    async login(username, password) {
+    async authenticateIdentity(username, password) {
       if (!['alice', 'bob'].includes(username) || password !== 'SYNTHETIC_PASSWORD') throw new Error('登录拒绝');
       return { id: username === 'alice' ? 1 : 2, username, displayName: username, cookie: 'SYNTHETIC_COOKIE', apiKey: 'SYNTHETIC_KEY' };
     },
+    login: unexpected,
     infer: unexpected, models: unexpected, usage: unexpected,
   };
   const runtime = await createCloudRuntime({ config, gateway, turnConfigurationFile, ...push, drainTimeoutMs: 100 });
