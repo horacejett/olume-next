@@ -20,8 +20,10 @@ export interface GatewayAccount {
   apiKey: string;
 }
 
+export type GatewayLoginIdentity = Pick<GatewayAccount, "id" | "displayName">;
+
 export interface GatewayAdapter {
-  authenticateIdentity?(username: string, password: string, signal?: AbortSignal): Promise<Pick<GatewayAccount, "id">>;
+  authenticateIdentity?(username: string, password: string, signal?: AbortSignal): Promise<GatewayLoginIdentity>;
   login(
     username: string,
     password: string,

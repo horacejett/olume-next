@@ -462,7 +462,7 @@ it("独立密码在 V3 升级、加密重启和备份恢复后仍归属原 owner
   const current = createSessions({ ...storeOptions, store: opened.store, signingKey: key, issuer });
   const password = "SYNTHETIC Unicode 密码 with spaces";
   const credential = await createPasswordCredential("persisted.owner", password, Date.now());
-  expect(await current.enrollPassword(account.id, credential, Date.now() + 60_000)).toBe(subject);
+  expect(await current.enrollPassword(account, credential, Date.now() + 60_000)).toBe(subject);
   const proof = await current.passwordLogin("PERSISTED.OWNER", password);
   const pair = await current.issue(proof.accountId, "new-device", undefined, proof.credentialRevision);
   expect(pair.membership).toEqual(first.membership);
@@ -501,17 +501,17 @@ it("凭据持久化失败保留旧会话，并发绑定仅一次成功且不合�
   const otherSubject = await sessions.register({ ...account, id: 2 });
   const credential = await createPasswordCredential("same.login", "SYNTHETIC concurrent credential", Date.now());
   fail = true;
-  await expect(sessions.enrollPassword(1, credential, Date.now() + 60_000)).rejects.toThrow("磁盘故障");
+  await expect(sessions.enrollPassword(account, credential, Date.now() + 60_000)).rejects.toThrow("磁盘故障");
   expect(store.read().accounts[subject].passwordCredential).toBeUndefined();
   expect((await sessions.authenticate(pair.accessToken)).session.accountId).toBe(subject);
   fail = false;
-  await expect(sessions.enrollPassword(1, credential, Date.now() - 1)).rejects.toMatchObject({ code: "AUTHORIZATION_EXPIRED" });
-  await expect(sessions.enrollPassword(1, credential, Date.now() + 60_000, AbortSignal.abort())).rejects.toMatchObject({ code: "AUTHORIZATION_EXPIRED" });
+  await expect(sessions.enrollPassword(account, credential, Date.now() - 1)).rejects.toMatchObject({ code: "AUTHORIZATION_EXPIRED" });
+  await expect(sessions.enrollPassword(account, credential, Date.now() + 60_000, AbortSignal.abort())).rejects.toMatchObject({ code: "AUTHORIZATION_EXPIRED" });
   expect(store.read().accounts[subject].passwordCredential).toBeUndefined();
   const results = await Promise.allSettled([
-    sessions.enrollPassword(1, credential, Date.now() + 60_000),
-    sessions.enrollPassword(1, credential, Date.now() + 60_000),
-    sessions.enrollPassword(2, credential, Date.now() + 60_000),
+    sessions.enrollPassword(account, credential, Date.now() + 60_000),
+    sessions.enrollPassword(account, credential, Date.now() + 60_000),
+    sessions.enrollPassword({ ...account, id: 2 }, credential, Date.now() + 60_000),
   ]);
   expect(results[0]).toEqual({ status: "fulfilled", value: subject });
   expect(results[1]).toMatchObject({ status: "rejected", reason: { code: "PASSWORD_ALREADY_ENROLLED" } });

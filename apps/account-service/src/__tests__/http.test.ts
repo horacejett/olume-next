@@ -100,6 +100,8 @@ async function setup() {
     tokens: [],
   }));
   let gatewayOffline = false;
+  let tokenManagementBlocked = false;
+  let loginCookieMissing = false;
   let cookieSequence = 0;
   let tokenSequence = 0;
   let inferenceCalls = 0;
@@ -126,8 +128,12 @@ async function setup() {
           return;
         }
         user.cookie = `session=SYNTHETIC_COOKIE_${++cookieSequence}`;
-        response.setHeader("Set-Cookie", `${user.cookie}; HttpOnly; Path=/`);
+        if (!loginCookieMissing) response.setHeader("Set-Cookie", `${user.cookie}; HttpOnly; Path=/`);
         ok({ id: user.id, username: user.username, status: 1 });
+        return;
+      }
+      if (tokenManagementBlocked && path.startsWith("/api/token/")) {
+        json({ success: false }, 503);
         return;
       }
       if (path.startsWith("/api/")) {
@@ -288,8 +294,15 @@ async function setup() {
     ));
     return { auth, tokens };
   }
+  async function bind(accessToken: string, username: string, expectedBindingId: string | null) {
+    return req("/api/olume/gateway-binding", accessToken, {
+      deploymentId: "gateway-one", expectedBindingId, username, password: "SYNTHETIC_PASSWORD",
+    });
+  }
   async function login(username = "alice", deviceId = "desktop-one") {
     const { auth, tokens } = await finishBrowser(await browserSubmit(username, deviceId));
+    const { binding } = await (await req("/api/olume/gateway-binding", tokens.accessToken)).json();
+    if (!binding) expect((await bind(tokens.accessToken, username, null)).status).toBe(200);
     const credentials: { endpoint: string; apiKey: string } = await (
       await req("/api/model-access/credentials", tokens.accessToken)
     ).json();
@@ -314,6 +327,9 @@ async function setup() {
     store,
     browserSubmit,
     finishBrowser,
+    bind,
+    blockTokenManagement: () => { tokenManagementBlocked = true; },
+    omitLoginCookie: () => { loginCookieMissing = true; },
     offline: () => { gatewayOffline = true; },
     patchProfile,
     users,
@@ -539,13 +555,17 @@ describe("账户服务真实 HTTP 离线闭环", () => {
     expect((await second.auth.getMe(second.tokens.accessToken)).membership.id).toBe(
       identity.membership.id,
     );
+    expect(app.users[0].tokens).toHaveLength(1);
+    const { binding } = await (await app.req("/api/olume/gateway-binding", second.tokens.accessToken)).json();
+    expect((await app.bind(second.tokens.accessToken, "alice", binding.id)).status).toBe(200);
     expect(app.users[0].tokens).toHaveLength(2);
+    const currentCredentials = await (await app.req("/api/model-access/credentials", second.tokens.accessToken)).json();
     const models = await app.req(
       "/api/model-access/models?schemaVersion=5", second.tokens.accessToken,
     );
     expect(models.status).toBe(200);
     await models.body?.cancel();
-    expect(await (await app.infer(second.credentials.apiKey)).text()).toContain("[DONE]");
+    expect(await (await app.infer(currentCredentials.apiKey)).text()).toContain("[DONE]");
     await expect(first.auth.getMe(first.tokens.accessToken)).rejects.toMatchObject({
       statusCode: 401,
     });
@@ -562,6 +582,9 @@ describe("账户服务真实 HTTP 离线闭环", () => {
     );
     expect(await (await app.infer(first.credentials.apiKey)).text()).toContain("[DONE]");
     const other = await app.login("alice", "desktop-two");
+    await expectError(await app.req("/api/olume/usage", first.tokens.accessToken), 502, "GATEWAY_AUTH_EXPIRED");
+    const { binding } = await (await app.req("/api/olume/gateway-binding", other.tokens.accessToken)).json();
+    expect((await app.bind(other.tokens.accessToken, "alice", binding.id)).status).toBe(200);
     const usage = await app.req("/api/olume/usage", first.tokens.accessToken);
     expect(await usage.json()).toEqual({
       remainingUnits: 100, usedUnits: 20, requestCount: 3,
@@ -636,6 +659,47 @@ describe("账户服务真实 HTTP 离线闭环", () => {
 describe("独立密码的真实 HTTP 候选", () => {
   const password = "SYNTHETIC independent password 2026";
   const enrollment = { method: "enroll", login: "alice.local", newPassword: password, confirmPassword: password };
+
+  it("完整 RC21 身份响应无管理 Cookie 时，身份登录成功但模型绑定拒绝", async () => {
+    const app = await setup();
+    app.omitLoginCookie();
+    const first = await app.finishBrowser(await app.browserSubmit());
+    expect((await first.auth.getMe(first.tokens.accessToken)).membership.id).toBe(first.tokens.membership.id);
+    await expectError(await app.bind(first.tokens.accessToken, "alice", null), 502, "GATEWAY_COOKIE_MISSING");
+    expect(app.managementRequests).toEqual([
+      { path: "/api/user/login", method: "POST" },
+      { path: "/api/user/login", method: "POST" },
+    ]);
+    expect(app.store.read().bindings).toEqual({});
+  });
+
+  it("令牌管理不可用时旧站登录与首次设密仍可完成，后续独立登录不访问旧站", async () => {
+    const app = await setup();
+    app.blockTokenManagement();
+    const first = await app.finishBrowser(await app.browserSubmit());
+    expect(app.managementRequests).toEqual([{ path: "/api/user/login", method: "POST" }]);
+    expect(await first.auth.getMe(first.tokens.accessToken)).toMatchObject({ membership: first.tokens.membership });
+    await expectError(await app.req("/api/model-access/credentials", first.tokens.accessToken), 409, "GATEWAY_BINDING_REQUIRED");
+
+    // 尚无 OLUME 身份的 Bob 可在同一授权流程中验证旧站密码并设置独立密码。
+    const enrolled = await app.finishBrowser(await app.browserSubmit("bob", "bob-first", {
+      ...enrollment, login: "bob.local",
+    }));
+    expect(enrolled.tokens.membership.id).not.toBe(first.tokens.membership.id);
+    expect(app.managementRequests).toEqual([
+      { path: "/api/user/login", method: "POST" },
+      { path: "/api/user/login", method: "POST" },
+    ]);
+    expect(app.store.read().bindings).toEqual({});
+    expect(JSON.stringify(app.store.read())).not.toContain("SYNTHETIC_COOKIE");
+    expect(app.users.flatMap(user => user.tokens)).toHaveLength(0);
+
+    app.offline();
+    const local = await app.finishBrowser(await app.browserSubmit("bob.local", "bob-offline", { method: "password", password }));
+    expect(local.tokens.membership).toEqual(enrolled.tokens.membership);
+    expect((await local.auth.refresh(local.tokens.refreshToken)).membership).toEqual(enrolled.tokens.membership);
+    expect(app.managementRequests).toHaveLength(2);
+  });
 
   it("显式重验后设置密码，网关离线仍登录原 owner 和刷新，模型失败独立报告", async () => {
     const app = await setup();

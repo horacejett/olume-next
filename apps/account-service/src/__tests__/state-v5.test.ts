@@ -29,7 +29,7 @@ async function fixture() {
   const sessions = createSessions({ store, deployment, region: "cn", issuer, signingKey: key });
   const accountId = await sessions.register({ id: 1, username: "first", displayName: "合成用户", cookie: "SYNTHETIC_COOKIE", apiKey: "SYNTHETIC_KEY" });
   const password = "SYNTHETIC password preserved 2026";
-  await sessions.enrollPassword(1, await createPasswordCredential("first", password, Date.now()), Date.now() + 60_000);
+  await sessions.enrollPassword({ id: 1, displayName: "合成用户" }, await createPasswordCredential("first", password, Date.now()), Date.now() + 60_000);
   const tokens = await sessions.issue(accountId, "phone");
   const current = store.read();
   const v4: LegacyServiceStateV4 = { ...current, version: 4, accounts: Object.fromEntries(Object.entries(current.accounts).map(([id, account]) => {

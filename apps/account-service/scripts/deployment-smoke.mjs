@@ -452,6 +452,15 @@ try {
   assert.ok((await avatar.arrayBuffer()).byteLength > 100);
   step = "login-stream-cancel";
   const first = await login();
+  assert.equal(tokenName, undefined, "验证旧站身份不得开通模型密钥");
+  const unbound = await request("/api/model-access/credentials", first.accessToken);
+  assert.equal(unbound.status, 409);
+  assert.equal((await unbound.json()).error.code, "GATEWAY_BINDING_REQUIRED");
+  const binding = await request("/api/olume/gateway-binding", first.accessToken, {
+    deploymentId: env.OLUME_GATEWAY_DEPLOYMENT_ID, expectedBindingId: null, username: "synthetic", password: secrets[0],
+  });
+  assert.equal(binding.status, 200);
+  await binding.body?.cancel();
   // 未配置真实组织授权源时，发布宿主不得开放组织发证。
   assert.equal((await request("/api/auth/connections/token", "", { audience: "synthetic:plugin" })).status, 401);
   assert.equal((await request("/api/auth/connections/token", first.accessToken, { audience: "synthetic:plugin" })).status, 503);

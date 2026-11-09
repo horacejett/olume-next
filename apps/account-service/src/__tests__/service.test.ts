@@ -18,6 +18,7 @@ const account = {
 function setup() {
   let time = Date.now();
   const gateway: GatewayAdapter = {
+    authenticateIdentity: vi.fn(async () => account),
     login: vi.fn(async () => account),
     models: vi.fn<GatewayAdapter["models"]>(async () => ({
       schemaVersion: 5,
@@ -126,7 +127,15 @@ function setup() {
       codeVerifier,
     );
     expect(result.status).toBe("ok");
-    return tokenPairSchema.parse(result);
+    const pair = tokenPairSchema.parse(result);
+    const { binding } = await (await req("/api/olume/gateway-binding", undefined, pair.accessToken)).json();
+    if (!binding) {
+      const bound = await req("/api/olume/gateway-binding", {
+        deploymentId: "gateway-one", expectedBindingId: null, username: "test", password: "SYNTHETIC",
+      }, pair.accessToken);
+      expect(bound.status).toBe(200);
+    }
+    return pair;
   }
   return {
     client,
@@ -353,6 +362,7 @@ describe("独立账户 HTTP 合同", () => {
     expect((await service.submit({ ...auth, csrf: "forged" })).status).toBe(
       403,
     );
+    expect(service.gateway.authenticateIdentity).not.toHaveBeenCalled();
     expect(service.gateway.login).not.toHaveBeenCalled();
   });
 
@@ -370,14 +380,14 @@ describe("独立账户 HTTP 合同", () => {
   });
 
   it("连续失败有界，错误不泄露上游内容；二次验证不被绕过", async () => {
-    vi.mocked(service.gateway.login).mockRejectedValue(
+    vi.mocked(service.gateway.authenticateIdentity!).mockRejectedValue(
       new ServiceError("MFA_REQUIRED", 403),
     );
     const auth = await service.authorize();
     const mfa = await service.submit(auth);
     expect(mfa.status).toBe(403);
     expect(await mfa.text()).toContain("二次验证");
-    vi.mocked(service.gateway.login).mockRejectedValue(
+    vi.mocked(service.gateway.authenticateIdentity!).mockRejectedValue(
       new Error("PRIVATE_COOKIE"),
     );
     const failure = await service.submit(auth);
@@ -500,7 +510,7 @@ it("新密码绑定保留 CSRF，并拒绝迟到与 MFA 验证结果", async () 
   const held = new Promise<void>((resolve) => { release = resolve; });
   let entered!: () => void;
   const started = new Promise<void>((resolve) => { entered = resolve; });
-  service.gateway.authenticateIdentity = vi.fn(async () => { entered(); await held; return { id: 1 }; });
+  service.gateway.authenticateIdentity = vi.fn(async () => { entered(); await held; return account; });
   const auth = await service.authorize();
   expect((await service.submit(auth, { Cookie: "" }, fields)).status).toBe(403);
   expect(service.gateway.authenticateIdentity).not.toHaveBeenCalled();
