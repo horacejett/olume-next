@@ -3,6 +3,7 @@ import { createServer, request as httpRequest, type IncomingMessage, type Server
 import { afterEach, describe, expect, it } from "vitest";
 import { CindyAuthClient, tokenPairSchema } from "@cindy/auth-client";
 import type { ListModelsResponseV5 } from "@cindy/model-providers";
+import type { Region } from "../contracts.ts";
 import { createAccountHttpServer } from "../http-server.ts";
 import { createNewApiAdapter } from "../new-api.ts";
 import { createAccountService } from "../service.ts";
@@ -86,7 +87,11 @@ interface MockFailure {
   retryAfter?: string;
 }
 
-async function setup() {
+async function setup(isolatedRegion?: Region) {
+  const region = isolatedRegion ?? "cn";
+  const modelId = isolatedRegion ? `${region}-test-model` : "test-model";
+  const tokenNamespace = isolatedRegion ? `olume-rc21-${region}` : "olume-next";
+  const deploymentId = isolatedRegion ? `rc21-${region}` : "gateway-one";
   const legacy = {
     cookie: "session=SYNTHETIC_OLD_PRODUCT",
     token: { id: 900, name: "old-olume-product", key: "sk-SYNTHETIC_OLD_KEY", status: 1 },
@@ -184,12 +189,16 @@ async function setup() {
         return;
       }
       if (path === "/v1/models") {
-        json({ data: [{ id: "test-model" }, { id: "unreviewed-model" }] });
+        json({ data: [{ id: modelId }, { id: "unreviewed-model" }] });
         return;
       }
       inferenceCalls++;
       inferenceHeaders.push(request.headers);
-      await body(request);
+      const inferenceInput = await body(request);
+      if (isolatedRegion && inferenceInput.model !== modelId) {
+        json({ error: { code: "model_not_found" } }, 404);
+        return;
+      }
       if (failure) {
         if (failure.retryAfter)
           response.setHeader("Retry-After", failure.retryAfter);
@@ -211,12 +220,15 @@ async function setup() {
     schemaVersion: 5,
     accountTier: "not_applicable",
     models: [{
-      id: "test-model",
+      id: modelId,
       name: "测试模型",
       availability: "available",
       agents: ["pi"],
       contextWindow: 4096,
-    }],
+    }, ...(isolatedRegion ? [{
+      id: "unentitled-model", name: "网关未授权模型",
+      availability: "available" as const, agents: ["pi" as const], contextWindow: 4096,
+    }] : [])],
   };
   let time = Date.now();
   // 先分配端口，再将实际 origin 交给生产桥，避免固定端口及与环境相关的 URL。
@@ -229,17 +241,17 @@ async function setup() {
   httpOptions.publicUrl = publicUrl;
   const store = createStateStore();
   const handle = createAccountService({
-    deployment: { id: "gateway-one", url: "https://gateway.example.invalid" },
+    deployment: { id: deploymentId, url: isolatedRegion ? gatewayUrl : "https://gateway.example.invalid" },
     publicUrl,
-    region: "cn",
-    signingKey: new Uint8Array(32).fill(11),
+    region,
+    signingKey: new Uint8Array(32).fill(region === "cn" ? 11 : 22),
     store,
-    gateway: createNewApiAdapter({ tokenNamespace: "olume-next", baseUrl: gatewayUrl, region: "cn", catalog }),
+    gateway: createNewApiAdapter({ tokenNamespace, baseUrl: gatewayUrl, region, catalog }),
     now: () => time,
   });
   const client = (deviceId: string) => new CindyAuthClient({
     baseUrl: publicUrl,
-    region: "cn",
+    region,
     clientType: "desktop",
     deviceId,
     fetch,
@@ -296,7 +308,7 @@ async function setup() {
   }
   async function bind(accessToken: string, username: string, expectedBindingId: string | null) {
     return req("/api/olume/gateway-binding", accessToken, {
-      deploymentId: "gateway-one", expectedBindingId, username, password: "SYNTHETIC_PASSWORD",
+      deploymentId, expectedBindingId, username, password: "SYNTHETIC_PASSWORD",
     });
   }
   async function login(username = "alice", deviceId = "desktop-one") {
@@ -311,7 +323,7 @@ async function setup() {
   const infer = (key: string, signal?: AbortSignal) => req(
     "/gateway/v1/chat/completions", key,
     {
-      model: "test-model",
+      model: modelId,
       messages: [{ role: "user", content: "离线测试" }],
       stream: true,
     },
@@ -534,6 +546,74 @@ describe("账户服务真实 HTTP 离线闭环", () => {
     await app.closed();
     expect(app.calls()).toBe(2);
   });
+
+  it("两区首次通道验证、独立密码和显式绑定按顺序分离，掉线后仍可续期", async () => {
+    const cn = await setup("cn");
+    const global = await setup("global");
+    type TestAccount = Awaited<ReturnType<typeof setup>>;
+    async function connect(app: TestAccount, other: TestAccount, region: Region) {
+      const otherRequests = other.managementRequests.length;
+      const login = await app.finishBrowser(await app.browserSubmit());
+      expect((await login.auth.getProviders()).region).toBe(region);
+      expect(app.managementRequests).toEqual([{ path: "/api/user/login", method: "POST" }]);
+      await expectError(await app.req("/api/model-access/credentials", login.tokens.accessToken), 409, "GATEWAY_BINDING_REQUIRED");
+      const password = `SYNTHETIC independent password ${region}`;
+      const enrolled = await app.finishBrowser(await app.browserSubmit("alice", `${region}-enroll`, {
+        method: "enroll", login: "alice.local", newPassword: password, confirmPassword: password,
+      }));
+      expect(enrolled.tokens.membership.id).toBe(login.tokens.membership.id);
+      expect(app.managementRequests).toEqual([
+        { path: "/api/user/login", method: "POST" }, { path: "/api/user/login", method: "POST" },
+      ]);
+      expect(app.users[0].tokens).toEqual([]);
+      expect(app.store.read().bindings).toEqual({});
+      expect(JSON.stringify(app.store.read())).not.toContain("SYNTHETIC_COOKIE");
+      const otherRegion = region === "cn" ? "global" : "cn";
+      await expectError(await app.req("/api/olume/gateway-binding", enrolled.tokens.accessToken, {
+        deploymentId: `rc21-${otherRegion}`, expectedBindingId: null, username: "alice", password: "SYNTHETIC_PASSWORD",
+      }), 409, "GATEWAY_DEPLOYMENT_CHANGED");
+      expect(app.managementRequests).toHaveLength(2);
+      expect((await app.bind(enrolled.tokens.accessToken, "alice", null)).status).toBe(200);
+      expect(Object.values(app.store.read().bindings)[0].gateway.id).toBe(1);
+      expect(app.users[0].tokens).toHaveLength(1);
+      expect(other.managementRequests).toHaveLength(otherRequests);
+      expect((await enrolled.auth.getMe(enrolled.tokens.accessToken)).membership.id).toBe(login.tokens.membership.id);
+      const models = await app.req("/api/model-access/models?schemaVersion=5", enrolled.tokens.accessToken);
+      expect(models.status).toBe(200);
+      expect((await models.json()).models.map((item: { id: string }) => item.id)).toEqual([`${region}-test-model`]);
+      const credentials = await app.req("/api/model-access/credentials", enrolled.tokens.accessToken);
+      expect(credentials.status).toBe(200);
+      const { apiKey } = await credentials.json();
+      expect((await (await app.infer(apiKey)).text())).toContain("[DONE]");
+      return { enrolled, apiKey, password };
+    }
+    const domestic = await connect(cn, global, "cn");
+    const international = await connect(global, cn, "global");
+    expect(domestic.enrolled.tokens.membership.displayName).toBe(international.enrolled.tokens.membership.displayName);
+    expect(domestic.enrolled.tokens.membership.id).not.toBe(international.enrolled.tokens.membership.id);
+    expect(domestic.enrolled.tokens.membership.passportId).not.toBe(international.enrolled.tokens.membership.passportId);
+    expect(cn.users[0].tokens[0].name).not.toBe(global.users[0].tokens[0].name);
+    for (const { app, own, foreign } of [
+      { app: cn, own: domestic, foreign: international },
+      { app: global, own: international, foreign: domestic },
+    ]) {
+      await expectError(await app.req("/api/me", foreign.enrolled.tokens.accessToken), 401, "UNAUTHORIZED");
+      await expect(own.enrolled.auth.refresh(foreign.enrolled.tokens.refreshToken)).rejects.toMatchObject({ statusCode: 401 });
+      await expectError(await app.infer(foreign.apiKey), 401, "UNAUTHORIZED");
+      const requestsBeforeOffline = app.managementRequests.length;
+      app.offline();
+      expect((await own.enrolled.auth.refresh(own.enrolled.tokens.refreshToken)).membership.id).toBe(own.enrolled.tokens.membership.id);
+      const local = await app.finishBrowser(await app.browserSubmit("alice.local", "offline-device", {
+        method: "password", password: own.password,
+      }));
+      expect((await local.auth.getMe(local.tokens.accessToken)).membership.id).toBe(own.enrolled.tokens.membership.id);
+      expect(app.managementRequests).toHaveLength(requestsBeforeOffline);
+      await expectError(
+        await app.req("/api/model-access/models?schemaVersion=5", local.tokens.accessToken),
+        502, "GATEWAY_UNAVAILABLE",
+      );
+    }
+  }, 15_000);
 
   it("网关 Key 撤销不会使 OLUME 会话退出；显式重新授权恢复目录和推理", async () => {
     const app = await setup();

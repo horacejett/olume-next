@@ -47,6 +47,32 @@ function fixture() {
 }
 
 describe("离线部署预检", () => {
+  it("两区互为参照时证明 issuer、密钥、数据目录、网关与产品 namespace 分离", () => {
+    const f = fixture();
+    const cn = f.writeEnv("cn.env", { ...f.env,
+      OLUME_ACCOUNT_REGION: "cn",
+      OLUME_ACCOUNT_PUBLIC_URL: "https://cn-account.test.invalid",
+      OLUME_GATEWAY_URL: "https://cn-gateway.test.invalid",
+      OLUME_GATEWAY_DEPLOYMENT_ID: "cn-test",
+    });
+    const global = f.writeEnv("global.env", { ...f.referenceEnv,
+      OLUME_ACCOUNT_REGION: "global",
+      OLUME_GATEWAY_URL: "https://global-gateway.test.invalid",
+      OLUME_GATEWAY_DEPLOYMENT_ID: "global-test",
+    });
+    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("禁止网络"));
+    const cnResult = runOperation(["preflight", cn, global], {});
+    const globalResult = runOperation(["preflight", global, cn], {});
+    for (const [result, region] of [[cnResult, "cn"], [globalResult, "global"]] as const) {
+      expect(result).toMatchObject({ status: "checked", region, stateCheck: "checked",
+        isolationCompared: true, gatewayShared: false, blockingIssues: [] });
+    }
+    if (!("tokenNamespace" in cnResult) || !("tokenNamespace" in globalResult))
+      throw new Error("两区预检应返回各自的产品命名空间");
+    expect(cnResult.tokenNamespace).not.toBe(globalResult.tokenNamespace);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("显式配置可完成检查，复用网关仍列为待外部核验，且不创建数据目录或访问网络", () => {
     const f = fixture();
     const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("禁止网络"));
