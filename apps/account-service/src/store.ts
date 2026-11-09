@@ -10,7 +10,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import path from "node:path";
-import type { ServiceState, StateStore, StoredState } from "./contracts.ts";
+import { ACCOUNT_STATE_VERSION, type ServiceState, type StateStore, type StoredState } from "./contracts.ts";
 import { stateSchema, storedStateSchema } from "./state-schema.ts";
 import { emptyState, prepareState, type StoreOptions } from "./state-migration.ts";
 export { emptyState } from "./state-migration.ts";
@@ -157,7 +157,7 @@ export function openFileStore(
     catch (error) { if (!isFileError(error, "ENOENT")) throw error; }
     const input = original ? unsealState(original, key) : emptyState();
     const initial = prepareState(input, options);
-    if (input.version !== 5 && original)
+    if (input.version !== ACCOUNT_STATE_VERSION && original)
       writeBackup(path.join(directory, `state.v${input.version}-backup.enc`), original, true);
     if (!original || JSON.stringify(initial) !== JSON.stringify(input))
       writeAtomic(file, sealState(initial, key));

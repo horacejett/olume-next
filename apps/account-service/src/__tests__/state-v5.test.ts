@@ -52,7 +52,7 @@ async function fixture() {
   return { directory, key, options, issuer, accountId, password, tokens, v4, bytes, file, env, configFile, open };
 }
 
-describe("V5 安全语义迁移与备份边界", () => {
+describe("V6 安全语义迁移与备份边界", () => {
   it("V4 明确迁移 active 并保留 UUID、密码、绑定与会话，原密文只备份一次", async () => {
     const f = await fixture();
     expect(runOperation(["check"], f.env)).toMatchObject({ schemaVersion: 4, migrationRequired: true });
@@ -61,7 +61,7 @@ describe("V5 安全语义迁移与备份边界", () => {
     expect(fs.readFileSync(f.file)).toEqual(f.bytes);
     const disk = f.open();
     const state = disk.store.read();
-    expect(state.version).toBe(5);
+    expect(state.version).toBe(6);
     expect(state.accounts[f.accountId]).toEqual({ ...f.v4.accounts[f.accountId], status: "active", statusChangedAt: 1234 });
     expect(state.bindings).toEqual(f.v4.bindings);
     expect(state.sessions).toEqual(f.v4.sessions);
@@ -78,7 +78,7 @@ describe("V5 安全语义迁移与备份边界", () => {
     expect(fs.readFileSync(path.join(f.directory, "state.v4-backup.enc"))).toEqual(f.bytes);
   });
 
-  it("V5 状态字段缺失、未知状态或非法时间不能被默认 active 或静默剥离", async () => {
+  it("V6 状态字段缺失、未知状态或非法时间不能被默认 active 或静默剥离", async () => {
     const f = await fixture();
     const disk = f.open();
     const state = disk.store.read();
@@ -101,7 +101,7 @@ describe("V5 安全语义迁移与备份边界", () => {
     expect(fs.readFileSync(f.file)).toEqual(f.bytes);
     expect(fs.readFileSync(backup)).toEqual(f.bytes);
     expect(fs.existsSync(path.join(f.directory, "service.lock"))).toBe(false);
-    expect(f.open().store.read().version).toBe(5);
+    expect(f.open().store.read().version).toBe(6);
   });
 
   it("V4 快照不能覆盖已有停用，坏当前密文不能跳过检查；隔离恢复迁移并清空会话", async () => {
@@ -120,8 +120,8 @@ describe("V5 安全语义迁移与备份边界", () => {
     const isolated = path.join(f.directory, "isolated");
     expect(runOperation(["restore", snapshot], { ...f.env, OLUME_ACCOUNT_DATA_DIR: isolated })).toMatchObject({ sessionsRevoked: true });
     const restored = unsealState(fs.readFileSync(path.join(isolated, "state.enc")), f.key);
-    expect(restored.version).toBe(5);
-    if (restored.version !== 5) throw new Error("合成版本错误");
+    expect(restored.version).toBe(6);
+    if (restored.version !== 6) throw new Error("合成版本错误");
     expect(restored.accounts[f.accountId].status).toBe("active");
     expect(restored.accounts[f.accountId].passwordCredential).toEqual(f.v4.accounts[f.accountId].passwordCredential);
     expect(restored.sessions).toEqual({});

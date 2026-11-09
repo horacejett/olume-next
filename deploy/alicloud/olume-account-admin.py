@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""固定 olume 身份的离线账户/名片密钥入口；规则与原子锁由同版 V5 CLI 执行。"""
+"""固定 olume 身份的离线账户/名片密钥入口；规则与原子锁由同版 V6 CLI 执行。"""
 from __future__ import annotations
 
 import grp
@@ -282,8 +282,8 @@ def run(args: list[str], stdin) -> dict[str, object]:
     inspection = decode_json(invoke([str(NODE), entry, 'preflight', str(CONFIG)]))
     require(isinstance(inspection, dict) and inspection.get('operation') == 'preflight'
             and inspection.get('status') == 'checked' and inspection.get('stateCheck') == 'checked'
-            and inspection.get('schemaVersion') == 5 and inspection.get('migrationRequired') is False
-            and inspection.get('blockingIssues') == [] and inspection.get('region') in ('cn', 'global'), 'V5_PREFLIGHT_REQUIRED')
+            and inspection.get('schemaVersion') == 6 and inspection.get('migrationRequired') is False
+            and inspection.get('blockingIssues') == [] and inspection.get('region') in ('cn', 'global'), 'V6_PREFLIGHT_REQUIRED')
     require_stopped()
     if key_operation:
         result = invoke([str(NODE), str(release / 'identity-keys.mjs'), key_operation, str(CONFIG)])

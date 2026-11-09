@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { ServiceError, type Region, type ServiceState } from "./contracts.ts";
+import { ACCOUNT_STATE_VERSION, ServiceError, type Region, type ServiceState } from "./contracts.ts";
 import { createPasswordCredential, normalizeLogin } from "./passwords.ts";
 import { readPreflightConfig } from "./preflight.ts";
 import { prepareState } from "./state-migration.ts";
@@ -48,7 +48,7 @@ async function createAccount(state: ServiceState, input: z.infer<typeof createIn
   return accountId;
 }
 
-/** 仅停机操作已初始化的同区域 V5，不自动迁移旧库或覆盖凭据。 */
+/** 仅停机操作已初始化的同区域当前格式，不自动迁移旧库或覆盖凭据。 */
 export async function runAccountLifecycleOperation(args: string[], stdin: AsyncIterable<Uint8Array | string>) {
   const command = args[0];
   if (args.length !== 2 || !["account-create", "account-revoke-sessions", "account-disable", "account-enable"].includes(command))
@@ -64,7 +64,7 @@ export async function runAccountLifecycleOperation(args: string[], stdin: AsyncI
   const close = lockDirectory(config.dataDirectory);
   try {
     const state = unsealState(readFileSync(file), config.storageKey);
-    if (state.version !== 5 || Object.keys(state.accounts).length === 0)
+    if (state.version !== ACCOUNT_STATE_VERSION || Object.keys(state.accounts).length === 0)
       throw new ServiceError("ACCOUNT_OPERATION_REQUIRES_INITIALIZED_STATE", 409);
     if (Object.values(state.accounts).some((account) => account.region !== config.region))
       throw new ServiceError("ACCOUNT_OPERATION_REGION_MISMATCH", 409);
@@ -79,17 +79,22 @@ export async function runAccountLifecycleOperation(args: string[], stdin: AsyncI
     if (!Object.hasOwn(state.accounts, accountId)) throw new ServiceError("ACCOUNT_NOT_FOUND", 404);
     if (command === "account-disable" || command === "account-enable") {
       const accountStatus = command === "account-disable" ? "disabled" : "active";
-      const { changed, revokedSessionCount } = changeAccountStatus(state, accountId, accountStatus, Date.now());
-      if (changed || revokedSessionCount) writeAtomic(file, sealState(stateSchema.parse(state), config.storageKey));
+      const { changed, revokedSessionCount, recoveryCodeRevoked } = changeAccountStatus(state, accountId, accountStatus, Date.now());
+      if (changed || revokedSessionCount || recoveryCodeRevoked)
+        writeAtomic(file, sealState(stateSchema.parse(state), config.storageKey));
       return { operation: command, status: "ok", accountId, region: config.region, accountStatus, revokedSessionCount };
     }
+    const account = state.accounts[accountId]!;
+    const recoveryCodeRevoked = account.recoveryCodeHash !== undefined;
+    delete account.recoveryCodeHash;
     let revokedSessionCount = 0;
     for (const [id, session] of Object.entries(state.sessions)) {
       if (session.accountId !== accountId) continue;
       delete state.sessions[id];
       revokedSessionCount++;
     }
-    if (revokedSessionCount) writeAtomic(file, sealState(stateSchema.parse(state), config.storageKey));
+    if (revokedSessionCount || recoveryCodeRevoked)
+      writeAtomic(file, sealState(stateSchema.parse(state), config.storageKey));
     return { operation: command, status: "ok", accountId, region: config.region, revokedSessionCount };
   } finally {
     close();

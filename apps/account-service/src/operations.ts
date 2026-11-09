@@ -64,6 +64,7 @@ export function runOperation(args: string[], env: NodeJS.ProcessEnv) {
     assertRestorePreservesPasswordCredentials(current, restored);
     // 备份可能早于一次退出；恢复不复活旧 access/refresh/inference 凭据。
     restored.sessions = {};
+    for (const account of Object.values(restored.accounts)) delete account.recoveryCodeHash;
     const rollback = existsSync(file)
       ? path.join(config.dataDirectory, `state.pre-restore-${randomUUID()}.enc`)
       : undefined;

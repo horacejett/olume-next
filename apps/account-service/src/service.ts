@@ -1,5 +1,6 @@
 import { createPasswordCredential } from "./passwords.ts";
 import { createAccountSecurity } from "./account-security.ts";
+import { supportsRecovery } from "./account-status.ts";
 import { loginPage } from "./login-page.ts";
 import { z } from "zod";
 import { parseListModelsResponse } from "@cindy/model-providers";
@@ -103,6 +104,7 @@ export function createAccountService(options: {
   region: Region;
   deployment?: GatewayDeployment;
   now?: () => number;
+  accountRecoveryEnabled?: boolean;
   identityCards?: IdentityCardIssuer;
   connectionTokens?: ConnectionTokens;
 }) {
@@ -135,13 +137,18 @@ export function createAccountService(options: {
     auth: Authorization,
     error = "",
     status = 200,
+    notice = "",
   ): Response {
     // 额外保留过期请求上下文，供用户显式重新打开表单；不延长授权有效期。
     const restartUrl = auth.expiresAt <= now() ? "/api/auth/account/authorize?" + new URLSearchParams({
       device_id: auth.deviceId, client_type: auth.clientType, client_state: auth.state,
       code_challenge_method: "S256", code_challenge: auth.challenge, redirect_uri: auth.redirectUri,
     }).toString() : undefined;
-    const content = loginPage(id, auth.csrf, error, restartUrl, { gatewayConfigured: !!options.deployment });
+    const content = loginPage(id, auth.csrf, error, restartUrl, {
+      gatewayConfigured: !!options.deployment,
+      recoveryEnabled: options.accountRecoveryEnabled === true && auth.clientType === "desktop",
+      notice,
+    });
     return new Response(content, {
       status,
       headers: {
@@ -156,6 +163,7 @@ export function createAccountService(options: {
     const messages: Record<string, string> = {
       GATEWAY_NOT_CONFIGURED: "当前未配置通道登录，请使用独立 OLUME 密码。",
       INVALID_CREDENTIALS: "暂时无法登录，请检查账户信息。",
+      INVALID_RECOVERY_PROOF: "恢复验证失败，请检查登录名和预先保存的恢复码。",
       ACCOUNT_DISABLED: "此通道账户暂不可用，请联系通道服务方。",
       MFA_REQUIRED: "此账户需要二次验证，当前登录入口尚不支持。",
       LOGIN_NAME_UNAVAILABLE: "该 OLUME 登录名已被使用，请选择其他登录名。",
@@ -255,18 +263,26 @@ export function createAccountService(options: {
       const data = new URLSearchParams(
         new TextDecoder().decode(await readBoundedBody(request)),
       );
-      const input = z
-        .object({
+      const formIdentity = z.object({
+        authorization: nonempty,
+        csrf: nonempty,
+        username: z.string().trim().min(1).max(128),
+      });
+      const input = z.union([
+        formIdentity.extend({
           method: z.enum(["gateway", "password", "enroll"]).default("gateway"),
           login: z.string().max(64).optional(),
           newPassword: z.string().max(1024).optional(),
           confirmPassword: z.string().max(1024).optional(),
-          authorization: nonempty,
-          csrf: nonempty,
-          username: z.string().trim().min(1).max(128),
           password: z.string().min(1).max(1024),
-        })
-        .parse(Object.fromEntries(data));
+        }),
+        formIdentity.extend({
+          method: z.literal("recover"),
+          recoveryCode: z.string().trim().min(1).max(128),
+          newPassword: z.string().min(1).max(1024),
+          confirmPassword: z.string().min(1).max(1024),
+        }),
+      ]).parse(Object.fromEntries(data));
       const auth = pending.get(input.authorization);
       const cookie =
         request.headers
@@ -287,7 +303,16 @@ export function createAccountService(options: {
       auth.busy = true;
       try {
         limit(`login:${clientAddress}`, 30);
-        limit(`account:${input.method === "password" ? "local" : "gateway"}:${digest(input.username.toLowerCase())}`, 10);
+        const local = input.method === "password" || input.method === "recover";
+        limit(`account:${local ? "local" : "gateway"}:${digest(input.username.toLowerCase())}`, 10);
+        if (input.method === "recover") {
+          if (!options.accountRecoveryEnabled || auth.clientType !== "desktop")
+            throw new ServiceError("SERVICE_NOT_CONFIGURED", 404);
+          if (input.newPassword !== input.confirmPassword) throw new ServiceError("INVALID_PASSWORD");
+          await accountSecurity.recoverPassword(input.username, input.recoveryCode, input.newPassword, auth.expiresAt, request.signal);
+          auth.busy = false;
+          return form(input.authorization, auth, "", 200, "密码已重置，旧会话和恢复码已失效。请使用新密码登录。");
+        }
         let identity: Pick<AuthorizationCode, "accountId" | "gatewayUserId" | "credentialRevision">;
         if (input.method === "password") {
           identity = await sessions.passwordLogin(input.username, input.password);
@@ -415,6 +440,15 @@ export function createAccountService(options: {
       const input = z.object({ currentPassword: password }).strict().parse(body);
       return json(await accountSecurity.revokeAllSessions(bearer(request), input.currentPassword, request.signal));
     }
+    if (path === "/api/olume/account/recovery-code" && ["PUT", "DELETE"].includes(request.method)) {
+      if (!options.accountRecoveryEnabled) throw new ServiceError("SERVICE_NOT_CONFIGURED", 404);
+      limit(`account-security:${session.accountId}`, 10);
+      const body = JSON.parse(new TextDecoder().decode(await readBoundedBody(request, 4096)));
+      const input = z.object({ currentPassword: z.string().min(1).max(1024) }).strict().parse(body);
+      return json(await accountSecurity.manageRecoveryCode(
+        bearer(request), input.currentPassword, request.method === "PUT" ? "rotate" : "revoke", request.signal,
+      ));
+    }
     if (route === "POST /api/me/identity-card" && options.identityCards) {
       if (!options.identityCards.ready()) throw new ServiceError("IDENTITY_CARD_UNAVAILABLE", 503);
       limit(`identity-card:${session.accountId}`, 60);
@@ -469,6 +503,7 @@ export function createAccountService(options: {
         membership: account.membership,
         passportId: account.membership.passportId,
         identities: [account.membership],
+        ...(options.accountRecoveryEnabled && supportsRecovery(account) ? { olumeAccountRecovery: true } : {}),
       });
     if (route === "POST /api/auth/logout") {
       await sessions.revoke(session.id);

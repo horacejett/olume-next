@@ -259,7 +259,7 @@ it("迁移缺少原网关确认或持久化失败时保留 V1，解除故障后�
   expect(existsSync(path.join(fixture.directory, "service.lock"))).toBe(false);
   rename.mockClear();
   const recovered = openFileStore(fixture.directory, key, options);
-  try { expect(recovered.store.read().version).toBe(5); }
+  try { expect(recovered.store.read().version).toBe(6); }
   finally { recovered.close(); }
 });
 

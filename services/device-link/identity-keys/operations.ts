@@ -1,6 +1,7 @@
 /** 仅离线管理名片专有密钥；不改变账户state、登录签名或cloud.env。 */
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { ACCOUNT_STATE_VERSION } from "../../../apps/account-service/src/contracts.ts";
 import { readPreflightConfig } from "../../../apps/account-service/src/preflight.ts";
 import {
   lockDirectory,
@@ -20,7 +21,7 @@ export async function runIdentityKeyOperation(args: string[]) {
       readFileSync(path.join(config.dataDirectory, "state.enc")),
       config.storageKey,
     );
-    if (Number(account.version) !== 5) throw Error("请先由账户服务完成V5迁移");
+    if (account.version !== ACCOUNT_STATE_VERSION) throw Error("请先由账户服务完成账户状态迁移");
     const ring = await openIdentityKeyring(
       {
         directory: config.dataDirectory,

@@ -227,14 +227,14 @@ test.each(['https://market.example.test/', 'https://MARKET.example.test:443', 'h
   },
 );
 
-test('V5 全冷备恢复保留停用状态与密码，明确恢复后才允许新登录', async () => {
+test('V6 全冷备恢复保留停用状态与密码，明确恢复后才允许新登录', async () => {
   const f = await fixture();
   const first = await serve(f.env);
   const tokens = await first.login();
   await first.runtime.close();
   const key = Buffer.from(f.env.OLUME_ACCOUNT_STORAGE_KEY, 'hex');
   const before = unsealState(await fs.readFile(path.join(f.data, 'state.enc')), key);
-  if (before.version !== 5) throw new Error('合成账户应为V5');
+  if (before.version !== 6) throw new Error('合成账户应为V6');
   const accountId = Object.keys(before.accounts)[0];
   await runAccountLifecycleOperation(['account-disable', f.config], Readable.from([JSON.stringify({ accountId })]));
   const disabled = unsealState(await fs.readFile(path.join(f.data, 'state.enc')), key);
@@ -244,7 +244,7 @@ test('V5 全冷备恢复保留停用状态与密码，明确恢复后才允许�
   const restored = unsealState(await fs.readFile(path.join(f.target, 'data/state.enc')), key);
   expect(restored.accounts).toEqual(disabled.accounts);
   expect(restored.sessions).toEqual({});
-  if (restored.version !== 5) throw new Error('恢复必须保留V5安全语义');
+  if (restored.version !== 6) throw new Error('恢复必须保留V6安全语义');
   expect(restored.accounts[accountId]).toMatchObject({ status: 'disabled', passwordCredential: before.accounts[accountId].passwordCredential });
   const locked = await serve(recovered);
   expect((await locked.request('/api/me', tokens.accessToken)).status).toBe(401);
@@ -255,26 +255,57 @@ test('V5 全冷备恢复保留停用状态与密码，明确恢复后才允许�
   expect((await enabled.login()).membership.id).toBe(before.accounts[accountId].membership.id);
 });
 
-test('V4 未迁移数据不能生成当前冷备，显式启动迁移保留旧密文后方可创建', async () => {
+test('V5 未迁移数据不能生成当前冷备，显式启动迁移保留旧密文和停用状态', async () => {
   const f = await fixture();
   const key = Buffer.from(f.env.OLUME_ACCOUNT_STORAGE_KEY, 'hex');
   const file = path.join(f.data, 'state.enc');
   const state = unsealState(await fs.readFile(file), key);
-  if (state.version !== 5) throw new Error('合成账户应为V5');
-  const accounts = Object.fromEntries(Object.entries(state.accounts).map(([id, account]) => {
-    const { status, statusChangedAt, ...legacy } = account;
-    return [id, legacy];
-  }));
-  const legacyBytes = sealState({ ...state, version: 4, accounts }, key);
+  if (state.version !== 6) throw new Error('合成账户应为V6');
+  const account = Object.values(state.accounts)[0]!;
+  account.status = 'disabled';
+  const legacyBytes = sealState({ ...state, version: 5 }, key);
   await fs.writeFile(file, legacyBytes, { mode: 0o600 });
   await expect(f.create()).rejects.toThrow('ACCOUNT_SCHEMA_UNSUPPORTED');
   expect(await fs.readFile(file)).toEqual(legacyBytes);
   await missing(path.join(f.backup, 'COMPLETE'));
   await sourceUnlocked(f.data);
   const migrated = await serve(f.env); await migrated.runtime.close();
-  expect(await fs.readFile(path.join(f.data, 'state.v4-backup.enc'))).toEqual(legacyBytes);
-  expect(unsealState(await fs.readFile(file), key).version).toBe(5);
-  expect(await f.create(path.join(f.root, 'v5-backup'))).toMatchObject({ status: 'ok' });
+  expect(await fs.readFile(path.join(f.data, 'state.v5-backup.enc'))).toEqual(legacyBytes);
+  expect(unsealState(await fs.readFile(file), key)).toEqual(state);
+  expect(await f.create(path.join(f.root, 'v6-backup'))).toMatchObject({ status: 'ok' });
+});
+
+test('V6 完整冷备恢复保留密码和身份，恢复前签发的恢复码不再可用', async () => {
+  const f = await fixture();
+  const env = { ...f.env, OLUME_ACCOUNT_RECOVERY_ENABLED: 'true' };
+  await fs.appendFile(f.config, 'OLUME_ACCOUNT_RECOVERY_ENABLED=true\n', 'utf8');
+  const first = await serve(env);
+  const tokens = await first.login();
+  const rotated = await first.http('/api/olume/account/recovery-code', {
+    method: 'PUT', headers: { Authorization: `Bearer ${tokens.accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ currentPassword: credentials.password }),
+  });
+  expect(rotated.status).toBe(200);
+  const { recoveryCode } = await rotated.json();
+  expect(recoveryCode).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  await first.runtime.close();
+  const key = Buffer.from(f.env.OLUME_ACCOUNT_STORAGE_KEY, 'hex');
+  const source = unsealState(await fs.readFile(path.join(f.data, 'state.enc')), key);
+  if (source.version !== 6) throw new Error('合成账户应为V6');
+  const account = Object.values(source.accounts)[0]!;
+  expect(account.recoveryCodeHash).toBeDefined();
+  await f.create();
+  await f.restore();
+  const restored = unsealState(await fs.readFile(path.join(f.target, 'data/state.enc')), key);
+  if (restored.version !== 6) throw new Error('合成恢复结果应为V6');
+  const restoredAccount = Object.values(restored.accounts)[0]!;
+  expect(restoredAccount.recoveryCodeHash).toBeUndefined();
+  expect(restoredAccount.passwordCredential).toEqual(account.passwordCredential);
+  expect(restoredAccount.membership).toEqual(account.membership);
+  expect(restored.sessions).toEqual({});
+  const recoveredEnv = parseEnv(await fs.readFile(path.join(f.target, 'config/account.env'), 'utf8'));
+  const recovered = await serve(recoveredEnv);
+  expect((await recovered.login()).membership.id).toBe(account.membership.id);
 });
 
 // 行为：真实 HTTP/WS 写入四类数据，恢复新目录后仍可登录、查设备/伙伴并下载原附件。

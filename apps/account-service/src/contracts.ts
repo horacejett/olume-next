@@ -58,6 +58,7 @@ export interface AccountRecord {
   statusChangedAt: number;
   loginIdentities: LoginIdentity[];
   passwordCredential?: PasswordCredential;
+  recoveryCodeHash?: string;
   membership: AuthMembership;
   region: Region;
   displayNameSet?: boolean;
@@ -104,7 +105,7 @@ export interface LegacyServiceState {
 
 export interface LegacyServiceStateV2 {
   version: 2;
-  accounts: Record<string, Omit<AccountRecord, "loginIdentities" | "passwordCredential" | "status" | "statusChangedAt">>;
+  accounts: Record<string, Omit<AccountRecord, "loginIdentities" | "passwordCredential" | "recoveryCodeHash" | "status" | "statusChangedAt">>;
   bindings: Record<string, GatewayBinding>;
   deployments: Record<string, GatewayDeployment>;
   sessions: Record<string, SessionRecord & { bindingId: string }>;
@@ -113,7 +114,7 @@ export interface LegacyServiceStateV2 {
 
 export interface LegacyServiceStateV3 {
   version: 3;
-  accounts: Record<string, Omit<AccountRecord, "passwordCredential" | "status" | "statusChangedAt">>;
+  accounts: Record<string, Omit<AccountRecord, "passwordCredential" | "recoveryCodeHash" | "status" | "statusChangedAt">>;
   bindings: Record<string, GatewayBinding>;
   deployments: Record<string, GatewayDeployment>;
   sessions: Record<string, SessionRecord>;
@@ -122,15 +123,17 @@ export interface LegacyServiceStateV3 {
 
 export interface LegacyServiceStateV4 {
   version: 4;
-  accounts: Record<string, Omit<AccountRecord, "status" | "statusChangedAt">>;
+  accounts: Record<string, Omit<AccountRecord, "recoveryCodeHash" | "status" | "statusChangedAt">>;
   bindings: Record<string, GatewayBinding>;
   deployments: Record<string, GatewayDeployment>;
   sessions: Record<string, SessionRecord>;
   migratedAt?: number;
 }
 
+export const ACCOUNT_STATE_VERSION = 6;
+
 export interface ServiceState {
-  version: 5;
+  version: typeof ACCOUNT_STATE_VERSION;
   accounts: Record<string, AccountRecord>;
   bindings: Record<string, GatewayBinding>;
   deployments: Record<string, GatewayDeployment>;
@@ -138,7 +141,12 @@ export interface ServiceState {
   migratedAt?: number;
 }
 
-export type StoredState = LegacyServiceState | LegacyServiceStateV2 | LegacyServiceStateV3 | LegacyServiceStateV4 | ServiceState;
+export interface LegacyServiceStateV5 extends Omit<ServiceState, "version" | "accounts"> {
+  version: 5;
+  accounts: Record<string, Omit<AccountRecord, "recoveryCodeHash">>;
+}
+
+export type StoredState = LegacyServiceState | LegacyServiceStateV2 | LegacyServiceStateV3 | LegacyServiceStateV4 | LegacyServiceStateV5 | ServiceState;
 
 export interface StateStore {
   read(): ServiceState;
