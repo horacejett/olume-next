@@ -96,6 +96,7 @@ describe("New API 适配合同", () => {
 
   it.each([
     [{ require_2fa: true }, "MFA_REQUIRED"],
+    [{ require_verification: true, flow_token: "synthetic-flow" }, "MFA_REQUIRED"],
     [{ id: 1, username: "user", status: 2 }, "ACCOUNT_DISABLED"],
     [{ unexpected: true }, "GATEWAY_CONTRACT_CHANGED"],
   ])("二次验证、停用和协议变化不能变成成功登录", async (data, code) => {
@@ -108,6 +109,52 @@ describe("New API 适配合同", () => {
         "password",
       ),
     ).rejects.toMatchObject({ code });
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it("新版面板登录只用短期 Bearer 管理令牌，推理继续使用产品 Key", async () => {
+    const dashboardToken = "synthetic.dashboard.signature";
+    const expiresAt = Math.floor(Date.now() / 1000) + 900;
+    const transport = vi.fn<typeof fetch>(async (url, init) => {
+      const target = new URL(String(url));
+      const headers = new Headers(init?.headers);
+      expect(headers.has("Cookie")).toBe(false);
+      if (target.pathname === "/api/user/login") {
+        expect(headers.has("Authorization")).toBe(false);
+        return ok({
+          user: { id: 1, username: "user", display_name: "User", status: 1 },
+          token_type: "Bearer", access_token: dashboardToken, access_expires_at: expiresAt,
+        }, { "Set-Cookie": "new_api_refresh=synthetic-refresh; HttpOnly; Secure" });
+      }
+      if (target.pathname === "/v1/chat/completions") {
+        expect(headers.get("Authorization")).toBe("Bearer sk-private-key");
+        return Response.json({ choices: [] });
+      }
+      expect(headers.get("Authorization")).toBe(`Bearer ${dashboardToken}`);
+      expect(headers.has("New-Api-User")).toBe(false);
+      if (target.pathname === "/api/token/") return ok({ items: [{ id: 9, name: tokenName, status: 1 }] });
+      if (target.pathname === "/api/token/9/key") {
+        expect(init?.method).toBe("POST");
+        return ok({ key: "sk-private-key" });
+      }
+      if (target.pathname === "/api/user/self") return ok({ quota: 100, used_quota: 20, request_count: 3 });
+      throw new Error("unexpected route");
+    });
+    const adapter = createNewApiAdapter({ tokenNamespace: "olume-next", baseUrl, region: "cn", fetch: transport });
+    const authenticated = await adapter.login("user", "password");
+    expect(authenticated.apiKey).toBe(account.apiKey);
+    expect(JSON.stringify(authenticated)).not.toContain("synthetic-refresh");
+    expect(await adapter.usage(authenticated)).toEqual({ remainingUnits: 100, usedUnits: 20, requestCount: 3 });
+    expect((await adapter.infer(authenticated, new Request(baseUrl, { method: "POST", body: "{}" }),
+      "/v1/chat/completions")).status).toBe(200);
+  });
+
+  it("新版响应缺少完整 Bearer 时拒绝，即使同时收到旧 Cookie", async () => {
+    const transport = vi.fn<typeof fetch>(async () => ok({
+      id: 1, username: "user", status: 1, access_token: "malformed",
+    }, { "Set-Cookie": "session=private-cookie" }));
+    const adapter = createNewApiAdapter({ tokenNamespace: "olume-next", baseUrl, region: "cn", fetch: transport });
+    await expect(adapter.login("user", "password")).rejects.toMatchObject({ code: "GATEWAY_CONTRACT_CHANGED" });
     expect(transport).toHaveBeenCalledTimes(1);
   });
 

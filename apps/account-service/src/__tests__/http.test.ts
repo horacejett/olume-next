@@ -7,7 +7,8 @@ import { createAccountHttpServer } from "../http-server.ts";
 import { createNewApiAdapter } from "../new-api.ts";
 import { createAccountService } from "../service.ts";
 import { digest } from "../sessions.ts";
-import { createStateStore } from "../store.ts";
+import { legacyStateSchema } from "../state-schema.ts";
+import { createStateStore, sealState, unsealState } from "../store.ts";
 
 // 真实 HTTP 边界：只监听随机 loopback 端口，账户、Cookie 和 Key 均为合成数据。
 const servers: Server[] = [];
@@ -77,6 +78,7 @@ interface MockUser {
   id: number;
   username: string;
   cookie: string;
+  dashboardToken?: string;
   tokens: MockToken[];
 }
 
@@ -86,7 +88,7 @@ interface MockFailure {
   retryAfter?: string;
 }
 
-async function setup() {
+async function setup({ dashboard = false } = {}) {
   const legacy = {
     cookie: "session=SYNTHETIC_OLD_PRODUCT",
     token: { id: 900, name: "old-olume-product", key: "sk-SYNTHETIC_OLD_KEY", status: 1 },
@@ -125,6 +127,17 @@ async function setup() {
           json({ success: false });
           return;
         }
+        if (dashboard) {
+          user.dashboardToken = `synthetic.user${user.id}.login${++cookieSequence}`;
+          response.setHeader("Set-Cookie", "new_api_refresh=SYNTHETIC_REFRESH; HttpOnly; Path=/");
+          ok({
+            user: { id: user.id, username: user.username, status: 1 },
+            token_type: "Bearer",
+            access_token: user.dashboardToken,
+            access_expires_at: Math.floor(Date.now() / 1000) + 900,
+          });
+          return;
+        }
         user.cookie = `session=SYNTHETIC_COOKIE_${++cookieSequence}`;
         response.setHeader("Set-Cookie", `${user.cookie}; HttpOnly; Path=/`);
         ok({ id: user.id, username: user.username, status: 1 });
@@ -135,16 +148,16 @@ async function setup() {
           ok({ quota: legacy.quota, group: legacy.group });
           return;
         }
-        const user = users.find((item) =>
-          String(item.id) === request.headers["new-api-user"] &&
-          item.cookie === request.headers.cookie,
-        );
+        const user = users.find((item) => dashboard
+          ? item.dashboardToken && request.headers.authorization === `Bearer ${item.dashboardToken}` &&
+            !request.headers.cookie && !request.headers["new-api-user"]
+          : String(item.id) === request.headers["new-api-user"] && item.cookie === request.headers.cookie);
         if (!user) {
           json({ success: false, message: "SYNTHETIC_COOKIE_EXPIRED" }, 401);
           return;
         }
         if (path === "/api/user/self") {
-          ok({ quota: 100, used_quota: 20, request_count: 3 });
+          ok({ quota: user.id * 100, used_quota: 20, request_count: 3 });
         } else if (path === "/api/token/" && request.method === "GET") {
           ok({
             items: [legacy.token, ...user.tokens].map(({ id, name, status }) => ({ id, name, status })),
@@ -517,6 +530,53 @@ describe("账户服务真实 HTTP 离线闭环", () => {
     await retry.body!.cancel();
     await app.closed();
     expect(app.calls()).toBe(2);
+  });
+
+  it("新版网关经 PKCE、加密绑定和真实 HTTP 使用独立凭据，管理过期只阻断本人用量", async () => {
+    const app = await setup({ dashboard: true });
+    const alice = await app.login();
+    const bob = await app.login("bob");
+    const aliceIdentity = await alice.auth.getMe(alice.tokens.accessToken);
+    const usage = (token: string) => app.req("/api/olume/usage", token);
+    expect(await (await usage(alice.tokens.accessToken)).json()).toEqual({
+      remainingUnits: 100, usedUnits: 20, requestCount: 3,
+    });
+    expect(await (await usage(bob.tokens.accessToken)).json()).toEqual({
+      remainingUnits: 200, usedUnits: 20, requestCount: 3,
+    });
+    const models = await app.req("/api/model-access/models?schemaVersion=5", alice.tokens.accessToken);
+    expect((await models.json()).models.map((model: { id: string }) => model.id)).toEqual(["test-model"]);
+    const snapshot = app.store.read();
+    const aliceBinding = Object.values(snapshot.bindings).find((binding) => binding.gateway.id === 1)!;
+    const { gateway } = aliceBinding;
+    expect(gateway.dashboardAccess?.token).toBe(app.users[0].dashboardToken);
+    expect(gateway.cookie).toBe("");
+    expect(JSON.stringify(snapshot)).not.toContain("SYNTHETIC_REFRESH");
+    expect(JSON.stringify({ aliceIdentity, tokens: alice.tokens, credentials: alice.credentials })).not.toContain(gateway.dashboardAccess!.token);
+    const key = Buffer.alloc(32, 12);
+    const encrypted = sealState(snapshot, key);
+    expect(encrypted.includes(gateway.dashboardAccess!.token)).toBe(false);
+    expect(unsealState(encrypted, key)).toEqual(snapshot);
+    // 旧 V5 绑定复用原 gateway 形状。旧读写丢掉 Bearer，空 Cookie 不具备管理权限。
+    expect(legacyStateSchema.shape.accounts.valueType.shape.gateway.parse(gateway)).toEqual({
+      id: 1, username: "alice", displayName: "alice", cookie: "", apiKey: gateway.apiKey,
+    });
+    await app.store.transaction((state) => {
+      state.bindings[aliceBinding.id].gateway.dashboardAccess!.expiresAt = 1;
+    });
+    const managementBefore = app.managementRequests.length;
+    await expectError(await usage(alice.tokens.accessToken), 502, "GATEWAY_AUTH_EXPIRED");
+    expect(app.managementRequests).toHaveLength(managementBefore);
+    expect(await (await app.infer(alice.credentials.apiKey)).text()).toContain("[DONE]");
+    expect(app.inferenceHeaders[0].authorization).toBe(`Bearer ${gateway.apiKey}`);
+    expect((await usage(bob.tokens.accessToken)).status).toBe(200);
+    const binding = await (await app.req("/api/olume/gateway-binding", alice.tokens.accessToken)).json();
+    const rebound = await app.req("/api/olume/gateway-binding", alice.tokens.accessToken, {
+      deploymentId: "gateway-one", expectedBindingId: binding.binding.id, username: "alice", password: "SYNTHETIC_PASSWORD",
+    });
+    expect(rebound.status).toBe(200);
+    expect(await (await usage(alice.tokens.accessToken)).json()).toMatchObject({ remainingUnits: 100 });
+    expect(await alice.auth.getMe(alice.tokens.accessToken)).toEqual(aliceIdentity);
   });
 
   it("网关 Key 撤销不会使 OLUME 会话退出；显式重新授权恢复目录和推理", async () => {

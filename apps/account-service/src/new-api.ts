@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { ListModelsResponseV5 } from "@cindy/model-providers";
 import { gatewayFailure } from "./gateway-errors.ts";
+import { dashboardAccessSchema } from "./state-schema.ts";
 import {
   ServiceError,
   type GatewayAccount,
@@ -18,8 +19,20 @@ const userSchema = z.object({
   username: z.string(),
   display_name: z.string().optional(),
   status: z.number().optional(),
-  require_2fa: z.boolean().optional(),
 });
+const dashboardLoginSchema = z.object({
+  user: userSchema.extend({ status: z.number() }),
+  token_type: z.literal("Bearer"),
+  access_token: dashboardAccessSchema.shape.token,
+  access_expires_at: dashboardAccessSchema.shape.expiresAt,
+});
+type ManagementIdentity = Pick<GatewayAccount, "id" | "cookie" | "dashboardAccess">;
+
+function gatewayUser(user: z.infer<typeof userSchema>) {
+  if (user.status !== undefined && user.status !== 1)
+    throw new ServiceError("ACCOUNT_DISABLED", 403);
+  return { id: user.id, username: user.username, displayName: user.display_name || user.username };
+}
 const tokenSchema = z.object({
   id: z.number().int().positive(),
   name: z.string(),
@@ -100,9 +113,16 @@ export function createNewApiAdapter(options: {
     return value.data;
   }
 
-  function headers(
-    account: Pick<GatewayAccount, "id" | "cookie">,
-  ): Record<string, string> {
+  function headers(account: ManagementIdentity): Record<string, string> {
+    if (account.dashboardAccess) {
+      if (account.dashboardAccess.expiresAt <= Math.floor(Date.now() / 1000))
+        throw new ServiceError("GATEWAY_AUTH_EXPIRED", 502);
+      return {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${account.dashboardAccess.token}`,
+      };
+    }
+    if (!account.cookie) throw new ServiceError("GATEWAY_AUTH_EXPIRED", 502);
     return {
       "Content-Type": "application/json",
       Cookie: account.cookie,
@@ -111,7 +131,7 @@ export function createNewApiAdapter(options: {
   }
 
   async function provision(
-    account: Pick<GatewayAccount, "id" | "cookie">,
+    account: ManagementIdentity,
     signal?: AbortSignal,
   ): Promise<string> {
     const name = `${options.tokenNamespace}-${createHash("sha256").update(`${options.region}:${account.id}`).digest("hex").slice(0, 20)}`;
@@ -196,23 +216,34 @@ export function createNewApiAdapter(options: {
       throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
     if (!parsed.data.success)
       throw new ServiceError("INVALID_CREDENTIALS", 401);
-    if (
-      z.object({ require_2fa: z.literal(true) }).safeParse(parsed.data.data)
-        .success
-    )
+    const data = parsed.data.data;
+    if (data && typeof data === "object" &&
+        (("require_2fa" in data && data.require_2fa === true) ||
+         ("require_verification" in data && data.require_verification === true)))
       throw new ServiceError("MFA_REQUIRED", 403);
-    const user = userSchema.safeParse(parsed.data.data);
+
+    // 新面板令牌只授权管理调用。响应出现新版字段后，格式错误直接拒绝。
+    if (data && typeof data === "object" &&
+        ("access_token" in data || "token_type" in data || "access_expires_at" in data)) {
+      const dashboard = dashboardLoginSchema.safeParse(data);
+      if (!dashboard.success) throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+      const { user, access_token: token, access_expires_at: expiresAt } = dashboard.data;
+      const identity = gatewayUser(user);
+      if (expiresAt <= Math.floor(Date.now() / 1000))
+        throw new ServiceError("GATEWAY_AUTH_EXPIRED", 502);
+      return { ...identity, cookie: "", dashboardAccess: { token, expiresAt } };
+    }
+
+    const user = userSchema.safeParse(data);
     if (!user.success)
       throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
-    if (user.data.status !== undefined && user.data.status !== 1)
-      throw new ServiceError("ACCOUNT_DISABLED", 403);
+    const identity = gatewayUser(user.data);
     const cookie = response.headers
       .getSetCookie()
       .map((value) => value.split(";")[0])
       .find((value) => value.startsWith("session="));
     if (!cookie) throw new ServiceError("GATEWAY_COOKIE_MISSING", 502);
-    return { id: user.data.id, cookie, username: user.data.username,
-      displayName: user.data.display_name || user.data.username };
+    return { ...identity, cookie };
   }
 
   return {

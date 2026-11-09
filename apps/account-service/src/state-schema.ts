@@ -157,6 +157,11 @@ function validatePasswordLogins(
   }
 }
 
+export const dashboardAccessSchema = z.object({
+  token: z.string().max(4096).regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/),
+  expiresAt: z.number().int().positive(),
+});
+
 // V5 的停用语义必须显式存在；旧 loader 因版本拒绝，不能丢字段后恢复账户权限。
 export const stateSchema = z.object({
   ...legacyStateSchemaV4.shape,
@@ -164,6 +169,13 @@ export const stateSchema = z.object({
   accounts: z.record(z.string().uuid(), legacyStateSchemaV4.shape.accounts.valueType.extend({
     status: z.enum(["active", "disabled"]),
     statusChangedAt: z.number().finite().int().nonnegative(),
+  })),
+  bindings: z.record(z.string().uuid(), legacyStateSchemaV4.shape.bindings.valueType.extend({
+    gateway: legacyStateSchema.shape.accounts.valueType.shape.gateway.extend({
+      dashboardAccess: dashboardAccessSchema.optional(),
+    }).refine((gateway) => !gateway.dashboardAccess || gateway.cookie === "", {
+      message: "网关管理凭据不能同时使用 Cookie 和 Bearer",
+    }),
   })),
 }).superRefine(validateReferences).superRefine(validateLoginIdentities).superRefine(validatePasswordLogins);
 

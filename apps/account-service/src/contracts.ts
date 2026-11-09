@@ -17,6 +17,8 @@ export interface GatewayAccount {
   username: string;
   displayName: string;
   cookie: string;
+  /** 新面板管理访问令牌。expiresAt 是 New API 返回的 Unix 秒。 */
+  dashboardAccess?: { token: string; expiresAt: number };
   apiKey: string;
 }
 
