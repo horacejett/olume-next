@@ -21,3 +21,5 @@ GITHUB_BASE_REF=codex/olume-foundation pnpm check:test-hygiene
 ```
 
 恢复码、既有改密及会话撤销定向 51 项通过，Chromium 10/10，文档 10 项通过，desktop typecheck、定向 ESLint、五语结构、术语门禁、363 文件测试卫生及 diff 检查通过。按 code-simplifier 复核，复用现有 Main 限流、IPC、一次性视图、设置对话框和主题控件。新逻辑仅增加只读资格、两项固定写入及短暂显示，原有认证包和账户退出流程保持。
+
+后续将 `87b7957196` 的真实 Main 账户安全、IPC 与 preload 接到固定云26 `aadb8983c` 与 V6 `ccf16ea7` 产物的回环 HTTP。两版通过 manifest 与全文件摘要核验，使用合成 Electron shell 和独立 PKCE 账户。五项均通过，覆盖两版缺省隐藏、启用 V6 签发与撤销、真实回执丢失后显式轮换并单次重置、关闭窗口后丢弃迟到明文。首次因 macOS 系统临时路径过长导致 Unix socket 启动失败，使用短 `/tmp` 后同产物通过。审计脚本 SHA-256 `7b9c56e378a308306ce24b2179fbc31b3f52b87ed4b56e37b4cee9469958a7b4`，记录位于专项工作树 `.codex-audit/desktop-cloud-recovery-cross-stack.md`。实际 Electron、生产部署和用户迁移仍待验收。

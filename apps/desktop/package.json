@@ -1,7 +1,7 @@
 {
   "name": "desktop",
   "productName": "OLUMENext",
-  "version": "0.0.33",
+  "version": "0.0.34",
   "description": "OLUME desktop workspace",
   "main": ".vite/build/index.js",
   "private": true,
