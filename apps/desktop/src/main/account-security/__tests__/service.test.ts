@@ -17,7 +17,7 @@ function fixture() {
     token: 'SYNTHETIC_TOKEN',
   };
   let signedOut: string[] = [];
-  const fetch = vi.fn(async (_url: string, _init: RequestInit): Promise<Response> => success());
+  const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => success());
   const service = createAccountSecurityService({
     session: () => session,
     fetch,
@@ -232,6 +232,28 @@ describe('账户安全桌面生产入口', () => {
     fail = false;
     await service.signOut(1, view.viewId);
     expect(h.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  // 恢复码丢回执仅能由显式新操作替换，既有改密的未知结果行为仍独立。
+  it('恢复码结果不明不重试或退出，重新准备的视图允许显式轮换', async () => {
+    const h = fixture();
+    const service = createAccountSecurityService({
+      session: () => ({ owner: 'alice', token: 'SYNTHETIC', baseUrl: 'https://account.test.invalid' }),
+      readRecoveryAvailability: async () => true,
+      fetch: h.fetch,
+      signOut: async () => { throw new Error('unexpected sign-out'); },
+    });
+    h.fetch.mockRejectedValueOnce(new Error(password));
+    const request = { intent: 'recovery-issue', currentPassword: password };
+    const first = await service.prepare(1);
+    await expect(service.submit(1, { ...request, viewId: first.viewId })).rejects.toMatchObject({
+      code: 'ACCOUNT_SECURITY_RECOVERY_RESULT_UNKNOWN',
+    });
+    const second = await service.prepare(1);
+    expect(second.outcome).toBe('ready');
+    expect(h.fetch).toHaveBeenCalledTimes(1);
+    h.fetch.mockResolvedValueOnce(Response.json({ status: 'ok', recoveryCode: 'X'.repeat(43) }));
+    expect(await service.submit(1, { ...request, viewId: second.viewId })).toBe('X'.repeat(43));
   });
 
   it('固定bridge经真实IPC验证sender，拒绝不可信窗口且返回值没有令牌', async () => {

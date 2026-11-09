@@ -23,6 +23,7 @@ export default {
     changed: { about: '服务已确认、本机退出失败的恢复' },
     rate: { about: '限流清空密码并显示等待期限' },
     cancel: { about: '关闭表单清空密码且不提交' },
+    'recovery-code': { about: '明确声明可用后签发恢复码，一次显示后关闭清除' },
     'running-cancel': { about: '拒绝中断现有任务，不发送安全请求' },
     'running-confirm': { about: '确认中断现有任务后只提交一次' },
   },
@@ -33,6 +34,21 @@ export default {
     const current = page.getByLabel(await t('currentPassword'), { exact: true });
     await current.fill('SYNTHETIC current password');
     assert.equal(await current.getAttribute('type'), 'password');
+    if (ui.case === 'recovery-code') {
+      await dialog.getByRole('radio', { name: await t('recoveryCode'), exact: true }).click();
+      await current.fill('SYNTHETIC current password');
+      await ui.capture('recovery-form');
+      await dialog.getByRole('button', { name: await t('issueRecoveryCode'), exact: true }).click();
+      const code = dialog.getByLabel(await t('recoveryCode'), { exact: true });
+      await code.waitFor();
+      assert.equal(await code.inputValue(), 'SYNTHETIC_'.padEnd(43, 'R'));
+      await ui.capture('recovery-once');
+      await dialog.getByRole('button', { name: await t('close'), exact: true }).click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(await code.count(), 0);
+      assert.equal(await page.evaluate(() => window.__uiPage.ctx.data.submitted), 1);
+      return;
+    }
     if (ui.case === 'sessions') {
       await page.getByRole('radio', { name: await t('revokeSessions'), exact: true }).click();
       await current.fill('SYNTHETIC current password');

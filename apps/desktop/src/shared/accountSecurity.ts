@@ -3,13 +3,15 @@ export interface AccountSecurityView {
   viewId: string;
   outcome: 'ready' | 'unknown' | 'changed';
   retryAt?: number;
+  recoveryAvailable?: true;
 }
 export type AccountSecurityInput =
   | { viewId: string; intent: 'password'; currentPassword: string; newPassword: string }
-  | { viewId: string; intent: 'sessions'; currentPassword: string };
+  | { viewId: string; intent: 'sessions' | 'recovery-issue' | 'recovery-revoke'; currentPassword: string };
 export interface AccountSecurityApi {
   prepare(): Promise<AccountSecurityView>;
-  submit(input: AccountSecurityInput): Promise<void>;
+  /** 只有签发恢复码成功时返回一次明文。 */
+  submit(input: AccountSecurityInput): Promise<string | void>;
   cancel(): Promise<void>;
   signOut(viewId: string): Promise<void>;
 }
@@ -28,5 +30,6 @@ export const ACCOUNT_SECURITY_ERROR_CODES = [
   'ACCOUNT_SECURITY_CONFLICT',
   'ACCOUNT_SECURITY_RATE_LIMITED',
   'ACCOUNT_SECURITY_RESULT_UNKNOWN',
+  'ACCOUNT_SECURITY_RECOVERY_RESULT_UNKNOWN',
   'ACCOUNT_SECURITY_SIGNOUT_FAILED',
 ] as const;

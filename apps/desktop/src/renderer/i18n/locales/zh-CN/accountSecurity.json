@@ -18,5 +18,12 @@
   "signedOut": "此账户已退出",
   "retryAfter": "请等待 {{seconds}} 秒后再提交",
   "genericError": "未能完成账户安全操作",
-  "confirmedChange": "服务端已确认操作，但本机退出尚未完成。请完成退出，不要再次提交操作。"
+  "confirmedChange": "服务端已确认操作，但本机退出尚未完成。请完成退出，不要再次提交操作。",
+  "recoveryCode": "恢复码",
+  "issueRecoveryCode": "生成恢复码",
+  "revokeRecoveryCode": "撤销恢复码",
+  "recoveryEffect": "忘记密码时，可用已保存的恢复码重置密码。生成新码或撤销都会让旧码失效。",
+  "recoveryCodeSave": "请妥善保存。这串恢复码只显示一次，也只能使用一次。",
+  "recoveryRevoked": "恢复码已撤销。",
+  "recoveryUnknown": "结果尚未确认，旧恢复码可能已失效。你可以主动生成新码来替换它。"
 }

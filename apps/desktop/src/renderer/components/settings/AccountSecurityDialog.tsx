@@ -12,6 +12,7 @@ import type {
   AccountSecurityInput,
   AccountSecurityView,
 } from '../../../shared/accountSecurity';
+import { createIpcError } from '../../../shared/ipc-errors';
 
 interface Props {
   open: boolean;
@@ -37,7 +38,10 @@ function useSecretInputRef() {
   const ref = useRef<HTMLInputElement | null>(null);
   const bind = useCallback((node: HTMLInputElement | null) => {
     // DOM卸载早于effect清理；旧节点也不能继续保留密码。
-    if (!node && ref.current) ref.current.value = '';
+    if (!node && ref.current) {
+      ref.current.value = '';
+      ref.current.defaultValue = '';
+    }
     ref.current = node;
   }, []);
   return [ref, bind] as const;
@@ -48,7 +52,8 @@ export function AccountSecurityDialog({ open, onOpenChange, beforeSubmit, api = 
   const { t } = useTranslation('accountSecurity');
   const { user, dataOwnerGeneration } = useAuth();
   const owner = `${user?.id ?? ''}:${dataOwnerGeneration}`;
-  const [intent, setIntent] = useState<'password' | 'sessions'>('password');
+  const [intent, setIntent] = useState<'password' | 'sessions' | 'recovery-issue'>('password');
+  const [issuedCode, setIssuedCode] = useState<{ owner: string; code: string } | null>(null);
   const [view, setView] = useState<AccountSecurityView | null>(null);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -63,6 +68,7 @@ export function AccountSecurityDialog({ open, onOpenChange, beforeSubmit, api = 
   const [currentRef, bindCurrent] = useSecretInputRef();
   const [nextRef, bindNext] = useSecretInputRef();
   const [confirmationRef, bindConfirmation] = useSecretInputRef();
+  const [, bindRecoveryCode] = useSecretInputRef();
   const openedOwner = useRef(owner);
   const clearPasswords = () => {
     for (const ref of [currentRef, nextRef, confirmationRef])
@@ -75,6 +81,7 @@ export function AccountSecurityDialog({ open, onOpenChange, beforeSubmit, api = 
   useEffect(() => {
     const run = ++generation.current;
     clearPasswords();
+    setIssuedCode(null);
     setFields({});
     setError(null);
     setView(null);
@@ -116,18 +123,28 @@ export function AccountSecurityDialog({ open, onOpenChange, beforeSubmit, api = 
     error === 'ACCOUNT_SECURITY_UNAUTHENTICATED' ||
     error === 'ACCOUNT_SECURITY_SIGNOUT_FAILED';
   const waitSeconds = Math.max(0, Math.ceil(((view?.retryAt ?? 0) - now) / 1000));
+  const visibleCode = open && issuedCode?.owner === owner ? issuedCode.code : null;
+  const recoveryAvailable = view?.recoveryAvailable === true;
+  const recoverySelected = intent === 'recovery-issue';
+  const recoveryUnavailable = recoverySelected && !recoveryAvailable;
+  const actionLabel = intent === 'password' ? 'changePassword' : recoverySelected ? 'issueRecoveryCode' : 'revokeSessions';
+  const effectLabel = intent === 'password' ? 'passwordEffect' : recoverySelected ? 'recoveryEffect' : 'sessionsEffect';
 
   const close = (nextOpen: boolean) => {
     if (busyRef.current || confirmingRef.current) return;
-    if (!nextOpen) clearPasswords();
+    if (!nextOpen) {
+      clearPasswords();
+      setIssuedCode(null);
+    }
     onOpenChange(nextOpen);
   };
-  const submit = async () => {
-    if (busyRef.current || !view || waitSeconds > 0) return;
+  const submit = async (action: AccountSecurityInput['intent'] = intent) => {
+    const recovery = action === 'recovery-issue' || action === 'recovery-revoke';
+    if (busyRef.current || !view || waitSeconds > 0 || (recovery && !recoveryAvailable)) return;
     const validation: FieldErrors = {};
     if (!needsSignIn) {
       if (!currentPassword) validation.current = t('required');
-      if (intent === 'password') {
+      if (action === 'password') {
         const length = Array.from(newPassword.normalize('NFC')).length;
         if (length < 15 || length > 128) validation.next = t('passwordLength');
         if (newPassword.normalize('NFC') !== confirmation.normalize('NFC'))
@@ -145,27 +162,34 @@ export function AccountSecurityDialog({ open, onOpenChange, beforeSubmit, api = 
       return;
     }
     const input: AccountSecurityInput =
-      intent === 'password'
-        ? { viewId: view.viewId, intent, currentPassword, newPassword }
-        : { viewId: view.viewId, intent, currentPassword };
+      action === 'password'
+        ? { viewId: view.viewId, intent: action, currentPassword, newPassword }
+        : { viewId: view.viewId, intent: action, currentPassword };
     const run = generation.current;
     busyRef.current = true;
     setBusy(true);
     setError(null);
     clearPasswords();
     try {
-      if (!(await beforeSubmit()) || generation.current !== run) return;
-      if (needsSignIn) await api.signOut(view.viewId);
-      else await api.submit(input);
-      // Main已完成原owner退出；不在Renderer重复调用logout或清理新账户。
+      if ((!recovery || needsSignIn) && !(await beforeSubmit())) return;
+      if (generation.current !== run) return;
+      const result = needsSignIn ? await api.signOut(view.viewId) : await api.submit(input);
       if (generation.current === run) {
+        if (!needsSignIn && action === 'recovery-issue') {
+          if (!result) throw createIpcError('ACCOUNT_SECURITY_RECOVERY_RESULT_UNKNOWN', '恢复码操作结果尚未确认');
+          setIssuedCode({ owner, code: result });
+          return;
+        }
+        // 改密和退出由 Main 清理原 owner，恢复码操作保留登录。
         toast.success(
           t(
             needsSignIn
               ? 'signedOut'
-              : intent === 'password'
+              : action === 'password'
                 ? 'passwordChanged'
-                : 'sessionsRevoked',
+                : action === 'sessions'
+                  ? 'sessionsRevoked'
+                  : 'recoveryRevoked',
           ),
         );
         onOpenChange(false);
@@ -176,7 +200,10 @@ export function AccountSecurityDialog({ open, onOpenChange, beforeSubmit, api = 
       setError(code);
       try {
         const latest = await api.prepare();
-        if (generation.current === run) setView(latest);
+        if (generation.current === run) {
+          setView(latest);
+          if (latest.recoveryAvailable !== true && recoverySelected) setIntent('password');
+        }
       } catch {
         if (generation.current === run) setView(null);
       }
@@ -188,6 +215,22 @@ export function AccountSecurityDialog({ open, onOpenChange, beforeSubmit, api = 
     }
   };
 
+  const recoveryCodeContent = visibleCode && (
+    <FormField label={t('recoveryCode')} hint={t('recoveryCodeSave')}>
+      {(control) => (
+        <Input
+          {...control}
+          inputRef={bindRecoveryCode}
+          readOnly
+          autoComplete="off"
+          spellCheck={false}
+          value={visibleCode}
+          onChange={() => {}}
+        />
+      )}
+    </FormField>
+  );
+
   return (
     <ConfirmDialog
       open={open}
@@ -197,17 +240,17 @@ export function AccountSecurityDialog({ open, onOpenChange, beforeSubmit, api = 
       title={t('title')}
       maxWidth={520}
       loading={busy}
-      confirmDisabled={!view || waitSeconds > 0}
-      confirmText={t(
-        needsSignIn
-          ? 'signOutToCheck'
-          : intent === 'password'
-            ? 'changePassword'
-            : 'revokeSessions',
-      )}
+      confirmDisabled={!view || waitSeconds > 0 || recoveryUnavailable}
+      confirmText={t(visibleCode ? 'close' : needsSignIn ? 'signOutToCheck' : actionLabel)}
       cancelText={t('close')}
-      confirmVariant="destructive"
+      showCancel={!visibleCode}
+      tertiaryText={!visibleCode && !needsSignIn && recoverySelected && recoveryAvailable && waitSeconds === 0
+        ? t('revokeRecoveryCode')
+        : undefined}
+      onTertiary={() => void submit('recovery-revoke')}
+      confirmVariant={visibleCode ? 'default' : 'destructive'}
       onConfirm={() => {
+        if (visibleCode) return;
         // AlertDialog.Action同步请求关闭；校验失败也应留在表单中。
         confirmingRef.current = true;
         void submit();
@@ -215,7 +258,7 @@ export function AccountSecurityDialog({ open, onOpenChange, beforeSubmit, api = 
           confirmingRef.current = false;
         });
       }}
-      content={
+      content={recoveryCodeContent || (
         <div className="space-y-4 text-left">
           <SegmentedControl
             value={intent}
@@ -230,20 +273,23 @@ export function AccountSecurityDialog({ open, onOpenChange, beforeSubmit, api = 
             options={[
               { value: 'password', label: t('changePassword') },
               { value: 'sessions', label: t('revokeSessions') },
+              ...(recoveryAvailable ? [{ value: 'recovery-issue' as const, label: t('recoveryCode') }] : []),
             ]}
             fullWidth
           />
           <p className="text-13 leading-relaxed text-[var(--text-secondary)]">
-            {t(intent === 'password' ? 'passwordEffect' : 'sessionsEffect')}
+            {t(effectLabel)}
           </p>
           {(error || uncertain || changed) && (
             <p role="alert" className="text-13 leading-relaxed text-[var(--error-fg)]">
               {changed
                 ? t('confirmedChange')
-                : t(`ipcError.${uncertain ? 'ACCOUNT_SECURITY_RESULT_UNKNOWN' : error}`, {
-                    ns: 'common',
-                    defaultValue: t('genericError'),
-                  })}
+                : error === 'ACCOUNT_SECURITY_RECOVERY_RESULT_UNKNOWN'
+                  ? t('recoveryUnknown')
+                  : t(`ipcError.${uncertain ? 'ACCOUNT_SECURITY_RESULT_UNKNOWN' : error}`, {
+                      ns: 'common',
+                      defaultValue: t('genericError'),
+                    })}
             </p>
           )}
           {waitSeconds > 0 && (
@@ -310,7 +356,7 @@ export function AccountSecurityDialog({ open, onOpenChange, beforeSubmit, api = 
             </>
           )}
         </div>
-      }
+      )}
     />
   );
 }

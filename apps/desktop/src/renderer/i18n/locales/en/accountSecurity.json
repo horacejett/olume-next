@@ -18,5 +18,12 @@
   "signedOut": "This account is signed out.",
   "retryAfter": "Wait {{seconds}} seconds before submitting again.",
   "genericError": "The account security operation could not be completed.",
-  "confirmedChange": "The server confirmed the change, but local sign-out is unfinished. Complete sign-out without sending the change again."
+  "confirmedChange": "The server confirmed the change, but local sign-out is unfinished. Complete sign-out without sending the change again.",
+  "recoveryCode": "Recovery code",
+  "issueRecoveryCode": "Generate recovery code",
+  "revokeRecoveryCode": "Revoke recovery code",
+  "recoveryEffect": "You can use a saved recovery code to reset a forgotten password. Generating a new code or revoking it invalidates the previous code.",
+  "recoveryCodeSave": "Save this code somewhere safe. It appears only once and can be used only once.",
+  "recoveryRevoked": "Recovery code revoked.",
+  "recoveryUnknown": "The result is unknown. The previous code may already be invalid. You can explicitly generate a new code to replace it."
 }

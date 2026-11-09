@@ -11,9 +11,11 @@ export function registerAccountSecurityIpc(
     assertTrusted(event);
     return service.prepare(event.sender.id);
   });
-  ipc.handle(ACCOUNT_SECURITY_IPC.submit, (event, input: unknown) => {
+  ipc.handle(ACCOUNT_SECURITY_IPC.submit, async (event, input: unknown) => {
     assertTrusted(event);
-    return service.submit(event.sender.id, input);
+    const result = await service.submit(event.sender.id, input);
+    if (typeof result === 'string') assertTrusted(event);
+    return result;
   });
   ipc.handle(ACCOUNT_SECURITY_IPC.cancel, (event) => {
     assertTrusted(event);

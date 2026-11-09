@@ -19,10 +19,12 @@ void mountPage({
               ? 'changed'
               : 'ready',
         retryAt: ctx.data.submitted && ctx.case === 'rate' ? Date.now() + 600_000 : undefined,
+        recoveryAvailable: ctx.case === 'recovery-code' ? true : undefined,
       }),
       submit: async (input: AccountSecurityInput) => {
         ctx.data.submitted = Number(ctx.data.submitted ?? 0) + 1;
         ctx.data.intent = input.intent;
+        if (ctx.case === 'recovery-code') return 'SYNTHETIC_'.padEnd(43, 'R');
         if (ctx.case === 'unknown')
           throw createIpcError('ACCOUNT_SECURITY_RESULT_UNKNOWN', '合成未知结果');
         if (ctx.case === 'changed')

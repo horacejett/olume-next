@@ -18,5 +18,12 @@
   "signedOut": "此帳戶已登出",
   "retryAfter": "請等待 {{seconds}} 秒後再送出",
   "genericError": "無法完成帳戶安全操作",
-  "confirmedChange": "伺服器已確認操作，但本機登出尚未完成。請完成登出，不要再次提交操作。"
+  "confirmedChange": "伺服器已確認操作，但本機登出尚未完成。請完成登出，不要再次提交操作。",
+  "recoveryCode": "復原碼",
+  "issueRecoveryCode": "產生復原碼",
+  "revokeRecoveryCode": "撤銷復原碼",
+  "recoveryEffect": "忘記密碼時，可使用已儲存的復原碼重設密碼。產生新碼或撤銷都會讓舊碼失效。",
+  "recoveryCodeSave": "請妥善保管。這組復原碼只會顯示一次，也只能使用一次。",
+  "recoveryRevoked": "已撤銷復原碼。",
+  "recoveryUnknown": "結果尚未確認，舊復原碼可能已失效。你可以主動產生新碼來取代它。"
 }
