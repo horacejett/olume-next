@@ -3701,12 +3701,9 @@ function applyPageZoomLevel(mainWindow: BrowserWindow, nextFactor: number): numb
   return zoomFactor;
 }
 
-// ── Custom URL scheme (cindy://... + 历史 xdt-maker://...) ───────────────
-// 必须在 app.whenReady() 之前注册:
-//   - registerDeepLinkProtocol() 调 setAsDefaultProtocolClient (Windows/Linux
-//     写注册表 / .desktop entry; macOS 走 Info.plist, 此调用是兜底)
-//   - app.on('open-url') 是 macOS-only 事件, 冷启动时也会在 ready 之前 fire,
-//     提前 attach 才能接住
+// ── Custom URL scheme (olume-next://...) ────────────────────────────
+// registerDeepLinkProtocol() 仅为打包版注册 OS 协议。macOS 冷启动的 open-url
+// 事件可在 app.whenReady() 之前触发，开发版也提前挂接以接收显式投递的事件。
 watchCindyVersionStartupResult();
 if (!isCindyPersonalRuntime()) registerDeepLinkProtocol();
 app.on('open-url', (event, url) => {

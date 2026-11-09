@@ -1,13 +1,12 @@
 /**
- * deepLink — cindy:// (+ 历史 xdt-maker://) custom URL scheme + folder-context-menu handoff
+ * deepLink — olume-next:// custom URL scheme + folder-context-menu handoff
  * ---------------------------------------------------------------------------
- * URL 形态(scheme 单点在 shared/deepLinkSchemes.ts:生成一律主 scheme cindy://,
- * 解析主 + 历史 scheme 都认——存量消息里的 xdt-maker:// 老链接不能死):
- *   cindy://chat-invite/<token>            —— 打开群邀请，自动预览后由用户确认加入;
+ * URL 形态(scheme 单点在 shared/deepLinkSchemes.ts):
+ *   olume-next://chat-invite/<token>        —— 打开群邀请，自动预览后由用户确认加入;
  *                                             口令残缺时只回报「链接无效」,不带链接内容
- *   cindy://session/<sessionId>             —— sessionId 直接是 string id
- *   cindy://project/<urlencoded-workingDir> —— workingDir 全路径 URL-encoded
- *   cindy://settings/providers[?connect=<providerId>] —— 打开设置「模型供应商」页,
+ *   olume-next://session/<sessionId>        —— sessionId 直接是 string id
+ *   olume-next://project/<urlencoded-workingDir> —— workingDir 全路径 URL-encoded
+ *   olume-next://settings/providers[?connect=<providerId>] —— 打开设置「模型供应商」页,
  *     可选 connect 直达指定内置渠道或预设的接入流程(白名单校验,见 parseDeepLink)
  *
  * 命令行参数形态 (右键菜单 / 命令行):
@@ -24,8 +23,7 @@
  * 跨平台行为:
  *   - macOS LaunchServices: 注册靠 Info.plist 的 CFBundleURLTypes (打包时由
  *     electron-packager 写入,见 forge.config.ts packagerConfig.protocols)
- *   - Windows / Linux: 运行时对每个 scheme(cindy / xdt-maker)各调一次
- *     app.setAsDefaultProtocolClient 写注册表 / .desktop entry
+ *   - Windows / Linux: 打包版运行时调 app.setAsDefaultProtocolClient 注册独立 scheme
  *
  * Pending 缓存 + pull-on-mount:
  *   - 冷启动期间 mainWindow 还没 ready / renderer 还没挂 listener → 进 pendingDeepLink
@@ -36,9 +34,8 @@
  *     不会因为登录流程跳过而丢失"点击右键打开"这个意图。
  *
  * dev 模式说明:
- *   setAsDefaultProtocolClient 可把 scheme 临时注册到 Electron 解释器,因此能在 dev
- *   实例运行期间验证系统 URL 唤起;但协议归属受最后注册的正式版 / dev 实例影响,
- *   发布前仍需用 packaged build 做最终跨平台验证。
+ *   未打包实例跳过 OS 协议注册，避免退出后仍将正式链接交给临时 checkout 的 Electron。
+ *   URL / argv 接收和解析仍可测试。系统唤起用 packaged build 验证。
  */
 
 import { app, BrowserWindow, type IpcMainInvokeEvent } from 'electron';
@@ -59,7 +56,7 @@ const log = createLogger('deepLink');
 
 /** 主 scheme(生成 / OS 注册首选)。历史消费点保留此导出名。 */
 export const DEEP_LINK_PROTOCOL = DEEP_LINK_PRIMARY_SCHEME;
-/** 生成侧前缀(cindy://)。解析侧不要用它做 startsWith——走 matchDeepLinkPrefix。 */
+/** 生成侧前缀(olume-next://)。解析侧统一走 matchDeepLinkPrefix。 */
 const URL_PREFIX = DEEP_LINK_URL_PREFIX;
 
 /** Windows 右键菜单 / 命令行入口的 flag。值是绝对路径,argv 透传不编解码。 */
@@ -622,28 +619,15 @@ function isWindowsSlashSwitch(value: string): boolean {
 }
 
 /**
- * 把当前 packaged / unpackaged 状态下的 client 注册给 OS。主 + 历史 scheme
- * 逐个注册(Windows/Linux 运行时写注册表 / .desktop;macOS 以 Info.plist 的
- * CFBundleURLTypes 双注册为准,此调用是兜底,同样遍历保持行为一致)。
- * - packaged:直接 setAsDefaultProtocolClient(scheme) 即可
- * - dev:需要带 execPath + argv 让系统知道怎么把链接路由回当前 Electron 解释器
- *
- * 必须在 app.whenReady 之前调用一次(Electron 文档要求)。重复调用幂等。
+ * 仅为 packaged client 注册 OLUME 独立 scheme。未打包实例即使没有 process.defaultApp
+ * 也跳过系统关联。Windows/Linux 走运行时注册，macOS 在打包时还声明 CFBundleURLTypes。
+ * 由 bootstrap-electron 启动时调用，open-url listener 另行尽早挂载以接住冷启动事件。
  */
 export function registerDeepLinkProtocol(): void {
+  if (!app.isPackaged) return;
+
   for (const scheme of DEEP_LINK_SCHEMES) {
-    let registered: boolean;
-    if (process.defaultApp) {
-      // dev:用 Electron 解释器跑 main 入口
-      if (process.argv.length >= 2) {
-        registered = app.setAsDefaultProtocolClient(scheme, process.execPath, [path.resolve(process.argv[1])]);
-      } else {
-        registered = app.setAsDefaultProtocolClient(scheme);
-      }
-    } else {
-      // packaged:直接调,OS 用 app bundle 路径
-      registered = app.setAsDefaultProtocolClient(scheme);
-    }
+    const registered = app.setAsDefaultProtocolClient(scheme);
     if (registered) void registerWindowsDeepLinkName(scheme);
   }
 }
