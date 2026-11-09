@@ -1,6 +1,7 @@
 import { z } from "zod";
-import type { LoginIdentity, PasswordCredential, ServiceState } from "./contracts.ts";
+import { ACCOUNT_STATE_VERSION, type LoginIdentity, type PasswordCredential, type ServiceState } from "./contracts.ts";
 import { membershipSchema } from "@cindy/auth-client";
+import { supportsRecovery } from "./account-status.ts";
 
 // V1 历史合同保持原样，新版本只追加独立 schema。
 export const legacyStateSchema = z.object({
@@ -158,7 +159,7 @@ function validatePasswordLogins(
 }
 
 // V5 的停用语义必须显式存在；旧 loader 因版本拒绝，不能丢字段后恢复账户权限。
-export const stateSchema = z.object({
+export const legacyStateSchemaV5 = z.object({
   ...legacyStateSchemaV4.shape,
   version: z.literal(5),
   accounts: z.record(z.string().uuid(), legacyStateSchemaV4.shape.accounts.valueType.extend({
@@ -167,4 +168,19 @@ export const stateSchema = z.object({
   })),
 }).superRefine(validateReferences).superRefine(validateLoginIdentities).superRefine(validatePasswordLogins);
 
-export const storedStateSchema = z.union([legacyStateSchema, legacyStateSchemaV2, legacyStateSchemaV3, legacyStateSchemaV4, stateSchema]);
+// V6 隔离恢复凭据，旧二进制不能剥离字段后继续写入。
+export const stateSchema = z.object({
+  ...legacyStateSchemaV5.shape,
+  version: z.literal(ACCOUNT_STATE_VERSION),
+  accounts: z.record(z.string().uuid(), legacyStateSchemaV5.shape.accounts.valueType.extend({
+    recoveryCodeHash: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
+  }).superRefine((account, context) => {
+    if (account.recoveryCodeHash !== undefined && !supportsRecovery(account))
+      context.addIssue({ code: "custom", message: "恢复码仅支持活跃的纯本地个人密码账户" });
+  })),
+}).superRefine(validateReferences).superRefine(validateLoginIdentities).superRefine(validatePasswordLogins);
+
+export const storedStateSchema = z.union([
+  legacyStateSchema, legacyStateSchemaV2, legacyStateSchemaV3, legacyStateSchemaV4,
+  legacyStateSchemaV5, stateSchema,
+]);

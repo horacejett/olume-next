@@ -89,8 +89,8 @@ describe("空库离线初始化与明确禁用网关", () => {
     const encrypted = readFileSync(f.stateFile);
     expect(encrypted.toString()).not.toContain(credentials.password);
     const state = unsealState(encrypted, f.config.storageKey);
-    expect(state.version).toBe(5);
-    if (state.version !== 5) throw new Error("合成版本错误");
+    expect(state.version).toBe(6);
+    if (state.version !== 6) throw new Error("合成版本错误");
     const ownerId = Object.keys(state.accounts)[0];
     expect(state.accounts[ownerId]).toMatchObject({ loginIdentities: [], passwordCredential: { login: "first.local", algorithm: "scrypt-v1" } });
     expect(state.bindings).toEqual({});
@@ -161,7 +161,7 @@ describe("空库离线初始化与明确禁用网关", () => {
     expect(existsSync(f.stateFile)).toBe(false);
   });
 
-  it("持久空 V5 可初始化；接入或再次禁用网关不改变本地身份和旧绑定", async () => {
+  it("持久空 V6 可初始化；接入或再次禁用网关不改变本地身份和旧绑定", async () => {
     const f = fixture();
     mkdirSync(f.config.dataDirectory);
     writeFileSync(f.stateFile, sealState(emptyState(), f.config.storageKey));

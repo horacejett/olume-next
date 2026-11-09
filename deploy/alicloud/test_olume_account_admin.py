@@ -45,8 +45,8 @@ if kind == 'systemctl':
     print('\\n'.join(key+'='+value for key,value in state.items()))
     raise SystemExit(0)
 if operation == 'preflight':
-    result = {'operation':'preflight','status':'checked','stateCheck':'checked','schemaVersion':5,'migrationRequired':False,'blockingIssues':[],'region':'cn'}
-    if mode == 'v4': result.update(schemaVersion=4,migrationRequired=True)
+    result = {'operation':'preflight','status':'checked','stateCheck':'checked','schemaVersion':6,'migrationRequired':False,'blockingIssues':[],'region':'cn'}
+    if mode == 'v5': result.update(schemaVersion=5,migrationRequired=True)
     if mode == 'blocked': result.update(status='blocked',stateCheck='skipped',blockingIssues=['SYNTHETIC'])
     if mode == 'lock-race': (root / 'var/lib/olume-cloud/data/service.lock').write_text('SYNTHETIC lock')
     print(json.dumps(result))
@@ -100,7 +100,7 @@ class AdminTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
         self.cloud = self.root / 'cloud'
-        self.release = self.cloud / 'releases' / 'synthetic-v5'
+        self.release = self.cloud / 'releases' / 'synthetic-v6'
         (self.release / 'apps/account-service/src').mkdir(parents=True)
         self.entry = self.release / 'operations.mjs'
         self.entry.write_text('import "./apps/account-service/src/operations-cli.mjs";\n')
@@ -236,9 +236,9 @@ class AdminTests(unittest.TestCase):
                     self.execute(command)
         self.assertEqual(self.traces(), [])
 
-    def test_key_commands_require_stopped_v5_and_preserve_racing_lock(self):
+    def test_key_commands_require_stopped_v6_and_preserve_racing_lock(self):
         for command in admin.KEY_OPERATIONS:
-            for mode in ('active', 'activating', 'failed', 'unit-unknown', 'unit-fail', 'v4', 'blocked'):
+            for mode in ('active', 'activating', 'failed', 'unit-unknown', 'unit-fail', 'v5', 'blocked'):
                 self.mode.write_text(mode)
                 with self.assertRaises(admin.AccountAdminError):
                     self.execute(command)
@@ -369,10 +369,10 @@ class AdminTests(unittest.TestCase):
         self.assertEqual((self.data / 'service.lock').read_text(), 'SYNTHETIC lock')
         self.assertEqual([trace['args'][1] for trace in self.traces() if trace['kind'] == 'node'], ['preflight'])
 
-    def test_v4_or_blocked_preflight_is_not_a_migration_permission(self):
-        for mode in ('v4', 'blocked'):
+    def test_v5_or_blocked_preflight_is_not_a_migration_permission(self):
+        for mode in ('v5', 'blocked'):
             self.mode.write_text(mode)
-            with self.assertRaisesRegex(admin.AccountAdminError, 'V5_PREFLIGHT_REQUIRED'):
+            with self.assertRaisesRegex(admin.AccountAdminError, 'V6_PREFLIGHT_REQUIRED'):
                 self.execute()
         self.assertTrue(all(trace['args'][1] == 'preflight' for trace in self.traces() if trace['kind'] == 'node'))
 
@@ -460,8 +460,8 @@ class AdminTests(unittest.TestCase):
                 os.kill(trace['pid'], 0)
 
     @unittest.skipUnless(REAL_NODE, '真实 CLI 验证需要既有 Node 22；不自动安装依赖')
-    def test_built_v5_cli_executes_four_commands_and_keeps_lock_failure_closed(self):
-        # 这里只模拟主机安装/停机检查；调用真实 Node、发布器、V5 CLI 与加密存储。
+    def test_built_v6_cli_executes_four_commands_and_keeps_lock_failure_closed(self):
+        # 这里只模拟主机安装/停机检查；调用真实 Node、发布器、V6 CLI 与加密存储。
         repository = SCRIPT.resolve().parents[2]
         release = self.root / 'real-release'
         if REAL_CLOUD_RELEASE:

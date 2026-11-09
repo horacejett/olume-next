@@ -108,14 +108,14 @@ describe('密码候选经原宿主、PKCE、真实HTTP/WS和加密文件验收',
     const f = await fixture();
     await f.app.runtime.close();
     const before = await f.readState();
-    if (before.version !== 5) throw new Error('合成状态必须是V5');
+    if (before.version !== 6) throw new Error('合成状态必须是V6');
     const accountId = Object.keys(before.accounts).find(id => before.accounts[id]!.passwordCredential?.login === 'alice.local')!;
     const snapshot = path.join(f.root, 'before-disable.enc');
     runOperation(['backup', snapshot], f.env);
     for (const operation of ['account-disable', 'account-enable'])
       await runAccountLifecycleOperation([operation, f.configFile], Readable.from([JSON.stringify({ accountId })]));
     const current = await f.readState();
-    if (current.version !== 5) throw new Error('合成状态必须是V5');
+    if (current.version !== 6) throw new Error('合成状态必须是V6');
     expect(current.accounts[accountId]!.statusChangedAt).toBeGreaterThan(before.accounts[accountId]!.statusChangedAt);
     expect(() => runOperation(['restore', snapshot], f.env)).toThrow('RESTORE_WOULD_WEAKEN_ACCOUNT_STATUS');
     expect(await f.readState()).toEqual(current);
@@ -213,7 +213,7 @@ describe('密码候选经原宿主、PKCE、真实HTTP/WS和加密文件验收',
     const fresh = await f.app.login('alice.local', newPassword, 'new-desktop');
     expect(fresh.tokens.membership.id).toBe(desktop.tokens.membership.id);
     const after = await f.readState();
-    expect(after.version).toBe(5);
+    expect(after.version).toBe(6);
     expect(Object.keys(after.accounts)).toEqual(Object.keys(before.accounts));
     expect(JSON.stringify(after)).not.toContain(newPassword);
     await f.app.runtime.close();

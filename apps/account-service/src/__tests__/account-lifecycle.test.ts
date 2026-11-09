@@ -42,7 +42,7 @@ function fixture() {
   const stateFile = path.join(config.dataDirectory, "state.enc");
   const read = () => {
     const state = unsealState(fs.readFileSync(stateFile), config.storageKey);
-    if (state.version !== 5) throw new Error("合成版本错误");
+    if (state.version !== 6) throw new Error("合成版本错误");
     return state;
   };
   const run = (command: string, value: unknown) => runAccountLifecycleOperation([command, configFile], input(value));

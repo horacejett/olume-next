@@ -155,7 +155,7 @@ describe("离线部署预检", () => {
     const stateFile = path.join(f.directory, "state.enc");
     const bytes = sealState(emptyState(), Buffer.from(f.env.OLUME_ACCOUNT_STORAGE_KEY, "hex"));
     writeFileSync(stateFile, bytes);
-    expect(runOperation(["preflight", candidate], {})).toMatchObject({ status: "checked", schemaVersion: 5 });
+    expect(runOperation(["preflight", candidate], {})).toMatchObject({ status: "checked", schemaVersion: 6 });
     expect(readFileSync(stateFile)).toEqual(bytes);
     writeFileSync(path.join(f.directory, "service.lock"), "synthetic");
     expect(() => runOperation(["preflight", candidate], {})).toThrow();

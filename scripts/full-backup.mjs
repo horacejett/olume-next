@@ -292,7 +292,7 @@ async function accountOperation(release, args, env) {
   });
   const result = record(JSON.parse(stdout));
   requireValue(result.status === 'ok', 'ACCOUNT_VALIDATION_FAILED');
-  if (args[0] === 'check') requireValue(result.schemaVersion === 5 && !result.migrationRequired, 'ACCOUNT_SCHEMA_UNSUPPORTED');
+  if (args[0] === 'check') requireValue(result.schemaVersion === 6 && !result.migrationRequired, 'ACCOUNT_SCHEMA_UNSUPPORTED');
   return result;
 }
 /** @param {Buffer} bytes @param {string} data @param {Record<string, string>} configurationFiles */

@@ -40,7 +40,7 @@ async function setup() {
   const run = (command: string, accountId: string) => runAccountLifecycleOperation([command, configFile], Readable.from([JSON.stringify({ accountId })]));
   const read = () => {
     const state = unsealState(fs.readFileSync(stateFile), config.storageKey);
-    if (state.version !== 5) throw new Error("合成版本错误");
+    if (state.version !== 6) throw new Error("合成版本错误");
     return state;
   };
   function open() {
@@ -74,7 +74,7 @@ async function setup() {
   return { directory, env, configFile, config, stateFile, accountId, otherId, run, read, open };
 }
 
-describe("V5 持久停用与明确恢复", () => {
+describe("V6 持久停用与明确恢复", () => {
   it("停用在重启后阻断全部身份入口，恢复保留原密码但不复活任何旧会话", async () => {
     const f = await setup();
     const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("禁止网络"));

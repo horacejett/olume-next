@@ -4,7 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import { readPreflightConfig } from "./preflight.ts";
 import { createPasswordCredential } from "./passwords.ts";
-import { ServiceError } from "./contracts.ts";
+import { ACCOUNT_STATE_VERSION, ServiceError } from "./contracts.ts";
 import { emptyState, prepareState } from "./state-migration.ts";
 import { stateSchema } from "./state-schema.ts";
 import { lockDirectory, sealState, unsealState, writeAtomic } from "./store.ts";
@@ -39,7 +39,7 @@ export async function runBootstrapOperation(args: string[], stdin: AsyncIterable
   try {
     const file = path.join(config.dataDirectory, "state.enc");
     const original = existsSync(file) ? unsealState(readFileSync(file), config.storageKey) : emptyState();
-    if (original.version !== 5)
+    if (original.version !== ACCOUNT_STATE_VERSION)
       throw new ServiceError("BOOTSTRAP_REQUIRES_CURRENT_EMPTY_STATE", 409);
     if (Object.keys(original.accounts).length || Object.keys(original.sessions).length || Object.keys(original.bindings).length)
       throw new ServiceError("BOOTSTRAP_REQUIRES_EMPTY_STATE", 409);
@@ -56,7 +56,7 @@ export async function runBootstrapOperation(args: string[], stdin: AsyncIterable
         displayName: input.displayName, email: null, orgId: null, orgName: null,
       },
     };
-    // 复用 V5 加密和原子持久化；全部校验成功前不写状态或迁移旧库。
+    // 复用当前格式加密和原子持久化；全部校验成功前不写状态或迁移旧库。
     writeAtomic(file, sealState(stateSchema.parse(state), config.storageKey));
     return { operation: "bootstrap-account", status: "ok", region: config.region, localAccountCreated: true };
   } finally {

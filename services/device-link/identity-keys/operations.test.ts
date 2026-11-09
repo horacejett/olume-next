@@ -35,7 +35,7 @@ function fixture() {
   openFileStore(config.dataDirectory, config.storageKey, config).close();
   return { config, file };
 }
-it("Given 离线V5数据，When 初始化/重跑/轮换，Then key稳定、显式轮换且账户和配置逐字节不变", async () => {
+it("Given 离线V6数据，When 初始化/重跑/轮换，Then key稳定、显式轮换且账户和配置逐字节不变", async () => {
   const f = fixture(),
     stateFile = path.join(f.config.dataDirectory, "state.enc");
   const before = readFileSync(stateFile),
