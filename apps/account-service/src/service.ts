@@ -7,6 +7,7 @@ import {
   ServiceError,
   type GatewayAdapter,
   type GatewayDeployment,
+  type GatewayMode,
   type Region,
   type StateStore,
 } from "./contracts.ts";
@@ -102,6 +103,7 @@ export function createAccountService(options: {
   publicUrl: string;
   region: Region;
   deployment?: GatewayDeployment;
+  gatewayMode?: GatewayMode;
   now?: () => number;
   identityCards?: IdentityCardIssuer;
   connectionTokens?: ConnectionTokens;
@@ -110,6 +112,7 @@ export function createAccountService(options: {
   const origin = new URL(options.publicUrl).origin;
   const sessions = createSessions({ ...options, issuer: origin });
   const accountSecurity = createAccountSecurity({ ...options, issuer: origin });
+  const identityOnly = options.gatewayMode === "identity-only";
   const pending = new Map<string, Authorization>();
   const codes = new Map<string, AuthorizationCode>();
   const limits = new Map<string, { count: number; until: number }>();
@@ -141,7 +144,9 @@ export function createAccountService(options: {
       device_id: auth.deviceId, client_type: auth.clientType, client_state: auth.state,
       code_challenge_method: "S256", code_challenge: auth.challenge, redirect_uri: auth.redirectUri,
     }).toString() : undefined;
-    const content = loginPage(id, auth.csrf, error, restartUrl, { gatewayConfigured: !!options.deployment });
+    const content = loginPage(id, auth.csrf, error, restartUrl, {
+      gatewayConfigured: !!options.deployment, modelGatewayAvailable: !identityOnly,
+    });
     return new Response(content, {
       status,
       headers: {
@@ -387,6 +392,7 @@ export function createAccountService(options: {
       }
     }
     if (path.startsWith("/gateway/")) {
+      if (identityOnly) throw new ServiceError("GATEWAY_NOT_CONFIGURED", 503);
       const key = request.headers.has("authorization")
         ? bearer(request)
         : (request.headers.get("x-api-key") ?? "");
@@ -399,6 +405,13 @@ export function createAccountService(options: {
       );
     }
     const { account, session, expiresAt } = await sessions.authenticate(bearer(request));
+    if (identityOnly) {
+      if (route === "GET /api/olume/gateway-binding")
+        return json({ deploymentId: null, binding: null, configured: false });
+      if (path.startsWith("/api/model-access/") || path === "/api/olume/usage" ||
+          route === "POST /api/olume/gateway-binding")
+        throw new ServiceError("GATEWAY_NOT_CONFIGURED", 503);
+    }
     if (route === "POST /api/auth/connections/token") {
       // 只有宿主显式提供真实组织授权源和独立签名器时才可启用。
       if (!options.connectionTokens) throw new ServiceError("CONNECTION_AUTHORITY_UNAVAILABLE", 503);

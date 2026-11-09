@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CindyAuthClient, tokenPairSchema } from "@cindy/auth-client";
 import type { ListModelsResponseV5 } from "@cindy/model-providers";
 import { createAccountHttpServer } from "../http-server.ts";
+import type { GatewayMode } from "../contracts.ts";
 import { createNewApiAdapter } from "../new-api.ts";
 import { createAccountService } from "../service.ts";
 import { digest } from "../sessions.ts";
@@ -228,15 +229,16 @@ async function setup() {
   const publicUrl = await listen(service);
   httpOptions.publicUrl = publicUrl;
   const store = createStateStore();
-  const handle = createAccountService({
-    deployment: { id: "gateway-one", url: "https://gateway.example.invalid" },
-    publicUrl,
-    region: "cn",
-    signingKey: new Uint8Array(32).fill(11),
-    store,
-    gateway: createNewApiAdapter({ tokenNamespace: "olume-next", baseUrl: gatewayUrl, region: "cn", catalog }),
+  const buildHandle = (gatewayMode: GatewayMode) => createAccountService({
+    deployment: { id: "gateway-one", url: gatewayUrl },
+    publicUrl, region: "cn", signingKey: new Uint8Array(32).fill(11), store, gatewayMode,
+    gateway: createNewApiAdapter({
+      tokenNamespace: "olume-next", baseUrl: gatewayUrl, region: "cn",
+      identityOnly: gatewayMode === "identity-only", catalog,
+    }),
     now: () => time,
   });
+  let handle = buildHandle("new-api");
   const client = (deviceId: string) => new CindyAuthClient({
     baseUrl: publicUrl,
     region: "cn",
@@ -330,6 +332,7 @@ async function setup() {
     bind,
     blockTokenManagement: () => { tokenManagementBlocked = true; },
     omitLoginCookie: () => { loginCookieMissing = true; },
+    setGatewayMode: (gatewayMode: GatewayMode) => { handle = buildHandle(gatewayMode); },
     offline: () => { gatewayOffline = true; },
     patchProfile,
     users,
@@ -659,6 +662,34 @@ describe("账户服务真实 HTTP 离线闭环", () => {
 describe("独立密码的真实 HTTP 候选", () => {
   const password = "SYNTHETIC independent password 2026";
   const enrollment = { method: "enroll", login: "alice.local", newPassword: password, confirmPassword: password };
+
+  it("仅身份验证模式保留既有会话和模型绑定，关闭全部模型入口且不发网关请求", async () => {
+    const app = await setup();
+    const bound = await app.login();
+    const before = app.store.read();
+    const requests = app.managementRequests.length;
+    app.setGatewayMode("identity-only");
+    expect((await bound.auth.getMe(bound.tokens.accessToken)).membership).toEqual(bound.tokens.membership);
+    const binding = await app.req("/api/olume/gateway-binding", bound.tokens.accessToken);
+    expect(await binding.json()).toEqual({ deploymentId: null, binding: null, configured: false });
+    for (const path of ["/api/model-access/credentials", "/api/model-access/models?schemaVersion=5", "/api/olume/usage"])
+      await expectError(await app.req(path, bound.tokens.accessToken), 503, "GATEWAY_NOT_CONFIGURED");
+    await expectError(await app.req("/api/model-access/credentials/rotate", bound.tokens.accessToken, {}), 503, "GATEWAY_NOT_CONFIGURED");
+    await expectError(await app.bind(bound.tokens.accessToken, "alice", null), 503, "GATEWAY_NOT_CONFIGURED");
+    await expectError(await app.infer(bound.credentials.apiKey), 503, "GATEWAY_NOT_CONFIGURED");
+    expect(app.managementRequests).toHaveLength(requests);
+    expect(app.calls()).toBe(0);
+    expect(app.store.read()).toEqual(before);
+
+    const enrolled = await app.finishBrowser(await app.browserSubmit("bob", "identity-only", { ...enrollment, login: "bob.local" }));
+    expect(enrolled.tokens.membership.id).not.toBe(bound.tokens.membership.id);
+    expect(app.managementRequests.slice(requests)).toEqual([{ path: "/api/user/login", method: "POST" }]);
+    expect(app.store.read().bindings).toEqual(before.bindings);
+    app.setGatewayMode("new-api");
+    const available = await app.req("/api/model-access/credentials", bound.tokens.accessToken);
+    expect(available.status).toBe(200);
+    expect(await available.json()).toEqual(bound.credentials);
+  });
 
   it("完整 RC21 身份响应无管理 Cookie 时，身份登录成功但模型绑定拒绝", async () => {
     const app = await setup();

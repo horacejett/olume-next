@@ -16,6 +16,7 @@ async function main(): Promise<void> {
     pushConfigurationFile: process.env.OLUME_PUSH_CONFIG_FILE,
     gateway: createNewApiAdapter({
       baseUrl: config.gatewayUrl,
+      identityOnly: config.gatewayMode === 'identity-only',
       region: config.region,
       tokenNamespace: config.tokenNamespace,
       catalog: config.catalog,

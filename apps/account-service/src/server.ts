@@ -13,6 +13,7 @@ async function main(): Promise<void> {
   );
   const gateway = createNewApiAdapter({
     baseUrl: config.gatewayUrl,
+    identityOnly: config.gatewayMode === "identity-only",
     region: config.region,
     tokenNamespace: config.tokenNamespace,
     catalog: config.catalog,

@@ -58,11 +58,20 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     env.OLUME_ACCOUNT_PUBLIC_URL,
     "OLUME_ACCOUNT_PUBLIC_URL",
   );
-  const gatewayMode = z.enum(["new-api", "disabled"]).parse(env.OLUME_GATEWAY_MODE ?? "new-api");
+  const gatewayMode = z.enum(["new-api", "disabled", "identity-only"]).parse(env.OLUME_GATEWAY_MODE ?? "new-api");
+  const region = z.enum(["cn", "global"]).parse(env.OLUME_ACCOUNT_REGION);
   if (gatewayMode === "disabled" && [env.OLUME_GATEWAY_URL, env.OLUME_GATEWAY_DEPLOYMENT_ID,
       env.OLUME_ACCOUNT_MIGRATE_V1_FROM, env.OLUME_MODEL_CATALOG_FILE].some(Boolean))
     throw new Error("网关禁用时须移除网关地址、部署 ID、V1 迁移来源与模型目录配置");
   const gatewayUrl = gatewayMode === "disabled" ? undefined : serviceUrl(env.OLUME_GATEWAY_URL, "OLUME_GATEWAY_URL");
+  if (gatewayMode === "identity-only") {
+    if (env.OLUME_MODEL_CATALOG_FILE !== undefined)
+      throw new Error("仅身份验证模式不接受模型目录配置");
+    const source = new URL(gatewayUrl!);
+    const expected = region === "cn" ? "https://api.olume.cn" : "https://api.olume.ai";
+    if (source.origin !== expected && !["127.0.0.1", "[::1]", "localhost"].includes(source.hostname))
+      throw new Error("仅身份验证模式须明确使用当前区域的旧站地址，仅本机联调允许回环地址");
+  }
   const deployment = gatewayUrl === undefined ? undefined : deploymentSchema.parse({
     id: env.OLUME_GATEWAY_DEPLOYMENT_ID,
     url: gatewayUrl,
@@ -83,7 +92,6 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     "OLUME_ACCOUNT_STORAGE_KEY",
   );
   if (signingKey.equals(storageKey)) throw new Error("签名和存储密钥必须不同");
-  const region = z.enum(["cn", "global"]).parse(env.OLUME_ACCOUNT_REGION);
   const dataDirectory = privateDirectory(
     env.OLUME_ACCOUNT_DATA_DIR ??
       path.join(os.homedir(), ".olume-account-service", region),

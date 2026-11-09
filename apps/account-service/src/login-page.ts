@@ -13,7 +13,7 @@ export function loginPage(
   csrf: string,
   error: string,
   restartUrl?: string | null,
-  options = { gatewayConfigured: true },
+  options: { gatewayConfigured: boolean; modelGatewayAvailable?: boolean } = { gatewayConfigured: true },
 ): string {
   const fields = (method: string) =>
     `<input type="hidden" name="authorization" value="${escape(id)}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="method" value="${method}">`;
@@ -21,7 +21,7 @@ export function loginPage(
     `<label for="${prefix}-username">${label}</label><input id="${prefix}-username" name="username" autocomplete="username" maxlength="128" required><label for="${prefix}-password">密码</label><input id="${prefix}-password" name="password" type="password" autocomplete="current-password" maxlength="1024" required>`;
   const passwordForm = `<p>使用 OLUME 登录名和独立密码登录。</p><form method="post" action="/api/auth/account/submit">${fields("password")}${credentials("local", "OLUME 登录名")}<button type="submit">使用 OLUME 密码登录</button></form>`;
   const forms = options.gatewayConfigured ? `
-    <p>已有通道账户可继续登录。登录完成后可在桌面设置中单独连接模型通道。</p><form method="post" action="/api/auth/account/submit">${fields("gateway")}${credentials("gateway", "通道账户")}<button type="submit">使用通道账户登录</button></form>
+    <p>已有通道账户可继续登录。${options.modelGatewayAvailable === false ? "" : "登录完成后可在桌面设置中单独连接模型通道。"}</p><form method="post" action="/api/auth/account/submit">${fields("gateway")}${credentials("gateway", "通道账户")}<button type="submit">使用通道账户登录</button></form>
     <details${error ? " open" : ""}><summary>使用独立 OLUME 密码登录</summary>${passwordForm}</details>
     <details${error ? " open" : ""}><summary>验证通道账户并设置独立密码</summary><p>首次或再次验证原登录通道账户后，可为同一 OLUME 身份设置登录名和新密码。设置成功会退出已有设备会话，并在当前设备重新登录。</p>
     <form method="post" action="/api/auth/account/submit">${fields("enroll")}${credentials("enroll", "原登录通道账户")}

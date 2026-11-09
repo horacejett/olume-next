@@ -32,16 +32,16 @@ const modelSchema = z.object({
 /** New API 管理协议的唯一边界；换网关版本只替换此实现和合同测试。 */
 export function createNewApiAdapter(options: {
   baseUrl?: string;
+  identityOnly?: boolean;
   region: Region;
   tokenNamespace: string;
   fetch?: typeof fetch;
   catalog?: ListModelsResponseV5;
 }): GatewayAdapter {
   // readConfig 仅在显式 disabled 时省略地址；禁用适配器不持有 transport 或访问网络。
-  if (options.baseUrl === undefined) {
-    const unavailable = async (): Promise<never> => { throw new ServiceError("GATEWAY_NOT_CONFIGURED", 503); };
-    return { authenticateIdentity: unavailable, login: unavailable, models: unavailable, usage: unavailable, infer: unavailable };
-  }
+  const unavailable = async (): Promise<never> => { throw new ServiceError("GATEWAY_NOT_CONFIGURED", 503); };
+  const disabledModelAccess = { login: unavailable, models: unavailable, usage: unavailable, infer: unavailable };
+  if (options.baseUrl === undefined) return { authenticateIdentity: unavailable, ...disabledModelAccess };
   const base = options.baseUrl.replace(/\/+$/, "");
   if (!/^olume-[a-zA-Z0-9-]{1,24}$/.test(options.tokenNamespace))
     throw new Error("产品令牌命名空间无效");
@@ -209,13 +209,16 @@ export function createNewApiAdapter(options: {
     return { user: user.data, responseHeaders: response.headers };
   }
 
+  async function authenticateIdentity(username: string, password: string, signal?: AbortSignal) {
+    const { user } = await authenticate(username, password, signal);
+    // 固定身份来源沿已核验的 RC21 成功响应，完整启用状态足以作为身份凭据。
+    if (user.status !== 1) throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+    return { id: user.id, displayName: user.display_name || user.username };
+  }
+
+  if (options.identityOnly) return { authenticateIdentity, ...disabledModelAccess };
   return {
-    async authenticateIdentity(username, password, signal) {
-      const { user } = await authenticate(username, password, signal);
-      // 固定身份来源沿已核验的 RC21 成功响应，完整启用状态足以作为身份凭据。
-      if (user.status !== 1) throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
-      return { id: user.id, displayName: user.display_name || user.username };
-    },
+    authenticateIdentity,
     async login(username, password, signal) {
       const { user, responseHeaders } = await authenticate(username, password, signal);
       const cookie = responseHeaders.getSetCookie()
