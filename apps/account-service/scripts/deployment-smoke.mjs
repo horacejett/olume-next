@@ -24,6 +24,10 @@ const releaseArgument = process.argv.indexOf("--release");
 const suppliedRelease = releaseArgument < 0 ? undefined : process.argv[releaseArgument + 1];
 if (releaseArgument >= 0 && (!suppliedRelease || !path.isAbsolute(suppliedRelease)))
   throw new Error("--release 必须指向已构建产物的绝对目录");
+const previousReleaseArgument = process.argv.indexOf("--from-release");
+const previousRelease = previousReleaseArgument < 0 ? undefined : process.argv[previousReleaseArgument + 1];
+if (previousReleaseArgument >= 0 && (!cloud || !suppliedRelease || !previousRelease || !path.isAbsolute(previousRelease)))
+  throw new Error("--from-release 需要 --cloud 和两个绝对发布目录");
 
 // 合成演练只允许回环 HTTP；每次请求设上限，挂起流不会让失败清理永久等待。
 const fetch = (url, init = {}) => {
@@ -44,6 +48,7 @@ const temporary = await mkdtemp(path.join(cloud && process.platform !== "win32" 
 const isolatedHome = path.join(temporary, "home");
 await mkdir(isolatedHome);
 const release = suppliedRelease ?? path.join(temporary, "release");
+let runningRelease = previousRelease ?? release;
 const children = new Set();
 const sockets = new Set();
 const logs = [];
@@ -127,6 +132,15 @@ function launch(file, env, args = [], input) {
   });
   return { child, exited, output: () => output };
 }
+async function verifyRelease(directory) {
+  const manifest = JSON.parse(await readFile(path.join(directory, "release.json"), "utf8"));
+  assert.equal(manifest.name, cloud ? "olume-cloud" : "@olume/account-service");
+  for (const [file, hash] of Object.entries(manifest.files)) {
+    assert.equal(createHash("sha256").update(await readFile(path.join(directory, file))).digest("hex"), hash);
+  }
+  await assert.rejects(access(path.join(directory, "node_modules")));
+  return manifest;
+}
 try {
   if (!suppliedRelease) {
     const { buildRelease } = await import("./build-release.mjs");
@@ -134,19 +148,13 @@ try {
     await assert.rejects(() => buildRelease(release)); // 已有产物不覆盖。
   }
   step = "manifest";
-  const manifest = JSON.parse(
-    await readFile(path.join(release, "release.json"), "utf8"),
-  );
-  assert.equal(manifest.name, cloud ? "olume-cloud" : "@olume/account-service");
-  for (const [file, hash] of Object.entries(manifest.files)) {
-    assert.equal(
-      createHash("sha256")
-        .update(await readFile(path.join(release, file)))
-        .digest("hex"),
-      hash,
-    );
+  const manifest = await verifyRelease(release);
+  const previousManifest = previousRelease ? await verifyRelease(previousRelease) : null;
+  if (previousManifest) {
+    assert.equal(previousManifest.sourceDirty, false);
+    assert.equal(manifest.sourceDirty, false);
+    assert.notEqual(previousManifest.sourceCommit, manifest.sourceCommit);
   }
-  await assert.rejects(access(path.join(release, "node_modules")));
   let tokenName;
   let closedStream = Promise.resolve();
   let hold = false;
@@ -267,21 +275,22 @@ try {
   }
 
   const configuration = path.join(temporary, "candidate.env");
-  await writeFile(
-    configuration,
-    Object.entries(env)
+  const writeConfiguration = (filename, environment) => writeFile(
+    filename,
+    Object.entries(environment)
       .filter(([key]) => key.startsWith("OLUME_"))
       .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
       .join("\n"),
     { mode: 0o600 },
   );
+  await writeConfiguration(configuration, env);
   const cli = async (args, configurationEnv = env) =>
     bounded(
-      launch(path.join(release, "operations.mjs"), configurationEnv, args)
+      launch(path.join(runningRelease, "operations.mjs"), configurationEnv, args)
         .exited,
     );
   const lifecycle = async (operation, input, configFile = configuration) => {
-    const result = await bounded(launch(path.join(release, "operations.mjs"), env,
+    const result = await bounded(launch(path.join(runningRelease, "operations.mjs"), env,
       [operation, configFile], JSON.stringify(input)).exited);
     assert.equal(result.code, 0);
     const report = JSON.parse(result.stdout);
@@ -296,7 +305,7 @@ try {
   assert.equal(preflight.code, 0);
   assert.equal(JSON.parse(preflight.output).status, "checked");
   async function start(configurationEnv = env) {
-    const running = launch(path.join(release, "start.mjs"), configurationEnv);
+    const running = launch(path.join(runningRelease, "start.mjs"), configurationEnv);
     await bounded(
       (async () => {
         while (!running.output().includes("已启动")) {
@@ -421,12 +430,12 @@ try {
   step = "start-lock";
   let running = await start();
   const conflict = await bounded(
-    launch(path.join(release, "start.mjs"), env).exited,
+    launch(path.join(runningRelease, "start.mjs"), env).exited,
   );
   assert.equal(conflict.code, 1);
   const occupiedDirectory = path.join(temporary, "occupied-port-state");
   const occupied = await bounded(
-    launch(path.join(release, "start.mjs"), {
+    launch(path.join(runningRelease, "start.mjs"), {
       ...env,
       OLUME_ACCOUNT_DATA_DIR: occupiedDirectory,
     }).exited,
@@ -718,30 +727,56 @@ try {
     const savedSecurity = await prepareAccountSecurityRecovery({ request, login, secrets });
     step = "plugin-market-release-entry";
     const marketOwner = await login("password", independentPassword);
-    await verifyBrokerAdmission(request, marketOwner.accessToken);
-    await verifySpeechAdmission(request, marketOwner.accessToken);
     const savedMarket = await preparePluginMarketRecovery({ fetch, request, origin,
-      token: marketOwner.accessToken, dataDir: path.join(data, "plugin-market"), releaseDir: release, secrets });
-    step = "skillhub-release-entry";
-    const savedSkills = await prepareSkillHubRecovery({ fetch, request, origin, token: marketOwner.accessToken,
-      dataDir: path.join(data, "skillhub"), releaseDir: release, secrets });
-    await stop(running);
-    step = "full-cold-backup-restore";
+      token: marketOwner.accessToken, dataDir: path.join(data, "plugin-market"), releaseDir: runningRelease, secrets });
     const key = randomBytes(32).toString("hex");
     secrets.push(key);
     const keyFile = path.join(temporary, "cold-backup.key");
     await writeFile(keyFile, key, { mode: 0o600 });
-    const probe = randomBytes(1024);
-    await writeFile(path.join(data, "cold-probe.bin"), probe, { mode: 0o600 });
-    const archive = path.join(temporary, "cold-backup");
-    const target = path.join(temporary, "cold-restored");
     const fullBackup = async (args) => {
-      const result = await bounded(launch(path.join(release, "full-backup.mjs"), env, args).exited);
+      const result = await bounded(launch(path.join(runningRelease, "full-backup.mjs"), env, args).exited);
       assert.equal(result.code, 0);
       const report = JSON.parse(result.stdout);
       assert.equal(report.status, "ok");
       return report;
     };
+    if (previousManifest) {
+      step = "before-upgrade-cold-backup";
+      const priorProfile = await request("/v1/me", marketOwner.accessToken);
+      assert.equal(priorProfile.status, 200);
+      assert.equal((await priorProfile.json()).capabilities.groupCancelPlanning, undefined);
+      await stop(running);
+      const priorConfig = path.join(temporary, "before-upgrade.env");
+      const priorEnvironment = { ...env };
+      delete priorEnvironment.OLUME_OAUTH_BROKER_CONFIG_FILE;
+      delete priorEnvironment.OLUME_SPEECH_CONFIG_FILE;
+      await writeConfiguration(priorConfig, priorEnvironment);
+      const archive = path.join(temporary, "before-upgrade-cold-backup");
+      await fullBackup(["create", "--release", runningRelease, "--config", priorConfig,
+        "--key-file", keyFile, "--output", archive]);
+      await fullBackup(["verify", "--backup", archive, "--key-file", keyFile]);
+      step = "upgrade-same-state";
+      runningRelease = release;
+      running = await start();
+      assert.equal((await request("/api/me", marketOwner.accessToken)).status, 200);
+      assert.equal((await request("/api/me", secondaryTokens.accessToken)).status, 401);
+      const profile = await request("/v1/me", marketOwner.accessToken);
+      assert.equal(profile.status, 200);
+      assert.equal((await profile.json()).capabilities.groupCancelPlanning, 1);
+      await verifyPluginMarketRecovery({ saved: savedMarket, fetch, request, origin,
+        token: marketOwner.accessToken, secrets });
+    }
+    await verifyBrokerAdmission(request, marketOwner.accessToken);
+    await verifySpeechAdmission(request, marketOwner.accessToken);
+    step = "skillhub-release-entry";
+    const savedSkills = await prepareSkillHubRecovery({ fetch, request, origin, token: marketOwner.accessToken,
+      dataDir: path.join(data, "skillhub"), releaseDir: release, secrets });
+    await stop(running);
+    step = "full-cold-backup-restore";
+    const probe = randomBytes(1024);
+    await writeFile(path.join(data, "cold-probe.bin"), probe, { mode: 0o600 });
+    const archive = path.join(temporary, "cold-backup");
+    const target = path.join(temporary, "cold-restored");
     await fullBackup(["create", "--release", release, "--config", configuration,
       "--key-file", keyFile, "--output", archive]);
     await fullBackup(["verify", "--backup", archive, "--key-file", keyFile]);
@@ -852,6 +887,7 @@ try {
       version: manifest.version,
       sourceCommit: manifest.sourceCommit,
       sourceDirty: manifest.sourceDirty,
+      ...(previousManifest ? { fromVersion: previousManifest.version, fromSourceCommit: previousManifest.sourceCommit } : {}),
       checks: [
         "standalone-bundle",
         "preflight",
@@ -866,6 +902,7 @@ try {
         "backup-restore",
         "active-shutdown",
         "redaction",
+        ...(previousManifest ? ["before-upgrade-cold-backup", "same-state-upgrade-account-market-and-group-cancellation-capability"] : []),
         ...(cloud ? ["plugin-market-upload-review-list-download-and-cold-recovery", "oauth-broker-config-and-admission-after-cold-recovery", "skillhub-publish-review-download-and-cold-recovery", "speech-config-admission-and-cold-recovery"] : []),
         ...(cloud ? ["cloud-identity", "public-registry-v6-and-v5", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "group-member-profile-and-avatar-recovery", "group-ownership-external-bot-and-cold-recovery", "shared-plan-authority-and-cold-recovery", "account-password-session-and-cold-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
       ],
