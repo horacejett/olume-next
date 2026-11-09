@@ -8,7 +8,7 @@
 
 维护者确认国内 `api.olume.cn`、国际 `api.olume.ai` 的既有账户继续作为各自区域的首次身份来源。旧仓 `26227bf6` 由主进程直接调用 `/api/user/login`，并以对应站点的设备令牌调用 `/v1/models`。两站的公开 `/api/status` 在 2026-11-10 均报告 `v1.0.0-rc.21`。新版两个区域保持独立 issuer、数据和固定部署标识。以部署标识和已验证的用户 ID 定位同一身份，同名或同数字 ID 不触发跨区域合并。 [国内公开状态](https://api.olume.cn/api/status) · [国际公开状态](https://api.olume.ai/api/status)
 
-新客户端只登录独立 OLUME 服务。首次使用旧账户需要原站完成身份校验。之后由 OLUME 保存账号、独立密码和会话，已经设置 OLUME 密码的用户可在上游不可用时登录，既有会话也由 OLUME 续期。首次验证与模型令牌开通目前仍耦合，夜间候选将其拆开。模型连接仍显式绑定对应站点的原账户，模型目录由用户实际 `/v1/models` 与已核实的模型元数据求交集。New API 认证或模型合同变化由服务端适配器处理。
+新客户端只登录独立 OLUME 服务。首次使用旧账户需要原站完成身份校验。之后由 OLUME 保存账号、独立密码和会话，已经设置 OLUME 密码的用户可在上游不可用时登录，既有会话也由 OLUME 续期。云 0.1.32 已将首次验证和模型令牌开通分开，支持一次验证后直接设置独立密码。可先用 `identity-only` 联调旧账户，随后启用模型网关。模型连接显式绑定对应站点的原账户，模型目录由用户实际 `/v1/models` 与已核实的模型元数据求交集。New API 合同变化由服务端适配器处理。 [云源码与验收](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/upstream-parity/account-login-model-separation-2026-11-10.md)
 
 桌面沿用原有系统浏览器授权、PKCE、loopback 回调、JWT 续期和 safeStorage 链路，仅新增 `account` 登录方式。账户服务的 `/api/auth/providers` 下发此能力，普通社会化/企业 SSO 状态机继续保留。客户端不保存 New API Cookie，不调用其账户管理 API，也不接收网关原始 Key。
 
@@ -16,7 +16,7 @@
 
 固定登录来源不随模型连接换绑改变，不接受 bearer 或新模型账户代替本次原身份验证。设置密码与撤销已有设备会话原子提交，重复设置拒绝覆盖。密码使用异步 scrypt 哈希与随机盐，每进程最多两个并发计算；来源/账户限流及可恢复 HTML 错误保留，页面不回填秘密。完整实现、参数、边界及源码映射见 [独立登录实施记录](iterations/account-independent-login.md)。
 
-`apps/account-service/src/new-api.ts` 封装 New API 管理协议，`gateway-errors.ts` 统一转换网关错误。暂按现有通道合同支持登录、用户资料、产品专属 token 的查询/创建/Key 提取、模型列表、配额与推理。它没有管理员密钥，也不接收任意代理地址。首次登录可能在该用户的网关账号内创建一个由账户服务 public URL（issuer）与网关 deployment ID 共同派生的 `olume-<namespace>-...` 名称的令牌；当前自动测试全部使用假网关，未实际创建生产令牌。
+`apps/account-service/src/new-api.ts` 封装 New API 普通用户协议，`gateway-errors.ts` 统一转换网关错误。云 0.1.32 的旧账号首次登录只调用身份验证，显式绑定模型后才在对应网关查询或创建产品专属令牌。令牌名由账户服务 issuer 与网关部署 ID 共同派生。当前自动测试使用假网关；真实站点本轮仅核验公开状态。
 
 ## 已实现的 HTTP 合同
 
@@ -48,7 +48,7 @@
 
 现有旧版仍在线。新版服务的部署与状态迁移仅针对自身独立目录，不能修改旧版账户库、撤销旧网关令牌或切换生产路由。共用网关的登录、令牌创建、额度和容量影响须独立核验，具体见 [新旧并行约定](COEXISTENCE.md)。
 
-独立身份、网关绑定及离线运维的历史合同见 [第二批实施记录](iterations/account-identity.md)，当前状态为 **V4**，可读取本服务自有 V1/V2/V3 密文，迁移前保存对应版本的原始密文备份。新身份使用 UUID；保留 membership/passportId，按固定 deployment 与 gateway user ID 定位，不按用户名合并。V2 没有历史认证来源，只能冻结现存映射，升级前须确认映射可信，不能恢复过去被替换的归属。旧二进制拒绝新格式；降级需恢复升级前密文并接受之后变更丢失。恢复会撤销快照会话，避免复活旧凭据。这不是旧 OLume 生产账户库迁移。
+独立身份、网关绑定及离线运维的早期合同记录于 V4 实施阶段。云26、31和32 使用 V5，恢复码 V6 仍为独立候选。新身份使用 UUID，保留 membership 和 passportId，按固定 deployment 和 gateway user ID 定位。V2 需要核验既有身份映射。迁移前保存当前格式的加密快照并验证恢复，明确记录切换后的账号、撤销和业务变更。旧 OLume 生产账户库另行维护。 [历史身份记录](iterations/account-identity.md) · [当前云状态](HANDOVER.md)
 
 ## 存储与运行约束
 
