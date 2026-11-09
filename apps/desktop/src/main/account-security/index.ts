@@ -30,6 +30,21 @@ export function initAccountSecurity(): void {
   const service = createAccountSecurityService({
     session,
     fetch: (url, init) => net.fetch(url, init),
+    async readRecoveryAvailability({ baseUrl, token }) {
+      const response = await net.fetch(`${baseUrl.replace(/\/$/, '')}/api/me`, {
+        redirect: 'error',
+        credentials: 'omit',
+        cache: 'no-store',
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(3_000),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        return false;
+      }
+      const profile = await response.json() as { olumeAccountRecovery?: unknown } | null;
+      return profile?.olumeAccountRecovery === true;
+    },
     async signOut(expected) {
       const active = session();
       if (active.owner !== expected.owner || active.baseUrl !== expected.baseUrl)

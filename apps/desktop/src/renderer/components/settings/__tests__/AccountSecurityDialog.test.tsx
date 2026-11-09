@@ -38,10 +38,11 @@ function api() {
     signOut: vi.fn<AccountSecurityApi['signOut']>(async () => {}),
   };
 }
-function setup() {
+function setup(view = prepared) {
   const bridge = api(),
     close = vi.fn(),
     beforeSubmit = vi.fn(async () => true);
+  bridge.prepare.mockResolvedValue(view);
   const props = { open: true, api: bridge, onOpenChange: close, beforeSubmit };
   return { bridge, close, beforeSubmit, props, ...render(<AccountSecurityDialog {...props} />) };
 }
@@ -62,6 +63,54 @@ beforeEach(async () => {
 afterEach(cleanup);
 
 describe('账户安全真实桌面表单', () => {
+  it('老云未声明支持时保留原密码操作并隐藏恢复码入口', async () => {
+    setup();
+    await fill();
+    expect(screen.queryByRole('radio', { name: t('recoveryCode') })).toBeNull();
+  });
+
+  // 恢复码是一次性响应，关闭或换号时必须清空显示过明文的输入节点。
+  it.each(['close', 'owner change'] as const)('恢复码仅显示一次并在 %s 时清空', async (action) => {
+    const h = setup({ ...prepared, recoveryAvailable: true });
+    const issued = 'R'.repeat(43);
+    h.bridge.submit.mockResolvedValueOnce(issued);
+    fireEvent.click(await screen.findByRole('radio', { name: t('recoveryCode') }));
+    fireEvent.change(screen.getByLabelText(t('currentPassword')), { target: { value: oldPassword } });
+    fireEvent.click(screen.getByRole('button', { name: t('issueRecoveryCode') }));
+    const code = (await screen.findByLabelText(t('recoveryCode'))) as HTMLInputElement;
+    expect(code.value).toBe(issued);
+    expect(h.bridge.submit).toHaveBeenCalledWith({
+      viewId: prepared.viewId, intent: 'recovery-issue', currentPassword: oldPassword,
+    });
+    expect(h.beforeSubmit).not.toHaveBeenCalled();
+    expect(h.bridge.signOut).not.toHaveBeenCalled();
+    if (action === 'close') {
+      fireEvent.click(screen.getByRole('button', { name: t('close') }));
+    } else {
+      auth.dataOwnerGeneration++;
+      h.rerender(<AccountSecurityDialog {...h.props} />);
+    }
+    await waitFor(() => expect(code.value).toBe(''));
+    expect(code.defaultValue).toBe('');
+    expect(screen.queryByDisplayValue(issued)).toBeNull();
+    expect(h.close).toHaveBeenCalledWith(false);
+  });
+
+  it('撤销结果未知时说明恢复码状态，保留登录且不重试', async () => {
+    const h = setup({ ...prepared, recoveryAvailable: true });
+    h.bridge.submit.mockRejectedValueOnce(createIpcError('ACCOUNT_SECURITY_RECOVERY_RESULT_UNKNOWN', 'synthetic failure'));
+    fireEvent.click(await screen.findByRole('radio', { name: t('recoveryCode') }));
+    fireEvent.change(screen.getByLabelText(t('currentPassword')), { target: { value: oldPassword } });
+    fireEvent.click(screen.getByRole('button', { name: t('revokeRecoveryCode') }));
+    expect(await screen.findByText(t('recoveryUnknown'))).toBeTruthy();
+    expect(h.bridge.submit).toHaveBeenCalledTimes(1);
+    expect(h.bridge.submit).toHaveBeenCalledWith({
+      viewId: prepared.viewId, intent: 'recovery-revoke', currentPassword: oldPassword,
+    });
+    expect(h.bridge.signOut).not.toHaveBeenCalled();
+    expect(h.close).not.toHaveBeenCalled();
+  });
+
   it.each(['zh-CN', 'zh-TW', 'en', 'ja', 'ko'])(
     '%s提交立即清空密码，连续点击只发送一次，确认结果后关闭',
     async (locale) => {

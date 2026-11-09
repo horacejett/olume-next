@@ -11,7 +11,8 @@ export function createAccountSecurityBridge(
   return {
     prepare: () => invoke(ACCOUNT_SECURITY_IPC.prepare) as Promise<AccountSecurityView>,
     submit: async (input) => {
-      await invoke(ACCOUNT_SECURITY_IPC.submit, input);
+      const result = await invoke(ACCOUNT_SECURITY_IPC.submit, input);
+      if (input.intent === 'recovery-issue' && typeof result === 'string') return result;
     },
     cancel: async () => {
       await invoke(ACCOUNT_SECURITY_IPC.cancel);

@@ -71,7 +71,12 @@ beforeEach(() => {
   runtime.pending = false;
   runtime.passive = false;
   runtime.endpoint.mockImplementation(() => runtime.baseUrl);
-  runtime.fetch.mockResolvedValue(Response.json({ status: 'ok', reauthenticationRequired: true }));
+  runtime.trusted.mockReset();
+  runtime.fetch.mockImplementation(async (url: string) =>
+    url.endsWith('/api/me')
+      ? Response.json({})
+      : Response.json({ status: 'ok', reauthenticationRequired: true }),
+  );
   runtime.logout.mockResolvedValue(undefined);
   initAccountSecurity();
 });
@@ -140,7 +145,83 @@ describe('账户安全Main认证与原退出边界', () => {
     runtime.listener();
     finish(Response.json({ status: 'ok', reauthenticationRequired: true }));
     await rejected;
-    expect(runtime.fetch.mock.calls[0]![1].signal.aborted).toBe(true);
+    expect(runtime.fetch.mock.calls.find(([url]) => url.endsWith('/sessions/revoke'))?.[1].signal.aborted).toBe(true);
+    expect(runtime.logout).not.toHaveBeenCalled();
+  });
+
+  // 恢复码走真实 Main IPC / preload。旧云或字符串 true 均不得接收当前密码。
+  it.each([{}, { olumeAccountRecovery: 'true' }])('未明确声明可用时不会发送恢复码写请求', async (profile) => {
+    runtime.fetch.mockResolvedValueOnce(Response.json(profile));
+    const api = bridge();
+    const view = await api.prepare();
+    expect(view.recoveryAvailable).toBeUndefined();
+    await expect(api.submit({ viewId: view.viewId, intent: 'recovery-issue', currentPassword: 'SYNTHETIC' }))
+      .rejects.toMatchObject({ code: 'ACCOUNT_SECURITY_UNAVAILABLE' });
+    expect(runtime.fetch.mock.calls.map(([url]) => url)).toEqual(['https://account.test.invalid/api/me']);
+  });
+
+  it('仅在一次成功响应返回明文，撤销不退出当前账号', async () => {
+    const recoveryCode = 'R'.repeat(43);
+    runtime.fetch.mockImplementation(async (url: string, init: RequestInit) => {
+      if (url.endsWith('/api/me')) return Response.json({ olumeAccountRecovery: true });
+      return Response.json(init.method === 'PUT' ? { status: 'ok', recoveryCode } : { status: 'ok' });
+    });
+    const api = bridge();
+    const first = await api.prepare();
+    expect(first.recoveryAvailable).toBe(true);
+    const input = { viewId: first.viewId, intent: 'recovery-issue' as const, currentPassword: 'SYNTHETIC' };
+    expect(await api.submit(input)).toBe(recoveryCode);
+    await expect(api.submit(input)).rejects.toMatchObject({ code: 'AUTH_FLOW_SUPERSEDED' });
+    const second = await api.prepare();
+    expect(second).not.toHaveProperty('recoveryCode');
+    expect(await api.submit({ ...input, viewId: second.viewId, intent: 'recovery-revoke' })).toBeUndefined();
+    expect(runtime.fetch.mock.calls.filter(([url]) => url.endsWith('/recovery-code')).map(([url, init]) => ({
+      url,
+      method: init.method,
+      body: JSON.parse(init.body),
+    }))).toEqual(['PUT', 'DELETE'].map(method => ({
+      url: 'https://account.test.invalid/api/olume/account/recovery-code', method, body: { currentPassword: 'SYNTHETIC' },
+    })));
+    expect(runtime.logout).not.toHaveBeenCalled();
+  });
+
+  it('迟到的能力声明不能授权新账户', async () => {
+    let finish!: (response: Response) => void;
+    runtime.fetch.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const preparing = bridge().prepare();
+    const rejected = expect(preparing).rejects.toMatchObject({ code: 'AUTH_FLOW_SUPERSEDED' });
+    runtime.owner = 'cn:bob:2';
+    runtime.listener();
+    finish(Response.json({ olumeAccountRecovery: true }));
+    await rejected;
+    expect((await bridge().prepare()).recoveryAvailable).toBeUndefined();
+  });
+
+  it('关闭后的迟到签发结果不向窗口返回明文', async () => {
+    runtime.fetch.mockResolvedValueOnce(Response.json({ olumeAccountRecovery: true }));
+    const api = bridge();
+    const view = await api.prepare();
+    let finish!: (response: Response) => void;
+    runtime.fetch.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const running = api.submit({ viewId: view.viewId, intent: 'recovery-issue', currentPassword: 'SYNTHETIC' });
+    const rejected = expect(running).rejects.toMatchObject({ code: 'ACCOUNT_SECURITY_RECOVERY_RESULT_UNKNOWN' });
+    await api.cancel();
+    finish(Response.json({ status: 'ok', recoveryCode: 'R'.repeat(43) }));
+    await rejected;
+    expect(runtime.fetch).toHaveBeenCalledTimes(2);
+    expect(runtime.logout).not.toHaveBeenCalled();
+  });
+
+  it('签发期间窗口丧失信任时拒绝返回恢复码', async () => {
+    runtime.fetch.mockResolvedValueOnce(Response.json({ olumeAccountRecovery: true }));
+    const api = bridge();
+    const view = await api.prepare();
+    runtime.fetch.mockImplementationOnce(async () => {
+      runtime.trusted.mockImplementation(() => { throw new Error('synthetic navigation'); });
+      return Response.json({ status: 'ok', recoveryCode: 'R'.repeat(43) });
+    });
+    await expect(api.submit({ viewId: view.viewId, intent: 'recovery-issue', currentPassword: 'SYNTHETIC' }))
+      .rejects.toThrow('synthetic navigation');
     expect(runtime.logout).not.toHaveBeenCalled();
   });
 });

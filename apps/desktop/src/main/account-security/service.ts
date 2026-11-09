@@ -11,6 +11,7 @@ export interface AccountSecuritySession {
 }
 interface Dependencies {
   session(): AccountSecuritySession;
+  readRecoveryAvailability?(session: AccountSecuritySession): Promise<boolean>;
   fetch(url: string, init: RequestInit): Promise<Response>;
   signOut(session: AccountSecuritySession): Promise<void>;
   timeoutMs?: number;
@@ -18,6 +19,7 @@ interface Dependencies {
 interface PreparedView {
   id: string;
   session: AccountSecuritySession;
+  recoveryAvailable?: true;
 }
 interface Operation extends PreparedView {
   caller: number;
@@ -33,10 +35,23 @@ const inputSchema = z.discriminatedUnion('intent', [
     .object({ ...fields, intent: z.literal('password'), newPassword: z.string().min(1).max(1024) })
     .strict(),
   z.object({ ...fields, intent: z.literal('sessions') }).strict(),
+  z.object({ ...fields, intent: z.literal('recovery-issue') }).strict(),
+  z.object({ ...fields, intent: z.literal('recovery-revoke') }).strict(),
 ]);
 const confirmationSchema = z
   .object({ status: z.literal('ok'), reauthenticationRequired: z.literal(true) })
   .strict();
+const recoveryCodeSchema = z.object({
+  status: z.literal('ok'),
+  recoveryCode: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+}).strict();
+const recoveryRevokedSchema = z.object({ status: z.literal('ok') }).strict();
+const writeTargets = {
+  password: { method: 'POST', route: 'password' },
+  sessions: { method: 'POST', route: 'sessions/revoke' },
+  'recovery-issue': { method: 'PUT', route: 'recovery-code' },
+  'recovery-revoke': { method: 'DELETE', route: 'recovery-code' },
+} as const;
 
 /** 本机固定动作，无自动重放；密码只在本次调用和请求正文中短暂存在。 */
 export function createAccountSecurityService(deps: Dependencies) {
@@ -79,16 +94,16 @@ export function createAccountSecurityService(deps: Dependencies) {
       if (prepared.session.owner === view.session.owner) views.delete(caller);
     }
   }
-  async function request(op: Operation, input: z.infer<typeof inputSchema>): Promise<void> {
+  async function request(op: Operation, input: z.infer<typeof inputSchema>): Promise<string | void> {
     const body =
       input.intent === 'password'
         ? { currentPassword: input.currentPassword, newPassword: input.newPassword }
         : { currentPassword: input.currentPassword };
-    const route = input.intent === 'password' ? 'password' : 'sessions/revoke';
+    const { method, route } = writeTargets[input.intent];
     const response = await deps.fetch(
       `${op.session.baseUrl.replace(/\/$/, '')}/api/olume/account/${route}`,
       {
-        method: 'POST',
+        method,
         redirect: 'error',
         credentials: 'omit',
         cache: 'no-store',
@@ -127,7 +142,13 @@ export function createAccountSecurityService(deps: Dependencies) {
     if (op.controller.signal.aborted)
       throwIpcError('ACCOUNT_SECURITY_RESULT_UNKNOWN', '请求已发出，结果尚未确认');
     if (response.ok) {
-      if (!confirmationSchema.safeParse(raw).success)
+      if (input.intent === 'recovery-issue') {
+        const code = recoveryCodeSchema.safeParse(raw);
+        if (code.success) return code.data.recoveryCode;
+        throwIpcError('ACCOUNT_SECURITY_RESULT_UNKNOWN', '服务端未返回可确认的恢复码');
+      }
+      const confirmation = input.intent === 'recovery-revoke' ? recoveryRevokedSchema : confirmationSchema;
+      if (!confirmation.safeParse(raw).success)
         throwIpcError('ACCOUNT_SECURITY_RESULT_UNKNOWN', '服务端未返回可确认的结果');
       return;
     }
@@ -150,14 +171,26 @@ export function createAccountSecurityService(deps: Dependencies) {
   return {
     async prepare(caller: number): Promise<AccountSecurityView> {
       const session = deps.session();
-      const view = { id: randomUUID(), session };
+      const view: PreparedView = { id: randomUUID(), session };
       views.set(caller, view);
-      return { viewId: view.id, ...(outcomes.get(session.owner) ?? { outcome: 'ready' }) };
+      if (deps.readRecoveryAvailability) {
+        const available = await deps.readRecoveryAvailability(session).catch(() => false);
+        viewFor(caller, view.id);
+        if (available === true) view.recoveryAvailable = true;
+      }
+      return {
+        viewId: view.id,
+        ...(outcomes.get(session.owner) ?? { outcome: 'ready' }),
+        ...(view.recoveryAvailable ? { recoveryAvailable: true } : {}),
+      };
     },
-    async submit(caller: number, raw: unknown): Promise<void> {
+    async submit(caller: number, raw: unknown): Promise<string | void> {
       const parsed = inputSchema.safeParse(raw);
       if (!parsed.success) throwIpcError('INVALID_PARAMS', '账户安全输入无效');
       const view = viewFor(caller, parsed.data.viewId);
+      const recovery = parsed.data.intent === 'recovery-issue' || parsed.data.intent === 'recovery-revoke';
+      if (recovery && !view.recoveryAvailable)
+        throwIpcError('ACCOUNT_SECURITY_UNAVAILABLE', '当前账户未启用恢复码');
       if (operation) throwIpcError('DEVICE_BUSY', '另一项账户安全操作正在进行');
       const previous = outcomes.get(view.session.owner);
       if (previous?.outcome === 'unknown')
@@ -176,12 +209,21 @@ export function createAccountSecurityService(deps: Dependencies) {
       views.delete(caller);
       const timer = setTimeout(() => op.controller.abort(), deps.timeoutMs ?? 20_000);
       try {
-        await request(op, parsed.data);
+        const result = await request(op, parsed.data);
+        if (recovery) {
+          // 请求解析与返回 IPC 之间也可能发生换号或关闭。
+          assertCurrent(op.session);
+          if (op.controller.signal.aborted)
+            throwIpcError('ACCOUNT_SECURITY_RESULT_UNKNOWN', '请求已发出，结果尚未确认');
+          return result;
+        }
         outcomes.set(op.session.owner, { outcome: 'changed' });
         await signOut(op);
       } catch (error) {
         const code = isIpcError(error) ? error.code : 'ACCOUNT_SECURITY_RESULT_UNKNOWN';
-        if (code === 'ACCOUNT_SECURITY_RESULT_UNKNOWN' || code === 'AUTH_FLOW_SUPERSEDED') {
+        if (recovery && code === 'ACCOUNT_SECURITY_RESULT_UNKNOWN')
+          throwIpcError('ACCOUNT_SECURITY_RECOVERY_RESULT_UNKNOWN', '恢复码操作结果尚未确认');
+        if (!recovery && (code === 'ACCOUNT_SECURITY_RESULT_UNKNOWN' || code === 'AUTH_FLOW_SUPERSEDED')) {
           if (outcomes.get(op.session.owner)?.outcome !== 'changed')
             outcomes.set(op.session.owner, { outcome: 'unknown' });
         }
