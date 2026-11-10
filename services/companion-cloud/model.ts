@@ -16,7 +16,7 @@ import {
   validateListBody,
 } from "./conversationList.ts";
 import { randomUUID } from "node:crypto";
-import type { CloudPrincipal } from "../cloud-contract.ts";
+import type { CloudAccountProfile, CloudPrincipal } from "../cloud-contract.ts";
 import {
   canonical,
   CloudError,
@@ -86,6 +86,7 @@ export interface Context {
   actorId?: string;
   approvedHomeDeviceId?: string;
   invitationAccountProof?: InvitationAccountProof;
+  inviteeProfile?: CloudAccountProfile;
 }
 interface AppendOptions {
   sourceId?: string;
@@ -232,6 +233,26 @@ export function createModel(
   ) {
     o.changes.push({ seq: String(++o.seq), scope, type, entityId, data });
     if (o.changes.length > 2000) o.changes.splice(0, o.changes.length - 2000);
+  }
+  function assertOwnProfile(p: CloudPrincipal, profile: CloudAccountProfile) {
+    requireValue(
+      profile.ownerId === p.ownerId && profile.region === p.region,
+      403,
+      "PROFILE_OWNER_MISMATCH",
+    );
+    text(profile.displayName, 160);
+    requireValue(
+      profile.avatarUrl === null ||
+        (typeof profile.avatarUrl === "string" && profile.avatarUrl.length <= 2048),
+    );
+  }
+  function updateHumanProfile(o: Owner, profile: CloudAccountProfile) {
+    if (o.human.name === profile.displayName && o.human.avatar === profile.avatarUrl)
+      return o.human;
+    o.human.name = profile.displayName;
+    o.human.avatar = profile.avatarUrl;
+    event(o, `actor:${o.human.id}`, "actor.changed", o.human.id, {});
+    return o.human;
   }
   function notice(
     o: Owner,
@@ -2091,6 +2112,10 @@ export function createModel(
           () => {
             const joined = joinInvitation(r, invite, a, ctx.principal);
             if (joined) {
+              if (ctx.inviteeProfile) {
+                assertOwnProfile(ctx.principal, ctx.inviteeProfile);
+                updateHumanProfile(caller, ctx.inviteeProfile);
+              }
               const proof =
                 a.id === o.human.id
                   ? undefined
@@ -2210,39 +2235,15 @@ export function createModel(
       }
       return avatars;
     },
-    refreshProfile(
-      ctx: Context,
-      profile: {
-        ownerId: string;
-        region: string;
-        displayName: string;
-        avatarUrl: string | null;
-      },
-    ) {
-      requireValue(
-        profile.ownerId === ctx.principal.ownerId &&
-          profile.region === ctx.principal.region,
-        403,
-        "PROFILE_OWNER_MISMATCH",
-      );
-      text(profile.displayName, 160);
-      requireValue(
-        profile.avatarUrl === null ||
-          (typeof profile.avatarUrl === "string" &&
-            profile.avatarUrl.length <= 2048),
-      );
+    refreshProfile(ctx: Context, profile: CloudAccountProfile) {
+      assertOwnProfile(ctx.principal, profile);
       const existing = store.read().owners[keyOf(ctx.principal)]?.human;
       if (
         existing?.name === profile.displayName &&
         existing.avatar === profile.avatarUrl
       )
         return { actor: existing };
-      return write(ctx, (o) => {
-        o.human.name = profile.displayName;
-        o.human.avatar = profile.avatarUrl;
-        event(o, `actor:${o.human.id}`, "actor.changed", o.human.id, {});
-        return { actor: o.human };
-      });
+      return write(ctx, (o) => ({ actor: updateHumanProfile(o, profile) }));
     },
     close: () => store.close(),
     listen(fn: () => void) {

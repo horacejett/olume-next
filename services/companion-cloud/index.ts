@@ -151,6 +151,8 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
       const body = ["POST", "PATCH"].includes(req.method ?? "")
         ? await jsonBody(req)
         : undefined;
+      const acceptingInvite =
+        url.pathname === "/v1/invite-links/accept" && req.method === "POST";
       let profile:
         | Awaited<
             ReturnType<NonNullable<CompanionCloudOptions["readAccountProfile"]>>
@@ -158,9 +160,8 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
         | undefined;
       if (
         (url.pathname === "/v1/profile/refresh" && req.method === "POST") ||
-        (url.pathname === "/v1/me" &&
-          req.method === "GET" &&
-          options.readAccountProfile)
+        (options.readAccountProfile &&
+          (acceptingInvite || (url.pathname === "/v1/me" && req.method === "GET")))
       ) {
         requireValue(
           options.readAccountProfile,
@@ -198,6 +199,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
         actorId: acting as string | undefined,
         approvedHomeDeviceId,
         invitationAccountProof: undefined,
+        inviteeProfile: acceptingInvite ? profile : undefined,
       };
       const invitationAccount = model.invitationAccount(
         ctx,
@@ -216,7 +218,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
           url.pathname,
         );
       let result: unknown;
-      if (profile) model.refreshProfile(ctx, profile);
+      if (profile && !acceptingInvite) model.refreshProfile(ctx, profile);
       if (profile && url.pathname === "/v1/profile/refresh")
         result = {
           actor: (

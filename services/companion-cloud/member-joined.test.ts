@@ -95,6 +95,56 @@ test("Given 真实入群 When 重放接受/换operationId/重启 Then 一次加�
   });
 });
 
+test("Given 访客尚未读取群资料 When 首次确认入群 Then 欢迎记录使用可信账户姓名", async () => {
+  const f = await guestFixture({
+    readAccountProfile: async (principal) => ({
+      ownerId: principal.ownerId,
+      region: principal.region,
+      displayName: principal.ownerId === "two" ? "合成访客" : "合成群主",
+      avatarUrl: null,
+    }),
+  });
+  const joined = (await history(f.h, f.room)).find((m) => m.origin === "system");
+  expect(joined).toMatchObject({
+    author: { kind: "human", name: "合成访客" },
+    content: [
+      {
+        fallback: "合成访客 加入了群聊",
+        data: { actorId: f.guest, displayName: "合成访客" },
+      },
+    ],
+  });
+  const execution = (await eventClaim(f.h, f.bot)).data.execution;
+  expect(execution).toMatchObject({
+    trigger: { type: "member.joined", displayName: "合成访客" },
+  });
+});
+
+test("Given 入群资料身份不匹配 When 重加入 Then 不提交成员、历史或操作回执", async () => {
+  let wrongOwner = false;
+  const f = await guestFixture({
+    readAccountProfile: async (principal) => ({
+      ownerId: wrongOwner ? "不属于该账号" : principal.ownerId,
+      region: principal.region,
+      displayName: "合成资料",
+      avatarUrl: null,
+    }),
+  });
+  expect((await leave(f)).status).toBe(200);
+  const operation = randomUUID();
+  wrongOwner = true;
+  expect(await accept(f.h, f.token, operation)).toMatchObject({
+    status: 403,
+    data: { error: { code: "PROFILE_OWNER_MISMATCH" } },
+  });
+  expect((await history(f.h, f.room)).filter((m) => m.origin === "system"))
+    .toHaveLength(1);
+  wrongOwner = false;
+  expect((await accept(f.h, f.token, operation)).status).toBe(200);
+  expect((await history(f.h, f.room)).filter((m) => m.origin === "system"))
+    .toHaveLength(2);
+});
+
 test("Given 欢迎排队在普通消息前 When 旧端领取后新端协商 Then 旧端正常聊天且新端事件仍保持原始源序号", async () => {
   const f = await guestFixture();
   const source = (await guestPost(f.h, f.room, f.bot)).data.id;
