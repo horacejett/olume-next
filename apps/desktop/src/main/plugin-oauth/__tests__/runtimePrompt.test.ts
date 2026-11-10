@@ -13,6 +13,10 @@ it('keeps the upstream Desktop system prompt unchanged by remote authorization',
   for (const [config, harnessPrompt] of cases) {
     expect(config.systemPrompt).toBe([hostPrompt, precedence, harnessPrompt]
       .map(section => section.trim()).filter(Boolean).join('\n\n'));
+    expect(config.systemPrompt).toMatch(/^You are OLUME\b/);
+    expect(config.systemPrompt).toContain('Assisted-by: OLUME (https://olume.cn)');
+    expect(config.systemPrompt).toContain('Load and follow every applicable OLUME Skill first.');
+    expect(config.systemPrompt).not.toMatch(/\bCindy\b/i);
     expect(config.systemPrompt).not.toContain('Plugin accounts and remote authorization');
   }
 });

@@ -50,12 +50,14 @@ describe('Bot Profile runtime prompt', () => {
 
   it('keeps the active profile marker separate from SOUL', () => {
     const context = buildBotProfileContextPrompt('Kitchen helper');
-    expect(context).toMatch(/^Active Cindy Bot profile: Kitchen helper\./);
+    expect(context).toMatch(/^Active OLUME Bot profile: Kitchen helper\./);
+    expect(buildBotProfileContextPrompt('  ')).toMatch(/^Active OLUME Bot profile: OLUME Bot\./);
+    expect(context).not.toMatch(/\bCindy\b/i);
     expect(context).toContain('current SOUL and user profile');
     expect(context).toContain('execution engines, not your personal identity');
     expect(context).toContain('context compaction, restarts, and model changes');
     expect(context).toContain('Use available host tools for model changes');
-    expect(context).toContain('Connecting a new model or signing in to a provider is managed in Cindy settings');
+    expect(context).toContain('Connecting a new model or signing in to a provider is managed in OLUME settings');
     expect(context).not.toContain('direct the user to the teammate’s model settings');
     expect(context).not.toContain('claim access to settings you cannot operate');
     expect(context).toContain('Do not present terminal-only slash commands');
@@ -68,6 +70,8 @@ describe('Bot Profile runtime prompt', () => {
     expect(prompt).toContain('`find_teammate_capabilities`');
     expect(prompt).toContain('`set_teammate_capability`');
     expect(prompt).toContain('installed-plugin gateway (`ghost_list`, `ghost_info`, `ghost_call`)');
+    expect(prompt).toContain('search the application’s own plugin marketplace');
+    expect(prompt).toContain('Tools and MCP connections follow the host by default');
     expect(prompt).toContain('New mounts take effect next turn in this same task');
     expect(prompt).toContain('`start_session_task`');
     expect(prompt).toContain('Prefer completing work in the current chat');

@@ -2,12 +2,13 @@ name: client-ci
 
 on:
   pull_request:
-  # merge queue 把 PR 与最新 main(及排在前面的 PR)合成临时分支,在上面重跑必需检查
+  # merge queue 把 PR 与目标分支(及排在前面的 PR)合成临时分支,在上面重跑必需检查
   # (verify / Windows unit tests),全绿才合入。没有这个触发,队列会一直等到超时再把 PR 移出。
   merge_group:
   push:
     branches:
       - main
+      - codex/olume-foundation
   workflow_dispatch:
 
 permissions:
@@ -58,7 +59,13 @@ jobs:
       # 纯文本扫描、秒级返回：逐用例重置模块、真实等待和普通单测读源码文本只允许
       # 比基线少（engineering-conventions.md §3.2 性能预算），在耗时步骤前快速失败。
       - name: Check unit test hygiene
-        run: pnpm check:test-hygiene
+        env:
+          TRUSTED_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            export GITHUB_BASE_REF="$TRUSTED_DEFAULT_BRANCH"
+          fi
+          pnpm check:test-hygiene
 
       # test:unit 的 runner 自测不能跟着 Vitest 分片重复执行；在检查 job 中跑一次，
       # Linux 单测分片只负责 workspace unit tier。
@@ -118,7 +125,7 @@ jobs:
 
       - name: Validate SQLite migrations
         env:
-          XDT_MIGRATION_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || 'origin/main' }}
+          XDT_MIGRATION_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || format('origin/{0}', github.event.repository.default_branch) }}
         run: pnpm --filter desktop db:validate
 
       - name: Run scheduler architecture guard

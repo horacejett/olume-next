@@ -316,6 +316,12 @@ function assertCompleteShardMatrix(job) {
 	assert.match(job, /^      fail-fast: false$/m);
 }
 
+test("client CI runs on pushes to the OLUME foundation branch", () => {
+	const push = workflowJob(readText(".github/workflows/ci.yml"), "push");
+	assert.ok(push, "client CI must run for push events");
+	assert.match(push, /^    branches:\r?\n(?:      - [^\r\n]+\r?\n)*      - codex\/olume-foundation$/m);
+});
+
 test("client CI keeps the complete sharded unit gate on Windows", () => {
 	const workflow = readText(".github/workflows/ci.yml");
 	const shards = workflowJob(workflow, "windows-unit-shards");
@@ -359,7 +365,10 @@ test("client CI runs Linux checks and complete unit shards in parallel behind st
 	);
 	// engineering-conventions.md §3.2 performance budget is only binding while CI
 	// blocks on the hygiene ratchet; without this step the baseline stops mattering.
-	assert.match(checks, /^      - name: Check unit test hygiene\r?\n        run: pnpm check:test-hygiene$/m);
+	assert.match(
+		checks,
+		/^      - name: Check unit test hygiene\r?\n(?: {8,}[^\r\n]*\r?\n)* {10}pnpm check:test-hygiene$/m,
+	);
 	assert.doesNotMatch(checks, /node scripts\/test-workspaces\.mjs --tier unit/);
 
 	const shards = workflowJob(workflow, "linux-unit-shards");

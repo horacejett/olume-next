@@ -7,6 +7,7 @@
  * user segment of the Bot's 分工 Session.
  */
 
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { untrustedJsonBlock } from '../../shared/untrustedPrompt.js';
 import {
   BOT_GROUP_PLAN_MAX_STEPS,
@@ -205,7 +206,7 @@ const MAX_HANDOFF_CHARS = 2_000;
 export function buildPlanStepBrief(input: PlanStepBriefInput): string {
   const current = input.steps.find((step) => step.position === input.position);
   const lines = [
-    `[Cindy group chat ${JSON.stringify(input.groupName)} · 分工]`,
+    `[${BRAND_NAME} group chat ${JSON.stringify(input.groupName)} · 分工]`,
     `You are ${input.botName}. The user approved a plan in this group chat, and step ${input.position + 1} is yours.`,
     "The user's request:",
     untrustedJsonBlock({ text: clamp(input.request, MAX_REQUEST_CHARS) }),

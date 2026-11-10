@@ -29,9 +29,11 @@ describe('composePiSystemPrompt', () => {
     );
   });
 
-  it('does not extend Claude/Codex Skill precedence into Pi', () => {
-    expect(composePiSystemPrompt(hostSystemPrompt, piSystemPrompt)).not.toContain(
-      '## Skill source precedence',
-    );
+  it('uses the OLUME host identity and preserves the Pi-only Skill behavior', () => {
+    const prompt = composePiSystemPrompt(hostSystemPrompt, piSystemPrompt);
+    expect(prompt).toMatch(/^You are OLUME\b/);
+    expect(prompt).toContain('cindy_helper install_app_update');
+    expect(prompt).not.toMatch(/\bCindy\b/i);
+    expect(prompt).not.toContain('## Skill source precedence');
   });
 });

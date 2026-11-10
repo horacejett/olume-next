@@ -36,8 +36,8 @@ function offer(port: number, hostname = 'localhost'): PluginOauthOffer {
   };
 }
 
-function request(host: string, port: number, options: { path?: string; authority?: string } = {}) {
-  return new Promise<number>((resolve, reject) => {
+function requestPage(host: string, port: number, options: { path?: string; authority?: string } = {}) {
+  return new Promise<{ status: number; body: string }>((resolve, reject) => {
     const req = http.get(
       {
         host,
@@ -47,14 +47,34 @@ function request(host: string, port: number, options: { path?: string; authority
         headers: { Host: options.authority ?? `localhost:${port}` },
       },
       (res) => {
-        res.resume();
-        res.once('end', () => resolve(res.statusCode!));
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => { body += chunk; });
+        res.once('end', () => resolve({ status: res.statusCode!, body }));
       },
     );
     req.setTimeout(2_000, () => req.destroy(new Error('request timed out')));
     req.once('error', reject);
   });
 }
+
+async function request(...args: Parameters<typeof requestPage>) {
+  return (await requestPage(...args)).status;
+}
+
+it('brands invalid callback pages without including callback values', async () => {
+  const port = 12345;
+  const deliver = vi.fn(async () => {});
+  resources.push(await listenForOauthCallback(offer(port), deliver, () => {}));
+
+  const page = await requestPage('127.0.0.1', port, {
+    path: '/callback?state=wrong&code=synthetic-callback-code',
+  });
+  expect(page.status).toBe(400);
+  expect(page.body).toContain('Please return to OLUME and try again.');
+  expect(page.body).not.toContain('synthetic-callback-code');
+  expect(deliver).not.toHaveBeenCalled();
+});
 
 it.each(['127.0.0.1', '::1'])(
   'accepts localhost callbacks via %s and consumes once across families',
