@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 2026-11-10 · OLUME 移动预览与会话输入
+
+- 独立移动仓 0.1.2 复用原 Expo 页面和富文本编辑器，接入 OLUME 图标、旧版默认头像和 Web 编辑宿主。手机尺寸 Chromium 通过中文输入和合成入队回执。 [移动端验收](https://github.com/horacejett/olume-mobile/blob/270988be9b372cfac5837eaf0a882dad0c241227/docs/PRODUCT-PREVIEW.md)
+
 ## 2026-11-10 · 移动端上游源码复用
 
 - 确认直接沿用可运行的 Cindy 移动页面和状态。固定 v0.1.130 构建通过上游 Expo Web 检查，浏览器验证原首页和会话正文。Web 输入、附件和远控仍待适配。 [移动源码复用](https://github.com/horacejett/olume-mobile/blob/7d39468bdb9c80f197ec3c1a15d3b125cbb0e494/docs/UPSTREAM-WEB.md)
