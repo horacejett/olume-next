@@ -159,8 +159,10 @@ try {
   let closedStream = Promise.resolve();
   let hold = false;
   let calls = 0;
+  let gatewayRequests = 0;
   let offline = false;
   gateway = createServer(async (request, response) => {
+    gatewayRequests++;
     const reply = (value, status = 200) => {
       response.writeHead(status, { "Content-Type": "application/json" });
       response.end(JSON.stringify(value));
@@ -196,7 +198,7 @@ try {
       }
       assert.equal(request.headers.authorization, `Bearer ${secrets[2]}`);
       if (url.pathname === "/v1/models")
-        return reply({ data: [{ id: "synthetic-model" }] });
+        return reply({ data: [{ id: "synthetic-model" }, { id: "synthetic-unlisted" }] });
       assert.equal(url.pathname, "/v1/chat/completions");
       calls++;
       closedStream = once(response, "close");
@@ -297,13 +299,13 @@ try {
     assert.equal(report.status, "ok");
     return report;
   };
+  async function preflight(configFile) {
+    const result = await cli(["preflight", configFile], { PATH: env.PATH, HOME: isolatedHome });
+    assert.equal(result.code, 0);
+    return JSON.parse(result.stdout);
+  }
   step = "preflight";
-  const preflight = await cli(["preflight", configuration], {
-    PATH: env.PATH,
-    HOME: isolatedHome,
-  });
-  assert.equal(preflight.code, 0);
-  assert.equal(JSON.parse(preflight.output).status, "checked");
+  assert.equal((await preflight(configuration)).status, "checked");
   async function start(configurationEnv = env) {
     const running = launch(path.join(runningRelease, "start.mjs"), configurationEnv);
     await bounded(
@@ -426,6 +428,50 @@ try {
     assert.equal(claims.ctx, tokens.membership.kind);
     assert.notEqual(claims.sub, claims.membership_id);
     return tokens;
+  }
+  async function verifyIdentityOnly(account, inferenceKey) {
+    step = "identity-only-preflight";
+    const identityEnv = { ...env, OLUME_GATEWAY_MODE: "identity-only" };
+    delete identityEnv.OLUME_MODEL_CATALOG_FILE;
+    const configFile = path.join(temporary, "identity-only.env");
+    await writeConfiguration(configFile, identityEnv);
+    const stateFile = path.join(data, "state.enc");
+    const before = await readFile(stateFile);
+    const beforePreflightRequests = gatewayRequests;
+    const report = await preflight(configFile);
+    assert.equal(report.status, "checked");
+    assert.equal(report.stateCheck, "checked");
+    assert.equal(report.schemaVersion, 5);
+    assert.equal(report.migrationRequired, false);
+    assert.equal(report.gatewayMode, "identity-only");
+    assert.equal(report.catalogModelCount, 0);
+    assert.ok(report.externalChecks.includes("GATEWAY_IDENTITY_PROVIDER_APPROVAL"));
+    assert.deepEqual(await readFile(stateFile), before);
+    assert.equal(gatewayRequests, beforePreflightRequests);
+
+    step = "identity-only";
+    const running = await start(identityEnv);
+    assert.equal((await request("/api/me", account.accessToken)).status, 200);
+    const beforeIdentityLogin = gatewayRequests;
+    const identityOnly = await login("gateway", secrets[0], "smoke-identity-only");
+    assert.equal(identityOnly.membership.id, account.membership.id);
+    assert.equal(gatewayRequests, beforeIdentityLogin + 1);
+    const identityBinding = await request("/api/olume/gateway-binding", identityOnly.accessToken);
+    assert.deepEqual(await identityBinding.json(), { deploymentId: null, binding: null, configured: false });
+    const modelRequests = [
+      ["/api/model-access/models?schemaVersion=5", identityOnly.accessToken],
+      ["/api/model-access/credentials", identityOnly.accessToken],
+      ["/api/olume/usage", identityOnly.accessToken],
+      ["/api/olume/gateway-binding", identityOnly.accessToken, {}],
+      ["/gateway/v1/chat/completions", inferenceKey, { model: "synthetic-model", stream: true }],
+    ];
+    for (const args of modelRequests) {
+      const response = await request(...args);
+      assert.equal(response.status, 503);
+      assert.equal((await response.json()).error.code, "GATEWAY_NOT_CONFIGURED");
+    }
+    assert.equal(gatewayRequests, beforeIdentityLogin + 1);
+    await stop(running);
   }
   step = "start-lock";
   let running = await start();
@@ -646,21 +692,7 @@ try {
   assert.equal(calls, 2);
   const enrolled = await login("enroll");
   await stop(running, "SIGINT");
-  if (!previousManifest) {
-    step = "identity-only";
-    const identityEnv = { ...env, OLUME_GATEWAY_MODE: "identity-only" };
-    delete identityEnv.OLUME_MODEL_CATALOG_FILE;
-    running = await start(identityEnv);
-    assert.equal((await request("/api/me", enrolled.accessToken)).status, 200);
-    const identityOnly = await login("gateway", secrets[0], "smoke-identity-only");
-    assert.equal(identityOnly.membership.id, enrolled.membership.id);
-    const identityBinding = await request("/api/olume/gateway-binding", identityOnly.accessToken);
-    assert.deepEqual(await identityBinding.json(), { deploymentId: null, binding: null, configured: false });
-    const disabledCredentials = await request("/api/model-access/credentials", identityOnly.accessToken);
-    assert.equal(disabledCredentials.status, 503);
-    assert.equal((await disabledCredentials.json()).error.code, "GATEWAY_NOT_CONFIGURED");
-    await stop(running);
-  }
+  if (!previousManifest) await verifyIdentityOnly(enrolled, credentials.apiKey);
   step = "restart";
   running = await start();
   assert.equal((await request("/api/me", enrolled.accessToken)).status, 200);
@@ -772,6 +804,12 @@ try {
       assert.equal(priorProfile.status, 200);
       const priorCancellation = (await priorProfile.json()).capabilities.groupCancelPlanning;
       assert.ok(priorCancellation === undefined || priorCancellation === 1);
+      const priorBinding = await (await request("/api/olume/gateway-binding", marketOwner.accessToken)).json();
+      assert.ok(priorBinding.binding?.id);
+      const priorCredentials = await (await request("/api/model-access/credentials", marketOwner.accessToken)).json();
+      assert.equal(priorCredentials.endpoint, origin + "/gateway");
+      assert.ok(priorCredentials.apiKey);
+      secrets.push(priorCredentials.apiKey);
       await stop(running);
       const priorConfig = path.join(temporary, "before-upgrade.env");
       const priorEnvironment = { ...env };
@@ -784,9 +822,29 @@ try {
       await fullBackup(["verify", "--backup", archive, "--key-file", keyFile]);
       step = "upgrade-same-state";
       runningRelease = release;
+      const stateReport = await preflight(configuration);
+      assert.equal(stateReport.status, "checked");
+      assert.equal(stateReport.stateCheck, "checked");
+      assert.equal(stateReport.schemaVersion, 5);
+      assert.equal(stateReport.gatewayMode, "new-api");
+      assert.equal(stateReport.catalogModelCount, 1);
+      assert.ok(stateReport.externalChecks.includes("GATEWAY_LOGIN_TOKEN_QUOTA"));
+      assert.ok(stateReport.externalChecks.includes("CATALOG_ENTITLEMENT_PROTOCOL"));
+      await verifyIdentityOnly(marketOwner, priorCredentials.apiKey);
+      step = "upgrade-same-state-binding";
       running = await start();
       assert.equal((await request("/api/me", marketOwner.accessToken)).status, 200);
       assert.equal((await request("/api/me", secondaryTokens.accessToken)).status, 401);
+      const binding = await (await request("/api/olume/gateway-binding", marketOwner.accessToken)).json();
+      assert.deepEqual(binding, priorBinding);
+      const oldModels = await (await request("/api/model-access/models?schemaVersion=5", marketOwner.accessToken)).json();
+      assert.deepEqual(oldModels.models.map(model => model.id), ["synthetic-model"]);
+      hold = false;
+      const stream = await request("/gateway/v1/chat/completions", priorCredentials.apiKey, {
+        model: "synthetic-model", stream: true, messages: [],
+      });
+      assert.equal(stream.status, 200);
+      assert.match(await stream.text(), /\[DONE\]/);
       const profile = await request("/v1/me", marketOwner.accessToken);
       assert.equal(profile.status, 200);
       assert.equal((await profile.json()).capabilities.groupCancelPlanning, 1);
@@ -921,7 +979,7 @@ try {
         "lock",
         "avatar",
         "pkce-login",
-        ...(!previousManifest ? ["identity-only-and-retained-binding"] : []),
+        "identity-only-and-retained-binding",
         "catalog",
         "sse",
         "cancel",
@@ -930,7 +988,7 @@ try {
         "backup-restore",
         "active-shutdown",
         "redaction",
-        ...(previousManifest ? ["before-upgrade-cold-backup", "same-state-upgrade-account-market-and-group-cancellation-capability"] : []),
+        ...(previousManifest ? ["before-upgrade-cold-backup", "same-state-upgrade-account-market-and-group-cancellation-capability", "upgraded-v5-offline-preflight-and-retained-inference"] : []),
         ...(cloud ? ["plugin-market-upload-review-list-download-and-cold-recovery", "oauth-broker-config-and-admission-after-cold-recovery", "skillhub-publish-review-download-and-cold-recovery", "speech-config-admission-and-cold-recovery"] : []),
         ...(cloud ? ["cloud-identity", "public-registry-v6-and-v5", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "group-member-profile-and-avatar-recovery", "group-ownership-external-bot-and-cold-recovery", "shared-plan-authority-and-cold-recovery", "account-password-session-and-cold-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
       ],
