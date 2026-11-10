@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 2026-11-10 · 独立 OLUME 移动工作台
+
+- 建立移动 H5 项目，首版通过类型检查、4 项行为测试和窄屏 Chromium 合成预览。正式企业免登、真实设备会话及远控待接入，原生发行仍暂缓。 [移动项目](https://github.com/horacejett/olume-mobile)
+
 ## 2026-11-10 · 新旧 OLUME 用户能力对照
 
 - 固定旧通用版及开发、定制参照和新版桌面源码，按用户场景列基础对标、升级、未补齐和新特色。源码、合成验证、线上与正式包状态分别记录。 [能力对照](docs/olume/LEGACY-CAPABILITY-MATRIX.md)
