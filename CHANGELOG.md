@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 2026-11-10 · 移动端上游源码复用
+
+- 确认直接沿用可运行的 Cindy 移动页面和状态。固定 v0.1.130 构建通过上游 Expo Web 检查，浏览器验证原首页和会话正文。Web 输入、附件和远控仍待适配。 [移动源码复用](https://github.com/horacejett/olume-mobile/blob/7d39468bdb9c80f197ec3c1a15d3b125cbb0e494/docs/UPSTREAM-WEB.md)
+
 ## 2026-11-10 · 独立 OLUME 移动工作台
 
 - 建立移动 H5 项目，首版通过类型检查、4 项行为测试和窄屏 Chromium 合成预览。正式企业免登、真实设备会话及远控待接入，原生发行仍暂缓。 [移动项目](https://github.com/horacejett/olume-mobile)
