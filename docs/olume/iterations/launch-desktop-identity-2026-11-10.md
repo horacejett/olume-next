@@ -14,4 +14,4 @@
 
 Node 22.22.3、pnpm 10.33.2。桌面 typecheck、9 文件 123 项（包括 TapDB 两入口）、23 项品牌/文档/端点、生产源码构建及 diff 检查通过。测试入口按上表对应 `piSystemPrompt`、`runtimeConfigs`、`agentCapabilityCatalog`、`runtimePrompt`、`botProfileRuntime`、`botGroupChatService`、`loopbackListener`、`olumeAnalyticsDisabled`、`olumeTapdbDisabled`。执行 `pnpm --filter desktop typecheck`、`pnpm build:bundles`，以现有 Node 脚本跑三份定向契约。HTML 内部标记的历史命名与测试旧断言已分开核对。源码构建有既有 chunk 大小提示。
 
-远端原故障在分配作业前发生，GitHub 未暴露具体原因。本地通过后需验证 workflow 已登记、push 分配作业及完成状态。真实 Electron、签名安装、更新切换和旧服务无运行操作。
+正式提交 `028792319d4ec83d648aa6f871d895482f38ff2b` 已核验在 GitHub。远端 `client-ci` 已由未登记变为 active（ID `412828370`）。同 SHA 的 push 和手动 dispatch 均为 `startup_failure`，作业数 0，手动 run 的检查也为 0。CLI 只报告可能与 workflow 文件有关，未给出具体诊断。下一步在 GitHub 运行页或仓库支持渠道核对启动原因，恢复后验证各作业实际入队及完成。 [Push](https://github.com/horacejett/olume-next/actions/runs/42746396085) · [手动运行](https://github.com/horacejett/olume-next/actions/runs/42746449328)真实 Electron、签名安装、更新切换和旧服务无运行操作。

@@ -19,7 +19,7 @@
 
 - **L01** 云26→32实际固定产物在 macOS 同合成数据直升。正式分支复跑 36 个烟测检查类别，包括保留旧绑定和凭据、纯身份模式关闭模型入口及恢复模型模式后原绑定可用。仍缺 Linux 直升与目标版本管理员材料。 [云证据](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud32-direct-upgrade-2026-11-10.md)
 - **L02** 云32恢复码独立候选已在 macOS 验证 V5→V6、V6 冷恢复及独立 V5 回退。旧站关联账号保持原身份且仍不显示恢复码能力，纯本地账号需显式开启。V6 启动升级存储，需先固定正式版本、Linux 演练和更新七条受限管理工具的批准材料。首次身份真实联调及邀请开户仍待做。 [账户候选](https://github.com/horacejett/olume-next/blob/codex/account-recovery-cloud32/docs/upstream-parity/account-recovery-cloud32-upgrade-2026-11-10.md)
-- **L06/L07** 助手、伙伴、群任务和授权失败页已修。正式分支 CI push 触发、手动运行基线和本地检查已验。剩余联网入口、实际远端 CI、正式签名包、安装和双机集中验收继续跟踪。 [桌面证据](iterations/launch-desktop-identity-2026-11-10.md)
+- **L06/L07** 助手、伙伴、群任务和授权失败页已修。正式分支 CI 已在 GitHub 注册，push 与手动运行仍在分配作业前失败。剩余联网入口、远端 CI 启动、正式签名包、安装和双机集中验收继续跟踪。 [桌面证据](iterations/launch-desktop-identity-2026-11-10.md)
 
 ## P0 · 国内桌面首发主线
 
