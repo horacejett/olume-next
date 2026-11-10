@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 2026-11-10 · OLUME 移动账户与会话联调
+
+- 独立移动仓 0.1.3 在隔离 OLUME 云宿主和中继上通过登录、设备选择、原会话只读、同浏览器退出换号。设备及历史为合成，正式 HTTPS 回跳和真实桌面另验。 [移动隔离联调](https://github.com/horacejett/olume-mobile/blob/b7439a86e80b5a1c4ae33d87c3aacd5d4739c322/docs/ISOLATED-PILOT.md)
+
 ## 2026-11-10 · OLUME 移动预览与会话输入
 
 - 独立移动仓 0.1.2 复用原 Expo 页面和富文本编辑器，接入 OLUME 图标、旧版默认头像和 Web 编辑宿主。手机尺寸 Chromium 通过中文输入和合成入队回执。 [移动端验收](https://github.com/horacejett/olume-mobile/blob/270988be9b372cfac5837eaf0a882dad0c241227/docs/PRODUCT-PREVIEW.md)
