@@ -28,6 +28,9 @@ const previousReleaseArgument = process.argv.indexOf("--from-release");
 const previousRelease = previousReleaseArgument < 0 ? undefined : process.argv[previousReleaseArgument + 1];
 if (previousReleaseArgument >= 0 && (!cloud || !suppliedRelease || !previousRelease || !path.isAbsolute(previousRelease)))
   throw new Error("--from-release 需要 --cloud 和两个绝对发布目录");
+const exerciseRecoveryUpgrade = process.argv.includes("--exercise-account-recovery");
+if (exerciseRecoveryUpgrade && !previousRelease)
+  throw new Error("--exercise-account-recovery 需要固定 V5 来源发布目录");
 
 // 合成演练只允许回环 HTTP；每次请求设上限，挂起流不会让失败清理永久等待。
 const fetch = (url, init = {}) => {
@@ -398,11 +401,13 @@ try {
         username: options.username ?? (method === "password" ? "synthetic.local" : "synthetic"),
         password,
         login: "synthetic.local",
-        newPassword: independentPassword,
-        confirmPassword: independentPassword,
+        newPassword: options.newPassword ?? independentPassword,
+        confirmPassword: options.newPassword ?? independentPassword,
+        ...(options.recoveryCode ? { recoveryCode: options.recoveryCode } : {}),
       }),
     });
     assert.equal(submitted.status, options.expectedStatus ?? 303);
+    if (options.expectedError) assert.equal(submitted.headers.get("x-auth-error"), options.expectedError);
     if (options.expectedStatus && options.expectedStatus !== 303) {
       await submitted.body?.cancel();
       return null;
@@ -729,6 +734,15 @@ try {
     const disabledLogin = { username: "synthetic.disabled" };
     const guestPassword = "SYNTHETIC shared guest password";
     secrets.push(guestPassword);
+    const recoveryLogin = { username: "synthetic.recovery" };
+    const recoveryInitialPassword = "SYNTHETIC recovery initial password";
+    const recoveryNewPassword = "SYNTHETIC recovery replacement password";
+    if (exerciseRecoveryUpgrade) {
+      secrets.push(recoveryInitialPassword, recoveryNewPassword);
+      await lifecycle("account-create", {
+        login: recoveryLogin.username, password: recoveryInitialPassword, displayName: "合成恢复身份",
+      });
+    }
     await lifecycle("account-create", { login: "synthetic.shared", password: guestPassword, displayName: "合成共享访客" });
     secrets.push(securityInitialPassword);
     await lifecycle("account-create", { login: "synthetic.security", password: securityInitialPassword, displayName: "合成账户安全" });
@@ -755,6 +769,12 @@ try {
     const marketOwner = await login("password", independentPassword);
     const savedMarket = await preparePluginMarketRecovery({ fetch, request, origin,
       token: marketOwner.accessToken, dataDir: path.join(data, "plugin-market"), releaseDir: runningRelease, secrets });
+    const recoveryBefore = exerciseRecoveryUpgrade
+      ? await login("password", recoveryInitialPassword, "recovery-before-upgrade", recoveryLogin)
+      : undefined;
+    let recoveryAfter;
+    let recoveryAfterCode;
+    const preUpgradeArchive = path.join(temporary, "before-upgrade-cold-backup");
     const key = randomBytes(32).toString("hex");
     secrets.push(key);
     const keyFile = path.join(temporary, "cold-backup.key");
@@ -772,16 +792,20 @@ try {
       assert.equal(priorProfile.status, 200);
       const priorCancellation = (await priorProfile.json()).capabilities.groupCancelPlanning;
       assert.ok(priorCancellation === undefined || priorCancellation === 1);
+      const priorBinding = exerciseRecoveryUpgrade
+        ? await (await request("/api/olume/gateway-binding", marketOwner.accessToken)).json()
+        : undefined;
       await stop(running);
+      const encryptedStateFile = path.join(data, "state.enc");
+      const beforeMigration = exerciseRecoveryUpgrade ? await readFile(encryptedStateFile) : undefined;
       const priorConfig = path.join(temporary, "before-upgrade.env");
       const priorEnvironment = { ...env };
       delete priorEnvironment.OLUME_OAUTH_BROKER_CONFIG_FILE;
       delete priorEnvironment.OLUME_SPEECH_CONFIG_FILE;
       await writeConfiguration(priorConfig, priorEnvironment);
-      const archive = path.join(temporary, "before-upgrade-cold-backup");
       await fullBackup(["create", "--release", runningRelease, "--config", priorConfig,
-        "--key-file", keyFile, "--output", archive]);
-      await fullBackup(["verify", "--backup", archive, "--key-file", keyFile]);
+        "--key-file", keyFile, "--output", preUpgradeArchive]);
+      await fullBackup(["verify", "--backup", preUpgradeArchive, "--key-file", keyFile]);
       step = "upgrade-same-state";
       runningRelease = release;
       running = await start();
@@ -792,6 +816,57 @@ try {
       assert.equal((await profile.json()).capabilities.groupCancelPlanning, 1);
       await verifyPluginMarketRecovery({ saved: savedMarket, fetch, request, origin,
         token: marketOwner.accessToken, secrets });
+      if (exerciseRecoveryUpgrade) {
+        step = "v6-account-recovery-upgrade";
+        assert.deepEqual(await readFile(path.join(data, "state.v5-backup.enc")), beforeMigration);
+        const defaultProfile = await (await request("/api/me", recoveryBefore.accessToken)).json();
+        assert.equal(defaultProfile.membership.id, recoveryBefore.membership.id);
+        assert.equal(defaultProfile.olumeAccountRecovery, undefined);
+        await stop(running);
+        const migrated = await readFile(encryptedStateFile);
+        const oldCheck = await bounded(launch(path.join(previousRelease, "operations.mjs"), env, ["check"]).exited);
+        assert.notEqual(oldCheck.code, 0, "V5 CLI 必须拒绝 V6 密文");
+        assert.deepEqual(await readFile(encryptedStateFile), migrated);
+        env.OLUME_ACCOUNT_RECOVERY_ENABLED = "true";
+        await writeConfiguration(configuration, env);
+        const identityEnv = { ...env, OLUME_GATEWAY_MODE: "identity-only" };
+        delete identityEnv.OLUME_MODEL_CATALOG_FILE;
+        running = await start(identityEnv);
+        const fromGateway = await login("gateway", secrets[0], "v6-identity-only");
+        assert.equal(fromGateway.membership.id, marketOwner.membership.id);
+        const linkedProfile = await (await request("/api/me", fromGateway.accessToken)).json();
+        assert.equal(linkedProfile.olumeAccountRecovery, undefined);
+        assert.equal((await request("/api/model-access/credentials", fromGateway.accessToken)).status, 503);
+        const rotate = (token, currentPassword) => fetch(origin + "/api/olume/account/recovery-code", {
+          method: "PUT",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ currentPassword }),
+        });
+        const linked = await rotate(marketOwner.accessToken, independentPassword);
+        assert.equal(linked.status, 403);
+        assert.equal((await linked.json()).error.code, "ACCOUNT_RECOVERY_NOT_SUPPORTED");
+        const localProfile = await (await request("/api/me", recoveryBefore.accessToken)).json();
+        assert.equal(localProfile.olumeAccountRecovery, true);
+        const issue = await rotate(recoveryBefore.accessToken, recoveryInitialPassword);
+        assert.equal(issue.status, 200);
+        const { recoveryCode } = await issue.json();
+        secrets.push(recoveryCode);
+        const recoveryFields = { recoveryCode, newPassword: recoveryNewPassword };
+        await login("recover", "", "v6-linked-recovery-denied", {
+          ...recoveryFields, username: "synthetic.local", expectedStatus: 401, expectedError: "INVALID_RECOVERY_PROOF",
+        });
+        await login("recover", "", "v6-local-recovery", { ...recoveryLogin, ...recoveryFields, expectedStatus: 200 });
+        assert.equal((await request("/api/me", recoveryBefore.accessToken)).status, 401);
+        recoveryAfter = await login("password", recoveryNewPassword, "v6-after-recovery", recoveryLogin);
+        assert.equal(recoveryAfter.membership.id, recoveryBefore.membership.id);
+        const unused = await rotate(recoveryAfter.accessToken, recoveryNewPassword);
+        assert.equal(unused.status, 200);
+        recoveryAfterCode = (await unused.json()).recoveryCode;
+        secrets.push(recoveryAfterCode);
+        await stop(running);
+        running = await start();
+        assert.deepEqual(await (await request("/api/olume/gateway-binding", marketOwner.accessToken)).json(), priorBinding);
+      }
     }
     await verifyBrokerAdmission(request, marketOwner.accessToken);
     await verifySpeechAdmission(request, marketOwner.accessToken);
@@ -822,6 +897,16 @@ try {
     }
     running = await start({ ...env, ...recovered });
     assert.equal((await request("/api/me", restored.accessToken)).status, 401);
+    if (exerciseRecoveryUpgrade) {
+      step = "v6-account-recovery-cold-restore";
+      assert.equal((await request("/api/me", recoveryAfter.accessToken)).status, 401);
+      await login("recover", "", "v6-restored-replay", {
+        ...recoveryLogin, recoveryCode: recoveryAfterCode, newPassword: recoveryInitialPassword,
+        expectedStatus: 401, expectedError: "INVALID_RECOVERY_PROOF",
+      });
+      const account = await login("password", recoveryNewPassword, "v6-restored-local", recoveryLogin);
+      assert.equal(account.membership.id, recoveryBefore.membership.id);
+    }
     await login("password", disabledPassword, "status-device", { ...disabledLogin, expectedStatus: 401 });
     step = "shared-task-cold-recovery";
     await access(path.join(target, "data/device-link/shared-task/shared-tasks.json"));
@@ -899,6 +984,23 @@ try {
     assert.equal(enabled.membership.id, secondaryTokens.membership.id);
     assert.equal((await request("/api/me", secondaryTokens.accessToken)).status, 401);
     await stop(running);
+    if (exerciseRecoveryUpgrade) {
+      step = "v5-account-rollback-isolated";
+      runningRelease = previousRelease;
+      const rollbackTarget = path.join(temporary, "before-upgrade-rollback");
+      assert.equal((await fullBackup(["restore", "--release", previousRelease,
+        "--backup", preUpgradeArchive, "--key-file", keyFile, "--target", rollbackTarget])).sessionsRevoked, true);
+      const rollbackEnv = parseEnv(await readFile(path.join(rollbackTarget, "config/account.env"), "utf8"));
+      const migrated = await readFile(path.join(data, "state.enc"));
+      running = await start({ PATH: env.PATH, HOME: isolatedHome, TMPDIR: temporary, ...rollbackEnv });
+      assert.equal((await request("/api/me", recoveryBefore.accessToken)).status, 401);
+      const original = await login("password", recoveryInitialPassword, "v5-rollback-local", recoveryLogin);
+      assert.equal(original.membership.id, recoveryBefore.membership.id);
+      assert.equal((await login("gateway", secrets[0], "v5-rollback-linked")).membership.id, marketOwner.membership.id);
+      await stop(running);
+      assert.deepEqual(await readFile(path.join(data, "state.enc")), migrated);
+      await assert.rejects(access(path.join(rollbackTarget, "data/service.lock")));
+    }
   }
   step = "redaction";
   for (const secret of secrets) assert.ok(!logs.join("\n").includes(secret));
@@ -931,6 +1033,7 @@ try {
         "active-shutdown",
         "redaction",
         ...(previousManifest ? ["before-upgrade-cold-backup", "same-state-upgrade-account-market-and-group-cancellation-capability"] : []),
+        ...(exerciseRecoveryUpgrade ? ["v6-account-recovery-upgrade", "v6-account-recovery-cold-restore", "v5-account-rollback-isolated"] : []),
         ...(cloud ? ["plugin-market-upload-review-list-download-and-cold-recovery", "oauth-broker-config-and-admission-after-cold-recovery", "skillhub-publish-review-download-and-cold-recovery", "speech-config-admission-and-cold-recovery"] : []),
         ...(cloud ? ["cloud-identity", "public-registry-v6-and-v5", "bundle-ws-revocation", "module-body-routing", "unauthenticated-ws-shutdown", "full-cold-backup-restore", "group-and-relay-media-recovery", "guest-grant-recovery", "group-member-profile-and-avatar-recovery", "group-ownership-external-bot-and-cold-recovery", "shared-plan-authority-and-cold-recovery", "account-password-session-and-cold-recovery", "personal-list-and-dissolution-recovery", "shared-task-entry-media-and-cold-revocation", "account-disabled-recovery-and-explicit-enable"] : []),
       ],
