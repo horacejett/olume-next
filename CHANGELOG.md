@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 2026-11-11 · 移动工作台自有云登录测试
+
+- 独立移动仓 0.1.4 在回环 4178 使用现有 OLUME 云，实测浏览器抵达 `c.olume.cn` 的托管表单。真实账号回跳与授权桌面读取等待现场验收。 [移动联调证据](https://github.com/horacejett/olume-mobile/blob/be3c881b477ae70851bacac35a1444fd3121d320/docs/ISOLATED-PILOT.md)
+
 ## 2026-11-10 · OLUME 移动账户与会话联调
 
 - 独立移动仓 0.1.3 在隔离 OLUME 云宿主和中继上通过登录、设备选择、原会话只读、同浏览器退出换号。设备及历史为合成，正式 HTTPS 回跳和真实桌面另验。 [移动隔离联调](https://github.com/horacejett/olume-mobile/blob/b7439a86e80b5a1c4ae33d87c3aacd5d4739c322/docs/ISOLATED-PILOT.md)
