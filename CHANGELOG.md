@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 2026-11-11 · 移动网页登录启动品牌
+
+- 独立移动仓 0.1.5 将 Web 启动层的旧立绘、字标和标语换为 OLUME 图标及字标。手机尺寸浏览器验证启动帧和跳转。现网托管页只开放独立密码，真实账号回跳仍待验。 [移动联调证据](https://github.com/horacejett/olume-mobile/blob/f84b49a6d38ea4055be6730a2362da9fb791d849/docs/ISOLATED-PILOT.md)
+
 ## 2026-11-11 · 移动工作台自有云登录测试
 
 - 独立移动仓 0.1.4 在回环 4178 使用现有 OLUME 云，实测浏览器抵达 `c.olume.cn` 的托管表单。真实账号回跳与授权桌面读取等待现场验收。 [移动联调证据](https://github.com/horacejett/olume-mobile/blob/be3c881b477ae70851bacac35a1444fd3121d320/docs/ISOLATED-PILOT.md)
