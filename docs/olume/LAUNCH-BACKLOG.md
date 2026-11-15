@@ -16,9 +16,9 @@
 
 ## 当前证据
 
-- 客户端源码 root `0.0.54`、desktop `0.0.37`。新版云 `0.1.35-2c09bc44d` 已部署，H5 与 TURN 活跃。H5 固定候选 `0.1.9-417287e7d` 的 125 个静态文件已按清单暂存。 [云候选](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-domestic-canary-2026-11-15.md) · [H5 候选](https://github.com/horacejett/olume-mobile/blob/417287e7d5d613094930f5f9c61d5e6517cfe2f0/docs/HTTPS-H5-AUTH.md)
+- 客户端源码 root `0.0.56`、desktop `0.0.39`。新版云 `0.1.35-2c09bc44d` 与 H5 0.1.11 已公开部署，TURN 活跃。公网 H5 经真实云中继读取合成桌面会话，文本写入、任意写调用和跨源请求均按现网配置拒绝。Apple 协议后端权限已恢复。 [云与 H5 证据](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-domestic-actual-2026-11-15.md)
 - 国内随包配置接入账户、伙伴/群聊、设备、对象、公共模型目录和插件。国内托管推理端点已接入，语音、OAuth、SkillHub 和 CDN 未配置，Global 业务端点为空。源码能力或匿名模型目录可读不足以证明相关功能已向用户开放。 [国内配置](../../config/endpoint.json) · [国际配置](../../config/endpoint.global.json)
-- GitHub Releases 尚无发行记录。当前 [client-ci](../../.github/workflows/ci.yml) 已覆盖正式分支，最近一次已核查的 [运行](https://github.com/horacejett/olume-next/actions/runs/43704102173) 为 `startup_failure`，GitHub 未创建任何作业或检查。已核对仓库启用 Actions，`client-ci` active。本地 runner 602 通过、2 项按平台跳过，远端跨平台结果仍待取得。正式签名发布物与安装验收单独放行。
+- GitHub Releases 尚无发行记录。当前 [client-ci](../../.github/workflows/ci.yml) 覆盖正式分支，复查 [运行](https://github.com/horacejett/olume-next/actions/runs/43712801215) 仍为 `startup_failure`，没有作业或检查。已核对仓库启用 Actions，`client-ci` active。本地 runner 602 通过、2 项按平台跳过，远端跨平台结果仍待取得。正式签名发布物与安装验收单独放行。
 - 11-10 的网络检查曾遇到 `olume.cn` 连接失败、`olume.ai` 解析失败。下载、帮助及条款入口仍需用独立网络和实际客户端复核。
 
 ## 2026-11-10 实施接续

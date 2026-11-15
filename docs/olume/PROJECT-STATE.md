@@ -1,6 +1,8 @@
 # OLUME 项目状态与接续
 
-**2026-11-15 深圳新版云和 H5 部署**。云 0.1.35、国内旧账号、独立登录、Pi DeepSeek SSE 和正式 H5 回跳与退出通过。国内 Desktop 随包配置已接正式推理入口。Apple 旧公证材料返回协议 403，待 Account Holder 处理。 [实际云记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-domestic-actual-2026-11-15.md) · [发布输入](RELEASE-OWNER-INPUTS.md)
+**2026-11-15 正式签名接续**。维护者接受协议后 Apple 公证权限已验证恢复。国内桌面带版本候选 `9ceb9e996520` 可显式关闭云日志上传，45 项打包及端点回归、44 项模型和凭据回归、桌面 typecheck 通过。公网 H5 完成两个合成设备身份的只读会话联验。 [正式发布验收](FORMAL-RELEASE-ACCEPTANCE.md)
+
+**2026-11-15 深圳新版云和 H5 部署**。云 0.1.35、国内旧账号、独立登录、Pi DeepSeek SSE 和正式 H5 回跳与退出通过。国内 Desktop 随包配置已接正式推理入口。 [实际云记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-domestic-actual-2026-11-15.md) · [发布输入](RELEASE-OWNER-INPUTS.md)
 
 **2026-11-15 旧版模型与绘画迁移**。桌面 0.0.38 已接工作台首页导入入口，按副本迁移 v1–v3 渠道及符合条件的绘画配置。独立密钥、加密值、工作区作品和正式公开验收分别处理。 [迁移矩阵](LEGACY-MODEL-AND-DRAWING-MIGRATION.md) · [待提供的发布输入](RELEASE-OWNER-INPUTS.md)
 
