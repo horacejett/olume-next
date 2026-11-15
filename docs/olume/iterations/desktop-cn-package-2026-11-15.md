@@ -27,3 +27,17 @@ node apps/desktop/scripts/package-desktop.mjs --platform darwin --arch arm64 --r
 旧版按 `26227bf6` 读取 Bun、electron-builder 与 CI。旧版曾因 Bun workspace 符号链接导致 Playwright 的 ASAR 解包规则未匹配，安装仍成功但浏览器 MCP 整条用户路径不可用。后来在 `apps/electron/scripts/verify-pack.cjs` 断言最终目录内的真实可执行文件、目标架构和资源。新版保留 Forge，已补 `postPackage` 守卫，复用真实启动解析器，在生成 ZIP/DMG/EXE 前检查三套内核、旁侧文件和版本清单。回归覆盖复制后丢失 Codex 伴随程序、Pi 版本漂移及正常产物，并用上述真实 .app 同目录调用新守卫。
 
 旧版 macOS ARM、Intel 的发布工作流分别运行目标架构，最终 DMG 做 Developer ID 签名、公证、装订、Gatekeeper 验证、只读挂载和 SHA-256，再进入草稿。旧版 Windows 的安装、卸载和真实窗口检查脚本可复用其验收标准，历史有零作业失败记录，需以实际通过为准。新版当前已具备原生目标构建和 App 签名步骤。正式发布待移植最终 DMG 级公证与校验证据，公证凭据采用钥匙串配置或 API 密钥文件，并按目标架构保存 CI、安装/并存、升级及回退结果。本地 ad-hoc ZIP 用于隔离联调。
+
+## 正式 macOS 端点门禁
+
+`pnpm release:package` 的正式 CN/Global Developer ID 路径先核对来源配置，然后在签名、公证和归集之前只读 Mac 应用的 `Info.plist` 与实际 ASAR。使用客户端运行时的端点 schema，检查核心登录、协作、设备、对象、模型目录和推理六项地址，以及双区自举和备用发现地址。专用试用包和 dev、ad-hoc 路径仍用于各自验收。前述旧安装包通过身份与内核静态验收，但正式端点检查退出 1（国内缺 `modelAccessApiBaseUrl`）。同一检查拒绝实际私用包的试用地址和缺少六项核心端点的国际源配置。
+
+```sh
+node apps/desktop/scripts/ci/formal-mac-endpoints.mjs cn
+node apps/desktop/scripts/ci/formal-mac-endpoints.mjs cn /absolute/OLUMENextCN.app
+node --test apps/desktop/scripts/__tests__/formal-mac-endpoints.test.mjs \
+  scripts/__tests__/notarize-mac-app.test.mjs scripts/__tests__/package-args.test.mjs \
+  scripts/__tests__/release-regions.test.mjs
+```
+
+31 项打包、公证和端点回归通过，正式分支 CI 的 `test:runner` 已纳入新增测试。本批未执行 Apple Developer ID 签名或公证。当前仓库的 GitHub 流程是 CI 与 PR 检查，正式本地打包入口不直接上传；放行后还需以最终签名产物完成安装、运行、下载和自更验证。

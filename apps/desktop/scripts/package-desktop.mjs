@@ -124,13 +124,13 @@ function verifyPackagedSourceMetadata({ appName, platform, arch, expectedCommit 
       ? path.join(packagedDir, `${appName}.app`, 'Contents', 'Resources', 'cindy-source.json')
       : path.join(packagedDir, 'resources', 'cindy-source.json');
   if (!fs.existsSync(metadataPath)) {
-    throw new Error(`packaged Cindy source metadata missing at ${metadataPath}`);
+    throw new Error(`packaged OLUME source metadata missing at ${metadataPath}`);
   }
   let metadata;
   try {
     metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
   } catch (err) {
-    throw new Error(`packaged Cindy source metadata is invalid JSON: ${err.message}`);
+    throw new Error(`packaged OLUME source metadata is invalid JSON: ${err.message}`);
   }
   if (
     !metadata ||
@@ -140,11 +140,11 @@ function verifyPackagedSourceMetadata({ appName, platform, arch, expectedCommit 
     !metadata.builtAt ||
     Number.isNaN(Date.parse(metadata.builtAt))
   ) {
-    throw new Error(`packaged Cindy source metadata has invalid sourceCommit/builtAt: ${metadataPath}`);
+    throw new Error(`packaged OLUME source metadata has invalid sourceCommit/builtAt: ${metadataPath}`);
   }
   if (expectedCommit && metadata.sourceCommit !== expectedCommit) {
     throw new Error(
-      `packaged Cindy source metadata commit mismatch: expected ${expectedCommit}, got ${metadata.sourceCommit}`,
+      `packaged OLUME source metadata commit mismatch: expected ${expectedCommit}, got ${metadata.sourceCommit}`,
     );
   }
   console.log(`    verified packaged source metadata: ${metadata.sourceCommit}`);
@@ -504,6 +504,10 @@ async function main() {
   if (wantsMacSigning && !macSigningIdentity && !allowUnsigned) {
     throw new Error('正式 macOS 打包需设置 APPLE_NOTARY_KEYCHAIN_PROFILE（也支持 OLUME_NOTARY_PROFILE）或 APPLE_APP_PASSWORD。');
   }
+  const formalMacEndpoints = macSigningIdentity && region !== 'dev'
+    ? await import('./ci/formal-mac-endpoints.mjs')
+    : undefined;
+  formalMacEndpoints?.verifyFormalMacSourceEndpoints(region);
   const webAuthnProfileValue =
     macSigningIdentity && process.env.CINDY_MAC_WEBAUTHN_PROVISIONING_PROFILE?.trim();
   const webAuthnProvisioningProfile = webAuthnProfileValue
@@ -525,7 +529,7 @@ async function main() {
   }
 
   console.log('='.repeat(60));
-  console.log(`==> Package Cindy desktop`);
+  console.log(`==> Package OLUME desktop`);
   console.log(`    platform: ${archs.map((a) => `${platform}-${a}`).join(' + ')}`);
   console.log(`    region:   ${region}`);
   console.log(`    version:  ${versionless ? `(版本无关,占位 ${version},不参与热更新)` : version}`);
@@ -600,6 +604,12 @@ async function main() {
         ? path.join(DESKTOP_ROOT, 'out', `${appName}-darwin-${arch}`, `${appName}.app`, 'Contents', 'Resources', 'drizzle')
         : path.join(DESKTOP_ROOT, 'out', `${appName}-${platformKey}`, 'resources', 'drizzle');
     verifyPackagedDrizzle(drizzleOut);
+
+    if (formalMacEndpoints) {
+      const appPath = path.join(DESKTOP_ROOT, 'out', `${appName}-darwin-${arch}`, `${appName}.app`);
+      formalMacEndpoints.verifyFormalMacPackagedEndpoints(region, appPath);
+      console.log(`    verified formal OLUME ${region} endpoints in packaged app`);
+    }
 
     if (skipSmoke) {
       console.log('==> Skipping packaged smoke test (--skip-smoke)');
