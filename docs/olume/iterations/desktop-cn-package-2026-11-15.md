@@ -51,3 +51,12 @@ node --test apps/desktop/scripts/__tests__/formal-mac-endpoints.test.mjs \
 - 同一解压程序仅增加 Chromium 诊断参数 `--use-mock-keychain` 即返回 `ok: true`、schema 129 并正常退出。该结果验证其余启动链。正式验收仍以系统钥匙串默认路径为准。
 - 桌面 typecheck 与 31 项发行门禁回归通过；固定源码另复验旧版导入的首页和设置组件 9 项通过。这 9 项使用组件测试，实机旧版副本导入和绘画验证仍见[迁移验收](../LEGACY-MODEL-AND-DRAWING-MIGRATION.md)。同一候选的交互式登录、工作台实际模型请求和手机双端会话仍须执行。
 - 版本哨兵 0.0.0，本地验证用。正式 Developer ID、带版本 DMG、公证、票据装订和新版独立更新需要另验。Apple 已验证旧凭据遇团队协议 403，见[发布输入](../RELEASE-OWNER-INPUTS.md)。
+
+## 国内 0.0.39 正式签名候选
+
+Apple 权限恢复后以 `9ceb9e996520704bd5e8c5dec6e53c114a337c1b` 构建 `com.olume.next.cn`。版本 `0.0.39`，Darwin arm64，正式云地址从实际 ASAR 复核。显式 `--disable-cloud-log-upload`，本地日志保留。Developer ID 签名包含 Hardened Runtime 和安全时间戳。正式签名后、装订后 ZIP 解包和最终 DMG 只读挂载均用系统默认钥匙串，三个烟测均返回 schema 129。旧 ad-hoc 包的钥匙串等待在这次 Developer ID 验收中未复现。
+
+- App Apple `Accepted` `f53a30dc-29fa-4d93-afb1-527fb3a80c52`。重压已装订应用的 ZIP SHA-256 `30992e4e4ca77a490ec7e33673ebc0161572ffb60c6175614b0952ba0587dd43`。
+- DMG Apple `Accepted` `9cb2c81e-a34a-42f5-a316-5f13b62d8789`，531,743,820 bytes，最终 SHA-256 `67bca10b435e1e9c3867f04920b4baf5fede15b0f7fab471a0cd569521569f3c`。Apple 日志与两件实际提交归档 SHA 一致且无 issues；DMG 装订、票据验证、Gatekeeper、镜像验证、只读挂载内层签名与默认钥匙串通过。已解除挂载。
+- 本机产物位于 `.codex-audit/mac-cn-formal-0039.3XKZPn1N/notary-assets/`，含 `build-info.json`。公开下载和新版更新未发布。可选 WebAuthn Touch ID provisioning 未配置。
+- 同一签名产物的独立副本真实进入 `c.olume.cn` 浏览器授权并完成桌面回环，独立账户和通道测试账号进入工作台。授权表单由受控 HTTP 提交。使用合成 v3 渠道副本走包内「任务导入 → 导入旧版 OLume 数据」，预检、保存未启用草稿及撤销均通过。测试不迁真实旧用户数据。工作台实际 DeepSeek 请求、绘画、物理双设备及跨平台发行继续验收。[现阶段云服务缺口](../CLOUD-RELEASE-GAPS.md)

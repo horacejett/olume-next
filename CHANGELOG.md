@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 0.0.57 · 下一代 OLUME 技能市场接入（2026-11-15，候选）
+
+- Desktop 0.0.40 的国内技能市场新协议指向自有 `c.olume.cn`。云35身份验证及空目录通过，审核、种子内容及实际安装闭环接续验收。 [云能力缺口](docs/olume/CLOUD-RELEASE-GAPS.md)
+- 固定桌面 0.0.39 的国内 macOS ARM64 DMG、应用 ZIP 分别取得公证。票据、Gatekeeper 和系统钥匙串均通过，实际包登录和合成旧渠道草稿导入通过。 [打包记录](docs/olume/iterations/desktop-cn-package-2026-11-15.md)
+
 ## 0.0.56 · 下一代 OLUME 国内云和 H5（2026-11-15）
 
 - 深圳新机已启用云35、国内账号适配和 Pi 官方模型。桌面 0.0.39 指向同一正式国内模型入口。真实推理及 H5 公网登录和退出通过。 [实际云记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-domestic-actual-2026-11-15.md)

@@ -11,7 +11,8 @@ describe('OLUME 自有服务随包启动边界', () => {
     expect(result).toMatchObject({ ok: true, source: 'bundled', parsed: { region, endpoints: {
       authApiBaseUrl: baseUrl, chatApiBaseUrl: baseUrl, deviceLinkApiBaseUrl: baseUrl,
       ossApiBaseUrl: baseUrl, modelCatalogApiBaseUrl: baseUrl, pluginApiBaseUrl: baseUrl,
-      cdnBaseUrl: '', modelAccessApiBaseUrl: '', voiceApiBaseUrl: '', mobileUpdateBaseUrl: '',
+      modelAccessApiBaseUrl: baseUrl, cindySkillHubApiBaseUrl: baseUrl, skillhubApiBaseUrl: '',
+      cdnBaseUrl: '', voiceApiBaseUrl: '', mobileUpdateBaseUrl: '',
     } } });
     expect(fetchText).not.toHaveBeenCalled();
     expect(readCache).not.toHaveBeenCalled();

@@ -15,7 +15,7 @@
   "voiceApiBaseUrl": "",
   "githubApiBaseUrl": "",
   "skillhubApiBaseUrl": "",
-  "cindySkillHubApiBaseUrl": "",
+  "cindySkillHubApiBaseUrl": "https://c.olume.cn",
   "pluginApiBaseUrl": "https://c.olume.cn",
   "cdnBaseUrl": "",
   "mobileUpdateBaseUrl": "",
