@@ -212,6 +212,20 @@ def probe(host, path, status, *, port=443, headers=()):
         raise RuntimeError(f'Unexpected HTTP {code} for {host}{path}')
 
 
+def wait_ready(check, timeout=12):
+    # reload 只发送信号，旧 worker 可能短暂按默认 vhost 返回 301。
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            check()
+            return
+        except (RuntimeError, subprocess.CalledProcessError):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(0.25, remaining))
+
+
 def baseline():
     for unit in SERVICES:
         if not active(unit):
@@ -349,6 +363,19 @@ def issue(account):
     return True
 
 
+def check_loopback():
+    headers = ('Host: h5.olume.cn', 'X-Forwarded-Proto: https')
+    probe('127.0.0.1', '/', 200, port=4180, headers=(*headers, 'Accept: text/html'))
+    probe('127.0.0.1', '/api/olume-pilot/session', 401, port=4180, headers=headers)
+    check_h5_listener()
+
+
+def check_tls_site():
+    probe(DOMAIN, '/', 308, port=80)
+    probe(DOMAIN, '/api/olume-pilot/session', 401)
+    probe(DOMAIN, '/auth/start', 303)
+
+
 def install(tls):
     previous = snapshot(tls)
     account = reuse_acme_account()
@@ -356,29 +383,17 @@ def install(tls):
     try:
         if previous[:2] != (tls, True):
             restore_site(BOOTSTRAP, True)
-            probe(DOMAIN, '/', 503, port=80)
+            wait_ready(lambda: probe(DOMAIN, '/', 503, port=80))
         renewed = issue(account)
         for name, content in UNITS.items():
             if previous[2][name] != content:
                 write(UNIT_DIR / name, content)
         run(SYSTEMCTL, 'daemon-reload')
         run(SYSTEMCTL, 'start', H5_UNIT)
-        for _ in range(20):
-            try:
-                headers = ('Host: h5.olume.cn', 'X-Forwarded-Proto: https')
-                probe('127.0.0.1', '/', 200, port=4180, headers=(*headers, 'Accept: text/html'))
-                probe('127.0.0.1', '/api/olume-pilot/session', 401, port=4180, headers=headers)
-                break
-            except (RuntimeError, subprocess.CalledProcessError):
-                time.sleep(0.25)
-        else:
-            raise RuntimeError('H5 loopback readiness failed')
-        check_h5_listener()
+        wait_ready(check_loopback)
         if previous[:2] != (tls, True) or renewed:
             restore_site(tls, True)
-        probe(DOMAIN, '/', 308, port=80)
-        probe(DOMAIN, '/api/olume-pilot/session', 401)
-        probe(DOMAIN, '/auth/start', 303)
+        wait_ready(check_tls_site)
         baseline()
         run(SYSTEMCTL, 'enable', H5_UNIT)
         run(SYSTEMCTL, 'enable', '--now', TIMER)

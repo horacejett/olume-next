@@ -2,7 +2,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 spec = importlib.util.spec_from_file_location('install_h5', Path(__file__).with_name('install-olume-h5.py'))
 installer = importlib.util.module_from_spec(spec)
@@ -10,6 +10,16 @@ spec.loader.exec_module(installer)
 
 
 class H5InstallerTest(unittest.TestCase):
+    def test_reload_wait_accepts_only_the_new_virtual_host(self):
+        default_redirect = RuntimeError('Unexpected HTTP 301 for h5.olume.cn/')
+        check = Mock(side_effect=[default_redirect, default_redirect, None])
+        with patch.object(installer.time, 'sleep') as pause:
+            installer.wait_ready(check)
+            self.assertEqual(check.call_count, 3)
+            self.assertEqual(pause.call_count, 2)
+        with self.assertRaisesRegex(RuntimeError, 'Unexpected HTTP 301'):
+            installer.wait_ready(Mock(side_effect=default_redirect), timeout=0)
+
     def test_reuse_pinned_existing_account_without_changes(self):
         account = 'a' * 32
         with tempfile.TemporaryDirectory() as scratch:
@@ -82,7 +92,8 @@ class H5InstallerTest(unittest.TestCase):
         with patch.multiple(installer, snapshot=lambda _: initial, read_release=lambda: {},
                             publish_files=lambda _: None, issue=lambda _: True, check_h5_listener=lambda: None,
                             reuse_acme_account=lambda: 'test', probe=probe, run=lambda *args: None,
-                            write=lambda *args: None), patch.object(installer, 'restore_site') as site, \
+                            write=lambda *args: None, wait_ready=lambda check: check()), \
+                patch.object(installer, 'restore_site') as site, \
                 patch.object(installer, 'restore_units') as units:
             with self.assertRaisesRegex(RuntimeError, 'synthetic final TLS failure'):
                 installer.install(tls)
