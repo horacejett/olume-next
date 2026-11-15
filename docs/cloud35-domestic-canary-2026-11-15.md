@@ -9,7 +9,7 @@ Chromium 提交云34登录表单后，HTTP 已返回授权跳转，但页面的 
 - 云全工作区 `pnpm typecheck` 通过。账户 HTTP、服务、移动授权、预检四个测试文件共 75 项通过。新回归确认错密重试保留正确回跳，伪造 CSRF 的通用错误页、桌面和原生合同保持隔离。
 - Chromium 真浏览器经隔离 TLS 反代请求 Expo H5 0.1.8 和固定云35。先验错密界面，再验原页重试、H5 单次回跳、会话的 Secure/HttpOnly/SameSite=Lax Cookie、退出和会话撤销。桌面分支经真实表单跳到本机监听，再用共享客户端 SDK 成功换取授权会话。此处桌面为浏览器与回环接收器联调，未运行 Electron。
 - 浏览器反代只达两个本机合成 OLUME HTTPS 源及一个桌面回环端口。测试证书不代表公网 TLS 验收。账号、设备和本机网关为合成；既有国内和国际 New API 真实测试见 [试验记录](global-live-account-model-2026-11-15.md)。
-- H5 设备目录端点读取合成在线桌面成功。0.1.8 的首页仍尝试请求上游端点清单，被 H5 自身 CSP 阻止；实际会话列表与消息读取须按移动候选复验。
+- H5 0.1.8 登录后的首页会尝试探测上游端点，浏览器 CSP 拒绝请求。H5 0.1.9 改在 Web 入口停止探测和原生文件 WebView。对同一云35用 Chromium 和真实 WSS 服务、合成桌面复验，设备列表、会话详情和实际消息渲染、退出均通过，浏览器只使用两个隔离 OLUME 域。 [移动端验收入口](https://github.com/horacejett/olume-mobile/blob/417287e7d5d613094930f5f9c61d5e6517cfe2f0/docs/HTTPS-H5-AUTH.md)
 
 ## 阿里云暂存与预检
 
@@ -20,6 +20,7 @@ Chromium 提交云34登录表单后，HTTP 已返回授权跳转，但页面的 
 | 直接升级 | macOS / Ubuntu 均从固定云26对隔离合成状态通过 36 类升级、退出撤权与全冷备恢复；烟测 SHA-256 `1ae5d6a5b56182642f22c820e0f9bff71e307dff4e4b4ea3e92dc380d1a5bbcf` |
 | Market 审核安装候选 | 暂存 `/home/olume-admin/cloud35-stage.824ajH/market`；脚本 SHA-256 `24c4e323203c7e4a4af690127a29d20f4030679397bbbfea91633a3cda2801ab` |
 | SkillHub 审核安装候选 | 同目录 `skillhub`；脚本 SHA-256 `aea483e9555d1b83c232437b90511ed2ed997e71769a5a0b85de03ca089697e8` |
+| H5 0.1.9 静态产物 | 同目录 `web-h5-019`，125 个文件已逐一复核；清单 SHA-256 `b105fd4c4ba19c967eab6bd14a8f717a710cc33d97a516e0ab45f6477a63929e`。启动仍需与移动仓的固定 H5 服务和共享协议客户端配套。 |
 | 网关阶段检查 | 同目录 `check-domestic-gateway-transition.mjs`，SHA-256 `45088c40b0a4787a2746dd1abd6cce0972b080613588fb3860fe15cef6d3cad0`。双平台验证仅身份、启用模型、退回仅身份和拒绝缺 Pi 协议目录。合成状态文件字节保持。 |
 
 两套安装候选均按对应云35发布物提取和验证，Ubuntu 再校验所有配套文件和 Shell 语法，待开通审核功能时安装。历史云33的材料继续由其固定执行单追溯。
