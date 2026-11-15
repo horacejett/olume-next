@@ -11,7 +11,7 @@
 | SkillHub | 云36受限审核和 200 MiB 专用上传规则已安装。十项经许可核验的独立技能已公开，两套同账号客户端配置均从正式域实际下载、安装并比对文件。已验私有条目撤下及旧票据失效。0.0.40 以上源码接入，0.0.39 DMG 无市场端点，实际新版安装包和组织分发待验。 [实际发布证据](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/skillhub-v136-initial-catalog-2026-11-15.md) |
 | 插件社区与第三方授权 | 插件市场区别于 SkillHub，云35小包提审和撤回已有证据；公开审核、上架和实际安装待验。OAuth broker 有服务代码和合成验证，国内正式端点空，第三方注册、凭据、授权和撤权尚待实际配置。 |
 | 设备、群、邀请、分享和公网远控 | 自有 WSS、设备目录、群和邀请服务已部署。H5 经实际中继读取合成桌面会话；真实双设备、双账号群协作、WebRTC 媒体、附件、同包退出撤权待逐项核验。新 share/webhook/Agent Net 端点须按 v0.1.136 源码另建行为映射，已有深链与共享任务不能覆盖这些新增合同。 |
-| 手机 H5 和原生 | `m.olume.cn` 的 DNS、TLS、精确 PKCE 回跳在公网通过，0.1.12 实测登录、设备目录和退出。已升 0.1.14，公开 JS 摘要、登录页和跨域拒绝通过，当前保持只读。0.1.14 写入和停止路径通过合成测试，真实手机与桌面联验待做。旧 `h5.olume.cn` 保持 0.1.11。原生整包、热更及推送另列。 [移动源码](https://github.com/horacejett/olume-mobile/commit/b2ef49017105d17d2be9f78c262dfc8054d1164d) |
+| 手机 H5 和原生 | `m.olume.cn` 0.1.14 与云37公网登录、TLS、精确 PKCE 回跳、设备目录和退出已验，旧 Cookie 失效。现网为只读，文字发送及停止请求均拒绝。可写路径通过合成测试，真实手机与桌面联验待做。旧 `h5.olume.cn` 保持 0.1.11。原生整包、热更及推送另列。 [云37验收](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud37-native-account-rollout-2026-11-16.md) |
 | 托管语音与在线集成 | 受限语音、OAuth 和已有 IM 本机配置需要与正式托管服务分开验。`voiceApiBaseUrl`、`oauthBrokerApiBaseUrl`、`githubApiBaseUrl` 及服务端 IM hook 目的地当前空。真实语音入驻、预算、停止、GitHub 事件触发、官方 IM 中继、主动推送尚无正式端到端证据。 |
 | 分发、更新、诊断 | 0.0.39 国内 macOS arm64 DMG 已取得 Apple 公证，装订、Gatekeeper 和只读挂载启动通过。实际回环分发验证 0.0.39→签名 0.0.40 升级、在线撤回清理和拒绝降级。0.0.40 未公证，正式下载和更新未上线，其他平台缺实际制品证据。桌面候选关闭云日志上传，保留本地日志。TapDB 永久禁用。 [发行演练](../upstream-parity/desktop-distribution-v136.md) |
 | 官网、品牌入口与运行状态 | 随包官网指 `olume.cn`。帮助、条款、支持、公开分享页、站外回退和匿名访问按真实页面逐一复验。国内账户的桌面登录采用自有服务的 PKCE loopback，已随实际签名包走通。通用 heartbeat 和统计保持空；正常业务的设备在线状态通过独立 WSS 验证。 |
