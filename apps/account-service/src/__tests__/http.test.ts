@@ -107,6 +107,7 @@ async function setup(isolatedRegion?: Region) {
   let gatewayOffline = false;
   let tokenManagementBlocked = false;
   let loginCookieMissing = false;
+  let gatewayMfaRequired = false;
   let cookieSequence = 0;
   let tokenSequence = 0;
   let inferenceCalls = 0;
@@ -134,6 +135,7 @@ async function setup(isolatedRegion?: Region) {
         }
         user.cookie = `session=SYNTHETIC_COOKIE_${++cookieSequence}`;
         if (!loginCookieMissing) response.setHeader("Set-Cookie", `${user.cookie}; HttpOnly; Path=/`);
+        if (gatewayMfaRequired) { ok({ require_2fa: true }); return; }
         ok({ id: user.id, username: user.username, status: 1 });
         return;
       }
@@ -343,6 +345,7 @@ async function setup(isolatedRegion?: Region) {
     bind,
     blockTokenManagement: () => { tokenManagementBlocked = true; },
     omitLoginCookie: () => { loginCookieMissing = true; },
+    requireGatewayMfa: () => { gatewayMfaRequired = true; },
     setGatewayMode: (gatewayMode: GatewayMode) => { handle = buildHandle(gatewayMode); },
     offline: () => { gatewayOffline = true; },
     patchProfile,
@@ -373,6 +376,123 @@ async function expectError(response: Response, status: number, code: string) {
   expect(response.headers.get("set-cookie")).toBeNull();
   expect(response.headers.get("x-internal-channel")).toBeNull();
 }
+
+describe("桌面原生账号登录的真实 HTTP 合同", () => {
+  const route = "/api/auth/account/native/authorize";
+  const verifier = "v".repeat(64);
+  const deviceId = "synthetic-native-device";
+  const password = "SYNTHETIC local login password";
+  const credentials = {
+    username: "alice.local", password, deviceId, codeChallenge: digest(verifier), codeChallengeMethod: "S256",
+  };
+  const exchangeInput = (code: string) => ({ grantType: "authorization_code", code, codeVerifier: verifier, deviceId });
+
+  it("独立密码不调用假网关，只返回无回跳的一次性设备绑定 PKCE code", async () => {
+    const app = await setup();
+    const enrolled = await app.finishBrowser(await app.browserSubmit("alice", "synthetic-browser", {
+      method: "enroll", login: credentials.username, newPassword: password, confirmPassword: password,
+    }));
+    const gatewayCalls = app.managementRequests.length;
+    app.offline();
+    const priorSessions = app.store.read().sessions;
+    const authorized = await app.req(route, "", credentials);
+    expect(authorized.status).toBe(200);
+    expect(authorized.headers.get("cache-control")).toBe("no-store");
+    expect(authorized.headers.get("location")).toBeNull();
+    expect(authorized.headers.get("set-cookie")).toBeNull();
+    const body = await authorized.json();
+    expect(body).toEqual({ code: expect.stringMatching(/^[A-Za-z0-9_-]+$/) });
+    const input = exchangeInput(body.code);
+    expect(app.store.read().sessions).toEqual(priorSessions);
+    await expectError(await app.req("/api/auth/token", "", { ...input, deviceId: "wrong-device" }), 401, "INVALID_AUTH_CODE");
+    await expectError(await app.req("/api/auth/token", "", { ...input, codeVerifier: "x".repeat(64) }), 401, "INVALID_AUTH_CODE");
+    const matched = await app.req("/api/auth/token", "", input);
+    const tokens = tokenPairSchema.parse(await matched.json());
+    expect(tokens.membership.id).toBe(enrolled.tokens.membership.id);
+    expect((await app.req("/api/me", tokens.accessToken)).status).toBe(200);
+    await expectError(await app.req("/api/auth/token", "", input), 401, "INVALID_AUTH_CODE");
+    const expiring = await app.req(route, "", { ...credentials, method: "local" });
+    const expiringCode = (await expiring.json()).code;
+    app.advance(60_000);
+    await expectError(await app.req("/api/auth/token", "", exchangeInput(expiringCode)), 401, "INVALID_AUTH_CODE");
+    expect(app.managementRequests).toHaveLength(gatewayCalls);
+  });
+
+  it("改密后不能用原生已签发的旧密码授权码领取会话", async () => {
+    const app = await setup();
+    const enrolled = await app.finishBrowser(await app.browserSubmit("alice", "synthetic-browser", {
+      method: "enroll", login: credentials.username, newPassword: password, confirmPassword: password,
+    }));
+    const code = (await (await app.req(route, "", credentials)).json()).code;
+    const updated = await app.req("/api/olume/account/password", enrolled.tokens.accessToken, {
+      currentPassword: password, newPassword: "SYNTHETIC rotated local login password",
+    });
+    expect(updated.status).toBe(200);
+    await expectError(await app.req("/api/auth/token", "", exchangeInput(code)), 401, "INVALID_AUTH_CODE");
+  });
+
+  it("通道身份按配置宣告，只经过合成身份验证，拒绝需要二次验证的账户", async () => {
+    const app = await setup();
+    const capability = () => app.req("/api/auth/providers", "").then((response) => response.json());
+    expect(await capability()).toMatchObject({ nativeAccountPassword: true, nativeGatewayPassword: true });
+    const input = { ...credentials, method: "gateway", username: "alice", password: "SYNTHETIC_PASSWORD" };
+    const authorized = await app.req(route, "", input);
+    expect(authorized.status).toBe(200);
+    const token = await app.req("/api/auth/token", "", exchangeInput((await authorized.json()).code));
+    expect(token.status).toBe(200);
+    expect(app.managementRequests).toEqual([{ path: "/api/user/login", method: "POST" }]);
+    expect(app.users.every(({ tokens }) => tokens.length === 0)).toBe(true);
+    expect(app.store.read().bindings).toEqual({});
+    const prior = app.store.read();
+    app.requireGatewayMfa();
+    await expectError(await app.req(route, "", { ...input, username: "bob" }), 403, "MFA_REQUIRED");
+    expect(app.store.read()).toEqual(prior);
+    expect(app.managementRequests).toEqual([
+      { path: "/api/user/login", method: "POST" }, { path: "/api/user/login", method: "POST" },
+    ]);
+    app.setGatewayMode("disabled");
+    expect(await capability()).not.toHaveProperty("nativeGatewayPassword");
+    await expectError(await app.req(route, "", input), 503, "IDENTITY_VERIFICATION_UNAVAILABLE");
+    expect(app.managementRequests).toHaveLength(2);
+  });
+
+  it("拒绝跨源、Cookie、非 JSON、未要求 PKCE 与面向网页的额外字段", async () => {
+    const app = await setup();
+    const request = (headers: Record<string, string>) => fetch(app.publicUrl + route, {
+      method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(credentials),
+    });
+    await expectError(await request({ Origin: "https://untrusted.invalid" }), 403, "ORIGIN_REJECTED");
+    await expectError(await request({ Cookie: "olume_authorization=SYNTHETIC_COOKIE" }), 400, "INVALID_REQUEST");
+    await expectError(await request({ "Content-Type": "text/plain" }), 400, "INVALID_REQUEST");
+    await expectError(await app.req(route, "", { ...credentials, codeChallengeMethod: "plain" }), 400, "INVALID_REQUEST");
+    await expectError(await app.req(route, "", { ...credentials, redirectUri: "https://untrusted.invalid" }), 400, "INVALID_REQUEST");
+    const oversized = await app.req(route, "", { ...credentials, password: "a".repeat(17_000) });
+    expect(oversized.status).toBe(413);
+    // HTTP 接收层在进入服务前拒绝过大的正文，只返回错误码。
+    expect(await oversized.json()).toEqual({ error: { code: "BODY_TOO_LARGE" } });
+    expect(oversized.headers.get("set-cookie")).toBeNull();
+    expect(app.managementRequests).toEqual([]);
+    expect(app.store.read().sessions).toEqual({});
+  });
+
+  it("网页和原生独立密码入口共用同一账号限流及 Retry-After", async () => {
+    const app = await setup();
+    const invalid = { ...credentials, username: "ALICE.LOCAL" };
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const browser = await app.browserSubmit("alice.local", `synthetic-browser-${attempt}`, { method: "password", password });
+      expect(browser.submitted.status).toBe(401);
+      expect(browser.submitted.headers.get("x-auth-error")).toBe("INVALID_CREDENTIALS");
+      await browser.submitted.body?.cancel();
+      await expectError(await app.req(route, "", invalid), 401, "INVALID_CREDENTIALS");
+    }
+    const limited = await app.req(route, "", invalid);
+    expect(limited.headers.get("retry-after")).toBe("600");
+    await expectError(limited, 429, "RATE_LIMITED");
+    app.advance(10 * 60_000);
+    await expectError(await app.req(route, "", invalid), 401, "INVALID_CREDENTIALS");
+    expect(app.managementRequests).toEqual([]);
+  });
+});
 
 describe("账户服务真实 HTTP 离线闭环", () => {
   it("个人头像经真实 HTTP 保存和读取；未知旧头像保留到主动选择，刷新与重登恢复预设", async () => {

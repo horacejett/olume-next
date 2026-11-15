@@ -38,8 +38,12 @@ interface AuthorizationCode {
   challenge: string;
   expiresAt: number;
 }
+type VerifiedIdentity = Pick<AuthorizationCode, "accountId" | "gatewayUserId" | "credentialRevision">;
 const nonempty = z.string().min(1).max(256);
 const verifier = z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/);
+const challenge = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const loginName = z.string().trim().min(1).max(128);
+const passwordInput = z.string().min(1).max(1024);
 const jsonHeaders = {
   "Content-Type": "application/json",
   "Cache-Control": "no-store",
@@ -117,6 +121,8 @@ export function createAccountService(options: {
   const sessions = createSessions({ ...options, issuer: origin });
   const accountSecurity = createAccountSecurity({ ...options, issuer: origin });
   const identityOnly = options.gatewayMode === "identity-only";
+  const nativeGatewayEnabled = options.gatewayMode !== "disabled" && !!options.deployment &&
+    typeof options.gateway.authenticateIdentity === "function";
   const pending = new Map<string, Authorization>();
   const codes = new Map<string, AuthorizationCode>();
   const limits = new Map<string, { count: number; until: number }>();
@@ -136,6 +142,27 @@ export function createAccountService(options: {
       throw new ServiceError("RATE_LIMITED", 429, 600);
     entry.count++;
     limits.set(key, entry);
+  }
+  function limitAccountLogin(address: string, method: "local" | "gateway", username: string): void {
+    limit(`login:${address}`, 30);
+    limit(`account:${method}:${digest(username.toLowerCase())}`, 10);
+  }
+  function checkAuthorizationDeadline(expiresAt: number, signal: AbortSignal): void {
+    if (expiresAt <= now() || signal.aborted)
+      throw new ServiceError("AUTHORIZATION_EXPIRED", 401);
+  }
+  async function verifyGatewayIdentity(username: string, password: string, expiresAt: number, signal: AbortSignal): Promise<VerifiedIdentity> {
+    if (!options.gateway.authenticateIdentity)
+      throw new ServiceError("IDENTITY_VERIFICATION_UNAVAILABLE", 503);
+    const account = await options.gateway.authenticateIdentity(username, password, signal);
+    checkAuthorizationDeadline(expiresAt, signal);
+    return { accountId: await sessions.registerIdentity(account, expiresAt, signal), gatewayUserId: account.id };
+  }
+  function issueAuthorizationCode(identity: VerifiedIdentity, deviceId: string, codeChallenge: string): string {
+    if (codes.size >= 1000) throw new ServiceError("SERVICE_CAPACITY", 503);
+    const code = secret();
+    codes.set(digest(code), { ...identity, deviceId, challenge: codeChallenge, expiresAt: now() + 60_000 });
+    return code;
   }
   function form(
     id: string,
@@ -221,7 +248,32 @@ export function createAccountService(options: {
         phone: false,
         social: [],
         account: true,
+        nativeAccountPassword: true,
+        ...(nativeGatewayEnabled ? { nativeGatewayPassword: true } : {}),
       });
+    if (route === "POST /api/auth/account/native/authorize") {
+      const mediaType = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+      if (mediaType !== "application/json" || request.headers.has("cookie"))
+        throw new ServiceError("INVALID_REQUEST");
+      const input = z.object({
+        method: z.enum(["local", "gateway"]).default("local"),
+        username: loginName,
+        password: passwordInput,
+        deviceId: nonempty,
+        codeChallenge: challenge,
+        codeChallengeMethod: z.literal("S256"),
+      }).strict().parse(JSON.parse(new TextDecoder().decode(await readBoundedBody(request))));
+      if (input.method === "gateway" && !nativeGatewayEnabled)
+        throw new ServiceError("IDENTITY_VERIFICATION_UNAVAILABLE", 503);
+      limitAccountLogin(clientAddress, input.method, input.username);
+      if (codes.size >= 1000) throw new ServiceError("SERVICE_CAPACITY", 503);
+      const expiresAt = now() + 60_000;
+      const identity = input.method === "local"
+        ? await sessions.passwordLogin(input.username, input.password)
+        : await verifyGatewayIdentity(input.username, input.password, expiresAt, request.signal);
+      checkAuthorizationDeadline(expiresAt, request.signal);
+      return json({ code: issueAuthorizationCode(identity, input.deviceId, input.codeChallenge) });
+    }
     if (route === "GET /api/auth/account/authorize") {
       limit(`authorize:${clientAddress}`, 60);
       if (new Set(url.searchParams.keys()).size !== [...url.searchParams.keys()].length)
@@ -233,7 +285,7 @@ export function createAccountService(options: {
           client_type: z.enum(["desktop", "mobile", "web"]),
           client_state: nonempty,
           code_challenge_method: z.literal("S256"),
-          code_challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+          code_challenge: challenge,
           redirect_uri: z.string().url().max(512),
         })
         .parse(query);
@@ -273,8 +325,8 @@ export function createAccountService(options: {
           confirmPassword: z.string().max(1024).optional(),
           authorization: nonempty,
           csrf: nonempty,
-          username: z.string().trim().min(1).max(128),
-          password: z.string().min(1).max(1024),
+          username: loginName,
+          password: passwordInput,
         })
         .parse(Object.fromEntries(data));
       const auth = pending.get(input.authorization);
@@ -296,9 +348,8 @@ export function createAccountService(options: {
         return browserFailure(input.authorization, auth, new ServiceError("AUTHORIZATION_EXPIRED", 403));
       auth.busy = true;
       try {
-        limit(`login:${clientAddress}`, 30);
-        limit(`account:${input.method === "password" ? "local" : "gateway"}:${digest(input.username.toLowerCase())}`, 10);
-        let identity: Pick<AuthorizationCode, "accountId" | "gatewayUserId" | "credentialRevision">;
+        limitAccountLogin(clientAddress, input.method === "password" ? "local" : "gateway", input.username);
+        let identity: VerifiedIdentity;
         if (input.method === "password") {
           identity = await sessions.passwordLogin(input.username, input.password);
         } else if (input.method === "enroll") {
@@ -308,28 +359,15 @@ export function createAccountService(options: {
             throw new ServiceError("INVALID_PASSWORD");
           // 只接受本次表单提交的原登录秘密；不复用 bearer、Cookie 或模型账户绑定。
           const verified = await options.gateway.authenticateIdentity(input.username, input.password, request.signal);
-          if (auth.expiresAt <= now() || request.signal.aborted)
-            throw new ServiceError("AUTHORIZATION_EXPIRED", 401);
+          checkAuthorizationDeadline(auth.expiresAt, request.signal);
           const credential = await createPasswordCredential(input.login, input.newPassword, now());
           const accountId = await sessions.enrollPassword(verified, credential, auth.expiresAt, request.signal);
           identity = { accountId, credentialRevision: credential.revision };
         } else {
-          if (!options.gateway.authenticateIdentity)
-            throw new ServiceError("IDENTITY_VERIFICATION_UNAVAILABLE", 503);
-          const account = await options.gateway.authenticateIdentity(input.username, input.password, request.signal);
-          if (auth.expiresAt <= now() || request.signal.aborted)
-            throw new ServiceError("AUTHORIZATION_EXPIRED", 401);
-          identity = { accountId: await sessions.registerIdentity(account, auth.expiresAt, request.signal), gatewayUserId: account.id };
+          identity = await verifyGatewayIdentity(input.username, input.password, auth.expiresAt, request.signal);
         }
-        if (auth.expiresAt <= now() || request.signal.aborted)
-          throw new ServiceError("AUTHORIZATION_EXPIRED", 401);
-        const code = secret();
-        codes.set(digest(code), {
-          ...identity,
-          deviceId: auth.deviceId,
-          challenge: auth.challenge,
-          expiresAt: now() + 60_000,
-        });
+        checkAuthorizationDeadline(auth.expiresAt, request.signal);
+        const code = issueAuthorizationCode(identity, auth.deviceId, auth.challenge);
         pending.delete(input.authorization);
         const redirect = new URL(auth.redirectUri);
         redirect.search = new URLSearchParams({
