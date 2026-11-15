@@ -44,11 +44,12 @@ const jsonHeaders = {
   "Content-Type": "application/json",
   "Cache-Control": "no-store",
 };
+const loginPagePolicy = (formAction = "'self'"): string =>
+  `default-src 'none'; style-src 'unsafe-inline'; form-action ${formAction}; frame-ancestors 'none'; base-uri 'none'`;
 const browserHeaders = {
   "Content-Type": "text/html; charset=utf-8",
   "Cache-Control": "no-store",
-  "Content-Security-Policy":
-    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "Content-Security-Policy": loginPagePolicy(),
   "Referrer-Policy": "same-origin",
   "X-Content-Type-Options": "nosniff",
 };
@@ -149,13 +150,14 @@ export function createAccountService(options: {
     const content = loginPage(id, auth.csrf, error, restartUrl, {
       gatewayConfigured: !!options.deployment, modelGatewayAvailable: !identityOnly,
     });
-    return new Response(content, {
-      status,
-      headers: {
-        ...browserHeaders,
-        "Set-Cookie": `olume_authorization=${auth.cookie}; Max-Age=300; ${cookieFlags}`,
-      },
-    });
+    const headers = new Headers(browserHeaders);
+    if (auth.clientType !== "mobile") {
+      // Chromium 会对表单提交后的导航继续执行 form-action。只使用已核准并解析过的回跳。
+      const callback = new URL(auth.redirectUri);
+      headers.set("Content-Security-Policy", loginPagePolicy(`'self' ${callback.origin}${callback.pathname}`));
+    }
+    headers.set("Set-Cookie", `olume_authorization=${auth.cookie}; Max-Age=300; ${cookieFlags}`);
+    return new Response(content, { status, headers });
   }
 
   function browserFailure(id: string, auth: Authorization, error: unknown): Response {

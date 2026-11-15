@@ -243,6 +243,26 @@ describe("H5 托管 HTTPS 回跳", () => {
     expect((await f.authorize(web, callback)).response.status).toBe(200);
   });
 
+  it("浏览器表单及重试只放行已经核准的当前回跳", async () => {
+    const f = await fixture("cn", callback);
+    const web = await f.authorize(f.client("web-device", "web"), callback);
+    const header = "content-security-policy";
+    expect(web.response.headers.get(header)).toContain(`form-action 'self' ${callback};`);
+
+    const failedLogin = await f.submit(web, { method: "password", username: "unknown" });
+    expect(failedLogin.status).toBe(401);
+    expect(failedLogin.headers.get(header)).toBe(web.response.headers.get(header));
+    const invalidForm = await f.submit(web, { csrf: "wrong" });
+    expect(invalidForm.headers.get(header)).toContain("form-action 'self';");
+
+    const loopback = "http://127.0.0.1:49152/auth/callback";
+    const desktop = await f.authorize(f.client("desktop-device", "desktop"), loopback);
+    expect(desktop.response.headers.get(header)).toContain(`form-action 'self' ${loopback};`);
+    expect(desktop.response.headers.get(header)).not.toContain(callback);
+    const native = await f.authorize();
+    expect(native.response.headers.get(header)).toContain("form-action 'self';");
+  });
+
   it("HTTPS 回跳保留 state，登录要求原表单 CSRF 和设备 PKCE，授权码一次有效", async () => {
     const f = await fixture("cn", callback);
     const web = f.client("web-device", "web");
