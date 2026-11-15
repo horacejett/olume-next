@@ -4,6 +4,7 @@
 
 - Desktop 0.0.41 将原伙伴功能统一显示为 BOT，包含导航、群聊、设置和通知。简化常用操作提示和旧版配置导入术语。
 - `m.olume.cn` 已通过登录、设备目录与退出验收。自有 SkillHub 已上架十项许可可核验的独立技能，经过实际下载和安装验证。 [自有云验收](docs/olume/CLOUD-RELEASE-GAPS.md)
+- macOS arm64 在回环分发站实际演练签名升级及撤回，验证撤回后清理补丁、升级后拒绝降级。自有公开更新地址待配置。 [发行演练](docs/upstream-parity/desktop-distribution-v136.md)
 
 ## 0.0.57 · 下一代 OLUME 技能市场接入（2026-11-15，候选）
 

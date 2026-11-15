@@ -25,7 +25,7 @@
 
 **旧版模型与绘画**。Desktop 0.0.38 增加首页无模型导入入口、旧渠道 v1–v3 和绘画预填。按稳定副本预检，密码和密钥留在各自旧系统。公开云切换和公证所需的具体输入已核对。 [字段级映射](LEGACY-MODEL-AND-DRAWING-MIGRATION.md) · [发布输入](RELEASE-OWNER-INPUTS.md)
 
-**正式包与续做**。维护者接受 Apple 协议后，0.0.39 已恢复正式签名和公证。接续工作台实际推理、绘画、跨设备和自有下载。按 SkillHub 许可和发布验收规则继续扩充目录。 [统一验收缺口](CLOUD-RELEASE-GAPS.md) · [正式验收](FORMAL-RELEASE-ACCEPTANCE.md)
+**正式包与续做**。0.0.39 已正式签名和公证。独立回环分发实测从 0.0.39 更新到签名 0.0.40、未应用时撤回及升级后拒绝旧清单。正式下载与更新需独立产品地址和完整包验收。接续工作台实际推理、绘画和跨设备。按 SkillHub 许可和发布验收规则继续扩充目录。 [发行演练](../upstream-parity/desktop-distribution-v136.md) · [统一验收缺口](CLOUD-RELEASE-GAPS.md) · [正式验收](FORMAL-RELEASE-ACCEPTANCE.md)
 
 ## 2. 目录、分支、版本与证据位置
 

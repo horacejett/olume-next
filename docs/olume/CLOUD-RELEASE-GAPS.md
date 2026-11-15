@@ -13,7 +13,7 @@
 | 设备、群、邀请、分享和公网远控 | 自有 WSS、设备目录、群和邀请服务已部署。H5 经实际中继读取合成桌面会话；真实双设备、双账号群协作、WebRTC 媒体、附件、同包退出撤权待逐项核验。新 share/webhook/Agent Net 端点须按 v0.1.136 源码另建行为映射，已有深链与共享任务不能覆盖这些新增合同。 |
 | 手机 H5 和原生 | 主入口 `m.olume.cn` 的 DNS、独立 TLS、精确 PKCE 回跳、实际登录、设备目录查询、跨域拒绝和退出均已验。旧 `h5.olume.cn` 保留。公网 m 运行 H5 0.1.12，只读。0.1.14 候选含 BOT 统一与任务停止开关，合成浏览器验证通过。原生整包、热更及推送另列。 [移动部署](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud36-mobile-domain-2026-11-15.md) |
 | 托管语音与在线集成 | 受限语音、OAuth 和已有 IM 本机配置需要与正式托管服务分开验。`voiceApiBaseUrl`、`oauthBrokerApiBaseUrl`、`githubApiBaseUrl` 及服务端 IM hook 目的地当前空。真实语音入驻、预算、停止、GitHub 事件触发、官方 IM 中继、主动推送尚无正式端到端证据。 |
-| 分发、更新、诊断 | 0.0.39 国内 macOS arm64 DMG 已取得 Apple 公证，装订、Gatekeeper 和只读挂载启动通过。正式自有下载和新版 CDN 更新未上线，其他平台缺实际制品证据。此桌面候选显式关闭云日志上传，本地日志保留。TapDB 永久禁用。 |
+| 分发、更新、诊断 | 0.0.39 国内 macOS arm64 DMG 已取得 Apple 公证，装订、Gatekeeper 和只读挂载启动通过。实际回环分发验证 0.0.39→签名 0.0.40 升级、在线撤回清理和拒绝降级。0.0.40 未公证，正式下载和更新未上线，其他平台缺实际制品证据。桌面候选关闭云日志上传，保留本地日志。TapDB 永久禁用。 [发行演练](../upstream-parity/desktop-distribution-v136.md) |
 | 官网、品牌入口与运行状态 | 随包官网指 `olume.cn`。帮助、条款、支持、公开分享页、站外回退和匿名访问按真实页面逐一复验。国内账户的桌面登录采用自有服务的 PKCE loopback，已随实际签名包走通。通用 heartbeat 和统计保持空；正常业务的设备在线状态通过独立 WSS 验证。 |
 
 定位上游新增端点时，以固定 Tag 的 JSON 和对应源码为准。`agentNetApiBaseUrl`、`webhookApiBaseUrl`、`feishuHookWsUrl`、`shareBaseUrl` 在 v0.1.136 已出现在随包清单；国内候选没有这些配置。它们各自进入接续清单，须验证具体入口、授权及失败行为，不能用已有群聊或飞书 Bot 代替验收。
