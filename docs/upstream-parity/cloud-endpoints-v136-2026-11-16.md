@@ -15,3 +15,4 @@
 - `services/device-link/shared-task/page.ts` 采用供应商分享公开页的同一固定提示集合。HTML 脚本依旧只从 fragment 取邀请，依旧通过配置 origin 构建、由用户主动点击固定桌面协议。未知提示、重复提示、冒充协议、附加服务器 URL、查询参数污染和失效 fragment 继续隐藏操作。
 - `./node_modules/.bin/vitest run services/device-link/shared-task/page.test.ts services/device-link/shared-task/integration.test.ts services/device-link/provider-share-page.test.ts services/device-link/provider-sharing.test.ts --maxWorkers=2` 通过四个文件 76 项。覆盖页面脚本、复制、CSP 哈希、真实本机 HTTP 与现有多账户 WS 范围隔离。
 - `./node_modules/.bin/tsc -p tsconfig.json` 与 `git diff --check` 通过。客户端和独立云版本、线上路由及功能开关均未在此候选变更。真实安装包的浏览器唤起、上游实际服务和手机端未在本轮运行。回退只需撤销该页面代码改动，服务状态及既有链接不进行数据迁移。
+- 合入后构建云 0.1.38，固定产品源码 `c9260c2037b419cef1eaab0222244f3c6cc10120`，干净构建 152 个文件，`release.json` SHA-256 `36efc92e7697a72995f34b1c9266630d20a22d577608bf4e0e67006c29a73850`。完整 `pnpm typecheck` 与本机固定 0.1.37→0.1.38 共 36 类合成升级、备份和行为检查通过。候选未部署。启用前在目标 Ubuntu 校验该归档和云37同状态升级，按当前运行版本制作正反 SkillHub 批准，实测固定桌面协议唤起。
