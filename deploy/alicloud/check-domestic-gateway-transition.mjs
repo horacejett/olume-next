@@ -5,7 +5,10 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
 
-const CLOUD33_MANIFEST = '41d5761874cfef318b15643c1cadaedf42b45d5dde4cb35eccefb748359775f9';
+const approvedManifests = new Map([
+  ['41d5761874cfef318b15643c1cadaedf42b45d5dde4cb35eccefb748359775f9', '0.1.33'],
+  ['2f502124ca4057353d3f8d6f2bbd309483b98c8068193d039bc19542cb564367', '0.1.35'],
+]);
 const operationsEntry = 'operations.mjs';
 const operationsBundle = 'apps/account-service/src/operations-cli.mjs';
 const modeKey = 'OLUME_GATEWAY_MODE';
@@ -16,7 +19,7 @@ const switchFields = new Set([modeKey, urlKey, deploymentKey, catalogKey]);
 const domesticIssuer = 'https://c.olume.cn';
 const domesticGateway = 'https://api.olume.cn';
 
-/** 检查已入库云33的国内灰度配置增量，原有账户状态由同一发布物的预检验证。 */
+/** 检查已核验固定发布的国内灰度配置增量，原有账户状态由同一发布物的预检验证。 */
 export function inspectGatewayTransition(before, after) {
   const from = before[modeKey];
   const to = after[modeKey];
@@ -56,12 +59,14 @@ function sha256(bytes) {
 
 function verifyOperations(release) {
   const manifest = readRegularFile(path.join(release, 'release.json'), 1024 * 1024);
-  if (sha256(manifest) !== CLOUD33_MANIFEST) throw new Error('WRONG_CLOUD33_RELEASE');
+  const version = approvedManifests.get(sha256(manifest));
+  if (!version) throw new Error('UNAPPROVED_CLOUD_RELEASE');
   const { files } = JSON.parse(manifest.toString('utf8'));
   for (const file of [operationsEntry, operationsBundle]) {
     if (files[file] !== sha256(readRegularFile(path.join(release, file), 16 * 1024 * 1024)))
-      throw new Error('CLOUD33_OPERATIONS_CHANGED');
+      throw new Error('CLOUD_OPERATIONS_CHANGED');
   }
+  return version;
 }
 
 function runOriginalPreflight(release, config) {
@@ -71,11 +76,11 @@ function runOriginalPreflight(release, config) {
     timeout: 30_000,
     maxBuffer: 65_536,
   });
-  if (result.status !== 0) throw new Error('CLOUD33_OFFLINE_PREFLIGHT_FAILED');
+  if (result.status !== 0) throw new Error('CLOUD_OFFLINE_PREFLIGHT_FAILED');
   const report = JSON.parse(result.stdout);
   if (report.status !== 'checked' || report.stateCheck !== 'checked' ||
       report.schemaVersion !== 5 || report.migrationRequired !== false)
-    throw new Error('CLOUD33_STATE_NOT_COMPATIBLE');
+    throw new Error('CLOUD_STATE_NOT_COMPATIBLE');
 }
 
 function main([release, baselinePath, nextPath, ...rest]) {
@@ -85,17 +90,20 @@ function main([release, baselinePath, nextPath, ...rest]) {
   const issue = inspectGatewayTransition(before, after);
   if (issue) return { status: 'blocked', reason: issue };
 
+  const version = verifyOperations(release);
   if (after[modeKey] === 'new-api') {
     const catalog = JSON.parse(readRegularFile(after[catalogKey], 65_536, true).toString('utf8'));
     const model = Array.isArray(catalog.models) && catalog.models.length === 1 && catalog.models[0];
     if (!model || model.id !== 'deepseek-v4-flash' || model.availability !== 'available')
       return { status: 'blocked', reason: 'DOMESTIC_PILOT_CATALOG_REQUIRED' };
+    if (version === '0.1.35' && (model.perAgent?.pi?.wireProtocol !== 'openai-completions' ||
+        !Array.isArray(model.agents) || model.agents.length !== 1 || model.agents[0] !== 'pi'))
+      return { status: 'blocked', reason: 'DOMESTIC_PILOT_PI_PROTOCOL_REQUIRED' };
   }
-  verifyOperations(release);
   runOriginalPreflight(release, baselinePath);
   runOriginalPreflight(release, nextPath);
   return {
-    status: 'checked', scope: 'offline-gateway-transition', region: 'cn',
+    status: 'checked', scope: 'offline-gateway-transition', region: 'cn', release: version,
     from: before[modeKey], to: after[modeKey], schemaVersion: 5,
   };
 }
@@ -107,7 +115,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     if (report.status === 'blocked') process.exitCode = 2;
   } catch {
     // 私有文件、运维子进程和解析器的原始错误不得进入终端或采集日志。
-    console.log(JSON.stringify({ status: 'blocked', reason: 'CLOUD33_CHECK_INPUT_OR_PREFLIGHT_FAILED' }));
+    console.log(JSON.stringify({ status: 'blocked', reason: 'CLOUD_CHECK_INPUT_OR_PREFLIGHT_FAILED' }));
     process.exitCode = 2;
   }
 }

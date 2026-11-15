@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inspectGatewayTransition } from './check-cloud33-gateway-transition.mjs';
+import { inspectGatewayTransition } from './check-domestic-gateway-transition.mjs';
 
 const baseline = {
   OLUME_ACCOUNT_REGION: 'cn',
