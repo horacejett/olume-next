@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 0.0.53 · 下一代 OLUME 运行时版本查询隔离（2026-11-15）
+
+- desktop 0.0.36 复用 Cindy v0.1.136 的本机运行时版本查询隔离，启动、Linux 回退及设置 About 的版本探测使用每次调用独立的临时目录，保留 Linux 多行版本输出、取消与超时语义。 [源码对照与验收](docs/upstream-parity/desktop-version-probe-v136-2026-11-15.md)
+- 国内云 0.1.33 完成 macOS 与阿里云 Ubuntu 同包隔离直升并入库，补旧账号先设密再显式绑定模型的 HTTP 回归。正式云仍为 0.1.26，真实账号与模型待联调。 [国内试验执行单](https://github.com/horacejett/olume-next/blob/797676005ff/docs/cloud33-domestic-pilot-2026-11-15.md)
+
 ## 2026-11-11 · 移动网页登录启动品牌
 
 - 独立移动仓 0.1.5 将 Web 启动层的旧立绘、字标和标语换为 OLUME 图标及字标。手机尺寸浏览器验证启动帧和跳转。现网托管页只开放独立密码，真实账号回跳仍待验。 [移动联调证据](https://github.com/horacejett/olume-mobile/blob/f84b49a6d38ea4055be6730a2362da9fb791d849/docs/ISOLATED-PILOT.md)
