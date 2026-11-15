@@ -11,7 +11,7 @@
   "slackHookWsUrl": "",
   "websiteUrl": "https://olume.cn",
   "modelCatalogApiBaseUrl": "https://c.olume.cn",
-  "modelAccessApiBaseUrl": "",
+  "modelAccessApiBaseUrl": "https://c.olume.cn",
   "voiceApiBaseUrl": "",
   "githubApiBaseUrl": "",
   "skillhubApiBaseUrl": "",

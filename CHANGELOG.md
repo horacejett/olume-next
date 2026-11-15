@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 0.0.56 · 下一代 OLUME 国内云和 H5（2026-11-15）
+
+- 深圳新机已启用云35、国内账号适配和 Pi 官方模型。桌面 0.0.39 指向同一正式国内模型入口。真实推理及 H5 公网登录和退出通过。 [实际云记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-domestic-actual-2026-11-15.md)
+- 找回旧版签名和公证材料，Apple 返回团队协议 403。 [当前发布输入](docs/olume/RELEASE-OWNER-INPUTS.md)
+
 ## 0.0.55 · 下一代 OLUME 旧模型与绘画配置迁移（2026-11-15）
 
 - 桌面 0.0.38 增加首页旧版导入入口。选择副本后，自动预检个人渠道 v1–v3、绘画来源和图片输入覆盖。明确的兼容 OpenAI Images 配置可另作生图草稿；加密字段不解密，旧官方服务重新绑定。 [映射与迁移路径](docs/olume/LEGACY-MODEL-AND-DRAWING-MIGRATION.md)

@@ -1,5 +1,7 @@
 # OLUME 项目状态与接续
 
+**2026-11-15 深圳新版云和 H5 部署**。云 0.1.35、国内旧账号、独立登录、Pi DeepSeek SSE 和正式 H5 回跳与退出通过。国内 Desktop 随包配置已接正式推理入口。Apple 旧公证材料返回协议 403，待 Account Holder 处理。 [实际云记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-domestic-actual-2026-11-15.md) · [发布输入](RELEASE-OWNER-INPUTS.md)
+
 **2026-11-15 旧版模型与绘画迁移**。桌面 0.0.38 已接工作台首页导入入口，按副本迁移 v1–v3 渠道及符合条件的绘画配置。独立密钥、加密值、工作区作品和正式公开验收分别处理。 [迁移矩阵](LEGACY-MODEL-AND-DRAWING-MIGRATION.md) · [待提供的发布输入](RELEASE-OWNER-INPUTS.md)
 
 **2026-11-15 正式包与 H5 配置准备**。macOS 正式打包在签名前核对源码和真实 ASAR 的区域、身份及业务端点。实际检查现有包和签名输入，国内缺官方模型地址，国际缺六项必需服务，私用包的试用地址被拒绝。国内 H5 的独立反代和云35 HTTPS 回跳开启及回退材料已在隔离环境验证。H5 0.1.11 的纯文字发送用真实回环中继与合成桌面闭环，默认只读候选在新机已暂存。 [统一验收表](FORMAL-RELEASE-ACCEPTANCE.md)
