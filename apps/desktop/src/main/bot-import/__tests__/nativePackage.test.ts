@@ -42,7 +42,9 @@ it('loads all ten immutable recipes with complete skills, knowledge, portraits, 
     expect(options.length).toBeGreaterThanOrEqual(3);
     expect(options.length).toBeLessThanOrEqual(4);
     for (const option of options) expect(onboarding).toContain(`- ${option}`);
-    expect(onboarding.indexOf('## 起步选项')).toBeLessThan(onboarding.indexOf('## 连接（用户选定后）'));
+    const starterSection = onboarding.indexOf('## 起步选项');
+    expect(starterSection).toBeGreaterThanOrEqual(0);
+    expect(onboarding.indexOf('## 工具（用户选定后）')).toBeGreaterThan(starterSection);
     expect(pkg.snapshot.source.kind).toBe('cindy');
     expect(pkg.snapshot.items.some(item => item.role === 'user' || item.role === 'instructions' || item.env || item.credential)).toBe(false);
     for (const item of pkg.snapshot.items) {

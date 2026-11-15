@@ -254,6 +254,7 @@ it('keeps deletion cancellation as a fence and allocates a new request only for 
 it('rejects stale package identities before profile or source operations, and isolates the owner catalog', async () => {
   h.native = true;
   const entry = (await listNativeBotPackages())[0]!;
+  await expect(inviteNativeBotPackage({ ...entry, packageVersion: '0.5.1' }, 'renderer:1')).rejects.toThrow('SELECTION_CHANGED');
   await expect(inviteNativeBotPackage({ ...entry, packageHash: '0'.repeat(64) }, 'renderer:1')).rejects.toThrow('SELECTION_CHANGED');
   expect(createBotProfile).not.toHaveBeenCalled();
   const first = await nativeFinished(await inviteNativeBotPackage(entry, 'renderer:1'));
