@@ -472,11 +472,11 @@ test('最终 DMG 走独立的钥匙串公证和只读挂载验证', () => {
     ['/usr/bin/xcrun', 'stapler', 'staple', dmgPath],
     ['/usr/bin/xcrun', 'stapler', 'validate', dmgPath],
     ['/usr/bin/codesign', '--verify', '--strict', dmgPath],
-    ['/usr/bin/spctl', '--assess', '--type', 'open', '--context', 'context:primary-signature', dmgPath],
+    ['/usr/sbin/spctl', '--assess', '--type', 'open', '--context', 'context:primary-signature', dmgPath],
     ['/usr/bin/hdiutil', 'verify', dmgPath],
     ['/usr/bin/hdiutil', 'attach', '-nobrowse', '-readonly', '-mountpoint', mountDirectory, dmgPath],
     ['/usr/bin/codesign', '--verify', '--deep', '--strict', mountedApp],
-    ['/usr/bin/spctl', '--assess', '--type', 'execute', mountedApp],
+    ['/usr/sbin/spctl', '--assess', '--type', 'execute', mountedApp],
     ['/usr/bin/hdiutil', 'detach', mountDirectory],
     mountDirectory,
   ]);
@@ -498,7 +498,7 @@ test('DMG 容器或内层 Gatekeeper 失败时阻断归档，挂载后仍卸载'
   assert.throws(() => notarizeMacDMG(dmgPath, 'OLUME.app', IDENTITY, {
     ...harness.dependencies,
     execFile(command, args) {
-      if (command === '/usr/bin/spctl' && args.includes('execute')) throw new Error('app denied');
+      if (command === '/usr/sbin/spctl' && args.includes('execute')) throw new Error('app denied');
       if (command === '/usr/bin/hdiutil' && args[0] === 'detach') cleanup.push(args[1]);
     },
     createMountDirectory: () => mountDirectory,

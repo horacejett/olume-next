@@ -1043,25 +1043,25 @@ export function notarizeMacDMG(dmgPath, appName, identity, {
   removeMountDirectory = fs.rmdirSync,
   logger = console,
 } = {}) {
-  const run = (command, args) => execFile(`/usr/bin/${command}`, args, { stdio: 'inherit' });
-  run('codesign', ['--verify', '--strict', dmgPath]);
+  const run = (command, args) => execFile(command, args, { stdio: 'inherit' });
+  run('/usr/bin/codesign', ['--verify', '--strict', dmgPath]);
   submitMacNotarization(dmgPath, identity, { spawnCommand, logger });
-  run('xcrun', ['stapler', 'staple', dmgPath]);
-  run('xcrun', ['stapler', 'validate', dmgPath]);
-  run('codesign', ['--verify', '--strict', dmgPath]);
-  run('spctl', ['--assess', '--type', 'open', '--context', 'context:primary-signature', dmgPath]);
-  run('hdiutil', ['verify', dmgPath]);
+  run('/usr/bin/xcrun', ['stapler', 'staple', dmgPath]);
+  run('/usr/bin/xcrun', ['stapler', 'validate', dmgPath]);
+  run('/usr/bin/codesign', ['--verify', '--strict', dmgPath]);
+  run('/usr/sbin/spctl', ['--assess', '--type', 'open', '--context', 'context:primary-signature', dmgPath]);
+  run('/usr/bin/hdiutil', ['verify', dmgPath]);
 
   const mountDirectory = createMountDirectory();
   let mounted = false;
   try {
-    run('hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mountDirectory, dmgPath]);
+    run('/usr/bin/hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mountDirectory, dmgPath]);
     mounted = true;
     const mountedApp = path.join(mountDirectory, appName);
-    run('codesign', ['--verify', '--deep', '--strict', mountedApp]);
-    run('spctl', ['--assess', '--type', 'execute', mountedApp]);
+    run('/usr/bin/codesign', ['--verify', '--deep', '--strict', mountedApp]);
+    run('/usr/sbin/spctl', ['--assess', '--type', 'execute', mountedApp]);
   } finally {
-    if (mounted) run('hdiutil', ['detach', mountDirectory]);
+    if (mounted) run('/usr/bin/hdiutil', ['detach', mountDirectory]);
     removeMountDirectory(mountDirectory);
   }
 }
