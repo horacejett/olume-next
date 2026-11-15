@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## 2026-11-15 · 下一代 OLUME 安装包产物校验
+
+- 参考旧版 afterPack 实践，在 Forge 生成分发物前检查实际产物中的三套 Agent 内核、伴随文件和版本。缺失或版本不符时停止打包。
+- 国内 macOS arm64 临时签名 ZIP 已构建并静态核验。签名公证发行、目标系统安装验收和云服务正式接入仍待完成。 [打包记录](docs/olume/iterations/desktop-cn-package-2026-11-15.md)
+- 移动 0.1.7 和云 0.1.34 实现国内 HTTPS 登录适配与精确回跳，并通过隔离跨栈验证。正式 H5 和云切换待验。 [H5 联调](https://github.com/horacejett/olume-mobile/blob/bf3624df1d1ac1379f0a7b76bca10d16a2c6e41e/docs/HTTPS-H5-AUTH.md)
+
 ## 0.0.54 · 下一代 OLUME 登录故障支持指引（2026-11-15）
 
 - desktop 0.0.37 在五种语言的凭据异常和登录限流页面指向 OLUME 支持，并明确按需私下提供日志。移除上游收件地址。

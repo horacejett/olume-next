@@ -1,0 +1,29 @@
+# OLUME 国内桌面安装候选
+
+2026-11-15（北京时间）。固定桌面产品源码 `6932281337847ef1ad4bee933ce1ec1c5ef3e75e`、root 0.0.54 / desktop 0.0.37。以干净独立 checkout、Node 22.22.3 和 pnpm 10.33.2 的锁文件安装依赖。版本无关包使用产品身份和正式国内端点，包版本哨兵为 0.0.0。启动、安装、实机与出站流量检查另行验收。 [原发行检查表](desktop-release-v128-2026-11-10.md)
+
+## 打包中的修复
+
+- Git 克隆同时带有上游参照 `main`，首次打包的迁移校验误把 Cindy 较新的 0130–0133 条迁移当作 OLUME 删除。修复后默认优先比较正式 OLUME 分支，显式基线与固定 SHA-256 校验的优先级保持。130 条 SQL 与 45 条配套脚本的正式分支冻结检查通过。
+- Codex、Pi 完整目录只允许通过固定版本和目录校验准备。网络超时后，从既有同版本构建缓存逐文件核对 44 个 Codex 和 216 个 Pi 散列后重用。安装包阶段验证 Claude、Codex、Pi 三套资产均经 Forge 的原目录检查。
+- 本机 Command Line Tools 默认 SDK 27.2 的 SwiftUI 宏插件缺席。单独复验 Agent Island Swift 文件时，使用已安装的 SDK 26.5 可通过，无须改 Swift 源码或系统默认工具链。完整重打也固定该 SDK。
+- 五语登录故障和限流界面改为向 OLUME 支持私下提供所需日志，现有命令与开源出处保留。桌面 typecheck、47 项错误提示回归、35 项端点/打包/身份测试、21 项迁移/文档回归及端点检查通过。
+
+```sh
+SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk \
+node apps/desktop/scripts/package-desktop.mjs --platform darwin --arch arm64 --region cn --no-sign --skip-smoke
+```
+
+使用完整兼容 Xcode 的构建机沿其工具链。指定 `SDKROOT` 只作用当前构建进程。
+
+## 实际产物
+
+- `olume-next-unversioned-arm64.zip`，487,690,055 bytes，SHA-256 `b3374c845e32ae649078b00d861a15b69147ef81894913073a482ef53f99da84`。本机位于独立构建目录 `.codex-audit/desktop-package-cn.1st1Or/source/apps/desktop/release/artifacts/cn/unversioned/darwin-arm64/`，`build-info.json` 绑定上述提交和摘要。
+- `com.olume.next.cn`、`olume-next`、arm64 和 ad-hoc 签名通过静态核验。包内 Claude 2.1.296、Codex 0.159.2、Pi 1.0.2 和 ripgrep 侧车在位。此次没有启动应用或做系统安装。
+- 从实际 ASAR 主包解析国内、国际随包服务清单。国内核心业务仍指向 `c.olume.cn`，官方推理地址和自更 CDN 为空，国际业务未配置。检查 202 个生产 Main/Renderer JS 和 HTML 资源，未发现扫描范围内的 Cindy 业务域名直写和旧支持邮箱。保留一处源码归属链接。动态出站、失败后的目的地和真实用户路径要在运行环境核验。
+
+## 旧版做法与新版接续
+
+旧版按 `26227bf6` 读取 Bun、electron-builder 与 CI。旧版曾因 Bun workspace 符号链接导致 Playwright 的 ASAR 解包规则未匹配，安装仍成功但浏览器 MCP 整条用户路径不可用。后来在 `apps/electron/scripts/verify-pack.cjs` 断言最终目录内的真实可执行文件、目标架构和资源。新版保留 Forge，已补 `postPackage` 守卫，复用真实启动解析器，在生成 ZIP/DMG/EXE 前检查三套内核、旁侧文件和版本清单。回归覆盖复制后丢失 Codex 伴随程序、Pi 版本漂移及正常产物，并用上述真实 .app 同目录调用新守卫。
+
+旧版 macOS ARM、Intel 的发布工作流分别运行目标架构，最终 DMG 做 Developer ID 签名、公证、装订、Gatekeeper 验证、只读挂载和 SHA-256，再进入草稿。旧版 Windows 的安装、卸载和真实窗口检查脚本可复用其验收标准，历史有零作业失败记录，需以实际通过为准。新版当前已具备原生目标构建和 App 签名步骤。正式发布待移植最终 DMG 级公证与校验证据，公证凭据采用钥匙串配置或 API 密钥文件，并按目标架构保存 CI、安装/并存、升级及回退结果。本地 ad-hoc ZIP 用于隔离联调。

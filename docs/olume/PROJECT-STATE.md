@@ -1,5 +1,7 @@
 # OLUME 项目状态与接续
 
+**2026-11-15 安装包实证与旧版发行复盘**。国内 macOS arm64 临时签名 ZIP 已生成，身份、随包内核、签名和 ASAR 端点静态验收通过。固定迁移校验优先正式 OLUME 分支。参考旧版实际产物验收，在 Forge postPackage 校验三套内核及配套文件，并以实际 .app 复验。正式签名、公证、安装和出站测试待验。 [打包记录](iterations/desktop-cn-package-2026-11-15.md)
+
 **2026-11-15 双区真实试验**。按旧客户端源码和维护者确认，国内使用 `api.olume.cn`，国际使用 `api.olume.ai`。固定云33在隔离环境分别通过真实登录、独立密码、续期和显式模型绑定。两区均收到 `deepseek-v4-flash` 完整 SSE，已核对消费日志并清理临时令牌。正式云仍26，桌面和 HTTPS H5 尚待以正式配置验收。 [实测记录](https://github.com/horacejett/olume-next/blob/a80cbbc6e478a2bcf54f0300479d7edfc9dfebe0/docs/global-live-account-model-2026-11-15.md)
 
 **2026-11-15 国内账号、官方模型及上游追评**。云 0.1.33 固定候选在 macOS 和新机 Ubuntu 同包直升各通过 36 类检查，已核验入库。临时回环实例通过真实国内网关地址预检及托管表单核验，真实账号、推理及生产激活仍待现场。上游正式版锁定 v0.1.136，按可独立验证的源码路径整合。 [国内试验执行单](https://github.com/horacejett/olume-next/blob/797676005ff/docs/cloud33-domestic-pilot-2026-11-15.md) · [统一交接](HANDOVER.md)

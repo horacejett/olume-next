@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { stageAgentRuntimes } from '../../../../forge-agent-runtimes';
+import { stageAgentRuntimes, verifyPackagedAgentRuntimes } from '../../../../forge-agent-runtimes';
 import { BUNDLED_RUNTIME_LAYOUT, bundledRuntimeFiles, findBundledRuntime, type BundledRuntimeKind } from '../bundled-runtime';
 
 const { ensure } = vi.hoisted(() => ({ ensure: vi.fn(() => ({ status: 0 })) }));
@@ -72,5 +72,23 @@ describe('随包 Agent 目录闭包', () => {
     fs.unlinkSync(path.join(root, 'apps', 'codex-package-bin', 'darwin-arm64', missing));
     expect(() => stageAgentRuntimes(desktop, 'darwin-arm64')).toThrow();
     expect(findBundledRuntime(resources, 'darwin-arm64', 'claude-code')).toBeNull();
+  });
+
+  it('打包后的实际目录缺旁侧文件或清单版本不符时拒绝生成分发文件', () => {
+    const platform = 'darwin-arm64';
+    seed(platform);
+    stageAgentRuntimes(desktop, platform);
+    const packaged = path.join(root, 'packaged-resources');
+    fs.cpSync(resources, packaged, { recursive: true });
+    expect(() => verifyPackagedAgentRuntimes(resources, packaged, platform)).not.toThrow();
+
+    const manifestPath = path.join(packaged, 'tools', 'agent-runtimes', 'manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, versions: { ...manifest.versions, pi: '2.0.0' } }));
+    expect(() => verifyPackagedAgentRuntimes(resources, packaged, platform)).toThrow('darwin-arm64 pi');
+
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    fs.unlinkSync(path.join(packaged, 'tools', 'agent-runtimes', 'codex', 'bin', 'codex-code-mode-host'));
+    expect(() => verifyPackagedAgentRuntimes(resources, packaged, platform)).toThrow('darwin-arm64 codex');
   });
 });

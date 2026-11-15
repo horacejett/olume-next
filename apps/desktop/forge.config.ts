@@ -13,7 +13,7 @@ import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { VitePlugin } from '@electron-forge/plugin-vite';
 import type { ForgeArch, ForgeConfig, ForgePlatform } from '@electron-forge/shared-types';
 import { stageLinuxBuildInfo } from './forge-linux';
-import { stageAgentRuntimes } from './forge-agent-runtimes';
+import { stageAgentRuntimes, verifyPackagedAgentRuntimes } from './forge-agent-runtimes';
 import {
   BRAND_IDENTITY,
   allDeepLinkSchemes,
@@ -1998,6 +1998,11 @@ const config: ForgeConfig = {
     postPackage: async (_forgeConfig, opts) => {
       try {
         for (const buildPath of opts.outputPaths) {
+          verifyPackagedAgentRuntimes(
+            path.join(__dirname, 'resources'),
+            packagedResourcesPath(buildPath, opts.platform),
+            targetPlatformKey(opts.platform, opts.arch),
+          );
           stageLinuxBuildInfo(
             buildPath,
             opts.platform,
