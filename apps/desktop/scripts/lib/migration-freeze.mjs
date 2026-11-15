@@ -284,6 +284,8 @@ export function resolveMainBaseline(repoRoot, env = process.env) {
   const candidates = [
     env.XDT_MIGRATION_BASE_REF,
     githubPullRequestBase(env),
+    // OLUME 正式分支先于保留的 Cindy main，避免把其他产品的新增迁移当成删除。
+    'origin/codex/olume-foundation',
     'origin/main',
     'main',
   ].filter(Boolean);

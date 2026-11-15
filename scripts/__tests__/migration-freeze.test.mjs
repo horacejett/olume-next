@@ -160,6 +160,40 @@ test('new repository main baseline keeps freezing committed migrations', () => {
   }
 });
 
+test('OLUME packaging freezes the product baseline before a divergent main', () => {
+  const fixture = createFixture();
+  try {
+    const { repo, anchor } = fixture;
+    const drizzle = path.join(repo, 'apps', 'desktop', 'drizzle');
+    const productMigration = path.join(drizzle, '0001_olume.sql');
+    const upstreamMigration = path.join(drizzle, '0001_upstream.sql');
+    fs.writeFileSync(upstreamMigration, 'CREATE TABLE upstream (id TEXT);\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-m', 'upstream migration');
+    const upstream = git(repo, 'rev-parse', 'HEAD');
+    git(repo, 'update-ref', 'refs/remotes/origin/main', upstream);
+    git(repo, 'checkout', '--detach', anchor);
+    fs.writeFileSync(productMigration, 'CREATE TABLE olume (id TEXT);\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-m', 'OLUME migration');
+    const product = git(repo, 'rev-parse', 'HEAD');
+    git(repo, 'update-ref', 'refs/remotes/origin/codex/olume-foundation', product);
+
+    assert.deepEqual(resolveMainBaseline(repo, {}), {
+      ref: 'origin/codex/olume-foundation',
+      commit: product,
+    });
+    assert.deepEqual(validateMigrationFreeze(repo, {}).mainCheck.violations, []);
+    assert.equal(resolveMainBaseline(repo, { XDT_MIGRATION_BASE_REF: upstream }).commit, upstream);
+    fs.rmSync(productMigration);
+    assert.deepEqual(validateMigrationFreeze(repo, {}).mainCheck.violations, [
+      { path: 'apps/desktop/drizzle/0001_olume.sql', kind: 'deleted' },
+    ]);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
 test('new repository main baseline freezes companion runtime scripts', () => {
   const fixture = createFixture();
   const scriptPath = path.join(

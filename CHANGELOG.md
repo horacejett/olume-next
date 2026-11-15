@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 2026-11-15 · 下一代 OLUME 独立安装包迁移校验
+
+- 打包的 SQLite 冻结检查默认比较正式 OLUME 分支。保留显式基线优先级及固定 SHA-256 校验，历史 OLUME 迁移仍禁止改删。
+
 ## 2026-11-15 · 下一代 OLUME 双区账户和模型真实联调
 
 - 固定云 0.1.33 在隔离环境分别接入国内和国际 New API，完成旧账号验证、独立登录、续期、模型绑定、DeepSeek Flash 流式推理及账单核对。云未切换，正式桌面包和 HTTPS H5 待验。 [实测记录](https://github.com/horacejett/olume-next/blob/a80cbbc6e478a2bcf54f0300479d7edfc9dfebe0/docs/global-live-account-model-2026-11-15.md)
