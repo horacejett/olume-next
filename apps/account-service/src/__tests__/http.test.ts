@@ -770,6 +770,32 @@ describe("独立密码的真实 HTTP 候选", () => {
     expect(await available.json()).toEqual(bound.credentials);
   });
 
+  it("国内仅身份模式首次设密后，切换模型模式可沿同一会话首次绑定", async () => {
+    const app = await setup("cn");
+    app.setGatewayMode("identity-only");
+    const enrolled = await app.finishBrowser(await app.browserSubmit("alice", "cn-pilot", enrollment));
+    const { auth, tokens } = enrolled;
+    await expectError(await app.bind(tokens.accessToken, "alice", null), 503, "GATEWAY_NOT_CONFIGURED");
+    expect(app.managementRequests).toEqual([{ path: "/api/user/login", method: "POST" }]);
+
+    app.setGatewayMode("new-api");
+    expect((await auth.getMe(tokens.accessToken)).membership).toEqual(tokens.membership);
+    await expectError(await app.req("/api/model-access/credentials", tokens.accessToken), 409, "GATEWAY_BINDING_REQUIRED");
+    expect(app.users[0].tokens).toHaveLength(0);
+    expect(app.managementRequests).toHaveLength(1);
+
+    const binding = await app.bind(tokens.accessToken, "alice", null);
+    expect(binding.status).toBe(200);
+    await binding.body?.cancel();
+    expect(app.users[0].tokens).toHaveLength(1);
+    const refreshed = await auth.refresh(tokens.refreshToken);
+    expect(refreshed.membership).toEqual(tokens.membership);
+    const credentials = await app.req("/api/model-access/credentials", refreshed.accessToken);
+    expect(credentials.status).toBe(200);
+    const { apiKey } = await credentials.json();
+    expect(await (await app.infer(apiKey)).text()).toContain("[DONE]");
+  });
+
   it("完整 RC21 身份响应无管理 Cookie 时，身份登录成功但模型绑定拒绝", async () => {
     const app = await setup();
     app.omitLoginCookie();
