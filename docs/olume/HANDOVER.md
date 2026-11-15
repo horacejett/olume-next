@@ -6,11 +6,11 @@
 
 ## 1. 接手先看这几件事
 
-**最新实机试用**。阿里云私有云35与 H5 已经运行。指定国内账号实测旧站验证、独立登录和续期，DeepSeek Flash 返回 SSE 正文并完成，10 token，试验令牌已清除。私有 macOS arm64 ZIP 解包后完成登录和工作台启动，后续候选的固定证书中继上线，同账号 H5 浏览器实际看到这台 Mac。试用需现有 SSH 转发和专用 TLS，现网仍运行云26。手机纯文字发送已有合成闭环，审批、文件和完整远控分开推进。 [私有试用执行单](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-alicloud-private-pilot-2026-11-15.md)
+**正式域部署与此前实机试用**。深圳的 `c.olume.cn` 已运行云35，`h5.olume.cn` 公网登录和退出已验证。此前私有 macOS arm64 ZIP 经 SSH 隔离入口完成登录和工作台启动，同账号 H5 在浏览器见到该 Mac 在线。H5 纯文字发送已有合成闭环，实际手机、审批、文件和完整远控仍待验收。 [实际云记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-domestic-actual-2026-11-15.md) · [私有试用执行单](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-alicloud-private-pilot-2026-11-15.md)
 
 1. 当前交付目标为可正式发布的下一代 OLUME，包含桌面、自有云及手机 H5。沿用成熟能力和正式上游可复用实现，保留 OLUME 品牌、旧版重要功能与安全迁移路线。私有试用证据服务于正式验收。 [正式发布验收](FORMAL-RELEASE-ACCEPTANCE.md)
 2. **旧版仍服务真实用户。** 默认工作区 `OLume开发` 是旧仓，只读参照。所有命令显式指定新客户端、云服务或专项工作树。
-3. 客户端根 **0.0.54 / desktop 0.0.37** 已产出国内 macOS arm64 本地 ad-hoc 测试 ZIP，静态核验身份、签名、随包内核与实际端点配置通过。新增 Forge 产物门禁，修复迁移校验基线和登录支持旧地址，已用实际 .app 验证新门禁。正式签名前新增双区配置和实际 ASAR 端点验证，国内随包源码已接实测模型入口。旧验收包仍是当时的配置。正式签名、公证、安装、出站流量与跨平台 CI 继续放行。 [打包记录](iterations/desktop-cn-package-2026-11-15.md)
+3. 客户端根 **0.0.56 / desktop 0.0.39**（`4392598f367`）已产出国内 macOS arm64 本地验收 ZIP。实际 ASAR 的正式国内端点、ad-hoc 签名及隔离启动冒烟通过，包内接入 `c.olume.cn` 官方模型。待以同包验实际登录、模型及双端路径，再验带版本 DMG 的正式签名、公证、安装、出站流量与跨平台 CI。 [打包记录](iterations/desktop-cn-package-2026-11-15.md#云35国内安装候选复验)
 4. `c.olume.cn` 已部署 **云 0.1.35 `2c09bc44d`**。从云26加密冷备升级，在正式域实测国内旧账户、独立账户、PKCE、续期和撤权。Pi 官方网关实测一次 DeepSeek V4 Flash SSE，9 token，只清理本次测试令牌和会话。 [实际云记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-domestic-actual-2026-11-15.md)
 5. [国内 H5](https://h5.olume.cn/) 已部署 0.1.11，以 A 记录直指同一 IP 并使用独立可信证书，真实登录、会话及退出通过。正式写入仍关闭，真实手机、桌面远程写入及完整远控待验。
 

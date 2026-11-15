@@ -41,3 +41,12 @@ node --test apps/desktop/scripts/__tests__/formal-mac-endpoints.test.mjs \
 ```
 
 32 项打包、公证和端点回归通过，包含经符号链接调用门禁。`pnpm --filter desktop typecheck`、品牌、端点防回退以及 `pnpm test:runner` 全部通过。全量 runner 602 项通过、2 项按平台跳过。修复了测试临时仓的 macOS 路径、Android CDN 测试隔离和两条设计台账生成项，正式 CDN 配置仍为空。本批未执行 Apple Developer ID 签名或公证。当前仓库的 GitHub 流程是 CI 与 PR 检查，正式本地打包入口不直接上传；放行后还需以最终签名产物完成安装、运行、下载和自更验证。
+
+## 云35国内安装候选复验
+
+固定源码 `4392598f3672600c73946f4bda9c31810bbafc75`，root 0.0.56 / desktop 0.0.39。独立 checkout 使用 Node 22.22.3、pnpm 10.33.2、SDK 26.5，保留上述构建命令的 `--no-sign` 并默认运行启动冒烟。Swift 依赖从锁定提交缓存重编；Electron 42.11.12 上游下载超时后，从已核验与锁定 SHA 一致的本机 ZIP 通过临时回环供 Forge 读取并正常校验。
+
+- macOS arm64 本机 ZIP `olume-next-unversioned-arm64.zip`，487,694,424 bytes，SHA-256 `11b0b83480483e3b05b91742f89c8d85f6dcdefeb71da8f6d015dbdfb2109dc6`。本机相对路径 `.codex-audit/desktop-package-cloud35.kN8Najsw/source/apps/desktop/release/artifacts/cn/unversioned/darwin-arm64/`，同目录 `build-info.json` 固定源码与制品。
+- 真实应用在隔离的临时配置目录启动，冒烟通过（schema 129、空会话、空消息），ad-hoc 签名通过 `codesign --verify --deep --strict`。正式国内端点门禁从实际包的 ASAR 验证 `https://c.olume.cn` 官方模型地址和其余必要端点。
+- 桌面 typecheck 与 31 项发行门禁回归通过；固定源码另复验旧版导入的首页和设置组件 9 项通过。这 9 项使用组件测试，实机旧版副本导入和绘画验证仍见[迁移验收](../LEGACY-MODEL-AND-DRAWING-MIGRATION.md)。同一候选的交互式登录、工作台实际模型请求和手机双端会话仍须执行。
+- 版本哨兵 0.0.0，本地验证用。正式 Developer ID、带版本 DMG、公证、票据装订和新版独立更新需要另验。Apple 已验证旧凭据遇团队协议 403，见[发布输入](../RELEASE-OWNER-INPUTS.md)。
