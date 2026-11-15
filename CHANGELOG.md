@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 0.0.58 · 下一代 OLUME BOT 文案（2026-11-16，候选）
+
+- Desktop 0.0.41 将原伙伴功能统一显示为 BOT，包含导航、群聊、设置和通知。简化常用操作提示和旧版配置导入术语。
+- `m.olume.cn` 已通过登录、设备目录与退出验收。自有 SkillHub 已上架十项许可可核验的独立技能，经过实际下载和安装验证。 [自有云验收](docs/olume/CLOUD-RELEASE-GAPS.md)
+
 ## 0.0.57 · 下一代 OLUME 技能市场接入（2026-11-15，候选）
 
 - Desktop 0.0.40 的国内技能市场新协议指向自有 `c.olume.cn`。云35身份验证及空目录通过，审核、种子内容及实际安装闭环接续验收。 [云能力缺口](docs/olume/CLOUD-RELEASE-GAPS.md)

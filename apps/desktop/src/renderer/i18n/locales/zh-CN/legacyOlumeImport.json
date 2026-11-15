@@ -96,7 +96,7 @@
       "google": "旧 Google 绘画连接"
     },
     "destination": {
-      "conversation": "会话模型",
+      "conversation": "对话模型",
       "images": "绘画模型",
       "manual": "手动配置"
     },
