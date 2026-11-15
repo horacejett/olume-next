@@ -21,3 +21,9 @@ pnpm exec vitest run apps/account-service/src/__tests__/mobile-auth.test.ts \
 ```
 
 全工作区类型检查通过，4 个文件 74 项通过。直接 HTTP 测试复用现有真实 PKCE 客户端和假身份源，统一宿主另验私有环境配置进入实际授权入口。可读性复核保留一个配置校验函数和一条显式 Web 分支，未引入新的授权、会话或表单实现。
+
+## 固定产物
+
+macOS 构建干净云 0.1.34，源码 `591bbf55950f232ea0151e013b28952a2874fd9d`，manifest 包含 144 个文件，SHA-256 `faa8a07a489513269ccf2300ed683cb2e1ca072dbf8ca6311075683d0698ded8`。同一产物已暂存阿里云私有目录 `/home/olume-admin/cloud34-h5.Et3nl4/release`，tar SHA-256 `861ccf4c80e478a5a6222c81c489024b8efbae621f49e4467508d81f89788738`。
+
+macOS 和 Ubuntu 均复跑云26→34 的 36 类隔离升级检查，包括会话、已保留绑定、市场、设备 WS 和全量冷备恢复。两处另外启动编译产物的临时回环实例，实测禁用时拒绝 Web，开启时准确回跳配置收到托管表单，转发头不能改写地址，桌面与原生入口在两种模式均保留。阿里云测前后线上 PID 和 current 相同，云26和 TURN 仍 active。云34停留暂存阶段，云33的固定管理安装候选须按实际选择的目标版本另行校验或生成。
