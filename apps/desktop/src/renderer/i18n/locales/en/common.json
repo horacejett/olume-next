@@ -8212,6 +8212,8 @@
       "cancel": "Cancel"
     },
     "errors": {
+      "INVALID_CREDENTIALS": "Check your account name and password.",
+      "MFA_REQUIRED": "This account requires two-step verification.",
       "fallback": "Sign-in failed. Please try again.",
       "AUTH_SERVICE_UNAVAILABLE": "The sign-in service is temporarily unavailable.",
       "AUTH_REQUEST_FAILED": "The sign-in request failed. Please try again.",
@@ -8251,7 +8253,12 @@
     },
     "accountServiceTitle": "Sign in to {{appName}}",
     "accountServiceSubtitle": "Use your existing channel account in your browser.",
-    "accountServiceContinue": "Continue in browser"
+    "accountServiceContinue": "Continue in browser",
+    "nativeAccountUsername": "Account name",
+    "nativeAccountPassword": "Password",
+    "nativeAccountSubmit": "Sign in",
+    "nativeGatewayEntry": "Use a channel account",
+    "nativeAccountEntry": "Use an OLUME account"
   },
   "legacyMigration": {
     "title": "Migrate data from the previous version",

@@ -8180,6 +8180,8 @@
       "cancel": "キャンセル"
     },
     "errors": {
+      "INVALID_CREDENTIALS": "アカウント名とパスワードを確認してください。",
+      "MFA_REQUIRED": "このアカウントには二段階認証が必要です。",
       "fallback": "ログインに失敗しました。再試行してください。",
       "AUTH_SERVICE_UNAVAILABLE": "ログインサービスは一時的に利用できません。",
       "AUTH_REQUEST_FAILED": "ログインリクエストに失敗しました。",
@@ -8219,7 +8221,12 @@
     },
     "accountServiceTitle": "{{appName}} にログイン",
     "accountServiceSubtitle": "ブラウザーで既存のチャネルアカウントを使用します。",
-    "accountServiceContinue": "ブラウザーでログイン"
+    "accountServiceContinue": "ブラウザーでログイン",
+    "nativeAccountUsername": "アカウント名",
+    "nativeAccountPassword": "パスワード",
+    "nativeAccountSubmit": "ログイン",
+    "nativeGatewayEntry": "チャネルアカウントを使う",
+    "nativeAccountEntry": "OLUME アカウントを使う"
   },
   "legacyMigration": {
     "title": "旧バージョンのデータを移行",

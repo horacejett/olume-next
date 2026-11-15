@@ -8180,6 +8180,8 @@
       "cancel": "取消"
     },
     "errors": {
+      "INVALID_CREDENTIALS": "請檢查帳號和密碼。",
+      "MFA_REQUIRED": "此帳號需要雙重驗證。",
       "fallback": "登入失敗，請稍後重試",
       "AUTH_SERVICE_UNAVAILABLE": "登入服務暫不可用",
       "AUTH_REQUEST_FAILED": "登入請求失敗，請重試",
@@ -8219,7 +8221,12 @@
     },
     "accountServiceTitle": "登入 {{appName}}",
     "accountServiceSubtitle": "在瀏覽器中使用現有通道帳戶登入。",
-    "accountServiceContinue": "開啟瀏覽器登入"
+    "accountServiceContinue": "開啟瀏覽器登入",
+    "nativeAccountUsername": "帳號",
+    "nativeAccountPassword": "密碼",
+    "nativeAccountSubmit": "登入",
+    "nativeGatewayEntry": "用通道帳號登入",
+    "nativeAccountEntry": "用 OLUME 帳號登入"
   },
   "legacyMigration": {
     "title": "遷移舊版本資料",

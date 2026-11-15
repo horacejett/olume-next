@@ -10,6 +10,7 @@ export type DesktopLoginAction =
   | { type: 'reset' }
   | { type: 'back' }
   | { type: 'cancel-browser' }
+  | { type: 'native-password'; method: 'local' | 'gateway'; username: string; password: string }
   | { type: 'discover'; email: string }
   | { type: 'discover-sso-org'; org: string }
   | { type: 'confirm-sso-realm' }
@@ -180,6 +181,12 @@ export function parseDesktopLoginAction(value: unknown): DesktopLoginAction | nu
       return { type: 'back' };
     case 'cancel-browser':
       return { type: 'cancel-browser' };
+    case 'native-password': {
+      if (value.method !== 'local' && value.method !== 'gateway') return null;
+      if (!isBoundedString(value.username, 128) || !value.username.trim() ||
+          !isBoundedString(value.password, 1024)) return null;
+      return { type: 'native-password', method: value.method, username: value.username.trim(), password: value.password };
+    }
     case 'discover':
       return isBoundedString(value.email, MAX_IDENTIFIER_LENGTH)
         ? { type: 'discover', email: value.email }

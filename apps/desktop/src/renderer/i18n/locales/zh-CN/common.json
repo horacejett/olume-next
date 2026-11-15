@@ -8180,6 +8180,8 @@
       "cancel": "取消"
     },
     "errors": {
+      "INVALID_CREDENTIALS": "请检查账号和密码。",
+      "MFA_REQUIRED": "此账号需要二次验证。",
       "fallback": "登录失败，请稍后重试",
       "AUTH_SERVICE_UNAVAILABLE": "登录服务暂不可用",
       "AUTH_REQUEST_FAILED": "登录请求失败，请重试",
@@ -8219,7 +8221,12 @@
     },
     "accountServiceTitle": "登录 {{appName}}",
     "accountServiceSubtitle": "在浏览器中使用现有通道账户登录。",
-    "accountServiceContinue": "打开浏览器登录"
+    "accountServiceContinue": "打开浏览器登录",
+    "nativeAccountUsername": "账号",
+    "nativeAccountPassword": "密码",
+    "nativeAccountSubmit": "登录",
+    "nativeGatewayEntry": "用通道账号登录",
+    "nativeAccountEntry": "用 OLUME 账号登录"
   },
   "legacyMigration": {
     "title": "迁移旧版本数据",

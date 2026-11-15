@@ -15,6 +15,7 @@ import type {
   CaptchaConfig,
   SocialProvider,
   VerificationKind,
+  ProviderConfig,
 } from '@cindy/auth-client';
 import { captchaRequiredActionForVerificationKind, isValidEmail } from '@cindy/auth-client';
 
@@ -228,6 +229,9 @@ export function LoginPage({
   // 企业 SSO 入口子视图:在 identifier 步骤内输入组织标识(本地展示态,不进 main)。
   // 需先于 bottomReserve 计算声明——协议行只在 identifier 主视图渲染,sso-org 子视图隐藏。
   const [ssoOrgMode, setSsoOrgMode] = useState(false);
+  const [nativeMethod, setNativeMethod] = useState<'local' | 'gateway'>('gateway');
+  const [nativeUsername, setNativeUsername] = useState('');
+  const nativePasswordRef = useRef<HTMLInputElement>(null);
   const realmConfirmation = loginState?.step === 'realm-confirmation' ? loginState : null;
 
   /* ── 协议同意链路(consent PR):radio 状态 + 未勾选拦截弹窗 + 同意后续接。
@@ -340,6 +344,7 @@ export function LoginPage({
   };
   const dismissConsent = () => {
     // 不同意 = 退回登录页,radio 保持未勾选
+    if (nativePasswordRef.current) nativePasswordRef.current.value = '';
     pendingConsentAction.current = null;
     setConsentDialogOpen(false);
   };
@@ -734,10 +739,136 @@ export function LoginPage({
     }
   };
 
+  const renderFederatedSignIn = (providers: ProviderConfig) => (
+    <LoginSocialRow count={providers.social.length + 1}>
+      {providers.social.map((provider) => (
+        <LoginSocialButton
+          key={provider}
+          testId={`login-social-${provider}`}
+          label={t('login.socialButton', { provider: t(`login.social.${provider}`) })}
+          isLoading={isLoading}
+          // Apple 圆钮走 ADR 官方配色(亮黑圆白标/暗白圆黑标,无描边;Guideline 4)
+          variant={provider === 'apple' ? 'apple' : 'default'}
+          onClick={() => {
+            // SC-SOC-7: in-flight(isLoading)期间 no-op 防重复发起;行为层 guard,
+            // 零视觉变化(圆钮已无 disabled 态 per §10 拍板,不回填 disabled 视觉)。
+            if (isLoading) return;
+            // 社交属个人登录链路,过协议门;同意后续接本次 start-browser
+            requireConsent(
+              () =>
+                void dispatch({
+                  type: 'start-browser',
+                  kind: 'social',
+                  providerOrConnectionId: provider,
+                  label: t(`login.social.${provider}`),
+                }),
+            );
+          }}
+        >
+          <SocialProviderIcon provider={provider} />
+        </LoginSocialButton>
+      ))}
+      {/* 企业 SSO = 行内最后一颗圆钮(329:243;取代旧文字链入口) */}
+      <LoginSocialButton
+        testId="login-social-sso"
+        label={t('login.ssoEntry')}
+        isLoading={isLoading}
+        onClick={() => {
+          // SC-SOC-7: in-flight 期间 no-op(行为层 guard,无 disabled 视觉回填)。
+          // 企业 SSO 豁免协议门(产品拍板),不过 requireConsent —— 所以会话切换
+          // 期间要自己挡:那道 guard 在 requireConsent 里,这条路径绕过了它。
+          if (isLoading || localModePendingRef.current) return;
+          clearError();
+          const nextHistory = getSsoOrgHistory();
+          setSsoOrgHistory(nextHistory);
+          if (!ssoOrg.trim()) setSsoOrg(nextHistory[0] ?? '');
+          setSsoOrgHistoryOpen(false);
+          setSsoOrgHistoryActiveIndex(-1);
+          setSsoOrgMode(true);
+        }}
+      >
+        <SsoGlyph />
+      </LoginSocialButton>
+    </LoginSocialRow>
+  );
+
+  const clearNativePassword = () => {
+    if (nativePasswordRef.current) nativePasswordRef.current.value = '';
+  };
+
+  const renderNativeAccount = (providers: ProviderConfig) => {
+    const gateway = providers.nativeGatewayPassword === true &&
+      (providers.nativeAccountPassword !== true || nativeMethod === 'gateway');
+    const canSwitch = providers.nativeAccountPassword && providers.nativeGatewayPassword;
+    const hasFederated = providers.social.length > 0 || providers.email || providers.phone;
+    return (
+      <>
+        <LoginPanel testId="login-panel-native-account">
+          {isLoading || (isAddAccount && onClose) ? (
+            <LoginBackButton label={t(isLoading ? 'login.cancel' : 'login.back')} onClick={() => {
+              clearNativePassword();
+              if (isLoading) void dispatch({ type: 'back' });
+              else onClose?.();
+            }} />
+          ) : null}
+          <form noValidate onSubmit={(event) => {
+            event.preventDefault();
+            if (isLoading || localModePendingRef.current) return;
+            const username = nativeUsername.trim();
+            if (!username || !nativePasswordRef.current?.value) return;
+            requireConsent(() => {
+              const password = nativePasswordRef.current?.value;
+              if (!password) return;
+              clearNativePassword();
+              void dispatch({ type: 'native-password', method: gateway ? 'gateway' : 'local', username, password });
+            });
+          }}>
+            <LoginTitleBlock
+              title={t(gateway ? 'login.nativeGatewayEntry' : 'login.accountServiceTitle')}
+              regionPill={regionPillKey ? t(regionPillKey) : undefined}
+            />
+            {canSwitch ? (
+              <LoginTextLink top={76} height={34} testId="login-native-account-switch" disabled={isLoading}
+                onClick={() => {
+                  clearNativePassword();
+                  setNativeUsername('');
+                  clearError();
+                  setNativeMethod(gateway ? 'local' : 'gateway');
+                }}>
+                {t(gateway ? 'login.nativeAccountEntry' : 'login.nativeGatewayEntry')}
+              </LoginTextLink>
+            ) : null}
+            <LoginInput autoFocus autoComplete="username" maxLength={128} top={116} disabled={isLoading}
+              value={nativeUsername} onChange={setNativeUsername} placeholder={t('login.nativeAccountUsername')} />
+            <LoginInput type="password" autoComplete="current-password" maxLength={1024} top={208} disabled={isLoading}
+              inputRef={nativePasswordRef} placeholder={t('login.nativeAccountPassword')} />
+            <LoginPrimaryButton type="submit" disabled={isLoading || localModePending || !nativeUsername.trim()}
+              loading={isLoading} testId="login-native-account-button">
+              {t('login.nativeAccountSubmit')}
+            </LoginPrimaryButton>
+            {errorMessage ? <LoginErrorText>{errorMessage}</LoginErrorText> : null}
+          </form>
+          {!isAddAccount ? (
+            <LoginSkipEntry testId="login-skip-entry" disabled={isLoading || localModePending} onClick={() => {
+              clearNativePassword();
+              requireConsent(() => void openLocalMode(), { deferConsentPersist: true });
+            }}>
+              {t('login.localModeEntry')}
+            </LoginSkipEntry>
+          ) : null}
+        </LoginPanel>
+        {hasFederated ? renderFederatedSignIn(providers) : null}
+      </>
+    );
+  };
+
   /* ── identifier 主视图(680×620 组:面板 680×500 + 第三方圆钮行) ── */
   const renderIdentifier = () => {
     if (!loginState || loginState.step !== 'identifier') return null;
     const providers = loginState.providers;
+    if (providers.nativeAccountPassword || providers.nativeGatewayPassword) {
+      return ssoOrgMode ? renderSsoOrg() : renderNativeAccount(providers);
+    }
     if (providers.account) {
       return (
         <LoginPanel testId="login-panel-account">
@@ -827,56 +958,7 @@ export function LoginPage({
             </LoginSkipEntry>
           ) : null}
         </LoginPanel>
-        <LoginSocialRow count={providers.social.length + 1}>
-          {providers.social.map((provider) => (
-            <LoginSocialButton
-              key={provider}
-              testId={`login-social-${provider}`}
-              label={t('login.socialButton', { provider: t(`login.social.${provider}`) })}
-              isLoading={isLoading}
-              // Apple 圆钮走 ADR 官方配色(亮黑圆白标/暗白圆黑标,无描边;Guideline 4)
-              variant={provider === 'apple' ? 'apple' : 'default'}
-              onClick={() => {
-                // SC-SOC-7: in-flight(isLoading)期间 no-op 防重复发起;行为层 guard,
-                // 零视觉变化(圆钮已无 disabled 态 per §10 拍板,不回填 disabled 视觉)。
-                if (isLoading) return;
-                // 社交属个人登录链路,过协议门;同意后续接本次 start-browser
-                requireConsent(
-                  () =>
-                    void dispatch({
-                      type: 'start-browser',
-                      kind: 'social',
-                      providerOrConnectionId: provider,
-                      label: t(`login.social.${provider}`),
-                    }),
-                );
-              }}
-            >
-              <SocialProviderIcon provider={provider} />
-            </LoginSocialButton>
-          ))}
-          {/* 企业 SSO = 行内最后一颗圆钮(329:243;取代旧文字链入口) */}
-          <LoginSocialButton
-            testId="login-social-sso"
-            label={t('login.ssoEntry')}
-            isLoading={isLoading}
-            onClick={() => {
-              // SC-SOC-7: in-flight 期间 no-op(行为层 guard,无 disabled 视觉回填)。
-              // 企业 SSO 豁免协议门(产品拍板),不过 requireConsent —— 所以会话切换
-              // 期间要自己挡:那道 guard 在 requireConsent 里,这条路径绕过了它。
-              if (isLoading || localModePendingRef.current) return;
-              clearError();
-              const nextHistory = getSsoOrgHistory();
-              setSsoOrgHistory(nextHistory);
-              if (!ssoOrg.trim()) setSsoOrg(nextHistory[0] ?? '');
-              setSsoOrgHistoryOpen(false);
-              setSsoOrgHistoryActiveIndex(-1);
-              setSsoOrgMode(true);
-            }}
-          >
-            <SsoGlyph />
-          </LoginSocialButton>
-        </LoginSocialRow>
+        {renderFederatedSignIn(providers)}
         {/* 协议同意行(figma 700:807:圆钮行下方 22 设计px,组坐标 y=642;
             渲染门 = 所在 identifier 主视图分支,面板底部预留恒定已含其区间) */}
         {LEGAL_LINKS.termsOfService && LEGAL_LINKS.privacyPolicy ? <LoginConsentRow

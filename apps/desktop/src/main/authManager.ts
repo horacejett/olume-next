@@ -47,7 +47,7 @@ import {
   type SocialProvider,
 } from '@cindy/auth-client';
 import { readReloginFlag, clearReloginFlag, enableUncustomizedBetaChannel } from './updateService';
-import { createDesktopAuthClient } from './authServiceClient';
+import { createDesktopAuthClient, nativeOlumeAuthOrigin } from './authServiceClient';
 import { getAppCapabilities } from './appCapabilities.js';
 import { isProfileAvatarPresetUrl } from '../shared/profileAvatarPreset';
 import { probeBetaManifest } from './manifestService';
@@ -451,6 +451,7 @@ let confirmedAccountDeletionCredential: {
 
 function createAuthClient(
   realm: AuthRegion = pendingAuthRealm ?? activeAuthRealm,
+  fixedOrigin?: string,
 ): CindyAuthClient {
   // 登录 scenario harness 注入点(仅 client 构造参数,不替换 client、不 fake 方法;
   // zod schema/错误归一/REGION_MISMATCH 路径全真)。guard:!app.isPackaged +
@@ -462,7 +463,7 @@ function createAuthClient(
     region: realm,
   });
   return createDesktopAuthClient({
-    baseUrl: authServerUrl(realm),
+    baseUrl: fixedOrigin ?? authServerUrl(realm),
     region: realm,
     deviceId,
     clientType: 'desktop',
@@ -5002,12 +5003,15 @@ async function loadLoginProviders(expectedLoginFlowEpoch = loginFlowEpoch): Prom
   pendingAuthRealm = null;
   // 与冷启动 splash 同一把闸:限时等待,超时先以 AUTH_SERVICE_UNAVAILABLE 解锁
   // preparing UI,getProviders 继续后台跑;不 abort(net.fetch 本就可能无视 abort)。
+  const trustedNativeOrigin = nativeOlumeAuthOrigin(AUTH_REGION, authServerUrl(AUTH_REGION));
   const providers = await awaitLoginProvidersWithPreparingGate(
     createAuthClient(AUTH_REGION).getProviders(),
     log,
   );
   assertLoginFlowCurrent(expectedLoginFlowEpoch);
-  providerConfig = providers;
+  providerConfig = trustedNativeOrigin ? providers : {
+    ...providers, nativeAccountPassword: undefined, nativeGatewayPassword: undefined,
+  };
   loginFlowState = reduceAuthFlow(loginFlowState, {
     type: 'providers-loaded',
     providers: providerConfig,
@@ -5307,6 +5311,7 @@ async function runLoginAction(
   const actionLoginFlowEpoch = loginFlowEpoch;
   const startsBuildRealmFlow =
     action.type === 'discover' ||
+    action.type === 'native-password' ||
     action.type === 'request-code' ||
     action.type === 'verify-code' ||
     (action.type === 'start-browser' && (action.kind === 'social' || action.kind === 'account'));
@@ -5402,7 +5407,8 @@ async function runLoginAction(
     // organization's realm. The active account remains untouched until commit.
     // Keep the confirmed SSO realm if a personal code request fails and returns to method choice.
     if (startsBuildRealmFlow && action.type !== 'request-code') pendingAuthRealm = loginRealm;
-    if (action.type === 'start-browser' && (action.kind === 'social' || action.kind === 'account')) handledLoginEmail = null;
+    if (action.type === 'native-password' ||
+        (action.type === 'start-browser' && (action.kind === 'social' || action.kind === 'account'))) handledLoginEmail = null;
 
     if (action.type === 'discover') {
       discoveredMethods = [];
@@ -5500,9 +5506,43 @@ async function runLoginAction(
       };
     }
 
+    if (action.type === 'native-password') {
+      const origin = nativeOlumeAuthOrigin(loginRealm, authServerUrl(loginRealm));
+      const enabled = action.method === 'local'
+        ? providerConfig?.nativeAccountPassword : providerConfig?.nativeGatewayPassword;
+      if (loginFlowState?.step !== 'identifier' || !origin || enabled !== true) {
+        throw new AuthApiError('ACCOUNT_PROVIDER_DISABLED', 400, 'Password sign-in is unavailable.');
+      }
+      const native = createAuthClient(loginRealm, origin);
+      const { codeVerifier, codeChallenge } = generatePKCE();
+      const cancellation = new AbortController();
+      const deactivateCancellation = browserAuthorizationSlot.activate(() => cancellation.abort());
+      try {
+        const authorization = native.authorizeNativeAccount({
+          username: action.username, password: action.password, method: action.method, codeChallenge,
+        }, cancellation.signal);
+        action.password = '';
+        const authorized = await raceAuthBrowserCancellation(authorization, cancellation.signal);
+        assertLoginFlowCurrent(actionLoginFlowEpoch);
+        if (authorized.cancelled) throw new AuthApiError('USER_CANCELLED', 0, 'Sign-in cancelled.');
+        const exchanged = await raceAuthBrowserCancellation(
+          native.exchangeAuthorizationCode(authorized.value.code, codeVerifier, {
+            signal: cancellation.signal, privateTransport: true,
+          }),
+          cancellation.signal,
+        );
+        assertLoginFlowCurrent(actionLoginFlowEpoch);
+        if (exchanged.cancelled) throw new AuthApiError('USER_CANCELLED', 0, 'Sign-in cancelled.');
+        return { success: true, state: await acceptLoginOutcome(exchanged.value, actionLoginFlowEpoch) };
+      } finally {
+        action.password = '';
+        deactivateCancellation();
+      }
+    }
+
     if (action.type === 'start-browser') {
       if (action.kind === 'account') {
-        if (!providerConfig?.account) {
+        if (!providerConfig?.account || providerConfig.nativeAccountPassword || providerConfig.nativeGatewayPassword) {
           throw new AuthApiError('ACCOUNT_PROVIDER_DISABLED', 400, 'Account provider is disabled');
         }
       } else if (action.kind === 'social') {
@@ -5658,7 +5698,13 @@ async function runLoginAction(
     if (loginFlowEpoch !== actionLoginFlowEpoch) {
       return { success: false, code: 'AUTH_FLOW_SUPERSEDED', state: loginFlowState };
     }
-    const code = error instanceof AuthApiError ? error.code : 'AUTH_REQUEST_FAILED';
+    let code = error instanceof AuthApiError ? error.code : 'AUTH_REQUEST_FAILED';
+    if (action.type === 'native-password' && ![
+      'INVALID_CREDENTIALS', 'MFA_REQUIRED', 'ACCOUNT_PROVIDER_DISABLED', 'RATE_LIMITED',
+      'AUTH_SERVICE_UNAVAILABLE', 'GATEWAY_UNAVAILABLE', 'INVALID_AUTH_CODE',
+      'INVALID_RESPONSE', 'USER_CANCELLED', 'CREDENTIAL_STORE_UNAVAILABLE', 'AUTH_FLOW_SUPERSEDED',
+      'NETWORK_ERROR', 'REQUEST_TIMEOUT', 'AUTH_REQUEST_FAILED',
+    ].includes(code)) code = 'AUTH_REQUEST_FAILED';
     const status = error instanceof AuthApiError ? error.statusCode : 0;
     log.warn(`login action failed action=${action.type} status=${status} code=${code}`);
     const flowCannotRetry = [
@@ -5710,6 +5756,7 @@ export async function dispatchLoginAction(action: unknown): Promise<DesktopLogin
     return { success: false, code: 'AUTH_FLOW_SUPERSEDED', state: loginFlowState };
   }
   const parsedAction = parseDesktopLoginAction(action);
+  action = undefined;
   if (!parsedAction) {
     return { success: false, code: 'INVALID_AUTH_ACTION', state: loginFlowState };
   }

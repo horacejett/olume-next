@@ -219,9 +219,10 @@ export function LoginInput({
   ariaControls,
   ariaExpanded,
   ariaActiveDescendant,
+  inputRef,
 }: {
-  value: string;
-  onChange: (next: string) => void;
+  value?: string;
+  onChange?: (next: string) => void;
   placeholder: string;
   disabled?: boolean;
   error?: boolean;
@@ -245,8 +246,9 @@ export function LoginInput({
   ariaControls?: string;
   ariaExpanded?: boolean;
   ariaActiveDescendant?: string;
+  inputRef?: React.Ref<HTMLInputElement>;
 }) {
-  const filled = value.length > 0;
+  const filled = Boolean(value?.length);
   const prefixNode = prefix != null && !center && (
     <span
       aria-hidden
@@ -269,6 +271,7 @@ export function LoginInput({
     <>
       {prefixNode}
       <input
+        ref={inputRef}
         data-testid={testId ?? 'login-input'}
         autoFocus={autoFocus}
         disabled={disabled}
@@ -278,7 +281,7 @@ export function LoginInput({
         maxLength={maxLength}
         pattern={pattern}
         value={value}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={onChange ? (event) => onChange(event.target.value) : undefined}
         onClick={onClick}
         onKeyDown={onKeyDown}
         placeholder={placeholder}

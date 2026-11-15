@@ -1,8 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createDesktopAuthClient } from '../authServiceClient';
+import { createDesktopAuthClient, nativeOlumeAuthOrigin } from '../authServiceClient';
 import { mapLoginProvidersLoadFailure } from '../authStartupGate';
 
 describe('桌面登录服务入口', () => {
+  it('密码只允许对应区域精确的 OLUME HTTPS 地址', () => {
+    expect(nativeOlumeAuthOrigin('cn', 'https://c.olume.cn/')).toBe('https://c.olume.cn');
+    expect(nativeOlumeAuthOrigin('global', 'https://c.olume.ai')).toBe('https://c.olume.ai');
+    for (const origin of [
+      'https://c.olume.ai', 'http://c.olume.cn', 'https://c.olume.cn:443',
+      'https://c.olume.cn.evil.invalid', 'https://c.olume.cn/path',
+      'https://c.olume.cn?redirect', 'https://user@c.olume.cn',
+    ]) expect(nativeOlumeAuthOrigin('cn', origin)).toBeUndefined();
+  });
   it.each(['', '   '])('缺失地址返回可识别的不可用状态且不发请求 (%j)', (baseUrl) => {
     const fetch = vi.fn();
     let failure: unknown;

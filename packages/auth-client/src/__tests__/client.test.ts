@@ -33,6 +33,52 @@ function client(fetch: AuthFetch = vi.fn(async () => response(200, {}))) {
 }
 
 describe("CindyAuthClient", () => {
+  it("recognizes optional password capabilities and submits native PKCE without redirect or cookies", async () => {
+    const fetch = vi.fn<AuthFetch>()
+      .mockResolvedValueOnce(response(200, {
+        region: "cn", attribution: "email", email: false, phone: false, social: [],
+        account: true, nativeAccountPassword: true, nativeGatewayPassword: true,
+      }))
+      .mockResolvedValueOnce(response(200, { code: "fixture-code" }))
+      .mockResolvedValueOnce(response(403, { error: { code: "MFA_REQUIRED" } }));
+    const auth = client(fetch);
+    await expect(auth.getProviders()).resolves.toMatchObject({ nativeAccountPassword: true, nativeGatewayPassword: true });
+    const abort = new AbortController();
+    const authorized = await auth.authorizeNativeAccount({
+      username: "fixture-user", password: " synthetic password ", codeChallenge: "a".repeat(43), method: "gateway",
+    }, abort.signal);
+    expect(authorized).toEqual({ code: "fixture-code" });
+    const [url, init] = fetch.mock.calls[1]!;
+    expect(url).toBe("https://auth.example.com/api/auth/account/native/authorize");
+    expect(init).toMatchObject({ method: "POST", credentials: "omit", redirect: "error", headers: { "Content-Type": "application/json" } });
+    expect(init?.headers).not.toHaveProperty("Cookie");
+    expect(JSON.parse(init?.body ?? "")).toEqual({
+      username: "fixture-user", password: " synthetic password ", codeChallenge: "a".repeat(43),
+      method: "gateway", deviceId: "device-1", codeChallengeMethod: "S256",
+    });
+    await expect(auth.exchangeAuthorizationCode(authorized.code, "v".repeat(43), {
+      signal: abort.signal, privateTransport: true,
+    })).rejects.toMatchObject({ code: "MFA_REQUIRED" });
+    expect(fetch.mock.calls[2]?.[1]).toMatchObject({ credentials: "omit", redirect: "error" });
+  });
+
+  it("rejects a native redirect before reading the response and keeps credential failures out of request logs", async () => {
+    const readBody = vi.fn();
+    const onRequestError = vi.fn();
+    const fetch = vi.fn<AuthFetch>()
+      .mockResolvedValueOnce({ ok: false, status: 302, json: readBody })
+      .mockRejectedValueOnce(new Error("fixture secret must not reach a log"));
+    const auth = new CindyAuthClient({
+      baseUrl: "https://auth.example.com", region: "cn", deviceId: "fixture", clientType: "desktop", fetch, onRequestError,
+    });
+    const request = () => auth.authorizeNativeAccount({
+      username: "fixture-name", password: "fixture-secret", codeChallenge: "c".repeat(43), method: "local",
+    }, new AbortController().signal);
+    await expect(request()).rejects.toMatchObject({ code: "AUTH_REQUEST_FAILED" });
+    await expect(request()).rejects.toMatchObject({ code: "NETWORK_ERROR" });
+    expect(readBody).not.toHaveBeenCalled();
+    expect(onRequestError).not.toHaveBeenCalled();
+  });
   it.each(["request", "response"] as const)("reports the original %s error before mapping it", async (stage) => {
     const original = new TypeError("socket closed", { cause: new Error("proxy rejected CONNECT") });
     const onRequestError = vi.fn();

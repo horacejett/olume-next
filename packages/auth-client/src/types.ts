@@ -70,6 +70,8 @@ export const providerConfigSchema = z.object({
   social: z.array(socialProviderSchema),
   // OLUME 独立账户服务，通过系统浏览器完成现有账户授权。
   account: z.boolean().optional(),
+  nativeAccountPassword: z.boolean().optional(),
+  nativeGatewayPassword: z.boolean().optional(),
   // optional 兼容尚未升级的旧 auth-server 响应(缺字段不整份拒绝)。
   captcha: captchaConfigSchema.optional(),
 });

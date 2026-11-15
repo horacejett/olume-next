@@ -8180,6 +8180,8 @@
       "cancel": "취소"
     },
     "errors": {
+      "INVALID_CREDENTIALS": "계정 이름과 비밀번호를 확인하세요.",
+      "MFA_REQUIRED": "이 계정은 2단계 인증이 필요합니다.",
       "fallback": "로그인에 실패했습니다. 다시 시도하세요.",
       "AUTH_SERVICE_UNAVAILABLE": "로그인 서비스를 일시적으로 사용할 수 없습니다.",
       "AUTH_REQUEST_FAILED": "로그인 요청에 실패했습니다.",
@@ -8219,7 +8221,12 @@
     },
     "accountServiceTitle": "{{appName}} 로그인",
     "accountServiceSubtitle": "브라우저에서 기존 채널 계정으로 로그인하세요.",
-    "accountServiceContinue": "브라우저에서 계속"
+    "accountServiceContinue": "브라우저에서 계속",
+    "nativeAccountUsername": "계정 이름",
+    "nativeAccountPassword": "비밀번호",
+    "nativeAccountSubmit": "로그인",
+    "nativeGatewayEntry": "채널 계정 사용",
+    "nativeAccountEntry": "OLUME 계정 사용"
   },
   "legacyMigration": {
     "title": "이전 버전 데이터 마이그레이션",

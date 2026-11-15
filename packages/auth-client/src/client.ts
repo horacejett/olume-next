@@ -46,6 +46,8 @@ export type AuthFetch = (
     headers?: Record<string, string>;
     body?: string;
     signal?: AbortSignal;
+    redirect?: "error";
+    credentials?: "omit";
   },
 ) => Promise<AuthFetchResponse>;
 
@@ -234,13 +236,26 @@ export class CindyAuthClient {
   exchangeAuthorizationCode(
     code: string,
     codeVerifier: string,
+    options?: { signal?: AbortSignal; privateTransport?: boolean },
   ): Promise<LoginOutcome> {
     return this.request("/api/auth/token", loginOutcomeSchema, {
       grantType: "authorization_code",
       code,
       codeVerifier,
       deviceId: this.options.deviceId,
-    });
+    }, options);
+  }
+
+  authorizeNativeAccount(
+    input: { username: string; password: string; codeChallenge: string; method: "local" | "gateway" },
+    signal: AbortSignal,
+  ): Promise<{ code: string }> {
+    return this.request(
+      "/api/auth/account/native/authorize",
+      z.object({ code: z.string().min(1).max(512) }).strict(),
+      { ...input, deviceId: this.options.deviceId, codeChallengeMethod: "S256" },
+      { signal, privateTransport: true },
+    );
   }
 
   /**
@@ -504,6 +519,7 @@ export class CindyAuthClient {
       token?: string;
       timeoutMs?: number;
       signal?: AbortSignal;
+      privateTransport?: boolean;
     } = {},
   ): Promise<T> {
     const timeoutMs = requestOptions.timeoutMs ?? this.timeoutMs;
@@ -536,10 +552,14 @@ export class CindyAuthClient {
           },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
           ...(timeoutMs > 0 || external ? { signal: controller.signal } : {}),
+          ...(requestOptions.privateTransport ? { redirect: "error", credentials: "omit" } : {}),
         });
       } catch (error) {
-        this.logRequestError(path, 0, error);
+        if (!requestOptions.privateTransport) this.logRequestError(path, 0, error);
         throw this.describeTransportFailure(error, external);
+      }
+      if (requestOptions.privateTransport && response.status >= 300 && response.status < 400) {
+        throw new AuthApiError("AUTH_REQUEST_FAILED", response.status, "Unexpected authentication redirect");
       }
 
       const retryAt =
@@ -548,7 +568,7 @@ export class CindyAuthClient {
       try {
         data = await response.json();
       } catch (error) {
-        this.logRequestError(path, response.status, error);
+        if (!requestOptions.privateTransport) this.logRequestError(path, response.status, error);
         // body 读取同样可能因取消/超时中断,此时按传输失败归类而不是"响应非法 JSON"
         if (error instanceof Error && error.name === "AbortError") {
           throw this.describeTransportFailure(error, external);
@@ -586,7 +606,7 @@ export class CindyAuthClient {
       }
       const parsed = schema.safeParse(data);
       if (!parsed.success) {
-        this.logRequestError(path, response.status, parsed.error);
+        if (!requestOptions.privateTransport) this.logRequestError(path, response.status, parsed.error);
         throw new AuthApiError(
           "INVALID_RESPONSE",
           response.status,

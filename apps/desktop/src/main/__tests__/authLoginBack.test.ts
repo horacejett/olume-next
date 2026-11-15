@@ -3,6 +3,8 @@ import { ScriptTarget, transpileModule } from 'typescript';
 import { AuthApiError, reduceAuthFlow, type ProviderConfig } from '@cindy/auth-client';
 import { describe, expect, it, vi } from 'vitest';
 import { loginPreparingErrorState, parseDesktopLoginAction } from '../../shared/authIpc';
+import { createAuthBrowserAuthorizationSlot, raceAuthBrowserCancellation } from '../authLoopbackCallback';
+import { nativeOlumeAuthOrigin } from '../authServiceClient';
 
 // Exercise production flow functions without initializing Electron or credentials.
 const source = readFileSync(new URL('../authManager.ts', import.meta.url), 'utf8');
@@ -31,26 +33,38 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function setup({ cached = false, sealed = false, credentialStoreUnavailable = false } = {}) {
+function setup({ cached = false, sealed = false, credentialStoreUnavailable = false, native = false } = {}) {
   const getProviders = vi.fn<() => Promise<ProviderConfig>>();
-  const cancelActive = vi.fn();
+  const slot = createAuthBrowserAuthorizationSlot();
+  const cancelActive = vi.fn(slot.cancelActive);
+  const authorizeNativeAccount = vi.fn().mockResolvedValue({ code: 'fixture-code' });
+  const exchangeAuthorizationCode = vi.fn().mockResolvedValue({ status: 'ok' });
+  const acceptLoginOutcome = vi.fn().mockResolvedValue({ step: 'completed' });
+  const createAuthClient = vi.fn(() => ({ getProviders, authorizeNativeAccount, exchangeAuthorizationCode }));
   const deps = {
     AuthApiError,
     reduceAuthFlow,
     parseDesktopLoginAction,
     loginPreparingErrorState,
-    createAuthClient: () => ({ getProviders }),
+    createAuthClient,
+    authServerUrl: () => 'https://c.olume.ai',
+    nativeOlumeAuthOrigin,
+    generatePKCE: () => ({ codeVerifier: 'fixture-verifier', codeChallenge: 'fixture-challenge' }),
+    raceAuthBrowserCancellation,
+    acceptLoginOutcome,
     awaitLoginProvidersWithPreparingGate: (promise: Promise<ProviderConfig>) => promise,
-    browserAuthorizationSlot: { cancelActive },
+    browserAuthorizationSlot: { ...slot, cancelActive },
     isLoginFlowCommitSealed: () => sealed,
     isOwnerChangeShellPending: () => false,
     credentialStoreUnavailable,
     log: { warn: vi.fn() },
-    cachedProviders: cached ? providers : null,
+    cachedProviders: native ? { ...providers, account: true, nativeAccountPassword: true } : cached ? providers : null,
+    native,
   };
   const compiled = transpileModule(
     `
     let loginFlowEpoch = 1, loginFlowState = { step: 'error', code: 'REQUEST_TIMEOUT', recoverTo: 'identifier' };
+    if (native) loginFlowState = { step: 'identifier', providers: cachedProviders };
     let providerConfig = cachedProviders, sessionInvalidationPromise = null;
     let loginActionPromise = null, loginActionPromiseEpoch = null, accessToken = null;
     const AUTH_REGION = 'global', activeAuthRealm = 'global';
@@ -74,6 +88,10 @@ function setup({ cached = false, sealed = false, credentialStoreUnavailable = fa
     ...new Function(...Object.keys(deps), compiled)(...Object.values(deps)),
     getProviders,
     cancelActive,
+    authorizeNativeAccount,
+    exchangeAuthorizationCode,
+    acceptLoginOutcome,
+    createAuthClient,
   };
 }
 
@@ -140,5 +158,46 @@ describe('login Back without an auth-server round trip', () => {
     });
     expect(main.snapshot().epoch).toBe(1);
     expect(main.cancelActive).not.toHaveBeenCalled();
+  });
+});
+
+const nativeAction = { type: 'native-password', method: 'local', username: 'fixture-user', password: 'fixture-password' };
+
+describe('原生密码提交沿用桌面 PKCE 会话提交边界', () => {
+  it('能力宣告后停用旧浏览器账户，并以对应区固定 HTTPS 兑换', async () => {
+    const main = setup({ native: true });
+    expect(await main.dispatch({
+      type: 'start-browser', kind: 'account', providerOrConnectionId: 'olume', label: 'OLUME',
+    })).toMatchObject({ success: false, code: 'ACCOUNT_PROVIDER_DISABLED' });
+    expect(await main.dispatch({ ...nativeAction, method: 'gateway' })).toMatchObject({
+      success: false, code: 'ACCOUNT_PROVIDER_DISABLED',
+    });
+    expect(main.authorizeNativeAccount).not.toHaveBeenCalled();
+    expect(await main.dispatch(nativeAction)).toMatchObject({ success: true, state: { step: 'completed' } });
+    expect(main.createAuthClient).toHaveBeenCalledWith('global', 'https://c.olume.ai');
+    expect(main.authorizeNativeAccount).toHaveBeenCalledExactlyOnceWith({
+      username: 'fixture-user', password: 'fixture-password', method: 'local', codeChallenge: 'fixture-challenge',
+    }, expect.any(AbortSignal));
+    expect(main.exchangeAuthorizationCode).toHaveBeenCalledExactlyOnceWith(
+      'fixture-code', 'fixture-verifier', { signal: expect.any(AbortSignal), privateTransport: true },
+    );
+    expect(main.acceptLoginOutcome).toHaveBeenCalledExactlyOnceWith({ status: 'ok' }, 1);
+  });
+
+  it('MFA 要求保留原表单，等待中取消会忽略迟到的授权码且允许重试', async () => {
+    const main = setup({ native: true });
+    main.authorizeNativeAccount.mockRejectedValueOnce(new AuthApiError('MFA_REQUIRED', 403, 'fixture'));
+    expect(await main.dispatch(nativeAction)).toMatchObject({
+      success: false, code: 'MFA_REQUIRED', state: { step: 'identifier' },
+    });
+    const delayed = deferred<{ code: string }>();
+    main.authorizeNativeAccount.mockReturnValueOnce(delayed.promise);
+    const waiting = main.dispatch(nativeAction);
+    expect(await main.dispatch({ type: 'back' })).toMatchObject({ success: true, state: { step: 'identifier' } });
+    delayed.resolve({ code: 'late-code' });
+    expect(await waiting).toMatchObject({ success: false, code: 'AUTH_FLOW_SUPERSEDED' });
+    expect(main.exchangeAuthorizationCode).not.toHaveBeenCalled();
+    expect(await main.dispatch(nativeAction)).toMatchObject({ success: true, state: { step: 'completed' } });
+    expect(main.exchangeAuthorizationCode.mock.calls[0]?.[0]).toBe('fixture-code');
   });
 });
