@@ -1,5 +1,7 @@
 # OLUME 项目状态与接续
 
+**2026-11-15 双区真实试验**。按旧客户端源码和维护者确认，国内使用 `api.olume.cn`，国际使用 `api.olume.ai`。固定云33在隔离环境分别通过真实登录、独立密码、续期和显式模型绑定。两区均收到 `deepseek-v4-flash` 完整 SSE，已核对消费日志并清理临时令牌。正式云仍26，桌面和 HTTPS H5 尚待以正式配置验收。 [实测记录](https://github.com/horacejett/olume-next/blob/a80cbbc6e478a2bcf54f0300479d7edfc9dfebe0/docs/global-live-account-model-2026-11-15.md)
+
 **2026-11-15 国内账号、官方模型及上游追评**。云 0.1.33 固定候选在 macOS 和新机 Ubuntu 同包直升各通过 36 类检查，已核验入库。临时回环实例通过真实国内网关地址预检及托管表单核验，真实账号、推理及生产激活仍待现场。上游正式版锁定 v0.1.136，按可独立验证的源码路径整合。 [国内试验执行单](https://github.com/horacejett/olume-next/blob/797676005ff/docs/cloud33-domestic-pilot-2026-11-15.md) · [统一交接](HANDOVER.md)
 
 **2026-11-10 首发推进**。正式桌面源码 root 0.0.52 / desktop 0.0.35，修复共用助手、伙伴/群任务与授权错误页中的用户可见品牌。正式分支 CI 触发及手动基线已适配。云26→32在 macOS 与 Ubuntu 同合成状态直升通过，V6恢复候选另完成双平台 V5→V6 和独立回退。Ubuntu 分别通过 36、37 个烟测类别。云33修复首次入群名，三包桌面 Main 回环验收 3/3，线上云26保持运行且 PID 一致。 [上线队列](LAUNCH-BACKLOG.md) · [桌面证据](iterations/launch-desktop-identity-2026-11-10.md)

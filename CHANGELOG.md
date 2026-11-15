@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 2026-11-15 · 下一代 OLUME 双区账户和模型真实联调
+
+- 固定云 0.1.33 在隔离环境分别接入国内和国际 New API，完成旧账号验证、独立登录、续期、模型绑定、DeepSeek Flash 流式推理及账单核对。云未切换，正式桌面包和 HTTPS H5 待验。 [实测记录](https://github.com/horacejett/olume-next/blob/a80cbbc6e478a2bcf54f0300479d7edfc9dfebe0/docs/global-live-account-model-2026-11-15.md)
+
 ## 0.0.53 · 下一代 OLUME 运行时版本查询隔离（2026-11-15）
 
 - desktop 0.0.36 复用 Cindy v0.1.136 的本机运行时版本查询隔离，启动、Linux 回退及设置 About 的版本探测使用每次调用独立的临时目录，保留 Linux 多行版本输出、取消与超时语义。 [源码对照与验收](docs/upstream-parity/desktop-version-probe-v136-2026-11-15.md)

@@ -1,6 +1,6 @@
 # OLUME 独立账户服务
 
-2026-11-15 状态。CN 独立账户服务在云26运行，新机的 New API 绑定及桌面正式模型端点仍关闭。云33已在新机隔离预检真实国内网关地址及托管登录表单，真实凭据、推理与额度仍待试验。账户与模型的行为回归使用合成身份和回环网关。 [当前交接](HANDOVER.md) · [国内试验执行单](https://github.com/horacejett/olume-next/blob/797676005ff/docs/cloud33-domestic-pilot-2026-11-15.md)
+2026-11-15 状态。CN 独立账户服务在云26运行，线上 New API 绑定及桌面正式模型端点仍关闭。云33独立回环实例已通过双区真实旧账号验证、独立密码、会话续期、显式模型绑定、DeepSeek Flash 流式回复及消费日志核对。正式部署、桌面及 HTTPS H5 待验。下文注明的自动回归仍使用合成身份和网关。 [当前交接](HANDOVER.md) · [双区实测](https://github.com/horacejett/olume-next/blob/a80cbbc6e478a2bcf54f0300479d7edfc9dfebe0/docs/global-live-account-model-2026-11-15.md)
 
 ## 当前边界
 
