@@ -42,6 +42,8 @@ printf '%s  %s\n' 9578a7e44c82d2cd9d03c8a784b5690c9bf0c003bf956e6853fd0974309a13
 
 ## 已启用 H5 公网回跳并完成真实登录
 
+阿里云为 `h5.olume.cn` 新增默认线路 A 记录 `120.76.219.42`（TTL 600），与 `c.olume.cn` 共用深圳公网 IP。阿里云两台权威 DNS 和公共解析器均返回该地址。H5 单独使用 Nginx 站点、Let's Encrypt 证书、续期定时器和只监听 `127.0.0.1:4180` 的 `olume-h5.service`。首轮安装遇到 Nginx 重载期间的临时 301，安装器自动回退。加入等待新 worker 接管的有界验证后重试，阿里云云助手回执 `t-sz0736mb2aznpj4` 退出码 0，H5 服务及续期定时器均 active。
+
 `h5.olume.cn` 使用独立受信 HTTPS。公网浏览器请求首页返回 OLUME HTML 200，匿名会话查询返回 401。管理员在 19:41（北京时间）执行 `h5-on`，V5 预检通过，回跳由关闭切换为 `https://h5.olume.cn/auth/callback`。切换前已生成并校验冷备 `cold-20261115T114120Z-f9e20584c17743aca343486496111d19`。
 
 用原独立 OLUME 测试账号完成 `h5.olume.cn/auth/start`、正式账户授权、H5 HTTPS 回跳和服务端会话查询。H5 会话前缀为 `__Host-`，Cookie 具有 Secure、HttpOnly 和 SameSite=Lax。退出后再次查询会话返回 401。此轮范围覆盖公网 TLS、精确回跳、真实账户会话与退出。H5 写入维持默认只读，设备发现、真实桌面协作与物理手机仍需按各功能验收。 [H5 正式安装与回退](cloud35-domestic-canary-2026-11-15.md#正式-h5-回跳配置预检)
