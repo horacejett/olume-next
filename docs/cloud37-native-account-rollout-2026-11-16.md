@@ -22,9 +22,9 @@
 确认当前云36、固定云37摘要、两个审批脚本摘要和现存两个 H5 回跳。经现有 `olume-admin` 受限 SSH 执行以下动作。收到冷备 `verified: true` 后再激活。冷备创建命令本身会校验备份，过程中保留旧 H5 与新增 m 回跳配置。
 
 ```sh
-sudo -n /usr/local/libexec/olume-admin stop olume-cloud
+sudo -n /usr/local/sbin/olume-admin stop olume-cloud
 sudo -n -u olume /usr/local/libexec/olume-cloud-backup create
-sudo -n /usr/local/libexec/olume-admin activate-cloud 0.1.37-8ae6f561
+sudo -n /usr/local/sbin/olume-admin activate-cloud 0.1.37-8ae6f561
 ```
 
 复核 `current`、公网健康与两个 H5 入口后，在已授权的阿里云管理员通道执行批准更新。
@@ -45,4 +45,14 @@ printf '%s\n' '7d0170b9b15eaacd81d19e4e46fe52cf0c0ff4216e882ec37ae8fa7e33b7ea4b 
   /bin/sh /home/olume-admin/skillhub-admin-4fd1830c013df093/restore-cloud36-from-cloud37.sh
 ```
 
-回切后应重新核对老、新 H5 回跳和 SkillHub 审核。原生密码能力将随旧包暂不可用。真实升级、原生界面和公网用例的结果由实际激活方补录。
+回切后应重新核对老、新 H5 回跳和 SkillHub 审核。原生密码能力将随旧包暂不可用。
+
+## 深圳新云执行结果
+
+2026-11-16 00:23（北京时间）完成已校验加密冷备 `cold-20261115T162343Z-c64364a482cb49a89ce796845f93dc6d` 并激活云 0.1.37。第一次命令的管理入口路径误写为 `libexec`，sudo 拒绝运行，服务仍 active。核对现场既有规则后使用 `/usr/local/sbin/olume-admin`，未改 sudo 配置。
+
+公网 `/api/auth/providers` 声明独立密码和通道密码两个原生入口。两个 H5 首页和云健康返回 200，四个服务 active。云助手 `t-sz0737bslkheigw` 更新匹配版本的 SkillHub 批准，SSH 复验 `pending`、`pending-visibility` 都返回有效 JSON。
+
+使用专用自有测试账号经过公网原生入口完成独立密码、单次 code、设备及 PKCE 绑定换码、身份读取、SkillHub 公共目录 10 项和退出撤权。授权响应为 no-store、无 Cookie/跳转；错设备、code 重放及退出后身份访问各返回 401。两个 H5 独立 BFF 的公网 `/auth/start` 各生成本域回跳，云登录页 CSP 只放行对应目标。未再次提交 H5 登录表。官方通道现场已声明，云37旧版兼容及 MFA 仍以隔离结果为准。
+
+同日先通过云助手 `t-sz0737bb6sl41kw` 将 `m.olume.cn` 升为独立 H5 0.1.14（`b2ef49017105d17d2be9f78c262dfc8054d1164d`）。三个公网启动脚本逐一匹配构建摘要，匿名会话 401，实际 PKCE 显示 OLUME 登录表，无第三方脚本或图片。真实配置的文字发送与任务停止为 0；精确发布包在合成账号登录后不声明两项能力，各请求 403。旧 H5 的首页 SHA-256 仍为 `e14169f71a0e97b185c9875a61ceafa1f7bc824d20dcdab02c6cf43cd2a8d666`。升级器只作用 m 的独立 systemd drop-in，保留回退。公网 m 实际手机控制另验。
