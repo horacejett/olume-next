@@ -56,3 +56,5 @@ printf '%s\n' '7d0170b9b15eaacd81d19e4e46fe52cf0c0ff4216e882ec37ae8fa7e33b7ea4b 
 使用专用自有测试账号经过公网原生入口完成独立密码、单次 code、设备及 PKCE 绑定换码、身份读取、SkillHub 公共目录 10 项和退出撤权。授权响应为 no-store、无 Cookie/跳转；错设备、code 重放及退出后身份访问各返回 401。两个 H5 独立 BFF 的公网 `/auth/start` 各生成本域回跳，云登录页 CSP 只放行对应目标。未再次提交 H5 登录表。官方通道现场已声明，云37旧版兼容及 MFA 仍以隔离结果为准。
 
 同日先通过云助手 `t-sz0737bb6sl41kw` 将 `m.olume.cn` 升为独立 H5 0.1.14（`b2ef49017105d17d2be9f78c262dfc8054d1164d`）。三个公网启动脚本逐一匹配构建摘要，匿名会话 401，实际 PKCE 显示 OLUME 登录表，无第三方脚本或图片。真实配置的文字发送与任务停止为 0；精确发布包在合成账号登录后不声明两项能力，各请求 403。旧 H5 的首页 SHA-256 仍为 `e14169f71a0e97b185c9875a61ceafa1f7bc824d20dcdab02c6cf43cd2a8d666`。升级器只作用 m 的独立 systemd drop-in，保留回退。公网 m 实际手机控制另验。
+
+再用同一专用账号和隔离 Cookie jar 完整走公网 m 0.1.14 密码表单、精确 PKCE 回跳、会话和设备目录。回跳重放 401，会话 Cookie 为 `__Host-`、Secure、HttpOnly、SameSite=Lax、Path=/。会话不开放文字发送与停止，用目录中不存在的合成设备标识请求均为 403 `PILOT_READ_ONLY`。正常退出时清除 Cookie，旧 Cookie 查会话和设备均为 401。未发送实际控制命令。
