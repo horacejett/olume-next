@@ -16,7 +16,7 @@
 
 ## 当前证据
 
-- 正式源码 root `0.0.58` / desktop `0.0.41`。云 `0.1.37-8ae6f561` 与 m H5 `0.1.14` 已公开部署，TURN 活跃。0.0.41 的桌面内登录、BOT 文案和 SkillHub 随下一安装包进入集中验收。H5 现网继续只读。 [云与 H5 证据](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud37-native-account-rollout-2026-11-16.md)
+- 正式源码 root `0.0.59` / desktop `0.0.42`。云 `0.1.37-8ae6f561` 与 m H5 `0.1.14` 已公开部署，TURN 活跃。固定 0.0.41 签名候选已进入包内登录验收与公证，0.0.42 源码更新内置帮助。H5 现网继续只读。 [云与 H5 证据](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud37-native-account-rollout-2026-11-16.md)
 - 国内随包配置接入账户、BOT、群聊、设备、对象、公共模型目录、官方推理、插件和 SkillHub；语音、OAuth 和 CDN 仍待正式启用。 [国内配置](../../config/endpoint.json) · [国际配置](../../config/endpoint.global.json)
 - GitHub Releases 尚无发行记录。当前 [client-ci](../../.github/workflows/ci.yml) 覆盖正式分支，复查 [运行](https://github.com/horacejett/olume-next/actions/runs/43712801215) 仍为 `startup_failure`，没有作业或检查。已核对仓库启用 Actions，`client-ci` active。本地 runner 602 通过、2 项按平台跳过，远端跨平台结果仍待取得。正式签名发布物与安装验收单独放行。
 - 11-10 的网络检查曾遇到 `olume.cn` 连接失败、`olume.ai` 解析失败。下载、帮助及条款入口仍需用独立网络和实际客户端复核。

@@ -5,9 +5,7 @@ summary: How auto-updates apply; where to find the app and agent versions, the d
 tab: about
 ---
 
-> OLUME development status: hosted services are not deployed in this version. Cloud model access, device relay, official bot assignment, voice recognition, marketplace and update downloads require separately configured OLUME services. The behavior below describes the supported client flow once its service is available; do not claim it is currently online.
-
-When an OLUME update service is deployed and configured, the client checks for updates automatically and downloads them in the background. When an update is ready, you're prompted to **relaunch** the app to apply it.
+Open **Settings > About** to check your version. If an update is available in your channel, OLUME downloads it in the background and prompts you to **relaunch**.
 
 **Settings > About:**
 

@@ -60,3 +60,11 @@ Apple 权限恢复后以 `9ceb9e996520704bd5e8c5dec6e53c114a337c1b` 构建 `com.
 - DMG Apple `Accepted` `9cb2c81e-a34a-42f5-a316-5f13b62d8789`，531,743,820 bytes，最终 SHA-256 `67bca10b435e1e9c3867f04920b4baf5fede15b0f7fab471a0cd569521569f3c`。Apple 日志与两件实际提交归档 SHA 一致且无 issues；DMG 装订、票据验证、Gatekeeper、镜像验证、只读挂载内层签名与默认钥匙串通过。已解除挂载。
 - 本机产物位于 `.codex-audit/mac-cn-formal-0039.3XKZPn1N/notary-assets/`，含 `build-info.json`。公开下载和新版更新未发布。可选 WebAuthn Touch ID provisioning 未配置。
 - 同一签名产物的独立副本真实进入 `c.olume.cn` 浏览器授权并完成桌面回环，独立账户和通道测试账号进入工作台。授权表单由受控 HTTP 提交。使用合成 v3 渠道副本走包内「任务导入 → 导入旧版 OLume 数据」，预检、保存未启用草稿及撤销均通过。测试不迁真实旧用户数据。工作台实际 DeepSeek 请求、绘画、物理双设备及跨平台发行继续验收。[现阶段云服务缺口](../CLOUD-RELEASE-GAPS.md)
+
+## 国内 0.0.41 应用内登录候选
+
+固定产品源码 `acb690b3bf6f835323e967a6ef9f2169be978e43`，国内 arm64、`com.olume.next.cn`。正式来源和实际 ASAR 端点门禁通过。0.0.41 新增桌面内账号登录，已包含自有 SkillHub 和 BOT 文案。本轮采用现有 Developer ID 和 Apple 钥匙串配置。
+
+- 真实桌面包连接已上线云37，显示官方通道账号表单和独立 OLUME 账号切换。独立 TLS 合成服务验证包内两种表单通过主进程提交、S256 换码、MFA 拒绝及密码输入清除。模拟旧服务的浏览器入口仍可显示。
+- 受影响 SDK 和 desktop typecheck 通过，SDK 133 项、隔离工作树桌面登录 117 项通过，整合分支复验新增路径 21 项通过。Developer ID 签名包默认系统钥匙串烟测返回 schema 129。
+- Apple 公证传输使用既有 profile。签名与上载开始仅为进度，公证、票据和最终 DMG 以 Apple `Accepted` 及实际校验为准。 [云端公网验收](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud37-native-account-rollout-2026-11-16.md)

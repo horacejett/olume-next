@@ -5,9 +5,7 @@ summary: Configure the FeiShu bot (App ID / App Secret) in Settings > IM bots to
 tab: im-bot
 ---
 
-> OLUME development status: hosted services are not deployed in this version. Cloud model access, device relay, official bot assignment, voice recognition, marketplace and update downloads require separately configured OLUME services. The behavior below describes the supported client flow once its service is available; do not claim it is currently online.
-
-OLUME can send DMs and take commands through a FeiShu (Lark) bot. (This is unrelated to signing into OLUME — you sign in with your OLUME account; FeiShu is no longer a login method.)
+Connect a FeiShu (Lark) bot to send notifications and reply to messages from OLUME.
 
 **Setting up the bot:**
 

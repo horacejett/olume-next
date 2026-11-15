@@ -5,9 +5,7 @@ summary: Push-to-talk dictation that inserts ASR text into the focused composer;
 tab: voice-input
 ---
 
-> OLUME development status: hosted services are not deployed in this version. Cloud model access, device relay, official bot assignment, voice recognition, marketplace and update downloads require separately configured OLUME services. The behavior below describes the supported client flow once its service is available; do not claim it is currently online.
-
-Voice input lets you dictate instead of typing. Hold a shortcut, talk, release — the recognized text is inserted into whichever composer has focus.
+When **Voice Input** is available in Settings, hold the dictation shortcut, speak, then release it to insert text into the current composer.
 
 **Activation:**
 

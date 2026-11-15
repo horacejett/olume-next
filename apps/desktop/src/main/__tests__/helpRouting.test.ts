@@ -111,12 +111,13 @@ describe('HELP_KNOWLEDGE invariants', () => {
     }
   });
 
-  it('Cindy AI guidance stays under providers; retired api-keys doc is gone', () => {
+  it('OLUME AI guidance stays under Model Providers', () => {
     const providers = HELP_KNOWLEDGE.find((d) => d.id === 'providers');
 
     expect(providers?.tab).toBe('providers');
-    expect(providers?.title).toContain('Cindy AI');
+    expect(providers?.title).toContain('OLUME AI');
     expect(providers?.summary).toContain('Model Providers');
+    expect(providers?.content).toContain('connect your official OLUME model account');
 
     // 「工具密钥」(api-keys) 面板已于 2026-07-13 下架:Mivo / 搜索 key 改由
     // 对应意识详情页收单,帮助文档随面板一并退役。

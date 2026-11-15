@@ -4,8 +4,6 @@ title: Skills (reusable agent capabilities)
 summary: Create, search, browse, install, disable, uninstall, publish, and update agent Skills; Skills appear as "/" slash commands and are shared across Claude Code, Codex, and Pi.
 ---
 
-> OLUME development status: hosted services are not deployed in this version. Cloud model access, device relay, official bot assignment, voice recognition, marketplace and update downloads require separately configured OLUME services. The behavior below describes the supported client flow once its service is available; do not claim it is currently online.
-
 Skills are reusable agent capabilities you package as a folder and load into your sessions. They're managed on the same page as Plugins — **Skills** and **Plugins** are two tabs of one management surface (the Skills tab is the in-app browser for finding, installing, publishing, and updating skills).
 
 **Skills work across local agents:**

@@ -1,13 +1,11 @@
 ---
 id: remote
 title: Remote workspaces and device control
-summary: Run agents on a remote machine over SSH, and let another signed-in device (e.g. your phone) control this desktop — both in Settings > Remote & device control.
+summary: Run agents over SSH and connect devices signed in to the same OLUME account.
 tab: remote-control
 ---
 
-> OLUME development status: hosted services are not deployed in this version. Cloud model access, device relay, official bot assignment, voice recognition, marketplace and update downloads require separately configured OLUME services. The behavior below describes the supported client flow once its service is available; do not claim it is currently online.
-
-Settings > **Remote & device control** has two parts: **SSH remote workspaces** (run an agent on another machine) and **My Devices** (let other devices you're signed into control this one).
+Settings > **Remote & device control** has two parts: **SSH remote workspaces** (run an agent on another machine) and **My Devices** (view and manage devices signed in to the same account).
 
 **SSH remote workspaces:**
 
@@ -19,13 +17,15 @@ Settings > **Remote & device control** has two parts: **SSH remote workspaces** 
 
 **My Devices (controlling this desktop from another device):**
 
-- **No manual pairing** — any device signed into the **same OLUME account** is discovered automatically and appears in the list (this is how the phone app connects to your desktop).
+- **No manual pairing** — any device signed into the **same OLUME account** is discovered automatically and appears in the list.
 - The **top card is this machine**: rename it, see its relay-connection status, and toggle the master switch **"allow other devices to control this machine"**.
 - Each **other device** has two independent switches: **you control it** (outbound) and **allow it to control this machine** (inbound). You can rename devices, and delete ones that are offline.
 
-**What a controlling device can and can't do:**
+Open the [mobile web app](https://m.olume.cn/) and sign in with the same account to view your connected desktop. The mobile web app currently offers read-only access.
 
-- A controlling device (like the phone app, which is control-only — it has no local agent or database of its own) can drive sessions: create / close / fork them, send and steer input, approve interaction prompts, switch model / effort / permission mode, rewind, manage collaboration workers and scheduled tasks, and read session / message lists.
+**Controls on supported devices:**
+
+- A supported device with control permission can manage sessions: create / close / fork them, send and steer input, approve interaction prompts, switch model / effort / permission mode, rewind, manage collaboration workers and scheduled tasks, and read session / message lists.
 - It can **not** touch auth or API keys, change global settings, write the database directly, trigger updates, or run local shell / file dialogs on the controlled machine. A new remote session's working directory must be currently accessible on the controlled desktop; disconnected network drives are rejected.
 
 **Notes:**

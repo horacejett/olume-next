@@ -1,6 +1,6 @@
 # OLUME 独立账户服务
 
-2026-11-15 状态。CN 独立账户服务在云26运行，线上 New API 绑定及桌面正式模型端点仍关闭。云33独立回环实例已通过双区真实旧账号验证、独立密码、会话续期、显式模型绑定、DeepSeek Flash 流式回复及消费日志核对。正式部署、桌面及 HTTPS H5 待验。下文注明的自动回归仍使用合成身份和网关。 [当前交接](HANDOVER.md) · [双区实测](https://github.com/horacejett/olume-next/blob/a80cbbc6e478a2bcf54f0300479d7edfc9dfebe0/docs/global-live-account-model-2026-11-15.md)
+2026-11-16 状态。国内独立账户服务已运行云37。两个原生登录入口已公开，专用独立账号公网登录与撤权通过。新版桌面内登录及双区账户各自按版本核对。云35已验国内旧账号和 DeepSeek Flash 流式推理，m H5 0.1.14 已验登录、设备目录与退出。 [当前交接](HANDOVER.md) · [云37上线](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud37-native-account-rollout-2026-11-16.md)
 
 ## 当前边界
 
@@ -10,7 +10,7 @@
 
 新客户端只登录独立 OLUME 服务。首次使用旧账户需要原站完成身份校验。之后由 OLUME 保存账号、独立密码和会话，已经设置 OLUME 密码的用户可在上游不可用时登录，既有会话也由 OLUME 续期。云 0.1.32 已将首次验证和模型令牌开通分开，支持一次验证后直接设置独立密码。可先用 `identity-only` 联调旧账户，随后启用模型网关。模型连接显式绑定对应站点的原账户，模型目录由用户实际 `/v1/models` 与已核实的模型元数据求交集。New API 合同变化由服务端适配器处理。 [云源码与验收](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/upstream-parity/account-login-model-separation-2026-11-10.md)
 
-桌面沿用原有系统浏览器授权、PKCE、loopback 回调、JWT 续期和 safeStorage 链路，仅新增 `account` 登录方式。账户服务的 `/api/auth/providers` 下发此能力，普通社会化/企业 SSO 状态机继续保留。客户端不保存 New API Cookie，不调用其账户管理 API，也不接收网关原始 Key。
+Desktop 0.0.41 在应用内输入账号密码。主进程根据 `/api/auth/providers` 能力选择入口，密码请求限当前区固定的 OLUME HTTPS，禁用重定向和 Cookie，沿用 S256 PKCE、设备绑定、JWT 续期和 safeStorage。通道与独立账号均开放时默认通道账号，可切换至独立 OLUME 账号。旧版服务保留原系统浏览器流程，联合登录、企业 SSO 和 H5 继续使用各自的授权流程。New API Cookie、用户管理和原始网关 Key 都由服务端封装。
 
 当前支持**已有通道身份接入及显式设置独立密码**。通道登录由适配器验证。已有身份可在同一 PKCE 页面重新验证原登录通道密码，为原 owner 设置独立 OLUME 登录名和密码。模型请求失败不会撤销已建立的身份。云26已支持本人改密和撤销全部会话。开放注册、找回、MFA、完整常见或泄露密码拦截及安全通知仍待完成。网关要求二次验证时返回明确拒绝。尚无 OLUME 独立密码且原站永久不可用的用户需要另行核验身份。
 
@@ -23,8 +23,9 @@
 | 入口 | 行为 |
 |---|---|
 | `GET /healthz` | 存活与部署区域 |
-| `GET /api/auth/providers` | 独立账户登录能力 |
-| `GET /api/auth/account/authorize`、`POST /api/auth/account/submit` | 通道登录、独立密码登录及已有身份密码设置；有效期、CSRF、来源和 Cookie 校验；只回调 `127.0.0.1:<port>/auth/callback` |
+| `GET /api/auth/providers` | 独立账户能力及原生密码方式 |
+| `POST /api/auth/account/native/authorize` | 仅 JSON 且不带 Cookie，复用限流与身份验证。返回绑定当前设备和 S256 challenge 的一次性授权码。 |
+| `GET /api/auth/account/authorize`、`POST /api/auth/account/submit` | 浏览器旧客户端、H5 和已有身份密码设置。分别校验有效期、CSRF、来源及 Cookie，仅允许该调用的精确回跳。 |
 | `POST /api/auth/token` | 一次性授权码、S256 PKCE 和设备绑定 |
 | `POST /api/auth/refresh` | 刷新轮换；并发/30 秒内重试返回同一令牌对；上一代令牌过期重放撤销会话 |
 | `GET /api/me`、`POST /api/auth/logout` | 稳定身份读取、立即撤销会话及推理凭据 |

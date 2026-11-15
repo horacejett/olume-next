@@ -1,18 +1,16 @@
 ---
 id: providers
 title: Model providers and OLUME AI
-summary: OLUME AI is available after the independent account/model service is deployed and configured; manage it (and custom providers) in Settings > Model Providers.
+summary: Set up OLUME AI and custom providers in Settings > Model Providers.
 tab: providers
 ---
 
-> OLUME development status: hosted services are not deployed in this version. Cloud model access, device relay, official bot assignment, voice recognition, marketplace and update downloads require separately configured OLUME services. The behavior below describes the supported client flow once its service is available; do not claim it is currently online.
-
-Claude Code, Codex, and lightweight utility models can use **OLUME AI** for pay-per-token model access. Voice input requires a separately deployed voice service; an account-service login alone does not enable it.
+Use **OLUME AI** or a custom provider to run supported models from your workspace.
 
 **OLUME AI:**
 
 - Open **Settings > Model Providers** (the tab is labeled "Providers"). OLUME AI is pinned at the top.
-- You don't paste a key — it's **provisioned automatically after you sign in**. The page fetches its credentials for you ("Fetching credentials…" while it does).
+- Sign in and connect your official OLUME model account. The provider displays the models available to that account.
 - Controls: **Refresh credentials**, **Rotate key**, and **Disconnect** (which clears the OLUME AI key saved locally). Because it's tied to your account, it's available on each device you sign into.
 
 **Status badges:**
