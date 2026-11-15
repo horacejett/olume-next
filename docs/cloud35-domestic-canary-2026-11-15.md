@@ -25,6 +25,20 @@ Chromium 提交云34登录表单后，HTTP 已返回授权跳转，但页面的 
 
 两套安装候选均按对应云35发布物提取和验证，Ubuntu 再校验所有配套文件和 Shell 语法，待开通审核功能时安装。历史云33的材料继续由其固定执行单追溯。
 
+## 正式 H5 回跳配置预检
+
+候选使用 `https://h5.olume.cn/auth/callback`。在云35激活并验证既有登录后，从已验证的 V5 备份恢复离线副本。将参照和候选 env 放在同一受保护目录并使用同一个离线数据目录；候选只增加 `OLUME_ACCOUNT_WEB_CALLBACK_URL=https://h5.olume.cn/auth/callback`。网关的身份和模型放行仍分阶段执行。
+
+```sh
+node deploy/alicloud/check-domestic-gateway-transition.mjs --h5-callback \
+  /opt/olume-cloud/releases/0.1.35-2c09bc44d \
+  /absolute/private/before.env /absolute/private/after.env
+```
+
+预期 `offline-h5-callback-transition`、`disabled` → `enabled`、`schemaVersion: 5`。交换两份配置验证关闭。预检只接受固定云35，检查两份文件和既有状态，不适用于正在运行的实例。只在目标 HTTPS 入口及其反代经核验后应用开启配置。回调故障时撤回该配置并按固定流程重启账户服务，停止新的 Web 授权。如需同时中止已有 H5 浏览器会话，先撤下独立 H5 入口或停止其 BFF，再处理回跳配置，避免中断桌面和原生入口。
+
+macOS 与阿里云 Ubuntu（Node 22.22.3）均通过 6 项定向测试和同一固定发布的 9 项命令行验证。云35可开启和关闭回跳，缺少离线状态、混改网关、使用云33均按预期阻断。合成 `state.enc` 字节保持，SSH 复验线上仍为云26且云服务和 TURN 均 active。Ubuntu 暂存 `/home/olume-admin/cloud35-h5-verify.yHiwBd`，工具 SHA-256 `c9ae5f6890b71d2f4ba5791e87572d36f6923bc3a2bf2fd3703e9702a188336f`。全云工作区 `pnpm typecheck` 通过。公开 DNS、TLS、H5 入口和线上配置应用待单独放行。
+
 ## 国内放行顺序
 
 1. 将 H5 发布物部署至独立的 OLUME HTTPS 入口，配置精确 `/auth/callback`，先在限人环境复验。授权桌面使用实际产品入口验证会话和撤权。要求两个浏览器端仅出现预期的 OLUME 业务目的地。

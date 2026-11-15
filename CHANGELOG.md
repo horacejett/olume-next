@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 2026-11-15 · 下一代 OLUME H5 正式回跳预检
+
+- 国内固定云35增加独立回跳的离线开启和关闭检查，采用 `https://h5.olume.cn/auth/callback`。复核 V5 备份副本并拒绝同时改动网关、密钥、数据路径或使用云33。macOS 和阿里云 Ubuntu 双平台通过，线上仍运行云26。 [执行与回退](docs/cloud35-domestic-canary-2026-11-15.md#正式-h5-回跳配置预检)
+
+
 ## 2026-11-15 · 下一代 OLUME 国内阿里云私有试用
 
 - 固定云35与独立 H5 运行包经同一 SSH 私有入口运行。真实测试账号完成国内旧站验证、独立登录与模型续期，单次 DeepSeek Flash SSE 10 token。现网与专用试用进程独立。 [部署与验收](docs/cloud35-alicloud-private-pilot-2026-11-15.md)

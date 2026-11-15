@@ -18,6 +18,21 @@ const catalogKey = 'OLUME_MODEL_CATALOG_FILE';
 const switchFields = new Set([modeKey, urlKey, deploymentKey, catalogKey]);
 const domesticIssuer = 'https://c.olume.cn';
 const domesticGateway = 'https://api.olume.cn';
+const webCallbackKey = 'OLUME_ACCOUNT_WEB_CALLBACK_URL';
+const webCallbackFields = new Set([webCallbackKey]);
+const domesticWebCallback = 'https://h5.olume.cn/auth/callback';
+
+function onlyChanges(before, after, allowed) {
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return [...keys].every(key => allowed.has(key) || before[key] === after[key]);
+}
+
+function isDomesticBaseline(config) {
+  return config.OLUME_ACCOUNT_REGION === 'cn' && config.OLUME_ACCOUNT_PUBLIC_URL === domesticIssuer &&
+    (config.OLUME_ACCOUNT_HOST ?? '127.0.0.1') === '127.0.0.1' &&
+    (config.OLUME_ACCOUNT_PORT ?? '8787') === '8787' &&
+    path.isAbsolute(config.OLUME_ACCOUNT_DATA_DIR ?? '') && config.OLUME_ACCOUNT_MIGRATE_V1_FROM === undefined;
+}
 
 /** 检查已核验固定发布的国内灰度配置增量，原有账户状态由同一发布物的预检验证。 */
 export function inspectGatewayTransition(before, after) {
@@ -27,14 +42,8 @@ export function inspectGatewayTransition(before, after) {
   if (!['disabled:identity-only', 'identity-only:new-api', 'new-api:identity-only'].includes(transition))
     return 'UNSUPPORTED_TRANSITION';
 
-  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
-  if ([...keys].some(key => !switchFields.has(key) && before[key] !== after[key]))
-    return 'BASELINE_CONFIGURATION_CHANGED';
-  if (after.OLUME_ACCOUNT_REGION !== 'cn' || after.OLUME_ACCOUNT_PUBLIC_URL !== domesticIssuer ||
-      (after.OLUME_ACCOUNT_HOST ?? '127.0.0.1') !== '127.0.0.1' ||
-      (after.OLUME_ACCOUNT_PORT ?? '8787') !== '8787' ||
-      !path.isAbsolute(after.OLUME_ACCOUNT_DATA_DIR ?? '') || after.OLUME_ACCOUNT_MIGRATE_V1_FROM !== undefined)
-    return 'DOMESTIC_BASELINE_REQUIRED';
+  if (!onlyChanges(before, after, switchFields)) return 'BASELINE_CONFIGURATION_CHANGED';
+  if (!isDomesticBaseline(after)) return 'DOMESTIC_BASELINE_REQUIRED';
   if (after[urlKey] !== domesticGateway || !after[deploymentKey])
     return 'DOMESTIC_GATEWAY_REQUIRED';
   if (from !== 'disabled' && (before[urlKey] !== after[urlKey] || before[deploymentKey] !== after[deploymentKey]))
@@ -42,6 +51,17 @@ export function inspectGatewayTransition(before, after) {
   if ((to === 'new-api' && !path.isAbsolute(after[catalogKey] ?? '')) ||
       (to === 'identity-only' && after[catalogKey] !== undefined))
     return 'MODEL_CATALOG_PHASE_MISMATCH';
+  return null;
+}
+
+/** 正式 H5 回跳独立验收，可单独关闭。两份配置仅允许变更该回跳。 */
+export function inspectH5Transition(before, after) {
+  if (!onlyChanges(before, after, webCallbackFields)) return 'BASELINE_CONFIGURATION_CHANGED';
+  if (!isDomesticBaseline(after)) return 'DOMESTIC_BASELINE_REQUIRED';
+  const from = before[webCallbackKey] || undefined;
+  const to = after[webCallbackKey] || undefined;
+  if (!((from === undefined && to === domesticWebCallback) ||
+      (from === domesticWebCallback && to === undefined))) return 'DOMESTIC_H5_CALLBACK_TRANSITION_REQUIRED';
   return null;
 }
 
@@ -83,15 +103,21 @@ function runOriginalPreflight(release, config) {
     throw new Error('CLOUD_STATE_NOT_COMPATIBLE');
 }
 
-function main([release, baselinePath, nextPath, ...rest]) {
+function main(args) {
+  const h5 = args[0] === '--h5-callback';
+  const [release, baselinePath, nextPath, ...rest] = h5 ? args.slice(1) : args;
   if (!release || !baselinePath || !nextPath || rest.length) throw new Error('USAGE');
   const before = parseEnv(readRegularFile(baselinePath, 65_536, true).toString('utf8'));
   const after = parseEnv(readRegularFile(nextPath, 65_536, true).toString('utf8'));
-  const issue = inspectGatewayTransition(before, after);
+  const issue = h5 ? inspectH5Transition(before, after) : inspectGatewayTransition(before, after);
   if (issue) return { status: 'blocked', reason: issue };
 
   const version = verifyOperations(release);
-  if (after[modeKey] === 'new-api') {
+  if (h5 && version !== '0.1.35')
+    return { status: 'blocked', reason: 'DOMESTIC_H5_RELEASE_REQUIRED' };
+  if (h5 && !lstatSync(path.join(after.OLUME_ACCOUNT_DATA_DIR, 'state.enc'), { throwIfNoEntry: false })?.isFile())
+    return { status: 'blocked', reason: 'DOMESTIC_H5_STATE_COPY_REQUIRED' };
+  if (!h5 && after[modeKey] === 'new-api') {
     const catalog = JSON.parse(readRegularFile(after[catalogKey], 65_536, true).toString('utf8'));
     const model = Array.isArray(catalog.models) && catalog.models.length === 1 && catalog.models[0];
     if (!model || model.id !== 'deepseek-v4-flash' || model.availability !== 'available')
@@ -102,6 +128,13 @@ function main([release, baselinePath, nextPath, ...rest]) {
   }
   runOriginalPreflight(release, baselinePath);
   runOriginalPreflight(release, nextPath);
+  if (h5) {
+    return {
+      status: 'checked', scope: 'offline-h5-callback-transition', region: 'cn', release: version,
+      from: before[webCallbackKey] ? 'enabled' : 'disabled',
+      to: after[webCallbackKey] ? 'enabled' : 'disabled', schemaVersion: 5,
+    };
+  }
   return {
     status: 'checked', scope: 'offline-gateway-transition', region: 'cn', release: version,
     from: before[modeKey], to: after[modeKey], schemaVersion: 5,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inspectGatewayTransition } from './check-domestic-gateway-transition.mjs';
+import { inspectGatewayTransition, inspectH5Transition } from './check-domestic-gateway-transition.mjs';
 
 const baseline = {
   OLUME_ACCOUNT_REGION: 'cn',
@@ -58,4 +58,35 @@ test('模型目录只在模型阶段准备，并使用绝对路径', () => {
     'MODEL_CATALOG_PHASE_MISMATCH');
   assert.equal(inspectGatewayTransition(identity, { ...models, OLUME_MODEL_CATALOG_FILE: 'relative-catalog.json' }),
     'MODEL_CATALOG_PHASE_MISMATCH');
+});
+
+const callbackKey = 'OLUME_ACCOUNT_WEB_CALLBACK_URL';
+const callback = 'https://h5.olume.cn/auth/callback';
+
+test('同一国内配置可以单独启用正式 H5 和回退，保留网关阶段', () => {
+  for (const config of [baseline, identity, models]) {
+    const enabled = { ...config, [callbackKey]: callback };
+    assert.equal(inspectH5Transition(config, enabled), null);
+    assert.equal(inspectH5Transition(enabled, config), null);
+    assert.equal(inspectH5Transition(enabled, { ...config, [callbackKey]: '' }), null);
+  }
+  assert.equal(inspectH5Transition(baseline, baseline), 'DOMESTIC_H5_CALLBACK_TRANSITION_REQUIRED');
+});
+
+test('H5 回跳必须完全一致，且账号状态、网关和其他设置不能随之改动', () => {
+  const enabled = { ...baseline, [callbackKey]: callback };
+  for (const value of ['https://h5.olume.ai/auth/callback', 'https://pilot-h5.olume.cn/auth/callback',
+    'https://h5.olume.cn/auth/callback#fragment', 'https://h5.olume.cn/auth/callback?x=1']) {
+    assert.equal(inspectH5Transition(baseline, { ...enabled, [callbackKey]: value }),
+      'DOMESTIC_H5_CALLBACK_TRANSITION_REQUIRED');
+  }
+  for (const key of ['OLUME_ACCOUNT_SIGNING_KEY', 'OLUME_ACCOUNT_DATA_DIR', 'OLUME_GATEWAY_MODE',
+    'OLUME_TURN_CONFIG_FILE']) {
+    assert.equal(inspectH5Transition(baseline, { ...enabled, [key]: 'changed' }), 'BASELINE_CONFIGURATION_CHANGED');
+  }
+  const migration = { OLUME_ACCOUNT_MIGRATE_V1_FROM: '/tmp/archive' };
+  assert.equal(inspectH5Transition({ ...baseline, ...migration }, { ...enabled, ...migration }),
+    'DOMESTIC_BASELINE_REQUIRED');
+  assert.equal(inspectGatewayTransition(baseline, { ...identity, [callbackKey]: callback }),
+    'BASELINE_CONFIGURATION_CHANGED');
 });
