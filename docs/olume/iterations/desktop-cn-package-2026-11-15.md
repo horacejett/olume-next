@@ -40,4 +40,4 @@ node --test apps/desktop/scripts/__tests__/formal-mac-endpoints.test.mjs \
   scripts/__tests__/release-regions.test.mjs
 ```
 
-31 项打包、公证和端点回归通过，正式分支 CI 的 `test:runner` 已纳入新增测试。本批未执行 Apple Developer ID 签名或公证。当前仓库的 GitHub 流程是 CI 与 PR 检查，正式本地打包入口不直接上传；放行后还需以最终签名产物完成安装、运行、下载和自更验证。
+32 项打包、公证和端点回归通过，包含经符号链接调用门禁。`pnpm --filter desktop typecheck`、品牌、端点防回退以及 `pnpm test:runner` 全部通过。全量 runner 602 项通过、2 项按平台跳过。修复了测试临时仓的 macOS 路径、Android CDN 测试隔离和两条设计台账生成项，正式 CDN 配置仍为空。本批未执行 Apple Developer ID 签名或公证。当前仓库的 GitHub 流程是 CI 与 PR 检查，正式本地打包入口不直接上传；放行后还需以最终签名产物完成安装、运行、下载和自更验证。

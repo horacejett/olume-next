@@ -2,7 +2,7 @@
 
 ## 2026-11-15 · 下一代 OLUME 正式包端点校验
 
-- macOS 正式打包在签名前核对源码和实际安装候选中的 OLUME 核心服务地址、地区、应用身份和备用发现入口。国内、国际缺配置和试用包误入正式流程时停止。打包进度和元数据错误文案统一为 OLUME。 [打包记录](docs/olume/iterations/desktop-cn-package-2026-11-15.md)
+- macOS 正式打包在签名前核对源码和实际安装候选中的 OLUME 核心服务地址、地区、应用身份和备用发现入口。国内、国际缺配置和试用包误入正式流程时停止。打包进度和元数据错误文案统一为 OLUME。修复 macOS 符号路径的命令入口、Windows ADB 的 CDN 测试假设，刷新设计台账。完整打包检查集合 602 项通过。 [打包记录](docs/olume/iterations/desktop-cn-package-2026-11-15.md)
 
 ## 2026-11-15 · 下一代 OLUME 正式验收与 macOS 分发校验
 

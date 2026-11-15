@@ -105,20 +105,32 @@ test('ossZipUrlFor: 上传约定为「原始 zip 原名放在 <base>/android-pla
 });
 
 test('resolveOssBaseUrl: 优先 XDT_CDN_BASE_URL，否则回落端点清单的 cdnBaseUrl', (t) => {
-  const original = process.env.XDT_CDN_BASE_URL;
+  const originalCdn = process.env.XDT_CDN_BASE_URL;
+  const originalRegion = process.env.CINDY_AUTH_REGION;
   t.after(() => {
-    if (original === undefined) delete process.env.XDT_CDN_BASE_URL;
-    else process.env.XDT_CDN_BASE_URL = original;
+    if (originalCdn === undefined) delete process.env.XDT_CDN_BASE_URL;
+    else process.env.XDT_CDN_BASE_URL = originalCdn;
+    if (originalRegion === undefined) delete process.env.CINDY_AUTH_REGION;
+    else process.env.CINDY_AUTH_REGION = originalRegion;
   });
 
+  const manifestPath = path.join(REPO_ROOT, 'config', 'endpoint.json');
+  const readFileSync = fs.readFileSync;
+  let manifest = { schemaVersion: 1, cdnBaseUrl: 'https://cdn.example.invalid/base/' };
+  const readManifest = t.mock.method(fs, 'readFileSync', (file, ...args) =>
+    file === manifestPath ? JSON.stringify(manifest) : readFileSync(file, ...args),
+  );
+
+  process.env.CINDY_AUTH_REGION = 'cn';
   process.env.XDT_CDN_BASE_URL = 'https://override.test/base/';
-  // 尾部斜杠要被去掉，否则拼出来会是双斜杠。
   assert.equal(resolveOssBaseUrl(), 'https://override.test/base');
+  assert.equal(readManifest.mock.callCount(), 0);
 
   delete process.env.XDT_CDN_BASE_URL;
-  const fromManifest = resolveOssBaseUrl();
-  assert.match(fromManifest, /^https:\/\//);
-  assert.doesNotMatch(fromManifest, /\/$/);
+  assert.equal(resolveOssBaseUrl(), 'https://cdn.example.invalid/base');
+
+  manifest = { schemaVersion: 1, cdnBaseUrl: '', endpointDiscovery: 'bundled' };
+  assert.equal(resolveOssBaseUrl(), '');
 });
 
 test('verifyInstalled: 缺少 source.properties 时不算就位', () => {

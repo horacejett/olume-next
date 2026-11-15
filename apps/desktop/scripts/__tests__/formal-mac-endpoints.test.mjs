@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createPackage } from '@electron/asar';
 import {
   verifyFormalMacSourceEndpoints,
@@ -95,4 +97,14 @@ test('签名前核验实际 ASAR、编译注入的自举地址和原生应用 ID
   assert.throws(() => verifyFormalMacPackagedEndpoints('cn', wrongRegion), /包体区域 global/);
   const pilotIdentity = await fixture('pilot-identity', { bundleId: 'com.olume.next.pilot.cn' });
   assert.throws(() => verifyFormalMacPackagedEndpoints('cn', pilotIdentity), /包体应用 ID 不符合/);
+});
+
+
+test('经符号链接直接运行时仍执行端点门禁', { skip: process.platform === 'win32' }, async (t) => {
+  const root = await sandbox(t);
+  const link = path.join(root, 'verify.mjs');
+  await fs.symlink(fileURLToPath(new URL('../ci/formal-mac-endpoints.mjs', import.meta.url)), link);
+  const result = spawnSync(process.execPath, [link, 'invalid'], { encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /区域必须是 cn 或 global/);
 });

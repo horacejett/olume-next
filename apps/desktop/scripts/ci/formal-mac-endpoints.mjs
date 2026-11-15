@@ -185,7 +185,8 @@ export function verifyFormalMacPackagedEndpoints(region, appPath) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const scriptPath = process.argv[1];
+if (scriptPath && fs.existsSync(scriptPath) && fs.realpathSync(scriptPath) === fileURLToPath(import.meta.url)) {
   const [region, appPath, ...extra] = process.argv.slice(2);
   try {
     if (!region || extra.length) throw new Error('用法：node apps/desktop/scripts/ci/formal-mac-endpoints.mjs <cn|global> [App.app]');
