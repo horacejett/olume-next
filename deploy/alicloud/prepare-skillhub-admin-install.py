@@ -40,7 +40,7 @@ def read_regular(filename: Path, maximum: int) -> bytes:
     return raw
 
 
-def read_release(directory: Path) -> tuple[str, dict[str, bytes]]:
+def read_release(directory: Path, release_id: str | None = None) -> tuple[str, dict[str, bytes]]:
     raw = read_regular(directory / 'release.json', 1024 * 1024)
     manifest = json.loads(raw)
     require(isinstance(manifest, dict) and manifest.get('name') == 'olume-cloud'
@@ -64,7 +64,12 @@ def read_release(directory: Path) -> tuple[str, dict[str, bytes]]:
     require(payload['skillhub-admin.py'] == (here / 'olume-skillhub-admin.py').read_bytes()
             and payload['skillhub-admin.sudoers'] == (here / 'olume-skillhub-admin.sudoers.example').read_bytes(),
             '发布包与本版管理边界不一致')
-    name = manifest['version'] + '-' + manifest['sourceCommit'][:9]
+    version, commit = manifest['version'], manifest['sourceCommit']
+    name = version + '-' + commit[:9]
+    if release_id is not None:
+        match = re.fullmatch(re.escape(version) + r'-([0-9a-f]{8,40})', release_id)
+        require(match is not None and commit.startswith(match[1]), '部署目录与固定版本或提交不符')
+        name = release_id
     approval = {'schemaVersion': 1, 'release': name, 'sourceCommit': manifest['sourceCommit'], 'manifestSha256': sha256(raw)}
     payload['skillhub-admin-release.json'] = (json.dumps(approval) + '\n').encode()
     return name, payload
@@ -139,10 +144,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('release')
     parser.add_argument('output')
+    parser.add_argument('--release-id', help='明确指定由固定版本与提交前缀组成的部署目录名')
     parser.add_argument('--previous-bundle', help='显式提供上次候选，仅更新CLI与批准记录')
     args = parser.parse_args()
     require(Path(args.release).is_absolute() and Path(args.output).is_absolute(), '使用绝对路径')
-    release, payload = read_release(Path(args.release).resolve(strict=True))
+    release, payload = read_release(Path(args.release).resolve(strict=True), args.release_id)
     previous = read_previous(Path(args.previous_bundle).resolve(strict=True), payload) if args.previous_bundle else None
     output = Path(args.output)
     output.mkdir(mode=0o700)

@@ -46,11 +46,12 @@ class InstallerTests(unittest.TestCase):
             'version': '0.1.29', 'sourceCommit': commit, 'sourceDirty': False, 'files': files}))
         return release
 
-    def prepare(self, release, previous=None):
+    def prepare(self, release, previous=None, release_id=None):
         self.index += 1
         output = self.root / ('candidate-' + str(self.index))
         command = [sys.executable, '-I', str(SCRIPT), str(release), str(output)]
         if previous: command += ['--previous-bundle', str(previous)]
+        if release_id: command += ['--release-id', release_id]
         result = subprocess.run(command, capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
         return output
@@ -113,6 +114,15 @@ class InstallerTests(unittest.TestCase):
                 result, paths, _ = self.simulate(bundle, fault=fault)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(any(target.exists() for target in paths.values()))
+
+    def test_fixed_deployment_name_accepts_verified_prefix_only(self):
+        release = self.release()
+        bundle = self.prepare(release, release_id='0.1.29-aaaaaaaa')
+        self.assertEqual(json.loads((bundle / 'artifact.json').read_text())['release'], '0.1.29-aaaaaaaa')
+        self.assertEqual(self.simulate(bundle)[0].returncode, 0)
+        for invalid in ('0.1.29-aaaaaaa', '0.1.29-aaaaaaab', '0.1.30-aaaaaaaa', '../0.1.29-aaaaaaaa'):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, '部署目录与固定版本或提交不符'):
+                generator.read_release(release, invalid)
 
     def test_update_changes_only_cli_and_pin_preserving_wrapper_and_sudoers(self):
         old = self.prepare(self.release())
