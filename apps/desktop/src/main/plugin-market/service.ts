@@ -946,7 +946,7 @@ export class PluginMarketService {
     .toString('hex');
 
   constructor(
-    private readonly api = new PluginMarketApi(undefined, () => app.getVersion()),
+    private readonly api = new PluginMarketApi(),
     private readonly ledger = new PluginMarketLedger(() =>
       ownerScopedUserDataPath('plugin-market', 'ledger.v1.json'),
     ),

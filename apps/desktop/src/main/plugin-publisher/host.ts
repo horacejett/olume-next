@@ -4,7 +4,7 @@
  * Identity is the current org membership. Audience is Host-minted
  * `<orgSlug>:cindy-publisher` and never goes through the plugin resolver.
  */
-import { app, type WebContents } from 'electron';
+import type { WebContents } from 'electron';
 
 import { getActiveDataOwnerPushStamp } from '../appSessionState.js';
 import { getAuthState, onAuthStateChange, refresh } from '../authManager.js';
@@ -17,6 +17,7 @@ import { isReservedConnectionPluginSlug } from '../cindy-brain/connectionAudienc
 import { createLogger } from '../logger.js';
 import { onQuit } from '../lifecycle.js';
 import { PluginMarketApi } from '../plugin-market/api.js';
+import { OLUME_PLUGIN_HOST_COMPATIBILITY_VERSION } from '../plugin-market/hostCompatibility.js';
 import { PluginPublisherApi } from './api.js';
 import { PluginPublisherConfirmBridge } from './confirmBridge.js';
 import {
@@ -77,7 +78,7 @@ async function resolvePublisherIdentity(): Promise<PluginPublisherIdentity | nul
   if (!refreshed || refreshed.membershipId !== identity.membershipId) return null;
   if (refreshed.orgSlug !== null) return refreshed;
   try {
-    const { currentOrganization } = await new PluginMarketApi(undefined, () => app.getVersion()).listAll();
+    const { currentOrganization } = await new PluginMarketApi().listAll();
     if (publisherIdentityContextKey() !== contextKey) return null;
     const current = currentPublisherIdentity();
     if (!current || current.membershipId !== identity.membershipId) return null;
@@ -98,7 +99,7 @@ export function publisherAudience(orgSlug: string | null): string {
 
 export function createPluginPublisherApi(): PluginPublisherApi {
   return new PluginPublisherApi({
-    getClientVersion: () => app.getVersion(),
+    getClientVersion: () => OLUME_PLUGIN_HOST_COMPATIBILITY_VERSION,
     async getToken() {
       const identity = await resolvePublisherIdentity();
       if (!identity?.orgSlug) throw new Error('无法确认发布组织身份，请刷新登录后重试');

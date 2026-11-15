@@ -26,9 +26,10 @@ it('reports only the bounded event contract with explicit auth and rechecks befo
     expect(options.bodyFactory()).toEqual({ events });
     return { accepted: ['event-1'], duplicate: [], rejected: [] };
   });
-  expect(await new PluginMarketApi(fetcher).reportUsage('plugin/id', events, { token: 'test-token', assertCurrent: guard }))
+  expect(await new PluginMarketApi(fetcher, () => '0.0.42').reportUsage('plugin/id', events, { token: 'test-token', assertCurrent: guard }))
     .toMatchObject({ accepted: ['event-1'] });
   expect(fetcher.mock.calls[0][0]).toBe('/api/plugins/plugin%2Fid/usage-events');
+  expect(fetcher.mock.calls[0][1].headers).toEqual({ 'x-cindy-version': '0.0.42' });
   expect(guard).toHaveBeenCalledTimes(3);
 });
 
@@ -91,6 +92,18 @@ describe('PluginMarketApi 默认 fetcher 的日志隐私', () => {
 });
 
 describe('PluginMarketApi', () => {
+  it('sends the bounded Plugin Host version for catalog, detail and download by default', async () => {
+    const fetcher = pagedFetcher({ plugins: [], nextCursor: null });
+    fetcher.mockRejectedValue(new Error('controlled fixture response'));
+    const api = new PluginMarketApi(fetcher);
+    await api.listAll();
+    await expect(api.detail(PLUGIN_A)).rejects.toThrow('controlled fixture response');
+    await expect(api.download(PLUGIN_A, 'release-fixture')).rejects.toThrow('controlled fixture response');
+    expect(fetcher.mock.calls.map(([, options]) => options.headers)).toEqual(
+      Array.from({ length: 3 }, () => ({ 'x-cindy-version': '0.1.121' })),
+    );
+  });
+
   it('paginates with opaque cursors and deduplicates repeated ids', async () => {
     const fetcher = pagedFetcher(
       { plugins: [summary(PLUGIN_A, 'alpha')], nextCursor: PLUGIN_A },

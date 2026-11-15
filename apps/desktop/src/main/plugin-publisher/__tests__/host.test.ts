@@ -83,10 +83,10 @@ describe('publisher old-token organization compatibility', () => {
     expect(mocks.refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('provides the running app version to the publisher HTTP client', async () => {
+  it('provides the bounded Plugin Host version to the publisher HTTP client', async () => {
     (await host()).getPluginPublisherOrchestrator();
     const api = dependencies().api as unknown as { deps: PluginPublisherApiDeps };
-    expect(api.deps.getClientVersion()).toBe('1.0.0');
+    expect(api.deps.getClientVersion()).toBe('0.1.121');
   });
 
   it('rejects a valid market namespace for a foreign organization even with the same legal prefix', async () => {

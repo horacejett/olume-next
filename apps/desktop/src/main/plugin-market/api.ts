@@ -17,6 +17,7 @@ import {
 import { getClientEndpoint } from '../clientEndpointsService.js';
 import { createLogger } from '../logger.js';
 import { serverApiFetch, type ApiFetchOptions } from '../serverApiClient.js';
+import { OLUME_PLUGIN_HOST_COMPATIBILITY_VERSION } from './hostCompatibility.js';
 import { pluginObjectUrlOptions } from './objectUrlPolicy.js';
 
 const log = createLogger('plugin-market-api');
@@ -68,7 +69,7 @@ const defaultFetcher: Fetcher = (apiPath, options) =>
 export class PluginMarketApi {
   constructor(
     private readonly fetcher: Fetcher = defaultFetcher,
-    private readonly getClientVersion: () => string = () => '0.0.0',
+    private readonly getClientVersion: () => string = () => OLUME_PLUGIN_HOST_COMPATIBILITY_VERSION,
   ) {}
 
   private requestOptions(): Omit<ApiFetchOptions, 'baseUrl'> {
