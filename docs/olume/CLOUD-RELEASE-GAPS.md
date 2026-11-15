@@ -6,12 +6,12 @@
 
 | 业务 | 当前真实证据与缺口 |
 | --- | --- |
-| 账户与用户开通 | `c.olume.cn` 的独立账户及国内通道身份已走实际签名 0.0.39 的授权及工作台。公开注册、恢复、MFA、组织和账号生命周期仍有缺口，现有测试账号登录不覆盖新用户入驻。 |
+| 账户与用户开通 | `c.olume.cn` 的独立账户及国内通道身份已走实际签名 0.0.39 的浏览器授权及工作台。Desktop 0.0.41 原生表单与云37的独立账号、通道、PKCE、MFA 拒绝已在隔离联调验证，实际签名新包仍待验。公开注册、恢复、MFA、组织和账号生命周期仍有缺口。 [云37执行单](https://github.com/horacejett/olume-next/blob/b58ac48ac67d54b14ccc24e8965389029dd1fed6/docs/cloud37-native-account-rollout-2026-11-16.md) |
 | 官方模型、云授权与目录 | 自有公共目录、账号模型网关和真实 DeepSeek 流式响应已证实。正式安装包内源地址通过；同包实际工作台的官方模型选择、推理、取消和计费还需验证。完整模型目录、组织共享、云 BYOK、支付和用量策略仍有差距。 |
 | SkillHub | 云36受限审核和 200 MiB 专用上传规则已安装。十项经许可核验的独立技能已公开，两套同账号客户端配置均从正式域实际下载、安装并比对文件。已验私有条目撤下及旧票据失效。0.0.40 以上源码接入，0.0.39 DMG 无市场端点，实际新版安装包和组织分发待验。 [实际发布证据](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/skillhub-v136-initial-catalog-2026-11-15.md) |
 | 插件社区与第三方授权 | 插件市场区别于 SkillHub，云35小包提审和撤回已有证据；公开审核、上架和实际安装待验。OAuth broker 有服务代码和合成验证，国内正式端点空，第三方注册、凭据、授权和撤权尚待实际配置。 |
 | 设备、群、邀请、分享和公网远控 | 自有 WSS、设备目录、群和邀请服务已部署。H5 经实际中继读取合成桌面会话；真实双设备、双账号群协作、WebRTC 媒体、附件、同包退出撤权待逐项核验。新 share/webhook/Agent Net 端点须按 v0.1.136 源码另建行为映射，已有深链与共享任务不能覆盖这些新增合同。 |
-| 手机 H5 和原生 | 主入口 `m.olume.cn` 的 DNS、独立 TLS、精确 PKCE 回跳、实际登录、设备目录查询、跨域拒绝和退出均已验。旧 `h5.olume.cn` 保留。公网 m 运行 H5 0.1.12，只读。0.1.14 候选含 BOT 统一与任务停止开关，合成浏览器验证通过。原生整包、热更及推送另列。 [移动部署](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud36-mobile-domain-2026-11-15.md) |
+| 手机 H5 和原生 | `m.olume.cn` 的 DNS、TLS、精确 PKCE 回跳在公网通过，0.1.12 实测登录、设备目录和退出。已升 0.1.14，公开 JS 摘要、登录页和跨域拒绝通过，当前保持只读。0.1.14 写入和停止路径通过合成测试，真实手机与桌面联验待做。旧 `h5.olume.cn` 保持 0.1.11。原生整包、热更及推送另列。 [移动源码](https://github.com/horacejett/olume-mobile/commit/b2ef49017105d17d2be9f78c262dfc8054d1164d) |
 | 托管语音与在线集成 | 受限语音、OAuth 和已有 IM 本机配置需要与正式托管服务分开验。`voiceApiBaseUrl`、`oauthBrokerApiBaseUrl`、`githubApiBaseUrl` 及服务端 IM hook 目的地当前空。真实语音入驻、预算、停止、GitHub 事件触发、官方 IM 中继、主动推送尚无正式端到端证据。 |
 | 分发、更新、诊断 | 0.0.39 国内 macOS arm64 DMG 已取得 Apple 公证，装订、Gatekeeper 和只读挂载启动通过。实际回环分发验证 0.0.39→签名 0.0.40 升级、在线撤回清理和拒绝降级。0.0.40 未公证，正式下载和更新未上线，其他平台缺实际制品证据。桌面候选关闭云日志上传，保留本地日志。TapDB 永久禁用。 [发行演练](../upstream-parity/desktop-distribution-v136.md) |
 | 官网、品牌入口与运行状态 | 随包官网指 `olume.cn`。帮助、条款、支持、公开分享页、站外回退和匿名访问按真实页面逐一复验。国内账户的桌面登录采用自有服务的 PKCE loopback，已随实际签名包走通。通用 heartbeat 和统计保持空；正常业务的设备在线状态通过独立 WSS 验证。 |

@@ -6,13 +6,13 @@
 
 ## 1. 接手先看这几件事
 
-**正式域部署与此前实机试用**。深圳的 `c.olume.cn` 已运行云 0.1.36，`h5.olume.cn` 公网登录和退出已验证。此前私有 macOS arm64 ZIP 经 SSH 隔离入口完成登录和工作台启动，同账号 H5 在浏览器见到该 Mac 在线。H5 纯文字发送已有合成闭环，实际手机、审批、文件和完整远控仍待验收。 [云36部署](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud36-mobile-domain-2026-11-15.md) · [私有试用执行单](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-alicloud-private-pilot-2026-11-15.md)
+**正式域部署与此前实机试用**。深圳的 `c.olume.cn` 已运行云 0.1.37，`m.olume.cn` 独立 H5 0.1.14。此前私有 macOS arm64 ZIP 经 SSH 隔离入口完成登录和工作台启动，同账号 H5 在浏览器见到该 Mac 在线。H5 纯文字发送已有合成闭环，实际手机、审批、文件和完整远控仍待验收。 [云37部署](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud37-native-account-rollout-2026-11-16.md) · [私有试用执行单](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-alicloud-private-pilot-2026-11-15.md)
 
 1. 当前交付目标为可正式发布的下一代 OLUME，包含桌面、自有云及手机 H5。沿用成熟能力和正式上游可复用实现，保留 OLUME 品牌、旧版重要功能与安全迁移路线。私有试用证据服务于正式验收。 [正式发布验收](FORMAL-RELEASE-ACCEPTANCE.md)
 2. **旧版仍服务真实用户。** 默认工作区 `OLume开发` 是旧仓，只读参照。所有命令显式指定新客户端、云服务或专项工作树。
 3. **Desktop 0.0.39**（`9ceb9e996520`）国内 macOS arm64 `Developer ID` DMG 和 ZIP 已公证，票据、Gatekeeper、实际端点、系统钥匙串和隔离桌面登录通过。新版候选 0.0.40 接入 SkillHub，尚未随安装包分发。 [打包记录](iterations/desktop-cn-package-2026-11-15.md#国内-0039-正式签名候选)
-4. `c.olume.cn` 已部署 **云 0.1.36 `30ffd3cf`**。停服、加密冷备、激活及回环健康约 4.05 秒，原配置保留。此前云35活口实测国内旧账户、独立账户、PKCE、续期、撤权及一次 DeepSeek V4 Flash SSE。云36公开健康和两个 H5 精确回跳均已验收。 [最新云记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud36-mobile-domain-2026-11-15.md)
-5. [国内 H5](https://m.olume.cn/) 已部署 0.1.12，以 A 记录直指深圳服务器并使用独立可信证书。真实登录、会话、设备目录、退出和跨域隔离通过。旧 `h5.olume.cn` 独立运行 0.1.11。正式写入仍关闭，真实手机、桌面远程写入及完整远控待验。
+4. `c.olume.cn` 已部署 **云 0.1.37 `8ae6f561`**。冷备校验、两个原生密码入口、公网专用账号密码→PKCE→身份→撤权、SkillHub 审核、十项目录和两个 H5 精确回跳已验证。云35曾实测国内旧账户、续期、撤权及一次 DeepSeek V4 Flash SSE。 [最新云记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud37-native-account-rollout-2026-11-16.md)
+5. [国内 H5](https://m.olume.cn/) 已部署 0.1.14，以 A 记录直指深圳服务器并使用独立可信证书。0.1.12 真实登录、会话、设备目录、退出和跨域隔离通过，0.1.14 公网构建摘要和登录页通过。旧 `h5.olume.cn` 独立运行 0.1.11。正式写入仍关闭，真实手机、桌面远程写入及完整远控待验。
 
    此前 H5 **0.1.9 `417287e7d`** 已构建正式模式产物并暂存新机。与固定云35用 Chromium、合成账号和合成桌面实测错密后重试、登录回跳、在线设备、打开桌面会话及读取消息、退出撤权；这些路径的浏览器网络只有两个隔离 OLUME 域。已关闭登录后探测上游端点和误挂载原生文件 WebView。先部署单独受限的 HTTPS H5 复验真实账号和设备，再按权限逐项验任务写入、审批、文件、完整远控和企业 IM 内嵌；原生包仍暂缓。 [H5 运行与验证](https://github.com/horacejett/olume-mobile/blob/417287e7d5d613094930f5f9c61d5e6517cfe2f0/docs/HTTPS-H5-AUTH.md)
 
@@ -21,7 +21,7 @@
 7. 2026-11-15 维护者重申以「桌面安装包与手机 H5 可用且不依赖 Cindy 云」作为交付目标，常规技术步骤持续推进，主动报告是否达到正式交付条件。实际切流或涉及旧服务的操作继续按既定影响和回退边界执行。 [完整交付验收](LAUNCH-BACKLOG.md#完整交付的验收结论)
 8. **当前上线开发队列**见 [上线开发清单](LAUNCH-BACKLOG.md)。验收按正式产品范围执行，覆盖真实用户入驻、正式桌面与 H5、签名下载、支持及回退。队列含云升级、账户/模型、双机与双账户协作、旧数据、品牌、发行和运维，按任务编号更新证据。
 
-**移动主入口、在线技能和产品文案**。`m.olume.cn` 已接深圳独立 H5，真实账号验收登录、设备目录、退出与跨域隔离。旧 `h5.olume.cn` 保留。SkillHub 已上架十项经许可核验的独立技能，两套客户端配置以同一专用账号实际安装通过。正式文案只写功能、操作和必要反馈，开发过程留在内部文档。桌面、移动和云端统一使用 `BOT` 指称原伙伴功能。桌面原生账号密码登录使用自有账号服务与现有 PKCE，需在云端能力可用后从正式客户端联验。 [云验收缺口](CLOUD-RELEASE-GAPS.md)
+**移动主入口、在线技能和产品文案**。`m.olume.cn` 是手机主入口。SkillHub 已上架十项经许可核验的独立技能，两套客户端配置以同一专用账号实际安装通过。正式文案只写功能、操作和必要反馈，开发过程留在内部文档。桌面、移动和云端统一使用 `BOT` 指称原伙伴功能。0.0.41 桌面在应用内使用自有账号服务与现有 PKCE；支持两种方式时默认官方通道账号。源码、隔离联调及云端公网独立账号已验，实际发布包待验。 [云验收缺口](CLOUD-RELEASE-GAPS.md)
 
 **旧版模型与绘画**。Desktop 0.0.38 增加首页无模型导入入口、旧渠道 v1–v3 和绘画预填。按稳定副本预检，密码和密钥留在各自旧系统。公开云切换和公证所需的具体输入已核对。 [字段级映射](LEGACY-MODEL-AND-DRAWING-MIGRATION.md) · [发布输入](RELEASE-OWNER-INPUTS.md)
 
