@@ -41,6 +41,12 @@ macOS 与阿里云 Ubuntu（Node 22.22.3）均通过 7 项定向测试和同一�
 
 H5 独立站点候选 [nginx-h5-cloud.conf](../deploy/alicloud/nginx-h5-cloud.conf) 使用 `h5.olume.cn`、独立证书和回环端口 4180。H5 服务设置 `OLUME_H5_ORIGIN=https://h5.olume.cn`、`OLUME_H5_AUTH_ORIGIN=https://c.olume.cn`、`OLUME_H5_AUTH_LOOPBACK_URL=http://127.0.0.1:8787`，并使用固定浏览器资产和服务包。证书签发前只挂载该域的 HTTP 验证路径。证书和回环 H5 就绪后独立加入 TLS 站点，测试 `nginx -t` 后才 reload；回退只撤下 H5 站点并恢复已有站点集合。站点不记录授权码查询串，固定转发 Host 和 HTTPS，并由 H5 服务继续校验精确 Origin。Ubuntu 用临时私有 Nginx 及测试证书验证 5 项请求，包括伪造代理头被覆盖、错误域拒绝、超限请求、HTTP 跳转及 ACME 文件；线上 Nginx 未安装该配置。反代及验证文件暂存 `/home/olume-admin/cloud35-h5-verify.yHiwBd`，候选 SHA-256 `b0c36e9d1a20b3e05cf5be292f3bb58af91e289d4b5656dda505857ebe604ce2`。
 
+## 移动 H5 0.1.11 候选暂存
+
+移动 `ffc65ba3642939aa339ec1bc2313a795bc96b5e6` 与云源码 `43b8fe851714137017ca1ff46e9c2845cef2f9cc` 的干净工作树构建。阿里云新机私有路径 `/home/olume-admin/olume-h5-011-stage.bLmQE0` 已验证独立 Node 运行包和 Expo 资产的归档摘要。运行包归档 `17eb1bc5c501f754f0afbdeb4a55f04634e795163153a590a454fdc0376bf4d1`，网页归档 `b1c5ff18916ca114b7d5079a5e8efa01df9e378546b70406d11f02680344f309`；解出 125 个静态文件，入口 `serve.mjs` SHA-256 `d4575212ea4945bbdae881987e283f8fc3bd01247f90f548c21f44dd2084839e`。
+
+同机临时回环进程以默认配置通过 HTML、实际入口脚本、访客 401 及错误 Host 400 检查。临时进程已退出，云与 TURN active，公开云仍为 26。候选默认只读，新纯文字发送仅在合成测试明确启用。真实桌面、物理手机及公网 TLS 待验。 [移动实现与验收](https://github.com/horacejett/olume-mobile/blob/ffc65ba3642939aa339ec1bc2313a795bc96b5e6/docs/HTTPS-H5-AUTH.md#会话纯文字发送)
+
 ## 国内放行顺序
 
 1. 将 H5 发布物部署至独立的 OLUME HTTPS 入口，配置精确 `/auth/callback`，先在限人环境复验。授权桌面使用实际产品入口验证会话和撤权。要求两个浏览器端仅出现预期的 OLUME 业务目的地。
