@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { SignJWT, jwtVerify } from "jose";
 import { createPluginMarket } from "./index.ts";
+import { sendReviewCommand } from "./review-control.ts";
 import { packageHash } from "./package.ts";
 import { packageBytes, manifest } from "./testFixtures.ts";
 import * as wire from "./upstream/pluginContributionContract.js";
@@ -44,8 +45,8 @@ interface Transfer {
 interface Consumer {
   configure(input: Record<string, unknown>): void;
   ContributionApi: new () => OriginalApi;
-  PluginMarketApi: new () => {
-    listAll(): Promise<Pick<ListPluginsResponse, "plugins">>;
+  PluginMarketApi: new (fetcher?: undefined, clientVersion?: () => string) => {
+    listAll(query?: string): Promise<Pick<ListPluginsResponse, "plugins">>;
     detail(id: string): Promise<VisiblePluginDetail>;
     download(
       pluginId: string,
@@ -85,8 +86,7 @@ beforeAll(async () => {
   )) as Consumer;
 }, 30_000);
 
-async function fixture() {
-  const root = mkdtempSync(path.join(os.tmpdir(), "market-original-"));
+async function fixture(root = mkdtempSync(path.join(os.tmpdir(), "market-original-"))) {
   const accountId = randomUUID(),
     membershipId = randomUUID(),
     sessionId = randomUUID(),
@@ -406,4 +406,133 @@ test.skipIf(!source)(
     }
   },
   20_000,
+);
+
+interface CommunityConsumer extends Pick<Consumer, "configure" | "downloadVerifiedPlugin"> {
+  installedAppVersion: string;
+  PluginMarketApi: new (fetcher?: undefined, clientVersion?: () => string) =>
+    InstanceType<Consumer["PluginMarketApi"]> & {
+      catalog?(options: { scope: "public"; query: string }): Promise<
+        Pick<ListPluginsResponse, "plugins">
+      >;
+    };
+  mutateSnapshot: (request: unknown) => Promise<void>;
+  GhostManager: new (options: {
+    getRootDir(): string;
+    getStateDir(): string;
+    mutateSnapshot: CommunityConsumer["mutateSnapshot"];
+  }) => {
+    inspect(path: string): Promise<
+      { canonicalManifest: { id: string; version: string }; packageSha256: string }
+      | { rejection: { code: string; reason: string } }
+    >;
+    install(path: string, options: {
+      initiallyEnabled: false;
+      expectedPackageSha256: string;
+      registrySource: "market";
+      pluginId: string;
+      namespace: null;
+    }): Promise<
+      { ghost: { dir: string; enabled: boolean; manifest: { id: string; version: string } } }
+      | { rejection: { code: string; reason: string } }
+    >;
+    list(): Array<{ manifest: { id: string } }>;
+  };
+}
+
+async function loadCommunityConsumer(generation: "v136" | "olume41"): Promise<CommunityConsumer> {
+  execFileSync(process.execPath, ["--experimental-strip-types",
+    "services/plugin-market/verify-upstream-contributions.ts", generation], {
+    stdio: ["ignore", "ignore", "inherit"], timeout: 60_000,
+  });
+  return (await import(path.resolve(".codex-audit", `market-consumer-${generation}.mjs`))) as CommunityConsumer;
+}
+
+test.skipIf(!source || process.platform === "win32")(
+  "精确 OLUME 版本红测与显式兼容旧市场协议｜同UID审核、原客户端安装落盘、撤回后原票据失效",
+  async () => {
+    const upstream = await loadCommunityConsumer("v136");
+    const olume = await loadCommunityConsumer("olume41");
+    const f = await fixture(mkdtempSync("/tmp/olume-community-"));
+    const realScope = { root: path.join(f.root, "consumer"), origin: f.origin,
+      token: f.token, membershipId: f.membershipId };
+    const compatibilityVersion = "0.1.121" as const;
+    try {
+      const receipt = (await submitWithHost(original)).operation!.receipt!;
+      const target = { pluginId: receipt.pluginId, releaseId: receipt.releaseId };
+      const actor = "synthetic-community-smoke";
+      const socket = await f.service.startReviewControl();
+      await expect(sendReviewCommand(socket, { action: "inspect", ...target })).resolves.toMatchObject({
+        reviewStatus: "pending", sha256: packageHash(f.bytes),
+      });
+      const illegalReview = await fetch(f.origin + "/api/plugins/" + target.pluginId + "/review", {
+        method: "POST", headers: { Authorization: `Bearer ${f.token}` },
+      });
+      expect(illegalReview.status).toBe(404);
+
+      upstream.configure(realScope);
+      const upstreamMarket = new upstream.PluginMarketApi(undefined, () => upstream.installedAppVersion);
+      const upstreamCatalog = async () =>
+        (await upstreamMarket.catalog!({ scope: "public", query: manifest.id })).plugins;
+      expect(await upstreamCatalog()).toHaveLength(0);
+      await sendReviewCommand(socket, {
+        action: "review", ...target, expectedRelease: receipt.releaseRevision,
+        decision: "approved", actor, reason: null,
+      });
+      expect(await upstreamCatalog()).toHaveLength(0);
+      await sendReviewCommand(socket, { action: "listing", ...target, actor, reason: null });
+      expect(await upstreamCatalog()).toMatchObject([{ id: target.pluginId }]);
+
+      olume.configure(realScope);
+      const released = new olume.PluginMarketApi(undefined, () => olume.installedAppVersion);
+      expect(olume.installedAppVersion).toBe("0.0.41");
+      expect((await released.listAll(manifest.id)).plugins).toHaveLength(0);
+      await expect(released.download(target.pluginId, target.releaseId)).rejects.toMatchObject({
+        statusCode: 404,
+      });
+
+      const compatible = new olume.PluginMarketApi(undefined, () => compatibilityVersion);
+      expect((await compatible.listAll(manifest.id)).plugins).toMatchObject([{ id: target.pluginId }]);
+      const downloads = await Promise.all([
+        upstreamMarket.download(target.pluginId, target.releaseId),
+        compatible.download(target.pluginId, target.releaseId),
+      ]);
+      for (const [index, consumer] of [upstream, olume].entries()) {
+        const download = downloads[index];
+        expect(download.sha256).toBe(packageHash(f.bytes));
+        const downloadPath = path.join(f.root, `consumer-${index}.cindy`);
+        await consumer.downloadVerifiedPlugin(download.url, download, downloadPath);
+        expect(readFileSync(downloadPath)).toEqual(f.bytes);
+        const manager = new consumer.GhostManager({
+          getRootDir: () => path.join(f.root, `ghosts-${index}`),
+          getStateDir: () => path.join(f.root, `state-${index}`),
+          mutateSnapshot: consumer.mutateSnapshot,
+        });
+        expect(await manager.inspect(downloadPath)).toMatchObject({
+          canonicalManifest: { id: manifest.id, version: manifest.version },
+          packageSha256: download.sha256,
+        });
+        const result = await manager.install(downloadPath, { initiallyEnabled: false,
+          expectedPackageSha256: download.sha256, registrySource: "market",
+          pluginId: target.pluginId, namespace: null });
+        expect(result).toMatchObject({ ghost: { enabled: false, manifest: { id: manifest.id } } });
+        if ("rejection" in result) throw Error(result.rejection.reason);
+        expect(readFileSync(path.join(result.ghost.dir, "main.js"), "utf8")).toBe("// 合成插件，不执行");
+        expect(manager.list()).toMatchObject([{ manifest: { id: manifest.id } }]);
+      }
+
+      await sendReviewCommand(socket, { action: "revoke", ...target,
+        expectedRelease: receipt.releaseRevision, actor, reason: "隔离撤回验收" });
+      for (const download of downloads) expect((await fetch(download.url)).status).toBe(404);
+      await f.restart();
+      expect((await compatible.listAll(manifest.id)).plugins).toHaveLength(0);
+      await expect(compatible.download(target.pluginId, target.releaseId)).rejects.toMatchObject({
+        statusCode: 404,
+      });
+      for (const download of downloads) expect((await fetch(download.url)).status).toBe(403);
+    } finally {
+      await f.close();
+    }
+  },
+  140_000,
 );

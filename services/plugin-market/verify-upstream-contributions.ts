@@ -7,15 +7,24 @@ import { pinnedClient } from "../companion-cloud/pinnedClient.ts";
 const source = process.env.OLUME_CLIENT_SOURCE;
 if (!source || !path.isAbsolute(source))
   throw Error("请提供固定上游目录 OLUME_CLIENT_SOURCE");
-const baseline = "727afb1ad6902176e2ec55254154b900c489a998";
+const consumers = {
+  v121: { commit: "727afb1ad6902176e2ec55254154b900c489a998", appVersion: "0.1.121" },
+  v136: { commit: "7227e8311a2d782f399323b21483c072fb1353b8", appVersion: "0.1.136" },
+  olume41: { commit: "acb690b3bf6f835323e967a6ef9f2169be978e43", appVersion: "0.0.41" },
+} as const;
+const generation = process.argv[2] ?? "v121";
+if (!Object.hasOwn(consumers, generation)) throw Error("消费者须为 v121、v136 或 olume41");
+const { commit, appVersion } = consumers[generation as keyof typeof consumers];
+const legacy = generation === "v121";
+const entry = (file: string) => JSON.stringify(path.join(source, "apps/desktop/src", file));
 const h = "const h=globalThis.__olumeMarketConsumer ??= {};";
 const boundaries: Record<string, string> = {
-  electron: `${h} import http from 'node:http';import https from 'node:https'; export const app={isPackaged:false,getVersion:()=> '0.1.121',getPath:()=>h.root}; export const net={fetch:(...args)=>fetch(...args),request:({url,method})=>(url.startsWith('https:')?https:http).request(url,{method})};`,
+  electron: `${h} import http from 'node:http';import https from 'node:https'; export const app={isPackaged:false,getVersion:()=> '${appVersion}',getPath:()=>h.root}; export const utilityProcess={fork:()=>{throw Error('测试使用快照接缝，不启动原生进程');}}; export const net={fetch:(...args)=>fetch(...args),request:({url,method})=>(url.startsWith('https:')?https:http).request(url,{method})};`,
   "/authManager": `${h} export const getAccessToken=()=>h.token,getActiveAuthRealm=()=> 'cn',getAuthState=()=>({isAuthenticated:true,user:{id:h.membershipId,membershipKind:'personal'}}),refresh=async()=>false,invalidateSession=async()=>{},isPassiveSharedUserDataInstance=()=>false,onAuthStateChange=()=>()=>{};`,
   "/clientEndpointsService": `${h} export const getClientEndpoint=()=>h.origin,getClientEndpointForRealm=()=>h.origin;`,
   "/logger":
-    "export const createLogger=()=>({debug(){},info(){},warn(){},error(){}});",
-  "/i18n": "export const getResolvedMainLocale=()=> 'zh-CN';",
+    "export const createLogger=()=>({debug(){},info(){},warn(){},error(){}});export const getLogLevel=()=> 'info';",
+  "/i18n": "export const getResolvedMainLocale=()=> 'zh-CN',createMainI18n=()=>({getResolvedMainLocale,t:(key)=>key,tCount:(key)=>key});",
   "/lifecycle": "export const onQuit=()=>{};",
   "/appSessionState": `${h} import path from 'node:path';
 import { createRequire } from 'node:module';export const ownerScopedUserDataPath=(...parts)=>path.join(h.root,...parts);`,
@@ -39,12 +48,16 @@ const result = await build({
     contents: `
     ${h}
     export const configure=input=>Object.assign(h,input);
-    export {ContributionApi} from ${JSON.stringify(path.join(source, "apps/desktop/src/main/plugin-contributions/api.ts"))};
-    export * as host from ${JSON.stringify(path.join(source, "apps/desktop/src/main/plugin-contributions/host.ts"))};
-    export {PluginMarketApi} from ${JSON.stringify(path.join(source, "apps/desktop/src/main/plugin-market/api.ts"))};
-    export {downloadVerifiedPlugin} from ${JSON.stringify(path.join(source, "apps/desktop/src/main/plugin-market/download.ts"))};
-    export {putLocalFile} from ${JSON.stringify(path.join(source, "apps/desktop/src/main/plugin-publisher/putObject.ts"))};
-    export {ghostInstallApprovalToken,validateGhostManifest} from ${JSON.stringify(path.join(source, "apps/desktop/src/shared/ghost.ts"))};
+    export const installedAppVersion = ${JSON.stringify(appVersion)};
+    ${legacy ? `export {ContributionApi} from ${entry("main/plugin-contributions/api.ts")};
+    export * as host from ${entry("main/plugin-contributions/host.ts")};` :
+    `export {GhostManager} from ${entry("main/cindy-brain/GhostManager.ts")};
+    import {runGhostSnapshotWorkerRequest} from ${entry("main/cindy-brain/ghostSnapshotWorkerProcess.ts")};
+    export const mutateSnapshot=async({parentDir,...request})=>runGhostSnapshotWorkerRequest(request,parentDir);`}
+    export {PluginMarketApi} from ${entry("main/plugin-market/api.ts")};
+    export {downloadVerifiedPlugin} from ${entry("main/plugin-market/download.ts")};
+    ${legacy ? `export {putLocalFile} from ${entry("main/plugin-publisher/putObject.ts")};` : ""}
+    export {ghostInstallApprovalToken,validateGhostManifest} from ${entry("shared/ghost.ts")};
   `,
   },
   bundle: true,
@@ -90,14 +103,14 @@ const result = await build({
         );
       },
     },
-    pinnedClient(source, baseline),
+    pinnedClient(source, commit),
   ],
 });
 await mkdir(".codex-audit", { recursive: true });
 await writeFile(
-  ".codex-audit/market-contribution-consumer.mjs",
+  legacy ? ".codex-audit/market-contribution-consumer.mjs" : `.codex-audit/market-consumer-${generation}.mjs`,
   result.outputFiles![0].text,
 );
 console.log(
-  "已生成固定 v121 原 ContributionApi/Host、市场 API、PUT 与下载器。",
+  `已生成固定 ${generation} 市场消费者。`,
 );
