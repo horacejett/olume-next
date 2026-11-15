@@ -47,6 +47,28 @@ function fixture() {
 }
 
 describe("离线部署预检", () => {
+  it("为每个区域只接受规范的 OLUME H5 回跳，缺省保持关闭", () => {
+    const f = fixture();
+    expect(runOperation(["preflight", f.candidate], {})).toMatchObject({ status: "checked" });
+    for (const [region, domain] of [["cn", "olume.cn"], ["global", "olume.ai"]] as const) {
+      const accepted = f.writeEnv("web.env", { ...f.env, OLUME_ACCOUNT_REGION: region,
+        OLUME_ACCOUNT_WEB_CALLBACK_URL: `https://h5.${domain}/auth/callback` });
+      expect(runOperation(["preflight", accepted], {})).toMatchObject({ status: "checked", region });
+      for (const callback of [
+        `http://h5.${domain}/auth/callback`, `https://h5.${domain}:443/auth/callback`,
+        `https://h5.${domain}.evil.invalid/auth/callback`, `https://*.olume.cn/auth/callback`,
+        `https://fake-${domain}/auth/callback`, `https://h5.${domain}/auth/%63allback`,
+        `https://h5.${domain}/auth/callback?`, `https://h5.${domain}/auth/callback#`,
+        `https://h5.${domain}@evil.invalid/auth/callback`, `https://h5.${domain}/auth/callback/`,
+        `https://h5.${region === "cn" ? "olume.ai" : "olume.cn"}/auth/callback`,
+      ]) {
+        const invalid = f.writeEnv("web-invalid.env", { ...f.env, OLUME_ACCOUNT_REGION: region,
+          OLUME_ACCOUNT_WEB_CALLBACK_URL: callback });
+        expect(() => runOperation(["preflight", invalid], {})).toThrow("OLUME_ACCOUNT_WEB_CALLBACK_URL");
+      }
+    }
+  });
+
   it("两区互为参照时证明 issuer、密钥、数据目录、网关与产品 namespace 分离", () => {
     const f = fixture();
     const cn = f.writeEnv("cn.env", { ...f.env,

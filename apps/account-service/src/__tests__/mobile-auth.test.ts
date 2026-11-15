@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { build } from "esbuild";
-import { CindyAuthClient, type AuthTokenPair } from "@cindy/auth-client";
+import { CindyAuthClient, type AuthClientType, type AuthTokenPair } from "@cindy/auth-client";
 import { createAccountService } from "../service.ts";
 import { createAccountHttpServer } from "../http-server.ts";
 import { createStateStore } from "../store.ts";
@@ -41,7 +41,7 @@ beforeAll(async () => {
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-async function fixture(region: Region = "cn") {
+async function fixture(region: Region = "cn", webCallbackUrl?: string) {
   let time = Date.now();
   const store = createStateStore();
   const bridge = {
@@ -61,7 +61,7 @@ async function fixture(region: Region = "cn") {
   const origin = `http://127.0.0.1:${address.port}`;
   bridge.publicUrl = origin;
   const options = {
-    store, region, signingKey: new Uint8Array(32).fill(region === "cn" ? 5 : 6), publicUrl: origin,
+    store, region, signingKey: new Uint8Array(32).fill(region === "cn" ? 5 : 6), publicUrl: origin, webCallbackUrl,
     deployment: { id: "synthetic", url: "https://gateway.example.invalid" }, now: () => time,
     gateway: {
       async authenticateIdentity(username: string, password: string) {
@@ -77,7 +77,7 @@ async function fixture(region: Region = "cn") {
   };
   bridge.handle = createAccountService(options);
   const sessions = createSessions({ ...options, issuer: origin });
-  const client = (deviceId = "mobile-device", clientType: "desktop" | "mobile" = "mobile", clientRegion = region) =>
+  const client = (deviceId = "mobile-device", clientType: AuthClientType = "mobile", clientRegion = region) =>
     new CindyAuthClient({ baseUrl: origin, region: clientRegion, deviceId, clientType, fetch });
   const http = (route: string, init?: RequestInit) => fetch(origin + route, { ...init, signal: AbortSignal.timeout(5000) });
   async function authorize(auth = client(), redirect = MOBILE_REDIRECT_URIS[region]) {
@@ -205,6 +205,66 @@ describe("手机实际消费者与 OLUME 回环账户服务", () => {
     const renewed = await restarted.refresh(tokens.refreshToken, "mobile-device");
     expect((await restarted.authenticate(renewed.accessToken)).session.accountId)
       .toBe((await f.sessions.authenticate(tokens.accessToken)).session.accountId);
+  });
+});
+
+describe("H5 托管 HTTPS 回跳", () => {
+  const callback = "https://h5.olume.cn/auth/callback";
+
+  it("缺配置关闭 Web，且请求来源和转发头不能提供回跳地址", async () => {
+    const f = await fixture();
+    const pending = await f.authorize(f.client("web-device", "web"), callback);
+    expect(pending.response.status).toBe(400);
+    expect(JSON.parse(pending.html)).toMatchObject({ error: { code: "INVALID_REDIRECT_URI" } });
+    expect((await fetch(pending.url, { headers: {
+      Origin: "https://h5.olume.cn", "X-Forwarded-Host": "h5.olume.cn", "X-Forwarded-Proto": "https",
+    } })).status).toBe(400);
+  });
+
+  it("配置只接受完全一致的 HTTPS 地址；同域其他地址及旧客户端身份无法借用", async () => {
+    const f = await fixture("cn", callback);
+    const web = f.client("web-device", "web");
+    for (const uri of [
+      "https://evil.invalid/auth/callback", "https://h5.olume.cn.evil.invalid/auth/callback",
+      "http://h5.olume.cn/auth/callback", "https://h5.olume.ai/auth/callback",
+      "https://another.olume.cn/auth/callback", "https://h5.olume.cn/auth/callback/",
+      "https://h5.olume.cn/auth/callback?redirect=https://evil.invalid",
+      "https://h5.olume.cn/auth/callback#fragment", "https://h5.olume.cn:443/auth/callback",
+      "https://h5.olume.cn/auth/%63allback", "https://h5.olume.cn@evil.invalid/auth/callback",
+      "http://127.0.0.1:49152/auth/callback", "olumecn://auth",
+    ]) {
+      const pending = await f.authorize(web, uri);
+      expect(pending.response.status, uri).toBe(400);
+    }
+    expect((await f.authorize(f.client(), callback)).response.status).toBe(400);
+    expect((await f.authorize(f.client("desktop-device", "desktop"), callback)).response.status).toBe(400);
+    expect((await f.authorize(f.client())).response.status).toBe(200);
+    expect((await f.authorize(f.client("desktop-device", "desktop"), "http://127.0.0.1:49152/auth/callback")).response.status).toBe(200);
+    expect((await f.authorize(web, callback)).response.status).toBe(200);
+  });
+
+  it("HTTPS 回跳保留 state，登录要求原表单 CSRF 和设备 PKCE，授权码一次有效", async () => {
+    const f = await fixture("cn", callback);
+    const web = f.client("web-device", "web");
+    const pending = await f.authorize(web, callback);
+    expect(pending.response.status).toBe(200);
+    expect((await f.submit(pending, { csrf: "synthetic-wrong" })).status).toBe(403);
+    const response = await f.submit(pending);
+    expect(response.status).toBe(303);
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    const redirected = new URL(response.headers.get("location")!);
+    expect(redirected.origin + redirected.pathname).toBe(callback);
+    expect(redirected.searchParams.get("state")).toBe(pending.state);
+    const code = redirected.searchParams.get("code")!;
+    await expect(web.exchangeAuthorizationCode(code, "x".repeat(64))).rejects.toMatchObject({ code: "INVALID_AUTH_CODE" });
+    await expect(f.client("other-device", "web").exchangeAuthorizationCode(code, pending.pair.codeVerifier))
+      .rejects.toMatchObject({ code: "INVALID_AUTH_CODE" });
+    const tokens = await web.exchangeAuthorizationCode(code, pending.pair.codeVerifier);
+    if (tokens.status !== "ok") throw new Error("H5 登录未完成");
+    expect((await createCloudAuthenticate(f.sessions)(tokens.accessToken)).deviceId).toBe("web-device");
+    const refreshed = await web.refresh(tokens.refreshToken);
+    expect(refreshed.membership).toEqual(tokens.membership);
+    await expect(web.exchangeAuthorizationCode(code, pending.pair.codeVerifier)).rejects.toMatchObject({ code: "INVALID_AUTH_CODE" });
   });
 });
 

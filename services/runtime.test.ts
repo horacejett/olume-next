@@ -22,7 +22,8 @@ const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
 async function fixture(directory?: string, trustLoopbackProxy = false, turnConfigurationFile?: string,
-  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker' | 'oauthConfigurationFile' | 'speechConfigurationFile' | 'skillHub'> = {}) {
+  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker' | 'oauthConfigurationFile' | 'speechConfigurationFile' | 'skillHub'> = {},
+  webCallbackUrl?: string) {
   // macOS 的临时目录可能超过 Unix socket 的路径上限；仅市场用例使用私有短目录。
   const temporary = (push.pluginMarket || push.skillHub) && process.platform !== 'win32' ? '/tmp' : os.tmpdir();
   const root = directory ?? await mkdtemp(path.join(temporary, 'olume-cloud-integration-'));
@@ -31,6 +32,7 @@ async function fixture(directory?: string, trustLoopbackProxy = false, turnConfi
     OLUME_ACCOUNT_PUBLIC_URL: 'http://127.0.0.1:8787',
     OLUME_ACCOUNT_DATA_DIR: root,
     OLUME_ACCOUNT_REGION: 'cn',
+    ...(webCallbackUrl ? { OLUME_ACCOUNT_WEB_CALLBACK_URL: webCallbackUrl } : {}),
     OLUME_ACCOUNT_TRUST_LOOPBACK_PROXY: String(trustLoopbackProxy),
     OLUME_ACCOUNT_SIGNING_KEY: '11'.repeat(32),
     OLUME_ACCOUNT_STORAGE_KEY: '22'.repeat(32),
@@ -91,6 +93,21 @@ async function fixture(directory?: string, trustLoopbackProxy = false, turnConfi
   }
   return { runtime, root, base, http, request, login, config, gateway, env };
 }
+
+test('统一云入口使用显式 H5 回跳配置，转发头不能选择其他回跳', async () => {
+  const callback = 'https://h5.olume.cn/auth/callback';
+  const f = await fixture(undefined, false, undefined, {}, callback);
+  const route = (redirectUri: string) => '/api/auth/account/authorize?' + new URLSearchParams({
+    device_id: 'web-device', client_type: 'web', client_state: 'synthetic',
+    code_challenge_method: 'S256', code_challenge: digest('synthetic'), redirect_uri: redirectUri,
+  });
+  expect((await f.http(route(callback))).status).toBe(200);
+  const spoofed = await f.http(route('https://other.olume.cn/auth/callback'), {
+    headers: { Origin: 'https://other.olume.cn', 'X-Forwarded-Host': 'other.olume.cn' },
+  });
+  expect(spoofed.status).toBe(400);
+  expect(await spoofed.json()).toMatchObject({ error: { code: 'INVALID_REDIRECT_URI' } });
+});
 
 test('投稿入口可匿名发现真实登录issuer，转发头不能改写主体来源或公开登录密钥', async () => {
   const f = await fixture();

@@ -2,6 +2,7 @@ import { createPasswordCredential } from "./passwords.ts";
 import { createAccountSecurity } from "./account-security.ts";
 import { loginPage } from "./login-page.ts";
 import { z } from "zod";
+import type { AuthClientType } from "@cindy/auth-client";
 import { parseListModelsResponse } from "@cindy/model-providers";
 import {
   ServiceError,
@@ -20,7 +21,7 @@ import type { ConnectionTokens } from "./connection-tokens.ts";
 
 interface Authorization {
   deviceId: string;
-  clientType: "desktop" | "mobile";
+  clientType: AuthClientType;
   redirectUri: string;
   challenge: string;
   state: string;
@@ -104,6 +105,7 @@ export function createAccountService(options: {
   region: Region;
   deployment?: GatewayDeployment;
   gatewayMode?: GatewayMode;
+  webCallbackUrl?: string;
   now?: () => number;
   identityCards?: IdentityCardIssuer;
   connectionTokens?: ConnectionTokens;
@@ -225,14 +227,14 @@ export function createAccountService(options: {
       const input = z
         .object({
           device_id: nonempty,
-          client_type: z.enum(["desktop", "mobile"]),
+          client_type: z.enum(["desktop", "mobile", "web"]),
           client_state: nonempty,
           code_challenge_method: z.literal("S256"),
           code_challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
           redirect_uri: z.string().url().max(512),
         })
         .parse(query);
-      validateAuthRedirect(input.redirect_uri, input.client_type, options.region);
+      validateAuthRedirect(input.redirect_uri, input.client_type, options.region, options.webCallbackUrl);
       if (pending.size >= 1000 || codes.size >= 1000)
         throw new ServiceError("SERVICE_CAPACITY", 503);
       const id = secret();

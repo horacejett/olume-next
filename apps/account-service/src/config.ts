@@ -4,6 +4,7 @@ import os from "node:os";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { readWebAuthCallback } from "./auth-redirect.ts";
 import { deploymentSchema } from "./state-schema.ts";
 import { isExactLoopbackAddress } from "./request-address.ts";
 import {
@@ -60,6 +61,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   );
   const gatewayMode = z.enum(["new-api", "disabled", "identity-only"]).parse(env.OLUME_GATEWAY_MODE ?? "new-api");
   const region = z.enum(["cn", "global"]).parse(env.OLUME_ACCOUNT_REGION);
+  const webCallbackUrl = readWebAuthCallback(env.OLUME_ACCOUNT_WEB_CALLBACK_URL, region);
   if (gatewayMode === "disabled" && [env.OLUME_GATEWAY_URL, env.OLUME_GATEWAY_DEPLOYMENT_ID,
       env.OLUME_ACCOUNT_MIGRATE_V1_FROM, env.OLUME_MODEL_CATALOG_FILE].some(Boolean))
     throw new Error("网关禁用时须移除网关地址、部署 ID、V1 迁移来源与模型目录配置");
@@ -127,6 +129,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     signingKey,
     storageKey,
     region,
+    webCallbackUrl,
     dataDirectory,
     port,
     host,
