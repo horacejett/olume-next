@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## 2026-11-15 · 下一代 OLUME 国内浏览器联调
+
+- 云 0.1.35 修复桌面回环及自有 H5 登录回跳，完成 26→35 双平台隔离升级验收并入库。
+- H5 0.1.9 清除旧端点探测与不支持的原生 WebView。Chromium 通过同一云候选的登录、设备目录、读取合成桌面会话和退出。 [云发布证据](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-domestic-canary-2026-11-15.md) · [H5 验收入口](https://github.com/horacejett/olume-mobile/blob/417287e7d5d613094930f5f9c61d5e6517cfe2f0/docs/HTTPS-H5-AUTH.md)
+- 桌面 Main 的官方模型和协作邀请已用合成账户复验。旧 ZIP 需在官方模型启用后重打，正式安装和公网服务继续按放行清单验证。
+
 ## 2026-11-15 · 下一代 OLUME 安装包产物校验
 
 - 参考旧版 afterPack 实践，在 Forge 生成分发物前检查实际产物中的三套 Agent 内核、伴随文件和版本。缺失或版本不符时停止打包。
