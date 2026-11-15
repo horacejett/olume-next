@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 2026-11-15 · 下一代 OLUME 国内试用实机联调
+
+- 私用桌面 arm64 ZIP 实际安装、完成浏览器登录、在工作台继续访问专用自有云。同账号 H5 在实测浏览器看到这台 Mac 在线。指定账号在私用云35成功调用 DeepSeek Flash。 [试用记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-alicloud-private-pilot-2026-11-15.md)
+
 ## 2026-11-15 · 下一代 OLUME 国内浏览器联调
 
 - 云 0.1.35 修复桌面回环及自有 H5 登录回跳，完成 26→35 双平台隔离升级验收并入库。

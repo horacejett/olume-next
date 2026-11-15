@@ -1,5 +1,7 @@
 # OLUME 项目状态与接续
 
+**2026-11-15 阿里云私有试用**。云35、H5 运行包 0.1.10 与独立 macOS ZIP 已联调。国内真实账号验证、独立登录、H5 回跳、DeepSeek Flash SSE 与清理通过。桌面从 ZIP 安装，实际在线出现在同账号 H5。有效范围为 SSH 私有入口，正式线上云26。 [部署及验收记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-alicloud-private-pilot-2026-11-15.md)
+
 **2026-11-15 国内云、H5 与桌面联调**。云35修复真实浏览器回跳并已入库，线上仍26。H5 0.1.9 实测登录、从合成在线桌面查并打开会话、退出撤权。桌面完成浏览器回环换码及 Main 的模型与邀请合成路径；待正式云模型开启后补齐随包地址并重打包。 [云候选及放行顺序](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-domestic-canary-2026-11-15.md) · [最新任务项](LAUNCH-BACKLOG.md)
 
 **2026-11-15 安装包实证与旧版发行复盘**。国内 macOS arm64 临时签名 ZIP 已生成，身份、随包内核、签名和 ASAR 端点静态验收通过。固定迁移校验优先正式 OLUME 分支。参考旧版实际产物验收，在 Forge postPackage 校验三套内核及配套文件，并以实际 .app 复验。正式签名、公证、安装和出站测试待验。 [打包记录](iterations/desktop-cn-package-2026-11-15.md)
