@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { inspectGatewayTransition } from './check-cloud33-gateway-transition.mjs';
+
+const baseline = {
+  OLUME_ACCOUNT_REGION: 'cn',
+  OLUME_ACCOUNT_PUBLIC_URL: 'https://c.olume.cn',
+  OLUME_ACCOUNT_HOST: '127.0.0.1',
+  OLUME_ACCOUNT_PORT: '8787',
+  OLUME_ACCOUNT_DATA_DIR: '/var/lib/olume-cloud/data',
+  OLUME_ACCOUNT_SIGNING_KEY: 'synthetic-signing',
+  OLUME_ACCOUNT_STORAGE_KEY: 'synthetic-encryption',
+  OLUME_GATEWAY_MODE: 'disabled',
+};
+const identity = {
+  ...baseline,
+  OLUME_GATEWAY_MODE: 'identity-only',
+  OLUME_GATEWAY_URL: 'https://api.olume.cn',
+  OLUME_GATEWAY_DEPLOYMENT_ID: 'cn-fixture',
+};
+const models = {
+  ...identity,
+  OLUME_GATEWAY_MODE: 'new-api',
+  OLUME_MODEL_CATALOG_FILE: '/private/catalog.json',
+};
+
+test('同一国内身份、存储和部署支持分阶段启用及退回仅身份', () => {
+  assert.equal(inspectGatewayTransition(baseline, identity), null);
+  assert.equal(inspectGatewayTransition(identity, models), null);
+  assert.equal(inspectGatewayTransition(models, identity), null);
+  assert.equal(inspectGatewayTransition(baseline, models), 'UNSUPPORTED_TRANSITION');
+  assert.equal(inspectGatewayTransition(identity, baseline), 'UNSUPPORTED_TRANSITION');
+  const withoutPort = { OLUME_ACCOUNT_PORT: undefined };
+  assert.equal(inspectGatewayTransition({ ...baseline, ...withoutPort }, { ...identity, ...withoutPort }), null);
+});
+
+test('切换网关时保留在用 issuer、数据、签名和其他服务配置', () => {
+  for (const key of ['OLUME_ACCOUNT_PUBLIC_URL', 'OLUME_ACCOUNT_DATA_DIR', 'OLUME_ACCOUNT_SIGNING_KEY',
+    'OLUME_ACCOUNT_STORAGE_KEY', 'OLUME_ACCOUNT_TRUST_LOOPBACK_PROXY', 'OLUME_TURN_CONFIG_FILE']) {
+    assert.equal(inspectGatewayTransition(identity, { ...models, [key]: 'changed' }), 'BASELINE_CONFIGURATION_CHANGED');
+  }
+});
+
+test('固定国内服务与唯一已批准的 New API 根地址', () => {
+  for (const value of ['https://api.olume.ai', 'https://api.olume.com', 'http://127.0.0.1:8788']) {
+    assert.equal(inspectGatewayTransition(baseline, { ...identity, OLUME_GATEWAY_URL: value }),
+      'DOMESTIC_GATEWAY_REQUIRED');
+  }
+  const outside = { OLUME_ACCOUNT_PUBLIC_URL: 'https://unapproved.example' };
+  assert.equal(inspectGatewayTransition({ ...baseline, ...outside }, { ...identity, ...outside }),
+    'DOMESTIC_BASELINE_REQUIRED');
+  assert.equal(inspectGatewayTransition(identity, { ...models, OLUME_GATEWAY_DEPLOYMENT_ID: 'different' }),
+    'GATEWAY_IDENTITY_CHANGED');
+});
+
+test('模型目录只在模型阶段准备，并使用绝对路径', () => {
+  assert.equal(inspectGatewayTransition(baseline, { ...identity, OLUME_MODEL_CATALOG_FILE: '/private/catalog.json' }),
+    'MODEL_CATALOG_PHASE_MISMATCH');
+  assert.equal(inspectGatewayTransition(identity, { ...models, OLUME_MODEL_CATALOG_FILE: 'relative-catalog.json' }),
+    'MODEL_CATALOG_PHASE_MISMATCH');
+});

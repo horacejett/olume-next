@@ -1,0 +1,113 @@
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { lstatSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseEnv } from 'node:util';
+
+const CLOUD33_MANIFEST = '41d5761874cfef318b15643c1cadaedf42b45d5dde4cb35eccefb748359775f9';
+const operationsEntry = 'operations.mjs';
+const operationsBundle = 'apps/account-service/src/operations-cli.mjs';
+const modeKey = 'OLUME_GATEWAY_MODE';
+const urlKey = 'OLUME_GATEWAY_URL';
+const deploymentKey = 'OLUME_GATEWAY_DEPLOYMENT_ID';
+const catalogKey = 'OLUME_MODEL_CATALOG_FILE';
+const switchFields = new Set([modeKey, urlKey, deploymentKey, catalogKey]);
+const domesticIssuer = 'https://c.olume.cn';
+const domesticGateway = 'https://api.olume.cn';
+
+/** 检查已入库云33的国内灰度配置增量，原有账户状态由同一发布物的预检验证。 */
+export function inspectGatewayTransition(before, after) {
+  const from = before[modeKey];
+  const to = after[modeKey];
+  const transition = `${from}:${to}`;
+  if (!['disabled:identity-only', 'identity-only:new-api', 'new-api:identity-only'].includes(transition))
+    return 'UNSUPPORTED_TRANSITION';
+
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  if ([...keys].some(key => !switchFields.has(key) && before[key] !== after[key]))
+    return 'BASELINE_CONFIGURATION_CHANGED';
+  if (after.OLUME_ACCOUNT_REGION !== 'cn' || after.OLUME_ACCOUNT_PUBLIC_URL !== domesticIssuer ||
+      (after.OLUME_ACCOUNT_HOST ?? '127.0.0.1') !== '127.0.0.1' ||
+      (after.OLUME_ACCOUNT_PORT ?? '8787') !== '8787' ||
+      !path.isAbsolute(after.OLUME_ACCOUNT_DATA_DIR ?? '') || after.OLUME_ACCOUNT_MIGRATE_V1_FROM !== undefined)
+    return 'DOMESTIC_BASELINE_REQUIRED';
+  if (after[urlKey] !== domesticGateway || !after[deploymentKey])
+    return 'DOMESTIC_GATEWAY_REQUIRED';
+  if (from !== 'disabled' && (before[urlKey] !== after[urlKey] || before[deploymentKey] !== after[deploymentKey]))
+    return 'GATEWAY_IDENTITY_CHANGED';
+  if ((to === 'new-api' && !path.isAbsolute(after[catalogKey] ?? '')) ||
+      (to === 'identity-only' && after[catalogKey] !== undefined))
+    return 'MODEL_CATALOG_PHASE_MISMATCH';
+  return null;
+}
+
+function readRegularFile(file, limit, privateFile = false) {
+  if (!path.isAbsolute(file)) throw new Error('ABSOLUTE_PATH_REQUIRED');
+  const info = lstatSync(file);
+  if (!info.isFile() || info.size > limit || (privateFile && (info.mode & 0o137) !== 0))
+    throw new Error('INVALID_FILE');
+  return readFileSync(file);
+}
+
+function sha256(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function verifyOperations(release) {
+  const manifest = readRegularFile(path.join(release, 'release.json'), 1024 * 1024);
+  if (sha256(manifest) !== CLOUD33_MANIFEST) throw new Error('WRONG_CLOUD33_RELEASE');
+  const { files } = JSON.parse(manifest.toString('utf8'));
+  for (const file of [operationsEntry, operationsBundle]) {
+    if (files[file] !== sha256(readRegularFile(path.join(release, file), 16 * 1024 * 1024)))
+      throw new Error('CLOUD33_OPERATIONS_CHANGED');
+  }
+}
+
+function runOriginalPreflight(release, config) {
+  const result = spawnSync(process.execPath, [path.join(release, operationsEntry), 'preflight', config], {
+    env: { LANG: 'C' },
+    encoding: 'utf8',
+    timeout: 30_000,
+    maxBuffer: 65_536,
+  });
+  if (result.status !== 0) throw new Error('CLOUD33_OFFLINE_PREFLIGHT_FAILED');
+  const report = JSON.parse(result.stdout);
+  if (report.status !== 'checked' || report.stateCheck !== 'checked' ||
+      report.schemaVersion !== 5 || report.migrationRequired !== false)
+    throw new Error('CLOUD33_STATE_NOT_COMPATIBLE');
+}
+
+function main([release, baselinePath, nextPath, ...rest]) {
+  if (!release || !baselinePath || !nextPath || rest.length) throw new Error('USAGE');
+  const before = parseEnv(readRegularFile(baselinePath, 65_536, true).toString('utf8'));
+  const after = parseEnv(readRegularFile(nextPath, 65_536, true).toString('utf8'));
+  const issue = inspectGatewayTransition(before, after);
+  if (issue) return { status: 'blocked', reason: issue };
+
+  if (after[modeKey] === 'new-api') {
+    const catalog = JSON.parse(readRegularFile(after[catalogKey], 65_536, true).toString('utf8'));
+    const model = Array.isArray(catalog.models) && catalog.models.length === 1 && catalog.models[0];
+    if (!model || model.id !== 'deepseek-v4-flash' || model.availability !== 'available')
+      return { status: 'blocked', reason: 'DOMESTIC_PILOT_CATALOG_REQUIRED' };
+  }
+  verifyOperations(release);
+  runOriginalPreflight(release, baselinePath);
+  runOriginalPreflight(release, nextPath);
+  return {
+    status: 'checked', scope: 'offline-gateway-transition', region: 'cn',
+    from: before[modeKey], to: after[modeKey], schemaVersion: 5,
+  };
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  try {
+    const report = main(process.argv.slice(2));
+    console.log(JSON.stringify(report));
+    if (report.status === 'blocked') process.exitCode = 2;
+  } catch {
+    // 私有文件、运维子进程和解析器的原始错误不得进入终端或采集日志。
+    console.log(JSON.stringify({ status: 'blocked', reason: 'CLOUD33_CHECK_INPUT_OR_PREFLIGHT_FAILED' }));
+    process.exitCode = 2;
+  }
+}
