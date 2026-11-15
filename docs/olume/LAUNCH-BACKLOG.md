@@ -18,7 +18,7 @@
 
 - 客户端源码 root `0.0.54`、desktop `0.0.37`。云固定候选 `0.1.35-2c09bc44d` 已入库，线上仍是云 `0.1.26-aadb8983c`，云和 TURN 活跃。H5 固定候选 `0.1.9-417287e7d` 的 125 个静态文件已按清单暂存。 [云候选](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-domestic-canary-2026-11-15.md) · [H5 候选](https://github.com/horacejett/olume-mobile/blob/417287e7d5d613094930f5f9c61d5e6517cfe2f0/docs/HTTPS-H5-AUTH.md)
 - 国内随包配置接入账户、伙伴/群聊、设备、对象、公共模型目录和插件。托管推理、语音、OAuth、SkillHub、CDN 端点为空，Global 业务端点为空。源码能力或匿名模型目录可读不足以证明相关功能已向用户开放。 [国内配置](../../config/endpoint.json) · [国际配置](../../config/endpoint.global.json)
-- GitHub Releases 尚无发行记录。当前 [client-ci](../../.github/workflows/ci.yml) 已覆盖正式分支，最近一次可查的 [运行](https://github.com/horacejett/olume-next/actions/runs/43698883771) 为 `startup_failure`。正式签名发布物与安装验收单独放行。
+- GitHub Releases 尚无发行记录。当前 [client-ci](../../.github/workflows/ci.yml) 已覆盖正式分支，最近一次已核查的 [运行](https://github.com/horacejett/olume-next/actions/runs/43704102173) 为 `startup_failure`，GitHub 未创建任何作业或检查。已核对仓库启用 Actions，`client-ci` active。本地 runner 602 通过、2 项按平台跳过，远端跨平台结果仍待取得。正式签名发布物与安装验收单独放行。
 - 11-10 的网络检查曾遇到 `olume.cn` 连接失败、`olume.ai` 解析失败。下载、帮助及条款入口仍需用独立网络和实际客户端复核。
 
 ## 2026-11-10 实施接续
@@ -40,7 +40,7 @@
 | L06 品牌、外链与可用功能入口 | 新群邀请为 `olume-next://chat-invite/<token>`。桌面0.0.35已清理 Claude/Codex/Pi 共用提示词、伙伴和群任务、授权失败页中的展示残留 | 逐条验证首次启动、官网/帮助、About、登录回调、邀请/分享网页、任务/邮件文案、反馈、更新、商店和错误提示。修正用户可见自称、模板和联网地址，保留工具名/兼容标识及必要版权。正式包按网络目的地核验，不走演示云；对未开放能力做隐藏或明确状态，重跑 TapDB 禁用回归。 [主机提示词](../../apps/desktop/src/main/maker-host/host-system-prompt.md) · [运行时入口](../../apps/desktop/src/main/maker-host/runtime-configs.ts) |
 | L07 正式安装、下载与更新 | 国内 macOS arm64 私用 ad-hoc ZIP 已通过包内核验、安装、网页登录并进入工作台。新增实际产物内核门禁，以及正式 macOS 应用身份和核心服务端点门禁。发行 CI、系统安装以及自有下载与自更源仍缺证据 | 最终 DMG 独立公证、装订、Gatekeeper 和只读挂载校验已加入正式打包流程。正式包通过功能验收后按各承诺平台执行签名和包级恢复流程。覆盖并装、冷启动协议唤起、升级失败、卸载/回退。下载与更新指向新版发行渠道，分别验证候选和生产。 [本批打包记录](iterations/desktop-cn-package-2026-11-15.md) |
 | L08 上线运维、客服与灰度 | 现网有受限运维、全加密冷备及此前恢复演练。缺同一上线候选的公开发布运维验收 | 补合成探针、业务错误率/延迟、WebSocket 和对象容量、限流、证书续期、日志脱敏、告警到人、备份恢复与回撤演练。冻结灰度人群和暂停条件，准备独立新版下载撤回、支持入口、隐私/条款说明、用户数据请求处理与事件响应。公开下载前从独立网络检验官网/下载/帮助。发现越权、数据异常或旧版受影响即暂停。业务健康检查不恢复 TapDB。 |
-| L13 手机 | H5 0.1.9 + 云35通过真实 Chromium 隔离登录、合成设备目录和只读会话/消息、退出与旧端点阻断回归。阿里云私用 H5（运行包 0.1.10）通过真实浏览器登录和退出，可看到同账号实际试用桌面在线。正式 H5 回跳与独立反代已有复跑证据，DNS、证书、实际手机待验。文件、审批、写入、完整远控和企业 IM 内嵌仍各自推进。原生安装、系统回调和推送另验。 [回跳与反代](https://github.com/horacejett/olume-next/blob/43b8fe851714137017ca1ff46e9c2845cef2f9cc/docs/cloud35-domestic-canary-2026-11-15.md#正式-h5-回跳配置预检) · [H5 联调](https://github.com/horacejett/olume-mobile/blob/417287e7d5d613094930f5f9c61d5e6517cfe2f0/docs/HTTPS-H5-AUTH.md) |
+| L13 手机 | H5 0.1.9 + 云35通过真实 Chromium 隔离登录、合成设备目录和只读会话/消息、退出与旧端点阻断回归。阿里云私用 H5（运行包 0.1.10）通过真实浏览器登录和退出，可看到同账号实际试用桌面在线。H5 0.1.11 通过合成桌面的纯文字发送、接收和历史刷新。产物在新机私有暂存，默认只读。正式 H5 回跳与独立反代已有复跑证据，DNS、证书及真实端到端收发待验。文件、审批、停止、完整远控和企业 IM 内嵌仍各自推进。原生安装、系统回调和推送另验。 [回跳与反代](https://github.com/horacejett/olume-next/blob/43b8fe851714137017ca1ff46e9c2845cef2f9cc/docs/cloud35-domestic-canary-2026-11-15.md#正式-h5-回跳配置预检) · [H5 联调](https://github.com/horacejett/olume-mobile/blob/ffc65ba3642939aa339ec1bc2313a795bc96b5e6/docs/HTTPS-H5-AUTH.md#会话纯文字发送) |
 
 真实依赖只卡对应任务：新机系统安装需可用管理员控制台；正式发行需要签名/公证及新版下载源；模型联调需要授权测试账号和明确额度；真实 Electron、安装和双机操作沿既有授权边界。在此之前继续做受影响包 typecheck、源码/合成测试、跨版本恢复、配置预检及发布准备。上线切换仅限新服务和新版发行源，旧站 DNS、旧库、旧额度、旧更新源及在用 IM 继续隔离。
 

@@ -6,14 +6,16 @@
 
 ## 1. 接手先看这几件事
 
-**最新实机试用**。阿里云私有云35与 H5 已经运行。指定国内账号实测旧站验证、独立登录和续期，DeepSeek Flash 返回 SSE 正文并完成，10 token，试验令牌已清除。私有 macOS arm64 ZIP 解包后完成登录和工作台启动，后续候选的固定证书中继上线，同账号 H5 浏览器实际看到这台 Mac。试用需现有 SSH 转发和专用 TLS，现网仍运行云26。手机写入、审批、文件和完整远控分开推进。 [私有试用执行单](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-alicloud-private-pilot-2026-11-15.md)
+**最新实机试用**。阿里云私有云35与 H5 已经运行。指定国内账号实测旧站验证、独立登录和续期，DeepSeek Flash 返回 SSE 正文并完成，10 token，试验令牌已清除。私有 macOS arm64 ZIP 解包后完成登录和工作台启动，后续候选的固定证书中继上线，同账号 H5 浏览器实际看到这台 Mac。试用需现有 SSH 转发和专用 TLS，现网仍运行云26。手机纯文字发送已有合成闭环，审批、文件和完整远控分开推进。 [私有试用执行单](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-alicloud-private-pilot-2026-11-15.md)
 
 1. 当前交付目标为可正式发布的下一代 OLUME，包含桌面、自有云及手机 H5。沿用成熟能力和正式上游可复用实现，保留 OLUME 品牌、旧版重要功能与安全迁移路线。私有试用证据服务于正式验收。 [正式发布验收](FORMAL-RELEASE-ACCEPTANCE.md)
 2. **旧版仍服务真实用户。** 默认工作区 `OLume开发` 是旧仓，只读参照。所有命令显式指定新客户端、云服务或专项工作树。
 3. 客户端根 **0.0.54 / desktop 0.0.37** 已产出国内 macOS arm64 本地 ad-hoc 测试 ZIP，静态核验身份、签名、随包内核与实际端点配置通过。新增 Forge 产物门禁，修复迁移校验基线和登录支持旧地址，已用实际 .app 验证新门禁。正式签名前新增双区配置和实际 ASAR 端点验证，现有国内包缺官方模型网关，国际源配置缺六项必需服务。正式签名、公证、安装、出站流量与跨平台 CI 继续放行。 [打包记录](iterations/desktop-cn-package-2026-11-15.md)
 4. 线上 `c.olume.cn` 仍为云 `0.1.26-aadb8983c`。新机已入库云 **0.1.35 `2c09bc44d`**，macOS/Ubuntu 各验证 26→35 隔离直升、36 类烟测及冷恢复，云35对应的国内放行预检与市场/技能审核材料已在新机复验。真实 Chromium 捕获并修复云34拦截桌面回环和 H5 回跳的缺陷；两条都在云35复验，桌面回环收到授权码并兑换成功。在既有独立云33试验中，真实国内、国际 New API 账号都验过独立登录、模型绑定、DeepSeek Flash 推理和用量。 [云35候选及执行单](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-domestic-canary-2026-11-15.md) · [双区实测](https://github.com/horacejett/olume-next/blob/a80cbbc6e478a2bcf54f0300479d7edfc9dfebe0/docs/global-live-account-model-2026-11-15.md)
    H5 正式候选 `h5.olume.cn` 的独立 nginx 站点及云35回跳开关已暂存和隔离验证。公开 DNS、证书和入口仍待启用。 [精确回跳与回退](https://github.com/horacejett/olume-next/blob/43b8fe851714137017ca1ff46e9c2845cef2f9cc/docs/cloud35-domestic-canary-2026-11-15.md#正式-h5-回跳配置预检)
-5. 移动 H5 **0.1.9 `417287e7d`** 已构建正式模式产物并暂存新机。与固定云35用 Chromium、合成账号和合成桌面实测错密后重试、登录回跳、在线设备、打开桌面会话及读取消息、退出撤权；这些路径的浏览器网络只有两个隔离 OLUME 域。已关闭登录后探测上游端点和误挂载原生文件 WebView。先部署单独受限的 HTTPS H5 复验真实账号和设备，再按权限逐项验任务写入、审批、文件、完整远控和企业 IM 内嵌；原生包仍暂缓。 [H5 运行与验证](https://github.com/horacejett/olume-mobile/blob/417287e7d5d613094930f5f9c61d5e6517cfe2f0/docs/HTTPS-H5-AUTH.md)
+5. 移动 H5 **0.1.11 `ffc65ba3`** 保留 Expo 原会话入口及自有中继，增加向授权桌面会话发送纯文字。移动仓类型、12 项测试、Chromium 和真实回环中继合成闭环通过，写入默认关闭。运行包和 125 文件 Web 资产已在阿里云私有暂存并回环核查。正式入口、实际手机、真实桌面写入、文件、审批和完整远控待验。 [0.1.11 验证](https://github.com/horacejett/olume-mobile/blob/ffc65ba3642939aa339ec1bc2313a795bc96b5e6/docs/HTTPS-H5-AUTH.md#会话纯文字发送) · [暂存](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-domestic-canary-2026-11-15.md#移动-h5-011-候选暂存)
+
+   此前 H5 **0.1.9 `417287e7d`** 已构建正式模式产物并暂存新机。与固定云35用 Chromium、合成账号和合成桌面实测错密后重试、登录回跳、在线设备、打开桌面会话及读取消息、退出撤权；这些路径的浏览器网络只有两个隔离 OLUME 域。已关闭登录后探测上游端点和误挂载原生文件 WebView。先部署单独受限的 HTTPS H5 复验真实账号和设备，再按权限逐项验任务写入、审批、文件、完整远控和企业 IM 内嵌；原生包仍暂缓。 [H5 运行与验证](https://github.com/horacejett/olume-mobile/blob/417287e7d5d613094930f5f9c61d5e6517cfe2f0/docs/HTTPS-H5-AUTH.md)
 6. 11-10 本轮从现有独立工作树启动三个同模型专项，分别负责账户恢复码、桌面交付和模型网关，均已完成本轮交付。下文历史 A/B/C/D 表仅供定位旧成果，夜间批次看最后一节，首发进展看上线清单。
 7. 2026-11-15 维护者重申以「桌面安装包与手机 H5 可用且不依赖 Cindy 云」作为交付目标，常规技术步骤持续推进，主动报告是否达到正式交付条件。实际切流或涉及旧服务的操作继续按既定影响和回退边界执行。 [完整交付验收](LAUNCH-BACKLOG.md#完整交付的验收结论)
 8. **当前上线开发队列**见 [上线开发清单](LAUNCH-BACKLOG.md)。验收按正式产品范围执行，覆盖真实用户入驻、正式桌面与 H5、签名下载、支持及回退。队列含云升级、账户/模型、双机与双账户协作、旧数据、品牌、发行和运维，按任务编号更新证据。
