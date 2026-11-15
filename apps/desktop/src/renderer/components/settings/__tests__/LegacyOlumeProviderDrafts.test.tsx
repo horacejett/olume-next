@@ -124,3 +124,43 @@ it('已打开编辑器在 A→B→A 后不能把旧表单写入当前账号', as
   expect(mocks.create).not.toHaveBeenCalled();
   expect(mocks.update).not.toHaveBeenCalled();
 });
+
+it('提供独立 Images 草稿时，现有连接编辑器保存 Images 协议，且不会读取旧密钥', async () => {
+  render(
+    <LegacyOlumeProviderDrafts
+      api={api(async () => ({
+        ok: true,
+        providerConfig: {
+          id: 'legacy-images',
+          name: 'Migrated Images',
+          runtimes: {
+            pi: {
+              baseUrl: 'https://example.invalid/v1',
+              wireProtocol: 'openai-chat',
+              imageApi: 'openai-images',
+              models: [
+                {
+                  id: 'gpt-image-fixture',
+                  name: 'Image Fixture',
+                  mode: 'image_generation',
+                  defaultEnabled: false,
+                },
+              ],
+            },
+          },
+        },
+      }))}
+    />,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'providers.configure' }));
+  await screen.findByDisplayValue('Migrated Images');
+  fireEvent.click(screen.getByRole('button', { name: 'settings.providers.custom.save' }));
+  await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce());
+  expect(mocks.create.mock.calls[0][0].runtimes.pi).toMatchObject({
+    imageApi: 'openai-images',
+    models: [{ id: 'gpt-image-fixture', mode: 'image_generation', defaultEnabled: false }],
+  });
+  expect(mocks.create.mock.calls[0][1]).toEqual({});
+  expect(mocks.read).not.toHaveBeenCalled();
+  expect(mocks.probe).not.toHaveBeenCalled();
+});

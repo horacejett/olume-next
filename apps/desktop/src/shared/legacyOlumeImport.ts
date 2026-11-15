@@ -252,10 +252,19 @@ export interface LegacyProviderCandidate {
   name?: string;
   protocol?: ProviderWireProtocol;
   baseUrl?: string;
-  models: { id: string; name: string; wasEnabled: boolean }[];
+  sourceVersion?: 1 | 2 | 3;
+  drawingSource?: 'openai' | 'google' | 'olume';
+  wasDrawingDefault?: boolean;
+  models: {
+    id: string;
+    name: string;
+    wasEnabled: boolean;
+    supportsImageInput?: boolean;
+    destination?: 'conversation' | 'images' | 'manual';
+  }[];
   eligible: boolean;
   reasons: LegacyProviderIssue[];
-  omitted: ('credentials' | 'activation' | 'modelMetadata' | 'extraFields')[];
+  omitted: ('credentials' | 'activation' | 'modelMetadata' | 'extraFields' | 'drawing')[];
   config?: CustomProviderConfig;
 }
 export type LegacyProviderIssue =
@@ -267,6 +276,8 @@ export type LegacyProviderIssue =
   | 'protocol'
   | 'url'
   | 'authReview'
+  | 'drawingReview'
+  | 'drawingEncrypted'
   | 'limit';
 export interface LegacyProviderDraft {
   id: string;

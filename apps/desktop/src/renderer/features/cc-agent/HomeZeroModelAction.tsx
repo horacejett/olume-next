@@ -6,6 +6,10 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { useSignInToCindy } from '@/hooks/useSignInToCindy';
 
+const legacyImportRoute = '/settings?tab=import&source=legacy-olume';
+const secondaryActionClassName =
+  'inline-flex items-center gap-0.5 rounded-lg px-2 py-1 text-12 font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]';
+
 /** 首页零模型单行动卡:未登录走 states.html B,已登录无来源走开通官方服务。 */
 export function HomeZeroModelAction({
   authMode,
@@ -17,6 +21,7 @@ export function HomeZeroModelAction({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const signInToCindy = useSignInToCindy();
+  const signInForImport = useSignInToCindy(legacyImportRoute);
   const cloud = authMode === 'cloud';
 
   return (
@@ -53,15 +58,28 @@ export function HomeZeroModelAction({
           {t(cloud ? 'onboarding.homeZeroModel.cloudCta' : 'onboarding.homeZeroModel.cta')}
         </Button>
       </div>
-      <button
-        type="button"
-        data-testid="home-zero-model-own-api"
-        onClick={() => navigate('/settings?tab=providers&wizard=1')}
-        className="mt-2 ml-2 inline-flex items-center gap-0.5 rounded-lg px-2 py-1 text-12 font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-      >
-        {t('onboarding.homeZeroModel.ownApi')}
-        <ChevronRight size={13} strokeWidth={2} />
-      </button>
+      <div className="mt-2 ml-2 flex flex-wrap gap-2">
+        <button
+          type="button"
+          data-testid="home-zero-model-own-api"
+          onClick={() => navigate('/settings?tab=providers&wizard=1')}
+          className={secondaryActionClassName}
+        >
+          {t('onboarding.homeZeroModel.ownApi')}
+          <ChevronRight size={13} strokeWidth={2} />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (authMode === 'signed-out') void signInForImport();
+            else navigate(legacyImportRoute);
+          }}
+          className={secondaryActionClassName}
+        >
+          {t('legacyOlumeImport:title')}
+          <ChevronRight size={13} strokeWidth={2} />
+        </button>
+      </div>
     </div>
   );
 }

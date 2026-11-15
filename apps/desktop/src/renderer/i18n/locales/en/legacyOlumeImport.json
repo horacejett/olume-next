@@ -76,6 +76,9 @@
     "compatible": "Can be saved as a draft · Pi protocol requires review",
     "blocked": "Requires manual setup",
     "models": "Models ({{count}})",
+    "sourceVersion": "Old channel format v{{version}}",
+    "imageInputOn": "Image input supported",
+    "imageInputOff": "Image input disabled",
     "wasOn": "Previously on",
     "wasOff": "Previously off",
     "omitted": "Not carried over",
@@ -86,8 +89,21 @@
     "name": "Draft name",
     "saveName": "Save name",
     "undoHint": "Undo only affects an unchanged draft. Renamed drafts and connections saved through settings are preserved. Models start hidden; enable them later in model settings.",
+    "drawing": {
+      "olume": "Official OLUME image generation",
+      "wasDefault": "Previous default image provider",
+      "openai": "Old OpenAI image connection",
+      "google": "Old Google image connection"
+    },
+    "destination": {
+      "conversation": "Conversation model",
+      "images": "Image generation model",
+      "manual": "Manual setup"
+    },
     "reasons": {
-      "version": "Only channels v3 is supported.",
+      "drawingReview": "Review the image protocol, provider, or URL in the new app.",
+      "drawingEncrypted": "The old app encrypted the image URL or model. View it in the old app and re-enter it here.",
+      "version": "Supported old channel formats are v1, v2, and v3.",
       "invalid": "Some required fields are invalid.",
       "duplicate": "Duplicate channel or model identity.",
       "managed": "Managed or non-personal channels are excluded.",
@@ -98,6 +114,7 @@
       "limit": "The model list exceeds the import limit."
     },
     "fields": {
+      "drawing": "Image routing or models",
       "credentials": "Credentials / headers / environment",
       "activation": "Activation / billing",
       "modelMetadata": "Model capabilities and overrides",

@@ -119,7 +119,10 @@ export function LegacyOlumeProviderDrafts({
                   />
                   <div className="min-w-0 flex-1 space-y-1">
                     <p className="text-13 font-medium break-words">
-                      {item.name || t('providers.unnamed', { number: index + 1 })}
+                      {item.name ||
+                        (item.drawingSource
+                          ? t(`providers.drawing.${item.drawingSource}`)
+                          : t('providers.unnamed', { number: index + 1 }))}
                     </p>
                     <p className={`${SETTINGS_ROW_HINT_CLASS} break-all`}>
                       {item.protocol} {item.baseUrl}
@@ -127,6 +130,14 @@ export function LegacyOlumeProviderDrafts({
                     <p className={SETTINGS_ROW_HINT_CLASS}>
                       {item.eligible ? t('providers.compatible') : t('providers.blocked')}
                     </p>
+                    {item.wasDrawingDefault && (
+                      <p className={SETTINGS_ROW_HINT_CLASS}>{t('providers.drawing.wasDefault')}</p>
+                    )}
+                    {item.sourceVersion && (
+                      <p className={SETTINGS_ROW_HINT_CLASS}>
+                        {t('providers.sourceVersion', { version: item.sourceVersion })}
+                      </p>
+                    )}
                     {item.reasons.map((reason) => (
                       <p key={reason} className={SETTINGS_ROW_HINT_CLASS}>
                         {t(`providers.reasons.${reason}`)}
@@ -141,6 +152,10 @@ export function LegacyOlumeProviderDrafts({
                           <li key={i} className="break-all">
                             {model.name} · {model.id} ·{' '}
                             {t(model.wasEnabled ? 'providers.wasOn' : 'providers.wasOff')}
+                            {model.destination &&
+                              ` · ${t(`providers.destination.${model.destination}`)}`}
+                            {model.supportsImageInput !== undefined &&
+                              ` · ${t(model.supportsImageInput ? 'providers.imageInputOn' : 'providers.imageInputOff')}`}
                           </li>
                         ))}
                       </ul>

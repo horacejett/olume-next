@@ -76,6 +76,9 @@
     "compatible": "可儲存為草稿 · Pi 協定仍需核對",
     "blocked": "需要手動設定",
     "models": "模型（{{count}}）",
+    "sourceVersion": "舊通道設定 v{{version}}",
+    "imageInputOn": "支援圖片輸入",
+    "imageInputOff": "停用圖片輸入",
     "wasOn": "原來已啟用",
     "wasOff": "原來未啟用",
     "omitted": "未保留",
@@ -86,8 +89,21 @@
     "name": "草稿名稱",
     "saveName": "儲存名稱",
     "undoHint": "復原只影響未修改的草稿；重新命名的草稿和在設定中儲存的連線都會保留。模型起初隱藏，之後在模型設定中手動啟用。",
+    "drawing": {
+      "olume": "OLUME 官方繪圖",
+      "wasDefault": "舊版預設繪圖來源",
+      "openai": "舊 OpenAI 繪圖連線",
+      "google": "舊 Google 繪圖連線"
+    },
+    "destination": {
+      "conversation": "對話模型",
+      "images": "繪圖模型",
+      "manual": "手動設定"
+    },
     "reasons": {
-      "version": "僅支援 channels v3。",
+      "drawingReview": "請在新版手動核對繪圖協定、來源或位址。",
+      "drawingEncrypted": "舊版已加密繪圖位址或模型，請在舊版介面查看並在新版重新填寫。",
+      "version": "支援的舊通道格式為 v1、v2 和 v3。",
       "invalid": "部分必要欄位無效。",
       "duplicate": "渠道或模型識別碼重複。",
       "managed": "不匯入託管或非個人渠道。",
@@ -98,6 +114,7 @@
       "limit": "模型清單超過匯入上限。"
     },
     "fields": {
+      "drawing": "繪圖路由或模型",
       "credentials": "憑證 / 標頭 / 環境變數",
       "activation": "啟用狀態 / 計費",
       "modelMetadata": "模型能力與覆寫項",

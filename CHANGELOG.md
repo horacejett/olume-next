@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 0.0.55 · 下一代 OLUME 旧模型与绘画配置迁移（2026-11-15）
+
+- 桌面 0.0.38 增加首页旧版导入入口。选择副本后，自动预检个人渠道 v1–v3、绘画来源和图片输入覆盖。明确的兼容 OpenAI Images 配置可另作生图草稿；加密字段不解密，旧官方服务重新绑定。 [映射与迁移路径](docs/olume/LEGACY-MODEL-AND-DRAWING-MIGRATION.md)
+- 新增 [正式发布需要提供的输入](docs/olume/RELEASE-OWNER-INPUTS.md)，明确维护窗口、受限权限、H5 DNS、Apple 公证和正式发行范围。
+
 ## 2026-11-15 · 下一代 OLUME 正式包端点校验
 
 - macOS 正式打包在签名前核对源码和实际安装候选中的 OLUME 核心服务地址、地区、应用身份和备用发现入口。国内、国际缺配置和试用包误入正式流程时停止。打包进度和元数据错误文案统一为 OLUME。修复 macOS 符号路径的命令入口、Windows ADB 的 CDN 测试假设，刷新设计台账。完整打包检查集合 602 项通过。 [打包记录](docs/olume/iterations/desktop-cn-package-2026-11-15.md)

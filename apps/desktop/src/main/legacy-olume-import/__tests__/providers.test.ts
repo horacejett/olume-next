@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { buildUserProvider } from '@cindy/model-providers';
 import { LegacyImportController } from '../controller.js';
 import type { ImportScope } from '../jobs.js';
 import { ImportFailure } from '../errors.js';
@@ -170,7 +171,7 @@ it('陌生字段和能力仅报告固定类别；私网端点可保留且模型�
   expect(item.config?.runtimes.pi).toEqual({
     baseUrl: 'http://192.168.20.3:8080/v1',
     wireProtocol: 'openai-chat',
-    models: [{ id: 'fixture', name: 'Fixture', defaultEnabled: false }],
+    models: [{ id: 'fixture', name: 'Fixture', defaultEnabled: false, supportsImageInput: true }],
   });
   const draft = await save();
   expect(JSON.stringify(draft)).not.toContain('INVALID_SYNTHETIC');
@@ -288,7 +289,7 @@ it('另一窗口、取消后的选择和 renderer 提供的路径都不能触发
     await controller.handle(1, { action: 'import-provider', token, key: 'provider:1' }),
   ).toEqual({ ok: false, code: 'PREVIEW_EXPIRED' });
 });
-it('重复 ID、旧版本、托管、OAuth 和未知协议明确阻止转换', async () => {
+it('重复 ID、未知格式、托管、OAuth 和未知协议明确阻止转换', async () => {
   write([
     channel(),
     channel(),
@@ -305,8 +306,8 @@ it('重复 ID、旧版本、托管、OAuth 和未知协议明确阻止转换', a
     'oauth',
     'protocol',
   ]);
-  write([channel()], 2);
-  expect((await scan()).providers[0].reasons).toContain('version');
+  write([channel()], 4);
+  expect((await scan()).providers).toEqual([]);
 });
 it('复用原子文件备份恢复；无法核验的用户文件不回写、不透传', async () => {
   await scan();
@@ -374,4 +375,194 @@ it('无效草稿 ID 在创建锁文件前拒绝，不能把路径传给特权宿
       await controller.handle(1, { action: 'open-provider', id, revision: 'fixture' }),
     ).toEqual({ ok: false, code: 'INVALID_REQUEST' });
   }
+});
+
+it('v1 只转换旧默认渠道名称，v2 只改官方旧千问地址且不写回备份', async () => {
+  const file = path.join(source, 'channels.json');
+  write(
+    [
+      channel('volc', { provider: 'ark-coding-plan', name: '火山方舟 Coding Plan' }),
+      channel('doubao', { provider: 'doubao', name: '豆包' }),
+      channel('renamed', { provider: 'doubao', name: '公司模型' }),
+    ],
+    1,
+  );
+  const first = await scan();
+  expect(
+    first.providers.map(({ name, sourceVersion, eligible }) => ({ name, sourceVersion, eligible })),
+  ).toEqual([
+    { name: '火山方舟 Agent Plan', sourceVersion: 1, eligible: true },
+    { name: '火山方舟 Coding Plan', sourceVersion: 1, eligible: true },
+    { name: '公司模型', sourceVersion: 1, eligible: true },
+  ]);
+  write(
+    [
+      channel('qwen', {
+        provider: 'qwen-anthropic',
+        baseUrl: 'https://dashscope.aliyuncs.com/apps/anthropic/',
+      }),
+      channel('proxy', {
+        provider: 'qwen-anthropic',
+        baseUrl: 'https://proxy.example.invalid/anthropic',
+      }),
+    ],
+    2,
+  );
+  const bytes = fs.readFileSync(file, 'utf8');
+  expect((await scan()).providers).toMatchObject([
+    {
+      sourceVersion: 2,
+      protocol: 'openai-chat',
+      baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      eligible: true,
+    },
+    {
+      sourceVersion: 2,
+      protocol: 'anthropic-messages',
+      baseUrl: 'https://proxy.example.invalid/anthropic',
+      eligible: true,
+    },
+  ]);
+  await save();
+  expect(fs.readFileSync(file, 'utf8')).toBe(bytes);
+});
+
+it('只转换明确的图片输入支持和禁用，auto/缺省交给新版模型默认值', async () => {
+  write([
+    channel('vision', {
+      models: ['supported', 'unsupported', 'auto', undefined].map((imageInputMode, i) => ({
+        id: `model-${i}`,
+        name: `Model ${i}`,
+        enabled: true,
+        imageInputMode,
+      })),
+    }),
+  ]);
+  await scan();
+  const { candidate } = await save();
+  const models = candidate.config?.runtimes.pi?.models ?? [];
+  expect(models.map((model) => model.supportsImageInput)).toEqual([
+    true,
+    false,
+    undefined,
+    undefined,
+  ]);
+  expect(models.every((model) => model.defaultEnabled === false)).toBe(true);
+  expect(candidate.omitted).not.toContain('modelMetadata');
+});
+
+it('明确的 OpenAI 生图模型进入独立 Images 列表，Google 和仅按名字推测的模型不进入会话候选', async () => {
+  write([
+    channel('mixed', {
+      models: [
+        { id: 'llm', name: 'Conversation', enabled: true },
+        {
+          id: 'gpt-image-fixture',
+          name: 'Drawing',
+          enabled: true,
+          imageGenerationProtocol: 'openai-images',
+        },
+        {
+          id: 'gemini-image',
+          name: 'Google',
+          enabled: true,
+          imageGenerationProtocol: 'google-generate-content',
+        },
+        { id: 'flux-fixture', name: 'Unverified', enabled: false },
+      ],
+    }),
+  ]);
+  const preview = await scan();
+  expect(preview.providers[0].models.map((model) => model.destination)).toEqual([
+    'conversation',
+    'images',
+    'manual',
+    'manual',
+  ]);
+  const { candidate } = await save();
+  const config = candidate.config!;
+  expect(config.runtimes.pi?.imageApi).toBe('openai-images');
+  expect(config.runtimes.pi?.models).toMatchObject([
+    { id: 'llm', defaultEnabled: false },
+    { id: 'gpt-image-fixture', mode: 'image_generation', defaultEnabled: false },
+  ]);
+  const provider = buildUserProvider(config);
+  expect(provider?.imageModels).toMatchObject([{ id: 'gpt-image-fixture', sourceAgent: 'pi' }]);
+});
+
+it('旧绘画明文槽可单独预填，并拒绝读取加密字段、保存秘密或忽略备份变更', async () => {
+  fs.unlinkSync(path.join(source, 'channels.json'));
+  const file = path.join(source, 'chat-tools.json');
+  const data = {
+    toolCredentials: {
+      'openai-image': {
+        apiKey: 'SYNTHETIC_SECRET_ONLY',
+        baseUrl: 'https://gateway.example.invalid/proxy/v1/images/generations',
+        model: 'gpt-image-fixture',
+      },
+      'nano-banana': {
+        model: 'olume-safe:v1:SYNTHETIC_CIPHERTEXT_ONLY',
+        baseUrl: 'https://google.example.invalid',
+      },
+    },
+  };
+  fs.writeFileSync(file, JSON.stringify(data));
+  const routes = path.join(source, 'capability-providers.json');
+  fs.writeFileSync(
+    routes,
+    JSON.stringify({
+      version: 3,
+      routes: { 'image-generation': { providerId: 'user:openai-image' } },
+    }),
+  );
+  const { providers } = await scan();
+  expect(providers).toMatchObject([
+    {
+      key: 'drawing:openai-image',
+      baseUrl: 'https://gateway.example.invalid/proxy/v1',
+      eligible: true,
+      wasDrawingDefault: true,
+    },
+    { key: 'drawing:nano-banana', eligible: false, reasons: ['drawingEncrypted'] },
+  ]);
+  expect(JSON.stringify(providers)).not.toMatch(/SYNTHETIC_(SECRET|CIPHERTEXT)|google.example/);
+  const report = await controller.handle(1, { action: 'export', token });
+  ok(report);
+  expect(exported).not.toMatch(/SYNTHETIC_|gateway.example|gpt-image-fixture/);
+  data.toolCredentials['openai-image'].model = 'gpt-image-other';
+  fs.writeFileSync(file, JSON.stringify(data));
+  expect(
+    await controller.handle(1, { action: 'import-provider', token, key: 'drawing:openai-image' }),
+  ).toEqual({ ok: false, code: 'SOURCE_CHANGED' });
+  await scan();
+  const draft = await save('drawing:openai-image');
+  expect(draft.candidate.config?.runtimes.pi?.models[0]).toMatchObject({
+    id: 'gpt-image-other',
+    mode: 'image_generation',
+  });
+  expect(fs.readFileSync(file, 'utf8')).toBe(JSON.stringify(data));
+});
+
+it('官方绘画旧默认可定位，重走对应地区目录，旧设备令牌不进入候选', async () => {
+  fs.writeFileSync(
+    path.join(source, 'capability-providers.json'),
+    JSON.stringify({
+      version: 3,
+      routes: {
+        'image-generation': {
+          providerId: 'olume:image-generation',
+          olumeModel: 'fixture-previous',
+          token: 'private-fixture-token',
+        },
+      },
+    }),
+  );
+  const { providers } = await scan();
+  expect(providers.find((item) => item.key === 'drawing:olume')).toMatchObject({
+    wasDrawingDefault: true,
+    eligible: false,
+    reasons: ['managed'],
+    models: [{ id: 'fixture-previous', destination: 'manual' }],
+  });
+  expect(JSON.stringify(providers)).not.toContain('private-fixture-token');
 });

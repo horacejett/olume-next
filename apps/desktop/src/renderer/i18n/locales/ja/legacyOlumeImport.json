@@ -76,6 +76,9 @@
     "compatible": "下書きとして保存可能 · Pi のプロトコルを要確認",
     "blocked": "手動設定が必要",
     "models": "モデル（{{count}}）",
+    "sourceVersion": "旧チャネル設定 v{{version}}",
+    "imageInputOn": "画像入力に対応",
+    "imageInputOff": "画像入力を無効化",
     "wasOn": "以前は有効",
     "wasOff": "以前は無効",
     "omitted": "引き継がない項目",
@@ -86,8 +89,21 @@
     "name": "下書き名",
     "saveName": "名前を保存",
     "undoHint": "取り消しは未変更の下書きだけに適用されます。名前を変更した下書きや設定で保存した接続は保持されます。モデルは初め非表示です。後でモデル設定から有効にしてください。",
+    "drawing": {
+      "olume": "OLUME 公式画像生成",
+      "wasDefault": "旧版の既定の画像生成接続",
+      "openai": "旧 OpenAI 画像生成接続",
+      "google": "旧 Google 画像生成接続"
+    },
+    "destination": {
+      "conversation": "会話モデル",
+      "images": "画像生成モデル",
+      "manual": "手動設定"
+    },
     "reasons": {
-      "version": "channels v3 のみ対応しています。",
+      "drawingReview": "画像生成の方式、接続先、URL を新版で確認してください。",
+      "drawingEncrypted": "旧版で画像生成 URL またはモデルが暗号化されています。旧版で確認し、新版に入力してください。",
+      "version": "旧チャネル形式 v1、v2、v3 に対応しています。",
       "invalid": "必須項目に不正な値があります。",
       "duplicate": "接続またはモデルの識別子が重複しています。",
       "managed": "管理対象や個人用以外の接続は対象外です。",
@@ -98,6 +114,7 @@
       "limit": "モデル一覧が取り込み上限を超えています。"
     },
     "fields": {
+      "drawing": "画像生成の接続先またはモデル",
       "credentials": "認証情報・ヘッダー・環境変数",
       "activation": "有効状態・課金",
       "modelMetadata": "モデル能力と上書き設定",
