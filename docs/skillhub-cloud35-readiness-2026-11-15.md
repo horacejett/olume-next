@@ -46,3 +46,7 @@
 云36隔离完整验收已完成。对暂存云36副本复核全部 150 个载荷，在本机回环临时库启动真实发行进程、创建合成账户并通过正常 PKCE 登录。固定 v0.1.121 原发布器、市场服务、共享下载器和安装器完成个人投稿。市场列表在待审时不显示，发行包自带 CLI 核对包文件和 SHA 后批准，条目进入公开列表，原安装器核验实际下载、文件字节、目录哈希及 registry 归属。撤下后目录移除条目、旧签名下载被拒，注销后原会话返回 401，进程、socket 和临时数据已清理。隔离验证没有提交任何正式市场内容，也没有运行正式签名应用。复现脚本和输出在本机云仓 `.codex-audit/skillhub-cloud36/`，复用 [固定桌面消费者构建](../services/skillhub-cloud/verify-consumer.ts)。
 
 按相同边界从锁定 `v0.1.136` Git 对象构建消费者后，第二次独立试验也通过了全部步骤。夹具在临时目录调用上游 `configureUserDataDir` 与 `configureAppDataDir`，沿用真正的 Skill 跨进程锁、下载器和 registry。语言与 Electron 环境用夹具注入，安装目标为临时目录。云36已在 `c.olume.cn` 激活，云、Nginx 和原 H5 都 active。复验线上 Nginx 仍是安装器预期的原配置，专用审核工具还未安装。
+
+## 正式审核、上传及首批目录已启用
+
+管理员按固定材料完成六项审核规则及精确上传路由安装，Alibaba Cloud Assistant 执行单 `t-sz07376nib2s0zk` 退出 0。现网 Nginx 摘要与表中候选相同，受限 `pending` 和 `pending-visibility` 实际可用。已完成私有发布、审核、安装与撤下验收，以及十项真实技能公开发布与两套独立配置安装。 [条目、许可和正式 ZIP 摘要](skillhub-v136-initial-catalog-2026-11-15.md#国内正式发布回执)
