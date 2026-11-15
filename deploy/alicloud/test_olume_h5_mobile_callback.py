@@ -16,6 +16,13 @@ base = runpy.run_path(str(DIRECTORY / 'apply-cloud35-domestic-config.py'))
 
 
 class MobileCallbackTest(unittest.TestCase):
+    def test_mobile_home_checks_the_html_representation(self):
+        def command(*args):
+            html = args[-3:] == ('-H', 'Accept: text/html', 'https://m.olume.cn/')
+            return SimpleNamespace(returncode=0 if html else 22, stdout=b'<title>OLUME</title>' if html else b'')
+
+        mobile['check_mobile_home']({**base, 'cmd': command})
+
     def test_enable_disable_and_failed_proof_restore(self):
         for enabled, fail in [(True, False), (False, False), (True, True)]:
             with self.subTest(enabled=enabled, fail=fail), tempfile.TemporaryDirectory() as scratch:

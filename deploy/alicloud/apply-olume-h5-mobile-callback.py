@@ -60,6 +60,13 @@ def check_public(enabled):
     raise RuntimeError('PUBLIC_CALLBACK_TRANSITION_FAILED')
 
 
+def check_mobile_home(base):
+    result = base['cmd']('/usr/bin/curl', '-fsS', '--max-time', '8',
+                         '-H', 'Accept: text/html', 'https://m.olume.cn/')
+    base['require'](result.returncode == 0 and b'OLUME' in result.stdout,
+                    'MOBILE_H5_HTTPS_NOT_READY')
+
+
 def main():
     os.umask(0o077)
     if os.geteuid() != 0 or sys.argv[1:] not in (['enable'], ['disable']):
@@ -95,8 +102,7 @@ def apply(base, enabled):
         new = base['set_fields'](old.decode(), {KEY: MOBILE if enabled else None}).encode()
         base['check_tls_and_health'](h5=True)
         if enabled:
-            with urlopen('https://m.olume.cn/', timeout=4) as page:
-                require(page.status == 200 and b'OLUME' in page.read(16384), 'MOBILE_H5_HTTPS_NOT_READY')
+            check_mobile_home(base)
         check_public(enabled if old == new else not enabled)
         if old == new:
             print(json.dumps({'status': 'unchanged', 'mobileCallbackEnabled': enabled}))
