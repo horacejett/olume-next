@@ -39,6 +39,8 @@ node deploy/alicloud/check-domestic-gateway-transition.mjs --h5-callback \
 
 macOS 与阿里云 Ubuntu（Node 22.22.3）均通过 6 项定向测试和同一固定发布的 9 项命令行验证。云35可开启和关闭回跳，缺少离线状态、混改网关、使用云33均按预期阻断。合成 `state.enc` 字节保持，SSH 复验线上仍为云26且云服务和 TURN 均 active。Ubuntu 暂存 `/home/olume-admin/cloud35-h5-verify.yHiwBd`，工具 SHA-256 `c9ae5f6890b71d2f4ba5791e87572d36f6923bc3a2bf2fd3703e9702a188336f`。全云工作区 `pnpm typecheck` 通过。公开 DNS、TLS、H5 入口和线上配置应用待单独放行。
 
+H5 独立站点候选 [nginx-h5-cloud.conf](../deploy/alicloud/nginx-h5-cloud.conf) 使用 `h5.olume.cn`、独立证书和回环端口 4180。H5 服务设置 `OLUME_H5_ORIGIN=https://h5.olume.cn`、`OLUME_H5_AUTH_ORIGIN=https://c.olume.cn`、`OLUME_H5_AUTH_LOOPBACK_URL=http://127.0.0.1:8787`，并使用固定浏览器资产和服务包。证书签发前只挂载该域的 HTTP 验证路径。证书和回环 H5 就绪后独立加入 TLS 站点，测试 `nginx -t` 后才 reload；回退只撤下 H5 站点并恢复已有站点集合。站点不记录授权码查询串，固定转发 Host 和 HTTPS，并由 H5 服务继续校验精确 Origin。Ubuntu 用临时私有 Nginx 及测试证书验证 5 项请求，包括伪造代理头被覆盖、错误域拒绝、超限请求、HTTP 跳转及 ACME 文件；线上 Nginx 未安装该配置。暂存候选 SHA-256 `b0c36e9d1a20b3e05cf5be292f3bb58af91e289d4b5656dda505857ebe604ce2`。
+
 ## 国内放行顺序
 
 1. 将 H5 发布物部署至独立的 OLUME HTTPS 入口，配置精确 `/auth/callback`，先在限人环境复验。授权桌面使用实际产品入口验证会话和撤权。要求两个浏览器端仅出现预期的 OLUME 业务目的地。
