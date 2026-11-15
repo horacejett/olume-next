@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { desktopLogUploadBuildEnv } from '../shared/log-upload-build-env.mjs';
 
 import {
   PLATFORM_ARCHS,
@@ -139,6 +140,32 @@ test('parsePackageArgs: 版本化打包必须显式指定 region', () => {
     }).region,
     'cn',
   );
+});
+
+// 版本化桌面的构建入口必须显式选择关闭，才能在未配置自有云日志时产包。
+// 现有日志配置校验只测缺文件和非法值，未覆盖发布 CLI 选择后注入的实际产物环境。
+test('formal Desktop packaging requires an explicit cloud log upload opt-out', (t) => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-desktop-log-upload-'));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const configPath = path.join(temp, 'log-upload.json');
+  const args = ['--version', '0.0.39', '--region', 'cn'];
+  const host = { platform: 'darwin', arch: 'arm64' };
+  const buildEnv = (argv) => {
+    const { region, disableCloudLogUpload } = parsePackageArgs(argv, host);
+    return desktopLogUploadBuildEnv({ authRegion: region, configPath, disableCloudLogUpload });
+  };
+
+  assert.throws(() => buildEnv(args), /缺少日志上报配置/);
+  const explicitOff = [...args, '--disable-cloud-log-upload'];
+  assert.deepEqual(buildEnv(explicitOff), { XDT_LOG_UPLOAD_TARGET: '' });
+
+  fs.writeFileSync(configPath, JSON.stringify({
+    schemaVersion: 1,
+    cn: { project: 'olume-cn-project', logstore: 'olume-cn-client-log', slsRegion: 'cn-hangzhou' },
+    global: { project: 'olume-global-project', logstore: 'olume-global-client-log', slsRegion: 'ap-southeast-1' },
+  }));
+  assert.equal(JSON.parse(buildEnv(args).XDT_LOG_UPLOAD_TARGET).project, 'olume-cn-project');
+  assert.deepEqual(buildEnv(explicitOff), { XDT_LOG_UPLOAD_TARGET: '' });
 });
 
 test('parsePackageArgs: linux 显式 --arch 指向宿主架构时放行', () => {

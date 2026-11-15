@@ -78,6 +78,7 @@ export function parsePackageArgs(argv, defaults = {}) {
     platform: defaults.platform ?? process.platform,
     region: 'global',
     versionSpec: null,
+    disableCloudLogUpload: false,
     skipSmoke: false,
     allowUnsigned: false,
     noSign: false,
@@ -104,6 +105,7 @@ export function parsePackageArgs(argv, defaults = {}) {
         i++;
         break;
       case '--version': out.versionSpec = takeValue(a, i); i++; break;
+      case '--disable-cloud-log-upload': out.disableCloudLogUpload = true; break;
       case '--skip-smoke': out.skipSmoke = true; break;
       case '--allow-unsigned': out.allowUnsigned = true; break;
       // 主动跳过签名(即使签名配置在手)。外部签名命令依赖发布方自己的构建
@@ -111,7 +113,7 @@ export function parsePackageArgs(argv, defaults = {}) {
       // (放行"缺配置")语义互补。
       case '--no-sign': out.noSign = true; out.allowUnsigned = true; break;
       default:
-        throw new Error(`未知参数: ${a}(支持 --platform/--arch/--region/--version/--skip-smoke/--allow-unsigned/--no-sign)`);
+        throw new Error(`未知参数: ${a}(支持 --platform/--arch/--region/--version/--disable-cloud-log-upload/--skip-smoke/--allow-unsigned/--no-sign)`);
     }
   }
 

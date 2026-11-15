@@ -27,6 +27,7 @@
 //              仅存的 CDN 依赖,显式 x.y.z 则不再碰 CDN manifest。
 //              (agent 侧车二进制走缓存优先的 ensureBinary:已就位且版本
 //              匹配 pin 时跳过下载;首次打包仍需网络拉一次,之后可离线。)
+//   --disable-cloud-log-upload      不为本次桌面构建配置云端日志目标，保留本地日志。
 //   --skip-smoke                    跳过 packaged smoke test(调试用)
 //   --allow-unsigned                有版本打包放行无签名(win 缺 CINDY_WIN_SIGN_CMD /
 //                                   mac 缺公证凭据时降级 ad-hoc)
@@ -179,7 +180,7 @@ function cleanOutDir() {
   }
 }
 
-function runForgeMake({ platform, arch, region, version, versionless, noSign, webAuthnAppleTeamId }) {
+function runForgeMake({ platform, arch, region, version, logUploadBuildEnv, noSign, webAuthnAppleTeamId }) {
   console.log('==> Building remote bundles...');
   execSync('node scripts/build-remote-bundles.mjs', { cwd: DESKTOP_ROOT, stdio: 'inherit' });
 
@@ -189,15 +190,8 @@ function runForgeMake({ platform, arch, region, version, versionless, noSign, we
     NODE_ENV: 'production',
     // 烘焙面只含 region + 端点清单自举基址,按 region 二选一。
     ...desktopClientBuildEnv({ allowEnvOverride: false, authRegion: region }),
-    // 日志上报目标(SLS project/logstore/区域)。真值不进仓,读 config/log-upload.json
-    // (打包机由 cindy-build-scripts 的 sync-desktop-release-kit.sh 拷回)。
-    // 只烘焙**本区域那一个**目标 —— cn 包里物理上不含 global 的 logstore 地址。
-    // 发行(有版本)打包:缺失 / 非法一律抛错让打包失败(除 dev 外每个区域都是必填):这是
-    // 「必须被强制要求做出选择」那条约束从 typecheck 搬过来的落点,不要改成静默跳过。
-    // 版本无关 / 开源打包(versionless):配置文件是 gitignore 的、默认 checkout 里不存在,
-    // 允许缺失 ⇒ 注入空目标、功能整体关闭,拉仓即可打包(2026-08-04 review P1)。
-    // 注意 allowMissing 只放宽「文件缺失」;文件在但内容损坏两种模式都仍然硬失败。
-    ...desktopLogUploadBuildEnv({ authRegion: region, allowMissing: versionless }),
+    // 只烘焙当前区域的日志目标，明确关闭时也覆盖打包机继承的同名环境变量。
+    ...logUploadBuildEnv,
     // forge.config.ts 的 NSIS appId / AUMID 优先读这个(与 VITE_ 同源,双保险)。
     CINDY_AUTH_REGION: region,
     // forge.config.ts 注入 packagerConfig.appVersion;版本无关时为占位 0.0.0。
@@ -481,7 +475,7 @@ async function main() {
     console.error(`ERROR: ${err.message}`);
     process.exit(1);
   }
-  const { platform, archs, region, versionSpec, skipSmoke, allowUnsigned, noSign } = args;
+  const { platform, archs, region, versionSpec, disableCloudLogUpload, skipSmoke, allowUnsigned, noSign } = args;
   // ensureBinary 的 CDN fallback 按此 region 选择清单基址；必须早于二进制准备。
   process.env.CINDY_AUTH_REGION = region;
   // mac 签名身份按区域从 release-regions.json 注入(文件缺失时静默跳过,
@@ -499,6 +493,12 @@ async function main() {
   const { version, versionless } = await resolvePackageVersion(versionSpec, () =>
     fetchCdnBaselineVersion(platform === 'darwin' ? 'darwin-arm64' : `${platform}-${archs[0]}`, region),
   );
+  const logUploadBuildEnv = desktopLogUploadBuildEnv({
+    authRegion: region,
+    allowMissing: versionless,
+    disableCloudLogUpload,
+  });
+  if (disableCloudLogUpload) console.log('==> 本次桌面构建明确关闭云端日志上报，保留本地日志。');
   const wantsMacSigning = platform === 'darwin' && !versionless && !noSign;
   const macSigningIdentity = wantsMacSigning ? resolveMacNotarizationIdentity() : undefined;
   if (wantsMacSigning && !macSigningIdentity && !allowUnsigned) {
@@ -586,7 +586,7 @@ async function main() {
       arch,
       region,
       version,
-      versionless,
+      logUploadBuildEnv,
       noSign,
       webAuthnAppleTeamId: webAuthnProvisioningProfile ? macSigningIdentity?.teamId : undefined,
     });

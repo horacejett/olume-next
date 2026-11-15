@@ -13,7 +13,7 @@
  * `Record<CindyRegion, …>` 让"新增区域忘了做选择"直接编译失败（需求 §4.4「必须被强制要求
  * 做出选择」）。值搬进 JSON 后那条保证没了，必须由本模块的硬校验替代：**除 dev 外的每个
  * 区域都是必填**，缺失或非法一律抛错让打包失败。不要把这里改成"缺失就返回空、静默关闭"
- * ——那样一次漏配就是发版后才发现的观测能力真空。
+ * ——那样一次漏配就是发版后才发现的观测能力真空。桌面发行 CLI 可为单次构建显式关闭。
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -184,12 +184,16 @@ function assertRegionsIsolated(targets, file) {
  * 未配置。这样"cn 包误带 global 目标"这类错配在运行时也拦得住，而不是只靠打包脚本正确。
  *
  * `allowMissing`（版本无关 / 开源打包传 true）：配置文件缺失时注入空串而不是抛错，让功能整体
- * 关闭。发行(有版本)打包传 false（默认），缺失即硬失败。
+ * 关闭。发行(有版本)打包默认要求配置，只有桌面发行 CLI 显式选择关闭时才跳过。
  */
-export function desktopLogUploadBuildEnv({ authRegion, repoRoot, configPath, allowMissing = false } = {}) {
+export function desktopLogUploadBuildEnv({
+  authRegion, repoRoot, configPath, allowMissing = false, disableCloudLogUpload = false,
+} = {}) {
   const region = resolveClientBuildRegion(
     authRegion || process.env.CINDY_AUTH_REGION?.trim(),
   );
+  // 调用方显式关闭时不读取配置，确保不会把现有的日志目标烘焙进桌面包。
+  if (disableCloudLogUpload) return { [LOG_UPLOAD_TARGET_ENV]: '' };
   const targets = loadLogUploadTargets({ repoRoot, configPath, allowMissing });
   // targets === null 只在 allowMissing 且文件缺失时发生 ⇒ 无目标,功能整体关闭。
   const target = targets?.[region] ?? null;
