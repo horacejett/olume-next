@@ -46,4 +46,14 @@ printf '%s  %s\n' 9578a7e44c82d2cd9d03c8a784b5690c9bf0c003bf956e6853fd0974309a13
 
 `h5.olume.cn` 使用独立受信 HTTPS。公网浏览器请求首页返回 OLUME HTML 200，匿名会话查询返回 401。管理员在 19:41（北京时间）执行 `h5-on`，V5 预检通过，回跳由关闭切换为 `https://h5.olume.cn/auth/callback`。切换前已生成并校验冷备 `cold-20261115T114120Z-f9e20584c17743aca343486496111d19`。
 
-用原独立 OLUME 测试账号完成 `h5.olume.cn/auth/start`、正式账户授权、H5 HTTPS 回跳和服务端会话查询。H5 会话前缀为 `__Host-`，Cookie 具有 Secure、HttpOnly 和 SameSite=Lax。退出后再次查询会话返回 401。此轮范围覆盖公网 TLS、精确回跳、真实账户会话与退出。H5 写入维持默认只读，设备发现、真实桌面协作与物理手机仍需按各功能验收。 [H5 正式安装与回退](cloud35-domestic-canary-2026-11-15.md#正式-h5-回跳配置预检)
+用原独立 OLUME 测试账号完成 `h5.olume.cn/auth/start`、正式账户授权、H5 HTTPS 回跳和服务端会话查询。H5 会话前缀为 `__Host-`，Cookie 具有 Secure、HttpOnly 和 SameSite=Lax。退出后再次查询会话返回 401。此轮范围覆盖公网 TLS、精确回跳、真实账户会话与退出。 [H5 正式安装与回退](cloud35-domestic-canary-2026-11-15.md#正式-h5-回跳配置预检)
+
+## 公网 H5 读取和协作证据
+
+20:32（北京时间）复查云35、H5 0.1.11、TURN 和 Nginx 均 active。`c.olume.cn/healthz` 返回国内健康状态，匿名设备目录和 H5 会话返回 401，共享任务邀请页和带浏览器 `Accept` 的 H5 首页返回 200。正式 H5 unit 未启用 `OLUME_H5_TEXT_SEND`。
+
+使用一个获准的国内独立测试账号，临时建立两个桌面身份和一个 H5 浏览器身份。其中一个桌面身份运行合成只读设备，通过真正的 `c.olume.cn` WSS 接入。公网 H5 设备列表、开链、会话列表和消息读取都收到了本轮生成的合成回执。公网共享任务列表鉴权后返回 200，ICE 目录只给 OLUME 域名的 TURN 地址。H5 检查中，未知设备返回 404，跨源请求、任意写命令和受限文字路径返回 403。已移除本轮合成设备，并核验本轮 H5 与桌面会话退出后均返回 401。期间使用独立登录，无需访问旧 API 或现有桌面会话。
+
+本机隔离验证保持双独立账号。云仓 `pnpm typecheck` 通过。`pnpm exec vitest run services/runtime.test.ts --maxWorkers=2` 通过 20 项，包括协作邀请预览、成员接受、账户停用及重启后旧邀请失效。`pnpm exec vitest run services/device-link/shared-task/runtime.test.ts services/device-link/shared-task/integration.test.ts --maxWorkers=2` 通过 19 项，覆盖授权任务的 HTTP、WSS、双向通信和附件。移动仓启动 `pnpm pilot:serve --fixture-text-send` 后执行 `OLUME_PILOT_EXPECT_TEXT_SEND=1 pnpm pilot:check` 通过 2 项，覆盖账户隔离、合成桌面读取、明确授权的文字回执和回执丢失后不重发。公网验收脚本及配套合成设备位于云仓本机 `.codex-audit/cloud35-public/h5-readonly-live.py` 和 `h5-readonly-host.mjs`，仅经获准的专用测试账号执行。
+
+这轮还需补两个真实账户的公网协作邀请，以及实际安装包和物理手机上的连接、会话操作与真实任务交互。公网输出核对覆盖了 TURN 目录，本轮没有运行媒体数据中转。H5 写能力只在本机合成夹具运行，正式 H5 保持只读。
