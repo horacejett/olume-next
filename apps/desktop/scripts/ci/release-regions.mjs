@@ -243,6 +243,10 @@ export function applyMacSigningConfigToEnv(region, options = {}) {
   return true;
 }
 
+export function resolveMacNotaryProfile() {
+  return process.env.APPLE_NOTARY_KEYCHAIN_PROFILE?.trim() || process.env.OLUME_NOTARY_PROFILE?.trim();
+}
+
 /**
  * 把 region 的 macSigning 身份注入 APPLE_* env(仅补 env 缺失的键;留空的字段
  * 跳过——resolveAppleIdentity 无默认值,最终仍缺会在签名前抛错)。
@@ -260,7 +264,7 @@ function applyMacSigningEnv(macSigning) {
   // 决策之前,ad-hoc / versionless / --allow-unsigned 流程根本用不到密码,提前抛
   // 会拦住合法的无签名打包。fail closed 语义在真签名消费点兜底——有版本打包缺
   // APPLE_APP_PASSWORD 时由 finish/publish 侧闸门报错(声明即承诺,只是延后到用时)。
-  if (macSigning.appPasswordEnv && !process.env.APPLE_APP_PASSWORD?.trim()) {
+  if (macSigning.appPasswordEnv && !resolveMacNotaryProfile() && !process.env.APPLE_APP_PASSWORD?.trim()) {
     const value = process.env[macSigning.appPasswordEnv]?.trim();
     if (!value) {
       // 不把指针值写进日志(CodeQL 将 *PasswordEnv 相关取值视作敏感数据流);

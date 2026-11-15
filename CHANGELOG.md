@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 2026-11-15 · 下一代 OLUME 正式验收与 macOS 分发校验
+
+- 正式发布统一验收桌面、自有云与 H5。安装包内附 Pi 1.0.2 已在隔离环境完成一次真实 DeepSeek Flash SSE。记录正式云、安装包和手机路径各自实际通过的范围。 [正式验收记录](docs/olume/FORMAL-RELEASE-ACCEPTANCE.md)
+- macOS 正式打包支持 Apple 公证钥匙串 profile。最终 DMG 单独核验 Apple Accepted、公证票据、Gatekeeper 和只读挂载后的应用签名。当前仅验证发行流程与失败门禁。
+
 ## 2026-11-15 · 下一代 OLUME 国内试用实机联调
 
 - 私用桌面 arm64 ZIP 实际安装、完成浏览器登录、在工作台继续访问专用自有云。同账号 H5 在实测浏览器看到这台 Mac 在线。指定账号在私用云35成功调用 DeepSeek Flash。 [试用记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-alicloud-private-pilot-2026-11-15.md)

@@ -11,6 +11,8 @@ import {
   embedMacWebAuthnProvisioningProfile,
   macWebAuthnKeychainAccessGroup,
   notarizeMacApp,
+  notarizeMacDMG,
+  resolveMacNotarizationIdentity,
   parseCodesignTeamIdentifier,
   writeMacEntitlements,
 } from "../../apps/desktop/scripts/ci/lib.mjs";
@@ -261,6 +263,7 @@ test('notarizeMacApp: Accepted 后才删除 zip 并 staple', () => {
   assert.deepEqual(harness.execCommands, [
     `/usr/bin/ditto -c -k --keepParent "${APP_PATH}" "${ZIP_PATH}"`,
     `/usr/bin/xcrun stapler staple "${APP_PATH}"`,
+    `/usr/bin/xcrun stapler validate "${APP_PATH}"`,
   ]);
   assert.equal(harness.spawnCalls.length, 1);
   assert.deepEqual(harness.spawnCalls[0], {
@@ -344,7 +347,11 @@ test('notarizeMacApp: submit 命令失败时保留 zip 且输出脱敏诊断', (
 
   assert.throws(
     () => notarizeMacApp(APP_PATH, IDENTITY, harness.dependencies),
-    /notarytool submit 失败\(exit 1\);公证未通过/,
+    (error) => {
+      assert.match(error.message, /notarytool submit 失败\(exit 1\);公证未通过/);
+      assert.equal(error.notarytoolStderr, 'authentication rejected: ****');
+      return true;
+    },
   );
 
   assert.deepEqual(harness.deletedFiles, []);
@@ -433,4 +440,98 @@ test('notarizeMacApp: Invalid 的日志命令失败仍直接报告公证失败',
   assert.match(output, /log authentication failed: \*\*\*\*/);
   assert.doesNotMatch(output, new RegExp(IDENTITY.applePassword));
   harness.assertQueueDrained();
+});
+
+
+test('最终 DMG 走独立的钥匙串公证和只读挂载验证', () => {
+  const dmgPath = '/tmp/OLUME Installer.dmg';
+  const mountDirectory = '/tmp/olume-dmg-verification';
+  const profileIdentity = { ...IDENTITY, keychainProfile: 'olume-notary' };
+  const harness = createHarness([{
+    status: 0,
+    stdout: JSON.stringify({ id: 'dmg-submission', status: 'Accepted' }),
+  }]);
+  const actions = [];
+  notarizeMacDMG(dmgPath, 'OLUME.app', profileIdentity, {
+    ...harness.dependencies,
+    spawnCommand(command, args, options) {
+      actions.push(args[1]);
+      return harness.dependencies.spawnCommand(command, args, options);
+    },
+    execFile(command, args) {
+      actions.push([command, ...args]);
+    },
+    createMountDirectory: () => mountDirectory,
+    removeMountDirectory: (directory) => actions.push(directory),
+  });
+
+  const mountedApp = path.join(mountDirectory, 'OLUME.app');
+  assert.deepEqual(actions, [
+    ['/usr/bin/codesign', '--verify', '--strict', dmgPath],
+    'submit',
+    ['/usr/bin/xcrun', 'stapler', 'staple', dmgPath],
+    ['/usr/bin/xcrun', 'stapler', 'validate', dmgPath],
+    ['/usr/bin/codesign', '--verify', '--strict', dmgPath],
+    ['/usr/bin/spctl', '--assess', '--type', 'open', '--context', 'context:primary-signature', dmgPath],
+    ['/usr/bin/hdiutil', 'verify', dmgPath],
+    ['/usr/bin/hdiutil', 'attach', '-nobrowse', '-readonly', '-mountpoint', mountDirectory, dmgPath],
+    ['/usr/bin/codesign', '--verify', '--deep', '--strict', mountedApp],
+    ['/usr/bin/spctl', '--assess', '--type', 'execute', mountedApp],
+    ['/usr/bin/hdiutil', 'detach', mountDirectory],
+    mountDirectory,
+  ]);
+  assert.deepEqual(harness.spawnCalls[0].args, [
+    'notarytool', 'submit', dmgPath, '--keychain-profile', 'olume-notary', '--wait', '--output-format', 'json',
+  ]);
+  assert.doesNotMatch(harness.output.join('\n'), new RegExp(IDENTITY.applePassword));
+  harness.assertQueueDrained();
+});
+
+test('DMG 容器或内层 Gatekeeper 失败时阻断归档，挂载后仍卸载', () => {
+  const dmgPath = '/tmp/OLUME.dmg';
+  const mountDirectory = '/tmp/olume-dmg-verification';
+  const harness = createHarness([{
+    status: 0,
+    stdout: JSON.stringify({ id: 'dmg-submission', status: 'Accepted' }),
+  }]);
+  const cleanup = [];
+  assert.throws(() => notarizeMacDMG(dmgPath, 'OLUME.app', IDENTITY, {
+    ...harness.dependencies,
+    execFile(command, args) {
+      if (command === '/usr/bin/spctl' && args.includes('execute')) throw new Error('app denied');
+      if (command === '/usr/bin/hdiutil' && args[0] === 'detach') cleanup.push(args[1]);
+    },
+    createMountDirectory: () => mountDirectory,
+    removeMountDirectory: (directory) => cleanup.push(directory),
+  }), /app denied/);
+  assert.deepEqual(cleanup, [mountDirectory, mountDirectory]);
+  harness.assertQueueDrained();
+});
+
+test('钥匙串公证可以省略 Apple ID，但仍要求明确的签名身份与 Team ID', () => {
+  const values = {
+    APPLE_ID: '',
+    APPLE_TEAM_ID: IDENTITY.teamId,
+    APPLE_SIGN_IDENTITY: 'Developer ID Application: OLUME',
+    APPLE_NOTARY_KEYCHAIN_PROFILE: 'olume-notary',
+    OLUME_NOTARY_PROFILE: 'old-olume-notary',
+    APPLE_APP_PASSWORD: IDENTITY.applePassword,
+  };
+  const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, values);
+  try {
+    assert.deepEqual(resolveMacNotarizationIdentity(), {
+      appleId: '', teamId: IDENTITY.teamId, signIdentity: values.APPLE_SIGN_IDENTITY,
+      keychainProfile: 'olume-notary',
+    });
+    delete process.env.APPLE_NOTARY_KEYCHAIN_PROFILE;
+    assert.equal(resolveMacNotarizationIdentity().keychainProfile, 'old-olume-notary');
+    delete process.env.APPLE_TEAM_ID;
+    assert.throws(() => resolveMacNotarizationIdentity(), /身份缺失: APPLE_TEAM_ID/);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });

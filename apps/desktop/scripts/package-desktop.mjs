@@ -29,7 +29,7 @@
 //              匹配 pin 时跳过下载;首次打包仍需网络拉一次,之后可离线。)
 //   --skip-smoke                    跳过 packaged smoke test(调试用)
 //   --allow-unsigned                有版本打包放行无签名(win 缺 CINDY_WIN_SIGN_CMD /
-//                                   mac 缺 APPLE_APP_PASSWORD 时降级 ad-hoc)
+//                                   mac 缺公证凭据时降级 ad-hoc)
 //   --no-sign                       主动跳过签名(即使签名配置在手;隐含 --allow-unsigned)。
 //                                   外部签名命令依赖发布方自己的环境,不具备
 //                                   该环境的机器打版本无关包时用它
@@ -69,9 +69,10 @@ import {
   embedMacWebAuthnProvisioningProfile,
   readMacBundleIdentifier,
   adhocSignMacApp,
-  resolveAppleIdentity,
+  resolveMacNotarizationIdentity,
   signMacAppWithIdentity,
   notarizeMacApp,
+  notarizeMacDMG,
   createMacDMG,
 } from './ci/lib.mjs';
 import {
@@ -381,9 +382,6 @@ async function finishDarwin({
   baseName,
   appName,
   arch,
-  versionless,
-  allowUnsigned,
-  noSign,
   macSigningIdentity,
   webAuthnProvisioningProfile,
 }) {
@@ -398,19 +396,10 @@ async function finishDarwin({
   const helperEntitlementsPath = path.join(RELEASE_DIR, 'build-helper.entitlements');
   const mainEntitlementsPath = path.join(RELEASE_DIR, 'build-main.entitlements');
 
-  const applePassword = noSign ? undefined : process.env.APPLE_APP_PASSWORD;
-  const wantsRealSigning = !versionless && !noSign;
   let signingMode = 'adhoc';
-
-  if (wantsRealSigning && !applePassword && !allowUnsigned) {
-    console.error('ERROR: 有版本的 macOS 打包要求 APPLE_APP_PASSWORD(Developer ID 签名 + 公证)。');
-    console.error('       确要降级 ad-hoc 签名时加 --allow-unsigned(产物无法过 Gatekeeper 分发)。');
-    process.exit(1);
-  }
-
   const files = [];
-  if (wantsRealSigning && applePassword) {
-    const identity = macSigningIdentity ?? { ...resolveAppleIdentity(), applePassword };
+  if (macSigningIdentity) {
+    const identity = macSigningIdentity;
     const bundleId = readMacBundleIdentifier(appPath);
     const keychainAccessGroup = webAuthnProvisioningProfile
       ? macWebAuthnKeychainAccessGroup(identity.teamId, bundleId)
@@ -431,7 +420,6 @@ async function finishDarwin({
     signMacAppWithIdentity(appPath, helperEntitlementsPath, mainEntitlementsPath, identity, { keychainAccessGroup, arch });
     console.log('==> Notarizing...');
     notarizeMacApp(appPath, identity);
-    signingMode = 'developer-id+notarized';
     verifyMacBinaryArch(appName, arch);
 
     const dmgPath = path.join(artifactDir, `${baseName}-${arch}.dmg`);
@@ -440,6 +428,8 @@ async function finishDarwin({
     // 'Cindy Installer' / dev 'CindyDev Installer');版本号不进卷名,
     // 安装包文件名里已有。
     createMacDMG(appPath, dmgPath, `${appName} Installer`, identity);
+    notarizeMacDMG(dmgPath, path.basename(appPath), identity);
+    signingMode = 'developer-id+notarized';
     files.push(fileEntry('installer', dmgPath));
 
     const hotfixZipPath = path.join(artifactDir, `${baseName}-${arch}-hotfix.zip`);
@@ -495,8 +485,8 @@ async function main() {
   // ensureBinary 的 CDN fallback 按此 region 选择清单基址；必须早于二进制准备。
   process.env.CINDY_AUTH_REGION = region;
   // mac 签名身份按区域从 release-regions.json 注入(文件缺失时静默跳过,
-  // 届时签名要求身份齐备,由 resolveAppleIdentity fail closed)。只在 darwin
-  // 且未显式跳签时加载:appPasswordEnv 声明即承诺(指向空 env 会抛错),
+  // 届时签名要求身份齐备,由 resolveMacNotarizationIdentity 校验)。只在 darwin
+  // 且未显式跳签时加载:appPasswordEnv 指向空 env 且未使用钥匙串时会抛错,
   // 不该拦住 win/linux 或 --no-sign 的打包。
   if (platform === 'darwin' && !noSign) applyMacSigningConfigToEnv(region);
 
@@ -509,11 +499,11 @@ async function main() {
   const { version, versionless } = await resolvePackageVersion(versionSpec, () =>
     fetchCdnBaselineVersion(platform === 'darwin' ? 'darwin-arm64' : `${platform}-${archs[0]}`, region),
   );
-  const applePassword =
-    platform === 'darwin' && !versionless && !noSign ? process.env.APPLE_APP_PASSWORD : undefined;
-  const macSigningIdentity = applePassword
-    ? { ...resolveAppleIdentity(), applePassword }
-    : undefined;
+  const wantsMacSigning = platform === 'darwin' && !versionless && !noSign;
+  const macSigningIdentity = wantsMacSigning ? resolveMacNotarizationIdentity() : undefined;
+  if (wantsMacSigning && !macSigningIdentity && !allowUnsigned) {
+    throw new Error('正式 macOS 打包需设置 APPLE_NOTARY_KEYCHAIN_PROFILE（也支持 OLUME_NOTARY_PROFILE）或 APPLE_APP_PASSWORD。');
+  }
   const webAuthnProfileValue =
     macSigningIdentity && process.env.CINDY_MAC_WEBAUTHN_PROVISIONING_PROFILE?.trim();
   const webAuthnProvisioningProfile = webAuthnProfileValue

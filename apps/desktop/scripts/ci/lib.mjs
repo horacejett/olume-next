@@ -5,7 +5,7 @@
 // 主流程逻辑由 build-* / publish-* 各自负责。
 // =============================================================================
 
-import { execSync, spawnSync } from 'node:child_process';
+import { execFileSync, execSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,6 +15,7 @@ import { createGunzip } from 'node:zlib';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { resolveReleaseCdnBaseUrl } from '../../../../scripts/shared/release-env.mjs';
+import { resolveMacNotaryProfile } from './release-regions.mjs';
 // OSS/CDN 原语(sha256 / gzip / ali-oss client / upload)已抽到仓库根 scripts/shared/oss.mjs,
 // 供 desktop 与 mobile 共用;这里 re-export 保持既有 import 面(CDN_BASE / createOSSClient 等)不变。
 import {
@@ -117,12 +118,12 @@ export function assertNotPublishingCindyToLegacyChannel(ossPrefix) {
 // (经 applyReleaseRegionConfigToEnv / applyMacSigningConfigToEnv 注入 env)或显式
 // env,缺失直接抛错——此前默认回落个人证书,会在密码/证书换主体后静默签错身份。
 // 必须是函数而非模块级 const:env 在调用时读取——消费脚本先注入配置再调用。
-export function resolveAppleIdentity() {
+export function resolveAppleIdentity({ requireAppleId = true } = {}) {
   const appleId = process.env.APPLE_ID?.trim();
   const teamId = process.env.APPLE_TEAM_ID?.trim();
   const signIdentity = process.env.APPLE_SIGN_IDENTITY?.trim();
   const missing = [
-    !appleId && 'APPLE_ID',
+    requireAppleId && !appleId && 'APPLE_ID',
     !teamId && 'APPLE_TEAM_ID',
     !signIdentity && 'APPLE_SIGN_IDENTITY',
   ].filter(Boolean);
@@ -134,6 +135,16 @@ export function resolveAppleIdentity() {
     );
   }
   return { appleId, teamId, signIdentity };
+}
+
+/** 钥匙串由 notarytool 自行读取，签名仍要求明确的 Developer ID 和 Team ID。 */
+export function resolveMacNotarizationIdentity() {
+  const keychainProfile = resolveMacNotaryProfile();
+  const applePassword = process.env.APPLE_APP_PASSWORD?.trim();
+  if (!keychainProfile && !applePassword) return undefined;
+  return keychainProfile
+    ? { ...resolveAppleIdentity({ requireAppleId: false }), keychainProfile }
+    : { ...resolveAppleIdentity(), applePassword };
 }
 
 // ── .env 读取 ──────────────────────────────────────────────────────────────
@@ -774,7 +785,7 @@ export function adhocSignMacApp(appPath, helperEntitlementsPath, mainEntitlement
 
 // ── macOS 正式签名 / 公证 / DMG(单点实现;publish-macos 与 package-desktop 共用)──
 // 原实现在 ci/publish-macos.mjs 与 release-macos.mjs 各有一份;此处为参数化版本,
-// Apple 身份由调用方传入(resolveAppleIdentity() + env APPLE_APP_PASSWORD)。
+// Apple 身份及公证凭据由调用方传入(resolveMacNotarizationIdentity)。
 
 /**
  * Developer ID 由内向外逐层签名(Electron app 不能依赖 --deep)。
@@ -862,9 +873,9 @@ function logCapturedNotarytoolOutput(result, operation, identity, logger) {
  * Xcode 版本变化(有的 0、有的非 0);非 0 那条路径也必须能从 stdout 里救回
  * submission id,否则拿不到 Apple 的详细失败原因。
  */
-function attachNotarytoolOutput(error, result) {
-  error.notarytoolStdout = spawnOutputText(result?.stdout);
-  error.notarytoolStderr = spawnOutputText(result?.stderr);
+function attachNotarytoolOutput(error, result, identity) {
+  error.notarytoolStdout = redactApplePassword(result?.stdout, identity.applePassword);
+  error.notarytoolStderr = redactApplePassword(result?.stderr, identity.applePassword);
   return error;
 }
 
@@ -893,12 +904,14 @@ function runNotarytool(operation, args, identity, { spawnCommand, logger }) {
         `notarytool ${operation} 被信号 ${result.signal} 终止(可能公证超时);公证未通过。`,
       ),
       result,
+      identity,
     );
   }
   if (result.status !== 0) {
     throw attachNotarytoolOutput(
       new Error(`notarytool ${operation} 失败(exit ${result.status});公证未通过。`),
       result,
+      identity,
     );
   }
   return {
@@ -934,6 +947,11 @@ function tryParseNotarytoolSubmitResponse(stdout) {
   }
 }
 
+function notaryCredentialArgs(identity) {
+  if (identity.keychainProfile) return ['--keychain-profile', identity.keychainProfile];
+  return ['--apple-id', identity.appleId, '--password', identity.applePassword, '--team-id', identity.teamId];
+}
+
 function printNotarizationFailureLog(submissionId, status, identity, dependencies) {
   const { logger } = dependencies;
   if (!submissionId) {
@@ -943,22 +961,7 @@ function printNotarizationFailureLog(submissionId, status, identity, dependencie
     return;
   }
 
-  const logArgs = [
-    'notarytool',
-    'log',
-    submissionId,
-    '--apple-id',
-    identity.appleId,
-    '--password',
-    identity.applePassword,
-    '--team-id',
-    identity.teamId,
-  ];
-  logger.log(
-    `    $ /usr/bin/xcrun notarytool log ${JSON.stringify(submissionId)} ` +
-      `--apple-id ${JSON.stringify(identity.appleId)} --password "****" ` +
-      `--team-id ${JSON.stringify(identity.teamId)}`,
-  );
+  const logArgs = ['notarytool', 'log', submissionId, ...notaryCredentialArgs(identity)];
   try {
     const result = runNotarytool('log', logArgs, identity, dependencies);
     const output = [result.stdout, result.stderr]
@@ -973,55 +976,14 @@ function printNotarizationFailureLog(submissionId, status, identity, dependencie
   }
 }
 
-/**
- * Apple notarytool 公证 + staple。
- * @param {{ appleId: string, teamId: string, applePassword: string }} identity
- * @param {{
- *   execCommand?: typeof exec,
- *   spawnCommand?: typeof spawnSync,
- *   unlinkFile?: typeof fs.unlinkSync,
- *   logger?: Console,
- * }} dependencies
- */
-export function notarizeMacApp(appPath, identity, {
-  execCommand = exec,
-  spawnCommand = spawnSync,
-  unlinkFile = fs.unlinkSync,
-  logger = console,
-} = {}) {
-  const zipPath = appPath + '.zip';
-  const dependencies = { spawnCommand, logger };
-
-  logger.log('    Compressing for notarization...');
-  execCommand(`/usr/bin/ditto -c -k --keepParent "${appPath}" "${zipPath}"`);
-
+function submitMacNotarization(artifactPath, identity, dependencies) {
+  const { logger } = dependencies;
   logger.log('    Submitting to Apple notarization service (this may take a few minutes)...');
-  // 密码作为 --password 值直接传给 notarytool——不再用 --password @env:VAR 间接:
-  // 旧版 notarytool 不认 @env: 前缀,会把字面量 "@env:..." 当密码本身发出去而 401。
-  // 走 spawnSync 参数数组:避免 shell 参与(无插值/无注入面),且日志回显时对密码
-  // 打码(credentials 规则:输出不得含凭证明文)。
-  // 注意暴露面:密码仍作为 xcrun 的明文 argv 传入,--wait 期间(最长 30min)同机同
-  // 用户进程经 ps/proc 仍可读到——构建机为受控单租户环境,取此权衡;若需彻底消除
-  // argv 暴露,后续可改用 notarytool 的 --keychain-profile(@keychain: 凭据)。
+  // 密码方式保留用于既有 CI；本机可用钥匙串，避免密码出现在进程参数中。
   const submitArgs = [
-    'notarytool',
-    'submit',
-    zipPath,
-    '--apple-id',
-    identity.appleId,
-    '--password',
-    identity.applePassword,
-    '--team-id',
-    identity.teamId,
-    '--wait',
-    '--output-format',
-    'json',
+    'notarytool', 'submit', artifactPath, ...notaryCredentialArgs(identity),
+    '--wait', '--output-format', 'json',
   ];
-  logger.log(
-    `    $ /usr/bin/xcrun notarytool submit ${JSON.stringify(zipPath)} ` +
-      `--apple-id ${JSON.stringify(identity.appleId)} --password "****" ` +
-      `--team-id ${JSON.stringify(identity.teamId)} --wait --output-format json`,
-  );
   let submitResult;
   try {
     submitResult = runNotarytool('submit', submitArgs, identity, dependencies);
@@ -1054,11 +1016,54 @@ export function notarizeMacApp(appPath, identity, {
         '。',
     );
   }
+}
 
+/** 给单独分发的应用（含热更新 ZIP）附上公证票据。 */
+export function notarizeMacApp(appPath, identity, {
+  execCommand = exec,
+  spawnCommand = spawnSync,
+  unlinkFile = fs.unlinkSync,
+  logger = console,
+} = {}) {
+  const zipPath = appPath + '.zip';
+  logger.log('    Compressing for notarization...');
+  execCommand(`/usr/bin/ditto -c -k --keepParent "${appPath}" "${zipPath}"`);
+  submitMacNotarization(zipPath, identity, { spawnCommand, logger });
   unlinkFile(zipPath);
-
   logger.log('    Stapling notarization ticket...');
   execCommand(`/usr/bin/xcrun stapler staple "${appPath}"`);
+  execCommand(`/usr/bin/xcrun stapler validate "${appPath}"`);
+}
+
+/** 公证最终分发的 DMG，并在只读挂载后验证内层应用。 */
+export function notarizeMacDMG(dmgPath, appName, identity, {
+  execFile = execFileSync,
+  spawnCommand = spawnSync,
+  createMountDirectory = () => fs.mkdtempSync(path.join(os.tmpdir(), 'olume-dmg-')),
+  removeMountDirectory = fs.rmdirSync,
+  logger = console,
+} = {}) {
+  const run = (command, args) => execFile(`/usr/bin/${command}`, args, { stdio: 'inherit' });
+  run('codesign', ['--verify', '--strict', dmgPath]);
+  submitMacNotarization(dmgPath, identity, { spawnCommand, logger });
+  run('xcrun', ['stapler', 'staple', dmgPath]);
+  run('xcrun', ['stapler', 'validate', dmgPath]);
+  run('codesign', ['--verify', '--strict', dmgPath]);
+  run('spctl', ['--assess', '--type', 'open', '--context', 'context:primary-signature', dmgPath]);
+  run('hdiutil', ['verify', dmgPath]);
+
+  const mountDirectory = createMountDirectory();
+  let mounted = false;
+  try {
+    run('hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mountDirectory, dmgPath]);
+    mounted = true;
+    const mountedApp = path.join(mountDirectory, appName);
+    run('codesign', ['--verify', '--deep', '--strict', mountedApp]);
+    run('spctl', ['--assess', '--type', 'execute', mountedApp]);
+  } finally {
+    if (mounted) run('hdiutil', ['detach', mountDirectory]);
+    removeMountDirectory(mountDirectory);
+  }
 }
 
 // ── DMG 安装界面(dmgbuild)─────────────────────────────────────────────────
