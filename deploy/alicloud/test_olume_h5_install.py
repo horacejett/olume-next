@@ -1,5 +1,6 @@
 import importlib.util
 from pathlib import Path
+import runpy
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -10,6 +11,26 @@ spec.loader.exec_module(installer)
 
 
 class H5InstallerTest(unittest.TestCase):
+    def test_mobile_profile_keeps_legacy_site_and_isolates_tls_and_listener(self):
+        base = Path(__file__).parent
+        generate = runpy.run_path(str(base / 'prepare-olume-h5-mobile.py'))['render']
+        source = (base / 'install-olume-h5.py').read_text()
+        mobile = {}
+        exec(compile(generate(source), 'install-olume-h5-m.py', 'exec'), mobile)
+        with patch.dict(mobile, {'CANDIDATE': base / 'nginx-h5-cloud.conf'}):
+            site = mobile['fixed_site']()
+        self.assertIn(b'server_name m.olume.cn;', site)
+        self.assertIn(b'http://127.0.0.1:4181;', site)
+        self.assertIn(b'/etc/letsencrypt-olume-h5-m/live/m.olume.cn/fullchain.pem', site)
+        self.assertNotIn(b'h5.olume.cn', site)
+        self.assertIn(b'OLUME_H5_TEXT_SEND=0', mobile['UNITS']['olume-h5-m.service'])
+        self.assertNotEqual(mobile['SITE'], installer.SITE)
+        self.assertNotEqual(mobile['LINK'], installer.LINK)
+        probe = Mock()
+        with patch.dict(mobile, {'active': lambda unit: True, 'probe': probe}):
+            mobile['baseline']()
+        probe.assert_called_with('h5.olume.cn', '/api/olume-pilot/session', 401)
+
     def test_reload_wait_accepts_only_the_new_virtual_host(self):
         default_redirect = RuntimeError('Unexpected HTTP 301 for h5.olume.cn/')
         check = Mock(side_effect=[default_redirect, default_redirect, None])

@@ -107,6 +107,7 @@ export function createAccountService(options: {
   deployment?: GatewayDeployment;
   gatewayMode?: GatewayMode;
   webCallbackUrl?: string;
+  mobileWebCallbackUrl?: string;
   now?: () => number;
   identityCards?: IdentityCardIssuer;
   connectionTokens?: ConnectionTokens;
@@ -236,7 +237,7 @@ export function createAccountService(options: {
           redirect_uri: z.string().url().max(512),
         })
         .parse(query);
-      validateAuthRedirect(input.redirect_uri, input.client_type, options.region, options.webCallbackUrl);
+      validateAuthRedirect(input.redirect_uri, input.client_type, options.region, options.webCallbackUrl, options.mobileWebCallbackUrl);
       if (pending.size >= 1000 || codes.size >= 1000)
         throw new ServiceError("SERVICE_CAPACITY", 503);
       const id = secret();

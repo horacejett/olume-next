@@ -69,6 +69,22 @@ describe("离线部署预检", () => {
     }
   });
 
+  it("额外回跳仅开放国内 h5 与 m 的固定组合，移除额外回跳可还原", () => {
+    const f = fixture();
+    const primary = "https://h5.olume.cn/auth/callback";
+    const secondary = "https://m.olume.cn/auth/callback";
+    const preflight = (region: string, old: string, extra: string) => runOperation(["preflight", f.writeEnv("mobile-web.env", {
+      ...f.env, OLUME_ACCOUNT_REGION: region, OLUME_ACCOUNT_WEB_CALLBACK_URL: old,
+      OLUME_ACCOUNT_WEB_CALLBACK_SECONDARY_URL: extra,
+    })], {});
+    expect(preflight("cn", primary, secondary)).toMatchObject({ status: "checked", region: "cn" });
+    expect(preflight("cn", primary, "")).toMatchObject({ status: "checked", region: "cn" });
+    for (const args of [["cn", "", secondary], ["cn", primary, primary], ["cn", primary, secondary + "?"],
+      ["cn", primary, "https://m.olume.cn:443/auth/callback"], ["global", "https://h5.olume.ai/auth/callback", secondary]]) {
+      expect(() => preflight(args[0]!, args[1]!, args[2]!)).toThrow("OLUME_ACCOUNT_WEB_CALLBACK_SECONDARY_URL");
+    }
+  });
+
   it("两区互为参照时证明 issuer、密钥、数据目录、网关与产品 namespace 分离", () => {
     const f = fixture();
     const cn = f.writeEnv("cn.env", { ...f.env,

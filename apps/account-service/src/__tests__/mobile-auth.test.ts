@@ -41,7 +41,7 @@ beforeAll(async () => {
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
-async function fixture(region: Region = "cn", webCallbackUrl?: string) {
+async function fixture(region: Region = "cn", webCallbackUrl?: string, mobileWebCallbackUrl?: string) {
   let time = Date.now();
   const store = createStateStore();
   const bridge = {
@@ -61,7 +61,7 @@ async function fixture(region: Region = "cn", webCallbackUrl?: string) {
   const origin = `http://127.0.0.1:${address.port}`;
   bridge.publicUrl = origin;
   const options = {
-    store, region, signingKey: new Uint8Array(32).fill(region === "cn" ? 5 : 6), publicUrl: origin, webCallbackUrl,
+    store, region, signingKey: new Uint8Array(32).fill(region === "cn" ? 5 : 6), publicUrl: origin, webCallbackUrl, mobileWebCallbackUrl,
     deployment: { id: "synthetic", url: "https://gateway.example.invalid" }, now: () => time,
     gateway: {
       async authenticateIdentity(username: string, password: string) {
@@ -210,6 +210,7 @@ describe("手机实际消费者与 OLUME 回环账户服务", () => {
 
 describe("H5 托管 HTTPS 回跳", () => {
   const callback = "https://h5.olume.cn/auth/callback";
+  const mobileCallback = "https://m.olume.cn/auth/callback";
 
   it("缺配置关闭 Web，且请求来源和转发头不能提供回跳地址", async () => {
     const f = await fixture();
@@ -232,6 +233,7 @@ describe("H5 托管 HTTPS 回跳", () => {
       "https://h5.olume.cn/auth/callback#fragment", "https://h5.olume.cn:443/auth/callback",
       "https://h5.olume.cn/auth/%63allback", "https://h5.olume.cn@evil.invalid/auth/callback",
       "http://127.0.0.1:49152/auth/callback", "olumecn://auth",
+      mobileCallback,
     ]) {
       const pending = await f.authorize(web, uri);
       expect(pending.response.status, uri).toBe(400);
@@ -241,6 +243,30 @@ describe("H5 托管 HTTPS 回跳", () => {
     expect((await f.authorize(f.client())).response.status).toBe(200);
     expect((await f.authorize(f.client("desktop-device", "desktop"), "http://127.0.0.1:49152/auth/callback")).response.status).toBe(200);
     expect((await f.authorize(web, callback)).response.status).toBe(200);
+  });
+
+  it("并行域名各自完成一次性 PKCE，表单只允许本次精确匹配的回跳", async () => {
+    const f = await fixture("cn", callback, mobileCallback);
+    for (const [domain, target, other] of [["h5", callback, mobileCallback], ["m", mobileCallback, callback]] as const) {
+      const web = f.client(`web-device-${domain}`, "web");
+      const pending = await f.authorize(web, target);
+      expect(pending.response.status).toBe(200);
+      const policy = pending.response.headers.get("content-security-policy");
+      expect(policy).toContain(`form-action 'self' ${target};`);
+      expect(policy).not.toContain(other);
+      const response = await f.submit(pending);
+      expect(response.status).toBe(303);
+      const redirected = new URL(response.headers.get("location")!);
+      expect(redirected.origin + redirected.pathname).toBe(target);
+      expect(redirected.searchParams.get("state")).toBe(pending.state);
+      const code = redirected.searchParams.get("code")!;
+      const tokens = await web.exchangeAuthorizationCode(code, pending.pair.codeVerifier);
+      expect(tokens.status).toBe("ok");
+      await expect(web.exchangeAuthorizationCode(code, pending.pair.codeVerifier)).rejects.toMatchObject({ code: "INVALID_AUTH_CODE" });
+    }
+    for (const target of [mobileCallback + "/", mobileCallback + "#x", "https://m.olume.ai/auth/callback"]) {
+      expect((await f.authorize(f.client("web-device", "web"), target)).response.status).toBe(400);
+    }
   });
 
   it("浏览器表单及重试只放行已经核准的当前回跳", async () => {

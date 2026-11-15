@@ -19,9 +19,16 @@ export function readWebAuthCallback(value: string | undefined, region: Region): 
   return value;
 }
 
-export function validateAuthRedirect(uri: string, clientType: AuthClientType, region: Region, webCallbackUrl?: string): void {
+export function readMobileWebAuthCallback(value: string | undefined, region: Region, webCallbackUrl?: string): string | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (region !== "cn" || webCallbackUrl !== "https://h5.olume.cn/auth/callback" || value !== "https://m.olume.cn/auth/callback")
+    throw new Error("OLUME_ACCOUNT_WEB_CALLBACK_SECONDARY_URL 只允许国内 H5 从 h5.olume.cn 向 m.olume.cn 并行迁移");
+  return value;
+}
+
+export function validateAuthRedirect(uri: string, clientType: AuthClientType, region: Region, webCallbackUrl?: string, mobileWebCallbackUrl?: string): void {
   if (clientType === "web") {
-    if (!webCallbackUrl || uri !== webCallbackUrl) throw new ServiceError("INVALID_REDIRECT_URI");
+    if (uri !== webCallbackUrl && uri !== mobileWebCallbackUrl) throw new ServiceError("INVALID_REDIRECT_URI");
     return;
   }
   if (clientType === "mobile") {
