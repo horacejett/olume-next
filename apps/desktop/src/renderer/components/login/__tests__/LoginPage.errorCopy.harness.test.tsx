@@ -8,7 +8,11 @@ import { initReactI18next } from 'react-i18next';
 import { CindyAuthClient, reduceAuthFlow, type AuthFlowState } from '@cindy/auth-client';
 import { createScenarioFetch } from '@cindy/auth-client/fixtures';
 
+import en from '../../../i18n/locales/en/common.json';
+import ja from '../../../i18n/locales/ja/common.json';
+import ko from '../../../i18n/locales/ko/common.json';
 import zhCN from '../../../i18n/locales/zh-CN/common.json';
+import zhTW from '../../../i18n/locales/zh-TW/common.json';
 
 /**
  * PR2a 错误码文案表(state-manifest desktop.error-copy.* 20 行):
@@ -63,6 +67,20 @@ const NAMED_CODES = [
 const FALLBACK_CODES = ['UNKNOWN_CODE', 'LOGIN_BUSY'] as const;
 
 const zhErrors = zhCN.login.errors as Record<string, string>;
+
+it.each(Object.entries({ en, ja, ko, 'zh-CN': zhCN, 'zh-TW': zhTW }))(
+  '%s 仅向 OLUME 支持提供登录故障信息',
+  (_locale, copy) => {
+    for (const guidance of [
+      copy.credentialStore.dialog.stepSupport,
+      copy.credentialStore.dialog.logsFailed,
+      copy.login.rateLimit.support,
+    ]) {
+      expect(guidance).toContain('OLUME');
+      expect(guidance).not.toMatch(/@cindy\.app\b/i);
+    }
+  },
+);
 
 /** 真实 client 走 scenario error fetch,把 wire 错误码原样抛出后提取。 */
 async function wireErrorCode(code: string): Promise<string> {

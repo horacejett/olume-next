@@ -8098,10 +8098,10 @@
       "stepLinuxKeyring": "Unlock your desktop keyring and check that its secret storage service is running.",
       "stepRestartMac": "Quit {{appName}} from its menu (⌘Q), then reopen it. Closing the window alone does not quit the app.",
       "stepRestart": "Quit {{appName}} from its menu or system tray, then reopen it. Closing the window alone may leave it running.",
-      "stepSupport": "If this persists after a full restart, contact feedback@cindy.app with your OS, {{appName}} version, and the error code below. Share logs only privately with support.",
+      "stepSupport": "If this persists after a full restart, contact OLUME support with your OS, {{appName}} version, and the error code below. If support asks for logs, share them privately.",
       "preserveData": "Keep the saved credentials and keychain entries. Deleting them can make other connected accounts unusable.",
       "openLogs": "Open Logs Folder",
-      "logsFailed": "The logs folder could not be opened. Try again, or send the error code to feedback@cindy.app.",
+      "logsFailed": "The logs folder could not be opened. Try again, or provide the error code to OLUME support.",
       "confirm": "Close Help"
     },
     "recheck": "Retry Sign-In"
@@ -8247,7 +8247,7 @@
       "unknownWait": "The server did not provide a waiting time. Please wait before trying again.",
       "intro": "The sign-in service is temporarily limiting requests. This is separate from a local credential-storage error.",
       "guidance": "Wait before requesting another code. Restarting, reinstalling, or changing networks does not guarantee that the limit will be lifted.",
-      "support": "If this continues after waiting, privately send logs to feedback@cindy.app with your OS, {{appName}} version, error time, and the code below. Do not post logs publicly."
+      "support": "If you still cannot sign in after waiting, contact OLUME support with your OS, {{appName}} version, the time of the error, and the code below. If support asks for logs, share them privately."
     },
     "accountServiceTitle": "Sign in to {{appName}}",
     "accountServiceSubtitle": "Use your existing channel account in your browser.",

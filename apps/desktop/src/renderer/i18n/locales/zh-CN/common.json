@@ -8066,10 +8066,10 @@
       "stepLinuxKeyring": "解锁桌面的密钥环，并确认系统的密钥存储服务正在运行。",
       "stepRestartMac": "从 {{appName}} 菜单选择退出（⌘Q），再重新打开。仅关闭窗口不会退出应用。",
       "stepRestart": "从 {{appName}} 菜单或系统托盘选择退出，再重新打开。仅关闭窗口可能仍会在后台运行。",
-      "stepSupport": "完整退出后仍未恢复，请联系 feedback@cindy.app，提供操作系统、{{appName}} 版本和下方错误码。日志仅私下提供给支持人员。",
+      "stepSupport": "完整退出后仍未恢复，请联系 OLUME 支持，提供操作系统、{{appName}} 版本和下方错误码。如需提供日志，请私下提交给 OLUME 支持人员。",
       "preserveData": "请保留已保存的凭证和钥匙串条目，删除它们可能导致其他已连接账号无法使用。",
       "openLogs": "打开日志文件夹",
-      "logsFailed": "无法打开日志文件夹，请重试，或将错误码发给 feedback@cindy.app",
+      "logsFailed": "无法打开日志文件夹，请重试，或向 OLUME 支持提供错误码。",
       "confirm": "关闭帮助"
     },
     "recheck": "重新尝试登录"
@@ -8215,7 +8215,7 @@
       "unknownWait": "服务端未提供等待时间，请稍后再试，避免连续获取验证码。",
       "intro": "登录服务暂时限制了请求次数。这与本机凭证存储异常是不同的问题。",
       "guidance": "请等待后再获取验证码。重启、重装或切换网络不保证解除限流。",
-      "support": "等待后仍无法登录，请将日志私下发给 feedback@cindy.app，并提供操作系统、{{appName}} 版本、出错时间和下方错误码。请勿公开发布日志。"
+      "support": "等待后仍无法登录，请联系 OLUME 支持，提供操作系统、{{appName}} 版本、出错时间和下方错误码。如需提供日志，请私下提交给 OLUME 支持人员。"
     },
     "accountServiceTitle": "登录 {{appName}}",
     "accountServiceSubtitle": "在浏览器中使用现有通道账户登录。",

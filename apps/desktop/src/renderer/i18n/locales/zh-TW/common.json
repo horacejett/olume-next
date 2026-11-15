@@ -8066,10 +8066,10 @@
       "stepLinuxKeyring": "解鎖桌面的金鑰環，並確認系統的金鑰儲存服務正在執行。",
       "stepRestartMac": "從 {{appName}} 選單選擇結束（⌘Q），再重新開啟。僅關閉視窗不會結束應用程式。",
       "stepRestart": "從 {{appName}} 選單或系統匣選擇結束，再重新開啟。僅關閉視窗可能仍會在背景執行。",
-      "stepSupport": "完整結束後仍未恢復，請聯絡 feedback@cindy.app，提供作業系統、{{appName}} 版本和下方錯誤碼。記錄僅私下提供給支援人員。",
+      "stepSupport": "完整結束後仍未恢復，請聯絡 OLUME 支援，提供作業系統、{{appName}} 版本和下方錯誤碼。如需提供記錄，請私下提交給 OLUME 支援人員。",
       "preserveData": "請保留已儲存的憑證和鑰匙圈項目，刪除它們可能導致其他已連線帳號無法使用。",
       "openLogs": "開啟記錄資料夾",
-      "logsFailed": "無法開啟記錄資料夾，請重試，或將錯誤碼傳送至 feedback@cindy.app",
+      "logsFailed": "無法開啟記錄資料夾，請重試，或向 OLUME 支援提供錯誤碼。",
       "confirm": "關閉說明"
     },
     "recheck": "重新嘗試登入"
@@ -8215,7 +8215,7 @@
       "unknownWait": "伺服器未提供等待時間，請稍後再試，避免連續取得驗證碼。",
       "intro": "登入服務暫時限制了請求次數。這與本機憑證儲存異常是不同的問題。",
       "guidance": "請等待後再取得驗證碼。重新啟動、重新安裝或切換網路不保證解除限制。",
-      "support": "等待後仍無法登入，請將記錄私下寄給 feedback@cindy.app，並提供作業系統、{{appName}} 版本、出錯時間和下方錯誤碼。請勿公開發布記錄。"
+      "support": "等待後仍無法登入，請聯絡 OLUME 支援，提供作業系統、{{appName}} 版本、錯誤發生時間和下方錯誤碼。如需提供記錄，請私下提交給 OLUME 支援人員。"
     },
     "accountServiceTitle": "登入 {{appName}}",
     "accountServiceSubtitle": "在瀏覽器中使用現有通道帳戶登入。",
