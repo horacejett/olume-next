@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { lstatSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
@@ -141,7 +141,8 @@ function main(args) {
   };
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+const scriptPath = process.argv[1];
+if (scriptPath && existsSync(scriptPath) && pathToFileURL(realpathSync(scriptPath)).href === import.meta.url) {
   try {
     const report = main(process.argv.slice(2));
     console.log(JSON.stringify(report));

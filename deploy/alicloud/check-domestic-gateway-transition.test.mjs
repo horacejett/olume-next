@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { inspectGatewayTransition, inspectH5Transition } from './check-domestic-gateway-transition.mjs';
 
 const baseline = {
@@ -89,4 +94,15 @@ test('H5 回跳必须完全一致，且账号状态、网关和其他设置不�
     'DOMESTIC_BASELINE_REQUIRED');
   assert.equal(inspectGatewayTransition(baseline, { ...identity, [callbackKey]: callback }),
     'BASELINE_CONFIGURATION_CHANGED');
+});
+
+
+test('即使经符号链接运行，也执行离线预检', { skip: process.platform === 'win32' }, (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'olume-cloud-check-cli-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const link = path.join(root, 'check.mjs');
+  symlinkSync(fileURLToPath(new URL('./check-domestic-gateway-transition.mjs', import.meta.url)), link);
+  const result = spawnSync(process.execPath, [link, '--h5-callback'], { encoding: 'utf8' });
+  assert.equal(result.status, 2);
+  assert.equal(JSON.parse(result.stdout).status, 'blocked');
 });

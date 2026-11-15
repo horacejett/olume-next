@@ -37,9 +37,9 @@ node deploy/alicloud/check-domestic-gateway-transition.mjs --h5-callback \
 
 预期 `offline-h5-callback-transition`、`disabled` → `enabled`、`schemaVersion: 5`。交换两份配置验证关闭。预检只接受固定云35，检查两份文件和既有状态，不适用于正在运行的实例。只在目标 HTTPS 入口及其反代经核验后应用开启配置。回调故障时撤回该配置并按固定流程重启账户服务，停止新的 Web 授权。如需同时中止已有 H5 浏览器会话，先撤下独立 H5 入口或停止其 BFF，再处理回跳配置，避免中断桌面和原生入口。
 
-macOS 与阿里云 Ubuntu（Node 22.22.3）均通过 6 项定向测试和同一固定发布的 9 项命令行验证。云35可开启和关闭回跳，缺少离线状态、混改网关、使用云33均按预期阻断。合成 `state.enc` 字节保持，SSH 复验线上仍为云26且云服务和 TURN 均 active。Ubuntu 暂存 `/home/olume-admin/cloud35-h5-verify.yHiwBd`，工具 SHA-256 `c9ae5f6890b71d2f4ba5791e87572d36f6923bc3a2bf2fd3703e9702a188336f`。全云工作区 `pnpm typecheck` 通过。公开 DNS、TLS、H5 入口和线上配置应用待单独放行。
+macOS 与阿里云 Ubuntu（Node 22.22.3）均通过 7 项定向测试和同一固定发布的 9 项命令行验证，命令通过符号链接调用时也实际执行。云35可开启和关闭回跳，缺少离线状态、混改网关、使用云33均按预期阻断。合成 `state.enc` 字节保持，SSH 复验线上仍为云26且云服务和 TURN 均 active。Ubuntu 预检工具暂存 `/home/olume-admin/cloud35-h5-verify.6hYmZN`，SHA-256 `def679963ae51a5f81c7eebf15ee8cdaa80bddcaf1c990f0ba4b8df207f29246`。全云工作区 `pnpm typecheck` 通过。公开 DNS、TLS、H5 入口和线上配置应用待单独放行。
 
-H5 独立站点候选 [nginx-h5-cloud.conf](../deploy/alicloud/nginx-h5-cloud.conf) 使用 `h5.olume.cn`、独立证书和回环端口 4180。H5 服务设置 `OLUME_H5_ORIGIN=https://h5.olume.cn`、`OLUME_H5_AUTH_ORIGIN=https://c.olume.cn`、`OLUME_H5_AUTH_LOOPBACK_URL=http://127.0.0.1:8787`，并使用固定浏览器资产和服务包。证书签发前只挂载该域的 HTTP 验证路径。证书和回环 H5 就绪后独立加入 TLS 站点，测试 `nginx -t` 后才 reload；回退只撤下 H5 站点并恢复已有站点集合。站点不记录授权码查询串，固定转发 Host 和 HTTPS，并由 H5 服务继续校验精确 Origin。Ubuntu 用临时私有 Nginx 及测试证书验证 5 项请求，包括伪造代理头被覆盖、错误域拒绝、超限请求、HTTP 跳转及 ACME 文件；线上 Nginx 未安装该配置。暂存候选 SHA-256 `b0c36e9d1a20b3e05cf5be292f3bb58af91e289d4b5656dda505857ebe604ce2`。
+H5 独立站点候选 [nginx-h5-cloud.conf](../deploy/alicloud/nginx-h5-cloud.conf) 使用 `h5.olume.cn`、独立证书和回环端口 4180。H5 服务设置 `OLUME_H5_ORIGIN=https://h5.olume.cn`、`OLUME_H5_AUTH_ORIGIN=https://c.olume.cn`、`OLUME_H5_AUTH_LOOPBACK_URL=http://127.0.0.1:8787`，并使用固定浏览器资产和服务包。证书签发前只挂载该域的 HTTP 验证路径。证书和回环 H5 就绪后独立加入 TLS 站点，测试 `nginx -t` 后才 reload；回退只撤下 H5 站点并恢复已有站点集合。站点不记录授权码查询串，固定转发 Host 和 HTTPS，并由 H5 服务继续校验精确 Origin。Ubuntu 用临时私有 Nginx 及测试证书验证 5 项请求，包括伪造代理头被覆盖、错误域拒绝、超限请求、HTTP 跳转及 ACME 文件；线上 Nginx 未安装该配置。反代及验证文件暂存 `/home/olume-admin/cloud35-h5-verify.yHiwBd`，候选 SHA-256 `b0c36e9d1a20b3e05cf5be292f3bb58af91e289d4b5656dda505857ebe604ce2`。
 
 ## 国内放行顺序
 
