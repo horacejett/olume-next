@@ -85,4 +85,4 @@ Apple 权限恢复后以 `9ceb9e996520704bd5e8c5dec6e53c114a337c1b` 构建 `com.
 
 截图问题来自背景生成器将 274 × 69 字标绘制到固定 180 × 58 pt 框。改为 116 pt 宽、高度按原始尺寸等比例计算，去掉重复的大图标。背景及 Finder 默认布局对齐到 560 × 330 pt，应用和 Applications 的中心为 `(150, 192)`、`(410, 192)`，箭头中心为 `(280, 192)`。
 
-同一 App 先通过深层签名与票据验证，再重新生成 `apps/desktop/release/artifacts/cn/0.0.44/darwin-arm64-r2/olume-next-0.0.44-arm64-r2.dmg`。已挂载核对 PDF 字节、Finder 窗口和图标坐标、Applications 链接及实际显示。桌面 typecheck 和签名流程 13 项测试通过。App 版本和旧 DMG 归档继续使用原交付记录。本机修订件已签名，Apple 任务 `06a7fed7-bcba-4e9d-880b-fa492eccf743` 处理中。
+同一 App 先通过深层签名与票据验证，再重新生成 `apps/desktop/release/artifacts/cn/0.0.44/darwin-arm64-r2/olume-next-0.0.44-arm64-r2.dmg`。已挂载核对 PDF 字节、Finder 窗口和图标坐标、Applications 链接及实际显示。桌面 typecheck 和签名流程 13 项测试通过。修订件独立签名和公证，Apple 任务 `06a7fed7-bcba-4e9d-880b-fa492eccf743` 为 `Accepted`。票据装订、Gatekeeper、镜像校验及内层签名通过。最终 531,785,657 字节，SHA-256 `3a388481cff67244d63e1c4fb2496aaa1274d2ea6a58ffe2c70111a6aae05f6b`。
