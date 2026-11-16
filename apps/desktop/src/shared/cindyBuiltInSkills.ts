@@ -17,7 +17,12 @@ export function legacyBuiltInSkillName(name: string): string {
   return name;
 }
 
-const CINDY_BUILT_IN_NAMES = new Set<string>(CINDY_BUILT_IN_SKILL_NAMES);
+export function builtInSkillNameFromCommand(command: string): string | undefined {
+  const name = command.replace(/^(?:olume|cindy):/, '');
+  return CINDY_BUILT_IN_SKILL_NAMES.find(
+    (candidate) => candidate === name || legacyBuiltInSkillName(candidate) === name,
+  );
+}
 
 /** Identify OLUME-owned metadata without treating another vendor's Skill Creator as official. */
 export function isCindyBuiltInSkillMetadata(skill: {
@@ -26,5 +31,5 @@ export function isCindyBuiltInSkillMetadata(skill: {
   description?: string;
   scope?: string;
 }): boolean {
-  return skill.builtIn === true && CINDY_BUILT_IN_NAMES.has(skill.name);
+  return skill.builtIn === true && builtInSkillNameFromCommand(skill.name) !== undefined;
 }

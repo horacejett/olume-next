@@ -240,10 +240,10 @@ describe('homepage submission to Main admission and first-message handoff', () =
   // actual home submit callback before any session creation/handoff.
   it('re-resolves the built-in creator for the final engine before handing off the first message', async () => {
     const result = await submit({
-      message: '/cindy:olume-plugin-creator Make a plugin', agentDeviceId: 'provider-computer',
+      message: '/olume:olume-plugin-creator Make a plugin', agentDeviceId: 'provider-computer',
       providers: [provider(providerId, ['medium'])],
-      slashCommandRanges: [{ start: 0, end: '/cindy:olume-plugin-creator'.length }],
-      builtInSkillIntent: { name: 'olume-plugin-creator', commandName: 'cindy:olume-plugin-creator' },
+      slashCommandRanges: [{ start: 0, end: '/olume:olume-plugin-creator'.length }],
+      builtInSkillIntent: { name: 'olume-plugin-creator', commandName: 'olume:olume-plugin-creator' },
       skills: [{ kind: 'agent-skill', source: 'skill', name: 'olume-plugin-creator', builtIn: true, runtimeCommandName: 'skill:olume-plugin-creator' }],
     });
     expect(result.errors).toEqual([]);
@@ -257,8 +257,8 @@ describe('homepage submission to Main admission and first-message handoff', () =
   });
   it('preserves the creator draft without creating a session when the final environment lacks the built-in', async () => {
     const result = await submit({
-      message: '/cindy:olume-plugin-creator Make a plugin',
-      builtInSkillIntent: { name: 'olume-plugin-creator', commandName: 'cindy:olume-plugin-creator' },
+      message: '/olume:olume-plugin-creator Make a plugin',
+      builtInSkillIntent: { name: 'olume-plugin-creator', commandName: 'olume:olume-plugin-creator' },
       skills: [{ kind: 'agent-skill', source: 'skill', name: 'olume-plugin-creator' }],
     });
     expect(result.errors).toEqual([]);
@@ -270,12 +270,12 @@ describe('homepage submission to Main admission and first-message handoff', () =
   // PR #6433: the selected source branch can add/remove a conflicting project
   // skill. The complete send callback must use the post-checkout catalog (unit).
   it.each([
-    [undefined, 'olume-plugin-creator', 'cindy:olume-plugin-creator'],
-    [undefined, 'cindy:olume-plugin-creator', 'olume-plugin-creator'],
-    ['task-computer', 'olume-plugin-creator', 'cindy:olume-plugin-creator'],
-    ['task-computer', 'cindy:olume-plugin-creator', 'olume-plugin-creator'],
+    [undefined, 'olume-plugin-creator', 'olume:olume-plugin-creator'],
+    [undefined, 'olume:olume-plugin-creator', 'olume-plugin-creator'],
+    ['task-computer', 'olume-plugin-creator', 'olume:olume-plugin-creator'],
+    ['task-computer', 'olume:olume-plugin-creator', 'olume-plugin-creator'],
   ])('resolves the final worktree command on %s: %s to %s', async (deviceId, before, after) => {
-    const original = 'cindy:olume-plugin-creator';
+    const original = 'olume:olume-plugin-creator';
     const p = provider();
     p.models['claude-code'] = [{ ...p.models.pi![0], efforts: ['medium'], defaultEffort: 'medium' }];
     const result = await submit({
@@ -304,10 +304,10 @@ describe('homepage submission to Main admission and first-message handoff', () =
       agentKind: 'claude-code', providers: [p], message: '/olume-plugin-creator Make a plugin',
       builtInSkillIntent: { name: 'olume-plugin-creator', commandName: 'olume-plugin-creator' },
       skills: [official], worktreeSkills: [official],
-      worktreeSkillsAfterCollab: [{ ...official, builtIn: false }, { ...official, name: 'cindy:olume-plugin-creator' }],
+      worktreeSkillsAfterCollab: [{ ...official, builtIn: false }, { ...official, name: 'olume:olume-plugin-creator' }],
     });
     expect(result.errors).toEqual([]);
-    expect(result.sendMessage.mock.calls[0]?.[1]).toBe('/cindy:olume-plugin-creator Make a plugin');
+    expect(result.sendMessage.mock.calls[0]?.[1]).toBe('/olume:olume-plugin-creator Make a plugin');
   });
   it.each([undefined, 'task-computer'])('retains the first message when the final worktree on %s lacks the built-in creator', async deviceId => {
     const result = await submit({

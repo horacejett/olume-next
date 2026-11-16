@@ -1,3 +1,4 @@
+import { CINDY_LEARN_NAME } from '../../shared/cindyBuiltInSkills';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
@@ -56,7 +57,11 @@ export const listCindyManagedSkills: NonNullable<AgentDeps['getManagedSkills']> 
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
   };
-  for (const skill of builtIns) addSkill(skill.absolutePath, skill.name, 'cindy');
+  for (const skill of builtIns) {
+    // Learn 的命令仍用于当前轮用户授权校验，创作 Skills 使用 OLUME 的命名空间。
+    const namespace = skill.name === CINDY_LEARN_NAME ? 'cindy' : 'olume';
+    addSkill(skill.absolutePath, skill.name, namespace);
+  }
   // Reuse receipt verification. Occupants preserved in the projection directory
   // (real directories, foreign links, stale slots) are not an approval catalog.
   const manager = getGhostManager();

@@ -721,8 +721,8 @@ function realPathOrNormalized(value: string): string {
 }
 
 function builtInCommandName(skill: AgentSkillCommand): string {
-  return skill.name.startsWith('cindy:') && skill.runtimeCommandName === skill.name
-    ? skill.name.slice('cindy:'.length)
+  return skill.runtimeCommandName === skill.name
+    ? skill.name.replace(/^(?:olume|cindy):/, '')
     : skill.name;
 }
 

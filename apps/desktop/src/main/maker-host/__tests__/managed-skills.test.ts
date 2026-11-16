@@ -24,7 +24,9 @@ vi.mock('../../authBoundaryQuarantine.js', () => ({
 vi.mock('../built-in-skills.js', () => ({
   sharedBuiltInSkillsRoot: (root: string) => path.join(root, 'shared-system-skills'),
   builtInSkillDescriptors: () => [
-    { name: 'learn', absolutePath: path.join(state.root, 'shared-system-skills', 'skills', 'learn') },
+    ...['learn', 'olume-skill-creator', 'olume-plugin-creator'].map((name) => ({
+      name, absolutePath: path.join(state.root, 'shared-system-skills', 'skills', name),
+    })),
   ],
 }));
 vi.mock('../../cindy-brain/index.js', () => ({
@@ -90,6 +92,16 @@ afterEach(async () => {
 });
 
 describe('Cindy managed skill catalog', () => {
+  it('uses the OLUME namespace for both verified authoring Skills', async () => {
+    const root = path.join(state.root, 'shared-system-skills');
+    await writeSkill(root, 'olume-skill-creator', 'olume-skill-creator');
+    await writeSkill(root, 'olume-plugin-creator', 'olume-plugin-creator');
+    const names = (await listCindyManagedSkills()).map((skill) => skill.claudeCommandName);
+    expect(names).toContain('olume:olume-skill-creator');
+    expect(names).toContain('olume:olume-plugin-creator');
+    expect(names).toContain('cindy:learn');
+  });
+
   it('keeps same-name root and in-place organization skills distinct through Codex projection', async () => {
     state.organization = true;
     await writeSkill(path.join(state.root, 'a', 'ghost-install-state', 'skill-snapshots', 'organization'), 'demo', 'demo');

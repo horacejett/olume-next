@@ -78,16 +78,30 @@ describe('routed built-in draft dispatch', () => {
     const invoke = vi.fn(async (_device, channel) => channel === 'maker:list-agent-skills'
       ? { success: true, skills: [
           skill({ name: 'olume-plugin-creator' }),
-          skill({ name: 'cindy:olume-plugin-creator', runtimeCommandName: 'cindy:olume-plugin-creator', builtIn: true }),
+          skill({ name: 'olume:olume-plugin-creator', runtimeCommandName: 'olume:olume-plugin-creator', builtIn: true }),
         ] }
       : { success: true, commands: [] });
     Object.assign(window.electronAPI, { deviceLink: { invoke } });
     await expect(rewriteBuiltInSkillDraftForSend({
       message: '/olume-plugin-creator Make a plugin', intent, agentKind: 'claude-code',
       deviceId: 'task-computer', workingDir: '/project',
-    })).resolves.toBe('/cindy:olume-plugin-creator Make a plugin');
+    })).resolves.toBe('/olume:olume-plugin-creator Make a plugin');
     expect(invoke).toHaveBeenCalledWith('task-computer', 'maker:list-agent-skills', ['claude-code', { workingDir: '/project', forceReload: true }]);
     expect(window.electronAPI.maker.listAgentSkills).not.toHaveBeenCalled();
+  });
+  it('resolves a saved draft from before the creator name changed to the attested Skill', async () => {
+    stubCommandLists({
+      success: true,
+      skills: [
+        skill({ name: 'cindy-plugin-creator' }),
+        skill({ name: 'olume:olume-plugin-creator', builtIn: true }),
+      ],
+    });
+    await expect(rewriteBuiltInSkillDraftForSend({
+      message: '/cindy:cindy-plugin-creator Make a plugin',
+      intent: { name: 'cindy-plugin-creator', commandName: 'cindy:cindy-plugin-creator' },
+      agentKind: 'claude-code',
+    })).resolves.toBe('/olume:olume-plugin-creator Make a plugin');
   });
   it('refuses a missing built-in and an SSH draft instead of sending a user Skill', async () => {
     stubCommandLists({ success: true, skills: [skill({ name: 'olume-plugin-creator' })] });
@@ -102,8 +116,8 @@ describe('routed built-in draft dispatch', () => {
     stubCommandLists(catalog);
     const request = { message: '/olume-plugin-creator Make a plugin', intent, agentKind: 'claude-code' as const, workingDir: '/project' };
     expect(await rewriteBuiltInSkillDraftForSend(request)).toBe(request.message);
-    catalog.skills = [skill({ name: intent.name }), skill({ name: `cindy:${intent.name}`, builtIn: true })];
-    expect(await rewriteBuiltInSkillDraftForSend(request)).toBe('/cindy:olume-plugin-creator Make a plugin');
+    catalog.skills = [skill({ name: intent.name }), skill({ name: `olume:${intent.name}`, builtIn: true })];
+    expect(await rewriteBuiltInSkillDraftForSend(request)).toBe('/olume:olume-plugin-creator Make a plugin');
     catalog.skills = [skill({ name: intent.name })];
     expect(await rewriteBuiltInSkillDraftForSend(request)).toBeNull();
   });

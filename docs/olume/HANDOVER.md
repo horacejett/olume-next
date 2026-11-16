@@ -32,7 +32,7 @@
 
 **正式包与续做**。0.0.39 已正式签名和公证。独立回环分发实测从 0.0.39 更新到签名 0.0.40、未应用时撤回及升级后拒绝旧清单。正式下载与更新需独立产品地址和完整包验收。接续工作台实际推理、绘画和跨设备。按 SkillHub 许可和发布验收规则继续扩充目录。 [发行演练](../upstream-parity/desktop-distribution-v136.md) · [统一验收缺口](CLOUD-RELEASE-GAPS.md) · [正式验收](FORMAL-RELEASE-ACCEPTANCE.md)
 
-**桌面品牌残留（Desktop 0.0.45 候选）**。新插件与会话文件默认扩展名为 `.olume`、`.olumeshare`，兼容导入旧格式。内置 Skill 的创作名称使用 `olume-`，升级保留原启停偏好。后续合并上游时对照生成文件名、导入过滤器、拖放、系统关联、Skill 资源前缀和随包帮助。正式安装包升级和跨平台文件关联待实测。 [源码映射和验收](../upstream-parity/desktop-brand-files-v137.md)
+**桌面品牌残留（Desktop 0.0.46 候选）**。新插件与会话文件默认扩展名为 `.olume`、`.olumeshare`，兼容导入旧格式。内置 Skill 的创作名称使用 `olume-`，升级保留原启停偏好。Claude Code 同名时使用 OLUME 命名空间，已存内置创作草稿仍解析到受信任的 Skill。后续合并上游时对照生成文件名、导入过滤器、拖放、系统关联、Skill 资源前缀和随包帮助。正式安装包升级和跨平台文件关联待实测。 [源码映射和验收](../upstream-parity/desktop-brand-files-v137.md)
 
 ## 2. 目录、分支、版本与证据位置
 

@@ -36,9 +36,9 @@ const emptyDoc: JSONContent = { type: 'doc', content: [{ type: 'paragraph' }] };
 // cease owning the draft when the user replaces its command (PR #6433).
 it('retains a built-in draft intent through body edits and releases it when the command changes', () => {
   const key = 'builtin-creator-intent';
-  const intent = { name: 'olume-plugin-creator', commandName: 'cindy:olume-plugin-creator' };
-  saveDraft(key, { text: plainTextToTiptapDoc('/cindy:olume-plugin-creator Create a plugin'), attachments: [], builtInSkillIntent: intent });
-  saveDraft(key, { text: plainTextToTiptapDoc('/cindy:olume-plugin-creator Create a calendar plugin'), attachments: [] }, { silent: true });
+  const intent = { name: 'olume-plugin-creator', commandName: 'olume:olume-plugin-creator' };
+  saveDraft(key, { text: plainTextToTiptapDoc('/olume:olume-plugin-creator Create a plugin'), attachments: [], builtInSkillIntent: intent });
+  saveDraft(key, { text: plainTextToTiptapDoc('/olume:olume-plugin-creator Create a calendar plugin'), attachments: [] }, { silent: true });
   expect(getDraft(key)?.builtInSkillIntent).toEqual(intent);
   saveDraft(key, { text: plainTextToTiptapDoc('/custom Create a calendar plugin'), attachments: [] }, { silent: true });
   expect(getDraft(key)?.builtInSkillIntent).toBeUndefined();

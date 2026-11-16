@@ -58,7 +58,7 @@ import {
 } from '@/features/cc-agent/pendingPluginSuggestion';
 import { readPluginRecommendationSnapshot } from '@/features/cc-agent/pluginHomeSuggestions';
 import { NEW_MAKER_DRAFT_KEY } from '@/features/cc-agent/newMakerDraftKeys';
-import { CINDY_PLUGIN_CREATOR_NAME } from '../../../shared/cindyBuiltInSkills';
+import { builtInSkillNameFromCommand, CINDY_PLUGIN_CREATOR_NAME } from '../../../shared/cindyBuiltInSkills';
 import { dbToMakerAgentKind, normalizeDbAgentKind } from '../../../shared/agentKindConversion';
 import { isSlashCommandUnavailable, loadAllCommands } from '@/lib/slashCommands';
 import {
@@ -1276,8 +1276,7 @@ function LocalGhostPluginPage({
       && command.builtIn === true
       && command.enabled !== false
       && !isSlashCommandUnavailable(command)
-      && (command.name === CINDY_PLUGIN_CREATOR_NAME
-        || command.name === `cindy:${CINDY_PLUGIN_CREATOR_NAME}`)
+      && builtInSkillNameFromCommand(command.name) === CINDY_PLUGIN_CREATOR_NAME
     ));
     if (!creator) {
       toast.error(t('settings.ghosts.page.creatorUnavailable'));

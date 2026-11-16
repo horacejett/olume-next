@@ -19,7 +19,7 @@
 import type { UnifiedCommand, AgentKind } from '@cindy/maker-core';
 import { leadingSlashInvocation } from '@cindy/maker-shared';
 import type { PiPackageCommandRuntimeStatus } from '@/../shared/piPackages';
-import { isCindyBuiltInSkillMetadata } from '@/../shared/cindyBuiltInSkills';
+import { builtInSkillNameFromCommand, isCindyBuiltInSkillMetadata } from '@/../shared/cindyBuiltInSkills';
 import type { BuiltInSkillDraftIntent } from './composerDraftStore';
 
 export { leadingSlashInvocation };
@@ -142,6 +142,8 @@ export async function rewriteBuiltInSkillDraftForSend(params: {
   if (!leading || leading.name !== params.intent.commandName) return params.message;
   // SSH has no Cindy built-in catalog. Never resolve that task against local files.
   if (params.remoteHostId) return null;
+  const intendedSkill = builtInSkillNameFromCommand(params.intent.name);
+  if (!intendedSkill) return null;
   const commands = await loadAllCommands(params.agentKind, params.workingDir, {
     forceReload: true,
   }, params.deviceId);
@@ -150,7 +152,7 @@ export async function rewriteBuiltInSkillDraftForSend(params: {
     && command.builtIn === true
     && command.enabled !== false
     && !isSlashCommandUnavailable(command)
-    && (command.name === params.intent.name || command.name === `cindy:${params.intent.name}`)
+    && builtInSkillNameFromCommand(command.name) === intendedSkill
   ));
   if (!skill) return null;
   return `${params.message.slice(0, leading.start)}/${slashCommandInvocationName(skill)}${params.message.slice(leading.end)}`;
