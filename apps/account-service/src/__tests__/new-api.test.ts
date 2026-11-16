@@ -259,6 +259,19 @@ describe("New API 适配合同", () => {
     });
   });
 
+  it("使用当前网关账户和站点显示规则返回人民币余额", async () => {
+    const transport = vi.fn<typeof fetch>(async (url, init) => {
+      if (String(url).endsWith("/api/status")) {
+        expect(new Headers(init?.headers).has("cookie")).toBe(false);
+        return ok({ quota_display_type: "CNY", quota_per_unit: 500_000, usd_exchange_rate: 7 });
+      }
+      expect(new Headers(init?.headers).get("New-Api-User")).toBe(String(account.id));
+      return ok({ id: account.id, quota: 1_250_000 });
+    });
+    const adapter = createNewApiAdapter({ tokenNamespace: "olume-next", baseUrl, region: "cn", fetch: transport });
+    expect(await adapter.balance?.(account)).toEqual({ available: 17.5, unit: "CNY" });
+  });
+
   it.each([
     { error: { code: 123, message: "PRIVATE_DETAIL" } },
     "<html>PRIVATE_DETAIL</html>",

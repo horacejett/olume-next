@@ -35,6 +35,10 @@ export interface GatewayAdapter {
     signal?: AbortSignal,
   ): Promise<ListModelsResponseV5>;
   usage(account: GatewayAccount, signal?: AbortSignal): Promise<unknown>;
+  balance?(account: GatewayAccount, signal?: AbortSignal): Promise<{
+    available: number;
+    unit: "CNY" | "USD" | "TOKENS";
+  }>;
   infer(
     account: GatewayAccount,
     request: Request,

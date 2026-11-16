@@ -281,6 +281,26 @@ export function createNewApiAdapter(options: {
         requestCount: value.data.request_count,
       };
     },
+    async balance(account, signal) {
+      const [user, settings] = await Promise.all([
+        management("/api/user/self", { headers: headers(account) }, signal),
+        management("/api/status", {}, signal),
+      ]);
+      const parsedUser = z.object({ id: z.number().int(), quota: z.number().int() }).safeParse(user);
+      const parsedSettings = z.object({
+        quota_display_type: z.enum(["CNY", "USD", "TOKENS"]),
+        quota_per_unit: z.number().positive(),
+        usd_exchange_rate: z.number().positive().optional(),
+      }).safeParse(settings);
+      if (!parsedUser.success || parsedUser.data.id !== account.id || !parsedSettings.success)
+        throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+      const { quota_display_type: unit, quota_per_unit: quotaPerUnit, usd_exchange_rate: rate } = parsedSettings.data;
+      if (unit === "CNY" && rate === undefined)
+        throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+      const available = unit === "TOKENS" ? parsedUser.data.quota : parsedUser.data.quota / quotaPerUnit * (unit === "CNY" ? rate! : 1);
+      if (!Number.isFinite(available)) throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+      return { available, unit };
+    },
     async infer(account, input, path) {
       // 只允许明确的推理资源；不转发用户指定主机、Cookie 或任意管理路径。
       if (

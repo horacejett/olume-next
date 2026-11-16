@@ -451,7 +451,7 @@ export function createAccountService(options: {
     if (identityOnly) {
       if (route === "GET /api/olume/gateway-binding")
         return json({ deploymentId: null, binding: null, configured: false });
-      if (path.startsWith("/api/model-access/") || path === "/api/olume/usage" ||
+      if (path.startsWith("/api/model-access/") || path === "/api/olume/usage" || path === "/api/olume/balance" ||
           route === "POST /api/olume/gateway-binding")
         throw new ServiceError("GATEWAY_NOT_CONFIGURED", 503);
     }
@@ -558,6 +558,10 @@ export function createAccountService(options: {
     }
     if (route === "GET /api/olume/usage")
       return json(await options.gateway.usage(sessions.gateway(session.id), request.signal));
+    if (route === "GET /api/olume/balance") {
+      if (!options.gateway.balance) throw new ServiceError("SERVICE_NOT_CONFIGURED", 404);
+      return json(await options.gateway.balance(sessions.gateway(session.id), request.signal));
+    }
     throw new ServiceError("SERVICE_NOT_CONFIGURED", 404);
   }
 
