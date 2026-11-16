@@ -12,7 +12,7 @@
 
 1. 当前交付目标为可正式发布的下一代 OLUME，包含桌面、自有云及手机 H5。沿用成熟能力和正式上游可复用实现，保留 OLUME 品牌、旧版重要功能与安全迁移路线。私有试用证据服务于正式验收。 [正式发布验收](FORMAL-RELEASE-ACCEPTANCE.md)
 2. **旧版仍服务真实用户。** 默认工作区 `OLume开发` 是旧仓，只读参照。所有命令显式指定新客户端、云服务或专项工作树。
-3. **Desktop 0.0.41**（`acb690b3bf6`）国内 macOS arm64 DMG 和 App ZIP 已签名、公证、装订，票据、Gatekeeper、实际端点、系统钥匙串烟测和包内登录入口通过。已包含 SkillHub 和 BOT。真实账号从最终包完成登录与退出、公开分发仍待验。 [打包记录](iterations/desktop-cn-package-2026-11-15.md#国内-0041-应用内登录候选)
+3. **Desktop 0.0.44**（`dc260e34c35`）国内 macOS arm64 App ZIP 已签名、公证、装订。解包票据、Gatekeeper 及独立配置启动通过。DMG 单独公证处理中。此前 0.0.41 已含应用内登录、SkillHub 和 BOT，且 DMG 已公证。 [打包记录](iterations/desktop-cn-package-2026-11-15.md#国内-0044-已公证-app2026-11-16)
 4. `c.olume.cn` 已部署 **云 0.1.39 `d857e8c0`**。余额、SkillHub、两个 H5 入口和经固定管理命令生成的冷备已验证。国内模型目录改为 32,768 上下文和 4,096 输出，隔离桌面工作台的 DeepSeek 高思考首轮与续轮实际完成。 [最新云记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud39-public-balance-2026-11-16.md)
 5. [国内 H5](https://m.olume.cn/) 已部署 0.1.15，以 A 记录直指深圳服务器并使用独立可信证书。公网构建摘要、专用账号登录回跳、设备目录、会话、退出和写入拒绝已验。旧 `h5.olume.cn` 独立运行 0.1.11。正式写入仍关闭，真实手机、桌面远程写入及完整远控待验。
 
