@@ -1,6 +1,6 @@
 # OLUME 独立账户服务
 
-2026-11-16。现网深圳云 0.1.41 已验证国际通道登录、模型绑定、DeepSeek V4 Flash 推理和美元余额。下文区分维护者新确定的目标与仍在运行的过渡实现。 [当前交接](HANDOVER.md) · [线上验收](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud40-dual-gateway-login-2026-11-16.md)
+2026-11-16。现网深圳云 0.1.42 的官方聊天模型随 New API 授权刷新，专用国际账号实测 14 个聊天模型、DeepSeek V4 Flash 流式和美元余额。已有独立密码继续按过渡方案运行。 [当前交接](HANDOVER.md) · [线上验收](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud40-dual-gateway-login-2026-11-16.md#官方模型随-new-api-授权刷新)
 
 ## 目标架构
 
@@ -40,7 +40,7 @@ Desktop 0.0.41 在应用内输入账号密码。主进程根据 `/api/auth/provi
 | `PATCH /api/me/profile` | 保存个人显示名或固定预设头像 URL，两个字段整体校验；任意头像 URL、上传及清除不支持 |
 | `GET/HEAD /assets/avatars/:id.png` | 公开读取固定 30 款内置 PNG；无凭据、无用户资料，未知路径拒绝 |
 | `GET /api/model-access/credentials`、`POST .../credentials/rotate` | 发放/轮换 OLUME 推理凭据，服务端保存真实网关 Key |
-| `GET /api/model-access/models?schemaVersion=5` | 显式核实的目录与网关实际授权模型交集 |
+| `GET /api/model-access/models?schemaVersion=5` | 按当前网关授权和已核实的聊天模型协议生成，现有文件用于兼容覆盖 |
 | `GET /api/olume/usage` | 原始配额单位、用量与请求数；未换算币种，桌面账单 UI 待接入 |
 | `POST /gateway/v1/{chat/completions,responses,messages,embeddings}` | 允许清单内的推理代理，保留流式响应、取消和超时；隐藏上游错误正文 |
 
@@ -79,7 +79,7 @@ Desktop 0.0.41 在应用内输入账号密码。主进程根据 `/api/auth/provi
 
 ## 后续决策与缺口
 
-按目标架构迁移已有独立登录，继续沿用 New API 的注册、找回和账户管理。云端 MFA 适配、站点停用后的会话撤销、正式国际入口、模型目录自动衔接及会议转写真实联调待验收。其他共享资源、用量和上线状态以 [当前交接](HANDOVER.md) 为准。账户注销接口当前声明不可用。
+按目标架构迁移已有独立登录，继续沿用 New API 的注册、找回和账户管理。云端 MFA 适配、站点停用后的会话撤销、正式国际入口、会议转写真实联调待验收。图像生成等独立能力仍需接入并按各自协议验收。其他共享资源、用量和上线状态以 [当前交接](HANDOVER.md) 为准。账户注销接口当前声明不可用。
 
 ## 验证
 
