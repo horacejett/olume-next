@@ -1118,10 +1118,8 @@ function ensureDmgbuild() {
 }
 
 /**
- * 生成带品牌安装界面的 UDZO DMG 并签名:Splash 风浅色背景(高清立绘 + CINDY
- * 字标 + 手写体 + 拖拽箭头,PDF 矢量高清)、app 居左 / Applications 软链居右、
- * 660×460 固定窗口。
- * 布局坐标与 resources/dmg/render-background.swift 内的品牌块/箭头位置联动,改动需两边同步。
+ * 生成并签名带 OLUME 字标的 UDZO DMG。应用在左，Applications 在右。
+ * 窗口尺寸和图标行中心与 resources/dmg/render-background.swift 一致。
  * @param {{ signIdentity: string }} identity
  */
 export function createMacDMG(appPath, dmgPath, volumeName, identity) {
@@ -1140,12 +1138,12 @@ export function createMacDMG(appPath, dmgPath, volumeName, identity) {
     `background = ${py(backgroundPath)}`,
     // 与旧 hdiutil 产物格式保持一致(dmgbuild 默认 UDBZ)
     `format = 'UDZO'`,
-    `window_rect = ((200, 140), (660, 460))`,
-    `icon_size = 110`,
+    `window_rect = ((200, 140), (560, 330))`,
+    `icon_size = 90`,
     `text_size = 13`,
     `icon_locations = {`,
-    `    ${py(appName)}: (175, 335),`,
-    `    'Applications': (485, 335),`,
+    `    ${py(appName)}: (150, 192),`,
+    `    'Applications': (410, 192),`,
     // 背景文件本体对默认设置的用户不可见;把坐标挪到远超可拉伸范围之外,
     // 照顾开了"显示隐藏文件"的用户(背景画布 900×610,窗口可被拉得比这更大)
     `    '.background.pdf': (1600, 1200),`,

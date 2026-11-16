@@ -4,40 +4,19 @@
 //   swift render-background.swift
 // 直接产出 background.pdf,无需任何后处理。
 //
-// ── 为什么是 PDF(2026-07-20 实测结论,当时社区无人发现)──
-// macOS 26 (Tahoe) Finder 对位图背景只按 1px=1pt 绘制且拒绝一切高清投喂
-// (144dpi PNG/TIFF/JPEG/HEIC、多页 HiDPI TIFF、>990px 宽图全部静默不渲染),
-// 位图背景在 Retina 上必然发虚。但 Finder 会按 Retina backing scale 光栅化
-// **PDF 背景**:矢量元素无限清晰,PDF 内嵌的高清位图(914px 立绘 → 219pt 盒)
-// 也能吃到 2x 密度——这是 macOS 26 上唯一的高清通道。
-//
-// ── PDF 上下文的两个坑(改动时别踩)──
-// 1. sourceIn 等 blend mode 在 PDF 上下文不生效:mask 着色(如手写体)必须
-//    先离屏渲染成位图再嵌入,本脚本 tintedScript() 即为此;
-// 2. 超缓渐变(几个百分点亮度跨数百 pt)PDF 光栅化无抖动会出横向色带:
-//    主底用纯色,渐变只用于短跨度、大色差的边缘渐白。
-//
-// ── 画布策略(同位图时代 v2)──
-// 画布 900×610pt > 默认窗口 660×460;内容锚定左上 660×460 设计区,右/下延伸区
-// 渐隐到纯白,与 Finder 窗口白底衔接,用户拉大窗口看到过渡而非接缝
-// (Finder 按 1pt=1pt 左上锚定裁切绘制,不缩放)。
-//
-// 布局坐标与 scripts/ci/lib.mjs 的 createMacDMG settings 联动:窗口 660×460,
-// 图标行中心 y=335(app x=175 / Applications x=485),箭头画在两图标之间;
-// 品牌块按 SplashScreen.tsx 布局等比 0.48 缩放。改动要两边同步。
+// Finder 按左上角裁切 PDF，Retina 仍以屏幕分辨率绘制。
+// 扩出的画布边缘渐隐到白色，衔接用户拉大后的 Finder 窗口。
+// 窗口尺寸和图标行中心与 scripts/ci/lib.mjs 的 createMacDMG 一致。
 import AppKit
 
 let W: CGFloat = 900, H: CGFloat = 610   // 画布 = PDF 页面(pt)
-let DW: CGFloat = 660, DH: CGFloat = 460 // 设计区 = 默认窗口尺寸
+let DW: CGFloat = 560, DH: CGFloat = 330 // 默认窗口尺寸
+let iconRowY: CGFloat = 192
 
-// Splash 素材(与启动画面同源,高清:立绘 914²、字标 459×156、手写体 907×259)
-let ASSETS = "../../src/renderer/assets/splash"
-
-func img(_ name: String) -> NSImage {
-    guard let i = NSImage(contentsOfFile: "\(ASSETS)/\(name)") else {
-        fatalError("missing asset \(ASSETS)/\(name) — 请在 apps/desktop/resources/dmg 目录下运行")
-    }
-    return i
+let wordmarkPath = "../../src/renderer/assets/splash/wordmark-light.png"
+guard let wordmark = NSImage(contentsOfFile: wordmarkPath),
+      wordmark.size.width > 0, wordmark.size.height > 0 else {
+    fatalError("无法读取字标 \(wordmarkPath)。请在 apps/desktop/resources/dmg 目录下运行。")
 }
 
 let url = URL(fileURLWithPath: "background.pdf") as CFURL
@@ -49,43 +28,42 @@ NSGraphicsContext.saveGraphicsState()
 NSGraphicsContext.current = ns
 ns.imageInterpolation = .high
 
-// 浅色 surface 纯色底(splash flat --surface 浅色系;不用渐变,防 PDF banding)
-NSColor(calibratedRed: 0.929, green: 0.929, blue: 0.929, alpha: 1).setFill()
+let surface = NSColor(calibratedWhite: 0.952, alpha: 1)
+surface.setFill()
 NSRect(x: 0, y: H - DH, width: W, height: DH).fill()
 // 底部延伸带(y>460 才可见):渐隐到白,接 Finder 窗口白底
 NSGradient(
-    starting: NSColor(calibratedRed: 0.929, green: 0.929, blue: 0.929, alpha: 1),
+    starting: surface,
     ending: NSColor.white
 )!.draw(in: NSRect(x: 0, y: 0, width: W, height: H - DH), angle: -90)
-// 右侧白色渐隐罩(x>660 才可见)
+// 右侧白色渐隐罩从默认窗口边缘之外开始。
 NSGradient(
     starting: NSColor(calibratedWhite: 1, alpha: 0),
     ending: NSColor(calibratedWhite: 1, alpha: 1)
-)!.draw(in: NSRect(x: 680, y: 0, width: W - 680, height: H), angle: 0)
+)!.draw(in: NSRect(x: DW, y: 0, width: W - DW, height: H), angle: 0)
 
 // 从顶部量的 rect → AppKit 坐标(画布顶 = 窗口顶)
 func rectTop(_ x: CGFloat, _ topY: CGFloat, _ w: CGFloat, _ h: CGFloat) -> NSRect {
     NSRect(x: x, y: H - topY - h, width: w, height: h)
 }
 
-// 自有图标与字标；原有窗口尺寸及拖拽位置保持不变。
-let symbol = NSImage(contentsOfFile: "../icon.png")!
-symbol.draw(in: rectTop(DW / 2 - 72, 30, 144, 144))
-let wmW: CGFloat = 180, wmH: CGFloat = 58
-img("wordmark-light.png").draw(in: rectTop(DW / 2 - wmW / 2, 184, wmW, wmH))
+// 应用图标由 Finder 绘制；上方仅保留真实比例的字标。
+let wordmarkWidth: CGFloat = 116
+let wordmarkHeight = wordmarkWidth * wordmark.size.height / wordmark.size.width
+wordmark.draw(in: rectTop((DW - wordmarkWidth) / 2, 54, wordmarkWidth, wordmarkHeight))
 
-// ── 拖拽引导箭头(矢量;图标行中心 y=335)──
-let ay = H - 335
+let centerX = DW / 2
+let ay = H - iconRowY
 let arrow = NSBezierPath()
-arrow.lineWidth = 5.5
+arrow.lineWidth = 3
 arrow.lineCapStyle = .round
 arrow.lineJoinStyle = .round
-arrow.move(to: NSPoint(x: 300, y: ay))
-arrow.line(to: NSPoint(x: 360, y: ay))
-arrow.move(to: NSPoint(x: 342, y: ay + 16))
-arrow.line(to: NSPoint(x: 360, y: ay))
-arrow.line(to: NSPoint(x: 342, y: ay - 16))
-NSColor(calibratedWhite: 0.62, alpha: 1).setStroke()
+arrow.move(to: NSPoint(x: centerX - 22, y: ay))
+arrow.line(to: NSPoint(x: centerX + 22, y: ay))
+arrow.move(to: NSPoint(x: centerX + 12, y: ay + 9))
+arrow.line(to: NSPoint(x: centerX + 22, y: ay))
+arrow.line(to: NSPoint(x: centerX + 12, y: ay - 9))
+NSColor(calibratedWhite: 0.50, alpha: 1).setStroke()
 arrow.stroke()
 
 NSGraphicsContext.restoreGraphicsState()

@@ -80,3 +80,9 @@ Apple 权限恢复后以 `9ceb9e996520704bd5e8c5dec6e53c114a337c1b` 构建 `com.
 国内 DMG `olume-next-0.0.44-arm64.dmg` 已签名。Apple 公证 API 复查返回 `Accepted`，提交编号 `0b3a0c19-cf6f-4f60-b9fd-b50c08e458c6`。构建日志记录票据装订、镜像校验和只读挂载通过。对最终 DMG 复验 `xcrun stapler validate`、Gatekeeper（`Notarized Developer ID`）及 SHA-256。文件大小为 531,915,150 字节，装订后 SHA-256 为 `160cbf085e67d1c1516aff6110f47f285ee8c9b4202df4cc5d78d8f0ae5fce1a`。产物位于 `apps/desktop/release/artifacts/cn/0.0.44/darwin-arm64/`。
 
 余额、图标及两轮 DeepSeek 实际交互的证据来自隔离开发版，正式安装包的业务复验另计。 [业务验收](model-gateway-h5-feedback-2026-11-16.md)
+
+### 0.0.44 DMG 外观修订
+
+截图问题来自背景生成器将 274 × 69 字标绘制到固定 180 × 58 pt 框。改为 116 pt 宽、高度按原始尺寸等比例计算，去掉重复的大图标。背景及 Finder 默认布局对齐到 560 × 330 pt，应用和 Applications 的中心为 `(150, 192)`、`(410, 192)`，箭头中心为 `(280, 192)`。
+
+同一 App 先通过深层签名与票据验证，再重新生成 `apps/desktop/release/artifacts/cn/0.0.44/darwin-arm64-r2/olume-next-0.0.44-arm64-r2.dmg`。已挂载核对 PDF 字节、Finder 窗口和图标坐标、Applications 链接及实际显示。桌面 typecheck 和签名流程 13 项测试通过。App 版本和旧 DMG 归档继续使用原交付记录。本机修订件已签名，Apple 任务 `06a7fed7-bcba-4e9d-880b-fa492eccf743` 处理中。
