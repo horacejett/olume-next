@@ -16,6 +16,7 @@ const MAX_BYTES = 64 * 1024 ** 3;
 const LOCKS = ['service.lock', 'companions/.writer.lock', 'companions/objects/.writer.lock', 'plugin-market/.writer.lock', 'skillhub/.writer.lock'];
 const EXTERNAL_CONFIGS = [
   { env: 'OLUME_MODEL_CATALOG_FILE', name: 'model-catalog.json' },
+  { env: 'OLUME_INTERNATIONAL_MODEL_CATALOG_FILE', name: 'international-model-catalog.json' },
   { env: 'OLUME_TURN_CONFIG_FILE', name: 'turn-issuer.json' },
   { env: 'OLUME_PUSH_CONFIG_FILE', name: 'push.json' },
   { env: 'OLUME_OAUTH_BROKER_CONFIG_FILE', name: 'oauth-broker.json' },

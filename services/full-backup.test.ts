@@ -511,17 +511,38 @@ test('已上传对象缺字节或摘要错误时拒绝完整备份', async () =>
   await sourceUnlocked(f.data);
 });
 
-test('外置模型目录随配置备份并重定位，独立 Node CLI 可验包', async () => {
+test('国内与国际模型目录分别随配置备份并重定位，独立 Node CLI 可验包', async () => {
   const f = await fixture();
-  const catalog = path.join(f.root, 'catalog.json');
-  await fs.writeFile(catalog, JSON.stringify({ schemaVersion: 5, accountTier: 'not_applicable', models: [] }), { mode: 0o640 });
-  const config = (await fs.readFile(f.config, 'utf8')).replace('OLUME_GATEWAY_MODE="disabled"', 'OLUME_GATEWAY_MODE="new-api"') +
-    `\nOLUME_GATEWAY_URL=https://gateway.test.invalid\nOLUME_GATEWAY_DEPLOYMENT_ID=synthetic\nOLUME_MODEL_CATALOG_FILE=${JSON.stringify(catalog)}\n`;
-  await fs.writeFile(f.config, config);
-  await f.create(); await f.restore();
+  const domesticCatalog = path.join(f.root, 'catalog-cn.json');
+  const internationalCatalog = path.join(f.root, 'catalog-international.json');
+  const domesticModels = { schemaVersion: 5, accountTier: 'not_applicable', models: [] };
+  const internationalModels = { ...domesticModels, models: [{
+    id: 'international-flash', name: 'Synthetic Flash', availability: 'available',
+    agents: ['pi'], contextWindow: 32768, maxOutputTokens: 4096,
+    perAgent: { pi: { wireProtocol: 'openai-completions' } },
+  }] };
+  await fs.writeFile(domesticCatalog, JSON.stringify(domesticModels), { mode: 0o640 });
+  await fs.writeFile(internationalCatalog, JSON.stringify(internationalModels), { mode: 0o640 });
+  const config = parseEnv(await fs.readFile(f.config, 'utf8'));
+  await fs.writeFile(f.config, Object.entries({
+    ...config,
+    OLUME_GATEWAY_MODE: 'new-api',
+    OLUME_GATEWAY_URL: 'https://api.olume.cn',
+    OLUME_GATEWAY_DEPLOYMENT_ID: 'synthetic',
+    OLUME_MODEL_CATALOG_FILE: domesticCatalog,
+    OLUME_TEMPORARY_INTERNATIONAL_LOGIN: 'true',
+    OLUME_INTERNATIONAL_MODEL_CATALOG_FILE: internationalCatalog,
+  }).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join('\n') + '\n');
+  await f.create();
+  await fs.unlink(domesticCatalog);
+  await fs.unlink(internationalCatalog);
+  await f.restore();
   const restored = parseEnv(await fs.readFile(path.join(f.target, 'config/account.env'), 'utf8'));
   expect(restored.OLUME_MODEL_CATALOG_FILE).toBe(path.join(f.target, 'config/model-catalog.json'));
-  expect(await fs.readFile(restored.OLUME_MODEL_CATALOG_FILE!)).toEqual(await fs.readFile(catalog));
+  expect(restored.OLUME_INTERNATIONAL_MODEL_CATALOG_FILE).toBe(path.join(f.target, 'config/international-model-catalog.json'));
+  const restoredConfig = readConfig(restored);
+  expect(restoredConfig.catalog).toEqual(domesticModels);
+  expect(restoredConfig.internationalGatewayConfig?.catalog).toEqual(internationalModels);
   const verified = await execute(process.execPath, [script, 'verify', '--backup', f.backup, '--key-file', f.key], { cwd: f.root });
   expect(JSON.parse(verified.stdout)).toMatchObject({ operation: 'verify', status: 'ok' });
   expect(verified.stderr).toBe('');

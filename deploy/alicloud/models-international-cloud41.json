@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 5,
+  "accountTier": "not_applicable",
+  "models": [
+    {
+      "id": "deepseek-v4-flash",
+      "name": "DeepSeek V4 Flash",
+      "availability": "available",
+      "contextWindow": 32768,
+      "maxOutputTokens": 4096,
+      "agents": ["pi"],
+      "perAgent": { "pi": { "wireProtocol": "openai-completions" } }
+    }
+  ]
+}
