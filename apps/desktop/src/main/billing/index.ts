@@ -5,6 +5,7 @@ import {
   type BillingSubscriptionPortalResult,
   type CreateBillingSubscriptionRequest,
   type CreateBillingTopupRequest,
+  type GatewayBalance,
 } from '../../shared/billing.js';
 import { getClientEndpoint } from '../clientEndpointsService.js';
 import { requireAppCapability } from '../appCapabilities.js';
@@ -37,6 +38,7 @@ export type BillingIpcDependencies = {
   requirePersonalAccount: () => void;
   /** 注入已实现账单合同的宿主；生产缺省按 OLUME 能力判断。 */
   requireBillingCapability?: () => void;
+  requireGatewayCapability?: () => void;
   getBaseUrl?: () => string;
   fetch?: ServerFetch;
   openExternal?: (url: string) => Promise<void>;
@@ -248,6 +250,19 @@ export function createBillingHandlers(
     };
 
   return {
+    [BILLING_INVOKE.GET_GATEWAY_BALANCE]: async (event, payload): Promise<GatewayBalance> => {
+      assertMainWindowSender(event, deps.getMainWindow);
+      deps.requirePersonalAccount();
+      if (deps.requireGatewayCapability) deps.requireGatewayCapability();
+      else requireAppCapability('canUseCindyGateway');
+      if (payload !== undefined) throwIpcError('INVALID_PARAMS', 'balance request does not accept a payload');
+      const value = await invoke<Partial<GatewayBalance> | null>('/api/olume/balance');
+      if (!value || typeof value.available !== 'number' || !Number.isFinite(value.available) ||
+          (value.unit !== 'CNY' && value.unit !== 'USD' && value.unit !== 'TOKENS')) {
+        throwIpcError('MODEL_ACCESS_FAILED', 'gateway balance response was invalid');
+      }
+      return { available: value.available, unit: value.unit };
+    },
     [BILLING_INVOKE.GET_BALANCE]: protect(async (raw) => {
       if (raw !== undefined) {
         throwIpcError('INVALID_PARAMS', 'balance request does not accept a payload');

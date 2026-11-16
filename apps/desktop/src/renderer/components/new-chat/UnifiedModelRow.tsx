@@ -248,6 +248,7 @@ export function UnifiedModelRow({
         <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center">
           <ModelIconMark
             {...(entry.icon !== undefined ? { icon: entry.icon } : {})}
+            modelId={entry.modelId}
             providerId={entry.providerId}
             {...(provider?.name !== undefined ? { name: provider.name } : {})}
             {...(provider?.routing !== undefined ? { routing: provider.routing } : {})}

@@ -56,6 +56,14 @@ describe('model mark semantics', () => {
     expect(firstPath(<CodexMark />)).not.toBe(openaiPath);
   });
 
+  it('distinguishes the OLUME channel mark from the DeepSeek model mark', () => {
+    const channel = render(<ProviderMark providerId="xd" />);
+    expect(channel.container.querySelector('img')).not.toBeNull();
+    const deepseek = firstPath(<ProviderLogoMark providerId="deepseek" />);
+    expect(deepseek).not.toBeNull();
+    expect(firstPath(<ModelIconMark modelId="deepseek-v4-flash" providerId="xd" />)).toBe(deepseek);
+  });
+
   it('optically strengthens the mono Codex glyph and adapts its sidebar stroke weight', () => {
     const small = render(<CodexMark size={12} />);
     const smallGroup = small.container.querySelector('g');

@@ -54,6 +54,7 @@ function harness(options: { deployed?: boolean; baseUrl?: string } = {}) {
     paymentAction: null,
   };
   const fetch = vi.fn(async (path: string) => {
+    if (path === '/api/olume/balance') return { available: 0, unit: 'CNY' };
     if (path === '/api/model-access/balance') {
       return {
         planCredits: '7.000000001',
@@ -105,6 +106,7 @@ function harness(options: { deployed?: boolean; baseUrl?: string } = {}) {
     getMainWindow: () => mainWindow,
     requirePersonalAccount,
     requireBillingCapability: options.deployed === false ? undefined : () => undefined,
+    requireGatewayCapability: () => undefined,
     getBaseUrl: () => options.baseUrl ?? 'https://model-access.example',
     fetch,
     openExternal,
@@ -126,6 +128,18 @@ function harness(options: { deployed?: boolean; baseUrl?: string } = {}) {
 }
 
 describe('billing IPC', () => {
+  it('reads a zero OLUME balance for the personal account without enabling the billing ledger', async () => {
+    const { call, fetch, requirePersonalAccount } = harness({ deployed: false });
+
+    await expect(call(BILLING_INVOKE.GET_GATEWAY_BALANCE)).resolves.toEqual({ available: 0, unit: 'CNY' });
+    expect(requirePersonalAccount).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledWith('/api/olume/balance', expect.objectContaining({ redactErrorDetails: true }));
+    await expect(call(BILLING_INVOKE.GET_GATEWAY_BALANCE, { path: '/api/user/self' })).rejects.toMatchObject({
+      code: 'INVALID_PARAMS',
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it.each([
     [BILLING_INVOKE.GET_BALANCE, undefined],
     [BILLING_INVOKE.GET_CATALOG, undefined],

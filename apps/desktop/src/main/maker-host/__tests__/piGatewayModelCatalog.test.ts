@@ -239,6 +239,12 @@ describe('Pi Gateway version-matched local supplement catalog', () => {
     expect(resolveBundledPiGatewayModelProfile(modelId)).toMatchObject({ api });
   });
 
+  it('uses the DeepSeek serializer for the native OLUME Flash alias', () => {
+    const profile = resolveBundledPiGatewayModelProfile('deepseek-v4-flash');
+    expect(profile).toEqual(resolveBundledPiGatewayModelProfile('deepseek/deepseek-v4-flash'));
+    expect(profile).toMatchObject({ api: 'openai-completions', compat: { thinkingFormat: 'deepseek' } });
+  });
+
   it('can supplement every current Gateway identity when Cindy Server has no exact declaration', () => {
     const resolved = Object.entries(currentGatewayModelsByApi).flatMap(([api, modelIds]) =>
       modelIds.map((modelId) => ({

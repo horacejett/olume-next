@@ -144,6 +144,8 @@ const gatewayCatalogIdentityOverrides = new Map<string, { provider: string; mode
   ...['deepseek-v4-flash', 'deepseek-v4-flash-vision-exp', 'deepseek-v4-pro'].map(
     (id) => [`deepseek/${id}`, { provider: 'deepseek', modelId: id }] as const,
   ),
+  // OLUME 的国内网关以裸 ID 暴露这条已核验路由。
+  ['deepseek-v4-flash', { provider: 'deepseek', modelId: 'deepseek-v4-flash' }],
   ['moonshot/kimi-k3', { provider: 'moonshotai', modelId: 'kimi-k3' }],
   ['moonshotai/kimi-k2.6', { provider: 'moonshotai', modelId: 'kimi-k2.6' }],
   ['moonshotai/kimi-k3', { provider: 'moonshotai', modelId: 'kimi-k3' }],

@@ -48,6 +48,7 @@ import { useApiKey } from '@/hooks/useApiKey';
 import { extractIpcError } from '@/utils/ipcError';
 import { useModelAccessStatus } from '@/hooks/useModelAccessStatus';
 import { useModelAccessCreditUsageResult } from '@/hooks/useModelAccessCreditUsage';
+import { useGatewayBalance } from '@/hooks/useGatewayBalance';
 import { useClaudeAccountUsageResult } from '@/hooks/useClaudeAccountUsage';
 import { useXdAssetPrimaryAction } from '@/hooks/useXdAssetPrimaryAction';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
@@ -1724,10 +1725,11 @@ function XdGatewayHeader({
     mode,
     membershipKind: user?.membershipKind ?? null,
   });
-  // 余额取三池账本的 available —— 与计费页余额卡、状态栏用量 chip 同一口径同一币种
-  // (见 TodaySpendChip 的「同一笔钱、必须同口径」注释)。该 hook 的防闪烁缓存按
-  // accountId 绑定,切号当帧失效,不会把上一个账号的余额显示给新账号。
-  const credit = useModelAccessCreditUsageResult(billingAccessible);
+  // OLUME 通道按绑定账户的网关额度显示。旧桥接仍使用原三池账本口径。
+  const gatewayBalanceAccessible =
+    billingAccessible && typeof window.electronAPI?.billing?.getGatewayBalance === 'function';
+  const credit = useModelAccessCreditUsageResult(billingAccessible && !gatewayBalanceAccessible);
+  const gatewayBalance = useGatewayBalance(gatewayBalanceAccessible && (connected || hasSavedKey));
   const quotaAccessible =
     (connected || hasSavedKey) &&
     (mode === 'local' || (mode === 'cloud' && user?.membershipKind === 'org'));
@@ -1735,14 +1737,16 @@ function XdGatewayHeader({
   const assetState = resolveXdAssetModuleState({
     billingAccessible,
     syncState: syncStatus.state,
-    available: credit.usage?.available ?? null,
+    available: gatewayBalanceAccessible
+      ? (gatewayBalance.balance ? String(gatewayBalance.balance.available) : null)
+      : credit.usage?.available ?? null,
     quotaAccessible,
     quota: quota.usage,
     quotaUnlimited: quota.unlimited,
-    loading: billingAccessible ? credit.loading : quota.loading,
+    loading: gatewayBalanceAccessible ? gatewayBalance.loading : billingAccessible ? credit.loading : quota.loading,
   });
-  const primaryAction = useXdAssetPrimaryAction(assetState.kind === 'balance');
-  const refreshAccount = billingAccessible ? credit.refresh : quota.refresh;
+  const primaryAction = useXdAssetPrimaryAction(assetState.kind === 'balance' && !gatewayBalanceAccessible);
+  const refreshAccount = gatewayBalanceAccessible ? gatewayBalance.refresh : billingAccessible ? credit.refresh : quota.refresh;
 
   // 凭据一律由服务端自动下发(个人 / 已接入企业),**无手填入口**(2026-07-17 定案)。
   const serverManaged = syncStatus.state === 'ok' && syncStatus.source === 'server';
@@ -1967,16 +1971,19 @@ function XdGatewayHeader({
               <p className="text-12 leading-tight" style={{ color: 'var(--text-secondary)' }}>
                 {t('billing.balance.title')}
               </p>
-              {/* 与计费页余额卡完全同口径:20px / 500 / tabular-nums / tracking-tight。 */}
+              {/* 与计费页余额卡沿用同一组排版。 */}
               <p
                 className="mt-1.5 text-20 font-medium leading-[1.3] tracking-[-0.02em] tabular-nums"
                 style={{ color: 'var(--text-primary)' }}
               >
-                {formatBillingAmount(
-                  assetState.available,
-                  BILLING_CURRENCY,
-                  i18n.resolvedLanguage ?? i18n.language,
-                )}
+                {gatewayBalance.balance?.unit === 'TOKENS'
+                  ? new Intl.NumberFormat(i18n.resolvedLanguage ?? i18n.language).format(gatewayBalance.balance.available)
+                  : formatBillingAmount(
+                      assetState.available,
+                      gatewayBalance.balance?.unit === 'USD' ? 'usd'
+                        : gatewayBalance.balance?.unit === 'CNY' ? 'cny' : BILLING_CURRENCY,
+                      i18n.resolvedLanguage ?? i18n.language,
+                    )}
               </p>
             </div>
             {/* 一屏一颗 Black Pill。查看用量始终是次动作；右侧按套餐状态切换。 */}
@@ -1985,10 +1992,12 @@ function XdGatewayHeader({
                 label={t('settings.providers.xd.asset.refresh')}
                 onClick={refreshAccount}
               />
-              <PillButton
-                label={t('settings.providers.xd.asset.viewUsage')}
-                onClick={() => goToBilling()}
-              />
+              {!gatewayBalanceAccessible && (
+                <PillButton
+                  label={t('settings.providers.xd.asset.viewUsage')}
+                  onClick={() => goToBilling()}
+                />
+              )}
               {primaryAction === 'buy-plan' ? (
                 <CtaPillButton
                   label={t('settings.providers.xd.asset.buyPlan')}

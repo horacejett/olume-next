@@ -7,6 +7,11 @@
 
 import type { ModelAccessBalance, ModelAccessCreditUsage } from './modelAccess';
 
+export interface GatewayBalance {
+  available: number;
+  unit: 'CNY' | 'USD' | 'TOKENS';
+}
+
 export const BILLING_SUPPORT_EMAIL = 'xd-billing@xd.com';
 
 /**
@@ -52,6 +57,7 @@ export function isAllowedBillingMailtoRequest(
 
 export const BILLING_INVOKE = {
   GET_BALANCE: 'billing:get-balance',
+  GET_GATEWAY_BALANCE: 'billing:get-gateway-balance',
   GET_CREDIT_USAGE: 'billing:get-credit-usage',
   GET_CATALOG: 'billing:get-catalog',
   LIST_ORDERS: 'billing:list-orders',
@@ -269,6 +275,7 @@ export type CreateBillingSubscriptionRequest = {
 
 export interface BillingRendererApi {
   getBalance: () => Promise<ModelAccessBalance>;
+  getGatewayBalance: () => Promise<GatewayBalance>;
   getCreditUsage: () => Promise<ModelAccessCreditUsage>;
   getCatalog: () => Promise<BillingCatalog>;
   listOrders: (payload: { limit: number }) => Promise<BillingOrderList>;

@@ -1187,6 +1187,7 @@ export function ModelEffortChip({
               // 优先,缺省回落来源供应商标。
               <ModelIconMark
                 icon={activeProvider ? getModel(activeProvider, effectiveId, agentKind)?.icon : undefined}
+                modelId={effectiveId}
                 providerId={activeSourceId}
                 name={activeProvider?.name}
                 routing={activeProvider?.routing}

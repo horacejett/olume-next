@@ -4,7 +4,7 @@ import { ErrorNotice } from '@/components/ui/error-notice';
 import { DisplayPricingDetails } from '@/components/DisplayPricingDetails';
 import { Button } from '@/components/ui/button';
 import { localizedModelDescription } from '@/lib/modelDescriptions';
-import { localizedModelName, matchesModelName } from '@/lib/modelDisplayNames';
+import { localizedModelName, matchesModelName, modelBrand } from '@/lib/modelDisplayNames';
 import {
   useCallback,
   useState,
@@ -419,11 +419,7 @@ export function ProviderMark({
         routing={routing}
         logoKind={logoKind}
         size={markSize}
-        className={
-          providerId === 'xd'
-            ? cn(dense ? 'h-[8.4px] w-[14.2px]' : 'h-[9px] w-[15px]', common)
-            : common
-        }
+        className={common}
       />
     );
   }
@@ -447,10 +443,11 @@ export function ProviderMark({
 /**
  * 模型行 / trigger 的图标 —— 统一规则(桌面与手机同源,见 resolveModelIconKind):
  * 模型条目带 `icon`(**AI Gateway / 目录设定**)就渲染对应厂牌 mark;缺省或未知值
- * 回落该行来源供应商标(ProviderMark)。禁止在客户端按 model id 猜厂牌。
+ * 优先沿用设置页的模型厂牌，未识别的型号回落该行来源供应商标。
  */
 export function ModelIconMark({
   icon,
+  modelId,
   providerId,
   name,
   routing,
@@ -461,6 +458,7 @@ export function ModelIconMark({
 }: {
   /** 模型条目的展示图标 id(CatalogModel.icon);undefined = 未设定。 */
   icon?: string;
+  modelId?: string;
   /** 回落用的来源供应商 id / 展示名(与 ProviderMark 同语义)。 */
   providerId: string;
   name?: string;
@@ -483,7 +481,7 @@ export function ModelIconMark({
       providerId={providerId}
       name={name}
       routing={routing}
-      logoKind={logoKind}
+      logoKind={(providerId === 'xd' && modelId ? modelBrand({ id: modelId })?.logoKind : undefined) ?? logoKind}
       colorClass={colorClass}
       withMargin={withMargin}
       dense={dense}
@@ -3042,6 +3040,7 @@ function ModelSelectorContentView({
               {provider && (
                 <ModelIconMark
                   icon={model.icon}
+                  modelId={model.id}
                   providerId={provider.id}
                   name={provider.name}
                   routing={provider.routing}
@@ -4577,6 +4576,7 @@ export function ModelSelector({
         <>
           <ModelIconMark
             icon={disconnectedModelIcon}
+            modelId={modelId}
             providerId={currentProviderId}
             name={disconnectedProvider?.name}
             routing={disconnectedProvider?.routing}
@@ -4644,6 +4644,7 @@ export function ModelSelector({
             >
               <ModelIconMark
                 icon={triggerModelIcon}
+                modelId={modelId}
                 providerId={activeSourceId}
                 name={triggerActiveProvider?.name}
                 routing={triggerActiveProvider?.routing}
@@ -4655,6 +4656,7 @@ export function ModelSelector({
           ) : activeSourceId ? (
             <ModelIconMark
               icon={triggerModelIcon}
+              modelId={modelId}
               providerId={activeSourceId}
               name={triggerActiveProvider?.name}
               routing={triggerActiveProvider?.routing}
