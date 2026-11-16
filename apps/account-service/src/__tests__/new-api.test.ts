@@ -161,6 +161,37 @@ describe("New API 适配合同", () => {
     ).rejects.toMatchObject({ code: "MODEL_CATALOG_NOT_CONFIGURED" });
   });
 
+  it("实时目录按同一凭据刷新新授权和撤权，保留兼容参数并排除图片与未知模型", async () => {
+    const transport = vi.fn<typeof fetch>();
+    const openai = { supported_endpoint_types: ["openai"] };
+    transport.mockImplementationOnce(async (_url, init) => {
+      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer sk-private-key");
+      return Response.json({ data: [
+        { id: "gpt-5.5", ...openai }, { id: "deepseek-v4-flash", ...openai },
+        { id: "gpt-image-2", ...openai }, { id: "gemini-3.1-flash-image", ...openai },
+        { id: "unknown-model", ...openai }, { id: "kimi-k2.6", supported_endpoint_types: ["anthropic"] },
+        { id: "claude-opus-4-8", supported_endpoint_types: ["openai"] },
+      ] });
+    }).mockResolvedValueOnce(Response.json({ data: [
+      { id: "kimi-k2.6", ...openai }, { id: "glm-5.2", ...openai },
+      { id: "glm-5.2", ...openai }, { id: "gemini-3.7-flash" },
+    ] }));
+    const override = { id: "deepseek-v4-flash", name: "DeepSeek Flash", contextWindow: 32768,
+      availability: "available" as const, maxOutputTokens: 4096, agents: ["pi" as const],
+      perAgent: { pi: { wireProtocol: "openai-completions" as const } } };
+    const adapter = createNewApiAdapter({
+      baseUrl, region: "global", tokenNamespace: "olume-test", fetch: transport, liveModels: true,
+      catalog: { schemaVersion: 5, accountTier: "not_applicable", models: [override] },
+    });
+    const initial = await adapter.models(account);
+    expect(parseListModelsResponse(initial)).toMatchObject({ ok: true });
+    expect(initial.models.map(({ id }) => id)).toEqual(["deepseek-v4-flash", "gpt-5.5", "claude-opus-4-8"]);
+    expect(initial.models[0]).toEqual(override);
+    expect(initial.models[1]).toMatchObject({ agents: ["pi"], perAgent: { pi: { wireProtocol: "openai-completions" } } });
+    expect((await adapter.models(account)).models.map(({ id }) => id)).toEqual(["kimi-k2.6", "glm-5.2"]);
+    expect(transport.mock.calls.map(([url]) => url)).toEqual([baseUrl + "/v1/models", baseUrl + "/v1/models"]);
+  });
+
   it("推理仅转发允许路径和必要请求头，响应保持流式，可取消", async () => {
     let activeSignal: AbortSignal | undefined;
     const transport = vi.fn<typeof fetch>(async (url, init) => {

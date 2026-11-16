@@ -32,7 +32,7 @@ export function inspectPreflight(config: ServiceConfig, reference?: ServiceConfi
   const blockingIssues: string[] = [];
   if (config.gatewayMode !== "disabled" && config.publicUrl === config.gatewayUrl)
     blockingIssues.push("PUBLIC_GATEWAY_ORIGIN_COLLISION");
-  if (config.gatewayMode === "new-api") {
+  if (config.gatewayMode === "new-api" && !config.liveModels) {
     if (!config.catalog) blockingIssues.push("MODEL_CATALOG_MISSING");
     else if (config.catalog.models.length === 0) blockingIssues.push("MODEL_CATALOG_EMPTY");
   }
@@ -69,6 +69,7 @@ export function inspectPreflight(config: ServiceConfig, reference?: ServiceConfi
     listener: ["127.0.0.1", "::1", "localhost"].includes(config.host) ? "loopback" : "non-loopback",
     trustLoopbackProxy: config.trustLoopbackProxy,
     catalogModelCount: config.catalog?.models.length ?? 0,
+    liveModels: config.liveModels,
     internationalLoginEnabled: Boolean(config.internationalGatewayConfig),
     blockingIssues, externalChecks,
   };

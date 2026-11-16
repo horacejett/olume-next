@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { ListModelsResponseV5 } from "@cindy/model-providers";
 import { gatewayFailure } from "./gateway-errors.ts";
+import { projectGatewayModels } from "./gateway-model-catalog.ts";
 import {
   ServiceError,
   type GatewayAccount,
@@ -33,21 +34,27 @@ const tokenSchema = z.object({
   status: z.number(),
 });
 const modelSchema = z.object({
-  data: z.array(z.object({ id: z.string().min(1) })),
+  data: z.array(z.object({
+    id: z.string().min(1),
+    supported_endpoint_types: z.array(z.string()).nullish().catch(undefined),
+  })),
 });
 
 export function createInternationalGateway(config: {
   deployment: GatewayDeployment;
   tokenNamespace: string;
   catalog?: ListModelsResponseV5;
+  liveModels?: boolean;
 } | undefined) {
   if (!config) return;
+  const modelsEnabled = Boolean(config.catalog || config.liveModels);
   return {
     deployment: config.deployment,
-    modelsEnabled: Boolean(config.catalog),
+    modelsEnabled,
     adapter: createNewApiAdapter({
       baseUrl: config.deployment.url,
-      identityOnly: !config.catalog,
+      identityOnly: !modelsEnabled,
+      liveModels: config.liveModels,
       strictLoginRejection: true,
       region: "global",
       tokenNamespace: config.tokenNamespace,
@@ -65,6 +72,7 @@ export function createNewApiAdapter(options: {
   tokenNamespace: string;
   fetch?: typeof fetch;
   catalog?: ListModelsResponseV5;
+  liveModels?: boolean;
 }): GatewayAdapter {
   // readConfig 仅在显式 disabled 时省略地址；禁用适配器不持有 transport 或访问网络。
   const unavailable = async (): Promise<never> => { throw new ServiceError("GATEWAY_NOT_CONFIGURED", 503); };
@@ -281,6 +289,7 @@ export function createNewApiAdapter(options: {
       const parsed = modelSchema.safeParse(await readGatewayJson(response));
       if (!parsed.success)
         throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+      if (options.liveModels) return projectGatewayModels(parsed.data.data, options.catalog);
       const allowed = new Set(parsed.data.data.map((model) => model.id));
       // 网关 /v1/models 只有 ID，不能据此猜测上下文窗口或引擎协议。
       // 目录必须由部署者核实；再与账号实际可用模型求交集。

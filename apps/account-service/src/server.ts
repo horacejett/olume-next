@@ -17,6 +17,7 @@ async function main(): Promise<void> {
     region: config.region,
     tokenNamespace: config.tokenNamespace,
     catalog: config.catalog,
+    liveModels: config.liveModels,
   });
   const handle = createAccountService({
     ...config,

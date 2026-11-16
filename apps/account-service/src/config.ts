@@ -70,6 +70,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   );
   const gatewayMode = z.enum(["new-api", "disabled", "identity-only"]).parse(env.OLUME_GATEWAY_MODE ?? "new-api");
   const region = z.enum(["cn", "global"]).parse(env.OLUME_ACCOUNT_REGION);
+  const liveModels = z.enum(["true", "false"]).parse(env.OLUME_GATEWAY_LIVE_MODELS ?? "false") === "true";
+  if (liveModels && gatewayMode !== "new-api")
+    throw new Error("实时模型目录仅支持模型网关模式");
   const webCallbackUrl = readWebAuthCallback(env.OLUME_ACCOUNT_WEB_CALLBACK_URL, region);
   const mobileWebCallbackUrl = readMobileWebAuthCallback(env.OLUME_ACCOUNT_WEB_CALLBACK_SECONDARY_URL, region, webCallbackUrl);
   if (gatewayMode === "disabled" && [env.OLUME_GATEWAY_URL, env.OLUME_GATEWAY_DEPLOYMENT_ID,
@@ -105,6 +108,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     deployment: { id: TEMPORARY_INTERNATIONAL_DEPLOYMENT_ID, url: "https://api.olume.ai" },
     tokenNamespace: namespaceFor(TEMPORARY_INTERNATIONAL_DEPLOYMENT_ID),
     catalog: readCatalog(internationalCatalogFile),
+    liveModels,
   } : undefined;
   const legacyGatewayUrl = env.OLUME_ACCOUNT_MIGRATE_V1_FROM
     ? serviceUrl(env.OLUME_ACCOUNT_MIGRATE_V1_FROM, "OLUME_ACCOUNT_MIGRATE_V1_FROM")
@@ -137,6 +141,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   return {
     publicUrl,
     gatewayMode,
+    liveModels,
     gatewayUrl,
     deployment,
     internationalGatewayConfig,
