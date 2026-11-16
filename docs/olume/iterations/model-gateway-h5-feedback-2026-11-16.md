@@ -14,6 +14,7 @@
 - H5 `pnpm typecheck`、Expo H5 产物构建、8 项 H5 测试通过。Playwright 对最终产物使用合成已授权设备，验证设备详情显示、首页 BOT 列表，以及设置不出现统计、App 备案号和 Cindy 协议入口。检查 Web JS 不含已知旧备案号、TapDB 标记和上游协议 URL。原生手机包未发布。
 - 云 `pnpm --filter @olume/account-service typecheck`，账户 HTTP 等 51 项测试通过；固定 `d857e8c0a805981e5e9355799ec8f937deeff7ed` 用 `pnpm build:release` 生成 152 个载荷。`node apps/account-service/scripts/deployment-smoke.mjs --cloud --release <云39产物> --from-release <云37产物>` 通过 36 类回环合成验收，含旧状态直接升级、SkillHub 审核下载和冷备恢复。已确认远端准确提交。
 - H5 独立发布包 `olume-h5-m-0.1.15-af347e4.tar.gz` SHA-256 为 `2ebee6394f426e2ca6a21a9a8addfa05e7187bff641db38d2723832ca3af7f93`。阿里云任务 `t-sz0738zko7pn11c` 激活 m 专用服务，公网三个启动脚本摘要全部一致。专用账号以公网 HTTPS 完成精确登录回跳、实际 WSS 连接合成电脑、设备目录、会话消息和退出撤权。手机尺寸 Playwright 验设置、设备卡片进入详情与刷新、BOT 卡片进入电脑会话，旧产物同一检查复现详情失败。移动仓 `04a2e98` 将点击和外部请求检查纳入可重复回归。
+- 另用手机尺寸 Chromium 直接访问公网 `m.olume.cn`，从入口点到 `c.olume.cn` 登录表并用专用账号回跳，连接实际云 WSS 上同账号的合成电脑。点设备卡片、进详情并刷新，从首页点 BOT 卡片进入其会话并读到合成回复。设置未出现上游备案或统计项。通过网页退出确认后，读原会话返回 401。该浏览器链路只请求 `m.olume.cn` 和 `c.olume.cn`。合成电脑及其会话按本轮标识清理。
 - 云 0.1.39 已切换，冷备核验、`pending`、`pending-visibility`、H5 和专用账号余额已通过。macOS 归档中多余的 AppleDouble 文件与 SkillHub 载荷漏传曾触发回切，修正后从目标机提前验整包和正反两个审核载荷。 [云发布复盘](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud39-public-balance-2026-11-16.md)
 - 本轮在真实桌面首页额外发现「看看 OLUME 自己的源码」提示所带仓库仍指向上游，0.0.44 修正五种语言。`pnpm typecheck` 与 105 项 CLI/图标/余额回归通过。正式安装包、手机真机和完整写入远控分别保留验收位置。
 
