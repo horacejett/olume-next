@@ -6,6 +6,8 @@
 
 在服务仓使用锁定 Node/pnpm 安装，然后运行 `pnpm typecheck`、`pnpm test`、`pnpm smoke:deployment`。以 `pnpm build:release /absolute/new-release` 生成仓库外的新目录；运行只需要 Node 22，不需要 pnpm/tsx/node_modules。`release.json` 保存源码 SHA、dirty、版本、实际依赖许可证和文件散列，dirty 产物只用于开发检查。
 
+从 macOS 打包给 Ubuntu 时，用 `COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C /absolute/new-release -czf /absolute/release.tgz .`。在停止服务之前，从目标机核对解包后的完整文件集合、散列、所有者和写权限，同时预检安装和回退脚本引用的所有载荷。 [云 0.1.39 实施记录](../docs/cloud39-public-balance-2026-11-16.md)
+
 `start.mjs` 是统一宿主，账户 `/api/auth/*`、模型 `/api/model-access/*` 与 `/gateway/*`、设备 `/api/device-link/*`、伙伴 `/v1/*` 使用同一身份库和监听端口。各模块未实现路径仍明确拒绝，`/healthz` 不代替全云健康检查。账户独立入口位于 `apps/account-service/src/server.mjs`。
 
 使用 `../apps/account-service/.env.example` 作为变量名模板，实际 env 文件放在仓库和发布目录外；密钥独立生成，不使用示例或旧服务值。保留 `OLUME_ACCOUNT_*` 变量名兼容现有配置，`OLUME_ACCOUNT_DATA_DIR` 现在也是全服务根目录，包含账户密文、device-link 设备目录、companions 数据及其锁。业务资料/消息文件当前不是加密库；磁盘权限 0700/0600 不能代替磁盘与备份加密。
