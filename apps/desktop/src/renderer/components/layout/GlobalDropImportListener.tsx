@@ -40,7 +40,7 @@ import {
 } from '@/lib/globalDropIntercept';
 import { createLogger } from '@/lib/logger';
 import { patchDraft } from '@/state/newMakerDraft';
-import { CINDY_MIME_TYPE, SHARE_MIME_TYPE } from '../../../shared/fileTypes';
+import { isPluginPackagePath, PLUGIN_MIME_TYPES, SHARE_MIME_TYPES } from '../../../shared/fileTypes';
 
 const log = createLogger('GlobalDropImportListener');
 
@@ -91,8 +91,8 @@ export function GlobalDropImportListener({
       if (!dt || dt.items.length !== 1) return null;
       const item = dt.items[0];
       if (item.kind !== 'file') return null;
-      if (item.type === CINDY_MIME_TYPE) return 'cindy';
-      if (item.type === SHARE_MIME_TYPE) return 'share';
+      if (PLUGIN_MIME_TYPES.includes(item.type)) return 'cindy';
+      if (SHARE_MIME_TYPES.includes(item.type)) return 'share';
       return null;
     };
     const resetDragState = () => {
@@ -175,7 +175,7 @@ export function GlobalDropImportListener({
       if (!path) return;
       // .cindy / .cshare 已被 capture 层接管,落到这里的 .cindy(理论上不会
       // 出现)静默忽略,不走 classify-path。
-      if (path.toLowerCase().endsWith('.cindy')) return;
+      if (isPluginPackagePath(path)) return;
       void window.electronAPI.localDb.sessionShare
         .classifyPath({ path })
         .then((res) => {

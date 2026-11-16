@@ -20,6 +20,7 @@ afterEach(() => {
 describe('Windows built-in Skill activation identity', () => {
   it.each([
     ['realpath', 'learn'], ['missing', 'learn'],
+    ['realpath', 'olume-plugin-creator'], ['missing', 'olume-plugin-creator'],
     ['realpath', 'cindy-plugin-creator'], ['missing', 'cindy-plugin-creator'],
   ] as const)(
     'preserves intent across version revisions with case differences (%s, %s)',
@@ -40,7 +41,8 @@ describe('Windows built-in Skill activation identity', () => {
       const keys = sources.map((source) => canonicalBuiltInSkillActivationPath(
         source, path.join(appData, 'CindyGlobal'), appData,
       ));
-      expect(keys).toEqual([path.join(sourceRoot, name), path.join(sourceRoot, name)]);
+      const key = path.join(sourceRoot, name === 'learn' ? 'learn' : 'cindy-plugin-creator');
+      expect(keys).toEqual([key, key]);
     },
   );
 

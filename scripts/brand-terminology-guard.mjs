@@ -49,7 +49,8 @@ const ALLOWED_LEGACY_OCCURRENCES = new Set([
 // ---------------------------------------------------------------------------
 
 const LOCALE_FILE_RE = /^apps\/desktop\/src\/renderer\/i18n\/locales\/[^/]+\/common\.json$/;
-const LOCALE_BRAND_RE = /XDMaker|XD Maker|xdt-maker|\bCindy\b|\bCINDY\b/;
+const LOCALE_BRAND_RE = /XDMaker|XD Maker|xdt-maker|\bCindy\b|\bCINDY\b|\bCindi\b/;
+const LOCALE_LEGACY_PACKAGE_RE = /\.(?:cindy|cshare|xdtshare)(?![\w/-])/i;
 /**
  * key 级豁免:当前为空。历史豁免均已随 2026-07 品牌翻转清退:
  *  - openForLoginHint(Chrome 受管 profile 显示名)→ profile 已翻 Cindy,文案同步;
@@ -60,7 +61,7 @@ const LOCALE_BRAND_RE = /XDMaker|XD Maker|xdt-maker|\bCindy\b|\bCINDY\b/;
 const LOCALE_EXEMPT_KEY_PATHS = new Set(['settings.about.openSourceAttribution']);
 function collectLocaleViolations(file, node, path, out) {
   if (typeof node === 'string') {
-    if (!LOCALE_BRAND_RE.test(node)) return;
+    if (!LOCALE_BRAND_RE.test(node) && !LOCALE_LEGACY_PACKAGE_RE.test(node)) return;
     if (LOCALE_EXEMPT_KEY_PATHS.has(path)) return;
     out.push({ file, key: path });
     return;

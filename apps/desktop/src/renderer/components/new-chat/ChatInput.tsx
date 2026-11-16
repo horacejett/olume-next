@@ -1,3 +1,4 @@
+import { buildDeepLink } from '../../../shared/deepLinkSchemes';
 import {
   useCallback,
   useEffect,
@@ -3234,7 +3235,7 @@ export function ChatInput({
           name: ghost.manifest.name,
           relPath:
             ghost.manifest.command ??
-            `cindy://plugin/${instanceId}`,
+            buildDeepLink(`plugin/${instanceId}`),
           pluginId: instanceId,
           ...(ghost.iconDataUrl ? { iconDataUrl: ghost.iconDataUrl } : {}),
           sourceLabel: entryKey,

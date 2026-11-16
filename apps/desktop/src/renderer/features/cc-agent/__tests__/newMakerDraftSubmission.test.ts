@@ -240,26 +240,26 @@ describe('homepage submission to Main admission and first-message handoff', () =
   // actual home submit callback before any session creation/handoff.
   it('re-resolves the built-in creator for the final engine before handing off the first message', async () => {
     const result = await submit({
-      message: '/cindy:cindy-plugin-creator Make a plugin', agentDeviceId: 'provider-computer',
+      message: '/cindy:olume-plugin-creator Make a plugin', agentDeviceId: 'provider-computer',
       providers: [provider(providerId, ['medium'])],
-      slashCommandRanges: [{ start: 0, end: '/cindy:cindy-plugin-creator'.length }],
-      builtInSkillIntent: { name: 'cindy-plugin-creator', commandName: 'cindy:cindy-plugin-creator' },
-      skills: [{ kind: 'agent-skill', source: 'skill', name: 'cindy-plugin-creator', builtIn: true, runtimeCommandName: 'skill:cindy-plugin-creator' }],
+      slashCommandRanges: [{ start: 0, end: '/cindy:olume-plugin-creator'.length }],
+      builtInSkillIntent: { name: 'olume-plugin-creator', commandName: 'cindy:olume-plugin-creator' },
+      skills: [{ kind: 'agent-skill', source: 'skill', name: 'olume-plugin-creator', builtIn: true, runtimeCommandName: 'skill:olume-plugin-creator' }],
     });
     expect(result.errors).toEqual([]);
     expect(result.listAgentSkills).toHaveBeenCalledWith('pi', { forceReload: true });
     expect(result.ipcCreate.mock.calls[0][0].agentDeviceId).toBe('provider-computer');
     expect(result.setPending).toHaveBeenCalledWith('created', expect.objectContaining({
-      text: '/skill:cindy-plugin-creator Make a plugin',
-      builtInSkillIntent: { name: 'cindy-plugin-creator', commandName: 'skill:cindy-plugin-creator' },
-      slashCommandRanges: [{ start: 0, end: '/skill:cindy-plugin-creator'.length }],
+      text: '/skill:olume-plugin-creator Make a plugin',
+      builtInSkillIntent: { name: 'olume-plugin-creator', commandName: 'skill:olume-plugin-creator' },
+      slashCommandRanges: [{ start: 0, end: '/skill:olume-plugin-creator'.length }],
     }));
   });
   it('preserves the creator draft without creating a session when the final environment lacks the built-in', async () => {
     const result = await submit({
-      message: '/cindy:cindy-plugin-creator Make a plugin',
-      builtInSkillIntent: { name: 'cindy-plugin-creator', commandName: 'cindy:cindy-plugin-creator' },
-      skills: [{ kind: 'agent-skill', source: 'skill', name: 'cindy-plugin-creator' }],
+      message: '/cindy:olume-plugin-creator Make a plugin',
+      builtInSkillIntent: { name: 'olume-plugin-creator', commandName: 'cindy:olume-plugin-creator' },
+      skills: [{ kind: 'agent-skill', source: 'skill', name: 'olume-plugin-creator' }],
     });
     expect(result.errors).toEqual([]);
     expect(result.createSession).not.toHaveBeenCalled();
@@ -270,25 +270,25 @@ describe('homepage submission to Main admission and first-message handoff', () =
   // PR #6433: the selected source branch can add/remove a conflicting project
   // skill. The complete send callback must use the post-checkout catalog (unit).
   it.each([
-    [undefined, 'cindy-plugin-creator', 'cindy:cindy-plugin-creator'],
-    [undefined, 'cindy:cindy-plugin-creator', 'cindy-plugin-creator'],
-    ['task-computer', 'cindy-plugin-creator', 'cindy:cindy-plugin-creator'],
-    ['task-computer', 'cindy:cindy-plugin-creator', 'cindy-plugin-creator'],
+    [undefined, 'olume-plugin-creator', 'cindy:olume-plugin-creator'],
+    [undefined, 'cindy:olume-plugin-creator', 'olume-plugin-creator'],
+    ['task-computer', 'olume-plugin-creator', 'cindy:olume-plugin-creator'],
+    ['task-computer', 'cindy:olume-plugin-creator', 'olume-plugin-creator'],
   ])('resolves the final worktree command on %s: %s to %s', async (deviceId, before, after) => {
-    const original = 'cindy:cindy-plugin-creator';
+    const original = 'cindy:olume-plugin-creator';
     const p = provider();
     p.models['claude-code'] = [{ ...p.models.pi![0], efforts: ['medium'], defaultEffort: 'medium' }];
     const result = await submit({
       agentKind: 'claude-code', providers: [p], message: `/${original} Make a plugin`, deviceId,
       slashCommandRanges: [{ start: 0, end: original.length + 1 }],
-      builtInSkillIntent: { name: 'cindy-plugin-creator', commandName: original },
+      builtInSkillIntent: { name: 'olume-plugin-creator', commandName: original },
       skills: [{ kind: 'agent-skill', source: 'skill', name: before, builtIn: true }],
       worktreeSkills: [{ kind: 'agent-skill', source: 'skill', name: after, builtIn: true }],
     });
     expect(result.errors).toEqual([]);
     if (deviceId) {
       expect(result.setPending).toHaveBeenCalledWith('remote-created', expect.objectContaining({
-        text: `/${after} Make a plugin`, builtInSkillIntent: { name: 'cindy-plugin-creator', commandName: after }, slashCommandRanges: [{ start: 0, end: after.length + 1 }],
+        text: `/${after} Make a plugin`, builtInSkillIntent: { name: 'olume-plugin-creator', commandName: after }, slashCommandRanges: [{ start: 0, end: after.length + 1 }],
       }));
     } else {
       expect(result.sendMessage).toHaveBeenCalledWith('created', `/${after} Make a plugin`,
@@ -299,22 +299,22 @@ describe('homepage submission to Main admission and first-message handoff', () =
   it('resolves the built-in identity after asynchronous collaboration preparation', async () => {
     const p = provider();
     p.models['claude-code'] = [{ ...p.models.pi![0], efforts: ['medium'], defaultEffort: 'medium' }];
-    const official: AgentSkillCommand = { kind: 'agent-skill', source: 'skill', name: 'cindy-plugin-creator', builtIn: true };
+    const official: AgentSkillCommand = { kind: 'agent-skill', source: 'skill', name: 'olume-plugin-creator', builtIn: true };
     const result = await submit({
-      agentKind: 'claude-code', providers: [p], message: '/cindy-plugin-creator Make a plugin',
-      builtInSkillIntent: { name: 'cindy-plugin-creator', commandName: 'cindy-plugin-creator' },
+      agentKind: 'claude-code', providers: [p], message: '/olume-plugin-creator Make a plugin',
+      builtInSkillIntent: { name: 'olume-plugin-creator', commandName: 'olume-plugin-creator' },
       skills: [official], worktreeSkills: [official],
-      worktreeSkillsAfterCollab: [{ ...official, builtIn: false }, { ...official, name: 'cindy:cindy-plugin-creator' }],
+      worktreeSkillsAfterCollab: [{ ...official, builtIn: false }, { ...official, name: 'cindy:olume-plugin-creator' }],
     });
     expect(result.errors).toEqual([]);
-    expect(result.sendMessage.mock.calls[0]?.[1]).toBe('/cindy:cindy-plugin-creator Make a plugin');
+    expect(result.sendMessage.mock.calls[0]?.[1]).toBe('/cindy:olume-plugin-creator Make a plugin');
   });
   it.each([undefined, 'task-computer'])('retains the first message when the final worktree on %s lacks the built-in creator', async deviceId => {
     const result = await submit({
-      message: '/cindy-plugin-creator Make a plugin', deviceId,
-      builtInSkillIntent: { name: 'cindy-plugin-creator', commandName: 'cindy-plugin-creator' },
-      skills: [{ kind: 'agent-skill', source: 'skill', name: 'cindy-plugin-creator', builtIn: true }],
-      worktreeSkills: [{ kind: 'agent-skill', source: 'skill', name: 'cindy-plugin-creator' }],
+      message: '/olume-plugin-creator Make a plugin', deviceId,
+      builtInSkillIntent: { name: 'olume-plugin-creator', commandName: 'olume-plugin-creator' },
+      skills: [{ kind: 'agent-skill', source: 'skill', name: 'olume-plugin-creator', builtIn: true }],
+      worktreeSkills: [{ kind: 'agent-skill', source: 'skill', name: 'olume-plugin-creator' }],
     });
     expect(result.errors).toEqual([]);
     expect(result.sendMessage).not.toHaveBeenCalled();
@@ -328,8 +328,8 @@ describe('homepage submission to Main admission and first-message handoff', () =
       expect(result.invokeRemote.mock.calls.every(([target]) => target === deviceId)).toBe(true);
     } else {
       expect(result.environment.saveComposerDraft).toHaveBeenCalledWith('created', expect.objectContaining({
-        text: plainTextToTiptapDoc('/cindy-plugin-creator Make a plugin'),
-        builtInSkillIntent: { name: 'cindy-plugin-creator', commandName: 'cindy-plugin-creator' },
+        text: plainTextToTiptapDoc('/olume-plugin-creator Make a plugin'),
+        builtInSkillIntent: { name: 'olume-plugin-creator', commandName: 'olume-plugin-creator' },
       }));
     }
     expect(result.toastError).toHaveBeenCalledWith('settings.ghosts.page.creatorUnavailable');

@@ -2554,7 +2554,7 @@ export function getCindyGhostsMcpDeps(
           return {
             ok: false,
             errorCode: 'INVALID_INPUT',
-            message: 'minCindyVersion 必须是插件实际依赖的首个 Cindy 正式版本（major.minor.patch）',
+            message: 'minCindyVersion 必须是插件实际依赖的首个 OLUME 正式版本（major.minor.patch）',
           };
         }
         const currentCindyVersion = hostDeps.getAppVersion?.().trim();
@@ -2570,7 +2570,7 @@ export function getCindyGhostsMcpDeps(
             ok: false,
             errorCode: 'INVALID_INPUT',
             message:
-              '当前是未发布或预发布 Cindy 构建，请明确填写 minCindyVersion（插件实际依赖的首个 Cindy 正式版本）',
+              '当前是未发布或预发布 OLUME 构建，请明确填写 minCindyVersion（插件实际依赖的首个 OLUME 正式版本）',
           };
         }
         const access = await authorizeForgeOutsideWorkdir({

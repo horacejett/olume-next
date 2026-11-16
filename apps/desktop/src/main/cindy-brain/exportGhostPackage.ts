@@ -32,6 +32,7 @@
  * Electron 对话框、安装目录解析与落盘全部注入,便于内存 harness 测试。
  */
 
+import { PLUGIN_FILE_EXT } from '../../shared/fileTypes.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -127,8 +128,8 @@ function capToByteLength(s: string, maxBytes: number): string {
   return out;
 }
 
-/** 完整文件名(不含扩展名)的字节上限:255 分量上限 - '.cindy'。 */
-const MAX_EXPORT_BASENAME_BYTES = 249;
+/** 完整文件名(不含扩展名)的字节上限，预留当前扩展名。 */
+const MAX_EXPORT_BASENAME_BYTES = 255 - PLUGIN_FILE_EXT.length;
 
 /** 导出包的一个条目。 */
 interface PackageEntry {
@@ -610,13 +611,13 @@ export async function exportGhostPackage(
     versionPart ? `${baseName}-${versionPart}` : baseName,
     MAX_EXPORT_BASENAME_BYTES,
   );
-  const defaultFileName = `${baseComposed}.cindy`;
+  const defaultFileName = `${baseComposed}${PLUGIN_FILE_EXT}`;
 
   let picked: { canceled: boolean; filePath?: string };
   try {
     picked = await deps.showSaveDialog({
       defaultPath: path.join(deps.getDownloadsDir(), defaultFileName),
-      filters: [{ name: deps.fileTypeLabel, extensions: ['cindy'] }],
+      filters: [{ name: deps.fileTypeLabel, extensions: [PLUGIN_FILE_EXT.slice(1)] }],
     });
   } catch {
     return { status: 'error', code: 'dialog_failed' };

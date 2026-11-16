@@ -403,8 +403,8 @@ describe('exportGhostPackage', () => {
     const showSaveDialog = vi.fn(async () => ({ canceled: true }));
     await exportGhostPackage('hello', makeDeps({ showSaveDialog }));
     expect(showSaveDialog).toHaveBeenCalledWith({
-      defaultPath: path.join(workDir, 'Hello 插件-1.2.0.cindy'),
-      filters: [{ name: 'Cindy Plugin', extensions: ['cindy'] }],
+      defaultPath: path.join(workDir, 'Hello 插件-1.2.0.olume'),
+      filters: [{ name: 'Cindy Plugin', extensions: ['olume'] }],
     });
   });
 
@@ -467,7 +467,7 @@ describe('exportGhostPackage', () => {
     const defaultPath = showSaveDialog.mock.calls[0]?.[0].defaultPath ?? '';
     const base = path.basename(defaultPath);
     expect(Buffer.byteLength(base, 'utf8')).toBeLessThanOrEqual(255);
-    expect(base.endsWith('.cindy')).toBe(true);
+    expect(base.endsWith('.olume')).toBe(true);
   });
 
   it('版本号含路径分隔符时清洗后再拼默认文件名', async () => {
@@ -482,7 +482,7 @@ describe('exportGhostPackage', () => {
     }));
     const defaultPath = showSaveDialog.mock.calls[0]?.[0].defaultPath ?? '';
     expect(path.dirname(defaultPath)).toBe(workDir);
-    expect(path.basename(defaultPath)).toBe('Hello 插件-1 .. .. etc.cindy');
+    expect(path.basename(defaultPath)).toBe('Hello 插件-1 .. .. etc.olume');
   });
 
   it('取消保存返回 canceled,不写盘', async () => {

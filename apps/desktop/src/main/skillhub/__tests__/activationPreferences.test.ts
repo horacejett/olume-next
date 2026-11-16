@@ -8,7 +8,7 @@ vi.mock('electron', () => ({ app: { getPath: () => root } }));
 vi.mock('../../logger', () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn() }) }));
 beforeAll(async () => {
   const bundledRoot = path.join(root, 'bundled');
-  for (const name of ['cindy-skill-creator', 'learn', 'cindy-plugin-creator']) {
+  for (const name of ['olume-skill-creator', 'learn', 'olume-plugin-creator']) {
     fs.mkdirSync(path.join(bundledRoot, name), { recursive: true });
     fs.writeFileSync(path.join(bundledRoot, name, 'SKILL.md'), `# ${name}\n`);
   }
@@ -189,7 +189,7 @@ describe('Skill activation preferences', () => {
   it('does not disable a user-owned native projection with the built-in toggle', async () => {
     const prefs = await import('../activationPreferences');
     const descriptor = (await import('../../maker-host/built-in-skills')).builtInSkillDescriptors(root, root)[0]!;
-    const userSkill = path.join(root, 'user-owned-cindy-skill-creator');
+    const userSkill = path.join(root, 'user-owned-olume-skill-creator');
     fs.mkdirSync(descriptor.absolutePath, { recursive: true });
     fs.mkdirSync(userSkill, { recursive: true });
     fs.writeFileSync(path.join(userSkill, 'SKILL.md'), '# User owned\n');

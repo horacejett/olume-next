@@ -72,26 +72,26 @@ describe('loadAllCommands Learn fallback', () => {
 // Unit: the creator's click-time name is not its final invocation identity.
 // Resolve through the production IPC catalog after engine/task-computer changes.
 describe('routed built-in draft dispatch', () => {
-  const intent = { name: 'cindy-plugin-creator', commandName: 'cindy-plugin-creator' };
+  const intent = { name: 'olume-plugin-creator', commandName: 'olume-plugin-creator' };
   it('resolves a Pi draft to the official Claude alias on the final task computer', async () => {
     stubCommandLists({ success: true, skills: [] });
     const invoke = vi.fn(async (_device, channel) => channel === 'maker:list-agent-skills'
       ? { success: true, skills: [
-          skill({ name: 'cindy-plugin-creator' }),
-          skill({ name: 'cindy:cindy-plugin-creator', runtimeCommandName: 'cindy:cindy-plugin-creator', builtIn: true }),
+          skill({ name: 'olume-plugin-creator' }),
+          skill({ name: 'cindy:olume-plugin-creator', runtimeCommandName: 'cindy:olume-plugin-creator', builtIn: true }),
         ] }
       : { success: true, commands: [] });
     Object.assign(window.electronAPI, { deviceLink: { invoke } });
     await expect(rewriteBuiltInSkillDraftForSend({
-      message: '/cindy-plugin-creator Make a plugin', intent, agentKind: 'claude-code',
+      message: '/olume-plugin-creator Make a plugin', intent, agentKind: 'claude-code',
       deviceId: 'task-computer', workingDir: '/project',
-    })).resolves.toBe('/cindy:cindy-plugin-creator Make a plugin');
+    })).resolves.toBe('/cindy:olume-plugin-creator Make a plugin');
     expect(invoke).toHaveBeenCalledWith('task-computer', 'maker:list-agent-skills', ['claude-code', { workingDir: '/project', forceReload: true }]);
     expect(window.electronAPI.maker.listAgentSkills).not.toHaveBeenCalled();
   });
   it('refuses a missing built-in and an SSH draft instead of sending a user Skill', async () => {
-    stubCommandLists({ success: true, skills: [skill({ name: 'cindy-plugin-creator' })] });
-    const request = { message: '/cindy-plugin-creator Make a plugin', intent, agentKind: 'pi' as const };
+    stubCommandLists({ success: true, skills: [skill({ name: 'olume-plugin-creator' })] });
+    const request = { message: '/olume-plugin-creator Make a plugin', intent, agentKind: 'pi' as const };
     await expect(rewriteBuiltInSkillDraftForSend(request)).resolves.toBeNull();
     vi.mocked(window.electronAPI.maker.listAgentSkills).mockClear();
     await expect(rewriteBuiltInSkillDraftForSend({ ...request, remoteHostId: 'ssh-host' })).resolves.toBeNull();
@@ -100,10 +100,10 @@ describe('routed built-in draft dispatch', () => {
   it('refreshes a handed-off identity when project skills change after preflight', async () => {
     const catalog = { success: true, skills: [skill({ name: intent.name, builtIn: true })] };
     stubCommandLists(catalog);
-    const request = { message: '/cindy-plugin-creator Make a plugin', intent, agentKind: 'claude-code' as const, workingDir: '/project' };
+    const request = { message: '/olume-plugin-creator Make a plugin', intent, agentKind: 'claude-code' as const, workingDir: '/project' };
     expect(await rewriteBuiltInSkillDraftForSend(request)).toBe(request.message);
     catalog.skills = [skill({ name: intent.name }), skill({ name: `cindy:${intent.name}`, builtIn: true })];
-    expect(await rewriteBuiltInSkillDraftForSend(request)).toBe('/cindy:cindy-plugin-creator Make a plugin');
+    expect(await rewriteBuiltInSkillDraftForSend(request)).toBe('/cindy:olume-plugin-creator Make a plugin');
     catalog.skills = [skill({ name: intent.name })];
     expect(await rewriteBuiltInSkillDraftForSend(request)).toBeNull();
   });
@@ -245,7 +245,7 @@ describe('filterSlashCommands', () => {
       { kind: 'desktop' as const, name: 'help', description: 'Help' },
       {
         kind: 'agent-skill' as const,
-        name: 'cindy-skill-creator',
+        name: 'olume-skill-creator',
         description: 'Create or update a Cindy Skill',
         builtIn: true,
         source: 'skill' as const,
@@ -261,7 +261,7 @@ describe('filterSlashCommands', () => {
     ];
 
     expect(filterSlashCommands(commands, '').map((command) => command.name)).toEqual([
-      'cindy-skill-creator',
+      'olume-skill-creator',
       'learn',
       'help',
       'release-notes',

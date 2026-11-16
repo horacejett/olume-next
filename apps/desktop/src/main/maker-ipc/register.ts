@@ -23956,7 +23956,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     // 主进程弹原生保存对话框选落盘位置(renderer 只发起,不碰文件系统)。
     const parent =
       BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow() ?? undefined;
-    const defaultPath = path.join(app.getPath('documents'), 'cindy-session.html');
+    const defaultPath = path.join(app.getPath('documents'), 'olume-session.html');
     const picked = await dialog.showSaveDialog(parent!, {
       title: t('ccAgent.sidebar.sessionMenu.exportHtml'),
       defaultPath,

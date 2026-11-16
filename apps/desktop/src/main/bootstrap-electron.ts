@@ -1,3 +1,4 @@
+import { isPluginPackagePath } from '../shared/fileTypes.js';
 import { registerLegacyOlumeImportIpc, resetLegacyOlumeImportSources } from './legacy-olume-import/ipc.js';
 import { flushPluginUsageLifecycle } from './plugin-usage/current.js';
 import { registerAccessibilitySupportIpc } from './accessibility-support-ipc.js';
@@ -3724,7 +3725,7 @@ app.on('open-file', (event, filePath) => {
   event.preventDefault();
   // mac 双击 .cindy(CFBundleDocumentTypes 关联):装入 + 停靠,文件存在性
   // 校验在处理器内部完成。
-  if (filePath.toLowerCase().endsWith('.cindy')) {
+  if (isPluginPackagePath(filePath)) {
     void handleIncomingCindyFile(filePath, 'open-file');
     return;
   }

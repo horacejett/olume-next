@@ -295,7 +295,7 @@ describe('registerSkillhubIpc usage handlers', () => {
   });
 
   it('blocks publishing a Cindy built-in Skill at the Main boundary', async () => {
-    const builtInRoot = path.join(fixtureRoot, 'system-skills', 'cindy-skill-creator');
+    const builtInRoot = path.join(fixtureRoot, 'system-skills', 'olume-skill-creator');
     const builtInFile = path.join(builtInRoot, 'SKILL.md');
     fs.mkdirSync(builtInRoot, { recursive: true });
     fs.writeFileSync(builtInFile, '# Built in\n');
@@ -307,9 +307,9 @@ describe('registerSkillhubIpc usage handlers', () => {
       getMaker: () => ({ listAgentSkills }) as never,
       getManagedSkillRoots,
       getBuiltInSkills: () => [{
-        name: 'cindy-skill-creator',
+        name: 'olume-skill-creator',
         absolutePath: builtInRoot,
-        nativeClaudePath: '/tmp/claude-home/skills/cindy-skill-creator',
+        nativeClaudePath: '/tmp/claude-home/skills/olume-skill-creator',
       }],
       getAllowedProjectRoots,
       marketService: marketService as never,
@@ -317,9 +317,9 @@ describe('registerSkillhubIpc usage handlers', () => {
     });
     scanAllSkills.mockResolvedValueOnce({
       skills: [{
-        id: 'builtin:cindy-skill-creator',
+        id: 'builtin:olume-skill-creator',
         kind: 'skill',
-        name: 'cindy-skill-creator',
+        name: 'olume-skill-creator',
         absolutePath: builtInRoot,
         discoveredPath: builtInRoot,
         scope: 'global',
@@ -1080,7 +1080,7 @@ describe('registerSkillhubIpc usage handlers', () => {
   });
 
   it('reads built-in Skill usage through the attested scan root', async () => {
-    const builtInRoot = path.join(fixtureRoot, 'system-skills', 'cindy-skill-creator');
+    const builtInRoot = path.join(fixtureRoot, 'system-skills', 'olume-skill-creator');
     const mdPath = path.join(builtInRoot, 'SKILL.md');
     fs.mkdirSync(builtInRoot, { recursive: true });
     fs.writeFileSync(mdPath, '# Built in\n');
@@ -1089,9 +1089,9 @@ describe('registerSkillhubIpc usage handlers', () => {
       getMaker: () => ({ listAgentSkills }) as never,
       getManagedSkillRoots,
       getBuiltInSkills: () => [{
-        name: 'cindy-skill-creator',
+        name: 'olume-skill-creator',
         absolutePath: builtInRoot,
-        nativeClaudePath: '/tmp/claude-home/skills/cindy-skill-creator',
+        nativeClaudePath: '/tmp/claude-home/skills/olume-skill-creator',
       }],
       getAllowedProjectRoots,
       marketService: marketService as never,
@@ -1099,8 +1099,8 @@ describe('registerSkillhubIpc usage handlers', () => {
     });
     scanAllSkills.mockResolvedValueOnce({
       skills: [{
-        id: 'builtin:cindy-skill-creator',
-        name: 'cindy-skill-creator',
+        id: 'builtin:olume-skill-creator',
+        name: 'olume-skill-creator',
         absolutePath: builtInRoot,
         discoveredPath: builtInRoot,
         scope: 'user',
@@ -1120,7 +1120,7 @@ describe('registerSkillhubIpc usage handlers', () => {
 
     const result = await handlers.get('skillhub:get-usage-summary')?.(
       { sender },
-      { name: 'cindy-skill-creator', mdPath },
+      { name: 'olume-skill-creator', mdPath },
     );
 
     expect(readSkillRawFile).toHaveBeenCalledWith({
@@ -1128,7 +1128,7 @@ describe('registerSkillhubIpc usage handlers', () => {
       attestedRoot: expectedAttestedRoot(builtInRoot),
     });
     expect(getLocalSkillUsageSummary).toHaveBeenCalledWith({
-      skillName: 'cindy-skill-creator',
+      skillName: 'olume-skill-creator',
       currentSkillContent: 'built-in body',
       client: defaultDbClient,
     });

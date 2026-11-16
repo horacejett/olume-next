@@ -1636,7 +1636,7 @@
         "unlockSubmit": "Unlock",
         "generateTitle": "Generate a new SSH key",
         "nameLabel": "Name (optional)",
-        "nameHint": "Saved as ~/.ssh/<name>. Defaults to \"cindy\", suffixes with -1, -2… on collision.",
+        "nameHint": "Saved as ~/.ssh/<name>. Defaults to \"olume\", suffixes with -1, -2… on collision.",
         "encryptLabel": "Encrypt with a passphrase (recommended)",
         "encryptHint": "Passphrase is typed once now, then ssh-add caches the decrypted key in your system's ssh-agent. macOS also persists the passphrase in Keychain so it survives reboots.",
         "passLabel": "Passphrase",
@@ -2247,7 +2247,7 @@
       "linuxUpdates": {
         "title": "Linux install and updates",
         "description": "Ubuntu uses system .deb packages. Arch Linux and Omarchy use the managed user installer with the same verified .deb payload, without a Debian package manager.",
-        "item1": "Ubuntu: use sudo apt install ./cindy-<version>-<arch>.deb. Arch/Omarchy: follow the user-install guide in docs/linux.md.",
+        "item1": "Ubuntu: use sudo apt install ./<package>.deb. Arch/Omarchy: follow the user-install guide in docs/linux.md.",
         "item2": "After choosing Update, system .deb installs request authorization; managed user installs switch versions without a system password. Other package-managed installs use their package manager.",
         "item3": "Linux x64 supports the Beta channel; arm64 does not yet. Linux updates are applied only when you choose to restart, never automatically while idle."
       },
@@ -6829,13 +6829,13 @@
         "action": "Reinstall",
         "actionAria": "Reinstall plugin {{name}}",
         "noticeTitle": "Installation recovery needed",
-        "bodyLegacy": "{{appName}} cannot verify this plugin's complete installation record, so the plugin is paused. Reinstall the marketplace release or select the matching .cindy package again.",
-        "bodyInvalid": "This plugin's installation verification record is damaged, so the plugin is paused. Reinstall the marketplace release or select the matching .cindy package again.",
+        "bodyLegacy": "{{appName}} cannot verify this plugin's complete installation record, so the plugin is paused. Reinstall the marketplace release or select the matching .olume package again.",
+        "bodyInvalid": "This plugin's installation verification record is damaged, so the plugin is paused. Reinstall the marketplace release or select the matching .olume package again.",
         "bodyBuiltinRestart": "Something went wrong with this built-in plugin's installation verification record. Restart {{appName}} to recover automatically — no other action is needed."
       },
       "install": "Install from file…",
       "empty": "No plugins installed yet",
-      "emptyHint": "Install from the market, or import a .cindy file from the menu above",
+      "emptyHint": "Install from the market, or import a .olume file from the menu above",
       "legacyRecovery": {
         "title": "Plugins from an older version are waiting to be restored",
         "deferred": "Found {{count}} older plugin directory. {{appName}} deferred restoration to avoid moving data while another instance may still be using it.",
@@ -6892,7 +6892,7 @@
         "uninstalled": "Uninstalled \"{{name}}\"",
         "updated": "\"{{name}}\" updated to v{{version}}",
         "reapproved": "\"{{name}}\" restored",
-        "exported": "Exported the .cindy file for \"{{name}}\"",
+        "exported": "Exported the .olume file for \"{{name}}\"",
         "exportFailed": "Couldn't export \"{{name}}\" — try again",
         "projectDisabled": "Turned off \"{{name}}\" for this project",
         "projectEnabled": "\"{{name}}\" now follows the global setting in this project"
@@ -6938,7 +6938,7 @@
         "originMarket": "From the {{appName}} plugin market",
         "originCustomMarket": "From custom marketplace “{{name}}”",
         "originCustomMarketUnnamed": "From a custom marketplace",
-        "originLocalFile": "From a local .cindy file",
+        "originLocalFile": "From a local .olume file",
         "originForge": "Locally developed plugin",
         "initiatedByAgent": "Requested by Agent · {{origin}}",
         "confirmInstall": "Install",
@@ -7079,12 +7079,12 @@
         "confirmCancel": "Cancel"
       },
       "errors": {
-        "fileInvalid": "Not a valid .cindy plugin file",
+        "fileInvalid": "Not a valid .olume plugin file",
         "hostUnsupported": "This {{appName}} version cannot read this plugin's manifest format.",
         "alreadyInstalled": "This plugin is already installed",
         "commandConflict": "Its command conflicts with an installed plugin. Uninstall the other one or rename the command.",
         "idReserved": "{{reservedGhostIdPrefixes}} are reserved for official plugins and can’t be installed by dragging in a package, choosing a file, or using a custom plugin marketplace. Install the corresponding official plugin from the {{appName}} plugin market",
-        "brokerManualInstallNotAuthorized": "A locally installed .cindy package is not authorized to use the authorization broker. Install it from your organization’s plugin market.",
+        "brokerManualInstallNotAuthorized": "A locally installed .olume package is not authorized to use the authorization broker. Install it from your organization’s plugin market.",
         "brokerRedirectPortRequired": "This plugin declares an authorization broker but does not declare redirectPort in the same OAuth configuration. Ask the author to add the field so the final authorization hop can return to the local listening port.",
         "sourceMissing": "The selected file could not be found",
         "generic": "Operation failed. Please try again.",
@@ -7116,7 +7116,7 @@
         "infoContents": "Contains",
         "infoVersion": "Version",
         "updateTitle": "Update version",
-        "updateDesc": "Pick a new .cindy file to replace the installed version in place; enabled state and panel position are preserved.",
+        "updateDesc": "Pick a new .olume file to replace the installed version in place; enabled state and panel position are preserved.",
         "errandPrefs": {
           "title": "Model & tasks",
           "desc": "Used for this plugin’s quick answers and the tasks it creates; defaults to the system auxiliary model, and new tasks default to the originating task’s model.",
@@ -7147,8 +7147,8 @@
         "disabledLabel": "Disabled",
         "useDisabled": "Enable this Plugin before using it",
         "moreActions": "More Plugin Actions",
-        "updateFromFile": "Update from .cindy File…",
-        "exportPackage": "Export .cindy File…",
+        "updateFromFile": "Update from .olume File…",
+        "exportPackage": "Export .olume File…",
         "exportFileType": "{{appName}} Plugin",
         "settingsTitle": "{{name}} Settings",
         "settingsUnavailableUntilRestore": "Restore the plugin to use this configuration again.",
@@ -13981,7 +13981,7 @@
       },
       "cell": {
         "tag": "Project",
-        "tooltip": "Managed by .cindy/automations/schedules.json — cannot edit in UI"
+        "tooltip": "Managed by project schedule configuration — cannot edit in UI"
       }
     },
     "button": {
@@ -14027,7 +14027,7 @@
       "removeProject": {
         "menu": "Remove from project",
         "confirmTitle": "Remove from project automation?",
-        "confirmDescription": "Removes \"{{name}}\" from .cindy/automations/schedules.json. After commit this affects all collaborators.",
+        "confirmDescription": "Removes \"{{name}}\" from the project schedule configuration. After commit this affects all collaborators.",
         "confirm": "Remove",
         "demote": "Remove and keep personal copy",
         "demoteSuccess": "Removed from project, kept as personal"
@@ -14748,9 +14748,9 @@
       "descriptionRevealPath": "The path is returned to the current Agent only after you allow it and will enter the conversation record; paired devices may sync that record. This does not grant any plugin access to the file.",
       "descriptionFsWrite": "This plugin requests to write the files below into the current session's working directory. If you allow, further writes to the same directory in this session won't ask again.",
       "descriptionWorkspace": "This folder is outside this session's working directory. If you allow, {{appName}} creates an empty session for it in the sidebar (an existing session is reused) without reading any files inside.",
-      "descriptionForgeSource": "The directory below is outside this session's working directory. If you allow, Forge will pack or scaffold the plugin there (it writes a .cindy artifact or skeleton files).",
+      "descriptionForgeSource": "The directory below is outside this session's working directory. If you allow, Forge will pack or scaffold the plugin there (it writes a .olume artifact or skeleton files).",
       "descriptionForgeScaffold": "The directory below is outside this session's working directory. If you allow, Forge will create plugin source files there.",
-      "descriptionForgePack": "The directory below is outside this session's working directory. If you allow, Forge will pack the plugin there and write a .cindy artifact.",
+      "descriptionForgePack": "The directory below is outside this session's working directory. If you allow, Forge will pack the plugin there and write a .olume artifact.",
       "descriptionForgeInstall": "The directory below is outside this session's working directory. If you allow, Forge will pack this plugin and install and enable it on this computer.",
       "descriptionOutsideWorkdir": "The path below is outside this session's working directory. If you allow, the current tool can read or write there.",
       "descriptionOutsideRead": "The path below is outside this session's working directory. If you allow, the current tool can read there.",
@@ -16080,7 +16080,7 @@
       "SHARE_WORKTREE_FAILED": "Failed to create the worktree; import was aborted"
     },
     "import": {
-      "entryButton": "Import from .cshare…",
+      "entryButton": "Import from .olumeshare…",
       "title": "Import shared session",
       "passwordPrompt": "This file is encrypted. Enter the password provided by the sender.",
       "passwordPlaceholder": "Password",

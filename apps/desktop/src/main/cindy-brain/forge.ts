@@ -2,7 +2,7 @@
  * forge.ts — 意识锻造(agent 帮用户做意识的主机真身,2026-07-11 Lizi 定案)。
  *
  * 两件事,全部纯 Node(零 Electron 依赖,单测直喂目录,规则 14):
- * - FORGE_GUIDE:兼容导出内置 cindy-plugin-creator Skill 的编写手册,
+ * - FORGE_GUIDE:兼容导出内置 olume-plugin-creator Skill 的编写手册,
  *   ghost_forge_guide 与 Skill 读取同一份随主机发布的文档;
  * - packGhostDir:源码目录 → 校验(与装入同一套 validateGhostManifest)→
  *   打包 .cindy 到源码目录自身(id-version.cindy,同名覆盖;shouldSkip 跳过
@@ -14,6 +14,7 @@
  * 同一套清单/真实包校验；首装与权限变多的更新还要用户在任务里确认(ghostInstallConsent.ts)。
  */
 
+import { isPluginPackagePath, PLUGIN_FILE_EXT } from '../../shared/fileTypes.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -161,7 +162,7 @@ const FORGE_AI_ICON_PATH = 'assets/icon.png';
 function shouldSkip(name: string): boolean {
   if (name.startsWith('.')) return true; // .git / .DS_Store / .disabled 等
   if (name.toLowerCase() === 'node_modules') return true;
-  if (name.toLowerCase().endsWith('.cindy')) return true; // 上次打包产物,防套娃
+  if (isPluginPackagePath(name)) return true; // 上次打包产物,防套娃
   return false;
 }
 
@@ -1478,7 +1479,7 @@ export async function packGhostDir(
   // 产物必须写进真实目录,别名只是通往它的一条路径。
   const cindyPath = path.join(
     realSourceDir,
-    `${built.manifest.id}-${built.manifest.version}.cindy`,
+    `${built.manifest.id}-${built.manifest.version}${PLUGIN_FILE_EXT}`,
   );
   const staleBeforeWrite = staleForgeGrant(options);
   if (staleBeforeWrite) return staleBeforeWrite;

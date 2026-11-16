@@ -12,7 +12,7 @@
   展示名与一句话用途填入下面模板后原样注入，不要临场追加文字、品牌或复杂场景：
 
   ```text
-  Create a polished square app icon for a Cindy plugin named "{{name}}". Purpose: {{one-sentence purpose}}. Show one clear, original visual metaphor for that purpose. Use a clean geometric composition, a restrained natural color palette, high contrast, and a centered subject with generous safe padding so it remains readable at 32–48 px. Use one symbol only on a simple solid or transparent background. No text, letters, numbers, UI mockups, scenes, baked-in rounded corners, trademarks, copied brand shapes, watermarks, heavy gradients, inner shadows, or photorealism. Output a 1024×1024 PNG.
+  Create a polished square app icon for an OLUME plugin named "{{name}}". Purpose: {{one-sentence purpose}}. Show one clear, original visual metaphor for that purpose. Use a clean geometric composition, a restrained natural color palette, high contrast, and a centered subject with generous safe padding so it remains readable at 32–48 px. Use one symbol only on a simple solid or transparent background. No text, letters, numbers, UI mockups, scenes, baked-in rounded corners, trademarks, copied brand shapes, watermarks, heavy gradients, inner shadows, or photorealism. Output a 1024×1024 PNG.
   ```
 
   只尝试一次。图片能力不可用、超时或失败时不要重试，保留占位图/宿主默认图标继续。
@@ -47,7 +47,7 @@
    已安装插件目录以及 Host 管理的状态目录都不是源码区，禁止直接修改、打包或用路径别名绕过；
    若要继续开发已有插件，先把源码复制/迁出到独立作者目录，再从该副本制作;
 2. 调 `ghost_forge_pack({ dir: '<绝对路径>' })`——只做校验和打包，不安装或更新插件；
-   产物落在源码目录里(`<id>-<version>.cindy`,同版本覆盖,下次打包自动跳过);
+   产物落在源码目录里(`<id>-<version>.olume`,同版本覆盖,下次打包自动跳过);
    macOS / Linux 源文件的普通 Unix 权限会原样进入包(特殊位会剥除)，所以随包本机
    可执行程序必须在打包前就设好执行位(例如 `chmod 755 path/to/program`)，不要靠
    文件扩展名或 `bin/` 目录让宿主猜测;
@@ -135,5 +135,5 @@ plugin_id、release_id、sha256 和 revision；取消保留版本与记录，当
 昵称按相应版本提审时的账号信息保存，改名不改写旧快照。当前个人发布按单作者流程使用，不提供多人协作入口。
 隐藏平台展示署名不会清除作者写进源码、README 或包内的个人信息。
 历史内容和更新说明按对应版本的提审快照展示，不用当前本地包补写历史。
-可信官方来源固定署名 Cindy；组织插件沿用原有发布与署名规则。
+可信官方来源按实际签名显示发行方；组织插件沿用原有发布与署名规则。
 不把本地安装或提交资格当作作者身份。

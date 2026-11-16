@@ -154,7 +154,7 @@ describe('SlashCommandPalette project Skill rows', () => {
   it('localizes the built-in Skill Creator description in the input palette', () => {
     const skillCreator: UnifiedCommand = {
       kind: 'agent-skill',
-      name: 'cindy-skill-creator',
+      name: 'olume-skill-creator',
       description: 'Create or update a Cindy Skill',
       builtIn: true,
       source: 'skill',
@@ -180,7 +180,7 @@ describe('SlashCommandPalette project Skill rows', () => {
   it('keeps a user-owned Skill Creator description unchanged', () => {
     const userSkillCreator: UnifiedCommand = {
       kind: 'agent-skill',
-      name: 'cindy-skill-creator',
+      name: 'olume-skill-creator',
       description: 'Create Skills for my private workflow',
       source: 'skill',
       scope: 'user',

@@ -39,6 +39,7 @@
  *   正常启动 app。dev 模式直接跳过,只在 packaged 模式生效。
  */
 
+import { SHARE_FILE_EXTS } from '../shared/fileTypes.js';
 import { app } from 'electron';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -73,7 +74,7 @@ const SHELL_KEY_NAME = brandExecutableName(CURRENT_CINDY_REGION);
 
 const KEY_DIRECTORY = `HKCU\\Software\\Classes\\Directory\\shell\\${SHELL_KEY_NAME}`;
 const KEY_DIRECTORY_BG = `HKCU\\Software\\Classes\\Directory\\Background\\shell\\${SHELL_KEY_NAME}`;
-const FILE_CONTEXT_EXTENSIONS = ['.cshare', '.xdtshare'] as const;
+const FILE_CONTEXT_EXTENSIONS = SHARE_FILE_EXTS;
 
 const REG_TIMEOUT_MS = 5000;
 

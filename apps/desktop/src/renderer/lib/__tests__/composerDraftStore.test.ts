@@ -36,9 +36,9 @@ const emptyDoc: JSONContent = { type: 'doc', content: [{ type: 'paragraph' }] };
 // cease owning the draft when the user replaces its command (PR #6433).
 it('retains a built-in draft intent through body edits and releases it when the command changes', () => {
   const key = 'builtin-creator-intent';
-  const intent = { name: 'cindy-plugin-creator', commandName: 'cindy:cindy-plugin-creator' };
-  saveDraft(key, { text: plainTextToTiptapDoc('/cindy:cindy-plugin-creator Create a plugin'), attachments: [], builtInSkillIntent: intent });
-  saveDraft(key, { text: plainTextToTiptapDoc('/cindy:cindy-plugin-creator Create a calendar plugin'), attachments: [] }, { silent: true });
+  const intent = { name: 'olume-plugin-creator', commandName: 'cindy:olume-plugin-creator' };
+  saveDraft(key, { text: plainTextToTiptapDoc('/cindy:olume-plugin-creator Create a plugin'), attachments: [], builtInSkillIntent: intent });
+  saveDraft(key, { text: plainTextToTiptapDoc('/cindy:olume-plugin-creator Create a calendar plugin'), attachments: [] }, { silent: true });
   expect(getDraft(key)?.builtInSkillIntent).toEqual(intent);
   saveDraft(key, { text: plainTextToTiptapDoc('/custom Create a calendar plugin'), attachments: [] }, { silent: true });
   expect(getDraft(key)?.builtInSkillIntent).toBeUndefined();
@@ -310,9 +310,9 @@ describe('remote optimistic draft recovery', () => {
   // the real optimistic clear/restore path, including a later failure fragment.
   it('restores the leading built-in identity along with failed message text', () => {
     const key = 'creator-retry';
-    const intent = { name: 'cindy-plugin-creator', commandName: 'cindy-plugin-creator' };
+    const intent = { name: 'olume-plugin-creator', commandName: 'olume-plugin-creator' };
     restoreRemoteOptimisticDraft(key, {
-      clientId: 'creator-first', text: plainTextToTiptapDoc('/cindy-plugin-creator Make a plugin'),
+      clientId: 'creator-first', text: plainTextToTiptapDoc('/olume-plugin-creator Make a plugin'),
       attachments: [], browserComments: [], builtInSkillIntent: intent,
     });
     restoreRemoteOptimisticDraft(key, {
@@ -321,7 +321,7 @@ describe('remote optimistic draft recovery', () => {
     });
     expect(getDraft(key)?.builtInSkillIntent).toEqual(intent);
     expect(getDraft(key)?.text?.content?.[0]).toEqual(
-      plainTextToTiptapDoc('/cindy-plugin-creator Make a plugin').content![0],
+      plainTextToTiptapDoc('/olume-plugin-creator Make a plugin').content![0],
     );
     clearDraft(key);
   });

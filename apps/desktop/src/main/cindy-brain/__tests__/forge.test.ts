@@ -213,7 +213,7 @@ describe('packGhostDir', () => {
       errorCode: 'MANIFEST_INVALID',
       message: expect.stringContaining('同一项 oauth 中声明 redirectPort'),
     });
-    expect(fs.existsSync(path.join(dir, 'demo-1.0.0.cindy'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'demo-1.0.0.olume'))).toBe(false);
 
     const secret = brokerManifest.network.secrets[0] as {
       oauth: Record<string, unknown>;
@@ -260,10 +260,10 @@ describe('packGhostDir', () => {
     if (!packed.ok) return;
     await expectSameExistingRealPath(
       packed.cindyPath,
-      path.join(sourceTarget, 'inside-1.0.0.cindy'),
+      path.join(sourceTarget, 'inside-1.0.0.olume'),
     );
     await expect(
-      fs.promises.access(path.join(sourceTarget, 'inside-1.0.0.cindy')),
+      fs.promises.access(path.join(sourceTarget, 'inside-1.0.0.olume')),
     ).resolves.toBeUndefined();
   });
 
@@ -302,7 +302,7 @@ describe('packGhostDir', () => {
     try {
       const packed = await packGhostDir(dir);
       expect(packed).toMatchObject({ ok: false, errorCode: 'ENTRY_MISSING' });
-      await expect(fs.promises.access(path.join(dir, 'demo-1.0.0.cindy'))).rejects.toThrow();
+      await expect(fs.promises.access(path.join(dir, 'demo-1.0.0.olume'))).rejects.toThrow();
     } finally {
       lstatSpy.mockRestore();
       await fs.promises.rm(outsideRoot, { recursive: true, force: true });
@@ -347,7 +347,7 @@ describe('packGhostDir', () => {
     try {
       const packed = await packGhostDir(dir);
       expect(packed).toMatchObject({ ok: false, errorCode: 'SOURCE_OUTSIDE_WORKDIR' });
-      await expect(fs.promises.access(path.join(dir, 'demo-1.0.0.cindy'))).rejects.toThrow();
+      await expect(fs.promises.access(path.join(dir, 'demo-1.0.0.olume'))).rejects.toThrow();
     } finally {
       lstatSpy.mockRestore();
       await fs.promises.rm(outsideRoot, { recursive: true, force: true });
@@ -407,7 +407,7 @@ describe('packGhostDir', () => {
       });
       expect(packed).toMatchObject({ ok: true });
       if (!packed.ok) return;
-      await expect(fs.promises.access(path.join(outsideDir, 'demo-1.0.0.cindy'))).resolves.toBeUndefined();
+      await expect(fs.promises.access(path.join(outsideDir, 'demo-1.0.0.olume'))).resolves.toBeUndefined();
 
       await expect(packGhostDirRaw(outsideDir, {
         sessionWorkdir: workDir,
@@ -454,7 +454,7 @@ describe('packGhostDir', () => {
     let remaining = remainingChecks;
     expect(await packGhostDirRaw(dir, { sessionWorkdir: workDir, isCurrent: () => remaining-- > 0 }))
       .toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
-    expect(fs.existsSync(path.join(dir, 'demo-1.0.0.cindy'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'demo-1.0.0.olume'))).toBe(false);
   });
 
   it.each([0, 1])('does not scaffold inside workdir after live Plan authority expires at check %s', async (remainingChecks) => {
@@ -481,14 +481,14 @@ describe('packGhostDir', () => {
         sessionWorkdir: workDir,
         ...(await hostAuthorizedOutside(outsideDir, () => false)),
       })).resolves.toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
-      expect(fs.existsSync(path.join(outsideDir, 'demo-1.0.0.cindy'))).toBe(false);
+      expect(fs.existsSync(path.join(outsideDir, 'demo-1.0.0.olume'))).toBe(false);
 
       let remaining = 1;
       await expect(packGhostDirRaw(outsideDir, {
         sessionWorkdir: workDir,
         ...(await hostAuthorizedOutside(outsideDir, () => remaining-- > 0)),
       })).resolves.toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
-      expect(fs.existsSync(path.join(outsideDir, 'demo-1.0.0.cindy'))).toBe(false);
+      expect(fs.existsSync(path.join(outsideDir, 'demo-1.0.0.olume'))).toBe(false);
     } finally {
       await fs.promises.rm(outsideRoot, { recursive: true, force: true });
     }
@@ -746,7 +746,7 @@ describe('packGhostDir', () => {
     expect(result.ok, JSON.stringify(result)).toBe(true);
   });
 
-  it('happy path:产物落源码目录(id-version.cindy),且能被装入侧 inspect 认可', async () => {
+  it('happy path:产物落源码目录(id-version.olume),且能被装入侧 inspect 认可', async () => {
     const dir = await makeSrcDir({
       'ghost.json': JSON.stringify(GOOD_MANIFEST),
       'main.js': '// brain',
@@ -755,7 +755,7 @@ describe('packGhostDir', () => {
     const r = await packGhostDir(dir);
     expect(r.ok, JSON.stringify(r)).toBe(true);
     if (!r.ok) return;
-    await expectSameExistingRealPath(r.cindyPath, path.join(dir, 'demo-1.0.0.cindy'));
+    await expectSameExistingRealPath(r.cindyPath, path.join(dir, 'demo-1.0.0.olume'));
     expect(r.manifest.id).toBe('demo');
 
     // 装入侧同一契约验证:inspect 直接吃打包产物。
@@ -1130,6 +1130,7 @@ describe('packGhostDir', () => {
       '.DS_Store': 'junk',
       'node_modules/x/package.json': '{}',
       'old.cindy': 'stale zip',
+      'old.olume': 'stale zip',
     });
     const r = await packGhostDir(dir);
     expect(r.ok).toBe(true);
@@ -1833,7 +1834,7 @@ describe('FORGE_GUIDE', () => {
     );
     expect(manualSection).toContain('Manual-only');
     expect(manualSection).toContain('不需要声明虚假工具');
-    expect(manualSection).toContain('首个支持 Manual-only 发现与读取的 Cindy 正式版本');
+    expect(manualSection).toContain('首个支持 Manual-only 发现与读取的 OLUME 正式版本');
     expect(FORGE_GUIDE).not.toContain('cindy_ios_simulator');
   });
 
@@ -1847,7 +1848,7 @@ describe('FORGE_GUIDE', () => {
       FORGE_GUIDE.indexOf('## 4. main.js 电子脑'),
     );
     const orderedRequirements = [
-      'Cindy 先发布',
+      'OLUME 先发布',
       '确认首个支持它的**正式版本号**',
       '`minCindyVersion` 设为不低于\n该正式版本',
       '移除\n`skill.items` 的迁移版本也必须设置上述 `minCindyVersion`',
@@ -2119,7 +2120,7 @@ describe('FORGE_GUIDE', () => {
       'ghost_forge_install',
       'cindy-signatures.json',
       '发布者签名',
-      'Cindy 审核签名',
+      'OLUME 审核签名',
       '不要让 Agent 读取、生成或回显正式私钥',
       '/preview/',
       'settingsHtml',
@@ -2188,7 +2189,7 @@ describe('FORGE_GUIDE', () => {
       // §8.1 官方插件仓的四语言 locale 与 assets/icon.png 惯例。
       '"icon": "assets/icon.png"',
       '不收 svg',
-      '发布到官方插件仓的额外门禁',
+      '向上游插件仓投稿的额外门禁',
       'makecindy/cindy-official-plugins',
       '四语言 locale 缺一不可',
       // 2026-08-19 范例与源码指引:§1 补官方插件仓 URL(真实完整范例)与
@@ -2256,7 +2257,7 @@ describe('FORGE_GUIDE', () => {
       '使用默认图标（跳过）',
       '聊天模型解耦',
       '不要因为用户正在使用 GLM',
-      'Create a polished square app icon for a Cindy plugin named "{{name}}"',
+      'Create a polished square app icon for an OLUME plugin named "{{name}}"',
       'Purpose: {{one-sentence purpose}}',
       'No text, letters, numbers',
       'Output a 1024×1024 PNG',

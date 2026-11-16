@@ -11,6 +11,7 @@ import {
   CINDY_SKILL_CREATOR_NAME,
   CINDY_BUILT_IN_SKILL_NAMES,
   CINDY_PLUGIN_CREATOR_NAME,
+  legacyBuiltInSkillName,
 } from '../../shared/cindyBuiltInSkills';
 import { withSkillMutation } from '../skillhub/sharedMutationLease';
 import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile';
@@ -20,12 +21,16 @@ export const BUILT_IN_SKILL_CREATOR_NAME = CINDY_SKILL_CREATOR_NAME;
 export const BUILT_IN_LEARN_SKILL_NAME = CINDY_LEARN_NAME;
 
 const BUILT_IN_SKILL_NAMES = CINDY_BUILT_IN_SKILL_NAMES;
+const KNOWN_BUILT_IN_SKILL_NAMES = [...new Set([
+  ...BUILT_IN_SKILL_NAMES,
+  ...BUILT_IN_SKILL_NAMES.map(legacyBuiltInSkillName),
+])];
 const MANIFEST_FILE = '.cindy-system-skills.json';
 const VERSIONS_DIRECTORY = '.versions';
 const ACTIVE_BUNDLE_LINK = '.active';
 const BUILT_IN_SKILL_MUTATION_WAIT_MS = 5_000;
 /** Increment whenever shipped built-in Skill bytes change between releases. */
-export const BUILT_IN_SKILLS_BUNDLE_VERSION = 17;
+export const BUILT_IN_SKILLS_BUNDLE_VERSION = 18;
 const PLUGIN_CREATOR_FIRST_BUNDLE_VERSION = 13;
 
 export interface BuiltInSkillDescriptor {
@@ -99,11 +104,25 @@ function committedSkillDescriptors(
   descriptors: BuiltInSkillDescriptor[],
   manifest: MaterializationManifest,
 ): BuiltInSkillDescriptor[] {
-  return descriptors.filter((descriptor) => !(
-    descriptor.name === CINDY_PLUGIN_CREATOR_NAME
-    && manifest.bundleVersion < PLUGIN_CREATOR_FIRST_BUNDLE_VERSION
-    && !Object.prototype.hasOwnProperty.call(manifest.fingerprints, descriptor.name)
-  ));
+  return descriptors.flatMap((descriptor) => {
+    const legacy = legacyBuiltInSkillName(descriptor.name);
+    const name = Object.hasOwn(manifest.fingerprints, descriptor.name) ? descriptor.name : legacy;
+    if (
+      descriptor.name === CINDY_PLUGIN_CREATOR_NAME
+      && manifest.bundleVersion < PLUGIN_CREATOR_FIRST_BUNDLE_VERSION
+      && !Object.hasOwn(manifest.fingerprints, name)
+    ) return [];
+    if (name === descriptor.name || !Object.hasOwn(manifest.fingerprints, name)) return [descriptor];
+    return [renameSkillDescriptor(descriptor, name)];
+  });
+}
+
+function renameSkillDescriptor(descriptor: BuiltInSkillDescriptor, name: string): BuiltInSkillDescriptor {
+  return {
+    name,
+    absolutePath: path.join(path.dirname(descriptor.absolutePath), name),
+    nativeClaudePath: path.join(path.dirname(descriptor.nativeClaudePath), name),
+  };
 }
 
 export function resolveBundledSystemSkillsRoot(input: {
@@ -266,7 +285,7 @@ function isEmptyManifest(manifest: MaterializationManifest): boolean {
 }
 
 async function hasExistingMaterializedSkill(root: string): Promise<boolean> {
-  for (const name of BUILT_IN_SKILL_NAMES) {
+  for (const name of KNOWN_BUILT_IN_SKILL_NAMES) {
     try {
       await fsp.lstat(path.join(root, name));
       return true;
@@ -989,10 +1008,14 @@ export async function prepareBuiltInSkills(
     throw new Error(`invalid built-in Skill bundle version: ${bundleVersion}`);
   }
   const mutate = options.withSharedMutation ?? withSkillMutation;
-  const locked = await mutate(BUILT_IN_SKILL_NAMES, async () => {
+  const locked = await mutate(KNOWN_BUILT_IN_SKILL_NAMES, async () => {
     await fsp.mkdir(root, { recursive: true });
     const homeDir = options.homeDir ?? os.homedir();
     const stableDescriptors = stableBuiltInSkillDescriptors(root, options.userDataDir);
+    const retiredDescriptors = stableDescriptors.flatMap((descriptor) => {
+      const legacy = legacyBuiltInSkillName(descriptor.name);
+      return legacy === descriptor.name ? [] : [renameSkillDescriptor(descriptor, legacy)];
+    });
     // Preparation needs destinations even before a trusted bundle exists.
     // Keep these private; public readers receive only verified descriptors.
     let descriptors = builtInSkillDescriptorsAtRoot(activeBuiltInSkillsRoot(root), options.userDataDir);
@@ -1021,7 +1044,7 @@ export async function prepareBuiltInSkills(
         return true;
       }
       descriptors = stableDescriptors;
-      const recovered = await removeInactiveBuiltInProjections(root, descriptors, homeDir, []);
+      const recovered = await removeInactiveBuiltInProjections(root, [...descriptors, ...retiredDescriptors], homeDir, []);
       warnings.push(...recovered.warnings);
       if (!recovered.complete) {
         warnings.push('kept the empty built-in Skill manifest because unpublished Agent projections could not be removed');
@@ -1061,14 +1084,15 @@ export async function prepareBuiltInSkills(
       }
       descriptors = stableDescriptors;
     }
+    const existingDescriptors = committedSkillDescriptors(descriptors, manifest);
     const installedFingerprints = new Map<string, string | null>();
-    for (const descriptor of descriptors) {
+    for (const descriptor of [...existingDescriptors, ...descriptors]) {
+      if (installedFingerprints.has(descriptor.name)) continue;
       installedFingerprints.set(
         descriptor.name,
         await hashDirectory(descriptor.absolutePath).catch(() => null),
       );
     }
-    const existingDescriptors = committedSkillDescriptors(descriptors, manifest);
     projectionSafe = !isEmptyManifest(manifest) && committedBundleVerified && existingDescriptors.every((descriptor) => (
       typeof manifest.fingerprints[descriptor.name] === 'string'
       && installedFingerprints.get(descriptor.name) === manifest.fingerprints[descriptor.name]
@@ -1077,7 +1101,7 @@ export async function prepareBuiltInSkills(
     if (!projectionSafe && !isEmptyManifest(manifest)) {
       const recovered = await removeInactiveBuiltInProjections(
         root,
-        descriptors,
+        [...descriptors, ...retiredDescriptors],
         homeDir,
         [],
       );
@@ -1155,7 +1179,11 @@ export async function prepareBuiltInSkills(
           manifest.fingerprints[descriptor.name] !== fingerprint ||
           installedFingerprint !== fingerprint,
       );
-    if (!materializationNeeded) return true;
+    if (!materializationNeeded) {
+      const retired = await removeInactiveBuiltInProjections(root, retiredDescriptors, homeDir, []);
+      warnings.push(...retired.warnings);
+      return true;
+    }
 
     const activeBundle = materializedBundleName(bundleVersion, fingerprints);
     const versionsRoot = path.join(root, VERSIONS_DIRECTORY);
@@ -1196,6 +1224,8 @@ export async function prepareBuiltInSkills(
       await switchActiveBundle(root, activeBundle, options.replaceDirectoryEntryAtomically);
       changed = true;
       projectionSafe = true;
+      const retired = await removeInactiveBuiltInProjections(root, retiredDescriptors, homeDir, []);
+      warnings.push(...retired.warnings);
     } catch (error) {
       await fsp.rm(pending, { recursive: true, force: true }).catch(() => undefined);
       let manifestRestored = true;

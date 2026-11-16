@@ -1,3 +1,4 @@
+import { PLUGIN_IMPORT_FILTER_EXTENSIONS } from '../../shared/fileTypes.js';
 import { checkGhostSecret } from './runtime/ghostSecretCheck.js';
 import { PluginDeviceSync } from './deviceSyncSlot.js';
 import { contactsSyncKeyStore } from '../contacts-sync/keyStore.js';
@@ -9418,7 +9419,7 @@ export function registerGhostIpc(): void {
     assertTrustedAppRendererEvent(event);
     const win = BrowserWindow.fromWebContents(event.sender);
     const opts = {
-      filters: [{ name: 'OLUME Ghost', extensions: ['cindy'] }],
+      filters: [{ name: t('settings.ghosts.detail.exportFileType'), extensions: PLUGIN_IMPORT_FILTER_EXTENSIONS }],
       properties: ['openFile' as const],
     };
     const picked = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);

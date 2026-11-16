@@ -64,8 +64,8 @@ describe('可恢复副本的基本语义', () => {
   it('keeps the built-in identity in pending and recovery payloads', async () => {
     vi.useFakeTimers();
     const m = await loadModule();
-    const text = '/cindy-plugin-creator Make a plugin';
-    const intent = { name: 'cindy-plugin-creator', commandName: 'cindy-plugin-creator' };
+    const text = '/olume-plugin-creator Make a plugin';
+    const intent = { name: 'olume-plugin-creator', commandName: 'olume-plugin-creator' };
     m.setPending('creator', { text, builtInSkillIntent: intent });
     expect(m.consumePending('creator')?.builtInSkillIntent).toEqual(intent);
     m.rememberRecoverableHandoff('creator', 'message', text, intent);

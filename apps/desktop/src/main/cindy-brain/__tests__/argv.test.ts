@@ -26,6 +26,6 @@ describe('findCindyFileInArgv · 双击 .cindy 的启动参数识别', () => {
   });
 
   it('多个候选取最后一个(OS 追加语义,最后者为本次双击目标)', () => {
-    expect(findCindyFileInArgv(['app.exe', 'a.cindy', 'b.cindy'])).toBe('b.cindy');
+    expect(findCindyFileInArgv(['app.exe', 'a.cindy', 'b.OLUME'])).toBe('b.OLUME');
   });
 });

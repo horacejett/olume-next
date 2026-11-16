@@ -697,10 +697,10 @@ it('restores text, attachments and strokes after an aborted annotated send', asy
 // composer. A same-name project skill must never receive it; rejection must retain
 // identity for another retry. Prior annotation tests only recovered plain text.
 it('rechecks the built-in creator on every restored-task retry', async () => {
-  const intent = { name: 'cindy-plugin-creator', commandName: 'cindy-plugin-creator' };
-  const text = '/cindy-plugin-creator Make a plugin';
+  const intent = { name: 'olume-plugin-creator', commandName: 'olume-plugin-creator' };
+  const text = '/olume-plugin-creator Make a plugin';
   h.localProviders = [sshProvider('creator-provider', [sshModel('creator-model')], 'claude-code')];
-  const userSkill = { kind: 'agent-skill', source: 'skill', name: 'cindy-plugin-creator' };
+  const userSkill = { kind: 'agent-skill', source: 'skill', name: 'olume-plugin-creator' };
   h.listAgentSkills.mockResolvedValue({ success: true, skills: [userSkill] });
   saveDraft('composer-regression', { text: plainTextToTiptapDoc(text), attachments: [], builtInSkillIntent: intent });
   const onSend = vi.fn().mockResolvedValue(false);
@@ -714,12 +714,12 @@ it('rechecks the built-in creator on every restored-task retry', async () => {
   expect(h.listAgentSkills.mock.calls).toContainEqual(['claude-code', { workingDir: '/fixture/worktree', forceReload: true }]);
   expect(getDraft('composer-regression')?.builtInSkillIntent).toEqual(intent);
   h.listAgentSkills.mockResolvedValue({ success: true, skills: [userSkill,
-    { ...userSkill, name: 'cindy:cindy-plugin-creator', builtIn: true },
+    { ...userSkill, name: 'cindy:olume-plugin-creator', builtIn: true },
   ] });
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'newChat.sendButton.send' })); });
   await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-  expect(onSend.mock.calls[0][0]).toBe('/cindy:cindy-plugin-creator Make a plugin');
-  expect(onSend.mock.calls[0][6].builtInSkillIntent).toEqual({ ...intent, commandName: 'cindy:cindy-plugin-creator' });
+  expect(onSend.mock.calls[0][0]).toBe('/cindy:olume-plugin-creator Make a plugin');
+  expect(onSend.mock.calls[0][6].builtInSkillIntent).toEqual({ ...intent, commandName: 'cindy:olume-plugin-creator' });
   expect(h.listAgentSkills).toHaveBeenCalledWith('claude-code', { workingDir: '/fixture/worktree', forceReload: true });
   await waitFor(() => expect(h.editor?.getText().trim()).toBe(text));
   expect(getDraft('composer-regression')?.builtInSkillIntent).toEqual(intent);

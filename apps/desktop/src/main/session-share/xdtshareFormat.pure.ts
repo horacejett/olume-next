@@ -1,5 +1,5 @@
 /**
- * 会话分享文件(.cshare,旧名 .xdtshare)的外层封装格式与 manifest 契约(纯函数,零 IO)。
+ * 会话分享文件(.olumeshare，兼容 .cshare 与 .xdtshare)的外层封装格式与 manifest 契约(纯函数,零 IO)。
  *
  * 文件 = 固定二进制头 + payload(内层 zip,可选加密):
  *
@@ -29,14 +29,10 @@
  *   破坏性变更同时 bump 两者,导入端按 minReaderVersion 门禁拒读。
  */
 
-/**
- * 对外文件扩展名。2026-07 起导出用 .cshare;旧 .xdtshare 文件内容格式完全相同,
- * 导入侧永久兼容。⚠️ 二进制魔数仍是 "XDTSHARE"(内容层格式标识,与扩展名无关),
- * 改魔数会 break 所有已导出文件,不要动。
- */
-export const SHARE_FILE_EXT = '.cshare';
-export const LEGACY_SHARE_FILE_EXT = '.xdtshare';
-export const SHARE_FILE_EXTENSIONS = [SHARE_FILE_EXT, LEGACY_SHARE_FILE_EXT] as const;
+import { SHARE_FILE_EXTS } from '../../shared/fileTypes.js';
+
+export { SHARE_FILE_EXT } from '../../shared/fileTypes.js';
+export const SHARE_FILE_EXTENSIONS = SHARE_FILE_EXTS;
 
 export const XDTSHARE_MAGIC = 'XDTSHARE';
 export const XDTSHARE_HEADER_VERSION = 1;

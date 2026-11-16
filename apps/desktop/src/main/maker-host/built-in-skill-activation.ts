@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { CINDY_BUILT_IN_SKILL_NAMES } from '../../shared/cindyBuiltInSkills';
+import { CINDY_BUILT_IN_SKILL_NAMES, legacyBuiltInSkillName } from '../../shared/cindyBuiltInSkills';
 const ACTIVE_BUNDLE_LINK = '.active';
 const VERSIONS_DIRECTORY = '.versions';
 function normalizeForCompare(value: string): string {
@@ -34,7 +34,12 @@ export function canonicalBuiltInSkillActivationPath(
   appDataDir?: string,
 ): string {
   const name = path.basename(source);
-  if (!(CINDY_BUILT_IN_SKILL_NAMES as readonly string[]).includes(name)) return source;
+  const builtInName = CINDY_BUILT_IN_SKILL_NAMES.find(
+    (candidate) => candidate === name || legacyBuiltInSkillName(candidate) === name,
+  );
+  if (!builtInName) return source;
+  // 保持已持久化的启用状态键兼容旧包。
+  const activationName = legacyBuiltInSkillName(builtInName);
   const bundleRoot = path.dirname(source);
   const managedRoots = [
     builtInSkillsRoot(userDataDir),
@@ -44,7 +49,7 @@ export function canonicalBuiltInSkillActivationPath(
     path.basename(bundleRoot) === ACTIVE_BUNDLE_LINK
     && managedRoots.some((root) => realPathOrNormalized(path.dirname(bundleRoot)) === realPathOrNormalized(root))
   ) {
-    return path.join(path.dirname(bundleRoot), name);
+    return path.join(path.dirname(bundleRoot), activationName);
   }
   const versionsRoot = path.dirname(bundleRoot);
   const stableRoot = path.dirname(versionsRoot);
@@ -53,5 +58,5 @@ export function canonicalBuiltInSkillActivationPath(
     !validActiveBundle(path.basename(bundleRoot)) ||
     !managedRoots.some((root) => realPathOrNormalized(stableRoot) === realPathOrNormalized(root))
   ) return source;
-  return path.join(stableRoot, name);
+  return path.join(stableRoot, activationName);
 }

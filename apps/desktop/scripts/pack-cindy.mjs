@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
- * 把一个意识源码目录打包成 .cindy 文件:
+ * 把一个意识源码目录打包成 .olume 文件:
  *
  *   node apps/desktop/scripts/pack-cindy.mjs <目录> [输出路径]
  *
- * 例:node apps/desktop/scripts/pack-cindy.mjs ~/Desktop/cindy-ghosts/art ~/Desktop/cindy-ghosts/art.cindy
- * 目录根部必须有 ghost.json;缺省输出到当前目录 <id>.cindy。
+ * 例:node apps/desktop/scripts/pack-cindy.mjs ~/Desktop/olume-plugins/art ~/Desktop/olume-plugins/art.olume
+ * 目录根部必须有 ghost.json;缺省输出到当前目录 <id>.olume。
  *
  * 意识源码**不入本仓库**(2026-07-09 Lizi 定案):意识是与 desktop 完全解耦的
- * 第三方内容,源码住用户自己的目录(如 ~/Desktop/cindy-ghosts/<id>/),.cindy
+ * 第三方内容,源码住用户自己的目录(如 ~/Desktop/olume-plugins/<id>/),.olume
  * 也生成在那里——这正是「Maker 内置做意识」的
  * 真实用户形态,本脚本即其打包工具雏形。仓库里只留 QA 假人生成器
  * (make-demo-cindy.mjs)。
@@ -46,7 +46,7 @@ function addDir(abs, rel) {
 }
 addDir(dir, '');
 
-const out = path.resolve(outArg ?? `${manifest.id ?? 'ghost'}.cindy`);
+const out = path.resolve(outArg ?? `${manifest.id ?? 'ghost'}.olume`);
 const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 fs.writeFileSync(out, buf);
 console.log(`已打包 ${out}(${buf.length} 字节,id=${manifest.id},kind=${manifest.kind})`);

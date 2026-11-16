@@ -1,5 +1,7 @@
 # OLUME 项目状态与接续
 
+**2026-11-16 桌面品牌残留排查**。Desktop 0.0.45 源码包含插件与会话导出新后缀、内置创作 Skill 命名、五国语言和内置帮助。旧格式导入与旧 Skill 启停偏好随代码兼容，下一次安装包验收覆盖系统文件关联和实际首次启动升级。 [源码与复验](../upstream-parity/desktop-brand-files-v137.md)
+
 **2026-11-16 双站过渡登录与国际官方模型**。深圳云 0.1.41 已生效，沿用 0.0.44 客户端。真实国际账号实测公网 OLUME 登录、模型绑定、余额及 DeepSeek V4 Flash 流式推理。真实国内站账户已通过 0.1.40 隔离登录与退出。 [部署与验收](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud40-dual-gateway-login-2026-11-16.md#国际官方模型通道上线)
 
 **2026-11-16 安装窗口外观修订**。0.0.44 DMG 字标按素材比例绘制，拖放区与 Finder 图标对齐。复用同一签名 App 的 `0.0.44-arm64-r2` 镜像已独立公证、装订并通过 Gatekeeper。 [打包与验收](iterations/desktop-cn-package-2026-11-15.md#0044-dmg-外观修订)

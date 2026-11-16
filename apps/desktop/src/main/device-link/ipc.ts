@@ -5,6 +5,7 @@
  * ipcMain.handle 只做 adapter),__tests__ 用内存 harness 直接调 handler body。
  */
 
+import { PLUGIN_IMPORT_FILTER_EXTENSIONS } from '../../shared/fileTypes.js';
 import { promises as pluginFileFs } from 'node:fs';
 import { PLUGIN_MEMBER_UPLOAD_MAX_ARCHIVE_BYTES } from '@cindy/plugin-protocol';
 import { capturePluginOauthPeer } from '../plugin-oauth/runtime.js';
@@ -1542,7 +1543,7 @@ export function registerDeviceLinkIpc(deps: DeviceLinkIpcDeps = defaultDeps()): 
     if (!manifest?.collections?.some(c => c.id === 'plugins' && c.actions?.some(a => a.id === 'management:snapshot')))
       throwIpcError('UNSUPPORTED_CAPABILITY', 'Update Cindy on the target computer');
     const win = BrowserWindow.fromWebContents(event.sender);
-    const options = { filters: [{ name: t('settings.ghosts.detail.exportFileType'), extensions: ['cindy'] }], properties: ['openFile' as const] };
+    const options = { filters: [{ name: t('settings.ghosts.detail.exportFileType'), extensions: PLUGIN_IMPORT_FILTER_EXTENSIONS }], properties: ['openFile' as const] };
     const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
     assertCurrent();
     if (picked.canceled || picked.filePaths.length !== 1) return null;

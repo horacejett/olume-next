@@ -12,6 +12,7 @@ import { AutoUnpackNativesPlugin } from '@electron-forge/plugin-auto-unpack-nati
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { VitePlugin } from '@electron-forge/plugin-vite';
 import type { ForgeArch, ForgeConfig, ForgePlatform } from '@electron-forge/shared-types';
+import { PLUGIN_FILE_EXT, PLUGIN_MIME_TYPE, SHARE_FILE_EXT, SHARE_MIME_TYPE } from './src/shared/fileTypes';
 import { stageLinuxBuildInfo } from './forge-linux';
 import { stageAgentRuntimes, verifyPackagedAgentRuntimes } from './forge-agent-runtimes';
 import {
@@ -1860,42 +1861,45 @@ const config: ForgeConfig = {
           LSHandlerRank: 'Alternate',
           LSItemContentTypes: ['public.folder'],
         },
-        // Cindy 卡带 (.cindy):Finder 双击 → open-file 事件 → 装入 + 停靠
-        // (卡带系统;Windows 半边走注册表自注册,见 brain/fileAssociation.ts)。
-        // LSItemContentTypes 指向下方 UTExportedTypeDeclarations 声明的自有 UTI
-        // (UTI 里带扩展名 + MIME 映射);CFBundleTypeExtensions 保留作旧系统
-        // 兜底(LSItemContentTypes 存在时会被忽略)。Owner 表示本 app 是该类型
-        // 的归属方。⚠️ 仅打包生效,mac 真机轮验证。
         {
-          CFBundleTypeName: 'OLUME Cartridge',
+          CFBundleTypeName: 'OLUME Plugin',
           CFBundleTypeRole: 'Viewer',
           LSHandlerRank: 'Owner',
+          LSItemContentTypes: [`${CINDY_UTI_PREFIX}.plugin`],
+          CFBundleTypeExtensions: [PLUGIN_FILE_EXT.slice(1)],
+        },
+        {
+          CFBundleTypeName: 'Legacy Plugin Package',
+          CFBundleTypeRole: 'Viewer',
+          LSHandlerRank: 'Alternate',
           LSItemContentTypes: [`${CINDY_UTI_PREFIX}.cindy`],
-          CFBundleTypeExtensions: ['cindy'],
         },
       ],
-      // 自有文件格式的 UTI + MIME 声明:LaunchServices 扫到 app 后即在系统层
-      // 登记「.cindy → application/x-xd-cindy」「.cshare → application/x-xd-cshare」
-      // (MIME 未经 IANA 注册,按惯例走 x- 前缀)。.cshare(会话分享)只声明
-      // 类型、不进 CFBundleDocumentTypes —— 双击导入链路尚未实现,先不认领
-      // 打开行为;导入入口仍是拖入窗口 / 设置页按钮。
-      UTExportedTypeDeclarations: [
+      UTImportedTypeDeclarations: [
         {
           UTTypeIdentifier: `${CINDY_UTI_PREFIX}.cindy`,
-          UTTypeDescription: 'OLUME Cartridge',
+          UTTypeDescription: 'Legacy Plugin Package',
+          UTTypeConformsTo: ['public.data'],
+          UTTypeTagSpecification: { 'public.filename-extension': ['cindy'] },
+        },
+      ],
+      UTExportedTypeDeclarations: [
+        {
+          UTTypeIdentifier: `${CINDY_UTI_PREFIX}.plugin`,
+          UTTypeDescription: 'OLUME Plugin',
           UTTypeConformsTo: ['public.data'],
           UTTypeTagSpecification: {
-            'public.filename-extension': ['cindy'],
-            'public.mime-type': ['application/x-xd-cindy'],
+            'public.filename-extension': [PLUGIN_FILE_EXT.slice(1)],
+            'public.mime-type': [PLUGIN_MIME_TYPE],
           },
         },
         {
-          UTTypeIdentifier: `${CINDY_UTI_PREFIX}.cshare`,
+          UTTypeIdentifier: `${CINDY_UTI_PREFIX}.session-share`,
           UTTypeDescription: 'OLUME Session Share',
           UTTypeConformsTo: ['public.data'],
           UTTypeTagSpecification: {
-            'public.filename-extension': ['cshare'],
-            'public.mime-type': ['application/x-xd-cshare'],
+            'public.filename-extension': [SHARE_FILE_EXT.slice(1)],
+            'public.mime-type': [SHARE_MIME_TYPE],
           },
         },
       ],

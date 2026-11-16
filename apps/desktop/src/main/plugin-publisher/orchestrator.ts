@@ -6,6 +6,7 @@
  * status. Polling is a driver: GET during validating/publishing reschedules
  * the server worker with a fresh Connection JWT.
  */
+import { isPluginPackagePath } from '../../shared/fileTypes.js';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import fsPromises from 'node:fs/promises';
@@ -105,7 +106,7 @@ function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
 function isPathSafeForPublish(filePath: string): boolean {
   if (!path.isAbsolute(filePath)) return false;
   if (filePath.includes('\0')) return false;
-  return path.extname(filePath).toLowerCase() === '.cindy';
+  return isPluginPackagePath(filePath);
 }
 
 class PluginPublisherPutDeadlineExpiredError extends Error {}

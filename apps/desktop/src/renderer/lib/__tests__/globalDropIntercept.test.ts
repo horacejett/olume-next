@@ -11,12 +11,14 @@ import {
 } from '../globalDropIntercept';
 
 describe('classifyGlobalDropPath', () => {
-  it('routes .cindy to cindy', () => {
+  it('routes new and legacy plugin packages', () => {
+    expect(classifyGlobalDropPath('/tmp/Pack.OLUME')).toBe('cindy');
     expect(classifyGlobalDropPath('C:\\a\\b\\pack.cindy')).toBe('cindy');
     expect(classifyGlobalDropPath('/tmp/Pack.CINDY')).toBe('cindy');
   });
 
-  it('routes .cshare and legacy .xdtshare', () => {
+  it('routes new and legacy session shares', () => {
+    expect(classifyGlobalDropPath('/tmp/S.OLUMEShare')).toBe('share');
     expect(classifyGlobalDropPath('/tmp/s.cshare')).toBe('share');
     expect(classifyGlobalDropPath('/tmp/S.CShare')).toBe('share');
     expect(classifyGlobalDropPath('C:\\x\\old.xdtshare')).toBe('share');

@@ -197,16 +197,16 @@ describe('detached voice draft persist across unmount', () => {
   // appends/refines requirements after navigation. Normal silent saves alone
   // did not cover this notifying save path (PR #6433, unit).
   it('preserves the built-in creator identity when detached voice text settles', () => {
-    const intent = { name: 'cindy-plugin-creator', commandName: 'cindy-plugin-creator' };
+    const intent = { name: 'olume-plugin-creator', commandName: 'olume-plugin-creator' };
     saveDraft('__new_maker_draft__', {
-      text: plainTextToTiptapDoc('/cindy-plugin-creator Make a plugin'),
+      text: plainTextToTiptapDoc('/olume-plugin-creator Make a plugin'),
       attachments: [], builtInSkillIntent: intent,
     });
     armDetachedVoiceDraftPersist('__new_maker_draft__', 'asr draft');
     settleArmedDetachedVoiceDraft('Add a panel.');
     expect(getDraft('__new_maker_draft__')?.builtInSkillIntent).toEqual(intent);
     expect(getDraft('__new_maker_draft__')?.text).toEqual(
-      plainTextToTiptapDoc('/cindy-plugin-creator Make a plugin\nAdd a panel.'),
+      plainTextToTiptapDoc('/olume-plugin-creator Make a plugin\nAdd a panel.'),
     );
   });
 

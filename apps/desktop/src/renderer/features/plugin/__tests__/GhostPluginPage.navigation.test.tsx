@@ -172,13 +172,13 @@ function page(entry: string, withRetirementNavigation = false) {
 // namespaces the built-in command. Click the real action, then run the production
 // command lookup/dispatch rewrite; existing prompt checks never covered ownership.
 it.each([
-  ['cc', 'claude-code', 'cindy-plugin-creator', 'cindy:cindy-plugin-creator'],
-  ['cc', 'claude-code', 'cindy:cindy-plugin-creator', 'cindy:cindy-plugin-creator'],
-  ['pi', 'pi', 'cindy-plugin-creator', 'skill:cindy-plugin-creator'],
+  ['cc', 'claude-code', 'olume-plugin-creator', 'cindy:olume-plugin-creator'],
+  ['cc', 'claude-code', 'cindy:olume-plugin-creator', 'cindy:olume-plugin-creator'],
+  ['pi', 'pi', 'olume-plugin-creator', 'skill:olume-plugin-creator'],
 ] as const)('starts plugin creation through the built-in %s command %s / %s', async (vendor, agentKind, name, runtimeCommandName) => {
   const official = { kind: 'agent-skill', source: 'skill', name, runtimeCommandName, builtIn: true };
   listAgentSkills.mockResolvedValue({ success: true, skills: [
-    { kind: 'agent-skill', source: 'skill', name: 'cindy-plugin-creator' },
+    { kind: 'agent-skill', source: 'skill', name: 'olume-plugin-creator' },
     official,
   ] });
   patchDraft({ vendor });
@@ -192,7 +192,7 @@ it.each([
   const commands = await loadAllCommands(agentKind, null);
   const selected = commands.find((command) => command.name === leadingSlashInvocation(text)?.name);
   expect(selected).toEqual(official);
-  expect(draft.builtInSkillIntent).toEqual({ name: 'cindy-plugin-creator', commandName: name });
+  expect(draft.builtInSkillIntent).toEqual({ name: 'olume-plugin-creator', commandName: name });
   expect(rewriteAgentSkillInvocationForDispatch(text, selected)).toBe(`/${runtimeCommandName} settings.ghosts.page.createPrompt`);
   expect(listAgentSkills).toHaveBeenCalledWith(agentKind, expect.not.objectContaining({ workingDir: '/remote/project' }));
   expect(draft.attachments).toEqual([]);
@@ -203,8 +203,8 @@ it.each([
 it.each(['missing', 'disabled', 'failed'] as const)('preserves the draft when the built-in creator is %s instead of falling back to a user Skill', async (state) => {
   const error = vi.spyOn(toast, 'error').mockReturnValue('creator-error');
   listAgentSkills.mockResolvedValue({ success: state !== 'failed', skills: [
-    { kind: 'agent-skill', source: 'skill', name: 'cindy-plugin-creator' },
-    ...(state === 'disabled' ? [{ kind: 'agent-skill', source: 'skill', name: 'cindy:cindy-plugin-creator', builtIn: true, enabled: false }] : []),
+    { kind: 'agent-skill', source: 'skill', name: 'olume-plugin-creator' },
+    ...(state === 'disabled' ? [{ kind: 'agent-skill', source: 'skill', name: 'cindy:olume-plugin-creator', builtIn: true, enabled: false }] : []),
   ] });
   const original = { text: plainTextToTiptapDoc('Existing draft'), attachments: [] };
   saveDraft(NEW_MAKER_DRAFT_KEY, original);

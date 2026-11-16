@@ -15,12 +15,12 @@ describe('prioritizeCindyBuiltInSkills', () => {
     };
     const localB = { name: 'local-b', description: 'B', scope: 'global' };
     const builtInCreator = {
-      name: 'cindy-skill-creator',
+      name: 'olume-skill-creator',
       builtIn: true,
       scope: 'global',
     };
-    const builtInPluginCreator = { name: 'cindy-plugin-creator', builtIn: true, scope: 'global' };
-    const userPluginCreator = { name: 'cindy-plugin-creator', scope: 'global' };
+    const builtInPluginCreator = { name: 'olume-plugin-creator', builtIn: true, scope: 'global' };
+    const userPluginCreator = { name: 'olume-plugin-creator', scope: 'global' };
 
     expect(prioritizeCindyBuiltInSkills([
       userLearn,

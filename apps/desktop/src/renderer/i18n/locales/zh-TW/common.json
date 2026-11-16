@@ -1607,7 +1607,7 @@
         "unlockSubmit": "解鎖",
         "generateTitle": "生成新的 SSH 金鑰",
         "nameLabel": "名字(可選)",
-        "nameHint": "儲存為 ~/.ssh/<名字>。預設 \"cindy\"，有重名時自動加 -1 / -2 …",
+        "nameHint": "儲存為 ~/.ssh/<名字>。預設 \"olume\"，有重名時自動加 -1 / -2 …",
         "encryptLabel": "用 passphrase 加密(推薦)",
         "encryptHint": "passphrase 現在輸入一次，然後 ssh-add 會把解密後的金鑰快取在系統 ssh-agent 裡。macOS 還會把 passphrase 存到 Keychain，重啟後自動恢復。",
         "passLabel": "Passphrase",
@@ -2218,7 +2218,7 @@
       "linuxUpdates": {
         "title": "Linux 安裝與更新",
         "description": "Ubuntu 使用系統 .deb 安裝套件。Arch Linux 和 Omarchy 使用受管理的使用者目錄安裝程式，採用同一份經過驗證的 .deb 內容，無需 Debian 套件管理器。",
-        "item1": "Ubuntu：使用 sudo apt install ./cindy-<version>-<arch>.deb。Arch/Omarchy：請依照 docs/linux.md 中的使用者目錄安裝指南操作。",
+        "item1": "Ubuntu：使用 sudo apt install ./<package>.deb。Arch/Omarchy：請依照 docs/linux.md 中的使用者目錄安裝指南操作。",
         "item2": "點擊更新後，系統 .deb 安裝需要授權；使用者目錄安裝無需系統密碼即可切換版本。其他套件管理器安裝的版本請透過對應套件管理器更新。",
         "item3": "Linux x64 支援 Beta 渠道，arm64 暫不支援。Linux 僅在你選擇重新啟動時套用更新，不會在閒置時自動安裝。"
       },
@@ -6795,14 +6795,14 @@
       },
       "install": "從檔案安裝…",
       "empty": "還沒有安裝任何插件",
-      "emptyHint": "可從插件市場安裝，或點選右上角匯入 .cindy 檔案",
+      "emptyHint": "可從插件市場安裝，或點選右上角匯入 .olume 檔案",
       "reapproval": {
         "badge": "需要恢復安裝",
         "action": "重新安裝",
         "actionAria": "重新安裝插件「{{name}}」",
         "noticeTitle": "需要恢復安裝",
-        "bodyLegacy": "{{appName}} 無法驗證這個插件的完整安裝記錄，因此已暫停執行。請重新安裝原市場版本，或重新選擇對應的 .cindy 套件。",
-        "bodyInvalid": "這個插件的安裝驗證記錄已損壞，因此已暫停執行。請重新安裝原市場版本，或重新選擇對應的 .cindy 套件。",
+        "bodyLegacy": "{{appName}} 無法驗證這個插件的完整安裝記錄，因此已暫停執行。請重新安裝原市場版本，或重新選擇對應的 .olume 套件。",
+        "bodyInvalid": "這個插件的安裝驗證記錄已損壞，因此已暫停執行。請重新安裝原市場版本，或重新選擇對應的 .olume 套件。",
         "bodyBuiltinRestart": "這個內建插件的安裝驗證記錄出了問題。重新啟動 {{appName}} 即可自動恢復，不需要其他操作。"
       },
       "legacyRecovery": {
@@ -6861,7 +6861,7 @@
         "installed": "已安裝「{{name}}」",
         "uninstalled": "已解除安裝「{{name}}」",
         "updated": "「{{name}}」已更新到 v{{version}}",
-        "exported": "已匯出「{{name}}」的 .cindy 檔案",
+        "exported": "已匯出「{{name}}」的 .olume 檔案",
         "exportFailed": "匯出「{{name}}」失敗，請重試",
         "projectDisabled": "已在此專案停用「{{name}}」",
         "projectEnabled": "「{{name}}」在此專案恢復跟隨全域性"
@@ -6907,7 +6907,7 @@
         "originMarket": "來自 {{appName}} 插件市場",
         "originCustomMarket": "來自自定義市場「{{name}}」",
         "originCustomMarketUnnamed": "來自自定義市場",
-        "originLocalFile": "來自本機 .cindy 檔案",
+        "originLocalFile": "來自本機 .olume 檔案",
         "originForge": "本機開發的插件",
         "initiatedByAgent": "由 Agent 發起 · {{origin}}",
         "confirmInstall": "安裝",
@@ -7048,12 +7048,12 @@
         "confirmCancel": "取消"
       },
       "errors": {
-        "fileInvalid": "不是合法的 .cindy 插件檔案",
+        "fileInvalid": "不是合法的 .olume 插件檔案",
         "hostUnsupported": "目前 {{appName}} 無法識別此插件的清單格式。",
         "alreadyInstalled": "這個插件已經安裝",
         "commandConflict": "它的指令和已裝插件撞名了，先解除安裝佔用方或讓作者改名",
         "idReserved": "{{reservedGhostIdPrefixes}} 是官方插件保留字首，無法透過拖入、選取檔案或自訂插件市場安裝；請從 {{appName}} 插件市場安裝對應的官方插件",
-        "brokerManualInstallNotAuthorized": "本機安裝的 .cindy 無法使用授權 broker；請改從組織插件市場安裝",
+        "brokerManualInstallNotAuthorized": "本機安裝的 .olume 無法使用授權 broker；請改從組織插件市場安裝",
         "brokerRedirectPortRequired": "這個插件宣告了授權 broker，但沒有在同一項 OAuth 設定中宣告 redirectPort。請讓作者補上該欄位，確保授權最後一跳能回到本機監聽連接埠。",
         "sourceMissing": "找不到所選檔案",
         "generic": "操作失敗，請稍後重試",
@@ -7085,7 +7085,7 @@
         "infoContents": "包含",
         "infoVersion": "版本",
         "updateTitle": "更新版本",
-        "updateDesc": "選擇新的 .cindy 檔案原位替換；生效狀態與面板位置保持不變。",
+        "updateDesc": "選擇新的 .olume 檔案原位替換；生效狀態與面板位置保持不變。",
         "errandPrefs": {
           "title": "模型與任務",
           "desc": "模型用於這個插件的快問快答和它新建的任務，預設跟隨系統輔助模型；新建任務預設沿用發起任務的模型。",
@@ -7116,8 +7116,8 @@
         "disabledLabel": "已停用",
         "useDisabled": "請先開啟插件",
         "moreActions": "更多插件操作",
-        "updateFromFile": "從 .cindy 檔案更新…",
-        "exportPackage": "匯出 .cindy 檔案…",
+        "updateFromFile": "從 .olume 檔案更新…",
+        "exportPackage": "匯出 .olume 檔案…",
         "exportFileType": "{{appName}} 插件",
         "settingsTitle": "{{name}} 設定",
         "settingsUnavailableUntilRestore": "恢復插件後可繼續使用這項配置。",
@@ -13933,7 +13933,7 @@
       },
       "cell": {
         "tag": "專案",
-        "tooltip": "由 .cindy/automations/schedules.json 管理，不能在 UI 中編輯"
+        "tooltip": "由 專案排程設定 管理，不能在 UI 中編輯"
       }
     },
     "button": {
@@ -13979,7 +13979,7 @@
       "removeProject": {
         "menu": "從專案移除",
         "confirmTitle": "從專案移除自動化？",
-        "confirmDescription": "將從 .cindy/automations/schedules.json 中刪除 \"{{name}}\"，此操作會影響所有協作者（commit 後）。",
+        "confirmDescription": "將從 專案排程設定 中刪除 \"{{name}}\"，此操作會影響所有協作者（commit 後）。",
         "confirm": "移除",
         "demote": "移除並保留個人副本",
         "demoteSuccess": "已移除專案自動化並保留為個人任務"
@@ -14699,9 +14699,9 @@
       "descriptionRevealPath": "該路徑只會在你允許後回傳給目前 Agent，並進入對話記錄；配對裝置可能同步該記錄。此操作不授予插件讀取檔案的權限。",
       "descriptionFsWrite": "該插件請求在當前任務的工作目錄寫入以下檔案。允許後，本任務內它寫同一目錄不再詢問。",
       "descriptionWorkspace": "該資料夾在當前任務的工作目錄之外。允許後，{{appName}} 會以它為工作目錄在側邊欄建立一個空任務(已有任務時直接複用)，不會讀取其中的檔案。",
-      "descriptionForgeSource": "以下目錄在當前任務的工作目錄之外。允許後，Forge 會在該目錄打包或產生插件源碼(會寫入 .cindy 產物或骨架檔案)。",
+      "descriptionForgeSource": "以下目錄在當前任務的工作目錄之外。允許後，Forge 會在該目錄打包或產生插件源碼(會寫入 .olume 產物或骨架檔案)。",
       "descriptionForgeScaffold": "以下目錄在當前任務的工作目錄之外。允許後，Forge 會在該目錄產生插件源碼骨架。",
-      "descriptionForgePack": "以下目錄在當前任務的工作目錄之外。允許後，Forge 會在該目錄打包插件並寫入 .cindy 產物。",
+      "descriptionForgePack": "以下目錄在當前任務的工作目錄之外。允許後，Forge 會在該目錄打包插件並寫入 .olume 產物。",
       "descriptionForgeInstall": "以下目錄在當前任務的工作目錄之外。允許後，Forge 會打包該目錄的插件，並安裝、啟用到本機。",
       "descriptionOutsideWorkdir": "以下路徑在當前任務的工作目錄之外。允許後，目前工具可以讀取或寫入該位置。",
       "descriptionOutsideRead": "以下路徑在當前任務的工作目錄之外。允許後，目前工具可以讀取該位置。",
@@ -16030,7 +16030,7 @@
       "SHARE_WORKTREE_FAILED": "Worktree 建立失敗，匯入已中止"
     },
     "import": {
-      "entryButton": "從 .cshare 檔案匯入…",
+      "entryButton": "從 .olumeshare 檔案匯入…",
       "title": "匯入分享的任務",
       "passwordPrompt": "該檔案已加密，請輸入分享者提供的密碼。",
       "passwordPlaceholder": "密碼",
