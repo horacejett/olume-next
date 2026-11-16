@@ -6,6 +6,7 @@ import type { AuthClientType } from "@cindy/auth-client";
 import { parseListModelsResponse } from "@cindy/model-providers";
 import {
   ServiceError,
+  type AccountRecord,
   type GatewayAdapter,
   type GatewayDeployment,
   type GatewayMode,
@@ -33,12 +34,13 @@ interface Authorization {
 interface AuthorizationCode {
   accountId: string;
   gatewayUserId?: number;
+  gatewayDeploymentId?: string;
   credentialRevision?: string;
   deviceId: string;
   challenge: string;
   expiresAt: number;
 }
-type VerifiedIdentity = Pick<AuthorizationCode, "accountId" | "gatewayUserId" | "credentialRevision">;
+type VerifiedIdentity = Pick<AuthorizationCode, "accountId" | "gatewayUserId" | "gatewayDeploymentId" | "credentialRevision">;
 const nonempty = z.string().min(1).max(256);
 const verifier = z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/);
 const challenge = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
@@ -109,6 +111,7 @@ export function createAccountService(options: {
   publicUrl: string;
   region: Region;
   deployment?: GatewayDeployment;
+  internationalGateway?: { deployment: GatewayDeployment; adapter: GatewayAdapter; modelsEnabled: boolean };
   gatewayMode?: GatewayMode;
   webCallbackUrl?: string;
   mobileWebCallbackUrl?: string;
@@ -118,7 +121,8 @@ export function createAccountService(options: {
 }) {
   const now = options.now ?? Date.now;
   const origin = new URL(options.publicUrl).origin;
-  const sessions = createSessions({ ...options, issuer: origin });
+  const international = options.internationalGateway;
+  const sessions = createSessions({ ...options, issuer: origin, internationalDeployment: international?.deployment });
   const accountSecurity = createAccountSecurity({ ...options, issuer: origin });
   const identityOnly = options.gatewayMode === "identity-only";
   const nativeGatewayEnabled = options.gatewayMode !== "disabled" && !!options.deployment &&
@@ -151,12 +155,33 @@ export function createAccountService(options: {
     if (expiresAt <= now() || signal.aborted)
       throw new ServiceError("AUTHORIZATION_EXPIRED", 401);
   }
-  async function verifyGatewayIdentity(username: string, password: string, expiresAt: number, signal: AbortSignal): Promise<VerifiedIdentity> {
+  async function verifyGatewayCredentials(username: string, password: string, signal: AbortSignal) {
+    if (international?.adapter.authenticateIdentity) {
+      try {
+        const account = await international.adapter.authenticateIdentity(username, password, signal);
+        return { account, deploymentId: international.deployment.id };
+      } catch (error) {
+        if (signal.aborted || !(error instanceof ServiceError) || error.code !== "INVALID_CREDENTIALS") throw error;
+      }
+    }
+    if (!options.deployment) throw new ServiceError("GATEWAY_NOT_CONFIGURED", 503);
     if (!options.gateway.authenticateIdentity)
       throw new ServiceError("IDENTITY_VERIFICATION_UNAVAILABLE", 503);
     const account = await options.gateway.authenticateIdentity(username, password, signal);
+    return { account, deploymentId: options.deployment.id };
+  }
+  async function verifyGatewayIdentity(username: string, password: string, expiresAt: number, signal: AbortSignal): Promise<VerifiedIdentity> {
+    const { account, deploymentId } = await verifyGatewayCredentials(username, password, signal);
     checkAuthorizationDeadline(expiresAt, signal);
-    return { accountId: await sessions.registerIdentity(account, expiresAt, signal), gatewayUserId: account.id };
+    return { accountId: await sessions.registerIdentity(account, expiresAt, signal, deploymentId),
+      gatewayUserId: account.id, gatewayDeploymentId: deploymentId };
+  }
+  function modelGatewayFor(account: AccountRecord): GatewayAdapter | undefined {
+    const deployment = sessions.deploymentFor(account);
+    if (identityOnly || !deployment) return;
+    if (international && deployment.id === international.deployment.id)
+      return international.modelsEnabled ? international.adapter : undefined;
+    return options.gateway;
   }
   function issueAuthorizationCode(identity: VerifiedIdentity, deviceId: string, codeChallenge: string): string {
     if (codes.size >= 1000) throw new ServiceError("SERVICE_CAPACITY", 503);
@@ -353,15 +378,13 @@ export function createAccountService(options: {
         if (input.method === "password") {
           identity = await sessions.passwordLogin(input.username, input.password);
         } else if (input.method === "enroll") {
-          if (!options.gateway.authenticateIdentity)
-            throw new ServiceError("IDENTITY_VERIFICATION_UNAVAILABLE", 503);
           if (!input.login || !input.newPassword || input.newPassword !== input.confirmPassword)
             throw new ServiceError("INVALID_PASSWORD");
           // 只接受本次表单提交的原登录秘密；不复用 bearer、Cookie 或模型账户绑定。
-          const verified = await options.gateway.authenticateIdentity(input.username, input.password, request.signal);
+          const { account: verified, deploymentId } = await verifyGatewayCredentials(input.username, input.password, request.signal);
           checkAuthorizationDeadline(auth.expiresAt, request.signal);
           const credential = await createPasswordCredential(input.login, input.newPassword, now());
-          const accountId = await sessions.enrollPassword(verified, credential, auth.expiresAt, request.signal);
+          const accountId = await sessions.enrollPassword(verified, credential, auth.expiresAt, request.signal, deploymentId);
           identity = { accountId, credentialRevision: credential.revision };
         } else {
           identity = await verifyGatewayIdentity(input.username, input.password, auth.expiresAt, request.signal);
@@ -425,7 +448,7 @@ export function createAccountService(options: {
       try {
         return json({
           status: "ok",
-          ...(await sessions.issue(code.accountId, code.deviceId, code.gatewayUserId, code.credentialRevision)),
+          ...(await sessions.issue(code.accountId, code.deviceId, code.gatewayUserId, code.credentialRevision, code.gatewayDeploymentId)),
         });
       } catch (error) {
         // 手机消费者用此终止码清理 PendingOAuth，允许重新发起登录。
@@ -440,15 +463,18 @@ export function createAccountService(options: {
         ? bearer(request)
         : (request.headers.get("x-api-key") ?? "");
       if (!key || key.length > 256) throw new ServiceError("UNAUTHORIZED", 401);
-      const { gateway } = sessions.inference(key);
-      return options.gateway.infer(
+      const { gateway, account } = sessions.inference(key);
+      const modelGateway = modelGatewayFor(account);
+      if (!modelGateway) throw new ServiceError("GATEWAY_NOT_CONFIGURED", 503);
+      return modelGateway.infer(
         gateway,
         request,
         path.slice("/gateway".length),
       );
     }
     const { account, session, expiresAt } = await sessions.authenticate(bearer(request));
-    if (identityOnly) {
+    const modelGateway = modelGatewayFor(account);
+    if (!modelGateway) {
       if (route === "GET /api/olume/gateway-binding")
         return json({ deploymentId: null, binding: null, configured: false });
       if (path.startsWith("/api/model-access/") || path === "/api/olume/usage" || path === "/api/olume/balance" ||
@@ -492,7 +518,7 @@ export function createAccountService(options: {
     if (route === "GET /api/olume/gateway-binding")
       return json(sessions.binding(session.id));
     if (route === "POST /api/olume/gateway-binding") {
-      if (!options.deployment) throw new ServiceError("GATEWAY_NOT_CONFIGURED", 503);
+      if (!modelGateway) throw new ServiceError("GATEWAY_NOT_CONFIGURED", 503);
       limit(`binding:${session.accountId}`, 10);
       const input = z.object({
         deploymentId: nonempty,
@@ -502,11 +528,12 @@ export function createAccountService(options: {
       }).strict().parse(
         JSON.parse(new TextDecoder().decode(await readBoundedBody(request))),
       );
-      if (input.deploymentId !== options.deployment.id)
+      const current = sessions.binding(session.id);
+      if (input.deploymentId !== current.deploymentId)
         throw new ServiceError("GATEWAY_DEPLOYMENT_CHANGED", 409);
-      if ((sessions.binding(session.id).binding?.id ?? null) !== input.expectedBindingId)
+      if ((current.binding?.id ?? null) !== input.expectedBindingId)
         throw new ServiceError("GATEWAY_BINDING_CHANGED", 409);
-      const gateway = await options.gateway.login(input.username, input.password, request.signal);
+      const gateway = await modelGateway.login(input.username, input.password, request.signal);
       await sessions.rebind(session.id, input.expectedBindingId, gateway, request.signal);
       return json(sessions.binding(session.id));
     }
@@ -545,10 +572,10 @@ export function createAccountService(options: {
           : session.inferenceToken;
       return json({ endpoint: `${origin}/gateway`, apiKey });
     }
-    if (route === "GET /api/model-access/models") {
+    if (modelGateway && route === "GET /api/model-access/models") {
       if (url.searchParams.get("schemaVersion") !== "5")
         throw new ServiceError("UNSUPPORTED_MODEL_SCHEMA");
-      const catalog = await options.gateway.models(
+      const catalog = await modelGateway.models(
         sessions.gateway(session.id),
         request.signal,
       );
@@ -556,11 +583,11 @@ export function createAccountService(options: {
         throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
       return json(catalog);
     }
-    if (route === "GET /api/olume/usage")
-      return json(await options.gateway.usage(sessions.gateway(session.id), request.signal));
+    if (modelGateway && route === "GET /api/olume/usage")
+      return json(await modelGateway.usage(sessions.gateway(session.id), request.signal));
     if (route === "GET /api/olume/balance") {
-      if (!options.gateway.balance) throw new ServiceError("SERVICE_NOT_CONFIGURED", 404);
-      return json(await options.gateway.balance(sessions.gateway(session.id), request.signal));
+      if (!modelGateway?.balance) throw new ServiceError("SERVICE_NOT_CONFIGURED", 404);
+      return json(await modelGateway.balance(sessions.gateway(session.id), request.signal));
     }
     throw new ServiceError("SERVICE_NOT_CONFIGURED", 404);
   }

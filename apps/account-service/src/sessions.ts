@@ -9,6 +9,7 @@ import type { AuthTokenPair } from "@cindy/auth-client";
 import type { CloudAccountAuthorization, CloudPrincipal } from "../../../services/cloud-contract.ts";
 import {
   ServiceError,
+  TEMPORARY_INTERNATIONAL_DEPLOYMENT_ID,
   type AccountRecord,
   type AccountPublicProfile,
   type GatewayAccount,
@@ -46,15 +47,24 @@ export function createSessions(options: {
   issuer: string;
   region: Region;
   deployment?: GatewayDeployment;
+  internationalDeployment?: GatewayDeployment;
   now?: () => number;
 }) {
   const now = options.now ?? Date.now;
   const duration = 30 * 24 * 60 * 60_000;
   const { store } = options;
   if (options.deployment) ensureDeployment(store.read(), options.deployment);
+  if (options.internationalDeployment) ensureDeployment(store.read(), options.internationalDeployment);
 
   function requireDeployment(): GatewayDeployment {
     if (!options.deployment) throw new ServiceError("GATEWAY_NOT_CONFIGURED", 503);
+    return options.deployment;
+  }
+
+  function deploymentFor(account: AccountRecord | undefined): GatewayDeployment | undefined {
+    if (options.region === "cn" && account?.loginIdentities.some((identity) =>
+      identity.deploymentId === TEMPORARY_INTERNATIONAL_DEPLOYMENT_ID))
+      return options.internationalDeployment;
     return options.deployment;
   }
 
@@ -97,15 +107,19 @@ export function createSessions(options: {
   }
 
   function findBinding(state: ServiceState, accountId: string): GatewayBinding | undefined {
+    const deploymentId = deploymentFor(state.accounts[accountId])?.id;
     return Object.values(state.bindings).find((binding) =>
-      binding.accountId === accountId && binding.deploymentId === options.deployment?.id,
+      binding.accountId === accountId && binding.deploymentId === deploymentId,
     );
   }
 
-  function resolveLoginIdentity(state: ServiceState, gateway: GatewayLoginIdentity) {
+  function resolveLoginIdentity(state: ServiceState, gateway: GatewayLoginIdentity, deploymentId?: string) {
     if (!Number.isSafeInteger(gateway.id) || gateway.id <= 0)
       throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
-    const deployment = requireDeployment();
+    const deployment = deploymentId === options.internationalDeployment?.id && options.internationalDeployment
+      ? options.internationalDeployment : requireDeployment();
+    if (deploymentId !== undefined && deployment.id !== deploymentId)
+      throw new ServiceError("GATEWAY_DEPLOYMENT_CHANGED", 409);
     ensureDeployment(state, deployment);
     const existing = Object.entries(state.accounts).find(([, account]) =>
       account.loginIdentities.some((identity) =>
@@ -151,7 +165,8 @@ export function createSessions(options: {
   }
 
   function resolveGateway(state: ServiceState, session: SessionRecord): GatewayAccount {
-    const deployment = requireDeployment();
+    const deployment = deploymentFor(state.accounts[session.accountId]);
+    if (!deployment) throw new ServiceError("GATEWAY_NOT_CONFIGURED", 503);
     const binding = session.bindingId ? state.bindings[session.bindingId] : undefined;
     if (!binding || binding.accountId !== session.accountId ||
         binding.deploymentId !== deployment.id)
@@ -171,6 +186,7 @@ export function createSessions(options: {
 
   return {
     isSessionActiveSync,
+    deploymentFor,
     /** 当前会话绑定的最小会员身份；不向业务模块暴露账户正本。 */
     readMembership(actor: CloudPrincipal): Pick<AccountRecord['membership'], 'id' | 'kind'> {
       const state = store.read();
@@ -202,10 +218,10 @@ export function createSessions(options: {
     ): Promise<boolean> {
       return isSessionActiveSync(identity);
     },
-    async registerIdentity(gateway: GatewayLoginIdentity, expiresAt: number, signal?: AbortSignal): Promise<string> {
+    async registerIdentity(gateway: GatewayLoginIdentity, expiresAt: number, signal?: AbortSignal, deploymentId?: string): Promise<string> {
       return store.transaction((state) => {
         if (signal?.aborted || expiresAt <= now()) throw new ServiceError("AUTHORIZATION_EXPIRED", 401);
-        const { accountId, account } = resolveLoginIdentity(state, gateway);
+        const { accountId, account } = resolveLoginIdentity(state, gateway, deploymentId);
         if (!account.displayNameSet) account.membership.displayName = gateway.displayName;
         return accountId;
       });
@@ -228,14 +244,14 @@ export function createSessions(options: {
         return accountId;
       });
     },
-    async issue(accountId: string, deviceId: string, gatewayUserId?: number, credentialRevision?: string): Promise<AuthTokenPair> {
+    async issue(accountId: string, deviceId: string, gatewayUserId?: number, credentialRevision?: string, gatewayDeploymentId?: string): Promise<AuthTokenPair> {
       return store.transaction(async (state) => {
         const account = state.accounts[accountId];
         const binding = findBinding(state, accountId);
-        const deployment = options.deployment;
+        const verifiedDeploymentId = gatewayDeploymentId ?? options.deployment?.id;
         if (!account || account.status !== "active" || account.region !== options.region ||
             (gatewayUserId !== undefined && !account.loginIdentities.some((identity) =>
-              identity.deploymentId === deployment?.id && identity.gatewayUserId === gatewayUserId)) ||
+              identity.deploymentId === verifiedDeploymentId && identity.gatewayUserId === gatewayUserId)) ||
             (credentialRevision !== undefined && account.passwordCredential?.revision !== credentialRevision))
           throw new ServiceError("INVALID_GRANT", 401);
         for (const [id, session] of Object.entries(state.sessions)) {
@@ -265,11 +281,11 @@ export function createSessions(options: {
       });
     },
     async enrollPassword(
-      gateway: GatewayLoginIdentity, credential: PasswordCredential, expiresAt: number, signal?: AbortSignal,
+      gateway: GatewayLoginIdentity, credential: PasswordCredential, expiresAt: number, signal?: AbortSignal, deploymentId?: string,
     ): Promise<string> {
       return store.transaction((state) => {
         if (signal?.aborted || expiresAt <= now()) throw new ServiceError("AUTHORIZATION_EXPIRED", 401);
-        const { accountId, account } = resolveLoginIdentity(state, gateway);
+        const { accountId, account } = resolveLoginIdentity(state, gateway, deploymentId);
         if (account.passwordCredential) throw new ServiceError("PASSWORD_ALREADY_ENROLLED", 409);
         if (Object.values(state.accounts).some((item) => item.passwordCredential?.login === credential.login))
           throw new ServiceError("LOGIN_NAME_UNAVAILABLE", 409);
@@ -379,9 +395,9 @@ export function createSessions(options: {
     binding(sessionId: string) {
       const state = store.read();
       const session = requireSession(state, sessionId);
-      if (!options.deployment) return { deploymentId: null, binding: null, configured: false };
+      const deployment = deploymentFor(state.accounts[session.accountId]);
+      if (!deployment) return { deploymentId: null, binding: null, configured: false };
       const binding = findBinding(state, session.accountId);
-      const deployment = options.deployment;
       return {
         deploymentId: deployment.id,
         binding: binding ? {
@@ -400,7 +416,8 @@ export function createSessions(options: {
       await store.transaction((state) => {
         const session = requireSession(state, sessionId);
         if (signal?.aborted) throw new ServiceError("USER_CANCELLED", 409);
-        const deployment = requireDeployment();
+        const deployment = deploymentFor(state.accounts[session.accountId]);
+        if (!deployment) throw new ServiceError("GATEWAY_NOT_CONFIGURED", 503);
         ensureDeployment(state, deployment);
         const current = findBinding(state, session.accountId);
         if ((current?.id ?? null) !== expectedBindingId)

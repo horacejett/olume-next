@@ -6,13 +6,20 @@ import {
   ServiceError,
   type GatewayAccount,
   type GatewayAdapter,
+  type GatewayDeployment,
   type Region,
 } from "./contracts.ts";
 
 const envelope = z.object({
   success: z.boolean(),
   data: z.unknown().optional(),
+  message: z.string().optional(),
 });
+// New API RC21 把数据库故障、密码入口关闭和凭据拒绝都返回为 HTTP 200。
+const RC21_CREDENTIAL_REJECTIONS = new Set([
+  "Username or password is incorrect, or user has been banned",
+  "用户名或密码错误，或用户已被封禁",
+]);
 const userSchema = z.object({
   id: z.number().int().positive(),
   username: z.string(),
@@ -29,10 +36,31 @@ const modelSchema = z.object({
   data: z.array(z.object({ id: z.string().min(1) })),
 });
 
+export function createInternationalGateway(config: {
+  deployment: GatewayDeployment;
+  tokenNamespace: string;
+  catalog?: ListModelsResponseV5;
+} | undefined) {
+  if (!config) return;
+  return {
+    deployment: config.deployment,
+    modelsEnabled: Boolean(config.catalog),
+    adapter: createNewApiAdapter({
+      baseUrl: config.deployment.url,
+      identityOnly: !config.catalog,
+      strictLoginRejection: true,
+      region: "global",
+      tokenNamespace: config.tokenNamespace,
+      catalog: config.catalog,
+    }),
+  };
+}
+
 /** New API 管理协议的唯一边界；换网关版本只替换此实现和合同测试。 */
 export function createNewApiAdapter(options: {
   baseUrl?: string;
   identityOnly?: boolean;
+  strictLoginRejection?: boolean;
   region: Region;
   tokenNamespace: string;
   fetch?: typeof fetch;
@@ -180,13 +208,13 @@ export function createNewApiAdapter(options: {
       "/api/user/login",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(options.strictLoginRejection ? { "Accept-Language": "en" } : {}) },
         body: JSON.stringify({ username, password }),
       },
       signal,
     );
     if (!response.ok) {
-      if (response.status === 429 || response.status >= 500)
+      if (options.strictLoginRejection || response.status === 429 || response.status >= 500)
         throw await gatewayFailure(response);
       await response.body?.cancel().catch(() => undefined);
       throw new ServiceError("INVALID_CREDENTIALS", 401);
@@ -194,8 +222,11 @@ export function createNewApiAdapter(options: {
     const parsed = envelope.safeParse(await readGatewayJson(response));
     if (!parsed.success)
       throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
-    if (!parsed.data.success)
+    if (!parsed.data.success) {
+      if (options.strictLoginRejection && !RC21_CREDENTIAL_REJECTIONS.has(parsed.data.message ?? ""))
+        throw new ServiceError("GATEWAY_UNAVAILABLE", 502);
       throw new ServiceError("INVALID_CREDENTIALS", 401);
+    }
     if (
       z.object({ require_2fa: z.literal(true) }).safeParse(parsed.data.data)
         .success

@@ -3,7 +3,7 @@ import { CindyAuthClient, tokenPairSchema } from "@cindy/auth-client";
 import { createAccountService } from "../service.ts";
 import { createStateStore } from "../store.ts";
 import { digest } from "../sessions.ts";
-import { ServiceError, type GatewayAdapter } from "../contracts.ts";
+import { ServiceError, TEMPORARY_INTERNATIONAL_DEPLOYMENT_ID, type GatewayAdapter } from "../contracts.ts";
 
 const publicUrl = "https://account.example.invalid";
 const codeVerifier = "v".repeat(64);
@@ -15,9 +15,8 @@ const account = {
   cookie: "session=PRIVATE_COOKIE",
   apiKey: "sk-PRIVATE_KEY",
 };
-function setup() {
-  let time = Date.now();
-  const gateway: GatewayAdapter = {
+function testGateway(): GatewayAdapter {
+  return {
     authenticateIdentity: vi.fn(async () => account),
     login: vi.fn(async () => account),
     models: vi.fn<GatewayAdapter["models"]>(async () => ({
@@ -45,6 +44,11 @@ function setup() {
         }),
     ),
   };
+}
+
+function setup(internationalGateway?: Parameters<typeof createAccountService>[0]["internationalGateway"]) {
+  let time = Date.now();
+  const gateway = testGateway();
   const store = createStateStore();
   const handle = createAccountService({
     deployment: { id: "gateway-one", url: "https://gateway.example.invalid" },
@@ -52,6 +56,7 @@ function setup() {
     region: "cn",
     signingKey: new Uint8Array(32).fill(5),
     gateway,
+    internationalGateway,
     store,
     now: () => time,
   });
@@ -128,10 +133,10 @@ function setup() {
     );
     expect(result.status).toBe("ok");
     const pair = tokenPairSchema.parse(result);
-    const { binding } = await (await req("/api/olume/gateway-binding", undefined, pair.accessToken)).json();
-    if (!binding) {
+    const { binding, deploymentId, configured } = await (await req("/api/olume/gateway-binding", undefined, pair.accessToken)).json();
+    if (configured !== false && deploymentId && !binding) {
       const bound = await req("/api/olume/gateway-binding", {
-        deploymentId: "gateway-one", expectedBindingId: null, username: "test", password: "SYNTHETIC",
+        deploymentId, expectedBindingId: null, username: "test", password: "SYNTHETIC",
       }, pair.accessToken);
       expect(bound.status).toBe(200);
     }
@@ -520,10 +525,73 @@ it("新密码绑定保留 CSRF，并拒绝迟到与 MFA 验证结果", async () 
   release();
   const expired = await pending;
   expect(expired.status).toBe(401);
-  expect(await expired.text()).toContain("重新打开登录表单");
+  const retryPage = await expired.text();
+  expect(retryPage).toContain("登录验证已过期");
+  expect(retryPage).toContain('href="/api/auth/account/authorize?');
   expect(Object.values(service.store.read().accounts)[0].passwordCredential).toBeUndefined();
   service.gateway.authenticateIdentity = vi.fn(async () => { throw new ServiceError("MFA_REQUIRED", 403); });
   const mfa = await service.submit(await service.authorize(), {}, fields);
   expect(mfa.status).toBe(403);
   expect(Object.values(service.store.read().accounts)[0].passwordCredential).toBeUndefined();
+});
+
+function setupDualGateway(modelsEnabled = true) {
+  const international = testGateway();
+  international.balance = vi.fn(async () => ({ available: 15, unit: "USD" as const }));
+  const dual = setup({ modelsEnabled, adapter: international,
+    deployment: { id: TEMPORARY_INTERNATIONAL_DEPLOYMENT_ID, url: "https://api.olume.ai" } });
+  return { ...dual, international };
+}
+
+it("优先验证国际站；同号账号分别签发身份并各自绑定模型", async () => {
+  const dual = setupDualGateway();
+  const domestic = vi.mocked(dual.gateway.authenticateIdentity!);
+  const international = vi.mocked(dual.international.authenticateIdentity!);
+  const globalPair = await dual.login();
+  expect(international).toHaveBeenCalledTimes(1);
+  expect(domestic).not.toHaveBeenCalled();
+  expect(dual.gateway.login).not.toHaveBeenCalled();
+  expect(await (await dual.req("/api/olume/balance", undefined, globalPair.accessToken)).json())
+    .toEqual({ available: 15, unit: "USD" });
+
+  international.mockRejectedValueOnce(new ServiceError("INVALID_CREDENTIALS", 401));
+  const domesticPair = await dual.login();
+  expect(domestic).toHaveBeenCalledTimes(1);
+  expect(domesticPair.membership.id).not.toBe(globalPair.membership.id);
+  expect(await (await dual.req("/api/olume/gateway-binding", undefined, domesticPair.accessToken)).json())
+    .toMatchObject({ deploymentId: "gateway-one", binding: { gatewayUserId: account.id } });
+  expect(await (await dual.req("/api/olume/gateway-binding", undefined, globalPair.accessToken)).json())
+    .toMatchObject({ deploymentId: TEMPORARY_INTERNATIONAL_DEPLOYMENT_ID, binding: { gatewayUserId: account.id } });
+  expect((await dual.req("/api/olume/gateway-binding", {
+    deploymentId: "gateway-one", expectedBindingId: null, username: "test", password: "SYNTHETIC",
+  }, globalPair.accessToken)).status).toBe(409);
+  const globalCredentials = await (await dual.req("/api/model-access/credentials", undefined, globalPair.accessToken)).json();
+  expect((await dual.req("/gateway/v1/chat/completions", { stream: true }, globalCredentials.apiKey)).status).toBe(200);
+  expect(dual.international.infer).toHaveBeenCalledTimes(1);
+  expect(dual.gateway.infer).not.toHaveBeenCalled();
+});
+
+it.each([["MFA_REQUIRED", 403], ["RATE_LIMITED", 429], ["GATEWAY_UNAVAILABLE", 502]] as const)(
+  "客户端原有原生登录遇到国际站 %s 时保持原错误", async (error, status) => {
+    const dual = setupDualGateway();
+    vi.mocked(dual.international.authenticateIdentity!).mockRejectedValueOnce(new ServiceError(error, status));
+    const attempt = await dual.req("/api/auth/account/native/authorize", {
+      method: "gateway", username: "test", password: "SYNTHETIC", deviceId,
+      codeChallenge: digest(codeVerifier), codeChallengeMethod: "S256",
+    });
+    expect(attempt.status).toBe(status);
+    expect(dual.gateway.authenticateIdentity).not.toHaveBeenCalled();
+  });
+
+it("国际站没有独立目录时仍可登录，模型侧保持关闭", async () => {
+  const dual = setupDualGateway(false);
+  const code = await (await dual.req("/api/auth/account/native/authorize", {
+    method: "gateway", username: "test", password: "SYNTHETIC", deviceId,
+    codeChallenge: digest(codeVerifier), codeChallengeMethod: "S256",
+  })).json();
+  const pair = tokenPairSchema.parse(await dual.client.exchangeAuthorizationCode(code.code, codeVerifier));
+  expect(await (await dual.req("/api/olume/gateway-binding", undefined, pair.accessToken)).json())
+    .toEqual({ deploymentId: null, binding: null, configured: false });
+  expect(dual.gateway.login).not.toHaveBeenCalled();
+  expect(dual.international.login).not.toHaveBeenCalled();
 });

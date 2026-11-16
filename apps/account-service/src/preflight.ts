@@ -17,6 +17,8 @@ export function readPreflightConfig(file: string): ServiceConfig {
     throw new Error("预检必须显式指定绝对数据目录");
   if (env.OLUME_MODEL_CATALOG_FILE && !path.isAbsolute(env.OLUME_MODEL_CATALOG_FILE))
     throw new Error("预检模型目录必须使用绝对文件路径");
+  if (env.OLUME_INTERNATIONAL_MODEL_CATALOG_FILE && !path.isAbsolute(env.OLUME_INTERNATIONAL_MODEL_CATALOG_FILE))
+    throw new Error("预检国际模型目录必须使用绝对文件路径");
   return readConfig(env);
 }
 
@@ -34,6 +36,8 @@ export function inspectPreflight(config: ServiceConfig, reference?: ServiceConfi
     if (!config.catalog) blockingIssues.push("MODEL_CATALOG_MISSING");
     else if (config.catalog.models.length === 0) blockingIssues.push("MODEL_CATALOG_EMPTY");
   }
+  if (config.internationalGatewayConfig?.catalog?.models.length === 0)
+    blockingIssues.push("INTERNATIONAL_MODEL_CATALOG_EMPTY");
   if (reference) {
     if (containsDirectory(config.dataDirectory, reference.dataDirectory) ||
         containsDirectory(reference.dataDirectory, config.dataDirectory)) blockingIssues.push("DATA_DIRECTORY_OVERLAP");
@@ -50,6 +54,7 @@ export function inspectPreflight(config: ServiceConfig, reference?: ServiceConfi
     "EDGE_TLS_ORIGIN_RATE_LIMIT_STREAMING",
     ...(config.gatewayMode === "new-api" ? ["GATEWAY_LOGIN_TOKEN_QUOTA", "CATALOG_ENTITLEMENT_PROTOCOL"] : []),
     ...(config.gatewayMode === "identity-only" ? ["GATEWAY_IDENTITY_PROVIDER_APPROVAL"] : []),
+    ...(config.internationalGatewayConfig ? ["INTERNATIONAL_GATEWAY_LOGIN_FALLBACK_CANARY"] : []),
     "CLIENT_CANARY_ROLLBACK",
   ];
   if (!reference) externalChecks.unshift("REFERENCE_CONFIGURATION_REQUIRED");
@@ -64,6 +69,7 @@ export function inspectPreflight(config: ServiceConfig, reference?: ServiceConfi
     listener: ["127.0.0.1", "::1", "localhost"].includes(config.host) ? "loopback" : "non-loopback",
     trustLoopbackProxy: config.trustLoopbackProxy,
     catalogModelCount: config.catalog?.models.length ?? 0,
+    internationalLoginEnabled: Boolean(config.internationalGatewayConfig),
     blockingIssues, externalChecks,
   };
 }

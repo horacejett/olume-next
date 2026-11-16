@@ -17,6 +17,16 @@ const tokenName =
   createHash("sha256").update("cn:1").digest("hex").slice(0, 20);
 
 describe("New API 适配合同", () => {
+  it.each([
+    ["Username or password is incorrect, or user has been banned", "INVALID_CREDENTIALS"],
+    ["用户名或密码错误，或用户已被封禁", "INVALID_CREDENTIALS"],
+    ["Database error, please contact the administrator", "GATEWAY_UNAVAILABLE"],
+    ["Password login has been disabled by administrator", "GATEWAY_UNAVAILABLE"],
+  ])("过渡国际登录仅将明确的 RC21 凭据拒绝标为可试国内站 (%s)", async (message, code) => {
+    const adapter = createNewApiAdapter({ baseUrl, region: "global", tokenNamespace: "olume-test",
+      strictLoginRejection: true, fetch: async () => Response.json({ success: false, message }) });
+    await expect(adapter.authenticateIdentity!("user", "SYNTHETIC")).rejects.toMatchObject({ code });
+  });
   it.each(["string", "object"])(
     "已有令牌分页匹配、Cookie 隔离和 %s Key 结构",
     async (shape) => {

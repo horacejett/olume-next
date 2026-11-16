@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { readConfig } from "../config.ts";
 import { inspectPreflight } from "../preflight.ts";
+import { TEMPORARY_INTERNATIONAL_DEPLOYMENT_ID } from "../contracts.ts";
 const temporary = mkdtempSync(path.join(os.tmpdir(), "olume-config-"));
 afterAll(() => rmSync(temporary, { recursive: true, force: true }));
 const env = {
@@ -53,6 +54,21 @@ it("独立 issuer 隔离产品令牌命名空间，不借用旧产品固定名�
   );
   expect(first.tokenNamespace).toBe(readConfig(env).tokenNamespace);
   expect(first.tokenNamespace).not.toBe("olume-next");
+});
+
+it("临时双站仅显式开启，固定两个旧站和不同令牌命名空间", () => {
+  const domestic = { ...env, OLUME_GATEWAY_URL: "https://api.olume.cn" };
+  const enabled = { ...domestic, OLUME_TEMPORARY_INTERNATIONAL_LOGIN: "true" };
+  expect(readConfig(domestic).internationalGatewayConfig).toBeUndefined();
+  const config = readConfig(enabled);
+  expect(config.internationalGatewayConfig?.deployment).toEqual({
+    id: TEMPORARY_INTERNATIONAL_DEPLOYMENT_ID, url: "https://api.olume.ai",
+  });
+  expect(config.tokenNamespace).toBe(readConfig(domestic).tokenNamespace);
+  expect(config.internationalGatewayConfig?.tokenNamespace).not.toBe(config.tokenNamespace);
+  expect(() => readConfig({ ...env, OLUME_TEMPORARY_INTERNATIONAL_LOGIN: "true" })).toThrow();
+  expect(() => readConfig({ ...enabled, OLUME_ACCOUNT_REGION: "global" })).toThrow();
+  expect(() => readConfig({ ...domestic, OLUME_GATEWAY_DEPLOYMENT_ID: TEMPORARY_INTERNATIONAL_DEPLOYMENT_ID })).toThrow();
 });
 
 it("代理信任默认关闭；只能显式开启并使用精确回环监听地址", () => {

@@ -3,6 +3,7 @@ import type { ListModelsResponseV5 } from "@cindy/model-providers";
 
 export type Region = "cn" | "global";
 export type GatewayMode = "new-api" | "disabled" | "identity-only";
+export const TEMPORARY_INTERNATIONAL_DEPLOYMENT_ID = "olume-international";
 
 /** 只读公开资料；同形兼容总控的 CloudAccountProfile，不包含 membership 或认证秘密。 */
 export interface AccountPublicProfile {

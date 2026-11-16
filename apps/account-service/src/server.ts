@@ -1,7 +1,7 @@
 import { createAccountHttpServer } from "./http-server.ts";
 import { readConfig } from "./config.ts";
 import { openFileStore } from "./store.ts";
-import { createNewApiAdapter } from "./new-api.ts";
+import { createInternationalGateway, createNewApiAdapter } from "./new-api.ts";
 import { createAccountService } from "./service.ts";
 
 async function main(): Promise<void> {
@@ -22,6 +22,7 @@ async function main(): Promise<void> {
     ...config,
     store: fileStore.store,
     gateway,
+    internationalGateway: createInternationalGateway(config.internationalGatewayConfig),
   });
   const shutdown = new AbortController();
   const server = createAccountHttpServer({

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { readMobileWebAuthCallback, readWebAuthCallback } from "./auth-redirect.ts";
 import { deploymentSchema } from "./state-schema.ts";
+import { TEMPORARY_INTERNATIONAL_DEPLOYMENT_ID } from "./contracts.ts";
 import { isExactLoopbackAddress } from "./request-address.ts";
 import {
   parseListModelsResponse,
@@ -34,6 +35,14 @@ function key(value: string | undefined, label: string): Buffer {
   if (!value || !/^[0-9a-f]{64}$/i.test(value))
     throw new Error(`${label} 必须是独立生成的 32 字节十六进制密钥`);
   return Buffer.from(value, "hex");
+}
+
+function readCatalog(filename: string | undefined): ListModelsResponseV5 | undefined {
+  if (!filename) return;
+  const parsed = parseListModelsResponse(JSON.parse(readFileSync(filename, "utf8")));
+  if (!parsed.ok || parsed.value.schemaVersion !== 5)
+    throw new Error("模型目录必须符合 schemaVersion 5");
+  return parsed.value as ListModelsResponseV5;
 }
 
 function canonicalDirectory(value: string): string {
@@ -79,10 +88,24 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     id: env.OLUME_GATEWAY_DEPLOYMENT_ID,
     url: gatewayUrl,
   });
+  if (deployment?.id === TEMPORARY_INTERNATIONAL_DEPLOYMENT_ID && region === "cn")
+    throw new Error("国内网关不能使用国际站的固定部署 ID");
+  const temporaryInternationalLogin = z.enum(["true", "false"])
+    .parse(env.OLUME_TEMPORARY_INTERNATIONAL_LOGIN ?? "false") === "true";
+  const internationalCatalogFile = env.OLUME_INTERNATIONAL_MODEL_CATALOG_FILE;
+  if ((!temporaryInternationalLogin && internationalCatalogFile) ||
+      (temporaryInternationalLogin && (region !== "cn" || gatewayUrl !== "https://api.olume.cn" || publicUrl === "https://api.olume.ai")) ||
+      (internationalCatalogFile && gatewayMode !== "new-api"))
+    throw new Error("临时国际站接入必须搭配正式国内网关，模型目录仅支持模型网关模式");
   // issuer 和部署共同隔离产品令牌名，不接管旧产品或另一套账户服务的 Key。
-  const namespaceHash = createHash("sha256")
-    .update(JSON.stringify([publicUrl, deployment?.id ?? null])).digest("hex").slice(0, 12);
-  const tokenNamespace = `olume-${namespaceHash}`;
+  const namespaceFor = (id: string | null) => `olume-${createHash("sha256")
+    .update(JSON.stringify([publicUrl, id])).digest("hex").slice(0, 12)}`;
+  const tokenNamespace = namespaceFor(deployment?.id ?? null);
+  const internationalGatewayConfig = temporaryInternationalLogin ? {
+    deployment: { id: TEMPORARY_INTERNATIONAL_DEPLOYMENT_ID, url: "https://api.olume.ai" },
+    tokenNamespace: namespaceFor(TEMPORARY_INTERNATIONAL_DEPLOYMENT_ID),
+    catalog: readCatalog(internationalCatalogFile),
+  } : undefined;
   const legacyGatewayUrl = env.OLUME_ACCOUNT_MIGRATE_V1_FROM
     ? serviceUrl(env.OLUME_ACCOUNT_MIGRATE_V1_FROM, "OLUME_ACCOUNT_MIGRATE_V1_FROM")
     : undefined;
@@ -110,21 +133,13 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     .parse(env.OLUME_ACCOUNT_TRUST_LOOPBACK_PROXY ?? "false") === "true";
   if (trustLoopbackProxy && !isExactLoopbackAddress(host))
     throw new Error("信任回环代理时监听地址必须为 127.0.0.1 或 ::1");
-  let catalog: ListModelsResponseV5 | undefined;
-  if (env.OLUME_MODEL_CATALOG_FILE) {
-    const parsed = parseListModelsResponse(
-      JSON.parse(readFileSync(env.OLUME_MODEL_CATALOG_FILE, "utf8")),
-    );
-    if (!parsed.ok || parsed.value.schemaVersion !== 5)
-      throw new Error("模型目录必须符合 schemaVersion 5");
-    // 共享 parser 已验证 v5 的必填字段，但返回类型保留多版本联合。
-    catalog = parsed.value as ListModelsResponseV5;
-  }
+  const catalog = readCatalog(env.OLUME_MODEL_CATALOG_FILE);
   return {
     publicUrl,
     gatewayMode,
     gatewayUrl,
     deployment,
+    internationalGatewayConfig,
     tokenNamespace,
     legacyGatewayUrl,
     signingKey,

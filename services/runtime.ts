@@ -4,6 +4,7 @@ import type { readConfig } from '../apps/account-service/src/config.ts';
 import type { GatewayAdapter } from '../apps/account-service/src/contracts.ts';
 import { createAccountHttpServer } from '../apps/account-service/src/http-server.ts';
 import { createAccountService } from '../apps/account-service/src/service.ts';
+import { createInternationalGateway } from '../apps/account-service/src/new-api.ts';
 import { createIdentityCardIssuer, createIdentityCardIssuerFromSigner, type IdentityCardKey } from '../apps/account-service/src/identity-cards.ts';
 import { createSessions } from '../apps/account-service/src/sessions.ts';
 import { openFileStore } from '../apps/account-service/src/store.ts';
@@ -167,7 +168,8 @@ export async function createCloudRuntime({
             (Boolean(market) && ['/api/plugin-uploads', '/dev-local/member-upload'].includes((request.url ?? '').split('?')[0])) ||
             (Boolean(skills) && (request.url ?? '').startsWith('/api/skills-hub/uploads/'))),
       },
-      handle: createAccountService({ ...config, store: account.store, gateway, identityCards: cards }),
+      handle: createAccountService({ ...config, store: account.store, gateway, identityCards: cards,
+        internationalGateway: createInternationalGateway(config.internationalGatewayConfig) }),
       async beforeHandle(request, response) {
         if (closing) {
           response.writeHead(503, { 'Content-Type': 'application/json', 'Connection': 'close' });
