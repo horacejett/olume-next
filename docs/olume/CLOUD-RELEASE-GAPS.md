@@ -1,5 +1,7 @@
 # 自有云能力与正式包验收缺口
 
+**最近逐项复核**见 [v137 正式端到端核验](iterations/cloud-brand-acceptance-v137.md)，含 BOT 现场反馈、云缺项及三个候选的交付边界。
+
 范围为下一代 OLUME 国内正式分支。2026-11-15 核验 Cindy 正式版 `v0.1.136`、`7227e8311a2d782f399323b21483c072fb1353b8`、Apache-2.0（LICENSE blob `d645695673349e3947e8e5ae42332d0ac3164cd7`）。GitHub API 核验仓库 `makecindy/cindy`。源码参照 [随包端点](https://github.com/makecindy/cindy/blob/7227e8311a2d782f399323b21483c072fb1353b8/config/endpoint.json) 和 [正式发行](https://github.com/makecindy/cindy/releases/tag/v0.1.136)。上游桌面与移动仓提供客户端合同，市场内容和私有服务需另核来源。
 
 每项分别记录源码、现网启用、来自实际安装包的行为和剩余门槛。只有验收了真实入口、权限边界、合规出站、失败恢复和退出撤权的功能才能计入“装包可用”。

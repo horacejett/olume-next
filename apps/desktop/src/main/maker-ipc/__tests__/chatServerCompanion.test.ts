@@ -113,6 +113,39 @@ describe('Chat Server cloud companions', () => {
     expect(calls('/executions/claim').length).toBeGreaterThan(1);
   });
 
+  it('registers the next companion and its home after one profile is rejected', async () => {
+    fixture.profiles = [{ id: 'long-name-bot', displayName: '长'.repeat(180), avatar: null, status: 'active' },
+      { id: 'local-bot', displayName: 'Mia', avatar: null, status: 'active' }];
+    fixture.handle.mockImplementation((route, method, body) => {
+      if (route !== '/actors') return respond(route, method, body);
+      if (method === 'GET') return { body: [] };
+      if (body.externalId === 'long-name-bot') return { status: 400, body: { error: { code: 'INVALID_INPUT' } } };
+      return { body: { id: botActor, kind: 'bot', externalId: 'local-bot', name: 'Mia', homeDeviceId: null } };
+    });
+    claimed = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls('/actors', 'POST').map(call => call[2].externalId)).toEqual(['long-name-bot', 'local-bot']);
+    expect(host.homes.snapshot()).toMatchObject({
+      enabled: true, actors: [{ externalId: 'local-bot', homeDeviceId: 'desk-1' }],
+    });
+  });
+
+  it.each([
+    [401, 'UNAUTHENTICATED'],
+    [429, 'RATE_LIMITED'],
+    [503, 'UNAVAILABLE'],
+  ])('stops registration after an account or service rejection (%s)', async (status, code) => {
+    fixture.profiles = [{ id: 'local-bot', displayName: 'Mia', avatar: null, status: 'active' },
+      { id: 'next-bot', displayName: 'Ada', avatar: null, status: 'active' }];
+    fixture.handle.mockImplementation((route, method, body) => route === '/actors'
+      ? method === 'GET' ? { body: [] } : { status, body: { error: { code } } }
+      : respond(route, method, body));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls('/actors', 'POST').map(call => call[2].externalId)).toEqual(['local-bot']);
+    expect(host.homes.snapshot()).toMatchObject({ enabled: false, actors: [] });
+    expect(calls('/executions/claim')).toHaveLength(0);
+  });
+
   it('drops the previous owner\'s companion homes as soon as the service is touched after an account switch', async () => {
     service.dispose();
     let owner = 'a';

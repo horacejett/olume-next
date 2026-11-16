@@ -113,7 +113,7 @@ describe('personal contribution authority', () => {
     );
     expect(harness.fetch.mock.calls[0][1]).toMatchObject({
       token: harness.token,
-      headers: { 'x-cindy-version': '0.1.121' },
+      headers: { 'x-olume-version': '0.1.121' },
       skipAutoRefresh: true,
       skipSessionInvalidation: true,
     });

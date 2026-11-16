@@ -1701,7 +1701,7 @@ export class PluginMarketService {
     const selected = catalog.find((candidate) => candidate.id === pluginId);
     if (!selected) throwListedPluginUnavailable(listed.organizationAccessError);
     if (!isGhostAvailableForActiveSession(selected.ghostId)) {
-      throwIpcError('PERMISSION_DENIED', 'This Plugin requires a Cindy account');
+      throwIpcError('PERMISSION_DENIED', 'This plugin requires an OLUME account');
     }
     const plugin = await this.api.detail(pluginId);
     requireSameMarketOwner(owner);
@@ -2538,7 +2538,7 @@ export class PluginMarketService {
 
     const tempPath = path.join(
       app.getPath('temp'),
-      `cindy-plugin-${plugin.id}-${crypto.randomUUID()}.cindy`,
+      `olume-plugin-${crypto.randomUUID()}.olume`,
     );
     try {
       await downloadVerifiedPlugin(download.url, download, tempPath);
@@ -3180,7 +3180,7 @@ export class PluginMarketService {
     if (!record || !installed || !canBackfillOfficialCindyGithubTrust(record, installed)) return;
     const tempPath = path.join(
       app.getPath('temp'),
-      `cindy-plugin-trust-backfill-${crypto.randomUUID()}.cindy`,
+      `olume-plugin-trust-backfill-${crypto.randomUUID()}.olume`,
     );
     try {
       const download = await this.api.download(record.pluginId, record.releaseId);

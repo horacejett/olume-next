@@ -29,7 +29,7 @@ it('reports only the bounded event contract with explicit auth and rechecks befo
   expect(await new PluginMarketApi(fetcher, () => '0.0.42').reportUsage('plugin/id', events, { token: 'test-token', assertCurrent: guard }))
     .toMatchObject({ accepted: ['event-1'] });
   expect(fetcher.mock.calls[0][0]).toBe('/api/plugins/plugin%2Fid/usage-events');
-  expect(fetcher.mock.calls[0][1].headers).toEqual({ 'x-cindy-version': '0.0.42' });
+  expect(fetcher.mock.calls[0][1].headers).toEqual({ 'x-olume-version': '0.0.42' });
   expect(guard).toHaveBeenCalledTimes(3);
 });
 
@@ -100,7 +100,7 @@ describe('PluginMarketApi', () => {
     await expect(api.detail(PLUGIN_A)).rejects.toThrow('controlled fixture response');
     await expect(api.download(PLUGIN_A, 'release-fixture')).rejects.toThrow('controlled fixture response');
     expect(fetcher.mock.calls.map(([, options]) => options.headers)).toEqual(
-      Array.from({ length: 3 }, () => ({ 'x-cindy-version': '0.1.121' })),
+      Array.from({ length: 3 }, () => ({ 'x-olume-version': '0.1.121' })),
     );
   });
 
@@ -120,7 +120,7 @@ describe('PluginMarketApi', () => {
     });
     expect(fetcher.mock.calls[1]?.[0]).toContain(`cursor=${PLUGIN_A}`);
     expect(fetcher.mock.calls[0]?.[1]).toMatchObject({
-      headers: { 'x-cindy-version': '1.2.3' },
+      headers: { 'x-olume-version': '1.2.3' },
       timeoutMs: 15_000,
     });
   });
@@ -149,9 +149,9 @@ describe('PluginMarketApi', () => {
     const api = new PluginMarketApi(fetcher, () => '0.0.0-dev');
     await api.detail(PLUGIN_A);
     await api.download(PLUGIN_A, 'release-alpha');
-    expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ headers: { 'x-cindy-version': '0.0.0-dev' } });
-    expect(fetcher.mock.calls[1]?.[1]).toMatchObject({ headers: { 'x-cindy-version': '0.0.0-dev' } });
-    expect(fetcher.mock.calls.map((call) => call[1]?.headers?.['x-cindy-version'])).toEqual(['0.0.0-dev', '0.0.0-dev']);
+    expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ headers: { 'x-olume-version': '0.0.0-dev' } });
+    expect(fetcher.mock.calls[1]?.[1]).toMatchObject({ headers: { 'x-olume-version': '0.0.0-dev' } });
+    expect(fetcher.mock.calls.map((call) => call[1]?.headers?.['x-olume-version'])).toEqual(['0.0.0-dev', '0.0.0-dev']);
   });
 
   it('deduplicates removals by pluginId across pages keeping the first-seen notice', async () => {

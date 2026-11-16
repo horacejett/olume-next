@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 0.0.64 · 桌面 BOT 同步与运行时身份（候选）
+
+- Desktop 0.0.47 遇到单个 BOT 档案无效或已停用时继续同步其他 BOT；账户与连接失败仍中断本轮。
+- 插件附带 Skill、学习命令、Codex 私有链接和市场请求改用 OLUME 标识。统一辅助模型、语音、IM 和权限失败提示。市场版本头需要先发布云 0.1.43。 [联动验收](docs/olume/iterations/cloud-brand-acceptance-v137.md)
+
 ## 0.0.63 · 桌面 Skill 命令命名（2026-11-16，候选）
 
 - Desktop 0.0.46 在 Claude Code 的同名创作 Skill 中显示 OLUME 前缀，原有内置创作草稿可继续发送。

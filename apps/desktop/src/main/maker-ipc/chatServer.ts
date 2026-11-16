@@ -769,13 +769,24 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         await api('/profile/refresh', 'POST').then(() => { profileRefreshedAt = Date.now(); }).catch(() => undefined);
       }
       actors = await api<Actor[]>('/actors');
+      const failures = new Map<string, unknown>();
       for (const profile of profiles.filter(p => p.status === 'active')) {
         if (actors.some(a => a.kind === 'bot' && a.externalId === profile.id)) continue;
-        actors.push(await api<Actor>('/actors', 'POST', { operationId: randomUUID(), kind: 'bot', externalId: profile.id, name: profile.displayName }));
+        try {
+          actors.push(await api<Actor>('/actors', 'POST', {
+            operationId: randomUUID(), kind: 'bot', externalId: profile.id, name: profile.displayName,
+          }));
+        } catch (error) {
+          if (!current() || !(error instanceof ChatResponseError) ||
+            !((error.status === 400 && error.message === 'INVALID_INPUT') ||
+              (error.status === 409 && error.message === 'ACTOR_DISABLED'))) throw error;
+          // 单个档案被拒绝时，仍为其他 BOT 登记主力电脑。
+          failures.set(profile.id, error);
+          deps.log?.warn('Companion actor not registered', { botId: profile.id, ...chatErrorDiagnostic(error) });
+        }
       }
       // Homes first: only the home's own copy may publish the companion's name and avatar.
       await syncCompanionHomes();
-      const failures = new Map<string, unknown>();
       for (const profile of profiles.filter(p => p.status === 'active')) {
         const found = actors.find(a => a.kind === 'bot' && a.externalId === profile.id);
         if (!found) continue;

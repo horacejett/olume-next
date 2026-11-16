@@ -1,6 +1,5 @@
 import {
   assertPluginListOrganizationNamespace,
-  CINDY_CLIENT_VERSION_HEADER,
   parseGetPluginResponse,
   parseListPluginsResponse,
   parsePluginDownloadResponse,
@@ -17,7 +16,7 @@ import {
 import { getClientEndpoint } from '../clientEndpointsService.js';
 import { createLogger } from '../logger.js';
 import { serverApiFetch, type ApiFetchOptions } from '../serverApiClient.js';
-import { OLUME_PLUGIN_HOST_COMPATIBILITY_VERSION } from './hostCompatibility.js';
+import { OLUME_PLUGIN_HOST_COMPATIBILITY_VERSION, OLUME_PLUGIN_VERSION_HEADER } from './hostCompatibility.js';
 import { pluginObjectUrlOptions } from './objectUrlPolicy.js';
 
 const log = createLogger('plugin-market-api');
@@ -75,7 +74,7 @@ export class PluginMarketApi {
   private requestOptions(): Omit<ApiFetchOptions, 'baseUrl'> {
     return {
       cache: 'no-store',
-      headers: { [CINDY_CLIENT_VERSION_HEADER]: this.getClientVersion() },
+      headers: { [OLUME_PLUGIN_VERSION_HEADER]: this.getClientVersion() },
       timeoutMs: PLUGIN_MARKET_API_TIMEOUT_MS,
     };
   }

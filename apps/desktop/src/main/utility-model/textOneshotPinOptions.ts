@@ -174,7 +174,7 @@ function displayOrderedModels(models: readonly CatalogModel[]): CatalogModel[] {
 
 /** Product-facing provider name for the picker; keep the catalog id stable. */
 function displayProviderName(provider: Provider): string {
-  return provider.id === 'xd' ? 'Cindy AI' : provider.name;
+  return provider.id === 'xd' ? 'OLUME AI' : provider.name;
 }
 
 /**

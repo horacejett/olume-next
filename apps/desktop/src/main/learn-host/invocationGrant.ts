@@ -42,7 +42,7 @@ type ConsumeUserInvocation = (
 const messageRowid = sql<number>`"messages"."rowid"`;
 
 /** Bot-owned plugins are absent from the global skill catalog, so their /learn
- * aliases cannot be attested there. Bot calls must use /cindy:learn explicitly. */
+ * aliases cannot be attested there. Bot calls must use /olume:learn explicitly. */
 export async function canGrantUnqualifiedClaudeLearnInvocation(sessionId: string): Promise<boolean> {
   const db = tryGetDbClient();
   if (!db) return false;
@@ -61,7 +61,7 @@ export function parseDirectLearnInvocation(
   // Slash-skill dispatch resolves names case-insensitively. Keep the grant
   // parser on the same rule so an invocation accepted as the Learn Skill is
   // also accepted when that Skill calls the privileged host tool.
-  const command = /^\/(?:(?:skill|cindy):)?learn(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  const command = /^\/(?:(?:skill|olume|cindy):)?learn(?:\s+([\s\S]*))?$/i.exec(text.trim());
   if (!command) return null;
 
   const arg = (command[1] ?? '').trim();

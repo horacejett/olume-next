@@ -93,6 +93,7 @@ describe('Learn invocation grant', () => {
   it.each([
     ['/learn', { input: '', sourceKind: 'session' }],
     ['/Learn', { input: '', sourceKind: 'session' }],
+    ['/olume:learn', { input: '', sourceKind: 'session' }],
     ['/cindy:learn', { input: '', sourceKind: 'session' }],
     ['/cindy:learn release flow', { input: 'release flow', sourceKind: 'freetext' }],
     ['/learn release flow', { input: 'release flow', sourceKind: 'freetext' }],

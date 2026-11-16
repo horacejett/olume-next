@@ -2223,7 +2223,7 @@ describe('PluginMarketService migration and defaultInstall', () => {
     const snapshot = await h.service.snapshot();
 
     expect(runtime.install).toHaveBeenCalledWith(
-      expect.stringMatching(/\.cindy$/),
+      expect.stringMatching(/\.olume$/),
       expect.objectContaining({
         ghostId: 'cindy-test',
         version: '1.0.0',
@@ -2417,7 +2417,7 @@ describe('PluginMarketService migration and defaultInstall', () => {
         expectedReleaseId: item.currentRelease.id,
       }, TEST_INSTALL_CONTEXT),
     ).resolves.toMatchObject({ ghost: { manifest: { id: 'cindy-test' } } });
-    expect(runtime.install).toHaveBeenCalledWith(expect.stringMatching(/\.cindy$/), {
+    expect(runtime.install).toHaveBeenCalledWith(expect.stringMatching(/\.olume$/), {
       ghostId: 'cindy-test',
       version: '1.0.0',
       consent: { mode: 'confirmed', key: expect.any(String) },
@@ -2549,7 +2549,7 @@ describe('PluginMarketService migration and defaultInstall', () => {
 
     const { ghost } = await h.service.install(item.id, reviewedInstallOptions(item), TEST_INSTALL_CONTEXT);
 
-    expect(runtime.install).toHaveBeenCalledWith(expect.stringMatching(/\.cindy$/), {
+    expect(runtime.install).toHaveBeenCalledWith(expect.stringMatching(/\.olume$/), {
       ghostId: 'cindy-test',
       version: '1.0.0',
       consent: { mode: 'confirmed', key: expect.any(String) },
@@ -2581,7 +2581,7 @@ describe('PluginMarketService migration and defaultInstall', () => {
     const target = harness([item]);
     await target.service.install(item.id, reviewedInstallOptions(item), TEST_INSTALL_CONTEXT);
     expect(runtime.install).toHaveBeenCalledWith(
-      expect.stringMatching(/\.cindy$/),
+      expect.stringMatching(/\.olume$/),
       expect.objectContaining({
         pendingMarketRecord: {
           scope: item.scope, organizationId: item.organizationId,
@@ -2828,7 +2828,7 @@ describe('PluginMarketService migration and defaultInstall', () => {
 
     expect(h.api.download).toHaveBeenCalledWith(item.id, item.currentRelease.id);
     expect(runtime.install).toHaveBeenCalledWith(
-      expect.stringMatching(/cindy-plugin-trust-backfill-.*\.cindy$/),
+      expect.stringMatching(/olume-plugin-trust-backfill-.*\.olume$/),
       expect.objectContaining({
         ghostId: 'cindy-github',
         version: item.currentRelease.version,
@@ -2983,7 +2983,7 @@ describe('PluginMarketService migration and defaultInstall', () => {
 
     expect(h.api.download).toHaveBeenCalledWith(item.id, item.currentRelease.id);
     expect(runtime.install).toHaveBeenCalledWith(
-      expect.stringMatching(/cindy-plugin-trust-backfill-.*\.cindy$/),
+      expect.stringMatching(/olume-plugin-trust-backfill-.*\.olume$/),
       expect.objectContaining({
         ghostId: 'cindy-github',
         officialCindyGithub: true,
@@ -3023,7 +3023,7 @@ describe('PluginMarketService migration and defaultInstall', () => {
     expect(h.api.download).toHaveBeenCalledTimes(1);
     expect(h.api.download).toHaveBeenCalledWith(item.id, item.currentRelease.id);
     expect(runtime.install).toHaveBeenCalledWith(
-      expect.stringMatching(/\.cindy$/),
+      expect.stringMatching(/\.olume$/),
       expect.objectContaining({
         ghostId: 'cindy-github',
         officialCindyGithub: true,
@@ -3344,7 +3344,7 @@ describe('PluginMarketService migration and defaultInstall', () => {
     const snapshot = await h.service.snapshot();
 
     expect(runtime.install).toHaveBeenCalledWith(
-      expect.stringMatching(/\.cindy$/),
+      expect.stringMatching(/\.olume$/),
       expect.objectContaining({
         ghostId: item.ghostId,
         version: item.currentRelease.version,
@@ -3431,7 +3431,7 @@ describe('PluginMarketService migration and defaultInstall', () => {
     const snapshot = await h.service.snapshot();
 
     expect(runtime.install).toHaveBeenCalledWith(
-      expect.stringMatching(/\.cindy$/),
+      expect.stringMatching(/\.olume$/),
       expect.objectContaining({
         ghostId: item.ghostId,
         version: '2.0.0',
@@ -6368,7 +6368,7 @@ describe('PluginMarketService install consent', () => {
       items: [{ installState: 'installed', version: '2.0.0' }],
     });
     expect(runtime.install).toHaveBeenCalledWith(
-      expect.stringMatching(/\.cindy$/),
+      expect.stringMatching(/\.olume$/),
       expect.objectContaining({ consent: { mode: 'unprompted' } }),
     );
   });
@@ -6379,7 +6379,7 @@ describe('PluginMarketService install consent', () => {
     await h.service.snapshot();
 
     expect(runtime.install).toHaveBeenCalledWith(
-      expect.stringMatching(/\.cindy$/),
+      expect.stringMatching(/\.olume$/),
       expect.objectContaining({ consent: { mode: 'exempt', reason: 'server-default-install' } }),
     );
   });
@@ -6497,7 +6497,7 @@ describe('PluginMarketService install consent', () => {
       expect.objectContaining({ initiator: 'agent', origin: 'market', facts: expect.objectContaining({ kind: 'install' }) }),
     );
     expect(runtime.install).toHaveBeenCalledWith(
-      expect.stringMatching(/\.cindy$/),
+      expect.stringMatching(/\.olume$/),
       expect.objectContaining({ consent: { mode: 'confirmed', key: expect.any(String) } }),
     );
   });

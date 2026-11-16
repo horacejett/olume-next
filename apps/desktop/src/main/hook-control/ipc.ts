@@ -142,7 +142,7 @@ function hookControlAvailable(): boolean {
 
 function requireHookControl(): void {
   if (!hookControlAvailable()) {
-    throwIpcError('PERMISSION_DENIED', 'Cindy IM bots require a Cindy account.');
+    throwIpcError('PERMISSION_DENIED', 'Official IM bots require an OLUME account.');
   }
 }
 

@@ -1,10 +1,9 @@
 import { net } from 'electron';
-import { CINDY_CLIENT_VERSION_HEADER } from '@cindy/plugin-protocol';
 import type { z } from 'zod';
 import * as wire from '../../shared/pluginContributionContract.js';
 import { getAccessToken, getActiveAuthRealm, getAuthState, refresh } from '../authManager.js';
 import { getClientEndpoint, getClientEndpointForRealm } from '../clientEndpointsService.js';
-import { OLUME_PLUGIN_HOST_COMPATIBILITY_VERSION } from '../plugin-market/hostCompatibility.js';
+import { OLUME_PLUGIN_HOST_COMPATIBILITY_VERSION, OLUME_PLUGIN_VERSION_HEADER } from '../plugin-market/hostCompatibility.js';
 import { ServerApiError, serverApiFetch } from '../serverApiClient.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { assertContributionOwner, contributionOwnerKey } from './prepared.js';
@@ -119,7 +118,7 @@ export class ContributionApi {
         token,
         method,
         body,
-        headers: { ...headers, [CINDY_CLIENT_VERSION_HEADER]: OLUME_PLUGIN_HOST_COMPATIBILITY_VERSION },
+        headers: { ...headers, [OLUME_PLUGIN_VERSION_HEADER]: OLUME_PLUGIN_HOST_COMPATIBILITY_VERSION },
         cache: 'no-store',
         timeoutMs: 20_000,
         skipAutoRefresh: true,

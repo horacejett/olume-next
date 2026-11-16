@@ -17521,7 +17521,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       ) return null;
 
       if (session.agentKind === 'claude-code'
-        && !/^\/cindy:learn(?:\s|$)/i.test(dispatchedText.trim())
+        && !/^\/olume:learn(?:\s|$)/i.test(dispatchedText.trim())
         && !await canGrantUnqualifiedClaudeLearnInvocation(session.id)) return null;
 
       const descriptors = builtInSkillDescriptors(
@@ -17546,9 +17546,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         result.skills,
         descriptors,
         isCindySkillEnabled,
-      ).filter((skill) => (skill.name.toLowerCase() === 'learn' || skill.runtimeCommandName === 'cindy:learn')
-        && (!/^\/cindy:learn(?:\s|$)/i.test(dispatchedText.trim())
-          || (skill.builtIn === true && skill.runtimeCommandName === 'cindy:learn')));
+      ).filter((skill) => (skill.name.toLowerCase() === 'learn' || skill.runtimeCommandName === 'olume:learn')
+        && (!/^\/olume:learn(?:\s|$)/i.test(dispatchedText.trim())
+          || (skill.builtIn === true && skill.runtimeCommandName === 'olume:learn')));
       if (
         learnCandidates.length !== 1
         || learnCandidates.some((skill) => skill.builtIn !== true || !skill.path)

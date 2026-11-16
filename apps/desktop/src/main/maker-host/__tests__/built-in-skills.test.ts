@@ -1069,8 +1069,8 @@ describe('built-in Skills', () => {
     const { descriptors } = await prepareBuiltInSkills(input);
     const descriptor = descriptors[0]!;
     const command = {
-      kind: 'agent-skill' as const, name: `${descriptor.name === 'learn' ? 'cindy' : 'olume'}:${descriptor.name}`, source: 'skill' as const,
-      runtimeCommandName: `${descriptor.name === 'learn' ? 'cindy' : 'olume'}:${descriptor.name}`, path: path.join(descriptor.absolutePath, 'SKILL.md'), enabled: true,
+      kind: 'agent-skill' as const, name: `olume:${descriptor.name}`, source: 'skill' as const,
+      runtimeCommandName: `olume:${descriptor.name}`, path: path.join(descriptor.absolutePath, 'SKILL.md'), enabled: true,
     };
     expect(markCindyBuiltInAgentSkills([command], descriptors)[0]?.builtIn).toBe(true);
     expect(markCindyBuiltInAgentSkills([{ ...command, path: '/user/SKILL.md' }], descriptors)[0]?.builtIn).toBeUndefined();

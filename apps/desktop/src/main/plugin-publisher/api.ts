@@ -1,3 +1,4 @@
+import { OLUME_PLUGIN_VERSION_HEADER } from '../plugin-market/hostCompatibility.js';
 /**
  * Organization member upload HTTP client.
  *
@@ -6,7 +7,6 @@
  * body.status (expired is not a success).
  */
 import {
-  CINDY_CLIENT_VERSION_HEADER,
   parseCommitPluginMemberUploadResponse,
   parseListMyPluginMemberReleasesResponse,
   parsePluginMemberUploadStatusResponse,
@@ -137,7 +137,7 @@ export class PluginPublisherApi {
           'PLUGIN_GHOST_ID_RESERVED',
         ],
         ...options,
-        headers: { ...options.headers, [CINDY_CLIENT_VERSION_HEADER]: this.deps.getClientVersion() },
+        headers: { ...options.headers, [OLUME_PLUGIN_VERSION_HEADER]: this.deps.getClientVersion() },
         token,
         skipAutoRefresh: true,
       });

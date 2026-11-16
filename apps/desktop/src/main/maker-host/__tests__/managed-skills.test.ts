@@ -99,7 +99,22 @@ describe('Cindy managed skill catalog', () => {
     const names = (await listCindyManagedSkills()).map((skill) => skill.claudeCommandName);
     expect(names).toContain('olume:olume-skill-creator');
     expect(names).toContain('olume:olume-plugin-creator');
-    expect(names).toContain('cindy:learn');
+    expect(names).toContain('olume:learn');
+  });
+
+  it('rebases a prior managed Codex link without removing an unowned legacy name', async () => {
+    const home = path.join(state.root, 'codex-home');
+    const entry = path.join(home, 'skills');
+    const source = path.join(state.root, 'shared-system-skills', 'skills', 'learn');
+    const legacy = path.join(entry, 'cindy-cindy%3Alearn');
+    const unowned = path.join(entry, 'cindy-user-owned');
+    await fs.mkdir(unowned, { recursive: true });
+    await fs.symlink(source, legacy, process.platform === 'win32' ? 'junction' : 'dir');
+    await prepareCindyCodexSkills(home);
+    await expect(fs.lstat(legacy)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await fs.realpath(path.join(entry, codexManagedSkillLinkName('olume:learn'))))
+      .toBe(await fs.realpath(source));
+    expect((await fs.lstat(unowned)).isDirectory()).toBe(true);
   });
 
   it('keeps same-name root and in-place organization skills distinct through Codex projection', async () => {
@@ -107,7 +122,7 @@ describe('Cindy managed skill catalog', () => {
     await writeSkill(path.join(state.root, 'a', 'ghost-install-state', 'skill-snapshots', 'organization'), 'demo', 'demo');
     const skills = await listCindyManagedSkills();
     expect(skills.map(skill => skill.claudeCommandName)).toEqual([
-      'cindy:learn', 'cindy-plugin-_root__my-plugin:demo', 'cindy-plugin-my-plugin:demo',
+      'olume:learn', 'olume-plugin-_root__my-plugin:demo', 'olume-plugin-my-plugin:demo',
     ]);
     const home = path.join(state.root, 'codex-home');
     await prepareCindyCodexSkills(home);
@@ -127,8 +142,8 @@ describe('Cindy managed skill catalog', () => {
     );
     const skills = await listCindyManagedSkills();
     expect(skills.map((skill) => skill.claudeCommandName)).toEqual([
-      'cindy:learn',
-      'cindy-plugin-_root__my-plugin:demo',
+      'olume:learn',
+      'olume-plugin-_root__my-plugin:demo',
     ]);
     expect(skills.map((skill) => skill.path)).toEqual(
       await Promise.all([
@@ -150,7 +165,7 @@ describe('Cindy managed skill catalog', () => {
     expect(skills[1]?.description).toBe('Approved description');
     state.owner = 'b';
     expect((await listCindyManagedSkills()).map((skill) => skill.claudeCommandName)).toEqual([
-      'cindy:learn',
+      'olume:learn',
     ]);
   });
 
@@ -165,7 +180,7 @@ describe('Cindy managed skill catalog', () => {
       if (mode === 'disabled') state.enabled = false;
       else state.verified = false;
       expect((await listCindyManagedSkills()).map((skill) => skill.claudeCommandName)).toEqual([
-        'cindy:learn',
+        'olume:learn',
       ]);
     },
   );
@@ -177,7 +192,7 @@ describe('Cindy managed skill catalog', () => {
 
   it('revokes disabled plugin projections from default and independent Codex homes without deleting sources', async () => {
     const homes = ['default', 'account-a', 'account-b'].map((name) => path.join(state.root, name));
-    const linkName = codexManagedSkillLinkName('cindy-plugin-_root__my-plugin:demo');
+    const linkName = codexManagedSkillLinkName('olume-plugin-_root__my-plugin:demo');
     const source = path.join(
       state.root,
       'a',
