@@ -12,7 +12,7 @@
 
 1. 当前交付目标为可正式发布的下一代 OLUME，包含桌面、自有云及手机 H5。沿用成熟能力和正式上游可复用实现，保留 OLUME 品牌、旧版重要功能与安全迁移路线。私有试用证据服务于正式验收。 [正式发布验收](FORMAL-RELEASE-ACCEPTANCE.md)
 2. **旧版仍服务真实用户。** 默认工作区 `OLume开发` 是旧仓，只读参照。所有命令显式指定新客户端、云服务或专项工作树。
-3. **Desktop 0.0.44**（`dc260e34c35`）国内 macOS arm64 App ZIP 已签名、公证、装订。解包票据、Gatekeeper 及独立配置启动通过。DMG 单独公证处理中。此前 0.0.41 已含应用内登录、SkillHub 和 BOT，且 DMG 已公证。 [打包记录](iterations/desktop-cn-package-2026-11-15.md#国内-0044-已公证-app2026-11-16)
+3. **Desktop 0.0.44**（`dc260e34c35`）国内 macOS arm64 App ZIP 和 DMG 均已签名、公证、装订。ZIP 解包票据、Gatekeeper 及独立配置启动通过；DMG 票据、Gatekeeper、镜像校验和只读挂载通过。DMG Apple 提交编号 `0b3a0c19-cf6f-4f60-b9fd-b50c08e458c6`。 [打包记录](iterations/desktop-cn-package-2026-11-15.md#国内-0044-app-与-dmg-公证2026-11-16)
 4. `c.olume.cn` 已部署 **云 0.1.39 `d857e8c0`**。余额、SkillHub、两个 H5 入口和经固定管理命令生成的冷备已验证。国内模型目录改为 32,768 上下文和 4,096 输出，隔离桌面工作台的 DeepSeek 高思考首轮与续轮实际完成。 [最新云记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud39-public-balance-2026-11-16.md)
 5. 国内 H5 0.1.16 从源码修正首页页头、远程连接引导、账号和模型通道，覆盖 12 种语言和 15 个受影响的翻译命名空间。用旧构建复现在线未授权仍显示 Cindy，修正版通过首次连接、离线、在线未授权、设备详情、BOT 会话和设置的手机尺寸 Chromium 回归。去除网页的联调角标与云端预告。独立运行包通过本地账户 HTTPS 联调；公网首页和三个启动脚本与发布产物逐字节一致，匿名会话和 PKCE 跳转复验通过。统计初始化与上报保持禁用。仅切换 `olume-h5-m.service`，回退版本为 0.1.15，旧 `h5.olume.cn` 继续运行 0.1.11。真实 iPhone 复验、桌面远程写入及完整远控待验。 [国内 H5](https://m.olume.cn/) · [移动源码与复验](https://github.com/horacejett/olume-mobile/blob/0ead9a969931b060861ea31c14db265d33e89873/docs/HTTPS-H5-AUTH.md#移动网页的发布回归)
 

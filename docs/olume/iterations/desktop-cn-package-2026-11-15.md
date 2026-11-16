@@ -71,10 +71,12 @@ Apple 权限恢复后以 `9ceb9e996520704bd5e8c5dec6e53c114a337c1b` 构建 `com.
 - 正式安装 DMG Apple `Accepted` `a1f4324a-01b7-4277-aaeb-a2a6093446e7`，提交文件 SHA-256 `dc07e09fe42c2e0e3588c0eeca3eb489dffe491bcacf9ddb6fb17fe597e11889` 与 Apple 日志一致，issues 0。最终装订 DMG `olume-next-0.0.41-arm64.dmg` 531,749,392 bytes，SHA-256 `ac64041d187a1fc6cbf43cff4a803c7084e6ef6ff3b74b0b0b71ae0034b15c54`。票据、Gatekeeper、镜像和只读挂载内层签名均通过。只读运行默认钥匙串退出 0、schema 129。首次卸载提示资源忙，应用结束后仅重试该镜像并复核已卸载。
 - 真实账号完整包测试在本机隔离目录中未建立应用调试连接，未提交账号。云端实际登录换码和 App 表单证据保持各自范围。正式下载和更新尚未发布。 [云端公网验收](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud37-native-account-rollout-2026-11-16.md)
 
-## 国内 0.0.44 已公证 App（2026-11-16）
+## 国内 0.0.44 App 与 DMG 公证（2026-11-16）
 
 国内 Apple 芯片构建，产品源码 `dc260e34c35e9773471153b114968c093cdb59ef`。`com.olume.next.cn`，0.0.44。默认 SDK 27.2 的 SwiftUI 宏编译失败后，沿本记录固定 SDK 26.5 重打，随包正式端点与 130 条迁移校验通过。由现有 Developer ID 签名，App 公证 `Accepted`，任务 `aef2fea9-238e-4f73-bea8-3194ff88246e`。
 
 从已装订的 App 生成 `.codex-audit/olume-desktop-044-verified/olume-next-0.0.44-arm64.zip`。SHA-256 `67fab30308a5fd7cbdb2a352b308c521d65e2f96ab09b44564cc3280a9619d0c`。解压后 `codesign --verify --deep --strict`、`stapler validate`、Gatekeeper 均通过；签名 App 本机独立目录启动检查 schema 129，退出码 0。
 
-独立国内 DMG 已签名，Apple 任务 `0b3a0c19-cf6f-4f60-b9fd-b50c08e458c6` 仍处理。余额、图标及两轮 DeepSeek 实际交互的证据来自隔离开发版，正式安装包的业务复验另计。 [业务验收](model-gateway-h5-feedback-2026-11-16.md)
+国内 DMG `olume-next-0.0.44-arm64.dmg` 已签名。Apple 公证 API 复查返回 `Accepted`，提交编号 `0b3a0c19-cf6f-4f60-b9fd-b50c08e458c6`。构建日志记录票据装订、镜像校验和只读挂载通过。对最终 DMG 复验 `xcrun stapler validate`、Gatekeeper（`Notarized Developer ID`）及 SHA-256。文件大小为 531,915,150 字节，装订后 SHA-256 为 `160cbf085e67d1c1516aff6110f47f285ee8c9b4202df4cc5d78d8f0ae5fce1a`。产物位于 `apps/desktop/release/artifacts/cn/0.0.44/darwin-arm64/`。
+
+余额、图标及两轮 DeepSeek 实际交互的证据来自隔离开发版，正式安装包的业务复验另计。 [业务验收](model-gateway-h5-feedback-2026-11-16.md)
