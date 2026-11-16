@@ -16,7 +16,7 @@
 
    安装窗口外观修订 `0.0.44-arm64-r2` 复用同一签名 App。Finder 布局、公证、装订与 Gatekeeper 均通过。 [外观修订记录](iterations/desktop-cn-package-2026-11-15.md#0044-dmg-外观修订)
 
-4. `c.olume.cn` 已部署 **云 0.1.41 `10d35a25`**。国际优先和国内凭据拒绝回退沿用 0.1.40。国际账号实测公网登录、绑定、刷新模型目录、USD 余额和 DeepSeek V4 Flash 流式推理。国内真实账号隔离登录通过，公网仅国内有效凭据的成功回退待复验。云、两个 H5 和 SkillHub 已验证。 [最新云记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud40-dual-gateway-login-2026-11-16.md#国际官方模型通道上线)
+4. `c.olume.cn` 已部署 **云 0.1.41 `10d35a25`**。国际优先和国内凭据拒绝回退沿用 0.1.40。国际账号实测公网登录、绑定、刷新模型目录、USD 余额和 DeepSeek V4 Flash 流式推理。 专用账号在国际站获授权的 16 个模型中，当前审核目录开放 DeepSeek V4 Flash 一项。国内真实账号隔离登录通过，公网仅国内有效凭据的成功回退待复验。云、两个 H5 和 SkillHub 已验证。 [最新云记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud40-dual-gateway-login-2026-11-16.md#国际官方模型通道上线)
 5. 国内 H5 0.1.16 从源码修正首页页头、远程连接引导、账号和模型通道，覆盖 12 种语言和 15 个受影响的翻译命名空间。用旧构建复现在线未授权仍显示 Cindy，修正版通过首次连接、离线、在线未授权、设备详情、BOT 会话和设置的手机尺寸 Chromium 回归。去除网页的联调角标与云端预告。独立运行包通过本地账户 HTTPS 联调；公网首页和三个启动脚本与发布产物逐字节一致，匿名会话和 PKCE 跳转复验通过。统计初始化与上报保持禁用。仅切换 `olume-h5-m.service`，回退版本为 0.1.15，旧 `h5.olume.cn` 继续运行 0.1.11。真实 iPhone 复验、桌面远程写入及完整远控待验。 [国内 H5](https://m.olume.cn/) · [移动源码与复验](https://github.com/horacejett/olume-mobile/blob/0ead9a969931b060861ea31c14db265d33e89873/docs/HTTPS-H5-AUTH.md#移动网页的发布回归)
 
    此前 H5 **0.1.9 `417287e7d`** 已构建正式模式产物并暂存新机。与固定云35用 Chromium、合成账号和合成桌面实测错密后重试、登录回跳、在线设备、打开桌面会话及读取消息、退出撤权；这些路径的浏览器网络只有两个隔离 OLUME 域。已关闭登录后探测上游端点和误挂载原生文件 WebView。先部署单独受限的 HTTPS H5 复验真实账号和设备，再按权限逐项验任务写入、审批、文件、完整远控和企业 IM 内嵌；原生包仍暂缓。 [H5 运行与验证](https://github.com/horacejett/olume-mobile/blob/417287e7d5d613094930f5f9c61d5e6517cfe2f0/docs/HTTPS-H5-AUTH.md)
