@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import {
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
   existsSync,
@@ -107,7 +108,7 @@ function request(
     method,
     headers: {
       Authorization: `Bearer ${owner}`,
-      "x-cindy-version": "0.1.121",
+      "x-olume-version": "0.1.121",
       ...headers,
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -237,7 +238,7 @@ describe("个人社区投稿 HTTP 行为", () => {
     expect(calls).toBe(2);
     expect(
       existsSync(
-        path.join(directory, "objects", `${prepared.operationId}.cindy`),
+        path.join(directory, "objects", `${prepared.operationId}.olume`),
       ),
     ).toBe(false);
     expect((await operation(prepared.operationId)).status).toBe(
@@ -296,7 +297,7 @@ describe("个人社区投稿 HTTP 行为", () => {
           path.join(
             directory,
             "objects",
-            `${pending.prepared.operationId}.cindy`,
+            `${pending.prepared.operationId}.olume`,
           ),
         ),
       ).toBe(false);
@@ -471,7 +472,7 @@ describe("个人社区投稿 HTTP 行为", () => {
       writeFileSync(path.join(restored, "state.json"), snapshot);
       service = createPluginMarket({ ...options, dataDir: restored });
       writeFileSync(
-        path.join(restored, "objects", `${receipt.operationId}.cindy`),
+        path.join(restored, "objects", `${receipt.operationId}.olume`),
         bytes,
       );
       await errorCode(await fetch(oldTicket.url), 403, "DOWNLOAD_EXPIRED");
@@ -504,7 +505,7 @@ describe("个人社区投稿 HTTP 行为", () => {
       const file = path.join(
         directory,
         "objects",
-        `${id}.${kind === "package" ? "cindy" : "icon"}`,
+        `${id}.${kind === "package" ? "olume" : "icon"}`,
       );
       return existsSync(file) ? readFileSync(file) : null;
     };
@@ -967,11 +968,25 @@ describe("个人社区投稿 HTTP 行为", () => {
       "GET",
       undefined,
       "alice",
-      { "x-cindy-version": "0.1.100" },
+      { "x-olume-version": "0.1.100" },
     );
     expect(
       parseGetPluginResponse(await response.json()).plugin.currentRelease.id,
     ).toBe(first.receipt.releaseId);
+  });
+  it("受理旧客户端版本头并可发布已有旧后缀的对象", async () => {
+    const { receipt } = await submit({ minCindyVersion: "0.1.1" });
+    const current = path.join(directory, "objects", `${receipt.operationId}.olume`);
+    const legacy = path.join(directory, "objects", `${receipt.operationId}.cindy`);
+    expect(existsSync(current)).toBe(true);
+    renameSync(current, legacy);
+    approve(receipt);
+    list(receipt);
+    const res = await fetch(origin + `/api/plugins/${receipt.pluginId}`, {
+      headers: { Authorization: "Bearer alice", "x-cindy-version": "0.1.121" },
+    });
+    expect(parseGetPluginResponse(await res.json()).plugin.currentRelease.id)
+      .toBe(receipt.releaseId);
   });
   it("未知端点无管理写入口，严格字段拒绝自报作者、审核状态或主体", async () => {
     expect(

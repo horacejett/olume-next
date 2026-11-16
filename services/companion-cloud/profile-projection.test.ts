@@ -67,6 +67,30 @@ async function fixture() {
   };
 }
 
+test("同账号两台设备可读取 200 字符的 BOT 名称及更新", async () => {
+  const h = await harness();
+  const name = "测".repeat(200);
+  const actor = await h.call("/actors", "POST", {
+    operationId: "long-bot",
+    kind: "bot",
+    externalId: "long-bot",
+    name,
+  });
+  expect(actor.status).toBe(200);
+  const bot = actor.data.id;
+  expect((await h.call(`/actors/${bot}`, "PATCH", { homeDeviceId: "a", expectedHomeDeviceId: null })).status)
+    .toBe(200);
+  expect((await h.call(`/actors/${bot}/profile`, "POST", {
+    name: "更" + name.slice(1),
+    avatar: null,
+    avatarSource: null,
+  })).status).toBe(200);
+  expect((await h.call("/actors", "GET", undefined, undefined, "one:b")).data)
+    .toContainEqual(expect.objectContaining({ id: bot, name: "更" + name.slice(1) }));
+  const invalid = await h.call(`/actors/${bot}`, "PATCH", { name: name + "余" });
+  expect(invalid.status).toBe(400);
+});
+
 test("Given 可信账户默认资料 When 刷新 Then 所有相关房间与当前群成员收到无敏感内容的投影通知", async () => {
   const f = await fixture(),
     { h, room, human, guest } = f;

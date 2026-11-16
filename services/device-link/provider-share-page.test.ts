@@ -90,7 +90,7 @@ describe("供应商分享 / 公开邀请页", () => {
       const f = page("en", false, token + "?app=" + app);
       expect(new URL(f.navigations[0]!).protocol).toBe("olume-next:");
       await f.nodes.copy!.onclick!();
-      expect(f.copied[0]).toContain("?app=" + app);
+      expect(f.copied[0]).toBe("https://sharing.example.invalid/prefix/provider-share/join#" + token);
       expect(page("en", true, token + "?app=" + app).navigations).toEqual([]);
     },
   );

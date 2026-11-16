@@ -47,7 +47,7 @@ get("open").textContent=t[4];get("copy").textContent=t[5];get("download").textCo
 if(config.download){get("download").href=config.download;get("download").hidden=false;}
 if(!match||location.search)return;
 get("copy").hidden=false;
-const invitation=match[1],copy=config.base+"/provider-share/join#"+location.hash.slice(1);
+const invitation=match[1],copy=config.base+"/provider-share/join#"+invitation;
 get("copy").onclick=async()=>{try{await navigator.clipboard.writeText(copy);get("copy-status").textContent=t[9];}catch{get("copy-status").textContent=t[10];}};
 if(mobile)return;
 const target="olume-next://provider-share/join?invitation="+encodeURIComponent(invitation)+"&server="+encodeURIComponent(config.base);

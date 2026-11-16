@@ -106,7 +106,7 @@ export function createMarketModel(options: PluginMarketOptions) {
     inspectReview,
     pendingReviews,
     revoke,
-  } = createReviewActions(store, stamp, options);
+  } = createReviewActions(store, stamp, (id) => objects.packagePath(id));
   let closed = false;
   let objects: ReturnType<typeof createPackageObjects>;
   try {

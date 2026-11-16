@@ -78,7 +78,7 @@ function transport({ fetch, request, origin, token }) {
     market: (route, body, headers = {}) => localFetch(origin + route, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json',
-        'x-cindy-version': clientVersion, ...headers },
+        'x-olume-version': clientVersion, ...headers },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }),
     fetch: localFetch,

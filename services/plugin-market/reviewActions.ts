@@ -1,4 +1,3 @@
-import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import type * as wire from "./upstream/pluginContributionContract.js";
@@ -11,7 +10,7 @@ import { submissionView } from "./views.ts";
 export function createReviewActions(
   store: ReturnType<typeof openStore<MarketState>>,
   stamp: () => string,
-  options: { dataDir: string },
+  packagePath: (id: string) => string,
 ) {
   function event(
     state: MarketState,
@@ -190,11 +189,7 @@ export function createReviewActions(
       reason: release.reason,
       sha256: release.sha256,
       sizeBytes: release.sizeBytes,
-      packageFile: path.join(
-        options.dataDir,
-        "objects",
-        `${release.operationId}.cindy`,
-      ),
+      packageFile: packagePath(release.operationId),
     };
   }
 

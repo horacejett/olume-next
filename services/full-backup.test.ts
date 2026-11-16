@@ -190,7 +190,7 @@ test('完整冷备使用实际审核CLI保留市场回执和对象，排除临�
   await verifyPluginMarketRecovery({ saved, fetch, request: recovered.request, origin: recovered.base,
     token: renewed.accessToken });
   await recovered.runtime.close();
-  const objectPath = path.join(f.data, 'plugin-market/objects', `${saved.operationId}.cindy`);
+  const objectPath = path.join(f.data, 'plugin-market/objects', `${saved.operationId}.olume`);
   const bytes = await fs.readFile(objectPath);
   await fs.rm(objectPath);
   await expect(f.create(path.join(f.root, 'missing-market-object'))).rejects.toThrow('MARKET_BACKUP_OBJECT_MISSING');

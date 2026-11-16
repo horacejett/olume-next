@@ -391,7 +391,10 @@ async function checkMarketBytes(manifest, backup, key, env) {
   const authority = serviceUrl(env.OLUME_ACCOUNT_PUBLIC_URL, 'OLUME_ACCOUNT_PUBLIC_URL');
   const files = new Map(manifest.files.map(entry => [entry.path, entry]));
   validatePluginMarketBackupEntries(snapshot, { authority, region: env.OLUME_ACCOUNT_REGION }, (operationId, kind) => {
-    const entry = files.get(`data/plugin-market/objects/${operationId}.${kind === 'package' ? 'cindy' : 'icon'}`);
+    const objectPrefix = `data/plugin-market/objects/${operationId}`;
+    const entry = kind === 'package'
+      ? files.get(`${objectPrefix}.olume`) ?? files.get(`${objectPrefix}.cindy`)
+      : files.get(`${objectPrefix}.icon`);
     // verifyBackup已经逐文件解密认证并计算实际摘要，不信任未经验证的manifest值。
     return entry ? { sizeBytes: entry.size, sha256: entry.sha256 } : null;
   });

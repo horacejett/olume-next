@@ -465,7 +465,7 @@ export function createPluginMarket(options: PluginMarketOptions) {
         }
       }
       if (parts[1] === "plugins" && request.method === "GET") {
-        const rawVersion = request.headers["x-cindy-version"];
+        const rawVersion = request.headers["x-olume-version"] ?? request.headers["x-cindy-version"];
         const version = typeof rawVersion === "string" ? rawVersion : "";
         if (parts.length === 2) {
           const scope = url.searchParams.get("scope") ?? "all";

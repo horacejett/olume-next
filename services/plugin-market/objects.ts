@@ -3,6 +3,7 @@ import {
   openSync,
   readFileSync,
   fstatSync,
+  lstatSync,
   closeSync,
   mkdirSync,
   renameSync,
@@ -24,9 +25,19 @@ export function createPackageObjects(dataDir: string) {
     requireMarket(/^[a-f0-9-]{36}$/.test(id));
     return path.join(
       directory,
-      `${id}.${kind === "package" ? "cindy" : "icon"}`,
+      `${id}.${kind === "package" ? "olume" : "icon"}`,
     );
   };
+  function packagePath(id: string): string {
+    const current = filename(id);
+    try {
+      lstatSync(current);
+      return current;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      return path.join(directory, `${id}.cindy`);
+    }
+  }
   function syncDirectory() {
     if (process.platform === "win32") return;
     const directoryFd = openSync(directory, "r");
@@ -38,7 +49,7 @@ export function createPackageObjects(dataDir: string) {
   }
   function read(id: string, kind: "package" | "icon" = "package") {
     const fd = openSync(
-      filename(id, kind),
+      kind === "package" ? packagePath(id) : filename(id, kind),
       constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
     );
     try {
@@ -99,6 +110,7 @@ export function createPackageObjects(dataDir: string) {
   }
   return {
     read,
+    packagePath,
     upload: (
       operation: Operation,
       request: IncomingMessage,
@@ -133,7 +145,7 @@ export function createPackageObjects(dataDir: string) {
     /** 崩溃残留仅删除临时对象和无有效操作引用的包，不改历史回执。 */
     sweep(keep: Set<string>) {
       for (const name of readdirSync(directory)) {
-        const match = /^([a-f0-9-]{36})\.(cindy|icon|tmp)$/.exec(name);
+        const match = /^([a-f0-9-]{36})\.(olume|cindy|icon|tmp)$/.exec(name);
         if (match && (match[2] === "tmp" || !keep.has(match[1])))
           unlinkSync(path.join(directory, name));
       }

@@ -169,6 +169,8 @@ function failureCode(detail: unknown): string {
   const code = detail.slice("cindy-runtime-error:".length);
   return failureCodes.has(code) ? code : "RUNTIME_ERROR";
 }
+const MAX_BOT_DISPLAY_NAME_LENGTH = 200;
+
 export function createModel(
   dataDir: string,
   now: () => number,
@@ -680,7 +682,7 @@ export function createModel(
             id: randomUUID(),
             kind: "bot",
             externalId,
-            name: text(b.name, 160),
+            name: text(b.name, MAX_BOT_DISPLAY_NAME_LENGTH),
             avatar: null,
             homeDeviceId: null,
             disabled: false,
@@ -705,7 +707,7 @@ export function createModel(
             ["name", "avatar", "avatarSource"].includes(key),
           ),
         );
-        const name = text(b.name, 160);
+        const name = text(b.name, MAX_BOT_DISPLAY_NAME_LENGTH);
         requireValue(
           b.avatarSource === null ||
             (typeof b.avatarSource === "string" &&
@@ -814,7 +816,7 @@ export function createModel(
               ),
             ),
           );
-          if ("name" in b) target.name = text(b.name, 160);
+          if ("name" in b) target.name = text(b.name, MAX_BOT_DISPLAY_NAME_LENGTH);
           if ("avatar" in b) {
             if (b.avatar !== null) {
               requireValue(media, 501, "AVATAR_NOT_IMPLEMENTED");
