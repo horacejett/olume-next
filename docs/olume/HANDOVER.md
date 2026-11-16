@@ -139,13 +139,13 @@
 | 品牌与系统身份 | OLUME显示、独立OLUMENext/com.olume.next/olume-next身份、旧头像/办公背景、TapDB禁用、主要链接守卫 | 条款/支持等未知目标及手机原生另核；不得声明全仓所有字符串都已替换 |
 | v121客户端子链 | 自建relay、模型V6/思考意图、LocalAgent、群头像/安全/分工、插件投稿、技能发布恢复与一层namespace | 全量版本仍部分对齐；Pi其余日志、组织dailyLimit/todaySpend模型等差异单列 |
 | 旧Chat与Agent历史 | 显式选副本、预检、只读归档/附件、幂等与恢复撤销 | 不续跑旧SDK；复杂历史、未验证媒体明确拒绝；未迁真实数据 |
-| 旧外部模型配置 | 无密钥草稿，模型默认关闭、用户重新授权 | 不解密旧Key、Cookie、OAuth或敏感头，不自动探测启用 |
+| 旧外部模型与绘画配置 | v1–v3 渠道无密钥草稿，兼容且明确指定的 OpenAI Images 可带入，模型手动授权启用 | 旧 Key、OAuth 与加密绘画配置需重填。0.0.44 安装包的迁移实机闭环待验 |
 | 旧定时任务 | 暂停草稿；允许的时间规则可显式重建为正式暂停任务 | 时区必须显式选择；daily/reuse、DST/窗口/次数等复杂差异不降格，不启用或停止旧任务 |
 | 会议 | 本地音频导入、归档/详情/播放/删除插件，50MiB上限，包已生成未安装 | 录音/转写/总结未完整对齐；统一ASR基座仍为独立候选，按基座门禁审查，云语音不能代替会议验收 |
 | IM | 钉钉单聊/群聊任务文件回传链已补 | 真实平台/在用连接未测试，不抢旧Bot |
 | 分发、并存与更新 | 独立命名及静态/源码构建、并存与回退方案。desktop 0.0.33 复用 v128 深链注册守卫 | 签名、安装、升级、跨平台实机及真实并装未验 |
 
-对应证据：[视觉资产](VISUAL-ASSETS.md)、[Chat导入](iterations/legacy-import-ui.md)、[Agent归档](iterations/legacy-agent-history.md)、[配置草稿](iterations/legacy-provider-drafts.md)、[暂停调度](iterations/legacy-paused-schedules.md)、[会议](iterations/meeting-library.md)、[ASR候选](iterations/meeting-asr-candidate.md)、[钉钉](iterations/dingtalk-files.md)、[发行准备](iterations/release-readiness.md)。
+对应证据：[视觉资产](VISUAL-ASSETS.md)、[Chat导入](iterations/legacy-import-ui.md)、[Agent归档](iterations/legacy-agent-history.md)、[安装包迁移入口与配置映射](LEGACY-MODEL-AND-DRAWING-MIGRATION.md)、[暂停调度](iterations/legacy-paused-schedules.md)、[会议](iterations/meeting-library.md)、[ASR候选](iterations/meeting-asr-candidate.md)、[钉钉](iterations/dingtalk-files.md)、[发行准备](iterations/release-readiness.md)。
 
 ## 5. 当前问题、已解决问题与真实依赖
 
