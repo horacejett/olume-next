@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 0.0.65 · 默认 Skill（2026-11-17，候选）
+
+- Desktop 0.0.48 随包加入「任务澄清」和「网页演示文稿」，已有配置通过系统 Skill 包升级获得。两个 1.0.1 包也已在正式 SkillHub 上架。 [旧版 Skill 与验证](docs/olume/iterations/legacy-default-skills-2026-11-17.md)
+
 ## 0.0.64 · 桌面 BOT 同步与运行时身份（候选）
 
 - Desktop 0.0.47 遇到单个 BOT 档案无效或已停用时继续同步其他 BOT；账户与连接失败仍中断本轮。

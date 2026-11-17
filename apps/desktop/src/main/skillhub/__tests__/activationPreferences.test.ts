@@ -15,6 +15,7 @@ beforeAll(async () => {
   const { prepareBuiltInSkills } = await import('../../maker-host/built-in-skills');
   const result = await prepareBuiltInSkills({
     userDataDir: root, appDataDir: root, homeDir: path.join(root, 'fixture-home'), bundledRoot,
+    bundleVersion: 18,
     withSharedMutation: async (_names, operation) => operation(),
   });
   expect(result.projectionSafe).toBe(true);

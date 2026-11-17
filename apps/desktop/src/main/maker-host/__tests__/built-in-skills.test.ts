@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Maker } from '@cindy/maker-core';
+import { OLUME_DEFAULT_SKILL_NAMES } from '../../../shared/cindyBuiltInSkills';
 import { scanAllSkills } from '../../skillhub/scanner';
 import { FORGE_GUIDE } from '../../cindy-brain/forgeGuide';
 
@@ -57,6 +58,11 @@ function fixture() {
     path.join(learnSource, 'SKILL.md'),
     '---\nname: learn\ndescription: Start Cindy Learn\n---\n\n# Learn\n',
   );
+  for (const name of OLUME_DEFAULT_SKILL_NAMES) {
+    const dir = path.join(bundledRoot, name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\n---\n`);
+  }
   const withSharedMutation = async <T>(
     _names: readonly string[],
     operation: () => Promise<T>,
@@ -98,6 +104,21 @@ afterEach(() => {
 });
 
 describe('built-in Skills', () => {
+  it('adds the reviewed default Skills to an existing version 18 profile', async () => {
+    const input = fixture();
+    const previous = await prepareBuiltInSkills({ ...input, bundleVersion: 18 });
+    expect(previous.projectionSafe).toBe(true);
+    expect(previous.descriptors).toHaveLength(3);
+    const next = await prepareBuiltInSkills(input);
+    expect(next.warnings).toEqual([]);
+    expect(next.descriptors.map(({ name }) => name)).toEqual(
+      expect.arrayContaining([...OLUME_DEFAULT_SKILL_NAMES]),
+    );
+    for (const descriptor of next.descriptors) {
+      expect(fs.realpathSync(descriptor.nativeClaudePath)).toBe(fs.realpathSync(descriptor.absolutePath));
+    }
+  });
+
   it.skipIf(process.platform === 'win32')('upgrades a committed old-name bundle and retires only managed links', async () => {
     const input = fixture();
     const previous = await prepareAndProjectBuiltInSkills({ ...input, bundleVersion: 17 });
@@ -143,6 +164,13 @@ describe('built-in Skills', () => {
     });
     expect(result.warnings).toEqual([]);
     expect(result.projectionSafe).toBe(true);
+    for (const name of OLUME_DEFAULT_SKILL_NAMES) {
+      const reviewed = result.descriptors.find((item) => item.name === name)!;
+      expect(fs.readFileSync(path.join(reviewed.nativeClaudePath, 'SKILL.md'), 'utf8'))
+        .toContain(`name: ${name}`);
+      expect(fs.statSync(path.join(reviewed.nativeClaudePath, 'LICENSE')).isFile()).toBe(true);
+      expect(fs.statSync(path.join(reviewed.nativeClaudePath, 'NOTICE')).isFile()).toBe(true);
+    }
     const plugin = result.descriptors.find((item) => item.name === 'olume-plugin-creator')!;
     expect(fs.realpathSync(plugin.nativeClaudePath)).toBe(fs.realpathSync(plugin.absolutePath));
     const entry = fs.readFileSync(path.join(plugin.absolutePath, 'SKILL.md'), 'utf8');
@@ -188,7 +216,8 @@ describe('built-in Skills', () => {
     expect(updated.projectionSafe).toBe(true);
     if (mode === 'success') {
       expect(updated.warnings).toEqual([]);
-      expect(updated.descriptors).toEqual(previous.descriptors);
+      expect(updated.descriptors).toEqual(expect.arrayContaining(previous.descriptors));
+      expect(updated.descriptors).toHaveLength(previous.descriptors.length + OLUME_DEFAULT_SKILL_NAMES.length);
       expect(fs.readFileSync(path.join(plugin.nativeClaudePath, 'SKILL.md'), 'utf8')).toContain('# Plugin Creator');
     } else {
       expect(updated.warnings.join('\n')).toContain('bundled Skill is missing SKILL.md');
@@ -615,7 +644,7 @@ describe('built-in Skills', () => {
       const target = fs.realpathSync(active);
       const skillPath = path.join(active, 'olume-skill-creator');
       expect(prepared.projectionSafe).toBe(true);
-      expect(builtInSkillDescriptors(input.userDataDir, input.appDataDir)).toHaveLength(3);
+      expect(builtInSkillDescriptors(input.userDataDir, input.appDataDir)).toHaveLength(3 + OLUME_DEFAULT_SKILL_NAMES.length);
       if (damage === 'modified-content') {
         fs.appendFileSync(path.join(skillPath, 'SKILL.md'), '\nChanged');
       } else if (damage === 'missing-manifest') {

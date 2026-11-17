@@ -13,4 +13,6 @@ license and version/source record live under `olume-skill-creator/scripts/_vendo
 host through the essential `cindy_helper` bridge; another client may discover
 the Skill files, but cannot run the workflow without that host capability.
 
-Cindy materializes these resources into its user-data directory at startup. Do not put user-authored Skills here.
+OLUME materializes these resources into its user-data directory at startup. User-authored Skills live separately.
+
+OLUME also bundles `prompt-clarifier` from the previous OLume release and the pinned MIT version of `guizang-ppt-skill`. See each Skill's LICENSE and NOTICE for source and redistribution details.

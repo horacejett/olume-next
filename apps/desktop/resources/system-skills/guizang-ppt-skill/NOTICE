@@ -1,0 +1,5 @@
+网页演示文稿 Skill
+
+归藏，op7418/guizang-ppt-skill，MIT。来自改许可前固定提交 6bfa520b86ed5a3dffdac0a3323155e2b6f516b6。沿用旧版 OLUME 的网页演示工作流，保留固定快照的模板、版式检查、截图参考与背景。加入依赖许可证和独立发布版本。
+
+assets/motion.min.js 按该快照的原字节分发。其文件头记录 jsDelivr 的 motion@11.11.17 构建。随包许可证位于 assets/licenses。

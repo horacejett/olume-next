@@ -2,10 +2,16 @@ export const CINDY_SKILL_CREATOR_NAME = 'olume-skill-creator';
 export const CINDY_LEARN_NAME = 'learn';
 export const CINDY_PLUGIN_CREATOR_NAME = 'olume-plugin-creator';
 
+export const OLUME_DEFAULT_SKILL_NAMES = [
+  'prompt-clarifier',
+  'guizang-ppt-skill',
+] as const;
+
 export const CINDY_BUILT_IN_SKILL_NAMES = [
   CINDY_SKILL_CREATOR_NAME,
   CINDY_LEARN_NAME,
   CINDY_PLUGIN_CREATOR_NAME,
+  ...OLUME_DEFAULT_SKILL_NAMES,
 ] as const;
 
 export const CINDY_LEARN_SOURCE_DESCRIPTION =

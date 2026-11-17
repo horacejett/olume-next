@@ -12,6 +12,7 @@ import {
   CINDY_BUILT_IN_SKILL_NAMES,
   CINDY_PLUGIN_CREATOR_NAME,
   legacyBuiltInSkillName,
+  OLUME_DEFAULT_SKILL_NAMES,
 } from '../../shared/cindyBuiltInSkills';
 import { withSkillMutation } from '../skillhub/sharedMutationLease';
 import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile';
@@ -30,8 +31,14 @@ const VERSIONS_DIRECTORY = '.versions';
 const ACTIVE_BUNDLE_LINK = '.active';
 const BUILT_IN_SKILL_MUTATION_WAIT_MS = 5_000;
 /** Increment whenever shipped built-in Skill bytes change between releases. */
-export const BUILT_IN_SKILLS_BUNDLE_VERSION = 18;
+export const BUILT_IN_SKILLS_BUNDLE_VERSION = 19;
 const PLUGIN_CREATOR_FIRST_BUNDLE_VERSION = 13;
+const DEFAULT_SKILLS_FIRST_BUNDLE_VERSION = 19;
+const DEFAULT_SKILL_NAMES = new Set<string>(OLUME_DEFAULT_SKILL_NAMES);
+
+function includesDefaultSkill(name: string, bundleVersion: number): boolean {
+  return !DEFAULT_SKILL_NAMES.has(name) || bundleVersion >= DEFAULT_SKILLS_FIRST_BUNDLE_VERSION;
+}
 
 export interface BuiltInSkillDescriptor {
   name: string;
@@ -99,7 +106,7 @@ interface PublishedMaterializationManifest extends MaterializationManifest {
   activeBundle: string;
 }
 
-/** A pre-creator release legitimately contains only the two older Skills. */
+/** 核验上次提交的资源；早期版本只要求当时随包发布的 Skill。 */
 function committedSkillDescriptors(
   descriptors: BuiltInSkillDescriptor[],
   manifest: MaterializationManifest,
@@ -108,9 +115,12 @@ function committedSkillDescriptors(
     const legacy = legacyBuiltInSkillName(descriptor.name);
     const name = Object.hasOwn(manifest.fingerprints, descriptor.name) ? descriptor.name : legacy;
     if (
-      descriptor.name === CINDY_PLUGIN_CREATOR_NAME
-      && manifest.bundleVersion < PLUGIN_CREATOR_FIRST_BUNDLE_VERSION
-      && !Object.hasOwn(manifest.fingerprints, name)
+      !Object.hasOwn(manifest.fingerprints, name)
+      && (
+        !includesDefaultSkill(descriptor.name, manifest.bundleVersion)
+        || (descriptor.name === CINDY_PLUGIN_CREATOR_NAME
+          && manifest.bundleVersion < PLUGIN_CREATOR_FIRST_BUNDLE_VERSION)
+      )
     ) return [];
     if (name === descriptor.name || !Object.hasOwn(manifest.fingerprints, name)) return [descriptor];
     return [renameSkillDescriptor(descriptor, name)];
@@ -1133,13 +1143,14 @@ export async function prepareBuiltInSkills(
       return true;
     }
 
+    const candidateDescriptors = descriptors.filter((skill) => includesDefaultSkill(skill.name, bundleVersion));
     const plans: Array<{
       descriptor: BuiltInSkillDescriptor;
       source: string;
       fingerprint: string;
       installedFingerprint: string | null;
     }> = [];
-    for (const descriptor of descriptors) {
+    for (const descriptor of candidateDescriptors) {
       const source = path.join(options.bundledRoot, descriptor.name);
       try {
         if (!(await fsp.stat(path.join(source, 'SKILL.md')).catch(() => null))?.isFile()) {
@@ -1166,7 +1177,7 @@ export async function prepareBuiltInSkills(
       }
     }
 
-    if (plans.length !== descriptors.length) return true;
+    if (plans.length !== candidateDescriptors.length) return true;
 
     const fingerprints = Object.fromEntries(
       plans.map(({ descriptor, fingerprint }) => [descriptor.name, fingerprint]),
@@ -1210,10 +1221,13 @@ export async function prepareBuiltInSkills(
       // Skill to every managed Agent together.
       await fsp.rename(pending, published);
       publishedDirectory = true;
-      projectionSnapshots = await captureBuiltInProjectionState(stableDescriptors, homeDir);
+      const candidateStableDescriptors = stableDescriptors.filter(
+        (skill) => includesDefaultSkill(skill.name, bundleVersion),
+      );
+      projectionSnapshots = await captureBuiltInProjectionState(candidateStableDescriptors, homeDir);
       const candidateProjection = await projectBuiltInSkillLinksUnlocked(
         options,
-        stableDescriptors,
+        candidateStableDescriptors,
       );
       warnings.push(...candidateProjection.warnings);
       if (!candidateProjection.complete) {
