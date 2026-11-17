@@ -207,7 +207,7 @@ beforeEach(() => {
       scope.assertCurrent();
       return scope;
     },
-    choose: async () => source,
+    choose: async (_sender, action) => (action === 'choose-default' ? path.join(root, '.olume') : source),
     export: async (_sender, sourceRoot, report, check) => {
       if (!exportTarget) return;
       await check();
@@ -394,6 +394,43 @@ describe('旧 Agent 归档事务与持久化恢复', () => {
 });
 
 describe('旧 OLume Chat 导入闭环', () => {
+  it('Given 默认目录和自选副本 When 切换来源 Then 预检读取指定目录并使旧令牌失效', async () => {
+    const defaultSource = path.join(root, '.olume');
+    fs.cpSync(source, defaultSource, { recursive: true });
+    const indexPath = path.join(defaultSource, 'conversations.json');
+    const defaultIndex = fs.readFileSync(indexPath, 'utf8').replace('合成标题不进入报告', '来自旧版默认目录');
+    fs.writeFileSync(indexPath, defaultIndex);
+
+    const chosen = await controller.handle(1, { action: 'choose-default' });
+    ok(chosen);
+    const defaultToken = chosen.token!;
+    const preview = await controller.handle(1, { action: 'scan', token: defaultToken });
+    ok(preview);
+    expect(preview.preview?.chats[0]).toMatchObject({ title: '来自旧版默认目录', eligible: true });
+    expect(count('sessions')).toBe(0);
+
+    const custom = await controller.handle(1, { action: 'choose' });
+    ok(custom);
+    expect(await controller.handle(1, { action: 'scan', token: defaultToken })).toEqual({
+      ok: false,
+      code: 'PREVIEW_EXPIRED',
+    });
+    const customPreview = await controller.handle(1, { action: 'scan', token: custom.token });
+    ok(customPreview);
+    expect(customPreview.preview?.chats[0]).toMatchObject({ title: '合成标题不进入报告', eligible: true });
+    expect(fs.readFileSync(indexPath, 'utf8')).toBe(defaultIndex);
+  });
+
+  it('Given 默认目录不存在 When 直接读取 Then 返回缺失，仍可手动选择', async () => {
+    expect(await controller.handle(1, { action: 'choose-default' })).toEqual({
+      ok: false,
+      code: 'DEFAULT_SOURCE_MISSING',
+    });
+    expect(fs.existsSync(path.join(root, '.olume'))).toBe(false);
+    await chooseScan();
+    expect(count('sessions')).toBe(0);
+  });
+
   it('Given 来源变动使准备中断 When 重新选副本扫描并重试 Then 可导入新快照且旧暂存引用不重复', async () => {
     await chooseScan();
     beforeIngest = async () =>
@@ -628,6 +665,10 @@ describe('旧 OLume Chat 导入闭环', () => {
       code: 'PREVIEW_EXPIRED',
     });
     expect(await controller.handle(1, { action: 'choose', sourcePath: source })).toEqual({
+      ok: false,
+      code: 'INVALID_REQUEST',
+    });
+    expect(await controller.handle(1, { action: 'choose-default', sourcePath: source })).toEqual({
       ok: false,
       code: 'INVALID_REQUEST',
     });

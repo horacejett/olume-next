@@ -247,7 +247,12 @@ const api: LegacyOlumeImportApi = {
         return { ok: true, providerDrafts: [{ ...provider, state: 'undone' }] };
       case 'list':
         return { ok: true, receipts: [] };
+      case 'choose-default':
+        ctx.data.sourceAction = input.action;
+        if (ctx.case === 'missing-default-source') return { ok: false, code: 'DEFAULT_SOURCE_MISSING' };
+        return { ok: true, token: 'fixture-token' };
       case 'choose':
+        ctx.data.sourceAction = input.action;
         return { ok: true, token: 'fixture-token' };
       case 'scan':
         if (ctx.case === 'cancel')

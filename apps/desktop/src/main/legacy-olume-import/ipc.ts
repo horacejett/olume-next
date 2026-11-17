@@ -131,8 +131,10 @@ const controller = new LegacyImportController({
     if (ready.scheduler !== getSchedulerIfInitialized()) throw new ImportFailure('TARGET_UNAVAILABLE');
     return ready;
   },
-  choose: async (sender) => {
-    const result = await dialog.showOpenDialog(parent(sender), { properties: ['openDirectory'] });
+  choose: async (sender, action) => {
+    const window = parent(sender);
+    if (action === 'choose-default') return path.join(app.getPath('home'), '.olume');
+    const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] });
     parent(sender);
     return result.canceled ? undefined : result.filePaths[0];
   },

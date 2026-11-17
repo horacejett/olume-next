@@ -33,7 +33,9 @@ export default {
     'settings-entry': {
       about: 'Reach the legacy importer from the existing import settings selector',
     },
-    default: { about: 'Read-only copy selection and import receipt' },
+    default: { about: 'Manual read-only folder selection and import receipt' },
+    'default-source': { about: 'Direct default-folder preflight in a narrow view', viewport: { width: 360, height: 960 } },
+    'missing-default-source': { about: 'Missing default folder followed by manual selection' },
     'legacy-import-flow': { about: 'Changed-file acceptance for the new import UI' },
     narrow: { about: 'Narrow settings drawer', viewport: { width: 360, height: 960 } },
     'source-changed': { about: 'Source change requires rescan' },
@@ -43,7 +45,26 @@ export default {
     const t = (key) => ui.t(`legacyOlumeImport:${key}`);
     if (ui.case === 'settings-entry')
       await page.getByRole('button', { name: await t('title'), exact: true }).click();
+    if (['default-source', 'missing-default-source'].includes(ui.case)) {
+      await page.getByRole('button', { name: await t('readDefault'), exact: true }).click();
+      assert.equal(await page.evaluate(() => window.__uiPage.ctx.data.sourceAction), 'choose-default');
+      if (ui.case === 'default-source') {
+        await page.getByRole('heading', { name: await t('results'), exact: true }).waitFor();
+        assert.equal(await page.getByRole('button', { name: await t('choose'), exact: true }).isEnabled(), true);
+        await ui.capture('default-source');
+        return;
+      }
+      await page.getByRole('alert').getByText(await t('issues.defaultMissing'), { exact: true }).waitFor();
+      await ui.capture('missing-default-source');
+    }
     await page.getByRole('button', { name: await t('choose'), exact: true }).click();
+    if (ui.case === 'missing-default-source') {
+      await page.getByRole('heading', { name: await t('results'), exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => window.__uiPage.ctx.data.sourceAction), 'choose');
+      assert.equal(await page.getByRole('alert').count(), 0);
+      await ui.capture('manual-source');
+      return;
+    }
     if (ui.case.startsWith('legacy-agent')) {
       const sourceRequests = [];
       page.on('request', (request) => {

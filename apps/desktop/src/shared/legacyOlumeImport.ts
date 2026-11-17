@@ -214,6 +214,7 @@ export type LegacyImportRequest =
   | { action: 'rename-provider'; id: string; revision: string; name: string }
   | { action: 'open-provider'; id: string; revision: string }
   | { action: 'choose' }
+  | { action: 'choose-default' }
   | { action: 'scan'; token: string }
   | { action: 'cancel'; token: string }
   | { action: 'export'; token: string }
@@ -226,6 +227,7 @@ export type LegacyImportError =
   | 'INVALID_REQUEST'
   | 'OWNER_CHANGED'
   | 'PREVIEW_EXPIRED'
+  | 'DEFAULT_SOURCE_MISSING'
   | 'SOURCE_TARGET_OVERLAP'
   | 'BUSY'
   | 'TARGET_CHANGED'

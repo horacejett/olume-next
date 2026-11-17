@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 0.0.67 · 旧版数据默认目录（候选）
+
+- Desktop 0.0.50 可从旧版默认目录直接预检 Chat、Agent 历史、模型与绘画配置、定时任务。原生选择器可切换到备份或其他旧数据目录。 [使用与验证](docs/olume/LEGACY-MODEL-AND-DRAWING-MIGRATION.md)
+
 ## 0.0.66 · 办公默认 Skill（2026-11-17，候选）
 
 - Desktop 0.0.49 随包加入 Apache-2.0 版本的 `docx`、`pdf`、`pptx` 和 `xlsx`。同次升级保留已有受管技能并加入四项。 [来源与复验](docs/olume/iterations/legacy-default-skills-2026-11-17.md#wordpdfpowerpointexcel-随包复用)

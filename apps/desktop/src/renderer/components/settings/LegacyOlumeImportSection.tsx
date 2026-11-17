@@ -20,6 +20,7 @@ import {
 } from './settingsRowClasses';
 
 function issueKey(code: LegacyImportError | undefined): string {
+  if (code === 'DEFAULT_SOURCE_MISSING') return 'defaultMissing';
   if (code === 'SOURCE_TARGET_OVERLAP') return 'overlap';
   if (code === 'SOURCE_CHANGED') return 'changed';
   if (code === 'CANCELLED') return 'cancelled';
@@ -82,7 +83,8 @@ export function LegacyOlumeImportSection({
     try {
       let reply = await api.request(request);
       if (!alive.current) return;
-      if (reply.ok && request.action === 'choose' && reply.token) {
+      const choosingSource = request.action === 'choose' || request.action === 'choose-default';
+      if (choosingSource && reply.ok && reply.token) {
         setToken(reply.token);
         tokenRef.current = reply.token;
         setPreview(undefined);
@@ -128,17 +130,22 @@ export function LegacyOlumeImportSection({
       </div>
       <div className={SETTINGS_CARD_CLASS}>
         <div className={`${SETTINGS_ROW_CLASS} flex-wrap`}>
-          <div className="min-w-0 flex-1 space-y-1">
-            <p className="text-13 font-medium">{t('copyTitle')}</p>
-            <p className={SETTINGS_ROW_HINT_CLASS}>{t('copyHint')}</p>
+          <div className="min-w-0 flex-[1_1_14rem] space-y-1">
+            <p className="text-13 font-medium">{t('folderTitle')}</p>
+            <p className={SETTINGS_ROW_HINT_CLASS}>{t('folderHint')}</p>
           </div>
-          <Button
-            variant={token ? 'secondary' : 'cta'}
-            disabled={busy}
-            onClick={() => void run({ action: 'choose' })}
-          >
-            {t('choose')}
-          </Button>
+          <div className="flex min-w-0 flex-wrap gap-2">
+            <Button
+              variant={token ? 'secondary' : 'cta'}
+              disabled={busy}
+              onClick={() => void run({ action: 'choose-default' })}
+            >
+              {t('readDefault')}
+            </Button>
+            <Button variant="secondary" disabled={busy} onClick={() => void run({ action: 'choose' })}>
+              {t('choose')}
+            </Button>
+          </div>
         </div>
         {token && (
           <div className="flex flex-wrap gap-2 px-4 pb-4">

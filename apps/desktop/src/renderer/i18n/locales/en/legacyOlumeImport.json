@@ -24,9 +24,10 @@
   },
   "title": "Import old OLume data",
   "description": "Import supported Chat and Agent history with verified attachments as read-only tasks, or save configuration drafts. The old OLume can keep running.",
-  "copyTitle": "Choose a copy of your old data",
-  "copyHint": "Copy the old OLume data folder first, then select that copy. Changes detected after scanning require a new scan. Source files are never moved or repaired.",
-  "choose": "Choose copy",
+  "folderTitle": "Data source",
+  "folderHint": "Read data from the previous version on this computer or choose a backup folder. Select what to import after scanning.",
+  "readDefault": "Read old data",
+  "choose": "Choose another folder",
   "rescan": "Scan again",
   "export": "Export report",
   "cancel": "Cancel",
@@ -56,7 +57,8 @@
     "modified": "Target changed"
   },
   "issues": {
-    "changed": "The source changed. Create a fresh copy and scan again. Nothing in the old installation was modified.",
+    "changed": "The old data changed. Scan again before importing.",
+    "defaultMissing": "The default folder for old data was not found. You can choose another folder.",
     "cancelled": "Cancelled. Completed imports remain in Import records.",
     "expired": "The selection expired or the data owner changed. Choose the copy again.",
     "targetChanged": "The target was changed. Import and undo stopped to preserve those changes.",

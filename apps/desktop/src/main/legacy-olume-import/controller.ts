@@ -2,7 +2,7 @@ import { importScheduleDraft, listScheduleDrafts, changeScheduleDraft } from './
 import { importProviderDraft, listProviderDrafts, changeProviderDraft } from './provider-drafts.js';
 import { randomUUID } from 'node:crypto';
 import type { LegacyImportReply, LegacyImportRequest } from '../../shared/legacyOlumeImport.js';
-import { record, ReadFailure } from './reader.js';
+import { record, ReadFailure, safeReason } from './reader.js';
 import { prepareSource, type SourcePlan } from './plan.js';
 import { ImportFailure } from './errors.js';
 import { importHistory, listImports, undoImport, type ImportScope } from './jobs.js';
@@ -15,7 +15,7 @@ import {
 export interface LegacyImportHost {
   capture(): ImportScope;
   schedules?(scope: ImportScope): Promise<ScheduleRebuildHost>;
-  choose(sender: number): Promise<string | undefined>;
+  choose(sender: number, action: 'choose' | 'choose-default'): Promise<string | undefined>;
   export(
     sender: number,
     sourceRoot: string,
@@ -66,6 +66,7 @@ function request(value: unknown): LegacyImportRequest {
     'undo-provider': ['id', 'revision'],
     'rename-provider': ['id', 'revision', 'name'],
     choose: [],
+    'choose-default': [],
     scan: ['token'],
     cancel: ['token'],
     export: ['token'],
@@ -130,13 +131,20 @@ export class LegacyImportController {
         scope.assertCurrent();
         return { ok: true, scheduleDrafts: [draft] };
       }
-      if (message.action === 'choose') {
+      if (message.action === 'choose' || message.action === 'choose-default') {
         if (this.selections.get(sender)?.busy) throw new ImportFailure('BUSY');
         const scope = this.host.capture();
-        const root = await this.host.choose(sender);
+        const root = await this.host.choose(sender, message.action);
         scope.assertCurrent();
         if (!root) return { ok: true };
-        scope.assertSourceIsolated(root);
+        try {
+          scope.assertSourceIsolated(root);
+        } catch (error) {
+          if (message.action === 'choose-default' && safeReason(error) === 'MISSING_FILE') {
+            throw new ImportFailure('DEFAULT_SOURCE_MISSING');
+          }
+          throw error;
+        }
         this.release(sender);
         const token = randomUUID();
         this.selections.set(sender, {
@@ -323,7 +331,7 @@ export class LegacyImportController {
         const kind = message.action === 'import-agent' ? 'agents' : 'chats';
         const previous = selected.plan[kind].get(message.key);
         if (!previous) throw new ImportFailure('INVALID_REQUEST');
-        // 重新读副本和附件字节，扫描结果不能作为稍后写入的充分依据。
+        // 重新读来源和附件字节，扫描结果不能作为稍后写入的充分依据。
         const current = await prepareSource(selected.root, selected.controller.signal);
         selected.scope.assertCurrent();
         const plan = current[kind].get(message.key);
