@@ -31,6 +31,20 @@
 
 待验场景为主人明确授权一个私聊或群，把它绑定到例行任务。需验证重复送达、权限撤销、账号切换和桌面离线后的行为。本次证据为源码与平台文档，尚无新增实发结果。
 
+### 指定收件人的实施评估
+
+基线 `556747a548`。BOT「消息平台」可绑定钉钉、企业微信、飞书 / Lark、Telegram 和 Discord，并另有个人微信绑定入口。桌面还保留托管 Telegram、Slack、X 的 Hook 客户端，国内随包配置的三个中继地址均为空。 [BOT 页面](../../apps/desktop/src/renderer/features/bots/BotChannelsPage.tsx) · [国内端点](../../config/endpoint.json)
+
+| 渠道 | 可复用的定向发送与限制 |
+| --- | --- |
+| 钉钉 | 复用主动单聊接口和员工 `userId`，由同一个连接的 `robotCode` 发出。主动发送直接走平台 API，核对 `processQueryKey`、无效员工和限流名单。 [发送适配](../../packages/lizi-im/src/dingtalk/api.ts) · [单聊接口](https://open.dingtalk.com/document/orgapp/chatbots-send-one-on-one-chat-messages-in-batches) |
+| 企业微信 | 复用智能机器人长连接的主动发送。用该连接可用的 `userid`，跳过入站回复帧，验从未互动和已有互动的成员。 [发送适配](../../packages/lizi-im/src/wecom/index.ts) · [官方 SDK](https://github.com/WecomTeam/aibot-node-sdk#sendmessage-详细说明) |
+| 飞书 / Lark | 复用 BOT 主会话的连接归属校验与发消息能力，把只发给绑定主人的选择扩为发送应用可见范围内的已确认联系人，收件人 `open_id` 与应用绑定。 [出站路由](../../apps/desktop/src/main/mcp-integrations/feishuTransportRouting.ts) · [可见范围](https://open.feishu.cn/solutions/detail/ticket?lang=zh-CN) |
+| 自建 Telegram、Discord | Telegram 的 `chat_id` 要求用户先启动同一个机器人的私聊。Discord 复用按用户 ID 建立或取得私聊的适配器，处理平台拒绝。 [Telegram 平台规则](https://core.telegram.org/bots#how-are-bots-different-from-users) · [Discord 发送适配](../../packages/lizi-im/src/discord/outbound.ts) |
+| 个人微信 | 可指定已有会话上下文的联系人。主动发信需要当前绑定代次的 `contextToken`，显式指定收件人时禁止回退到最近联系人。 [个人微信发送](../../apps/desktop/src/main/im/wechat/WechatIM.ts) · [现有工具选人](../../packages/lizi-mcps/src/providers.ts) |
+
+建议第一批钉钉和企业微信做桌面指定单人和纯文本。联系人按账号、BOT 连接与组织隔离，允许手动绑定平台 ID 和常用显示名，歧义时让用户选人。发信工具与界面共用主进程投递接口，沿用已有授权流程，发送前再校验连接归属、代次和收件人。同一个发送请求在 OLUME 端去重，区分平台已受理、拒绝和结果未知，未知时不盲目重发。后续复用同一入口补其他自建连接、指定群和例行任务。托管渠道另查服务契约与部署。当前结论来自源码与公开平台文档，未做生产发信。
+
 ## 技能内容
 
 固定上游清单有 34 个 `SKILL.md`，其中 30 个随十套内置伙伴 0.5.2 提供。OLUME 原 0.5.1 已有这些同名技能，升级时一并核对随包资源、执行权限和依赖。其余 4 个属于系统目录，现有技能作者、插件作者和学习三个系统技能，应逐项比对新依赖；新增主题制作依赖完整的主题 V2。技能包带来源、固定 commit、许可证、运行时依赖、测试证据和审核结果进入首批目录。资料页显示、可下载和开放授权分别核验；付费或未授权市场内容留在原来源。
