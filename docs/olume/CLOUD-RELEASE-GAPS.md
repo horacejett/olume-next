@@ -29,9 +29,11 @@
 - 企业微信和钉钉的适配层可向已知目标主动发送。首次私聊用来确定主人，旧连接接管可以沿用已绑定身份。底层能力尚无通用的 BOT 选人、选群及定时投递入口。 [企业微信发送](../../packages/lizi-im/src/wecom/index.ts) · [钉钉发送](../../packages/lizi-im/src/dingtalk/api.ts)
 - Telegram 私聊初次启动受平台约束，现有即时发送工具仅使用当前 Telegram 轮次目标。Discord 已能向配置的主人尝试发送连接通知，通用任务投递仍待补齐。 [Telegram 平台规则](https://core.telegram.org/bots#how-are-bots-different-from-users) · [Telegram 工具](../../apps/desktop/src/main/mcp-integrations/telegramBotMcpServer.ts) · [Discord 连接通知](../../packages/lizi-im/src/discord/index.ts)
 
-待验场景为主人明确授权一个私聊或群，把它绑定到例行任务。需验证重复送达、权限撤销、账号切换和桌面离线后的行为。本次证据为源码与平台文档，尚无新增实发结果。
+待验场景为主人通过选定连接接收主动私聊，见下方已确认的投递规则。需验证重复送达、权限撤销、账号切换、桌面离线及现有私聊和群聊回执。当前证据为源码与平台文档，尚无新增实发结果。
 
-### 指定收件人的实施评估
+### 指定收件人的前期评估
+
+下表保留各平台发送能力的核对结果。任意指定收件人或群是前期评估范围，当前开发范围以本节末尾已确认的投递规则为准。
 
 基线 `556747a548`。BOT「消息平台」可绑定钉钉、企业微信、飞书 / Lark、Telegram 和 Discord，并另有个人微信绑定入口。桌面还保留托管 Telegram、Slack、X 的 Hook 客户端，国内随包配置的三个中继地址均为空。 [BOT 页面](../../apps/desktop/src/renderer/features/bots/BotChannelsPage.tsx) · [国内端点](../../config/endpoint.json)
 
@@ -49,11 +51,11 @@
 
 客户端 `80f45530b6` 的 OLUME 群创建和消息写入走自身 Chat Server，兼容本机历史群。钉钉回调按机器人 AppKey 和 `conversationId` 进入该 BOT 的独立渠道会话，终稿回原钉钉群。群消息在绑好主人之后才接收，常规唤起要求 `@` 机器人。代码未提供 OLUME 群 ID 与钉钉群 ID 的映射、群成员同步或双向消息转发。同一个 BOT 可以各自在两边工作，聊天上下文由各自的会话维护。 [OLUME 群发送](../../apps/desktop/src/main/maker-ipc/chatServer.ts) · [钉钉回调](../../packages/lizi-im/src/dingtalk/index.ts) · [渠道专线路由](../../apps/desktop/src/main/im/shared/imBotBindingRoute.ts)
 
-### 连接模式提案
+### 已确认的主动通知投递规则
 
-维护者提出开放与专属两种模式，待实施。模式按每条 BOT 消息平台连接配置。开放模式把平台允许送达的消息按用户、群或话题分流，回复回来源会话，外部用户会话不借用主人的历史与授权。钉钉与企微当前均有首个私聊绑定主人的处理，默认不能直接当成开放模式。 [钉钉入站](../../packages/lizi-im/src/dingtalk/index.ts) · [企微入站](../../packages/lizi-im/src/wecom/index.ts) · [BOT 会话路由](../../apps/desktop/src/main/im/shared/turnRunner.ts)
-
-专属模式由连接管理员预先指定该平台用户 ID，私聊输入和通过此连接发出的主动通知都只面向该用户。群消息默认不触发，不把其他用户的消息转给主人。只有明确发送指令或已配置的例行任务触发主动投递。Telegram、Discord 已支持预填主人 ID；钉钉、企微的接管流程已有预设能力，可在新建连接时复用，启用后不再由首个发件人认领。平台可达条件仍逐项验收。既有连接保持原入站规则，只有显式切换才启用新模式。 [配置类型](../../apps/desktop/src/shared/botImConnection.ts) · [预设主人入口](../../apps/desktop/src/main/im/shared/botImConnectionRuntime.ts)
+- 独立的主动通知使用该条 BOT 消息平台连接已绑定的用户 ID，固定发往该用户的私聊。桌面明确要求发通知和预先配置的例行任务通知都走这条规则。使用哪条连接由发送指令或任务配置确定。缺少绑定、解绑或平台拒绝时，返回实际状态，禁止回退到最近联系人、群或其他账号。
+- 私聊、群聊及群内任务回执继续跟随入站来源和各平台原有规则，包含晚到的终稿和执行结果。钉钉群里符合触发条件的 `@` 仍在该群会话处理并回原群。主人绑定只为独立主动通知确定收件人，既有入站权限、群会话和任务关联按原语义处理。
+- 当前范围是复用既有连接实现固定收件人通知。存量绑定直接作为收件人；各平台若支持配置时预填 ID，可作为绑定入口。前期开放／专属双模式和任意收件人评估保留为历史，未纳入本次范围。本条为已确认的产品规则，待实现与实发验收。 [连接配置](../../apps/desktop/src/shared/botImConnection.ts) · [预设主人入口](../../apps/desktop/src/main/im/shared/botImConnectionRuntime.ts)
 
 ## 技能内容
 
