@@ -16,3 +16,8 @@ the Skill files, but cannot run the workflow without that host capability.
 OLUME materializes these resources into its user-data directory at startup. User-authored Skills live separately.
 
 OLUME also bundles `prompt-clarifier` from the previous OLume release and the pinned MIT version of `guizang-ppt-skill`. See each Skill's LICENSE and NOTICE for source and redistribution details.
+
+OLUME bundles Anthropic's `docx`, `pdf`, `pptx`, and `xlsx` Skills from the Apache-2.0 snapshot at
+[`e4bb5d960d87126ff3b3a8af1a104b7db67560ba`](https://github.com/anthropics/skills/tree/e4bb5d960d87126ff3b3a8af1a104b7db67560ba).
+Each directory includes the original `LICENSE.txt` and a `NOTICE` identifying the OLUME changes.
+The runtime provides external dependencies for the selected document workflow.

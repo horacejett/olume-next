@@ -7,11 +7,14 @@ export const OLUME_DEFAULT_SKILL_NAMES = [
   'guizang-ppt-skill',
 ] as const;
 
+export const OLUME_OFFICE_SKILL_NAMES = ['docx', 'pdf', 'pptx', 'xlsx'] as const;
+
 export const CINDY_BUILT_IN_SKILL_NAMES = [
   CINDY_SKILL_CREATOR_NAME,
   CINDY_LEARN_NAME,
   CINDY_PLUGIN_CREATOR_NAME,
   ...OLUME_DEFAULT_SKILL_NAMES,
+  ...OLUME_OFFICE_SKILL_NAMES,
 ] as const;
 
 export const CINDY_LEARN_SOURCE_DESCRIPTION =

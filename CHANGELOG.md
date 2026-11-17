@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 0.0.66 · 办公默认 Skill（2026-11-17，候选）
+
+- Desktop 0.0.49 随包加入 Apache-2.0 版本的 `docx`、`pdf`、`pptx` 和 `xlsx`。同次升级保留已有受管技能并加入四项。 [来源与复验](docs/olume/iterations/legacy-default-skills-2026-11-17.md#wordpdfpowerpointexcel-随包复用)
+
 ## 0.0.65 · 默认 Skill（2026-11-17，候选）
 
 - Desktop 0.0.48 随包加入「任务澄清」和「网页演示文稿」，已有配置通过系统 Skill 包升级获得。两个 1.0.1 包也已在正式 SkillHub 上架。 [旧版 Skill 与验证](docs/olume/iterations/legacy-default-skills-2026-11-17.md)

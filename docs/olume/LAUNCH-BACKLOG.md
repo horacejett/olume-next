@@ -1,6 +1,6 @@
 # 下一代 OLUME 上线开发清单
 
-**未完成续做顺序**。H5 发布资源恢复与 BOT 实时订阅、双账号/双设备、v137 BOT 全量档案、云端点与协议品牌、正式安装包及联网验收。旧版 Skill 按单独清单继续处理，其余 15 项保留证据与下一步。 [云与品牌](iterations/cloud-brand-acceptance-v137.md) · [Skill 清单](iterations/legacy-default-skills-2026-11-17.md)
+**未完成续做顺序**。H5 发布资源恢复与 BOT 实时订阅、双账号/双设备、v137 BOT 全量档案、云端点与协议品牌、正式安装包及联网验收。旧版 Skill 按单独清单继续处理，办公四项已切换到 Apache-2.0 来源随包，其余 11 项保留证据与下一步。 [云与品牌](iterations/cloud-brand-acceptance-v137.md) · [Skill 清单](iterations/legacy-default-skills-2026-11-17.md)
 
 **v137 复核**。以 [端到端核验矩阵](iterations/cloud-brand-acceptance-v137.md) 作为当前云与品牌发布证据，优先验收双设备 BOT 同步、H5 实时订阅及升级后旧标签。
 

@@ -1,5 +1,7 @@
 # OLUME 项目状态与接续
 
+**2026-11-17 四项办公 Skill 随包**。Desktop 0.0.49 引入官方 Apache-2.0 的 Word、PDF、PowerPoint、Excel 默认技能，核验旧配置升级、四类文档脚本和许可证。 [来源与验收](iterations/legacy-default-skills-2026-11-17.md#wordpdfpowerpointexcel-随包复用)
+
 **2026-11-17 旧版默认 Skill**。任务澄清和网页演示文稿已上架正式 SkillHub，新桌面候选随包。此前未完成的云、H5 和品牌验收已接续记入上线队列。 [验收与逐项取舍](iterations/legacy-default-skills-2026-11-17.md)
 
 **云与客户端 v137 复核**。按桌面、云、H5 三端确认已完成与缺项，修复 BOT 档案注册隔离和服务端上限，同批处理运行时与实际构建品牌。候选未切线上，不能以云目录响应等同完整同步。 [验收矩阵](iterations/cloud-brand-acceptance-v137.md)

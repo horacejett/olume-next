@@ -13,6 +13,7 @@ import {
   CINDY_PLUGIN_CREATOR_NAME,
   legacyBuiltInSkillName,
   OLUME_DEFAULT_SKILL_NAMES,
+  OLUME_OFFICE_SKILL_NAMES,
 } from '../../shared/cindyBuiltInSkills';
 import { withSkillMutation } from '../skillhub/sharedMutationLease';
 import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile';
@@ -31,13 +32,15 @@ const VERSIONS_DIRECTORY = '.versions';
 const ACTIVE_BUNDLE_LINK = '.active';
 const BUILT_IN_SKILL_MUTATION_WAIT_MS = 5_000;
 /** Increment whenever shipped built-in Skill bytes change between releases. */
-export const BUILT_IN_SKILLS_BUNDLE_VERSION = 19;
+export const BUILT_IN_SKILLS_BUNDLE_VERSION = 20;
 const PLUGIN_CREATOR_FIRST_BUNDLE_VERSION = 13;
-const DEFAULT_SKILLS_FIRST_BUNDLE_VERSION = 19;
-const DEFAULT_SKILL_NAMES = new Set<string>(OLUME_DEFAULT_SKILL_NAMES);
+const FIRST_DEFAULT_SKILL_BUNDLE_VERSION = new Map<string, number>([
+  ...OLUME_DEFAULT_SKILL_NAMES.map((name) => [name, 19] as const),
+  ...OLUME_OFFICE_SKILL_NAMES.map((name) => [name, 20] as const),
+]);
 
 function includesDefaultSkill(name: string, bundleVersion: number): boolean {
-  return !DEFAULT_SKILL_NAMES.has(name) || bundleVersion >= DEFAULT_SKILLS_FIRST_BUNDLE_VERSION;
+  return bundleVersion >= (FIRST_DEFAULT_SKILL_BUNDLE_VERSION.get(name) ?? 0);
 }
 
 export interface BuiltInSkillDescriptor {

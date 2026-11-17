@@ -65,3 +65,9 @@ packages/device-link/src/filePeerRuntimeSource.ts text eol=lf
 apps/desktop/resources/system-skills/prompt-clarifier/** -text
 apps/desktop/resources/system-skills/guizang-ppt-skill/** -text
 apps/desktop/resources/system-skills/guizang-ppt-skill/assets/licenses/tslib.txt whitespace=cr-at-eol
+
+# Preserve pinned Office Skill sources and executable scripts as shipped.
+apps/desktop/resources/system-skills/docx/** -text whitespace=-blank-at-eol,cr-at-eol
+apps/desktop/resources/system-skills/pdf/** -text whitespace=-blank-at-eol,cr-at-eol
+apps/desktop/resources/system-skills/pptx/** -text whitespace=-blank-at-eol,cr-at-eol
+apps/desktop/resources/system-skills/xlsx/** -text whitespace=-blank-at-eol,cr-at-eol

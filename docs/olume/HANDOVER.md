@@ -38,7 +38,9 @@
 
 **2026-11-17 移交未完成项**。正式版任务依次为 H5 旧标签跨版本资源恢复与实时 BOT 订阅、真实双设备和双账号复验、v137 BOT 大档案/模型偏好/技能附件/项目迁移、其余云端点、品牌协议与公开发行验收。上一批桌面 0.0.47、云 0.1.43、H5 0.1.17 仍按对应发布记录处理；需要先云后桌面。 [完整矩阵](iterations/cloud-brand-acceptance-v137.md)
 
-**2026-11-17 旧版 Skill**。复核旧版 17 项默认 Skill，任务澄清与网页演示文稿 1.0.1 已在正式 SkillHub 上架。桌面 0.0.48 候选内置同一来源文件，由系统 Skill 包 19 管理升级。其余 15 项及阻塞条件逐项记在同一清单。 [旧版 Skill 迁移](iterations/legacy-default-skills-2026-11-17.md)
+**2026-11-17 旧版 Skill**。复核旧版 17 项默认 Skill，任务澄清与网页演示文稿 1.0.1 已在正式 SkillHub 上架。桌面 0.0.48 候选内置同一来源文件，由系统 Skill 包 19 管理升级。其余项目和阻塞条件逐项记在同一清单。 [旧版 Skill 迁移](iterations/legacy-default-skills-2026-11-17.md)
+
+**2026-11-17 办公 Skill 随包**。Desktop 0.0.49 来源为 Anthropic 固定 Apache-2.0 快照。Word、PDF、PowerPoint、Excel 四项接入受管 Skill 包 20，验证版本 18 和 19 升级及四条合成文档链。其余 11 项沿原清单继续核对，正式安装包待发布。 [来源与复验](iterations/legacy-default-skills-2026-11-17.md#wordpdfpowerpointexcel-随包复用)
 
 ## 2. 目录、分支、版本与证据位置
 

@@ -1,0 +1,6 @@
+xlsx Agent Skill by Anthropic, PBC
+
+Upstream: https://github.com/anthropics/skills/tree/e4bb5d960d87126ff3b3a8af1a104b7db67560ba/skills/xlsx
+Licensed under Apache License 2.0. See LICENSE.txt.
+
+Modified by OLUME: SKILL.md documents dependency availability in the local OLUME workspace and identifies the license. The upstream scripts, reference materials, and embedded schema files are preserved.
