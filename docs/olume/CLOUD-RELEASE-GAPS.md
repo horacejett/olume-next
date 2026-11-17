@@ -45,6 +45,10 @@
 
 建议第一批钉钉和企业微信做桌面指定单人和纯文本。联系人按账号、BOT 连接与组织隔离，允许手动绑定平台 ID 和常用显示名，歧义时让用户选人。发信工具与界面共用主进程投递接口，沿用已有授权流程，发送前再校验连接归属、代次和收件人。同一个发送请求在 OLUME 端去重，区分平台已受理、拒绝和结果未知，未知时不盲目重发。后续复用同一入口补其他自建连接、指定群和例行任务。托管渠道另查服务契约与部署。当前结论来自源码与公开平台文档，未做生产发信。
 
+### OLUME 群聊与钉钉群聊的边界
+
+客户端 `80f45530b6` 的 OLUME 群创建和消息写入走自身 Chat Server，兼容本机历史群。钉钉回调按机器人 AppKey 和 `conversationId` 进入该 BOT 的独立渠道会话，终稿回原钉钉群。群消息在绑好主人之后才接收，常规唤起要求 `@` 机器人。代码未提供 OLUME 群 ID 与钉钉群 ID 的映射、群成员同步或双向消息转发。同一个 BOT 可以各自在两边工作，聊天上下文由各自的会话维护。 [OLUME 群发送](../../apps/desktop/src/main/maker-ipc/chatServer.ts) · [钉钉回调](../../packages/lizi-im/src/dingtalk/index.ts) · [渠道专线路由](../../apps/desktop/src/main/im/shared/imBotBindingRoute.ts)
+
 ### 连接模式提案
 
 维护者提出开放与专属两种模式，待实施。模式按每条 BOT 消息平台连接配置。开放模式把平台允许送达的消息按用户、群或话题分流，回复回来源会话，外部用户会话不借用主人的历史与授权。钉钉与企微当前均有首个私聊绑定主人的处理，默认不能直接当成开放模式。 [钉钉入站](../../packages/lizi-im/src/dingtalk/index.ts) · [企微入站](../../packages/lizi-im/src/wecom/index.ts) · [BOT 会话路由](../../apps/desktop/src/main/im/shared/turnRunner.ts)
