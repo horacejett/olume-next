@@ -21,6 +21,16 @@
 
 定位上游新增端点时，以固定 Tag 的 JSON 和对应源码为准。`agentNetApiBaseUrl`、`webhookApiBaseUrl`、`feishuHookWsUrl`、`shareBaseUrl` 在 v0.1.136 已出现在随包清单；国内候选没有这些配置。它们各自进入接续清单，须验证具体入口、授权及失败行为，不能用已有群聊或飞书 Bot 代替验收。
 
+## BOT 消息平台主动推送
+
+2026-11-17 复核客户端 `69c38bc9eb`。BOT「消息平台」的常规对话由平台入站触发，按机器人、发送人和会话话题关联本轮，回复回原对话。连接配置未提供通用的主动投递目的地。一次入站产生的会话授权不能延用到其他轮次或当成默认收件人。 [收发入口](../../apps/desktop/src/main/im/shared/messageHandler.ts) · [连接类型](../../apps/desktop/src/shared/botImConnection.ts)
+
+- 飞书 / Lark 已有 BOT 主任务显式发消息、发文件给该应用已绑定的主人。定时任务另有个人飞书通知和已配置的企业微信群 Webhook，后者独立于 BOT「消息平台」的智能机器人连接。 [飞书 BOT 路由](../../apps/desktop/src/main/mcp-integrations/feishuTransportRouting.ts) · [定时通知](../../apps/desktop/src/main/scheduler-host/notifier.ts)
+- 企业微信和钉钉的适配层可向已知目标主动发送。首次私聊用来确定主人，旧连接接管可以沿用已绑定身份。底层能力尚无通用的 BOT 选人、选群及定时投递入口。 [企业微信发送](../../packages/lizi-im/src/wecom/index.ts) · [钉钉发送](../../packages/lizi-im/src/dingtalk/api.ts)
+- Telegram 私聊初次启动受平台约束，现有即时发送工具仅使用当前 Telegram 轮次目标。Discord 已能向配置的主人尝试发送连接通知，通用任务投递仍待补齐。 [Telegram 平台规则](https://core.telegram.org/bots#how-are-bots-different-from-users) · [Telegram 工具](../../apps/desktop/src/main/mcp-integrations/telegramBotMcpServer.ts) · [Discord 连接通知](../../packages/lizi-im/src/discord/index.ts)
+
+待验场景为主人明确授权一个私聊或群，把它绑定到例行任务。需验证重复送达、权限撤销、账号切换和桌面离线后的行为。本次证据为源码与平台文档，尚无新增实发结果。
+
 ## 技能内容
 
 固定上游清单有 34 个 `SKILL.md`，其中 30 个随十套内置伙伴 0.5.2 提供。OLUME 原 0.5.1 已有这些同名技能，升级时一并核对随包资源、执行权限和依赖。其余 4 个属于系统目录，现有技能作者、插件作者和学习三个系统技能，应逐项比对新依赖；新增主题制作依赖完整的主题 V2。技能包带来源、固定 commit、许可证、运行时依赖、测试证据和审核结果进入首批目录。资料页显示、可下载和开放授权分别核验；付费或未授权市场内容留在原来源。

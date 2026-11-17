@@ -42,6 +42,8 @@
 
 **2026-11-17 办公 Skill 随包**。Desktop 0.0.49 来源为 Anthropic 固定 Apache-2.0 快照。Word、PDF、PowerPoint、Excel 四项接入受管 Skill 包 20，验证版本 18 和 19 升级及四条合成文档链。其余 11 项沿原清单继续核对，正式安装包待发布。 [来源与复验](iterations/legacy-default-skills-2026-11-17.md#wordpdfpowerpointexcel-随包复用)
 
+**BOT 消息平台主动推送**。常规对话按本次入站回原会话。飞书主人私聊和定时通知已有专项路径，企业微信、钉钉等已有发送适配，但五个平台尚未统一提供 BOT 主动投递目的地和例行任务绑定。 [源码入口与待验场景](CLOUD-RELEASE-GAPS.md#bot-消息平台主动推送)
+
 ## 2. 目录、分支、版本与证据位置
 
 | 用途 | 位置与边界 |
