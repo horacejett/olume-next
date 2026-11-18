@@ -1,6 +1,6 @@
 # 下一代 OLUME：统一工作原则与开发交接
 
-更新时间：2026-11-16（北京时间）。适用对象：接手本项目的任何 Agent、模型或开发者。
+更新时间：2026-11-18（北京时间）。适用对象：接手本项目的任何 Agent、模型或开发者。
 
 这是维护者要求的**统一交接正本**：集中维护目标、有效要求、当前成果、问题、依赖与下一动作。每次有开发进展、用户决定、失败或部署变化，都更新本文对应条目；不能只在聊天中说明，也不能只往文件顶部追加历史快照。详细实现和测试证据仍保存在各专项报告，本文链接过去，不复制多套完整台账。
 
@@ -12,9 +12,9 @@
 
 1. 当前交付目标为可正式发布的下一代 OLUME，包含桌面、自有云及手机 H5。沿用成熟能力和正式上游可复用实现，保留 OLUME 品牌、旧版重要功能与安全迁移路线。私有试用证据服务于正式验收。 [正式发布验收](FORMAL-RELEASE-ACCEPTANCE.md)
 2. **旧版仍服务真实用户。** 默认工作区 `OLume开发` 是旧仓，只读参照。所有命令显式指定新客户端、云服务或专项工作树。
-3. **Desktop 0.0.44**（`dc260e34c35`）国内 macOS arm64 App ZIP 和 DMG 均已签名、公证、装订。ZIP 解包票据、Gatekeeper 及独立配置启动通过；DMG 票据、Gatekeeper、镜像校验和只读挂载通过。DMG Apple 提交编号 `0b3a0c19-cf6f-4f60-b9fd-b50c08e458c6`。 [打包记录](iterations/desktop-cn-package-2026-11-15.md#国内-0044-app-与-dmg-公证2026-11-16)
+3. **Desktop 0.0.50**（`6d0f4c7fb744`）国内 macOS Apple 芯片 DMG 已重打。App 和 DMG 均通过签名、Apple 公证、票据装订及 Gatekeeper。DMG 公证号为 `b2391acf-f920-486f-889c-55224f25f4ab`，只读挂载复核两个旧版导入入口和四项办公 Skill。首次安装启动待验证。 [打包及产物位置](iterations/desktop-cn-package-2026-11-15.md#国内-0050-dmg-签名与公证)
 
-   安装窗口外观修订 `0.0.44-arm64-r2` 复用同一签名 App。Finder 布局、公证、装订与 Gatekeeper 均通过。 [外观修订记录](iterations/desktop-cn-package-2026-11-15.md#0044-dmg-外观修订)
+   历史版本 `0.0.44-arm64-r2` 修订的等比例字标与 Finder 安装布局已在 0.0.50 的实际镜像中复核。 [外观修订记录](iterations/desktop-cn-package-2026-11-15.md#0044-dmg-外观修订)
 
 4. `c.olume.cn` 已部署 **云 0.1.42 `54db85f6`**。官方聊天模型随对应 New API 授权刷新，专用国际账号公网获得 14 个聊天模型，DeepSeek V4 Flash 流式与 USD 余额通过。切换前后两旧站直接登录与退出均通过。既有独立密码继续用，迁移及仅国内有效凭据的公网成功回退仍待验。云、两个 H5 和 SkillHub 已验证。 [最新云记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud40-dual-gateway-login-2026-11-16.md#官方模型随-new-api-授权刷新)
 5. 国内 H5 0.1.16 从源码修正首页页头、远程连接引导、账号和模型通道，覆盖 12 种语言和 15 个受影响的翻译命名空间。用旧构建复现在线未授权仍显示 Cindy，修正版通过首次连接、离线、在线未授权、设备详情、BOT 会话和设置的手机尺寸 Chromium 回归。去除网页的联调角标与云端预告。独立运行包通过本地账户 HTTPS 联调；公网首页和三个启动脚本与发布产物逐字节一致，匿名会话和 PKCE 跳转复验通过。统计初始化与上报保持禁用。仅切换 `olume-h5-m.service`，回退版本为 0.1.15，旧 `h5.olume.cn` 继续运行 0.1.11。真实 iPhone 复验、桌面远程写入及完整远控待验。 [国内 H5](https://m.olume.cn/) · [移动源码与复验](https://github.com/horacejett/olume-mobile/blob/0ead9a969931b060861ea31c14db265d33e89873/docs/HTTPS-H5-AUTH.md#移动网页的发布回归)

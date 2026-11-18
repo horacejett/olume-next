@@ -1,5 +1,7 @@
 # OLUME 项目状态与接续
 
+**2026-11-18 国内 0.0.50 DMG**。Apple 芯片安装包已重打。App 和 DMG 分别通过 Developer ID 签名、Apple 公证、票据装订和 Gatekeeper。只读挂载复核实际迁移入口与四项办公 Skill，首次安装启动待验证。 [打包与校验记录](iterations/desktop-cn-package-2026-11-15.md#国内-0050-dmg-签名与公证)
+
 **旧版默认目录预检**。Desktop 0.0.50 在旧版导入页可直接读取 `~/.olume`，缺失时可选择其他文件夹。两种来源共用原有预检与确认流程。 [使用与验证](LEGACY-MODEL-AND-DRAWING-MIGRATION.md)
 
 **2026-11-17 四项办公 Skill 随包**。Desktop 0.0.49 引入官方 Apache-2.0 的 Word、PDF、PowerPoint、Excel 默认技能，核验旧配置升级、四类文档脚本和许可证。 [来源与验收](iterations/legacy-default-skills-2026-11-17.md#wordpdfpowerpointexcel-随包复用)

@@ -86,3 +86,12 @@ Apple 权限恢复后以 `9ceb9e996520704bd5e8c5dec6e53c114a337c1b` 构建 `com.
 截图问题来自背景生成器将 274 × 69 字标绘制到固定 180 × 58 pt 框。改为 116 pt 宽、高度按原始尺寸等比例计算，去掉重复的大图标。背景及 Finder 默认布局对齐到 560 × 330 pt，应用和 Applications 的中心为 `(150, 192)`、`(410, 192)`，箭头中心为 `(280, 192)`。
 
 同一 App 先通过深层签名与票据验证，再重新生成 `apps/desktop/release/artifacts/cn/0.0.44/darwin-arm64-r2/olume-next-0.0.44-arm64-r2.dmg`。已挂载核对 PDF 字节、Finder 窗口和图标坐标、Applications 链接及实际显示。桌面 typecheck 和签名流程 13 项测试通过。修订件独立签名和公证，Apple 任务 `06a7fed7-bcba-4e9d-880b-fa492eccf743` 为 `Accepted`。票据装订、Gatekeeper、镜像校验及内层签名通过。最终 531,785,657 字节，SHA-256 `3a388481cff67244d63e1c4fb2496aaa1274d2ea6a58ffe2c70111a6aae05f6b`。
+
+## 国内 0.0.50 DMG 签名与公证
+
+2026-11-18 从 `codex/olume-foundation` 的 `6d0f4c7fb74429279ba92f388d7f32e4ae0abd15` 重打国内 Apple 芯片安装包。App 的标识为 `com.olume.next.cn`，版本为 0.0.50。使用 SDK 26.5 与 Electron 42.11.12。源码不变，构建使用核对过提交的 JOSESwift 3.0.0 缓存与核对过官方 SHA-256 的 Electron 归档。
+
+- 使用既有 Developer ID 依次签名 App 和 DMG。Apple 公证均为 `Accepted`，两份日志均无问题项。App 提交号为 `409a02d8-db76-4ca7-b948-24139780d68c`，DMG 提交号为 `b2391acf-f920-486f-889c-55224f25f4ab`。Apple 日志中的提交 DMG SHA-256 `d361702140d7a39bbf0aa6cce5abcde275e553917dacfd97de8c5160c4a6121b` 与装订前文件一致。
+- 最终 DMG 为 `apps/desktop/release/artifacts/cn/0.0.50/darwin-arm64/olume-next-0.0.50-arm64.dmg`，共 534,479,138 字节。装订后 SHA-256 为 `f24bef4f0b40e789e51d24cc78af82f80230411e94e98bfa9d5dd307dfc2bbfa`，实测与同目录 `build-info.json` 一致。
+- `codesign --verify --strict`、`xcrun stapler validate`、Gatekeeper 和 `hdiutil verify` 均通过。只读挂载后，内层 App 深度签名、票据和 Gatekeeper 均通过。复核 arm64、安装所需的读写执行权限、Applications 链接、等比例字标背景与 Finder 图标坐标。
+- 构建预检校验了 130 条数据库迁移，打包与正式端点 41 项回归通过。读取签名镜像内的实际资源，核对国内随包端点、旧版默认目录与手动选目录两个入口，以及四项办公 Skill 的源码内容、`LICENSE.txt` 和 `NOTICE`。本轮只读挂载验包，首次安装启动与真实旧数据导入待现场验证。产物保存在本机。

@@ -3,6 +3,7 @@
 ## 0.0.67 · 旧版数据默认目录（候选）
 
 - Desktop 0.0.50 可从旧版默认目录直接预检 Chat、Agent 历史、模型与绘画配置、定时任务。原生选择器可切换到备份或其他旧数据目录。 [使用与验证](docs/olume/LEGACY-MODEL-AND-DRAWING-MIGRATION.md)
+- 国内 Apple 芯片 DMG 已重打并通过 Developer ID 签名、Apple 公证与 Gatekeeper。 [打包与校验记录](docs/olume/iterations/desktop-cn-package-2026-11-15.md#国内-0050-dmg-签名与公证)
 
 ## 0.0.66 · 办公默认 Skill（2026-11-17，候选）
 
