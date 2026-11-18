@@ -1,5 +1,7 @@
 # OLUME 项目状态与接续
 
+**2026-11-18 移动网页远程 BOT 会话**。线上 0.1.16 的同构建已复现触摸不能滚动。H5 0.1.18 候选恢复上下滑动与历史阅读位置，手机尺寸 Chromium 回归能翻到已加载记录的顶部。候选已入库，公网与 iPhone Safari 真机待复验。 [移动源码与验收](https://github.com/horacejett/olume-mobile/blob/998fe4e4388c33c4193ef4347a54705cb74cb8aa/docs/HTTPS-H5-AUTH.md#远程-bot-会话滚动)
+
 **2026-11-18 国内 0.0.50 DMG**。Apple 芯片安装包已重打。App 和 DMG 分别通过 Developer ID 签名、Apple 公证、票据装订和 Gatekeeper。只读挂载复核实际迁移入口与四项办公 Skill，首次安装启动待验证。 [打包与校验记录](iterations/desktop-cn-package-2026-11-15.md#国内-0050-dmg-签名与公证)
 
 **旧版默认目录预检**。Desktop 0.0.50 在旧版导入页可直接读取 `~/.olume`，缺失时可选择其他文件夹。两种来源共用原有预检与确认流程。 [使用与验证](LEGACY-MODEL-AND-DRAWING-MIGRATION.md)
