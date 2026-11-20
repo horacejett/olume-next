@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import type { Session } from '@cindy/maker-core';
 import { z } from 'zod';
 import type { LiziMcpSessionContext } from '../types.js';
@@ -23,7 +24,7 @@ export function registerAsyncQuestionTool(
   registry.register({
     name: 'ask_user_question_async',
     category: 'cindy',
-    description: 'Ask optional questions in Cindy cards and immediately continue independent work. '
+    description: `Ask optional questions in ${BRAND_NAME} cards and immediately continue independent work. `
       + 'This returns a pending receipt, not an answer. User answers arrive as same-turn input. '
       + 'Unanswered questions expire when execution ends; never infer a choice. '
       + 'Use your synchronous question tool when work must wait for the answer. Not for permissions or approvals.',

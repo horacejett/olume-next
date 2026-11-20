@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import path from 'node:path';
 import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import { app, shell } from 'electron';
@@ -434,7 +435,7 @@ export async function actCindyMakeTest(
       'resume-build',
     ].includes(action)
   )
-    throwIpcError('INVALID_PARAMS', 'Invalid Cindy Make test action');
+    throwIpcError('INVALID_PARAMS', `Invalid ${BRAND_NAME} Make test action`);
   let targetCompletionId = completionId;
   try {
     if (action === 'resume-start' || action === 'resume-build') {

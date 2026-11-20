@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { createHash } from 'node:crypto';
 
 import type { ModelAccessCredentialSource } from '../../shared/modelAccess.js';
@@ -116,9 +117,9 @@ export function createGatewayKeyRejectionReporter(
   };
 
   const triggerSync = (): void => {
-    deps.log?.info('Cindy AI key rejected by gateway, re-syncing credentials');
+    deps.log?.info(`${BRAND_NAME} AI key rejected by gateway, re-syncing credentials`);
     void deps.requestSync().catch((error: unknown) => {
-      warn('Cindy AI credentials re-sync after key rejection failed', error);
+      warn(`${BRAND_NAME} AI credentials re-sync after key rejection failed`, error);
     });
   };
 
@@ -127,7 +128,7 @@ export function createGatewayKeyRejectionReporter(
     try {
       run();
     } catch (error) {
-      warn('Cindy AI key rejection report failed', error);
+      warn(`${BRAND_NAME} AI key rejection report failed`, error);
     }
   };
 

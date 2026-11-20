@@ -53,6 +53,22 @@ function permission(suggestions?: unknown[]): PendingPermission {
 }
 
 describe('PermissionPrompt 的会话级授权按钮', () => {
+  it('第一方旧工具的授权标题展示 OLUME 并保持原建议身份', () => {
+    const toolName = 'mcp__cindy_scheduler__call_tool';
+    const suggestion = { ...bashRule, rules: [{ toolName }] };
+    const request = { ...permission([suggestion]), toolName };
+    const onRespond = vi.fn();
+    render(<PermissionPrompt permission={request} onRespond={onRespond} />);
+    expect(screen.getByText('agentIsland.native.permissionPromptTitleWithTool:{"toolName":"mcp__olume_scheduler__call_tool"}'))
+      .toBeTruthy();
+    expect(screen.getByText('newChat.permissionPrompt.alwaysAllowScoped:{"scope":"mcp__olume_scheduler__call_tool"}'))
+      .toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /alwaysAllowScoped/ }));
+    expect(onRespond).toHaveBeenCalledWith({
+      behavior: 'allow', updatedPermissions: [suggestion], decisionClassification: 'user_permanent',
+    });
+  });
+
   it('供应商分享的凭证确认提供本任务允许，并回传本机提供的授权标记', () => {
     const onRespond = vi.fn();
     render(<PermissionPrompt permission={permission([PROVIDER_SHARE_CREDENTIAL_SESSION_APPROVAL])} onRespond={onRespond} />);

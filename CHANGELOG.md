@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 0.0.68 · OLUME 工具与执行记录（2026-11-20，候选）
+
+- Desktop 0.0.51 统一内置工具卡片、旧执行记录、悬停和授权提示的产品名称；新动态问答使用 OLUME 身份，保留旧线程接续。
+- 同步修正 BOT 说明、媒体和 IM 提示、SSH 诊断、主题名称、工具描述及 Office 文件作者字段。修正 Linux 更新后的程序名和版本切换时的导入文件入口，旧记录继续兼容。相关类型与行为回归通过，安装包尚未重打。 [源码与验收范围](docs/upstream-parity/tool-branding-2026-11-20.md)
+
 ## 0.0.67 · 旧版数据默认目录（候选）
 
 - Desktop 0.0.50 可从旧版默认目录直接预检 Chat、Agent 历史、模型与绘画配置、定时任务。原生选择器可切换到备份或其他旧数据目录。 [使用与验证](docs/olume/LEGACY-MODEL-AND-DRAWING-MIGRATION.md)

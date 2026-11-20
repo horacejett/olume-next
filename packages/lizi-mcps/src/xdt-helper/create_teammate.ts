@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { z } from 'zod';
 import type { XdtHelperToolRegistry } from '../lizi_xdtHelperToolRegistry.js';
 
@@ -24,7 +25,7 @@ export function registerCreateTeammateTool(
   registry.register({
     name: 'create_teammate',
     category: 'bots',
-    description: "Create a new Cindy Bot teammate directly when the user asks for one. Do not write a template file or tell the user to create it manually. Only a name is required. Follow the user’s Cindy default model chain and shared Bot baseline. Leave unspecified identity details open; the new teammate speaks for itself using its own runtime and memory. The returned bot id is immediately usable as send_to_agent target_id; creation alone does not start hidden work.",
+    description: `Create a new ${BRAND_NAME} Bot teammate directly when the user asks for one. Do not write a template file or tell the user to create it manually. Only a name is required. Follow the user’s ${BRAND_NAME} default model chain and shared Bot baseline. Leave unspecified identity details open; the new teammate speaks for itself using its own runtime and memory. The returned bot id is immediately usable as send_to_agent target_id; creation alone does not start hidden work.`,
     inputShape: {
       name: z.string().min(1).max(200).describe('Display name for the new teammate.'),
       description: z.string().max(4000).optional().describe('Role or purpose, only if the user supplied it.'),
@@ -39,7 +40,7 @@ export function registerCreateTeammateTool(
     }) => {
       const callerSessionId = deps.getSessionContext().sessionId;
       if (!callerSessionId) {
-        return errorPayload('NOT_A_BOT_SESSION', '当前调用未绑定 Cindy 伙伴任务。');
+        return errorPayload('NOT_A_BOT_SESSION', `当前调用未绑定 ${BRAND_NAME} BOT 任务。`);
       }
       const result = await deps.callbacks.create({
         callerSessionId,

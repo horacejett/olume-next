@@ -19,6 +19,7 @@ import {
 import { useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { toolNameForDisplay } from '@cindy/maker-shared';
 
 import { cn, basename } from '@/lib/utils';
 import { shouldOpenTextLightboxForOrigin } from '@/lib/filePreview';
@@ -79,8 +80,9 @@ const KEY_PARAM_MAP: Record<string, string[]> = {
 };
 
 export function getToolSummary(toolName: string, input: unknown): string {
+  const displayName = toolNameForDisplay(toolName);
   const inp = input as Record<string, unknown> | null;
-  if (!inp) return `${toolName}()`;
+  if (!inp) return `${displayName}()`;
 
   const paramKeys = KEY_PARAM_MAP[toolName];
   if (paramKeys) {
@@ -88,12 +90,12 @@ export function getToolSummary(toolName: string, input: unknown): string {
       if (inp[key]) {
         const val = String(inp[key]);
         const display = val.length > 60 ? val.slice(0, 57) + '...' : val;
-        return `${toolName}(${display})`;
+        return `${displayName}(${display})`;
       }
     }
   }
 
-  return `${toolName}()`;
+  return `${displayName}()`;
 }
 
 export function ToolCallCard({ toolName, toolInput, summary, toolResult }: ToolCallCardProps) {

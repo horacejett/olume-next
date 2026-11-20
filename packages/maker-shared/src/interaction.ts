@@ -1,4 +1,5 @@
 import { presentationText, type PresentationLocalizer } from './presentationLocalization.js';
+import { toolNameForDisplay } from './toolUseDescriptor.js';
 export { splitQuestionReferences } from './questionReferences.js';
 
 export interface InteractionRequestLike {
@@ -228,6 +229,7 @@ export function buildPermissionDecisionSummary(input: {
   riskSummary: string | null;
   canAlwaysAllow: boolean;
 }, localizer?: PresentationLocalizer): InteractionDecisionSummary {
+  const tool = toolNameForDisplay(input.toolName);
   if (input.riskSummary) {
     return {
       title: presentationText(localizer, 'interaction.presentation.permission.highRiskTitle', '高风险授权需要二次确认'),
@@ -237,12 +239,12 @@ export function buildPermissionDecisionSummary(input: {
   if (input.canAlwaysAllow) {
     return {
       title: presentationText(localizer, 'interaction.presentation.permission.sessionAllowTitle', '可以只允许一次，也可以本任务总是允许'),
-      detail: presentationText(localizer, 'interaction.presentation.permission.tool', `工具: ${input.toolName}`, { tool: input.toolName }),
+      detail: presentationText(localizer, 'interaction.presentation.permission.tool', `工具: ${tool}`, { tool }),
     };
   }
   return {
     title: presentationText(localizer, 'interaction.presentation.permission.allowTitle', '允许后电脑端会继续执行'),
-    detail: presentationText(localizer, 'interaction.presentation.permission.tool', `工具: ${input.toolName}`, { tool: input.toolName }),
+    detail: presentationText(localizer, 'interaction.presentation.permission.tool', `工具: ${tool}`, { tool }),
   };
 }
 
@@ -902,7 +904,7 @@ export function permissionTitle(
   if (explicit) return explicit;
   const displayName = readString(request.displayName);
   const toolName = readString(request.toolName) || 'tool';
-  const tool = displayName || toolName;
+  const tool = toolNameForDisplay(displayName || toolName);
   return presentationText(localizer, 'interaction.presentation.permission.title', `允许使用 ${tool}?`, { tool });
 }
 

@@ -54,6 +54,11 @@ describe('ReviewRunMeta', () => {
   });
 
   it('maps only known legacy internal messages to stable failure codes', () => {
+    for (const product of ['Cindy', 'OLUME']) {
+      expect(reviewFailureCodeFromLegacyError(
+        `Review was interrupted when ${product} closed. Run /review again.`,
+      )).toBe('interrupted');
+    }
     expect(reviewFailureCodeFromLegacyError('Reviewer returned no visible conclusion')).toBe(
       'no-visible-result',
     );

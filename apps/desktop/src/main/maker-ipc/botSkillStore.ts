@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * 伙伴自己沉淀的**真技能**存储(批次 ζ「学会的本事」)。
  *
@@ -255,7 +256,7 @@ function renderPluginManifest(botId: string): string {
   return `${JSON.stringify(
     {
       name: `cindy-bot-${botDirName(botId)}`,
-      description: 'Skills this Cindy Bot learned for itself.',
+      description: `Skills this ${BRAND_NAME} Bot learned for itself.`,
       version: '1.0.0',
     },
     null,

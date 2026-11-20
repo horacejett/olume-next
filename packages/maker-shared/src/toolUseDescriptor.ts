@@ -141,7 +141,7 @@ export type ToolUseDescriptor =
       toolName: string;
       server: string;
       tool: string;
-      /** server 原名（不做转换，server 名本身就是标识）。 */
+      /** 产品展示命名空间；server 和 toolName 保留真实调用身份。 */
       serverLabel: string;
       /** tool 下划线转空格后的可读形态（read_by_url → read by url）。 */
       toolLabel: string;
@@ -176,6 +176,7 @@ export type ToolUseDescriptor =
       kind: 'dynamic';
       toolName: string;
       namespace?: string;
+      namespaceLabel?: string;
       tool: string;
       toolLabel: string;
       detail?: string;
@@ -187,7 +188,7 @@ export type ToolUseDescriptor =
       toolLabel: string;
       detail?: string;
     }
-  | { kind: 'generic'; toolName: string; detail?: string };
+  | { kind: 'generic'; toolName: string; toolLabel?: string; detail?: string };
 
 /** pi `edit` 的一段定向替换。 */
 export interface PiEditReplacement {
@@ -232,6 +233,60 @@ export function humanizeToolToken(token: string): string {
   return token.replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+// 只识别实际内置命名空间，未知第三方前缀与用户文本保持原值。
+const BUILTIN_MCP_NAMES = new Set([
+  'cindy', 'cindy_android', 'cindy_browser', 'cindy_computer', 'cindy_contacts',
+  'cindy_docs', 'cindy_feishu_bot', 'cindy_group_history', 'cindy_helper', 'cindy_lsp',
+  'cindy_memory', 'cindy_orca', 'cindy_scheduler', 'cindy_slack', 'cindy_ssh',
+  'cindy_telegram_bot', 'cindy_wechat',
+]);
+const BUILTIN_TOOL_NAMES = new Map([
+  ['cindy_ask_user_question', 'olume_ask_user_question'],
+  ['cindy__ask_user_question', 'olume__ask_user_question'],
+  ['xdt_maker__ask_user_question', 'olume__ask_user_question'],
+  ['xdt_ask_user_question', 'olume_ask_user_question'],
+  ['cindy_mcp_list_tools', 'olume_mcp_list_tools'],
+  ['cindy_mcp_call_tool', 'olume_mcp_call_tool'],
+  ['cindy_pi_command', 'olume_pi_command'],
+  ['cindy_pi_extension', 'olume_pi_extension'],
+  ['cindy.media.download', 'olume.media.download'],
+]);
+
+function mcpNamespaceForDisplay(toolName: string, server: string, tool: string): string {
+  // CC 的双下划线形态不能区分 server__suffix 和 tool 后缀，不替歧义调用认领第一方身份。
+  if (toolName.startsWith('mcp__') && tool.includes('__')) return server;
+  return BUILTIN_MCP_NAMES.has(server) ? server.replace(/^cindy/, 'olume') : server;
+}
+
+function dynamicNamespaceForDisplay(namespace: string | undefined, tool: string): string | undefined {
+  return tool === 'ask_user_question' &&
+    (namespace === 'cindy' || namespace === 'xdt' || namespace === 'xdt_maker')
+    ? 'olume'
+    : namespace;
+}
+
+/** 第一方工具的展示名；调用、授权、结果配对仍使用原 toolName。 */
+export function toolNameForDisplay(toolName: string): string {
+  const directName = BUILTIN_TOOL_NAMES.get(toolName);
+  if (directName) return directName;
+  if (toolName.startsWith('mcp:') && BUILTIN_MCP_NAMES.has(toolName.slice(4))) {
+    return `mcp:${toolName.slice(4).replace(/^cindy/, 'olume')}`;
+  }
+  const parsed = parseToolName(toolName);
+  if (parsed.kind === 'mcp') {
+    const server = mcpNamespaceForDisplay(toolName, parsed.server, parsed.tool);
+    if (server === parsed.server) return toolName;
+    return toolName.startsWith('mcp__')
+      ? `mcp__${server}__${parsed.tool}`
+      : `mcp:${server}:${parsed.tool}`;
+  }
+  if (parsed.kind === 'dynamic') {
+    const namespace = dynamicNamespaceForDisplay(parsed.namespace, parsed.tool);
+    if (namespace !== parsed.namespace) return `dynamic:${namespace}:${parsed.tool}`;
+  }
+  return toolName;
+}
+
 /** 展示用截断：超出 max 时截到 max-3 并补 `...`（与 payloadSummary 风格一致）。 */
 export function truncateToolText(text: string, max: number): string {
   const normalized = text.trim();
@@ -264,7 +319,7 @@ export function describeToolUse(toolName: string, input: unknown): ToolUseDescri
       toolName,
       server: parsed.server,
       tool: parsed.tool,
-      serverLabel: parsed.server,
+      serverLabel: mcpNamespaceForDisplay(toolName, parsed.server, parsed.tool),
       toolLabel: humanizeToolToken(parsed.tool),
       ...withDetail(inp),
       ...(createdPath ? { createdPath } : {}),
@@ -272,12 +327,14 @@ export function describeToolUse(toolName: string, input: unknown): ToolUseDescri
     };
   }
   if (parsed.kind === 'dynamic') {
+    const namespaceLabel = dynamicNamespaceForDisplay(parsed.namespace, parsed.tool);
     return {
       kind: 'dynamic',
       toolName,
       ...(parsed.namespace ? { namespace: parsed.namespace } : {}),
+      ...(namespaceLabel !== parsed.namespace ? { namespaceLabel } : {}),
       tool: parsed.tool,
-      toolLabel: humanizeToolToken(parsed.tool),
+      toolLabel: humanizeToolToken(parsed.namespace ? parsed.tool : toolNameForDisplay(parsed.tool)),
       ...withDetail(inp),
     };
   }
@@ -455,7 +512,8 @@ function fileChangeDescriptor(
 }
 
 function genericDescriptor(toolName: string, inp: Record<string, unknown> | null): ToolUseDescriptor {
-  return { kind: 'generic', toolName, ...withDetail(inp) };
+  const toolLabel = toolNameForDisplay(toolName);
+  return { kind: 'generic', toolName, ...(toolLabel !== toolName ? { toolLabel } : {}), ...withDetail(inp) };
 }
 
 function withDetail(inp: Record<string, unknown> | null): { detail?: string } {

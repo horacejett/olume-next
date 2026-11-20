@@ -1248,6 +1248,8 @@ describe("cindy_ghosts · server 构建", () => {
     const server = createCindyGhostsMcpServer(fakeDeps()) as unknown as {
       _registeredTools: Record<string, { description?: string } | undefined>;
     };
+    expect(server._registeredTools.ghost_list?.description).toContain("扩展 OLUME 能力的 .olume 能力包");
+    expect(server._registeredTools.ghost_forge_guide?.description).toContain("olume-plugin-creator");
     expect(Object.keys(server._registeredTools).sort()).toEqual([
       "ghost_call",
       "ghost_cancel_plugin_review",

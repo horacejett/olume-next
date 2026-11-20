@@ -289,7 +289,7 @@ it('rebases locally committed personal changes onto the latest official main and
     expect(await h.git(['rev-list', 'main..cindy-personal', '--merges'], h.source)).toBe('');
     expect(await h.git(['status', '--porcelain'], h.source)).toBe('');
     expect(await h.git(['log', '-1', '--format=%B'], h.source)).toContain(
-      'Signed-off-by: Cindy Make <cindy-make@localhost.invalid>',
+      'Signed-off-by: OLUME Make <olume-make@localhost.invalid>',
     );
     expect(
       await h.git(['rev-parse', 'refs/cindy-make/backups/' + h.state.id + '/personal'], h.source),

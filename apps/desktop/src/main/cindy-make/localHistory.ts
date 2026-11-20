@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import path from 'node:path';
 import { lstat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -5,9 +6,9 @@ import { snapshotContent, PERSONAL_UPSTREAM_REF, type ContentGit } from './sourc
 
 export const MAKE_GIT_IDENTITY = [
   '-c',
-  'user.name=Cindy Make',
+  `user.name=${BRAND_NAME} Make`,
   '-c',
-  'user.email=cindy-make@localhost.invalid',
+  'user.email=olume-make@localhost.invalid',
   '-c',
   'commit.gpgSign=false',
   '-c',
@@ -87,7 +88,7 @@ export async function commitLocalFiles(
         ...MAKE_GIT_IDENTITY,
         'commit',
         '--signoff',
-        '--author=Cindy Make <cindy-make@localhost.invalid>',
+        `--author=${BRAND_NAME} Make <olume-make@localhost.invalid>`,
         '-m',
         message,
       ],
@@ -135,5 +136,5 @@ export async function commitPersonalFiles(
         throw historyError('baselineChanged');
     }
   }
-  return commitLocalFiles(git, source, 'Cindy Make: preserve personal changes');
+  return commitLocalFiles(git, source, `${BRAND_NAME} Make: preserve personal changes`);
 }

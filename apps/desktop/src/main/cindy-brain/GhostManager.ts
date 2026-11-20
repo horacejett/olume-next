@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { findFeatureRetirement } from '../../shared/featureRetirements.js';
 import { FeatureRetirementStore } from './featureRetirementStore.js';
 import fs from 'node:fs';
@@ -192,7 +193,7 @@ export const CINDY_OFFICIAL_GHOST_TRUST: GhostTrustInfo = Object.freeze({
   publisherSigned: true,
   publisherVerified: true,
   reviewed: true,
-  publisherName: 'Cindy Plugin Market',
+  publisherName: `${BRAND_NAME} Plugin Market`,
 });
 
 export type GhostHostTrustOverride = 'cindy-official';

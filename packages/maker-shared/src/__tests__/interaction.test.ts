@@ -203,6 +203,16 @@ describe('interaction shared model', () => {
       canAlwaysAllow: false,
     }).title).toBe('高风险授权需要二次确认');
 
+    // 第一方旧工具只改授权卡的文字，模型原 identity 仍留在返回值中供执行方使用。
+    const permission = buildPermissionReviewPresentation({
+      kind: 'permission', toolName: 'mcp__cindy_scheduler__call_tool', input: {},
+    });
+    expect(permission.toolName).toBe('mcp__cindy_scheduler__call_tool');
+    expect(permission.title).toBe('允许使用 mcp__olume_scheduler__call_tool?');
+    expect(permission.summary.detail).toBe('工具: mcp__olume_scheduler__call_tool');
+    expect(permissionTitle({ toolName: 'cindy_pi_command', displayName: 'Owner Cindy tool' }))
+      .toBe('允许使用 Owner Cindy tool?');
+
     expect(buildAskQuestionProgressSummary({
       currentIndex: 1,
       total: 3,

@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * cindy_schedulerMcpServer.ts
  * ---------------------------------------------------------------------------
@@ -68,14 +69,14 @@ export interface SchedulerMcpSessionCtx {
 // 不需要。
 
 const D_LIST_TOOLS =
-  '只读查询 cindy_scheduler 的工具元数据，不创建或运行调度、不发送通知。工具发现本身不需要创建调度的授权。' +
+  `只读查询 ${BRAND_NAME} 定时任务服务的工具元数据，不创建或运行调度、不发送通知。工具发现本身不需要创建调度的授权。` +
   '定时任务保存在各自的电脑上：工具默认只作用于本机，查询与管理其它电脑上的定时任务须传 device。' +
   '不传 category → 返回类目、用途与作用范围、工具数量。' +
   '传 category=scheduler → 返回该类目下每个工具的名称和简介。' +
   '获取工具名后用 call_tool({name, args}) 执行；参数错误会返回完整 JSON Schema。';
 
 const D_CALL_TOOL =
-  '调用 cindy_scheduler 中的某个具体工具。先用 list_tools 拿工具名 + 简介，再用本工具执行。' +
+  `调用 ${BRAND_NAME} 定时任务服务中的某个具体工具。先用 list_tools 拿工具名 + 简介，再用本工具执行。` +
   '错误码：' +
   '`SCHEDULER_NOT_READY` = scheduler 未启动（用户登出或切账号窗口期），可重试或提示用户登录；' +
   '`NOT_FOUND` = 指定 schedule id 在所查的电脑上不存在；' +

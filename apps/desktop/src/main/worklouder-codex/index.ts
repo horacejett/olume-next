@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -356,7 +357,7 @@ function dispatchRendererAction(action: WorkLouderCodexRendererAction): void {
   const win = actionWindowRouter.resolve(action);
   if (win && sendWindowMessage(win, WORKLOUDER_CODEX_ACTION_CHANNEL, action)) return;
   if (systemFrontmostInput.handle(action)) return;
-  log.debug('Codex Micro action skipped because no ready Cindy window can receive it', {
+  log.debug(`Codex Micro action skipped because no ready ${BRAND_NAME} window can receive it`, {
     type: action.type,
   });
 }

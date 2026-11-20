@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { createHash } from 'node:crypto';
 import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import { getDbClient } from '../localDb/client/current.js';
@@ -28,7 +29,7 @@ import { CINDY_MAKE_ENABLED } from '@cindy/maker-shared/cindy-make-feature';
 import { readPersonalRemoteProjection } from './personalRemoteRuntime.js';
 
 const unavailable = () =>
-  new RemoteResourceRegistryError('NOT_FOUND', 'Cindy Make task is unavailable');
+  new RemoteResourceRegistryError('NOT_FOUND', `${BRAND_NAME} Make task is unavailable`);
 const parse = (raw: string | null): Record<string, unknown> => {
   try {
     const value = JSON.parse(raw ?? '{}');

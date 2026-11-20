@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { z } from 'zod';
 import type { TodoPatch } from '@cindy/maker-shared/teammate-todo';
 
@@ -132,7 +133,7 @@ export function registerBotWorkbenchTools(
     registry.register({
       name: 'set_workbench_task_responsibility',
       category: 'bots',
-      description: 'Explicitly take or release responsibility for one Cindy task on this computer. Only take work the owner asked you to handle. Tasks you start yourself are recorded by the host. Release only changes your responsibility; it does not stop, move, archive or delete the task, and does not affect Todo. Taking responsibility alone does not start execution; the host then wakes you when the task gets stuck, waits, errors or finishes.',
+      description: `Explicitly take or release responsibility for one ${BRAND_NAME} task on this computer. Only take work the owner asked you to handle. Tasks you start yourself are recorded by the host. Release only changes your responsibility; it does not stop, move, archive or delete the task, and does not affect Todo. Taking responsibility alone does not start execution; the host then wakes you when the task gets stuck, waits, errors or finishes.`,
       inputShape: { task_id: z.string().min(1).max(256), responsible: z.boolean() },
       handler: async ({ task_id, responsible }) => {
         const id = callerSessionId();

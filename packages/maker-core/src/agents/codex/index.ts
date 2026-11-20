@@ -779,8 +779,11 @@ function mapBehaviorToApproval(behavior: 'allow' | 'deny'): ApprovalDecision {
   return behavior === 'allow' ? 'accept' : 'decline';
 }
 
-const ASK_USER_DYNAMIC_TOOL_NAMESPACE = 'cindy';
+const ASK_USER_DYNAMIC_TOOL_NAMESPACE = 'olume';
 const LEGACY_ASK_USER_DYNAMIC_TOOL_NAMESPACE = 'xdt_maker';
+const ASK_USER_DYNAMIC_TOOL_NAMESPACES = new Set([
+  ASK_USER_DYNAMIC_TOOL_NAMESPACE, 'cindy', LEGACY_ASK_USER_DYNAMIC_TOOL_NAMESPACE,
+]);
 const ASK_USER_DYNAMIC_TOOL_NAME = 'ask_user_question';
 const ASK_USER_DYNAMIC_TOOL_CANONICAL_NAME =
   `${ASK_USER_DYNAMIC_TOOL_NAMESPACE}__${ASK_USER_DYNAMIC_TOOL_NAME}`;
@@ -806,7 +809,7 @@ const ASK_USER_DYNAMIC_TOOL: DynamicToolSpec = {
     'Do not use it for routine implementation details; choose a reasonable default.',
     'This tool does not replace authorization for destructive or external actions.',
     'Codex code-mode returns the awaited result as a JSON string shaped like {"question-id":{"answers":["Choice"]}}; it is not an MCP CallToolResult object.',
-    'In functions.exec, use: const raw = await tools.cindy__ask_user_question({ questions: [...] }); const answers = JSON.parse(raw); text(JSON.stringify(answers));',
+    'In functions.exec, use: const raw = await tools.olume__ask_user_question({ questions: [...] }); const answers = JSON.parse(raw); text(JSON.stringify(answers));',
     'Do not read .content or .structuredContent from the result; expose the raw or parsed answer with text(...) before the exec cell ends.',
   ].join(' '),
   inputSchema: {
@@ -867,14 +870,14 @@ interface ActiveToolContext {
 }
 
 function isAskUserDynamicTool(params: Pick<DynamicToolCallParams, 'namespace' | 'tool'>): boolean {
-  if (params.namespace === null && params.tool === ASK_USER_DYNAMIC_TOOL_CANONICAL_NAME) {
-    return true;
+  if (params.namespace === null && typeof params.tool === 'string') {
+    // 恢复已保存的线程时，兼容 Codex 历代扁平工具名。
+    const suffix = `__${ASK_USER_DYNAMIC_TOOL_NAME}`;
+    return params.tool.endsWith(suffix) &&
+      ASK_USER_DYNAMIC_TOOL_NAMESPACES.has(params.tool.slice(0, -suffix.length));
   }
-  return (
-    (params.namespace === ASK_USER_DYNAMIC_TOOL_NAMESPACE ||
-      params.namespace === LEGACY_ASK_USER_DYNAMIC_TOOL_NAMESPACE) &&
-    params.tool === ASK_USER_DYNAMIC_TOOL_NAME
-  );
+  return typeof params.namespace === 'string' &&
+    ASK_USER_DYNAMIC_TOOL_NAMESPACES.has(params.namespace) && params.tool === ASK_USER_DYNAMIC_TOOL_NAME;
 }
 
 function shouldRegisterAskUserDynamicTool(opts: Pick<StartSessionOptions, 'model' | 'providerId'>): boolean {
@@ -3824,7 +3827,7 @@ assertRouteCurrent();
       ? snapshotManagedSkillGrants(opts.botRuntimeProfile?.skillPolicy) : undefined;
     let refreshedBotSkillConfig: Record<string, unknown> | undefined;
     if (reviewMode && opts.remoteHostId) {
-      throw new Error('Cindy Review currently supports local Codex sessions only');
+      throw new Error('OLUME Review currently supports local Codex sessions only');
     }
 
     log.info('startSession', {
@@ -5093,12 +5096,12 @@ assertRouteCurrent();
       try {
         if (process.platform === 'win32') {
           if ([opts.workingDir, ...(opts.reviewReadPaths ?? [])].some((candidate) => !isWindowsReviewLocalPath(candidate, opts.workingDir))) {
-            throw new Error('Windows Cindy Review requires local drive paths; UNC shares, device paths and alternate data streams are not supported. Use a local copy before retrying Review.');
+            throw new Error('Windows OLUME Review requires local drive paths; UNC shares, device paths and alternate data streams are not supported. Use a local copy before retrying Review.');
           }
         }
         reviewReadGrants = await buildReviewReadGrants(opts.workingDir, opts.reviewReadPaths ?? []);
         if (process.platform === 'win32' && reviewReadGrants.some((grant) => !isWindowsReviewLocalPath(grant.realPath, opts.workingDir))) {
-          throw new Error('Windows Cindy Review requires evidence paths that resolve to a local drive. Use a local copy before retrying Review.');
+          throw new Error('Windows OLUME Review requires evidence paths that resolve to a local drive. Use a local copy before retrying Review.');
         }
       } catch (error) {
         // Codex app-server has not been contacted before review grants are validated.
@@ -5335,7 +5338,7 @@ assertRouteCurrent();
     const retireSingleSessionHost = async (throwOnShutdownFailure = accountSessionHost): Promise<void> => {
       if (!reviewMode && !usesCustomContextHost && !accountSessionHost && !sessionSqliteHome) return;
       const purpose = reviewMode ? 'Review' : accountSessionHost ? 'account' : 'custom context';
-      const reason = `Cindy ${purpose} host is single-session`;
+      const reason = `OLUME ${purpose} host is single-session`;
       await this.retireHostKey(currentHostKey, reason, {
         failIfActive: false,
         logPrefix: `codex ${purpose.toLowerCase()} host cleanup`,
@@ -5506,7 +5509,7 @@ assertRouteCurrent();
     if (reviewMode && !capabilityRoutingProtocolSupported) {
       releaseHostBindingLeaseIfNeeded();
       throw new Error(
-        `Cindy Review requires Codex app-server 0.145.0 or newer for plugin and Skill isolation (current: ${initResp.userAgent ?? 'unknown'})`,
+        `OLUME Review requires Codex app-server 0.145.0 or newer for plugin and Skill isolation (current: ${initResp.userAgent ?? 'unknown'})`,
       );
     }
     if (requiresCodexCapabilitySkillDiscovery(capabilityRoutingPolicy)) {
@@ -5572,7 +5575,7 @@ assertRouteCurrent();
         releaseHostBindingLeaseIfNeeded();
         if (error instanceof CodexRouteSelectionChangedError) throw error;
         throw new Error(
-          `Cannot start Codex safely because Cindy could not inspect restricted Codex Skills: ${error instanceof Error ? error.message : String(error)}`,
+          `Cannot start Codex safely because OLUME could not inspect restricted Codex Skills: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
     }
@@ -5742,7 +5745,7 @@ assertRouteCurrent();
     ) {
       releaseHostBindingLeaseIfNeeded();
       throw new Error(
-        `Cindy capability routing requires Codex app-server 0.145.0 or newer (current: ${initResp.userAgent ?? 'unknown'})`,
+        `OLUME capability routing requires Codex app-server 0.145.0 or newer (current: ${initResp.userAgent ?? 'unknown'})`,
       );
     }
     // Only the official OpenAI OAuth route uses Codex Guardian. Third-party,
@@ -5773,13 +5776,13 @@ assertRouteCurrent();
     if (reviewMode && process.platform === 'win32' && !codexUserAgentAtLeast(initResp.userAgent, [0, 156, 0])) {
       releaseHostBindingLeaseIfNeeded();
       throw new Error(
-        `Windows Cindy Review requires Codex app-server 0.156.0 or newer to enforce scoped reads (current: ${initResp.userAgent ?? 'unknown'})`,
+        `Windows OLUME Review requires Codex app-server 0.156.0 or newer to enforce scoped reads (current: ${initResp.userAgent ?? 'unknown'})`,
       );
     }
     if (reviewMode && !readonlyReferenceDirsSupported) {
       releaseHostBindingLeaseIfNeeded();
       throw new Error(
-        `Cindy Review requires Codex permission profiles from app-server 0.144.6 or newer (current: ${initResp.userAgent ?? 'unknown'})`,
+        `OLUME Review requires Codex permission profiles from app-server 0.144.6 or newer (current: ${initResp.userAgent ?? 'unknown'})`,
       );
     }
     if (mutableExtraDirs.length > 0 && !readonlyReferenceDirsSupported) {
@@ -5942,7 +5945,7 @@ assertRouteCurrent();
           releaseHostBindingLeaseIfNeeded();
           await this.retireHostKey(
             currentHostKey,
-            'Cindy Review could not disable Codex memory',
+            'OLUME Review could not disable Codex memory',
             {
               failIfActive: false,
               logPrefix: 'codex review memory isolation',
@@ -5954,7 +5957,7 @@ assertRouteCurrent();
               error: retireError instanceof Error ? retireError.message : String(retireError),
             });
           });
-          throw new Error('Cindy Review could not disable Codex memory; review was not started');
+          throw new Error('OLUME Review could not disable Codex memory; review was not started');
         }
         log.warn('ensureMemoryOverridePushed failed, continuing without memory override', {
           error: e instanceof Error ? e.message : String(e),
@@ -10146,7 +10149,7 @@ assertRouteCurrent();
     ): Promise<DynamicToolCallResponse> => {
       if (reviewMode && process.platform !== 'win32') {
         return {
-          contentItems: [{ type: 'inputText', text: 'Cindy Review does not allow dynamic tools.' }],
+          contentItems: [{ type: 'inputText', text: 'OLUME Review does not allow dynamic tools.' }],
           success: false,
         };
       }
@@ -12132,7 +12135,7 @@ assertRouteCurrent();
         // user protocol,使同一 turn 从下一次审批起进入 Cindy 当前模型 fallback;RPC 失败仍由
         // 下一 turn 的显式字段兜底(codex 报)。
         void pushThreadSettings({ approvalsReviewer: 'user' });
-        log.warn('Codex native Auto reviewer unavailable; keeping Auto with Cindy fallback', {
+        log.warn('Codex native Auto reviewer unavailable; keeping Auto with OLUME fallback', {
           reviewId: params.reviewId,
           turnId: params.turnId,
           providerId: mutableProviderId ?? null,

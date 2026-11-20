@@ -46,7 +46,11 @@ describe('buildLinuxUpdateScript structure', () => {
     expect(portable).not.toContain('PKEXEC=');
     expect(portable).not.toContain('apt-get install');
     expect(portable).toContain('cindy-user-install --apply');
-    expect(portable).toContain("nohup '/home/user/Cindy/current/Cindy' '--password-store=gnome-libsecret'");
+    expect(portable).toContain("nohup '/home/user/Cindy/current/OLUMENext' '--password-store=gnome-libsecret'");
+    const china = buildLinuxUpdateScript(makeParams({
+      userInstallation: { prefix: '/home/user/OLUME', current: 'releases/1.0.0-aaa', region: 'cn', version: '1.0.1' },
+    }));
+    expect(china).toContain("nohup '/home/user/OLUME/current/OLUMENextCN'");
     expect(portable).toContain('flock -n 9');
     expect(portable).toContain('INSTALL_EXIT=$?');
     if (process.platform !== 'win32') execFileSync('bash', ['-n'], { input: portable });

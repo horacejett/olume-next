@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * librarySlot.ts — library 持久作品库的协议分派层(2026-08-20)。
  * ---------------------------------------------------------------------------
@@ -1101,7 +1102,7 @@ export class GhostLibrarySlot {
     if (session.drift !== null && op !== 'open' && op !== 'status') {
       return fail(
         'LIBRARY_UNAVAILABLE',
-        `Library 不可用(${session.drift});请在 Cindy 设置中重新确认存储位置`,
+        `Library 不可用(${session.drift});请在 ${BRAND_NAME} 设置中重新确认存储位置`,
         'LIBRARY_UNAVAILABLE',
       );
     }

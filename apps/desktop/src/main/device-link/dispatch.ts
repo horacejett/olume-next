@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { PROVIDER_SHARE_INSIGHTS_CHANNEL } from '../../shared/providerShareInsights.js';
 import { hasRichAnswer, compactRichAnswer, richAnswerText } from '@cindy/maker-shared/rich-answer';
 import type { RemoteAgentLimitUsage } from '../../shared/remoteAgentLimits.js';
@@ -4732,7 +4733,7 @@ async function executeRemoteInvoke(src: string, payload: InvokePayload | undefin
       ok: false,
       error: {
         code: 'VOICE_CREDENTIAL_SYNC_REMOVED',
-        message: '手机语音输入已改用 Cindy 官方语音服务,请升级手机版。',
+        message: `手机语音输入已改用 ${BRAND_NAME} 官方语音服务,请升级手机版。`,
       },
     };
   }

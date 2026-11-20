@@ -180,7 +180,7 @@ export interface GhostDirectiveSegment {
 
 const PRE_ROOT_GHOST_TOOL_HINT =
   '插件本身不会作为独立 MCP server/resource 出现;ghost_call 的完整工具名是 mcp__cindy__ghost_call。' +
-  '不得查询 MCP resources、插件文件、ghost.json、宿主进程或本地 API,直接调用 cindy 总机工具。';
+  '不得查询 MCP resources、插件文件、ghost.json、宿主进程或本地 API,直接调用 OLUME 总机工具。';
 const DIRECT_GHOST_TOOL_HINT = PRE_ROOT_GHOST_TOOL_HINT +
   '若指令带 /@root，ghost_call 必须显式传 namespace:null。';
 
@@ -223,7 +223,7 @@ export function commandDirectiveSegments(d: {
       {
         text:
           `)。${DIRECT_GHOST_TOOL_HINT}必须通过 ghost_call 调用该插件完成本请求:` +
-          '先用 cindy 总机的 ghost_list 查它声明的工具与参数,' +
+          '先用 OLUME 总机的 ghost_list 查它声明的工具与参数,' +
           '$指令后面的文字就是给它的输入;不得改用其它工具代替。',
         injected: false,
       },
@@ -565,6 +565,18 @@ const MENTION_DIRECTIVE_RE = new RegExp(
   `\\n\\n(${escapeRegExp(buildMentionDirective(P1)).replace(P1, '(.+?)')})$`,
 );
 
+// 发布前的指令模板已写入会话。逐套匹配旧完整模板，不改用户正文或插件提供的字段。
+const previousBrandPattern = (pattern: RegExp): RegExp =>
+  new RegExp(pattern.source.replaceAll('OLUME 总机', 'cindy 总机'));
+const PREVIOUS_BRAND_LOGICAL_TOOLS_RE = previousBrandPattern(LOGICAL_COMMAND_TOOLS_DIRECTIVE_RE);
+const PREVIOUS_BRAND_PRE_ROOT_LOGICAL_TOOLS_RE = previousBrandPattern(PRE_ROOT_LOGICAL_COMMAND_TOOLS_DIRECTIVE_RE);
+const PREVIOUS_BRAND_COMMAND_TOOLS_RE = previousBrandPattern(COMMAND_TOOLS_DIRECTIVE_RE);
+const PREVIOUS_BRAND_PRE_ROOT_COMMAND_TOOLS_RE = previousBrandPattern(PRE_ROOT_COMMAND_TOOLS_DIRECTIVE_RE);
+const PREVIOUS_BRAND_LOGICAL_RE = previousBrandPattern(LOGICAL_COMMAND_DIRECTIVE_RE);
+const PREVIOUS_BRAND_PRE_ROOT_LOGICAL_RE = previousBrandPattern(PRE_ROOT_LOGICAL_COMMAND_DIRECTIVE_RE);
+const PREVIOUS_BRAND_COMMAND_RE = previousBrandPattern(COMMAND_DIRECTIVE_RE);
+const PREVIOUS_BRAND_PRE_ROOT_COMMAND_RE = previousBrandPattern(PRE_ROOT_COMMAND_DIRECTIVE_RE);
+
 /** roster 单项解析(id 不含 `,` / `)`,与生成端的 manifest 约束一致)。 */
 const ROSTER_ITEM_RE = /「(.+?)」\(id: ([^,)]+)(?:,指令 \$(\S{1,32}))?\)/g;
 
@@ -578,7 +590,9 @@ export function splitGhostDirective(
 ): { body: string; directive: GhostDirectiveDisplay } | null {
   // 新形态(内嵌工具清单)优先;两个 command 模板尾部文案不同,互不误伤。
   const logicalTools = LOGICAL_COMMAND_TOOLS_DIRECTIVE_RE.exec(content)
-    ?? PRE_ROOT_LOGICAL_COMMAND_TOOLS_DIRECTIVE_RE.exec(content);
+    ?? PRE_ROOT_LOGICAL_COMMAND_TOOLS_DIRECTIVE_RE.exec(content)
+    ?? PREVIOUS_BRAND_LOGICAL_TOOLS_RE.exec(content)
+    ?? PREVIOUS_BRAND_PRE_ROOT_LOGICAL_TOOLS_RE.exec(content);
   if (logicalTools) {
     return {
       body: content.slice(0, logicalTools.index),
@@ -596,6 +610,8 @@ export function splitGhostDirective(
   for (const pattern of [
     COMMAND_TOOLS_DIRECTIVE_RE,
     PRE_ROOT_COMMAND_TOOLS_DIRECTIVE_RE,
+    PREVIOUS_BRAND_COMMAND_TOOLS_RE,
+    PREVIOUS_BRAND_PRE_ROOT_COMMAND_TOOLS_RE,
     PREVIOUS_PLUGIN_COMMAND_TOOLS_DIRECTIVE_RE,
     LEGACY_COMMAND_TOOLS_DIRECTIVE_RE,
   ]) {
@@ -615,7 +631,9 @@ export function splitGhostDirective(
     }
   }
   const logical = LOGICAL_COMMAND_DIRECTIVE_RE.exec(content)
-    ?? PRE_ROOT_LOGICAL_COMMAND_DIRECTIVE_RE.exec(content);
+    ?? PRE_ROOT_LOGICAL_COMMAND_DIRECTIVE_RE.exec(content)
+    ?? PREVIOUS_BRAND_LOGICAL_RE.exec(content)
+    ?? PREVIOUS_BRAND_PRE_ROOT_LOGICAL_RE.exec(content);
   if (logical) {
     return {
       body: content.slice(0, logical.index),
@@ -632,6 +650,8 @@ export function splitGhostDirective(
   for (const pattern of [
     COMMAND_DIRECTIVE_RE,
     PRE_ROOT_COMMAND_DIRECTIVE_RE,
+    PREVIOUS_BRAND_COMMAND_RE,
+    PREVIOUS_BRAND_PRE_ROOT_COMMAND_RE,
     PREVIOUS_PLUGIN_COMMAND_DIRECTIVE_RE,
     LEGACY_COMMAND_DIRECTIVE_RE,
   ]) {

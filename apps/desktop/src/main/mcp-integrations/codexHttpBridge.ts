@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * codexHttpBridge — 把 in-process Cindy MCP server 实例通过 streamable-HTTP
  * 暴露给 codex app-server 子进程。
@@ -969,7 +970,7 @@ function writeBlockedToolCallResponse(
     ? `Built-in tool "${pluginId}" is disabled for this session. Enable it in Settings and start a new session to apply the change.`
     : reason === 'ambiguous_thread_context'
       ? `Built-in tool "${pluginId}" received calls from more than one session in a single batch and cannot tell them apart. Retry the calls one session at a time.`
-      : `Built-in tool "${pluginId}" could not bind this call to a verified Cindy session. This is a session-routing problem, not a plugin setup problem. Start a new task and try again.`;
+      : `Built-in tool "${pluginId}" could not bind this call to a verified ${BRAND_NAME} session. This is a session-routing problem, not a plugin setup problem. Start a new task and try again.`;
   const disabledResult = (id: unknown) => ({
     jsonrpc: '2.0',
     id: id ?? null,

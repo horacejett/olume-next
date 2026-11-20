@@ -2331,10 +2331,10 @@ registerColor('border', GENERATED_DEFAULTS["border"], 'border');
 registerColor('input', GENERATED_DEFAULTS["input"], 'input');
 registerColor('switch-track-off', GENERATED_DEFAULTS["switch-track-off"], '共享 Switch 未选中轨道；跟随主题次要前景，与默认/悬停表面及滑块保持至少 3:1 非文字组件对比度，同时弱于开启态');
 registerColor('switch-thumb-off', GENERATED_DEFAULTS["switch-thumb-off"], '共享 Switch 未选中滑块；跟随主题反相前景，与未选中轨道保持至少 3:1 非文字组件对比度');
-registerColor('switch-thumb-on', GENERATED_DEFAULTS["switch-thumb-on"], '共享 Switch 开启滑块;默认沿用 background 保持旧主题与用户覆盖,CINDY Dark 独立改为近白(用户批准 2026-09-16)');
+registerColor('switch-thumb-on', GENERATED_DEFAULTS["switch-thumb-on"], '共享 Switch 开启滑块;默认沿用 background 保持旧主题与用户覆盖,OLUME Dark 独立改为近白(用户批准 2026-09-16)');
 registerColor('switch-disabled-opacity', GENERATED_DEFAULTS["switch-disabled-opacity"], '共享 Switch 禁用态整体不透明度(纯数值 token,非颜色);全局 0.3(用户裁决 2026-08-05,自出货值 0.5 调深),各皮肤仍可覆盖');
 registerColor('switch-disabled-thumb-opacity', GENERATED_DEFAULTS["switch-disabled-thumb-opacity"], '共享 Switch 禁用态滑块自身不透明度(纯数值 token,叠加在整体不透明度之上);全局 0.5(用户裁决 2026-08-05)——禁用态滑块与轨道趋近、削掉立体感,「不可用」区别于「关」的关键');
-registerColor('switch-track-on', GENERATED_DEFAULTS["switch-track-on"], '共享 Switch 开启态轨道;默认沿用 primary(不覆盖的主题外观不变),移植主题覆盖为各自主题色、CINDY 冻结于决策表;每个覆盖值须过 switchThemeContrast 的 ≥3:1 守卫(用户裁决 2026-08-05)');
+registerColor('switch-track-on', GENERATED_DEFAULTS["switch-track-on"], '共享 Switch 开启态轨道;默认沿用 primary(不覆盖的主题外观不变),移植主题覆盖为各自主题色、OLUME 冻结于决策表;每个覆盖值须过 switchThemeContrast 的 ≥3:1 守卫(用户裁决 2026-08-05)');
 registerColor('ring', GENERATED_DEFAULTS["ring"], 'ring');
 registerColor('primary', GENERATED_DEFAULTS["primary"], 'primary');
 registerColor('primary-foreground', GENERATED_DEFAULTS["primary-foreground"], 'primary-foreground');
@@ -2377,8 +2377,8 @@ registerColor('sidebar', GENERATED_DEFAULTS["sidebar"], 'Light Surface #f8f8f6')
 registerColor('sidebar-border', GENERATED_DEFAULTS["sidebar-border"], 'Light Board #d7d7d4');
 registerColor('sidebar-item-hover', GENERATED_DEFAULTS["sidebar-item-hover"], 'Light Gray #e5e5e5');
 registerColor('sidebar-item-active', GENERATED_DEFAULTS["sidebar-item-active"], 'Light Gray #e5e5e5 — selected pill');
-registerColor('sidebar-item-active-foreground', GENERATED_DEFAULTS["sidebar-item-active-foreground"], 'Selected pill 文字/图标前景(default=foreground 正文;CINDY 2026-07-20 撤红后跟正文色)');
-registerColor('sidebar-item-active-border', GENERATED_DEFAULTS["sidebar-item-active-border"], 'Selected pill 1px 描边(default=invisible 同 pill bg;CINDY 2026-07-20 撤红后跟中性边框)');
+registerColor('sidebar-item-active-foreground', GENERATED_DEFAULTS["sidebar-item-active-foreground"], 'Selected pill 文字/图标前景(default=foreground 正文;OLUME 2026-07-20 撤红后跟正文色)');
+registerColor('sidebar-item-active-border', GENERATED_DEFAULTS["sidebar-item-active-border"], 'Selected pill 1px 描边(default=invisible 同 pill bg;OLUME 2026-07-20 撤红后跟中性边框)');
 registerColor('sidebar-search-bg', GENERATED_DEFAULTS["sidebar-search-bg"], 'Light Surface');
 registerColor('sidebar-muted', GENERATED_DEFAULTS["sidebar-muted"], 'Stone #737373');
 registerColor('sidebar-action-icon', GENERATED_DEFAULTS["sidebar-action-icon"], 'Silver #a3a3a3 — hover action icons');
@@ -2425,7 +2425,7 @@ registerColor('welcome-text', GENERATED_DEFAULTS["welcome-text"], 'Stone #737373
 // 2026-10-01 对齐 CINDY 皮肤页底:#2571 把 cindy-light/cindy-dark 的 surface 改为
 // #F2F2ED / #181818 时登录链路按豁免族未跟进,登录前后背景色不一致;本 token 同步为
 // 这两个值,仍写固定值而非 var(--surface),扩展主题照旧不染色登录页。
-registerColor('login-bg-base', GENERATED_DEFAULTS["login-bg-base"], 'Login — 画布底(亮色 #F2F2ED / 暗色 #181818,与 CINDY 皮肤页底 surface 同值、固定不随扩展主题;纯平,红渐变两层随 PR#104 拍板撤除,暗色沿用纯平口径)');
+registerColor('login-bg-base', GENERATED_DEFAULTS["login-bg-base"], 'Login — 画布底(亮色 #F2F2ED / 暗色 #181818,与 OLUME 皮肤页底 surface 同值、固定不随扩展主题;纯平,红渐变两层随 PR#104 拍板撤除,暗色沿用纯平口径)');
 // 两层品牌红渐变(379:518 径向 / 379:520 线性,代码复现非资产)。图层 opacity
 // 已合入色标 alpha(6%/5%)。CSS 取值为 figma 参数的最近似翻译;PR1 落码时以
 // wave4 帧(368:1375)截图对照为准,允许微调本 token 值,名称与语义冻结。
@@ -2621,8 +2621,8 @@ registerColor('send-btn-bg', GENERATED_DEFAULTS["send-btn-bg"], 'Near Black — 
 registerColor('send-btn-icon', GENERATED_DEFAULTS["send-btn-icon"], 'Send button — grayscale pill');
 registerColor('send-btn-disabled-bg', GENERATED_DEFAULTS["send-btn-disabled-bg"], '历史禁用底色接口；SendButton 采用正常底色 + 40% opacity，当前不消费此字段');
 registerColor('send-btn-disabled-icon', GENERATED_DEFAULTS["send-btn-disabled-icon"], '历史禁用图标接口；SendButton 采用正常图标色 + 40% opacity，当前不消费此字段');
-registerColor('send-btn-hover-bg', GENERATED_DEFAULTS["send-btn-hover-bg"], 'Send button hover bg(default 同 bg,默认皮肤维持 opacity-85 hover;CINDY override 反相中性 hover #2E3237/#E2E2E2,E1D 纳入值表)');
-registerColor('send-btn-pressed-bg', GENERATED_DEFAULTS["send-btn-pressed-bg"], 'Send button pressed bg(default 同 bg;CINDY override 反相中性 pressed #25282C/#D4D4D4,E1D 纳入值表)');
+registerColor('send-btn-hover-bg', GENERATED_DEFAULTS["send-btn-hover-bg"], 'Send button hover bg(default 同 bg,默认皮肤维持 opacity-85 hover;OLUME override 反相中性 hover #2E3237/#E2E2E2,E1D 纳入值表)');
+registerColor('send-btn-pressed-bg', GENERATED_DEFAULTS["send-btn-pressed-bg"], 'Send button pressed bg(default 同 bg;OLUME override 反相中性 pressed #25282C/#D4D4D4,E1D 纳入值表)');
 
 // Permission prompt (F-PERM-2)
 registerColor('perm-code-bg', GENERATED_DEFAULTS["perm-code-bg"], 'Light code block bg');
@@ -2802,16 +2802,16 @@ registerColor('status-bar-accent', GENERATED_DEFAULTS["status-bar-accent"], 'Thi
 // 状态徽章前景(§7 必炸点):橙底(status-bar-accent #FF6600)深字。
 // 此前橙徽章借用 accent-pure-cta-fg(白字)→ #FFFFFF×#FF6600=2.94:1 不达标;
 // 拆独立 token 走深字(=text-primary/text-primary-inv),× status-bar-accent ≥4.5:1。
-registerColor('status-badge-fg', GENERATED_DEFAULTS["status-badge-fg"], '状态徽章前景(§7 必炸点;default 镜像 accent-pure-cta-fg 保证既有 9 主题零变化,CINDY override #1F1F1F)');
+registerColor('status-badge-fg', GENERATED_DEFAULTS["status-badge-fg"], '状态徽章前景(§7 必炸点;default 镜像 accent-pure-cta-fg 保证既有 9 主题零变化,OLUME override #1F1F1F)');
 // E4D 毛玻璃(R1 audit,用户裁决透壁纸 2026-07-17):半透明底色,仅 CINDY override 生效;
 // default 不透明等价色(其他 family 行为零变化)。blur 在 CSS backdrop-filter(50px/6px)。
-registerColor('surface-translucent-sidebar', GENERATED_DEFAULTS["surface-translucent-sidebar"], 'E4D 侧栏半透明底(default 等价 surface;CINDY override rgba #F6F6F6@90%/#120F0F@85% R1 模式1)');
-registerColor('surface-translucent-main', GENERATED_DEFAULTS["surface-translucent-main"], 'E4D 主面板半透明底(default surface-elevated;CINDY override rgba #FFFFFF@93%/#120F0F@85% R1 模式2)');
-registerColor('surface-translucent-overlay', GENERATED_DEFAULTS["surface-translucent-overlay"], 'E4D 浮层半透明底(default surface-elevated;CINDY override rgba #F6F6F6@90%/#252323@80% R1 模式3)');
+registerColor('surface-translucent-sidebar', GENERATED_DEFAULTS["surface-translucent-sidebar"], 'E4D 侧栏半透明底(default 等价 surface;OLUME override rgba #F6F6F6@90%/#120F0F@85% R1 模式1)');
+registerColor('surface-translucent-main', GENERATED_DEFAULTS["surface-translucent-main"], 'E4D 主面板半透明底(default surface-elevated;OLUME override rgba #FFFFFF@93%/#120F0F@85% R1 模式2)');
+registerColor('surface-translucent-overlay', GENERATED_DEFAULTS["surface-translucent-overlay"], 'E4D 浮层半透明底(default surface-elevated;OLUME override rgba #F6F6F6@90%/#252323@80% R1 模式3)');
 // 玻璃侧栏上的搜索输入框底(2026-07-21 玻璃面 hover 半透明化配套):default 透传 surface-elevated
 // 保证其余 9 主题零变化;CINDY override 半透明(light 白 55% 提亮成"可输入"字段感,dark 黑 25%
 // 下陷字段感),方向与 sidebar-item-hover 的叠加方向相反,保证 hover 与输入框视觉可区分。
-registerColor('sidebar-search-input-bg', GENERATED_DEFAULTS["sidebar-search-input-bg"], '玻璃侧栏搜索输入框底(default 等价 surface-elevated;CINDY override rgba 白@55%/黑@25%)');
+registerColor('sidebar-search-input-bg', GENERATED_DEFAULTS["sidebar-search-input-bg"], '玻璃侧栏搜索输入框底(default 等价 surface-elevated;OLUME override rgba 白@55%/黑@25%)');
 registerColor('composer-pill-bg', GENERATED_DEFAULTS["composer-pill-bg"], 'E2 composer pill/圆钮底(输入条 pill/圆钮,比卡面浅一档刻意对比;lead Figma 实测 spec §2-3;取代错稿 glass-pill-bg)');
 registerColor('composer-pill-icon', GENERATED_DEFAULTS["composer-pill-icon"], 'E2 composer pill 图标(light=text-primary #3C3F43;dark #D9D9D9;spec §2-3)');
 registerColor('status-bar-meta', GENERATED_DEFAULTS["status-bar-meta"], 'Stone');
@@ -3093,13 +3093,13 @@ registerColor('create-agent-avatar-ring', GENERATED_DEFAULTS["create-agent-avata
 registerColor('create-agent-avatar-glass-bg', GENERATED_DEFAULTS["create-agent-avatar-glass-bg"], 'CREATE AGENT lockup avatar GLASS fill');
 registerColor('create-agent-avatar-inner-ring-start', GENERATED_DEFAULTS["create-agent-avatar-inner-ring-start"], 'CREATE AGENT lockup avatar inner gradient ring start');
 registerColor('create-agent-avatar-inner-ring-end', GENERATED_DEFAULTS["create-agent-avatar-inner-ring-end"], 'CREATE AGENT lockup avatar inner gradient ring end');
-registerColor('sidebar-nav-text', GENERATED_DEFAULTS["sidebar-nav-text"], 'CINDY sidebar top nav icon / text');
-registerColor('sidebar-list-muted', GENERATED_DEFAULTS["sidebar-list-muted"], 'CINDY sidebar section and project list muted text');
-registerColor('sidebar-user-card-bg', GENERATED_DEFAULTS["sidebar-user-card-bg"], 'CINDY sidebar user capsule background');
-registerColor('sidebar-user-card-bg-hover', GENERATED_DEFAULTS["sidebar-user-card-bg-hover"], 'CINDY sidebar user capsule hover background (light darkens on near-white sidebar, dark lightens)');
-registerColor('sidebar-user-card-border', GENERATED_DEFAULTS["sidebar-user-card-border"], 'CINDY sidebar user capsule border');
-registerColor('sidebar-user-card-text', GENERATED_DEFAULTS["sidebar-user-card-text"], 'CINDY sidebar user capsule text and icon');
-registerColor('caret-accent', GENERATED_DEFAULTS["caret-accent"], 'Editable caret accent; CINDY overrides to focus blue #417CDD per user decision 2026-07-18(撤红改蓝)');
+registerColor('sidebar-nav-text', GENERATED_DEFAULTS["sidebar-nav-text"], 'OLUME sidebar top nav icon / text');
+registerColor('sidebar-list-muted', GENERATED_DEFAULTS["sidebar-list-muted"], 'OLUME sidebar section and project list muted text');
+registerColor('sidebar-user-card-bg', GENERATED_DEFAULTS["sidebar-user-card-bg"], 'OLUME sidebar user capsule background');
+registerColor('sidebar-user-card-bg-hover', GENERATED_DEFAULTS["sidebar-user-card-bg-hover"], 'OLUME sidebar user capsule hover background (light darkens on near-white sidebar, dark lightens)');
+registerColor('sidebar-user-card-border', GENERATED_DEFAULTS["sidebar-user-card-border"], 'OLUME sidebar user capsule border');
+registerColor('sidebar-user-card-text', GENERATED_DEFAULTS["sidebar-user-card-text"], 'OLUME sidebar user capsule text and icon');
+registerColor('caret-accent', GENERATED_DEFAULTS["caret-accent"], 'Editable caret accent; OLUME overrides to focus blue #417CDD per user decision 2026-07-18(撤红改蓝)');
 
 // DS-4 Button 状态矩阵（G2 hover 换色 / G3 pressed）。拍板人 = 用户/设计师，2026-09-03。
 //

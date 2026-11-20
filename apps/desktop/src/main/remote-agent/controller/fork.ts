@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { parseRemoteAgentForkResult, type RemoteAgentForkRequest } from '@cindy/device-link';
 import type { ForkSdkSessionResult } from '@cindy/maker-core';
 
@@ -10,7 +11,7 @@ export async function forkRemoteAgentSession(
 ): Promise<ForkSdkSessionResult> {
   const caps = await RemoteAgentRunClient.caps(invoke);
   if (!caps.nativeFork) {
-    throw new Error('[REMOTE_AGENT_PEER_TOO_OLD] Update Cindy on the computer running this task to fork it.');
+    throw new Error(`[REMOTE_AGENT_PEER_TOO_OLD] Update ${BRAND_NAME} on the computer running this task to fork it.`);
   }
   // 本端有 REMOTE_AGENT_FORK_FAILED 的文案；不声明的旧控制端由被控端回原来的 UNAVAILABLE。
   const result = parseRemoteAgentForkResult(await invoke([{ op: 'fork', ...request, acceptsForkFailed: true }]));

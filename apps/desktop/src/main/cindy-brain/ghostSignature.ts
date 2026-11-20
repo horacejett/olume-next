@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * ghostSignature — .cindy 发布者签名与 Cindy 审核签名的纯 Node 验证器。
  *
@@ -374,7 +375,7 @@ export async function verifyGhostZipSignatures(
       } catch {
         reviewed = false;
       }
-      if (!reviewed) return { ok: false, reason: 'Cindy 审核签名验证失败，包可能已被修改' };
+      if (!reviewed) return { ok: false, reason: `${BRAND_NAME} 审核签名验证失败，包可能已被修改` };
       reviewerName = trustedReviewer.name;
     }
   }

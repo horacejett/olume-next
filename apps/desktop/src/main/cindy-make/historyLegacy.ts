@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { createHash } from 'node:crypto';
 import type { CindyMakeHistoryRecord, MakeFeatureReceipt } from '../../shared/cindyMakeHistory.js';
 import type { ContentGit } from './sourceContent.js';
@@ -31,7 +32,11 @@ export async function readLegacyFeatureReceipts(
         .trim()
         .split(/\s+/);
       const subject = (await git(['show', '-s', '--format=%s', built.commit], source)).trim();
-      if (!HASH.test(parents[0]) || !subject.startsWith('Cindy Make: integrate personal feature'))
+      if (
+        !HASH.test(parents[0]) ||
+        ![`${BRAND_NAME} Make: integrate personal feature`, 'Cindy Make: integrate personal feature']
+          .some((prefix) => subject.startsWith(prefix))
+      )
         continue;
       if (parents.length > 1 && !parents.slice(1).includes(completion.commit)) continue;
       const beforeTree = (await git(['rev-parse', parents[0] + '^{tree}'], source)).trim();

@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { createHmac, randomBytes } from 'node:crypto';
 import { chmod, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import http from 'node:http';
@@ -39,7 +40,7 @@ export function askpassHelperScript(socketPath: string): string {
   const quoted = `'${socketPath.replace(/'/g, `'\\''`)}'`;
   return [
     '#!/bin/sh',
-    '# Cindy input handoff: asks the owner for the password this program needs.',
+    `# ${BRAND_NAME} input handoff: asks the owner for the password this program needs.`,
     `sock=${quoted}`,
     `route="\${${INPUT_HANDOFF_ROUTE_ENV}:-}"`,
     '[ -n "$route" ] && [ -S "$sock" ] || exit 1',

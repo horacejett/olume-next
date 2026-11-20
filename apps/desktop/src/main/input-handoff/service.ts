@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { randomUUID } from 'node:crypto';
 import {
   parseInputHandoffDecision,
@@ -133,7 +134,7 @@ export function buildInputHandoffContinuation(result: HandoffResult): string {
     : result.status === 'succeeded'
     ? 'The owner\'s fields were typed in and confirmed. Check the current screen yourself and handle any buttons or options left; values they entered were not shared with you.'
     : result.failure === 'permission'
-      ? 'Cindy lacks macOS Accessibility permission for input handoff. Ask the owner to allow it on this computer, or continue another way.'
+      ? `${BRAND_NAME} lacks macOS Accessibility permission for input handoff. Ask the owner to allow it on this computer, or continue another way.`
     : result.failure === 'screen_locked'
       ? 'This computer\'s screen is locked (a display going to sleep locks it too), so nothing was read or typed. Ask the owner to wake and unlock it; request input handoff again only after they say it is unlocked.'
       : 'The handoff did not complete. Do not retry it automatically; tell the owner what is still needed or continue another way.';

@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { assertCindyMakeSessionAvailable } from '../cindy-make/featureGate.js';
 import {
@@ -27,7 +28,7 @@ export async function applyPersistedCindyMakeMarker(
   assertCindyMakeSessionAvailable(source);
   if (source !== CINDY_MAKE_SESSION_SOURCE) return false;
   if (o.remoteHostId) {
-    throwIpcError('UNSUPPORTED_CAPABILITY', 'Cindy Make tasks are local-only');
+    throwIpcError('UNSUPPORTED_CAPABILITY', `${BRAND_NAME} Make tasks are local-only`);
   }
   o.vendorOptions = { ...(o.vendorOptions ?? {}), [CINDY_MAKE_VENDOR_OPTION_KEY]: true };
   return true;

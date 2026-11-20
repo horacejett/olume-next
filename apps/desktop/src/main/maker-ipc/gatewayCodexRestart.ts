@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { DeferredCodexRestartService, type DeferredCodexRestartDeps } from './deferredCodexRestart.js';
 
 export interface GatewayCodexRestartDeps {
@@ -31,7 +32,7 @@ export class GatewayCodexRestartService {
         });
         this.hosts.set(key, service);
       }
-      service.schedule('Cindy AI key changed');
+      service.schedule(`${BRAND_NAME} AI key changed`);
     }
     // Keep credential persistence independent of host coordination. The caller
     // commits the matching endpoint before the guarded asynchronous refresh.

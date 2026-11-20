@@ -40,7 +40,7 @@ its error code and partial-input progress alongside the new observation. A faile
 observation does not replace the original action error. Cancelled actions and
 unresolved window identities do not trigger this follow-up read.
 
-Cindy MCP supplies the task's stable driver session. When using the native CLI
+OLUME MCP supplies the task's stable driver session. When using the native CLI
 instead, pass the **same non-default `session` on every read and action**, then
 call `end_session` for that session. Independent invocations without a session
 do not share the screenshot lease. Reuse discovered process/window identities;

@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import os from 'node:os';
 import path from 'node:path';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -33,7 +34,7 @@ const BASE_BRANCH_REF = `refs/heads/${PERSONAL_BASE_BRANCH}`;
 const BASE_TRACKING_REF = `refs/remotes/${PERSONAL_REMOTE_NAME}/${PERSONAL_BASE_BRANCH}`;
 const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 /** Same identity as `MAKE_GIT_IDENTITY`, for commits written through the environment. */
-const MAKE_IDENTITY = { name: 'Cindy Make', email: 'cindy-make@localhost.invalid' };
+const MAKE_IDENTITY = { name: `${BRAND_NAME} Make`, email: 'olume-make@localhost.invalid' };
 const FORK_WAIT_MS = 5 * 60_000;
 const API = 'https://api.github.com';
 

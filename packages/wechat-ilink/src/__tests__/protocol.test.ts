@@ -302,13 +302,16 @@ describe("iLink HTTP boundary", () => {
     );
   });
 
-  it("builds deterministic text messages and includes the declared client identity", async () => {
+  it.each([
+    { botAgent: "Cindy/1.1.21 invalid", expectedAgent: "Cindy/1.1.21" },
+    { botAgent: "invalid", expectedAgent: "OLUME/unknown" },
+  ])("builds deterministic text messages and includes the declared client identity: $botAgent", async ({ botAgent, expectedAgent }) => {
     let request: RequestInit | undefined;
     const transport = new TencentIlinkTransport({
       baseUrl: "https://ilinkai.weixin.qq.com",
       token: "fake-token",
       clientVersion: "1.1.21",
-      botAgent: "Cindy/1.1.21 invalid",
+      botAgent,
       fetch: async (_input, init) => {
         request = init;
         return new Response(JSON.stringify({ ret: 0 }));
@@ -338,7 +341,7 @@ describe("iLink HTTP boundary", () => {
       },
       base_info: {
         channel_version: "1.1.21",
-        bot_agent: "Cindy/1.1.21",
+        bot_agent: expectedAgent,
       },
     });
   });

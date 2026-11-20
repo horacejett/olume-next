@@ -1,3 +1,4 @@
+import { BRAND_IDENTITY } from '@cindy/maker-shared/brand-identity';
 import path from 'node:path';
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
@@ -11,15 +12,13 @@ describe('version handoff entry arguments', () => {
         '--inspect=1234',
         '--user-data-dir=/other',
         '--require=private',
-        'cindy://session/test',
-        'xdt-maker://project/example',
+        `${BRAND_IDENTITY.primaryScheme}://session/test`,
         '--open-folder',
         folder,
         file,
       ]),
     ).toEqual([
-      'cindy://session/test',
-      'xdt-maker://project/example',
+      `${BRAND_IDENTITY.primaryScheme}://session/test`,
       '--open-folder',
       folder,
       file,
@@ -29,10 +28,19 @@ describe('version handoff entry arguments', () => {
     expect(
       versionEntryArguments([
         'https://example.invalid',
+        'cindy://session/test',
+        'xdt-maker://project/example',
         '--open-folder=../private',
         '../file.cindy',
         '--cindy-version-helper=unknown',
       ]),
     ).toEqual([]);
   });
+  it.each(['.olume', '.olumeshare', '.cindy', '.cshare', '.xdtshare'])(
+    'keeps absolute %s imports across a version handoff',
+    (extension) => {
+      const file = path.join(os.tmpdir(), `saved project${extension.toUpperCase()}`);
+      expect(versionEntryArguments([file, `relative${extension}`, `${file}.js`])).toEqual([file]);
+    },
+  );
 });

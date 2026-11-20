@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * main/im/feishu/uiText.ts
  * ---------------------------------------------------------------------------
@@ -42,7 +43,7 @@ export const ui = {
       '🧭 这里是伙伴的主对话，会一直接着聊，不会另开新任务。想换个话题直接说就好；需要单独做的事，伙伴会自己开后台任务。',
     companionLaneNew: '🌱 已为这个群开始一段新对话，之前的上下文收起来了，从头开始吧~',
     companionManagedCommand:
-      '🧭 这个连接已交给伙伴，模型、权限和工作目录跟随伙伴设置。请在 Cindy 的伙伴设置里修改。',
+      `🧭 这个连接已交给伙伴，模型、权限和工作目录跟随伙伴设置。请在 ${BRAND_NAME} 的伙伴设置里修改。`,
   },
 
   // ── agent runtime feedback ─────────────────────────────────────────────────
@@ -51,12 +52,12 @@ export const ui = {
     runtimeError: (errMsg: string) => `⚠️ Agent 翻车了：${errMsg.slice(0, 200)}`,
     sendInternalError: (errMsg: string) => `❌ 内部出 bug 了：${errMsg}`,
     apiKeyMissing:
-      '⚠️ Cindy AI Key 还没配呢~\n去 desktop 的 Settings → 模型供应商里连接 Cindy AI，再来 ping 我',
+      `⚠️ ${BRAND_NAME} AI Key 还没配呢~\n去 desktop 的 Settings → 模型供应商里连接 ${BRAND_NAME} AI，再来 ping 我`,
     authMissing: ({ providerLabel, providerId, missing, agentKind, model, attached }) => {
       const provider = providerLabel ?? providerId ?? '当前供应商';
       const reason =
         missing === 'gateway-key'
-          ? '需要先配置 Cindy AI Key'
+          ? `需要先配置 ${BRAND_NAME} AI Key`
           : missing === 'provider-key'
             ? '还没有配置该供应商的 API Key'
             : missing === 'provider-disconnected'
@@ -161,7 +162,7 @@ export const ui = {
       failed: (reason: string) => `❌ 权限模式没切过去：${reason}`,
       fullAccessConfirmTitle: '⚠️ 确认开启 Full access？',
       fullAccessConfirmBody:
-        'Full access 会关闭工作区沙箱并跳过常规审批。Cindy 可以修改工作区外的文件、执行联网命令且不再询问；内置高风险操作仍会要求确认。',
+        `Full access 会关闭工作区沙箱并跳过常规审批。${BRAND_NAME} 可以修改工作区外的文件、执行联网命令且不再询问；内置高风险操作仍会要求确认。`,
       btnConfirmFullAccess: '开启 Full access',
       btnCancelFullAccess: '保留当前权限',
       fullAccessCancelled: '已取消，保留当前权限',

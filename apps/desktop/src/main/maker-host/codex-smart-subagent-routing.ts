@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -179,7 +180,7 @@ export function buildCodexSmartModelCatalog(
       slug: candidate.model.id,
       display_name: candidate.model.name,
       description:
-        candidate.model.description ?? `Cindy smart Subagent route for ${candidate.model.name}`,
+        candidate.model.description ?? `${BRAND_NAME} smart Subagent route for ${candidate.model.name}`,
       priority,
       context_window: candidate.model.contextWindow,
       max_context_window: candidate.model.contextWindow,

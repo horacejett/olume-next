@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * main/im/host.ts
  * ---------------------------------------------------------------------------
@@ -344,7 +345,7 @@ export const wechatIm = new WechatIM({
             appId: credentials.ilinkBotId,
           }
         : {}),
-      botAgent: `Cindy/${app.getVersion()}`,
+      botAgent: `${BRAND_NAME}/${app.getVersion()}`,
       fetch: (input, init) => net.fetch(input instanceof URL ? input.toString() : input, init),
       ...(onAuthorizationEvent
         ? {

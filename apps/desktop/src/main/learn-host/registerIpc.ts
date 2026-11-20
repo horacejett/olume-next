@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * registerIpc.ts —— learn 功能的 Electron IPC 边界。
  *
@@ -76,7 +77,7 @@ export function registerLearnIpc(): void {
   _learnIpcRegistered = true;
   ipcMain.handle(LEARN_CHANNELS.START, async (_event, req: LearnStartRequest) => {
     if (!isCindyLearnSkillEnabled()) {
-      throwIpcError('PERMISSION_DENIED', 'Cindy Learn is disabled in Local Skills.');
+      throwIpcError('PERMISSION_DENIED', `${BRAND_NAME} Learn is disabled in Local Skills.`);
     }
     try {
       return await mustController().startLearn(req);

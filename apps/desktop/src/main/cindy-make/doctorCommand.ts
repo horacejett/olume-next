@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { randomUUID } from 'node:crypto';
 import {
   captureDataOwnerBroadcastScope,
@@ -146,7 +147,7 @@ export function createMakeDoctorCommand<T extends MakeDoctorEnvironment>(deps: {
         );
       } catch (error) {
         if ((error as { code?: string })?.code === 'busy')
-          throwIpcError('DEVICE_BUSY', 'A Cindy Make operation is already running');
+          throwIpcError('DEVICE_BUSY', `A ${BRAND_NAME} Make operation is already running`);
         throw error;
       }
       let controller = managerOperation.controller;

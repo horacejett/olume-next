@@ -1,6 +1,6 @@
 {
   "name": "@cindy/maker-remote-ssh",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
   "description": "xdt-maker SSH remote: connection pool, ~/.ssh/config IO, credential resolver. Zero Electron deps. Phase A — host management only (no agent-on-remote yet).",
   "type": "module",

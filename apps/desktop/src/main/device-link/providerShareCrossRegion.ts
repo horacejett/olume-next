@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * 供应商分享 · 跨区域受邀者(P3，契约 docs/provider-sharing-contract.md §6)。
  *
@@ -211,7 +212,7 @@ export async function crossRegionOfIntent(intent: ProviderShareInvitationIntent,
   try {
     base = await peerApiBase(region);
   } catch {
-    throwIpcError('REGION_MISMATCH', 'This link belongs to another Cindy service');
+    throwIpcError('REGION_MISMATCH', `This link belongs to another ${BRAND_NAME} service`);
   }
   if (providerShareLinkRegion(intent, { peer: base }) !== 'peer') throwIpcError('INVALID_PARAMS', 'Unknown provider share service');
   return region;

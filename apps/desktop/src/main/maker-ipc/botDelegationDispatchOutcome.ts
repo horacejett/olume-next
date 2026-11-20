@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * 后台任务启动失败的裁决：什么时候还值得重试，什么时候必须明确失败。
  *
@@ -72,7 +73,7 @@ export function classifyBotDelegationDispatchFailure(
     return {
       kind: 'fatal',
       errorCode: 'ACCOUNT_NOT_READY',
-      message: '需要登录后才能执行：当前没有可用的账号与模型来源，请先登录 Cindy 再重新启动任务。',
+      message: `需要登录后才能执行：当前没有可用的账号与模型来源，请先登录 ${BRAND_NAME} 再重新启动任务。`,
     };
   }
   if (STRUCTURAL_FATAL_CODES.has(input.errorCode)) {

@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * cindy-docs/make_xlsx.ts —— 结构化数据 → Excel 工作簿(.xlsx)。
  *
@@ -347,7 +348,7 @@ export function registerMakeXlsxTool(
         const palette = resolveDocsTheme((theme ?? DEFAULT_DOCS_THEME) as DocsThemeName);
 
         const workbook = new ExcelJS.Workbook();
-        workbook.creator = 'Cindy';
+        workbook.creator = BRAND_NAME;
         workbook.created = new Date();
 
         // Excel 的工作表名比较大小写不敏感,但展示名仍保留用户原始大小写。

@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { constants as fsConstants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -973,7 +974,7 @@ export function createComputerMcpServer(
       {
         ok: false,
         errorCode: 'REPLAY_BUDGET_EXCEEDED',
-        data: { message: 'Trajectory replay exceeded Cindy\'s bounded execution budget.' },
+        data: { message: `Trajectory replay exceeded ${BRAND_NAME}\'s bounded execution budget.` },
       },
       true,
     );
@@ -1032,7 +1033,7 @@ export function createComputerMcpServer(
     if (typeof directory !== 'string' || !workingDir) {
       return {
         error: trajectoryValidationFailedResult(
-          'Cindy could not safely resolve the trajectory directory.',
+          `${BRAND_NAME} could not safely resolve the trajectory directory.`,
         ),
       };
     }
@@ -1089,7 +1090,7 @@ export function createComputerMcpServer(
       });
       return {
         error: trajectoryValidationFailedResult(
-          'Cindy could not read the trajectory directory before replay.',
+          `${BRAND_NAME} could not read the trajectory directory before replay.`,
         ),
       };
     }
@@ -1156,7 +1157,7 @@ export function createComputerMcpServer(
           if (currentStat.dev !== stat.dev || currentStat.ino !== stat.ino) {
             return {
               error: trajectoryValidationFailedResult(
-                'The recorded action changed while Cindy was opening it.',
+                `The recorded action changed while ${BRAND_NAME} was opening it.`,
                 turn,
               ),
             };
@@ -1199,7 +1200,7 @@ export function createComputerMcpServer(
         if (!definition) {
           return {
             error: trajectoryValidationFailedResult(
-              `Recorded tool ${tool} is not exposed by this Cindy version.`,
+              `Recorded tool ${tool} is not exposed by this ${BRAND_NAME} version.`,
               turn,
             ),
           };
@@ -1227,7 +1228,7 @@ export function createComputerMcpServer(
         if (!parsed.success) {
           return {
             error: trajectoryValidationFailedResult(
-              `Recorded tool ${tool} does not match the current Cindy schema.`,
+              `Recorded tool ${tool} does not match the current ${BRAND_NAME} schema.`,
               turn,
             ),
           };
@@ -1246,7 +1247,7 @@ export function createComputerMcpServer(
         });
         return {
           error: trajectoryValidationFailedResult(
-            'Cindy could not safely validate this recorded action.',
+            `${BRAND_NAME} could not safely validate this recorded action.`,
             turn,
           ),
         };
@@ -1590,7 +1591,7 @@ export function createComputerMcpServer(
         errorCode: 'SECURE_FIELD',
         data: {
           tool: name,
-          message: 'This element is a password field. Cindy does not let the agent type into password fields.',
+          message: `This element is a password field. ${BRAND_NAME} does not let the agent type into password fields.`,
           hint: 'Call request_input_handoff with this pid and window so the owner fills it from their phone or another computer; leave the window as it is until it ends.',
         },
       },

@@ -15,6 +15,7 @@ import { stripTrailingPathSeparators } from './pathText.js';
 import { normalizeProjectOrderPath } from './projectOrderSync.js';
 import { collapseWorktreeDirForGrouping } from './worktreePaths.js';
 import { CINDY_MAKE_ENABLED, isCindyMakeSource } from './cindyMakeFeature.js';
+import { BRAND_NAME } from './branding.js';
 
 export const MOBILE_HOME_ALL_DEVICES = 'all';
 
@@ -369,7 +370,7 @@ function buildProjectGroups(
         sessionCount: group.reduce((sum, item) => sum + (item.automationGroup?.sessionCount ?? 1), 0),
         sessions: group,
         subtitle: [deviceName, workingDir].filter(Boolean).join(' · '),
-        title: cindyMake ? 'Cindy Make' : projectTitle(workingDir),
+        title: cindyMake ? `${BRAND_NAME} Make` : projectTitle(workingDir),
         workingDir,
       };
     })
@@ -772,13 +773,13 @@ function noDeviceEmptyText(context: MobileHomeNoDeviceContext): { title: string;
       };
     case 'offline':
       return {
-        title: '打开电脑上的 Cindy',
-        copy: '连接过的电脑现在都不在线。在电脑上打开 Cindy 并保持登录，手机会自动连上。',
+        title: `打开电脑上的 ${BRAND_NAME}`,
+        copy: `连接过的电脑现在都不在线。在电脑上打开 ${BRAND_NAME} 并保持登录，手机会自动连上。`,
       };
     default:
       return {
-        title: '连接你电脑上的 Cindy',
-        copy: '目前 Cindy 都运行在你的电脑上，手机版通过远程访问来让你使用电脑上的 Agent。',
+        title: `连接你电脑上的 ${BRAND_NAME}`,
+        copy: `目前 ${BRAND_NAME} 都运行在你的电脑上，手机版通过远程访问来让你使用电脑上的 Agent。`,
       };
   }
 }

@@ -163,6 +163,7 @@ export function orcaMessageTitle(
 const SOURCE_ID_I18N_KEYS: Record<MessageSourceIdKind, string> = {
   plugin: "message.renderer.sourcePluginId",
   mcpApp: "mcpApps.serverId",
+  localApp: "message.renderer.sourceLocalAppId",
   teammate: "message.renderer.sourceTeammateId",
   session: "message.renderer.sourceSessionId",
   automation: "message.renderer.sourceAutomationId",

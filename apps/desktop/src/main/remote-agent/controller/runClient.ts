@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * 远程 Agent 任务的协议客户端(控制端：任务、文件与命令所在的电脑)。
  *
@@ -420,7 +421,7 @@ export function remoteAgentLinkError(error: { code?: string; message?: string } 
       : 'remote agent request failed';
   if (code === 'CHANNEL_NOT_ALLOWED') {
     return Object.assign(
-      new Error("[REMOTE_AGENT_PEER_TOO_OLD] Cindy on the other computer is too old to run agents for this computer."),
+      new Error(`[REMOTE_AGENT_PEER_TOO_OLD] ${BRAND_NAME} on the other computer is too old to run agents for this computer.`),
       { code: 'REMOTE_AGENT_PEER_TOO_OLD' },
     );
   }

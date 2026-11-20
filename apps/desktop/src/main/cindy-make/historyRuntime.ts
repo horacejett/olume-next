@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -1191,7 +1192,7 @@ export async function generateHistoryPersonalVersion(
       }
     })
     .catch(() => {
-      log.warn('Could not persist Cindy Make build result');
+      log.warn(`Could not persist ${BRAND_NAME} Make build result`);
     })
     .finally(() => {
       if (buildJob === job) buildJob = undefined;

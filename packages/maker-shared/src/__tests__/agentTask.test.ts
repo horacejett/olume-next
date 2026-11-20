@@ -87,10 +87,10 @@ describe('subagentSpawnResultIndicatesRunning', () => {
     )).toBe(false);
   });
 
-  it('recognises the durable PI launch receipt', () => {
+  it.each(['Cindy', 'OLUME'])('recognises the durable PI launch receipt from %s', (product) => {
     expect(subagentSpawnResultIndicatesRunning(
       'subagent',
-      'Cindy subagent launched. The agent is working in the background.',
+      `${product} subagent launched. The agent is working in the background.`,
     )).toBe(true);
   });
 });

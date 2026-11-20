@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import type { ByokCache } from './byokCache.js';
 import { BYOK_PROVIDERS_PATH, BYOK_CREDENTIALS_PATH, isByokImageMode, type ByokProvider, type Provider } from '@cindy/model-providers';
 import {
@@ -260,7 +261,7 @@ export function createByokRuntime(
         try {
           onCindyAutoModelsChanged?.();
         } catch {
-          log.warn('Cindy Auto refresh notification failed');
+          log.warn(`${BRAND_NAME} Auto refresh notification failed`);
         }
       }
     },

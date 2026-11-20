@@ -711,7 +711,7 @@ describe('mobileHome', () => {
 
     expect(home.emptyKind).toBe('noDevice');
     expect(home.emptyNoDevice).toEqual({ reason: 'firstRun', devices: [] });
-    expect(home.emptyTitle).toBe('连接你电脑上的 Cindy');
+    expect(home.emptyTitle).toBe('连接你电脑上的 OLUME');
     expect(home.emptyCopy).toContain('远程访问');
     expect(home.emptyCopy).toContain('运行在你的电脑上');
   });
@@ -745,7 +745,7 @@ describe('mobileHome', () => {
       reason: 'offline',
       devices: [{ deviceId: 'mac-a', name: 'mac-a', statusDetail: '3 小时前在线' }],
     });
-    expect(offline.emptyTitle).toBe('打开电脑上的 Cindy');
+    expect(offline.emptyTitle).toBe('打开电脑上的 OLUME');
 
     // 在线但没开远程控制 → 精确到开关的一步引导,copy 指名设备。
     const remoteDisabled = buildMobileHomePresentation({

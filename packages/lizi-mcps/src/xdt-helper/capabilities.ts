@@ -46,14 +46,14 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   },
   {
     key: 'about-cindy',
-    title: `${BRAND_NAME} 自身信息(产品身份 / 开源仓库 / 源码位置)`,
+    title: `${BRAND_NAME} 自身信息(产品身份 / 源码仓库 / 源码位置)`,
     oneLiner: `${BRAND_NAME} 是什么、谁做的、开不开源、源码在哪、agent 跑在哪、版本号怎么查, 以及模型接入(官方服务 / 复用 Coding Plan / 自带 API key / 本地模型)与分区域官网下载定价。`,
     detail: [
       `【是什么】${BRAND_NAME} 是 OLUME 工作台，当前为下一代桌面版本。项目仓库 https://github.com/horacejett/olume-next 当前为私有；继承代码的 Apache-2.0 版权与来源见关于页和 LICENSE / NOTICE。官网分区域: 中国大陆 https://olume.cn, 国际版 https://olume.ai —— 给下载 / 定价链接前先确认用户所在区域, 不要一律给国际版。`,
       `【身份归本条, 执行位置不归】问"你是谁 / 你是什么"以本条为准, 不要用训练数据猜, 也不要凭工作目录路径或工具名反推。但 ${BRAND_NAME} 只是编排方(管会话、工具、上下文与 memory; 底层 harness 是 Claude Code 或 Codex, 可中途切换且上下文连续), 不代表代码在哪执行: agent 进程与 workdir 可能在本机, 也可能在 SSH 远程工作区的远端主机(文件与进程都在远端), 或经设备互联隧道驱动的被控桌面端。问"你跑在哪 / 文件在哪台机器"时以当前会话实际工作区为准, 拿不准就说明, 不要断言。`,
-      `【源码范围】该仓库包含 desktop、mobile、共享 packages 与独立 account-service。当前主要验收桌面端；独立服务尚未部署，移动端尚未完成自有品牌验收。安装版不携带源码, agent 侧无法推断用户是否 clone 过、clone 在哪: 要读改源码就让用户给路径或用工程模式打开, 不要假设固定路径, 更不要因为工作目录里出现品牌名就断定当前目录是源码仓库。`,
+      `【源码范围】桌面和共享 packages 在 https://github.com/horacejett/olume-next 的 codex/olume-foundation 分支维护；移动网页在 https://github.com/horacejett/olume-mobile 独立维护；云服务在前述 olume-next 仓库的 codex/olume-cloud 分支独立维护。客户端仓中的 account-service 为来源快照。安装版不携带源码, agent 侧无法推断用户是否 clone 过、clone 在哪: 要读改源码就让用户给路径或用工程模式打开, 不要假设固定路径, 更不要因为工作目录里出现品牌名就断定当前目录是源码仓库。`,
       `【版本号不要猜】本条不含版本号。CN 版可在"设置 → 关于"看到客户端版本; 国际版该页当前不展示它(只有更新开关与 agent 二进制版本), 别把用户支使过去空找。用 submit_github_issue 提反馈时客户端版本 / OS / 界面语言由系统自动附加, 不用 agent 填。`,
-      `【模型怎么来】可以授权已有 Claude Code / Codex Coding Plan、配置自有 API key 或本地模型。独立 ${BRAND_NAME} 账户服务和模型通道需要部署并配置后才可用，不要承诺当前已上线或推断价格。其它云能力（跨设备、云同步、市场、反馈代理等）同样以运行时服务配置为准，未配置时不可用。`,
+      `【模型怎么来】可以授权已有 Claude Code / Codex Coding Plan、配置自有 API key 或本地模型。${BRAND_NAME} 账户服务已部署在 https://c.olume.cn，移动网页入口为 https://m.olume.cn。官方模型通道通过账户服务衔接 New API 授权，可用模型、权限和余额以当前登录身份的实际返回为准。跨设备、云同步、市场等能力分别以当前运行时服务配置和验证结果为准。`,
     ].join(' '),
   },
   {

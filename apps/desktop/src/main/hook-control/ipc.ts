@@ -738,7 +738,7 @@ function ensureInstances(): { store: SlackHookStore; manager: HookControlManager
               ok: false as const,
               error: {
                 code: 'PERMISSION_DENIED',
-                message: 'Slack Hook requires a Cindy account.',
+                message: `Slack Hook requires a ${BRAND_NAME} account.`,
               },
             }),
     });

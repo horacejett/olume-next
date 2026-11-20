@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import path from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import { app } from 'electron';
@@ -322,7 +323,7 @@ export async function manageCindyMakeTask(sessionId: unknown, action: unknown): 
     !/^[a-zA-Z0-9-]{1,128}$/.test(sessionId) ||
     (action !== 'end' && action !== 'finish' && action !== 'delete')
   )
-    throwIpcError('INVALID_PARAMS', 'Invalid Cindy Make action');
+    throwIpcError('INVALID_PARAMS', `Invalid ${BRAND_NAME} Make action`);
   const client = getDbClient();
   const owner = captureDataOwnerBroadcastScope();
   const isCurrent = () => {
@@ -346,7 +347,7 @@ export async function manageCindyMakeTask(sessionId: unknown, action: unknown): 
     !isCindyMakeWorktreePath(app.getPath('userData'), row.workingDir) ||
     (row.status === 'deleted' && action === 'finish')
   )
-    throwIpcError('NOT_FOUND', 'Cindy Make task unavailable');
+    throwIpcError('NOT_FOUND', `${BRAND_NAME} Make task unavailable`);
   if (!runtime) throwIpcError('PRECONDITION_FAILED', 'busy');
   const featureOperation = cindyMakeManager.getState().upstreamMerge;
   if (

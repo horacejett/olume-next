@@ -648,7 +648,7 @@ export async function refreshCodexGatewayHost(
   const maker = _maker;
   const agent = _codexAgent;
   if (!maker || !agent) return;
-  const guard = await agent.beginLocalHostCredentialChange('Cindy AI key changed', {
+  const guard = await agent.beginLocalHostCredentialChange(`${BRAND_NAME} AI key changed`, {
     allLocalHosts: true,
     credentialMode: 'gateway-key',
     targetHostKey,
@@ -1327,7 +1327,7 @@ export function getMaker(): Maker {
         const meta = await _maker?.getSessionMeta(sessionId);
         // Finalize only the managed task branch; official/personal integration is a separate action.
         if (!meta?.workDir || !isCindyMakeWorktreePath(userData, meta.workDir)) {
-          throw new Error('session working directory is not a Cindy Make worktree');
+          throw new Error(`session working directory is not a ${BRAND_NAME} Make worktree`);
         }
         const env = await createMakeToolchainEnvironment(userData);
         return cindyMakeManager.withProject(makeSourceRoot(userData), () =>

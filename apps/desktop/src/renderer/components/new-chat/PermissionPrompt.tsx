@@ -15,6 +15,7 @@
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { toolNameForDisplay } from '@cindy/maker-shared';
 
 import { BotAvatar } from '@/features/bots/BotAvatar';
 import type { BotChatIdentity } from '@/features/bots/BotSessionContentHeader';
@@ -120,8 +121,8 @@ export function PermissionPrompt({ permission, onRespond, companion }: Permissio
       : description;
 
   const displayTitle = displayName
-    ? t('agentIsland.native.permissionPromptTitleWithTool', { toolName: displayName })
-    : title || t('agentIsland.native.permissionPromptTitleWithTool', { toolName });
+    ? t('agentIsland.native.permissionPromptTitleWithTool', { toolName: toolNameForDisplay(displayName) })
+    : title || t('agentIsland.native.permissionPromptTitleWithTool', { toolName: toolNameForDisplay(toolName) });
   const codeContent = isPluginInstallConsent
     ? consentBody.join('\n')
     : formatToolInput(toolName, input);

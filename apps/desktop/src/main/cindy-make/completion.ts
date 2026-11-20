@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import path from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { contentRef, taskCommitRef, taskContentRef, type ContentGit } from './sourceContent.js';
@@ -112,11 +113,11 @@ export async function collectCindyMakeChanges(
       await realpath(path.join(makeSourceCheckoutPath(userData), '.git')),
     )
   )
-    throw new Error('Unexpected Cindy Make worktree');
+    throw new Error(`Unexpected ${BRAND_NAME} Make worktree`);
   const { commit, tree } = await commitLocalFiles(
     git,
     worktree,
-    'Cindy Make: complete personal change',
+    `${BRAND_NAME} Make: complete personal change`,
   );
   await git(['update-ref', taskContentRef(runId, 'complete'), tree], worktree);
   await git(['update-ref', taskCommitRef(runId), commit], worktree);

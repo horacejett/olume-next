@@ -1,4 +1,4 @@
-import { truncateToolText, type ToolUseDescriptor } from '@cindy/maker-shared';
+import { toolNameForDisplay, truncateToolText, type ToolUseDescriptor } from '@cindy/maker-shared';
 
 /** Lightweight human-readable parameter shared by full tool rows and live previews. */
 export interface DisplayParam {
@@ -72,17 +72,17 @@ export function extractDisplayParam(
       return {
         text: `${descriptor.serverLabel} · ${descriptor.toolLabel}`,
         fullTitle: descriptor.detail
-          ? `${descriptor.toolName}\n${descriptor.detail}`
-          : descriptor.toolName,
+          ? `${toolNameForDisplay(descriptor.toolName)}\n${descriptor.detail}`
+          : toolNameForDisplay(descriptor.toolName),
       };
     case 'dynamic':
       return {
         text: descriptor.namespace
-          ? `${descriptor.namespace} · ${descriptor.toolLabel}`
+          ? `${descriptor.namespaceLabel ?? descriptor.namespace} · ${descriptor.toolLabel}`
           : descriptor.toolLabel,
         fullTitle: descriptor.detail
-          ? `${descriptor.toolName}\n${descriptor.detail}`
-          : descriptor.toolName,
+          ? `${toolNameForDisplay(descriptor.toolName)}\n${descriptor.detail}`
+          : toolNameForDisplay(descriptor.toolName),
       };
     case 'collab':
       return {
@@ -92,6 +92,6 @@ export function extractDisplayParam(
           : descriptor.toolName,
       };
     case 'generic':
-      return { text: descriptor.toolName };
+      return { text: descriptor.toolLabel ?? descriptor.toolName };
   }
 }

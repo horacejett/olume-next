@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseMessageToolUse } from '../messageNormalize.js';
 import {
+  toolNameForDisplay,
   createdPathsFromDescriptor,
   describeToolUse,
   humanizeToolToken,
@@ -403,6 +404,19 @@ describe('describeToolUse — search / web / todo / task tools', () => {
 });
 
 describe('describeToolUse — mcp / dynamic / collab', () => {
+  // 截图回归：旧会话的第一方工具展示 OLUME，调用身份和第三方同名前缀保持原值。unit。
+  it.each([
+    ['mcp__cindy_scheduler__list_tools', 'cindy_scheduler', 'olume_scheduler'],
+    ['mcp:cindy_memory:call_tool', 'cindy_memory', 'olume_memory'],
+    ['mcp:cindy:ghost_call', 'cindy', 'olume'],
+    ['mcp:cindy_scheduler_custom:list_tools', 'cindy_scheduler_custom', 'cindy_scheduler_custom'],
+    ['mcp:cindy_orca__external:start_team', 'cindy_orca__external', 'cindy_orca__external'],
+    ['mcp__cindy_orca__external__start_team', 'cindy_orca', 'cindy_orca'],
+  ])('separates the display namespace from the persisted identity for %s', (toolName, server, serverLabel) => {
+    const descriptor = describeToolUse(toolName, {});
+    expect(descriptor).toMatchObject({ kind: 'mcp', toolName, server, serverLabel });
+  });
+
   it('builds mcp descriptors with humanized tool label and detail', () => {
     expect(describeToolUse('mcp__feishu__read_by_url', { url: 'https://f.cn/doc' })).toEqual({
       kind: 'mcp',
@@ -464,6 +478,23 @@ describe('describeToolUse — generic fallback', () => {
 });
 
 describe('helpers', () => {
+  it.each([
+    ['mcp__cindy_scheduler__list_tools', 'mcp__olume_scheduler__list_tools'],
+    ['mcp:cindy_docs:render_pdf', 'mcp:olume_docs:render_pdf'],
+    ['dynamic:cindy:ask_user_question', 'dynamic:olume:ask_user_question'],
+    ['dynamic:xdt_maker:ask_user_question', 'dynamic:olume:ask_user_question'],
+    ['cindy__ask_user_question', 'olume__ask_user_question'],
+    ['mcp:cindy_scheduler', 'mcp:olume_scheduler'],
+    ['mcp:custom', 'mcp:custom'],
+    ['cindy_pi_command', 'olume_pi_command'],
+    ['cindy.media.download', 'olume.media.download'],
+    ['mcp:custom:cindy_pi_command', 'mcp:custom:cindy_pi_command'],
+    ['mcp:cindy_scheduler_custom:list_tools', 'mcp:cindy_scheduler_custom:list_tools'],
+    ['mcp__cindy_orca__external__start_team', 'mcp__cindy_orca__external__start_team'],
+  ])('formats first-party fallback and tooltip names for %s', (name, display) => {
+    expect(toolNameForDisplay(name)).toBe(display);
+  });
+
   it('humanizes underscore tokens', () => {
     expect(humanizeToolToken('read_by_url')).toBe('read by url');
     expect(humanizeToolToken('part_a__part_b')).toBe('part a part b');

@@ -211,6 +211,33 @@ describe('语言提及软提示已移除(2026-07-14 定案:不再追加、不再
 });
 
 describe('splitGhostDirective(召唤卡片渲染层解析,与生成端同模板 round-trip)', () => {
+  it('updates current dispatch copy while recognizing exact persisted previous-brand templates', () => {
+    for (const namespace of [undefined, 'acme']) {
+      for (const includeTools of [false, true]) {
+        const selected = ghost('draw', true, { namespace });
+        selected.manifest = {
+          ...selected.manifest,
+          tools: includeTools ? [{ name: 'gen_image', description: 'User Cindy tool' }] : undefined,
+        };
+        const body = namespace ? '$draw/acme keep Cindy in user text' : '$draw keep Cindy in user text';
+        const current = expandGhostCommand(body, [selected]);
+        expect(current).toContain('OLUME 总机');
+        expect(current).toContain('mcp__cindy__ghost_call');
+        const previous = current.replaceAll('OLUME 总机', 'cindy 总机');
+        for (const persisted of [
+          current, previous,
+          previous.replace('若指令带 /@root，ghost_call 必须显式传 namespace:null。', ''),
+        ]) {
+          const split = splitGhostDirective(persisted);
+          expect(split).toMatchObject({ body, directive: { kind: 'command', ghostId: 'art' } });
+          expect(persisted.endsWith(`\n\n${split!.directive.raw}`)).toBe(true);
+          if (includeTools && split?.directive.kind === 'command') {
+            expect(split.directive.toolsJson).toContain('User Cindy tool');
+          }
+        }
+      }
+    }
+  });
   it('parses the exact previously persisted direct-tool hint in both command forms', () => {
     for (const tools of [undefined, [{ name: 'gen_image', description: 'x' }]]) {
       const current = expandGhostCommand('$画图 一只猫', [
@@ -378,7 +405,7 @@ describe('硬指令内嵌工具清单(显式点名免 ghost_list,2026-07-16)', (
       ],
     };
     const out = expandGhostCommand('$画图 x', [g]);
-    expect(out).toContain('先用 cindy 总机的 ghost_list 查它声明的工具与参数');
+    expect(out).toContain('先用 OLUME 总机的 ghost_list 查它声明的工具与参数');
     expect(out).not.toContain('无需先 ghost_list');
     const split = splitGhostDirective(out)!;
     expect(split.directive.kind).toBe('command');

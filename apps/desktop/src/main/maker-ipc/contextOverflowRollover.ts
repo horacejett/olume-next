@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * 同一任务里的 Cindy 保底压缩执行器。
  *
@@ -1305,7 +1306,7 @@ export function createContextOverflowRollover(deps: ContextOverflowRolloverDeps)
           const generation = deps.readPendingHandoffGeneration?.(sessionId);
           let source = (await deps.listMessages(sessionId)).filter((message) => message.role !== 'error');
           if (source.length === 0 && row.contextTokens !== 0) {
-            throw new Error('Cindy history is unavailable for native session recovery');
+            throw new Error(`${BRAND_NAME} history is unavailable for native session recovery`);
           }
           assertCanCommit();
           const live = deps.getLiveSession(sessionId);

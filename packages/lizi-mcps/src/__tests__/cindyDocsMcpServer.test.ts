@@ -441,6 +441,7 @@ describe('make_xlsx', () => {
 
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.readFile(result.path as string);
+    expect(wb.creator).toBe('OLUME');
     const ws = wb.getWorksheet('明细')!;
     expect(ws.getRow(1).font?.bold).toBe(true);
     // exceljs 的 views 是 normal / frozen / split 的联合类型,ySplit 只存在于
@@ -650,6 +651,7 @@ describe('make_pptx', () => {
     expect(light.ok).toBe(true);
     expect(light.slides).toBe(2);
     expect(light.theme).toBe('light');
+    expect(await unzip(light.path as string, 'docProps/core.xml')).toContain('<dc:creator>OLUME</dc:creator>');
 
     const slide1 = await unzip(light.path as string, 'ppt/slides/slide1.xml');
     expect(slide1).toContain('结论先行');
@@ -1123,6 +1125,7 @@ describe('read_sheet', () => {
     const bomb = await callTool(client, 'read_sheet', { path: 'bomb.xlsx' });
     expect(bomb.errorCode).toBe('FILE_TOO_LARGE');
     expect((bomb.data as Record<string, string>).hint).toContain('压缩');
+    expect((bomb.data as Record<string, string>).hint).toContain('OLUME');
 
     const manyEntries = new JSZip();
     for (let i = 0; i <= MAX_XLSX_ZIP_ENTRIES; i += 1) {

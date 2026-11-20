@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * Lead 所在电脑：协同远端 Worker 的宿主装配。
  *
@@ -380,7 +381,7 @@ export function createOrcaRemoteWorkers(deps: OrcaRemoteWorkersDeps) {
         return {
           ok: false,
           errorCode: 'UNSUPPORTED_CAPABILITY',
-          message: `${name} 的 Cindy 版本过旧，需要更新后才能运行协同 Worker。`,
+          message: `${name} 的 ${BRAND_NAME} 版本过旧，需要更新后才能运行协同 Worker。`,
         };
       }
       if (supported === null) {
@@ -471,7 +472,7 @@ export function createOrcaRemoteWorkers(deps: OrcaRemoteWorkersDeps) {
           return {
             ok: false,
             errorCode: 'UNSUPPORTED_CAPABILITY',
-            message: `${name} 的 Cindy 版本过旧，需要更新后才能运行协同 Worker。`,
+            message: `${name} 的 ${BRAND_NAME} 版本过旧，需要更新后才能运行协同 Worker。`,
           };
         }
         deps.log.warn('orca remote worker: open failed', { deviceId: input.deviceId, code });

@@ -16,6 +16,8 @@
  * 「curl 命令」会在规则语法变化时悄悄说谎,而这是一条授权文案,宁可技术感强一点。
  */
 
+import { toolNameForDisplay } from '@cindy/maker-shared/tool-use-descriptor';
+
 /** 未知形状一律当作「无法描述」,调用方据此隐藏按钮 —— 不猜、不兜底放宽。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -25,8 +27,9 @@ function describeRule(rule: unknown): string | null {
   if (!isRecord(rule)) return null;
   const toolName = typeof rule.toolName === 'string' ? rule.toolName.trim() : '';
   if (!toolName) return null;
+  const displayName = toolNameForDisplay(toolName);
   const ruleContent = typeof rule.ruleContent === 'string' ? rule.ruleContent.trim() : '';
-  return ruleContent ? `${toolName}(${ruleContent})` : toolName;
+  return ruleContent ? `${displayName}(${ruleContent})` : displayName;
 }
 
 /**

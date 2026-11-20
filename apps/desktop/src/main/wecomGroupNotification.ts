@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { ipcMain, net } from 'electron';
 
 import {
@@ -219,7 +220,7 @@ export class WecomGroupNotificationService implements WecomGroupNotificationPubl
     const accountGeneration = captureImAccountGeneration();
     if (accountGeneration === null) throw new ImAccountScopeClosedError();
     return this.enqueue(async () => {
-      const chunks = splitUtf8(markdown.trim() || 'Cindy 通知');
+      const chunks = splitUtf8(markdown.trim() || `${BRAND_NAME} 通知`);
       for (const chunk of chunks) {
         if (!isImAccountGenerationCurrent(accountGeneration)) {
           throw new ImAccountScopeClosedError();

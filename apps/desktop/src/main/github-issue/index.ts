@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * github-issue/index.ts —— module holder + 真实依赖接线。
  *
@@ -57,7 +58,7 @@ export async function submitGithubIssueForSession(
     return {
       ok: false,
       errorCode: 'AUTH_NOT_READY',
-      message: '提交官方反馈需要登录 Cindy 账号。',
+      message: `提交官方反馈需要登录 ${BRAND_NAME} 账号。`,
     };
   }
   const bridge = bridgeHolder;
@@ -66,7 +67,7 @@ export async function submitGithubIssueForSession(
     return {
       ok: false,
       errorCode: 'HOST_NOT_READY',
-      message: 'Cindy 主进程 issue 提交服务尚未就绪,请告知用户稍等几秒后重试。',
+      message: `${BRAND_NAME} 主进程 issue 提交服务尚未就绪,请告知用户稍等几秒后重试。`,
     };
   }
   const githubUserSubmitterDeps: GithubUserIssueSubmitterDeps = buildGithubUserSubmitterDeps();

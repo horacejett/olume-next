@@ -46,6 +46,7 @@
     "sourceTeammateId": "仲間 ID：{{id}}",
     "sourceAutomationId": "自動化 ID：{{id}}",
     "sourcePluginId": "プラグイン ID：{{id}}",
+    "sourceLocalAppId": "アプリ ID：{{id}}",
     "sourceMemberId": "メンバー ID：{{id}}",
     "openSourceDeviceHint": "デバイスの詳細を開きます。デバイス ID：{{id}}",
     "sourceDeviceRemoved": "このデバイスは削除されました",

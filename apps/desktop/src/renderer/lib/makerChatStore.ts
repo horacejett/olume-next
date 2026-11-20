@@ -16873,7 +16873,7 @@ function enqueueCindyMakeCardPersistence(
       }
     })
     .catch((error) => {
-      log.warn('Failed to persist Cindy Make card:', error);
+      log.warn('Failed to persist OLUME Make card:', error);
     });
   cindyMakeCardQueues.set(key, next);
 }

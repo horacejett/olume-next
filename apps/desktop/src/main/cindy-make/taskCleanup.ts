@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { lstat, realpath } from 'node:fs/promises';
 import originalFs from 'original-fs';
 import path from 'node:path';
@@ -16,7 +17,7 @@ import {
 export type MakeTaskAction = 'end' | 'finish' | 'delete';
 export type MakeTaskError = CindyMakeTaskError;
 export function taskError(code: MakeTaskError): Error & { code: MakeTaskError } {
-  return Object.assign(new Error('Cindy Make task ' + code), { code });
+  return Object.assign(new Error(`${BRAND_NAME} Make task ` + code), { code });
 }
 
 async function exists(target: string): Promise<boolean> {

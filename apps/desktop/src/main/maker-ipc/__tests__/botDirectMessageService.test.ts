@@ -653,7 +653,7 @@ describe('botDirectMessageService', () => {
     expect(dispatch).toHaveBeenCalledOnce();
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({
       targetSessionId: 'b-main',
-      message: expect.stringContaining('Direct message from Cindy Bot "总控" (bot-a)'),
+      message: expect.stringContaining('Direct message from OLUME Bot "总控" (bot-a)'),
       persistedContent: expect.stringContaining('请把发布风险告诉我。'),
       clientId: 'bot-dm:message-1:message-1',
     }));
@@ -691,7 +691,7 @@ describe('botDirectMessageService', () => {
 
     const envelope = dispatch.mock.calls[0]?.[0]?.message as string;
     const [header] = envelope.split('\n');
-    expect(header).toMatch(/^\[Direct message from Cindy Bot "[^\n]+" \(bot-a\)\]$/);
+    expect(header).toMatch(/^\[Direct message from OLUME Bot "[^\n]+" \(bot-a\)\]$/);
     expect(header.length).toBeLessThanOrEqual(180);
     expect(envelope.split('\n\n')).toHaveLength(2);
     expect(envelope).toContain('hello');

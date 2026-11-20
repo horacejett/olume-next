@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import path from 'node:path';
 import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -155,7 +156,7 @@ export function readPersonalVersionRecord(profile: string, id: string): Personal
       (typeof item.version !== 'string' ||
         item.version.length < 1 ||
         item.version.length > 128 ||
-        !/^Cindy Make [A-Za-z0-9-]{8}$/.test(item.version))) ||
+        !/^(?:OLUME|Cindy) Make [A-Za-z0-9-]{8}$/.test(item.version))) ||
     typeof item.builtAt !== 'string' ||
     !Number.isFinite(Date.parse(item.builtAt)) ||
     typeof item.commit !== 'string' ||
@@ -482,7 +483,7 @@ export async function retainPersonalVersion(input: {
       protocol: 1,
       id,
       profile: input.profile,
-      version: `Cindy Make ${id.slice(0, 8)}`,
+      version: `${BRAND_NAME} Make ${id.slice(0, 8)}`,
       title: input.title,
       commit: input.commit,
       ...(input.tree ? { tree: input.tree } : {}),

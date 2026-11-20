@@ -112,6 +112,22 @@ describe("sender labels", () => {
     },
   );
 
+  it.each(['en', 'zh-CN', 'zh-TW', 'ja', 'ko'])(
+    'keeps the local app identity readable in %s',
+    async (language) => {
+      await i18n.changeLanguage(language);
+      try {
+        const label = sourceIdText({ sourcePlugin: { pluginId: 'local-app:com.example.notes' } });
+        expect(label).toBe(i18n.t('message.renderer.sourceLocalAppId', { id: 'com.example.notes' }));
+        expect(label).toContain('com.example.notes');
+        expect(label).not.toContain('local-app:');
+        expect(label).not.toContain('message.renderer.');
+      } finally {
+        await i18n.changeLanguage('zh-CN');
+      }
+    },
+  );
+
   it("formats plugin, automation (incl. redacted) and Orca titles with the shared wording", () => {
     expect(sourcePluginLabel({ pluginId: "p", name: "日报" })).toBe(
       "由插件「日报」发送",

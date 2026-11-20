@@ -116,7 +116,12 @@ describe('local Cindy version snapshots', () => {
     expect(hasPublishedPersonalVersionCommit(h.userData, h.commit)).toBe(true);
     const a = await verifyPersonalVersion(h.userData, first, h.original);
     expect(a.builtAt).toBe(h.builtAt);
-    expect(a.version).toBe(`Cindy Make ${first.slice(0, 8)}`);
+    expect(a.version).toBe(`OLUME Make ${first.slice(0, 8)}`);
+    const metadata = path.join(versionDirectory(h.userData, first), 'version.json');
+    writeVersionJson(metadata, { ...a, version: `Cindy Make ${first.slice(0, 8)}` });
+    expect(verifyPersonalVersionSync(h.userData, first, h.original).version)
+      .toBe(`Cindy Make ${first.slice(0, 8)}`);
+    writeVersionJson(metadata, a);
     expect(listPersonalVersions(h.userData, h.original)).toEqual([
       expect.objectContaining({
         id: first,

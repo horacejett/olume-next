@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { currentSessionCreationSignal } from '../../localDb/sessionRuntimeCleanup.js';
 /**
  * 在另一台电脑上启动 Agent、任务留在本机(控制端入口)。
@@ -884,7 +885,7 @@ async function prepareAndStartRemoteAgentSession(
         throw new Error('[REMOTE_AGENT_UNSUPPORTED] The other computer does not support the virtual workspace required to protect local paths.');
       }
       if (client && caps.localApplication !== true) {
-        throw new Error('[REMOTE_AGENT_PEER_TOO_OLD] Update Cindy on the computer providing this supplier to use it from an external application.');
+        throw new Error(`[REMOTE_AGENT_PEER_TOO_OLD] Update ${BRAND_NAME} on the computer providing this supplier to use it from an external application.`);
       }
       deps.pool?.noteMaxRuns(caps.maxRuns);
       deps.pool?.noteIdleReclaimMinutes(caps.idleReclaimMinutes);

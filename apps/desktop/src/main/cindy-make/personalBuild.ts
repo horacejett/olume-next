@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -325,7 +326,7 @@ export async function buildCindyPersonal(
           const candidate = await commitLocalFiles(
             git,
             merge,
-            'Cindy Make: integrate personal feature',
+            `${BRAND_NAME} Make: integrate personal feature`,
             true,
           );
           candidateTree = candidate.tree;

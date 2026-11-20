@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * Claude 原生 Auto 分类器故障检测与 Cindy fallback 切换。
  *
@@ -448,7 +449,7 @@ export function createClaudeAutoPermissionFallbackCoordinator(
       }
       await session.useCindyAutoReviewFallback();
       counters.switched += 1;
-      deps.logger.info('auto permission classifier unavailable; session kept on Auto with Cindy fallback', {
+      deps.logger.info(`auto permission classifier unavailable; session kept on Auto with ${BRAND_NAME} fallback`, {
         sessionId: signal.sessionId,
         agentKind: signalAgentKind,
         status: signal.status,

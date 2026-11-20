@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * cindy_sshMcpServer.ts
  * ---------------------------------------------------------------------------
@@ -46,7 +47,7 @@ const D_CALL_TOOL =
   '`AMBIGUOUS_HOST` = hostname 命中多台，改用 alias；' +
   '`SSH_AUTH_FAILED` = 认证失败（确定性错误，不要重试，把 hint 转告用户）；' +
   '`SSH_AGENT_UNAVAILABLE` = 本机 SSH Agent 不可用（启动 Agent / ssh-add 后再试）；' +
-  '`SSH_CONFIG_AUTH_UNSUPPORTED` = Cindy 暂不能安全复现该主机的部分 SSH 配置规则（确定性错误，不要重试）；' +
+  `\`SSH_CONFIG_AUTH_UNSUPPORTED\` = ${BRAND_NAME} 暂不能安全复现该主机的部分 SSH 配置规则（确定性错误，不要重试）；` +
   '`SSH_CONNECT_FAILED` = 连接/执行失败；' +
   '`EXEC_TIMEOUT` = 命令超时（长任务改 nohup 后台跑再轮询）；' +
   '`INVALID_ARGS` = zod schema 校验失败（返回 schema 自纠）；' +

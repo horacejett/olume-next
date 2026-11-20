@@ -1,6 +1,6 @@
-import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { todoAccess } from '../../maker-ipc/botTodoAccess.js';
 import type { TodoPatch } from '@cindy/maker-shared/teammate-todo';
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /** Cindy Bots 的 main-side 权威数据边界。
  *
  * Bot profile 与 Session 归属只在这里写入 SQLite；renderer 只读取投影，
@@ -1761,7 +1761,7 @@ export async function createBotProfile(raw: unknown) {
   if (templateId === 'cindy') {
     const existingCindy = await findExistingCindy(client);
     assertCreationOwnerStillCurrent();
-    if (existingCindy?.status === 'deleting') throwIpcError('PRECONDITION_FAILED', 'Cindy 正在删除，请稍后重试');
+    if (existingCindy?.status === 'deleting') throwIpcError('PRECONDITION_FAILED', 'BOT 正在删除，请稍后重试');
     if (existingCindy) return existingCindy;
   }
   assertCreationOwnerStillCurrent();
@@ -1791,7 +1791,7 @@ export async function createBotProfile(raw: unknown) {
     assertCreationOwnerStillCurrent();
     if (templateId === 'cindy' && (error as { code?: string }).code === 'ALREADY_EXISTS') {
       const existing = await findExistingCindy(client);
-      if (existing?.status === 'deleting') throwIpcError('PRECONDITION_FAILED', 'Cindy 正在删除，请稍后重试');
+      if (existing?.status === 'deleting') throwIpcError('PRECONDITION_FAILED', 'BOT 正在删除，请稍后重试');
       if (existing) return existing;
     }
     if ((error as { code?: string }).code === 'ALREADY_EXISTS') throwIpcError('ALREADY_EXISTS', '已有同名伙伴，请换一个名字');

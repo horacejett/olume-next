@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * clientEndpointsService.ts
  * ---------------------------------------------------------------------------
@@ -995,7 +996,7 @@ export async function initClientEndpoints(): Promise<boolean> {
   // Ordinary packaged apps still use CDN; ambient file/env overrides cannot enable this path.
   const versionSnapshot = getCindyVersionEndpointOverride();
   const source: EndpointSource = versionSnapshot
-    ? { kind: 'file', filePath: 'Cindy Make' }
+    ? { kind: 'file', filePath: `${BRAND_NAME} Make` }
     : resolveEndpointSource({
         isPackaged: app.isPackaged,
         env: {

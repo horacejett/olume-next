@@ -194,7 +194,7 @@ const GENERATED_OVERRIDES = {
 
 export const cindyDark: Theme = {
   id: 'cindy-dark',
-  name: 'CINDY Dark',
+  name: 'OLUME Dark',
   type: 'dark',
   colors: {
     ...GENERATED_OVERRIDES,

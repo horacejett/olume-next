@@ -14,7 +14,7 @@ const FORBIDDEN_TERMS = [
   },
 ];
 
-// Agent 工具名会直接显示在工具调用卡片和模型上下文中，也属于产品身份。
+// 旧工具协议仅在明确的会话兼容路径保留。产品展示由 toolUseDescriptor 的行为回归覆盖。
 // 字符串拆开书写，避免 guard 把自己的规则定义误判成违规。
 const FORBIDDEN_AGENT_TOOL_IDENTIFIERS = [
   { term: 'lizi_' + 'xdt_helper', replacement: 'cindy_helper' },
@@ -27,7 +27,13 @@ function isAllowedLegacyAgentToolIdentifier(file, line, term) {
     (file === 'packages/maker-core/src/agents/codex/index.ts' &&
       line.includes('LEGACY_ASK_USER_DYNAMIC_TOOL_NAMESPACE')) ||
     (file === 'packages/maker-core/src/agents/codex/index.test.ts' &&
-      line.includes("namespace: '" + 'xdt_' + "maker'"))
+      (line.includes("namespace: '" + 'xdt_' + "maker'") ||
+        line.includes("tool: '" + 'xdt_' + "maker__ask_user_question'"))) ||
+    ((file === 'packages/maker-shared/src/toolUseDescriptor.ts' ||
+      file === 'packages/maker-shared/src/__tests__/toolUseDescriptor.test.ts') &&
+      (line.includes("'" + 'xdt_' + "maker__ask_user_question'") ||
+        line.includes("'" + 'xdt_' + "maker'") ||
+        line.includes("'dynamic:" + 'xdt_' + "maker:ask_user_question'")))
   );
 }
 

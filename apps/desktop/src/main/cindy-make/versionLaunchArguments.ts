@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { matchDeepLinkPrefix } from '../../shared/deepLinkSchemes.js';
+import { PLUGIN_FILE_EXTS, SHARE_FILE_EXTS } from '../../shared/fileTypes.js';
 
 /** Only existing product entry arguments may cross a version handoff; no Node/debug/profile flags. */
 export function versionEntryArguments(argv: readonly string[]): string[] {
@@ -18,7 +19,10 @@ export function versionEntryArguments(argv: readonly string[]): string[] {
       path.isAbsolute(value.slice(value.indexOf('=') + 1))
     )
       result.push(value);
-    else if (path.isAbsolute(value) && /\.(cindy|cshare)$/i.test(value)) result.push(value);
+    else if (
+      path.isAbsolute(value) &&
+      [...PLUGIN_FILE_EXTS, ...SHARE_FILE_EXTS].some((extension) => value.toLowerCase().endsWith(extension))
+    ) result.push(value);
   }
   return result;
 }

@@ -1,5 +1,7 @@
 # OLUME 项目状态与接续
 
+**2026-11-20 工具品牌漏项修复（源码候选）**。Desktop 0.0.51 修正动态问答注册、工具执行记录、授权与悬停展示；同步核对模型说明、错误和 Office 作者字段。旧 MCP/Pi 身份仍作授权与会话兼容，不能声称源码零残留。各受影响包类型检查和行为回归通过，当前已公证 DMG 仍为 0.0.50，H5 未随本批发布。核对上游当前正式版 v141，本批尚未合入该版本。 [源码映射及保留项](../upstream-parity/tool-branding-2026-11-20.md)
+
 **2026-11-18 移动网页远程 BOT 会话**。线上 0.1.16 的同构建已复现触摸不能滚动。H5 0.1.18 已发布到 `m.olume.cn`，手机尺寸 Chromium 回归能上下滑动并翻到已加载记录的顶部，公网启动资源和登录回跳通过。`h5.olume.cn` 沿用 0.1.11，iPhone Safari 真机待复验。 [移动发布与验收](https://github.com/horacejett/olume-mobile/blob/main/docs/HTTPS-H5-AUTH.md#正式移动入口)
 
 **2026-11-18 国内 0.0.50 DMG**。Apple 芯片安装包已重打。App 和 DMG 分别通过 Developer ID 签名、Apple 公证、票据装订和 Gatekeeper。只读挂载复核实际迁移入口与四项办公 Skill，首次安装启动待验证。 [打包与校验记录](iterations/desktop-cn-package-2026-11-15.md#国内-0050-dmg-签名与公证)

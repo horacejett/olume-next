@@ -41,7 +41,7 @@ export const CINDY_SUBAGENT_TOOL_NAME = 'subagent';
 export const CINDY_SUBAGENT_EXTENSION_FILENAME = 'cindy-subagent.ts';
 export const CINDY_SUBAGENT_RUNNER_CONTROL_TITLE = 'cindy:pi-subagent-runner';
 
-/** Cindy 注入给子进程的 env 名:pi 二进制路径、递归深度、子代理模型。 */
+/** OLUME 注入给子进程的 env 名:pi 二进制路径、递归深度、子代理模型。 */
 export const CINDY_SUBAGENT_ENV = {
   binary: 'CINDY_PI_SUBAGENT_BINARY',
   depth: 'CINDY_PI_SUBAGENT_DEPTH',
@@ -51,9 +51,9 @@ export const CINDY_SUBAGENT_ENV = {
    * 错误 endpoint。扩展每次派子代理现读本文件(与权限档同机制)。
    */
   runtimeFile: 'CINDY_PI_SUBAGENT_RUNTIME_FILE',
-  /** Durable run root owned by Cindy, scoped to the parent session. */
+  /** Durable run root owned by OLUME, scoped to the parent session. */
   runRoot: 'CINDY_PI_SUBAGENT_RUN_ROOT',
-  /** Cindy-generated CommonJS runner staged into each durable run. */
+  /** OLUME-generated CommonJS runner staged into each durable run. */
   runnerFile: 'CINDY_PI_SUBAGENT_RUNNER_FILE',
   /** Host runtime instance that owns permission sync and approval forwarding. */
   ownerId: 'CINDY_PI_SUBAGENT_OWNER_ID',
@@ -176,7 +176,7 @@ const RENAME_RETRY_MAX_MS = 100;
 const WRITE_TOOLS = 'read,grep,find,ls,edit,write,bash';
 const THINKING_LEVELS = 'off|minimal|low|medium|high|xhigh|max';
 const RUNNER_CONTROL_TITLE = 'cindy:pi-subagent-runner';
-const LAUNCH_RECEIPT = 'Cindy subagent launched. The agent is working in the background.';
+const LAUNCH_RECEIPT = 'OLUME subagent launched. The agent is working in the background.';
 let controlWriteSequence = 0;
 const PROFILES = {
   scout: {
@@ -879,7 +879,7 @@ function launchFenceBlocksSpawn(runRoot, runtimeOwnerId) {
 
 async function requestRunnerControl(ctx, action, runId, options = {}) {
   if (!ctx || !ctx.ui || typeof ctx.ui.input !== 'function') {
-    throw new Error('subagent: Cindy runner control is unavailable.');
+    throw new Error('subagent: OLUME runner control is unavailable.');
   }
   const raw = await ctx.ui.input(
     RUNNER_CONTROL_TITLE,
@@ -897,13 +897,13 @@ async function requestRunnerControl(ctx, action, runId, options = {}) {
   }
   if (response && response.unconfirmed === true) {
     throw Object.assign(
-      new Error('subagent: Cindy could not ' + action + ' the durable runner.'),
+      new Error('subagent: OLUME could not ' + action + ' the durable runner.'),
       { unconfirmed: true },
     );
   }
   if (!response || response.ok !== true) {
     throw Object.assign(
-      new Error('subagent: Cindy could not ' + action + ' the durable runner.'),
+      new Error('subagent: OLUME could not ' + action + ' the durable runner.'),
       { runnerRejected: !!response && response.ok === false && typeof response.error === 'string' },
     );
   }
@@ -1026,7 +1026,7 @@ async function launchDurableRun(binary, tasks, runtime, taskId, mode, context, d
       }),
     });
     if (launchFenceBlocksSpawn(runRoot, runtimeOwnerId)) {
-      throw new Error('subagent: Cindy is restarting for an update; retry shortly.');
+      throw new Error('subagent: OLUME is restarting for an update; retry shortly.');
     }
     if (parentTaskDeletedTombstone(runRoot)) {
       throw new Error('subagent: the parent task was deleted; this launch will not start.');
@@ -1068,7 +1068,7 @@ async function launchDurableRun(binary, tasks, runtime, taskId, mode, context, d
     copyFileSync(runnerFile, durableRunnerFile);
     try { chmodSync(durableRunnerFile, 0o600); } catch (err) { /* best effort on Windows */ }
     if (launchFenceBlocksSpawn(runRoot, runtimeOwnerId)) {
-      throw new Error('subagent: Cindy is restarting for an update; retry shortly.');
+      throw new Error('subagent: OLUME is restarting for an update; retry shortly.');
     }
     if (parentTaskDeletedTombstone(runRoot)) {
       throw new Error('subagent: the parent task was deleted; this launch will not start.');
@@ -1418,7 +1418,7 @@ export default async function cindySubagent(pi: any) {
     label: 'Subagent',
     description: 'Delegate work to a PI child with its own context and durable session. '
       + 'Available roles: ' + profileNames() + '. Read-only roles cannot edit. worker uses the parent '
-      + 'permission mode; Ask/Auto requests are forwarded to Cindy approval. Pass model/thinking to override the '
+      + 'permission mode; Ask/Auto requests are forwarded to OLUME approval. Pass model/thinking to override the '
       + 'parent model for a child. Pass async:true for a detached background run that survives parent navigation. '
       + 'Results are collected before this parent turn settles; notify:false leaves collection explicit. '
       + 'Pass {agent, task} for one, or {tasks:[{agent, task}, ...]} to fan out in parallel. '
@@ -1443,7 +1443,7 @@ export default async function cindySubagent(pi: any) {
         title: { type: 'string', description: 'Optional user-facing name describing the task value.' },
         model: { type: 'string', description: 'Optional exact child model id.' },
         thinking: { type: 'string', description: 'Optional thinking level: ' + THINKING_LEVELS },
-        async: { type: 'boolean', description: 'Run in Cindy durable background mode.' },
+        async: { type: 'boolean', description: 'Run in OLUME durable background mode.' },
         notify: { type: 'boolean', description: 'Default true: collect async/resume results before the parent finishes. false: use wait/get explicitly.' },
         timeoutSeconds: {
           type: 'integer',
@@ -1454,7 +1454,7 @@ export default async function cindySubagent(pi: any) {
         isolation: {
           type: 'string',
           enum: ['inherit', 'require-worktree'],
-          description: 'Inherit cwd, or fail unless the parent Cindy task is already in a linked Git worktree.',
+          description: 'Inherit cwd, or fail unless the parent OLUME task is already in a linked Git worktree.',
         },
         context: {
           type: 'string',
@@ -1573,7 +1573,7 @@ export default async function cindySubagent(pi: any) {
       if (!runtime.provider) {
         report('failed', 'model routing snapshot unavailable');
         throw new Error(
-          'subagent is unavailable: Cindy could not read this session\'s model routing snapshot, '
+          'subagent is unavailable: OLUME could not read this session\'s model routing snapshot, '
           + 'so a subagent would run against the wrong provider. Tell the user; do the work yourself.',
         );
       }

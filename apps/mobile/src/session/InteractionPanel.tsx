@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { useGuardedPush } from '@/utils/useGuardedPush';
 import { isSharedTaskPeer } from '@cindy/device-link';
 import { mobilePresentationLocalizer } from '@/i18n/presentationLocalizer';
+import { toolNameForDisplay } from '@cindy/maker-shared/tool-use-descriptor';
 import {
   Check,
   ShieldCheck,
@@ -920,7 +921,7 @@ function PermissionEvidence({
       {rest.map(([key, value]) => <Text key={key} selectable style={styles.companionMeta}>
         <Text style={styles.companionMetaLabel}>{`${t(`interaction.companion.fields.${key}`)}  `}</Text>{value}
       </Text>)}
-      <Text style={styles.companionMeta}><Text style={styles.companionMetaLabel}>{`${t('interaction.companion.operation')}  `}</Text>{presentation.toolName}</Text>
+      <Text style={styles.companionMeta}><Text style={styles.companionMetaLabel}>{`${t('interaction.companion.operation')}  `}</Text>{toolNameForDisplay(presentation.toolName)}</Text>
       {presentation.sourceDescription ? <Text selectable style={styles.body}>{presentation.sourceDescription}</Text> : null}
       {presentation.autoReviewUnavailable ? <Text style={styles.body}>{t('interaction.permission.autoReviewUnavailable')}</Text> : null}
       {riskWarningText ? <View style={[styles.permissionRiskRow, armed && styles.permissionRiskRowArmed]} testID="interaction.permission.riskWarning">
@@ -951,7 +952,7 @@ function PermissionEvidence({
           <Text style={styles.permissionEvidenceDetail}>{presentation.summary.detail}</Text>
         </View>
         <Text numberOfLines={1} style={styles.permissionToolPill}>
-          {presentation.toolName}
+          {toolNameForDisplay(presentation.toolName)}
         </Text>
       </View>
       {presentation.sourceDescription ? (

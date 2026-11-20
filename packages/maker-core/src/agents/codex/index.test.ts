@@ -3179,7 +3179,7 @@ describe('CodexAgent capability routing', () => {
       model: 'gpt-5.4',
       workingDir: '/repo',
     })).rejects.toThrow(
-      'Cannot start Codex safely because Cindy could not inspect restricted Codex Skills: skills/list unavailable',
+      'Cannot start Codex safely because OLUME could not inspect restricted Codex Skills: skills/list unavailable',
     );
   });
 
@@ -18564,7 +18564,7 @@ describe('CodexAgent MCP thread context hooks', () => {
     expect(startParams.dynamicTools).toEqual([
       expect.objectContaining({
         type: 'function',
-        name: 'cindy__ask_user_question',
+        name: 'olume__ask_user_question',
       }),
     ]);
     expect(startParams.dynamicTools?.[0]?.description).toContain('the user asks to choose');
@@ -18589,7 +18589,7 @@ describe('CodexAgent MCP thread context hooks', () => {
     expect(openAiParams.dynamicTools).toEqual([
       expect.objectContaining({
         type: 'function',
-        name: 'cindy__ask_user_question',
+        name: 'olume__ask_user_question',
       }),
     ]);
 
@@ -18607,7 +18607,7 @@ describe('CodexAgent MCP thread context hooks', () => {
     expect(xdParams.dynamicTools).toEqual([
       expect.objectContaining({
         type: 'function',
-        name: 'cindy__ask_user_question',
+        name: 'olume__ask_user_question',
       }),
     ]);
 
@@ -19690,7 +19690,7 @@ describe('CodexAgent MCP thread context hooks', () => {
         id: 'dynamic-call-1',
         type: 'dynamicToolCall',
         namespace: null,
-        tool: 'cindy__ask_user_question',
+        tool: 'olume__ask_user_question',
       },
     });
     let requestCount = 0;
@@ -19710,7 +19710,7 @@ describe('CodexAgent MCP thread context hooks', () => {
       turnId: 'turn-1',
       callId: 'dynamic-call-1',
       namespace: null,
-      tool: 'cindy__ask_user_question',
+      tool: 'olume__ask_user_question',
       arguments: {
         questions: [{
           header: 'Direction',
@@ -19777,6 +19777,38 @@ describe('CodexAgent MCP thread context hooks', () => {
     ]);
     expect(requestCount).toBe(1);
     await handle.close();
+  });
+
+  // 生产动态问答入口兼容已保存线程的旧工具身份。新版注册与旧续接必须都能收到答案。
+  it.each([
+    { namespace: 'olume', tool: 'ask_user_question' },
+    { namespace: null, tool: 'olume__ask_user_question' },
+    { namespace: 'cindy', tool: 'ask_user_question' },
+    { namespace: null, tool: 'cindy__ask_user_question' },
+    { namespace: 'xdt_maker', tool: 'ask_user_question' },
+    { namespace: null, tool: 'xdt_maker__ask_user_question' },
+  ])('answers current and saved question tool calls $namespace $tool', async ({ namespace, tool }) => {
+    const agent = new CodexAgent(createDeps());
+    const host = installFakeHost(agent);
+    const handle = await agent.startSession({
+      sessionId: 'question-identity-compat', model: 'gpt-5.4', workingDir: '/repo',
+    });
+    const resolveInteraction = vi.fn(async () => ({
+      kind: 'ask_user_question' as const,
+      answers: { 'Which direction?': 'Continue' },
+    }));
+    handle.setInteractionResolver(resolveInteraction);
+    try {
+      const result = await host.getThreadHandlers()?.dynamicToolCall?.({
+        threadId: 'start-thread-id', turnId: 'turn-1', callId: 'question-compat', namespace, tool,
+        arguments: { questions: [{ id: 'direction', header: 'Direction', question: 'Which direction?' }] },
+      }, { requestId: 'question-compat' });
+      expect(resolveInteraction).toHaveBeenCalledOnce();
+      expect(result).toMatchObject({ success: true });
+      expect(JSON.stringify(result)).toContain('Continue');
+    } finally {
+      await handle.close();
+    }
   });
 
   it('rejects descendant dynamic ask_user_question calls without opening an interaction', async () => {
@@ -24205,7 +24237,7 @@ describe('CodexAgent resume preparation', () => {
     expect(startParams.developerInstructions).toContain('runtime developer instructions');
     expect(startParams.developerInstructions).toContain('user developer instructions');
     expect(startParams.dynamicTools).toEqual(expect.arrayContaining([
-      expect.objectContaining({ name: 'cindy__ask_user_question' }),
+      expect.objectContaining({ name: 'olume__ask_user_question' }),
     ]));
     await handle.close();
   });

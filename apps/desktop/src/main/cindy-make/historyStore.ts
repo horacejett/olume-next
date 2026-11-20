@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import path from 'node:path';
 import fs from 'node:fs';
 import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile.js';
@@ -40,7 +41,7 @@ export function validFeatureReceipt(value: MakeFeatureReceipt): boolean {
 export class CindyMakeHistoryStore {
   constructor(readonly directory: string) {}
   private file(runId: string): string {
-    if (!ID.test(runId)) throw new Error('Invalid Cindy Make history identity');
+    if (!ID.test(runId)) throw new Error(`Invalid ${BRAND_NAME} Make history identity`);
     return path.join(this.directory, 'records', runId + '.json');
   }
   private assertDirectories(): void {
@@ -82,7 +83,7 @@ export class CindyMakeHistoryStore {
       !value.receipts.every(validFeatureReceipt) ||
       !Array.isArray(value.versions)
     )
-      throw new Error('Invalid Cindy Make history');
+      throw new Error(`Invalid ${BRAND_NAME} Make history`);
     return value;
   }
   list(): CindyMakeHistoryRecord[] {

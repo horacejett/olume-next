@@ -22,7 +22,7 @@ export function createPiPackageCommandError(
     [/\bE404\b|package[^\n]*not found|repository[^\n]*not found|404 not found/i, 'package-not-found', 'check-source'],
     [/\bENOTFOUND\b|\bEAI_AGAIN\b|\bECONNREFUSED\b|\bETIMEDOUT\b|network|fetch failed|could not resolve host|unable to access/i, 'network', 'check-network'],
     [/\bENOSPC\b|no space left/i, 'disk-full', 'free-disk-space'],
-    [/\bENOENT\b|not installed in Cindy/i,
+    [/\bENOENT\b|not installed in (?:OLUME|Cindy)/i,
       evidence.phase === 'prepare' ? 'missing-executable' : 'missing-file',
       evidence.phase === 'prepare' ? 'check-runtime' : 'check-source'],
     [/\bELIFECYCLE\b|gyp ERR!|build failed/i, 'build-failed', 'check-build-dependencies'],

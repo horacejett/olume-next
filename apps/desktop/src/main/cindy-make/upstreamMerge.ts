@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import path from 'node:path';
 import { lstat, mkdir, readFile, realpath, rm } from 'node:fs/promises';
 import type {
@@ -196,7 +197,7 @@ export async function cleanupMergedCandidate(
       const normalized = await commitLocalFiles(
         git,
         worktree,
-        'Cindy Make: preserve completed legacy merge',
+        `${BRAND_NAME} Make: preserve completed legacy merge`,
         true,
         state.tree,
       );
@@ -387,7 +388,7 @@ export async function applyUpstreamMerge(
         throw error;
       }
     }
-    const result = await commitLocalFiles(git, worktree, 'Cindy Make: resolve upstream rebase');
+    const result = await commitLocalFiles(git, worktree, `${BRAND_NAME} Make: resolve upstream rebase`);
     await git(['merge-base', '--is-ancestor', state.upstreamCommit, result.commit], worktree);
     // The user agreed to leave out what this exact result lacks; anything newer is checked again.
     if (options.acceptMissing && state.missing?.result !== result.commit)
@@ -516,7 +517,7 @@ async function runFeatureSteps(
   if (feature.awaitingResolution) {
     if ((await git(['ls-files', '--unmerged'], worktree)).trim())
       return { ...state, status: 'conflict' };
-    await commitLocalFiles(git, worktree, 'Cindy Make: resolve feature conflict', true);
+    await commitLocalFiles(git, worktree, `${BRAND_NAME} Make: resolve feature conflict`, true);
     feature = { ...feature, awaitingResolution: false, nextStep: feature.nextStep + 1 };
     state = { ...state, feature };
     await publish(state);
@@ -545,7 +546,7 @@ async function runFeatureSteps(
       await commitLocalFiles(
         git,
         worktree,
-        'Cindy Make: ' + feature.action + ' ' + feature.runId,
+        `${BRAND_NAME} Make: ` + feature.action + ' ' + feature.runId,
         true,
       );
     } catch (error) {
@@ -629,7 +630,7 @@ export async function applyFeatureMerge(
   const state = await runFeatureSteps(userData, initial, git, publish);
   if (state.status === 'conflict' && state.feature?.awaitingResolution) return state;
   const worktree = await verifyMergeWorktree(userData, state, git);
-  const candidate = await commitLocalFiles(git, worktree, 'Cindy Make: resolve personal feature');
+  const candidate = await commitLocalFiles(git, worktree, `${BRAND_NAME} Make: resolve personal feature`);
   const source = await assertSource(userData, git);
   await assertNoGitOperation(git, source);
   const head = (await git(['rev-parse', 'HEAD'], source)).trim();

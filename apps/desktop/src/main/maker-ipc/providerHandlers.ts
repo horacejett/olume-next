@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { setProviderPresentation, retainProviderPresentationAfterAuthChange } from '../maker-host/provider-presentation-store.js';
 import { pruneProviderGroupBindings } from '../provider-group/bindings.js';
 import { writeProviderGroup } from '../provider-group/store.js';
@@ -1746,7 +1747,7 @@ export function registerProviderHandlers(
       const target = parsePriceTarget(targetInput);
       const desired = parseDesiredPrice(quoteInput);
       if (target.providerId === 'xd') {
-        throwIpcError('INVALID_PARAMS', 'Cindy AI Gateway pricing is server-controlled');
+        throwIpcError('INVALID_PARAMS', `${BRAND_NAME} AI Gateway pricing is server-controlled`);
       }
       if (deps.isOrganizationManagedProviderId(target.providerId)) {
         throwIpcError('PERMISSION_DENIED', 'Enterprise pricing is managed by your organization');

@@ -39,6 +39,20 @@ function message(id: string, patch: Partial<TestMessage> = {}): TestMessage {
 }
 
 describe('messagePresentation', () => {
+  // 2026-11-20 用户截图：执行行泄漏第一方内部名称，旧 MCP/Pi/dynamic 历史共用生产展示入口。unit。
+  it.each([
+    ['mcp__cindy_scheduler__list_tools', {}, '调用 olume_scheduler · list tools'],
+    ['cindy_mcp_call_tool', { server: 'cindy_scheduler', tool: 'list_tools', args: {} }, '调用 olume_scheduler · list tools'],
+    ['dynamic:cindy:ask_user_question', {}, '调用 olume · ask user question'],
+    ['dynamic:xdt:ask_user_question', {}, '调用 olume · ask user question'],
+    ['dynamic:olume:ask_user_question', {}, '调用 olume · ask user question'],
+    ['cindy_pi_command', {}, '调用 olume_pi_command'],
+    ['mcp:custom:cindy_pi_command', {}, '调用 custom · cindy pi command'],
+    ['dynamic:cindy:custom_tool', {}, '调用 cindy · custom tool'],
+  ])('shows the product tool name for %s without rewriting custom tools', (name, input, label) => {
+    expect(summarizeToolUseText(name, input)).toEqual({ label });
+  });
+
   it('exposes the same compact tool wording to remote channel previews', () => {
     expect(summarizeToolUseText('Read', { file_path: '/repo/src/app.ts' })).toEqual({
       label: '读取 app.ts',

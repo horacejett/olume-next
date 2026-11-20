@@ -1387,7 +1387,7 @@ export class ClaudeCodeAgent extends BaseAgent {
     const log = this.deps.logger.child(sid ? `s:${sid}/claude-code` : 'claude-code');
     const reviewMode = opts.reviewMode === true;
     if (reviewMode && opts.remoteHostId) {
-      throw new Error('Cindy Review currently supports local Claude Code sessions only');
+      throw new Error('OLUME Review currently supports local Claude Code sessions only');
     }
     // 设备托管：Claude Code 在本机运行(本机的登录、订阅与供应商)，项目、文件与命令在任务所在
     // 电脑上。自带的文件与命令工具关掉，改用经隧道回到那台电脑的 Cindy 工具(cindy_exec)；
@@ -2147,7 +2147,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           hookEventName: 'PreToolUse',
           permissionDecision: 'deny',
           permissionDecisionReason:
-            'Cindy Review only permits read-only access to this task and its explicit artifacts.',
+            'OLUME Review only permits read-only access to this task and its explicit artifacts.',
         },
       };
     };
@@ -2557,7 +2557,7 @@ export class ClaudeCodeAgent extends BaseAgent {
         return {
           behavior: 'deny',
           message: capabilityRoute.replacement
-            ? `This downstream source was not selected. Use Cindy capability ${capabilityRoute.replacement.id}.`
+            ? `This downstream source was not selected. Use OLUME capability ${capabilityRoute.replacement.id}.`
             : 'This downstream source was not selected.',
         };
       }
@@ -4021,7 +4021,7 @@ export class ClaudeCodeAgent extends BaseAgent {
                 kind: 'permission',
                 behavior: 'deny',
                 reason: capabilityRoute.replacement
-                  ? `This downstream source was not selected. Use Cindy capability ${capabilityRoute.replacement.id}.`
+                  ? `This downstream source was not selected. Use OLUME capability ${capabilityRoute.replacement.id}.`
                   : 'This downstream source was not selected.',
               };
             }
@@ -7673,7 +7673,7 @@ export class ClaudeCodeAgent extends BaseAgent {
         ) {
           await q.setPermissionMode('default');
         }
-        log.warn('Claude native Auto reviewer unavailable; keeping Auto with Cindy fallback', {
+        log.warn('Claude native Auto reviewer unavailable; keeping Auto with OLUME fallback', {
           providerId: mutableProviderId,
           model: mutableModel,
         });

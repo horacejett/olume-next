@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
@@ -56,7 +57,7 @@ export async function resolveOfficialSidecarAsset(
   const response = await fetchImpl(OLLAMA_GITHUB_API_LATEST, {
     headers: {
       Accept: 'application/vnd.github+json',
-      'User-Agent': 'Cindy-Desktop',
+      'User-Agent': `${BRAND_NAME}-Desktop`,
       'X-GitHub-Api-Version': '2022-11-28',
     },
     signal,

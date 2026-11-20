@@ -571,7 +571,7 @@ export function formatToolRowText(
       return {
         label: joinVerb(
           wording.verb('use'),
-          descriptor.namespace ? `${descriptor.namespace} · ${descriptor.toolLabel}` : descriptor.toolLabel,
+          descriptor.namespace ? `${descriptor.namespaceLabel ?? descriptor.namespace} · ${descriptor.toolLabel}` : descriptor.toolLabel,
         ),
         ...(descriptor.detail ? { detail: descriptor.detail } : {}),
       };
@@ -582,7 +582,7 @@ export function formatToolRowText(
       };
     default:
       return {
-        label: joinVerb(wording.verb('use'), descriptor.toolName),
+        label: joinVerb(wording.verb('use'), descriptor.toolLabel ?? descriptor.toolName),
         ...(descriptor.detail ? { detail: descriptor.detail } : {}),
       };
   }

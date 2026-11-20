@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * macOS menu bar quota item: collects usage, builds the view and drives the native helper.
  *
@@ -403,7 +404,7 @@ export class MenubarService {
       readRemoteSubscriptions({
         nowMs,
         listDevices: () => {
-          requireAppCapability('canUseDeviceLink', 'Device Link requires a Cindy account.');
+          requireAppCapability('canUseDeviceLink', `Device Link requires a ${BRAND_NAME} account.`);
           return handleListDevices(deviceDirectoryDeps());
         },
         invoke: (deviceId, channel, args) => remoteBackgroundInvoke(deviceId, channel, args),

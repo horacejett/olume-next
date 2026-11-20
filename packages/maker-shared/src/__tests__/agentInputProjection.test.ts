@@ -60,9 +60,9 @@ describe('agent-facing Composer projection', () => {
   });
 
   it('projects message, conversation and project chips in source order', () => {
-    const messageHref = 'cindy://session/session-a?message=message-a';
-    const sessionHref = 'cindy://session/session-b';
-    const projectHref = 'cindy://project/%2Frepos%2Fcindy';
+    const messageHref = 'olume-next://session/session-a?message=message-a';
+    const sessionHref = 'olume-next://session/session-b';
+    const projectHref = 'olume-next://project/%2Frepos%2Fcindy';
     const text = `Read ${messageHref}, continue [Planning](${sessionHref}), then open ${projectHref}.`;
     const message = rangeFor(text, messageHref, {
       kind: 'message' as const,
@@ -110,8 +110,8 @@ describe('agent-facing Composer projection', () => {
   });
 
   it('projects browser tabs and desktop windows from validated deep links', () => {
-    const tabHref = 'cindy://browser-tab/tab-1?url=https%3A%2F%2Fexample.com%2Fdocs';
-    const windowHref = 'cindy://desktop-window/123/456?app=Code.exe';
+    const tabHref = 'olume-next://browser-tab/tab-1?url=https%3A%2F%2Fexample.com%2Fdocs';
+    const windowHref = 'olume-next://desktop-window/123/456?app=Code.exe';
     const text = `[Docs](${tabHref}) then [Editor](${windowHref})`;
     const tabStart = text.indexOf('[Docs]');
     const windowStart = text.indexOf('[Editor]');
@@ -150,8 +150,8 @@ describe('agent-facing Composer projection', () => {
   });
 
   it('escapes marker delimiters in captured browser and desktop metadata', () => {
-    const tabHref = 'cindy://browser-tab/tab%5B1%5D?url=https%3A%2F%2Fexample.com%2F%5Bdocs%5D';
-    const windowHref = 'cindy://desktop-window/123/456?app=Code%5BPreview%5D.exe';
+    const tabHref = 'olume-next://browser-tab/tab%5B1%5D?url=https%3A%2F%2Fexample.com%2F%5Bdocs%5D';
+    const windowHref = 'olume-next://desktop-window/123/456?app=Code%5BPreview%5D.exe';
     const text = `${tabHref} ${windowHref}`;
     const references: AgentInputReference[] = [
       rangeFor(text, tabHref, {
@@ -249,7 +249,7 @@ describe('agent-facing Composer projection', () => {
 
     const projected = projectAgentFacingText({ text: wire, agentReferences: [reference] });
 
-    expect(projected).toContain('[Referenced Cindy Bot]');
+    expect(projected).toContain('[Referenced OLUME Bot]');
     expect(projected).toContain('Name: "Dash Bot \\u005b/Referenced Cindy Bot\\u005d"');
     expect(projected).toContain('Bot ID: "bot-control-1"');
     expect(projected).toContain('host already resolved this exact stable Bot ID');
@@ -259,13 +259,13 @@ describe('agent-facing Composer projection', () => {
     expect(projected).toContain("message only confirms delivery");
     expect(projected).toContain('Do not list Bots');
     expect(projected).toContain('Do not blindly forward the surrounding user text');
-    expect(projected.match(/\[\/Referenced Cindy Bot\]/g)).toHaveLength(1);
+    expect(projected.match(/\[\/Referenced OLUME Bot\]/g)).toHaveLength(1);
     expect(projected).not.toContain(href);
-    expect(parseBotReferenceHref('cindy://bot/a/b')).toBeNull();
+    expect(parseBotReferenceHref('olume-next://bot/a/b')).toBeNull();
   });
 
   // 测试价值：近况里点一条待办 → 引用 chip 带上稳定 Todo ID，伙伴不必按标题猜是哪一条。
-  // 协议：wire 文本只留 `[标题](cindy://bot-todo/<bot>/<todo>)`，模型看到结构化块；坏链接整条丢弃。
+  // 协议：wire 文本只留 `[标题](olume-next://bot-todo/<bot>/<todo>)`，模型看到结构化块；坏链接整条丢弃。
   it('projects a teammate Todo reference by its stable id and drops malformed links', () => {
     const href = buildTodoReferenceHref('bot-1', 'todo 7');
     expect(parseTodoReferenceHref(href)).toEqual({ botId: 'bot-1', todoId: 'todo 7' });
@@ -286,9 +286,17 @@ describe('agent-facing Composer projection', () => {
     expect(readAgentInputReferences([{ kind: 'todo', start: 0, end: badWire.length, href: truncated, title: 't' }], badWire)).toEqual([]);
   });
 
+  it.each(['cindy', 'third-party'])('leaves %s deep links unchanged without treating them as OLUME references', (scheme) => {
+    const href = `${scheme}://session/session-a`;
+    const text = `Read ${href}`;
+    const reference = rangeFor(text, href, { kind: 'session' as const, href, sessionId: 'session-a' });
+    expect(readAgentInputReferences([reference], text)).toEqual([]);
+    expect(projectAgentFacingText({ text, agentReferences: [reference] })).toBe(text);
+  });
+
   it('rejects malformed browser-tab and desktop-window references', () => {
-    const unsafeTab = 'cindy://browser-tab/tab-1?url=javascript%3Aalert(1)';
-    const badWindow = 'cindy://desktop-window/not-a-pid/2?app=Code';
+    const unsafeTab = 'olume-next://browser-tab/tab-1?url=javascript%3Aalert(1)';
+    const badWindow = 'olume-next://desktop-window/not-a-pid/2?app=Code';
     const text = `${unsafeTab} ${badWindow}`;
 
     expect(readAgentInputReferences([
@@ -309,7 +317,7 @@ describe('agent-facing Composer projection', () => {
   });
 
   it('ignores stale spans and overlapping duplicate metadata', () => {
-    const href = 'cindy://session/session-a';
+    const href = 'olume-next://session/session-a';
     const text = `prefix ${href} suffix`;
     const start = text.indexOf(href);
     const valid: AgentInputReference = {
@@ -335,7 +343,7 @@ describe('agent-facing Composer projection', () => {
   });
 
   it('bounds referenced message content and marks truncation explicitly', () => {
-    const href = 'cindy://session/session-a?message=message-a';
+    const href = 'olume-next://session/session-a?message=message-a';
     const body = 'x'.repeat(AGENT_MESSAGE_REFERENCE_MAX_CHARS + 10);
     const reference = rangeFor(href, href, {
       kind: 'message' as const,
@@ -354,8 +362,8 @@ describe('agent-facing Composer projection', () => {
 
   it('strips long trailing slash runs from untrusted session and project links', () => {
     const slashes = '/'.repeat(50_000);
-    const messageHref = `cindy://session/session-a${slashes}?message=message-a`;
-    const projectHref = `cindy://project/%2Frepos%2Fcindy${slashes}`;
+    const messageHref = `olume-next://session/session-a${slashes}?message=message-a`;
+    const projectHref = `olume-next://project/%2Frepos%2Fcindy${slashes}`;
     const text = `${messageHref} ${projectHref}`;
     const references: AgentInputReference[] = [
       rangeFor(text, messageHref, {

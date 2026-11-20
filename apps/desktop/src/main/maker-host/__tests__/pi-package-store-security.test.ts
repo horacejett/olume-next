@@ -4695,7 +4695,7 @@ describe('Pi package executable-code boundary', () => {
     });
     expect(listener).toHaveBeenCalledTimes(1);
     expect(loggerRuntime.warn).toHaveBeenCalledWith(
-      'Pi package mutation succeeded; Cindy list projection unavailable',
+      'Pi package mutation succeeded; OLUME list projection unavailable',
       { action: 'set-enabled', failureCategory: 'projection-unavailable' },
     );
 
@@ -5173,7 +5173,7 @@ describe('Pi package executable-code boundary', () => {
     await mutateAuthorized(store, { action: 'install', source: unsafeSource });
 
     expect(loggerRuntime.warn).toHaveBeenCalledWith(
-      'Pi package installed; Cindy post-install analysis unavailable',
+      'Pi package installed; OLUME post-install analysis unavailable',
       { action: 'install', failureCategory: 'projection-unavailable' },
     );
     const warnings = JSON.stringify(loggerRuntime.warn.mock.calls);
@@ -5198,13 +5198,18 @@ describe('Pi package executable-code boundary', () => {
     expect(JSON.stringify(piPackageCommandDiagnostic(failure))).not.toContain('secret');
   });
 
-  it('distinguishes failure to spawn from a failed native command', async () => {
+  it.each([
+    ['spawn /private/runtime/pi ENOENT', 'ENOENT'],
+    ['Pi is not installed in OLUME', undefined],
+    ['Pi is not installed in Cindy', undefined],
+  ])('distinguishes failure to prepare from a failed native command: %s', async (message, nativeCode) => {
     const store = await import('../pi-package-store.js');
     const { piPackageCommandDiagnostic } = await import('../pi-package-diagnostic.js');
-    runtime.spawnError = new Error('spawn /private/runtime/pi ENOENT');
+    runtime.spawnError = new Error(message);
     const failure = await store.runPiPackageCommand(['install', 'npm:sample']).catch((error: unknown) => error);
     expect(piPackageCommandDiagnostic(failure)).toEqual({
-      command: 'install', phase: 'prepare', outcome: 'failed', reason: 'missing-executable', recovery: 'check-runtime', nativeCode: 'ENOENT',
+      command: 'install', phase: 'prepare', outcome: 'failed', reason: 'missing-executable', recovery: 'check-runtime',
+      ...(nativeCode ? { nativeCode } : {}),
     });
   });
 
