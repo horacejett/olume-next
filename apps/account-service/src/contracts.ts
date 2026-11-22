@@ -1,5 +1,6 @@
 import type { AuthMembership } from "@cindy/auth-client";
 import type { ListModelsResponseV5 } from "@cindy/model-providers";
+import type { GatewayImageModel } from "./gateway-model-catalog.ts";
 
 export type Region = "cn" | "global";
 export type GatewayMode = "new-api" | "disabled" | "identity-only";
@@ -35,6 +36,7 @@ export interface GatewayAdapter {
     account: GatewayAccount,
     signal?: AbortSignal,
   ): Promise<ListModelsResponseV5>;
+  imageModels?(account: GatewayAccount, signal?: AbortSignal): Promise<GatewayImageModel[]>;
   usage(account: GatewayAccount, signal?: AbortSignal): Promise<unknown>;
   balance?(account: GatewayAccount, signal?: AbortSignal): Promise<{
     available: number;
@@ -44,6 +46,7 @@ export interface GatewayAdapter {
     account: GatewayAccount,
     request: Request,
     path: string,
+    assertCurrent?: () => void,
   ): Promise<Response>;
 }
 

@@ -2,14 +2,17 @@ import {
   findBaseModel,
   parseModelRegistry,
   resolveModelMetadata,
+  type ModelCatalogEntryV5,
   type ListModelsResponseV5,
 } from "@cindy/model-providers";
 import registryFile from "../../../packages/model-providers/catalog/model-registry.json" with { type: "json" };
 import providerFile from "../../../packages/model-providers/catalog/provider-models.json" with { type: "json" };
 
-interface GatewayModel {
+export interface GatewayModel {
   id: string;
   supported_endpoint_types?: string[] | null;
+  capabilities?: string[] | null;
+  modalities?: string[] | null;
 }
 
 interface TextModelMetadata {
@@ -21,6 +24,71 @@ interface TextModelMetadata {
 const registryResult = parseModelRegistry(registryFile);
 if (!registryResult.ok) throw new Error("内置模型元数据无效");
 const registry = registryResult.value;
+// 旧版 model-capabilities.ts 的补全规则只用于已获授权且协议兼容的模型。
+const likelyImageModel = /(?:gpt[-_ ]?image|dall[-_ ]?e|imagen|nano[-_ ]?banana|gemini.*image|flux|ideogram|recraft)/i;
+const googleNativeImageModel = /(?:gemini.*image|nano[-_ ]?banana)/i;
+const openAiImageEndpoint = /(?:^|\/)images?[-/](?:generation|generations|edit|edits)$|^openai-images$/i;
+const googleEndpoint = /(?:google[-_/ ]?generate[-_/ ]?content|generate[-_/ ]?content|generativelanguage|^(?:google|gemini)$)/i;
+const editCapability = /(?:^|\/)images?[-/](?:edit|edits|editing)$/i;
+
+function normalizeLabels(labels: string[] | null | undefined): string[] {
+  return labels?.map((label) => label.trim().toLowerCase().replaceAll('_', '-')) ?? [];
+}
+
+export function gatewayModelBasename(id: string): string {
+  return id.slice(id.lastIndexOf('/') + 1);
+}
+
+function explicitImageCapabilities(model: GatewayModel) {
+  const endpoints = normalizeLabels(model.supported_endpoint_types);
+  const labels = [...normalizeLabels(model.capabilities), ...normalizeLabels(model.modalities)];
+  const explicitImages = endpoints.some((item) => openAiImageEndpoint.test(item));
+  const declared = endpoints.some((item) => openAiImageEndpoint.test(item) && !editCapability.test(item)) ||
+    labels.some((item) => /image.*generation/.test(item));
+  return { endpoints, labels, explicitImages, declared };
+}
+
+export type GatewayImageModel = ModelCatalogEntryV5 & { name: string };
+
+export function projectGatewayImageModels(
+  entitled: readonly GatewayModel[],
+  catalog?: ListModelsResponseV5,
+): GatewayImageModel[] {
+  const candidates = new Map<string, GatewayImageModel>();
+  const overrides = new Map(catalog?.models.map((model) => [model.id, model]));
+  for (const model of entitled) {
+    const { endpoints, labels, explicitImages, declared } = explicitImageCapabilities(model);
+    const id = model.id;
+    const basename = gatewayModelBasename(id);
+    if (!basename || id.length > 256 || id.trim() !== id) continue;
+    const base = findBaseModel(registry, id);
+    const knownText = base?.defaults.mode === 'chat' || base?.defaults.modalities?.output.includes('text');
+    const knownImage = base?.defaults.mode === 'image_generation' || (!knownText && likelyImageModel.test(basename));
+    if (!declared && (!knownImage || explicitImages || googleNativeImageModel.test(basename))) continue;
+    // Gemini 原生协议不能凭通用 openai 标签推断。服务端明确声明 Images 时才采用该入口。
+    if (!explicitImages && (endpoints.some((item) => googleEndpoint.test(item)) ||
+        (endpoints.length > 0 && !endpoints.includes('openai')))) continue;
+    const canEdit = [...endpoints, ...labels].some((item) => editCapability.test(item)) ||
+      /^(?:gpt[-_ ]?image(?:[-_.]|$)|dall[-_ ]?e[-_ ]?2$)/i.test(basename);
+    const override = overrides.get(id);
+    candidates.set(id, {
+      id,
+      name: override?.name ?? base?.defaults.name ?? id,
+      availability: override?.availability ?? 'available',
+      ...(override?.defaultEnabled === undefined ? {} : { defaultEnabled: override.defaultEnabled }),
+      agents: [],
+      mode: 'image_generation',
+      modalities: { input: canEdit ? ['text', 'image'] : ['text'], output: ['image'] },
+    });
+  }
+  // 当前客户端的 Guide 查询键是 basename。歧义时两条都不发布，保证发现即能取到正确合同。
+  const counts = new Map<string, number>();
+  for (const id of candidates.keys()) {
+    const basename = gatewayModelBasename(id);
+    counts.set(basename, (counts.get(basename) ?? 0) + 1);
+  }
+  return [...candidates.values()].filter(({ id }) => counts.get(gatewayModelBasename(id)) === 1);
+}
 const officialRouteIds = new Set(registry.models.flatMap((model) =>
   model.routes.filter(({ providerId }) => providerId === "xd").map(({ modelId }) => modelId)));
 
@@ -55,8 +123,14 @@ export function projectGatewayModels(
   catalog: ListModelsResponseV5 | undefined,
 ): ListModelsResponseV5 {
   const allowed = new Map(entitled.map((model) => [model.id, model]));
-  const models = catalog?.models.filter((override) => allowed.delete(override.id)) ?? [];
+  const images = projectGatewayImageModels(entitled, catalog);
+  const imageIds = new Set(images.map(({ id }) => id));
+  const models = catalog?.models.filter((override) => {
+    if (override.mode === 'image_generation' || imageIds.has(override.id)) return false;
+    return allowed.delete(override.id);
+  }) ?? [];
   for (const model of allowed.values()) {
+    if (explicitImageCapabilities(model).declared || imageIds.has(model.id)) continue;
     if (!model.supported_endpoint_types?.includes("openai")) continue;
     const metadata = resolveTextMetadata(model.id);
     if (!metadata) continue;
@@ -68,5 +142,5 @@ export function projectGatewayModels(
       perAgent: { pi: { wireProtocol: "openai-completions" } },
     });
   }
-  return { schemaVersion: 5, accountTier: catalog?.accountTier ?? "not_applicable", models };
+  return { schemaVersion: 5, accountTier: catalog?.accountTier ?? "not_applicable", models: [...models, ...images] };
 }

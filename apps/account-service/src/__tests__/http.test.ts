@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { createServer, request as httpRequest, type IncomingMessage, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { CindyAuthClient, tokenPairSchema } from "@cindy/auth-client";
-import type { ListModelsResponseV5 } from "@cindy/model-providers";
+import { parseListModelsResponse, type ListModelsResponseV5 } from "@cindy/model-providers";
 import type { GatewayMode, Region } from "../contracts.ts";
 import { createAccountHttpServer } from "../http-server.ts";
 import { createNewApiAdapter } from "../new-api.ts";
@@ -87,7 +87,7 @@ interface MockFailure {
   retryAfter?: string;
 }
 
-async function setup(isolatedRegion?: Region) {
+async function setup(isolatedRegion?: Region, images?: { id: string }) {
   const region = isolatedRegion ?? "cn";
   const modelId = isolatedRegion ? `${region}-test-model` : "test-model";
   const tokenNamespace = isolatedRegion ? `olume-rc21-${region}` : "olume-next";
@@ -115,6 +115,8 @@ async function setup(isolatedRegion?: Region) {
   let failure: MockFailure | undefined;
   let streamClosed: Promise<unknown> | undefined;
   const inferenceHeaders: IncomingMessage["headers"][] = [];
+  const imageCalls: { path: string; body: unknown; headers: IncomingMessage["headers"] }[] = [];
+  let imageEntitled = true;
   const mock = createServer(async (request, response) => {
     const json = (value: unknown, status = 200) => {
       response.writeHead(status, { "Content-Type": "application/json" });
@@ -191,7 +193,32 @@ async function setup(isolatedRegion?: Region) {
         return;
       }
       if (path === "/v1/models") {
-        json({ data: [{ id: modelId }, { id: "unreviewed-model" }] });
+        json({ data: [{ id: modelId }, { id: "unreviewed-model" }, ...(images && imageEntitled && user.username === "alice"
+          ? [{ id: images.id, supported_endpoint_types: ["openai"] }]
+          : [])] });
+        return;
+      }
+      if (images && (path === "/v1/images/generations" || path === "/v1/images/edits")) {
+        if (user.username !== "alice" || !imageEntitled) { json({ error: "SYNTHETIC_FORBIDDEN" }, 403); return; }
+        let imageBody: Record<string, unknown>;
+        if (path.endsWith("/edits")) {
+          const chunks: Buffer[] = [];
+          for await (const chunk of request) chunks.push(Buffer.from(chunk));
+          const form = await new Response(Buffer.concat(chunks), {
+            headers: { "Content-Type": request.headers["content-type"] ?? "" },
+          }).formData();
+          const file = form.get("image[]") ?? form.get("image");
+          imageBody = {
+            model: form.get("model"), prompt: form.get("prompt"), type: typeof file === "object" && file?.type,
+            bytes: typeof file === "object" && file && Buffer.from(await file.arrayBuffer()).toString("base64"),
+            ...(form.has("response_format") ? { response_format: form.get("response_format") } : {}),
+          };
+        } else imageBody = await body(request);
+        imageCalls.push({ path, headers: request.headers, body: imageBody });
+        response.setHeader("Set-Cookie", "session=SYNTHETIC_IMAGE_SECRET");
+        if (images.id.endsWith("/dall-e-2") && imageBody.response_format !== "b64_json")
+          json({ data: [{ url: "https://assets.example.invalid/image.png" }] });
+        else json({ data: [{ b64_json: "iVBORw0KGgo=" }] });
         return;
       }
       inferenceCalls++;
@@ -247,7 +274,7 @@ async function setup(isolatedRegion?: Region) {
     publicUrl, region, signingKey: new Uint8Array(32).fill(region === "cn" ? 11 : 22), store, gatewayMode,
     gateway: createNewApiAdapter({
       tokenNamespace, baseUrl: gatewayUrl, region,
-      identityOnly: gatewayMode === "identity-only", catalog,
+      identityOnly: gatewayMode === "identity-only", catalog, liveModels: images !== undefined,
     }),
     now: () => time,
   });
@@ -354,6 +381,8 @@ async function setup(isolatedRegion?: Region) {
     req,
     infer,
     inferenceHeaders,
+    imageCalls,
+    revokeImage: () => { imageEntitled = false; },
     publicUrl,
     gatewayUrl,
     legacy,
@@ -376,6 +405,87 @@ async function expectError(response: Response, status: number, code: string) {
   expect(response.headers.get("set-cookie")).toBeNull();
   expect(response.headers.get("x-internal-channel")).toBeNull();
 }
+
+it("国内与国际绑定各自自动识别图像，依 Guide 实际走 JSON 生图和 multipart 改图", async () => {
+  const cn = await setup("cn", { id: "cn/gpt-image-2" });
+  const intl = await setup("global", { id: "intl/gpt-image-2" });
+  const modelPath = "/api/model-access/models?schemaVersion=5";
+  const guidePath = "/api/model-access/invocation-guide?modelId=gpt-image-2";
+  for (const [app, model] of [[cn, "cn/gpt-image-2"], [intl, "intl/gpt-image-2"]] as const) {
+    const { credentials, tokens } = await app.login();
+    const catalog = await (await app.req(modelPath, tokens.accessToken)).json();
+    expect(parseListModelsResponse(catalog).ok).toBe(true);
+    expect(catalog.models).toContainEqual(expect.objectContaining({
+      id: model, mode: "image_generation", agents: [],
+      modalities: { input: ["text", "image"], output: ["image"] },
+    }));
+    const guide = await (await app.req(guidePath, tokens.accessToken)).json();
+    const batch = await (await app.req("/api/model-access/invocation-guides", tokens.accessToken)).json();
+    expect(batch.guides).toEqual([{ ...guide, modelId: model }]);
+    expect(guide.modelId).toBe("gpt-image-2");
+    expect(guide.guide.connection).toEqual({ providerId: "xd" });
+    const [generate, edit] = guide.guide.operations;
+    expect(generate.request.path).toBe("/gateway/v1/images/generations");
+    expect(edit.request.path).toBe("/gateway/v1/images/edits");
+
+    const created = await app.req(generate.request.path, credentials.apiKey, { model, prompt: "合成生成", response_format: "b64_json" });
+    expect(created.status).toBe(200);
+    expect(created.headers.get("set-cookie")).toBeNull();
+    expect(await created.json()).toEqual({ data: [{ b64_json: "iVBORw0KGgo=" }] });
+
+    const multipart = new FormData();
+    multipart.set("model", model);
+    multipart.set("prompt", "合成改图");
+    multipart.set("response_format", "b64_json");
+    multipart.set("image[]", new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], { type: "image/png" }), "reference.png");
+    const edited = await fetch(app.publicUrl + edit.request.path, {
+      method: "POST", headers: { Authorization: `Bearer ${credentials.apiKey}`, Cookie: "synthetic-client-cookie" }, body: multipart,
+    });
+    expect(edited.status).toBe(200);
+    expect(await edited.json()).toEqual({ data: [{ b64_json: "iVBORw0KGgo=" }] });
+    expect(app.imageCalls.map(({ body }) => body)).toEqual([
+      { model, prompt: "合成生成" },
+      { model, prompt: "合成改图", type: "image/png", bytes: "iVBORw0KGgo=" },
+    ]);
+    expect(app.imageCalls[1]?.headers["content-type"]).toMatch(/^multipart\/form-data; boundary=/);
+    expect(app.imageCalls[1]?.headers.cookie).toBeUndefined();
+    expect(app.imageCalls[1]?.headers.authorization).not.toBe(`Bearer ${credentials.apiKey}`);
+
+    // Guide 用账户令牌、推理用本账户的代理令牌，不能在二者之间交换或跨绑定使用。
+    await expectError(await app.req(guidePath, credentials.apiKey), 401, "UNAUTHORIZED");
+    await expectError(await app.req(generate.request.path, tokens.accessToken, { model, prompt: "拒绝" }), 401, "UNAUTHORIZED");
+    const bob = await app.login("bob", "synthetic-bob");
+    await expectError(await app.req(guidePath, bob.tokens.accessToken), 404, "MEDIA_INVOCATION_GUIDE_NOT_FOUND");
+    await expectError(await app.req(generate.request.path, bob.credentials.apiKey, { model, prompt: "拒绝" }), 403, "GATEWAY_IMAGE_MODEL_NOT_ALLOWED");
+    await expectError(await app.req(edit.request.path, credentials.apiKey, { model, prompt: "拒绝 JSON 改图" }), 415, "IMAGE_CONTENT_TYPE_UNSUPPORTED");
+    await expectError(await app.req(generate.request.path, credentials.apiKey, { model, prompt: "拒绝外部文件", image: "https://example.invalid" }), 400, "IMAGE_REQUEST_INVALID");
+    app.revokeImage();
+    await expectError(await app.req(guidePath, tokens.accessToken), 404, "MEDIA_INVOCATION_GUIDE_NOT_FOUND");
+    await expectError(await app.req(generate.request.path, credentials.apiKey, { model, prompt: "撤权后拒绝" }), 403, "GATEWAY_IMAGE_MODEL_NOT_ALLOWED");
+    expect(app.imageCalls).toHaveLength(2);
+    expect(await (await app.infer(credentials.apiKey)).text()).toContain("[DONE]");
+  }
+});
+
+it("兼容 DALL·E 通道的生成和编辑均请求 Base64，保留改图参考字节", async () => {
+  const model = "legacy/dall-e-2";
+  const app = await setup("cn", { id: model });
+  const { credentials } = await app.login();
+  const made = await app.req("/gateway/v1/images/generations", credentials.apiKey, { model, prompt: "生成" });
+  expect(await made.json()).toEqual({ data: [{ b64_json: "iVBORw0KGgo=" }] });
+  const form = new FormData();
+  form.set("model", model);
+  form.set("prompt", "编辑");
+  form.set("image", new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], { type: "image/png" }), "reference.png");
+  const edited = await fetch(app.publicUrl + "/gateway/v1/images/edits", {
+    method: "POST", headers: { Authorization: `Bearer ${credentials.apiKey}` }, body: form,
+  });
+  expect(await edited.json()).toEqual({ data: [{ b64_json: "iVBORw0KGgo=" }] });
+  expect(app.imageCalls.map(({ body }) => body)).toEqual([
+    { model, prompt: "生成", response_format: "b64_json" },
+    { model, prompt: "编辑", response_format: "b64_json", type: "image/png", bytes: "iVBORw0KGgo=" },
+  ]);
+});
 
 describe("桌面原生账号登录的真实 HTTP 合同", () => {
   const route = "/api/auth/account/native/authorize";

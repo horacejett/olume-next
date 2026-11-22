@@ -16,6 +16,9 @@ import {
 import { createSessions, digest, equalSecret, secret } from "./sessions.ts";
 import { isPresetAvatarUrl, servePresetAvatar } from "./preset-avatars.ts";
 import { validateAuthRedirect } from "./auth-redirect.ts";
+import { readBoundedBody } from "./request-body.ts";
+import { gatewayImageGuide } from "./gateway-images.ts";
+import { gatewayModelBasename } from "./gateway-model-catalog.ts";
 
 import type { IdentityCardIssuer } from "./identity-cards.ts";
 import type { ConnectionTokens } from "./connection-tokens.ts";
@@ -69,39 +72,6 @@ const bearer = (request: Request): string => {
     throw new ServiceError("UNAUTHORIZED", 401);
   return value;
 };
-
-export async function readBoundedBody(
-  request: Request,
-  maximum = 16_384,
-): Promise<Uint8Array> {
-  if (Number(request.headers.get("content-length")) > maximum)
-    throw new ServiceError("BODY_TOO_LARGE", 413);
-  const reader = request.body?.getReader();
-  if (!reader) return new Uint8Array();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      length += value.length;
-      if (length > maximum) {
-        await reader.cancel();
-        throw new ServiceError("BODY_TOO_LARGE", 413);
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const result = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    result.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return result;
-}
 
 /** 标准 Request/Response 边界便于合同验证，不依赖 Electron 或网关部署。 */
 export function createAccountService(options: {
@@ -463,13 +433,19 @@ export function createAccountService(options: {
         ? bearer(request)
         : (request.headers.get("x-api-key") ?? "");
       if (!key || key.length > 256) throw new ServiceError("UNAUTHORIZED", 401);
-      const { gateway, account } = sessions.inference(key);
+      const { gateway, account, session } = sessions.inference(key);
       const modelGateway = modelGatewayFor(account);
       if (!modelGateway) throw new ServiceError("GATEWAY_NOT_CONFIGURED", 503);
       return modelGateway.infer(
         gateway,
         request,
         path.slice("/gateway".length),
+        () => {
+          const current = sessions.inference(key);
+          if (current.session.id !== session.id || current.session.bindingId !== session.bindingId ||
+              modelGatewayFor(current.account) !== modelGateway || current.gateway.apiKey !== gateway.apiKey)
+            throw new ServiceError("GATEWAY_BINDING_CHANGED", 409);
+        },
       );
     }
     const { account, session, expiresAt } = await sessions.authenticate(bearer(request));
@@ -582,6 +558,24 @@ export function createAccountService(options: {
       if (!parseListModelsResponse(catalog).ok)
         throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
       return json(catalog);
+    }
+    if (modelGateway?.imageModels && (
+      route === "GET /api/model-access/invocation-guide" || route === "GET /api/model-access/invocation-guides"
+    )) {
+      const modelId = url.searchParams.get("modelId");
+      const one = route === "GET /api/model-access/invocation-guide";
+      if (one && (!modelId || modelId.length > 256)) throw new ServiceError("INVALID_REQUEST");
+      const gateway = sessions.gateway(session.id);
+      const models = await modelGateway.imageModels(gateway, request.signal);
+      const current = await sessions.authenticate(bearer(request));
+      if (modelGatewayFor(current.account) !== modelGateway || sessions.gateway(session.id).apiKey !== gateway.apiKey)
+        throw new ServiceError("GATEWAY_BINDING_CHANGED", 409);
+      if (one) {
+        const model = models.find(({ id }) => gatewayModelBasename(id) === modelId);
+        if (!model) throw new ServiceError("MEDIA_INVOCATION_GUIDE_NOT_FOUND", 404);
+        return json(gatewayImageGuide(model));
+      }
+      return json({ guides: models.slice(0, 256).map((model) => ({ ...gatewayImageGuide(model), modelId: model.id })) });
     }
     if (modelGateway && route === "GET /api/olume/usage")
       return json(await modelGateway.usage(sessions.gateway(session.id), request.signal));
