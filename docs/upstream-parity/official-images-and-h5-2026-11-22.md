@@ -17,6 +17,8 @@
 
 部署候选为 [`codex/olume-cloud-images-release`](https://github.com/horacejett/olume-next/tree/codex/olume-cloud-images-release) `2faa9cd8`，从线上 0.1.42 只引入生图补丁。完整开发分支还包含市场存储和客户端版本协商差异，首次从线上版本升级的烟测发现旧市场探针不可复用，故单独回植生图。回植候选类型检查、58 项账户测试，以及从线上同版本归档保留状态升级、登录、设备、中继、群、市场和冷备恢复演练通过。阿里云已接收 SHA-256 `05cee1453fae3a74e8370800b7986322ac0186f8ec9eead497d58de19bb69828` 的发布包。待管理员云助手执行预检、切换和回退检查；SSH 已核查现网仍为 0.1.42，旧两区模型网关不参与部署。付费实际出图待在经授权的测试账号验收。
 
+第二轮已补齐有明确原生协议标记的 Gemini / Nano Banana。New API RC21 的固定 `/v1beta/models/<model>:generateContent` 接收原 Bearer 凭据，云端把参考图、参数和实际图像回执映射到同一个桌面媒体 Guide。候选保留明确的 OpenAI Images 路线。开发分支 [`d14af422`](https://github.com/horacejett/olume-next/commit/d14af422e116b517c0927c007e46c06e15beb5a1) 通过整云类型与 284 项测试。最新部署回植 0.1.45 [`0ac63120`](https://github.com/horacejett/olume-next/commit/0ac631208a983eea6f411940c40a3b53baca5d58) 同样从在线 0.1.42 的归档保留合成状态升级，85 项定向测试及原账号、设备、群、市场和冷备恢复通过。最新归档 SHA-256 `b51301226ebed9863dfb7d88a2f9a06b3b99f80ab6aae1eedfe28df74928560e`，已在云主机核对。Imagen `predict`、Gemini 原生多轮签名上下文和仅返回外链的通道仍待接入。 [固定模型接口与证据](https://github.com/horacejett/olume-next/blob/0ac631208a983eea6f411940c40a3b53baca5d58/docs/official-gemini-images-2026-11-23.md)
+
 ## 手机 H5
 
 H5 使用现有同源登录和原设备授权。当前公开 0.1.18 的只读模式是上线基线，任务写入、BOT 资料和配置以独立仓的验收为准。原 App 普通远程任务、跨账号共享任务以及系统级远控是三类授权。H5 的产品入口按用户实际操作开放，并复用对应的设备和会话权限。未经过该路径的操作不计为完成。
@@ -30,4 +32,6 @@ H5 使用现有同源登录和原设备授权。当前公开 0.1.18 的只读模
 
 H5 0.1.19 [`e3498f1`](https://github.com/horacejett/olume-mobile/commit/e3498f1fb0f240e1fb326e49f3fef592e0cc011f) 已通过类型检查、20 项 Node 测试、50 个文本资产的域名隔离检查、Chromium 操作回环和独立 HTTPS 运行包的登录、回跳及退出烟测。原审批面板在浏览器调用原生滚动方法导致白屏，Web 分支采用浏览器滚动行为。BOT 目前为合成代理验收，原生桥接的文件和后台功能尚未开放。公网 `m.olume.cn` 仍为 0.1.18，SSH 已通过现网预检和 130 文件归档的摘要核对。任务写入候选只切换独立的 `m` 服务，失败恢复 0.1.18 的运行包和只读配置。候选沿用单实例 32 个活跃会话上限，重启后需重新登录，正式公开规模另验。真实 iPhone Safari 联合真实桌面待验收。
 
-两项候选已准备各自的管理员安装器、SHA-256 检查和回退。通过 SSH 上传并核对，待在阿里云云助手分别执行。主机锁屏时无法使用已有 Safari 管理会话。先升级云并核对 `c`、`m`、旧 H5，再独立切换 `m`。两项发布的生效与回滚证据分别登记。
+第二轮 H5 0.1.20 [`aa82ad7`](https://github.com/horacejett/olume-mobile/commit/aa82ad7f33a24599d122636c2c49be01f9c72e55) 补了原会话的托管图片卡片和原图查看。浏览器回环经真实 OLUME 登录、中继、存储和下载票据读取 PNG 原图，只有同源浏览器请求。21 项移动测试、类型检查、构建和独立包 HTTPS 登录复验通过，原任务写入复验也通过。当前授权普通会话最近 200 条工具结果中的 PNG、JPEG、GIF、WebP 可取件，单张 4 MiB 以内。BOT 修改还需真实桌面联调。任意文件、附件上传、群/跨人共享、调度、原生实时事件、完整屏幕远控和真机仍在独立清单。 [移动图片验收](https://github.com/horacejett/olume-mobile/blob/aa82ad7f33a24599d122636c2c49be01f9c72e55/docs/HTTPS-H5-AUTH.md#移动网页会话图片)
+
+最新候选的管理员安装器分别使用 `cloud45-0ac63120-stage` 和 `h5-0.1.20-aa82ad7-stage`。SSH 上传、归档摘要和 H5 现网预检完成。待在阿里云云助手分别执行。主机锁屏时无法使用已有 Safari 管理会话。先升级云并核对 `c`、`m`、旧 H5，再独立切换 `m`；此前 0.1.44、0.1.19 包保留。两项发布的生效与回滚证据分别登记。
