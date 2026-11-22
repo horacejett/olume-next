@@ -297,12 +297,12 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   {
     key: 'ai-art',
     title: 'AI 绘画 / 视频生成',
-    oneLiner: 'agent 通过 MCP 工具做文生图、图编辑、视频生成。',
+    oneLiner: '在对话里生成图片、编辑参考图或生成视频，使用当前已启用的媒体模型。',
     detail: [
-      'agent 工具:image_generate(文生图)、image_edit(多图融合 / 编辑)、video_generate(文生视频)、video_edit(参考图生视频)。',
-      '图片支持多模型(gpt-image-2 / gemini),输入可以是在线 URL 或本地路径。',
-      '视频生成基于 seedance 等供方,作为可选能力按 host 配置启用。',
-      '生成结果存到本地,可在对话里直接展示,也可上传飞书或写入文档。',
+      '用内置 media 工具，按 image.generate、image.edit、video.generate 或 video.image_to_video 调用 list_models。聊天模型可以继续使用，媒体操作选择此工具返回的已授权模型。',
+      '将选定的 provider_id、model_id 和 capability 传给 prepare，并按返回的说明调用 request；只有返回 pending 时才调用 poll。当前没有可执行来源时，提示用户在设置 → 模型供应商连接并启用对应的媒体模型。',
+      '改图沿用会话已有的受管图片。用户指定的本地图片可先通过 import_image 导入，存取沿当前任务权限。',
+      '生成成功后用工具返回的受管图片地址在当前对话展示。提交超时且结果未知时，按工具回执恢复，避免重复下单。',
     ].join(' '),
   },
 ] as const;

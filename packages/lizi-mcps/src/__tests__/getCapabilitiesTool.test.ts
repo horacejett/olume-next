@@ -174,4 +174,23 @@ describe('get_capabilities tool', () => {
       await h.cleanup();
     }
   });
+
+  it('给任务返回真实媒体工具和当前模型选择步骤', async () => {
+    const h = await connect(createXdtHelperMcpServer({ logger: makeLogger() }, sessionCtx));
+    try {
+      const payload = parsePayload(await h.client.callTool({
+        name: 'call_tool',
+        arguments: { name: 'get_capabilities', args: { key: 'ai-art' } },
+      }));
+      expect(payload.ok).toBe(true);
+      expect(payload.capability).toMatchObject({ key: 'ai-art' });
+      const { detail } = payload.capability as { detail: string };
+      expect(detail).toContain('media 工具');
+      expect(detail).toContain('list_models');
+      expect(detail).toContain('image.generate');
+      expect(detail).not.toContain('image_generate');
+    } finally {
+      await h.cleanup();
+    }
+  });
 });

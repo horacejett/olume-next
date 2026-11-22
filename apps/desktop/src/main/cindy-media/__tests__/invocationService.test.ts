@@ -637,6 +637,33 @@ describe('Cindy Core media invocation state and security boundary', () => {
     expect(mocks.finishBilling).toHaveBeenCalledOnce();
   });
 
+  it('通过 OLUME 登录网关生成图片并装入当前任务的媒体库', async () => {
+    const modelId = 'openai/gpt-image-2';
+    mocks.models.mockResolvedValue([{ id: modelId, providerId: 'xd', mode: 'image_generation' }]);
+    mocks.guide.mockResolvedValue(resolvedGuide(operation({
+      mode: 'sync',
+      media: [{ path: ['data', '*', 'b64_json'], encoding: 'base64', kind: 'image' }],
+    }, '/gateway/v1/images/generations')));
+    mocks.outboundFetch.mockResolvedValue(new Response(JSON.stringify({
+      data: [{ b64_json: PNG.toString('base64') }],
+    })));
+    const prepared = await callCindyMedia({
+      action: 'prepare', capability: 'image.generate', providerId: 'xd', modelId,
+    });
+    expect(prepared).toMatchObject({ ok: true, model_id: modelId });
+    const result = await callCindyMedia({
+      action: 'request', invocationId: prepared.invocation_id as string,
+      body: { prompt: 'office wallpaper' },
+    }, undefined, 'host-session');
+    const [url, init] = mocks.outboundFetch.mock.calls[0];
+    expect(url).toBe('https://gateway.example.com/gateway/v1/images/generations');
+    expect(JSON.parse(init.body)).toEqual({ model: modelId, prompt: 'office wallpaper' });
+    expect(result).toMatchObject({ ok: true, status: 'complete', xdt_image_urls: [
+      `cindy-media://blobs/${'a'.repeat(64)}.png`,
+    ] });
+    expect(mocks.ingestMedia).toHaveBeenCalledOnce();
+  });
+
   it('reads the paid response and ends its network deadline while accounting is still pending', async () => {
     mocks.guide.mockResolvedValue(resolvedGuide(operation({
       mode: 'sync', media: [{ path: ['data'], encoding: 'base64', kind: 'image' }],
