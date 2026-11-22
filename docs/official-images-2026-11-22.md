@@ -14,8 +14,10 @@
 | 对话内交付 | Guide 使用现有 `xd` 媒体连接和 `data.*.b64_json` 提取器。现有桌面落库按实际图像字节检测 MIME。只返回 URL 的通道需要安全的明确返回合同及独立验证。 | adapted-port，Base64 路径 |
 | Google 原生图片 | Google-only `generateContent` 需要受限的独立适配。只有通用 `openai` 标签的 Gemini / Nano Banana 不自动冒作 Images 可执行模型。若上游另有明确 Images 能力，以现有 Images 路径接入。2026-11-16 公网记录中确有两个媒体授权，测试夹具使用 gpt-image-2 与 gemini-3.1-flash-image，生产返回的精确型号与能力标签尚未复核。 | not-started，等待明确协议证据 |
 
+旧版 `openai-image-generation.ts:parseImages` 同时消费 Base64 和下载 URL。新版 Guide 当前只消费 Base64。遇到现有通道中的 DALL·E 2、3 兼容型号，云端在支持的生成和编辑操作中明确请求 `b64_json`。GPT Image 原生返回 Base64，兼容客户端传入旧格式参数时会移去该参数。DALL·E 改图只重组表单边界与格式参数，保持参考文件字节。仅能返回远程 URL 或忽略返回格式的通道仍需独立适配。 [OpenAI 生图格式](https://developers.openai.com/api/reference/resources/images/methods/generate) · [New API 转发表单字段](https://github.com/QuantumNous/new-api/blob/bde9b2f44887d34ec54799ae191d50f97914359e/relay/channel/openai/adaptor.go#L432)
+
 客户端只收到 OLUME 凭据与能力目录。实际 New API API Key 仍留在云端，以当前绑定的国内或国际站点执行。原账号与绑定存储格式维持 V5。此候选未部署，公共模型目录、原 New API 登录及额度策略延续既有合同。
 
 定向回归使用真实回环 HTTP、合成账户及两个独立合成网关，无付费调用。验证国内和国际的带命名空间完整模型 ID、单项和批量 Guide、生成与编辑字节、跨账号拒绝、授权撤回、恶意参考图地址拒绝、代理令牌与账户令牌隔离，以及原聊天流。真实账户授权、各实际供应商返回格式与安装包验收交给独立发布步骤。
 
-云根 `pnpm typecheck` 通过，账户服务 21 个测试文件共 281 项通过，最终收口另复跑 New API 及真实 HTTP 两个文件。
+云根 `pnpm typecheck` 通过，账户服务 21 个测试文件共 281 项通过，补齐 DALL·E 回执格式后，账户类型检查及 New API 和真实 HTTP 两个文件共 58 项通过。

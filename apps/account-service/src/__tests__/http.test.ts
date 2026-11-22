@@ -200,20 +200,25 @@ async function setup(isolatedRegion?: Region, images?: { id: string }) {
       }
       if (images && (path === "/v1/images/generations" || path === "/v1/images/edits")) {
         if (user.username !== "alice" || !imageEntitled) { json({ error: "SYNTHETIC_FORBIDDEN" }, 403); return; }
+        let imageBody: Record<string, unknown>;
         if (path.endsWith("/edits")) {
           const chunks: Buffer[] = [];
           for await (const chunk of request) chunks.push(Buffer.from(chunk));
           const form = await new Response(Buffer.concat(chunks), {
             headers: { "Content-Type": request.headers["content-type"] ?? "" },
           }).formData();
-          const file = form.get("image[]");
-          imageCalls.push({ path, headers: request.headers, body: {
+          const file = form.get("image[]") ?? form.get("image");
+          imageBody = {
             model: form.get("model"), prompt: form.get("prompt"), type: typeof file === "object" && file?.type,
             bytes: typeof file === "object" && file && Buffer.from(await file.arrayBuffer()).toString("base64"),
-          } });
-        } else imageCalls.push({ path, headers: request.headers, body: await body(request) });
+            ...(form.has("response_format") ? { response_format: form.get("response_format") } : {}),
+          };
+        } else imageBody = await body(request);
+        imageCalls.push({ path, headers: request.headers, body: imageBody });
         response.setHeader("Set-Cookie", "session=SYNTHETIC_IMAGE_SECRET");
-        json({ data: [{ b64_json: "iVBORw0KGgo=" }] });
+        if (images.id.endsWith("/dall-e-2") && imageBody.response_format !== "b64_json")
+          json({ data: [{ url: "https://assets.example.invalid/image.png" }] });
+        else json({ data: [{ b64_json: "iVBORw0KGgo=" }] });
         return;
       }
       inferenceCalls++;
@@ -423,7 +428,7 @@ it("国内与国际绑定各自自动识别图像，依 Guide 实际走 JSON 生
     expect(generate.request.path).toBe("/gateway/v1/images/generations");
     expect(edit.request.path).toBe("/gateway/v1/images/edits");
 
-    const created = await app.req(generate.request.path, credentials.apiKey, { model, prompt: "合成生成" });
+    const created = await app.req(generate.request.path, credentials.apiKey, { model, prompt: "合成生成", response_format: "b64_json" });
     expect(created.status).toBe(200);
     expect(created.headers.get("set-cookie")).toBeNull();
     expect(await created.json()).toEqual({ data: [{ b64_json: "iVBORw0KGgo=" }] });
@@ -431,6 +436,7 @@ it("国内与国际绑定各自自动识别图像，依 Guide 实际走 JSON 生
     const multipart = new FormData();
     multipart.set("model", model);
     multipart.set("prompt", "合成改图");
+    multipart.set("response_format", "b64_json");
     multipart.set("image[]", new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], { type: "image/png" }), "reference.png");
     const edited = await fetch(app.publicUrl + edit.request.path, {
       method: "POST", headers: { Authorization: `Bearer ${credentials.apiKey}`, Cookie: "synthetic-client-cookie" }, body: multipart,
@@ -459,6 +465,26 @@ it("国内与国际绑定各自自动识别图像，依 Guide 实际走 JSON 生
     expect(app.imageCalls).toHaveLength(2);
     expect(await (await app.infer(credentials.apiKey)).text()).toContain("[DONE]");
   }
+});
+
+it("兼容 DALL·E 通道的生成和编辑均请求 Base64，保留改图参考字节", async () => {
+  const model = "legacy/dall-e-2";
+  const app = await setup("cn", { id: model });
+  const { credentials } = await app.login();
+  const made = await app.req("/gateway/v1/images/generations", credentials.apiKey, { model, prompt: "生成" });
+  expect(await made.json()).toEqual({ data: [{ b64_json: "iVBORw0KGgo=" }] });
+  const form = new FormData();
+  form.set("model", model);
+  form.set("prompt", "编辑");
+  form.set("image", new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], { type: "image/png" }), "reference.png");
+  const edited = await fetch(app.publicUrl + "/gateway/v1/images/edits", {
+    method: "POST", headers: { Authorization: `Bearer ${credentials.apiKey}` }, body: form,
+  });
+  expect(await edited.json()).toEqual({ data: [{ b64_json: "iVBORw0KGgo=" }] });
+  expect(app.imageCalls.map(({ body }) => body)).toEqual([
+    { model, prompt: "生成", response_format: "b64_json" },
+    { model, prompt: "编辑", response_format: "b64_json", type: "image/png", bytes: "iVBORw0KGgo=" },
+  ]);
 });
 
 describe("桌面原生账号登录的真实 HTTP 合同", () => {

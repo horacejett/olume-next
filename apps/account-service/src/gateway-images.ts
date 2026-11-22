@@ -37,6 +37,14 @@ function readModelField(entries: Record<string, unknown>): string {
   return entries.model;
 }
 
+function responseFormatForUpstream(model: string, requested: unknown): "b64_json" | undefined {
+  const basename = gatewayModelBasename(model);
+  // DALL·E 的默认 URL 无法通过现有 Guide 交付。GPT Image 原生返回 Base64，拒绝旧参数。
+  if (/^dall[-_ ]?e[-_ ]?[23]$/i.test(basename)) return "b64_json";
+  if (/^gpt[-_ ]?image(?:[-_.]|$)/i.test(basename)) return undefined;
+  return requested === "b64_json" ? requested : undefined;
+}
+
 export async function readImageRequest(input: Request, edit: boolean) {
   const contentType = input.headers.get("content-type") ?? "";
   const allowedType = edit
@@ -52,11 +60,16 @@ export async function readImageRequest(input: Request, edit: boolean) {
       throw new ServiceError("IMAGE_REQUEST_INVALID", 400);
     const fields = value as Record<string, unknown>;
     const model = readModelField(fields);
-    return { model, contentType: "application/json", body: Buffer.from(bytes) };
+    const responseFormat = responseFormatForUpstream(model, fields.response_format);
+    const body = responseFormat === fields.response_format
+      ? Buffer.from(bytes)
+      : Buffer.from(JSON.stringify({ ...fields, response_format: responseFormat }));
+    if (body.length > MAX_GENERATE_BYTES) throw new ServiceError("BODY_TOO_LARGE", 413);
+    return { model, contentType: "application/json", body };
   }
 
-  // 保留客户端的真实 multipart 字节和 boundary。解析一遍确认每张参考图都是传入文件，
-  // 请求中不得指定下载 URL，模型与凭据始终由本账户的网关授权限定。
+  // 每张参考图均须为传入文件。通常保留原 multipart 字节与 boundary，
+  // 只有模型需要改变返回格式时才用同一组文件重组表单。
   let parts: FormData;
   try {
     parts = await new Response(Buffer.from(bytes), { headers: { "Content-Type": contentType } }).formData();
@@ -78,6 +91,15 @@ export async function readImageRequest(input: Request, edit: boolean) {
   });
   if (images === 0) throw new ServiceError("IMAGE_REQUEST_INVALID", 400);
   const model = readModelField(fields);
+  const responseFormat = responseFormatForUpstream(model, fields.response_format);
+  if (responseFormat !== fields.response_format) {
+    if (responseFormat === "b64_json") parts.set("response_format", responseFormat);
+    else parts.delete("response_format");
+    const encoded = new Response(parts);
+    const body = Buffer.from(await encoded.arrayBuffer());
+    if (body.length > MAX_EDIT_BYTES) throw new ServiceError("BODY_TOO_LARGE", 413);
+    return { model, contentType: encoded.headers.get("content-type")!, body };
+  }
   return { model, contentType, body: Buffer.from(bytes) };
 }
 
@@ -112,7 +134,6 @@ export function gatewayImageGuide(model: GatewayImageModel) {
         size: { type: "string" },
         quality: { type: "string" },
         n: { type: "integer", minimum: 1, maximum: MAX_IMAGES },
-        ...(/^dall[-_ ]?e/i.test(gatewayModelBasename(model.id)) ? { response_format: { const: "b64_json" } } : {}),
         ...(edit ? {
           image: {
             oneOf: [
@@ -130,7 +151,7 @@ export function gatewayImageGuide(model: GatewayImageModel) {
     guide: {
       schemaVersion: 1,
       guideId: "openai-images-v1",
-      revision: "olume-images-2026-11-22.1",
+      revision: "olume-images-2026-11-22.2",
       connection: { providerId: "xd" },
       operations: [operation(false), ...(supportsGatewayImageEdit(model) ? [operation(true)] : [])],
     },
