@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { ListModelsResponseV5 } from "@cindy/model-providers";
 import { gatewayFailure } from "./gateway-errors.ts";
 import { projectGatewayImageModels, projectGatewayModels } from "./gateway-model-catalog.ts";
+import { buildGeminiImageRequest, normalizeGeminiImageResponse } from "./gateway-gemini-images.ts";
 import { boundedImageResponse, IMAGE_EDIT_PATH, IMAGE_GENERATE_PATH, readImageRequest, supportsGatewayImageEdit } from "./gateway-images.ts";
 import {
   ServiceError,
@@ -370,14 +371,20 @@ export function createNewApiAdapter(options: {
         throw new ServiceError("INFERENCE_PATH_NOT_ALLOWED", 404);
       }
       const imageRequest = image ? await readImageRequest(input, edit) : undefined;
+      let geminiRequest: Awaited<ReturnType<typeof buildGeminiImageRequest>> | undefined;
       if (imageRequest) {
         const entitled = await availableImageModels(account, input.signal);
         const model = entitled.find(({ id }) => id === imageRequest.model);
         if (!model || (edit && !supportsGatewayImageEdit(model)))
           throw new ServiceError("GATEWAY_IMAGE_MODEL_NOT_ALLOWED", 403);
+        if (model.imageProtocol === "gemini-generate-content") {
+          geminiRequest = await buildGeminiImageRequest(imageRequest);
+        } else if ("aspect_ratio" in imageRequest.fields || "resolution" in imageRequest.fields) {
+          throw new ServiceError("IMAGE_REQUEST_INVALID", 400);
+        }
       }
       const outgoing = new Headers({
-        "Content-Type": imageRequest?.contentType ?? "application/json",
+        "Content-Type": geminiRequest?.contentType ?? imageRequest?.contentType ?? "application/json",
         Authorization: `Bearer ${account.apiKey}`,
       });
       for (const key of image ? [] : ["anthropic-version", "anthropic-beta"]) {
@@ -387,10 +394,10 @@ export function createNewApiAdapter(options: {
       try {
         // 图片授权目录需另一次网络往返；提交前复核原会话与绑定未在等待期间失效。
         if (imageRequest) assertCurrent?.();
-        const response = await transport(base + path, {
+        const response = await transport(base + (geminiRequest?.path ?? path), {
           method: "POST",
           headers: outgoing,
-          body: imageRequest?.body ?? await input.arrayBuffer(),
+          body: geminiRequest?.body ?? imageRequest?.body ?? await input.arrayBuffer(),
           redirect: "error",
           signal: AbortSignal.any([
             input.signal,
@@ -398,6 +405,7 @@ export function createNewApiAdapter(options: {
           ]),
         });
         if (!response.ok) throw await gatewayFailure(response, "INFERENCE_FAILED");
+        if (geminiRequest) return await normalizeGeminiImageResponse(response);
         const safeHeaders = new Headers({
           "Cache-Control": "no-store",
           "Content-Type":

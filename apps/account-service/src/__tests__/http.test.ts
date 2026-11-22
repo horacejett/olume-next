@@ -87,7 +87,7 @@ interface MockFailure {
   retryAfter?: string;
 }
 
-async function setup(isolatedRegion?: Region, images?: { id: string }) {
+async function setup(isolatedRegion?: Region, images?: { id: string; gemini?: boolean }) {
   const region = isolatedRegion ?? "cn";
   const modelId = isolatedRegion ? `${region}-test-model` : "test-model";
   const tokenNamespace = isolatedRegion ? `olume-rc21-${region}` : "olume-next";
@@ -117,6 +117,7 @@ async function setup(isolatedRegion?: Region, images?: { id: string }) {
   const inferenceHeaders: IncomingMessage["headers"][] = [];
   const imageCalls: { path: string; body: unknown; headers: IncomingMessage["headers"] }[] = [];
   let imageEntitled = true;
+  let geminiTextOnly = false;
   const mock = createServer(async (request, response) => {
     const json = (value: unknown, status = 200) => {
       response.writeHead(status, { "Content-Type": "application/json" });
@@ -194,8 +195,19 @@ async function setup(isolatedRegion?: Region, images?: { id: string }) {
       }
       if (path === "/v1/models") {
         json({ data: [{ id: modelId }, { id: "unreviewed-model" }, ...(images && imageEntitled && user.username === "alice"
-          ? [{ id: images.id, supported_endpoint_types: ["openai"] }]
+          ? [{ id: images.id, supported_endpoint_types: [images.gemini ? "gemini" : "openai"] }]
           : [])] });
+        return;
+      }
+      if (images?.gemini && path === `/v1beta/models/${images.id}:generateContent`) {
+        if (user.username !== "alice" || !imageEntitled) { json({ error: "SYNTHETIC_FORBIDDEN" }, 403); return; }
+        imageCalls.push({ path: request.url!, headers: request.headers, body: await body(request) });
+        response.setHeader("Set-Cookie", "session=SYNTHETIC_IMAGE_SECRET");
+        json({ candidates: [{ content: { parts: [
+          { text: "合成模型输出" },
+          { thought: true, inlineData: { mimeType: "image/png", data: "iVBORw0KGgo=" }, thoughtSignature: "PRIVATE_THOUGHT" },
+          ...(geminiTextOnly ? [] : [{ inlineData: { mimeType: "image/jpeg", data: "/9j/4AAQSkZJRg==" } }]),
+        ] } }] });
         return;
       }
       if (images && (path === "/v1/images/generations" || path === "/v1/images/edits")) {
@@ -382,6 +394,7 @@ async function setup(isolatedRegion?: Region, images?: { id: string }) {
     infer,
     inferenceHeaders,
     imageCalls,
+    setGeminiTextOnly: () => { geminiTextOnly = true; },
     revokeImage: () => { imageEntitled = false; },
     publicUrl,
     gatewayUrl,
@@ -485,6 +498,65 @@ it("兼容 DALL·E 通道的生成和编辑均请求 Base64，保留改图参考
     { model, prompt: "生成", response_format: "b64_json" },
     { model, prompt: "编辑", response_format: "b64_json", type: "image/png", bytes: "iVBORw0KGgo=" },
   ]);
+});
+
+it.each(["cn", "global"] as const)("%s 账户依现有 Guide 通过 Gemini 原生生图和参考图编辑", async (region) => {
+  const model = `${region}/gemini-3.1-flash-image-preview`;
+  const app = await setup(region, { id: model, gemini: true });
+  const { credentials, tokens } = await app.login();
+  const catalog = await (await app.req("/api/model-access/models?schemaVersion=5", tokens.accessToken)).json();
+  expect(parseListModelsResponse(catalog).ok).toBe(true);
+  const catalogImage = catalog.models.find((row: { id: string }) => row.id === model);
+  expect(catalogImage).toMatchObject({ mode: "image_generation", modalities: { input: ["text", "image"], output: ["image"] } });
+  expect(catalogImage).not.toHaveProperty("imageProtocol");
+  const guidePath = "/api/model-access/invocation-guide?modelId=gemini-3.1-flash-image-preview";
+  const guide = await (await app.req(guidePath, tokens.accessToken)).json();
+  const batch = await (await app.req("/api/model-access/invocation-guides", tokens.accessToken)).json();
+  expect(batch.guides).toEqual([{ ...guide, modelId: model }]);
+  expect(guide.guide.guideId).toBe("openai-images-v1");
+  const [generate, edit] = guide.guide.operations;
+  const directPath = `/gateway/v1beta/models/${model}:generateContent`;
+  await expectError(await app.req(directPath, credentials.apiKey, {}), 404, "INFERENCE_PATH_NOT_ALLOWED");
+  const bob = await app.login("bob", "synthetic-bob");
+  await expectError(await app.req(guidePath, bob.tokens.accessToken), 404, "MEDIA_INVOCATION_GUIDE_NOT_FOUND");
+  await expectError(await app.req(generate.request.path, bob.credentials.apiKey, { model, prompt: "拒绝" }), 403, "GATEWAY_IMAGE_MODEL_NOT_ALLOWED");
+  await expectError(await app.req(generate.request.path, credentials.apiKey, { model, prompt: "拒绝", n: 2 }), 400, "IMAGE_REQUEST_INVALID");
+  expect(app.imageCalls).toHaveLength(0);
+
+  const created = await app.req(generate.request.path, credentials.apiKey, {
+    model, prompt: "风信子", aspect_ratio: "16:9", resolution: "2K", response_format: "b64_json",
+  });
+  expect(created.status).toBe(200);
+  expect(created.headers.get("set-cookie")).toBeNull();
+  expect(await created.json()).toEqual({ data: [{ b64_json: "/9j/4AAQSkZJRg==" }] });
+  const form = new FormData();
+  form.set("model", model);
+  form.set("prompt", "改成灰色");
+  form.set("size", "1024x1024");
+  form.set("image[]", new Blob([Buffer.from("iVBORw0KGgo=", "base64")], { type: "image/png" }), "reference.png");
+  const edited = await fetch(app.publicUrl + edit.request.path, {
+    method: "POST", headers: { Authorization: `Bearer ${credentials.apiKey}`, Cookie: "synthetic-client-cookie" }, body: form,
+  });
+  expect(edited.status).toBe(200);
+  expect(await edited.json()).toEqual({ data: [{ b64_json: "/9j/4AAQSkZJRg==" }] });
+  const path = `/v1beta/models/${model}:generateContent`;
+  const responseModalities = ["TEXT", "IMAGE"];
+  expect(app.imageCalls.map(({ path, body }) => ({ path, body }))).toEqual([
+    { path, body: { contents: [{ role: "user", parts: [{ text: "风信子" }] }], generationConfig: { responseModalities, imageConfig: { aspectRatio: "16:9", imageSize: "2K" } } } },
+    { path, body: { contents: [{ role: "user", parts: [{ inlineData: { mimeType: "image/png", data: "iVBORw0KGgo=" } }, { text: "改成灰色" }] }], generationConfig: { responseModalities, imageConfig: { aspectRatio: "1:1" } } } },
+  ]);
+  for (const { headers } of app.imageCalls) {
+    expect(headers["content-type"]).toBe("application/json");
+    expect(headers.cookie).toBeUndefined();
+    expect(headers["x-goog-api-key"]).toBeUndefined();
+    expect(headers.authorization).not.toBe(`Bearer ${credentials.apiKey}`);
+  }
+  app.setGeminiTextOnly();
+  await expectError(await app.req(generate.request.path, credentials.apiKey, { model, prompt: "没有合规图片" }), 502, "IMAGE_UPSTREAM_RESPONSE_INVALID");
+  app.revokeImage();
+  await expectError(await app.req(generate.request.path, credentials.apiKey, { model, prompt: "撤权后拒绝" }), 403, "GATEWAY_IMAGE_MODEL_NOT_ALLOWED");
+  expect(app.imageCalls).toHaveLength(3);
+  expect(await (await app.infer(credentials.apiKey)).text()).toContain("[DONE]");
 });
 
 describe("桌面原生账号登录的真实 HTTP 合同", () => {

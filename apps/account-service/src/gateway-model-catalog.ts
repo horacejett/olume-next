@@ -27,6 +27,7 @@ const registry = registryResult.value;
 // 旧版 model-capabilities.ts 的补全规则只用于已获授权且协议兼容的模型。
 const likelyImageModel = /(?:gpt[-_ ]?image|dall[-_ ]?e|imagen|nano[-_ ]?banana|gemini.*image|flux|ideogram|recraft)/i;
 const googleNativeImageModel = /(?:gemini.*image|nano[-_ ]?banana)/i;
+const nativeGeminiModelId = /^[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*)*$/;
 const openAiImageEndpoint = /(?:^|\/)images?[-/](?:generation|generations|edit|edits)$|^openai-images$/i;
 const googleEndpoint = /(?:google[-_/ ]?generate[-_/ ]?content|generate[-_/ ]?content|generativelanguage|^(?:google|gemini)$)/i;
 const editCapability = /(?:^|\/)images?[-/](?:edit|edits|editing)$/i;
@@ -48,7 +49,10 @@ function explicitImageCapabilities(model: GatewayModel) {
   return { endpoints, labels, explicitImages, declared };
 }
 
-export type GatewayImageModel = ModelCatalogEntryV5 & { name: string };
+export type GatewayImageModel = ModelCatalogEntryV5 & {
+  name: string;
+  imageProtocol: 'openai-images' | 'gemini-generate-content';
+};
 
 export function projectGatewayImageModels(
   entitled: readonly GatewayModel[],
@@ -64,12 +68,19 @@ export function projectGatewayImageModels(
     const base = findBaseModel(registry, id);
     const knownText = base?.defaults.mode === 'chat' || base?.defaults.modalities?.output.includes('text');
     const knownImage = base?.defaults.mode === 'image_generation' || (!knownText && likelyImageModel.test(basename));
-    if (!declared && (!knownImage || explicitImages || googleNativeImageModel.test(basename))) continue;
-    // Gemini 原生协议不能凭通用 openai 标签推断。服务端明确声明 Images 时才采用该入口。
-    if (!explicitImages && (endpoints.some((item) => googleEndpoint.test(item)) ||
-        (endpoints.length > 0 && !endpoints.includes('openai')))) continue;
-    const canEdit = [...endpoints, ...labels].some((item) => editCapability.test(item)) ||
-      /^(?:gpt[-_ ]?image(?:[-_.]|$)|dall[-_ ]?e[-_ ]?2$)/i.test(basename);
+    const googleRoute = endpoints.some((item) => googleEndpoint.test(item));
+    const geminiImageFamily = googleNativeImageModel.test(basename);
+    const gemini = googleRoute && !(explicitImages && declared) && !/imagen/i.test(basename) && nativeGeminiModelId.test(id) &&
+      (geminiImageFamily || labels.some((item) => /image.*generation/.test(item)));
+    if (!gemini) {
+      // 通用 openai 标签不足以宣称 Gemini 原生兼容。Imagen predict 保留独立协议边界。
+      if (!declared && (!knownImage || explicitImages || geminiImageFamily)) continue;
+      if (!explicitImages && (googleRoute || (endpoints.length > 0 && !endpoints.includes('openai')))) continue;
+    }
+    const editsDeclared = [...endpoints, ...labels].some((item) => editCapability.test(item));
+    const canEdit = gemini
+      ? geminiImageFamily || editsDeclared || labels.some((item) => item === 'image-input' || item === 'input-image')
+      : editsDeclared || /^(?:gpt[-_ ]?image(?:[-_.]|$)|dall[-_ ]?e[-_ ]?2$)/i.test(basename);
     const override = overrides.get(id);
     candidates.set(id, {
       id,
@@ -79,6 +90,7 @@ export function projectGatewayImageModels(
       agents: [],
       mode: 'image_generation',
       modalities: { input: canEdit ? ['text', 'image'] : ['text'], output: ['image'] },
+      imageProtocol: gemini ? 'gemini-generate-content' : 'openai-images',
     });
   }
   // 当前客户端的 Guide 查询键是 basename。歧义时两条都不发布，保证发现即能取到正确合同。
@@ -142,5 +154,9 @@ export function projectGatewayModels(
       perAgent: { pi: { wireProtocol: "openai-completions" } },
     });
   }
-  return { schemaVersion: 5, accountTier: catalog?.accountTier ?? "not_applicable", models: [...models, ...images] };
+  // 协议选路留在服务器，V5 媒体消费合同不新增字段。
+  return { schemaVersion: 5, accountTier: catalog?.accountTier ?? "not_applicable", models: [
+    ...models,
+    ...images.map(({ imageProtocol: _protocol, ...model }) => model),
+  ] };
 }

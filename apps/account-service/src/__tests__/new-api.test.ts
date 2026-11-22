@@ -174,6 +174,9 @@ describe("New API 适配合同", () => {
         { id: "paid/gpt-image-1-mini", ...openai },
         { id: "a/gpt-image-1", ...openai }, { id: "b/gpt-image-1", ...openai },
         { id: "gemini-3-pro-image", supported_endpoint_types: ["gemini"] },
+        { id: "imagen-4.0-generate-001", supported_endpoint_types: ["gemini"] },
+        { id: "gemini-2.5-pro", supported_endpoint_types: ["gemini"] },
+        { id: "injected/gemini-image?key=x", supported_endpoint_types: ["gemini"] },
         { id: "unknown-model", ...openai }, { id: "kimi-k2.6", supported_endpoint_types: ["anthropic"] },
         { id: "claude-opus-4-8", supported_endpoint_types: ["openai"] },
       ] });
@@ -194,7 +197,7 @@ describe("New API 适配合同", () => {
     expect(parseListModelsResponse(initial)).toMatchObject({ ok: true });
     expect(initial.models.map(({ id }) => id)).toEqual([
       "deepseek-v4-flash", "gpt-5.5", "claude-opus-4-8", "gpt-image-2",
-      "explicit-nano-banana", "lab/painting-image", paid.id,
+      "explicit-nano-banana", "lab/painting-image", paid.id, "gemini-3-pro-image",
     ]);
     expect(initial.models[0]).toEqual(override);
     expect(initial.models[1]).toMatchObject({ agents: ["pi"], perAgent: { pi: { wireProtocol: "openai-completions" } } });
@@ -203,6 +206,7 @@ describe("New API 适配合同", () => {
     });
     expect(initial.models[4]).toMatchObject({ agents: [], mode: "image_generation", modalities: { input: ["text"], output: ["image"] } });
     expect(initial.models[6]).toMatchObject(paid);
+    expect(initial.models[7]).toMatchObject({ mode: "image_generation", modalities: { input: ["text", "image"], output: ["image"] } });
     expect((await adapter.models(account)).models.map(({ id }) => id)).toEqual(["kimi-k2.6", "glm-5.2"]);
     transport.mockResolvedValueOnce(Response.json({ data: [{ id: paid.id, ...openai }] }));
     await expect(adapter.imageModels?.(account)).resolves.toEqual([]);
