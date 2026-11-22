@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { ListModelsResponseV5 } from "@cindy/model-providers";
 import { gatewayFailure } from "./gateway-errors.ts";
-import { projectGatewayModels } from "./gateway-model-catalog.ts";
+import { projectGatewayImageModels, projectGatewayModels } from "./gateway-model-catalog.ts";
+import { boundedImageResponse, IMAGE_EDIT_PATH, IMAGE_GENERATE_PATH, readImageRequest, supportsGatewayImageEdit } from "./gateway-images.ts";
 import {
   ServiceError,
   type GatewayAccount,
@@ -37,6 +38,8 @@ const modelSchema = z.object({
   data: z.array(z.object({
     id: z.string().min(1),
     supported_endpoint_types: z.array(z.string()).nullish().catch(undefined),
+    capabilities: z.array(z.string()).nullish().catch(undefined),
+    modalities: z.array(z.string()).nullish().catch(undefined),
   })),
 });
 
@@ -111,6 +114,23 @@ export function createNewApiAdapter(options: {
     } catch {
       throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
     }
+  }
+
+  async function readEntitledModels(account: GatewayAccount, signal?: AbortSignal) {
+    const response = await request(
+      "/v1/models",
+      { headers: { Authorization: `Bearer ${account.apiKey}` } },
+      signal,
+    );
+    if (!response.ok) throw await gatewayFailure(response);
+    const parsed = modelSchema.safeParse(await readGatewayJson(response));
+    if (!parsed.success) throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
+    return parsed.data.data;
+  }
+
+  async function availableImageModels(account: GatewayAccount, signal?: AbortSignal) {
+    return projectGatewayImageModels(await readEntitledModels(account, signal), options.catalog)
+      .filter((model) => model.availability === "available");
   }
 
   async function management(
@@ -280,17 +300,9 @@ export function createNewApiAdapter(options: {
       };
     },
     async models(account, signal) {
-      const response = await request(
-        "/v1/models",
-        { headers: { Authorization: `Bearer ${account.apiKey}` } },
-        signal,
-      );
-      if (!response.ok) throw await gatewayFailure(response);
-      const parsed = modelSchema.safeParse(await readGatewayJson(response));
-      if (!parsed.success)
-        throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
-      if (options.liveModels) return projectGatewayModels(parsed.data.data, options.catalog);
-      const allowed = new Set(parsed.data.data.map((model) => model.id));
+      const entitled = await readEntitledModels(account, signal);
+      if (options.liveModels) return projectGatewayModels(entitled, options.catalog);
+      const allowed = new Set(entitled.map((model) => model.id));
       // 网关 /v1/models 只有 ID，不能据此猜测上下文窗口或引擎协议。
       // 目录必须由部署者核实；再与账号实际可用模型求交集。
       if (!options.catalog)
@@ -300,6 +312,7 @@ export function createNewApiAdapter(options: {
         models: options.catalog.models.filter((model) => allowed.has(model.id)),
       };
     },
+    ...(options.liveModels ? { imageModels: availableImageModels } : {}),
     async usage(account, signal) {
       const data = await management(
         "/api/user/self",
@@ -341,36 +354,47 @@ export function createNewApiAdapter(options: {
       if (!Number.isFinite(available)) throw new ServiceError("GATEWAY_CONTRACT_CHANGED", 502);
       return { available, unit };
     },
-    async infer(account, input, path) {
+    async infer(account, input, path, assertCurrent) {
       // 只允许明确的推理资源；不转发用户指定主机、Cookie 或任意管理路径。
+      const edit = path === IMAGE_EDIT_PATH;
+      const image = options.liveModels && (edit || path === IMAGE_GENERATE_PATH);
       if (
-        ![
+        (!image && ![
           "/v1/chat/completions",
           "/v1/responses",
           "/v1/messages",
           "/v1/embeddings",
-        ].includes(path) ||
+        ].includes(path)) ||
         input.method !== "POST"
       ) {
         throw new ServiceError("INFERENCE_PATH_NOT_ALLOWED", 404);
       }
+      const imageRequest = image ? await readImageRequest(input, edit) : undefined;
+      if (imageRequest) {
+        const entitled = await availableImageModels(account, input.signal);
+        const model = entitled.find(({ id }) => id === imageRequest.model);
+        if (!model || (edit && !supportsGatewayImageEdit(model)))
+          throw new ServiceError("GATEWAY_IMAGE_MODEL_NOT_ALLOWED", 403);
+      }
       const outgoing = new Headers({
-        "Content-Type": "application/json",
+        "Content-Type": imageRequest?.contentType ?? "application/json",
         Authorization: `Bearer ${account.apiKey}`,
       });
-      for (const key of ["anthropic-version", "anthropic-beta"]) {
+      for (const key of image ? [] : ["anthropic-version", "anthropic-beta"]) {
         const value = input.headers.get(key);
         if (value) outgoing.set(key, value);
       }
       try {
+        // 图片授权目录需另一次网络往返；提交前复核原会话与绑定未在等待期间失效。
+        if (imageRequest) assertCurrent?.();
         const response = await transport(base + path, {
           method: "POST",
           headers: outgoing,
-          body: await input.arrayBuffer(),
+          body: imageRequest?.body ?? await input.arrayBuffer(),
           redirect: "error",
           signal: AbortSignal.any([
             input.signal,
-            AbortSignal.timeout(15 * 60_000),
+            AbortSignal.timeout(image ? 180_000 : 15 * 60_000),
           ]),
         });
         if (!response.ok) throw await gatewayFailure(response, "INFERENCE_FAILED");
@@ -379,7 +403,7 @@ export function createNewApiAdapter(options: {
           "Content-Type":
             response.headers.get("content-type") || "application/json",
         });
-        return new Response(response.body, {
+        return new Response(image ? await boundedImageResponse(response) : response.body, {
           status: response.status,
           headers: safeHeaders,
         });

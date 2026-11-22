@@ -1,6 +1,6 @@
 # OLUME Cloud
 
-当前云源码 0.1.32 支持旧站身份验证与模型绑定分离。`identity-only` 可先开启对应区域的身份接入，现有账户仍使用 OLUME 会话和独立密码。线上 `c.olume.cn` 仍运行 0.1.26。 [实现与验收](docs/upstream-parity/account-login-model-separation-2026-11-10.md) · [双区配置](docs/model-gateway-rc21-regions-2026-11-10.md)
+云源码 0.1.44 候选在既有国内、国际账号绑定上识别官方图像模型，并接通 OpenAI Images 生图与改图。已部署基线为 0.1.42，发布状态见台账。 [图像能力与验收](docs/official-images-2026-11-22.md) · [部署记录](docs/cloud40-dual-gateway-login-2026-11-16.md)
 
 **跨Agent/模型先读 [统一开发交接](https://github.com/horacejett/olume-next/blob/codex/olume-foundation/docs/olume/HANDOVER.md)**（本机客户端 `docs/olume/HANDOVER.md`）。维护者要求每次进展更新该正本；本仓状态/专项报告保留服务证据，由整合者串行回写综合状态，避免两套全文漂移。2026-11-04只读复核实际部署仍26、云/TURN active，市场/技能管理工具仍未装；本批只整理文档。
 

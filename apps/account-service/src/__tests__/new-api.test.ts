@@ -161,7 +161,7 @@ describe("New API 适配合同", () => {
     ).rejects.toMatchObject({ code: "MODEL_CATALOG_NOT_CONFIGURED" });
   });
 
-  it("实时目录按同一凭据刷新新授权和撤权，保留兼容参数并排除图片与未知模型", async () => {
+  it("实时目录按同一凭据刷新授权，将可调用图片与聊天分开", async () => {
     const transport = vi.fn<typeof fetch>();
     const openai = { supported_endpoint_types: ["openai"] };
     transport.mockImplementationOnce(async (_url, init) => {
@@ -169,6 +169,11 @@ describe("New API 适配合同", () => {
       return Response.json({ data: [
         { id: "gpt-5.5", ...openai }, { id: "deepseek-v4-flash", ...openai },
         { id: "gpt-image-2", ...openai }, { id: "gemini-3.1-flash-image", ...openai },
+        { id: "explicit-nano-banana", ...openai, capabilities: ["image_generation"] },
+        { id: "lab/painting-image", supported_endpoint_types: ["image-generation"] },
+        { id: "paid/gpt-image-1-mini", ...openai },
+        { id: "a/gpt-image-1", ...openai }, { id: "b/gpt-image-1", ...openai },
+        { id: "gemini-3-pro-image", supported_endpoint_types: ["gemini"] },
         { id: "unknown-model", ...openai }, { id: "kimi-k2.6", supported_endpoint_types: ["anthropic"] },
         { id: "claude-opus-4-8", supported_endpoint_types: ["openai"] },
       ] });
@@ -179,17 +184,29 @@ describe("New API 适配合同", () => {
     const override = { id: "deepseek-v4-flash", name: "DeepSeek Flash", contextWindow: 32768,
       availability: "available" as const, maxOutputTokens: 4096, agents: ["pi" as const],
       perAgent: { pi: { wireProtocol: "openai-completions" as const } } };
+    const paid = { id: "paid/gpt-image-1-mini", name: "付费配置", availability: "requires_payment" as const,
+      agents: [], mode: "image_generation" };
     const adapter = createNewApiAdapter({
       baseUrl, region: "global", tokenNamespace: "olume-test", fetch: transport, liveModels: true,
-      catalog: { schemaVersion: 5, accountTier: "not_applicable", models: [override] },
+      catalog: { schemaVersion: 5, accountTier: "not_applicable", models: [override, paid] },
     });
     const initial = await adapter.models(account);
     expect(parseListModelsResponse(initial)).toMatchObject({ ok: true });
-    expect(initial.models.map(({ id }) => id)).toEqual(["deepseek-v4-flash", "gpt-5.5", "claude-opus-4-8"]);
+    expect(initial.models.map(({ id }) => id)).toEqual([
+      "deepseek-v4-flash", "gpt-5.5", "claude-opus-4-8", "gpt-image-2",
+      "explicit-nano-banana", "lab/painting-image", paid.id,
+    ]);
     expect(initial.models[0]).toEqual(override);
     expect(initial.models[1]).toMatchObject({ agents: ["pi"], perAgent: { pi: { wireProtocol: "openai-completions" } } });
+    expect(initial.models[3]).toMatchObject({
+      agents: [], mode: "image_generation", modalities: { input: ["text", "image"], output: ["image"] },
+    });
+    expect(initial.models[4]).toMatchObject({ agents: [], mode: "image_generation", modalities: { input: ["text"], output: ["image"] } });
+    expect(initial.models[6]).toMatchObject(paid);
     expect((await adapter.models(account)).models.map(({ id }) => id)).toEqual(["kimi-k2.6", "glm-5.2"]);
-    expect(transport.mock.calls.map(([url]) => url)).toEqual([baseUrl + "/v1/models", baseUrl + "/v1/models"]);
+    transport.mockResolvedValueOnce(Response.json({ data: [{ id: paid.id, ...openai }] }));
+    await expect(adapter.imageModels?.(account)).resolves.toEqual([]);
+    expect(transport.mock.calls.map(([url]) => url)).toEqual(Array(3).fill(baseUrl + "/v1/models"));
   });
 
   it("推理仅转发允许路径和必要请求头，响应保持流式，可取消", async () => {
