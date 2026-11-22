@@ -13,13 +13,21 @@
 
 `pnpm --filter @cindy/mcps exec vitest run src/__tests__/getCapabilitiesTool.test.ts` 11 项通过。`pnpm --filter desktop exec vitest run src/main/cindy-media/__tests__/invocationService.test.ts src/main/model-access/__tests__/mediaModels.test.ts` 111 项通过。涉及图片使用合成字节。真实计费额度和网关账号不作为开发测试夹具。桌面 `typecheck`、MCPS 构建类型检查、开发文档 11 项和品牌门禁均通过。
 
+云主开发分支为 [`f6d97335`](https://github.com/horacejett/olume-next/commit/f6d9733588f471f859a622113ef16408e9aff246)。同站和异站的实际 HTTP 回环验证了授权模型、OpenAI Images JSON 生图/多段表单编辑、回执和撤权。只发布明确支持该转发合同的型号。Google 原生接口和仅返回外链的媒体协议需要继续适配，目录不以泛 `openai` 标记推断。桌面安装包仍为已公证 0.0.50，0.0.52 候选已提交 [`abfa4b40`](https://github.com/horacejett/olume-next/commit/abfa4b40f343a35544754a87635ed210f7b613ff)。
+
+部署候选为 [`codex/olume-cloud-images-release`](https://github.com/horacejett/olume-next/tree/codex/olume-cloud-images-release) `2faa9cd8`，从线上 0.1.42 只引入生图补丁。完整开发分支还包含市场存储和客户端版本协商差异，首次从线上版本升级的烟测发现旧市场探针不可复用，故单独回植生图。回植候选类型检查、58 项账户测试，以及从线上同版本归档保留状态升级、登录、设备、中继、群、市场和冷备恢复演练通过。阿里云已接收 SHA-256 `05cee1453fae3a74e8370800b7986322ac0186f8ec9eead497d58de19bb69828` 的发布包。待管理员云助手执行预检、切换和回退检查；SSH 已核查现网仍为 0.1.42，旧两区模型网关不参与部署。付费实际出图待在经授权的测试账号验收。
+
 ## 手机 H5
 
 H5 使用现有同源登录和原设备授权。当前公开 0.1.18 的只读模式是上线基线，任务写入、BOT 资料和配置以独立仓的验收为准。原 App 普通远程任务、跨账号共享任务以及系统级远控是三类授权。H5 的产品入口按用户实际操作开放，并复用对应的设备和会话权限。未经过该路径的操作不计为完成。
 
 | 行为 | 上游骨架 | OLUME 联调台账 |
 | --- | --- | --- |
-| 当前设备任务、消息、停止、首条发送 | `mobileMakerTransport.ts` 的 `createSession`、`input.enqueue`、`input.stop` 与 `newSessionCreation.ts`。 | [移动能力对标](https://github.com/horacejett/olume-mobile/blob/main/docs/MOBILE-PARITY.md) |
-| 审批和任务运行配置 | 原 `resolveInteraction`、`setModel`、档位及权限面板。范围按实际已授权的当前任务。 | [移动认证与验收](https://github.com/horacejett/olume-mobile/blob/main/docs/HTTPS-H5-AUTH.md) |
+| 当前设备任务、消息、停止、首条发送 | `mobileMakerTransport.ts` 的 `createSession`、`input.enqueue`、`input.stop` 与 `newSessionCreation.ts`。 | `adapted-port`，390 × 844 Chromium 登录后创建任务、发送、停止、改名、置顶、归档和历史重载通过。 [移动能力对标](https://github.com/horacejett/olume-mobile/blob/e3498f1fb0f240e1fb326e49f3fef592e0cc011f/docs/MOBILE-PARITY.md#0119-h5-任务控制) |
+| 审批和任务运行配置 | 原 `resolveInteraction`、`setModel`、档位及权限面板。范围按实际已授权的当前任务。 | `adapted-port`，合成回环浏览器通过计划、问答及权限审批，HTTPS 代理通过模型切换和撤权。 [移动认证与验收](https://github.com/horacejett/olume-mobile/blob/e3498f1fb0f240e1fb326e49f3fef592e0cc011f/docs/HTTPS-H5-AUTH.md#移动网页任务控制) |
 | BOT 资料、群组与分享 | 同账号设备资源、跨账号原 App 云合同。 | 分别记录资料修改、已有会话、事件同步、群组与分享的实现和运行证据。 |
 | 附件、屏幕远控、企业应用宿主 | 原移动文件/WebRTC 桥及系统能力。 | 需要浏览器实际数据通道、文件授权与页面交互验证。原生安装继续暂缓。 |
+
+H5 0.1.19 [`e3498f1`](https://github.com/horacejett/olume-mobile/commit/e3498f1fb0f240e1fb326e49f3fef592e0cc011f) 已通过类型检查、20 项 Node 测试、50 个文本资产的域名隔离检查、Chromium 操作回环和独立 HTTPS 运行包的登录、回跳及退出烟测。原审批面板在浏览器调用原生滚动方法导致白屏，Web 分支采用浏览器滚动行为。BOT 目前为合成代理验收，原生桥接的文件和后台功能尚未开放。公网 `m.olume.cn` 仍为 0.1.18，SSH 已通过现网预检和 130 文件归档的摘要核对。任务写入候选只切换独立的 `m` 服务，失败恢复 0.1.18 的运行包和只读配置。候选沿用单实例 32 个活跃会话上限，重启后需重新登录，正式公开规模另验。真实 iPhone Safari 联合真实桌面待验收。
+
+两项候选已准备各自的管理员安装器、SHA-256 检查和回退。通过 SSH 上传并核对，待在阿里云云助手分别执行。主机锁屏时无法使用已有 Safari 管理会话。先升级云并核对 `c`、`m`、旧 H5，再独立切换 `m`。两项发布的生效与回滚证据分别登记。
