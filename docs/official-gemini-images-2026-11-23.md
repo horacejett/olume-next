@@ -1,6 +1,6 @@
 # OLUME 官方 Gemini 原生生图
 
-2026-11-23，云源码 0.1.45，账户服务 0.0.39。此候选补齐 0.1.44 之外的 Gemini 原生协议，可使用现有桌面媒体入口发起生图和参考图编辑。发布分支及公网未切换。
+2026-11-23，云源码 0.1.45，账户服务 0.0.39。本轮补齐 Gemini 原生协议，可使用现有桌面媒体入口发起生图和参考图编辑。2026-11-24 使用独立回植包上线。
 
 ## 固定来源
 
@@ -24,3 +24,7 @@
 - [HTTP 双区回归](../apps/account-service/src/__tests__/http.test.ts) 使用独立回环网关和合成账号。验证带区域命名空间的完整模型 ID、单项与批量 Guide、生成 JPEG、PNG 参考图编辑、拒绝直接调用原生路径、他人模型授权、撤权、无图像回执及原聊天。
 - [目录回归](../apps/account-service/src/__tests__/new-api.test.ts) 验证明确原生模型、仅有通用 OpenAI 标签的 Gemini、Gemini 聊天、原生 Imagen 和无效模型 ID 的边界。云根 `pnpm typecheck` 通过，`pnpm exec vitest run --maxWorkers=2 --reporter=dot apps/account-service/src` 通过 21 个文件 284 项。
 - 自有站点的真实模型标签、图片账单和端到端出图随正式发布独立验收。部署可复用现有账户状态与配置，回退至已审版本。0.1.44 固定发布包及分支保持原样。
+
+## 线上发布
+
+2026-11-24 10:27（北京时间），深圳 `c.olume.cn` 从 0.1.42 升级到 0.1.45 `0ac631208a983eea6f411940c40a3b53baca5d58`，使用 [独立发布分支](https://github.com/horacejett/olume-next/commit/0ac631208a983eea6f411940c40a3b53baca5d58)。云助手任务 `t-sz0741d2zc9pgqo` 退出码 0，回执确认冷备、发布清单及精确 SHA。实际 `current` 正确且服务由 `olume` 运行。公网健康和登录入口返回 200，匿名生图和 Guide 返回 401，SkillHub 两项受限管理查询通过。保留 0.1.42 归档和原配置，真实账户的出图及费用待验收。

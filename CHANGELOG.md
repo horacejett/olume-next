@@ -1,9 +1,10 @@
 # CHANGELOG
 
-## 0.1.45 · Gemini 原生生图（候选）
+## 0.1.45 · Gemini 原生生图（2026-11-24 发布）
 
 - 官方通道从当前账户授权识别明确开放 Gemini 原生调用的生图模型。现有图像调用说明支持文本生图和参考图编辑。
 - 服务端通过固定 New API `generateContent` 路由调用，并将图片交付到现有对话。国内和国际通道均完成合成 HTTP 回归。 [协议与验收](docs/official-gemini-images-2026-11-23.md)
+- 深圳生产以生图独立回植版本切换，冷备、健康、鉴权和 SkillHub 校验通过。 [线上发布](docs/official-gemini-images-2026-11-23.md#线上发布)
 
 ## 0.1.44 · 官方图像模型（候选）
 
