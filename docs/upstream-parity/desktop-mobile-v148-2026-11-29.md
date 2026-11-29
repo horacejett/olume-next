@@ -34,7 +34,7 @@ GitHub 最新正式版核验为 [v0.1.148](https://github.com/makecindy/cindy/re
 
 `m.olume.cn` 已发布 H5 0.1.21。线上入口、三个启动脚本、匿名会话 401 和 OLUME 登录 PKCE 回跳通过；旧登录图 14 个原 URL 均为 404，两份 OLUME 字标与发布归档逐字节一致。手机尺寸 Chromium 能打开两类账号的 OLUME 登录页。22:15:24 云助手任务 `t-sz074kyk0vytips` 退出码 0，留存 0.1.20 供回滚。详见 [移动发布记录](https://github.com/horacejett/olume-mobile/blob/c7d3a12e00a31324f8d747c2da2373ec6600ecdc/docs/HTTPS-H5-AUTH.md#正式移动入口)。
 
-H5 发布沿 v0.1.130 基线加 v0.1.148 图片补丁。整版 v0.1.148 已在隔离目录恢复 H5 自有端点、浏览器滚动锁、收件箱状态、审批权限和菜单边界，导出 57 个 JS 分块，并通过品牌、任务控制和图片的合成 Chromium 回归。设备回归发现旧 BOT 会话可缺少 `model`，直接格式化会白屏，隔离修正沿既有空模型处理并通过定向用例。重新导出后的 Chromium 已能进入 BOT 会话并渲染旧消息。整树类型检查仍有 `apps/mobile/app/settings/handheld.tsx:62` 与 Expo 原生依赖类型解析错误，完整设备/BOT 回归和类型门禁仍待收口。
+H5 发布沿 v0.1.130 基线加 v0.1.148 图片补丁。整版 v0.1.148 已在隔离目录恢复 H5 自有端点、浏览器滚动锁、收件箱状态、审批权限和菜单边界，导出 57 个 JS 分块，并通过品牌、任务控制和图片的合成 Chromium 回归。设备回归发现旧 BOT 会话可缺少 `model`，直接格式化会白屏，隔离修正沿既有空模型处理并通过定向用例。重新导出后的 Chromium 通过设备详情、刷新、缺失设备、重试、旧 BOT 消息渲染和触屏滚动。整树类型检查仍有 `apps/mobile/app/settings/handheld.tsx:62` 与 Expo 原生依赖类型解析错误，完整候选留在隔离目录。
 
 ## macOS arm64 安装包
 
