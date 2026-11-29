@@ -34,8 +34,8 @@ GitHub 最新正式版核验为 [v0.1.148](https://github.com/makecindy/cindy/re
 
 `m.olume.cn` 已发布 H5 0.1.21。线上入口、三个启动脚本、匿名会话 401 和 OLUME 登录 PKCE 回跳通过；旧登录图 14 个原 URL 均为 404，两份 OLUME 字标与发布归档逐字节一致。手机尺寸 Chromium 能打开两类账号的 OLUME 登录页。22:15:24 云助手任务 `t-sz074kyk0vytips` 退出码 0，留存 0.1.20 供回滚。详见 [移动发布记录](https://github.com/horacejett/olume-mobile/blob/c7d3a12e00a31324f8d747c2da2373ec6600ecdc/docs/HTTPS-H5-AUTH.md#正式移动入口)。
 
-H5 发布沿 v0.1.130 基线加 v0.1.148 图片补丁。整版升级需在上游重构后恢复 H5 自有端点、浏览器滚动锁、收件箱状态、审批权限和菜单边界。以完整 Web 导出及浏览器回归为验收条件。
+H5 发布沿 v0.1.130 基线加 v0.1.148 图片补丁。整版 v0.1.148 已在隔离目录恢复 H5 自有端点、浏览器滚动锁、收件箱状态、审批权限和菜单边界，导出 57 个 JS 分块，并通过品牌、任务控制和图片的合成 Chromium 回归。设备回归发现旧 BOT 会话可缺少 `model`，直接格式化会白屏，隔离修正沿既有空模型处理并通过定向用例。重新导出后的 Chromium 已能进入 BOT 会话并渲染旧消息。整树类型检查仍有 `apps/mobile/app/settings/handheld.tsx:62` 与 Expo 原生依赖类型解析错误，完整设备/BOT 回归和类型门禁仍待收口。
 
 ## macOS arm64 安装包
 
-从 `40de4a2741ce5bf37f4137efdc027b99eb952010` 构建 0.0.53。真机隔离烟测退出码 0，数据库 schema 129 与 130 条 SQL 迁移匹配，内置版本端点核验通过。检查 198 个编译脚本及十个内置 BOT 资源目录。Developer ID 已签名且 App 深层签名核验通过，Apple 已登记 App 公证 `7929d190-2e9c-47cc-bdef-a114c783332e`。首轮等待超时，沿原编号继续处理票据及 DMG 签名、公证和只读挂载。
+从 `40de4a2741ce5bf37f4137efdc027b99eb952010` 构建 0.0.53。真机隔离烟测退出码 0，数据库 schema 129 与 130 条 SQL 迁移匹配，内置版本端点核验通过。检查 198 个编译脚本及十个内置 BOT 资源目录。Developer ID 已签名且 App 深层签名核验通过，Apple 已登记 App 公证 `7929d190-2e9c-47cc-bdef-a114c783332e`。首轮等待超时。11-30 00:09（北京时间）Apple 仍返回 `In Progress`。本机在 `.codex-audit/desktop-update-v148/resume-notary.sh` 接续原编号，流程在 App 获批后核对上传 SHA、装订 App，再创建和单独公证 DMG。最终发行目录须通过票据、Gatekeeper 及只读挂载验收后才归集。
