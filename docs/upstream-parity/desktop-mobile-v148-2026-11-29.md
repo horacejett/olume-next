@@ -27,3 +27,13 @@ GitHub 最新正式版核验为 [v0.1.148](https://github.com/makecindy/cindy/re
 移动 H5 0.1.21 直接复用 v0.1.148 的 `d035dd080a27206e2b0c42beabebed53ee996b73` 图片缩略图防闪动及原测试，移除 Expo Web 构建公开携带的 14 个上游登录图，并通过 Chromium 的任务、审批、BOT、设备与图片链路。候选源码已推送为 `219222b9bee1b7f2cef6d59ee6995454601c53ce`。公开构建素材和生产状态在[独立移动仓](https://github.com/horacejett/olume-mobile)记录。
 
 发行脚本、应用身份和正式端点门禁通过 41 项。品牌扫描、帮助生成一致性及十个预制 BOT 完整证据通过。
+
+## 22:15 移动网页正式上线
+
+`m.olume.cn` 已发布 H5 0.1.21。线上入口、三个启动脚本、匿名会话 401 和 OLUME 登录 PKCE 回跳通过；旧登录图 14 个原 URL 均为 404，两份 OLUME 字标与发布归档逐字节一致。手机尺寸 Chromium 能打开两类账号的 OLUME 登录页。22:15:24 云助手任务 `t-sz074kyk0vytips` 退出码 0，留存 0.1.20 供回滚。详见 [移动发布记录](https://github.com/horacejett/olume-mobile/blob/c7d3a12e00a31324f8d747c2da2373ec6600ecdc/docs/HTTPS-H5-AUTH.md#正式移动入口)。
+
+H5 发布沿 v0.1.130 基线加 v0.1.148 图片补丁。整版升级需在上游重构后恢复 H5 自有端点、浏览器滚动锁、收件箱状态、审批权限和菜单边界。以完整 Web 导出及浏览器回归为验收条件。
+
+## macOS arm64 安装包
+
+从 `40de4a2741ce5bf37f4137efdc027b99eb952010` 构建 0.0.53。真机隔离烟测退出码 0，数据库 schema 129 与 130 条 SQL 迁移匹配，内置版本端点核验通过。检查 198 个编译脚本及十个内置 BOT 资源目录。Developer ID 已签名且 App 深层签名核验通过，Apple 已登记 App 公证 `7929d190-2e9c-47cc-bdef-a114c783332e`。首轮等待超时，沿原编号继续处理票据及 DMG 签名、公证和只读挂载。
