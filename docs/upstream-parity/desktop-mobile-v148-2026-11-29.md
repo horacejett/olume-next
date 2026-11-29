@@ -28,6 +28,8 @@ GitHub 最新正式版核验为 [v0.1.148](https://github.com/makecindy/cindy/re
 
 发行脚本、应用身份和正式端点门禁通过 41 项。品牌扫描、帮助生成一致性及十个预制 BOT 完整证据通过。
 
+使用隔离桌面和 Playwright 打开「设置 → 关于」实测。Claude Code 和 Codex 菜单分别显示官方 2.1.332 和 0.172.0，点击「检查更新」可刷新；Pi 菜单显示可用 1.7.0。Computer Use 通过隔离 Electron 的实际出站检查验证。
+
 ## 22:15 移动网页正式上线
 
 `m.olume.cn` 已发布 H5 0.1.21。线上入口、三个启动脚本、匿名会话 401 和 OLUME 登录 PKCE 回跳通过；旧登录图 14 个原 URL 均为 404，两份 OLUME 字标与发布归档逐字节一致。手机尺寸 Chromium 能打开两类账号的 OLUME 登录页。22:15:24 云助手任务 `t-sz074kyk0vytips` 退出码 0，留存 0.1.20 供回滚。详见 [移动发布记录](https://github.com/horacejett/olume-mobile/blob/c7d3a12e00a31324f8d747c2da2373ec6600ecdc/docs/HTTPS-H5-AUTH.md#正式移动入口)。
