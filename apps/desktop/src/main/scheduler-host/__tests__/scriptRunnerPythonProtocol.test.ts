@@ -1,7 +1,7 @@
 /**
  * 跨语言协议常驻验收:scheduler-host/python-client 的权威 Python 客户端
  * (protocol.py / maker_client.py / demo.py)对接真实 ScriptScheduleRunner,
- * 锁住 cindy-script/1 两端实现的兼容性(帧格式、UTF-8、stdout 纪律、
+ * 锁住 olume-script/1 两端实现的兼容性(帧格式、UTF-8、stdout 纪律、
  * 能力降级)。协议或模板任何一端改动破坏兼容,这里先红。
  *
  * 机器上没有可用的 python 时整组 skip(不阻塞无 Python 的 CI 环境)。
@@ -72,7 +72,7 @@ function stubBroker(): ScriptCapabilityBroker {
   return {
     async call(request, granted: ReadonlySet<ScriptCapability>) {
       if (request.method === 'host.capabilities') {
-        return { protocol: 'cindy-script/1', granted: [...granted].sort(), methods: [] };
+        return { protocol: 'olume-script/1', granted: [...granted].sort(), methods: [] };
       }
       const need: Record<string, ScriptCapability> = {
         'jira.get': 'jira.read',
@@ -97,9 +97,10 @@ function stubBroker(): ScriptCapabilityBroker {
 }
 
 describe.skipIf(!PYTHON)('script automation Python client', () => {
-  it('uses the Cindy protocol with a current host and keeps the legacy protocol with an older host', () => {
+  it('selects the newest protocol the host supports', () => {
     cpSync(path.join(PYTHON_CLIENT_DIR, 'protocol.py'), path.join(tmp, 'protocol.py'));
     const {
+      OLUME_SCRIPT_PROTOCOL: _olumeProtocol,
       CINDY_SCRIPT_PROTOCOL: _cindyProtocol,
       XDT_MAKER_SCRIPT_PROTOCOL: _legacyProtocol,
       ...baseEnv
@@ -142,6 +143,11 @@ describe.skipIf(!PYTHON)('script automation Python client', () => {
       return JSON.parse(probe.stdout.trim()) as Record<string, unknown>;
     };
 
+    expect(runClient({
+      OLUME_SCRIPT_PROTOCOL: '1',
+      CINDY_SCRIPT_PROTOCOL: '1',
+      XDT_MAKER_SCRIPT_PROTOCOL: '1',
+    })).toEqual({ protocol: 'olume-script/1', type: 'complete', resultText: 'ok', primarySessionId: null });
     expect(runClient({
       CINDY_SCRIPT_PROTOCOL: '1',
       XDT_MAKER_SCRIPT_PROTOCOL: '1',

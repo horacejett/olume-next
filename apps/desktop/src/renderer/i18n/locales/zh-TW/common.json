@@ -2265,6 +2265,9 @@
       "harnessChecking": "檢查中…",
       "harnessCheckFailed": "無法檢查更新，開啟選單再試",
       "harnessUpdateAvailable": "有更新",
+      "harnessUpstreamAvailable": "官方有新版本",
+      "harnessUpstreamReleases": "{{name}} 官方版本",
+      "harnessUpstreamOpenFailed": "無法開啟官方版本頁面。",
       "harnessCheck": "檢查更新",
       "harnessCheckedAt": "上次檢查：{{time}}",
       "logsDirLabel": "日誌目錄",
@@ -5516,12 +5519,12 @@
           "toggleAria": "切換 X 連線",
           "guide": {
             "usageLabel": "怎麼用",
-            "usageBody": "在 X 上發一條推文 @askmycindy，任務就會派到這臺裝置上執行，結論以回帖發回給你。",
+            "usageBody": "在 X 發文並提及機器人。任務會在這部裝置上執行，結果會以公開回覆傳回。",
             "riskLabel": "回帖是公開的",
             "riskPublicBody": "回覆是公開推文，任何人都能看到。適合公開提問、解決問題；不適合處理私事，以免暴露隱私。",
             "riskWorkdirBody": "X 任務都落在 X 連線設定裡的預設工作目錄，Agent 能讀寫其中檔案，而結論會公開回帖 —— 預設目錄指到私密倉庫時，檔案內容可能隨之公開。",
             "withdrawLabel": "想撤回",
-            "withdrawBody": "提問者在要刪除的回答下回覆「@askmycindy /delete」（或「@askmycindy /删除」），正文中必須手動帶上 @askmycindy。只刪公開回帖，本地任務記錄保留。",
+            "withdrawBody": "原提問者可在要撤回的回答下回覆 /delete 或 /删除，並在正文中提及同一個機器人。公開回覆會被刪除，本機任務記錄會保留。",
             "ackTitle": "X 已關聯，先看一下用法與風險",
             "ackConfirm": "我已瞭解風險"
           },
@@ -10669,7 +10672,7 @@
         "removeBody": "保留 X 帳號授權，後續提問恢復為一般任務。已開始的回覆會繼續完成。",
         "bound": "X 提問已交給 {{name}}。啟用 X 並完成帳號授權後即可使用。",
         "boundElsewhere": "X 已交給另一個 BOT。連結到這裡會替換原 BOT。",
-        "unbound": "可將官方 @askmycindy 收到的你的提問交給 {{name}}。",
+        "unbound": "讓 {{name}} 處理透過 X 官方機器人傳來的提問。",
         "managed": "X 提問由 BOT 處理。可在該 BOT 的訊息平台設定中更改連結。",
         "riskBody": "X 提問會使用 BOT 的共享記憶、能力和工作目錄，回答會公開。請勿透過 X 處理私人資訊。專線不會直接使用 BOT 的私聊記錄。"
       }
@@ -14092,7 +14095,7 @@
         "script": "僅執行指令碼"
       },
       "script": {
-        "protocolSummary": "stdout 必須逐行輸出 cindy-script/1 的完整 JSON 物件（JSONL）；type 只能是 call 或 complete。普通日誌請寫入 stderr，並且指令碼必須最終輸出一個 complete 幀。",
+        "protocolSummary": "stdout 必須逐行輸出 olume-script/1 的完整 JSON 物件（JSONL）；type 只能是 call 或 complete。普通日誌請寫入 stderr，並且指令碼必須最終輸出一個 complete 幀。",
         "protocolCapabilities": "如需呼叫已授權能力，指令碼還必須逐行讀取 stdin 中 host 傳送的 start 和 call_result JSONL 幀，並等待對應呼叫結果後再繼續或輸出 complete。",
         "protocolExample": "檢視不呼叫能力的最小 Python 示例",
         "command": "指令碼命令",
@@ -14167,7 +14170,7 @@
         "enable": "啟用",
         "tooltip": "任務觸發時先執行該指令碼：退出碼 0 放行本輪；退出碼 2 跳過本輪（不啟動 Agent、不消耗 token）；指令碼報錯或超時將阻止執行並記錄失敗結果。指令碼在任務工作目錄下執行，Windows 上請寫顯式直譯器（如 node check.mjs）。",
         "infoAria": "檢視前置檢查規則",
-        "protocol": "指令碼寫法：結束時退出碼 0 = 本輪執行任務，退出碼 2 = 本輪跳過（不消耗用量）；其他退出碼、報錯或超時會阻止執行。檢查完整成功後（包括正常無事可做），在 exit 0/2 前向 stdout 單獨輸出一行 CINDY_PRECHECK_OK，僅恢復先前的檢查警告，不恢復執行失敗；限流退避或檢查不完整時不要輸出。",
+        "protocol": "指令碼寫法：結束時退出碼 0 = 本輪執行任務，退出碼 2 = 本輪跳過（不消耗用量）；其他退出碼、報錯或超時會阻止執行。檢查完整成功後（包括正常無事可做），在 exit 0/2 前向 stdout 單獨輸出一行 OLUME_PRECHECK_OK，僅恢復先前的檢查警告，不恢復執行失敗；限流退避或檢查不完整時不要輸出。",
         "commandPlaceholder": "node scripts/schedule-checks/check.mjs",
         "test": "測試",
         "testing": "測試中…",

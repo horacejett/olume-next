@@ -4921,22 +4921,21 @@ describe('driver update download progress helpers', () => {
   });
 });
 
-describe('review follow-ups: releases pagination and Windows idle timeout', () => {
+describe('release discovery and Windows idle timeout', () => {
   beforeEach(() => {
     spawnMock.mockReset();
     resetComputerDriverUpdateStateForTests();
   });
 
-  it('pages matching-refs only when a page is full, stopping at a short page', async () => {
+  it('reads the entire matching-refs response in one request, even above 100 tags', async () => {
     mockDriverSpawn({ stdout: 'cua-driver 0.5.8\n' });
-    const fullPage = Array.from({ length: 100 }, (_, i) => ({
+    const refs = Array.from({ length: 266 }, (_, i) => ({
       ref: `refs/tags/cua-driver-rs-v0.1.${i}`,
     }));
-    const shortPage = [{ ref: 'refs/tags/cua-driver-rs-v0.7.0' }];
+    refs.push({ ref: 'refs/tags/cua-driver-rs-v0.7.0' });
     const fetchImpl = vi
       .fn()
-      .mockResolvedValueOnce({ ok: true, json: async () => fullPage })
-      .mockResolvedValueOnce({ ok: true, json: async () => shortPage })
+      .mockResolvedValueOnce({ ok: true, json: async () => refs })
       // assets by tag
       .mockResolvedValueOnce({
         ok: true,
@@ -4949,7 +4948,8 @@ describe('review follow-ups: releases pagination and Windows idle timeout', () =
     await expect(
       checkComputerDriverUpdate(fetchImpl as unknown as typeof fetch),
     ).resolves.toMatchObject({ latestVersion: '0.7.0', updateAvailable: true });
-    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(String(fetchImpl.mock.calls[0][0])).toBe('https://api.github.com/repos/trycua/cua/git/matching-refs/tags/cua-driver-rs-v');
   });
 
   it('takes semver max across all driver tags regardless of ref ordering', async () => {

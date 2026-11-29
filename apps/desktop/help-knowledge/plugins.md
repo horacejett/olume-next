@@ -14,10 +14,10 @@ Plugins (internally "意识" / Ghost) extend what the agents can do — they add
 
 **Built-in plugins that ship with the app:**
 
-- **OLUME Art** (`$cindy-art`) — generate and edit images and short videos.
-- **OLUME Web Search** (`$cindy-web-search`) — public web search. **No key needed**: by default it searches through OLUME AI and uses your signed-in OLUME account's balance (unavailable in local mode). Results come with a title, link, and short summary. To search through your own service instead, add a Brave, Tavily, or DeepSeek key on its detail page. A failed search is reported as-is; it never silently switches to another source.
-- **OLUME Mermaid** (`$cindy-mermaid`) — build / repair Mermaid diagrams.
-- **OLUME GitHub** (`$cindy-github`) / **OLUME GitLab** (`$cindy-gitlab`) — read / write issues, PRs / MRs, reviews, CI, releases.
+- **OLUME Art** — generate and edit images and short videos.
+- **OLUME Web Search** — public web search. **No key needed**: by default it searches through OLUME AI and uses your signed-in OLUME account's balance (unavailable in local mode). Results come with a title, link, and short summary. To search through your own service instead, add a Brave, Tavily, or DeepSeek key on its detail page. A failed search is reported as-is; it never silently switches to another source.
+- **OLUME Mermaid** — build / repair Mermaid diagrams.
+- **OLUME GitHub** / **OLUME GitLab** — read / write issues, PRs / MRs, reviews, CI, releases.
 - **Filo Google** (`$filo-google`) — Gmail / Calendar / Drive / Sheets.
 
 **Enabling and disabling:**
@@ -31,7 +31,7 @@ Plugins (internally "意识" / Ghost) extend what the agents can do — they add
 - Choosing Install, dragging a package, or picking one from disk first shows a **confirmation dialog** listing everything the plugin declares it can do (network domains, credentials, background tasks, skills, bundled code, panels…). Nothing is installed until you confirm; after that the plugin is enabled right away.
 - When you ask an agent to install a plugin (`ghost_market_install` / `ghost_forge_install`), the same confirmation appears as a card in that task — whatever the task's permission mode, including Full Access. It also works from the phone when you control this computer remotely. If you deny it, nothing is installed.
 - Plugins pushed by your organization (server default installs) are installed and updated silently without a confirmation.
-- The server selects the release appropriate for this OLUME version before marketplace delivery. Desktop does not apply a second `minCindyVersion` gate; custom marketplaces and local `.olume` packages follow the same install policy.
+- The server selects the release appropriate for this OLUME version before marketplace delivery. Custom marketplaces and local `.olume` packages follow the same install policy.
 - Updates from stable marketplace sources are applied automatically when the plugin is idle — **as long as the new version doesn't need more permissions**. If it does, the automatic update pauses, the old version keeps working, and the plugin card shows "New permissions need confirmation"; clicking Update shows the added permissions for you to confirm. Failed attempts retry later; you can still click Update to retry immediately.
 
 **Creating or updating your own plugin:**
@@ -42,7 +42,7 @@ Plugins (internally "意识" / Ghost) extend what the agents can do — they add
 
 **Using a plugin with `$command`:**
 
-- Type its command at the **start** of a message — e.g. `$cindy-art a poster for…`. Only enabled plugins that declare that command match.
+- Type `$` at the start of a message and choose an enabled plugin, then describe the task.
 - You don't have to use `$command`: the agents can also pick an enabled plugin's tools on their own when a task calls for it.
 
 **The permission / sandbox model (why plugins are safe):**

@@ -2265,6 +2265,9 @@
       "harnessChecking": "확인 중…",
       "harnessCheckFailed": "업데이트를 확인할 수 없습니다. 메뉴를 열어 다시 시도하세요.",
       "harnessUpdateAvailable": "업데이트 있음",
+      "harnessUpstreamAvailable": "새 공식 버전 있음",
+      "harnessUpstreamReleases": "{{name}} 공식 릴리스",
+      "harnessUpstreamOpenFailed": "공식 릴리스 페이지를 열 수 없습니다.",
       "harnessCheck": "업데이트 확인",
       "harnessCheckedAt": "마지막 확인: {{time}}",
       "logsDirLabel": "로그 디렉터리",
@@ -5516,12 +5519,12 @@
           "toggleAria": "X 연결 전환",
           "guide": {
             "usageLabel": "사용 방법",
-            "usageBody": "X에서 @askmycindy를 멘션해 게시글을 쓰면 작업이 이 기기로 전달되어 여기서 실행되고, 결과가 답장으로 돌아옵니다.",
+            "usageBody": "X 게시물에서 봇을 멘션하면 이 기기에서 작업이 실행되고 결과가 공개 답글로 게시됩니다.",
             "riskLabel": "답장은 공개됩니다",
             "riskPublicBody": "답장은 누구나 볼 수 있는 공개 게시글입니다. 공개 질문과 문제 해결에 적합하며, 사적인 일은 개인정보가 노출될 수 있어 부적합합니다.",
             "riskWorkdirBody": "모든 X 작업은 X 연결 설정에서 지정한 기본 작업 디렉터리에서 실행됩니다. Agent는 그 안의 파일을 읽고 쓸 수 있으며, 결론은 공개로 답장됩니다 —— 해당 디렉터리가 비공개 리포지터리를 가리키면 파일 내용도 함께 공개될 수 있습니다.",
             "withdrawLabel": "답장 철회하기",
-            "withdrawBody": "질문한 본인이 삭제할 답변에 \"@askmycindy /delete\"라고 답장하세요. 답장 본문에 @askmycindy를 직접 입력해야 합니다. 공개 답장만 삭제되며 로컬 작업 기록은 그대로 남습니다.",
+            "withdrawBody": "질문한 사람이 답변에 /delete로 답글을 달고 본문에 같은 봇을 멘션하면 공개 답글이 삭제됩니다. 기기의 작업 기록은 유지됩니다.",
             "ackTitle": "X가 연결되었습니다 —— 사용법과 주의사항",
             "ackConfirm": "위험을 이해했습니다"
           },
@@ -10669,7 +10672,7 @@
         "removeBody": "X 계정 연결은 유지되며 이후 질문은 일반 작업으로 처리됩니다. 이미 진행 중인 답변은 완료됩니다.",
         "bound": "{{name}}이 X 질문을 담당합니다. X를 켜고 계정을 인증하면 사용할 수 있습니다.",
         "boundElsewhere": "X가 다른 BOT에 연결되어 있습니다. 여기에 연결하면 기존 BOT를 교체합니다.",
-        "unbound": "공식 @askmycindy에 보낸 질문을 {{name}}에게 맡길 수 있습니다.",
+        "unbound": "X 공식 봇으로 들어온 질문을 {{name}}에게 맡깁니다.",
         "managed": "BOT가 X 질문을 담당합니다. 해당 BOT의 메시지 플랫폼 설정에서 연결을 변경할 수 있습니다.",
         "riskBody": "X 질문에는 BOT의 공유 기억, 도구와 작업 폴더가 사용되며 답글은 공개됩니다. 개인 정보를 다루는 용도로 사용하지 마세요. 비공개 채팅 기록을 직접 사용하지 않습니다."
       }
@@ -14092,7 +14095,7 @@
         "script": "스크립트만 실행"
       },
       "script": {
-        "protocolSummary": "stdout에는 cindy-script/1 형식의 완전한 JSON 객체를 한 줄씩(JSONL) 출력해야 합니다. type은 call 또는 complete만 사용할 수 있습니다. 일반 로그는 stderr에 기록하고 마지막에는 반드시 complete 프레임을 출력하세요.",
+        "protocolSummary": "stdout에는 olume-script/1 형식의 완전한 JSON 객체를 한 줄씩(JSONL) 출력해야 합니다. type은 call 또는 complete만 사용할 수 있습니다. 일반 로그는 stderr에 기록하고 마지막에는 반드시 complete 프레임을 출력하세요.",
         "protocolCapabilities": "허용된 기능을 호출하려면 스크립트가 host가 stdin으로 보내는 start 및 call_result JSONL 프레임도 한 줄씩 읽고, 해당 호출 결과를 기다린 뒤 계속 진행하거나 complete를 출력해야 합니다.",
         "protocolExample": "기능을 호출하지 않는 최소 Python 예제 보기",
         "command": "스크립트 명령",
@@ -14167,7 +14170,7 @@
         "enable": "사용",
         "tooltip": "작업이 트리거될 때 이 스크립트를 먼저 실행합니다. 종료 코드 0이면 이번 회차를 진행하고, 종료 코드 2면 이번 회차를 건너뜁니다(Agent를 시작하지 않고 토큰도 사용하지 않음). 스크립트 오류나 시간 초과 시에는 실행을 차단하고 실패 결과를 기록합니다. 스크립트는 작업 디렉터리에서 실행됩니다. Windows에서는 명시적 인터프리터(예: node check.mjs)를 사용하세요.",
         "infoAria": "사전 검사 규칙 보기",
-        "protocol": "스크립트 작성 규칙: 종료 코드 0 = 이번 회차 실행, 종료 코드 2 = 이번 회차 건너뜀(사용량 소모 없음). 그 외 종료 코드, 오류, 시간 초과는 실행을 차단합니다. 확인이 완전히 성공한 경우(처리할 내용이 없어 건너뛰는 경우 포함), exit 0/2 전에 stdout의 별도 줄에 CINDY_PRECHECK_OK를 출력하세요. 이전 사전 확인 경고만 해제하며 실행 실패는 해제하지 않습니다. 요청 제한으로 대기 중이거나 확인이 불완전한 경우에는 출력하지 마세요.",
+        "protocol": "스크립트 작성 규칙: 종료 코드 0 = 이번 회차 실행, 종료 코드 2 = 이번 회차 건너뜀(사용량 소모 없음). 그 외 종료 코드, 오류, 시간 초과는 실행을 차단합니다. 확인이 완전히 성공한 경우(처리할 내용이 없어 건너뛰는 경우 포함), exit 0/2 전에 stdout의 별도 줄에 OLUME_PRECHECK_OK를 출력하세요. 이전 사전 확인 경고만 해제하며 실행 실패는 해제하지 않습니다. 요청 제한으로 대기 중이거나 확인이 불완전한 경우에는 출력하지 마세요.",
         "commandPlaceholder": "node scripts/schedule-checks/check.mjs",
         "test": "테스트",
         "testing": "테스트 중…",

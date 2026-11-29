@@ -2294,6 +2294,9 @@
       "harnessChecking": "Checking…",
       "harnessCheckFailed": "Couldn't check for updates. Open the menu to try again.",
       "harnessUpdateAvailable": "Update available",
+      "harnessUpstreamAvailable": "New vendor release",
+      "harnessUpstreamReleases": "{{name}} official releases",
+      "harnessUpstreamOpenFailed": "Could not open the official releases page.",
       "harnessCheck": "Check for updates",
       "harnessCheckedAt": "Last checked: {{time}}",
       "logsDirLabel": "Logs directory",
@@ -5547,12 +5550,12 @@
           "toggleAria": "Toggle X connection",
           "guide": {
             "usageLabel": "How to Use It",
-            "usageBody": "Post on X mentioning @askmycindy and the task is dispatched to this device to run here; the result comes back as a reply.",
+            "usageBody": "Mention the bot in an X post. The task runs on this device and the result is posted as a public reply.",
             "riskLabel": "Replies Are Public",
             "riskPublicBody": "Replies are public and visible to anyone. Use this for public questions and problems, not private matters that could expose your privacy.",
             "riskWorkdirBody": "Every X task runs in the default working directory set in X connection settings. The Agent can read and write files there, and its conclusion is posted publicly — if that directory points at a private repository, file contents may become public with it.",
             "withdrawLabel": "To Withdraw a Reply",
-            "withdrawBody": "The person who asked can delete the answer by replying “@askmycindy /delete” to it. Include @askmycindy in the reply text. Only the public reply is deleted; the local task record is kept.",
+            "withdrawBody": "The original requester can reply to the answer with /delete and mention the same bot in the reply text. This removes the public reply and keeps the local task record.",
             "ackTitle": "X Is Linked — How It Works and What to Watch For",
             "ackConfirm": "I Understand the Risks"
           },
@@ -10704,7 +10707,7 @@
         "removeBody": "Your X account stays connected. Future questions become ordinary tasks. Replies already in progress will finish.",
         "bound": "X questions are assigned to {{name}}. Enable X and authorize your account to start.",
         "boundElsewhere": "X is assigned to another BOT. Assigning it here replaces that BOT.",
-        "unbound": "Let {{name}} handle your questions to the official @askmycindy bot.",
+        "unbound": "Let {{name}} handle questions sent through the official bot on X.",
         "managed": "A BOT handles X questions. Change the assignment in that BOT’s message platform settings.",
         "riskBody": "X questions use the BOT’s shared memory, tools and workspace, and replies are public. Do not use X for private information. The X thread does not directly use your private chat history."
       }
@@ -14140,7 +14143,7 @@
         "script": "Script only"
       },
       "script": {
-        "protocolSummary": "stdout must emit one complete cindy-script/1 JSON object per line (JSONL); type must be call or complete. Write regular logs to stderr, and always finish with a complete frame.",
+        "protocolSummary": "stdout must emit one complete olume-script/1 JSON object per line (JSONL); type must be call or complete. Write regular logs to stderr, and always finish with a complete frame.",
         "protocolCapabilities": "When using granted capabilities, the script must also read the host's start and call_result JSONL frames from stdin, then wait for each call result before continuing or emitting complete.",
         "protocolExample": "View minimal Python example without capabilities",
         "command": "Script command",
@@ -14215,7 +14218,7 @@
         "enable": "Enable",
         "tooltip": "Runs this script when the task fires: exit code 0 lets the round proceed; exit code 2 skips this round (no agent started, no tokens used); script errors or timeouts block the run and record a failure. The script runs in the task's working directory; on Windows use an explicit interpreter (e.g. node check.mjs).",
         "infoAria": "View pre-run check rules",
-        "protocol": "How to write it: exit code 0 = run the task this round, exit code 2 = skip this round (no usage cost); other exit codes, errors, or timeouts block the run. After a complete successful check, including a normal no-work skip, print CINDY_PRECHECK_OK on its own stdout line before exit 0 or 2. This clears earlier precheck warnings only, not execution failures. Do not print it during rate-limit backoff or incomplete checks.",
+        "protocol": "How to write it: exit code 0 = run the task this round, exit code 2 = skip this round (no usage cost); other exit codes, errors, or timeouts block the run. After a complete successful check, including a normal no-work skip, print OLUME_PRECHECK_OK on its own stdout line before exit 0 or 2. This clears earlier precheck warnings only, not execution failures. Do not print it during rate-limit backoff or incomplete checks.",
         "commandPlaceholder": "node scripts/schedule-checks/check.mjs",
         "test": "Test",
         "testing": "Testing…",

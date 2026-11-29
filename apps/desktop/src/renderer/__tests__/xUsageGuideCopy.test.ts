@@ -1,20 +1,4 @@
-/**
- * X 用法与风险告知的多语言文案契约。
- *
- * 为什么需要专门一测:这一节的文案里有两样东西**没有任何编译期约束**,而写错的后果
- * 都是用户可见的 ——
- *
- *   1. **bot handle `@askmycindy` 硬编码在各 locale 里。** 它不来自 binding:这一节
- *      在用户还没绑定时就要显示(评估阶段最需要看到风险), 那时候拿不到 scopeName。
- *      改 handle 时所有语言都得改, 漏一份就会让那个语言的用户去 @ 一个不存在的账号。
- *      (硬编码是安全的: cn 与 global 两份 endpoint manifest 的 xHookWsUrl 指向同一个
- *      x-hook 服务, 也就是同一个 bot。)
- *   2. **`/删除` 只出现在中文说明, 且不翻译命令本身。** 服务端接受 `/删除`,
- *      不接受繁体 `/刪除`。所有语言均展示正文中必须输入的 `@askmycindy /delete`。
- *
- * 三组文案本身的准确性由 XUsageGuide 的注释与 HookConnectionsSection 的用例守着;
- * 这里只钉这两条「跨语言必须一致 / 必须不一致」的契约。
- */
+/** X 用法说明及撤回命令的多语言契约。 */
 
 import { describe, expect, it } from 'vitest';
 
@@ -23,8 +7,6 @@ import ja from '../i18n/locales/ja/common.json';
 import ko from '../i18n/locales/ko/common.json';
 import zhCN from '../i18n/locales/zh-CN/common.json';
 import zhTW from '../i18n/locales/zh-TW/common.json';
-
-const BOT_HANDLE = '@askmycindy';
 
 type GuideCopy = {
   usageLabel: string;
@@ -61,17 +43,11 @@ describe('X 用法与风险告知的多语言文案', () => {
     }
   });
 
-  it('每份 locale 的用法说明都写出 bot handle: 漏一份就让那个语言的用户 @ 错账号', () => {
+  it('用法和撤回说明不写死机器人账号，并保留通用命令', () => {
     for (const [loc, guide] of Object.entries(LOCALES)) {
-      expect(guide.usageBody, `${loc}.usageBody 必须含 ${BOT_HANDLE}`).toContain(BOT_HANDLE);
-    }
-  });
-
-  it('撤回说明都写出正文中需要输入的完整 @ 和 /delete 命令', () => {
-    for (const [loc, guide] of Object.entries(LOCALES)) {
-      expect(guide.withdrawBody, `${loc}.withdrawBody 必须含完整撤回命令`).toContain(
-        `${BOT_HANDLE} /delete`,
-      );
+      expect(guide.usageBody, loc).not.toMatch(/@[a-z0-9_]+/i);
+      expect(guide.withdrawBody, loc).not.toMatch(/@[a-z0-9_]+/i);
+      expect(guide.withdrawBody, loc).toContain('/delete');
     }
   });
 

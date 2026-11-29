@@ -3442,7 +3442,7 @@ class CindyMcpGateway {
     const routineTools = [
       { name: 'schedule_notify_current_run', description: 'Request one final report from the current silent automation run when there is a new actionable result or an explicit reminder. No run ID needed.', properties: {}, required: [] },
       { name: 'schedule_set_pre_run_hook', description: 'Install and immediately test a Node ESM pre-run check using the existing host installer. exit 0 wakes the model, exit 2 skips it, other errors fail visibly. Attach returned command with routine_save.preRunHook. Only invoke when authorized to install and test the check.', properties: {
-        script: { type: 'string', description: 'Node ESM source; output a concise change summary. Use CINDY_PRECHECK_OK only after a complete successful check.' },
+        script: { type: 'string', description: 'Node ESM source; output a concise change summary. Use OLUME_PRECHECK_OK only after a complete successful check.' },
         scheduleName: { type: 'string' },
       }, required: ['script'] },
       { name: 'routine_list', description: 'List your own persistent OLUME routines. Use before creating to avoid duplicates, and after saving to verify.', properties: {}, required: [] },

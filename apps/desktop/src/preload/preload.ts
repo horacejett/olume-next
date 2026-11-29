@@ -8044,6 +8044,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         version: string | null;
         latestVersion: string | null;
         updateAvailable: boolean;
+        upstreamRelease?: { version: string; releaseUrl: string; newer: boolean };
         latestCheckFailed: boolean;
         error?: string;
       }> => ipcRenderer.invoke('maker:agent:binary-version', agentKind, options),

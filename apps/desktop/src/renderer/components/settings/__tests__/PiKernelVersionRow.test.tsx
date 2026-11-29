@@ -44,12 +44,21 @@ describe('Pi compact version management', () => {
     fireEvent.click(screen.getByRole('button', { name: key('updateConfirm') }));
     await waitFor(() => expect(install).toHaveBeenCalledWith({ source: 'upstream', version: '0.87.1' }));
   });
-  it('offers the older Cindy formal version for an explicit restore', async () => {
+  it('offers the older managed version for an explicit restore', async () => {
     render(<PiKernelVersionRow />); await menu();
     fireEvent.click(screen.getByRole('menuitem', { name: /restore.*0.84.4/ }));
     await screen.findByRole('alertdialog');
     fireEvent.click(screen.getByRole('button', { name: key('restoreConfirm') }));
     await waitFor(() => expect(install).toHaveBeenCalledWith({ source: 'official', version: '0.84.4' }));
+  });
+  it('offers a verified upstream update when the managed restore source is unavailable', async () => {
+    getState.mockResolvedValue({ ...baseline, official: { release: null, checkedAt: null, error: true } });
+    render(<PiKernelVersionRow />);
+    await screen.findByText(key('available'));
+    expect(screen.queryByText(key('checkFailed'))).toBeNull();
+    await menu();
+    expect(screen.getByRole('menuitem', { name: /restore/ }).getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByRole('menuitem', { name: /update.*0.87.1/ }).getAttribute('aria-disabled')).toBeNull();
   });
   it('offers the stable release when a native prerelease has the same core version', async () => {
     getState.mockResolvedValue({ ...baseline, currentVersion: '0.87.1-beta.1' });

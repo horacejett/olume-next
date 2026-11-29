@@ -41,12 +41,19 @@ const payload: PreRunHookStdinPayload = {
 };
 
 describe('executePreRunHook', () => {
-  it.each([0, 1, 2])('only successful exits can attest healthy checks (exit %s)', async (exitCode) => {
+  it.each([
+    [0, 'OLUME_PRECHECK_OK', true],
+    [1, 'OLUME_PRECHECK_OK', undefined],
+    [2, 'OLUME_PRECHECK_OK', true],
+    [2, 'CINDY_PRECHECK_OK', true],
+    [2, 'prefix OLUME_PRECHECK_OK', undefined],
+    [2, 'CINDY_PRECHECK_OK ', undefined],
+  ] as const)('attests healthy checks using an exact marker (exit %s, marker %s)', async (exitCode, marker, expected) => {
     const result = await executePreRunHook({
-      command: `node -e "console.log('CINDY_PRECHECK_OK'); process.exit(${exitCode})"`,
+      command: `node -e "console.log('${marker}'); process.exit(${exitCode})"`,
       stdinPayload: payload,
     });
-    expect(result.checkSucceeded).toBe(exitCode === 1 ? undefined : true);
+    expect(result.checkSucceeded).toBe(expected);
   });
   it('exit 0 → decision run', async () => {
     const result = await executePreRunHook({

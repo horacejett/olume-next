@@ -1,7 +1,7 @@
-# Cindy Desktop「仅运行脚本」Python 客户端
+# OLUME Desktop「仅运行脚本」Python 客户端
 
-Cindy 自动化任务支持 **script 执行模式**:触发时不起 agent、零 token,宿主直接
-spawn 你的脚本;脚本通过 stdin/stdout 的 JSONL 协议(`cindy-script/1`)回调
+OLUME 自动化任务支持 **script 执行模式**:触发时不起 agent、零 token,宿主直接
+spawn 你的脚本;脚本通过 stdin/stdout 的 JSONL 协议(`olume-script/1`)回调
 宿主的受限能力(Jira / 飞书 / 会话派发),能力按任务级白名单授予、默认全拒。
 
 本目录与 Desktop 定时器的 `scheduler-host` 共置，是 Python 协议客户端的
@@ -19,7 +19,7 @@ spawn 你的脚本;脚本通过 stdin/stdout 的 JSONL 协议(`cindy-script/1`)�
 ## 快速开始
 
 1. 把三个文件拷到你的项目里,改 `demo.py` 写业务;
-2. Cindy 里「创建自动化」→ 执行方式切「**仅运行脚本**」→ 脚本命令填
+2. OLUME 里「创建自动化」→ 执行方式切「**仅运行脚本**」→ 脚本命令填
    `python demo.py` → 选项目目录(= 脚本 cwd)→ 勾选需要的能力 → 定时或手动;
    也可以直接对 agent 说一句「建个自动化,每 5 分钟跑 python demo.py,给它读取
    飞书的权限」;
@@ -33,7 +33,7 @@ spawn 你的脚本;脚本通过 stdin/stdout 的 JSONL 协议(`cindy-script/1`)�
 | `jira.read` | `jira_issue_get(key, fields?, out_file?)` / `jira_issues_search_jql(jql, fields?, max_results?, next_page_token?, out_file?)` | 读 Jira(走已连接的 Atlassian 账号;**需要 XD Atlassian 意识装入且唤醒**);`out_file` = 大结果整包落盘到任务工作目录的相对路径,返回 `saved_to` 后从自己 cwd 读回 |
 | `jira.comment` | `jira_issue_add_comment(key, body_text=…, body_adf=…)` | 写 Jira 评论(同上);`body_text` 纯文本与 `body_adf`(ADF 文档对象,支持真实 @mention)恰好二选一 |
 | `feishu.read` | `feishu_recent_chats(count≤50)` / `feishu_recent_messages(chat_id, count≤50, start_time?)` | 按活跃倒序列最近会话;拉指定会话最近消息(新→旧,含 sender_name,`start_time` 做增量游标)。走应用内飞书登录态,token 不下发脚本 |
-| `sessions.dispatch` | `sessions_dispatch(message, title?, target_session_id?)` | 创建或唤醒 Cindy 会话并投递消息;新会话配置继承任务本身(agent/model/目录),脚本无法伪造 |
+| `sessions.dispatch` | `sessions_dispatch(message, title?, target_session_id?)` | 创建或唤醒 OLUME 会话并投递消息;新会话配置继承任务本身(agent/model/目录),脚本无法伪造 |
 
 ## 必须遵守的约定
 
@@ -76,21 +76,21 @@ save_cursor(cursor)
 ## 协议帧规格(其它语言接入用;Python 直接用 `protocol.py`)
 
 stdin/stdout 各一路 JSONL,每行一帧。新脚本的出站帧使用
-`"protocol": "cindy-script/1"`。为让已部署的旧脚本仍能启动,host 的初始
+`"protocol": "olume-script/1"`。为让已部署的旧脚本仍能启动,host 的初始
 `start` 帧暂时使用 `xdt-maker-script/1`;客户端首次回帧后,host 会按客户端选用的
-协议返回后续 `call_result`。当前 host 会通过 `CINDY_SCRIPT_PROTOCOL=1` 环境标记
+协议返回后续 `call_result`。当前 host 会通过 `OLUME_SCRIPT_PROTOCOL=1` 环境标记
 声明支持新名称;新版 Python 客户端据此发送新名称,连接只有旧标记的旧 host 时则
 自动沿用旧名称。
 
 ```jsonc
 // host → script(stdin)
 {"protocol":"xdt-maker-script/1","type":"start","context":{"scheduleId":"...","scheduleName":"...","runId":"...","firedAt":1710000000000,"workingDir":"..."}}
-{"protocol":"cindy-script/1","type":"call_result","id":"py-1","ok":true,"result":{...}}
-{"protocol":"cindy-script/1","type":"call_result","id":"py-2","ok":false,"error":{"code":"CAPABILITY_DENIED","message":"..."}}
+{"protocol":"olume-script/1","type":"call_result","id":"py-1","ok":true,"result":{...}}
+{"protocol":"olume-script/1","type":"call_result","id":"py-2","ok":false,"error":{"code":"CAPABILITY_DENIED","message":"..."}}
 
 // script → host(stdout)
-{"protocol":"cindy-script/1","type":"call","id":"py-1","method":"jira.get","params":{"issue_key":"DING-1"}}
-{"protocol":"cindy-script/1","type":"complete","resultText":"处理了 3 条","primarySessionId":null}
+{"protocol":"olume-script/1","type":"call","id":"py-1","method":"jira.get","params":{"issue_key":"DING-1"}}
+{"protocol":"olume-script/1","type":"complete","resultText":"处理了 3 条","primarySessionId":null}
 ```
 
 约束:单帧 ≤256KB;并发 in-flight call ≤16(超发返回 `TOO_MANY_REQUESTS`);

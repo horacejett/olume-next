@@ -66,15 +66,13 @@ const WINDOWS_INSTALL_URL = 'https://raw.githubusercontent.com/trycua/cua/main/l
 // 上游 monorepo 的 releases 混着多个组件家族,任何基于 /releases 的分页策略
 // 都在「翻不够会漏检(backport 乱序 / driver tag 被挤出)」与「翻到底会耗尽
 // 未鉴权 60/h 限额、403 后静默降级成无更新」之间两头堵(review 拉锯实锤)。
-// matching-refs 一次请求返回全量 cua-driver-rs-v* tag(当前约 50 个,单页),
+// matching-refs 一次请求返回全量 cua-driver-rs-v* tag，接口不支持分页参数。
 // 零遗漏、请求量恒定;随后按版本倒序精确核对 release + 当前平台 asset,
 // 防止上游先推 tag、后发布安装包的窗口把不可安装版本暴露给用户。
 const CUA_DRIVER_TAG_REFS_URL =
   'https://api.github.com/repos/trycua/cua/git/matching-refs/tags/cua-driver-rs-v';
 const CUA_DRIVER_RELEASE_BY_TAG_URL =
   'https://api.github.com/repos/trycua/cua/releases/tags';
-const CUA_DRIVER_REFS_PAGE_SIZE = 100;
-const CUA_DRIVER_REFS_MAX_PAGES = 10;
 // SWR 后台刷新节流:打开面板即触发刷新,频繁开合面板会放大未鉴权请求量。
 const UPDATE_CHECK_REFRESH_MIN_INTERVAL_MS = 10 * 60_000;
 const CUA_DRIVER_RELEASE_TAG_PREFIX = 'cua-driver-rs-v';
@@ -3005,26 +3003,20 @@ async function fetchDriverUpdateCheck(
 
   try {
     const headers = getCuaDriverGithubHeaders();
-    // 全量 driver tag(matching-refs 按前缀过滤,常规单页拿全;分页仅防御
-    // tag 数超过单页的远期情形,短页即尾页)。
-    const tagNames: string[] = [];
-    for (let page = 1; page <= CUA_DRIVER_REFS_MAX_PAGES; page += 1) {
-      const res = await fetchImpl(
-        `${CUA_DRIVER_TAG_REFS_URL}?per_page=${CUA_DRIVER_REFS_PAGE_SIZE}&page=${page}`,
-        { headers, signal: AbortSignal.timeout(UPDATE_CHECK_TIMEOUT_MS) },
-      );
-      if (!res.ok) {
-        throw new Error(`GitHub matching-refs API responded ${res.status}`);
-      }
-      const batch = (await res.json()) as Array<{ ref?: unknown }>;
-      if (!Array.isArray(batch) || batch.length === 0) break;
-      for (const entry of batch) {
-        if (typeof entry?.ref === 'string' && entry.ref.startsWith('refs/tags/')) {
-          tagNames.push(entry.ref.slice('refs/tags/'.length));
-        }
-      }
-      if (batch.length < CUA_DRIVER_REFS_PAGE_SIZE) break;
+    const res = await fetchImpl(CUA_DRIVER_TAG_REFS_URL, {
+      headers,
+      signal: AbortSignal.timeout(UPDATE_CHECK_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      throw new Error(`GitHub matching-refs API responded ${res.status}`);
     }
+    const refs = await res.json() as Array<{ ref?: unknown }>;
+    if (!Array.isArray(refs)) throw new Error('Invalid GitHub matching-refs response');
+    const tagPrefix = 'refs/tags/';
+    const tagNames = refs.flatMap((entry) => {
+      const ref = entry?.ref;
+      return typeof ref === 'string' && ref.startsWith(tagPrefix) ? [ref.slice(tagPrefix.length)] : [];
+    });
     const versions = [...new Set(
       tagNames
         .map(extractCuaDriverTagVersion)

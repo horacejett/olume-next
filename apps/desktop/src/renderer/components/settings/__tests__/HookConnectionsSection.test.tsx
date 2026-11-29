@@ -2020,10 +2020,10 @@ describe('HookConnectionsSection binding actions (Telegram / X)', () => {
     expect(screen.queryByText('settings.remoteControl.hook.x.guide.riskPublicBody')).toBeNull();
   });
 
-  it('说明区可选可复制: 弹窗根节点带 select-none, 不覆盖就复制不了 @askmycindy', async () => {
+  it('说明区可选可复制: 弹窗根节点带 select-none, 不覆盖就复制不了 /delete 命令', async () => {
     // 本组件也渲染进 ConfirmDialog, 而它的 Content 根节点带 select-none
     // (confirm-dialog.tsx)。DESIGN.md §14.1 的判据是「用户会不会想复制它」——
-    // `@askmycindy` 与 `/delete` 是用户要**打进 X** 的字符串, 当然会
+    // `/delete` 是用户需要在 X 里输入的命令, 当然会
     // (#1347 review 由 codex 指出 P2)。
     ipc.get.mockResolvedValue({ hook: xUnboundHook() });
     render(<HookConnectionsSection />);
@@ -2041,7 +2041,7 @@ describe('HookConnectionsSection binding actions (Telegram / X)', () => {
     // DESIGN.md §3 把 Small(12px)定为 sans 的最小字号, 并对 Micro Label(10–13px)写明
     // 「Auxiliary / non-reading labels only … Never used for body text or anything the
     // user reads sentence-by-sentence」。这一节的正文既要逐句读、还要照着往 X 里打字
-    // (@askmycindy / delete 命令), 是正文而非标签(#1347 review 由 codex 指出 P2)。
+    // (/delete 命令), 是正文而非标签(#1347 review 由 codex 指出 P2)。
     //
     // 刻意钉整个子树而不是单个 className: 初版只有 GuideBody 一处踩线, 但下一处新增的
     // 说明同样会想「顺手用 text-11」—— 钉子树才拦得住第二次。

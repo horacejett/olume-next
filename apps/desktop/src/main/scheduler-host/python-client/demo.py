@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cindy Desktop「仅运行脚本」Python 客户端的最小接入脚本。
+"""OLUME Desktop「仅运行脚本」Python 客户端的最小接入脚本。
 
 拷走 protocol.py / maker_client.py / demo.py 后修改 demo 即可接入。运行方式见
 同目录 README.md。

@@ -48,6 +48,7 @@ async function lookupRelease(source: PiKernelSource, signal: AbortSignal): Promi
   }
   // Explicit recovery always uses release, never the user's app beta/canary channel.
   const base = getBaseUrl();
+  if (!base) throw new Error('Managed Pi release source unavailable');
   const response = await net.fetch(`${base}/manifest-${getPlatformKey()}.json?t=${Date.now()}`, { signal });
   if (!response.ok) throw new Error('Official Pi release unavailable');
   const data: unknown = await response.json();

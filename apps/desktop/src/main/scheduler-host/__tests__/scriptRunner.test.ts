@@ -232,7 +232,7 @@ describe('ScriptScheduleRunner', () => {
     );
   });
 
-  it('starts with the legacy protocol, then responds with the Cindy protocol selected by a new client', async () => {
+  it.each(['olume-script/1', 'cindy-script/1'])('starts with the legacy protocol, then responds with the selected %s protocol', async (protocol) => {
     const child = childProcess();
     spawnMock.mockReturnValue(child);
     const hostFrames: string[] = [];
@@ -249,7 +249,7 @@ describe('ScriptScheduleRunner', () => {
     expect(startFrame).toMatchObject({ protocol: 'xdt-maker-script/1', type: 'start' });
 
     child.stdout.write(`${JSON.stringify({
-      protocol: 'cindy-script/1',
+      protocol,
       type: 'call',
       id: 'py-1',
       method: 'jira.get',
@@ -259,10 +259,10 @@ describe('ScriptScheduleRunner', () => {
     const responseFrames = hostFrames
       .flatMap((chunk) => chunk.trim().split('\n'))
       .map((line) => JSON.parse(line) as Record<string, unknown>);
-    expect(responseFrames.find((frame) => frame.type === 'call_result')?.protocol).toBe('cindy-script/1');
+    expect(responseFrames.find((frame) => frame.type === 'call_result')?.protocol).toBe(protocol);
 
     child.stdout.write(`${JSON.stringify({
-      protocol: 'cindy-script/1',
+      protocol,
       type: 'complete',
       resultText: 'done',
     })}\n`);
@@ -1015,6 +1015,7 @@ describe('ScriptScheduleRunner', () => {
       HOME: '/home/user',
       USERPROFILE: 'C:\\Users\\X',
       // 新旧协议标记恒注入:Python 客户端凭它在 import 期做 fd 级 stdout 接管。
+      OLUME_SCRIPT_PROTOCOL: '1',
       CINDY_SCRIPT_PROTOCOL: '1',
       XDT_MAKER_SCRIPT_PROTOCOL: '1',
       // stdio 编码兜底:中文 Windows 上 Python pipe 默认 cp936,会撕坏 UTF-8 帧。

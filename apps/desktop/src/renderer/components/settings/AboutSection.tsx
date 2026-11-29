@@ -39,6 +39,7 @@ interface AgentVersionState {
   version: string | null;
   latestVersion: string | null;
   updateAvailable: boolean;
+  upstreamRelease?: { version: string; releaseUrl: string; newer: boolean };
   checking: boolean;
   checkFailed: boolean;
   /** Last successful online comparison (renderer clock); a failed check keeps the previous one. */
@@ -112,6 +113,7 @@ function useAgentBinaryVersion(kind: UpdatableAgentKind): { state: AgentVersionS
             // while offline.
             latestVersion: failed ? prev.latestVersion : latest.latestVersion,
             updateAvailable: failed ? false : latest.updateAvailable,
+            upstreamRelease: failed ? prev.upstreamRelease : latest.upstreamRelease,
             checkFailed: failed,
             checkedAt: failed ? prev.checkedAt : Date.now(),
             checking: false,
@@ -222,6 +224,7 @@ function AgentVersionRow({
   const latestVersion = state.latestVersion ? extractSemver(state.latestVersion) : null;
   // Main decides with the installer's semver ordering: a newer local build never offers a no-op relaunch.
   const updateAvailable = Boolean(state.updateAvailable && currentVersion && latestVersion);
+  const upstream = state.upstreamRelease;
   // A later check keeps the last channel version in the menu, but Update must not
   // confirm a stale result while that check is still in flight.
   const canUpdate = () => {
@@ -241,7 +244,9 @@ function AgentVersionRow({
       ? t('settings.about.harnessCheckFailed')
       : updateAvailable
         ? t('settings.about.harnessUpdateAvailable')
-        : '';
+        : upstream?.newer
+          ? t('settings.about.harnessUpstreamAvailable')
+          : '';
 
   const handleUpdate = async () => {
     if (!canUpdate() || !currentVersion || !latestVersion) return;
@@ -301,6 +306,16 @@ function AgentVersionRow({
         disabled={!updateAvailable || state.checking}
         onSelect={() => void handleUpdate()}
       />
+      {upstream && (
+        <HarnessVersionMenuItem
+          label={t('settings.about.harnessUpstreamReleases', { name })}
+          version={upstream.version}
+          disabled={false}
+          onSelect={() => void window.electronAPI.openExternal(upstream.releaseUrl)
+            .then((result) => { if (!result.success) toast.error(t('settings.about.harnessUpstreamOpenFailed')); })
+            .catch(() => toast.error(t('settings.about.harnessUpstreamOpenFailed')))}
+        />
+      )}
       <DropdownMenuSeparator />
       <DropdownMenuItem className={HARNESS_MENU_ITEM_CLASS} disabled={state.checking} onSelect={onCheck}>
         {state.checking ? t('settings.about.harnessChecking') : t('settings.about.harnessCheck')}

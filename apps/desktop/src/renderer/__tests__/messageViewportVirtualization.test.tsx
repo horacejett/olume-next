@@ -314,6 +314,33 @@ describe('message viewport content virtualization', () => {
     });
     expect(host.querySelectorAll('button').length).toBeLessThan(20);
   });
+  it('keeps just the selected rows available across scrolling', async () => {
+    await act(async () => root.render(<Fixture restore />));
+    const selection = document.getSelection()!;
+    await act(async () => {
+      const range = document.createRange();
+      range.setStart(row(40).querySelector('button')!.firstChild!, 0);
+      range.setEndAfter(row(42).querySelector('button')!);
+      selection.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    await flushFrames();
+    expect(scroller().querySelectorAll('button').length).toBeLessThan(20);
+    await act(async () => {
+      scroller().scrollTop = 0;
+      scroller().dispatchEvent(new Event('scroll'));
+    });
+    await flushFrames();
+    expect(row(0).querySelector('button')).not.toBeNull();
+    expect(selection.toString()).toBe('Row 40Row 41Row 42');
+    await act(async () => {
+      selection.removeAllRanges();
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    await flushFrames();
+    expect(row(40).querySelector('button')).toBeNull();
+    expect(scroller().querySelectorAll('button').length).toBeLessThan(20);
+  });
   it('keeps page-text access active when a selection ends, then releases independently', async () => {
     await act(async () => root.render(<Fixture restore />));
     let release = () => {};

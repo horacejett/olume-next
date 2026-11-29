@@ -248,7 +248,8 @@ export async function executePreRunHook(input: PreRunHookInput): Promise<PreRunH
       resolve({
         status,
         ...((status === 'passed' || status === 'skipped') && !stdoutTruncated
-          && stdout.split(/\r?\n/).includes('CINDY_PRECHECK_OK') ? { checkSucceeded: true as const } : {}),
+          && stdout.split(/\r?\n/).some(line => line === 'OLUME_PRECHECK_OK' || line === 'CINDY_PRECHECK_OK')
+          ? { checkSucceeded: true as const } : {}),
         decision: status === 'passed' ? 'run' : status === 'skipped' ? 'skip' : 'block',
         exitCode,
         durationMs: Date.now() - startedAt,

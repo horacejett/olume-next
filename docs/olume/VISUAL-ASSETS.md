@@ -1,5 +1,7 @@
 # OLUME 办公头像与背景
 
+**2026-11-29 十项预制 BOT。** 市场内置方案的 0.5.3 保留上版旧 OLUME Notionists 头像 WebP 原始字节，逐个核对来源及清单 SHA-256，并更新方案名称与说明。已导入 BOT 继续使用当前头像。
+
 ## 2026-10-31 桌面品牌补漏
 
 R03 已回收登录/加载圆环、macOS 三档 template 圆环，并让内置模型服务共用既有 `renderer/assets/olume-symbol.png`。素材上溯旧 OLume `4de146addfd08b27c2af2e6766ceb43096cb6362` 的 `apps/electron/resources/olume-logos/`；无新生成或重绘。实际文件、逐图 SHA-256、源码调用链与 80 个 Chromium 组合见 [实施记录](iterations/formal-client-fixes.md)。Notionists 30 款、自定义头像及下述办公背景保持。原生菜单仅完成 Swift 源码检查，未执行安装或 Electron 实机，不把组件截图作为原生界面验收。

@@ -10,6 +10,7 @@ import { assertLegacyHistoryWritable } from '../legacy-olume-import/guard.js';
  * 变成"孤儿 jsonl"，可接受（数量极少，留给后续清理脚本）。
  */
 
+import { randomUUID } from 'node:crypto';
 import { eq, and, lt, gt, asc, desc, isNull, or, sql } from 'drizzle-orm';
 import { createId } from '@paralleldrive/cuid2';
 import { CodexResumePreparationBlockedError, isCodexHistoryRecoveryRequired } from '@cindy/maker-core';
@@ -1078,7 +1079,8 @@ export async function forkSessionAtMessage(
   // 5. SQLite 事务：insert 新 session + bulk copy messages
   const now = Date.now();
 
-  const newMessageIds = sourceMessages.map(() => ({ id: createId(), clientId: createId() }));
+  // 复制后的消息只需要新的不透明 ID。避免长历史在主进程逐条执行 CUID 哈希。
+  const newMessageIds = sourceMessages.map(() => ({ id: randomUUID(), clientId: randomUUID() }));
   const recoveryMarker = needsHistoryRecovery ? buildCodexForkRecoveryMarker({
     source: forkSource, rows: sourceMessages, newMessageIds, sessionId: newSessionId, now,
   }) : undefined;

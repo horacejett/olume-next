@@ -17,7 +17,7 @@
  *   - 「想撤回」把服务端已交付的能力告诉用户 —— 做了但没人知道等于没做。
  *
  * 刻意不写进来的(2026-08-02 Dash 拍定):每日任务上限、上溯链上文进 prompt 的细节。
- * 撤回说明明确要求原提问者在目标回答下回复 `@askmycindy /delete`,正文中手动带上 @。
+ * 撤回说明明确要求原提问者在目标回答下回复 /delete，并在正文中提及同一个机器人。
  * X 的普通回复不会触发现有入口消费的 mention 事件,不能只依赖回复自动带出的账号。
  * 2026-10-08 Dash 选择保留现有订阅及费用、修正提示,不新增回复事件订阅。
  *
@@ -27,13 +27,7 @@
  * (#1347 review 由 codex 指出)。修法选「与上下文无关的措辞」而不是给组件加 variant:
  * 一加 variant 就把本组件想消掉的「两处文案漂移」风险请了回来。
  *
- * 两条落在文案里、代码里看不出来的约定(由 xUsageGuideCopy 测试守着):
- *   - **bot handle `@askmycindy` 写在五份 locale 的 usageBody 和 withdrawBody 里。** 不走 binding:
- *     这一节在用户还没绑定时就要显示, 那时候没有 scopeName 可取。硬编码是安全的 ——
- *     cn 与 global 两份 endpoint manifest 的 xHookWsUrl 指向同一个 x-hook 服务, 也就是
- *     同一个 bot。改 handle 时所有语言的两处说明都要改。
- *   - **`/删除` 只在 zh-CN 和 zh-TW 里提,命令本身不翻译。** 服务端不接受 `/刪除`。
- *     非中文说明只展示通用的 `@askmycindy /delete`,不额外介绍中文命令词。
+ * /delete 适用于所有语言。服务端也接受简体命令 /删除，供中文说明使用。
  */
 
 import { AlertTriangle } from 'lucide-react';
@@ -84,8 +78,7 @@ export function XUsageGuide({ companion = false }: { companion?: boolean } = {})
 
   return (
     // select-text 是必须的, 不是顺手加的: 本组件也渲染进 ConfirmDialog, 而它的根节点
-    // 带 select-none(confirm-dialog.tsx 的 Content), 于是弹窗里 `@askmycindy` 与
-    // `/delete` 选不中、复制不了 —— 而这两个恰恰是用户要**打进 X** 的字符串。
+    // 带 select-none(confirm-dialog.tsx 的 Content)，会阻止用户复制 /delete 命令。
     // DESIGN.md §14.1 的判据就是「用户会不会想复制它」: 会 → 可选。
     <div className="flex select-text flex-col gap-3">
       <GuideGroup label={t(k('usageLabel'))}>

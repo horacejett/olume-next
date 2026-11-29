@@ -19,9 +19,10 @@ import { buildSkipResultText, executePreRunHook, formatPreRunHookFailure } from 
 import { capAppend, killProcessTree } from './proc-util';
 import type { SchedulerDrizzleDb } from './storage';
 
-const PROTOCOL = 'cindy-script/1' as const;
+const PROTOCOL = 'olume-script/1' as const;
+const PREVIOUS_PROTOCOL = 'cindy-script/1' as const;
 const LEGACY_PROTOCOL = 'xdt-maker-script/1' as const;
-type ScriptProtocol = typeof PROTOCOL | typeof LEGACY_PROTOCOL;
+type ScriptProtocol = typeof PROTOCOL | typeof PREVIOUS_PROTOCOL | typeof LEGACY_PROTOCOL;
 
 const OUTPUT_CAP = 64 * 1024;
 const FRAME_CAP = 256 * 1024;
@@ -67,8 +68,9 @@ export function buildScriptEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.
   // 协议标记:告知脚本客户端"运行在 script runner 下"。Python 端 protocol.py 见到
   // 它会在 import 期就做 fd 级 stdout 接管(真 stdout 私有化给协议帧、fd 1 重定向
   // 到 stderr),让脚本/三方库/子进程的杂音 print 无法污染严格 JSONL 通道。
+  env.OLUME_SCRIPT_PROTOCOL = '1';
+  // 已部署的客户端继续使用原有标记和帧版本。
   env.CINDY_SCRIPT_PROTOCOL = '1';
-  // 老示例客户端仍读取该标记；保留到旧脚本迁移完成。
   env.XDT_MAKER_SCRIPT_PROTOCOL = '1';
   // 协议通道两个方向都是 UTF-8,但中文 Windows 上 Python 对 pipe stdio 默认按
   // locale(cp936)编解码,中文内容会撕坏 JSON 转义符(实测 BAD_FRAME)。protocol.py
@@ -334,7 +336,7 @@ export class ScriptScheduleRunner {
     let cutoffReject: ((error: Error) => void) | null = null;
     // 首帧必须让只认识旧协议名的已部署脚本也能启动。客户端首次回帧后锁定
     // 它实际使用的协议，后续 call_result 再按同一版本返回。新客户端会接受旧
-    // start 帧、主动用 cindy-script/1 回帧，因此双方可无停机迁移。
+    // start 帧、按环境标记使用 olume-script/1 回帧。
     let peerProtocol: ScriptProtocol | null = null;
 
     const writeFrame = (frame: Record<string, unknown>): void => {
@@ -429,15 +431,15 @@ export class ScriptScheduleRunner {
         const parsed = JSON.parse(line) as unknown;
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           protocolError = new Error(
-            'script stdout must contain JSONL protocol frames only; each line must be a complete cindy-script/1 JSON object, and logs belong on stderr',
+            'script stdout must contain JSONL protocol frames only; each line must be a complete olume-script/1 JSON object, and logs belong on stderr',
           );
           killTree();
           return;
         }
         const record = parsed as Record<string, unknown>;
-        if (record.protocol !== PROTOCOL && record.protocol !== LEGACY_PROTOCOL) {
+        if (record.protocol !== PROTOCOL && record.protocol !== PREVIOUS_PROTOCOL && record.protocol !== LEGACY_PROTOCOL) {
           protocolError = new Error(
-            `script stdout frame has an unsupported protocol; expected "${PROTOCOL}" or "${LEGACY_PROTOCOL}"`,
+            `script stdout frame has an unsupported protocol; use "${PROTOCOL}"`,
           );
           killTree();
           return;
@@ -461,7 +463,7 @@ export class ScriptScheduleRunner {
         }
       } catch {
         protocolError = new Error(
-          'script stdout must contain JSONL protocol frames only; each line must be valid JSON for a cindy-script/1 frame, and logs belong on stderr',
+          'script stdout must contain JSONL protocol frames only; each line must be valid JSON for an olume-script/1 frame, and logs belong on stderr',
         );
         killTree();
         return;
@@ -675,7 +677,7 @@ export class ScriptScheduleRunner {
     const finished = completed as CompleteFrame | null;
     if (!finished) {
       throw new Error(
-        'script exited without a complete frame; it must finish with a cindy-script/1 "complete" frame',
+        'script exited without a complete frame; it must finish with an olume-script/1 "complete" frame',
       );
     }
 

@@ -25,6 +25,11 @@ it('loads all ten immutable recipes with complete skills, knowledge, portraits, 
     expect('author' in pkg.entry).toBe(false);
     // The detail-page bubble is authored per language and travels with the catalog entry.
     expect(pkg.entry.bubble).toBe(manifest.presentation.bubbleZh);
+    expect([
+      manifest.summary,
+      manifest.profile.identitySource,
+      ...manifest.skills.map((skill: { description: string }) => skill.description),
+    ].join(' ')).not.toMatch(/Cindy/);
     for (const [locale, copy] of Object.entries(pkg.entry.locales)) expect(copy.bubble, `${id}: ${locale}`).toBe(manifest.presentation.i18n[locale].bubble);
     expect(pkg.entry.avatar.startsWith('data:image/webp;base64,')).toBe(true);
     expect(pkg.entry.capabilities).toHaveLength(3);
@@ -293,11 +298,11 @@ it('carries authored copy in en, ja, ko and zh-TW for every package, mirroring t
 });
 it('keeps Chinese as the base and carries the authored name of every language', async () => {
   const { entry } = await readNativeBotPackage(root, 'cooper');
-  expect(entry.name).toBe('研究信号伙伴');
-  expect(entry.locales.en.name).toBe('Signal Research Teammate');
-  expect(entry.locales.ja.name).toBe('情報収集の仲間');
-  expect(entry.locales.ko.name).toBe('리서치 시그널 동료');
-  expect(entry.locales['zh-TW'].name).toBe('研究訊號夥伴');
+  expect(entry.name).toBe('研究信号 BOT');
+  expect(entry.locales.en.name).toBe('Signal Research BOT');
+  expect(entry.locales.ja.name).toBe('情報収集 BOT');
+  expect(entry.locales.ko.name).toBe('리서치 시그널 BOT');
+  expect(entry.locales['zh-TW'].name).toBe('研究訊號 BOT');
 });
 it.each([
   ['a language the host does not know', (m: Manifest) => { m.presentation.i18n.fr = m.presentation.i18n.en!; }],
@@ -316,14 +321,14 @@ it('shapes the import snapshot for the invite language and leaves it alone witho
   const base = await readNativeBotPackage(root, 'engineer-bot');
   const ja = await readNativeBotPackage(root, 'engineer-bot');
   applyNativeLocale(ja, 'ja');
-  expect(ja.snapshot.source.name).toBe('開発デリバリーの仲間');
+  expect(ja.snapshot.source.name).toBe('開発デリバリー BOT');
   expect(ja.snapshot.nativePackage!.description).toBe('任された開発作業を追い、コミット・チェック・納品の根拠をひとつにつなげます。');
   expect(ja.snapshot.nativePackage!.opening).toMatchObject({ welcome: expect.stringContaining('こんにちは'), capabilities: ['コードの進み具合を追う', 'チェック結果を確認', '納品の根拠を整理'],
     onboardingSkill: 'engineer-bot-getting-started', starterOptions: ['進行中のPR/MRを追う', '要件をレビューしやすい変更に分ける', 'このブランチを出せるか確認する', '直近の納品の根拠をまとめる'] });
   const routine = ja.snapshot.items.find(item => item.automation)!;
   expect(routine.view.name).toBe('PR/MR状況のフォロー');
   expect(routine.automation!.input!.name).toBe('PR/MR状況のフォロー');
-  expect(ja.snapshot.items.find(item => item.view.id === 'package-identity')!.view.name).toBe('開発デリバリーの仲間');
+  expect(ja.snapshot.items.find(item => item.view.id === 'package-identity')!.view.name).toBe('開発デリバリー BOT');
   // Package identity and the routine fingerprints (receipt identity) do not depend on the language.
   expect(ja.identity).toEqual(base.identity);
   expect(routine.automation!.fingerprint).toBe(base.snapshot.items.find(item => item.automation)!.automation!.fingerprint);
@@ -335,8 +340,8 @@ it('shapes the import snapshot for the invite language and leaves it alone witho
   }
   const unknown = await readNativeBotPackage(root, 'engineer-bot');
   applyNativeLocale(unknown, 'fr');
-  expect(unknown.snapshot.source.name).toBe('Engineering Delivery Teammate');
+  expect(unknown.snapshot.source.name).toBe('Engineering Delivery BOT');
   const traditional = await readNativeBotPackage(root, 'engineer-bot');
   applyNativeLocale(traditional, 'zh-Hant-TW');
-  expect(traditional.snapshot.source.name).toBe('工程交付夥伴');
+  expect(traditional.snapshot.source.name).toBe('工程交付 BOT');
 });

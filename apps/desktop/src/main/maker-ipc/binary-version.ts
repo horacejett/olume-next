@@ -9,7 +9,7 @@
  *     Pi 是可选资产，只允许使用本次 prepare 成功的路径，失败时不能复用旧缓存。
  *   - Claude/Codex 按 binaryPath 缓存结果；Pi 现读，以反映受管／原生更新。
  *   - 5s 超时, 失败时返回 { error }。
- *   - checkLatest 时再比较当前通道 manifest；普通调用不等网络。
+ *   - checkLatest 分别查询当前托管通道和厂商公开版本；普通调用不等网络。
  */
 
 import { registerPiKernelIpc } from './pi-kernel.js';
@@ -32,6 +32,7 @@ import {
   readBinaryVersionOutput,
 } from '../agent-binaries/binary-version-probe.js';
 import { getVendorAsset, vendorAssetMatchesPlatform } from '../agent-binaries/manifest.js';
+import { getPublicAgentRelease } from '../agent-binaries/public-release.js';
 import { fetchManifest, getPlatformKey, type Manifest } from '../manifestService.js';
 
 import { MAKER_INVOKE } from './channels.js';
@@ -42,11 +43,13 @@ export interface AgentBinaryVersionResult {
   kind: AgentBinaryKind;
   binaryPath: string | null;
   version: string | null;
-  /** Latest version on the active update channel; only filled for `checkLatest`. */
+  /** Latest installable version on the active managed channel. */
   latestVersion: string | null;
-  /** The channel version is strictly newer than the local one (Claude/Codex only). */
+  /** Newer version can be installed by OLUME (Claude/Codex only). */
   updateAvailable: boolean;
-  /** `checkLatest` could not read the channel manifest, so "no update" is unknown. */
+  /** Public release metadata does not authorize a managed installation. */
+  upstreamRelease?: { version: string; releaseUrl: string; newer: boolean };
+  /** No relevant version could be obtained. */
   latestCheckFailed: boolean;
   error?: string;
 }
@@ -96,7 +99,7 @@ function latestVersionFor(kind: AgentBinaryKind, manifest: Manifest | null): str
   // normal Content-Length fail the transport check and keep the old runtime.
   if (!DOWNLOAD_SHA256.test(asset.sha256)) return null;
   if (!Number.isFinite(asset.size) || asset.size <= 0) return null;
-  return asset.version;
+  return normalizeBinaryVersion(asset.version);
 }
 
 // Same ordering the startup installer uses to keep a local runtime that is not
@@ -188,16 +191,21 @@ export function registerMakerBinaryVersionIpc(): void {
           latestCheckFailed: false,
         };
       }
-      // Start before probing so concurrent About rows join one in-flight lookup.
-      const onlineManifest = getLatestManifest();
-      const local = await probeLocalVersion(agentKind, { bypassCache: true });
-      const manifest = await onlineManifest;
+      const [manifest, upstream, local] = await Promise.all([
+        getLatestManifest(),
+        agentKind === 'pi' ? null : getPublicAgentRelease(agentKind).catch(() => null),
+        probeLocalVersion(agentKind, { bypassCache: true }),
+      ]);
       const latestVersion = latestVersionFor(agentKind, manifest);
       return {
         ...local,
         latestVersion,
         updateAvailable: isUpdateAvailable(agentKind, local.version, latestVersion),
-        latestCheckFailed: manifest === null,
+        upstreamRelease: upstream ? {
+          ...upstream,
+          newer: isUpdateAvailable(agentKind, local.version, upstream.version),
+        } : undefined,
+        latestCheckFailed: agentKind === 'pi' ? manifest === null : !latestVersion && !upstream,
       };
     },
   );

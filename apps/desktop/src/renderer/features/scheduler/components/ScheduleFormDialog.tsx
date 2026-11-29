@@ -64,7 +64,7 @@ import {
 const SCRIPT_PROTOCOL_PYTHON_EXAMPLE = `import json
 
 print(json.dumps({
-    "protocol": "cindy-script/1",
+    "protocol": "olume-script/1",
     "type": "complete",
     "resultText": "done"
 }))`;

@@ -18,8 +18,13 @@ const getBinaryVersion = vi.fn();
 const getState = vi.fn();
 const relaunchForHarnessUpdate = vi.fn();
 const anyActivityBlockingRelaunch = vi.fn();
+const openExternal = vi.fn();
 
-type Online = { latestVersion: string; updateAvailable: boolean } | 'failed' | null;
+type Online = {
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  upstreamRelease?: { version: string; releaseUrl: string; newer: boolean };
+} | 'failed' | null;
 
 function versionResult(kind: string, options: { checkLatest?: boolean } | undefined, online: Online) {
   const local = { kind, binaryPath: `/${kind}`, version: '1.0.0', latestCheckFailed: false };
@@ -54,10 +59,12 @@ describe('AboutSection agent binary versions', () => {
     vi.clearAllMocks();
     getState.mockResolvedValue({ currentVersion: '0.84.4', restartRequired: false, official: { release: null }, upstream: { release: null }, operation: null });
     anyActivityBlockingRelaunch.mockResolvedValue(false);
+    openExternal.mockResolvedValue({ success: true });
     HTMLElement.prototype.scrollIntoView = vi.fn();
     (window as unknown as { electronAPI: unknown }).electronAPI = {
       relaunchForHarnessUpdate,
       anyActivityBlockingRelaunch,
+      openExternal,
       maker: {
         piKernel: { getState },
         agent: {
@@ -109,6 +116,23 @@ describe('AboutSection agent binary versions', () => {
     renderRows();
 
     await waitFor(() => expect(screen.getByText('settings.about.version.notReady')).toBeTruthy());
+  });
+
+  it('opens the vendor releases without relaunching when only the upstream version is newer', async () => {
+    const releaseUrl = 'https://github.com/openai/codex/releases';
+    mockOnline({ codex: {
+      latestVersion: null,
+      updateAvailable: false,
+      upstreamRelease: { version: '1.2.0', releaseUrl, newer: true },
+    } });
+    renderRows();
+
+    await screen.findByText('settings.about.harnessUpstreamAvailable');
+    await openMenu('Codex');
+    expect(screen.getByRole('menuitem', { name: /harnessUpdateButton/ }).getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(screen.getByRole('menuitem', { name: /harnessUpstreamReleases Codex.*1\.2\.0/ }));
+    expect(openExternal).toHaveBeenCalledWith(releaseUrl);
+    expect(relaunchForHarnessUpdate).not.toHaveBeenCalled();
   });
 
   it('shows the local version while the online comparison is still checking', async () => {

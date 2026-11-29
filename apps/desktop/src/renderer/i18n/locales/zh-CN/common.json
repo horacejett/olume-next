@@ -2265,6 +2265,9 @@
       "harnessChecking": "检查中…",
       "harnessCheckFailed": "无法检查更新，打开菜单再试",
       "harnessUpdateAvailable": "有更新",
+      "harnessUpstreamAvailable": "官方有新版本",
+      "harnessUpstreamReleases": "{{name}} 官方版本",
+      "harnessUpstreamOpenFailed": "无法打开官方版本页面。",
       "harnessCheck": "检查更新",
       "harnessCheckedAt": "上次检查：{{time}}",
       "logsDirLabel": "日志目录",
@@ -5516,12 +5519,12 @@
           "toggleAria": "切换 X 连接",
           "guide": {
             "usageLabel": "怎么用",
-            "usageBody": "在 X 上发一条推文 @askmycindy，任务就会派到这台设备上执行，结论以回帖发回给你。",
+            "usageBody": "在 X 发帖并提及机器人。任务会在这台设备上执行，结果会以公开回复发回。",
             "riskLabel": "回帖是公开的",
             "riskPublicBody": "回复是公开推文，任何人都能看到。适合公开提问、解决问题；不适合处理私事，以免暴露隐私。",
             "riskWorkdirBody": "X 任务都落在 X 连接设置里的默认工作目录，Agent 能读写其中文件，而结论会公开回帖 —— 默认目录指到私密仓库时，文件内容可能随之公开。",
             "withdrawLabel": "想撤回",
-            "withdrawBody": "提问者在要删除的回答下回复「@askmycindy /delete」（或「@askmycindy /删除」），正文中必须手动带上 @askmycindy。只删公开回帖，本地任务记录保留。",
+            "withdrawBody": "原提问者可在要撤回的回答下回复 /delete 或 /删除，并在正文中提及同一个机器人。公开回复会被删除，本地任务记录会保留。",
             "ackTitle": "X 已关联，先看一下用法与风险",
             "ackConfirm": "我已了解风险"
           },
@@ -10669,7 +10672,7 @@
         "removeBody": "保留 X 账号授权，后续提问恢复为普通任务。已开始的回复继续完成。",
         "bound": "X 提问已交给 {{name}}。启用 X 并完成账号授权后即可使用。",
         "boundElsewhere": "X 已交给另一个 BOT。绑定到这里会替换原 BOT。",
-        "unbound": "可将官方 @askmycindy 收到的你的提问交给 {{name}}。",
+        "unbound": "让 {{name}} 处理通过 X 官方机器人发来的提问。",
         "managed": "X 提问由 BOT 处理。可在该 BOT 的消息平台设置中更改绑定。",
         "riskBody": "X 提问会使用 BOT 的共享记忆、能力和工作目录，回答会公开。请勿通过 X 处理私人信息。专线不会直接使用 BOT 的私聊记录。"
       }
@@ -14092,7 +14095,7 @@
         "script": "仅运行脚本"
       },
       "script": {
-        "protocolSummary": "stdout 必须逐行输出 cindy-script/1 的完整 JSON 对象（JSONL）；type 只能是 call 或 complete。普通日志请写入 stderr，并且脚本必须最终输出一个 complete 帧。",
+        "protocolSummary": "stdout 必须逐行输出 olume-script/1 的完整 JSON 对象（JSONL）；type 只能是 call 或 complete。普通日志请写入 stderr，并且脚本必须最终输出一个 complete 帧。",
         "protocolCapabilities": "如需调用已授权能力，脚本还必须逐行读取 stdin 中 host 发送的 start 和 call_result JSONL 帧，并等待对应调用结果后再继续或输出 complete。",
         "protocolExample": "查看不调用能力的最小 Python 示例",
         "command": "脚本命令",
@@ -14167,7 +14170,7 @@
         "enable": "启用",
         "tooltip": "任务触发时先执行该脚本：退出码 0 放行本轮；退出码 2 跳过本轮（不启动 Agent、不消耗 token）；脚本报错或超时将阻止执行并记录失败结果。脚本在任务工作目录下执行，Windows 上请写显式解释器（如 node check.mjs）。",
         "infoAria": "查看前置检查规则",
-        "protocol": "脚本写法：结束时退出码 0 = 本轮执行任务，退出码 2 = 本轮跳过（不消耗用量）；其他退出码、报错或超时会阻止执行。检查完整成功后（包括正常无事可做），在 exit 0/2 前向 stdout 单独输出一行 CINDY_PRECHECK_OK，仅恢复此前的检查告警，不恢复执行失败；限流退避或检查不完整时不要输出。",
+        "protocol": "脚本写法：结束时退出码 0 = 本轮执行任务，退出码 2 = 本轮跳过（不消耗用量）；其他退出码、报错或超时会阻止执行。检查完整成功后（包括正常无事可做），在 exit 0/2 前向 stdout 单独输出一行 OLUME_PRECHECK_OK，仅恢复此前的检查告警，不恢复执行失败；限流退避或检查不完整时不要输出。",
         "commandPlaceholder": "node scripts/schedule-checks/check.mjs",
         "test": "测试",
         "testing": "测试中…",

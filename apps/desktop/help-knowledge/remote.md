@@ -13,7 +13,7 @@ Settings > **Remote & device control** has two parts: **SSH remote workspaces** 
 - Once a host connects (status dot turns green), expand it to:
   - **Install the agents** (Claude Code / Codex) on the remote machine, and run a quick test prompt against them.
   - **Start a remote session** — enter a working directory on the remote (defaults to `~`); the app creates the directory if needed and opens a normal session whose agent runs **on the remote machine** with that remote working directory. It appears in your sidebar like any other session.
-- The agent-facing SSH tools (via the `cindy-ssh` plugin) reuse these **same** configured hosts — if a tool reports the host isn't found, add it here first.
+- The agent-facing SSH tools reuse these **same** configured hosts — if a tool reports the host isn't found, add it here first.
 
 **My Devices (controlling this desktop from another device):**
 
@@ -21,7 +21,7 @@ Settings > **Remote & device control** has two parts: **SSH remote workspaces** 
 - The **top card is this machine**: rename it, see its relay-connection status, and toggle the master switch **"allow other devices to control this machine"**.
 - Each **other device** has two independent switches: **you control it** (outbound) and **allow it to control this machine** (inbound). You can rename devices, and delete ones that are offline.
 
-Open the [mobile web app](https://m.olume.cn/) and sign in with the same account to view your connected desktop. The mobile web app currently offers read-only access.
+Open the [mobile web app](https://m.olume.cn/) and sign in with the same account to view your connected desktop. With desktop control enabled, you can open BOT sessions, send messages, respond to approvals, stop a task and organize its conversation from the mobile web app.
 
 **Controls on supported devices:**
 

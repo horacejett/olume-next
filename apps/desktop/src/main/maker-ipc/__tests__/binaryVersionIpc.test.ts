@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 const h = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   fetchManifest: vi.fn(),
+  publicFetch: vi.fn(),
   execFile: vi.fn(),
   versions: new Map<string, string>(),
   trust: vi.fn(),
@@ -17,6 +18,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('electron', () => ({
+  net: { fetch: h.publicFetch },
   ipcMain: {
     handle: vi.fn((channel: string, handler: (...args: unknown[]) => unknown) => {
       h.handlers.set(channel, handler);
@@ -58,6 +60,7 @@ function invoke(kind: unknown, options?: unknown) {
     version: string | null;
     latestVersion: string | null;
     updateAvailable: boolean;
+    upstreamRelease?: { version: string; releaseUrl: string; newer: boolean };
     latestCheckFailed: boolean;
   }>;
 }
@@ -82,6 +85,7 @@ describe('maker:agent:binary-version', () => {
   beforeEach(() => {
     h.handlers.clear();
     h.fetchManifest.mockReset();
+    h.publicFetch.mockReset().mockRejectedValue(new Error('offline'));
     h.versions.clear();
     h.trust.mockReset().mockImplementation(() => {});
     h.isDeviceLink.mockReset().mockReturnValue(false);
@@ -107,6 +111,7 @@ describe('maker:agent:binary-version', () => {
     await expect(invoke('codex', { checkLatest: true })).rejects.toThrow('PERMISSION_DENIED');
     expect(h.execFile).not.toHaveBeenCalled();
     expect(h.fetchManifest).not.toHaveBeenCalled();
+    expect(h.publicFetch).not.toHaveBeenCalled();
   });
 
   it('still serves a device-link invoke that has no renderer sender', async () => {
@@ -131,6 +136,7 @@ describe('maker:agent:binary-version', () => {
       latestCheckFailed: false,
     });
     expect(h.fetchManifest).not.toHaveBeenCalled();
+    expect(h.publicFetch).not.toHaveBeenCalled();
   });
 
   it('reports an update only when the channel version is strictly newer', async () => {
@@ -146,11 +152,76 @@ describe('maker:agent:binary-version', () => {
   it('does not offer an update from a legacy codex manifest field the installer cannot consume', async () => {
     h.versions.set('/managed/codex', 'codex-cli 0.145.0');
     h.fetchManifest.mockResolvedValue({ codex: { version: '0.146.0' } });
-    // The manifest was read; a missing installable asset is "no update", not a failed check.
     await expect(invoke('codex', { checkLatest: true })).resolves.toMatchObject({
       latestVersion: null,
       updateAvailable: false,
+      latestCheckFailed: true,
+    });
+  });
+
+  it('checks Codex and Claude release metadata without an app update manifest', async () => {
+    const codexEndpoint = 'https://api.github.com/repos/openai/codex/releases/latest';
+    const claudeEndpoint = 'https://registry.npmjs.org/@anthropic-ai/claude-code/latest';
+    h.versions.set('/managed/codex', 'codex-cli 0.145.0');
+    h.versions.set('/managed/claude-code', '2.1.258 (Claude Code)');
+    h.fetchManifest.mockResolvedValue(null);
+    h.publicFetch.mockImplementation(async (url: string) => {
+      if (url === codexEndpoint) return Response.json({
+        tag_name: 'rust-v0.146.0',
+        draft: false,
+        prerelease: false,
+        html_url: 'https://untrusted.example/package',
+      });
+      if (url === claudeEndpoint) return Response.json({ name: '@anthropic-ai/claude-code', version: '2.1.258' });
+      throw new Error('Unexpected endpoint');
+    });
+
+    await expect(invoke('codex', { checkLatest: true })).resolves.toMatchObject({
+      latestVersion: null,
+      updateAvailable: false,
+      upstreamRelease: { version: '0.146.0', newer: true, releaseUrl: 'https://github.com/openai/codex/releases' },
       latestCheckFailed: false,
+    });
+    await expect(invoke('claude-code', { checkLatest: true })).resolves.toMatchObject({
+      latestVersion: null,
+      updateAvailable: false,
+      upstreamRelease: { version: '2.1.258', newer: false, releaseUrl: 'https://github.com/anthropics/claude-code/releases' },
+      latestCheckFailed: false,
+    });
+    for (const endpoint of [codexEndpoint, claudeEndpoint]) {
+      expect(h.publicFetch).toHaveBeenCalledWith(endpoint, {
+        signal: expect.any(AbortSignal),
+        redirect: 'error',
+        headers: { Accept: 'application/json' },
+      });
+    }
+  });
+
+  it('keeps a valid managed target when the vendor feed is down', async () => {
+    h.versions.set('/managed/codex', 'codex-cli 0.145.0');
+    h.fetchManifest.mockResolvedValue({ codexPackage: installable('0.146.0') });
+    h.publicFetch.mockResolvedValue(new Response(null, { status: 403 }));
+    await expect(invoke('codex', { checkLatest: true })).resolves.toMatchObject({
+      latestVersion: '0.146.0',
+      updateAvailable: true,
+      upstreamRelease: undefined,
+      latestCheckFailed: false,
+    });
+  });
+
+  it('ignores an upstream prerelease when the managed channel has no target', async () => {
+    h.versions.set('/managed/codex', 'codex-cli 0.145.0');
+    h.fetchManifest.mockResolvedValue(null);
+    h.publicFetch.mockResolvedValue(Response.json({
+      tag_name: 'rust-v0.146.0-beta.1',
+      draft: false,
+      prerelease: true,
+    }));
+    await expect(invoke('codex', { checkLatest: true })).resolves.toMatchObject({
+      latestVersion: null,
+      updateAvailable: false,
+      upstreamRelease: undefined,
+      latestCheckFailed: true,
     });
   });
 

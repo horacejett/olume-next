@@ -55,7 +55,7 @@ const ALLOWED_LEGACY_OCCURRENCES = new Set([
 // ---------------------------------------------------------------------------
 
 const LOCALE_FILE_RE = /^apps\/desktop\/src\/renderer\/i18n\/locales\/[^/]+\/common\.json$/;
-const LOCALE_BRAND_RE = /XDMaker|XD Maker|xdt-maker|\bCindy\b|\bCINDY\b|\bCindi\b/;
+const LOCALE_BRAND_RE = /@askmycindy|XDMaker|XD Maker|xdt-maker|\bCindy\b|\bCINDY\b|\bCindi\b/;
 const LOCALE_LEGACY_PACKAGE_RE = /\.(?:cindy|cshare|xdtshare)(?![\w/-])/i;
 /**
  * key 级豁免:当前为空。历史豁免均已随 2026-07 品牌翻转清退:

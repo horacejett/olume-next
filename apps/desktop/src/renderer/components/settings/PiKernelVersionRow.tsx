@@ -75,7 +75,7 @@ export function PiKernelVersionRow() {
   const busy = installing || !!state?.operation;
   const upstream = state?.upstream.release;
   const official = state?.official.release;
-  const checkError = failed || state?.upstream.error || state?.official.error;
+  const checkError = failed || state?.upstream.error;
   const update = newer(upstream?.version, state?.currentVersion ?? null);
   const status = busy ? k(state?.operation?.phase ?? 'lookup') : checking ? k('checking') : checkError ? k('checkFailed') : update ? k('available') : '';
 

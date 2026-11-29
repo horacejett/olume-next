@@ -1,0 +1,29 @@
+# 2026-11-29 上游跟进与桌面更新验收
+
+GitHub 最新正式版核验为 [v0.1.148](https://github.com/makecindy/cindy/releases/tag/v0.1.148)，commit `a5029cae95a0b1bf9578c554df5035fa8e95d6fc`，发布时间 2026-11-26 07:19 UTC。Apache-2.0，LICENSE blob `d645695673349e3947e8e5ae42332d0ac3164cd7`。此次按能力移植，完整历史基线继续见 [BASELINE](BASELINE.md)。
+
+## 桌面已移植能力
+
+| 上游 | 采用路径 | 行为 |
+| --- | --- | --- |
+| [#12877](https://github.com/makecindy/cindy/pull/12877) · `77f1fe8eea50` | `useMessageViewport.ts`、`messageViewportVirtualization.test.tsx` | 长会话仅额外挂载被选中的行，保留跨屏复制以及已验证的 Tab、全选和读屏路径 |
+| [#12888](https://github.com/makecindy/cindy/pull/12888) · `d802125d682d` | `sessionTurnLease.ts` 与回归 | 写入回执不明时复核同轮租约，只收敛原操作，保留其他进程租约 |
+| [#12901](https://github.com/makecindy/cindy/pull/12901) · `0d8f49a2f65a` | `maker-orchestration/fork.ts` | 侧问复制长会话时使用原生 UUID，降低主进程计算 |
+
+三套定向测试 143 项通过。上游 OpenAI 账号池 #12818 同时变更凭据、选择和任务宿主，需与 OLUME 两地登录及供应商凭据所有者隔离合同对照；共享模型写盘 #12846 涉及已上线直连回执和路由持久化合同，需复用可分离聚合并独立验证，不整段覆盖。本批没有变更这些合同。
+
+## 关于与更新入口
+
+- OLUME 自身自动更新仍由产品发行清单控制。CN 和 Global 的随包发行 CDN 目前为空，与本地下载包可安装是两个交付项。
+- Claude Code 和 Codex 的版本检查原先依赖同一产品清单。现分别查询 npm 官方发行元数据和 OpenAI GitHub 正式发行标签，清单可提供经过版本、平台、哈希、大小校验的 OLUME 托管候选。仅得到上游信息时可查官方发行页。
+- Pi 查询官方发行独立运行。OLUME 托管清单不可用时保留上游比较，恢复托管版本继续要求发行清单。
+- Computer Use 的 GitHub matching-refs 全量响应在第 1、2 页均为同一批 267 项，且无分页头。改为一次获取完整标签集合，并继续验证当前平台的发布产物。组件更新入口独立于 OLUME 应用更新。
+- 定向 7 套 301 项通过、1 项默认跳过。在隔离 Electron 的可信窗口与 preload 中调用真实版本 IPC。Claude Code 2.1.332、Codex 0.172.0、Pi 1.7.0 与 Computer Use 0.68.0 均返回。驱动检查只请求一次匹配标签和一次该版本资产；用本地合成 `--version` 命令验证比较，未安装或调用模型。
+
+## 品牌
+
+修正 X 指南、五种语言、内置帮助的插件及会话链接说明。核对十项预制 BOT 已使用旧 OLUME Notionists 头像库。0.5.3 保留已核验的头像字节，更新名称、说明及相关技能摘要并保留现有导入守卫。定时任务编辑器、生成模板和 Agent 工具说明使用 `olume-script/1` 与 `OLUME_PRECHECK_OK`。旧脚本沿既有协议读取，宿主按首帧已协商的版本答复，拒绝运行中切换协议。真实 Python 脚本三代协商及相关桌面和 MCP 回归共 220 项通过。历史兼容识别与开源声明仍按既有约定。
+
+移动 H5 0.1.21 直接复用 v0.1.148 的 `d035dd080a27206e2b0c42beabebed53ee996b73` 图片缩略图防闪动及原测试，移除 Expo Web 构建公开携带的 14 个上游登录图，并通过 Chromium 的任务、审批、BOT、设备与图片链路。候选源码已推送为 `219222b9bee1b7f2cef6d59ee6995454601c53ce`。公开构建素材和生产状态在[独立移动仓](https://github.com/horacejett/olume-mobile)记录。
+
+发行脚本、应用身份和正式端点门禁通过 41 项。品牌扫描、帮助生成一致性及十个预制 BOT 完整证据通过。
