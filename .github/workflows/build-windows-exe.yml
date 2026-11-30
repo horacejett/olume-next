@@ -1,0 +1,38 @@
+name: build-windows-exe
+
+# OLUME Next Windows exe 云端打包（与 Cindy 相同的 Electron Forge + NSIS 管线）
+# 推送到 build/windows-exe 分支即触发；产物以 Actions Artifact 形式上传。
+on:
+  push:
+    branches: [build/windows-exe]
+  workflow_dispatch:
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.2
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Package Windows x64 (electron-forge make + NSIS)
+        run: node apps/desktop/scripts/package-desktop.mjs --platform win32 --arch x64 --region global --version 0.0.53 --no-sign
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: olume-next-0.0.53-win32-x64
+          path: release/artifacts/**
+          if-no-files-found: error
