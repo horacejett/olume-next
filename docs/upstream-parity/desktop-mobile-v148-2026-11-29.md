@@ -42,3 +42,6 @@ H5 发布沿 v0.1.130 基线加 v0.1.148 图片补丁。整版 v0.1.148 已在�
 
 
 2026-12-01 使用同一钥匙串配置复查，旧提交已从 Apple 历史中消失，按编号查询返回记录不存在或不属于当前团队。此配置仍可查询上一版已验收回执。0.0.53 的 App 深层签名校验通过，原上传包 SHA-256 为 `c6cd425ce75cba23502fdccf84b93ac05d17198f97c9a01570268241fc7558bd`。同一归档经 Apple 区域上传入口重提，新编号为 `35fa2968-1df4-4a95-8eb3-6715b328a72d`。复查时上传仍在进行，正式 DMG 路径为空。本机接续脚本 `.codex-audit/desktop-update-v148/resume-notary-20261201.sh` 等待实际上传回执和 App 的 Accepted 状态后执行票据、签名镜像及其核验流程。
+
+
+12-01 再查原 App 重试，发送端在收到 86 个分片确认后因连接超时退出，未完成上传。由同一 Developer ID 签名 App 构建国内 macOS arm64 DMG，按 [Apple 的外层分发容器公证流程](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution) 直接提交 DMG。镜像已通过 Developer ID 签名校验，Apple 分配编号 `4eaf174c-a91b-404f-ab17-f844c34ab66f`，装订前归档 SHA-256 为 `b3bb17d8945708d6ec1006190767dc11599047b301c185c60d0574f22e1b6a46`。分片上传与回执处理通过 `.codex-audit/desktop-update-v148/notarize-distribution-dmg-20261201.sh` 接续。正式归集须有 Apple Accepted、原归档摘要匹配、DMG 票据及挂载后的 App Gatekeeper 校验。
