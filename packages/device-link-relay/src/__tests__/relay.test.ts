@@ -314,6 +314,9 @@ describe('device-link relay wire contract', () => {
     const response = await fetch(`http://127.0.0.1:${challenge.port}/.well-known/acme-challenge/test-token`);
     expect(response.status).toBe(200);
     expect(await response.text()).toBe('test-answer');
+    const ordinaryRequest = await fetch(`http://127.0.0.1:${challenge.port}/`);
+    expect(ordinaryRequest.status).toBe(404);
+    expect(await ordinaryRequest.text()).toBe('This is an OLUME relay. Use HTTPS.\n');
   });
   it('authenticates with CindyRelay credentials only and binds identity to the credential', async () => {
     const h = await setup();
@@ -416,9 +419,20 @@ describe('pairing and administration', () => {
     const keys = deviceKeys(h, 'laptop-2');
     const request = { code, deviceId: 'laptop-2', deviceName: 'Laptop', platform: 'win32', appVersion: '1.0.0', ...keys };
 
+    const unsigned = await api(h.base, 'POST', '/api/device-link/relay/pair', {
+      body: { ...request, accountUserId: OWNER_USER, proof: undefined },
+    });
+    expect(unsigned.status).toBe(400);
+    expect(unsigned.json.error).toEqual({
+      code: 'BAD_REQUEST',
+      message: 'This version of OLUME is too old to join a signed relay.',
+    });
     // 账号不一致被拒,但加入码保留给正确的设备。
     const wrongAccount = await api(h.base, 'POST', '/api/device-link/relay/pair', { body: { ...request, accountUserId: 'someone-else' } });
-    expect(wrongAccount.json.error.code).toBe('ACCOUNT_MISMATCH');
+    expect(wrongAccount.json.error).toEqual({
+      code: 'ACCOUNT_MISMATCH',
+      message: 'This relay belongs to another OLUME account.',
+    });
     const submitted = await api(h.base, 'POST', '/api/device-link/relay/pair', { body: { ...request, accountUserId: OWNER_USER } });
     expect(submitted.status).toBe(200);
     expect(submitted.json.verifyCode).toMatch(/^\d{4}$/);

@@ -641,6 +641,27 @@ describe("个人社区投稿 HTTP 行为", () => {
     );
     await submit();
   });
+  it.each([
+    [{ minCindyVersion: undefined }, "schemaVersion 3 必须声明最低客户端版本"],
+    [{ cindy: { image: [] } }, "宿主能力 image 必须是非空数组"],
+    [
+      { schemaVersion: 2, slots: ["card"], cindy: { image: ["generate"] } },
+      "声明了宿主能力详单，slots 也必须包含宿主能力",
+    ],
+  ])("投稿校验失败返回面向作者的提示 %j", async (fields, message) => {
+    const bytes = await packageBytes(fields);
+    const { prepared } = await prepare(bytes);
+    expect((await upload(prepared, bytes)).status).toBe(200);
+    expect((await request(
+      `/api/plugin-contributions/operations/${prepared.operationId}/commit`,
+      "POST",
+      {},
+    )).status).toBe(202);
+    expect((await operation(prepared.operationId)).failure).toEqual({
+      code: "PLUGIN_PACKAGE_INVALID",
+      message: `清单不合格:${message}`,
+    });
+  });
   it("大小/SHA 不匹配不落有效对象，上传断点保留同操作", async () => {
     const bytes = await packageBytes();
     const { prepared } = await prepare(bytes);

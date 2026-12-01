@@ -35,6 +35,15 @@ export interface InspectedPackage {
 export const packageHash = (bytes: Buffer) =>
   createHash("sha256").update(bytes).digest("hex");
 
+function manifestErrorMessage(reason: string): string {
+  return reason
+    .replace(/^schemaVersion 3 必须声明 minCindyVersion$/, "schemaVersion 3 必须声明最低客户端版本")
+    .replace(/^minCindyVersion /, "最低客户端版本 ")
+    .replace(/^声明了 cindy 能力详单但 slots 未包含 "cindy"$/, "声明了宿主能力详单，slots 也必须包含宿主能力")
+    .replace(/^cindy 能力/, "宿主能力")
+    .replace(/^cindy\./, "宿主能力 ");
+}
+
 /** 保留原包字节；校验不会执行代码、解压到工作区或授予签名者审核身份。 */
 export async function inspectPackage(bytes: Buffer): Promise<InspectedPackage> {
   if (bytes.length === 0 || bytes.length > 128 * 1024 * 1024)
@@ -71,7 +80,7 @@ export async function inspectPackage(bytes: Buffer): Promise<InspectedPackage> {
   const namespaceError = authorDeclaredNamespaceReason(raw);
   if (namespaceError) throw new Error(namespaceError);
   const validated = validateGhostManifest(raw);
-  if (!validated.ok) throw new Error(`清单不合格:${validated.reason}`);
+  if (!validated.ok) throw new Error(`清单不合格:${manifestErrorMessage(validated.reason)}`);
   const manifest = validated.manifest;
   const isNode = manifest.node !== undefined;
   if (!isNode && bytes.length > 8 * 1024 * 1024)
