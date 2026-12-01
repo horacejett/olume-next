@@ -45,3 +45,8 @@ H5 发布沿 v0.1.130 基线加 v0.1.148 图片补丁。整版 v0.1.148 已在�
 
 
 12-01 再查原 App 重试，发送端在收到 86 个分片确认后因连接超时退出，未完成上传。由同一 Developer ID 签名 App 构建国内 macOS arm64 DMG，按 [Apple 的外层分发容器公证流程](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution) 直接提交 DMG。镜像已通过 Developer ID 签名校验，Apple 分配编号 `4eaf174c-a91b-404f-ab17-f844c34ab66f`，装订前归档 SHA-256 为 `b3bb17d8945708d6ec1006190767dc11599047b301c185c60d0574f22e1b6a46`。分片上传与回执处理通过 `.codex-audit/desktop-update-v148/notarize-distribution-dmg-20261201.sh` 接续。正式归集须有 Apple Accepted、原归档摘要匹配、DMG 票据及挂载后的 App Gatekeeper 校验。
+
+
+12-01 17:42（北京时间）完成正式 DMG。534,487,852 字节的签名归档已完整上传，Apple 对 `4eaf174c-a91b-404f-ab17-f844c34ab66f` 返回 Accepted，回执归档 SHA-256 匹配且无问题项。DMG 票据装订与验证、Developer ID 签名、镜像校验和 Gatekeeper 均通过。实际只读挂载确认 Applications 链接与 OLUME App，内层 App Gatekeeper 通过。独立热修复 ZIP 的 App 票据也完成装订和验证。
+
+最终安装包 `apps/desktop/release/artifacts/cn/0.0.53/darwin-arm64/olume-next-0.0.53-arm64.dmg` 为 534491096 字节，SHA-256 为 `baa5e917feb842b37735f71259e0b6c53f2ac081e49b4fd1372828f904a49a80`。同目录 `build-info.json` 记录源码提交、包大小和摘要。

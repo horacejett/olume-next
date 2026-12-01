@@ -12,7 +12,9 @@
 
 1. 当前交付目标为可正式发布的下一代 OLUME，包含桌面、自有云及手机 H5。沿用成熟能力和正式上游可复用实现，保留 OLUME 品牌、旧版重要功能与安全迁移路线。私有试用证据服务于正式验收。 [正式发布验收](FORMAL-RELEASE-ACCEPTANCE.md)
 2. **旧版仍服务真实用户。** 默认工作区 `OLume开发` 是旧仓，只读参照。所有命令显式指定新客户端、云服务或专项工作树。
-3. **Desktop 0.0.50**（`6d0f4c7fb744`）国内 macOS Apple 芯片 DMG 已重打。App 和 DMG 均通过签名、Apple 公证、票据装订及 Gatekeeper。DMG 公证号为 `b2391acf-f920-486f-889c-55224f25f4ab`，只读挂载复核两个旧版导入入口和四项办公 Skill。首次安装启动待验证。 [打包及产物位置](iterations/desktop-cn-package-2026-11-15.md#国内-0050-dmg-签名与公证)
+3. **Desktop 0.0.53**（`40de4a2741ce`）国内 macOS Apple 芯片 DMG 已于 2026-12-01 公证并验收。公证编号为 `4eaf174c-a91b-404f-ab17-f844c34ab66f`。 [打包及产物位置](../upstream-parity/desktop-mobile-v148-2026-11-29.md#macos-arm64-安装包)
+
+   **Desktop 0.0.50**（`6d0f4c7fb744`）国内 macOS Apple 芯片 DMG 已重打。App 和 DMG 均通过签名、Apple 公证、票据装订及 Gatekeeper。DMG 公证号为 `b2391acf-f920-486f-889c-55224f25f4ab`，只读挂载复核两个旧版导入入口和四项办公 Skill。首次安装启动待验证。 [打包及产物位置](iterations/desktop-cn-package-2026-11-15.md#国内-0050-dmg-签名与公证)
 
    历史版本 `0.0.44-arm64-r2` 修订的等比例字标与 Finder 安装布局已在 0.0.50 的实际镜像中复核。 [外观修订记录](iterations/desktop-cn-package-2026-11-15.md#0044-dmg-外观修订)
 
@@ -50,7 +52,7 @@
 
 **BOT 消息平台主动推送**。维护者确认每条连接的独立主动通知固定发给该平台已绑定用户的私聊。私聊、群聊和延迟任务回执按原入站来源投递。飞书已有主人私聊专项路径，钉钉、企微等复用现有发送适配接入统一通知，待实现与实发验收。 [已确认规则与源码](CLOUD-RELEASE-GAPS.md#已确认的主动通知投递规则)
 
-**2026-11-29 桌面 0.0.53**。核验上游正式 v0.1.148，移植三项会话改进。桌面更新中心独立查询 Agent 与 Computer Use 发布源，应用自动更新仍由 OLUME 自有发行配置控制。内置帮助、X 说明和十项预制 BOT 素材已更新。移动 H5 0.1.21 已发布，线上品牌、登录回跳及资源校验通过。国内 macOS arm64 的 0.0.53 App 已通过签名与启动烟测，12-01 App 重试上传超时，复用签名 App 生成最终 DMG，现已开始分片上传给 Apple。 [源码与验收](../upstream-parity/desktop-mobile-v148-2026-11-29.md)
+**2026-11-29 桌面 0.0.53**。核验上游正式 v0.1.148，移植三项会话改进。桌面更新中心独立查询 Agent 与 Computer Use 发布源，应用自动更新仍由 OLUME 自有发行配置控制。内置帮助、X 说明和十项预制 BOT 素材已更新。移动 H5 0.1.21 已发布，线上品牌、登录回跳及资源校验通过。国内 macOS arm64 的 0.0.53 App 已通过签名与启动烟测，12-01 国内 Apple 芯片 DMG 已通过 Developer ID 签名、公证、票据装订、Gatekeeper 和只读挂载校验。 [源码与验收](../upstream-parity/desktop-mobile-v148-2026-11-29.md)
 
 ## 2. 目录、分支、版本与证据位置
 
