@@ -39,3 +39,6 @@ H5 发布沿 v0.1.130 基线加 v0.1.148 图片补丁。整版 v0.1.148 已在�
 ## macOS arm64 安装包
 
 从 `40de4a2741ce5bf37f4137efdc027b99eb952010` 构建 0.0.53。真机隔离烟测退出码 0，数据库 schema 129 与 130 条 SQL 迁移匹配，内置版本端点核验通过。检查 198 个编译脚本及十个内置 BOT 资源目录。Developer ID 已签名且 App 深层签名核验通过，Apple 已登记 App 公证 `7929d190-2e9c-47cc-bdef-a114c783332e`。首轮等待超时。11-30 00:09（北京时间）Apple 仍返回 `In Progress`。本机在 `.codex-audit/desktop-update-v148/resume-notary.sh` 接续原编号，流程在 App 获批后核对上传 SHA、装订 App，再创建和单独公证 DMG。最终发行目录须通过票据、Gatekeeper 及只读挂载验收后才归集。
+
+
+2026-12-01 使用同一钥匙串配置复查，旧提交已从 Apple 历史中消失，按编号查询返回记录不存在或不属于当前团队。此配置仍可查询上一版已验收回执。0.0.53 的 App 深层签名校验通过，原上传包 SHA-256 为 `c6cd425ce75cba23502fdccf84b93ac05d17198f97c9a01570268241fc7558bd`。同一归档经 Apple 区域上传入口重提，新编号为 `35fa2968-1df4-4a95-8eb3-6715b328a72d`。复查时上传仍在进行，正式 DMG 路径为空。本机接续脚本 `.codex-audit/desktop-update-v148/resume-notary-20261201.sh` 等待实际上传回执和 App 的 Accepted 状态后执行票据、签名镜像及其核验流程。
