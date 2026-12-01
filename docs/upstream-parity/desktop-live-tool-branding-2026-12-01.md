@@ -8,6 +8,8 @@
 
 复核正式上游 `v0.1.153`，tag 提交 `ba930fa8703cf5881da4c99479db42bc0888a097`，发布于 2026-12-01 03:32 UTC，Apache-2.0。上游 Pi 译码仍直接生成原始运行状态，本批沿用现有事件与显示格式化，整体对齐基线仍按上次记录。 [正式发行](https://github.com/makecindy/cindy/releases/tag/v0.1.153) · [许可证](https://github.com/makecindy/cindy/blob/ba930fa8703cf5881da4c99479db42bc0888a097/LICENSE)
 
+独立云仓共查到 1,231 个文本命中，涉及 366 个跟踪文件。修正插件市场清单校验提示及自建中继的配对和 HTTP 回退文案，兼容状态码、签名及清单字段照旧。市场 46 项和中继 45 项回归、统一类型检查通过。该云源码已推送，继续按现网 0.1.45 运行。 [云提交](https://github.com/horacejett/olume-next/commit/6b3d09a061d53134461d83a3841cd20b389c311b)
+
 ## 远程会话
 
 桌面主机向已授权会话传送受管媒体时，图片仍使用去重缓存，音视频每次重新获取对象。远程流式对象被中转清理后，桌面无需等旧上传键 30 分钟到期。已有会话鉴权与路径校验继续适用。
@@ -20,4 +22,13 @@
 
 实际状态条使用旧 Pi 流事件回归，核对旧通用工具状态、具体工具与第三方名称。状态条 17 项、Pi 译码 97 项、共用摘要和名称 106 项、设备媒体及授权 188 项通过。子任务、系统卡和内置移动渲染分别有回归。桌面、共享、核心及内置移动类型检查、品牌门禁、Swift 语法检查通过。Windows 安装实机及原生手机包仍待独立验收。
 
-国内 Apple 芯片 0.0.54 构建 `23e4403d45d0` 已通过正式端点门禁、隔离启动冒烟、原生图标逐字节校验及 Developer ID 签名。预公证 DMG 的 SHA-256 为 `e4824ad358825b73d53468de22d521782afe3a07555c659626aff0cd3f56298b`。第一次公证上传连接超时，同一签名 DMG 重新提交中。正式安装包待 Apple Accepted、票据装订和 Gatekeeper 验收。
+## macOS Apple 芯片国内安装包
+
+0.0.54 构建 `23e4403d45d0` 已通过正式端点门禁、隔离启动冒烟、原生图标逐字节校验及 Developer ID 签名。SwiftPM 远端连接失败后使用本机缓存，核对 JOSESwift 3.0.0 tag 与 `Package.resolved` 的提交一致。首次公证上传连接超时，重试沿用同一签名镜像。
+
+Apple 任务 `2fcd102a-2a86-44c9-bb1b-8f0b6c08795a` 返回 Accepted。提交前的 DMG SHA-256 为 `e4824ad358825b73d53468de22d521782afe3a07555c659626aff0cd3f56298b`，与 Apple 回执一致。装订后通过 DMG 的签名、票据、Gatekeeper、完整性和只读挂载校验。挂载中的 App 通过递归签名及 Gatekeeper，热修复 ZIP 内的独立 App 也通过票据校验。产物在本机，发行源另行发布。
+
+| 本机产物目录 `apps/desktop/release/artifacts/cn/0.0.54/darwin-arm64/` | SHA-256 |
+| --- | --- |
+| `olume-next-0.0.54-arm64.dmg` | `581b8a37f313dd5ed17540b85feaa682ccf706ef32950c73a7046f5559c3d913` |
+| `olume-next-0.0.54-arm64-hotfix.zip` | `73758fbdc3a8a10601736c0e0642e2bd159277e9a97c4fffd141fb6415504fb3` |
