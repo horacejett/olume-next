@@ -4,6 +4,7 @@
 // Minimal failures are missing native protocol fields, activation or stale metrics.
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 
 describe('Agent Island native contracts', () => {
   it('renders the idle brand from main-provided display strings', () => {
@@ -17,6 +18,9 @@ describe('Agent Island native contracts', () => {
     const source = fs.readFileSync(sourceUrl, 'utf8');
 
     expect(source).toContain('Text(strings.displayAppName)');
+    expect(source).toContain(`private static let defaultAppName = "${BRAND_NAME}"`);
+    expect(source).toContain('appName ?? Self.defaultAppName');
+    expect(source).toContain('appName: defaultAppName');
     expect(source).not.toContain('Text("XD Maker")');
   });
 

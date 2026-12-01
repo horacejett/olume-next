@@ -1579,8 +1579,9 @@ describe('SubagentsBody', () => {
       entries: [
         entry({ id: 'e-1', role: 'parent', content: 'do the research' }),
         entry({
-          id: 'e-2', role: 'tool', content: 'read(/tmp/a.ts)', toolName: 'read',
-          toolCallId: 'call-1', toolPhase: 'start', toolInputJson: '{"file_path":"/tmp/a.ts"}',
+          id: 'e-2', role: 'tool', content: 'cindy_mcp_call_tool(/tmp/cindy.ts)',
+          toolName: 'cindy_mcp_call_tool', toolCallId: 'call-1', toolPhase: 'start',
+          toolInputJson: '{"file_path":"/tmp/cindy.ts"}',
         }),
         entry({
           id: 'e-3', role: 'tool', content: 'file body', toolCallId: 'call-1',
@@ -1610,7 +1611,7 @@ describe('SubagentsBody', () => {
     )].map((node) => node.textContent);
     expect(stream).toEqual([
       'do the research',
-      'read(/tmp/a.ts)',
+      'olume_mcp_call_tool(/tmp/cindy.ts)',
       'here is the answer',
       'also check b',
     ]);
@@ -1623,7 +1624,7 @@ describe('SubagentsBody', () => {
       .toBe('done');
     // The tool result lives behind the fold, not in the reading flow.
     expect(screen.queryByText('file body')).toBeNull();
-    fireEvent.click(screen.getByText('read(/tmp/a.ts)'));
+    fireEvent.click(screen.getByText('olume_mcp_call_tool(/tmp/cindy.ts)'));
     expect(await screen.findByText('file body')).toBeTruthy();
 
     // Runtime noise stays out of the conversation and lands under technical

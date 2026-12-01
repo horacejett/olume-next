@@ -517,7 +517,7 @@ function GenerateForm({ generating, onSubmit, onCancel }: GenerateFormProps) {
           type="text"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="cindy"
+          placeholder="olume"
           disabled={generating}
           className="h-8 rounded-md border bg-transparent px-2 text-12 outline-none"
           style={{

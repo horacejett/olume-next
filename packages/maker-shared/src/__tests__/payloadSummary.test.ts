@@ -100,6 +100,10 @@ describe('payloadSummary', () => {
       command: 'pnpm --filter mobile test -- --runInBand --very-long-argument',
     })).toBe('Bash(pnpm --filter mobile test -- --runInBand --very-long-argu...)');
     expect(formatPayloadToolUseSummary('UnknownTool', { value: 'x' })).toBe('UnknownTool()');
+    expect(formatPayloadToolUseSummary('cindy_mcp_call_tool', null)).toBe('olume_mcp_call_tool()');
+    expect(formatPayloadToolUseSummary('mcp:cindy_docs:render_pdf', {})).toBe('mcp:olume_docs:render_pdf()');
+    expect(formatPayloadToolUseSummary('mcp:cindylab:list_files', {})).toBe('mcp:cindylab:list_files()');
+    expect(formatPayloadToolUseSummary('Read', { file_path: '/repo/cindy.md' })).toBe('Read(/repo/cindy.md)');
 
     expect(buildPayloadToolDiff('Edit', {
       file_path: '/repo/app.ts',

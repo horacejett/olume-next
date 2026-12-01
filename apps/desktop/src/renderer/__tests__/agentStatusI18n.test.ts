@@ -13,7 +13,7 @@ afterEach(async () => {
 });
 
 describe('localizeAgentStatus', () => {
-  it('localizes Cindy-owned static status labels', () => {
+  it('localizes static status labels', () => {
     expect(localizeAgentStatus('Thinking...', i18n.t)).toBe('正在思考…');
     expect(localizeAgentStatus('Editing files...', i18n.t)).toBe('正在编辑文件…');
     expect(localizeAgentStatus('Working', i18n.t)).toBe('正在工作…');
@@ -22,14 +22,19 @@ describe('localizeAgentStatus', () => {
     expect(localizeAgentStatus('Done', i18n.t)).toBe('已完成');
   });
 
-  it('keeps the command or tool name while localizing the running suffix', () => {
-    expect(localizeAgentStatus('powershell running...', i18n.t)).toBe('powershell 运行中…');
-    expect(localizeAgentStatus('mcp__cindy__tool running…', i18n.t)).toBe(
-      'mcp__cindy__tool 运行中…',
-    );
+  it.each([
+    ['powershell running...', 'powershell 运行中…'],
+    ['Running third_party...', 'third_party 运行中…'],
+    ['mcp__cindy__tool running…', 'mcp__olume__tool 运行中…'],
+    ['Running mcp:cindy_scheduler:list_tools…', 'mcp:olume_scheduler:list_tools 运行中…'],
+    ['Running cindy_mcp_call_tool…', '运行中…'],
+    ['cindy_mcp_list_tools running...', '运行中…'],
+    ['Running olume_mcp_call_tool…', '运行中…'],
+  ])('localizes running status %s', (status, expected) => {
+    expect(localizeAgentStatus(status, i18n.t)).toBe(expected);
   });
 
-  it('localizes Cindy-owned turn-start phrases without changing the user name', () => {
+  it('localizes turn-start phrases without changing the user name', () => {
     expect(localizeAgentStatus('Just Wait ...', i18n.t)).toBe('请稍候…');
     expect(localizeAgentStatus('Nice day, Alice!', i18n.t)).toBe('正在处理，Alice');
     expect(localizeAgentStatus('Working on it, Alice', i18n.t)).toBe('正在处理，Alice');

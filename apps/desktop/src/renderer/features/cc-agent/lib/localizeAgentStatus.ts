@@ -2,6 +2,7 @@ import { isCompactingWorkingStatus, publicToolPhase, publicToolResultPhase, WORK
 import type { TFunction } from 'i18next';
 import type { ChatMessage as Message } from '@/lib/makerChatStore';
 import { isSubagentParentToolUseId } from '@cindy/maker-shared/message-render';
+import { toolNameForDisplay } from '@cindy/maker-shared/tool-use-descriptor';
 
 const STATUS_KEYS = new Map<string, string>([
   ['thinking', 'ccAgent.agentStatus.thinking'],
@@ -101,9 +102,8 @@ export function localizePlainAgentStatus(
 }
 
 /**
- * Localizes Cindy-owned Agent status chrome while preserving vendor/tool names
- * and arbitrary status text verbatim. Raw terminal stdout/stderr never passes
- * through this helper.
+ * Localizes Agent status and formats first-party tool names. Vendor names,
+ * arbitrary status text and terminal output retain their existing handling.
  */
 export function localizeAgentStatus(status: string, t: TFunction): string {
   const staticKey = STATUS_KEYS.get(normalizeStaticStatus(status));
@@ -122,9 +122,14 @@ export function localizeAgentStatus(status: string, t: TFunction): string {
     }
   }
 
-  const runningTool = trimmedStatus.match(/^(.+?) running(?:\.{3}|…)$/i);
+  const runningTool = trimmedStatus.match(/^Running (\S+?)(?:\.{3}|…)$/i)
+    ?? trimmedStatus.match(/^(.+?) running(?:\.{3}|…)$/i);
   if (runningTool) {
-    return t('ccAgent.agentStatus.runningTool', { tool: runningTool[1] });
+    const tool = toolNameForDisplay(runningTool[1]!);
+    if (tool === 'olume_mcp_call_tool' || tool === 'olume_mcp_list_tools') {
+      return t('ccAgent.agentStatus.running');
+    }
+    return t('ccAgent.agentStatus.runningTool', { tool });
   }
 
   return status;

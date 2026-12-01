@@ -319,6 +319,7 @@ import {
   type AgentTaskCardModel,
   type AgentTaskStatus,
 } from '@cindy/maker-shared/agent-task';
+import { toolNameForDisplay } from '@cindy/maker-shared/tool-use-descriptor';
 import {
   buildMessageActionBarPresentation,
   formatToolRowText,
@@ -4563,7 +4564,7 @@ function ProjectedToolInputButton({
       if (requestSeqRef.current !== requestSeq) return;
       setStatus('idle');
       actions.onOpenPayload?.(buildTextPayload(
-        t('message.renderer.toolInputTitle', { label: detail.toolName }),
+        t('message.renderer.toolInputTitle', { label: toolNameForDisplay(detail.toolName) }),
         detail.body,
       ));
     }).catch(() => {
@@ -5059,7 +5060,10 @@ const WorkLineRow = memo(function WorkLineRow({
   const { i18n } = useTranslation();
   const styles = useThemedStyles(makeStyles);
   const label = useMemo(
-    () => (line.kind === 'tool' ? formatToolRowText(line.descriptor, mobileToolRowWording).label || line.toolName : line.text),
+    () => {
+      if (line.kind !== 'tool') return line.text;
+      return formatToolRowText(line.descriptor, mobileToolRowWording).label || toolNameForDisplay(line.toolName);
+    },
     [i18n.language, line],
   );
   return (

@@ -18,6 +18,7 @@ import { nativeToolMediaFields } from '@cindy/maker-shared/tool-process-media';
 
 import { randomUUID } from 'node:crypto';
 import { parseMessageToolUse } from '@cindy/maker-shared/message-normalize';
+import { toolNameForDisplay } from '@cindy/maker-shared/tool-use-descriptor';
 import type { StartSessionOptions } from '../base-agent.js';
 import type { Logger } from '../../interfaces/logger.js';
 import { PI_SUBAGENT_TOOL_NAME, subagentSpawnResultIndicatesRunning } from '@cindy/maker-shared/agent-task';
@@ -839,16 +840,14 @@ export function translatePiEvent(
       const toolName = String(event.toolName ?? 'tool');
       const toolArgs = (event.args as Record<string, unknown>) ?? {};
       if (toolUseId) ctx.toolNamesByCallId.set(toolUseId, toolName);
+      const toolUse = parseMessageToolUse({
+        role: 'tool_use',
+        content: { toolName, input: toolArgs },
+        toolUseId,
+      });
       queue.push({
         type: 'tool_use',
-        data: {
-          toolUseId,
-          ...parseMessageToolUse({
-            role: 'tool_use',
-            content: { toolName, input: toolArgs },
-            toolUseId,
-          }),
-        },
+        data: { toolUseId, ...toolUse },
         source: 'pi',
       });
       if (toolName === PI_SUBAGENT_TOOL_NAME && toolUseId && (toolArgs.action === undefined || toolArgs.action === 'run')) {
@@ -890,7 +889,7 @@ export function translatePiEvent(
         ctx.subagentToolCalls.set(toolUseId, update);
         queue.push({ type: 'agent_task_update', data: update, source: 'pi' });
       }
-      pushStatus(queue, ctx, `Running ${toolName}…`, true);
+      pushStatus(queue, ctx, `Running ${toolNameForDisplay(toolUse.toolName)}…`, true);
       return;
     }
 

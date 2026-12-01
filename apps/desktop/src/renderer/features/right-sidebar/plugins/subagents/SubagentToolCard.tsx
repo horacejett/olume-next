@@ -20,6 +20,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, LoaderCircle, Wrench } from 'lucide-react';
+import { toolNameForDisplay } from '@cindy/maker-shared/tool-use-descriptor';
 
 import { Collapse } from '@/components/ui/collapse';
 import { Spinner } from '@/components/ui/spinner';
@@ -61,7 +62,12 @@ export function SubagentToolCard({
 }: SubagentToolCardProps) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
-  const label = summary.trim() || toolName || t('rightSidebar.subagents.tool.fallbackName');
+  const trimmedSummary = summary.trim();
+  const displayName = toolName ? toolNameForDisplay(toolName) : '';
+  let label = trimmedSummary || displayName || t('rightSidebar.subagents.tool.fallbackName');
+  if (toolName && (trimmedSummary === toolName || trimmedSummary.startsWith(`${toolName}(`))) {
+    label = displayName + trimmedSummary.slice(toolName.length);
+  }
   const hasBody = Boolean(inputJson) || Boolean(result?.trim());
   return (
     <div className="flex w-full justify-start">

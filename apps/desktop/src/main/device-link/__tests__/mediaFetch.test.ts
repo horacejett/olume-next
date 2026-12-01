@@ -9,8 +9,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const imageResolve = vi.hoisted(() => vi.fn());
 const videoResolve = vi.hoisted(() => vi.fn());
+const blobResolve = vi.hoisted(() => vi.fn());
 vi.mock('../../imageCacheStore.js', () => ({ resolveSafe: imageResolve }));
 vi.mock('../../videoCacheStore.js', () => ({ resolveSafe: videoResolve }));
+vi.mock('../../cindy-media/blobStore.js', () => ({ resolveSafe: blobResolve }));
 
 const uploadLocalFile = vi.hoisted(() => vi.fn());
 vi.mock('../mediaTransfer.js', () => ({
@@ -499,6 +501,30 @@ describe('fetchLocalMediaToOss — 图片上传去重', () => {
     expect(uploadLocalFile).toHaveBeenCalledTimes(2);
     expect(__testing.uploadCache.size).toBe(0);
     expect(statMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['mp3', 'audio/mpeg'],
+    ['mp4', 'video/mp4'],
+  ])('uploads a fresh object when reopening managed %s', async (ext, mimeType) => {
+    const url = `cindy-media://blobs/${'a'.repeat(64)}.${ext}`;
+    blobResolve.mockReturnValue({ absPath: `/blobs/source.${ext}`, mimeType });
+    nextUploadKey('first-key');
+    await expect(fetchLocalMediaToOss({ url })).resolves.toMatchObject({ ossKey: 'first-key', mimeType });
+    nextUploadKey('fresh-key');
+    await expect(fetchLocalMediaToOss({ url })).resolves.toMatchObject({ ossKey: 'fresh-key', mimeType });
+    expect(uploadLocalFile).toHaveBeenCalledTimes(2);
+    expect(__testing.uploadCache.size).toBe(0);
+  });
+
+  it('reuses the uploaded object for a managed image', async () => {
+    const url = `cindy-media://blobs/${'a'.repeat(64)}.png`;
+    blobResolve.mockReturnValue({ absPath: '/blobs/source.png', mimeType: 'image/png' });
+    nextUploadKey('image-key');
+    await fetchLocalMediaToOss({ url });
+    nextUploadKey('unused-key');
+    await expect(fetchLocalMediaToOss({ url })).resolves.toMatchObject({ ossKey: 'image-key' });
+    expect(uploadLocalFile).toHaveBeenCalledTimes(1);
   });
 
   it('超出条目上限 FIFO 淘汰最旧', async () => {

@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import ts from 'typescript';
 import { afterEach, expect, it, vi } from 'vitest';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
+import { localizeAgentStatus } from '@/features/cc-agent/lib/localizeAgentStatus';
 import {
   RunningTokenRatePopover,
   useRunningTokenRateHistory,
@@ -47,7 +48,7 @@ const deps = {
   useTranslation: () => ({ t: (key: string) => key }),
   useReducedMotion: () => true,
   useAnimatedNumber: (value: number) => value,
-  localizeAgentStatus: (status: string) => status,
+  localizeAgentStatus,
   cn: (...classes: unknown[]) => classes.filter(Boolean).join(' '),
   Check: Icon,
   Activity: Icon,
@@ -82,6 +83,21 @@ const RunningStatusBar = new Function(
 
 afterEach(cleanup);
 
+it('renders a localized runtime status in the composer for legacy Pi gateway calls', () => {
+  const { container } = render(<RunningStatusBar
+    visible
+    status="Running cindy_mcp_call_tool…"
+    startedAt={1}
+    tokenUsage={1000}
+    outputTokens={0}
+    generationDurationMs={0}
+  />);
+
+  expect(screen.getByText('ccAgent.agentStatus.running')).toBeTruthy();
+  expect(container.textContent).not.toMatch(/cindy/i);
+});
+
+
 it.each([false, true])('reconnect hides stale speed and pinned history, then waits for fresh samples (pinned=%s)', (pinned) => {
   const props = {
     visible: true, status: 'Generating...', startedAt: 1, tokenUsage: 1000,
@@ -99,7 +115,7 @@ it.each([false, true])('reconnect hides stale speed and pinned history, then wai
 
   rerender(<RunningStatusBar {...measured} reconnectStatus="Reconnecting 1/5" />);
   expect(screen.getByText('Reconnecting 1/5')).toBeTruthy();
-  expect(screen.queryByText('Generating...')).toBeNull();
+  expect(screen.queryByText('ccAgent.agentStatus.generating')).toBeNull();
   expect(trigger()).toBeNull();
   expect(container.querySelector('[data-running-status-meta]')?.textContent).not.toContain('token');
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -110,7 +126,7 @@ it.each([false, true])('reconnect hides stale speed and pinned history, then wai
 
   // Recovery must not redisplay the pre-interruption 46.5 tok/s.
   rerender(<RunningStatusBar {...measured} />);
-  expect(screen.getByText('Generating...')).toBeTruthy();
+  expect(screen.getByText('ccAgent.agentStatus.generating')).toBeTruthy();
   expect(trigger()).not.toBeNull();
   expect(trigger()?.textContent).not.toContain('chat.runningStatus.waitingSample');
   expect(trigger()?.textContent).not.toContain('chat.runningStatus.tokenRate');

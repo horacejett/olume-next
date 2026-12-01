@@ -38,6 +38,7 @@ import sliderCss from '@/components/ui/slider.css?inline';
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { toolNameForDisplay } from '@cindy/maker-shared/tool-use-descriptor';
 import { Check, ChevronDown, Copy, FolderOpen, Ghost, Loader2 } from 'lucide-react';
 
 import { ImageLightbox } from './ImageLightbox';
@@ -1003,7 +1004,7 @@ export function GhostToolCard({
               className="mb-1 inline-block rounded px-1.5 py-px font-mono text-10"
               style={{ backgroundColor: 'var(--surface-chip)', color: 'var(--text-secondary)' }}
             >
-              {toolName}
+              {toolNameForDisplay(toolName)}
             </div>
           ) : null}
           <div

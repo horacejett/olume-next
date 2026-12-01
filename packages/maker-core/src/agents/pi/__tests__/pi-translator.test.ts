@@ -59,6 +59,10 @@ describe('pi translator', () => {
     expect(events.find(e => e.type === 'tool_result_full')?.data).toMatchObject({
       toolUseId: 'card-1', fullText,
     });
+    expect(events.find(e => e.type === 'status')?.data).toMatchObject({
+      status: 'Running mcp:olume:ghost_call…',
+      isRunning: true,
+    });
     disposePiTranslateContext(ctx);
   });
   it('marks only the Cindy subagent tool as a durable lifecycle', () => {

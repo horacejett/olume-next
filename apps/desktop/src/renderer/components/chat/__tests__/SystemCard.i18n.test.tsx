@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { i18n, SUPPORTED_LOCALES } from '@/i18n';
 import { SystemCard } from '../SystemCard';
@@ -38,6 +38,24 @@ it('says why the task moved when the user switched accounts to use quota first',
 });
 
 describe('command card localization boundaries', () => {
+  it('uses OLUME names for built-in tools in the context breakdown', async () => {
+    render(<SystemCard cardType="context" data={{ usage: {
+      categories: [], totalTokens: 20, maxTokens: 100, rawMaxTokens: 100, percentage: 20,
+      model: 'local-model', mcpTools: [
+        { serverName: 'cindy_scheduler', name: 'list_jobs', tokens: 10 },
+        { serverName: 'cindy_third_party', name: 'lookup', tokens: 10 },
+      ],
+    } }} />);
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('chat.systemCard.context.expand') }));
+    fireEvent.click(await screen.findByRole('button', {
+      name: (label) => label.includes(i18n.t('chat.systemCard.context.mcpTools')),
+    }));
+
+    expect(screen.getByText('olume_scheduler/list_jobs')).toBeTruthy();
+    expect(screen.queryByText('cindy_scheduler/list_jobs')).toBeNull();
+    expect(screen.getByText('cindy_third_party/lookup')).toBeTruthy();
+  });
+
   it.each(SUPPORTED_LOCALES)('localizes card labels while preserving command data: %s', async (locale) => {
     await i18n.changeLanguage(locale);
     const workingDir = 'D:\\work\\原始目录';

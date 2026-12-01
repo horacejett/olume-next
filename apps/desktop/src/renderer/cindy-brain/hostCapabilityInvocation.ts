@@ -1,10 +1,11 @@
 /**
  * Read-only display of Host capability directives in historical user messages.
  * The retired composer no longer generates these directives. Keep the exact
- * persisted template so old messages render their original invocation details;
- * anything that does not match the complete suffix remains ordinary user text.
+ * persisted template for recognition and format the product names for display.
+ * Anything that does not match the complete suffix remains ordinary user text.
  */
 
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import type { GhostDirectiveSegment } from './ghostCommand';
 
 export interface HostCapabilitySelection {
@@ -20,27 +21,34 @@ export interface HostCapabilityDirectiveDisplay extends HostCapabilitySelection 
 }
 
 
-/** Reconstruct the historical suffix for parsing and invocation details only. */
-export function hostCapabilityDirectiveSegments(
-  selection: HostCapabilitySelection & { route?: string },
+function hostCapabilityDirectiveSegments(
+  selection: HostCapabilitySelection & { route: string },
+  appName: string,
 ): GhostDirectiveSegment[] {
-  const route = selection.route ?? selection.capability;
   return [
-    { text: '[Cindy Host 能力] 用户显式选择了「', injected: false },
+    { text: `[${appName} Host 能力] 用户显式选择了「`, injected: false },
     { text: selection.name, injected: true },
     { text: '」(capability: ', injected: false },
     { text: selection.capability, injected: true },
     { text: ', plugin id: ', injected: false },
     { text: selection.ghostId, injected: true },
     { text: ', route: ', injected: false },
-    { text: route, injected: true },
+    { text: selection.route, injected: true },
     {
       text:
-        ')。必须使用 Cindy Host 的上述 route 完成本请求；这是 Host 能力，不是普通插件命令，' +
+        `)。必须使用 ${appName} Host 的上述 route 完成本请求；这是 Host 能力，不是普通插件命令，` +
         '不要通过 ghost_call 调用。',
       injected: false,
     },
   ];
+}
+
+export function hostCapabilityDirectiveDisplaySegments(
+  directive: HostCapabilityDirectiveDisplay,
+): GhostDirectiveSegment[] {
+  // Only the retired first-party route gets a display alias. The stored route is unchanged.
+  const route = directive.route === 'cindy_ios_simulator' ? 'olume_ios_simulator' : directive.route;
+  return hostCapabilityDirectiveSegments({ ...directive, route }, BRAND_NAME);
 }
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -52,7 +60,7 @@ const P4 = '\u0004';
 
 const HOST_CAPABILITY_DIRECTIVE_RE = new RegExp(
   `\\n\\n(${escapeRegExp(
-    hostCapabilityDirectiveSegments({ capability: P1, name: P2, ghostId: P3, route: P4 })
+    hostCapabilityDirectiveSegments({ capability: P1, name: P2, ghostId: P3, route: P4 }, 'Cindy')
       .map((segment) => segment.text)
       .join(''),
   )

@@ -25,7 +25,7 @@ import {
   mentionDirectiveSegments,
   type GhostDirectiveDisplay,
 } from '@/cindy-brain/ghostCommand';
-import type { HostCapabilityDirectiveDisplay } from '@/cindy-brain/hostCapabilityInvocation';
+import { splitHostCapabilityDirective } from '@/cindy-brain/hostCapabilityInvocation';
 import type { InstalledGhost } from '../../shared/ghost';
 import { collectGhostCallsByUserTurn } from '@/components/chat/MessageStream';
 import type { ChatMessage } from '@/lib/makerChatStore';
@@ -53,15 +53,6 @@ const mentionDirective: GhostDirectiveDisplay = {
   kind: 'mention',
   ghosts: [{ name: 'XD Feishu', ghostId: 'xd-feishu' }],
   raw: '[插件提示] 消息提及了插件 XD Feishu(id: xd-feishu)',
-};
-
-const hostCapabilityDirective: HostCapabilityDirectiveDisplay = {
-  kind: 'host-capability',
-  capability: 'ios-simulator',
-  route: 'cindy_ios_simulator',
-  name: 'iOS 模拟器',
-  ghostId: 'ios-simulator',
-  raw: '[Cindy Host 能力] iOS 模拟器',
 };
 
 /** 模拟 prefers-reduced-motion 匹配结果(jsdom 默认无 matchMedia)。 */
@@ -670,7 +661,14 @@ describe('GhostSummonCard(chip 形态)', () => {
   });
 
   it('renders Host capability selection as the same annotation without claiming ghost_call', () => {
-    const { container } = render(<GhostSummonCard directive={hostCapabilityDirective} running />);
+    const persistedDirective =
+      '[Cindy Host 能力] 用户显式选择了「iOS 模拟器」(capability: ios-simulator, ' +
+      'plugin id: ios-simulator, route: cindy_ios_simulator)。必须使用 Cindy Host 的上述 route 完成本请求；' +
+      '这是 Host 能力，不是普通插件命令，不要通过 ghost_call 调用。';
+    const historical = splitHostCapabilityDirective(`打开模拟器\n\n${persistedDirective}`);
+    expect(historical?.body).toBe('打开模拟器');
+    expect(historical?.directive).toMatchObject({ raw: persistedDirective, route: 'cindy_ios_simulator' });
+    const { container } = render(<GhostSummonCard directive={historical!.directive} running />);
     expect(screen.getByText('iOS 模拟器')).toBeTruthy();
     expect(screen.getByText('已选择')).toBeTruthy();
     expect(screen.queryByText('调用中…')).toBeNull();
@@ -679,7 +677,9 @@ describe('GhostSummonCard(chip 形态)', () => {
 
     fireEvent.click(screen.getByRole('button', { expanded: false }));
     expect(screen.getByText('发送给 Agent 的 OLUME 能力路由')).toBeTruthy();
-    expect(screen.getByText('cindy_ios_simulator')).toBeTruthy();
+    expect(screen.getByText(/\[OLUME Host 能力\]/)).toBeTruthy();
+    expect(screen.getByText('olume_ios_simulator')).toBeTruthy();
+    expect(container.textContent).not.toMatch(/cindy/i);
     expect(screen.getByText(/不要通过 ghost_call 调用/)).toBeTruthy();
   });
 

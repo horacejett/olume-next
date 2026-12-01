@@ -1,4 +1,4 @@
-import { piEditReplacements } from './toolUseDescriptor.js';
+import { piEditReplacements, toolNameForDisplay } from './toolUseDescriptor.js';
 import { presentationText, type PresentationLocalizer } from './presentationLocalization.js';
 
 export type PayloadKind = 'text' | 'diff' | 'media' | 'mermaid' | 'file';
@@ -211,8 +211,9 @@ export function buildDiffPayload<Diff extends PayloadToolDiffLike>(
 }
 
 export function formatPayloadToolUseSummary(toolName: string, input: unknown): string {
+  const displayName = toolNameForDisplay(toolName);
   const inp = readPayloadRecord(input);
-  if (!inp) return `${toolName}()`;
+  if (!inp) return `${displayName}()`;
   const keyParamMap: Record<string, string[]> = {
     Read: ['file_path', 'path'],
     Edit: ['file_path'],
@@ -230,15 +231,15 @@ export function formatPayloadToolUseSummary(toolName: string, input: unknown): s
     find: ['pattern'],
   };
   const keys = keyParamMap[toolName];
-  if (!keys) return `${toolName}()`;
+  if (!keys) return `${displayName}()`;
   for (const key of keys) {
     const value = inp[key];
     if (value == null || value === '') continue;
     const raw = String(value);
     const display = raw.length > 60 ? `${raw.slice(0, 57)}...` : raw;
-    return `${toolName}(${display})`;
+    return `${displayName}(${display})`;
   }
-  return `${toolName}()`;
+  return `${displayName}()`;
 }
 
 export function buildPayloadToolDiff(toolName: string, input: unknown): PayloadToolDiffLike | undefined {

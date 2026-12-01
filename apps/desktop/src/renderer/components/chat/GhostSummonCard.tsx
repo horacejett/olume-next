@@ -44,7 +44,7 @@ import {
   type GhostDirectiveSegment,
 } from '@/cindy-brain/ghostCommand';
 import {
-  hostCapabilityDirectiveSegments,
+  hostCapabilityDirectiveDisplaySegments,
   type HostCapabilityDirectiveDisplay,
 } from '@/cindy-brain/hostCapabilityInvocation';
 import { useInstalledGhosts } from '@/cindy-brain/useInstalledGhosts';
@@ -428,13 +428,12 @@ export function GhostSummonCard({
   const cardNames = cardGhosts.map((g) => g.name).join(t('chat.ghostSummon.listSeparator'));
   // $指令 徽章:单意识且声明了指令词才有(软提示兑现的意识可能没有 command)。
   const badgeCommand = cardGhosts.length === 1 ? cardGhosts[0].command : undefined;
-  // 展开区正文:与实际发送字节同源(commandDirectiveSegments /
-  // mentionDirectiveSegments 是各自模板的单一事实源);semantic 没有追加段,
-  // 展开区改为如实说明(segments = null)。
+  // 展开区沿用指令与提及模板。历史 Host 能力仅在展示时使用当前品牌，
+  // semantic 没有追加段，由展开区直接说明。
   const segments = isCommand
     ? commandDirectiveSegments(directive)
     : isHostCapability
-      ? hostCapabilityDirectiveSegments(directive)
+      ? hostCapabilityDirectiveDisplaySegments(directive)
       : directive.kind === 'mention'
         ? mentionDirectiveSegments(directive.ghosts)
         : null;

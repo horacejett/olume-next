@@ -1451,11 +1451,13 @@ struct AgentIslandStrings: Codable, Equatable {
   var markRead: String? = nil
   var archive: String? = nil
 
+  private static let defaultAppName = "OLUME"
+
   // Older main-process payloads do not contain appName; keep their idle view brand-current.
-  var displayAppName: String { appName ?? "Cindy" }
+  var displayAppName: String { appName ?? Self.defaultAppName }
 
   static let fallback = AgentIslandStrings(
-    appName: "Cindy",
+    appName: defaultAppName,
     newConversationTitle: "New Session",
     newConversationHint: "Start a new session",
     muteSound: "Mute Agent Island",

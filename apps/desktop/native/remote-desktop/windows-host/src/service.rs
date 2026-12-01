@@ -97,11 +97,9 @@ pub fn install_staged(installation: &Installation) -> Staged<()> {
 fn install_registered(installation: &Installation, staged: std::path::PathBuf) -> Staged<()> {
     let manager = manager(SC_MANAGER_CREATE_SERVICE | SC_MANAGER_CONNECT).stage(Step::ScmOpen)?;
     let name = wide(&installation.service());
-    // Service display names are also unique in the SCM namespace. Include the
-    // installation id so Cindy and CindyDev (or two side-by-side installs)
-    // cannot reject each other's registration with
-    // ERROR_DUPLICATE_SERVICE_NAME.
-    let display_name = wide(&format!("Cindy Remote Desktop ({})", installation.id));
+    // Service display names must be unique in the SCM namespace. Include the
+    // installation id so side-by-side installs can register independently.
+    let display_name = wide(&format!("OLUME Remote Desktop ({})", installation.id));
     let command = wide(&format!("\"{}\" --service", staged.display()));
     let raw = unsafe {
         CreateServiceW(
@@ -126,7 +124,7 @@ fn install_registered(installation: &Installation, staged: std::path::PathBuf) -
             return Err(Failure::new(Step::ServiceCreate, code as i32));
         }
         // An existing registration may still point at an older staged copy, so
-        // update its command line before starting it.
+        // update its command line and display name before starting it.
         let existing = service(
             &manager,
             &installation.service(),

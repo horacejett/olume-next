@@ -16,12 +16,12 @@
  * 不能只信控制端意图,两条路径都必须在服务端重新校验边界。
  *
  * 上传去重(仅图片):控制端(手机缩略图 / 桌面查看)可能在短时间窗内对同一 url 反复
- * 取件,而每次取件都是一次真实 OSS 上传。对 xdt-image:// 按 url 缓存上次上传的 ossKey,
+ * 取件,而每次取件都是一次真实 OSS 上传。对 xdt-image:// 与媒体总仓图片按 url 缓存上次上传的 ossKey,
  * 源文件 mtime/size 未变且未过 TTL 时直接复用不重传。对象可能已被消费方「用后删」——
  * 消费方拿到悬空 key 下载 404 后带 skipCache 重取即可自愈(手机端 Image onError →
  * forceRefresh;桌面控制端 remoteMediaProtocol 下载失败带 skipCache 重试),故 TTL
  * 保守取 30min,只收敛短时间窗内的重复上传,不追求跨天复用。视频/音频**不**缓存:
- * 其对象被查看器关闭即删,而播放器侧没有自动 skipCache 重试路径,悬空 key 会卡住播放。
+ * 播放器可清理其对象,且没有自动 skipCache 重试路径,悬空 key 会卡住播放。
  */
 import path from 'node:path';
 import { open, realpath, stat } from 'node:fs/promises';
@@ -59,7 +59,7 @@ interface UploadCacheEntry {
   uploadedAt: number;
 }
 
-/** url → 上次上传结果(仅 xdt-image:// 与 cindy-media://,见 cacheable 判定)。 */
+/** url → 上次上传结果(见 cacheable 判定)。 */
 const uploadCache = new Map<string, UploadCacheEntry>();
 
 export interface MediaFetchResult {
@@ -512,11 +512,12 @@ export async function fetchLocalMediaToOss(arg: unknown): Promise<MediaFetchResu
     // 缩不动(输入超限/产物超限/超时/失败)→ 继续走下面的原图上传路径。
   }
 
-  // cindy-media 地址=内容指纹,永不变更,是最理想的上传去重键。
-  const cacheable = url.startsWith('xdt-image://') || url.startsWith('cindy-media://');
-  const versioned = !cacheable && !/^(audio|video)\//.test(
-    mimeType ?? mimeOf((uploadExtHint ?? path.extname(absPath)).replace(/^\./, '').toLowerCase()),
-  );
+  const resolvedMimeType =
+    mimeType ?? mimeOf((uploadExtHint ?? path.extname(absPath)).replace(/^\./, '').toLowerCase());
+  const streamable = /^(audio|video)\//.test(resolvedMimeType);
+  // 播放器可能已清理中转对象，音视频每次取件都重新上传。
+  const cacheable = !streamable && (url.startsWith('xdt-image://') || url.startsWith('cindy-media://'));
+  const versioned = !cacheable && !streamable;
   const st = cacheable || versioned ? await stat(absPath) : null;
   if (cacheable && st) {
     if (!skipCache) {

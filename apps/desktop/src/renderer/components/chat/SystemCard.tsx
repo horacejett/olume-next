@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import { toolNameForDisplay } from '@cindy/maker-shared/tool-use-descriptor';
 
 import {
   hasInterruptionContext,
@@ -273,10 +274,12 @@ function ContextCard({ data }: { data?: Record<string, unknown> }) {
       count: String(mcpTools.length),
       content: (
         <ContextDetailSection
-          rows={mcpTools.map((tool) => [
-            `${tool.serverName}/${tool.name}${tool.isLoaded === false ? ` ${t('chat.systemCard.context.deferred')}` : ''}`,
-            tool.tokens,
-          ])}
+          rows={mcpTools.map((tool) => {
+            const server = toolNameForDisplay(`mcp:${tool.serverName}`).slice(4);
+            const name = toolNameForDisplay(String(tool.name));
+            const deferred = tool.isLoaded === false ? ` ${t('chat.systemCard.context.deferred')}` : '';
+            return [`${server}/${name}${deferred}`, tool.tokens];
+          })}
           showZeroRows
         />
       ),

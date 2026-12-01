@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 0.0.71 · 工具运行状态与远程会话（2026-12-01）
+
+- Desktop 0.0.54 修正输入框实时工具状态、执行详情、系统工具用量和历史能力调用中的 OLUME 显示，补齐 SSH 对话框、原生悬浮窗和 Windows 安装提示。旧工具调用和会话仍可接续。
+- 桌面远程媒体传输只复用图片缓存，受管音视频重新请求时重新上传。 [验收记录](docs/upstream-parity/desktop-live-tool-branding-2026-12-01.md)
+
 ## 0.0.70 · 更新中心与会话维护（2026-11-29）
 
 - Desktop 0.0.53 的 Claude Code、Codex、Pi 和 Computer Use 独立查询各自发布源。修复 Computer Use 标签重复请求，并分开显示厂商发布信息和 OLUME 托管更新。应用自动更新仍待配置自有发行源。
