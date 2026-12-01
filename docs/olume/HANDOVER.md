@@ -6,7 +6,7 @@
 
 ## 1. 接手先看这几件事
 
-**2026-12-01 桌面与移动会话复验**。Desktop 0.0.54 修正 Pi 实时状态直接展示内部工具名、工具详情、系统反馈和原生安装提示，单独核对历史事件和升级保留的图形偏好。远程受管音视频重取绕过桌面旧上传键缓存。安装包结果和独立移动 H5 的会话媒体进度在专项中持续更新。 [本轮记录](../upstream-parity/desktop-live-tool-branding-2026-12-01.md)
+**2026-12-01 桌面与移动会话复验**。Desktop 0.0.54 修正 Pi 实时状态直接展示内部工具名、工具详情、系统反馈和原生安装提示，单独核对历史事件和升级保留的图形偏好。远程受管音视频重取绕过桌面旧上传键缓存。国内 Apple 芯片包已签名并通过隔离启动，正在提交公证。国内 H5 0.1.22 已发布到 `m.olume.cn`，已授权会话中的受管音频、上传图片及生成图通过浏览器回归。公网端点、资源和回退基线已核验。iPhone 实际会话、旧路径音频、视频与共享会话媒体待补齐或复验。 [本轮记录](../upstream-parity/desktop-live-tool-branding-2026-12-01.md)
 
 此前私有 macOS arm64 ZIP 经 SSH 隔离入口完成登录和工作台启动，同账号 H5 在浏览器见到该 Mac 在线。H5 纯文字发送已有合成闭环，实际手机、审批、文件和完整远控仍待验收。云 0.1.37 与 H5 0.1.14 的部署作为本轮升级基线。 [云37部署](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud37-native-account-rollout-2026-11-16.md) · [私有试用执行单](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud35-alicloud-private-pilot-2026-11-15.md)
 

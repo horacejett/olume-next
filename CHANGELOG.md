@@ -4,6 +4,7 @@
 
 - Desktop 0.0.54 修正输入框实时工具状态、执行详情、系统工具用量和历史能力调用中的 OLUME 显示，补齐 SSH 对话框、原生悬浮窗和 Windows 安装提示。旧工具调用和会话仍可接续。
 - 桌面远程媒体传输只复用图片缓存，受管音视频重新请求时重新上传。 [验收记录](docs/upstream-parity/desktop-live-tool-branding-2026-12-01.md)
+- 移动网页 0.1.22 已上线，支持已授权桌面会话中的生成图、上传图片及受管音频播放。同步修正手机窄屏上的媒体控件和消息内容溢出。 [移动发布记录](https://github.com/horacejett/olume-mobile/blob/main/docs/HTTPS-H5-AUTH.md#正式移动入口)
 
 ## 0.0.70 · 更新中心与会话维护（2026-11-29）
 
