@@ -3,6 +3,7 @@
 ## 0.0.72 · BOT 会话音频（2026-12-02）
 
 - Desktop 0.0.55 支持新版移动网页读取个人 BOT 历史消息中的工作区音频。取件以桌面当前授权和消息记录为准。 [验收记录](docs/olume/iterations/bot-history-audio-2026-12-02.md)
+- 国内 Apple 芯片 DMG 已签名、公证、装订并通过 Gatekeeper。 [安装包记录](docs/olume/iterations/bot-history-audio-2026-12-02.md#验收与上线状态)
 
 ## 0.0.71 · 工具运行状态与远程会话（2026-12-01）
 
