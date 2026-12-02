@@ -10,6 +10,6 @@ H5 0.1.22 的取件只覆盖结构化媒体。现场 BOT 将工作区 MP3 写进
 
 ## 验收与上线状态
 
-- Desktop 源码 `8c609a28a542`，启动冒烟、正式国内端点门禁及 Developer ID 签名通过。签名 DMG 提交前 SHA-256 为 `45cab0c3b49197546fbfaff4ffa40a053af4d54352549ee8fede62827b05219d`。Apple 首次加速和第二次区域上传在网络传输阶段失败，第三次用 notarytool 提交待核验。
-- H5 0.1.23 源码 `4998bbaecb98`，类型检查、22 项回归、正式 Expo Web 守卫和独立 HTTPS 构建闭环通过。使用合成个人 BOT 对话，从两种手机视口完成 Markdown MP3 实际解码、播放进度推进、原图与结构化音频回归。候选归档已上传到新机，SHA-256 为 `58317cab3863963344588ac6c38d0402152e2cd48d811fcdceabdb244f1e6bf3`，保持 0.1.22 回退。云助手会话过期，线上当前仍为 0.1.22。 [移动证据](https://github.com/horacejett/olume-mobile/blob/main/docs/HTTPS-H5-AUTH.md#0123-bot-会话内联音频)
+- Desktop 源码 `8c609a28a542`，启动冒烟、正式国内端点门禁及 Developer ID 签名通过。签名 DMG 提交前 SHA-256 为 `45cab0c3b49197546fbfaff4ffa40a053af4d54352549ee8fede62827b05219d`。Apple 首次加速和第二次区域上传在网络传输阶段失败，第三次 notarytool 提交编号 `fbe1af8e-5d65-40e8-8ed0-c001463338c9`，结果待核验。
+- H5 0.1.23 源码 `4998bbaecb98`，类型检查、22 项回归、正式 Expo Web 守卫和独立 HTTPS 构建闭环通过。使用合成个人 BOT 对话，从两种手机视口完成 Markdown MP3 实际解码、播放进度推进、原图与结构化音频回归。归档 SHA-256 为 `58317cab3863963344588ac6c38d0402152e2cd48d811fcdceabdb244f1e6bf3`。北京时间 18:46:10 在 `m.olume.cn` 切换完成，云助手任务 `t-sz074v59d5b1fy8` 成功退出。独立 SSH 和公网核对 0.1.23 服务、首页、三个启动资源、匿名 401 和登录回跳。旧 H5 与账户服务进程正常，0.1.22 为回退版本。 [移动证据](https://github.com/horacejett/olume-mobile/blob/main/docs/HTTPS-H5-AUTH.md#0123-bot-会话内联音频)
 - 使用维护者此前提供的正式账号实际走 HTTPS 表单和回跳，`/api/olume-pilot/session` 与本次会话退出均返回 200。查询当时在线且授权的桌面数为 0。实际目标会话未读取，最终点播验收待新版桌面使用同账号上线并保持原有远控授权，再在正式 H5 上复验。浏览器合成播放与正式账户认证为独立证据。
