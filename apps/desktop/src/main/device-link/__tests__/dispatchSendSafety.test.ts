@@ -14,9 +14,12 @@ import {
   DEVICE_LINK_CAPABILITY_COMPACT_MESSAGE_HISTORY_V1,
   CONTROLLER_CAPABILITY_SET_MODEL_EXPLICIT_PROVIDER_NULL_V1,
   DEVICE_LINK_CAPABILITY_BACKGROUND_LINK_V1,
+  DL_MEDIA_FETCH_CHANNEL,
   DL_SUBSCRIBE_CHANNEL,
   MAX_FRAME_BYTES,
   PROTOCOL_VERSION,
+  providerShareGuestPeer,
+  sharedTaskGuestPeer,
   type InvokeResultPayload,
   SessionMessageReuse,
 } from '@cindy/device-link';
@@ -85,6 +88,23 @@ beforeEach(() => {
     revokedControllers: [],
   };
   __testing.reset();
+});
+
+it('applies existing device-control and guest gates to BOT history audio', async () => {
+  const payload = { channel: DL_MEDIA_FETCH_CHANNEL, args: [{
+    url: 'olume-bot-audio://history?' + new URLSearchParams({
+      sessionId: 'session-a', messageId: 'message-a', href: 'xdt-audio://local/?path=%2Fworkspace%2Fclip.wav',
+    }),
+  }] };
+  deviceLinkSettings.value.remoteControlEnabled = false;
+  await expect(runInvoke('mobile', payload)).resolves.toMatchObject({ ok: false, error: { code: 'REMOTE_DISABLED' } });
+  deviceLinkSettings.value = { remoteControlEnabled: true, revokedControllers: ['mobile'] };
+  await expect(runInvoke('mobile', payload)).resolves.toMatchObject({ ok: false, error: { code: 'ACCESS_REVOKED' } });
+  deviceLinkSettings.value.revokedControllers = [];
+  await expect(runInvoke(sharedTaskGuestPeer('task-a', 'member-a', 'mobile'), payload)).resolves.toMatchObject({ ok: false });
+  await expect(runInvoke(providerShareGuestPeer('share-a', 'member-a', 'mobile'), payload)).resolves.toMatchObject({ ok: false });
+  // A same-account device reaches the scoped reader, which fails closed with no active owner DB.
+  await expect(runInvoke('mobile', payload)).resolves.toMatchObject({ ok: false, error: { code: 'MEDIA_FETCH_FAILED', message: '[NOT_FOUND] BOT audio is unavailable' } });
 });
 
 it('strips Desktop credential links from authorization history and live metadata pushes', () => {

@@ -570,7 +570,7 @@ export async function uploadLocalFile(
  */
 export async function uploadBuffer(
   bytes: Buffer,
-  opts: { ext: string; contentType?: string },
+  opts: { ext: string; contentType?: string; assertCurrent?: () => void },
 ): Promise<UploadResult> {
   const size = bytes.byteLength;
   if (size <= 0) throw new Error('uploadBuffer: 空字节');
@@ -579,13 +579,17 @@ export async function uploadBuffer(
   }
   const ext = extOf(`x.${opts.ext}`);
   const contentType = opts.contentType ?? mimeOf(ext);
+  opts.assertCurrent?.();
   const { putUrl, key } = await presignPut(size, ext, contentType);
   const ab = bytes.buffer.slice(
     bytes.byteOffset,
     bytes.byteOffset + bytes.byteLength,
   ) as ArrayBuffer;
   const sha256 = createHash('sha256').update(bytes).digest('hex');
-  await putBytesToOss(putUrl, { create: () => ab }, contentType);
+  await putBytesToOss(putUrl, { create: () => {
+    opts.assertCurrent?.();
+    return ab;
+  } }, contentType);
   log.debug(`uploaded(buffer) key=${key} size=${size} ct=${contentType} integrity=sha256`);
   return { key, size, contentType, sha256 };
 }

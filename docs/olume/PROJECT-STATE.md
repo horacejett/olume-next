@@ -1,5 +1,7 @@
 # OLUME 项目状态与接续
 
+**2026-12-02 BOT 会话内联音频**。Desktop 0.0.55 仅从同账号设备可见的 BOT 历史助手消息及对应工作区取件，配合 H5 0.1.23 的 Markdown 播放入口。桌面 typecheck 与 306 项相关测试通过。国内桌面安装包、移动发布和用户真实会话见[本轮记录](iterations/bot-history-audio-2026-12-02.md)。
+
 **2026-12-01 实时工具状态与远程会话**。Desktop 0.0.54 修正 Pi 运行状态旧标识和其他产品展示出口。桌面受管音视频重取重新上传，图片保留原缓存。国内 Apple 芯片包已装订 Apple 公证票据并通过 Gatekeeper。移动网页 0.1.22 已在 `m.olume.cn` 生效，核验公网正式构建和登录回跳。云品牌文案源码已提交。 [本轮记录](../upstream-parity/desktop-live-tool-branding-2026-12-01.md)
 
 **2026-11-29 桌面 0.0.53**。核验上游正式 v0.1.148，移植三项会话改进。桌面更新中心独立查询 Agent 与 Computer Use 发布源，应用自动更新仍由 OLUME 自有发行配置控制。内置帮助、X 说明和十项预制 BOT 素材已更新。移动 H5 0.1.21 已发布，线上品牌、登录回跳及资源校验通过。国内 macOS arm64 的 0.0.53 App 已通过签名与启动烟测，12-01 国内 Apple 芯片 DMG 已通过 Developer ID 签名、公证、票据装订、Gatekeeper 和只读挂载校验。 [源码与验收](../upstream-parity/desktop-mobile-v148-2026-11-29.md)
