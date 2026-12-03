@@ -1,0 +1,28 @@
+{
+  "repository": "https://github.com/oomol-lab/open-connector",
+  "tag": "v1.11.0",
+  "commit": "3d673b103d5c14b4ade6b8fc4802fcbdafe62091",
+  "files": {
+    "src/providers/hackernews/definition.ts": "8c547a6b4557063e37a0b15b32e98e43d53b1ff8385f13ebca7d2bbb55f172db",
+    "src/providers/hackernews/actions.ts": "ae25b1b1907318e7be2b44d7a6acef5b3b9236ab72144798432df3b9ccf00e14",
+    "src/core/json-schema.ts": "647e06166c52cac9f0b0749ed77b36f3397177dfe9e0c78bc3a0b70420d6f84a",
+    "src/core/provider-definition.ts": "32152473826d18542f3303d2742770b1ce9c49bf47b1ddb452b9e8d42393255b",
+    "src/providers/hackernews/executors.ts": "99648a1980b9cb9221d029d58b0dcd322567b2676d70f290428f671c545e2df8",
+    "src/core/cast.ts": "399bbd9609ad69a063df6cf356d54a97662393049b3845af71f6d9ebc6b4b245",
+    "src/providers/provider-executors.ts": "be282f6b835516f02ea11394844f612c375f1f08266642e1a353266efbea5124",
+    "src/providers/provider-credentials.ts": "afa08c979eb632da1aa12624bab5d56e254e757ac5a64ab837e225ed7548d3cd",
+    "src/providers/provider-runtime.ts": "9fdce5429cda7f91f03fe4023e90eaf1e0f7463df7289c584a122b3cbec38ba0",
+    "src/core/guarded-fetch.ts": "4c0159525375c4d1a0fbdcf3dca14b578706aac6b260b0845d41f2860a043dce",
+    "src/core/provider-network-policy.ts": "f3437d7e6d6f13211c69ce49c92336bc48b33f32b468d09dd3d6ad5b23767e66",
+    "src/core/request.ts": "04e3e40b0fce56e0dcc069bcb5c608c7486bee033c097fc5de03f0f72776663c",
+    "src/core/provider-http-dispatch.ts": "5d15716d506e976aa33e03b48a8c8ee440e6c408cb3a6f2ca41b6c667d483213",
+    "src/core/cancellation.ts": "fff0dfa0a799700c8f242e4fe1e69a63182ba8d5566d09520eab09c93c96d992",
+    "src/providers/provider-proxy.ts": "573b1c7e338bcdd19d7276d5233fdd780f3af6cfffb0d588819ca0068575c093",
+    "src/core/validation.ts": "0ddfdfc4469c1425d538066ac79dbf577a9dda535c69b7603abb4552400fedfa",
+    "LICENSE.txt": "bff0662e71e2eb066441a8ba4a2e92a2e6555e796b939f76c95455eb9d089377",
+    "LICENSE-APACHE-2.0.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    "NOTICE.md": "8a60ea6dbb0457d4c6da41a6115ec6d8e303727bb24b4cbaa88d0a9bca6d6bea",
+    "src/core/json-schema.test.ts": "25d8cb75f9f197a7f2ecdc071d4933bd51edf86d06a80ec2cf08ba6d16d00542",
+    "src/core/cast.test.ts": "82fdb6617e3bf21a6e5c67990c334d98e21803f3c991ede29ff4ffcd76d12a39"
+  }
+}

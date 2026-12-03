@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 3,
+  "id": "olume-connectors",
+  "name": "连接器",
+  "description": "浏览外部平台操作，并在任务中读取 Hacker News 公开内容。",
+  "version": "0.1.0",
+  "minCindyVersion": "0.0.55",
+  "entry": "main.js",
+  "launch": "on-demand",
+  "node": { "entry": "node/worker.cjs", "protocol": "json-rpc-stdio", "lifecycle": "on-demand" },
+  "mainView": { "title": "连接器", "icon": "database", "html": "main-view.html" },
+  "showTaskPreferences": false,
+  "tools": [
+    { "name": "list_providers", "description": "列出已启用的外部平台、认证方式及其操作。", "parameters": { "type": "object", "properties": {}, "additionalProperties": false } },
+    { "name": "describe_action", "description": "读取操作的参数和输出定义。调用 run_action 前先查看所选操作。", "parameters": { "type": "object", "properties": { "action": { "type": "string", "description": "list_providers 返回的完整操作 ID。" } }, "required": ["action"], "additionalProperties": false } },
+    { "name": "run_action", "description": "执行已启用的平台只读操作。当前支持 Hacker News，无需账号。参数须遵循 describe_action 返回的定义。", "parameters": { "type": "object", "properties": { "action": { "type": "string" }, "input": { "type": "object" } }, "required": ["action", "input"], "additionalProperties": false } }
+  ]
+}
