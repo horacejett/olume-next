@@ -161,6 +161,15 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
       await page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.currentTime),
     ).toBe(0.5);
 
+    await page.locator('#rename').click();
+    await page.locator('#meeting-title').fill('Product review');
+    await page.locator('#rename-dialog button[value=save]').click();
+    await page.getByText('Title updated.', { exact: true }).waitFor();
+    expect(await page.locator('#detail-title').textContent()).toBe('Product review');
+    expect(
+      await page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.currentTime),
+    ).toBe(0.5);
+
     await page.locator('#file').setInputFiles(input);
     await waitIdle();
     await page.waitForFunction(
@@ -175,6 +184,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     await brain.goto(origin + '/__boot__');
     await page.reload();
     await page.locator('.record').click();
+    expect(await page.locator('#detail-title').textContent()).toBe('Product review');
     await page.waitForFunction(
       () => (document.querySelector('audio') as HTMLAudioElement).duration === 1,
     );
@@ -284,7 +294,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     expect(await page.locator('.record').count()).toBe(1);
     expect(f.owned.size).toBe(1);
     await page.locator('#delete').click();
-    await page.locator('button[value="cancel"]').click();
+    await page.locator('#confirmation button[value="cancel"]').click();
     expect(await page.locator('.record').count()).toBe(1);
     await page.locator('#delete').click();
     await page.locator('button[value="delete"]').click();

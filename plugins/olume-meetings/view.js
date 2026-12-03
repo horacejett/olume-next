@@ -10,6 +10,8 @@ function element(id) {
 /** @type {HTMLInputElement} */ const file = element('file');
 /** @type {HTMLAudioElement} */ const audio = element('audio');
 /** @type {HTMLDialogElement} */ const confirmation = element('confirmation');
+/** @type {HTMLDialogElement} */ const renameDialog = element('rename-dialog');
+/** @type {HTMLInputElement} */ const meetingTitle = element('meeting-title');
 const channel = new BroadcastChannel(CHANNEL);
 const request = client(channel);
 let locale = 'en';
@@ -78,10 +80,16 @@ function renderDetail() {
   const meeting = selected;
   element('placeholder').hidden = Boolean(meeting);
   element('detail').hidden = !meeting;
-  audio.pause();
-  audio.removeAttribute('src');
-  audio.load();
-  element('audio-error').hidden = true;
+  const source = meeting?.state === 'ready' ? `/media/${meeting.hash}${meeting.ext}` : null;
+  if (audio.getAttribute('src') !== source || (source && audio.error)) {
+    audio.pause();
+    if (source) audio.src = source;
+    else audio.removeAttribute('src');
+    audio.load();
+    element('audio-error').hidden = true;
+  }
+  /** @type {HTMLButtonElement} */ (element('rename')).disabled =
+    busy || meeting?.state !== 'ready';
   if (!meeting) return;
   element('detail-title').textContent = meeting.title;
   const fields = [
@@ -101,7 +109,6 @@ function renderDetail() {
   );
   element('record-state').textContent = translate(meeting.state);
   audio.hidden = meeting.state !== 'ready';
-  if (meeting.state === 'ready') audio.src = `/media/${meeting.hash}${meeting.ext}`;
   audio.setAttribute('aria-label', meeting.title);
 }
 
@@ -111,6 +118,8 @@ function setBusy(value) {
   for (const id of ['choose', 'refresh', 'delete', 'more']) {
     /** @type {HTMLButtonElement} */ (element(id)).disabled = value;
   }
+  /** @type {HTMLButtonElement} */ (element('rename')).disabled =
+    value || selected?.state !== 'ready';
   element('progress').hidden = !job;
   /** @type {HTMLButtonElement} */ (element('cancel')).disabled = Boolean(
     job?.controller.signal.aborted,
@@ -220,6 +229,27 @@ element('delete').onclick = () => {
   element('delete-name').textContent = selected.title;
   confirmation.returnValue = '';
   confirmation.showModal();
+};
+element('rename').onclick = () => {
+  if (busy || selected?.state !== 'ready') return;
+  meetingTitle.value = selected.title;
+  renameDialog.returnValue = '';
+  renameDialog.showModal();
+  meetingTitle.select();
+};
+renameDialog.onclose = async () => {
+  if (renameDialog.returnValue !== 'save' || selected?.state !== 'ready') return;
+  const { hash } = selected;
+  setBusy(true);
+  try {
+    await request('rename', { hash, title: meetingTitle.value });
+    await reload();
+    notice('renamed');
+  } catch (error) {
+    showError(error);
+  } finally {
+    setBusy(false);
+  }
 };
 confirmation.onclose = async () => {
   if (confirmation.returnValue !== 'delete' || !selected) return;

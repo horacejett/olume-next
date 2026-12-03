@@ -49,7 +49,10 @@
               <h3 data-text="transcript"></h3>
               <p data-text="transcriptEmpty"></p>
             </div>
-            <button id="delete" data-text="delete"></button>
+            <div class="actions">
+              <button id="rename" data-text="rename"></button>
+              <button id="delete" data-text="delete"></button>
+            </div>
           </article>
         </section>
       </div>
@@ -62,6 +65,17 @@
         <div class="actions">
           <button value="cancel" autofocus data-text="cancel"></button
           ><button value="delete" class="primary" data-text="delete"></button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="rename-dialog" aria-labelledby="rename-heading">
+      <form method="dialog">
+        <h2 id="rename-heading" data-text="rename"></h2>
+        <label for="meeting-title" data-text="recordTitle"></label>
+        <input id="meeting-title" required maxlength="200" autofocus />
+        <div class="actions">
+          <button value="cancel" formnovalidate data-text="cancel"></button>
+          <button value="save" class="primary" data-text="save"></button>
         </div>
       </form>
     </dialog>
