@@ -9,6 +9,7 @@ import { validateGhostManifest } from '../../../packages/plugin-protocol/src/man
 import type { InstalledGhost } from '../../../apps/desktop/src/shared/ghost';
 import { GhostNodeRuntimeBroker, type NodeWorkerProcess } from '../../../apps/desktop/src/main/cindy-brain/nodeRuntimeBroker';
 import { createConnectorService } from '../src/service';
+import * as connectionStateModule from '../connection-state.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const manifest = JSON.parse(readFileSync(`${root}ghost.json`, 'utf8'));
@@ -20,11 +21,34 @@ async function createHarness() {
   let generation = 1;
   let spawnCount = 0;
   const requests: string[] = [];
+  const keys = new Map<number, string>();
+  const states = new Map<number, Record<string, unknown>>();
+  let queued: Promise<unknown> = Promise.resolve();
+  const locks = { request: (_name: string, _mode: unknown, callback: () => Promise<unknown>) => {
+    const result = queued.then(callback); queued = result.catch(() => {}); return result;
+  } };
+  const fetcher = async (_path: string, options?: RequestInit) => {
+    if (_path !== '/kv') throw new Error('unexpected host path');
+    if (options?.method === 'PUT') {
+      states.set(generation, JSON.parse(String(options.body))); return new Response(null, { status: 204 });
+    }
+    return Response.json(states.get(generation) ?? {});
+  };
+  const secretReads: Array<{ owner: number; key: string }> = [];
+  let echoSecret = false;
   let beforeResponse: (() => Promise<void>) | undefined;
   const server = createServer(async (request, response) => {
     requests.push(request.url!);
     await beforeResponse?.();
     response.setHeader('Content-Type', 'application/json');
+    if (request.url!.startsWith('/v1/')) {
+      const parsed = new URL(request.url!, 'http://127.0.0.1');
+      response.end(JSON.stringify({ email: 'worker@example.test', deliverability: 'DELIVERABLE', quality_score: 0.99,
+        ...Object.fromEntries(['is_valid_format', 'is_free_email', 'is_disposable_email', 'is_role_email',
+          'is_catchall_email', 'is_mx_found', 'is_smtp_valid'].map((key) => [key, { value: true, text: 'TRUE' }])),
+        ...(echoSecret ? { leaked: parsed.searchParams.get('api_key') } : {}),
+      })); return;
+    }
     response.end(JSON.stringify(request.url!.startsWith('/v0/item/')
       ? { id: 42, type: 'story', title: 'Synthetic inspection record', by: 'fixture', score: 3 }
       : [42, 43]));
@@ -41,6 +65,10 @@ async function createHarness() {
     getCallSessionId: (_id, callId) => callId === 'approved-call' ? 'synthetic-session' : null,
     ownerScope: { capture: () => generation, isCurrent: (owner) => owner === generation,
       isStable: (owner) => owner === generation },
+    readSecret: (id, key) => {
+      secretReads.push({ owner: generation, key });
+      return id === manifest.id && key === 'abstract_api_key' ? keys.get(generation) ?? null : null;
+    },
     spawnProcess: (entryPath) => {
       spawnCount++;
       return spawn(process.execPath, [`${root}tests/provider-bootstrap.cjs`, entryPath,
@@ -52,8 +80,9 @@ async function createHarness() {
   const output: Array<Record<string, unknown>> = [];
   const rpc: Array<Record<string, unknown>> = [];
   class LocalChannel { onmessage = null; postMessage() {} }
-  runInNewContext(readFileSync(`${root}main.js`, 'utf8'), {
+  runInNewContext(readFileSync(`${root}main.js`, 'utf8').replace("import('./connection-state.js')", 'connectionStateModule'), {
     BroadcastChannel: LocalChannel,
+    connectionStateModule, fetch: fetcher, navigator: { locks },
     cindy: {
       onHostMessage: (callback: typeof handler) => { handler = callback; },
       send: (message: Record<string, unknown>) => { output.push(message); },
@@ -64,10 +93,25 @@ async function createHarness() {
     },
   });
   return {
-    requests, output, rpc, broker, call,
+    requests, output, rpc, broker, call, secretReads,
     get spawnCount() { return spawnCount; },
     disable() { enabled = false; },
     switchOwner() { generation++; },
+    setKey(key?: string) {
+      const credentialGeneration = crypto.randomUUID();
+      if (key) keys.set(generation, JSON.stringify({ generation: credentialGeneration, apiKey: key })); else keys.delete(generation);
+      states.set(generation, { connections: { abstract: { generation: credentialGeneration, state: key ? 'ready' : 'disconnected' } } });
+    },
+    credentialGeneration() { return connectionStateModule.readyGeneration(states.get(generation) ?? {}, 'abstract'); },
+    async replaceKey(key?: string, duringCommit?: () => Promise<void>) {
+      const credentialGeneration = crypto.randomUUID();
+      await connectionStateModule.changeConnection({ fetcher, locks, source: 'abstract', generation: credentialGeneration, enabled: Boolean(key),
+        commit: async () => {
+          await duringCommit?.();
+          if (key) keys.set(generation, JSON.stringify({ generation: credentialGeneration, apiKey: key })); else keys.delete(generation);
+        } });
+    },
+    echoSecret() { echoSecret = true; },
     delayResponse(callback: () => Promise<void>) { beforeResponse = callback; },
     async invoke(tool: string, args: unknown = {}, callId = 'approved-call') {
       await handler!({ type: 'tool-call', tool, args, callId });
@@ -82,11 +126,12 @@ describe('真实插件入口 × 原宿主 × 实际 Node 子进程 × OpenConnec
     expect(parsed.ok).toBe(true);
     const harness = await createHarness();
     const result = await harness.invoke('list_providers');
-    expect(result).toMatchObject({ ok: true, result: [{ id: 'hackernews', authentication: 'none' }] });
+    expect(result).toMatchObject({ ok: true, result: [{ id: 'hackernews', authentication: 'none' }, { id: 'abstract', authentication: 'api_key' }] });
     expect((result.result as Array<{ actions: unknown[] }>)[0]!.actions).toHaveLength(14);
     const schema = await harness.invoke('describe_action', { action: 'hackernews.get_item' });
     expect(schema).toMatchObject({ ok: true, result: { id: 'hackernews.get_item', operationType: 'read', inputSchema: { type: 'object' } } });
     expect(harness.requests).toEqual([]);
+    expect(harness.secretReads).toEqual([]);
     expect(harness.rpc.every((request) => request.cancelWithCall === true && request.callId === 'approved-call')).toBe(true);
   });
 
@@ -144,6 +189,80 @@ describe('真实插件入口 × 原宿主 × 实际 Node 子进程 × OpenConnec
     harness.call.abort(); release();
     expect(await pending).toMatchObject({ ok: false });
   });
+
+  it('API Key 只由当前宿主按绑定方法注入，原平台 handler 确实使用该密钥执行', async () => {
+    const harness = await createHarness();
+    harness.setKey('synthetic-abstract-key-owner-A');
+    const result = await harness.invoke('run_action', { action: 'abstract.validate_email', input: { email: 'worker@example.test' } });
+    expect(result).toMatchObject({ ok: true, result: { email: 'worker@example.test', deliverability: 'DELIVERABLE', qualityScore: 0.99 } });
+    const target = new URL(harness.requests[0]!, 'http://127.0.0.1');
+    expect(target.pathname).toBe('/v1/');
+    expect(target.searchParams.get('api_key')).toBe('synthetic-abstract-key-owner-A');
+    expect(harness.secretReads).toEqual([{ owner: 1, key: 'abstract_api_key' }]);
+    expect(JSON.stringify(harness.rpc)).not.toContain('synthetic-abstract-key-owner-A');
+    expect(JSON.stringify(harness.output)).not.toContain('synthetic-abstract-key-owner-A');
+  });
+
+  it('未保存、已移除或另一账号的 Key 不会复用 Worker 中的旧值', async () => {
+    const harness = await createHarness();
+    const args = { action: 'abstract.validate_email', input: { email: 'worker@example.test' } };
+    expect(await harness.invoke('run_action', args)).toMatchObject({ ok: false });
+    expect(harness.spawnCount).toBe(0);
+    harness.setKey('synthetic-key-A');
+    expect(await harness.invoke('run_action', args)).toMatchObject({ ok: true });
+    harness.setKey();
+    expect(await harness.invoke('run_action', args)).toMatchObject({ ok: false });
+    harness.switchOwner();
+    expect(await harness.invoke('run_action', args)).toMatchObject({ ok: false });
+    expect(harness.requests).toHaveLength(1);
+    harness.setKey('synthetic-key-B');
+    // 原宿主先拒绝并回收另一账号的旧 Worker；显式新请求才重新启动，不自动重放。
+    expect(await harness.invoke('run_action', args)).toMatchObject({ ok: false });
+    expect(await harness.invoke('run_action', args)).toMatchObject({ ok: true });
+    expect(new URL(harness.requests[1]!, 'http://127.0.0.1').searchParams.get('api_key')).toBe('synthetic-key-B');
+  });
+
+  it('业务参数和伪造的 cindy 保留字段不能替换保险库值', async () => {
+    const harness = await createHarness();
+    harness.setKey('synthetic-key-from-vault');
+    const params = { action: 'abstract.validate_email', input: { email: 'worker@example.test' } };
+    expect(await harness.invoke('run_action', { ...params, apiKey: 'forged' })).toMatchObject({ ok: false });
+    expect(await harness.invoke('run_action', { ...params, input: { ...params.input, api_key: 'forged' } })).toMatchObject({ ok: false });
+    expect(harness.requests).toEqual([]);
+    const result = await harness.broker.handleRequest(manifest.id, {
+      type: 'node-request', method: 'connector/run-abstract', params: { ...params, generation: harness.credentialGeneration() }, callId: 'approved-call', cancelWithCall: true,
+      cindy: { secrets: { abstract_api_key: 'forged-reserved-field' } },
+    });
+    expect(result).toMatchObject({ ok: true });
+    expect(new URL(harness.requests[0]!, 'http://127.0.0.1').searchParams.get('api_key')).toBe('synthetic-key-from-vault');
+  });
+
+  it('外部平台即使回显 API Key，也不交给页面和模型', async () => {
+    const harness = await createHarness();
+    harness.setKey('synthetic-"do-not-return'); harness.echoSecret();
+    expect(await harness.invoke('run_action', { action: 'abstract.validate_email', input: { email: 'worker@example.test' } })).toMatchObject({ ok: false });
+    expect(JSON.stringify(harness.output)).not.toContain('do-not-return');
+    expect(JSON.stringify(harness.rpc)).not.toContain('do-not-return');
+  });
+
+  for (const next of ['new-key-same-tail-1234', undefined]) {
+    it(`${next ? '同尾号替换' : '删除'}期间旧请求不能经新连接交付`, async () => {
+      const harness = await createHarness(); harness.setKey('old-key-same-tail-1234');
+      let finishQuery!: () => void;
+      harness.delayResponse(() => new Promise<void>((resolve) => { finishQuery = resolve; }));
+      const running = harness.invoke('run_action', { action: 'abstract.validate_email', input: { email: 'worker@example.test' } });
+      await expect.poll(() => harness.requests.length).toBe(1);
+      let finishVault!: () => void;
+      let vaultStarted = false;
+      const mutation = harness.replaceKey(next, () => new Promise<void>((resolve) => { vaultStarted = true; finishVault = resolve; }));
+      await expect.poll(() => vaultStarted).toBe(true);
+      finishQuery();
+      expect(harness.output).toEqual([]);
+      finishVault(); await mutation;
+      expect(await running).toMatchObject({ ok: false });
+      expect(JSON.stringify(harness.output)).not.toContain('worker@example.test');
+    });
+  }
 });
 
 describe('原 provider 参数和 HTTP 结果处理', () => {
@@ -156,5 +275,24 @@ describe('原 provider 参数和 HTTP 结果处理', () => {
     await expect(service.handle('connector/run', { action: 'hackernews.get_item', input: { id: 42 } }))
       .rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
     expect(seen).toEqual(['https://hacker-news.firebaseio.com/v0/item/42.json']);
+  });
+
+  it('只有专用绑定方法可执行 API Key 平台，错误正文和超限流不会泄露', async () => {
+    let count = 0;
+    const service = createConnectorService(async () => {
+      count++;
+      return new Response('provider echoes synthetic-secret', { status: 401 });
+    });
+    const params = { action: 'abstract.validate_email', input: { email: 'worker@example.test' } };
+    await expect(service.handle('connector/run', params, 'synthetic-secret')).rejects.toMatchObject({ code: 'ACTION_UNAVAILABLE' });
+    expect(count).toBe(0);
+    const authenticated = { ...params, generation: '11111111-1111-4111-8111-111111111111' };
+    const secret = JSON.stringify({ generation: authenticated.generation, apiKey: 'synthetic-secret' });
+    await expect(service.handle('connector/run-abstract', { ...authenticated, generation: 'replaced-generation' }, secret))
+      .rejects.toMatchObject({ code: 'CREDENTIAL_REQUIRED' });
+    expect(count).toBe(0);
+    await expect(service.handle('connector/run-abstract', authenticated, secret)).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
+    const large = createConnectorService(async () => new Response('x'.repeat(1024 * 1024 + 1)));
+    await expect(large.handle('connector/run-abstract', authenticated, secret)).rejects.toMatchObject({ code: 'PROVIDER_UNAVAILABLE' });
   });
 });

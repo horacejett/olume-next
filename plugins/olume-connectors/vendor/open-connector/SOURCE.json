@@ -23,6 +23,9 @@
     "LICENSE-APACHE-2.0.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
     "NOTICE.md": "8a60ea6dbb0457d4c6da41a6115ec6d8e303727bb24b4cbaa88d0a9bca6d6bea",
     "src/core/json-schema.test.ts": "25d8cb75f9f197a7f2ecdc071d4933bd51edf86d06a80ec2cf08ba6d16d00542",
-    "src/core/cast.test.ts": "82fdb6617e3bf21a6e5c67990c334d98e21803f3c991ede29ff4ffcd76d12a39"
+    "src/core/cast.test.ts": "82fdb6617e3bf21a6e5c67990c334d98e21803f3c991ede29ff4ffcd76d12a39",
+    "src/providers/abstract/definition.ts": "e48aa231d34bc59d9dc669075bb90147ec94014ff40ed65fbeac1065edea2935",
+    "src/providers/abstract/actions.ts": "e9f65fd0cf8b8157c07a891672acc5841eec7a36df13c729950c1ad1406957f7",
+    "src/providers/abstract/executors.ts": "64540361a8312d68222cad43a2539fd724918de91952f2061700808913621edf"
   }
 }

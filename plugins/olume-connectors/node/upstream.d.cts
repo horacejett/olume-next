@@ -1,4 +1,5 @@
 export interface Action {
+  service: string;
   id: string;
   name: string;
   description: string;
@@ -16,3 +17,9 @@ export const hackernewsActionHandlers: Record<string,
   (input: Record<string, unknown>, context: { fetcher: typeof fetch }) => Promise<unknown>>;
 export const providerFetch: typeof fetch;
 export function validateActionInput(action: Action, input: unknown): { valid: boolean; errors: unknown[] };
+export const abstractProvider: typeof provider;
+export const abstractActionHandlers: Record<string,
+  (input: Record<string, unknown>, context: { apiKey: string; fetcher: typeof fetch; signal?: AbortSignal }) => Promise<unknown>>;
+export function readBoundedResponseBytes(response: Response, options: {
+  maxBytes: number; fieldName: string; createError: (message: string) => Error; signal?: AbortSignal;
+}): Promise<Uint8Array<ArrayBuffer>>;

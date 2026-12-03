@@ -22,7 +22,8 @@ it('原安装器安装真实候选包、重载保持；重复安装不新增实�
     },
   };
   const manager = new GhostManager(options);
-  const pkg = `${root}dist/olume-connectors-0.1.0.olume`;
+  const manifest = JSON.parse(fs.readFileSync(`${root}ghost.json`, 'utf8'));
+  const pkg = `${root}dist/olume-connectors-${manifest.version}.olume`;
   const installed = await manager.install(pkg);
   expect(installed).toHaveProperty('ghost');
   if (!('ghost' in installed)) throw new Error(JSON.stringify(installed));

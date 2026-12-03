@@ -26,7 +26,7 @@ channel.onmessage = ({ data }) => {
   status.textContent = '';
   for (const provider of data.result) {
     const title = document.createElement('h2'); title.textContent = provider.name;
-    const auth = document.createElement('p'); auth.textContent = '无需账号';
+    const auth = document.createElement('p'); auth.textContent = provider.authentication === 'api_key' ? '使用 API Key · 在插件设置中管理' : '无需账号';
     const list = document.createElement('ul');
     for (const action of provider.actions) {
       const item = document.createElement('li');

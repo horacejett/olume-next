@@ -7,7 +7,7 @@ let active = 0;
 const write = (body: unknown) => process.stdout.write(`${JSON.stringify(body)}\n`);
 lines.on('line', (line) => {
   void (async () => {
-    let request: { id?: unknown; method?: unknown; params?: unknown };
+    let request: { id?: unknown; method?: unknown; params?: unknown; cindy?: { secrets?: { abstract_api_key?: string } } };
     try { request = JSON.parse(line); }
     catch { write({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'INVALID_JSON' } }); return; }
     if (!request || typeof request !== 'object' || !['string', 'number'].includes(typeof request.id)) return;
@@ -16,7 +16,9 @@ lines.on('line', (line) => {
     }
     active++;
     try {
-      const result = await service.handle(request.method, request.params ?? {});
+      // cindy 为原宿主按方法/当前账号注入的保留字段；不从业务 params 读取凭据。
+      const key = request.method === 'connector/run-abstract' ? request.cindy?.secrets?.abstract_api_key : undefined;
+      const result = await service.handle(request.method, request.params ?? {}, key);
       if (Buffer.byteLength(JSON.stringify(result), 'utf8') > 512 * 1024) {
         throw new ConnectorError('RESULT_TOO_LARGE', '结果过大，请缩小查询范围。');
       }

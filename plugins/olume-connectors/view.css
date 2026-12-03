@@ -10,4 +10,8 @@ code { overflow-wrap: anywhere; }
 button { min-height: 36px; padding: 6px 16px; border: 1px solid var(--border-default); border-radius: 9999px; color: var(--text-primary); background: var(--surface-elevated); font: inherit; cursor: pointer; }
 button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 button:disabled { opacity: .5; cursor: default; }
+label { display: block; margin: 16px 0 8px; }
+input { display: block; width: 100%; max-width: 480px; min-height: 36px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--surface-elevated); color: var(--text-primary); font: inherit; padding: 8px; }
+input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+.actions { display: flex; gap: 12px; margin: 16px 0; }
 @media (max-width: 600px) { main { padding: 20px; } }
