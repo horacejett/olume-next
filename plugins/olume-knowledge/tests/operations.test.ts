@@ -5,11 +5,12 @@ import { execute } from '../node/operations.js';
 import { approvedEndpoint } from '../node/transport.js';
 import { validateGhostManifest } from '../../../apps/desktop/src/shared/ghost.js';
 
+const generation = '11111111-1111-1111-1111-111111111234';
 const bishengPassword = 'test-only-bisheng';
 const gbrainToken = 'test-only-gbrain';
 const data = (body: unknown) => Response.json({ status_code: 200, data: body });
 
-const credentials = (url: string, credential: string) => JSON.stringify({ version: 1, url, username: 'mock-account', credential });
+const credentials = (url: string, credential: string) => JSON.stringify({ version: 1, url, username: 'mock-account', credential, revision: generation });
 const host = { secrets: {
   bisheng_connection: credentials('https://bisheng.example', bishengPassword),
   gbrain_connection: credentials('https://gbrain.example/mcp', gbrainToken),
@@ -61,7 +62,7 @@ for (const { source, nodeId, body } of [
   test(`${source} connection, browsing, search and cite use the old provider wire contracts`, async () => {
     const requests: string[] = [];
     const fetch = fixture(requests);
-    const call = (operation: string, params?: Record<string, unknown>) => execute({ method: `${source}/${operation}`, cindy: host, params }, fetch);
+    const call = (operation: string, params?: Record<string, unknown>) => execute({ method: `${source}/${operation}`, cindy: host, params: { ...params, generation } }, fetch);
     deepEqual(await call('probe'), { ok: true, value: true });
     const bases = await call('bases');
     ok(bases.ok && Array.isArray(bases.value) && bases.value.length > 0);
@@ -79,11 +80,12 @@ for (const { source, nodeId, body } of [
   });
 }
 
-test('No vault binding or malformed Worker method can open an upstream connection', async () => {
+test('Missing or stale vault binding or malformed Worker method cannot open an upstream connection', async () => {
   const noFetch = () => { throw new Error('Unexpected network access'); };
   deepEqual(await execute({ method: 'gbrain/read', params: { nodeId: 'plant/pump' } }, noFetch), { ok: false, error: 'notConfigured' });
   deepEqual(await execute({ method: 'gbrain/write', cindy: host }, noFetch), { ok: false, error: 'invalidRequest' });
   deepEqual(await execute({ method: 'bisheng/probe', cindy: { secrets: { bisheng_connection: credentials('https://user@wrong.example', bishengPassword) } } }, noFetch), { ok: false, error: 'notConfigured' });
+  deepEqual(await execute({ method: 'gbrain/read', cindy: host, params: { nodeId: 'plant/pump', generation: '22222222-2222-2222-2222-222222221234' } }, noFetch), { ok: false, error: 'notConfigured' });
   equal(approvedEndpoint('https://bisheng.example').origin, 'https://bisheng.example');
 });
 
