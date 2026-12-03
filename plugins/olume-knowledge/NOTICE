@@ -1,0 +1,10 @@
+OLUME Knowledge Bases
+
+Read-side TypeScript adapters and protocol types are adapted from the OLume
+repository at ac41af3ca. The original paths are recorded in the source files.
+
+This package interoperates with BISHENG v3.0.2 (dataelement/bisheng, Apache-2.0)
+and GBrain v0.60.794.0 (garrytan/gbrain, MIT). It does not ship their server code.
+
+The public-IP DNS pinning policy uses the OpenClaw leaf at commit
+b972feb3f791ed38dafc27c1961dc87f2e30b210 (MIT). See licenses/openclaw-MIT.txt.

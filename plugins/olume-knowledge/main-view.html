@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="view.css">
+  <script type="module" src="view.js"></script>
+  <title>Knowledge Bases</title>
+</head>
+<body>
+  <main>
+    <h1 data-copy="title"></h1>
+    <div id="sources" aria-label="Knowledge sources"></div>
+    <section aria-labelledby="search-heading">
+      <h2 id="search-heading" data-copy="search"></h2>
+      <form id="search-form" class="search-form">
+        <select name="source" id="source" aria-label="Knowledge source">
+          <option value="bisheng">BISHENG</option>
+          <option value="gbrain">GBrain</option>
+        </select>
+        <input name="query" id="query" type="search" maxlength="200" required>
+        <button type="submit" data-copy="search"></button>
+        <button type="button" id="browse" data-copy="browse"></button>
+      </form>
+      <p id="status" role="status" aria-live="polite"></p>
+      <button type="button" id="back" hidden data-copy="back"></button>
+      <ul id="results"></ul>
+      <article id="document" hidden>
+        <h3 id="document-title"></h3>
+        <p id="citation"></p>
+        <p id="partial" hidden data-copy="partial"></p>
+        <pre id="content"></pre>
+      </article>
+    </section>
+  </main>
+</body>
+</html>

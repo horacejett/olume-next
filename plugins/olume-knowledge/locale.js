@@ -1,0 +1,68 @@
+const en = {
+  title: 'Knowledge Bases', sources: 'Knowledge Sources', source: 'Knowledge Source', search: 'Search',
+  browse: 'Browse', back: 'Back', partial: 'This is an excerpt from the document.',
+  address: 'Service URL', username: 'Username', password: 'Password', token: 'Access Token',
+  save: 'Save Connection', check: 'Check Connection', remove: 'Disconnect', working: 'Working…',
+  reachable: 'Knowledge base is reachable', saved: 'Connection saved', removed: 'Knowledge base disconnected',
+  notConfigured: 'Connect this knowledge base to get started.',
+  connectionFailed: 'Could not connect. Check the address, credentials, and access.',
+  operationFailed: 'The request could not be completed. Try again.',
+  invalidRequest: 'Check the search or document and try again.',
+  invalidAddress: 'Enter an HTTPS service URL on the default port.',
+  empty: 'No results. Try a different search or folder.', query: 'Search documents',
+  desktopSettings: 'Manage connections in Knowledge Bases on the desktop.', bisheng: 'BISHENG',
+};
+const translations = {
+  en,
+  'zh-CN': {
+    title: '知识库', sources: '知识来源', source: '知识来源', search: '搜索', browse: '浏览目录', back: '返回',
+    partial: '当前显示文档节选。', address: '服务地址', username: '用户名', password: '密码', token: '访问令牌',
+    save: '保存连接', check: '检查连接', remove: '断开连接', working: '正在处理…',
+    reachable: '知识库可访问', saved: '已保存连接', removed: '已断开知识库', notConfigured: '请先连接知识库。',
+    connectionFailed: '无法连接。请检查地址、凭据和访问权限。', operationFailed: '无法完成请求，请重试。',
+    invalidRequest: '请检查搜索词或文档，然后重试。', invalidAddress: '请输入使用默认端口的 HTTPS 服务地址。',
+    empty: '没有找到结果，请换个关键词或目录。', query: '搜索文档', desktopSettings: '请在桌面端的「知识库」中管理连接。', bisheng: '毕昇',
+  },
+  'zh-TW': {
+    title: '知識庫', sources: '知識來源', source: '知識來源', search: '搜尋', browse: '瀏覽目錄', back: '返回',
+    partial: '目前顯示文件節錄。', address: '服務網址', username: '使用者名稱', password: '密碼', token: '存取權杖',
+    save: '儲存連線', check: '檢查連線', remove: '中斷連線', working: '正在處理…',
+    reachable: '知識庫可存取', saved: '已儲存連線', removed: '已中斷知識庫連線', notConfigured: '請先連線至知識庫。',
+    connectionFailed: '無法連線。請檢查網址、憑證和存取權限。', operationFailed: '無法完成要求，請重試。',
+    invalidRequest: '請檢查搜尋字詞或文件後再試。', invalidAddress: '請輸入使用預設連接埠的 HTTPS 服務網址。',
+    empty: '找不到結果，請改用其他關鍵字或目錄。', query: '搜尋文件', desktopSettings: '請在桌面版的「知識庫」中管理連線。', bisheng: '畢昇',
+  },
+  ja: {
+    title: 'ナレッジベース', sources: 'ナレッジソース', source: 'ナレッジソース', search: '検索', browse: 'フォルダーを表示', back: '戻る',
+    partial: 'ドキュメントの抜粋です。', address: 'サービス URL', username: 'ユーザー名', password: 'パスワード', token: 'アクセストークン',
+    save: '接続を保存', check: '接続を確認', remove: '接続を解除', working: '処理中…',
+    reachable: 'ナレッジベースに接続できます', saved: '接続を保存しました', removed: 'ナレッジベースの接続を解除しました',
+    notConfigured: '最初にナレッジベースを接続してください。', connectionFailed: '接続できませんでした。URL、認証情報、アクセス権を確認してください。',
+    operationFailed: '処理できませんでした。もう一度お試しください。', invalidRequest: '検索語やドキュメントを確認して、もう一度お試しください。',
+    invalidAddress: '標準ポートを使用する HTTPS のサービス URL を入力してください。', empty: '結果がありません。別の検索語やフォルダーをお試しください。',
+    query: 'ドキュメントを検索', desktopSettings: 'デスクトップ版の「ナレッジベース」で接続を管理できます。', bisheng: 'BISHENG',
+  },
+  ko: {
+    title: '지식 베이스', sources: '지식 소스', source: '지식 소스', search: '검색', browse: '폴더 탐색', back: '뒤로',
+    partial: '문서의 일부입니다.', address: '서비스 URL', username: '사용자 이름', password: '비밀번호', token: '액세스 토큰',
+    save: '연결 저장', check: '연결 확인', remove: '연결 해제', working: '처리 중…',
+    reachable: '지식 베이스에 연결할 수 있습니다', saved: '연결이 저장되었습니다', removed: '지식 베이스 연결이 해제되었습니다',
+    notConfigured: '먼저 지식 베이스를 연결하세요.', connectionFailed: '연결할 수 없습니다. 주소, 인증 정보, 접근 권한을 확인하세요.',
+    operationFailed: '요청을 완료할 수 없습니다. 다시 시도하세요.', invalidRequest: '검색어나 문서를 확인하고 다시 시도하세요.',
+    invalidAddress: '기본 포트를 사용하는 HTTPS 서비스 URL을 입력하세요.', empty: '검색 결과가 없습니다. 다른 검색어나 폴더를 선택하세요.',
+    query: '문서 검색', desktopSettings: '데스크톱의 지식 베이스에서 연결을 관리하세요.', bisheng: 'BISHENG',
+  },
+};
+
+export async function loadWords() {
+  let locale = 'en';
+  try {
+    const response = await fetch('/app-context');
+    if (response.ok) locale = (await response.json()).context?.locale ?? 'en';
+  } catch {
+    // Static previews use the host's English fallback.
+  }
+  document.documentElement.lang = Object.hasOwn(translations, locale) ? locale : 'en';
+  document.title = translations[document.documentElement.lang].title;
+  return translations[document.documentElement.lang];
+}
