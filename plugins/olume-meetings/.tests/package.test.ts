@@ -5,6 +5,7 @@ import os from 'node:os';
 import JSZip from 'jszip';
 import { packGhostDir } from '../../../apps/desktop/src/main/cindy-brain/forge';
 import { GhostManager } from '../../../apps/desktop/src/main/cindy-brain/GhostManager';
+import { supportsCindyVersion } from '../../../packages/plugin-protocol/src/manifest';
 import { translations } from '../locale.js';
 
 describe('会议插件包', () => {
@@ -28,6 +29,7 @@ describe('会议插件包', () => {
         panel: { position: 'tab', html: 'main-view.html' },
         mainView: { html: 'main-view.html' },
       });
+      expect(supportsCindyVersion('0.0.55', inspected.manifest.minCindyVersion)).toBe(true);
       expect(inspected.manifest.node).toBeUndefined();
       expect(inspected.manifest.network).toBeUndefined();
       if (!('packageSha256' in inspected)) throw new Error('Missing inspected package digest');
