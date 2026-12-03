@@ -1,6 +1,12 @@
 # 会议、外部知识库和统一连接器开发方案
 
-2026-12-03（北京时间）。本轮仅规划。桌面交付参照 0.0.55 `8c609a28a542`，正式源码为 `codex/olume-foundation`。桌面三项分别作为官方插件入口，沿用当前插件安装、权限和升级机制。权限、受管文件、凭据和外部调用由现有宿主处理。自有云只承接需要官方管控的服务，单独构建和部署。
+2026-12-03（北京时间）。维护者已确认范围并授权开工。桌面交付参照 0.0.55 `8c609a28a542`，正式源码为 `codex/olume-foundation`。桌面三项分别作为官方插件入口，沿用当前插件安装、权限和升级机制。权限、受管文件、凭据和外部调用由现有宿主处理。自有云只承接需要官方管控的服务，单独构建和部署。
+
+## 本版范围
+
+- CAD 单独跟踪。本版没有 CAD 功能合并、打包或发布。
+- 三个插件的安装、授权和设置均在桌面。H5 沿用现有远程任务流程，授权的桌面会话可以使用本机已配置的知识库和连接器并返回结果。H5 不新增上述插件的页面或配置。
+- 会议移动入口留待后续讨论。H5 对账要走真实桌面任务队列和已有工具权限，覆盖桌面离线、连接撤销和账号切换。
 
 ## 会议
 
@@ -11,7 +17,7 @@
 ## 外部知识库
 
 - 在「知识库」插件接回旧版毕昇 REST 和 GBrain MCP 适配器，复用其协议类型、测试与错误语义，对照新正式版本。宿主按连接和账号保存授权。毕昇可能位于企业内网，GBrain 需要 MCP 流和会话。优先复用桌面受管 Node Worker 及现有 MCP 机制，经具体连接批准访问。
-- 首批完成连接、目录、搜索、预览、GBrain 图谱和 Agent/BOT 带出处引用。下一批接新增文档、毕昇索引状态及 GBrain 的重名冲突约束。旧配置迁移先识别可重用的来源名称和地址，凭据重新授权。桌面内网、远程 H5 与外部数据进入模型分别按实际权限验收。
+- 首批完成连接、目录、搜索、预览、GBrain 图谱和 Agent/BOT 带出处引用。下一批接新增文档、毕昇索引状态及 GBrain 的重名冲突约束。旧配置迁移先识别可重用的来源名称和地址，凭据重新授权。内网检索由桌面执行。H5 验收远程任务触发桌面检索并收到带出处的会话结果。
 - 两个真实测试实例均须完成连接、目录和引用，禁用或撤销之后当前任务不能再调用。上传以文档可检索或可定位的失败为验证结果。[旧清单](../LEGACY-CAPABILITY-MATRIX.md) · [宿主网络](../../../apps/desktop/resources/system-skills/olume-plugin-creator/references/plugin-network.md) · [Node Worker](../../../apps/desktop/resources/system-skills/olume-plugin-creator/references/plugin-node-worker.md)
 
 ## 统一连接器
@@ -20,9 +26,9 @@
 - 首批分别跑通一个真实 API Key 连接和一个真实 OAuth 连接，包括用户授权、回跳、工具发现、Agent/BOT 实际只读调用、撤销和账号隔离。自建 OAuth 与 API Key 优先走本地连接。需要 OLUME 托管的 OAuth 使用现有飞书/Jira broker，必须有正式平台注册、私有凭据、固定回调、准入和客户端端点。平台目录的项目与实际通过验收的项目分别登记。
 - `v1.11.0` 的许可允许将连接器嵌入主体价值另有用途的产品。以连接器为主要价值向第三方提供独立托管服务需要授权；`v1.9.4` 及更早原版本仍适用未修改的 Apache-2.0。按最终引入内容核对条款和 NOTICE。[固定版本许可](https://github.com/oomol-lab/open-connector/blob/v1.11.0/LICENSE.txt) · [宿主接线](../../plugin-setup-runtime.md)
 
-## 上游版本与 3D/CAD
+## 上游版本与 CAD
 
-北京时间 2026-12-03 11:01 左右经 GitHub API 和正式发布页核对。版本以上游 formal release 为准，开工再核一次，并固定 commit 和该版本 LICENSE。
+北京时间 2026-12-03 11:01 左右经 GitHub API 和正式发布页核对。版本以正式发布为准，开工时已复核 Cindy v0.1.155，实施固定 commit 和该版本 LICENSE。
 
 | 项目 | 正式版本 | 许可证 |
 | --- | --- | --- |
@@ -31,12 +37,18 @@
 | GBrain | [v0.60.794.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.794.0) | [MIT](https://github.com/garrytan/gbrain/blob/v0.60.794.0/LICENSE) |
 | OpenConnector | [v1.11.0](https://github.com/oomol-lab/open-connector/releases/tag/v1.11.0) | [含附加条款的 Apache-2.0](https://github.com/oomol-lab/open-connector/blob/v1.11.0/LICENSE.txt) |
 
-Cindy v0.1.155 带跨设备插件管理和移动调整。先锁定可直接引入的源码和原测试，重点核对插件开发涉及的宿主合同。桌面和 H5 分别吸收可复用改动，验证 OLUME 登录、品牌、自有端点、远控、媒体及统计禁用。共享协议、权限与自有功能的实质冲突单独审阅。
+Cindy v0.1.155 带跨设备插件管理和移动调整。本版对照可直接引入的桌面宿主改动及原测试。H5 沿用现有远程任务和结果显示，不移植跨设备插件安装、升级或设置入口。沿用 OLUME 登录、品牌、自有端点和统计禁用规则。
 
-若 3D 指旧 OLUME CAD 专项，GitHub 已核到 [claude/cad-dual@5e7b6ad4fc](https://github.com/horacejett/OLume/commit/5e7b6ad4fc3995f36d705f9b066da8f2ff7f6568) 高于本地旧引用，还有 [claude/cad-extension@8086f7d7c0](https://github.com/horacejett/OLume/commit/8086f7d7c0111f756d82980fa8cd1af535f55de6)。这两条证据分别指图集和 CAD 收口，不足以确认独立 3D 正式版本。另有 3D 引擎时须先匹配其仓库、发行版本和实际功能，再纳入专项追平。
+旧 OLUME CAD 专项的远端参考为 [claude/cad-dual@5e7b6ad4fc](https://github.com/horacejett/OLume/commit/5e7b6ad4fc3995f36d705f9b066da8f2ff7f6568) 和 [claude/cad-extension@8086f7d7c0](https://github.com/horacejett/OLume/commit/8086f7d7c0111f756d82980fa8cd1af535f55de6)。这些版本证据留给后续 CAD 专项。
 
 ## 并行与合并顺序
 
-1. 会议、知识库、连接器用独立工作树和同模型子线程。各先做自己的页面、适配器和测试。上游对照同时开始，父任务先确定插件和移动共享合同的基准。
+1. 会议、知识库、连接器用独立工作树和同模型子线程。各先做自己的页面、适配器和测试。上游对照同时开始，父任务先确定桌面插件宿主与既有远程任务合同的基准。
 2. 总控串行整合插件宿主、共享 IPC/网络、根版本和锁文件。云端 ASR/OAuth 作为独立服务侧工作，在确认协议和接入材料时并行准备。兼容的 UI、归档、本地适配先交，外部配置不堵住别的专项。
-3. 每批集中 typecheck、定向测试、实际插件安装与旧插件升级回归。测试账户走真实接线后再标可用。需发布的桌面签名、公证及 H5/云联验分别留证，代码批次 DCO 提交并同步 GitHub，更新 HANDOVER 和 CHANGELOG。既有国内、国际 New API 生产配置保留。
+3. 每批集中 typecheck、定向测试、实际插件安装与旧插件升级回归。测试账户走真实接线后再标可用。需发布的桌面签名、公证、H5 远程任务和云接线分别留证，代码批次 DCO 提交并同步 GitHub，更新 HANDOVER 和 CHANGELOG。既有国内、国际 New API 生产配置保留。
+
+## 开工核对
+
+- 桌面现有远程入队走 `maker:input:enqueue`，主进程由可信设备链进入原任务队列。H5 沿该边界发送并读取会话结果。桌面工具发现仍按账号、安装批准和工作目录约束。没有新增从 H5 直接调用插件、管理连接或传入凭据的 API。
+- H5 0.1.23 基线通过 typecheck 与 22 项现有回归。这批证据只覆盖原远程任务、鉴权和历史路径。新知识库和连接器的实际桌面执行由候选整合后另验。
+- 上游 `6dcdfb98c481` 的插件回环 iframe 修复依赖当前正式线没有启用的回环嵌入面。`444b746aa0d9` 依赖本线没有的虚拟网格。跨设备插件管理 `06d767752b34` 含本版明确排除的 H5 插件安装和配置。三组都不属于可直接引入的本轮补丁。适用的桌面能力和测试继续逐组核对。
