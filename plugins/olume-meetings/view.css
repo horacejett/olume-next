@@ -61,9 +61,21 @@ button:hover {
   background: var(--surface-chip);
 }
 button:focus-visible,
+input:focus-visible,
 audio:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
+}
+#meeting-title {
+  display: block;
+  width: 100%;
+  margin: 4px 0 16px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  color: var(--text-primary);
+  background: var(--surface);
+  font: inherit;
 }
 button:disabled {
   opacity: 0.5;

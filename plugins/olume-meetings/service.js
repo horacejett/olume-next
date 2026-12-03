@@ -115,6 +115,17 @@ export class MeetingService {
     );
   }
 
+  /** @param {string} hash @param {string} title */
+  rename(hash, title) {
+    return this.run(async () => {
+      const name = title.trim();
+      if (!/^[a-f0-9]{64}$/.test(hash)) fail('invalidRequest');
+      if (!name || name.length > 200) fail('invalidTitle');
+      if ((await this.get(hash))?.state !== 'ready') fail('invalidRequest');
+      await this.sql('UPDATE meetings SET title = ? WHERE hash = ?', [name, hash]);
+    });
+  }
+
   /** @param {import('./.types/contracts').AudioInput} input @param {AbortSignal} signal */
   importAudio(input, signal) {
     return this.run(async () => {

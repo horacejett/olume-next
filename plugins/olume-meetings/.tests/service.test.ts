@@ -50,6 +50,25 @@ describe('会议归档：真实隔离 Library + 媒体宿主桩', () => {
     expect(f.owned.size).toBe(1);
   });
 
+  it('重命名只更新标题，重复导入与重启均保留已保存名称', async () => {
+    const { meeting } = await service.importAudio(input(), signal());
+    await expect(service.rename(meeting.hash, '  ')).rejects.toThrow('invalidTitle');
+    await expect(service.rename(meeting.hash, '字'.repeat(201))).rejects.toThrow('invalidTitle');
+    await service.rename(meeting.hash, '  周会纪要  ');
+    const renamed = { ...meeting, title: '周会纪要' };
+    expect(await service.importAudio(input(), signal())).toEqual({
+      meeting: renamed,
+      duplicate: true,
+    });
+    expect(f.control.deposits).toBe(1);
+    await f.slot.disposeAll();
+    service = new MeetingService(f.host);
+    expect(await service.detail(meeting.hash)).toEqual(renamed);
+    await service.delete(meeting.hash);
+    await expect(service.rename(meeting.hash, '不存在')).rejects.toThrow('invalidRequest');
+    expect(await service.list()).toEqual([]);
+  });
+
   it('取消选择后的导入，在持久化前不创建记录或副本', async () => {
     const controller = new AbortController();
     controller.abort();

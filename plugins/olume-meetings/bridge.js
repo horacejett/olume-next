@@ -23,6 +23,8 @@ export function serve(service, channel) {
         if (op === 'list') return service.list(typeof payload === 'number' ? payload : 0);
         if (op === 'detail' && typeof payload === 'string') return service.detail(payload);
         if (op === 'delete' && typeof payload === 'string') return service.delete(payload);
+        if (op === 'rename' && typeof payload?.hash === 'string' && typeof payload.title === 'string')
+          return service.rename(payload.hash, payload.title);
         if (
           op === 'import' &&
           payload?.bytes instanceof ArrayBuffer &&
