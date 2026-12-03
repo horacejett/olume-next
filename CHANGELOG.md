@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 未发布
+
+- 桌面会议归档插件 0.1.1 可经「插件 → 导入本地插件」安装，支持音频归档、播放、改名和删除。隔离 Forge 打包和安装、Chromium 预览以及插件类型检查通过。录音、转写和纪要待继续开发。 [会议归档验收](docs/olume/iterations/meeting-installation-2026-12-03.md)
+- 将桌面插件账号与媒体确认的三处回归断言对齐现行 OLUME 文案。桌面权限、远程发送及工具消息投影共 341 项回归通过。H5 0.1.23 typecheck 和 22 项现有测试通过。 [本版范围](docs/olume/iterations/legacy-integrations-plan-2026-12-03.md)
+
 ## 0.0.72 · BOT 会话音频（2026-12-02）
 
 - Desktop 0.0.55 支持新版移动网页读取个人 BOT 历史消息中的工作区音频。取件以桌面当前授权和消息记录为准。 [验收记录](docs/olume/iterations/bot-history-audio-2026-12-02.md)
