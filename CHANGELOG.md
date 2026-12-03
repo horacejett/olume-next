@@ -3,7 +3,7 @@
 ## 未发布
 
 - 桌面知识库插件提供毕昇和 GBrain 的连接、浏览、检索和带来源引用。通过 9 项合成与隔离安装，真实公网和内网实例待验。 [知识库验收](docs/olume/iterations/desktop-external-knowledge-2026-12-03.md)
-- 桌面连接器插件接入 OpenConnector v1.11.0 的 Hacker News 公开只读操作。51 项定向检查通过。带账号的 API Key 和 OAuth 接入另行验证。 [连接器验收](plugins/olume-connectors/README.md)
+- 桌面连接器插件接入 OpenConnector v1.11.0 的 Hacker News 公开只读操作及 Abstract API Key 配置。59 项定向检查通过，覆盖真实 Worker 和合成凭据。真实 Abstract 账户及 OAuth 授权待验。 [连接器验收](plugins/olume-connectors/README.md)
 - 桌面会议归档插件 0.1.1 可经「插件 → 导入本地插件」安装，支持音频归档、播放、改名和删除。隔离 Forge 打包和安装、Chromium 预览以及插件类型检查通过。录音、转写和纪要待继续开发。 [会议归档验收](docs/olume/iterations/meeting-installation-2026-12-03.md)
 - 将桌面插件账号与媒体确认的三处回归断言对齐现行 OLUME 文案。桌面权限、远程发送及工具消息投影共 341 项回归通过。H5 0.1.23 typecheck 和 22 项现有测试通过。 [本版范围](docs/olume/iterations/legacy-integrations-plan-2026-12-03.md)
 

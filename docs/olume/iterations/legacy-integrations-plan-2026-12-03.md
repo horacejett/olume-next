@@ -57,10 +57,10 @@ Cindy v0.1.155 带跨设备插件管理和移动调整。本版对照可直接�
 
 | 桌面插件 | 主线结果 | 实际验证与缺项 |
 | --- | --- | --- |
-| 会议 0.1.1 | 音频导入、历史、播放、改名和删除 | Node 22 环境整合 25 项，含 Forge 生成包、隔离安装和 Chromium。文件 ASR 在 [审阅分支](https://github.com/horacejett/olume-next/tree/codex/desktop-meeting-asr-review)，自研宿主变更仍待明确审批。录音、纪要、旧历史迁移待补。 [安装与复验](meeting-installation-2026-12-03.md) |
+| 会议 0.1.1 | 音频导入、历史、播放、改名和删除 | Node 22 环境整合 25 项，含 Forge 生成包、隔离安装和 Chromium。文件 ASR 在 [审阅分支](https://github.com/horacejett/olume-next/tree/codex/desktop-meeting-asr-review) 的 `fb161c657f`，宿主 323 项、插件 35 项及桌面类型检查通过，自研宿主补丁仍待明确审批。录音、纪要、旧历史迁移待补。 [安装与复验](meeting-installation-2026-12-03.md) |
 | 知识库 0.1.0 | 毕昇/GBrain 只读目录、检索和带出处节选，连接修改时按完整代次拒绝旧结果 | 9 项合成和实际安装器测试通过，安装目录的 Worker 可启动。当前只支持公网 HTTPS；真实服务账号、内网路径、图谱、写入和远程任务实测待补。 [知识库验收](desktop-external-knowledge-2026-12-03.md) |
-| 连接器 0.1.0 | 用 OpenConnector v1.11.0 的 Hacker News 只读实现打通目录及工具链 | 51 项包括原测试、Node Worker、隔离安装和市场协议。专用 Worker 的公开站点读取另验过。API Key 切片推进中，OAuth、旧连接迁移和签名应用待验。 [连接器验收](../../../plugins/olume-connectors/README.md) |
+| 连接器 0.1.1 | OpenConnector v1.11.0 的 Hacker News 公开读取与 Abstract API Key 邮箱检查 | 59 项包括原测试、实际 Worker、隔离安装、合成密钥和撤销回归。真实 Abstract 账户、OAuth、旧连接迁移和签名应用待验。 [连接器验收](../../../plugins/olume-connectors/README.md) |
 
-主线桌面 typecheck、三个插件的类型检查、341 项桌面工具权限/远程发送/工具消息、107 项网络槽回归通过。H5 保持 0.1.23，typecheck 和 22 项现有回归通过。合成验收和公开站点读取不代表从真实 H5 驱动已授权桌面插件通过。
+主线桌面 typecheck、三个插件的类型检查、341 项桌面工具权限/远程发送/工具消息、107 项网络槽回归通过。H5 保持 0.1.23，源码只增边界回归 [`5a689fb`](https://github.com/horacejett/olume-mobile/commit/5a689fbe79c3d582031874ef61aeff3450143ddb)。typecheck 和 22 项测试通过，覆盖插件目录及状态查询在 H5 受拒。合成验收和公开站点读取不代表从真实 H5 驱动已授权桌面插件通过。
 
 会议插件最低客户端声明已改为实测的 0.0.55。现行市场请求使用独立的宿主兼容标识 0.1.121，再由服务端按包的最低版本筛选，因此此前 0.1.64 的声明在该市场比较中会通过。归档复验使用 Node 22.22.3；系统 Node 26 与本机 SQLite 构建不兼容时出现的存储失败已在正确运行时重测通过。
