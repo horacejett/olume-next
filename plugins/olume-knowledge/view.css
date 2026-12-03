@@ -1,0 +1,28 @@
+:root {
+  color-scheme: light dark;
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color: CanvasText;
+  background: Canvas;
+}
+body { margin: 0; }
+main { width: min(900px, calc(100% - 48px)); margin: 28px auto; }
+main.settings { margin: 0 auto; }
+h1 { font-size: 22px; margin: 0 0 20px; }
+h2 { font-size: 17px; margin: 0 0 12px; }
+h3 { font-size: 15px; margin: 0 0 8px; }
+#sources { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 12px; margin-bottom: 24px; }
+.source, article { padding: 16px; border: 1px solid color-mix(in srgb, CanvasText 17%, Canvas); border-radius: 8px; }
+.source form { display: grid; gap: 10px; margin-top: 12px; }
+.source p { margin: 6px 0; }
+.search-form, .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#query { flex: 1 0 165px; }
+button, input, select { font: inherit; color: inherit; background: Canvas; border: 1px solid color-mix(in srgb, CanvasText 25%, Canvas); border-radius: 6px; padding: 5px 10px; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .6; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+label { display: grid; gap: 2px; }
+#results { padding: 0; list-style: none; display: grid; gap: 6px; }
+#results button { width: 100%; text-align: start; overflow-wrap: anywhere; }
+pre, #citation { white-space: pre-wrap; overflow-wrap: anywhere; }
+pre { font: inherit; }
+[aria-busy='true'] { cursor: progress; }
