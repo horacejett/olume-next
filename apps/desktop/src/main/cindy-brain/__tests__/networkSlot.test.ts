@@ -7,6 +7,7 @@
 
 import { describe, it, expect, vi } from 'vitest';
 
+import { CINDY_OFFICIAL_GHOST_TRUST } from '../GhostManager';
 import { GhostNetworkSlot, type NetworkSlotDeps } from '../networkSlot';
 import {
   GHOST_FETCH_DIR_UPLOAD_MAX_BYTES_PER_FILE,
@@ -1514,13 +1515,7 @@ describe('networkSlot · GitHub CLI 优先凭证(source:gh-cli)', () => {
       getGhost: () => fakeGhost({
         id: 'cindy-github',
         network: githubNetwork,
-        trust: {
-          level: 'cindy-official',
-          publisherSigned: true,
-          publisherVerified: true,
-          reviewed: true,
-          publisherName: 'Cindy Plugin Market',
-        },
+        trust: CINDY_OFFICIAL_GHOST_TRUST,
       }),
       readSecret: () => 'github_pat_fallback',
       ...overrides,
