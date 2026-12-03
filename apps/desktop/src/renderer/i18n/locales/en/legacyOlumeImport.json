@@ -46,7 +46,12 @@
   "open": "Open task",
   "undo": "Undo import",
   "undoHint": "Undo moves an unchanged imported task to the trash. Copied files remain for recovery; source data is untouched.",
-  "readOnly": "Imported OLume history · Read-only. Models, tools and resuming the old runtime are unavailable.",
+  "readOnly": "Imported OLUME history",
+  "continueHistory": "Continue from history",
+  "continueModelRequired": "Enable an available local model to continue this task.",
+  "continueEmptyHistory": "This task has no conversation text to continue from.",
+  "continueFailed": "Could not continue this task. Try again.",
+  "continueTruncated": "Recent conversation was carried over. Earlier messages are in the original history.",
   "source": "Import source",
   "native": "CLI history and shared files",
   "states": {

@@ -193,6 +193,10 @@ export interface LegacyImportReceipt {
   messages: number;
   attachments: number;
 }
+export interface LegacyHistoryContinuation {
+  id: string;
+  truncated: boolean;
+}
 export type LegacyImportRequest =
   | {
       action: 'rebuild-schedule';
@@ -220,6 +224,7 @@ export type LegacyImportRequest =
   | { action: 'export'; token: string }
   | { action: 'import'; token: string; key: string }
   | { action: 'import-agent'; token: string; key: string }
+  | { action: 'continue-history'; id: string }
   | { action: 'list' }
   | { action: 'undo'; id: string };
 export type LegacyImportError =
@@ -232,6 +237,7 @@ export type LegacyImportError =
   | 'BUSY'
   | 'TARGET_CHANGED'
   | 'TARGET_UNAVAILABLE'
+  | 'MODEL_REQUIRED'
   | 'IMPORT_FAILED';
 export type LegacyImportReply =
   | { ok: false; code: LegacyImportError }
@@ -243,6 +249,7 @@ export type LegacyImportReply =
       scheduleDrafts?: LegacyScheduleDraft[];
       providerDrafts?: LegacyProviderDraft[];
       providerConfig?: CustomProviderConfig;
+      continuation?: LegacyHistoryContinuation;
     };
 export interface LegacyOlumeImportApi {
   request(input: LegacyImportRequest): Promise<LegacyImportReply>;

@@ -46,7 +46,12 @@
   "open": "打开任务",
   "undo": "撤销导入",
   "undoHint": "撤销会将未修改的导入任务移入回收站。复制的文件保留以便恢复；源数据不受影响。",
-  "readOnly": "旧版 OLume 导入历史 · 只读。不可调用模型、工具或恢复旧版运行状态。",
+  "readOnly": "旧版 OLUME 导入记录",
+  "continueHistory": "带着历史继续",
+  "continueModelRequired": "请先启用本机可用的模型，再继续这条任务。",
+  "continueEmptyHistory": "这条任务没有可用于接续的对话正文。",
+  "continueFailed": "暂时无法继续这条任务，请重试。",
+  "continueTruncated": "已带入较近的对话。更早的内容可在原记录查看。",
   "source": "导入来源",
   "native": "CLI 历史与分享文件",
   "states": {

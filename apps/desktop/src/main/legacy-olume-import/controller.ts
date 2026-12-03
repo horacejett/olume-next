@@ -5,7 +5,8 @@ import type { LegacyImportReply, LegacyImportRequest } from '../../shared/legacy
 import { record, ReadFailure, safeReason } from './reader.js';
 import { prepareSource, type SourcePlan } from './plan.js';
 import { ImportFailure } from './errors.js';
-import { importHistory, listImports, undoImport, type ImportScope } from './jobs.js';
+import { continueHistory, importHistory, listImports, undoImport, type ImportScope } from './jobs.js';
+import type { BotModelRoute } from '../../shared/botModelChain.js';
 import {
   rebuildSchedule,
   changeRebuiltSchedule,
@@ -15,6 +16,7 @@ import {
 export interface LegacyImportHost {
   capture(): ImportScope;
   schedules?(scope: ImportScope): Promise<ScheduleRebuildHost>;
+  historyContinuationModel?(scope: ImportScope): Promise<BotModelRoute | undefined>;
   choose(sender: number, action: 'choose' | 'choose-default'): Promise<string | undefined>;
   export(
     sender: number,
@@ -72,6 +74,7 @@ function request(value: unknown): LegacyImportRequest {
     export: ['token'],
     import: ['token', 'key'],
     'import-agent': ['token', 'key'],
+    'continue-history': ['id'],
     list: [],
     undo: ['id'],
   };
@@ -109,6 +112,11 @@ export class LegacyImportController {
   async handle(sender: number, input: unknown): Promise<LegacyImportReply> {
     try {
       const message = request(input);
+      if (message.action === 'continue-history') {
+        const scope = this.host.capture();
+        const continuation = await continueHistory(scope, message.id, () => this.host.historyContinuationModel?.(scope));
+        return { ok: true, continuation };
+      }
       if (
         message.action === 'rebuild-schedule' ||
         message.action === 'recover-schedule' ||

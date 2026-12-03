@@ -35,6 +35,7 @@
 
 import type { AgentKind } from '@cindy/maker-core';
 import { getDeviceLinkInvokeContext, isDeviceLinkInvoke } from '../device-link/invoke-context.js';
+import { isLegacyContinuationNote } from '../legacy-olume-import/continuation.js';
 import { parseOrcaRemoteLead } from '../../shared/orcaRemoteWorker.js';
 import { isProviderShareAgentDeviceId } from '../../shared/providerShare.js';
 import { createSharedTaskSettingGuard } from './sharedTaskSetting.js';
@@ -566,12 +567,15 @@ export async function relocateForFreshStart(
   const model = row.model;
   const dbKind = normalizeDbAgentKind(row.agentKind);
   const handoffGeneration = deps.readPendingHandoffGeneration?.(sessionId);
-  const fullHandoff = buildHandoffText(await deps.listMessagesForHandoff(sessionId), {
-    fromLabel: `${agentEngineLabel(dbKind)} (on a different computer)`,
-    toLabel: agentEngineLabel(dbKind),
-    sessionId,
-    workingMemory: (await deps.readWorkingMemoryNote?.(sessionId)) ?? null,
-  });
+  const pending = await deps.peekPendingHandoff?.(sessionId);
+  const fullHandoff = isLegacyContinuationNote(pending)
+    ? pending
+    : buildHandoffText(await deps.listMessagesForHandoff(sessionId), {
+        fromLabel: `${agentEngineLabel(dbKind)} (on a different computer)`,
+        toLabel: agentEngineLabel(dbKind),
+        sessionId,
+        workingMemory: (await deps.readWorkingMemoryNote?.(sessionId)) ?? null,
+      });
   const fromAgentDeviceId = params.from ? params.from.agentDeviceId : row.agentDeviceId ?? null;
   const fromProviderId = params.from ? params.from.providerId : row.providerId;
   const assertCurrent = () => {
@@ -592,7 +596,9 @@ export async function relocateForFreshStart(
     }
   }
   assertCurrent();
-  const handoff = nativeId ? nativeRelocationHandoff(await deps.peekPendingHandoff?.(sessionId)) : fullHandoff;
+  const handoff = nativeId && !isLegacyContinuationNote(pending)
+    ? nativeRelocationHandoff(await deps.peekPendingHandoff?.(sessionId))
+    : fullHandoff;
   assertCurrent();
   await deps.applyAgentSwitchToDb(sessionId, {
     agentKind: dbKind,
@@ -1035,9 +1041,15 @@ export async function performSessionAgentSwitch(
   };
   // 全量交接(全新原生会话)带伙伴工作记忆账本;增量交接的目标引擎仍持有离场前记忆,不带。
   const workingMemory = (await deps.readWorkingMemoryNote?.(sessionId)) ?? null;
-  const buildFullHandoff = () => buildHandoffText(fullSourceMessages, { ...handoffOptsBase, workingMemory });
+  // The imported task's first-turn context lives outside the visible timeline.
+  const pending = await deps.peekPendingHandoff?.(sessionId);
+  const legacyContinuation = isLegacyContinuationNote(pending) ? pending : null;
+  const buildFullHandoff = () => legacyContinuation
+    ?? buildHandoffText(fullSourceMessages, { ...handoffOptsBase, workingMemory });
   let handoff: string;
-  if (parked) {
+  if (legacyContinuation) {
+    handoff = legacyContinuation;
+  } else if (parked) {
     const deltaMessages = await deps.listMessagesForHandoff(sessionId, {
       createdAt: parked.watermarkCreatedAt,
       rowid: parked.watermarkRowid,
@@ -1140,7 +1152,7 @@ export async function performSessionAgentSwitch(
       }
       if (relocatedNativeId) {
         // History is already in the native session. Only explain the changed execution environment.
-        handoff = nativeRelocationHandoff(await deps.peekPendingHandoff?.(sessionId));
+        handoff = legacyContinuation ?? nativeRelocationHandoff(await deps.peekPendingHandoff?.(sessionId));
       }
     }
     if (relocating) assertTransferCurrent();
@@ -1191,7 +1203,7 @@ export async function performSessionAgentSwitch(
       }
     }
 
-    if (relocating) assertTransferCurrent();
+    if (relocating || legacyContinuation) assertTransferCurrent();
     // ---- commit point:此后切换生效 ----
     try {
       await deps.applyAgentSwitchToDb(sessionId, {
@@ -1256,6 +1268,7 @@ export async function performSessionAgentSwitch(
           }
         : {}),
     };
+    if (legacyContinuation) assertTransferCurrent();
     let boundaryClientId: string | null = null;
     try {
       boundaryClientId = await deps.insertBoundaryMessage(sessionId, boundaryContent);

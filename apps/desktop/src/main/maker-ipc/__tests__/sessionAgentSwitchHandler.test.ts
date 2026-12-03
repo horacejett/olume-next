@@ -13,6 +13,7 @@ import {
   type PendingAgentSwitchIntent,
 } from '../sessionAgentSwitchHandler';
 import { createAgentHandoffPendingRegistry } from '../agentHandoff';
+import { buildLegacyContinuationNote } from '../../legacy-olume-import/continuation';
 import { MAKER_INVOKE } from '../channels';
 import { remoteAgentLinkError } from '../../remote-agent/controller/runClient';
 import { IpcHarness } from './helpers/ipcHarness';
@@ -80,6 +81,53 @@ const validParams = {
   model: 'gpt-5.5',
   providerId: null,
 };
+
+describe('imported history before the first task turn', () => {
+  const note = buildLegacyContinuationNote([{
+    id: 'archive-0',
+    role: 'user',
+    content: JSON.stringify({ text: '[OLume history]\n\nThe previous inspection found a pump leak.' }),
+    created_at: 1,
+  }], false)!.handoff;
+
+  it.each(['engine-switch', 'fresh-relocation'] as const)(
+    'preserves the complete opening history at the durable boundary after %s',
+    async (mode) => {
+      const { deps } = makeDeps({
+        getSessionRow: vi.fn(async () => makeRow({ sdkSessionId: null })),
+        listMessagesForHandoff: vi.fn(async () => []),
+        peekPendingHandoff: vi.fn(async () => note),
+      });
+      if (mode === 'engine-switch') {
+        await performSessionAgentSwitch(deps, { ...validParams, applyNow: true, skipBootstrap: true });
+      } else {
+        await relocateForFreshStart(deps, { sessionId: 's1', agentDeviceId: 'second-device', providerId: 'xd' });
+      }
+      expect(deps.insertBoundaryMessage).toHaveBeenCalledWith('s1', expect.objectContaining({
+        handoff: note,
+        consumed: false,
+      }));
+      expect(deps.setPendingHandoff).toHaveBeenLastCalledWith('s1', note, undefined);
+    },
+  );
+
+  it('does not publish the historical context if it was cleared during the switch', async () => {
+    let generation = 0;
+    const { deps } = makeDeps({
+      getSessionRow: vi.fn(async () => makeRow({ sdkSessionId: null })),
+      listMessagesForHandoff: vi.fn(async () => []),
+      readPendingHandoffGeneration: () => generation,
+      peekPendingHandoff: vi.fn(async () => {
+        generation += 1;
+        return note;
+      }),
+    });
+    await expect(performSessionAgentSwitch(deps, { ...validParams, applyNow: true, skipBootstrap: true }))
+      .rejects.toThrow('Session history changed');
+    expect(deps.insertBoundaryMessage).not.toHaveBeenCalled();
+    expect(deps.setPendingHandoff).not.toHaveBeenCalled();
+  });
+});
 
 describe('same-harness native relocation', () => {
   // Quota balancing is now automatic only while native context survives. Exercise the

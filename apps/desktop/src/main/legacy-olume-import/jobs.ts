@@ -6,8 +6,10 @@ import type { SessionImportShareArgs } from '../localDb/client/tx/types.js';
 import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile.js';
 import { sniffMediaMime } from '../cindy-media/sniffMediaMime.js';
 import { buildLooseUrl } from '../session-share/mediaUrlRewrite.pure.js';
-import type { LegacyImportReceipt } from '../../shared/legacyOlumeImport.js';
+import type { LegacyHistoryContinuation, LegacyImportReceipt } from '../../shared/legacyOlumeImport.js';
+import type { BotModelRoute } from '../../shared/botModelChain.js';
 import { digest, literalHistory, type HistoryPlan } from './history.js';
+import { buildLegacyContinuationNote, cleanLegacyContinuationText } from './continuation.js';
 
 import { ImportFailure } from './errors.js';
 import { ReadFailure } from './reader.js';
@@ -19,6 +21,7 @@ export interface ImportScope {
   assertCurrent(): void;
   assertSourceIsolated(root: string): void;
   workspace(id: string): string;
+  continuationWorkspace?(id: string, now: number): string;
   ingest(
     bytes: Buffer,
     mime: string,
@@ -208,6 +211,127 @@ async function softDelete(scope: ImportScope, id: string, expected: string): Pro
   );
   scope.assertCurrent();
   if (result.changes !== 1) throw new ImportFailure('TARGET_CHANGED');
+}
+
+/** Owner-scoped deterministic UUIDv8 for a single writable copy of an imported task. */
+function continuationId(owner: string, archiveId: string): string {
+  const hex = digest(JSON.stringify(['olume-history-continuation', owner, archiveId]));
+  const variant = ((Number.parseInt(hex[16], 16) & 3) | 8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+export async function continueHistory(
+  scope: ImportScope,
+  archiveId: string,
+  chooseModel: () => Promise<BotModelRoute | undefined> | undefined,
+): Promise<LegacyHistoryContinuation> {
+  if (!ID.test(archiveId)) throw new ImportFailure('INVALID_REQUEST');
+  return scope.lock(archiveId, async () => {
+    const job = read(scope, archiveId);
+    if (!job?.targetDigest || job.undoing || job.state === 'undone') throw new ImportFailure('INVALID_REQUEST');
+    const source = await snapshot(scope, archiveId);
+    if (!source || !['active', 'archived'].includes(source.status)) throw new ImportFailure('INVALID_REQUEST');
+    // The full digest still proves an import with a lost receipt. Once committed,
+    // organizer edits such as a title change do not change which archive this is.
+    if (job.state !== 'committed' && job.state !== 'modified' && digest(source.snapshot) !== job.targetDigest) {
+      throw new ImportFailure('TARGET_CHANGED');
+    }
+    const archive = JSON.parse(source.snapshot) as {
+      session: { title: string; updated_at: number; working_dir: string; model: string; sdk_session_id: string | null };
+      messages: Parameters<typeof buildLegacyContinuationNote>[0];
+    };
+    if (archive.session.working_dir !== job.workingDir || archive.session.model !== 'legacy-history' ||
+      archive.session.sdk_session_id !== null || archive.messages.length !== job.messages ||
+      archive.messages.some((message) => !message.id.startsWith(archiveId + '-'))) {
+      throw new ImportFailure('TARGET_CHANGED');
+    }
+
+    const id = continuationId(scope.key, archiveId);
+    const markerId = `${id}:legacy-history-continuation`;
+    const reuse = async () => {
+      const target = await scope.db.queryOne<{ status: string; content: string | null }>(
+        "SELECT s.status, m.content FROM sessions s LEFT JOIN messages m ON m.session_id = s.id AND m.id = ? AND m.role = 'context_rebuild' WHERE s.id = ?",
+        [markerId, id],
+      );
+      scope.assertCurrent();
+      if (!target) return;
+      if (target.status !== 'active' && target.status !== 'archived') throw new ImportFailure('TARGET_UNAVAILABLE');
+      const marker = JSON.parse(target.content ?? '{}') as { legacyArchiveId?: string; truncated?: boolean };
+      if (marker?.legacyArchiveId !== archiveId || typeof marker.truncated !== 'boolean') throw new ImportFailure('TARGET_CHANGED');
+      return { id, truncated: marker.truncated };
+    };
+    const existing = await reuse();
+    if (existing) return existing;
+
+    const note = buildLegacyContinuationNote(archive.messages, job.kind === 'agent');
+    if (!note) throw new ImportFailure('EMPTY_HISTORY');
+    const route = await chooseModel();
+    scope.assertCurrent();
+    if (!route || route.agentDeviceId) throw new ImportFailure('MODEL_REQUIRED');
+    if (!scope.continuationWorkspace) throw new ImportFailure('TARGET_UNAVAILABLE');
+    const confirmed = await snapshot(scope, archiveId);
+    if (!confirmed || confirmed.status !== source.status || confirmed.snapshot !== source.snapshot) {
+      throw new ImportFailure('TARGET_CHANGED');
+    }
+
+    const now = Date.now();
+    const workingDir = scope.continuationWorkspace(id, archive.session.updated_at);
+    const params: SessionImportShareArgs = {
+      session: {
+        id,
+        title: cleanLegacyContinuationText(archive.session.title) || 'OLUME',
+        workingDir,
+        workspaceKind: 'dialogue',
+        worktreePath: null,
+        model: route.model,
+        effort: route.effort,
+        permissionMode: 'ask',
+        providerId: route.providerId,
+        status: 'active',
+        sdkSessionId: null,
+        totalTokenUsage: 0,
+        totalCostUsd: 0,
+        contextTokens: 0,
+        contextWindow: 0,
+        fastMode: route.fastMode,
+        planModeEnabled: false,
+        agentKind: route.harness === 'claude' ? 'cc' : route.harness,
+        orcaRole: null,
+        source: 'desktop',
+        extraDirs: '[]',
+        codexHistoryHasProductPrompt: null,
+        clearedAt: null,
+        userSendAt: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+      messages: [{
+        id: markerId,
+        clientId: markerId,
+        role: 'context_rebuild',
+        content: JSON.stringify({ ...note, consumed: false, sourceUserClientId: null, legacyArchiveId: archiveId }),
+        toolUseId: null,
+        agentMeta: null,
+        agentKind: null,
+        createdAt: now,
+        rewindAt: now,
+      }],
+    };
+    scope.assertCurrent();
+    try {
+      await scope.db.tx('session.importShare', params);
+    } catch (error) {
+      // A lost database receipt is indistinguishable from a failure until the atomic marker is read.
+      scope.assertCurrent();
+      const committed = await reuse();
+      if (!committed) throw error;
+      scope.changed(id);
+      return committed;
+    }
+    scope.assertCurrent();
+    scope.changed(id);
+    return { id, truncated: note.truncated };
+  });
 }
 
 /** 回执先于目标提交落盘；进程崩溃和提交回执丢失均先对账，再决定是否重试。 */

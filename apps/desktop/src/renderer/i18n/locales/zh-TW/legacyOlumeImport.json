@@ -46,7 +46,12 @@
   "open": "開啟任務",
   "undo": "復原匯入",
   "undoHint": "復原會將未修改的匯入任務移至資源回收筒。複製的檔案保留以便恢復；來源資料不受影響。",
-  "readOnly": "舊版 OLume 匯入歷史 · 唯讀。無法呼叫模型、工具或恢復舊版執行狀態。",
+  "readOnly": "舊版 OLUME 匯入紀錄",
+  "continueHistory": "帶著歷史繼續",
+  "continueModelRequired": "請先啟用本機可用的模型，再繼續這項任務。",
+  "continueEmptyHistory": "這項任務沒有可用於接續的對話內容。",
+  "continueFailed": "暫時無法繼續這項任務，請重試。",
+  "continueTruncated": "已帶入較近的對話。更早的內容可在原紀錄查看。",
   "source": "匯入來源",
   "native": "CLI 歷史與分享檔案",
   "states": {

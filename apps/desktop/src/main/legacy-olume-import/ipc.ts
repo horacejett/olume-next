@@ -78,6 +78,20 @@ function capture(): ImportScope {
       assertSeparateSource(sourceRoot, [...targets, buildDialogueWorkspaceDir(id, now)]);
       return ensureDialogueWorkspaceDir(id, now);
     },
+    continuationWorkspace: (id, now) => {
+      assertCurrent();
+      const target = buildDialogueWorkspaceDir(id, now);
+      for (const directory of [path.dirname(target), target]) {
+        const existing = fs.lstatSync(directory, { throwIfNoEntry: false });
+        if (existing && !existing.isDirectory()) throw new ImportFailure('TARGET_UNAVAILABLE');
+      }
+      const actual = ensureDialogueWorkspaceDir(id, now);
+      const expected = path.join(fs.realpathSync(workspaceRoot), path.relative(workspaceRoot, target));
+      if (fs.realpathSync(actual) !== expected || fs.readdirSync(actual).length !== 0) {
+        throw new ImportFailure('TARGET_UNAVAILABLE');
+      }
+      return actual;
+    },
     ingest: async (buffer, mimeType, id, check) => {
       check();
       const result = await ingestMedia(
@@ -121,6 +135,18 @@ function capture(): ImportScope {
 }
 const controller = new LegacyImportController({
   capture,
+  historyContinuationModel: async (scope) => {
+    const { inspectAppDefaultModel } = await import('../maker-ipc/appDefaultModelControl.js');
+    scope.assertCurrent();
+    const { current, available } = await inspectAppDefaultModel();
+    scope.assertCurrent();
+    const local = available.map((item) => item.route).filter((route) => !route.agentDeviceId);
+    const preferred = current && !current.agentDeviceId
+      ? local.find((route) => route.harness === current.harness
+          && route.providerId === current.providerId && route.model === current.model)
+      : undefined;
+    return preferred ?? local[0];
+  },
   schedules: async (scope) => {
     scope.assertCurrent();
     const { awaitReadyWithTimeout } = await import('../maker-ipc/schedule.js');
