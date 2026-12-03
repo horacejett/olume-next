@@ -19,6 +19,10 @@
           ><button id="choose" class="primary" data-text="import"></button>
         </div>
       </header>
+      <details class="configuration">
+        <summary data-text="asrSettings"></summary>
+        <div id="asr-settings"></div>
+      </details>
       <input id="file" type="file" hidden />
       <div id="notice" role="status" aria-live="polite" hidden></div>
       <div id="progress" role="status" hidden>
@@ -39,7 +43,7 @@
             <p data-text="local"></p>
           </div>
           <article id="detail" hidden>
-            <p class="eyebrow" data-text="notTranscribed"></p>
+            <p class="eyebrow" id="transcription-state"></p>
             <h2 id="detail-title"></h2>
             <dl id="metadata"></dl>
             <audio id="audio" controls preload="metadata"></audio>
@@ -47,7 +51,13 @@
             <p id="record-state"></p>
             <div class="transcript">
               <h3 data-text="transcript"></h3>
-              <p data-text="transcriptEmpty"></p>
+              <p id="asr-hint" data-text="asrSendHint"></p>
+              <div class="actions">
+                <button id="transcribe" class="primary" data-text="asrStart"></button
+                ><button id="cancel-transcription" data-text="cancel" hidden></button>
+              </div>
+              <p id="transcription-error" role="status" hidden></p>
+              <div id="transcript-content"></div>
             </div>
             <div class="actions">
               <button id="rename" data-text="rename"></button>

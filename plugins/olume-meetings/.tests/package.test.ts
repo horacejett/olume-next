@@ -14,7 +14,7 @@ describe('会议插件包', () => {
     const packed = await packGhostDir(source, { sessionWorkdir: root });
     expect(packed.ok, packed.ok ? '' : JSON.stringify(packed)).toBe(true);
     if (!packed.ok) return;
-    expect(path.basename(packed.cindyPath)).toBe('olume-meetings-0.1.1.olume');
+    expect(path.basename(packed.cindyPath)).toBe('olume-meetings-0.2.0-candidate.1.olume');
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'olume-meeting-pack-'));
     try {
       const manager = new GhostManager({ getRootDir: () => tmp, getLocale: () => 'zh-CN' });
@@ -22,14 +22,13 @@ describe('会议插件包', () => {
       expect(inspected.manifest).toMatchObject({
         id: 'olume-meetings',
         name: '会议',
-        version: '0.1.1',
+        version: '0.2.0-candidate.1',
         library: true,
         cindy: { media: ['deposit'] },
         panel: { position: 'tab', html: 'main-view.html' },
         mainView: { html: 'main-view.html' },
       });
       expect(inspected.manifest.node).toBeUndefined();
-      expect(inspected.manifest.network).toBeUndefined();
       if (!('packageSha256' in inspected)) throw new Error('Missing inspected package digest');
       const installed = await manager.install(packed.cindyPath, {
         expectedPackageSha256: inspected.packageSha256,
@@ -45,6 +44,18 @@ describe('会议插件包', () => {
       );
       expect(installedPanel).toContain('src="view.js"');
       expect(installedPanel).toContain('id="choose"');
+      expect(inspected.manifest.settingsHtml).toBe('settings.html');
+      expect(inspected.manifest.network).toEqual({
+        hosts: [],
+        connections: [
+          {
+            key: 'asr',
+            label: 'File transcription service',
+            inject: { header: 'Authorization', format: 'Bearer {value}' },
+            maxConnections: 1,
+          },
+        ],
+      });
       const zip = await JSZip.loadAsync(await fs.readFile(packed.cindyPath));
       const files = Object.keys(zip.files);
       expect(files).toContain('main.js');

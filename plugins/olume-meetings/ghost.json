@@ -2,8 +2,8 @@
   "schemaVersion": 3,
   "id": "olume-meetings",
   "name": "Meetings",
-  "description": "Import, organize and play meeting audio on this device.",
-  "version": "0.1.1",
+  "description": "Archive audio and explicitly transcribe with your configured service. Candidate host required.",
+  "version": "0.2.0-candidate.1",
   "minCindyVersion": "0.1.64",
   "entry": "main.js",
   "launch": "on-demand",
@@ -27,5 +27,19 @@
     "zh-CN": "locales/zh-CN.json",
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
+  },
+  "settingsHtml": "settings.html",
+  "network": {
+    "connections": [
+      {
+        "key": "asr",
+        "label": "File transcription service",
+        "inject": {
+          "header": "Authorization",
+          "format": "Bearer {value}"
+        },
+        "maxConnections": 1
+      }
+    ]
   }
 }

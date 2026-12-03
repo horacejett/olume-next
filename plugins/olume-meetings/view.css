@@ -61,8 +61,10 @@ button:hover {
   background: var(--surface-chip);
 }
 button:focus-visible,
+audio:focus-visible,
 input:focus-visible,
-audio:focus-visible {
+select:focus-visible,
+summary:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
 }
@@ -204,7 +206,73 @@ dialog .actions {
   justify-content: flex-end;
   margin-top: 24px;
 }
+.configuration {
+  margin-bottom: 24px;
+  border-radius: 12px;
+  padding: 16px;
+  background: var(--surface-elevated);
+}
+.configuration summary {
+  cursor: pointer;
+  min-height: 36px;
+  display: list-item;
+  align-content: center;
+}
+.asr-settings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+.asr-settings p,
+.asr-settings .actions {
+  grid-column: 1 / -1;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.asr-settings label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.asr-settings input,
+.asr-settings select {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-primary);
+  font: inherit;
+  padding: 8px 12px;
+}
+.settings-page {
+  background: transparent;
+  padding: 12px;
+}
+#transcript-content {
+  margin-top: 24px;
+}
+.transcript-segment {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  margin-bottom: 16px;
+}
+.transcript-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+}
+#transcription-error {
+  margin-top: 12px;
+}
 @media (max-width: 640px) {
+  .asr-settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
   main {
     padding: 20px;
   }

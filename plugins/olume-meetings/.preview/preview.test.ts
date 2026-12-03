@@ -4,7 +4,8 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, type Page } from 'playwright-core';
 import sharp from 'sharp';
-import { fixture, gate, wav } from '../.tests/fixture';
+import { gate, wav } from '../.tests/fixture';
+import { asrFixture, asrConfig, fakeToken } from '../.tests/asr-fixture';
 import { translations } from '../locale.js';
 import '../../../apps/desktop/src/renderer/themes/colors';
 import { colorRegistry } from '../../../apps/desktop/src/renderer/themes/color-registry';
@@ -12,16 +13,66 @@ import { colorRegistry } from '../../../apps/desktop/src/renderer/themes/color-r
 // 真实插件页面、逻辑页和 BroadcastChannel；仅替换宿主桥、媒体仓与协议。
 // 运行临时 Chromium，不启动 OLUME/Electron，不读取真实用户文件或录音。
 it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题 × 双尺寸', async () => {
-  const f = await fixture();
+  const f = await asrFixture();
   const root = path.resolve('plugins/olume-meetings');
-  const output = path.resolve('.codex-audit/meeting-library');
+  const output = path.resolve('.codex-audit/meeting-asr-candidate');
   await mkdir(output, { recursive: true });
   let locale = 'en';
   let theme: 'light' | 'dark' = 'light';
   const errors: string[] = [];
+  let config: Record<string, unknown> = { ...asrConfig, model: 'initial-model' };
+  let connected = false;
+  let settingsGate: ReturnType<typeof gate> | undefined;
+  let initialKv: ReturnType<typeof gate> | undefined = gate();
+  let disconnectGate: ReturnType<typeof gate> | undefined;
+  const settingsWrites = { save: 0, disconnect: 0, kv: 0 };
+  f.asr.token = false;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
     try {
+      if (url.pathname === '/kv' || url.pathname.startsWith('/connections')) {
+        res.setHeader('content-type', 'application/json');
+        if (req.method === 'PUT' || req.method === 'POST') {
+          const chunks: Buffer[] = [];
+          for await (const chunk of req) chunks.push(Buffer.from(chunk));
+          const value = JSON.parse(Buffer.concat(chunks).toString());
+          if (url.pathname === '/kv') {
+            settingsWrites.kv++;
+            expect(JSON.stringify(value)).not.toContain(fakeToken);
+            config = value;
+          } else {
+            settingsWrites.save++;
+            expect(value).toMatchObject({ host: 'asr.example.invalid', token: fakeToken });
+            await settingsGate?.block();
+            connected = true;
+            f.asr.token = true;
+          }
+          res.end(JSON.stringify({ ok: true }));
+        } else if (req.method === 'DELETE') {
+          settingsWrites.disconnect++;
+          await disconnectGate?.block();
+          connected = false;
+          f.asr.token = false;
+          res.writeHead(204).end();
+        } else {
+          if (url.pathname === '/kv') await initialKv?.block();
+          res.end(
+            JSON.stringify(
+              url.pathname === '/kv'
+                ? config
+                : [
+                    {
+                      key: 'asr',
+                      connections: connected
+                        ? [{ id: 'synthetic', host: 'asr.example.invalid' }]
+                        : [],
+                    },
+                  ],
+            ),
+          );
+        }
+        return;
+      }
       if (url.pathname === '/app-context' || url.pathname === '/wake') {
         res.setHeader('content-type', 'application/json');
         res.end(
@@ -135,6 +186,30 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     await brain.goto(origin + '/__boot__');
     await page.goto(origin + '/main-view.html');
     await page.locator('#empty').waitFor({ state: 'visible' });
+    await initialKv.entered;
+    expect(await page.locator('input[name="model"]').isDisabled()).toBe(true);
+    await page.evaluate(async () => {
+      const form = document.querySelector('form.asr-settings') as HTMLFormElement;
+      await form.onsubmit?.(new SubmitEvent('submit', { cancelable: true }));
+    });
+    locale = 'zh-CN';
+    await page.locator('#refresh').click();
+    await waitIdle();
+    expect(await page.locator('input[name="model"]').isDisabled()).toBe(true);
+    expect(settingsWrites).toEqual({ save: 0, disconnect: 0, kv: 0 });
+    initialKv.release();
+    initialKv = undefined;
+    await page.waitForFunction(
+      () => !document.querySelector<HTMLInputElement>('input[name="model"]')?.disabled,
+    );
+    expect(await page.locator('input[name="model"]').inputValue()).toBe('initial-model');
+    await page.locator('.configuration summary').click();
+    await page.locator('input[name="model"]').fill('user-draft');
+    locale = 'en';
+    await page.locator('#refresh').click();
+    await waitIdle();
+    expect(await page.locator('input[name="model"]').inputValue()).toBe('user-draft');
+    await page.locator('.configuration summary').click();
     const chooser = page.waitForEvent('filechooser');
     await page.locator('#choose').click();
     await (await chooser).setFiles(input);
@@ -184,10 +259,128 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     await brain.goto(origin + '/__boot__');
     await page.reload();
     await page.locator('.record').click();
-    expect(await page.locator('#detail-title').textContent()).toBe('Product review');
+    await page.getByRole('heading', { name: 'Product review', exact: true }).waitFor();
     await page.waitForFunction(
       () => (document.querySelector('audio') as HTMLAudioElement).duration === 1,
     );
+
+    await page.locator('.configuration summary').click();
+    await page.locator('input[name="endpoint"]').fill(asrConfig.endpoint);
+    await page.locator('input[name="model"]').fill(asrConfig.model);
+    await page.locator('input[name="token"]').fill(fakeToken);
+    await page.locator('.asr-settings button[type="submit"]').click();
+    await page.waitForFunction(
+      () => document.querySelector('.settings-status')?.textContent === 'Settings saved.',
+    );
+    expect(await page.locator('input[name="token"]').inputValue()).toBe('');
+    expect(f.fetchImpl).not.toHaveBeenCalled();
+    settingsGate = gate();
+    await page.locator('input[name="token"]').fill(fakeToken);
+    await page.locator('.asr-settings button[type="submit"]').click();
+    await settingsGate.entered;
+    expect(await page.locator('.disconnect').isDisabled()).toBe(true);
+    expect(await page.locator('.asr-settings button[type="submit"]').isDisabled()).toBe(true);
+    const beforeBlockedSave = { ...settingsWrites };
+    locale = 'zh-CN';
+    await page.locator('#refresh').click();
+    await waitIdle();
+    expect(await page.locator('.disconnect').isDisabled()).toBe(true);
+    await page.evaluate(async () => {
+      const button = document.querySelector('.disconnect') as HTMLButtonElement;
+      const form = document.querySelector('form.asr-settings') as HTMLFormElement;
+      await button.onclick?.(new MouseEvent('click'));
+      await form.onsubmit?.(new SubmitEvent('submit', { cancelable: true }));
+    });
+    expect(settingsWrites).toEqual(beforeBlockedSave);
+    settingsGate.release();
+    await page.waitForFunction(
+      (expected) => document.querySelector('.settings-status')?.textContent === expected,
+      translations['zh-CN'].asrConfigSaved,
+    );
+    settingsGate = undefined;
+    disconnectGate = gate();
+    await page.locator('.disconnect').click();
+    await disconnectGate.entered;
+    const beforeBlockedDisconnect = { ...settingsWrites };
+    locale = 'en';
+    await page.locator('#refresh').click();
+    await waitIdle();
+    expect(await page.locator('.asr-settings button[type="submit"]').isDisabled()).toBe(true);
+    await page.evaluate(async () => {
+      const button = document.querySelector('.disconnect') as HTMLButtonElement;
+      const form = document.querySelector('form.asr-settings') as HTMLFormElement;
+      await form.onsubmit?.(new SubmitEvent('submit', { cancelable: true }));
+      await button.onclick?.(new MouseEvent('click'));
+    });
+    expect(settingsWrites).toEqual(beforeBlockedDisconnect);
+    disconnectGate.release();
+    disconnectGate = undefined;
+    await page.waitForFunction(
+      (expected) => document.querySelector('.settings-status')?.textContent === expected,
+      translations.en.asrNotConnected,
+    );
+    expect(connected).toBe(false);
+    expect(await page.locator('.disconnect').isDisabled()).toBe(true);
+    await page.locator('input[name="token"]').fill(fakeToken);
+    await page.locator('.asr-settings button[type="submit"]').click();
+    await page.waitForFunction(
+      (expected) => document.querySelector('.settings-status')?.textContent === expected,
+      translations.en.asrConfigSaved,
+    );
+    await page.screenshot({ path: path.join(output, 'settings.png'), fullPage: true });
+    await page.locator('.configuration summary').click();
+    await page.locator('#transcribe').click();
+    await page.locator('.transcript-segment button').waitFor();
+    await page.locator('.transcript-segment button').click();
+    expect(
+      await page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.currentTime),
+    ).toBeCloseTo(0.125, 3);
+    expect(await page.locator('#transcript-content').textContent()).toContain('A: 合成转写结果');
+    f.asr.hold = true;
+    await page.locator('#transcribe').click();
+    await page.locator('#cancel-transcription').waitFor({ state: 'visible' });
+    await page.waitForFunction(
+      () => !document.querySelector<HTMLButtonElement>('#cancel-transcription')?.disabled,
+    );
+    await page.locator('#cancel-transcription').click();
+    await page.waitForFunction(() =>
+      document.querySelector('#transcription-state')?.textContent?.includes('Request stopped.'),
+    );
+    expect(f.asr.aborted).toBe(1);
+    expect(await page.locator('#transcript-content').textContent()).toContain('合成转写结果');
+    await page.screenshot({ path: path.join(output, 'cancelled.png'), fullPage: true });
+    f.asr.hold = false;
+    f.asr.status = 401;
+    await page.locator('#transcribe').click();
+    await page.waitForFunction(
+      (expected) => document.querySelector('#transcription-error')?.textContent === expected,
+      translations.en.asrAuthRejected,
+    );
+    await page.screenshot({ path: path.join(output, 'auth-error.png'), fullPage: true });
+    f.asr.status = 200;
+    f.asr.body = { text: 'Plain transcript without invented timestamps.' };
+    await page.locator('#transcribe').click();
+    await page.waitForFunction(() =>
+      document.querySelector('#transcript-content')?.textContent?.includes('Plain transcript'),
+    );
+    expect(await page.locator('.transcript-segment').count()).toBe(0);
+    await page.screenshot({ path: path.join(output, 'plain-text.png'), fullPage: true });
+    f.asr.body = {
+      text: '合成转写结果',
+      segments: [{ start: 0.125, end: 0.875, text: '合成转写结果', speaker: 'A' }],
+    };
+    await page.locator('#transcribe').click();
+    await page.locator('.transcript-segment button').waitFor();
+    const asrCalls = f.fetchImpl.mock.calls.length;
+    await brain.close();
+    await f.slot.disposeAll();
+    brain = await context.newPage();
+    track(brain);
+    await brain.goto(origin + '/__boot__');
+    await page.reload();
+    await page.locator('.record').click();
+    await page.locator('.transcript-segment button').waitFor();
+    expect(f.fetchImpl).toHaveBeenCalledTimes(asrCalls);
 
     const shots: string[] = [];
     for (const nextLocale of Object.keys(translations)) {
@@ -246,7 +439,9 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     await page.waitForFunction(() => document.querySelectorAll('.record').length === 2);
     await waitIdle();
     await page.locator('.record').filter({ hasText: 'Recovery' }).click();
-    expect(await page.locator('#record-state').textContent()).toContain('Import interrupted');
+    await page.waitForFunction(() =>
+      document.querySelector('#record-state')?.textContent?.includes('Import interrupted'),
+    );
     await page.screenshot({ path: path.join(output, 'interrupted-import.png'), fullPage: true });
     f.control.failWrite = () => false;
     await page.locator('#file').setInputFiles(recoveryInput);
@@ -319,7 +514,15 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
             'delete-confirmation',
             'delete',
           ],
-          screenshots: 21,
+          screenshots: 25,
+          transcription: [
+            'settings-save-no-ASR',
+            'timestamp-seek',
+            'abort-HTTP',
+            '401-keeps-old-transcript',
+            'plain-text-no-timeline',
+            'restart-no-resubmit',
+          ],
           locales: Object.keys(translations),
           themes: ['light', 'dark'],
           widths: [1280, 520],
@@ -330,6 +533,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
             'Windows/Linux runtime',
             'non-WAV codecs',
           ],
+          engine: 'chromium',
           browser: browser.version(),
           platform: process.platform,
         },
