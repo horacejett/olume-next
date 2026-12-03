@@ -1,3 +1,4 @@
+import { changeConnection, readConnectionState, readyGeneration } from './connection-state.js';
 import { loadWords } from './locale.js';
 
 const channel = new BroadcastChannel('olume-knowledge-v1');
@@ -99,8 +100,7 @@ function sourceCard(source) {
     status.textContent = checked.ok ? text.reachable : text[checked.error];
   }));
   const remove = button(text.remove, () => run(async () => {
-    const response = await fetch(`/secrets/${source}_connection`, { method: 'DELETE' });
-    if (!response.ok) throw new Error('delete');
+    await mutate(false, crypto.randomUUID(), { method: 'DELETE' });
     status.textContent = text.removed;
     if (sourcePicker.value === source) resetResults();
   }));
@@ -113,8 +113,10 @@ function sourceCard(source) {
 
   const update = async () => {
     const saved = (await secretStates()).some(item => item.key === `${source}_connection` && item.saved);
-    states.textContent = saved ? text.saved : text.notConfigured;
-    check.disabled = remove.disabled = !saved;
+    const configured = saved && readyGeneration(await readConnectionState(fetch), source);
+    states.textContent = configured ? text.saved : text.notConfigured;
+    check.disabled = !configured;
+    remove.disabled = !saved;
   };
 
   async function run(action) {
@@ -133,6 +135,16 @@ function sourceCard(source) {
     }
   }
 
+  async function mutate(enabled, generation, request) {
+    await changeConnection({
+      fetcher: fetch, locks: navigator.locks, source, generation, enabled,
+      commit: async () => {
+        const response = await fetch(`/secrets/${source}_connection`, request);
+        if (!response.ok) throw new Error('credentialUnavailable');
+      },
+    });
+  }
+
   form.addEventListener('submit', event => {
     event.preventDefault();
     let endpoint;
@@ -144,16 +156,14 @@ function sourceCard(source) {
       status.textContent = text.invalidAddress;
       return;
     }
+    const generation = crypto.randomUUID();
     const value = JSON.stringify({
       version: 1, url: endpoint.href, username: user?.control.value.trim(),
-      credential: credential.control.value.trim(), revision: crypto.randomUUID(),
+      credential: credential.control.value.trim(), revision: generation,
     });
     credential.control.value = '';
     void run(async () => {
-      const response = await fetch(`/secrets/${source}_connection`, {
-        method: 'PUT', body: JSON.stringify({ value }),
-      });
-      if (!response.ok) throw new Error('save');
+      await mutate(true, generation, { method: 'PUT', body: JSON.stringify({ value }) });
       if (sourcePicker.value === source) resetResults();
       const checked = await request(source, 'probe');
       status.textContent = checked.ok ? text.reachable : text[checked.error];

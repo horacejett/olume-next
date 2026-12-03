@@ -10,7 +10,7 @@ const methods = ['probe', 'bases', 'browse', 'search', 'read'] as const;
 type Operation = typeof methods[number];
 type ErrorCode = 'invalidRequest' | 'notConfigured' | 'connectionFailed' | 'operationFailed';
 
-type Params = { query?: unknown; nodeId?: unknown; parentId?: unknown };
+type Params = { generation?: unknown; query?: unknown; nodeId?: unknown; parentId?: unknown };
 interface Request {
   method?: unknown;
   params?: Params;
@@ -26,7 +26,7 @@ export async function execute(
     request.method !== `${kind}/${operation}`) return { ok: false, error: 'invalidRequest' };
   const raw = request.cindy?.secrets?.[`${kind}_connection`];
   const config = connection(kind, raw);
-  if (!config) return { ok: false, error: 'notConfigured' };
+  if (!config || config.generation !== request.params?.generation) return { ok: false, error: 'notConfigured' };
   const { source, password, origin } = config;
   const fetch = fetchForOrigin(origin);
   const adapter = kind === 'bisheng'
@@ -87,7 +87,8 @@ function connection(kind: KnowledgeSourceType, raw: string | undefined) {
   if (!raw || raw.length > 4096) return undefined;
   try {
     const value = JSON.parse(raw);
-    if (value?.version !== 1) return undefined;
+    if (value?.version !== 1 || typeof value.revision !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(value.revision)) return undefined;
     const endpoint = approvedEndpoint(value.url);
     const username = text(value.username, 200);
     const password = text(value.credential, 2048);
@@ -98,7 +99,7 @@ function connection(kind: KnowledgeSourceType, raw: string | undefined) {
       authMode: kind === 'bisheng' ? 'jwt' : 'bearer', encryptedCredential: '', enabled: true,
       createdAt: '', updatedAt: '',
     };
-    return { source, password, origin: endpoint.origin };
+    return { source, password, origin: endpoint.origin, generation: value.revision as string };
   } catch {
     return undefined;
   }
