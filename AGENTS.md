@@ -26,7 +26,8 @@
 - 框架沿用 Node 22、pnpm、TypeScript 和既有库。依赖优先复用锁定版本；新依赖先核验来源和版本。原协议包内部 @cindy 名称保留以维持兼容，许可证/NOTICE/来源必须可追溯。
 - 公共ModelRegistry与账户模型合同分开：匿名/api/model-catalog/catalog的registrySchemaVersion=6/5只发布静态非秘密数据；/api/model-access/models仍schemaVersion=5，凭据/成员资格不得由公共目录推断。固定快照同revision不可悄悄换内容，V5必须原投影；旧私有冻结版本缺证据须明示缺口。
 - 服务端按已核验的公开客户端合同实现；记录路径、请求/响应、错误、状态/重连及测试映射。未知行为标缺口，不编造成功或 capabilities。不能声称从客户端还原了私有后端实现。
-- 默认模块化单实例服务，业务服务注入 CloudAuthenticate；每次验证签名、issuer、audience、区域、会话归属与撤销。不能仅 decode JWT，不能由请求自报 owner。WebSocket 要验证绑定设备及持续会话有效性。
+- 2026-12-04 维护者明确认证、协调与重业务分离。认证站保留 New API 身份适配、会话和撤销、服务发现及轻量协调。模型推理与协议转换、托管转写、媒体大对象等进入独立业务进程、入口和资源预算。已有路径通过边缘兼容，先验隔离及回退。账户卷继续单写。见 [云职责和迁移](docs/cloud-service-boundaries-2026-12-04.md)。
+- 现有服务通过 CloudAuthenticate 注入身份判断；每次验证签名、issuer、audience、区域、会话归属与撤销。不能仅 decode JWT，不能由请求自报 owner。WebSocket 要验证绑定设备及持续会话有效性。
 - 单实例持久目录在仓库外；合成验证用临时目录、loopback 和假网关。不读取实际 .env、生产凭据、旧数据或已登录演示资料。机密不得入 Git/日志，上传对象必须 owner 隔离、限额且可回收。
 - 保持 TapDB 永久禁用，不将统计作为待开发服务。业务需要的在线状态与产品统计分开。
 - 源码与合成 HTTP/WS/CLI 测试可自主执行；不自行启动 Electron/手机、签名安装、真实模型/ASR/IM 或操作旧生产；新机器部署遵守已给授权。真实运行证据与合成证据分开。
