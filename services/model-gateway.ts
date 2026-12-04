@@ -158,6 +158,7 @@ export function createModelGatewayServer(options: {
   shutdownSignal?: AbortSignal;
 }) {
   const authorize = createModelAuthorizer(options.bridgeKey, options.bridgeFetch ?? fetch);
+  const origin = new URL(options.publicUrl).origin;
   return createAccountHttpServer({
     publicUrl: options.publicUrl,
     shutdownSignal: options.shutdownSignal,
@@ -174,6 +175,9 @@ export function createModelGatewayServer(options: {
       if (kind === 'health') return json({ status: 'ok' });
       if (!kind) return failure(new ServiceError('SERVICE_NOT_CONFIGURED', 404));
       try {
+        if (kind === 'inference' && request.headers.has('origin') && request.headers.get('origin') !== origin) {
+          throw new ServiceError('ORIGIN_REJECTED', 403);
+        }
         const token = readToken(request, kind);
         const current = () => authorize(kind, token, request.signal);
         const { deploymentId, sessionId, bindingId, gateway } = await current();
