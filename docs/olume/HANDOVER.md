@@ -12,6 +12,8 @@
 
 **生产发布边界**。深圳当前仍运行 0.1.45 `0ac63120`。最终生产候选 0.1.46 `c15965f777` 由该生产基线回植模型拆分、图像限流及既有来源校验，未带入插件对象写入格式变化。已同步 GitHub、暂存深圳 `/home/olume-admin/model-worker-c15965f7-stage`。统一类型、101 项行为、16 项安装器，以及 Ubuntu 从实际 0.1.45 产物开始的 36 类合成升级和全冷恢复通过。现有 SSH 提供固定云版本和进程操作。独立模型 systemd、Nginx 精确路由和 SkillHub 发布审批需一次系统管理员执行。当前 Safari 页面受计算机操作限制，尚未切流。正式 TLS 配置、模型 cgroup 压力和付费生图待验。独立模型 HTTPS 域名、转写及大文件拆分单独推进。 [生产候选、暂存和接续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/PROJECT-STATE.md)
 
+维护者已核对双区通道所需的三项现网配置。固定管理员发布脚本已上传，本地与 Ubuntu 各通过 15 项合成编排检查；已交付含摘要检查的单条命令，等待安装回执。下一步按实际 `current`、两个单元及 HTTPS 合同确认结果。 [操作记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/PROJECT-STATE.md)
+
 **2026-12-04 云内存减压和 SSH 应急**。同版恢复后公网健康 200。Node 堆耗尽有日志实证，事故触发请求仍待查。已做两项减压候选和一条固定 SSH 诊断命令，账户、中继、运维回归分别通过。现 SSH 可启停；应急归档恢复需待生命周期互斥和一次授权安装。 [压测、候选与接续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-memory-2026-12-04.md)
 
 **2026-12-04 H5 原声消息与国内登录事件**。维护者确认默认按住录音、松手发送，支持滑出取消和点击录音。H5 按当前桌面能力显示入口，沿授权设备与原任务队列发送原声。桌面保留会话录音，未启用自动转写。国内云 0.1.45 已于 10:32 恢复。Safari 的真实会话回放等待可用登录。恢复过程与两路音频验收见 [本轮证据与接续](iterations/h5-original-audio-2026-12-04.md)。
