@@ -7,7 +7,7 @@
 复核上游正式 v0.1.155，commit `9e17d5bb9f61e85b27a743747276e4b1ffdcc319`，Apache-2.0 LICENSE blob `d645695673349e3947e8e5ae42332d0ac3164cd7`。原移动输入连接原生语音与转写。候选沿用固定 v0.1.130 的 Expo Web 会话、媒体播放器和已有附件合同，网页原声录制由浏览器提供。 [上游正式发行](https://github.com/makecindy/cindy/releases/tag/v0.1.155) · [移动端合同](https://github.com/horacejett/olume-mobile/blob/main/docs/HTTPS-H5-AUTH.md#h5-原声消息候选)
 
 - Desktop 完整类型检查、265 项定向测试通过。四段实际编码的 WAV、Ogg/Opus、WebM/Opus 和碎片 MP4/AAC 通过桌面格式校验，两段视频误标被拒。远程授权及普通文件历史兼容回归通过。
-- 移动 typecheck、38 项本地全量测试、Expo Web 导出与品牌守卫通过。使用合成录音在 Chromium 验证触屏、键鼠、迟到授权取消和发送原字节。网关测试覆盖并发去重、桌面回执恢复、拒绝旧桌面和上传时撤权。
+- 移动 typecheck、38 项本地全量测试、Expo Web 导出与品牌守卫通过。使用合成录音在 Chromium 验证触屏、键鼠、迟到授权取消和发送原字节。网关测试覆盖并发去重、桌面回执恢复、拒绝旧桌面和上传时撤权。手机视口 WebKit 的 MediaRecorder 实际编码合成音轨为 5,313 字节 MP4，播放进度推进；同一份字节通过 H5 入口和桌面容器校验。
 - 线上移动 nginx 现有请求体上限为 16 KiB。上线候选在独立的移动上传路由准备 11 MiB 请求上限，Ubuntu 上以隔离配置验证语法。移动 H5 与桌面原声能力尚未作为正式版本发布。发布后需用实际麦克风和两端会话确认录音可送达和回放。
 
 ## PC 生成音频与登录故障
