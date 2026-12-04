@@ -90,10 +90,13 @@ beforeEach(() => {
   __testing.reset();
 });
 
-it('applies existing device-control and guest gates to BOT history audio', async () => {
+it.each([
+  { kind: 'audio', href: 'xdt-audio://local/?path=%2Fworkspace%2Fclip.wav', label: 'audio' },
+  { kind: 'html', href: '/workspace/lesson.html', label: 'HTML' },
+])('applies existing device-control and guest gates to BOT history $label', async ({ kind, href, label }) => {
   const payload = { channel: DL_MEDIA_FETCH_CHANNEL, args: [{
-    url: 'olume-bot-audio://history?' + new URLSearchParams({
-      sessionId: 'session-a', messageId: 'message-a', href: 'xdt-audio://local/?path=%2Fworkspace%2Fclip.wav',
+    url: `olume-bot-${kind}://history?` + new URLSearchParams({
+      sessionId: 'session-a', messageId: 'message-a', href,
     }),
   }] };
   deviceLinkSettings.value.remoteControlEnabled = false;
@@ -104,7 +107,7 @@ it('applies existing device-control and guest gates to BOT history audio', async
   await expect(runInvoke(sharedTaskGuestPeer('task-a', 'member-a', 'mobile'), payload)).resolves.toMatchObject({ ok: false });
   await expect(runInvoke(providerShareGuestPeer('share-a', 'member-a', 'mobile'), payload)).resolves.toMatchObject({ ok: false });
   // A same-account device reaches the scoped reader, which fails closed with no active owner DB.
-  await expect(runInvoke('mobile', payload)).resolves.toMatchObject({ ok: false, error: { code: 'MEDIA_FETCH_FAILED', message: '[NOT_FOUND] BOT audio is unavailable' } });
+  await expect(runInvoke('mobile', payload)).resolves.toMatchObject({ ok: false, error: { code: 'MEDIA_FETCH_FAILED', message: `[NOT_FOUND] BOT ${label} is unavailable` } });
 });
 
 it('strips Desktop credential links from authorization history and live metadata pushes', () => {

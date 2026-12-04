@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
   appRoot: '', ownerRoot: '', ownerCurrent: true,
@@ -23,7 +23,7 @@ vi.mock('../../filePathPolicy.js', () => ({
 }));
 vi.mock('../mediaTransfer.js', () => ({ uploadBuffer: state.upload }));
 
-import { assertBotHistoryAudioAvailable, fetchBotHistoryAudio } from '../botHistoryAudio';
+import { assertBotHistoryFileAvailable, fetchBotHistoryFile } from '../botHistoryAudio';
 
 let db: Database.Database;
 let workspace: string;
@@ -84,10 +84,10 @@ afterEach(async () => {
 });
 
 it('serves bytes from the exact workspace message and leaves metadata-only requests private', async () => {
-  await expect(fetchBotHistoryAudio({ ...input(), prepareOnly: true, metadataOnly: true }, assertDevice))
+  await expect(fetchBotHistoryFile({ ...input(), prepareOnly: true, metadataOnly: true }, assertDevice))
     .resolves.toMatchObject({ ossKey: '', mimeType: 'audio/wav', size: wave.length, transferRequired: true });
   expect(state.upload).not.toHaveBeenCalled();
-  await expect(fetchBotHistoryAudio(input(), assertDevice))
+  await expect(fetchBotHistoryFile(input(), assertDevice))
     .resolves.toEqual({ ossKey: 'verified-object.wav', mimeType: 'audio/wav', size: wave.length });
   expect(state.upload).toHaveBeenCalledWith(wave, expect.objectContaining({ ext: 'wav', contentType: 'audio/wav' }));
 });
@@ -95,7 +95,7 @@ it('serves bytes from the exact workspace message and leaves metadata-only reque
 it('recognizes a used Markdown definition in archived personal BOT history', async () => {
   db.exec(`UPDATE sessions SET status='archived'; UPDATE bot_session_links SET role='history';`);
   db.prepare('UPDATE messages SET content = ?').run(JSON.stringify({ text: `[音频][clip]\n\n[clip]: ${href}` }));
-  await expect(fetchBotHistoryAudio(input(), assertDevice)).resolves.toMatchObject({ ossKey: 'verified-object.wav' });
+  await expect(fetchBotHistoryFile(input(), assertDevice)).resolves.toMatchObject({ ossKey: 'verified-object.wav' });
 });
 
 it.each([
@@ -105,14 +105,14 @@ it.each([
   "UPDATE bot_session_links SET role = 'group'", "UPDATE bot_profiles SET hidden_at = 101",
 ])('rejects outside current visible assistant history after %s', async (change) => {
   db.exec(change);
-  await expect(fetchBotHistoryAudio(input(), assertDevice)).rejects.toThrow('BOT audio is unavailable');
+  await expect(fetchBotHistoryFile(input(), assertDevice)).rejects.toThrow('BOT audio is unavailable');
   expect(state.upload).not.toHaveBeenCalled();
 });
 
 it('rejects text that does not render as an exact link', async () => {
   db.prepare('UPDATE messages SET content = ?').run(JSON.stringify(`\`[音频](${href})\`\n\n[unused]: ${href}`));
-  await expect(fetchBotHistoryAudio(input(), assertDevice)).rejects.toThrow('BOT audio is unavailable');
-  await expect(fetchBotHistoryAudio(input(href, 'another-message'), assertDevice)).rejects.toThrow('BOT audio is unavailable');
+  await expect(fetchBotHistoryFile(input(), assertDevice)).rejects.toThrow('BOT audio is unavailable');
+  await expect(fetchBotHistoryFile(input(href, 'another-message'), assertDevice)).rejects.toThrow('BOT audio is unavailable');
   expect(state.upload).not.toHaveBeenCalled();
 });
 
@@ -121,22 +121,86 @@ it('keeps the canonical workspace boundary and enforces actual audio bytes', asy
   await fs.writeFile(unrelated, wave);
   await fs.unlink(source);
   await fs.symlink(unrelated, source);
-  await expect(fetchBotHistoryAudio(input(), assertDevice)).rejects.toThrow('BOT audio is unavailable');
+  await expect(fetchBotHistoryFile(input(), assertDevice)).rejects.toThrow('BOT audio is unavailable');
   await fs.unlink(source);
   await fs.writeFile(source, 'not audio');
-  await expect(fetchBotHistoryAudio(input(), assertDevice)).rejects.toThrow('BOT audio is unavailable');
+  await expect(fetchBotHistoryFile(input(), assertDevice)).rejects.toThrow('BOT audio is unavailable');
   db.prepare('UPDATE sessions SET working_dir = ?').run(state.appRoot);
-  await expect(fetchBotHistoryAudio(input(), assertDevice)).rejects.toThrow('BOT audio is unavailable');
+  await expect(fetchBotHistoryFile(input(), assertDevice)).rejects.toThrow('BOT audio is unavailable');
   expect(state.upload).not.toHaveBeenCalled();
 });
 
 it('rejects revoked devices before reading bytes and rechecks history for delayed replies', async () => {
   assertDevice.mockImplementation(() => { throw new Error('access revoked'); });
-  await expect(fetchBotHistoryAudio(input(), assertDevice)).rejects.toThrow('access revoked');
+  await expect(fetchBotHistoryFile(input(), assertDevice)).rejects.toThrow('access revoked');
   expect(state.upload).not.toHaveBeenCalled();
-  await expect(assertBotHistoryAudioAvailable(input())).resolves.toBeUndefined();
+  await expect(assertBotHistoryFileAvailable(input())).resolves.toBeUndefined();
   db.exec('UPDATE sessions SET cleared_at = 100');
-  await expect(assertBotHistoryAudioAvailable(input())).rejects.toThrow('BOT audio is unavailable');
+  await expect(assertBotHistoryFileAvailable(input())).rejects.toThrow('BOT audio is unavailable');
   state.ownerCurrent = false;
-  await expect(assertBotHistoryAudioAvailable(input())).rejects.toThrow('BOT audio is unavailable');
+  await expect(assertBotHistoryFileAvailable(input())).rejects.toThrow('BOT audio is unavailable');
+});
+
+describe('BOT history HTML', () => {
+  const html = Buffer.from('<!doctype html><title>英语词汇</title><script>function start() {}</script>');
+  const denied = 'BOT HTML is unavailable';
+
+  async function addHtml(filename = '学习笔记 (第一课).html', encoded = false) {
+    const filePath = path.join(workspace, filename);
+    const href = encoded ? encodeURI(filePath) : filePath;
+    await fs.writeFile(filePath, html);
+    db.prepare('UPDATE messages SET content = ?').run(JSON.stringify({ text: `[学习笔记](<${href}>)` }));
+    const args = { url: 'olume-bot-html://history?' + new URLSearchParams({
+      sessionId: 'session-a', messageId: 'message-a', href,
+    }) };
+    return { filePath, args };
+  }
+
+  it.each([['学习笔记 (第一课).html', false], ['词汇笔记.htm', true]] as const)(
+    'returns only explicitly referenced workspace HTML %s inline and rereads it on a fresh request',
+    async (filename, encoded) => {
+      const { args, filePath } = await addHtml(filename, encoded);
+      const metadata = { ossKey: '', mimeType: 'text/html', size: html.length };
+      await expect(fetchBotHistoryFile({ ...args, prepareOnly: true, metadataOnly: true }, assertDevice)).resolves.toEqual(metadata);
+      await expect(fetchBotHistoryFile(args, assertDevice)).resolves.toEqual({ ...metadata, inlineBase64: html.toString('base64') });
+      const updated = Buffer.concat([html, Buffer.from('<p>new</p>')]);
+      await fs.writeFile(filePath, updated);
+      await expect(fetchBotHistoryFile(args, assertDevice)).resolves.toEqual({
+        ...metadata, size: updated.length, inlineBase64: updated.toString('base64'),
+      });
+      expect(state.upload).not.toHaveBeenCalled();
+    },
+  );
+
+  it('checks the active owner, device, and exact visible history before replies and replay', async () => {
+    const { args } = await addHtml();
+    await expect(assertBotHistoryFileAvailable(args)).resolves.toBeUndefined();
+    assertDevice.mockImplementationOnce(() => { throw new Error('access revoked'); });
+    await expect(fetchBotHistoryFile(args, assertDevice)).rejects.toThrow('access revoked');
+    state.ownerCurrent = false;
+    await expect(assertBotHistoryFileAvailable(args)).rejects.toThrow(denied);
+    state.ownerCurrent = true;
+    db.exec('UPDATE messages SET rewind_at = 101');
+    await expect(assertBotHistoryFileAvailable(args)).rejects.toThrow(denied);
+    await expect(fetchBotHistoryFile(args, assertDevice)).rejects.toThrow(denied);
+    expect(state.upload).not.toHaveBeenCalled();
+  });
+
+  it('rejects HTML which escapes the workspace, aliases another file type, or exceeds inline limits', async () => {
+    const { args, filePath } = await addHtml();
+    const outside = path.join(state.appRoot, 'unrelated.html');
+    const nonHtml = path.join(workspace, 'unrelated.txt');
+    await fs.writeFile(outside, html);
+    await fs.writeFile(nonHtml, html);
+    for (const target of [outside, nonHtml]) {
+      await fs.unlink(filePath);
+      await fs.symlink(target, filePath);
+      await expect(fetchBotHistoryFile(args, assertDevice)).rejects.toThrow(denied);
+    }
+    await fs.unlink(filePath);
+    await fs.writeFile(filePath, Buffer.alloc(256 * 1024 + 1, 32));
+    await expect(fetchBotHistoryFile(args, assertDevice)).rejects.toThrow(denied);
+    await expect(fetchBotHistoryFile({ ...args, prepareOnly: true, metadataOnly: true }, assertDevice)).rejects.toThrow(denied);
+    expect(state.upload).not.toHaveBeenCalled();
+  });
 });

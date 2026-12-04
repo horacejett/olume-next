@@ -63,14 +63,13 @@ interface UploadCacheEntry {
 const uploadCache = new Map<string, UploadCacheEntry>();
 
 export interface MediaFetchResult {
-  /** OSS object key(内嵌 userId);控制端凭此 presign-get。inline 缩略图回包时为空串。 */
+  /** OSS object key(内嵌 userId);控制端凭此 presign-get。内联和元数据响应时为空串。 */
   ossKey: string;
   mimeType: string;
   size: number;
   /**
-   * 聊天缩略图 inline 回包(仅请求方带 thumbnail:true 且缩图成功时存在):
-   * webp 字节 base64,随 invoke 帧直接返回,不经 OSS——省一次「被控端上传 +
-   * presign + 控制端下载」整往返(与 file-browser thumbnail op 同取舍)。
+   * 随 invoke 帧直接返回的 base64 字节，不经 OSS。用于有界的缩略图、
+   * 文件内联取件和已授权的个人 BOT 历史 HTML。
    */
   inlineBase64?: string;
   transferRequired?: boolean;
