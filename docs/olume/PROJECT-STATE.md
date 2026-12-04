@@ -1,5 +1,15 @@
 # OLUME 项目状态与接续
 
+## 2026-12-04 企微 PDF 投递调研
+
+当前已安装的 0.0.53、已签名的 0.0.55 及正式源码在企微传输和任务终态文件路径上的源码一致。锁文件和本机依赖均使用 `@wecom/aibot-node-sdk@1.0.7`，npm `latest` 同为 1.0.7。Cindy 最新正式版 v0.1.155 `9e17d5bb9f61e85b27a743747276e4b1ffdcc319`（Apache-2.0）用同一 SDK。已逐文件核对 `WecomIM.sendFile`、`commitFinal` 和引用解析，同 SDK 及上游保留同样的 PDF 出站合同。 [上游正式版](https://github.com/makecindy/cindy/releases/tag/v0.1.155) · [企微官方 SDK](https://github.com/WecomTeam/aibot-node-sdk#上传素材--回复媒体消息)
+
+- **对话回传**。合成 PDF 经当前 `commitFinal` 进入 `uploadMedia({type:'file'})` 及 `sendMediaMessage`。只回复文件名、普通相对链接或 `file://` 时上传为零。文件必须落在本轮批准的本地工作目录，目录外的真实文件被拒。另复现桌面设备取件的 `xdt-file://local/?path=…` 进入旧解析器后不能得到绝对路径。仅在工具结果生成 PDF 的回合没有文件收集兜底，现有兜底仅收图片。文本渠道出站降级分支还漏传该轮允许目录。 [发送和收集](../../packages/lizi-im/src/wecom/index.ts) · [引用解析](../../packages/lizi-im/src/xdtRefs.ts) · [桌面设备引用](../../apps/desktop/src/main/file-browser/chat-file.ts) · [任务终态](../../apps/desktop/src/main/im/shared/turnRunner.ts)
+- **自动化企微群通知**。现有 Webhook 清掉本地文件引用、发送 Markdown 摘要，文件投递是独立待补的能力。 [通知分派](../../apps/desktop/src/main/scheduler-host/notifier.ts) · [Webhook](../../apps/desktop/src/main/wecomGroupNotification.ts)
+- **群成员发 PDF 给 BOT**。当前入站原生文件消息由已绑定主人触发，其他成员在下载前被拦。v0.1.155 的设置页个人机器人新增按群显式准入，保留访客权限策略；附属 BOT 自有连接仍按主人设置。若现场是群成员上传，需要接续这套上游准入合同或评估自有 BOT 连接的授权选择。 [当前入站](../../packages/lizi-im/src/wecom/index.ts) · [上游个人机器人接线](https://github.com/makecindy/cindy/blob/9e17d5bb9f61e85b27a743747276e4b1ffdcc319/apps/desktop/src/main/im/host.ts#L270)
+
+Node 22 运行 `pnpm --filter @cindy/im exec vitest run src/wecom/__tests__ --reporter=dot --maxWorkers=2`，63 项通过。另用临时合成 PDF 和替代 SDK 验证读取、拒收与发送次数。本机当天主日志按企微附件错误标记筛查无命中，现场单次失败仍缺会话路径和投递提示；未向真实企微发消息。修复范围待以现场入口核定，优先让授权本地任务中的显式产物可靠形成附件，并保留原真实路径校验。对话附件、群成员准入及调度 Webhook 各自验收。
+
 **2026-12-03 旧任务带历史接续**。「带着历史继续」已进入桌面源码。从已有 Chat 或 Agent 归档生成新任务，首条新消息随附经过筛选的对话正文。SQLite、首次发送、跨引擎切换和界面回归已覆盖。现有安装包和线上环境未变更。 [范围与测试](iterations/legacy-agent-history.md#chat-与-agent-带历史接续)
 
 **2026-12-03 会议、知识库和连接器**。三项桌面插件首批已合入，实际打包和隔离安装检查通过。CAD 独立跟踪，H5 沿既有远程任务路线，会议移动入口待后续讨论。三个插件的真实业务接线和签名桌面验收分别跟踪。 [实施与验收](iterations/legacy-integrations-plan-2026-12-03.md#首批整合)

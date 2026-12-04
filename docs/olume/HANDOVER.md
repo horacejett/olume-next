@@ -6,6 +6,8 @@
 
 ## 1. 接手先看这几件事
 
+**2026-12-04 企微 PDF 诊断**。现有 1.0.7 SDK 与正式上游 v0.1.155 相同。对话内授权文件可按 PDF 原生附件发出，已复现普通路径、桌面设备取件链接和工具产物未进入附件的情况。自动化群 Webhook 只发摘要。群成员上传还受现有主人准入限制，上游已增加设置页机器人按群开放成员。63 项定向测试与合成 PDF 验证通过，现场入口仍待核定。 [诊断、证据及修复范围](PROJECT-STATE.md#2026-12-04-企微-pdf-投递调研)
+
 **2026-12-04 认证与模型服务分离**。维护者确认登录已恢复，并要求故障隔离和兼容验收通过后发布。云 0.1.46 整合提交 `6569da433e` 已核实同步 GitHub。官方推理、生图、目录、余额有独立进程，边缘路由兼容现有桌面地址。统一类型检查、1,478 项测试、33 项发布与冷恢复检查和 16 项安装器回归通过。关闭模型进程后，合成登录、续期和设备列表通过。 [职责与后续迁移](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-service-boundaries-2026-12-04.md) · [安装、兼容与回退](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/model-worker-release-2026-12-04.md)
 
 **生产发布边界**。深圳当前仍运行 0.1.45 `0ac63120`。最终生产候选 0.1.46 `c15965f777` 由该生产基线回植模型拆分、图像限流及既有来源校验，未带入插件对象写入格式变化。已同步 GitHub、暂存深圳 `/home/olume-admin/model-worker-c15965f7-stage`。统一类型、101 项行为、16 项安装器，以及 Ubuntu 从实际 0.1.45 产物开始的 36 类合成升级和全冷恢复通过。现有 SSH 提供固定云版本和进程操作。独立模型 systemd、Nginx 精确路由和 SkillHub 发布审批需一次系统管理员执行。当前 Safari 页面受计算机操作限制，尚未切流。正式 TLS 配置、模型 cgroup 压力和付费生图待验。独立模型 HTTPS 域名、转写及大文件拆分单独推进。 [生产候选、暂存和接续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/PROJECT-STATE.md)
