@@ -10,6 +10,11 @@
 - 桌面会议归档插件 0.1.1 可经「插件 → 导入本地插件」安装，支持音频归档、播放、改名和删除。隔离 Forge 打包和安装、Chromium 预览以及插件类型检查通过。录音、转写和纪要待继续开发。 [会议归档验收](docs/olume/iterations/meeting-installation-2026-12-03.md)
 - 将桌面插件账号与媒体确认的三处回归断言对齐现行 OLUME 文案。桌面权限、远程发送及工具消息投影共 341 项回归通过。H5 0.1.23 typecheck 和 22 项现有测试通过。 [本版范围](docs/olume/iterations/legacy-integrations-plan-2026-12-03.md)
 
+## H5 0.1.28 · BOT 最终回复与学习卡（2026-12-04）
+
+- 手机远程会话前台自动补齐最终回复。配套桌面 0.0.58 可预览个人 BOT 工作区内的 HTML 学习卡并播放内嵌语音。
+- `m.olume.cn` 已发布，手机视口 WebKit 有中继联验，公网构建和授权探针通过。 [验证与发布](https://github.com/horacejett/olume-mobile/blob/main/docs/HTTPS-H5-AUTH.md#0128-bot-最终回复与学习卡)
+
 ## H5 0.1.27 · 移动会话输入（2026-12-04）
 
 - 已有会话改用网页原生文本框，稳定触摸聚焦和发送。圆形麦克风放在发送键旁，支持点按、长按及滑出取消。 [移动端复验](https://github.com/horacejett/olume-mobile/blob/main/docs/HTTPS-H5-AUTH.md#0127-会话输入与录音按钮)
