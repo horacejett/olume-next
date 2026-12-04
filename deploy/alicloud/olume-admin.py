@@ -13,7 +13,9 @@ import os
 from pathlib import Path, PurePosixPath
 import pwd
 import re
+import selectors
 import shlex
+import socket
 import stat
 import subprocess
 import sys
@@ -25,6 +27,7 @@ RELEASES = ROOT / 'releases'
 LOCK = Path('/run/olume-admin.lock')
 UNIT_DIRECTORY = Path('/etc/systemd/system')
 SYSTEMCTL = '/usr/bin/systemctl'
+JOURNALCTL = '/usr/bin/journalctl'
 NGINX = '/usr/sbin/nginx'
 NGINX_CONFIG = Path('/etc/nginx')
 TURN_CONFIG = Path('/etc/olume-cloud/turn-issuer.json')
@@ -35,6 +38,22 @@ STATUS_UNITS = (*UNITS, 'olume-turn-firewall')
 RELEASE_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', re.ASCII)
 CLEAN_ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C', 'LC_ALL': 'C',
              'SYSTEMD_PAGER': '', 'SYSTEMD_COLORS': '0', 'SYSTEMD_ASK_PASSWORD': '0'}
+
+
+DIAGNOSTIC_FIELDS = ('LoadState,ActiveState,SubState,Result,MainPID,ExecMainCode,ExecMainStatus,'
+                     'NRestarts,MemoryCurrent,MemoryPeak,MemoryMax,ControlGroup')
+DIAGNOSTIC_SYSTEMD = (SYSTEMCTL, '--no-pager', 'show', '--property=' + DIAGNOSTIC_FIELDS, CLOUD)
+DIAGNOSTIC_JOURNAL = (JOURNALCTL, '--no-pager', '--quiet', '--boot', '--unit=' + CLOUD,
+                      '--since=-2h', '--lines=40', '--output=json', '--output-fields=MESSAGE')
+DIAGNOSTIC_TIMEOUT_SECONDS = 3
+DIAGNOSTIC_CGROUP = '/system.slice/' + CLOUD
+DIAGNOSTIC_CGROUP_ROOT = Path('/sys/fs/cgroup') / DIAGNOSTIC_CGROUP.lstrip('/')
+DIAGNOSTIC_ENUMS = {
+    'loadState': ('LoadState', frozenset(('loaded', 'not-found', 'masked', 'error', 'bad-setting', 'stub', 'merged'))),
+    'activeState': ('ActiveState', frozenset(('active', 'reloading', 'inactive', 'failed', 'activating', 'deactivating', 'maintenance', 'refreshing'))),
+    'subState': ('SubState', frozenset(('running', 'dead', 'failed', 'exited', 'start', 'start-pre', 'start-post', 'stop', 'stop-sigterm', 'stop-sigkill', 'auto-restart'))),
+    'result': ('Result', frozenset(('success', 'resources', 'timeout', 'exit-code', 'signal', 'core-dump', 'watchdog', 'start-limit-hit', 'oom-kill', 'protocol'))),
+}
 
 
 class AdminError(Exception):
@@ -59,7 +78,7 @@ def parse_command(args: list[str]) -> tuple[str, str]:
         return args[0], args[1]
     if len(args) == 2 and args[0] == 'configure-turn' and args[1] in ('enabled', 'disabled'):
         return args[0], args[1]
-    if len(args) == 1 and args[0] in ('nginx-test', 'nginx-reload'):
+    if len(args) == 1 and args[0] in ('nginx-test', 'nginx-reload', 'diagnose-cloud'):
         return args[0], ''
     raise AdminError('INVALID_COMMAND')
 
@@ -79,7 +98,7 @@ def trusted_path(filename: Path, *, links: bool = False) -> None:
 
 
 def run(argv: list[str], *, output: bool = False) -> str:
-    # 唯一的 root 子进程边界：没有 Node、shell、用户脚本或用户指定可执行文件。
+    # 现有管理动作的子进程边界；诊断另用固定只读命令。
     require(argv[0] in (SYSTEMCTL, NGINX), 'EXECUTABLE_DENIED')
     trusted_path(Path(argv[0]), links=True)
     completed = subprocess.run(argv, shell=False, env=CLEAN_ENV, cwd='/', stdin=subprocess.DEVNULL,
@@ -446,7 +465,150 @@ def configure_turn(target: str) -> dict[str, object]:
         os.close(directory)
 
 
+def diagnostic_command(argv: tuple[str, ...]) -> bytes:
+    if argv == DIAGNOSTIC_SYSTEMD:
+        limit = 4096
+    elif argv == DIAGNOSTIC_JOURNAL:
+        limit = 64 * 1024
+    else:
+        raise AdminError('DIAGNOSTIC_COMMAND_DENIED')
+    trusted_path(Path(argv[0]), links=True)
+    deadline = time.monotonic() + DIAGNOSTIC_TIMEOUT_SECONDS
+    with subprocess.Popen(argv, shell=False, env=CLEAN_ENV, cwd='/', stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, close_fds=True) as process:
+        try:
+            output = bytearray()
+            with selectors.DefaultSelector() as readers:
+                readers.register(process.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    require(remaining > 0 and readers.select(remaining), 'DIAGNOSTIC_TIMEOUT')
+                    block = os.read(process.stdout.fileno(), min(8192, limit + 1 - len(output)))
+                    if not block:
+                        break
+                    output.extend(block)
+                    require(len(output) <= limit, 'DIAGNOSTIC_OUTPUT_LIMIT')
+            require(process.wait(timeout=max(0, deadline - time.monotonic())) == 0, 'DIAGNOSTIC_UNAVAILABLE')
+            return bytes(output)
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
+def diagnostic_number(value: str | None) -> int | None:
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9]{1,19}', value):
+        return None
+    parsed = int(value)
+    return parsed if parsed <= (1 << 63) - 1 else None
+
+
+def diagnostic_cgroup_file(filename: str) -> dict[str, int | None]:
+    require(filename in ('memory.events', 'cgroup.events'), 'DIAGNOSTIC_FILE_DENIED')
+    target = DIAGNOSTIC_CGROUP_ROOT / filename
+    try:
+        trusted_path(target)
+        fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            info = os.fstat(fd)
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022, 'DIAGNOSTIC_FILE_DENIED')
+            data = os.read(fd, 1025)
+        finally:
+            os.close(fd)
+        require(len(data) <= 1024, 'DIAGNOSTIC_OUTPUT_LIMIT')
+        return {key: diagnostic_number(value) for key, value in
+                (line.split(' ', 1) for line in data.decode('ascii').splitlines() if ' ' in line)}
+    except (AdminError, OSError, UnicodeError):
+        return {}
+
+
+def diagnostic_health() -> str:
+    deadline = time.monotonic() + 1
+    try:
+        with socket.create_connection(('127.0.0.1', 8787), timeout=1) as connection:
+            connection.settimeout(max(0.001, deadline - time.monotonic()))
+            connection.sendall(b'GET /healthz HTTP/1.1\r\nHost: 127.0.0.1:8787\r\nConnection: close\r\n\r\n')
+            status_line = bytearray()
+            while b'\r\n' not in status_line and len(status_line) < 128:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return 'unavailable'
+                connection.settimeout(remaining)
+                block = connection.recv(128 - len(status_line))
+                if not block:
+                    break
+                status_line.extend(block)
+        first, separator, _ = bytes(status_line).partition(b'\r\n')
+        if not separator or not re.match(rb'^HTTP/1\.[01] [0-9]{3}(?: |$)', first):
+            return 'unavailable'
+        return 'ok' if first[9:12] == b'200' else 'not-ok'
+    except OSError:
+        return 'unavailable'
+
+
+def diagnostic_journal() -> dict[str, object]:
+    try:
+        data = diagnostic_command(DIAGNOSTIC_JOURNAL)
+    except (AdminError, OSError, subprocess.SubprocessError):
+        return {'available': False, 'recentSignals': []}
+    signals: set[str] = set()
+    for line in data.splitlines()[:40]:
+        try:
+            event = json.loads(line)
+        except (ValueError, UnicodeError, RecursionError):
+            continue
+        message = event.get('MESSAGE') if isinstance(event, dict) else None
+        if not isinstance(message, str):
+            continue
+        if message.startswith('FATAL ERROR:') and 'JavaScript heap out of memory' in message:
+            signals.add('V8_HEAP_OOM')
+        if 'EEXIST: file already exists' in message and re.search(r'(?:/service\.lock|/\.writer\.lock)(?:[\s\'"]|$)', message):
+            signals.add('WRITER_LOCK_CONFLICT')
+        if 'EADDRINUSE: address already in use' in message and re.search(r'/review\.sock(?:[\s\'"]|$)', message):
+            signals.add('REVIEW_SOCKET_CONFLICT')
+    return {'available': True, 'recentSignals': sorted(signals)}
+
+
+def diagnose_cloud() -> dict[str, object]:
+    try:
+        raw = diagnostic_command(DIAGNOSTIC_SYSTEMD).decode('ascii')
+        unit = dict(line.split('=', 1) for line in raw.splitlines() if '=' in line)
+    except (AdminError, OSError, UnicodeError, subprocess.SubprocessError):
+        unit = {}
+    try:
+        release = current_release()
+    except (AdminError, OSError):
+        release = None
+    cgroup_attached = unit.get('ControlGroup') == DIAGNOSTIC_CGROUP
+    memory = diagnostic_cgroup_file('memory.events') if cgroup_attached else {}
+    cgroup = diagnostic_cgroup_file('cgroup.events') if cgroup_attached else {}
+    return {
+        'schemaVersion': 1,
+        'observedAtUnix': int(time.time()),
+        'releaseId': release,
+        'unit': {
+            **{name: unit[field] if unit.get(field) in allowed else 'unknown'
+               for name, (field, allowed) in DIAGNOSTIC_ENUMS.items()},
+            'mainPid': diagnostic_number(unit.get('MainPID')),
+            'exitCode': diagnostic_number(unit.get('ExecMainCode')),
+            'exitStatus': diagnostic_number(unit.get('ExecMainStatus')),
+            'restarts': diagnostic_number(unit.get('NRestarts')),
+        },
+        'memory': {
+            'currentBytes': diagnostic_number(unit.get('MemoryCurrent')),
+            'peakBytes': diagnostic_number(unit.get('MemoryPeak')),
+            'limitBytes': diagnostic_number(unit.get('MemoryMax')),
+            'oomEvents': memory.get('oom'),
+            'oomKills': memory.get('oom_kill'),
+        },
+        'cgroupPopulated': cgroup.get('populated') if cgroup.get('populated') in (0, 1) else None,
+        'loopbackHealth': diagnostic_health(),
+        'journal': diagnostic_journal(),
+    }
+
+
 def dispatch(action: str, target: str, admin_uid: int) -> dict[str, object]:
+    if action == 'diagnose-cloud':
+        return diagnose_cloud()
     if action == 'activate-cloud':
         return activate(target, admin_uid)
     if action == 'configure-turn':
@@ -473,8 +635,11 @@ def main(args: list[str]) -> int:
         admin_uid = pwd.getpwnam('olume-admin').pw_uid
         require(admin_uid != 0 and admin_uid != pwd.getpwnam('olume').pw_uid, 'IDENTITY_NOT_APPROVED')
         os.umask(0o077)
-        with operation_lock():
+        if action == 'diagnose-cloud':
             result = dispatch(action, target, admin_uid)
+        else:
+            with operation_lock():
+                result = dispatch(action, target, admin_uid)
         print(json.dumps({'operation': action, **result}, ensure_ascii=False))
         return 0
     except Exception as error:

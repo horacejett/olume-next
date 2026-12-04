@@ -38,6 +38,7 @@ import {
   text,
 } from "./protocol.ts";
 import { createTurnCredentialIssuer, type TurnConfiguration } from "./turn.ts";
+import { frameBytes } from "./frame-bytes.ts";
 
 import {
   ProviderDelegations,
@@ -381,9 +382,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       relayError(connection, "BAD_REQUEST");
       return;
     }
-    const bytes = Array.isArray(raw)
-      ? Buffer.concat(raw)
-      : Buffer.from(raw as ArrayBuffer);
+    const bytes = frameBytes(raw);
     let value: unknown;
     try {
       value = JSON.parse(bytes.toString("utf8"));

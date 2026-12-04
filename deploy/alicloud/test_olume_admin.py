@@ -1,5 +1,7 @@
 """合成文件树和模拟 systemd；不连接服务器、不运行 sudo、不启动真实服务。"""
+import contextlib
 import hashlib
+import io
 import importlib.util
 import json
 import os
@@ -11,7 +13,7 @@ import tempfile
 import sys
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.dont_write_bytecode = True
 SCRIPT = Path(__file__).with_name('olume-admin.py')
@@ -662,6 +664,7 @@ class BoundaryTests(unittest.TestCase):
         content = filename.read_text()
         self.assertNotIn('NOPASSWD: ALL', content)
         self.assertIn('NOSETENV:', content)
+        self.assertIn('/usr/local/sbin/olume-admin diagnose-cloud,', content)
         self.assertIn('^activate-cloud [A-Za-z0-9][A-Za-z0-9._-]{0,95}$', content)
         self.assertIn('/usr/local/sbin/olume-admin configure-turn enabled,', content)
         self.assertIn('/usr/local/sbin/olume-admin configure-turn disabled,', content)
@@ -689,6 +692,120 @@ class BoundaryTests(unittest.TestCase):
             with patch.object(admin, 'ROOT', root), patch.object(admin, 'RELEASES', releases), patch.object(admin, 'trusted_path'):
                 checked = admin.check_release('built', os.getuid())
             self.assertEqual(checked['version'], manifest['version'])
+
+
+class CloudDiagnosticTests(unittest.TestCase):
+    def test_allows_only_exact_command(self):
+        self.assertEqual(admin.parse_command(['diagnose-cloud']), ('diagnose-cloud', ''))
+        for args in (['diagnose-cloud', 'olume-cloud'], ['diagnose-cloud', '--since=1970'], ['diagnose-cloud', '/tmp']):
+            with self.subTest(args=args), self.assertRaisesRegex(admin.AdminError, 'INVALID_COMMAND'):
+                admin.parse_command(args)
+        with patch.object(admin.subprocess, 'Popen') as launch:
+            with self.assertRaisesRegex(admin.AdminError, 'DIAGNOSTIC_COMMAND_DENIED'):
+                admin.diagnostic_command(admin.DIAGNOSTIC_JOURNAL + ('--unit=other.service',))
+            with self.assertRaisesRegex(admin.AdminError, 'DIAGNOSTIC_COMMAND_DENIED'):
+                admin.diagnostic_command(admin.DIAGNOSTIC_SYSTEMD[:-1] + ('other.service',))
+            launch.assert_not_called()
+        with self.assertRaisesRegex(admin.AdminError, 'EXECUTABLE_DENIED'):
+            admin.run([admin.JOURNALCTL, '--no-pager'])
+        with self.assertRaisesRegex(admin.AdminError, 'DIAGNOSTIC_FILE_DENIED'):
+            admin.diagnostic_cgroup_file('state.enc')
+
+    def test_report_projects_bounded_values_and_drops_secrets_and_paths(self):
+        systemd = '\n'.join([
+            'LoadState=loaded', 'ActiveState=failed', 'SubState=failed',
+            'Result=core-dump', 'MainPID=0', 'ExecMainCode=3', 'ExecMainStatus=6', 'NRestarts=0',
+            'MemoryCurrent=[not set]', 'MemoryPeak=130000000', 'MemoryMax=1073741824',
+            'ControlGroup=' + admin.DIAGNOSTIC_CGROUP, 'FragmentPath=/tmp/SYNTHETIC_PRIVATE_PATH',
+        ]).encode('ascii')
+        journal = b'\n'.join(json.dumps(event).encode() for event in [
+            {'MESSAGE': 'FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory SYNTHETIC_SECRET'},
+            {'MESSAGE': "Error: EEXIST: file already exists, open '/var/lib/private/SYNTHETIC_PRIVATE_PATH/service.lock'"},
+            {'MESSAGE': 'Error: listen EADDRINUSE: address already in use /var/lib/private/review.sock'},
+            {'MESSAGE': 'SYNTHETIC_SECRET Authorization: Bearer fake-token'},
+            {'MESSAGE': [0, 255, 0]},
+        ])
+        with patch.object(admin, 'diagnostic_command', side_effect=[systemd, journal]) as command, \
+             patch.object(admin, 'current_release', return_value='0.1.45-verified'), \
+             patch.object(admin, 'diagnostic_cgroup_file', side_effect=[{'oom': 1, 'oom_kill': 0}, {'populated': 0}]), \
+             patch.object(admin, 'diagnostic_health', return_value='not-ok'), \
+             patch.object(admin, 'run') as previous_run:
+            report = admin.dispatch('diagnose-cloud', '', 1001)
+        self.assertEqual(report['schemaVersion'], 1)
+        self.assertEqual(report['releaseId'], '0.1.45-verified')
+        self.assertEqual(report['unit'], {'loadState': 'loaded', 'activeState': 'failed', 'subState': 'failed',
+                                          'result': 'core-dump', 'mainPid': 0, 'exitCode': 3, 'exitStatus': 6, 'restarts': 0})
+        self.assertEqual(report['memory'], {'currentBytes': None, 'peakBytes': 130000000, 'limitBytes': 1073741824,
+                                            'oomEvents': 1, 'oomKills': 0})
+        self.assertEqual(report['cgroupPopulated'], 0)
+        self.assertEqual(report['loopbackHealth'], 'not-ok')
+        self.assertEqual(report['journal'], {'available': True, 'recentSignals': [
+            'REVIEW_SOCKET_CONFLICT', 'V8_HEAP_OOM', 'WRITER_LOCK_CONFLICT',
+        ]})
+        self.assertEqual([call.args[0] for call in command.call_args_list], [admin.DIAGNOSTIC_SYSTEMD, admin.DIAGNOSTIC_JOURNAL])
+        previous_run.assert_not_called()
+        encoded = json.dumps(report)
+        self.assertLess(len(encoded), 1024)
+        for marker in ('SYNTHETIC_SECRET', 'SYNTHETIC_PRIVATE_PATH', 'fake-token', '/var/lib', 'review.sock', 'JavaScript heap'):
+            self.assertNotIn(marker, encoded)
+
+    def test_unknown_snapshot_uses_public_values_only(self):
+        systemd = b'ActiveState=/tmp/private\nControlGroup=/fake-cgroup\nMainPID=-1\nMemoryMax=9999999999999999999\n'
+        with patch.object(admin, 'diagnostic_command', side_effect=[systemd, admin.AdminError('DIAGNOSTIC_TIMEOUT')]), \
+             patch.object(admin, 'current_release', side_effect=admin.AdminError('CURRENT_NOT_APPROVED')), \
+             patch.object(admin, 'diagnostic_cgroup_file') as cgroup, \
+             patch.object(admin, 'diagnostic_health', return_value='unavailable'):
+            report = admin.diagnose_cloud()
+        cgroup.assert_not_called()
+        self.assertIsNone(report['releaseId'])
+        self.assertIsNone(report['unit']['mainPid'])
+        self.assertEqual(report['unit']['activeState'], 'unknown')
+        self.assertIsNone(report['memory']['limitBytes'])
+        self.assertIsNone(report['cgroupPopulated'])
+        self.assertEqual(report['journal'], {'available': False, 'recentSignals': []})
+        self.assertNotIn('/tmp', json.dumps(report))
+
+    def test_diagnostic_stdout_has_a_hard_cap(self):
+        for bytes_written in (4096, 4097):
+            command = (sys.executable, '-I', '-c', f"import sys; sys.stdout.buffer.write(b'x' * {bytes_written})")
+            with self.subTest(bytes_written=bytes_written), patch.object(admin, 'DIAGNOSTIC_SYSTEMD', command), \
+                 patch.object(admin, 'trusted_path'):
+                if bytes_written == 4096:
+                    self.assertEqual(admin.diagnostic_command(command), b'x' * 4096)
+                else:
+                    with self.assertRaisesRegex(admin.AdminError, 'DIAGNOSTIC_OUTPUT_LIMIT'):
+                        admin.diagnostic_command(command)
+
+    def test_diagnostic_timeout_does_not_return_partial_output(self):
+        command = (sys.executable, '-I', '-c', "import time; print('SYNTHETIC_SECRET', flush=True); time.sleep(5)")
+        with patch.object(admin, 'DIAGNOSTIC_JOURNAL', command), \
+             patch.object(admin, 'DIAGNOSTIC_TIMEOUT_SECONDS', 0.1), patch.object(admin, 'trusted_path'):
+            with self.assertRaisesRegex(admin.AdminError, '^DIAGNOSTIC_TIMEOUT$'):
+                admin.diagnostic_command(command)
+
+    def test_health_sends_only_fixed_loopback_and_takes_status_line_only(self):
+        for frames, result in [([b'HTTP/1.1 20', b'0 OK\r\nSecret: SYNTHETIC_SECRET\r\n'], 'ok'),
+                               ([b'HTTP/1.1 500 Internal\r\n'], 'not-ok'), ([b'x' * 128], 'unavailable')]:
+            connection = MagicMock()
+            connection.recv.side_effect = frames
+            with self.subTest(result=result), patch.object(admin.socket, 'create_connection') as connect:
+                connect.return_value.__enter__.return_value = connection
+                self.assertEqual(admin.diagnostic_health(), result)
+                connect.assert_called_once_with(('127.0.0.1', 8787), timeout=1)
+                connection.sendall.assert_called_once_with(
+                    b'GET /healthz HTTP/1.1\r\nHost: 127.0.0.1:8787\r\nConnection: close\r\n\r\n')
+                self.assertEqual(connection.recv.call_count, len(frames))
+
+    def test_diagnostic_cli_does_not_create_the_mutation_lock(self):
+        output = io.StringIO()
+        with patch.object(admin.sys, 'platform', 'linux'), patch.object(admin.sys, 'flags', SimpleNamespace(isolated=True)), \
+             patch.object(admin.os, 'geteuid', return_value=0), patch.object(admin.os, 'umask'), \
+             patch.object(admin.pwd, 'getpwnam', side_effect=[SimpleNamespace(pw_uid=1001), SimpleNamespace(pw_uid=1002)]), \
+             patch.object(admin, 'trusted_path'), patch.object(admin, 'operation_lock') as operation_lock, \
+             patch.object(admin, 'diagnose_cloud', return_value={'schemaVersion': 1}), contextlib.redirect_stdout(output):
+            self.assertEqual(admin.main(['diagnose-cloud']), 0)
+        operation_lock.assert_not_called()
+        self.assertEqual(json.loads(output.getvalue()), {'operation': 'diagnose-cloud', 'schemaVersion': 1})
 
 
 if __name__ == '__main__':
