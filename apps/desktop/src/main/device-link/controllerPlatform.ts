@@ -3,8 +3,8 @@
  *
  * platform 来自 relay 广播的 presence 快照(`PresenceSnapshot.platform`):桌面报
  * `process.platform`(`darwin` / `win32` / `linux`),手机报 `Platform.OS`
- * (`ios` / `android`)。两端取值天然不重叠,所以它是现成可用的「控制端是电脑还是
- * 手机」判据 —— 不需要往 relay 协议里新加 clientType 字段。
+ * (`ios` / `android`)，移动网页单独报 `web`。沿用这些平台值区分控制端，
+ * 无需往 relay 协议里新加 clientType 字段。
  *
  * ⚠️ **可信度:仅体验分流,不是安全边界。** 这个值由对端设备在 hello 帧里自报
  * (`HelloPayload.platform`,client→server),本仓没有服务端校验或覆盖 —— 一台改过的
@@ -40,7 +40,7 @@ export function isMobilePlatform(platform: string | undefined | null): boolean {
 
 /** 是否当前客户端认识的平台；目录只用这些值初始化在线设备。 */
 export function isSupportedControllerPlatform(platform: string | undefined | null): boolean {
-  return isDesktopPlatform(platform) || isMobilePlatform(platform);
+  return platform === 'web' || isDesktopPlatform(platform) || isMobilePlatform(platform);
 }
 
 const platformByDevice = new Map<string, string>();

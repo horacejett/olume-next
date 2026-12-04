@@ -10,6 +10,18 @@
 - 移动 typecheck、38 项本地全量测试、Expo Web 导出与品牌守卫通过。使用合成录音在 Chromium 验证触屏、键鼠、迟到授权取消和发送原字节。网关测试覆盖并发去重、桌面回执恢复、拒绝旧桌面和上传时撤权。手机视口 WebKit 的 MediaRecorder 实际编码合成音轨为 5,313 字节 MP4，播放进度推进；同一份字节通过 H5 入口和桌面容器校验。
 - 原声上传单独使用 11 MiB 请求预算，其余移动请求继续限制 16 KiB。Ubuntu 隔离验证覆盖声明大小、分块请求和会话来源。
 
+## 0.0.56 重连误判与移动插件入口
+
+维护者确认已运行 0.0.56，H5 仍提示更新，重载插件也始终失败。原交付用合成桌面直接声明支持录音，遗漏了桌面重连时的设备目录恢复。实际云发布 `c15965f777` 的 HELLO、实时 presence 和 REST 均保留 `web`。已在线网页的历史 presence 不会回放给晚接入的桌面。0.0.56 的目录白名单漏掉了网页，已授权 H5 在该顺序返回 `supportsOriginalAudioAttachments: false`。
+
+- 桌面 0.0.57 将 `web` 纳入目录恢复，保持桌面、原生手机和网页各自的呈现逻辑。已授权自有任务以原判据收录音；远控撤权、账户隔离和共享任务限制继续由已有检查执行。263 项定向回归、桌面类型检查，以及真实 OLUME 云中继回环中 0.0.56/0.0.57 的两种接入顺序通过。
+- H5 0.1.25 只有能力字段缺失才提示更新，明确不可用时给出会话状态，回到前台重新协商。0.1.24 插件重载重复触发 `ghosts:composer-list`，真实 Expo 页面两次收到 403。0.1.25 收起首页和会话插件管理入口、旧直达路径回首页。电脑上已启用的插件由任务继续调用。0.1.25 类型检查、38 项回归、正式构建品牌检查与 WebKit 会话验收通过。 [移动源码和发布记录](https://github.com/horacejett/olume-mobile/blob/main/docs/HTTPS-H5-AUTH.md#0125-移动会话语音与插件入口)
+
+### 0.0.57 桌面签名与 H5 上线
+
+- `m.olume.cn` 已于 17:07:35 切换 H5 0.1.25 `1cdfc9464429`。公网首页、启动文件、会话直达、登录回跳与语音上传鉴权复核通过，保留 0.1.24 回退。 [公网记录](https://github.com/horacejett/olume-mobile/blob/main/docs/HTTPS-H5-AUTH.md#正式移动入口)
+- 国内 Apple 芯片 0.0.57 独立发行源码 `44cb9bdebf99a3179a0493e0e4fff9963302aa16`。Apple 公证任务 `496b0e20-49df-42d8-84b5-5b30ad432596` 为 Accepted，DMG 和应用均已装订、通过 Gatekeeper 和只读挂载检查。DMG SHA-256 `42a227d2fbc5ddc37b25a780ae72e0de0524bfd744d79f93f7904e6f23aff7a6`。发布路径 `apps/desktop/release/artifacts/cn/0.0.57/darwin-arm64/olume-next-0.0.57-arm64.dmg`。 [桌面发行源码](https://github.com/horacejett/olume-next/commit/44cb9bdebf99a3179a0493e0e4fff9963302aa16)
+
 ## 手机网页正式上线
 
 维护者找不到按钮时，`m.olume.cn` 仍运行 H5 0.1.23，桌面正式 0.0.55 早于原声接收能力。12 月 4 日 15:38:12 启用 `m` 精确音频路由，15:38:55 发布 H5 0.1.24 `017d3fc`。公网首页及三个启动脚本、登录回跳、音频匿名及异源拒绝、其他路径请求上限均通过。旧 H5 与云账户、独立模型保持运行。H5 0.1.23 的回退目录已保留。手机刷新后可能需要重新登录。 [公网和回退记录](https://github.com/horacejett/olume-mobile/blob/main/docs/HTTPS-H5-AUTH.md#正式移动入口) · [上传路由台账](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/PROJECT-STATE.md)

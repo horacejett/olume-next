@@ -1373,6 +1373,7 @@ import {
   isMobileControllerInvoke,
   readDeviceLinkInvokeSourceDevice,
   runOutsideDeviceLinkInvokeContext,
+  supportsOriginalAudioAttachments,
 } from '../device-link/invoke-context.js';
 import { beginRemoteSendTrace } from '../device-link/remoteSendTrace.js';
 import { stampSharedTaskInput } from './sharedTaskInput.js';
@@ -6948,11 +6949,6 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     },
   );
 
-  const supportsOriginalAudioAttachments = () => {
-    const controller = getDeviceLinkInvokeContext();
-    // Platform selects the recording format only. DeviceLink checks task access separately.
-    return controller?.controllerPlatform === 'web' && !controller.sharedTask;
-  };
   ipcMain.handle(MAKER_INVOKE.GET_CAPABILITIES, (_e, agentKind: unknown) => {
     return {
       ...maker.getCapabilities(requireAgentKind(agentKind)),

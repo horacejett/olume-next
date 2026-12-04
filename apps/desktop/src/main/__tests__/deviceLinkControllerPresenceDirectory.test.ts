@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { isDesktopPlatform, isMobilePlatform } from '../device-link/controllerPlatform';
+
 import {
   applyControllerPresenceDirectorySnapshot,
   createControllerPresenceFreshnessTracker,
@@ -71,6 +73,35 @@ describe('controller presence directory snapshot', () => {
     expect(h.platformByDevice.get('peer-desktop')).toBe('darwin');
     expect(h.nameByDevice.get('peer-desktop')).toBe('MacBook Pro');
     expect(h.exchanged).toHaveBeenCalledWith('peer-desktop', 'darwin');
+  });
+
+  it('桌面后上线时从目录恢复网页控制端，且不启动原生手机或桌面词典同步', () => {
+    const h = createHarness();
+    h.apply([{ deviceId: 'peer-web', online: true, platform: 'web' }]);
+
+    const platform = h.platformByDevice.get('peer-web');
+    expect(h.onlineByDevice.get('peer-web')).toBe(true);
+    expect(platform).toBe('web');
+    expect(isDesktopPlatform(platform)).toBe(false);
+    expect(isMobilePlatform(platform)).toBe(false);
+    expect(h.exchanged).not.toHaveBeenCalled();
+  });
+
+  it('网页控制端切换连接代后只采纳当前目录，拒绝更早请求的快照', () => {
+    const h = createHarness();
+    h.markPresence('peer-web', true, 'web');
+    const previousRequestEpoch = h.freshness.epoch;
+    resetControllerPresenceFreshness(h.freshness);
+    h.onlineByDevice.clear();
+    h.platformByDevice.clear();
+    h.apply([{ deviceId: 'peer-web', online: true, platform: 'web' }]);
+    expect(h.platformByDevice.get('peer-web')).toBe('web');
+    h.markPresence('peer-web', false, 'web');
+    h.apply([{ deviceId: 'peer-web', online: true, platform: 'web' }], previousRequestEpoch);
+
+    expect(h.onlineByDevice.get('peer-web')).toBe(false);
+    expect(h.platformByDevice.get('peer-web')).toBe('web');
+    expect(h.exchanged).not.toHaveBeenCalled();
   });
 
   it('排除本机和离线设备，桌面与手机重复目录都不重复制造上线边沿', () => {
