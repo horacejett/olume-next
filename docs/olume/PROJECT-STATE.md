@@ -2,6 +2,17 @@
 
 **2026-12-04 移动语音重连与插件管理**。桌面 0.0.57 补齐网页平台识别并通过 263 项回归、桌面类型检查、签名和公证。H5 收起桌面插件管理入口，0.1.26 解决构建缓存的重复录音控件。使用正式 OLUME 账户和中继、WebKit 手机视口及签名桌面实测重连、录制、入库和播放。物理 iPhone 麦克风单独待验。 [诊断与验收](iterations/h5-original-audio-2026-12-04.md#0056-重连误判与移动插件入口)
 
+## 2026-12-04 企业微信与钉钉 PDF 修复
+
+- 企业微信沿用 1.0.7 SDK。对话末尾的 PDF 文件引用走已有原生附件发送接口。主人明确要求 PDF 时，成功渲染且仍在授权工作目录内的新文件会随本轮发出。入站缺文件名时使用 PDF 文件头判断，并按原会话权限暂存。以真实 SDK 接本地模拟 WebSocket，验证了入站解密、三阶段上传及向原会话发送一次文件消息。 [SDK](https://github.com/WecomTeam/aibot-node-sdk) · [收发实现](../../packages/lizi-im/src/wecom/index.ts)
+- 钉钉原有文件回传继续使用；补入文件消息下载、暂存和交给任务，按已有单聊及群内 @ 规则处理。单个 PDF 上限 20 MiB。 [适配器](../../packages/lizi-im/src/dingtalk/index.ts) · [钉钉 Stream 文档](https://opensource.dingtalk.com/developerpedia/docs/learn/bot/message/)
+- 通道和引用解析 175 项、桌面对话终态及附件暂存 172 项通过。分别保留企微、钉钉真实企业实例往返，及企微自动化 Webhook 群通知附件的验收项。
+
+## 2026-12-04 移动语音与 HTML 学习卡
+
+- 维护者截图所示电脑实际运行 0.0.56，正式 H5 为 0.1.27。语音提示与已复现的网页能力注册遗漏吻合，桌面 0.0.57 已修此问题。直接对照「英语老师」同一轮，桌面 17:57:36 持久化最终回复及对工作区 HTML 学习卡的引用，卡内有 6 段录音。截图没有显示最终回复，移动当时的同步状态仍待确认。
+- 受同账号设备授权的个人 BOT 历史可读取助手正文明确引用的工作区 HTML，单文件 256 KiB。仅经设备链路内联返回，重试及排队发送前复核当前历史与权限。真实临时文件和 SQLite 的 108 项设备权限及行为检查通过。 [桌面取件](../../apps/desktop/src/main/device-link/botHistoryAudio.ts)
+
 ## 2026-12-04 企微 PDF 投递调研
 
 当前已安装的 0.0.53、已签名的 0.0.55 及正式源码在企微传输和任务终态文件路径上的源码一致。锁文件和本机依赖均使用 `@wecom/aibot-node-sdk@1.0.7`，npm `latest` 同为 1.0.7。Cindy 最新正式版 v0.1.155 `9e17d5bb9f61e85b27a743747276e4b1ffdcc319`（Apache-2.0）用同一 SDK。已逐文件核对 `WecomIM.sendFile`、`commitFinal` 和引用解析，同 SDK 及上游保留同样的 PDF 出站合同。 [上游正式版](https://github.com/makecindy/cindy/releases/tag/v0.1.155) · [企微官方 SDK](https://github.com/WecomTeam/aibot-node-sdk#上传素材--回复媒体消息)
