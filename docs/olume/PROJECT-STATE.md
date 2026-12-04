@@ -7,12 +7,19 @@
 - 企业微信沿用 1.0.7 SDK。对话末尾的 PDF 文件引用走已有原生附件发送接口。主人明确要求 PDF 时，成功渲染且仍在授权工作目录内的新文件会随本轮发出。入站缺文件名时使用 PDF 文件头判断，并按原会话权限暂存。以真实 SDK 接本地模拟 WebSocket，验证了入站解密、三阶段上传及向原会话发送一次文件消息。 [SDK](https://github.com/WecomTeam/aibot-node-sdk) · [收发实现](../../packages/lizi-im/src/wecom/index.ts)
 - 钉钉原有文件回传继续使用；补入文件消息下载、暂存和交给任务，按已有单聊及群内 @ 规则处理。单个 PDF 上限 20 MiB。 [适配器](../../packages/lizi-im/src/dingtalk/index.ts) · [钉钉 Stream 文档](https://opensource.dingtalk.com/developerpedia/docs/learn/bot/message/)
 - 通道和引用解析 175 项、桌面对话终态及附件暂存 172 项通过。分别保留企微、钉钉真实企业实例往返，及企微自动化 Webhook 群通知附件的验收项。
+- 其他渠道源码核对。飞书已有文件入站和独立的会话文件回传，依赖 `xdt-file` 引用。个人微信有单独的文件发送与持久出站，但任务终态只收图片路径，仍可能遇到生成 PDF 未附上的问题。Telegram 和 Discord 的显式文件工具另有入口。本轮针对企业微信和钉钉的对话收尾；其他渠道分别补 task → 文件回传测试。 [飞书终态](../../packages/lizi-im/src/feishu/streamingText.ts) · [微信终态](../../apps/desktop/src/main/im/wechat/WechatIM.ts) · [Telegram](../../packages/lizi-im/src/telegram/index.ts) · [Discord](../../packages/lizi-im/src/discord/index.ts)
 
 ## 2026-12-04 移动语音与 HTML 学习卡
 
 - 维护者截图所示电脑实际运行 0.0.56，正式 H5 为 0.1.27。语音提示与已复现的网页能力注册遗漏吻合，桌面 0.0.57 已修此问题。直接对照「英语老师」同一轮，桌面 17:57:36 持久化最终回复及对工作区 HTML 学习卡的引用，卡内有 6 段录音。复现旧网页把新版任务标记配到旧历史而跳过刷新，现场手机的请求顺序未知。
 - 受同账号设备授权的个人 BOT 历史可读取助手正文明确引用的工作区 HTML，单文件 256 KiB。仅经设备链路内联返回，重试及排队发送前复核当前历史与权限。真实临时文件和 SQLite 的 108 项设备权限及行为检查通过。 [桌面取件](../../apps/desktop/src/main/device-link/botHistoryAudio.ts)
 - H5 0.1.28 于 18:20:05 发布为 `a9e48e6`。浏览器前台周期读取最新消息，恢复前台时读取任务。WebKit 与回环 OLUME 中继联验中，任务状态始终不变，最终回复仍在约 5.8 秒后自动出现，带空格的 HTML 卡片链接打开，MP3 播放进度推进。移动类型检查与 41 项相关测试、Expo 品牌扫描和公网探针通过。当前 Mac 0.0.56 未被重启或替换，实际 iPhone 的个人会话继续待验。 [线上证据与回退](https://github.com/horacejett/olume-mobile/blob/main/docs/HTTPS-H5-AUTH.md#0128-bot-最终回复与学习卡)
+
+### 桌面 0.0.58 发行
+
+国内 macOS Apple 芯片发行 `6619ef31f3ff15b81a1a5de4e1c8b3d0ec0a2d20` 已同步 `codex/desktop-im-pdf-058`。该工作树桌面 typecheck、156 项 IM 定向测试和 280 项桌面行为测试通过，隔离资料目录启动包内检查退出 0。开发机缓存的 Electron 42.11.12 arm64 归档经官方摘要核验，通过回环镜像供应打包后完成 Developer ID 签名。Apple 公证 `2c2cca85-2951-4edd-ab0a-1c1ed6334a48` 为 Accepted。安装镜像及应用的票据、Gatekeeper、严格验签和只读挂载通过。
+
+本地交付 `apps/desktop/release/artifacts/cn/0.0.58/darwin-arm64/olume-next-0.0.58-arm64.dmg`，534,327,310 字节，SHA-256 `08ed31c8f8544a548995844bcbfd9e472666d7580cd477847ffa71c348eb19ea`。手动升级后回到 `m.olume.cn` 检查原 BOT 会话。自动更新发布及真实企业对话收发仍待验收。 [固定源码](https://github.com/horacejett/olume-next/commit/6619ef31f3ff15b81a1a5de4e1c8b3d0ec0a2d20)
 
 ## 2026-12-04 企微 PDF 投递调研
 

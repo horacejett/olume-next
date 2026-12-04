@@ -2,13 +2,16 @@
 
 ## 未发布
 
-- 企业微信和钉钉对话支持接收 PDF，并把当前任务生成的 PDF 作为文件回传。复用现有会话和附件权限。 [本轮验收](docs/olume/PROJECT-STATE.md#2026-12-04-企业微信与钉钉-pdf-修复)
-- 同账号设备可预览个人 BOT 会话中引用的工作区 HTML 学习卡，播放卡内语音需配套移动网页。 [本轮验收](docs/olume/PROJECT-STATE.md#2026-12-04-移动语音与-html-学习卡)
 - 桌面可从已导入的旧版 Chat 或 Agent 任务选择「带着历史继续」。首条新消息会带上历史对话，切换模型引擎也保留上下文。 [接续与验收](docs/olume/iterations/legacy-agent-history.md#chat-与-agent-带历史接续)
 - 桌面知识库插件提供毕昇和 GBrain 的连接、浏览、检索和带来源引用。通过 9 项合成与隔离安装，真实公网和内网实例待验。 [知识库验收](docs/olume/iterations/desktop-external-knowledge-2026-12-03.md)
 - 桌面连接器插件接入 OpenConnector v1.11.0 的 Hacker News 公开只读操作及 Abstract API Key 配置。59 项定向检查通过，覆盖真实 Worker 和合成凭据。真实 Abstract 账户及 OAuth 授权待验。 [连接器验收](plugins/olume-connectors/README.md)
 - 桌面会议归档插件 0.1.1 可经「插件 → 导入本地插件」安装，支持音频归档、播放、改名和删除。隔离 Forge 打包和安装、Chromium 预览以及插件类型检查通过。录音、转写和纪要待继续开发。 [会议归档验收](docs/olume/iterations/meeting-installation-2026-12-03.md)
 - 将桌面插件账号与媒体确认的三处回归断言对齐现行 OLUME 文案。桌面权限、远程发送及工具消息投影共 341 项回归通过。H5 0.1.23 typecheck 和 22 项现有测试通过。 [本版范围](docs/olume/iterations/legacy-integrations-plan-2026-12-03.md)
+
+## Desktop 0.0.58 · 对话 PDF 与移动学习卡（2026-12-04）
+
+- 企业微信和钉钉对话支持接收 PDF，并把当前任务生成的 PDF 作为文件回传。复用现有会话和附件权限。 [本轮验收](docs/olume/PROJECT-STATE.md#2026-12-04-企业微信与钉钉-pdf-修复)
+- 配合 H5 0.1.28 预览个人 BOT 历史中的 HTML 学习卡，保留语音重连修复。国内 macOS Apple 芯片安装包已签名、公证和装订。 [发行与验证](docs/olume/PROJECT-STATE.md#桌面-0058-发行)
 
 ## H5 0.1.28 · BOT 最终回复与学习卡（2026-12-04）
 

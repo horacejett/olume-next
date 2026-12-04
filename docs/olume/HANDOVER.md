@@ -10,6 +10,8 @@
 
 **2026-12-04 英语老师 BOT 语音和学习卡**。维护者现场运行 0.0.56，语音提示符合 0.0.57 已修的网页能力遗漏。已核对桌面保存的最终回复及含六段录音的 HTML 卡片。H5 0.1.28 已上线，修正停在旧消息的刷新问题。配套桌面 0.0.58 支持同账号授权的学习卡取件，手机尺寸 WebKit 已走通自动更新、打开和播放。当前真实 iPhone 和同一 BOT 继续待验。 [现场证据与验收](PROJECT-STATE.md#2026-12-04-移动语音与-html-学习卡)
 
+**桌面 0.0.58 国内 Apple 芯片安装包**。`codex/desktop-im-pdf-058@6619ef31f3ff` 已签名、公证、装订并通过 Gatekeeper 和只读挂载。本地交付含两条 IM PDF、网页语音重连和 HTML 学习卡。维护者当前桌面继续运行，自动更新发布和真实企业会话需要单独验收。 [产物与源码](PROJECT-STATE.md#桌面-0058-发行)
+
 **2026-12-04 认证与模型服务分离**。维护者确认登录已恢复，并要求故障隔离和兼容验收通过后发布。云 0.1.46 整合提交 `6569da433e` 已核实同步 GitHub。官方推理、生图、目录、余额有独立进程，边缘路由兼容现有桌面地址。统一类型检查、1,478 项测试、33 项发布与冷恢复检查和 16 项安装器回归通过。关闭模型进程后，合成登录、续期和设备列表通过。 [职责与后续迁移](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-service-boundaries-2026-12-04.md) · [安装、兼容与回退](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/model-worker-release-2026-12-04.md)
 
 **深圳已于 2026-12-04 15:08 发布云 0.1.46 `c15965f777`**。维护者完成新机 `olume-admin` 公钥账号的 sudo 授权，集成者用该入口执行发布和复验。账户、模型分别为独立普通用户进程，内核模型 cgroup 768 MiB、零 swap。旧模型地址由 Nginx 兼容。两份冷备、精确版本、桌面及 H5 登录表单、H5 两入口、模型授权拒绝、SkillHub 审核只读查询及两个旧站公开状态均通过。SSH 继续关闭密码与键盘交互认证。付费生图和生产内存压力待专门验收，模型独立域名、转写及大文件拆分单独推进。此管理员授权限深圳新机。 [实际生产回执](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/model-worker-release-2026-12-04.md#实际发布) · [云运维约定](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/AGENTS.md)
