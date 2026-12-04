@@ -1,5 +1,7 @@
 # OLUME 项目状态与接续
 
+**2026-12-04 移动网页原声消息交付**。`m.olume.cn` 已发布 0.1.24，桌面国内 Apple 芯片 0.0.56 完成 Developer ID 签名、公证、票据装订及 Gatekeeper 核验。完整 Expo 手机视口在旧桌面时显示更新提示，新版能力时显示录音按钮，并从合成音轨生成 MP4 原声、送进已授权的合成桌面，收到匹配回执。实际手机与生产桌面联验待核。 [网页、安装包与验收](iterations/h5-original-audio-2026-12-04.md#手机网页正式上线)
+
 ## 2026-12-04 企微 PDF 投递调研
 
 当前已安装的 0.0.53、已签名的 0.0.55 及正式源码在企微传输和任务终态文件路径上的源码一致。锁文件和本机依赖均使用 `@wecom/aibot-node-sdk@1.0.7`，npm `latest` 同为 1.0.7。Cindy 最新正式版 v0.1.155 `9e17d5bb9f61e85b27a743747276e4b1ffdcc319`（Apache-2.0）用同一 SDK。已逐文件核对 `WecomIM.sendFile`、`commitFinal` 和引用解析，同 SDK 及上游保留同样的 PDF 出站合同。 [上游正式版](https://github.com/makecindy/cindy/releases/tag/v0.1.155) · [企微官方 SDK](https://github.com/WecomTeam/aibot-node-sdk#上传素材--回复媒体消息)
