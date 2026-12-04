@@ -139,7 +139,7 @@ import { isProviderSharePeer, isSharedTaskPeer, parseProviderSharePeer, PROVIDER
 import { captureSharedTaskPeer, captureSharedTaskPush, assertSharedTaskInvoke, sharedTaskMetadataTopic, sharedTaskAccessFailure } from './sharedTaskDispatch.js';
 import { runAsBackgroundDbRpc } from '../localDb/client/rpcAdmission.js';
 import { fetchLocalMediaToOss } from './mediaFetch';
-import { assertBotHistoryAudioAvailable, fetchBotHistoryAudio, isBotHistoryAudioRequest } from './botHistoryAudio.js';
+import { assertBotHistoryFileAvailable, botHistoryFileUnavailable, fetchBotHistoryFile, getBotHistoryFileKind } from './botHistoryAudio.js';
 import { MAX_SHARED_TASK_TOPICS, refreshSharedTaskPeer, releaseSharedTaskWatchesOnWorkdirChange } from './sharedTaskDispatch.js';
 import { admitSharedTaskFsWatchTopics } from './sharedTaskFileAccess.js';
 import { transcribeRemoteVoiceInput } from './voiceTranscribe';
@@ -3432,8 +3432,8 @@ async function authorizeRemoteBotResult(
   return withRemoteDbAdmission(channel, async () => {
     if (!result.ok) return result;
     try {
-      if (channel === DL_MEDIA_FETCH_CHANNEL && isBotHistoryAudioRequest(args?.[0])) {
-        await assertBotHistoryAudioAvailable(args?.[0]);
+      if (channel === DL_MEDIA_FETCH_CHANNEL && getBotHistoryFileKind(args?.[0])) {
+        await assertBotHistoryFileAvailable(args?.[0]);
       }
       await assertRemoteBotInvocationAllowed(args ?? [], channel);
       return {
@@ -3457,7 +3457,7 @@ async function authorizeRemoteBotResult(
 async function sendAuthorizedInvokeResultSafe(
   ...args: Parameters<typeof sendInvokeResultSafe>
 ): Promise<boolean> {
-  if (!hasRemoteBotSessionLookup() && !(args[4] === DL_MEDIA_FETCH_CHANNEL && isBotHistoryAudioRequest(args[5]?.[0]))) {
+  if (!hasRemoteBotSessionLookup() && !(args[4] === DL_MEDIA_FETCH_CHANNEL && getBotHistoryFileKind(args[5]?.[0]))) {
     return sendInvokeResultSafe(...args);
   }
   const [client, src] = args;
@@ -4661,19 +4661,21 @@ async function executeRemoteInvoke(src: string, payload: InvokePayload | undefin
   // 上传 OSS 中转 → 回 { ossKey, mimeType, size }。已过三道 gate,等同受信本地访问。
   if (payload.channel === DL_MEDIA_FETCH_CHANNEL) {
     const args = payload.args ?? [];
-    if (isBotHistoryAudioRequest(args[0])) {
+    const historyFileKind = getBotHistoryFileKind(args[0]);
+    if (historyFileKind) {
+      const unavailable = botHistoryFileUnavailable(historyFileKind);
       const linkEpoch = remoteInvokeLinkEpoch.get(src) ?? 0;
       const assertDevice = () => {
         if (!isSameAccountController(src) || currentRemoteInvokeAdmissionFailure(src) ||
-            (remoteInvokeLinkEpoch.get(src) ?? 0) !== linkEpoch) throw new Error('[ACCESS_REVOKED] BOT audio is unavailable');
+            (remoteInvokeLinkEpoch.get(src) ?? 0) !== linkEpoch) throw new Error(unavailable);
       };
       try {
-        if (args.length !== 1) throw new Error('[NOT_FOUND] BOT audio is unavailable');
-        const result = await timing.measure('handler', () => fetchBotHistoryAudio(args[0], assertDevice));
+        if (args.length !== 1) throw new Error(unavailable);
+        const result = await timing.measure('handler', () => fetchBotHistoryFile(args[0], assertDevice));
         return { ok: true, result };
       } catch {
-        // Do not disclose local paths or distinguish missing and inaccessible audio.
-        return { ok: false, error: { code: 'MEDIA_FETCH_FAILED', message: '[NOT_FOUND] BOT audio is unavailable' } };
+        // Do not disclose local paths or distinguish missing and inaccessible attachments.
+        return { ok: false, error: { code: 'MEDIA_FETCH_FAILED', message: unavailable } };
       }
     }
     try {

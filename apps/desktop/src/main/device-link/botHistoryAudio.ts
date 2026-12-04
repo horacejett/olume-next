@@ -15,8 +15,9 @@ import { captureDataOwnerBroadcastScope, isDataOwnerBroadcastScopeCurrent } from
 import { uploadBuffer } from './mediaTransfer.js';
 import type { MediaFetchResult } from './mediaFetch.js';
 
-const scheme = 'olume-bot-audio:';
+const schemes = { audio: 'olume-bot-audio:', html: 'olume-bot-html:' } as const;
 const maxAudioBytes = 12 * 1024 * 1024;
+const maxHtmlBytes = 256 * 1024;
 const maxHistoryChars = 512 * 1024;
 const idPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const audioMimeTypes = new Map([
@@ -24,41 +25,71 @@ const audioMimeTypes = new Map([
 ]);
 const markdown = unified().use(remarkParse);
 
-function deny(): never {
-  throw new Error('[NOT_FOUND] BOT audio is unavailable');
+type BotHistoryFileKind = keyof typeof schemes;
+
+export function botHistoryFileUnavailable(kind?: BotHistoryFileKind): string {
+  return `[NOT_FOUND] BOT ${kind === 'html' ? 'HTML' : 'audio'} is unavailable`;
+}
+
+function deny(kind: BotHistoryFileKind | undefined): never {
+  throw new Error(botHistoryFileUnavailable(kind));
 }
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
-export function isBotHistoryAudioRequest(arg: unknown): boolean {
+export function getBotHistoryFileKind(arg: unknown): BotHistoryFileKind | undefined {
   const url = record(arg)?.url;
-  return typeof url === 'string' && url.startsWith(scheme);
+  if (typeof url !== 'string') return undefined;
+  if (url.startsWith(schemes.audio)) return 'audio';
+  if (url.startsWith(schemes.html)) return 'html';
+  return undefined;
+}
+
+function audioPath(href: string): string | null {
+  if (!href.startsWith('xdt-audio://')) return null;
+  const link = URL.parse(href);
+  if (!link || link.hostname !== 'local' || link.username || link.password || link.port || link.hash ||
+      (link.pathname !== '/' && link.pathname !== '') || link.searchParams.size !== 1) return null;
+  return link.searchParams.get('path');
+}
+
+function localHtmlPath(href: string): string | null {
+  let decoded: string;
+  try { decoded = decodeURIComponent(href); } catch { return null; }
+  if (/[\u0000-\u001f\u007f]/u.test(decoded)) return null;
+  if (process.platform === 'win32' && !/^[A-Za-z]:[\\/][^:]+$/u.test(decoded)) return null;
+  return decoded;
+}
+
+function extension(filePath: string): string {
+  return path.extname(filePath).slice(1).toLowerCase();
+}
+
+function isHtmlExtension(ext: string): boolean {
+  return ext === 'html' || ext === 'htm';
 }
 
 function request(arg: unknown) {
+  const kind = getBotHistoryFileKind(arg);
   const raw = record(arg);
   const value = typeof raw?.url === 'string' && raw.url.length <= 8192 ? URL.parse(raw.url) : null;
-  if (!raw || !value || value.protocol !== scheme || value.hostname !== 'history' || value.username ||
+  if (!kind || !raw || !value || value.protocol !== schemes[kind] || value.hostname !== 'history' || value.username ||
       value.password || value.port || value.hash || value.pathname || value.searchParams.size !== 3 ||
       (raw.prepareOnly !== undefined && typeof raw.prepareOnly !== 'boolean') ||
       (raw.metadataOnly !== undefined && typeof raw.metadataOnly !== 'boolean') ||
-      (raw.metadataOnly === true && raw.prepareOnly !== true) || raw.thumbnail === true) deny();
+      (raw.metadataOnly === true && raw.prepareOnly !== true) || raw.thumbnail === true) deny(kind);
   const sessionId = value.searchParams.get('sessionId') ?? '';
   const messageId = value.searchParams.get('messageId') ?? '';
   const href = value.searchParams.get('href') ?? '';
-  if (!idPattern.test(sessionId) || !idPattern.test(messageId) || href.length > 4096 ||
-      !href.startsWith('xdt-audio://')) deny();
-  const link = URL.parse(href);
-  if (!link || link.hostname !== 'local' || link.username || link.password || link.port || link.hash ||
-      (link.pathname !== '/' && link.pathname !== '') || link.searchParams.size !== 1) deny();
-  const filePath = link.searchParams.get('path');
-  if (!filePath || filePath.includes('\0') || /^[\\/]{2}|^[\\/]\?\?[\\/]/.test(filePath) || !path.isAbsolute(filePath)) deny();
-  const ext = path.extname(filePath).slice(1).toLowerCase();
-  const mimeType = audioMimeTypes.get(ext);
-  if (!mimeType) deny();
-  return { sessionId, messageId, href, filePath: path.resolve(filePath), ext, mimeType, metadataOnly: raw.prepareOnly === true };
+  if (!idPattern.test(sessionId) || !idPattern.test(messageId) || !href || href.length > 4096) deny(kind);
+  const filePath = kind === 'html' ? localHtmlPath(href) : audioPath(href);
+  if (!filePath || filePath.includes('\0') || /^[\\/]{2}|^[\\/]\?\?[\\/]/.test(filePath) || !path.isAbsolute(filePath)) deny(kind);
+  const ext = extension(filePath);
+  const mimeType = kind === 'html' ? (isHtmlExtension(ext) ? 'text/html' : undefined) : audioMimeTypes.get(ext);
+  if (!mimeType) deny(kind);
+  return { kind, sessionId, messageId, href, filePath: path.resolve(filePath), ext, mimeType, metadataOnly: raw.prepareOnly === true };
 }
 
 function hasMarkdownLink(content: string, href: string): boolean {
@@ -87,13 +118,14 @@ function isInside(base: string, candidate: string): boolean {
 /** Re-read persisted personal BOT history and retain the account boundary across async work. */
 async function authorize(arg: unknown, assertDevice: () => void) {
   const input = request(arg);
+  const { kind } = input;
   const owner = captureDataOwnerBroadcastScope();
   const db = getCurrentDbClientSnapshot();
   const account = getActiveAppSession();
-  if (!db || account.mode !== 'cloud' || !account.dataOwnerId || db.userId !== account.dataOwnerId) deny();
+  if (!db || account.mode !== 'cloud' || !account.dataOwnerId || db.userId !== account.dataOwnerId) deny(kind);
   const assertCurrent = () => {
     assertDevice();
-    if (!isDataOwnerBroadcastScopeCurrent(owner) || getCurrentDbClientSnapshot() !== db) deny();
+    if (!isDataOwnerBroadcastScopeCurrent(owner) || getCurrentDbClientSnapshot() !== db) deny(kind);
   };
   assertCurrent();
   const userDataRoot = path.resolve(app.getPath('userData'));
@@ -112,56 +144,61 @@ async function authorize(arg: unknown, assertDevice: () => void) {
           AND (s.cleared_at IS NULL OR m.created_at > s.cleared_at) LIMIT 1`,
       [input.sessionId, input.messageId, maxHistoryChars]);
     assertCurrent();
-    if (!row?.workingDir || !row.status || !isBotVisibleRemotely(row) || !hasMarkdownLink(row.content, input.href)) deny();
+    if (!row?.workingDir || !row.status || !isBotVisibleRemotely(row) || !hasMarkdownLink(row.content, input.href)) deny(kind);
     const workspace = path.join(botProfileDir(ownerRoot, row.botId), 'workspace');
     if (!path.isAbsolute(row.workingDir) || path.relative(workspace, row.workingDir) ||
-        !isInside(userDataRoot, workspace) || !isInside(workspace, input.filePath)) deny();
+        !isInside(userDataRoot, workspace) || !isInside(workspace, input.filePath)) deny(kind);
     return workspace;
   };
   return { input, userDataRoot, assertCurrent, readWorkspace };
 }
 
-/** Device-link retries and queued replies must not disclose a now-cleared message's object key. */
-export async function assertBotHistoryAudioAvailable(arg: unknown): Promise<void> {
+/** Device-link retries and queued replies must not disclose bytes or an object key after history is cleared. */
+export async function assertBotHistoryFileAvailable(arg: unknown): Promise<void> {
   const access = await authorize(arg, () => {});
   await access.readWorkspace();
 }
 
-export async function fetchBotHistoryAudio(arg: unknown, assertDevice: () => void): Promise<MediaFetchResult> {
+export async function fetchBotHistoryFile(arg: unknown, assertDevice: () => void): Promise<MediaFetchResult> {
   const { input, userDataRoot, assertCurrent, readWorkspace } = await authorize(arg, assertDevice);
+  const { kind } = input;
   const workspace = await readWorkspace();
   const blocklist = getSensitiveMediaBlocklist();
-  if (!isPathAllowedAgainst(input.filePath, blocklist)) deny();
+  if (!isPathAllowedAgainst(input.filePath, blocklist)) deny(kind);
   const canonicalRoot = await realpath(userDataRoot);
   const expectedWorkspace = path.join(canonicalRoot, path.relative(userDataRoot, workspace));
   const [realWorkspace, source] = await Promise.all([realpath(workspace), realpath(input.filePath)]);
   if (path.relative(expectedWorkspace, realWorkspace) || !isInside(realWorkspace, source) ||
-      !isPathAllowedAgainst(source, blocklist)) deny();
+      !isPathAllowedAgainst(source, blocklist) || (kind === 'html' && !isHtmlExtension(extension(source)))) deny(kind);
   assertCurrent();
   const handle = await open(source, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const before = await handle.stat();
     const checked = await realpath(input.filePath);
     const named = await stat(checked);
-    if (!before.isFile() || before.nlink !== 1 || before.size <= 0 || before.size > maxAudioBytes ||
-        path.relative(source, checked) || named.ino !== before.ino || named.dev !== before.dev) deny();
+    const maxBytes = kind === 'html' ? maxHtmlBytes : maxAudioBytes;
+    if (!before.isFile() || before.nlink !== 1 || before.size <= 0 || before.size > maxBytes ||
+        path.relative(source, checked) || named.ino !== before.ino || named.dev !== before.dev) deny(kind);
     assertCurrent();
+    const metadata = { ossKey: '', mimeType: input.mimeType, size: before.size };
     if (input.metadataOnly) {
-      if (await readWorkspace() !== workspace) deny();
-      return { ossKey: '', mimeType: input.mimeType, size: before.size, transferRequired: true };
+      if (await readWorkspace() !== workspace) deny(kind);
+      return kind === 'html' ? metadata : { ...metadata, transferRequired: true };
     }
     const bytes = Buffer.alloc(before.size);
     let offset = 0;
     while (offset < bytes.length) {
       const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
-      if (!bytesRead) deny();
+      if (!bytesRead) deny(kind);
       offset += bytesRead;
     }
     const after = await handle.stat();
     if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs ||
-        sniffMediaMime(bytes) !== input.mimeType || await readWorkspace() !== workspace) deny();
+        (kind === 'audio' && sniffMediaMime(bytes) !== input.mimeType) || await readWorkspace() !== workspace) deny(kind);
+    // HTML is for the paired controller's isolated preview. Never publish a cloud object for it.
+    if (kind === 'html') return { ...metadata, inlineBase64: bytes.toString('base64') };
     const uploaded = await uploadBuffer(bytes, { ext: input.ext, contentType: input.mimeType, assertCurrent });
-    if (await readWorkspace() !== workspace) deny();
+    if (await readWorkspace() !== workspace) deny(kind);
     return { ossKey: uploaded.key, mimeType: uploaded.contentType, size: uploaded.size };
   } finally {
     await handle.close();
