@@ -72,6 +72,12 @@ export function isDeviceLinkInvoke(): boolean {
   return storage.getStore() !== undefined;
 }
 
+/** 平台只协商录音格式，任务权限仍由 DeviceLink 校验。 */
+export function supportsOriginalAudioAttachments(): boolean {
+  const controller = storage.getStore();
+  return controller?.controllerPlatform === 'web' && !controller.sharedTask;
+}
+
 /**
  * 当前调用是否来自**手机**控制端 —— **体验分流用,不是安全判据**(见
  * DeviceLinkInvokeContext.controllerPlatform 的说明)。
