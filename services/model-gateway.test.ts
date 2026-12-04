@@ -119,6 +119,9 @@ describe('独立模型 worker HTTP 合同', () => {
     await expectError(await app.request('/gateway/v1/responses', {
       ...infer(), headers: { ...inferHeaders, Authorization: 'Basic other' },
     }), 401, 'UNAUTHORIZED');
+    await expectError(await app.request('/gateway/v1/responses', {
+      ...infer(), headers: { ...inferHeaders, Origin: 'https://other.invalid' },
+    }), 403, 'ORIGIN_REJECTED');
     expect(app.grants).toEqual([]);
     expect(app.upstream).not.toHaveBeenCalled();
   });
