@@ -129,6 +129,7 @@ export {
   transformXdtRefs,
 } from './xdtRefs.js';
 export type { XdtFileRef, XdtImageRef, XdtRefTransform } from './xdtRefs.js';
+export { formatImPdfReference } from './pdfReferences.js';
 export {
   decodeLaneUserId as decodeTelegramLaneUserId,
   encodeLaneUserId as encodeTelegramLaneUserId,

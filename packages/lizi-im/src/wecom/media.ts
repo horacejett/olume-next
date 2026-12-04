@@ -5,6 +5,7 @@ import type { IMHostFileStaging } from "../types.js";
 
 export const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_FILENAME_LENGTH = 160;
 const WINDOWS_RESERVED_FILENAME_STEMS = new Set([
   "CON",
   "PRN",
@@ -70,6 +71,7 @@ export async function resolveAllowedWecomOutboundFile(
   allowedRoots: readonly string[],
   realpath: (target: string) => Promise<string> = fs.realpath,
 ): Promise<string | null> {
+  if (!path.isAbsolute(absPath)) return null;
   const targetAbs = path.resolve(absPath);
   for (const root of allowedRoots) {
     if (!root.trim()) continue;
@@ -101,7 +103,7 @@ export function safeWecomFilename(
     .basename(filename?.trim() || `attachment${fallbackExtension}`)
     // eslint-disable-next-line no-control-regex -- filenames must strip ASCII control characters
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
-    .slice(0, 160);
+    .slice(0, MAX_FILENAME_LENGTH);
   let end = sanitized.length;
   while (
     end > 0 &&
@@ -116,8 +118,12 @@ export function safeWecomFilename(
   const stemEnd = base.indexOf(".");
   const stem = (stemEnd === -1 ? base : base.slice(0, stemEnd)).toUpperCase();
   return WINDOWS_RESERVED_FILENAME_STEMS.has(stem)
-    ? `_${base}`.slice(0, 160)
+    ? `_${base}`.slice(0, MAX_FILENAME_LENGTH)
     : base;
+}
+
+function appendPdfExtension(fileName: string): string {
+  return `${fileName.slice(0, MAX_FILENAME_LENGTH - ".pdf".length)}.pdf`;
 }
 
 /**
@@ -140,7 +146,10 @@ export async function stageWecomDownload(args: {
   if (args.buffer.length > MAX_MEDIA_BYTES)
     throw new Error("WECOM_MEDIA_TOO_LARGE");
 
-  const originalName = safeWecomFilename(args.filename, args.fallbackExtension);
+  const fileName = safeWecomFilename(args.filename, args.fallbackExtension);
+  // The SDK may omit the filename when the download has no Content-Disposition.
+  const unnamedPdf = !path.extname(fileName) && args.buffer.subarray(0, 5).toString("latin1") === "%PDF-";
+  const originalName = unnamedPdf ? appendPdfExtension(fileName) : fileName;
   if (args.shouldKeep?.() === false) throw new Error("WECOM_MEDIA_STALE");
   const staged = await args.files.stage({
     integration: "wecom",
@@ -172,7 +181,11 @@ export async function readWecomOutboundFile(
   if (stat.size === 0) throw new Error("WECOM_FILE_EMPTY");
   if (stat.size > MAX_MEDIA_BYTES) throw new Error("WECOM_FILE_TOO_LARGE");
 
-  const filename = safeWecomFilename(displayName || path.basename(absPath));
+  const displayFilename = safeWecomFilename(displayName || path.basename(absPath));
+  const filename = mimeTypeForFilename(absPath) === "application/pdf"
+    && mimeTypeForFilename(displayFilename) !== "application/pdf"
+    ? appendPdfExtension(displayFilename)
+    : displayFilename;
   const mimeType = mimeTypeForFilename(filename);
   const mediaType =
     mimeType.startsWith("image/") && stat.size <= MAX_IMAGE_BYTES

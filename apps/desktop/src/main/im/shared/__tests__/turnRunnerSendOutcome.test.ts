@@ -3,6 +3,9 @@
  * 工厂化改写)— 断言逐条保留, 用 feishu 真实文案包 + 假 adapter 注入, 行为契约
  * 与重构前一致(characterization)。
  */
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -23,7 +26,7 @@ import type {
   SessionSendResult,
   TurnPermissionPolicy,
 } from '@cindy/maker-core';
-import type { ChannelIM } from '@cindy/im';
+import { formatImPdfReference, type ChannelIM } from '@cindy/im';
 import { setMainLocale } from '../../../i18n';
 import { enqueueAskCardPatch } from '../askCardPatchQueue';
 import { createSerializedConnectionLifecycle } from '../../connectionLifecycle';
@@ -3021,7 +3024,7 @@ describe('turnRunner send outcome policy (feishu adapter characterization)', () 
           : mocks.feishuIm.sendText.mock.calls[0]?.[1];
         expect(text).toContain('账号余额或配额不足');
         if (kind === 'chunked-text') {
-          expect(text).toContain('在 Cindy 里打开这个任务');
+          expect(text).toContain('在 OLUME 里打开这个任务');
           expect(text).not.toContain('/model');
           expect(text).not.toContain('新对话配置');
         } else {
@@ -3074,6 +3077,69 @@ describe('turnRunner send outcome policy (feishu adapter characterization)', () 
       fakeAdapter.output = previousOutput;
     }
   });
+
+  it.each(['wecom', 'dingtalk'] as const)(
+    'delivers a successful built-in render through %s even without a final text frame',
+    async (channel) => {
+      const workingDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'im-pdf-output-')));
+      const fileName = '巡检报告 (新版).pdf';
+      const filePath = path.join(workingDir, fileName);
+      const pdf = Buffer.from('%PDF-1.7\nfixture\n%%EOF');
+      const commitFinal = vi.fn(async () => undefined);
+      runner = createTurnRunner({
+        ...fakeAdapter,
+        channel,
+        output: { kind: 'chunked-text', im: mocks.feishuIm as unknown as ChannelIM, commitFinal },
+      }, fakeRepo, fakeCards);
+      mocks.findActiveSession.mockResolvedValue({
+        id: 'feishu-session',
+        agentKind: 'claude-code',
+        workingDir,
+        model: 'claude-opus-4-7',
+        effort: 'xhigh',
+        permissionMode: 'bypassPermissions',
+        fastMode: false,
+        sdkSessionId: null,
+        providerId: null,
+      });
+      const h = setupSession(async () => ({ accepted: true }));
+      try {
+        const dispatch = await getRunner().dispatchAgentTurn({
+          botContextId: 'cli_test_bot', userId: 'ou_user', userMessageId: 'msg-pdf',
+          text: '生成并发送一份PDF', attachments: [], queueMode: 'external', requesterIsOwner: true,
+          beforeProviderStart: async () => {},
+        });
+        expect(dispatch.kind).toBe('accepted');
+        if (dispatch.kind !== 'accepted') throw new Error('test session was not dispatched');
+        h.emit({
+          type: 'tool_use',
+          data: { toolUseId: 'render-pdf', toolName: 'mcp__cindy_docs__render_pdf', input: { outPath: fileName } },
+        });
+        await fs.writeFile(filePath, pdf);
+        h.emit({
+          type: 'tool_result_full',
+          data: {
+            toolUseId: 'render-pdf',
+            fullText: JSON.stringify({
+              ok: true, path: filePath, bytes: pdf.length, format: 'pdf', artifact: { format: 'pdf' },
+            }),
+          },
+        });
+        expect(commitFinal).not.toHaveBeenCalled();
+        h.emit({ type: 'done', data: {} });
+        await dispatch.terminal;
+        expect(commitFinal).toHaveBeenCalledExactlyOnceWith({
+          userId: 'ou_user',
+          text: formatImPdfReference(filePath),
+          terminal: 'done',
+          threadTs: undefined,
+          allowedFileRoots: [workingDir],
+        });
+      } finally {
+        await fs.rm(workingDir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('materializes local Markdown images before committing chunked-text output', async () => {
     const previousOutput = fakeAdapter.output;

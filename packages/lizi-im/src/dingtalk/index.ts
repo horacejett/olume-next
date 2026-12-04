@@ -8,6 +8,7 @@ import {
 } from "dingtalk-stream";
 
 import { BaseIM } from "../BaseIM.js";
+import { normalizeImPdfReferences } from "../pdfReferences.js";
 import { collectXdtFileLinks, stripXdtFileLinks } from "../xdtRefs.js";
 import {
   resolveAllowedWecomOutboundFile as resolveAllowedOutboundFile,
@@ -15,6 +16,7 @@ import {
 } from "../wecom/media.js";
 import type { ChannelIM, ImFinalOutput } from "../channelIM.js";
 import type {
+  IMAttachment,
   IMCardActionEvent,
   IMHost,
   IMMessageEvent,
@@ -376,6 +378,7 @@ export class DingTalkIM extends BaseIM implements ChannelIM {
     const api = this.requireApi();
     const isCurrent = this.captureOutboundGuard();
     const target = this.resolveTarget(output.userId);
+    const text = normalizeImPdfReferences(output.text, output.allowedFileRoots?.[0]);
     const uploadedMedia: Array<{ mediaId: string; fallbackUrl?: string }> = [];
 
     for (const absPath of Array.from(new Set(output.mediaAbsPaths ?? []))) {
@@ -398,7 +401,7 @@ export class DingTalkIM extends BaseIM implements ChannelIM {
     const fetchRemoteImage = this.host.media?.fetchRemoteImage;
     if (fetchRemoteImage && uploadedMedia.length < MAX_OUTBOUND_IMAGES) {
       const remoteImages = collectRemoteMarkdownImages(
-        output.text,
+        text,
         MAX_OUTBOUND_IMAGES - uploadedMedia.length,
       );
       for (const image of remoteImages) {
@@ -419,7 +422,7 @@ export class DingTalkIM extends BaseIM implements ChannelIM {
     }
 
     const finalText = replaceUploadedRemoteImages(
-      stripXdtFileLinks(output.text),
+      stripXdtFileLinks(text),
       uploadedRemoteUrls,
     );
     if (!isCurrent()) return;
@@ -436,7 +439,7 @@ export class DingTalkIM extends BaseIM implements ChannelIM {
     if (failedRemoteUrls.length > 0) {
       await this.sendText(output.userId, failedRemoteUrls.join("\n"));
     }
-    if (output.terminal === "done") await this.sendFinalFiles(output, isCurrent);
+    if (output.terminal === "done") await this.sendFinalFiles({ ...output, text }, isCurrent);
   }
 
   private captureOutboundGuard(): () => boolean {
@@ -701,7 +704,7 @@ export class DingTalkIM extends BaseIM implements ChannelIM {
       .catch(() => undefined)
       .then(() =>
         this.runInCapturedAccountScope(accountToken, () =>
-          this.processEnvelope(userId, envelope, connectionVersion),
+          this.processEnvelope(userId, envelope, connectionVersion, accountToken),
         ),
       )
       .catch((error) => {
@@ -721,8 +724,12 @@ export class DingTalkIM extends BaseIM implements ChannelIM {
     userId: string,
     envelope: DingTalkInboundEnvelope,
     connectionVersion: number,
+    accountToken: unknown,
   ): Promise<void> {
-    if (connectionVersion !== this.connectionVersion) return;
+    const scope = this.host.accountScope;
+    const isCurrent = () => connectionVersion === this.connectionVersion &&
+      (!scope || (accountToken != null && scope.isCurrent(accountToken)));
+    if (!isCurrent()) return;
     const isGroup = envelope.conversationType === "2";
     if (!this.ownerUserId) {
       if (isGroup || !this.claimOwner(envelope.senderId)) return;
@@ -739,7 +746,7 @@ export class DingTalkIM extends BaseIM implements ChannelIM {
     if (isGroup && !envelope.mentioned) return;
     const text = content.text;
 
-    const attachments = [];
+    const attachments: IMAttachment[] = [];
     const unsupported = [...content.unsupported];
     for (const downloadCode of content.downloadCodes) {
       const attachment = await this.resolveImage(
@@ -754,7 +761,19 @@ export class DingTalkIM extends BaseIM implements ChannelIM {
       if (attachment) attachments.push(attachment);
       else unsupported.push({ type: "picture", label: "图片（下载失败）" });
     }
-    if (connectionVersion !== this.connectionVersion) return;
+    if (!isCurrent()) return;
+    if (content.pdf) {
+      const staged = await this.resolvePdf(content.pdf, isCurrent).catch(() => {
+        this.log.warn("钉钉 PDF 下载或暂存失败");
+        return null;
+      });
+      if (!isCurrent()) {
+        await staged?.discard().catch(() => undefined);
+        return;
+      }
+      if (staged) attachments.push(staged.attachment);
+      else unsupported.push({ type: "file", label: "PDF（下载失败）" });
+    }
 
     const event: IMMessageEvent = {
       channelName: "dingtalk",
@@ -787,6 +806,29 @@ export class DingTalkIM extends BaseIM implements ChannelIM {
         // One consumer must not prevent the remaining subscribers from receiving the message.
       }
     }
+  }
+
+  private async resolvePdf(
+    pdf: { fileName: string; downloadCode: string },
+    isCurrent: () => boolean,
+  ) {
+    const files = this.host.files;
+    const media = this.host.media;
+    const fetchRemoteImage = media?.fetchRemoteImage?.bind(media);
+    if (!files || !fetchRemoteImage || !isCurrent()) return null;
+    // The host downloader enforces public HTTPS and size on every request,
+    // while downloadPdf validates the document signature independently.
+    const buffer = await this.requireApi().downloadPdf(
+      pdf.downloadCode, fetchRemoteImage, isCurrent,
+    );
+    if (!isCurrent()) return null;
+    const sanitized = safeFilename(pdf.fileName, ".pdf");
+    const originalName = /\.pdf$/i.test(sanitized) ? sanitized : `${sanitized}.pdf`;
+    const staged = await files.stage({ integration: "dingtalk", buffer, fileName: originalName });
+    return {
+      attachment: { kind: "file", absPath: staged.absPath, originalName, mimeType: "application/pdf" } satisfies IMAttachment,
+      discard: staged.discard,
+    };
   }
 
   private async resolveImage(downloadCode: string, connectionVersion: number) {

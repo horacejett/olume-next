@@ -160,6 +160,7 @@ import {
   persistGeneratedSessionTitle,
 } from './fbotTitle';
 import { materializeLocalMarkdownImages } from './localMarkdownImages';
+import { appendTurnPdfArtifactReferences, trackTurnPdfArtifact, type TurnPdfArtifacts } from './turnPdfArtifacts';
 import {
   applyStatusTokenRate,
   clearRunningIndicators,
@@ -257,6 +258,8 @@ interface TurnState {
   mediaAbsPaths: string[];
   /** Empty for SSH sessions: remote paths must never be opened through local fs. */
   allowedFileRoots: string[];
+  /** Automatic PDF delivery requires a verified owner and an explicit request in this turn. */
+  pdfArtifacts?: TurnPdfArtifacts;
   done: boolean;
   /** 过程区耗时刷新的低频 ticker(首个 tool_use 启动, 收口清除)。 */
   activityTicker: ReturnType<typeof setInterval> | null;
@@ -1161,6 +1164,9 @@ export function createTurnRunner(
       presenter: createTurnPresenter({ mode: 'buffer-replace', channel }),
       mediaAbsPaths: [],
       allowedFileRoots,
+      ...((channel === 'wecom' || channel === 'dingtalk') && output.kind === 'chunked-text' &&
+        args.requesterIsOwner === true && args.protectedContent !== true && allowedFileRoots.length > 0 &&
+        /\bpdf\b/i.test(text) ? { pdfArtifacts: { pending: new Map(), produced: [] } } : {}),
       done: false,
       activityTicker: null,
       outputCardMessageId: args.outputCardMessageId ?? null,
@@ -2767,6 +2773,9 @@ export function createTurnRunner(
         }
         return;
       }
+      if (turn.pdfArtifacts && (event.type === 'tool_use' || event.type === 'tool_result_full')) {
+        trackTurnPdfArtifact(turn.pdfArtifacts, event, state.workingDir);
+      }
       switch (event.type) {
         case 'text':
           return handleTextEvent(turn, event);
@@ -3747,7 +3756,11 @@ export function createTurnRunner(
     if (!turn.streamingHandle && turn.mediaAbsPaths.length > 0) {
       await ensureStreamingHandle(turn);
     }
-    const finalView = composeStreamingView(turn);
+    const body = composeStreamingView(turn);
+    const fileRoot = turn.allowedFileRoots[0];
+    const finalView = turn.terminalKind === 'done' && turn.pdfArtifacts && fileRoot
+      ? await appendTurnPdfArtifactReferences(body, fileRoot, turn.pdfArtifacts)
+      : body;
     if (turn.streamingHandle) {
       await finalizeTurnStream(turn, finalView.trim() ? finalView : '');
     } else if (!finalView.trim() && turn.mediaAbsPaths.length === 0) {
@@ -3775,7 +3788,7 @@ export function createTurnRunner(
       // (turn.done 已置,composeStreamingView 只含干净正文;长度限制由渠道发送
       // 实现兑现)。发送失败只记脱敏日志,不阻塞 settle / 队列放行。
       try {
-        const fallbackText = composeStreamingView(turn);
+        const fallbackText = finalView;
         if (output.kind === 'chunked-text') {
           await output.commitFinal({
             userId,
@@ -3783,6 +3796,7 @@ export function createTurnRunner(
             terminal: turn.terminalKind,
             threadTs: turn.scopeKey,
             ...(turn.mediaAbsPaths.length > 0 ? { mediaAbsPaths: turn.mediaAbsPaths } : {}),
+            allowedFileRoots: turn.allowedFileRoots,
           });
         } else {
           if (fallbackText.trim()) {

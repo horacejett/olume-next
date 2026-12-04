@@ -287,6 +287,22 @@ describe("DingTalkApiClient", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    "https://example.invalid/report.pdf",
+    "https://media.dingtalk.com:8443/report.pdf",
+    "https://private-user:private-pass@media.dingtalk.com/report.pdf",
+  ])("does not request a PDF from an untrusted URL %s", async (downloadUrl) => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ accessToken: "token" }))
+      .mockResolvedValueOnce(jsonResponse({ downloadUrl }));
+    const api = new DingTalkApiClient("app-key", "app-secret", fetcher);
+    const guardedDownload = vi.fn();
+    await expect(api.downloadPdf("pdf-code", guardedDownload, () => true))
+      .rejects.toThrow("DINGTALK_PDF_DOWNLOAD_URL_INVALID");
+    expect(guardedDownload).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it("delegates temporary media URLs to a host guarded downloader", async () => {
     const fetcher = vi
       .fn<typeof fetch>()

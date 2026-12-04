@@ -113,7 +113,7 @@ export interface IMHost {
  */
 export interface IMHostFileStaging {
   stage(params: {
-    integration: 'feishu' | 'discord' | 'telegram' | 'wecom';
+    integration: 'feishu' | 'discord' | 'telegram' | 'wecom' | 'dingtalk';
     buffer: Uint8Array;
     /** 平台给的原始文件名(不可信, host 负责消毒)。 */
     fileName: string;

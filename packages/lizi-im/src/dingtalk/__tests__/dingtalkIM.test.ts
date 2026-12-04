@@ -179,6 +179,142 @@ describe("DingTalkIM", () => {
     }
   });
 
+  it("sends one native PDF when the final text references it by both relative and canonical paths", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dingtalk-final-pdf-"));
+    const file = path.join(dir, "report.pdf");
+    fs.writeFileSync(file, "%PDF-1.7\n%%EOF");
+    const { host } = makeHost();
+    const fetcher = outboundImageFetcher();
+    const im = new DingTalkIM(host, { clientFactory: () => new FakeClient(), fetcher });
+    try {
+      await im.init();
+      await im.commitFinal({
+        userId: "g/cid%2Fteam",
+        text: `处理完成\n[报告](./report.pdf)\n[报告](xdt-file://${encodeURI(file)})`,
+        terminal: "done",
+        allowedFileRoots: [dir],
+      });
+      const bodies = fetcher.mock.calls.filter(([url]) => String(url).endsWith("/groupMessages/send"))
+        .map(([, init]) => JSON.parse(String(init?.body)));
+      expect(bodies.filter((body) => body.msgKey === "sampleFile")).toHaveLength(1);
+      expect(bodies.map(({ openConversationId }) => openConversationId)).toEqual(["cid/team", "cid/team"]);
+      expect(JSON.stringify(bodies)).not.toContain(dir);
+      expect(JSON.stringify(bodies)).not.toContain("./report.pdf");
+    } finally {
+      await im.dispose();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { mime: "valid", conversationType: "1", mentioned: false, expected: "attached" },
+    { mime: "valid", conversationType: "2", mentioned: true, expected: "attached" },
+    { mime: "valid", conversationType: "2", mentioned: false, expected: "ignored" },
+    { mime: "invalid", conversationType: "1", mentioned: false, expected: "unsupported" },
+  ])("delivers native inbound PDFs under the existing recipient rules ($expected, conversation $conversationType)", async ({
+    mime, conversationType, mentioned, expected,
+  }) => {
+    const { host, secrets } = makeHost();
+    secrets.set("dingtalk-bot-owner-user-id", "owner-1");
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      if (String(input).endsWith("/messageFiles/download")) {
+        return new Response(JSON.stringify({ downloadUrl: "https://media.dingtalk.com/signed/report" }));
+      }
+      return new Response(JSON.stringify({ accessToken: "test-token", expireIn: 7200 }));
+    });
+    const pdf = Buffer.from(mime === "valid" ? "%PDF-1.7\n%%EOF" : "not PDF");
+    const fetchRemoteImage = vi.fn(async () => ({ buffer: pdf }));
+    host.media = {
+      fetchRemoteImage,
+      cacheImage: vi.fn(),
+      getCachedImage: vi.fn(),
+      resolveMediaUrl: vi.fn(),
+    };
+    const stage = vi.fn(async () => ({ absPath: "/staging/report.pdf", discard: vi.fn() }));
+    host.files = { stage };
+    const client = new FakeClient();
+    const im = new DingTalkIM(host, { clientFactory: () => client, fetcher });
+    const received: IMMessageEvent[] = [];
+    im.onMessage((event) => received.push(event));
+    try {
+      await im.init();
+      client.emit(directMessage({
+        conversationType,
+        isInAtList: mentioned,
+        msgtype: "file",
+        content: { fileName: "report.pdf", downloadCode: "test-download-code" },
+      }));
+      if (expected === "ignored") {
+        // The next message waits on the same inbound queue.
+        client.emit(directMessage({
+          conversationType,
+          isInAtList: true,
+          msgId: "next",
+          text: { content: "hello" },
+        }), "callback-2");
+        await vi.waitFor(() => expect(received).toHaveLength(1));
+        expect(received[0].messageId).toBe("next");
+        expect(fetchRemoteImage).not.toHaveBeenCalled();
+        expect(stage).not.toHaveBeenCalled();
+        return;
+      }
+      await vi.waitFor(() => expect(received).toHaveLength(1));
+      expect(fetchRemoteImage).toHaveBeenCalledWith("https://media.dingtalk.com/signed/report", 20 * 1024 * 1024);
+      if (expected === "attached") {
+        expect(stage).toHaveBeenCalledWith({ integration: "dingtalk", buffer: pdf, fileName: "report.pdf" });
+        expect(received[0].attachments).toEqual([{
+          kind: "file", absPath: "/staging/report.pdf", originalName: "report.pdf", mimeType: "application/pdf",
+        }]);
+        expect(received[0].unsupported).toEqual([]);
+      } else {
+        expect(stage).not.toHaveBeenCalled();
+        expect(received[0].attachments).toEqual([]);
+        expect(received[0].unsupported).toEqual([{ type: "file", label: "PDF（下载失败）" }]);
+      }
+    } finally {
+      await im.dispose();
+    }
+  });
+
+  it("discards a staged inbound PDF when the originating connection was replaced", async () => {
+    const { host, secrets } = makeHost();
+    secrets.set("dingtalk-bot-owner-user-id", "owner-1");
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      if (String(input).endsWith("/messageFiles/download")) {
+        return new Response(JSON.stringify({ downloadUrl: "https://media.dingtalk.com/signed/report" }));
+      }
+      return new Response(JSON.stringify({ accessToken: "test-token", expireIn: 7200 }));
+    });
+    host.media = {
+      fetchRemoteImage: async () => ({ buffer: Buffer.from("%PDF-1.7\n%%EOF") }),
+      cacheImage: vi.fn(),
+      getCachedImage: vi.fn(),
+      resolveMediaUrl: vi.fn(),
+    };
+    const discard = vi.fn(async () => undefined);
+    let finishStage!: (value: { absPath: string; discard: typeof discard }) => void;
+    const stage = vi.fn(() => new Promise<{ absPath: string; discard: typeof discard }>((resolve) => { finishStage = resolve; }));
+    host.files = { stage };
+    const client = new FakeClient();
+    const im = new DingTalkIM(host, { clientFactory: () => client, fetcher });
+    const onMessage = vi.fn();
+    im.onMessage(onMessage);
+    try {
+      await im.init();
+      client.emit(directMessage({
+        msgtype: "file",
+        content: { fileName: "report.pdf", downloadCode: "test-download-code" },
+      }));
+      await vi.waitFor(() => expect(stage).toHaveBeenCalledOnce());
+      await im.dispose();
+      finishStage({ absPath: "/staging/report.pdf", discard });
+      await vi.waitFor(() => expect(discard).toHaveBeenCalledOnce());
+      expect(onMessage).not.toHaveBeenCalled();
+    } finally {
+      await im.dispose();
+    }
+  });
+
   it.each(['', ' \n '])('does not send an empty final %j', async (text) => {
     const { host } = makeHost();
     const fetcher = outboundImageFetcher();
