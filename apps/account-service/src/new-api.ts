@@ -393,7 +393,11 @@ export function createNewApiAdapter(options: {
       }
       try {
         // 图片授权目录需另一次网络往返；提交前复核原会话与绑定未在等待期间失效。
-        if (imageRequest) assertCurrent?.();
+        if (imageRequest) {
+          const checked = assertCurrent?.();
+          if (checked) await checked;
+          input.signal.throwIfAborted();
+        }
         const response = await transport(base + (geminiRequest?.path ?? path), {
           method: "POST",
           headers: outgoing,

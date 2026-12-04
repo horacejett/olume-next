@@ -46,7 +46,7 @@ export interface GatewayAdapter {
     account: GatewayAccount,
     request: Request,
     path: string,
-    assertCurrent?: () => void,
+    assertCurrent?: () => void | Promise<void>,
   ): Promise<Response>;
 }
 

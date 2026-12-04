@@ -10,6 +10,7 @@ import {
   type GatewayAdapter,
   type GatewayDeployment,
   type GatewayMode,
+  type GatewayAccount,
   type Region,
   type StateStore,
 } from "./contracts.ts";
@@ -73,6 +74,17 @@ const bearer = (request: Request): string => {
   return value;
 };
 
+export interface ModelAuthorizationRequest {
+  kind: "inference" | "account";
+  token: string;
+}
+export interface ModelAuthorization {
+  deploymentId: string;
+  sessionId: string;
+  bindingId: string;
+  gateway: GatewayAccount;
+}
+
 /** 标准 Request/Response 边界便于合同验证，不依赖 Electron 或网关部署。 */
 export function createAccountService(options: {
   store: StateStore;
@@ -83,6 +95,8 @@ export function createAccountService(options: {
   deployment?: GatewayDeployment;
   internationalGateway?: { deployment: GatewayDeployment; adapter: GatewayAdapter; modelsEnabled: boolean };
   gatewayMode?: GatewayMode;
+  /** 固定发行配置；仅改变官方模型凭据的服务入口，不接受请求覆盖。 */
+  modelGatewayEndpoint?: string;
   webCallbackUrl?: string;
   mobileWebCallbackUrl?: string;
   now?: () => number;
@@ -91,6 +105,13 @@ export function createAccountService(options: {
 }) {
   const now = options.now ?? Date.now;
   const origin = new URL(options.publicUrl).origin;
+  let modelGatewayEndpoint = `${origin}/gateway`;
+  if (options.modelGatewayEndpoint !== undefined) {
+    const target = new URL(options.modelGatewayEndpoint);
+    if (target.protocol !== "https:" || target.username || target.password || target.search || target.hash ||
+        target.pathname !== "/gateway") throw new Error("MODEL_GATEWAY_ENDPOINT_INVALID");
+    modelGatewayEndpoint = target.href;
+  }
   const international = options.internationalGateway;
   const sessions = createSessions({ ...options, issuer: origin, internationalDeployment: international?.deployment });
   const accountSecurity = createAccountSecurity({ ...options, issuer: origin });
@@ -152,6 +173,26 @@ export function createAccountService(options: {
     if (international && deployment.id === international.deployment.id)
       return international.modelsEnabled ? international.adapter : undefined;
     return options.gateway;
+  }
+  /** 内部模型桥只取得本次有效绑定；与公开入口共用同一会话正本和区域裁决。 */
+  async function authorizeModel(input: ModelAuthorizationRequest, signal?: AbortSignal): Promise<ModelAuthorization> {
+    if (signal?.aborted) throw new ServiceError("SERVICE_UNAVAILABLE", 503);
+    if (!input || !["inference", "account"].includes(input.kind) || typeof input.token !== "string" ||
+        !input.token || input.token.length > (input.kind === "inference" ? 256 : 8192) || /\s/.test(input.token))
+      throw new ServiceError("UNAUTHORIZED", 401);
+    const { session, account } = input.kind === "inference"
+      ? sessions.inference(input.token) : await sessions.authenticate(input.token);
+    if (signal?.aborted) throw new ServiceError("SERVICE_UNAVAILABLE", 503);
+    const deployment = sessions.deploymentFor(account);
+    if (!deployment || !modelGatewayFor(account)) throw new ServiceError("GATEWAY_NOT_CONFIGURED", 503);
+    // authenticate 有异步验签窗口；其后按当前会话重新读取绑定，不能混用旧 bindingId 与新密钥。
+    const binding = sessions.binding(session.id);
+    const gateway = sessions.gateway(session.id);
+    if (!binding.binding || binding.deploymentId !== deployment.id)
+      throw new ServiceError("GATEWAY_BINDING_REQUIRED", 409);
+    return { deploymentId: deployment.id, sessionId: session.id, bindingId: binding.binding.id,
+      gateway: { id: gateway.id, username: gateway.username, displayName: gateway.displayName,
+        cookie: gateway.cookie, apiKey: gateway.apiKey } };
   }
   function issueAuthorizationCode(identity: VerifiedIdentity, deviceId: string, codeChallenge: string): string {
     if (codes.size >= 1000) throw new ServiceError("SERVICE_CAPACITY", 503);
@@ -546,7 +587,7 @@ export function createAccountService(options: {
         request.method === "POST"
           ? await sessions.rotateInference(session.id)
           : session.inferenceToken;
-      return json({ endpoint: `${origin}/gateway`, apiKey });
+      return json({ endpoint: modelGatewayEndpoint, apiKey });
     }
     if (modelGateway && route === "GET /api/model-access/models") {
       if (url.searchParams.get("schemaVersion") !== "5")
@@ -586,7 +627,7 @@ export function createAccountService(options: {
     throw new ServiceError("SERVICE_NOT_CONFIGURED", 404);
   }
 
-  return async (
+  const handler = async (
     request: Request,
     clientAddress?: string,
   ): Promise<Response> => {
@@ -614,4 +655,5 @@ export function createAccountService(options: {
       return response;
     }
   };
+  return Object.assign(handler, { authorizeModel });
 }

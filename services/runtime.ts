@@ -4,6 +4,7 @@ import type { readConfig } from '../apps/account-service/src/config.ts';
 import type { GatewayAdapter } from '../apps/account-service/src/contracts.ts';
 import { createAccountHttpServer } from '../apps/account-service/src/http-server.ts';
 import { createAccountService } from '../apps/account-service/src/service.ts';
+import { startModelAuthBridge } from './model-auth-bridge.ts';
 import { createInternationalGateway } from '../apps/account-service/src/new-api.ts';
 import { createIdentityCardIssuer, createIdentityCardIssuerFromSigner, type IdentityCardKey } from '../apps/account-service/src/identity-cards.ts';
 import { createSessions } from '../apps/account-service/src/sessions.ts';
@@ -22,6 +23,11 @@ import { createSkillHub, startSkillHubReviewControl, createSkillHubReviewControl
 import { createSpeechCloud } from './speech-cloud/index.ts';
 import { readSpeechConfiguration, createSpeechAdmission } from './speech-configuration.ts';
 
+const modelReadPaths = new Set([
+  '/api/model-access/models', '/api/model-access/invocation-guide', '/api/model-access/invocation-guides',
+  '/api/olume/balance', '/api/olume/usage',
+]);
+
 export interface CloudRuntimeOptions {
   config: ReturnType<typeof readConfig>;
   /** 根/A显式提供既有RSA名片材料；缺省不启用分享，不改变登录签名配置。 */
@@ -39,6 +45,7 @@ export interface CloudRuntimeOptions {
   /** 独立个人技能市场；库默认关闭，由统一发布入口显式启用。 */
   skillHub?: boolean;
   gateway: GatewayAdapter;
+  modelBridge?: { key: string; port?: number; endpoint?: string };
   /** 由宿主显式提供的仓库外文件；缺省不启用 TURN。 */
   turnConfigurationFile?: string;
   /** 可选推送配置；无配置不声明notify，不连接Apple。 */
@@ -53,7 +60,7 @@ export interface CloudRuntimeOptions {
 export async function createCloudRuntime({
   config, gateway, identityCards, sharedTasks, pluginMarket, oauthBroker,
   oauthConfigurationFile, speechConfigurationFile, skillHub, turnConfigurationFile,
-  pushConfigurationFile, pushTestEndpoint, drainTimeoutMs = 10_000,
+  pushConfigurationFile, pushTestEndpoint, modelBridge, drainTimeoutMs = 10_000,
 }: CloudRuntimeOptions) {
   if (oauthConfigurationFile !== undefined && oauthBroker !== undefined) throw new Error('OAUTH_CONFIG_CONFLICT');
   const oauth = readOAuthConfiguration(oauthConfigurationFile, { authority: config.publicUrl, region: config.region });
@@ -61,6 +68,7 @@ export async function createCloudRuntime({
   const turn = readTurnConfiguration(turnConfigurationFile);
   const push = readPushConfiguration(pushConfigurationFile);
   const account = openFileStore(config.dataDirectory, config.storageKey, config);
+  let bridge: Awaited<ReturnType<typeof startModelAuthBridge>> | undefined;
   let keyring: IdentityKeyring | undefined;
   let deviceLink: ReturnType<typeof createDeviceLinkService> | undefined;
   let companions: ReturnType<typeof createCompanionCloud> | undefined;
@@ -154,6 +162,16 @@ export async function createCloudRuntime({
       skillReview = await startSkillHubReviewControl(dataDir, createSkillHubReviewController(skills.repository));
     }
     const modelCatalog = createPublicModelCatalog();
+    const accountHandler = createAccountService({
+      ...config, store: account.store, gateway, identityCards: cards,
+      internationalGateway: createInternationalGateway(config.internationalGatewayConfig),
+      modelGatewayEndpoint: modelBridge?.endpoint,
+    });
+    if (modelBridge) {
+      bridge = await startModelAuthBridge({
+        key: modelBridge.key, port: modelBridge.port, authorize: accountHandler.authorizeModel,
+      });
+    }
     const shutdown = new AbortController();
     const upgradeSockets = new Set<Duplex>();
     let closing: Promise<void> | undefined;
@@ -168,13 +186,21 @@ export async function createCloudRuntime({
             (Boolean(market) && ['/api/plugin-uploads', '/dev-local/member-upload'].includes((request.url ?? '').split('?')[0])) ||
             (Boolean(skills) && (request.url ?? '').startsWith('/api/skills-hub/uploads/'))),
       },
-      handle: createAccountService({ ...config, store: account.store, gateway, identityCards: cards,
-        internationalGateway: createInternationalGateway(config.internationalGatewayConfig) }),
+      handle: accountHandler,
       async beforeHandle(request, response) {
         if (closing) {
           response.writeHead(503, { 'Content-Type': 'application/json', 'Connection': 'close' });
           response.end('{"error":{"code":"SERVICE_STOPPING"}}');
           return true;
+        }
+        if (bridge) {
+          const target = request.url ?? '';
+          const pathname = new URL(config.publicUrl + target).pathname;
+          if (pathname.startsWith('/gateway/') || modelReadPaths.has(pathname)) {
+            response.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Connection: 'close' });
+            response.end('{"error":{"code":"MODEL_SERVICE_EXTERNAL"}}');
+            return true;
+          }
         }
         if (modelCatalog.handleHttp(request, response)) return true;
         if (market && await market.handle(request, response)) return true;
@@ -217,7 +243,7 @@ export async function createCloudRuntime({
         try {
           const results = await Promise.allSettled([
             ...modules.map((module) => module.close()), market?.close(), broker?.close(),
-            speech?.close(), closeSkills(), httpClosed,
+            speech?.close(), closeSkills(), bridge?.close(), httpClosed,
           ]);
           if (results.some((result) => result.status === 'rejected')) throw new Error('云服务关闭未完成');
         } finally {
@@ -231,9 +257,9 @@ export async function createCloudRuntime({
       })();
       return closing;
     }
-    return { server, close };
+    return { server, close, modelAuthServer: bridge?.server };
   } catch (error) {
-    await Promise.allSettled([deviceLink?.close(), companions?.close(), market?.close(), broker?.close(), speech?.close(), closeSkills()]);
+    await Promise.allSettled([deviceLink?.close(), companions?.close(), market?.close(), broker?.close(), speech?.close(), closeSkills(), bridge?.close()]);
     keyring?.close();
     account.close();
     throw error;
