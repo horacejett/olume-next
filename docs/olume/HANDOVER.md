@@ -10,11 +10,7 @@
 
 **2026-12-04 认证与模型服务分离**。维护者确认登录已恢复，并要求故障隔离和兼容验收通过后发布。云 0.1.46 整合提交 `6569da433e` 已核实同步 GitHub。官方推理、生图、目录、余额有独立进程，边缘路由兼容现有桌面地址。统一类型检查、1,478 项测试、33 项发布与冷恢复检查和 16 项安装器回归通过。关闭模型进程后，合成登录、续期和设备列表通过。 [职责与后续迁移](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-service-boundaries-2026-12-04.md) · [安装、兼容与回退](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/model-worker-release-2026-12-04.md)
 
-**生产发布边界**。深圳当前仍运行 0.1.45 `0ac63120`。最终生产候选 0.1.46 `c15965f777` 由该生产基线回植模型拆分、图像限流及既有来源校验，未带入插件对象写入格式变化。已同步 GitHub、暂存深圳 `/home/olume-admin/model-worker-c15965f7-stage`。统一类型、101 项行为、16 项安装器，以及 Ubuntu 从实际 0.1.45 产物开始的 36 类合成升级和全冷恢复通过。现有 SSH 提供固定云版本和进程操作。独立模型 systemd、Nginx 精确路由和 SkillHub 发布审批需一次系统管理员执行。当前 Safari 页面受计算机操作限制，尚未切流。正式 TLS 配置、模型 cgroup 压力和付费生图待验。独立模型 HTTPS 域名、转写及大文件拆分单独推进。 [生产候选、暂存和接续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/PROJECT-STATE.md)
-
-维护者已核对双区通道所需的三项现网配置。固定管理员发布脚本已上传，本地与 Ubuntu 各通过 15 项合成编排检查；已交付含摘要检查的单条命令，等待安装回执。下一步按实际 `current`、两个单元及 HTTPS 合同确认结果。 [操作记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/PROJECT-STATE.md)
-
-维护者进一步授权新机 `olume-admin` 通过现有 SSH 密钥获得管理员 sudo，保持公网 root 密码登录关闭。现已核实此账户密码锁定且仅提供公钥认证，SSH 仍是原固定命令权限。一次性授权生效后由集成者复验并执行固定发布。此授权限深圳新机。 [云运维约定](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/AGENTS.md)
+**深圳已于 2026-12-04 15:08 发布云 0.1.46 `c15965f777`**。维护者完成新机 `olume-admin` 公钥账号的 sudo 授权，集成者用该入口执行发布和复验。账户、模型分别为独立普通用户进程，内核模型 cgroup 768 MiB、零 swap。旧模型地址由 Nginx 兼容。两份冷备、精确版本、桌面及 H5 登录表单、H5 两入口、模型授权拒绝、SkillHub 审核只读查询及两个旧站公开状态均通过。SSH 继续关闭密码与键盘交互认证。付费生图和生产内存压力待专门验收，模型独立域名、转写及大文件拆分单独推进。此管理员授权限深圳新机。 [实际生产回执](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/model-worker-release-2026-12-04.md#实际发布) · [云运维约定](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/AGENTS.md)
 
 **2026-12-04 云内存减压和 SSH 应急**。同版恢复后公网健康 200。Node 堆耗尽有日志实证，事故触发请求仍待查。已做两项减压候选和一条固定 SSH 诊断命令，账户、中继、运维回归分别通过。现 SSH 可启停；应急归档恢复需待生命周期互斥和一次授权安装。 [压测、候选与接续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-memory-2026-12-04.md)
 
