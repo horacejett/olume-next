@@ -1,6 +1,14 @@
-# 独立模型进程发布与同版回退候选
+# 独立模型进程发布与同版回退
 
-2026-12-04，本批仅本地源码和合成验收。没有连接服务器、切换 current、修改 Nginx/systemd、DNS、旧 New API 站点或真实账户。云整体职责与整合状态由总控维护，本文只记录发布侧证据。
+2026-12-04 15:08，深圳生产从 0.1.45 切换到 0.1.46。本文保留发布设计、前期合成证据和最终生产回执。 [当前台账](PROJECT-STATE.md)
+
+## 实际发布
+
+- 生产固定 `0.1.46-c15965f7`，源码 `c15965f7779850361578b75bda9d4f40fca56092`。SSH 已复核 `/opt/olume-cloud/current/release.json`，160 文件清单的 SHA-256 为 `6ca48037cdc3f74e68c8d6d8815c8807d096854e1292db4b9e6021f42bdc6c66`。旧 `e7a03931` 暂存材料仍标记禁止激活。
+- 由现有 `olume-admin` 专用密钥和新授权的 sudo 执行 `publish-model-c15965f7.py`，根私有副本 SHA-256 `224d3e480fce31efc7e4abc9c0ebdd652604ba97c8dcc2938ebf83c003303ac1`。最终退出 0，`/root/olume-model-rollout-c15965f7/result.json` 为 `installed` 且 `dataRestored:false`。重新查询 SSH 有效配置，`root` 和 `olume-admin` 的密码与键盘交互认证均关闭。
+- 15:07:46 的版本切换前备份 `cold-20261204T070746Z-4c986ad4e2794b2db7dbf1ec1b0c4545` 和 15:07:58 的桥接前备份 `cold-20261204T070758Z-a8fc3016a5744d37b27b62eaec58560d` 均通过加密冷备校验。15:08:12 的公网取样落在短时重启窗口，返回 502，15:09:08 后验恢复正常。最终回执和两份备份回执保留在服务器 root 私有发布目录。
+- `olume-cloud.service` 与 `olume-model.service` 均 active，分别以 `olume`、`olume-model` 运行。读取内核模型 cgroup `memory.max=805306368`、`memory.swap.max=0`。公网健康和认证选项 200，桌面与 H5 的 OLUME PKCE 表单 200，H5 两入口及各三个启动脚本 GET 200。匿名/无效令牌 401，异源与空来源值 `null` 返回 403。两旧站 `/api/status` 均 200，发布前后响应摘要一致。
+- 回环账户端口对模型目录返回 503 `MODEL_SERVICE_EXTERNAL`，回环模型端口对账户选项返回 404，对无效令牌经鉴权桥返回 401。生产 Nginx 语法检查、SkillHub 受控 `pending` 和 `pending-visibility` 均通过。付费请求为零。真实账户提交后的全链、付费生图以及真实内存压力仍待专门验收。
 
 ## 产物与隔离
 
@@ -43,10 +51,10 @@ python3 -I deploy/alicloud/prepare-model-worker-install.py \
 
 显式回退入口为 `python3 -I /root/olume-model-VERSION-COMMIT_PREFIX/install-model-worker.py rollback`。它要求账户仍是同版，且站点/unit 仍匹配已安装或原始快照；遇到后续管理员修改会拒绝覆盖。恢复兼容路由及原 unit，重启同版账户并停用模型进程，**不恢复数据快照**，因此不会回滚安装后的改密、注销或停用决定。现全冷备 wrapper 只传入 `cloud.env`，不会自动收录本次新增的系统 unit、`model-bridge.env` 和两份 bridge key。新空服务器恢复时应在 root 配置复核后重新生成配对密钥；当前账户备份不能被表述为已覆盖独立模型系统层。下一次云升级前必须把已启用 bridge 的 unit 和 worker 升级流程单独验收；本候选是首次安装及同版回退，不是无限制升级器。
 
-## 验收与下一动作
+## 首装前的合成验收
 
 `python3 -m unittest deploy/alicloud/test_model_worker_install.py`：16 项通过，覆盖精确路由和方法、流式/取消配置、独立子集和身份/目录、账户 helper 兼容、国际显式开关、脏包/篡改/符号链接/环境注入拒绝、明确发布目录、完整合成安装顺序和两份私钥、管理命令超时回收子进程、worker 失败自动回退、同版回退不还原数据及拒绝覆盖管理员变更。Python 语法检查通过。测试调用的管理员命令、身份和文件写入均被隔离替身替换，没有实际系统安装。
 
 实际云 bundle 已用 Node 22.22.3 构建成功，161 个文件；编译后的 worker 根入口实启，回环健康 200、无凭据模型请求 401、账户路径 404、SIGTERM 退出 0，没有发起付费请求。调试产物为 `/tmp/olume-cloud-model-worker-candidate-20261204-r4`，来自并行未提交源码，`sourceDirty=true`，只能证明可构建和独立启动，不能用于安装。首次构建暴露 worker 包名在服务根无法解析，worker 负责人改为既有相对包源码路径后已通过。统一 typecheck、账户/worker 联合行为由总控本轮整合验收补记。
 
-部署前仍须：最终 clean SHA/完整发布与冷恢复、实际 Ubuntu Nginx 语法和 systemd 权限隔离、768MiB 压力与账户健康/续期/设备链路在模型崩溃时存活、完整认证及合成推理联验、现有 SSH helper 兼容复验、管理员首装和同版回退演练。真实模型计费验收属于后续独立许可范围；本专项没有发起付费调用。
+最终固定产物的 Ubuntu 合成升级、真实系统配置与生产验证已记入上方发布回执。内核内存限额已核实，模型接近上限时的负载表现和真实模型计费仍独立验收。
