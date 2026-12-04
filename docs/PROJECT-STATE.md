@@ -1,6 +1,6 @@
 # 云服务状态
 
-**2026-12-04 国内云登录故障与移动上传配置**。生产 0.1.45 主进程异常退出，同版恢复启动后仍以状态 1 退出，公网健康及登录返回 502。H5 进程正常运行，登录仍依赖统一云。需要用受权运维入口读取启动日志再处理，当前未回退版本或数据。移动原声 nginx 独立路径候选通过 Ubuntu 隔离语法检查及云 typecheck，尚未部署。 [交接与联验](https://github.com/horacejett/olume-next/blob/codex/olume-foundation/docs/olume/iterations/h5-original-audio-2026-12-04.md)
+**2026-12-04 国内云恢复与移动上传配置**。09:51:55，生产 0.1.45 因 V8 堆内存耗尽退出，登录和健康入口返回 502。已通过云助手核对旧进程退出，归档五个孤立锁及两个无监听的市场审核套接字到 `/var/lib/olume-cloud/recovery-20261204-Qidb4s`。10:32:25 以原版本和 `olume` 用户恢复，公网健康 200、H5 匿名 401、正式登录页可达。初始复核 cgroup 内存约 130 MiB，上限 1 GiB。内存增长来源待查。移动原声 nginx 独立路径候选通过 Ubuntu 隔离语法检查及云 typecheck，尚未部署。 [联验记录](https://github.com/horacejett/olume-next/blob/codex/olume-foundation/docs/olume/iterations/h5-original-audio-2026-12-04.md)
 
 **2026-12-01 云端品牌文案修正（源码候选）**。社区插件投稿的校验回执使用最低客户端版本及宿主能力的说明，保留原清单字段、签名验证和失败码。自建中继的配对错误与 HTTP 访问提示显示 OLUME。市场 46 项、独立中继 45 项、回环 HTTP 与 ACME 挑战和统一 TypeScript 检查通过。本批修复待发布。
 
