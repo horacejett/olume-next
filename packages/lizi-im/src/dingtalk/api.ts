@@ -208,16 +208,7 @@ export class DingTalkApiClient {
     downloadCode: string,
     guardedMediaFetcher?: DingTalkMediaFetcher,
   ): Promise<{ buffer: Uint8Array; mimeType: string }> {
-    const token = await this.getAccessToken();
-    const response = await this.postJson(
-      DOWNLOAD_URL,
-      { downloadCode, robotCode: this.appKey },
-      token,
-    );
-    const downloadUrl = stringField(response, "downloadUrl");
-    if (!downloadUrl)
-      throw new Error("dingtalk media response missing downloadUrl");
-    const normalizedDownloadUrl = normalizeMediaDownloadUrl(downloadUrl);
+    const normalizedDownloadUrl = await this.getDownloadUrl(downloadCode);
     if (guardedMediaFetcher) {
       let downloaded: Awaited<ReturnType<DingTalkMediaFetcher>>;
       try {
@@ -242,6 +233,49 @@ export class DingTalkApiClient {
     return validateDownloadedImage(
       await readBodyLimited(res, MAX_DINGTALK_IMAGE_BYTES),
     );
+  }
+
+  async downloadPdf(
+    downloadCode: string,
+    guardedMediaFetcher: DingTalkMediaFetcher,
+    isCurrent: () => boolean,
+  ): Promise<Uint8Array> {
+    const url = new URL(await this.getDownloadUrl(downloadCode, isCurrent));
+    if (!isAllowedMediaHost(url) || url.username || url.password || url.port) {
+      throw new Error("DINGTALK_PDF_DOWNLOAD_URL_INVALID");
+    }
+    if (!isCurrent()) throw new Error("DINGTALK_PDF_DOWNLOAD_STALE");
+    let buffer: Uint8Array;
+    try {
+      ({ buffer } = await guardedMediaFetcher(url.href, MAX_DINGTALK_FILE_BYTES));
+    } catch {
+      // The media URL is signed. Do not log errors that may include it.
+      throw new Error("DINGTALK_PDF_DOWNLOAD_FAILED");
+    }
+    if (!isCurrent()) throw new Error("DINGTALK_PDF_DOWNLOAD_STALE");
+    if (buffer.byteLength > MAX_DINGTALK_FILE_BYTES ||
+        !/^%PDF-[12]\.\d/.test(String.fromCharCode(...buffer.subarray(0, 8)))) {
+      throw new Error("DINGTALK_PDF_DOWNLOAD_INVALID");
+    }
+    return buffer;
+  }
+
+  private async getDownloadUrl(
+    downloadCode: string,
+    isCurrent?: () => boolean,
+  ): Promise<string> {
+    if (isCurrent?.() === false) throw new Error("DINGTALK_PDF_DOWNLOAD_STALE");
+    const token = await this.getAccessToken();
+    if (isCurrent?.() === false) throw new Error("DINGTALK_PDF_DOWNLOAD_STALE");
+    const response = await this.postJson(
+      DOWNLOAD_URL,
+      { downloadCode, robotCode: this.appKey },
+      token,
+    );
+    const downloadUrl = stringField(response, "downloadUrl");
+    if (!downloadUrl)
+      throw new Error("dingtalk media response missing downloadUrl");
+    return normalizeMediaDownloadUrl(downloadUrl);
   }
 
   private async fetchTrustedMedia(downloadUrl: string): Promise<Response> {

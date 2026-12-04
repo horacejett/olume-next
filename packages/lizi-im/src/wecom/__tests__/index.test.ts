@@ -33,7 +33,7 @@ class FakeClient {
       return { media_id: "media-1" };
     },
   );
-  readonly downloadFile = vi.fn(async () => ({
+  readonly downloadFile = vi.fn(async (): Promise<{ buffer: Buffer; filename?: string }> => ({
     buffer: Buffer.from("image"),
     filename: "photo.jpg",
   }));
@@ -399,6 +399,49 @@ describe("WecomIM routing and ownership", () => {
     } finally {
       await im.dispose();
       await rm(mediaDir, { recursive: true, force: true });
+    }
+  });
+
+  it("sends each authorized PDF as a native attachment with a .pdf filename", async () => {
+    const { host, secrets } = createHost();
+    secrets.set("wecom-owner-user-id", "owner");
+    const client = new FakeClient();
+    const workspace = join(tmpdir(), `olume-wecom-pdf-${randomUUID()}`);
+    const report = join(workspace, "report.pdf");
+    const reportBytes = Buffer.from("%PDF-1.7\nreport");
+    const appendixBytes = Buffer.from("%PDF-1.7\nappendix");
+    const im = new WecomIM(host, { clientFactory: () => client as never });
+    const inbound: IMMessageEvent[] = [];
+    im.onMessage((event) => inbound.push(event));
+
+    await mkdir(workspace);
+    try {
+      await writeFile(report, reportBytes);
+      await writeFile(join(workspace, "appendix.pdf"), appendixBytes);
+      await im.init();
+      client.emit("message.text", message({ id: "pdf-request", sender: "owner", text: "生成报告", chatId: "report-chat" }));
+      await vi.waitFor(() => expect(inbound).toHaveLength(1));
+
+      const canonical = `xdt-file:///${encodeURI(report.replaceAll("\\", "/"))}`;
+      await im.commitFinal({
+        userId: inbound[0]!.senderId,
+        text: `已生成报告。\n[下载报告](${canonical})\n[报告副本](report.pdf)\n[附录](appendix.pdf)`,
+        terminal: "done",
+        allowedFileRoots: [workspace],
+      });
+
+      expect(client.uploadMedia.mock.calls).toEqual([
+        [reportBytes, { type: "file", filename: "下载报告.pdf" }],
+        [appendixBytes, { type: "file", filename: "附录.pdf" }],
+      ]);
+      expect(client.sendMediaMessage.mock.calls).toEqual([
+        ["report-chat", "file", "media-1"],
+        ["report-chat", "file", "media-1"],
+      ]);
+      expect(JSON.stringify(client.sendMessage.mock.calls)).not.toContain(workspace);
+    } finally {
+      await im.dispose();
+      await rm(workspace, { recursive: true, force: true });
     }
   });
 
@@ -1010,6 +1053,50 @@ describe("WecomIM routing and ownership", () => {
       expect(existsSync(legacyDir)).toBe(false);
     } finally {
       await rm(legacyDir, { recursive: true, force: true });
+    }
+  });
+
+  it("stages a PDF as application/pdf when the SDK has no filename", async () => {
+    const { host, secrets } = createHost();
+    secrets.set("wecom-owner-user-id", "owner");
+    const stage = vi.fn(async () => ({ absPath: "/staged/attachment.pdf", discard: async () => {} }));
+    host.files = { stage };
+    const client = new FakeClient();
+    const pdf = Buffer.from("%PDF-1.7\nreport");
+    client.downloadFile.mockResolvedValueOnce({ buffer: pdf });
+    const im = new WecomIM(host, { clientFactory: () => client as never });
+    const received: IMMessageEvent[] = [];
+    im.onMessage((event) => received.push(event));
+
+    try {
+      await im.init();
+      const frame = message({ id: "unnamed-pdf", sender: "owner", text: "", chatId: "report-chat" });
+      client.emit("message.file", {
+        body: {
+          ...frame.body,
+          msgtype: "file",
+          file: { url: "https://example.invalid/file", aeskey: "synthetic-key" },
+        },
+      });
+      await vi.waitFor(() => expect(received).toHaveLength(1));
+
+      expect(stage).toHaveBeenCalledExactlyOnceWith({
+        integration: "wecom",
+        buffer: pdf,
+        fileName: "attachment.pdf",
+      });
+      expect(received[0]?.attachments).toEqual([
+        {
+          kind: "file",
+          absPath: "/staged/attachment.pdf",
+          originalName: "attachment.pdf",
+          mimeType: "application/pdf",
+        },
+      ]);
+      expect(decodeWecomLane(received[0]!.senderId)).toMatchObject({ targetId: "report-chat" });
+      expect(received[0]?.unsupported).toEqual([]);
+    } finally {
+      await im.dispose();
     }
   });
 

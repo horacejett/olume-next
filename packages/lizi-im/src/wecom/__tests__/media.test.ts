@@ -152,6 +152,16 @@ describe("WeCom media helpers", () => {
     ).resolves.toBeNull();
   });
 
+  it("rejects non-absolute attachment paths instead of resolving them against the process directory", async () => {
+    const root = path.resolve("workspace");
+    const realpath = vi.fn(async (value: string) => value);
+
+    await expect(
+      resolveAllowedWecomOutboundFile(path.join("workspace", "report.pdf"), [root], realpath),
+    ).resolves.toBeNull();
+    expect(realpath).not.toHaveBeenCalled();
+  });
+
   it("rejects a lexical in-root path whose realpath escapes the root", async () => {
     const root = path.resolve("workspace");
     const candidate = path.join(root, "linked", "secret.txt");

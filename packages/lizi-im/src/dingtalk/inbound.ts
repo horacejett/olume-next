@@ -18,6 +18,7 @@ export interface DingTalkInboundEnvelope {
 export interface DingTalkInboundContent {
   text: string;
   downloadCodes: string[];
+  pdf?: { downloadCode: string; fileName: string };
   unsupported: IMUnsupportedEntry[];
 }
 
@@ -89,8 +90,13 @@ export function parseInboundContent(
     }
     case "video":
       return unsupported("video", "视频");
-    case "file":
-      return unsupported("file", "文件");
+    case "file": {
+      const fileName = readNestedString(raw, "content", "fileName");
+      const downloadCode = readNestedString(raw, "content", "downloadCode");
+      if (!/\.pdf$/i.test(fileName)) return unsupported("file", "文件");
+      if (!downloadCode) return unsupported("file", "PDF（下载失败）");
+      return { ...result(""), pdf: { fileName, downloadCode } };
+    }
     default:
       return unsupported(
         envelope.messageType,

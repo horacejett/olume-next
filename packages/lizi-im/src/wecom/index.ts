@@ -17,6 +17,7 @@ import { classifyInboundAttachment } from "../inboundKind.js";
 import { BaseIM } from "../BaseIM.js";
 import type { ImFinalOutput, TextChannelIM } from "../channelIM.js";
 import type { Logger } from "../logger.js";
+import { normalizeImPdfReferences } from "../pdfReferences.js";
 import type {
   IMAttachment,
   IMHost,
@@ -403,8 +404,9 @@ export class WecomIM extends BaseIM implements TextChannelIM {
   }
 
   async commitFinal(output: ImFinalOutput): Promise<void> {
-    const fileLinks = collectXdtFileLinks(output.text);
-    const imageUrls = collectXdtImageUrls(output.text);
+    const text = normalizeImPdfReferences(output.text, output.allowedFileRoots?.[0]);
+    const fileLinks = collectXdtFileLinks(text);
+    const imageUrls = collectXdtImageUrls(text);
     const attachments: Array<{ absPath: string; displayName?: string }> = [];
     const seenPaths = new Set<string>();
     const addAttachment = (absPath: string, displayName?: string) => {
@@ -454,7 +456,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
       ? `⚠️ 有 ${unresolvedImageCount} 张图片未发送（图片已不存在或无法读取）。`
       : "";
     const visibleText = [
-      stripXdtFileLinks(stripXdtImageLinks(output.text)).trim(),
+      stripXdtFileLinks(stripXdtImageLinks(text)).trim(),
       attachmentNotice,
       rejectedFileNotice,
       unresolvedImageNotice,

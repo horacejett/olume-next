@@ -4,6 +4,8 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { buildImUserMessage } from '../inboundMessage';
+
 const holder = vi.hoisted(() => ({ root: '' }));
 
 vi.mock('../../ownerScopedStorage', () => ({
@@ -44,6 +46,32 @@ describe('inbound file staging', () => {
     expect(fs.readFileSync(staged.absPath, 'utf8')).toBe('pdf');
     await staged.discard();
     expect(fs.existsSync(staged.absPath)).toBe(false);
+  });
+
+  it.each(['wecom', 'dingtalk'] as const)('passes an adopted %s PDF into the task model input', async integration => {
+    const buffer = Buffer.from('%PDF-1.7\nfixture\n%%EOF');
+    const staged = await stageInboundFile({ integration, buffer, fileName: '巡检报告.pdf' });
+    const attachment = {
+      kind: 'file' as const,
+      absPath: staged.absPath,
+      originalName: '巡检报告.pdf',
+      mimeType: 'application/pdf',
+    };
+
+    await adoptStagedInboundFiles('task-1', [attachment]);
+
+    expect(path.dirname(attachment.absPath)).toBe(
+      path.join(holder.root, 'im-attachments', integration, 'sessions', 'task-1'),
+    );
+    expect(fs.existsSync(staged.absPath)).toBe(false);
+    expect(fs.readFileSync(attachment.absPath)).toEqual(buffer);
+    expect(buildImUserMessage('读这份 PDF', [attachment])).toEqual({
+      type: 'user',
+      content: [
+        { type: 'text', text: '读这份 PDF' },
+        { type: 'file', path: attachment.absPath, mimeType: 'application/pdf' },
+      ],
+    });
   });
 
   it('sanitizes untrusted platform file names', () => {
