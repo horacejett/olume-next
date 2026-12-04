@@ -20,7 +20,14 @@
 ### 0.0.57 桌面签名与 H5 上线
 
 - `m.olume.cn` 已于 17:07:35 切换 H5 0.1.25 `1cdfc9464429`。公网首页、启动文件、会话直达、登录回跳与语音上传鉴权复核通过，保留 0.1.24 回退。 [公网记录](https://github.com/horacejett/olume-mobile/blob/main/docs/HTTPS-H5-AUTH.md#正式移动入口)
+- `m.olume.cn` 于 17:19:00 发布 H5 0.1.26 `b4bc92d41fb1`，覆盖重复录音控件，网关已重编。公网首页、启动 JS 和音频鉴权通过，保留 0.1.25 回退。 [当前 H5 发布](https://github.com/horacejett/olume-mobile/blob/main/docs/HTTPS-H5-AUTH.md#正式移动入口)
 - 国内 Apple 芯片 0.0.57 独立发行源码 `44cb9bdebf99a3179a0493e0e4fff9963302aa16`。Apple 公证任务 `496b0e20-49df-42d8-84b5-5b30ad432596` 为 Accepted，DMG 和应用均已装订、通过 Gatekeeper 和只读挂载检查。DMG SHA-256 `42a227d2fbc5ddc37b25a780ae72e0de0524bfd744d79f93f7904e6f23aff7a6`。发布路径 `apps/desktop/release/artifacts/cn/0.0.57/darwin-arm64/olume-next-0.0.57-arm64.dmg`。 [桌面发行源码](https://github.com/horacejett/olume-next/commit/44cb9bdebf99a3179a0493e0e4fff9963302aa16)
+
+### 正式服务与签名桌面联验
+
+用获准的测试账号、独立本机资料目录和专用测试任务，先在正式 H5 建立连接，再依次重启实装的 0.0.56 与从公证 DMG 复制的 0.0.57。实际公网连接中，0.0.56 冷启动后的原声能力为 false，0.0.57 在同一顺序恢复为 true。
+
+联验发现 0.1.25 从上游缓存构建时保留了旧录音控件。H5 0.1.26 `b4bc92d41fb1` 定版资源已通过单录音组件验收，类型检查和 38 项回归通过。用其精确构建、手机宽度 WebKit、正式 OLUME 账户与语音接口及 0.0.57 签名桌面完成录制、发送和回放。WebKit 把测试音轨编码为 5,100 字节 `audio/mp4`，公网上传返回匹配回执，桌面持久消息含原声附件，播放器的播放进度实际推进。iPhone 物理麦克风尚未验证。
 
 ## 手机网页正式上线
 
