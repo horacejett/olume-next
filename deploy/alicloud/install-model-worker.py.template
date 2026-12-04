@@ -1,0 +1,258 @@
+#!/usr/bin/python3 -I
+"""仅管理员执行的固定同版拆分安装器；不扩展现有 SSH sudo 委派。"""
+import fcntl
+import grp
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import secrets
+import signal
+import shutil
+import stat
+import subprocess
+import sys
+import time
+import urllib.request
+
+RELEASE = '@RELEASE@'
+ARTIFACT_SHA = '@ARTIFACT_SHA@'
+STAGE = Path('/root/olume-model-' + RELEASE)
+ACCOUNT = Path('/opt/olume-cloud/releases') / RELEASE
+MODEL = Path('/opt/olume-model')
+CONFIG = Path('/etc/olume-model')
+CLOUD_CONFIG = Path('/etc/olume-cloud')
+UNIT = Path('/etc/systemd/system/olume-cloud.service')
+MODEL_UNIT = Path('/etc/systemd/system/olume-model.service')
+SITE = Path('/etc/nginx/sites-available/olume-cloud')
+SITE_LINK = Path('/etc/nginx/sites-enabled/olume-cloud')
+ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C.UTF-8'}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def regular(path, limit=64 * 1024 * 1024):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= limit,
+            '普通文件或大小校验失败')
+    return path.read_bytes()
+
+
+def trusted(path):
+    for ancestor in [*reversed(path.parents), path]:
+        info = ancestor.lstat()
+        require(info.st_uid == 0 and not info.st_mode & 0o022 and not stat.S_ISLNK(info.st_mode),
+                '系统路径权限不可信')
+
+
+def command(args, timeout=60):
+    # 固定管理员命令，不接收任意 shell、环境、解释器或目标服务参数。
+    process = subprocess.Popen(args, env=ENV, cwd='/', stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        output, _ = process.communicate(timeout=timeout)
+    except BaseException:
+        # 冷备 wrapper 的 TERM 清理会停止其独立 Node 子进程；不遗留后台写入者。
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate(timeout=5)
+        raise
+    require(process.returncode == 0 and len(output) <= 65536, '系统操作失败：' + Path(args[0]).name)
+    return output
+
+
+def atomic(path, data, mode=0o644, uid=0, gid=0):
+    trusted(path.parent)
+    temporary = path.with_name('.' + path.name + '.model-new')
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    try:
+        with os.fdopen(descriptor, 'wb') as target:
+            target.write(data)
+            target.flush()
+            os.fchown(target.fileno(), uid, gid)
+            os.fchmod(target.fileno(), mode)
+            os.fsync(target.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def verify_artifact(directory):
+    raw = regular(directory / 'artifact.json', 1024 * 1024)
+    require(digest(raw) == ARTIFACT_SHA, '安装清单摘要不匹配')
+    plan = json.loads(raw)
+    require(plan['release'] == RELEASE and plan['schemaVersion'] == 1, '安装版本不匹配')
+    for name, expected in plan['files'].items():
+        relative = Path(name)
+        require(not relative.is_absolute() and '..' not in relative.parts, '安装路径无效')
+        require(digest(regular(directory / relative)) == expected, '安装载荷摘要不匹配')
+    return plan
+
+
+def same_release(plan):
+    require(Path('/opt/olume-cloud/current').resolve(strict=True) == ACCOUNT, '必须先发布同版账户服务')
+    require(digest(regular(ACCOUNT / 'release.json')) == plan['sourceManifestSha256'], '当前账户发布物不匹配')
+    for name, expected in json.loads(regular(ACCOUNT / 'release.json'))['files'].items():
+        require(not Path(name).is_absolute() and '..' not in Path(name).parts, '账户发布路径无效')
+        require(digest(regular(ACCOUNT / name)) == expected, '当前账户发布文件不匹配')
+
+
+def health(port):
+    # 不读取代理环境；仅固定回环匿名健康探测，不调用 New API 或付费模型。
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for _ in range(30):
+        try:
+            with opener.open(f'http://127.0.0.1:{port}/healthz', timeout=1) as response:
+                if response.status == 200:
+                    return
+        except (OSError, urllib.error.URLError):
+            pass
+        time.sleep(0.5)
+    raise ValueError('服务健康检查失败')
+
+
+def restore(stage):
+    plan = verify_artifact(stage)
+    same_release(plan)
+    # 回退只恢复同版入口，不恢复账户快照或撤销安装后发生的安全决定。
+    require(digest(regular(SITE)) in {plan['files']['nginx.model.conf'], plan['nginxOriginalSha256']},
+            '站点已变更，拒绝覆盖')
+    require(digest(regular(UNIT)) in {plan['files']['cloud.model.service'], plan['cloudUnitSha256']},
+            '账户单元已变更，拒绝覆盖')
+    atomic(SITE, regular(stage / 'nginx.original.conf'))
+    command(['/usr/sbin/nginx', '-t'])
+    command(['/usr/bin/systemctl', 'reload', 'nginx'])
+    atomic(UNIT, regular(stage / 'cloud.original.service'))
+    command(['/usr/bin/systemctl', 'daemon-reload'])
+    command(['/usr/bin/systemctl', 'restart', 'olume-cloud.service'])
+    health(8787)
+    command(['/usr/bin/systemctl', 'disable', '--now', 'olume-model.service'])
+    print(json.dumps({'status': 'rolled-back', 'release': RELEASE, 'dataRestored': False}))
+
+
+def install(source):
+    trusted(source)
+    trusted(Path(__file__))
+    require(not STAGE.exists() and not MODEL.exists() and not CONFIG.exists() and not MODEL_UNIT.exists()
+            and not Path(str(MODEL_UNIT) + '.d').exists(),
+            '首次安装目标已存在；不得覆盖已有部署')
+    plan = verify_artifact(source)
+    same_release(plan)
+    trusted(UNIT)
+    trusted(SITE)
+    require(SITE_LINK.is_symlink() and SITE_LINK.resolve(strict=True) == SITE, '站点链接不匹配')
+    require(digest(regular(SITE)) == plan['nginxOriginalSha256'], '站点快照已过期')
+    require(digest(regular(UNIT)) == plan['cloudUnitSha256'], '账户单元快照已过期')
+    require(command(['/usr/bin/systemctl', 'show', '--property=DropInPaths', '--value', 'olume-cloud.service']).strip() == b'',
+            '账户单元存在未审阅覆盖项')
+    require(not (CLOUD_CONFIG / 'model-bridge.env').exists() and not (CLOUD_CONFIG / 'model-bridge.key').exists(),
+            '账户桥接配置已存在')
+    require(shutil.which('runuser', path=ENV['PATH']) == '/usr/sbin/runuser', '缺少固定身份切换工具')
+    require((Path('/opt/olume-runtime/node-v22.22.3-linux-x64/bin/node')).is_file(), '运行时缺失')
+    try:
+        pwd.getpwnam('olume-model')
+    except KeyError:
+        pass
+    else:
+        raise ValueError('模型运行用户已存在，须先独立审阅')
+    STAGE.mkdir(mode=0o700)
+    for name in ['artifact.json', *plan['files']]:
+        target = STAGE / name
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        target.write_bytes(regular(source / name))
+        target.chmod(0o600)
+    # root 私有固定副本是后续回退入口，不再依赖管理用户可写的上传目录。
+    (STAGE / 'install-model-worker.py').write_bytes(regular(Path(__file__)))
+    (STAGE / 'install-model-worker.py').chmod(0o600)
+    verify_artifact(STAGE)
+    command(['/usr/sbin/useradd', '--system', '--user-group', '--no-create-home', '--home-dir', '/nonexistent',
+             '--shell', '/usr/sbin/nologin', '--groups', '', 'olume-model'])
+    model_user = pwd.getpwnam('olume-model')
+    account_user = pwd.getpwnam('olume')
+    require(model_user.pw_uid > 0 and account_user.pw_uid > 0 and model_user.pw_uid != account_user.pw_uid,
+            '服务身份必须独立')
+    require(grp.getgrnam('olume').gr_gid not in os.getgrouplist('olume-model', model_user.pw_gid),
+            '模型用户不能加入账户组')
+    CONFIG.mkdir(mode=0o750)
+    os.chown(CONFIG, 0, model_user.pw_gid)
+    release = MODEL / 'releases' / RELEASE
+    release.mkdir(mode=0o755, parents=True)
+    for name in plan['files']:
+        if name.startswith('worker/'):
+            target = release / name.removeprefix('worker/')
+            target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+            target.write_bytes(regular(STAGE / name))
+            target.chmod(0o644)
+    (MODEL / 'current').symlink_to(release)
+    key = (secrets.token_urlsafe(32) + '\n').encode()
+    atomic(CONFIG / 'bridge.key', key, 0o600, model_user.pw_uid, model_user.pw_gid)
+    atomic(CLOUD_CONFIG / 'model-bridge.key', key, 0o600, account_user.pw_uid, account_user.pw_gid)
+    atomic(CONFIG / 'model.env', regular(STAGE / 'model.env'), 0o640, 0, model_user.pw_gid)
+    atomic(CLOUD_CONFIG / 'model-bridge.env', regular(STAGE / 'model-bridge.env'), 0o640, 0, account_user.pw_gid)
+    atomic(MODEL_UNIT, regular(STAGE / 'olume-model.service'))
+    # 先冻结单写宿主并建立已验证的全冷备，再启用桥接；不读取或输出用户数据。
+    command(['/usr/bin/systemctl', 'stop', 'olume-cloud.service'])
+    changed = False
+    try:
+        backup = json.loads(command(['/usr/sbin/runuser', '-u', 'olume', '--',
+                                     '/usr/local/libexec/olume-cloud-backup', 'create'], timeout=180))
+        require(backup.get('status') == 'ok' and backup.get('verified') is True, '全冷备未通过')
+        atomic(STAGE / 'backup-receipt.json', (json.dumps(backup) + '\n').encode(), 0o600)
+        atomic(UNIT, regular(STAGE / 'cloud.model.service'))
+        changed = True
+        command(['/usr/bin/systemctl', 'daemon-reload'])
+        command(['/usr/bin/systemctl', 'start', 'olume-cloud.service'])
+        health(8787)
+        command(['/usr/bin/systemctl', 'start', 'olume-model.service'])
+        health(8790)
+        atomic(SITE, regular(STAGE / 'nginx.model.conf'))
+        command(['/usr/sbin/nginx', '-t'])
+        command(['/usr/bin/systemctl', 'reload', 'nginx'])
+        command(['/usr/bin/systemctl', 'enable', 'olume-model.service'])
+    except BaseException:
+        if changed:
+            restore(STAGE)
+        else:
+            command(['/usr/bin/systemctl', 'start', 'olume-cloud.service'])
+        raise
+    print(json.dumps({'status': 'installed', 'release': RELEASE, 'publicEndpoint': 'https://c.olume.cn/gateway'}))
+
+
+def main():
+    require(sys.platform == 'linux' and sys.flags.isolated and os.getuid() == os.geteuid() == 0,
+            '只能由 Linux 管理员使用 python3 -I 执行')
+    require(sys.argv[1:] in (['install'], ['rollback']), '仅允许 install 或 rollback')
+    trusted(Path('/run'))
+    descriptor = os.open('/run/olume-admin.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        lock = os.fstat(descriptor)
+        require(stat.S_ISREG(lock.st_mode) and lock.st_uid == 0 and lock.st_nlink == 1
+                and not lock.st_mode & 0o077, '管理锁不可信')
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if sys.argv[1] == 'install':
+            install(Path(__file__).resolve().parent)
+        else:
+            trusted(STAGE)
+            restore(STAGE)
+    finally:
+        os.close(descriptor)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as error:
+        print(json.dumps({'status': 'failed', 'reason': str(error)}), file=sys.stderr)
+        sys.exit(1)

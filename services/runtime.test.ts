@@ -5,7 +5,7 @@ import { mkdtemp, rm, mkdir, writeFile, access } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket, { WebSocketServer } from 'ws';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { createServer as createHttp2Server, type Http2Session } from 'node:http2';
 import { CindyAuthClient } from '../packages/auth-client/src/index.ts';
@@ -14,6 +14,7 @@ import type { GatewayAdapter } from '../apps/account-service/src/contracts.ts';
 import { digest } from '../apps/account-service/src/sessions.ts';
 import { runAccountLifecycleOperation } from '../apps/account-service/src/account-lifecycle.ts';
 import { createCloudRuntime, type CloudRuntimeOptions } from './runtime.ts';
+import { createModelGatewayServer } from './model-gateway.ts';
 import { syntheticSpeechConfiguration } from './speech-configuration.fixture.ts';
 import { sessionBody as voiceBody, refineBody } from './speech-cloud/fixture.ts';
 
@@ -22,7 +23,7 @@ const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
 async function fixture(directory?: string, trustLoopbackProxy = false, turnConfigurationFile?: string,
-  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker' | 'oauthConfigurationFile' | 'speechConfigurationFile' | 'skillHub'> = {},
+  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker' | 'oauthConfigurationFile' | 'speechConfigurationFile' | 'skillHub' | 'modelBridge'> = {},
   webCallbackUrl?: string) {
   // macOS 的临时目录可能超过 Unix socket 的路径上限；仅市场用例使用私有短目录。
   const temporary = (push.pluginMarket || push.skillHub) && process.platform !== 'win32' ? '/tmp' : os.tmpdir();
@@ -722,4 +723,54 @@ test('伙伴快照损坏导致部分启动失败时释放锁，修复合成快�
   await rm(state);
   const restarted = await fixture(first.root);
   expect((await restarted.http('/healthz')).status).toBe(200);
+});
+
+test('授权桥独立监听，模型退出后账户登录、刷新与设备目录继续工作', async () => {
+  const key = Buffer.alloc(32, 13).toString('base64url');
+  const f = await fixture(undefined, false, undefined, { modelBridge: { key, port: 0 } });
+  const bridge = f.runtime.modelAuthServer?.address();
+  if (!bridge || typeof bridge === 'string') throw new Error('测试授权桥未监听');
+  const alice = await f.login('alice', 'desktop-model-test');
+
+  const route = await new Promise<number | undefined>((resolve, reject) => {
+    const pending = httpRequest(f.base + '/gateway/v1/images/generations', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': 32768 },
+    }, result => {
+      result.resume();
+      result.once('end', () => { resolve(result.statusCode); pending.destroy(); });
+    });
+    pending.on('error', reject);
+    pending.setTimeout(2000, () => pending.destroy(new Error('认证站等待了模型正文')));
+    pending.flushHeaders();
+  });
+  expect(route).toBe(503);
+  const before = await f.request('/api/model-access/models?schemaVersion=5', alice.accessToken);
+  expect(before.status).toBe(503);
+  expect(await before.json()).toEqual({ error: { code: 'MODEL_SERVICE_EXTERNAL' } });
+
+  const model = createModelGatewayServer({
+    publicUrl: f.config.publicUrl, bridgeKey: key, adapters: new Map([['synthetic', f.gateway]]),
+    bridgeFetch: (_target, init) => fetch(`http://127.0.0.1:${bridge.port}/internal/model-authorize`, init),
+  });
+  cleanup.push(() => new Promise<void>(resolve => model.close(() => resolve())));
+  model.listen(0, '127.0.0.1');
+  await once(model, 'listening');
+  const modelAddress = model.address();
+  if (!modelAddress || typeof modelAddress === 'string') throw new Error('测试模型服务未监听');
+  const modelUrl = `http://127.0.0.1:${modelAddress.port}`;
+  const unbound = await fetch(modelUrl + '/api/model-access/models?schemaVersion=5', {
+    headers: { Authorization: `Bearer ${alice.accessToken}` },
+  });
+  expect(unbound.status).toBe(409);
+  expect(await unbound.json()).toMatchObject({ error: { code: 'GATEWAY_BINDING_REQUIRED' } });
+  await new Promise<void>((resolve, reject) => model.close(error => error ? reject(error) : resolve()));
+
+  expect((await f.http('/healthz')).status).toBe(200);
+  expect((await f.request('/api/device-link/devices', alice.accessToken)).status).toBe(200);
+  const refresh = await f.http('/api/auth/refresh', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ deviceId: 'desktop-model-test', refreshToken: alice.refreshToken }),
+  });
+  expect(refresh.status).toBe(200);
+  expect((await f.login('bob', 'other-desktop')).accessToken).toBeTruthy();
 });

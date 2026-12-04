@@ -5,6 +5,7 @@ import { CindyAuthClient, tokenPairSchema } from "@cindy/auth-client";
 import { parseListModelsResponse, type ListModelsResponseV5 } from "@cindy/model-providers";
 import type { GatewayMode, Region } from "../contracts.ts";
 import { createAccountHttpServer } from "../http-server.ts";
+import { MAX_GENERATE_BYTES } from "../gateway-images.ts";
 import { createNewApiAdapter } from "../new-api.ts";
 import { createAccountService } from "../service.ts";
 import { digest } from "../sessions.ts";
@@ -35,6 +36,150 @@ async function body(request: IncomingMessage): Promise<Record<string, unknown>> 
   for await (const chunk of request) chunks.push(Buffer.from(chunk));
   return JSON.parse(Buffer.concat(chunks).toString());
 }
+
+const generateImage = "/gateway/v1/images/generations";
+const editImage = "/gateway/v1/images/edits";
+
+/** If admitted, Node would send 100 Continue and the client would begin uploading. */
+function expectImageAdmission(origin: string, path: string, bytes = 4) {
+  return new Promise<{ status: number; retryAfter: string | undefined; continued: boolean }>((resolve, reject) => {
+    let continued = false;
+    const request = httpRequest(origin, {
+      path, method: "POST", headers: { Expect: "100-continue", "Content-Length": bytes },
+    }, (response) => {
+      response.resume();
+      response.on("end", () => resolve({ status: response.statusCode!,
+        retryAfter: response.headers["retry-after"], continued }));
+      response.on("error", reject);
+    });
+    request.on("continue", () => {
+      continued = true;
+      request.end("x".repeat(bytes));
+    });
+    request.on("error", reject);
+    request.flushHeaders();
+  });
+}
+
+it("全进程共用一个生图名额，在读取正文前拒绝另一条图片路由，聊天仍可流式响应", async () => {
+  let output!: ReadableStreamDefaultController<Uint8Array>;
+  const first = await listen(createAccountHttpServer({
+    publicUrl: "http://127.0.0.1",
+    async handle() {
+      return new Response(new ReadableStream<Uint8Array>({ start(controller) {
+        output = controller;
+        controller.enqueue(new TextEncoder().encode("image"));
+      } }));
+    },
+  }));
+  const passedPaths: string[] = [];
+  const second = await listen(createAccountHttpServer({
+    publicUrl: "http://127.0.0.1",
+    async handle(request) {
+      passedPaths.push(new URL(request.url).pathname);
+      return new Response("data: fixture\n\n", { headers: { "Content-Type": "text/event-stream" } });
+    },
+  }));
+  const running = await fetch(first + generateImage, { method: "POST", body: "{}" });
+  try {
+    expect(await expectImageAdmission(second, "/gateway/v1/images/./edits?fixture=1"))
+      .toEqual({ status: 429, retryAfter: "2", continued: false });
+    const chat = await fetch(second + "/gateway/v1/chat/completions", { method: "POST", body: "{}" });
+    expect(await chat.text()).toBe("data: fixture\n\n");
+    expect(passedPaths).toEqual(["/gateway/v1/chat/completions"]);
+  } finally { output.close(); }
+  expect(await running.text()).toBe("image");
+  expect(await expectImageAdmission(second, editImage)).toMatchObject({ status: 200, continued: true });
+});
+
+it("客户端中断后取消上游响应，并等取消操作完成才开放生图名额", async () => {
+  let notifyCancellation!: () => void;
+  let finishCancellation!: () => void;
+  const cancellationStarted = new Promise<void>((resolve) => { notifyCancellation = resolve; });
+  const cancellationFinished = new Promise<void>((resolve) => { finishCancellation = resolve; });
+  let calls = 0;
+  const origin = await listen(createAccountHttpServer({
+    publicUrl: "http://127.0.0.1",
+    async handle() {
+      if (++calls > 1) return new Response("ok");
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new TextEncoder().encode("chunk")); },
+        cancel() { notifyCancellation(); return cancellationFinished; },
+      }));
+    },
+  }));
+  const abort = new AbortController();
+  try {
+    const response = await fetch(origin + generateImage, { method: "POST", body: "{}", signal: abort.signal });
+    expect(await response.body!.getReader().read()).toMatchObject({ done: false });
+    abort.abort();
+    await cancellationStarted;
+    expect(await expectImageAdmission(origin, editImage)).toMatchObject({ status: 429, continued: false });
+  } finally {
+    abort.abort();
+    finishCancellation();
+  }
+  expect(await expectImageAdmission(origin, editImage)).toMatchObject({ status: 200, continued: true });
+});
+
+it("生图名额在上传正文期间即被占用，上传中断后释放且不调用上游", async () => {
+  let notifyAbort!: () => void;
+  const requestAborted = new Promise<void>((resolve) => { notifyAbort = resolve; });
+  const handled: string[] = [];
+  const origin = await listen(createAccountHttpServer({
+    publicUrl: "http://127.0.0.1",
+    async beforeHandle(incoming) {
+      if (incoming.url === generateImage) incoming.once("aborted", notifyAbort);
+      return false;
+    },
+    async handle(request) {
+      handled.push(new URL(request.url).pathname);
+      return new Response("ok");
+    },
+  }));
+  const upload = httpRequest(origin + generateImage, {
+    method: "POST", headers: { Expect: "100-continue", "Content-Length": 10 },
+  });
+  const uploadAllowed = once(upload, "continue");
+  upload.on("error", () => undefined);
+  upload.flushHeaders();
+  try {
+    await uploadAllowed;
+    upload.write("a");
+    expect(await expectImageAdmission(origin, editImage)).toMatchObject({ status: 429, continued: false });
+  } finally { upload.destroy(); }
+  await requestAborted;
+  expect(await expectImageAdmission(origin, editImage)).toMatchObject({ status: 200, continued: true });
+  expect(handled).toEqual([editImage]);
+});
+
+it("生图在声明或流式正文超限时返回 413，后端失败后可重新接入", async () => {
+  let calls = 0;
+  const origin = await listen(createAccountHttpServer({
+    publicUrl: "http://127.0.0.1",
+    async handle() {
+      if (++calls === 1) throw new Error("fixture upstream failure");
+      return new Response(null, { status: 204 });
+    },
+  }));
+  expect(await expectImageAdmission(origin, generateImage, MAX_GENERATE_BYTES + 1))
+    .toMatchObject({ status: 413, continued: false });
+  const chunked = await new Promise<number>((resolve, reject) => {
+    const request = httpRequest(origin + generateImage, { method: "POST" }, (response) => {
+      response.resume();
+      response.once("end", () => resolve(response.statusCode!));
+      response.once("error", reject);
+    });
+    request.once("error", reject);
+    request.write(Buffer.alloc(MAX_GENERATE_BYTES));
+    request.end("x");
+  });
+  expect(chunked).toBe(413);
+  expect(calls).toBe(0);
+  expect(await expectImageAdmission(origin, editImage)).toMatchObject({ status: 503, continued: true });
+  expect(await expectImageAdmission(origin, generateImage)).toMatchObject({ status: 204, continued: true });
+  expect(calls).toBe(2);
+});
 
 it("慢JSON仍受短期限约束，允许媒体流更久接收，完整正文的长响应不被误杀", async () => {
   const bridge = createAccountHttpServer({

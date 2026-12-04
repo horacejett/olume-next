@@ -1,11 +1,16 @@
 import { readConfig } from '../apps/account-service/src/config.ts';
 import { createNewApiAdapter } from '../apps/account-service/src/new-api.ts';
+import { readModelBridgeKey } from './model-bridge-key.ts';
 import { createCloudRuntime } from './runtime.ts';
 
 async function main(): Promise<void> {
   const config = readConfig();
+  const bridgeKeyFile = process.env.OLUME_MODEL_AUTH_BRIDGE_KEY_FILE;
+  const endpoint = process.env.OLUME_MODEL_GATEWAY_ENDPOINT;
+  if (endpoint !== undefined && bridgeKeyFile === undefined) throw new Error('MODEL_BRIDGE_REQUIRED');
   const runtime = await createCloudRuntime({
     config,
+    ...(bridgeKeyFile !== undefined ? { modelBridge: { key: readModelBridgeKey(bridgeKeyFile), endpoint } } : {}),
     // 统一发布入口显式开放单任务协作；鉴权、范围和恢复撤销由宿主统一处理。
     sharedTasks: true,
     pluginMarket: true,
