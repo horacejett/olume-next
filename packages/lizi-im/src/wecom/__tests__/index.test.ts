@@ -249,6 +249,53 @@ describe("WecomIM routing and ownership", () => {
     expect(client.sendMessage).not.toHaveBeenCalled();
   });
 
+  it("retries the same final frame when a short turn's first finish fails", async () => {
+    const { host, secrets } = createHost();
+    secrets.set("wecom-owner-user-id", "owner");
+    const client = new FakeClient();
+    const im = new WecomIM(host, { clientFactory: () => client as never });
+    try {
+      await im.init();
+      const frame = message({ id: "m-finish-retry", sender: "owner", text: "task" });
+      client.emit("message.text", frame);
+      await flush();
+      await im.beginReply("owner");
+      client.replyStream.mockRejectedValueOnce(new Error("test stream acknowledgement rejected"));
+
+      await im.commitFinal({ userId: "owner", text: "final answer", terminal: "done" });
+
+      const streamId = client.replyStream.mock.calls[0]?.[1];
+      expect(client.replyStream).toHaveBeenNthCalledWith(2, frame, streamId, "final answer", true);
+      expect(client.replyStream).toHaveBeenNthCalledWith(3, frame, streamId, "final answer", true);
+      expect(client.sendMessage).not.toHaveBeenCalled();
+    } finally {
+      await im.dispose();
+    }
+  });
+
+  it("cancels the deferred callback finish when its connection is disposed", async () => {
+    const { host, secrets } = createHost();
+    secrets.set("wecom-owner-user-id", "owner");
+    const client = new FakeClient();
+    const im = new WecomIM(host, { clientFactory: () => client as never });
+    vi.useFakeTimers();
+    try {
+      await im.init();
+      client.emit("message.text", message({ id: "m-disposed", sender: "owner", text: "task" }));
+      await vi.advanceTimersByTimeAsync(0);
+      await im.beginReply("owner");
+      expect(vi.getTimerCount()).toBe(1);
+
+      await im.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(165_000);
+      expect(client.replyStream).toHaveBeenCalledOnce();
+    } finally {
+      await im.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it.each([false, true])('empty final does not send a placeholder (passive=%s)', async (passive) => {
     const { host, secrets } = createHost();
     secrets.set('wecom-owner-user-id', 'owner');
@@ -324,7 +371,7 @@ describe("WecomIM routing and ownership", () => {
     }
   });
 
-  it("falls back to active send after the passive stream safety window", async () => {
+  it("finalizes a late result on the original stream when the deadline timer was delayed", async () => {
     const { host, secrets } = createHost();
     secrets.set("wecom-owner-user-id", "owner");
     const client = new FakeClient();
@@ -335,25 +382,78 @@ describe("WecomIM routing and ownership", () => {
     });
 
     await im.init();
-    client.emit(
-      "message.text",
-      message({ id: "m-timeout", sender: "owner", text: "long task" }),
-    );
-    await flush();
-    await im.beginReply("owner");
-    now += 3 * 60_000;
+    try {
+      const frame = message({ id: "m-timeout", sender: "owner", text: "long task" });
+      client.emit("message.text", frame);
+      await flush();
+      await im.beginReply("owner");
+      const streamId = client.replyStream.mock.calls[0]?.[1];
+      now += 3 * 60_000;
 
-    await im.commitFinal({
-      userId: "owner",
-      text: "late answer",
-      terminal: "done",
-    });
+      await im.commitFinal({ userId: "owner", text: "late answer", terminal: "done" });
 
-    expect(client.replyStream).toHaveBeenCalledTimes(1);
-    expect(client.sendMessage).toHaveBeenCalledWith("owner", {
-      msgtype: "markdown",
-      markdown: { content: "late answer" },
-    });
+      expect(client.replyStream).toHaveBeenCalledTimes(2);
+      expect(client.replyStream).toHaveBeenLastCalledWith(frame, streamId, "late answer", true);
+      expect(client.sendMessage).not.toHaveBeenCalled();
+    } finally {
+      await im.dispose();
+    }
+  });
+
+  it.each([false, true])("finishes a long group voice turn before sending its PDF (deadline fails=%s)", async (deadlineFails) => {
+    const { host, secrets } = createHost();
+    secrets.set("wecom-owner-user-id", "owner");
+    const client = new FakeClient();
+    const im = new WecomIM(host, { clientFactory: () => client as never });
+    const mediaDir = join(tmpdir(), `olume-wecom-long-pdf-${randomUUID()}`);
+    const filePath = join(mediaDir, "report.pdf");
+    const received: IMMessageEvent[] = [];
+    im.onMessage((event) => received.push(event));
+    await mkdir(mediaDir, { recursive: true });
+    await writeFile(filePath, "%PDF-1.7\nfixture\n%%EOF");
+    vi.useFakeTimers();
+    try {
+      await im.init();
+      const original = message({ id: "m-voice-pdf", sender: "owner", chatId: "group-1", text: "" });
+      const frame = { ...original, body: { ...original.body, msgtype: "voice", voice: { content: "生成并回传 PDF" } } };
+      client.emit("message.voice", frame);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(received).toHaveLength(1);
+      const userId = received[0]!.senderId;
+      await im.beginReply(userId);
+      const streamId = client.replyStream.mock.calls[0]?.[1];
+
+      const finishAck = deferred<Record<string, never>>();
+      client.replyStream.mockImplementationOnce(async () => {
+        await finishAck.promise;
+        if (deadlineFails) throw new Error("test stream acknowledgement rejected");
+        return {};
+      });
+      await vi.advanceTimersByTimeAsync(165_000);
+      expect(client.replyStream).toHaveBeenLastCalledWith(frame, streamId, "任务仍在处理，完成后会发送结果。", true);
+
+      const result = im.commitFinal({
+        userId, text: `已生成\n[报告](<${filePath}>)`, terminal: "done", allowedFileRoots: [mediaDir],
+      });
+      expect(client.sendMessage).not.toHaveBeenCalled();
+      expect(client.sendMediaMessage).not.toHaveBeenCalled();
+      finishAck.resolve({});
+      await result;
+      expect(client.replyStream).toHaveBeenCalledTimes(deadlineFails ? 3 : 2);
+      if (deadlineFails) {
+        expect(client.replyStream).toHaveBeenLastCalledWith(frame, streamId, "已生成", true);
+        expect(client.sendMessage).not.toHaveBeenCalled();
+      } else expect(client.sendMessage).toHaveBeenCalledExactlyOnceWith("group-1", {
+        msgtype: "markdown", markdown: { content: "已生成" },
+      });
+      expect(client.sendMediaMessage).toHaveBeenCalledExactlyOnceWith("group-1", "file", "media-1");
+      const lastFinish = client.replyStream.mock.invocationCallOrder.at(-1)!;
+      expect(lastFinish).toBeLessThan(client.sendMediaMessage.mock.invocationCallOrder[0]!);
+    } finally {
+      await im.dispose();
+      vi.useRealTimers();
+      await rm(mediaDir, { recursive: true, force: true });
+    }
   });
 
   it("delivers terminal file and managed-image links without leaking local URLs", async () => {

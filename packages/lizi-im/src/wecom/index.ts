@@ -53,6 +53,7 @@ const OWNER_USER_ID_SECRET_KEY = "wecom-owner-user-id";
 const CALLBACK_TTL_MS = 4 * 60_000;
 const CALLBACK_QUEUE_CAPACITY = 64;
 const STREAM_SAFE_TIMEOUT_MS = 2 * 60_000 + 45_000;
+const LONG_TURN_NOTICE = "任务仍在处理，完成后会发送结果。";
 const DEDUPE_CAPACITY = 2_048;
 const MAX_TERMINAL_ATTACHMENTS = 4;
 const SECRET_WRITE_FAILED_REASON = "无法使用系统安全存储保存企业微信机器人凭证";
@@ -76,8 +77,9 @@ interface PendingFrame {
 interface PendingResponse {
   frame: WecomFrame | null;
   streamId: string;
-  startedAt: number;
   passiveStarted: boolean;
+  finishTimer?: ReturnType<typeof setTimeout>;
+  timeoutFinish?: Promise<boolean>;
 }
 
 export interface WecomIMOptions {
@@ -149,7 +151,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
   async dispose(): Promise<void> {
     this.generation += 1;
     this.pendingFrames.clear();
-    this.pendingResponses.clear();
+    this.clearPendingResponses();
     this.inboundTails.clear();
     this.seenMessageIds.clear();
     this.client?.disconnect();
@@ -249,7 +251,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     this.client?.disconnect();
     this.client = null;
     this.pendingFrames.clear();
-    this.pendingResponses.clear();
+    this.clearPendingResponses();
     this.inboundTails.clear();
     this.seenMessageIds.clear();
     this.host.secrets.remove(this.key(BOT_ID_SECRET_KEY));
@@ -379,15 +381,16 @@ export class WecomIM extends BaseIM implements TextChannelIM {
 
   /**
    * Preserve the callback reply window before the Agent starts. The final
-   * response reuses this stream id; after the safe window it falls back to an
-   * active markdown message.
+   * response reuses this stream id. Longer turns close the placeholder before
+   * the stream can expire, then deliver the result as an active message.
    */
   async beginReply(userId: string): Promise<void> {
     const client = this.requireConnectedClient();
+    const generation = this.generation;
+    const startedAt = this.now();
     const response: PendingResponse = {
       frame: this.claimOldestFrame(userId),
       streamId: randomUUID(),
-      startedAt: this.now(),
       passiveStarted: false,
     };
     this.enqueueResponse(userId, response);
@@ -395,6 +398,12 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     try {
       await client.replyStream(response.frame, response.streamId, " ", false);
       response.passiveStarted = true;
+      if (this.isCurrent(client, generation) && this.pendingResponses.get(userId)?.includes(response)) {
+        response.finishTimer = setTimeout(() => {
+          response.timeoutFinish = this.finishPassiveStream(client, generation, response, LONG_TURN_NOTICE);
+        }, Math.max(0, STREAM_SAFE_TIMEOUT_MS - (this.now() - startedAt)));
+        response.finishTimer.unref();
+      }
     } catch (error) {
       this.log.warn(
         "failed to start passive stream; final reply will use active send",
@@ -507,7 +516,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
       : NO_ACCOUNT_SCOPE;
     this.client?.disconnect();
     this.pendingFrames.clear();
-    this.pendingResponses.clear();
+    this.clearPendingResponses();
     this.lastAuthFailureReason = "";
     this.setStatus({ kind: "connecting" });
 
@@ -1034,32 +1043,23 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     chunks: string[],
   ): Promise<{ messageId: string }> {
     const client = this.requireConnectedClient();
+    const generation = this.generation;
     const lane = decodeWecomLane(userId);
     const response = this.claimOldestResponse(userId);
     const messageId = response?.streamId ?? randomUUID();
     let start = 0;
 
-    if (
-      response?.frame &&
-      response.passiveStarted &&
-      this.now() - response.startedAt < STREAM_SAFE_TIMEOUT_MS
-    ) {
-      try {
-        await client.replyStream(
-          response.frame,
-          response.streamId,
-          chunks[0] ?? " ",
-          true,
-        );
-        start = 1;
-      } catch (error) {
-        this.log.warn(
-          "passive stream finalization failed; using active send",
-          safeError(error),
-        );
-      }
+    // A suspended app may miss the timer. Try the original stream first,
+    // even for a late result, and fall back only if the finish cannot be confirmed.
+    const closedAtDeadline = await response?.timeoutFinish;
+    if (response?.passiveStarted && !closedAtDeadline) {
+      const firstChunk = chunks[0] ?? " ";
+      const finished = await this.finishPassiveStream(client, generation, response, firstChunk)
+        || await this.finishPassiveStream(client, generation, response, firstChunk);
+      if (finished) start = 1;
     }
 
+    if (!this.isCurrent(client, generation) || !client.isConnected) throw new Error("WECOM_NOT_CONNECTED");
     for (let index = start; index < chunks.length; index += 1) {
       await client.sendMessage(lane.targetId, {
         msgtype: "markdown",
@@ -1067,6 +1067,19 @@ export class WecomIM extends BaseIM implements TextChannelIM {
       });
     }
     return { messageId };
+  }
+
+  private async finishPassiveStream(
+    client: WSClient, generation: number, response: PendingResponse, text: string,
+  ): Promise<boolean> {
+    if (!response.frame || !this.isCurrent(client, generation) || !client.isConnected) return false;
+    try {
+      await client.replyStream(response.frame, response.streamId, text, true);
+      return true;
+    } catch (error) {
+      this.log.warn("passive stream finalization failed", safeError(error));
+      return false;
+    }
   }
 
   private requireConnectedClient(): WSClient {
@@ -1110,16 +1123,24 @@ export class WecomIM extends BaseIM implements TextChannelIM {
   private enqueueResponse(lane: string, response: PendingResponse): void {
     const queue = this.pendingResponses.get(lane) ?? [];
     queue.push(response);
-    while (queue.length > CALLBACK_QUEUE_CAPACITY) queue.shift();
+    while (queue.length > CALLBACK_QUEUE_CAPACITY) clearTimeout(queue.shift()?.finishTimer);
     this.pendingResponses.set(lane, queue);
   }
 
   private claimOldestResponse(lane: string): PendingResponse | null {
     const queue = this.pendingResponses.get(lane) ?? [];
     const found = queue.shift() ?? null;
+    clearTimeout(found?.finishTimer);
     if (queue.length) this.pendingResponses.set(lane, queue);
     else this.pendingResponses.delete(lane);
     return found;
+  }
+
+  private clearPendingResponses(): void {
+    for (const queue of this.pendingResponses.values()) {
+      for (const response of queue) clearTimeout(response.finishTimer);
+    }
+    this.pendingResponses.clear();
   }
 
   private claimNewestFrame(lane: string): WecomFrame | null {
