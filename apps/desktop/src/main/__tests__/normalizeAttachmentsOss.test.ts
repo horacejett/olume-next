@@ -89,6 +89,8 @@ import { QueuedAttachmentOwnershipRegistry } from '../maker-ipc/queuedAttachment
 import { buildAttachmentOssRef } from '../../shared/attachmentOssRef';
 import { buildPeerAttachmentRef } from '@cindy/device-link';
 import { CHAT_FOLDER_MIME } from '../../shared/chatFolderAttachment';
+import type { LedgerDb } from '../cindy-media/ledger.js';
+import { buildMakerUserMessage, type AgentInputQueuedMessage } from '../../shared/agentInputQueue.js';
 
 const ATTACHMENT_SHA256 = 'a'.repeat(64);
 
@@ -234,6 +236,62 @@ beforeEach(() => {
     mimeType: 'image/png',
     hash: BLOB_HASH,
   }));
+});
+
+describe('H5 original audio attachment', () => {
+  const clientId = 'e11dbd66-22ea-4012-8359-6f7a9bb90bbe';
+  const name = `voice-${clientId}.wav`;
+  const bytes = Buffer.from('524946462600000057415645666d74201000000001000100401f0000803e00000200100064617461020000000000', 'hex');
+  const path = `cindy-media://blobs/${BLOB_HASH}.wav`;
+  const sha256 = ATTACHMENT_SHA256;
+  const scope = {
+    db: {} as LedgerDb,
+    assertStillValid: vi.fn(),
+    refCompensationScope: { journalDir: '/fixture', ownerStorageKey: 'a'.repeat(20), assertStillValid: vi.fn() },
+  };
+
+  const input = (size = bytes.length) => {
+    const ref = buildAttachmentOssRef({ ossKey: 'fixture.wav', mimeType: 'audio/wav', originalName: name, size, sha256 });
+    const file = { id: clientId, name, path: ref, mimeType: 'audio/wav', size, ext: '.wav', category: 'file' };
+    return { clientId, text: '录音', files: [file], persistedContent: JSON.stringify({ text: '录音', images: [], files: [file] }),
+      chatMessage: { clientId, role: 'user', content: '录音' } };
+  };
+
+  it('materializes one original byte copy, retaining only a managed URL in the history and queue preview', async () => {
+    readFile.mockResolvedValueOnce(bytes);
+    ingestMedia.mockResolvedValueOnce({ url: path, hash: BLOB_HASH, ext: '.wav', refIds: ['voice-ref'] });
+    const item = input();
+    const prepared = await materializeQueuedOssAttachmentsDeferred('sess-1', item, () => scope);
+    expect(downloadToFile).toHaveBeenCalledExactlyOnceWith('fixture.wav', expect.any(String), { size: bytes.length, sha256 });
+    expect(ingestMedia).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      mimeType: 'audio/wav', buffer: bytes, refs: [{ refKind: 'session-attachment', refId: 'sess-1', originSessionId: 'sess-1', originKind: 'user' }],
+    }), scope.db);
+    const result = prepared.item as typeof item;
+    expect(JSON.parse(result.persistedContent).files).toEqual([expect.objectContaining({ name, path, mimeType: 'audio/wav' })]);
+    expect(result.chatMessage).toMatchObject({ files: [{ name, path }] });
+    expect(result.files[0]).toMatchObject({ url: path, path, category: 'file' });
+    expect(buildMakerUserMessage(prepared.item as AgentInputQueuedMessage)).toEqual({
+      type: 'user', content: [{ type: 'text', text: '录音' }, { type: 'file', path, mimeType: 'audio/wav' }],
+    });
+    expect(copyFromPath).not.toHaveBeenCalled();
+    expect(removeRemote).not.toHaveBeenCalled();
+    prepared.cleanupAfterAcceptance?.();
+    expect(removeRemote).toHaveBeenCalledWith('fixture.wav');
+  });
+
+  it('rejects mismatched bytes, oversized references and changed owners without writing history', async () => {
+    readFile.mockResolvedValueOnce(Buffer.alloc(bytes.length));
+    await expect(materializeQueuedOssAttachmentsDeferred('sess-1', input(), () => scope)).rejects.toThrow();
+    expect(ingestMedia).not.toHaveBeenCalled();
+    downloadToFile.mockClear();
+    await expect(materializeQueuedOssAttachmentsDeferred('sess-1', input(8 * 1024 * 1024 + 1), () => scope)).rejects.toThrow();
+    expect(downloadToFile).not.toHaveBeenCalled();
+    const revoked = { ...scope, assertStillValid: vi.fn().mockImplementationOnce(() => undefined)
+      .mockImplementationOnce(() => undefined).mockImplementation(() => { throw new Error('owner changed'); }) };
+    await expect(materializeQueuedOssAttachmentsDeferred('sess-1', input(), () => revoked)).rejects.toThrow();
+    expect(ingestMedia).not.toHaveBeenCalled();
+    expect(removeRemote).not.toHaveBeenCalled();
+  });
 });
 
 describe('normalizeUserMessage — device-link 出方向 OSS 引用物化', () => {

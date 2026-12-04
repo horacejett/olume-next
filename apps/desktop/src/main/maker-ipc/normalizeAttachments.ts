@@ -29,6 +29,8 @@ import { extractChatFolder } from '../file-browser/chat-folder-transfer.js';
 import * as cindyMediaBlobStore from '../cindy-media/blobStore.js';
 import * as cindyMediaLedger from '../cindy-media/ledger.js';
 import { ingestMedia } from '../cindy-media/ingest.js';
+import type { MediaRefCompensationScope } from '../cindy-media/refCompensationJournal.js';
+import { H5_RECORDING_MAX_BYTES, H5_RECORDING_NAME, matchesH5Recording, mimeForRecordingExtension } from './h5RecordedAudio.js';
 import { createLogger } from '../logger.js';
 import { isRemoteAttachmentRef, parseRemoteAttachmentRef, materializeRemoteAttachment } from '../device-link/remoteAttachment.js';
 import type { AttachmentIntegrity, AttachmentOssRef } from '../../shared/attachmentOssRef.js';
@@ -524,14 +526,18 @@ function persistedContentNeedsMaterialize(json: string): boolean {
 }
 
 /** 物化结果:被控端 image cache 里的 `xdt-image://` url(渲染用)+ 其绝对路径(file chip / agent 用)。 */
-type MaterializedRef = { url: string; absPath: string };
+type MaterializedRef = { url: string; absPath: string; recordingMime?: string };
+interface RecordingOwnerScope {
+  db: cindyMediaLedger.LedgerDb;
+  assertStillValid(): void;
+  refCompensationScope: MediaRefCompensationScope;
+}
 type MaterializedCleanup = () => void | Promise<void>;
 /** One materialised attachment: its host-managed URL/path and the cleanup that releases only it. */
 export type MaterializedAttachmentPart = { refs: string[]; cleanup: MaterializedCleanup };
 
 /**
- * 用 materialize(OSS 引用串 → image cache 物化结果)改写 persistedContent JSON 串。
- * 字段不对称:images 的引用在 `url`(写 `xdt-image://`,被控端据此渲染缩略图)、files 的在 `path`(写绝对路径)。
+ * 将临时中转引用改为会话可持久使用的附件引用。图片在 `url`，文件在 `path`。
  */
 async function materializePersistedContent(
   json: string,
@@ -571,7 +577,10 @@ async function materializePersistedContent(
         const m = await materialize(p);
         if (m) {
           changed = true;
-          out.push({ ...(fl as object), path: m.absPath }); // 文件引用 → cache 内绝对路径(持久)
+          out.push({ ...(fl as object),
+            path: m.recordingMime ? m.url : m.absPath,
+            ...(m.recordingMime ? { mimeType: m.recordingMime } : {}),
+          });
           continue;
         }
       }
@@ -594,6 +603,7 @@ async function materializePersistedContent(
 async function materializeQueuedOssAttachmentsInternal(
   sessionId: string,
   item: unknown,
+  captureH5RecordingOwner?: () => RecordingOwnerScope,
 ): Promise<{
   item: unknown;
   cleanupAfterAcceptance?: () => void;
@@ -603,7 +613,7 @@ async function materializeQueuedOssAttachmentsInternal(
   materializedParts?: MaterializedAttachmentPart[];
 }> {
   if (!item || typeof item !== 'object') return { item };
-  const it = item as { files?: unknown; persistedContent?: unknown };
+  const it = item as { clientId?: unknown; files?: unknown; persistedContent?: unknown; chatMessage?: object };
   const files = Array.isArray(it.files) ? it.files : null;
   const pcStr = typeof it.persistedContent === 'string' ? it.persistedContent : null;
 
@@ -658,6 +668,7 @@ async function materializeQueuedOssAttachmentsInternal(
   const ingestIntoBlobStore = async (
     source: { buffer: Buffer } | { filePath: string },
     mimeType: string,
+    owner?: RecordingOwnerScope,
   ): Promise<MaterializedRef> => {
     const written = await ingestMedia({
       ...source,
@@ -670,11 +681,19 @@ async function materializeQueuedOssAttachmentsInternal(
           originKind: 'user',
         },
       ],
-    });
-    const entry = { url: written.url, absPath: cindyMediaBlobStore.resolveSafe(written.url).absPath };
+      ...(owner ? { assertStillValid: owner.assertStillValid, refCompensationScope: owner.refCompensationScope } : {}),
+    }, owner?.db);
+    const entry = { url: written.url, absPath: cindyMediaBlobStore.resolveSafe(written.url).absPath,
+      ...(owner ? { recordingMime: mimeType } : {}),
+    };
     const refId = written.refIds[0];
     if (refId) {
       addLocalPart(entry, async () => {
+        if (owner) {
+          await cindyMediaLedger.removeRefById(refId, owner.db);
+          // A second profile may reference the same bytes. Defer file removal to GC.
+          return;
+        }
         await cindyMediaLedger.removeRefById(refId);
         const removed = await cindyMediaLedger.deleteZeroRefBlobRecord(
           written.hash,
@@ -712,15 +731,29 @@ async function materializeQueuedOssAttachmentsInternal(
     if (!ref) {
       throwIpcError('DEVICE_LINK_MEDIA_TRANSFER_FAILED', '附件引用无效,请重新上传。');
     }
+    const recording = captureH5RecordingOwner && !ref.peer && H5_RECORDING_NAME.exec(ref.originalName ?? '');
     let tmp: string | null = null;
     try {
+      if (recording && (typeof it.clientId !== 'string' || recording[1].toLowerCase() !== it.clientId.toLowerCase() ||
+          !ref.sha256 || !ref.size || ref.size > H5_RECORDING_MAX_BYTES || ref.mimeType !== mimeForRecordingExtension(recording[2]))) {
+        throw new Error('录音附件无效，请重新上传。');
+      }
+      const owner = recording ? captureH5RecordingOwner?.() : undefined;
+      owner?.assertStillValid();
       tmp = await ensureTempPath(sessionId, ref.mimeType ?? mimeHint);
+      owner?.assertStillValid();
       await materializeRemoteAttachment(ref, tmp, integrityForRef(ref));
+      owner?.assertStillValid();
       const mime = ref.mimeType ?? mimeHint;
       let entry: MaterializedRef;
-      // 只收图片进总仓(下载的临时件按文件流式入仓,不整读进 main 内存);
-      // 视频/音频等非图片媒体是否进字节仓另议,现阶段维持老文件级拷贝。
-      if (
+      if (owner && mime) {
+        const bytes = await fs.readFile(tmp);
+        owner.assertStillValid();
+        if (bytes.byteLength !== ref.size || !matchesH5Recording(bytes, mime)) {
+          throw new Error('暂不支持此录音格式。');
+        }
+        entry = await ingestIntoBlobStore({ buffer: bytes }, mime, owner);
+      } else if (
         mime &&
         mime.startsWith('image/') &&
         cindyMediaBlobStore.supportedMime(mime) &&
@@ -752,7 +785,7 @@ async function materializeQueuedOssAttachmentsInternal(
     } catch (e) {
       log.warn('materialize queued oss attachment failed, leaving ref', { error: String(e) });
       if (ref.ossKey && isIntegrityMismatch(e)) void removeRemote(ref.ossKey);
-      if (ref.size !== undefined || ref.mimeType === CHAT_FOLDER_MIME || mimeHint === CHAT_FOLDER_MIME) {
+      if (recording || ref.size !== undefined || ref.mimeType === CHAT_FOLDER_MIME || mimeHint === CHAT_FOLDER_MIME) {
         throwIpcError(
           'DEVICE_LINK_MEDIA_TRANSFER_FAILED',
           e instanceof Error ? e.message : String(e),
@@ -767,6 +800,7 @@ async function materializeQueuedOssAttachmentsInternal(
   // files[]:顺序处理(让 byRef 去重对同一引用生效)。喂 agent 走托管 url(cindy-media:// 或老 xdt-image://,normalizeUserMessage 解析)。
   try {
     let nextFiles: unknown = it.files;
+    const recordings: Array<{ name: string; path: string }> = [];
     if (files) {
       const out: unknown[] = [];
       for (const f of files) {
@@ -784,11 +818,16 @@ async function materializeQueuedOssAttachmentsInternal(
           refStr,
           typeof sf.mimeType === 'string' ? sf.mimeType : undefined,
         );
+        if (m?.recordingMime) {
+          const name = parseRemoteAttachmentRef(refStr)?.originalName;
+          if (name) recordings.push({ name, path: m.url });
+        }
         out.push(m
           ? {
               ...(f as object),
               url: m.url,
-              path: m.absPath,
+              path: m.recordingMime ? m.url : m.absPath,
+              ...(m.recordingMime ? { mimeType: m.recordingMime } : {}),
               ...(isQueuedImageFile(sf) ? { pathOrigin: 'desktop-host' as const } : {}),
               base64: undefined,
             }
@@ -806,6 +845,7 @@ async function materializeQueuedOssAttachmentsInternal(
       ...(it as object),
       ...(files ? { files: nextFiles } : {}),
       persistedContent: nextPc,
+      ...(recordings.length ? { chatMessage: { ...it.chatMessage, files: recordings } } : {}),
     };
     return {
       item: materializedItem,
@@ -840,6 +880,7 @@ async function materializeQueuedOssAttachmentsInternal(
 export async function materializeQueuedOssAttachmentsDeferred(
   sessionId: string,
   item: unknown,
+  captureH5RecordingOwner?: () => RecordingOwnerScope,
 ): Promise<{
   item: unknown;
   cleanupAfterAcceptance?: () => void;
@@ -847,7 +888,7 @@ export async function materializeQueuedOssAttachmentsDeferred(
   cleanupLocalMaterialization?: () => Promise<void>;
   materializedParts?: MaterializedAttachmentPart[];
 }> {
-  return materializeQueuedOssAttachmentsInternal(sessionId, item);
+  return materializeQueuedOssAttachmentsInternal(sessionId, item, captureH5RecordingOwner);
 }
 
 /**

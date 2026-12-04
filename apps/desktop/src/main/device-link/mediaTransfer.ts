@@ -74,6 +74,7 @@ const MIME_BY_EXT: Record<string, string> = {
   mkv: 'video/x-matroska',
   mp3: 'audio/mpeg',
   wav: 'audio/wav',
+  weba: 'audio/webm',
   ogg: 'audio/ogg',
   m4a: 'audio/mp4',
   pdf: 'application/pdf',
