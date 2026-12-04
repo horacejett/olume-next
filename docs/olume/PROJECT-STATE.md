@@ -8,7 +8,7 @@
 - **自动化企微群通知**。现有 Webhook 清掉本地文件引用、发送 Markdown 摘要，文件投递是独立待补的能力。 [通知分派](../../apps/desktop/src/main/scheduler-host/notifier.ts) · [Webhook](../../apps/desktop/src/main/wecomGroupNotification.ts)
 - **群成员发 PDF 给 BOT**。当前入站原生文件消息由已绑定主人触发，其他成员在下载前被拦。v0.1.155 的设置页个人机器人新增按群显式准入，保留访客权限策略；附属 BOT 自有连接仍按主人设置。若现场是群成员上传，需要接续这套上游准入合同或评估自有 BOT 连接的授权选择。 [当前入站](../../packages/lizi-im/src/wecom/index.ts) · [上游个人机器人接线](https://github.com/makecindy/cindy/blob/9e17d5bb9f61e85b27a743747276e4b1ffdcc319/apps/desktop/src/main/im/host.ts#L270)
 
-Node 22 运行 `pnpm --filter @cindy/im exec vitest run src/wecom/__tests__ --reporter=dot --maxWorkers=2`，63 项通过。另用临时合成 PDF 和替代 SDK 验证读取、拒收与发送次数。本机当天主日志按企微附件错误标记筛查无命中，现场单次失败仍缺会话路径和投递提示；未向真实企微发消息。修复范围待以现场入口核定，优先让授权本地任务中的显式产物可靠形成附件，并保留原真实路径校验。对话附件、群成员准入及调度 Webhook 各自验收。
+维护者确认现场是从企微对话请求 OLUME 生成并回传 PDF。Node 22 运行 `pnpm --filter @cindy/im exec vitest run src/wecom/__tests__ --reporter=dot --maxWorkers=2`，63 项通过。另用临时合成 PDF 和替代 SDK 验证读取、拒收与发送次数。本机当天主日志按企微附件错误标记筛查无命中，仍缺实际任务使用的文件引用和投递回执。优先让授权任务中的显式产物可靠形成附件，并保留原真实路径校验。对话附件、群成员准入及调度 Webhook 各自验收。
 
 **2026-12-03 旧任务带历史接续**。「带着历史继续」已进入桌面源码。从已有 Chat 或 Agent 归档生成新任务，首条新消息随附经过筛选的对话正文。SQLite、首次发送、跨引擎切换和界面回归已覆盖。现有安装包和线上环境未变更。 [范围与测试](iterations/legacy-agent-history.md#chat-与-agent-带历史接续)
 
