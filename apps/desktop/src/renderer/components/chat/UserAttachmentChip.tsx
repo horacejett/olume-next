@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -19,6 +19,24 @@ import { isBrowserOpenablePath } from '../../../shared/browserOpenableExts';
 import { useChatSessionFile } from './ChatSessionFileContext';
 import { useFileChipContextMenu } from './useFileChipContextMenu';
 import { activateInlineLinkFromKeyboard, linkMenuPosition } from './linkInteraction';
+import { registerMedia } from '@/lib/mediaPlaybackBus';
+import { useRemoteMediaUrl } from '@/hooks/useRemoteMediaUrl';
+
+const managedAudioPath = /^cindy-media:\/\/blobs\/[a-f0-9]{64}\.(?:m4a|weba|ogg|wav)$/;
+
+function UserAudioAttachment({ path }: { path: string }) {
+  const { t } = useTranslation();
+  const { sessionId } = useChatSessionFile();
+  const src = useRemoteMediaUrl(path, sessionId);
+  const audioRef = useRef<HTMLAudioElement>(null);
+  useEffect(() => {
+    if (audioRef.current) return registerMedia(audioRef.current);
+  }, []);
+  return (
+    // biome-ignore lint/a11y/useMediaCaption: Original recordings have no automatic transcript.
+    <audio ref={audioRef} src={src} controls preload="none" className="max-w-full" aria-label={t('chat.media.audioPlay')} />
+  );
+}
 
 /**
  * UserAttachmentChip — 用户消息下方的文件附件 chip(与正文里的 `@file` 引用
@@ -48,6 +66,8 @@ export function UserAttachmentChip({
   });
   const [saveMenuPos, setSaveMenuPos] = useState<{ x: number; y: number } | null>(null);
   const saveMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  if (!downloadOnly && managedAudioPath.test(file.path)) return <UserAudioAttachment path={file.path} />;
 
   const saveOnlyMenu = (
     <DropdownMenu

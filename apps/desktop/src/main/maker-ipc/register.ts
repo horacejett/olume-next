@@ -962,6 +962,7 @@ import {
   materializeQueuedOssAttachmentsDeferred,
   collectQueuedAttachmentRefs,
 } from './normalizeAttachments.js';
+import { captureMediaRefCompensationScope } from '../cindy-media/refCompensationJournal.js';
 import { QueuedAttachmentOwnershipRegistry } from './queuedAttachmentOwnership.js';
 import { prepareRemoteReviewAttachments } from './reviewRemoteInput.js';
 import { AGENT_ISLAND_DISPLAY_CONFIG } from '../agent-island/displayConfig.js';
@@ -6947,12 +6948,18 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     },
   );
 
+  const supportsOriginalAudioAttachments = () => {
+    const controller = getDeviceLinkInvokeContext();
+    // Platform selects the recording format only. DeviceLink checks task access separately.
+    return controller?.controllerPlatform === 'web' && !controller.sharedTask;
+  };
   ipcMain.handle(MAKER_INVOKE.GET_CAPABILITIES, (_e, agentKind: unknown) => {
     return {
       ...maker.getCapabilities(requireAgentKind(agentKind)),
       // host 级 optional 能力；旧 desktop 缺省为 false。两个 agent 查询都带回，
       // 手机读取当前 agent 快照即可决定是否展示切换入口。
       supportsSessionAgentSwitch: true,
+      supportsOriginalAudioAttachments: supportsOriginalAudioAttachments(),
       // host 在 SET_MODEL 的 session lock 内执行 90% 模型窗口保护；旧 host 缺省 false，
       // Mobile 据此对已知受压缩窗降级为 fail closed。
       supportsModelWindowSwitchGuard: true,
@@ -20756,7 +20763,23 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         sendTrace?.finish('known');
         return inputCoordinator.getProjection(sid);
       }
-      const materialized = await materializeQueuedOssAttachmentsDeferred(sid, parsed);
+      const captureRecordingOwner = supportsOriginalAudioAttachments()
+        ? () => {
+            const refCompensationScope = captureMediaRefCompensationScope();
+            return {
+              db: inputOwner.client.drizzle,
+              refCompensationScope,
+              assertStillValid: () => {
+                refCompensationScope.assertStillValid();
+                if (getCurrentDbClientSnapshot() !== inputOwner)
+                  throwIpcError('PRECONDITION_FAILED', 'Account changed before input');
+                assertCurrentInputGeneration();
+                assertRemoteInputClearNotInFlight(sid, true);
+              },
+            };
+          }
+        : undefined;
+      const materialized = await materializeQueuedOssAttachmentsDeferred(sid, parsed, captureRecordingOwner);
       const attachmentOwnerId = registerQueuedAttachmentOwnership(
         sid,
         parsed.clientId,
@@ -20769,6 +20792,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       let acceptedByCoordinator = false;
       try {
         const queuedWithAttachments = materialized.item as AgentInputQueuedMessage;
+        if (getCurrentDbClientSnapshot() !== inputOwner)
+          throwIpcError('PRECONDITION_FAILED', 'Account changed before input');
         assertCurrentInputGeneration();
         // 手机来源在**入队这一刻**盖章:drain 派发时已脱离本 invoke 的 async context。
         // 无条件覆盖 —— item 来自 wire,客户端自填的 fromMobileClient 一律不生效。
@@ -20805,6 +20830,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         }
         assertCurrentInputGeneration();
         assertRemoteInputClearNotInFlight(sid, deviceLinkInvoke);
+        if (getCurrentDbClientSnapshot() !== inputOwner)
+          throwIpcError('PRECONDITION_FAILED', 'Account changed before input');
         sendTrace?.stage('recheck');
 
         if (parsed.durableDelivery) {
