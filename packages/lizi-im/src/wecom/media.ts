@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { constants } from "node:fs";
 import path from "node:path";
 
 import type { IMHostFileStaging } from "../types.js";
@@ -171,11 +172,41 @@ export async function stageWecomDownload(args: {
 export async function readWecomOutboundFile(
   absPath: string,
   displayName?: string,
+  pdf?: { roots: readonly string[]; canonicalPath: string },
 ): Promise<{
   buffer: Buffer;
   filename: string;
   mediaType: "file" | "image" | "voice" | "video";
 }> {
+  if (pdf) {
+    const resolved = await resolveAllowedWecomOutboundFile(absPath, pdf.roots);
+    if (!resolved || resolved !== pdf.canonicalPath) throw new Error("WECOM_FILE_NOT_FOUND");
+    if (mimeTypeForFilename(resolved) !== "application/pdf") throw new Error("WECOM_FILE_INVALID_PDF");
+    const file = await fs.open(resolved, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile()) throw new Error("WECOM_FILE_NOT_FOUND");
+      if (stat.size === 0) throw new Error("WECOM_FILE_EMPTY");
+      if (stat.size > MAX_MEDIA_BYTES) throw new Error("WECOM_FILE_TOO_LARGE");
+      const currentPath = await resolveAllowedWecomOutboundFile(absPath, pdf.roots);
+      if (currentPath !== resolved) throw new Error("WECOM_FILE_NOT_FOUND");
+      const currentStat = await fs.stat(currentPath);
+      if (stat.dev !== currentStat.dev || stat.ino !== currentStat.ino)
+        throw new Error("WECOM_FILE_NOT_FOUND");
+      const buffer = Buffer.alloc(stat.size);
+      const { bytesRead } = await file.read({ buffer, length: buffer.length, position: 0 });
+      if (bytesRead !== stat.size || buffer.subarray(0, 5).toString("latin1") !== "%PDF-")
+        throw new Error("WECOM_FILE_INVALID_PDF");
+      const filename = safeWecomFilename(displayName || path.basename(resolved));
+      return {
+        buffer,
+        filename: mimeTypeForFilename(filename) === "application/pdf" ? filename : appendPdfExtension(filename),
+        mediaType: "file",
+      };
+    } finally {
+      await file.close();
+    }
+  }
   const stat = await fs.stat(absPath);
   if (!stat.isFile()) throw new Error("WECOM_FILE_NOT_FOUND");
   if (stat.size === 0) throw new Error("WECOM_FILE_EMPTY");

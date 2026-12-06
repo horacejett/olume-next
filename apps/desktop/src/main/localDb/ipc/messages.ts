@@ -1624,6 +1624,8 @@ export async function createMessage(
     beforePublish?: () => Promise<void>;
     /** Host delivery owns its guarded attachment commit and compensation. */
     deferMediaRefs?: boolean;
+    /** Finish attaching managed media before a headless caller sends to the model. */
+    awaitMediaRefs?: boolean;
     /**
      * Optional clear-boundary compare-and-set for optimistic user sends.  The
      * insert is accepted only while the session still has this exact
@@ -1817,7 +1819,7 @@ export async function createMessage(
         sessionId,
         role: body.role,
         content: insertRow.content,
-      });
+      }, db);
     } catch (err) {
       log.warn('message media ref commit failed', {
         sessionId,
@@ -1826,14 +1828,11 @@ export async function createMessage(
       });
     }
   };
-  // Optimistic user rows carry the clear token and are written through the
-  // durable FIFO. Await their media commit so a later clear/rewind cannot be
-  // overtaken by a fire-and-forget session-attachment ref. Other message roles
-  // stay non-blocking on the hot event path.
+  // Await media for optimistic rows inside the durable FIFO, and for headless
+  // callers that must retain a user image before handing it to a model.
   const shouldAwaitMediaRefs =
     body.role === 'user' &&
-    opts !== undefined &&
-    Object.prototype.hasOwnProperty.call(opts, 'expectedClearBoundaryMs');
+    (opts?.awaitMediaRefs === true || guarded);
   if (!opts?.deferMediaRefs) {
     if (shouldAwaitMediaRefs) await commitMediaRefs();
     else void commitMediaRefs();

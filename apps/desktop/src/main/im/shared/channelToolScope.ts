@@ -8,11 +8,11 @@
  *
  * Telegram / 飞书的作用域带 transport(`TelegramToolTransport` / `FeishuToolTransport`),就是这条
  * 连接自己的 TelegramIM / FeishuIM:工具永远经触发本轮的那个 bot 出站,不会串到别的连接(个人
- * 设置页 bot 与伙伴自有连接各走各的)。企业微信 / 钉钉 / Discord 没有渠道直通工具,伙伴专线轮次
- * 只登记不带 transport 的 `LaneTurnScope`,供伙伴技能等按「这一轮是不是主人触发」授权。
+ * 设置页 bot 与伙伴自有连接各走各的)。企业微信另有绑定原会话的 PDF 工具。没有直通工具的
+ * 伙伴专线轮次登记 `LaneTurnScope`,供伙伴技能等按「这一轮是不是主人触发」授权。
  */
 
-import type { FeishuIM, TelegramIM } from '@cindy/im';
+import type { FeishuIM, SendFileResult, TelegramIM, WecomIM } from '@cindy/im';
 
 /** MCP 侧用到的 TelegramIM 子集(结构类型, 测试可用假对象)。 */
 export type TelegramToolTransport = Pick<
@@ -102,13 +102,24 @@ export interface LaneTurnScope {
   companion: true;
 }
 
+export interface WecomPdfToolScope extends Omit<LaneTurnScope, 'channel' | 'companion'> {
+  channel: 'wecom';
+  companion: boolean;
+  pdfDelivery: {
+    im: Pick<WecomIM, 'sendFile'>;
+    isConnectionCurrent: () => boolean;
+    roots: readonly string[];
+    attempts: Map<string, Promise<SendFileResult>>;
+  };
+}
+
 export type LaneTurnScopeChannel = LaneTurnScope['channel'];
 
 export function isLaneTurnScopeChannel(channel: string): channel is LaneTurnScopeChannel {
   return channel === 'wecom' || channel === 'dingtalk' || channel === 'discord' || channel === 'wechat' || channel === 'x';
 }
 
-export type ChannelToolScope = (TelegramToolScope | FeishuToolScope | LaneTurnScope) & {
+export type ChannelToolScope = (TelegramToolScope | FeishuToolScope | LaneTurnScope | WecomPdfToolScope) & {
   /** Local durable input, stamped by the IM runner after persistence succeeds. */
   inputClientId?: string;
 };

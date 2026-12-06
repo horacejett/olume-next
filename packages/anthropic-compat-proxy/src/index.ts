@@ -16,6 +16,7 @@
 export { createAnthropicCompatProxy } from './server.js';
 export { recoverInlineAttachments } from './oversized-attachments.js';
 export type { OversizedBody, RecoveredAttachment, AttachmentKeeper } from './oversized-attachments.js';
+export { controlRequestSize } from './request-size-control.js';
 export type { OversizedRequestRecovery } from './types.js';
 export {
   createEnvOutboundProxyResolver,

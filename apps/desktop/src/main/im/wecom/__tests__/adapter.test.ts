@@ -88,6 +88,21 @@ describe('wecom group window', () => {
     unsupported: [],
   });
 
+  it('keeps PDF delivery out of protected and stale events', () => {
+    let current = true;
+    const im = { getInboundFileSendScope: () => () => current } as unknown as WecomIM;
+    const adapter = buildWecomAdapter(im, interactions, CONFIG);
+    const event = groupEvent('pdf', '发送报告 PDF');
+    expect(adapter.channelToolScopeFor?.(event)).toMatchObject({
+      channel: 'wecom', laneUserId: lane, requesterIsOwner: true,
+    });
+    const protectedEvent = { ...event, protectedContent: true };
+    expect(adapter.channelToolScopeFor?.(protectedEvent)).toBeUndefined();
+    expect(adapter.channelNoteSourceFor?.(protectedEvent)).not.toHaveProperty('toolsHint');
+    current = false;
+    expect(adapter.channelToolScopeFor?.(event)).toBeUndefined();
+  });
+
   it('records group triggers and the bot reply, and feeds them back as the next turn prefix', async () => {
     const commitFinal = vi.fn(async () => undefined);
     const im = {

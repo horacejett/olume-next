@@ -210,6 +210,25 @@ describe('commitChatImageUrls(发送时挂引用)', () => {
     expect(db.select().from(schema.mediaBlobs).all()[0].isCache).toBe(false);
   });
 
+  it('resolves the original bytes of a staged WeCom image through its saved session reference', async () => {
+    const { integrationCachePut } = await import('../integrationCache');
+    const { resolveSafe } = await import('../blobStore');
+    const scan = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXuoAAAAASUVORK5CYII=', 'base64');
+    const cached = await integrationCachePut({
+      cacheKey: 'wecom:fixture', integration: 'wecom', buffer: scan, mimeType: 'image/png', isCache: true,
+    }, db);
+    const body = JSON.stringify({ text: '', images: [{ originalName: 'scan.png', mimeType: 'image/png', url: cached.url }] });
+    await expect(chatAttachments.commitMessageMediaRefs({ sessionId: 'im-session', role: 'user', content: body }, db))
+      .resolves.toMatchObject({ committed: 1, failed: 0 });
+    expect(db.select().from(schema.mediaRefs).all()).toContainEqual(expect.objectContaining({
+      refKind: 'session-attachment', refId: 'im-session', originKind: 'user',
+    }));
+    expect(db.select().from(schema.mediaBlobs).all()[0].isCache).toBe(false);
+    const stored = resolveSafe(JSON.parse(body).images[0].url);
+    expect(stored.mimeType).toBe('image/png');
+    expect(await fs.promises.readFile(stored.absPath)).toEqual(scan);
+  });
+
   it('per-URL 故障隔离:本机无账的外来 blob 地址不连坐同消息真实附件(review P1)', async () => {
     await chatAttachments.ingestChatImageBuffer({ buffer: PNG_BYTES, mimeType: 'image/png' }, db);
     // 形状合法但本机无 blob 行的外来地址(FK 拒):排在真实附件前面

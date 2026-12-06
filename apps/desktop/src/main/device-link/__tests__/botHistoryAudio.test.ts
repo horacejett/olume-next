@@ -88,14 +88,25 @@ it('serves bytes from the exact workspace message and leaves metadata-only reque
     .resolves.toMatchObject({ ossKey: '', mimeType: 'audio/wav', size: wave.length, transferRequired: true });
   expect(state.upload).not.toHaveBeenCalled();
   await expect(fetchBotHistoryFile(input(), assertDevice))
-    .resolves.toEqual({ ossKey: 'verified-object.wav', mimeType: 'audio/wav', size: wave.length });
-  expect(state.upload).toHaveBeenCalledWith(wave, expect.objectContaining({ ext: 'wav', contentType: 'audio/wav' }));
+    .resolves.toEqual({ ossKey: '', mimeType: 'audio/wav', size: wave.length, inlineBase64: wave.toString('base64') });
+  expect(state.upload).not.toHaveBeenCalled();
+});
+
+it('uses the private signed transfer for audio above the inline limit', async () => {
+  const body = Buffer.concat([wave, Buffer.alloc(256 * 1024)]);
+  body.writeUInt32LE(body.length - 8, 4);
+  body.writeUInt32LE(body.length - 44, 40);
+  await fs.writeFile(source, body);
+  await expect(fetchBotHistoryFile(input(), assertDevice)).resolves.toEqual({
+    ossKey: 'verified-object.wav', size: body.length, mimeType: 'audio/wav',
+  });
+  expect(state.upload).toHaveBeenCalledWith(body, expect.objectContaining({ ext: 'wav', contentType: 'audio/wav' }));
 });
 
 it('recognizes a used Markdown definition in archived personal BOT history', async () => {
   db.exec(`UPDATE sessions SET status='archived'; UPDATE bot_session_links SET role='history';`);
   db.prepare('UPDATE messages SET content = ?').run(JSON.stringify({ text: `[音频][clip]\n\n[clip]: ${href}` }));
-  await expect(fetchBotHistoryFile(input(), assertDevice)).resolves.toMatchObject({ ossKey: 'verified-object.wav' });
+  await expect(fetchBotHistoryFile(input(), assertDevice)).resolves.toMatchObject({ inlineBase64: wave.toString('base64') });
 });
 
 it.each([

@@ -1,3 +1,4 @@
+import { UnsupportedInboundMediaError } from '@cindy/im';
 import { sniffMediaMime } from '../../cindy-media/sniffMediaMime';
 
 /**
@@ -10,6 +11,6 @@ export function verifiedInboundMediaMime(buffer: Uint8Array, declared: string, k
   const matches =
     sniffed !== null &&
     (kind === 'image' ? sniffed.startsWith('image/') : sniffed.startsWith('video/') || sniffed.startsWith('audio/'));
-  if (!matches) throw new Error(`IM inbound ${kind} bytes do not match a supported media type`);
+  if (!matches) throw new UnsupportedInboundMediaError(kind);
   return sniffed;
 }

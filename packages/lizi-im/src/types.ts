@@ -122,6 +122,8 @@ export interface IMHostFileStaging {
 
 /** host 托管媒体缓存回调组(见 IMHost.media)。 */
 export interface IMHostMediaCache {
+  /** Identify supported image bytes if the platform sends them as a nameless file. */
+  sniffImageMime?(buffer: Uint8Array): string | null;
   /** 图片字节入 host 总仓;返回仓内绝对路径(喂 agent)+ 渲染 URL(cindy-media://)。 */
   cacheImage(params: {
     integration: 'feishu' | 'discord' | 'telegram' | 'dingtalk' | 'wecom';
@@ -384,6 +386,6 @@ export interface StreamingTextHandle {
 
 export interface SendFileResult {
   ok: boolean;
-  reason?: 'NOT_FOUND' | 'EMPTY' | 'TOO_LARGE' | 'UPLOAD_FAIL' | 'SEND_FAIL';
+  reason?: 'NOT_FOUND' | 'EMPTY' | 'TOO_LARGE' | 'UPLOAD_FAIL' | 'SEND_FAIL' | 'INVALID_PDF' | 'SCOPE_EXPIRED';
   messageId?: string;
 }

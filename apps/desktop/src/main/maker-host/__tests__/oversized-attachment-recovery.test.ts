@@ -112,6 +112,19 @@ async function multiBody(blocks: unknown[], text = '') {
 const pdfBlock = (byte: number) => ({ type: 'input_file', file_data: `data:application/pdf;base64,${Buffer.concat([Buffer.from('%PDF-1.7'), Buffer.alloc(3000, byte)]).toString('base64')}` });
 const pngBlock = () => ({ type: 'input_image', image_url: `data:image/png;base64,${Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(3000)]).toString('base64')}` });
 
+it('publishes byte-identical original media when applying the provider image budget', async () => {
+  const block = pngBlock();
+  const input = Buffer.from(JSON.stringify({ input: [{ role: 'user', content: [block] }] }));
+  const control = factory()!.controlImages!;
+  const result = await control(input, 'responses', { triggerBytes: 1_000, targetBytes: 900 });
+  expect(result?.removedImages).toBe(1);
+  expect(result?.body.toString()).toContain('saved.png');
+  expect(await readFile(path.join(state.root, 'saved.png'))).toEqual(Buffer.from(block.image_url.split(',')[1], 'base64'));
+  state.invalidOwner = true;
+  await expect(control(input, 'responses', { triggerBytes: 1_000, targetBytes: 900 })).rejects.toThrow('owner changed');
+  expect(state.ingest).toHaveBeenCalledTimes(1);
+});
+
 it('publishes nothing if text still cannot fit after removing every attachment', async () => {
   const input = await multiBody([pdfBlock(1), pngBlock()], 'x'.repeat(100_000));
   expect(await factory()!(input, 1000)).toBeNull();
