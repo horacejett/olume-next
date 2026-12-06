@@ -2,13 +2,20 @@
 
 ## 未发布
 
-- 企微支持从已授权的原会话回传任务工作区 PDF，识别作为文件发送的原图，并在模型拒绝前保留会话附件。多图 HTTP 请求按体积和张数控制，早期图片可按需重新读取。手机网页可直接从已授权电脑取回 BOT 短音频。 [修复范围与验收](docs/olume/iterations/im-media-2026-12-06.md)
-- 飞书正常完成时在原进度卡显示终稿，更新失败时另发终稿。 [协议与回归](docs/olume/iterations/im-inspection-2026-12-05.md#飞书撤回提示)
 - 桌面可从已导入的旧版 Chat 或 Agent 任务选择「带着历史继续」。首条新消息会带上历史对话，切换模型引擎也保留上下文。 [接续与验收](docs/olume/iterations/legacy-agent-history.md#chat-与-agent-带历史接续)
 - 桌面知识库插件提供毕昇和 GBrain 的连接、浏览、检索和带来源引用。通过 9 项合成与隔离安装，真实公网和内网实例待验。 [知识库验收](docs/olume/iterations/desktop-external-knowledge-2026-12-03.md)
 - 桌面连接器插件接入 OpenConnector v1.11.0 的 Hacker News 公开只读操作及 Abstract API Key 配置。59 项定向检查通过，覆盖真实 Worker 和合成凭据。真实 Abstract 账户及 OAuth 授权待验。 [连接器验收](plugins/olume-connectors/README.md)
 - 桌面会议归档插件 0.1.1 可经「插件 → 导入本地插件」安装，支持音频归档、播放、改名和删除。隔离 Forge 打包和安装、Chromium 预览以及插件类型检查通过。录音、转写和纪要待继续开发。 [会议归档验收](docs/olume/iterations/meeting-installation-2026-12-03.md)
 - 将桌面插件账号与媒体确认的三处回归断言对齐现行 OLUME 文案。桌面权限、远程发送及工具消息投影共 341 项回归通过。H5 0.1.23 typecheck 和 22 项现有测试通过。 [本版范围](docs/olume/iterations/legacy-integrations-plan-2026-12-03.md)
+
+## H5 0.1.29 · 点按录音（2026-12-06）
+
+- 点麦克风开始录音，录音中显示红色圆点和停止图标，再点一次发送原声。长按和滑动不触发录音。`m.olume.cn` 已上线。 [验证与发布](https://github.com/horacejett/olume-mobile/blob/main/docs/HTTPS-H5-AUTH.md#0129-点按录音)
+
+## Desktop 0.0.60 · 巡检附件与 BOT 语音（2026-12-06）
+
+- 企微支持从授权原会话显式回传 PDF，识别作为文件发送的原图，并在模型拒绝后保留会话附件。多图 HTTP 请求按体积和图数控制，历史图片可按需重读。飞书在原进度卡更新终稿。
+- 手机网页可直接从已授权电脑取回 BOT 短音频。国内 Apple 芯片桌面安装包已签名、公证及装订。 [验收与安装包](docs/olume/iterations/im-media-2026-12-06.md#交付与复验)
 
 ## Desktop 0.0.59 · 企业微信思考状态（2026-12-04）
 
