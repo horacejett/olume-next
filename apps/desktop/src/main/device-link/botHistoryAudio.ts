@@ -17,7 +17,7 @@ import type { MediaFetchResult } from './mediaFetch.js';
 
 const schemes = { audio: 'olume-bot-audio:', html: 'olume-bot-html:' } as const;
 const maxAudioBytes = 12 * 1024 * 1024;
-const maxHtmlBytes = 256 * 1024;
+const maxInlineBytes = 256 * 1024;
 const maxHistoryChars = 512 * 1024;
 const idPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const audioMimeTypes = new Map([
@@ -176,7 +176,7 @@ export async function fetchBotHistoryFile(arg: unknown, assertDevice: () => void
     const before = await handle.stat();
     const checked = await realpath(input.filePath);
     const named = await stat(checked);
-    const maxBytes = kind === 'html' ? maxHtmlBytes : maxAudioBytes;
+    const maxBytes = kind === 'html' ? maxInlineBytes : maxAudioBytes;
     if (!before.isFile() || before.nlink !== 1 || before.size <= 0 || before.size > maxBytes ||
         path.relative(source, checked) || named.ino !== before.ino || named.dev !== before.dev) deny(kind);
     assertCurrent();
@@ -195,8 +195,8 @@ export async function fetchBotHistoryFile(arg: unknown, assertDevice: () => void
     const after = await handle.stat();
     if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs ||
         (kind === 'audio' && sniffMediaMime(bytes) !== input.mimeType) || await readWorkspace() !== workspace) deny(kind);
-    // HTML is for the paired controller's isolated preview. Never publish a cloud object for it.
-    if (kind === 'html') return { ...metadata, inlineBase64: bytes.toString('base64') };
+    // 小语音和学习卡直接走已授权的设备连接，减少额外的文件上传和下载。
+    if (bytes.length <= maxInlineBytes) return { ...metadata, inlineBase64: bytes.toString('base64') };
     const uploaded = await uploadBuffer(bytes, { ext: input.ext, contentType: input.mimeType, assertCurrent });
     if (await readWorkspace() !== workspace) deny(kind);
     return { ossKey: uploaded.key, mimeType: uploaded.contentType, size: uploaded.size };

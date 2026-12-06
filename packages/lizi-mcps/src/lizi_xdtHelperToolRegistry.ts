@@ -131,7 +131,7 @@ export class XdtHelperToolRegistry {
     return Array.from(set);
   }
 
-  async call(name: string, rawArgs: unknown): Promise<XdtHelperToolResult> {
+  async call(name: string, rawArgs: unknown, handler?: XdtHelperToolHandler): Promise<XdtHelperToolResult> {
     const def = this.get(name);
     if (!def) {
       return {
@@ -185,6 +185,6 @@ export class XdtHelperToolRegistry {
       };
     }
 
-    return def.handler(parsed.data as Record<string, unknown>);
+    return (handler ?? def.handler)(parsed.data as Record<string, unknown>);
   }
 }

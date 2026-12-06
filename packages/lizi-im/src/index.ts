@@ -9,6 +9,7 @@
 export const VERSION = '0.0.0';
 export { buildInboundMessageFacts } from './inboundFacts.js';
 export type { InboundMessageFacts } from './inboundFacts.js';
+export { UnsupportedInboundMediaError } from './inboundKind.js';
 
 export { BaseIM } from './BaseIM.js';
 export { createIM } from './createIM.js';
@@ -113,6 +114,7 @@ export type {
   TelegramMessageLifecyclePhase,
 } from './telegram/messageLifecycle.js';
 export { WecomIM, createWecomIM } from './wecom/index.js';
+export { resolveAllowedWecomOutboundFile } from './wecom/media.js';
 export type { WecomConfigState, WecomIMOptions } from './wecom/index.js';
 export {
   decodeWecomLane,

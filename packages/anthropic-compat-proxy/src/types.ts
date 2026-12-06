@@ -17,10 +17,14 @@ import type { Transform } from "node:stream";
 
 import type { OutboundProxyResolver } from "./outbound-proxy.js";
 import type { OversizedBody } from './oversized-attachments.js';
+import type { RequestSizePolicy, RequestSizeResult, WireFormat } from './request-size-control.js';
 
 /** Capture request ownership synchronously; only overflow invokes the returned recovery. */
 export type OversizedRequestRecovery = (ctx: RequestTransformCtx) =>
-  ((body: OversizedBody, targetBytes: number) => Promise<Buffer | null>) | null;
+  (((body: OversizedBody, targetBytes: number) => Promise<Buffer | null>) & {
+    imageBudgetScope?: string;
+    controlImages?(body: Buffer, format: WireFormat, policy: RequestSizePolicy): Promise<RequestSizeResult | null>;
+  }) | null;
 
 /**
  * A bounded, request-local compactor used only when the inbound body is over

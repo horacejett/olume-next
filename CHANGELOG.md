@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 企微支持从已授权的原会话回传任务工作区 PDF，识别作为文件发送的原图，并在模型拒绝前保留会话附件。多图 HTTP 请求按体积和张数控制，早期图片可按需重新读取。手机网页可直接从已授权电脑取回 BOT 短音频。 [修复范围与验收](docs/olume/iterations/im-media-2026-12-06.md)
 - 飞书正常完成时在原进度卡显示终稿，更新失败时另发终稿。 [协议与回归](docs/olume/iterations/im-inspection-2026-12-05.md#飞书撤回提示)
 - 桌面可从已导入的旧版 Chat 或 Agent 任务选择「带着历史继续」。首条新消息会带上历史对话，切换模型引擎也保留上下文。 [接续与验收](docs/olume/iterations/legacy-agent-history.md#chat-与-agent-带历史接续)
 - 桌面知识库插件提供毕昇和 GBrain 的连接、浏览、检索和带来源引用。通过 9 项合成与隔离安装，真实公网和内网实例待验。 [知识库验收](docs/olume/iterations/desktop-external-knowledge-2026-12-03.md)

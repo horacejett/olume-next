@@ -12,6 +12,13 @@
 
 import path from 'node:path';
 
+export class UnsupportedInboundMediaError extends Error {
+  constructor(kind: 'image' | 'av') {
+    super(`IM inbound ${kind} bytes do not match a supported media type`);
+    this.name = 'UnsupportedInboundMediaError';
+  }
+}
+
 const IMAGE_MIME_BY_EXT: Readonly<Record<string, string>> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',

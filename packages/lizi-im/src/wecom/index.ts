@@ -13,7 +13,7 @@ import {
   type WsFrame,
 } from "@wecom/aibot-node-sdk";
 
-import { classifyInboundAttachment } from "../inboundKind.js";
+import { classifyInboundAttachment, UnsupportedInboundMediaError } from "../inboundKind.js";
 import { BaseIM } from "../BaseIM.js";
 import type { ImFinalOutput, TextChannelIM } from "../channelIM.js";
 import type { Logger } from "../logger.js";
@@ -63,6 +63,7 @@ type StagedImage = {
   attachment: IMAttachment;
   discard?: () => Promise<void>;
 };
+type InboundImage = StagedImage | { unsupported: IMUnsupportedEntry };
 
 type MessageHandler = (event: IMMessageEvent) => void;
 type StatusHandler = (status: IMStatus) => void;
@@ -113,6 +114,7 @@ function nativeMediaMime(fileName: string, kind: "image" | "av", fallback: strin
 
 export class WecomIM extends BaseIM implements TextChannelIM {
   private readonly messageHandlers = new Set<MessageHandler>();
+  private readonly inboundFileSendScopes = new WeakMap<IMMessageEvent, () => boolean>();
   private readonly statusHandlers = new Set<StatusHandler>();
   private readonly textInterceptors = new Set<TextInterceptor>();
   private readonly pendingFrames = new Map<string, PendingFrame[]>();
@@ -176,6 +178,10 @@ export class WecomIM extends BaseIM implements TextChannelIM {
   /** TOFU 认定的主人(首个私聊发言人); 还没人私聊过时为空串。 */
   getOwnerUserId(): string {
     return this.ownerUserId;
+  }
+
+  getInboundFileSendScope(event: IMMessageEvent): (() => boolean) | undefined {
+    return this.inboundFileSendScopes.get(event);
   }
 
   /**
@@ -332,18 +338,31 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     userId: string,
     absPath: string,
     displayName?: string,
-    opts?: { threadTs?: string; usePendingFrame?: boolean },
+    opts?: {
+      threadTs?: string;
+      usePendingFrame?: boolean;
+      canSend?: () => boolean;
+      pdf?: { roots: readonly string[]; canonicalPath: string };
+    },
   ): Promise<SendFileResult> {
     let uploaded = false;
     try {
       const client = this.requireConnectedClient();
-      const local = await readWecomOutboundFile(absPath, displayName);
+      const generation = this.generation;
+      const assertCanSend = () => {
+        if (!client.isConnected || !this.isCurrent(client, generation) || opts?.canSend?.() === false)
+          throw new Error("WECOM_FILE_SCOPE_EXPIRED");
+      };
+      assertCanSend();
+      const lane = decodeWecomLane(userId);
+      const local = await readWecomOutboundFile(absPath, displayName, opts?.pdf);
+      assertCanSend();
       const result = await client.uploadMedia(local.buffer, {
         type: local.mediaType,
         filename: local.filename,
       });
       uploaded = true;
-      const lane = decodeWecomLane(userId);
+      assertCanSend();
       const frame =
         opts?.usePendingFrame === false ? null : this.claimNewestFrame(userId);
       if (frame) {
@@ -357,6 +376,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
           );
         }
       }
+      assertCanSend();
       await client.sendMediaMessage(
         lane.targetId,
         local.mediaType,
@@ -364,10 +384,12 @@ export class WecomIM extends BaseIM implements TextChannelIM {
       );
       return { ok: true, messageId: randomUUID() };
     } catch (error) {
-      const code = errorCode(error);
+      const code = errorCode(error) || (error instanceof Error ? error.message : "");
       if (code === "ENOENT" || code === "WECOM_FILE_NOT_FOUND") {
         return { ok: false, reason: "NOT_FOUND" };
       }
+      if (code === "WECOM_FILE_SCOPE_EXPIRED") return { ok: false, reason: "SCOPE_EXPIRED" };
+      if (code === "WECOM_FILE_INVALID_PDF") return { ok: false, reason: "INVALID_PDF" };
       if (code === "WECOM_FILE_EMPTY") return { ok: false, reason: "EMPTY" };
       if (code === "WECOM_FILE_TOO_LARGE")
         return { ok: false, reason: "TOO_LARGE" };
@@ -413,11 +435,12 @@ export class WecomIM extends BaseIM implements TextChannelIM {
   }
 
   async commitFinal(output: ImFinalOutput): Promise<void> {
+    if (output.isConnectionCurrent?.() === false) return;
     const text = normalizeImPdfReferences(output.text, output.allowedFileRoots?.[0]);
     const fileLinks = collectXdtFileLinks(text);
     const imageUrls = collectXdtImageUrls(text);
     const attachments: Array<{ absPath: string; displayName?: string }> = [];
-    const seenPaths = new Set<string>();
+    const seenPaths = new Set(output.handledFilePaths);
     const addAttachment = (absPath: string, displayName?: string) => {
       if (seenPaths.has(absPath)) return;
       seenPaths.add(absPath);
@@ -429,6 +452,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     let rejectedFileCount = 0;
     let unresolvedImageCount = 0;
     for (const link of fileLinks) {
+      if (seenPaths.has(link.absPath)) continue;
       const resolved = await resolveAllowedWecomOutboundFile(
         link.absPath,
         output.allowedFileRoots ?? [],
@@ -451,10 +475,8 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     }
     for (const absPath of output.mediaAbsPaths ?? []) addAttachment(absPath);
 
-    const omittedAttachmentCount = Math.max(
-      0,
-      attachments.length - MAX_TERMINAL_ATTACHMENTS,
-    );
+    const remainingAttachmentSlots = Math.max(0, MAX_TERMINAL_ATTACHMENTS - (output.handledFilePaths?.length ?? 0));
+    const omittedAttachmentCount = Math.max(0, attachments.length - remainingAttachmentSlots);
     const attachmentNotice = omittedAttachmentCount
       ? `⚠️ 另有 ${omittedAttachmentCount} 个附件未发送（企业微信单次最多发送 ${MAX_TERMINAL_ATTACHMENTS} 个）。`
       : "";
@@ -475,14 +497,15 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     const chunks = chunkWecomMarkdown(
       visibleText || (attachments.length > 0 ? "📎 附件如下" : ""),
     );
-    await this.sendFinalChunks(output.userId, chunks);
+    if (output.isConnectionCurrent?.() === false) return;
+    await this.sendFinalChunks(output.userId, chunks, output.isConnectionCurrent);
     let failedAttachmentCount = 0;
-    for (const attachment of attachments.slice(0, MAX_TERMINAL_ATTACHMENTS)) {
+    for (const attachment of attachments.slice(0, remainingAttachmentSlots)) {
       const result = await this.sendFile(
         output.userId,
         attachment.absPath,
         attachment.displayName,
-        { usePendingFrame: false },
+        { usePendingFrame: false, canSend: output.isConnectionCurrent },
       );
       if (!result.ok) {
         failedAttachmentCount += 1;
@@ -491,7 +514,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
         });
       }
     }
-    if (failedAttachmentCount > 0) {
+    if (failedAttachmentCount > 0 && output.isConnectionCurrent?.() !== false) {
       try {
         await this.sendChunks(
           output.userId,
@@ -637,14 +660,14 @@ export class WecomIM extends BaseIM implements TextChannelIM {
         0,
         image,
       );
-      return staged
+      return "attachment" in staged
         ? {
             text: "",
             attachments: [staged.attachment],
             unsupported: [],
             discard: staged.discard,
           }
-        : unsupportedPayload("image:download-failed", "图片下载失败");
+        : { text: "", attachments: [], unsupported: [staged.unsupported] };
     });
   }
 
@@ -659,7 +682,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
       const unsupported: IMUnsupportedEntry[] = [];
       const discards: Array<() => Promise<void>> = [];
       for (const [index, item] of (
-        frame.body?.mixed.msg_item ?? []
+        frame.body?.mixed?.msg_item ?? []
       ).entries()) {
         if (item.msgtype === "text") {
           if (item.text?.content) text.push(item.text.content);
@@ -673,15 +696,12 @@ export class WecomIM extends BaseIM implements TextChannelIM {
             index,
             item.image,
           );
-          if (staged) {
+          if ("attachment" in staged) {
             attachments.push(staged.attachment);
             if (staged.discard) discards.push(staged.discard);
+          } else {
+            unsupported.push(staged.unsupported);
           }
-          else
-            unsupported.push({
-              type: "image:download-failed",
-              label: "图片下载失败",
-            });
         }
       }
       return {
@@ -726,8 +746,13 @@ export class WecomIM extends BaseIM implements TextChannelIM {
         }
         // 去处只由共用判据决定: 以文件消息发来的图片/音视频同样只进媒体总仓, 总仓
         // 不可用或拒收格式时标不支持, 不回落文件暂存(媒体统一由 cindy-media 记账与回收)。
-        const originalName = safeWecomFilename(downloaded.filename);
-        const classified = classifyInboundAttachment(mimeTypeForFilename(originalName), originalName);
+        const declaredName = safeWecomFilename(downloaded.filename);
+        // 企微有时将原图作为文件发送，不带 Content-Disposition 或文件扩展名。
+        const imageMime = this.host.media?.sniffImageMime?.(downloaded.buffer);
+        const classified = classifyInboundAttachment(imageMime ?? mimeTypeForFilename(declaredName), declaredName);
+        const originalName = imageMime
+          ? safeWecomFilename(downloaded.filename, extensionForMime(imageMime))
+          : declaredName;
         if (classified.kind !== "file") {
           // 与文件暂存同一入站上限(stageWecomDownload 的 MAX_MEDIA_BYTES), 媒体分支不得绕过。
           if (downloaded.buffer.length > MAX_MEDIA_BYTES) {
@@ -749,8 +774,12 @@ export class WecomIM extends BaseIM implements TextChannelIM {
               buffer: downloaded.buffer,
               mimeType: classified.mimeType,
             });
-          } catch {
-            return unsupportedPayload("file:unsupported-media", `媒体格式暂不支持：${originalName}`);
+          } catch (error) {
+            if (error instanceof UnsupportedInboundMediaError) {
+              return unsupportedPayload("file:unsupported-media", `媒体格式暂不支持：${originalName}`);
+            }
+            this.log.warn("failed to cache inbound media file", { code: errorCode(error), kind: classified.kind });
+            return unsupportedPayload("file:cache-failed", "无法保存媒体文件");
           }
           if (!this.isCurrent(client, generation)) {
             await this.discardStagedMedia(stored.discard);
@@ -861,7 +890,13 @@ export class WecomIM extends BaseIM implements TextChannelIM {
       return;
 
     const isOwner = await this.acceptOwner(body);
-    if (!isOwner || !this.isCurrent(client, generation)) return;
+    if (!isOwner) {
+      if (["image", "mixed", "file"].includes(body.msgtype)) {
+        this.log.debug("ignored unauthorized inbound media", { type: body.msgtype, group: body.chattype === "group" });
+      }
+      return;
+    }
+    if (!this.isCurrent(client, generation)) return;
     const lane =
       body.chattype === "group" && body.chatid
         ? encodeWecomGroupLane(body.chatid)
@@ -909,6 +944,9 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     ) {
       return;
     }
+    const ownerUserId = body.from.userid;
+    this.inboundFileSendScopes.set(event, () => ownerUserId === this.ownerUserId
+      && client.isConnected && this.isCurrent(client, generation));
     for (const handler of this.messageHandlers) handler(event);
   }
 
@@ -947,12 +985,18 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     messageId: string,
     index: number,
     image: { url: string; aeskey?: string },
-  ): Promise<StagedImage | null> {
+  ): Promise<InboundImage> {
+    const media = this.host.media;
+    if (!media) return imageIssue("storage-unavailable", "当前无法保存图片");
     const token = `${messageId}:${index}`;
-    const cached = await this.host.media?.getCachedImage("wecom", token, {
+    // 缓存索引暂时不可用时仍从企微取原图。
+    const cached = await media.getCachedImage("wecom", token, {
       shouldReuse: () => this.isCurrent(client, generation),
+    }).catch((error: unknown) => {
+      this.log.warn("inbound image cache lookup failed; downloading again", { code: errorCode(error) });
+      return null;
     });
-    if (!this.isCurrent(client, generation)) return null;
+    if (!this.isCurrent(client, generation)) return imageIssue("stale", "图片下载已取消");
     if (cached) {
       return {
         attachment: {
@@ -967,15 +1011,21 @@ export class WecomIM extends BaseIM implements TextChannelIM {
         },
       };
     }
-    // 图片只进 cindy-media 总仓; host 未提供时不下载, 不写 legacy 目录。
-    if (!this.host.media) return null;
+    let downloaded: Awaited<ReturnType<WSClient["downloadFile"]>>;
     try {
-      const downloaded = await client.downloadFile(image.url, image.aeskey);
-      if (!this.isCurrent(client, generation)) return null;
-      const filename = safeWecomFilename(downloaded.filename, ".jpg");
-      // 原生图片消息: 文件名无可识别扩展名(如 "image")时按消息类型取默认 MIME。
-      const mimeType = nativeMediaMime(filename, "image", "image/jpeg");
-      const stored = await this.host.media.cacheImage({
+      downloaded = await client.downloadFile(image.url, image.aeskey);
+    } catch (error) {
+      this.log.warn("failed to download inbound image", { code: errorCode(error) });
+      return imageIssue("download-failed", "图片下载失败");
+    }
+    if (!this.isCurrent(client, generation)) return imageIssue("stale", "图片下载已取消");
+    if (downloaded.buffer.length === 0) return imageIssue("empty", "图片内容为空");
+    if (downloaded.buffer.length > MAX_MEDIA_BYTES) return imageIssue("oversize", "图片超过大小上限");
+    try {
+      const detected = media.sniffImageMime?.(downloaded.buffer);
+      const filename = safeWecomFilename(downloaded.filename, detected ? extensionForMime(detected) : ".jpg");
+      const mimeType = detected ?? nativeMediaMime(filename, "image", "image/jpeg");
+      const stored = await media.cacheImage({
         integration: "wecom",
         token,
         buffer: downloaded.buffer,
@@ -984,7 +1034,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
       });
       if (!this.isCurrent(client, generation)) {
         await this.discardStagedMedia(stored.discard);
-        return null;
+        return imageIssue("stale", "图片下载已取消");
       }
       return {
         attachment: {
@@ -997,8 +1047,12 @@ export class WecomIM extends BaseIM implements TextChannelIM {
         discard: stored.discard,
       };
     } catch (error) {
-      this.log.warn("failed to stage inbound image", safeError(error));
-      return null;
+      if (error instanceof UnsupportedInboundMediaError) {
+        this.log.warn("unsupported inbound image format");
+        return imageIssue("unsupported-format", "图片格式暂不支持");
+      }
+      this.log.warn("failed to cache inbound image", { code: errorCode(error) });
+      return imageIssue("cache-failed", "无法保存图片");
     }
   }
 
@@ -1041,6 +1095,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
   private async sendFinalChunks(
     userId: string,
     chunks: string[],
+    canSend?: () => boolean,
   ): Promise<{ messageId: string }> {
     const client = this.requireConnectedClient();
     const generation = this.generation;
@@ -1052,15 +1107,17 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     // A suspended app may miss the timer. Try the original stream first,
     // even for a late result, and fall back only if the finish cannot be confirmed.
     const closedAtDeadline = await response?.timeoutFinish;
+    if (canSend?.() === false) return { messageId };
     if (response?.passiveStarted && !closedAtDeadline) {
       const firstChunk = chunks[0] ?? " ";
       const finished = await this.finishPassiveStream(client, generation, response, firstChunk)
-        || await this.finishPassiveStream(client, generation, response, firstChunk);
+        || (canSend?.() !== false && await this.finishPassiveStream(client, generation, response, firstChunk));
       if (finished) start = 1;
     }
 
     if (!this.isCurrent(client, generation) || !client.isConnected) throw new Error("WECOM_NOT_CONNECTED");
     for (let index = start; index < chunks.length; index += 1) {
+      if (canSend?.() === false) break;
       await client.sendMessage(lane.targetId, {
         msgtype: "markdown",
         markdown: { content: chunks[index]! },
@@ -1282,6 +1339,10 @@ function combineDiscards(
     );
     if (failed) throw failed.reason;
   };
+}
+
+function imageIssue(code: string, label: string): { unsupported: IMUnsupportedEntry } {
+  return { unsupported: { type: `image:${code}`, label } };
 }
 
 function extensionForMime(mimeType: string): string {

@@ -15,6 +15,17 @@
 
 import { installResponseGuard } from './response-guard.js';
 import { collectRecoverableBody } from './oversized-attachments.js';
+import {
+  countInlineRequestImages,
+  DEFAULT_REQUEST_SIZE_TRIGGER,
+  hasRequestMediaMarkers,
+  mergeRequestSizeBudgets,
+  requestSizeBudgetAfterRejection,
+  requestSizeModelFamily,
+  type RequestSizeBudget,
+  type WireFormat,
+} from './request-size-control.js';
+import { classifyRequestSizeError, type RequestSizeError } from './request-size-errors.js';
 import { createHash } from 'node:crypto';
 import { createServer, request as httpRequest, type ClientRequest, type IncomingMessage, type RequestOptions, type Server, type ServerResponse } from 'node:http';
 import { request as httpsRequest } from 'node:https';
@@ -565,6 +576,27 @@ function guardForwardLifecycleObserver(
   };
 }
 
+function requestImageFormat(url: string): WireFormat | undefined {
+  const path = url.split('?', 1)[0];
+  if (/\/responses(?:\/compact)?$/.test(path)) return 'responses';
+  if (path.endsWith('/messages')) return 'anthropic';
+  if (path.endsWith('/chat/completions')) return 'chat';
+  return undefined;
+}
+
+function rememberImageBudget(
+  budgets: Map<string, RequestSizeBudget>, key: string, budget: RequestSizeBudget,
+): void {
+  const merged = mergeRequestSizeBudgets(budgets.get(key), budget);
+  budgets.delete(key);
+  budgets.set(key, merged);
+  if (budgets.size > 256) budgets.delete(budgets.keys().next().value!);
+}
+
+type RecoverImageRequest = (
+  body: Buffer, error: RequestSizeError, signal: AbortSignal,
+) => Promise<{ body: Buffer; onSuccess?: () => void } | null>;
+
 /**
  * 执行路由决策命中的本地 handler(见 types.LocalRequestHandler 契约)。
  *
@@ -812,15 +844,18 @@ function flattenResponseHeaders(raw: IncomingMessage['headers']): Record<string,
   return out;
 }
 
+function modelFromParsedBody(parsed: unknown): string {
+  if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+    const model = (parsed as Record<string, unknown>).model;
+    if (typeof model === 'string') return model;
+  }
+  return '';
+}
+
 function extractBodyModel(body: Buffer): string {
   try {
-    const parsed: unknown = JSON.parse(body.toString('utf8'));
-    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-      const model = (parsed as Record<string, unknown>).model;
-      if (typeof model === 'string') return model;
-    }
-  } catch { /* not JSON */ }
-  return '';
+    return modelFromParsedBody(JSON.parse(body.toString('utf8')));
+  } catch { return ''; }
 }
 
 /**
@@ -960,6 +995,7 @@ function forward(
   // Optional request-local operational observer. It never receives raw request/response data.
   forwardLifecycle?: ForwardLifecycleObserver | null,
   recoverUpstreamOversized?: (body: Buffer, signal: AbortSignal) => Promise<Buffer>,
+  recoverImageRequest?: RecoverImageRequest,
 ): void {
   // Diagnostics are a strict side channel: callback failures must never change forwarding.
   const notifyForwardLifecycle = (notify: () => void): void => {
@@ -1155,13 +1191,21 @@ function forward(
       ? recoveryRules.filter((r) => r.enabled() && (canRetry || r.unrecoverableCode))
       : [];
     const recover413 = status === 413 && canRetry && recoverUpstreamOversized;
-    if (activeRules.length > 0 || recover413) {
+    const canRecoverImage = canRetry && recoverImageRequest && (status === 400 || status === 413 || status === 422);
+    if (activeRules.length > 0 || recover413 || canRecoverImage) {
       const chunks: Buffer[] = [];
+      const earlyImage413 = status === 413 && canRecoverImage;
+      let bufferedBytes = 0;
+      let earlyResponseTimer: NodeJS.Timeout | undefined;
       const failBufferedResponse = (
         reason: 'error' | 'aborted' | 'close',
         rawError?: unknown,
       ): void => {
         if (upstreamResponseTerminal !== null) return;
+        if (earlyImage413) {
+          void finishBufferedResponse(false);
+          return;
+        }
         upstreamResponseTerminal = reason;
         if (clientAborted || clientRes.destroyed) return;
         const err = rawError instanceof Error
@@ -1191,11 +1235,14 @@ function forward(
 
       upstreamRes.on('data', (chunk: Buffer) => {
         if (upstreamResponseTerminal !== null) return;
-        chunks.push(chunk);
+        bufferedBytes += chunk.length;
+        if (!earlyImage413 || bufferedBytes <= ERROR_RESPONSE_DUMP_MAX_BYTES) chunks.push(chunk);
       });
-      upstreamRes.on('end', async () => {
+      const finishBufferedResponse = async (complete: boolean): Promise<void> => {
         if (upstreamResponseTerminal !== null) return;
         upstreamResponseTerminal = 'end';
+        if (earlyResponseTimer) clearTimeout(earlyResponseTimer);
+        if (!complete) upstreamReq.destroy();
         if (clientAborted || clientRes.destroyed || upstreamFailureHandled) return;
         const errBody = Buffer.concat(chunks);
         // 先按 content-encoding 解压一次 —— 规则 matches / errorType / body dump 都吃解压后的字节。
@@ -1203,17 +1250,28 @@ function forward(
         // (回客户端仍是原始 errBody + content-encoding 头透传, 客户端自己解压, 见下方 clientRes.end)
         const decodedErrBody = decodeBodyForLog(errBody, String(upstreamRes.headers['content-encoding'] ?? ''));
         const decodedText = decodedErrBody.toString('utf8');
-        if (recover413) {
+        const classified = canRecoverImage ? classifyRequestSizeError(decodedText) : undefined;
+        const sizeError = status === 413 && (!classified || classified.kind === 'other')
+          ? { kind: 'request-too-large' } as const : classified;
+        const recoverableImageError = sizeError && (sizeError.kind === 'request-too-large' || sizeError.kind === 'image-count'
+          || sizeError.kind === 'single-image-too-large') ? sizeError : undefined;
+        if (recover413 || (canRecoverImage && recoverableImageError)) {
           const recoveryAbort = new AbortController();
           const abortRecovery = (): void => recoveryAbort.abort();
           clientRes.once('close', abortRecovery);
           let recovered: Buffer | undefined;
+          let onSuccess: (() => void) | undefined;
           try {
-            recovered = await recover413(body, recoveryAbort.signal);
+            if (canRecoverImage && recoverableImageError) {
+              const correction = await recoverImageRequest(body, recoverableImageError, recoveryAbort.signal);
+              recovered = correction?.body;
+              onSuccess = correction?.onSuccess;
+            }
+            if (!recovered && recover413) recovered = await recover413(body, recoveryAbort.signal);
           } catch {
             // Storage failure, unsupported content and cancellation must never
             // replace the original 413 with an unrelated recovery error.
-            logger.info?.('upstream 413 attachment recovery unavailable', { reqId });
+            logger.info?.('upstream image request recovery unavailable', { reqId, status });
           } finally {
             clientRes.off('close', abortRecovery);
           }
@@ -1226,19 +1284,34 @@ function forward(
             }
             if (clientRes.destroyed || clientRes.writableEnded) return;
             if (recovered) {
-              logger.info?.('upstream 413 attachment recovery retry', {
-                reqId, originalBytes: body.length, recoveredBytes: recovered.length,
+              logger.info?.('upstream image request recovery retry', {
+                reqId, status, originalBytes: body.length, recoveredBytes: recovered.length,
               });
+              const retryLifecycle: ForwardLifecycleObserver | null | undefined = onSuccess ? {
+                ...forwardLifecycle,
+                onComplete: retryStatus => {
+                  if (retryStatus >= 200 && retryStatus < 300) onSuccess();
+                  forwardLifecycle?.onComplete?.(retryStatus);
+                },
+              } : forwardLifecycle;
               forward(
                 target, method, path, headers, recovered, clientRes, logger,
                 recoveryRules, reqId, false, overrideTarget, headerOverride,
                 headerDelete, responseObserver, transformResponse, clientModel,
                 outboundProxy, pathOverride, responseToolUseIds, threadMintedIdCache,
-                requestDeclaredStream, beforeRetry, forwardLifecycle,
+                requestDeclaredStream, beforeRetry, retryLifecycle,
               );
               return;
             }
           }
+        }
+        if (earlyImage413 && (!complete || errBody.length !== bufferedBytes)) {
+          if (!clientRes.headersSent) {
+            clientRes.writeHead(413, { 'content-type': 'application/json; charset=utf-8' });
+            clientRes.end(JSON.stringify({ error: { type: 'request_too_large', message: 'Upstream rejected this request as too large.' } }));
+          }
+          if (forwardLifecycle?.onComplete) notifyForwardLifecycle(() => forwardLifecycle.onComplete?.(status));
+          return;
         }
         // 取第一条 match 命中且 strip 出东西的规则;命中错误文案但没东西可删 → 试下一条。
         for (const [matchedIndex, rule] of activeRules.entries()) {
@@ -1408,7 +1481,14 @@ function forward(
           clientRes.writeHead(status, upstreamRes.statusMessage, respHeaders);
         }
         clientRes.end(errBody);
-      });
+      };
+      upstreamRes.on('end', () => void finishBufferedResponse(true));
+      // Some gateways send a final 413 status and leave the response body open.
+      // Give normal error bodies a short chance to arrive, then retry the final status.
+      if (earlyImage413) {
+        earlyResponseTimer = setTimeout(() => void finishBufferedResponse(false), 25);
+        earlyResponseTimer.unref();
+      }
       upstreamRes.on('error', (err) => failBufferedResponse('error', err));
       // IncomingMessage 在连接被对端提前掐断时可能只发 `aborted`,不一定随后发
       // `error`;两条事件都接入同一个幂等收口。
@@ -2195,6 +2275,7 @@ export async function createAnthropicCompatProxy(opts: ProxyOptions): Promise<Pr
   // 重复也无所谓,只用于读日志的人眼对齐。
   let reqIdSeq = 0;
 
+  const learnedImageBudgets = new Map<string, RequestSizeBudget>();
   const server: Server = createServer(async (req, res) => {
     inflight++;
     const reqId = ++reqIdSeq;
@@ -2558,6 +2639,48 @@ export async function createAnthropicCompatProxy(opts: ProxyOptions): Promise<Pr
     const originalRawBodyBytes = rawBody.length;
     let bodyForTransforms = rawBody;
     let parsedForTransforms: unknown = undefined;
+    const imageBudgetFormat = requestImageFormat(url);
+    const imageBudgetScope = recoverOversized?.imageBudgetScope;
+    const controlImages = recoverOversized?.controlImages;
+    const imageModel = rawParsed === undefined ? extractBodyModel(rawBody) : modelFromParsedBody(rawParsed);
+    const modelFamily = requestSizeModelFamily(imageModel);
+    const imageBudget = imageBudgetFormat && imageBudgetScope && controlImages
+      && !requestGuard && process.env.OLUME_REQUEST_SIZE_CONTROL_DISABLE !== '1' ? {
+        format: imageBudgetFormat,
+        control: controlImages,
+        key: JSON.stringify([imageBudgetScope, transformCtx.upstreamBase, route.pathOverride ?? url, imageModel, imageBudgetFormat]),
+      } : undefined;
+    const learnedImageBudget = imageBudget ? learnedImageBudgets.get(imageBudget.key) : undefined;
+    const couldExceedImageBudget = rawBody.length > (learnedImageBudget?.triggerBytes ?? DEFAULT_REQUEST_SIZE_TRIGGER)
+      || modelFamily !== 'other' || learnedImageBudget?.triggerImages !== undefined
+      || learnedImageBudget?.singleImageMaxBytes !== undefined;
+    if (imageBudget && couldExceedImageBudget && hasRequestMediaMarkers(rawBody)) {
+      const budgetAbort = new AbortController();
+      const abort = (): void => budgetAbort.abort();
+      res.once('close', abort);
+      try {
+        const result = await imageBudget.control(rawBody, imageBudget.format, {
+          ...learnedImageBudget,
+          modelFamily,
+          signal: budgetAbort.signal,
+          parsedBody: rawParsed,
+        });
+        if (result?.changed) {
+          rawBody = result.body;
+          rawParsed = result.parsedBody;
+          bodyForTransforms = rawBody;
+          parsedForTransforms = rawParsed;
+          logger.info?.('image request budget applied', {
+            reqId, originalBytes: result.originalBytes, bytes: result.bytes, removedImages: result.removedImages,
+          });
+        }
+      } catch {
+        logger.info?.('image request budget unavailable', { reqId });
+      } finally {
+        res.off('close', abort);
+      }
+      if (res.destroyed || res.writableEnded) return;
+    }
     if (rawBody.length > maxBodyBytes && oversizedRequestCompactor) {
       const compactStartedAt = Date.now();
       let oversizedParsed: unknown = rawParsed;
@@ -2737,6 +2860,22 @@ export async function createAnthropicCompatProxy(opts: ProxyOptions): Promise<Pr
     }
 
     const forwardLifecycle = guardForwardLifecycleObserver(decision?.forwardLifecycle);
+    const outboundImageFormat = requestImageFormat(route.pathOverride ?? url);
+    const recoverImageRequest: RecoverImageRequest | undefined =
+      imageBudget && outboundImageFormat && hasRequestMediaMarkers(outBody) ? async (body, error, signal) => {
+        const budget = requestSizeBudgetAfterRejection(
+          learnedImageBudgets.get(imageBudget.key), error,
+          { bytes: body.length, images: countInlineRequestImages(body, outboundImageFormat) }, modelFamily,
+        );
+        const correction = await imageBudget.control(body, outboundImageFormat, {
+          ...budget, signal, modelFamily, reason: `retry:${error.kind}`,
+        });
+        if (!correction?.changed || correction.body.length >= body.length) return null;
+        return {
+          body: correction.body,
+          onSuccess: () => rememberImageBudget(learnedImageBudgets, imageBudget.key, budget),
+        };
+      } : undefined;
 
     forward(
       route.target,
@@ -2754,7 +2893,7 @@ export async function createAnthropicCompatProxy(opts: ProxyOptions): Promise<Pr
       route.headerDelete,
       opts.responseObserver,
       opts.transformResponse,
-      extractBodyModel(rawBody),
+      imageModel,
       outbound,
       route.pathOverride,
       responseToolUseIds,
@@ -2770,6 +2909,7 @@ export async function createAnthropicCompatProxy(opts: ProxyOptions): Promise<Pr
             signal,
           )
         : undefined,
+      recoverImageRequest,
     );
   });
 

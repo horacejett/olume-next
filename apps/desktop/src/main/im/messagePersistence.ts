@@ -73,12 +73,19 @@ export async function persistUserMessage(args: {
       }
       return { clientId };
     }
-    await createMessage(sessionId, {
+    const message = {
       clientId,
-      role: 'user',
+      role: 'user' as const,
       content,
       ...(args.source ? { agentMeta: { imSource: args.source } } : {}),
-    });
+    };
+    if (attachments.some((attachment) => attachment.kind === 'image' && attachment.url?.startsWith('cindy-media://'))) {
+      await enqueueDurableWrite('im-inbound-image', (ownerScope) =>
+        createMessage(sessionId, message, { awaitMediaRefs: true, broadcastOwnerScope: ownerScope }),
+      );
+    } else {
+      await createMessage(sessionId, message);
+    }
     return { clientId };
   } catch (err) {
     // The queue cancels old-owner work at an account boundary. Unlike an

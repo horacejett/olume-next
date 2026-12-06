@@ -1,10 +1,11 @@
 import { app } from 'electron';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, constants } from 'node:fs';
-import { copyFile, lstat, mkdir, open, realpath, rm } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, open, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { and, eq } from 'drizzle-orm';
-import { recoverInlineAttachments, type OversizedRequestRecovery } from '@cindy/anthropic-compat-proxy';
+import { controlRequestSize, recoverInlineAttachments, type AttachmentKeeper, type OversizedRequestRecovery } from '@cindy/anthropic-compat-proxy';
 import { getCurrentDbClientSnapshot } from '../localDb/client/current.js';
 import { sessions, mediaRefs } from '../localDb/schema.js';
 import { captureMediaRefCompensationScope, withMediaRefCompensation } from '../cindy-media/refCompensationJournal.js';
@@ -29,7 +30,7 @@ async function serializeRecovery<T>(key: string, run: () => Promise<T>): Promise
   finally { if (recoveryLocks.get(key) === current) recoveryLocks.delete(key); }
 }
 
-/** All three local harnesses share this overflow-only recovery and storage lifecycle. */
+/** Share the owner-bound storage lifecycle across overflow and image-budget recovery. */
 export function createAttachmentRecovery(
   resolveSession: (headers: Record<string, string>) => string | null | undefined,
 ): OversizedRequestRecovery {
@@ -47,7 +48,9 @@ export function createAttachmentRecovery(
         throw new Error('Attachment recovery owner changed');
       }
     };
-    return (body, targetBytes) => serializeRecovery(`${scope.ownerStorageKey}/${sessionId}`, async () => {
+    const recoveryKey = `${scope.ownerStorageKey}/${sessionId}`;
+    const recoverWithKeeper = async <T>(signal: AbortSignal, run: (keeper: AttachmentKeeper) => Promise<T>) => {
+      signal.throwIfAborted();
       assertCurrent();
       const session = await db.select({ status: sessions.status, remoteHostId: sessions.remoteHostId })
         .from(sessions).where(eq(sessions.id, sessionId)).get();
@@ -55,8 +58,8 @@ export function createAttachmentRecovery(
       // A Desktop path must never be presented as a path on an SSH host.
       if (!session || session.status === 'deleted' || session.remoteHostId) return null;
       const staged = new Map<string, { source: string; file: string; hash: string; mimeType: string | null; refId?: string }>();
-      return recoverInlineAttachments(body, targetBytes, { prepare: async attachment => {
-        body.signal.throwIfAborted();
+      const prepare: AttachmentKeeper['prepare'] = async (attachment) => {
+        signal.throwIfAborted();
         assertCurrent();
         const probe = Buffer.alloc(64 * 1024);
         const handle = await open(attachment.filePath, 'r');
@@ -66,7 +69,7 @@ export function createAttachmentRecovery(
         assertCurrent();
         const mimeType = sniffMediaMime(probe.subarray(0, bytesRead), attachment.mimeType);
         const hash = await hashFile(attachment.filePath);
-        body.signal.throwIfAborted();
+        signal.throwIfAborted();
         assertCurrent();
         const ext = mimeType ? extForMime(mimeType)! : probe.subarray(0, 5).toString() === '%PDF-' ? '.pdf' : '.bin';
         const file = mimeType
@@ -79,11 +82,12 @@ export function createAttachmentRecovery(
           staged.set(file, { source: attachment.filePath, file, hash, mimeType, refId: mimeType && !existing ? randomUUID() : undefined });
         }
         return file;
-      }, commit: async () => {
+      };
+      const commit: AttachmentKeeper['commit'] = async () => {
         const createdFiles: string[] = [];
         const persist = async () => {
           for (const item of staged.values()) {
-            body.signal.throwIfAborted();
+            signal.throwIfAborted();
             assertCurrent();
             if (item.mimeType) {
               const media = await ingestMedia({ filePath: item.source, mimeType: item.mimeType, isCache: false,
@@ -111,7 +115,7 @@ export function createAttachmentRecovery(
                 throw new Error('Recovered attachment verification failed');
               }
             }
-            body.signal.throwIfAborted();
+            signal.throwIfAborted();
             assertCurrent();
           }
         };
@@ -120,7 +124,7 @@ export function createAttachmentRecovery(
           if (refIds.length) {
             await withMediaRefCompensation({ scope: { ...scope, assertStillValid: () => {
               assertCurrent();
-              body.signal.throwIfAborted();
+              signal.throwIfAborted();
             } }, refIds, perform: persist,
               compensate: id => removeRefById(id, db) });
           } else await persist();
@@ -129,8 +133,33 @@ export function createAttachmentRecovery(
           await Promise.all(createdFiles.map(file => rm(file, { force: true })));
           throw error;
         }
-      }
+      };
+      return run({ prepare, commit });
+    };
+    const withKeeper = <T>(signal: AbortSignal, run: (keeper: AttachmentKeeper) => Promise<T>) =>
+      serializeRecovery(recoveryKey, () => recoverWithKeeper(signal, run));
+    const recover: NonNullable<ReturnType<OversizedRequestRecovery>> = (body, targetBytes) =>
+      withKeeper(body.signal, keeper => recoverInlineAttachments(body, targetBytes, keeper));
+    recover.imageBudgetScope = recoveryKey;
+    recover.controlImages = (body, format, policy) => {
+      const signal = policy.signal ?? new AbortController().signal;
+      return withKeeper(signal, async keeper => {
+        let scratch: string | undefined;
+        try {
+          const result = await controlRequestSize(body, format, policy, async (bytes, mimeType, occurrence) => {
+            signal.throwIfAborted();
+            scratch ??= await mkdtemp(path.join(tmpdir(), 'olume-image-budget-'));
+            const filePath = path.join(scratch, String(occurrence));
+            await writeFile(filePath, bytes, { flag: 'wx', mode: 0o600, signal });
+            return keeper.prepare({ filePath, mimeType });
+          });
+          if (result && scratch) await keeper.commit();
+          return result;
+        } finally {
+          if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
+        }
       });
-    });
+    };
+    return recover;
   };
 }

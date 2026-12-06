@@ -11,6 +11,7 @@ import {
   WECOM_PERSONAL_GROUP_WINDOW,
 } from '../shared/channelGroupWindow';
 import { buildImReplyContextBlock } from '../shared/replyContext';
+import { imChannelNoteDirectSourceFromEvent } from '../shared/channelNote';
 import { createLogger } from '../../logger';
 import { ownerScopedImUserDataPath } from '../ownerScopedStorage';
 import { ui } from './uiText';
@@ -59,7 +60,8 @@ export function buildWecomAdapter(
   config: ImOrchestratorConfig,
   options: WecomAdapterOptions = {},
 ): ImChannelAdapter {
-  void options;
+  const pdfScopeFor = (event: IMMessageEvent) =>
+    event.protectedContent === true ? undefined : wecomIm.getInboundFileSendScope(event);
   // 群 lane → 入站 contextId(窗口 provider 用); 出站终稿按同一身份入窗, 没见过入站的
   // lane(后台轮次转播)回落到已连接的 bot id。
   const laneBotIds = new Map<string, string>();
@@ -78,6 +80,7 @@ export function buildWecomAdapter(
       beginReply: (userId) => wecomIm.beginReply(userId),
       commitFinal: async (output) => {
         await wecomIm.commitFinal(output);
+        if (output.isConnectionCurrent?.() === false) return;
         // 群消息本地窗口(与 Telegram 同一张表): 机器人自己发出的终稿也入窗, 下次群里
         // @ 时作为背景; 报错文案不入窗。入窗失败只告警, 不影响已发出的回复。
         const chatId = groupChatIdOf(output.userId);
@@ -119,6 +122,30 @@ export function buildWecomAdapter(
       source: 'wecom',
       wecomConversationId: userId,
     }),
+    channelNoteSourceFor: (event) => {
+      const chatId = groupChatIdOf(event.senderId);
+      const source = chatId
+        ? { chatKind: 'group' as const, chatId, ...(event.speaker?.id ? { senderId: event.speaker.id } : {}) }
+        : imChannelNoteDirectSourceFromEvent(event);
+      return pdfScopeFor(event)?.()
+        ? { ...source, toolsHint: '用户要求在当前企业微信会话发送 PDF 时，调用助手的 send_wecom_pdf 工具，传入任务工作区中的 PDF 路径。' }
+        : source;
+    },
+    channelToolScopeFor: (event) => {
+      const isConnectionCurrent = pdfScopeFor(event);
+      if (!isConnectionCurrent?.()) return undefined;
+      const chatId = groupChatIdOf(event.senderId);
+      return {
+        channel: 'wecom',
+        companion: Boolean(options.companionBotId),
+        botId: event.contextId,
+        laneUserId: event.senderId,
+        chatId: chatId ?? event.chatId,
+        chatKind: chatId ? 'group' : 'direct',
+        requesterIsOwner: true,
+        pdfDelivery: { im: wecomIm, isConnectionCurrent, roots: [], attempts: new Map() },
+      };
+    },
     // 伙伴自有连接: 企业微信传输层只放行 TOFU 主人(单聊首个发言人)的消息, 所以
     // 私聊一律是主人 → 伙伴主任务; 群(主人在群里 @)按 chat 一条专线。非主人私聊
     // 在传输层就被挡住, 这里仍按用户 id 判一次, 不靠「传输层一定挡住」。

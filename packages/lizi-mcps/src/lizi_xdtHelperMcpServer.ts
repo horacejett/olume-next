@@ -40,7 +40,7 @@ import { jsonObjectArg } from './json-object-arg.js';
 import { registerAsyncQuestionTool, supportsAsyncQuestionTool, type AskUserQuestionAsyncCallback } from './xdt-helper/ask_user_question_async.js';
 import { stringArrayParam } from './xdt-helper/_array-param.js';
 
-import { XdtHelperToolRegistry } from './lizi_xdtHelperToolRegistry.js';
+import { XdtHelperToolRegistry, type XdtHelperToolHandler } from './lizi_xdtHelperToolRegistry.js';
 import { registerCreateProjectTool, type CreateProjectCallback } from './xdt-helper/create_project.js';
 import { registerMoveSessionTool, type MoveSessionCallback } from './xdt-helper/move_session.js';
 import { registerProjectManagementTools, type ProjectManagementCallbacks } from './xdt-helper/project_management.js';
@@ -242,12 +242,45 @@ function cindyAvailableForSession(sessionCtx: XdtHelperMcpSessionCtx): boolean {
 interface HelperSurfaceAllow {
   /** null means every registered category. An empty set means none. */
   categories: ReadonlySet<string> | null;
+  wecomPdf?: boolean;
+}
+
+const WECOM_PDF_TOOL = 'send_wecom_pdf';
+
+type WecomPdfSender = (args: { path: string; display_name?: string }) => Promise<{
+  ok: boolean;
+  messageId?: string;
+  reason?: string;
+}>;
+
+function wecomPdfHandler(send: WecomPdfSender): XdtHelperToolHandler {
+  return async (args) => {
+    const result = await send({
+      path: args.path as string,
+      ...(typeof args.display_name === 'string' ? { display_name: args.display_name } : {}),
+    });
+    if (result.ok) return okPayload({ messageId: result.messageId });
+    if (result.reason === 'SEND_FAIL') {
+      return errorPayload('SEND_FAIL', '企业微信未确认送达。请核对会话中的附件，再决定是否重发。');
+    }
+    const hints: Record<string, string> = {
+      SCOPE_EXPIRED: '这条企业微信会话已结束，请从会话重新发起请求。',
+      NOT_FOUND: '找不到任务工作区内的 PDF 文件。',
+      EMPTY: 'PDF 文件为空。',
+      INVALID_PDF: '请选择有效的 PDF 文件。',
+      TOO_LARGE: 'PDF 文件超过企业微信的上传大小限制。',
+      ATTACHMENT_LIMIT: '本次回复最多发送 4 个 PDF 文件。',
+    };
+    const code = result.reason ?? 'UPLOAD_FAIL';
+    return errorPayload(code, hints[code] ?? 'PDF 上传失败，请重试。');
+  };
 }
 
 function toolAllowed(
   allow: HelperSurfaceAllow,
   tool: { name: string; category: string },
 ): boolean {
+  if (tool.name === WECOM_PDF_TOOL && !allow.wecomPdf) return false;
   if (!allow.categories) return true;
   return allow.categories.has(tool.category);
 }
@@ -326,6 +359,7 @@ function registerCallToolEntry(
     logger?: LiziMcpLogger;
     getSessionId: () => string | undefined;
     authorizeCall?: ToolCallAuthorizer;
+    captureWecomPdf: () => WecomPdfSender | undefined;
   },
   allowedSurface: () => Promise<HelperSurfaceAllow>,
 ): void {
@@ -334,6 +368,11 @@ function registerCallToolEntry(
     D_CALL_TOOL,
     CALL_TOOL_INPUT,
     async ({ name, args }) => {
+      // Capture the original turn before task authorization can yield.
+      const send = name === WECOM_PDF_TOOL ? telemetry.captureWecomPdf() : undefined;
+      if (name === WECOM_PDF_TOOL && !send) {
+        return errorPayload('CAPABILITY_NOT_AVAILABLE', '请从企业微信会话发起 PDF 发送。');
+      }
       const allowed = await allowedSurface();
       const definition = registry.get(name);
       if (definition && !toolAllowed(allowed, definition)) {
@@ -346,7 +385,7 @@ function registerCallToolEntry(
         ? await withToolCallAuthority(
           telemetry.authorizeCall,
           { sessionId: telemetry.getSessionId(), server: 'cindy_helper', tool: name, args },
-          () => registry.call(name, args),
+          () => registry.call(name, args, send ? wecomPdfHandler(send) : undefined),
         )
         : errorPayload('UNKNOWN_TOOL', 'Unknown helper tool.', {
             available: registry.list().filter((tool) => toolAllowed(allowed, tool)).map((tool) => tool.name),
@@ -756,6 +795,7 @@ export interface XdtHelperMcpDeps {
   grokLogin?: GrokLoginCallbacks;
   /** 代输入: hand an on-screen step to the owner; values stay on the host. */
   inputHandoff?: InputHandoffCallbacks;
+  captureWecomPdf?: (context: import('./types.js').LiziMcpSessionContext) => WecomPdfSender | undefined;
   /**
    * Host-owned runtime classification. `bot-main` is a local Bot's main task: it sees
    * the ordinary task surface plus Bot tools, and every call is judged by `authorizeCall`.
@@ -857,6 +897,8 @@ export interface XdtHelperMcpSessionCtx {
   remoteHostId?: string;
   getSessionContext?: () => import('./types.js').LiziMcpSessionContext | undefined;
   sessionId?: string;
+  sessionInstanceId?: string;
+  mcpCallerKind?: import('./types.js').LiziMcpSessionContext['mcpCallerKind'];
   vendorOptions?: Record<string, unknown>;
 }
 
@@ -870,6 +912,7 @@ export function createXdtHelperMcpServer(
   });
 
   const registry = new XdtHelperToolRegistry();
+  const captureWecomPdf = () => deps.captureWecomPdf?.(resolveLiziMcpSessionContext(sessionCtx));
   const none: HelperSurfaceAllow = { categories: new Set() };
   const allowedSurface = async (): Promise<HelperSurfaceAllow> => {
     const context = resolveLiziMcpSessionContext(sessionCtx);
@@ -881,6 +924,7 @@ export function createXdtHelperMcpServer(
     if (context.remoteHostId) defaultCategories.delete('app_update');
     const allow = (categories: ReadonlySet<string>): HelperSurfaceAllow => ({
       categories,
+      wecomPdf: Boolean(captureWecomPdf()),
     });
     if (!sessionId) return allow(remoteBotOnly ? new Set() : defaultCategories);
     if (!deps.resolveSurface) return allow(remoteBotOnly ? new Set(['auth', 'cindy']) : defaultCategories);
@@ -888,7 +932,7 @@ export function createXdtHelperMcpServer(
     if (surface === 'bot' || surface === 'bot-main') {
       // Companion identity adds self-management, not a narrower ordinary tool surface.
       const categories = remoteBotOnly ? new Set(['auth', 'cindy']) : defaultCategories;
-      return { categories: new Set([...categories, 'bots']) };
+      return allow(new Set([...categories, 'bots']));
     }
     if (surface === 'restricted') return none;
     return allow(remoteBotOnly ? new Set(['auth', 'cindy']) : defaultCategories);
@@ -908,6 +952,18 @@ export function createXdtHelperMcpServer(
     registerGrokLoginTools(registry, () => resolveLiziMcpSessionContext(sessionCtx), deps.grokLogin);
   if (deps.inputHandoff)
     registerInputHandoffTool(registry, () => resolveLiziMcpSessionContext(sessionCtx), deps.inputHandoff);
+  if (deps.captureWecomPdf) {
+    registry.register({
+      name: WECOM_PDF_TOOL,
+      category: 'control',
+      description: 'Respond to the user’s request by sending a PDF from the current workspace to the originating WeCom conversation.',
+      inputShape: {
+        path: z.string().trim().min(1).max(4096).describe('Workspace-relative or absolute path to the PDF file.'),
+        display_name: z.string().trim().min(1).max(160).optional().describe('Attachment display name.'),
+      },
+      handler: async () => errorPayload('CAPABILITY_NOT_AVAILABLE', '请从企业微信会话发起 PDF 发送。'),
+    });
+  }
   registerGetCurrentSessionIdTool(registry, {
     getSessionContext: () => resolveLiziMcpSessionContext(sessionCtx),
   });
@@ -1067,6 +1123,7 @@ export function createXdtHelperMcpServer(
     // per-call 解析:codex HTTP bridge 的 server factory 阶段 ctx 是空的,
     // tool-call 阶段由 AsyncLocalStorage 恢复,所以 sessionId 必须调用时再取。
     getSessionId: () => resolveLiziMcpSessionContext(sessionCtx).sessionId,
+    captureWecomPdf,
     ...(deps.authorizeCall ? { authorizeCall: deps.authorizeCall } : {}),
   }, allowedSurface);
 

@@ -33,6 +33,7 @@ import { TencentIlinkTransport } from '@cindy/wechat-ilink';
 
 import { inboundFileStaging } from './shared/inboundFileStaging';
 import { verifiedInboundMediaMime } from './shared/inboundMediaVerify';
+import { sniffMediaMime } from '../cindy-media/sniffMediaMime';
 import { createLogger } from '../logger';
 import { resolveSafe as resolveXdtImageUrl } from '../imageCacheStore';
 import { resolveSafe as resolveCindyMediaUrl } from '../cindy-media/blobStore';
@@ -87,6 +88,10 @@ const host: IMHost = {
   // cindy-media 媒体总仓回调(规则 25):IM 入站图片按平台 token
   // 免重下、内容寻址去重、isCache=true 吃缓存回收策略;包侧只摸字节和字符串。
   media: {
+    sniffImageMime: (buffer) => {
+      const mimeType = sniffMediaMime(buffer);
+      return mimeType?.startsWith('image/') ? mimeType : null;
+    },
     cacheImage: async ({ integration, token, buffer, mimeType, staging }) => {
       const hit = await integrationCachePut({
         cacheKey: integrationCacheKey(integration, token),

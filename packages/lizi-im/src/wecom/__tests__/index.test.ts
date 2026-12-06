@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
 import type { IMHost, IMMessageEvent } from "../../types.js";
+import { UnsupportedInboundMediaError } from "../../inboundKind.js";
 import { decodeWecomLane } from "../codec.js";
 import { WecomIM } from "../index.js";
 
@@ -499,6 +500,82 @@ describe("WecomIM routing and ownership", () => {
     } finally {
       await im.dispose();
       await rm(mediaDir, { recursive: true, force: true });
+    }
+  });
+
+  it("sends an explicit PDF as native media and closes the original thinking stream once", async () => {
+    const { host, secrets } = createHost();
+    secrets.set("wecom-owner-user-id", "owner");
+    const client = new FakeClient();
+    const workspace = join(tmpdir(), `olume-wecom-explicit-pdf-${randomUUID()}`);
+    const report = join(workspace, "report.pdf");
+    const im = new WecomIM(host, { clientFactory: () => client as never });
+    const inbound: IMMessageEvent[] = [];
+    im.onMessage((event) => inbound.push(event));
+
+    await mkdir(workspace);
+    try {
+      const bytes = Buffer.from("%PDF-1.7\nreport");
+      await writeFile(report, bytes);
+      const canonicalPath = await realpath(report);
+      await im.init();
+      client.emit("message.text", message({ id: "explicit-pdf", sender: "owner", text: "发送", chatId: "report-chat" }));
+      await vi.waitFor(() => expect(inbound).toHaveLength(1));
+      const userId = inbound[0]!.senderId;
+      const canSend = im.getInboundFileSendScope(inbound[0]!)!;
+      await im.beginReply(userId);
+      await expect(im.sendFile(userId, report, "报告", {
+        usePendingFrame: false, canSend, pdf: { roots: [workspace], canonicalPath },
+      })).resolves.toMatchObject({ ok: true });
+      await im.commitFinal({
+        userId,
+        text: "发送完成。\n[报告](report.pdf)",
+        terminal: "done",
+        allowedFileRoots: [workspace],
+        handledFilePaths: [canonicalPath],
+      });
+      expect(client.uploadMedia.mock.calls).toEqual([[bytes, { type: "file", filename: "报告.pdf" }]]);
+      expect(client.sendMediaMessage.mock.calls).toEqual([["report-chat", "file", "media-1"]]);
+      expect(client.replyMedia).not.toHaveBeenCalled();
+      expect(client.replyStream.mock.calls.map((call) => call[3])).toEqual([false, true]);
+    } finally {
+      await im.dispose();
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("does not deliver an uploaded PDF after the inbound owner changes", async () => {
+    const { host, secrets } = createHost();
+    secrets.set("wecom-owner-user-id", "owner");
+    const client = new FakeClient();
+    const workspace = join(tmpdir(), `olume-wecom-pdf-revoked-${randomUUID()}`);
+    const report = join(workspace, "report.pdf");
+    const im = new WecomIM(host, { clientFactory: () => client as never });
+    const inbound: IMMessageEvent[] = [];
+    const upload = deferred<{ media_id: string }>();
+    client.uploadMedia.mockReturnValueOnce(upload.promise);
+    im.onMessage((event) => inbound.push(event));
+
+    await mkdir(workspace);
+    try {
+      await writeFile(report, "%PDF-1.7\nreport");
+      const canonicalPath = await realpath(report);
+      await im.init();
+      client.emit("message.text", message({ id: "pdf-before-owner-change", sender: "owner", text: "发送" }));
+      await vi.waitFor(() => expect(inbound).toHaveLength(1));
+      const pending = im.sendFile(inbound[0]!.senderId, report, undefined, {
+        usePendingFrame: false,
+        canSend: im.getInboundFileSendScope(inbound[0]!)!,
+        pdf: { roots: [workspace], canonicalPath },
+      });
+      await vi.waitFor(() => expect(client.uploadMedia).toHaveBeenCalledTimes(1));
+      expect(im.presetOwnerUserId("new-owner")).toBe(true);
+      upload.resolve({ media_id: "media-uploaded-before-owner-change" });
+      await expect(pending).resolves.toEqual({ ok: false, reason: "SCOPE_EXPIRED" });
+      expect(client.sendMediaMessage).not.toHaveBeenCalled();
+    } finally {
+      await im.dispose();
+      await rm(workspace, { recursive: true, force: true });
     }
   });
 
@@ -1329,15 +1406,20 @@ describe("WecomIM routing and ownership", () => {
     expect(received[0]?.unsupported).toEqual([{ type: "file:oversize", label: "文件超过大小上限：big.mp4" }]);
   });
 
-  it("routes an inbound image file message to the media store as a staged image", async () => {
+  it.each(["scan.PNG", undefined])("routes an inbound image file to the media store (filename=%s)", async (filename) => {
     const { host, secrets } = createHost();
     secrets.set("wecom-owner-user-id", "owner");
     const stage = vi.fn();
     const cacheImage = vi.fn(async () => ({ absPath: "/blobs/p.png", url: "cindy-media://blobs/p.png", discard: vi.fn(async () => {}) }));
     host.files = { stage };
-    host.media = { cacheImage, getCachedImage: vi.fn(async () => null), resolveMediaUrl: () => null } as never;
+    host.media = {
+      cacheImage,
+      getCachedImage: vi.fn(async () => null),
+      resolveMediaUrl: () => null,
+      ...(filename ? {} : { sniffImageMime: vi.fn(() => "image/png") }),
+    };
     const client = new FakeClient();
-    client.downloadFile.mockImplementationOnce(async () => ({ buffer: Buffer.from("p"), filename: "scan.PNG" }));
+    client.downloadFile.mockResolvedValueOnce({ buffer: Buffer.from("p"), filename });
     const im = new WecomIM(host, { clientFactory: () => client as never });
     const received: IMMessageEvent[] = [];
     im.onMessage((event) => received.push(event));
@@ -1357,7 +1439,10 @@ describe("WecomIM routing and ownership", () => {
 
     expect(stage).not.toHaveBeenCalled();
     expect(cacheImage).toHaveBeenCalledWith(expect.objectContaining({ mimeType: "image/png", staging: true }));
-    expect(received[0]?.attachments).toEqual([expect.objectContaining({ kind: "image", originalName: "scan.PNG" })]);
+    expect(received[0]?.attachments).toEqual([
+      expect.objectContaining({ kind: "image", originalName: filename ?? "attachment.png", url: "cindy-media://blobs/p.png" }),
+    ]);
+    await im.dispose();
   });
 
   it.each([
@@ -1368,7 +1453,7 @@ describe("WecomIM routing and ownership", () => {
     secrets.set("wecom-owner-user-id", "owner");
     const stage = vi.fn();
     const cacheMedia = vi.fn(async ({ mimeType }: { mimeType: string }) => {
-      if (!accepted) throw new Error("unsupported mime type");
+      if (!accepted) throw new UnsupportedInboundMediaError("av");
       return { absPath: "/blobs/v.mp4", url: "cindy-media://blobs/v.mp4", mimeType, discard: vi.fn(async () => {}) };
     });
     host.files = { stage };
@@ -1437,9 +1522,61 @@ describe("WecomIM routing and ownership", () => {
     expect(host.files.stage).not.toHaveBeenCalled();
     expect(received[0]?.attachments).toEqual([]);
     expect(received[0]?.unsupported).toEqual([
-      { type: "image:download-failed", label: "图片下载失败" },
+      { type: "image:storage-unavailable", label: "当前无法保存图片" },
     ]);
   });
+
+  it.each(["download-failed", "unsupported-format", "cache-failed", "cache-miss"] as const)(
+    "distinguishes native image failures and downloads on a failed cache lookup (%s)", async (outcome) => {
+      const { host, secrets } = createHost();
+      secrets.set("wecom-owner-user-id", "owner");
+      const client = new FakeClient();
+      const stage = vi.fn();
+      const cacheImage = vi.fn(async () => ({ absPath: "/blobs/scan.png", url: "cindy-media://blobs/scan.png" }));
+      host.files = { stage };
+      host.media = {
+        cacheImage,
+        getCachedImage: vi.fn(async () => {
+          if (outcome === "cache-miss") throw new Error("cache index unavailable");
+          return null;
+        }),
+        resolveMediaUrl: () => null,
+      };
+      if (outcome === "download-failed") client.downloadFile.mockRejectedValueOnce(new Error("download failed"));
+      if (outcome === "unsupported-format") cacheImage.mockRejectedValueOnce(new UnsupportedInboundMediaError("image"));
+      if (outcome === "cache-failed") cacheImage.mockRejectedValueOnce(new Error("storage write failed"));
+      const im = new WecomIM(host, { clientFactory: () => client as never });
+      const received: IMMessageEvent[] = [];
+      im.onMessage((event) => received.push(event));
+      try {
+        await im.init();
+        client.emit("message.image", {
+          body: {
+            msgid: "native-image",
+            aibotid: "bot-1",
+            chattype: "single",
+            from: { userid: "owner" },
+            msgtype: "image",
+            image: { url: "https://example.invalid/photo", aeskey: "fixture-key" },
+          },
+        });
+        await vi.waitFor(() => expect(received).toHaveLength(1));
+        expect(client.downloadFile).toHaveBeenCalledExactlyOnceWith("https://example.invalid/photo", "fixture-key");
+        expect(stage).not.toHaveBeenCalled();
+        if (outcome === "cache-miss") {
+          expect(received[0]?.attachments).toEqual([
+            expect.objectContaining({ kind: "image", url: "cindy-media://blobs/scan.png" }),
+          ]);
+          expect(received[0]?.unsupported).toEqual([]);
+        } else {
+          expect(received[0]?.attachments).toEqual([]);
+          expect(received[0]?.unsupported.map((entry) => entry.type)).toEqual([`image:${outcome}`]);
+        }
+      } finally {
+        await im.dispose();
+      }
+    },
+  );
 
   it("does not cache an inbound video after the transport generation changes", async () => {
     const { host, secrets } = createHost();

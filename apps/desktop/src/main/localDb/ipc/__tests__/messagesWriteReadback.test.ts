@@ -71,6 +71,7 @@ vi.mock('../../client/current', () => ({
 
 import { broadcastMessageRow, createMessage, updateMessageContent } from '../messages';
 import { messageToCamel } from '../../mapper';
+import { persistUserMessage } from '../../../im/messagePersistence';
 
 function setupDb(): void {
   const sqlite = new Database(':memory:', { verbose: (sql) => h.queries.push(String(sql)) });
@@ -120,6 +121,37 @@ describe('message write paths avoid large-content readback', () => {
     h.queries.length = 0;
     h.mediaRefCalls.length = 0;
     setupDb();
+  });
+
+  it('commits the IM image reference before model dispatch and retains it after an upstream rejection', async () => {
+    const { commitMessageMediaRefs } = await import('../../../cindy-media/chatAttachments');
+    const url = `cindy-media://blobs/${'f'.repeat(64)}.png`;
+    const content = { text: '', images: [{ originalName: 'scan.png', mimeType: 'image/png', url }], files: [] };
+    let finishCommit!: () => void;
+    const commitPending = new Promise<void>((resolve) => { finishCommit = resolve; });
+    let notifyCommit!: () => void;
+    const commitStarted = new Promise<void>((resolve) => { notifyCommit = resolve; });
+    vi.mocked(commitMessageMediaRefs).mockImplementationOnce(async (params, db) => {
+      expect(db).toBe(h.db);
+      expect(params).toEqual({ sessionId: 's1', role: 'user', content: JSON.stringify(content) });
+      notifyCommit();
+      await commitPending;
+      return { committed: 1, skipped: 0, failed: 0 };
+    });
+    const provider = vi.fn(async () => { throw new Error('413 payload_too_large_error'); });
+    const dispatched = persistUserMessage({ sessionId: 's1', text: '', source: { im: 'wecom' }, attachments: [{
+      kind: 'image', absPath: '/fixtures/scan.png', originalName: 'scan.png', mimeType: 'image/png', url,
+    }] }).then(async (saved) => {
+      expect(saved).not.toBeNull();
+      await provider();
+    });
+    await commitStarted;
+    expect(provider).not.toHaveBeenCalled();
+    finishCommit();
+    await expect(dispatched).rejects.toThrow('413 payload_too_large_error');
+    const rows = await h.db!.select().from(messages);
+    expect(rows).toHaveLength(1);
+    expect(messageToCamel(rows[0]!).content).toEqual(content);
   });
 
   it('keeps View-only MCP App data out of create, reload and owner broadcasts', async () => {

@@ -178,6 +178,10 @@ export interface ImFinalOutput {
   mediaAbsPaths?: string[];
   /** Host-approved roots for model-authored local file attachment links. */
   allowedFileRoots?: string[];
+  /** Canonical paths already submitted by the current turn's explicit send tool. */
+  handledFilePaths?: readonly string[];
+  /** Original connection guard for a turn with a scoped attachment tool. */
+  isConnectionCurrent?: () => boolean;
 }
 
 /**

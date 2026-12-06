@@ -125,7 +125,7 @@ import {
   type InteractionRouteLease,
 } from '../../maker-ipc/interactionRouter';
 import { beginGroupHistoryAccess, type GroupHistoryAccessScope } from './groupHistoryAccess';
-import { beginChannelToolScope, type ChannelToolScope } from './channelToolScope';
+import { beginChannelToolScope, type ChannelToolScope, type WecomPdfToolScope } from './channelToolScope';
 import { agentHandoffPending } from '../../maker-ipc/agentHandoffPendingSingleton';
 import { prependHandoffToUserMessage, prependNoteToWireUserMessage } from '../../maker-ipc/agentHandoff';
 import { buildPlanReconcileNote, summarizeOpenPlan } from '../../maker-ipc/planReconcile';
@@ -258,6 +258,7 @@ interface TurnState {
   mediaAbsPaths: string[];
   /** Empty for SSH sessions: remote paths must never be opened through local fs. */
   allowedFileRoots: string[];
+  wecomPdfDelivery?: WecomPdfToolScope['pdfDelivery'];
   /** Automatic PDF delivery requires a verified owner and an explicit request in this turn. */
   pdfArtifacts?: TurnPdfArtifacts;
   done: boolean;
@@ -1147,6 +1148,13 @@ export function createTurnRunner(
     const terminalPromise = new Promise<ImTurnTerminal>((resolve) => {
       resolveTerminal = resolve;
     });
+    const channelToolScope = args.channelToolScope;
+    const wecomPdfDelivery = channelToolScope && 'pdfDelivery' in channelToolScope
+      ? channelToolScope.pdfDelivery
+      : undefined;
+    if (wecomPdfDelivery && args.requesterIsOwner === true && args.protectedContent !== true) {
+      wecomPdfDelivery.roots = allowedFileRoots;
+    }
     const turn: TurnState = {
       turnId: randomUUID(),
       userId,
@@ -1164,6 +1172,7 @@ export function createTurnRunner(
       presenter: createTurnPresenter({ mode: 'buffer-replace', channel }),
       mediaAbsPaths: [],
       allowedFileRoots,
+      ...(wecomPdfDelivery ? { wecomPdfDelivery } : {}),
       ...((channel === 'wecom' || channel === 'dingtalk') && output.kind === 'chunked-text' &&
         args.requesterIsOwner === true && args.protectedContent !== true && allowedFileRoots.length > 0 &&
         /\bpdf\b/i.test(text) ? { pdfArtifacts: { pending: new Map(), produced: [] } } : {}),
@@ -3672,6 +3681,10 @@ export function createTurnRunner(
             threadTs: turn.scopeKey,
             ...(turn.mediaAbsPaths.length > 0 ? { mediaAbsPaths: turn.mediaAbsPaths } : {}),
             allowedFileRoots: turn.allowedFileRoots,
+            ...(turn.wecomPdfDelivery ? {
+              handledFilePaths: [...turn.wecomPdfDelivery.attempts.keys()],
+              isConnectionCurrent: turn.wecomPdfDelivery.isConnectionCurrent,
+            } : {}),
             ...(turn.terminalErrorCode ? { errorCode: turn.terminalErrorCode } : {}),
           });
         }
@@ -3797,6 +3810,10 @@ export function createTurnRunner(
             threadTs: turn.scopeKey,
             ...(turn.mediaAbsPaths.length > 0 ? { mediaAbsPaths: turn.mediaAbsPaths } : {}),
             allowedFileRoots: turn.allowedFileRoots,
+            ...(turn.wecomPdfDelivery ? {
+              handledFilePaths: [...turn.wecomPdfDelivery.attempts.keys()],
+              isConnectionCurrent: turn.wecomPdfDelivery.isConnectionCurrent,
+            } : {}),
           });
         } else {
           if (fallbackText.trim()) {
