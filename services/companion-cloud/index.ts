@@ -208,23 +208,19 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
         /^\/v1\/conversations\/([^/]+)\/media(?:\/([^/]+)(\/complete)?)?$/.exec(
           url.pathname,
         );
+      const acting = req.headers["x-chat-actor"];
+      requireValue(!acting || typeof acting === "string");
+      const ctx: Context = {
+        principal: p,
+        actorId: acting as string | undefined,
+        approvedHomeDeviceId,
+        inviteeProfile: acceptingInvite ? profile : undefined,
+      };
+      const route = url.pathname.slice(3);
+      const method = req.method ?? "GET";
       const complete = () => {
         requireValue(!closed && !req.aborted && !res.destroyed, 503, "SERVICE_UNAVAILABLE");
-        const acting = req.headers["x-chat-actor"];
-        requireValue(!acting || typeof acting === "string");
-        const ctx: Context = {
-          principal: p,
-          actorId: acting as string | undefined,
-          approvedHomeDeviceId,
-          invitationAccountProof: undefined,
-          inviteeProfile: acceptingInvite ? profile : undefined,
-        };
-        const invitationAccount = model.invitationAccount(
-          ctx,
-          url.pathname.slice(3),
-          req.method ?? "GET",
-          body,
-        );
+        const invitationAccount = model.invitationAccount(ctx, route, method, body);
         if (invitationAccount) {
           ctx.invitationAccountProof = readInvitationAccountProof(
             options.readAccountAuthorization,
@@ -266,17 +262,31 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
         } else
           result = model.request(
             ctx,
-            url.pathname.slice(3),
-            req.method ?? "GET",
+            route,
+            method,
             body,
             url.searchParams,
           );
         return result;
       };
-      const result = options.withAccountAuthorizations && !presign && !media
-        ? await options.withAccountAuthorizations(token, p, model.authorizationKeys(p), complete)
-        : complete();
-      respond(res, 200, result);
+      if (!options.withAccountAuthorizations || presign || media) {
+        respond(res, 200, complete());
+        return true;
+      }
+      const scopeChanged = Symbol();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const keys = new Set(model.authorizationKeys(ctx, route, method, body));
+        const result = await options.withAccountAuthorizations(token, p, [...keys], () => {
+          // 成员可在桥查询期间变化。新增的授权对象未读取前不能执行同步事务。
+          if (!model.authorizationKeys(ctx, route, method, body).every(key => keys.has(key))) return scopeChanged;
+          return complete();
+        });
+        if (result !== scopeChanged) {
+          respond(res, 200, result);
+          return true;
+        }
+      }
+      throw new CloudError(409, "AUTHORIZATION_SCOPE_CHANGED");
     } catch (error) {
       const e = errorPayload(error);
       respond(res, e.status, e.body);

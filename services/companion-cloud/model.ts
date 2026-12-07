@@ -26,6 +26,7 @@ import {
 } from "./store.ts";
 import {
   openJsonModelStorage,
+  type AuthorizationGroup,
   type ModelStorage,
   type ModelWriteScope,
 } from "./modelStorage.ts";
@@ -2276,12 +2277,42 @@ export function createModel(
   }
   return {
     request,
-    authorizationKeys(principal: CloudPrincipal): string[] {
-      const { owners } = store.read();
-      const keys = Object.keys(owners);
+    authorizationKeys(ctx: Context, route: string, method: string, body: unknown): string[] {
+      const { principal } = ctx;
       const caller = keyOf(principal);
-      if (!Object.hasOwn(owners, caller)) keys.push(caller);
-      return keys;
+      if (method === "GET") return [caller];
+      const keys = new Set([caller]);
+      function addGroup(host: string, group: AuthorizationGroup) {
+        keys.add(host);
+        // 计划、轮次与执行中的冻结证明也属于已离群的历史成员。
+        for (const member of group.members) if (member.foreignOwner) keys.add(member.foreignOwner);
+      }
+      const parts = route.split("/").filter(Boolean);
+      if (parts[0] === "conversations" && parts[1] && parts[2] !== "list-state") {
+        const roomId = parts[1];
+        const hosts = store.roomOwnerKeys(roomId);
+        for (const host of hosts.includes(caller) ? [caller] : hosts) {
+          const group = store.authorizationGroup(host, roomId);
+          if (group && (host === caller || (group.region === principal.region &&
+              group.members.some(member => member.foreignOwner === caller)))) addGroup(host, group);
+        }
+      } else if (method === "POST" && ["/invite-links/preview", "/invite-links/accept"].includes(route)) {
+        for (const ref of store.invitationRoomRefs(tokenHash(object(body).token))) {
+          const group = store.authorizationGroup(ref.ownerKey, ref.roomId);
+          if (group?.region === principal.region) addGroup(ref.ownerKey, group);
+        }
+      } else {
+        let actorId: string | undefined;
+        if (route === "/executions/claim" && method === "POST") actorId = ctx.actorId;
+        if (parts[0] === "actors" && parts.length === 2 && method === "PATCH") actorId = parts[1];
+        if (actorId) for (const ref of store.actorRoomRefs(actorId)) {
+          const group = store.authorizationGroup(ref.ownerKey, ref.roomId);
+          if (group && (ref.ownerKey === caller || (group.region === principal.region &&
+              group.members.some(member => member.actorId === actorId && member.foreignOwner === caller))))
+            addGroup(ref.ownerKey, group);
+        }
+      }
+      return [...keys];
     },
     invitationAccount(
       ctx: Context,

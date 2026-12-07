@@ -1,7 +1,7 @@
 import { lstatSync } from "node:fs";
 import path from "node:path";
 import { openCompanionSqliteStore } from "./sqlite-store.ts";
-import type { Execution, Owner, Room, State } from "./state.ts";
+import type { Execution, GroupRoom, Owner, Room, State } from "./state.ts";
 import { validateState } from "./state.ts";
 import { acquireStateWriter, openStore, requireValue } from "./store.ts";
 import { historicalRoomActorIds } from "./profileProjection.ts";
@@ -18,6 +18,8 @@ export interface ModelWriteScope {
   touchRoom(ownerKey: string, roomId: string): void;
 }
 
+export type AuthorizationGroup = Pick<GroupRoom, "region" | "members">;
+
 export interface ModelStorage {
   read(): State;
   transaction<T>(write: (state: State, changes: ModelWriteScope) => T): T;
@@ -25,6 +27,7 @@ export interface ModelStorage {
   ownerOrder(ownerKey: string): number;
   actorRoomRefs(actorId: string): readonly ModelRoomRef[];
   roomOwnerKeys(roomId: string): readonly string[];
+  authorizationGroup(ownerKey: string, roomId: string): AuthorizationGroup | undefined;
   invitationRoomRefs(tokenHash: string): readonly ModelRoomRef[];
   heartbeat?<T>(roomId: string, executionId: string, renew: (state: State) => {
     ownerKey: string;
@@ -83,6 +86,10 @@ export function openJsonModelStorage(dataDir: string): ModelStorage {
     ownerOrder: key => ownerOrders.get(key) ?? Number.MAX_SAFE_INTEGER,
     actorRoomRefs: actorId => [...(roomsByActor.get(actorId)?.values() ?? [])],
     roomOwnerKeys: roomId => ownersByRoom.get(roomId) ?? [],
+    authorizationGroup: (key, roomId) => {
+      const room = store.read().owners[key]?.rooms.find(room => room.id === roomId);
+      return room?.kind === "group" ? room : undefined;
+    },
     invitationRoomRefs: digest => roomsByInvitation.get(digest) ?? [],
     transaction<T>(write: (state: State, changes: ModelWriteScope) => T): T {
       const previous = store.read();
@@ -177,6 +184,7 @@ export function openSqliteModelStorage(dataDir: string): ModelStorage {
     ownerOrder: key => storage.ownerOrder(key) ?? Number.MAX_SAFE_INTEGER,
     actorRoomRefs: storage.roomRefsForActor,
     roomOwnerKeys: storage.roomOwnerKeys,
+    authorizationGroup: storage.authorizationGroup,
     invitationRoomRefs: storage.invitationRoomRefs,
     referencedMedia: storage.referencedMedia,
     referencedAvatars: storage.referencedAvatars,

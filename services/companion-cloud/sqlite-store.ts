@@ -17,6 +17,7 @@ import type { SQLInputValue, StatementSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
   type Execution,
+  type GroupMember,
   type Owner,
   type Room,
   type State,
@@ -274,6 +275,8 @@ export function openCompanionSqliteStore(filename: string) {
     roomRows:
       db.prepare(`SELECT kind, parent, key, payload FROM room_rows WHERE owner_key = ? AND room_id = ?
       ORDER BY kind, parent, position, key`),
+    groupMembers: db.prepare(`SELECT payload FROM room_rows WHERE owner_key = ? AND room_id = ?
+      AND kind = 'members' AND parent = '' ORDER BY position, key`),
     upsertRoomRow:
       db.prepare(`INSERT INTO room_rows (owner_key, room_id, kind, parent, key, position, lookup, number, payload)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (owner_key, room_id, kind, parent, key) DO UPDATE SET
@@ -378,6 +381,17 @@ export function openCompanionSqliteStore(filename: string) {
       return sql.roomOwnerKeys
         .all(roomId)
         .map(({ owner_key }) => String(owner_key));
+    },
+    authorizationGroup(ownerKey: string, roomId: string) {
+      assertOpen();
+      const row = sql.room.get(ownerKey, roomId);
+      if (!row) return undefined;
+      const { fields } = decode<ReturnType<typeof roomHeader>>(row.payload);
+      if (fields.kind !== "group") return undefined;
+      const members = sql.groupMembers.all(ownerKey, roomId).map(({ payload }) =>
+        decode<GroupMember>(payload),
+      );
+      return { region: fields.region, members };
     },
     roomRefsForActor(actorId: string): RoomRef[] {
       assertOpen();
