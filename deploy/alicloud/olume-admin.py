@@ -25,6 +25,7 @@ import uuid
 ROOT = Path('/opt/olume-cloud')
 RELEASES = ROOT / 'releases'
 LOCK = Path('/run/olume-admin.lock')
+RECOVERY_STOP = Path('/run/olume-cloud-recovery/interrupted.json')
 UNIT_DIRECTORY = Path('/etc/systemd/system')
 SYSTEMCTL = '/usr/bin/systemctl'
 JOURNALCTL = '/usr/bin/journalctl'
@@ -160,6 +161,23 @@ def operation_lock():
         yield
     finally:
         os.close(descriptor)
+
+
+def invalidate_recovery_stop() -> None:
+    """在管理锁内取消先前自动停止的续跑资格。"""
+    try:
+        trusted_path(RECOVERY_STOP.parent)
+        directory = os.open(RECOVERY_STOP.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return
+    try:
+        require(stat.S_IMODE(os.fstat(directory).st_mode) == 0o700, 'RECOVERY_STATE_DIRECTORY_NOT_APPROVED')
+        try:
+            os.unlink(RECOVERY_STOP.name, dir_fd=directory)
+        except FileNotFoundError:
+            pass
+    finally:
+        os.close(directory)
 
 
 def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -623,6 +641,8 @@ def dispatch(action: str, target: str, admin_uid: int) -> dict[str, object]:
         state = unit_state(unit)
         return {key: state.get(key, 'unknown') for key in ('LoadState', 'ActiveState', 'SubState')}
     check_unit(target)
+    if unit == CLOUD:
+        invalidate_recovery_stop()
     run([SYSTEMCTL, action, unit])
     return {'status': 'ok'}
 

@@ -31,6 +31,7 @@ class AdminTests(unittest.TestCase):
         self.releases.mkdir(parents=True)
         self.unitdir = self.root.parent / 'units'
         self.unitdir.mkdir()
+        self.recovery_stop = self.root.parent / 'recovery' / 'interrupted.json'
         self.uid = os.getuid()
         self.calls = []
         self.state = 'active'
@@ -39,7 +40,8 @@ class AdminTests(unittest.TestCase):
         self.new_release('next')
         (self.root / 'current').symlink_to(self.releases / 'old')
         # 仅模拟 root 安装边界及 systemd；发布树校验/哈希/原子链接用真实临时文件。
-        for name, value in [('ROOT', self.root), ('RELEASES', self.releases), ('UNIT_DIRECTORY', self.unitdir)]:
+        for name, value in [('ROOT', self.root), ('RELEASES', self.releases), ('UNIT_DIRECTORY', self.unitdir),
+                            ('RECOVERY_STOP', self.recovery_stop)]:
             self.enter(patch.object(admin, name, value))
         self.enter(patch.object(admin, 'trusted_path'))
         self.enter(patch.object(admin.pwd, 'getpwnam', return_value=SimpleNamespace(pw_uid=1001)))
@@ -361,6 +363,31 @@ class AdminTests(unittest.TestCase):
         filename.write_text(filename.read_text().replace('User=olume-turn', 'User=turnserver').replace('Group=olume-turn', 'Group=turnserver'))
         with self.assertRaisesRegex(admin.AdminError, 'UNIT_IDENTITY_MISMATCH'):
             admin.check_unit('olume-turnserver')
+
+    def test_manual_cloud_control_invalidates_recovery_before_systemd_even_when_already_stopped(self):
+        self.recovery_stop.parent.mkdir(mode=0o700)
+        self.state = 'inactive'
+
+        def run(argv, *, output=False):
+            if argv[1] in ('start', 'stop', 'restart'):
+                self.assertFalse(self.recovery_stop.exists())
+            return self.fake_run(argv, output=output)
+
+        with patch.object(admin, 'run', side_effect=run):
+            for action in ('stop', 'start', 'restart'):
+                with self.subTest(action=action):
+                    self.recovery_stop.write_text('synthetic checkpoint')
+                    self.assertEqual(admin.dispatch(action, 'olume-cloud', self.uid), {'status': 'ok'})
+                    self.assertFalse(self.recovery_stop.exists())
+
+    def test_cloud_status_does_not_touch_checkpoint_and_untrusted_recovery_directory_blocks_control(self):
+        self.recovery_stop.parent.mkdir(mode=0o755)
+        self.recovery_stop.write_text('synthetic checkpoint')
+        self.assertEqual(admin.dispatch('status', 'olume-cloud', self.uid)['ActiveState'], 'active')
+        with self.assertRaisesRegex(admin.AdminError, 'RECOVERY_STATE_DIRECTORY_NOT_APPROVED'):
+            admin.dispatch('stop', 'olume-cloud', self.uid)
+        self.assertTrue(self.recovery_stop.exists())
+        self.assertFalse(any(call[1] == 'stop' for call in self.calls))
 
     def test_firewall_can_only_be_queried(self):
         with patch.object(admin, 'run', return_value='LoadState=loaded\nActiveState=active\nSubState=exited\n') as run:
