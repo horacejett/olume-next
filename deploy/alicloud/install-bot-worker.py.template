@@ -1,0 +1,493 @@
+#!/usr/bin/python3 -I
+"""国内 BOT 独立进程固定安装、同数据回退及停写全冷备。"""
+import fcntl
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import secrets
+import signal
+import stat
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+RELEASE = '@RELEASE@'
+ARTIFACT_SHA = '@ARTIFACT_SHA@'
+STAGE = Path('/root/olume-bot-' + RELEASE)
+RELEASES = Path('/opt/olume-cloud/releases')
+CURRENT = RELEASES.parent / 'current'
+BOT = Path('/opt/olume-bot')
+SITE = Path('/etc/nginx/sites-available/olume-cloud')
+SITE_LINK = Path('/etc/nginx/sites-enabled/olume-cloud')
+UNIT_DIR = Path('/etc/systemd/system')
+CLOUD_UNIT = 'olume-cloud.service'
+BOT_UNIT = 'olume-bot.service'
+MODEL_UNIT = 'olume-model.service'
+ACCOUNT_CONFIG = Path('/etc/olume-cloud')
+BOT_CONFIG = Path('/etc/olume-bot')
+EMBEDDED = Path('/var/lib/olume-cloud/data/companions')
+ISOLATED = Path('/var/lib/olume-bot/companions')
+ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C.UTF-8'}
+
+
+def require(test, code):
+    if not test:
+        raise ValueError(code)
+
+
+def digest(data):
+    return sha256(data).hexdigest()
+
+
+def trusted(path):
+    for current in (*reversed(path.parents), path):
+        info = current.lstat()
+        require(info.st_uid == 0 and not info.st_mode & 0o022 and not stat.S_ISLNK(info.st_mode), 'SYSTEM_PATH_UNTRUSTED')
+
+
+def relative(name):
+    path = Path(name)
+    require(path.parts and not path.is_absolute() and '..' not in path.parts and path.as_posix() == name, 'ARTIFACT_PATH_INVALID')
+    return path
+
+
+def regular(path, limit=64 * 1024 * 1024):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as source:
+        info = os.fstat(source.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= limit, 'FILE_UNAPPROVED')
+        raw = source.read(limit + 1)
+        end = os.fstat(source.fileno())
+        require(len(raw) == info.st_size and (info.st_ctime_ns, info.st_mtime_ns) == (end.st_ctime_ns, end.st_mtime_ns), 'FILE_CHANGED')
+        return raw
+
+
+def fsync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic(path, data, mode=0o644, uid=0, gid=0):
+    trusted(path.parent)
+    temporary = path.with_name('.' + path.name + '.bot-stage-' + secrets.token_hex(8))
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    try:
+        with os.fdopen(fd, 'wb') as target:
+            target.write(data)
+            target.flush()
+            os.fchown(target.fileno(), uid, gid)
+            os.fchmod(target.fileno(), mode)
+            os.fsync(target.fileno())
+        os.replace(temporary, path)
+        fsync_directory(path.parent)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def command(args, timeout=60):
+    with subprocess.Popen(args, cwd='/', stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, env=ENV, start_new_session=True) as process:
+        try:
+            output, _ = process.communicate(timeout=timeout)
+        except BaseException:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    process.communicate(timeout=10)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.communicate(timeout=5)
+            raise
+        require(process.returncode == 0 and len(output) <= 65536, 'SYSTEM_COMMAND_FAILED:' + Path(args[0]).name)
+        return output
+
+
+def ctl(*args):
+    return command(['/usr/bin/systemctl', *args])
+
+
+def service(unit):
+    keys = 'User,MainPID,ControlPID,ActiveState,Job,DropInPaths'
+    return dict(line.split('=', 1) for line in ctl('show', '-p', keys, unit).decode().splitlines())
+
+
+def stopped(unit, user):
+    current = service(unit)
+    require(current.get('User') == user and current.get('MainPID') == '0' and current.get('ControlPID') == '0'
+            and current.get('ActiveState') in ('inactive', 'failed') and current.get('Job') in ('', '0')
+            and current.get('DropInPaths') == '', 'SERVICE_NOT_STOPPED:' + unit)
+
+
+def no_writer(user):
+    probe = subprocess.run(['/usr/bin/pgrep', '-u', user], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, env=ENV, timeout=5)
+    require(probe.returncode == 1, 'SERVICE_USER_HAS_PROCESS')
+
+
+def stop(unit, user):
+    ctl('stop', unit)
+    stopped(unit, user)
+    no_writer(user)
+
+
+def verify(stage):
+    trusted(stage)
+    raw = regular(stage / 'artifact.json', 1024 * 1024)
+    require(digest(raw) == ARTIFACT_SHA, 'ARTIFACT_MANIFEST_CHANGED')
+    plan = json.loads(raw)
+    require(plan['schemaVersion'] == 1 and plan['release'] == RELEASE, 'ARTIFACT_VERSION_CHANGED')
+    for name, expected in plan['files'].items():
+        source = stage / relative(name)
+        trusted(source)
+        require(digest(regular(source)) == expected, 'ARTIFACT_FILE_CHANGED')
+    return plan
+
+
+def verify_release(name, manifest_digest):
+    require(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-[a-f0-9]{8,40}', name), 'ACCOUNT_RELEASE_ID_INVALID')
+    target = RELEASES / name
+    # 已有账户发布目录可由批准的发布身份拥有，逐文件检查属主及摘要。
+    owners = {0, pwd.getpwnam('olume-admin').pw_uid}
+    require(target.resolve(strict=True) == target and target.is_dir() and target.stat().st_uid in owners
+            and not target.stat().st_mode & 0o022, 'ACCOUNT_RELEASE_PATH_INVALID')
+    raw = regular(target / 'release.json', 1024 * 1024)
+    require(digest(raw) == manifest_digest, 'ACCOUNT_RELEASE_MANIFEST_CHANGED')
+    for key, expected in json.loads(raw)['files'].items():
+        file = target / relative(key)
+        require(file.resolve(strict=True) == file and file.stat().st_uid in owners and not file.stat().st_mode & 0o022
+                and digest(regular(file)) == expected, 'ACCOUNT_RELEASE_FILE_CHANGED')
+    return target
+
+
+def current_path():
+    info = CURRENT.lstat()
+    require(stat.S_ISLNK(info.st_mode) and info.st_uid == 0, 'ACCOUNT_CURRENT_UNAPPROVED')
+    return CURRENT.resolve(strict=True)
+
+
+def point_at(path):
+    trusted(CURRENT.parent)
+    require(path.parent == RELEASES, 'ACCOUNT_RELEASE_PATH_INVALID')
+    temporary = CURRENT.with_name('.current-bot-' + secrets.token_hex(8))
+    try:
+        temporary.symlink_to(path)
+        os.replace(temporary, CURRENT)
+        fsync_directory(CURRENT.parent)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def status(url, expected):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for _ in range(20):
+        try:
+            with opener.open(url, timeout=1) as response:
+                if response.status == expected:
+                    return
+        except urllib.error.HTTPError as error:
+            status_code = error.code
+            error.close()
+            if status_code == expected:
+                return
+        except OSError:
+            pass
+        time.sleep(0.25)
+    raise ValueError('HEALTH_CHECK_FAILED')
+
+
+def account_health():
+    status('http://127.0.0.1:8787/healthz', 200)
+    status('http://127.0.0.1:8787/api/auth/providers', 200)
+    status('http://127.0.0.1:8790/healthz', 200)
+
+
+def bot_health():
+    status('http://127.0.0.1:8793/healthz', 200)
+    status('http://127.0.0.1:8793/readyz', 200)
+    status('http://127.0.0.1:8793/v1/me', 401)
+    status('http://127.0.0.1:8793/chat-invite/join', 200)
+
+
+def nginx_reload():
+    command(['/usr/sbin/nginx', '-t'])
+    ctl('reload', 'nginx.service')
+
+
+def edge(stage, name, plan):
+    trusted(SITE)
+    require(SITE_LINK.is_symlink() and SITE_LINK.resolve(strict=True) == SITE, 'SITE_LINK_UNAPPROVED')
+    prior = regular(SITE)
+    allowed = {plan['files']['nginx.' + state + '.conf'] for state in ('original', 'blocked', 'bot')}
+    require(digest(prior) in allowed, 'SITE_CHANGED')
+    target = regular(stage / ('nginx.' + name + '.conf'))
+    if prior == target:
+        return
+    try:
+        atomic(SITE, target)
+        nginx_reload()
+    except BaseException:
+        atomic(SITE, prior)
+        nginx_reload()
+        raise
+
+
+def public_health():
+    for endpoint, expected in (('/healthz', b'200'), ('/api/auth/providers', b'200'),
+                               ('/v1/me', b'401'), ('/chat-invite/join', b'200')):
+        code = command(['/usr/bin/curl', '--noproxy', '*', '--silent', '--max-time', '8',
+                        '--resolve', 'c.olume.cn:443:127.0.0.1', '--output', '/dev/null',
+                        '--write-out', '%{http_code}', 'https://c.olume.cn' + endpoint], timeout=10)
+        require(code == expected, 'PUBLIC_HEALTH_CHECK_FAILED:' + endpoint)
+
+
+def tree_entries(base, uids):
+    require(base.resolve(strict=True) == base and base.is_dir(), 'BOT_DATA_PATH_UNTRUSTED')
+    nodes = [base]
+    expected_device = base.stat().st_dev
+    for root, directories, files in os.walk(base, followlinks=False):
+        for leaf in (*directories, *files):
+            nodes.append(Path(root) / leaf)
+    for path in nodes:
+        info = path.lstat()
+        require(info.st_dev == expected_device and info.st_uid in uids and not info.st_mode & 0o7022
+                and (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode) and info.st_nlink == 1), 'BOT_DATA_OBJECT_UNTRUSTED')
+    return nodes
+
+
+def transfer(target, account, bot):
+    require(target in (EMBEDDED, ISOLATED), 'BOT_DATA_TARGET_UNAPPROVED')
+    source = ISOLATED if target == EMBEDDED else EMBEDDED
+    source_exists = os.path.lexists(source)
+    target_exists = os.path.lexists(target)
+    require(source_exists != target_exists, 'BOT_DATA_NOT_SINGLE_COPY')
+    uids = {account.pw_uid, bot.pw_uid}
+    current = source if source_exists else target
+    entries = [path.relative_to(current) for path in tree_entries(current, uids)]
+    if source_exists:
+        require(source.stat().st_dev == target.parent.stat().st_dev and target.parent.resolve(strict=True) == target.parent,
+                'BOT_DATA_SAME_VOLUME_REQUIRED')
+        source.rename(target)
+        fsync_directory(source.parent)
+        fsync_directory(target.parent)
+    owner = account if target == EMBEDDED else bot
+    for leaf in entries:
+        path = target / leaf
+        os.chown(path, owner.pw_uid, owner.pw_gid, follow_symlinks=False)
+
+
+def archive_dead_bot_locks(stage, owners):
+    base = ISOLATED if os.path.lexists(ISOLATED) else EMBEDDED
+    require(base.resolve(strict=True) == base and base.is_dir() and base.stat().st_uid in owners,
+            'BOT_DATA_PATH_UNTRUSTED')
+    locks = []
+    for name in ('.writer.lock', 'objects/.writer.lock'):
+        path = base / name
+        if not os.path.lexists(path):
+            continue
+        require(path.parent.resolve(strict=True) == path.parent, 'BOT_WRITER_LOCK_UNAPPROVED')
+        info = path.lstat()
+        raw = regular(path, 16).strip()
+        require(info.st_uid in owners and not info.st_mode & 0o077 and re.fullmatch(rb'[1-9][0-9]{0,9}', raw),
+                'BOT_WRITER_LOCK_UNAPPROVED')
+        pid = int(raw)
+        require(1 < pid <= 2147483647 and not Path(f'/proc/{pid}').exists(), 'BOT_WRITER_STILL_RUNNING')
+        locks.append((path, info, raw))
+    if locks:
+        recovery = stage / ('stale-bot-locks-' + secrets.token_hex(8))
+        recovery.mkdir(mode=0o700)
+        for index, (_, _, raw) in enumerate(locks):
+            atomic(recovery / f'writer-{index}.lock', raw + b'\n', 0o600)
+        for path, info, _ in locks:
+            current = path.lstat()
+            require((current.st_dev, current.st_ino, current.st_ctime_ns) == (info.st_dev, info.st_ino, info.st_ctime_ns),
+                    'BOT_WRITER_LOCK_CHANGED')
+        for path, _, _ in locks:
+            path.unlink()
+            fsync_directory(path.parent)
+
+
+def cold_backup(stage):
+    # The authorized backup reader still sees a complete canonical storage tree.
+    result = json.loads(command(['/usr/sbin/runuser', '-u', 'olume', '--',
+                                '/usr/local/libexec/olume-cloud-backup', 'create'], timeout=3600))
+    require(result.get('status') == 'ok' and result.get('verified') is True, 'COLD_BACKUP_NOT_VERIFIED')
+    no_writer('olume')
+    atomic(stage / 'latest-backup-receipt.json', (json.dumps(result) + '\n').encode(), 0o600)
+
+
+def identities():
+    account = pwd.getpwnam('olume')
+    bot = pwd.getpwnam('olume-bot')
+    require(account.pw_uid > 0 and bot.pw_uid > 0 and account.pw_uid != bot.pw_uid
+            and account.pw_gid not in os.getgrouplist('olume-bot', bot.pw_gid), 'BOT_IDENTITY_NOT_ISOLATED')
+    return account, bot
+
+
+def snapshot(source, plan):
+    STAGE.mkdir(mode=0o700)
+    for name in ('artifact.json', 'install-bot-worker.py', *plan['files']):
+        rel = relative(name)
+        target = STAGE / rel
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        atomic(target, regular(source / rel), 0o600)
+    verify(STAGE)
+
+
+def prepare_files(stage, plan):
+    command(['/usr/sbin/useradd', '--system', '--user-group', '--no-create-home', '--home-dir', '/nonexistent',
+             '--shell', '/usr/sbin/nologin', '--groups', '', 'olume-bot'])
+    account, bot = identities()
+    BOT_CONFIG.mkdir(mode=0o750)
+    os.chown(BOT_CONFIG, 0, bot.pw_gid)
+    ISOLATED.parent.mkdir(mode=0o755)
+    worker = BOT / 'releases' / RELEASE
+    worker.mkdir(mode=0o755, parents=True)
+    for name in plan['files']:
+        if name.startswith('worker/'):
+            target = worker / relative(name.removeprefix('worker/'))
+            target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+            atomic(target, regular(stage / name))
+    (BOT / 'current').symlink_to(worker)
+    key = (secrets.token_urlsafe(32) + '\n').encode()
+    atomic(BOT_CONFIG / 'bridge.key', key, 0o600, bot.pw_uid, bot.pw_gid)
+    atomic(ACCOUNT_CONFIG / 'bot-bridge.key', key, 0o600, account.pw_uid, account.pw_gid)
+    atomic(BOT_CONFIG / 'bot.env', regular(stage / 'bot.env'), 0o640, 0, bot.pw_gid)
+    atomic(ACCOUNT_CONFIG / 'bot-bridge.env', regular(stage / 'bot-bridge.env'), 0o640, 0, account.pw_gid)
+    atomic(UNIT_DIR / BOT_UNIT, regular(stage / 'olume-bot.service'))
+    ctl('daemon-reload')
+
+
+def installed_preflight(stage, plan):
+    original = verify_release(plan['oldRelease'], plan['oldManifest'])
+    candidate = verify_release(plan['release'], plan['manifest'])
+    require(current_path() in (original, candidate), 'ACCOUNT_CURRENT_CHANGED')
+    unit_digest = digest(regular(UNIT_DIR / CLOUD_UNIT))
+    require(unit_digest in {plan['files']['account.original.service'], plan['files']['account.bot.service']}
+            and service(CLOUD_UNIT).get('DropInPaths') == '', 'ACCOUNT_UNIT_CHANGED')
+    require(digest(regular(UNIT_DIR / BOT_UNIT)) == plan['files']['olume-bot.service']
+            and service(BOT_UNIT).get('DropInPaths') == '', 'BOT_UNIT_CHANGED')
+    return original, candidate
+
+
+def start_external():
+    ctl('start', CLOUD_UNIT)
+    account_health()
+    ctl('start', BOT_UNIT)
+    bot_health()
+
+
+def rollback(stage, plan):
+    original, _ = installed_preflight(stage, plan)
+    account, bot = identities()
+    edge(stage, 'blocked', plan)
+    stop(BOT_UNIT, 'olume-bot')
+    stop(CLOUD_UNIT, 'olume')
+    archive_dead_bot_locks(stage, (account.pw_uid, bot.pw_uid))
+    transfer(EMBEDDED, account, bot)
+    atomic(UNIT_DIR / CLOUD_UNIT, regular(stage / 'account.original.service'))
+    point_at(original)
+    ctl('daemon-reload')
+    ctl('start', CLOUD_UNIT)
+    account_health()
+    status('http://127.0.0.1:8787/v1/me', 401)
+    edge(stage, 'original', plan)
+    public_health()
+    ctl('disable', BOT_UNIT)
+    print(json.dumps({'status': 'rolled-back', 'current': original.name, 'dataRestored': False}))
+
+
+def install(source, plan):
+    original = verify_release(plan['oldRelease'], plan['oldManifest'])
+    candidate = verify_release(plan['release'], plan['manifest'])
+    require(current_path() == original and digest(regular(SITE)) == plan['files']['nginx.original.conf']
+            and digest(regular(UNIT_DIR / CLOUD_UNIT)) == plan['files']['account.original.service']
+            and service(CLOUD_UNIT).get('DropInPaths') == '', 'PRODUCTION_BASELINE_CHANGED')
+    require(not any(os.path.lexists(path) for path in (STAGE, BOT, ISOLATED.parent, BOT_CONFIG, UNIT_DIR / BOT_UNIT,
+                UNIT_DIR / (BOT_UNIT + '.d'), ACCOUNT_CONFIG / 'bot-bridge.key', ACCOUNT_CONFIG / 'bot-bridge.env')),
+            'BOT_INSTALL_TARGET_EXISTS')
+    account_health()
+    public_health()
+    snapshot(source, plan)
+    prepare_files(STAGE, plan)
+    account, bot = identities()
+    require(EMBEDDED.stat().st_dev == ISOLATED.parent.stat().st_dev, 'BOT_DATA_SAME_VOLUME_REQUIRED')
+    edge(STAGE, 'blocked', plan)
+    try:
+        stop(CLOUD_UNIT, 'olume')
+        archive_dead_bot_locks(STAGE, (account.pw_uid, bot.pw_uid))
+        cold_backup(STAGE)
+        transfer(ISOLATED, account, bot)
+        atomic(UNIT_DIR / CLOUD_UNIT, regular(STAGE / 'account.bot.service'))
+        point_at(candidate)
+        ctl('daemon-reload')
+        start_external()
+        edge(STAGE, 'bot', plan)
+        public_health()
+        ctl('enable', BOT_UNIT)
+    except BaseException:
+        rollback(STAGE, plan)
+        raise
+    print(json.dumps({'status': 'installed', 'current': candidate.name, 'dataRestored': False}))
+
+
+def backup(stage, plan):
+    _, candidate = installed_preflight(stage, plan)
+    require(current_path() == candidate and digest(regular(SITE)) == plan['files']['nginx.bot.conf'], 'BOT_NOT_ACTIVE_RELEASE')
+    account, bot = identities()
+    edge(stage, 'blocked', plan)
+    try:
+        stop(BOT_UNIT, 'olume-bot')
+        stop(CLOUD_UNIT, 'olume')
+    except BaseException:
+        # 尚未移动业务树，只尝试恢复同一套隔离服务。
+        start_external()
+        edge(stage, 'bot', plan)
+        public_health()
+        raise
+    try:
+        archive_dead_bot_locks(stage, (account.pw_uid, bot.pw_uid))
+        transfer(EMBEDDED, account, bot)
+        cold_backup(stage)
+    finally:
+        transfer(ISOLATED, account, bot)
+        start_external()
+        edge(stage, 'bot', plan)
+        public_health()
+    print(json.dumps({'status': 'backup-verified', 'current': candidate.name}))
+
+
+def main():
+    allowed = ('install', 'rollback', 'backup')
+    require(sys.platform == 'linux' and sys.flags.isolated and os.getuid() == os.geteuid() == 0
+            and len(sys.argv) == 2 and sys.argv[1] in allowed, 'INSTALLER_USAGE_DISALLOWED')
+    trusted(Path('/run'))
+    fd = os.open('/run/olume-admin.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, 'wb') as lock:
+        guard = os.fstat(lock.fileno())
+        require(stat.S_ISREG(guard.st_mode) and guard.st_uid == 0 and guard.st_nlink == 1 and not guard.st_mode & 0o077,
+                'LIFECYCLE_LOCK_UNTRUSTED')
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        operation = sys.argv[1]
+        running = Path(__file__).absolute()
+        trusted(running)
+        source = running.parent if operation == 'install' else STAGE
+        require(operation == 'install' or running.parent == STAGE, 'INSTALLED_TOOL_REQUIRED')
+        {'install': install, 'rollback': rollback, 'backup': backup}[operation](source, verify(source))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        # 无需读取或显示用户数据、服务配置、命令输出及私有令牌。
+        reason = error.args[0] if isinstance(error, ValueError) and error.args and isinstance(error.args[0], str) else ''
+        print(json.dumps({'status': 'failed', 'reason': reason if re.fullmatch(r'[A-Z_:/a-z0-9.-]+', reason) else 'BOT_DEPLOYMENT_FAILED'}), file=sys.stderr)
+        sys.exit(1)

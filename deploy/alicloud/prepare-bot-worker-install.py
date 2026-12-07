@@ -1,0 +1,132 @@
+#!/usr/bin/python3 -I
+"""用明确的国内站点快照与经审核的云发布生成 BOT 隔离安装材料。"""
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import stat
+
+SOURCE = Path(__file__).parent
+WORKER_ENTRY = 'apps/account-service/src/bot-worker-server.mjs'
+UNIT_ANCHOR = b'[Service]\n'
+ROUTES = ('^~ /v1/', '^~ /objects/', '^~ /public/avatars/', '= /api/oss/presign-put', '= /chat-invite/join')
+
+
+def require(test, code):
+    if not test:
+        raise ValueError(code)
+
+
+def digest(data):
+    return sha256(data).hexdigest()
+
+
+def read_regular(file, limit=128 * 1024):
+    meta = file.lstat()
+    require(stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1 and meta.st_size <= limit, 'INPUT_FILE_UNAPPROVED')
+    data = file.read_bytes()
+    require(len(data) == meta.st_size, 'INPUT_FILE_CHANGED')
+    return data
+
+
+def nginx_candidate(original, blocked=False):
+    anchor = '    location / {\n        proxy_pass http://127.0.0.1:8787;\n    }\n'
+    require(original.count(anchor) == 1 and original.count('server_name c.olume.cn;') == 2
+            and '127.0.0.1:8790' in original and '127.0.0.1:8793' not in original, 'NGINX_BASELINE_UNAPPROVED')
+    paths = [route.split(' ', maxsplit=1)[1] for route in ROUTES]
+    paths += [path.removesuffix('/') for path in paths if path.endswith('/')]
+    for suffix in paths:
+        require(not re.search(r'(?m)^\s*location\b[^\r\n{]*' + re.escape(suffix) + r'(?=\s|["\x27{])', original),
+                'NGINX_BOT_ROUTE_CONFLICT')
+    lines = ['    # OLUME BOT 协作入口（包括既有 WebSocket 与媒体路径）。']
+    for route in ROUTES:
+        lines.extend([f'    location {route} {{',
+                      '        return 503;' if blocked else '        proxy_pass http://127.0.0.1:8793;',
+                      '    }'])
+        if route.startswith('^~ ') and not blocked:
+            # Nginx 会为代理前缀自动补尾斜线；保留原来裸路径的账户响应。
+            lines.extend([f'    location = {route[3:-1]} {{',
+                          '        proxy_pass http://127.0.0.1:8787;', '    }'])
+    return original.replace(anchor, '\n'.join(lines) + '\n' + anchor)
+
+
+def manifest_for(raw):
+    data = json.loads(raw)
+    require(isinstance(data, dict) and data.get('name') == 'olume-cloud' and data.get('nodeMajor') == 22
+            and data.get('sourceDirty') is False and re.fullmatch(r'[0-9a-f]{40}', data.get('sourceCommit', ''))
+            and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', data.get('version', ''))
+            and isinstance(data.get('files'), dict), 'RELEASE_MANIFEST_UNAPPROVED')
+    return data
+
+
+def check_id(identifier, manifest):
+    prefix = manifest['version'] + '-'
+    suffix = identifier.removeprefix(prefix)
+    require(identifier.startswith(prefix) and re.fullmatch(r'[0-9a-f]{8,40}', suffix)
+            and manifest['sourceCommit'].startswith(suffix), 'RELEASE_ID_MISMATCH')
+
+
+def build_candidate(release, old_release, old_manifest, nginx, unit, output, release_id=None):
+    current_raw = read_regular(old_manifest, 1024 * 1024)
+    check_id(old_release, manifest_for(current_raw))
+    candidate_raw = read_regular(release / 'release.json', 1024 * 1024)
+    candidate = manifest_for(candidate_raw)
+    target_id = release_id or candidate['version'] + '-' + candidate['sourceCommit'][:9]
+    check_id(target_id, candidate)
+    require(old_release != target_id, 'RELEASE_ALREADY_CURRENT')
+    originals = read_regular(nginx).decode()
+    account_unit = read_regular(unit, 64 * 1024)
+    require(account_unit.count(UNIT_ANCHOR) == 1 and b'User=olume\nGroup=olume\n' in account_unit
+            and b'model-bridge.env\n' in account_unit and b'bot-bridge.env' not in account_unit
+            and b'/opt/olume-cloud/current/start.mjs\n' in account_unit, 'ACCOUNT_UNIT_UNAPPROVED')
+    staged = {'nginx.original.conf': originals.encode(), 'nginx.bot.conf': nginx_candidate(originals).encode(),
+              'nginx.blocked.conf': nginx_candidate(originals, blocked=True).encode(),
+              'account.original.service': account_unit,
+              'account.bot.service': account_unit.replace(UNIT_ANCHOR, UNIT_ANCHOR +
+                  b'EnvironmentFile=/etc/olume-cloud/bot-bridge.env\n'),
+              'olume-bot.service': read_regular(SOURCE / 'olume-bot.service'),
+              'worker/start-bot-worker.py': read_regular(SOURCE / 'start-bot-worker.py'),
+              'bot-bridge.env': b'OLUME_BOT_AUTH_BRIDGE_KEY_FILE=/etc/olume-cloud/bot-bridge.key\n',
+              'bot.env': (b'OLUME_BOT_AUTH_BRIDGE_KEY_FILE=/etc/olume-bot/bridge.key\n'
+                          b'OLUME_BOT_PUBLIC_URL=https://c.olume.cn\nOLUME_BOT_REGION=cn\n'
+                          b'OLUME_BOT_DATA_DIR=/var/lib/olume-bot/companions\n')}
+    entries = candidate['files']
+    names = ['bot-worker.mjs', WORKER_ENTRY, 'LICENSE', 'NOTICE']
+    names.extend(name for name in entries if name.startswith('licenses/'))
+    for name in names:
+        relative = Path(name)
+        require(not relative.is_absolute() and '..' not in relative.parts, 'RELEASE_PATH_INVALID')
+        require((release / relative).resolve(strict=True) == release.resolve(strict=True) / relative, 'RELEASE_SYMLINK')
+        data = read_regular(release / relative, 64 * 1024 * 1024)
+        require(digest(data) == entries.get(name), 'RELEASE_DIGEST_MISMATCH')
+        staged['worker/' + name] = data
+    require(staged['worker/bot-worker.mjs'] == f'import "./{WORKER_ENTRY}";\n'.encode(), 'BOT_ENTRY_MISMATCH')
+    plan = {'schemaVersion': 1, 'oldRelease': old_release, 'oldManifest': digest(current_raw),
+            'release': target_id, 'manifest': digest(candidate_raw), 'sourceCommit': candidate['sourceCommit'],
+            'files': {name: digest(data) for name, data in sorted(staged.items())}}
+    plan_data = (json.dumps(plan, indent=2) + '\n').encode()
+    installer = (SOURCE / 'install-bot-worker.py.template').read_text().replace('@RELEASE@', target_id).replace(
+        '@ARTIFACT_SHA@', digest(plan_data)).encode()
+    output.mkdir(mode=0o700)
+    for name, data in {**staged, 'artifact.json': plan_data, 'install-bot-worker.py': installer}.items():
+        filename = output / name
+        filename.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
+        with filename.open('xb') as handle:
+            handle.write(data)
+        filename.chmod(0o600)
+    return {'release': target_id, 'artifactSha256': digest(plan_data), 'installerSha256': digest(installer)}
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('release', type=Path)
+    parser.add_argument('old_release')
+    parser.add_argument('old_manifest', type=Path)
+    parser.add_argument('nginx', type=Path)
+    parser.add_argument('unit', type=Path)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--release-id')
+    args = parser.parse_args()
+    print(json.dumps(build_candidate(args.release, args.old_release, args.old_manifest, args.nginx, args.unit,
+        args.output, args.release_id), ensure_ascii=False))

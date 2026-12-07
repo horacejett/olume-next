@@ -1,0 +1,34 @@
+[Unit]
+Description=OLUME BOT collaboration service
+After=network-online.target olume-cloud.service
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=olume-bot
+Group=olume-bot
+WorkingDirectory=/opt/olume-bot/current
+EnvironmentFile=/etc/olume-bot/bot.env
+ExecStart=/usr/bin/python3 -I /opt/olume-bot/current/start-bot-worker.py
+RuntimeDirectory=olume-bot
+RuntimeDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+InaccessiblePaths=/etc/olume-cloud /var/lib/olume-cloud /etc/olume-model
+ReadWritePaths=/var/lib/olume-bot/companions
+LimitNOFILE=4096
+MemoryMax=768M
+MemorySwapMax=0
+LimitCORE=0
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target
