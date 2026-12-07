@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 桌面插件市场可按用途筛选公开插件，兼容旧目录和现有来源。192 项协议及 388 项市场回归通过。 [验证记录](docs/olume/iterations/upstream-v166-2026-12-08.md)
 - 钉钉 BOT 成功终稿支持原生 Markdown，长消息按上游规则分段，保持当前会话和平台回退。857 项 IM 回归与类型检查通过。 [验证记录](docs/olume/iterations/upstream-v166-2026-12-08.md)
 - 记录 Cindy v0.1.166 首轮源码对照、三端已发行基线及设备重连、H5 会话、钉钉、Antigravity 和群话题的可开工项。 [对照报告](docs/upstream-parity/initial-gap-audit-2026-12-07.md)
 - 明确桌面、H5 和云每轮开发均追平 Cindy 最新正式发布。无冲突的正式更新直接引入，同类上游实现完整覆盖时替换自研，有缺口时保留必要的 OLUME 补充。 [开发规则](AGENTS.md)

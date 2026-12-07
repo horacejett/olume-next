@@ -6649,6 +6649,18 @@
         "installedExpand": "インストール済みプラグイン {{count}} 件をすべて表示",
         "installedCollapse": "追加のインストール済みプラグインを隠す",
         "recommendedSection": "おすすめ",
+        "categories": {
+          "label": "用途でプラグインを絞り込む",
+          "all": "すべてのカテゴリ",
+          "productivity": "仕事効率化",
+          "communication": "コミュニケーション",
+          "creative": "制作・デザイン",
+          "knowledge": "検索・知識",
+          "development": "開発ツール",
+          "assistant": "AI アシスタント",
+          "lifestyle": "暮らし・娯楽",
+          "other": "その他"
+        },
         "updatesAvailable": "{{count}} 件のプラグイン更新があります",
         "updateAll": "すべて更新",
         "ignoreRound": "今回は無視",

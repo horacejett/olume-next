@@ -770,6 +770,32 @@ describe('retirement migration from the original plugin', () => {
   });
 });
 
+it('filters the public catalog by purpose without hiding uncategorized legacy plugins', async () => {
+  const items = [
+    { ...detail, marketCategory: 'knowledge' },
+    { ...detail, pluginId: 'office', ghostId: 'google-drive', name: 'Legacy office plugin' },
+    { ...detail, pluginId: 'old', ghostId: 'old-plugin', name: 'Uncategorized plugin' },
+  ];
+  window.electronAPI.pluginMarket.snapshot = async () => ({
+    items, unavailableReason: null, customSourceNames: [], unavailableCustomSourceNames: [],
+  });
+  render(page('/plugins'));
+  await screen.findByText(detail.name);
+  const filters = within(screen.getByRole('radiogroup', { name: 'settings.ghosts.page.categories.label' }));
+  const category = (value: string) => filters.getByRole('radio', { name: `settings.ghosts.page.categories.${value}` });
+  fireEvent.click(category('knowledge'));
+  expect(screen.getByText(detail.name)).toBeTruthy();
+  expect(screen.queryByText('Legacy office plugin')).toBeNull();
+  fireEvent.click(category('productivity'));
+  expect(screen.queryByText(detail.name)).toBeNull();
+  expect(screen.getByText('Legacy office plugin')).toBeTruthy();
+  fireEvent.click(category('other'));
+  expect(screen.getByText('Uncategorized plugin')).toBeTruthy();
+  fireEvent.click(category('all'));
+  expect(screen.getByText(detail.name)).toBeTruthy();
+  expect(screen.getByText('Legacy office plugin')).toBeTruthy();
+});
+
 describe('organization catalog access notice', () => {
   function marketSnapshot(organizationAccessError?: string, items = [detail]) {
     window.electronAPI.pluginMarket.snapshot = async () => ({

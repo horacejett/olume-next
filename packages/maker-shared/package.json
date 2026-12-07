@@ -36,6 +36,7 @@
     "./ghost-card-form": "./src/ghostCardForm.ts",
     "./mail-text-edit": "./src/mailTextEdit.ts",
     "./mail-message": "./src/mailMessage.ts",
+    "./plugin-market-categories": "./src/pluginMarketCategories.ts",
     "./goal-command": "./src/goalCommand.ts",
     "./goal-verdict": "./src/goalVerdict.ts",
     "./history-gap": "./src/historyGap.ts",

@@ -42,6 +42,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { pluginMarketCategories, pluginMarketCategory, type PluginMarketCategory } from '@cindy/maker-shared/plugin-market-categories';
 
 import { WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
@@ -563,6 +564,7 @@ function LocalGhostPluginPage({
     setIgnoredRound(readIgnoredRound(ignoredRoundKey));
   }, [ignoredRoundKey]);
   const [originFilter, setOriginFilter] = useState<PluginPresentationFilter>('all');
+  const [selectedCategory, setSelectedCategory] = useState<PluginMarketCategory>('all');
   const [marketDetail, setMarketDetail] = useState<PluginMarketDetail | null>(null);
   const contributionViewKey = JSON.stringify([location.key, selectedId, marketDetail?.pluginId]);
   const contributionView = useRef({ key: contributionViewKey, token: {} });
@@ -852,14 +854,13 @@ function LocalGhostPluginPage({
       : originFilter === 'custom' && customSourceNames.length === 0
         ? 'all'
         : originFilter;
+  const showCategories = effectiveOriginFilter === 'all' || effectiveOriginFilter === 'public';
+  const category = showCategories ? selectedCategory : 'all';
   const availableMarketItems = useMemo(
-    () =>
-      effectiveOriginFilter === 'all'
-        ? searchedAvailableMarketItems
-        : searchedAvailableMarketItems.filter(
-            (item) => pluginPresentationOrigin(item) === effectiveOriginFilter,
-          ),
-    [effectiveOriginFilter, searchedAvailableMarketItems],
+    () => searchedAvailableMarketItems.filter((item) =>
+      (effectiveOriginFilter === 'all' || pluginPresentationOrigin(item) === effectiveOriginFilter) &&
+      (category === 'all' || pluginMarketCategory(item) === category)),
+    [category, effectiveOriginFilter, searchedAvailableMarketItems],
   );
   // 「自定义」档内按来源市场分组(≥2 个源时展示小标题);组顺序沿用市场添加顺序。
   const organizationAccessErrorKey = pluginMarketOrganizationAccessErrorKey(
@@ -2240,6 +2241,23 @@ function LocalGhostPluginPage({
                   />
                 </div>
 
+                {showCategories ? (
+                  <div className="mb-3 overflow-x-auto">
+                    <SegmentedControl
+                      role="radiogroup"
+                      aria-label={t('settings.ghosts.page.categories.label')}
+                      className="plugin-catalog-filters"
+                      style={WINDOW_NO_DRAG_STYLE}
+                      optionClassName="px-2.5 text-12"
+                      value={category}
+                      onValueChange={setSelectedCategory}
+                      options={pluginMarketCategories.map(value => ({
+                        value,
+                        label: t(`settings.ghosts.page.categories.${value}`),
+                      }))}
+                    />
+                  </div>
+                ) : null}
                 <p className="mb-3 text-12 leading-5 text-[var(--text-tertiary)]">
                   {t('settings.ghosts.remote.installDestination', { device: t('settings.ghosts.remote.thisComputer') })}
                 </p>
