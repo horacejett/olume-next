@@ -151,8 +151,19 @@ export interface ServiceState {
 
 export type StoredState = LegacyServiceState | LegacyServiceStateV2 | LegacyServiceStateV3 | LegacyServiceStateV4 | ServiceState;
 
+export interface SessionAccountSnapshot {
+  session: SessionRecord;
+  account: AccountRecord;
+}
+
+export type AccountStatusSnapshot = Pick<AccountRecord, "region" | "status" | "statusChangedAt">;
+
 export interface StateStore {
   read(): ServiceState;
+  /** 同一已提交版本的会话与账户副本，调用者不能修改持久记录。 */
+  readSessionAccount?(sessionId: string): SessionAccountSnapshot | undefined;
+  /** 持久资源授权只需要区域、启用状态和代次。 */
+  readAccountStatus?(accountId: string): AccountStatusSnapshot | undefined;
   transaction<T>(mutate: (state: ServiceState) => T | Promise<T>): Promise<T>;
 }
 

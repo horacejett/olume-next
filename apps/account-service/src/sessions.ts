@@ -12,6 +12,7 @@ import {
   ServiceError,
   TEMPORARY_INTERNATIONAL_DEPLOYMENT_ID,
   type AccountRecord,
+  type AccountStatusSnapshot,
   type AccountPublicProfile,
   type GatewayAccount,
   type GatewayDeployment,
@@ -19,6 +20,7 @@ import {
   type GatewayLoginIdentity,
   type ServiceState,
   type Region,
+  type SessionAccountSnapshot,
   type SessionRecord,
   type StateStore,
   type PasswordCredential,
@@ -26,6 +28,7 @@ import {
 
 import { normalizeLogin, verifyPassword } from "./passwords.ts";
 import { ensureDeployment } from "./state-migration.ts";
+import { selectAccountStatus, selectSessionAccount } from "./store.ts";
 
 import type { IdentityCardProfile } from "./identity-cards.ts";
 
@@ -96,15 +99,27 @@ export function createSessions(options: {
 
   function active(
     session: SessionRecord | undefined,
-    state: ServiceState,
+    account: AccountStatusSnapshot | undefined,
   ): session is SessionRecord {
     return (
       !!session &&
       session.expiresAt > now() &&
       session.issuer === options.issuer &&
-      state.accounts[session.accountId]?.region === options.region &&
-      state.accounts[session.accountId]?.status === "active"
+      account?.region === options.region &&
+      account.status === "active"
     );
+  }
+
+  function activeInState(session: SessionRecord | undefined, state: ServiceState): session is SessionRecord {
+    return active(session, session ? state.accounts[session.accountId] : undefined);
+  }
+
+  function currentSession(sessionId: string): SessionAccountSnapshot | undefined {
+    const snapshot = store.readSessionAccount
+      ? store.readSessionAccount(sessionId)
+      : selectSessionAccount(store.read(), sessionId);
+    if (!snapshot || snapshot.session.id !== sessionId || !active(snapshot.session, snapshot.account)) return undefined;
+    return snapshot;
   }
 
   function findBinding(state: ServiceState, accountId: string): GatewayBinding | undefined {
@@ -152,17 +167,28 @@ export function createSessions(options: {
 
   function requireSession(state: ServiceState, id: string): SessionRecord {
     const session = state.sessions[id];
-    if (!active(session, state)) throw new ServiceError("UNAUTHORIZED", 401);
+    if (!activeInState(session, state)) throw new ServiceError("UNAUTHORIZED", 401);
     return session;
+  }
+
+  function matchesActor(session: SessionRecord, actor: CloudPrincipal): boolean {
+    return actor.ownerId === session.accountId && actor.region === options.region &&
+      actor.sessionId === session.id && actor.deviceId === session.deviceId &&
+      Number.isFinite(actor.expiresAt) && actor.expiresAt > now();
   }
 
   function requireActor(state: ServiceState, actor: CloudPrincipal): SessionRecord {
     const session = requireSession(state, actor.sessionId);
-    if (actor.ownerId !== session.accountId || actor.region !== options.region ||
-        actor.deviceId !== session.deviceId || !Number.isFinite(actor.expiresAt) ||
-        actor.expiresAt <= now())
+    if (!matchesActor(session, actor))
       throw new ServiceError("UNAUTHORIZED", 401);
     return session;
+  }
+
+  function requireCurrentActor(actor: CloudPrincipal): SessionAccountSnapshot {
+    const snapshot = currentSession(actor.sessionId);
+    if (!snapshot || !matchesActor(snapshot.session, actor))
+      throw new ServiceError("UNAUTHORIZED", 401);
+    return snapshot;
   }
 
   function resolveGateway(state: ServiceState, session: SessionRecord): GatewayAccount {
@@ -176,21 +202,15 @@ export function createSessions(options: {
   }
 
   function isSessionActiveSync(identity: Pick<CloudPrincipal, "ownerId" | "region" | "deviceId" | "sessionId">): boolean {
-      const state = store.read();
-      const session = state.sessions[identity.sessionId];
-      return active(session, state) &&
-        session.id === identity.sessionId &&
-        session.accountId === identity.ownerId &&
-        session.deviceId === identity.deviceId &&
-        identity.region === options.region;
+    if (identity.region !== options.region) return false;
+    const snapshot = currentSession(identity.sessionId);
+    return !!snapshot && snapshot.session.accountId === identity.ownerId && snapshot.session.deviceId === identity.deviceId;
   }
 
   function accountAuthorization(
-    accounts: ServiceState["accounts"], identity: Pick<CloudPrincipal, "ownerId" | "region">,
+    account: AccountStatusSnapshot | undefined, region: Region,
   ): CloudAccountAuthorization | null {
-    if (identity.region !== options.region) return null;
-    const account = Object.hasOwn(accounts, identity.ownerId) ? accounts[identity.ownerId] : undefined;
-    if (!account || account.region !== identity.region || !Number.isSafeInteger(account.statusChangedAt)) return null;
+    if (!account || account.region !== region || !Number.isSafeInteger(account.statusChangedAt)) return null;
     return { active: account.status === "active", generation: account.statusChangedAt };
   }
 
@@ -199,16 +219,12 @@ export function createSessions(options: {
     deploymentFor,
     /** 当前会话绑定的最小会员身份；不向业务模块暴露账户正本。 */
     readMembership(actor: CloudPrincipal): Pick<AccountRecord['membership'], 'id' | 'kind'> {
-      const state = store.read();
-      const session = requireActor(state, actor);
-      const membership = state.accounts[session.accountId].membership;
+      const { account: { membership } } = requireCurrentActor(actor);
       return { id: membership.id, kind: membership.kind };
     },
     /** 仅会员公开字段；subject来自membership.id，绝不是内部ownerId或请求自报。 */
     readIdentityCardProfile(actor: CloudPrincipal): IdentityCardProfile {
-      const state = store.read();
-      const session = requireActor(state, actor);
-      const account = state.accounts[session.accountId];
+      const { account } = requireCurrentActor(actor);
       return { subject: account.membership.id, displayName: account.membership.displayName,
         avatarUrl: account.membership.avatarUrl ?? null, region: account.region };
     },
@@ -217,7 +233,10 @@ export function createSessions(options: {
       identity: Pick<CloudPrincipal, "ownerId" | "region">,
     ): CloudAccountAuthorization | null {
       if (identity.region !== options.region) return null;
-      return accountAuthorization(store.read().accounts, identity);
+      const account = store.readAccountStatus
+        ? store.readAccountStatus(identity.ownerId)
+        : selectAccountStatus(store.read(), identity.ownerId);
+      return accountAuthorization(account, identity.region);
     },
     /** 独立 BOT 服务的请求级投影，同一快照复核会话及关联账号的现行授权。 */
     readAccountAuthorizations(actor: CloudPrincipal, ownerKeys: readonly string[]) {
@@ -229,7 +248,7 @@ export function createSessions(options: {
         if (account.region !== actor.region) continue;
         const identity = { ownerId, region: actor.region };
         const key = botOwnerKey(identity);
-        if (selected.has(key)) result.set(key, accountAuthorization(state.accounts, identity));
+        if (selected.has(key)) result.set(key, accountAuthorization(account, identity.region));
       }
       return ownerKeys.map(ownerKey => ({ ownerKey, access: result.get(ownerKey) ?? null }));
     },
@@ -337,7 +356,7 @@ export function createSessions(options: {
       // 事务串行化使同时刷新返回同一对令牌；短暂重试不误伤有效会话。
       const outcome = await store.transaction(async (state) => {
         const session = state.sessions[refreshToken.split(".")[0] ?? ""];
-        if (!active(session, state) || session.deviceId !== deviceId) return null;
+        if (!activeInState(session, state) || session.deviceId !== deviceId) return null;
         const hash = digest(refreshToken);
         const account = state.accounts[session.accountId];
         if (!account) return null;
@@ -370,20 +389,16 @@ export function createSessions(options: {
           audience: "olume-desktop",
           currentDate: new Date(now()),
         });
-        const state = store.read();
-        const session =
-          typeof payload.sid === "string"
-            ? state.sessions[payload.sid]
-            : undefined;
-        if (!active(session, state) || payload.region !== options.region ||
+        if (typeof payload.sid !== "string" || payload.region !== options.region ||
             typeof payload.exp !== "number" || !Number.isFinite(payload.exp))
           throw new Error("invalid");
+        const snapshot = currentSession(payload.sid);
+        if (!snapshot) throw new Error("invalid");
+        const { session, account } = snapshot;
         const currentSubject = payload.sub === session.accountId;
         const legacySubject = payload.sub === session.legacySubject &&
           (session.legacyAccessUntil ?? 0) > now();
         if (!currentSubject && !legacySubject) throw new Error("invalid");
-        const account = state.accounts[session.accountId];
-        if (!account) throw new Error("invalid");
         if (payload.olume_membership_v !== undefined &&
             (payload.olume_membership_v !== 1 || payload.membership_id !== account.membership.id ||
               payload.ctx !== account.membership.kind)) throw new Error("invalid");
@@ -399,7 +414,7 @@ export function createSessions(options: {
     } {
       const state = store.read();
       const session = Object.values(state.sessions).find(
-        (value) => active(value, state) && equalSecret(value.inferenceToken, token),
+        (value) => activeInState(value, state) && equalSecret(value.inferenceToken, token),
       );
       if (!session || !state.accounts[session.accountId])
         throw new ServiceError("UNAUTHORIZED", 401);
@@ -489,9 +504,7 @@ export function createSessions(options: {
       });
     },
     async readAccountProfile(actor: CloudPrincipal): Promise<AccountPublicProfile> {
-      const state = store.read();
-      const session = requireActor(state, actor);
-      const account = state.accounts[session.accountId];
+      const { session, account } = requireCurrentActor(actor);
       return {
         ownerId: session.accountId,
         region: account.region,
@@ -502,7 +515,7 @@ export function createSessions(options: {
     async rotateInference(sessionId: string): Promise<string> {
       return store.transaction((state) => {
         const session = state.sessions[sessionId];
-        if (!active(session, state)) throw new ServiceError("UNAUTHORIZED", 401);
+        if (!activeInState(session, state)) throw new ServiceError("UNAUTHORIZED", 401);
         session.inferenceToken = `olume_${secret()}`;
         return session.inferenceToken;
       });

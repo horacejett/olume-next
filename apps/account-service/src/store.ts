@@ -10,10 +10,26 @@ import {
   unlinkSync,
 } from "node:fs";
 import path from "node:path";
-import type { ServiceState, StateStore, StoredState } from "./contracts.ts";
+import type { AccountStatusSnapshot, ServiceState, SessionAccountSnapshot, StateStore, StoredState } from "./contracts.ts";
 import { stateSchema, storedStateSchema } from "./state-schema.ts";
 import { emptyState, prepareState, type StoreOptions } from "./state-migration.ts";
 export { emptyState } from "./state-migration.ts";
+
+/** 从同一个调用者持有的状态版本取关联记录，不暴露其他会话与账户。 */
+export function selectSessionAccount(state: ServiceState, sessionId: string): SessionAccountSnapshot | undefined {
+  if (!Object.hasOwn(state.sessions, sessionId)) return undefined;
+  const session = state.sessions[sessionId];
+  if (!session || session.id !== sessionId || !Object.hasOwn(state.accounts, session.accountId)) return undefined;
+  const account = state.accounts[session.accountId];
+  return account ? { session, account } : undefined;
+}
+
+export function selectAccountStatus(state: ServiceState, accountId: string): AccountStatusSnapshot | undefined {
+  if (!Object.hasOwn(state.accounts, accountId)) return undefined;
+  const account = state.accounts[accountId];
+  if (!account) return undefined;
+  return { region: account.region, status: account.status, statusChangedAt: account.statusChangedAt };
+}
 
 /** 串行事务先持久化再发布，写盘失败不会让内存领先于磁盘。 */
 export function createStateStore(
@@ -24,6 +40,11 @@ export function createStateStore(
   let pending: Promise<unknown> = Promise.resolve();
   return {
     read: () => structuredClone(current),
+    readSessionAccount(sessionId) {
+      const snapshot = selectSessionAccount(current, sessionId);
+      return snapshot ? structuredClone(snapshot) : undefined;
+    },
+    readAccountStatus: accountId => selectAccountStatus(current, accountId),
     transaction<T>(
       mutate: (state: ServiceState) => T | Promise<T>,
     ): Promise<T> {

@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { createSessions } from "../sessions.ts";
-import { openFileStore } from "../store.ts";
+import { createStateStore, openFileStore } from "../store.ts";
 import { createCloudIsSessionActive } from "../cloud-authenticate.ts";
 
 const cleanups: Array<() => void> = [];
@@ -28,7 +29,7 @@ async function setup() {
   const tokens = await app.sessions.issue(ownerId, "synthetic-device");
   const { session, expiresAt } = await app.sessions.authenticate(tokens.accessToken);
   const identity = { ownerId, region: "cn" as const, sessionId: session.id, deviceId: session.deviceId };
-  return { ...app, tokens, identity, actor: { ...identity, expiresAt }, open, now,
+  return { ...app, options, tokens, identity, actor: { ...identity, expiresAt }, open, now,
     stateFile: path.join(directory, "state.enc"), advance: (milliseconds: number) => { now += milliseconds; } };
 }
 
@@ -98,5 +99,100 @@ describe("推送发送前的只读持久会话复核", () => {
     await afterRevoke.sessions.revoke(app.identity.sessionId);
     afterRevoke.disk.close();
     await expect(app.open().check(app.identity)).resolves.toBe(false);
+  });
+});
+
+describe("按会话与账号读取的鉴权路径", () => {
+  it("大量会话下只复制目标身份，改动返回记录不影响下一次鉴权", async () => {
+    const app = await setup();
+    const source = app.disk.store;
+    await source.transaction((state) => {
+      const template = state.sessions[app.identity.sessionId];
+      for (let index = 0; index < 10_000; index++) {
+        const id = randomUUID();
+        state.sessions[id] = { ...template, id, deviceId: `synthetic-other-${index}` };
+      }
+    });
+    const blocked = vi.fn((): never => { throw new Error("鉴权不能复制整个账户状态"); });
+    const sessions = createSessions({ ...app.options, deployment: undefined, store: { ...source, read: blocked } });
+    const clone = vi.spyOn(globalThis, "structuredClone");
+    try {
+      const initial = await sessions.authenticate(app.tokens.accessToken);
+      const originalName = initial.account.membership.displayName;
+      initial.session.deviceId = "modified-device";
+      initial.account.membership.displayName = "改动结果";
+      initial.account.loginIdentities[0].gatewayUserId = 999_999;
+      const status = source.readAccountStatus!(app.identity.ownerId)!;
+      status.status = "disabled";
+
+      const fresh = await sessions.authenticate(app.tokens.accessToken);
+      expect(fresh.session.deviceId).toBe(app.identity.deviceId);
+      expect(fresh.account.loginIdentities[0].gatewayUserId).toBe(1);
+      expect(sessions.isSessionActiveSync(app.identity)).toBe(true);
+      expect(sessions.readMembership(app.actor)).toEqual({ id: fresh.account.membership.id, kind: "personal" });
+      expect(sessions.readIdentityCardProfile(app.actor).displayName).toBe(originalName);
+      expect(await sessions.readAccountProfile(app.actor)).toMatchObject({ displayName: originalName });
+      expect(sessions.readAccountAuthorization(app.identity)?.active).toBe(true);
+      expect(sessions.isSessionActiveSync({ ...app.identity, sessionId: "__proto__" })).toBe(false);
+      expect(blocked).not.toHaveBeenCalled();
+      expect(clone.mock.calls.length).toBeGreaterThan(0);
+      for (const [value] of clone.mock.calls) {
+        expect(Object.keys(Object(value))).toEqual(["session", "account"]);
+      }
+    } finally {
+      clone.mockRestore();
+    }
+    await sessions.revoke(app.identity.sessionId);
+    expect(sessions.isSessionActiveSync(app.identity)).toBe(false);
+    await expect(sessions.authenticate(app.tokens.accessToken)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(blocked).not.toHaveBeenCalled();
+  });
+
+  it("正在写入及失败的事务不发布撤权，正式提交后立即拒绝旧会话", async () => {
+    const now = 1_800_000_000_000;
+    let fail = false;
+    const store = createStateStore(undefined, () => { if (fail) throw new Error("合成写入失败"); });
+    const sessions = createSessions({ store, issuer: "https://account.test.invalid", region: "cn", now: () => now,
+      signingKey: Buffer.alloc(32, 17), deployment: { id: "synthetic", url: "https://gateway.test.invalid" } });
+    const ownerId = await sessions.register({ id: 1, username: "synthetic", displayName: "合成用户",
+      cookie: "SYNTHETIC_COOKIE", apiKey: "SYNTHETIC_KEY" });
+    const pair = await sessions.issue(ownerId, "synthetic-device");
+    const { session } = await sessions.authenticate(pair.accessToken);
+    const identity = { ownerId, region: "cn" as const, sessionId: session.id, deviceId: session.deviceId };
+    let begin!: () => void;
+    let resume!: () => void;
+    const started = new Promise<void>(resolve => { begin = resolve; });
+    const waiting = new Promise<void>(resolve => { resume = resolve; });
+    fail = true;
+    const pending = store.transaction(async (state) => {
+      delete state.sessions[session.id];
+      state.accounts[ownerId].status = "disabled";
+      begin();
+      await waiting;
+    });
+    await started;
+    try {
+      expect(sessions.isSessionActiveSync(identity)).toBe(true);
+      await expect(sessions.authenticate(pair.accessToken)).resolves.toHaveProperty("session.id", session.id);
+      expect(sessions.readAccountAuthorization(identity)?.active).toBe(true);
+    } finally { resume(); }
+    await expect(pending).rejects.toThrow("合成写入失败");
+    expect(sessions.isSessionActiveSync(identity)).toBe(true);
+    expect(sessions.readAccountAuthorization(identity)?.active).toBe(true);
+    fail = false;
+    await sessions.revoke(session.id);
+    expect(sessions.isSessionActiveSync(identity)).toBe(false);
+    await expect(sessions.authenticate(pair.accessToken)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
+  it("保留只提供完整快照的现有存储适配器", async () => {
+    const app = await setup();
+    const { read, transaction } = app.disk.store;
+    const sessions = createSessions({ ...app.options, store: { read, transaction } });
+    expect(sessions.isSessionActiveSync(app.identity)).toBe(true);
+    await expect(sessions.authenticate(app.tokens.accessToken)).resolves.toHaveProperty("session.id", app.identity.sessionId);
+    expect(sessions.readAccountAuthorization(app.identity)?.active).toBe(true);
+    await sessions.revoke(app.identity.sessionId);
+    expect(sessions.isSessionActiveSync(app.identity)).toBe(false);
   });
 });
