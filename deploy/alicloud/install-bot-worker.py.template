@@ -240,12 +240,24 @@ def edge(stage, name, plan):
 
 
 def public_health():
-    for endpoint, expected in (('/healthz', b'200'), ('/api/auth/providers', b'200'),
-                               ('/v1/me', b'401'), ('/chat-invite/join', b'200')):
-        code = command(['/usr/bin/curl', '--noproxy', '*', '--silent', '--max-time', '8',
-                        '--resolve', 'c.olume.cn:443:127.0.0.1', '--output', '/dev/null',
-                        '--write-out', '%{http_code}', 'https://c.olume.cn' + endpoint], timeout=10)
-        require(code == expected, 'PUBLIC_HEALTH_CHECK_FAILED:' + endpoint)
+    routes = (('/healthz', b'200'), ('/api/auth/providers', b'200'),
+              ('/v1/me', b'401'), ('/chat-invite/join', b'200'))
+    deadline = time.monotonic() + 8
+    while True:
+        for endpoint, expected in routes:
+            try:
+                code = command(['/usr/bin/curl', '--noproxy', '*', '--silent', '--max-time', '1',
+                                '--resolve', 'c.olume.cn:443:127.0.0.1', '--output', '/dev/null',
+                                '--write-out', '%{http_code}', 'https://c.olume.cn' + endpoint], timeout=2)
+            except (ValueError, OSError, subprocess.TimeoutExpired):
+                code = b''
+            if code != expected:
+                break
+        else:
+            return
+        # systemctl reload 可早于新 Nginx worker 接受连接，短暂响应仍可能来自旧路由。
+        require(time.monotonic() < deadline, 'PUBLIC_HEALTH_CHECK_FAILED:' + endpoint)
+        time.sleep(0.1)
 
 
 def tree_entries(base, uids):

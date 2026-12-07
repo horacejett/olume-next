@@ -177,6 +177,14 @@ class TransferAndRecoveryTest(unittest.TestCase):
 
 
 class RolloutOrderTest(unittest.TestCase):
+    def test_edge_probes_wait_for_reloaded_workers_to_replace_blocked_routes(self):
+        with patch.object(install, 'command', side_effect=[b'200', b'200', b'503',
+                                                           b'200', b'200', b'401', b'200']) as command, \
+                patch.object(install.time, 'sleep') as pause:
+            install.public_health()
+        self.assertEqual(command.call_count, 7)
+        pause.assert_called_once_with(0.1)
+
     def test_stopped_service_requires_explicit_empty_systemd_properties(self):
         properties = (b'User=olume\nMainPID=0\nControlPID=0\nActiveState=inactive\n'
                       b'Job=0\nDropInPaths=\n')
