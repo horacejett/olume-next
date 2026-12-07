@@ -2,6 +2,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { CloudPrincipal } from "../cloud-contract.ts";
+import { BOT_CLOUD_WEB_SOCKET_PATH } from "../bot-worker-routing.ts";
 import type { createModel } from "./model.ts";
 import { object, requireValue, text } from "./store.ts";
 
@@ -258,7 +259,7 @@ export function createRealtime(options: {
       socket: Duplex,
       head: Buffer,
     ): Promise<boolean> {
-      if (new URL(req.url ?? "/", "http://localhost").pathname !== "/v1/ws")
+      if (new URL(req.url ?? "/", "http://localhost").pathname !== BOT_CLOUD_WEB_SOCKET_PATH)
         return false;
       // server.clients 包含未鉴权连接，避免认证窗口绕过总连接预算。
       if (closed || server.clients.size >= limits.connections) {

@@ -18,6 +18,7 @@ import {
 } from "./invitationAccount.ts";
 import { createModel, type Context } from "./model.ts";
 import { CloudError, object, requireValue, text } from "./store.ts";
+import { isBotCloudHttpPath } from "../bot-worker-routing.ts";
 
 export interface CompanionCloudOptions {
   dataDir: string;
@@ -29,6 +30,13 @@ export interface CompanionCloudOptions {
   invitations?: InvitationPolicy;
   /** 邀请及访客执行的账户正本；缺省拒绝这些授权操作，不能用本地Actor状态代替。 */
   readAccountAuthorization?: ReadAccountAuthorization;
+  /** 外部 BOT 在完成异步准备后，为本次同步操作取得当前账户代次。 */
+  withAccountAuthorizations?: <T>(
+    token: string,
+    principal: CloudPrincipal,
+    ownerKeys: readonly string[],
+    run: () => T,
+  ) => Promise<T>;
   realtimeLimits?: Partial<RealtimeLimits>;
   objects?: ObjectOptions;
   readAccountProfile?: CloudReadAccountProfile;
@@ -102,7 +110,8 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
     let p: CloudPrincipal;
     try {
       p = await options.authenticate(token);
-    } catch {
+    } catch (error) {
+      if (error instanceof CloudError && error.status === 503) throw error;
       throw new CloudError(401, "UNAUTHENTICATED");
     }
     requireValue(!closed, 503, "SERVICE_CLOSED");
@@ -137,8 +146,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
       url.pathname.startsWith("/objects/") ||
       url.pathname.startsWith("/public/avatars/");
     const presign = url.pathname === "/api/oss/presign-put";
-    if (!url.pathname.startsWith("/v1/") && !objectPath && !presign)
-      return false;
+    if (!isBotCloudHttpPath(url.pathname)) return false;
     try {
       requireValue(!closed, 503, "SERVICE_CLOSED");
       if (objectPath) {
@@ -192,71 +200,78 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
       }
       const p = await authenticate(token);
       requireValue(sameIdentity(initial, p), 401, "UNAUTHENTICATED");
-      const acting = req.headers["x-chat-actor"];
-      requireValue(!acting || typeof acting === "string");
-      const ctx: Context = {
-        principal: p,
-        actorId: acting as string | undefined,
-        approvedHomeDeviceId,
-        invitationAccountProof: undefined,
-        inviteeProfile: acceptingInvite ? profile : undefined,
-      };
-      const invitationAccount = model.invitationAccount(
-        ctx,
-        url.pathname.slice(3),
-        req.method ?? "GET",
-        body,
-      );
-      if (invitationAccount) {
-        ctx.invitationAccountProof = readInvitationAccountProof(
-          options.readAccountAuthorization,
-          invitationAccount,
-        );
-      }
       const media =
         /^\/v1\/conversations\/([^/]+)\/media(?:\/([^/]+)(\/complete)?)?$/.exec(
           url.pathname,
         );
-      let result: unknown;
-      if (profile && !acceptingInvite) model.refreshProfile(ctx, profile);
-      if (profile && url.pathname === "/v1/profile/refresh")
-        result = {
-          actor: (
-            model.request(
-              ctx,
-              "/me",
-              "GET",
-              undefined,
-              new URLSearchParams(),
-            ) as { actor: unknown }
-          ).actor,
+      const complete = () => {
+        requireValue(!closed && !req.aborted && !res.destroyed, 503, "SERVICE_UNAVAILABLE");
+        const acting = req.headers["x-chat-actor"];
+        requireValue(!acting || typeof acting === "string");
+        const ctx: Context = {
+          principal: p,
+          actorId: acting as string | undefined,
+          approvedHomeDeviceId,
+          invitationAccountProof: undefined,
+          inviteeProfile: acceptingInvite ? profile : undefined,
         };
-      else if (presign && req.method === "POST") {
-        requireValue(objects, 501, "OBJECTS_UNAVAILABLE");
-        result = objects.prepare(p, token, body, null);
-      } else if (media) {
-        requireValue(objects, 501, "MEDIA_NOT_IMPLEMENTED");
-        if (req.method === "POST" && !media[2])
-          result = objects.prepare(p, token, body, media[1]!, ctx.actorId);
-        else if (req.method === "POST" && media[3])
-          result = objects.complete(p, media[1]!, media[2]!, ctx.actorId, body);
-        else if (req.method === "GET" && media[2] && !media[3])
-          result = objects.metadata(
-            p,
-            token,
-            media[1]!,
-            media[2]!,
-            ctx.actorId,
-          );
-        else requireValue(false, 405, "METHOD_NOT_ALLOWED");
-      } else
-        result = model.request(
+        const invitationAccount = model.invitationAccount(
           ctx,
           url.pathname.slice(3),
           req.method ?? "GET",
           body,
-          url.searchParams,
         );
+        if (invitationAccount) {
+          ctx.invitationAccountProof = readInvitationAccountProof(
+            options.readAccountAuthorization,
+            invitationAccount,
+          );
+        }
+        let result: unknown;
+        if (profile && !acceptingInvite) model.refreshProfile(ctx, profile);
+        if (profile && url.pathname === "/v1/profile/refresh")
+          result = {
+            actor: (
+              model.request(
+                ctx,
+                "/me",
+                "GET",
+                undefined,
+                new URLSearchParams(),
+              ) as { actor: unknown }
+            ).actor,
+          };
+        else if (presign && req.method === "POST") {
+          requireValue(objects, 501, "OBJECTS_UNAVAILABLE");
+          result = objects.prepare(p, token, body, null);
+        } else if (media) {
+          requireValue(objects, 501, "MEDIA_NOT_IMPLEMENTED");
+          if (req.method === "POST" && !media[2])
+            result = objects.prepare(p, token, body, media[1]!, ctx.actorId);
+          else if (req.method === "POST" && media[3])
+            result = objects.complete(p, media[1]!, media[2]!, ctx.actorId, body);
+          else if (req.method === "GET" && media[2] && !media[3])
+            result = objects.metadata(
+              p,
+              token,
+              media[1]!,
+              media[2]!,
+              ctx.actorId,
+            );
+          else requireValue(false, 405, "METHOD_NOT_ALLOWED");
+        } else
+          result = model.request(
+            ctx,
+            url.pathname.slice(3),
+            req.method ?? "GET",
+            body,
+            url.searchParams,
+          );
+        return result;
+      };
+      const result = options.withAccountAuthorizations && !presign && !media
+        ? await options.withAccountAuthorizations(token, p, model.authorizationKeys(p), complete)
+        : complete();
       respond(res, 200, result);
     } catch (error) {
       const e = errorPayload(error);

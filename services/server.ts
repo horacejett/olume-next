@@ -8,9 +8,20 @@ async function main(): Promise<void> {
   const bridgeKeyFile = process.env.OLUME_MODEL_AUTH_BRIDGE_KEY_FILE;
   const endpoint = process.env.OLUME_MODEL_GATEWAY_ENDPOINT;
   if (endpoint !== undefined && bridgeKeyFile === undefined) throw new Error('MODEL_BRIDGE_REQUIRED');
+  const botKeyFile = process.env.OLUME_BOT_AUTH_BRIDGE_KEY_FILE;
+  let botAuthBridge: { key: string } | null | undefined;
+  if (botKeyFile !== undefined) {
+    try {
+      botAuthBridge = { key: readModelBridgeKey(botKeyFile) };
+    } catch {
+      botAuthBridge = null;
+      console.error('OLUME BOT 授权桥密钥不可用。');
+    }
+  }
   const runtime = await createCloudRuntime({
     config,
     ...(bridgeKeyFile !== undefined ? { modelBridge: { key: readModelBridgeKey(bridgeKeyFile), endpoint } } : {}),
+    botAuthBridge,
     // 统一发布入口显式开放单任务协作；鉴权、范围和恢复撤销由宿主统一处理。
     sharedTasks: true,
     pluginMarket: true,

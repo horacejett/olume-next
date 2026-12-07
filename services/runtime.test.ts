@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
-import { mkdtemp, rm, mkdir, writeFile, access } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, writeFile, access, rename, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket, { WebSocketServer } from 'ws';
@@ -15,6 +15,9 @@ import { digest } from '../apps/account-service/src/sessions.ts';
 import { runAccountLifecycleOperation } from '../apps/account-service/src/account-lifecycle.ts';
 import { createCloudRuntime, type CloudRuntimeOptions } from './runtime.ts';
 import { createModelGatewayServer } from './model-gateway.ts';
+import { createBotAuthClient } from './bot-auth-bridge.ts';
+import { botOwnerKey } from './bot-owner-key.ts';
+import { createBotWorker, createScopedBotWorkerAuthorization } from './bot-worker.ts';
 import { syntheticSpeechConfiguration } from './speech-configuration.fixture.ts';
 import { sessionBody as voiceBody, refineBody } from './speech-cloud/fixture.ts';
 
@@ -23,7 +26,7 @@ const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
 async function fixture(directory?: string, trustLoopbackProxy = false, turnConfigurationFile?: string,
-  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker' | 'oauthConfigurationFile' | 'speechConfigurationFile' | 'skillHub' | 'modelBridge'> = {},
+  push: Pick<CloudRuntimeOptions, 'pushConfigurationFile' | 'pushTestEndpoint' | 'pluginMarket' | 'oauthBroker' | 'oauthConfigurationFile' | 'speechConfigurationFile' | 'skillHub' | 'modelBridge' | 'botAuthBridge'> = {},
   webCallbackUrl?: string) {
   // macOS 的临时目录可能超过 Unix socket 的路径上限；仅市场用例使用私有短目录。
   const temporary = (push.pluginMarket || push.skillHub) && process.platform !== 'win32' ? '/tmp' : os.tmpdir();
@@ -94,6 +97,77 @@ async function fixture(directory?: string, trustLoopbackProxy = false, turnConfi
   }
   return { runtime, root, base, http, request, login, config, gateway, env };
 }
+
+test('独立 BOT 授权不可用时账户仍能登录且不会抢占 BOT 存储', async () => {
+  const f = await fixture(undefined, false, undefined, { botAuthBridge: null });
+  const pair = await f.login('alice', 'isolated-bot-desktop');
+  expect((await f.http('/healthz')).status).toBe(200);
+  expect((await f.request('/api/device-link/devices', pair.accessToken)).status).toBe(200);
+  for (const route of ['/v1/me', '/objects/test', '/public/avatars/test', '/api/oss/presign-put', '/chat-invite/join']) {
+    const response = await f.request(route, pair.accessToken);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: { code: 'BOT_SERVICE_EXTERNAL' } });
+  }
+  await expect(access(path.join(f.root, 'companions'))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+test('BOT 切出、单独恢复及回退使用同一份已提交数据', async () => {
+  const first = await fixture();
+  const alice = await first.login('alice', 'isolated-bot-alice');
+  const me = await (await first.request('/v1/me', alice.accessToken)).json();
+  const bot = await (await first.request('/v1/actors', alice.accessToken, {
+    operationId: 'isolated-bot-create', kind: 'bot', externalId: 'isolated-bot', name: '合成 BOT',
+  })).json();
+  const group = await (await first.request('/v1/conversations', alice.accessToken, {
+    operationId: 'isolated-bot-group', kind: 'group', name: '合成群聊', participants: [bot.id],
+  })).json();
+  expect(group.id).toBeTypeOf('string');
+  await first.runtime.close();
+
+  const embeddedPath = path.join(first.root, 'companions');
+  const workerPath = path.join(first.root, 'independent-bot');
+  await rename(embeddedPath, workerPath);
+  const key = Buffer.alloc(32, 27).toString('base64url');
+  const account = await fixture(first.root, false, undefined, { botAuthBridge: { key, port: 0 } });
+  const bridge = account.runtime.botAuthServer?.address();
+  if (!bridge || typeof bridge === 'string') throw new Error('授权桥未开始监听');
+  const openWorker = async () => {
+    const worker = await createBotWorker({
+      port: 0, region: 'cn', publicBaseUrl: account.config.publicUrl, dataDirectory: await realpath(workerPath),
+      authorization: createScopedBotWorkerAuthorization(createBotAuthClient({ key, port: bridge.port }), botOwnerKey),
+    });
+    cleanup.push(() => worker.close());
+    return worker;
+  };
+  const request = (worker: Awaited<ReturnType<typeof openWorker>>, route: string, body?: unknown) => {
+    const address = worker.server.address();
+    if (!address || typeof address === 'string') throw new Error('BOT 未开始监听');
+    return fetch(`http://127.0.0.1:${address.port}${route}`, {
+      method: body === undefined ? 'GET' : 'POST', signal: AbortSignal.timeout(5000),
+      headers: { Authorization: `Bearer ${alice.accessToken}`, 'Content-Type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  };
+  const worker = await openWorker();
+  expect((await request(worker, '/readyz')).status).toBe(200);
+  expect((await (await request(worker, '/v1/me')).json()).actor.id).toBe(me.actor.id);
+  const operation = { operationId: 'independent-write', content: [{ type: 'text', text: '切换后的合成消息' }] };
+  const route = `/v1/conversations/${group.id}/messages`;
+  const response = await request(worker, route, operation);
+  expect(response.status).toBe(200);
+  const receipt = await response.json();
+  await worker.close();
+  const bob = await account.login('bob', 'isolated-bot-bob');
+  expect((await account.request('/api/device-link/devices', bob.accessToken)).status).toBe(200);
+
+  const restarted = await openWorker();
+  expect(await (await request(restarted, route, operation)).json()).toEqual(receipt);
+  await restarted.close();
+  await account.runtime.close();
+  await rename(workerPath, embeddedPath);
+  const reverted = await fixture(first.root);
+  expect(await (await reverted.request(route, alice.accessToken, operation)).json()).toEqual(receipt);
+});
 
 test('统一云入口使用显式 H5 回跳配置，转发头不能选择其他回跳', async () => {
   const callback = 'https://h5.olume.cn/auth/callback';
