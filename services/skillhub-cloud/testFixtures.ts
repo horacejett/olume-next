@@ -23,6 +23,7 @@ export async function bytes(text = "说明") {
   zip.file(
     "SKILL.md",
     `---\nname: test-skill\ndescription: 合成技能\n---\n${text}`,
+    { date: new Date("2024-01-01T00:00:00Z") },
   );
   return zip.generateAsync({ type: "nodebuffer" });
 }
