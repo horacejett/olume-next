@@ -63,6 +63,10 @@ class RecoveryBaselineTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '摘要不匹配'):
             preparer.approved_baseline(self.release_id, self.release, self.unit)
 
+    def test_accepts_the_nine_character_release_id_used_by_bot_installer(self):
+        release_id = '0.1.49-' + self.source[:9]
+        self.assertEqual(preparer.approved_baseline(release_id, self.release, self.unit)['releaseId'], release_id)
+
     def test_rejects_conflicting_service_restart_policy(self):
         self.unit.write_text(self.unit.read_text().replace('Restart=no', 'Restart=always'), encoding='utf-8')
         with self.assertRaisesRegex(ValueError, '单写者'):

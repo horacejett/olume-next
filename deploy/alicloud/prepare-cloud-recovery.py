@@ -38,7 +38,9 @@ def approved_baseline(release_id, release_dir, unit_file):
             not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version) or not isinstance(source, str) or
             not re.fullmatch(r'[0-9a-f]{40}', source)):
         raise ValueError('无效的云服务发布清单')
-    if release_id != f'{version}-{source[:8]}':
+    prefix = f'{version}-'
+    suffix = release_id.removeprefix(prefix)
+    if not release_id.startswith(prefix) or not re.fullmatch(r'[0-9a-f]{8,40}', suffix) or not source.startswith(suffix):
         raise ValueError('发布目录名与版本及源码不匹配')
 
     files = parsed.get('files')

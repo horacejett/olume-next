@@ -5,6 +5,7 @@
 ## 固定材料与入口
 
 - 编排器从精确新发布和上一阶段已部署的独立 BOT 安装材料生成。工作包包含固定的旧管理脚本、旧清单及新 worker、SQLite 工具的摘要。实际执行前核验旧安装目录、现役 unit、Nginx 独立路由和当前发布身份。新包的 BOT 入口和迁移入口均按发布清单核验。 [编排器](../deploy/alicloud/prepare-bot-worker-install.py)
+- 使用 `prepare-bot-worker-install.py sqlite-transition <新发布目录> <已部署拆分材料目录> <输出目录>` 生成第二阶段。恢复包使用与实际账户发布一致的版本目录名。 [恢复包生成](cloud-self-recovery-2026-12-07.md#生成与新账户发布对应的恢复包)
 - 管理者将校验过的根私有材料置于 `/root/olume-bot-sqlite-<新版本>`，使用隔离 Python 运行该目录下固定安装器的 `apply` 或 `rollback`。操作持有现用生命周期锁，两个方向分别记录进度，另一个版本无法接管已暂停的事务。 [安装器](../deploy/alicloud/install-bot-sqlite.py.template)
 - 切换时先禁止 BOT 自动启动并停写，在同卷复制 BOT 完整树。使用新版离线 CLI 建两份 SQLite 库、检查数据与文件所有者，再把原 JSON 树归档并替换为经验证的副本。最后更新 BOT 发布与存储配置并以实际 BOT 端点复核就绪。启动失败可重跑同一动作。
 - 回退时复制并验证当前最新 SQLite 树，用离线 CLI 导出最新 JSON，再切回旧 worker。旧 JSON 和本次最新 SQLite 树均保留于 root 私有目录。执行中断后通过持久 systemd 停写门禁保护目录，使用同一安装器、同一动作继续；两个版本的归档各自保留。需要足够空间容纳完整副本，归档只用于本机版本回退。验收加密冷备和异机恢复仍按全云发布流程处理。
