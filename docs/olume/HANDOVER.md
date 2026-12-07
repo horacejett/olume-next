@@ -8,6 +8,8 @@
 
 **2026-12-07 深圳登录服务自动恢复已启用**。独立 systemd 计时器已在 0.1.46 输出 `armed/POLICY_HEALTHY`，账户、模型和 H5 的 PID 保持。隔离 Ubuntu 已验证强杀后归档遗留锁和审核 socket、持续卡死恢复、人工停机和运维锁保护、同版数据和回退。0.1.49 候选补模块故障隔离、账户定点鉴权和本地运行诊断，1,519 项测试及 36 类跨版演练通过。首次 BOT 切换的登录连续性、SQLite 正式编排和切换后的新版本恢复门禁继续跟进。 [验收、暂停和后续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-self-recovery-2026-12-07.md)
 
+**恢复补验**。源码合成模拟确认，卡死恢复已停止服务，但首次启动失败并留下 `inactive/dead` 时，现有计时器会跳过后续启动。下一批补齐恢复中断后的有限续跑，并验证保持人工停机、维护和写锁保护。站外探测、恢复失败告警和异机冷恢复证据均待补。 [模拟证据与接续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-self-recovery-2026-12-07.md#遗留的自动恢复分支)
+
 **2026-12-07 BOT 隔离与行级存储**。隔离 Ubuntu 全链复验中，独立 BOT 崩溃后 5.4 秒恢复，登录进程保持，回退保留切换后消息。首次切换实测仍有短暂 502，深圳保持 0.1.46。0.1.48 `918b500012` 将 BOT 会话和附件索引迁移到 SQLite，24 次合成续租的堆峰约从 193 MiB 降至 9 MiB；同版 typecheck、1,505 项测试及 Ubuntu 最新消息、附件回退均通过。生产首切要满足现有用户连续性，后续 SQLite 切换只需停 BOT。 [验证、发布门禁与接续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/bot-worker-isolation-2026-12-07.md)
 
 **2026-12-07 账户云复发及恢复**。11:25:35，账户宿主 0.1.46 在结构化复制反序列化时堆耗尽。独立模型与 H5 仍在线。SSH 归档七项孤立临时对象，14:23:37 同版恢复。最吻合的热点为 BOT 会话快照全量复制，普通租约续期也走这条路径。合成事务复验了短时分配放大，具体触发请求和此前堆累积来源待查。 [事故证据与现网边界](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-memory-2026-12-04.md#2026-12-07-独立模型进程上线后的复发)
