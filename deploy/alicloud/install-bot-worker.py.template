@@ -295,6 +295,18 @@ def transfer(target, account, bot):
         os.chown(path, owner.pw_uid, owner.pw_gid, follow_symlinks=False)
 
 
+def require_legacy_storage():
+    # SQLite 可能拥有切换后的最新写入，旧编排无权启用旧 JSON 或声明已验证冷备。
+    for base in (EMBEDDED, ISOLATED):
+        for directory in (base, base / 'objects'):
+            for name in ('state.sqlite', 'state.sqlite-journal', 'state.sqlite-wal', 'state.sqlite-shm'):
+                try:
+                    (directory / name).lstat()
+                except FileNotFoundError:
+                    continue
+                raise ValueError('BOT_SQLITE_REQUIRES_PINNED_LIFECYCLE')
+
+
 def archive_dead_bot_locks(stage, owners):
     base = ISOLATED if os.path.lexists(ISOLATED) else EMBEDDED
     require(base.resolve(strict=True) == base and base.is_dir() and base.stat().st_uid in owners,
@@ -397,6 +409,7 @@ def start_external():
 
 
 def rollback(stage, plan):
+    require_legacy_storage()
     original, _ = installed_preflight(stage, plan)
     account, bot = identities()
     edge(stage, 'blocked', plan)
@@ -417,6 +430,7 @@ def rollback(stage, plan):
 
 
 def install(source, plan):
+    require_legacy_storage()
     original = verify_release(plan['oldRelease'], plan['oldManifest'])
     candidate = verify_release(plan['release'], plan['manifest'])
     require(current_path() == original and digest(regular(SITE)) == plan['files']['nginx.original.conf']
@@ -454,6 +468,7 @@ def install(source, plan):
 
 
 def backup(stage, plan):
+    require_legacy_storage()
     _, candidate = installed_preflight(stage, plan)
     require(current_path() == candidate and digest(regular(SITE)) == plan['files']['nginx.bot.conf'], 'BOT_NOT_ACTIVE_RELEASE')
     account, bot = identities()
