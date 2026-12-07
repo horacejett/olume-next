@@ -152,6 +152,16 @@ class RecoveryOrderTest(unittest.TestCase):
     def test_manual_stopped_unit_cannot_be_resumed_without_checkpoint(self):
         self.assertIsNone(runner.interrupted_recovery(stopped(), 850 * 10**9))
 
+    def test_hang_does_not_adopt_a_different_stop_as_its_baseline(self):
+        self.health.return_value = 'timeout'
+        re_stopped = {**stopped(), 'InvocationID': 'f' * 32, 'InactiveEnterTimestampMonotonic': str(701 * 10**6)}
+        self.inspect.side_effect = [hung(), hung(), hung(), stopped(), re_stopped]
+        with patch.object(runner.time, 'monotonic_ns', return_value=701 * 10**9):
+            self.assertEqual(runner.recover(DEFAULT_HUNG)['code'], 'STATE_CHANGED')
+        self.assertEqual(self.calls, ['stop'])
+        self.archive.assert_not_called()
+        self.assertIsNone(runner.interrupted_recovery(re_stopped, 850 * 10**9))
+
     def test_young_backward_or_responsive_hang_never_stops(self):
         self.inspect.return_value = hung()
         for now in (470 * 10**9, 610 * 10**9):

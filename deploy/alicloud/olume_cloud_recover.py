@@ -484,6 +484,7 @@ def recover(state):
             require_authorized()
             current = inspect_unit()
             match_observation(current, state)
+            initial_stop = None
             if state['mode'] == 'hung':
                 verify_hung_process(pid, user, current)
                 require(local_health() == 'timeout', 'HANG_NOT_CONFIRMED', skipped=True)
@@ -494,14 +495,16 @@ def recover(state):
                 phase = 'STOP_FAILED'
                 run([SYSTEMCTL, 'stop', '--job-mode=fail', UNIT], timeout=30, code='STOP_FAILED')
                 phase = 'CHECKPOINT_FAILED'
-                stopped = inspect_unit()
-                if stopped['ActiveState'] != 'failed':
-                    record_interruption(stopped, state)
+                initial_stop = inspect_unit()
+                if initial_stop['ActiveState'] != 'failed':
+                    record_interruption(initial_stop, state)
                 else:
-                    match_observation(stopped, {**state, 'mode': 'failed'})
+                    match_observation(initial_stop, {**state, 'mode': 'failed'})
             phase = 'QUIESCENCE_FAILED'
             stopped = quiesced(pid)
-            if state['mode'] != 'hung':
+            if initial_stop is not None:
+                same_stopped_invocation(stopped, initial_stop)
+            else:
                 match_observation(stopped, state)
             phase = 'ARCHIVE_FAILED'
             files = inspect_artifacts(user, pid)
