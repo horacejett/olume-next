@@ -1,0 +1,214 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { once } from 'node:events';
+import { realpathSync } from 'node:fs';
+import type { ServerResponse } from 'node:http';
+import path from 'node:path';
+import type { Duplex } from 'node:stream';
+import { createAccountHttpServer } from '../apps/account-service/src/http-server.ts';
+import { BOT_CLOUD_WEB_SOCKET_PATH, isBotCloudHttpPath } from './bot-worker-routing.ts';
+import type { CloudAccountAuthorization, CloudPrincipal } from './cloud-contract.ts';
+import { createCompanionCloud, type CompanionCloudOptions } from './companion-cloud/index.ts';
+import { sameIdentity } from './companion-cloud/realtime.ts';
+import { CloudError } from './companion-cloud/store.ts';
+import { readModelBridgeKey } from './model-bridge-key.ts';
+
+export const botWorkerHost = '127.0.0.1';
+export const botWorkerPort = 8793;
+
+export type BotWorkerAuthorization = Required<Pick<CompanionCloudOptions,
+  'authenticate' | 'readAccountProfile' | 'readAccountAuthorization' | 'canUseHomeDevice'
+>> & {
+  check(): Promise<void>;
+  withAccountAuthorizations?<T>(
+    token: string,
+    principal: CloudPrincipal,
+    ownerKeys: readonly string[],
+    run: () => T,
+  ): Promise<T>;
+};
+
+export type BotWorkerAuthorizationSource = Pick<BotWorkerAuthorization,
+  'authenticate' | 'readAccountProfile' | 'canUseHomeDevice' | 'check'
+> & {
+  readAuthorizations(token: string, ownerKeys: readonly string[]): Promise<{
+    principal: CloudPrincipal;
+    authorizations: readonly { ownerKey: string; access: CloudAccountAuthorization | null }[];
+  }>;
+};
+
+/** 只在已复核的同一段同步业务代码内暴露授权读视图。 */
+export function createScopedBotWorkerAuthorization(
+  source: BotWorkerAuthorizationSource,
+  ownerKeyOf: (identity: Pick<CloudPrincipal, 'region' | 'ownerId'>) => string,
+): BotWorkerAuthorization {
+  const contexts = new AsyncLocalStorage<{
+    region: CloudPrincipal['region'];
+    authorizations: ReadonlyMap<string, CloudAccountAuthorization | null>;
+    active: boolean;
+  }>();
+  return {
+    authenticate: token => source.authenticate(token),
+    check: () => source.check(),
+    readAccountProfile: principal => source.readAccountProfile(principal),
+    canUseHomeDevice: (principal, deviceId) => source.canUseHomeDevice(principal, deviceId),
+    readAccountAuthorization(identity) {
+      const context = contexts.getStore();
+      if (!context?.active || context.region !== identity.region) return null;
+      return context.authorizations.get(ownerKeyOf(identity)) ?? null;
+    },
+    async withAccountAuthorizations(token, principal, ownerKeys, run) {
+      const keys = new Set([ownerKeyOf(principal), ...ownerKeys]);
+      const snapshot = await source.readAuthorizations(token, [...keys]);
+      if (!sameIdentity(principal, snapshot.principal) ||
+          Math.min(principal.expiresAt, snapshot.principal.expiresAt) <= Date.now())
+        throw new CloudError(401, 'UNAUTHENTICATED');
+      const authorizations = new Map(snapshot.authorizations.map(({ ownerKey, access }) => [ownerKey, access]));
+      if (snapshot.authorizations.length !== keys.size ||
+          [...keys].some(key => !authorizations.has(key)))
+        throw new CloudError(503, 'ACCOUNT_AUTHORIZATION_UNAVAILABLE');
+      const context = { region: principal.region, authorizations, active: true };
+      return contexts.run(context, () => {
+        try { return run(); }
+        finally { context.active = false; }
+      });
+    },
+  };
+}
+
+interface BotWorkerOptions {
+  publicBaseUrl: string;
+  region: CloudPrincipal['region'];
+  dataDirectory: string;
+  authorization: BotWorkerAuthorization;
+  /** 正式入口固定监听；0 供回环测试使用。 */
+  port?: number;
+  drainTimeoutMs?: number;
+}
+
+export function readBotWorkerConfiguration(env: NodeJS.ProcessEnv = process.env):
+  Pick<BotWorkerOptions, 'publicBaseUrl' | 'region' | 'dataDirectory'> & { bridgeKey: string } {
+  const region = env.OLUME_BOT_REGION;
+  if (region !== 'cn' && region !== 'global') throw new Error('BOT_WORKER_REGION_INVALID');
+  const raw = env.OLUME_BOT_PUBLIC_URL ?? '';
+  const publicUrl = URL.parse(raw);
+  const domain = region === 'cn' ? 'olume.cn' : 'olume.ai';
+  if (!publicUrl || publicUrl.protocol !== 'https:' || publicUrl.port ||
+      (publicUrl.hostname !== domain && !publicUrl.hostname.endsWith('.' + domain)) ||
+      (raw !== publicUrl.origin && raw !== publicUrl.origin + '/')) {
+    throw new Error('BOT_WORKER_PUBLIC_URL_INVALID');
+  }
+  const dataDirectory = env.OLUME_BOT_DATA_DIR ?? '';
+  if (!path.isAbsolute(dataDirectory) || path.normalize(dataDirectory) !== dataDirectory)
+    throw new Error('BOT_WORKER_DATA_DIRECTORY_INVALID');
+  return {
+    publicBaseUrl: publicUrl.origin,
+    region,
+    dataDirectory,
+    bridgeKey: readModelBridgeKey(env.OLUME_BOT_AUTH_BRIDGE_KEY_FILE ?? ''),
+  };
+}
+
+function reply(response: ServerResponse, status: number, body: unknown) {
+  if (response.destroyed || response.writableEnded) return true;
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  response.end(JSON.stringify(body));
+  return true;
+}
+
+/** 独立进程只实例化 BOT 模块，复用原入口的正文期限和连接排空。 */
+export async function createBotWorker({
+  publicBaseUrl,
+  region,
+  dataDirectory,
+  authorization,
+  port = botWorkerPort,
+  drainTimeoutMs = 10_000,
+}: BotWorkerOptions) {
+  if (!Number.isSafeInteger(port) || port < 0 || port > 65535 ||
+      !Number.isSafeInteger(drainTimeoutMs) || drainTimeoutMs < 1)
+    throw new Error('BOT_WORKER_LISTENER_INVALID');
+  if (!path.isAbsolute(dataDirectory) || realpathSync(dataDirectory) !== dataDirectory)
+    throw new Error('BOT_WORKER_DATA_DIRECTORY_INVALID');
+  const service = createCompanionCloud({
+    ...authorization,
+    dataDir: dataDirectory,
+    region,
+    groupSingleSpeaker: true,
+    objects: {
+      publicBaseUrl,
+      allowLoopback: new URL(publicBaseUrl).protocol === 'http:',
+    },
+  });
+  const shutdown = new AbortController();
+  const upgrades = new Set<Duplex>();
+  let closing: Promise<void> | undefined;
+  const server = createAccountHttpServer({
+    publicUrl: publicBaseUrl,
+    shutdownSignal: shutdown.signal,
+    async beforeHandle(request, response) {
+      if (closing) return reply(response, 503, { error: { code: 'SERVICE_STOPPING' } });
+      if (request.method === 'GET' && request.url === '/healthz')
+        return reply(response, 200, { status: 'ok' });
+      if (request.method === 'GET' && request.url === '/readyz') {
+        try {
+          await authorization.check();
+          if (!closing) return reply(response, 200, { status: 'ok' });
+        } catch { /* 桥故障和关闭均返回可重试状态。 */ }
+        return reply(response, 503, { error: { code: 'SERVICE_UNAVAILABLE' } });
+      }
+      const pathname = new URL(request.url ?? '/', publicBaseUrl).pathname;
+      if (isBotCloudHttpPath(pathname) && await service.handleHttp(request, response)) return true;
+      return reply(response, 404, { error: { code: 'NOT_FOUND' } });
+    },
+    handle: async () => new Response(null, { status: 404 }),
+  });
+  server.on('upgrade', (request, socket, head) => {
+    socket.on('error', () => socket.destroy());
+    const target = request.url ?? '';
+    const pathname = target.startsWith('/') && !target.startsWith('//')
+      ? URL.parse(target, publicBaseUrl)?.pathname : undefined;
+    if (closing || pathname !== BOT_CLOUD_WEB_SOCKET_PATH) {
+      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
+    upgrades.add(socket);
+    socket.once('close', () => upgrades.delete(socket));
+    void service.handleUpgrade(request, socket, head).catch(() => socket.destroy());
+  });
+  function abortConnections() {
+    shutdown.abort();
+    server.closeAllConnections();
+    for (const socket of upgrades) socket.destroy();
+  }
+  function close(): Promise<void> {
+    return closing ??= (async () => {
+      const httpClosed = new Promise<void>((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve());
+      });
+      const timeout = setTimeout(abortConnections, drainTimeoutMs);
+      timeout.unref();
+      try {
+        const results = await Promise.allSettled([service.close(), httpClosed]);
+        if (results.some(result => result.status === 'rejected'))
+          throw new Error('BOT_WORKER_SHUTDOWN_FAILED');
+      } finally {
+        clearTimeout(timeout);
+        abortConnections();
+      }
+    })();
+  }
+
+  try {
+    server.listen(port, botWorkerHost);
+    await once(server, 'listening');
+  } catch (error) {
+    await service.close();
+    abortConnections();
+    throw error;
+  }
+  return { server, close };
+}

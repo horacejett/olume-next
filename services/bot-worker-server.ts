@@ -1,0 +1,59 @@
+import { BotAuthBridgeError, createBotAuthClient } from './bot-auth-bridge.ts';
+import { botOwnerKey } from './bot-owner-key.ts';
+import {
+  createBotWorker,
+  createScopedBotWorkerAuthorization,
+  readBotWorkerConfiguration,
+} from './bot-worker.ts';
+import { CloudError } from './companion-cloud/store.ts';
+
+async function bridgeOperation<T>(operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (error instanceof BotAuthBridgeError)
+      throw error.status === 401
+        ? new CloudError(401, 'UNAUTHENTICATED')
+        : new CloudError(503, 'ACCOUNT_AUTHORIZATION_UNAVAILABLE');
+    throw error;
+  }
+}
+
+async function main() {
+  if (process.getuid?.() === 0) throw new Error('BOT_WORKER_REQUIRES_SERVICE_USER');
+  const { bridgeKey, ...config } = readBotWorkerConfiguration();
+  const client = createBotAuthClient({ key: bridgeKey });
+  const authorization = createScopedBotWorkerAuthorization({
+    authenticate: token => bridgeOperation(() => client.authenticate(token)),
+    readAccountProfile: principal => bridgeOperation(() => client.readAccountProfile(principal)),
+    readAuthorizations: (token, ownerKeys) =>
+      bridgeOperation(() => client.readAuthorizations(token, ownerKeys)),
+    canUseHomeDevice: (principal, deviceId) =>
+      bridgeOperation(() => client.canUseHomeDevice(principal, deviceId)),
+    check: () => client.check(),
+  }, botOwnerKey);
+  const starting = createBotWorker({ ...config, authorization });
+  let stopping = false;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    void starting.then(worker => worker.close()).catch(() => {
+      console.error('OLUME BOT 服务关闭失败，请核对进程和存储锁。');
+      process.exitCode = 1;
+    });
+  };
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  const worker = await starting;
+  worker.server.on('error', () => {
+    console.error('OLUME BOT 服务监听失败。');
+    process.exitCode = 1;
+    stop();
+  });
+  if (!stopping) console.info('OLUME BOT 服务已启动。');
+}
+
+void main().catch(() => {
+  console.error('OLUME BOT 服务启动失败，请核对配置和存储锁。');
+  process.exitCode = 1;
+});
