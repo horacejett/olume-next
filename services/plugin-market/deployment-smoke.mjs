@@ -65,7 +65,7 @@ function loopbackOrigin(origin) {
   return target.origin;
 }
 
-function transport({ fetch, request, origin, token }) {
+function transport({ fetch, request, origin, token, legacyVersionHeader = false }) {
   loopbackOrigin(origin);
   assert.equal(typeof token, 'string');
   assert.ok(token.length > 0);
@@ -78,7 +78,8 @@ function transport({ fetch, request, origin, token }) {
     market: (route, body, headers = {}) => localFetch(origin + route, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json',
-        'x-olume-version': clientVersion, ...headers },
+        'x-olume-version': clientVersion,
+        ...(legacyVersionHeader ? { 'x-cindy-version': clientVersion } : {}), ...headers },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }),
     fetch: localFetch,
@@ -142,8 +143,9 @@ async function verifyPublishedBytes(api, saved, secrets) {
 }
 
 /** dataDir 是实际市场目录（根 dataDir/plugin-market），request 沿主演练的 (route, token, body?) 合同。 */
-export async function preparePluginMarketRecovery({ fetch, request, origin, token, dataDir, releaseDir, secrets = [] }) {
-  const api = transport({ fetch, request, origin, token });
+export async function preparePluginMarketRecovery({ fetch, request, origin, token, dataDir, releaseDir,
+  secrets = [], legacyVersionHeader = false }) {
+  const api = transport({ fetch, request, origin, token, legacyVersionHeader });
   const ghostId = `smoke-${randomUUID().replaceAll('-', '').slice(0, 24)}`;
   const bytes = syntheticPackage(ghostId);
   const preflight = await json(await api.request(`/api/plugin-contributions/preflight?ghostId=${ghostId}&version=1.0.0`));

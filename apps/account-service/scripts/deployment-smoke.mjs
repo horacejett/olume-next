@@ -785,8 +785,10 @@ try {
     const savedSecurity = await prepareAccountSecurityRecovery({ request, login, secrets });
     step = "plugin-market-release-entry";
     const marketOwner = await login("password", independentPassword);
+    // 旧发布物可能只识别历史版本头。升级后及冷恢复仍仅发送 OLUME 版本头。
     const savedMarket = await preparePluginMarketRecovery({ fetch, request, origin,
-      token: marketOwner.accessToken, dataDir: path.join(data, "plugin-market"), releaseDir: runningRelease, secrets });
+      token: marketOwner.accessToken, dataDir: path.join(data, "plugin-market"), releaseDir: runningRelease,
+      legacyVersionHeader: previousRelease !== undefined, secrets });
     const key = randomBytes(32).toString("hex");
     secrets.push(key);
     const keyFile = path.join(temporary, "cold-backup.key");
