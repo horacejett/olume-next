@@ -177,6 +177,25 @@ class TransferAndRecoveryTest(unittest.TestCase):
 
 
 class RolloutOrderTest(unittest.TestCase):
+    def test_legacy_lifecycle_refuses_either_sqlite_store_before_touching_the_edge(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            embedded, isolated = root / 'embedded', root / 'isolated'
+            with patch.object(install, 'EMBEDDED', embedded), patch.object(install, 'ISOLATED', isolated), \
+                    patch.object(install, 'edge') as edge, patch.object(install, 'ctl') as ctl:
+                for storage in (embedded, isolated):
+                    for file in ('state.sqlite', 'objects/state.sqlite', 'objects/state.sqlite-journal'):
+                        target = storage / file
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.symlink_to(root / 'missing')
+                        for operation in (install.install, install.rollback, install.backup):
+                            with self.subTest(storage=storage.name, file=file, operation=operation.__name__):
+                                with self.assertRaisesRegex(ValueError, 'BOT_SQLITE_REQUIRES_PINNED_LIFECYCLE'):
+                                    operation(root, {})
+                        target.unlink()
+                edge.assert_not_called()
+                ctl.assert_not_called()
+
     def test_edge_probes_wait_for_reloaded_workers_to_replace_blocked_routes(self):
         with patch.object(install, 'command', side_effect=[b'200', b'200', b'503',
                                                            b'200', b'200', b'401', b'200']) as command, \
