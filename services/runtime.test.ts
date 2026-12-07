@@ -760,6 +760,61 @@ test('统一宿主从显式文件下发 TURN，未配置保持空列表，退出
   expect((await f.request('/api/device-link/ice-servers', login.accessToken)).status).toBe(401);
 });
 
+test('TURN 文件无效时凭据路由失败关闭，账户与设备中继仍运行', async () => {
+  const initial = await fixture();
+  await initial.runtime.close();
+  const filename = path.join(initial.root, 'invalid-turn.json');
+  await writeFile(filename, JSON.stringify({ enabled: true, sharedSecret: 'too-short' }), { mode: 0o600 });
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  cleanup.push(async () => errors.mockRestore());
+  const degraded = await fixture(initial.root, false, filename);
+  const pair = await assertLoginAndDevice(degraded, 'turn-fault');
+  const route = '/api/device-link/ice-servers';
+  expect((await degraded.request(route, '')).status).toBe(401);
+  const reply = await degraded.request(route, pair.accessToken);
+  expect(reply.status).toBe(503);
+  expect(await reply.json()).toEqual({ error: 'SERVICE_UNAVAILABLE' });
+  expect(errors.mock.calls).toEqual([['OLUME TURN 凭据配置启动失败，仅该服务暂停。']]);
+});
+
+test('APNs 配置与推送密文故障不影响登录，推送拒绝注册并保留原文件', async () => {
+  const initial = await fixture();
+  const register = (f: typeof initial, token: string) => f.http('/api/device-link/push-token', {
+    method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: 'ab'.repeat(32), platform: 'ios', provider: 'apns', appVariant: 'cn', apnsEnv: 'sandbox' }),
+  });
+  const initialPair = await assertLoginAndDevice(initial, 'push-unconfigured');
+  expect((await register(initial, initialPair.accessToken)).status).toBe(501);
+  await initial.runtime.close();
+  const filename = path.join(initial.root, 'invalid-push.json');
+  await writeFile(filename, JSON.stringify({ enabled: true, applications: [] }), { mode: 0o600 });
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  cleanup.push(async () => errors.mockRestore());
+  const invalidConfig = await fixture(initial.root, false, undefined, { pushConfigurationFile: filename });
+  const configPair = await assertLoginAndDevice(invalidConfig, 'push-config-fault');
+  expect((await register(invalidConfig, configPair.accessToken)).status).toBe(503);
+  await invalidConfig.runtime.close();
+
+  const privateKey = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  await writeFile(filename, JSON.stringify({ enabled: true, applications: [{
+    appVariant: 'cn', environment: 'sandbox', topic: 'cn.olume.synthetic', teamId: 'TEAM123456', keyId: 'KEY1234567', privateKey,
+  }] }));
+  const ciphertext = path.join(initial.root, 'device-link/push-tokens.enc');
+  const damaged = 'SYNTHETIC_CORRUPTED_PUSH_TOKENS';
+  await writeFile(ciphertext, damaged, { mode: 0o600 });
+  const invalidState = await fixture(initial.root, false, undefined, { pushConfigurationFile: filename });
+  const statePair = await assertLoginAndDevice(invalidState, 'push-state-fault');
+  expect((await register(invalidState, '')).status).toBe(401);
+  const reply = await register(invalidState, statePair.accessToken);
+  expect(reply.status).toBe(503);
+  expect(await reply.json()).toEqual({ error: 'SERVICE_UNAVAILABLE' });
+  expect(await readFile(ciphertext, 'utf8')).toBe(damaged);
+  expect(errors.mock.calls).toEqual([
+    ['OLUME APNs 推送配置启动失败，仅该服务暂停。'],
+    ['OLUME APNs 推送状态无法读取，仅推送暂停。'],
+  ]);
+});
+
 async function connect(base: string, token: string) {
   const socket = new WebSocket(base.replace('http:', 'ws:') + '/api/device-link/ws', { headers: { Authorization: `Bearer ${token}` } });
   cleanup.push(async () => { socket.terminate(); });

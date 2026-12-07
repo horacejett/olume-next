@@ -63,8 +63,8 @@ const MAX_QUEUE_BYTES = 8 * 1024 * 1024;
 const MAX_TOTAL_QUEUE_BYTES = 64 * 1024 * 1024;
 
 export interface DeviceLinkOptions {
-  /** 显式配置 APNs 与账户会话校验后才开放 notify。 */
-  push?: DevicePushOptions;
+  /** 显式配置 APNs 与账户会话校验后才开放 notify。null 表示配置读取失败。 */
+  push?: DevicePushOptions | null;
   /** 显式提供全部账户/锁适配及媒体配置后才开放任务scope。 */
   sharedTasks?: SharedTaskConfiguration;
   authenticate: CloudAuthenticate;
@@ -72,8 +72,8 @@ export interface DeviceLinkOptions {
   isSessionActive: ProviderDelegationOptions["isSessionActive"];
   region: CloudPrincipal["region"];
   dataDirectory: string;
-  /** 显式配置后才下发短期 TURN 凭据；默认仍为空 ICE 列表。 */
-  turn?: TurnConfiguration;
+  /** 显式配置后才下发短期 TURN 凭据。null 表示配置读取失败。 */
+  turn?: TurnConfiguration | null;
   /** 账户层原子撤销该 owner/region/device 的全部现存会话；缺省时不开放 DELETE。 */
   revokeDeviceSessions?: (
     actor: CloudPrincipal,
@@ -184,7 +184,7 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
     if (!sharing?.ready()) return null;
     return providerDirectRoute(sharing.store, integratedDirect ? delegations : undefined, actor, frame, register);
   };
-  const issueTurnCredentials = createTurnCredentialIssuer(options.turn);
+  const issueTurnCredentials = createTurnCredentialIssuer(options.turn ?? undefined);
   const media = options.media
     ? new AccountMedia(
         path.join(options.dataDirectory, "media"),
@@ -192,7 +192,15 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
         authenticate,
       )
     : undefined;
-  const push = createDevicePush(options.dataDirectory, options.push);
+  let push: ReturnType<typeof createDevicePush>;
+  let pushUnavailable = options.push === null;
+  try {
+    push = createDevicePush(options.dataDirectory, options.push ?? undefined);
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== "PUSH_STORAGE_INVALID") throw error;
+    pushUnavailable = true;
+    console.error("OLUME APNs 推送状态无法读取，仅推送暂停。");
+  }
   const sockets = new Set<Connection>();
   const routes = new Map<string, Connection>();
   const removing = new Set<string>();
@@ -810,7 +818,8 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
           ["PUT", "DELETE"].includes(request.method ?? "")
         ) {
           if (!push) {
-            json(response, 501, { error: "NOT_SUPPORTED" });
+            if (pushUnavailable) json(response, 503, { error: "SERVICE_UNAVAILABLE" });
+            else json(response, 501, { error: "NOT_SUPPORTED" });
             return true;
           }
           const input = await readBody(request, { allowEmpty: request.method === "DELETE" });
@@ -937,7 +946,8 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
           pathname === PREFIX + "/ice-servers" &&
           request.method === "GET"
         ) {
-          json(response, 200, issueTurnCredentials(principal));
+          if (options.turn === null) json(response, 503, { error: "SERVICE_UNAVAILABLE" });
+          else json(response, 200, issueTurnCredentials(principal));
         } else {
           json(response, 501, { error: "NOT_SUPPORTED" });
         }

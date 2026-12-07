@@ -87,8 +87,6 @@ export async function createCloudRuntime({
   pushConfigurationFile, pushTestEndpoint, modelBridge, botAuthBridge, drainTimeoutMs = 10_000,
 }: CloudRuntimeOptions) {
   if (oauthConfigurationFile !== undefined && oauthBroker !== undefined) throw new Error('OAUTH_CONFIG_CONFLICT');
-  const turn = readTurnConfiguration(turnConfigurationFile);
-  const push = readPushConfiguration(pushConfigurationFile);
   const account = openFileStore(config.dataDirectory, config.storageKey, config);
   let bridge: Awaited<ReturnType<typeof startModelAuthBridge>> | undefined;
   let botBridge: Awaited<ReturnType<typeof startBotAuthBridge>> | undefined;
@@ -113,6 +111,8 @@ export async function createCloudRuntime({
     const cards = keyring ? createIdentityCardIssuerFromSigner(keyring, config.publicUrl)
       : identityCards ? await createIdentityCardIssuer(identityCards, config.publicUrl) : undefined;
     const readAuthorization = createCloudReadAccountAuthorization(sessions);
+    const turn = await startOptional('TURN 凭据配置', () => ({ value: readTurnConfiguration(turnConfigurationFile) }));
+    const push = await startOptional('APNs 推送配置', () => ({ value: readPushConfiguration(pushConfigurationFile) }));
     deviceLink = createDeviceLinkService({
       authenticate, region: config.region, dataDirectory: path.join(config.dataDirectory, 'device-link'),
       isSessionActive: (identity) => sessions.isSessionActiveSync(identity),
@@ -136,13 +136,13 @@ export async function createCloudRuntime({
         },
         direct: { isSessionActive: sessions.isSessionActiveSync },
       } : undefined,
-      turn,
-      push: {
-        configuration: push,
+      turn: turn ? turn.value : null,
+      push: push ? {
+        configuration: push.value,
         storageKey: config.storageKey,
         isSessionActive: createCloudIsSessionActive(sessions),
         testEndpoint: pushTestEndpoint,
-      },
+      } : null,
       media: {
         publicBaseUrl: config.publicUrl,
         allowLoopback: new URL(config.publicUrl).protocol === 'http:',
