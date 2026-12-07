@@ -478,8 +478,10 @@ export function createUtilityNodeWorkerProcess(
   const isChild = childArgs !== undefined;
   // 不继承 API key / token 等宿主环境变量。Node 本身仍有用户级本机权限，
   // 这里只是在“无意泄露宿主秘密”和“系统运行必需变量”之间取最小集合。
+  const isWindows = process.platform === 'win32';
   const inheritedKeys = [
     'PATH',
+    ...(isWindows ? ['PATHEXT', 'ComSpec'] : []),
     'SystemRoot',
     'WINDIR',
     'TMPDIR',
@@ -508,8 +510,15 @@ export function createUtilityNodeWorkerProcess(
     // 显式传路径会降低篡改 ghost.json/trust 的门槛(相对路径写入已
     // 靠 cwd=tmpdir 阻断,但绝对路径仍可达;减少攻击面)。
   };
+  // Windows environment names are case-insensitive. The object passed to
+  // Electron only emits the name from the allowlist, regardless of host casing.
+  const windowsHostKeys = isWindows
+    ? new Map(Object.keys(process.env).map(key => [key.toUpperCase(), key]))
+    : undefined;
   for (const key of inheritedKeys) {
-    if (process.env[key] !== undefined) env[key] = process.env[key];
+    const hostKey = windowsHostKeys?.get(key.toUpperCase()) ?? key;
+    const value = process.env[key] ?? process.env[hostKey];
+    if (value !== undefined) env[key] = value;
   }
   const workerEntry = path.join(__dirname, 'nodeRuntimeWorkerProcess.js');
   const forkArgs = isChild

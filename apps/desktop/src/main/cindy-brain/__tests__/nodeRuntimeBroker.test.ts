@@ -457,6 +457,34 @@ describe('nodeRuntimeBroker · Electron utilityProcess 适配', () => {
     });
   });
 
+  // The Windows shell needs these host values even when its environment uses different casing.
+  it('inherits the Windows command interpreter and extension list without widening the worker allowlist', () => {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const child = new FakeUtilityProcess();
+    const fork = vi.fn((_modulePath: unknown, _entryArgs: unknown, _options: unknown) => child);
+    vi.stubEnv('PATHEXT', undefined);
+    vi.stubEnv('Pathext', '.EXE;.CMD');
+    vi.stubEnv('ComSpec', undefined);
+    vi.stubEnv('COMSPEC', 'D:\\Windows\\System32\\cmd.exe');
+    vi.stubEnv('CUSTOM_API_KEY', 'synthetic-env-key');
+    vi.stubEnv('NODE_OPTIONS', '--require probe.cjs');
+    let worker: NodeWorkerProcess | undefined;
+    try {
+      Object.defineProperty(process, 'platform', { ...platformDescriptor, value: 'win32' });
+      worker = createUtilityNodeWorkerProcess('worker.cjs', os.tmpdir(), 'demo', fork as never);
+      const { env } = fork.mock.calls[0][2] as { env: Record<string, string> };
+      expect(env.PATHEXT).toBe('.EXE;.CMD');
+      expect(env.ComSpec).toBe('D:\\Windows\\System32\\cmd.exe');
+      expect(env).not.toHaveProperty('Pathext');
+      expect(env).not.toHaveProperty('COMSPEC');
+      expect(env).not.toHaveProperty('CUSTOM_API_KEY');
+      expect(env).not.toHaveProperty('NODE_OPTIONS');
+    } finally {
+      Object.defineProperty(process, 'platform', platformDescriptor);
+      worker?.kill();
+    }
+  });
+
   it('不依赖 RunAsNode，过滤宿主秘密，并只用 parentPort 推送 stdin', () => {
     vi.stubEnv('PATH', '/usr/bin');
     vi.stubEnv('NODE_OPTIONS', '--inspect=0.0.0.0:9229');
@@ -2275,7 +2303,7 @@ describe('nodeRuntimeBroker · 权限与协议', () => {
     const init = child.received[0];
     expect(init).toMatchObject({
       method: 'initialize',
-      params: { clientInfo: { name: 'Cindy' } },
+      params: { clientInfo: { name: 'OLUME' } },
     });
     broker.destroyAll();
   });
