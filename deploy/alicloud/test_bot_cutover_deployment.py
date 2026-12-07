@@ -38,7 +38,7 @@ class CutoverDeploymentTest(unittest.TestCase):
             (self.stage / f'nginx.direct-{mode}.conf').write_text('direct-' + mode)
             (self.stage / f'nginx.{mode}.conf').write_text('gate-' + mode)
         self.site.write_text('direct-original')
-        self.plan = {'oldRelease': 'old', 'oldManifest': 'old-manifest', 'release': 'new', 'manifest': 'new-manifest'}
+        self.plan = {'oldRelease': 'old', 'oldManifest': 'old-manifest', 'release': 'new', 'manifest': 'new-manifest', 'files': {}}
         self.ops = SimpleNamespace(SITE=self.site, SITE_LINK=self.link, trusted=lambda _: None,
                                    regular=Path.read_bytes, require=preparer.require, atomic=self.atomic,
                                    current_path=lambda: self.current, verify_release=lambda name, _: self.stage / name,
@@ -82,6 +82,16 @@ class CutoverDeploymentTest(unittest.TestCase):
         self.run_with()
         self.assertEqual(self.switches, ['gate-original', 'direct-bot'])
         self.assertEqual(self.installs, 1)
+        self.assertFalse(self.pause.exists())
+
+    def test_rolled_back_phase_retains_the_original_failure(self):
+        def fail(*args):
+            raise ValueError('ACCOUNT_SNAPSHOT_DEADLINE')
+
+        self.ops.install = fail
+        with self.assertRaisesRegex(ValueError, 'ACCOUNT_SNAPSHOT_DEADLINE'):
+            self.run_with()
+        self.assertEqual(self.switches, ['gate-original', 'direct-original'])
         self.assertFalse(self.pause.exists())
 
 

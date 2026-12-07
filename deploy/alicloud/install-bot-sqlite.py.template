@@ -233,6 +233,11 @@ def select_worker(ops, target, configuration, bot):
 
 def transition(plan, ops, split, operation):
     prior = ops.verify(split)
+    if 'bot-cutover-cold-snapshot.py' in prior['files']:
+        verified = json.loads(root_file(split / 'latest-backup-receipt.json', 4096))
+        require(verified.get('verified') is True and
+                re.fullmatch(r'cutover-cold-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{32}', verified.get('backupId', '')) is not None and
+                not os.path.lexists(split / 'first-cold-pending.json'), 'FIRST_COLD_BACKUP_UNVERIFIED')
     _, bot = ops.identities()
     require(digest(root_file(DROP_IN.parent.parent / UNIT)) == prior['files']['olume-bot.service'], 'BOT_UNIT_CHANGED')
     expected_site = prior['files'].get('nginx.direct-bot.conf', prior['files']['nginx.bot.conf'])
