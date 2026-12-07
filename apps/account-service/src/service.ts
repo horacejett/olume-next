@@ -20,7 +20,7 @@ import { readBoundedBody } from "./request-body.ts";
 import { gatewayImageGuide } from "./gateway-images.ts";
 import { gatewayModelBasename } from "./gateway-model-catalog.ts";
 import { validateModelGatewayEndpoint } from "./model-gateway-endpoint.ts";
-import { createLoginFlow, type Authorization, type AuthorizationCode } from "./login-flow.ts";
+import { createLoginFlow, type Authorization, type AuthorizationCode, type LoginFlow } from "./login-flow.ts";
 
 import type { IdentityCardIssuer } from "./identity-cards.ts";
 import type { ConnectionTokens } from "./connection-tokens.ts";
@@ -95,14 +95,24 @@ export function createAccountService(options: {
   const identityOnly = options.gatewayMode === "identity-only";
   const nativeGatewayEnabled = options.gatewayMode !== "disabled" && !!options.deployment &&
     typeof options.gateway.authenticateIdentity === "function";
-  const loginFlow = options.store.openLoginFlow?.(origin) ?? createLoginFlow();
+  let loginFlow: LoginFlow | undefined;
+  let nextLoginPrune = 0;
   const limits = new Map<string, { count: number; until: number }>();
   const cookieFlags = `Path=/api/auth/account; HttpOnly; SameSite=Lax${origin.startsWith("https:") ? "; Secure" : ""}`;
 
   function clean(): void {
-    loginFlow.prune(now());
     for (const [key, entry] of limits)
       if (entry.until <= now()) limits.delete(key);
+  }
+  function openLoginFlow(): LoginFlow {
+    // 仅新登录接触交接库，库不可读时健康检查与既有会话仍走原路径。
+    loginFlow ??= options.store.openLoginFlow?.(origin) ?? createLoginFlow();
+    const current = now();
+    if (current >= nextLoginPrune) {
+      loginFlow.prune(current);
+      nextLoginPrune = current + 1000;
+    }
+    return loginFlow;
   }
   function limit(key: string, maximum: number): void {
     const entry = limits.get(key) ?? { count: 0, until: now() + 10 * 60_000 };
@@ -169,7 +179,7 @@ export function createAccountService(options: {
   }
   function issueAuthorizationCode(identity: VerifiedIdentity, deviceId: string, codeChallenge: string, browserKey?: string): string {
     const code = secret();
-    loginFlow.issueCode(digest(code), { ...identity, deviceId, challenge: codeChallenge, expiresAt: now() + 60_000 }, browserKey);
+    openLoginFlow().issueCode(digest(code), { ...identity, deviceId, challenge: codeChallenge, expiresAt: now() + 60_000 }, browserKey);
     return code;
   }
   function form(
@@ -274,7 +284,7 @@ export function createAccountService(options: {
       if (input.method === "gateway" && !nativeGatewayEnabled)
         throw new ServiceError("IDENTITY_VERIFICATION_UNAVAILABLE", 503);
       limitAccountLogin(clientAddress, input.method, input.username);
-      loginFlow.assertCodeCapacity();
+      openLoginFlow().assertCodeCapacity();
       const expiresAt = now() + 60_000;
       const identity = input.method === "local"
         ? await sessions.passwordLogin(input.username, input.password)
@@ -309,7 +319,7 @@ export function createAccountService(options: {
         cookie: secret(),
         expiresAt: now() + 5 * 60_000,
       };
-      loginFlow.putBrowser(digest(id), auth);
+      openLoginFlow().putBrowser(digest(id), auth);
       return form(id, auth);
     }
     if (route === "POST /api/auth/account/submit") {
@@ -336,7 +346,8 @@ export function createAccountService(options: {
         })
         .parse(Object.fromEntries(data));
       const browserKey = digest(input.authorization);
-      const auth = loginFlow.browser(browserKey);
+      const flow = openLoginFlow();
+      const auth = flow.browser(browserKey);
       const cookie =
         request.headers
           .get("cookie")
@@ -354,7 +365,7 @@ export function createAccountService(options: {
         return browserFailure(input.authorization, auth, new ServiceError("AUTHORIZATION_EXPIRED", 403));
       // 热切换时使用当前回跳配置，旧表单不能恢复已被撤掉的地址。
       validateAuthRedirect(auth.redirectUri, auth.clientType, options.region, options.webCallbackUrl, options.mobileWebCallbackUrl);
-      loginFlow.lockBrowser(browserKey);
+      flow.lockBrowser(browserKey);
       try {
         limitAccountLogin(clientAddress, input.method === "password" ? "local" : "gateway", input.username);
         let identity: VerifiedIdentity;
@@ -390,7 +401,7 @@ export function createAccountService(options: {
         });
       } catch (error) {
         return browserFailure(input.authorization, auth, error);
-      } finally { loginFlow.unlockBrowser(browserKey); }
+      } finally { flow.unlockBrowser(browserKey); }
     }
     if (
       route === "POST /api/auth/token" ||
@@ -418,14 +429,15 @@ export function createAccountService(options: {
         })
         .parse(raw);
       const key = digest(input.code);
-      const code = loginFlow.code(key);
+      const flow = openLoginFlow();
+      const code = flow.code(key);
       if (
         !code || code.expiresAt <= now() ||
         code.deviceId !== input.deviceId ||
         !equalSecret(code.challenge, digest(input.codeVerifier))
       )
         throw new ServiceError("INVALID_AUTH_CODE", 401);
-      loginFlow.consumeCode(key);
+      flow.consumeCode(key);
       try {
         return json({
           status: "ok",

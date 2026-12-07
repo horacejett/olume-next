@@ -26,7 +26,7 @@ const EXTERNAL_CONFIGS = [
 const LAYOUT = ['device-link', 'companions', 'companions/objects', 'companions/objects/bytes'];
 const skillUuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const skillTransient = new RegExp(`^skillhub/(?:state\\.json\\.${skillUuid}\\.tmp|objects/${skillUuid}\\.tmp)$`);
-const loginFlowTransient = /^account-login-flow(?:\.enc|-[a-f0-9]{24}\.tmp)$/;
+const loginFlowTransient = new RegExp(`^account-login-flow(?:\\.retired-${skillUuid})?(?:/|$)`);
 /** @param {string} name */
 const transient = (name) => LOCKS.includes(name) || name === 'plugin-market/review.sock' ||
   (name.startsWith('plugin-market/') && name.endsWith('.tmp')) || name === 'skillhub/review.sock' ||

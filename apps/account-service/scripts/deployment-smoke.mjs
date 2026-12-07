@@ -908,9 +908,12 @@ try {
     step = "full-cold-backup-restore";
     const probe = randomBytes(1024);
     await writeFile(path.join(data, "cold-probe.bin"), probe, { mode: 0o600 });
-    await access(path.join(data, "account-login-flow.enc"));
-    const interruptedLoginWrite = "account-login-flow-" + "a".repeat(24) + ".tmp";
-    await writeFile(path.join(data, interruptedLoginWrite), "SYNTHETIC interrupted login snapshot", { mode: 0o600 });
+    const loginFlowDirectory = "account-login-flow";
+    await access(path.join(data, loginFlowDirectory, "flow.sqlite3"));
+    await writeFile(path.join(data, loginFlowDirectory, "flow.sqlite3-journal"), "SYNTHETIC interrupted login transaction", { mode: 0o600 });
+    const retiredLoginFlowDirectory = loginFlowDirectory + ".retired-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    await mkdir(path.join(data, retiredLoginFlowDirectory), { mode: 0o700 });
+    await writeFile(path.join(data, retiredLoginFlowDirectory, "flow.sqlite3"), "SYNTHETIC retired login data", { mode: 0o600 });
     const archive = path.join(temporary, "cold-backup");
     const target = path.join(temporary, "cold-restored");
     await fullBackup(["create", "--release", release, "--config", configuration,
@@ -920,8 +923,8 @@ try {
       "--key-file", keyFile, "--target", target])).sessionsRevoked, true);
     assert.deepEqual(await readFile(path.join(target, "data/cold-probe.bin")), probe);
     assert.deepEqual(await readFile(path.join(data, "cold-probe.bin")), probe);
-    await assert.rejects(access(path.join(target, "data/account-login-flow.enc")));
-    await assert.rejects(access(path.join(target, "data", interruptedLoginWrite)));
+    await assert.rejects(access(path.join(target, "data", loginFlowDirectory)));
+    await assert.rejects(access(path.join(target, "data", retiredLoginFlowDirectory)));
     const recovered = parseEnv(await readFile(path.join(target, "config/account.env"), "utf8"));
     // 防止恢复环境意外仍引用原文件而让烟测假通过；仅删除本演练创建的合成配置。
     for (const [variable, filename] of [['OLUME_OAUTH_BROKER_CONFIG_FILE', 'oauth-broker.json'], ['OLUME_SPEECH_CONFIG_FILE', 'speech.json']]) {

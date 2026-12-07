@@ -18,7 +18,7 @@ import type { GatewayAdapter, LegacyServiceState, LegacyServiceStateV2 } from ".
 import { createPasswordCredential } from "../passwords.ts";
 import { legacyStateSchemaV3 } from "../state-schema.ts";
 import { runOperation } from "../operations.ts";
-import { LOGIN_FLOW_FILE } from "../login-flow.ts";
+import { LOGIN_FLOW_DIRECTORY, LOGIN_FLOW_FILE } from "../login-flow.ts";
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -356,7 +356,7 @@ it("离线配置检查、加密备份与恢复保留身份资料，且不复活�
   await sessions.updateProfile(session.id, { displayName: "独立名称" });
   const expected = opened.store.read();
   const backup = path.join(directory, "offline-backup.enc");
-  const loginFlowFile = path.join(directory, LOGIN_FLOW_FILE);
+  const loginFlowFile = path.join(directory, LOGIN_FLOW_DIRECTORY, LOGIN_FLOW_FILE);
   const codeHash = digest("synthetic authorization code");
   opened.store.openLoginFlow!(issuer).issueCode(codeHash, {
     accountId: session.accountId, deviceId: "device", expiresAt: Date.now() + 60_000, challenge: digest("verifier"),

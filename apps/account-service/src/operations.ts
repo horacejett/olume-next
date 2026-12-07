@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { privateDirectory, readConfig } from "./config.ts";
 import { emptyState, prepareState } from "./state-migration.ts";
-import { isFileError, lockDirectory, sealState, unsealState, writeAtomic, writeBackup } from "./store.ts";
+import { lockDirectory, sealState, unsealState, writeAtomic, writeBackup } from "./store.ts";
 import { inspectPreflight, readPreflightConfig } from "./preflight.ts";
 import { assertRestorePreservesDisabledAccounts } from "./account-status.ts";
 import { assertRestorePreservesPasswordCredentials } from "./account-security-restore.ts";
-import { LOGIN_FLOW_FILE } from "./login-flow.ts";
+import { invalidateFileLoginFlow, LOGIN_FLOW_DIRECTORY } from "./login-flow.ts";
 
 function backupPath(value: string | undefined): string {
   if (!value || !path.isAbsolute(value)) throw new Error("备份路径必须是仓库外的绝对文件路径");
@@ -49,8 +49,9 @@ export function runOperation(args: string[], env: NodeJS.ProcessEnv) {
     };
   }
   const targetFile = backupPath(target);
-  const loginFlowFile = path.join(config.dataDirectory, LOGIN_FLOW_FILE);
-  if (targetFile === file || targetFile === loginFlowFile || targetFile === path.join(config.dataDirectory, "service.lock"))
+  const loginFlowDirectory = path.join(config.dataDirectory, LOGIN_FLOW_DIRECTORY);
+  if (targetFile === file || targetFile === loginFlowDirectory || targetFile.startsWith(loginFlowDirectory + path.sep) ||
+      targetFile === path.join(config.dataDirectory, "service.lock"))
     throw new Error("备份文件不能覆盖状态、登录交接或实例锁");
   const close = lockDirectory(config.dataDirectory);
   try {
@@ -70,8 +71,7 @@ export function runOperation(args: string[], env: NodeJS.ProcessEnv) {
       ? path.join(config.dataDirectory, `state.pre-restore-${randomUUID()}.enc`)
       : undefined;
     if (rollback) writeBackup(rollback, readFileSync(file));
-    try { unlinkSync(loginFlowFile); }
-    catch (error) { if (!isFileError(error, "ENOENT")) throw error; }
+    invalidateFileLoginFlow(config.dataDirectory);
     writeAtomic(file, sealState(restored, config.storageKey));
     return { operation, status: "ok", sessionsRevoked: true, rollbackCreated: !!rollback };
   } finally { close(); }
