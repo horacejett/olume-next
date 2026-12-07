@@ -18,6 +18,7 @@ import type { GatewayAdapter, LegacyServiceState, LegacyServiceStateV2 } from ".
 import { createPasswordCredential } from "../passwords.ts";
 import { legacyStateSchemaV3 } from "../state-schema.ts";
 import { runOperation } from "../operations.ts";
+import { LOGIN_FLOW_FILE } from "../login-flow.ts";
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -355,7 +356,14 @@ it("离线配置检查、加密备份与恢复保留身份资料，且不复活�
   await sessions.updateProfile(session.id, { displayName: "独立名称" });
   const expected = opened.store.read();
   const backup = path.join(directory, "offline-backup.enc");
+  const loginFlowFile = path.join(directory, LOGIN_FLOW_FILE);
+  const codeHash = digest("synthetic authorization code");
+  opened.store.openLoginFlow!(issuer).issueCode(codeHash, {
+    accountId: session.accountId, deviceId: "device", expiresAt: Date.now() + 60_000, challenge: digest("verifier"),
+  });
   expect(() => runOperation(["backup", backup], env)).toThrow();
+  expect(() => runOperation(["restore", backup], env)).toThrow();
+  expect(existsSync(loginFlowFile)).toBe(true);
   opened.close();
   expect(runOperation(["backup", backup], env)).toMatchObject({ status: "ok", encrypted: true });
   expect(readFileSync(backup).toString()).not.toContain("PRIVATE_");
@@ -367,6 +375,7 @@ it("离线配置检查、加密备份与恢复保留身份资料，且不复活�
   expect(() => runOperation(["restore", backup], env)).toThrow("恢复写盘失败");
   expect(readFileSync(path.join(directory, "state.enc"))).toEqual(original);
   expect(runOperation(["restore", backup], env)).toMatchObject({ sessionsRevoked: true, rollbackCreated: true });
+  expect(existsSync(loginFlowFile)).toBe(false);
   const recovered = openFileStore(directory, key, storeOptions);
   try {
     expect(recovered.store.read().accounts).toEqual(expected.accounts);

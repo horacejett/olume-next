@@ -26,9 +26,11 @@ const EXTERNAL_CONFIGS = [
 const LAYOUT = ['device-link', 'companions', 'companions/objects', 'companions/objects/bytes'];
 const skillUuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const skillTransient = new RegExp(`^skillhub/(?:state\\.json\\.${skillUuid}\\.tmp|objects/${skillUuid}\\.tmp)$`);
+const loginFlowTransient = /^account-login-flow(?:\.enc|-[a-f0-9]{24}\.tmp)$/;
 /** @param {string} name */
 const transient = (name) => LOCKS.includes(name) || name === 'plugin-market/review.sock' ||
-  (name.startsWith('plugin-market/') && name.endsWith('.tmp')) || name === 'skillhub/review.sock' || skillTransient.test(name);
+  (name.startsWith('plugin-market/') && name.endsWith('.tmp')) || name === 'skillhub/review.sock' ||
+  skillTransient.test(name) || loginFlowTransient.test(name);
 /** @typedef {{path: string, size: number, sha256: string}} Entry */
 /** @typedef {{format: string, id: string, createdAt: string, release: {version: string, sourceCommit: string}, directories: string[], files: Entry[]}} Manifest */
 /** @typedef {{path: string, file: string, stamp: string}} Source */

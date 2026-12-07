@@ -366,8 +366,7 @@ try {
     assert.equal(ack.kind, "hello-ack");
     return socket;
   }
-  async function login(method = "gateway", password = secrets[0], deviceId = "smoke-device", options = {}) {
-    const verifier = "v".repeat(64);
+  async function authorizeBrowser(deviceId, verifier) {
     const authorized = await fetch(
       origin +
         "/api/auth/account/authorize?" +
@@ -385,17 +384,20 @@ try {
     const html = await authorized.text();
     const field = (name) =>
       new RegExp(`name="${name}" value="([^"]+)"`).exec(html)?.[1];
-    const submitted = await fetch(origin + "/api/auth/account/submit", {
+    return { authorization: field("authorization"), csrf: field("csrf"), cookie: authorized.headers.getSetCookie()[0].split(";")[0] };
+  }
+  async function submitBrowser(form, method, password, options) {
+    return fetch(origin + "/api/auth/account/submit", {
       method: "POST",
       redirect: "manual",
       headers: {
         Origin: origin,
-        Cookie: authorized.headers.getSetCookie()[0].split(";")[0],
+        Cookie: form.cookie,
         "Content-Type": "application/x-www-form-urlencoded",
       },
       body: new URLSearchParams({
-        authorization: field("authorization"),
-        csrf: field("csrf"),
+        authorization: form.authorization,
+        csrf: form.csrf,
         method,
         username: options.username ?? (method === "password" ? "synthetic.local" : "synthetic"),
         password,
@@ -404,6 +406,10 @@ try {
         confirmPassword: independentPassword,
       }),
     });
+  }
+  async function login(method = "gateway", password = secrets[0], deviceId = "smoke-device", options = {}) {
+    const verifier = "v".repeat(64);
+    const submitted = await submitBrowser(await authorizeBrowser(deviceId, verifier), method, password, options);
     assert.equal(submitted.status, options.expectedStatus ?? 303);
     if (options.expectedStatus && options.expectedStatus !== 303) {
       await submitted.body?.cancel();
@@ -475,6 +481,44 @@ try {
   }
   step = "start-lock";
   let running = await start();
+  async function verifyLoginFlowReplacement() {
+    step = "login-flow-native-and-browser-restart";
+    const verifier = "q".repeat(64);
+    const deviceId = "login-flow-native";
+    const native = await request("/api/auth/account/native/authorize", "", {
+      username: "synthetic.local", password: independentPassword, deviceId,
+      codeChallenge: createHash("sha256").update(verifier).digest("base64url"), codeChallengeMethod: "S256",
+    });
+    assert.equal(native.status, 200);
+    const { code } = await native.json();
+    secrets.push(code);
+    const browserDevice = "login-flow-browser";
+    const form = await authorizeBrowser(browserDevice, verifier);
+    secrets.push(form.authorization, form.csrf, form.cookie);
+    await stop(running);
+    running = await start();
+    const exchange = { grantType: "authorization_code", code, codeVerifier: verifier, deviceId };
+    assert.equal((await request("/api/auth/token", "", { ...exchange, codeVerifier: "x".repeat(64) })).status, 401);
+    const concurrent = await Promise.all([request("/api/auth/token", "", exchange), request("/api/auth/token", "", exchange)]);
+    assert.deepEqual(concurrent.map(response => response.status).sort(), [200, 401]);
+    const issued = await concurrent.find(response => response.ok).json();
+    secrets.push(issued.accessToken, issued.refreshToken);
+    assert.equal((await submitBrowser({ ...form, csrf: "wrong" }, "password", independentPassword, {})).status, 403);
+    const submitted = await submitBrowser(form, "password", independentPassword, {});
+    assert.equal(submitted.status, 303);
+    const redirect = new URL(submitted.headers.get("location"));
+    assert.equal(redirect.searchParams.get("state"), "synthetic");
+    const browserCode = redirect.searchParams.get("code");
+    secrets.push(browserCode);
+    await stop(running);
+    running = await start();
+    assert.equal((await submitBrowser(form, "password", independentPassword, {})).status, 403);
+    const browserToken = await request("/api/auth/token", "", { ...exchange, code: browserCode, deviceId: browserDevice });
+    assert.equal(browserToken.status, 200);
+    const issuedFromBrowser = await browserToken.json();
+    secrets.push(issuedFromBrowser.accessToken, issuedFromBrowser.refreshToken);
+    assert.equal((await request("/api/me", issuedFromBrowser.accessToken)).status, 200);
+  }
   const conflict = await bounded(
     launch(path.join(runningRelease, "start.mjs"), env).exited,
   );
@@ -716,6 +760,7 @@ try {
     502,
   );
   assert.equal((await request("/api/me", local.accessToken)).status, 200);
+  if (!previousManifest) await verifyLoginFlowReplacement();
   step = "backup-restore";
   await stop(running);
   const backup = path.join(temporary, "backup.enc");
@@ -852,6 +897,7 @@ try {
       assert.equal((await profile.json()).capabilities.groupCancelPlanning, 1);
       await verifyPluginMarketRecovery({ saved: savedMarket, fetch, request, origin,
         token: marketOwner.accessToken, secrets });
+      await verifyLoginFlowReplacement();
     }
     await verifyBrokerAdmission(request, marketOwner.accessToken);
     await verifySpeechAdmission(request, marketOwner.accessToken);
@@ -862,6 +908,9 @@ try {
     step = "full-cold-backup-restore";
     const probe = randomBytes(1024);
     await writeFile(path.join(data, "cold-probe.bin"), probe, { mode: 0o600 });
+    await access(path.join(data, "account-login-flow.enc"));
+    const interruptedLoginWrite = "account-login-flow-" + "a".repeat(24) + ".tmp";
+    await writeFile(path.join(data, interruptedLoginWrite), "SYNTHETIC interrupted login snapshot", { mode: 0o600 });
     const archive = path.join(temporary, "cold-backup");
     const target = path.join(temporary, "cold-restored");
     await fullBackup(["create", "--release", release, "--config", configuration,
@@ -871,6 +920,8 @@ try {
       "--key-file", keyFile, "--target", target])).sessionsRevoked, true);
     assert.deepEqual(await readFile(path.join(target, "data/cold-probe.bin")), probe);
     assert.deepEqual(await readFile(path.join(data, "cold-probe.bin")), probe);
+    await assert.rejects(access(path.join(target, "data/account-login-flow.enc")));
+    await assert.rejects(access(path.join(target, "data", interruptedLoginWrite)));
     const recovered = parseEnv(await readFile(path.join(target, "config/account.env"), "utf8"));
     // 防止恢复环境意外仍引用原文件而让烟测假通过；仅删除本演练创建的合成配置。
     for (const [variable, filename] of [['OLUME_OAUTH_BROKER_CONFIG_FILE', 'oauth-broker.json'], ['OLUME_SPEECH_CONFIG_FILE', 'speech.json']]) {
@@ -986,6 +1037,7 @@ try {
         "sse",
         "cancel",
         "restart-refresh",
+        "login-flow-native-and-browser-restart-and-one-shot-consumption",
         "offline-password",
         "backup-restore",
         "active-shutdown",

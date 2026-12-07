@@ -217,11 +217,12 @@ describe("已初始化账户库的离线生命周期", () => {
     const firstId = Object.keys(app.disk.store.read().accounts)[0];
     app.disk.close();
     const before = fs.readFileSync(f.stateFile);
+    const inventory = fs.readdirSync(f.config.dataDirectory);
     for (const [command, value] of [["account-create", second], ["account-revoke-sessions", { accountId: firstId }]] as const) {
       vi.mocked(fs.renameSync).mockImplementationOnce(() => { throw new Error("合成写入失败"); });
       await expect(f.run(command, value)).rejects.toThrow("合成写入失败");
       expect(fs.readFileSync(f.stateFile)).toEqual(before);
-      expect(fs.readdirSync(f.config.dataDirectory)).toEqual(["state.enc"]);
+      expect(fs.readdirSync(f.config.dataDirectory)).toEqual(inventory);
     }
     const restarted = application(f.config);
     await expect(restarted.client.getMe(tokens.accessToken)).resolves.toHaveProperty("membership");

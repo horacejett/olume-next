@@ -160,6 +160,7 @@ export type AccountStatusSnapshot = Pick<AccountRecord, "region" | "status" | "s
 
 export interface StateStore {
   read(): ServiceState;
+  openLoginFlow?(origin: string): import("./login-flow.ts").LoginFlow;
   /** 同一已提交版本的会话与账户副本，调用者不能修改持久记录。 */
   readSessionAccount?(sessionId: string): SessionAccountSnapshot | undefined;
   /** 持久资源授权只需要区域、启用状态和代次。 */
