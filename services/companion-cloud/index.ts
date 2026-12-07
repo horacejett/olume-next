@@ -17,6 +17,7 @@ import {
   type ReadAccountAuthorization,
 } from "./invitationAccount.ts";
 import { createModel, type Context } from "./model.ts";
+import type { ModelStorage } from "./modelStorage.ts";
 import { CloudError, object, requireValue, text } from "./store.ts";
 import { isBotCloudHttpPath } from "../bot-worker-routing.ts";
 
@@ -37,6 +38,8 @@ export interface CompanionCloudOptions {
     ownerKeys: readonly string[],
     run: () => T,
   ) => Promise<T>;
+  /** 仅由独立 BOT 宿主选择；账户内嵌路径沿用默认存储。 */
+  openStorage?: (dataDir: string) => ModelStorage;
   realtimeLimits?: Partial<RealtimeLimits>;
   objects?: ObjectOptions;
   readAccountProfile?: CloudReadAccountProfile;
@@ -104,6 +107,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
     options.groupSingleSpeaker === true,
     options.invitations,
     options.readAccountAuthorization,
+    options.openStorage?.(options.dataDir),
   );
   let closed = false;
   async function authenticate(token: string) {

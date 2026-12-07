@@ -6,6 +6,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { execFile } from 'node:child_process';
 import { promisify, parseArgs, parseEnv } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import os from 'node:os';
 import path from 'node:path';
 
 const execute = promisify(execFile);
@@ -346,6 +347,7 @@ async function verifyBackup(backup, key, complete = true) {
       { region: env.OLUME_ACCOUNT_REGION, authority: env.OLUME_ACCOUNT_PUBLIC_URL });
   }
   await checkObjectBytes(manifest, backup, key);
+  await checkCompanionDatabase(manifest, backup, key);
   await checkMarketBytes(manifest, backup, key, env);
   await checkSkillHubBytes(manifest, backup, key, env);
   return manifest;
@@ -403,8 +405,13 @@ async function checkMarketBytes(manifest, backup, key, env) {
 /** @param {Manifest} manifest @param {string} backup @param {Buffer} key */
 async function checkObjectBytes(manifest, backup, key) {
   const statePath = 'data/companions/objects/state.json';
-  if (!manifest.files.some((entry) => entry.path === statePath)) return;
-  const state = record(JSON.parse((await smallEntry(manifest, backup, key, statePath, 64 * 1024 ** 2)).toString()));
+  const sqlite = 'data/companions/objects/state.sqlite';
+  const indexed = await readCompanionDatabase(manifest, backup, key, sqlite, async (directory) => {
+    const { readObjectMetadataSnapshot } = await import('../services/companion-cloud/object-store.ts');
+    return readObjectMetadataSnapshot(directory);
+  });
+  if (indexed === undefined && !manifest.files.some((entry) => entry.path === statePath)) return;
+  const state = record(indexed ?? JSON.parse((await smallEntry(manifest, backup, key, statePath, 64 * 1024 ** 2)).toString()));
   requireValue(state.version === 1 && Array.isArray(state.objects), 'OBJECT_SCHEMA_UNSUPPORTED');
   const files = new Map(manifest.files.map((entry) => [entry.path, entry]));
   for (const raw of state.objects) {
@@ -415,6 +422,36 @@ async function checkObjectBytes(manifest, backup, key) {
     const file = files.get('data/companions/objects/bytes/' + object.id);
     requireValue(file && file.size === object.size && file.sha256 === object.digest, 'OBJECT_BYTES_MISMATCH');
   }
+}
+
+/** @template T @param {Manifest} manifest @param {string} backup @param {Buffer} key
+ * @param {string} name @param {(directory: string) => Promise<T>} read */
+async function readCompanionDatabase(manifest, backup, key, name, read) {
+  requireValue(!manifest.files.some((entry) => entry.path.startsWith(name + '-') ||
+    entry.path.startsWith(name + '.') && entry.path.endsWith('.tmp')), 'BOT_DATABASE_NOT_COLD');
+  const index = manifest.files.findIndex((entry) => entry.path === name);
+  if (index < 0) return;
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'olume-bot-backup-'));
+  try {
+    await decryptFile(payloadPath(backup, index), manifest.files[index], key, manifest.id, path.join(directory, 'state.sqlite'));
+    return await read(await fs.realpath(directory));
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+}
+
+/** @param {Manifest} manifest @param {string} backup @param {Buffer} key */
+async function checkCompanionDatabase(manifest, backup, key) {
+  const model = 'data/companions/state.sqlite';
+  const objects = 'data/companions/objects/state.sqlite';
+  requireValue(!manifest.directories.some((directory) => directory.startsWith('data/companions/.sqlite-import-')),
+    'BOT_DATABASE_NOT_COLD');
+  requireValue(manifest.files.some((entry) => entry.path === model) ===
+    manifest.files.some((entry) => entry.path === objects), 'BOT_DATABASE_LAYOUT_INCOMPLETE');
+  await readCompanionDatabase(manifest, backup, key, model, async (directory) => {
+    const { migrateBotStorage } = await import('../services/companion-cloud/storage-migration.ts');
+    migrateBotStorage('check', directory);
+  });
 }
 
 /** @param {string} release @param {string} backup @param {Manifest} manifest @param {Buffer} key @param {string} root @param {boolean} revoke */

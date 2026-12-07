@@ -40,6 +40,7 @@ export async function buildRelease(destination, { cloud = false } = {}) {
         "cloud-server": "services/server.ts", "identity-keys-cli": "services/device-link/identity-keys/cli.ts",
         "model-gateway-server": "services/model-gateway-server.ts",
         "bot-worker-server": "services/bot-worker-server.ts",
+        "bot-storage-cli": "services/bot-storage-cli.ts",
         "market-review-cli": "services/plugin-market/review-cli.ts",
         "skillhub-review-cli": "services/skillhub-cloud/review-cli.ts",
       } : {}),
@@ -55,7 +56,7 @@ export async function buildRelease(destination, { cloud = false } = {}) {
     legalComments: "eof",
     ...(cloud ? {
       // ws 的 CommonJS 依赖使用 Node require；可选 native 加速模块仍允许回退纯 JS。
-      banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
+      banner: { js: 'import { createRequire as __olumeCreateRequire } from "node:module"; const require = __olumeCreateRequire(import.meta.url);' },
       external: ["bufferutil", "utf-8-validate"],
     } : {}),
     logLevel: "silent",
@@ -75,7 +76,7 @@ export async function buildRelease(destination, { cloud = false } = {}) {
       absWorkingDir: repository, entryPoints: ["scripts/full-backup.mjs"],
       outfile: path.join(output, "full-backup.mjs"), bundle: true, platform: "node", format: "esm",
       target: "node22", metafile: true, legalComments: "eof", logLevel: "silent",
-      banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
+      banner: { js: 'import { createRequire as __olumeCreateRequire } from "node:module"; const require = __olumeCreateRequire(import.meta.url);' },
     });
     Object.assign(result.metafile.inputs, backup.metafile.inputs);
   }
@@ -141,6 +142,8 @@ export async function buildRelease(destination, { cloud = false } = {}) {
     'import "./apps/account-service/src/model-gateway-server.mjs";\n');
   if (cloud) await writeFile(path.join(output, "bot-worker.mjs"),
     'import "./apps/account-service/src/bot-worker-server.mjs";\n');
+  if (cloud) await writeFile(path.join(output, "bot-storage.mjs"),
+    'import "./apps/account-service/src/bot-storage-cli.mjs";\n');
   const files = {};
   async function hashTree(directory) {
     // 源工作树可能允许同组写入；发布物统一为运行用户可读、非拥有者不可写。

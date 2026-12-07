@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { once } from 'node:events';
-import { realpathSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
@@ -80,13 +80,14 @@ interface BotWorkerOptions {
   region: CloudPrincipal['region'];
   dataDirectory: string;
   authorization: BotWorkerAuthorization;
+  storageEngine?: 'sqlite';
   /** 正式入口固定监听；0 供回环测试使用。 */
   port?: number;
   drainTimeoutMs?: number;
 }
 
 export function readBotWorkerConfiguration(env: NodeJS.ProcessEnv = process.env):
-  Pick<BotWorkerOptions, 'publicBaseUrl' | 'region' | 'dataDirectory'> & { bridgeKey: string } {
+  Pick<BotWorkerOptions, 'publicBaseUrl' | 'region' | 'dataDirectory' | 'storageEngine'> & { bridgeKey: string } {
   const region = env.OLUME_BOT_REGION;
   if (region !== 'cn' && region !== 'global') throw new Error('BOT_WORKER_REGION_INVALID');
   const raw = env.OLUME_BOT_PUBLIC_URL ?? '';
@@ -100,10 +101,14 @@ export function readBotWorkerConfiguration(env: NodeJS.ProcessEnv = process.env)
   const dataDirectory = env.OLUME_BOT_DATA_DIR ?? '';
   if (!path.isAbsolute(dataDirectory) || path.normalize(dataDirectory) !== dataDirectory)
     throw new Error('BOT_WORKER_DATA_DIRECTORY_INVALID');
+  const storageEngine = env.OLUME_BOT_STORAGE;
+  if (storageEngine !== undefined && storageEngine !== 'sqlite')
+    throw new Error('BOT_WORKER_STORAGE_INVALID');
   return {
     publicBaseUrl: publicUrl.origin,
     region,
     dataDirectory,
+    ...(storageEngine ? { storageEngine } : {}),
     bridgeKey: readModelBridgeKey(env.OLUME_BOT_AUTH_BRIDGE_KEY_FILE ?? ''),
   };
 }
@@ -125,6 +130,7 @@ export async function createBotWorker({
   region,
   dataDirectory,
   authorization,
+  storageEngine,
   port = botWorkerPort,
   drainTimeoutMs = 10_000,
 }: BotWorkerOptions) {
@@ -133,14 +139,25 @@ export async function createBotWorker({
     throw new Error('BOT_WORKER_LISTENER_INVALID');
   if (!path.isAbsolute(dataDirectory) || realpathSync(dataDirectory) !== dataDirectory)
     throw new Error('BOT_WORKER_DATA_DIRECTORY_INVALID');
+  if (storageEngine === 'sqlite') {
+    const objects = path.join(dataDirectory, 'objects');
+    const database = path.join(objects, 'state.sqlite');
+    if (!lstatSync(database, { throwIfNoEntry: false })?.isFile() || realpathSync(objects) !== objects)
+      throw new Error('BOT_WORKER_OBJECT_STORAGE_REQUIRED');
+  }
+  const openStorage = storageEngine === 'sqlite'
+    ? (await import('./companion-cloud/modelStorage.ts')).openSqliteModelStorage
+    : undefined;
   const service = createCompanionCloud({
     ...authorization,
     dataDir: dataDirectory,
     region,
+    openStorage,
     groupSingleSpeaker: true,
     objects: {
       publicBaseUrl,
       allowLoopback: new URL(publicBaseUrl).protocol === 'http:',
+      storageMode: storageEngine,
     },
   });
   const shutdown = new AbortController();

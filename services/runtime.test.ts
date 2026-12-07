@@ -18,6 +18,7 @@ import { createModelGatewayServer } from './model-gateway.ts';
 import { createBotAuthClient } from './bot-auth-bridge.ts';
 import { botOwnerKey } from './bot-owner-key.ts';
 import { createBotWorker, createScopedBotWorkerAuthorization } from './bot-worker.ts';
+import { migrateBotStorage } from './companion-cloud/storage-migration.ts';
 import { syntheticSpeechConfiguration } from './speech-configuration.fixture.ts';
 import { sessionBody as voiceBody, refineBody } from './speech-cloud/fixture.ts';
 
@@ -111,7 +112,7 @@ test('独立 BOT 授权不可用时账户仍能登录且不会抢占 BOT 存储'
   await expect(access(path.join(f.root, 'companions'))).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
-test('BOT 切出、单独恢复及回退使用同一份已提交数据', async () => {
+test.each(['json', 'sqlite'] as const)('BOT 切出、单独恢复及 %s 回退使用同一份已提交数据', async (storage) => {
   const first = await fixture();
   const alice = await first.login('alice', 'isolated-bot-alice');
   const me = await (await first.request('/v1/me', alice.accessToken)).json();
@@ -125,8 +126,9 @@ test('BOT 切出、单独恢复及回退使用同一份已提交数据', async (
   await first.runtime.close();
 
   const embeddedPath = path.join(first.root, 'companions');
-  const workerPath = path.join(first.root, 'independent-bot');
+  const workerPath = path.join(await realpath(first.root), 'independent-bot');
   await rename(embeddedPath, workerPath);
+  if (storage === 'sqlite') migrateBotStorage('import', workerPath);
   const key = Buffer.alloc(32, 27).toString('base64url');
   const account = await fixture(first.root, false, undefined, { botAuthBridge: { key, port: 0 } });
   const bridge = account.runtime.botAuthServer?.address();
@@ -135,6 +137,7 @@ test('BOT 切出、单独恢复及回退使用同一份已提交数据', async (
     const worker = await createBotWorker({
       port: 0, region: 'cn', publicBaseUrl: account.config.publicUrl, dataDirectory: await realpath(workerPath),
       authorization: createScopedBotWorkerAuthorization(createBotAuthClient({ key, port: bridge.port }), botOwnerKey),
+      storageEngine: storage === 'sqlite' ? 'sqlite' : undefined,
     });
     cleanup.push(() => worker.close());
     return worker;
@@ -151,8 +154,23 @@ test('BOT 切出、单独恢复及回退使用同一份已提交数据', async (
   const worker = await openWorker();
   expect((await request(worker, '/readyz')).status).toBe(200);
   expect((await (await request(worker, '/v1/me')).json()).actor.id).toBe(me.actor.id);
-  const operation = { operationId: 'independent-write', content: [{ type: 'text', text: '切换后的合成消息' }] };
-  const route = `/v1/conversations/${group.id}/messages`;
+  const room = `/v1/conversations/${group.id}`;
+  const reserve = await request(worker, room + '/media', {
+    operationId: 'independent-reserve', name: 'synthetic.txt', type: 'text/plain', size: 5,
+  });
+  expect(reserve.status).toBe(200);
+  const file = await reserve.json() as { id: string; uploadUrl: string };
+  const endpoint = worker.server.address();
+  if (!endpoint || typeof endpoint === 'string') throw new Error('BOT 未开始监听');
+  const upload = new URL(file.uploadUrl);
+  expect((await fetch(`http://127.0.0.1:${endpoint.port}${upload.pathname}${upload.search}`, {
+    method: 'PUT', headers: { 'Content-Type': 'text/plain' }, body: 'hello',
+  })).status).toBe(200);
+  expect((await request(worker, room + '/media/' + file.id + '/complete',
+    { operationId: 'independent-seal' })).status).toBe(200);
+  const operation = { operationId: 'independent-write',
+    content: [{ type: 'text', text: '切换后的合成消息' }, { type: 'media', mediaId: file.id }] };
+  const route = room + '/messages';
   const response = await request(worker, route, operation);
   expect(response.status).toBe(200);
   const receipt = await response.json();
@@ -163,10 +181,21 @@ test('BOT 切出、单独恢复及回退使用同一份已提交数据', async (
   const restarted = await openWorker();
   expect(await (await request(restarted, route, operation)).json()).toEqual(receipt);
   await restarted.close();
+  if (storage === 'sqlite') {
+    migrateBotStorage('export-rollback', workerPath);
+    for (const directory of [workerPath, path.join(workerPath, 'objects')]) {
+      await rename(path.join(directory, 'state.sqlite'), path.join(directory, 'state.sqlite.retired'));
+      await rename(path.join(directory, 'state.json.rollback'), path.join(directory, 'state.json'));
+    }
+  }
   await account.runtime.close();
   await rename(workerPath, embeddedPath);
   const reverted = await fixture(first.root);
   expect(await (await reverted.request(route, alice.accessToken, operation)).json()).toEqual(receipt);
+  const media = await reverted.request(room + '/media/' + file.id, alice.accessToken);
+  expect(media.status).toBe(200);
+  const link = new URL((await media.json()).url);
+  expect(await (await reverted.http(link.pathname + link.search)).text()).toBe('hello');
 });
 
 test('统一云入口使用显式 H5 回跳配置，转发头不能选择其他回跳', async () => {

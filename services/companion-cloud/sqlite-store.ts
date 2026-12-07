@@ -12,11 +12,8 @@ import {
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import {
-  DatabaseSync,
-  type SQLInputValue,
-  type StatementSync,
-} from "node:sqlite";
+import { createRequire } from "node:module";
+import type { SQLInputValue, StatementSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
   type Execution,
@@ -170,6 +167,7 @@ function syncRows(
 
 /** 文件锁由 BOT 宿主持有。请求在一个同步事务内读写相关 owner。 */
 export function openCompanionSqliteStore(filename: string) {
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
   ensurePrivateFile(absolute(filename));
   const db = new DatabaseSync(filename, {
     enableForeignKeyConstraints: true,

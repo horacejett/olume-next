@@ -21,6 +21,8 @@ import { createNewApiAdapter } from '../apps/account-service/src/new-api.ts';
 import { digest } from '../apps/account-service/src/sessions.ts';
 import { CindyAuthClient } from '../packages/auth-client/src/index.ts';
 import { createCloudRuntime } from './runtime.ts';
+import { migrateBotStorage } from './companion-cloud/storage-migration.ts';
+import { openCompanionSqliteStore } from './companion-cloud/sqlite-store.ts';
 import { syntheticSpeechConfiguration } from './speech-configuration.fixture.ts';
 import { createServer } from 'node:http';
 import { preparePluginMarketRecovery, verifyPluginMarketRecovery } from './plugin-market/deployment-smoke.mjs';
@@ -122,6 +124,31 @@ async function missing(filename: string) { await expect(fs.access(filename)).rej
 async function sourceUnlocked(data: string) {
   for (const name of ['service.lock', 'companions/.writer.lock', 'companions/objects/.writer.lock', 'plugin-market/.writer.lock', 'skillhub/.writer.lock']) await missing(path.join(data, name));
 }
+
+test('BOT SQLite 随同版加密冷备恢复，未收口的事务日志拒绝发布快照', async () => {
+  const f = await fixture();
+  const active = await serve(f.env);
+  const tokens = await active.login();
+  expect((await active.request('/v1/me', tokens.accessToken)).status).toBe(200);
+  await active.runtime.close();
+  const dir = path.join(f.data, 'companions');
+  migrateBotStorage('import', dir);
+  const readDatabase = (filename: string) => {
+    const database = openCompanionSqliteStore(filename);
+    try { return database.snapshot(); }
+    finally { database.close(); }
+  };
+  const expected = readDatabase(path.join(dir, 'state.sqlite'));
+  await f.create();
+  const verified = await execute(process.execPath, [path.join(release, 'full-backup.mjs'), 'verify',
+    '--backup', f.backup, '--key-file', f.key], { timeout: 15_000 });
+  expect(JSON.parse(verified.stdout)).toMatchObject({ status: 'ok' });
+  await f.restore();
+  expect(readDatabase(path.join(f.target, 'data/companions/state.sqlite'))).toEqual(expected);
+  await fs.writeFile(path.join(dir, 'state.sqlite-journal'), 'synthetic interrupted write', { mode: 0o600 });
+  await expect(f.create(path.join(f.root, 'unfinished-bot-transaction'))).rejects.toThrow('BOT_DATABASE_NOT_COLD');
+  await sourceUnlocked(f.data);
+}, 20_000);
 
 test('SkillHub 全冷备恢复批准版本和真实字节，拒绝缺对象、未知文件和活跃写锁', async () => {
   const f = await fixture(true);
