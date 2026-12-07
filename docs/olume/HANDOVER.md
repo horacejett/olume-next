@@ -6,6 +6,10 @@
 
 ## 1. 接手先看这几件事
 
+**2026-12-07 监测常驻与费用原则**。Codex 只做短期发布验收，已暂停本机半小时公网拨测，五项手动探针继续保留。长期公网拨测和告警须独立于客户端与被监测主机，且无新增付费。阿里云基础 ECS 邮件告警可补主机监测，定时公网拨测按量计费。免费境外站外探测与告警尚未开通。 [监测手册](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/deploy/alicloud/olume-public-probe.md)
+
+**2026-12-07 Antigravity 桌面能力核验**。上游最新正式版 v0.1.160 包含插件 ACP 宿主接线，独立官方插件 `cindy-antigravity-acp` 源码为 0.7.2，清单要求 Cindy `0.1.148` 起，使用本机 Google `agy` 和个人 Google 账号。OLUME 桌面 0.0.60 `5199cac5bf` 与正式开发分支均缺相关宿主接线。只读挂载 0.0.60 DMG，确认包内仅有 `google-antigravity` 模型配置标识，未捆绑官方插件，需要整合桌面宿主及插件后再验收。 [上游正式版](https://github.com/makecindy/cindy/releases/tag/v0.1.160) · [插件清单](https://github.com/makecindy/cindy-official-plugins/blob/e76f58226bba0788130650f0e7ce9ba4a6ab25e8/cindy-antigravity-acp/ghost.json)
+
 **2026-12-07 深圳登录服务自动恢复已启用**。独立 systemd 计时器已在 0.1.46 输出 `armed/POLICY_HEALTHY`，账户、模型和 H5 的 PID 保持。隔离 Ubuntu 已验证强杀后归档遗留锁和审核 socket、持续卡死恢复、人工停机和运维锁保护、同版数据和回退。0.1.49 候选补模块故障隔离、账户定点鉴权和本地运行诊断，1,519 项测试及 36 类跨版演练通过。首次 BOT 切换的登录连续性、SQLite 正式编排和切换后的新版本恢复门禁继续跟进。 [验收、暂停和后续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-self-recovery-2026-12-07.md)
 
 **2026-12-07 17:27 深圳已补齐有限自动续跑**。隔离 Ubuntu 验证恢复器停止服务后注入首次启动失败，定时器随后继续恢复。现网替换恢复组件和固定助手，账户仍为 0.1.46，部署期间账户、模型和 H5 进程持续运行。人工接管会取消续跑。公网拨测连续 18 轮五项通过，常驻运行、通知与异机冷恢复继续跟进。 [实际发布与回退](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-self-recovery-2026-12-07.md#1727-深圳恢复续跑补丁上线)
