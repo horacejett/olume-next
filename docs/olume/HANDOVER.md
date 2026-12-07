@@ -16,6 +16,8 @@
 
 **SQLite 停写迁移已在隔离 Ubuntu 验收**。独立 BOT 切换中断可续跑，回退后最新消息和附件仍可读写，账户与模型进程持续运行。加密备份可以恢复 SQLite 和附件。部署先决条件仍为生产完成 BOT 首次拆分。 [迁移、回退和冷备](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/bot-sqlite-transition-2026-12-07.md)
 
+**跨环境冷备恢复已演练**。约 256 MiB 合成归档从 Ubuntu 虚拟机传到独立 macOS 目标，从验备到就绪观测 1.50 秒。保留快照前消息和停用状态，旧会话和短期登录材料失效。这次演练确定了快照边界，生产异地恢复时间仍需实测。 [冷备对照与时间](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/two-host-cold-restore-2026-12-07.md)
+
 **2026-12-07 BOT 隔离与行级存储**。隔离 Ubuntu 全链复验中，独立 BOT 崩溃后 5.4 秒恢复，登录进程保持，回退保留切换后消息。首次切换实测仍有短暂 502，深圳保持 0.1.46。0.1.48 `918b500012` 将 BOT 会话和附件索引迁移到 SQLite，24 次合成续租的堆峰约从 193 MiB 降至 9 MiB；同版 typecheck、1,505 项测试及 Ubuntu 最新消息、附件回退均通过。生产首切要满足现有用户连续性，后续 SQLite 切换只需停 BOT。 [验证、发布门禁与接续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/bot-worker-isolation-2026-12-07.md)
 
 **2026-12-07 账户云复发及恢复**。11:25:35，账户宿主 0.1.46 在结构化复制反序列化时堆耗尽。独立模型与 H5 仍在线。SSH 归档七项孤立临时对象，14:23:37 同版恢复。最吻合的热点为 BOT 会话快照全量复制，普通租约续期也走这条路径。合成事务复验了短时分配放大，具体触发请求和此前堆累积来源待查。 [事故证据与现网边界](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-memory-2026-12-04.md#2026-12-07-独立模型进程上线后的复发)
