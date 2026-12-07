@@ -11,6 +11,7 @@ SOURCE = Path(__file__).parent
 WORKER_ENTRY = 'apps/account-service/src/bot-worker-server.mjs'
 UNIT_ANCHOR = b'[Service]\n'
 ROUTES = ('^~ /v1/', '^~ /objects/', '^~ /public/avatars/', '= /api/oss/presign-put', '= /chat-invite/join')
+ACCOUNT_CUTOVER_ROUTES = ('^~ /api/auth/', '= /healthz')
 
 
 def require(test, code):
@@ -49,6 +50,21 @@ def nginx_candidate(original, blocked=False):
             lines.extend([f'    location = {route[3:-1]} {{',
                           '        proxy_pass http://127.0.0.1:8787;', '    }'])
     return original.replace(anchor, '\n'.join(lines) + '\n' + anchor)
+
+
+def nginx_account_cutover(blocked):
+    anchor = '    location / {\n        proxy_pass http://127.0.0.1:8787;\n    }\n'
+    require(blocked.count(anchor) == 1 and '127.0.0.1:8794' not in blocked, 'NGINX_BASELINE_UNAPPROVED')
+    lines = []
+    for location in ACCOUNT_CUTOVER_ROUTES:
+        path = location.split(' ', maxsplit=1)[1]
+        require(not re.search(r'(?m)^\s*location\b[^\r\n{]*' + re.escape(path) + r'(?=\s|["\x27{])', blocked),
+                'NGINX_ACCOUNT_ROUTE_CONFLICT')
+        lines.extend([f'    location {location} {{',
+                      '        proxy_pass http://127.0.0.1:8794;',
+                      '        add_header X-OLUME-Account-Cutover waiting always;',
+                      '    }'])
+    return blocked.replace(anchor, '\n'.join(lines) + '\n' + anchor)
 
 
 def manifest_for(raw):

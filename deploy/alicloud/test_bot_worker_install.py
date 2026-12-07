@@ -89,6 +89,19 @@ class PrepareTest(unittest.TestCase):
             self.build('0.1.46-ffffffff')
         self.assertFalse((self.root / 'stage').exists())
 
+    def test_account_cutover_configuration_adds_only_bounded_account_routes(self):
+        blocked = prepare.nginx_candidate(self.original, blocked=True)
+        cutover = prepare.nginx_account_cutover(blocked)
+        self.assertEqual(cutover.count('proxy_pass http://127.0.0.1:8794;'), 2)
+        self.assertEqual(cutover.count('add_header X-OLUME-Account-Cutover waiting always;'), 2)
+        self.assertIn('location ^~ /api/auth/ {\n        proxy_pass http://127.0.0.1:8794;', cutover)
+        self.assertIn('location = /healthz {\n        proxy_pass http://127.0.0.1:8794;', cutover)
+        self.assertEqual(blocked.count('proxy_pass http://127.0.0.1:8790;'),
+                         cutover.count('proxy_pass http://127.0.0.1:8790;'))
+        conflict = blocked.replace('    location / {', '    location = /healthz { return 200; }\n    location / {', 1)
+        with self.assertRaisesRegex(ValueError, 'NGINX_ACCOUNT_ROUTE_CONFLICT'):
+            prepare.nginx_account_cutover(conflict)
+
     def test_rejects_bundle_tampering_and_symlink(self):
         path = self.package / prepare.WORKER_ENTRY
         path.write_text('other bytes')
