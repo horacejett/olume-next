@@ -8,15 +8,17 @@
 
 **长期规则｜每轮开发都追平正式上游**。功能、修复、优化和专项开工即核对 Cindy 最新正式发布与当前整合基线。无冲突的源码、完整接线和测试原样引入。同类上游能力完整覆盖时，默认替换自研实现。有缺口时采用上游主体并用现有 OLUME 代码补齐。遇到影响自有功能、数据兼容或既定原则的实质冲突，只暂停冲突部分，说明影响后交维护者决定。 [长期规则](../../AGENTS.md) · [上游升级验收](iterations/release-readiness.md#7-u01-可重复上游升级流程)
 
+**2026-12-07 首轮正式版对照**。正式上游已到 v0.1.166 `2a2451a9c597`。优先复用桌面和 H5 的重连、握手、弱网补发及 H5 会话队列。钉钉原生 Markdown、Antigravity 完整宿主与云 BOT 话题索引可并行开工。23:28 深圳只读检查确认账户与独立 BOT 已运行 0.1.49，模型仍为 0.1.46。 [源码证据、验收与待办](../upstream-parity/initial-gap-audit-2026-12-07.md)
+
 **2026-12-07 监测常驻与费用原则**。Codex 只做短期发布验收，已暂停本机半小时公网拨测，五项手动探针继续保留。长期公网拨测和告警须独立于客户端与被监测主机，且无新增付费。阿里云基础 ECS 邮件告警可补主机监测，定时公网拨测按量计费。免费境外站外探测与告警尚未开通。 [监测手册](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/deploy/alicloud/olume-public-probe.md)
 
-**2026-12-07 Antigravity 桌面能力核验**。上游最新正式版 v0.1.160 包含插件 ACP 宿主接线，独立官方插件 `cindy-antigravity-acp` 源码为 0.7.2，清单要求 Cindy `0.1.148` 起，使用本机 Google `agy` 和个人 Google 账号。OLUME 桌面 0.0.60 `5199cac5bf` 与正式开发分支均缺相关宿主接线。只读挂载 0.0.60 DMG，确认包内仅有 `google-antigravity` 模型配置标识，未捆绑官方插件，需要整合桌面宿主及插件后再验收。 [上游正式版](https://github.com/makecindy/cindy/releases/tag/v0.1.160) · [插件清单](https://github.com/makecindy/cindy-official-plugins/blob/e76f58226bba0788130650f0e7ce9ba4a6ab25e8/cindy-antigravity-acp/ghost.json)
+**2026-12-07 Antigravity 桌面能力核验**。在 v0.1.160 核实了插件 ACP 宿主接线，独立官方插件 `cindy-antigravity-acp` 源码为 0.7.2，清单要求 Cindy `0.1.148` 起，使用本机 Google `agy` 和个人 Google 账号。OLUME 桌面 0.0.60 `5199cac5bf` 与正式开发分支均缺相关宿主接线。只读挂载 0.0.60 DMG，确认包内仅有 `google-antigravity` 模型配置标识，未捆绑官方插件，需要整合桌面宿主及插件后再验收。 [上游正式版](https://github.com/makecindy/cindy/releases/tag/v0.1.160) · [插件清单](https://github.com/makecindy/cindy-official-plugins/blob/e76f58226bba0788130650f0e7ce9ba4a6ab25e8/cindy-antigravity-acp/ghost.json)
 
 **2026-12-07 深圳登录服务自动恢复已启用**。独立 systemd 计时器已在 0.1.46 输出 `armed/POLICY_HEALTHY`，账户、模型和 H5 的 PID 保持。隔离 Ubuntu 已验证强杀后归档遗留锁和审核 socket、持续卡死恢复、人工停机和运维锁保护、同版数据和回退。0.1.49 候选补模块故障隔离、账户定点鉴权和本地运行诊断，1,519 项测试及 36 类跨版演练通过。首次 BOT 切换的登录连续性、SQLite 正式编排和切换后的新版本恢复门禁继续跟进。 [验收、暂停和后续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-self-recovery-2026-12-07.md)
 
 **2026-12-07 17:27 深圳已补齐有限自动续跑**。隔离 Ubuntu 验证恢复器停止服务后注入首次启动失败，定时器随后继续恢复。现网替换恢复组件和固定助手，账户仍为 0.1.46，部署期间账户、模型和 H5 进程持续运行。人工接管会取消续跑。公网拨测连续 18 轮五项通过，常驻运行、通知与异机冷恢复继续跟进。 [实际发布与回退](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-self-recovery-2026-12-07.md#1727-深圳恢复续跑补丁上线)
 
-**深圳 BOT 首切和授权优化**。0.1.49 按房间和参与者收窄授权查询。隔离 Ubuntu 保留切换期间的续期请求，完成独立 BOT、SQLite 和同数据回退。270 MB 快照耗时 0.431 秒，账户恢复后才加密核验。18:53 首次生产尝试因旧连接仍在，停写前恢复原站点并重新启用原恢复器，公网 65 轮均通过。现已分段等待旧代理退场，固定编排仅在旧代理归零且旧签发窗口安静后执行独立 BOT 和 SQLite。账户与模型当前仍为 0.1.46，H5 已是 0.1.29。 [生产证据与接续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/shenzhen-production-cutover-2026-12-07.md)
+**深圳 BOT 首切和授权优化**。0.1.49 按房间和参与者收窄授权查询。隔离 Ubuntu 保留切换期间的续期请求，完成独立 BOT、SQLite 和同数据回退。270 MB 快照耗时 0.431 秒，账户恢复后才加密核验。18:53 首次生产尝试因旧连接仍在，停写前恢复原站点并重新启用原恢复器，公网 65 轮均通过。随后分段等待旧代理退场，固定编排仅在旧代理归零且旧签发窗口安静后执行独立 BOT 和 SQLite。准备窗口开始时账户与模型为 0.1.46，H5 已是 0.1.29。账户和 BOT 的后续运行指针见首轮正式版对照。 [生产证据与接续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/shenzhen-production-cutover-2026-12-07.md)
 
 **2026-12-07 深圳 TURN 4.19.2 已上线**。公网 UDP、TCP、TLS 匿名连通性已核验，隔离 AMD64 包通过认证传输与自动回退。新模型槽已暂存，旧模型仍有活跃请求，双槽内存预算当前未满足。 [各组件发布与验证](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-component-versions-2026-12-07.md)
 
