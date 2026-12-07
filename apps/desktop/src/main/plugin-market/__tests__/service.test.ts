@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createGhostBackgroundRefresh } from '../../cindy-brain/ghostBackgroundRefresh.js';
 import { emptyPluginInstanceRegistry } from '../../cindy-brain/pluginInstanceRegistry.js';
+import { CINDY_OFFICIAL_GHOST_TRUST } from '../../cindy-brain/GhostManager.js';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -2893,26 +2894,14 @@ describe('PluginMarketService migration and defaultInstall', () => {
     fs.writeFileSync(path.join(installDir, 'ghost.json'), JSON.stringify(rawManifest));
     fs.writeFileSync(
       path.join(installDir, '.cindy-trust.json'),
-      JSON.stringify({
-        level: 'cindy-official',
-        publisherSigned: true,
-        publisherVerified: true,
-        reviewed: true,
-        publisherName: 'Cindy Plugin Market',
-      }),
+      JSON.stringify(CINDY_OFFICIAL_GHOST_TRUST),
     );
     runtime.ghosts = [
       {
       manifest: rawManifest,
       dir: installDir,
       enabled: true,
-      trust: {
-        level: 'cindy-official',
-        publisherSigned: true,
-        publisherVerified: true,
-        reviewed: true,
-        publisherName: 'Cindy Plugin Market',
-      },
+      trust: CINDY_OFFICIAL_GHOST_TRUST,
       },
     ];
     const h = harness([item]);
@@ -2949,13 +2938,7 @@ describe('PluginMarketService migration and defaultInstall', () => {
       manifest: rawManifest,
       dir: installDir,
       enabled: true,
-      trust: {
-        level: 'cindy-official',
-        publisherSigned: true,
-        publisherVerified: true,
-        reviewed: true,
-        publisherName: 'Cindy Plugin Market',
-      },
+      trust: CINDY_OFFICIAL_GHOST_TRUST,
       },
     ];
     const h = harness([item]);

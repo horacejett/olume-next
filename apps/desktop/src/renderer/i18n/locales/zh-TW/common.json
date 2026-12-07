@@ -6649,6 +6649,18 @@
         "installedExpand": "展開全部 {{count}} 個已安裝插件",
         "installedCollapse": "收起更多已安裝插件",
         "recommendedSection": "推薦",
+        "categories": {
+          "label": "依用途篩選插件",
+          "all": "所有分類",
+          "productivity": "辦公效率",
+          "communication": "溝通交流",
+          "creative": "創作設計",
+          "knowledge": "搜尋與知識",
+          "development": "開發工具",
+          "assistant": "AI 助理",
+          "lifestyle": "生活娛樂",
+          "other": "其他"
+        },
         "updatesAvailable": "{{count}} 個插件有可用更新",
         "updateAll": "全部更新",
         "ignoreRound": "忽略本輪",

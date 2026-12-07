@@ -6649,6 +6649,18 @@
         "installedExpand": "설치된 플러그인 {{count}}개 모두 보기",
         "installedCollapse": "추가 설치 플러그인 숨기기",
         "recommendedSection": "추천",
+        "categories": {
+          "label": "용도별 플러그인 필터",
+          "all": "전체 카테고리",
+          "productivity": "생산성",
+          "communication": "커뮤니케이션",
+          "creative": "창작·디자인",
+          "knowledge": "검색·지식",
+          "development": "개발 도구",
+          "assistant": "AI 도우미",
+          "lifestyle": "생활·여가",
+          "other": "기타"
+        },
         "updatesAvailable": "플러그인 업데이트 {{count}}개 사용 가능",
         "updateAll": "모두 업데이트",
         "ignoreRound": "이번은 무시",
