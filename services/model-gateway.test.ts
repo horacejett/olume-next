@@ -281,8 +281,14 @@ it('独立配置只接受 OLUME 公开地址和固定的国内国际模型上游
   };
   try {
     expect(readModelGatewayConfig(env)).toEqual({
-      publicUrl: 'https://c.olume.cn', bridgeKey, deployments: [{ id: 'cn-test', region: 'cn', origin: 'https://api.olume.cn' }],
+      publicUrl: 'https://c.olume.cn', bridgeKey, listenPort: 8790,
+      deployments: [{ id: 'cn-test', region: 'cn', origin: 'https://api.olume.cn' }],
     });
+    expect(readModelGatewayConfig({ ...env, OLUME_MODEL_GATEWAY_SLOT: 'primary' }).listenPort).toBe(8790);
+    expect(readModelGatewayConfig({ ...env, OLUME_MODEL_GATEWAY_SLOT: 'standby' }).listenPort).toBe(8795);
+    for (const slot of ['', '8795', '0.0.0.0:8795', 'standby ']) {
+      expect(() => readModelGatewayConfig({ ...env, OLUME_MODEL_GATEWAY_SLOT: slot })).toThrow();
+    }
     expect(readModelGatewayConfig({ ...env, OLUME_MODEL_GATEWAY_ENABLE_INTERNATIONAL: '1' }).deployments).toEqual([
       { id: 'cn-test', region: 'cn', origin: 'https://api.olume.cn' },
       { id: 'olume-international', region: 'global', origin: 'https://api.olume.ai' },

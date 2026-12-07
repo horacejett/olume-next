@@ -1,0 +1,31 @@
+[Unit]
+Description=OLUME model gateway standby slot
+After=network-online.target olume-cloud.service
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=olume-model
+Group=olume-model
+WorkingDirectory=/opt/olume-model/standby
+EnvironmentFile=/etc/olume-model/model.env
+ExecStart=/usr/bin/env OLUME_MODEL_GATEWAY_SLOT=standby /opt/olume-runtime/node-v22.22.3-linux-x64/bin/node /opt/olume-model/standby/model-gateway.mjs
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+InaccessiblePaths=/etc/olume-cloud /var/lib/olume-cloud
+LimitNOFILE=4096
+MemoryMax=768M
+MemorySwapMax=0
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

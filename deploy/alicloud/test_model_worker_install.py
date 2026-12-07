@@ -77,6 +77,28 @@ class ModelWorkerInstallTest(unittest.TestCase):
         self.assertIn('    location / {\n        proxy_pass http://127.0.0.1:8787;\n    }\n', result)
         self.assertNotIn('location = /healthz {\n        if', result)
 
+    def test_model_slot_changes_only_the_fixed_routes_and_rolls_back_byte_for_byte(self):
+        primary = prepare.nginx_candidate(NGINX)
+        standby = prepare.nginx_slot_candidate(primary, 'primary', 'standby')
+        self.assertEqual(standby.count('proxy_pass http://127.0.0.1:8795;'), 11)
+        self.assertEqual(prepare.nginx_slot_candidate(standby, 'standby', 'primary'), primary)
+        for wrong in (primary.replace('/api/olume/balance', '/api/olume/random'),
+                      primary + '\n# proxy_pass http://127.0.0.1:8790;',
+                      primary.replace(':8790;', ':8795;', 1)):
+            with self.assertRaises(ValueError):
+                prepare.nginx_slot_candidate(wrong, 'primary', 'standby')
+
+    def test_standby_keeps_model_unit_identity_and_isolation(self):
+        primary = (BASE / 'olume-model.service').read_text().splitlines()
+        standby = (BASE / 'olume-model-standby.service').read_text().splitlines()
+        launch = ('ExecStart=/usr/bin/env OLUME_MODEL_GATEWAY_SLOT=standby '
+                  + prepare.NODE + ' /opt/olume-model/standby/model-gateway.mjs')
+        self.assertIn(launch, standby)
+        self.assertIn('WorkingDirectory=/opt/olume-model/standby', standby)
+        slot_lines = ('Description=', 'WorkingDirectory=', 'ExecStart=')
+        self.assertEqual([line for line in primary if not line.startswith(slot_lines)],
+                         [line for line in standby if not line.startswith(slot_lines)])
+
     def test_independent_subset_identity_secrets_and_helper_compatibility(self):
         self.build()
         self.assertFalse((self.output / 'worker/start.mjs').exists())
