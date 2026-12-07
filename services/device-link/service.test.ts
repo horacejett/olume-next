@@ -305,7 +305,7 @@ describe("Device Link 真实 HTTP/WS 合同", () => {
   });
 
   it("固定原客户端互控/可靠分片/push/断线恢复；单 peer 断开不影响第二控制端", async () => {
-    const f = await fixture();
+    let f = await fixture();
     function originalClient(id: string, controlled = true) {
       const token = f.token(id);
       const sockets: WebSocket[] = [];
@@ -448,6 +448,27 @@ describe("Device Link 真实 HTTP/WS 合同", () => {
     ).toBe(executionsBefore + 1);
     expect(host.sockets).toHaveLength(1);
     expect(desktop.sockets).toHaveLength(1);
+
+    const invocations = [...host.executions.values()].reduce((sum, count) => sum + count, 0);
+    host.hold();
+    const duringRestart = mobile.client.invoke("host", {
+      channel: "maker:input:get",
+      args: ["中继重启"],
+    });
+    await vi.waitFor(() => expect([...host.executions.values()].reduce((sum, count) => sum + count, 0))
+      .toBe(invocations + 1));
+    const oldSockets = [host, desktop, mobile].map((peer) => once(peer.sockets.at(-1)!, "close"));
+    await f.close();
+    expect((await Promise.all(oldSockets)).map(([code]) => code)).toEqual([1012, 1012, 1012]);
+    f = await fixture({}, f.dataDirectory);
+    for (const device of ["host", "desktop"]) f.token(device);
+    const mobileToken = f.token("mobile");
+    await vi.waitFor(() => expect([host, desktop, mobile].map((peer) => peer.client.getStatus()))
+      .toEqual(["online", "online", "online"]));
+    await mobile.client.openLink("host", offer);
+    host.release();
+    expect(await duringRestart).toEqual({ ok: true, result: ["中继重启"] });
+    expect([...host.executions.values()].reduce((sum, count) => sum + count, 0)).toBe(invocations + 1);
     mobile.client.closeLink("host", "user");
     await vi.waitFor(() =>
       expect(
@@ -456,6 +477,10 @@ describe("Device Link 真实 HTTP/WS 合同", () => {
         ),
       ).toBe(true),
     );
+    f.sessions.delete(mobileToken);
+    await vi.waitFor(() => expect(mobile.client.getStatus()).not.toBe("online"));
+    await expect(f.connect(mobileToken)).rejects.toThrow("401");
+    expect(host.client.getStatus()).toBe("online");
     expect(
       parseDesktopIceConfig(
         await (await f.request("/ice-servers", f.token("desktop"))).json(),

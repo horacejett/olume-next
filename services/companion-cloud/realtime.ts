@@ -4,7 +4,9 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { CloudPrincipal } from "../cloud-contract.ts";
 import { BOT_CLOUD_WEB_SOCKET_PATH } from "../bot-worker-routing.ts";
 import type { createModel } from "./model.ts";
-import { object, requireValue, text } from "./store.ts";
+import { CloudError, object, requireValue, text } from "./store.ts";
+
+const RESTART_CLOSE_TIMEOUT_MS = 250;
 
 export interface RealtimeLimits {
   connections: number;
@@ -109,16 +111,19 @@ export function createRealtime(options: {
       );
       return fresh;
     }
-    function subscribe(scope: string, after: string, identity: CloudPrincipal) {
+    function sendScope(scope: string, after: string, identity: CloudPrincipal, initial: boolean) {
       try {
         const batch = options.model.changes(
           { principal: identity },
           scope,
           after,
         );
-        send({ type: "changes", scope, ...batch });
-        scopes.set(scope, batch.cursor);
+        if (initial || batch.changes.length) {
+          send({ type: "changes", scope, ...batch });
+          scopes.set(scope, batch.cursor);
+        }
       } catch (error) {
+        if (!initial && !(error instanceof CloudError && error.code === "RESET_REQUIRED")) throw error;
         send({
           type: "scope_error",
           scope,
@@ -132,17 +137,7 @@ export function createRealtime(options: {
       flushing = true;
       try {
         const identity = await check();
-        for (const [scope, after] of scopes) {
-          const batch = options.model.changes(
-            { principal: identity },
-            scope,
-            after,
-          );
-          if (batch.changes.length) {
-            send({ type: "changes", scope, ...batch });
-            scopes.set(scope, batch.cursor);
-          }
-        }
+        for (const [scope, after] of scopes) sendScope(scope, after, identity, false);
       } catch {
         ws.terminate();
       } finally {
@@ -193,7 +188,7 @@ export function createRealtime(options: {
           429,
           "TOO_MANY_SCOPES",
         );
-        subscribe(scope, cursor, identity);
+        sendScope(scope, cursor, identity, true);
       } else {
         requireValue(
           scopes.has(scope) && BigInt(cursor) <= BigInt(scopes.get(scope)!),
@@ -273,8 +268,16 @@ export function createRealtime(options: {
     },
     async close() {
       closed = true;
-      for (const client of server.clients) client.terminate();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      for (const client of server.clients) client.close(1012, "service restart");
+      const deadline = setTimeout(() => {
+        for (const client of server.clients) client.terminate();
+      }, RESTART_CLOSE_TIMEOUT_MS);
+      deadline.unref();
+      try {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      } finally {
+        clearTimeout(deadline);
+      }
     },
   };
 }

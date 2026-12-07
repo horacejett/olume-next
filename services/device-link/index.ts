@@ -1036,21 +1036,22 @@ export function createDeviceLinkService(options: DeviceLinkOptions) {
       if (stopped) return;
       stopped = true;
       clearInterval(maintenance);
+      const connections = [...sockets];
+      const pending = connections.flatMap((connection) => [
+        connection.queue,
+        connection.notifications,
+      ]);
+      // 在关闭磁盘资源前让设备收到重连信号；disconnect 已限制关闭握手时间。
+      for (const connection of connections)
+        disconnect(connection, 1012, "service restart");
+      const socketsClosed = new Promise<void>((resolve) => wss.close(() => resolve()));
       delegations?.close();
       sharing?.close();
       await tasks?.close();
       await media?.close();
       await push?.close();
-      const pending = [...sockets].flatMap((connection) => [
-        connection.queue,
-        connection.notifications,
-      ]);
-      for (const connection of [...sockets]) {
-        disconnect(connection, 1001, "service shutdown");
-        connection.ws.terminate();
-      }
       await Promise.all(pending);
-      await new Promise<void>((resolve) => wss.close(() => resolve()));
+      await socketsClosed;
     },
   };
 }
