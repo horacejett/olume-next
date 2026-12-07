@@ -9,6 +9,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import stat
 import subprocess
@@ -30,6 +31,7 @@ RELEASE = '0.1.46-c15965f7'
 MANIFEST_SHA = '6ca48037cdc3f74e68c8d6d8815c8807d096854e1292db4b9e6021f42bdc6c66'
 UNIT_SHA = 'af2ad36629d77ecbf1b9d4187e6e0ada885f244cb1b5bd0126b8ae92839f79ef'
 CURRENT = Path('/opt/olume-cloud/current')
+RELEASES = Path('/opt/olume-cloud/releases')
 FILES = {
     'olume_cloud_recover.py': LIBEXEC / 'olume_cloud_recover.py',
     'olume_cloud_recovery_policy.py': LIBEXEC / 'olume_cloud_recovery_policy.py',
@@ -48,19 +50,21 @@ def sha(value):
     return hashlib.sha256(value).hexdigest()
 
 
-def trusted(name):
+def trusted(name, release_parent_owner=None):
     for path in (*reversed(name.parents), name):
         info = path.lstat()
-        require(info.st_uid == 0 and not info.st_mode & 0o022 and not stat.S_ISLNK(info.st_mode),
+        valid_owner = info.st_uid == 0 or (path == RELEASES and info.st_uid == release_parent_owner)
+        require(valid_owner and not info.st_mode & 0o022 and not stat.S_ISLNK(info.st_mode),
                 'RECOVERY_PATH_UNTRUSTED')
 
 
-def read(name, limit=1024 * 1024):
-    trusted(name)
+def read(name, limit=1024 * 1024, release_parent_owner=None):
+    trusted(name, release_parent_owner)
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     with os.fdopen(fd, 'rb') as stream:
         info = os.fstat(stream.fileno())
-        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= limit,
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and
+                not info.st_mode & 0o022 and info.st_size <= limit,
                 'RECOVERY_FILE_UNAPPROVED')
         value = stream.read(limit + 1)
         require(len(value) == info.st_size, 'RECOVERY_FILE_CHANGED')
@@ -129,11 +133,14 @@ def unit(name):
 
 
 def check_baseline():
-    target = Path('/opt/olume-cloud/releases') / RELEASE
+    target = RELEASES / RELEASE
     trusted(CURRENT.parent)
     require(CURRENT.is_symlink() and CURRENT.lstat().st_uid == 0 and CURRENT.resolve(strict=True) == target,
             'RECOVERY_RELEASE_CHANGED')
-    require(sha(read(target / 'release.json')) == MANIFEST_SHA and sha(read(SYSTEMD / CLOUD)) == UNIT_SHA,
+    # 发布入口的父目录由受权上传用户管理。具体运行目录、清单和 unit 仍须 root 持有。
+    release_parent_owner = pwd.getpwnam('olume-admin').pw_uid
+    require(sha(read(target / 'release.json', release_parent_owner=release_parent_owner)) == MANIFEST_SHA and
+            sha(read(SYSTEMD / CLOUD)) == UNIT_SHA,
             'RECOVERY_BASELINE_CHANGED')
     state = unit(CLOUD)
     require(state.get('FragmentPath') == str(SYSTEMD / CLOUD) and state.get('DropInPaths') == '',
@@ -299,7 +306,7 @@ if __name__ == '__main__':
         payload = load_artifact(args.manifest_sha256)
         pid = operations[args.operation](payload)
         print(json.dumps({'status': 'ok', 'operation': args.operation, 'accountPid': pid}))
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, LookupError, ValueError, subprocess.SubprocessError) as error:
         code = str(error) if isinstance(error, ValueError) and re.fullmatch(r'RECOVERY_[A-Z_]+', str(error)) else 'RECOVERY_INSTALL_FAILED'
         print(json.dumps({'status': 'error', 'code': code}), file=sys.stderr)
         sys.exit(1)
