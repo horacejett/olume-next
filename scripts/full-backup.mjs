@@ -503,7 +503,7 @@ export async function runFullBackup(args) {
   requireValue(process.platform !== 'win32', 'UNSUPPORTED_PLATFORM');
   const { positionals, values, tokens } = parseArgs({ args, tokens: true, allowPositionals: true, strict: true, options: {
     release: { type: 'string' }, config: { type: 'string' }, 'key-file': { type: 'string' },
-    output: { type: 'string' }, backup: { type: 'string' }, target: { type: 'string' },
+    output: { type: 'string' }, backup: { type: 'string' }, target: { type: 'string' }, 'snapshot-data': { type: 'string' },
   } });
   const options = tokens.filter((token) => token.kind === 'option');
   requireValue(new Set(options.map((token) => token.name)).size === options.length, 'DUPLICATE_ARGUMENT');
@@ -511,6 +511,7 @@ export async function runFullBackup(args) {
   requireValue(positionals.length === 1 && ['create', 'verify', 'restore'].includes(operation), 'INVALID_ARGUMENTS');
   const expected = operation === 'create' ? ['release', 'config', 'key-file', 'output'] :
     operation === 'restore' ? ['release', 'backup', 'key-file', 'target'] : ['backup', 'key-file'];
+  if (operation === 'create' && values['snapshot-data'] !== undefined) expected.push('snapshot-data');
   requireValue(Object.keys(values).length === expected.length && expected.every((key) => Object.hasOwn(values, key)), 'INVALID_ARGUMENTS');
   const keyFile = await existing(values['key-file']); const key = await readKey(keyFile);
   const release = values.release ? await existing(values.release) : undefined;
@@ -521,7 +522,10 @@ export async function runFullBackup(args) {
     requireValue(((await fs.stat(configFile)).mode & 0o137) === 0, 'CONFIG_PERMISSIONS');
     const env = parseEnv(configBytes.toString('utf8'));
     for (const file of EXTERNAL_CONFIGS) requireValue(env[file.env] !== '', 'EXTERNAL_CONFIG_EMPTY');
-    const data = await existing(env.OLUME_ACCOUNT_DATA_DIR); const output = await newTarget(values.output);
+    const configuredData = await existing(env.OLUME_ACCOUNT_DATA_DIR);
+    const data = values['snapshot-data'] === undefined ? configuredData : await existing(values['snapshot-data']);
+    if (values['snapshot-data'] !== undefined) separate(configuredData, data);
+    const output = await newTarget(values.output);
     outsideRepository(data);
     separate(data, output); separate(release, output); separate(data, release);
     requireValue(!inside(data, configFile) && !inside(data, keyFile) && !inside(output, keyFile), 'SECRET_PATH_OVERLAP');
