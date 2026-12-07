@@ -6,6 +6,10 @@
 
 `olume-public-monitor.mjs` 调用相同探测，接收运行器私有状态文件的绝对路径。它以两次连续采样确认故障或恢复，发出 `incident_opened` 或 `incident_recovered`，同一阶段只生成一次事件。退出码 1 表示新故障、2 表示拨测运行异常。状态目录为 0700，单个状态文件交给一个调度器。
 
-2026-12-07，本机 Codex 对话已启用「OLUME 公网健康拨测」，每 30 分钟执行一次，状态位于当前 Mac 的应用支持目录。首次真实五项采样通过，连续失败、恢复及去重通过合成测试。运行依赖此 Mac 和 Codex 调度，独立常驻探测点接管后暂停此任务。目前实际故障通知交付仍待验收。
+2026-12-07，维护者确认 Codex 仅用于短期发布验收。多轮五项公网探测通过后，已将本机「OLUME 公网健康拨测」暂停。状态文件留存以供短期验收。独立常驻拨测和告警仍待开通及通知验收。
 
-使用阿里云云监控时，为 `c.olume.cn/healthz`、`c.olume.cn/api/auth/providers`、`m.olume.cn/` 建立独立 HTTPS 拨测。配置实际的 200 响应断言、开启证书验证，并为 H5 带 `Accept: text/html`。站点监控按探测次数计费，现网开通情况、批准的探测点及联系组以阿里云账号内实际配置为准。服务端自愈失败、内存压力和整机不可用可另按已有主机和日志告警处理，启用后须验证维护者收到故障与恢复通知。 [站点监控](https://help.aliyun.com/zh/cms/cloudmonitor-1-0/user-guide/create-a-site-monitoring-task) · [计费](https://help.aliyun.com/zh/cms/cloudmonitor-1-0/product-overview/pay-as-you-go)
+## 免费常驻监测
+
+- 阿里云已有 ECS 的基础云监控可补 CPU、内存、磁盘和系统事件告警，优先使用邮件并核对现有实例及通知接收人。主机指标和实例事件无法反映 Nginx、公网 TLS 或应用端点是否正常。云监控 2.0 的公网定时拨测仍引用网络分析与监控的按量计费，旧版站点免费额度已结束。 [ECS 监控](https://help.aliyun.com/zh/ecs/user-guide/monitoring-and-logging) · [事件订阅](https://help.aliyun.com/zh/ecs/user-guide/configure-event-notifications) · [公网拨测](https://help.aliyun.com/zh/cms/cloudmonitor-2-0/detection-based-on-pc-over-internet) · [现行计费](https://help.aliyun.com/zh/cms/cloudmonitor-1-0/product-overview/pay-as-you-go)
+- 免费第三方站外方案可先用 UptimeRobot 监控 `https://c.olume.cn/healthz`、`https://c.olume.cn/api/auth/providers`、`https://m.olume.cn/`。免费档支持五分钟间隔和邮件告警，无需信用卡。境外节点能发现从境外观测到的可用性及证书异常，国内运营商线路和原脚本的五项精确断言仍需其他独立探测点，尤其是预期 401 的授权接口和会随部署改变的 H5 脚本。 [免费版边界](https://help.uptimerobot.com/en/articles/11604710-who-should-use-uptimerobot-s-free-plan) · [探测节点](https://help.uptimerobot.com/en/articles/11358522-understanding-uptimerobot-locations-and-multi-location-feature)
+- 若有获准使用的现有独立大陆主机，可复用本仓两份脚本，交给该机的 systemd timer，并使用已有告警通道。节点应在生产机之外，能解析公网域名。确认无新增实例、托管或流量费用后开始。上线后用临时合成端点实际验收一次故障和一次恢复通知，无需停止生产服务。
