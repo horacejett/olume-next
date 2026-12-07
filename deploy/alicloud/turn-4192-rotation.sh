@@ -68,6 +68,20 @@ require_idle() {
     test "$controls" = 0 || fail TURN_CONTROL_IN_USE
 }
 
+drain_exited_cleanly() {
+    receipt=$(systemctl show "$service" -p ActiveState -p SubState -p Result \
+        -p ExecMainPID -p ExecMainCode -p ExecMainStatus) || return 1
+    printf '%s\n' "$receipt" | awk -v pid="$1" '
+        $0 == "ActiveState=inactive" { inactive=1 }
+        $0 == "SubState=dead" { dead=1 }
+        $0 == "Result=success" { success=1 }
+        $0 == "ExecMainPID=" pid { original=1 }
+        $0 == "ExecMainCode=1" { exited=1 }
+        $0 == "ExecMainStatus=0" { clean=1 }
+        END { exit !(inactive && dead && success && original && exited && clean) }
+    '
+}
+
 drain_worker() {
     source_path=$1
     target_path=$2
@@ -101,8 +115,8 @@ drain_worker() {
         if [ "$pid" = 0 ]; then
             restore=$source_path
             rm "$drain_state"
-            journalctl "_SYSTEMD_UNIT=$service" "_PID=$old_pid" -n 30 -o cat --no-pager |
-                grep -Fq 'Drain complete (0 allocations remaining, threshold 0)' || fail TURN_DRAIN_UNCONFIRMED
+            # 正常退出由原 PID 的 systemd 回执确认，运行日志可能只保留警告等级。
+            drain_exited_cleanly "$old_pid" || fail TURN_DRAIN_UNCONFIRMED
             drain_finished=$(date +%s%N)
             printf 'TURN_DRAIN_MS=%s\n' "$(((drain_finished - drain_started) / 1000000))"
             return 0
