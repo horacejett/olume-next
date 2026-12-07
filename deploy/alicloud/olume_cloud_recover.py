@@ -23,6 +23,7 @@ UNIT_FILE = Path('/etc/systemd/system') / UNIT
 UNIT_SHA = 'af2ad36629d77ecbf1b9d4187e6e0ada885f244cb1b5bd0126b8ae92839f79ef'
 EXPECTED_RELEASE = '0.1.46-c15965f7'
 EXPECTED_SOURCE = 'c15965f7779850361578b75bda9d4f40fca56092'
+EXPECTED_VERSION = '0.1.46'
 MANIFEST_SHA = '6ca48037cdc3f74e68c8d6d8815c8807d096854e1292db4b9e6021f42bdc6c66'
 ROOT = Path('/opt/olume-cloud')
 DATA = Path('/var/lib/olume-cloud/data')
@@ -126,7 +127,7 @@ def verify_release():
     raw = read_regular(expected / 'release.json', owners, 1024 * 1024)
     require(sha256(raw).hexdigest() == MANIFEST_SHA, 'RELEASE_NOT_APPROVED')
     manifest = json.loads(raw)
-    require(manifest.get('name') == 'olume-cloud' and manifest.get('version') == '0.1.46' and
+    require(manifest.get('name') == 'olume-cloud' and manifest.get('version') == EXPECTED_VERSION and
             manifest.get('sourceCommit') == EXPECTED_SOURCE and manifest.get('sourceDirty') is False and
             manifest.get('nodeMajor') == 22 and isinstance(manifest.get('files'), dict) and
             0 < len(manifest['files']) <= 1024, 'RELEASE_NOT_APPROVED')
