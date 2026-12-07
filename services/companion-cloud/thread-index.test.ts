@@ -3,9 +3,9 @@ import path from "node:path";
 import { expect, test } from "vitest";
 import { guestFixture } from "./guestTestHarness.ts";
 import { openSqliteModelStorage } from "./modelStorage.ts";
-import { openCompanionSqliteStore } from "./sqlite-store.ts";
+import { openCompanionSqliteStore, readLegacyCompanionState } from "./sqlite-store.ts";
 import { harness } from "./testHarness.ts";
-import { threadIndexPage } from "./threadIndex.ts";
+import { threadIndexPage, threadIndexQuery } from "./threadIndex.ts";
 import type { Message } from "./state.ts";
 
 function initializeSqlite(dir: string) {
@@ -45,6 +45,7 @@ test.each(["json", "sqlite"] as const)("%s 群话题跨页、历史补拉、当�
     return result.data as unknown as Message;
   }
   async function page(query = "", token = "two:a", client = h) {
+    client.advance(1000);
     const result = await client.call(route + "/threads" + query, "GET", undefined, undefined, token);
     expect(result.status).toBe(200);
     return result.data as unknown as Page;
@@ -110,20 +111,119 @@ test.each(["json", "sqlite"] as const)("%s 群话题跨页、历史补拉、当�
   expect((await restarted.call(`/conversations/${randomUUID()}/threads`)).status).toBe(404);
 });
 
-test("话题投影忽略已删除的根和回复", () => {
+test("话题投影忽略已删除的根和回复，并精确比较十六位游标", () => {
   const first: Message = {
     id: "root-1", seq: "1", threadRootId: null, authorId: "other",
     author: { kind: "human", name: "他人" }, content: [{ type: "text", text: "测试" }],
     createdAt: "2026-12-08T00:00:00.000Z", deleted: false, origin: "user",
   };
   const deleted = { ...first, id: "root-2", seq: "2", deleted: true };
+  const third = { ...first, id: "root-3", seq: "3" };
   const messages = [
-    first, deleted,
-    { ...first, id: "reply-1", seq: "3", threadRootId: first.id },
+    first, deleted, third,
+    { ...first, id: "reply-1", seq: "9999999999999998", threadRootId: first.id },
     { ...first, id: "reply-2", seq: "4", threadRootId: first.id, deleted: true },
     { ...first, id: "reply-3", seq: "5", threadRootId: deleted.id },
+    { ...first, id: "reply-4", seq: "9999999999999999", threadRootId: third.id },
   ];
-  expect(threadIndexPage({ messages, reads: {} }, "reader", new URLSearchParams(), m => m.id)).toMatchObject({
-    threads: [{ root: first.id, replyCount: 1, lastReplySeq: "3", latestReply: "reply-1" }],
+  const history = {
+    replies: messages,
+    reads: {},
+    message: (id: string) => messages.find(message => message.id === id),
+    repliesFor: (id: string) => messages.filter(message => message.threadRootId === id).reverse(),
+  };
+  const page = threadIndexPage(history, "reader", threadIndexQuery(new URLSearchParams("limit=1")), m => m.id);
+  expect(page).toMatchObject({
+    threads: [{ root: third.id, replyCount: 1, lastReplySeq: "9999999999999999", latestReply: "reply-4" }],
+    hasMore: true,
   });
+  const tail = threadIndexPage(history, "reader",
+    threadIndexQuery(new URLSearchParams({ before: page.nextBefore! })), m => m.id);
+  expect(tail).toMatchObject({
+    threads: [{ root: first.id, replyCount: 1, lastReplySeq: "9999999999999998", latestReply: "reply-1" }],
+    hasMore: false,
+  });
+});
+
+test("读取预算接受正常小批请求、限流发送 Retry-After，拒绝与畸形请求不触发扫描", async () => {
+  const start = Math.floor(Date.now() / 10_000) * 10_000;
+  let now = start;
+  let scans = 0;
+  const { h, room } = await guestFixture({
+    now: () => now,
+    openStorage(dir) {
+      const store = initializeSqlite(dir);
+      const index = store.threadIndex!;
+      return {
+        ...store,
+        threadIndex: {
+          ...index,
+          history(...args) { scans++; return index.history(...args); },
+        },
+      };
+    },
+  });
+  const url = h.url + `/v1/conversations/${room}/threads`;
+  const request = (suffix = "", token = "two:a") =>
+    fetch(url + suffix, { headers: { Authorization: `Bearer ${token}` } });
+  for (let i = 0; i < 10; i++) {
+    expect((await request("?before=invalid")).status).toBe(400);
+    expect((await request("", "global:a")).status).toBe(403);
+  }
+  expect(scans).toBe(0);
+  for (let i = 0; i < 4; i++) expect((await request()).status).toBe(200);
+  const throttled = await request();
+  expect(throttled.status).toBe(429);
+  expect(throttled.headers.get("Retry-After")).toBe("1");
+  expect((await throttled.json()).error.code).toBe("RATE_LIMITED");
+  now += 1000;
+  for (let i = 0; i < 4; i++) expect((await request()).status).toBe(200);
+  now += 1000;
+  const accountLimit = await request();
+  expect(accountLimit.status).toBe(429);
+  expect(accountLimit.headers.get("Retry-After")).toBe("8");
+  expect(scans).toBe(8);
+  now += 8000;
+  expect((await request()).status).toBe(200);
+});
+
+test("接近 SQLite 单账户 8 MiB 配额时，响应字节有界，游标没有漏话题", async () => {
+  const { h, room, human } = await guestFixture();
+  const indexRoute = `/conversations/${room}/threads`;
+  await h.close();
+  const state = readLegacyCompanionState(path.join(h.root, "state.json"));
+  const owner = Object.values(state.owners).find(value => value.human.id === human)!;
+  const group = owner.rooms.find(value => value.id === room)!;
+  const startedAt = new Date().toISOString();
+  const content = [{ type: "text" as const, text: "A".repeat(31_900) },
+    { type: "text" as const, text: "B".repeat(31_900) }];
+  const roots = [];
+  for (let index = 0; index < 64; index++) {
+    const id = randomUUID();
+    roots.unshift(id);
+    for (const threadRootId of [null, id]) {
+      group.messages.push({
+        id: threadRootId === null ? id : randomUUID(),
+        seq: String(++owner.seq), threadRootId, authorId: human,
+        author: { kind: "human", name: "合成人员" }, content,
+        deleted: false, createdAt: startedAt, origin: "user",
+      });
+    }
+  }
+  expect(Buffer.byteLength(JSON.stringify(owner))).toBeGreaterThan(8_100_000);
+  const store = openCompanionSqliteStore(path.join(h.root, "state.sqlite"));
+  try { store.importState(state); } finally { store.close(); }
+  const sqlite = await harness(h.root, { openStorage: openSqliteModelStorage });
+  const found: string[] = [];
+  let before: string | null = null;
+  do {
+    sqlite.advance(1000);
+    const result = await sqlite.call(indexRoute + "?limit=50" + (before ? "&before=" + before : ""));
+    expect(result.status).toBe(200);
+    expect(Buffer.byteLength(JSON.stringify(result.data))).toBeLessThan(2 * 1024 * 1024 + 200);
+    const page = result.data as unknown as Page;
+    found.push(...page.threads.map(thread => thread.root.id));
+    before = page.nextBefore;
+  } while (before);
+  expect(found).toEqual(roots);
 });

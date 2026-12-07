@@ -280,8 +280,12 @@ export function openCompanionSqliteStore(filename: string) {
       ORDER BY kind, parent, position, key`),
     groupMembers: db.prepare(`SELECT payload FROM room_rows WHERE owner_key = ? AND room_id = ?
       AND kind = 'members' AND parent = '' ORDER BY position, key`),
-    threadMessages: db.prepare(`SELECT payload FROM room_rows WHERE owner_key = ? AND room_id = ?
-      AND kind = 'messages' AND parent = '' ORDER BY position, key`),
+    threadReplies: db.prepare(`SELECT payload FROM room_rows WHERE owner_key = ? AND room_id = ?
+      AND kind = 'messages' AND parent = '' AND lookup IS NOT NULL ORDER BY position, key`),
+    threadMessage: db.prepare(`SELECT payload FROM room_rows WHERE owner_key = ? AND room_id = ?
+      AND kind = 'messages' AND parent = '' AND key = ?`),
+    threadSpecificReplies: db.prepare(`SELECT payload FROM room_rows WHERE owner_key = ? AND room_id = ?
+      AND kind = 'messages' AND lookup = ? ORDER BY number DESC`),
     threadReads: db.prepare(`SELECT key, payload FROM room_rows WHERE owner_key = ? AND room_id = ?
       AND kind = 'threadReads' AND parent = ?`),
     upsertRoomRow:
@@ -402,11 +406,22 @@ export function openCompanionSqliteStore(filename: string) {
       assertOpen();
       const reads = Object.fromEntries(sql.threadReads.all(ownerKey, roomId, actorId)
         .map(({ key, payload }) => [String(key), decode<ThreadRead>(payload)]));
-      function* messages() {
-        for (const { payload } of sql.threadMessages.iterate(ownerKey, roomId))
+      function* replies() {
+        for (const { payload } of sql.threadReplies.iterate(ownerKey, roomId))
           yield decode<Message>(payload);
       }
-      return { reads, messages: messages() };
+      return {
+        reads,
+        replies: replies(),
+        message(id) {
+          const row = sql.threadMessage.get(ownerKey, roomId, id);
+          return row ? decode<Message>(row.payload) : undefined;
+        },
+        *repliesFor(id) {
+          for (const { payload } of sql.threadSpecificReplies.iterate(ownerKey, roomId, id))
+            yield decode<Message>(payload);
+        },
+      };
     },
     roomOwnerKeys(roomId: string) {
       assertOpen();

@@ -55,6 +55,7 @@ function errorPayload(error: unknown) {
       : new CloudError(503, "SERVICE_UNAVAILABLE");
   return {
     status: e.status,
+    retryAfter: e.retryAfter,
     body: {
       error: { code: e.code, ...(e.details ? { details: e.details } : {}) },
     },
@@ -127,7 +128,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
     );
     return p;
   }
-  function respond(res: ServerResponse, status: number, body: unknown) {
+  function respond(res: ServerResponse, status: number, body: unknown, retryAfter?: number) {
     if (res.destroyed || res.writableEnded) return;
     if (res.headersSent) {
       res.destroy();
@@ -137,6 +138,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
+      ...(retryAfter === undefined ? {} : { "Retry-After": String(retryAfter) }),
     });
     res.end(JSON.stringify(body));
   }
@@ -289,7 +291,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
       throw new CloudError(409, "AUTHORIZATION_SCOPE_CHANGED");
     } catch (error) {
       const e = errorPayload(error);
-      respond(res, e.status, e.body);
+      respond(res, e.status, e.body, e.retryAfter);
     }
     return true;
   };

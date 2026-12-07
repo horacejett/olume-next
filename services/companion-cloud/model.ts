@@ -78,7 +78,7 @@ import {
   writeThreadRead,
 } from "./threads.ts";
 import { threadShareBlock, isThreadShare } from "./threadShares.ts";
-import { threadIndexPage } from "./threadIndex.ts";
+import { jsonThreadHistory, threadIndexPage, threadIndexQuery, threadReadBudget } from "./threadIndex.ts";
 import { readBotGroupThreadShareCard } from "./upstream/threadShare.ts";
 import {
   guestMode,
@@ -189,6 +189,7 @@ export function createModel(
   storage?: ModelStorage,
 ) {
   const store = storage ?? openJsonModelStorage(dataDir);
+  const allowThreadRead = threadReadBudget(now);
   const listeners = new Set<() => void>();
   interface Transaction {
     scope: ModelWriteScope;
@@ -2131,11 +2132,11 @@ export function createModel(
       requireValue(group.kind === "group", 400, "NOT_A_GROUP");
       const hostKey = store.ownerKeyForHuman(host.human.id);
       requireValue(hostKey, 500, "INVALID_STORE");
-      const history = store.threadIndex?.history(hostKey, roomId, requester.id) ?? {
-        messages: group.messages,
-        reads: group.threadReads?.[requester.id] ?? {},
-      };
-      return threadIndexPage(history, requester.id, query, message => publicMessage(message, requester.id));
+      const pagination = threadIndexQuery(query);
+      allowThreadRead(keyOf(ctx.principal));
+      const history = store.threadIndex?.history(hostKey, roomId, requester.id) ??
+        jsonThreadHistory(group, requester.id);
+      return threadIndexPage(history, requester.id, pagination, message => publicMessage(message, requester.id));
     }
     // 初始化身份只写一次，随后 GET 不落盘。
     if (store.ownerOrder(keyOf(ctx.principal)) === Number.MAX_SAFE_INTEGER) write(ctx, () => null);

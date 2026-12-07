@@ -17,6 +17,7 @@ export class CloudError extends Error {
     public status: number,
     public code: string,
     public details?: unknown,
+    public retryAfter?: number,
   ) {
     super(code);
   }
