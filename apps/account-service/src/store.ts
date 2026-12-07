@@ -13,6 +13,7 @@ import path from "node:path";
 import type { AccountStatusSnapshot, ServiceState, SessionAccountSnapshot, StateStore, StoredState } from "./contracts.ts";
 import { stateSchema, storedStateSchema } from "./state-schema.ts";
 import { emptyState, prepareState, type StoreOptions } from "./state-migration.ts";
+import { LOGIN_FLOW_DIRECTORY, openFileLoginFlow } from "./login-flow.ts";
 export { emptyState } from "./state-migration.ts";
 
 /** 从同一个调用者持有的状态版本取关联记录，不暴露其他会话与账户。 */
@@ -182,16 +183,32 @@ export function openFileStore(
       writeBackup(path.join(directory, `state.v${input.version}-backup.enc`), original, true);
     if (!original || JSON.stringify(initial) !== JSON.stringify(input))
       writeAtomic(file, sealState(initial, key));
+    function assertLocked() { if (!isOpen) throw new Error("账户存储已关闭"); }
     const store = createStateStore(initial, (state) => {
-      if (!isOpen) throw new Error("账户存储已关闭");
+      assertLocked();
       writeAtomic(file, sealState(state, key));
     });
+    let loginFlow: { origin: string; flow: ReturnType<typeof openFileLoginFlow> } | undefined;
+    store.openLoginFlow = (origin) => {
+      assertLocked();
+      if (loginFlow) {
+        if (loginFlow.origin !== origin) throw new Error("账户登录发行源已变化");
+        return loginFlow.flow;
+      }
+      const flow = openFileLoginFlow({
+        directory: path.join(directory, LOGIN_FLOW_DIRECTORY), key, region: options.region, origin,
+      });
+      loginFlow = { origin, flow };
+      return flow;
+    };
     return {
       store,
-      assertLocked() { if (!isOpen) throw new Error("账户存储已关闭"); },
+      assertLocked,
       close() {
+        if (!isOpen) return;
         isOpen = false;
-        close();
+        try { loginFlow?.flow.close(); }
+        finally { close(); }
       },
     };
   } catch (error) {

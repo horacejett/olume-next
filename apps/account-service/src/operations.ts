@@ -7,6 +7,7 @@ import { lockDirectory, sealState, unsealState, writeAtomic, writeBackup } from 
 import { inspectPreflight, readPreflightConfig } from "./preflight.ts";
 import { assertRestorePreservesDisabledAccounts } from "./account-status.ts";
 import { assertRestorePreservesPasswordCredentials } from "./account-security-restore.ts";
+import { invalidateFileLoginFlow, LOGIN_FLOW_DIRECTORY } from "./login-flow.ts";
 
 function backupPath(value: string | undefined): string {
   if (!value || !path.isAbsolute(value)) throw new Error("备份路径必须是仓库外的绝对文件路径");
@@ -48,8 +49,10 @@ export function runOperation(args: string[], env: NodeJS.ProcessEnv) {
     };
   }
   const targetFile = backupPath(target);
-  if (targetFile === file || targetFile === path.join(config.dataDirectory, "service.lock"))
-    throw new Error("备份文件不能覆盖状态或实例锁");
+  const loginFlowDirectory = path.join(config.dataDirectory, LOGIN_FLOW_DIRECTORY);
+  if (targetFile === file || targetFile === loginFlowDirectory || targetFile.startsWith(loginFlowDirectory + path.sep) ||
+      targetFile === path.join(config.dataDirectory, "service.lock"))
+    throw new Error("备份文件不能覆盖状态、登录交接或实例锁");
   const close = lockDirectory(config.dataDirectory);
   try {
     if (operation === "backup") {
@@ -68,6 +71,7 @@ export function runOperation(args: string[], env: NodeJS.ProcessEnv) {
       ? path.join(config.dataDirectory, `state.pre-restore-${randomUUID()}.enc`)
       : undefined;
     if (rollback) writeBackup(rollback, readFileSync(file));
+    invalidateFileLoginFlow(config.dataDirectory);
     writeAtomic(file, sealState(restored, config.storageKey));
     return { operation, status: "ok", sessionsRevoked: true, rollbackCreated: !!rollback };
   } finally { close(); }
