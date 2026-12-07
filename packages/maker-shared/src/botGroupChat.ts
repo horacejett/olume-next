@@ -513,6 +513,8 @@ export interface BotGroupDetail extends BotGroupSummary {
   threadShareUpdates?: Record<string, BotGroupThreadShareView>;
   /** Raised by every edit, deletion or reset; an older share view may no longer be true. */
   threadShareVersion?: number;
+  /** This room can use the server's paginated thread index. */
+  supportsGroupThreadIndex?: true;
   hasMoreBefore: boolean;
   round: BotGroupRoundView;
   /** Plans referenced by the loaded messages, plus the open plan. */
@@ -785,7 +787,19 @@ export function parseBotGroupPlanRouteKey(routeKey: string | null | undefined): 
 
 
 /** Named, credential-free Desktop chat capabilities. Older/local-only hosts omit them. */
-export type ChatServerResult<T> = ({ ok: true } & T) | { ok: false; errorCode: string };
+export type ChatServerResult<T> = ({ ok: true } & T) | { ok: false; errorCode: string; retryAt?: number };
+export interface ChatGroupThreadListInput {
+  groupId: string;
+  scope?: 'mine' | 'all';
+  before?: string;
+  limit?: number;
+  query?: string;
+}
+export interface ChatGroupThreadListPage {
+  threads: BotGroupThreadSummary[];
+  hasMore: boolean;
+  nextBefore: string | null;
+}
 /** One reacting actor. `name` is null when the group has no member record for it. */
 export interface ChatReactor { actorId: string; name: string | null; isSelf: boolean; formerMember: boolean }
 export interface ChatInvitePreview {
@@ -822,6 +836,8 @@ export interface ChatServerApi {
     readBefore?: number;
     following?: boolean;
   }>>;
+  /** Paginated, server-filtered group threads (capabilities.groupThreadIndex === 1). */
+  listThreads?(input: ChatGroupThreadListInput): Promise<ChatServerResult<ChatGroupThreadListPage>>;
   /**
    * Sets whether the reader follows a Thread (bot-group-chat.md §10「关注开关」) and answers what
    * the server saved. Only the reader's own choice ever follows a Thread.

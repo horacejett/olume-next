@@ -32,7 +32,7 @@ function UnreadDot() {
   return <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-[var(--bot-unread-bg)]" />;
 }
 
-function ThreadRow({ thread, members, onOpen }: {
+export function BotGroupThreadRow({ thread, members, onOpen }: {
   thread: BotGroupThreadSummary; members: readonly BotGroupMemberView[]; onOpen: () => void;
 }) {
   const { t } = useTranslation();
@@ -101,9 +101,9 @@ export function BotGroupThreadHint({ threads, members, openRootId, onOpen }: {
       <PopoverContent side="top" align="end" sideOffset={8} aria-label={t(key('listLabel'))}
         className="max-h-[420px] w-[380px] max-w-[calc(100vw-32px)] overflow-y-auto p-1.5">
         <p className="px-2 pb-1 pt-1.5 text-12 font-medium text-[var(--text-tertiary)]">{t(key('listNews'))}</p>
-        {hinted.map(thread => <ThreadRow key={thread.rootId} thread={thread} members={members} onOpen={() => open(thread.rootId)} />)}
+        {hinted.map(thread => <BotGroupThreadRow key={thread.rootId} thread={thread} members={members} onOpen={() => open(thread.rootId)} />)}
         {others.length ? <p className="px-2 pb-1 pt-2 text-12 font-medium text-[var(--text-tertiary)]">{t(key('listOthers'))}</p> : null}
-        {others.map(thread => <ThreadRow key={thread.rootId} thread={thread} members={members} onOpen={() => open(thread.rootId)} />)}
+        {others.map(thread => <BotGroupThreadRow key={thread.rootId} thread={thread} members={members} onOpen={() => open(thread.rootId)} />)}
       </PopoverContent>
     </Popover>
   );

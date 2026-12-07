@@ -41,6 +41,7 @@ import {
   readBotGroupExecutionFailure, type BotGroupExecutionFailureView,
   buildBotGroupThreadShareCard, botGroupThreadShareOperationId, readBotGroupThreadShareCard,
   type BotGroupThreadShareView, type BotGroupThreadSummary, type BotGroupThreadUnread,
+  type ChatGroupThreadListPage, type ChatServerResult,
   type BotGroupDetail, type BotGroupSpeaker, type BotGroupPlanView, type BotGroupFailure, type BotGroupMessageView, type BotGroupAttachment, type ChatServerApi,
   botGroupQuoteAttachmentName, botGroupQuoteExcerpt, botGroupQuoteFromMessage, buildBotGroupQuoteCard, readBotGroupQuote, readBotGroupQuoteCard, type BotGroupQuoteView,
   readBotGroupTaskCard, botGroupMessageSummaryText,
@@ -335,6 +336,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   let supportsDissolve = false;
   let supportsListRemoval = false;
   let supportsMemberAvatar = false;
+  let supportsGroupThreadIndex = false;
+  let threadListRetryAt = 0;
   const personalList = createConversationListState();
   const syncPersonalList = async (force = false) => {
     if (supportsListRemoval) await (force ? personalList.sync(api) : personalList.ensureSynced(api));
@@ -752,10 +755,11 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     refreshActors = (async () => {
       actorsStale = false;
       profiles = await getDbClient().drizzle.select().from(botProfiles).where(undefined);
-      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; directRoomClaim?: boolean; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupMemberAvatar?: number } }>('/me'); selfId = me.actor.id;
+      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; directRoomClaim?: boolean; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupMemberAvatar?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
       supportsDissolve = me.capabilities?.groupLifecycleVersion === 1;
       supportsListRemoval = me.capabilities?.conversationListStateVersion === 1;
       supportsMemberAvatar = me.capabilities?.groupMemberAvatar === 1;
+      supportsGroupThreadIndex = me.capabilities?.groupThreadIndex === 1;
       groupDiscussionParity = me.capabilities?.groupDiscussionParity === 1;
       singleSpeaker = me.capabilities?.groupSingleSpeaker === 1;
       supportsCancelPlanning = me.capabilities?.groupCancelPlanning === 1;
@@ -1357,6 +1361,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       incomingMessageTimes: incomingMessageTimes(s.messages, s.members),
       createdAt: Date.parse(s.room.created_at), updatedAt: Date.parse(s.room.updated_at ?? s.room.created_at),
       messages, executionFailures, ...(threadShareUpdates && Object.keys(threadShareUpdates).length ? { threadShareUpdates } : {}),
+      ...(supportsGroupThreadIndex && !summaryOnly ? { supportsGroupThreadIndex: true as const } : {}),
       ...(shares ? { threadShareVersion: shares.version } : {}), ...(threadList ? { threads: threadList } : {}), hasMoreBefore: page.length === (o.limit ?? 100), plans,
       round: { status: deciding || executions.some(e => ['queued', 'running'].includes(e.status)) ? 'running' : 'idle', speakers,
         othersActive: executions.some(e => ['queued', 'running', 'needs_input'].includes(e.status) && e.requester_id !== selfId
@@ -2393,6 +2398,79 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         replies: await messageViews(i.groupId, page.reverse(), members), hasMore: page.length === 50,
         ...(readBefore !== undefined ? { readBefore } : {}), ...(following !== undefined ? { following } : {}) };
     }),
+    listThreads: async (input): Promise<ChatServerResult<ChatGroupThreadListPage>> => {
+      try {
+        // Same request keys as the upstream desktop client. OLUME issues decimal cursors <= 16 digits.
+        const i = z.object({
+          groupId: id,
+          scope: z.enum(['mine', 'all']).optional(),
+          before: z.string().regex(/^\d{1,16}$/).optional(),
+          limit: z.number().int().min(1).max(50).optional(),
+          query: z.string().trim().max(200).optional(),
+        }).strict().parse(input);
+        await ensureRegistered();
+        if (!supportsGroupThreadIndex) return { ok: false, errorCode: 'UNSUPPORTED_OPERATION' };
+        if (Date.now() < threadListRetryAt) return { ok: false, errorCode: 'RATE_LIMITED', retryAt: threadListRetryAt };
+        const room = await resolveGroup(i.groupId);
+        const params = new URLSearchParams({
+          limit: String(i.limit ?? 20),
+          scope: i.scope ?? 'all',
+          ...(i.before ? { before: i.before } : {}),
+          ...(i.query ? { q: i.query } : {}),
+        });
+        type ServerThreadRow = {
+          replyCount: number;
+          following?: boolean;
+          unread?: { count: number; mentioned: boolean; latestSeq?: string | null };
+          root: Message | null;
+          latestReply: Message | null;
+        };
+        // The cloud checks membership and room kind on every indexed read. Prefer the already
+        // loaded member list for display names; don't re-read the message snapshot on each page.
+        const page = await api<{ threads: ServerThreadRow[]; hasMore: boolean; nextBefore: string | null }>(
+          `/conversations/${room}/threads?${params}`,
+        );
+        const nextBefore = page.hasMore ? page.nextBefore : null;
+        if (page.hasMore && (!nextBefore || !/^\d{1,16}$/.test(nextBefore) ||
+          (i.before && BigInt(nextBefore) >= BigInt(i.before)))) {
+          return { ok: false, errorCode: 'CHAT_RESPONSE_INVALID' };
+        }
+        const members = snapshots.get(room)?.value.members ?? [];
+        const projected: BotGroupThreadSummary[] = [];
+        for (const row of page.threads) {
+          const root = row.root;
+          if (!root || root.deleted) continue;
+          const rootView = messageView(root, members);
+          const latestReply = row.latestReply;
+          const latestView = latestReply ? messageView(latestReply, members) : null;
+          const unreadCount = Math.max(0, Number(row.unread?.count ?? 0));
+          const unreadLatest = unreadCount > 0 && row.unread?.latestSeq ? Number(row.unread.latestSeq) : undefined;
+          projected.push({
+            rootId: root.id,
+            rootAuthorName: rootView.authorName,
+            rootAuthorBotId: rootView.authorBotId,
+            rootText: threadPreviewText(root) || mediaNames(root),
+            replyCount: Math.max(0, Number(row.replyCount ?? 0)),
+            unread: {
+              count: unreadCount,
+              mentioned: row.unread?.mentioned === true,
+              ...(unreadLatest !== undefined && Number.isFinite(unreadLatest) ? { latest: unreadLatest } : {}),
+            },
+            following: row.following === true,
+            lastReply: latestReply && latestView
+              ? { authorName: latestView.authorName, text: threadPreviewText(latestReply) || mediaNames(latestReply), createdAt: latestView.createdAt }
+              : null,
+          });
+        }
+        return { ok: true, threads: projected, hasMore: page.hasMore === true, nextBefore };
+      } catch (error) {
+        if (error instanceof ChatResponseError && error.status === 429) {
+          threadListRetryAt = Math.max(threadListRetryAt, error.retryAt ?? Date.now() + 1000);
+          return { ok: false, errorCode: 'RATE_LIMITED', retryAt: threadListRetryAt };
+        }
+        return result<ChatGroupThreadListPage>(async () => { throw error; });
+      }
+    },
     followThread: input => result(async () => {
       const i = z.object({ groupId: id, rootId: id, following: z.boolean() }).strict().parse(input);
       const room = await groupRoom(i.groupId);
