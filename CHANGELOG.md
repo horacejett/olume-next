@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 明确桌面、H5 和云每轮开发均追平 Cindy 最新正式发布。无冲突的正式更新直接引入，同类上游实现完整覆盖时替换自研，有缺口时保留必要的 OLUME 补充。 [开发规则](AGENTS.md)
 - 桌面可从已导入的旧版 Chat 或 Agent 任务选择「带着历史继续」。首条新消息会带上历史对话，切换模型引擎也保留上下文。 [接续与验收](docs/olume/iterations/legacy-agent-history.md#chat-与-agent-带历史接续)
 - 桌面知识库插件提供毕昇和 GBrain 的连接、浏览、检索和带来源引用。通过 9 项合成与隔离安装，真实公网和内网实例待验。 [知识库验收](docs/olume/iterations/desktop-external-knowledge-2026-12-03.md)
 - 桌面连接器插件接入 OpenConnector v1.11.0 的 Hacker News 公开只读操作及 Abstract API Key 配置。59 项定向检查通过，覆盖真实 Worker 和合成凭据。真实 Abstract 账户及 OAuth 授权待验。 [连接器验收](plugins/olume-connectors/README.md)

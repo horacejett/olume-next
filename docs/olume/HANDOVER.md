@@ -6,6 +6,8 @@
 
 ## 1. 接手先看这几件事
 
+**长期规则｜每轮开发都追平正式上游**。功能、修复、优化和专项开工即核对 Cindy 最新正式发布与当前整合基线。无冲突的源码、完整接线和测试原样引入。同类上游能力完整覆盖时，默认替换自研实现。有缺口时采用上游主体并用现有 OLUME 代码补齐。遇到影响自有功能、数据兼容或既定原则的实质冲突，只暂停冲突部分，说明影响后交维护者决定。 [长期规则](../../AGENTS.md) · [上游升级验收](iterations/release-readiness.md#7-u01-可重复上游升级流程)
+
 **2026-12-07 监测常驻与费用原则**。Codex 只做短期发布验收，已暂停本机半小时公网拨测，五项手动探针继续保留。长期公网拨测和告警须独立于客户端与被监测主机，且无新增付费。阿里云基础 ECS 邮件告警可补主机监测，定时公网拨测按量计费。免费境外站外探测与告警尚未开通。 [监测手册](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/deploy/alicloud/olume-public-probe.md)
 
 **2026-12-07 Antigravity 桌面能力核验**。上游最新正式版 v0.1.160 包含插件 ACP 宿主接线，独立官方插件 `cindy-antigravity-acp` 源码为 0.7.2，清单要求 Cindy `0.1.148` 起，使用本机 Google `agy` 和个人 Google 账号。OLUME 桌面 0.0.60 `5199cac5bf` 与正式开发分支均缺相关宿主接线。只读挂载 0.0.60 DMG，确认包内仅有 `google-antigravity` 模型配置标识，未捆绑官方插件，需要整合桌面宿主及插件后再验收。 [上游正式版](https://github.com/makecindy/cindy/releases/tag/v0.1.160) · [插件清单](https://github.com/makecindy/cindy-official-plugins/blob/e76f58226bba0788130650f0e7ce9ba4a6ab25e8/cindy-antigravity-acp/ghost.json)
