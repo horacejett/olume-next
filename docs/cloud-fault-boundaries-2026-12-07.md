@@ -29,6 +29,6 @@
 ## 后续优先项
 
 1. **账户热读已收敛。** 0.1.49 的常规 JWT、设备会话复核和单账号授权只复制命中的记录，旧测试适配器仍可使用原始 `read`/事务。10,001 条合成会话、每轮 25 组校验，重复三轮后堆峰约由 42 MiB 降至 20 MiB。已验证持久化失败不会提前发布撤权，提交后立即按新会话状态读取。 [账户存储](../apps/account-service/src/store.ts) · [会话核验](../apps/account-service/src/sessions.ts)
-2. **把 BOT 正本校验限制在该任务及房间。** 当前独立桥最多接收 2,048 个 owner key，模型代码仍收集全库 key，账户再遍历当前区域的账号。下一步在房间/执行查找时构建交易涉及的最小范围，涵盖宿主、同意方、创建方、邀请签发人和 BOT 主人。跨账号正本缺失时仍拒绝。 [BOT 授权范围](../services/companion-cloud/model.ts) · [桥请求校验](../services/bot-auth-bridge.ts) · [账户授权读取](../apps/account-service/src/sessions.ts)
+2. **BOT 正本校验已按当前操作和房间收窄。** 候选只请求涉及的账户，包含仍持有冻结证明的历史成员。与本房间无关的 2,049 个账户在合成回归里未进入桥查询。仍对实际涉及的授权对象保留 2,048 个键的上限，跨账号正本缺失时拒绝。 [BOT 授权范围](../services/companion-cloud/model.ts) · [桥请求校验](../services/bot-auth-bridge.ts) · [账户授权读取](../apps/account-service/src/sessions.ts)
 3. **设备和大对象进程分别设资源上限。** 设备目录、共享任务、供应商分享和普通媒体尚由登录进程创建。设备目录读损坏会阻止宿主创建。一次 OOM、事件循环卡死或同步磁盘等待仍可影响所有同进程模块。先在隔离环境证明账户、设备 WS、媒体和远控的端口归属及跨进程撤权，再验证独立杀进程后账户登录与续期连续。 [统一宿主](../services/runtime.ts) · [设备目录](../services/device-link/directory.ts) · [已有隔离方法](bot-worker-isolation-2026-12-07.md)
 4. **把启动和工作负载隔离分别验收。** 市场和语音仍在账户监听前尝试初始化。0.1.49 处理可捕获的启动错误，并让模型私钥和入口配置错误只关闭模型。要隔离慢 I/O、解压、目录校验以及堆耗尽，需要独立进程并保留各组件的就绪门槛。 [统一入口](../services/server.ts) · [云服务职责](cloud-service-boundaries-2026-12-04.md)
