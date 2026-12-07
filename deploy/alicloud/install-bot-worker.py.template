@@ -404,6 +404,11 @@ def installed_preflight(stage, plan):
 def start_external():
     ctl('start', CLOUD_UNIT)
     account_health()
+    if service(BOT_UNIT).get('ActiveState') != 'active':
+        stopped(BOT_UNIT, 'olume-bot')
+        no_writer('olume-bot')
+        # 持有发布锁且确认停写后，清除先前启动计数再执行计划启动。
+        ctl('reset-failed', BOT_UNIT)
     ctl('start', BOT_UNIT)
     bot_health()
 

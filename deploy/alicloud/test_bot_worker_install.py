@@ -214,6 +214,29 @@ class RolloutOrderTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'SERVICE_NOT_STOPPED'):
                 install.stopped(install.CLOUD_UNIT, 'olume')
 
+    def test_administrative_start_resets_rate_limit_only_after_stopped_writer_checks(self):
+        for state in ('active', 'inactive', 'failed', 'activating'):
+            with self.subTest(state=state):
+                calls = []
+                service = {'User': 'olume-bot', 'MainPID': '0', 'ControlPID': '0',
+                           'ActiveState': state, 'Job': '', 'DropInPaths': ''}
+                with patch.object(install, 'service', return_value=service), \
+                        patch.object(install, 'ctl', side_effect=lambda *args: calls.append(args)), \
+                        patch.object(install, 'account_health', side_effect=lambda: calls.append(('account ready',))), \
+                        patch.object(install, 'no_writer', side_effect=lambda user: calls.append(('no writer', user))), \
+                        patch.object(install, 'bot_health', side_effect=lambda: calls.append(('bot ready',))):
+                    if state == 'activating':
+                        with self.assertRaisesRegex(ValueError, 'SERVICE_NOT_STOPPED'):
+                            install.start_external()
+                    else:
+                        install.start_external()
+                expected = [('start', install.CLOUD_UNIT), ('account ready',)]
+                if state in ('inactive', 'failed'):
+                    expected += [('no writer', 'olume-bot'), ('reset-failed', install.BOT_UNIT)]
+                if state != 'activating':
+                    expected += [('start', install.BOT_UNIT), ('bot ready',)]
+                self.assertEqual(calls, expected)
+
     def test_rollback_blocks_writes_stops_both_then_returns_latest_data(self):
         steps = []
         stage = Path('/verified-stage')
