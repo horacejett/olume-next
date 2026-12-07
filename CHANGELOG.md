@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- Windows 插件工作进程识别宿主命令搜索环境。204 项相关回归通过，Windows 安装包验收待进行。
+- 桌面设备连接补齐短暂重置的握手确认和独立心跳超时，改善弱网下的重传与带宽估算。 [验证记录](docs/olume/iterations/upstream-v166-2026-12-08.md)
 - 桌面插件市场可按用途筛选公开插件，兼容旧目录和现有来源。192 项协议及 388 项市场回归通过。 [验证记录](docs/olume/iterations/upstream-v166-2026-12-08.md)
 - 钉钉 BOT 成功终稿支持原生 Markdown，长消息按上游规则分段，保持当前会话和平台回退。857 项 IM 回归与类型检查通过。 [验证记录](docs/olume/iterations/upstream-v166-2026-12-08.md)
 - 记录 Cindy v0.1.166 首轮源码对照、三端已发行基线及设备重连、H5 会话、钉钉、Antigravity 和群话题的可开工项。 [对照报告](docs/upstream-parity/initial-gap-audit-2026-12-07.md)
