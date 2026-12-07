@@ -10,7 +10,7 @@
 
 **2026-12-07 17:27 深圳已补齐有限自动续跑**。隔离 Ubuntu 验证恢复器停止服务后注入首次启动失败，定时器随后继续恢复。现网替换恢复组件和固定助手，账户仍为 0.1.46，部署期间账户、模型和 H5 进程持续运行。人工接管会取消续跑。公网拨测连续 18 轮五项通过，常驻运行、通知与异机冷恢复继续跟进。 [实际发布与回退](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-self-recovery-2026-12-07.md#1727-深圳恢复续跑补丁上线)
 
-**BOT 首切和授权优化**。0.1.49 已按房间和相关参与者收窄授权查询。真实 Ubuntu 复验确认，未兑换 PKCE 授权码在同版重启后返回 401，持久续期走通。临时转发候选的正反两次合成首切共 48 个续期形态 POST 各收到一次。已鉴权 WebSocket 会占住旧 Nginx worker，正式发布仍需解决进行中登录和设备连接的交接。 [验证和下一动作](https://github.com/horacejett/olume-next/blob/adeab12224ef6f5264e07fe953b21d0d21945024/docs/bot-cutover-continuity-2026-12-07.md)
+**深圳 BOT 首切和授权优化**。0.1.49 按房间和参与者收窄授权查询。旧 Nginx worker 已退出，生产观察满 306 秒且无旧登录签发。精确候选在隔离 Ubuntu 保留切换期间的一条续期请求，完成独立 BOT、SQLite 和逆向回退。约 270 MB 的隔离快照耗时 0.406 秒，恢复服务后才加密核验，同数据回退通过。18:47 生产开始等待旧代理代次退出，账户和模型此时仍为 0.1.46，H5 0.1.29。 [生产证据与接续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/shenzhen-production-cutover-2026-12-07.md)
 
 **首切接续候选已合入**。新候选可恢复短期原生和浏览器登录、让设备受控重连并补读持久消息。1,528 项测试与 37 类跨版本发布检查通过。旧 `0.1.46` 内存流程的首切门槛仍需验收。新版恢复包已在隔离 Ubuntu 验证强杀后自动拉起。本机 Codex 每 30 分钟做公网拨测，独立常驻探测点和通知交付继续跟进。 [首切与验收](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-first-cutover-handoff-2026-12-07.md)
 
