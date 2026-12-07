@@ -1,0 +1,330 @@
+#!/usr/bin/python3 -I
+"""已隔离 BOT 的 SQLite 切换及保留最新写入的回退。"""
+import fcntl
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import sys
+
+
+RELEASE = '@RELEASE@'
+ARTIFACT_SHA = '@ARTIFACT_SHA@'
+STAGE = Path('/root/olume-bot-sqlite-' + RELEASE)
+RELEASES = Path('/opt/olume-bot/releases')
+CURRENT = RELEASES.parent / 'current'
+DATA = Path('/var/lib/olume-bot/companions')
+TRANSITION = DATA.parent / '.sqlite-transition'
+PAUSE = TRANSITION / 'pause'
+GENERATION = TRANSITION / RELEASE
+JOURNAL = GENERATION / 'operation.json'
+UNIT = 'olume-bot.service'
+DROP_IN = Path('/etc/systemd/system') / (UNIT + '.d') / '70-storage-transition.conf'
+CONDITION = f'[Unit]\nConditionPathExists=!{PAUSE}\n'.encode()
+PAUSE_CONTENT = f'{RELEASE}\n'.encode()
+ENV = Path('/etc/olume-bot/bot.env')
+NODE = '/opt/olume-runtime/node-v22.22.3-linux-x64/bin/node'
+NEW_ENV = b'OLUME_BOT_STORAGE=sqlite\n'
+STATES = ('building', 'promote', 'starting', 'done')
+
+
+def require(value, code):
+    if not value:
+        raise ValueError(code)
+
+
+def digest(data):
+    return sha256(data).hexdigest()
+
+
+def root_file(path, limit=1024 * 1024):
+    for base in (*reversed(path.parents), path):
+        info = base.lstat()
+        require(info.st_uid == 0 and not info.st_mode & 0o7022 and not stat.S_ISLNK(info.st_mode), 'PATH_UNTRUSTED')
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as file:
+        info = os.fstat(file.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= limit, 'FILE_UNAPPROVED')
+        raw = file.read(limit + 1)
+        require(len(raw) == info.st_size, 'FILE_CHANGED')
+        return raw
+
+
+def read_plan():
+    raw = root_file(STAGE / 'artifact.json')
+    require(digest(raw) == ARTIFACT_SHA, 'MANIFEST_CHANGED')
+    plan = json.loads(raw)
+    require(plan.get('schemaVersion') == 1 and plan.get('release') == RELEASE and
+            re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-[a-f0-9]{8,40}', plan.get('previous', '')), 'MANIFEST_INVALID')
+    for name, expected in plan['files'].items():
+        path = Path(name)
+        require(name.startswith('worker/') and '..' not in path.parts and path.as_posix() == name, 'MANIFEST_INVALID')
+        require(digest(root_file(STAGE / path, 64 * 1024 * 1024)) == expected, 'PAYLOAD_CHANGED')
+    previous = Path('/root/olume-bot-' + plan['previous'])
+    script = previous / 'install-bot-worker.py'
+    source = root_file(script)
+    require(digest(source) == plan['previousInstaller'] and
+            digest(root_file(previous / 'artifact.json')) == plan['previousManifest'], 'SPLIT_ARTIFACT_CHANGED')
+    # 仅复用已批准且摘要固定的一阶段安装器函数。其命令入口不会被执行。
+    namespace = {'__name__': '_pinned_bot_split', '__file__': str(script)}
+    exec(compile(source, str(script), 'exec'), namespace)
+    ops = type('SplitOperations', (), {})()
+    ops.__dict__.update(namespace)
+    return plan, ops, previous
+
+
+def verify_worker(path, files):
+    for name, expected in files.items():
+        if name.startswith('worker/'):
+            require(digest(root_file(path / name.removeprefix('worker/'), 64 * 1024 * 1024)) == expected,
+                    'WORKER_CHANGED')
+
+
+def stage_worker(plan, ops):
+    release = RELEASES / RELEASE
+    ops.trusted(RELEASES)
+    if not release.exists():
+        staging = RELEASES / ('.sqlite-' + secrets.token_hex(8))
+        staging.mkdir(mode=0o755)
+        try:
+            for name in plan['files']:
+                target = staging / name.removeprefix('worker/')
+                target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+                ops.atomic(target, root_file(STAGE / name, 64 * 1024 * 1024))
+            verify_worker(staging, plan['files'])
+            staging.rename(release)
+            ops.fsync_directory(RELEASES)
+        finally:
+            if staging.exists():
+                shutil.rmtree(staging)
+    verify_worker(release, plan['files'])
+
+
+def state():
+    try:
+        raw = root_file(JOURNAL, 4096)
+    except FileNotFoundError:
+        return None
+    saved = json.loads(raw)
+    require(saved.get('release') == RELEASE and saved.get('operation') in ('apply', 'rollback') and
+            saved.get('phase') in STATES, 'OPERATION_JOURNAL_INVALID')
+    return saved
+
+
+def save(ops, operation, phase):
+    data = {'release': RELEASE, 'operation': operation, 'phase': phase}
+    ops.atomic(JOURNAL, (json.dumps(data) + '\n').encode(), 0o600)
+
+
+def gate(ops):
+    if PAUSE.exists():
+        require(root_file(PAUSE) == PAUSE_CONTENT, 'ANOTHER_STORAGE_TRANSITION_PENDING')
+    DROP_IN.parent.mkdir(mode=0o755, exist_ok=True)
+    ops.trusted(DROP_IN.parent)
+    require(not set(DROP_IN.parent.iterdir()) - {DROP_IN}, 'BOT_UNIT_OVERRIDE_UNAPPROVED')
+    if DROP_IN.exists():
+        require(root_file(DROP_IN) == CONDITION, 'BOT_UNIT_OVERRIDE_UNAPPROVED')
+    else:
+        ops.atomic(DROP_IN, CONDITION)
+    ops.atomic(PAUSE, PAUSE_CONTENT, 0o600)
+    ops.ctl('daemon-reload')
+    require(ops.service(UNIT).get('DropInPaths') == str(DROP_IN), 'BOT_START_GUARD_NOT_LOADED')
+
+
+def release_gate(ops):
+    if PAUSE.exists():
+        require(root_file(PAUSE) == PAUSE_CONTENT, 'ANOTHER_STORAGE_TRANSITION_PENDING')
+        PAUSE.unlink()
+        ops.fsync_directory(TRANSITION)
+    if DROP_IN.exists():
+        require(root_file(DROP_IN) == CONDITION, 'BOT_UNIT_OVERRIDE_UNAPPROVED')
+        DROP_IN.unlink()
+        ops.fsync_directory(DROP_IN.parent)
+    ops.ctl('daemon-reload')
+    require(ops.service(UNIT).get('DropInPaths') == '', 'BOT_UNIT_OVERRIDE_UNAPPROVED')
+
+
+def start(ops):
+    if ops.service(UNIT).get('ActiveState') != 'active':
+        ops.no_writer('olume-bot')
+        ops.reset_bot_start_limit()
+        ops.ctl('start', UNIT)
+    ops.bot_health()
+
+
+def stop(ops):
+    ops.ctl('stop', UNIT)
+    unit = ops.service(UNIT)
+    require(unit.get('User') == 'olume-bot' and unit.get('MainPID') == '0' and unit.get('ControlPID') == '0'
+            and unit.get('ActiveState') in ('inactive', 'failed') and unit.get('Job') in ('', '0'), 'BOT_STILL_WRITING')
+    ops.no_writer('olume-bot')
+
+
+def storage(ops, action, directory):
+    raw = ops.command(['/usr/sbin/runuser', '-u', 'olume-bot', '--', NODE,
+                       str(RELEASES / RELEASE / 'bot-storage.mjs'), action, str(directory)], timeout=300)
+    require(json.loads(raw) == {'status': 'ok', 'operation': action}, 'STORAGE_RESULT_UNAPPROVED')
+
+
+def check_layout(directory, sqlite, bot):
+    for base in (directory, directory / 'objects'):
+        for extension in ('-journal', '-wal', '-shm'):
+            require(not os.path.lexists(base / ('state.sqlite' + extension)), 'SQLITE_STILL_OPEN')
+        name = base / ('state.sqlite' if sqlite else 'state.json')
+        info = name.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == bot.pw_uid and info.st_nlink == 1 and
+                not info.st_mode & 0o077 and info.st_size > 0, 'STORAGE_LAYOUT_UNAPPROVED')
+        if not sqlite:
+            require(not os.path.lexists(base / 'state.sqlite'), 'OLD_WORKER_CANNOT_READ_SQLITE')
+
+
+def build_copy(ops, saved, archive, work, bot):
+    require(not os.path.lexists(archive), 'ARCHIVE_ALREADY_EXISTS')
+    ops.archive_dead_bot_locks(STAGE, (bot.pw_uid,))
+    ops.tree_entries(DATA, {bot.pw_uid})
+    if work.exists():
+        ops.tree_entries(work, {bot.pw_uid})
+        shutil.rmtree(work)
+    ops.command(['/usr/bin/cp', '-a', '--reflink=auto', '--', str(DATA), str(work)], timeout=300)
+    if saved['operation'] == 'apply':
+        storage(ops, 'import', work)
+        storage(ops, 'check', work)
+        check_layout(work, True, bot)
+    else:
+        storage(ops, 'check', work)
+        storage(ops, 'export-rollback', work)
+        for base in (work, work / 'objects'):
+            os.replace(base / 'state.json.rollback', base / 'state.json')
+            (base / 'state.sqlite').unlink()
+            ops.fsync_directory(base)
+        check_layout(work, False, bot)
+    ops.command(['/usr/bin/sync', '-f', str(work)], timeout=300)
+
+
+def promote(ops, archive, work):
+    # 同卷两次重命名。断电后可由三个固定路径辨认事务位置。
+    if not archive.exists():
+        require(DATA.exists() and work.exists(), 'STORAGE_LAYOUT_UNAPPROVED')
+        DATA.rename(archive)
+        ops.fsync_directory(archive.parent)
+        ops.fsync_directory(DATA.parent)
+    if not DATA.exists():
+        require(work.exists(), 'STORAGE_LAYOUT_UNAPPROVED')
+        work.rename(DATA)
+        ops.fsync_directory(DATA.parent)
+        ops.fsync_directory(work.parent)
+    require(not work.exists(), 'STORAGE_LAYOUT_UNAPPROVED')
+
+
+def select_worker(ops, target, configuration, bot):
+    temporary = CURRENT.with_name('.sqlite-current-' + secrets.token_hex(8))
+    try:
+        temporary.symlink_to(RELEASES / target)
+        os.replace(temporary, CURRENT)
+        ops.fsync_directory(CURRENT.parent)
+        ops.atomic(ENV, configuration, 0o640, 0, bot.pw_gid)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def transition(plan, ops, split, operation):
+    prior = ops.verify(split)
+    _, bot = ops.identities()
+    require(digest(root_file(DROP_IN.parent.parent / UNIT)) == prior['files']['olume-bot.service'], 'BOT_UNIT_CHANGED')
+    require(digest(root_file(ops.SITE)) == prior['files']['nginx.bot.conf'], 'SPLIT_NOT_ACTIVE')
+    running = ops.service(ops.CLOUD_UNIT)
+    require(running.get('ActiveState') == 'active' and int(running.get('MainPID', '0')) > 1, 'ACCOUNT_NOT_ACTIVE')
+    ops.account_health()
+    ops.trusted(DATA.parent)
+    verify_worker(RELEASES / plan['previous'], prior['files'])
+    stage_worker(plan, ops)
+    old_env = root_file(split / 'bot.env')
+    new_env = old_env + NEW_ENV
+    require(NEW_ENV not in old_env and old_env.endswith(b'\n') and
+            root_file(ENV) in (old_env, new_env), 'BOT_ENV_CHANGED')
+    require(CURRENT.is_symlink() and CURRENT.lstat().st_uid == 0 and CURRENT.resolve(strict=True) in
+            (RELEASES / plan['previous'], RELEASES / RELEASE), 'BOT_CURRENT_UNAPPROVED')
+    TRANSITION.mkdir(mode=0o711, exist_ok=True)
+    if PAUSE.exists():
+        require(root_file(PAUSE) == PAUSE_CONTENT, 'ANOTHER_STORAGE_TRANSITION_PENDING')
+    GENERATION.mkdir(mode=0o711, exist_ok=True)
+    history = GENERATION / 'archive'
+    history.mkdir(mode=0o700, exist_ok=True)
+    for directory, mode in ((TRANSITION, 0o711), (GENERATION, 0o711), (history, 0o700)):
+        ops.trusted(directory)
+        require(stat.S_IMODE(directory.stat().st_mode) == mode, 'STORAGE_TRANSITION_PATH_UNTRUSTED')
+        require(directory.stat().st_dev == DATA.parent.stat().st_dev, 'STORAGE_SAME_VOLUME_REQUIRED')
+    saved = state()
+    if saved and saved['operation'] == operation and saved['phase'] == 'done':
+        expected = RELEASE if operation == 'apply' else plan['previous']
+        require(CURRENT.resolve(strict=True) == RELEASES / expected and
+                root_file(ENV) == (new_env if operation == 'apply' else old_env) and not PAUSE.exists(),
+                'FINISHED_TRANSITION_CHANGED')
+        ops.bot_health()
+        return
+    if saved is None or saved['operation'] != operation:
+        first = operation == 'apply' and saved is None
+        reversed_once = operation == 'rollback' and saved == {'release': RELEASE, 'operation': 'apply', 'phase': 'done'}
+        require(first or reversed_once, 'OPERATION_SEQUENCE_UNAPPROVED')
+        previous = plan['previous'] if first else RELEASE
+        require(CURRENT.resolve(strict=True) == RELEASES / previous and root_file(ENV) == (old_env if first else new_env)
+                and ops.service(UNIT).get('ActiveState') == 'active', 'BOT_BASELINE_CHANGED')
+        save(ops, operation, 'building')
+    archive = history / operation
+    work = GENERATION / 'work'
+    if state()['phase'] == 'building':
+        gate(ops)
+        stop(ops)
+        try:
+            build_copy(ops, state(), archive, work, bot)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            # 原数据和运行配置尚未提交，优先恢复原服务。仍可重跑同一个操作。
+            release_gate(ops)
+            start(ops)
+            raise
+        save(ops, operation, 'promote')
+    if state()['phase'] == 'promote':
+        gate(ops)
+        stop(ops)
+        promote(ops, archive, work)
+        sqlite = operation == 'apply'
+        check_layout(DATA, sqlite, bot)
+        select_worker(ops, RELEASE if sqlite else plan['previous'], new_env if sqlite else old_env, bot)
+        save(ops, operation, 'starting')
+    if state()['phase'] == 'starting':
+        release_gate(ops)
+        start(ops)
+        require(ops.service(ops.CLOUD_UNIT).get('MainPID') == running.get('MainPID'), 'ACCOUNT_CHANGED_DURING_SWITCH')
+        ops.account_health()
+        save(ops, operation, 'done')
+
+
+def main():
+    require(sys.platform == 'linux' and sys.flags.isolated and os.getuid() == os.geteuid() == 0 and
+            Path(__file__).absolute().parent == STAGE and len(sys.argv) == 2 and sys.argv[1] in ('apply', 'rollback'),
+            'INSTALLER_USAGE_DISALLOWED')
+    root_file(Path(__file__).absolute())
+    os.umask(0o022)
+    fd = os.open('/run/olume-admin.lock', os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
+    with os.fdopen(fd, 'r') as lock:
+        info = os.fstat(lock.fileno())
+        require(info.st_uid == 0 and stat.S_ISREG(info.st_mode) and not info.st_mode & 0o077 and info.st_nlink == 1,
+                'LIFECYCLE_LOCK_UNTRUSTED')
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        plan, ops, previous = read_plan()
+        transition(plan, ops, previous, sys.argv[1])
+    print(json.dumps({'status': 'ok', 'operation': sys.argv[1], 'release': RELEASE}))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        reason = str(error) if isinstance(error, ValueError) else ''
+        print(json.dumps({'status': 'failed', 'reason': reason if re.fullmatch(r'[A-Z_:/a-z0-9.-]+', reason)
+                                             else 'BOT_STORAGE_TRANSITION_FAILED'}), file=sys.stderr)
+        sys.exit(1)
