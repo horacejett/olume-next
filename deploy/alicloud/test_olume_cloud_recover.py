@@ -221,7 +221,7 @@ class FixedPathTest(unittest.TestCase):
         def fake_root_archive(fd):
             info = native_fstat(fd)
             if info.st_ino == archive.stat().st_ino:
-                return SimpleNamespace(st_uid=0, st_mode=info.st_mode, st_dev=info.st_dev)
+                return SimpleNamespace(st_uid=0, st_gid=0, st_mode=info.st_mode, st_dev=info.st_dev)
             return info
 
         replacement = self.root / 'replacement'
@@ -229,7 +229,8 @@ class FixedPathTest(unittest.TestCase):
         replacement.chmod(0o600)
         replacement.replace(second)
         moved = []
-        with patch.object(runner.tempfile, 'mkdtemp', return_value=str(archive)), \
+        with patch.object(runner, 'archive_parent', return_value=self.root), \
+                patch.object(runner.tempfile, 'mkdtemp', return_value=str(archive)), \
                 patch.object(runner.os, 'fstat', side_effect=fake_root_archive), \
                 patch.object(runner, 'require_authorized'), patch.object(runner, 'quiesced', return_value=failed()):
             with self.assertRaisesRegex(runner.RecoveryError, 'ARTIFACT_CHANGED'):
@@ -238,6 +239,27 @@ class FixedPathTest(unittest.TestCase):
         self.assertFalse(first.exists())
         self.assertEqual((archive/'service.lock').read_bytes(), b'4321')
         self.assertEqual(second.read_bytes(), b'7777')
+
+    def test_root_archive_refuses_wrong_volume_and_account_owned_root_directory(self):
+        target = self.root / 'fixed-sibling'
+        with patch.object(runner, 'ARCHIVE_ROOT', target):
+            with self.assertRaisesRegex(runner.RecoveryError, 'ARCHIVE_VOLUME_MISMATCH'):
+                runner.archive_parent(self.root.stat().st_dev + 1)
+            self.assertFalse(target.exists())
+            target.symlink_to(self.data)
+            with self.assertRaisesRegex(runner.RecoveryError, 'ARCHIVE_UNTRUSTED'):
+                runner.archive_parent(self.root.stat().st_dev)
+            target.unlink()
+            target.mkdir(mode=0o755)
+            with self.assertRaisesRegex(runner.RecoveryError, 'ARCHIVE_UNTRUSTED'):
+                runner.archive_parent(self.root.stat().st_dev)
+
+    def test_service_owned_data_container_must_remain_private(self):
+        self.assertEqual(runner.data_container(self.user).st_uid, self.user.pw_uid)
+        self.root.chmod(0o777)
+        with self.assertRaisesRegex(runner.RecoveryError, 'DATA_DIRECTORY_UNTRUSTED'):
+            runner.data_container(self.user)
+        self.root.chmod(0o700)
 
     def test_release_expected_manifest_and_runtime_payload_are_both_verified(self):
         root = self.root / 'opt'

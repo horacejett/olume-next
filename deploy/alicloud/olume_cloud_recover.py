@@ -26,6 +26,7 @@ EXPECTED_SOURCE = 'c15965f7779850361578b75bda9d4f40fca56092'
 MANIFEST_SHA = '6ca48037cdc3f74e68c8d6d8815c8807d096854e1292db4b9e6021f42bdc6c66'
 ROOT = Path('/opt/olume-cloud')
 DATA = Path('/var/lib/olume-cloud/data')
+ARCHIVE_ROOT = Path('/var/lib/olume-cloud-recovery')
 LOCK = Path('/run/olume-admin.lock')
 ARMED = Path('/etc/olume-cloud-recovery/armed')
 MAINTENANCE = Path('/run/olume-cloud-recovery/maintenance')
@@ -262,11 +263,25 @@ def verify_hung_process(pid, user, state):
 class Artifact:
     relative: str
     info: os.stat_result
+    directory: os.stat_result
+
+
+def data_container(user):
+    container = DATA.parent
+    trusted_directory(container.parent)
+    info = container.lstat()
+    identity = (info.st_uid, info.st_gid)
+    mode = stat.S_IMODE(info.st_mode)
+    require(stat.S_ISDIR(info.st_mode) and
+            ((identity == (0, 0) and mode in (0o700, 0o755)) or
+             (identity == (user.pw_uid, user.pw_gid) and mode == 0o700)), 'DATA_DIRECTORY_UNTRUSTED')
+    return info
 
 
 def account_directory(path, user, device):
     base = DATA.parent
-    trusted_directory(base)
+    info = data_container(user)
+    require(info.st_dev == device, 'DATA_DIRECTORY_UNTRUSTED')
     current = base
     for name in path.relative_to(base).parts:
         current /= name
@@ -274,6 +289,25 @@ def account_directory(path, user, device):
         require(stat.S_ISDIR(info.st_mode) and info.st_dev == device and
                 (info.st_uid, info.st_gid) == (user.pw_uid, user.pw_gid) and
                 stat.S_IMODE(info.st_mode) == 0o700, 'DATA_DIRECTORY_UNTRUSTED')
+    return info
+
+
+def directory_identity(info):
+    return info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid
+
+
+def archive_parent(device):
+    trusted_directory(ARCHIVE_ROOT.parent)
+    require(ARCHIVE_ROOT.parent.stat().st_dev == device, 'ARCHIVE_VOLUME_MISMATCH')
+    try:
+        ARCHIVE_ROOT.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    info = ARCHIVE_ROOT.lstat()
+    require(stat.S_ISDIR(info.st_mode) and (info.st_uid, info.st_gid) == (0, 0) and
+            stat.S_IMODE(info.st_mode) == 0o700, 'ARCHIVE_UNTRUSTED')
+    require(info.st_dev == device, 'ARCHIVE_VOLUME_MISMATCH')
+    return ARCHIVE_ROOT
 
 
 def unix_socket_paths():
@@ -289,13 +323,13 @@ def unix_socket_paths():
 
 def inspect_artifacts(user, pid):
     output = []
-    device = DATA.parent.stat().st_dev
+    device = data_container(user).st_dev
     account_directory(DATA, user, device)
     sockets = unix_socket_paths()
     for relative in (*PID_LOCKS, *REVIEW_SOCKETS):
         path = DATA / relative
         try:
-            account_directory(path.parent, user, device)
+            directory = account_directory(path.parent, user, device)
             info = path.lstat()
         except FileNotFoundError:
             continue
@@ -309,26 +343,30 @@ def inspect_artifacts(user, pid):
         else:
             require(stat.S_ISSOCK(info.st_mode), 'ARTIFACT_UNTRUSTED')
             require(str(path) not in sockets, 'REVIEW_SOCKET_ACTIVE')
-        output.append(Artifact(relative, info))
+        output.append(Artifact(relative, info, directory))
     return output
 
 
 def archive_artifacts(artifacts, user, pid, stopped, moved):
     if not artifacts:
         return
-    parent = DATA.parent
+    parent = archive_parent(data_container(user).st_dev)
     archive = Path(tempfile.mkdtemp(prefix='recovery-', dir=parent))
     destination = os.open(archive, DIRECTORY_FLAGS)
     try:
         archive_info = os.fstat(destination)
-        require(archive_info.st_uid == 0 and stat.S_IMODE(archive_info.st_mode) == 0o700, 'ARCHIVE_UNTRUSTED')
+        require((archive_info.st_uid, archive_info.st_gid) == (0, 0) and
+                stat.S_IMODE(archive_info.st_mode) == 0o700, 'ARCHIVE_UNTRUSTED')
         for artifact in artifacts:
             require_authorized()
             same_stopped_invocation(quiesced(pid), stopped)
             original = DATA / artifact.relative
-            account_directory(original.parent, user, archive_info.st_dev)
+            current = account_directory(original.parent, user, archive_info.st_dev)
+            require(directory_identity(current) == directory_identity(artifact.directory), 'ARTIFACT_DIRECTORY_CHANGED')
             source = os.open(original.parent, DIRECTORY_FLAGS)
             try:
+                require(directory_identity(os.fstat(source)) == directory_identity(artifact.directory),
+                        'ARTIFACT_DIRECTORY_CHANGED')
                 member = os.stat(original.name, dir_fd=source, follow_symlinks=False)
                 require(stamp(member) == stamp(artifact.info), 'ARTIFACT_CHANGED')
                 if artifact.relative in REVIEW_SOCKETS:
