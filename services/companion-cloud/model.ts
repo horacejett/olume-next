@@ -1,5 +1,4 @@
 import { ownershipTarget, transferOwnership } from "./groupOwnership.ts";
-import { changedProfileRooms } from "./profileProjection.ts";
 import {
   authorizeMemberProfile,
   updateMemberProfile,
@@ -22,10 +21,15 @@ import {
   CloudError,
   hash,
   object,
-  openStore,
   requireValue,
   text,
 } from "./store.ts";
+import {
+  openJsonModelStorage,
+  type ModelStorage,
+  type ModelWriteScope,
+} from "./modelStorage.ts";
+import { historicalRoomActorIds } from "./profileProjection.ts";
 
 import type {
   Actor,
@@ -37,7 +41,6 @@ import type {
   State,
   GroupRoom,
 } from "./state.ts";
-import { validateState } from "./state.ts";
 import {
   createGroup,
   updateGroup,
@@ -96,12 +99,12 @@ interface AppendOptions {
 import {
   memberIdentity,
   ownerKey as keyOf,
-  roomOwner,
+  roomOwner as findRoomOwner,
 } from "./sharedGroups.ts";
 import {
   availableInvitation,
   createInvitation,
-  findInvitation,
+  findInvitation as locateInvitation,
   inviteBody,
   inviteManager,
   invitationToken,
@@ -181,13 +184,19 @@ export function createModel(
   singleSpeaker = false,
   invitationPolicy: InvitationPolicy = { lifetimeMs: null },
   readAccountAuthorization?: ReadAccountAuthorization,
+  storage?: ModelStorage,
 ) {
-  const store = openStore<State>(
-    dataDir,
-    () => ({ version: 1, owners: {} }),
-    validateState,
-  );
+  const store = storage ?? openJsonModelStorage(dataDir);
   const listeners = new Set<() => void>();
+  interface Transaction {
+    scope: ModelWriteScope;
+    keys: Map<Owner, string>;
+    owners: Map<string, Owner>;
+    rooms: Map<Owner, Map<string, Room>>;
+    groupHosts: Set<string>;
+    profiles: Set<string>;
+  }
+  let activeWrite: Transaction | undefined;
   function owner(state: State, p: CloudPrincipal): Owner {
     const key = keyOf(p);
     return (state.owners[key] ??= {
@@ -226,6 +235,34 @@ export function createModel(
     requireValue(r, 404, "CONVERSATION_NOT_FOUND");
     return r;
   }
+  function roomOwner(state: State, p: CloudPrincipal, a: Actor, id: string, missing?: string) {
+    return findRoomOwner(state, p, a, id, missing, inOwnerOrder(store.roomOwnerKeys(id)));
+  }
+  function findInvitation(state: State, principal: CloudPrincipal, token: unknown) {
+    return locateInvitation(state, principal, token, store.invitationRoomRefs);
+  }
+  function touchOwner(o: Owner): string {
+    requireValue(activeWrite, 500, "INVALID_STORE");
+    const existing = activeWrite.keys.get(o);
+    if (existing && activeWrite.owners.has(existing)) return existing;
+    const key = existing ?? store.ownerKeyForHuman(o.human.id);
+    requireValue(key, 500, "INVALID_STORE");
+    activeWrite.keys.set(o, key);
+    activeWrite.owners.set(key, o);
+    activeWrite.scope.touchOwner(key);
+    return key;
+  }
+  function touchRoom(o: Owner, r: Room): string {
+    const key = touchOwner(o);
+    const { rooms, scope } = activeWrite!;
+    let touched = rooms.get(o);
+    if (!touched) rooms.set(o, touched = new Map());
+    if (!touched.has(r.id)) {
+      touched.set(r.id, r);
+      scope.touchRoom(key, r.id);
+    }
+    return key;
+  }
   function event(
     o: Owner,
     scope: string,
@@ -233,6 +270,7 @@ export function createModel(
     entityId: string,
     data: unknown,
   ) {
+    touchOwner(o);
     o.changes.push({ seq: String(++o.seq), scope, type, entityId, data });
     if (o.changes.length > 2000) o.changes.splice(0, o.changes.length - 2000);
   }
@@ -249,12 +287,17 @@ export function createModel(
     );
   }
   function updateHumanProfile(o: Owner, profile: CloudAccountProfile) {
-    if (o.human.name === profile.displayName && o.human.avatar === profile.avatarUrl)
-      return o.human;
-    o.human.name = profile.displayName;
-    o.human.avatar = profile.avatarUrl;
-    event(o, `actor:${o.human.id}`, "actor.changed", o.human.id, {});
+    if (setActorDisplay(o, o.human, profile.displayName, profile.avatarUrl))
+      event(o, `actor:${o.human.id}`, "actor.changed", o.human.id, {});
     return o.human;
+  }
+  function setActorDisplay(o: Owner, target: Actor, name: string, avatar: string | null) {
+    if (target.name === name && target.avatar === avatar) return false;
+    target.name = name;
+    target.avatar = avatar;
+    touchOwner(o);
+    activeWrite!.profiles.add(target.id);
+    return true;
   }
   function notice(
     o: Owner,
@@ -263,6 +306,8 @@ export function createModel(
     entityId: string,
     data: unknown,
   ) {
+    const hostKey = touchRoom(o, r);
+    if (r.kind === "group") activeWrite!.groupHosts.add(hostKey);
     event(o, `conversation:${r.id}`, type, entityId, data);
     if (r.kind === "group" && groupMember(r, o.human.id).state !== "joined")
       return;
@@ -271,17 +316,42 @@ export function createModel(
       ...object(data),
     });
   }
+  function inOwnerOrder(keys: Iterable<string>) {
+    return [...keys].sort((left, right) => store.ownerOrder(left) - store.ownerOrder(right));
+  }
+  function notifyProfileRooms(state: State, transaction: Transaction) {
+    if (!transaction.profiles.size) return;
+    const affected = new Map<string, Set<string>>();
+    function include(ownerKey: string, roomId: string) {
+      let rooms = affected.get(ownerKey);
+      if (!rooms) affected.set(ownerKey, rooms = new Set());
+      rooms.add(roomId);
+    }
+    for (const actorId of transaction.profiles)
+      for (const ref of store.actorRoomRefs(actorId))
+        include(ref.ownerKey, ref.roomId);
+    // 例如接受邀请并更新资料时，刚加入的成员不在上一版索引中。
+    for (const [owner, rooms] of transaction.rooms)
+      for (const room of rooms.values())
+        if (historicalRoomActorIds(owner, room).some(id => transaction.profiles.has(id)))
+          include(transaction.keys.get(owner)!, room.id);
+    for (const key of inOwnerOrder(affected.keys())) {
+      const host = state.owners[key]!;
+      for (const room of host.rooms)
+        if (affected.get(key)!.has(room.id))
+          notice(host, room, "conversation.updated", room.id, {});
+    }
+  }
   /** 房间事件使用宿主游标，成员账户只收到自己的 actor scope 通知。 */
-  function notifySharedMembers(state: State, previous: State) {
-    for (const [key, host] of Object.entries(state.owners)) {
+  function notifySharedMembers(state: State, previous: State, transaction: Transaction) {
+    for (const key of inOwnerOrder(transaction.groupHosts)) {
+      const host = transaction.owners.get(key)!;
       const before = previous.owners[key];
+      const appended = host.seq - (before?.seq ?? 0);
+      if (!appended) continue;
       const changedRooms = new Set(
-        host.changes
-          .filter(
-            (c) =>
-              Number(c.seq) > (before?.seq ?? 0) &&
-              c.scope.startsWith("conversation:"),
-          )
+        host.changes.slice(-appended)
+          .filter(c => c.scope.startsWith("conversation:"))
           .map((c) => c.scope.slice(13)),
       );
       for (const id of changedRooms) {
@@ -325,19 +395,28 @@ export function createModel(
     ctx: Context,
     action: (o: Owner, a: Actor, state: State) => T,
   ): T {
-    const value = store.transaction((s) => {
+    const previous = store.read();
+    const value = store.transaction((s, scope) => {
       const o = owner(s, ctx.principal);
-      const result = action(o, actor(o, ctx.actorId), s);
-      for (const { owner, room } of changedProfileRooms(s, store.read()))
-        notice(owner, room, "conversation.updated", room.id, {});
-      notifySharedMembers(s, store.read());
-      for (const record of Object.values(s.owners))
-        requireValue(
-          Buffer.byteLength(JSON.stringify(record)) <= 8 * 1024 * 1024,
-          507,
-          "OWNER_STORAGE_LIMIT",
-        );
-      return result;
+      const transaction: Transaction = {
+        scope,
+        keys: new Map([[o, keyOf(ctx.principal)]]),
+        owners: new Map(),
+        rooms: new Map(),
+        groupHosts: new Set(),
+        profiles: new Set(),
+      };
+      requireValue(!activeWrite, 500, "INVALID_STORE");
+      activeWrite = transaction;
+      try {
+        touchOwner(o);
+        const result = action(o, actor(o, ctx.actorId), s);
+        notifyProfileRooms(s, transaction);
+        notifySharedMembers(s, previous, transaction);
+        return result;
+      } finally {
+        activeWrite = undefined;
+      }
     });
     for (const listener of listeners) listener();
     return value;
@@ -349,7 +428,9 @@ export function createModel(
   ): T {
     return write(ctx, (_caller, a, state) => {
       const host = roomOwner(state, ctx.principal, a, id);
-      requireRoomAccess(host, room(host, id), a);
+      const current = room(host, id);
+      requireRoomAccess(host, current, a);
+      touchRoom(host, current);
       return action(host, a, state);
     });
   }
@@ -419,27 +500,38 @@ export function createModel(
         invite.revokedAt ??= new Date(now()).toISOString();
   }
   function actorRooms(state: State, account: Owner, actorId: string) {
-    return Object.values(state.owners).flatMap((host) =>
-      host.rooms
+    const ownerKey = store.ownerKeyForHuman(account.human.id);
+    if (!ownerKey) return [];
+    const roomsByOwner = new Map<string, Set<string>>();
+    for (const ref of store.actorRoomRefs(actorId)) {
+      let rooms = roomsByOwner.get(ref.ownerKey);
+      if (!rooms) roomsByOwner.set(ref.ownerKey, rooms = new Set());
+      rooms.add(ref.roomId);
+    }
+    return inOwnerOrder(roomsByOwner.keys()).flatMap((key) => {
+      const host = state.owners[key]!;
+      const ids = roomsByOwner.get(key)!;
+      return host.rooms
         .filter(
           (r) =>
-            roomMemberIds(host, r).includes(actorId) &&
+            ids.has(r.id) && roomMemberIds(host, r).includes(actorId) &&
             (host === account ||
               (r.kind === "group" &&
                 r.members.some(
                   (m) =>
                     m.actorId === actorId &&
                     m.foreignOwner &&
-                    state.owners[m.foreignOwner] === account,
+                    m.foreignOwner === ownerKey,
                 ))),
         )
-        .map((r) => ({ host, r })),
-    );
+        .map((r) => ({ host, r }));
+    });
   }
   function disableActor(state: State, o: Owner, target: Actor) {
     target.disabled = true;
     for (const { host, r } of actorRooms(state, o, target.id)) {
       if (r.kind === "group") {
+        touchRoom(host, r);
         groupRounds(state).maintain(host, r);
         plans(state).maintain(host, r);
       } else if (r.botId === target.id) {
@@ -717,8 +809,7 @@ export function createModel(
           requireValue(media, 501, "AVATAR_NOT_IMPLEMENTED");
           media.assertAvatar(ctx.principal, text(b.avatar, 2048));
         }
-        target.name = name;
-        target.avatar = b.avatar as string | null;
+        setActorDisplay(o, target, name, b.avatar as string | null);
         target.avatarSource = b.avatarSource as string | null;
         event(o, `actor:${o.human.id}`, "actor.changed", target.id, {});
         return target;
@@ -780,6 +871,7 @@ export function createModel(
           target.homeDeviceId = text(b.homeDeviceId);
           if (changedHome)
             for (const { host, r } of actorRooms(state, o, target.id)) {
+              touchRoom(host, r);
               for (const e of r.executions.filter(
                 (e) => e.bot_id === target.id && e.status === "running",
               )) {
@@ -816,15 +908,17 @@ export function createModel(
               ),
             ),
           );
-          if ("name" in b) target.name = text(b.name, MAX_BOT_DISPLAY_NAME_LENGTH);
+          const name = "name" in b ? text(b.name, MAX_BOT_DISPLAY_NAME_LENGTH) : target.name;
+          let avatar = target.avatar;
           if ("avatar" in b) {
             if (b.avatar !== null) {
               requireValue(media, 501, "AVATAR_NOT_IMPLEMENTED");
               media.assertAvatar(ctx.principal, text(b.avatar, 2048));
             }
-            target.avatar = b.avatar as string | null;
+            avatar = b.avatar as string | null;
             target.avatarSource = null;
           }
+          setActorDisplay(o, target, name, avatar);
         }
         if ("disabled" in b) {
           requireValue(b.disabled === true);
@@ -866,6 +960,62 @@ export function createModel(
       });
     requireValue(false, 501, "UNSUPPORTED_CAPABILITY");
   }
+  function assertExecutionReporter(
+    ctx: Context, state: State, owner: Owner, r: Room, reporter: Actor, e: Execution,
+    validRoute: boolean,
+  ) {
+    home(reporter, ctx.principal);
+    requireValue(reporter.id === e.bot_id, 403, "PERMISSION_DENIED");
+    requireValue(validRoute, 501, "UNSUPPORTED_CAPABILITY");
+    const source = r.messages.find(message => message.id === e.source_message_id);
+    requireValue(source, 500, "INVALID_STORE");
+    validateJoinedExecution(e, source);
+    if (r.kind === "group") requireValue(
+      guestAuthorization.executionCurrent(state, owner, r, e) && !r.archived,
+      409, "STALE_EXECUTOR",
+    );
+  }
+  function assertExecutionUpdate(ctx: Context, state: State, r: Room, e: Execution, b: Record<string, unknown>) {
+    requireValue(
+      e.executorId === b.executorId && e.deviceId === ctx.principal.deviceId &&
+        e.sessionId === ctx.principal.sessionId && e.epoch === b.epoch &&
+        e.status === "running" && e.leaseUntil > now(),
+      409, "STALE_EXECUTOR",
+    );
+    requireValue(["heartbeat", "complete", "fail", "cancel"].includes(String(b.action)));
+    requireValue(!e.stopRequested || b.action === "cancel", 409, "STOP_REQUESTED");
+    requireValue(r.kind === "group" || !b.content, 501, "DIRECT_COMPLETION_CONTENT_UNSUPPORTED");
+    if (r.kind === "group" && e.plan_id)
+      requireValue(plans(state).canClaim(r, e), 409, "STALE_EXECUTOR");
+  }
+  function resultForExecution(e: Execution) {
+    return { id: e.id, status: executionStatus(e), epoch: e.epoch };
+  }
+  function executionHeartbeat(
+    ctx: Context, roomId: string, executionId: string, b: Record<string, unknown>,
+  ) {
+    const result = store.heartbeat!(roomId, executionId, state => {
+      const caller = state.owners[keyOf(ctx.principal)];
+      requireValue(caller, 500, "INVALID_STORE");
+      const a = actor(caller, ctx.actorId);
+      const host = roomOwner(state, ctx.principal, a, roomId);
+      const r = room(host, roomId);
+      requireRoomAccess(host, r, a);
+      requireNotDissolved(r);
+      const e = r.executions.find(item => item.id === executionId);
+      requireValue(e, 404, "EXECUTION_NOT_FOUND");
+      assertExecutionReporter(ctx, state, host, r, a, e, true);
+      text(b.operationId, 240);
+      assertExecutionUpdate(ctx, state, r, e, b);
+      e.leaseUntil = now() + 60_000;
+      e.updated_at = new Date(now()).toISOString();
+      const ownerKey = store.ownerKeyForHuman(host.human.id);
+      requireValue(ownerKey, 500, "INVALID_STORE");
+      return { ownerKey, execution: e, result: resultForExecution(e) };
+    });
+    for (const listener of listeners) listener();
+    return result;
+  }
   function conversationRequest(
     ctx: Context,
     route: string,
@@ -880,23 +1030,8 @@ export function createModel(
     if (route === "/conversations" && method === "GET") {
       const limit = Number(query.get("limit") ?? 100);
       requireValue(Number.isInteger(limit) && limit > 0 && limit <= 100);
-      return Object.values(state.owners)
-        .flatMap((host) =>
-          host.rooms
-            .filter(
-              (r) =>
-                roomMemberIds(host, r).includes(requester.id) &&
-                (host === caller ||
-                  (r.kind === "group" &&
-                    r.region === ctx.principal.region &&
-                    r.members.some(
-                      (m) =>
-                        m.actorId === requester.id &&
-                        m.foreignOwner === keyOf(ctx.principal),
-                    ))),
-            )
-            .map((r) => ({ host, r })),
-        )
+      return actorRooms(state, caller, requester.id)
+        .filter(({ host, r }) => host === caller || (r.kind === "group" && r.region === ctx.principal.region))
         .filter(({ r }) => !query.get("after") || r.id > query.get("after")!)
         .sort((a, b) => a.r.id.localeCompare(b.r.id))
         .slice(0, limit)
@@ -958,6 +1093,7 @@ export function createModel(
             executions: [],
           };
           o.rooms.push(r);
+          touchRoom(o, r);
           event(o, `actor:${o.human.id}`, "membership.changed", r.id, {});
           return roomView(o, r);
         }),
@@ -1683,48 +1819,9 @@ export function createModel(
               return { id: e.id, status: executionStatus(e) };
             });
           }
-          home(a, ctx.principal);
-          requireValue(a.id === e.bot_id, 403, "PERMISSION_DENIED");
-          requireValue(parts.length === 4, 501, "UNSUPPORTED_CAPABILITY");
-          validateJoinedExecution(
-            e,
-            r.messages.find((m) => m.id === e.source_message_id)!,
-          );
-          if (r.kind === "group")
-            requireValue(
-              guestAuthorization.executionCurrent(state, o, r, e) &&
-                !r.archived,
-              409,
-              "STALE_EXECUTOR",
-            );
+          assertExecutionReporter(ctx, state, o, r, a, e, parts.length === 4);
           const update = () => {
-            requireValue(
-              e.executorId === b.executorId &&
-                e.deviceId === ctx.principal.deviceId &&
-                e.sessionId === ctx.principal.sessionId &&
-                e.epoch === b.epoch &&
-                e.status === "running" &&
-                e.leaseUntil > now(),
-              409,
-              "STALE_EXECUTOR",
-            );
-            requireValue(
-              ["heartbeat", "complete", "fail", "cancel"].includes(
-                String(b.action),
-              ),
-            );
-            requireValue(
-              !e.stopRequested || b.action === "cancel",
-              409,
-              "STOP_REQUESTED",
-            );
-            requireValue(
-              r.kind === "group" || !b.content,
-              501,
-              "DIRECT_COMPLETION_CONTENT_UNSUPPORTED",
-            );
-            if (r.kind === "group" && e.plan_id)
-              requireValue(plans(state).canClaim(r, e), 409, "STALE_EXECUTOR");
+            assertExecutionUpdate(ctx, state, r, e, b);
             if (b.action === "heartbeat") e.leaseUntil = now() + 60000;
             else {
               delete e.stopRequested;
@@ -1780,7 +1877,7 @@ export function createModel(
               });
             }
             e.updated_at = new Date(now()).toISOString();
-            return { id: e.id, status: executionStatus(e), epoch: e.epoch };
+            return resultForExecution(e);
           };
           text(b.operationId, 240);
           const result =
@@ -1908,6 +2005,7 @@ export function createModel(
         () => {
           for (const { host, r } of actorRooms(state, o, a.id))
             if (r.kind === "group") {
+              touchRoom(host, r);
               groupRounds(state).maintain(host, r);
               plans(state).maintain(host, r);
             }
@@ -2018,10 +2116,17 @@ export function createModel(
     query: URLSearchParams,
   ): unknown {
     // 初始化身份只写一次，随后 GET 不落盘。
-    if (!store.read().owners[keyOf(ctx.principal)]) write(ctx, () => null);
+    const parts = route.split("/").filter(Boolean);
+    if (store.ownerOrder(keyOf(ctx.principal)) === Number.MAX_SAFE_INTEGER) write(ctx, () => null);
+    if (store.heartbeat && method === "POST" && parts.length === 4 &&
+        parts[0] === "conversations" && parts[2] === "executions" &&
+        body && typeof body === "object" && !Array.isArray(body)) {
+      const input = object(body);
+      if (input.action === "heartbeat")
+        return executionHeartbeat(ctx, parts[1]!, parts[3]!, input);
+    }
     const o = owner(store.read(), ctx.principal);
     actor(o, ctx.actorId);
-    const parts = route.split("/").filter(Boolean);
     const b = method === "GET" ? {} : object(body);
     if (route === "/me" && method === "GET")
       return {
@@ -2050,7 +2155,7 @@ export function createModel(
       return write(ctx, (caller, _acting, state) => {
         const roomId = parts[1]!;
         requireValue(
-          hasListMembership(state, keyOf(ctx.principal), roomId),
+          hasListMembership(state, keyOf(ctx.principal), roomId, store.roomOwnerKeys(roomId)),
           404,
           "CONVERSATION_NOT_FOUND",
         );
@@ -2220,6 +2325,7 @@ export function createModel(
       );
     },
     referencedMedia() {
+      if (store.referencedMedia) return store.referencedMedia();
       return new Set(
         Object.values(store.read().owners).flatMap((o) =>
           o.rooms.flatMap((r) =>
@@ -2231,6 +2337,7 @@ export function createModel(
       );
     },
     referencedAvatars() {
+      if (store.referencedAvatars) return store.referencedAvatars();
       const avatars = new Set<string>();
       for (const owner of Object.values(store.read().owners)) {
         for (const actor of [owner.human, ...owner.actors])

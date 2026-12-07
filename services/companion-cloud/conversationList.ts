@@ -17,10 +17,12 @@ export function hasListMembership(
   state: State,
   ownerKey: string,
   roomId: string,
+  hostKeys?: readonly string[],
 ): boolean {
   const caller = state.owners[ownerKey];
   if (!caller) return false;
-  return Object.values(state.owners).some((host) =>
+  const candidates = hostKeys ? hostKeys.map(key => state.owners[key]!) : Object.values(state.owners);
+  return candidates.some((host) =>
     host.rooms.some((room) => {
       if (room.id !== roomId) return false;
       if (room.kind === "direct") return host === caller;

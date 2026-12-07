@@ -13,18 +13,21 @@ export function roomOwner(
   a: Actor,
   id: string,
   missing = "CONVERSATION_NOT_FOUND",
+  ownerKeys?: readonly string[],
 ): Owner {
-  const caller = s.owners[ownerKey(p)];
+  const callerKey = ownerKey(p);
+  const caller = s.owners[callerKey];
   const local = caller?.rooms.find((r) => r.id === id);
   if (local) return caller!;
-  const host = Object.values(s.owners).find((o) =>
+  const candidates = ownerKeys ? ownerKeys.map(key => s.owners[key]!) : Object.values(s.owners);
+  const host = candidates.find((o) =>
     o.rooms.some(
       (r) =>
         r.id === id &&
         r.kind === "group" &&
         r.region === p.region &&
         r.members.some(
-          (m) => m.actorId === a.id && m.foreignOwner === ownerKey(p),
+          (m) => m.actorId === a.id && m.foreignOwner === callerKey,
         ),
     ),
   );

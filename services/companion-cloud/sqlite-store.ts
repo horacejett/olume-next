@@ -236,6 +236,9 @@ export function openCompanionSqliteStore(filename: string) {
     ownerRows:
       db.prepare(`SELECT kind, parent, key, payload FROM owner_rows WHERE owner_key = ?
       ORDER BY kind, parent, position, key`),
+    ownerActors:
+      db.prepare(`SELECT kind, parent, key, payload FROM owner_rows WHERE owner_key = ? AND kind = 'actors'
+      ORDER BY position, key`),
     upsertOwnerRow:
       db.prepare(`INSERT INTO owner_rows (owner_key, kind, parent, key, position, lookup, number, payload)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (owner_key, kind, parent, key) DO UPDATE SET
@@ -283,6 +286,22 @@ export function openCompanionSqliteStore(filename: string) {
     execution:
       db.prepare(`SELECT payload FROM room_rows WHERE owner_key = ? AND room_id = ?
       AND kind = 'executions' AND parent = '' AND key = ?`),
+    heartbeatRows: db.prepare(`WITH target(owner_key, room_id, source_id, plan_id) AS (VALUES (?, ?, ?, ?))
+      SELECT kind, parent, key, position, payload FROM room_rows JOIN target USING (owner_key, room_id)
+        WHERE kind = 'members' AND parent = ''
+      UNION ALL SELECT kind, parent, key, position, payload FROM room_rows JOIN target USING (owner_key, room_id)
+        WHERE kind = 'messages' AND parent = '' AND key = target.source_id
+      UNION ALL SELECT kind, parent, key, position, payload FROM room_rows JOIN target USING (owner_key, room_id)
+        WHERE kind = 'plans' AND parent = '' AND key = target.plan_id
+      UNION ALL SELECT kind, parent, key, position, payload FROM room_rows JOIN target USING (owner_key, room_id)
+        WHERE kind = 'planSteps' AND parent = target.plan_id
+      ORDER BY kind, parent, position, key`),
+    referencedMedia: db.prepare(`SELECT DISTINCT json_extract(block.value, '$.mediaId') AS value
+      FROM room_rows JOIN json_each(room_rows.payload, '$.content') AS block
+      WHERE kind = 'messages' AND json_type(block.value, '$.mediaId') = 'text'`),
+    referencedAvatars: db.prepare(`SELECT json_extract(payload, '$.fields.human.avatar') AS value FROM owners
+      UNION SELECT json_extract(payload, '$.avatar') AS value FROM owner_rows WHERE kind = 'actors'
+      UNION SELECT json_extract(payload, '$.groupAvatar') AS value FROM room_rows WHERE kind = 'members'`),
     updateExecution:
       db.prepare(`UPDATE room_rows SET lookup = ?, number = ?, payload = ?
       WHERE owner_key = ? AND room_id = ? AND kind = 'executions' AND parent = '' AND key = ?`),
@@ -383,6 +402,35 @@ export function openCompanionSqliteStore(filename: string) {
       const row = sql.execution.get(ownerKey, roomId, id);
       return row ? decode<Execution>(row.payload) : undefined;
     },
+    readHeartbeatOwner(ownerKey: string, roomId: string, executionId: string): Owner | undefined {
+      assertOpen();
+      const owner = sql.owner.get(ownerKey);
+      if (!owner) return undefined;
+      const rooms: Room[] = [];
+      const storedRoom = sql.room.get(ownerKey, roomId);
+      if (storedRoom) {
+        const execution = reader.readExecution(ownerKey, roomId, executionId);
+        const rows = sql.heartbeatRows.all(ownerKey, roomId,
+          execution?.source_message_id ?? null, execution?.plan_id ?? null);
+        requireValue(typeof storedRoom.payload === "string", 500, "INVALID_STORE");
+        const room = decodeRoom(storedRoom.payload, rows as unknown as Parameters<typeof decodeRoom>[1]);
+        if (execution) room.executions.push(execution);
+        rooms.push(room);
+      }
+      requireValue(typeof owner.payload === "string", 500, "INVALID_STORE");
+      return decodeOwner(owner.payload,
+        sql.ownerActors.all(ownerKey) as unknown as Parameters<typeof decodeOwner>[1], rooms);
+    },
+    referencedMedia() {
+      assertOpen();
+      return new Set(sql.referencedMedia.all().flatMap(({ value }) =>
+        typeof value === "string" && value ? [value] : []));
+    },
+    referencedAvatars() {
+      assertOpen();
+      return new Set(sql.referencedAvatars.all().flatMap(({ value }) =>
+        typeof value === "string" && value ? [value] : []));
+    },
   };
 
   function assertStoreSize() {
@@ -416,7 +464,7 @@ export function openCompanionSqliteStore(filename: string) {
     if (isDeepStrictEqual(previous, owner)) return;
     const bytes = Buffer.byteLength(JSON.stringify(owner));
     if (!importing)
-      requireValue(bytes <= MAX_OWNER_BYTES, 507, "STORAGE_LIMIT");
+      requireValue(bytes <= MAX_OWNER_BYTES, 507, "OWNER_STORAGE_LIMIT");
     const header = JSON.stringify(ownerHeader(owner));
     if (previous) {
       const result = sql.updateOwner.run(
@@ -487,7 +535,7 @@ export function openCompanionSqliteStore(filename: string) {
       owner.bytes +
       Buffer.byteLength(payload) -
       Buffer.byteLength(current.payload);
-    requireValue(bytes <= MAX_OWNER_BYTES, 507, "STORAGE_LIMIT");
+    requireValue(bytes <= MAX_OWNER_BYTES, 507, "OWNER_STORAGE_LIMIT");
     sql.updateExecution.run(
       row.lookup,
       row.number,

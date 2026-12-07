@@ -3,6 +3,7 @@ import type { CloudPrincipal } from "../cloud-contract.ts";
 import type { Actor, GroupRoom, Invitation, Owner, State } from "./state.ts";
 import { groupMember } from "./groups.ts";
 import { memberIdentity, ownerKey } from "./sharedGroups.ts";
+import type { ModelRoomRef } from "./modelStorage.ts";
 import { hash, requireValue, text } from "./store.ts";
 import {
   accountGeneration,
@@ -97,10 +98,16 @@ export function verifyInvitationAccount(
   );
   accountGeneration(proof, account, invite.issuerAuthorization.generation);
 }
-export function findInvitation(s: State, p: CloudPrincipal, token: unknown) {
+export function findInvitation(
+  s: State, p: CloudPrincipal, token: unknown,
+  roomRefs?: (digest: string) => readonly ModelRoomRef[],
+) {
   const digest = tokenHash(token);
-  for (const o of Object.values(s.owners))
-    for (const r of o.rooms) {
+  const candidates = roomRefs ? roomRefs(digest).map(ref => {
+    const o = s.owners[ref.ownerKey]!;
+    return { o, r: o.rooms.find(room => room.id === ref.roomId)! };
+  }) : Object.values(s.owners).flatMap(o => o.rooms.map(r => ({ o, r })));
+  for (const { o, r } of candidates) {
       if (r.kind !== "group" || r.region !== p.region) continue;
       const invite = r.invitations?.find((i) => i.tokenHash === digest);
       if (invite) {
@@ -111,7 +118,7 @@ export function findInvitation(s: State, p: CloudPrincipal, token: unknown) {
         );
         return { o, r, invite };
       }
-    }
+  }
   requireValue(false, 404, "INVITATION_NOT_FOUND");
 }
 export function availableInvitation(

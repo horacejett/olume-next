@@ -52,23 +52,35 @@ export const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
 
 /** 单实例锁不自动抢占；崩溃后由运维确认进程退出，再移除锁，避免双写。 */
-export function openStore<T>(
-  directory: string,
-  initial: () => T,
-  validate: (state: unknown) => void = () => {},
-) {
+export function acquireStateWriter(directory: string) {
   requireValue(path.isAbsolute(directory), 500, "ABSOLUTE_DATA_DIR_REQUIRED");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const lock = path.join(directory, ".writer.lock");
   const fd = openSync(lock, "wx", 0o600);
-  const filename = path.join(directory, "state.json");
-  let state: T;
   try {
     try {
       writeFileSync(fd, `${process.pid}\n`);
     } finally {
       closeSync(fd);
     }
+  } catch (error) {
+    unlinkSync(lock);
+    throw error;
+  }
+  return () => unlinkSync(lock);
+}
+
+export function openStore<T>(
+  directory: string,
+  initial: () => T,
+  validate: (state: unknown) => void = () => {},
+  validateEngine: () => void = () => {},
+) {
+  const release = acquireStateWriter(directory);
+  const filename = path.join(directory, "state.json");
+  let state: T;
+  try {
+    validateEngine();
     try {
       requireValue(
         statSync(filename).size <= 64 * 1024 * 1024,
@@ -82,7 +94,7 @@ export function openStore<T>(
     }
     validate(state);
   } catch (error) {
-    unlinkSync(lock);
+    release();
     throw error;
   }
   let closed = false;
@@ -131,7 +143,7 @@ export function openStore<T>(
     close() {
       if (!closed) {
         closed = true;
-        unlinkSync(lock);
+        release();
       }
     },
   };
