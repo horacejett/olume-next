@@ -9545,7 +9545,16 @@ describe('定时重发的单趟预算(TRANSPORT_RETRY_PASS_BUDGET)', () => {
     }, { pingIntervalMs: 600_000, transportRetryIntervalMs: 2_000 });
   });
 
-  it('retries an eligible small request while a large head frame is cooling down', async () => {
+  // 测试价值
+  // - 生产入口与可观察结果：DeviceLinkClient.sendInvokeResult + retryPending（有序 relay 管道）。
+  //   队头大消息处于按字节 pacing 的合法等待期内时，排在其后的同 relay 路径小消息不得提前进入
+  //   attempt 1 -> 2 抢跑重传；队头冷却到期后正常恢复重传，队头提前被 ACK 后尾帧立即成为新队头重试。
+  // - Bug／规则依据：航班弱网实测 47.1% 重传风暴（1,011/2,145 attempt > 1），根因是有序 relay 上
+  //   队头大包冷却期仍放行后续小帧抢跑重传，加剧 TCP 队头阻塞与 16 槽窗口堵塞。
+  // - 现有覆盖缺口：原用例反向断言了「队头冷却 2s 时尾帧提前重传」，未覆盖有序 relay 抑制与到期/ACK 解禁。
+  // - 最小失败输入：200 KiB relay 队头 + 2 条小消息在 t=2s..25.999s 期间的定时重传。
+  // - tier：unit（假时钟，<20ms）。
+  it('suppresses premature tail retransmits on an ordered relay while a large head is cooling down, then resumes when head expires or ACKs', async () => {
     await withFakeTimers(async (h, advance) => {
       h.client.sendInvokeResult('dev-b', 'slow-page', { ok: true, result: 'x'.repeat(200 * 1024) });
       h.client.sendInvokeResult('dev-b', 'small-request', { ok: true, result: 'ok' });
@@ -9553,12 +9562,115 @@ describe('定时重发的单趟预算(TRANSPORT_RETRY_PASS_BUDGET)', () => {
       const seqs = [...sendsBySeq(ws).keys()].sort((a, b) => a - b);
       expect(seqs).toHaveLength(2);
 
-      // The large head waits for its byte-based interval (~26s), but the
-      // small tail is eligible on the first retry tick and must not be starved.
+      // While the large relay head is inside its byte-paced cooldown (~26s),
+      // the small tail already queued behind it on the same ordered TCP/WS pipe
+      // must NOT jump ahead into attempt 2.
       await advance(2_000);
-      expect(retriedSeqs(sendsBySeq(ws))).toEqual([seqs[1]]);
+      expect(retriedSeqs(sendsBySeq(ws))).toEqual([]);
+      await advance(23_999);
+      expect(retriedSeqs(sendsBySeq(ws))).toEqual([]);
+
+      // A newly admitted small frame still sends its initial attempt (0 -> 1),
+      // while remaining suppressed from jumping to attempt 2 before head is due.
+      h.client.sendInvokeResult('dev-b', 'small-new', { ok: true, result: 'new' });
+      const allSeqs = [...sendsBySeq(ws).keys()].sort((a, b) => a - b);
+      expect(allSeqs).toHaveLength(3);
+      expect(sendsBySeq(ws).get(allSeqs[2])).toBe(1);
+
+      // Once the large head itself reaches its byte-paced cooldown (26s), normal
+      // bounded retry proceeds without deadlock.
+      await advance(1);
+      expect(retriedSeqs(sendsBySeq(ws))).toEqual([seqs[0], seqs[1]]);
     }, { pingIntervalMs: 600_000, transportRetryIntervalMs: 2_000 });
   }, 10_000);
+
+  // 测试价值
+  // - 生产入口与可观察结果：DeviceLinkClient.handleTransportAck + updateDeliveryEstimate + retryPending。
+  //   慢链路首个 200 KiB 大回包在 26s 触发 attempt 2 后于 35s 收到 ACK，仍能保守学习到真实慢带宽，
+  //   使下一条 200 KiB 大回包获得 >35s 的交付冷却，在首轮（attempt 1）完成零重传交付。
+  // - Bug／规则依据：航班 16–38 KB/s 慢网下首个大包重传后估速器永不更新，导致后续大包持续重复重传。
+  // - 现有覆盖缺口：此前 client.test.ts 仅测试 attempts === 1 的大包估速学习，未覆盖 attempts > 1 场景。
+  // - 最小失败输入：首条 200 KiB 在 35s 确认（触发 attempt 2），紧接发送第二条 200 KiB 验证 35s 内不重传。
+  // - tier：unit（假时钟，<30ms）。
+  it('learns slow delivery bandwidth even after a large response needed a retransmit so the next large response avoids duplicating', async () => {
+    await withFakeTimers(async (h, advance) => {
+      const ws = h.current();
+      h.client.sendInvokeResult('dev-b', 'slow-1', { ok: true, result: 'x'.repeat(200 * 1024) });
+      const first = ws.sent.find((env) => env.id === 'slow-1')!;
+      const firstMeta = parseTransportPayload(first.payload)!.meta;
+
+      // Default size-only pacing retries at 26s; slow ~5.8 KiB/s flight link delivers ACK at 35s.
+      await advance(26_000);
+      expect(sendsBySeq(ws).get(firstMeta.seq)).toBe(2);
+      await advance(9_000);
+      ws.push({
+        v: PROTOCOL_VERSION,
+        kind: 'push',
+        src: 'dev-b',
+        payload: {
+          channel: DEVICE_LINK_TRANSPORT_ACK_CHANNEL,
+          payload: { streamId: firstMeta.streamId, ackSeq: firstMeta.seq },
+        },
+      });
+      expect(h.client.getReliableSendQueueDepth('dev-b')).toBe(0);
+
+      // Next 200 KiB response must use the conservatively learned ~5.8 KiB/s rate (~52s cooldown)
+      // instead of falling back to 26s default pacing and duplicating again.
+      h.client.sendInvokeResult('dev-b', 'slow-2', { ok: true, result: 'y'.repeat(200 * 1024) });
+      const second = ws.sent.find((env) => env.id === 'slow-2')!;
+      const secondMeta = parseTransportPayload(second.payload)!.meta;
+      await advance(36_000);
+      expect(sendsBySeq(ws).get(secondMeta.seq)).toBe(1);
+      ws.push({
+        v: PROTOCOL_VERSION,
+        kind: 'push',
+        src: 'dev-b',
+        payload: {
+          channel: DEVICE_LINK_TRANSPORT_ACK_CHANNEL,
+          payload: { streamId: secondMeta.streamId, ackSeq: secondMeta.seq },
+        },
+      });
+      expect(h.client.getReliableSendQueueDepth('dev-b')).toBe(0);
+    }, { pingIntervalMs: 600_000, transportRetryIntervalMs: 2_000 });
+  });
+
+  // 测试价值
+  // - 生产入口与可观察结果：DeviceLinkClient.attachDirectPath + sendInvokeResult + retryPending。
+  //   队头在 relay 上处于大包冷却期时，经直连发出的后续帧不属于同一有序 relay 管道，仍按直连快超时
+  //   检测并及时撤下失效直连（detachDirectPath），不因有序 relay 队头保护而死锁。
+  // - Bug／规则依据：PR-6 有序 relay 队头保护边界（直连/乱序路径不受抑制）。
+  // - 现有覆盖缺口：此前无用例验证「relay 大队头冷却 + 后续直连帧」组合路径的直连超时切换。
+  // - 最小失败输入：200 KiB relay 队头先发出，挂载直连后发小帧，推进 2s 确认直连按 ack-timeout 撤下。
+  // - tier：unit（假时钟，<20ms）。
+  it('does not suppress direct-path ack-timeout fallback behind a cooling large relay head', async () => {
+    await withFakeTimers(async (h, advance) => {
+      const ws = h.current();
+      h.client.sendInvokeResult('dev-b', 'relay-head', { ok: true, result: 'x'.repeat(200 * 1024) });
+      const headSeq = parseTransportPayload(ws.sent.find((env) => env.id === 'relay-head')!.payload)!.meta.seq;
+
+      const peer = h.client['peerTransport'].get('dev-b')!;
+      const directSent: string[] = [];
+      const directClosed = vi.fn();
+      h.client.attachDirectPath('dev-b', {
+        send: (data: string) => { directSent.push(data); },
+        close: directClosed,
+      });
+      h.client.sendInvokeResult('dev-b', 'direct-tail', { ok: true, result: 'small' });
+      expect(h.client.getPeerPath('dev-b')).toBe('direct');
+      expect(directSent.map((text) => JSON.parse(text).id)).toEqual(['direct-tail']);
+      expect([...peer.pending.values()].map(({ envelope, sent, path }) => [envelope.id, sent, path])).toEqual([
+        ['relay-head', true, 'relay'],
+        ['direct-tail', true, 'direct'],
+      ]);
+
+      // Direct path must still detach promptly at transportRetryIntervalMs (2s) without
+      // waiting for the 26s relay byte-paced cooldown.
+      await advance(2_000);
+      expect(h.client.getPeerPath('dev-b')).toBe('relay');
+      expect(directClosed).toHaveBeenCalled();
+      expect(sendsBySeq(ws).get(headSeq)).toBe(1);
+    }, { pingIntervalMs: 600_000, transportRetryIntervalMs: 2_000 });
+  });
 
   it('a small tail cannot reset a slow large head after 35s without ACK or disturb another peer', async () => {
     await withFakeTimers(async (h, advance) => {
@@ -9651,13 +9763,26 @@ describe('定时重发的单趟预算(TRANSPORT_RETRY_PASS_BUDGET)', () => {
       h.client.sendInvokeResult('dev-b', 'small-request', { ok: true, result: 'ok' });
       const ws = h.current();
       const seqs = [...sendsBySeq(ws).keys()].sort((a, b) => a - b);
+      // While the large relay head is cooling down (<26s), the small tail stays at attempt 1.
       await advance(25_999);
       expect(resets).not.toHaveBeenCalled();
       expect(sendsBySeq(ws).get(seqs[0])).toBe(1);
-      expect(sendsBySeq(ws).get(seqs[1])).toBe(transportMaxRetryAttempts);
-      await advance(30_001);
-      expect(resets).toHaveBeenCalledTimes(1);
-      expect(resets.mock.calls[0][0]).toMatchObject({ deviceId: 'dev-b', seq: seqs[0] });
+      expect(sendsBySeq(ws).get(seqs[1])).toBe(1);
+      // Once head reaches its 26s cooldown, retry limit 1 resets head immediately while
+      // retry limit 2 allows one bounded attempt before exhausting at 52s.
+      await advance(1);
+      if (transportMaxRetryAttempts === 1) {
+        expect(resets).toHaveBeenCalledTimes(1);
+        expect(resets.mock.calls[0][0]).toMatchObject({ deviceId: 'dev-b', seq: seqs[0] });
+        expect(sendsBySeq(ws).get(seqs[1])).toBe(1);
+      } else {
+        expect(resets).not.toHaveBeenCalled();
+        expect(sendsBySeq(ws).get(seqs[0])).toBe(2);
+        expect(sendsBySeq(ws).get(seqs[1])).toBe(2);
+        await advance(30_000);
+        expect(resets).toHaveBeenCalledTimes(1);
+        expect(resets.mock.calls[0][0]).toMatchObject({ deviceId: 'dev-b', seq: seqs[0] });
+      }
       expect(ws.closed).toBeNull();
     }, { pingIntervalMs: 600_000, transportRetryIntervalMs: 2_000, transportMaxRetryAttempts });
   });
@@ -9781,8 +9906,9 @@ describe('定时重发的单趟预算(TRANSPORT_RETRY_PASS_BUDGET)', () => {
       const ws = h.current();
       const seqs = [...sendsBySeq(ws).keys()].sort((a, b) => a - b);
       await advance(5_000);
-      // 队头仍受分片预算约束；小消息不会因队头冷却而饥饿。
-      expect(retriedSeqs(sendsBySeq(ws))).toEqual(seqs);
+      // 队头冷却期间后续同 relay 帧不再抢跑重传；5s 到期时队头自身已超预算(4 > 2)，
+      // 本趟只发它一条，后面的一条都不带。
+      expect(retriedSeqs(sendsBySeq(ws))).toEqual([seqs[0]]);
     }, {
       pingIntervalMs: 600_000,
       transportRetryIntervalMs: 200,
