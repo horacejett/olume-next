@@ -8,7 +8,9 @@
 
 **2026-12-07 深圳登录服务自动恢复已启用**。独立 systemd 计时器已在 0.1.46 输出 `armed/POLICY_HEALTHY`，账户、模型和 H5 的 PID 保持。隔离 Ubuntu 已验证强杀后归档遗留锁和审核 socket、持续卡死恢复、人工停机和运维锁保护、同版数据和回退。0.1.49 候选补模块故障隔离、账户定点鉴权和本地运行诊断，1,519 项测试及 36 类跨版演练通过。首次 BOT 切换的登录连续性、SQLite 正式编排和切换后的新版本恢复门禁继续跟进。 [验收、暂停和后续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-self-recovery-2026-12-07.md)
 
-**恢复补验**。源码合成模拟确认，卡死恢复已停止服务，但首次启动失败并留下 `inactive/dead` 时，现有计时器会跳过后续启动。下一批补齐恢复中断后的有限续跑，并验证保持人工停机、维护和写锁保护。站外探测、恢复失败告警和异机冷恢复证据均待补。 [模拟证据与接续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-self-recovery-2026-12-07.md#遗留的自动恢复分支)
+**2026-12-07 17:27 深圳已补齐有限自动续跑**。隔离 Ubuntu 验证恢复器停止服务后注入首次启动失败，定时器随后继续恢复。现网替换恢复组件和固定助手，账户仍为 0.1.46，部署期间账户、模型和 H5 进程持续运行。人工接管会取消续跑。公网拨测连续 18 轮五项通过，常驻运行、通知与异机冷恢复继续跟进。 [实际发布与回退](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-self-recovery-2026-12-07.md#1727-深圳恢复续跑补丁上线)
+
+**BOT 首切和授权优化**。0.1.49 已按房间和相关参与者收窄授权查询。真实 Ubuntu 复验确认，未兑换 PKCE 授权码在同版重启后返回 401，持久续期走通。临时转发候选的正反两次合成首切共 48 个续期形态 POST 各收到一次。已鉴权 WebSocket 会占住旧 Nginx worker，正式发布仍需解决进行中登录和设备连接的交接。 [验证和下一动作](https://github.com/horacejett/olume-next/blob/adeab12224ef6f5264e07fe953b21d0d21945024/docs/bot-cutover-continuity-2026-12-07.md)
 
 **2026-12-07 BOT 隔离与行级存储**。隔离 Ubuntu 全链复验中，独立 BOT 崩溃后 5.4 秒恢复，登录进程保持，回退保留切换后消息。首次切换实测仍有短暂 502，深圳保持 0.1.46。0.1.48 `918b500012` 将 BOT 会话和附件索引迁移到 SQLite，24 次合成续租的堆峰约从 193 MiB 降至 9 MiB；同版 typecheck、1,505 项测试及 Ubuntu 最新消息、附件回退均通过。生产首切要满足现有用户连续性，后续 SQLite 切换只需停 BOT。 [验证、发布门禁与接续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/bot-worker-isolation-2026-12-07.md)
 
