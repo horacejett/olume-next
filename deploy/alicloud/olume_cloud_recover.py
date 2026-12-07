@@ -27,6 +27,7 @@ MANIFEST_SHA = '6ca48037cdc3f74e68c8d6d8815c8807d096854e1292db4b9e6021f42bdc6c66
 ROOT = Path('/opt/olume-cloud')
 DATA = Path('/var/lib/olume-cloud/data')
 LOCK = Path('/run/olume-admin.lock')
+ARMED = Path('/etc/olume-cloud-recovery/armed')
 MAINTENANCE = Path('/run/olume-cloud-recovery/maintenance')
 PROC = Path('/proc')
 SYSTEMCTL = '/usr/bin/systemctl'
@@ -174,6 +175,16 @@ def permit_maintenance():
     raise RecoveryError('MAINTENANCE', skipped=True)
 
 
+def require_authorized():
+    try:
+        trusted_directory(ARMED.parent)
+        marker = read_regular(ARMED, (0,), 64, private=True)
+    except (OSError, RecoveryError):
+        raise RecoveryError('RECOVERY_NOT_ARMED', skipped=True) from None
+    require(marker == b'armed-v1\n', 'RECOVERY_NOT_ARMED', skipped=True)
+    permit_maintenance()
+
+
 def no_job(state):
     return state['ControlPID'] == '0' and state['Job'] in ('', '0')
 
@@ -312,7 +323,7 @@ def archive_artifacts(artifacts, user, pid, stopped, moved):
         archive_info = os.fstat(destination)
         require(archive_info.st_uid == 0 and stat.S_IMODE(archive_info.st_mode) == 0o700, 'ARCHIVE_UNTRUSTED')
         for artifact in artifacts:
-            permit_maintenance()
+            require_authorized()
             same_stopped_invocation(quiesced(pid), stopped)
             original = DATA / artifact.relative
             account_directory(original.parent, user, archive_info.st_dev)
@@ -372,7 +383,7 @@ def recover(state):
         require_runtime()
         validate_observation(state)
         with lifecycle_lock():
-            permit_maintenance()
+            require_authorized()
             current = inspect_unit()
             match_observation(current, state)
             approved_unit(current)
@@ -380,13 +391,13 @@ def recover(state):
             user = pwd.getpwnam('olume')
             require(user.pw_uid > 0 and user.pw_gid > 0, 'UNIT_NOT_APPROVED')
             pid = state['pid']
-            permit_maintenance()
+            require_authorized()
             current = inspect_unit()
             match_observation(current, state)
             if state['mode'] == 'hung':
                 verify_hung_process(pid, user, current)
                 require(local_health() == 'timeout', 'HANG_NOT_CONFIRMED', skipped=True)
-                permit_maintenance()
+                require_authorized()
                 current = inspect_unit()
                 match_observation(current, state)
                 verify_hung_process(pid, user, current)
@@ -400,12 +411,12 @@ def recover(state):
             files = inspect_artifacts(user, pid)
             archive_artifacts(files, user, pid, stopped, moved)
             phase = 'PRESTART_CHECK_FAILED'
-            permit_maintenance()
+            require_authorized()
             current = quiesced(pid)
             same_stopped_invocation(current, stopped)
             approved_unit(current)
             verify_release()
-            permit_maintenance()
+            require_authorized()
             same_stopped_invocation(quiesced(pid), stopped)
             phase = 'START_FAILED'
             run([SYSTEMCTL, 'start', '--job-mode=fail', UNIT], timeout=15, code='START_FAILED')

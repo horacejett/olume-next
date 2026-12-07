@@ -42,6 +42,8 @@ class RecoveryOrderTest(unittest.TestCase):
         self.health = stack.enter_context(patch.object(runner, 'local_health'))
         self.hung_identity = stack.enter_context(patch.object(runner, 'verify_hung_process'))
         self.maintenance = stack.enter_context(patch.object(runner, 'permit_maintenance'))
+        self.armed = stack.enter_context(patch.object(runner, 'read_regular', return_value=b'armed-v1\n'))
+        stack.enter_context(patch.object(runner, 'trusted_directory'))
         self.wait = stack.enter_context(patch.object(runner, 'wait_for_service'))
         self.artifacts = stack.enter_context(patch.object(runner, 'inspect_artifacts', return_value=[]))
         self.archive = stack.enter_context(patch.object(runner, 'archive_artifacts'))
@@ -82,6 +84,15 @@ class RecoveryOrderTest(unittest.TestCase):
         self.assertEqual(runner.recover(DEFAULT_FAILED)['code'], 'MAINTENANCE')
         self.run.assert_not_called()
         self.inspect.assert_not_called()
+
+    def test_runner_refuses_disarming_after_policy_check_and_before_final_start(self):
+        self.armed.side_effect = FileNotFoundError()
+        self.assertEqual(runner.recover(DEFAULT_FAILED),
+                         {'status':'skipped','code':'RECOVERY_NOT_ARMED','archived':0})
+        self.inspect.assert_not_called()
+        self.armed.side_effect = [b'armed-v1\n', b'armed-v1\n', b'armed-v1\n', b'changed']
+        self.assertEqual(runner.recover(DEFAULT_FAILED)['code'], 'RECOVERY_NOT_ARMED')
+        self.run.assert_not_called()
 
     def test_pid_reuse_is_not_confused_with_a_dead_writer(self):
         self.pid.return_value = True
@@ -220,7 +231,7 @@ class FixedPathTest(unittest.TestCase):
         moved = []
         with patch.object(runner.tempfile, 'mkdtemp', return_value=str(archive)), \
                 patch.object(runner.os, 'fstat', side_effect=fake_root_archive), \
-                patch.object(runner, 'permit_maintenance'), patch.object(runner, 'quiesced', return_value=failed()):
+                patch.object(runner, 'require_authorized'), patch.object(runner, 'quiesced', return_value=failed()):
             with self.assertRaisesRegex(runner.RecoveryError, 'ARTIFACT_CHANGED'):
                 runner.archive_artifacts(artifacts, self.user, PID, failed(), moved)
         self.assertEqual(moved, ['service.lock'])
