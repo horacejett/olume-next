@@ -1,0 +1,18 @@
+[Unit]
+Description=OLUME temporary account socket identity broker
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I -B /usr/local/libexec/bot-cutover-peer.py
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+InaccessiblePaths=-/etc/olume-cloud -/var/lib/olume-cloud -/etc/olume-bot -/var/lib/olume-bot
+ReadWritePaths=/run/olume-bot-cutover
+RestrictAddressFamilies=AF_UNIX AF_INET
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE CAP_CHOWN CAP_FOWNER
+MemoryMax=64M
+TasksMax=8
+LimitNOFILE=128
+LimitCORE=0

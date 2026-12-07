@@ -1,0 +1,21 @@
+[Unit]
+Description=OLUME temporary account request gate
+After=olume-bot-cutover-peer.service
+Requires=olume-bot-cutover-peer.service
+
+[Service]
+Type=simple
+User=olume-cutover
+Group=olume-cutover
+ExecStart=/usr/bin/python3 -I -B /usr/local/libexec/bot-cutover-gate.py
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectProc=invisible
+InaccessiblePaths=-/etc/olume-cloud -/var/lib/olume-cloud -/etc/olume-bot -/var/lib/olume-bot
+RestrictAddressFamilies=AF_UNIX AF_INET
+MemoryMax=64M
+TasksMax=8
+LimitNOFILE=256
+LimitCORE=0
