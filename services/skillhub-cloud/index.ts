@@ -96,6 +96,10 @@ function listQuery(url: URL) {
   };
 }
 
+export function isSkillHubHttpPath(pathname: string): boolean {
+  return pathname.startsWith("/api/skills-hub/");
+}
+
 /** 单端口宿主的可组合路由；所有上传/对象仍在专用前缀且绝不执行包代码。 */
 export function createSkillHub(options: SkillHubOptions) {
   const now = options.now ?? Date.now;
@@ -455,7 +459,7 @@ export function createSkillHub(options: SkillHubOptions) {
     response: ServerResponse,
   ): Promise<boolean> {
     const url = new URL(request.url ?? "/", options.publicBaseUrl);
-    if (!url.pathname.startsWith("/api/skills-hub/")) return false;
+    if (!isSkillHubHttpPath(url.pathname)) return false;
     request.setTimeout(30_000, () => request.destroy());
     activeRequests.add(request);
     const operation = route(request, response, url);

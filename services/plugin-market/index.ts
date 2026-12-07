@@ -85,6 +85,12 @@ function paginate<T>(
       : null;
   return { page, nextCursor };
 }
+export function isPluginMarketHttpPath(pathname: string): boolean {
+  return /^\/api\/(plugin-contributions|plugins)(\/|$)/.test(pathname) ||
+    pathname === "/api/plugin-objects" || pathname === "/api/plugin-uploads" ||
+    pathname === "/dev-local/object" || pathname === "/dev-local/member-upload";
+}
+
 export function createPluginMarket(options: PluginMarketOptions) {
   const model = createMarketModel(options);
   let closing: Promise<void> | undefined;
@@ -560,13 +566,7 @@ export function createPluginMarket(options: PluginMarketOptions) {
       response: ServerResponse,
     ): Promise<boolean> {
       const url = new URL(request.url ?? "/", "http://localhost");
-      if (
-        !/^\/api\/(plugin-contributions|plugins)(\/|$)/.test(url.pathname) &&
-        url.pathname !== "/api/plugin-objects" &&
-        url.pathname !== "/api/plugin-uploads" &&
-        url.pathname !== "/dev-local/object" &&
-        url.pathname !== "/dev-local/member-upload"
-      )
+      if (!isPluginMarketHttpPath(url.pathname))
         return Promise.resolve(false);
       return model.track(route(request, response, url).then(() => true));
     },

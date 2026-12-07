@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
-import { mkdtemp, rm, mkdir, writeFile, access, rename, realpath } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, writeFile, readFile, access, rename, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket, { WebSocketServer } from 'ws';
@@ -19,6 +19,7 @@ import { createBotAuthClient } from './bot-auth-bridge.ts';
 import { botOwnerKey } from './bot-owner-key.ts';
 import { createBotWorker, createScopedBotWorkerAuthorization } from './bot-worker.ts';
 import { migrateBotStorage } from './companion-cloud/storage-migration.ts';
+import { KEYRING_MARKER, KEYRING_FILE } from './device-link/identity-keys/persistence.ts';
 import { syntheticSpeechConfiguration } from './speech-configuration.fixture.ts';
 import { sessionBody as voiceBody, refineBody } from './speech-cloud/fixture.ts';
 
@@ -281,7 +282,17 @@ test('受控 OAuth 文件接真实会员准入，普通登录或内部 sub 不�
   expect(providerCalls).toBe(1);
   await restarted.runtime.close();
   await writeFile(filename, JSON.stringify({ ...config, region: 'global' }), { mode: 0o600 });
-  await expect(createCloudRuntime({ config: initial.config, gateway: initial.gateway, oauthConfigurationFile: filename })).rejects.toThrow('OAUTH_CONFIG_INVALID');
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  cleanup.push(async () => errors.mockRestore());
+  const degraded = await fixture(initial.root, false, undefined, { oauthConfigurationFile: filename });
+  const pair = await assertLoginAndDevice(degraded, 'oauth-config-degraded');
+  expect((await degraded.request(route, '', body)).status).toBe(401);
+  const failure = await degraded.request(route, pair.accessToken, body);
+  expect(failure.status).toBe(503);
+  expect(await failure.json()).toMatchObject({ error: { code: 'BROKER_UNAVAILABLE' } });
+  expect(providerCalls).toBe(1);
+  expect(errors.mock.calls).toEqual([['OLUME OAuth 授权服务启动失败，仅该服务暂停。']]);
+  await degraded.runtime.close();
   await expect(access(path.join(initial.root, 'service.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
   await expect(createCloudRuntime({ config: initial.config, gateway: initial.gateway, oauthConfigurationFile: filename, oauthBroker: {} })).rejects.toThrow('OAUTH_CONFIG_CONFLICT');
 });
@@ -347,7 +358,24 @@ test('托管语音默认关闭，显式配置绑定真实会员；注销终止WS
   expect((await restarted.request(`/api/voice/sessions/${session.sessionId}/refine?provider=auto`, fresh.accessToken, refineBody)).status).toBe(404);
   await restarted.runtime.close();
   await writeFile(filename, JSON.stringify({ ...configuration, region: 'global' }));
-  await expect(createCloudRuntime({ config: initial.config, gateway: initial.gateway, speechConfigurationFile: filename })).rejects.toThrow('SPEECH_CONFIG_INVALID');
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  cleanup.push(async () => errors.mockRestore());
+  const degraded = await fixture(initial.root, false, undefined, { speechConfigurationFile: filename });
+  const pair = await assertLoginAndDevice(degraded, 'speech-config-degraded');
+  const failure = await degraded.request('/api/voice/sessions', pair.accessToken, voiceBody);
+  expect(failure.status).toBe(503);
+  expect(await failure.json()).toMatchObject({ error: { code: 'SERVICE_UNAVAILABLE' } });
+  const denied = new WebSocket(degraded.base.replace('http:', 'ws:') +
+    `/api/voice/sessions/${randomUUID()}/asr`, { headers: { Authorization: 'Bearer synthetic-ticket' } });
+  denied.on('error', () => {});
+  const [, reply] = await once(denied, 'unexpected-response');
+  expect(reply.statusCode).toBe(503);
+  reply.resume();
+  denied.terminate();
+  expect(socketCalls).toBe(1);
+  expect(refineCalls).toBe(1);
+  expect(errors.mock.calls).toEqual([['OLUME 托管语音启动失败，仅该服务暂停。']]);
+  await degraded.runtime.close();
   await expect(access(path.join(initial.root, 'service.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
 }, 15000);
 
@@ -455,6 +483,63 @@ test('统一市场入口使用真实会员身份并跟随会话撤销，关闭�
   await f.runtime.close();
   for (const file of ['service.lock', 'plugin-market/.writer.lock', 'plugin-market/review.sock'])
     await expect(access(path.join(f.root, file))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+test.each([
+  { directory: 'plugin-market', label: '插件市场', endpoint: '/api/plugin-contributions/preflight?ghostId=runtime-plugin&version=1.0.0',
+    otherEndpoint: '/api/skills-hub/users/published', error: 'STORAGE_UNAVAILABLE' },
+  { directory: 'skillhub', label: '技能市场', endpoint: '/api/skills-hub/users/published',
+    otherEndpoint: '/api/plugin-contributions/preflight?ghostId=runtime-plugin&version=1.0.0', error: 'SERVICE_UNAVAILABLE' },
+])('$label 快照与审核入口各自失败时，登录、设备及另一市场可用', async (market) => {
+  const temporary = process.platform === 'win32' ? os.tmpdir() : '/tmp';
+  const root = await mkdtemp(path.join(temporary, 'olume-cloud-market-fault-'));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const directory = path.join(root, market.directory);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  cleanup.push(async () => errors.mockRestore());
+  for (const name of ['state.json', 'review.sock']) {
+    const damaged = path.join(directory, name);
+    const contents = 'SYNTHETIC_CORRUPTION_MARKER';
+    await writeFile(damaged, contents, { mode: 0o600 });
+    const service = await fixture(root, false, undefined, { pluginMarket: true, skillHub: true });
+    const pair = await assertLoginAndDevice(service, 'market-fault-' + name);
+    const response = await service.request(market.endpoint, pair.accessToken);
+    expect(response.status).toBe(503);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(await response.json()).toMatchObject({ error: { code: market.error } });
+    expect((await service.request(market.otherEndpoint, pair.accessToken)).status).toBe(200);
+    expect(await readFile(damaged, 'utf8')).toBe(contents);
+    await expect(access(path.join(directory, '.writer.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await service.runtime.close();
+    await rm(damaged);
+  }
+  expect(errors.mock.calls).toEqual(Array.from({ length: 2 }, () => [`OLUME ${market.label}启动失败，仅该服务暂停。`]));
+  const restored = await fixture(root, false, undefined, { pluginMarket: true, skillHub: true });
+  const pair = await assertLoginAndDevice(restored, 'market-restored');
+  const response = await restored.request(market.endpoint, pair.accessToken);
+  expect(response.status, JSON.stringify({ body: await response.text(), log: errors.mock.calls })).toBe(200);
+});
+
+test('账户密文、必需名片钥匙仍阻止不完整启动且释放实例锁', async () => {
+  const first = await fixture();
+  await first.login('alice', 'required-startup');
+  await first.runtime.close();
+  const accountFile = path.join(first.root, 'state.enc');
+  const original = await readFile(accountFile);
+  const start = () => createCloudRuntime({ config: first.config, gateway: first.gateway });
+  await writeFile(accountFile, 'SYNTHETIC_CORRUPTION');
+  await expect(start()).rejects.toThrow();
+  await expect(access(path.join(first.root, 'service.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
+  await writeFile(accountFile, original);
+  const marker = path.join(first.root, KEYRING_MARKER);
+  await writeFile(marker, 'SYNTHETIC_REQUIRED_KEYRING', { mode: 0o600 });
+  await expect(start()).rejects.toThrow();
+  await expect(access(path.join(first.root, KEYRING_FILE))).rejects.toMatchObject({ code: 'ENOENT' });
+  await expect(access(path.join(first.root, 'service.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
+  await rm(marker);
+  const restored = await fixture(first.root);
+  await assertLoginAndDevice(restored, 'required-restored');
 });
 
 test('真实账户停用恢复和服务重启后，旧群邀请不复活，新邀请仍可明确接受', async () => {
@@ -688,6 +773,16 @@ async function connect(base: string, token: string) {
   return socket;
 }
 
+async function assertLoginAndDevice(f: Awaited<ReturnType<typeof fixture>>, deviceId: string) {
+  expect((await f.http('/healthz')).status).toBe(200);
+  const pair = await f.login('alice', deviceId);
+  await connect(f.base, pair.accessToken);
+  const listed = await f.request('/api/device-link/devices', pair.accessToken);
+  expect(listed.status).toBe(200);
+  expect((await listed.json()).devices).toContainEqual(expect.objectContaining({ deviceId, online: true }));
+  return pair;
+}
+
 test('同端口登录签发的身份可访问设备和伙伴，退出立即同时撤销并断开中继', async () => {
   const f = await fixture();
   expect((await f.http('/healthz')).status).toBe(200);
@@ -826,6 +921,31 @@ test('伙伴快照损坏导致部分启动失败时释放锁，修复合成快�
   await rm(state);
   const restarted = await fixture(first.root);
   expect((await restarted.http('/healthz')).status).toBe(200);
+});
+
+test('模型授权桥端口不可用时保留登录与续期，模型路由继续拒绝回落', async () => {
+  const occupied = createServer();
+  occupied.listen(0, '127.0.0.1');
+  await once(occupied, 'listening');
+  cleanup.push(() => new Promise<void>(resolve => occupied.close(() => resolve())));
+  const address = occupied.address();
+  if (!address || typeof address === 'string') throw new Error('没有可用的合成占用端口');
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  cleanup.push(async () => errors.mockRestore());
+  const f = await fixture(undefined, false, undefined, {
+    modelBridge: { key: Buffer.alloc(32, 13).toString('base64url'), port: address.port },
+  });
+  expect(f.runtime.modelAuthServer).toBeUndefined();
+  const pair = await assertLoginAndDevice(f, 'model-bridge-fault');
+  expect((await f.request('/api/auth/refresh', '', {
+    refreshToken: pair.refreshToken, deviceId: 'model-bridge-fault',
+  })).status).toBe(200);
+  for (const route of ['/gateway/v1/images/generations', '/api/model-access/models', '/api/olume/balance']) {
+    const response = await f.request(route, pair.accessToken);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: { code: 'MODEL_SERVICE_EXTERNAL' } });
+  }
+  expect(errors.mock.calls).toEqual([['OLUME 模型授权桥启动失败，仅该服务暂停。']]);
 });
 
 test('授权桥独立监听，模型退出后账户登录、刷新与设备目录继续工作', async () => {

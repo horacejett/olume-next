@@ -1,3 +1,4 @@
+import type { ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import type { readConfig } from '../apps/account-service/src/config.ts';
@@ -18,10 +19,10 @@ import { readTurnConfiguration } from './device-link/turn.ts';
 import { readPushConfiguration } from './device-link/apns.ts';
 import { createCompanionCloud } from './companion-cloud/index.ts';
 import { createPublicModelCatalog } from './model-catalog/index.ts';
-import { createPluginMarket } from './plugin-market/index.ts';
+import { createPluginMarket, isPluginMarketHttpPath } from './plugin-market/index.ts';
 import { createOAuthBroker, type OAuthBrokerOptions } from './oauth-broker/index.ts';
 import { readOAuthConfiguration, createConfiguredOAuthBroker } from './oauth-broker/config.ts';
-import { createSkillHub, startSkillHubReviewControl, createSkillHubReviewController } from './skillhub-cloud/index.ts';
+import { createSkillHub, isSkillHubHttpPath, startSkillHubReviewControl, createSkillHubReviewController } from './skillhub-cloud/index.ts';
 import { createSpeechCloud } from './speech-cloud/index.ts';
 import { readSpeechConfiguration, createSpeechAdmission } from './speech-configuration.ts';
 
@@ -29,6 +30,25 @@ const modelReadPaths = new Set([
   '/api/model-access/models', '/api/model-access/invocation-guide', '/api/model-access/invocation-guides',
   '/api/olume/balance', '/api/olume/usage',
 ]);
+
+async function startOptional<T>(name: string, start: () => T | Promise<T>): Promise<T | undefined> {
+  try {
+    return await start();
+  } catch {
+    // 配置和持久层异常可能包含凭据、来源地址或用户数据。
+    console.error(`OLUME ${name}启动失败，仅该服务暂停。`);
+    return undefined;
+  }
+}
+
+function optionalUnavailable(response: ServerResponse, code: string, message: string) {
+  response.writeHead(503, {
+    'Content-Type': 'application/json', 'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff', 'Connection': 'close',
+  });
+  response.end(JSON.stringify({ error: { code, message } }));
+  return true;
+}
 
 export interface CloudRuntimeOptions {
   config: ReturnType<typeof readConfig>;
@@ -67,8 +87,6 @@ export async function createCloudRuntime({
   pushConfigurationFile, pushTestEndpoint, modelBridge, botAuthBridge, drainTimeoutMs = 10_000,
 }: CloudRuntimeOptions) {
   if (oauthConfigurationFile !== undefined && oauthBroker !== undefined) throw new Error('OAUTH_CONFIG_CONFLICT');
-  const oauth = readOAuthConfiguration(oauthConfigurationFile, { authority: config.publicUrl, region: config.region });
-  const voice = readSpeechConfiguration(speechConfigurationFile, { authority: config.publicUrl, region: config.region });
   const turn = readTurnConfiguration(turnConfigurationFile);
   const push = readPushConfiguration(pushConfigurationFile);
   const account = openFileStore(config.dataDirectory, config.storageKey, config);
@@ -89,9 +107,6 @@ export async function createCloudRuntime({
   try {
     const sessions = createSessions({ ...config, store: account.store, issuer: config.publicUrl });
     const authenticate = createCloudAuthenticate(sessions);
-    broker = createOAuthBroker({ ...(oauthBroker ?? createConfiguredOAuthBroker(oauth, sessions.readMembership)), authenticate });
-    speech = createSpeechCloud({ config: voice?.service, authenticate,
-      authorize: createSpeechAdmission(voice, sessions.readMembership) });
     keyring = await openIdentityKeyring({ directory: config.dataDirectory, storageKey: config.storageKey,
       issuer: config.publicUrl, region: config.region, assertLocked: account.assertLocked });
     if (identityCards && keyring) throw Error("不能同时配置持久名片密钥与注入材料");
@@ -158,25 +173,54 @@ export async function createCloudRuntime({
       });
     }
     const modules = companions ? [deviceLink, companions] : [deviceLink];
-    if (pluginMarket) {
-      market = createPluginMarket({
-        dataDir: path.join(config.dataDirectory, 'plugin-market'), region: config.region,
-        authority: config.publicUrl, publicBaseUrl: config.publicUrl,
-        authenticate, readAccountProfile: createCloudReadAccountProfile(sessions),
-        readSubject: principal => sessions.readIdentityCardProfile(principal).subject,
-        allowLoopbackHttp: new URL(config.publicUrl).protocol === 'http:',
+    const scope = { authority: config.publicUrl, region: config.region };
+    broker = await startOptional('OAuth 授权服务', () => {
+      const oauth = readOAuthConfiguration(oauthConfigurationFile, scope);
+      return createOAuthBroker({
+        ...(oauthBroker ?? createConfiguredOAuthBroker(oauth, sessions.readMembership)), authenticate,
       });
-      await market.startReviewControl();
+    }) ?? createOAuthBroker({ authenticate });
+    speech = await startOptional('托管语音', () => {
+      const voice = readSpeechConfiguration(speechConfigurationFile, scope);
+      return createSpeechCloud({
+        config: voice?.service, authenticate, authorize: createSpeechAdmission(voice, sessions.readMembership),
+      });
+    }) ?? createSpeechCloud({ authenticate });
+    if (pluginMarket) {
+      market = await startOptional('插件市场', async () => {
+        const instance = createPluginMarket({
+          dataDir: path.join(config.dataDirectory, 'plugin-market'), region: config.region,
+          authority: config.publicUrl, publicBaseUrl: config.publicUrl,
+          authenticate, readAccountProfile: createCloudReadAccountProfile(sessions),
+          readSubject: principal => sessions.readIdentityCardProfile(principal).subject,
+          allowLoopbackHttp: new URL(config.publicUrl).protocol === 'http:',
+        });
+        try {
+          await instance.startReviewControl();
+          return instance;
+        } catch (error) {
+          await instance.close();
+          throw error;
+        }
+      });
     }
     if (skillHub) {
       const dataDir = path.join(config.dataDirectory, 'skillhub');
-      skills = createSkillHub({
-        dataDir, region: config.region, authority: config.publicUrl, publicBaseUrl: config.publicUrl,
-        authenticate, readAccountProfile: createCloudReadAccountProfile(sessions),
-        readMembership: async principal => sessions.readMembership(principal),
-        allowLoopbackHttp: new URL(config.publicUrl).protocol === 'http:',
+      skills = await startOptional('技能市场', async () => {
+        const instance = createSkillHub({
+          dataDir, region: config.region, authority: config.publicUrl, publicBaseUrl: config.publicUrl,
+          authenticate, readAccountProfile: createCloudReadAccountProfile(sessions),
+          readMembership: async principal => sessions.readMembership(principal),
+          allowLoopbackHttp: new URL(config.publicUrl).protocol === 'http:',
+        });
+        try {
+          skillReview = await startSkillHubReviewControl(dataDir, createSkillHubReviewController(instance.repository));
+          return instance;
+        } catch (error) {
+          await instance.close();
+          throw error;
+        }
       });
-      skillReview = await startSkillHubReviewControl(dataDir, createSkillHubReviewController(skills.repository));
     }
     const modelCatalog = createPublicModelCatalog();
     const accountHandler = createAccountService({
@@ -185,9 +229,9 @@ export async function createCloudRuntime({
       modelGatewayEndpoint: modelBridge?.endpoint,
     });
     if (modelBridge) {
-      bridge = await startModelAuthBridge({
+      bridge = await startOptional('模型授权桥', () => startModelAuthBridge({
         key: modelBridge.key, port: modelBridge.port, authorize: accountHandler.authorizeModel,
-      });
+      }));
     }
     const shutdown = new AbortController();
     const upgradeSockets = new Set<Duplex>();
@@ -210,21 +254,22 @@ export async function createCloudRuntime({
           response.end('{"error":{"code":"SERVICE_STOPPING"}}');
           return true;
         }
-        if (botAuthBridge !== undefined && isBotCloudHttpPath(new URL(request.url ?? '/', config.publicUrl).pathname)) {
+        const pathname = new URL(request.url ?? '/', config.publicUrl).pathname;
+        if (botAuthBridge !== undefined && isBotCloudHttpPath(pathname)) {
           response.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
           response.end('{"error":{"code":"BOT_SERVICE_EXTERNAL"}}');
           return true;
         }
-        if (bridge) {
-          const target = request.url ?? '';
-          const pathname = new URL(config.publicUrl + target).pathname;
-          if (pathname.startsWith('/gateway/') || modelReadPaths.has(pathname)) {
-            response.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Connection: 'close' });
-            response.end('{"error":{"code":"MODEL_SERVICE_EXTERNAL"}}');
-            return true;
-          }
+        if (modelBridge && (pathname.startsWith('/gateway/') || modelReadPaths.has(pathname))) {
+          response.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Connection: 'close' });
+          response.end('{"error":{"code":"MODEL_SERVICE_EXTERNAL"}}');
+          return true;
         }
         if (modelCatalog.handleHttp(request, response)) return true;
+        if (pluginMarket && !market && isPluginMarketHttpPath(pathname))
+          return optionalUnavailable(response, 'STORAGE_UNAVAILABLE', '插件市场暂不可用');
+        if (skillHub && !skills && isSkillHubHttpPath(pathname))
+          return optionalUnavailable(response, 'SERVICE_UNAVAILABLE', '技能市场暂不可用');
         if (market && await market.handle(request, response)) return true;
         if (broker && await broker.handle(request, response)) return true;
         if (skills && await skills.handle(request, response)) return true;
