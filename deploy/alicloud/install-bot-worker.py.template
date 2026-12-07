@@ -445,7 +445,7 @@ def rollback(stage, plan):
     print(json.dumps({'status': 'rolled-back', 'current': original.name, 'dataRestored': False}))
 
 
-def install(source, plan):
+def install(source, plan, capture_for_backup=None):
     require_legacy_storage()
     original = verify_release(plan['oldRelease'], plan['oldManifest'])
     candidate = verify_release(plan['release'], plan['manifest'])
@@ -467,8 +467,10 @@ def install(source, plan):
     try:
         stop(CLOUD_UNIT, 'olume')
         archive_dead_bot_locks(STAGE, (account.pw_uid, bot.pw_uid))
-        # 安装期间的账户停写沿用已上线模型拆分的时间预算，超时立即回退。
-        cold_backup(STAGE, timeout=180)
+        if capture_for_backup is None:
+            cold_backup(STAGE, timeout=180)
+        else:
+            capture_for_backup(STAGE)
         transfer(ISOLATED, account, bot)
         atomic(UNIT_DIR / CLOUD_UNIT, regular(STAGE / 'account.bot.service'))
         point_at(candidate)
@@ -478,7 +480,10 @@ def install(source, plan):
         public_health()
         ctl('enable', BOT_UNIT)
     except BaseException:
-        rollback(STAGE, plan)
+        try:
+            rollback(STAGE, plan)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            print(json.dumps({'status': 'rollback_failed', 'operation': 'split_install'}), file=sys.stderr)
         raise
     print(json.dumps({'status': 'installed', 'current': candidate.name, 'dataRestored': False}))
 

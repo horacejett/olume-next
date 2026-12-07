@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import stat
 import subprocess
 import sys
@@ -124,6 +125,21 @@ def prove_drained(stage, ops, peer):
     ops.require(unit_identity(ops, 'olume-bot-cutover-peer.service') == peer, 'CUTOVER_PEER_CHANGED')
 
 
+def restore_account_route(stage, ops, plan, original, candidate):
+    current = ops.current_path()
+    ops.require(current in (original, candidate), 'ACCOUNT_CURRENT_UNAPPROVED')
+    ops.verify_release(current.name, plan['manifest'] if current == candidate else plan['oldManifest'])
+    if current == candidate:
+        ops.bot_health()
+    pin_account(ops)
+    PAUSE.unlink(missing_ok=True)
+    chosen = 'bot' if current == candidate else 'original'
+    set_site(ops, ops.regular(stage / f'nginx.direct-{chosen}.conf'))
+    print(json.dumps({'status': 'account_route_restored', 'release': current.name}), flush=True)
+    ops.status('https://c.olume.cn/api/model-access/models', 401)
+    return chosen
+
+
 def deploy(stage, ops, plan, action):
     ops.trusted(ops.SITE)
     ops.require(ops.SITE_LINK.is_symlink() and ops.SITE_LINK.resolve(strict=True) == ops.SITE,
@@ -134,6 +150,10 @@ def deploy(stage, ops, plan, action):
     original = ops.verify_release(plan['oldRelease'], plan['oldManifest'])
     candidate = ops.verify_release(plan['release'], plan['manifest'])
     ops.require(ops.current_path() == (original if action == 'install' else candidate), 'ACCOUNT_CURRENT_CHANGED')
+    snapshot = None
+    if action == 'install' and 'bot-cutover-cold-snapshot.py' in plan['files']:
+        snapshot = load('olm_first_snapshot', stage / 'bot-cutover-cold-snapshot.py')
+        config = snapshot.prepare(stage, ops, plan)
     peer = verify_gate(ops, plan)
     check_quiet(stage, ops)
     pin_account(ops)
@@ -141,6 +161,7 @@ def deploy(stage, ops, plan, action):
     prior = workers(master)
     ops.require(bool(prior) and all(ticks is not None for ticks in prior.values()), 'NGINX_OLD_WORKERS_UNAPPROVED')
     phase_started = False
+    phase_failed = False
     set_site(ops, ops.regular(stage / f'nginx.{before}.conf'))
     try:
         wait_worker_departure(ops, master, prior)
@@ -148,28 +169,43 @@ def deploy(stage, ops, plan, action):
         prove_drained(stage, ops, peer)
         phase_started = True
         # 在创建持久安装目录前通过门禁。同一运维锁内，暂停及旧 worker 退场保持有效。
-        {'install': ops.install, 'rollback': ops.rollback}[action](stage, plan)
+        if snapshot is not None:
+            ops.install(stage, plan, capture_for_backup=lambda fixed: snapshot.capture(fixed, ops, config))
+        else:
+            {'install': ops.install, 'rollback': ops.rollback}[action](stage, plan)
+    except BaseException:
+        phase_failed = True
+        raise
     finally:
         if not phase_started:
             PAUSE.unlink(missing_ok=True)
             set_site(ops, origin)
         else:
-            current = ops.current_path()
-            ops.require(current in (original, candidate), 'ACCOUNT_CURRENT_UNAPPROVED')
-            ops.verify_release(current.name, plan['manifest'] if current == candidate else plan['oldManifest'])
-            if current == candidate:
-                ops.bot_health()
-            pin_account(ops)
-            PAUSE.unlink(missing_ok=True)
-            chosen = 'bot' if current == candidate else 'original'
-            set_site(ops, ops.regular(stage / f'nginx.direct-{chosen}.conf'))
-            ops.status('https://c.olume.cn/api/model-access/models', 401)
-            if chosen != after:
-                raise ValueError('CUTOVER_ROLLED_BACK')
+            try:
+                chosen = restore_account_route(stage, ops, plan, original, candidate)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as recovery_error:
+                if not phase_failed:
+                    raise
+                print(json.dumps({'status': 'cutover_recovery_failed', 'reason': error_code(recovery_error)}), file=sys.stderr)
+            else:
+                if chosen != after and not phase_failed:
+                    raise ValueError('CUTOVER_ROLLED_BACK')
+    if snapshot is not None:
+        snapshot.finalize(ops.STAGE, ops, plan, original)
+
+
+def resume_backup(stage, ops, plan):
+    ops.require('bot-cutover-cold-snapshot.py' in plan['files'], 'SNAPSHOT_MODE_UNAVAILABLE')
+    snapshot = load('olm_first_snapshot', stage / 'bot-cutover-cold-snapshot.py')
+    original = ops.verify_release(plan['oldRelease'], plan['oldManifest'])
+    candidate = ops.verify_release(plan['release'], plan['manifest'])
+    ops.require(ops.current_path() in (original, candidate) and not os.path.lexists(PAUSE), 'ACCOUNT_CURRENT_CHANGED')
+    ops.account_health()
+    snapshot.finalize(stage, ops, plan, original)
 
 
 def main():
-    if sys.platform != 'linux' or not sys.flags.isolated or os.getuid() != 0 or os.geteuid() != 0 or sys.argv[1:] not in (['install'], ['rollback']):
+    if sys.platform != 'linux' or not sys.flags.isolated or os.getuid() != 0 or os.geteuid() != 0 or sys.argv[1:] not in (['install'], ['rollback'], ['resume-backup']):
         raise SystemExit('CUTOVER_USAGE_DISALLOWED')
     stage = Path(__file__).absolute().parent
     for path in (*reversed(stage.parents), stage, stage / 'install-bot-worker.py'):
@@ -185,14 +221,26 @@ def main():
         ops.require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and not info.st_mode & 0o077,
                     'LIFECYCLE_LOCK_UNTRUSTED')
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        deploy(stage, ops, ops.verify(stage), sys.argv[1])
+        plan = ops.verify(stage)
+        if sys.argv[1] == 'resume-backup':
+            resume_backup(stage, ops, plan)
+        else:
+            deploy(stage, ops, plan, sys.argv[1])
+
+
+def error_code(error):
+    reason = error.args[0] if isinstance(error, (ValueError, RuntimeError)) and error.args else ''
+    return reason if isinstance(reason, str) and re.fullmatch(r'[A-Z_:/a-z0-9.-]+', reason) else 'BOT_CUTOVER_FAILED'
 
 
 if __name__ == '__main__':
+    def interrupted(_number, _frame):
+        raise InterruptedError
+
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGINT, interrupted)
     try:
         main()
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-        reason = error.args[0] if isinstance(error, (ValueError, RuntimeError)) and error.args else ''
-        print(json.dumps({'status': 'failed', 'reason': reason if isinstance(reason, str) and re.fullmatch(r'[A-Z_:/a-z0-9.-]+', reason)
-                         else 'BOT_CUTOVER_FAILED'}), file=sys.stderr)
+        print(json.dumps({'status': 'failed', 'reason': error_code(error)}), file=sys.stderr)
         sys.exit(1)

@@ -93,7 +93,8 @@ def transit_nginx(original):
     return original.replace(anchor, b''.join(locations) + anchor)
 
 
-def build_candidate(release, old_release, old_manifest, nginx, unit, output, release_id=None, auth_observer=None):
+def build_candidate(release, old_release, old_manifest, nginx, unit, output, release_id=None, auth_observer=None,
+                    backup_tool=None, backup_capture=None):
     current_raw = read_regular(old_manifest, 1024 * 1024)
     check_id(old_release, manifest_for(current_raw))
     candidate_raw = read_regular(release / 'release.json', 1024 * 1024)
@@ -126,6 +127,17 @@ def build_candidate(release, old_release, old_manifest, nginx, unit, output, rel
         for name in ('bot-cutover-deployment.py', 'bot-cutover-gate.py', 'bot-cutover-peer.py',
                      'olume-bot-cutover-gate.service', 'olume-bot-cutover-peer.service'):
             staged[name] = read_regular(SOURCE / name)
+    require((backup_tool is None) == (backup_capture is None), 'BACKUP_INPUTS_REQUIRED_TOGETHER')
+    if backup_tool is not None:
+        require(auth_observer is not None, 'SNAPSHOT_REQUIRES_CUTOVER_GATE')
+        backup_raw = read_regular(backup_tool / 'release.json', 1024 * 1024)
+        manifest = manifest_for(backup_raw)
+        backup_bundle = read_regular(backup_tool / 'full-backup.mjs', 64 * 1024 * 1024)
+        require(digest(backup_bundle) == manifest['files'].get('full-backup.mjs') and b'snapshot-data' in backup_bundle,
+                'SNAPSHOT_BACKUP_TOOL_UNAPPROVED')
+        staged.update({'bot-cutover-cold-snapshot.py': read_regular(SOURCE / 'bot-cutover-cold-snapshot.py'),
+                       'capture-volume.py': read_regular(backup_capture), 'backup-release.json': backup_raw,
+                       'snapshot-backup.mjs': backup_bundle})
     entries = candidate['files']
     names = ['bot-worker.mjs', WORKER_ENTRY, 'LICENSE', 'NOTICE']
     names.extend(name for name in entries if name.startswith('licenses/'))
@@ -214,6 +226,8 @@ if __name__ == '__main__':
     parser.add_argument('output', type=Path)
     parser.add_argument('--release-id')
     parser.add_argument('--auth-observer', type=Path)
+    parser.add_argument('--backup-tool', type=Path)
+    parser.add_argument('--backup-capture', type=Path)
     args = parser.parse_args()
     print(json.dumps(build_candidate(args.release, args.old_release, args.old_manifest, args.nginx, args.unit,
-        args.output, args.release_id, args.auth_observer), ensure_ascii=False))
+        args.output, args.release_id, args.auth_observer, args.backup_tool, args.backup_capture), ensure_ascii=False))
