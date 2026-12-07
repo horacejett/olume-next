@@ -78,6 +78,7 @@ import {
   writeThreadRead,
 } from "./threads.ts";
 import { threadShareBlock, isThreadShare } from "./threadShares.ts";
+import { threadIndexPage } from "./threadIndex.ts";
 import { readBotGroupThreadShareCard } from "./upstream/threadShare.ts";
 import {
   guestMode,
@@ -2116,8 +2117,27 @@ export function createModel(
     body: unknown,
     query: URLSearchParams,
   ): unknown {
-    // 初始化身份只写一次，随后 GET 不落盘。
     const parts = route.split("/").filter(Boolean);
+    if (method === "GET" && parts[0] === "conversations" &&
+        parts.length === 3 && parts[2] === "threads") {
+      const roomId = parts[1]!;
+      const state = store.threadIndex?.accessView(roomId) ?? store.read();
+      const caller = state.owners[keyOf(ctx.principal)];
+      requireValue(caller, 404, "CONVERSATION_NOT_FOUND");
+      const requester = actor(caller, ctx.actorId);
+      const host = roomOwner(state, ctx.principal, requester, roomId);
+      const group = room(host, roomId);
+      requireRoomAccess(host, group, requester);
+      requireValue(group.kind === "group", 400, "NOT_A_GROUP");
+      const hostKey = store.ownerKeyForHuman(host.human.id);
+      requireValue(hostKey, 500, "INVALID_STORE");
+      const history = store.threadIndex?.history(hostKey, roomId, requester.id) ?? {
+        messages: group.messages,
+        reads: group.threadReads?.[requester.id] ?? {},
+      };
+      return threadIndexPage(history, requester.id, query, message => publicMessage(message, requester.id));
+    }
+    // 初始化身份只写一次，随后 GET 不落盘。
     if (store.ownerOrder(keyOf(ctx.principal)) === Number.MAX_SAFE_INTEGER) write(ctx, () => null);
     if (store.heartbeat && method === "POST" && parts.length === 4 &&
         parts[0] === "conversations" && parts[2] === "executions" &&
@@ -2138,6 +2158,7 @@ export function createModel(
           directRoomClaim: true,
           conversationListStateVersion: 1,
           groupLifecycleVersion: 1,
+          groupThreadIndex: 1,
           // 取消挂起与单发言编排独立协商，不能用讨论能力代替。
           groupCancelPlanning: 1,
           ...(media ? { groupMemberAvatar: 1 } : {}),

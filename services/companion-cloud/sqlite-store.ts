@@ -18,12 +18,15 @@ import { isDeepStrictEqual } from "node:util";
 import {
   type Execution,
   type GroupMember,
+  type Message,
   type Owner,
   type Room,
   type State,
+  type ThreadRead,
   validateState,
 } from "./state.ts";
 import { requireValue } from "./store.ts";
+import type { ThreadHistory } from "./threadIndex.ts";
 import {
   decodeOwner,
   decodeRoom,
@@ -277,6 +280,10 @@ export function openCompanionSqliteStore(filename: string) {
       ORDER BY kind, parent, position, key`),
     groupMembers: db.prepare(`SELECT payload FROM room_rows WHERE owner_key = ? AND room_id = ?
       AND kind = 'members' AND parent = '' ORDER BY position, key`),
+    threadMessages: db.prepare(`SELECT payload FROM room_rows WHERE owner_key = ? AND room_id = ?
+      AND kind = 'messages' AND parent = '' ORDER BY position, key`),
+    threadReads: db.prepare(`SELECT key, payload FROM room_rows WHERE owner_key = ? AND room_id = ?
+      AND kind = 'threadReads' AND parent = ?`),
     upsertRoomRow:
       db.prepare(`INSERT INTO room_rows (owner_key, room_id, kind, parent, key, position, lookup, number, payload)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (owner_key, room_id, kind, parent, key) DO UPDATE SET
@@ -375,6 +382,31 @@ export function openCompanionSqliteStore(filename: string) {
       assertOpen();
       const row = sql.room.get(ownerKey, roomId);
       return row ? getRoom(ownerKey, roomId, row.payload) : undefined;
+    },
+    readThreadAccessOwner(ownerKey: string, roomId: string): Owner | undefined {
+      assertOpen();
+      const row = sql.owner.get(ownerKey);
+      if (!row) return undefined;
+      const caller = decodeOwner(String(row.payload),
+        sql.ownerActors.all(ownerKey) as unknown as Parameters<typeof decodeOwner>[1], []);
+      const storedRoom = sql.room.get(ownerKey, roomId);
+      if (storedRoom) {
+        const room = decodeRoom(String(storedRoom.payload), []);
+        if (room.kind === "group") room.members = sql.groupMembers
+          .all(ownerKey, roomId).map(({ payload }) => decode<GroupMember>(payload));
+        caller.rooms.push(room);
+      }
+      return caller;
+    },
+    readThreadHistory(ownerKey: string, roomId: string, actorId: string): ThreadHistory {
+      assertOpen();
+      const reads = Object.fromEntries(sql.threadReads.all(ownerKey, roomId, actorId)
+        .map(({ key, payload }) => [String(key), decode<ThreadRead>(payload)]));
+      function* messages() {
+        for (const { payload } of sql.threadMessages.iterate(ownerKey, roomId))
+          yield decode<Message>(payload);
+      }
+      return { reads, messages: messages() };
     },
     roomOwnerKeys(roomId: string) {
       assertOpen();

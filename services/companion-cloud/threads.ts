@@ -2,19 +2,19 @@ import type { Execution, GroupRoom, Message, Room } from "./state.ts";
 import { requireValue, text } from "./store.ts";
 import { hasControlCard } from "./quotes.ts";
 
+export function isThreadRoot(message: Message) {
+  return !message.deleted &&
+    message.threadRootId === null &&
+    message.origin !== "system" &&
+    !hasControlCard(message.content);
+}
+
 /** 话题只能挂在当前群的普通主时间线消息上。 */
 export function threadRoot(room: Room, value: unknown): Message {
   requireValue(room.kind === "group", 400, "NOT_A_GROUP");
   const root = room.messages.find((message) => message.id === text(value));
   requireValue(root, 404, "MESSAGE_NOT_FOUND");
-  requireValue(
-    !root.deleted &&
-      root.threadRootId === null &&
-      root.origin !== "system" &&
-      !hasControlCard(root.content),
-    400,
-    "INVALID_THREAD_ROOT",
-  );
+  requireValue(isThreadRoot(root), 400, "INVALID_THREAD_ROOT");
   return root;
 }
 

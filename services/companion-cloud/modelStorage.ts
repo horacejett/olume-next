@@ -5,6 +5,7 @@ import type { Execution, GroupRoom, Owner, Room, State } from "./state.ts";
 import { validateState } from "./state.ts";
 import { acquireStateWriter, openStore, requireValue } from "./store.ts";
 import { historicalRoomActorIds } from "./profileProjection.ts";
+import type { ThreadHistory } from "./threadIndex.ts";
 
 const sqliteFilename = "state.sqlite";
 
@@ -29,6 +30,10 @@ export interface ModelStorage {
   roomOwnerKeys(roomId: string): readonly string[];
   authorizationGroup(ownerKey: string, roomId: string): AuthorizationGroup | undefined;
   invitationRoomRefs(tokenHash: string): readonly ModelRoomRef[];
+  threadIndex?: {
+    accessView(roomId: string): State;
+    history(ownerKey: string, roomId: string, actorId: string): ThreadHistory;
+  };
   heartbeat?<T>(roomId: string, executionId: string, renew: (state: State) => {
     ownerKey: string;
     execution: Execution;
@@ -186,6 +191,10 @@ export function openSqliteModelStorage(dataDir: string): ModelStorage {
     roomOwnerKeys: storage.roomOwnerKeys,
     authorizationGroup: storage.authorizationGroup,
     invitationRoomRefs: storage.invitationRoomRefs,
+    threadIndex: {
+      accessView: roomId => state(key => storage.readThreadAccessOwner(key, roomId)),
+      history: storage.readThreadHistory,
+    },
     referencedMedia: storage.referencedMedia,
     referencedAvatars: storage.referencedAvatars,
     heartbeat: (roomId, executionId, renew) => storage.transaction(tx => {
