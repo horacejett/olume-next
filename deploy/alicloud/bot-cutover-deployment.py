@@ -88,6 +88,7 @@ def pin_account(ops):
     pid, ticks = unit_identity(ops, 'olume-cloud.service')
     ops.require(ops.service('olume-cloud.service').get('User') == 'olume', 'CUTOVER_ACCOUNT_USER_CHANGED')
     ops.atomic(RUNTIME / 'account.json', json.dumps({'pid': pid, 'start_ticks': ticks}).encode(), 0o600)
+    return pid, ticks
 
 
 def set_site(ops, content):
@@ -136,17 +137,20 @@ def restore_account_route(stage, ops, plan, original, candidate):
     chosen = 'bot' if current == candidate else 'original'
     set_site(ops, ops.regular(stage / f'nginx.direct-{chosen}.conf'))
     print(json.dumps({'status': 'account_route_restored', 'release': current.name}), flush=True)
-    ops.status('https://c.olume.cn/api/model-access/models', 401)
     return chosen
 
 
-def deploy(stage, ops, plan, action):
+def deploy(stage, ops, plan, action, drain=None):
     ops.trusted(ops.SITE)
     ops.require(ops.SITE_LINK.is_symlink() and ops.SITE_LINK.resolve(strict=True) == ops.SITE,
                 'SITE_LINK_UNAPPROVED')
     before, after = ('original', 'bot') if action == 'install' else ('bot', 'original')
     origin = ops.regular(stage / f'nginx.direct-{before}.conf')
-    ops.require(ops.regular(ops.SITE) == origin and not os.path.lexists(PAUSE), 'CUTOVER_BASELINE_CHANGED')
+    gate_site = ops.regular(stage / f'nginx.{before}.conf')
+    prepared = drain is not None and action == 'install'
+    ops.require(ops.regular(ops.SITE) == (gate_site if prepared else origin) and not os.path.lexists(PAUSE),
+                'CUTOVER_BASELINE_CHANGED')
+    record = drain.before_install(stage, ops, sys.modules[__name__]) if prepared else None
     original = ops.verify_release(plan['oldRelease'], plan['oldManifest'])
     candidate = ops.verify_release(plan['release'], plan['manifest'])
     ops.require(ops.current_path() == (original if action == 'install' else candidate), 'ACCOUNT_CURRENT_CHANGED')
@@ -155,18 +159,26 @@ def deploy(stage, ops, plan, action):
         snapshot = load('olm_first_snapshot', stage / 'bot-cutover-cold-snapshot.py')
         config = snapshot.prepare(stage, ops, plan)
     peer = verify_gate(ops, plan)
+    if prepared:
+        ops.require(peer == tuple(record['peer']) and unit_identity(ops, 'olume-cloud.service') == tuple(record['account']),
+                    'CUTOVER_DRAIN_REVALIDATION_REQUIRED')
     check_quiet(stage, ops)
     pin_account(ops)
-    master = unit_identity(ops, 'nginx.service')
-    prior = workers(master)
-    ops.require(bool(prior) and all(ticks is not None for ticks in prior.values()), 'NGINX_OLD_WORKERS_UNAPPROVED')
     phase_started = False
     phase_failed = False
-    set_site(ops, ops.regular(stage / f'nginx.{before}.conf'))
     try:
-        wait_worker_departure(ops, master, prior)
+        if not prepared:
+            master = unit_identity(ops, 'nginx.service')
+            prior = workers(master)
+            ops.require(bool(prior) and all(ticks is not None for ticks in prior.values()), 'NGINX_OLD_WORKERS_UNAPPROVED')
+            if drain is not None:
+                drain.route(ops, True)
+            set_site(ops, gate_site)
+            wait_worker_departure(ops, master, prior)
         ops.atomic(PAUSE, b'', 0o600)
         prove_drained(stage, ops, peer)
+        if prepared:
+            drain.save(ops, {**record, 'phase': 'committing'})
         phase_started = True
         # 在创建持久安装目录前通过门禁。同一运维锁内，暂停及旧 worker 退场保持有效。
         if snapshot is not None:
@@ -179,7 +191,10 @@ def deploy(stage, ops, plan, action):
     finally:
         if not phase_started:
             PAUSE.unlink(missing_ok=True)
-            set_site(ops, origin)
+            if not prepared:
+                set_site(ops, origin)
+                if drain is not None:
+                    drain.route(ops, False)
         else:
             try:
                 chosen = restore_account_route(stage, ops, plan, original, candidate)
@@ -188,6 +203,13 @@ def deploy(stage, ops, plan, action):
                     raise
                 print(json.dumps({'status': 'cutover_recovery_failed', 'reason': error_code(recovery_error)}), file=sys.stderr)
             else:
+                if drain is not None:
+                    drain.route(ops, False)
+                if prepared:
+                    drain.save(ops, {**record, 'phase': 'complete', 'result': chosen})
+                    drain.stop_watch(ops)
+                if not phase_failed:
+                    ops.status('https://c.olume.cn/api/model-access/models', 401)
                 if chosen != after and not phase_failed:
                     raise ValueError('CUTOVER_ROLLED_BACK')
     if snapshot is not None:
@@ -205,7 +227,8 @@ def resume_backup(stage, ops, plan):
 
 
 def main():
-    if sys.platform != 'linux' or not sys.flags.isolated or os.getuid() != 0 or os.geteuid() != 0 or sys.argv[1:] not in (['install'], ['rollback'], ['resume-backup']):
+    allowed = ('install', 'rollback', 'resume-backup', 'prepare-drain', 'watch-drain', 'cancel-drain', 'drain-status')
+    if sys.platform != 'linux' or not sys.flags.isolated or os.getuid() != 0 or os.geteuid() != 0 or len(sys.argv) != 2 or sys.argv[1] not in allowed:
         raise SystemExit('CUTOVER_USAGE_DISALLOWED')
     stage = Path(__file__).absolute().parent
     for path in (*reversed(stage.parents), stage, stage / 'install-bot-worker.py'):
@@ -213,19 +236,44 @@ def main():
         if info.st_uid != 0 or info.st_mode & 0o022 or stat.S_ISLNK(info.st_mode):
             raise PermissionError('CUTOVER_STAGE_UNAPPROVED')
     ops = load('olm_fixed_install', stage / 'install-bot-worker.py')
-    ops.require(sys.argv[1] == 'install' or stage == ops.STAGE, 'INSTALLED_TOOL_REQUIRED')
+    action = sys.argv[1]
+    ops.require(action not in ('rollback', 'resume-backup') or stage == ops.STAGE, 'INSTALLED_TOOL_REQUIRED')
     os.umask(0o022)
     lock_fd = os.open('/run/olume-admin.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     with os.fdopen(lock_fd, 'wb') as lock:
         info = os.fstat(lock.fileno())
         ops.require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and not info.st_mode & 0o077,
                     'LIFECYCLE_LOCK_UNTRUSTED')
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        plan = ops.verify(stage)
-        if sys.argv[1] == 'resume-backup':
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if action == 'watch-drain':
+                return
+            raise
+        watch_files = ('bot-cutover-drain.py', 'nginx.original.conf', 'nginx.direct-original.conf')
+        plan = ops.verify(stage, watch_files) if action == 'watch-drain' else ops.verify(stage)
+        drain = load('olm_edge_drain', stage / 'bot-cutover-drain.py') if 'bot-cutover-drain.py' in plan['files'] else None
+        if action == 'resume-backup':
             resume_backup(stage, ops, plan)
+        elif action in ('install', 'rollback'):
+            deploy(stage, ops, plan, action, drain)
         else:
-            deploy(stage, ops, plan, sys.argv[1])
+            ops.require(drain is not None, 'ASYNC_DRAIN_UNAVAILABLE')
+            control = sys.modules[__name__]
+            if action == 'prepare-drain':
+                drain.prepare(stage, ops, plan, control)
+            elif action == 'watch-drain':
+                drain.watch(stage, ops, plan, control)
+            else:
+                record = drain.read(ops)
+                if action == 'cancel-drain':
+                    record = drain.owned(stage, ops, record)
+                    drain.cancel(stage, ops, control, record, 'operator-cancelled')
+                else:
+                    ops.require(record is not None and record['binding'] == drain.binding(stage, ops),
+                                'CUTOVER_DRAIN_PREPARATION_MISMATCH')
+                    print(json.dumps({'status': record['phase'], 'workers': len(drain.remaining(record, control)),
+                                      'withinDeadline': drain.is_live(record)}), flush=True)
 
 
 def error_code(error):

@@ -69,12 +69,20 @@ def check_id(identifier, manifest):
             and manifest['sourceCommit'].startswith(suffix), 'RELEASE_ID_MISMATCH')
 
 
-def transit_nginx(original):
+def transit_nginx(original, async_drain=False):
     anchor = b'    location / {\n        proxy_pass http://127.0.0.1:8787;\n    }\n'
     require(original.count(anchor) == 1 and b'olume_cloud_cutover' not in original and
             b'olume_cutover_auth_log' in original and b'127.0.0.1:8794' not in original,
             'NGINX_AUTH_TRANSIT_BASELINE_UNAPPROVED')
     locations = []
+    target = b'        proxy_pass http://127.0.0.1:8794;\n'
+    if async_drain:
+        target = b'''        set $olume_cutover_peer http://127.0.0.1:8787;
+        if (-f /run/olume-bot-cutover/route-live) {
+            set $olume_cutover_peer http://127.0.0.1:8794;
+        }
+        proxy_pass $olume_cutover_peer;
+'''
     for route in AUTH_TRANSIT_ROUTES:
         encoded = route.encode()
         require(not re.search(rb'(?m)^\s*location[^\n{]*' + re.escape(encoded) + rb'(?=\s|\{)', original),
@@ -87,14 +95,12 @@ def transit_nginx(original):
         proxy_set_header Connection close;
         proxy_set_header Upgrade "";
         proxy_next_upstream off;
-        proxy_pass http://127.0.0.1:8794;
-    }
-''')
+''' + target + b'    }\n')
     return original.replace(anchor, b''.join(locations) + anchor)
 
 
 def build_candidate(release, old_release, old_manifest, nginx, unit, output, release_id=None, auth_observer=None,
-                    backup_tool=None, backup_capture=None):
+                    backup_tool=None, backup_capture=None, async_drain=False):
     current_raw = read_regular(old_manifest, 1024 * 1024)
     check_id(old_release, manifest_for(current_raw))
     candidate_raw = read_regular(release / 'release.json', 1024 * 1024)
@@ -118,11 +124,14 @@ def build_candidate(release, old_release, old_manifest, nginx, unit, output, rel
               'bot.env': (b'OLUME_BOT_AUTH_BRIDGE_KEY_FILE=/etc/olume-bot/bridge.key\n'
                           b'OLUME_BOT_PUBLIC_URL=https://c.olume.cn\nOLUME_BOT_REGION=cn\n'
                           b'OLUME_BOT_DATA_DIR=/var/lib/olume-bot/companions\n')}
+    if async_drain:
+        require(auth_observer is not None and backup_tool is not None, 'ASYNC_DRAIN_REQUIRES_GATED_SNAPSHOT')
+        staged['bot-cutover-drain.py'] = read_regular(SOURCE / 'bot-cutover-drain.py')
     if auth_observer is not None:
         for mode in ('original', 'blocked', 'bot'):
             name = f'nginx.{mode}.conf'
             staged[f'nginx.direct-{mode}.conf'] = staged[name]
-            staged[name] = transit_nginx(staged[name])
+            staged[name] = transit_nginx(staged[name], async_drain)
         staged['bot-cutover-auth-observation.py'] = read_regular(auth_observer)
         for name in ('bot-cutover-deployment.py', 'bot-cutover-gate.py', 'bot-cutover-peer.py',
                      'olume-bot-cutover-gate.service', 'olume-bot-cutover-peer.service'):
@@ -228,6 +237,7 @@ if __name__ == '__main__':
     parser.add_argument('--auth-observer', type=Path)
     parser.add_argument('--backup-tool', type=Path)
     parser.add_argument('--backup-capture', type=Path)
+    parser.add_argument('--async-drain', action='store_true')
     args = parser.parse_args()
     print(json.dumps(build_candidate(args.release, args.old_release, args.old_manifest, args.nginx, args.unit,
-        args.output, args.release_id, args.auth_observer, args.backup_tool, args.backup_capture), ensure_ascii=False))
+        args.output, args.release_id, args.auth_observer, args.backup_tool, args.backup_capture, args.async_drain), ensure_ascii=False))
