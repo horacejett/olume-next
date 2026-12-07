@@ -54,7 +54,7 @@ export const INVOKE_TRANSFER_MAX_CHARS = 4 * 1024 * 1024;
 const MAX_TAG_CHARS = 128;
 /** 缓存键（channel + args）过长说明 args 本身就是大载荷，不值得缓存。 */
 const MAX_CACHE_KEY_CHARS = 4 * 1024;
-const MAX_CACHE_ENTRIES = 32;
+const MAX_CACHE_ENTRIES = 128;
 /** JS 字符串按 UTF-16 计，约 8MB 内存。 */
 const MAX_CACHE_CHARS = INVOKE_TRANSFER_MAX_CHARS;
 const MAX_INBOUND_OPTIONS = 512;
