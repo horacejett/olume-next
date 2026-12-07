@@ -4,7 +4,7 @@ Description=Inspect the OLUME cloud service every 30 seconds
 [Timer]
 Unit=olume-cloud-recovery.service
 OnBootSec=90
-OnUnitActiveSec=30
+OnUnitInactiveSec=30
 AccuracySec=1
 
 [Install]

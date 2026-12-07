@@ -1,10 +1,9 @@
 [Unit]
 Description=OLUME cloud recovery policy
-After=olume-cloud.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -I /usr/local/libexec/olume-cloud-recovery/olume_cloud_recovery_policy.py
+ExecStart=/usr/bin/python3 -I -B /usr/local/libexec/olume-cloud-recovery/olume_cloud_recovery_policy.py
 RuntimeDirectory=olume-cloud-recovery
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
