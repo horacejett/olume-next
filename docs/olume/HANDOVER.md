@@ -10,9 +10,11 @@
 
 **2026-12-07 17:27 深圳已补齐有限自动续跑**。隔离 Ubuntu 验证恢复器停止服务后注入首次启动失败，定时器随后继续恢复。现网替换恢复组件和固定助手，账户仍为 0.1.46，部署期间账户、模型和 H5 进程持续运行。人工接管会取消续跑。公网拨测连续 18 轮五项通过，常驻运行、通知与异机冷恢复继续跟进。 [实际发布与回退](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-self-recovery-2026-12-07.md#1727-深圳恢复续跑补丁上线)
 
-**深圳 BOT 首切和授权优化**。0.1.49 按房间和参与者收窄授权查询。旧 Nginx worker 已退出，生产观察满 306 秒且无旧登录签发。精确候选在隔离 Ubuntu 保留切换期间的一条续期请求，完成独立 BOT、SQLite 和逆向回退。约 270 MB 的隔离快照耗时 0.406 秒，恢复服务后才加密核验，同数据回退通过。18:47 生产开始等待旧代理代次退出，账户和模型此时仍为 0.1.46，H5 0.1.29。 [生产证据与接续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/shenzhen-production-cutover-2026-12-07.md)
+**深圳 BOT 首切和授权优化**。0.1.49 按房间和参与者收窄授权查询。隔离 Ubuntu 保留切换期间的续期请求，完成独立 BOT、SQLite 和同数据回退。270 MB 快照耗时 0.431 秒，账户恢复后才加密核验。18:53 首次生产尝试因旧连接仍在，停写前恢复原站点并重新启用原恢复器，公网 65 轮均通过。现已分段等待旧代理退场，固定编排仅在旧代理归零且旧签发窗口安静后执行独立 BOT 和 SQLite。账户与模型当前仍为 0.1.46，H5 已是 0.1.29。 [生产证据与接续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/shenzhen-production-cutover-2026-12-07.md)
 
-**首切接续候选已合入**。新候选可恢复短期原生和浏览器登录、让设备受控重连并补读持久消息。1,528 项测试与 37 类跨版本发布检查通过。旧 `0.1.46` 内存流程的首切门槛仍需验收。新版恢复包已在隔离 Ubuntu 验证强杀后自动拉起。本机 Codex 每 30 分钟做公网拨测，独立常驻探测点和通知交付继续跟进。 [首切与验收](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-first-cutover-handoff-2026-12-07.md)
+**2026-12-07 深圳 TURN 4.19.2 已上线**。公网 UDP、TCP、TLS 匿名连通性已核验，隔离 AMD64 包通过认证传输与自动回退。新模型槽已暂存，旧模型仍有活跃请求，双槽内存预算当前未满足。 [各组件发布与验证](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-component-versions-2026-12-07.md)
+
+**首切接续候选已合入**。新候选可恢复短期原生和浏览器登录、让设备受控重连并补读持久消息。1,528 项测试与 37 类跨版本发布检查通过。新版恢复包已在隔离 Ubuntu 验证强杀后自动拉起。独立常驻拨测与通知继续跟进。 [首切与验收](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-first-cutover-handoff-2026-12-07.md)
 
 **SQLite 停写迁移已在隔离 Ubuntu 验收**。独立 BOT 切换中断可续跑，回退后最新消息和附件仍可读写，账户与模型进程持续运行。加密备份可以恢复 SQLite 和附件。部署先决条件仍为生产完成 BOT 首次拆分。 [迁移、回退和冷备](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/bot-sqlite-transition-2026-12-07.md)
 
