@@ -1,0 +1,19 @@
+[Unit]
+Description=OLUME cloud recovery policy
+After=olume-cloud.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/olume-cloud-recovery/olume_cloud_recovery_policy.py
+RuntimeDirectory=olume-cloud-recovery
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+UMask=0077
+TimeoutStartSec=170
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+LimitCORE=0
+MemoryMax=96M
+TasksMax=16
