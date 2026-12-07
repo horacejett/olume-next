@@ -1,10 +1,13 @@
 import { expect, test } from "vitest";
-import { mkdtemp, readFile, writeFile, access, rm } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, access, realpath, rm } from "node:fs/promises";
+import { once } from "node:events";
 import path from "node:path";
 import os from "node:os";
 import WebSocket from "ws";
 import { harness, setup, cleanups } from "./testHarness.ts";
 import { createCompanionCloud } from "./index.ts";
+import { openSqliteModelStorage } from "./modelStorage.ts";
+import { migrateBotStorage } from "./storage-migration.ts";
 import type { CloudPrincipal } from "../cloud-contract.ts";
 
 const identity: CloudPrincipal = {
@@ -40,6 +43,83 @@ async function socket(url: string) {
 async function closed(ws: WebSocket) {
   await expect.poll(() => ws.readyState).toBe(WebSocket.CLOSED);
 }
+
+test("BOT 重连跨存储切换按客户端游标回源，并拒绝已撤销会话与其他账户", async () => {
+  interface Frame {
+    type: string;
+    cursor?: string;
+    changes?: Array<{ type: string; entityId: string }>;
+    error?: { code: string };
+  }
+  const first = await harness();
+  const { room } = await setup(first);
+  const route = `/conversations/${room}/messages`;
+  const scope = `conversation:${room}`;
+
+  async function connect(url: string, token: string) {
+    const ws = await socket(url);
+    const frames: Frame[] = [];
+    ws.on("message", (data) => frames.push(JSON.parse(data.toString()) as Frame));
+    ws.send(JSON.stringify({ type: "auth", token }));
+    return { ws, frames };
+  }
+  async function write(h: Awaited<ReturnType<typeof harness>>, operationId: string) {
+    const result = await h.call(route, "POST", {
+      operationId,
+      content: [{ type: "text", text: operationId }],
+    }, undefined, "one:b");
+    expect(result.status).toBe(200);
+    return result.data.id;
+  }
+
+  const delivered = await write(first, "seen-before-switch");
+  const previous = await connect(first.url, "one:a");
+  await expect.poll(() => previous.frames.at(-1)?.type).toBe("ready");
+  previous.ws.send(JSON.stringify({ type: "subscribe", scope, after: "0" }));
+  await expect.poll(() => previous.frames.at(-1)?.changes?.some(
+    (change) => change.entityId === delivered && change.type === "message.created",
+  )).toBe(true);
+  const cursor = previous.frames.at(-1)!.cursor!;
+  previous.ws.send(JSON.stringify({ type: "ack", scope, cursor }));
+  const missedBefore = await write(first, "committed-before-switch");
+  const oldClosed = once(previous.ws, "close");
+  await first.close();
+  expect((await oldClosed)[0]).toBe(1012);
+
+  const directory = await realpath(first.root);
+  migrateBotStorage("import", directory);
+  const next = await harness(directory, { openStorage: openSqliteModelStorage });
+  next.revoked.add("one:a");
+  const missedAfter = await write(next, "committed-after-switch");
+  const stale = await connect(next.url, "one:a");
+  await closed(stale.ws);
+  expect(stale.frames.some((frame) => frame.type === "ready")).toBe(false);
+
+  const outsider = await connect(next.url, "two:a");
+  await expect.poll(() => outsider.frames.at(-1)?.type).toBe("ready");
+  outsider.ws.send(JSON.stringify({ type: "subscribe", scope, after: cursor }));
+  await expect.poll(() => outsider.frames.at(-1)?.error?.code).toBe("PERMISSION_DENIED");
+  expect(outsider.frames.some((frame) => frame.changes?.length)).toBe(false);
+
+  const current = await connect(next.url, "one:b");
+  await expect.poll(() => current.frames.at(-1)?.type).toBe("ready");
+  current.ws.send(JSON.stringify({ type: "subscribe", scope, after: cursor }));
+  const messageIds = () => current.frames.flatMap((frame) => frame.changes ?? [])
+    .filter((change) => change.type === "message.created")
+    .map((change) => change.entityId);
+  await expect.poll(messageIds).toEqual([missedBefore, missedAfter]);
+  const live = await write(next, "delivered-after-resubscribe");
+  await expect.poll(messageIds).toEqual([missedBefore, missedAfter, live]);
+});
+
+test("BOT 重启时不响应关闭握手的客户端不能阻塞进程退出", async () => {
+  const h = await harness();
+  const ws = await socket(h.url);
+  ws.pause();
+  await h.close();
+  ws.resume();
+  await closed(ws);
+}, 3_000);
 
 test("Given 未鉴权连接占满预算 When 新连接或认证超时 Then 拒绝并回收", async () => {
   const h = await harness(undefined, {
@@ -279,11 +359,33 @@ test("Given 超时认证仍在等待 When 断线后不断重新连接 Then 未�
   await expect(access(path.join(h.root, "state.json"))).rejects.toThrow();
 });
 
-test("Given 游标已滑出回放窗口 When 订阅旧游标 Then RESET_REQUIRED 后从新游标继续", async () => {
-  const h = await harness();
+test("游标过期时实时订阅和重连均能按 RESET_REQUIRED 恢复", async () => {
+  const authPause = gate();
+  let blocked = false;
+  const h = await harness(undefined, {
+    authenticate: async (token) => {
+      if (blocked && token === "one:b") await authPause.authenticate();
+      return { ...identity, deviceId: token.split(":")[1]!, sessionId: token };
+    },
+  });
   const { human, room } = await setup(h);
   const cursor = (await h.call(`/conversations/${room}/snapshot`))
     .data as unknown as { cursor: string };
+  interface ReplayFrame {
+    type: string;
+    cursor?: string;
+    error?: { code: string; details: { head: string } };
+    changes?: Array<{ type: string }>;
+  }
+  const scope = `conversation:${room}`;
+  const live = await socket(h.url);
+  const liveEvents: ReplayFrame[] = [];
+  live.on("message", (data) => liveEvents.push(JSON.parse(data.toString())));
+  live.send(JSON.stringify({ type: "auth", token: "one:b" }));
+  await expect.poll(() => liveEvents.at(-1)?.type).toBe("ready");
+  live.send(JSON.stringify({ type: "subscribe", scope, after: cursor.cursor }));
+  await expect.poll(() => liveEvents.at(-1)?.type).toBe("changes");
+  blocked = true;
   for (let batch = 0; batch < 11; batch++) {
     const messages = Array.from({ length: 100 }, (_, index) => ({
       sourceId: `${batch}:${index}`,
@@ -300,19 +402,21 @@ test("Given 游标已滑出回放窗口 When 订阅旧游标 Then RESET_REQUIRED
       ).status,
     ).toBe(200);
   }
+  blocked = false;
+  authPause.release();
+  await expect.poll(() => liveEvents.at(-1)?.error?.code).toBe("RESET_REQUIRED");
+  expect(liveEvents.at(-1)?.type).toBe("scope_error");
+  expect(live.readyState).toBe(WebSocket.OPEN);
+  live.send(JSON.stringify({ type: "subscribe", scope, after: liveEvents.at(-1)!.error!.details.head }));
+  await expect.poll(() => liveEvents.at(-1)?.type).toBe("changes");
+
   const ws = await socket(h.url);
-  const events: Array<{
-    type: string;
-    cursor?: string;
-    error?: { code: string; details: { head: string } };
-    changes?: Array<{ type: string }>;
-  }> = [];
+  const events: ReplayFrame[] = [];
   ws.on("message", (data) => events.push(JSON.parse(data.toString())));
   ws.send(JSON.stringify({ type: "auth", token: "one:a" }));
   await expect
     .poll(() => events.some((event) => event.type === "ready"))
     .toBe(true);
-  const scope = `conversation:${room}`;
   ws.send(JSON.stringify({ type: "subscribe", scope, after: cursor.cursor }));
   await expect
     .poll(() => events.find((event) => event.error?.code === "RESET_REQUIRED"))
@@ -332,6 +436,9 @@ test("Given 游标已滑出回放窗口 When 订阅旧游标 Then RESET_REQUIRED
     operationId: "after-reset",
     content: [{ type: "text", text: "继续" }],
   });
+  await expect.poll(() => liveEvents.at(-1)?.changes?.some(
+    (change) => change.type === "message.created",
+  )).toBe(true);
   await expect
     .poll(() =>
       events.some((event) =>
