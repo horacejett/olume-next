@@ -51,6 +51,7 @@ const mocks = vi.hoisted(() => ({
   getControlledState: vi.fn(),
   revoke: vi.fn(),
   thread: vi.fn(),
+  listThreads: vi.fn(),
   /** Live activity of the speaking Session (null = not running on this machine). */
   activity: null as null | { compactDetail: string; startedAtMs: number | null; phase: string },
   ownerGeneration: { dataOwnerId: 'account-a', generation: 1 },
@@ -301,6 +302,7 @@ beforeEach(() => {
     replies: [msg({ id: `reply-${rootId}`, content: `Reply to ${rootId}` })],
     hasMore: false,
   }));
+  mocks.listThreads.mockReset().mockResolvedValue({ ok: true, threads: [], hasMore: false, nextBefore: null });
   mocks.reply.mockReset().mockResolvedValue({ ok: true, messageId: 'new-reply' });
   mocks.shareToMain.mockReset().mockResolvedValue({ ok: true, messageId: 'share-1', alreadyShared: false });
   mocks.toastInfo.mockReset();
@@ -322,7 +324,7 @@ beforeEach(() => {
       cleanupCachedImages: vi.fn(async () => undefined),
       getFileThumbnail: vi.fn(async () => null),
       maker: {
-        chatServer: { thread: mocks.thread, reply: mocks.reply, shareToMain: mocks.shareToMain, reactors: vi.fn(async () => ({ ok: true, reactors: [] })) },
+        chatServer: { thread: mocks.thread, listThreads: mocks.listThreads, reply: mocks.reply, shareToMain: mocks.shareToMain, reactors: vi.fn(async () => ({ ok: true, reactors: [] })) },
         listBotGroups: vi.fn(async () => ({ ok: true, groups: [] })),
         getBotGroup: (...args: unknown[]) => mocks.getBotGroup(...args),
         sendBotGroupMessage: (...args: unknown[]) => mocks.sendBotGroupMessage(...args),
@@ -628,6 +630,48 @@ describe('BotGroupChatView', () => {
     });
   });
 
+  // Covers the normal group header, short page with an authoritative cursor, search and the existing reply path.
+  it('browses and searches cloud-indexed topics from the group header, then replies in an older topic', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const topic = (rootId: string, rootText: string) => ({
+      rootId, rootText, rootAuthorName: 'Alice', rootAuthorBotId: null, replyCount: 1,
+      unread: { count: 0, mentioned: false }, lastReply: null,
+    });
+    mocks.getBotGroup.mockResolvedValue({ ok: true, group: detail({ serverBacked: true, supportsGroupThreadIndex: true }) });
+    mocks.listThreads.mockImplementation(async ({ scope, query, before }: { scope: string; query?: string; before?: string }) => {
+      if (query) return { ok: true, threads: [topic('older-topic', '旧话题')], hasMore: false, nextBefore: null };
+      if (scope === 'mine') return { ok: true, threads: [topic('my-topic', '与我有关的话题')], hasMore: false, nextBefore: null };
+      if (before) return { ok: true, threads: [topic('older-topic', '旧话题')], hasMore: false, nextBefore: null };
+      return { ok: true, threads: [topic('newer-topic', '最新话题')], hasMore: true, nextBefore: '70' };
+    });
+
+    const user = userEvent.setup();
+    renderView();
+    const trigger = await screen.findByRole('button', { name: 'bots.groupChat.server.thread.openIndex' });
+    expect(mocks.listThreads).not.toHaveBeenCalled();
+    await user.click(trigger);
+    const list = screen.getByRole('dialog', { name: 'bots.groupChat.server.thread.indexTitle' });
+    expect(await within(list).findByText('最新话题')).toBeTruthy();
+    await user.click(within(list).getByRole('button', { name: 'bots.groupChat.server.thread.loadMore' }));
+    expect(await within(list).findByText('旧话题')).toBeTruthy();
+    expect(within(list).getByText('最新话题')).toBeTruthy();
+    expect(mocks.listThreads).toHaveBeenCalledWith({ groupId: 'g1', scope: 'all', before: '70' });
+
+    await user.click(within(list).getByText('bots.groupChat.server.thread.filterMine'));
+    expect(await within(list).findByText('与我有关的话题')).toBeTruthy();
+    await user.type(within(list).getByRole('searchbox'), '旧话题{Enter}');
+    expect(await within(list).findByText('旧话题')).toBeTruthy();
+    expect(mocks.listThreads).toHaveBeenLastCalledWith({ groupId: 'g1', scope: 'mine', query: '旧话题' });
+    await user.click(within(list).getByText('旧话题'));
+    expect(await screen.findByText('Reply to older-topic')).toBeTruthy();
+    expect(mocks.thread).toHaveBeenCalledWith(expect.objectContaining({ groupId: 'g1', rootId: 'older-topic' }));
+
+    const panel = screen.getByRole('complementary', { name: 'bots.groupChat.server.topic' });
+    await user.type(within(panel).getByRole('textbox'), '继续处理');
+    await user.click(within(panel).getByRole('button', { name: 'bots.groupChat.server.sendReply' }));
+    expect(mocks.reply).toHaveBeenCalledWith(expect.objectContaining({ groupId: 'g1', rootId: 'older-topic', text: '继续处理' }));
+  });
+
   it('expands a sibling thread panel, keeps the group usable, switches threads and restores the layout on close', async () => {
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
     mocks.getBotGroup.mockResolvedValue({ ok: true, group: detail({ serverBacked: true }) });
@@ -635,6 +679,8 @@ describe('BotGroupChatView', () => {
     renderView();
     const main = (await screen.findByText('周六 8:10 有票')).closest('main')!;
     const composer = within(main).getByRole('textbox');
+    expect(screen.queryByRole('button', { name: 'bots.groupChat.server.thread.openIndex' })).toBeNull();
+    expect(mocks.listThreads).not.toHaveBeenCalled();
     const triggers = within(main).getAllByRole('button', { name: 'bots.groupChat.server.startTopic' });
     await user.click(triggers[0]!);
     const panel = screen.getByRole('complementary', { name: 'bots.groupChat.server.topic' });
@@ -3790,6 +3836,25 @@ describe('pending main-chat copies across accounts', () => {
   const t = (name: string) => `bots.groupChat.server.thread.${name}`;
   beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }); });
   afterEach(() => { mocks.ownerGeneration = { dataOwnerId: 'account-a', generation: 1 }; });
+
+  it('does not render a late indexed topic page after an account change', async () => {
+    mocks.getBotGroup.mockResolvedValue({ ok: true, group: detail({ serverBacked: true, supportsGroupThreadIndex: true }) });
+    let finishOldRead!: (result: unknown) => void;
+    mocks.listThreads.mockImplementationOnce(() => new Promise(resolve => { finishOldRead = resolve; }));
+    const user = userEvent.setup();
+    renderView();
+    await user.click(await screen.findByRole('button', { name: t('openIndex') }));
+    const list = screen.getByRole('dialog', { name: t('indexTitle') });
+    await waitFor(() => expect(mocks.listThreads).toHaveBeenCalledTimes(1));
+
+    mocks.ownerGeneration = { dataOwnerId: 'account-b', generation: 2 };
+    await act(async () => { finishOldRead({ ok: true, hasMore: false, nextBefore: null, threads: [
+      { rootId: 'old-account-thread', rootText: '旧账号话题', unread: { count: 0 }, lastReply: null },
+    ] }); });
+    expect(within(list).queryByText('旧账号话题')).toBeNull();
+    await user.click(within(list).getByRole('button', { name: t('loadFailed') }));
+    expect(mocks.listThreads).toHaveBeenCalledTimes(2);
+  });
 
   it('does not offer one account\'s failed copy to the next account in the same group', async () => {
     mocks.getBotGroup.mockResolvedValue({ ok: true, group: detail({ serverBacked: true, messages: [msg({ id: 'u1', content: 'A' })] }) });

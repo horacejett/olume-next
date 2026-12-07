@@ -67,6 +67,7 @@ import { BotGroupAvatarStack } from './BotGroupAvatars';
 import { botGroupAttachmentScope, refreshPendingBotGroupAttachments } from './botGroupAttachments';
 import { BotGroupComposer } from './BotGroupComposer';
 import { BotGroupThreadHint } from './BotGroupThreadHint';
+import { ChatThreadDirectory } from './ChatThreadDirectory';
 import { findThreadMessageElement, flashThreadTarget } from './BotGroupThreadViews';
 import {
   BotGroupHeaderStatusText,
@@ -617,6 +618,21 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [group?.serverBacked, threadRootId, closeThread, shareScope]);
 
+  const onOpenThread = useCallback((messageId: string, focusMessageId?: string) => {
+    threadOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (threadCloseAnimationRef.current) {
+      threadCloseAnimationRef.current.cancel();
+      threadCloseAnimationRef.current = null;
+      const panel = threadLayoutRef.current?.querySelector('aside');
+      if (panel) panel.inert = false;
+      if (messageId === threadRootIdRef.current) {
+        (panel?.querySelector<HTMLTextAreaElement>('textarea:not(:disabled)') ?? panel?.querySelector<HTMLButtonElement>('header button'))?.focus();
+      }
+    }
+    setThreadRootId(messageId);
+    setThreadFocus(focusMessageId ? { messageId: focusMessageId, nonce: Date.now() } : null);
+  }, []);
+
   const settingsLabel = t('bots.groupChat.settings.open');
   const headerStatus = headerGroup ? botGroupHeaderStatus(headerGroup, displayName, t) : null;
   // A single-speaker group has no organizer: requests queue everyone or the named teammates.
@@ -650,6 +666,8 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
           </span>
         </button>
         <div className="ml-auto flex shrink-0 items-center">
+          {group?.supportsGroupThreadIndex && <ChatThreadDirectory key={group.id} groupId={group.id}
+            members={members} legacyThreads={group.threads ?? []} onOpenThread={onOpenThread} />}
           {headerGroup.serverBacked && headerGroup.canInvite && <ChatInviteButton groupId={headerGroup.id} />}
           <Tip text={settingsLabel}>
             <button
@@ -665,7 +683,7 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
         </div>
       </div>
     );
-  }, [headerGroup?.name, headerGroup?.id, headerGroup?.serverBacked, headerGroup?.canInvite, members, organizerBotId, headerStatus, openSettings, separator, settingsLabel]);
+  }, [headerGroup?.name, headerGroup?.id, headerGroup?.serverBacked, headerGroup?.canInvite, members, organizerBotId, headerStatus, openSettings, separator, settingsLabel, group?.supportsGroupThreadIndex, group?.id, group?.threads, onOpenThread]);
   useRegisterContentHeader(header);
 
   const running = group?.round.status === 'running';
@@ -937,20 +955,6 @@ function BotGroupChatContent({ groupId }: { groupId: string }) {
   const onQuote = useCallback((messageId: string) => {
     const message = messageByIdRef.current.get(messageId);
     if (message) setQuoteDraft(botGroupQuoteFromMessage(message));
-  }, []);
-  const onOpenThread = useCallback((messageId: string, focusMessageId?: string) => {
-    threadOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (threadCloseAnimationRef.current) {
-      threadCloseAnimationRef.current.cancel();
-      threadCloseAnimationRef.current = null;
-      const panel = threadLayoutRef.current?.querySelector('aside');
-      if (panel) panel.inert = false;
-      if (messageId === threadRootIdRef.current) {
-        (panel?.querySelector<HTMLTextAreaElement>('textarea:not(:disabled)') ?? panel?.querySelector<HTMLButtonElement>('header button'))?.focus();
-      }
-    }
-    setThreadRootId(messageId);
-    setThreadFocus(focusMessageId ? { messageId: focusMessageId, nonce: Date.now() } : null);
   }, []);
   const onSending = useCallback(() => { stickToBottomRef.current = true; }, []);
 

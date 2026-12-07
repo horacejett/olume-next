@@ -3205,6 +3205,64 @@ describe('Chat Server result delivery and refresh', () => {
       expect(older.group.threads).toBeUndefined();
     });
 
+    it.each([1, undefined, 2])('negotiates paginated group threads only for capability version 1 (flag=%s)', async flag => {
+      const supported = flag === 1;
+      const older = { ...root, id: '10000000-0000-4000-8000-000000000099', seq: '1' };
+      fixture.handle.mockImplementation((route, method, body) => {
+        if (route === '/me') return { body: { actor: { id: selfId }, capabilities: { groupThreadIndex: flag } } };
+        if (route.startsWith(`/conversations/${roomId}/threads?`)) {
+          const params = new URLSearchParams(route.split('?')[1]);
+          const next = params.has('before');
+          return { body: {
+            threads: [{ root: next ? older : root, latestReply: replies[0], replyCount: 2, following: true,
+              unread: { count: 1, mentioned: true, latestSeq: '4' } }],
+            hasMore: !next, nextBefore: next ? null : '4',
+          } };
+        }
+        return threadResponse(route, method, body);
+      });
+      const current = await service.getGroup(roomId);
+      expect(current).toMatchObject({ ok: true });
+      if (!current.ok) return;
+      expect(current.group.supportsGroupThreadIndex).toBe(supported ? true : undefined);
+      if (!supported) {
+        expect(await service.chatServer!.listThreads!({ groupId: roomId })).toEqual({ ok: false, errorCode: 'UNSUPPORTED_OPERATION' });
+        expect(fixture.handle.mock.calls.some(([route]) => String(route).includes('/threads?'))).toBe(false);
+        expect(await service.chatServer!.thread({ groupId: roomId, rootId })).toMatchObject({ ok: true });
+        return;
+      }
+      const first = await service.chatServer!.listThreads!({ groupId: roomId, scope: 'mine', query: '  @Bot  ', limit: 20 });
+      expect(first).toMatchObject({ ok: true, hasMore: true, nextBefore: '4',
+        threads: [{ rootId, rootText: '周末去哪？ @Bot', following: true, unread: { count: 1, mentioned: true, latest: 4 } }] });
+      expect(fixture.handle).toHaveBeenCalledWith(`/conversations/${roomId}/threads?limit=20&scope=mine&q=%40Bot`, 'GET', undefined);
+      expect(await service.chatServer!.listThreads!({ groupId: roomId, before: '4' })).toMatchObject({
+        ok: true, threads: [{ rootId: older.id }], hasMore: false, nextBefore: null,
+      });
+      expect(fixture.handle).toHaveBeenCalledWith(`/conversations/${roomId}/threads?limit=20&scope=all&before=4`, 'GET', undefined);
+      expect(await service.chatServer!.listThreads!({ groupId: roomId, before: '4&scope=all' })).toEqual({ ok: false, errorCode: 'INVALID_INPUT' });
+    });
+
+    it('honors Retry-After for indexed topics without delaying normal thread history', async () => {
+      let requests = 0;
+      fixture.handle.mockImplementation((route, method, body) => {
+        if (route === '/me') return { body: { actor: { id: selfId }, capabilities: { groupThreadIndex: 1 } } };
+        if (route.includes('/threads?')) {
+          if (++requests === 1) return { status: 429, headers: { 'retry-after': '2' }, body: { code: 'RATE_LIMITED' } };
+          return { body: { threads: [], hasMore: false, nextBefore: null } };
+        }
+        return threadResponse(route, method, body);
+      });
+      const load = () => service.chatServer!.listThreads!({ groupId: roomId });
+      const first = await load();
+      expect(first).toEqual({ ok: false, errorCode: 'RATE_LIMITED', retryAt: Date.now() + 2000 });
+      expect(await load()).toEqual(first);
+      expect(requests).toBe(1);
+      expect(await service.chatServer!.thread({ groupId: roomId, rootId })).toMatchObject({ ok: true });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(await load()).toEqual({ ok: true, threads: [], hasMore: false, nextBefore: null });
+      expect(requests).toBe(2);
+    });
+
     it('records a Thread read once when its latest page is read, and never moves it back', async () => {
       let readSeq = '2';
       fixture.handle.mockImplementation((route, method, body) => {
