@@ -12,38 +12,11 @@ import {
 import { open, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { CloudPrincipal } from "../cloud-contract.ts";
-import {
-  canonical,
-  hash,
-  object,
-  openStore,
-  requireValue,
-  text,
-} from "./store.ts";
+import { canonical, hash, object, requireValue, text } from "./store.ts";
 import { sameIdentity } from "./realtime.ts";
 import { byteRange, matchesEntityTag } from "./objectRange.ts";
+import { openObjectMetadata, type StoredObject } from "./object-store.ts";
 
-interface StoredObject {
-  accessKey?: string;
-  id: string;
-  owner: string;
-  room: string | null;
-  actor: string | null;
-  name: string;
-  type: string;
-  size: number;
-  createdAt: number;
-  status: "pending" | "uploaded" | "sealed";
-  digest?: string;
-  receipt: string;
-  requestHash: string;
-  avatarManaged?: true;
-  unreferencedAt?: number;
-}
-interface ObjectState {
-  version: 1;
-  objects: StoredObject[];
-}
 interface Ticket {
   accessKey?: string;
   id: string;
@@ -56,6 +29,7 @@ interface Ticket {
 export interface ObjectOptions {
   publicBaseUrl: string;
   allowLoopback?: boolean;
+  storageMode?: "json" | "sqlite";
   ownerBytes?: number;
   totalBytes?: number;
   uploadLifetimeMs?: number;
@@ -138,89 +112,11 @@ export function createObjects(deps: ObjectDependencies) {
   const directory = path.join(deps.dataDir, "objects");
   const bytesDirectory = path.join(directory, "bytes");
   mkdirSync(bytesDirectory, { recursive: true, mode: 0o700 });
-  const store = openStore<ObjectState>(
-    directory,
-    () => ({ version: 1, objects: [] }),
-    (value) => {
-      const state = object(value);
-      requireValue(
-        state.version === 1 && Array.isArray(state.objects),
-        500,
-        "INVALID_OBJECT_STORE",
-      );
-      const ids = new Set();
-      for (const raw of state.objects) {
-        const row = object(raw);
-        requireValue(
-          typeof row.id === "string" && uuid.test(row.id) && !ids.has(row.id),
-          500,
-          "INVALID_OBJECT_STORE",
-        );
-        ids.add(row.id);
-        requireValue(
-          row.accessKey === undefined || typeof row.accessKey === "string",
-          500,
-          "INVALID_OBJECT_STORE",
-        );
-        requireValue(
-          typeof row.owner === "string" &&
-            /^[a-f\d]{64}$/.test(row.owner) &&
-            typeof row.name === "string" &&
-            typeof row.type === "string" &&
-            Number.isSafeInteger(row.size) &&
-            Number(row.size) > 0 &&
-            Number(row.size) <= 100 * 1024 ** 2 &&
-            Number.isSafeInteger(row.createdAt),
-          500,
-          "INVALID_OBJECT_STORE",
-        );
-        requireValue(
-          row.room === null ||
-            (typeof row.room === "string" && uuid.test(row.room)),
-          500,
-          "INVALID_OBJECT_STORE",
-        );
-        requireValue(
-          row.actor === null ||
-            (typeof row.actor === "string" && uuid.test(row.actor)),
-          500,
-          "INVALID_OBJECT_STORE",
-        );
-        requireValue(
-          ["pending", "uploaded", "sealed"].includes(String(row.status)) &&
-            typeof row.receipt === "string" &&
-            typeof row.requestHash === "string",
-          500,
-          "INVALID_OBJECT_STORE",
-        );
-        if (row.status !== "pending")
-          requireValue(
-            typeof row.digest === "string" && /^[a-f\d]{64}$/.test(row.digest),
-            500,
-            "INVALID_OBJECT_STORE",
-          );
-        requireValue(
-          (row.avatarManaged === undefined ||
-            (row.avatarManaged === true && row.room === null)) &&
-            (row.unreferencedAt === undefined ||
-              (row.avatarManaged === true &&
-                Number.isSafeInteger(row.unreferencedAt) &&
-                Number(row.unreferencedAt) >= 0)),
-          500,
-          "INVALID_OBJECT_STORE",
-        );
-      }
-    },
-  );
+  const store = openObjectMetadata(directory, options.storageMode);
   const fileOf = (id: string) => path.join(bytesDirectory, id);
   // 崩溃产生的临时文件和未入账字节只按服务生成的文件名回收。
   try {
-    const known = new Set(
-      store
-        .read()
-        .objects.filter((row) => row.status !== "pending")
-        .map((row) => row.id),
-    );
+    const known = store.byteIds();
     for (const name of readdirSync(bytesDirectory))
       if (
         (uuid.test(name) || /^[a-f\d-]+\.part$/.test(name)) &&
@@ -263,7 +159,7 @@ export function createObjects(deps: ObjectDependencies) {
     }
   }
   function row(id: string) {
-    const found = store.read().objects.find((value) => value.id === id);
+    const found = store.byId(id);
     requireValue(found, 404, "MEDIA_NOT_FOUND");
     return found;
   }
@@ -356,7 +252,7 @@ export function createObjects(deps: ObjectDependencies) {
       canonical([ownerKey(principal), room, actor ?? null, operation]),
     );
     const requestHash = hash(canonical({ name, type, size }));
-    let entry = store.read().objects.find((value) => value.receipt === receipt);
+    let entry = store.byReceipt(receipt);
     if (entry) {
       authorize(principal, entry, true);
       requireValue(
@@ -370,21 +266,15 @@ export function createObjects(deps: ObjectDependencies) {
         "UPLOAD_EXPIRED",
       );
     } else {
-      const rows = store.read().objects;
+      const usage = store.usage(ownerKey(principal));
       requireValue(
-        rows.length < 20_000 &&
-          rows.filter((value) => value.owner === ownerKey(principal)).length <
-            2000,
+        usage.totalCount < 20_000 && usage.ownerCount < 2000,
         507,
         "OBJECT_LIMIT",
       );
       requireValue(
-        rows.reduce((sum, value) => sum + value.size, 0) + size <= totalBytes &&
-          rows
-            .filter((value) => value.owner === ownerKey(principal))
-            .reduce((sum, value) => sum + value.size, 0) +
-            size <=
-            ownerBytes,
+        usage.totalBytes + size <= totalBytes &&
+          usage.ownerBytes + size <= ownerBytes,
         507,
         "OBJECT_QUOTA_EXCEEDED",
       );
@@ -405,7 +295,7 @@ export function createObjects(deps: ObjectDependencies) {
           ? { avatarManaged: true as const }
           : {}),
       };
-      store.transaction((draft) => draft.objects.push(entry!));
+      store.add(entry);
     }
     const putUrl = mint(entry, "PUT", principal, token);
     return room
@@ -441,8 +331,8 @@ export function createObjects(deps: ObjectDependencies) {
       "UPLOAD_EXPIRED",
     );
     if (entry.status !== "sealed")
-      store.transaction((draft) => {
-        draft.objects.find((value) => value.id === id)!.status = "sealed";
+      store.edit([id], (saved) => {
+        saved.status = "sealed";
       });
     return { id };
   }
@@ -582,8 +472,7 @@ export function createObjects(deps: ObjectDependencies) {
         await parent.close();
       }
       await check();
-      store.transaction((draft) => {
-        const saved = draft.objects.find((value) => value.id === entry.id)!;
+      store.edit([entry.id], (saved) => {
         saved.digest = checksum;
         saved.status = entry.room
           ? entry.status === "sealed"
@@ -708,64 +597,57 @@ export function createObjects(deps: ObjectDependencies) {
 
   function collect() {
     if (closed) return;
-    const referenced = deps.referenced();
+    const manageAvatars = options.avatarRetention === "companion-only";
+    const managedAvatars = manageAvatars ? store.managedAvatars() : [];
     const avatars = new Set<string>();
-    for (const url of deps.referencedAvatars()) {
-      // 迁移公开域名后，旧资料中的同一对象 URL 也必须保留引用。
-      try {
-        const id = /^\/public\/avatars\/([a-f\d-]+)$/.exec(
-          new URL(url).pathname,
-        )?.[1];
-        if (id) avatars.add(id);
-      } catch {
-        /* 外部头像不是本对象服务的引用。 */
+    if (managedAvatars.length) {
+      for (const url of deps.referencedAvatars()) {
+        // 迁移公开域名后，旧资料中的同一对象 URL 也必须保留引用。
+        try {
+          const id = /^\/public\/avatars\/([a-f\d-]+)$/.exec(
+            new URL(url).pathname,
+          )?.[1];
+          if (id) avatars.add(id);
+        } catch {
+          /* 外部头像不是本对象服务的引用。 */
+        }
       }
     }
-    const managedAvatars =
-      options.avatarRetention === "companion-only"
-        ? store
-            .read()
-            .objects.filter(
-              (entry) => entry.avatarManaged && entry.status === "sealed",
-            )
-        : [];
     const referenceChanges = managedAvatars.filter((entry) =>
       avatars.has(entry.id)
         ? entry.unreferencedAt !== undefined
         : entry.unreferencedAt === undefined,
     );
     if (referenceChanges.length) {
-      const changes = new Set(referenceChanges.map((entry) => entry.id));
-      store.transaction((draft) => {
-        for (const entry of draft.objects)
-          if (changes.has(entry.id)) {
-            if (avatars.has(entry.id)) delete entry.unreferencedAt;
-            else entry.unreferencedAt = now();
-          }
-      });
-    }
-    const expired = store.read().objects.filter((entry) => {
-      if (active.has(entry.id) || [...downloads.values()].includes(entry.id))
-        return false;
-      if (entry.status !== "sealed")
-        return entry.createdAt + uploadLifetime <= now();
-      if (entry.room !== null)
-        return (
-          !referenced.has(entry.id) && entry.createdAt + orphanLifetime <= now()
-        );
-      return (
-        options.avatarRetention === "companion-only" &&
-        entry.avatarManaged &&
-        !avatars.has(entry.id) &&
-        entry.unreferencedAt !== undefined &&
-        entry.unreferencedAt + orphanLifetime <= now()
+      store.edit(
+        referenceChanges.map((entry) => entry.id),
+        (entry) => {
+          if (avatars.has(entry.id)) delete entry.unreferencedAt;
+          else entry.unreferencedAt = now();
+        },
       );
+    }
+    const current = now();
+    const candidates = store.expiryCandidates(
+      current - uploadLifetime,
+      current - orphanLifetime,
+      manageAvatars,
+    );
+    if (!candidates.length) return;
+    const referenced = candidates.some(
+      (entry) => entry.status === "sealed" && entry.room !== null,
+    )
+      ? deps.referenced()
+      : new Set<string>();
+    const reading = new Set(downloads.values());
+    const expired = candidates.filter((entry) => {
+      if (active.has(entry.id) || reading.has(entry.id)) return false;
+      if (entry.status !== "sealed") return true;
+      return !(entry.room === null ? avatars : referenced).has(entry.id);
     });
     if (!expired.length) return;
-    const ids = new Set(expired.map((entry) => entry.id));
-    store.transaction((draft) => {
-      draft.objects = draft.objects.filter((entry) => !ids.has(entry.id));
-    });
+    const ids = expired.map((entry) => entry.id);
+    store.remove(ids);
     for (const id of ids) {
       if (existsSync(fileOf(id))) unlinkSync(fileOf(id));
     }
@@ -814,9 +696,8 @@ export function createObjects(deps: ObjectDependencies) {
       );
       // 先撤销回收候选标记；即使后续资料事务失败，也只会延后回收，不会误删。
       if (entry.unreferencedAt !== undefined)
-        store.transaction((draft) => {
-          delete draft.objects.find((value) => value.id === entry.id)!
-            .unreferencedAt;
+        store.edit([entry.id], (saved) => {
+          delete saved.unreferencedAt;
         });
     },
     async close() {
