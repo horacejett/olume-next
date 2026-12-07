@@ -1,6 +1,7 @@
 import { createNewApiAdapter } from '../apps/account-service/src/new-api.ts';
 import { readModelGatewayConfig } from './model-gateway-config.ts';
 import { createModelGatewayServer, modelGatewayHost, modelGatewayPort } from './model-gateway.ts';
+import { startConfiguredRuntimeHealth } from './runtime-health.ts';
 
 function main() {
   const config = readModelGatewayConfig();
@@ -9,8 +10,10 @@ function main() {
     baseUrl: origin, region, liveModels: true, tokenNamespace: 'olume-model-worker',
   })] as const));
   const server = createModelGatewayServer({ ...config, adapters, shutdownSignal: shutdown.signal });
+  const stopHealth = startConfiguredRuntimeHealth('model');
   const stop = () => {
     if (shutdown.signal.aborted) return;
+    stopHealth?.();
     shutdown.abort();
     server.close();
     server.closeAllConnections();

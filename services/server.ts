@@ -1,13 +1,13 @@
 import { readConfig } from '../apps/account-service/src/config.ts';
 import { createNewApiAdapter } from '../apps/account-service/src/new-api.ts';
-import { readModelBridgeKey } from './model-bridge-key.ts';
+import { readConfiguredModelBridge, readModelBridgeKey } from './model-bridge-key.ts';
 import { createCloudRuntime } from './runtime.ts';
+import { startConfiguredRuntimeHealth } from './runtime-health.ts';
 
 async function main(): Promise<void> {
   const config = readConfig();
-  const bridgeKeyFile = process.env.OLUME_MODEL_AUTH_BRIDGE_KEY_FILE;
-  const endpoint = process.env.OLUME_MODEL_GATEWAY_ENDPOINT;
-  if (endpoint !== undefined && bridgeKeyFile === undefined) throw new Error('MODEL_BRIDGE_REQUIRED');
+  const modelBridge = readConfiguredModelBridge();
+  if (modelBridge === null) console.error('OLUME 模型授权桥配置无效，仅模型服务暂停。');
   const botKeyFile = process.env.OLUME_BOT_AUTH_BRIDGE_KEY_FILE;
   let botAuthBridge: { key: string } | null | undefined;
   if (botKeyFile !== undefined) {
@@ -20,7 +20,7 @@ async function main(): Promise<void> {
   }
   const runtime = await createCloudRuntime({
     config,
-    ...(bridgeKeyFile !== undefined ? { modelBridge: { key: readModelBridgeKey(bridgeKeyFile), endpoint } } : {}),
+    modelBridge,
     botAuthBridge,
     // 统一发布入口显式开放单任务协作；鉴权、范围和恢复撤销由宿主统一处理。
     sharedTasks: true,
@@ -39,7 +39,9 @@ async function main(): Promise<void> {
       liveModels: config.liveModels,
     }),
   });
+  const stopHealth = startConfiguredRuntimeHealth('account');
   const stop = () => {
+    stopHealth?.();
     void runtime.close().catch(() => {
       console.error('OLUME 云服务关闭失败，请核对进程和存储锁。');
       process.exitCode = 1;

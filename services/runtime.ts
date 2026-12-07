@@ -5,6 +5,7 @@ import type { readConfig } from '../apps/account-service/src/config.ts';
 import type { GatewayAdapter } from '../apps/account-service/src/contracts.ts';
 import { createAccountHttpServer } from '../apps/account-service/src/http-server.ts';
 import { createAccountService } from '../apps/account-service/src/service.ts';
+import { validateModelGatewayEndpoint } from '../apps/account-service/src/model-gateway-endpoint.ts';
 import { startModelAuthBridge } from './model-auth-bridge.ts';
 import { startBotAuthBridge } from './bot-auth-bridge.ts';
 import { BOT_CLOUD_WEB_SOCKET_PATH, isBotCloudHttpPath } from './bot-worker-routing.ts';
@@ -67,7 +68,7 @@ export interface CloudRuntimeOptions {
   /** 独立个人技能市场；库默认关闭，由统一发布入口显式启用。 */
   skillHub?: boolean;
   gateway: GatewayAdapter;
-  modelBridge?: { key: string; port?: number; endpoint?: string };
+  modelBridge?: { key: string; port?: number; endpoint?: string } | null;
   /** 显式切出 BOT。密钥失效时只关闭 BOT 授权，账户仍独立运行。 */
   botAuthBridge?: { key: string; port?: number } | null;
   /** 由宿主显式提供的仓库外文件；缺省不启用 TURN。 */
@@ -222,15 +223,25 @@ export async function createCloudRuntime({
         }
       });
     }
+    let modelEndpoint: string | undefined;
+    if (modelBridge?.endpoint !== undefined) {
+      try {
+        modelEndpoint = validateModelGatewayEndpoint(modelBridge.endpoint);
+      } catch {
+        modelBridge = null;
+        console.error('OLUME 模型服务入口无效，仅模型服务暂停。');
+      }
+    }
     const modelCatalog = createPublicModelCatalog();
     const accountHandler = createAccountService({
       ...config, store: account.store, gateway, identityCards: cards,
       internationalGateway: createInternationalGateway(config.internationalGatewayConfig),
-      modelGatewayEndpoint: modelBridge?.endpoint,
+      modelGatewayEndpoint: modelEndpoint,
     });
     if (modelBridge) {
+      const { key, port } = modelBridge;
       bridge = await startOptional('模型授权桥', () => startModelAuthBridge({
-        key: modelBridge.key, port: modelBridge.port, authorize: accountHandler.authorizeModel,
+        key, port, authorize: accountHandler.authorizeModel,
       }));
     }
     const shutdown = new AbortController();
@@ -260,7 +271,8 @@ export async function createCloudRuntime({
           response.end('{"error":{"code":"BOT_SERVICE_EXTERNAL"}}');
           return true;
         }
-        if (modelBridge && (pathname.startsWith('/gateway/') || modelReadPaths.has(pathname))) {
+        if (modelBridge !== undefined && (pathname.startsWith('/gateway/') || modelReadPaths.has(pathname) ||
+            (!bridge && (pathname === '/api/model-access/credentials' || pathname === '/api/model-access/credentials/rotate')))) {
           response.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Connection: 'close' });
           response.end('{"error":{"code":"MODEL_SERVICE_EXTERNAL"}}');
           return true;

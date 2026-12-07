@@ -15,6 +15,7 @@ import { digest } from '../apps/account-service/src/sessions.ts';
 import { runAccountLifecycleOperation } from '../apps/account-service/src/account-lifecycle.ts';
 import { createCloudRuntime, type CloudRuntimeOptions } from './runtime.ts';
 import { createModelGatewayServer } from './model-gateway.ts';
+import { readConfiguredModelBridge } from './model-bridge-key.ts';
 import { createBotAuthClient } from './bot-auth-bridge.ts';
 import { botOwnerKey } from './bot-owner-key.ts';
 import { createBotWorker, createScopedBotWorkerAuthorization } from './bot-worker.ts';
@@ -1001,6 +1002,26 @@ test('模型授权桥端口不可用时保留登录与续期，模型路由继�
     expect(await response.json()).toEqual({ error: { code: 'MODEL_SERVICE_EXTERNAL' } });
   }
   expect(errors.mock.calls).toEqual([['OLUME 模型授权桥启动失败，仅该服务暂停。']]);
+});
+
+test('模型独立入口或密钥配置无效不阻断认证，并暂停模型凭据发放', async () => {
+  expect(readConfiguredModelBridge({})).toBeUndefined();
+  expect(readConfiguredModelBridge({ OLUME_MODEL_GATEWAY_ENDPOINT: 'https://synthetic.invalid/gateway' })).toBeNull();
+  expect(readConfiguredModelBridge({ OLUME_MODEL_AUTH_BRIDGE_KEY_FILE: 'missing-fixture-key' })).toBeNull();
+
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  cleanup.push(async () => errors.mockRestore());
+  const f = await fixture(undefined, false, undefined, {
+    modelBridge: { key: Buffer.alloc(32, 13).toString('base64url'), port: 0, endpoint: 'http://synthetic.invalid/gateway' },
+  });
+  const pair = await assertLoginAndDevice(f, 'invalid-model-endpoint');
+  expect(f.runtime.modelAuthServer).toBeUndefined();
+  for (const route of ['/api/model-access/models', '/api/model-access/credentials', '/api/model-access/credentials/rotate']) {
+    const response = await f.request(route, pair.accessToken);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: { code: 'MODEL_SERVICE_EXTERNAL' } });
+  }
+  expect(errors.mock.calls).toEqual([['OLUME 模型服务入口无效，仅模型服务暂停。']]);
 });
 
 test('授权桥独立监听，模型退出后账户登录、刷新与设备目录继续工作', async () => {

@@ -20,6 +20,7 @@ import { validateAuthRedirect } from "./auth-redirect.ts";
 import { readBoundedBody } from "./request-body.ts";
 import { gatewayImageGuide } from "./gateway-images.ts";
 import { gatewayModelBasename } from "./gateway-model-catalog.ts";
+import { validateModelGatewayEndpoint } from "./model-gateway-endpoint.ts";
 
 import type { IdentityCardIssuer } from "./identity-cards.ts";
 import type { ConnectionTokens } from "./connection-tokens.ts";
@@ -105,13 +106,9 @@ export function createAccountService(options: {
 }) {
   const now = options.now ?? Date.now;
   const origin = new URL(options.publicUrl).origin;
-  let modelGatewayEndpoint = `${origin}/gateway`;
-  if (options.modelGatewayEndpoint !== undefined) {
-    const target = new URL(options.modelGatewayEndpoint);
-    if (target.protocol !== "https:" || target.username || target.password || target.search || target.hash ||
-        target.pathname !== "/gateway") throw new Error("MODEL_GATEWAY_ENDPOINT_INVALID");
-    modelGatewayEndpoint = target.href;
-  }
+  const modelGatewayEndpoint = options.modelGatewayEndpoint === undefined
+    ? `${origin}/gateway`
+    : validateModelGatewayEndpoint(options.modelGatewayEndpoint);
   const international = options.internationalGateway;
   const sessions = createSessions({ ...options, issuer: origin, internationalDeployment: international?.deployment });
   const accountSecurity = createAccountSecurity({ ...options, issuer: origin });

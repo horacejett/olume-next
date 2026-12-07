@@ -6,6 +6,7 @@ import {
   readBotWorkerConfiguration,
 } from './bot-worker.ts';
 import { CloudError } from './companion-cloud/store.ts';
+import { startConfiguredRuntimeHealth } from './runtime-health.ts';
 
 async function bridgeOperation<T>(operation: () => Promise<T>): Promise<T> {
   try {
@@ -34,9 +35,11 @@ async function main() {
   }, botOwnerKey);
   const starting = createBotWorker({ ...config, authorization });
   let stopping = false;
+  let stopHealth: (() => void) | undefined;
   const stop = () => {
     if (stopping) return;
     stopping = true;
+    stopHealth?.();
     void starting.then(worker => worker.close()).catch(() => {
       console.error('OLUME BOT 服务关闭失败，请核对进程和存储锁。');
       process.exitCode = 1;
@@ -50,7 +53,10 @@ async function main() {
     process.exitCode = 1;
     stop();
   });
-  if (!stopping) console.info('OLUME BOT 服务已启动。');
+  if (!stopping) {
+    stopHealth = startConfiguredRuntimeHealth('bot');
+    console.info('OLUME BOT 服务已启动。');
+  }
 }
 
 void main().catch(() => {

@@ -69,3 +69,14 @@ export function startRuntimeHealth({
     delay.disable();
   };
 }
+
+/** 诊断不参与启动判断。部署显式开启后，按进程可见的内存约束提示。 */
+export function startConfiguredRuntimeHealth(role: RuntimeHealthOptions["role"]): (() => void) | undefined {
+  if (process.env.OLUME_RUNTIME_HEALTH !== "1") return;
+  try {
+    const limit = process.constrainedMemory();
+    return startRuntimeHealth({ role, rssBudgetBytes: Number.isSafeInteger(limit) && limit > 0 ? limit : undefined });
+  } catch {
+    console.error("OLUME 运行健康诊断暂不可用。");
+  }
+}
