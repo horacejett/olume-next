@@ -39,6 +39,7 @@ export async function buildRelease(destination, { cloud = false } = {}) {
       ...(cloud ? {
         "cloud-server": "services/server.ts", "identity-keys-cli": "services/device-link/identity-keys/cli.ts",
         "model-gateway-server": "services/model-gateway-server.ts",
+        "bot-worker-server": "services/bot-worker-server.ts",
         "market-review-cli": "services/plugin-market/review-cli.ts",
         "skillhub-review-cli": "services/skillhub-cloud/review-cli.ts",
       } : {}),
@@ -138,6 +139,8 @@ export async function buildRelease(destination, { cloud = false } = {}) {
     'import "./apps/account-service/src/skillhub-review-cli.mjs";\n');
   if (cloud) await writeFile(path.join(output, "model-gateway.mjs"),
     'import "./apps/account-service/src/model-gateway-server.mjs";\n');
+  if (cloud) await writeFile(path.join(output, "bot-worker.mjs"),
+    'import "./apps/account-service/src/bot-worker-server.mjs";\n');
   const files = {};
   async function hashTree(directory) {
     // 源工作树可能允许同组写入；发布物统一为运行用户可读、非拥有者不可写。

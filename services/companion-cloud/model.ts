@@ -2169,6 +2169,13 @@ export function createModel(
   }
   return {
     request,
+    authorizationKeys(principal: CloudPrincipal): string[] {
+      const { owners } = store.read();
+      const keys = Object.keys(owners);
+      const caller = keyOf(principal);
+      if (!Object.hasOwn(owners, caller)) keys.push(caller);
+      return keys;
+    },
     invitationAccount(
       ctx: Context,
       route: string,

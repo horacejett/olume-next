@@ -5,6 +5,8 @@ import type { GatewayAdapter } from '../apps/account-service/src/contracts.ts';
 import { createAccountHttpServer } from '../apps/account-service/src/http-server.ts';
 import { createAccountService } from '../apps/account-service/src/service.ts';
 import { startModelAuthBridge } from './model-auth-bridge.ts';
+import { startBotAuthBridge } from './bot-auth-bridge.ts';
+import { BOT_CLOUD_WEB_SOCKET_PATH, isBotCloudHttpPath } from './bot-worker-routing.ts';
 import { createInternationalGateway } from '../apps/account-service/src/new-api.ts';
 import { createIdentityCardIssuer, createIdentityCardIssuerFromSigner, type IdentityCardKey } from '../apps/account-service/src/identity-cards.ts';
 import { createSessions } from '../apps/account-service/src/sessions.ts';
@@ -46,6 +48,8 @@ export interface CloudRuntimeOptions {
   skillHub?: boolean;
   gateway: GatewayAdapter;
   modelBridge?: { key: string; port?: number; endpoint?: string };
+  /** 显式切出 BOT。密钥失效时只关闭 BOT 授权，账户仍独立运行。 */
+  botAuthBridge?: { key: string; port?: number } | null;
   /** 由宿主显式提供的仓库外文件；缺省不启用 TURN。 */
   turnConfigurationFile?: string;
   /** 可选推送配置；无配置不声明notify，不连接Apple。 */
@@ -60,7 +64,7 @@ export interface CloudRuntimeOptions {
 export async function createCloudRuntime({
   config, gateway, identityCards, sharedTasks, pluginMarket, oauthBroker,
   oauthConfigurationFile, speechConfigurationFile, skillHub, turnConfigurationFile,
-  pushConfigurationFile, pushTestEndpoint, modelBridge, drainTimeoutMs = 10_000,
+  pushConfigurationFile, pushTestEndpoint, modelBridge, botAuthBridge, drainTimeoutMs = 10_000,
 }: CloudRuntimeOptions) {
   if (oauthConfigurationFile !== undefined && oauthBroker !== undefined) throw new Error('OAUTH_CONFIG_CONFLICT');
   const oauth = readOAuthConfiguration(oauthConfigurationFile, { authority: config.publicUrl, region: config.region });
@@ -69,6 +73,7 @@ export async function createCloudRuntime({
   const push = readPushConfiguration(pushConfigurationFile);
   const account = openFileStore(config.dataDirectory, config.storageKey, config);
   let bridge: Awaited<ReturnType<typeof startModelAuthBridge>> | undefined;
+  let botBridge: Awaited<ReturnType<typeof startBotAuthBridge>> | undefined;
   let keyring: IdentityKeyring | undefined;
   let deviceLink: ReturnType<typeof createDeviceLinkService> | undefined;
   let companions: ReturnType<typeof createCompanionCloud> | undefined;
@@ -128,19 +133,31 @@ export async function createCloudRuntime({
         allowLoopback: new URL(config.publicUrl).protocol === 'http:',
       },
     });
-    companions = createCompanionCloud({
-      authenticate, region: config.region, dataDir: path.join(config.dataDirectory, 'companions'),
-      readAccountProfile: createCloudReadAccountProfile(sessions),
-      readAccountAuthorization: readAuthorization,
-      canUseHomeDevice: deviceLink.canUseHomeDevice,
-      groupSingleSpeaker: true,
-      objects: {
-        publicBaseUrl: config.publicUrl,
-        // 配置校验仅允许回环 HTTP，正式服务仍要求 HTTPS；不从请求 Host 推导签名 URL。
-        allowLoopback: new URL(config.publicUrl).protocol === 'http:',
-      },
-    });
-    const modules = [deviceLink, companions];
+    if (botAuthBridge === undefined) {
+      companions = createCompanionCloud({
+        authenticate, region: config.region, dataDir: path.join(config.dataDirectory, 'companions'),
+        readAccountProfile: createCloudReadAccountProfile(sessions),
+        readAccountAuthorization: readAuthorization,
+        canUseHomeDevice: deviceLink.canUseHomeDevice,
+        groupSingleSpeaker: true,
+        objects: {
+          publicBaseUrl: config.publicUrl,
+          // 由部署配置决定公开地址，不从请求 Host 推导签名 URL。
+          allowLoopback: new URL(config.publicUrl).protocol === 'http:',
+        },
+      });
+    } else if (botAuthBridge) {
+      botBridge = await startBotAuthBridge({
+        ...botAuthBridge, authenticate,
+        readAccountProfile: createCloudReadAccountProfile(sessions),
+        readAccountAuthorizations: sessions.readAccountAuthorizations,
+        canUseHomeDevice: deviceLink.canUseHomeDevice,
+      }).catch(() => {
+        console.error('OLUME BOT 授权桥启动失败。');
+        return undefined;
+      });
+    }
+    const modules = companions ? [deviceLink, companions] : [deviceLink];
     if (pluginMarket) {
       market = createPluginMarket({
         dataDir: path.join(config.dataDirectory, 'plugin-market'), region: config.region,
@@ -193,6 +210,11 @@ export async function createCloudRuntime({
           response.end('{"error":{"code":"SERVICE_STOPPING"}}');
           return true;
         }
+        if (botAuthBridge !== undefined && isBotCloudHttpPath(new URL(request.url ?? '/', config.publicUrl).pathname)) {
+          response.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          response.end('{"error":{"code":"BOT_SERVICE_EXTERNAL"}}');
+          return true;
+        }
         if (bridge) {
           const target = request.url ?? '';
           const pathname = new URL(config.publicUrl + target).pathname;
@@ -223,6 +245,10 @@ export async function createCloudRuntime({
       const failed = () => socket.destroy();
       socket.on('error', failed);
       void (async () => {
+        if (botAuthBridge !== undefined && new URL(target, config.publicUrl).pathname === BOT_CLOUD_WEB_SOCKET_PATH) {
+          socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+          return;
+        }
         if (speech?.handleUpgrade(request, socket, head)) return;
         for (const module of modules) if (await module.handleUpgrade(request, socket, head)) return;
         socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
@@ -243,7 +269,7 @@ export async function createCloudRuntime({
         try {
           const results = await Promise.allSettled([
             ...modules.map((module) => module.close()), market?.close(), broker?.close(),
-            speech?.close(), closeSkills(), bridge?.close(), httpClosed,
+            speech?.close(), closeSkills(), bridge?.close(), botBridge?.close(), httpClosed,
           ]);
           if (results.some((result) => result.status === 'rejected')) throw new Error('云服务关闭未完成');
         } finally {
@@ -257,9 +283,10 @@ export async function createCloudRuntime({
       })();
       return closing;
     }
-    return { server, close, modelAuthServer: bridge?.server };
+    return { server, close, modelAuthServer: bridge?.server, botAuthServer: botBridge?.server };
   } catch (error) {
-    await Promise.allSettled([deviceLink?.close(), companions?.close(), market?.close(), broker?.close(), speech?.close(), closeSkills(), bridge?.close()]);
+    await Promise.allSettled([deviceLink?.close(), companions?.close(), market?.close(), broker?.close(),
+      speech?.close(), closeSkills(), bridge?.close(), botBridge?.close()]);
     keyring?.close();
     account.close();
     throw error;
