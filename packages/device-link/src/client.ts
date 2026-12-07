@@ -4826,6 +4826,7 @@ export class DeviceLinkClient {
     const acknowledgedAt = this.monotonicNow();
     let deliveryStartedAt = acknowledgedAt;
     let deliveryBytes = 0;
+    let deliveryMaxAttempts = 0;
     let deliverySampleValid = true;
     for (const [seq, pending] of peer.pending) {
       if (seq > ackSeq) break;
@@ -4839,9 +4840,10 @@ export class DeviceLinkClient {
       if (pending.firstSentAt !== undefined && pending.bytes <= RELIABLE_RETRY_BYTES_PER_INTERVAL) {
         rttSample = this.monotonicNow() - pending.firstSentAt;
       }
-      if (pending.firstSentAt !== undefined && pending.attempts === 1) {
+      if (pending.firstSentAt !== undefined && pending.attempts >= 1) {
         deliveryStartedAt = Math.min(deliveryStartedAt, pending.firstSentAt);
         deliveryBytes += pending.bytes;
+        deliveryMaxAttempts = Math.max(deliveryMaxAttempts, pending.attempts);
       } else {
         deliverySampleValid = false;
       }
@@ -4850,9 +4852,11 @@ export class DeviceLinkClient {
     }
     // A cumulative ACK measures the whole acknowledged burst. Sampling its
     // tail separately counts time spent delivering preceding messages as slowness.
-    // Retransmitted batches have ambiguous timing and cannot teach delivery pace.
-    if (deliverySampleValid) {
-      updateDeliveryEstimate(peer.rtt, deliveryBytes, acknowledgedAt - deliveryStartedAt);
+    // Retransmitted batches (attempts > 1) are absorbed conservatively in
+    // updateDeliveryEstimate so slow links still learn real throughput instead of
+    // staying pinned to optimistic default pacing after their first retransmit.
+    if (deliverySampleValid && deliveryMaxAttempts >= 1) {
+      updateDeliveryEstimate(peer.rtt, deliveryBytes, acknowledgedAt - deliveryStartedAt, deliveryMaxAttempts);
     }
     if (rttSample !== null) updateRetransmitEstimate(peer.rtt, rttSample);
     if (peer.recoveryNeedsAck) {
@@ -5182,17 +5186,38 @@ export class DeviceLinkClient {
     const budget = this.recoveryPassBudget();
     let framesSpent = 0;
     const head = peer.pending.values().next().value;
+    // On an ordered TCP/WS relay pipe, frames already sent behind a large head
+    // are queued behind it in FIFO order and cannot advance cumulative ACK before
+    // the head finishes. Suppress premature tail retransmits (attempt 1 -> 2, etc.)
+    // on the same ordered relay path while the large head is still inside its legal
+    // byte-paced wait; once the head itself becomes due (or is ACKed, or on direct /
+    // mixed paths, or during ignoreInterval link recovery), normal bounded retries
+    // resume without deadlock.
+    const headCoolingOnOrderedRelay = Boolean(
+      !opts.ignoreInterval
+      && head?.sent
+      && head.path === 'relay'
+      && !isTransportSkipPayload(head.envelope.payload)
+      && head.bytes > RELIABLE_RETRY_BYTES_PER_INTERVAL
+      && now - head.lastSentAt < this.reliableMessageRetryDelayMs(peer, head),
+    );
     for (const pending of peer.pending.values()) {
       // Expiry must precede retry exhaustion too: suspension is a request
       // timeout, not evidence that the peer's transport has failed.
       if (pending.envelope.kind === 'invoke' && pending.envelope.id
         && this.pending.get(pending.envelope.id)?.expireIfOverdue()) continue;
       if (opts.onlyUnsent && pending.sent) continue;
+      if (
+        headCoolingOnOrderedRelay
+        && pending !== head
+        && pending.sent
+        && pending.path === 'relay'
+      ) continue;
       // Cumulative ACK cannot confirm a tail while a byte-paced head is still
-      // missing. Allow one early tail retry to fill the receiver's buffer, but
-      // do not burn its whole retry budget (and reset this healthy slow link)
-      // before the head has finished. ACK removal naturally releases this hold;
-      // genuine link recovery still replays immediately via ignoreInterval.
+      // missing. Allow at most one bounded tail retry once the head itself is due
+      // (or on non-relay/small-head paths), without burning its whole retry budget
+      // and resetting a healthy slow link before the head has finished. ACK removal
+      // naturally releases this hold; genuine link recovery replays via ignoreInterval.
       if (
         !opts.ignoreInterval
         && head
@@ -5205,26 +5230,8 @@ export class DeviceLinkClient {
       // took ~18s on Android's 256Kbit/s high-latency link; 2/4/8s backoff still
       // queued several full copies before its first ACK. Include a bounded byte
       // budget, retaining immediate replay when a new connection/link resumes.
-      const sizeIntervals = Math.min(
-        RELIABLE_RETRY_MAX_SIZE_INTERVALS,
-        Math.ceil(pending.bytes / RELIABLE_RETRY_BYTES_PER_INTERVAL),
-      );
-      // 直连无 ACK 时要及时换路：relay 的大消息字节退避可能长于调用方超时，
-      // 不能让单条大结果在失效直连上等满退避期才尝试健康的 relay。
-      const retryDelayMs = pending.path === 'direct'
-        ? retransmitBaseMs(peer.rtt, this.timing.transportRetryIntervalMs)
-        : reliableRetryDelayMs(
-          peer.rtt,
-          this.timing.transportRetryIntervalMs,
-          sizeIntervals,
-          pending.attempts,
-          pending.bytes,
-        );
+      const retryDelayMs = this.reliableMessageRetryDelayMs(peer, pending);
       if (pending.sent && !opts.ignoreInterval && now - pending.lastSentAt < retryDelayMs) {
-        // A large head frame may still be inside its byte-based cooldown while
-        // a later small request is already eligible. Cumulative ACK cannot
-        // advance past the head, but one early retry lets the receiver buffer
-        // the later frame without exhausting its budget behind that head.
         continue;
       }
       if (pending.path === 'direct' && pending.sent && !opts.ignoreInterval) {
@@ -5278,6 +5285,25 @@ export class DeviceLinkClient {
       }
       if (framesSpent >= budget) break;
     }
+  }
+
+  /** 直连按 RTT 重试，中转按字节和估计吞吐量退避。 */
+  private reliableMessageRetryDelayMs(peer: PeerTransportState, pending: PendingReliableMessage): number {
+    const sizeIntervals = Math.min(
+      RELIABLE_RETRY_MAX_SIZE_INTERVALS,
+      Math.ceil(pending.bytes / RELIABLE_RETRY_BYTES_PER_INTERVAL),
+    );
+    // 直连无 ACK 时要及时换路：relay 的大消息字节退避可能长于调用方超时，
+    // 不能让单条大结果在失效直连上等满退避期才尝试健康的 relay。
+    return pending.path === 'direct'
+      ? retransmitBaseMs(peer.rtt, this.timing.transportRetryIntervalMs)
+      : reliableRetryDelayMs(
+        peer.rtt,
+        this.timing.transportRetryIntervalMs,
+        sizeIntervals,
+        pending.attempts,
+        pending.bytes,
+      );
   }
 
   /**
