@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import sys
 
 SOURCE = Path(__file__).parent
 POST_PATHS = (
@@ -15,6 +16,7 @@ GET_PATHS = (
     '/api/model-access/models', '/api/model-access/invocation-guide',
     '/api/model-access/invocation-guides', '/api/olume/usage', '/api/olume/balance',
 )
+MODEL_SLOTS = {'primary': 8790, 'standby': 8795}
 NODE = '/opt/olume-runtime/node-v22.22.3-linux-x64/bin/node'
 
 
@@ -69,6 +71,19 @@ def nginx_candidate(original):
                 '    }',
             ]
     return original.replace(anchor, '\n'.join(lines) + '\n' + anchor)
+
+
+def nginx_slot_candidate(original, source, target):
+    require(source in MODEL_SLOTS and target in MODEL_SLOTS and source != target, '模型槽位必须不同')
+    require('server_name c.olume.cn;' in original, '必须提供国内现有站点的精确快照')
+    before = f'proxy_pass http://127.0.0.1:{MODEL_SLOTS[source]};'
+    after = f'proxy_pass http://127.0.0.1:{MODEL_SLOTS[target]};'
+    paths = POST_PATHS + GET_PATHS
+    require(original.count(before) == len(paths) and after not in original, '旧模型路由数量或新路由状态不符')
+    for path in paths:
+        blocks = re.findall(rf'^    location = {re.escape(path)} \{{\n(.*?)^    \}}$', original, re.MULTILINE | re.DOTALL)
+        require(len(blocks) == 1 and blocks[0].count(before) == 1, '精确模型路由不符')
+    return original.replace(before, after)
 
 
 def read_release(release):
@@ -158,5 +173,22 @@ def main():
         args.output, args.cn_deployment_id, args.enable_international, args.account_release_id)))
 
 
+def main_switch_slot():
+    parser = argparse.ArgumentParser(description='从当前国内站点快照生成另一模型槽位的 Nginx 候选')
+    parser.add_argument('nginx_snapshot', type=Path)
+    parser.add_argument('source', choices=MODEL_SLOTS)
+    parser.add_argument('target', choices=MODEL_SLOTS)
+    parser.add_argument('output', type=Path)
+    args = parser.parse_args(sys.argv[2:])
+    original = read_regular(args.nginx_snapshot, 128 * 1024)
+    candidate = nginx_slot_candidate(original.decode(), args.source, args.target).encode()
+    with args.output.open('xb') as stream:
+        stream.write(candidate)
+    print(json.dumps({'sourceSha256': sha256(original), 'candidateSha256': sha256(candidate)}))
+
+
 if __name__ == '__main__':
-    main()
+    if sys.argv[1:2] == ['switch-slot']:
+        main_switch_slot()
+    else:
+        main()

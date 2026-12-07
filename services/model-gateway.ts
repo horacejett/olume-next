@@ -7,7 +7,6 @@ import { gatewayModelBasename } from '../apps/account-service/src/gateway-model-
 
 export const modelAuthBridgeUrl = 'http://127.0.0.1:8789/internal/model-authorize';
 export const modelGatewayHost = '127.0.0.1';
-export const modelGatewayPort = 8790;
 const maxBridgeResponseBytes = 64 * 1024;
 const bridgeTimeoutMs = 2_000;
 

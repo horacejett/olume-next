@@ -22,6 +22,8 @@ export function readModelGatewayConfig(env: NodeJS.ProcessEnv = process.env) {
   }
   const international = env.OLUME_MODEL_GATEWAY_ENABLE_INTERNATIONAL ?? '0';
   if (international !== '0' && international !== '1') throw new Error('国际模型开关必须为 0 或 1');
+  const slot = env.OLUME_MODEL_GATEWAY_SLOT ?? 'primary';
+  if (slot !== 'primary' && slot !== 'standby') throw new Error('模型服务槽位必须为 primary 或 standby');
   const deployments: ModelWorkerDeployment[] = [{ id: cn, region: 'cn', origin: 'https://api.olume.cn' }];
   if (international === '1') {
     deployments.push({ id: TEMPORARY_INTERNATIONAL_DEPLOYMENT_ID, region: 'global', origin: 'https://api.olume.ai' });
@@ -29,6 +31,7 @@ export function readModelGatewayConfig(env: NodeJS.ProcessEnv = process.env) {
   return {
     publicUrl: publicUrl.origin,
     bridgeKey: readModelBridgeKey(env.OLUME_MODEL_AUTH_BRIDGE_KEY_FILE ?? ''),
+    listenPort: slot === 'primary' ? 8790 : 8795,
     deployments,
   };
 }

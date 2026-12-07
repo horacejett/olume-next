@@ -1,6 +1,6 @@
 import { createNewApiAdapter } from '../apps/account-service/src/new-api.ts';
 import { readModelGatewayConfig } from './model-gateway-config.ts';
-import { createModelGatewayServer, modelGatewayHost, modelGatewayPort } from './model-gateway.ts';
+import { createModelGatewayServer, modelGatewayHost } from './model-gateway.ts';
 import { startConfiguredRuntimeHealth } from './runtime-health.ts';
 
 function main() {
@@ -25,7 +25,7 @@ function main() {
   });
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
-  server.listen(modelGatewayPort, modelGatewayHost, () => console.info('OLUME 模型服务已启动。'));
+  server.listen(config.listenPort, modelGatewayHost, () => console.info('OLUME 模型服务已启动。'));
 }
 
 try { main(); }
