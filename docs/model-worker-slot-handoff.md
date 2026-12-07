@@ -11,8 +11,14 @@
 ## Nginx 切流、排空和回退
 
 1. 从实际 `c.olume.cn` 配置生成只变更 11 条现有模型转发的候选。按共享生命周期锁安排变更，记录现有 Nginx master 及每个已有 worker 的 PID 和启动时间，保留站点原件。使用 `python3 -I deploy/alicloud/prepare-model-worker-install.py switch-slot <站点快照> primary standby <新文件>`，先核对差异，然后将现役站点替换为候选，执行 `nginx -t` 和 `systemctl reload nginx`。首次切换前先确认 standby unit 可在系统重启后启动。
-2. 保持原模型进程运行。验证新配置的 worker 已产生，并从新连接复核公网的模型拒绝、登录、BOT 与普通健康路径。Nginx 原有 worker 可把已接收的请求继续交给原模型。Nginx 站点内不得新增会提前强制结束旧 worker 的 shutdown timeout。
+2. 保持原模型进程运行。确认新配置的 worker 已持有 HTTPS 监听 socket，旧 worker 已停止持有该监听，再从新连接复核公网的模型拒绝、登录、BOT 与普通健康路径。用管理员身份查看 `ss -Hlnpt 'sport = :443'` 中现行和原 worker 的 PID。一出现新 PID 就请求仍可能由原 worker 接收。Nginx 原有 worker 可把已接收的请求继续交给原模型。Nginx 站点内不得新增会提前强制结束旧 worker 的 shutdown timeout。
 3. 只有原 Nginx worker 进程身份均退出，且原模型监听端所有已建立连接均归零，才可以停止原模型并停用其开机启动。只看 `ss` 的瞬时数字无法确认没有已接收、尚未建立上游的请求。其他业务的长 WebSocket 可能延迟旧 worker 退出。到达维护观察上限时让两套实例继续服务并观察资源，或按下项把流量重新导回原槽。不要强制结束旧 Nginx worker 或发送 SIGTERM 给仍承接流式请求的模型。
 4. 发现故障先确认原槽已启动且健康，再将 Nginx 恢复为原有精确站点快照，测试并 reload。保持两槽直到回退前的那一组 Nginx worker 和备用槽连接都排空，再停备用槽。以后可把新发布先装入停止的槽位，再按同一流程往返切换。两条指针分别标记各槽已安装版本，实际服务槽位以已生效的 11 条 Nginx 转发及运行 unit 为准。
 
 本流程需要现行的正常 bridge 和 Nginx，无须改账号服务配置。模型进程收到 SIGTERM 会终止待处理流，因此停止服务前的排空证据必须来自边缘 worker 与旧槽 TCP 连接两处。 [Nginx 配置重载](https://nginx.org/en/docs/control.html#reconfiguration)
+
+## 隔离验收
+
+- Typecheck、6 项模型合同和 18 项安装器测试通过。备用 unit 在 Ubuntu 通过 `systemd-analyze verify`。候选 `0.1.49-7a3687519b` 发布清单 SHA-256 为 `077d0581b7e32bea7714785092d82d8bb3597f164be5cefe37cce0f1acadc4e3`。
+- Ubuntu Nginx 1.24 和 TLS HTTP/2 环境使用现网精确原模型包 `0.1.46-c15965f7` 与备用候选。用实际授权桥协议完成 7 次合成授权，由本地假上游返回数据。前向切流、回退及再次切流期间的 3 条旧 SSE 均收齐结束帧。回退前已从备用槽接收的 SSE 也完整完成。确认旧 Nginx 进程全部退出、原模型端口连接归零后才停止原模型，备用仍能处理新请求。
+- 隔离演练确认 HUP 后的新旧 worker 可短时共同持有监听。以监听归属作为入口验收条件，以旧进程退出及模型连接归零作为退场条件。深圳真实发布及付费模型推理另行验证。
