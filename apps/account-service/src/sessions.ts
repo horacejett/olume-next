@@ -7,6 +7,7 @@ import {
 import { SignJWT, jwtVerify } from "jose";
 import type { AuthTokenPair } from "@cindy/auth-client";
 import type { CloudAccountAuthorization, CloudPrincipal } from "../../../services/cloud-contract.ts";
+import { botOwnerKey } from "../../../services/bot-owner-key.ts";
 import {
   ServiceError,
   TEMPORARY_INTERNATIONAL_DEPLOYMENT_ID,
@@ -184,6 +185,15 @@ export function createSessions(options: {
         identity.region === options.region;
   }
 
+  function accountAuthorization(
+    accounts: ServiceState["accounts"], identity: Pick<CloudPrincipal, "ownerId" | "region">,
+  ): CloudAccountAuthorization | null {
+    if (identity.region !== options.region) return null;
+    const account = Object.hasOwn(accounts, identity.ownerId) ? accounts[identity.ownerId] : undefined;
+    if (!account || account.region !== identity.region || !Number.isSafeInteger(account.statusChangedAt)) return null;
+    return { active: account.status === "active", generation: account.statusChangedAt };
+  }
+
   return {
     isSessionActiveSync,
     deploymentFor,
@@ -207,10 +217,21 @@ export function createSessions(options: {
       identity: Pick<CloudPrincipal, "ownerId" | "region">,
     ): CloudAccountAuthorization | null {
       if (identity.region !== options.region) return null;
-      const { accounts } = store.read();
-      const account = Object.hasOwn(accounts, identity.ownerId) ? accounts[identity.ownerId] : undefined;
-      if (!account || account.region !== identity.region || !Number.isSafeInteger(account.statusChangedAt)) return null;
-      return { active: account.status === "active", generation: account.statusChangedAt };
+      return accountAuthorization(store.read().accounts, identity);
+    },
+    /** 独立 BOT 服务的请求级投影，同一快照复核会话及关联账号的现行授权。 */
+    readAccountAuthorizations(actor: CloudPrincipal, ownerKeys: readonly string[]) {
+      const state = store.read();
+      requireActor(state, actor);
+      const selected = new Set(ownerKeys);
+      const result = new Map<string, CloudAccountAuthorization | null>();
+      for (const [ownerId, account] of Object.entries(state.accounts)) {
+        if (account.region !== actor.region) continue;
+        const identity = { ownerId, region: actor.region };
+        const key = botOwnerKey(identity);
+        if (selected.has(key)) result.set(key, accountAuthorization(state.accounts, identity));
+      }
+      return ownerKeys.map(ownerKey => ({ ownerKey, access: result.get(ownerKey) ?? null }));
     },
     /** 供加密推送注册表逐次复核；使用持久会话期限，不沿用注册时的 JWT 到期时间。 */
     async isSessionActive(
