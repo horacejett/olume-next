@@ -224,6 +224,7 @@ class RolloutOrderTest(unittest.TestCase):
                         patch.object(install, 'ctl', side_effect=lambda *args: calls.append(args)), \
                         patch.object(install, 'account_health', side_effect=lambda: calls.append(('account ready',))), \
                         patch.object(install, 'no_writer', side_effect=lambda user: calls.append(('no writer', user))), \
+                        patch.object(install, 'reset_bot_start_limit', side_effect=lambda: calls.append(('reset-failed',))), \
                         patch.object(install, 'bot_health', side_effect=lambda: calls.append(('bot ready',))):
                     if state == 'activating':
                         with self.assertRaisesRegex(ValueError, 'SERVICE_NOT_STOPPED'):
@@ -232,10 +233,24 @@ class RolloutOrderTest(unittest.TestCase):
                         install.start_external()
                 expected = [('start', install.CLOUD_UNIT), ('account ready',)]
                 if state in ('inactive', 'failed'):
-                    expected += [('no writer', 'olume-bot'), ('reset-failed', install.BOT_UNIT)]
+                    expected += [('no writer', 'olume-bot'), ('reset-failed',)]
                 if state != 'activating':
                     expected += [('start', install.BOT_UNIT), ('bot ready',)]
                 self.assertEqual(calls, expected)
+
+    def test_reset_allows_only_exact_unloaded_unit_response(self):
+        unloaded = b'Failed to reset failed state of unit olume-bot.service: Unit olume-bot.service not loaded.\n'
+        for code, error in ((0, b''), (1, unloaded), (1, b'Access denied\n'), (2, unloaded),
+                            (1, unloaded.replace(b'olume-bot', b'olume-cloud'))):
+            with self.subTest(code=code, error=error), \
+                    patch.object(install.subprocess, 'run', return_value=SimpleNamespace(returncode=code, stderr=error)) as run:
+                if code == 0 or (code == 1 and error == unloaded):
+                    install.reset_bot_start_limit()
+                else:
+                    with self.assertRaisesRegex(ValueError, 'BOT_START_LIMIT_RESET_FAILED'):
+                        install.reset_bot_start_limit()
+                self.assertEqual(run.call_args.args[0], ['/usr/bin/systemctl', 'reset-failed', install.BOT_UNIT])
+                self.assertEqual(run.call_args.kwargs['env']['LC_ALL'], 'C')
 
     def test_rollback_blocks_writes_stops_both_then_returns_latest_data(self):
         steps = []
