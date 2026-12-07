@@ -22,6 +22,7 @@ SYSTEMD = Path('/etc/systemd/system')
 LIBEXEC = Path('/usr/local/libexec/olume-cloud-recovery')
 CONFIG = Path('/etc/olume-cloud-recovery')
 ARMED = CONFIG / 'armed'
+INTERRUPTED = Path('/run/olume-cloud-recovery/interrupted.json')
 ARMED_BYTES = b'armed-v1\n'
 LOCK = Path('/run/olume-admin.lock')
 CLOUD = 'olume-cloud.service'
@@ -274,6 +275,10 @@ def disarm(payload):
             require(read(ARMED) == ARMED_BYTES, 'RECOVERY_ARM_STATE_CHANGED')
             ARMED.unlink()
             sync_parent(ARMED)
+        if os.path.lexists(INTERRUPTED):
+            read(INTERRUPTED, 512)
+            INTERRUPTED.unlink()
+            sync_parent(INTERRUPTED)
     return None
 
 

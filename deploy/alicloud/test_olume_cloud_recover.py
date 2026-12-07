@@ -30,6 +30,11 @@ def hung():
             'ActiveEnterTimestampMonotonic': str(400 * 10**6), 'ControlGroup': '/system.slice/olume-cloud.service'}
 
 
+def stopped():
+    return {**failed(), 'ActiveState': 'inactive', 'SubState': 'dead', 'Result': 'success',
+            'InactiveEnterTimestampMonotonic': str(700 * 10**6)}
+
+
 class RecoveryOrderTest(unittest.TestCase):
     def setUp(self):
         stack = contextlib.ExitStack()
@@ -52,6 +57,10 @@ class RecoveryOrderTest(unittest.TestCase):
         self.lifecycle = stack.enter_context(patch.object(runner, 'lifecycle_lock', side_effect=contextlib.nullcontext))
         stack.enter_context(patch.object(runner, 'require_runtime'))
         stack.enter_context(patch.object(runner.pwd, 'getpwnam', return_value=SimpleNamespace(pw_uid=900, pw_gid=901)))
+        directory = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        stack.enter_context(patch.object(runner, 'INTERRUPTED', directory / 'interrupted.json'))
+        self.armed.side_effect = lambda path, *args, **kwargs: (
+            path.read_bytes() if path == runner.INTERRUPTED else self.armed.return_value)
 
     def test_crash_restarts_same_version_without_stopping_another_unit(self):
         self.assertEqual(runner.recover(DEFAULT_FAILED), {'status': 'recovered', 'code': 'RECOVERED', 'archived': 0})
@@ -102,15 +111,46 @@ class RecoveryOrderTest(unittest.TestCase):
 
     def test_long_same_invocation_hang_revalidates_health_and_stops_only_target(self):
         now = 700 * 10**9
-        inactive = {**failed(), 'ActiveState': 'inactive', 'SubState': 'dead', 'Result': 'success'}
+        inactive = stopped()
         self.health.return_value = 'timeout'
-        self.inspect.side_effect = [hung(), hung(), hung(), inactive, inactive, inactive]
+        self.inspect.side_effect = [hung(), hung(), hung(), inactive, inactive, inactive, inactive]
         with patch.object(runner.time, 'monotonic_ns', return_value=now):
             self.assertEqual(runner.recover(DEFAULT_HUNG)['status'], 'recovered')
         self.assertEqual(self.calls, ['stop', 'start'])
         self.assertEqual(self.run.call_args_list[0].args[0],
                          [runner.SYSTEMCTL, 'stop', '--job-mode=fail', runner.UNIT])
         self.assertEqual(self.hung_identity.call_count, 2)
+        self.assertFalse(runner.INTERRUPTED.exists())
+
+    def test_restart_failure_resumes_only_the_recovery_stop_after_cooldown(self):
+        now = 700 * 10**9
+        inactive = stopped()
+        self.health.return_value = 'timeout'
+        self.inspect.side_effect = [hung(), hung(), hung(), inactive, inactive, inactive, inactive]
+
+        def fail_start(args, **_):
+            self.calls.append(args[1])
+            if args[1] == 'start':
+                raise runner.RecoveryError('START_FAILED')
+
+        self.run.side_effect = fail_start
+        with patch.object(runner.time, 'monotonic_ns', return_value=now):
+            self.assertEqual(runner.recover(DEFAULT_HUNG)['code'], 'START_FAILED')
+        self.assertIsNone(runner.interrupted_recovery({**inactive, 'InactiveEnterTimestampMonotonic':
+                                                     str(701 * 10**6)}, 850 * 10**9))
+        self.assertIsNone(runner.interrupted_recovery(inactive, 1301 * 10**9))
+        resume = runner.interrupted_recovery(inactive, 850 * 10**9)
+        self.assertEqual(resume['mode'], 'resume')
+        self.inspect.side_effect = None
+        self.inspect.return_value = inactive
+        self.run.side_effect = lambda args, **_: self.calls.append(args[1])
+        with patch.object(runner.time, 'monotonic_ns', return_value=850 * 10**9):
+            self.assertEqual(runner.recover(resume)['code'], 'RECOVERED')
+        self.assertEqual(self.calls, ['stop', 'start', 'start'])
+        self.assertFalse(runner.INTERRUPTED.exists())
+
+    def test_manual_stopped_unit_cannot_be_resumed_without_checkpoint(self):
+        self.assertIsNone(runner.interrupted_recovery(stopped(), 850 * 10**9))
 
     def test_young_backward_or_responsive_hang_never_stops(self):
         self.inspect.return_value = hung()

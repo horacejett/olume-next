@@ -131,6 +131,29 @@ class RecoveryPolicyTest(unittest.TestCase):
                 'code': 'CLOUD_RECOVERED', 'memory_pressure': 'critical', 'archived': 7})
             write.assert_called_once()
 
+    def test_interrupted_stop_requires_arming_and_uses_existing_budget(self):
+        unit = {**ACTIVE, 'ActiveState': 'inactive', 'SubState': 'dead', 'MainPID': '0'}
+        resume = {'mode': 'resume', 'invocation_id': 'a' * 32, 'pid': 100, 'stopped_at': 100 * 10**6}
+        now = 400 * SEC
+        state = policy.blank_state(now, True)
+        state['attempts'] = [200 * SEC]
+        runner = SimpleNamespace(inspect_unit=Mock(return_value=unit), interrupted_recovery=Mock(return_value=resume),
+                                 recover=Mock(return_value={'status': 'recovered', 'code': 'RECOVERED', 'archived': 0}))
+        with (patch.object(policy, 'exclusive_lock', lambda _: contextlib.nullcontext()),
+              patch.object(policy, 'armed_mode', return_value=True) as armed,
+              patch.object(policy, 'maintenance_active', return_value=False),
+              patch.object(policy.time, 'monotonic_ns', return_value=now),
+              patch.object(policy, 'read_state', return_value=state),
+              patch.object(policy, 'sample_memory', return_value={}), patch.object(policy, 'write_state')):
+            self.assertEqual(policy.run_cycle(runner)['code'], 'RECOVERED')
+            runner.recover.assert_called_once_with(resume)
+            self.assertEqual(state['attempts'], [200 * SEC, now])
+            self.assertEqual(policy.run_cycle(runner)['code'], 'POLICY_RECOVERY_BUDGET_EXHAUSTED')
+            runner.interrupted_recovery.reset_mock()
+            armed.return_value = False
+            self.assertEqual(policy.run_cycle(runner)['code'], 'POLICY_UNIT_INELIGIBLE')
+            runner.interrupted_recovery.assert_not_called()
+
     def test_observe_maintenance_and_admin_lock_skip_runner(self):
         for armed, maintenance, blocked in ((False, False, False), (True, True, False), (True, False, True)):
             state = policy.blank_state(201 * SEC, armed)

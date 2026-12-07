@@ -276,8 +276,14 @@ def run_cycle(runner):
                     reset_health(state)
                     state.update(armed=armed, sample_ns=now)
                     write_state(state)
+                    (RUNTIME / 'interrupted.json').unlink(missing_ok=True)
                     return {**observation, 'code': 'POLICY_MAINTENANCE'}
-                code, request = assess(state, runner.inspect_unit(), now, armed, runner.inspect_unit, probe)
+                unit = runner.inspect_unit()
+                code, request = assess(state, unit, now, armed, runner.inspect_unit, probe)
+                if armed and code == 'POLICY_UNIT_INELIGIBLE':
+                    request = runner.interrupted_recovery(unit, now)
+                    if request is not None:
+                        code = 'POLICY_RESUME_CONFIRMED'
                 observation.update(code=code, **sample_memory())
                 if armed and request:
                     limit = reserve_attempt(state, now)

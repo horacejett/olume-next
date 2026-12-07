@@ -30,18 +30,20 @@ ARCHIVE_ROOT = Path('/var/lib/olume-cloud-recovery')
 LOCK = Path('/run/olume-admin.lock')
 ARMED = Path('/etc/olume-cloud-recovery/armed')
 MAINTENANCE = Path('/run/olume-cloud-recovery/maintenance')
+INTERRUPTED = MAINTENANCE.with_name('interrupted.json')
 PROC = Path('/proc')
 SYSTEMCTL = '/usr/bin/systemctl'
 ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C', 'LC_ALL': 'C',
        'SYSTEMD_PAGER': '', 'SYSTEMD_COLORS': '0', 'SYSTEMD_ASK_PASSWORD': '0'}
 UNIT_FIELDS = ('LoadState,ActiveState,SubState,Result,MainPID,ExecMainPID,ControlPID,Job,InvocationID,'
                'User,Group,FragmentPath,DropInPaths,NeedDaemonReload,UnitFileState,Restart,'
-               'ActiveEnterTimestampMonotonic,ControlGroup')
+               'ActiveEnterTimestampMonotonic,InactiveEnterTimestampMonotonic,ControlGroup')
 PID_LOCKS = ('service.lock', 'companions/.writer.lock', 'companions/objects/.writer.lock',
              'plugin-market/.writer.lock', 'skillhub/.writer.lock')
 REVIEW_SOCKETS = ('plugin-market/review.sock', 'skillhub/review.sock')
 FAILED_RESULTS = ('core-dump', 'exit-code', 'oom-kill', 'signal', 'timeout', 'watchdog')
 MIN_HANG_NS = 120 * 10**9
+RESUME_WINDOW_US = 600 * 10**6
 INVOCATION_PATTERN = r'(?!0{32}$)[a-f0-9]{32}'
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
@@ -190,6 +192,52 @@ def no_job(state):
     return state['ControlPID'] == '0' and state['Job'] in ('', '0')
 
 
+def stopped_identity(state):
+    ident = state.get('InvocationID', '')
+    pid = state.get('ExecMainPID', '')
+    stopped_at = state.get('InactiveEnterTimestampMonotonic', '')
+    if (no_job(state) and state['ActiveState'] == 'inactive' and state['SubState'] == 'dead' and
+            state['MainPID'] == '0' and state['Result'] == 'success' and
+            re.fullmatch(INVOCATION_PATTERN, ident) and re.fullmatch(r'[0-9]{1,10}', pid) and
+            1 < int(pid) < 2**31 and re.fullmatch(r'[0-9]{1,18}', stopped_at) and int(stopped_at) > 0):
+        return {'mode': 'resume', 'invocation_id': ident, 'pid': int(pid), 'stopped_at': int(stopped_at)}
+    return None
+
+
+def interrupted_recovery(state, now):
+    identity = stopped_identity(state)
+    if identity is None or not 0 <= now // 1000 - identity['stopped_at'] < RESUME_WINDOW_US:
+        return None
+    try:
+        trusted_directory(INTERRUPTED.parent)
+        saved = json.loads(read_regular(INTERRUPTED, (0,), 512, private=True))
+    except FileNotFoundError:
+        return None
+    return identity if saved == identity else None
+
+
+def record_interruption(state, request):
+    identity = stopped_identity(state)
+    require(identity is not None and identity['invocation_id'] == request['invocation_id'] and
+            identity['pid'] == request['pid'] and identity['stopped_at'] * 1000 >= request['unhealthy_since_ns'],
+            'STATE_CHANGED', skipped=True)
+    trusted_directory(INTERRUPTED.parent)
+    with tempfile.NamedTemporaryFile(dir=INTERRUPTED.parent, prefix='.interrupted-', delete=False) as stream:
+        pending = Path(stream.name)
+        try:
+            stream.write(json.dumps(identity, separators=(',', ':')).encode('ascii'))
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.replace(pending, INTERRUPTED)
+            fd = os.open(INTERRUPTED.parent, DIRECTORY_FLAGS)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
 def pid_exists(pid):
     try:
         (PROC / str(pid)).lstat()
@@ -222,6 +270,9 @@ def local_health():
 
 def match_observation(state, observation):
     require(no_job(state) and state['InvocationID'] == observation['invocation_id'], 'STATE_CHANGED', skipped=True)
+    if observation['mode'] == 'resume':
+        require(interrupted_recovery(state, time.monotonic_ns()) == observation, 'STATE_CHANGED', skipped=True)
+        return
     if observation['mode'] == 'failed':
         require(state['ActiveState'] == 'failed' and state['SubState'] == 'failed' and
                 state['Result'] in FAILED_RESULTS and state['MainPID'] == '0' and
@@ -246,7 +297,8 @@ def quiesced(pid):
 
 
 def same_stopped_invocation(state, stopped):
-    require(all(state[key] == stopped[key] for key in ('ActiveState', 'InvocationID', 'ExecMainPID')),
+    require(all(state.get(key) == stopped.get(key) for key in
+                ('ActiveState', 'InvocationID', 'ExecMainPID', 'InactiveEnterTimestampMonotonic')),
             'STATE_CHANGED', skipped=True)
 
 
@@ -393,7 +445,7 @@ def require_runtime():
 
 
 def validate_observation(state):
-    require(isinstance(state, dict) and state.get('mode') in ('failed', 'hung') and
+    require(isinstance(state, dict) and state.get('mode') in ('failed', 'hung', 'resume') and
             isinstance(state.get('invocation_id'), str) and
             re.fullmatch(INVOCATION_PATTERN, state['invocation_id']) and type(state.get('pid')) is int and
             1 < state['pid'] <= 2147483647 and (state['mode'] != 'hung' or
@@ -441,9 +493,15 @@ def recover(state):
                 verify_hung_process(pid, user, current)
                 phase = 'STOP_FAILED'
                 run([SYSTEMCTL, 'stop', '--job-mode=fail', UNIT], timeout=30, code='STOP_FAILED')
+                phase = 'CHECKPOINT_FAILED'
+                stopped = inspect_unit()
+                if stopped['ActiveState'] != 'failed':
+                    record_interruption(stopped, state)
+                else:
+                    match_observation(stopped, {**state, 'mode': 'failed'})
             phase = 'QUIESCENCE_FAILED'
             stopped = quiesced(pid)
-            if state['mode'] == 'failed':
+            if state['mode'] != 'hung':
                 match_observation(stopped, state)
             phase = 'ARCHIVE_FAILED'
             files = inspect_artifacts(user, pid)
@@ -460,6 +518,7 @@ def recover(state):
             run([SYSTEMCTL, 'start', '--job-mode=fail', UNIT], timeout=15, code='START_FAILED')
             phase = 'START_UNHEALTHY'
             wait_for_service(state['invocation_id'])
+            INTERRUPTED.unlink(missing_ok=True)
         return {'status': 'recovered', 'code': 'RECOVERED', 'archived': len(moved)}
     except RecoveryError as error:
         if moved and phase == 'ARCHIVE_FAILED':
