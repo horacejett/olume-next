@@ -17,6 +17,15 @@
 
 本流程需要现行的正常 bridge 和 Nginx，无须改账号服务配置。模型进程收到 SIGTERM 会终止待处理流，因此停止服务前的排空证据必须来自边缘 worker 与旧槽 TCP 连接两处。 [Nginx 配置重载](https://nginx.org/en/docs/control.html#reconfiguration)
 
+## 深圳首轮固定管理入口
+
+管理员将核验过的 `deploy/alicloud/model-slot-handoff.py` 放入同一版 root 私有目录并复算摘要。通过 `sudo -n /usr/bin/python3 -I /root/olume-model-standby-0.1.49-7a3687519b/model-slot-handoff.py <动作>` 执行。每次只执行对应的一个动作。各动作共用生命周期锁，过程只修改其负责的 unit、备用指针和 11 条模型路由。
+
+- `start-standby` 复核原槽仍向公网提供服务，按包括计划 BOT 在内的内存余量决定是否开放备用槽，只在回环启动候选。此动作不 reload Nginx。
+- `forward` 在独立 BOT 就绪后再次核对内存，启用备用运行单元，将 11 条路由交给它，验证新 Nginx 接入及回环 HTTPS 上的公网路径。失败时将站点恢复到先前字节，两个槽位继续运行以排空已接收请求。
+- `rollback` 使 11 条路由返回原槽。原槽已退休时先复核内存并重新启动它。在成功取得新接入证据前不停止备用槽。
+- `retire-primary` 和 `retire-standby` 按对应方向显式退休。原边缘 worker 未退出、原槽有连接、配置摘要改变或现役槽不健康时退出，保持两槽。
+
 ## 隔离验收
 
 - Typecheck、6 项模型合同和 18 项安装器测试通过。备用 unit 在 Ubuntu 通过 `systemd-analyze verify`。候选 `0.1.49-7a3687519b` 发布清单 SHA-256 为 `077d0581b7e32bea7714785092d82d8bb3597f164be5cefe37cce0f1acadc4e3`。
