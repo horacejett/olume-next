@@ -1,5 +1,7 @@
 # 云服务状态
 
+**2026-12-07 账户云复发与 SSH 同版恢复**。11:25:35，0.1.46 账户进程因 V8 堆耗尽退出。核验旧进程和审核 socket 后归档七项临时对象，14:23:37 以原版本恢复。回环与公网健康、正式登录页和 H5 回跳通过。模型、Nginx 和 H5 保持运行。具体请求和堆增长来源待查。 [事故、复验与接续](cloud-memory-2026-12-04.md#2026-12-07-独立模型进程上线后的复发)
+
 **2026-12-04 手机网页原声上传**。15:38:12，仅 `m.olume.cn` 启用 `/api/olume-pilot/audio` 精确路由的 11 MiB 请求预算及流式转发。其他路径沿用 16 KiB。Ubuntu 隔离 8 组用例及发布回退 8 项通过，生产完整 `nginx -t` 和 reload 通过。15:38:55，H5 0.1.24 `017d3fc` 生效，公网首页及三份启动脚本匹配发布包，登录回跳 303、音频匿名 401、异源 403、其他接口 24 KiB 请求 413。账户、独立模型、旧 H5 和 TURN 进程保持。站点配置恢复点 `/root/olume-h5-mobile-audio-20261204/m.before.conf`，受校验回退命令为 `sudo -n /usr/bin/python3 -I /root/olume-h5-mobile-audio-20261204/publish-audio-nginx.py rollback`。H5 应用可回到 0.1.23。录音入口还需已授权会话和支持原声附件的新桌面。 [移动发布回执](https://github.com/horacejett/olume-mobile/blob/main/docs/HTTPS-H5-AUTH.md#正式移动入口)
 
 **2026-12-04 15:08 深圳发布云 0.1.46 `c15965f777`**。官方模型推理、图像、目录及余额由独立进程承接。Nginx 兼容现有客户端地址，账户服务验证当前身份与绑定。已通过新机 `olume-admin` 公钥与 sudo 完成发布。SSH 核对 `current`、精确清单、两份验证过的加密冷备、最终安装回执及模型 cgroup 768 MiB 和零 swap。账户、模型分别由 `olume` 和 `olume-model` 正常运行。 [实际发布与核验](model-worker-release-2026-12-04.md#实际发布) · [固定源码](https://github.com/horacejett/olume-next/commit/c15965f7779850361578b75bda9d4f40fca56092)
