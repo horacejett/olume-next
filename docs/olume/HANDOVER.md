@@ -12,6 +12,10 @@
 
 **BOT 首切和授权优化**。0.1.49 已按房间和相关参与者收窄授权查询。真实 Ubuntu 复验确认，未兑换 PKCE 授权码在同版重启后返回 401，持久续期走通。临时转发候选的正反两次合成首切共 48 个续期形态 POST 各收到一次。已鉴权 WebSocket 会占住旧 Nginx worker，正式发布仍需解决进行中登录和设备连接的交接。 [验证和下一动作](https://github.com/horacejett/olume-next/blob/adeab12224ef6f5264e07fe953b21d0d21945024/docs/bot-cutover-continuity-2026-12-07.md)
 
+**首切接续候选已合入**。新候选可恢复短期原生和浏览器登录、让设备受控重连并补读持久消息。1,528 项测试与 37 类跨版本发布检查通过。旧 `0.1.46` 内存流程的首切门槛仍需验收。新版恢复包已在隔离 Ubuntu 验证强杀后自动拉起。本机 Codex 每 30 分钟做公网拨测，独立常驻探测点和通知交付继续跟进。 [首切与验收](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-first-cutover-handoff-2026-12-07.md)
+
+**SQLite 停写迁移已在隔离 Ubuntu 验收**。独立 BOT 切换中断可续跑，回退后最新消息和附件仍可读写，账户与模型进程持续运行。加密备份可以恢复 SQLite 和附件。部署先决条件仍为生产完成 BOT 首次拆分。 [迁移、回退和冷备](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/bot-sqlite-transition-2026-12-07.md)
+
 **2026-12-07 BOT 隔离与行级存储**。隔离 Ubuntu 全链复验中，独立 BOT 崩溃后 5.4 秒恢复，登录进程保持，回退保留切换后消息。首次切换实测仍有短暂 502，深圳保持 0.1.46。0.1.48 `918b500012` 将 BOT 会话和附件索引迁移到 SQLite，24 次合成续租的堆峰约从 193 MiB 降至 9 MiB；同版 typecheck、1,505 项测试及 Ubuntu 最新消息、附件回退均通过。生产首切要满足现有用户连续性，后续 SQLite 切换只需停 BOT。 [验证、发布门禁与接续](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/bot-worker-isolation-2026-12-07.md)
 
 **2026-12-07 账户云复发及恢复**。11:25:35，账户宿主 0.1.46 在结构化复制反序列化时堆耗尽。独立模型与 H5 仍在线。SSH 归档七项孤立临时对象，14:23:37 同版恢复。最吻合的热点为 BOT 会话快照全量复制，普通租约续期也走这条路径。合成事务复验了短时分配放大，具体触发请求和此前堆累积来源待查。 [事故证据与现网边界](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/cloud-memory-2026-12-04.md#2026-12-07-独立模型进程上线后的复发)
