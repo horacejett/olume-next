@@ -26,6 +26,33 @@ prepare = load('prepare_bot_worker', 'prepare-bot-worker-install.py')
 prepare_model = load('prepare_model_gateway', 'prepare-model-worker-install.py')
 install = load('install_bot_worker', 'install-bot-worker.py.template')
 guard = load('start_bot_worker', 'start-bot-worker.py')
+sqlite_transition = load('install_bot_sqlite', 'install-bot-sqlite.py.template')
+
+
+class SqliteTransitionTest(unittest.TestCase):
+    def test_resume_between_directory_renames_preserves_original_and_latest_rollback(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            data = base / 'active'
+            work = base / 'work'
+            archive = base / 'archive'
+            data.mkdir()
+            work.mkdir()
+            (data / 'state').write_text('old only')
+            (work / 'state').write_text('latest write')
+
+            def interruption(_directory):
+                raise OSError('injected interruption immediately after archive rename')
+
+            with patch.object(sqlite_transition, 'DATA', data):
+                with self.assertRaises(OSError):
+                    sqlite_transition.promote(SimpleNamespace(fsync_directory=interruption), archive, work)
+                self.assertFalse(data.exists())
+                sqlite_transition.promote(SimpleNamespace(fsync_directory=lambda _: None), archive, work)
+                sqlite_transition.promote(SimpleNamespace(fsync_directory=lambda _: None), archive, work)
+            self.assertEqual((data / 'state').read_text(), 'latest write')
+            self.assertEqual((archive / 'state').read_text(), 'old only')
+            self.assertFalse(work.exists())
 
 
 class PrepareTest(unittest.TestCase):
@@ -59,6 +86,26 @@ class PrepareTest(unittest.TestCase):
 
     def build(self, name='0.1.46-aaaaaaaa'):
         return prepare.build_candidate(self.package, name, self.old_manifest, self.screen, self.unit, self.root / 'stage')
+
+    def test_sqlite_transition_pins_old_helper_and_both_migration_entries(self):
+        self.build()
+        manifest_path = self.package / 'release.json'
+        entries = json.loads(manifest_path.read_bytes())['files']
+        for name in ('bot-storage.mjs', 'apps/account-service/src/bot-storage-cli.mjs'):
+            raw = name.encode()
+            (self.package / name).write_bytes(raw)
+            entries[name] = prepare.digest(raw)
+        manifest_path.write_text(json.dumps(self.manifest('0.1.49', 'c', entries)))
+        result = prepare.build_sqlite_transition(self.package, self.root / 'stage', self.root / 'sqlite')
+        manifest = json.loads((self.root / 'sqlite' / 'artifact.json').read_bytes())
+        self.assertEqual(result['release'], '0.1.49-ccccccccc')
+        self.assertEqual(manifest['previous'], '0.1.47-bbbbbbbbb')
+        self.assertEqual(manifest['previousInstaller'], prepare.digest((self.root / 'stage' / 'install-bot-worker.py').read_bytes()))
+        for name in ('bot-storage.mjs', 'apps/account-service/src/bot-storage-cli.mjs'):
+            self.assertEqual(manifest['files']['worker/' + name], entries[name])
+        (self.package / 'bot-storage.mjs').write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'RELEASE_DIGEST_MISMATCH'):
+            prepare.build_sqlite_transition(self.package, self.root / 'stage', self.root / 'rejected')
 
     def test_candidate_pins_old_and_new_and_preserves_other_services(self):
         result = self.build()

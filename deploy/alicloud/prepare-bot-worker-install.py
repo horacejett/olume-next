@@ -118,8 +118,59 @@ def build_candidate(release, old_release, old_manifest, nginx, unit, output, rel
     return {'release': target_id, 'artifactSha256': digest(plan_data), 'installerSha256': digest(installer)}
 
 
+def build_sqlite_transition(release, split_artifact, output):
+    """第二阶段只包含独立 BOT 执行物，沿用第一阶段已批准的系统快照。"""
+    old_raw = read_regular(split_artifact / 'artifact.json', 1024 * 1024)
+    old = json.loads(old_raw)
+    require(old.get('schemaVersion') == 1 and
+            re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-[a-f0-9]{8,40}', old.get('release', '')),
+            'SPLIT_ARTIFACT_INVALID')
+    helper = read_regular(split_artifact / 'install-bot-worker.py')
+    require(digest(old_raw).encode() in helper, 'SPLIT_INSTALLER_MISMATCH')
+    candidate_raw = read_regular(release / 'release.json', 1024 * 1024)
+    candidate = manifest_for(candidate_raw)
+    target = candidate['version'] + '-' + candidate['sourceCommit'][:9]
+    require(target != old['release'], 'RELEASE_ALREADY_CURRENT')
+    paths = ('bot-worker.mjs', 'bot-storage.mjs', WORKER_ENTRY, 'apps/account-service/src/bot-storage-cli.mjs',
+             'LICENSE', 'NOTICE', *(name for name in candidate['files'] if name.startswith('licenses/')))
+    files = {}
+    for name in paths:
+        relative = Path(name)
+        require(not relative.is_absolute() and '..' not in relative.parts, 'RELEASE_PATH_INVALID')
+        require((release / relative).resolve(strict=True) == release.resolve(strict=True) / relative, 'RELEASE_SYMLINK')
+        data = read_regular(release / relative, 64 * 1024 * 1024)
+        require(digest(data) == candidate['files'].get(name), 'RELEASE_DIGEST_MISMATCH')
+        files['worker/' + name] = data
+    guard = read_regular(split_artifact / 'worker/start-bot-worker.py')
+    require(digest(guard) == old['files']['worker/start-bot-worker.py'], 'SPLIT_GUARD_MISMATCH')
+    files['worker/start-bot-worker.py'] = guard
+    plan = {'schemaVersion': 1, 'previous': old['release'], 'previousManifest': digest(old_raw),
+            'previousInstaller': digest(helper), 'release': target, 'releaseManifest': digest(candidate_raw),
+            'files': {name: digest(data) for name, data in sorted(files.items())}}
+    raw = (json.dumps(plan, indent=2) + '\n').encode()
+    installer = (SOURCE / 'install-bot-sqlite.py.template').read_text().replace('@ARTIFACT_SHA@', digest(raw)).replace(
+        '@RELEASE@', target).encode()
+    output.mkdir(mode=0o700)
+    for name, data in {**files, 'artifact.json': raw, 'install-bot-sqlite.py': installer}.items():
+        filename = output / name
+        filename.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
+        with filename.open('xb') as handle:
+            handle.write(data)
+        filename.chmod(0o600)
+    return {'release': target, 'artifactSha256': digest(raw), 'installerSha256': digest(installer)}
+
+
 if __name__ == '__main__':
+    import sys
+
     parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ['sqlite-transition']:
+        parser.add_argument('release', type=Path)
+        parser.add_argument('split_artifact', type=Path)
+        parser.add_argument('output', type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        print(json.dumps(build_sqlite_transition(args.release, args.split_artifact, args.output), ensure_ascii=False))
+        sys.exit(0)
     parser.add_argument('release', type=Path)
     parser.add_argument('old_release')
     parser.add_argument('old_manifest', type=Path)
