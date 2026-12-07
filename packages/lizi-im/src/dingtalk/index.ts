@@ -8,6 +8,7 @@ import {
 } from "dingtalk-stream";
 
 import { BaseIM } from "../BaseIM.js";
+import { splitMarkdownForCards } from "../feishu/cardSplit.js";
 import { normalizeImPdfReferences } from "../pdfReferences.js";
 import { collectXdtFileLinks, stripXdtFileLinks } from "../xdtRefs.js";
 import {
@@ -426,7 +427,17 @@ export class DingTalkIM extends BaseIM implements ChannelIM {
       uploadedRemoteUrls,
     );
     if (!isCurrent()) return;
-    await this.sendText(output.userId, normalizeFinalText(finalText));
+    const replyText = finalText.trim();
+    const chunks = output.terminal === "done" && hasSupportedMarkdown(replyText)
+      ? chunkMarkdownText(replyText) : null;
+    if (chunks) {
+      for (const chunk of chunks) {
+        if (!isCurrent()) return;
+        await api.sendMarkdown(target, chunk, isCurrent);
+      }
+    } else {
+      await this.sendText(output.userId, replyText);
+    }
     const failedRemoteUrls: string[] = [];
     for (const media of uploadedMedia) {
       try {
@@ -1043,8 +1054,32 @@ function chunkText(text: string): string[] {
   return chunks;
 }
 
-function normalizeFinalText(text: string): string {
-  return text.trim();
+function hasSupportedMarkdown(text: string): boolean {
+  return (
+    /^[ \t]{0,3}(?:#{1,6}|>|[-+*]|\d+\.)[ \t]+\S/m.test(text) ||
+    /(\*\*|__)(?=\S).+?\1/.test(text) ||
+    /(?:^|\s)(?:\*[^*\s][^*\n]*\*|_[^_\s][^_\n]*_)/.test(text) ||
+    /(?<![!\\])\[[^[\]\r\n]{1,512}\]\(https?:\/\/[^\s)]{1,2048}\)/.test(text)
+  );
+}
+
+// Residual image references stay literal. Uploaded images already use the
+// guarded native-image path; no Markdown parsing is needed for this boundary.
+function hasUnuploadedImage(text: string): boolean {
+  return /!\[|<(?:[\w-]+:)?(?:img|image)\b/i.test(text);
+}
+
+function chunkMarkdownText(text: string): string[] | null {
+  if (hasUnuploadedImage(text)) return null;
+  const maxChunks = Math.max(2, Math.ceil(text.length / OUTBOUND_CHUNK_SIZE) * 2);
+  // At the cap, reject every candidate so the shared splitter stops and
+  // returns its unsplit remainder instead of materializing more parts.
+  const chunks = splitMarkdownForCards(text, (chunk, index) =>
+    index < maxChunks && chunk.length <= OUTBOUND_CHUNK_SIZE);
+  // Validate all parts before sending any of them. The shared splitter returns
+  // an unsplittable remainder for its caller to handle.
+  return chunks.length <= maxChunks && chunks.every((chunk) =>
+    chunk.length <= OUTBOUND_CHUNK_SIZE && !hasUnuploadedImage(chunk)) ? chunks : null;
 }
 
 function safeConnectionError(error: unknown): string {
