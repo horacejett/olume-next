@@ -221,13 +221,14 @@ def nginx_reload():
     ctl('reload', 'nginx.service')
 
 
-def edge(stage, name, plan):
+def edge(stage, name, plan, direct=False):
     trusted(SITE)
     require(SITE_LINK.is_symlink() and SITE_LINK.resolve(strict=True) == SITE, 'SITE_LINK_UNAPPROVED')
     prior = regular(SITE)
-    allowed = {plan['files']['nginx.' + state + '.conf'] for state in ('original', 'blocked', 'bot')}
+    prefix = 'nginx.direct-' if direct else 'nginx.'
+    allowed = {plan['files'][prefix + state + '.conf'] for state in ('original', 'blocked', 'bot')}
     require(digest(prior) in allowed, 'SITE_CHANGED')
-    target = regular(stage / ('nginx.' + name + '.conf'))
+    target = regular(stage / (prefix + name + '.conf'))
     if prior == target:
         return
     try:
@@ -485,16 +486,18 @@ def install(source, plan):
 def backup(stage, plan):
     require_legacy_storage()
     _, candidate = installed_preflight(stage, plan)
-    require(current_path() == candidate and digest(regular(SITE)) == plan['files']['nginx.bot.conf'], 'BOT_NOT_ACTIVE_RELEASE')
+    direct = 'nginx.direct-bot.conf' in plan['files']
+    active_site = 'nginx.direct-bot.conf' if direct else 'nginx.bot.conf'
+    require(current_path() == candidate and digest(regular(SITE)) == plan['files'][active_site], 'BOT_NOT_ACTIVE_RELEASE')
     account, bot = identities()
-    edge(stage, 'blocked', plan)
+    edge(stage, 'blocked', plan, direct=direct)
     try:
         stop(BOT_UNIT, 'olume-bot')
         stop(CLOUD_UNIT, 'olume')
     except BaseException:
         # 尚未移动业务树，只尝试恢复同一套隔离服务。
         start_external()
-        edge(stage, 'bot', plan)
+        edge(stage, 'bot', plan, direct=direct)
         public_health()
         raise
     try:
@@ -504,7 +507,7 @@ def backup(stage, plan):
     finally:
         transfer(ISOLATED, account, bot)
         start_external()
-        edge(stage, 'bot', plan)
+        edge(stage, 'bot', plan, direct=direct)
         public_health()
     print(json.dumps({'status': 'backup-verified', 'current': candidate.name}))
 
@@ -525,7 +528,9 @@ def main():
         trusted(running)
         source = running.parent if operation == 'install' else STAGE
         require(operation == 'install' or running.parent == STAGE, 'INSTALLED_TOOL_REQUIRED')
-        {'install': install, 'rollback': rollback, 'backup': backup}[operation](source, verify(source))
+        plan = verify(source)
+        require(operation == 'backup' or 'bot-cutover-deployment.py' not in plan['files'], 'CUTOVER_WRAPPER_REQUIRED')
+        {'install': install, 'rollback': rollback, 'backup': backup}[operation](source, plan)
 
 
 if __name__ == '__main__':

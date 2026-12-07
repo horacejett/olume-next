@@ -336,7 +336,7 @@ class RolloutOrderTest(unittest.TestCase):
                 patch.object(install, 'current_path', return_value=candidate), \
                 patch.object(install, 'regular', return_value=b'bot live'), \
                 patch.object(install, 'identities', return_value=(SimpleNamespace(pw_uid=1), SimpleNamespace(pw_uid=2))), \
-                patch.object(install, 'edge', side_effect=lambda _s, name, _p: steps.append(name)), \
+                patch.object(install, 'edge', side_effect=lambda _s, name, _p, **_kw: steps.append(name)), \
                 patch.object(install, 'stop', side_effect=lambda unit, _user: steps.append('stop:' + unit)), \
                 patch.object(install, 'archive_dead_bot_locks'), \
                 patch.object(install, 'transfer', side_effect=lambda target, *_: steps.append(target)), \
