@@ -116,7 +116,7 @@ def ctl(*args):
 
 def service(unit):
     keys = 'User,MainPID,ControlPID,ActiveState,Job,DropInPaths'
-    return dict(line.split('=', 1) for line in ctl('show', '-p', keys, unit).decode().splitlines())
+    return dict(line.split('=', 1) for line in ctl('show', '--all', '-p', keys, unit).decode().splitlines())
 
 
 def stopped(unit, user):
@@ -314,10 +314,10 @@ def archive_dead_bot_locks(stage, owners):
             fsync_directory(path.parent)
 
 
-def cold_backup(stage):
+def cold_backup(stage, timeout=3600):
     # The authorized backup reader still sees a complete canonical storage tree.
     result = json.loads(command(['/usr/sbin/runuser', '-u', 'olume', '--',
-                                '/usr/local/libexec/olume-cloud-backup', 'create'], timeout=3600))
+                                '/usr/local/libexec/olume-cloud-backup', 'create'], timeout=timeout))
     require(result.get('status') == 'ok' and result.get('verified') is True, 'COLD_BACKUP_NOT_VERIFIED')
     no_writer('olume')
     atomic(stage / 'latest-backup-receipt.json', (json.dumps(result) + '\n').encode(), 0o600)
@@ -413,6 +413,8 @@ def install(source, plan):
     require(not any(os.path.lexists(path) for path in (STAGE, BOT, ISOLATED.parent, BOT_CONFIG, UNIT_DIR / BOT_UNIT,
                 UNIT_DIR / (BOT_UNIT + '.d'), ACCOUNT_CONFIG / 'bot-bridge.key', ACCOUNT_CONFIG / 'bot-bridge.env')),
             'BOT_INSTALL_TARGET_EXISTS')
+    require(Path('/opt/olume-runtime/node-v22.22.3-linux-x64/bin/node').is_file(), 'BOT_RUNTIME_MISSING')
+    require(EMBEDDED.stat().st_dev == ISOLATED.parent.parent.stat().st_dev, 'BOT_DATA_SAME_VOLUME_REQUIRED')
     account_health()
     public_health()
     snapshot(source, plan)
@@ -423,7 +425,8 @@ def install(source, plan):
     try:
         stop(CLOUD_UNIT, 'olume')
         archive_dead_bot_locks(STAGE, (account.pw_uid, bot.pw_uid))
-        cold_backup(STAGE)
+        # 安装期间的账户停写沿用已上线模型拆分的时间预算，超时立即回退。
+        cold_backup(STAGE, timeout=180)
         transfer(ISOLATED, account, bot)
         atomic(UNIT_DIR / CLOUD_UNIT, regular(STAGE / 'account.bot.service'))
         point_at(candidate)

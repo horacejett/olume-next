@@ -177,6 +177,16 @@ class TransferAndRecoveryTest(unittest.TestCase):
 
 
 class RolloutOrderTest(unittest.TestCase):
+    def test_stopped_service_requires_explicit_empty_systemd_properties(self):
+        properties = (b'User=olume\nMainPID=0\nControlPID=0\nActiveState=inactive\n'
+                      b'Job=0\nDropInPaths=\n')
+        with patch.object(install, 'ctl', return_value=properties) as ctl:
+            install.stopped(install.CLOUD_UNIT, 'olume')
+        self.assertEqual(ctl.call_args.args[:2], ('show', '--all'))
+        with patch.object(install, 'ctl', return_value=properties.replace(b'DropInPaths=\n', b'')):
+            with self.assertRaisesRegex(ValueError, 'SERVICE_NOT_STOPPED'):
+                install.stopped(install.CLOUD_UNIT, 'olume')
+
     def test_rollback_blocks_writes_stops_both_then_returns_latest_data(self):
         steps = []
         stage = Path('/verified-stage')
