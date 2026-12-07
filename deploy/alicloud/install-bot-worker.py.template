@@ -138,16 +138,18 @@ def stop(unit, user):
     no_writer(user)
 
 
-def verify(stage):
+def verify(stage, selected_files=None):
     trusted(stage)
     raw = regular(stage / 'artifact.json', 1024 * 1024)
     require(digest(raw) == ARTIFACT_SHA, 'ARTIFACT_MANIFEST_CHANGED')
     plan = json.loads(raw)
     require(plan['schemaVersion'] == 1 and plan['release'] == RELEASE, 'ARTIFACT_VERSION_CHANGED')
-    for name, expected in plan['files'].items():
+    names = plan['files'] if selected_files is None else selected_files
+    for name in names:
+        require(name in plan['files'], 'ARTIFACT_FILE_REQUIRED')
         source = stage / relative(name)
         trusted(source)
-        require(digest(regular(source)) == expected, 'ARTIFACT_FILE_CHANGED')
+        require(digest(regular(source)) == plan['files'][name], 'ARTIFACT_FILE_CHANGED')
     return plan
 
 
