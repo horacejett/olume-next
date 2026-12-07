@@ -188,6 +188,23 @@ def wait_until_idle():
         time.sleep(0.5)
 
 
+def observe(*codes):
+    since = f'@{int(time.time())}'
+    ctl('start', SERVICE, timeout=20)
+    output = command(['/usr/bin/journalctl', '-u', SERVICE, '--since', since, '-n', '16',
+                      '--output=cat', '--no-pager'], timeout=5)
+    reports = []
+    for line in output.splitlines():
+        try:
+            report = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(report, dict) and report.get('status') == 'observed':
+            reports.append(report)
+    require(bool(reports) and reports[-1].get('mode') == 'observe' and reports[-1].get('code') in codes,
+            'RECOVERY_OBSERVATION_FAILED')
+
+
 def install(payload):
     written = []
     activated = False
@@ -210,7 +227,6 @@ def install(payload):
             activated = True
             ctl('enable', '--now', TIMER)
             require(unit(TIMER).get('ActiveState') == 'active', 'RECOVERY_TIMER_NOT_ACTIVE')
-            ctl('start', SERVICE, timeout=20)
             require(healthy_account() == pid, 'RECOVERY_ACCOUNT_PID_CHANGED')
         except BaseException:
             if activated:
@@ -223,10 +239,18 @@ def install(payload):
                 path.rmdir()
             ctl('daemon-reload')
             raise
+    # 定时器也要取得管理锁采样。安装者先释放，才能验到实际账户健康。
+    try:
+        observe('POLICY_HEALTHY', 'POLICY_START_GRACE')
+    except (OSError, ValueError, subprocess.SubprocessError):
+        rollback(payload)
+        raise
     return pid
 
 
 def arm(payload):
+    require(not os.path.lexists(ARMED), 'RECOVERY_ALREADY_ARMED')
+    observe('POLICY_HEALTHY')
     with operation_lock():
         pid = healthy_account()
         verify_installed(payload)
