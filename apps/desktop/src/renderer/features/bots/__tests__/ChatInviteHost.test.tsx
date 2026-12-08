@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatInviteHost, reportMalformedChatInvite, requestChatInvite } from '../ChatInviteHost';
+import { buildDeepLink } from '../../../../shared/deepLinkSchemes';
 import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 
 const api = vi.hoisted(() => ({ previewInvite: vi.fn(), acceptInvite: vi.fn() }));
@@ -11,7 +12,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => k
 vi.mock('../botGroupStore', () => ({ refreshBotGroups: vi.fn() }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn() } }));
 const token = 'synthetic-invitation-'.padEnd(43, 'a');
-const link = `cindy://chat-invite/${token}`;
+const link = buildDeepLink(`chat-invite/${token}`);
 const k = (name: string) => `bots.groupChat.server.${name}`;
 function Location() { return <p data-testid="location">{useLocation().pathname}</p>; }
 function mount() {
@@ -47,7 +48,7 @@ it('keeps an invitation until the authenticated host mounts, previews it without
   expect(api.previewInvite).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: k('accept') }));
   await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/bots/groups/room'));
-  expect(api.acceptInvite).toHaveBeenCalledTimes(1);
+  expect(api.acceptInvite).toHaveBeenCalledExactlyOnceWith({ link, clientId: expect.any(String) });
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
@@ -143,7 +144,7 @@ it('queues a second invite without replacing the current confirmation and reuses
   fireEvent.click(screen.getByRole('button', { name: k('accept') }));
   await screen.findByRole('alert');
   fireEvent.click(screen.getByRole('button', { name: k('accept') }));
-  await waitFor(() => expect(api.previewInvite).toHaveBeenLastCalledWith({ link: `cindy://chat-invite/${'b'.repeat(43)}` }));
+  await waitFor(() => expect(api.previewInvite).toHaveBeenLastCalledWith({ link: buildDeepLink(`chat-invite/${'b'.repeat(43)}`) }));
   expect(api.acceptInvite.mock.calls[0][0].clientId).toBe(api.acceptInvite.mock.calls[1][0].clientId);
 });
 
