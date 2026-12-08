@@ -606,7 +606,7 @@ describe('media relay', () => {
   // 真实服务及媒体读写，代理仅将签名 URL 的路径/查询转发至回环端口，不信任客户端代理头。
   it('uses the configured public address for signed uploads, downloads and byte ranges', async () => {
     const publicUrl = 'https://relay.home.example/relay';
-    const h = await setup({ publicUrl });
+    const h = await setup({ publicUrl: publicUrl + '///' });
     const proxyFetch = (url: string | URL, init?: RequestInit) => {
       const parsed = new URL(url);
       return fetch(h.base + parsed.pathname.slice('/relay'.length) + parsed.search, init);
