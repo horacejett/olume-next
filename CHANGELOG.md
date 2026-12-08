@@ -2,7 +2,7 @@
 
 ## 未发布
 
-- 插件安装增加独立 ACP 执行授权，覆盖清单、权限确认和安装回执。 [验收](docs/olume/iterations/parallel-release-2026-12-08.md#antigravity)
+- 插件安装增加独立 ACP 执行授权。已获准的本地插件可经内部主进程入口完成 ACP 握手及会话建立、恢复和退出。 [验收](docs/olume/iterations/parallel-release-2026-12-08.md#antigravity)
 - 输入框选中「@」引用时保留后续文字和标点，编辑待发消息保留引用。合并后类型检查和 554 项相关测试通过。
 - Windows 插件工作进程识别宿主命令搜索环境。204 项相关回归通过，Windows 安装包验收待进行。
 - 桌面设备连接补齐短暂重置的握手确认和独立心跳超时，改善弱网下的重传与带宽估算。 [验证记录](docs/olume/iterations/upstream-v166-2026-12-08.md)

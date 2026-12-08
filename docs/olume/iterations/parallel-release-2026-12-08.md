@@ -6,7 +6,7 @@
 
 云候选 `66dd629d0d` 和现网基线 `f787524baf` 已在 Ubuntu 真正运行并以实际认证桥联调。同库升级和回退保持两份 SQLite 的 inode，旧版能读取候选期间新增的回复与附件并继续写入。账户 PID 持续相同，健康及既有会话探测分别通过 50 次。固定发布器 `40fd65f62e` 已同步云分支，Node 22 类型检查和 macOS、Ubuntu 各 21 项安装器测试通过。 [云端回退记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/bot-sqlite-release-2026-12-08.md)
 
-北京时间 11:55:33，深圳独立 BOT 生效 `0.1.49-66dd629d0`。登录、模型进程保持。切换前后回环七项成功，12 轮公网五项成功，两个旧模型站点主页 200。现网回退保留上一版与当前 SQLite。实际用户群会话尚未验证。最近已核验统一冷备仍早于 SQLite 首切，当前发布清单的冷备接线单独补齐。 [生产台账](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/bot-sqlite-release-2026-12-08.md#深圳生产发布)
+北京时间 11:55:33，深圳独立 BOT 生效 `0.1.49-66dd629d0`。登录、模型进程保持。切换前后回环七项成功，12 轮公网五项成功，两个旧模型站点主页 200。现网回退保留上一版与当前 SQLite。实际用户群会话尚未验证。最近已核验统一冷备仍早于 SQLite 首切，固定冷备工具已兼容现行发布清单并通过生产只读验证。实际冷备需要另择账户与 BOT 短暂停写窗口。 [生产台账](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/bot-sqlite-release-2026-12-08.md#深圳生产发布)
 
 国内 Apple 芯片桌面 0.0.62 从已公证 0.0.61 加入群话题分页和搜索。分支 `codex/desktop-bot-topics-062` 的精确打包提交为 `fb948c176401c6a7f35c19ca2e4e3a4323251b78`。桌面类型检查、568 项相关测试、发行构建品牌与端点检查通过。Developer ID 签名、Apple 公证、票据装订、Gatekeeper、只读挂载以及隔离空数据启动均通过。
 
@@ -20,4 +20,8 @@
 
 ## Antigravity
 
-已引入正式上游 ACP 清单、显式执行授权和安装回执。市场、本地导入及自动更新均核对授权，同 ID 改变入口、协议、模型路由、独立身份或来源须重新授权。原回执可兼容读取。插件协议和桌面类型检查及 248 项相关测试通过。宿主 stdio、运行路由、历史会话和官方插件实测仍按专项推进。当前环境尚无可执行的 Google `agy` 登录链路证据。
+已引入正式上游 ACP 清单、显式执行授权和安装回执。市场、本地导入及自动更新核对授权，同 ID 改变入口、协议、模型路由、独立身份或来源须重新授权。旧回执可读取。主进程 broker 对已授权包完成 STDIO 握手，保留进程退出和撤权检查。本机内部入口支持建立、恢复和关闭会话，绑定用户、插件实例、获批包与工作目录。失败保留原会话，调用层按引擎能力选 `resume` 或 `load`。插件协议 193 项、初始权限相关 55 项、最终主进程相关 129 项分别通过，最后一组含早期 120 项。主进程和相关包类型检查通过。
+
+通过 Git 固定源码校验官方 0.7.2 插件 ACP 入口的 13 个文件。按 Google 发布 manifest 核验 macOS arm64 `agy` 1.5.26 归档 SHA-512 和 Google Developer ID 签名。在临时目录以 OLUME STDIO 传输和 JSON-RPC 实际连接插件及 CLI，握手得到 ACP 1 和历史加载能力，退出后 CLI 进程已释放。未登录时真实 `session/new` 返回 `-32000` 要求登录。此验证只启动本地程序和握手，不进行 Google 授权、推理或真实续聊。 [官方插件源码](https://github.com/makecindy/cindy-official-plugins/tree/e76f58226bba0788130650f0e7ce9ba4a6ab25e8/cindy-antigravity-acp) · [Google ACP 文档](https://antigravity.google/docs/ide/extensions/acp/)
+
+当前桌面仍需接通正式任务、模型选择、Google 账号和会话持久化。固定上游模块优先引入，完整工作区权限、跨设备和自动续跑单独以真实入口验收。相关代码未包含在 0.0.62 中。
