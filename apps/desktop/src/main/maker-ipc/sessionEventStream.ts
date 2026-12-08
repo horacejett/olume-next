@@ -1,5 +1,5 @@
 import type { NativeToolMedia } from '@cindy/maker-shared/tool-process-media';
-import type { Session } from '@cindy/maker-core';
+import type { EngineSession } from '@cindy/maker-core';
 import { persistSubagentTaskUpdate } from '../localDb/subagentRuns.js';
 import { broadcastSubagentRunsChanged } from '../localDb/ipc/subagentRuns.js';
 import {
@@ -29,7 +29,7 @@ export interface PersistSessionStreamEventDeps {
 
 export function persistSessionStreamEvent(
   deps: PersistSessionStreamEventDeps,
-  session: Session,
+  session: EngineSession,
   prepared: PreparedSessionEvent,
 ) {
   const { event, eventAgentMeta } = prepared;

@@ -48,6 +48,7 @@ import {
   methodNotFound,
   normalizeInitializeResult,
   type AcpInitializeResult,
+  type AcpLineTransport,
   type Logger,
 } from '@cindy/maker-core';
 import { installedGhostStoragePart } from '../../shared/pluginIdentity.js';
@@ -1516,6 +1517,58 @@ export class GhostNodeRuntimeBroker {
     }
   }
 
+  readHarnessApprovalKey(ghostId: string, harnessId: string): string | null {
+    const resolved = this.resolveHarness(ghostId, harnessId);
+    return resolved ? createHash('sha256').update(resolved.identity).digest('hex') : null;
+  }
+
+  /** Open the approved raw-stdio endpoint; the Maker ACP engine owns protocol negotiation. */
+  async connectHarnessEndpoint(ghostId: string, harnessId: string, logger: Logger, expectedPackage?: string): Promise<{
+    transport: AcpLineTransport;
+    approvedPackage: string;
+    whenStopped: Promise<void>;
+    assertAuthorized(): void;
+  }> {
+    const owner = this.captureOwnerScope();
+    const identity = this.resolveHarness(ghostId, harnessId)?.identity;
+    if (!identity) throw new Error('Task engine is not enabled, approved and declared');
+    const approvedPackage = createHash('sha256').update(identity).digest('hex');
+    if (expectedPackage && approvedPackage !== expectedPackage) {
+      throw new AgentStartupStoppedError('The plugin installation changed since this task was saved');
+    }
+    const generation = this.stopGeneration.get(ghostId) ?? 0;
+    const assertAuthorized = () => {
+      if (!isGhostOwnerScopeUsable(this.deps.ownerScope, owner)
+        || (this.stopGeneration.get(ghostId) ?? 0) !== generation
+        || this.harnessSpawnBlocked.has(ghostId) || this.destroyed
+        || this.resolveHarness(ghostId, harnessId)?.identity !== identity) {
+        throw new Error('The plugin changed while running its ACP task');
+      }
+    };
+    const proc = await this.spawnHarness(ghostId, harnessId);
+    if (proc.stdin.destroyed) throw new AgentStartupStoppedError('Task engine exited before opening ACP transport');
+    const raw = createAcpProcessTransport(proc, logger);
+    const transport: AcpLineTransport = {
+      write(line) {
+        assertAuthorized();
+        raw.write(line);
+      },
+      onLine(listener) {
+        return raw.onLine(line => {
+          try { assertAuthorized(); } catch {
+            void raw.close().catch(() => {});
+            return;
+          }
+          listener(line);
+        });
+      },
+      onClose: listener => raw.onClose(listener),
+      close: () => raw.close(),
+    };
+    const whenStopped = new Promise<void>(resolve => transport.onClose(() => resolve()));
+    return { transport, approvedPackage, whenStopped, assertAuthorized };
+  }
+
   /** Start a consented engine and negotiate capabilities without granting any Host callbacks. */
   async openHarness(
     ghostId: string,
@@ -1530,22 +1583,9 @@ export class GhostNodeRuntimeBroker {
     assertAuthorized(): void;
   }> {
     signal?.throwIfAborted();
-    const owner = this.captureOwnerScope();
-    const identity = this.resolveHarness(ghostId, harnessId)?.identity;
-    if (!identity) throw new Error('Task engine is not enabled, approved and declared');
-    const generation = this.stopGeneration.get(ghostId) ?? 0;
-    const assertAuthorized = () => {
-      if (!isGhostOwnerScopeUsable(this.deps.ownerScope, owner)
-        || (this.stopGeneration.get(ghostId) ?? 0) !== generation
-        || this.harnessSpawnBlocked.has(ghostId) || this.destroyed
-        || this.resolveHarness(ghostId, harnessId)?.identity !== identity) {
-        throw new Error('The plugin changed while running its ACP task');
-      }
-    };
-    const proc = await this.spawnHarness(ghostId, harnessId);
-    if (proc.stdin.destroyed) throw new AgentStartupStoppedError('Task engine exited before opening ACP transport');
-    const transport = createAcpProcessTransport(proc, logger);
-    const whenStopped = new Promise<void>(resolve => transport.onClose(() => resolve()));
+    const { transport, approvedPackage, whenStopped, assertAuthorized } = await this.connectHarnessEndpoint(
+      ghostId, harnessId, logger,
+    );
     const connection = new AcpConnection(transport, {
       logger,
       onNotification: () => {},
@@ -1559,7 +1599,7 @@ export class GhostNodeRuntimeBroker {
       signal?.throwIfAborted();
       assertAuthorized();
       if (initialize.protocolVersion !== ACP_PROTOCOL_VERSION) throw new Error('Unsupported ACP protocol version');
-      return { connection, initialize, assertAuthorized, whenStopped, approvedPackage: createHash('sha256').update(identity).digest('hex') };
+      return { connection, initialize, assertAuthorized, whenStopped, approvedPackage };
     } catch (cause) {
       try {
         await connection.close();

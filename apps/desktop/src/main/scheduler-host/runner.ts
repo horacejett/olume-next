@@ -3651,7 +3651,8 @@ export class MakerScheduleRunner implements ScheduleRunner {
           ) {
             return;
           }
-          bindSession(event.session);
+          const task = this.deps.maker.getSession(event.session.id);
+          if (task) bindSession(task);
         }) ?? (() => undefined);
       bindSession(initialSession);
       autoResumeFailureUnsub = this.deps.schedulerQueue?.onAutoResumeFailed?.(

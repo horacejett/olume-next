@@ -1,4 +1,4 @@
-import type { AgentEvent, Session } from '@cindy/maker-core';
+import type { AgentEvent, EngineSession } from '@cindy/maker-core';
 
 import type { GitSnapshotCoordinator } from '../git-snapshot/gitSnapshotCoordinator.js';
 import { reserveTurnErrorPersistId } from '../messagePersistBroadcaster.js';
@@ -20,7 +20,7 @@ import type { PreparedSessionEvent } from './sessionEventPreparation.js';
 import type { SessionStreamResult } from './sessionEventStream.js';
 import { isSessionErrorSuppressed } from './sessionErrorSuppression.js';
 export interface DeliverSessionEventDeps {
-  readonly attemptBotCompactRuntimeRefresh: (session: Session, reason: string) => void;
+  readonly attemptBotCompactRuntimeRefresh: (session: EngineSession, reason: string) => void;
   readonly orcaTeamServiceForEvents: Pick<OrcaTeamService, 'captureWorkerTerminalTurn'> | null;
   readonly agentInputCoordinatorHolder: Pick<
     AgentInputCoordinator,
@@ -66,7 +66,7 @@ export interface DeliverSessionEventDeps {
 
 export function deliverSessionEvent(
   deps: DeliverSessionEventDeps,
-  session: Session,
+  session: EngineSession,
   prepared: PreparedSessionEvent,
   stream: SessionStreamResult,
 ) {

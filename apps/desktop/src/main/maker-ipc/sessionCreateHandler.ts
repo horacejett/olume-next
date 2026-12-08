@@ -1,5 +1,5 @@
 import { assertSessionCreationCurrent, currentSessionCreationSignal, runSessionCreationAttempt } from '../localDb/sessionRuntimeCleanup.js';
-import type { AgentKind } from '@cindy/maker-core';
+import type { AgentKind, CreatePluginEngineSessionOptions } from '@cindy/maker-core';
 
 import { MAKER_INVOKE } from './channels.js';
 import type { IpcHandlerRegistry } from './ipcHandlerRegistry.js';
@@ -7,6 +7,7 @@ import type { IpcErrorCode } from '../../shared/ipc-errors.js';
 import {
   type MakerSessionCreateOpts,
   readCreateSessionOpts,
+  readLocalPluginEngineSessionOpts,
   withCreateSessionStderr,
 } from './sessionRequest.js';
 import { isCredentialModeSwitchBusyError } from '../maker-host/codex-credential-switch.js';
@@ -56,6 +57,8 @@ export interface MakerSessionCreateHandlerDeps<
   /** Captured per creation; prevents another account with the same UUID cancelling it. */
   creationOwner?: () => object;
   closeCancelledSession?: (session: TSession) => Promise<void>;
+  authorizePluginEngineTask?(event: unknown): void;
+  openPluginEngineTask?(opts: CreatePluginEngineSessionOptions): Promise<Omit<MakerSessionCreateResultSession, 'agentKind'>>;
   bootstrapSession(opts: MakerSessionCreateOpts): Promise<{
     session: TSession;
     didInjectOrcaInstructions: boolean;
@@ -85,6 +88,27 @@ export function registerMakerSessionCreateHandler<TSession extends MakerSessionC
   deps: MakerSessionCreateHandlerDeps<TSession>,
 ): void {
   registry.handle(MAKER_INVOKE.CREATE_SESSION, async (_e, opts: unknown) => {
+    if (opts && typeof opts === 'object' && 'agentKind' in opts && opts.agentKind === 'acp') {
+      const open = deps.openPluginEngineTask;
+      if (!open || !deps.authorizePluginEngineTask) throwIpcError('INVALID_PARAMS', '插件引擎暂不可用。');
+      deps.authorizePluginEngineTask(_e);
+      const owner = deps.creationOwner?.();
+      const request = readLocalPluginEngineSessionOpts(opts, deps);
+      const create = async () => {
+        const start = async () => {
+          if (owner && deps.creationOwner?.() !== owner) throwIpcError('PRECONDITION_FAILED', '账号已变化。');
+          assertSessionCreationCurrent();
+          const session = await open(request);
+          assertSessionCreationCurrent();
+          deps.broadcastSessionCreated(session.id);
+          return { sessionId: session.id, agentKind: 'acp', workDir: session.workDir, capabilities: session.capabilities, usedProjectContext: false };
+        };
+        return request.id && deps.creationOwner
+          ? runSessionCreationAttempt(request.id, deps.creationOwner, start)
+          : start();
+      };
+      return request.id && deps.withSessionLock ? deps.withSessionLock(request.id, create) : create();
+    }
     const o = withCreateSessionStderr(
       readCreateSessionOpts(opts, {
         allocateDialogueWorkspace: deps.allocateDialogueWorkspace,

@@ -11,6 +11,7 @@ import {
   PINNED_SKILL_INVOCATION,
   LIBRARY_READ_ROOT,
   type AgentKind,
+  type EngineKind,
   type MainOwnedSendContext,
   type SessionSendOptions,
   type Session,
@@ -367,7 +368,7 @@ export interface MakerSendTransactionSession {
   id: string;
   /** Exact in-memory incarnation; a reused session id must not inherit turn grants. */
   instanceId: string;
-  agentKind: AgentKind;
+  agentKind: EngineKind;
   workDir: string;
   remoteHostId: string | null;
   /** Error sessions stay registered while their underlying handle cleanup is retried. */
@@ -378,6 +379,11 @@ export interface MakerSendTransactionSession {
   send(message: UserMessage | string, opts?: SessionSendOptions): Promise<SessionSendResult>;
 }
 
+function isLegacySendTarget(session: MakerSendTransactionSession): session is
+  MakerSendTransactionSession & { agentKind: AgentKind } {
+  return session.agentKind !== 'acp';
+}
+
 export interface MakerSendTransactionLog {
   info(message: string, fields?: Record<string, unknown>): void;
   warn(message: string, fields?: Record<string, unknown>): void;
@@ -385,6 +391,9 @@ export interface MakerSendTransactionLog {
 
 export interface MakerSendTransactionDeps {
   getSession(sessionId: string): MakerSendTransactionSession | undefined | null;
+  resolveLocalPluginEngine?: (
+    sessionId: string, trustedLocalInput: boolean, signal?: AbortSignal,
+  ) => Promise<(() => Promise<MakerSendTransactionSession>) | null>;
   closeSession(sessionId: string): Promise<void>;
   preflightBotRuntimeResources(opts: CreateOpts): Promise<void>;
   getSessionMeta(sessionId: string): Promise<{ title?: string } | null>;
@@ -1049,10 +1058,16 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
     ): Promise<DesktopMakerSendResult> {
       if (typeof sessionId !== 'string') throwIpcError('INVALID_PARAMS', 'sessionId required');
       assertLegacyHistoryWritable(sessionId);
-      if (deps.prepareExternalInput) await deps.prepareExternalInput(sessionId);
-      const dispatchProductTurn = deps.prepareProductTurn?.(sessionId);
       const requestedSendOpts = (sendOpts ?? {}) as MakerSendOptions;
-      if (!requestedSendOpts.signal?.aborted) {
+      const openLocalPluginEngine = deps.resolveLocalPluginEngine ? await deps.resolveLocalPluginEngine(
+        sessionId,
+        requestedSendOpts[MAIN_OWNED_SEND_CONTEXT]?.origin.kind === 'desktop'
+          || Boolean(readTrustedDesktopQueueReceipt(readPersistUserMessageOption(requestedSendOpts))),
+        requestedSendOpts.signal,
+      ) : null;
+      if (!openLocalPluginEngine && deps.prepareExternalInput) await deps.prepareExternalInput(sessionId);
+      const dispatchProductTurn = deps.prepareProductTurn?.(sessionId);
+      if (!openLocalPluginEngine && !requestedSendOpts.signal?.aborted) {
         await deps.restoreArchivedSessionForSend?.(sessionId);
       }
       // session-agent-switch:pending 切换在发送时刻生效(用户语义:「消息真正发出
@@ -1063,7 +1078,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         (sendOrigin as { kind?: unknown }).kind === 'scheduler';
       const rawClientId = requestedSendOpts.persistUserMessage?.clientId;
       const clientId = typeof rawClientId === 'string' ? rawClientId : undefined;
-      await deps.applyPendingAgentSwitch?.(
+      if (!openLocalPluginEngine) await deps.applyPendingAgentSwitch?.(
         sessionId,
         requestedSendOpts.signal || scheduled || clientId ? {
           ...(requestedSendOpts.signal ? { signal: requestedSendOpts.signal } : {}),
@@ -1081,8 +1096,8 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           ),
         );
       }
-      await deps.prepareUnhealthySession?.(sessionId);
-      let sess = deps.getSession(sessionId);
+      if (!openLocalPluginEngine) await deps.prepareUnhealthySession?.(sessionId);
+      let sess = openLocalPluginEngine ? await openLocalPluginEngine() : deps.getSession(sessionId);
       // Maker keeps a failed Session registered until its real handle cleanup
       // succeeds. It is not a reusable send target: route it through the
       // existing lazy bootstrap path so Maker.createSession() can retry close
@@ -1094,9 +1109,11 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       if (sess?.isTurnRunning()) {
         throwIpcError('SESSION_RUNNING', `Session ${sessionId} is already running a turn`);
       }
-      await deps.ensureRemoteReadyForSessionStart({ session: sess, createOpts });
+      if (!sess || isLegacySendTarget(sess)) {
+        await deps.ensureRemoteReadyForSessionStart({ session: sess ?? undefined, createOpts });
+      }
 
-      if (sess) {
+      if (sess && sess.agentKind !== 'acp') {
         // Startup migration or a directory relocation may repair SQLite while a
         // live SDK still owns the old cwd. Only use that persisted replacement;
         // recreating an arbitrary project as an empty folder would lose its context.
@@ -1290,7 +1307,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       }
       // session-agent-switch:切换后的首条消息把交接前缀拼进 wire payload。
       // 落库/显示内容(persistUserMessage.content)不含交接段——display 与 sent 分离。
-      const workdirRecoveryNote = shouldPrependMobileClientPromptNote(normalized, sess.agentKind)
+      const workdirRecoveryNote = (sess.agentKind !== 'acp' && shouldPrependMobileClientPromptNote(normalized, sess.agentKind))
         ? deps.peekWorkingDirectoryRecoveryNote?.(sessionId, sess.workDir) ?? null
         : null;
       const withRecoveryNote = workdirRecoveryNote
@@ -1298,7 +1315,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         : normalized;
       const pendingHandoff = (await deps.peekPendingHandoff?.(sessionId)) ?? null;
       // 原生压缩后的账本刷新:交接首条已含账本时不重复(但同样在 accepted 后消费当时那一代)。
-      const workingMemoryRefresh = shouldPrependMobileClientPromptNote(normalized, sess.agentKind)
+      const workingMemoryRefresh = (sess.agentKind !== 'acp' && shouldPrependMobileClientPromptNote(normalized, sess.agentKind))
         ? ((await deps.peekWorkingMemoryRefresh?.(sessionId).catch(() => null)) ?? null)
         : null;
       const workingMemoryRefreshNote = !pendingHandoff ? workingMemoryRefresh?.note ?? null : null;
@@ -1384,7 +1401,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       // 吐裁决块、承诺自动续跑。原生命令必须留在消息开头,同手机说明的占位规则。
       const goalInactiveNote =
         (isOrdinaryUserTurn || soForReconcile.origin?.kind === 'scheduler') &&
-        shouldPrependMobileClientPromptNote(normalized, sess.agentKind)
+        (sess.agentKind !== 'acp' && shouldPrependMobileClientPromptNote(normalized, sess.agentKind))
           ? ((await deps.peekGoalInactiveNote?.(sessionId).catch(() => null)) ?? null)
           : null;
       const withGoalInactiveNote = goalInactiveNote
@@ -1393,7 +1410,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       const so = (outgoingSendOpts ?? {}) as MakerSendOptions;
       // 消息来源说明(任务 / 伙伴 / 插件 / 共享任务成员):读落库 agentMeta 同一份主机
       // 盖章数据,只进 wire payload。排队 → 事务这条路只在这里加一次(coordinator 不加)。
-      const messageSourceNote = shouldPrependMobileClientPromptNote(normalized, sess.agentKind)
+      const messageSourceNote = (sess.agentKind !== 'acp' && shouldPrependMobileClientPromptNote(normalized, sess.agentKind))
         ? buildWireMessageSourceNote(
             {
               origin: soForReconcile.persistUserMessage?.origin,
@@ -1423,7 +1440,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       // context 盖章);没有设备信息时沿用旧的手机判据(直连走 deps 注入的 async context,
       // 排队走 so.fromMobileClient)。
       const sourceDevice = readWireSourceDevice(so.sourceDevice);
-      const allowsEnvironmentNotes = shouldPrependMobileClientPromptNote(normalized, sess.agentKind);
+      const allowsEnvironmentNotes = (sess.agentKind !== 'acp' && shouldPrependMobileClientPromptNote(normalized, sess.agentKind));
       const mobileClientNote = allowsEnvironmentNotes
         ? buildClientEnvironmentNote({
             device: sourceDevice,
@@ -1474,7 +1491,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       if (plannedNotes['bot-thread']) {
         outgoing = prependNoteToWireUserMessage(outgoing as HandoffWireMessage, plannedNotes['bot-thread']);
       }
-      const appContext = shouldPrependMobileClientPromptNote(normalized, sess.agentKind)
+      const appContext = (sess.agentKind !== 'acp' && shouldPrependMobileClientPromptNote(normalized, sess.agentKind))
         ? await mcpAppModelContext(sessionId)
         : undefined;
       if (appContext?.text) {

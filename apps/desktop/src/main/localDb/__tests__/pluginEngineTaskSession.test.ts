@@ -2,12 +2,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { createConsoleLogger, normalizeInitializeResult } from '@cindy/maker-core';
+import { Maker, createConsoleLogger, normalizeInitializeResult, type AcpLineTransport } from '@cindy/maker-core';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GhostNodeRuntimeBroker } from '../../cindy-brain/nodeRuntimeBroker.js';
+import { buildLocalPluginEngineRuntime, openLocalDesktopPluginEngineTask } from '../../maker-host/localPluginEngineRuntime.js';
+import { registerMakerSessionCreateHandler } from '../../maker-ipc/sessionCreateHandler.js';
+import { MAKER_INVOKE } from '../../maker-ipc/channels.js';
+import { IpcHarness } from '../../maker-ipc/__tests__/helpers/ipcHarness.js';
 import { openLocalPluginEngineSession } from '../../maker-host/localPluginEngineSession.js';
 import { DesktopSessionStorage } from '../../maker-host/session-storage.js';
 import type { DbClient } from '../client/DbClient.js';
@@ -142,5 +146,116 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'win32')('A
     expect(deps.close).toHaveBeenCalledOnce();
     expect(db.prepare('SELECT sdk_session_id, plugin_engine_approval_key FROM sessions WHERE id = ?').get('acp-task'))
       .toEqual({ sdk_session_id: null, plugin_engine_approval_key: null });
+  });
+});
+
+describe.runIf(process.platform === 'darwin' || process.platform === 'win32')('ordinary desktop task ACP runtime', () => {
+  it('creates through IPC, dispatches a prompt and loads the same native identity after SQLite reopens', async () => {
+    const { cwd, db, dbFile } = seed();
+    const logger = createConsoleLogger('desktop-acp-test');
+    const methods: string[] = [];
+    const connectHarnessEndpoint = vi.fn(async () => {
+      let receive: ((line: string) => void) | undefined;
+      const transport: AcpLineTransport = {
+        write(line) {
+          const { id, method, params } = JSON.parse(line);
+          methods.push(method);
+          queueMicrotask(() => {
+            const send = (value: unknown) => receive?.(JSON.stringify({ jsonrpc: '2.0', ...value as object }));
+            if (method === 'session/prompt') send({
+              method: 'session/update', params: {
+                sessionId: params.sessionId,
+                update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '验证回复' } },
+              },
+            });
+            const model = { id: 'model', name: 'Model', category: 'model', type: 'select',
+              currentValue: 'test-model', options: [{ value: 'test-model', name: 'Test Model' }] };
+            const result = method === 'initialize'
+              ? { protocolVersion: 1, agentCapabilities: { loadSession: true } }
+              : method === 'session/new' || method === 'session/load'
+                ? { sessionId: 'native-task', configOptions: [model] }
+                : method === 'session/prompt' ? { stopReason: 'end_turn' } : {};
+            if (id !== undefined) send({ id, result });
+          });
+        },
+        onLine(listener) {
+          receive = listener;
+          return () => { receive = undefined; };
+        },
+        onClose: () => () => {},
+        close: async () => {},
+      };
+      return { transport, approvedPackage: approvalKey, whenStopped: Promise.resolve(), assertAuthorized: vi.fn() };
+    });
+    const broker = { connectHarnessEndpoint, readHarnessApprovalKey: vi.fn(() => approvalKey) };
+    const build = (sqlite: Database.Database) => {
+      const maker = new Maker({
+        agents: { acp: buildLocalPluginEngineRuntime({
+          broker: () => broker, preparePiExtraSpawnConfig: async () => null, logger, version: '0.0.63',
+        }) },
+        storage: new DesktopSessionStorage(true), logger,
+      });
+      const ipc = new IpcHarness();
+      const created = vi.fn();
+      const legacyBootstrap = vi.fn();
+      registerMakerSessionCreateHandler(ipc, {
+        creationOwner: () => sqlite,
+        authorizePluginEngineTask: vi.fn(),
+        openPluginEngineTask: request => openLocalDesktopPluginEngineTask(request, {
+          maker: () => maker,
+          broker: () => broker,
+          readTaskRow: async id => sqlite.prepare(`SELECT status, source, agent_kind AS agentKind,
+            hidden_at AS hiddenAt, agent_device_id AS agentDeviceId, remote_host_id AS remoteHostId
+            FROM sessions WHERE id = ?`).get(id) as Awaited<ReturnType<
+              Parameters<typeof openLocalDesktopPluginEngineTask>[1]['readTaskRow']>>,
+          assertCurrent: () => { if (!sqlite.open) throw new Error('owner changed'); },
+        }),
+        bootstrapSession: legacyBootstrap,
+        markOrcaRoleIfNeeded: vi.fn(),
+        markKnownNonOrcaIfApplicable: vi.fn(),
+        sendWorkerReadyMessage: vi.fn(),
+        broadcastSessionCreated: created,
+        logCreateSession: vi.fn(),
+        warnStderr: vi.fn(),
+      });
+      return { maker, ipc, created, legacyBootstrap };
+    };
+    const input = { id: 'real-acp', agentKind: 'acp', providerId, model: 'test-model', workingDir: cwd };
+    const first = build(db);
+    await expect(first.ipc.invoke(MAKER_INVOKE.CREATE_SESSION, { ...input, id: 'acp-task' }))
+      .rejects.toThrow('该任务只能从其原有入口打开');
+    expect(connectHarnessEndpoint).not.toHaveBeenCalled();
+    await expect(first.ipc.invoke(MAKER_INVOKE.CREATE_SESSION, input))
+      .resolves.toMatchObject({ sessionId: input.id, agentKind: 'acp' });
+    expect(first.created).toHaveBeenCalledWith(input.id);
+    expect(first.legacyBootstrap).not.toHaveBeenCalled();
+    const session = first.maker.getEngineSession(input.id)!;
+    expect(first.maker.getSession(input.id)).toBeUndefined();
+    const events: unknown[] = [];
+    session.onEvent(event => { events.push(event); });
+    await expect(session.send('测试问题')).resolves.toMatchObject({ accepted: true });
+    await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({
+      type: 'text', data: expect.objectContaining({ text: '验证回复' }),
+    })));
+    expect(methods).toEqual(['initialize', 'session/new', 'session/prompt']);
+    await first.maker.closeSession(input.id);
+    expect(db.prepare(`SELECT agent_kind, source, sdk_session_id, plugin_engine_approval_key
+      FROM sessions WHERE id = ?`).get(input.id)).toEqual({
+      agent_kind: 'acp', source: 'desktop', sdk_session_id: 'native-task', plugin_engine_approval_key: approvalKey,
+    });
+
+    methods.length = 0;
+    clearCurrentDbClient();
+    db.close();
+    const reopened = dbAt(dbFile);
+    const second = build(reopened);
+    await expect(second.ipc.invoke(MAKER_INVOKE.CREATE_SESSION, input))
+      .resolves.toMatchObject({ sessionId: input.id, agentKind: 'acp' });
+    expect(methods).toEqual(['initialize', 'session/load']);
+    await second.maker.closeSession(input.id);
+    broker.readHarnessApprovalKey.mockReturnValue('b'.repeat(64));
+    await expect(second.ipc.invoke(MAKER_INVOKE.CREATE_SESSION, input))
+      .rejects.toThrow('该任务的插件引擎、授权或工作目录已变化');
+    expect(connectHarnessEndpoint).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,4 +1,4 @@
-import type { Session } from '@cindy/maker-core';
+import { isBuiltinSession, type EngineSession, type Session } from '@cindy/maker-core';
 import { publishChannelTurn, publishProviderInitiatedTurn } from './channelTurnSignal';
 import { MANAGED_LLAMACPP_PROVIDER_ID } from '../../shared/llamaCpp.js';
 import { ensureManagedOllamaReadyForSession } from '../local-model-runtime/preflight.js';
@@ -24,15 +24,16 @@ export interface InstallSessionTurnObserverDeps {
   readonly log: Pick<ReturnType<typeof createLogger>, 'debug'>;
 }
 
-export function installSessionTurnObserver(deps: InstallSessionTurnObserverDeps, session: Session) {
+export function installSessionTurnObserver(deps: InstallSessionTurnObserverDeps, session: EngineSession) {
   session.setTurnLifecycleObserver({
     beforeProviderStart: async (turnGeneration) => {
+      if (!isBuiltinSession(session)) return;
       if (session.remoteHostId) {
         await publishChannelTurn(session, 'starting');
         return;
       }
       await deps.beforeLocalProviderStart?.(session);
-      // 每条本地 Session.send 都经过这一个 Main-owned 边界，包括 renderer、IM、
+      // 每条本地 EngineSession.send 都经过这一个 Main-owned 边界，包括 renderer、IM、
       // Goal、Learn、Hook 与 Scheduler。付费权限不能只挂在普通 IPC 发送事务上。
       // Agent 在另一台电脑（含 `share:` 分享来源）上运行时，所选来源在对端目录里；本机目录查不到
       // 它不代表来源失效。来源可用性只放过这一种拒绝，provider 原样保留。
@@ -50,7 +51,7 @@ export function installSessionTurnObserver(deps: InstallSessionTurnObserverDeps,
           model,
           getSessionProvider(session.id),
         );
-        // beforeProviderStart 已经进入 Session 内部，无法再安全重建跨凭证形态的
+        // beforeProviderStart 已经进入 EngineSession 内部，无法再安全重建跨凭证形态的
         // runtime。付费 reroute 不能当作 pass，否则 null-provider 仍会落到已锁定
         // 的 XD 默认来源。普通停用/能力/独占 reroute 属于既有 best-effort 轴，
         // 运行中会话按 model-route-guard 契约不在这里打断。
@@ -95,6 +96,7 @@ export function installSessionTurnObserver(deps: InstallSessionTurnObserverDeps,
       await publishChannelTurn(session, 'starting');
     },
     onUndispatched: async (turnGeneration) => {
+      if (!isBuiltinSession(session)) return;
       await publishChannelTurn(session, 'undispatched');
       if (session.remoteHostId) return;
       await deps.sessionTurnLeaseTracker.markTurnEnded(
@@ -105,7 +107,7 @@ export function installSessionTurnObserver(deps: InstallSessionTurnObserverDeps,
     onProviderInitiatedTurn: () => {
       // Harness wake-ups (Claude Code background task notifications) skip beforeProviderStart.
       // IM relay decides synchronously inside this call, before the first event fans out.
-      void publishProviderInitiatedTurn(session);
+      if (isBuiltinSession(session)) void publishProviderInitiatedTurn(session);
     },
     onTerminal: ({ turnGeneration, event, isCurrentGeneration }) => {
       if (session.remoteHostId) return;

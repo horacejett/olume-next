@@ -1,7 +1,7 @@
 import { projectCoordinationOutput } from './coordinationOutput.js';
 import { observeBotLearningTurn } from './botLearningFeedback.js';
 import { projectQuietScheduledOutput } from '../scheduler-host/silent-output.js';
-import type { AgentEvent, Session } from '@cindy/maker-core';
+import { isBuiltinSession, type AgentEvent, type EngineSession } from '@cindy/maker-core';
 import { prepareSessionEvent, type PrepareSessionEventDeps } from './sessionEventPreparation.js';
 import {
   persistSessionStreamEvent,
@@ -34,13 +34,13 @@ export type SessionEventDependencies = PrepareSessionEventDeps &
   RecordSessionCodexTurnUsageDeps &
   RecordSessionPiTurnUsageDeps & {
     /** 按供应商记「本机」用量(远程与分享页的按使用方用量)。不提供 = 不记。 */
-    readonly recordProviderPartyUsage?: (session: Session, event: AgentEvent) => void;
+    readonly recordProviderPartyUsage?: (session: EngineSession, event: AgentEvent) => void;
   };
 
 /** Synchronous delivery boundary. Accepted asynchronous writes retain their original turn. */
 export function handleSessionEvent(
   deps: SessionEventDependencies,
-  session: Session,
+  session: EngineSession,
   event: AgentEvent,
 ): void {
   const prepared = prepareSessionEvent(deps, session, event);
@@ -57,11 +57,12 @@ export function handleSessionEvent(
     // Project the already-redacted event independently; never copy raw fields back into it.
     prepared.broadcastEvent = project(prepared.broadcastEvent) ?? prepared.broadcastEvent;
   }
-  if (event.type === 'tool_use' && event.turnScope !== 'background') observeBotLearningTurn(session, event.sessionTurnGeneration);
+  if (isBuiltinSession(session) && event.type === 'tool_use' && event.turnScope !== 'background') observeBotLearningTurn(session, event.sessionTurnGeneration);
   const stream = persistSessionStreamEvent(deps, session, prepared);
   const delivery = deliverSessionEvent(deps, session, prepared, stream);
   const terminal = finishSessionTerminalEvent(deps, session, prepared, delivery);
   recordSessionEventSnapshots(session, prepared);
+  if (!isBuiltinSession(session)) return;
   recordSessionClaudeTurnUsage(
     deps,
     session,

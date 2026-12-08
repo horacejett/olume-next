@@ -152,6 +152,7 @@ export interface AcpEndpointConnectOptions {
    * another computer). Used by the host's process monitor to associate the ACP tree with its title.
    */
   sessionId?: string;
+  approvedPluginEnginePackage?: string;
 }
 
 /** Host side: starts the endpoint process for one task and adapts it to a line transport. */
@@ -542,6 +543,7 @@ export class AcpAgent extends BaseAgent {
       ...(application ? { hostToolsOnly: true } : {}),
       ...(accountDir ? { accountDir } : {}),
       ...(hostProviderId ? { hostModelRoute: { providerId: hostProviderId, ...(opts.model ? { model: opts.model } : {}) } } : {}),
+      ...(opts.approvedPluginEnginePackage ? { approvedPluginEnginePackage: opts.approvedPluginEnginePackage } : {}),
       ...(!hosted && opts.sessionId ? { sessionId: opts.sessionId } : {}),
     };
     // A task hosted for another computer (the same account's or a provider-share guest's) gets the

@@ -1,3 +1,7 @@
+import type { CreatePluginEngineSessionOptions } from '@cindy/maker-core';
+import { buildLocalPluginEngineRuntime, openLocalDesktopPluginEngineTask } from './localPluginEngineRuntime.js';
+import { getGhostNodeRuntimeBroker } from '../cindy-brain/index.js';
+import { desktopEngineSessionStorage } from './session-storage.js';
 import { resolveHelperSurface } from '../mcp-integrations/helperSurface.js';
 import { configureSessionModelInterfaceStorage, sessionModelInterface } from './session-model-interface.js';
 import { readGeneratedImageEpoch } from '../cindy-media/generatedImageStorage';
@@ -73,6 +77,7 @@ import { effectiveXdGatewayBaseUrl } from '../model-access/effectiveEndpoint.js'
 import { listCustomMcpRuntimeGenerations } from './custom-mcp-store.js';
 
 import { createMessage } from '../localDb/ipc/messages.js';
+import { getSessionRowSnapshotStrict } from '../localDb/ipc/sessions.js';
 import { createCindyMakeMcpProvider } from '../cindy-make/mcpProvider.js';
 import { captureMakeHistoryStore } from '../cindy-make/historyOwner.js';
 import { captureMakeHistoryCompletion } from '../cindy-make/historyCapture.js';
@@ -2377,6 +2382,17 @@ export function getMaker(): Maker {
       'claude-code': claudeAgent,
       codex: codexAgent,
     };
+    makerAgents.acp = buildLocalPluginEngineRuntime({
+      logger: desktopMakerLogger,
+      version: app.getVersion(),
+      broker: getGhostNodeRuntimeBroker,
+      preparePiExtraSpawnConfig: (providers, ctx) => getPiExtraSpawnConfig(providers, desktopMakerLogger, ctx),
+      mcpProviders: _mcpProviders.pi ?? _mcpProviders.codex ?? [],
+      makerMemory: makerMemoryManager,
+      getGhostRosterPrompt,
+      reviewAutoPermissionAction,
+      getMcpToolApprovalPolicy: getDesktopMcpToolApprovalPolicy,
+    });
     attachAgentsToMakerMemory(makerMemoryManager, makerAgents);
     if (makerMemoryManager.isEnabled()) {
       void makerMemoryManager.enable();
@@ -2890,7 +2906,7 @@ export function getMaker(): Maker {
 
     _maker = new Maker({
       agents: makerAgents,
-      storage: desktopSessionStorage,
+      storage: desktopEngineSessionStorage,
       logger: desktopMakerLogger,
       // Agent 在同账号另一台电脑上运行、任务与文件留在本机(见 remote-agent/)。
       startDeviceAgentSession: createDeviceAgentStarter({
@@ -3262,6 +3278,29 @@ export async function requestCodexModelBackfill(): Promise<void> {
  */
 export function resetCodexModelBackfillState(): void {
   _codexModelBackfill?.reset();
+}
+
+/** Open or restore an approved local plugin engine through the normal Maker session map. */
+export async function openDesktopPluginEngineTask(
+  request: CreatePluginEngineSessionOptions,
+  signal?: AbortSignal,
+) {
+  const profile = getActiveAppSession();
+  const database = getCurrentDbClientSnapshot();
+  const assertCurrent = () => {
+    signal?.throwIfAborted();
+    if (!profile.dataOwnerId || !database || database.userId !== profile.dataOwnerId
+      || database !== getCurrentDbClientSnapshot() || isAppSessionBoundaryPending()
+      || profile.generation !== getActiveAppSession().generation) {
+      throw new Error('账号已变化，请重新打开插件引擎任务。');
+    }
+  };
+  return openLocalDesktopPluginEngineTask(request, {
+    maker: getMaker,
+    broker: getGhostNodeRuntimeBroker,
+    readTaskRow: getSessionRowSnapshotStrict,
+    assertCurrent,
+  }, signal);
 }
 
 /**

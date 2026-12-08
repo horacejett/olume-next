@@ -1,3 +1,4 @@
+import { isDesktopPluginEngineTaskRow } from '../../maker-host/localPluginEngineRuntime.js';
 import { removeSessionModelInterface } from '../../maker-host/session-model-interface.js';
 import { captureSessionCreationCancellation } from '../sessionRuntimeCleanup.js';
 import { ensureOpenedProjectGit, openSession } from '../sessionOpening.js';
@@ -926,6 +927,7 @@ export interface SessionRowSnapshot {
   model?: string | null;
   /** Authoritative `/clear` visibility boundary (unix ms). */
   clearedAt?: number | null;
+  hiddenAt?: number | null;
 }
 
 async function selectSessionRowSnapshot(id: string): Promise<SessionRowSnapshot | null> {
@@ -943,6 +945,7 @@ async function selectSessionRowSnapshot(id: string): Promise<SessionRowSnapshot 
       // 留空沿用 meta.model 对称)。零新增查询,复用 runner 已并行取的这行快照。
       providerId: sessions.providerId,
       clearedAt: sessions.clearedAt,
+      hiddenAt: sessions.hiddenAt,
       remoteHostId: sessions.remoteHostId,
       agentDeviceId: sessions.agentDeviceId,
       orcaRole: sessions.orcaRole,
@@ -1477,9 +1480,9 @@ export function registerSessionIpc(
         }
 
         scheduleSessionListProjectionBackfill(mergedRows);
-        return mergedRows.map((row) =>
-          projectSessionReadResult(flattenSessionReadRow(row), opts.resolveContextWindow),
-        );
+        return mergedRows
+          .filter(({ session }) => session.agentKind !== 'acp' || isDesktopPluginEngineTaskRow(session))
+          .map((row) => projectSessionReadResult(flattenSessionReadRow(row), opts.resolveContextWindow));
       };
       const loadUsageHistoryRows = async () => {
         // 用量历史的“最耗任务”必须覆盖整个会话表，再由 renderer 按所选日历范围
@@ -1512,7 +1515,7 @@ export function registerSessionIpc(
       // 未发送任务只出现在本机任务列表里，手机 / 其它电脑在它第一次发送后才看到。
       // 在 single-flight 之外过滤：同一次查询可能同时供本机与控制端使用。
       const result = isDeviceLinkInvoke()
-        ? ((loaded as Array<{ id: string }>).filter((row) => !isProvisionalSession(row.id)) as typeof loaded)
+        ? (loaded.filter((row) => !isProvisionalSession(row.id) && (!('agentKind' in row) || String(row.agentKind) !== 'acp')) as typeof loaded)
         : loaded;
       const finishedAt = performance.now();
       const filter = statusFilter ?? 'all';
@@ -1831,14 +1834,18 @@ export function registerSessionIpc(
     const ids = [...new Set(value.map((id) => requireString(id, 'sessionId')))];
     if (!ids.length) return [];
     const rows = await selectSessionsByIds(getDbClient().drizzle, ids);
-    return rows.filter(row => row.agentKind !== 'acp').map(row => projectSessionReadResult(row, opts.resolveContextWindow));
+    return rows
+      .filter(row => row.agentKind !== 'acp' || (!isDeviceLinkInvoke() && isDesktopPluginEngineTaskRow(row)))
+      .map(row => projectSessionReadResult(row, opts.resolveContextWindow));
   });
 
-  ipcMain.handle('local-db:sessions:get', async (_e, id: unknown) => {
+  ipcMain.handle('local-db:sessions:get', async (event, id: unknown) => {
     const sid = requireString(id, 'id');
-    const db = getDbClient().drizzle;
-    const row = await selectSessionWithCount(db, sid);
-    if (!row || row.agentKind === 'acp') throwIpcError('NOT_FOUND', 'Session 不存在');
+    const row = await selectSessionWithCount(getDbClient().drizzle, sid);
+    if (!row || (row.agentKind === 'acp' && (isDeviceLinkInvoke() || !isDesktopPluginEngineTaskRow(row)))) {
+      throwIpcError('NOT_FOUND', 'Session 不存在');
+    }
+    if (row.agentKind === 'acp') assertTrustedAppRendererEvent(event);
     return projectSessionReadResult(row, opts.resolveContextWindow);
   });
 

@@ -1,8 +1,8 @@
-import type { Session, SessionStatus } from '@cindy/maker-core';
+import type { EngineSession, SessionStatus } from '@cindy/maker-core';
 
-type BindingSession = Pick<Session, 'id' | 'onStatusChange' | 'setInteractionListener'>;
+type BindingSession = Pick<EngineSession, 'id' | 'onStatusChange' | 'setInteractionListener'>;
 
-/** Resources belong to a Session instance, even when its business id is reused. */
+/** Resources belong to a session instance, even when its business id is reused. */
 export interface SessionBindingRegistration<S extends BindingSession> {
   readonly session: S;
   readonly disposers: Array<() => void>;
@@ -136,7 +136,7 @@ export interface SessionCloseCleanupActions {
 }
 
 /** Shared close adapter; dependencies stay live until the actual close boundary. */
-export function createSessionCloseTeardown<S extends Pick<Session, 'id'>>(deps: {
+export function createSessionCloseTeardown<S extends Pick<EngineSession, 'id'>>(deps: {
   clearCompactRuntimeRefresh(session: S): void;
   cancelDirectAbortReconciliation(sessionId: string): void;
   clearPendingFailedTurnPersist(sessionId: string): void;

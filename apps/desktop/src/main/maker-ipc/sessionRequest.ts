@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { isLibraryExtraDirSlot } from './extraDirsValidator.js';
 
-import type { AgentKind, CreateSessionOptions, WorkspaceKind } from '@cindy/maker-core';
+import type { AgentKind, CreateSessionOptions, CreatePluginEngineSessionOptions, WorkspaceKind } from '@cindy/maker-core';
 
 import { requireObject, requireString, throwIpcError } from '../utils/ipcValidate.js';
 
@@ -158,6 +158,33 @@ export function readCreateSessionOpts(
     workingDir,
     model,
   } as MakerSessionCreateOpts;
+}
+
+/** Parse the ordinary task shape but admit only fields used by a personal, local ACP task. */
+export function readLocalPluginEngineSessionOpts(
+  value: unknown,
+  deps: ReadCreateSessionOptsDeps,
+): CreatePluginEngineSessionOptions {
+  const body = requireObject(value, 'createSession opts');
+  if (body.agentKind !== 'acp' || body.agentDeviceId || body.remoteHostId || body.orcaRole
+    || body.reviewMode || body.resumeSessionId) {
+    throwIpcError('INVALID_PARAMS', '插件引擎需要通过本机任务打开。');
+  }
+  if (body.permissionMode === 'bypassPermissions') throwIpcError('INVALID_PARAMS', '插件引擎任务须使用确认权限。');
+  const workspaceKind = readWorkspaceKind(body.workspaceKind);
+  const id = readDialogueSessionId(body.id, deps.createSessionId);
+  const explicitWorkingDir = readExplicitWorkingDir(body.workingDir);
+  const workingDir = explicitWorkingDir ?? (workspaceKind === 'dialogue'
+    ? deps.allocateDialogueWorkspace?.(id, deps.now?.() ?? Date.now()) : undefined);
+  if (!workingDir) throwIpcError('INVALID_PARAMS', '请选择插件引擎任务的工作目录。');
+  return {
+    id, workingDir, workspaceKind,
+    agentKind: 'acp',
+    providerId: requireString(body.providerId, 'providerId'),
+    model: requireString(body.model, 'model'),
+    title: typeof body.title === 'string' ? body.title.slice(0, 200) : undefined,
+    permissionMode: 'ask',
+  };
 }
 
 export function withCreateSessionStderr(

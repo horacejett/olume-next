@@ -1,3 +1,4 @@
+import { isBuiltinSession, type Session } from '@cindy/maker-core';
 import { taskResultClientIdForInput } from '../../shared/botCollaboration.js';
 import { readChannelToolScope } from '../im/shared/channelToolScope.js';
 import { isQuietScheduledOutput } from '../scheduler-host/silent-output.js';
@@ -8,7 +9,7 @@ import type {
   InteractionDecision,
   InteractionRequest,
   SendOrigin,
-  Session,
+  EngineSession,
 } from '@cindy/maker-core';
 
 import { isTurnContinuationBoundaryEvent } from '@cindy/maker-shared/turn-continuation';
@@ -51,7 +52,7 @@ import {
 import type { UsageLimitAutoResume } from './usageLimitAutoResume.js';
 import { isBotGroupClientId } from '../../shared/botGroupChat.js';
 
-/** Bot DMs and group-lane turns answer an internal channel, not the user watching this Session. */
+/** Bot DMs and group-lane turns answer an internal channel, not the user watching this EngineSession. */
 function isBotPrivateInput(clientId: string): boolean {
   return clientId.startsWith('bot-dm:') || isBotGroupClientId(clientId);
 }
@@ -144,7 +145,7 @@ export interface PrepareSessionEventDeps {
 
 export function prepareSessionEvent(
   deps: PrepareSessionEventDeps,
-  session: Session,
+  session: EngineSession,
   event: AgentEvent,
 ) {
   // Exact patches are main-owned durable data. They have a dedicated summary push and
@@ -202,7 +203,7 @@ export function prepareSessionEvent(
     return;
   }
   // 自动续跑的 pending 不能只靠 status(isRunning=true) 清理：Pi/Claude 的
-  // terminal-only 路径可能首个事件就是 error。Session 已把 host-owned token
+  // terminal-only 路径可能首个事件就是 error。EngineSession 已把 host-owned token
   // 盖到事件上，首个匹配 token 的事件即视为 provider accepted。
   if (typeof event.turnAttemptToken === 'number') {
     deps.interruptedTurnAutoResumeGuard.noteAttemptEvent(session.id, event.turnAttemptToken);
@@ -230,7 +231,7 @@ export function prepareSessionEvent(
           // The user input this turn answers; companion chats can show it above the reply
           // (cindy-bots-runtime.md「回复对应的消息」). Hidden trigger inputs are skipped on display.
           replyToClientId: activeInputId,
-          // A group-lane turn is delivered into the group chat; its hidden Session never
+          // A group-lane turn is delivered into the group chat; its hidden EngineSession never
           // raises completion/error attention of its own (docs/product-rules/bot-group-chat.md §3).
           ...(groupLaneInputClientId && isBotGroupClientId(groupLaneInputClientId) ? { botGroupLane: true } : {}),
         },
@@ -462,6 +463,7 @@ export function prepareSessionEvent(
       const silentStopDoneAt = Date.now();
       const silentStopTurnOrigin = event.turnOrigin;
       setTimeout(() => {
+        if (!isBuiltinSession(session)) return;
         void deps.handleSilentStopTurnEnd(
           session,
           silentStopDoneAt,

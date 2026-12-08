@@ -175,12 +175,13 @@ function parseTurnStallMs(raw: string | undefined): number {
 export type SessionStartupPreferences = Readonly<Pick<StartSessionOptions,
   'userPrompt' | 'makerMemoryEnabled' | 'displayReasoning'>>;
 
-export interface SessionOptions {
+export interface SessionOptions<Kind extends EngineKind = AgentKind> {
   hostStartupPreferences?: SessionStartupPreferences;
   id: string;
   /** 与 Agent MCP context 同源的本次内存实例代号；省略时由 Session 自铸。 */
   sessionInstanceId?: string;
-  agentKind: EngineKind;
+  agentKind: Kind;
+  providerId?: string | null;
   workDir: string;
   handle: AgentSessionHandle;
   capabilities: Capabilities;
@@ -452,13 +453,14 @@ function createSendReservation(generation: number): SendReservation {
   };
 }
 
-export class Session {
+export class Session<Kind extends EngineKind = AgentKind> {
   /** Caller preferences before generated context; memory-only recovery input. */
   readonly hostStartupPreferences?: SessionStartupPreferences;
   readonly id: string;
   /** business id 可复用；instanceId 精确标识本次内存 Session incarnation。 */
   readonly instanceId: string;
-  readonly agentKind: EngineKind;
+  readonly agentKind: Kind;
+  readonly providerId?: string | null;
   readonly workDir: string;
   private readonly initialCapabilities: Capabilities;
 
@@ -620,12 +622,13 @@ export class Session {
   private turnControlState: TurnControlState | null = null;
   private readonly asyncUserQuestions: AsyncUserQuestions;
 
-  constructor(opts: SessionOptions) {
+  constructor(opts: SessionOptions<Kind>) {
     this.hostStartupPreferences = opts.hostStartupPreferences
       ? Object.freeze({ ...opts.hostStartupPreferences }) : undefined;
     this.id = opts.id;
     this.instanceId = opts.sessionInstanceId ?? generateSessionId();
     this.agentKind = opts.agentKind;
+    this.providerId = opts.providerId;
     this.workDir = opts.workDir;
     this.handle = opts.handle;
     this.initialCapabilities = opts.capabilities;

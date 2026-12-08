@@ -1976,6 +1976,8 @@ export interface LocalAgentClient {
   storageDirectory?: string;
 }
 
+export const DESKTOP_PLUGIN_ENGINE_TASK_SCOPE = Symbol('desktop-plugin-engine-task-scope');
+
 export interface StartSessionOptions {
   [LOCAL_AGENT_CLIENT]?: LocalAgentClient;
   /**
@@ -2202,6 +2204,9 @@ export interface StartSessionOptions {
   ) => (() => { text: string; onSent: () => void } | undefined) | undefined;
   /** Host-owned role briefing that survives replacing a native session handle. */
   readPluginEngineRoleBriefing?: () => { text: string; onSent: () => void } | undefined;
+  /** Trusted desktop installation receipt; never accepted from the ACP peer. */
+  approvedPluginEnginePackage?: string;
+  [DESKTOP_PLUGIN_ENGINE_TASK_SCOPE]?: () => void;
 }
 
 /**

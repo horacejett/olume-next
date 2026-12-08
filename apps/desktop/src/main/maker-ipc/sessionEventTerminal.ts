@@ -3,7 +3,7 @@ import { botLearningTracker } from './botLearningTracker.js';
 import { learningTurnIdentity } from './botLearningFeedback.js';
 import type { BotDelegationService } from './botDelegationService.js';
 import { settleBotGroupLaneTerminal, type BotGroupChatService, type BotGroupLaneTerminal } from './botGroupChatService.js';
-import type { AgentEvent, Session } from '@cindy/maker-core';
+import { isBuiltinSession, type AgentEvent, type EngineSession } from '@cindy/maker-core';
 
 // sidebar-card-mode: turn-done 后刷新列表预览,并按需生成置顶卡片摘要
 import {
@@ -151,7 +151,7 @@ export interface FinishSessionTerminalEventDeps {
 
 export function finishSessionTerminalEvent(
   deps: FinishSessionTerminalEventDeps,
-  session: Session,
+  session: EngineSession,
   prepared: PreparedSessionEvent,
   delivery: SessionDeliveryResult,
 ) {
@@ -168,7 +168,7 @@ export function finishSessionTerminalEvent(
   } = prepared;
   const { persistId, workerTerminalCapture, providerGroupHoldId } = delivery;
   const terminalOwner =
-    event.type === 'done' || isTerminalTurnErrorEvent(event)
+    isBuiltinSession(session) && (event.type === 'done' || isTerminalTurnErrorEvent(event))
       ? captureProductTurnFailureOwner(session, event, eventAgentMeta)
       : undefined;
   // done / 终止型 error 持久化边界:把在飞 assistant 落库(与 text isFinal 互斥幂等)。
@@ -244,7 +244,7 @@ export function finishSessionTerminalEvent(
         );
       }
     }
-    if (!isContinuationBoundary) {
+    if (!isContinuationBoundary && isBuiltinSession(session)) {
       botLearningTracker.seal(session.id, learningTurnIdentity(session, event.sessionTurnGeneration), turnBoundaryAssistantPersistId);
     }
     // error 行在 flushOrphanToolResults 之后入队,保证 orphan tool_result 排在
@@ -618,7 +618,7 @@ export function finishSessionTerminalEvent(
     });
     if (!skipWorkerTerminal && providerGroupDoneHoldId !== null && deps.stashProviderGroupHeldWorkerTerminal) {
       // A missed error callback can be reconstructed by the coordinator from
-      // Session's terminal snapshot while this outer event is still done. Keep
+      // EngineSession's terminal snapshot while this outer event is still done. Keep
       // its failure detail on the same hold, so abandonment and generic handback
       // retain the product receipt even when no error event reached this pipeline.
       const observed = session.getObservedCurrentTurnTerminal();

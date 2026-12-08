@@ -1,8 +1,10 @@
+import { isDesktopPluginEngineTaskRow } from '../maker-host/localPluginEngineRuntime.js';
+import { openDesktopPluginEngineTask } from '../maker-host/index.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { assertSessionCreationCurrent, currentSessionCreationSignal } from '../localDb/sessionRuntimeCleanup.js';
 import { setVoiceTaskDispatch, setVoiceCallMemoryReader } from '../voice-conversation/taskBridge.js';
 import { assertLegacyHistoryWritable } from '../legacy-olume-import/guard.js';
-import { buildBotMemoryScopeKey, SessionCreationCleanupPendingError } from '@cindy/maker-core';
+import { buildBotMemoryScopeKey, isBuiltinSession, SessionCreationCleanupPendingError } from '@cindy/maker-core';
 import { createOrcaWorkerProjectHandlers } from './orcaWorkerProjectHandlers';
 import { getTeamByWorkerSession } from '../localDb/orcaTeamStore';
 import { readWorkerProjectContext, createWorkerWorktree, rememberWorkerProject, probeWorkerProject, resolveWorkerWorktreeSource, getWorkerOwnedWorktree } from './orcaWorkerProject';
@@ -2087,8 +2089,8 @@ const PROVIDER_GROUP_SWITCH_HOLD_MAX_MS = 3 * 60_000;
  * Only `unexpected` closes preserve the lease. User-requested close/stop
  * still cancel via teardown.
  */
-const pendingContinuationOnlyAutoResumeRebuilds = new WeakMap<Session, number>();
-const pendingSessionRuntimeFallbackRebuilds = new WeakMap<Session, number>();
+const pendingContinuationOnlyAutoResumeRebuilds = new WeakMap<WiredSession, number>();
+const pendingSessionRuntimeFallbackRebuilds = new WeakMap<WiredSession, number>();
 
 /**
  * 用户明确停止会话时统一撤销两类自动续跑与它们的退避簿记。
@@ -3973,7 +3975,7 @@ export function takePendingInteractionsForSession(sessionId: string): Array<{
   return taken;
 }
 
-type WiredSession = NonNullable<ReturnType<Maker['getSession']>>;
+type WiredSession = NonNullable<ReturnType<Maker['getEngineSession']>>;
 
 /**
  * Monotonic logical-turn generation used by direct abort reconciliation.
@@ -4377,7 +4379,7 @@ function getWiredSessionCloseReason(session: WiredSession) {
  * business session. An in-flight callback / queued CONTINUE still belongs to
  * this attempt and must survive unexpected close.
  */
-function bindContinuationOnlyAutoResumeLease(session: Session): void {
+function bindContinuationOnlyAutoResumeLease(session: WiredSession): void {
   const coordinator = agentInputCoordinatorHolder;
   const token = coordinator?.getAutoResumeAttemptToken(session.id);
   if (
@@ -5805,7 +5807,7 @@ const sessionBindings = createSessionBindingLifecycle<WiredSession, WiredSession
     // runtime before the old renderer reports its final deferred error. Move
     // that logical owner to the replacement; the actual dispatch boundary
     // below retires it if a newer turn has already started.
-    deferredProductTurnFailureGate.rebindSession(session.id, session);
+    if (isBuiltinSession(session)) deferredProductTurnFailureGate.rebindSession(session.id, session);
   },
   broadcastStatus: (session: WiredSession, status) => {
     broadcastToAllWindows(MAKER_PUSH.STATUS_CHANGED, { sessionId: session.id, status });
@@ -5857,14 +5859,16 @@ const sessionBindings = createSessionBindingLifecycle<WiredSession, WiredSession
     });
   },
   beforeCloseTeardown: createSessionCloseTeardown<WiredSession>({
-    clearCompactRuntimeRefresh: session => botCompactRuntimeRefreshCoordinator.clearForClosedSession(session),
+    clearCompactRuntimeRefresh: session => {
+      if (isBuiltinSession(session)) botCompactRuntimeRefreshCoordinator.clearForClosedSession(session);
+    },
     cancelDirectAbortReconciliation,
     clearPendingFailedTurnPersist: sessionId => { pendingFailedTurnAssistantPersistId.delete(sessionId); },
     isRehydrateCloseSuppressed: sessionId => rehydrateCloseSuppression.isSuppressed(sessionId),
     getProviderGroupSwitchHoldId: sessionId => agentInputCoordinatorHolder?.getProviderGroupSwitchHoldId(sessionId),
     hasPendingProviderGroupContinuation,
     clearDeferredProductTurnFailure: (sessionId, session, options) =>
-      deferredProductTurnFailureGate.clearSession(sessionId, session, options),
+      isBuiltinSession(session) && deferredProductTurnFailureGate.clearSession(sessionId, session, options),
   }),
   finalizeClosedSession: (session: WiredSession, context) => {
     // 关闭前固化 live 用量（见 sessionLastLiveUsage.ts）：冷 Pi 切模的窗口核实
@@ -6129,7 +6133,7 @@ const sessionEventDependencies: SessionEventDependencies = {
 };
 
 const sessionTurnObserverDependencies = {
-  beforeLocalProviderStart: (session: Session) =>
+  beforeLocalProviderStart: (session: WiredSession) =>
     withCindyMakeProjectUse(app.getPath('userData'), session.workDir, async () => undefined),
   silentStopTurnLeaseGate,
   sessionTurnLeaseTracker,
@@ -6137,7 +6141,7 @@ const sessionTurnObserverDependencies = {
   log,
 };
 
-export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void {
+export function wireSessionToIpc(session: ReturnType<Maker['getEngineSession']>): void {
   if (!session) return;
   const registration = sessionBindings.beginBinding(session);
   if (!registration) return;
@@ -6146,7 +6150,7 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
 
   // session-agent-switch:登记本会话当前引擎,broadcaster / user 行落库据此逐行
   // stamp messages.agent_kind(切换后历史行的 agent_meta 必须按写入时引擎解析)。
-  noteSessionAgentKind(session.id, makerToDbAgentKind(session.agentKind));
+  if (isBuiltinSession(session)) noteSessionAgentKind(session.id, makerToDbAgentKind(session.agentKind));
 
   // 订阅槽①旁听 tap(独立监听,叠加在主转发之外互不干扰):AgentEvent →
   // did-turn-*。资格(用户主会话)与自动化轮次过滤都在 tap 内部,这里零逻辑。
@@ -6200,7 +6204,8 @@ export function wireSessionToIpc(session: ReturnType<Maker['getSession']>): void
   });
   // 「远程与分享」页按使用方的用量：本机自己的任务记在当前账号的账本里，换了账号之后的迟到事件不记。
   Object.defineProperty(ownerEventDependencies, 'recordProviderPartyUsage', {
-    value: (target: Session, event: AgentEvent) => {
+    value: (target: WiredSession, event: AgentEvent) => {
+      if (!isBuiltinSession(target)) return;
       if (!ownerDb || getCurrentDbClientSnapshot() !== ownerDb) return;
       try {
         recordSessionProviderPartyUsage({
@@ -9740,6 +9745,17 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     // lead) 的 SSH 重连 / agent 安装 / codex daemon MCP 注入必须先于
     // bootstrap, 否则 lead 首个 turn 没有 cindy_orca, 与 orca 架构文档的
     // "session start/resume 前置" 契约不符。本地会话 ensure 内部直接返回。
+    authorizePluginEngineTask: event => {
+      if (isDeviceLinkInvoke()) throwIpcError('PRECONDITION_FAILED', '插件引擎暂仅支持本机桌面任务。');
+      assertTrustedAppRendererEvent(event as never);
+    },
+    openPluginEngineTask: async request => {
+      const session = await openDesktopPluginEngineTask(
+        request, request.id ? currentSessionCreationSignal(request.id) : undefined,
+      );
+      wireSessionToIpc(session);
+      return session;
+    },
     creationOwner: getDbClient,
     closeCancelledSession: async session => { await maker.closeSessionIfCurrent(session); },
     bootstrapSession: async (co) => {
@@ -17463,7 +17479,27 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     },
     readAutoReviewHistory,
     readScheduledPermissions: getSessionFsSnapshot,
-    getSession: (sessionId) => maker.getSession(sessionId),
+    getSession: sessionId => maker.getEngineSession(sessionId),
+    resolveLocalPluginEngine: async (sessionId, trustedLocalInput, signal) => {
+      const owner = getCurrentDbClientSnapshot();
+      const row = await getSessionRowSnapshotStrict(sessionId);
+      if (!owner || owner !== getCurrentDbClientSnapshot()) throwIpcError('PRECONDITION_FAILED', '账号已变化。');
+      if (!row || row.agentKind !== 'acp') return null;
+      if (!trustedLocalInput || !isDesktopPluginEngineTaskRow(row) || !row.workingDir || !row.providerId || !row.model) {
+        throwIpcError('PRECONDITION_FAILED', '请从本机桌面打开插件引擎任务。');
+      }
+      const request = {
+        id: sessionId, agentKind: 'acp' as const, providerId: row.providerId, workingDir: row.workingDir,
+        title: row.title ?? undefined, workspaceKind: row.workspaceKind === 'dialogue' ? 'dialogue' as const : 'project' as const,
+        model: row.model, permissionMode: 'ask' as const,
+      };
+      return async () => {
+        if (owner !== getCurrentDbClientSnapshot()) throwIpcError('PRECONDITION_FAILED', '账号已变化。');
+        const session = await openDesktopPluginEngineTask(request, signal);
+        wireSessionToIpc(session);
+        return session;
+      };
+    },
     closeSession: (sessionId) => maker.closeSession(sessionId),
     getSessionMeta: (sessionId) => maker.getSessionMeta(sessionId),
     ensureRemoteReadyForSessionStart: async (params) => {
@@ -18705,7 +18741,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     const wired = sessionBindings.getSession(sessionId);
     if (wired) return { status: 'found', session: wired };
     try {
-      const sess = maker.getSession(sessionId);
+      const sess = maker.getEngineSession(sessionId);
       return sess ? { status: 'found', session: sess } : { status: 'missing' };
     } catch (err) {
       // Dynamic Maker throws PRECONDITION_FAILED while an account owner is
@@ -19457,7 +19493,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       return reconcileSessionTurnIdle(sessionId, 'authoritative-idle');
     },
     hasPendingInteraction: hasPendingAgentInteractionForSession,
-    getAgentKind: (sessionId) => getStableSessionForTurnBoundary(sessionId)?.agentKind ?? null,
+    getAgentKind: (sessionId) => {
+      const session = getStableSessionForTurnBoundary(sessionId);
+      return session && isBuiltinSession(session) ? session.agentKind : null;
+    },
     getSdkSessionId: async (sessionId) => {
       const meta = await maker.getSessionMeta(sessionId).catch(() => null);
       return meta?.sdkSessionId;
@@ -20447,7 +20486,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   const getInputSessionRow = async (sid: string) => {
     try {
       const row = await getSessionRowSnapshotStrict(sid);
-      if (!row || row.status === 'deleted') {
+      if (!row || row.status === 'deleted' || row.agentKind === 'acp') {
         throwIpcError('NOT_FOUND', `Session ${sid} not found`);
       }
       return row;
@@ -21614,8 +21653,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     },
   );
 
-  ipcMain.handle(MAKER_INVOKE.ABORT_SESSION, async (_e, sessionId: unknown) => {
+  ipcMain.handle(MAKER_INVOKE.ABORT_SESSION, async (event, sessionId: unknown) => {
     if (typeof sessionId !== 'string') throwIpcError('INVALID_PARAMS', 'sessionId required');
+    if (maker.getEngineSession(sessionId)?.agentKind === 'acp') {
+      if (isDeviceLinkInvoke()) throwIpcError('NOT_FOUND', 'Session not found');
+      assertTrustedAppRendererEvent(event);
+    }
     markWorkerManualInterruptIfKnown(sessionId, 'abort_session');
     resetAutomaticRecoveryForExplicitStop(sessionId);
     // 调用本身先同步撤销 Goal 续跑资格；paused 落库与 vendor abort 并行。

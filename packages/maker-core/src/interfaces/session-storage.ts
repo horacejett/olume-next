@@ -5,14 +5,17 @@
  * CLI host：可以写 ~/.config/lizi-maker/sessions.json 或纯内存。
  */
 
-import type { EngineKind, Effort, PermissionMode, WorkspaceKind } from '../types/common.js';
+import type { AgentKind, EngineKind, Effort, PermissionMode, WorkspaceKind } from '../types/common.js';
 
-export interface SessionMeta {
+export interface SessionMeta<Kind extends EngineKind = AgentKind> {
   id: string;
-  agentKind: EngineKind;
+  agentKind: Kind;
   workDir: string;
   title: string;
   model: string;
+  /** Selected provider tracked with a native task. */
+  providerId?: string | null;
+  approvedPluginEnginePackage?: string;
   workspaceKind?: WorkspaceKind;
   effort?: Effort;
   permissionMode?: PermissionMode;
@@ -46,12 +49,14 @@ export interface SessionMeta {
 //   - 运行态: 内存 (Maker.activeSessions / Session.status / chatStore.runningSnapshot)
 //   - 持久态: DB status 列, 由产品层 IPC 直接管, 与 maker-core 解耦
 
-export interface SessionStorage {
-  create(meta: Omit<SessionMeta, 'createdAt' | 'updatedAt'>): Promise<SessionMeta>;
-  get(id: string): Promise<SessionMeta | null>;
-  list(): Promise<SessionMeta[]>;
-  update(id: string, patch: Partial<SessionMeta>): Promise<SessionMeta>;
+export type NativeSessionOwner = Pick<SessionMeta<EngineKind>, 'agentKind' | 'providerId' | 'sdkSessionId' | 'approvedPluginEnginePackage'>;
+
+export interface SessionStorage<Kind extends EngineKind = AgentKind> {
+  create(meta: Omit<SessionMeta<Kind>, 'createdAt' | 'updatedAt'>): Promise<SessionMeta<Kind>>;
+  get(id: string): Promise<SessionMeta<Kind> | null>;
+  list(): Promise<SessionMeta<Kind>[]>;
+  update(id: string, patch: Partial<SessionMeta<Kind>>, expected?: NativeSessionOwner): Promise<SessionMeta<Kind>>;
   /** 仅当当前 vendor id 仍等于 expectedSdkSessionId 时原子清空，避免旧失败覆盖并发新值。 */
-  compareAndClearSdkSessionId(id: string, expectedSdkSessionId: string): Promise<boolean>;
+  compareAndClearSdkSessionId(id: string, expectedSdkSessionId: string, expected?: NativeSessionOwner): Promise<boolean>;
   delete(id: string): Promise<void>;
 }

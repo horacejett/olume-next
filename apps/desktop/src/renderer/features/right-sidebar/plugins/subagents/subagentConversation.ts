@@ -71,7 +71,7 @@ export function buildSubagentConversation(
     }
     if (entry.role !== 'tool') {
       items.push({
-        kind: entry.role,
+        kind: entry.role === 'peer' ? 'subagent' : entry.role,
         id: entry.id,
         content: entry.content,
         occurredAt: entry.occurredAt,

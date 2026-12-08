@@ -10,12 +10,14 @@
  * 原子写 source='review'，自动化 runner 仍会在创建后 backfill 为 'scheduler'。
  */
 
-import { and, eq, inArray, ne } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne } from 'drizzle-orm';
 
 import { dbToMakerAgentKind, makerToDbAgentKind } from '../../shared/agentKindConversion.js';
 
 import type {
   AgentKind,
+  EngineKind,
+  NativeSessionOwner,
   SessionMeta,
   SessionStorage,
   WorkspaceKind,
@@ -44,12 +46,16 @@ function normalizeWorkspaceKind(value: unknown): WorkspaceKind {
 
 type SessionRow = typeof sessions.$inferSelect;
 
-function rowToMeta(row: SessionRow): SessionMeta {
+function rowToMeta(row: SessionRow): SessionMeta<EngineKind> {
   // 注意: row.status (DB 的 'active'|'archived'|'deleted') 是产品语义, 由 sidebar IPC 自管,
   // 不映射到 SessionMeta —— maker-core 接口已不再持有 status 字段。
   return {
     id: row.id,
-    agentKind: fromDbKind(row.agentKind),
+    agentKind: row.agentKind === 'acp' ? 'acp' : fromDbKind(row.agentKind),
+    ...(row.agentKind === 'acp' ? {
+      providerId: row.providerId,
+      approvedPluginEnginePackage: row.pluginEngineApprovalKey ?? undefined,
+    } : {}),
     workDir: row.workingDir ?? '',
     title: row.title,
     model: row.model,
@@ -68,8 +74,14 @@ function rowToMeta(row: SessionRow): SessionMeta {
   };
 }
 
-export class DesktopSessionStorage implements SessionStorage {
-  async create(meta: Omit<SessionMeta, 'createdAt' | 'updatedAt'>): Promise<SessionMeta> {
+export class DesktopSessionStorage implements SessionStorage<EngineKind> {
+  constructor(private readonly includePluginEngines = false) {}
+
+  async create(meta: Omit<SessionMeta<EngineKind>, 'createdAt' | 'updatedAt'>): Promise<SessionMeta<EngineKind>> {
+    const acp = meta.agentKind === 'acp';
+    if (acp && (!this.includePluginEngines || !meta.providerId || !meta.approvedPluginEnginePackage)) {
+      throw new Error('ACP task is missing its provider and approval identity');
+    }
     const db = getDbClient().drizzle;
     const now = Date.now();
     const workingDir = normalizeWorkingDirForStorage(meta.workDir);
@@ -85,7 +97,8 @@ export class DesktopSessionStorage implements SessionStorage {
       planModeEnabled: meta.planMode ?? false,
       status: 'active',
       sdkSessionId: meta.sdkSessionId ?? null,
-      agentKind: toDbKind(meta.agentKind),
+      agentKind: meta.agentKind === 'acp' ? 'acp' : toDbKind(meta.agentKind),
+      ...(acp ? { providerId: meta.providerId, pluginEngineApprovalKey: meta.approvedPluginEnginePackage } : {}),
       parentSessionId: meta.parentSessionId ?? null,
       // null = 本地 session (老 row 也是 null, 兼容); 非空 = 远端 host alias。
       // 与 localDb sessions:create 同一规范化:trim 后非空才算 remote,空串/空白落 null,
@@ -100,34 +113,22 @@ export class DesktopSessionStorage implements SessionStorage {
     return { ...meta, workDir: workingDir ?? '', createdAt: now, updatedAt: now };
   }
 
-  async get(id: string): Promise<SessionMeta | null> {
+  async get(id: string): Promise<SessionMeta<EngineKind> | null> {
     const db = getDbClient().drizzle;
-    const rows = await db.select().from(sessions).where(and(eq(sessions.id, id), ne(sessions.agentKind, 'acp'))).limit(1);
+    const rows = await db.select().from(sessions).where(and(eq(sessions.id, id), this.includePluginEngines ? undefined : ne(sessions.agentKind, 'acp'))).limit(1);
     return rows[0] ? rowToMeta(rows[0]) : null;
   }
 
-  /** Read the product lifecycle status without widening maker-core SessionMeta. */
-  async getStatus(id: string): Promise<'active' | 'archived' | 'deleted' | null> {
-    const db = getDbClient().drizzle;
-    const rows = await db
-      .select({ status: sessions.status })
-      .from(sessions)
-      .where(eq(sessions.id, id))
-      .limit(1);
-    const status = rows[0]?.status;
-    return status === 'active' || status === 'archived' || status === 'deleted' ? status : null;
-  }
-
-  async list(): Promise<SessionMeta[]> {
+  async list(): Promise<SessionMeta<EngineKind>[]> {
     const db = getDbClient().drizzle;
     const rows = await db
       .select()
       .from(sessions)
-      .where(and(inArray(sessions.source, DESKTOP_VISIBLE_SESSION_SOURCES), ne(sessions.agentKind, 'acp')));
+      .where(and(inArray(sessions.source, DESKTOP_VISIBLE_SESSION_SOURCES), this.includePluginEngines ? undefined : ne(sessions.agentKind, 'acp')));
     return rows.map(rowToMeta);
   }
 
-  async update(id: string, patch: Partial<SessionMeta>): Promise<SessionMeta> {
+  async update(id: string, patch: Partial<SessionMeta<EngineKind>>, expected?: NativeSessionOwner): Promise<SessionMeta<EngineKind>> {
     const db = getDbClient().drizzle;
     const updateFields: Record<string, unknown> = { updatedAt: Date.now() };
     if (patch.title !== undefined) updateFields.title = patch.title;
@@ -135,7 +136,11 @@ export class DesktopSessionStorage implements SessionStorage {
     if (patch.sdkSessionId !== undefined) updateFields.sdkSessionId = patch.sdkSessionId;
     // DB 的 status 列 ('active'|'archived'|'deleted') 是产品归档语义, 走 IPC local-db:sessions:update,
     // 不在这里写 —— maker-core 接口已经移除了 status 字段。
-    await db.update(sessions).set(updateFields).where(and(eq(sessions.id, id), ne(sessions.agentKind, 'acp')));
+    const result = await db.update(sessions).set(updateFields).where(and(
+      eq(sessions.id, id),
+      this.matchNativeOwner(expected),
+    )).run();
+    if (expected && result.changes !== 1) throw new Error('Task identity changed before saving its session');
     const updated = await this.get(id);
     if (!updated) throw new Error(`Session ${id} not found after update`);
     return updated;
@@ -144,14 +149,25 @@ export class DesktopSessionStorage implements SessionStorage {
   async compareAndClearSdkSessionId(
     id: string,
     expectedSdkSessionId: string,
+    expected?: NativeSessionOwner,
   ): Promise<boolean> {
     const db = getDbClient().drizzle;
     const result = await db
       .update(sessions)
       .set({ sdkSessionId: null, updatedAt: Date.now() })
-      .where(and(eq(sessions.id, id), ne(sessions.agentKind, 'acp'), eq(sessions.sdkSessionId, expectedSdkSessionId)))
+      .where(and(eq(sessions.id, id), this.matchNativeOwner(expected), eq(sessions.sdkSessionId, expectedSdkSessionId)))
       .run();
     return result.changes > 0;
+  }
+
+  private matchNativeOwner(owner: NativeSessionOwner | undefined) {
+    if (owner?.agentKind !== 'acp' || !this.includePluginEngines) return ne(sessions.agentKind, 'acp');
+    return and(
+      eq(sessions.agentKind, 'acp'),
+      eq(sessions.providerId, owner.providerId ?? ''),
+      eq(sessions.pluginEngineApprovalKey, owner.approvedPluginEnginePackage ?? ''),
+      owner.sdkSessionId === undefined ? isNull(sessions.sdkSessionId) : eq(sessions.sdkSessionId, owner.sdkSessionId),
+    );
   }
 
   async delete(id: string): Promise<void> {
@@ -161,6 +177,7 @@ export class DesktopSessionStorage implements SessionStorage {
 }
 
 export const desktopSessionStorage = new DesktopSessionStorage();
+export const desktopEngineSessionStorage = new DesktopSessionStorage(true);
 
 /**
  * 标记某 session 创建时注入了 project-context 知识。
