@@ -489,6 +489,8 @@ import {
   type LegacyLibraryReattachDeps,
 } from './libraryLegacyReattach.js';
 import { migrateGhostLibrary } from './libraryMigrate.js';
+import { openLocalPluginEngineSession, type PluginEngineSessionBinding } from '../maker-host/localPluginEngineSession.js';
+import { createMakerLogger } from '../maker-host/logger-adapter.js';
 import { setGhostLibraryFileResolver } from './runtime/electronSandboxAdapter.js';
 import {
   createBetterSqliteDatabase,
@@ -2248,6 +2250,22 @@ function resetNodeRuntimeBrokerForAccountBoundary(): void {
   if (!broker) return;
   broker.destroyAll();
   if (nodeRuntimeBrokerSingleton === broker) nodeRuntimeBrokerSingleton = null;
+}
+
+/** Internal local-task entry. Resume records must come from the current user's task store. */
+export function startLocalPluginEngineSession(selection: {
+  providerId: string;
+  cwd: string;
+  resume?: PluginEngineSessionBinding;
+  signal?: AbortSignal;
+}) {
+  const owner = captureGhostMutationOwner();
+  return openLocalPluginEngineSession(selection, {
+    broker: getGhostNodeRuntimeBroker(),
+    currentOwner: () =>
+      !isAppSessionBoundaryPending() && isSameAppSession(owner, getActiveAppSession()) ? owner.dataOwnerId : null,
+    logger: createMakerLogger('plugin-engine'),
+  });
 }
 
 /** 随包 Node 工作进程单例：每个活跃插件一个进程，main.js 经主机中继调用。 */

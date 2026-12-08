@@ -25,7 +25,7 @@ import { bindDeviceAuthorizationTarget, bindPluginAuthorizationTarget } from '..
  *   协议;worker 死/停即级联收全家。
  */
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
@@ -1522,14 +1522,30 @@ export class GhostNodeRuntimeBroker {
     harnessId: string,
     logger: Logger,
     signal?: AbortSignal,
-  ): Promise<{ connection: AcpConnection; initialize: AcpInitializeResult }> {
+  ): Promise<{
+    connection: AcpConnection;
+    initialize: AcpInitializeResult;
+    approvedPackage: string;
+    whenStopped: Promise<void>;
+    assertAuthorized(): void;
+  }> {
     signal?.throwIfAborted();
     const owner = this.captureOwnerScope();
     const identity = this.resolveHarness(ghostId, harnessId)?.identity;
+    if (!identity) throw new Error('Task engine is not enabled, approved and declared');
     const generation = this.stopGeneration.get(ghostId) ?? 0;
+    const assertAuthorized = () => {
+      if (!isGhostOwnerScopeUsable(this.deps.ownerScope, owner)
+        || (this.stopGeneration.get(ghostId) ?? 0) !== generation
+        || this.harnessSpawnBlocked.has(ghostId) || this.destroyed
+        || this.resolveHarness(ghostId, harnessId)?.identity !== identity) {
+        throw new Error('The plugin changed while running its ACP task');
+      }
+    };
     const proc = await this.spawnHarness(ghostId, harnessId);
     if (proc.stdin.destroyed) throw new AgentStartupStoppedError('Task engine exited before opening ACP transport');
     const transport = createAcpProcessTransport(proc, logger);
+    const whenStopped = new Promise<void>(resolve => transport.onClose(() => resolve()));
     const connection = new AcpConnection(transport, {
       logger,
       onNotification: () => {},
@@ -1541,16 +1557,10 @@ export class GhostNodeRuntimeBroker {
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       }, { timeoutMs: DEFAULT_START_TIMEOUT_MS, signal }));
       signal?.throwIfAborted();
-      if (!isGhostOwnerScopeUsable(this.deps.ownerScope, owner)
-        || (this.stopGeneration.get(ghostId) ?? 0) !== generation
-        || this.harnessSpawnBlocked.has(ghostId) || this.destroyed
-        || this.resolveHarness(ghostId, harnessId)?.identity !== identity) {
-        throw new Error('The plugin changed during ACP initialization');
-      }
+      assertAuthorized();
       if (initialize.protocolVersion !== ACP_PROTOCOL_VERSION) throw new Error('Unsupported ACP protocol version');
-      return { connection, initialize };
+      return { connection, initialize, assertAuthorized, whenStopped, approvedPackage: createHash('sha256').update(identity).digest('hex') };
     } catch (cause) {
-      const whenStopped = new Promise<void>(resolve => transport.onClose(() => resolve()));
       try {
         await connection.close();
       } catch {
@@ -1635,6 +1645,7 @@ export class GhostNodeRuntimeBroker {
     if (!ghost || GhostNodeRuntimeBroker.instanceId(ghost) !== ghostId || ghost.approval.state !== 'approved') return null;
     const harness = approvedGhostHarnesses(ghost).find(item => item.id === harnessId);
     if (!harness || !ghost.manifest.node?.entries?.includes(harness.entry)) return null;
+    if (harness.hostModelRouting && !harness.standaloneProvider) return null;
     const root = path.resolve(ghost.dir);
     try {
       const entryPath = resolveGhostContentPathSync(root, harness.entry, {
