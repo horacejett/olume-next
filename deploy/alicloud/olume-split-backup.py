@@ -23,6 +23,7 @@ SELF = Path('/usr/local/libexec/olume-split-backup')
 NODE = '/opt/olume-runtime/node-v22.22.3-linux-x64/bin/node'
 CLOUD = Path('/opt/olume-cloud')
 BOT = Path('/opt/olume-bot')
+BOT_STAGES = Path('/root')
 TOOLS = CLOUD / 'split-backup-tools'
 ACCOUNT_DATA = Path('/var/lib/olume-cloud/data')
 BOT_DATA = Path('/var/lib/olume-bot/companions')
@@ -37,6 +38,19 @@ MIN_FREE_BYTES = 256 * 1024 * 1024
 ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C', 'LC_ALL': 'C'}
 RELEASE_ID = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{8,40}')
 DIGEST = re.compile(r'[0-9a-f]{64}')
+BOT_STAGE_TYPES = {
+    'transition': ('olume-bot-sqlite-', 'install-bot-sqlite.py'),
+    'release': ('olume-bot-release-', 'switch-bot-sqlite-release.py'),
+}
+BOT_REQUIRED_FILES = {
+    'worker/start-bot-worker.py', 'worker/bot-worker.mjs', 'worker/bot-storage.mjs',
+    'worker/apps/account-service/src/bot-worker-server.mjs',
+    'worker/apps/account-service/src/bot-storage-cli.mjs', 'worker/LICENSE', 'worker/NOTICE',
+}
+BOT_PLAN_FIELDS = {
+    'schemaVersion', 'release', 'previous', 'previousManifest',
+    'previousInstaller', 'releaseManifest', 'files',
+}
 SNAPSHOT_ID = re.compile(r'snapshot-[0-9a-f]{32}')
 EPHEMERAL = re.compile(r'account-login-flow(?:\.retired-[a-f0-9-]{36})?')
 TRANSIENT = {'service.lock', 'plugin-market/.writer.lock', 'plugin-market/review.sock',
@@ -160,6 +174,71 @@ def verify_cloud_manifest(root, name, digest, files, owners=(0,)):
                 manifest['files'].get(filename), 'CLOUD_RELEASE_FILE_CHANGED')
 
 
+def bot_stage(kind, release):
+    require(kind in BOT_STAGE_TYPES and isinstance(release, str) and RELEASE_ID.fullmatch(release),
+            'BOT_STAGE_INVALID')
+    prefix, installer = BOT_STAGE_TYPES[kind]
+    return BOT_STAGES / (prefix + release), installer
+
+
+def bot_manifest(kind, release, digest, installer_digest=None):
+    stage, installer = bot_stage(kind, release)
+    raw = regular(stage / 'artifact.json')
+    require(isinstance(digest, str) and DIGEST.fullmatch(digest) and sha256(raw).hexdigest() == digest,
+            'BOT_MANIFEST_CHANGED')
+    if installer_digest is not None:
+        require(isinstance(installer_digest, str) and DIGEST.fullmatch(installer_digest) and
+                sha256(regular(stage / installer)).hexdigest() == installer_digest, 'BOT_INSTALLER_CHANGED')
+    plan = json.loads(raw)
+    fields = BOT_PLAN_FIELDS if kind == 'transition' else BOT_PLAN_FIELDS | {'previousType', 'sqliteBaseline'}
+    require(isinstance(plan, dict) and set(plan) == fields and type(plan['schemaVersion']) is int and
+            plan['schemaVersion'] == 1 and
+            plan['release'] == release and isinstance(plan['previous'], str) and
+            RELEASE_ID.fullmatch(plan['previous']) and plan['previous'] != release and
+            all(isinstance(plan[key], str) and DIGEST.fullmatch(plan[key])
+                for key in ('previousManifest', 'previousInstaller', 'releaseManifest')) and
+            isinstance(plan['files'], dict) and BOT_REQUIRED_FILES <= plan['files'].keys(), 'BOT_MANIFEST_INVALID')
+    if kind == 'release':
+        require(isinstance(plan['previousType'], str) and plan['previousType'] in BOT_STAGE_TYPES,
+                'BOT_PREVIOUS_STAGE_INVALID')
+    return plan
+
+
+def verify_bot_anchor(plan):
+    anchor = plan['sqliteBaseline']
+    require(isinstance(anchor, dict) and set(anchor) == {'release', 'manifest', 'installer'},
+            'BOT_SQLITE_ANCHOR_INVALID')
+    kind = plan['previousType']
+    bot_manifest('transition', anchor['release'], anchor['manifest'], anchor['installer'])
+    if kind == 'transition':
+        require(anchor == {'release': plan['previous'], 'manifest': plan['previousManifest'],
+                           'installer': plan['previousInstaller']}, 'BOT_SQLITE_ANCHOR_MISMATCH')
+    else:
+        prior = bot_manifest(kind, plan['previous'], plan['previousManifest'], plan['previousInstaller'])
+        require(prior['sqliteBaseline'] == anchor, 'BOT_SQLITE_ANCHOR_MISMATCH')
+
+
+def verify_bot_manifest(bot, bot_id, bot_digest):
+    kinds = [kind for kind in BOT_STAGE_TYPES if os.path.lexists(bot_stage(kind, bot_id)[0])]
+    require(len(kinds) == 1, 'BOT_STAGE_MISSING_OR_AMBIGUOUS')
+    kind = kinds[0]
+    plan = bot_manifest(kind, bot_id, bot_digest)
+    if kind == 'release':
+        verify_bot_anchor(plan)
+    paths = {}
+    for name, digest in plan['files'].items():
+        relative = Path(name)
+        require((name in BOT_REQUIRED_FILES or name.startswith('worker/licenses/')) and
+                relative.as_posix() == name and '..' not in relative.parts and
+                isinstance(digest, str) and DIGEST.fullmatch(digest), 'BOT_RELEASE_PATH_INVALID')
+        paths[Path(*relative.parts[1:])] = digest
+    actual = {entry.relative_to(bot) for entry in bot.rglob('*')
+              if entry.is_symlink() or not entry.is_dir()}
+    require(actual == set(paths), 'BOT_RELEASE_LAYOUT_CHANGED')
+    for name, digest in paths.items():
+        require(sha256(regular(bot / name, 64 * 1024 * 1024)).hexdigest() == digest, 'BOT_RELEASE_FILE_CHANGED')
+
+
 def verify_releases(account_id, account_digest, bot_id, bot_digest, tool_id, tool_digest):
     require(all(RELEASE_ID.fullmatch(name) for name in (account_id, bot_id, tool_id)) and
             all(DIGEST.fullmatch(digest) for digest in (account_digest, bot_digest, tool_digest)),
@@ -172,13 +251,7 @@ def verify_releases(account_id, account_digest, bot_id, bot_digest, tool_id, too
     tool = TOOLS / tool_id
     verify_cloud_manifest(tool, tool_id, tool_digest, ('full-backup.mjs',))
     bot = verify_pointer(BOT, bot_id)
-    bot_bytes = regular(Path('/root') / ('olume-bot-sqlite-' + bot_id) / 'artifact.json')
-    require(sha256(bot_bytes).hexdigest() == bot_digest, 'BOT_MANIFEST_CHANGED')
-    plan = json.loads(bot_bytes)
-    require(plan.get('schemaVersion') == 1 and plan.get('release') == bot_id, 'BOT_MANIFEST_INVALID')
-    for name in ('start-bot-worker.py', 'bot-worker.mjs', 'apps/account-service/src/bot-worker-server.mjs'):
-        require(sha256(regular(bot / name, 64 * 1024 * 1024)).hexdigest() ==
-                plan['files'].get('worker/' + name), 'BOT_RELEASE_FILE_CHANGED')
+    verify_bot_manifest(bot, bot_id, bot_digest)
     return account, tool / 'full-backup.mjs'
 
 
