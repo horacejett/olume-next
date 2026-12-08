@@ -25,9 +25,9 @@
 - 桌面会议归档插件 0.1.1 可经「插件 → 导入本地插件」安装，支持音频归档、播放、改名和删除。隔离 Forge 打包和安装、Chromium 预览以及插件类型检查通过。录音、转写和纪要待继续开发。 [会议归档验收](docs/olume/iterations/meeting-installation-2026-12-03.md)
 - 将桌面插件账号与媒体确认的三处回归断言对齐现行 OLUME 文案。桌面权限、远程发送及工具消息投影共 341 项回归通过。H5 0.1.23 typecheck 和 22 项现有测试通过。 [本版范围](docs/olume/iterations/legacy-integrations-plan-2026-12-03.md)
 
-## Desktop 0.0.63 · BOT 群邀请补丁（2026-12-08）
+## Desktop 0.0.63 · BOT 群邀请补丁（2026-12-09）
 
-- 修复直接打开 OLUME BOT 群邀请链接时误报无效。签名包已用正式云双账户实测冷、热启动直接预览、确认入群、双向收发及解散后拒绝旧链接。 [发行与验收](docs/olume/iterations/live-bot-group-invitation-2026-12-08.md#0063-补丁包验收)
+- 修复直接打开 OLUME BOT 群邀请链接时误报无效。签名包已用正式云双账户实测冷、热启动直接预览、确认入群、双向收发及解散后拒绝旧链接。国内 Apple 芯片 DMG 已通过 Apple 公证与装订。 [发行与验收](docs/olume/iterations/live-bot-group-invitation-2026-12-08.md#0063-补丁包验收)
 - 桌面 Markdown 文件支持大纲导航。修复标签页轻微移动时误拖、主群与话题忙时任务领取，以及提问历史误解析用户输入的 JSON 数组。 [上游正式版](https://github.com/makecindy/cindy/releases/tag/v0.1.168)
 
 ## Desktop 0.0.62 · BOT 群话题（2026-12-08）
