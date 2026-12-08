@@ -74,6 +74,11 @@ import {
   setSlashCommandRoster,
   SlashCommandDecoration,
 } from './SlashCommandDecoration';
+import {
+  getDirectoryDrilldownReplacement,
+  mentionNeedsTrailingSeparator,
+  resolveAtResourceCompletionRange,
+} from './composerAtCompletionRange';
 
 import { cn } from '@/lib/utils';
 import { markComposerTypingActivity } from '@/lib/composerTypingActivity';
@@ -5133,7 +5138,7 @@ export function ChatInput({
     [editor, planModeCommandAvailable, planModeEntry, trigger],
   );
 
-  const resolveEffectiveAtRange = useCallback((): { from: number; to: number } | null => {
+  const resolveEffectiveAtRange = useCallback((names: string[]): { from: number; to: number } | null => {
     if (!editor || !effectiveAt) return null;
     const { from } = effectiveAt;
 
@@ -5145,46 +5150,25 @@ export function ChatInput({
       return to !== null && to >= from ? { from, to } : null;
     }
 
-    // Extend replace-range to the end of the complete query run (up to
-    // whitespace / chip boundary / end of paragraph). The caret may sit
-    // inside either a typed `@query` or a synthetic `query`; selecting an
-    // entry must not leave the suffix after the caret behind.
-    let $from;
-    try {
-      $from = editor.state.doc.resolve(from);
-    } catch {
-      return null;
-    }
-    const parent = $from.parent;
-    const parentStart = $from.start();
-    const triggerOffset = 1;
-    let runEnd = from + triggerOffset;
-    const offset = from - parentStart + triggerOffset;
-    let stopped = false;
-    parent.forEach((child, childOffset) => {
-      if (stopped || childOffset + child.nodeSize <= offset) return;
-      if (child.type.name === 'mentionChip' || !child.isText) {
-        stopped = true;
-        return;
-      }
-      const localStart = Math.max(0, offset - childOffset);
-      const text = child.text ?? '';
-      for (let i = localStart; i < text.length; i++) {
-        if (/\s/.test(text[i])) {
-          runEnd = parentStart + childOffset + i;
-          stopped = true;
-          return;
-        }
-      }
-      runEnd = parentStart + childOffset + text.length;
-    });
-    return { from, to: runEnd };
+    return resolveAtResourceCompletionRange(
+      editor.state.doc,
+      editor.state.selection,
+      from,
+      effectiveAt.query,
+      names,
+    );
   }, [editor, effectiveAt]);
 
   const insertAtResource = useCallback(
     (selectedItem: AtResourceItem) => {
       if (!editor || !effectiveAt) return;
-      const range = resolveEffectiveAtRange();
+      const directoryQuery = getAtDirectoryCompletionQuery(selectedItem);
+      const { name, relPath, type } = selectedItem;
+      const range = resolveEffectiveAtRange([
+        name, name.replace(/\.md$/, ''), relPath,
+        ...(directoryQuery ? [directoryQuery, `${name}/`] : []),
+        ...(type === 'agent' ? [relPath.split('/').pop() ?? ''] : []),
+      ]);
       if (!range) return;
       const { from, to } = range;
       // `file-picker` remains in the shared AtResourceItem protocol for
@@ -5215,19 +5199,20 @@ export function ChatInput({
         closeAtPanel();
         return;
       }
-      const directoryQuery = getAtDirectoryCompletionQuery(selectedItem);
       if (directoryQuery) {
         editor
           .chain()
           .focus()
           .command(({ tr }) => {
-            tr.replaceWith(
-              from,
-              to,
-              editor.schema.text(
-                effectiveAt.activation === 'typed' ? `@${directoryQuery}` : directoryQuery,
-              ),
-            );
+            if (effectiveAt.activation === 'synthetic') {
+              tr.replaceWith(from, to, editor.schema.text(directoryQuery));
+              return true;
+            }
+            const replacement = getDirectoryDrilldownReplacement(tr.doc, to, directoryQuery);
+            tr.replaceWith(from, replacement.to, editor.schema.text(replacement.text));
+            if (replacement.selectionOffset !== null) {
+              tr.setSelection(TextSelection.create(tr.doc, from + replacement.selectionOffset));
+            }
             return true;
           })
           .run();
@@ -5263,8 +5248,8 @@ export function ChatInput({
         .focus()
         .command(({ tr }) => {
           const node = editor.schema.nodes.mentionChip.create(attrs);
-          // Replace `@query` run with chip + a single space after
-          tr.replaceWith(from, to, [node, editor.schema.text(' ')]);
+          const appendSeparator = mentionNeedsTrailingSeparator(tr.doc, to);
+          tr.replaceWith(from, to, appendSeparator ? [node, editor.schema.text(' ')] : [node]);
           return true;
         })
         .run();
@@ -5281,7 +5266,7 @@ export function ChatInput({
         return;
       }
       if (!editor) return;
-      const range = resolveEffectiveAtRange();
+      const range = resolveEffectiveAtRange([entry.action.label]);
       if (!range) return;
       editor
         .chain()

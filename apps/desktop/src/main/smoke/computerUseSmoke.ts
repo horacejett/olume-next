@@ -8,11 +8,13 @@ import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createComputerMcpServer } from '@cindy/mcps/computer';
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { cleanupComputerDriverSession, getComputerMcpDeps } from '../mcp-integrations/computer.js';
 import { createLogger } from '../logger.js';
 import { windowStateElements } from './windowStateElements.js';
 
 const logger = createLogger('computer-use-smoke');
+const smokeWindowTitle = `${BRAND_NAME} Computer Use Smoke`;
 let started = false;
 const cursorGoalDemo = process.env.CINDY_CUA_SMOKE === 'cursor-goal';
 const requested =
@@ -52,7 +54,7 @@ export async function runComputerUseSmokeIfRequested(): Promise<void> {
       width: 680,
       height: 440,
       show: false,
-      title: 'Cindy Computer Use Smoke',
+      title: smokeWindowTitle,
       webPreferences: {
         partition: sessionId,
         sandbox: true,
@@ -73,7 +75,7 @@ export async function runComputerUseSmokeIfRequested(): Promise<void> {
     const script = `document.getElementById('increment').addEventListener('click',()=>{const n=document.getElementById('count');n.textContent=String(Number(n.textContent)+1);const b=document.getElementById('increment');b.textContent='Smoke clicked once';b.disabled=true})`;
     const hash = createHash('sha256').update(script).digest('base64');
     await window.loadURL(
-      `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><html><head><title>Cindy Computer Use Smoke</title><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}'"></head><body><h1>Computer Use regression fixture</h1><label for="message">Smoke message</label><textarea id="message" aria-label="Smoke message"></textarea><button id="increment">Increment smoke count</button><output id="count">0</output><script>${script}</script></body></html>`)}`,
+      `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><html><head><title>${smokeWindowTitle}</title><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}'"></head><body><h1>Computer Use regression fixture</h1><label for="message">Smoke message</label><textarea id="message" aria-label="Smoke message"></textarea><button id="increment">Increment smoke count</button><output id="count">0</output><script>${script}</script></body></html>`)}`,
     );
     window.showInactive();
     server = createComputerMcpServer(getComputerMcpDeps({ isComputerUseEnabled: () => true }), {
@@ -145,7 +147,7 @@ export async function runComputerUseSmokeIfRequested(): Promise<void> {
       session_goal: 'Test computer controls',
     });
     const target = catalog.data?.windows?.find(
-      (item: { title?: string }) => item.title === 'Cindy Computer Use Smoke',
+      (item: { title?: string }) => item.title === smokeWindowTitle,
     );
     check(target && Number.isInteger(target.window_id), 'own fixture window discovered');
     const targetArgs = { pid: process.pid, window_id: target.window_id };
