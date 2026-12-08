@@ -1,0 +1,247 @@
+#!/usr/bin/python3 -I
+"""在两份 SQLite 共用同一份数据的前提下单独更新或回退 BOT。"""
+import fcntl
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import sys
+from types import SimpleNamespace
+
+
+RELEASE = '@RELEASE@'
+ARTIFACT_SHA = '@ARTIFACT_SHA@'
+STAGE = Path('/root/olume-bot-release-' + RELEASE)
+RELEASES = Path('/opt/olume-bot/releases')
+CURRENT = RELEASES.parent / 'current'
+RECORD = STAGE / 'switch-state.json'
+BOT = 'olume-bot.service'
+MODEL = 'olume-model.service'
+NODE = '/opt/olume-runtime/node-v22.22.3-linux-x64/bin/node'
+RELEASE_ID = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+-[a-f0-9]{8,40}')
+
+
+def require(condition, code):
+    if not condition:
+        raise ValueError(code)
+
+
+def digest(content):
+    return sha256(content).hexdigest()
+
+
+def root_file(path, limit=1024 * 1024):
+    for parent in (*reversed(path.parents), path):
+        info = parent.lstat()
+        require(info.st_uid == 0 and not info.st_mode & 0o7022 and not stat.S_ISLNK(info.st_mode),
+                'PATH_UNTRUSTED')
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as handle:
+        info = os.fstat(handle.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= limit,
+                'FILE_UNAPPROVED')
+        value = handle.read(limit + 1)
+        require(len(value) == info.st_size, 'FILE_CHANGED')
+        return value
+
+
+def plan_and_operations():
+    raw = root_file(STAGE / 'artifact.json')
+    require(digest(raw) == ARTIFACT_SHA, 'ARTIFACT_CHANGED')
+    plan = json.loads(raw)
+    previous = plan.get('previous', '')
+    require(plan.get('schemaVersion') == 1 and plan.get('release') == RELEASE and
+            RELEASE_ID.fullmatch(previous) and previous != RELEASE, 'ARTIFACT_INVALID')
+    previous_type = plan.get('previousType')
+    require(previous_type in {'transition', 'release'}, 'PRIOR_ARTIFACT_INVALID')
+    prefix = '/root/olume-bot-sqlite-' if previous_type == 'transition' else '/root/olume-bot-release-'
+    prior = Path(prefix + previous)
+    installer = 'install-bot-sqlite.py' if previous_type == 'transition' else 'switch-bot-sqlite-release.py'
+    prior_raw = root_file(prior / 'artifact.json')
+    require(digest(root_file(prior / installer)) == plan['previousInstaller'] and
+            digest(prior_raw) == plan['previousManifest'], 'PRIOR_ARTIFACT_CHANGED')
+    baseline = json.loads(prior_raw)
+    require(baseline['release'] == previous, 'PRIOR_RELEASE_CHANGED')
+    anchor = plan['sqliteBaseline']
+    require(RELEASE_ID.fullmatch(anchor['release']), 'SQLITE_ANCHOR_INVALID')
+    original = Path('/root/olume-bot-sqlite-' + anchor['release'])
+    script = original / 'install-bot-sqlite.py'
+    source = root_file(script)
+    require(digest(source) == anchor['installer'] and
+            digest(root_file(original / 'artifact.json')) == anchor['manifest'], 'SQLITE_ANCHOR_CHANGED')
+    namespace = {'__name__': '_fixed_sqlite_transition', '__file__': str(script)}
+    exec(compile(source, str(script), 'exec'), namespace)
+    sqlite = SimpleNamespace(**namespace)
+    anchor_manifest, ops, split = sqlite.read_plan()
+    require(anchor_manifest['release'] == anchor['release'], 'SQLITE_ANCHOR_CHANGED')
+    return plan, sqlite, ops, split, baseline
+
+
+def verified_files(stage, manifest):
+    entries = {}
+    for item, sha in manifest['files'].items():
+        name = Path(item)
+        require(item.startswith('worker/') and name.as_posix() == item and
+                '..' not in name.parts and len(name.parts) >= 2, 'WORKER_PATH_INVALID')
+        data = root_file(stage / name, 64 * 1024 * 1024)
+        require(digest(data) == sha, 'WORKER_HASH_CHANGED')
+        entries[Path(*name.parts[1:])] = data
+    return entries
+
+
+def check_worker(directory, manifest):
+    expected = {Path(item.removeprefix('worker/')) for item in manifest['files']}
+    actual = {item.relative_to(directory) for item in directory.rglob('*')
+              if not item.is_dir() or item.is_symlink()}
+    require(actual == expected, 'INSTALLED_FILES_CHANGED')
+    for name in expected:
+        require(digest(root_file(directory / name, 64 * 1024 * 1024)) ==
+                manifest['files']['worker/' + name.as_posix()], 'INSTALLED_HASH_CHANGED')
+
+
+def stage_release(plan, ops):
+    output = RELEASES / RELEASE
+    payload = verified_files(STAGE, plan)
+    ops.trusted(RELEASES)
+    if not output.exists():
+        staging = RELEASES / ('.release-' + secrets.token_hex(8))
+        staging.mkdir(mode=0o755)
+        try:
+            for relative, data in payload.items():
+                target = staging / relative
+                target.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
+                ops.atomic(target, data)
+            check_worker(staging, plan)
+            staging.rename(output)
+            ops.fsync_directory(RELEASES)
+        finally:
+            if staging.exists():
+                shutil.rmtree(staging)
+    check_worker(output, plan)
+
+
+def read_record():
+    try:
+        value = json.loads(root_file(RECORD, 4096))
+    except FileNotFoundError:
+        return None
+    require(value.get('action') in {'apply', 'rollback'} and value.get('phase') in
+            {'pending', 'done', 'recovered'}, 'SWITCH_RECORD_INVALID')
+    return value
+
+
+def read_current():
+    info = CURRENT.lstat()
+    require(stat.S_ISLNK(info.st_mode) and info.st_uid == 0, 'BOT_CURRENT_UNTRUSTED')
+    return CURRENT.resolve(strict=True)
+
+
+def select(target, ops):
+    temporary = CURRENT.with_name('.current-' + secrets.token_hex(8))
+    try:
+        temporary.symlink_to(target)
+        os.replace(temporary, CURRENT)
+        ops.fsync_directory(CURRENT.parent)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def check_storage(ops, worker, data):
+    result = ops.command(['/usr/sbin/runuser', '-u', 'olume-bot', '--', NODE,
+                          str(worker / 'bot-storage.mjs'), 'check', str(data)], timeout=90)
+    require(json.loads(result) == {'status': 'ok', 'operation': 'check'}, 'SQLITE_CHECK_FAILED')
+
+
+def switch(action, source, target, ops, sqlite):
+    def record(phase):
+        ops.atomic(RECORD, (json.dumps({'action': action, 'phase': phase}) + '\n').encode(), 0o600)
+
+    paths = (source, target)
+    current = read_current()
+    require(current in paths, 'BOT_CURRENT_UNAPPROVED')
+    status = ops.service(BOT)
+    active = status.get('ActiveState') == 'active'
+    require(status.get('User') == 'olume-bot' and status.get('DropInPaths') == '',
+            'BOT_UNIT_UNAPPROVED')
+    journal = read_record()
+    if journal and journal['phase'] == 'pending':
+        require(journal['action'] == action, 'ANOTHER_SWITCH_PENDING')
+    elif current == target and active:
+        ops.bot_health()
+        return
+    else:
+        require(current == source and active, 'SOURCE_BOT_NOT_READY')
+        ops.bot_health()
+        record('pending')
+
+    try:
+        ops.stop(BOT, 'olume-bot')
+        _, user = ops.identities()
+        sqlite.check_layout(sqlite.DATA, True, user)
+        check_storage(ops, source, sqlite.DATA)
+        check_storage(ops, target, sqlite.DATA)
+        select(target, ops)
+        sqlite.start(ops)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # 两个版本的检查都在同一卷进行。恢复只换回指针，保留已经提交的写入。
+        ops.stop(BOT, 'olume-bot')
+        check_storage(ops, source, sqlite.DATA)
+        select(source, ops)
+        sqlite.start(ops)
+        record('recovered')
+        raise
+    record('done')
+
+
+def main():
+    require(sys.platform == 'linux' and sys.flags.isolated and os.getuid() == os.geteuid() == 0 and
+            Path(__file__).absolute().parent == STAGE and len(sys.argv) == 2 and sys.argv[1] in ('apply', 'rollback'),
+            'SWITCH_USAGE_DISALLOWED')
+    root_file(Path(__file__).absolute())
+    os.umask(0o022)
+    descriptor = os.open('/run/olume-admin.lock', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(descriptor, 'r') as lock:
+        info = os.fstat(lock.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and not info.st_mode & 0o077,
+                'LIFECYCLE_LOCK_UNTRUSTED')
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        plan, sqlite, ops, split, baseline = plan_and_operations()
+        original = ops.verify(split)
+        expected_site = original['files'].get('nginx.direct-bot.conf', original['files']['nginx.bot.conf'])
+        require(digest(root_file(ops.SITE)) == expected_site and
+                digest(root_file(Path('/etc/systemd/system') / BOT)) == original['files']['olume-bot.service'],
+                'SPLIT_ROUTE_OR_UNIT_CHANGED')
+        require(not os.path.lexists(sqlite.PAUSE) and root_file(sqlite.ENV) ==
+                root_file(split / 'bot.env') + sqlite.NEW_ENV, 'SQLITE_MODE_UNAPPROVED')
+        current = RELEASES / baseline['release']
+        check_worker(current, baseline)
+        stage_release(plan, ops)
+
+        def healthy_pids():
+            status = [ops.service(unit) for unit in (ops.CLOUD_UNIT, MODEL)]
+            require(all(value.get('ActiveState') == 'active' and int(value.get('MainPID', '0')) > 1
+                        for value in status), 'ACCOUNT_OR_MODEL_NOT_ACTIVE')
+            ops.account_health()
+            return [value['MainPID'] for value in status]
+
+        before = healthy_pids()
+        action = sys.argv[1]
+        candidate = RELEASES / RELEASE
+        source, target = (current, candidate) if action == 'apply' else (candidate, current)
+        switch(action, source, target, ops, sqlite)
+        require(healthy_pids() == before, 'ACCOUNT_OR_MODEL_CHANGED')
+    print(json.dumps({'status': 'ok', 'operation': action, 'release': read_current().name}))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        code = str(error)
+        print(json.dumps({'status': 'failed', 'reason': code if re.fullmatch(r'[A-Z_:/a-z0-9.-]+', code)
+                          else 'SAFE_BOT_SWITCH_FAILED'}), file=sys.stderr)
+        sys.exit(1)

@@ -174,15 +174,7 @@ def build_candidate(release, old_release, old_manifest, nginx, unit, output, rel
     return {'release': target_id, 'artifactSha256': digest(plan_data), 'installerSha256': digest(installer)}
 
 
-def build_sqlite_transition(release, split_artifact, output):
-    """第二阶段只包含独立 BOT 执行物，沿用第一阶段已批准的系统快照。"""
-    old_raw = read_regular(split_artifact / 'artifact.json', 1024 * 1024)
-    old = json.loads(old_raw)
-    require(old.get('schemaVersion') == 1 and
-            re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-[a-f0-9]{8,40}', old.get('release', '')),
-            'SPLIT_ARTIFACT_INVALID')
-    helper = read_regular(split_artifact / 'install-bot-worker.py')
-    require(digest(old_raw).encode() in helper, 'SPLIT_INSTALLER_MISMATCH')
+def select_sqlite_worker(release, old, prior):
     candidate_raw = read_regular(release / 'release.json', 1024 * 1024)
     candidate = manifest_for(candidate_raw)
     target = candidate['version'] + '-' + candidate['sourceCommit'][:9]
@@ -197,11 +189,24 @@ def build_sqlite_transition(release, split_artifact, output):
         data = read_regular(release / relative, 64 * 1024 * 1024)
         require(digest(data) == candidate['files'].get(name), 'RELEASE_DIGEST_MISMATCH')
         files['worker/' + name] = data
-    guard = read_regular(split_artifact / 'worker/start-bot-worker.py')
+    guard = read_regular(prior / 'worker/start-bot-worker.py')
     require(digest(guard) == old['files']['worker/start-bot-worker.py'], 'SPLIT_GUARD_MISMATCH')
     files['worker/start-bot-worker.py'] = guard
+    return target, digest(candidate_raw), files
+
+
+def build_sqlite_transition(release, split_artifact, output):
+    """第二阶段只包含独立 BOT 执行物，沿用第一阶段已批准的系统快照。"""
+    old_raw = read_regular(split_artifact / 'artifact.json', 1024 * 1024)
+    old = json.loads(old_raw)
+    require(old.get('schemaVersion') == 1 and
+            re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-[a-f0-9]{8,40}', old.get('release', '')),
+            'SPLIT_ARTIFACT_INVALID')
+    helper = read_regular(split_artifact / 'install-bot-worker.py')
+    require(digest(old_raw).encode() in helper, 'SPLIT_INSTALLER_MISMATCH')
+    target, manifest_digest, files = select_sqlite_worker(release, old, split_artifact)
     plan = {'schemaVersion': 1, 'previous': old['release'], 'previousManifest': digest(old_raw),
-            'previousInstaller': digest(helper), 'release': target, 'releaseManifest': digest(candidate_raw),
+            'previousInstaller': digest(helper), 'release': target, 'releaseManifest': manifest_digest,
             'files': {name: digest(data) for name, data in sorted(files.items())}}
     raw = (json.dumps(plan, indent=2) + '\n').encode()
     installer = (SOURCE / 'install-bot-sqlite.py.template').read_text().replace('@ARTIFACT_SHA@', digest(raw)).replace(
@@ -216,16 +221,54 @@ def build_sqlite_transition(release, split_artifact, output):
     return {'release': target, 'artifactSha256': digest(raw), 'installerSha256': digest(installer)}
 
 
+def build_sqlite_release(release, installed, output):
+    """已生产启用 SQLite 后只准备新版 BOT 和可回到上一版的固定清单。"""
+    old_raw = read_regular(installed / 'artifact.json', 1024 * 1024)
+    old = json.loads(old_raw)
+    previous = old.get('release', '')
+    require(old.get('schemaVersion') == 1 and
+            re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-[a-f0-9]{8,40}', previous), 'SQLITE_ARTIFACT_INVALID')
+    old_manifest = digest(old_raw)
+    previous_type = 'release' if 'sqliteBaseline' in old else 'transition'
+    installer_name = 'switch-bot-sqlite-release.py' if previous_type == 'release' else 'install-bot-sqlite.py'
+    helper = read_regular(installed / installer_name)
+    require(old_manifest.encode() in helper, 'SQLITE_INSTALLER_MISMATCH')
+    baseline = old.get('sqliteBaseline', {
+        'release': previous, 'manifest': old_manifest, 'installer': digest(helper),
+    })
+    require(set(baseline) == {'release', 'manifest', 'installer'} and
+            re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-[a-f0-9]{8,40}', baseline['release']) and
+            all(re.fullmatch(r'[a-f0-9]{64}', baseline[key]) for key in ('manifest', 'installer')),
+            'SQLITE_BASELINE_INVALID')
+    target, release_manifest, files = select_sqlite_worker(release, old, installed)
+    plan = {'schemaVersion': 1, 'previous': previous, 'previousManifest': old_manifest,
+            'previousInstaller': digest(helper), 'previousType': previous_type, 'sqliteBaseline': baseline,
+            'release': target, 'releaseManifest': release_manifest,
+            'files': {name: digest(data) for name, data in sorted(files.items())}}
+    raw = (json.dumps(plan, indent=2) + '\n').encode()
+    installer = (SOURCE / 'switch-bot-sqlite-release.py.template').read_text().replace(
+        '@ARTIFACT_SHA@', digest(raw)).replace('@RELEASE@', target).encode()
+    output.mkdir(mode=0o700)
+    for name, data in {**files, 'artifact.json': raw, 'switch-bot-sqlite-release.py': installer}.items():
+        filename = output / name
+        filename.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
+        with filename.open('xb') as handle:
+            handle.write(data)
+        filename.chmod(0o600)
+    return {'release': target, 'artifactSha256': digest(raw), 'installerSha256': digest(installer)}
+
+
 if __name__ == '__main__':
     import sys
 
     parser = argparse.ArgumentParser(description=__doc__)
-    if sys.argv[1:2] == ['sqlite-transition']:
+    if sys.argv[1:2] in (['sqlite-transition'], ['sqlite-release']):
         parser.add_argument('release', type=Path)
         parser.add_argument('split_artifact', type=Path)
         parser.add_argument('output', type=Path)
         args = parser.parse_args(sys.argv[2:])
-        print(json.dumps(build_sqlite_transition(args.release, args.split_artifact, args.output), ensure_ascii=False))
+        build = build_sqlite_release if sys.argv[1] == 'sqlite-release' else build_sqlite_transition
+        print(json.dumps(build(args.release, args.split_artifact, args.output), ensure_ascii=False))
         sys.exit(0)
     parser.add_argument('release', type=Path)
     parser.add_argument('old_release')

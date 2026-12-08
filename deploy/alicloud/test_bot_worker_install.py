@@ -27,6 +27,7 @@ prepare_model = load('prepare_model_gateway', 'prepare-model-worker-install.py')
 install = load('install_bot_worker', 'install-bot-worker.py.template')
 guard = load('start_bot_worker', 'start-bot-worker.py')
 sqlite_transition = load('install_bot_sqlite', 'install-bot-sqlite.py.template')
+sqlite_release = load('switch_bot_sqlite_release', 'switch-bot-sqlite-release.py.template')
 
 
 class SqliteTransitionTest(unittest.TestCase):
@@ -53,6 +54,109 @@ class SqliteTransitionTest(unittest.TestCase):
             self.assertEqual((data / 'state').read_text(), 'latest write')
             self.assertEqual((archive / 'state').read_text(), 'old only')
             self.assertFalse(work.exists())
+
+
+class SqliteVersionSwitchTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.old = self.root / 'old'
+        self.new = self.root / 'new'
+        self.old.mkdir()
+        self.new.mkdir()
+        self.current = self.root / 'current'
+        self.current.symlink_to(self.old)
+        self.record = self.root / 'journal'
+        self.data = self.root / 'same-sqlite'
+        self.data.write_bytes(b'original data')
+        self.active = True
+        self.reject_start = False
+        self.interrupt = False
+        self.events = []
+        patches = patch.multiple(sqlite_release, CURRENT=self.current, RECORD=self.record,
+                                 read_current=self.current.resolve,
+                                 root_file=lambda filename, _limit: filename.read_bytes())
+        patches.start()
+        self.addCleanup(patches.stop)
+        self.ops = SimpleNamespace(service=self.service, stop=self.stop, atomic=self.atomic,
+                                   command=self.command, identities=lambda: ('olume', 'olume-bot'),
+                                   fsync_directory=lambda _: None, bot_health=lambda: self.events.append('health'))
+        self.sqlite = SimpleNamespace(DATA=self.data,
+                                      check_layout=lambda data, *_: self.assertEqual(data, self.data),
+                                      start=lambda _: self.start())
+
+    def service(self, unit):
+        self.assertEqual(unit, sqlite_release.BOT)
+        return {'User': 'olume-bot', 'DropInPaths': '',
+                'ActiveState': 'active' if self.active else 'inactive'}
+
+    def atomic(self, file, value, _mode):
+        file.write_bytes(value)
+
+    def stop(self, unit, user):
+        self.assertEqual((unit, user), (sqlite_release.BOT, 'olume-bot'))
+        self.events.append('stop')
+        self.active = False
+
+    def command(self, args, timeout):
+        self.assertEqual(args[:4], ['/usr/sbin/runuser', '-u', 'olume-bot', '--'])
+        self.assertEqual(args[-2:], ['check', str(self.data)])
+        self.assertEqual(timeout, 90)
+        self.assertFalse(self.active)
+        self.events.append(Path(args[-3]).parent.name)
+        return b'{ "status": "ok", "operation": "check" }'
+
+    def start(self):
+        selected = self.current.resolve()
+        self.events.append('start:' + selected.name)
+        if self.interrupt and selected == self.new:
+            raise KeyboardInterrupt()
+        if self.reject_start and selected == self.new:
+            self.data.write_bytes(b'new write before unhealthy')
+            raise ValueError('BOT_NOT_READY')
+        self.active = True
+
+    def apply(self):
+        sqlite_release.switch('apply', self.old, self.new, self.ops, self.sqlite)
+
+    def test_only_bot_stops_and_old_reads_new_data_after_explicit_rollback(self):
+        self.apply()
+        self.assertEqual(self.current.resolve(), self.new)
+        self.assertEqual(self.events, ['health', 'stop', 'old', 'new', 'start:new'])
+        self.data.write_bytes(b'new committed data')
+        sqlite_release.switch('rollback', self.new, self.old, self.ops, self.sqlite)
+        self.assertEqual(self.current.resolve(), self.old)
+        self.assertEqual(self.data.read_bytes(), b'new committed data')
+        self.assertEqual(json.loads(self.record.read_bytes()), {'action': 'rollback', 'phase': 'done'})
+
+    def test_candidate_readiness_failure_recovers_current_data_on_old_worker(self):
+        self.reject_start = True
+        with self.assertRaisesRegex(ValueError, 'BOT_NOT_READY'):
+            self.apply()
+        self.assertTrue(self.active)
+        self.assertEqual(self.current.resolve(), self.old)
+        self.assertEqual(self.data.read_bytes(), b'new write before unhealthy')
+        self.assertEqual(json.loads(self.record.read_bytes())['phase'], 'recovered')
+
+    def test_retries_same_operation_after_interruption_and_rejects_opposite(self):
+        self.interrupt = True
+        with self.assertRaises(KeyboardInterrupt):
+            self.apply()
+        self.assertFalse(self.active)
+        self.assertEqual(self.current.resolve(), self.new)
+        with self.assertRaisesRegex(ValueError, 'ANOTHER_SWITCH_PENDING'):
+            sqlite_release.switch('rollback', self.new, self.old, self.ops, self.sqlite)
+        self.interrupt = False
+        self.apply()
+        self.assertTrue(self.active)
+        self.assertEqual(json.loads(self.record.read_bytes())['phase'], 'done')
+
+    def test_inactive_source_is_not_started_without_a_pending_operation(self):
+        self.active = False
+        with self.assertRaisesRegex(ValueError, 'SOURCE_BOT_NOT_READY'):
+            self.apply()
+        self.assertEqual(self.events, [])
 
 
 class PrepareTest(unittest.TestCase):
@@ -103,6 +207,20 @@ class PrepareTest(unittest.TestCase):
         self.assertEqual(manifest['previousInstaller'], prepare.digest((self.root / 'stage' / 'install-bot-worker.py').read_bytes()))
         for name in ('bot-storage.mjs', 'apps/account-service/src/bot-storage-cli.mjs'):
             self.assertEqual(manifest['files']['worker/' + name], entries[name])
+        manifest_path.write_text(json.dumps(self.manifest('0.1.49', 'd', entries)))
+        switched = prepare.build_sqlite_release(self.package, self.root / 'sqlite', self.root / 'sqlite-release')
+        switch_manifest = json.loads((self.root / 'sqlite-release' / 'artifact.json').read_bytes())
+        self.assertEqual(switched['release'], '0.1.49-ddddddddd')
+        self.assertEqual(switch_manifest['previous'], '0.1.49-ccccccccc')
+        self.assertEqual(switch_manifest['previousManifest'],
+                         prepare.digest((self.root / 'sqlite' / 'artifact.json').read_bytes()))
+        self.assertEqual(set(switch_manifest['files']), set(manifest['files']))
+        manifest_path.write_text(json.dumps(self.manifest('0.1.49', 'e', entries)))
+        prepare.build_sqlite_release(self.package, self.root / 'sqlite-release', self.root / 'next-release')
+        next_manifest = json.loads((self.root / 'next-release' / 'artifact.json').read_bytes())
+        self.assertEqual(next_manifest['previous'], switched['release'])
+        self.assertEqual(next_manifest['previousType'], 'release')
+        self.assertEqual(next_manifest['sqliteBaseline'], switch_manifest['sqliteBaseline'])
         (self.package / 'bot-storage.mjs').write_bytes(b'changed')
         with self.assertRaisesRegex(ValueError, 'RELEASE_DIGEST_MISMATCH'):
             prepare.build_sqlite_transition(self.package, self.root / 'stage', self.root / 'rejected')
@@ -158,6 +276,7 @@ class TransferAndRecoveryTest(unittest.TestCase):
         self.embedded.chmod(0o700)
         self.isolated.parent.mkdir()
         self.embedded.joinpath('state.json').write_bytes(b'old')
+        self.embedded.joinpath('state.json').chmod(0o600)
         self.account = self.bot = SimpleNamespace(pw_uid=os.getuid(), pw_gid=os.getgid())
         for name, path in (('EMBEDDED', self.embedded), ('ISOLATED', self.isolated)):
             mock = patch.object(install, name, path)
@@ -305,6 +424,7 @@ class RolloutOrderTest(unittest.TestCase):
         plan = {}
         baseline = Path('/verified-account')
         with patch.object(install, 'installed_preflight', return_value=(baseline, Path('/candidate'))), \
+                patch.object(install, 'require_legacy_storage'), \
                 patch.object(install, 'identities', return_value=(SimpleNamespace(pw_uid=1), SimpleNamespace(pw_uid=2))), \
                 patch.object(install, 'edge', side_effect=lambda _s, name, _p: steps.append(name)), \
                 patch.object(install, 'stop', side_effect=lambda unit, _user: steps.append('stop:' + unit)), \
@@ -333,6 +453,7 @@ class RolloutOrderTest(unittest.TestCase):
         current = Path('/verified-stage')
         plan = {'files': {'nginx.bot.conf': install.digest(b'bot live')}}
         with patch.object(install, 'installed_preflight', return_value=(Path('/original'), candidate)), \
+                patch.object(install, 'require_legacy_storage'), \
                 patch.object(install, 'current_path', return_value=candidate), \
                 patch.object(install, 'regular', return_value=b'bot live'), \
                 patch.object(install, 'identities', return_value=(SimpleNamespace(pw_uid=1), SimpleNamespace(pw_uid=2))), \
