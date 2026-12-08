@@ -13,6 +13,8 @@
 - 已启用 SQLite 的独立 BOT 支持两版精确包之间的同库更新与回退。先核验两份 SQLite，再切换 BOT 发布指针。新进程无法就绪时用同一数据恢复前一版。 [发布演练](docs/bot-sqlite-release-2026-12-08.md)
 - 独立 BOT 已部署到深圳。登录和模型持续运行，12 轮公网拨测通过。 [生产发布](docs/bot-sqlite-release-2026-12-08.md#深圳生产发布)
 
+- 深圳固定冷备工具可核验首切和后续同库发布的精确文件，已用当前 BOT 版本通过只读验证。 [运行记录](docs/bot-split-cold-backup.md)
+
 ## 2026-12-07 · 深圳远控中继
 
 - TURN 更新到官方 4.19.2，使用原生排空切换并保留回退入口。公网 UDP、TCP 和 TLS 探测通过。 [线上验收](docs/cloud-component-versions-2026-12-07.md)
