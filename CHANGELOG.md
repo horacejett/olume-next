@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 桌面可在已授权的本机 Antigravity 插件中打开模型供应商设置，查看检测状态并发起 Google 个人账号登录。 [接线状态](docs/olume/iterations/upstream-v166-continuation-2026-12-08.md#合并后复验)
+
 - 插件桥接调用支持对象、JSON 字符串和空参数，保留原有参数校验。设备互联减少对同一待发回包的重复告警，保留实际重试及授权复核。
 - 已授权的本机插件可发布当前的引擎检测状态，安装变化后需重新检测。 [接线与验证](docs/olume/iterations/upstream-v166-continuation-2026-12-08.md#第二批接线)
 
