@@ -24,6 +24,11 @@ import { providerWeeklyQuotaSource } from '../new-chat/useProviderWeeklyQuota';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+
+import { requestPluginEnginesRefresh, usePluginEngines, usePluginEnginesSettled } from '@/hooks/usePluginEngines';
+
+import { PLUGIN_ENGINE_SETTINGS_PARAM } from '../../../shared/pluginEngines';
+import { LocalPluginEngineProvider } from './LocalPluginEngineProvider';
 import { useTranslation } from 'react-i18next';
 import {
   Check,
@@ -2466,6 +2471,11 @@ export function ProvidersSection() {
   const openaiReconnectRequired = codexAuth.state.kind === 'reconnect-required';
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedEngineKey, setSelectedEngineKey] = useState<string | null>(null);
+  const localPluginEngines = usePluginEngines();
+  const localPluginEnginesSettled = usePluginEnginesSettled();
+  const selectedEngine = localPluginEngines.find(engine => engine.key === selectedEngineKey);
+  useEffect(() => { requestPluginEnginesRefresh(); }, []);
   // 左栏里选中的另一台电脑上的供应商：「分享给我的」一条，或自己其他电脑上的一个(两者互斥)；
   // 选中本机供应商或登录引导时清空。
   const [selectedShareId, setSelectedShareId] = useState<string | null>(null);
@@ -2479,18 +2489,21 @@ export function ProvidersSection() {
   const selectedRemote = selectedRemoteKey
     ? ownRemoteProviders.find((entry) => entry.key === selectedRemoteKey) ?? null
     : null;
-  const otherDeviceSelected = selectedShare !== null || selectedRemote !== null;
+  const otherDeviceSelected = selectedShare !== null || selectedRemote !== null || selectedEngine !== undefined;
   // 用户或深链、向导完成、导入完成等「打开某个供应商」时，右栏回到那个供应商(即使它就是当前选中项)。
   const selectProvider = useCallback((providerId: string) => {
+    setSelectedEngineKey(null);
     setSelectedShareId(null);
     setSelectedRemoteKey(null);
     setSelectedId(providerId);
   }, []);
   const selectShare = useCallback((shareId: string) => {
+    setSelectedEngineKey(null);
     setSelectedRemoteKey(null);
     setSelectedShareId(shareId);
   }, []);
   const selectRemote = useCallback((key: string) => {
+    setSelectedEngineKey(null);
     setSelectedShareId(null);
     setSelectedRemoteKey(key);
   }, []);
@@ -2788,6 +2801,19 @@ export function ProvidersSection() {
    *   - wizard=1 → 打开向导目录第一步。
    */
   const [searchParams, setSearchParams] = useSearchParams();
+  const selectPluginEngine = useCallback((key: string) => {
+    setSelectedShareId(null);
+    setSelectedRemoteKey(null);
+    setSelectedEngineKey(key);
+  }, []);
+  useEffect(() => {
+    const key = searchParams.get(PLUGIN_ENGINE_SETTINGS_PARAM);
+    if (!key || !localPluginEnginesSettled) return;
+    if (localPluginEngines.some(engine => engine.key === key)) selectPluginEngine(key);
+    const next = new URLSearchParams(searchParams);
+    next.delete(PLUGIN_ENGINE_SETTINGS_PARAM);
+    setSearchParams(next, { replace: true });
+  }, [localPluginEngines, localPluginEnginesSettled, searchParams, selectPluginEngine, setSearchParams]);
   // 分享管理页深链(?shareProvider=<id>，来自审批通知)：一次性消费并从 URL 摘除。
   useEffect(() => {
     const target = searchParams.get(PROVIDER_SHARE_MANAGE_PARAM);
@@ -3229,6 +3255,18 @@ export function ProvidersSection() {
                 </div>
               )}
               {renderLocalProviderList(ordinaryLocalProviders)}
+              {localPluginEngines.map(engine => (
+                <button
+                  key={engine.key}
+                  type="button"
+                  aria-pressed={selectedEngine?.key === engine.key}
+                  onClick={() => selectPluginEngine(engine.key)}
+                  className="flex min-h-10 items-center gap-2 rounded-lg px-2 text-left text-13 hover:bg-[var(--bg-secondary)] aria-pressed:bg-[var(--bg-secondary)]"
+                >
+                  {engine.iconDataUrl && <img src={engine.iconDataUrl} alt="" className="size-5 rounded-md" />}
+                  <span className="truncate">{engine.name}</span>
+                </button>
+              ))}
               <span className="sr-only" aria-live="polite" aria-atomic="true">
                 {orderAnnouncement}
               </span>
@@ -3307,7 +3345,9 @@ export function ProvidersSection() {
             }
             className="flex min-h-0 min-w-0 flex-1 flex-col"
           >
-            {selectedShare ? (
+            {selectedEngine ? (
+              <LocalPluginEngineProvider key={`${dataOwnerId ?? ''}:${selectedEngine.key}`} engine={selectedEngine} />
+            ) : selectedShare ? (
               <ProviderShareReceivedDetail share={selectedShare} />
             ) : selectedRemote ? (
               <OwnRemoteProviderDetail

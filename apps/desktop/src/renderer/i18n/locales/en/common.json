@@ -1489,6 +1489,15 @@
     }
   },
   "settings": {
+    "pluginEngine": {
+      "detectCli": "Check Antigravity CLI in the plugin settings.",
+      "checking": "Checking Google account…",
+      "verifyAccount": "Complete verification in Google to use this account.",
+      "signedIn": "Signed in with Google",
+      "signedOut": "Sign in with your Google account.",
+      "googleSignIn": "Sign in with Google",
+      "loginFailed": "Could not sign in. Try again."
+    },
     "title": "Settings",
     "search": {
       "ariaLabel": "Search settings",

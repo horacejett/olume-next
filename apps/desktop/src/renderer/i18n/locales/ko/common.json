@@ -1460,6 +1460,15 @@
     }
   },
   "settings": {
+    "pluginEngine": {
+      "detectCli": "플러그인 설정에서 Antigravity CLI를 확인하세요.",
+      "checking": "Google 계정 확인 중…",
+      "verifyAccount": "Google에서 계정 인증을 완료하세요.",
+      "signedIn": "Google에 로그인됨",
+      "signedOut": "Google 계정에 로그인하세요.",
+      "googleSignIn": "Google로 로그인",
+      "loginFailed": "로그인에 실패했습니다. 다시 시도하세요."
+    },
     "title": "설정",
     "search": {
       "ariaLabel": "설정 검색",

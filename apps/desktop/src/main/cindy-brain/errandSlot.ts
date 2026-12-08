@@ -459,7 +459,7 @@ export class GhostErrandSlot {
     return 'background';
   }
 
-  private consumeUserGesture(ghostId: string): boolean {
+  consumeUserGesture(ghostId: string): boolean {
     const expiresAt = this.userGestures.get(ghostId);
     if (expiresAt === undefined) return false;
     this.userGestures.delete(ghostId);

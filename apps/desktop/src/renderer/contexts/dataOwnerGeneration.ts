@@ -13,6 +13,13 @@ let current: DataOwnerGeneration = {
   generation: 0,
 };
 
+const ownerGenerationListeners = new Set<() => void>();
+
+export function subscribeDataOwnerGeneration(listener: () => void): () => void {
+  ownerGenerationListeners.add(listener);
+  return () => { ownerGenerationListeners.delete(listener); };
+}
+
 /** Publish the renderer data owner synchronously, before React state updates settle. */
 export function setDataOwnerGeneration(dataOwnerId: string | null, generation?: number): void {
   const nextGeneration =
@@ -24,6 +31,7 @@ export function setDataOwnerGeneration(dataOwnerId: string | null, generation?: 
     dataOwnerId,
     generation: nextGeneration,
   };
+  for (const listener of ownerGenerationListeners) listener();
 }
 
 export function getDataOwnerGeneration(): DataOwnerGeneration {

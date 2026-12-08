@@ -98,7 +98,8 @@ export type DeepLinkPayload =
    * "打开 xdt-maker" 按钮 / 自动唤起)。main 进程内消化,不发给 renderer、
    * 不进 pending 缓存 (冷启动时 app 启动本身就会前台,缓存无意义)。
    */
-  | { type: 'focus' };
+  | { type: 'focus' }
+  | { type: 'plugin-engine-settings'; engineKey: string };
 
 /**
  * 解析 cindy:// / xdt-maker:// URL 为 typed payload(两种 scheme 都认,
@@ -401,6 +402,14 @@ export function focusMainWindow(platform: NodeJS.Platform = process.platform): b
  */
 export function openMainWindowVoiceSettings(tab: 'voice-input' | 'providers'): void {
   dispatchDeepLink({ type: 'settings', tab });
+}
+
+/** 只接受主进程从已授权的本机引擎注册表获取的引擎标识。 */
+export function openMainWindowPluginEngineSettings(engineKey: string): boolean {
+  const win = mainWindowRef;
+  if (!win || win.isDestroyed() || win.webContents.isLoading()) return false;
+  dispatchDeepLink({ type: 'plugin-engine-settings', engineKey });
+  return true;
 }
 
 /** 主进程内部入口(菜单栏余量面板)打开账单页的充值流程;URL 深链不开放这个 tab。 */

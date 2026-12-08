@@ -17,6 +17,9 @@ export function isPluginEngineModelDisabled(model: string, disabledModels?: read
 
 export const PLUGIN_ENGINES_INVOKE = {
   LIST: 'maker:list-plugin-engines',
+  LOCAL_ACCOUNT_STATUS: 'maker:plugin-engine:local-account-status',
+  LOCAL_ACCOUNT_LOGIN: 'maker:plugin-engine:local-account-login',
+  LOCAL_ACCOUNT_CANCEL: 'maker:plugin-engine:local-account-cancel',
   USAGE: 'maker:get-plugin-engine-usage',
   /** Ask engine plugins to republish their models (per-plugin cooldown in main). */
   REFRESH: 'maker:refresh-plugin-engines',
@@ -94,6 +97,13 @@ export type PluginEngineUsageTask = { sessionId: string } & (
   | { hosted?: false }
   | { hosted: true; hostedForDeviceId?: string }
 );
+
+export interface LocalPluginEngineAccountView {
+  state: 'signed-in' | 'signed-out';
+  name?: string;
+  email?: string;
+  verificationRequired?: true;
+}
 
 export interface PluginEngineView {
   reportsUsage?: true;

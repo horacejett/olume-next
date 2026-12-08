@@ -1,0 +1,101 @@
+import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { Button } from '@/components/ui/button';
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
+import { requestPluginEnginesRefresh } from '@/hooks/usePluginEngines';
+
+import type { LocalPluginEngineAccountView, PluginEngineView } from '../../../shared/pluginEngines';
+
+export function LocalPluginEngineProvider({ engine }: { engine: PluginEngineView }) {
+  const { t } = useTranslation();
+  const [account, setAccount] = useState<LocalPluginEngineAccountView | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const [loginFailed, setLoginFailed] = useState(false);
+  const available = engine.availability.state === 'available';
+  const browserLogin = engine.accounts?.methods.some(method => method.kind === 'browser' && method.id === 'oauth-personal');
+  const key = engine.key;
+
+  useEffect(() => {
+    if (!available || !browserLogin) return;
+    const owner = getDataOwnerGeneration();
+    let active = true;
+    setChecking(true);
+    void window.electronAPI?.maker?.getLocalPluginEngineAccount(key)
+      .then(value => {
+        if (active && isDataOwnerGenerationCurrent(owner)) setAccount(value);
+      })
+      .catch(() => {
+        if (active && isDataOwnerGenerationCurrent(owner)) setAccount(null);
+      })
+      .finally(() => {
+        if (active && isDataOwnerGenerationCurrent(owner)) setChecking(false);
+      });
+    return () => { active = false; };
+  }, [available, browserLogin, key]);
+
+  const signIn = async () => {
+    const api = window.electronAPI?.maker;
+    if (!api || signingIn) return;
+    const owner = getDataOwnerGeneration();
+    setLoginFailed(false);
+    setSigningIn(true);
+    try {
+      const result = await api.loginLocalPluginEngineAccount(key);
+      if (!isDataOwnerGenerationCurrent(owner)) return;
+      if (result.ok) {
+        const next = await api.getLocalPluginEngineAccount(key);
+        if (!isDataOwnerGenerationCurrent(owner)) return;
+        setAccount(next);
+        requestPluginEnginesRefresh(engine.ghostId);
+      } else if (result.error !== 'cancelled') {
+        setLoginFailed(true);
+      }
+    } catch {
+      if (isDataOwnerGenerationCurrent(owner)) setLoginFailed(true);
+    } finally {
+      if (isDataOwnerGenerationCurrent(owner)) setSigningIn(false);
+    }
+  };
+
+  return (
+    <section className="min-h-0 flex-1 overflow-y-auto p-5" data-testid="local-plugin-engine-provider">
+      <div className="flex items-center gap-3">
+        {engine.iconDataUrl && <img src={engine.iconDataUrl} alt="" className="size-9 rounded-lg" />}
+        <h2 className="text-16 font-semibold">{engine.name}</h2>
+      </div>
+      {engine.description && <p className="mt-2 text-13 text-[var(--text-secondary)]">{engine.description}</p>}
+      {!available ? (
+        <p className="mt-4 text-13 text-[var(--text-secondary)]">
+          {engine.availability.message || t('settings.pluginEngine.detectCli')}
+        </p>
+      ) : browserLogin ? (
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          {checking ? (
+            <p role="status" className="text-13">{t('settings.pluginEngine.checking')}</p>
+          ) : account?.state === 'signed-in' ? (
+            <p className="text-13">
+              {account.verificationRequired ? t('settings.pluginEngine.verifyAccount') : account.email || account.name || t('settings.pluginEngine.signedIn')}
+            </p>
+          ) : (
+            <p className="text-13">{t('settings.pluginEngine.signedOut')}</p>
+          )}
+          {signingIn ? (
+            <Button variant="secondary" onClick={() => void window.electronAPI?.maker?.cancelLocalPluginEngineAccount(key).catch(() => {})}>
+              {t('common.cancel')}
+            </Button>
+          ) : !checking && account?.state !== 'signed-in' ? (
+            <Button variant="secondary" onClick={() => void signIn()}>{t('settings.pluginEngine.googleSignIn')}</Button>
+          ) : null}
+          {loginFailed && <p role="alert" className="basis-full text-13">{t('settings.pluginEngine.loginFailed')}</p>}
+        </div>
+      ) : null}
+      {!!engine.models.length && (
+        <ul className="mt-5 space-y-2 border-t pt-4 text-13">
+          {engine.models.map(model => <li key={model.id}>{model.displayName}</li>)}
+        </ul>
+      )}
+    </section>
+  );
+}

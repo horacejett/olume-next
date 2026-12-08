@@ -1460,6 +1460,15 @@
     }
   },
   "settings": {
+    "pluginEngine": {
+      "detectCli": "在外掛設定中檢查 Antigravity CLI。",
+      "checking": "正在檢查 Google 帳戶…",
+      "verifyAccount": "請在 Google 完成帳戶驗證後使用。",
+      "signedIn": "已登入 Google",
+      "signedOut": "請登入 Google 帳戶。",
+      "googleSignIn": "使用 Google 登入",
+      "loginFailed": "登入失敗，請再試一次。"
+    },
     "title": "設定",
     "search": {
       "ariaLabel": "搜尋設定",

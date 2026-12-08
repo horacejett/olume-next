@@ -40,6 +40,7 @@ import { CredentialStoreBanner } from '@/components/layout/CredentialStoreBanner
 import { useDeviceLinkRemoteProjects } from '@/features/device-link/useDeviceLinkRemoteProjects';
 import { useAgentIslandRemoteSessionsSync } from '@/features/device-link/agentIslandRemoteSessions';
 import { pluginScheduleNavigationState } from '@/features/scheduler/lib/pluginScheduleCreateIntent';
+import { pluginEngineSettingsPath } from '../../../shared/pluginEngines';
 import { ScheduleSessionIndexOwner } from '@/features/scheduler/components/ScheduleSessionIndexOwner';
 import { AppBadgeAttentionSync } from '@/components/layout/AppBadgeAttentionSync';
 import { usePendingAlertAttention } from '@/hooks/usePendingAlertAttention';
@@ -707,6 +708,7 @@ export function MainLayout() {
         | { type: 'chat-invite'; token: string }
         | { type: 'chat-invite-malformed' }
         | { type: 'provider-share-join'; link: string }
+        | { type: 'plugin-engine-settings'; engineKey: string }
         | { type: 'settings'; tab: 'voice-input' | 'providers' | 'billing'; connect?: string; intent?: 'topup' },
     ) => {
       if (payload.type === 'chat-invite') {
@@ -749,6 +751,10 @@ export function MainLayout() {
       }
       if (payload.type === 'provider-import') {
         navigate(`/settings?tab=providers&import=${encodeURIComponent(payload.importId)}`);
+        return;
+      }
+      if (payload.type === 'plugin-engine-settings') {
+        navigate(pluginEngineSettingsPath(payload.engineKey));
         return;
       }
       if (payload.type === 'settings') {

@@ -281,6 +281,7 @@ import {
   sendToGhostLogic,
   setGhostAppContextProvider,
   setGhostConnectionsHandler,
+  setGhostEngineSettingsHandler,
   setGhostHarnessesHandler,
   setGhostKvStore,
   setGhostMediaModelsProvider,
@@ -293,8 +294,11 @@ import {
 import { CURRENT_CINDY_REGION } from '../../shared/brandRegion.js';
 import { createGhostKvStore, removeGhostKvBestEffort, type GhostKvStore } from './ghostKvStore.js';
 import { handleGhostHarnessesRequest, type GhostHarnessesEndpointStore } from './runtime/ghostHarnessesEndpoint.js';
+import { handleGhostEngineSettingsRequest } from './runtime/ghostEngineSettingsEndpoint.js';
+import { registerLocalPluginEngineIpc } from './localPluginEngineIpc.js';
 import {
   configurePluginHarnessRegistry,
+  getPluginHarnessRegistry,
   reconcilePluginHarnesses,
 } from './pluginHarnesses.js';
 import {
@@ -333,7 +337,7 @@ import { mapGhostOauthConnectError } from './ghostOauthSetupError.js';
 import { reclaimLoopbackPort } from './portReclaim.js';
 import { GhostConnectionManager } from './ghostConnections.js';
 import { getResolvedMainLocale, t } from '../i18n.js';
-import { getDeepLinkMainWindow } from '../deepLink.js';
+import { getDeepLinkMainWindow, openMainWindowPluginEngineSettings } from '../deepLink.js';
 import { reconcileGhostSkillLinks, removeGhostSkillLinksForRoots, ghostSkillPluginRoot } from './skillSlot.js';
 import {
   assertGhostSkillProjectionStableOwner,
@@ -8236,6 +8240,25 @@ export function registerGhostIpc(): void {
       onChanged: () => reconcilePluginHarnesses(),
     });
   });
+  setGhostEngineSettingsHandler(({ ghostId, method, readBodyText, isCurrent }) => {
+    const target = ghostInstallMutationTargetFor(ghostId);
+    const current = () => isCurrent() && ghostInstallMutationTargetFor(ghostId) === target;
+    const engineFor = (harnessId: string) => getPluginHarnessRegistry().list()
+      .find(harness => harness.ghostId === ghostId && harness.harnessId === harnessId);
+    return handleGhostEngineSettingsRequest({
+      method, readBodyText, isCurrent: current,
+      declared: () => {
+        const ghost = findGhostForInstanceId(ghostId);
+        return ghost ? approvedGhostHarnesses(ghost) : null;
+      },
+      registeredEngine: engineFor,
+      consumeUserGesture: () => getGhostErrandSlot().consumeUserGesture(ghostId),
+      open: (harnessId) => {
+        const engine = engineFor(harnessId);
+        return !!engine && current() && openMainWindowPluginEngineSettings(engine.key);
+      },
+    });
+  });
   configurePluginHarnessRegistry({
     listGhosts: availableGhosts,
     isAvailable: isGhostAvailableForActiveSession,
@@ -8252,7 +8275,26 @@ export function registerGhostIpc(): void {
       return getGhostNodeRuntimeBroker().spawnHarness(ghostId, harnessId);
     },
     requestRefresh: (ghostId) => sendToGhostLogic(ghostId, { type: 'harnesses-refresh-requested' }),
+    callAccount: async (ghostId, method, params, timing) => {
+      const owner = captureDataOwnerBroadcastScope();
+      const target = ghostInstallMutationTargetFor(ghostId);
+      if (!target || isAppSessionBoundaryPending()) return null;
+      const response = await getGhostNodeRuntimeBroker().handleRequest(ghostId, {
+        type: 'node-request', method, params, ...timing,
+      });
+      return response.ok && isDataOwnerBroadcastScopeCurrent(owner) &&
+        ghostInstallMutationTargetFor(ghostId) === target ? response.result : null;
+    },
     log,
+  });
+  registerLocalPluginEngineIpc({
+    register: (channel, handle) => ipcMain.handle(channel, handle),
+    assertTrustedSender: assertTrustedAppRendererEvent,
+    captureOwner: () => {
+      const owner = captureDataOwnerBroadcastScope();
+      return () => !isAppSessionBoundaryPending() && isDataOwnerBroadcastScopeCurrent(owner);
+    },
+    broadcast: sendGhostTrustedWindowPush,
   });
   // /secrets 只写通道(network user 与 node.secretBindings 凭证一律由意识
   // settingsHtml 收单入库——宿主凭证渲染 2026-07-13 整体退役):现查在装

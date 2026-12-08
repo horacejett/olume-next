@@ -305,6 +305,11 @@ type GhostSecretsProtocolHandler = (args: {
 }) => Promise<{ status: number; body?: string }>;
 
 let ghostHarnessesHandler: GhostSecretsProtocolHandler | null = null;
+let ghostEngineSettingsHandler: GhostSecretsProtocolHandler | null = null;
+
+export function setGhostEngineSettingsHandler(handler: GhostSecretsProtocolHandler): void {
+  ghostEngineSettingsHandler = handler;
+}
 
 /** 插件只能在自己的本机分区发布执行引擎状态。 */
 export function setGhostHarnessesHandler(handler: GhostSecretsProtocolHandler): void {
@@ -606,9 +611,10 @@ function registerGhostProtocol(
           },
         });
       }
-      if (url.pathname === '/harnesses') {
-        if (!ghostHarnessesHandler) return new Response(null, { status: 503 });
-        const out = await ghostHarnessesHandler({
+      if (url.pathname === '/harnesses' || url.pathname === '/harnesses/open-settings') {
+        const handler = url.pathname === '/harnesses' ? ghostHarnessesHandler : ghostEngineSettingsHandler;
+        if (!handler) return new Response(null, { status: 503 });
+        const out = await handler({
           ghostId: storagePart,
           method: request.method,
           pathname: url.pathname,
