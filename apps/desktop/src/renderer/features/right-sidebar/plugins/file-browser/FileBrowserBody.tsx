@@ -104,14 +104,16 @@ const BODY_MIN_RESERVE = 100;
 interface FileBrowserBodyProps {
   state: FileBrowserState;
   ctx: TabKindHostContext;
+  active?: boolean;
+  shellVisible?: boolean;
 }
 
-export function FileBrowserBody({ state, ctx }: FileBrowserBodyProps) {
+export function FileBrowserBody({ state, ctx, active, shellVisible }: FileBrowserBodyProps) {
   const { workdir } = ctx;
   if (!workdir) {
     return <NoWorkdirPlaceholder />;
   }
-  return <FileBrowserBodyWithWorkdir state={state} ctx={ctx} workdir={workdir} />;
+  return <FileBrowserBodyWithWorkdir state={state} ctx={ctx} workdir={workdir} active={active} shellVisible={shellVisible} />;
 }
 
 /**
@@ -123,6 +125,8 @@ function FileBrowserBodyWithWorkdir({
   state,
   ctx,
   workdir,
+  active,
+  shellVisible,
 }: FileBrowserBodyProps & { workdir: string }) {
   const { t } = useTranslation();
   // 会话归属三路:local / SSH(remoteHostId)/ device-link(deviceId)。
@@ -601,6 +605,7 @@ function FileBrowserBodyWithWorkdir({
           sessionId={externalFile ? undefined : ctx.sessionId}
           relPath={activeRelPath}
           content={activeContent}
+          visible={active !== false && shellVisible !== false}
           allowEdit={!externalFile}
           onSaved={externalFile ? undefined : fileContent.setLocal}
         />

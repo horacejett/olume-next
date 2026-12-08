@@ -13738,6 +13738,13 @@
         "revealFolder": "フォルダで表示"
       },
       "fileBody": {
+        "outline": {
+          "title": "アウトライン",
+          "ariaLabel": "ドキュメントのアウトライン",
+          "toggleAria": "ドキュメントのアウトラインを切り替え",
+          "showTooltip": "アウトラインを表示",
+          "hideTooltip": "アウトラインを隠す"
+        },
         "drawioLoading": "draw.io プレビューを読み込み中…",
         "pdfLoading": "PDF プレビューを読み込み中…",
         "selectFile": "ファイルを選択してプレビュー",

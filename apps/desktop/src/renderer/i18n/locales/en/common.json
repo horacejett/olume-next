@@ -13786,6 +13786,13 @@
         "revealFolder": "Show in folder"
       },
       "fileBody": {
+        "outline": {
+          "title": "Outline",
+          "ariaLabel": "Document outline",
+          "toggleAria": "Toggle document outline",
+          "showTooltip": "Show outline",
+          "hideTooltip": "Hide outline"
+        },
         "drawioLoading": "Loading draw.io preview…",
         "pdfLoading": "Loading PDF preview…",
         "selectFile": "Select a file to preview",

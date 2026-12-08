@@ -13738,6 +13738,13 @@
         "revealFolder": "显示所在文件夹"
       },
       "fileBody": {
+        "outline": {
+          "title": "大纲",
+          "ariaLabel": "文档大纲",
+          "toggleAria": "切换文档大纲",
+          "showTooltip": "显示大纲",
+          "hideTooltip": "收起大纲"
+        },
         "drawioLoading": "正在加载 draw.io 预览…",
         "pdfLoading": "正在加载 PDF 预览…",
         "selectFile": "选择一个文件进行预览",
