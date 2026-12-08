@@ -8,7 +8,7 @@
 
 **长期规则｜每轮开发都追平正式上游**。功能、修复、优化和专项开工即核对 Cindy 最新正式发布与当前整合基线。无冲突的源码、完整接线和测试原样引入。同类上游能力完整覆盖时，默认替换自研实现。有缺口时采用上游主体并用现有 OLUME 代码补齐。遇到影响自有功能、数据兼容或既定原则的实质冲突，只暂停冲突部分，说明影响后交维护者决定。 [长期规则](../../AGENTS.md) · [上游升级验收](iterations/release-readiness.md#7-u01-可重复上游升级流程)
 
-**2026-12-08 并行发布**。桌面 0.0.62 国内 Apple 芯片 DMG 已签名、公证、装订并通过隔离启动。H5 0.1.31 已于北京时间 11:40:30 上线，可取消指定待发消息。深圳独立 BOT 群话题已于 11:55:33 上线，登录与模型持续运行，同 SQLite 回退已在隔离环境演练。Antigravity 已补安装授权、主进程 STDIO 链和本地会话恢复接口，官方插件直连实际 Google CLI 握手通过。正式入口、持久化和真实 Google 登录继续推进。 [发布记录、证据和接续](iterations/parallel-release-2026-12-08.md)
+**2026-12-08 并行发布**。桌面 0.0.62 国内 Apple 芯片 DMG 已签名、公证、装订并通过隔离启动。H5 0.1.31 已于北京时间 11:40:30 上线，可取消指定待发消息。深圳独立 BOT 群话题已于 11:55:33 上线，登录与模型持续运行，同 SQLite 回退已在隔离环境演练。Antigravity 已补安装授权、主进程 STDIO 链和本地会话恢复接口，官方插件直连实际 Google CLI 握手通过。现有任务 SQLite 已验证关闭并重开数据库后使用同一原生会话 ID 恢复。正式任务入口、Google 登录和真实续聊继续推进。 [发布记录、证据和接续](iterations/parallel-release-2026-12-08.md)
 
 **2026-12-07 首轮正式版对照**。正式上游已到 v0.1.166 `2a2451a9c597`。优先复用桌面和 H5 的重连、握手、弱网补发及 H5 会话队列。钉钉原生 Markdown、Antigravity 完整宿主与云 BOT 话题索引可并行开工。23:28 深圳只读检查确认账户与独立 BOT 已运行 0.1.49，模型仍为 0.1.46。 [源码证据、验收与待办](../upstream-parity/initial-gap-audit-2026-12-07.md)
 
@@ -299,6 +299,8 @@ git -C /Users/horacejett/Documents/OLume-cloud diff --check
 证据：[技能目录](iterations/skill-namespace-parity.md)、[技能恢复](iterations/skillhub-publish-recovery.md)、[群分工/取消](iterations/group-division.md)、[插件投稿](iterations/plugin-contributions.md)、云分支 [语音31](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/speech-transport-integration-2026-11-03.md)、[OAuth配置](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/oauth-broker-configuration-2026-11-03.md)。
 
 ## 8. 专项接续与下一步
+
+2026-12-08 并行发布后的优先动作见 [当前接续与验证](iterations/parallel-release-2026-12-08.md)。Antigravity 接通正式任务、模型选择与 Google 账号后再走真实续聊；同时记录真实 BOT 群话题与实体 iPhone 验收。深圳统一冷备工具已识别当前同库版本，完整冷备另排停写窗口。
 
 下表是最后核验的停靠点，不代表它们现在仍在运行。若原聊天不可用，新Agent可凭固定Git提交及报告接手，不要求用户重新讲背景。
 

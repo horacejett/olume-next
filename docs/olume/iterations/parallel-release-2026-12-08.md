@@ -24,4 +24,6 @@
 
 通过 Git 固定源码校验官方 0.7.2 插件 ACP 入口的 13 个文件。按 Google 发布 manifest 核验 macOS arm64 `agy` 1.5.26 归档 SHA-512 和 Google Developer ID 签名。在临时目录以 OLUME STDIO 传输和 JSON-RPC 实际连接插件及 CLI，握手得到 ACP 1 和历史加载能力，退出后 CLI 进程已释放。未登录时真实 `session/new` 返回 `-32000` 要求登录。此验证只启动本地程序和握手，不进行 Google 授权、推理或真实续聊。 [官方插件源码](https://github.com/makecindy/cindy-official-plugins/tree/e76f58226bba0788130650f0e7ce9ba4a6ab25e8/cindy-antigravity-acp) · [Google ACP 文档](https://antigravity.google/docs/ide/extensions/acp/)
 
-当前桌面仍需接通正式任务、模型选择、Google 账号和会话持久化。固定上游模块优先引入，完整工作区权限、跨设备和自动续跑单独以真实入口验收。相关代码未包含在 0.0.62 中。
+桌面任务库沿用原有 provider、SDK 会话 ID 和工作目录，加一列记录批准身份。0130 迁移采用同一份原生 SQLite 验证关闭重开后带同一 SDK ID 请求 `session/load`、旧 Codex 任务不变、换号和并发删除失败关闭。整合分支使用 Node 22 通过桌面类型检查、Drizzle 结构检查与六组共 156 项回归。产品入口仍未创建 ACP 任务行。旧 0.0.62 对新列可继续读取原有任务，但对实际 ACP 行的引擎判定仍缺兼容，正式开放前须验收升级和回退。
+
+下一批复用上游完整任务执行，接通模型选择、Google 账号和插件注册，再做登录、首轮问答和重启原任务续聊。工作区权限、跨设备和中断自动续跑各自验收。相关代码为开发分支成果，0.0.62 安装包只覆盖本轮 BOT 群话题。

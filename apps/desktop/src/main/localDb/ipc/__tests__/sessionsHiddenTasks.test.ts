@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('electron', () => ({
+  app: { getPath: vi.fn(() => '/tmp/olume-hidden-task-fixture') },
   ipcMain: {
     handle: vi.fn((channel: string, handler: (...args: unknown[]) => unknown) => {
       h.handlers.set(channel, handler);
@@ -72,6 +73,7 @@ function createDb(): void {
       permission_mode TEXT NOT NULL DEFAULT 'ask',
       status TEXT NOT NULL DEFAULT 'active',
       sdk_session_id TEXT,
+      plugin_engine_approval_key TEXT,
       total_token_usage INTEGER NOT NULL DEFAULT 0,
       total_cost_usd REAL NOT NULL DEFAULT 0,
       total_cost_amount REAL NOT NULL DEFAULT 0,
