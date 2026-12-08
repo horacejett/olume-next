@@ -514,7 +514,7 @@ export class Maker {
    */
   private readonly inFlightSessionCreations = new Map<
     string,
-    { promise: Promise<EngineSession>; signal?: AbortSignal }
+    { agentKind: EngineKind; promise: Promise<EngineSession>; signal?: AbortSignal }
   >();
   /** All create paths, including anonymous ids, that may still publish or quarantine a handle. */
   private readonly pendingSessionCreations = new Set<Promise<EngineSession>>();
@@ -749,16 +749,15 @@ export class Maker {
 
     const inFlight = this.inFlightSessionCreations.get(opts.id);
     if (inFlight) {
+      if (inFlight.agentKind !== 'acp' && opts.agentKind !== 'acp') return inFlight.promise;
+      if (inFlight.agentKind !== opts.agentKind) throw new Error('The opening plugin engine task identity changed');
       const active = await inFlight.promise;
       opts[DESKTOP_PLUGIN_ENGINE_TASK_SCOPE]?.();
-      if ((active.agentKind === 'acp' || opts.agentKind === 'acp') &&
-        (active.agentKind !== opts.agentKind || active.providerId !== opts.providerId)) {
-        throw new Error('The opening plugin engine task identity changed');
-      }
+      if (active.providerId !== opts.providerId) throw new Error('The opening plugin engine task identity changed');
       return active;
     }
 
-    const creation = { promise: this.createSessionOnce(opts, signal), signal };
+    const creation = { agentKind: opts.agentKind, promise: this.createSessionOnce(opts, signal), signal };
     this.inFlightSessionCreations.set(opts.id, creation);
     try {
       return await creation.promise;
@@ -777,13 +776,13 @@ export class Maker {
     if ((opts.agentKind === 'acp') !== providedAcpRoute) {
       throw new Error('Plugin engine provider must use the ACP task route');
     }
-    if (opts.id) {
+    if (opts.id && opts.agentKind === 'acp') {
       const owner = await this.storage.get(opts.id);
       signal?.throwIfAborted();
-      if (owner && (owner.agentKind === 'acp' || opts.agentKind === 'acp')
-        && (owner.agentKind !== opts.agentKind || owner.providerId !== opts.providerId
-          || owner.sdkSessionId !== opts.resumeSessionId || owner.workDir !== opts.workingDir
-          || owner.approvedPluginEnginePackage !== opts.approvedPluginEnginePackage)) {
+      opts[DESKTOP_PLUGIN_ENGINE_TASK_SCOPE]?.();
+      if (owner && (owner.agentKind !== opts.agentKind || owner.providerId !== opts.providerId
+        || owner.sdkSessionId !== opts.resumeSessionId || owner.workDir !== opts.workingDir
+        || owner.approvedPluginEnginePackage !== opts.approvedPluginEnginePackage)) {
         throw new Error('The stored plugin engine task identity changed');
       }
     }
@@ -995,7 +994,7 @@ export class Maker {
       if (!cleanupFailed) codexThreadClaim?.release();
       // Keep already-assigned native history. This unpublished handle must not
       // run ordinary Session.onClose or release durable task/worktree ownership.
-      const error = signal?.reason ?? new Error('EngineSession startup cancelled');
+      const error = signal?.reason ?? new Error('Session startup cancelled');
       await notifyStartFailed('agent-start', error, cleanupFailed);
       throw error;
     };
