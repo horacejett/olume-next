@@ -224,6 +224,132 @@ async function errorCode(response: Response, status: number, code: string) {
 }
 
 describe("个人社区投稿 HTTP 行为", () => {
+  it.skipIf(process.platform === "win32")(
+    "公开分类由运营按已批准版本设置，联合校验两种目录响应及历史兼容版本",
+    async () => {
+      const { receipt } = await submit({ marketCategory: "development" });
+      const socketPath = await service.startReviewControl();
+      const listing = {
+        action: "listing",
+        pluginId: receipt.pluginId,
+        releaseId: receipt.releaseId,
+        marketCategory: "creative",
+        actor: "reviewer",
+        reason: null,
+      } as const;
+      const detailPath = `/api/plugins/${receipt.pluginId}`;
+      await expect(sendReviewCommand(socketPath, listing)).rejects.toThrow(
+        "RELEASE_UNAVAILABLE",
+      );
+      expect((await market()).plugins).toHaveLength(0);
+      expect((await request(detailPath)).status).toBe(404);
+
+      approve(receipt);
+      expect((await market()).plugins).toHaveLength(0);
+      list(receipt);
+      expect((await market()).plugins[0]).not.toHaveProperty("marketCategory");
+      await sendReviewCommand(socketPath, listing);
+      expect((await market()).plugins[0].marketCategory).toBe("creative");
+
+      const next = await submit(
+        {
+          version: "2.0.0",
+          minCindyVersion: "0.1.166",
+          releaseNotes: "合成发行说明",
+        },
+        receipt.pluginId,
+      );
+      expect((await market()).plugins[0].marketCategory).toBe("creative");
+      approve(next.receipt);
+      await sendReviewCommand(socketPath, {
+        ...listing,
+        releaseId: next.receipt.releaseId,
+        marketCategory: "knowledge",
+      });
+      const modern = await request(detailPath, "GET", undefined, "bob", {
+        "x-olume-version": "0.1.166",
+      });
+      expect(modern.status).toBe(200);
+      const expected = { developmentObjectOrigin: origin };
+      const modernDetail = parseGetPluginResponse(await modern.json(), expected);
+      expect(modernDetail.plugin.marketCategory).toBe("knowledge");
+      expect(modernDetail.plugin.currentRelease.id).toBe(next.receipt.releaseId);
+      const modernMarket = await request("/api/plugins", "GET", undefined, "bob", {
+        "x-olume-version": "0.1.166",
+      });
+      expect(modernMarket.status).toBe(200);
+      expect(
+        parseListPluginsResponse(await modernMarket.json(), expected).plugins[0]
+          .marketCategory,
+      ).toBe("knowledge");
+      const legacy = await fetch(origin + detailPath, {
+        headers: { Authorization: "Bearer bob", "x-cindy-version": "0.1.121" },
+      });
+      expect(legacy.status).toBe(200);
+      const legacyDetail = parseGetPluginResponse(await legacy.json(), expected);
+      expect(legacyDetail.plugin.marketCategory).toBe("creative");
+      expect(legacyDetail.plugin.currentRelease.id).toBe(receipt.releaseId);
+      expect((await market()).plugins[0].marketCategory).toBe("creative");
+
+      await service.close();
+      service = createPluginMarket(options);
+      expect((await market()).plugins[0].marketCategory).toBe("creative");
+      service.setListing({ ...listing, releaseId: null, marketCategory: undefined });
+      expect((await market()).plugins).toHaveLength(0);
+      expect((await request(detailPath)).status).toBe(404);
+      list(receipt);
+      expect((await market()).plugins[0].marketCategory).toBe("creative");
+      service.revoke({
+        pluginId: receipt.pluginId,
+        releaseId: receipt.releaseId,
+        expectedRelease: receipt.releaseRevision,
+        actor: "reviewer",
+        reason: "合成撤回",
+      });
+      expect((await market()).plugins).toHaveLength(0);
+      expect((await request(detailPath)).status).toBe(404);
+    },
+  );
+
+  it.skipIf(!process.env.OLUME_TEST_PRE_CATEGORY_BUNDLE)(
+    "旧发布包可读取分类后的原库并继续写入，升级后分类和新写入均保留",
+    async () => {
+      const { receipt } = await submit();
+      approve(receipt);
+      service.setListing({
+        pluginId: receipt.pluginId,
+        releaseId: receipt.releaseId,
+        actor: "reviewer",
+        reason: null,
+        marketCategory: "creative",
+      });
+      const {
+        createPluginMarket: createOldMarket,
+        parseListPluginsResponse: parseOldMarket,
+      } = await import(process.env.OLUME_TEST_PRE_CATEGORY_BUNDLE!);
+      const modern = await request("/api/plugins");
+      const readOld = parseOldMarket(await modern.json(), {
+        developmentObjectOrigin: origin,
+      });
+      expect(readOld.plugins[0]).toMatchObject({ id: receipt.pluginId });
+      expect(readOld.plugins[0]).not.toHaveProperty("marketCategory");
+      await service.close();
+      service = createOldMarket(options);
+      expect((await market()).plugins[0]).not.toHaveProperty("marketCategory");
+      const oldWrite = await submit({ id: "rollback-plugin" });
+      approve(oldWrite.receipt);
+      list(oldWrite.receipt);
+      await service.close();
+      service = createPluginMarket(options);
+      const items = (await market()).plugins;
+      expect(items).toHaveLength(2);
+      expect(items.find((item) => item.id === receipt.pluginId)?.marketCategory)
+        .toBe("creative");
+      expect(items.find((item) => item.id === oldWrite.receipt.pluginId))
+        .not.toHaveProperty("marketCategory");
+    },
+  );
+
   it("上传最终异步身份复核期间到期时不发布对象", async () => {
     const bytes = await packageBytes();
     const { prepared } = await prepare(bytes);
@@ -445,7 +571,13 @@ describe("个人社区投稿 HTTP 行为", () => {
   it("空目录恢复不能推断快照之后的撤回；旧票据失效，但新会话仍可读取快照中上架包", async () => {
     const { receipt, bytes } = await submit();
     approve(receipt);
-    list(receipt);
+    service.setListing({
+      pluginId: receipt.pluginId,
+      releaseId: receipt.releaseId,
+      marketCategory: "productivity",
+      actor: "reviewer",
+      reason: null,
+    });
     const snapshot = readFileSync(path.join(directory, "state.json"));
     const oldTicket = (await (
       await request(
@@ -475,6 +607,7 @@ describe("个人社区投稿 HTTP 行为", () => {
         path.join(restored, "objects", `${receipt.operationId}.olume`),
         bytes,
       );
+      expect((await market()).plugins[0].marketCategory).toBe("productivity");
       await errorCode(await fetch(oldTicket.url), 403, "DOWNLOAD_EXPIRED");
       const newTicket = (await (
         await request(

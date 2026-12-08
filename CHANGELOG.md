@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 插件市场目录和详情同步已审核发布版本的用途分类。支持在原上架命令中指定分类，旧客户端仍可浏览。 [合同与验收](docs/upstream-parity/plugin-market-category-v166.md)
 - 托管语音在正常结束时向供应商发送 WebSocket 关闭握手。供应商一秒内未确认时终止连接，鉴权失败与传输故障仍立即切断供应商。 [对标与验证](docs/upstream-parity/speech-close-v166.md)
 - 独立模型服务支持固定的备用回环槽位和 Nginx 平滑切流。保留旧进程直至旧连接完成，支持在原端点回退。 [切流和回退](docs/model-worker-slot-handoff.md)
 - 独立 BOT 使用 SQLite 时，可在同一次停写中采集账户、BOT 数据及媒体，并在服务恢复后加密核验。工具部署与应用发布分开。 [统一冷备](docs/bot-split-cold-backup.md)

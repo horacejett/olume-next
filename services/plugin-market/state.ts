@@ -7,6 +7,7 @@ import {
 import { requireMarket } from "./errors.ts";
 import { canonical } from "./store.ts";
 import type { CloudPrincipal } from "../cloud-contract.ts";
+import { marketCategory, marketCategoryAction } from "./marketCategory.ts";
 
 const identity = z.string().min(1).max(256);
 const uuid = z.string().uuid();
@@ -264,6 +265,19 @@ export function validateState(
             row.reviewStatus === "approved" &&
             row.listedAt !== null,
         ),
+      500,
+      "INVALID_MARKET_STORE",
+    );
+  }
+  const releasesById = new Map(state.releases.map((row) => [row.id, row]));
+  for (const entry of state.audit) {
+    if (entry.action !== marketCategoryAction) continue;
+    const release = entry.releaseId ? releasesById.get(entry.releaseId) : undefined;
+    requireMarket(
+      release?.pluginId === entry.pluginId &&
+        release.reviewStatus === "approved" &&
+        release.listedAt !== null &&
+        marketCategory.safeParse(entry.reason).success,
       500,
       "INVALID_MARKET_STORE",
     );

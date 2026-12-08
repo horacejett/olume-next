@@ -39,6 +39,8 @@ TIMEOUT = 10
 RELEASE_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}', re.ASCII)
 PLUGIN_ID = re.compile(r'c[a-z0-9]{24}', re.ASCII)
 SHA256 = re.compile(r'[0-9a-f]{64}', re.ASCII)
+MARKET_CATEGORIES = ('productivity', 'communication', 'creative', 'knowledge',
+                     'development', 'assistant', 'lifestyle', 'other')
 
 
 class MarketAdminError(Exception):
@@ -144,6 +146,9 @@ def parse_input(command: str, raw: bytes) -> dict[str, object]:
         fields.add('reason')
     if command in ('grant-submit', 'revoke-submit'):
         fields.add('accountId')
+    if command == 'list' and 'marketCategory' in value:
+        fields.add('marketCategory')
+        require(value['marketCategory'] in MARKET_CATEGORIES, 'INVALID_MARKET_CATEGORY')
     require(value.keys() == fields and valid_plugin(value['pluginId']), 'INVALID_MARKET_INPUT')
     if 'releaseId' in fields:
         require(valid_uuid(value['releaseId']), 'INVALID_MARKET_INPUT')

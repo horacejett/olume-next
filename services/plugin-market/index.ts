@@ -18,6 +18,7 @@ import {
 } from "./views.ts";
 import { supportsCindyVersion } from "./upstream/protocol/src/manifest.js";
 import type { Release, RequestIdentity } from "./state.ts";
+import { listedMarketCategory } from "./marketCategory.ts";
 export type { PluginMarketOptions } from "./model.ts";
 
 async function jsonBody(request: IncomingMessage): Promise<unknown> {
@@ -150,9 +151,9 @@ export function createPluginMarket(options: PluginMarketOptions) {
     identity: RequestIdentity,
     detail: boolean,
   ) {
-    const plugin = model.store
-      .read()
-      .plugins.find((row) => row.id === release.pluginId)!;
+    const state = model.store.read();
+    const plugin = state.plugins.find((row) => row.id === release.pluginId)!;
+    const marketCategory = listedMarketCategory(state, release.id);
     return {
       id: plugin.id,
       ghostId: plugin.ghostId,
@@ -162,6 +163,7 @@ export function createPluginMarket(options: PluginMarketOptions) {
       displayAuthor: null,
       publisherKind: "personal",
       scope: "public",
+      ...(marketCategory && { marketCategory }),
       namespace: null,
       organizationId: null,
       defaultInstall: false,

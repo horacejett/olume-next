@@ -5,6 +5,7 @@ import { canonical, type openStore } from "./store.ts";
 import { requireMarket } from "./errors.ts";
 import type { MarketState, Plugin, Release } from "./state.ts";
 import { submissionView } from "./views.ts";
+import { marketCategory, marketCategoryAction } from "./marketCategory.ts";
 
 /** 审核与运营动作共用原子存储；HTTP 投稿流程只调用事件记录，不提升请求方权限。 */
 export function createReviewActions(
@@ -92,6 +93,7 @@ export function createReviewActions(
   function setListing(input: {
     pluginId: string;
     releaseId: string | null;
+    marketCategory?: z.infer<typeof marketCategory>;
     actor: string;
     reason: string | null;
   }) {
@@ -100,6 +102,8 @@ export function createReviewActions(
         input.actor.length <= 256 &&
         (input.reason === null || input.reason.length <= 10000),
     );
+    const category = marketCategory.optional().parse(input.marketCategory);
+    requireMarket(category === undefined || input.releaseId !== null);
     store.transaction((state) => {
       const plugin = state.plugins.find((row) => row.id === input.pluginId);
       requireMarket(
@@ -129,6 +133,17 @@ export function createReviewActions(
           input.reason,
           input.actor,
         );
+        if (category !== undefined) {
+          state.audit.push({
+            id: randomUUID(),
+            at: stamp(),
+            actor: input.actor,
+            action: marketCategoryAction,
+            pluginId: plugin.id,
+            releaseId: release.id,
+            reason: category,
+          });
+        }
       } else {
         plugin.status = "disabled";
         event(state, plugin, null, "disabled", input.reason, input.actor);

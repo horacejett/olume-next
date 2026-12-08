@@ -4,6 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import { releaseRevision } from "./upstream/pluginContributionContract.js";
 import { MarketError, requireMarket } from "./errors.ts";
+import { marketCategory } from "./marketCategory.ts";
 
 const id = z.string().min(1).max(256);
 const actor = z.string().trim().min(1).max(200);
@@ -35,6 +36,7 @@ const command = z.discriminatedUnion("action", [
       action: z.literal("listing"),
       pluginId: id,
       releaseId: id.nullable(),
+      marketCategory: marketCategory.optional(),
       reason,
       actor,
     })

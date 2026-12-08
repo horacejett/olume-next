@@ -68,6 +68,18 @@ class ProtocolTests(unittest.TestCase):
             with self.assertRaises(admin.MarketAdminError): admin.parse_input('pending', raw)
         with self.assertRaises(admin.MarketAdminError): admin.parse_input('restore', b'{}')
 
+    def test_only_listing_accepts_the_public_category_vocabulary(self):
+        for category in admin.MARKET_CATEGORIES:
+            value = {**payload('list'), 'marketCategory': category}
+            request = admin.parse_input('list', json.dumps(value).encode())
+            self.assertEqual(request['marketCategory'], category)
+        for category in ('all', 'CREATIVE', 'unknown', None, []):
+            with self.assertRaisesRegex(admin.MarketAdminError, 'INVALID_MARKET_CATEGORY'):
+                admin.parse_input('list', json.dumps({**payload('list'), 'marketCategory': category}).encode())
+        for command in ('pending', 'inspect', 'approve', 'unlist'):
+            with self.assertRaisesRegex(admin.MarketAdminError, 'INVALID_MARKET_INPUT'):
+                admin.parse_input(command, json.dumps({**payload(command), 'marketCategory': 'creative'}).encode())
+
     def test_exact_revision_and_valid_utc_timestamp_required(self):
         for change in ({'releaseId': ACCOUNT}, {'sha256': 'x' * 64}, {'displayUpdatedAt': '2026-02-31T00:00:00.000Z'}, {'extra': 'x'}):
             value = {**payload('approve'), 'expectedRelease': {**REVISION, **change}}
@@ -292,13 +304,17 @@ class ProcessTests(unittest.TestCase):
             self.assertTrue(select.select([server.stdout], [], [], 5)[0]); self.assertTrue(json.loads(server.stdout.readline())['ready'])
             with patch.multiple(admin, NODE=Path(NODE), CLI=Path(CLI), DATA=directory), patch.object(admin, 'preflight', return_value=self.root / 'release'):
                 for command in admin.COMMANDS:
-                    with pipe_input(payload(command)) as stream: result = admin.run([command], stream)
+                    value = payload(command)
+                    if command == 'list': value['marketCategory'] = 'creative'
+                    with pipe_input(value) as stream: result = admin.run([command], stream)
                     if command in admin.WRITE_COMMANDS: self.assertEqual(result['status'], 'ok')
                 commands = [json.loads(line) for line in (directory / 'commands.jsonl').read_text().splitlines()]
                 self.assertEqual(len(commands), 9)
                 for value in commands[2:]: self.assertEqual(value['actor'], f'local-uid-{os.getuid()}:olume-admin')
                 self.assertEqual(commands[-1]['allowed'], False)
                 self.assertEqual(commands[-1]['ownerId'], ACCOUNT)
+                listing = next(item for item in commands if item.get('action') == 'listing' and item['releaseId'] == RELEASE)
+                self.assertEqual(listing['marketCategory'], 'creative')
         finally:
             admin.stop_child(server); server.stdout.close()
 
