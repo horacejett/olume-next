@@ -10695,6 +10695,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         .where(eq(sessions.id, sessionId))
         .limit(1);
       if (!row) return;
+      if (row.agentKind === 'acp') throw new Error('该插件引擎尚未接入此任务入口。');
       // Agent 换电脑也在发送事务内落地：快照里的旧位置不能把 Agent 拉回原来那台。
       // 缺省(undefined)交给 bootstrapSession 按任务记录读取，与恢复路径同一口径。
       if (!co.remoteHostId && !row.remoteHostId) {

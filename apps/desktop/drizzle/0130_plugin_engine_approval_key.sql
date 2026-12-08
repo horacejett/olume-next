@@ -1,0 +1,1 @@
+ALTER TABLE `sessions` ADD `plugin_engine_approval_key` text;

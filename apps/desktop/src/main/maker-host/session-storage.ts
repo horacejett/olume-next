@@ -102,7 +102,7 @@ export class DesktopSessionStorage implements SessionStorage {
 
   async get(id: string): Promise<SessionMeta | null> {
     const db = getDbClient().drizzle;
-    const rows = await db.select().from(sessions).where(eq(sessions.id, id)).limit(1);
+    const rows = await db.select().from(sessions).where(and(eq(sessions.id, id), ne(sessions.agentKind, 'acp'))).limit(1);
     return rows[0] ? rowToMeta(rows[0]) : null;
   }
 
@@ -123,7 +123,7 @@ export class DesktopSessionStorage implements SessionStorage {
     const rows = await db
       .select()
       .from(sessions)
-      .where(inArray(sessions.source, DESKTOP_VISIBLE_SESSION_SOURCES));
+      .where(and(inArray(sessions.source, DESKTOP_VISIBLE_SESSION_SOURCES), ne(sessions.agentKind, 'acp')));
     return rows.map(rowToMeta);
   }
 
@@ -135,7 +135,7 @@ export class DesktopSessionStorage implements SessionStorage {
     if (patch.sdkSessionId !== undefined) updateFields.sdkSessionId = patch.sdkSessionId;
     // DB 的 status 列 ('active'|'archived'|'deleted') 是产品归档语义, 走 IPC local-db:sessions:update,
     // 不在这里写 —— maker-core 接口已经移除了 status 字段。
-    await db.update(sessions).set(updateFields).where(eq(sessions.id, id));
+    await db.update(sessions).set(updateFields).where(and(eq(sessions.id, id), ne(sessions.agentKind, 'acp')));
     const updated = await this.get(id);
     if (!updated) throw new Error(`Session ${id} not found after update`);
     return updated;
@@ -149,7 +149,7 @@ export class DesktopSessionStorage implements SessionStorage {
     const result = await db
       .update(sessions)
       .set({ sdkSessionId: null, updatedAt: Date.now() })
-      .where(and(eq(sessions.id, id), eq(sessions.sdkSessionId, expectedSdkSessionId)))
+      .where(and(eq(sessions.id, id), ne(sessions.agentKind, 'acp'), eq(sessions.sdkSessionId, expectedSdkSessionId)))
       .run();
     return result.changes > 0;
   }

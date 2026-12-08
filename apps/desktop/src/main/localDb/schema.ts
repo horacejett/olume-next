@@ -135,6 +135,8 @@ export const sessions = sqliteTable(
       .notNull()
       .default('active'),
     sdkSessionId: text('sdk_session_id'),
+    /** Exact approved plugin identity of an ACP native session, set alongside its SDK session ID. */
+    pluginEngineApprovalKey: text('plugin_engine_approval_key'),
     totalTokenUsage: integer('total_token_usage').notNull().default(0),
     totalCostUsd: real('total_cost_usd').notNull().default(0),
     /** 新版区域金额；legacy total_cost_usd 仍保留为历史 USD 事实。 */

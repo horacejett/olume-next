@@ -489,8 +489,9 @@ import {
   type LegacyLibraryReattachDeps,
 } from './libraryLegacyReattach.js';
 import { migrateGhostLibrary } from './libraryMigrate.js';
-import { openLocalPluginEngineSession, type PluginEngineSessionBinding } from '../maker-host/localPluginEngineSession.js';
+import { openLocalPluginEngineSession } from '../maker-host/localPluginEngineSession.js';
 import { createMakerLogger } from '../maker-host/logger-adapter.js';
+import { openStoredPluginEngineTaskSession } from '../localDb/pluginEngineTaskSession.js';
 import { setGhostLibraryFileResolver } from './runtime/electronSandboxAdapter.js';
 import {
   createBetterSqliteDatabase,
@@ -2252,19 +2253,20 @@ function resetNodeRuntimeBrokerForAccountBoundary(): void {
   if (nodeRuntimeBrokerSingleton === broker) nodeRuntimeBrokerSingleton = null;
 }
 
-/** Internal local-task entry. Resume records must come from the current user's task store. */
-export function startLocalPluginEngineSession(selection: {
-  providerId: string;
-  cwd: string;
-  resume?: PluginEngineSessionBinding;
-  signal?: AbortSignal;
-}) {
+/** Reopen a prepared local ACP task using its trusted owner database row. */
+export function startLocalPluginEngineSession(taskId: string, signal?: AbortSignal) {
   const owner = captureGhostMutationOwner();
-  return openLocalPluginEngineSession(selection, {
-    broker: getGhostNodeRuntimeBroker(),
-    currentOwner: () =>
-      !isAppSessionBoundaryPending() && isSameAppSession(owner, getActiveAppSession()) ? owner.dataOwnerId : null,
-    logger: createMakerLogger('plugin-engine'),
+  const currentOwner = () =>
+    !isAppSessionBoundaryPending() && isSameAppSession(owner, getActiveAppSession()) ? owner.dataOwnerId : null;
+  const logger = createMakerLogger('plugin-engine');
+  return openStoredPluginEngineTaskSession(taskId, {
+    currentOwner,
+    signal,
+    open: selection => openLocalPluginEngineSession(selection, {
+      broker: getGhostNodeRuntimeBroker(),
+      currentOwner,
+      logger,
+    }),
   });
 }
 

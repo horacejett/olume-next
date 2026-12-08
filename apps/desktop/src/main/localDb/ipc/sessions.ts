@@ -1831,14 +1831,14 @@ export function registerSessionIpc(
     const ids = [...new Set(value.map((id) => requireString(id, 'sessionId')))];
     if (!ids.length) return [];
     const rows = await selectSessionsByIds(getDbClient().drizzle, ids);
-    return rows.map((row) => projectSessionReadResult(row, opts.resolveContextWindow));
+    return rows.filter(row => row.agentKind !== 'acp').map(row => projectSessionReadResult(row, opts.resolveContextWindow));
   });
 
   ipcMain.handle('local-db:sessions:get', async (_e, id: unknown) => {
     const sid = requireString(id, 'id');
     const db = getDbClient().drizzle;
     const row = await selectSessionWithCount(db, sid);
-    if (!row) throwIpcError('NOT_FOUND', 'Session 不存在');
+    if (!row || row.agentKind === 'acp') throwIpcError('NOT_FOUND', 'Session 不存在');
     return projectSessionReadResult(row, opts.resolveContextWindow);
   });
 

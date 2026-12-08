@@ -42,8 +42,8 @@ const h = vi.hoisted(() => {
 });
 
 /** drizzle 条件对象 → 谓词(逐节点下钻 queryChunks,拼出 (column, value) 对)。 */
-function compileCondition(condition: SQL): Array<{ column: string; value: unknown }> {
-  const predicates: Array<{ column: string; value: unknown }> = [];
+function compileCondition(condition: SQL): Array<{ column: string; value: unknown; negate: boolean }> {
+  const predicates: Array<{ column: string; value: unknown; negate: boolean }> = [];
   const visit = (node: unknown): void => {
     if (node == null) return;
     const chunk = node as { queryChunks?: unknown[]; name?: unknown; value?: unknown; constructor?: { name?: string } };
@@ -63,6 +63,10 @@ function compileCondition(condition: SQL): Array<{ column: string; value: unknow
         predicates.push({
           column: String((columnNode as { name: string }).name),
           value: (paramNode as { value: unknown }).value,
+          negate: chunk.queryChunks.some(part => {
+            const values = (part as { value?: unknown } | null)?.value;
+            return Array.isArray(values) && values.includes(' <> ');
+          }),
         });
         return;
       }
@@ -74,7 +78,7 @@ function compileCondition(condition: SQL): Array<{ column: string; value: unknow
 }
 
 function conditionMatches(row: Record<string, unknown>, condition: SQL): boolean {
-  return compileCondition(condition).every((p) => row[p.column] === p.value);
+  return compileCondition(condition).every((p) => p.negate ? row[p.column] !== p.value : row[p.column] === p.value);
 }
 
 vi.mock('../../localDb/client/current.js', () => ({
