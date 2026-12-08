@@ -84,36 +84,52 @@ export async function openLocalDesktopPluginEngineTask(
   request: CreatePluginEngineSessionOptions,
   deps: {
     maker(): Pick<Maker, 'getEngineSessionMeta' | 'createSession'>;
-    broker(): Pick<GhostNodeRuntimeBroker, 'readHarnessApprovalKey'>;
+    broker(): Pick<GhostNodeRuntimeBroker, 'readHarnessApprovalKey' | 'isApprovedOfficialAntigravity'>;
     readTaskRow(id: string): Promise<SessionRowSnapshot | null>;
     assertCurrent(): void;
   },
   signal?: AbortSignal,
 ) {
-  deps.assertCurrent();
+  const assertCurrent = () => {
+    signal?.throwIfAborted();
+    deps.assertCurrent();
+  };
+  assertCurrent();
   const provider = parsePluginEngineProviderId(request.providerId);
   if (!provider || provider.hostProviderId || provider.suffix) throw new Error('请选择本机插件引擎。');
   const cwd = await fs.realpath(request.workingDir);
   if (!(await fs.stat(cwd)).isDirectory()) throw new Error('请选择有效的工作目录。');
-  deps.assertCurrent();
+  assertCurrent();
   const maker = deps.maker();
   const stored = request.id ? await maker.getEngineSessionMeta(request.id) : null;
   if (stored) {
     const row = await deps.readTaskRow(stored.id);
     if (!row || !isDesktopPluginEngineTaskRow(row)) throw new Error('该任务只能从其原有入口打开。');
   }
-  const liveApproval = deps.broker().readHarnessApprovalKey(provider.ghostId, provider.harnessId);
-  deps.assertCurrent();
+  const broker = deps.broker();
+  const liveApproval = broker.readHarnessApprovalKey(provider.ghostId, provider.harnessId);
+  assertCurrent();
   if (!liveApproval) throw new Error('插件引擎当前不可用。');
   if (stored && (stored.agentKind !== 'acp' || stored.providerId !== provider.providerId
     || stored.approvedPluginEnginePackage !== liveApproval || stored.workDir !== cwd)) {
     throw new Error('该任务的插件引擎、授权或工作目录已变化。');
   }
+  const isOfficialAuthorityCurrent = () => {
+    try {
+      deps.assertCurrent();
+      return broker.isApprovedOfficialAntigravity(provider.ghostId, provider.harnessId, liveApproval);
+    } catch {
+      return false;
+    }
+  };
+  const trusted = isOfficialAuthorityCurrent();
   return maker.createSession({
     ...request,
+    pluginEngineTrustedCaller: trusted,
+    ...(trusted ? { isPluginEngineMcpAuthorityCurrent: isOfficialAuthorityCurrent } : {}),
     workingDir: cwd,
     ...(stored ? { model: stored.model, resumeSessionId: stored.sdkSessionId } : {}),
     approvedPluginEnginePackage: liveApproval,
-    [DESKTOP_PLUGIN_ENGINE_TASK_SCOPE]: deps.assertCurrent,
+    [DESKTOP_PLUGIN_ENGINE_TASK_SCOPE]: assertCurrent,
   }, signal);
 }

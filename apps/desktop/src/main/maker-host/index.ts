@@ -1114,7 +1114,7 @@ export function getMaker(): Maker {
         context: import('@cindy/mcps').LiziMcpSessionContext,
         questions: Parameters<import('@cindy/maker-core').Session['askUserQuestionAsync']>[0],
       ) => {
-        const session = context.sessionId ? _maker?.getSession(context.sessionId) : undefined;
+        const session = context.sessionId ? _maker?.getEngineSession(context.sessionId) : undefined;
         if (!session || session.instanceId !== context.sessionInstanceId || isAppSessionBoundaryPending()) {
           throw new Error('Question caller is no longer active');
         }
@@ -3290,7 +3290,6 @@ export async function openDesktopPluginEngineTask(
   const profile = getActiveAppSession();
   const database = getCurrentDbClientSnapshot();
   const assertCurrent = () => {
-    signal?.throwIfAborted();
     if (!profile.dataOwnerId || !database || database.userId !== profile.dataOwnerId
       || database !== getCurrentDbClientSnapshot() || isAppSessionBoundaryPending()
       || profile.generation !== getActiveAppSession().generation) {

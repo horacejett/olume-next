@@ -1522,6 +1522,18 @@ export class GhostNodeRuntimeBroker {
     return resolved ? createHash('sha256').update(resolved.identity).digest('hex') : null;
   }
 
+  /** Authority to use root-only task tools is narrower than approval to run an engine. */
+  isApprovedOfficialAntigravity(ghostId: string, harnessId: string, approvalKey: string): boolean {
+    if (ghostId !== '_root__cindy-antigravity-acp' || harnessId !== 'agy'
+      || this.destroyed || this.harnessSpawnBlocked.has(ghostId)) return false;
+    const resolved = this.readHarnessIdentity(ghostId, harnessId);
+    if (!resolved) return false;
+    const { ghost, identity } = resolved;
+    return ghost.namespaceState === 'confirmed' && ghost.namespace === null
+      && ghost.trust?.level === 'cindy-official' && ghost.trust.publisherSigned && ghost.trust.publisherVerified
+      && createHash('sha256').update(identity).digest('hex') === approvalKey;
+  }
+
   /** Open the approved raw-stdio endpoint; the Maker ACP engine owns protocol negotiation. */
   async connectHarnessEndpoint(
     ghostId: string,
@@ -1697,7 +1709,7 @@ export class GhostNodeRuntimeBroker {
     if (!harness || !ghost.manifest.node?.entries?.includes(harness.entry)) return null;
     if (harness.hostModelRouting && !harness.standaloneProvider) return null;
     const root = path.resolve(ghost.dir);
-    return { root, entry: harness.entry, identity: JSON.stringify([root, ghost.approval.revision, ghostHarnessApprovalKey(harness)]) };
+    return { ghost, root, entry: harness.entry, identity: JSON.stringify([root, ghost.approval.revision, ghostHarnessApprovalKey(harness)]) };
   }
 
   private resolveHarness(ghostId: string, harnessId: string) {

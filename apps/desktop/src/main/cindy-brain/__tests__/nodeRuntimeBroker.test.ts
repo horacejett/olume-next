@@ -2987,6 +2987,33 @@ describe('Host ACP plugin process', () => {
     },
   );
 
+  it('attests only the confirmed, signed official engine at its active approval revision', () => {
+    const { ghost, cleanup } = installedHarness();
+    const id = '_root__cindy-antigravity-acp';
+    ghost.manifest.id = 'cindy-antigravity-acp';
+    ghost.manifest.harnesses![0]!.id = 'agy';
+    ghost.approvedHarnesses = ['agy'];
+    ghost.instanceKey = id;
+    ghost.namespace = null;
+    ghost.namespaceState = 'confirmed';
+    const broker = new GhostNodeRuntimeBroker({ getGhost: () => ghost });
+    try {
+      const approved = broker.readHarnessApprovalKey(id, 'agy')!;
+      expect(approved).toMatch(/^[a-f0-9]{64}$/);
+      expect(broker.isApprovedOfficialAntigravity(id, 'agy', approved)).toBe(false);
+      ghost.trust = { level: 'verified-publisher', publisherSigned: true, publisherVerified: true, reviewed: true };
+      expect(broker.isApprovedOfficialAntigravity(id, 'agy', approved)).toBe(false);
+      ghost.trust.level = 'cindy-official';
+      expect(broker.isApprovedOfficialAntigravity(id, 'agy', approved)).toBe(true);
+      expect(broker.isApprovedOfficialAntigravity(id, 'other', approved)).toBe(false);
+      ghost.namespaceState = 'pending';
+      expect(broker.isApprovedOfficialAntigravity(id, 'agy', approved)).toBe(false);
+      ghost.namespaceState = 'confirmed';
+      ghost.approval = { state: 'approved', revision: 'changed' };
+      expect(broker.isApprovedOfficialAntigravity(id, 'agy', approved)).toBe(false);
+    } finally { broker.destroyAll(); cleanup(); }
+  });
+
   it('drops late ACP messages and stops the stream when installation consent changes', async () => {
     const { ghost, root, cleanup } = installedHarness();
     const proc = new FakeUtilityProcess();

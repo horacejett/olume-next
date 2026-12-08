@@ -378,6 +378,8 @@ export interface PiExtraSpawnConfigContext {
    * `content`/`rawOutput` on `tool_call_update` can still backfill `tool_result_full`.
    */
   recordMcpToolResults?: boolean;
+  /** Main-owned authority for an approved official local ACP process. */
+  isPluginEngineMcpAuthorityCurrent?: () => boolean;
 }
 
 export type CodexSubagentRoutingProfile = 'default' | 'configured' | 'oauth-default' | 'smart';
@@ -2185,6 +2187,7 @@ export interface StartSessionOptions {
    * (collaboration Workers reporting to their Lead). Default: caller unknown.
    */
   pluginEngineTrustedCaller?: boolean;
+  isPluginEngineMcpAuthorityCurrent?: () => boolean;
   /** Project-local Markdown memory on the task's computer; load on demand, never as an index snapshot. */
   makerMemoryProjectDir?: string;
   /**

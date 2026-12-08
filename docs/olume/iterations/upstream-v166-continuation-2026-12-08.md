@@ -1,6 +1,6 @@
 # 2026-12-08 正式上游 v0.1.166 至 v0.1.168 后续整合
 
-开工及 18:03（北京时间）复查 GitHub Latest。正式版为 v0.1.166，提交 \`2a2451a9c597d63e103ba15025ddc2d1e80a471f\`，v0.1.168-beta 仍为预发行。复查时 main 为 \`d828e2ee11ecbe816726537fdb6be681d2b6829e\`。固定源树 Apache-2.0 LICENSE blob \`d645695673349e3947e8e5ae42332d0ac3164cd7\`，NOTICE blob \`8a0a725caa23a95d89f25fdd6475d847c12501f3\`。 [正式版](https://github.com/makecindy/cindy/releases/tag/v0.1.166)
+开工及 18:03（北京时间）复查 GitHub Latest。正式版为 v0.1.166，提交 `2a2451a9c597d63e103ba15025ddc2d1e80a471f`，v0.1.168-beta 仍为预发行。复查时 main 为 `d828e2ee11ecbe816726537fdb6be681d2b6829e`。固定源树 Apache-2.0 LICENSE blob `d645695673349e3947e8e5ae42332d0ac3164cd7`，NOTICE blob `8a0a725caa23a95d89f25fdd6475d847c12501f3`。 [正式版](https://github.com/makecindy/cindy/releases/tag/v0.1.166)
 
 ## 已整合
 
@@ -23,7 +23,7 @@
 
 ## 合并后复验
 
-- 云分支 \`2692b12fde\` 的 Node 22 全仓类型、1,539 项测试及独立发行包回环验收通过，107 项按环境跳过。发行检查包含鉴权、备份、市场审核与旧合同。生产尚未切换。
+- 云分支 `2692b12fde` 的 Node 22 全仓类型、1,539 项测试及独立发行包回环验收通过，107 项按环境跳过。发行检查包含鉴权、备份、市场审核与旧合同。生产尚未切换。
 - H5 已验证 #16224 的现场对应工况。上游补丁作用于 iOS 原生控件，当前 H5 使用网页文本框。在 0.1.31 精确构建以 WebKit 验证清空长草稿、取消确认后触摸重选、中文多行写入原会话、刷新回执及第二账号隔离。H5 43 项与 typecheck 通过，实体键盘仍待复验。 [移动分支验收](https://github.com/horacejett/olume-mobile/blob/5d8d3dc7dca8f6b592353eafd54abeb2be1d57f6/docs/MOBILE-PARITY.md#移动网页清空草稿后重新输入)
 - OLUME 设置的模型供应商页已接 Antigravity 的插件检测、当前账号查询及 Google 登录发起/取消，授权插件可打开该页。桌面主进程校验工作区和账号代次，在授权插件的实际 worker 中运行。六组 73 项整合回归通过。真实 Google 登录、模型执行和发布入口仍需完整验收。
 
@@ -37,9 +37,11 @@
 
 ## v0.1.168 后续整合
 
-19:31（北京时间）复查 GitHub Latest。v0.1.168 已正式发布，固定提交 `35c25725cd55cc97eb46844f8ae26a22215d5b8b`，与 v0.1.166 之间为 108 个提交，LICENSE 与 NOTICE blob 未变化。保留 v0.1.166 的已验收能力，并继续逐项核验最新增量。 [正式发布](https://github.com/makecindy/cindy/releases/tag/v0.1.168) · [完整源码增量](https://github.com/makecindy/cindy/compare/v0.1.166...v0.1.168)
+19:31 和 20:37（北京时间）复查 GitHub Latest。v0.1.168 已正式发布，固定提交 `35c25725cd55cc97eb46844f8ae26a22215d5b8b`，与 v0.1.166 之间为 108 个提交，LICENSE 与 NOTICE blob 未变化。保留 v0.1.166 的已验收能力，并继续逐项核验最新增量。 [正式发布](https://github.com/makecindy/cindy/releases/tag/v0.1.168) · [完整源码增量](https://github.com/makecindy/cindy/compare/v0.1.166...v0.1.168)
 
 - 自建中继直接引入 #16421 的四位核对码和公开地址补丁，已推 `749db8ee95`。云 typecheck、45 项中继测试及原客户端配对和自动重连通过。当前生产仍沿用独立部署指针。 [中继源码与复验](https://github.com/horacejett/olume-next/blob/749db8ee95c7098787652174fbf0a6e8cb62b98a/docs/upstream-parity/relay-v168.md)
 - 桌面群聊忙时领取任务按 #16405 采用查询路径中的群 ID。原版本在队列条目省略群 ID 时可复现主群与话题双向阻塞。回植原行为和两项上游回归后，群服务两组 376 项和桌面类型均通过。独立 Node Host 的同批实现仍按该专项接入。 [上游修复](https://github.com/makecindy/cindy/pull/16405)
-- #16350 的异步提问优先级依赖上游工具目录投影、按任务的 MCP 回执与主进程可信来源。继续核对并接通桥接边界。 [上游补丁](https://github.com/makecindy/cindy/pull/16350)
+- 富回答复用 #16408 与发送、预览、折叠的必要前置。普通任务中显式点击才送入原队列，切换账号或目录选择取消后不发送，子任务结果与只读消息禁用发送。30 个实际 Chromium 页面场景以及桌面、共享单测均通过。远程插件工具调用及 H5 渲染仍按各自接线。 [上游长选项](https://github.com/makecindy/cindy/pull/16408)
+- 本机 Antigravity 接入 #16350 的工具预算、真实 MCP HTTP 投影和按任务回执，走已有界面提问与同轮回答。只有主进程核验为当前任务实例、当前安装回执与可信官方插件后才授予对应工具权限。在压力目录可发现异步提问，回环调用返回问题回执，旧实例、撤权和其他插件被拦截。两组问答生命周期 35 项和桌面 70 项通过，另有 216 项运行、富回答及安装回归通过。跨轮问题管理依赖后续上游会话生命周期。 [上游补丁](https://github.com/makecindy/cindy/pull/16350)
+- 官方包完成回环下载摘要、用户授权、临时目录落位、实际插件注册及账号更换后的撤权验证。正式市场需要官方发布者目录与包级兼容审查。也记录了可走签名桌面固定资源的引入条件。真实 Google CLI 已复验 ACP 握手和退出清理，实际登录与出字仍待可信安装交付。 [安装与市场证据](../../upstream-parity/antigravity-market-delivery-2026-12-08.md)
 - H5 的提问草稿确认键、文件搜索与协同仍有桌面合同前置。物理 iPhone 键盘仍待复验。H5 0.1.31 的既有公网页保持运行。 [移动合同与接续](https://github.com/horacejett/olume-next/blob/749db8ee95c7098787652174fbf0a6e8cb62b98a/docs/upstream-parity/relay-v168.md#其他云与移动合同)

@@ -20,11 +20,12 @@ import type { AddressInfo } from 'node:net';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import type { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { runWithLiziMcpSessionContext, type LiziMcpSessionContext } from '@cindy/mcps';
 
-import type { Logger } from '@cindy/maker-core';
+import type { Logger, McpToolResultBucket } from '@cindy/maker-core';
+import { createCatalogTransport } from './antigravityToolCatalog.js';
 import {
   createCodexMcpThreadContextStore,
   isSameCodexMcpSessionContext,
@@ -136,6 +137,14 @@ export function withMcpRouteIdentity(
  * POST request 会先解析 JSON 读取 `_meta.threadId` 后交给 transport。
  */
 const INIT_BODY_MAX_BYTES = 1 * 1024 * 1024;
+/** Main-registered capability scoped to one ACP task process. */
+export interface AcpMcpScope {
+  instanceId: string;
+  receipts: McpToolResultBucket;
+  /** Present only for a current, signed official Antigravity installation. */
+  isAntigravityAuthorityCurrent?: () => boolean;
+}
+
 export interface CodexHttpBridge {
   port: number;
   token: string;
@@ -174,7 +183,7 @@ export interface CodexHttpBridge {
    * codex 主 token(R5 安全审计 C-2)。必须与 registerSessionCtx 成对注册,
    * 且仅当 URL query 命中对应 session 时才接受该 token。
    */
-  registerSessionToken(sessionId: string, token: string): number;
+  registerSessionToken(sessionId: string, token: string, acpScope?: AcpMcpScope): number;
   /**
    * session 结束/重建时注销;对未注册的 id 幂等。expectedToken 传入时做
    * 代际比较,避免同 session 重建后旧 token 的迟到注销误删新 token。
@@ -235,7 +244,18 @@ export async function startCodexHttpBridge(
   // 无法区分「旧实例迟到 dispose」与「新实例刚注册」; 代次比较保证 dispose 只删
   // 自己那一代注册的槽, 否则断链重连(覆盖注册 + 旧 close 迟到)会把新实例还在
   // 用的 token 注销 → pi 的 bridge 请求全部 401。
-  const sessionTokenBySessionId = new Map<string, { token: string; generation: number }>();
+  const sessionTokenBySessionId = new Map<string, { token: string; generation: number; acpScope?: AcpMcpScope }>();
+  const closeAcpTransports = (scope: AcpMcpScope | undefined) => {
+    if (!scope) return;
+    scope.receipts.clear();
+    for (const transports of transportsByServer.values()) {
+      for (const [id, entry] of transports) {
+        if (entry.acpScope !== scope) continue;
+        transports.delete(id);
+        void entry.transport.close().catch(() => {});
+      }
+    }
+  };
   let nextTokenGeneration = 0;
 
   const httpServer = http.createServer(async (req, res) => {
@@ -268,8 +288,8 @@ export async function startCodexHttpBridge(
         !isPrimaryToken &&
         presented !== null &&
         (opts.additionalBearerTokens?.().includes(presented) ?? false);
-      const isPiSessionToken = presented !== null && sessionQuery !== null
-        && sessionTokenBySessionId.get(sessionQuery)?.token === presented;
+      const tokenEntry = sessionQuery === null ? undefined : sessionTokenBySessionId.get(sessionQuery);
+      const isPiSessionToken = presented !== null && tokenEntry?.token === presented;
       // 轮 24 HIGH-3 TOCTOU 收口:带 ?session= 的请求**即使主 token**也必须
       // 命中该 session 的注册 token 才放行 —— 否则「ctx 已注册但 token 未
       // 注册」的窗口里,任何拿到主 token 的本地进程可借任意 sessionId 绑定
@@ -306,6 +326,18 @@ export async function startCodexHttpBridge(
       // 路由参数,未命中说明 query 已注销或id 系伪造,不能按无 ctx 放行。
       // 不带 ?session= 的 (本地 codex 子进程) 走请求体 threadId 路由。
       const instanceQuery = url.searchParams.get('instance');
+      const acpScope = tokenEntry?.acpScope;
+      const checkAcpScope = acpScope && sessionQuery !== null ? () =>
+        isPiSessionToken && instanceQuery === acpScope.instanceId
+        && sessionTokenBySessionId.get(sessionQuery) === tokenEntry
+        && sessionCtxById.get(sessionQuery)?.sessionInstanceId === instanceQuery
+        && (!acpScope.isAntigravityAuthorityCurrent || acpScope.isAntigravityAuthorityCurrent())
+        : undefined;
+      if (checkAcpScope && !checkAcpScope()) {
+        res.statusCode = 401;
+        res.end('MCP task authority changed');
+        return;
+      }
       let sessionTokenCtx: LiziMcpSessionContext | undefined;
       if (sessionQuery !== null) {
         const registeredCtx = sessionCtxById.get(sessionQuery);
@@ -397,6 +429,9 @@ export async function startCodexHttpBridge(
         createMcpServer,
         transports,
         serverName,
+        serverNames,
+        acpScope,
+        checkAcpScope,
         log,
         threadContextStore,
         discoveryContexts,
@@ -548,9 +583,10 @@ export async function startCodexHttpBridge(
       }
       sessionCtxById.delete(sessionId);
     },
-    registerSessionToken: (sessionId, sessionToken) => {
+    registerSessionToken: (sessionId, sessionToken, acpScope) => {
+      closeAcpTransports(sessionTokenBySessionId.get(sessionId)?.acpScope);
       const generation = nextTokenGeneration++;
-      sessionTokenBySessionId.set(sessionId, { token: sessionToken, generation });
+      sessionTokenBySessionId.set(sessionId, { token: sessionToken, generation, acpScope });
       return generation;
     },
     unregisterSessionToken: (sessionId, expectedToken, generation) => {
@@ -559,6 +595,7 @@ export async function startCodexHttpBridge(
       if (expectedToken !== undefined && entry.token !== expectedToken) return;
       if (generation !== undefined && entry.generation !== generation) return;
       sessionTokenBySessionId.delete(sessionId);
+      closeAcpTransports(entry.acpScope);
     },
     shutdown,
   };
@@ -600,6 +637,9 @@ interface DispatchOpts {
   createMcpServer: () => McpServer;
   transports: Map<string, SessionTransport>;
   serverName: string;
+  serverNames: readonly string[];
+  acpScope?: AcpMcpScope;
+  checkAcpScope?: () => boolean;
   log: Logger;
   threadContextStore: ReturnType<typeof createCodexMcpThreadContextStore>;
   discoveryContexts: ReadonlyMap<string, LiziMcpSessionContext>;
@@ -615,6 +655,7 @@ interface DispatchOpts {
 
 interface SessionTransport {
   transport: StreamableHTTPServerTransport;
+  acpScope?: AcpMcpScope;
   mcpServer: McpServer;
 }
 
@@ -634,6 +675,9 @@ async function dispatchToTransport(opts: DispatchOpts): Promise<void> {
     createMcpServer,
     transports,
     serverName,
+    serverNames,
+    acpScope,
+    checkAcpScope,
     log,
     threadContextStore,
     discoveryContexts,
@@ -645,6 +689,12 @@ async function dispatchToTransport(opts: DispatchOpts): Promise<void> {
     appServer,
   } = opts;
 
+  const rejectIfAcpScopeChanged = () => {
+    if (!checkAcpScope || checkAcpScope()) return false;
+    res.statusCode = 401;
+    res.end('MCP task authority changed');
+    return true;
+  };
   const sessionIdHeader = req.headers['mcp-session-id'];
   const sessionId = typeof sessionIdHeader === 'string' ? sessionIdHeader : undefined;
 
@@ -653,6 +703,11 @@ async function dispatchToTransport(opts: DispatchOpts): Promise<void> {
     if (!existing) {
       res.statusCode = 404;
       res.end('Unknown session');
+      return;
+    }
+    if (existing.acpScope !== acpScope) {
+      res.statusCode = 401;
+      res.end('MCP transport belongs to a different task instance');
       return;
     }
     let parsedBody: unknown;
@@ -671,6 +726,7 @@ async function dispatchToTransport(opts: DispatchOpts): Promise<void> {
         res.end('Invalid request body');
         return;
       }
+      if (rejectIfAcpScopeChanged()) return;
       if (!activeContext) {
         const threadId = extractCodexThreadId(parsedBody);
         activeContext = contextForRequestRoute(
@@ -800,6 +856,7 @@ async function dispatchToTransport(opts: DispatchOpts): Promise<void> {
     }
     return;
   }
+  if (rejectIfAcpScopeChanged()) return;
   if (!isInitializeRequest(body)) {
     res.statusCode = 400;
     res.end('Expected initialize request');
@@ -809,13 +866,21 @@ async function dispatchToTransport(opts: DispatchOpts): Promise<void> {
   // 新 session: 创建 transport + connect 到新的 mcp server (transport 跟 server 1:1
   // 绑定；McpServer/Protocol 实例不允许并发/重复 connect)。
   const mcpServer = createMcpServer();
-  const transport = new StreamableHTTPServerTransport({
-    sessionIdGenerator: () => randomUUID(),
-    onsessioninitialized: (newId) => {
-      transports.set(newId, { transport, mcpServer });
-      log.debug('mcp session initialized', { serverName, sessionId: newId });
+  const transport = createCatalogTransport(
+    acpScope?.isAntigravityAuthorityCurrent ? body.params.clientInfo.name : '',
+    serverName,
+    serverNames,
+    {
+      sessionIdGenerator: () => randomUUID(),
+      onsessioninitialized: (newId) => {
+        transports.set(newId, { transport, mcpServer, acpScope });
+        log.debug('mcp session initialized', { serverName, sessionId: newId });
+      },
     },
-  });
+    acpScope ? receipt => {
+      if (checkAcpScope?.()) acpScope.receipts.record(receipt);
+    } : undefined,
+  );
   transport.onclose = () => {
     if (transport.sessionId) {
       transports.delete(transport.sessionId);
@@ -825,6 +890,10 @@ async function dispatchToTransport(opts: DispatchOpts): Promise<void> {
 
   try {
     await mcpServer.connect(transport);
+    if (rejectIfAcpScopeChanged()) {
+      await transport.close();
+      return;
+    }
     await transport.handleRequest(req, res, body);
   } catch (err) {
     try {

@@ -15,7 +15,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PluginRegistry } from '../../maker-host/plugins/plugin-registry';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { getLiziMcpSessionContext } from '@cindy/mcps';
+import { createXdtHelperMcpServer, getLiziMcpSessionContext } from '@cindy/mcps';
 import { createOrcaWorkerBridgeMcpProvider } from '@cindy/orca-workflow';
 
 vi.mock('electron', () => ({
@@ -161,6 +161,83 @@ async function readRpcText(resp: Response): Promise<unknown> {
 describe('piEnvironment per-session identity', () => {
   afterEach(async () => {
     await shutdownPiEnvironment();
+  });
+
+  it('projects Antigravity tools over the real bridge, records the question receipt and revokes the exact instance', async () => {
+    let approved = true;
+    const askUserQuestionAsync = vi.fn(() => 'question-1');
+    const helper: McpProvider = {
+      name: 'cindy_helper',
+      toClaudeSdkConfig: () => ({
+        type: 'sdk',
+        instance: createXdtHelperMcpServer({ askUserQuestionAsync }, {
+          agentKind: 'pi', workingDir: '/repo', getSessionContext: getLiziMcpSessionContext,
+        }),
+      }),
+    };
+    const providers = [helper, makeProvider('cindy'), ...Array.from({ length: 20 }, (_, index) => makeProvider(`custom_${index}`))];
+    const open = (sessionInstanceId: string, official: boolean) => getPiExtraSpawnConfig(providers, noopLogger(), {
+      sessionId: 'acp-task', sessionInstanceId, workingDir: '/repo', vendorOptions: {},
+      recordMcpToolResults: true,
+      mcpCallerKind: official ? 'root' : 'unknown', mcpCallerAttested: official,
+      ...(official ? { isPluginEngineMcpAuthorityCurrent: () => approved } : {}),
+    });
+    async function mcp(config: NonNullable<Awaited<ReturnType<typeof open>>>) {
+      const bridge = config.mcpBridge!;
+      const url = bridge.servers.find(server => server.name === 'cindy_helper')!.url;
+      const headers: Record<string, string> = {
+        authorization: `Bearer ${bridge.token}`,
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+      };
+      let id = 100;
+      const request = (method: string, params: object = {}, target = url, header = headers) => fetch(target, {
+        method: 'POST', headers: header, body: JSON.stringify({ jsonrpc: '2.0', id: id++, method, params }),
+      });
+      const init = await request('initialize', {
+        protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'antigravity-client', version: '1' },
+      });
+      expect(init.status).toBe(200);
+      headers['mcp-session-id'] = init.headers.get('mcp-session-id')!;
+      await init.text();
+      return { request, url, headers };
+    }
+    const first = (await open('approved-instance', true))!;
+    const client = await mcp(first);
+    const list = await readRpcText(await client.request('tools/list')) as { result: { tools: Array<{ name: string }> } };
+    expect(list.result.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['ask_user_question_async', 'describe_tool']));
+    const args = { questions: [{ question: '继续处理吗？' }] };
+    const params = { name: 'ask_user_question_async', arguments: args };
+    expect(await readRpcText(await client.request('tools/call', params))).toMatchObject({
+      result: { content: [{ type: 'text', text: expect.stringContaining('question-1') }] },
+    });
+    expect(askUserQuestionAsync).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 'acp-task', sessionInstanceId: 'approved-instance', mcpCallerKind: 'root', mcpCallerAttested: true,
+    }), args.questions);
+    const receiptQuery = { serverName: 'cindy_helper', toolName: params.name, input: args };
+    expect(first.takeMcpToolResult?.(receiptQuery)).toMatchObject({ fullText: expect.stringContaining('question-1') });
+    expect(first.takeMcpToolResult?.(receiptQuery)).toBeNull();
+
+    approved = false;
+    const revoked = await client.request('tools/call', params);
+    expect(revoked.status).toBe(401);
+    await revoked.text();
+    const second = (await open('other-instance', false))!;
+    expect(second.mcpBridge?.token).not.toBe(first.mcpBridge?.token);
+    const other = await mcp(second);
+    const borrowed = await other.request('tools/call', params, other.url, {
+      ...other.headers, 'mcp-session-id': client.headers['mcp-session-id']!,
+    });
+    expect([401, 404]).toContain(borrowed.status);
+    await borrowed.text();
+    const plain = await readRpcText(await other.request('tools/list')) as { result: { tools: Array<{ name: string }> } };
+    expect(plain.result.tools.map(tool => tool.name)).not.toContain('run_tool');
+    const denied = await readRpcText(await other.request('tools/call', params));
+    expect(denied).toMatchObject({ result: { content: [{ type: 'text', text: expect.stringContaining('ROOT_REQUIRED') }] } });
+    expect(askUserQuestionAsync).toHaveBeenCalledOnce();
+    first.disposeSessionCtx?.();
+    expect((await other.request('tools/list')).status).toBe(200);
+    second.disposeSessionCtx?.();
   });
 
   it('registers a pi session ctx and routes it through session + instance identity', async () => {
@@ -1178,7 +1255,7 @@ describe('piEnvironment per-session identity', () => {
       result?: { isError?: boolean; content?: { text?: string }[] };
     };
     expect(result.result?.isError).toBe(true);
-    expect(result.result?.content?.[0]?.text).toContain('verified Cindy session');
+    expect(result.result?.content?.[0]?.text).toContain('verified OLUME session');
   });
 
   it('registers the worker bridge before the Pi session role is available', async () => {

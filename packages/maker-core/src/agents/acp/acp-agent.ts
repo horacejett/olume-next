@@ -386,6 +386,7 @@ export class AcpAgent extends BaseAgent {
           mcpCallerKind: opts.pluginEngineTrustedCaller === true ? 'root' : 'unknown',
           mcpCallerAttested: opts.pluginEngineTrustedCaller === true,
           recordMcpToolResults: true,
+          isPluginEngineMcpAuthorityCurrent: opts.isPluginEngineMcpAuthorityCurrent,
         });
       } catch (error) {
         if (requiredRoleServers.length > 0) {

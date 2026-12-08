@@ -1,3 +1,4 @@
+import { createMcpToolResultBucket } from '@cindy/maker-core';
 /**
  * piEnvironment —— pi agent 的 MCP 环境准备(desktop host 侧)。
  *
@@ -338,10 +339,18 @@ export async function getPiExtraSpawnConfig(
   // 轮 41 CRITICAL:确定性派生(进程级 key + sessionId HMAC, 64 hex 与旧形状一致)
   // —— 同 session 断链重连/恢复复用同一 token, envHash 稳定, daemon 纯 attach
   // 保活生效;桌面重启 → key 变 → 新 token → pi 重建, 两两一致。
-  const sessionToken = createHmac('sha256', PI_BRIDGE_SESSION_KEY).update(sessionId).digest('hex');
+  const acpScope = sessionCtx?.recordMcpToolResults && sessionCtx.sessionInstanceId ? {
+    instanceId: sessionCtx.sessionInstanceId,
+    receipts: createMcpToolResultBucket(),
+    isAntigravityAuthorityCurrent: sessionCtx.isPluginEngineMcpAuthorityCurrent,
+  } : undefined;
+  const tokenOwner = acpScope ? JSON.stringify([sessionId, acpScope.instanceId]) : sessionId;
+  const sessionToken = createHmac('sha256', PI_BRIDGE_SESSION_KEY).update(tokenOwner).digest('hex');
   let tokenGeneration: number | undefined;
   try {
-    tokenGeneration = bridge.registerSessionToken(sessionId, sessionToken);
+    tokenGeneration = acpScope
+      ? bridge.registerSessionToken(sessionId, sessionToken, acpScope)
+      : bridge.registerSessionToken(sessionId, sessionToken);
   } catch (error) {
     bridge.unregisterSessionCtx(sessionId, liziCtx);
     disposeLease();
@@ -364,6 +373,7 @@ export async function getPiExtraSpawnConfig(
         token: sessionToken,
       },
       mcpEnv: selectMcpEnvForServers(servers, mcpEnv),
+      ...(acpScope ? { takeMcpToolResult: acpScope.receipts.take } : {}),
       // expectedCtx 代际比较由 bridge.unregisterSessionCtx 内部按引用做:同
       // session 覆盖注册后,旧 close 的迟到 dispose 不误删新 ctx。token 注销
       // 同理(expectedToken 比较),成对清理。

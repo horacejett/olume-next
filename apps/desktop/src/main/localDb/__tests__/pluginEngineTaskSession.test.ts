@@ -189,7 +189,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'win32')('o
       };
       return { transport, approvedPackage: approvalKey, whenStopped: Promise.resolve(), assertAuthorized: vi.fn() };
     });
-    const broker = { connectHarnessEndpoint, readHarnessApprovalKey: vi.fn(() => approvalKey) };
+    const broker = { connectHarnessEndpoint, readHarnessApprovalKey: vi.fn(() => approvalKey), isApprovedOfficialAntigravity: () => false };
     const build = (sqlite: Database.Database) => {
       const maker = new Maker({
         agents: { acp: buildLocalPluginEngineRuntime({
