@@ -127,6 +127,14 @@ describe('RemoteSourceMark', () => {
   });
 });
 
+it('identifies a local ACP task when the plugin catalog is not available', () => {
+  const { container, getByTitle } = renderStatus({
+    agentKind: 'acp' as Session['agentKind'], providerId: 'acp-plugin:_root__cindy-antigravity-acp:agy',
+  });
+  expect(getByTitle('Antigravity').querySelector('svg.lucide-puzzle')).toBeTruthy();
+  expect(signal(container)).toBeNull();
+});
+
 describe('SessionStatusIcon for an Agent on another computer', () => {
   it('marks the Agent icon and names the computer on hover', () => {
     const { container, getByTitle } = renderStatus({ agentDeviceId: 'device-b' });

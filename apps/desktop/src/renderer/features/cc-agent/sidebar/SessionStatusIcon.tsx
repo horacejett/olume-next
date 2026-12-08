@@ -17,7 +17,7 @@
  *
  */
 
-import { Archive, Pencil, RadioTower, UsersRound } from 'lucide-react';
+import { Archive, Pencil, Puzzle, RadioTower, UsersRound } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -41,6 +41,42 @@ import {
 import { useDeviceLinkDeviceList } from '@/features/device-link/useDeviceLinkDeviceList';
 import { useProviderShareAgentDevices } from '@/features/provider-share/useProviderShareAgentDevices';
 import { useCindyMakeActivity } from './useCindyMakeActivity';
+import { usePluginEngines } from '@/hooks/usePluginEngines';
+import { isPluginEngineKind } from '../../../../shared/pluginEngines';
+
+function LocalPluginEngineStatusIcon({
+  providerId, size, running, active,
+}: {
+  providerId: Session['providerId'];
+  size: number;
+  running: boolean;
+  active?: boolean;
+}) {
+  const engine = usePluginEngines().find(item => item.providerId === providerId);
+  return (
+    <span
+      className={cn(
+        'inline-flex shrink-0',
+        running ? 'text-[var(--warning-accent)] session-status-breathing'
+          : active ? 'text-[var(--sidebar-item-active-foreground)]' : 'text-[hsl(var(--sidebar-muted))]',
+      )}
+      title={engine?.name ?? 'Antigravity'}
+    >
+      {engine?.iconDataUrl ? (
+        <img
+          src={engine.iconDataUrl}
+          alt=""
+          draggable={false}
+          width={size}
+          height={size}
+          className={cn('object-contain', !running && 'grayscale')}
+        />
+      ) : (
+        <Puzzle size={size} strokeWidth={1.75} />
+      )}
+    </span>
+  );
+}
 
 /**
  * Agent 在另一台电脑运行的 Agent 图标:带信号波纹，悬停说明在哪台电脑、是否离线。
@@ -210,6 +246,8 @@ export function SessionStatusIcon({
         >
           <RadioTower size={size ?? 12} strokeWidth={1.75} className="shrink-0" />
         </span>
+      ) : isPluginEngineKind(session.agentKind) && !session.deviceLinkDeviceId ? (
+        <LocalPluginEngineStatusIcon providerId={session.providerId} size={size ?? 12} running={isRunning} active={isActive} />
       ) : agentDeviceId ? (
         <AgentDeviceVendorIcon
           deviceId={agentDeviceId}
