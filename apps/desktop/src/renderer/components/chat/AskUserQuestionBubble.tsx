@@ -21,6 +21,7 @@
  */
 
 import { useTranslation } from 'react-i18next';
+import { visibleAskOptions } from '@cindy/maker-shared';
 import { cn } from '@/lib/utils';
 import type { ChatMessage } from '@/lib/makerChatStore';
 
@@ -48,18 +49,25 @@ interface QuestionAnswerPair {
  * one item each. Everything else (single label / custom text) is a single
  * plain-string item. Empty/whitespace entries are dropped.
  */
-function parseAnswerItems(answer: string): string[] {
+function parseAnswerItems(answer: string, question?: NonNullable<ChatMessage['askUserQuestions']>[number]): string[] {
   const trimmed = answer.trim();
   if (!trimmed) return [];
+  if (!trimmed.startsWith('[')) return [answer];
+  const options = question && !question.multiSelect ? visibleAskOptions(question.options) : undefined;
+  if (options?.length === 0) return [answer];
   try {
-    const parsed = JSON.parse(trimmed);
+    const parsed: unknown = JSON.parse(trimmed);
     if (Array.isArray(parsed)) {
-      return parsed.map((it) => String(it).trim()).filter((s) => s !== '');
+      if (options) {
+        const offered = (value: unknown) => options.some(({ label }) => label === value);
+        if (offered(answer) || parsed.length !== 2 || !offered(parsed[0])) return [answer];
+      }
+      return parsed.map(String).filter((s) => s.trim() !== '');
     }
   } catch {
-    // Not JSON — a plain label / custom string.
+    // An unparseable array-like reply is plain text.
   }
-  return [trimmed];
+  return [answer];
 }
 
 function buildQuestionAnswerPairs(message: ChatMessage): QuestionAnswerPair[] {
@@ -72,7 +80,7 @@ function buildQuestionAnswerPairs(message: ChatMessage): QuestionAnswerPair[] {
   if (questions && questions.length > 0) {
     return questions.map((q) => {
       const rawAnswer = answersMap?.[q.question] ?? '';
-      const answerItems = parseAnswerItems(rawAnswer);
+      const answerItems = parseAnswerItems(rawAnswer, q);
       return {
         question: q.question,
         answerItems,

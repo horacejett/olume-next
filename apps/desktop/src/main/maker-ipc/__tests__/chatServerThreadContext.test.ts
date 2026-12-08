@@ -123,6 +123,9 @@ function handle(route: string, method: string, body: Record<string, unknown> | u
   if (path === `/conversations/${roomId}/messages` && method === 'POST') { directPosts++; return { body: { id: uuid(++ids) } }; }
   if (path === `/conversations/${roomId}/messages`) return { body: list(url.searchParams) };
   const single = path.match(/\/messages\/([^/]+)$/)?.[1];
+  if (single && path !== `/conversations/${roomId}/messages/${single}`) {
+    return { status: 400, body: { error: { code: 'INVALID_INPUT' } } };
+  }
   if (single && failNextRead.delete(single)) return { status: 503, body: { error: { code: 'SERVICE_UNAVAILABLE' } } };
   if (single) {
     const message = messages.find(m => m.id === single);
@@ -139,7 +142,8 @@ function handle(route: string, method: string, body: Record<string, unknown> | u
     }
     return { body: {} };
   }
-  if (path.endsWith('/executions') && listExecutions) return { body: [...executions.values()].map(e => ({ ...e })) };
+  // The group-scoped queue can omit the group ID, unlike the claim response.
+  if (path.endsWith('/executions') && listExecutions) return { body: [...executions.values()].map(({ conversation_id: _omitted, ...e }) => ({ ...e })) };
   if (path.endsWith('/members') || path.endsWith('/executions') || path.includes('/plans')) return { body: [] };
   return { body: {} };
 }
@@ -350,6 +354,28 @@ describe('Chat Server Thread context reaches the Agent input', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(sessions()).toEqual([laneOf('nova', pricing.id), laneOf('nova', release.id), laneOf('nova', pricing.id)]);
     expect(executions.get(again.id)!.status).toBe('running');
+  });
+
+  it.each(['main to thread', 'thread to main'] as const)('claims a busy companion across %s when /executions omits conversation_id', async direction => {
+    listExecutions = true;
+    const laneOf = (local: string, threadRootId?: string) => `lane-${local}${threadRootId ? `:${threadRootId}` : ''}`;
+    deps.ensureLane = vi.fn(async ({ botId, threadRootId }: { botId: string; threadRootId?: string }) =>
+      ({ ok: true, sessionId: laneOf(botId, threadRootId) })) as unknown as BotGroupChatServiceDeps['ensureLane'];
+    const sessions = () => vi.mocked(deps.dispatch).mock.calls.map(call => call[0].targetSessionId);
+    const topic = post('主群话题根消息');
+    const firstInThread = direction === 'thread to main';
+    const [first] = trigger(post('@Nova 第一条长任务', { ...(firstInThread ? { threadRootId: topic.id } : {}), mentions: [bots[0].id] }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sessions()).toEqual([laneOf('nova', firstInThread ? topic.id : undefined)]);
+
+    const [second] = trigger(post('@Nova 另一通道的问题', { ...(firstInThread ? {} : { threadRootId: topic.id }), mentions: [bots[0].id] }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(executions.get(first.id)!.status).toBe('running');
+    expect(executions.get(second.id)!.status).toBe('running');
+    expect(sessions()).toEqual([
+      laneOf('nova', firstInThread ? topic.id : undefined),
+      laneOf('nova', firstInThread ? undefined : topic.id),
+    ]);
   });
 
   it('keeps taking a busy companion\'s other Threads after reading its turn\'s Thread failed once', async () => {

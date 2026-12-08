@@ -5,7 +5,8 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import '@/i18n';
-import type { PendingAskUser } from '@/lib/makerChatStore';
+import type { ChatMessage, PendingAskUser } from '@/lib/makerChatStore';
+import { AskUserQuestionBubble } from '../components/chat/AskUserQuestionBubble';
 import { AskUserQuestionPrompt } from '../components/new-chat/AskUserQuestionPrompt';
 
 afterEach(() => {
@@ -121,5 +122,37 @@ describe('AskUserQuestionPrompt long answers', () => {
     expect(onAnswer).toHaveBeenCalledWith('req-multi', {
       'Choose details': JSON.stringify(['A', 'Extra\ncontext']),
     });
+  });
+});
+
+describe('AskUserQuestionBubble answer history', () => {
+  const base: ChatMessage = {
+    clientId: 'history-question',
+    role: 'ask_user',
+    content: '',
+    askUserStatus: 'answered',
+  };
+
+  it.each([
+    { question: { question: 'Enter JSON' }, answer: '[]' },
+    { question: { question: 'Enter JSON', options: [] }, answer: '[1,2]' },
+    { question: { question: 'Enter JSON', options: [{ label: 'Other' }] }, answer: '["Other","details"]' },
+    { question: { question: 'Choose', options: [{ label: 'A' }, { label: '其他' }] }, answer: '["其他","备注"]' },
+  ])('renders typed array $answer as one answer', ({ question, answer }) => {
+    const message = {
+      ...base,
+      askUserQuestions: [question],
+      askUserAnswers: { [question.question]: answer },
+    };
+    expect(render(createElement(AskUserQuestionBubble, { message })).getByText(answer)).toBeTruthy();
+  });
+
+  it.each([
+    { askUserQuestions: [{ question: 'Choose', multiSelect: true, options: [{ label: 'A' }, { label: 'B' }] }], askUserAnswers: { Choose: '["A","Extra"]' } },
+    { content: 'Choose', askUserReply: '["A","Extra"]' },
+  ])('retains separate items for multi-select or legacy replies', (fields) => {
+    const { getByText } = render(createElement(AskUserQuestionBubble, { message: { ...base, ...fields } }));
+    expect(getByText('A')).toBeTruthy();
+    expect(getByText('Extra')).toBeTruthy();
   });
 });

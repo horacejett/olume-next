@@ -13736,6 +13736,13 @@
         "revealFolder": "顯示所在資料夾"
       },
       "fileBody": {
+        "outline": {
+          "title": "大綱",
+          "ariaLabel": "文件大綱",
+          "toggleAria": "切換文件大綱",
+          "showTooltip": "顯示大綱",
+          "hideTooltip": "收合大綱"
+        },
         "drawioLoading": "正在載入 draw.io 預覽…",
         "pdfLoading": "正在載入 PDF 預覽…",
         "selectFile": "選擇一個檔案進行預覽",

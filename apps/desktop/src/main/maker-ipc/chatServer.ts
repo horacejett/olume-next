@@ -81,6 +81,8 @@ interface Execution {
   created_at?: string;
   context_seq: string; attachment_after_seq?: string; epoch: number; status: string; access_mode: 'owner' | 'chat' | 'tools'; access_revision: number;
 }
+/** Group execution lists may omit the conversation ID present in a claim response. */
+type RoomExecution = Omit<Execution, 'conversation_id'> & { conversation_id?: string };
 interface ServerPlan {
   id: string; revision: number; source_message_id: string; request_text: string; organizer_id: string; creator_id: string;
   note_message_ids?: string[];
@@ -175,7 +177,7 @@ const memberJoinedTrigger = z.object({ type: z.literal('member.joined'), message
 type ExecutionContext = { kind: 'message' } | { kind: 'member.joined'; trigger: z.infer<typeof memberJoinedTrigger> };
 /** Only `group` rooms are bot groups; direct companion chats, channels and later kinds are not. */
 const isGroupRoom = (room: Pick<Room, 'kind'>) => room.kind === 'group';
-const ordinaryExecution = (execution: Execution) => execution.trigger === undefined && execution.trigger_type == null;
+const ordinaryExecution = (execution: Pick<Execution, 'trigger' | 'trigger_type'>) => execution.trigger === undefined && execution.trigger_type == null;
 /** Realtime change types that can never end or revoke an execution lease. */
 const CHATTER_CHANGES = new Set(['message.created', 'message.updated', 'reaction.changed', 'pin.changed', 'read.changed']);
 const groupInput = z.object({ name: z.string().trim().min(1).max(40), botIds: z.array(z.string().min(1)).max(6) });
@@ -1301,7 +1303,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     const snapshotRead = groupSnapshot(roomId);
     if (!rooms.has(roomId)) await snapshotRead;
     const messagesRead = summaryOnly ? null : api<Message[]>(`/conversations/${roomId}/messages?${query}`);
-    const executionsRead = api<Execution[]>(`/conversations/${roomId}/executions`);
+    const executionsRead = api<RoomExecution[]>(`/conversations/${roomId}/executions`);
     for (const read of [messagesRead, executionsRead]) read?.catch(() => undefined);
     const s = await snapshotRead;
     const page = (await messagesRead) ?? s.messages;
@@ -1553,7 +1555,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   // Compatibility cache for servers which do not yet return failure_code.
   // The server execution status still owns whether a notice is displayed.
   const failureCodes = new Map<string, BotGroupRuntimeFailureCode>();
-  async function failureSnapshot(roomId: string, members: Member[], sourceIds: string[], recent?: Execution[]): Promise<BotGroupExecutionFailureView[]> {
+  async function failureSnapshot(roomId: string, members: Member[], sourceIds: string[], recent?: RoomExecution[]): Promise<BotGroupExecutionFailureView[]> {
     const sources = new Set(sourceIds);
     let rows: unknown[] = [];
     try {
@@ -1569,7 +1571,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       // Only a missing route may use the old server's bounded execution list.
       // Permission and network failures must go through normal read recovery.
       if (!(error instanceof ChatResponseError) || error.status !== 404) throw error;
-      rows = recent ?? await api<Execution[]>(`/conversations/${roomId}/executions`);
+      rows = recent ?? await api<RoomExecution[]>(`/conversations/${roomId}/executions`);
     }
     if (!Array.isArray(rows)) throw new Error('INVALID_CHAT_RESPONSE');
     return rows.flatMap(row => {
@@ -2051,8 +2053,9 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
    * (bot-group-chat.md §3). A companion takes one turn at a time per conversation, while its turns in
    * different conversations run side by side, each in its own lane.
    */
-  async function executionLane(execution: Execution): Promise<string> {
-    const room = execution.conversation_id;
+  async function executionLane(execution: RoomExecution, roomId?: string): Promise<string> {
+    const room = roomId || execution.conversation_id;
+    if (!room) throw new Error('INVALID_CHAT_RESPONSE');
     if (execution.plan_id) return `${room}:plan:${execution.plan_id}`;
     if (!ordinaryExecution(execution)) return `${room}:main`;
     const source = await readMessage(room, execution.source_message_id);
@@ -2105,9 +2108,9 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       for (const run of runs) rooms.add(run.execution.conversation_id);
     }
     for (const room of [...rooms].sort()) {
-      let rows: Execution[];
+      let rows: RoomExecution[];
       try {
-        rows = await api<Execution[]>(`/conversations/${room}/executions`);
+        rows = await api<RoomExecution[]>(`/conversations/${room}/executions`);
       } catch (error) {
         // Left or removed from the room: its notices can never be taken, and the next rooms still are.
         if (!(error instanceof ChatResponseError) || ![403, 404, 410].includes(error.status)) throw error;
@@ -2121,7 +2124,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       for (const [executionId, hinted] of hints) if (hinted === room && !queued.some(row => row.id === executionId)) hints.delete(executionId);
       for (const row of queued) {
         let lane: string;
-        try { lane = await executionLane(row); } catch { continue; }
+        try { lane = await executionLane(row, room); } catch { continue; }
         if (lanes.has(lane)) { hints.delete(row.id); continue; }
         // A claim failure (such as a rate limit) is reported to the poll, and keeps the notice.
         const execution = await claim(actorId, row.id);
@@ -2806,7 +2809,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       if (!singleSpeaker) {
         const plans = await api<ServerPlan[]>(`/conversations/${room}/plans`);
         for (const plan of plans.filter(p => ['proposed','running','waiting'].includes(p.status))) await actPlan({ groupId: room, planId: plan.id }, 'stop');
-        const executions = await api<Execution[]>(`/conversations/${room}/executions`);
+        const executions = await api<RoomExecution[]>(`/conversations/${room}/executions`);
         for (const e of executions.filter(e => ['queued', 'running', 'needs_input'].includes(e.status) && !e.plan_id)) {
           await api(`/conversations/${room}/executions/${e.id}/control`, 'POST', { operationId: randomUUID(), action: 'stop' });
           const run = running.get(e.id);
@@ -2827,7 +2830,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         try { await actPlan({ groupId: room, planId: plan.id }, 'stop'); stoppedPlans.add(plan.id); }
         catch (error) { if (!refused(error)) throw error; }
       }
-      const executions = await api<Execution[]>(`/conversations/${room}/executions`);
+      const executions = await api<RoomExecution[]>(`/conversations/${room}/executions`);
       for (const e of executions.filter(e => ['queued', 'running', 'needs_input'].includes(e.status) && !(e.plan_id && stoppedPlans.has(e.plan_id)))) {
         // Your own teammate stops its work for others as itself; a request you made, as you.
         const asBot = !everything && e.requester_id !== selfId && ownBot(e.bot_id);
@@ -2947,7 +2950,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     continueRound: groupId => safe(async () => {
       const room = await groupRoom(id.parse(groupId));
       const history = await api<Message[]>(`/conversations/${room}/messages?limit=100`);
-      const executions = await api<Execution[]>(`/conversations/${room}/executions`);
+      const executions = await api<RoomExecution[]>(`/conversations/${room}/executions`);
       const sourceId = executions.find(e => !e.plan_id && ordinaryExecution(e))?.source_message_id ?? history.find(discussionSource)?.id;
       if (!sourceId) throw new Error('MESSAGE_NOT_FOUND');
       await api(`/conversations/${room}/messages/${sourceId}/continue`, 'POST', { operationId: randomUUID() });
