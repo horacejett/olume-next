@@ -2,18 +2,13 @@
 
 ## 未发布
 
-- 修复直接打开 OLUME BOT 群邀请链接时误报无效。正式云双账户已实测粘贴链接入群、双向收发和查看历史。 [验收](docs/olume/iterations/live-bot-group-invitation-2026-12-08.md)
-
-- 富回答支持长选项折行、完整预览和显式发送。提问历史保留用户键入的 JSON 数组。已授权的本机 Antigravity 任务在工具目录拥挤时仍优先保留异步提问。 [验证](docs/olume/iterations/upstream-v166-continuation-2026-12-08.md#v01168-后续整合)
-
-- 修复同一 BOT 忙时主群和话题跨会话排队任务无法及时领取。 [验证](docs/olume/iterations/upstream-v166-continuation-2026-12-08.md#v01168-后续整合)
+- 富回答支持长选项折行、完整预览和显式发送。已授权的本机 Antigravity 任务在工具目录拥挤时仍优先保留异步提问。 [验证](docs/olume/iterations/upstream-v166-continuation-2026-12-08.md#v01168-后续整合)
 
 - 接入上游 ACP 引擎和官方 Antigravity 插件。已授权的本机安装可在模型菜单创建任务、发送消息并重开原会话。供应商设置支持 Google 登录和验证。桌面与 Maker 回归及可信安装状态见验收记录。 [桌面任务验收](docs/olume/iterations/upstream-v166-continuation-2026-12-08.md#antigravity-桌面正常任务)
 
 - 插件桥接调用支持对象、JSON 字符串和空参数，保留原有参数校验。设备互联减少对同一待发回包的重复告警，保留实际重试及授权复核。
 - 已授权的本机插件可发布当前的引擎检测状态，安装变化后需重新检测。 [接线与验证](docs/olume/iterations/upstream-v166-continuation-2026-12-08.md#第二批接线)
 
-- 桌面 Markdown 文件可用文档大纲跳转标题，支持宽栏停靠和窄栏浮层。桌面右侧标签减少轻微移动引起的误拖。 [上游来源及测试](docs/olume/iterations/upstream-v166-continuation-2026-12-08.md)
 - 引入 Antigravity 官方插件 0.7.2 的源码、许可与发行包检查；正式执行与安装入口按专项接入。
 
 - 插件安装增加独立 ACP 执行授权。已获准的本地插件可经内部主进程入口完成 ACP 握手及会话建立、恢复和退出，原生会话身份保存在现有任务库。 [验收](docs/olume/iterations/parallel-release-2026-12-08.md#antigravity)
@@ -29,6 +24,11 @@
 - 桌面连接器插件接入 OpenConnector v1.11.0 的 Hacker News 公开只读操作及 Abstract API Key 配置。59 项定向检查通过，覆盖真实 Worker 和合成凭据。真实 Abstract 账户及 OAuth 授权待验。 [连接器验收](plugins/olume-connectors/README.md)
 - 桌面会议归档插件 0.1.1 可经「插件 → 导入本地插件」安装，支持音频归档、播放、改名和删除。隔离 Forge 打包和安装、Chromium 预览以及插件类型检查通过。录音、转写和纪要待继续开发。 [会议归档验收](docs/olume/iterations/meeting-installation-2026-12-03.md)
 - 将桌面插件账号与媒体确认的三处回归断言对齐现行 OLUME 文案。桌面权限、远程发送及工具消息投影共 341 项回归通过。H5 0.1.23 typecheck 和 22 项现有测试通过。 [本版范围](docs/olume/iterations/legacy-integrations-plan-2026-12-03.md)
+
+## Desktop 0.0.63 · BOT 群邀请补丁（2026-12-08）
+
+- 修复直接打开 OLUME BOT 群邀请链接时误报无效。签名包已用正式云双账户实测冷、热启动直接预览、确认入群、双向收发及解散后拒绝旧链接。 [发行与验收](docs/olume/iterations/live-bot-group-invitation-2026-12-08.md#0063-补丁包验收)
+- 桌面 Markdown 文件支持大纲导航。修复标签页轻微移动时误拖、主群与话题忙时任务领取，以及提问历史误解析用户输入的 JSON 数组。 [上游正式版](https://github.com/makecindy/cindy/releases/tag/v0.1.168)
 
 ## Desktop 0.0.62 · BOT 群话题（2026-12-08）
 
