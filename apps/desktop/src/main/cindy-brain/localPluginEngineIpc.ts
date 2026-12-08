@@ -23,6 +23,7 @@ interface LocalEngineIpcDeps {
   assertTrustedSender(event: IpcMainInvokeEvent): void;
   captureOwner(): () => boolean;
   broadcast(channel: string, payload: PluginEngineView[]): void;
+  openExternal(url: string): Promise<void>;
 }
 
 function standaloneLocalEngines(harnesses: readonly PluginHarness[]): PluginEngineView[] {
@@ -44,6 +45,23 @@ function standaloneLocalEngines(harnesses: readonly PluginHarness[]): PluginEngi
       defaultPermissionMode: 'ask',
     }];
   });
+}
+
+// Same continuation allowed by the official Antigravity CLI adapter.
+const GOOGLE_VERIFICATION_CONTINUE = 'https://developers.google.com/gemini-code-assist/auth/auth_success_gemini';
+
+function googleVerificationUrl(raw: string | undefined): string | null {
+  if (!raw || raw.length > 2048) return null;
+  try {
+    const url = new URL(raw);
+    if (url.origin !== 'https://accounts.google.com' || url.username || url.password || url.hash ||
+        url.pathname !== '/v3/signin/continue' || url.searchParams.getAll('plt').length !== 1 ||
+        !url.searchParams.get('plt') || url.searchParams.getAll('continue').length !== 1 ||
+        url.searchParams.get('continue') !== GOOGLE_VERIFICATION_CONTINUE) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
 }
 
 /** Main-only account operations for the engine's existing local login. */
@@ -83,7 +101,7 @@ export function registerLocalPluginEngineIpc(deps: LocalEngineIpcDeps): () => vo
       state: account.state,
       name: account.identity?.name,
       email: account.identity?.email,
-      ...(account.verification ? { verificationRequired: true } : {}),
+      ...(googleVerificationUrl(account.verification?.url) ? { verificationRequired: true } : {}),
     };
   });
   deps.register(PLUGIN_ENGINES_INVOKE.LOCAL_ACCOUNT_LOGIN, async (event, key) => {
@@ -105,6 +123,18 @@ export function registerLocalPluginEngineIpc(deps: LocalEngineIpcDeps): () => vo
     assertOwner(current);
     await cancelPluginHarnessAccountLogin(requireEngine(key).key, undefined);
     assertOwner(current);
+  });
+  deps.register(PLUGIN_ENGINES_INVOKE.LOCAL_ACCOUNT_VERIFY, async (event, key) => {
+    deps.assertTrustedSender(event);
+    const current = deps.captureOwner();
+    assertOwner(current);
+    const engine = requireEngine(key);
+    const account = await readPluginHarnessAccountStatus(engine.key);
+    assertOwner(current);
+    const url = googleVerificationUrl(account?.verification?.url);
+    if (!url) return false;
+    await deps.openExternal(url);
+    return true;
   });
   return getPluginHarnessRegistry().onChange(engines => {
     deps.broadcast(PLUGIN_ENGINES_PUSH.CHANGED, standaloneLocalEngines(engines));

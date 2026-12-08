@@ -13,6 +13,8 @@ export function LocalPluginEngineProvider({ engine }: { engine: PluginEngineView
   const [checking, setChecking] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [loginFailed, setLoginFailed] = useState(false);
+  const [verificationFailed, setVerificationFailed] = useState(false);
+  const [refresh, setRefresh] = useState(0);
   const available = engine.availability.state === 'available';
   const browserLogin = engine.accounts?.methods.some(method => method.kind === 'browser' && method.id === 'oauth-personal');
   const key = engine.key;
@@ -33,7 +35,7 @@ export function LocalPluginEngineProvider({ engine }: { engine: PluginEngineView
         if (active && isDataOwnerGenerationCurrent(owner)) setChecking(false);
       });
     return () => { active = false; };
-  }, [available, browserLogin, key]);
+  }, [available, browserLogin, key, refresh]);
 
   const signIn = async () => {
     const api = window.electronAPI?.maker;
@@ -81,6 +83,22 @@ export function LocalPluginEngineProvider({ engine }: { engine: PluginEngineView
           ) : (
             <p className="text-13">{t('settings.pluginEngine.signedOut')}</p>
           )}
+          {account?.verificationRequired && (
+            <>
+              <Button variant="secondary" onClick={() => {
+                const owner = getDataOwnerGeneration();
+                setVerificationFailed(false);
+                void window.electronAPI.maker.verifyLocalPluginEngineAccount(key)
+                  .then(opened => { if (isDataOwnerGenerationCurrent(owner)) setVerificationFailed(!opened); })
+                  .catch(() => { if (isDataOwnerGenerationCurrent(owner)) setVerificationFailed(true); });
+              }}>
+                {t('settings.pluginEngine.verifyButton')}
+              </Button>
+              <Button variant="secondary" onClick={() => setRefresh(previous => previous + 1)}>
+                {t('settings.pluginEngine.checkAgain')}
+              </Button>
+            </>
+          )}
           {signingIn ? (
             <Button variant="secondary" onClick={() => void window.electronAPI?.maker?.cancelLocalPluginEngineAccount(key).catch(() => {})}>
               {t('common.cancel')}
@@ -89,6 +107,7 @@ export function LocalPluginEngineProvider({ engine }: { engine: PluginEngineView
             <Button variant="secondary" onClick={() => void signIn()}>{t('settings.pluginEngine.googleSignIn')}</Button>
           ) : null}
           {loginFailed && <p role="alert" className="basis-full text-13">{t('settings.pluginEngine.loginFailed')}</p>}
+          {verificationFailed && <p role="alert" className="basis-full text-13">{t('settings.pluginEngine.verificationFailed')}</p>}
         </div>
       ) : null}
       {!!engine.models.length && (

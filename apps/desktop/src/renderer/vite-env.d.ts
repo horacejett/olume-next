@@ -5495,6 +5495,7 @@ interface ElectronAPI {
     getLocalPluginEngineAccount: (key: string) => Promise<import('../shared/pluginEngines').LocalPluginEngineAccountView | null>;
     loginLocalPluginEngineAccount: (key: string) => Promise<import('@cindy/plugin-protocol').GhostHarnessAccountLoginResult>;
     cancelLocalPluginEngineAccount: (key: string) => Promise<void>;
+    verifyLocalPluginEngineAccount: (key: string) => Promise<boolean>;
     onAgentsChanged: (cb: () => void) => () => void;
     getCapabilities: (agentKind: 'claude-code' | 'codex' | 'pi') => Promise<unknown>;
     listBotDelegations: (

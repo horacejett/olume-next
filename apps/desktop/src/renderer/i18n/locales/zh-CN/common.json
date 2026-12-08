@@ -1465,9 +1465,12 @@
       "checking": "正在检查 Google 账号…",
       "verifyAccount": "请在 Google 完成账号验证后使用。",
       "signedIn": "已登录 Google",
-      "signedOut": "请登录 Google 账号。",
-      "googleSignIn": "使用 Google 登录",
-      "loginFailed": "登录失败，请重试。"
+      "signedOut": "请在这台电脑上登录 Google 账号。",
+      "googleSignIn": "登录本机 Google 账号",
+      "loginFailed": "登录失败，请重试。",
+      "verifyButton": "打开 Google 验证",
+      "checkAgain": "重新检查",
+      "verificationFailed": "无法打开 Google 验证，请检查账号后重试。"
     },
     "title": "设置",
     "search": {

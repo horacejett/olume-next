@@ -1465,9 +1465,12 @@
       "checking": "Google アカウントを確認中…",
       "verifyAccount": "Google でアカウントの確認を完了してください。",
       "signedIn": "Google にログイン済み",
-      "signedOut": "Google アカウントでログインしてください。",
-      "googleSignIn": "Google でログイン",
-      "loginFailed": "ログインできませんでした。もう一度お試しください。"
+      "signedOut": "このコンピューターで Google アカウントにログインしてください。",
+      "googleSignIn": "ローカルの Google アカウントにログイン",
+      "loginFailed": "ログインできませんでした。もう一度お試しください。",
+      "verifyButton": "Google の確認を開く",
+      "checkAgain": "再確認",
+      "verificationFailed": "Google の確認を開けませんでした。アカウントを確認して再試行してください。"
     },
     "title": "設定",
     "search": {

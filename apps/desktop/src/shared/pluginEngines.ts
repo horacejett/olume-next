@@ -20,6 +20,7 @@ export const PLUGIN_ENGINES_INVOKE = {
   LOCAL_ACCOUNT_STATUS: 'maker:plugin-engine:local-account-status',
   LOCAL_ACCOUNT_LOGIN: 'maker:plugin-engine:local-account-login',
   LOCAL_ACCOUNT_CANCEL: 'maker:plugin-engine:local-account-cancel',
+  LOCAL_ACCOUNT_VERIFY: 'maker:plugin-engine:local-account-verify',
   USAGE: 'maker:get-plugin-engine-usage',
   /** Ask engine plugins to republish their models (per-plugin cooldown in main). */
   REFRESH: 'maker:refresh-plugin-engines',

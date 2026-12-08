@@ -47,6 +47,7 @@ function setup() {
   let owner = 0;
   let trusted = true;
   const handlers = new Map<string, (event: IpcMainInvokeEvent, value?: unknown) => unknown>();
+  const openExternal = vi.fn(async () => {});
   const stop = registerLocalPluginEngineIpc({
     register: (channel, handler) => { handlers.set(channel, handler); },
     assertTrustedSender: () => { if (!trusted) throw new Error('untrusted'); },
@@ -54,10 +55,10 @@ function setup() {
       const current = owner;
       return () => current === owner;
     },
-    broadcast: vi.fn(),
+    broadcast: vi.fn(), openExternal,
   });
   const invoke = async (name: string, arg?: unknown) => handlers.get(name)!({} as IpcMainInvokeEvent, arg);
-  return { invoke, callAccount, stop, switchOwner: () => { owner += 1; }, untrust: () => { trusted = false; } };
+  return { invoke, callAccount, stop, openExternal, switchOwner: () => { owner += 1; }, untrust: () => { trusted = false; } };
 }
 
 describe('local plugin engine IPC', () => {
@@ -93,4 +94,24 @@ describe('local plugin engine IPC', () => {
       fixture.stop();
     }
   });
+  it('only opens a fresh Google continuation with the expected product return', async () => {
+    const fixture = setup();
+    const verify = PLUGIN_ENGINES_INVOKE.LOCAL_ACCOUNT_VERIFY;
+    const valid = new URL('https://accounts.google.com/v3/signin/continue');
+    valid.searchParams.set('plt', 'fixture');
+    valid.searchParams.set('continue', 'https://developers.google.com/gemini-code-assist/auth/auth_success_gemini');
+    try {
+      fixture.callAccount.mockResolvedValueOnce({ state: 'signed-in', verification: { url: valid.href } });
+      expect(await fixture.invoke(verify, key)).toBe(true);
+      expect(fixture.openExternal).toHaveBeenCalledExactlyOnceWith(valid.href);
+
+      valid.searchParams.append('continue', 'https://example.test/');
+      fixture.callAccount.mockResolvedValueOnce({ state: 'signed-in', verification: { url: valid.href } });
+      expect(await fixture.invoke(verify, key)).toBe(false);
+      expect(fixture.openExternal).toHaveBeenCalledTimes(1);
+    } finally {
+      fixture.stop();
+    }
+  });
+
 });

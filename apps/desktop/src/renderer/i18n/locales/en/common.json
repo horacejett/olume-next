@@ -1494,9 +1494,12 @@
       "checking": "Checking Google account…",
       "verifyAccount": "Complete verification in Google to use this account.",
       "signedIn": "Signed in with Google",
-      "signedOut": "Sign in with your Google account.",
-      "googleSignIn": "Sign in with Google",
-      "loginFailed": "Could not sign in. Try again."
+      "signedOut": "Sign in to Google on this computer.",
+      "googleSignIn": "Sign in to local Google account",
+      "loginFailed": "Could not sign in. Try again.",
+      "verifyButton": "Open Google verification",
+      "checkAgain": "Check again",
+      "verificationFailed": "Could not open Google verification. Check the account and try again."
     },
     "title": "Settings",
     "search": {

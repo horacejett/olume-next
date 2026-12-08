@@ -1465,9 +1465,12 @@
       "checking": "正在檢查 Google 帳戶…",
       "verifyAccount": "請在 Google 完成帳戶驗證後使用。",
       "signedIn": "已登入 Google",
-      "signedOut": "請登入 Google 帳戶。",
-      "googleSignIn": "使用 Google 登入",
-      "loginFailed": "登入失敗，請再試一次。"
+      "signedOut": "請在這台電腦上登入 Google 帳戶。",
+      "googleSignIn": "登入本機 Google 帳戶",
+      "loginFailed": "登入失敗，請再試一次。",
+      "verifyButton": "開啟 Google 驗證",
+      "checkAgain": "重新檢查",
+      "verificationFailed": "無法開啟 Google 驗證，請檢查帳戶後再試一次。"
     },
     "title": "設定",
     "search": {

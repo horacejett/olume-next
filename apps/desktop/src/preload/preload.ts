@@ -6222,6 +6222,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('maker:plugin-engine:local-account-login', key),
     cancelLocalPluginEngineAccount: (key: string): Promise<void> =>
       ipcRenderer.invoke('maker:plugin-engine:local-account-cancel', key),
+    verifyLocalPluginEngineAccount: (key: string): Promise<boolean> =>
+      ipcRenderer.invoke('maker:plugin-engine:local-account-verify', key),
     getCapabilities: (agentKind: 'claude-code' | 'codex' | 'pi'): Promise<unknown> =>
       ipcRenderer.invoke('maker:get-capabilities', agentKind),
     listBotDelegations: (

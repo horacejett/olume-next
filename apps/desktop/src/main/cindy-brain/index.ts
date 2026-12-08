@@ -8295,6 +8295,7 @@ export function registerGhostIpc(): void {
       return () => !isAppSessionBoundaryPending() && isDataOwnerBroadcastScopeCurrent(owner);
     },
     broadcast: sendGhostTrustedWindowPush,
+    openExternal: url => shell.openExternal(url),
   });
   // /secrets 只写通道(network user 与 node.secretBindings 凭证一律由意识
   // settingsHtml 收单入库——宿主凭证渲染 2026-07-13 整体退役):现查在装
