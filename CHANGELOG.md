@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 修复直接打开 OLUME BOT 群邀请链接时误报无效。正式云双账户已实测粘贴链接入群、双向收发和查看历史。 [验收](docs/olume/iterations/live-bot-group-invitation-2026-12-08.md)
+
 - 富回答支持长选项折行、完整预览和显式发送。提问历史保留用户键入的 JSON 数组。已授权的本机 Antigravity 任务在工具目录拥挤时仍优先保留异步提问。 [验证](docs/olume/iterations/upstream-v166-continuation-2026-12-08.md#v01168-后续整合)
 
 - 修复同一 BOT 忙时主群和话题跨会话排队任务无法及时领取。 [验证](docs/olume/iterations/upstream-v166-continuation-2026-12-08.md#v01168-后续整合)
