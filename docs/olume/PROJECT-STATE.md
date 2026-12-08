@@ -1,6 +1,6 @@
 # OLUME 项目状态与接续
 
-**2026-12-08 正式上游续进**。桌面已整合标签拖拽修复、Markdown 文档大纲和官方 Antigravity 插件，云已整合语音正常关闭补丁。ACP 运行和市场目录继续按原实现打通。 [源码与验证](iterations/upstream-v166-continuation-2026-12-08.md)
+**2026-12-08 正式上游续进**。桌面已整合标签拖拽修复、Markdown 文档大纲和官方 Antigravity 插件，云已整合语音正常关闭补丁。插件用途云目录已通过原有审核、兼容旧云同库和合成冷备，正式发布单列。ACP 已接本机引擎注册，继续打通任务与 Google 登录。 [源码与验证](iterations/upstream-v166-continuation-2026-12-08.md)
 
 **2026-12-08 上游 v0.1.166**。H5 0.1.31 已上线，桌面 0.0.62 已完成国内 Apple 芯片发行包签名与公证。深圳独立 BOT 群话题已生效，同库回退演练及切换前后公网拨测通过。ACP 插件权限、主进程传输与会话恢复接口已整合，真实 Google CLI 握手可复验。任务库已验证原生会话持久化，继续接通正式任务入口与 Google 登录。 [并行发布](iterations/parallel-release-2026-12-08.md) · [上轮源码对照](iterations/upstream-v166-2026-12-08.md)
 
