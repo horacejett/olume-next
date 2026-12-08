@@ -1,6 +1,8 @@
 /** nodeRuntimeBroker.test — 随包 Node / MCP stdio 中继的纯进程假体单测。 */
 
+import { createConsoleLogger, AgentStartupCleanupPendingError, AgentStartupStoppedError } from '@cindy/maker-core';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -11,6 +13,7 @@ import type { InstalledGhost } from '../../../shared/ghost';
 import {
   createUtilityNodeWorkerProcess,
   GhostNodeRuntimeBroker,
+  GHOST_HARNESS_MAX_PROCESSES_PER_GHOST,
   type NodeWorkerStartupObservation,
   type NodeWorkerStartupState,
   type NodeWorkerProcess,
@@ -2904,5 +2907,157 @@ describe('nodeRuntimeBroker · 宿主代启子进程(childSpawn,2026-07-23)', ()
     );
     await vi.advanceTimersByTimeAsync(2_500);
     await stopping;
+  });
+});
+
+
+describe('Host ACP plugin process', () => {
+  function installedHarness() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-acp-test-'));
+    fs.mkdirSync(path.join(root, 'node'));
+    fs.writeFileSync(path.join(root, 'node', 'engine.cjs'), '');
+    const ghost = fakeGhost();
+    ghost.dir = root;
+    ghost.approval = { state: 'approved', revision: 'test' };
+    ghost.manifest.node!.entries = ['node/engine.cjs'];
+    ghost.manifest.harnesses = [{ id: 'engine', protocol: 'acp', entry: 'node/engine.cjs', name: 'Fixture' }];
+    ghost.approvedHarnesses = ['engine'];
+    return { ghost, root, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
+  }
+
+  it('opens the approved named entry over raw stdio without extra arguments', async () => {
+    const { ghost, root, cleanup } = installedHarness();
+    const proc = new FakeUtilityProcess();
+    const spawnChildProcess = vi.fn(() => createUtilityNodeWorkerProcess(
+      path.join(root, 'node', 'engine.cjs'), root, 'node-ghost', () => proc as never, [],
+    ));
+    const broker = new GhostNodeRuntimeBroker({ getGhost: () => ghost, spawnChildProcess });
+    try {
+      const opening = broker.openHarness('node-ghost', 'engine', createConsoleLogger('test'));
+      proc.emit('message', { type: 'ready' });
+      await vi.waitFor(() => expect(proc.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'stdin-b64' })));
+      expect(spawnChildProcess).toHaveBeenCalledWith(path.join(root, 'node', 'engine.cjs'), root, 'node-ghost', []);
+      const firstCall = JSON.parse(Buffer.from(proc.postMessage.mock.calls[0]![0].chunk, 'base64').toString());
+      expect(firstCall).toMatchObject({
+        jsonrpc: '2.0', id: 1, method: 'initialize',
+        params: { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } },
+      });
+      proc.stdout.write('{"jsonrpc":"2.0","id":99,"method":"terminal/create"}\n');
+      await vi.waitFor(() => expect(proc.postMessage).toHaveBeenCalledTimes(2));
+      const answer = JSON.parse(Buffer.from(proc.postMessage.mock.calls[1]![0].chunk, 'base64').toString());
+      expect(answer).toMatchObject({ id: 99, error: { code: -32601 } });
+      proc.stdout.write('{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"image":true},"sessionCapabilities":{"resume":{}}}}}\n');
+      const { connection, initialize } = await opening;
+      expect(initialize.agentCapabilities.promptCapabilities).toMatchObject({ image: true, audio: false });
+      expect(initialize.agentCapabilities.sessionCapabilities.resume).toBe(true);
+      const stopping = connection.close();
+      expect(proc.postMessage).toHaveBeenLastCalledWith({ type: 'stdin-end' });
+      proc.emit('exit', 0);
+      await stopping;
+    } finally { broker.destroyAll(); cleanup(); }
+  });
+
+  it.each(['incompatible protocol', 'cancelled initialization', 'owner switch'] as const)(
+    'closes the plugin without publishing capabilities after %s',
+    async scenario => {
+      const { ghost, root, cleanup } = installedHarness();
+      const proc = new FakeUtilityProcess();
+      const abort = new AbortController();
+      let owner = 1;
+      const broker = new GhostNodeRuntimeBroker({
+        getGhost: () => ghost,
+        spawnChildProcess: () => createUtilityNodeWorkerProcess(
+          path.join(root, 'node', 'engine.cjs'), root, 'node-ghost', () => proc as never, [],
+        ),
+        ownerScope: { capture: () => owner, isCurrent: value => value === owner, isStable: () => true },
+      });
+      try {
+        const opening = broker.openHarness('node-ghost', 'engine', createConsoleLogger('test'), abort.signal);
+        const outcome = expect(opening).rejects.toBeInstanceOf(AgentStartupStoppedError);
+        proc.emit('message', { type: 'ready' });
+        await vi.waitFor(() => expect(proc.postMessage).toHaveBeenCalled());
+        if (scenario === 'cancelled initialization') abort.abort();
+        if (scenario === 'owner switch') owner += 1;
+        const protocolVersion = scenario === 'incompatible protocol' ? 999 : 1;
+        proc.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion } }) + '\n');
+        await vi.waitFor(() => expect(proc.postMessage).toHaveBeenLastCalledWith({ type: 'stdin-end' }));
+        proc.emit('exit', 0);
+        await outcome;
+      } finally { broker.destroyAll(); cleanup(); }
+    },
+  );
+
+  it('blocks missing consent, disabled installs and missing declared files before spawning', async () => {
+    const { ghost, root, cleanup } = installedHarness();
+    const spawnChildProcess = vi.fn();
+    const broker = new GhostNodeRuntimeBroker({ getGhost: () => ghost, spawnChildProcess });
+    try {
+      delete ghost.approvedHarnesses;
+      await expect(broker.spawnHarness('node-ghost', 'engine')).rejects.toThrow('approved');
+      ghost.approvedHarnesses = ['engine'];
+      ghost.enabled = false;
+      await expect(broker.spawnHarness('node-ghost', 'engine')).rejects.toThrow('enabled');
+      ghost.enabled = true;
+      await expect(broker.spawnHarness('other-instance', 'engine')).rejects.toThrow('declared');
+      fs.unlinkSync(path.join(root, 'node', 'engine.cjs'));
+      await expect(broker.spawnHarness('node-ghost', 'engine')).rejects.toThrow('declared');
+      expect(spawnChildProcess).not.toHaveBeenCalled();
+    } finally { broker.destroyAll(); cleanup(); }
+  });
+
+  it('requires the same owner and proved exit if an account switches during startup', async () => {
+    const { ghost, cleanup } = installedHarness();
+    const proc = new FakeNodeProcess(undefined, false);
+    let owner = 1;
+    const broker = new GhostNodeRuntimeBroker({
+      getGhost: () => ghost,
+      spawnChildProcess: () => proc,
+      ownerScope: { capture: () => owner, isCurrent: value => value === owner, isStable: () => true },
+    });
+    try {
+      const kill = vi.spyOn(proc, 'kill').mockReturnValue(true);
+      const opening = broker.spawnHarness('node-ghost', 'engine').catch((error: unknown) => error);
+      owner += 1;
+      proc.emit('spawn');
+      const failure = await opening;
+      expect(failure).toBeInstanceOf(AgentStartupCleanupPendingError);
+      expect(kill).toHaveBeenCalledWith('SIGKILL');
+      let stopped = false;
+      const confirmed = (failure as AgentStartupCleanupPendingError).whenStopped.then(() => { stopped = true; });
+      await Promise.resolve();
+      expect(stopped).toBe(false);
+      const updating = broker.stopAndWait('node-ghost');
+      await expect(broker.spawnHarness('node-ghost', 'engine')).rejects.toThrow('stopping or updating');
+      proc.emit('exit', 0, null);
+      await Promise.all([confirmed, updating]);
+      expect(stopped).toBe(true);
+    } finally { broker.destroyAll(); cleanup(); }
+  });
+
+  it('caps parallel processes, including before ready, and frees them only on exit', async () => {
+    const { ghost, cleanup } = installedHarness();
+    const procs: FakeNodeProcess[] = [];
+    const broker = new GhostNodeRuntimeBroker({
+      getGhost: () => ghost,
+      spawnChildProcess: () => {
+        const proc = new FakeNodeProcess(undefined, false);
+        procs.push(proc);
+        return proc;
+      },
+    });
+    try {
+      const openings = Array.from({ length: GHOST_HARNESS_MAX_PROCESSES_PER_GHOST },
+        () => broker.spawnHarness('node-ghost', 'engine'));
+      await expect(broker.spawnHarness('node-ghost', 'engine')).rejects.toThrow('At most 8');
+      for (const proc of procs) proc.emit('spawn');
+      await Promise.all(openings);
+      vi.spyOn(procs[0]!, 'kill').mockReturnValue(true);
+      procs[0]!.emit('error', new Error('simulated'));
+      await expect(broker.spawnHarness('node-ghost', 'engine')).rejects.toThrow('At most 8');
+      procs[0]!.emit('exit', 1, null);
+      const replacement = broker.spawnHarness('node-ghost', 'engine');
+      procs.at(-1)!.emit('spawn');
+      await expect(replacement).resolves.toBeDefined();
+    } finally { broker.destroyAll(); cleanup(); }
   });
 });

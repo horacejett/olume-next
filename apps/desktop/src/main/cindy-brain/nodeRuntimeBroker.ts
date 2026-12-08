@@ -40,14 +40,28 @@ import type {
   GhostPipeNodeResult,
   InstalledGhost,
 } from '../../shared/ghost.js';
+import {
+  AcpConnection,
+  ACP_PROTOCOL_VERSION,
+  AgentStartupCleanupPendingError,
+  AgentStartupStoppedError,
+  methodNotFound,
+  normalizeInitializeResult,
+  type AcpInitializeResult,
+  type Logger,
+} from '@cindy/maker-core';
 import { installedGhostStoragePart } from '../../shared/pluginIdentity.js';
 import {
+  approvedGhostHarnesses,
+  ghostHarnessApprovalKey,
   GHOST_NODE_CHILD_MODE_FLAG,
   GHOST_NODE_MAX_CHILDREN_PER_GHOST,
   GHOST_NODE_REQUEST_MAX_TOTAL_MS,
   isGhostNodeMcpReservedMethod,
   parseGhostNodeChildToHostMessage,
 } from '../../shared/ghost.js';
+import { createAcpProcessTransport } from '../maker-host/acp-transport.js';
+import { resolveGhostContentPathSync } from './ghostContentTree.js';
 import { isGhostOwnerScopeUsable, type GhostOwnerScope } from './ghostOwnerScope.js';
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60_000;
@@ -312,6 +326,15 @@ interface ChildProcEntry {
 }
 
 /** 已 fork 但尚未完成 spawn 握手的代启子进程。 */
+/** Host-owned raw-stdio task engine, outside the browser worker's child grants. */
+interface HarnessProcEntry {
+  proc: NodeWorkerProcess;
+  hardKillTimer: NodeJS.Timeout | null;
+  stopping: boolean;
+}
+
+export const GHOST_HARNESS_MAX_PROCESSES_PER_GHOST = 8;
+
 interface StartingChildProcEntry {
   ghostId: string;
   proc: NodeWorkerProcess;
@@ -1493,10 +1516,161 @@ export class GhostNodeRuntimeBroker {
     }
   }
 
+  /** Start a consented engine and negotiate capabilities without granting any Host callbacks. */
+  async openHarness(
+    ghostId: string,
+    harnessId: string,
+    logger: Logger,
+    signal?: AbortSignal,
+  ): Promise<{ connection: AcpConnection; initialize: AcpInitializeResult }> {
+    signal?.throwIfAborted();
+    const owner = this.captureOwnerScope();
+    const identity = this.resolveHarness(ghostId, harnessId)?.identity;
+    const generation = this.stopGeneration.get(ghostId) ?? 0;
+    const proc = await this.spawnHarness(ghostId, harnessId);
+    if (proc.stdin.destroyed) throw new AgentStartupStoppedError('Task engine exited before opening ACP transport');
+    const transport = createAcpProcessTransport(proc, logger);
+    const connection = new AcpConnection(transport, {
+      logger,
+      onNotification: () => {},
+      onRequest: async method => { throw methodNotFound(method); },
+    });
+    try {
+      const initialize = normalizeInitializeResult(await connection.request('initialize', {
+        protocolVersion: ACP_PROTOCOL_VERSION,
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      }, { timeoutMs: DEFAULT_START_TIMEOUT_MS, signal }));
+      signal?.throwIfAborted();
+      if (!isGhostOwnerScopeUsable(this.deps.ownerScope, owner)
+        || (this.stopGeneration.get(ghostId) ?? 0) !== generation
+        || this.harnessSpawnBlocked.has(ghostId) || this.destroyed
+        || this.resolveHarness(ghostId, harnessId)?.identity !== identity) {
+        throw new Error('The plugin changed during ACP initialization');
+      }
+      if (initialize.protocolVersion !== ACP_PROTOCOL_VERSION) throw new Error('Unsupported ACP protocol version');
+      return { connection, initialize };
+    } catch (cause) {
+      const whenStopped = new Promise<void>(resolve => transport.onClose(() => resolve()));
+      try {
+        await connection.close();
+      } catch {
+        throw new AgentStartupCleanupPendingError('Waiting for the task engine to stop', { cause, whenStopped });
+      }
+      throw new AgentStartupStoppedError(cause);
+    }
+  }
+
+  /** Only an approved package's own named entry can be opened by the main-process ACP host. */
+  async spawnHarness(ghostId: string, harnessId: string): Promise<NodeWorkerProcess> {
+    if (this.destroyed || this.harnessSpawnBlocked.has(ghostId)) {
+      throw new AgentStartupStoppedError('The plugin is stopping or updating');
+    }
+    const owner = this.captureOwnerScope();
+    if (!isGhostOwnerScopeUsable(this.deps.ownerScope, owner)) {
+      throw new AgentStartupStoppedError('Plugin owner boundary changed');
+    }
+    const resolved = this.resolveHarness(ghostId, harnessId);
+    if (!resolved) throw new Error('Task engine is not enabled, approved and declared');
+    const processes = this.harnessProcesses.get(ghostId) ?? new Set<HarnessProcEntry>();
+    if (processes.size >= GHOST_HARNESS_MAX_PROCESSES_PER_GHOST) {
+      throw new Error(`At most ${GHOST_HARNESS_MAX_PROCESSES_PER_GHOST} task engines may run per plugin`);
+    }
+    const generation = this.stopGeneration.get(ghostId) ?? 0;
+    const proc = (this.deps.spawnChildProcess ?? defaultSpawnChildProcess)(
+      resolved.entryPath, resolved.root, ghostId, [],
+    );
+
+    // Count every fork before waiting for ready, and release only on an OS exit.
+    const entry: HarnessProcEntry = { proc, hardKillTimer: null, stopping: false };
+    processes.add(entry);
+    this.harnessProcesses.set(ghostId, processes);
+    this.trackLiveProcess(ghostId, proc);
+    let exited = false;
+    const whenStopped = new Promise<void>(resolve => proc.once('exit', () => resolve()));
+    proc.once('exit', () => {
+      exited = true;
+      entry.stopping = true;
+      if (entry.hardKillTimer) this.clearTimer(entry.hardKillTimer);
+      processes.delete(entry);
+      if (processes.size === 0) this.harnessProcesses.delete(ghostId);
+    });
+    proc.on('error', () => this.stopHarnessProcess(entry, 'SIGKILL'));
+    // Drain endpoint diagnostics without recording input, credentials or plugin stderr.
+    proc.stderr.on('data', () => {});
+    const stillAuthorized = () =>
+      !this.destroyed && !entry.stopping && !this.harnessSpawnBlocked.has(ghostId)
+      && (this.stopGeneration.get(ghostId) ?? 0) === generation
+      && isGhostOwnerScopeUsable(this.deps.ownerScope, owner)
+      && this.resolveHarness(ghostId, harnessId)?.identity === resolved.identity;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timer = this.setTimer(() => reject(new Error('Task engine start timed out')), DEFAULT_START_TIMEOUT_MS);
+        timer.unref?.();
+        proc.once('spawn', () => { this.clearTimer(timer); resolve(); });
+        proc.once('error', () => { this.clearTimer(timer); reject(new Error('Task engine start failed')); });
+        proc.once('exit', () => { this.clearTimer(timer); reject(new Error('Task engine exited before ready')); });
+      });
+      if (!stillAuthorized()) throw new Error('The plugin changed while starting its task engine');
+      return proc;
+    } catch (error) {
+      this.stopHarnessProcess(entry, 'SIGKILL');
+      const stoppedByHost = this.destroyed || this.harnessSpawnBlocked.has(ghostId)
+        || (this.stopGeneration.get(ghostId) ?? 0) !== generation
+        || !isGhostOwnerScopeUsable(this.deps.ownerScope, owner);
+      const cause = stoppedByHost
+        ? new Error('The plugin changed while starting its task engine')
+        : error;
+      if (exited) throw new AgentStartupStoppedError(cause);
+      throw new AgentStartupCleanupPendingError('Waiting for the task engine to stop', { cause, whenStopped });
+    }
+  }
+
+  private resolveHarness(ghostId: string, harnessId: string): {
+    entryPath: string;
+    root: string;
+    identity: string;
+  } | null {
+    if (this.deps.startBlockedReason?.(ghostId)) return null;
+    const ghost = this.deps.getGhost(ghostId);
+    if (!ghost || GhostNodeRuntimeBroker.instanceId(ghost) !== ghostId || ghost.approval.state !== 'approved') return null;
+    const harness = approvedGhostHarnesses(ghost).find(item => item.id === harnessId);
+    if (!harness || !ghost.manifest.node?.entries?.includes(harness.entry)) return null;
+    const root = path.resolve(ghost.dir);
+    try {
+      const entryPath = resolveGhostContentPathSync(root, harness.entry, {
+        expect: 'file',
+        label: 'ACP task engine',
+      });
+      return { entryPath, root, identity: JSON.stringify([root, ghost.approval.revision, ghostHarnessApprovalKey(harness)]) };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Called after the enabled package is available, never by a plugin request. */
+  resumeHarnesses(ghostId: string): void {
+    this.harnessSpawnBlocked.delete(ghostId);
+  }
+
+  private stopHarnessProcess(entry: HarnessProcEntry, signal: 'SIGTERM' | 'SIGKILL'): void {
+    if (entry.stopping) return;
+    entry.stopping = true;
+    const kill = (requestedSignal: 'SIGTERM' | 'SIGKILL') => {
+      try { entry.proc.kill(requestedSignal); } catch { /* exit is tracked separately */ }
+    };
+    entry.hardKillTimer = this.setTimer(() => kill('SIGKILL'), PROCESS_STOP_GRACE_MS);
+    entry.hardKillTimer.unref?.();
+    kill(signal);
+  }
+
   /** 停用、更新或卸载一个插件时立即停止其名下**全部** Node 进程。 */
   stop(ghostId: string): void {
     this.stopGeneration.set(ghostId, (this.stopGeneration.get(ghostId) ?? 0) + 1);
     this.stoppedGhosts.add(ghostId);
+    this.harnessSpawnBlocked.add(ghostId);
+    for (const harness of this.harnessProcesses.get(ghostId) ?? []) {
+      this.stopHarnessProcess(harness, 'SIGTERM');
+    }
     for (const starting of [...(this.startingChildren.get(ghostId) ?? [])]) {
       this.stopStartingChild(starting);
     }
@@ -1683,6 +1857,9 @@ export class GhostNodeRuntimeBroker {
   /** Cindy 退出时收掉全部随包 Node 进程。 */
   destroyAll(): void {
     this.destroyed = true;
+    for (const processes of this.harnessProcesses.values()) {
+      for (const harness of processes) this.stopHarnessProcess(harness, 'SIGTERM');
+    }
     for (const [key, entry] of [...this.workers]) this.stopWorker(key, entry);
   }
 
@@ -1692,6 +1869,9 @@ export class GhostNodeRuntimeBroker {
 
   /** stop(ghostId) 置入:在途重试检测到后立即中止,不继续拉新进程。 */
   private readonly stoppedGhosts = new Set<string>();
+  /** Separate gate: normal node requests must not restart a stopped engine during an update. */
+  private readonly harnessSpawnBlocked = new Set<string>();
+  private readonly harnessProcesses = new Map<string, Set<HarnessProcEntry>>();
   /** 阻止刷新 OAuth 令牌期间跨停用/升级边界交付旧调用。 */
   private readonly stopGeneration = new Map<string, number>();
 

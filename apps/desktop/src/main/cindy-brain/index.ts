@@ -7835,6 +7835,9 @@ export function isBuiltinGhostRemovedByUser(id: string): boolean {
  * spawn 幂等,重复调用零成本;失败走熔断记账,不抛出(fire-and-forget)。
  */
 function spawnIfResident(ghost: InstalledGhost, allowPendingLegacy = false): void {
+  if (ghost.enabled && ghost.manifest.harnesses?.length && isGhostAvailableForActiveSession(ghost.manifest.id)) {
+    getGhostNodeRuntimeBroker().resumeHarnesses(installedGhostStoragePart(ghost));
+  }
   spawnResidentGhost(ghost, {
     isAvailable: isGhostAvailableForActiveSession,
     allowPendingLegacy,

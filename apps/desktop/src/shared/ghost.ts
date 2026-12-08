@@ -337,6 +337,7 @@ export const GHOST_NODE_CHILD_ID_RE = /^[A-Za-z0-9-]{1,64}$/;
  * 放 shared 是因为 broker(主进程)与引导层(worker 进程)都要认它,而引导层
  * 模块有 import 即执行的副作用,不能被 broker 直接 import。
  */
+export const GHOST_NODE_STDIO_B64_MAX_CHARS = 2 * 1024 * 1024;
 export const GHOST_NODE_CHILD_MODE_FLAG = '__cindy-node-child__';
 
 /**
