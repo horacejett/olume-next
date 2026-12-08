@@ -1,5 +1,6 @@
 import { parseGhostSecretCheck, type GhostSecretCheckDecl } from './secretCheck.js';
 import { parseGhostRoutineEvents, type GhostRoutineEvents } from './routineEvents.js';
+import { parseGhostHarnesses, type GhostHarnessDecl } from './pluginHarnesses.js';
 
 /** `.cindy` 包根目录中的 manifest 文件名。 */
 export const GHOST_MANIFEST_FILE = 'ghost.json';
@@ -971,6 +972,8 @@ export interface GhostManifest {
   subscribe?: GhostSubscribeNeeds;
   /** Autonomous publishing of declared events into user-configured routines. */
   routineEvents?: GhostRoutineEvents;
+  /** V3 plug-in task engines; each entry names a declared extra Node worker. */
+  harnesses?: GhostHarnessDecl[];
   /**
    * network 能力与访问范围。
    * 域名白名单 + 凭证声明由插件详情逐项展示,运行期主机代发并守门。
@@ -1180,6 +1183,7 @@ function isGhostManifestReservedRecordKey(value: string): boolean {
 
 const GHOST_MANIFEST_KNOWN_TOP_LEVEL_FIELDS = new Set([
   'routineEvents',
+  'harnesses',
   'schemaVersion',
   'id',
   'name',
@@ -3360,6 +3364,13 @@ export function validateGhostManifest(value: unknown): ManifestValidation {
     }
   }
 
+  let harnesses: GhostHarnessDecl[] | undefined;
+  if (prepared.schemaVersion === 3 && raw.harnesses !== undefined) {
+    const parsed = parseGhostHarnesses(raw.harnesses, node);
+    if (parsed.ok) harnesses = parsed.harnesses;
+    else return { ok: false, reason: parsed.reason };
+  }
+
   // preview 槽详单:与 slots 含 'preview' **严格成对**(有槽必有详单——域名
   // 范围是本能力的全部知情面,不允许"先装后说");域名语法与 network 白名单
   // 同一套(插件详情逐条展示)。
@@ -3848,6 +3859,7 @@ export function validateGhostManifest(value: unknown): ManifestValidation {
       ...(cindy !== undefined ? { cindy } : {}),
       ...(subscribe !== undefined ? { subscribe } : {}),
       ...(routineEvents !== undefined ? { routineEvents } : {}),
+      ...(harnesses !== undefined ? { harnesses } : {}),
       ...(network !== undefined ? { network } : {}),
       ...(raw.command !== undefined ? { command: raw.command as string } : {}),
       ...(keywords !== undefined ? { keywords } : {}),

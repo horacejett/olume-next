@@ -30,7 +30,23 @@ const validManifest = {
   tools: [{ name: 'help', description: 'Help with Acme tasks' }],
 } as const;
 
+import { activeGhostHarnesses } from '../pluginHarnesses.js';
+
 describe('Ghost manifest contract', () => {
+  it('matches ACP entries against the packaged Node declarations and keeps unknown protocols inert', () => {
+    const acp = { id: 'ag', name: 'Test ACP', protocol: 'acp', entry: 'engine.js' };
+    const base = {
+      ...validManifest, schemaVersion: 3, minCindyVersion: '0.1.148', slots: undefined,
+      node: { entry: 'worker.js', protocol: 'json-rpc-stdio', entries: ['engine.js'] },
+    };
+    const parsed = validateGhostManifest({ ...base, harnesses: [acp, { ...acp, id: 'future', protocol: 'acp/2' }] });
+    expect(parsed).toMatchObject({ ok: true, manifest: { harnesses: [acp, { id: 'future' }] } });
+    if (!parsed.ok) return;
+    expect(activeGhostHarnesses(parsed.manifest)).toEqual([acp]);
+    expect(validateGhostManifest({ ...base, harnesses: [{ ...acp, entry: 'worker.js' }] })).toMatchObject({ ok: false });
+    expect(validateGhostManifest({ ...base, harnesses: [acp, acp] })).toMatchObject({ ok: false });
+  });
+
   it.each([2, 3])('preserves the optional Host task card visibility flag in schema v%s', (schemaVersion) => {
     const base = {
       ...validManifest,

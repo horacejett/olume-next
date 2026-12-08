@@ -10,7 +10,7 @@
  * 每条安装路径都必须显式交出一个策略：用户或 Agent 发起的安装走 `prompt`，后台自动
  * 更新走 `automatic`（需要确认就跳过，不替用户点头），只有服务端默认安装走 `exempt`。
  */
-import type { GhostManifest, InstalledGhost } from '../../shared/ghost.js';
+import { declaredGhostHarnesses, type GhostManifest, type InstalledGhost } from '../../shared/ghost.js';
 import {
   evaluateGhostInstallConsent,
   ghostInstallConsentKey,
@@ -60,6 +60,23 @@ export function confirmedTaskCapability(
   const facts = evaluateGhostInstallConsent(installed, next);
   const shown = facts?.kind === 'install' ? facts.permissions : facts?.added;
   return shown?.some(item => item.key === `agent:${capability}`) ? true : undefined;
+}
+
+/**
+ * Bind the engine grant only to permission rows accepted for the actual package.
+ * A server's default installation does not grant a new local execution engine.
+ */
+export function confirmedHarnesses(
+  decision: GhostInstallConsentDecision,
+  installed: InstalledGhost | null | undefined,
+  next: GhostManifest,
+): string[] {
+  if (decision.mode !== 'confirmed') return [];
+  const facts = evaluateGhostInstallConsent(installed, next);
+  const shown = facts?.kind === 'install' ? facts.permissions : facts?.added;
+  return shown?.some(item => item.key === 'harnesses')
+    ? declaredGhostHarnesses(next).map(harness => harness.id)
+    : [];
 }
 
 /**

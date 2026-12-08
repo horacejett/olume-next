@@ -6972,6 +6972,8 @@
         "agentBackground": "可在后台自动让 Agent 开始新一轮工作",
         "agentBackgroundDetail": "不需要当次点击，但只能使用你曾为这个插件建立过关联的任务，可能产生模型费用。",
         "agentTasksRequest": "确认任务权限",
+        "harnesses": "提供执行引擎：{{names}}",
+        "harnessesDetail": "可在任务中读写工作目录、执行命令，并调用已授权的 OLUME 工具。",
         "agentTasks": "可创建和管理本插件的 {{appName}} 任务",
         "agentTasksDetail": "可发送消息、读取结果和停止本插件的执行，任务对你可见。沿用插件的 AI 配置，可能产生模型费用；不授予其他任务的访问权。",
         "agentTargets": "可向项目、已有任务和 BOT 投递消息",

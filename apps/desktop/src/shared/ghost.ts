@@ -1,5 +1,6 @@
 import { parseGhostSecretCheck, type GhostSecretCheckDecl } from '@cindy/plugin-protocol';
 import { parseGhostRoutineEvents, type GhostRoutineEvents } from '@cindy/plugin-protocol';
+import { activeGhostHarnesses, parseGhostHarnesses, type GhostHarnessDecl } from '@cindy/plugin-protocol';
 import { parseMailReader } from '@cindy/maker-shared/mail-message';
 import { parsePluginAuthorizationRequest, type PluginAuthorizationRequest, type PluginAuthorizationResult } from '@cindy/device-link';
 import {
@@ -1524,6 +1525,8 @@ export interface GhostManifest {
   subscribe?: GhostSubscribeNeeds;
   /** Autonomous publishing of declared events into user-configured routines. */
   routineEvents?: GhostRoutineEvents;
+  /** V3 plug-in task engines; approval belongs to the installation receipt. */
+  harnesses?: GhostHarnessDecl[];
   /**
    * 网络能力与范围。
    * 域名白名单 + 凭证声明,插件详情逐项展示,运行期主机代发并守门。
@@ -1663,6 +1666,8 @@ export interface InstalledGhost {
   taskCapabilityApproved?: true;
   /** Independent Host consent for cross-task/companion target access. */
   targetCapabilityApproved?: true;
+  /** Explicit approval only. Missing on older installations. */
+  approvedHarnesses?: string[];
   manifest: GhostManifest;
   /** 安装目录绝对路径(userData/brain/<id> 或 userData/brain/_ns/<org>/<id>)。 */
   dir: string;
@@ -1992,6 +1997,27 @@ export function ghostDeclaresHiddenTasks(manifest: Pick<GhostManifest, 'agent'> 
   return manifest?.agent?.tasks === true && manifest.agent.hiddenTasks === true;
 }
 
+export function declaredGhostHarnesses(manifest: Pick<GhostManifest, 'harnesses' | 'node'>): GhostHarnessDecl[] {
+  return activeGhostHarnesses(manifest);
+}
+
+export function approvedGhostHarnesses(
+  ghost: Pick<InstalledGhost, 'enabled' | 'manifest' | 'approval' | 'approvedHarnesses'>,
+): GhostHarnessDecl[] {
+  if (!ghost.enabled || ghost.approval.state !== 'approved') return [];
+  const approved = new Set(ghost.approvedHarnesses ?? []);
+  return declaredGhostHarnesses(ghost.manifest).filter(harness => approved.has(harness.id));
+}
+
+/** Execution identity that cannot inherit approval after a declaration changes. */
+export function ghostHarnessApprovalKey(harness: GhostHarnessDecl): string {
+  return JSON.stringify([
+    harness.id, harness.protocol, harness.entry,
+    harness.hostModelRouting?.protocols, harness.hostModelRouting?.providers,
+    harness.standaloneProvider === true,
+  ]);
+}
+
 export function ghostPermissionItems(manifest: GhostManifest): GhostPermissionItem[] {
   const items: GhostPermissionItem[] = [];
   for (const [category, actions] of Object.entries(manifest.cindy ?? {})) {
@@ -2262,6 +2288,21 @@ export function ghostPermissionItems(manifest: GhostManifest): GhostPermissionIt
       kind: 'session-context',
       labelKey: 'sessionContext',
       detailKey: 'sessionContextDetail',
+    });
+  }
+  // Keep the engine grant distinct from ordinary Node plug-in execution.
+  const harnesses = declaredGhostHarnesses(manifest);
+  if (harnesses.length) {
+    items.unshift({
+      key: 'harnesses',
+      kind: 'agent',
+      labelKey: 'harnesses',
+      labelArgs: {
+        names: harnesses.map(harness => harness.name).join(', '),
+        ids: harnesses.map(harness => harness.id).join(','),
+        engines: JSON.stringify(harnesses.map(ghostHarnessApprovalKey)),
+      },
+      detailKey: 'harnessesDetail',
     });
   }
   // preview 槽:白名单域名如实逐行列出(detail 原样展示作者声明,同 oauth
@@ -2584,7 +2625,9 @@ export function diffInstalledGhostPermissionItems(
   next: GhostManifest,
 ): GhostPermissionDiff {
   if (installed.approval.state === 'approved') {
-    return diffGhostPermissionItems(installed.manifest, next);
+    // A historical manifest can contain declarations that never got approved.
+    const harnesses = installed.manifest.harnesses?.filter(harness => installed.approvedHarnesses?.includes(harness.id));
+    return diffGhostPermissionItems({ ...installed.manifest, harnesses }, next);
   }
   return {
     added: ghostPermissionItems(next),
@@ -3003,6 +3046,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 
 const GHOST_MANIFEST_KNOWN_TOP_LEVEL_FIELDS = new Set([
   'routineEvents',
+  'harnesses',
   'schemaVersion',
   'id',
   'name',
@@ -4726,6 +4770,13 @@ function validateGhostManifestInput(value: unknown, preserveHistoricalTasks: boo
     return { ok: false, reason: 'slots 声明了 "node" 但缺少 node 工作进程详单' };
   }
 
+  let harnesses: GhostHarnessDecl[] | undefined;
+  if (prepared.schemaVersion === 3 && raw.harnesses !== undefined) {
+    const parsed = parseGhostHarnesses(raw.harnesses, node);
+    if (parsed.ok) harnesses = parsed.harnesses;
+    else if (!preserveHistoricalTasks) return { ok: false, reason: parsed.reason };
+  }
+
   // preview 槽详单:与 slots 含 'preview' **严格成对**(有槽必有详单——域名
   // 范围是本能力的全部知情面,不允许"先装后说");域名语法与 network 白名单
   // 同一套(插件详情逐条展示)。
@@ -6116,6 +6167,7 @@ function validateGhostManifestInput(value: unknown, preserveHistoricalTasks: boo
       ...(node !== undefined ? { node } : {}),
       ...(subscribe !== undefined ? { subscribe } : {}),
       ...(routineEvents !== undefined ? { routineEvents } : {}),
+      ...(harnesses !== undefined ? { harnesses } : {}),
       ...(network !== undefined ? { network } : {}),
       ...(preview !== undefined ? { preview } : {}),
       ...(skill !== undefined ? { skill } : {}),

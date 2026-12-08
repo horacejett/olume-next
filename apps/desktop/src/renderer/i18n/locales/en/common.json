@@ -7003,6 +7003,8 @@
         "agentBackground": "Can automatically start new Agent turns in the background",
         "agentBackgroundDetail": "Does not require a click each time, but can only use sessions you previously connected to this plugin. Model charges may apply.",
         "agentTasksRequest": "Review task permission",
+        "harnesses": "Provides task engines: {{names}}",
+        "harnessesDetail": "Can read and write the task working directory, run commands and call authorized OLUME tools.",
         "agentTasks": "Can create and manage its own {{appName}} tasks",
         "agentTasksDetail": "Can send messages, read results and stop its own executions. Tasks remain visible to you. Uses this plugin’s AI settings and may incur model charges; does not grant access to other tasks.",
         "agentTargets": "Can send messages to projects, existing tasks and BOTs",

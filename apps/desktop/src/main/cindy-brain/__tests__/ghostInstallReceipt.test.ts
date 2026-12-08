@@ -68,6 +68,29 @@ describe('GhostInstallReceiptStore cleanup', () => {
     expect(store.listPendingMutationIdsSync().state).toBe('unreadable');
   });
 
+  // 测试价值：真实 receipt 写读只保留本次 manifest 仍声明、协议可运行的引擎 id；没有该字段的旧 receipt
+  // 照常是已批准安装，只是不授予引擎（plugin-security-and-authoring.md §5，最小输入为缺字段的旧 receipt；unit）。
+  it('round trips approved task engines and keeps older receipts approved without them', async () => {
+    const base = createSetupReceipt();
+    const parsed = validateGhostManifest({ schemaVersion: 3, minCindyVersion: '0.1.61', id: 'hello', name: 'Hello', version: '1.0.0',
+      entry: 'main.js', node: { entry: 'worker.js', protocol: 'json-rpc-stdio', entries: ['engine.js'] },
+      harnesses: [{ id: 'dsh', name: 'DSH', protocol: 'acp', entry: 'engine.js' }, { id: 'later', name: 'Later', protocol: 'acp/2', entry: 'engine.js' }] });
+    if (!parsed.ok) throw new Error(parsed.reason);
+    await store.write(createGhostInstallReceipt({ ...base, manifest: parsed.manifest, localeResources: {}, skillContentSha256: {} }));
+    const old = store.read('hello');
+    if (old.state !== 'approved') throw new Error('fixture not approved');
+    expect(old.receipt.approvedHarnesses).toBeUndefined();
+    const confirmed = { ...old.receipt, approvedHarnesses: ['dsh', 'later', 'undeclared'] };
+    // The installation rechecks its owner in the same turn as receipt publication.
+    await expect(store.write(confirmed, { assertCurrent: () => { throw new Error('OWNER_CHANGED'); } }))
+      .rejects.toThrow('OWNER_CHANGED');
+    expect(store.read('hello')).toMatchObject({ state: 'approved', receipt: old.receipt });
+    expect(store.read('hello')).not.toMatchObject({ receipt: { approvedHarnesses: ['dsh'] } });
+    await store.write(confirmed);
+    expect(store.read('hello')).toMatchObject({ state: 'approved', receipt: { approvedHarnesses: ['dsh'], revision: old.receipt.revision } });
+  });
+
+
   function createSetupReceipt(): GhostInstallReceipt {
     const parsed = validateGhostManifest({
       schemaVersion: 2,

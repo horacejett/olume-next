@@ -46,6 +46,8 @@ import {
   ghostLocalePathFor,
   ghostInstallApprovalToken,
   ghostIconMimeType,
+  ghostHarnessApprovalKey,
+  declaredGhostHarnesses,
   isValidGhostId,
   ghostManifestToLegacyV2DigestFormat,
   resolveGhostManifestLocale,
@@ -106,6 +108,7 @@ import {
 } from './pluginInstanceRegistryService.js';
 import {
   assertManagedPluginParentSync,
+  approvedHarnessesField,
   createGhostInstallReceipt,
   effectiveInstallOrigin,
   legacyFirstPartyEligibilityAfterUpdate,
@@ -666,6 +669,14 @@ function canTakeBareKey(
     record.instanceKey === ghostId || record.contentRelId === ghostId);
   if (holders.length === 0) return true;
   return allowInactiveRootHolder && holders.every((record) => !record.active && record.namespace === null);
+}
+
+function unchangedApprovedHarnesses(previous: GhostInstallReceipt, next: GhostManifest): string[] {
+  const approved = new Set(previous.approvedHarnesses ?? []);
+  const declarations = new Set(declaredGhostHarnesses(previous.manifest)
+    .filter(harness => approved.has(harness.id)).map(ghostHarnessApprovalKey));
+  return declaredGhostHarnesses(next)
+    .filter(harness => declarations.has(ghostHarnessApprovalKey(harness))).map(harness => harness.id);
 }
 
 export class GhostManager {
@@ -2952,6 +2963,7 @@ export class GhostManager {
           approval: { state: 'approved', revision: receipt.revision },
           ...(receipt.taskCapabilityApproved === true ? { taskCapabilityApproved: true as const } : {}),
           ...(receipt.targetCapabilityApproved === true ? { targetCapabilityApproved: true as const } : {}),
+          ...approvedHarnessesField(receipt.approvedHarnesses, receipt.manifest),
           trust: receipt.trust,
           ...(!retired && receipt.manifest.skill?.items.length
             ? {
@@ -3829,6 +3841,7 @@ export class GhostManager {
     opts?: {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
+      approvedHarnesses?: readonly string[];
       initiallyEnabled?: boolean;
       expectedPackageSha256?: string;
       trustOverride?: GhostHostTrustOverride;
@@ -3854,6 +3867,7 @@ export class GhostManager {
     opts?: {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
+      approvedHarnesses?: readonly string[];
       initiallyEnabled?: boolean;
       expectedPackageSha256?: string;
       trustOverride?: GhostHostTrustOverride;
@@ -4027,6 +4041,7 @@ export class GhostManager {
           enabled: initiallyEnabled,
           ...(opts?.taskCapabilityApproved === true && approvedManifest.agent?.tasks === true ? {taskCapabilityApproved:true as const} : {}),
           ...(opts?.targetCapabilityApproved === true && approvedManifest.agent?.tasks === true && approvedManifest.agent.targets === true ? {targetCapabilityApproved:true as const} : {}),
+          approvedHarnesses: opts?.approvedHarnesses,
           trust,
           // 指纹取自包投影而不是刚发布的 finalDir:发布后被换的字节应当在快照
           // 对账时被拒,而不是被首读钉成批准基线(P0-8)。
@@ -4150,6 +4165,7 @@ export class GhostManager {
     opts: {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
+      approvedHarnesses?: readonly string[];
       expectedInstalledApproval: string;
       expectedPackageSha256?: string;
       trustOverride?: GhostHostTrustOverride;
@@ -4169,6 +4185,7 @@ export class GhostManager {
     opts: {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
+      approvedHarnesses?: readonly string[];
       expectedInstalledApproval: string;
       expectedPackageSha256?: string;
       trustOverride?: GhostHostTrustOverride;
@@ -4412,6 +4429,11 @@ export class GhostManager {
         manifest: approvedManifest,
         localeResources,
         enabled,
+        approvedHarnesses: [
+          ...(opts.approvedHarnesses ?? []),
+          ...((archiveId === undefined && approvalResult.state === 'approved')
+            ? unchangedApprovedHarnesses(approvalResult.receipt, approvedManifest) : []),
+        ],
         ...((opts.taskCapabilityApproved === true || (archiveId === undefined && approvalResult.state === 'approved' && approvalResult.receipt.taskCapabilityApproved === true)) &&
           approvedManifest.agent?.tasks === true ? { taskCapabilityApproved: true as const } : {}),
         ...((opts.targetCapabilityApproved === true || (archiveId === undefined && approvalResult.state === 'approved' && approvalResult.receipt.targetCapabilityApproved === true)) &&
