@@ -2,7 +2,7 @@
 
 ## 未发布
 
-- 桌面群聊在云端支持时提供话题搜索和分页，可打开旧话题继续回复。老版云沿用现有群聊入口。
+- 插件安装增加独立 ACP 执行授权，覆盖清单、权限确认和安装回执。 [验收](docs/olume/iterations/parallel-release-2026-12-08.md#antigravity)
 - 输入框选中「@」引用时保留后续文字和标点，编辑待发消息保留引用。合并后类型检查和 554 项相关测试通过。
 - Windows 插件工作进程识别宿主命令搜索环境。204 项相关回归通过，Windows 安装包验收待进行。
 - 桌面设备连接补齐短暂重置的握手确认和独立心跳超时，改善弱网下的重传与带宽估算。 [验证记录](docs/olume/iterations/upstream-v166-2026-12-08.md)
@@ -15,6 +15,14 @@
 - 桌面连接器插件接入 OpenConnector v1.11.0 的 Hacker News 公开只读操作及 Abstract API Key 配置。59 项定向检查通过，覆盖真实 Worker 和合成凭据。真实 Abstract 账户及 OAuth 授权待验。 [连接器验收](plugins/olume-connectors/README.md)
 - 桌面会议归档插件 0.1.1 可经「插件 → 导入本地插件」安装，支持音频归档、播放、改名和删除。隔离 Forge 打包和安装、Chromium 预览以及插件类型检查通过。录音、转写和纪要待继续开发。 [会议归档验收](docs/olume/iterations/meeting-installation-2026-12-03.md)
 - 将桌面插件账号与媒体确认的三处回归断言对齐现行 OLUME 文案。桌面权限、远程发送及工具消息投影共 341 项回归通过。H5 0.1.23 typecheck 和 22 项现有测试通过。 [本版范围](docs/olume/iterations/legacy-integrations-plan-2026-12-03.md)
+
+## Desktop 0.0.62 · BOT 群话题（2026-12-08）
+
+- 桌面群聊在服务端开放时支持话题搜索、分页及打开旧话题继续回复。国内 Apple 芯片 DMG 已签名、公证和装订。 [发行与验收](docs/olume/iterations/parallel-release-2026-12-08.md#bot-群话题)
+
+## H5 0.1.31 · 指定待发取消（2026-12-08）
+
+- 移动端可选择一条待发消息并确认取消，保留队列中其他待发内容。已发布到 `m.olume.cn`。 [发布与验证](docs/olume/iterations/parallel-release-2026-12-08.md#h5-待发消息)
 
 ## H5 0.1.29 · 点按录音（2026-12-06）
 
