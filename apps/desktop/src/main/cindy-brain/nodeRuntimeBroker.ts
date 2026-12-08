@@ -1523,7 +1523,13 @@ export class GhostNodeRuntimeBroker {
   }
 
   /** Open the approved raw-stdio endpoint; the Maker ACP engine owns protocol negotiation. */
-  async connectHarnessEndpoint(ghostId: string, harnessId: string, logger: Logger, expectedPackage?: string): Promise<{
+  async connectHarnessEndpoint(
+    ghostId: string,
+    harnessId: string,
+    logger: Logger,
+    expectedPackage?: string,
+    spawn = () => this.spawnHarness(ghostId, harnessId),
+  ): Promise<{
     transport: AcpLineTransport;
     approvedPackage: string;
     whenStopped: Promise<void>;
@@ -1541,13 +1547,22 @@ export class GhostNodeRuntimeBroker {
       if (!isGhostOwnerScopeUsable(this.deps.ownerScope, owner)
         || (this.stopGeneration.get(ghostId) ?? 0) !== generation
         || this.harnessSpawnBlocked.has(ghostId) || this.destroyed
-        || this.resolveHarness(ghostId, harnessId)?.identity !== identity) {
+        || this.readHarnessIdentity(ghostId, harnessId)?.identity !== identity) {
         throw new Error('The plugin changed while running its ACP task');
       }
     };
-    const proc = await this.spawnHarness(ghostId, harnessId);
+    const proc = await spawn();
     if (proc.stdin.destroyed) throw new AgentStartupStoppedError('Task engine exited before opening ACP transport');
     const raw = createAcpProcessTransport(proc, logger);
+    const whenStopped = new Promise<void>(resolve => raw.onClose(() => resolve()));
+    try {
+      assertAuthorized();
+    } catch (cause) {
+      try { await raw.close(); } catch {
+        throw new AgentStartupCleanupPendingError('Waiting for the task engine to stop', { cause, whenStopped });
+      }
+      throw new AgentStartupStoppedError(cause);
+    }
     const transport: AcpLineTransport = {
       write(line) {
         assertAuthorized();
@@ -1565,7 +1580,6 @@ export class GhostNodeRuntimeBroker {
       onClose: listener => raw.onClose(listener),
       close: () => raw.close(),
     };
-    const whenStopped = new Promise<void>(resolve => transport.onClose(() => resolve()));
     return { transport, approvedPackage, whenStopped, assertAuthorized };
   }
 
@@ -1675,11 +1689,7 @@ export class GhostNodeRuntimeBroker {
     }
   }
 
-  private resolveHarness(ghostId: string, harnessId: string): {
-    entryPath: string;
-    root: string;
-    identity: string;
-  } | null {
+  private readHarnessIdentity(ghostId: string, harnessId: string) {
     if (this.deps.startBlockedReason?.(ghostId)) return null;
     const ghost = this.deps.getGhost(ghostId);
     if (!ghost || GhostNodeRuntimeBroker.instanceId(ghost) !== ghostId || ghost.approval.state !== 'approved') return null;
@@ -1687,12 +1697,18 @@ export class GhostNodeRuntimeBroker {
     if (!harness || !ghost.manifest.node?.entries?.includes(harness.entry)) return null;
     if (harness.hostModelRouting && !harness.standaloneProvider) return null;
     const root = path.resolve(ghost.dir);
+    return { root, entry: harness.entry, identity: JSON.stringify([root, ghost.approval.revision, ghostHarnessApprovalKey(harness)]) };
+  }
+
+  private resolveHarness(ghostId: string, harnessId: string) {
+    const resolved = this.readHarnessIdentity(ghostId, harnessId);
+    if (!resolved) return null;
     try {
-      const entryPath = resolveGhostContentPathSync(root, harness.entry, {
+      const entryPath = resolveGhostContentPathSync(resolved.root, resolved.entry, {
         expect: 'file',
         label: 'ACP task engine',
       });
-      return { entryPath, root, identity: JSON.stringify([root, ghost.approval.revision, ghostHarnessApprovalKey(harness)]) };
+      return { root: resolved.root, entryPath, identity: resolved.identity };
     } catch {
       return null;
     }

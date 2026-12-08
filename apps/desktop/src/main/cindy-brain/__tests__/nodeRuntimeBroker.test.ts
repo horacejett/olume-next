@@ -2987,6 +2987,36 @@ describe('Host ACP plugin process', () => {
     },
   );
 
+  it('drops late ACP messages and stops the stream when installation consent changes', async () => {
+    const { ghost, root, cleanup } = installedHarness();
+    const proc = new FakeUtilityProcess();
+    const broker = new GhostNodeRuntimeBroker({
+      getGhost: () => ghost,
+      spawnChildProcess: () => createUtilityNodeWorkerProcess(
+        path.join(root, 'node', 'engine.cjs'), root, 'node-ghost', () => proc as never, [],
+      ),
+    });
+    try {
+      const start = vi.fn(() => broker.spawnHarness('node-ghost', 'engine'));
+      const approved = broker.readHarnessApprovalKey('node-ghost', 'engine')!;
+      const opening = broker.connectHarnessEndpoint('node-ghost', 'engine', createConsoleLogger('test'), approved, start);
+      proc.emit('message', { type: 'ready' });
+      const { transport, whenStopped } = await opening;
+      expect(start).toHaveBeenCalledOnce();
+      const receive = vi.fn();
+      transport.onLine(receive);
+      proc.stdout.write('{"hello":true}\n');
+      await vi.waitFor(() => expect(receive).toHaveBeenCalledOnce());
+      ghost.approval = { state: 'approved', revision: 'changed' };
+      expect(() => transport.write('{}')).toThrow('changed while running');
+      proc.stdout.write('{"stale":true}\n');
+      await vi.waitFor(() => expect(proc.postMessage).toHaveBeenLastCalledWith({ type: 'stdin-end' }));
+      expect(receive).toHaveBeenCalledOnce();
+      proc.emit('exit', 0);
+      await whenStopped;
+    } finally { broker.destroyAll(); cleanup(); }
+  });
+
   it('blocks missing consent, disabled installs and missing declared files before spawning', async () => {
     const { ghost, root, cleanup } = installedHarness();
     const spawnChildProcess = vi.fn();

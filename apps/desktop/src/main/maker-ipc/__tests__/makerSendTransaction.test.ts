@@ -444,6 +444,28 @@ describe('MCP App message authorization', () => {
 });
 
 describe('maker SEND transaction', () => {
+  it('rejects a non-local ACP input before restore, route changes or attachments', async () => {
+    const resolveLocalPluginEngine = vi.fn(async (_id: string, trusted: boolean) => {
+      expect(trusted).toBe(false);
+      throw new Error('requires the local desktop');
+    });
+    const restoreArchivedSessionForSend = vi.fn();
+    const applyPendingAgentSwitch = vi.fn();
+    const materializeDirectSendOssAttachments = vi.fn();
+    const { deps, session } = createDeps({
+      resolveLocalPluginEngine, restoreArchivedSessionForSend, applyPendingAgentSwitch,
+      materializeDirectSendOssAttachments,
+    });
+    const send = createMakerSendTransaction(deps);
+    await expect(send.sendToAgentAccepted('session-1', 'message', undefined, { origin: { kind: 'scheduler' } }))
+      .rejects.toThrow('requires the local desktop');
+    expect(resolveLocalPluginEngine).toHaveBeenCalledOnce();
+    expect(restoreArchivedSessionForSend).not.toHaveBeenCalled();
+    expect(applyPendingAgentSwitch).not.toHaveBeenCalled();
+    expect(materializeDirectSendOssAttachments).not.toHaveBeenCalled();
+    expect(session.send).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])('records the actual model only at dispatch (scheduled=%s)', async (scheduled) => {
     const applyPendingAgentSwitch = vi.fn(async () => {});
     const onModelDispatched = vi.fn();

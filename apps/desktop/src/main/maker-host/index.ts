@@ -1,6 +1,7 @@
 import type { CreatePluginEngineSessionOptions } from '@cindy/maker-core';
 import { buildLocalPluginEngineRuntime, openLocalDesktopPluginEngineTask } from './localPluginEngineRuntime.js';
 import { getGhostNodeRuntimeBroker } from '../cindy-brain/index.js';
+import { getPluginHarnessRegistry } from '../cindy-brain/pluginHarnesses.js';
 import { desktopEngineSessionStorage } from './session-storage.js';
 import { resolveHelperSurface } from '../mcp-integrations/helperSurface.js';
 import { configureSessionModelInterfaceStorage, sessionModelInterface } from './session-model-interface.js';
@@ -2386,6 +2387,7 @@ export function getMaker(): Maker {
       logger: desktopMakerLogger,
       version: app.getVersion(),
       broker: getGhostNodeRuntimeBroker,
+      registry: getPluginHarnessRegistry,
       preparePiExtraSpawnConfig: (providers, ctx) => getPiExtraSpawnConfig(providers, desktopMakerLogger, ctx),
       mcpProviders: _mcpProviders.pi ?? _mcpProviders.codex ?? [],
       makerMemory: makerMemoryManager,

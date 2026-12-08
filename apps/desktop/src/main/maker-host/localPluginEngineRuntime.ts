@@ -5,6 +5,7 @@ import {
 import { promises as fs } from 'node:fs';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 
+import type { PluginHarnessRegistry } from '../cindy-brain/pluginHarnesses.js';
 import type { GhostNodeRuntimeBroker } from '../cindy-brain/nodeRuntimeBroker.js';
 import type { SessionRowSnapshot } from '../localDb/ipc/sessions.js';
 import { parsePluginEngineProviderId } from './pluginEngineIdentity.js';
@@ -21,6 +22,7 @@ export function buildLocalPluginEngineRuntime(deps: {
   logger: AcpAgentDeps['logger'];
   version: string;
   broker(): Pick<GhostNodeRuntimeBroker, 'connectHarnessEndpoint'>;
+  registry(): Pick<PluginHarnessRegistry, 'spawn'>;
   preparePiExtraSpawnConfig: NonNullable<AcpAgentDeps['preparePiExtraSpawnConfig']>;
   mcpProviders?: AcpAgentDeps['mcpProviders'];
   makerMemory?: AcpAgentDeps['makerMemory'];
@@ -57,7 +59,7 @@ export function buildLocalPluginEngineRuntime(deps: {
         if (!expectedPackage) throw new AgentStartupStoppedError('插件引擎任务缺少安装授权。');
         // The broker rechecks the installation receipt, permissions and owner generation.
         return (await deps.broker().connectHarnessEndpoint(
-          provider.ghostId, provider.harnessId, logger, expectedPackage,
+          provider.ghostId, provider.harnessId, logger, expectedPackage, () => deps.registry().spawn(provider.engineKey),
         )).transport;
       },
     },

@@ -154,7 +154,9 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'win32')('o
     const { cwd, db, dbFile } = seed();
     const logger = createConsoleLogger('desktop-acp-test');
     const methods: string[] = [];
-    const connectHarnessEndpoint = vi.fn(async () => {
+    const spawn = vi.fn(async () => ({}) as Awaited<ReturnType<GhostNodeRuntimeBroker['spawnHarness']>>);
+    const connectHarnessEndpoint = vi.fn<GhostNodeRuntimeBroker['connectHarnessEndpoint']>(async (_ghost, _id, _log, _proof, start) => {
+      await start?.();
       let receive: ((line: string) => void) | undefined;
       const transport: AcpLineTransport = {
         write(line) {
@@ -191,7 +193,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'win32')('o
     const build = (sqlite: Database.Database) => {
       const maker = new Maker({
         agents: { acp: buildLocalPluginEngineRuntime({
-          broker: () => broker, preparePiExtraSpawnConfig: async () => null, logger, version: '0.0.63',
+          broker: () => broker, registry: () => ({ spawn }), preparePiExtraSpawnConfig: async () => null, logger, version: '0.0.63',
         }) },
         storage: new DesktopSessionStorage(true), logger,
       });
@@ -238,6 +240,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'win32')('o
       type: 'text', data: expect.objectContaining({ text: '验证回复' }),
     })));
     expect(methods).toEqual(['initialize', 'session/new', 'session/prompt']);
+    expect(spawn).toHaveBeenCalledExactlyOnceWith('_root__english:agy');
     await first.maker.closeSession(input.id);
     expect(db.prepare(`SELECT agent_kind, source, sdk_session_id, plugin_engine_approval_key
       FROM sessions WHERE id = ?`).get(input.id)).toEqual({
@@ -257,5 +260,6 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'win32')('o
     await expect(second.ipc.invoke(MAKER_INVOKE.CREATE_SESSION, input))
       .rejects.toThrow('该任务的插件引擎、授权或工作目录已变化');
     expect(connectHarnessEndpoint).toHaveBeenCalledTimes(2);
+    expect(spawn).toHaveBeenCalledTimes(2);
   });
 });
