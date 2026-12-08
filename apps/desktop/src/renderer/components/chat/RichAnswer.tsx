@@ -11,10 +11,18 @@ import {
   Image,
   Users,
   Star,
+  X,
+  Maximize2,
+  ExternalLink,
+  CornerDownLeft,
 } from 'lucide-react';
+import * as Dialog from '@radix-ui/react-dialog';
 import {
   Fragment,
   cloneElement,
+  createContext,
+  useContext,
+  useId,
   createElement,
   isValidElement,
   type ReactElement,
@@ -33,6 +41,11 @@ import {
   richVector,
   RichAnswerStream,
   RichInteractionMemory,
+  RichSubmissionController,
+  richSendPreview,
+  richOpenTarget,
+  RICH_EXPRESSION_ARGUMENT_LIMIT,
+  type RichSendIssue,
   richAction,
   richChart,
   richLinePlot,
@@ -52,9 +65,23 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Slider } from '@/components/ui/slider';
+import { WINDOW_DRAG_STYLE, WINDOW_NO_DRAG_STYLE } from '@/components/layout/windowDrag';
+import { useSessionQuickSend } from './SessionQuickSendContext';
 import './rich-answer.css';
 
-/** Answer colors are Cindy theme tokens, so they follow the mode without re-rendering. */
+/**
+ * A component image whose managed media address is a placeholder or truncated: it renders
+ * the invalid-image status instead of an image.
+ * Both media namespaces are served by the Desktop protocol; reloading such a
+ * reference cannot recover the existing image.
+ */
+function isInvalidRichImageSource(source: string): boolean {
+  return /^cindy-media:/i.test(source)
+    && !/^cindy-media:\/\/blobs\/[a-f0-9]{64}\.[a-zA-Z0-9]+$/.test(source)
+    && !/^cindy-media:\/\/client-wallpaper\/[a-f0-9]{64}\.(webp|mp4)$/.test(source);
+}
+
+/** Answer colors use theme tokens and follow the mode without re-rendering. */
 const palette: RichPalette = {
   primary: 'var(--text-primary)',
   secondary: 'var(--text-secondary)',
@@ -90,6 +117,127 @@ const memory = new RichInteractionMemory({
     localStorage.setItem('cindy.richAnswer.viewState.v1', value);
   },
 });
+const submissions = new RichSubmissionController(memory);
+
+/** A part the answer marks `expand:true` can open over the window. Like every modal it
+ * closes with its close button or Esc, not a click outside (DESIGN.md §4 Dialog & Modal). */
+function RichExpandable({ label, body, children }: { label: string; body: ReactNode; children: ReactNode }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="rich-answer-expandable">
+      {children}
+      <Dialog.Root open={open} onOpenChange={setOpen}>
+        <Dialog.Trigger asChild>
+          <Button type="button" variant="secondary" tone="quiet" size="md" compact className="rich-answer-expand"
+            aria-label={t('richAnswer.expand')} title={t('richAnswer.expand')}>
+            <Maximize2 size={14} aria-hidden="true" />
+          </Button>
+        </Dialog.Trigger>
+        <Dialog.Portal>
+          <Dialog.Overlay className="modal-scrim fixed inset-0 z-modal" style={WINDOW_DRAG_STYLE}>
+            <Dialog.Content className="modal-panel rich-answer-expanded fixed inset-0 z-modal m-auto flex flex-col p-4"
+              style={WINDOW_NO_DRAG_STYLE} aria-describedby={undefined}
+              onPointerDownOutside={(event) => event.preventDefault()}>
+              <div className="rich-answer-expanded-head">
+                <Dialog.Title className="rich-answer-heading">{label}</Dialog.Title>
+                <Dialog.Close asChild>
+                  <Button type="button" variant="secondary" tone="quiet" size="md" compact aria-label={t('richAnswer.close')} title={t('richAnswer.close')}>
+                    <X size={14} aria-hidden="true" />
+                  </Button>
+                </Dialog.Close>
+              </div>
+              <div className="rich-answer rich-answer-expanded-body">{open && body}</div>
+            </Dialog.Content>
+          </Dialog.Overlay>
+        </Dialog.Portal>
+      </Dialog.Root>
+    </div>
+  );
+}
+
+/** Long messages (annotation coordinates, pasted lists) fold to four lines; the full
+ * text stays one click away, so the user still sees exactly what will be sent. */
+function RichSendPreview({ text, id }: { text: string; id?: string }) {
+  const { t } = useTranslation();
+  const ref = useRef<HTMLParagraphElement>(null);
+  const [open, setOpen] = useState(false);
+  const [foldable, setFoldable] = useState(false);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || open) return;
+    const measure = () => setFoldable(element.scrollHeight > element.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    let rafId: number | null = null;
+    const scheduleMeasure = () => {
+      if (typeof requestAnimationFrame === 'undefined') {
+        measure();
+        return;
+      }
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        measure();
+      });
+    };
+    const observer = new ResizeObserver(scheduleMeasure);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
+  }, [text, open]);
+  return <div className="rich-answer-send-preview">
+    <p id={id} ref={ref} className="rich-answer-caption" data-folded={open ? undefined : ''}>{text}</p>
+    {(foldable || open) && <button type="button" className="rich-answer-more" aria-expanded={open}
+      onClick={() => setOpen(value => !value)}>
+      {open ? t('richAnswer.showLess') : t('richAnswer.showMore')}
+    </button>}
+  </div>;
+}
+
+const SendChoiceGroup = createContext(false);
+
+function ChoiceLabel({ text }: { text: string }) {
+  // Break long identifiers at word boundaries before splitting a word mid-letter.
+  const words = text.split(/(?<=[a-z0-9])(?=[A-Z])/);
+  return <span className="rich-answer-choice-label">{words.map((word, index) => (
+    <Fragment key={index}>{index > 0 && <wbr />}{word}</Fragment>
+  ))}</span>;
+}
+
+function RichSendAction({ node, text, issue, receiptKey, ready, style }: {
+  node: RichNode; text?: string; issue?: RichSendIssue; receiptKey: string; ready: boolean;
+  style?: CSSProperties;
+}) {
+  const { t } = useTranslation();
+  const sender = useSessionQuickSend();
+  const choice = useContext(SendChoiceGroup);
+  const previewId = useId();
+  const status = useSyncExternalStore(submissions.subscribe, () => submissions.status(receiptKey, text));
+  const disabled = !ready || !sender || !text || status === 'sending' || status === 'sent';
+  const preview = text && <RichSendPreview text={text} id={previewId} />;
+  const label = richString(node, 'label', richString(node, 'text')) || t('richAnswer.send');
+  const feedback = status === 'sending' ? t('richAnswer.sending') : status === 'sent' ? t('richAnswer.sent') : '';
+  const messages = <>
+    {ready && sender && issue && <p className="rich-answer-caption" role="status">
+      {t(`richAnswer.${issue}`, { limit: RICH_EXPRESSION_ARGUMENT_LIMIT })}
+    </p>}
+    {status === 'failed' && <p className="rich-answer-caption" role="alert">{t('richAnswer.sendFailed')}</p>}
+  </>;
+  return <div className="rich-answer-layout rich-answer-stack rich-answer-send" data-choice={choice || undefined} style={style}>
+    {!choice && preview}
+    <Button type="button" variant="secondary" className="rich-answer-button" disabled={disabled} aria-busy={status === 'sending' || undefined}
+      aria-describedby={choice && text ? previewId : undefined}
+      onClick={() => { if (!disabled) void submissions.submit(receiptKey, text, value => sender.send(value, { literalText: true, independent: true })); }}>
+      {choice ? <ChoiceLabel text={label} /> : feedback || label}
+      {choice && (status === 'sent' ? <Check size={14} aria-hidden="true" /> : <CornerDownLeft size={14} aria-hidden="true" />)}
+      {choice && feedback && <span className="sr-only">{feedback}</span>}
+    </Button>
+    {choice ? <div className="rich-answer-choice-details">{preview}{messages}</div> : messages}
+  </div>;
+}
 /** Component identities and user input survive content patches; no generated HTML executes. */
 export function RichAnswer({
   source,
@@ -148,8 +296,11 @@ function RichAnswerDocument({
   const render = (id: string): ReactNode => {
     const node = doc.nodes.get(id);
     if (!node) return null;
-    const result = renderContent(id),
-      visual = richVisualStyle(node, palette);
+    const content = renderContent(id);
+    const result = node.kind === 'button' && node.props.expand === true
+      ? <RichExpandable label={richString(node, 'label')} body={content}>{content}</RichExpandable>
+      : content;
+    const visual = richVisualStyle(node, palette);
     if (!isValidElement(result) || !Object.keys(visual).length) return result;
     const element = result as ReactElement<{ style?: CSSProperties }>;
     const media = ['image', 'video', 'audio'].includes(node.kind);
@@ -181,6 +332,24 @@ function RichAnswerDocument({
   const renderContent = (id: string): ReactNode => {
     const node = doc.nodes.get(id);
     if (!node) return null;
+    const imageSource = node.kind === 'image' ? richString(node, 'src').trim() : '';
+    // Managed blob addresses contain a complete fingerprint. Reloading a
+    // placeholder or truncated reference cannot recover the existing image.
+    if (isInvalidRichImageSource(imageSource)) {
+      const message = t('richAnswer.requestImageAgainMessage', {
+        name: JSON.stringify(richString(node, 'alt', id)),
+        source: JSON.stringify(imageSource.replace(/^cindy-media:\/*/i, '') || id),
+      });
+      return <div data-rich-node={id} className="rich-answer-layout rich-answer-stack" style={{ overflowWrap: 'anywhere' }}>
+        <p className="rich-answer-caption" role="status">{complete ? t('richAnswer.invalidImageReference') : '…'}</p>
+        {complete && <RichSendAction
+          node={{ ...node, kind: 'button', props: { label: t('richAnswer.requestImageAgain') } }}
+          text={message.length <= 16_000 ? message : undefined}
+          receiptKey={`${stateKey}:invalid-image:${id}`} ready
+        />}
+        {richString(node, 'caption') && <p className="rich-answer-caption">{richString(node, 'caption')}</p>}
+      </div>;
+    }
     if (richCalculationUnavailable(node, values))
       return (
         <p className="rich-answer-caption" role="status">
@@ -257,10 +426,15 @@ function RichAnswerDocument({
       case 'stack':
       case 'row':
       case 'grid':
-      case 'group':
+      case 'group': {
+        const choices = (node.kind === 'row' || node.kind === 'grid') && node.children.length > 1 && node.children.every(child => {
+          const item = doc.nodes.get(child);
+          return item?.kind === 'button' && 'send' in item.props && !('open' in item.props || 'call' in item.props);
+        });
         return (
           <div
             data-rich-node={id}
+            data-choice-layout={choices ? (node.props.weights || node.props.layout === 'aside' ? 'fixed' : 'flow') : undefined}
             className={`rich-answer-layout rich-answer-${node.kind}${Array.isArray(node.props.weights) ? ' rich-answer-grid' : ''}${richString(node, 'layout') === 'aside' ? ' rich-answer-aside' : ''}`}
             style={
               {
@@ -275,9 +449,10 @@ function RichAnswerDocument({
               } as CSSProperties
             }
           >
-            {children}
+            <SendChoiceGroup.Provider value={choices}>{children}</SendChoiceGroup.Provider>
           </div>
         );
+      }
       case 'stat':
         return (
           <div className="rich-answer-stat">
@@ -352,12 +527,26 @@ function RichAnswerDocument({
           </label>
         );
       case 'button':
+        if (Object.prototype.hasOwnProperty.call(node.props, 'open')) {
+          const url = richOpenTarget(node, values);
+          return (
+            <Button type="button" variant="secondary" tone="quiet" className="rich-answer-button" disabled={!url} title={url}
+              onClick={() => { if (url) void window.electronAPI.openExternal(url); }}>
+              <span className="rich-answer-button-label">{label || richString(node, 'text')}</span>
+              <ExternalLink size={14} aria-hidden="true" />
+            </Button>
+          );
+        }
+        if (Object.prototype.hasOwnProperty.call(node.props, 'send'))
+          return <RichSendAction node={node} {...richSendPreview(node, values)} receiptKey={`${stateKey}:sent:${id}`} ready={complete && !doc.issues} />;
         return (
-          <Button variant="secondary" tone="quiet" onClick={() => apply(node)}>
+          <Button type="button" variant="secondary" tone="quiet" className="rich-answer-button" onClick={() => apply(node)}>
             {label || richString(node, 'text')}
           </Button>
         );
       case 'form':
+        if (Object.prototype.hasOwnProperty.call(node.props, 'send'))
+          return <div className="rich-answer-layout rich-answer-stack">{children}<RichSendAction node={node} {...richSendPreview(node, values)} receiptKey={`${stateKey}:sent:${id}`} ready={complete && !doc.issues} /></div>;
         return (
           <form
             className="rich-answer-layout rich-answer-stack"
@@ -368,7 +557,7 @@ function RichAnswerDocument({
           >
             {children}
             {label && (
-              <Button type="submit" variant="secondary">
+              <Button type="submit" variant="secondary" className="rich-answer-button">
                 {label}
               </Button>
             )}
@@ -401,6 +590,7 @@ function RichAnswerDocument({
                   aria-selected={selected === child}
                   variant="secondary"
                   tone="quiet"
+                  className="rich-answer-button"
                   onClick={() => change(bind, child)}
                 >
                   {richString(doc.nodes.get(child)!, 'label', child)}

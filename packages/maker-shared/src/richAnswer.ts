@@ -430,6 +430,9 @@ export function richResolvedValues(
   return values;
 }
 
+export const RICH_EXPRESSION_ARGUMENT_LIMIT = 32;
+type RichEvaluationIssue = "sendTooManyArguments" | "sendValueUnavailable";
+
 /** Whitelisted arithmetic, never JavaScript. Unavailable values cannot coerce to zero. */
 export function richEvaluate(
   expr: unknown,
@@ -437,12 +440,29 @@ export function richEvaluate(
   depth = 0,
   resolve?: (id: string) => RichValue | undefined,
 ): RichValue | undefined {
+  return evaluateRichExpression(expr, values, depth, resolve);
+}
+
+function evaluateRichExpression(
+  expr: unknown,
+  values: RichValues,
+  depth: number,
+  resolve?: (id: string) => RichValue | undefined,
+  reportIssue?: (issue: RichEvaluationIssue) => void,
+): RichValue | undefined {
   if (value(expr)) return expr;
   if (!record(expr) || depth > 16) return undefined;
-  if (typeof expr.ref === "string")
-    return own(values, expr.ref) ? values[expr.ref] : resolve?.(expr.ref);
-  if (!Array.isArray(expr.args) || expr.args.length > 32) return undefined;
-  const evaluate = (x: unknown) => richEvaluate(x, values, depth + 1, resolve);
+  if (typeof expr.ref === "string") {
+    const result = own(values, expr.ref) ? values[expr.ref] : resolve?.(expr.ref);
+    if (result === undefined) reportIssue?.("sendValueUnavailable");
+    return result;
+  }
+  if (!Array.isArray(expr.args)) return undefined;
+  if (expr.args.length > RICH_EXPRESSION_ARGUMENT_LIMIT) {
+    reportIssue?.("sendTooManyArguments");
+    return undefined;
+  }
+  const evaluate = (x: unknown) => evaluateRichExpression(x, values, depth + 1, resolve, reportIssue);
   // Evaluate only the selected branch: an unused forward reference is harmless.
   if (expr.op === "if") {
     if (expr.args.length !== 3) return undefined;
@@ -553,6 +573,80 @@ export function richAction(
     });
   }
   return changes;
+}
+
+export type RichSendIssue = RichEvaluationIssue | "sendTextUnavailable";
+
+/** Optional message action. The host supplies the current conversation; generated
+ * content cannot select a recipient, tool or command. Nothing runs on value changes. */
+export function richSendPreview(node: RichNode, values: RichValues): {
+  text?: string;
+  issue?: RichSendIssue;
+} {
+  if (node.kind !== "button" && node.kind !== "form") return {};
+  let issue: RichEvaluationIssue | undefined;
+  const text = evaluateRichExpression(node.props.send, values, 0, undefined, reason => { issue ??= reason; });
+  return typeof text === "string" && text.trim() && text.length <= 16_000
+    ? { text: text.trim() }
+    : { issue: issue ?? "sendTextUnavailable" };
+}
+
+export function richSendText(node: RichNode, values: RichValues): string | undefined {
+  return richSendPreview(node, values).text;
+}
+
+/** Web and mail links only; answers cannot open local paths or app URLs. */
+function richSafeUrl(v: RichValue | undefined): string | undefined {
+  if (typeof v !== "string") return undefined;
+  const url = v.trim();
+  return url.length <= 2048 && /^(https?:\/\/[^\s]+|mailto:[^\s]+)$/i.test(url) ? url : undefined;
+}
+/** `button` with `open`: opens the address in the browser. Nothing is sent or called. */
+export function richOpenTarget(node: RichNode, values: RichValues): string | undefined {
+  return node.props.open === undefined ? undefined : richSafeUrl(richEvaluate(node.props.open, values));
+}
+
+export type RichMessageSender = (text: string) => Promise<boolean>;
+export type RichSubmissionStatus = "idle" | "sending" | "sent" | "failed";
+
+/** Click receipts live outside model-editable bindings. Pending submissions survive
+ * virtualization, and failed sends leave controls untouched for an explicit retry. */
+export class RichSubmissionController {
+  private pending = new Set<string>();
+  private failed = new Set<string>();
+  private listeners = new Set<() => void>();
+  constructor(private memory: RichInteractionMemory) {}
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    const unsubscribe = this.memory.subscribe(listener);
+    return () => { this.listeners.delete(listener); unsubscribe(); };
+  };
+  private notify() { this.listeners.forEach(listener => listener()); }
+  status(key: string, text: string | undefined): RichSubmissionStatus {
+    if (this.pending.has(key)) return "sending";
+    if (text !== undefined && this.memory.get(key).text === text) return "sent";
+    return this.failed.has(key) ? "failed" : "idle";
+  }
+  async submit(key: string, text: string, send: RichMessageSender): Promise<void> {
+    if (["sending", "sent"].includes(this.status(key, text))) return;
+    this.pending.add(key);
+    this.failed.delete(key);
+    this.notify();
+    try {
+      await this.memory.load();
+      if (this.memory.get(key).text === text) return;
+      if (!await send(text)) throw new Error("message-not-accepted");
+      this.memory.set(key, { text });
+      this.memory.flushSync();
+      await this.memory.flush();
+    } catch {
+      this.failed.add(key);
+      if (this.failed.size > 256) this.failed.delete(this.failed.values().next().value!);
+    } finally {
+      this.pending.delete(key);
+      this.notify();
+    }
+  }
 }
 
 /** Route media and links through the existing Markdown trust and file-origin path. */
