@@ -24,6 +24,7 @@ it('packages Antigravity with the approved engine identity and localized OLUME c
 
     const manager = new GhostManager({ getRootDir: () => root, getLocale: () => 'zh-CN' });
     const inspected = await manager.inspect(packed.cindyPath);
+    if ('rejection' in inspected) throw new Error(JSON.stringify(inspected.rejection));
     expect(inspected.manifest).toMatchObject({
       id: 'cindy-antigravity-acp',
       name: 'Antigravity',

@@ -160,6 +160,7 @@ import {
   GHOST_MEDIA_CAPABILITIES,
   GHOST_NETWORK_MAX_CONNECTIONS_PER_DECL,
   GHOST_NOTIFY_MIN_INTERVAL_MS,
+  approvedGhostHarnesses,
   ghostInstallApprovalToken,
   ghostNetworkAuthorizationWithinCap,
   ghostNodeSecretAuthorizationWithinCap,
@@ -280,6 +281,7 @@ import {
   sendToGhostLogic,
   setGhostAppContextProvider,
   setGhostConnectionsHandler,
+  setGhostHarnessesHandler,
   setGhostKvStore,
   setGhostMediaModelsProvider,
   setGhostAgentModelsProvider,
@@ -290,6 +292,11 @@ import {
 } from './runtime/electronSandboxAdapter.js';
 import { CURRENT_CINDY_REGION } from '../../shared/brandRegion.js';
 import { createGhostKvStore, removeGhostKvBestEffort, type GhostKvStore } from './ghostKvStore.js';
+import { handleGhostHarnessesRequest, type GhostHarnessesEndpointStore } from './runtime/ghostHarnessesEndpoint.js';
+import {
+  configurePluginHarnessRegistry,
+  reconcilePluginHarnesses,
+} from './pluginHarnesses.js';
 import {
   evaluateGhostSetupAssessment,
   handleGhostSetupStatusRequest,
@@ -7754,6 +7761,8 @@ async function uninstallGhostAndCleanupLocked(
       storagePart,
       log,
     );
+    try { publishedHarnessesStore().remove(storagePart); }
+    catch { log.warn('could not remove plugin engine availability', { ghostId: storagePart }); }
     if (storagePart) {
       try {
         await fs.promises.rm(ownerScopedUserDataPath('ghost-fs', storagePart), {
@@ -8213,6 +8222,37 @@ export function registerGhostIpc(): void {
       ghostKv.write(ghostId, value);
       getGhostSetupChangeBus().emit(ghostId, { source: 'kv' });
     },
+  });
+  setGhostHarnessesHandler(({ ghostId, method, readBodyText, isCurrent }) => {
+    const target = ghostInstallMutationTargetFor(ghostId);
+    return handleGhostHarnessesRequest({
+      ghostId, method, readBodyText,
+      isCurrent: () => isCurrent() && ghostInstallMutationTargetFor(ghostId) === target,
+      declared: () => {
+        const ghost = findGhostForInstanceId(ghostId);
+        return ghost ? approvedGhostHarnesses(ghost) : null;
+      },
+      store: publishedHarnessesStore(),
+      onChanged: () => reconcilePluginHarnesses(),
+    });
+  });
+  configurePluginHarnessRegistry({
+    listGhosts: availableGhosts,
+    isAvailable: isGhostAvailableForActiveSession,
+    readAvailability: (ghostId) => publishedHarnessesStore().read(ghostId),
+    uiLocale: () => currentGhostAppContext().context.locale,
+    ownerScopeKey: () => JSON.stringify({
+      ...captureDataOwnerBroadcastScope(),
+      boundaryPending: isAppSessionBoundaryPending(),
+    }),
+    spawn: (ghostId, harnessId, opts) => {
+      if (opts && Object.keys(opts).length > 0) {
+        throw new Error('The current plugin engine only supports the default local workspace and account');
+      }
+      return getGhostNodeRuntimeBroker().spawnHarness(ghostId, harnessId);
+    },
+    requestRefresh: (ghostId) => sendToGhostLogic(ghostId, { type: 'harnesses-refresh-requested' }),
+    log,
   });
   // /secrets 只写通道(network user 与 node.secretBindings 凭证一律由意识
   // settingsHtml 收单入库——宿主凭证渲染 2026-07-13 整体退役):现查在装
@@ -10122,6 +10162,26 @@ function broadcastGhostProvisioning(active: boolean): void {
   broadcastGhostWindowPush('ghosts:provisioning', { active });
 }
 
+/** 发布状态与安装回执绑定，换包后需由新版本重新检测。 */
+function publishedHarnessesStore(): GhostHarnessesEndpointStore & Pick<GhostKvStore, 'remove'> {
+  const store = createGhostKvStore({
+    getRootDir: () => ownerScopedUserDataPath('ghost-published-harnesses'),
+    log,
+  });
+  return {
+    read(ghostId) {
+      const target = ghostInstallMutationTargetFor(ghostId);
+      const previous = target ? store.read(ghostId) : {};
+      return target && previous.target === target ? previous : {};
+    },
+    write(ghostId, value) {
+      const target = ghostInstallMutationTargetFor(ghostId);
+      if (target) store.write(ghostId, { ...value, target });
+    },
+    remove: (ghostId) => store.remove(ghostId),
+  };
+}
+
 /**
  * `rosterAuthoritative` = 传进来的这份清单是否来自**刚做完的完整扫描**。
  * 只影响未读孤儿扫尾:权威的空表意味着"插件真的一个都没有了",要清账本;
@@ -10143,6 +10203,7 @@ function broadcastGhostsChanged(
   if (!opts?.projectionOnly) {
     getGhostSetupManifestTracker().note(ghosts);
     sweepRevokedGhostUnread(ghosts, rosterAuthoritative);
+    reconcilePluginHarnesses();
   }
   const visible = ghosts
     .filter((ghost) => isGhostAvailableForActiveSession(ghost.manifest.id))

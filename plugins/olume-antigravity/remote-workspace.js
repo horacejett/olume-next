@@ -189,8 +189,8 @@ const STOPPED_MESSAGE =
   + 'Antigravity tried to use a tool on this computer, so the task was stopped. '
   + "This task's files are on another computer; it may only use the tools that computer provides.";
 const HOOKS_NOT_LOADED_MESSAGE =
-  'Antigravity 没有载入 Cindy 为这个任务设置的工具限制，任务已停止。这个任务的文件在另一台电脑上，没有这些限制时它可能使用这台电脑上的工具。\n\n'
-  + 'Antigravity did not load the tool restrictions Cindy set for this task, so the task was stopped. '
+  'Antigravity 没有载入 OLUME 为这个任务设置的工具限制，任务已停止。这个任务的文件在另一台电脑上，没有这些限制时它可能使用这台电脑上的工具。\n\n'
+  + 'Antigravity did not load the tool restrictions OLUME set for this task, so the task was stopped. '
   + "This task's files are on another computer; without these restrictions it could use tools on this computer.";
 
 function isGuestWorkspaceLaunch(argv) {
@@ -364,7 +364,7 @@ function agentDefinition(serverNames, { fullTools = false, instructions = '' } =
   return [
     '---',
     `name: ${AGENT_NAME}`,
-    'description: Works on a project that is on another computer, through the tools Cindy provides.',
+    'description: Works on a project that is on another computer, through the tools OLUME provides.',
     ...(fullTools ? ['inheritCustomizations: false'] : []),
     'tools:',
     ...(fullTools ? FULL_TOOLS : BASIC_TOOLS).map((tool) => `  - ${tool}`),
@@ -384,11 +384,11 @@ function agentDefinition(serverNames, { fullTools = false, instructions = '' } =
 function remoteInstructions(serverNames, { subagentType = null, instructions = '' } = {}) {
   const others = serverNames.filter((name) => name !== EXEC_SERVER);
   return [
-    'You are a coding agent running inside Cindy. The project you are working on is on another computer, not on this one.',
+    'You are a coding agent running inside OLUME. The project you are working on is on another computer, not on this one.',
     '',
     `You have no file or shell tools of your own in this task. Everything that reads or changes files, or runs commands, goes through the MCP server \`${EXEC_SERVER}\` (Bash, BashOutput, KillShell, Read, Write, Edit, NotebookEdit). Those tools run on the computer the project is on.`,
     ...(others.length
-      ? [`The other MCP servers of this task (${others.map((name) => `\`${name}\``).join(', ')}) are Cindy's own tools on that computer. List a server's tools before you use them.`]
+      ? [`The other MCP servers of this task (${others.map((name) => `\`${name}\``).join(', ')}) are OLUME's own tools on that computer. List a server's tools before you use them.`]
       : []),
     ...(subagentType
       ? [`To delegate, start a subagent with ${SUBAGENT_TOOL} and the type \`${subagentType}\`; it works the same way, through the same MCP servers.`]
@@ -918,7 +918,7 @@ function startRemoteWorkspace(agyPath, host) {
     }
     const { servers, dropped } = usableServers(request.params);
     if (!servers.some((server) => server.name === EXEC_SERVER)) {
-      refuse(request.id, -32602, `Antigravity can only run this task with Cindy's file and command tools (${EXEC_SERVER}), and they were not provided.`);
+      refuse(request.id, -32602, `Antigravity can only run this task with OLUME's file and command tools (${EXEC_SERVER}), and they were not provided.`);
       return;
     }
     if (dropped.length) {
