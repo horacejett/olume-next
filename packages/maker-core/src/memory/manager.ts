@@ -974,4 +974,13 @@ export class MakerMemoryManager {
     this.closeAllStores();
     this.logger.info('MakerMemoryManager disposed');
   }
+  /** Discover a project-local store without opening SQLite or creating any files. */
+  getProjectMemoryDirectory(scopeKey: string): string | undefined {
+    this.ensureOwnerScope();
+    if (!path.isAbsolute(scopeKey)) return undefined;
+    const dir = this.deps.resolveStorageDir?.(scopeKey, this.resolvedBasePath!);
+    if (!dir) return undefined;
+    const relative = path.relative(scopeKey, dir);
+    return relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? dir : undefined;
+  }
 }

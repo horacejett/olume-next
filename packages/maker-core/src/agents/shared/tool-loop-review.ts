@@ -1,5 +1,5 @@
 import type { Logger } from '../../interfaces/logger.js';
-import type { AgentKind } from '../../types/common.js';
+import type { EngineKind } from '../../types/common.js';
 import { captureEvidence, type ToolLoopEvidence, type ToolLoopGuard, type ToolLoopGuardVerdict } from './loop-guard.js';
 import type { AutoReviewUserIntent } from './auto-review-decision.js';
 
@@ -7,7 +7,7 @@ export type HardToolLoopVerdict = Extract<ToolLoopGuardVerdict, { kind: 'hard' }
 
 export interface ToolLoopReviewRequest {
   sessionId: string;
-  agentKind: AgentKind;
+  agentKind: EngineKind;
   model: string;
   /** 已有的用户原话及最近补充要求；沿用宿主的有界上下文，不另调模型摘要。 */
   userIntent?: AutoReviewUserIntent;

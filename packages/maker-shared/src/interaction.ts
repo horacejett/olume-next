@@ -1281,3 +1281,11 @@ function readString(value: unknown): string | null {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
+
+/** Only server-authored form fields carry these restrictions. */
+export interface AskAnswerConstraints {
+  required: boolean;
+  choices?: string[];
+  minLength?: number;
+  maxLength?: number;
+}

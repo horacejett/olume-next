@@ -315,3 +315,33 @@ function toolScopeVerdict(scope: string, call: DeviceHostedToolCall | undefined)
   if (/[?*[\]{}]/.test(spec)) return 'unknown';
   return command === spec ? 'match' : 'no-match';
 }
+
+/**
+ * 设备托管的插件花名册：插件工具(ghost_*)经隧道回到任务所在电脑，花名册用那台打开任务时给的快照，
+ * 且那台确实经隧道提供了插件工具。Agent 所在电脑自己装了哪些插件与这个任务无关，也不能外露给受邀者。
+ * 旧控制端不带快照：受邀者照旧不注入；同账号照旧用本机花名册(`legacyLocal`)，升级前不比原来差。
+ */
+export function deviceHostedGhostRoster(
+  hosted: DeviceHostedSession,
+  snapshot: string | undefined,
+  legacyLocal: () => string,
+): string {
+  if (snapshot !== undefined) return snapshot && hosted.mcpServers.includes('cindy') ? snapshot : '';
+  return hosted.guest ? '' : legacyLocal();
+}
+
+/** 插件引擎经隧道使用的 MCP 服务：任务所在电脑的 Cindy 工具，加上顶替文件与命令工具的 cindy_exec。 */
+export function deviceHostedPluginEngineMcpServers(hosted: DeviceHostedSession): string[] {
+  return [...new Set([DEVICE_HOSTED_EXEC_MCP_SERVER, ...hosted.mcpServers])];
+}
+
+/**
+ * 插件引擎(ACP Agent)版。它收不到 Cindy 的 system prompt，这段说明放在新会话第一条消息之前：
+ * 引擎自带的文件与命令工具已由插件关掉(项目不在这台电脑上)，文件与命令只能经 cindy_exec。
+ */
+export function deviceHostedPluginEngineNote(hosted: DeviceHostedSession, localWorkingDir: string): string {
+  return [
+    deviceHostedEnvironmentNote(hosted, localWorkingDir),
+    `The project is on another computer. Your own file and shell tools are turned off for this task; they could only reach this computer, not the project. Use the tools of the \`${DEVICE_HOSTED_EXEC_MCP_SERVER}\` MCP server for all file and command work: ${DEVICE_HOSTED_EXEC_TOOL_NAMES.join(', ')}. Search files with Bash (rg, find).`,
+  ].join('\n');
+}

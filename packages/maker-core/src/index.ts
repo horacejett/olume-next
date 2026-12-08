@@ -16,17 +16,9 @@ export * from './interfaces/index.js';
 
 // agents
 export * from './agents/index.js';
-export {
-  AcpLineDecoder,
-  type AcpLineTransport,
-  type AcpTransportClosed,
-} from './agents/acp/line-transport.js';
+export * from './agents/acp/index.js';
 export { AcpConnection, methodNotFound } from './agents/acp/connection.js';
-export {
-  ACP_PROTOCOL_VERSION,
-  normalizeInitializeResult,
-  type AcpInitializeResult,
-} from './agents/acp/protocol.js';
+export { normalizeInitializeResult } from './agents/acp/protocol.js';
 export * from './agents/pi/managed-command.js';
 export { evaluatePiProjectTrust, piProjectKey } from './agents/pi/project-trust.js';
 export {

@@ -1,10 +1,13 @@
 /**
  * JSON-RPC 2.0 peer for one ACP endpoint.
  *
- * The host sends `initialize` and task requests over one plugin process connection.
+ * Both sides send requests: OLUME calls `initialize` / `session/*`, the agent
+ * calls back (`session/request_permission`). One connection is owned by exactly
+ * one OLUME session, so a crash only affects that task.
  */
 
 import type { Logger } from '../../interfaces/logger.js';
+import { ACP_PLUGIN_UPDATE_INTERRUPTION_MESSAGE } from '@cindy/maker-shared/error-redaction';
 import type { AcpLineTransport, AcpTransportClosed } from './line-transport.js';
 import { asRecord, JSONRPC_INTERNAL_ERROR, JSONRPC_METHOD_NOT_FOUND, type AcpRecord } from './protocol.js';
 
@@ -35,7 +38,9 @@ export class AcpConnectionClosedError extends Error {
   constructor(readonly info: AcpTransportClosed) {
     super(info.reason === 'closed-by-client'
       ? 'ACP connection closed'
-      : `ACP agent ended (${info.reason}${info.detail ? `: ${info.detail}` : ''})`);
+      : info.reason === 'peer-exited' && info.hostStopReason === 'plugin-update'
+        ? ACP_PLUGIN_UPDATE_INTERRUPTION_MESSAGE
+        : `ACP agent ended (${info.reason}${info.detail ? `: ${info.detail}` : ''})`);
     this.name = 'AcpConnectionClosedError';
   }
 }
@@ -60,7 +65,7 @@ export interface AcpConnectionOptions {
   onNotification(method: string, params: AcpRecord): void;
   /** Answers agent → client requests. The signal aborts when the connection closes. */
   onRequest(method: string, params: AcpRecord, signal: AbortSignal): Promise<unknown>;
-  /** Default timeout for host → agent requests; `session/prompt` passes `null`. */
+  /** Default timeout for OLUME → agent requests; `session/prompt` passes `null`. */
   requestTimeoutMs?: number;
 }
 

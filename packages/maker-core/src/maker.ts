@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { clearTimeout as clearNodeTimeout, setTimeout as setNodeTimeout } from 'node:timers';
 
-import type { AgentKind } from './types/common.js';
+import type { AgentKind, EngineKind } from './types/common.js';
 import type { Capabilities } from './types/capabilities.js';
 import {
   isTerminalAgentErrorEvent,
@@ -77,7 +77,7 @@ import type { MakerMemoryManager } from './memory/manager.js';
  * (零 Electron / 零 file system 概念)。
  */
 export interface SessionBeforeStartContext {
-  agentKind: AgentKind;
+  agentKind: EngineKind;
   workingDir: string;
   remoteHostId?: string;
 }
@@ -127,13 +127,13 @@ export interface SessionLifecycleHooks {
 }
 
 export interface MakerDeps {
-  agents: Partial<Record<AgentKind, BaseAgent>>;
+  agents: Partial<Record<EngineKind, BaseAgent>>;
   /**
    * 可选：在同账号另一台电脑上启动 Agent(CreateSessionOptions.agentDeviceId)。返回的句柄由
    * host 实现(对方运行 Agent、本机执行文件与命令)。缺省时这类会话无法创建。
    */
   startDeviceAgentSession?: (input: {
-    agentKind: AgentKind;
+    agentKind: EngineKind;
     deviceId: string;
     options: StartSessionOptions;
   }) => Promise<AgentSessionHandle>;
@@ -172,7 +172,7 @@ export class SessionCreationCleanupPendingError extends Error {
 export interface CreateSessionOptions extends StartSessionOptions {
   /** Host caller preferences before generated context; retained only by the live Session. */
   hostStartupPreferences?: SessionStartupPreferences;
-  agentKind: AgentKind;
+  agentKind: EngineKind;
   /** 可选：UI 显示用 */
   title?: string;
   /**
@@ -221,7 +221,7 @@ function codexThreadOwnerKey(opts: { remoteHostId?: string; agentDeviceId?: stri
 }
 
 function capabilitiesForSession(
-  agentKind: AgentKind,
+  agentKind: EngineKind,
   base: Capabilities,
   remoteHostId?: string | null,
   agentDeviceId?: string | null,
@@ -451,7 +451,7 @@ interface CodexThreadClaimLease {
  * children holding BYOM credentials the outgoing account cannot revoke.
  */
 export interface MakerShutdownReport {
-  sessionFailures: Array<{ sessionId: string; agentKind: AgentKind; error: unknown }>;
+  sessionFailures: Array<{ sessionId: string; agentKind: EngineKind; error: unknown }>;
 }
 
 interface FailedHandleCleanup {
@@ -492,7 +492,7 @@ function isUnfinishedRemoteTurnEvent(evt: AgentEvent): boolean {
 }
 
 export class Maker {
-  protected readonly agents: Partial<Record<AgentKind, BaseAgent>>;
+  protected readonly agents: Partial<Record<EngineKind, BaseAgent>>;
   protected readonly storage: SessionStorage;
   protected readonly logger: Logger;
   protected readonly lifecycleHooks: SessionLifecycleHooks;
@@ -1605,13 +1605,13 @@ export class Maker {
   }
 
   /** 获取某 agent 的能力声明（用于 UI 在创建 session 前就能查能力） */
-  getCapabilities(agentKind: AgentKind) {
+  getCapabilities(agentKind: EngineKind) {
     return this.requireAgent(agentKind).capabilities;
   }
 
   /** 列出已注册的 agent kind */
   listAvailableAgents(): AgentKind[] {
-    return Object.keys(this.agents) as AgentKind[];
+    return (Object.keys(this.agents) as EngineKind[]).filter((kind): kind is AgentKind => kind !== 'acp');
   }
 
   /**
@@ -1622,7 +1622,7 @@ export class Maker {
    * additive and idempotent so existing sessions and agent instances remain
    * untouched.
    */
-  registerAgent(kind: AgentKind, agent: BaseAgent): boolean {
+  registerAgent(kind: EngineKind, agent: BaseAgent): boolean {
     if (this.shutdownStarted) return false;
     if (this.agents[kind]) return false;
     this.agents[kind] = agent;
@@ -1633,7 +1633,7 @@ export class Maker {
    * 设备托管：同账号另一台电脑上的任务让 Agent 在本机运行。直接用本机的 agent 启动会话，
    * 不建本机 Session 与持久化记录(任务、消息与状态都在对方电脑上)；opts.deviceHosted 必填。
    */
-  async startHostedAgentSession(kind: AgentKind, opts: StartSessionOptions): Promise<AgentSessionHandle> {
+  async startHostedAgentSession(kind: EngineKind, opts: StartSessionOptions): Promise<AgentSessionHandle> {
     if (this.shutdownStarted) throw new Error('Maker is shutting down; refusing to start a hosted session');
     if (!opts.deviceHosted) throw new Error('hosted sessions require deviceHosted');
     if (opts.remoteHostId) throw new Error('hosted sessions cannot target an SSH host');
@@ -1642,7 +1642,7 @@ export class Maker {
   }
 
   /** A local application owns the transcript; supplier execution stays in Maker. */
-  async startLocalAgentSession(kind: AgentKind, opts: StartSessionOptions): Promise<Session> {
+  async startLocalAgentSession(kind: EngineKind, opts: StartSessionOptions): Promise<Session> {
     if (this.shutdownStarted) throw new Error('Maker is shutting down');
     if (!opts[LOCAL_AGENT_CLIENT] || opts.deviceHosted || opts.remoteHostId) {
       throw new Error('Local application sessions require a Main-process capability');
@@ -1686,7 +1686,7 @@ export class Maker {
    * Agent 内置 command (palette 'agent-builtin' 类目) —— 同步硬编码白名单。
    * 见 agents/<kind>/commands.ts。
    */
-  listAgentCommands(agentKind: AgentKind): AgentBuiltinCommand[] {
+  listAgentCommands(agentKind: EngineKind): AgentBuiltinCommand[] {
     return this.requireAgent(agentKind).listAgentCommands();
   }
 
@@ -1694,7 +1694,7 @@ export class Maker {
    * Agent 用户/项目目录扫出的 skill (palette 'agent-skill' 类目) —— 异步, 有 IO。
    */
   async listAgentSkills(
-    agentKind: AgentKind,
+    agentKind: EngineKind,
     opts: ListAgentSkillsOptions & { sessionId?: string },
   ): Promise<ListAgentSkillsResult> {
     const { sessionId, ...agentOpts } = opts;
@@ -1728,7 +1728,7 @@ export class Maker {
 
   /** Host-only runtime view used when a capability must match the live engine winner. */
   async listAgentRuntimeSkills(
-    agentKind: AgentKind,
+    agentKind: EngineKind,
     opts: ListRuntimeSkillsOptions & { sessionId?: string },
   ): Promise<ListAgentSkillsResult> {
     const { sessionId, ...agentOpts } = opts;
@@ -1744,7 +1744,7 @@ export class Maker {
 
   /** ChatInput `@` palette entries, routed by agent kind. */
   async scanAtResources(
-    agentKind: AgentKind,
+    agentKind: EngineKind,
     opts: ScanAtResourcesOptions,
   ): Promise<ScanAtResourcesResult> {
     return this.requireAgent(agentKind).scanAtResources(opts);
@@ -1796,7 +1796,7 @@ export class Maker {
    * 失败抛 OneShotError (reason: timeout/auth/network/malformed) —— 调用方按 reason
    * 决定 swallow (起标题) 还是上报 (skillReview)。
    */
-  async oneShot(agentKind: AgentKind, prompt: string, opts?: OneShotOptions): Promise<string> {
+  async oneShot(agentKind: EngineKind, prompt: string, opts?: OneShotOptions): Promise<string> {
     return this.requireAgent(agentKind).oneShot(prompt, opts);
   }
 
@@ -1806,7 +1806,7 @@ export class Maker {
    *
    * 业务编排在 host 一侧: 计算 agent 截断信息 + SQLite 事务。
    */
-  async forkSdkSession(agentKind: AgentKind, opts: ForkSdkSessionOptions): Promise<ForkSdkSessionResult> {
+  async forkSdkSession(agentKind: EngineKind, opts: ForkSdkSessionOptions): Promise<ForkSdkSessionResult> {
     return this.requireAgent(agentKind).forkSdkSession(opts);
   }
 
@@ -1820,34 +1820,34 @@ export class Maker {
   // 透传到 agent.deps.auth, 让 host 的 maker:auth:* IPC 不必直接拿 AuthAdapter,
   // renderer 也不需要写死任何 vendor 名 (统一 maker:auth:get-state(agentKind) 入口)。
 
-  async getAgentAuthState(agentKind: AgentKind) {
+  async getAgentAuthState(agentKind: EngineKind) {
     return this.requireAgent(agentKind).getAuthState();
   }
 
-  async triggerAgentLogin(agentKind: AgentKind, opts?: AuthLoginOptions) {
+  async triggerAgentLogin(agentKind: EngineKind, opts?: AuthLoginOptions) {
     return this.requireAgent(agentKind).triggerLogin(opts);
   }
 
-  async logoutAgent(agentKind: AgentKind): Promise<void> {
+  async logoutAgent(agentKind: EngineKind): Promise<void> {
     return this.requireAgent(agentKind).logout();
   }
 
   /** 刷新指定 agent 的本机运行时模型清单；不支持或结果已过期时返回 false。 */
   async refreshAgentLocalModels(
-    agentKind: AgentKind,
+    agentKind: EngineKind,
     options?: RefreshLocalModelsOptions,
   ): Promise<boolean> {
     return this.requireAgent(agentKind).refreshLocalModels(options);
   }
 
   /** Read account quota and banked reset credits through the selected agent runtime. */
-  async readAgentAccountRateLimits(agentKind: AgentKind, providerId?: string) {
+  async readAgentAccountRateLimits(agentKind: EngineKind, providerId?: string) {
     return this.requireAgent(agentKind).readAccountRateLimits(providerId);
   }
 
   /** Consume one banked account reset credit through the selected agent runtime. */
   async consumeAgentAccountRateLimitResetCredit(
-    agentKind: AgentKind,
+    agentKind: EngineKind,
     params: ConsumeAccountRateLimitResetCreditParams,
     providerId?: string,
   ) {
@@ -1855,7 +1855,7 @@ export class Maker {
   }
 
   /** Codex 浏览器登录中途取消; Claude 之类同步弹窗式登录调到底层 no-op。 */
-  cancelAgentLogin(agentKind: AgentKind): void {
+  cancelAgentLogin(agentKind: EngineKind): void {
     this.requireAgent(agentKind).cancelLogin();
   }
 
@@ -1865,15 +1865,15 @@ export class Maker {
   // wrapper 让 host (xdt-maker IPC) 通过 (agentKind) 选 agent, 跟 getAgentAuthState
   // / triggerAgentLogin 同模式 — host 不需要直接持 BaseAgent 引用。
 
-  async getAgentMemoryStatus(agentKind: AgentKind): Promise<MemoryStatus> {
+  async getAgentMemoryStatus(agentKind: EngineKind): Promise<MemoryStatus> {
     return this.requireAgent(agentKind).getMemoryStatus();
   }
 
-  async setAgentMemory(agentKind: AgentKind, enabled: boolean): Promise<MemorySetResult> {
+  async setAgentMemory(agentKind: EngineKind, enabled: boolean): Promise<MemorySetResult> {
     return this.requireAgent(agentKind).setMemory(enabled);
   }
 
-  async resetAgentMemory(agentKind: AgentKind): Promise<MemoryResetResult> {
+  async resetAgentMemory(agentKind: EngineKind): Promise<MemoryResetResult> {
     return this.requireAgent(agentKind).resetMemory();
   }
 
@@ -1885,7 +1885,7 @@ export class Maker {
    *              optional runtime 不注册 agent，并在这里明确返回 false。
    * authReady / identity: 走 deps.auth.getState()。
    */
-  async getAgentStatus(agentKind: AgentKind): Promise<{
+  async getAgentStatus(agentKind: EngineKind): Promise<{
     binaryReady: boolean;
     binaryPath: string | null;
     authReady: boolean;
@@ -1920,7 +1920,7 @@ export class Maker {
     });
   }
 
-  protected requireAgent(kind: AgentKind): BaseAgent {
+  protected requireAgent(kind: EngineKind): BaseAgent {
     const agent = this.agents[kind];
     if (!agent) {
       throw new Error(`Agent '${kind}' is not registered (available: ${this.listAvailableAgents().join(', ')})`);

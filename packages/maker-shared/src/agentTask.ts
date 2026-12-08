@@ -670,3 +670,5 @@ function detailText(...values: Array<string | undefined>): string | undefined {
   }
   return undefined;
 }
+
+export type ReportedSubagentActivity = 'unknown' | 'idle' | 'requires_action' | 'observed';

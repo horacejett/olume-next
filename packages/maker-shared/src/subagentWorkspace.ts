@@ -111,7 +111,7 @@ export interface SubagentRun {
   endedAt?: number;
 }
 
-export type SubagentTranscriptRole = 'parent' | 'subagent' | 'tool' | 'system';
+export type SubagentTranscriptRole = 'parent' | 'subagent' | 'peer' | 'tool' | 'system';
 
 /** Lifecycle half of a `role: 'tool'` entry, used to pair one tool card. */
 export type SubagentToolPhase = 'start' | 'end';

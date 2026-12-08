@@ -177,3 +177,6 @@ export interface SearchOptions {
   /** 默认 10 */
   limit?: number;
 }
+
+/** Max UTF-8 bytes injected from a teammate project's always-loaded MEMORY.md core entry. */
+export const CORE_MEMORY_INDEX_MAX_BYTES = 3072;

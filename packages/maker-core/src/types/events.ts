@@ -314,6 +314,9 @@ export interface AskUserQuestionItem {
   header?: string;
   options?: Array<{ label: string; description?: string }>;
   multiSelect?: boolean;
+  /** Stable provider identity; absent on legacy questions. */
+  id?: string;
+  answerConstraints?: import('@cindy/maker-shared').AskAnswerConstraints;
 }
 
 type InteractionRequestBase = {

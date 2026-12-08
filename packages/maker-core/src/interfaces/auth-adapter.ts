@@ -116,3 +116,22 @@ export interface AuthAdapter {
     },
   ): Promise<void>;
 }
+
+/** A directory capability, minted by the executing host after owner/route checks. */
+export interface NativeSubscriptionAccount {
+  id: string;
+  /** Catalog provider authorized for this guest before the host selected the native OpenAI route. */
+  readonly sharedProviderId?: string;
+  /** Logical Claude subscription provider whose model window and compaction settings apply. */
+  readonly contextProviderId?: string;
+  configDir: string;
+  defaultProfile?: boolean;
+  assertCurrent(): void;
+  readState(): Promise<AuthState>;
+  /** Codex-only existing host bridge; credentials never leave the executing host. */
+  readCodexTokens?(refresh?: boolean): Promise<{ accessToken: string; chatgptAccountId: string; canDispatch?: () => boolean }>;
+  invalidateAuth?(reason: string, failedAccessToken: string): void;
+}
+
+/** Symbol deliberately prevents JSON/device-link clients from selecting local homes. */
+export const NATIVE_SUBSCRIPTION_ACCOUNT = Symbol('native-subscription-account');

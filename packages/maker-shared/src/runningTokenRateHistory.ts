@@ -1,3 +1,5 @@
+import type { GenerationTrace } from './generationTrace.js';
+
 interface RateCounters {
   durationMs: number;
   outputTokens: number;
@@ -183,6 +185,14 @@ export interface TokenSpeedSnapshot {
   /** Generation time excluding tool pauses. */
   elapsedMs: number;
   streaming: boolean;
+  /** A null value explicitly means there is no qualifying measurement yet. */
+  measurement?: { latest: SpeedReading | null; average: number | null; sampleAgeMs?: number };
+  /** The newest finished request of this turn; old hosts omit it. */
+  request?: TokenSpeedRequestMark;
+  /** Bounded host-owned turn history, restores requests missed while this view was absent. */
+  trace?: GenerationTrace;
+  /** Display-only cumulative output when some reported tokens had no matching model time. */
+  totalOutputTokens?: number;
 }
 
 export function readTokenSpeedSnapshot(value: unknown): TokenSpeedSnapshot | undefined {
@@ -227,4 +237,38 @@ export function recordTokenSpeed(
     { durationMs: at, outputTokens: speed.tokens, rate: speed.rate },
   ];
   return { ...next, samples, peak: Math.max(...samples.map((sample) => sample.rate)) };
+}
+
+/** A finished model request on the chart's time axis (cumulative generation time). */
+export interface RateMark {
+  durationMs: number;
+  /** Reasoning tokens the provider reported for it; null when it reported no split. */
+  thinkingTokens: number | null;
+  /** How many requests this mark stands for. */
+  requests: number;
+}
+
+/**
+ * Host-measured tok/s (the stream, corrected by the usage each request reports; see
+ * maker-core `calibrated-token-speed.ts`). Optional additive status field: old hosts omit it and the
+ * counter-based history above stays in charge.
+ */
+export interface SpeedReading {
+  kind: 'stream' | 'request';
+  rate: number;
+  /** Generation-time chart position and real measurement time on the host. */
+  atMs: number;
+  measuredAt: number;
+}
+
+/** One finished model request, placed on the same axis as `elapsedMs`. */
+export interface TokenSpeedRequestMark {
+  /** 1-based position of the request in its turn. */
+  index: number;
+  /** `elapsedMs` when it finished. */
+  atMs: number;
+  /** Reasoning tokens the provider reported for it; absent when it reported no split. */
+  thinkingTokens?: number;
+  /** Its output tokens, reasoning included. */
+  outputTokens?: number;
 }

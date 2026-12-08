@@ -1,3 +1,4 @@
+import { matchSupportedPermissionMode } from '@cindy/maker-shared/permission-mode';
 /**
  * Session — 单次 agent 会话的上层包装。
  *
@@ -32,6 +33,7 @@ import type {
   Effort,
   PermissionMode,
   AgentKind,
+  EngineKind,
   UserMessage,
 } from './types/common.js';
 import type {
@@ -178,7 +180,7 @@ export interface SessionOptions {
   id: string;
   /** 与 Agent MCP context 同源的本次内存实例代号；省略时由 Session 自铸。 */
   sessionInstanceId?: string;
-  agentKind: AgentKind;
+  agentKind: EngineKind;
   workDir: string;
   handle: AgentSessionHandle;
   capabilities: Capabilities;
@@ -456,9 +458,19 @@ export class Session {
   readonly id: string;
   /** business id 可复用；instanceId 精确标识本次内存 Session incarnation。 */
   readonly instanceId: string;
-  readonly agentKind: AgentKind;
+  readonly agentKind: EngineKind;
   readonly workDir: string;
-  readonly capabilities: Capabilities;
+  private readonly initialCapabilities: Capabilities;
+
+  get capabilities(): Capabilities {
+    return this.agentKind === 'acp'
+      ? this.handle.negotiatedCapabilities ?? this.initialCapabilities
+      : this.initialCapabilities;
+  }
+
+  private get eventSource(): AgentKind | undefined {
+    return this.agentKind === 'acp' ? undefined : this.agentKind;
+  }
   /** 见 SessionOptions.remoteHostId。 */
   readonly remoteHostId: string | null;
   /** 见 SessionOptions.agentDeviceId。 */
@@ -616,7 +628,7 @@ export class Session {
     this.agentKind = opts.agentKind;
     this.workDir = opts.workDir;
     this.handle = opts.handle;
-    this.capabilities = opts.capabilities;
+    this.initialCapabilities = opts.capabilities;
     this.remoteHostId = opts.remoteHostId ?? null;
     this.agentDeviceId = opts.agentDeviceId ?? null;
     this.logger = opts.logger.child(`s:${this.id}`);
@@ -634,9 +646,9 @@ export class Session {
       resolve: (request) => this.interactionListener!(request),
       deliver: (text, signal) => this.steer(text, { signal, [ASYNC_QUESTION_ANSWER]: true }),
       dismiss: (requestId, reason) => this.fanOutEvent({
-        type: 'interaction_dismissed', data: { requestId, reason, resolvedAs: 'deny' }, source: this.agentKind,
+        type: 'interaction_dismissed', data: { requestId, reason, resolvedAs: 'deny' }, source: this.eventSource,
       }),
-      reportError: () => this.fanOutEvent({ type: 'error', source: this.agentKind,
+      reportError: () => this.fanOutEvent({ type: 'error', source: this.eventSource,
         data: { message: 'Async question answer delivery failed.', isTerminal: false } }),
     });
 
@@ -1650,11 +1662,11 @@ export class Session {
   private settleUnfinishedTurn(message: string): void {
     if (!this.hasUnsettledTurn()) return;
     if (this.abortRecoveryScheduledFor === this.turnGeneration) {
-      this.fanOutEvent({ type: 'done', data: { status: 'cancelled' }, source: this.agentKind });
+      this.fanOutEvent({ type: 'done', data: { status: 'cancelled' }, source: this.eventSource });
     } else {
       this.fanOutEvent({ type: 'error', data: {
         message, isTerminal: true, reason: 'session_event_loop_crashed',
-      }, source: this.agentKind });
+      }, source: this.eventSource });
     }
   }
 
@@ -1957,14 +1969,14 @@ export class Session {
   }
 
   async setPermissionModeTracked(mode: PermissionMode): Promise<PermissionModeState> {
-    this.assertPermissionModeSupported(mode);
+    const resolvedMode = this.assertPermissionModeSupported(mode);
     this.permissionModeChangesInFlight += 1;
     const operation = this.permissionModeChangeChain.catch(() => undefined).then(async () => {
       // The request may have queued before close() but reached the transport only after
       // shutdown started. Re-check at the serialized side-effect boundary.
       this.ensureActive();
       const fromMode = this.permissionModeStateValue.mode;
-      await this.handle.setPermissionMode!(mode);
+      await this.handle.setPermissionMode!(resolvedMode);
       this.permissionModeStateValue = {
         mode,
         generation: this.permissionModeStateValue.generation + 1,
@@ -1996,7 +2008,7 @@ export class Session {
     expected: PermissionModeState,
     mode: PermissionMode,
   ): Promise<boolean> {
-    this.assertPermissionModeSupported(mode);
+    const resolvedMode = this.assertPermissionModeSupported(mode);
     // An external request is newer user intent, including while its runtime
     // update is still in flight. Never restore over it.
     if (this.externalPermissionModeChangesInFlight > 0) return false;
@@ -2009,7 +2021,7 @@ export class Session {
       if (current.mode !== expected.mode || current.generation !== expected.generation) {
         return false;
       }
-      await this.handle.setPermissionMode!(mode);
+      await this.handle.setPermissionMode!(resolvedMode);
       this.permissionModeStateValue = { mode, generation: current.generation + 1 };
       return true;
     });
@@ -2023,9 +2035,13 @@ export class Session {
     return tracked;
   }
 
-  private assertPermissionModeSupported(mode: PermissionMode): void {
+  private assertPermissionModeSupported(mode: PermissionMode): PermissionMode {
     this.ensureActive();
-    if (!this.capabilities.permissionModes.some((m) => m.id === mode)) {
+    const supported = this.capabilities.permissionModes.map(item => item.id);
+    const resolvedMode = this.agentKind === 'acp'
+      ? matchSupportedPermissionMode(mode, supported)
+      : supported.includes(mode) ? mode : null;
+    if (resolvedMode === null) {
       throw new NotSupportedError(
         `permissionMode='${mode}'`,
         {
@@ -2041,6 +2057,7 @@ export class Session {
     if (!this.handle.setPermissionMode) {
       throw new NotSupportedError('setPermissionMode', { supported: false, reason: 'not-implemented' });
     }
+    return resolvedMode;
   }
 
   async setFastMode(enabled: boolean | 'ultrafast'): Promise<void> {
@@ -2100,7 +2117,7 @@ export class Session {
   /** 手动压缩会话上下文(capability 见 Capabilities.manualCompact)。 */
   async compactSession(instructions?: string): Promise<ManualCompactResult> {
     this.ensureActive();
-    if (!this.capabilities.manualCompact?.supported) {
+    if (this.agentKind !== 'acp' && !this.capabilities.manualCompact?.supported) {
       throw new NotSupportedError(
         'manualCompact',
         this.capabilities.manualCompact ?? { supported: false, reason: 'not-implemented' },
@@ -2109,6 +2126,7 @@ export class Session {
     if (!this.handle.compactSession) {
       throw new NotSupportedError('manualCompact', { supported: false, reason: 'not-implemented' });
     }
+    if (this.agentKind === 'acp' && this.isTurnRunning()) throw this.createSessionRunningError();
     return this.handle.compactSession(instructions);
   }
 
@@ -3115,7 +3133,7 @@ export class Session {
         reason: 'tool_use_loop_detected',
         toolLoop: { kind: verdict.reason, count: verdict.count },
       },
-      source: this.agentKind,
+      source: this.eventSource,
     });
     // A listener can synchronously take over. Never interrupt its replacement.
     if (generation !== this.turnGeneration) return;
@@ -3296,7 +3314,7 @@ export class Session {
         lastEventType: this.lastEventType,
         msSinceLastEvent,
       },
-      source: this.agentKind,
+      source: this.eventSource,
     } as AgentEvent);
     // 复核定时器**先于** abort 排定,且不挂在 abort 的 promise 上。
     // 曾经写在 .finally() 里,但 abort 走的正是"已经哑火"的那条链路:agent 的
@@ -3459,7 +3477,7 @@ export class Session {
             isTerminal: true,
             reason: 'session_event_loop_crashed',
           },
-          source: this.agentKind,
+          source: this.eventSource,
         });
       }
       try {
