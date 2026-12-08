@@ -79,6 +79,16 @@ export function isPluginEnginePermissionModeId(value: unknown): value is PluginE
   return typeof value === 'string' && (PLUGIN_ENGINE_PERMISSION_MODE_IDS as readonly string[]).includes(value);
 }
 
+export interface LocalPluginEngineTaskCreateRequest {
+  id: string;
+  agentKind: 'acp';
+  providerId: string;
+  model: string;
+  permissionMode: 'ask';
+  workspaceKind: 'dialogue' | 'project';
+  workingDir?: string;
+}
+
 export interface NewTaskPluginEngineSelection {
   providerId: string;
   deviceId?: string;

@@ -23,6 +23,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
   useTranslation: () => ({
     t: (key: string, options?: Record<string, string>) => {
       const translations: Record<string, string> = {
+        'settings.pluginEngine.modelSource': '本机 Google 账号',
         'settings.providers.anthropic.title': 'Anthropic',
         'settings.providers.xd.title': 'Cindy AI',
         'settings.providers.xd.accountTier.free': '免费版',
@@ -336,6 +337,27 @@ describe('model selector display identity during switches', () => {
     models: { codex: [{ id: 'gpt-6', name: 'GPT-6', efforts: ['high'] }] },
   };
   const trigger = () => screen.getByRole('button');
+
+  it('labels the local Google account and selects the published plugin model explicitly', async () => {
+    providersRef.providers = [provider];
+    const select = vi.fn();
+    const providerId = 'acp-plugin:_root__cindy-antigravity-acp:agy';
+    const selection = { providerId, modelId: 'gemini-first', permissionMode: 'ask' as const };
+    const choices = [{
+      key: '_root__cindy-antigravity-acp:agy', providerId, name: 'Antigravity', harnessId: 'agy',
+      ghostId: 'cindy-antigravity-acp', availability: { state: 'available' as const },
+      models: [{ id: 'gemini-first', displayName: 'Gemini' }],
+      permissionModes: [{ id: 'ask' as const, displayName: 'Ask' }], defaultPermissionMode: 'ask' as const,
+    }];
+    const { rerender } = render(<ModelSelector {...props} localPluginEngines={{ choices, select }} />);
+    await openDropdown();
+    expect(screen.getByText('本机 Google 账号')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Gemini · Antigravity' }));
+    expect(select).toHaveBeenCalledExactlyOnceWith(selection);
+    expect(props.onModelChange).not.toHaveBeenCalled();
+    rerender(<ModelSelector {...props} localPluginEngines={{ choices, select, selection }} />);
+    expect(screen.getByRole('button', { name: 'Antigravity · Gemini' })).toBeTruthy();
+  });
 
   it.each([false, true])('resolves implicit aliases using the eligible default source (session=%s)', (actualRoute) => {
     const gateway = { ...provider, id: 'xd', models: { codex: [{ id: 'gpt-6', name: 'Gateway GPT' }] } };

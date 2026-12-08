@@ -1461,6 +1461,10 @@
   },
   "settings": {
     "pluginEngine": {
+      "modelSource": "このデバイスの Google アカウント",
+      "modelUnavailable": "選択した Antigravity モデルを利用できません。",
+      "useStandardConversation": "ローカルのチャットまたはプロジェクトを使い、共同作業、プランモード、ワークツリー、追加フォルダーを無効にしてください。",
+      "signInToSend": "モデルプロバイダーでこのデバイスの Google アカウントにログインしてください。",
       "detectCli": "プラグインの設定で Antigravity CLI を確認してください。",
       "checking": "Google アカウントを確認中…",
       "verifyAccount": "Google でアカウントの確認を完了してください。",

@@ -42,6 +42,8 @@ function executable(name: string) {
   }).outputText;
 }
 
+const localPluginModelId = 'gemini-first';
+const localPluginProviderId = 'acp-plugin:_root__cindy-antigravity-acp:agy';
 const modelId = 'qwen3:8b';
 const providerId = 'custom:cindy-local-ollama';
 const goalLimits = { maxTurns: 3, budgetTokens: null, noProgressLimit: null };
@@ -75,6 +77,7 @@ async function submit(options: {
   deviceId?: string;
   worktreeSkillsAfterCollab?: AgentSkillCommand[];
   slashCommandRanges?: Array<{ start: number; end: number }>;
+  localPlugin?: 'ready' | 'needs-verification' | 'unavailable-model' | 'owner-changed';
 } = {}) {
   const providers = options.providers ?? [provider()];
   const backend = options.backendProviders ?? providers;
@@ -125,12 +128,26 @@ async function submit(options: {
     if (channel === 'maker:create-session') return { sessionId: args[0].id, workDir: args[0].workingDir };
     throw new Error(`Unexpected remote invoke: ${channel}`);
   });
+  let ownerCurrent = true;
+  const pluginAccountStatus = vi.fn(async () => {
+    if (options.localPlugin === 'owner-changed') ownerCurrent = false;
+    return {
+      state: 'signed-in',
+      verificationRequired: options.localPlugin === 'needs-verification',
+    };
+  });
+  const createPluginSession = vi.fn(async (params: {
+    id: string; agentKind: 'acp'; workingDir?: string;
+  }) => ({
+    sessionId: params.id, agentKind: params.agentKind, workDir: params.workingDir ?? '/fixture/acp',
+  }));
   vi.stubGlobal('window', { electronAPI: {
     deviceLink: { invoke: invokeRemote },
     worktreeCreate: vi.fn(async () => ({ ok: true, meta: { path: worktreePath, branch: 'cindy/creator' } })),
     localDb: { sessions: { create: ipcCreate } }, maker: {
     enableOrca: async () => { worktreeSkills = options.worktreeSkillsAfterCollab; return { workerSessionId: 'worker' }; },
     setGoal, listAgentSkills,
+    getLocalPluginEngineAccount: pluginAccountStatus, createSession: createPluginSession,
     listDesktopCommands: async () => ({ success: true, commands: [] }),
     listAgentCommands: async () => ({ success: true, commands: [] }),
   } } });
@@ -139,7 +156,7 @@ async function submit(options: {
     catch (error) { errors.push(error); return null; }
   });
   const sendMessage = vi.fn(async (_id, _text, model, effort) => {
-    admit({ model, effort, agentKind, providerId: selectedProviderId });
+    if (!options.localPlugin) admit({ model, effort, agentKind, providerId: selectedProviderId });
     return true;
   });
   let done!: () => void;
@@ -156,6 +173,13 @@ async function submit(options: {
     calibratedDraftModel: selectedModel, chatPrefs, getProviderModelEffort: () => undefined,
     chatInitialProviderId: selectedProviderId, chatInitialPermissionMode: 'default',
     effectiveSourceId: selectedProviderId,
+    selectedPluginEngine: options.localPlugin ? { providerId: localPluginProviderId, modelId: localPluginModelId } : undefined,
+    localPluginEngineChoices: [{ key: 'official:agy', providerId: localPluginProviderId, models:
+      options.localPlugin === 'unavailable-model' ? [] : [{ id: localPluginModelId }],
+    }],
+    discardProvisionalDraftTask: async () => {},
+    pluginEngineTaskRef: { current: undefined },
+    pickLocalPluginEngine: vi.fn(),
     sendInFlightRef: { current: false }, effectiveCollab: { enabled: !!options.worktreeSkillsAfterCollab },
     collabPolicy: { enabled: true }, collabPolicyEligible: true,
     usesDeviceCatalog: !!options.agentDeviceId || !!options.deviceId, deviceLinkInitial: null,
@@ -172,8 +196,8 @@ async function submit(options: {
       : { enabled: false, confirmedIneligible: true } },
     wtPreferenceSavingRef: { current: false }, wtPreferenceAuthorityUnknownRef: { current: false },
     wtBranchPreferenceSavingRef: { current: false },
-    getDataOwnerGeneration: () => ({ dataOwnerId: 'fixture' }), dataOwnerId: 'fixture',
-    isDataOwnerGenerationCurrent: () => true,
+    getDataOwnerGeneration: () => ({ dataOwnerId: 'fixture', generation: 1 }), dataOwnerId: 'fixture', dataOwnerGeneration: 1,
+    isDataOwnerGenerationCurrent: () => ownerCurrent,
     markSendInFlight: (value: boolean) => { if (!value) done(); },
     t: (key: string) => key, authVendor: agentKind,
     vendorAuthGate: { checkAndConfirm: async () => ({ proceed: true }) },
@@ -228,13 +252,41 @@ async function submit(options: {
       await callback(options.message ?? 'hello', selectedModel, options.submittedEffort ?? selection.effort ?? '',
         'default', [], [], { providerId: selectedProviderId, slashCommandRanges: options.slashCommandRanges });
     }
-    await finished;
+    if (!options.localPlugin) await finished;
     if (hasWorktree && createSession.mock.calls.length) await worktreeFinished;
-    return { createSession, ipcCreate, sendMessage, setGoal, errors, environment, setPending, toastError, listAgentSkills, invokeRemote };
+    return { createSession, ipcCreate, sendMessage, setGoal, errors, environment, setPending, toastError, listAgentSkills, invokeRemote, createPluginSession, pluginAccountStatus };
   } finally { vi.unstubAllGlobals(); }
 }
 
 describe('homepage submission to Main admission and first-message handoff', () => {
+  it('uses the chosen local plugin and its exact model instead of the draft builtin', async () => {
+    const result = await submit({ localPlugin: 'ready' });
+    expect(result.errors).toEqual([]);
+    expect(result.pluginAccountStatus).toHaveBeenCalledWith('official:agy');
+    expect(result.ipcCreate).not.toHaveBeenCalled();
+    expect(result.createPluginSession).toHaveBeenCalledWith({
+      id: 'remote-created', agentKind: 'acp', providerId: localPluginProviderId,
+      model: localPluginModelId, workspaceKind: 'dialogue', permissionMode: 'ask',
+    });
+    expect(result.sendMessage).toHaveBeenCalledWith(
+      'remote-created', 'hello', localPluginModelId, '', 'ask', '/fixture/acp', [], [], expect.any(Object),
+    );
+    expect(result.environment.navigate).toHaveBeenCalledWith('/cc-agent/remote-created', {
+      replace: true, flushSync: true,
+    });
+  });
+
+  it.each(['needs-verification', 'unavailable-model', 'owner-changed'] as const)(
+    'preserves the draft and never starts another engine when the local choice is %s',
+    async (localPlugin) => {
+      const result = await submit({ localPlugin });
+      expect(result.createPluginSession).not.toHaveBeenCalled();
+      expect(result.ipcCreate).not.toHaveBeenCalled();
+      expect(result.sendMessage).not.toHaveBeenCalled();
+      expect(result.environment.navigate).not.toHaveBeenCalled();
+    },
+  );
+
   // Unit: a Claude-prefilled creator draft must be resolved again after switching
   // to Pi, including when Pi uses another computer as its provider. Exercise the
   // actual home submit callback before any session creation/handoff.

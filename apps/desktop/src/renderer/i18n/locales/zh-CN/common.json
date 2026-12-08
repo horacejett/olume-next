@@ -1461,6 +1461,10 @@
   },
   "settings": {
     "pluginEngine": {
+      "modelSource": "本机 Google 账号",
+      "modelUnavailable": "所选 Antigravity 模型暂不可用。",
+      "useStandardConversation": "请使用本机对话或项目，并关闭协同、计划模式、工作树和附加目录。",
+      "signInToSend": "请先在「模型供应商」中登录并验证本机 Google 账号。",
       "detectCli": "在插件设置中检查 Antigravity CLI。",
       "checking": "正在检查 Google 账号…",
       "verifyAccount": "请在 Google 完成账号验证后使用。",

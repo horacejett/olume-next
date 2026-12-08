@@ -47,6 +47,8 @@ import { CindyMakeSessionGate } from './CindyMakeSessionGate';
 import { SessionRouteOriginGate } from './SessionRouteOriginGate';
 import { sideChatTaskRoute } from '@/features/right-sidebar/plugins/side-chat/state';
 import { dbToMakerAgentKind, normalizeDbAgentKind } from '../../../shared/agentKindConversion';
+import { isPluginEngineKind } from '../../../shared/pluginEngines';
+import { usePluginEngines } from '@/hooks/usePluginEngines';
 import { useTranslation } from 'react-i18next';
 import { buildSessionDeepLink } from '@/lib/deepLink';
 import {
@@ -2124,6 +2126,12 @@ function CCAgentSessionContent({
   // 真实会话 agentKind(pending switch intent 不影响)——压缩分流必须用它,
   // 否则 intent 乐观切到 pi 但真实会话仍在跑 claude-code 时会错调 compact-session(#1933 review)。
   const realAgentKind = dbToMakerAgentKind(session?.agentKind);
+  const isLocalPluginEngineTask = !remoteDeviceId && isPluginEngineKind(session?.agentKind);
+  const pluginEngines = usePluginEngines(isLocalPluginEngineTask);
+  const taskPluginEngine = isLocalPluginEngineTask && session
+    ? pluginEngines.find(item => item.providerId === session.providerId)
+    : undefined;
+  const taskPluginModel = taskPluginEngine?.models.find(item => item.id === session?.model);
   const isCodex = displayAgentKind === 'codex';
   // 手动压缩通道判定(#1927/#1933 review):真实 Claude Code → maker:input:compact;
   // 其余 agent 声明 manualCompact.supported(当前仅 pi)→ maker:compact-session;其余无入口。
@@ -2131,8 +2139,8 @@ function CCAgentSessionContent({
   // 用它判定会与 realAgentKind 分流不一致);remoteDeviceId 让远程 pi 取被控端能力。
   const { capabilities: realSessionCaps } = useAgentCapabilities(realAgentKind, remoteDeviceId);
   const compactChannel = useMemo(
-    () => resolveManualCompactChannel(realAgentKind, realSessionCaps),
-    [realAgentKind, realSessionCaps],
+    () => isLocalPluginEngineTask ? null : resolveManualCompactChannel(realAgentKind, realSessionCaps),
+    [isLocalPluginEngineTask, realAgentKind, realSessionCaps],
   );
   // 最新 channel 的可变镜像:useCallback 闭包在创建后固定捕获 compactChannel,确认框
   // await 期间同会话切换 agent(跨窗口/远程,sessionId 不变)会产生新 render 但旧 async
@@ -3920,7 +3928,7 @@ function CCAgentSessionContent({
 
   // 开始输入（打字、粘贴、开始语音输入）时提前启动 Agent，把冷启动藏进输入时间（本机与远程任务相同）。
   const handleComposerTyping = useCallback(() => {
-    if (readOnly || cindyMakeInputLocked || !sessionId || !session?.workingDir) return;
+    if (readOnly || cindyMakeInputLocked || isPluginEngineKind(session?.agentKind) || !sessionId || !session?.workingDir) return;
     makerChatStore.prewarmSession(
       sessionId,
       session.model,
@@ -3979,7 +3987,7 @@ function CCAgentSessionContent({
         return;
       }
 
-      if (!opts?.literalText && deliveryMode !== 'steer' && (await maybeShowContextUsage(message))) {
+      if (!isLocalPluginEngineTask && !opts?.literalText && deliveryMode !== 'steer' && (await maybeShowContextUsage(message))) {
         return;
       }
 
@@ -4095,7 +4103,12 @@ function CCAgentSessionContent({
       // 的认证弹窗/导航闭包塞进 outbox：弱网时先建立稳定 clientId 的本地乐观消息，
       // 重连后由被控端 enqueue / steer 路径做权威校验。这样离开任务后旧 outbox 也不会
       // 再弹出旧页面的认证对话框或导航回旧路由。
-      if (!remoteDeviceId) {
+      if (isLocalPluginEngineTask) {
+        if (!session?.model) return false;
+        model = session.model;
+        effort = '';
+        permissionMode = 'ask';
+      } else if (!remoteDeviceId) {
         const authVendor = displayAgentKind === 'pi' ? 'pi' : isCodex ? 'codex' : 'cc';
         const { proceed } = await vendorAuthGate.checkAndConfirm(authVendor, {
           // 已建会话:suspended 来源计入(停用不打断运行中会话,门禁只看凭证连接态,
@@ -4188,7 +4201,7 @@ function CCAgentSessionContent({
       // 上一轮已经结束、用户发下一条消息：供应商组里另一个账号的配额明显更该先用时，问用户要不要换过去
       // (provider-groups.md §6.2「任务进行中换号」)。只记下用户的选择，这条消息无论换不换都照常发出。
       let recordRebalance: ((clientId: string) => Promise<void>) | undefined;
-      if (deliveryMode !== 'steer' && sessionId && !isRunningRef.current) {
+      if (!isLocalPluginEngineTask && deliveryMode !== 'steer' && sessionId && !isRunningRef.current) {
         recordRebalance = await offerSessionRebalance({
           sessionId,
           ...(remoteDeviceId ? { hostDeviceId: remoteDeviceId } : {}),
@@ -4280,6 +4293,7 @@ function CCAgentSessionContent({
     [
       maybeDispatchDesktopSlashCommand,
       maybeShowContextUsage,
+      isLocalPluginEngineTask,
       invalidateHistoryRecoveryNavigation,
       folderPickerOpen,
       isCodex,
@@ -6036,7 +6050,11 @@ function CCAgentSessionContent({
                   ownsHardwareComposerActions={ownsHardwareTaskActions && !voiceModeOpen}
                   // session=null 是冷启动 / 直链 GET 尚未回流的合法首帧；显式传 null，
                   // 让 ChatInput 暂不显示 Agent 身份，不能跟随 displayAgentKind 的 cc 回退。
-                  runtimeAgentKind={session ? dbToMakerAgentKind(session.agentKind) : null}
+                  runtimeAgentKind={session && !isLocalPluginEngineTask ? dbToMakerAgentKind(session.agentKind) : null}
+                  localPluginEngines={isLocalPluginEngineTask && session ? {
+                    choices: [],
+                    lockedModelLabel: `${taskPluginEngine?.name ?? 'Antigravity'} · ${taskPluginModel?.displayName ?? session.model}`,
+                  } : undefined}
                   runtimeEffective={session?.runtimeEffective}
                   runtimePending={session?.runtimePending}
                   // session 未加载时保留 undefined 未知态；Orca 原地切换与换电脑分别门控。
@@ -6065,7 +6083,7 @@ function CCAgentSessionContent({
                   pendingQueue={pendingQueue}
                   disabled={readOnly || remoteHandoffPreparing || session?.source === 'review'}
                   settingsLocked={
-                    readOnly || session?.source === 'review' || Boolean(activeQueueComposerEdit)
+                    readOnly || isLocalPluginEngineTask || session?.source === 'review' || Boolean(activeQueueComposerEdit)
                   }
                   queuePaused={queuePaused}
                   queueExpanded={queueExpanded}

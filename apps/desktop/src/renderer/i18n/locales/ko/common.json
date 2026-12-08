@@ -1461,6 +1461,10 @@
   },
   "settings": {
     "pluginEngine": {
+      "modelSource": "이 기기의 Google 계정",
+      "modelUnavailable": "선택한 Antigravity 모델을 사용할 수 없습니다.",
+      "useStandardConversation": "협업, 계획 모드, 워크트리, 추가 폴더 없이 로컬 채팅 또는 프로젝트를 사용하세요.",
+      "signInToSend": "모델 제공업체에서 이 기기의 Google 계정에 로그인하세요.",
       "detectCli": "플러그인 설정에서 Antigravity CLI를 확인하세요.",
       "checking": "Google 계정 확인 중…",
       "verifyAccount": "Google에서 계정 인증을 완료하세요.",

@@ -1,5 +1,8 @@
 import { ProviderShareQuotaViewingContext, useProviderShareQuotaViewing } from '@/features/provider-share/useProviderShareWeeklyQuota';
 import { SpeedIcon } from './SpeedIcon';
+import { requestPluginEnginesRefresh } from '@/hooks/usePluginEngines';
+import type { NewTaskPluginEngineSelection, PluginEngineView } from '../../../shared/pluginEngines';
+
 import { ErrorNotice } from '@/components/ui/error-notice';
 import { DisplayPricingDetails } from '@/components/DisplayPricingDetails';
 import { Button } from '@/components/ui/button';
@@ -698,7 +701,15 @@ export interface RemoteAgentSelectorOptions {
   readProviderGroup?: () => Promise<RemoteProviderGroupEntry | null>;
 }
 
+export interface LocalPluginEnginePicker {
+  choices: readonly PluginEngineView[];
+  selection?: NewTaskPluginEngineSelection;
+  select?(value?: NewTaskPluginEngineSelection): void;
+  lockedModelLabel?: string;
+}
+
 interface ModelSelectorProps {
+  localPluginEngines?: LocalPluginEnginePicker;
   /** Authoritative surface-specific allowlist (e.g. one-shot or vision routes). */
   providersOverride?: ProviderView[];
   providersOverrideState?: { status: 'loading' | 'error' | 'ready'; refresh: () => void };
@@ -3965,6 +3976,7 @@ function ModelSelectorContentView({
 }
 
 export function ModelSelector({
+  localPluginEngines,
   providersOverride,
   providersOverrideState,
   modelId,
@@ -4428,6 +4440,10 @@ export function ModelSelector({
   // 多实例同屏(IM 目录偏好)时前置「字段名 · 行别名」,读屏才能区分行与行。
   const accessibleLabel = pendingSelectionTitle ? triggerTitle : withAgentDeviceLabel(baseAriaLabel);
   const ariaLabel = ariaContext ? `${ariaContext}:${accessibleLabel}` : accessibleLabel;
+  const canRefreshLocalPluginEngines = localPluginEngines?.select !== undefined;
+  useEffect(() => {
+    if (open && canRefreshLocalPluginEngines) requestPluginEnginesRefresh();
+  }, [open, canRefreshLocalPluginEngines]);
   const isBudget = isCodexGatewayWireModel(modelId);
   const isFieldTrigger = triggerVariant === 'field';
   const isCreateAgentVariant = visualVariant === 'create-agent';
@@ -4497,6 +4513,18 @@ export function ModelSelector({
       }
     : undefined;
 
+  const selectedEngine = localPluginEngines?.choices.find(
+    engine => engine.providerId === localPluginEngines.selection?.providerId,
+  );
+  const selectedEngineModel = selectedEngine?.models.find(model => model.id === localPluginEngines?.selection?.modelId);
+  const pluginModelLabel = localPluginEngines?.lockedModelLabel ?? (
+    selectedEngine && selectedEngineModel
+      ? `${selectedEngine.name} · ${selectedEngineModel.displayName}`
+      : localPluginEngines?.selection
+        ? t('settings.pluginEngine.modelUnavailable')
+        : null
+  );
+
   const trigger = (
     <button
       type="button"
@@ -4507,7 +4535,7 @@ export function ModelSelector({
       onClick={morphEnabled ? () => handleOpenChange(!openRef.current) : undefined}
       aria-expanded={open && !disabled}
       aria-haspopup="listbox"
-      title={triggerTitle}
+      title={pluginModelLabel ?? triggerTitle}
       className={cn(
         'flex min-w-0 max-w-full items-center gap-1 transition-colors',
         isFieldTrigger
@@ -4534,12 +4562,14 @@ export function ModelSelector({
         // device-link 远程切换 in-flight:置灰 + 禁用点击(复用本文件 disabled 行的 opacity-50 习惯)。
         (switching || disabled) && 'pointer-events-none opacity-50',
       )}
-      aria-label={ariaLabel}
+      aria-label={pluginModelLabel ?? ariaLabel}
     >
       {agentIdentity?.state === 'pending' && (
         <Clock3 size={dense ? 11 : 12} data-model-selection-pending aria-hidden className="shrink-0 text-[var(--model-trigger-meta)]" />
       )}
-      {noSource ? (
+      {pluginModelLabel ? (
+        <span className="truncate text-13 font-medium">{pluginModelLabel}</span>
+      ) : noSource ? (
         <>
           <PlugZap
             size={isCreateAgentVariant ? 11 : 13}
@@ -4778,8 +4808,37 @@ export function ModelSelector({
     </button>
   );
 
+  const pluginEngineOptions = localPluginEngines?.choices;
+  const clearPluginSelectionAfter = async (change: void | boolean | Promise<void | boolean>) => {
+    const applied = await change;
+    if (applied !== false) localPluginEngines?.select?.();
+    return applied;
+  };
   const content = (
     <>
+      {!!pluginEngineOptions?.length && localPluginEngines && (
+        <div className="max-h-32 shrink-0 overflow-y-auto border-b border-[var(--border-default)] p-1">
+          <div className="px-2 py-1 text-12 text-[var(--text-secondary)]">
+            {t('settings.pluginEngine.modelSource')}
+          </div>
+          {pluginEngineOptions.flatMap(engine => engine.models.map(model => (
+            <button
+              key={`${engine.key}:${model.id}`}
+              type="button"
+              aria-pressed={localPluginEngines.selection?.providerId === engine.providerId &&
+                localPluginEngines.selection.modelId === model.id}
+              onClick={() => {
+                localPluginEngines.select?.({ providerId: engine.providerId, modelId: model.id, permissionMode: 'ask' });
+                setOpenWithoutAutoRefresh(false);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-13 hover:bg-sidebar-item-hover aria-pressed:bg-sidebar-item-hover"
+            >
+              {engine.iconDataUrl && <img src={engine.iconDataUrl} alt="" className="size-4 rounded" />}
+              <span className="truncate">{model.displayName} · {engine.name}</span>
+            </button>
+          )))}
+        </div>
+      )}
       {showSourceDisconnected && onReconnectSource && !deviceId && (
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-default)] px-3 py-2" role="status">
           <span className="min-w-0 truncate text-12 text-[var(--text-secondary)]">
@@ -4793,7 +4852,9 @@ export function ModelSelector({
     <ModelSelectorContentView
       modelId={modelId}
       effort={effort}
-      onModelChange={onModelChange}
+      onModelChange={localPluginEngines?.selection
+        ? (next) => clearPluginSelectionAfter(onModelChange(next))
+        : onModelChange}
       onEffortChange={onEffortChange}
       fastMode={fastMode}
       onFastModeChange={onFastModeChange}
@@ -4810,7 +4871,9 @@ export function ModelSelector({
       taskStarted={taskStarted}
       maxVisibleModelRows={maxVisibleModelRows}
       currentProviderId={currentProviderId}
-      onProviderChange={onProviderChange}
+      onProviderChange={onProviderChange && localPluginEngines?.selection
+        ? (...args) => clearPluginSelectionAfter(onProviderChange(...args))
+        : onProviderChange}
       onNavigateToProviders={onNavigateToProviders}
       configurationEnabled={configurationEnabled}
       fastModeConfigurable={fastModeConfigurable}
@@ -4822,8 +4885,10 @@ export function ModelSelector({
       unifiedSelectionPolicy={unifiedSelectionPolicy}
       selectedFavoriteUid={selectedFavoriteUid}
       onSessionFavoriteAnchorChange={onSessionFavoriteAnchorChange}
-      onUnifiedSelect={onUnifiedSelect}
-      reselectEmitsChange={reselectEmitsChange}
+      onUnifiedSelect={onUnifiedSelect && localPluginEngines?.selection
+        ? selection => clearPluginSelectionAfter(onUnifiedSelect(selection))
+        : onUnifiedSelect}
+      reselectEmitsChange={!!pluginModelLabel || reselectEmitsChange}
       selectedRowClickOpensConfiguration={selectedRowClickOpensConfiguration}
       pointerRevealRequiresIntent={morphEnabled}
       optionsPanelUsesLayoutPositioning={isCreateAgentVariant}

@@ -497,6 +497,7 @@ function isPointInsideElement(
 }
 
 interface ChatInputProps {
+  localPluginEngines?: import('./ModelSelector').LocalPluginEnginePicker;
   onSend: (
     message: string,
     model: string,
@@ -1228,6 +1229,7 @@ function resolveModelThinkingIntent(input: {
 }
 
 export function ChatInput({
+  localPluginEngines,
   onSend,
   onComposerTyping,
   sessionId,
@@ -9590,6 +9592,7 @@ export function ChatInput({
                     : useNarrowToolbar ? 'min-w-0 shrink' : undefined}
                 >
                   {!sessionModelLoading && <ModelSelector
+                    localPluginEngines={localPluginEngines}
                     providersOverride={sshCodexHostId ? sshCodexProviders.providers : undefined}
                     providersOverrideState={sshCodexHostId ? sshCodexProviders : undefined}
                     // 选中态一律是会话 / 草稿持有的 **wire model id**(sessions.model 或

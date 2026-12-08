@@ -86,6 +86,8 @@ import { TopRightChipStack, TopRightChipStackProvider } from '@/components/chat/
 import { useProportionalWidth } from '@/hooks/useProportionalWidth';
 import { useCCSessions } from '@/hooks/useCCSessions';
 import { useVendorAuthGate } from '@/hooks/useVendorAuthGate';
+import { usePluginEngines } from '@/hooks/usePluginEngines';
+import type { NewTaskPluginEngineSelection } from '../../../shared/pluginEngines';
 import { useAttachments } from '@/hooks/useAttachments';
 import {
   useNewMakerDraft,
@@ -1057,6 +1059,25 @@ export function NewMakerDraftRoute() {
    * 有没有项目只决定 workspaceKind 是 'project' 还是 'dialogue'。
    */
   const isDeviceLinkDraft = effectiveDeviceLinkDeviceId != null;
+  const localPluginEngineAllowed = Boolean(dataOwnerId)
+    && !isDeviceLinkDraft && !isAgentDeviceDraft && !effectiveRemoteHostId;
+  const reportedPluginEngines = usePluginEngines(localPluginEngineAllowed);
+  const localPluginEngineChoices = useMemo(() => reportedPluginEngines.filter(engine =>
+    engine.harnessBrand === 'antigravity' && !engine.hidden && !engine.suspended
+      && !engine.accountProviderOf && engine.availability.state === 'available' && engine.models.length > 0,
+  ), [reportedPluginEngines]);
+  const [pickedPluginEngine, setPickedPluginEngine] = useState<{
+    ownerGeneration: number;
+    selection: NewTaskPluginEngineSelection;
+  }>();
+  const selectedPluginEngine = localPluginEngineAllowed && pickedPluginEngine?.ownerGeneration === dataOwnerGeneration
+    ? pickedPluginEngine.selection
+    : undefined;
+  const pluginEngineTaskRef = useRef<{ key: string; id: string } | undefined>(undefined);
+  const pickLocalPluginEngine = useCallback((selection?: NewTaskPluginEngineSelection) => {
+    setPickedPluginEngine(selection ? { ownerGeneration: dataOwnerGeneration, selection } : undefined);
+    pluginEngineTaskRef.current = undefined;
+  }, [dataOwnerGeneration]);
   const wtBranchTarget: DraftWorktreeBranchTarget = {
     deviceId: effectiveDeviceLinkDeviceId ?? null,
     baseRepo: wtBaseRepo,
@@ -2075,7 +2096,7 @@ export function NewMakerDraftRoute() {
   // ─── 未发送任务(见 provisionalDraftTask.ts):开始输入就先在本机建出任务并预热 Agent,
   // 清空输入就删掉,发送时直接接着用。只覆盖本机普通项目 / 对话草稿。
   const provisionalDraftArgs = useMemo<ProvisionalDraftCreateArgs | null>(() => {
-    if (isDeviceLinkDraft || usesDeviceCatalog) return null;
+    if (isDeviceLinkDraft || usesDeviceCatalog || selectedPluginEngine) return null;
     if (wtEnabled && wtConfirmedIneligible !== true) return null;
     const workingDir = effectiveWorkingDir?.trim() || undefined;
     return {
@@ -2098,6 +2119,7 @@ export function NewMakerDraftRoute() {
   }, [
     isDeviceLinkDraft,
     usesDeviceCatalog,
+    selectedPluginEngine,
     wtEnabled,
     wtConfirmedIneligible,
     effectiveWorkingDir,
@@ -3560,9 +3582,85 @@ export function NewMakerDraftRoute() {
         // 推荐直接发送，不写首页草稿；失败时在新任务中恢复这份完整内容。
         recoveryDraftDoc?: JSONContent;
         onAccepted?: () => void;
+        builtInSkillIntent?: unknown;
       },
     ): Promise<boolean | undefined> => {
       if (sendInFlightRef.current) return false;
+      if (selectedPluginEngine && !matchNavigationCommandName(message)) {
+        const engine = localPluginEngineChoices.find(item => item.providerId === selectedPluginEngine.providerId);
+        if (!engine?.models.some(item => item.id === selectedPluginEngine.modelId)) {
+          toast.error(t('settings.pluginEngine.modelUnavailable'));
+          return false;
+        }
+        const workingDir = effectiveWorkingDir?.trim() || undefined;
+        if (
+          opts?.builtInSkillIntent || effectiveCollab.enabled || effectivePlanMode || effectiveExtraDirs.length > 0
+          || effectiveWritableDirs.length > 0 || (workingDir && wtRef.current.enabled
+            && wtRef.current.confirmedIneligible !== true)
+          || wtPreferenceSavingRef.current || wtPreferenceAuthorityUnknownRef.current
+        ) {
+          toast.warning(t('settings.pluginEngine.useStandardConversation'));
+          return false;
+        }
+        const ownerAtSend = getDataOwnerGeneration();
+        if (ownerAtSend.dataOwnerId !== dataOwnerId || ownerAtSend.generation !== dataOwnerGeneration) return false;
+        const isCurrent = () => isDataOwnerGenerationCurrent(ownerAtSend);
+        markSendInFlight(true);
+        try {
+          const api = window.electronAPI.maker;
+          const account = await api.getLocalPluginEngineAccount(engine.key);
+          if (!isCurrent()) return false;
+          if (account?.state !== 'signed-in' || account.verificationRequired) {
+            toast.warning(t('settings.pluginEngine.signInToSend'));
+            return false;
+          }
+          await discardProvisionalDraftTask();
+          if (!isCurrent()) return false;
+          const key = JSON.stringify([ownerAtSend.generation, engine.providerId, selectedPluginEngine.modelId, workingDir]);
+          let task = pluginEngineTaskRef.current;
+          if (!task || task.key !== key) {
+            task = { key, id: makeDraftSessionId() };
+            pluginEngineTaskRef.current = task;
+          }
+          const session = await api.createSession({
+            id: task.id,
+            agentKind: 'acp',
+            providerId: engine.providerId,
+            model: selectedPluginEngine.modelId,
+            permissionMode: 'ask',
+            workspaceKind: workingDir ? 'project' : 'dialogue',
+            ...(workingDir ? { workingDir } : {}),
+          });
+          if (!isCurrent() || session.agentKind !== 'acp' || session.sessionId !== task.id || !session.workDir) return false;
+          const rehydratedFiles = await rehomeDraftAttachments(files, session.sessionId);
+          if (!isCurrent()) return false;
+          const accepted = await makerChatStore.sendMessage(
+            session.sessionId, message, selectedPluginEngine.modelId, '', 'ask', session.workDir,
+            rehydratedFiles, mentions,
+            {
+              quotesEncoded: opts?.quotesEncoded,
+              agentReferences: opts?.agentReferences,
+              pastedTextRanges: opts?.pastedTextRanges,
+              slashCommandRanges: opts?.slashCommandRanges,
+            },
+          );
+          if (!isCurrent() || !accepted) return false;
+          opts?.onAccepted?.();
+          clearComposerDraftAndNotify(NEW_MAKER_DRAFT_KEY);
+          attachmentState.clearFiles();
+          pickLocalPluginEngine();
+          resetDraftWorkspaceAfterSend();
+          navigate(`/cc-agent/${session.sessionId}`, { replace: true, flushSync: true });
+        } catch (err) {
+          if (isCurrent()) {
+            log.error('[draft send] Antigravity task could not start', err);
+            toast.error(t('ccAgent.draft.createSessionFailed'));
+          }
+        } finally {
+          markSendInFlight(false);
+        }
+        return false;
+      }
       if (effectiveCollab.enabled && collabPolicy.loading) {
         toast.warning(t('newChat.collaboration.loadingHint'));
         return false;
@@ -4799,7 +4897,13 @@ export function NewMakerDraftRoute() {
       effectiveDeviceLinkDeviceId,
       effectiveDeviceLinkDeviceName,
       dataOwnerId,
+      dataOwnerGeneration,
       effectiveExtraDirs,
+      effectiveWritableDirs,
+      selectedPluginEngine,
+      localPluginEngineChoices,
+      pickLocalPluginEngine,
+      markSendInFlight,
       authVendor,
       persistedAgentKind,
       effectiveFastMode,
@@ -5913,6 +6017,11 @@ export function NewMakerDraftRoute() {
                     remoteAgentDevices={remoteAgentDevices}
                     modelMemoryOverride={deviceLinkDraftMemory}
                     initialModel={draftInitialModel}
+                    localPluginEngines={localPluginEngineAllowed ? {
+                      choices: localPluginEngineChoices,
+                      selection: selectedPluginEngine,
+                      select: pickLocalPluginEngine,
+                    } : undefined}
                     initialEffort={draftInitialEffort}
                     initialPermissionMode={chatInitialPermissionMode}
                     initialProviderId={chatInitialProviderId}
@@ -6026,7 +6135,7 @@ export function NewMakerDraftRoute() {
                     }
                     // 首页「新建目标」入口:草稿态没有 sessionId,由本组件 createSession→setGoal。
                     // ChatInput 把输入框当前文字传上来作默认目标内容。
-                    onNewGoal={(text) => {
+                    onNewGoal={selectedPluginEngine ? undefined : (text) => {
                       setNewGoalInitialObjective(text);
                       setNewGoalOpen(true);
                     }}

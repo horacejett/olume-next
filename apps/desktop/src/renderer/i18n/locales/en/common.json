@@ -1490,6 +1490,10 @@
   },
   "settings": {
     "pluginEngine": {
+      "modelSource": "Local Google account",
+      "modelUnavailable": "The selected Antigravity model is unavailable.",
+      "useStandardConversation": "Use a local chat or project without collaboration, Plan mode, worktrees, or additional folders.",
+      "signInToSend": "Sign in to your local Google account in Model Providers to use Antigravity.",
       "detectCli": "Check Antigravity CLI in the plugin settings.",
       "checking": "Checking Google account…",
       "verifyAccount": "Complete verification in Google to use this account.",
