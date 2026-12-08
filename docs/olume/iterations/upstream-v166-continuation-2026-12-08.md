@@ -40,5 +40,6 @@
 19:31（北京时间）复查 GitHub Latest。v0.1.168 已正式发布，固定提交 `35c25725cd55cc97eb46844f8ae26a22215d5b8b`，与 v0.1.166 之间为 108 个提交，LICENSE 与 NOTICE blob 未变化。保留 v0.1.166 的已验收能力，并继续逐项核验最新增量。 [正式发布](https://github.com/makecindy/cindy/releases/tag/v0.1.168) · [完整源码增量](https://github.com/makecindy/cindy/compare/v0.1.166...v0.1.168)
 
 - 自建中继直接引入 #16421 的四位核对码和公开地址补丁，已推 `749db8ee95`。云 typecheck、45 项中继测试及原客户端配对和自动重连通过。当前生产仍沿用独立部署指针。 [中继源码与复验](https://github.com/horacejett/olume-next/blob/749db8ee95c7098787652174fbf0a6e8cb62b98a/docs/upstream-parity/relay-v168.md)
+- 桌面群聊忙时领取任务按 #16405 采用查询路径中的群 ID。原版本在队列条目省略群 ID 时可复现主群与话题双向阻塞。回植原行为和两项上游回归后，群服务两组 376 项和桌面类型均通过。独立 Node Host 的同批实现仍按该专项接入。 [上游修复](https://github.com/makecindy/cindy/pull/16405)
 - #16350 的异步提问优先级依赖上游工具目录投影、按任务的 MCP 回执与主进程可信来源。继续核对并接通桥接边界。 [上游补丁](https://github.com/makecindy/cindy/pull/16350)
 - H5 的提问草稿确认键、文件搜索与协同仍有桌面合同前置。物理 iPhone 键盘仍待复验。H5 0.1.31 的既有公网页保持运行。 [移动合同与接续](https://github.com/horacejett/olume-next/blob/749db8ee95c7098787652174fbf0a6e8cb62b98a/docs/upstream-parity/relay-v168.md#其他云与移动合同)
