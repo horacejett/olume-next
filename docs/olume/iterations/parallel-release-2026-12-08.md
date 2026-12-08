@@ -6,6 +6,8 @@
 
 云候选 `66dd629d0d` 和现网基线 `f787524baf` 已在 Ubuntu 真正运行并以实际认证桥联调。同库升级和回退保持两份 SQLite 的 inode，旧版能读取候选期间新增的回复与附件并继续写入。账户 PID 持续相同，健康及既有会话探测分别通过 50 次。固定发布器 `40fd65f62e` 已同步云分支，Node 22 类型检查和 macOS、Ubuntu 各 21 项安装器测试通过。 [云端回退记录](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/bot-sqlite-release-2026-12-08.md)
 
+北京时间 11:55:33，深圳独立 BOT 生效 `0.1.49-66dd629d0`。登录、模型进程保持。切换前后回环七项成功，12 轮公网五项成功，两个旧模型站点主页 200。现网回退保留上一版与当前 SQLite。实际用户群会话尚未验证。最近已核验统一冷备仍早于 SQLite 首切，当前发布清单的冷备接线单独补齐。 [生产台账](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/bot-sqlite-release-2026-12-08.md#深圳生产发布)
+
 国内 Apple 芯片桌面 0.0.62 从已公证 0.0.61 加入群话题分页和搜索。分支 `codex/desktop-bot-topics-062` 的精确打包提交为 `fb948c176401c6a7f35c19ca2e4e3a4323251b78`。桌面类型检查、568 项相关测试、发行构建品牌与端点检查通过。Developer ID 签名、Apple 公证、票据装订、Gatekeeper、只读挂载以及隔离空数据启动均通过。
 
 - 文件名 `olume-next-0.0.62-arm64.dmg`，534,365,961 字节，SHA-256 `b83a139d9ddd710e9ee90e0bd3dc45f4b4970f94d35389b1567d3e43d45d78c2`。
