@@ -985,7 +985,7 @@ export class GhostNodeRuntimeBroker {
     let connectorDataDir: string | undefined;
     if (ghost.manifest.id === 'olume-connectors' && (request.method as string).startsWith('connector-platform/')) {
       try {
-        const approvedMethods = /^(providers|provider|connections|connect|disconnect|oauth-config|oauth-start|schema|run)$/;
+        const approvedMethods = /^(providers|provider|connections|connect|disconnect|oauth-config|oauth-start|schema|run|history)$/;
         const declared = secretBindings.some((binding) => binding.key === 'connector_runtime_key');
         const boundMethod = declared && approvedMethods.test((request.method as string).slice('connector-platform/'.length));
         const root = boundMethod && ghost.approval.state === 'approved' && ghost.namespace === null
