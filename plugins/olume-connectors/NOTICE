@@ -1,4 +1,4 @@
-OLUME Connectors 0.2.1
+OLUME Connectors 0.2.2
 
 OLUME integration code is licensed under Apache-2.0 (LICENSE).
 
@@ -13,6 +13,8 @@ Apache-2.0 terms in vendor/open-connector/LICENSE.txt together with
 vendor/open-connector/LICENSE-APACHE-2.0.txt and NOTICE.md. This is an embedded
 desktop integration. The npm artifact integrity is locked in package-lock.json.
 Exact hashes for separately vendored source are in vendor/open-connector/SOURCE.json.
+The action guide uses the upstream schema helpers and adapts input examples
+from the same tag's web/src/model.ts to the OLUME plugin tool contract.
 
 The compiled Node worker also includes @cfworker/json-schema 4.1.1 (MIT),
 gitHead 5409fdc2bd144f68e8b28c61c71fcb16600000a6.

@@ -2,7 +2,9 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { describeSchemaType, readSchemaProperties, readSchemaRequired } from '../node/upstream.cjs';
 import { ConnectorError } from './service.js';
+import { connectorActionId as actionId, connectorProviderId as providerId } from './action-id.js';
 
 type Fields = Record<string, unknown>;
 type Runtime = { fetch(request: Request): Promise<Response>; close(): Promise<void> };
@@ -13,8 +15,6 @@ export type PlatformAuthority = { dataDir?: string; key?: string; input?: string
 
 const localOrigin = 'http://127.0.0.1:44973';
 const callbackPath = '/oauth/callback';
-const providerId = /^[a-z0-9][a-z0-9_-]{0,79}$/;
-const actionId = /^[a-z0-9][a-z0-9_-]{0,79}\.[a-z0-9][a-z0-9_-]{0,127}$/;
 const connectionNamePattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const connectionId = /^[A-Za-z0-9._:@/-]{1,160}$/;
 const defaultFailure = '暂时无法完成连接器操作。';
@@ -56,6 +56,33 @@ function savedInput(input: string | undefined, operationId: unknown): Fields {
   } catch {
     throw new ConnectorError('CREDENTIAL_REQUIRED', '请在连接页面重新确认凭据。');
   }
+}
+
+// Match OpenConnector's web/schema input example for the installed catalog.
+function exampleValue(schema: Fields | undefined): unknown {
+  if (!schema) return '';
+  if (schema.default !== undefined) return schema.default;
+  if (schema.const !== undefined) return schema.const;
+  if (Array.isArray(schema.enum)) return schema.enum[0];
+  if (schema.type === 'integer' || schema.type === 'number') return 1;
+  if (schema.type === 'boolean') return false;
+  if (schema.type === 'array') return [];
+  if (schema.type === 'object') return {};
+  return '';
+}
+
+function parameterGuide(definition: Fields) {
+  const inputSchema = fields(definition.inputSchema);
+  const properties = readSchemaProperties(inputSchema);
+  const required = readSchemaRequired(inputSchema);
+  const requiredNames = new Set(required);
+  return {
+    exampleInput: Object.fromEntries(required.map((key) => [key, exampleValue(properties[key])])),
+    parameters: Object.entries(properties).map(([name, property]) => ({
+      name, required: requiredNames.has(name), type: describeSchemaType(property),
+      description: typeof property.description === 'string' ? property.description : '',
+    })),
+  };
 }
 
 function publicActions(actions: unknown) {
@@ -266,12 +293,25 @@ export function createPlatformService(startRuntime: StartRuntime = loadRuntime, 
           return { url: url.href };
         }
         case 'connector-platform/schema': {
+          if (args.query !== undefined) {
+            if (typeof args.query !== 'string' || !args.query.trim() || args.query.length > 200 ||
+              args.provider !== undefined || args.action !== undefined) {
+              throw new ConnectorError('INVALID_INPUT', '请输入要搜索的操作。');
+            }
+            const query = new URLSearchParams({ q: args.query.trim(), limit: '24' });
+            const result = await request(start, '/api/actions/search?' + query) as Fields[];
+            return { entries: result.map(({ id, service, name, description, operationType }) =>
+              ({ id, service, name, description, operationType })) };
+          }
           if (args.provider !== undefined && args.action === undefined) {
             const result = fields(await request(start, '/api/providers/' + encodeURIComponent(text(args.provider, providerId))));
             return { provider: result.service, actions: publicActions(result.actions) };
           }
           if (args.provider !== undefined) throw new ConnectorError('INVALID_INPUT', '请选择查询平台或查看单项操作。');
-          return request(start, '/api/actions/' + encodeURIComponent(text(args.action, actionId)));
+          const definition = await request(start, '/api/actions/' + encodeURIComponent(text(args.action, actionId)));
+          if (args.preview !== true) return definition;
+          const action = fields(definition);
+          return { ...action, ...parameterGuide(action) };
         }
         case 'connector-platform/history': {
           const query = new URLSearchParams({ limit: '30' });

@@ -6,6 +6,8 @@ export function createOperationsView(port) {
   const account = byId('action-account');
   const editor = byId('action-input');
   const schema = byId('action-schema');
+  const parameterList = byId('action-parameters');
+  const example = byId('action-example');
   const actionStatus = byId('action-status');
   const output = byId('action-result');
   let actionId;
@@ -17,6 +19,8 @@ export function createOperationsView(port) {
     account.replaceChildren();
     editor.value = '';
     schema.textContent = '';
+    example.textContent = '';
+    parameterList.replaceChildren();
     output.textContent = '';
     output.hidden = true;
     controls.disabled = true;
@@ -112,24 +116,36 @@ export function createOperationsView(port) {
       byId('action-description').textContent = '';
       actionStatus.textContent = '正在获取操作说明…';
       byId('action-schema-details').open = false;
+      byId('action-example-details').open = false;
       dialog.showModal();
       try {
-        const definition = await port.call('schema', { action: id });
+        const [definition, platform] = await Promise.all([
+          port.call('schema', { action: id, preview: true }),
+          Array.isArray(provider.authTypes) ? provider : port.call('provider', { provider: provider.service }),
+        ]);
         if (operation !== current || !dialog.open) return;
         actionId = id;
         const type = definition.operationType === 'read' ? '读取数据' : '可能修改平台数据';
         byId('action-description').textContent = [type, definition.description].filter(Boolean).join(' · ');
         addAccount('', '请选择连接账号');
-        if (provider.authTypes?.length === 1 && provider.authTypes[0] === 'no_auth') {
+        if (platform.authTypes?.length === 1 && platform.authTypes[0] === 'no_auth') {
           addAccount('::public::', '公开接口');
         } else {
           for (const row of connections) {
-            if (row.service === provider.service && !row.virtual && row.configured && row.status !== 'reauth_required') {
+            if (row.service === platform.service && !row.virtual && row.configured && row.status !== 'reauth_required') {
               addAccount(row.id, row.connectionName || '默认账号');
             }
           }
         }
-        editor.value = '{}';
+        editor.value = JSON.stringify(definition.exampleInput, null, 2);
+        example.textContent = 'run_action\n' + JSON.stringify({ action: id, input: definition.exampleInput }, null, 2);
+        for (const field of definition.parameters) {
+          const name = document.createElement('dt');
+          name.textContent = field.name + ' · ' + (field.required ? '必填' : '选填');
+          const detail = document.createElement('dd');
+          detail.textContent = [field.type, field.description].filter(Boolean).join(' · ');
+          parameterList.append(name, detail);
+        }
         schema.textContent = JSON.stringify({ input: definition.inputSchema, output: definition.outputSchema }, null, 2);
         controls.disabled = account.options.length <= 1;
         actionStatus.textContent = controls.disabled ? '请先连接平台账号。' : '';
