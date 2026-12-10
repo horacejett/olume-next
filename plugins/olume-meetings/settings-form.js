@@ -97,9 +97,9 @@ export function mountSettings(container, texts) {
     });
     if (provider.value === 'doubao') {
       connectionStatus.textContent = doubaoKeys(authMode.value).every((key) => savedVolcCredentials.has(key))
-        ? `${t.asrConnected} openspeech.bytedance.com` : t.asrNotConnected;
+        ? `${t.asrConfigured} openspeech.bytedance.com` : t.asrNotConnected;
     } else {
-      connectionStatus.textContent = connections.length ? `${t.asrConnected} ${connections[0].host}` : t.asrNotConnected;
+      connectionStatus.textContent = connections.length ? `${t.asrConfigured} ${connections[0].host}` : t.asrNotConnected;
     }
     syncControls();
   }

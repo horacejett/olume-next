@@ -135,15 +135,23 @@ const translations = {
   },
 };
 
+function supportedLocale(locale) {
+  if (typeof locale !== 'string') return;
+  if (Object.hasOwn(translations, locale) || locale === 'en') return locale;
+  const language = locale.toLowerCase().split('-')[0];
+  if (language === 'zh') return 'zh-CN';
+  if (language === 'en' || language === 'ja' || language === 'ko') return language;
+}
+
 async function readLocale(fetcher) {
-  let locale = 'en';
+  const fallback = supportedLocale(globalThis.navigator?.language) ?? 'en';
   try {
     const response = await fetcher('/app-context');
-    if (response.ok) locale = (await response.json()).context?.locale ?? 'en';
+    if (response.ok) return supportedLocale((await response.json()).context?.locale) ?? fallback;
   } catch {
-    // Static previews use the host's English fallback.
+    // 宿主尚未提供语言时沿用系统语言。
   }
-  return Object.hasOwn(translations, locale) ? locale : 'en';
+  return fallback;
 }
 
 export async function readWords(fetcher) {

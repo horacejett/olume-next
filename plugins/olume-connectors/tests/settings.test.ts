@@ -51,7 +51,7 @@ it('实际设置页经原 Host /secrets 收单，UUID/Key 同存保险库；只�
     input.value = 'synthetic-key-1234';
     form.dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
     expect(input.value).toBe('');
-    await expect.poll(() => status.textContent).toBe('API 密钥 已保存');
+    await expect.poll(() => status.textContent).toBe('已保存 API 密钥');
     const first = JSON.parse(stored.get('abstract_api_key')!);
     expect(first.apiKey).toBe('synthetic-key-1234');
     expect(first.generation).toBe(connectionStateModule.readyGeneration(state, 'abstract'));
@@ -66,7 +66,7 @@ it('实际设置页经原 Host /secrets 收单，UUID/Key 同存保险库；只�
 
     failStore = true; input.value = 'failed-key-1234';
     form.dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
-    await expect.poll(() => status.textContent).toBe('API 密钥 未保存，请重新输入。');
+    await expect.poll(() => status.textContent).toBe('未能保存 API 密钥，请重新输入。');
     expect(JSON.parse(stored.get('abstract_api_key')!).generation).toBe(replacement.generation);
     expect(connectionStateModule.readyGeneration(state, 'abstract')).toBeUndefined();
     expect(JSON.stringify(published)).not.toContain('replacement-key-1234');

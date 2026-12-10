@@ -1,5 +1,6 @@
 export const transcriptionTranslations = {
   ja: {
+    asrCredentialsChanged: "文字起こしサービスの認証情報が変更されました。文字起こしをやり直してください。",
     asrProviderLimit: "選択した文字起こしサービスはこの音声を受け付けません。サービスを変更するか、録音を分割して再試行してください。",
     asrMediaChanged: "文字起こし中に音声ファイルが変更されました。録音を確認して再試行してください。",
     asrApiKey: "API キー",
@@ -40,7 +41,7 @@ export const transcriptionTranslations = {
     asrSave: '設定を保存',
     asrDisconnect: '接続を解除',
     asrSaving: '保存中です。新しいホストは確認が必要な場合があります…',
-    asrConnected: '接続先：',
+    asrConfigured: '設定済み：',
     asrNotConnected: '接続は保存されていません。',
     asrConfigSaved: '設定を保存しました。',
     asrConfigError:
@@ -61,6 +62,7 @@ export const transcriptionTranslations = {
     transcriptEmpty: '「文字起こし」を選ぶと、この録音の文字起こしを作成できます。',
   },
   ko: {
+    asrCredentialsChanged: "전사 서비스의 인증 정보가 변경되었습니다. 전사를 다시 시작하세요.",
     asrProviderLimit: "선택한 전사 서비스에서 이 오디오를 처리할 수 없습니다. 서비스를 변경하거나 녹음을 나누어 다시 시도하세요.",
     asrMediaChanged: "전사 중에 녹음 파일이 변경되었습니다. 녹음을 확인하고 다시 시도하세요.",
     asrApiKey: "API 키",
@@ -101,7 +103,7 @@ export const transcriptionTranslations = {
     asrSave: '설정 저장',
     asrDisconnect: '연결 해제',
     asrSaving: '저장 중입니다. 새 호스트는 확인이 필요할 수 있습니다…',
-    asrConnected: '연결됨:',
+    asrConfigured: '설정됨:',
     asrNotConnected: '저장된 연결이 없습니다.',
     asrConfigSaved: '설정을 저장했습니다.',
     asrConfigError:
@@ -121,6 +123,7 @@ export const transcriptionTranslations = {
     transcriptEmpty: '전사를 선택하여 이 녹음의 전사문을 만드세요.',
   },
   en: {
+    asrCredentialsChanged: "The transcription credentials changed. Start transcription again.",
     asrProviderLimit: "The transcription service could not accept this audio. Choose a service that supports it or split the recording and try again.",
     asrMediaChanged: "The audio file changed during transcription. Check the recording and try again.",
     asrApiKey: "API key",
@@ -161,7 +164,7 @@ export const transcriptionTranslations = {
     asrSave: 'Save settings',
     asrDisconnect: 'Disconnect',
     asrSaving: 'Saving; a new host may require confirmation…',
-    asrConnected: 'Connected:',
+    asrConfigured: 'Configured:',
     asrNotConnected: 'No connection saved.',
     asrConfigSaved: 'Settings saved.',
     asrConfigError:
@@ -181,6 +184,7 @@ export const transcriptionTranslations = {
     transcriptEmpty: 'Select Transcribe to create a transcript for this recording.',
   },
   'zh-CN': {
+    asrCredentialsChanged: "转写凭据已更换，请重新开始转写。",
     asrProviderLimit: "所选转写服务无法接收这段音频。请更换服务，或将录音分段后重试。",
     asrMediaChanged: "转写期间录音文件发生变化。请确认录音后重试。",
     asrApiKey: "API 密钥",
@@ -221,7 +225,7 @@ export const transcriptionTranslations = {
     asrSave: '保存设置',
     asrDisconnect: '断开连接',
     asrSaving: '正在保存，新域名可能需要确认…',
-    asrConnected: '已连接：',
+    asrConfigured: '已配置：',
     asrNotConnected: '尚未保存连接。',
     asrConfigSaved: '设置已保存。',
     asrConfigError: '设置未能保存，请检查地址、模型和连接；密钥可能已经保存。',
@@ -239,6 +243,7 @@ export const transcriptionTranslations = {
     transcriptEmpty: '点击「转写」生成这份录音的逐字稿。',
   },
   'zh-TW': {
+    asrCredentialsChanged: "轉寫憑證已更換，請重新開始轉寫。",
     asrProviderLimit: "所選轉寫服務無法接收這段音訊。請更換服務，或將錄音分段後再試。",
     asrMediaChanged: "轉寫期間錄音檔案發生變更。請確認錄音後再試。",
     asrApiKey: "API 金鑰",
@@ -279,7 +284,7 @@ export const transcriptionTranslations = {
     asrSave: '儲存設定',
     asrDisconnect: '中斷連線',
     asrSaving: '正在儲存，新網域可能需要確認…',
-    asrConnected: '已連線：',
+    asrConfigured: '已設定：',
     asrNotConnected: '尚未儲存連線。',
     asrConfigSaved: '設定已儲存。',
     asrConfigError: '無法儲存設定，請檢查網址、模型和連線；金鑰可能已儲存。',
