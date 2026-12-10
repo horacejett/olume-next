@@ -50,3 +50,21 @@
 验收：本机Shell/Python语法通过；Ubuntu普通用户合成目录8项全部通过，真实文件复制/散列/原子替换/回退执行，nginx/systemd替代。首轮7/8暴露`set -e`不会退出AND-list左侧失败，拆成独立test后8/8通过，失败日志保留。另用新Ubuntu实际Nginx、临时合成证书及私有配置执行`nginx -t`通过；未启动监听、未读生产私钥。日志`.codex-audit/market-nginx-{tests,tests-final,syntax}.log`。
 
 真实安装须与A审核管理工具一起准备具体版本/固定散列/回退说明后交维护者管理员控制台；现有olume-admin仅能test/reload，不能改root站点或sudo规则。此为已核实权限边界，不能用上传发布包或备份helper绕过。未安装时须如实保留100MiB公网限制，不把本地128MiB通过写成公网完整通过。
+
+## 2026-12-10 桌面插件正式上架
+
+维护者授权三个 OLUME 插件进入国内云插件市场。生产账户和市场继续运行 `0.1.49-f787524b`，发布前后同一 PID `246075` 且公网健康 200。无应用重启或域名切换。正式云固定审核工具原仅接受旧包后缀。源码 `6ae9003a0d` 支持 `.olume` 和历史扩展名，保留包目录、UUID、精确版本及固定审核 CLI 校验。
+
+已安装仅绑定该生产发布的九项专用管理动作、root 拥有的 CLI 副本和固定批准记录。安装使用当前经验证的发布清单及固定 CLI SHA，四份文件校验、visudo 和真实待审查询通过。当前源码云 typecheck、22 项工具测试、精确线上 CLI 与 socket 20 项测试通过。切换生产版本须按现有流程重新核准工具。
+
+| 插件 | 版本 | 公开目录标识 | 下载 SHA-256 |
+| --- | --- | --- | --- |
+| Meetings | 0.1.1 | `c3145fa38bd1e7f8e5ed081a1` | `f9e94b8d45ea7906efc85ca5ebcd4555d54d8cfb10c9021d639d735765a7517d` |
+| Knowledge Bases | 0.1.0 | `cfbf4fd96b76d1aefd9770310` | `fcf8e15be80c7a668b3b04f87072cd3097bb19635623c0075c9c2ba7f32476cd` |
+| 连接器 | 0.1.1 | `cf56e1fe6715100c79160fb8d` | `97947ca2e484d6e95d15cb75f4217b085c2dc1bb5459211464a17141bc1d8fef` |
+
+三份原包以既有提交、审核、上架不同动作处理。随后用不同的已授权普通 OLUME 账号和桌面 0.0.63 的 `x-olume-version: 0.1.121`，请求正式公网目录、详情和下载票据并下载，逐字节匹配本地三份文件。条目按现有公开市场发布，安装仍由用户确认权限。当前证据覆盖正式市场，桌面插件业务实测另行登记。 [客户端入口](https://github.com/horacejett/olume-next/blob/codex/olume-foundation/docs/olume/iterations/legacy-integrations-plan-2026-12-03.md#2026-12-10-正式云插件市场)
+
+独立 loopback 验收以同样三份包逐项演练下架和旧下载票据失效。正式环境如需撤下，只通过固定审核工具 `unlist` 精确指定该插件 ID，保留原审核记录，无需重启或回退数据库。
+
+本轮复核 Cindy 最新正式 v0.1.170 `4f8bf69fbf507c7add64d8d9431c4073e3e8c908`，Apache-2.0 LICENSE blob `d645695673349e3947e8e5ae42332d0ac3164cd7`，NOTICE blob `8a0a725caa23a95d89f25fdd6475d847c12501f3`。此修复只涉及 OLUME 部署专用审核工具。 [上游发行](https://github.com/makecindy/cindy/releases/tag/v0.1.170)
