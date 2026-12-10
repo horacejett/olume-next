@@ -15,7 +15,7 @@
 
 ```sh
 node --import tsx --test plugins/olume-knowledge/tests/*.test.ts
-pnpm exec tsc --noEmit --strict --skipLibCheck --target ESNext --module preserve --moduleResolution bundler --esModuleInterop --types vite/client,node plugins/olume-knowledge/node/worker.ts plugins/olume-knowledge/tests/*.test.ts
+pnpm exec tsc --noEmit --strict --allowJs --skipLibCheck --target ESNext --module preserve --moduleResolution bundler --esModuleInterop --types vite/client,node plugins/olume-knowledge/node/worker.ts plugins/olume-knowledge/tests/*.test.ts
 pnpm --filter desktop typecheck
 mkdir -p .codex-audit
 node plugins/olume-knowledge/build.mjs .codex-audit/olume-knowledge-0.1.0.olume
