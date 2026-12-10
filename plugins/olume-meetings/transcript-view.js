@@ -32,6 +32,7 @@ export function transcriptionError(code, t) {
     BUSY: t.asrBusy,
     CANCELLED: t.asrCancelled,
     INTERRUPTED: t.asrInterrupted,
+    LIVE_INTERRUPTED: t.asrLiveInterrupted,
   };
   return labels[code] || t.asrError;
 }

@@ -1,5 +1,5 @@
 import { base64, checkAudioBytes, fail, fingerprint } from './audio.js';
-import { TRANSCRIPT_SCHEMA, TranscriptionController } from './transcription.js';
+import { TRANSCRIPT_SCHEMA, transcript, TranscriptionController } from './transcription.js';
 import { SPEAKER_SCHEMA, SUMMARY_SCHEMA, SummaryController } from './summary.js';
 
 /** @typedef {import('./.types/contracts').Meeting} Meeting */
@@ -342,6 +342,17 @@ export class MeetingService {
       const result = await this.importAudio(
         { bytes: data.buffer, name: recording.name, duration: recording.duration }, new AbortController().signal,
       );
+      if (recording.live) {
+        const live = /** @type {{model?: unknown; complete?: unknown; transcript?: unknown}} */ (recording.live);
+        const { model, complete } = live;
+        if (typeof model !== 'string' || typeof complete !== 'boolean') return fail('recordingError');
+        const body = transcript(live.transcript);
+        await this.run(() => this.sql(
+          'INSERT INTO transcriptions (hash, runId, state, errorCode, model, transcript, transcriptModel) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING',
+          [result.meeting.hash, crypto.randomUUID(), complete ? 'completed' : 'interrupted',
+            complete ? '' : 'LIVE_INTERRUPTED', model, JSON.stringify(body), model],
+        ));
+      }
       // Keep the temporary file while the archive is pending. A lost acknowledgement
       // may be retried and the content-addressed archive will deduplicate it.
       await this.capture('ack', id);

@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { BrowserWindow } from 'electron';
+import type { AsrSegment } from '@cindy/voice-input-core';
 import { describe, expect, it, vi } from 'vitest';
 import { MeetingRecordingController } from '../../../apps/desktop/src/main/meeting-recording/controller';
 import { MeetingService } from '../service.js';
@@ -7,7 +8,7 @@ import { asrConfig, asrFixture } from './asr-fixture';
 import { gate } from './fixture';
 
 class RecorderWindow extends EventEmitter {
-  webContents = { id: 123 };
+  webContents = { id: 123, send: vi.fn() };
   visible = false;
   destroyed = false;
   focus = vi.fn();
@@ -22,9 +23,12 @@ class RecorderWindow extends EventEmitter {
   };
 }
 
-function setup(microphoneAllowed = async () => true) {
+function setup(
+  microphoneAllowed = async () => true,
+  live?: ConstructorParameters<typeof MeetingRecordingController>[2],
+) {
   const window = new RecorderWindow();
-  const recorder = new MeetingRecordingController(() => window as unknown as BrowserWindow, microphoneAllowed);
+  const recorder = new MeetingRecordingController(() => window as unknown as BrowserWindow, microphoneAllowed, live);
   let current = true;
   return {
     recorder, window,
@@ -135,6 +139,58 @@ describe('桌面会议录音宿主', () => {
         .toBe(archive.toString('base64'));
       await expect(service.detail(meeting.hash)).resolves.toMatchObject({
         transcription: { state: 'completed', transcript: { text: '合成火山转写结果' } },
+      });
+    } finally {
+      recorder.cancel();
+      await f.close();
+    }
+  });
+
+  it('录音中的确定分句随本地 WAV 持久化，不触发任何二次文件转写', async () => {
+    const f = await asrFixture();
+    const providerReady = gate();
+    let segment: ((part: AsrSegment) => void) | undefined;
+    const sendPcm = vi.fn();
+    const create = vi.fn(async () => ({
+      start: async () => { void providerReady.block(); },
+      stop: async () => {},
+      appendAudio: sendPcm,
+      onSegment: (receive: (part: AsrSegment) => void) => { segment = receive; },
+      onEvent: () => {},
+      receivedFinalResponse: true,
+      flushAudio: async () => {},
+    }));
+    const { recorder, request } = setup(undefined, create);
+    try {
+      const opened = await request('open');
+      if (!opened.ok || !opened.id) throw new Error('Recording did not open');
+      recorder.ready(123);
+      await recorder.prepare(123);
+      expect(create).not.toHaveBeenCalled();
+      await recorder.start(123, 'wav', {
+        resource: 'volc.seedasr.sauc.duration', authMode: 'api-key', language: '', hotwords: '', diarization: true,
+      });
+      await providerReady.entered;
+      providerReady.release();
+      await recorder.chunk(123, new Int16Array(8000).buffer);
+      expect(sendPcm).toHaveBeenCalledTimes(1);
+      segment?.({ id: '1', order: 0, final: false, text: '实时草稿' });
+      segment?.({ id: '1', order: 40, audioEndMs: 310, final: true, text: '实时确定分句', speaker: '3' });
+      await recorder.finish(123, 0.5, 'wav');
+      const send = f.host.send;
+      f.host.send = (message) => message.kind === 'meeting_recording'
+        ? request(message.action, message.id) : send(message);
+      const service = new MeetingService(f.host);
+      const { meeting } = await service.collectRecording(opened.id);
+      expect(meeting).toMatchObject({ ext: '.wav', duration: 0.5 });
+      expect(await request('status')).toMatchObject({ state: 'idle' });
+      expect(f.volcFetch).not.toHaveBeenCalled();
+      expect(f.fetchImpl).not.toHaveBeenCalled();
+      await expect(new MeetingService(f.host).detail(meeting.hash)).resolves.toMatchObject({
+        transcription: {
+          state: 'completed', transcriptModel: 'volc.seedasr.sauc.duration',
+          transcript: { text: '实时确定分句', segments: [{ startMs: 40, endMs: 310, speaker: '3' }] },
+        },
       });
     } finally {
       recorder.cancel();

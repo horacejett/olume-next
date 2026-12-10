@@ -8,7 +8,7 @@ export const TRANSCRIPT_SCHEMA = `CREATE TABLE transcriptions (
 )`;
 
 /** @param {unknown} value @returns {import('./.types/contracts').Transcript} */
-function transcript(value) {
+export function transcript(value) {
   if (!value || typeof value !== 'object') return fail('storageError');
   const data = /** @type {import('./.types/contracts').Transcript} */ (value);
   if (
