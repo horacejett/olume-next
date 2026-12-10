@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { PluginMarketApi } from '../api';
+import { olumePluginHostFeatures } from '../hostCompatibility';
 
 const logger = vi.hoisted(() => ({
   warn: vi.fn(),
@@ -101,6 +102,24 @@ describe('PluginMarketApi', () => {
     await expect(api.download(PLUGIN_A, 'release-fixture')).rejects.toThrow('controlled fixture response');
     expect(fetcher.mock.calls.map(([, options]) => options.headers)).toEqual(
       Array.from({ length: 3 }, () => ({ 'x-olume-version': '0.1.121' })),
+    );
+  });
+
+  it('separates the desktop feature marker from the stable community protocol version', async () => {
+    expect(olumePluginHostFeatures({ electron: '42.11.12', node: '24.19.0' })).toBeUndefined();
+    expect(olumePluginHostFeatures({ node: '24.23.0' })).toBeUndefined();
+    const fetcher = pagedFetcher({ plugins: [], nextCursor: null });
+    fetcher.mockRejectedValue(new Error('controlled fixture response'));
+    const features = () => olumePluginHostFeatures({ electron: '43.9.2', node: '24.23.0' });
+    const api = new PluginMarketApi(fetcher, undefined, features);
+    await api.listAll();
+    await expect(api.detail(PLUGIN_A)).rejects.toThrow('controlled fixture response');
+    await expect(api.download(PLUGIN_A, 'release-fixture')).rejects.toThrow('controlled fixture response');
+    expect(fetcher.mock.calls.map(([, options]) => options.headers)).toEqual(
+      Array.from({ length: 3 }, () => ({
+        'x-olume-version': '0.1.121',
+        'x-olume-host-features': 'legacy-desktop-plugins-v1',
+      })),
     );
   });
 
