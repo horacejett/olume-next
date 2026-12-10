@@ -165,6 +165,49 @@ function rpcRequest(method = 'echo', params: unknown = { value: 1 }) {
 }
 
 describe('nodeRuntimeBroker owner boundary races', () => {
+  it('binds the connector data directory only to an approved root installation and declared method', async () => {
+    const ghost = fakeGhost();
+    ghost.manifest.id = 'olume-connectors';
+    ghost.manifest.node!.secretBindings = [{
+      key: 'connector_runtime_key', label: 'Connector key', methods: ['connector-platform/connections'],
+    }];
+    ghost.approval = { state: 'approved' } as InstalledGhost['approval'];
+    ghost.namespace = null;
+    ghost.namespaceState = 'confirmed';
+    ghost.instanceKey = 'root-connector-storage';
+    let child!: FakeNodeProcess;
+    const resolveConnectorDataDir = vi.fn(() => '/private/owner/connector-runtime/root-connector-storage');
+    const broker = new GhostNodeRuntimeBroker({
+      getGhost: () => ghost,
+      readSecret: () => 'synthetic-connector-secret',
+      resolveConnectorDataDir,
+      spawnProcess: () => {
+        child = new FakeNodeProcess((request) => child.send({ jsonrpc: '2.0', id: request.id, result: 'ok' }));
+        return child as unknown as NodeWorkerProcess;
+      },
+    });
+    try {
+      await expect(broker.handleRequest(ghost.instanceKey, {
+        ...rpcRequest('connector-platform/connections'), cindy: { connectorDataDir: '/untrusted' },
+      })).resolves.toEqual({ ok: true, result: 'ok' });
+      expect(child.received[0]).toMatchObject({
+        cindy: {
+          secrets: { connector_runtime_key: 'synthetic-connector-secret' },
+          connectorDataDir: '/private/owner/connector-runtime/root-connector-storage',
+        },
+      });
+      await expect(broker.handleRequest(ghost.instanceKey, rpcRequest('connector-platform/run')))
+        .resolves.toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
+      ghost.namespace = 'different-publisher';
+      await expect(broker.handleRequest(ghost.instanceKey, rpcRequest('connector-platform/connections')))
+        .resolves.toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
+      expect(resolveConnectorDataDir).toHaveBeenCalledTimes(1);
+    } finally {
+      broker.destroyAll();
+    }
+  });
+
+
   it('does not spawn a worker for an instance the host holds stopped until restart', async () => {
     const ghost = fakeGhost();
     const spawnProcess = vi.fn(() => new FakeNodeProcess() as unknown as NodeWorkerProcess);

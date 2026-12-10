@@ -178,6 +178,8 @@ export interface GhostNodeRuntimeBrokerDeps {
    * 未保存或保险库不可用。调用方不得记录返回值。
    */
   readSecret?: (ghostId: string, secretKey: string) => string | null;
+  /** Private owner/instance storage for the explicitly approved OLUME connector worker. */
+  resolveConnectorDataDir?: (ghost: InstalledGhost) => string | null;
   secretSaved?: (ghostId: string, secretKey: string) => boolean;
   /** 只解析本插件显式引用的 OAuth 槽；不交付 refresh token。 */
   resolveOauthSecret?: (ghostId: string, secretKey: string, accountId?: string) => Promise<
@@ -980,6 +982,26 @@ export class GhostNodeRuntimeBroker {
       return errorResult('PERMISSION_DENIED', 'Plugin owner boundary is not stable');
     }
 
+    let connectorDataDir: string | undefined;
+    if (ghost.manifest.id === 'olume-connectors' && (request.method as string).startsWith('connector-platform/')) {
+      try {
+        const approvedMethods = /^(providers|provider|connections|connect|disconnect|oauth-config|oauth-start|schema|run)$/;
+        const declared = secretBindings.some((binding) => binding.key === 'connector_runtime_key');
+        const boundMethod = declared && approvedMethods.test((request.method as string).slice('connector-platform/'.length));
+        const root = boundMethod && ghost.approval.state === 'approved' && ghost.namespace === null
+          && ghost.namespaceState === 'confirmed' && ghost.instanceKey === ghostId
+          && entryRel === ghost.manifest.node.entry && this.ownerScopeUsable(ghostId, ownerScopeSnapshot)
+          ? this.deps.resolveConnectorDataDir?.(ghost)
+          : null;
+        if (!root || !requestStillCurrent() || !this.ownerScopeUsable(ghostId, ownerScopeSnapshot)) {
+          return errorResult('PERMISSION_DENIED', '连接器存储或安装授权不可用');
+        }
+        connectorDataDir = root;
+      } catch {
+        return errorResult('PERMISSION_DENIED', '连接器存储或安装授权不可用');
+      }
+    }
+
     let hostSecrets: Record<string, string> | undefined;
     let secretInputCompleted = false;
     const manualBindings = secretBindings.filter(binding => !binding.oauthSecret);
@@ -1132,6 +1154,7 @@ export class GhostNodeRuntimeBroker {
         signal,
         signal ? request.callId as string : undefined,
         secretInputCompleted,
+        connectorDataDir,
       );
       // writeLine/JSON.stringify 在 sendRpc 内同步完成；随即抹掉本次临时对象，
       // 不让凭证明文跟随 Promise 生命周期常驻在 broker 闭包里。
@@ -2374,6 +2397,7 @@ export class GhostNodeRuntimeBroker {
     signal?: AbortSignal,
     callId?: string,
     secretInputCompleted = false,
+    connectorDataDir?: string,
   ): Promise<unknown> {
     this.assertOwnerScopeUsable(GhostNodeRuntimeBroker.instanceId(entry.ghost), ownerScopeSnapshot);
     if (signal?.aborted) return Promise.reject(new NodeRpcError('cancelled', 'The tool call was cancelled'));
@@ -2427,9 +2451,10 @@ export class GhostNodeRuntimeBroker {
           id,
           method,
           params,
-          ...(signal || (hostSecrets && Object.keys(hostSecrets).length > 0)
+          ...(signal || connectorDataDir || (hostSecrets && Object.keys(hostSecrets).length > 0)
             ? { cindy: {
                 ...(signal ? { cancelWithCall: true } : {}),
+                ...(connectorDataDir ? { connectorDataDir } : {}),
                 ...(secretInputCompleted ? { secretInputCompleted: true } : {}),
                 ...(hostSecrets && Object.keys(hostSecrets).length > 0 ? { secrets: hostSecrets } : {}),
               } }
