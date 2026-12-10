@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { MeetingService } from '../service.js';
+import { asrConfig, asrFixture } from './asr-fixture';
+import { wav } from './fixture';
 import { openLegacyArchive } from '../legacy-archive.js';
 
 function file(path: string, content: object | string) {
@@ -71,4 +74,55 @@ describe('旧版会议归档', () => {
     await expect(openLegacyArchive([indexed(), indexed()])).rejects.toThrow('legacyArchiveInvalid');
     await expect(openLegacyArchive([indexed(), file('../extra', 'invalid')])).rejects.toThrow('legacyArchiveInvalid');
   });
+});
+
+it('归档可编辑，不同旧会议可共享同一录音，删除一个仍能转写并重开另一个', async () => {
+  const f = await asrFixture();
+  const service = new MeetingService(f.host);
+  const signal = new AbortController().signal;
+  const audio = { name: 'recording.wav', bytes: wav(4), duration: 4 };
+  const archive = await openLegacyArchive([
+    indexed('old-1', 'old-2'),
+    file('old-1/meeting.json', meeting('old-1')),
+    file('old-2/meeting.json', meeting('old-2')),
+  ]);
+  try {
+    const oldOne = (await archive.read('old-1')).meeting;
+    const oldTwo = (await archive.read('old-2')).meeting;
+    const first = (await service.importLegacy(oldOne, audio, signal)).meeting;
+    const second = (await service.importLegacy(oldTwo, undefined, signal)).meeting;
+    expect(first).toMatchObject({ legacyId: 'old-1', createdAt: oldOne.createdAt, title: oldOne.title, bytes: audio.bytes.byteLength });
+    expect(second).toMatchObject({
+      legacyId: 'old-2', bytes: 0, ext: '',
+      transcription: { state: 'completed', transcript: { segments: [{ speaker: '1', startMs: 261 }] } },
+      speakers: { '1': '陈工' },
+      summary: { actionItems: [{ id: 'task-1', completed: true }] },
+    });
+    expect(first.hash).not.toBe(second.hash);
+    expect(first.mediaHash).toBeDefined();
+    await expect(service.transcriptions.start(second.hash, asrConfig)).rejects.toThrow('invalidRequest');
+    await service.rename(second.hash, '新版已改名');
+    await service.summaries.renameSpeaker(second.hash, '1', '李工');
+    const attached = await service.importLegacy(oldTwo, audio, signal);
+    expect(attached).toMatchObject({
+      duplicate: false, meeting: { mediaHash: first.mediaHash, title: '新版已改名', speakers: { '1': '李工' } },
+    });
+    await expect(service.importLegacy(oldTwo, audio, signal)).resolves.toMatchObject({ duplicate: true });
+    const ordinary = (await service.importAudio(audio, signal)).meeting;
+    expect(ordinary.hash).toBe(first.mediaHash);
+    await service.delete(first.hash);
+    await service.delete(ordinary.hash);
+    expect(f.owned.has(first.mediaHash!)).toBe(true);
+    await service.transcriptions.start(second.hash, asrConfig);
+    await service.transcriptions.jobs.get(second.hash)?.done;
+    expect(f.fetchImpl).toHaveBeenCalledTimes(1);
+    await expect(new MeetingService(f.host).detail(second.hash)).resolves.toMatchObject({
+      legacyId: 'old-2', state: 'ready', mediaHash: first.mediaHash, title: '新版已改名',
+      transcription: { state: 'completed', transcript: { text: '合成转写结果' } },
+    });
+    await service.delete(second.hash);
+    expect(f.owned.has(first.mediaHash!)).toBe(false);
+  } finally {
+    await f.close();
+  }
 });

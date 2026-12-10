@@ -569,6 +569,32 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     await page.locator('#generate-summary').click();
     await page.getByText('复核结果').waitFor();
     await page.screenshot({ path: path.join(output, 'recorded-meeting.png'), fullPage: true });
+    const old = path.join(f.root, 'selected-meetings');
+    await mkdir(path.join(old, 'with-notes'), { recursive: true });
+    await mkdir(path.join(old, 'with-audio'));
+    await writeFile(path.join(old, 'index.json'), JSON.stringify({
+      version: 1, meetings: [{ id: 'with-notes' }, { id: 'with-audio' }],
+    }));
+    for (const id of ['with-notes', 'with-audio']) {
+      await writeFile(path.join(old, id, 'meeting.json'), JSON.stringify({
+        id, title: id === 'with-notes' ? '旧版纪要' : '旧版录音',
+        createdAt: 1720000000000, durationMs: 3000,
+        transcript: [{ text: '保留的历史记录', startMs: 0, speakerId: 'E' }],
+        speakerNames: { E: '王工' },
+        ...(id === 'with-audio' ? { recordingFileName: 'recording.wav' } : {}),
+      }));
+    }
+    await writeFile(path.join(old, 'with-audio', 'recording.wav'), Buffer.from(wav(3)));
+    await page.locator('#legacy-folder').setInputFiles(old);
+    await page.locator('#notice').filter({ hasText: 'Imported 2' }).waitFor();
+    await page.locator('.record').filter({ hasText: '旧版纪要' }).click();
+    await page.getByText('保留的历史记录').waitFor();
+    await page.locator('#audio').waitFor({ state: 'hidden' });
+    await page.locator('.record').filter({ hasText: '旧版录音' }).click();
+    await page.waitForFunction(() => (document.querySelector('audio') as HTMLAudioElement).readyState >= 1);
+    await page.locator('#legacy-folder').setInputFiles(old);
+    await page.locator('#notice').filter({ hasText: 'Already imported 2' }).waitFor();
+    expect(await page.locator('.record').count()).toBe(3);
     expect(errors).toEqual([]);
     await writeFile(
       path.join(output, 'summary.json'),
@@ -588,6 +614,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
             'delete-confirmation',
             'delete',
             'media-recorder-webm-archive-transcribe-seek-summary',
+            'legacy-folder-import-sound-and-text-only',
           ],
           screenshots: 26,
           transcription: [

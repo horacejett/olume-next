@@ -17,7 +17,8 @@
         <div class="actions">
           <button id="record" hidden data-text="recordMeeting"></button>
           <button id="refresh" data-text="refresh"></button>
-          ><button id="choose" class="primary" data-text="import"></button>
+          <button id="legacy" data-text="legacyImport"></button>
+          <button id="choose" class="primary" data-text="import"></button>
         </div>
       </header>
       <details class="configuration">
@@ -25,6 +26,7 @@
         <div id="asr-settings"></div>
       </details>
       <input id="file" type="file" hidden />
+      <input id="legacy-folder" type="file" webkitdirectory multiple hidden />
       <p id="recording-status" role="status" hidden></p>
       <div id="notice" role="status" aria-live="polite" hidden></div>
       <div id="progress" role="status" hidden>

@@ -4,6 +4,9 @@ import { SPEAKER_SCHEMA, SUMMARY_SCHEMA, SummaryController } from './summary.js'
 
 /** @typedef {import('./.types/contracts').Meeting} Meeting */
 const DB = 'meetings.sqlite';
+const MEDIA_EXT = /^\.(wav|mp3|m4a|ogg|webm|mp4)$/;
+const MEETING_HASH = /^[a-f0-9]{64}$/;
+const LEGACY_ID = /^[a-zA-Z0-9_-]{1,128}$/;
 const SCHEMA = `CREATE TABLE meetings (
   hash TEXT PRIMARY KEY, title TEXT NOT NULL, originalName TEXT NOT NULL,
   bytes INTEGER NOT NULL, duration REAL NOT NULL, createdAt INTEGER NOT NULL,
@@ -34,11 +37,16 @@ export class MeetingService {
         await this.library({
           op: 'db.migrate',
           dbPath: DB,
-          targetVersion: 3,
+          targetVersion: 4,
           steps: [
             { toVersion: 1, sql: [SCHEMA] },
             { toVersion: 2, sql: [TRANSCRIPT_SCHEMA] },
             { toVersion: 3, sql: [SUMMARY_SCHEMA, SPEAKER_SCHEMA] },
+            { toVersion: 4, sql: [
+              "ALTER TABLE meetings ADD COLUMN legacyId TEXT NOT NULL DEFAULT ''",
+              "ALTER TABLE meetings ADD COLUMN mediaHash TEXT NOT NULL DEFAULT ''",
+              'CREATE INDEX meeting_media_hash ON meetings(mediaHash)',
+            ] },
           ],
         });
         await this.sql(
@@ -73,6 +81,8 @@ export class MeetingService {
     return /** @type {unknown[]} */ (value).map((item) => {
       if (typeof item !== 'object' || !item || Array.isArray(item)) return fail('storageError');
       const row = /** @type {Record<string, unknown>} */ (item);
+      const legacyId = typeof row.legacyId === 'string' && LEGACY_ID.test(row.legacyId) ? row.legacyId : undefined;
+      const audioLess = Boolean(legacyId) && row.bytes === 0 && row.ext === '' && row.mediaHash === '';
       if (
         typeof row.hash !== 'string' ||
         !/^[a-f0-9]{64}$/.test(row.hash) ||
@@ -80,21 +90,26 @@ export class MeetingService {
         typeof row.originalName !== 'string' ||
         typeof row.duration !== 'number' ||
         !Number.isFinite(row.duration) ||
-        row.duration <= 0 ||
+        row.duration < 0 ||
+        (!audioLess && row.duration === 0) ||
         typeof row.bytes !== 'number' ||
         !Number.isSafeInteger(row.bytes) ||
-        row.bytes <= 0 ||
+        row.bytes < 0 ||
+        (!audioLess && row.bytes === 0) ||
+        (Boolean(row.mediaHash) && (typeof row.mediaHash !== 'string' || !MEETING_HASH.test(row.mediaHash))) ||
         typeof row.createdAt !== 'number' ||
         !Number.isSafeInteger(row.createdAt) ||
         typeof row.ext !== 'string' ||
         typeof row.state !== 'string' ||
         !['pending', 'ready', 'deleting'].includes(row.state) ||
-        (row.state === 'ready' && !/^\.(wav|mp3|m4a|ogg|webm|mp4)$/.test(row.ext))
+        (row.state === 'ready' && !audioLess && !MEDIA_EXT.test(row.ext))
       )
         fail('storageError');
       return {
         hash: row.hash,
         title: row.title,
+        ...(legacyId ? { legacyId } : {}),
+        ...(typeof row.mediaHash === 'string' && row.mediaHash ? { mediaHash: row.mediaHash } : {}),
         originalName: row.originalName,
         bytes: row.bytes,
         duration: row.duration,
@@ -190,37 +205,94 @@ export class MeetingService {
         await this.remove(hash);
         return fail('cancelled');
       }
-      let result;
-      try {
-        result = await this.host.send({
-          type: 'cindy-request',
-          kind: 'deposit_media',
-          data: base64(input.bytes),
-          label: input.name.slice(0, 255),
+      const deposit = this.depositAudio(input, hash);
+      const ext = await deposit.catch(async (error) => {
+        if (!signal.aborted) throw error;
+        await this.remove(hash);
+        return fail('cancelled');
+      });
+      if (signal.aborted) {
+        await this.remove(hash);
+        return fail('cancelled');
+      }
+      await this.sql('UPDATE meetings SET ext = ?, state = ? WHERE hash = ?', [ext, 'ready', hash]);
+      if (signal.aborted) {
+        await this.remove(hash);
+        return fail('cancelled');
+      }
+      const meeting = await this.get(hash);
+      if (!meeting) return fail('storageError');
+      return { meeting, duplicate: false };
+    });
+  }
+
+  /** @param {import('./.types/contracts').AudioInput} input @param {string} hash */
+  async depositAudio(input, hash) {
+    let result;
+    try {
+      result = await this.host.send({
+        type: 'cindy-request', kind: 'deposit_media', data: base64(input.bytes), label: input.name.slice(0, 255),
+      });
+    } catch {
+      return fail('importInterrupted');
+    }
+    if (!result.ok || result.hash !== hash || result.bytes !== input.bytes.byteLength ||
+      typeof result.ext !== 'string' || !MEDIA_EXT.test(result.ext)) fail('depositError');
+    return result.ext;
+  }
+
+  /** @param {import('./.types/contracts').LegacyMeeting} entry
+   * @param {import('./.types/contracts').AudioInput | undefined} audio @param {AbortSignal} signal */
+  importLegacy(entry, audio, signal) {
+    return this.run(async () => {
+      if (!entry || !LEGACY_ID.test(entry.id) || typeof entry.title !== 'string'
+        || !Number.isSafeInteger(entry.createdAt) || !Number.isSafeInteger(entry.durationMs)) fail('legacyArchiveInvalid');
+      const hash = await fingerprint(new TextEncoder().encode('olume-legacy-meeting-v1:' + entry.id).buffer);
+      const existing = await this.get(hash);
+      if (existing?.state === 'deleting') fail('deletePending');
+      if (existing?.state === 'ready' && (!audio || existing.bytes > 0)) return { meeting: existing, duplicate: true };
+      let mediaHash = '';
+      if (audio) {
+        checkAudioBytes(audio.bytes, audio.name);
+        if (!Number.isFinite(audio.duration) || audio.duration <= 0) fail('invalidAudio');
+        mediaHash = await fingerprint(audio.bytes);
+      }
+      if (existing?.mediaHash && existing.mediaHash !== mediaHash) fail('legacyArchiveChanged');
+      signal.throwIfAborted();
+      if (!existing) {
+        const statements = [{
+          sql: 'INSERT INTO meetings (hash, title, originalName, bytes, duration, createdAt, ext, state, legacyId, mediaHash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          params: [
+            hash, entry.title, entry.recordingName ?? '', audio?.bytes.byteLength ?? 0,
+            audio?.duration ?? entry.durationMs / 1000, entry.createdAt, '', audio ? 'pending' : 'ready', entry.id, mediaHash,
+          ],
+        }];
+        if (entry.transcript.text || entry.transcript.segments.length) {
+          statements.push({
+            sql: "INSERT INTO transcriptions (hash, runId, state, model, transcript, transcriptModel) VALUES (?, ?, 'completed', ?, ?, ?)",
+            params: [hash, crypto.randomUUID(), '', JSON.stringify(entry.transcript), ''],
+          });
+        }
+        if (Object.keys(entry.speakers).length) {
+          statements.push({
+            sql: 'INSERT INTO speakers (hash, speaker, name) SELECT ?, key, value FROM json_each(?)',
+            params: [hash, JSON.stringify(entry.speakers)],
+          });
+        }
+        if (entry.summary) statements.push({
+          sql: 'INSERT INTO summaries (hash, body) VALUES (?, ?)',
+          params: [hash, JSON.stringify(entry.summary)],
         });
-      } catch {
-        return fail('importInterrupted');
+        await this.library({ op: 'db.batch', dbPath: DB, statements });
+      } else if (audio && !existing.mediaHash) {
+        await this.sql("UPDATE meetings SET ext = '', state = 'pending', bytes = ?, duration = ?, mediaHash = ? WHERE hash = ?",
+          [audio.bytes.byteLength, audio.duration, mediaHash, hash]);
       }
-      if (signal.aborted) {
-        await this.remove(hash);
-        return fail('cancelled');
-      }
-      if (!result.ok) fail('depositError');
-      if (
-        result.hash !== hash ||
-        result.bytes !== input.bytes.byteLength ||
-        typeof result.ext !== 'string' ||
-        !/^\.(wav|mp3|m4a|ogg|webm|mp4)$/.test(result.ext)
-      )
-        fail('depositError');
-      await this.sql('UPDATE meetings SET ext = ?, state = ? WHERE hash = ?', [
-        result.ext,
-        'ready',
-        hash,
-      ]);
-      if (signal.aborted) {
-        await this.remove(hash);
-        return fail('cancelled');
+      if (audio) {
+        signal.throwIfAborted();
+        const ext = await this.depositAudio(audio, mediaHash);
+        // The original metadata is already archived; keep it even after a late cancel.
+        await this.sql("UPDATE meetings SET ext = ?, state = 'ready' WHERE hash = ?", [ext, hash]);
       }
       const meeting = await this.get(hash);
       if (!meeting) return fail('storageError');
@@ -271,10 +343,21 @@ export class MeetingService {
    */
   async remove(hash) {
     if (!/^[a-f0-9]{64}$/.test(hash)) fail('invalidRequest');
-    if (!(await this.get(hash))) return;
+    const meeting = await this.get(hash);
+    if (!meeting) return;
     await this.sql('UPDATE meetings SET state = ? WHERE hash = ?', ['deleting', hash]);
-    const result = await this.host.send({ type: 'cindy-request', kind: 'release_media', hash });
-    if (!result.ok) fail('deletePending');
+    if (meeting.bytes) {
+      const mediaHash = meeting.mediaHash ?? hash;
+      const refs = await this.sql(
+        "SELECT 1 FROM meetings WHERE (mediaHash = ? OR (mediaHash = '' AND hash = ?)) AND hash != ? AND state != 'deleting' LIMIT 1",
+        [mediaHash, mediaHash, hash],
+      );
+      if (!Array.isArray(refs.rows)) fail('storageError');
+      if (!refs.rows.length) {
+        const result = await this.host.send({ type: 'cindy-request', kind: 'release_media', hash: mediaHash });
+        if (!result.ok) fail('deletePending');
+      }
+    }
     await this.sql('DELETE FROM transcriptions WHERE hash = ?', [hash]);
     await this.sql('DELETE FROM summaries WHERE hash = ?', [hash]);
     await this.sql('DELETE FROM speakers WHERE hash = ?', [hash]);

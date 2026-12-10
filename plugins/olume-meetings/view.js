@@ -1,3 +1,4 @@
+import { openLegacyArchive } from './legacy-archive.js';
 import { ACCEPT, readAudio } from './audio.js';
 import { CHANNEL, client } from './bridge.js';
 import { words } from './locale.js';
@@ -11,6 +12,7 @@ function element(id) {
   return /** @type {T} */ (document.getElementById(id));
 }
 /** @type {HTMLInputElement} */ const file = element('file');
+/** @type {HTMLInputElement} */ const folder = element('legacy-folder');
 /** @type {HTMLAudioElement} */ const audio = element('audio');
 /** @type {HTMLDialogElement} */ const confirmation = element('confirmation');
 /** @type {HTMLDialogElement} */ const speakerDialog = element('speaker-dialog');
@@ -29,6 +31,7 @@ let busy = false;
 let loaded = false;
 let hasMore = false;
 let noticeKey = '';
+/** @type {Record<string, number>} */ let noticeValues = {};
 let captureChecking = false;
 let hasCaptureHost = false;
 /** @type {string | undefined} */ let failedCapture;
@@ -38,11 +41,16 @@ const settings = mountSettings(element('asr-settings'), () => t);
 function translate(key) {
   return t[/** @type {keyof typeof t} */ (key)] || t.storageError;
 }
-/** @param {string} key @param {boolean} [error] */
-function notice(key, error = false) {
+/** @param {string} key */
+function noticeText(key) {
+  return translate(key).replace(/\{(\w+)\}/g, (_, field) => String(noticeValues[field] ?? ''));
+}
+/** @param {string} key @param {boolean} [error] @param {Record<string,number>} [values] */
+function notice(key, error = false, values = {}) {
   noticeKey = key;
+  noticeValues = values;
   element('notice').hidden = !key;
-  element('notice').textContent = key ? translate(key) : '';
+  element('notice').textContent = key ? noticeText(key) : '';
   element('notice').dataset.error = String(error);
 }
 /** @param {unknown} error */
@@ -94,7 +102,7 @@ function renderDetail() {
   const meeting = selected;
   element('placeholder').hidden = Boolean(meeting);
   element('detail').hidden = !meeting;
-  const source = meeting?.state === 'ready' ? `/media/${meeting.hash}${meeting.ext}` : null;
+  const source = meeting?.state === 'ready' && meeting.bytes > 0 ? `/media/${meeting.mediaHash ?? meeting.hash}${meeting.ext}` : null;
   if (audio.getAttribute('src') !== source || (source && audio.error)) {
     audio.pause();
     if (source) audio.src = source;
@@ -121,8 +129,9 @@ function renderDetail() {
       return [dt, dd];
     }),
   );
-  element('record-state').textContent = translate(meeting.state);
-  audio.hidden = meeting.state !== 'ready';
+  element('record-state').textContent = meeting.state === 'ready' && !meeting.bytes
+    ? t.legacyNoAudio : translate(meeting.state);
+  audio.hidden = !source;
   audio.setAttribute('aria-label', meeting.title);
   renderTranscription();
 }
@@ -133,6 +142,8 @@ function renderTranscription() {
   element('transcription-state').textContent = transcriptionLabel(record?.state, t);
   const start = /** @type {HTMLButtonElement} */ (element('transcribe'));
   start.textContent = record ? t.asrRestart : t.asrStart;
+  start.hidden = selected?.bytes === 0;
+  element('asr-hint').hidden = start.hidden;
   start.disabled = busy || active || selected?.state !== 'ready';
   const cancel = /** @type {HTMLButtonElement} */ (element('cancel-transcription'));
   cancel.hidden = !active;
@@ -164,7 +175,7 @@ function renderTranscription() {
 /** @param {boolean} value */
 function setBusy(value) {
   busy = value;
-  for (const id of ['choose', 'record', 'refresh', 'delete', 'more']) {
+  for (const id of ['choose', 'record', 'legacy', 'refresh', 'delete', 'more']) {
     /** @type {HTMLButtonElement} */ (element(id)).disabled = value;
   }
   /** @type {HTMLButtonElement} */ (element('rename')).disabled =
@@ -195,10 +206,11 @@ function renderLocale() {
   document.documentElement.lang = locale;
   document.title = t.title;
   element('choose').title = t.limit;
+  element('legacy').title = t.legacyFolder;
   document.querySelectorAll('[data-text]').forEach((node) => {
     node.textContent = translate(/** @type {HTMLElement} */ (node).dataset.text || '');
   });
-  if (noticeKey) element('notice').textContent = translate(noticeKey);
+  if (noticeKey) element('notice').textContent = noticeText(noticeKey);
   settings.translate();
   renderList();
   renderDetail();
@@ -304,6 +316,63 @@ async function importFile(chosen) {
     if (!current.dispatched && current.controller.signal.aborted) notice('cancelled');
     else if (error instanceof Error && error.message === 'cancelled') notice('cancelled');
     else showError(error);
+  } finally {
+    job = undefined;
+    try {
+      await reload();
+    } catch (error) {
+      showError(error);
+    }
+    setBusy(false);
+  }
+}
+element('legacy').onclick = () => {
+  if (!busy) folder.click();
+};
+folder.onchange = () => {
+  const files = Array.from(folder.files ?? []);
+  folder.value = '';
+  if (files.length && !busy) void importLegacyFolder(files);
+};
+
+/** @param {File[]} files */
+async function importLegacyFolder(files) {
+  const controller = new AbortController();
+  job = { id: crypto.randomUUID(), controller, dispatched: false };
+  const current = job;
+  const counts = { imported: 0, skipped: 0, audioUnavailable: 0, failed: 0 };
+  notice('');
+  setBusy(true);
+  try {
+    const archive = await openLegacyArchive(files);
+    for (const id of archive.ids) {
+      controller.signal.throwIfAborted();
+      try {
+        const { meeting, recording } = await archive.read(id, true);
+        let audio;
+        if (recording) {
+          try {
+            audio = await readAudio(recording, controller.signal);
+          } catch {
+            controller.signal.throwIfAborted();
+          }
+        }
+        current.id = crypto.randomUUID();
+        const result = /** @type {{meeting: Meeting, duplicate: boolean}} */ (
+          await request('import-legacy', { meeting, audio }, current.id, controller.signal)
+        );
+        selected = result.meeting;
+        if (result.duplicate) counts.skipped++;
+        else counts.imported++;
+        if (meeting.recordingName && !result.meeting.bytes) counts.audioUnavailable++;
+      } catch {
+        controller.signal.throwIfAborted();
+        counts.failed++;
+      }
+    }
+    notice('legacyReport', counts.failed > 0, counts);
+  } catch {
+    notice(controller.signal.aborted ? 'legacyStopped' : 'legacyArchiveInvalid', !controller.signal.aborted, counts);
   } finally {
     job = undefined;
     try {

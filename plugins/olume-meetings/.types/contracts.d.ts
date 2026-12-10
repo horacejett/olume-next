@@ -1,6 +1,8 @@
 export interface Meeting {
   hash: string;
   title: string;
+  mediaHash?: string;
+  legacyId?: string;
   originalName: string;
   bytes: number;
   duration: number;
@@ -71,3 +73,5 @@ export interface MeetingSummary {
   language: string;
   generatedAt: number;
 }
+
+export type LegacyMeeting = Awaited<ReturnType<Awaited<ReturnType<typeof import('../legacy-archive.js').openLegacyArchive>>['read']>>['meeting'];

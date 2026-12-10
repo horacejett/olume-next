@@ -44,16 +44,17 @@ export function serve(service, channel) {
         if (op === 'delete' && typeof payload === 'string') return service.delete(payload);
         if (op === 'rename' && typeof payload?.hash === 'string' && typeof payload.title === 'string')
           return service.rename(payload.hash, payload.title);
-        if (
-          op === 'import' &&
-          payload?.bytes instanceof ArrayBuffer &&
-          typeof payload.name === 'string' &&
-          typeof payload.duration === 'number'
-        ) {
+        const isAudio = (/** @type {any} */ audio) =>
+          audio?.bytes instanceof ArrayBuffer && typeof audio.name === 'string' && typeof audio.duration === 'number';
+        const singleAudio = op === 'import' && isAudio(payload);
+        const legacyMeeting = op === 'import-legacy' && payload?.meeting &&
+          (payload.audio === undefined || isAudio(payload.audio));
+        if (singleAudio || legacyMeeting) {
           const controller = new AbortController();
           imports.set(id, controller);
           try {
-            return await service.importAudio(payload, controller.signal);
+            return singleAudio ? await service.importAudio(payload, controller.signal)
+              : await service.importLegacy(payload.meeting, payload.audio, controller.signal);
           } finally {
             imports.delete(id);
           }

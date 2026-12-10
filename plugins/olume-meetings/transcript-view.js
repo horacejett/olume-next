@@ -68,6 +68,7 @@ export function renderTranscript(container, record, t, audio, speakers, rename) 
     const milliseconds = segment.startMs % 1000;
     seek.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}${milliseconds ? '.' + String(milliseconds).padStart(3, '0') : ''}`;
     seek.title = `${segment.startMs / 1000} s`;
+    seek.disabled = !audio.getAttribute('src');
     seek.onclick = () => {
       audio.currentTime = segment.startMs / 1000;
     };

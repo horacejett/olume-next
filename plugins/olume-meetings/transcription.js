@@ -76,7 +76,7 @@ export class TranscriptionController {
     return this.store.run(async () => {
       if (this.jobs.has(hash)) fail('asrBusy');
       const meeting = await this.store.get(hash);
-      if (meeting?.state !== 'ready') fail('invalidRequest');
+      if (meeting?.state !== 'ready' || !meeting.bytes) fail('invalidRequest');
       if (
         !config ||
         !config.endpoint ||
@@ -94,14 +94,14 @@ export class TranscriptionController {
       );
       const job = { runId, done: Promise.resolve() };
       this.jobs.set(hash, job);
-      job.done = this.finish(hash, runId, config);
+      job.done = this.finish(hash, meeting.mediaHash ?? hash, runId, config);
       this.store.onChanged();
       return { runId };
     });
   }
 
-  /** @param {string} hash @param {string} runId @param {import('./.types/contracts').TranscriptionConfig} config */
-  async finish(hash, runId, config) {
+  /** @param {string} hash @param {string} mediaHash @param {string} runId @param {import('./.types/contracts').TranscriptionConfig} config */
+  async finish(hash, mediaHash, runId, config) {
     try {
       let result;
       try {
@@ -109,7 +109,7 @@ export class TranscriptionController {
           type: 'cindy-request',
           kind: 'transcribe_audio',
           runId,
-          hash,
+          hash: mediaHash,
           connectionKey: 'asr',
           endpoint: config.endpoint,
           model: config.model,

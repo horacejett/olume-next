@@ -1,5 +1,5 @@
 export const MAX_BYTES = 50 * 1024 * 1024;
-export const ACCEPT = '.wav,.mp3,.m4a,.ogg,.webm';
+export const ACCEPT = '.wav,.mp3,.m4a,.ogg,.webm,.mp4,.mpeg,.mpga';
 
 /** @param {string} code @returns {never} */
 export function fail(code) {
@@ -8,7 +8,7 @@ export function fail(code) {
 
 /** @param {string} name @param {number} size */
 export function checkSelection(name, size) {
-  if (!/\.(wav|mp3|m4a|ogg|webm)$/i.test(name)) fail('unsupported');
+  if (!/\.(wav|mp3|m4a|ogg|webm|mp4|mpeg|mpga)$/i.test(name)) fail('unsupported');
   if (!Number.isSafeInteger(size) || size <= 0) fail('invalidAudio');
   if (size > MAX_BYTES) fail('tooLarge');
 }

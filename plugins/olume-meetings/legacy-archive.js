@@ -73,7 +73,7 @@ function normalizeMeeting(id, value) {
 
   /** @type {Map<string, string>} */
   const speakers = new Map();
-  const segments = sequence(raw.transcript).map((entry) => {
+  const segments = sequence(raw.transcript ?? []).map((entry) => {
     const segment = record(entry);
     const startMs = timestamp(segment.startMs);
     const endMs = segment.endMs === undefined ? undefined : timestamp(segment.endMs);
@@ -92,7 +92,7 @@ function normalizeMeeting(id, value) {
     id,
     title: string(raw.title),
     createdAt: timestamp(raw.createdAt),
-    durationMs: timestamp(raw.durationMs),
+    durationMs: raw.durationMs === undefined ? 0 : timestamp(raw.durationMs),
     recordingName,
     speakers: Object.fromEntries(speakers),
     transcript: { text: segments.map((segment) => segment.text).join('\n'), segments },
@@ -140,12 +140,12 @@ export async function openLegacyArchive(files) {
 
   return {
     ids,
-    /** @param {string} id */
-    async read(id) {
+    /** @param {string} id @param {boolean} [allowMissingRecording] */
+    async read(id, allowMissingRecording = false) {
       if (!indexIds.has(id)) throw new Error('legacyArchiveInvalid');
       const meeting = normalizeMeeting(id, await readJson(byPath.get(`${id}/meeting.json`)));
       const recording = meeting.recordingName ? byPath.get(`${id}/${meeting.recordingName}`) : undefined;
-      if (meeting.recordingName && !recording) throw new Error('legacyRecordingMissing');
+      if (meeting.recordingName && !recording && !allowMissingRecording) throw new Error('legacyRecordingMissing');
       return { meeting, recording };
     },
   };
