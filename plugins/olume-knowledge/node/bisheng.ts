@@ -15,6 +15,7 @@ import type {
   KnowledgeSource,
   KnowledgeTestResult,
   KnowledgeTreeAdapter,
+  KnowledgeTreePage,
 } from './types.js'
 
 // ===== Bisheng 侧返回数据的结构（按上方核实结论） =====
@@ -256,70 +257,68 @@ export class BishengRestAdapter implements KnowledgeTreeAdapter, KnowledgeSearch
   // ----- 树能力 -----
 
   async listBases(source: KnowledgeSource): Promise<KnowledgeNode[]> {
+    return this.collectPages(source)
+  }
+
+  async listChildren(source: KnowledgeSource, parentId?: string): Promise<KnowledgeNode[]> {
+    return this.collectPages(source, parentId)
+  }
+
+  private async collectPages(source: KnowledgeSource, parentId?: string): Promise<KnowledgeNode[]> {
     const nodes: KnowledgeNode[] = []
     let cursor: string | undefined
     for (let page = 0; page < MAX_PAGES; page++) {
-      const data = await this.request<BishengKnowledgeListData>(source, '/api/v1/knowledge', {
-        page_size: String(BASE_PAGE_SIZE),
-        type: '0',
-        sort_by: 'update_time',
-        ...(cursor ? { cursor } : {}),
-      })
-      for (const kb of data.data ?? []) {
-        nodes.push({
-          id: String(kb.id),
-          sourceId: source.id,
-          kind: 'base',
-          title: kb.name || `知识库 ${kb.id}`,
-          hasChildren: true,
-          meta: {
-            description: kb.description ?? '',
-            owner: kb.user_name ?? '',
-          },
-          updatedAt: kb.update_time ?? undefined,
-        })
-      }
-      if (!data.has_more || !data.next_cursor) break
-      cursor = data.next_cursor
+      const next = await this.listTreePage(source, parentId, cursor)
+      nodes.push(...next.items)
+      if (!next.nextCursor) break
+      cursor = next.nextCursor
     }
     return nodes
   }
 
-  async listChildren(source: KnowledgeSource, parentId?: string): Promise<KnowledgeNode[]> {
-    if (!parentId) return this.listBases(source)
-    if (this.parseDocId(parentId)) return [] // doc 无子树节点；分块走 listChunks
-    const knowledgeId = parentId
-    const nodes: KnowledgeNode[] = []
-    for (let pageNum = 1; pageNum <= MAX_PAGES; pageNum++) {
-      const data = await this.request<BishengFileListData>(
-        source,
-        `/api/v1/knowledge/file_list/${encodeURIComponent(knowledgeId)}`,
-        { page_size: String(FILE_PAGE_SIZE), page_num: String(pageNum) },
-      )
-      const files = data.data ?? []
-      for (const f of files) {
-        const statusText = f.status != null ? FILE_STATUS_TEXT[f.status] : undefined
-        nodes.push({
-          id: `${knowledgeId}:${f.id}`,
-          sourceId: source.id,
-          kind: 'doc',
-          title: f.file_name || `文件 ${f.id}`,
-          parentId: knowledgeId,
-          hasChildren: false,
-          meta: {
-            status: mapFileStatus(f.status),
-            fileStatus: f.status ?? null,
-            statusText: statusText ?? '',
-            fileSize: f.file_size ?? null,
-            remark: f.remark ?? '',
-          },
-          updatedAt: f.update_time ?? undefined,
-        })
-      }
-      const total = data.total ?? files.length
-      if (nodes.length >= total || files.length === 0) break
+  /** 单次交互只读取服务商实际提供的一页。 */
+  async listTreePage(source: KnowledgeSource, parentId?: string, cursor?: string): Promise<KnowledgeTreePage> {
+    if (!parentId) {
+      const data = await this.request<BishengKnowledgeListData>(source, '/api/v1/knowledge', {
+        page_size: String(BASE_PAGE_SIZE), type: '0', sort_by: 'update_time', ...(cursor ? { cursor } : {}),
+      })
+      const items = (data.data ?? []).map(kb => ({
+        id: String(kb.id), sourceId: source.id, kind: 'base' as const, title: kb.name || `知识库 ${kb.id}`,
+        hasChildren: true, meta: { description: kb.description ?? '', owner: kb.user_name ?? '' },
+        updatedAt: kb.update_time ?? undefined,
+      }))
+      if (!data.has_more) return { items }
+      const next = data.next_cursor
+      return typeof next === 'string' && next.length > 0 && next.length <= 512 && next !== cursor
+        ? { items, nextCursor: next } : { items, incomplete: true }
     }
-    return nodes
+
+    if (this.parseDocId(parentId)) return { items: [] }
+    const page = cursor === undefined ? 1 : Number(cursor)
+    if (!Number.isSafeInteger(page) || page < 1 || page >= Number.MAX_SAFE_INTEGER / FILE_PAGE_SIZE) {
+      throw new Error('无效的目录页码')
+    }
+    const data = await this.request<BishengFileListData>(source,
+      `/api/v1/knowledge/file_list/${encodeURIComponent(parentId)}`,
+      { page_size: String(FILE_PAGE_SIZE), page_num: String(page) },
+    )
+    const items = (data.data ?? []).map(f => ({
+      id: `${parentId}:${f.id}`, sourceId: source.id, kind: 'doc' as const, title: f.file_name || `文件 ${f.id}`,
+      parentId, hasChildren: false,
+      meta: {
+        status: mapFileStatus(f.status),
+        fileStatus: f.status ?? null,
+        statusText: f.status != null ? FILE_STATUS_TEXT[f.status] ?? '' : '',
+        fileSize: f.file_size ?? null,
+        remark: f.remark ?? '',
+      },
+      updatedAt: f.update_time ?? undefined,
+    }))
+    const totalKnown = typeof data.total === 'number' && Number.isSafeInteger(data.total) && data.total >= 0
+    const seen = (page - 1) * FILE_PAGE_SIZE + items.length
+    const hasMore = totalKnown ? seen < data.total! : items.length === FILE_PAGE_SIZE
+    if (!hasMore) return { items }
+    return items.length ? { items, nextCursor: String(page + 1) } : { items, incomplete: true }
   }
 
   async getDocDetail(source: KnowledgeSource, docId: string): Promise<KnowledgeDocDetail> {

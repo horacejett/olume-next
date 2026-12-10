@@ -19,6 +19,7 @@ import type {
   KnowledgeSource,
   KnowledgeTestResult,
   KnowledgeTreeAdapter,
+  KnowledgeTreePage,
 } from './types.js'
 
 // ===== GBrain 侧返回数据的结构（按核实结论第 5 条） =====
@@ -230,22 +231,31 @@ export class GBrainMcpAdapter implements KnowledgeTreeAdapter, KnowledgeSearchAd
    * 因此按更新时间升序分批推进。阈值回退 1ms 可保留批次边界上同一时间戳的页面，
    * 再以 slug 去重；若服务端不推进则主动停止，避免死循环。
    */
-  private async fetchAllPages(source: KnowledgeSource): Promise<GBrainListPageRow[]> {
+  private async fetchAllPages(source: KnowledgeSource, allowPartial: boolean) {
     const pagesBySlug = new Map<string, GBrainListPageRow>()
     let updatedAfter: string | undefined
+    let incomplete = true
 
     for (let batch = 0; batch < MAX_PAGE_BATCHES; batch++) {
-      const rows = await this.callTool<GBrainListPageRow[]>(source, 'list_pages', {
-        limit: DEFAULT_PAGE_LIMIT,
-        sort: 'updated_asc',
-        ...(updatedAfter ? { updated_after: updatedAfter } : {}),
-      })
+      let rows: GBrainListPageRow[]
+      try {
+        rows = await this.callTool(source, 'list_pages', {
+          limit: DEFAULT_PAGE_LIMIT, sort: 'updated_asc',
+          ...(updatedAfter ? { updated_after: updatedAfter } : {}),
+        })
+      } catch (error) {
+        if (!allowPartial || pagesBySlug.size === 0) throw error
+        break
+      }
       const pages = Array.isArray(rows) ? rows : []
       const previousSize = pagesBySlug.size
       for (const page of pages) {
         if (page.slug) pagesBySlug.set(page.slug, page)
       }
-      if (pages.length < DEFAULT_PAGE_LIMIT) break
+      if (pages.length < DEFAULT_PAGE_LIMIT) {
+        incomplete = !Array.isArray(rows)
+        break
+      }
 
       const lastUpdatedAt = pages.at(-1)?.updated_at
       if (!lastUpdatedAt || pagesBySlug.size === previousSize) break
@@ -254,13 +264,30 @@ export class GBrainMcpAdapter implements KnowledgeTreeAdapter, KnowledgeSearchAd
       updatedAfter = new Date(timestamp - 1).toISOString()
     }
 
-    return [...pagesBySlug.values()].sort((a, b) => a.slug.localeCompare(b.slug))
+    return { pages: [...pagesBySlug.values()].sort((a, b) => a.slug.localeCompare(b.slug)), incomplete }
   }
 
   // ===== tree 能力：slug 前缀聚合 =====
 
   async listBases(source: KnowledgeSource): Promise<KnowledgeNode[]> {
-    const pages = await this.fetchAllPages(source)
+    return (await this.listTree(source)).items
+  }
+
+  async listChildren(source: KnowledgeSource, parentId?: string): Promise<KnowledgeNode[]> {
+    return (await this.listTree(source, parentId)).items
+  }
+
+  async listTree(source: KnowledgeSource, parentId?: string, allowPartial = false): Promise<KnowledgeTreePage> {
+    let prefix: string | undefined
+    if (parentId?.startsWith('base:')) prefix = parentId.slice('base:'.length)
+    else if (parentId?.startsWith('folder:')) prefix = parentId.slice('folder:'.length)
+    else if (parentId) throw new Error(`无法识别的 LLMWiki 目录节点：${parentId}`)
+    const { pages, incomplete } = await this.fetchAllPages(source, allowPartial)
+    const items = prefix === undefined ? this.treeBases(source, pages) : this.treeChildren(source, pages, prefix, parentId!)
+    return { items, incomplete }
+  }
+
+  private treeBases(source: KnowledgeSource, pages: GBrainListPageRow[]): KnowledgeNode[] {
     const groups = new Map<string, number>()
     for (const p of pages) {
       const seg = p.slug.split('/')[0]
@@ -279,16 +306,7 @@ export class GBrainMcpAdapter implements KnowledgeTreeAdapter, KnowledgeSearchAd
       }))
   }
 
-  async listChildren(source: KnowledgeSource, parentId?: string): Promise<KnowledgeNode[]> {
-    if (!parentId) return this.listBases(source)
-
-    // 解析父节点 id → slug 前缀
-    let prefix: string
-    if (parentId.startsWith('base:')) prefix = parentId.slice('base:'.length)
-    else if (parentId.startsWith('folder:')) prefix = parentId.slice('folder:'.length)
-    else throw new Error(`无法识别的 LLMWiki 目录节点：${parentId}`)
-
-    const pages = await this.fetchAllPages(source)
+  private treeChildren(source: KnowledgeSource, pages: GBrainListPageRow[], prefix: string, parentId: string): KnowledgeNode[] {
     const prefixWithSlash = `${prefix}/`
     const subFolders = new Map<string, number>()
     const docs: KnowledgeNode[] = []

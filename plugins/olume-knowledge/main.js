@@ -62,7 +62,7 @@
       const result = await cindy.node.request({
         method: `${source}/${operation}`,
         params: { generation, epoch: config.epoch, query: args?.query, parentId: args?.parentId, nodeId: args?.nodeId,
-          cursor: args?.cursor, targetId: args?.targetId, title: args?.title, filename: args?.filename,
+          cursor: args?.cursor, paged: args?.paged, targetId: args?.targetId, title: args?.title, filename: args?.filename,
           size: args?.size, uploadId: args?.uploadId, chunk: args?.chunk, offset: args?.offset, searchTimeoutMs },
         ...(callId ? { callId } : {}),
         ...(callId && searchTimeoutMs ? { cancelWithCall: true } : {}),

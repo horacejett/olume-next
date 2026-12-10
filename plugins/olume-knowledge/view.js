@@ -19,6 +19,7 @@ let revision = 0;
 let folders = [];
 let available = [];
 let remainingResults = [];
+let directoryPage;
 const CHUNK_BYTES = 128 * 1024;
 
 for (const element of document.querySelectorAll('[data-copy]')) element.textContent = words[element.dataset.copy];
@@ -86,12 +87,14 @@ function clearResults() {
   revision++;
   folders = [];
   remainingResults = [];
+  directoryPage = undefined;
   currentGraph = undefined;
   resetGraphSearch();
   results.replaceChildren();
   clearDocument();
   show('graph-view', false);
   show('more-results', false);
+  show('directory-incomplete', false);
   updateLocation();
 }
 
@@ -109,24 +112,33 @@ function updateLocation() {
 async function visibleRequest(name, params = {}) {
   const operation = ++revision;
   text('status', words.working);
-  const result = await request(sources.value, name, params);
+  const browsing = name === 'bases' || name === 'browse';
+  const result = await request(sources.value, name, browsing ? { paged: true, ...params } : params);
   if (operation !== revision) return undefined;
   text('status', result.ok ? '' : words[result.error] || words.operationFailed);
   return result.ok ? result.value : undefined;
 }
 
-function showNodes(nodes) {
+function showNodes(result) {
+  const browsing = !Array.isArray(result);
+  const nodes = browsing ? result.items : result;
+  const config = selected();
+  directoryPage = browsing && config ? {
+    source: config.source, generation: config.generation, parentId: folders.at(-1)?.id,
+    cursor: result.nextCursor, incomplete: result.incomplete, seen: new Set(nodes.map(node => node.id)),
+  } : undefined;
+  show('directory-incomplete', Boolean(directoryPage?.incomplete));
   results.replaceChildren();
   remainingResults = [...nodes];
   appendNodes();
-  if (!nodes.length) text('status', words.empty);
+  if (!nodes.length && !directoryPage?.incomplete && !directoryPage?.cursor) text('status', words.empty);
 }
 
 function appendNodes() {
   for (const item of remainingResults.splice(0, 100)) {
     const row = document.createElement('li');
     row.append(action(item.title, () => {
-      if (item.source) {
+      if (item.source && item.generation !== undefined) {
         const config = available.find(config => config.source === item.source && config.generation === item.generation);
         if (!config) return formError('status', 'configurationChanged');
         sources.value = item.source;
@@ -136,7 +148,7 @@ function appendNodes() {
       if (item.kind === 'folder' || item.kind === 'base') {
         folders.push({ id: item.id, title: item.title });
         void browse();
-      } else void openDocument(item.nodeId || item.id, item.generation);
+      } else void openDocument(item.nodeId || item.id, item.generation ?? directoryPage?.generation ?? selected()?.generation);
     }));
     if (item.status || item.excerpt || item.sourceLabel) {
       const caption = document.createElement('small');
@@ -145,11 +157,51 @@ function appendNodes() {
     }
     results.append(row);
   }
-  show('more-results', remainingResults.length > 0);
+  show('more-results', remainingResults.length > 0 || Boolean(directoryPage?.cursor));
+  $('more-results').disabled = directoryPage?.loading === true;
+}
+
+async function loadMoreResults() {
+  const page = directoryPage;
+  if (remainingResults.length || !page?.cursor) return appendNodes();
+  if (page.loading || page.source !== sources.value || page.parentId !== folders.at(-1)?.id) return;
+  page.loading = true;
+  $('more-results').disabled = true;
+  try {
+    const next = await visibleRequest(page.parentId ? 'browse' : 'bases', {
+      parentId: page.parentId, cursor: page.cursor, referenceGeneration: page.generation,
+    });
+    if (!next || directoryPage !== page) return;
+    if (Array.isArray(next)) {
+      page.cursor = undefined;
+      page.incomplete = true;
+      return;
+    }
+    const added = next.items.filter(item => {
+      if (page.seen.has(item.id)) return false;
+      page.seen.add(item.id);
+      return true;
+    });
+    const stalled = (next.items.length > 0 && added.length === 0) || next.nextCursor === page.cursor;
+    remainingResults.push(...added);
+    page.cursor = stalled ? undefined : next.nextCursor;
+    page.incomplete ||= Boolean(next.incomplete) || stalled;
+  } finally {
+    page.loading = false;
+    if (directoryPage === page) {
+      show('directory-incomplete', Boolean(page.incomplete));
+      appendNodes();
+    }
+  }
 }
 
 async function browse() {
   if (!selected()) return;
+  directoryPage = undefined;
+  remainingResults = [];
+  results.replaceChildren();
+  show('more-results', false);
+  show('directory-incomplete', false);
   currentGraph = undefined;
   resetGraphSearch();
   clearDocument();
@@ -334,7 +386,7 @@ $('graph-search').addEventListener('input', event => {
     graphSearchTimer = setTimeout(() => void searchGraph(source, query, searchRevision), 250);
   }
 });
-$('more-results').addEventListener('click', appendNodes);
+$('more-results').addEventListener('click', () => void loadMoreResults());
 $('search-form').addEventListener('submit', async event => {
   event.preventDefault();
   clearResults();

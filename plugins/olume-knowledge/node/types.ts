@@ -126,6 +126,12 @@ export interface KnowledgeTreeAdapter {
   testConnection(source: KnowledgeSource): Promise<KnowledgeTestResult>
 }
 
+export interface KnowledgeTreePage {
+  items: KnowledgeNode[]
+  nextCursor?: string
+  incomplete?: boolean
+}
+
 /** 图谱能力：GBrain 完整实现；Bisheng 不实现 */
 export interface KnowledgeSearchAdapter {
   search(source: KnowledgeSource, query: string, limit?: number): Promise<KnowledgeSearchResult[]>

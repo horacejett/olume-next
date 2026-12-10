@@ -4,7 +4,8 @@ import { canExtractText, extractDocumentText } from './document-text.js';
 import { BishengRestAdapter } from './bisheng.js';
 import { createMcpClient, GBrainMcpAdapter } from './gbrain.js';
 import { approvedEndpoint, providerFetch } from './transport.js';
-import type { KnowledgeNode, KnowledgeSource, KnowledgeSourceType } from './types.js';
+import { directoryScope, legacyDirectory, pageDirectory, readDirectoryCursor } from './directory-page.js';
+import type { KnowledgeSource, KnowledgeSourceType } from './types.js';
 
 const SEARCH_LIMIT = 20;
 const MAX_DOCUMENT_BYTES = 100 * 1024 * 1024;
@@ -16,7 +17,7 @@ const slots = new Set(['bisheng', 'gbrain', 'source1', 'source2']);
 const methods = ['probe', 'bases', 'browse', 'search', 'read', 'chunks', 'preview', 'graph', 'expand',
   'createBegin', 'createChunk', 'createFinish', 'createCancel'] as const;
 type Operation = typeof methods[number];
-type ErrorCode = 'invalidRequest' | 'notConfigured' | 'connectionFailed' | 'operationFailed' | 'uploadBusy' | 'formatUnsupported';
+type ErrorCode = 'invalidRequest' | 'notConfigured' | 'connectionFailed' | 'operationFailed' | 'uploadBusy' | 'formatUnsupported' | 'directoryChanged';
 type Reply = { ok: true; value: unknown } | { ok: false; error: ErrorCode };
 type Params = Record<string, unknown>;
 interface Request {
@@ -82,22 +83,6 @@ function appendDocument(document: PendingDocument, params?: Params): Reply {
   return success({ received: document.received });
 }
 
-function listNodes(nodes: KnowledgeNode[]) {
-  const items = [];
-  // The desktop broker caps every result line at 1 MiB. Leave room for its envelope.
-  let remaining = 900 * 1024;
-  for (const node of nodes.slice(0, 2000)) {
-    if (node.id.length > 512 || (node.parentId?.length ?? 0) > 512) continue;
-    const item = { id: node.id, title: node.title.slice(0, 240), kind: node.kind,
-      hasChildren: node.hasChildren, parentId: node.parentId,
-      ...(node.meta?.statusText ? { status: String(node.meta.statusText).slice(0, 64) } : {}) };
-    remaining -= Buffer.byteLength(JSON.stringify(item), 'utf8') + 1;
-    if (remaining < 0) break;
-    items.push(item);
-  }
-  return items;
-}
-
 export async function execute(request: Request, fetchForOrigin = providerFetch): Promise<Reply> {
   const [slot, operation] = typeof request.method === 'string' ? request.method.split('/') : [];
   if (!slot || (!slots.has(slot) && !managedSource.test(slot)) || !methods.includes(operation as Operation)
@@ -136,11 +121,22 @@ export async function execute(request: Request, fetchForOrigin = providerFetch):
       case 'probe':
         return (await adapter.testConnection(source)).success ? success(true) : failed('connectionFailed');
       case 'bases':
-        return success(listNodes(await adapter.listBases(source)));
       case 'browse': {
-        const parentId = text(params?.parentId, 512);
-        if (!parentId || source.type === 'bisheng' && !/^\d+$/u.test(parentId)) return failed('invalidRequest');
-        return success(listNodes(await adapter.listChildren(source, parentId)));
+        const parentId = operation === 'browse' ? text(params?.parentId, 512) : undefined;
+        if (operation === 'browse' && (!parentId || source.type === 'bisheng' && !/^\d+$/u.test(parentId))) {
+          return failed('invalidRequest');
+        }
+        if (params?.paged !== true) return success(legacyDirectory(await adapter.listChildren(source, parentId)));
+        const scope = directoryScope(source.id, generation, params.epoch, parentId);
+        const cursor = readDirectoryCursor(params.cursor, scope);
+        if (!cursor) return failed('directoryChanged');
+        const page = await pageDirectory({
+          scope, cursor, nativePages: adapter instanceof BishengRestAdapter,
+          fetchPage: value => adapter instanceof BishengRestAdapter
+            ? adapter.listTreePage(source, parentId, value)
+            : adapter.listTree(source, parentId, true),
+        });
+        return page ? success(page) : failed('directoryChanged');
       }
       case 'search': {
         const query = text(params?.query, 200);
