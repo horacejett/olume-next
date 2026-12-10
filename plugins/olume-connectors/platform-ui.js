@@ -1,5 +1,6 @@
 import { CONNECTION_LOCK, readConnectionState } from './connection-state.js';
 import { createOperationsView } from './platform-operations.js';
+import { accountLabel, actionDisplay, actionSearchQuery, chineseText, credentialLabel } from './platform-locale.js';
 
 const channel = new BroadcastChannel('olume-connectors-catalog-v1');
 const port = {
@@ -65,6 +66,12 @@ function element(tag, text, cssClass) {
   if (cssClass) node.className = cssClass;
   return node;
 }
+function originalDetails(text, heading) {
+  const details = element('details');
+  details.append(element('summary', heading), element('p', text));
+  return details;
+}
+
 function button(text, handler, cssClass) {
   const node = element('button', text, cssClass);
   node.type = 'button';
@@ -82,15 +89,6 @@ const status = document.getElementById('status');
 const more = document.getElementById('more');
 const fallback = document.getElementById('fallback');
 const oauthRedirect = 'http://127.0.0.1:44973/oauth/callback';
-// 从旧版连接工作台沿用平台分类名称及高频分类的入口顺序。
-const categoryLabels = {
-  Data: '数据分析', Productivity: '生产力', 'Developer Tools': '开发者',
-  Marketing: '营销', Communication: '沟通', AI: 'AI', Finance: '财务',
-  'Design & Media': '设计与媒体', Security: '安全', Location: '位置',
-  Social: '社交', Storage: '存储', Design: '设计', Media: '媒体',
-  'Project Management': '项目管理',
-};
-
 let mode = 'platforms';
 let connections = [];
 let category = '';
@@ -123,7 +121,7 @@ async function renderCatalog(paginate = false) {
   const version = ++requestVersion;
   const offset = paginate ? nextOffset : 0;
   more.disabled = true;
-  status.textContent = '正在获取平台目录…';
+  status.textContent = mode === 'actions' ? '正在搜索操作…' : '正在获取平台目录…';
   try {
     if (mode === 'actions') {
       catalog.replaceChildren();
@@ -133,14 +131,19 @@ async function renderCatalog(paginate = false) {
         status.textContent = '输入关键词查找操作。';
         return;
       }
-      const result = await port.call('schema', { query });
+      const result = await port.call('schema', { query: actionSearchQuery(query) });
       if (requestVersion !== version) return;
-      status.textContent = result.entries.length
-        ? '已找到 ' + result.entries.length + ' 项匹配操作' : '没有匹配的操作';
-      catalog.append(...result.entries.map((action) => {
+      const count = result.entries.length;
+      status.textContent = count ? '已找到 ' + count + ' 项匹配操作' : '没有匹配的操作';
+      if (count === 50) status.textContent = '显示前 50 项匹配操作，可缩小搜索范围。';
+      const providerQuery = query.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const matchesProvider = (action) => action.service.length > 2
+        && providerQuery.startsWith(action.service.replaceAll('_', ''));
+      const matches = result.entries.toSorted((a, b) => Number(matchesProvider(b)) - Number(matchesProvider(a)));
+      catalog.append(...matches.map((action) => {
         const card = element('article', '', 'provider');
-        const title = action.name === action.id ? action.id : action.name || action.id;
-        card.append(element('h3', title), element('small', action.id), element('p', action.description || ''),
+        const display = actionDisplay(action);
+        card.append(element('h3', display.title), element('small', action.id), element('p', display.description),
           button('查看并试运行', () => operationsView.open(action.id, { service: action.service }, connections)),
           button('打开平台', () => { void openProvider(action.service); }));
         return card;
@@ -153,7 +156,7 @@ async function renderCatalog(paginate = false) {
     const count = result.total;
     status.textContent = count ? count + ' 个平台' : '没有匹配的平台';
     if (!category && !showConnected && !search.value && Array.isArray(result.categories)) {
-      const categoryButton = (name) => button(categoryLabels[name] ?? name, () => {
+      const categoryButton = (name) => button(result.categoryLabels?.[name] || name, () => {
         category = name;
         showConnected = false;
         void renderCatalog();
@@ -176,8 +179,9 @@ async function renderCatalog(paginate = false) {
       const icon = element('span', provider.name?.slice(0, 2).toUpperCase(), 'provider-icon');
       icon.setAttribute('aria-hidden', 'true');
       title.append(icon, element('h3', provider.name));
-      item.append(title, element('p', provider.description || ''),
-        element('small', provider.actionCount + ' 项操作'), button(active ? '管理连接' : '连接', () => {
+      item.append(title);
+      if (chineseText(provider.description)) item.append(element('p', provider.description));
+      item.append(element('small', provider.actionCount + ' 项操作'), button(active ? '管理连接' : '连接', () => {
           void openProvider(provider.id);
         }, 'primary'));
       return item;
@@ -207,12 +211,13 @@ function addCredentialField(form, field) {
   input.name = field.key;
   input.required = field.required === true;
   input.maxLength = 16384;
-  input.placeholder = field.placeholder || '';
+  input.placeholder = chineseText(field.placeholder);
+  if (field.placeholder && /^[A-Z][A-Z0-9_]*$/.test(field.placeholder)) input.placeholder = field.placeholder;
   input.value = field.defaultValue || '';
   input.autocomplete = 'off';
-  const wrapper = element('label', field.label);
+  const wrapper = element('label', credentialLabel(field));
   wrapper.append(input);
-  if (field.description) wrapper.append(element('small', field.description));
+  if (chineseText(field.description)) wrapper.append(element('small', field.description));
   if (field.inputType === 'json') {
     input.addEventListener('input', () => {
       try {
@@ -224,11 +229,14 @@ function addCredentialField(form, field) {
     });
   }
   form.append(wrapper);
+  const original = [field.description, field.placeholder]
+    .filter((text) => text && !chineseText(text) && text !== input.placeholder);
+  if (original.length) form.append(originalDetails(original.join(' '), '原始填写说明'));
 }
 
 function credentialFields(auth) {
   if (auth.type === 'api_key') return [
-    { key: 'apiKey', label: auth.label || 'API Key', secret: true, required: true, placeholder: auth.placeholder, description: auth.description }, ...(auth.extraFields ?? []),
+    { key: 'apiKey', label: auth.label || 'API 密钥', secret: true, required: true, placeholder: auth.placeholder, description: auth.description }, ...(auth.extraFields ?? []),
   ];
   return auth.fields ?? [];
 }
@@ -241,7 +249,8 @@ async function openProvider(id) {
     const provider = await port.call('provider', { provider: id });
     if (version !== detailVersion) return;
     focused.replaceChildren(element('h2', provider.displayName));
-    if (provider.description) focused.append(element('p', provider.description));
+    if (chineseText(provider.description)) focused.append(element('p', provider.description));
+    else if (provider.description) focused.append(originalDetails(provider.description, '原始平台介绍'));
     const existing = connections.filter((row) => row.service === id && !row.virtual);
     const refresh = async () => {
       await readConnections();
@@ -250,7 +259,7 @@ async function openProvider(id) {
     };
     for (const row of existing) {
       const item = element('div', '', 'connection-row');
-      item.append(element('span', row.connectionName || '默认账号'),
+      item.append(element('span', accountLabel(row.connectionName)),
         element('small', row.status === 'reauth_required' ? '需要重新授权' : '已连接'),
         button('断开', async () => {
           try {
@@ -269,6 +278,7 @@ async function openProvider(id) {
       if (!['api_key', 'custom_credential', 'oauth', 'oauth2'].includes(auth.type)) continue;
       const form = element('form');
       const name = inputField('连接名称', 'text', 'connectionName');
+      name.input.placeholder = '留空使用默认连接';
       name.input.maxLength = 64;
       name.input.pattern = '[A-Za-z0-9][A-Za-z0-9_\\-]{0,63}';
       name.input.title = '以字母或数字开头，可用字母、数字、短横线和下划线。';
@@ -321,15 +331,20 @@ async function openProvider(id) {
         finally { submit.disabled = false; }
       });
       const method = element('details');
-      method.append(element('summary', auth.type.startsWith('oauth') ? 'OAuth 登录'
-        : auth.type === 'api_key' ? 'API Key' : '平台凭据'), form);
+      const label = chineseText(auth.label) || (auth.type.startsWith('oauth') ? 'OAuth 授权'
+        : auth.type === 'api_key' ? 'API 密钥' : '平台凭据');
+      method.append(element('summary', label));
+      if (chineseText(auth.description) && auth.type !== 'api_key') {
+        method.append(element('p', auth.description));
+      }
+      method.append(form);
       focused.append(method);
     }
 
     if (authorization) {
       const oauthForm = element('form');
-      const clientId = inputField('OAuth Client ID', 'text', 'clientId');
-      const clientSecret = inputField('OAuth Client Secret', 'password', 'clientSecret');
+      const clientId = inputField('客户端 ID', 'text', 'clientId');
+      const clientSecret = inputField('客户端密钥', 'password', 'clientSecret');
       clientId.input.required = true;
       const save = element('button', '保存自建 OAuth 应用');
       save.type = 'submit';
@@ -365,7 +380,8 @@ async function openProvider(id) {
       const select = element('select');
       select.setAttribute('aria-label', '平台操作');
       for (const action of actions) {
-        const option = element('option', action.id);
+        const display = actionDisplay(action);
+        const option = element('option', display.title + ' · ' + action.id);
         option.value = action.id;
         select.append(option);
       }
@@ -386,6 +402,7 @@ function setMode(next) {
   modePlatforms.setAttribute('aria-pressed', String(!isActions));
   modeActions.setAttribute('aria-pressed', String(isActions));
   document.getElementById('search-label').textContent = isActions ? '搜索操作' : '搜索平台';
+  search.placeholder = isActions ? '按操作名称或接口标识搜索' : '按平台名称或用途搜索';
   catalog.setAttribute('aria-label', isActions ? '匹配操作' : '平台目录');
   filters.hidden = isActions;
   focused.hidden = true;

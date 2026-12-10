@@ -57,7 +57,7 @@ export function createConnectorService(fetcher: typeof fetch = providerFetch) {
           if (!saved || typeof saved.generation !== 'string' || saved.generation !== params.generation ||
             typeof saved.apiKey !== 'string' || !saved.apiKey.trim() || saved.apiKey.length > 16_384) throw new Error();
           abstractApiKey = saved.apiKey;
-        } catch { throw new ConnectorError('CREDENTIAL_REQUIRED', '请在插件设置中保存 Abstract API Key。'); }
+        } catch { throw new ConnectorError('CREDENTIAL_REQUIRED', '请在插件设置中保存 Abstract API 密钥。'); }
       }
       const input = params.input ?? {};
       if (!validateActionInput(action, input).valid) {

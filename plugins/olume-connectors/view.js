@@ -1,3 +1,5 @@
+import { actionDisplay } from './platform-locale.js';
+
 const channel = new BroadcastChannel('olume-connectors-catalog-v1');
 const status = document.getElementById('status');
 const providers = document.getElementById('providers');
@@ -26,13 +28,14 @@ channel.onmessage = ({ data }) => {
   status.textContent = '';
   for (const provider of data.result) {
     const title = document.createElement('h2'); title.textContent = provider.name;
-    const auth = document.createElement('p'); auth.textContent = provider.authentication === 'api_key' ? '使用 API Key · 在插件设置中管理' : '无需账号';
+    const auth = document.createElement('p'); auth.textContent = provider.authentication === 'api_key' ? '在插件设置中管理 API 密钥' : '无需账号';
     const list = document.createElement('ul');
     for (const action of provider.actions) {
       const item = document.createElement('li');
       const name = document.createElement('code'); name.textContent = action.id;
-      const description = document.createElement('div'); description.textContent = action.description;
-      item.append(name, description); list.append(item);
+      const display = actionDisplay(action);
+      const description = document.createElement('div'); description.textContent = display.description || display.title;
+      item.append(description, name); list.append(item);
     }
     providers.append(title, auth, list);
   }

@@ -19,9 +19,9 @@
   <nav class="catalog-modes" aria-label="连接器目录">
     <button id="mode-platforms" type="button" aria-pressed="true">平台</button>
     <button id="mode-actions" type="button" aria-pressed="false">操作</button>
-    <a href="https://github.com/oomol-lab/open-connector/blob/v1.11.0/docs/sdk-cli.md" rel="noopener noreferrer">SDK 文档</a>
+    <a href="https://github.com/oomol-lab/open-connector/blob/v1.11.0/docs/sdk-cli.md" rel="noopener noreferrer">SDK 与命令行参考</a>
   </nav>
-  <label class="search"><span id="search-label">搜索平台</span><input id="search" type="search" maxlength="200" placeholder="按名称或用途搜索" /></label>
+  <label class="search"><span id="search-label">搜索平台</span><input id="search" type="search" maxlength="256" placeholder="按平台名称或用途搜索" /></label>
   <nav id="filters" aria-label="平台分类"></nav>
   <p id="status" role="status">正在打开连接工作台…</p>
   <p id="fallback" hidden><a href="./quick-view.html">使用现有的 Hacker News 与 Abstract</a></p>
@@ -38,7 +38,7 @@
   <dialog id="action-dialog" aria-labelledby="action-title">
     <form id="action-form">
       <header>
-        <div><h2 id="action-title">试运行</h2><p id="action-description"></p></div>
+        <div><h2 id="action-title">试运行</h2><small id="action-id"></small><p id="action-description"></p></div>
         <button id="action-close" type="button" aria-label="关闭试运行">关闭</button>
       </header>
       <fieldset id="action-controls" disabled>
@@ -47,13 +47,17 @@
         <details id="action-schema-details">
           <summary>参数与返回格式</summary>
           <dl id="action-parameters"></dl>
-          <pre id="action-schema"></pre>
+          <details id="action-original-details">
+            <summary>原始接口定义</summary>
+            <p id="action-original-description"></p>
+            <pre id="action-schema"></pre>
+          </details>
         </details>
         <details id="action-example-details">
           <summary>OLUME 任务调用示例</summary>
           <pre id="action-example"></pre>
         </details>
-        <button class="primary" type="submit">执行</button>
+        <button id="action-run" class="primary" type="submit" disabled>执行</button>
       </fieldset>
       <p id="action-status" role="status"></p>
       <pre id="action-result" hidden></pre>

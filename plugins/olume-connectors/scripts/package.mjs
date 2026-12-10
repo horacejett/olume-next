@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 export const runtimeFiles = ['ghost.json', 'main.js', 'main-view.html', 'view.js', 'view.css',
-  'settings.html', 'settings.js', 'connection-state.js', 'platform-ui.js', 'platform-operations.js', 'platform-view.css', 'quick-view.html', 'node/worker.cjs', 'node/open-connector.mjs',
+  'settings.html', 'settings.js', 'connection-state.js', 'platform-ui.js', 'platform-operations.js', 'platform-locale.js', 'platform-view.css', 'quick-view.html', 'node/worker.cjs', 'node/open-connector.mjs',
   'node/THIRD-PARTY-NOTICES.txt', 'LICENSE', 'NOTICE', 'CFWORKER-LICENSE',
   'vendor/open-connector/LICENSE.txt', 'vendor/open-connector/LICENSE-APACHE-2.0.txt',
   'vendor/open-connector/NOTICE.md', 'vendor/open-connector/SOURCE.json'];

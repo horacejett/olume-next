@@ -88,7 +88,7 @@ function parameterGuide(definition: Fields) {
 function publicActions(actions: unknown) {
   return Array.isArray(actions) ? actions.map((raw) => {
     const action = fields(raw);
-    return { id: action.id, description: action.description, operationType: action.operationType };
+    return { id: action.id, name: action.name, description: action.description, operationType: action.operationType };
   }) : [];
 }
 
@@ -217,15 +217,22 @@ export function createPlatformService(startRuntime: StartRuntime = loadRuntime, 
             : undefined;
           const category = typeof args.category === 'string' ? args.category : '';
           const categories = new Map<string, number>();
+          const categoryLabels = new Map<string, string>();
           const filtered = result.filter((item) => {
             const tags = Array.isArray(item.categories) ? item.categories.filter((tag): tag is string => typeof tag === 'string') : [];
-            for (const tag of tags) categories.set(tag, (categories.get(tag) ?? 0) + 1);
+            const labels = item.categoryDisplayNames as Fields | undefined;
+            for (const tag of tags) {
+              categories.set(tag, (categories.get(tag) ?? 0) + 1);
+              const label = labels?.[tag];
+              if (typeof label === 'string') categoryLabels.set(tag, label);
+            }
             return (!connected || connected.has(item.service)) && (!category || tags.includes(category))
-              && [item.service, item.displayName, item.description, ...tags]
+              && [item.service, item.displayName, item.description, ...tags, ...tags.map((tag) => labels?.[tag])]
                 .some((value) => typeof value === 'string' && value.toLocaleLowerCase().includes(query));
           });
           return {
             total: filtered.length,
+            categoryLabels: Object.fromEntries(categoryLabels),
             categories: [...categories.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name),
             entries: filtered.slice(offset, offset + 75).map((item) => ({
               id: item.service, name: item.displayName, description: item.description,
@@ -294,11 +301,11 @@ export function createPlatformService(startRuntime: StartRuntime = loadRuntime, 
         }
         case 'connector-platform/schema': {
           if (args.query !== undefined) {
-            if (typeof args.query !== 'string' || !args.query.trim() || args.query.length > 200 ||
+            if (typeof args.query !== 'string' || !args.query.trim() || args.query.length > 256 ||
               args.provider !== undefined || args.action !== undefined) {
               throw new ConnectorError('INVALID_INPUT', '请输入要搜索的操作。');
             }
-            const query = new URLSearchParams({ q: args.query.trim(), limit: '24' });
+            const query = new URLSearchParams({ q: args.query.trim(), limit: '50' });
             const result = await request(start, '/api/actions/search?' + query) as Fields[];
             return { entries: result.map(({ id, service, name, description, operationType }) =>
               ({ id, service, name, description, operationType })) };
