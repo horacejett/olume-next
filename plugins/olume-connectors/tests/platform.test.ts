@@ -1,0 +1,91 @@
+import { randomUUID } from 'node:crypto';
+import { describe, expect, it, vi } from 'vitest';
+import { createPlatformService } from '../src/platform.js';
+
+const directory = process.platform === 'win32' ? 'C:\\connector-test' : '/synthetic/connector-test';
+const authority = { dataDir: directory, key: 'a'.repeat(64) };
+const accounts = [
+  { id: '9ed87162-7495-4a79-8bfc-aeea355a7dda', service: 'abstract', connectionName: 'team-alpha', configured: true },
+  { id: '901333f2-3f4b-4fc3-86d2-3eecd51fa851', service: 'abstract', connectionName: 'team-beta', configured: true },
+];
+const action = { action: 'abstract.validate_email', input: { email: 'fixture@example.com' } };
+
+function fixture(version = '22.23.4') {
+  const request = vi.fn(async (input: Request) => {
+    const path = new URL(input.url).pathname;
+    if (path === '/api/providers') return Response.json([
+      { service: 'abstract', displayName: 'Abstract', categories: ['Developer Tools'], authTypes: ['api_key'], actions: [{}] },
+      { service: 'github', displayName: 'GitHub', categories: ['Developer Tools'], authTypes: ['oauth2'], actions: [{ id: 'github.list_repos' }] },
+    ]);
+    if (path === '/api/providers/github') return Response.json({
+      service: 'github', actions: [{ id: 'github.list_repos', operationType: 'read' }],
+    });
+    if (path === '/api/connections') return Response.json(accounts.map(row => ({ ...row, authType: 'api_key', private: 'never expose' })));
+    if (path === '/api/connections/abstract' && input.method === 'PUT') {
+      expect(await input.json()).toMatchObject({ values: { apiKey: 'fake-saved-key' } });
+      return Response.json({ ...accounts[0], authType: 'api_key', private: 'never expose' });
+    }
+    if (path === '/v1/actions/abstract.validate_email') {
+      const params = await input.json();
+      return Response.json({ id: input.headers.get('x-oo-connector-app-id'), name: params.connectionName });
+    }
+    return Response.json({}, { status: 404 });
+  });
+  const start = vi.fn(async () => ({ fetch: request, close: vi.fn() }));
+  return { service: createPlatformService(start, version), start, request };
+}
+
+describe('完整连接工作台', () => {
+  it('按类别和关键词搜索，连接目录只投影非秘密字段', async () => {
+    const { service, start } = fixture();
+    try {
+      const dir = await service.handle('connector-platform/providers', { query: 'GitHub', category: 'Developer Tools' }, authority);
+      expect(dir).toMatchObject({ total: 1, entries: [{ id: 'github', actionIds: ['github.list_repos'] }] });
+      await expect(service.handle('connector-platform/schema', { provider: 'github' }, authority))
+        .resolves.toMatchObject({ provider: 'github', actions: [{ id: 'github.list_repos', operationType: 'read' }] });
+      const result = await service.handle('connector-platform/connections', {}, authority);
+      expect(result).toMatchObject([{ id: accounts[0]!.id }, { id: accounts[1]!.id }]);
+      expect(JSON.stringify(result)).not.toContain('never expose');
+      expect(start).toHaveBeenCalledTimes(1);
+    } finally { await service.close(); }
+  });
+
+  it('使用宿主可信存储与本次收单，不从工具参数或另一操作读取凭据', async () => {
+    const { service, request } = fixture();
+    const operationId = randomUUID();
+    const args = { provider: 'abstract', authType: 'api_key', operationId };
+    const input = JSON.stringify({ operationId, values: { apiKey: 'fake-saved-key' } });
+    try {
+      await expect(service.handle('connector-platform/connect', args, { ...authority, input }))
+        .resolves.toMatchObject({ id: accounts[0]!.id });
+      await expect(service.handle('connector-platform/connect', { ...args, operationId: randomUUID() }, { ...authority, input }))
+        .rejects.toMatchObject({ code: 'CREDENTIAL_REQUIRED' });
+      await expect(service.handle('connector-platform/connect', args, { ...authority, input }))
+        .rejects.toMatchObject({ code: 'CREDENTIAL_REQUIRED' });
+      expect(request).toHaveBeenCalledTimes(1);
+      await expect(service.handle('connector-platform/connections', {}, { ...authority, key: 'b'.repeat(64) }))
+        .rejects.toMatchObject({ code: 'INSTANCE_CHANGED' });
+    } finally { await service.close(); }
+  });
+
+  it('同一平台两个账号按不透明 ID 精确执行，连接失效拒绝调用', async () => {
+    const { service, request } = fixture();
+    try {
+      for (const account of accounts) {
+        await expect(service.handle('connector-platform/run', { ...action, connection: account.id }, authority))
+          .resolves.toEqual({ id: account.id, name: account.connectionName });
+      }
+      await expect(service.handle('connector-platform/run', { ...action, connection: randomUUID() }, authority))
+        .rejects.toMatchObject({ code: 'CONNECTION_GONE' });
+      expect(request.mock.calls.filter(([req]) => new URL(req.url).pathname.startsWith('/v1/actions/')))
+        .toHaveLength(2);
+    } finally { await service.close(); }
+  });
+
+  it('严格按上游 Node 支持线判断，旧 Host 不加载升级运行库', async () => {
+    const { service, start } = fixture('22.22.3');
+    await expect(service.handle('connector-platform/providers', {}, authority))
+      .rejects.toMatchObject({ code: 'RUNTIME_UPDATE_REQUIRED' });
+    expect(start).not.toHaveBeenCalled();
+  });
+});

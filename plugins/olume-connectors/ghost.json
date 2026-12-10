@@ -2,20 +2,116 @@
   "schemaVersion": 3,
   "id": "olume-connectors",
   "name": "连接器",
-  "description": "在任务中查询 Hacker News，并通过 Abstract 检查邮箱。",
-  "version": "0.1.1",
+  "description": "查找平台、连接多个账号，并在任务中使用已授权的连接。",
+  "version": "0.2.0",
   "minCindyVersion": "0.0.55",
   "entry": "main.js",
   "launch": "on-demand",
-  "node": { "entry": "node/worker.cjs", "protocol": "json-rpc-stdio", "lifecycle": "on-demand",
-    "secretBindings": [{ "key": "abstract_api_key", "label": "Abstract API Key", "methods": ["connector/run-abstract"], "url": "https://app.abstractapi.com/api/email-validation/dashboard" }] },
+  "node": {
+    "entry": "node/worker.cjs",
+    "protocol": "json-rpc-stdio",
+    "lifecycle": "on-demand",
+    "secretBindings": [
+      {
+        "key": "abstract_api_key",
+        "label": "Abstract API Key",
+        "methods": [
+          "connector/run-abstract"
+        ],
+        "url": "https://app.abstractapi.com/api/email-validation/dashboard"
+      },
+      {
+        "key": "connector_runtime_key",
+        "label": "连接器本机存储保护",
+        "methods": [
+          "connector-platform/providers",
+          "connector-platform/provider",
+          "connector-platform/connections",
+          "connector-platform/connect",
+          "connector-platform/disconnect",
+          "connector-platform/oauth-config",
+          "connector-platform/oauth-start",
+          "connector-platform/schema",
+          "connector-platform/run"
+        ]
+      },
+      {
+        "key": "connector_write_input",
+        "label": "连接器本次授权",
+        "methods": [
+          "connector-platform/connect",
+          "connector-platform/oauth-config"
+        ]
+      }
+    ]
+  },
   "settingsHtml": "settings.html",
-  "setup": { "requires": [] },
-  "mainView": { "title": "连接器", "icon": "database", "html": "main-view.html" },
+  "setup": {
+    "requires": []
+  },
+  "mainView": {
+    "title": "连接器",
+    "icon": "database",
+    "html": "main-view.html"
+  },
   "showTaskPreferences": false,
   "tools": [
-    { "name": "list_providers", "description": "列出已启用的外部平台、认证方式及其操作。", "parameters": { "type": "object", "properties": {}, "additionalProperties": false } },
-    { "name": "describe_action", "description": "读取操作的参数和输出定义。调用 run_action 前先查看所选操作。", "parameters": { "type": "object", "properties": { "action": { "type": "string", "description": "list_providers 返回的完整操作 ID。" } }, "required": ["action"], "additionalProperties": false } },
-    { "name": "run_action", "description": "执行已启用的平台只读操作。Hacker News 无需账号；Abstract 邮箱检查使用插件设置中保存的 API Key。参数须遵循 describe_action 返回的定义，不接受密钥或账号参数。", "parameters": { "type": "object", "properties": { "action": { "type": "string" }, "input": { "type": "object" } }, "required": ["action", "input"], "additionalProperties": false } }
-  ]
+    {
+      "name": "list_providers",
+      "description": "按关键词查找数据源和可用的连接操作。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "describe_action",
+      "description": "填写平台 ID 查看全部操作，或填写完整操作 ID 查看参数和输出。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "list_providers 返回的完整操作 ID。"
+          },
+          "provider": {
+            "type": "string",
+            "description": "list_providers 返回的平台 ID。"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "run_action",
+      "description": "调用已经授权的平台操作。沿用任务中选择的连接或平台默认连接。参数须遵循操作说明。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "input": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "action",
+          "input"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "sessionContext": true
 }

@@ -1,0 +1,31 @@
+:root { color-scheme: light dark; font: 14px/1.5 system-ui, sans-serif; }
+body { margin: 0; color: CanvasText; background: Canvas; }
+main { max-width: 1240px; margin: 0 auto; padding: clamp(16px, 4vw, 48px); }
+header { display: flex; align-items: start; justify-content: space-between; gap: 12px; margin-bottom: 24px; }
+h1 { margin: 0; font-size: 28px; }
+h2 { margin-top: 0; font-size: 21px; }
+h3, p { margin: 4px 0; }
+header p, small { color: color-mix(in srgb, CanvasText 68%, Canvas); }
+button, input, a.primary { border: 1px solid color-mix(in srgb, CanvasText 25%, Canvas); border-radius: 7px; padding: 7px 10px; font: inherit; }
+button { cursor: pointer; }
+.primary { color: HighlightText; background: Highlight; text-decoration: none; }
+.search { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
+.search input { width: 100%; box-sizing: border-box; }
+nav { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+.workspace { display: grid; grid-template-columns: 2fr minmax(18rem, 1fr); gap: 20px; align-items: start; margin-top: 14px; }
+#catalog { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 10px; }
+.provider, aside { border: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); border-radius: 11px; padding: 14px; }
+.provider { display: grid; gap: 8px; align-content: space-between; }
+.provider p { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.provider button { justify-self: start; }
+aside form { display: grid; gap: 8px; margin: 14px 0; }
+aside label { display: grid; gap: 4px; }
+.connection-row { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 6px; margin: 6px 0; }
+#more { margin-top: 14px; }
+@media (max-width: 760px) { .workspace { grid-template-columns: 1fr; } aside { grid-row: 1; } }
+
+.provider-title { display: flex; gap: 10px; align-items: center; }
+.provider-icon { display: inline-grid; place-items: center; min-width: 36px; height: 36px; border-radius: 8px; font-size: 12px; font-weight: 700; background: color-mix(in srgb, Highlight 12%, Canvas); }
+.categories { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 6px; margin-top: 6px; }
+summary { cursor: pointer; padding-block: 5px; }
+textarea { background: Canvas; color: CanvasText; min-height: 68px; resize: vertical; }

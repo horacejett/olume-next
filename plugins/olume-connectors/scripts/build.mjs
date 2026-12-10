@@ -1,5 +1,5 @@
 import { build } from '../../../node_modules/esbuild/lib/main.js';
-import { readFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
@@ -15,3 +15,45 @@ await build({ absWorkingDir: root, entryPoints: ['src/vendor-entry.mjs'], bundle
   format: 'cjs', target: 'node22', outfile: 'node/upstream.cjs', legalComments: 'eof' });
 await build({ absWorkingDir: root, entryPoints: ['src/worker.ts'], bundle: true, platform: 'node',
   format: 'cjs', target: 'node22', outfile: 'node/worker.cjs', legalComments: 'eof' });
+
+// 完整目录沿用上游发布的 Node 运行库。只替换资产定位，协议与执行器保持原实现。
+const headless = await build({
+  absWorkingDir: root,
+  metafile: true,
+  entryPoints: ['node_modules/@oomol-lab/open-connector/src/server/connector-runtime.js'],
+  bundle: true, platform: 'node', format: 'esm', target: 'node22', minify: true,
+  outfile: 'node/open-connector.mjs', legalComments: 'eof',
+  external: ['proxy-agent', 'bun:sqlite', 'cloudflare:workers', 'cpu-features', '*.node'],
+  banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+  plugins: [{
+    name: 'olume-connector-assets',
+    setup(builder) {
+      builder.onLoad({ filter: /open-connector[\\/]src[\\/]server[\\/]connector-assets\.js$/ }, ({ path }) => {
+        const contents = readFileSync(path, 'utf8');
+        const original = '../../assets/open-connector/';
+        if (contents.split(original).length !== 2) throw new Error('OpenConnector 资产位置有变化，请核对固定版本。');
+        return { contents: contents.replace(original, '../assets/open-connector/'), loader: 'js' };
+      });
+    },
+  }],
+});
+
+// 同步 bundle 实际打入的 npm 依赖许可证及通知，保留没有内联版权的组件说明。
+const packageDirs = new Set();
+for (const modulePath of Object.keys(headless.metafile.inputs)) {
+  const dependencyPath = modulePath.split(/(?:^|\/)node_modules\//).at(-1);
+  if (dependencyPath === modulePath) continue;
+  const packageName = dependencyPath.split('/').slice(0, dependencyPath.startsWith('@') ? 2 : 1).join('/');
+  packageDirs.add(modulePath.slice(0, -dependencyPath.length) + packageName);
+}
+const notices = [];
+for (const packageDir of [...packageDirs].sort()) {
+  const directory = resolve(root, packageDir);
+  const metadata = JSON.parse(readFileSync(resolve(directory, 'package.json'), 'utf8'));
+  const files = readdirSync(directory).filter((filename) =>
+    /^(license|licence|copying|notice|thirdpartynotices)([-.].*)?$/i.test(filename)).sort();
+  const texts = files.map((filename) => filename + '\n' + readFileSync(resolve(directory, filename), 'utf8').trim());
+  notices.push(metadata.name + ' ' + metadata.version + ' · ' + (metadata.license ?? 'see bundled notices')
+    + '\n' + texts.join('\n\n'));
+}
+writeFileSync(resolve(root, 'node/THIRD-PARTY-NOTICES.txt'), notices.join('\n\n-----\n\n') + '\n');
