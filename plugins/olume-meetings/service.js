@@ -254,18 +254,26 @@ export class MeetingService {
     });
   }
 
-  /** @param {File} file @param {number} duration @param {AbortSignal} signal */
-  async importLargeFile(file, duration, signal) {
+  /** @param {File} file @param {number} duration @param {AbortSignal} signal
+   * @param {import('./.types/contracts').LegacyMeeting} [legacy]
+   */
+  async importLargeFile(file, duration, signal, legacy) {
     checkSelection(file.name, file.size, MAX_LIBRARY_AUDIO_BYTES);
     if (file.size <= MAX_BYTES || !Number.isFinite(duration) || duration <= 0) fail('invalidAudio');
     const extension = file.name.toLowerCase().split('.').at(-1);
     const ext = '.' + (extension === 'mpga' || extension === 'mpeg' ? 'mp3' : extension);
+    let legacyHash;
+    if (legacy) {
+      const imported = await this.importLegacy(legacy, undefined, signal);
+      if (imported.meeting.bytes) return { meeting: imported.meeting, duplicate: true };
+      legacyHash = imported.meeting.hash;
+    }
     const prefix = await file.slice(0, 65536).arrayBuffer();
     const fingerprintPrefix = await fingerprint(prefix);
-    const identity = JSON.stringify(['olume-meeting-library-audio', file.name, file.size, file.lastModified, fingerprintPrefix]);
+    const identity = JSON.stringify(['olume-meeting-library-audio', legacyHash ?? '', file.name, file.size, file.lastModified, fingerprintPrefix]);
     const pendingHash = await fingerprint(new TextEncoder().encode(identity).buffer);
     return this.importLibraryAudio({
-      pendingHash, name: file.name, bytes: file.size, duration, ext,
+      pendingHash, legacyHash, name: file.name, bytes: file.size, duration, ext,
       read: (offset, count) => file.slice(offset, offset + count).arrayBuffer(),
     }, signal);
   }
@@ -273,24 +281,26 @@ export class MeetingService {
   /**
    * Only one user-initiated audio stream runs at once. Library owns checksummed,
    * atomic placement; the pending row keeps a failed import discoverable.
-   * @param {{pendingHash: string, name: string, bytes: number, duration: number, ext: string,
+   * @param {{pendingHash: string, legacyHash?: string, name: string, bytes: number, duration: number, ext: string,
    *          read(offset: number, count: number): Promise<ArrayBuffer>}} source
    * @param {AbortSignal} signal
    */
   async importLibraryAudio(source, signal) {
     if (this.pendingLibraryHash) fail('largeAudioBusy');
-    const { pendingHash, name, bytes, duration, ext } = source;
+    const { pendingHash, legacyHash, name, bytes, duration, ext } = source;
     const directory = `meeting-audio/${pendingHash.slice(0, 8)}`;
     const path = `${directory}/${pendingHash.slice(8)}${ext}`;
     if (!LIBRARY_AUDIO_PATH.test(path) || !Number.isSafeInteger(bytes) || bytes <= 0
       || bytes > MAX_LIBRARY_AUDIO_BYTES || !Number.isFinite(duration) || duration <= 0) fail('invalidAudio');
-    this.pendingLibraryHash = pendingHash;
+    this.pendingLibraryHash = legacyHash ?? pendingHash;
     let streamId;
     let prepared = false;
     try {
-      await this.run(async () => {
-        const before = await this.get(pendingHash);
+      const duplicate = await this.run(async () => {
+        const before = await this.get(legacyHash ?? pendingHash);
         if (before?.state === 'deleting') fail('deletePending');
+        if (legacyHash && !before) return fail('invalidRequest');
+        if (legacyHash && before?.bytes) return before;
         await this.library({ op: 'mkdir', path: directory });
         if (!before) await this.sql(
           'INSERT INTO meetings (hash, title, originalName, bytes, duration, createdAt, ext, state, libraryPath) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -298,6 +308,7 @@ export class MeetingService {
         );
         prepared = true;
       });
+      if (duplicate) return { meeting: duplicate, duplicate: true };
       signal.throwIfAborted();
       const begin = await this.library({ op: 'writeBegin', path, totalBytes: bytes });
       if (typeof begin.streamId !== 'string') return fail('storageError');
@@ -320,6 +331,14 @@ export class MeetingService {
         return fail('storageError');
       const hash = result.sha256;
       return await this.run(async () => {
+        if (legacyHash) {
+          signal.throwIfAborted();
+          await this.sql("UPDATE meetings SET bytes = ?, duration = ?, ext = ?, libraryPath = ?, state = 'ready' WHERE hash = ?",
+            [bytes, duration, ext, path, legacyHash]);
+          const meeting = await this.get(legacyHash);
+          if (!meeting) return fail('storageError');
+          return { meeting, duplicate: false };
+        }
         const existing = await this.get(hash);
         if (existing?.state === 'deleting') return fail('deletePending');
         if (existing?.state === 'ready' && existing.hash !== pendingHash) {
@@ -335,7 +354,8 @@ export class MeetingService {
     } catch (error) {
       if (streamId) await this.library({ op: 'writeAbort', streamId }).catch(() => {});
       if (signal.aborted && prepared) {
-        await this.run(() => this.remove(pendingHash));
+        if (legacyHash) await this.library({ op: 'delete', path });
+        else await this.run(() => this.remove(pendingHash));
         return fail('cancelled');
       }
       throw error;

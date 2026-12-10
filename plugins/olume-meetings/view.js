@@ -410,17 +410,19 @@ async function importLegacyFolder(files) {
       controller.signal.throwIfAborted();
       try {
         const { meeting, recording } = await archive.read(id, true);
-        let audio;
+        let media = {};
         if (recording) {
           try {
-            audio = await readAudio(recording, controller.signal);
+            media = recording.size > MAX_BYTES
+              ? { largeFile: recording, duration: await readAudioDuration(recording, controller.signal) }
+              : { audio: await readAudio(recording, controller.signal) };
           } catch {
             controller.signal.throwIfAborted();
           }
         }
         current.id = crypto.randomUUID();
         const result = /** @type {{meeting: Meeting, duplicate: boolean}} */ (
-          await request('import-legacy', { meeting, audio }, current.id, controller.signal)
+          await request('import-legacy', { meeting, ...media }, current.id, controller.signal)
         );
         selected = result.meeting;
         if (result.duplicate) counts.skipped++;

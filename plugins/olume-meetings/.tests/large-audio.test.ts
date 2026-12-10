@@ -46,6 +46,34 @@ describe('大会议音频归档', () => {
     }
   });
 
+  it('旧备份的大附件与原 ID、时间和要点关联，重复导入保留新版修改', async () => {
+    const f = await fixture();
+    try {
+      const service = new MeetingService(f.host);
+      const { file, duration } = longFile();
+      const signal = new AbortController().signal;
+      const entry = {
+        id: 'legacy-with-large-audio', title: '旧版长会议', createdAt: 1234,
+        durationMs: Math.floor(duration * 1000), recordingName: 'recording.wav',
+        transcript: { text: '原始会议内容', segments: [{ text: '原始会议内容', startMs: 1000, endMs: 2000, speaker: '1' }] },
+        speakers: { '1': '王工' }, summary: undefined,
+      };
+      const restored = await service.importLargeFile(file, duration, signal, entry);
+      expect(restored).toMatchObject({ duplicate: false, meeting: {
+        legacyId: entry.id, createdAt: 1234, title: entry.title,
+        libraryPath: expect.stringMatching(/^meeting-audio\//), bytes: file.size,
+        transcription: { transcript: { text: '原始会议内容' } },
+      } });
+      await service.rename(restored.meeting.hash, '保留新版名字');
+      await expect(service.importLargeFile(file, duration, signal, entry)).resolves.toMatchObject({
+        duplicate: true, meeting: { hash: restored.meeting.hash, title: '保留新版名字' },
+      });
+      expect((await service.list())).toHaveLength(1);
+    } finally {
+      await f.close();
+    }
+  });
+
   it('取消中途导入后不保留已提交记录或转用媒体仓', async () => {
     const f = await fixture();
     try {

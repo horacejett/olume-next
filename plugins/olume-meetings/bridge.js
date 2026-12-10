@@ -55,12 +55,14 @@ export function serve(service, channel) {
         const libraryAudio = op === 'import-library' && payload?.file instanceof File && typeof payload.duration === 'number';
         const legacyMeeting = op === 'import-legacy' && payload?.meeting &&
           (payload.audio === undefined || isAudio(payload.audio));
+        const legacyLarge = legacyMeeting && payload.largeFile instanceof File && typeof payload.duration === 'number';
         if (singleAudio || libraryAudio || legacyMeeting) {
           const controller = new AbortController();
           imports.set(id, controller);
           try {
             if (singleAudio) return await service.importAudio(payload, controller.signal);
             if (libraryAudio) return await service.importLargeFile(payload.file, payload.duration, controller.signal);
+            if (legacyLarge) return await service.importLargeFile(payload.largeFile, payload.duration, controller.signal, payload.meeting);
             return await service.importLegacy(payload.meeting, payload.audio, controller.signal);
           } finally {
             imports.delete(id);
@@ -113,7 +115,7 @@ export function client(channel) {
       const timeout = setTimeout(() => {
         cleanup();
         reject(new Error('hostUnavailable'));
-      }, op === 'import-library' || op === 'collect-recording' ? 30 * 60_000 : 120_000);
+      }, op === 'import-library' || op === 'collect-recording' || op === 'import-legacy' ? 30 * 60_000 : 120_000);
       const receive = (
         /** @type {MessageEvent<import('./.types/contracts').PanelReply>} */ event,
       ) => {

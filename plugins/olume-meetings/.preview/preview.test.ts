@@ -610,21 +610,31 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     const old = path.join(f.root, 'selected-meetings');
     await mkdir(path.join(old, 'with-notes'), { recursive: true });
     await mkdir(path.join(old, 'with-audio'));
+    await mkdir(path.join(old, 'with-large-audio'));
     await writeFile(path.join(old, 'index.json'), JSON.stringify({
-      version: 1, meetings: [{ id: 'with-notes' }, { id: 'with-audio' }],
+      version: 1, meetings: [{ id: 'with-notes' }, { id: 'with-audio' }, { id: 'with-large-audio' }],
     }));
-    for (const id of ['with-notes', 'with-audio']) {
+    for (const id of ['with-notes', 'with-audio', 'with-large-audio']) {
       await writeFile(path.join(old, id, 'meeting.json'), JSON.stringify({
-        id, title: id === 'with-notes' ? '旧版纪要' : '旧版录音',
+        id, title: id === 'with-notes' ? '旧版纪要' : id === 'with-large-audio' ? '旧版长录音' : '旧版录音',
         createdAt: 1720000000000, durationMs: 3000,
         transcript: [{ text: '保留的历史记录', startMs: 0, speakerId: 'E' }],
         speakerNames: { E: '王工' },
-        ...(id === 'with-audio' ? { recordingFileName: 'recording.wav' } : {}),
+        ...(id === 'with-notes' ? {} : { recordingFileName: 'recording.wav' }),
       }));
     }
     await writeFile(path.join(old, 'with-audio', 'recording.wav'), Buffer.from(wav(3)));
+    const largeOld = path.join(old, 'with-large-audio', 'recording.wav');
+    await writeFile(largeOld, createPcmWavHeader(MAX_BYTES + 1024 - 44));
+    await truncate(largeOld, MAX_BYTES + 1024);
     await page.locator('#legacy-folder').setInputFiles(old);
-    await page.locator('#notice').filter({ hasText: 'Imported 2' }).waitFor();
+    await page.locator('#notice').filter({ hasText: 'Imported 3' }).waitFor();
+    await page.locator('.record').filter({ hasText: '旧版长录音' }).click();
+    await page.waitForFunction(() => {
+      const audio = document.querySelector('audio') as HTMLAudioElement;
+      return audio.src.includes('/library/') && audio.readyState >= 1;
+    });
+    await page.getByText('保留的历史记录').waitFor();
     await page.locator('.record').filter({ hasText: '旧版纪要' }).click();
     await page.getByText('保留的历史记录').waitFor();
     await page.locator('#audio').waitFor({ state: 'hidden' });
@@ -660,8 +670,8 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
       expect.arrayContaining([expect.objectContaining({ path: expect.stringMatching(/^export-/) })]),
     );
     await page.locator('#legacy-folder').setInputFiles(old);
-    await page.locator('#notice').filter({ hasText: 'Already imported 2' }).waitFor();
-    expect(await page.locator('.record').count()).toBe(3);
+    await page.locator('#notice').filter({ hasText: 'Already imported 3' }).waitFor();
+    expect(await page.locator('.record').count()).toBe(4);
     await page.locator('.record').filter({ hasText: '旧版录音' }).click();
     await page.locator('.configuration summary').click();
     await page.locator('select[name="provider"]').selectOption('doubao');
