@@ -27,6 +27,8 @@ export interface AgentSegment {
 }
 export interface HistoryPlan {
   kind?: 'agent';
+  /** 只用于迁移待确认状态，摘要不是连接凭据或当前连接 ID。 */
+  connectorReview?: { reference: string | null };
   key: string;
   sourceRoot: string;
   identity: string;
