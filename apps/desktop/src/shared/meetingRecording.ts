@@ -21,11 +21,14 @@ export type MeetingCaptureReply =
       duration?: number;
     };
 
+export type MeetingRecordingEncoding = 'compressed' | 'wav';
+export type MeetingRecordingExtension = 'webm' | 'm4a' | 'wav';
+
 export interface MeetingCaptureApi {
   ready(): Promise<void>;
   prepare(): Promise<void>;
-  start(): Promise<void>;
+  start(encoding?: MeetingRecordingEncoding): Promise<void>;
   chunk(bytes: ArrayBuffer): Promise<void>;
-  finish(duration: number, ext: 'webm' | 'm4a'): Promise<void>;
+  finish(duration: number, ext: MeetingRecordingExtension): Promise<void>;
   close(): Promise<void>;
 }

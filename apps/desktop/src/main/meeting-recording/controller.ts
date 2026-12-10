@@ -3,7 +3,8 @@ import { mkdtemp, open, readFile, rm, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserWindow } from 'electron';
-import type { MeetingCaptureReply, MeetingCaptureState } from '../../shared/meetingRecording';
+import { createPcmWavHeader, PCM_BYTES_PER_SECOND, WAV_HEADER_BYTES } from './wav.js';
+import type { MeetingCaptureReply, MeetingCaptureState, MeetingRecordingEncoding } from '../../shared/meetingRecording';
 
 const MAX_AUDIO_BYTES = 50 * 1024 * 1024;
 const MAX_CHUNK_BYTES = 1024 * 1024;
@@ -23,6 +24,7 @@ interface Capture {
   duration?: number;
   name?: string;
   expiresAt?: number;
+  encoding?: MeetingRecordingEncoding;
   prepared?: boolean;
   starting?: boolean;
   finishing?: boolean;
@@ -113,9 +115,10 @@ export class MeetingRecordingController {
     capture.prepared = true;
   }
 
-  async start(senderId: number): Promise<void> {
+  async start(senderId: number, encoding: unknown = 'compressed'): Promise<void> {
     const capture = this.assertWindow(senderId);
     if (!capture.prepared) throw new Error('MEETING_CAPTURE_MICROPHONE_DENIED');
+    if (encoding !== 'compressed' && encoding !== 'wav') throw new Error('MEETING_CAPTURE_INVALID');
     if (capture.state !== 'waiting' || capture.starting) throw new Error('MEETING_CAPTURE_ALREADY_STARTED');
     capture.starting = true;
     let dir: string | undefined;
@@ -126,8 +129,21 @@ export class MeetingRecordingController {
         await fd.close();
         throw new Error('MEETING_CAPTURE_NOT_AUTHORIZED');
       }
+      if (encoding === 'wav') {
+        try {
+          await fd.writeFile(createPcmWavHeader(0));
+        } catch (error) {
+          await fd.close();
+          throw error;
+        }
+      }
+      if (this.capture !== capture || !capture.current()) {
+        await fd.close();
+        throw new Error('MEETING_CAPTURE_NOT_AUTHORIZED');
+      }
       capture.dir = dir;
       capture.fd = fd;
+      capture.encoding = encoding;
       capture.state = 'recording';
     } catch (error) {
       if (dir) await rm(dir, { recursive: true, force: true });
@@ -139,9 +155,11 @@ export class MeetingRecordingController {
 
   async chunk(senderId: number, value: unknown): Promise<void> {
     const capture = this.assertWindow(senderId);
+    const headerBytes = capture.encoding === 'wav' ? WAV_HEADER_BYTES : 0;
     if (capture.state !== 'recording' || capture.finishing || !capture.fd || !(value instanceof ArrayBuffer)
       || value.byteLength === 0 || value.byteLength > MAX_CHUNK_BYTES
-      || capture.bytes + value.byteLength > MAX_AUDIO_BYTES) throw new Error('MEETING_CAPTURE_LIMIT');
+      || (capture.encoding === 'wav' && value.byteLength % 2 !== 0)
+      || capture.bytes + value.byteLength + headerBytes > MAX_AUDIO_BYTES) throw new Error('MEETING_CAPTURE_LIMIT');
     capture.bytes += value.byteLength;
     const fd = capture.fd;
     const data = Buffer.from(value);
@@ -156,18 +174,25 @@ export class MeetingRecordingController {
   async finish(senderId: number, duration: unknown, ext: unknown): Promise<void> {
     const capture = this.assertWindow(senderId);
     if (capture.state !== 'recording' || capture.finishing || !capture.fd || capture.bytes === 0
-      || typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0 || (ext !== 'webm' && ext !== 'm4a'))
+      || typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0
+      || (capture.encoding === 'wav' ? ext !== 'wav' : ext !== 'webm' && ext !== 'm4a'))
       throw new Error('MEETING_CAPTURE_INVALID');
     capture.finishing = true;
     await capture.queue;
     if (this.capture !== capture || !capture.current() || !capture.fd) throw new Error('MEETING_CAPTURE_NOT_AUTHORIZED');
     const fd = capture.fd;
-    capture.fd = undefined;
-    await fd.close();
+    const wav = capture.encoding === 'wav';
+    try {
+      if (wav) await fd.write(createPcmWavHeader(capture.bytes), 0, WAV_HEADER_BYTES, 0);
+    } finally {
+      capture.fd = undefined;
+      await fd.close();
+    }
     if (this.capture !== capture || !capture.current()) throw new Error('MEETING_CAPTURE_NOT_AUTHORIZED');
     capture.state = 'ready';
     capture.name = `Meeting ${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`;
-    capture.duration = duration;
+    capture.duration = wav ? capture.bytes / PCM_BYTES_PER_SECOND : duration;
+    if (wav) capture.bytes += WAV_HEADER_BYTES;
     capture.expiresAt = Date.now() + COMPLETED_LEASE_MS;
     capture.window.destroy();
   }

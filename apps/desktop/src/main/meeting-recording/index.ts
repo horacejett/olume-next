@@ -21,7 +21,7 @@ export function interruptMeetingRecording(key?: string): void {
 function installRecorder(): MeetingRecordingController {
   const recording = new MeetingRecordingController(() => {
     const window = createResourceUsageWindow(undefined, {
-      title: 'OLUME', width: 520, height: 250, minWidth: 400, minHeight: 230,
+      title: 'OLUME', width: 520, height: 300, minWidth: 400, minHeight: 270,
       query: 'meetingRecording', hash: '/meeting-recording', preload: 'meetingRecordingPreload.js',
       register: markResourceUsageWebContentsId,
     });
@@ -42,7 +42,7 @@ function installRecorder(): MeetingRecordingController {
   }
   ipcMain.handle(MEETING_CAPTURE_IPC.ready, (event) => recording.ready(sender(event)));
   ipcMain.handle(MEETING_CAPTURE_IPC.prepare, (event) => recording.prepare(sender(event)));
-  ipcMain.handle(MEETING_CAPTURE_IPC.start, (event) => recording.start(sender(event)));
+  ipcMain.handle(MEETING_CAPTURE_IPC.start, (event, encoding: unknown) => recording.start(sender(event), encoding));
   ipcMain.handle(MEETING_CAPTURE_IPC.chunk, (event, bytes: unknown) => recording.chunk(sender(event), bytes));
   ipcMain.handle(MEETING_CAPTURE_IPC.finish, (event, duration: unknown, ext: unknown) =>
     recording.finish(sender(event), duration, ext));

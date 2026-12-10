@@ -340,6 +340,7 @@ import { reclaimLoopbackPort } from './portReclaim.js';
 import { GhostConnectionManager } from './ghostConnections.js';
 import { getResolvedMainLocale, t } from '../i18n.js';
 import { getMeetingRecording, hasMeetingRecordingWork, interruptMeetingRecording } from '../meeting-recording/index.js';
+import { transcribeMeetingFileWithDoubao } from '../meeting-recording/doubao-file-transcription.js';
 import { getDeepLinkMainWindow, openMainWindowPluginEngineSettings } from '../deepLink.js';
 import { reconcileGhostSkillLinks, removeGhostSkillLinksForRoots, ghostSkillPluginRoot } from './skillSlot.js';
 import {
@@ -5195,6 +5196,11 @@ export function getGhostCindySlot(): GhostCindySlot {
             && current.approval?.state === 'approved' && current.approval.revision === revision;
         }, action, recordingId);
       },
+      doubao: (id, hash, options, signal, isCurrent) => transcribeMeetingFileWithDoubao({
+        readSecret: (key) => readGhostSecret(id, key),
+        readMedia: (mediaHash) => readGhostOwnedMedia(id, mediaHash),
+        fetch: outboundFetch,
+      }, hash, options, signal, isCurrent),
       fetchAudio: (id, request, signal, connectionKey) =>
         getGhostNetworkSlot().handleFetchRequest(id, request, { signal, connectionKey }),
       getGhost: findGhostForInstanceId,
@@ -6019,6 +6025,18 @@ function captureGhostNetworkRequestGuard(ghostId: string): () => void {
   };
 }
 
+async function readGhostOwnedMedia(ghostId: string, hash: string) {
+  if (!(await ledger.ghostCanRead(hash, ghostId))) return null;
+  const info = await ledger.getBlobInfo(hash);
+  if (!info) return null;
+  try {
+    const { buffer } = await blobStore.readFile(blobStore.blobUrl(hash, info.ext));
+    return { buffer, mimeType: info.mimeType, ext: info.ext };
+  } catch {
+    return null;
+  }
+}
+
 export function getGhostNetworkSlot(): GhostNetworkSlot {
   if (!networkSlotSingleton) {
     networkSlotSingleton = new GhostNetworkSlot({
@@ -6086,17 +6104,7 @@ export function getGhostNetworkSlot(): GhostNetworkSlot {
       // 上传通道:归属(ghostCanRead)→ 元数据(账本)→ 读盘,三段式与
       // modelSlot 的 resolveOwnedMedia 同口径;任一环查无即 null,槽侧统一
       // 话术不泄露"不存在 vs 不属于你"的差异。
-      readGhostMedia: async (ghostId, hash) => {
-        if (!(await ledger.ghostCanRead(hash, ghostId))) return null;
-        const info = await ledger.getBlobInfo(hash);
-        if (!info) return null;
-        try {
-          const { buffer } = await blobStore.readFile(blobStore.blobUrl(hash, info.ext));
-          return { buffer, mimeType: info.mimeType, ext: info.ext };
-        } catch {
-          return null;
-        }
-      },
+      readGhostMedia: readGhostOwnedMedia,
       // 目录上传:凭 ghost_call 目录过户发放的一次性票据取货(dirDeposit
       // 票据库单例,与过户端同一本账)。
       takeDirDeposit: (ghostId, token) => getDirDepositVault().take(ghostId, token),

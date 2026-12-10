@@ -7570,6 +7570,16 @@ export type GhostPipeCindyRequest =
       format: 'json' | 'verbose_json';
       language?: string;
     }
+  | {
+      type: 'cindy-request';
+      kind: 'transcribe_doubao_audio';
+      runId: string;
+      hash: string;
+      authMode: 'api-key' | 'legacy';
+      language: string;
+      hotwords: string;
+      diarization: boolean;
+    }
   | { type: 'cindy-request'; kind: 'cancel_audio_transcription'; runId: string }
   | {
       type: 'cindy-request';

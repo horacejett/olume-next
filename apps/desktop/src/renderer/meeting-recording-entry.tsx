@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { MeetingCaptureApi } from '../shared/meetingRecording';
+import { openMeetingWavInput } from './meeting-wav-input';
+import type { MeetingCaptureApi, MeetingRecordingEncoding, MeetingRecordingExtension } from '../shared/meetingRecording';
 
 declare global {
   interface Window {
@@ -13,11 +14,13 @@ const text = navigator.language.startsWith('zh') ? {
   waiting: '等待开始', recording: '正在录音', paused: '录音已暂停', finishing: '正在保存',
   start: '开始录音', pause: '暂停', resume: '继续', finish: '结束并保存', discard: '放弃录音',
   error: '录音未保存。请检查麦克风权限后重新开始。',
+  format: '录音格式', compressed: '压缩音频', wav: 'WAV（兼容火山引擎）',
 } : {
   title: 'Meeting recording', explanation: 'Start to record from your microphone. Open the meeting plugin to view the recording.',
   waiting: 'Ready', recording: 'Recording', paused: 'Paused', finishing: 'Saving',
   start: 'Start recording', pause: 'Pause', resume: 'Resume', finish: 'Stop and save', discard: 'Discard recording',
   error: 'The recording could not be saved. Check microphone access and try again.',
+  format: 'Recording format', compressed: 'Compressed audio', wav: 'WAV (Volcengine-compatible)',
 };
 
 type CaptureState = 'waiting' | 'recording' | 'paused' | 'finishing' | 'error';
@@ -27,7 +30,10 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
   const [elapsed, setElapsed] = useState(0);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [device, setDevice] = useState('');
+  const [encoding, setEncoding] = useState<MeetingRecordingEncoding>('compressed');
   const capture = useRef<MediaRecorder | null>(null);
+  const wavInput = useRef<Awaited<ReturnType<typeof openMeetingWavInput>> | null>(null);
+  const wavFinishing = useRef(false);
   const stream = useRef<MediaStream | null>(null);
   const queue = useRef(Promise.resolve());
   const pending = useRef(0);
@@ -52,6 +58,7 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
     return () => {
       disposed.current = true;
       clearInterval(timer);
+      wavInput.current?.close();
       stream.current?.getTracks().forEach((track) => track.stop());
     };
   }, [api]);
@@ -63,6 +70,7 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
 
   function failed() {
     recordingFailed.current = true;
+    wavInput.current?.close();
     stopTracks();
     setState('error');
   }
@@ -70,6 +78,55 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
   function sealElapsed() {
     if (startedAt.current) elapsedBefore.current += performance.now() - startedAt.current;
     startedAt.current = 0;
+  }
+
+  function append(size: number, bytes: () => Promise<ArrayBuffer>) {
+    if (!size || disposed.current || recordingFailed.current) return;
+    pending.current += size;
+    if (pending.current > 2 * 1024 * 1024) {
+      failed();
+      return;
+    }
+    queue.current = queue.current.then(async () => {
+      const buffer = await bytes();
+      const limit = 1024 * 1024;
+      for (let offset = 0; offset < buffer.byteLength; offset += limit)
+        await api.chunk(buffer.slice(offset, offset + limit));
+    }).finally(() => {
+      pending.current -= size;
+    });
+    void queue.current.catch(failed);
+    total.current += size;
+    if (total.current >= 48 * 1024 * 1024) stop();
+  }
+
+  async function save(ext: MeetingRecordingExtension) {
+    sealElapsed();
+    stopTracks();
+    if (disposed.current || recordingFailed.current) return;
+    setState('finishing');
+    try {
+      await queue.current;
+      await api.finish(elapsedBefore.current / 1000, ext);
+    } catch {
+      failed();
+    }
+  }
+
+  function stop() {
+    const pcm = wavInput.current;
+    if (pcm && !wavFinishing.current) {
+      wavFinishing.current = true;
+      sealElapsed();
+      setState('finishing');
+      void pcm.flush().then(async () => {
+        pcm.close();
+        await save('wav');
+      }).catch(failed);
+      return;
+    }
+    const recorder = capture.current;
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
   }
 
   async function start() {
@@ -87,40 +144,28 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
         return;
       }
       stream.current = input;
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/mp4';
-      const recorder = new MediaRecorder(input, { mimeType, audioBitsPerSecond: 48_000 });
-      await api.start();
-      if (disposed.current) return;
-      capture.current = recorder;
-      recorder.addEventListener('dataavailable', ({ data }) => {
-        if (!data.size || disposed.current) return;
-        pending.current += data.size;
-        if (pending.current > 2 * 1024 * 1024) {
-          failed();
+      if (encoding === 'wav') {
+        await api.start('wav');
+        if (disposed.current) return;
+        const pcm = await openMeetingWavInput(input, (bytes) => append(bytes.byteLength, async () => bytes), failed);
+        if (disposed.current || recordingFailed.current) {
+          pcm.close();
           return;
         }
-        queue.current = queue.current.then(async () => {
-          const bytes = await data.arrayBuffer();
-          const limit = 1024 * 1024;
-          for (let offset = 0; offset < bytes.byteLength; offset += limit)
-            await api.chunk(bytes.slice(offset, offset + limit));
-        }).finally(() => {
-          pending.current -= data.size;
-        });
-        void queue.current.catch(failed);
-        total.current += data.size;
-        if (total.current >= 48 * 1024 * 1024 && recorder.state !== 'inactive') recorder.stop();
-      });
-      recorder.addEventListener('error', failed);
-      recorder.addEventListener('stop', () => {
-        sealElapsed();
-        stopTracks();
-        if (disposed.current || recordingFailed.current) return;
-        setState('finishing');
-        void queue.current.then(() => api.finish(elapsedBefore.current / 1000,
-          mimeType.startsWith('audio/webm') ? 'webm' : 'm4a')).catch(failed);
-      }, { once: true });
-      recorder.start(1000);
+        wavInput.current = pcm;
+      } else {
+        const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/mp4';
+        const recorder = new MediaRecorder(input, { mimeType, audioBitsPerSecond: 48_000 });
+        await api.start('compressed');
+        if (disposed.current) return;
+        capture.current = recorder;
+        recorder.addEventListener('dataavailable', ({ data }) => append(data.size, () => data.arrayBuffer()));
+        recorder.addEventListener('error', failed);
+        recorder.addEventListener('stop', () => {
+          void save(mimeType.startsWith('audio/webm') ? 'webm' : 'm4a');
+        }, { once: true });
+        recorder.start(1000);
+      }
       startedAt.current = performance.now();
       setState('recording');
     } catch {
@@ -132,16 +177,18 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
 
   function pause() {
     const recorder = capture.current;
-    if (recorder?.state !== 'recording') return;
-    recorder.pause();
+    if (wavInput.current) wavInput.current.pause();
+    else if (recorder?.state === 'recording') recorder.pause();
+    else return;
     sealElapsed();
     setState('paused');
   }
 
   function resume() {
     const recorder = capture.current;
-    if (recorder?.state !== 'paused') return;
-    recorder.resume();
+    if (wavInput.current) wavInput.current.resume();
+    else if (recorder?.state === 'paused') recorder.resume();
+    else return;
     startedAt.current = performance.now();
     setState('recording');
   }
@@ -161,18 +208,26 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
           ))}
         </select>
       )}
+      {state === 'waiting' && (
+        <label style={{ display: 'block', marginBottom: 8 }}>
+          {text.format}{' '}
+          <select value={encoding} onChange={(event) => setEncoding(event.target.value === 'wav' ? 'wav' : 'compressed')}>
+            <option value="compressed">{text.compressed}</option>
+            <option value="wav">{text.wav}</option>
+          </select>
+        </label>
+      )}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         {state === 'waiting' && <button type="button" onClick={() => void start()}>{text.start}</button>}
         {state === 'recording' && <button type="button" onClick={pause}>{text.pause}</button>}
         {state === 'paused' && <button type="button" onClick={resume}>{text.resume}</button>}
         {(state === 'recording' || state === 'paused') && (
-          <button type="button" onClick={() => {
-            if (capture.current && capture.current.state !== 'inactive') capture.current.stop();
-          }}>{text.finish}</button>
+          <button type="button" onClick={stop}>{text.finish}</button>
         )}
         {state !== 'finishing' && (
           <button type="button" onClick={() => {
             disposed.current = true;
+            wavInput.current?.close();
             stopTracks();
             void api.close().catch(() => {});
           }}>{text.discard}</button>

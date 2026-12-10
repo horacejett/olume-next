@@ -6,6 +6,10 @@ import {
   type GhostPipeModelResult,
   type InstalledGhost,
 } from '../../shared/ghost.js';
+import {
+  doubaoFileOptions, DOUBAO_FLASH_RESOURCE, DOUBAO_FLASH_TIMEOUT_MS,
+  type DoubaoFileOptions, type DoubaoFileResult,
+} from '../meeting-recording/doubao-file-transcription.js';
 
 export const AUDIO_TRANSCRIPTION_TIMEOUT_MS = 300_000;
 const MAX_RESULT_CHARS = 1_000_000;
@@ -17,6 +21,9 @@ export interface AudioTranscriptionDeps {
   getOwnerScopeKey(): string;
   isOwnerBoundaryPending(): boolean;
   /** 仅 Host 内部可传入 signal；复用受控上传、凭据注入和现有归属检查。 */
+  doubao?(
+    ghostId: string, hash: string, options: DoubaoFileOptions, signal: AbortSignal, isCurrent: () => boolean,
+  ): Promise<DoubaoFileResult>;
   fetch?(
     ghostId: string,
     request: GhostPipeFetchRequest,
@@ -105,6 +112,12 @@ function endpoint(value: unknown): string {
     : `${base.replace(/\/(?:chat\/completions|responses)$/i, '')}/audio/transcriptions`;
 }
 
+function canTranscribeDoubao(ghost: InstalledGhost, options: DoubaoFileOptions): boolean {
+  if (ghost.manifest.id !== 'olume-meetings') return false;
+  const required = options.authMode === 'legacy' ? ['volc_app_id', 'volc_access_token'] : ['volc_api_key'];
+  return required.every(key => ghost.manifest.network?.secrets?.some(secret => secret.key === key));
+}
+
 export class GhostAudioTranscription {
   private readonly runs = new Map<string, AudioRun>();
   constructor(private readonly deps: AudioTranscriptionDeps) {}
@@ -150,46 +163,47 @@ export class GhostAudioTranscription {
         cancelled: !result.ok && result.errorCode === 'CANCELLED',
       };
     }
-    if (
-      input.kind !== 'transcribe_audio' ||
-      typeof input.connectionKey !== 'string' ||
-      !ghost.manifest.network?.connections?.some(
-        (connection) => connection.key === input.connectionKey,
-      ) ||
-      typeof input.hash !== 'string' ||
-      !/^[a-f0-9]{64}$/.test(input.hash) ||
-      typeof input.model !== 'string' ||
-      !input.model.trim() ||
-      input.model.length > 200 ||
-      typeof input.format !== 'string' ||
-      !['json', 'verbose_json'].includes(input.format) ||
-      (input.language !== undefined &&
-        (typeof input.language !== 'string' || !/^[a-zA-Z-]{0,32}$/.test(input.language)))
-    )
+    if (typeof input.hash !== 'string' || !/^[a-f0-9]{64}$/.test(input.hash))
       return failure('INVALID_PARAMS');
-    let url: string;
-    try {
-      url = endpoint(input.endpoint);
-    } catch {
-      return failure('INVALID_PARAMS');
-    }
-    if (!this.deps.fetch) return failure('UNSUPPORTED');
-    const request: GhostPipeFetchRequest = {
-      type: 'fetch-request',
-      url,
-      method: 'POST',
-      timeoutMs: AUDIO_TRANSCRIPTION_TIMEOUT_MS,
-      upload: {
-        hashes: [input.hash],
-        field: 'file',
-        fields: {
-          model: input.model.trim(),
-          response_format: String(input.format),
-          ...(input.language ? { language: String(input.language).split('-')[0] } : {}),
+    const hash = input.hash;
+    const isDoubao = input.kind === 'transcribe_doubao_audio';
+    const doubao = isDoubao ? doubaoFileOptions(input) : null;
+    let connectionKey = '';
+    let request: GhostPipeFetchRequest | undefined;
+    if (isDoubao) {
+      if (!doubao) return failure('INVALID_PARAMS');
+      if (!canTranscribeDoubao(ghost, doubao)) return failure('PERMISSION_DENIED');
+      if (!this.deps.doubao) return failure('UNSUPPORTED');
+    } else {
+      if (
+        input.kind !== 'transcribe_audio' ||
+        typeof input.connectionKey !== 'string' ||
+        !ghost.manifest.network?.connections?.some((connection) => connection.key === input.connectionKey) ||
+        typeof input.model !== 'string' || !input.model.trim() || input.model.length > 200 ||
+        typeof input.format !== 'string' || !['json', 'verbose_json'].includes(input.format) ||
+        (input.language !== undefined && (typeof input.language !== 'string' || !/^[a-zA-Z-]{0,32}$/.test(input.language)))
+      ) return failure('INVALID_PARAMS');
+      let url: string;
+      try {
+        url = endpoint(input.endpoint);
+      } catch {
+        return failure('INVALID_PARAMS');
+      }
+      if (!this.deps.fetch) return failure('UNSUPPORTED');
+      connectionKey = input.connectionKey;
+      request = {
+        type: 'fetch-request', url, method: 'POST', timeoutMs: AUDIO_TRANSCRIPTION_TIMEOUT_MS,
+        upload: {
+          hashes: [hash], field: 'file',
+          fields: {
+            model: input.model.trim(),
+            response_format: input.format,
+            ...(input.language ? { language: input.language.split('-')[0] } : {}),
+          },
         },
-      },
-    };
-    const signature = JSON.stringify([input.connectionKey, request]);
+      };
+    }
+    const signature = JSON.stringify(doubao ? [hash, doubao] : [connectionKey, request]);
     this.sweep();
     const previous = this.runs.get(key);
     if (previous)
@@ -206,26 +220,30 @@ export class GhostAudioTranscription {
       return (
         !this.deps.isOwnerBoundaryPending() &&
         this.deps.getOwnerScopeKey() === owner &&
-        current?.enabled &&
+        current?.enabled === true &&
         ghostInstallApprovalToken(current.approval) === approval &&
-        current.manifest.cindy?.media?.includes('deposit') &&
-        current.manifest.network?.connections?.some(
-          (connection) => connection.key === input.connectionKey,
-        )
+        current.manifest.cindy?.media?.includes('deposit') === true &&
+        (doubao ? canTranscribeDoubao(current, doubao)
+          : current.manifest.network?.connections?.some((connection) => connection.key === connectionKey) === true)
       );
     };
     const promise = Promise.resolve().then(async (): Promise<GhostPipeModelResult> => {
-      const timer = setTimeout(() => controller.abort('TIMEOUT'), AUDIO_TRANSCRIPTION_TIMEOUT_MS);
+      const timer = setTimeout(() => controller.abort('TIMEOUT'),
+        doubao ? DOUBAO_FLASH_TIMEOUT_MS : AUDIO_TRANSCRIPTION_TIMEOUT_MS);
       timer.unref?.();
       try {
         if (!isCurrent()) return failure('PERMISSION_DENIED');
         if (controller.signal.aborted) return failure('CANCELLED');
-        const response = await this.deps.fetch!(
-          ghostId,
-          request,
-          controller.signal,
-          String(input.connectionKey),
-        );
+        if (doubao) {
+          const result = await this.deps.doubao!(ghostId, hash, doubao, controller.signal, isCurrent);
+          if (!isCurrent()) return failure('PERMISSION_DENIED');
+          if (controller.signal.aborted)
+            return failure(controller.signal.reason === 'TIMEOUT' ? 'TIMEOUT' : 'CANCELLED');
+          if (!result.ok) return failure(result.errorCode);
+          return { ok: true, kind: 'audio_transcription', runId: String(input.runId),
+            transcript: result.transcript, model: DOUBAO_FLASH_RESOURCE };
+        }
+        const response = await this.deps.fetch!(ghostId, request!, controller.signal, connectionKey);
         if (!isCurrent()) return failure('PERMISSION_DENIED');
         if (controller.signal.aborted)
           return failure(controller.signal.reason === 'TIMEOUT' ? 'TIMEOUT' : 'CANCELLED');

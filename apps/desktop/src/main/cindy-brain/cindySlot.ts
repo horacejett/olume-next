@@ -141,6 +141,7 @@ export interface CindyImageCapabilities {
 export interface CindySlotDeps {
   /** 显式 BYOK 文件转写的 Host 传输；不配置时只拒绝新操作。 */
   fetchAudio?: AudioTranscriptionDeps['fetch'];
+  doubao?: AudioTranscriptionDeps['doubao'];
   meetingRecording?(ghostId: string, action: unknown, id: unknown): Promise<MeetingCaptureReply>;
   getGhost(id: string): InstalledGhost | null;
   /** 当前账号作用域；跨 await 的媒体任务必须捕获并持续复核。 */
@@ -635,7 +636,7 @@ export class GhostCindySlot {
         return { ok: false, errorCode: 'PERMISSION_DENIED' };
       }
     }
-    if (p?.kind === 'transcribe_audio' || p?.kind === 'cancel_audio_transcription') {
+    if (p?.kind === 'transcribe_audio' || p?.kind === 'transcribe_doubao_audio' || p?.kind === 'cancel_audio_transcription') {
       return this.audio.handle(ghostId, payload);
     }
     if (p?.kind === 'query_job') {
