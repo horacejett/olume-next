@@ -698,6 +698,17 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
       const audio = document.querySelector('audio') as HTMLAudioElement;
       return !audio.seeking && audio.currentTime === 1000;
     });
+    const savedLarge = path.join(f.root, 'export-long.wav');
+    f.control.saveTo = savedLarge;
+    f.control.clockOffset = 3_100; // Cross the host dialog cooldown without a wall-clock wait.
+    await waitIdle();
+    await page.locator('#save-recording').click();
+    await page.locator('#notice').filter({ hasText: 'Recording saved.' }).waitFor();
+    expect((await stat(savedLarge)).size).toBe(bytes);
+    await page.waitForFunction(() => {
+      const audio = document.querySelector('audio') as HTMLAudioElement;
+      return audio.src.includes('/library/') && audio.readyState >= 1;
+    });
     expect(errors).toEqual([]);
     await writeFile(
       path.join(output, 'summary.json'),

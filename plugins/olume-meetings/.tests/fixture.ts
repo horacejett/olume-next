@@ -69,6 +69,7 @@ export async function fixture() {
         inProcessCtor: Database as unknown as SqliteDatabaseConstructor,
       }),
     getDiskFreeBytes: async () => 1024 ** 4,
+    now: () => Date.now() + control.clockOffset,
     showSaveDialog: async () => control.saveTo
       ? { canceled: false, filePath: control.saveTo }
       : { canceled: true },
@@ -85,6 +86,7 @@ export async function fixture() {
     unavailable: false,
     deposits: 0,
     saveTo: undefined as string | undefined,
+    clockOffset: 0,
   };
   const mediaRoot = path.join(root, 'fake-media');
   await mkdir(mediaRoot);

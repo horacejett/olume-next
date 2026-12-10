@@ -10,8 +10,14 @@ const EXPORT_CHUNK_BYTES = 256 * 1024;
  */
 export async function saveRecordingAs(service, id) {
   const meeting = await service.detail(id);
-  if (!meeting || meeting.state !== 'ready' || !meeting.bytes || meeting.bytes > MAX_BYTES)
-    return fail('invalidRequest');
+  if (!meeting || meeting.state !== 'ready' || !meeting.bytes) return fail('invalidRequest');
+  const title = meeting.title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 180).trim();
+  const name = `${title || 'Meeting'}${meeting.ext}`;
+  if (meeting.libraryPath) {
+    const saved = await service.library({ op: 'saveAs', path: meeting.libraryPath, name });
+    return { cancelled: saved.cancelled === true };
+  }
+  if (meeting.bytes > MAX_BYTES) return fail('invalidRequest');
   const hash = meeting.mediaHash ?? meeting.hash;
   const path = `export-${crypto.randomUUID()}${meeting.ext}`;
   const response = await fetch(`/media/${hash}${meeting.ext}`, { redirect: 'error' });
@@ -44,8 +50,7 @@ export async function saveRecordingAs(service, id) {
     staged = true;
     await service.library({ op: 'writeCommit', streamId });
     streamId = undefined;
-    const title = meeting.title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 180).trim();
-    const saved = await service.library({ op: 'saveAs', path, name: `${title || 'Meeting'}${meeting.ext}` });
+    const saved = await service.library({ op: 'saveAs', path, name });
     return { cancelled: saved.cancelled === true };
   } finally {
     await reader.cancel().catch(() => {});
