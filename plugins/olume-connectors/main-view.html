@@ -11,16 +11,41 @@
 <main>
   <header>
     <div><h1>连接器</h1><p>连接外部平台，并在任务中选用已授权的账号。</p></div>
-    <button id="refresh" type="button">刷新</button>
+    <div class="header-actions">
+      <button id="history-toggle" type="button" aria-expanded="false" aria-controls="run-history" disabled>执行记录</button>
+      <button id="refresh" type="button">刷新</button>
+    </div>
   </header>
   <label class="search">搜索平台<input id="search" type="search" maxlength="200" placeholder="按名称或用途搜索" /></label>
   <nav id="filters" aria-label="平台分类"></nav>
   <p id="status" role="status">正在打开连接工作台…</p>
   <p id="fallback" hidden><a href="./quick-view.html">使用现有的 Hacker News 与 Abstract</a></p>
+  <section id="run-history" class="run-history" aria-label="执行记录" hidden>
+    <h2>执行记录</h2>
+    <p id="history-status" role="status"></p>
+    <ol id="history-rows"></ol>
+    <button id="history-more" type="button" hidden>查看更多记录</button>
+  </section>
   <section class="workspace">
     <div><div id="catalog" aria-label="平台目录"></div><button id="more" type="button" hidden>查看更多</button></div>
     <aside id="detail" aria-label="平台详情" hidden></aside>
   </section>
+  <dialog id="action-dialog" aria-labelledby="action-title">
+    <form id="action-form">
+      <header>
+        <div><h2 id="action-title">试运行</h2><p id="action-description"></p></div>
+        <button id="action-close" type="button" aria-label="关闭试运行">关闭</button>
+      </header>
+      <fieldset id="action-controls" disabled>
+        <label>连接账号<select id="action-account" required></select></label>
+        <label>参数 JSON<textarea id="action-input" required maxlength="65536" spellcheck="false" autocomplete="off"></textarea></label>
+        <details id="action-schema-details"><summary>参数与返回格式</summary><pre id="action-schema"></pre></details>
+        <button class="primary" type="submit">执行</button>
+      </fieldset>
+      <p id="action-status" role="status"></p>
+      <pre id="action-result" hidden></pre>
+    </form>
+  </dialog>
 </main>
 <script type="module" src="./platform-ui.js"></script>
 </body>

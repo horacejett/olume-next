@@ -89,3 +89,39 @@ describe('完整连接工作台', () => {
     expect(start).not.toHaveBeenCalled();
   });
 });
+
+it('手动调用要求已连接的明确账号，匿名公开操作独立选源', async () => {
+  const request = vi.fn(async (input: Request) => {
+    const path = new URL(input.url).pathname;
+    if (path === '/api/providers/abstract') return Response.json({ authTypes: ['api_key'] });
+    if (path === '/api/providers/hackernews') return Response.json({ authTypes: ['no_auth'] });
+    if (path === '/api/connections') return Response.json(accounts);
+    if (path.startsWith('/v1/actions/')) {
+      const params = await input.json();
+      const id = input.headers.get('x-oo-connector-app-id');
+      return Response.json({ success: true, data: { id, name: params.connectionName }, metadata: { profile: 'private' } });
+    }
+    if (path === '/api/runs') return Response.json({ items: [], nextCursor: new URL(input.url).searchParams.get('cursor') });
+    return Response.json({}, { status: 404 });
+  });
+  const service = createPlatformService(async () => ({ fetch: request, close: vi.fn() }), '24.23.0');
+  try {
+    const manual = { ...action, manual: true };
+    for (const connection of [undefined, null, 'revoked']) {
+      await expect(service.handle('connector-platform/run', { ...manual, connection }, authority))
+        .rejects.toMatchObject({ code: 'CONNECTION_GONE' });
+    }
+    expect(request.mock.calls.filter(([req]) => new URL(req.url).pathname.startsWith('/v1/actions/'))).toHaveLength(0);
+    await expect(service.handle('connector-platform/run', { ...manual, connection: accounts[1]!.id }, authority))
+      .resolves.toEqual({ output: { id: accounts[1]!.id, name: accounts[1]!.connectionName } });
+    await expect(service.handle('connector-platform/run', {
+      action: 'hackernews.get_item', input: { id: 42 }, manual: true, connection: null,
+    }, authority)).resolves.toMatchObject({ output: { id: null, name: /^olume-public-/ } });
+    const cursor = encodeURIComponent(JSON.stringify({ startedAt: '2026-12-10T06:00:00.000Z', id: randomUUID() }));
+    await expect(service.handle('connector-platform/history', { service: 'abstract', cursor }, authority))
+      .resolves.toEqual({ items: [], nextCursor: cursor });
+    const history = new URL(request.mock.calls.at(-1)![0].url);
+    expect(history.searchParams.get('service')).toBe('abstract');
+    expect(history.searchParams.get('limit')).toBe('30');
+  } finally { await service.close(); }
+});
