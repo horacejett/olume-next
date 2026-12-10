@@ -5204,14 +5204,16 @@ export function getGhostCindySlot(): GhostCindySlot {
         }, action, recordingId, range);
       },
       openMeetingAudio: openGhostMeetingAudio,
+      subscribeSetupChange: (id, listener) => getGhostSetupChangeBus().subscribe(id, listener),
       doubao: (id, hash, options, signal, isCurrent, libraryPath) => transcribeMeetingFileWithDoubao({
         readSecret: (key) => readGhostSecret(id, key),
         openMedia: () => openGhostMeetingAudio(id, hash, signal, isCurrent, libraryPath),
         fetch: outboundStreamingPost,
       }, options, signal, isCurrent),
-      fetchMeetingAudio: (id, request, connectionKey, part, fields, timeoutMs, signal) =>
+      fetchMeetingAudio: (id, request, connectionKey, part, fields, timeoutMs, signal, validateHeaders) =>
         getGhostNetworkSlot().handleFetchRequest(id, request, {
-          signal, connectionKey, meetingUpload: meetingMultipartUpload(part, fields, timeoutMs, outboundStreamingPost),
+          signal, connectionKey,
+          meetingUpload: meetingMultipartUpload(part, fields, timeoutMs, outboundStreamingPost, validateHeaders),
         }),
       fetchAudio: (id, request, signal, connectionKey) =>
         getGhostNetworkSlot().handleFetchRequest(id, request, { signal, connectionKey }),

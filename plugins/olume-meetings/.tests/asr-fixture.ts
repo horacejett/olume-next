@@ -2,6 +2,7 @@ import { vi } from 'vitest';
 import { extname } from 'node:path';
 import { fixture } from './fixture';
 import { GhostAudioTranscription, type AudioTranscriptionDeps } from '../../../apps/desktop/src/main/cindy-brain/audioTranscription';
+import { GhostSetupChangeBus } from '../../../apps/desktop/src/main/cindy-brain/ghostSetupChangeBus';
 import {
   GhostNetworkSlot,
   type NetworkSlotDeps,
@@ -24,6 +25,7 @@ export const asrConfig = {
 export const fakeToken = 'invalid-synthetic-asr-token';
 export async function asrFixture() {
   const f = await fixture();
+  const changes = new GhostSetupChangeBus();
   const ghost: InstalledGhost = {
     manifest: {
       schemaVersion: 3,
@@ -65,6 +67,7 @@ export async function asrFixture() {
       segments: [{ start: 0.125, end: 0.875, text: '合成转写结果', speaker: 'A' }],
     } as unknown,
     token: true,
+    tokenValue: fakeToken,
     mime: 'audio/wav',
     ext: '.wav',
     aborted: 0,
@@ -99,7 +102,7 @@ export async function asrFixture() {
       hostsFor: (_id, key) => (key === 'asr' ? [...allowedHost] : ['other.example.invalid']),
       tokenFor: (_id, host, key) =>
         control.token && key === 'asr' && allowedHost.has(host)
-          ? { value: fakeToken, header: 'Authorization', format: 'Bearer {value}' }
+          ? { value: control.tokenValue, header: 'Authorization', format: 'Bearer {value}' }
           : null,
     },
     fetchImpl,
@@ -144,9 +147,10 @@ export async function asrFixture() {
   const audio = new GhostAudioTranscription({
     getGhost: () => ghost,
     openMeetingAudio,
-    fetchMeetingAudio: (id, request, connectionKey, part, fields, timeoutMs, signal) =>
+    subscribeSetupChange: (id, listener) => changes.subscribe(id, listener),
+    fetchMeetingAudio: (id, request, connectionKey, part, fields, timeoutMs, signal, validateHeaders) =>
       network.handleFetchRequest(id, request, {
-        signal, connectionKey, meetingUpload: meetingMultipartUpload(part, fields, timeoutMs, streamFetch),
+        signal, connectionKey, meetingUpload: meetingMultipartUpload(part, fields, timeoutMs, streamFetch, validateHeaders),
       }),
     doubao: (id, hash, options, signal, isCurrent, libraryPath) => transcribeMeetingFileWithDoubao({
       readSecret: (key) => volcSecrets.get(key) ?? null,
@@ -166,6 +170,7 @@ export async function asrFixture() {
   return {
     ...f,
     ghost,
+    changes,
     audio,
     network,
     asr: control,

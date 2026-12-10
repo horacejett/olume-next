@@ -261,6 +261,7 @@ export function meetingMultipartUpload(
   fields: Record<string, string>,
   timeoutMs: number,
   fetch: (url: string, init: StreamingPostInit) => Promise<Response>,
+  validateHeaders: (headers: Readonly<Record<string, string>>) => void,
 ) {
   const boundary = `olume-meeting-${randomUUID()}`;
   const prefix = Buffer.from(
@@ -274,6 +275,7 @@ export function meetingMultipartUpload(
   return {
     timeoutMs,
     post(url: string, headers: Record<string, string>, signal: AbortSignal) {
+      validateHeaders(headers);
       const init: StreamingPostInit = {
         method: 'POST', signal, redirect: 'error', duplex: 'half',
         headers: {

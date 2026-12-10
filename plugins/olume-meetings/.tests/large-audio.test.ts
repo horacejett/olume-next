@@ -193,6 +193,8 @@ it('官方 OpenAI 分段上传长 WAV，保留原时间轴且不把独立说话�
       const dataBytes = body.first.readUInt32LE(at + 40);
       expect(dataBytes + 44).toBeLessThanOrEqual(25_000_000);
       audioBytes.push(dataBytes);
+      f.changes.emit('olume-meetings', { source: 'connection', ref: 'other' });
+      expect(init.signal?.aborted).toBe(false);
       return Response.json(f.asr.body);
     });
     await service.transcriptions.start(meeting.hash, { ...asrConfig, endpoint: 'https://api.openai.com/v1' });
@@ -218,6 +220,26 @@ it('官方 OpenAI 分段上传长 WAV，保留原时间轴且不把独立说话�
     expect((await service.detail(meeting.hash))?.transcription).toMatchObject({
       state: 'error', errorCode: 'AUDIO_PROVIDER_LIMIT', transcript: detail?.transcription?.transcript,
     });
+
+    // Same hostname and declaration are insufficient: one committed settings write
+    // must abort the actual fetch. A vault change without a notification is also
+    // detected from the next injected header before the second request opens.
+    for (const notify of [true, false]) {
+      f.asr.tokenValue = fakeToken;
+      f.streamFetch.mockClear().mockImplementationOnce(async (_url, init) => {
+        await consumeBody(init);
+        f.asr.tokenValue = 'replaced-synthetic-token';
+        if (notify) f.changes.emit('olume-meetings', { source: 'connection', ref: 'asr' });
+        expect(init.signal?.aborted).toBe(notify);
+        return Response.json(f.asr.body);
+      });
+      await service.transcriptions.start(meeting.hash, { ...asrConfig, endpoint: 'https://api.openai.com/v1' });
+      await service.transcriptions.jobs.get(meeting.hash)?.done;
+      expect(f.streamFetch).toHaveBeenCalledTimes(1);
+      expect((await service.detail(meeting.hash))?.transcription).toMatchObject({
+        state: 'error', errorCode: 'CREDENTIALS_CHANGED', transcript: detail?.transcription?.transcript,
+      });
+    }
   } finally {
     await f.close();
   }
@@ -245,6 +267,8 @@ it('火山极速版超过官方单文件上限时流送多个独立请求，合�
       const bytes = body.first.readUInt32LE(40);
       expect(bytes + 44).toBeLessThanOrEqual(100_000_000);
       dataSizes.push(bytes);
+      f.changes.emit('olume-meetings', { source: 'secret', ref: 'volc_app_id' });
+      expect(init.signal?.aborted).toBe(false);
       return Response.json({ result: {
         text: '合成整段', utterances: [{ text: '合成整段', start_time: 0, additions: { speaker: 1 } }],
       } }, { headers: { 'x-api-status-code': '20000000' } });
@@ -261,6 +285,21 @@ it('火山极速版超过官方单文件上限时流送多个独立请求，合�
         { startMs: 0, speaker: '1.1' },
         { startMs: Math.round(dataSizes[0] * 1000 / PCM_BYTES_PER_SECOND), speaker: '2.1' },
       ] },
+    });
+
+    const previous = (await service.detail(meeting.hash))?.transcription?.transcript;
+    f.volcFetch.mockClear().mockImplementationOnce(async (_url, init) => {
+      await (init.body as ReadableStream).cancel();
+      f.volcSecrets.delete('volc_api_key');
+      return Response.json({ result: { text: '当前片段' } }, { headers: { 'x-api-status-code': '20000000' } });
+    });
+    await service.transcriptions.start(meeting.hash, {
+      ...asrConfig, provider: 'doubao', authMode: 'api-key', hotwords: '', diarization: true,
+    });
+    await service.transcriptions.jobs.get(meeting.hash)?.done;
+    expect(f.volcFetch).toHaveBeenCalledTimes(1);
+    expect((await service.detail(meeting.hash))?.transcription).toMatchObject({
+      state: 'error', errorCode: 'CREDENTIALS_CHANGED', transcript: previous,
     });
   } finally {
     await f.close();

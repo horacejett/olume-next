@@ -41,7 +41,7 @@ export interface DoubaoFileDependencies {
 export type DoubaoFileResult =
   | { ok: true; transcript: GhostAudioTranscript }
   | { ok: false; errorCode: 'AUTH_REJECTED' | 'AUDIO_FORMAT' | 'AUDIO_PROVIDER_LIMIT' | 'TIMEOUT' |
-      'PERMISSION_DENIED' | 'RESPONSE_INVALID' | 'UPSTREAM_UNAVAILABLE' };
+      'PERMISSION_DENIED' | 'RESPONSE_INVALID' | 'UPSTREAM_UNAVAILABLE' | 'CREDENTIALS_CHANGED' };
 
 export function doubaoFileOptions(input: Record<string, unknown>): DoubaoFileOptions | null {
   const { authMode, language, hotwords, diarization } = input;
@@ -50,6 +50,10 @@ export function doubaoFileOptions(input: Record<string, unknown>): DoubaoFileOpt
     || typeof hotwords !== 'string' || hotwords.length > 4000
     || typeof diarization !== 'boolean') return null;
   return { authMode, language, hotwords, diarization };
+}
+
+export function doubaoSecretKeys(options: DoubaoFileOptions): readonly DoubaoSecretKey[] {
+  return options.authMode === 'legacy' ? ['volc_app_id', 'volc_access_token'] : ['volc_api_key'];
 }
 
 export function readDoubaoCredential(value: string | null): string | undefined {
@@ -88,24 +92,21 @@ export async function transcribeMeetingFileWithDoubao(
   isCurrent: () => boolean,
 ): Promise<DoubaoFileResult> {
   if (!isCurrent()) return { ok: false, errorCode: 'PERMISSION_DENIED' };
+  const credentialKeys = doubaoSecretKeys(options);
+  const [first, second] = credentialKeys.map((key) => readDoubaoCredential(deps.readSecret(key)));
+  if (!first || (options.authMode === 'legacy' && !second)) return { ok: false, errorCode: 'AUTH_REJECTED' };
+  const usesSameCredentials = () => credentialKeys.every(
+    (key, index) => readDoubaoCredential(deps.readSecret(key)) === (index === 0 ? first : second),
+  );
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'X-Api-Resource-Id': DOUBAO_FLASH_RESOURCE,
     'X-Api-Sequence': '-1',
+    ...(options.authMode === 'legacy'
+      ? { 'X-Api-App-Key': first, 'X-Api-Access-Key': second! }
+      : { 'X-Api-Key': first }),
   };
-  let userId: string = randomUUID();
-  if (options.authMode === 'legacy') {
-    const appId = readDoubaoCredential(deps.readSecret('volc_app_id'));
-    const token = readDoubaoCredential(deps.readSecret('volc_access_token'));
-    if (!appId || !token) return { ok: false, errorCode: 'AUTH_REJECTED' };
-    headers['X-Api-App-Key'] = appId;
-    headers['X-Api-Access-Key'] = token;
-    userId = appId;
-  } else {
-    const apiKey = readDoubaoCredential(deps.readSecret('volc_api_key'));
-    if (!apiKey) return { ok: false, errorCode: 'AUTH_REJECTED' };
-    headers['X-Api-Key'] = apiKey;
-  }
+  const userId = options.authMode === 'legacy' ? first : randomUUID();
   const media = await deps.openMedia();
   if (!media) return { ok: false, errorCode: 'PERMISSION_DENIED' };
   try {
@@ -120,6 +121,7 @@ export async function transcribeMeetingFileWithDoubao(
     const transcript: GhostAudioTranscript = { text: '', segments: [] };
     for await (const part of meetingAudioParts(media, FLASH_REQUEST_LIMIT, signal)) {
       if (!isCurrent()) return { ok: false, errorCode: 'PERMISSION_DENIED' };
+      if (!usesSameCredentials()) return { ok: false, errorCode: 'CREDENTIALS_CHANGED' };
       const timeout = AbortSignal.timeout(DOUBAO_FLASH_TIMEOUT_MS);
       const partSignal = AbortSignal.any([signal, timeout]);
       try {
@@ -128,6 +130,7 @@ export async function transcribeMeetingFileWithDoubao(
         ));
         const result = await readDoubaoResult(response, partSignal, isCurrent);
         if (!result.ok) return result;
+        if (!usesSameCredentials()) return { ok: false, errorCode: 'CREDENTIALS_CHANGED' };
         accumulateAudioTranscript(transcript, result.transcript, part);
       } catch (error) {
         if (timeout.aborted && !signal.aborted) return { ok: false, errorCode: 'TIMEOUT' };
