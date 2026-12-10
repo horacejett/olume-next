@@ -149,6 +149,7 @@ async function openDocument(nodeId) {
   text('document-title', doc.title);
   text('citation', doc.citation);
   text('content', doc.content);
+  show('preview', selected()?.kind === 'bisheng');
   show('partial', doc.partial);
   show('more', Boolean(doc.nextCursor));
   const attrs = $('attributes');
@@ -239,6 +240,26 @@ $('more').addEventListener('click', async () => {
   $('content').textContent += `\n\n${page.value.content}`;
   active.nextCursor = page.value.nextCursor;
   show('more', Boolean(active.nextCursor));
+});
+$('preview').addEventListener('click', async () => {
+  const active = documentState;
+  const source = sources.value;
+  if (!active) return;
+  const reply = await request(source, 'preview', { nodeId: active.nodeId });
+  if (active !== documentState || source !== sources.value) return;
+  if (!reply.ok) return formError('status', reply.error);
+  const url = new URL(reply.value);
+  if (url.protocol === 'https:') {
+    // The existing desktop navigation gate owns the confirmation and system browser.
+    window.location.assign(url.href);
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(url.href);
+    text('status', words.previewCopied);
+  } catch {
+    text('status', words.previewUnavailable);
+  }
 });
 $('reference').addEventListener('click', async () => {
   if (!documentState) return;

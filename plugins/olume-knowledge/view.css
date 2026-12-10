@@ -12,7 +12,10 @@ h2 { font-size: 17px; margin: 0 0 12px; }
 h3 { font-size: 15px; margin: 0 0 8px; }
 #sources { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 12px; margin-bottom: 24px; }
 .source, article { padding: 16px; border: 1px solid color-mix(in srgb, CanvasText 17%, Canvas); border-radius: 8px; }
-.source form { display: grid; gap: 10px; margin-top: 12px; }
+.source { display: grid; gap: 10px; align-content: start; }
+.legacy-import { grid-column: 1 / -1; }
+.legacy-import input { width: fit-content; max-width: 100%; }
+.legacy-import p:empty { display: none; }
 .source p { margin: 6px 0; }
 .search-form, .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #query { flex: 1 0 165px; }

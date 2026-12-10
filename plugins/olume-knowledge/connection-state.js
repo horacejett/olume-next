@@ -21,12 +21,12 @@ export function configuredConnection(state, source) {
   if (kind !== 'bisheng' && kind !== 'gbrain') return undefined;
   return { source, kind, name: connection.name, url: connection.url, username: connection.username,
     local: connection.local === true, state: connection.state, generation: connection.generation,
-    epoch: connection.epoch, check: connection.check,
+    epoch: connection.epoch, check: connection.check, startDisabled: connection.startDisabled === true,
   };
 }
 
 /** Host /kv writes are whole-object replacements. Serialize mutations across plugin views. */
-export async function changeConnection({ fetcher, locks, source, generation, commit, enabled, profile }) {
+export async function changeConnection({ fetcher, locks, source, generation, commit, enabled, startDisabled = false, profile }) {
   if (!SOURCES.includes(source)) throw new Error('invalidSource');
   await locks.request(CONNECTION_LOCK, { mode: 'exclusive' }, async () => {
     const current = await readConnectionState(fetcher);
@@ -38,7 +38,7 @@ export async function changeConnection({ fetcher, locks, source, generation, com
     await writeConnection(fetcher, current, source, { ...connection, state: 'changing' });
     await commit();
     await writeConnection(fetcher, current, source, enabled
-      ? { ...connection, state: 'ready' } : { generation, state: 'disconnected' });
+      ? { ...connection, state: startDisabled ? 'disabled' : 'ready' } : { generation, state: 'disconnected' });
   });
 }
 

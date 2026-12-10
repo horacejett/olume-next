@@ -1,6 +1,6 @@
 (() => {
   const channel = new BroadcastChannel('olume-knowledge-v1');
-  const operations = new Set(['probe', 'bases', 'browse', 'search', 'read', 'chunks', 'graph', 'expand',
+  const operations = new Set(['probe', 'bases', 'browse', 'search', 'read', 'chunks', 'preview', 'graph', 'expand',
     'createBegin', 'createChunk', 'createFinish', 'createCancel']);
   const pending = new Set();
   const connectionState = import('./connection-state.js');

@@ -323,15 +323,7 @@ export class BishengRestAdapter implements KnowledgeTreeAdapter, KnowledgeSearch
   }
 
   async getDocDetail(source: KnowledgeSource, docId: string): Promise<KnowledgeDocDetail> {
-    const ids = this.parseDocId(docId)
-    if (!ids) throw new Error(`无法识别的文档 id：${docId}`)
-    const list = await this.request<BishengFileListData>(
-      source,
-      `/api/v1/knowledge/file_list/${encodeURIComponent(ids.knowledgeId)}`,
-      { page_size: '1', page_num: '1', file_ids: ids.fileId },
-    )
-    const file = (list.data ?? [])[0]
-    if (!file) throw new Error('文档不存在或当前账号无权访问')
+    const file = await this.getAuthorizedFile(source, docId);
 
     const attrs: KnowledgeAttr[] = []
     const push = (key: string, label: string, value: unknown, group = '基本信息') => {
@@ -361,12 +353,33 @@ export class BishengRestAdapter implements KnowledgeTreeAdapter, KnowledgeSearch
     return {
       id: docId,
       sourceId: source.id,
-      title: file.file_name || `文件 ${ids.fileId}`,
+      title: file.file_name || `文件 ${file.id}`,
       attrs,
       tags,
       status: mapFileStatus(file.status),
       updatedAt: file.update_time ?? undefined,
     }
+  }
+
+  async getPreviewUrl(source: KnowledgeSource, docId: string): Promise<string | undefined> {
+    const file = await this.getAuthorizedFile(source, docId);
+    const share = await this.request<{ original_url?: string; preview_url?: string }>(
+      source, '/api/v1/knowledge/file_share', { file_id: String(file.id) },
+    );
+    return share.preview_url || share.original_url;
+  }
+
+  private async getAuthorizedFile(source: KnowledgeSource, docId: string) {
+    const ids = this.parseDocId(docId);
+    if (!ids) throw new Error('无法识别的文档 id');
+    const list = await this.request<BishengFileListData>(
+      source,
+      `/api/v1/knowledge/file_list/${encodeURIComponent(ids.knowledgeId)}`,
+      { page_size: '1', page_num: '1', file_ids: ids.fileId },
+    );
+    const file = (list.data ?? []).find(item => String(item.id) === ids.fileId);
+    if (!file) throw new Error('文档不存在或当前账号无权访问');
+    return file;
   }
 
   async listChunks(source: KnowledgeSource, docId: string, cursor?: string): Promise<KnowledgeChunkPage> {

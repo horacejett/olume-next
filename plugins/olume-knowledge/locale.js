@@ -1,4 +1,7 @@
 const en = {
+  importSources: 'Import legacy knowledge sources', importedDraft: 'Enter the credentials to connect.',
+  importedSources: 'Imported {imported}. Skipped {skipped}.', invalidImport: 'Choose a valid legacy knowledge configuration file.',
+  preview: 'Open original', previewCopied: 'Local preview link copied.', previewUnavailable: 'Could not open the original document.',
   local: 'Local network (confirm address)', enable: 'Enable', disable: 'Disable', disabled: 'Disabled', manage: 'Manage sources', provider: 'Provider', sourceName: 'Source name',
   additionalOne: 'Additional source 1', additionalTwo: 'Additional source 2',
   selectDocument: 'Choose a document to view it here.',
@@ -26,6 +29,9 @@ const en = {
 const translations = {
   en,
   'zh-CN': {
+    importSources: '导入旧版知识来源', importedDraft: '填写凭据后保存连接。',
+    importedSources: '已导入 {imported} 个，跳过 {skipped} 个。', invalidImport: '请选择有效的旧版知识来源配置文件。',
+    preview: '打开原件', previewCopied: '已复制局域网预览链接。', previewUnavailable: '无法打开原件。',
     local: '局域网连接（确认地址）', enable: '启用', disable: '停用', disabled: '已停用', manage: '管理知识源', provider: '服务商', sourceName: '来源名称',
     additionalOne: '自定义来源一', additionalTwo: '自定义来源二',
     selectDocument: '选择一份文档以查看详情。', root: '根目录', path: '路径',
@@ -45,6 +51,9 @@ const translations = {
     empty: '没有找到结果，请换个关键词或目录。', query: '搜索文档', desktopSettings: '请在桌面端的「知识库」中管理连接。', bisheng: '毕昇',
   },
   'zh-TW': {
+    importSources: '匯入舊版知識來源', importedDraft: '填寫憑證後儲存連線。',
+    importedSources: '已匯入 {imported} 個，略過 {skipped} 個。', invalidImport: '請選取有效的舊版知識來源設定檔。',
+    preview: '開啟原件', previewCopied: '已複製區域網路預覽連結。', previewUnavailable: '無法開啟原件。',
     local: '區域網路連線（確認地址）', enable: '啟用', disable: '停用', disabled: '已停用', manage: '管理知識來源', provider: '服務商', sourceName: '來源名稱',
     additionalOne: '自訂來源一', additionalTwo: '自訂來源二',
     selectDocument: '選取一份文件以查看詳情。', root: '根目錄', path: '路徑',

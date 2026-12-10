@@ -1,4 +1,5 @@
 import { changeConnection, configuredConnection, readConnectionState, readyGeneration, saveConnectionCheck, setConnectionEnabled, SOURCES } from './connection-state.js';
+import { importLegacySources } from './legacy-sources.js';
 
 export async function renderSourceManager({ container, words, providerNames, operation, onChanged }) {
   const stateResponse = await readConnectionState(fetch);
@@ -28,6 +29,29 @@ export async function renderSourceManager({ container, words, providerNames, ope
     return el;
   };
   container.replaceChildren();
+  const importFile = input('legacy-sources', 'file');
+  importFile.accept = '.json,application/json';
+  const importMessage = document.createElement('p');
+  importMessage.setAttribute('role', 'status');
+  importFile.addEventListener('change', async () => {
+    const file = importFile.files[0];
+    if (!file) return;
+    importFile.disabled = true;
+    try {
+      const { imported, skipped } = await importLegacySources(file, fetch, navigator.locks);
+      await onChanged(words.importedSources.replace('{imported}', imported).replace('{skipped}', skipped));
+    } catch (error) {
+      importMessage.textContent = error.message === 'invalidImport' || error instanceof SyntaxError
+        ? words.invalidImport : words.operationFailed;
+    } finally {
+      importFile.value = '';
+      importFile.disabled = false;
+    }
+  });
+  const importer = document.createElement('div');
+  importer.className = 'legacy-import';
+  importer.append(wrap(words.importSources, importFile), importMessage);
+  container.append(importer);
 
   for (const slot of SOURCES) {
     const config = configuredConnection(stateResponse, slot);
@@ -55,7 +79,9 @@ export async function renderSourceManager({ container, words, providerNames, ope
     const status = document.createElement('p');
     status.setAttribute('role', 'status');
     status.textContent = words.notConfigured;
-    if (config?.state === 'disabled') {
+    if (config?.state === 'draft') {
+      status.textContent = words.importedDraft;
+    } else if (config?.state === 'disabled') {
       status.textContent = words.disabled;
     } else if (saved && ready) {
       const check = config?.check;
@@ -81,7 +107,7 @@ export async function renderSourceManager({ container, words, providerNames, ope
     }
     function canOperate() {
       probe.disabled = !ready;
-      remove.disabled = !saved;
+      remove.disabled = !saved && config?.state !== 'draft';
       toggle.disabled = !saved || !['ready', 'disabled'].includes(config?.state);
     }
     async function run(work) {
@@ -99,9 +125,10 @@ export async function renderSourceManager({ container, words, providerNames, ope
         card.ariaBusy = 'false';
       }
     }
-    function update(enabled, generation, method, value, profile) {
-      return changeConnection({ fetcher: fetch, locks: navigator.locks, source: slot, generation, enabled, profile,
+    function update(enabled, generation, method, value, profile, startDisabled) {
+      return changeConnection({ fetcher: fetch, locks: navigator.locks, source: slot, generation, enabled, profile, startDisabled,
         commit: async () => {
+          if (method === 'DELETE' && config?.state === 'draft' && !saved) return;
           const response = await fetch(`/secrets/${slot}_connection`, {
             method,
             ...(value ? { body: JSON.stringify({ value }) } : {}),
@@ -142,6 +169,7 @@ export async function renderSourceManager({ container, words, providerNames, ope
         return;
       }
       const generation = crypto.randomUUID();
+      const startDisabled = config?.state === 'disabled' || (config?.state === 'draft' && config.startDisabled);
       const profile = { kind: kind.value, name: name.value.trim() || providerNames[kind.value],
         url: endpoint.href, local: local.checked, username: kind.value === 'bisheng' ? user.value.trim() : undefined };
       const password = credential.value.trim();
@@ -157,7 +185,11 @@ export async function renderSourceManager({ container, words, providerNames, ope
           privateOrigin = approval.value;
         }
         const value = JSON.stringify({ ...profile, version: 2, credential: password, revision: generation, privateOrigin });
-        await update(true, generation, 'PUT', value, profile);
+        await update(true, generation, 'PUT', value, profile, startDisabled);
+        if (startDisabled) {
+          await onChanged(words.disabled);
+          return;
+        }
         const result = await operation(slot, 'probe');
         await saveConnectionCheck({ fetcher: fetch, locks: navigator.locks, source: slot, generation, ok: result.ok });
         await onChanged(result.ok ? words.reachable : words[result.error]);

@@ -35,3 +35,9 @@ unzip -t .codex-audit/olume-knowledge-0.1.0.olume
 - 已核对 [毕昇 v3.1.0](https://github.com/dataelement/bisheng/releases/tag/v3.1.0) 与 [GBrain v0.60.826.0](https://github.com/garrytan/gbrain/releases/tag/v0.60.826.0) 的正式发布。保留旧版 REST 和 MCP 客户端合同，企业实例的权限、索引和会话检索仍需用独立测试实例验收。
 
 插件首次打包先运行 `npm ci --prefix plugins/olume-knowledge`，按插件锁文件安装文档解析依赖。16 项定向测试及严格 TypeScript 检查通过。Chromium 使用合成服务打开插件页面并验证切换来源、目录、详情、图谱、确认上传和检索。真实 GhostManager 在临时目录从 0.1.0 升级，核对插件实例和凭据绑定，并启动已安装的工作进程。BISHENG 合成服务经回环收到了超过 128 KiB 的实际 multipart 请求，在未批准目标和批准目标分别验证拒绝和连通。候选仍待桌面实机、真实外部知识库和插件市场验收。
+
+## 2026-12-10 旧版来源导入与原件预览 0.2.1
+
+- 「管理知识源 → 导入旧版知识来源」接受用户选取的旧版 `knowledge-sources.json`。导入名称、服务类型、地址、毕昇用户名及启停状态，保存为待授权草稿。当前连接和草稿保留，重复、非法和超出四个槽位的项目跳过。用户重新填写凭据后才完成配置，旧凭据字段不会读取到新配置。
+- 毕昇「打开原件」在用户点击时向 `file_share` 接口读取预览地址或原件地址。Worker 先复核库和文件对应，签名地址只返回当前页面。HTTPS 交由现有桌面外链确认及系统浏览器。经批准的同源 HTTP 内网地址复制到剪贴板。会话工具仍只返回文档节选和引用。 [毕昇 v3.1.0 原件接口](https://github.com/dataelement/bisheng/blob/v3.1.0/src/backend/bisheng/knowledge/api/endpoints/knowledge.py#L701-L708)
+- 18 项定向测试及严格 TypeScript 检查通过。Chromium 合成验收覆盖选择旧文件、保留停用草稿、凭据为空和打开原件目标。桌面宿主真实确认、真实毕昇权限、原生 `@` 引用、旧图谱完整交互及跨设备 BOT 实机待验。

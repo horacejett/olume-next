@@ -43,6 +43,10 @@ function fixture(requests: string[]) {
         return data({});
       }
       if (url.pathname.endsWith('/knowledge')) return data({ data: [{ id: 7, name: 'Plant procedures' }] });
+      if (url.pathname.endsWith('/file_share')) {
+        equal(url.searchParams.get('file_id'), '11');
+        return data({ preview_url: '/files/report.pdf?signature=fixture', original_url: '/files/report.docx' });
+      }
       if (url.pathname.includes('/file_list/')) return data({ data: [{ id: 11, file_name: 'Pump inspection' }], total: 1 });
       if (url.pathname.endsWith('/chunk')) return data({ data: [{ text: 'Inspect the seal.', metadata: { document_id: 11 } }], total: 1 });
       throw new Error('Unexpected REST route');
@@ -110,6 +114,25 @@ test('Missing or stale vault binding or malformed Worker method cannot open an u
   deepEqual(await execute({ method: 'bisheng/probe', cindy: { secrets: { bisheng_connection: credentials('https://user@wrong.example', bishengPassword) } } }, noFetch), { ok: false, error: 'notConfigured' });
   deepEqual(await execute({ method: 'gbrain/read', cindy: host, params: { nodeId: 'plant/pump', generation: '22222222-2222-2222-2222-222222221234' } }, noFetch), { ok: false, error: 'notConfigured' });
   equal(approvedEndpoint('https://bisheng.example').origin, 'https://bisheng.example');
+});
+
+test('Bisheng requests a preview only for an authorized document and keeps signed URLs out of Agent reads', async () => {
+  const requests: string[] = [];
+  const fetch = fixture(requests);
+  const call = (operation: string, nodeId: string, providerFetch = fetch) => execute({
+    method: `bisheng/${operation}`, params: { nodeId, generation }, cindy: host,
+  }, providerFetch);
+  const detail = await call('read', '7:11');
+  ok(detail.ok);
+  ok(!requests.some(path => path.endsWith('/file_share')));
+  deepEqual(await call('preview', '7:12'), { ok: false, error: 'operationFailed' });
+  ok(!requests.some(path => path.endsWith('/file_share')));
+  deepEqual(await call('preview', '7:11'), { ok: true, value: 'https://bisheng.example/files/report.pdf?signature=fixture' });
+  const invalidPreview = (origin: string): typeof globalThis.fetch => async (input, init) => {
+    if (String(input).includes('/file_share')) return data({ original_url: 'file:///private/report.pdf' });
+    return fetch(origin)(input, init);
+  };
+  deepEqual(await call('preview', '7:11', invalidPreview), { ok: false, error: 'operationFailed' });
 });
 
 test('Desktop manifest declares the real main view and only read tools for desktop tasks', async () => {

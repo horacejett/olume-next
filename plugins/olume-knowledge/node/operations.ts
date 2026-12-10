@@ -12,7 +12,7 @@ export const MAX_UPLOAD_CHUNK = 128 * 1024;
 const UPLOAD_TTL_MS = 5 * 60_000;
 const names = { bisheng: '毕昇 / BISHENG', gbrain: 'GBrain' } as const;
 const slots = ['bisheng', 'gbrain', 'source1', 'source2'] as const;
-const methods = ['probe', 'bases', 'browse', 'search', 'read', 'chunks', 'graph', 'expand',
+const methods = ['probe', 'bases', 'browse', 'search', 'read', 'chunks', 'preview', 'graph', 'expand',
   'createBegin', 'createChunk', 'createFinish', 'createCancel'] as const;
 type Slot = typeof slots[number];
 type Operation = typeof methods[number];
@@ -175,6 +175,13 @@ export async function execute(request: Request, fetchForOrigin = providerFetch):
           edges: graph.edges.slice(0, 250), truncated: graph.truncated || graph.edges.length > 250,
         });
       }
+      case 'preview': {
+        const id = text(params?.nodeId, 512);
+        if (!id || !(adapter instanceof BishengRestAdapter)) return failed('invalidRequest');
+        const locator = await adapter.getPreviewUrl(source, id);
+        const url = locator && previewUrl(locator, source.baseUrl, local);
+        return url ? success(url) : failed('operationFailed');
+      }
       case 'createFinish': {
         if (!document) return failed('invalidRequest');
         const content = source.type === 'gbrain' ? await extractDocumentText(document.filename, document.bytes) : undefined;
@@ -188,6 +195,15 @@ export async function execute(request: Request, fetchForOrigin = providerFetch):
     if (adapter instanceof GBrainMcpAdapter) await adapter.dispose();
   }
   return failed('invalidRequest');
+}
+
+function previewUrl(locator: string, base: string, local: boolean): string | undefined {
+  if (typeof locator !== 'string' || locator.length > 4096 || /[\u0000-\u001f\u007f]/u.test(locator)) return undefined;
+  const target = new URL(locator, `${base.replace(/\/+$/u, '')}/`);
+  if (target.username || target.password) return undefined;
+  if (target.protocol === 'https:') return target.href;
+  if (local && target.protocol === 'http:' && target.origin === new URL(base).origin) return target.href;
+  return undefined;
 }
 
 function text(value: unknown, limit: number): string | undefined {
