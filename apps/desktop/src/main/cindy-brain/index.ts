@@ -343,7 +343,7 @@ import { getResolvedMainLocale, t } from '../i18n.js';
 import { getMeetingRecording, hasMeetingRecordingWork, interruptMeetingRecording } from '../meeting-recording/index.js';
 import { transcribeMeetingFileWithDoubao } from '../meeting-recording/doubao-file-transcription.js';
 import {
-  MEETING_LIBRARY_AUDIO_PATH, meetingMultipartUpload, openMeetingAudioFile,
+  meetingMultipartUpload, openLibraryMeetingAudioFile, openMeetingAudioFile,
 } from '../meeting-recording/audio-file-source.js';
 import { getDeepLinkMainWindow, openMainWindowPluginEngineSettings } from '../deepLink.js';
 import { reconcileGhostSkillLinks, removeGhostSkillLinksForRoots, ghostSkillPluginRoot } from './skillSlot.js';
@@ -6054,13 +6054,8 @@ async function openGhostMeetingAudio(
 ) {
   if (!isCurrent()) return null;
   if (libraryPath !== undefined) {
-    if (!MEETING_LIBRARY_AUDIO_PATH.test(libraryPath)) return null;
-    const absPath = await getGhostLibrarySlot().resolvePanelFilePath(ghostId, libraryPath);
-    const ext = path.extname(libraryPath);
-    const mimeType = ext === '.webm' ? 'audio/webm' : blobStore.mimeForExt(ext);
-    if (!absPath || !mimeType) return null;
-    const libraryRoot = path.resolve(absPath, '..', '..', '..');
-    return openMeetingAudioFile(absPath, mimeType, ext, isCurrent, signal, libraryRoot);
+    return openLibraryMeetingAudioFile(libraryPath,
+      (relativePath) => getGhostLibrarySlot().resolvePanelFilePath(ghostId, relativePath), isCurrent, signal);
   }
   if (!(await ledger.ghostCanRead(hash, ghostId))) return null;
   const info = await ledger.getBlobInfo(hash);

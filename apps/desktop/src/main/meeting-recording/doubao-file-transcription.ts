@@ -183,7 +183,7 @@ async function readDoubaoResult(
     void response.body?.cancel().catch(() => {});
     return {
       ok: false,
-      errorCode: response.status === 413 ? 'AUDIO_PROVIDER_LIMIT'
+      errorCode: response.status === 413 || status === '45000130' || status === '45000132' ? 'AUDIO_PROVIDER_LIMIT'
         : response.status === 401 || response.status === 403 ? 'AUTH_REJECTED' : 'UPSTREAM_UNAVAILABLE',
     };
   }

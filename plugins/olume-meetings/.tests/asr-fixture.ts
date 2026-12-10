@@ -10,7 +10,7 @@ import {
   transcribeMeetingFileWithDoubao, type DoubaoSecretKey,
 } from '../../../apps/desktop/src/main/meeting-recording/doubao-file-transcription';
 import {
-  meetingMultipartUpload, openMeetingAudioFile,
+  meetingMultipartUpload, openLibraryMeetingAudioFile, openMeetingAudioFile,
 } from '../../../apps/desktop/src/main/meeting-recording/audio-file-source';
 import packageManifest from '../ghost.json';
 import type { InstalledGhost } from '../../../apps/desktop/src/shared/ghost';
@@ -132,10 +132,14 @@ export async function asrFixture() {
   });
   const openMeetingAudio: NonNullable<AudioTranscriptionDeps['openMeetingAudio']> = async (id, hash, signal, current, libraryPath) => {
     if (id !== 'olume-meetings') return null;
-    const filename = libraryPath === undefined
-      ? f.owned.has(hash) ? f.mediaPath(hash + control.ext) : null
-      : await f.slot.resolvePanelFilePath(id, libraryPath);
-    return filename ? openMeetingAudioFile(filename, control.mime, extname(filename), current, signal, libraryPath ? f.libraryRoot : undefined) : null;
+    if (libraryPath !== undefined) {
+      return openLibraryMeetingAudioFile(
+        libraryPath, (relativePath) => f.slot.resolvePanelFilePath(id, relativePath), current, signal,
+      );
+    }
+    if (!f.owned.has(hash)) return null;
+    const filename = f.mediaPath(hash + control.ext);
+    return openMeetingAudioFile(filename, control.mime, extname(filename), current, signal);
   };
   const audio = new GhostAudioTranscription({
     getGhost: () => ghost,

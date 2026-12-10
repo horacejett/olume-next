@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
-import { isAbsolute, relative, sep } from 'node:path';
+import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import type { StreamingPostInit } from '../maker-host/outbound-fetch.js';
 import type { GhostAudioTranscript } from '../../shared/ghost.js';
@@ -83,6 +83,30 @@ export async function openMeetingAudioFile(
     await file.close();
     throw error;
   }
+}
+
+const MEETING_ARCHIVE_MIME: Readonly<Record<string, string>> = {
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.mp4': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.webm': 'audio/webm',
+};
+
+export async function openLibraryMeetingAudioFile(
+  libraryPath: string,
+  resolveLibraryFile: (relativePath: string) => Promise<string | null>,
+  current: () => boolean,
+  signal: AbortSignal,
+): Promise<AudioMediaSource | null> {
+  if (!MEETING_LIBRARY_AUDIO_PATH.test(libraryPath) || !current() || signal.aborted) return null;
+  const path = await resolveLibraryFile(libraryPath);
+  if (!path) return null;
+  const ext = extname(libraryPath);
+  // Meeting imports group MP4 and WebM with audio. Keep the original container and
+  // the legacy transcription MIME instead of the generic desktop video defaults.
+  return openMeetingAudioFile(path, MEETING_ARCHIVE_MIME[ext], ext, current, signal, resolve(path, '..', '..', '..'));
 }
 
 async function* blocks(

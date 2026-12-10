@@ -109,3 +109,29 @@ it('取消或切换账户会丢弃火山迟到响应', async () => {
     await f.close();
   }
 });
+
+
+// Unit integration: the provider supplies limits in the protocol header even when its
+// HTTP status represents a valid reply. The UI must surface a limit, not a generic failure.
+it.each(['45000130', '45000132'])('火山协议状态 %s 指明供应商音频限制', async (providerStatus) => {
+  const f = await asrFixture();
+  try {
+    const service = new MeetingService(f.host);
+    const { meeting } = await service.importAudio({
+      bytes: wav(), name: 'Audio.wav', duration: 1,
+    }, new AbortController().signal);
+    f.volcSecrets.set('volc_api_key', fakeKey);
+    f.volcFetch.mockImplementationOnce(async (_url, init) => {
+      await new Response(init.body).arrayBuffer();
+      return new Response(null, { status: 200, headers: { 'x-api-status-code': providerStatus } });
+    });
+    await service.transcriptions.start(meeting.hash, { ...asrConfig, ...doubao, provider: 'doubao' });
+    await service.transcriptions.jobs.get(meeting.hash)?.done;
+    expect((await service.detail(meeting.hash))?.transcription).toMatchObject({
+      state: 'error', errorCode: 'AUDIO_PROVIDER_LIMIT',
+    });
+    expect(f.volcFetch).toHaveBeenCalledTimes(1);
+  } finally {
+    await f.close();
+  }
+});

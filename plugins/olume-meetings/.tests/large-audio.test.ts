@@ -5,16 +5,36 @@ import { createPcmWavHeader, PCM_BYTES_PER_SECOND } from '../../../apps/desktop/
 import { fixture } from './fixture';
 import { asrConfig, asrFixture, fakeToken } from './asr-fixture';
 
-function longFile(bytes = MAX_BYTES + 1024, ext = 'wav') {
+// Synthetic AAC silence in an ISO-BMFF audio-only MP4. The fixture appends a sparse free box.
+const audioMp4 = Buffer.from([
+  'AAAAHGZ0eXBpc29tAAACAGlzb21pc28ybXA0MQAAAxttb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAAPoAAAAeAABAAABAAAA',
+  'AAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAC',
+  'AAACRXRyYWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAAAeAAAAAAAAAAAAAAAAQEAAAAAAQAAAAAAAAAAAAAAAAAA',
+  'AAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAACRlZHRzAAAAHGVsc3QAAAAAAAAAAQAAAHgAAAQAAAEAAAAAAb1tZGlh',
+  'AAAAIG1kaGQAAAAAAAAAAAAAAAAAAD6AAAALgFXEAAAAAAAtaGRscgAAAAAAAAAAc291bgAAAAAAAAAAAAAAAFNvdW5kSGFu',
+  'ZGxlcgAAAAFobWluZgAAABBzbWhkAAAAAAAAAAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEAAAEsc3Ri',
+  'bAAAAH5zdHNkAAAAAAAAAAEAAABubXA0YQAAAAAAAAABAAAAAAAAAAAAAQAQAAAAAD6AAAAAAAA2ZXNkcwAAAAADgICAJQAB',
+  'AASAgIAXQBUAAAAAAD6AAAAE7AWAgIAFFAhW5QAGgICAAQIAAAAUYnRydAAAAAAAAD6AAAAE7AAAACBzdHRzAAAAAAAAAAIA',
+  'AAACAAAEAAAAAAEAAAOAAAAAHHN0c2MAAAAAAAAAAQAAAAEAAAADAAAAAQAAACBzdHN6AAAAAAAAAAAAAAADAAAAFQAAAAQA',
+  'AAAEAAAAFHN0Y28AAAAAAAAAAQAAA0cAAAAac2dwZAEAAAByb2xsAAAAAgAAAAH//wAAABxzYmdwAAAAAHJvbGwAAAABAAAA',
+  'AwAAAAEAAABidWR0YQAAAFptZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAAC1pbHN0AAAAJal0',
+  'b28AAAAdZGF0YQAAAAEAAAAATGF2ZjYyLjEyLjEwMgAAAAhmcmVlAAAAJW1kYXTeAgBMYXZjNjIuMjguMTAyAAIwQA4BGCAH',
+  'ARggBw==',
+].join(''), 'base64');
+
+function longFile(bytes = MAX_BYTES + 1024, ext = 'wav', mimeType = 'audio/wav') {
   const name = `长会议.${ext}`;
-  const header = createPcmWavHeader(bytes - 44);
-  const file = new File([], name, { lastModified: 123, type: ext === 'webm' ? 'audio/webm' : 'audio/wav' });
+  const free = Buffer.alloc(8);
+  free.writeUInt32BE(bytes - audioMp4.length);
+  free.write('free', 4);
+  const header = ext === 'mp4' ? Buffer.concat([audioMp4, free])
+    : ext === 'webm' ? Buffer.from([0x1a, 0x45, 0xdf, 0xa3]) : createPcmWavHeader(bytes - 44);
+  const file = new File([], name, { lastModified: 123, type: mimeType });
   Object.defineProperty(file, 'size', { value: bytes });
   const wholeFile = vi.spyOn(file, 'arrayBuffer').mockRejectedValue(new Error('Large file materialized'));
   const slices = vi.spyOn(file, 'slice').mockImplementation((start = 0, end = bytes) => {
     const block = Buffer.alloc(end - start);
     if (start < header.length) header.copy(block, 0, start);
-    if (ext === 'webm' && start === 0) Buffer.from([0x1a, 0x45, 0xdf, 0xa3]).copy(block);
     return new Blob([new Uint8Array(block)], { type: file.type });
   });
   return { file, slices, wholeFile, duration: (bytes - 44) / PCM_BYTES_PER_SECOND };
@@ -111,8 +131,8 @@ async function consumeBody(init: RequestInit, map = (part: Uint8Array) => part) 
     const chunk = map(block.value);
     bytes += block.value.byteLength;
     expect(block.value.byteLength).toBeLessThan(400_000);
-    if (headerBytes < 1024) {
-      const header = Buffer.from(chunk.subarray(0, 1024 - headerBytes));
+    if (headerBytes < 2048) {
+      const header = Buffer.from(chunk.subarray(0, 2048 - headerBytes));
       first.push(header);
       headerBytes += header.length;
     }
@@ -122,20 +142,24 @@ async function consumeBody(init: RequestInit, map = (part: Uint8Array) => part) 
   return { bytes, first: Buffer.concat(first), last };
 }
 
-it('自建兼容服务原样流式接收超过 50 MiB 的 WebM，保留归档并沿用凭据绑定', async () => {
+// Integration regression: for a real MP4 audio stream, the desktop MIME lookup previously
+// declared video/mp4 after Library import, which strict ASR gateways can reject.
+it.each([
+  { ext: 'webm', mimeType: 'audio/webm', signature: Buffer.from([0x1a, 0x45, 0xdf, 0xa3]) },
+  { ext: 'mp4', mimeType: 'audio/mp4', signature: audioMp4 },
+])('自建兼容服务流式接收超过 50 MiB 的 $ext，保留原字节和会议语音 MIME', async ({ ext, mimeType, signature }) => {
   const f = await asrFixture();
   try {
-    f.asr.mime = 'audio/webm';
     const service = new MeetingService(f.host);
-    const { file, duration } = longFile(MAX_BYTES + 4, 'webm');
+    const { file, duration } = longFile(51 * 1024 * 1024, ext, mimeType);
     const signal = new AbortController().signal;
     const { meeting } = await service.importLargeFile(file, duration, signal);
     f.streamFetch.mockImplementationOnce(async (_url, init) => {
       const body = await consumeBody(init);
       expect(body.bytes).toBeGreaterThan(file.size);
-      expect(body.first.indexOf(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))).toBeGreaterThan(0);
-      expect(body.first.toString('utf8')).toContain('filename="recording.webm"');
-      expect(body.first.toString('utf8')).toContain('Content-Type: audio/webm');
+      expect(body.first.indexOf(signature)).toBeGreaterThan(0);
+      expect(body.first.toString('utf8')).toContain('filename="recording' + '.' + ext + '"');
+      expect(body.first.toString('utf8')).toContain('Content-Type: ' + mimeType);
       expect(body.last.toString('utf8')).toMatch(/--olume-meeting-[a-f0-9-]+--\r\n$/);
       return Response.json(f.asr.body);
     });
