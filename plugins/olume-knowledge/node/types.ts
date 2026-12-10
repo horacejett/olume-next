@@ -132,3 +132,32 @@ export interface KnowledgeSearchAdapter {
 }
 
 /** 新增能力：第一阶段只允许创建新文档，适配器不得覆盖已有内容。 */
+
+export interface KnowledgeGraphEdge {
+  id: string
+  source: string
+  target: string
+  type: string
+}
+
+export interface KnowledgeSubGraph {
+  nodes: KnowledgeGraphNode[]
+  edges: KnowledgeGraphEdge[]
+  truncated?: boolean
+}
+
+export interface KnowledgeDocumentWriteInput {
+  targetId: string
+  title: string
+  filename: string
+  bytes: Uint8Array<ArrayBuffer>
+  content?: string
+}
+
+export interface KnowledgeDocumentCreateResult {
+  sourceId: string
+  targetId: string
+  documentId?: string
+  title: string
+  status: 'processing' | 'completed'
+}

@@ -19,8 +19,15 @@ const { outputFiles, metafile } = await build({
   metafile: true,
   legalComments: 'inline',
   plugins: [{
-    name: 'bundle-pinned-http-runtime',
+    name: 'bundle-knowledge-runtime',
     setup(buildApi) {
+      // Legacy knowledge ingestion extracted document text with OCR disabled.
+      // Do not bundle a worker that can download OCR language data on demand.
+      buildApi.onResolve({ filter: /^tesseract[.]js$/ }, () => ({ path: 'ocr-disabled', namespace: 'knowledge' }));
+      buildApi.onLoad({ filter: /^ocr-disabled$/, namespace: 'knowledge' }, () => ({
+        contents: 'export async function createWorker() { throw new Error("OCR is not enabled for knowledge imports"); }',
+        loader: 'js',
+      }));
       buildApi.onLoad({ filter: /\/undici-runtime\.ts$/ }, async ({ path }) => {
         const runtime = join(root, 'packages/browser-control-runtime/src/_generated/leaf/src/infra/net/undici-runtime.ts');
         if (path !== runtime) return;
@@ -39,7 +46,7 @@ const { outputFiles, metafile } = await build({
 
 const archive = new JSZip();
 archive.file('node/worker.cjs', outputFiles[0].contents);
-for (const file of ['ghost.json', 'connection-state.js', 'locale.js', 'main.js', 'main-view.html', 'settings.html', 'settings.js', 'view.js', 'view.css', 'LICENSE', 'NOTICE']) {
+for (const file of ['ghost.json', 'connection-state.js', 'locale.js', 'main.js', 'main-view.html', 'settings.html', 'settings.js', 'view.js', 'source-view.js', 'graph-view.js', 'view.css', 'LICENSE', 'NOTICE']) {
   archive.file(file, await readFile(join(dir, file)));
 }
 for (const folder of ['locales', 'licenses']) {
@@ -50,6 +57,7 @@ for (const folder of ['locales', 'licenses']) {
 // Ship license and NOTICE text for each third-party package in the Worker bundle.
 const dependencies = new Map();
 for (const input of Object.keys(metafile.inputs)) {
+  if (input === 'knowledge:ocr-disabled') continue;
   const path = await realpath(join(root, input));
   const match = /^(.*\/node_modules\/(?:@[^/]+\/)?[^/]+)\//u.exec(path);
   if (!match) continue;
@@ -61,6 +69,7 @@ for (const input of Object.keys(metafile.inputs)) {
 const notices = [];
 for (const [packageDir, label] of dependencies) {
   const filenames = (await readdir(packageDir)).filter(file => /^(licen[sc]e|notice|copying)([.]|$)/iu.test(file));
+  if (!filenames.length && label === 'saxes@5.0.1 (ISC)') continue; // Versioned upstream LICENSE is bundled from licenses/.
   if (!filenames.length) throw new Error(`Missing license file for ${label}`);
   for (const file of filenames) notices.push(`${label} — ${file}\n${await readFile(join(packageDir, file), 'utf8')}`);
 }

@@ -1,11 +1,14 @@
 // REST V1 read adapter adapted from OLume ac41af3ca, bisheng-rest.ts.
 
 import { createHash, randomBytes } from 'node:crypto'
+import { extname } from 'node:path'
 import type {
   KnowledgeAttr,
   KnowledgeChunk,
   KnowledgeChunkPage,
   KnowledgeDocDetail,
+  KnowledgeDocumentCreateResult,
+  KnowledgeDocumentWriteInput,
   KnowledgeNode,
   KnowledgeSearchAdapter,
   KnowledgeSearchResult,
@@ -74,6 +77,13 @@ interface BishengFileChunk {
     bbox?: string
     page?: number
   }
+}
+
+interface BishengUploadData {
+  file_path?: string
+  file_name?: string
+  repeat?: boolean
+  repeat_file_name?: string
 }
 
 interface BishengChunkListData {
@@ -465,6 +475,57 @@ export class BishengRestAdapter implements KnowledgeTreeAdapter, KnowledgeSearch
     return [...results.values()].slice(0, cap)
   }
 
+  // ----- 新增文档（只新增，不覆盖） -----
+
+  async createDocument(
+    source: KnowledgeSource,
+    input: KnowledgeDocumentWriteInput,
+  ): Promise<KnowledgeDocumentCreateResult> {
+    const knowledgeId = Number.parseInt(input.targetId, 10)
+    if (!Number.isSafeInteger(knowledgeId) || knowledgeId <= 0) {
+      throw new Error('请选择有效的 RAG 知识库')
+    }
+    const title = input.title.trim()
+    if (!title) throw new Error('请输入文档标题')
+
+    const extension = extname(input.filename)
+    const uploadName = extension && !title.toLowerCase().endsWith(extension.toLowerCase())
+      ? `${title}${extension}`
+      : title
+    const form = new FormData()
+    form.append('file', new Blob([input.bytes]), uploadName)
+
+    const uploaded = await this.authenticatedRequest<BishengUploadData>(
+      source,
+      `${this.baseUrl(source)}/api/v1/knowledge/upload/${encodeURIComponent(String(knowledgeId))}`,
+      { method: 'POST', body: form },
+    )
+    if (uploaded.repeat) {
+      throw new Error(`知识库中已存在相同文档「${uploaded.repeat_file_name || uploadName}」，本阶段不会覆盖已有内容`)
+    }
+    if (!uploaded.file_path) throw new Error('RAG 上传成功，但响应中未返回文件路径')
+
+    await this.authenticatedRequest<Record<string, unknown>>(
+      source,
+      `${this.baseUrl(source)}/api/v1/knowledge/process`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          knowledge_id: knowledgeId,
+          file_list: [{ file_path: uploaded.file_path }],
+        }),
+      },
+    )
+
+    return {
+      sourceId: source.id,
+      targetId: input.targetId,
+      title,
+      status: 'processing',
+    }
+  }
+
   // ----- 连通性测试 -----
 
   async testConnection(source: KnowledgeSource): Promise<KnowledgeTestResult> {
@@ -597,7 +658,7 @@ export class BishengRestAdapter implements KnowledgeTreeAdapter, KnowledgeSearch
     }
 
     if (res.status === 401) {
-      if (retried) throw new Error('认证失败（401）：登录态已失效，重新登录后仍被拒绝')
+      if (retried || (init.method && init.method !== 'GET')) throw new Error('认证失败（401）：登录态已失效，重新登录后仍被拒绝')
       this.tokenCache.delete(source.id)
       return this.authenticatedRequest<T>(source, url, init, true)
     }

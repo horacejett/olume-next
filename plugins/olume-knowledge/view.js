@@ -1,30 +1,26 @@
-import { changeConnection, readConnectionState, readyGeneration } from './connection-state.js';
+import { configuredConnection, readConnectionState, SOURCES } from './connection-state.js';
+import { drawGraph } from './graph-view.js';
 import { loadWords } from './locale.js';
+import { renderSourceManager } from './source-view.js';
 
 const channel = new BroadcastChannel('olume-knowledge-v1');
 const $ = id => document.getElementById(id);
-const providerNames = { bisheng: 'BISHENG', gbrain: 'GBrain' };
-const text = await loadWords();
-const sourcePicker = $('source');
+const words = await loadWords();
+const providerNames = { bisheng: words.bisheng, gbrain: 'GBrain' };
+const sources = $('source');
 const results = $('results');
-let sequence = 0;
+let currentGraph;
+let documentState;
+let revision = 0;
 let folders = [];
+let available = [];
+let remainingResults = [];
+const CHUNK_BYTES = 128 * 1024;
 
-for (const element of document.querySelectorAll('[data-copy]')) {
-  element.textContent = text[element.dataset.copy];
-}
-$('sources').ariaLabel = text.sources;
-sourcePicker.ariaLabel = text.source;
-$('query').ariaLabel = text.query;
-$('query').placeholder = text.query;
-providerNames.bisheng = text.bisheng;
-sourcePicker.options[0].textContent = text.bisheng;
-
-function element(tag, content) {
-  const el = document.createElement(tag);
-  if (content) el.textContent = content;
-  return el;
-}
+for (const element of document.querySelectorAll('[data-copy]')) element.textContent = words[element.dataset.copy];
+$('query').ariaLabel = words.query;
+$('query').placeholder = words.query;
+$('breadcrumbs').ariaLabel = words.browse;
 
 async function request(source, operation, params) {
   try {
@@ -35,7 +31,7 @@ async function request(source, operation, params) {
   } catch {
     return { ok: false, error: 'operationFailed' };
   }
-  return new Promise(resolve => {
+  return await new Promise(resolve => {
     const id = crypto.randomUUID();
     const send = () => channel.postMessage({ type: 'request', id, source, operation, params });
     const finish = value => {
@@ -50,188 +46,261 @@ async function request(source, operation, params) {
       if (data.type === 'result') finish(data.result);
     };
     const retry = setInterval(send, 500);
-    const timeout = setTimeout(() => finish({ ok: false, error: 'operationFailed' }), 28_000);
+    const budget = operation === 'createBegin' ? 94_000 : operation === 'createFinish' ? 110_000 : 28_000;
+    const timeout = setTimeout(() => finish({ ok: false, error: 'operationFailed' }), budget);
     channel.addEventListener('message', receive);
     send();
   });
 }
 
-function field(name, label, type, max) {
-  const wrapper = element('label', label);
-  const control = element('input');
-  control.name = name;
-  control.type = type;
-  control.required = true;
-  control.maxLength = max;
-  control.autocomplete = 'off';
-  wrapper.append(control);
-  return { wrapper, control };
-}
-
-function button(title, fn) {
-  const b = element('button', title);
+const selected = () => available.find(config => config.source === sources.value);
+const labelFor = config => config?.name || providerNames[config?.kind] || '';
+const text = (id, value) => { $(id).textContent = value ?? ''; };
+const show = (id, visible) => { $(id).hidden = !visible; };
+const action = (label, handler) => {
+  const b = document.createElement('button');
   b.type = 'button';
-  if (fn) b.addEventListener('click', fn);
+  b.textContent = label;
+  b.addEventListener('click', handler);
   return b;
+};
+
+function clearDocument() {
+  documentState = undefined;
+  show('document', false);
+  show('welcome', !currentGraph);
 }
 
-async function secretStates() {
-  const response = await fetch('/secrets');
-  if (!response.ok) throw new Error('secretsUnavailable');
-  return await response.json();
-}
-
-function sourceCard(source) {
-  const card = element('section');
-  card.className = 'source';
-  const status = element('p');
-  status.role = 'status';
-  const states = element('p');
-  const form = element('form');
-  const address = field('url', text.address, 'url', 1024);
-  const user = source === 'bisheng' ? field('username', text.username, 'text', 200) : null;
-  const credential = field('credential', source === 'bisheng' ? text.password : text.token, 'password', 2048);
-  const actions = element('div');
-  actions.className = 'actions';
-  const save = button(text.save);
-  save.type = 'submit';
-  const check = button(text.check, () => run(async () => {
-    const checked = await request(source, 'probe');
-    status.textContent = checked.ok ? text.reachable : text[checked.error];
-  }));
-  const remove = button(text.remove, () => run(async () => {
-    await mutate(false, crypto.randomUUID(), { method: 'DELETE' });
-    status.textContent = text.removed;
-    if (sourcePicker.value === source) resetResults();
-  }));
-  actions.append(save, check, remove);
-  form.append(address.wrapper);
-  if (user) form.append(user.wrapper);
-  form.append(credential.wrapper, actions);
-  card.append(element('h3', providerNames[source]), states, form, status);
-  $('sources').append(card);
-
-  const update = async () => {
-    const saved = (await secretStates()).some(item => item.key === `${source}_connection` && item.saved);
-    const configured = saved && readyGeneration(await readConnectionState(fetch), source);
-    states.textContent = configured ? text.saved : text.notConfigured;
-    check.disabled = !configured;
-    remove.disabled = !saved;
-  };
-
-  async function run(action) {
-    if (form.ariaBusy === 'true') return;
-    form.ariaBusy = 'true';
-    for (const control of form.elements) control.disabled = true;
-    status.textContent = text.working;
-    try {
-      await action();
-    } catch {
-      status.textContent = text.operationFailed;
-    } finally {
-      for (const control of form.elements) control.disabled = false;
-      await update().catch(() => { check.disabled = remove.disabled = true; });
-      form.ariaBusy = 'false';
-    }
-  }
-
-  async function mutate(enabled, generation, request) {
-    await changeConnection({
-      fetcher: fetch, locks: navigator.locks, source, generation, enabled,
-      commit: async () => {
-        const response = await fetch(`/secrets/${source}_connection`, request);
-        if (!response.ok) throw new Error('credentialUnavailable');
-      },
-    });
-  }
-
-  form.addEventListener('submit', event => {
-    event.preventDefault();
-    let endpoint;
-    try {
-      endpoint = new URL(address.control.value);
-      if (endpoint.protocol !== 'https:' || endpoint.port || endpoint.username || endpoint.password ||
-          endpoint.search || endpoint.hash || !endpoint.hostname.includes('.')) throw new Error('invalidAddress');
-    } catch {
-      status.textContent = text.invalidAddress;
-      return;
-    }
-    const generation = crypto.randomUUID();
-    const value = JSON.stringify({
-      version: 1, url: endpoint.href, username: user?.control.value.trim(),
-      credential: credential.control.value.trim(), revision: generation,
-    });
-    credential.control.value = '';
-    void run(async () => {
-      await mutate(true, generation, { method: 'PUT', body: JSON.stringify({ value }) });
-      if (sourcePicker.value === source) resetResults();
-      const checked = await request(source, 'probe');
-      status.textContent = checked.ok ? text.reachable : text[checked.error];
-    });
-  });
-  void update().catch(() => { states.textContent = text.operationFailed; });
-}
-
-function resetResults() {
-  sequence++;
+function clearResults() {
+  revision++;
   folders = [];
+  remainingResults = [];
+  currentGraph = undefined;
   results.replaceChildren();
-  $('document').hidden = true;
-  $('back').hidden = true;
-  $('status').textContent = '';
+  clearDocument();
+  show('graph-view', false);
+  show('more-results', false);
+  updateLocation();
 }
 
-async function browse(parentId) {
-  const result = await operation(parentId ? 'browse' : 'bases', { parentId });
-  if (result) showResults(result);
+function updateLocation() {
+  const crumbs = $('breadcrumbs');
+  crumbs.replaceChildren();
+  show('breadcrumbs', folders.length > 0);
+  if (folders.length) crumbs.append(action(words.root, () => { folders = []; void browse(); }));
+  folders.forEach((entry, index) => crumbs.append(action(entry.title, () => { folders.length = index + 1; void browse(); })));
+  show('upload', folders.length > 0 && !currentGraph);
+  text('upload-target', folders.at(-1)?.title);
+  $('upload').open = false;
 }
 
-async function operation(name, params) {
-  const id = ++sequence;
-  $('document').hidden = true;
-  $('status').textContent = text.working;
-  const outcome = await request(sourcePicker.value, name, params);
-  if (id !== sequence) return;
-  $('status').textContent = outcome.ok ? '' : text[outcome.error] || text.operationFailed;
-  return outcome.ok ? outcome.value : undefined;
+async function visibleRequest(name, params = {}) {
+  const operation = ++revision;
+  text('status', words.working);
+  const result = await request(sources.value, name, params);
+  if (operation !== revision) return undefined;
+  text('status', result.ok ? '' : words[result.error] || words.operationFailed);
+  return result.ok ? result.value : undefined;
 }
 
-function showResults(found) {
+function showNodes(nodes) {
   results.replaceChildren();
-  if (!found.length) $('status').textContent = text.empty;
-  for (const item of found) {
-    const row = element('li');
-    row.append(button(item.title, async () => {
+  remainingResults = [...nodes];
+  appendNodes();
+  if (!nodes.length) text('status', words.empty);
+}
+
+function appendNodes() {
+  for (const item of remainingResults.splice(0, 100)) {
+    const row = document.createElement('li');
+    row.append(action(item.title, () => {
       if (item.kind === 'folder' || item.kind === 'base') {
-        folders.push(item.id);
-        $('back').hidden = false;
-        await browse(item.id);
-        return;
-      }
-      const doc = await operation('read', { nodeId: item.nodeId ?? item.id });
-      if (!doc) return;
-      $('document-title').textContent = doc.title;
-      $('citation').textContent = doc.citation;
-      $('content').textContent = doc.content;
-      $('partial').hidden = !doc.partial;
-      $('document').hidden = false;
-      $('document').scrollIntoView({ block: 'nearest' });
+        folders.push({ id: item.id, title: item.title });
+        void browse();
+      } else void openDocument(item.nodeId || item.id);
     }));
+    if (item.status || item.excerpt) {
+      const caption = document.createElement('small');
+      caption.textContent = item.status || item.excerpt;
+      row.append(caption);
+    }
     results.append(row);
   }
+  show('more-results', remainingResults.length > 0);
 }
 
-for (const source of Object.keys(providerNames)) sourceCard(source);
-sourcePicker.addEventListener('change', resetResults);
-$('browse').addEventListener('click', () => { resetResults(); void browse(); });
-$('back').addEventListener('click', () => {
-  folders.pop();
-  $('back').hidden = !folders.length;
-  void browse(folders.at(-1));
+async function browse() {
+  if (!selected()) return;
+  currentGraph = undefined;
+  clearDocument();
+  show('graph-view', false);
+  const parentId = folders.at(-1)?.id;
+  updateLocation();
+  const list = await visibleRequest(parentId ? 'browse' : 'bases', { parentId });
+  if (list) showNodes(list);
+}
+
+async function openDocument(nodeId) {
+  const doc = await visibleRequest('read', { nodeId });
+  if (!doc) return;
+  documentState = doc;
+  show('welcome', false);
+  show('document', true);
+  text('document-title', doc.title);
+  text('citation', doc.citation);
+  text('content', doc.content);
+  show('partial', doc.partial);
+  show('more', Boolean(doc.nextCursor));
+  const attrs = $('attributes');
+  attrs.replaceChildren();
+  for (const attr of [...doc.attrs, ...(doc.path ? [{ label: words.path, value: doc.path }] : [])]) {
+    const key = document.createElement('dt');
+    const value = document.createElement('dd');
+    key.textContent = attr.label;
+    value.textContent = attr.value;
+    attrs.append(key, value);
+  }
+}
+
+async function showGraph(nodeId) {
+  const graph = await visibleRequest(nodeId ? 'expand' : 'graph', { nodeId });
+  if (!graph) return;
+  currentGraph = graph;
+  show('graph-view', true);
+  show('welcome', false);
+  show('upload', false);
+  show('graph-truncated', graph.truncated);
+  const graphNodes = $('graph-nodes');
+  graphNodes.replaceChildren();
+  const points = drawGraph($('graph-canvas'), graph);
+  for (const node of graph.nodes) {
+    const row = document.createElement('li');
+    row.append(action(node.label, () => void openDocument(node.id)),
+      action(words.expand, () => void showGraph(node.id)));
+    graphNodes.append(row);
+  }
+  $('graph-canvas').onclick = event => {
+    const point = points.find(p => Math.hypot(event.offsetX - p.x, event.offsetY - p.y) < 11);
+    if (point) void openDocument(point.node.id);
+  };
+}
+
+async function refresh(textAfter) {
+  const state = await readConnectionState(fetch);
+  const current = sources.value;
+  available = SOURCES.map(source => configuredConnection(state, source)).filter(config => config?.state === 'ready');
+  sources.replaceChildren(...available.map(config => new Option(labelFor(config), config.source)));
+  if (available.some(config => config.source === current)) sources.value = current;
+  $('query').disabled = $('browse').disabled = !selected();
+  show('graph', selected()?.kind === 'gbrain');
+  clearResults();
+  if (selected()) await browse();
+  else {
+    show('sources', true);
+    $('manage-sources').setAttribute('aria-expanded', 'true');
+    text('status', words.notConfigured);
+  }
+  if (textAfter) text('status', textAfter);
+}
+
+async function renderSources() {
+  await renderSourceManager({ container: $('sources'), words, providerNames, operation: request,
+    onChanged: async status => { await refresh(status); await renderSources(); },
+  });
+}
+
+function formError(id, message) { text(id, words[message] || words.operationFailed); }
+$('manage-sources').addEventListener('click', async () => {
+  const opened = $('sources').hidden;
+  show('sources', opened);
+  $('manage-sources').setAttribute('aria-expanded', String(opened));
+  if (opened) await renderSources().catch(() => formError('status', 'operationFailed'));
 });
+sources.addEventListener('change', () => {
+  clearResults();
+  show('graph', selected()?.kind === 'gbrain');
+  void browse();
+});
+$('browse').addEventListener('click', () => { clearResults(); void browse(); });
+$('graph').addEventListener('click', () => void showGraph());
+$('more-results').addEventListener('click', appendNodes);
 $('search-form').addEventListener('submit', async event => {
   event.preventDefault();
-  resetResults();
-  const found = await operation('search', { query: $('query').value });
-  if (found) showResults(found);
+  clearResults();
+  const list = await visibleRequest('search', { query: $('query').value });
+  if (list) showNodes(list);
 });
+$('more').addEventListener('click', async () => {
+  const active = documentState;
+  const source = sources.value;
+  const page = await request(source, 'chunks', { nodeId: active?.nodeId, cursor: active?.nextCursor });
+  if (!active || active !== documentState || sources.value !== source) return;
+  if (!page.ok) return formError('status', page.error);
+  $('content').textContent += `\n\n${page.value.content}`;
+  active.nextCursor = page.value.nextCursor;
+  show('more', Boolean(active.nextCursor));
+});
+$('reference').addEventListener('click', async () => {
+  if (!documentState) return;
+  const { citation, nodeId } = documentState;
+  const identity = { source: sources.value, nodeId, referenceGeneration: selected()?.generation };
+  const reference = `${citation} ${JSON.stringify(identity)}`;
+  try {
+    await navigator.clipboard.writeText(reference);
+    text('status', words.referenceCopied);
+  } catch {
+    text('citation', reference);
+    document.getSelection()?.selectAllChildren($('citation'));
+  }
+});
+$('upload-file').addEventListener('change', () => {
+  const file = $('upload-file').files?.[0];
+  if (file && !$('upload-title').value) $('upload-title').value = file.name.replace(/\.[^.]+$/u, '').slice(0, 200);
+});
+$('upload-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (form.ariaBusy === 'true') return;
+  const source = sources.value;
+  const target = folders.at(-1);
+  const file = $('upload-file').files?.[0];
+  const title = $('upload-title').value.trim();
+  if (!target || !file || !title) return;
+  form.ariaBusy = 'true';
+  const submit = form.querySelector('button[type=submit]');
+  submit.disabled = true;
+  text('upload-status', words.working);
+  let uploadId;
+  try {
+    const started = await request(source, 'createBegin', { targetId: target.id, title, filename: file.name,
+      size: file.size, confirmation: words.confirmUpload.replace('{name}', title.slice(0, 100)).replace('{target}', target.title.slice(0, 75)) });
+    if (!started.ok) return formError('upload-status', started.error);
+    uploadId = started.value.uploadId;
+    for (let offset = 0; offset < file.size; offset += CHUNK_BYTES) {
+      const bytes = new Uint8Array(await file.slice(offset, offset + CHUNK_BYTES).arrayBuffer());
+      let chunk = '';
+      for (let at = 0; at < bytes.length; at += 8192) chunk += String.fromCharCode(...bytes.subarray(at, at + 8192));
+      const appended = await request(source, 'createChunk', { uploadId, offset, chunk: btoa(chunk) });
+      if (!appended.ok) return formError('upload-status', appended.error);
+      text('upload-status', `${words.working} ${Math.round(appended.value.received * 100 / file.size)}%`);
+    }
+    const saved = await request(source, 'createFinish', { uploadId });
+    if (!saved.ok) return formError('upload-status', saved.error);
+    uploadId = undefined;
+    text('upload-status', saved.value.status === 'processing' ? words.indexing : words.documentAdded);
+    form.reset();
+    if (source === sources.value && folders.at(-1)?.id === target.id) {
+      $('upload').open = true;
+      const current = await visibleRequest('browse', { parentId: target.id });
+      if (current) showNodes(current);
+    }
+  } catch {
+    formError('upload-status', 'operationFailed');
+  } finally {
+    if (uploadId) void request(source, 'createCancel', { uploadId });
+    submit.disabled = false;
+    form.ariaBusy = 'false';
+  }
+});
+await refresh().catch(() => formError('status', 'operationFailed'));
+if (!$('sources').hidden) await renderSources().catch(() => formError('status', 'operationFailed'));

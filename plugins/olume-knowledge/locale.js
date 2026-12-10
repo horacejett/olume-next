@@ -1,4 +1,15 @@
 const en = {
+  local: 'Local network (confirm address)', enable: 'Enable', disable: 'Disable', disabled: 'Disabled', manage: 'Manage sources', provider: 'Provider', sourceName: 'Source name',
+  additionalOne: 'Additional source 1', additionalTwo: 'Additional source 2',
+  selectDocument: 'Choose a document to view it here.',
+  root: 'Root', path: 'Path', graph: 'Knowledge graph', graphTruncated: 'Showing part of the graph.',
+  expand: 'Expand', more: 'Load more', reference: 'Copy task reference', referenceCopied: 'Reference copied',
+  upload: 'Add document', target: 'Destination', documentName: 'Document title', file: 'File', add: 'Add',
+  confirmUpload: 'Add “{name}” to “{target}”?', indexing: 'Uploaded. Indexing is in progress.',
+  documentAdded: 'Document added', cancelled: 'Cancelled',
+  uploadBusy: 'A document is being uploaded. Try again after it finishes.',
+  formatUnsupported: 'Choose a supported document format for GBrain.',
+
   title: 'Knowledge Bases', sources: 'Knowledge Sources', source: 'Knowledge Source', search: 'Search',
   browse: 'Browse', back: 'Back', partial: 'This is an excerpt from the document.',
   address: 'Service URL', username: 'Username', password: 'Password', token: 'Access Token',
@@ -15,6 +26,16 @@ const en = {
 const translations = {
   en,
   'zh-CN': {
+    local: '局域网连接（确认地址）', enable: '启用', disable: '停用', disabled: '已停用', manage: '管理知识源', provider: '服务商', sourceName: '来源名称',
+    additionalOne: '自定义来源一', additionalTwo: '自定义来源二',
+    selectDocument: '选择一份文档以查看详情。', root: '根目录', path: '路径',
+    graph: '知识图谱', graphTruncated: '当前显示部分图谱。', expand: '展开关系',
+    more: '加载更多', reference: '复制任务引用', referenceCopied: '已复制引用',
+    upload: '新增文档', target: '目标位置', documentName: '文档标题', file: '文件', add: '新增',
+    confirmUpload: '将「{name}」新增到「{target}」？', indexing: '已上传，正在建立索引。',
+    documentAdded: '已新增文档', cancelled: '已取消', uploadBusy: '正在上传文档，完成后可继续。',
+    formatUnsupported: '请选择 GBrain 支持的文档格式。',
+
     title: '知识库', sources: '知识来源', source: '知识来源', search: '搜索', browse: '浏览目录', back: '返回',
     partial: '当前显示文档节选。', address: '服务地址', username: '用户名', password: '密码', token: '访问令牌',
     save: '保存连接', check: '检查连接', remove: '断开连接', working: '正在处理…',
@@ -24,6 +45,16 @@ const translations = {
     empty: '没有找到结果，请换个关键词或目录。', query: '搜索文档', desktopSettings: '请在桌面端的「知识库」中管理连接。', bisheng: '毕昇',
   },
   'zh-TW': {
+    local: '區域網路連線（確認地址）', enable: '啟用', disable: '停用', disabled: '已停用', manage: '管理知識來源', provider: '服務商', sourceName: '來源名稱',
+    additionalOne: '自訂來源一', additionalTwo: '自訂來源二',
+    selectDocument: '選取一份文件以查看詳情。', root: '根目錄', path: '路徑',
+    graph: '知識圖譜', graphTruncated: '目前顯示部分圖譜。', expand: '展開關係',
+    more: '載入更多', reference: '複製任務引用', referenceCopied: '已複製引用',
+    upload: '新增文件', target: '目標位置', documentName: '文件標題', file: '檔案', add: '新增',
+    confirmUpload: '將「{name}」新增到「{target}」？', indexing: '已上傳，正在建立索引。',
+    documentAdded: '已新增文件', cancelled: '已取消', uploadBusy: '正在上傳文件，完成後可繼續。',
+    formatUnsupported: '請選擇 GBrain 支援的文件格式。',
+
     title: '知識庫', sources: '知識來源', source: '知識來源', search: '搜尋', browse: '瀏覽目錄', back: '返回',
     partial: '目前顯示文件節錄。', address: '服務網址', username: '使用者名稱', password: '密碼', token: '存取權杖',
     save: '儲存連線', check: '檢查連線', remove: '中斷連線', working: '正在處理…',
@@ -64,5 +95,5 @@ export async function loadWords() {
   }
   document.documentElement.lang = Object.hasOwn(translations, locale) ? locale : 'en';
   document.title = translations[document.documentElement.lang].title;
-  return translations[document.documentElement.lang];
+  return { ...en, ...translations[document.documentElement.lang] };
 }

@@ -9,28 +9,56 @@
 </head>
 <body>
   <main>
-    <h1 data-copy="title"></h1>
-    <div id="sources" aria-label="Knowledge sources"></div>
-    <section aria-labelledby="search-heading">
-      <h2 id="search-heading" data-copy="search"></h2>
-      <form id="search-form" class="search-form">
-        <select name="source" id="source" aria-label="Knowledge source">
-          <option value="bisheng">BISHENG</option>
-          <option value="gbrain">GBrain</option>
-        </select>
-        <input name="query" id="query" type="search" maxlength="200" required>
-        <button type="submit" data-copy="search"></button>
-        <button type="button" id="browse" data-copy="browse"></button>
-      </form>
-      <p id="status" role="status" aria-live="polite"></p>
-      <button type="button" id="back" hidden data-copy="back"></button>
-      <ul id="results"></ul>
-      <article id="document" hidden>
-        <h3 id="document-title"></h3>
-        <p id="citation"></p>
-        <p id="partial" hidden data-copy="partial"></p>
-        <pre id="content"></pre>
-      </article>
+    <header>
+      <h1 data-copy="title"></h1>
+      <button type="button" id="manage-sources" aria-expanded="false" aria-controls="sources" data-copy="manage"></button>
+    </header>
+    <section id="sources" aria-label="Knowledge sources" hidden></section>
+    <section class="workspace" aria-labelledby="workspace-title">
+      <aside class="navigation">
+        <h2 id="workspace-title" data-copy="sources"></h2>
+        <label><span data-copy="source"></span><select id="source"></select></label>
+        <form id="search-form" class="search-form">
+          <input name="query" id="query" type="search" maxlength="200" required>
+          <button type="submit" data-copy="search"></button>
+        </form>
+        <div class="actions">
+          <button type="button" id="browse" data-copy="browse"></button>
+          <button type="button" id="graph" hidden data-copy="graph"></button>
+        </div>
+        <nav id="breadcrumbs" hidden></nav>
+        <p id="status" role="status" aria-live="polite"></p>
+        <ul id="results"></ul>
+        <button type="button" id="more-results" hidden data-copy="more"></button>
+      </aside>
+      <div class="content">
+        <p id="welcome" data-copy="selectDocument"></p>
+        <article id="document" hidden>
+          <h2 id="document-title"></h2>
+          <p id="citation"></p>
+          <button type="button" id="reference" data-copy="reference"></button>
+          <p id="partial" hidden data-copy="partial"></p>
+          <dl id="attributes"></dl>
+          <pre id="content"></pre>
+          <button type="button" id="more" hidden data-copy="more"></button>
+        </article>
+        <section id="graph-view" hidden aria-labelledby="graph-title">
+          <h2 id="graph-title" data-copy="graph"></h2>
+          <p id="graph-truncated" hidden data-copy="graphTruncated"></p>
+          <canvas id="graph-canvas" aria-hidden="true"></canvas>
+          <ul id="graph-nodes"></ul>
+        </section>
+        <details id="upload" hidden>
+          <summary data-copy="upload"></summary>
+          <form id="upload-form">
+            <label><span data-copy="target"></span><span id="upload-target"></span></label>
+            <label><span data-copy="documentName"></span><input id="upload-title" maxlength="200" required></label>
+            <label><span data-copy="file"></span><input id="upload-file" type="file" required></label>
+            <button type="submit" data-copy="add"></button>
+            <p id="upload-status" role="status"></p>
+          </form>
+        </details>
+      </div>
     </section>
   </main>
 </body>

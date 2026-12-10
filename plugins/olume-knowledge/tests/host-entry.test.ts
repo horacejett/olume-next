@@ -110,3 +110,24 @@ test('A failed vault update leaves the connection unavailable until it can be sa
   equal(fixture.messages[0].ok, false);
   equal(fixture.state().connections.gbrain.state, 'changing');
 });
+
+test('Disable and re-enable preserve a credential but never return an earlier response', async () => {
+  const started = Promise.withResolvers<void>();
+  const respond = Promise.withResolvers<void>();
+  const fixture = await setup(async () => {
+    started.resolve();
+    await respond.promise;
+    return toolResult;
+  });
+  const running = fixture.invoke();
+  await started.promise;
+  const { setConnectionEnabled } = await stateModule;
+  for (const [enabled, epoch] of [[false, 'disabled'], [true, 'reenabled']] as const) {
+    await setConnectionEnabled({ fetcher: fixture.fetcher, locks: fixture.locks, source: 'gbrain', generation: before, enabled, epoch });
+  }
+  equal(fixture.state().connections.gbrain.generation, before);
+  respond.resolve();
+  await running;
+  equal(fixture.messages[0].ok, false);
+  ok(!JSON.stringify(fixture.messages).includes(reference.content));
+});

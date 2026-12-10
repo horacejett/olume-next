@@ -1,9 +1,12 @@
 import { createInterface } from 'node:readline';
-import { execute } from './operations.js';
+import { execute, MAX_UPLOAD_CHUNK } from './operations.js';
 
 const input = createInterface({ input: process.stdin });
+const regularRequestLimit = 16 * 1024;
+const uploadRequestLimit = Math.ceil(MAX_UPLOAD_CHUNK / 3) * 4 + regularRequestLimit;
 let pending = 0;
 input.on('line', async (line) => {
+  if (Buffer.byteLength(line, 'utf8') > uploadRequestLimit) return;
   let request;
   try {
     request = JSON.parse(line);
@@ -13,7 +16,8 @@ input.on('line', async (line) => {
   if (request?.jsonrpc !== '2.0' || typeof request.id !== 'number' && typeof request.id !== 'string') return;
   const { id } = request;
   const reply = (result: unknown) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`);
-  if (line.length > 16_384 || pending >= 4) {
+  const isUploadChunk = typeof request.method === 'string' && request.method.endsWith('/createChunk');
+  if ((!isUploadChunk && Buffer.byteLength(line, 'utf8') > regularRequestLimit) || pending >= 4) {
     reply({ ok: false, error: 'invalidRequest' });
     return;
   }
