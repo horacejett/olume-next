@@ -10,7 +10,7 @@
 | 同上 | `managed`、`runtimeDir`、`nodePath`、`runtimeTag`、`runtimePort` | 旧环境实现参数。新版使用随包运行时、账户私有目录与新版固定 OAuth 回调。 |
 | 同上 | `command`、`args`、`mcpPath`、`healthPath` | 旧版手动启动与 MCP 健康接口。新版目录与动作经受管插件 Node 调用。旧命令与地址不能当成新授权。 |
 | 同上 | `activeDataSourceId` | 声明和 preload setter 存在，当前老版源码找不到界面调用。实际任务选择见下。 |
-| `agent-sessions.json` | `sessions[].dataSourceId` | 旧任务显式选择。已识别的记录在迁移回执仅保留待确认标记及本机摘要。旧 ID 的外观不能证明新账户和旧账户是本人同一连接。 |
+| `agent-sessions.json` | `sessions[].dataSourceId` | 旧任务显式选择。已识别的记录在迁移回执仅保留待确认标记及本机摘要。接续任务时可从当前已授权来源手动选择，也可稍后选择。旧 ID 的外观不能证明新账户和旧账户是本人同一连接。 |
 | `automations.json` | `runtime.dataSourceId` | 旧计划选择。登录账户与计划授权实行重新确认，旧计划仍由迁移现有的暂停草稿流程处理。 |
 | `open-connector/data/connect.sqlite` | `connections.service`、`connection_name` | 静态名称可用于人工判断，旧数据库没有独立可直接映射的新账户身份字段。 |
 | 同上 | `connections.value`、OAuth 配置及状态 | 包含旧连接及凭据数据，由旧运行时的 `runtime-key.enc` 和应用身份保护。需要在新版连接页重新授权。 |
@@ -18,6 +18,10 @@
 | 浏览器资料 | 站点登录、授权会话 | 通过新版正常浏览器会话重登需用的服务。旧会话与验证信息由原应用隔离。 |
 
 旧版 `DataSourceSelector` 以 `/v1/accounts` 返回的 ID 渲染，任务以 `X-Data-Source` 传给 sidecar。在检查的 OpenConnector v1.0.3 服务及 MCP 文件中，查无该路由或该头的接收代码。因此历史任务选择的源码结构清楚，但不能拿旧存储 ID 证明实际平台账号或把它直接映射成新授权。新版任务经宿主按当前安装身份与当前连接状态校验，动作执行使用 OpenConnector 的 `x-oo-connector-app-id`。
+
+已有旧版归档可在重新选定同一源快照时补齐待确认标记。新接续任务会在写入会话前记录待确认状态，已撤销或过期的选择仍保持待确认。连接器工具在待确认时会拒绝执行，其他任务能力按当前客户端配置继续。之前已经创建的接续任务仍按现有状态恢复，用户可在任务输入框修改数据源。
+
+合成验收使用原 Agent 归档、真实临时 SQLite 与 React 页面，检查匹配成功、找不到相应账号、授权失效、提交回执丢失、反复打开已有任务和旧来源文件零写入。
 
 ## 旧完整控制台
 

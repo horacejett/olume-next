@@ -324,7 +324,7 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-function writeAgent(): string {
+function writeAgent(dataSourceId?: string): string {
   fs.mkdirSync(path.join(source, 'agent-sessions'), { recursive: true });
   fs.writeFileSync(
     path.join(source, 'agent-sessions.json'),
@@ -340,6 +340,7 @@ function writeAgent(): string {
           sdkSessionId: 'old-sdk',
           workingDirectory: '/never-read',
           permissionMode: 'allow-all',
+          dataSourceId,
         },
       ],
     }),
@@ -377,6 +378,41 @@ describe('旧 Agent 归档事务与持久化恢复', () => {
     expect(marker.content).toContain('合成问题');
     expect(marker.content).not.toMatch(/历史思考|历史失败|never-read|old-sdk|legacy:Read|OLume Agent archive|cancelled/);
   });
+  it.each(['selected', 'pending', 'revoked'] as const)(
+    '旧连接 %s 时先预置待确认，再创建接续任务',
+    async (mode) => {
+      writeAgent('opaque-old-source');
+      const sources = [{ id: 'authorized-1', label: '当前授权账号' }];
+      const prepare = vi.fn(async (sessionId: string) => {
+        expect(db.prepare('SELECT id FROM sessions WHERE id = ?').get(sessionId)).toBeUndefined();
+      });
+      const apply = vi.fn(async (sessionId: string, choice: string) => {
+        expect(choice).toBe('authorized-1');
+        expect(db.prepare('SELECT id FROM sessions WHERE id = ?').get(sessionId)).toEqual({ id: sessionId });
+        if (mode === 'revoked') throw new Error('provider was disconnected after confirmation');
+      });
+      host.historyContinuationConnectors = async () => ({ list: () => sources, prepare, apply });
+      await chooseScan();
+      const { id, connectorReviewRequired } = await importedAgent();
+      expect(connectorReviewRequired).toBe(true);
+      const request = { action: 'continue-history', id };
+      const preview = { ok: true, connectorReview: { sources } };
+      expect(await controller.handle(1, request)).toEqual(preview);
+      expect(await controller.handle(1, { ...request, connectorSource: 'opaque-old-source' })).toEqual(preview);
+      expect(prepare).not.toHaveBeenCalled();
+      expect(count('sessions')).toBe(1);
+      ackLost = mode === 'selected';
+      const result = await controller.handle(1, { ...request, connectorSource: mode === 'pending' ? null : 'authorized-1' });
+      ok(result);
+      expect(result.continuation?.connectorReviewPending).toBe(mode === 'selected' ? undefined : true);
+      expect(prepare).toHaveBeenCalledExactlyOnceWith(result.continuation?.id);
+      expect(apply).toHaveBeenCalledTimes(mode === 'pending' ? 0 : 1);
+      expect(count('sessions')).toBe(2);
+      ok(await controller.handle(1, { ...request, connectorSource: 'authorized-1' }));
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(apply).toHaveBeenCalledTimes(mode === 'pending' ? 0 : 1);
+    },
+  );
   it('Given Agent/Chat 同旧 ID 和已验证图片 When 归档 Then 身份隔离、类型保留、只读并且源零写入', async () => {
     const file = writeAgent();
     const before = sourceSnapshot();

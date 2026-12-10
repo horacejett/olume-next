@@ -2,10 +2,18 @@ import { importScheduleDraft, listScheduleDrafts, changeScheduleDraft } from './
 import { importProviderDraft, listProviderDrafts, changeProviderDraft } from './provider-drafts.js';
 import { randomUUID } from 'node:crypto';
 import type { LegacyImportReply, LegacyImportRequest } from '../../shared/legacyOlumeImport.js';
+import { isConnectorSourceId } from '../../shared/connectorTaskSources.js';
 import { record, ReadFailure, safeReason } from './reader.js';
 import { prepareSource, type SourcePlan } from './plan.js';
 import { ImportFailure } from './errors.js';
-import { continueHistory, importHistory, listImports, undoImport, type ImportScope } from './jobs.js';
+import {
+  continueHistory,
+  importHistory,
+  listImports,
+  undoImport,
+  type HistoryConnectorSelection,
+  type ImportScope,
+} from './jobs.js';
 import type { BotModelRoute } from '../../shared/botModelChain.js';
 import {
   rebuildSchedule,
@@ -17,6 +25,7 @@ export interface LegacyImportHost {
   capture(): ImportScope;
   schedules?(scope: ImportScope): Promise<ScheduleRebuildHost>;
   historyContinuationModel?(scope: ImportScope): Promise<BotModelRoute | undefined>;
+  historyContinuationConnectors?(scope: ImportScope): Promise<Omit<HistoryConnectorSelection, 'choice'>>;
   choose(sender: number, action: 'choose' | 'choose-default'): Promise<string | undefined>;
   export(
     sender: number,
@@ -37,6 +46,15 @@ interface Selection {
 function request(value: unknown): LegacyImportRequest {
   if (!record(value) || typeof value.action !== 'string')
     throw new ImportFailure('INVALID_REQUEST');
+  if (value.action === 'continue-history') {
+    if (
+      Object.keys(value).some((key) => !['action', 'id', 'connectorSource'].includes(key)) ||
+      typeof value.id !== 'string' || !value.id || value.id.length > 128 ||
+      (value.connectorSource !== undefined && value.connectorSource !== null &&
+        !isConnectorSourceId(value.connectorSource))
+    ) throw new ImportFailure('INVALID_REQUEST');
+    return value as unknown as LegacyImportRequest;
+  }
   if (value.action === 'rebuild-schedule') {
     if (
       Object.keys(value).some(
@@ -74,7 +92,6 @@ function request(value: unknown): LegacyImportRequest {
     export: ['token'],
     import: ['token', 'key'],
     'import-agent': ['token', 'key'],
-    'continue-history': ['id'],
     list: [],
     undo: ['id'],
   };
@@ -114,8 +131,11 @@ export class LegacyImportController {
       const message = request(input);
       if (message.action === 'continue-history') {
         const scope = this.host.capture();
-        const continuation = await continueHistory(scope, message.id, () => this.host.historyContinuationModel?.(scope));
-        return { ok: true, continuation };
+        const connectors = await this.host.historyContinuationConnectors?.(scope);
+        scope.assertCurrent();
+        const result = await continueHistory(scope, message.id, () => this.host.historyContinuationModel?.(scope),
+          connectors ? { ...connectors, choice: message.connectorSource } : undefined);
+        return 'sources' in result ? { ok: true, connectorReview: result } : { ok: true, continuation: result };
       }
       if (
         message.action === 'rebuild-schedule' ||

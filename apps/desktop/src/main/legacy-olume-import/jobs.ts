@@ -6,7 +6,7 @@ import type { SessionImportShareArgs } from '../localDb/client/tx/types.js';
 import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile.js';
 import { sniffMediaMime } from '../cindy-media/sniffMediaMime.js';
 import { buildLooseUrl } from '../session-share/mediaUrlRewrite.pure.js';
-import type { LegacyHistoryContinuation, LegacyImportReceipt } from '../../shared/legacyOlumeImport.js';
+import type { LegacyConnectorReview, LegacyHistoryContinuation, LegacyImportReceipt } from '../../shared/legacyOlumeImport.js';
 import type { BotModelRoute } from '../../shared/botModelChain.js';
 import { digest, literalHistory, type HistoryPlan } from './history.js';
 import { buildLegacyContinuationNote, cleanLegacyContinuationText } from './continuation.js';
@@ -225,11 +225,23 @@ function continuationId(owner: string, archiveId: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
+export interface HistoryConnectorSelection {
+  choice?: string | null;
+  list(): LegacyConnectorReview['sources'];
+  prepare(sessionId: string): Promise<void>;
+  apply(sessionId: string, choice: string): Promise<void>;
+}
+
 export async function continueHistory(
   scope: ImportScope,
   archiveId: string,
   chooseModel: () => Promise<BotModelRoute | undefined> | undefined,
-): Promise<LegacyHistoryContinuation> {
+  connector: HistoryConnectorSelection = {
+    list: () => [],
+    prepare: async () => { throw new ImportFailure('TARGET_UNAVAILABLE'); },
+    apply: async () => { throw new ImportFailure('TARGET_UNAVAILABLE'); },
+  },
+): Promise<LegacyHistoryContinuation | LegacyConnectorReview> {
   if (!ID.test(archiveId)) throw new ImportFailure('INVALID_REQUEST');
   return scope.lock(archiveId, async () => {
     const job = read(scope, archiveId);
@@ -267,6 +279,28 @@ export async function continueHistory(
     };
     const existing = await reuse();
     if (existing) return existing;
+
+    if (!job.connectorReview && connector.choice !== undefined) throw new ImportFailure('INVALID_REQUEST');
+    if (job.connectorReview) {
+      const sources = connector.list();
+      scope.assertCurrent();
+      if (connector.choice === undefined || (connector.choice !== null &&
+        !sources.some(source => source.id === connector.choice))) return { sources };
+    }
+    const finish = async (result: LegacyHistoryContinuation): Promise<LegacyHistoryContinuation> => {
+      if (!job.connectorReview) return result;
+      if (typeof connector.choice === 'string') {
+        try {
+          await connector.apply(id, connector.choice);
+          scope.assertCurrent();
+          return result;
+        } catch {
+          // The pending guard already exists. An unlinked, usable task remains available for manual review.
+          scope.assertCurrent();
+        }
+      }
+      return { ...result, connectorReviewPending: true };
+    };
 
     const note = buildLegacyContinuationNote(archive.messages, job.kind === 'agent');
     if (!note) throw new ImportFailure('EMPTY_HISTORY');
@@ -323,6 +357,8 @@ export async function continueHistory(
       }],
     };
     scope.assertCurrent();
+    if (job.connectorReview) await connector.prepare(id);
+    scope.assertCurrent();
     try {
       await scope.db.tx('session.importShare', params);
     } catch (error) {
@@ -330,12 +366,14 @@ export async function continueHistory(
       scope.assertCurrent();
       const committed = await reuse();
       if (!committed) throw error;
+      const result = await finish(committed);
       scope.changed(id);
-      return committed;
+      return result;
     }
     scope.assertCurrent();
+    const result = await finish({ id, truncated: note.truncated });
     scope.changed(id);
-    return { id, truncated: note.truncated };
+    return result;
   });
 }
 
