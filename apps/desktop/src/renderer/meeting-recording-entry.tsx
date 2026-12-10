@@ -43,7 +43,7 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
   const [elapsed, setElapsed] = useState(0);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [device, setDevice] = useState('');
-  const [encoding, setEncoding] = useState<MeetingRecordingEncoding>('compressed');
+  const [encoding, setEncoding] = useState<MeetingRecordingEncoding>('wav');
   const [isLive, setIsLive] = useState(false);
   const [liveOptions, setLiveOptions] = useState<MeetingLiveOptions>({
     resource: MEETING_LIVE_RESOURCES[0], authMode: 'api-key', language: '', hotwords: '', diarization: true,
