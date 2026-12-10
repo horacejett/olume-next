@@ -6672,6 +6672,7 @@ export type GhostPipeNodeResult =
  */
 export interface GhostSessionContextInjected {
   session_id: string | null;
+  connector_connection_id?: string;
   workdir: string | null;
   workdir_is_local: boolean;
   workdir_is_read_only: boolean;

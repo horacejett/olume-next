@@ -1645,6 +1645,9 @@ interface ElectronAPI {
     retryLegacyRecovery: () => Promise<
       import('../shared/legacyGhostRecovery').LegacyGhostRecoveryStatus
     >;
+    connectorTaskSource: (sessionId: string | null, choice?: string | null) => Promise<
+      import('../shared/connectorTaskSources').ConnectorTaskSourceState | null
+    >;
     /** dev-only 运行时控制(packaged 版 main 侧不注册,调用会 reject)。 */
     devRuntime: (
       action: 'status' | 'spawn' | 'stop' | 'crash',

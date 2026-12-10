@@ -6652,6 +6652,13 @@
       }
     },
     "ghosts": {
+      "connectorTaskSource": {
+        "label": "データソース",
+        "automatic": "自動",
+        "unavailable": "接続が解除されました",
+        "loadFailed": "データソースを読み込めません。",
+        "saveFailed": "データソースを保存できません。"
+      },
       "title": "プラグイン",
       "description": "{{appName}} の機能を広げるツールと連携。",
       "page": {

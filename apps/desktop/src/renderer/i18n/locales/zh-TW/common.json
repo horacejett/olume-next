@@ -6652,6 +6652,13 @@
       }
     },
     "ghosts": {
+      "connectorTaskSource": {
+        "label": "資料來源",
+        "automatic": "自動",
+        "unavailable": "已中斷連線",
+        "loadFailed": "無法讀取資料來源。",
+        "saveFailed": "無法儲存資料來源。"
+      },
       "title": "插件",
       "description": "擴充套件 {{appName}} 能力的工具與整合。",
       "page": {

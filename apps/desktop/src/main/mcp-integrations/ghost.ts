@@ -103,12 +103,14 @@ import {
   getGhostManager,
   getGhostPipeDispatcher,
   getGhostSetupAssessment,
+  resolveGhostConnectorTaskSource,
   ghostForgeForbiddenRootDirs,
   captureGhostMutationOwnerForMcp,
   acquireGhostMutationLeaseForMcp,
   installOrUpdateLocalGhostPackageFromForge,
   isGhostAvailableForActiveSession,
 } from '../cindy-brain/index.js';
+import { OLUME_CONNECTORS_ID } from '../../shared/connectorTaskSources.js';
 import { writeForgeScaffoldWithStableParent } from '../cindy-brain/forgeScaffoldCapability.js';
 import { getGhostSetupCoordinator } from '../cindy-brain/ghostSetupCoordinator.js';
 import { classifyGhostVisibility, classifyInstalledGhostVisibility } from '../cindy-brain/ghostVisibility.js';
@@ -2428,6 +2430,13 @@ export function getCindyGhostsMcpDeps(
           instanceId,
         )?.manifest;
         if (postCtxManifest?.sessionContext === true) {
+          if (ctx.session_id && preDispatch.manifest.id === OLUME_CONNECTORS_ID && preDispatch.namespace === null) {
+            const selection = resolveGhostConnectorTaskSource(preDispatch, ctx.session_id);
+            if (!selection.ok) {
+              return { ok: false, errorCode: 'SETUP_REQUIRED', message: '当前任务选的数据源已不可用，请重新选择。' };
+            }
+            ctx.connector_connection_id = selection.connectionId;
+          }
           mergedArgs = { ...mergedArgs, session_context: ctx };
         }
       }
