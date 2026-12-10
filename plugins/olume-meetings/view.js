@@ -33,7 +33,7 @@ let hasMore = false;
 let noticeKey = '';
 /** @type {Record<string, number>} */ let noticeValues = {};
 let captureChecking = false;
-let hasCaptureHost = false;
+let captureActive = false;
 /** @type {string | undefined} */ let failedCapture;
 const settings = mountSettings(element('asr-settings'), () => t);
 
@@ -235,10 +235,11 @@ async function checkRecording(open = false) {
       await request(open ? 'open-recording' : 'recording-status')
     );
     if (!status.ok) {
+      captureActive = false;
       if (open) notice('recordingError', true);
       return;
     }
-    hasCaptureHost = true;
+    captureActive = status.state !== 'idle';
     element('record').hidden = false;
     const current = element('recording-status');
     current.hidden = status.state === 'idle';
@@ -249,11 +250,15 @@ async function checkRecording(open = false) {
       setBusy(true);
       try {
         const imported = /** @type {{meeting: Meeting}} */ (await request('collect-recording', status.id));
+        captureActive = false;
+        current.hidden = true;
         selected = imported.meeting;
         await reload();
         notice('saved');
       } catch (error) {
         failedCapture = status.id;
+        captureActive = false;
+        current.hidden = true;
         showError(error);
       } finally {
         setBusy(false);
@@ -267,7 +272,7 @@ async function checkRecording(open = false) {
 }
 element('record').onclick = () => { if (!busy) void checkRecording(true); };
 const captureTimer = window.setInterval(() => {
-  if (hasCaptureHost && !document.hidden) void checkRecording();
+  if (captureActive && !document.hidden) void checkRecording();
 }, 1500);
 window.addEventListener('pagehide', () => clearInterval(captureTimer), { once: true });
 void checkRecording();
