@@ -198,6 +198,10 @@ export interface LegacyImportReceipt {
 export interface LegacyHistoryContinuation {
   id: string;
   truncated: boolean;
+  connectorReviewPending?: true;
+}
+export interface LegacyConnectorReview {
+  sources: { id: string; label: string }[];
 }
 export type LegacyImportRequest =
   | {
@@ -226,7 +230,7 @@ export type LegacyImportRequest =
   | { action: 'export'; token: string }
   | { action: 'import'; token: string; key: string }
   | { action: 'import-agent'; token: string; key: string }
-  | { action: 'continue-history'; id: string }
+  | { action: 'continue-history'; id: string; connectorSource?: string | null }
   | { action: 'list' }
   | { action: 'undo'; id: string };
 export type LegacyImportError =
@@ -252,6 +256,7 @@ export type LegacyImportReply =
       providerDrafts?: LegacyProviderDraft[];
       providerConfig?: CustomProviderConfig;
       continuation?: LegacyHistoryContinuation;
+      connectorReview?: LegacyConnectorReview;
     };
 export interface LegacyOlumeImportApi {
   request(input: LegacyImportRequest): Promise<LegacyImportReply>;
