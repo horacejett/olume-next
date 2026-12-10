@@ -25,6 +25,10 @@
 - 桌面会议归档插件 0.1.1 可经「插件 → 导入本地插件」安装，支持音频归档、播放、改名和删除。隔离 Forge 打包和安装、Chromium 预览以及插件类型检查通过。录音、转写和纪要待继续开发。 [会议归档验收](docs/olume/iterations/meeting-installation-2026-12-03.md)
 - 将桌面插件账号与媒体确认的三处回归断言对齐现行 OLUME 文案。桌面权限、远程发送及工具消息投影共 341 项回归通过。H5 0.1.23 typecheck 和 22 项现有测试通过。 [本版范围](docs/olume/iterations/legacy-integrations-plan-2026-12-03.md)
 
+## 2026-12-10 · 云插件市场
+
+- 从桌面插件市场可安装会议归档 0.1.1、外部知识库 0.1.0 和连接器 0.1.1。正式云目录、详情及三份原包下载已按 0.0.63 的客户端协议验证。 [使用入口与范围](docs/olume/iterations/legacy-integrations-plan-2026-12-03.md#2026-12-10-正式云插件市场)
+
 ## Desktop 0.0.63 · BOT 群邀请补丁（2026-12-09）
 
 - 修复直接打开 OLUME BOT 群邀请链接时误报无效。签名包已用正式云双账户实测冷、热启动直接预览、确认入群、双向收发及解散后拒绝旧链接。国内 Apple 芯片 DMG 已通过 Apple 公证与装订。 [发行与验收](docs/olume/iterations/live-bot-group-invitation-2026-12-08.md#0063-补丁包验收)
