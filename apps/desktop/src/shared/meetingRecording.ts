@@ -11,7 +11,7 @@ export const MEETING_CAPTURE_IPC = {
   liveUpdate: 'meeting-capture:live-update',
 } as const;
 
-export type MeetingCaptureAction = 'open' | 'status' | 'take' | 'ack';
+export type MeetingCaptureAction = 'open' | 'status' | 'describe' | 'read-chunk' | 'take' | 'ack';
 export type MeetingCaptureState = 'waiting' | 'recording' | 'ready';
 export type MeetingCaptureReply =
   | { ok: false; errorCode: 'UNSUPPORTED' | 'BUSY' | 'INVALID_PARAMS' | 'PERMISSION_DENIED' }
@@ -23,6 +23,7 @@ export type MeetingCaptureReply =
       data?: string;
       name?: string;
       duration?: number;
+      bytes?: number;
       live?: MeetingLiveArchive;
       interrupted?: boolean;
     };
@@ -33,7 +34,7 @@ export type MeetingRecordingExtension = 'webm' | 'm4a' | 'wav';
 export interface MeetingCaptureApi {
   ready(): Promise<void>;
   prepare(): Promise<void>;
-  start(encoding?: MeetingRecordingEncoding, live?: MeetingLiveOptions): Promise<void>;
+  start(encoding?: MeetingRecordingEncoding, live?: MeetingLiveOptions): Promise<number>;
   setLivePaused(paused: boolean): Promise<void>;
   onLiveUpdate(callback: (value: MeetingLiveUpdate) => void): () => void;
   chunk(bytes: ArrayBuffer): Promise<void>;

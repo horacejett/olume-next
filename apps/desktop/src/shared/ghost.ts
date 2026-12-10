@@ -7558,7 +7558,7 @@ export interface GhostAudioTranscript {
 }
 
 export type GhostPipeCindyRequest =
-  | { type: 'cindy-request'; kind: 'meeting_recording'; action: MeetingCaptureAction; id?: string }
+  | { type: 'cindy-request'; kind: 'meeting_recording'; action: MeetingCaptureAction; id?: string; offset?: number; length?: number }
   | {
       type: 'cindy-request';
       kind: 'transcribe_audio';

@@ -57,6 +57,7 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
   const queue = useRef(Promise.resolve());
   const pending = useRef(0);
   const total = useRef(0);
+  const capacity = useRef(50 * 1024 * 1024);
   const recordingFailed = useRef(false);
   const elapsedBefore = useRef(0);
   const startedAt = useRef(0);
@@ -118,7 +119,7 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
     });
     void queue.current.catch(failed);
     total.current += size;
-    if (total.current >= 48 * 1024 * 1024) stop();
+    if (total.current >= capacity.current - 2 * 1024 * 1024) stop();
   }
 
   async function save(ext: MeetingRecordingExtension) {
@@ -167,7 +168,7 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
       stream.current = input;
       for (const track of input.getTracks()) track.addEventListener('ended', stop, { once: true });
       if (encoding === 'wav' || isLive) {
-        await api.start('wav', isLive ? liveOptions : undefined);
+        capacity.current = await api.start('wav', isLive ? liveOptions : undefined);
         if (disposed.current) return;
         const pcm = await openMeetingWavInput(input, (bytes) => append(bytes.byteLength, async () => bytes), failed);
         if (disposed.current || recordingFailed.current) {
@@ -178,7 +179,7 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
       } else {
         const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/mp4';
         const recorder = new MediaRecorder(input, { mimeType, audioBitsPerSecond: 48_000 });
-        await api.start('compressed');
+        capacity.current = await api.start('compressed');
         if (disposed.current) return;
         capture.current = recorder;
         recorder.addEventListener('dataavailable', ({ data }) => append(data.size, () => data.arrayBuffer()));

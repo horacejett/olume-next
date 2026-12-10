@@ -142,7 +142,7 @@ export interface CindySlotDeps {
   /** 显式 BYOK 文件转写的 Host 传输；不配置时只拒绝新操作。 */
   fetchAudio?: AudioTranscriptionDeps['fetch'];
   doubao?: AudioTranscriptionDeps['doubao'];
-  meetingRecording?(ghostId: string, action: unknown, id: unknown): Promise<MeetingCaptureReply>;
+  meetingRecording?(ghostId: string, action: unknown, id: unknown, range?: { offset?: unknown; length?: unknown }): Promise<MeetingCaptureReply>;
   getGhost(id: string): InstalledGhost | null;
   /** 当前账号作用域；跨 await 的媒体任务必须捕获并持续复核。 */
   getOwnerScopeKey(): string;
@@ -629,9 +629,9 @@ export class GhostCindySlot {
     };
     if (p?.kind === 'meeting_recording') {
       if (!this.deps.meetingRecording) return { ok: false, errorCode: 'UNSUPPORTED' };
-      const input = payload as { action?: unknown; id?: unknown };
+      const input = payload as { action?: unknown; id?: unknown; offset?: unknown; length?: unknown };
       try {
-        return await this.deps.meetingRecording(ghostId, input.action, input.id);
+        return await this.deps.meetingRecording(ghostId, input.action, input.id, input);
       } catch {
         return { ok: false, errorCode: 'PERMISSION_DENIED' };
       }

@@ -1,6 +1,7 @@
 import { createRecordingSpool, findRecoverableRecording, writeRecordingSpoolState, type RecordingSpoolState } from './recordingSpool.js';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, open, readFile, rm, type FileHandle } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { mkdtemp, open, rm, statfs, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserWindow } from 'electron';
@@ -9,7 +10,9 @@ import { LiveMeetingTranscription, parseMeetingLiveOptions, type MeetingLiveProv
 import { MEETING_CAPTURE_IPC, type MeetingLiveArchive, type MeetingLiveOptions } from '../../shared/meetingRecording.js';
 import type { MeetingCaptureReply, MeetingCaptureState, MeetingRecordingEncoding } from '../../shared/meetingRecording';
 
-const MAX_AUDIO_BYTES = 50 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 2 * 1024 * 1024 * 1024;
+const MAX_INLINE_BYTES = 50 * 1024 * 1024;
+const DISK_RESERVE_BYTES = 1024 * 1024 * 1024;
 const MAX_CHUNK_BYTES = 1024 * 1024;
 const RETENTION_INTERVAL_MS = 1000;
 const COMPLETED_LEASE_MS = 30 * 60_000;
@@ -28,6 +31,7 @@ interface Capture {
   fd?: FileHandle;
   queue: Promise<void>;
   bytes: number;
+  capacity?: number;
   duration?: number;
   name?: string;
   expiresAt?: number;
@@ -53,7 +57,7 @@ export class MeetingRecordingController {
     private readonly getSpoolRoot?: (key: string) => string,
   ) {}
 
-  async request(key: string, current: () => boolean, action: unknown, id: unknown): Promise<MeetingCaptureReply> {
+  async request(key: string, current: () => boolean, action: unknown, id: unknown, range?: { offset?: unknown; length?: unknown }): Promise<MeetingCaptureReply> {
     if (!current()) return { ok: false, errorCode: 'PERMISSION_DENIED' };
     if (!this.capture && (action === 'open' || action === 'status') && this.getSpoolRoot) {
       await this.restore(key, current);
@@ -84,7 +88,7 @@ export class MeetingRecordingController {
       this.watch(capture);
       return this.reply(capture);
     }
-    if (action !== 'status' && action !== 'take' && action !== 'ack') return { ok: false, errorCode: 'INVALID_PARAMS' };
+    if (action !== 'status' && action !== 'take' && action !== 'ack' && action !== 'describe' && action !== 'read-chunk') return { ok: false, errorCode: 'INVALID_PARAMS' };
     if (!existing) return { ok: true, kind: 'meeting_recording', state: 'idle' };
     if (existing.key !== key || !existing.current()) return { ok: false, errorCode: 'BUSY' };
     if (action === 'status') return this.reply(existing);
@@ -93,14 +97,41 @@ export class MeetingRecordingController {
       this.dispose(existing);
       return { ok: true, kind: 'meeting_recording', state: 'idle' };
     }
+    if (action === 'describe') {
+      return { ...this.reply(existing), name: existing.name, duration: existing.duration, bytes: existing.bytes,
+        live: existing.liveArchive, interrupted: existing.interrupted };
+    }
+    if (action === 'take' && existing.bytes > MAX_INLINE_BYTES) return { ok: false, errorCode: 'INVALID_PARAMS' };
+    const offset = action === 'take' ? 0 : range?.offset;
+    const count = action === 'take' ? existing.bytes : range?.length;
+    if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0
+      || typeof count !== 'number' || !Number.isSafeInteger(count) || count <= 0
+      || (action === 'read-chunk' && count > MAX_CHUNK_BYTES) || offset + count > existing.bytes) {
+      return { ok: false, errorCode: 'INVALID_PARAMS' };
+    }
     if (existing.taking) return { ok: false, errorCode: 'BUSY' };
     existing.taking = true;
     try {
-      const bytes = await readFile(join(existing.dir, 'recording'));
-      if (this.capture !== existing || !existing.current() || bytes.length !== existing.bytes)
-        return { ok: false, errorCode: 'PERMISSION_DENIED' };
-      return { ...this.reply(existing), data: bytes.toString('base64'), name: existing.name,
-        duration: existing.duration, live: existing.liveArchive, interrupted: existing.interrupted };
+      const fd = await open(join(existing.dir, 'recording'), constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        const info = await fd.stat();
+        if (!info.isFile() || info.size !== existing.bytes || this.capture !== existing || !existing.current())
+          return { ok: false, errorCode: 'PERMISSION_DENIED' };
+        const payload = Buffer.alloc(count);
+        let read = 0;
+        while (read < count && existing.current() && this.capture === existing) {
+          const { bytesRead } = await fd.read(payload, read, count - read, offset + read);
+          if (!bytesRead) break;
+          read += bytesRead;
+        }
+        if (this.capture !== existing || !existing.current() || read !== count)
+          return { ok: false, errorCode: 'PERMISSION_DENIED' };
+        return { ...this.reply(existing), data: payload.toString('base64'),
+          ...(action === 'take' ? { name: existing.name, duration: existing.duration,
+            live: existing.liveArchive, interrupted: existing.interrupted } : {}) };
+      } finally {
+        await fd.close();
+      }
     } finally {
       existing.taking = false;
     }
@@ -156,7 +187,7 @@ export class MeetingRecordingController {
     capture.prepared = true;
   }
 
-  async start(senderId: number, encoding: unknown = 'compressed', liveInput?: unknown): Promise<void> {
+  async start(senderId: number, encoding: unknown = 'compressed', liveInput?: unknown): Promise<number> {
     const capture = this.assertWindow(senderId);
     if (!capture.prepared) throw new Error('MEETING_CAPTURE_MICROPHONE_DENIED');
     if (encoding !== 'compressed' && encoding !== 'wav') throw new Error('MEETING_CAPTURE_INVALID');
@@ -169,6 +200,11 @@ export class MeetingRecordingController {
     try {
       dir = this.getSpoolRoot ? await createRecordingSpool(this.getSpoolRoot(capture.key), capture.id)
         : await mkdtemp(join(tmpdir(), 'olume-meeting-recording-'));
+      const space = await statfs(dir);
+      // Reserve room for atomic Library placement while the source stays available for retry.
+      const available = Math.floor((space.bsize * space.bavail - DISK_RESERVE_BYTES) / 2);
+      const capacity = Math.min(MAX_AUDIO_BYTES, available);
+      if (capacity < 4 * 1024 * 1024) throw new Error('MEETING_CAPTURE_DISK_FULL');
       const fd = await open(join(dir, 'recording'), 'wx', 0o600);
       if (this.capture !== capture || !capture.current()) {
         await fd.close();
@@ -193,6 +229,7 @@ export class MeetingRecordingController {
       capture.dir = dir;
       capture.fd = fd;
       capture.encoding = encoding;
+      capture.capacity = capacity;
       capture.state = 'recording';
       if (live && this.createLiveProvider) {
         const create = this.createLiveProvider;
@@ -203,6 +240,7 @@ export class MeetingRecordingController {
         );
         void capture.live.start(0);
       }
+      return capacity;
     } catch (error) {
       if (dir) await rm(dir, { recursive: true, force: true });
       throw error;
@@ -217,7 +255,7 @@ export class MeetingRecordingController {
     if (capture.state !== 'recording' || capture.finishing || !capture.fd || !(value instanceof ArrayBuffer)
       || value.byteLength === 0 || value.byteLength > MAX_CHUNK_BYTES
       || (capture.encoding === 'wav' && value.byteLength % 2 !== 0)
-      || capture.bytes + value.byteLength + headerBytes > MAX_AUDIO_BYTES) throw new Error('MEETING_CAPTURE_LIMIT');
+      || capture.bytes + value.byteLength + headerBytes > (capture.capacity ?? MAX_INLINE_BYTES)) throw new Error('MEETING_CAPTURE_LIMIT');
     capture.bytes += value.byteLength;
     const fd = capture.fd;
     const data = Buffer.from(value);

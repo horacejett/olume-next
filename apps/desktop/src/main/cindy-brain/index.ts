@@ -5178,7 +5178,7 @@ function isGhostBoundaryPending(): boolean {
 export function getGhostCindySlot(): GhostCindySlot {
   if (!cindySlotSingleton) {
     cindySlotSingleton = new GhostCindySlot({
-      meetingRecording: async (id, action, recordingId) => {
+      meetingRecording: async (id, action, recordingId, range) => {
         const ghost = findGhostForInstanceId(id);
         if (!ghost?.enabled || ghost.manifest.id !== 'olume-meetings'
           || ghost.approval?.state !== 'approved' || ghost.meetingRecordingApproved !== true
@@ -5194,7 +5194,7 @@ export function getGhostCindySlot(): GhostCindySlot {
             && current?.enabled === true && current.dir === ghost.dir
             && current.meetingRecordingApproved === true
             && current.approval?.state === 'approved' && current.approval.revision === revision;
-        }, action, recordingId);
+        }, action, recordingId, range);
       },
       doubao: (id, hash, options, signal, isCurrent) => transcribeMeetingFileWithDoubao({
         readSecret: (key) => readGhostSecret(id, key),
