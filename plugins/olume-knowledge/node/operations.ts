@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { documentPage, readDocumentCursor } from './document-page.js';
 import { canExtractText, extractDocumentText } from './document-text.js';
 import { BishengRestAdapter } from './bisheng.js';
 import { createMcpClient, GBrainMcpAdapter } from './gbrain.js';
@@ -6,7 +7,6 @@ import { approvedEndpoint, providerFetch } from './transport.js';
 import type { KnowledgeNode, KnowledgeSource, KnowledgeSourceType } from './types.js';
 
 const SEARCH_LIMIT = 20;
-const PREVIEW_CHARS = 16_000;
 const MAX_DOCUMENT_BYTES = 100 * 1024 * 1024;
 export const MAX_UPLOAD_CHUNK = 128 * 1024;
 const UPLOAD_TTL_MS = 5 * 60_000;
@@ -153,16 +153,15 @@ export async function execute(request: Request, fetchForOrigin = providerFetch):
       case 'chunks': {
         const id = text(params?.nodeId, 512);
         if (!id) return failed('invalidRequest');
-        const cursor = text(params?.cursor, 20);
-        if (params?.cursor !== undefined && !cursor) return failed('invalidRequest');
-        const page = await adapter.listChunks(source, id, cursor);
-        const body = page.items.map(chunk => chunk.text).join('\n\n');
-        if (operation === 'chunks') return success({ content: body.slice(0, PREVIEW_CHARS), nextCursor: page.nextCursor });
+        const cursor = readDocumentCursor(params?.cursor);
+        if (!cursor) return failed('invalidRequest');
+        const excerpt = documentPage(await adapter.listChunks(source, id, cursor.upstream), cursor);
+        if (!excerpt) return failed('invalidRequest');
+        if (operation === 'chunks') return success(excerpt);
         const detail = await adapter.getDocDetail(source, id);
         const title = detail.title.slice(0, 240);
         return success({ source: slot, nodeId: id, title, citation: `[${source.name} · ${title}]`,
-          content: body.slice(0, PREVIEW_CHARS), partial: Boolean(page.nextCursor) || body.length > PREVIEW_CHARS,
-          nextCursor: page.nextCursor, status: detail.status, path: detail.path?.slice(0, 512),
+          ...excerpt, partial: Boolean(excerpt.nextCursor), status: detail.status, path: detail.path?.slice(0, 512),
           attrs: detail.attrs.slice(0, 24).map(attr => ({ label: attr.label.slice(0, 90), value: attr.value.slice(0, 350) })),
           tags: detail.tags.slice(0, 24).map(tag => tag.slice(0, 120)), contentRole: 'external_reference',
         });
