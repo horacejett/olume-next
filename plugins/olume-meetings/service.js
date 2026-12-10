@@ -151,18 +151,35 @@ export class MeetingService {
     return this.run(() => this.get(hash));
   }
 
-  /** @param {number} [offset] */
-  list(offset = 0) {
-    return this.run(async () =>
-      this.rows(
-        (
-          await this.sql(
-            'SELECT meetings.*, transcriptions.state AS transcriptionState FROM meetings LEFT JOIN transcriptions ON meetings.hash = transcriptions.hash ORDER BY meetings.createdAt DESC, meetings.hash LIMIT 50 OFFSET ?',
-            [Number.isSafeInteger(offset) && offset >= 0 ? offset : 0],
-          )
-        ).rows,
-      ),
-    );
+  /** @param {number} [offset] @param {string} [search] */
+  list(offset = 0, search = '') {
+    return this.run(async () => {
+      const start = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
+      const size = 50;
+      const query = search.trim().slice(0, 200).toLowerCase();
+      const sql =
+        'SELECT meetings.*, transcriptions.state AS transcriptionState FROM meetings LEFT JOIN transcriptions ON meetings.hash = transcriptions.hash ORDER BY meetings.createdAt DESC, meetings.hash LIMIT ? OFFSET ?';
+      if (!query) return this.rows((await this.sql(sql, [size, start])).rows);
+
+      // Match the old JavaScript title search across locales; SQLite lower() folds ASCII only.
+      let skipped = 0;
+      const batchSize = 128;
+      const matches = [];
+      for (let cursor = 0; matches.length < size; cursor += batchSize) {
+        const batch = this.rows((await this.sql(sql, [batchSize, cursor])).rows);
+        for (const meeting of batch) {
+          if (!meeting.title.toLowerCase().includes(query)) continue;
+          if (skipped < start) {
+            skipped++;
+          } else {
+            matches.push(meeting);
+            if (matches.length === size) break;
+          }
+        }
+        if (batch.length < batchSize) break;
+      }
+      return matches;
+    });
   }
 
   /** @param {string} hash @param {string} title */

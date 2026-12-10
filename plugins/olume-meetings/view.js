@@ -3,7 +3,7 @@ import { ACCEPT, readAudio } from './audio.js';
 import { CHANNEL, client } from './bridge.js';
 import { words } from './locale.js';
 import { mountSettings, readTranscriptionConfig } from './settings-form.js';
-import { renderTranscript, transcriptionLabel, transcriptionError } from './transcript-view.js';
+import { formatTranscriptForClipboard, renderTranscript, transcriptionLabel, transcriptionError } from './transcript-view.js';
 import { renderSummary } from './summary-view.js';
 
 /** @typedef {import('./.types/contracts').Meeting} Meeting */
@@ -12,6 +12,7 @@ function element(id) {
   return /** @type {T} */ (document.getElementById(id));
 }
 /** @type {HTMLInputElement} */ const file = element('file');
+/** @type {HTMLInputElement} */ const search = element('search');
 /** @type {HTMLInputElement} */ const folder = element('legacy-folder');
 /** @type {HTMLAudioElement} */ const audio = element('audio');
 /** @type {HTMLDialogElement} */ const confirmation = element('confirmation');
@@ -20,6 +21,9 @@ function element(id) {
 /** @type {{hash: string, speaker: string} | undefined} */ let speakerTarget;
 /** @type {HTMLDialogElement} */ const renameDialog = element('rename-dialog');
 /** @type {HTMLInputElement} */ const meetingTitle = element('meeting-title');
+/** @type {HTMLDialogElement} */ const transcriptCopyDialog = element('transcript-copy-dialog');
+/** @type {HTMLTextAreaElement} */ const transcriptCopyText = element('transcript-copy-text');
+transcriptCopyDialog.onclose = () => { transcriptCopyText.value = ''; };
 const channel = new BroadcastChannel(CHANNEL);
 const request = client(channel);
 let locale = 'en';
@@ -30,6 +34,8 @@ let t = words(locale);
 let busy = false;
 let loaded = false;
 let hasMore = false;
+let listRevision = 0;
+let searchTimer = 0;
 let noticeKey = '';
 /** @type {Record<string, number>} */ let noticeValues = {};
 let captureChecking = false;
@@ -69,6 +75,7 @@ function date(time) {
 
 function renderList() {
   element('empty').hidden = !loaded || meetings.length > 0;
+  element('empty').textContent = search.value.trim() ? t.historyNoMatch : t.empty;
   element('loading').hidden = loaded;
   element('more').hidden = !hasMore;
   element('list').replaceChildren(
@@ -145,6 +152,8 @@ function renderTranscription() {
   start.hidden = selected?.bytes === 0;
   element('asr-hint').hidden = start.hidden;
   start.disabled = busy || active || selected?.state !== 'ready';
+  const copy = /** @type {HTMLButtonElement} */ (element('copy-transcript'));
+  copy.hidden = !record?.transcript.text && !record?.transcript.segments.length;
   const cancel = /** @type {HTMLButtonElement} */ (element('cancel-transcription'));
   cancel.hidden = !active;
   cancel.disabled = busy || record?.state === 'cancelling';
@@ -189,13 +198,19 @@ function setBusy(value) {
 
 /** @param {boolean} [append] */
 async function reload(append = false) {
-  const result = /** @type {Meeting[]} */ (await request('list', append ? meetings.length : 0));
+  const revision = ++listRevision;
+  const result = /** @type {Meeting[]} */ (await request('list', {
+    offset: append ? meetings.length : 0,
+    search: search.value.trim(),
+  }));
+  if (revision !== listRevision) return;
   meetings = append ? [...meetings, ...result] : result;
   hasMore = result.length === 50;
   loaded = true;
   if (selected) {
     const hash = selected.hash;
     const detail = /** @type {Meeting | undefined} */ (await request('detail', hash));
+    if (revision !== listRevision) return;
     if (selected?.hash === hash) selected = detail;
   }
   renderList();
@@ -207,6 +222,8 @@ function renderLocale() {
   document.title = t.title;
   element('choose').title = t.limit;
   element('legacy').title = t.legacyFolder;
+  search.placeholder = t.historySearch;
+  search.setAttribute('aria-label', t.historySearch);
   document.querySelectorAll('[data-text]').forEach((node) => {
     node.textContent = translate(/** @type {HTMLElement} */ (node).dataset.text || '');
   });
@@ -276,6 +293,26 @@ const captureTimer = window.setInterval(() => {
 }, 1500);
 window.addEventListener('pagehide', () => clearInterval(captureTimer), { once: true });
 void checkRecording();
+search.oninput = () => {
+  listRevision++;
+  element('more').hidden = true;
+  window.clearTimeout(searchTimer);
+  searchTimer = window.setTimeout(() => { void reload().catch(showError); }, 160);
+};
+element('copy-transcript').onclick = async () => {
+  const current = selected;
+  if (!current?.transcription) return;
+  const text = formatTranscriptForClipboard(current.transcription.transcript, current.speakers ?? {});
+  try {
+    await navigator.clipboard.writeText(text);
+    notice('transcriptCopied');
+  } catch {
+    if (selected !== current || transcriptCopyDialog.open) return;
+    transcriptCopyText.value = text;
+    transcriptCopyDialog.showModal();
+    transcriptCopyText.select();
+  }
+};
 file.accept = ACCEPT;
 element('choose').onclick = () => {
   if (!busy) file.click();

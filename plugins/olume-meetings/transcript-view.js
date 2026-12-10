@@ -34,6 +34,21 @@ export function transcriptionError(code, t) {
   return labels[code] || t.asrError;
 }
 
+/** @param {import('./.types/contracts').Transcript} transcript
+ * @param {Record<string, string>} speakers */
+export function formatTranscriptForClipboard(transcript, speakers) {
+  if (transcript.segments.length === 0) return transcript.text;
+  return transcript.segments.map((segment) => {
+    const seconds = Math.floor(segment.startMs / 1000);
+    const hours = Math.floor(seconds / 3600);
+    const minute = String(Math.floor(seconds / 60) % 60).padStart(2, '0');
+    const second = String(seconds % 60).padStart(2, '0');
+    const timestamp = hours ? `${hours}:${minute}:${second}` : `${minute}:${second}`;
+    const speaker = segment.speaker ? `${speakerLabel(speakers, segment.speaker)}: ` : '';
+    return `[${timestamp}] ${speaker}${segment.text}`;
+  }).join('\n');
+}
+
 /** @param {HTMLElement} container @param {TranscriptionRecord | undefined} record
  * @param {Texts} t @param {HTMLAudioElement} audio
  * @param {Record<string,string>} speakers @param {(id: string, name: string) => void} rename */

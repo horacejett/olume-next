@@ -192,7 +192,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Preview server unavailable');
   const origin = `http://127.0.0.1:${address.port}`;
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
   const context = await browser.newContext({ viewport: { width: 1280, height: 820 } });
   const track = (page: Page) => page.on('pageerror', (error) => errors.push(error.message));
   let brain = await context.newPage();
@@ -493,6 +493,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
       document.querySelector('#notice')?.textContent?.includes('damaged'),
     );
     expect(await page.locator('.record').count()).toBe(1);
+    await waitIdle();
     const held = gate();
     f.control.beforeDeposit = held.block;
     await brain.evaluate(() => {
@@ -590,6 +591,27 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     await page.locator('.record').filter({ hasText: '旧版纪要' }).click();
     await page.getByText('保留的历史记录').waitFor();
     await page.locator('#audio').waitFor({ state: 'hidden' });
+    await context.grantPermissions(['clipboard-write'], { origin });
+    await page.bringToFront();
+    await page.locator('#copy-transcript').click();
+    await page.locator('#notice').filter({ hasText: 'Transcript copied.' }).waitFor();
+    await page.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, 'writeText', {
+        value: async () => { throw new DOMException('Denied by host', 'NotAllowedError'); },
+      });
+    });
+    await page.locator('#copy-transcript').click();
+    await page.locator('#transcript-copy-dialog').waitFor();
+    expect(await page.locator('#transcript-copy-text').inputValue()).toBe('[00:00] 王工: 保留的历史记录');
+    await page.locator('#transcript-copy-dialog button').click();
+    await page.waitForFunction(() =>
+      (document.querySelector('#transcript-copy-text') as HTMLTextAreaElement).value === '',
+    );
+    await page.locator('#search').fill('旧版纪要');
+    await page.waitForFunction(() => document.querySelectorAll('.record').length === 1);
+    expect(await page.locator('.record').textContent()).toContain('旧版纪要');
+    await page.locator('#search').clear();
+    await page.waitForFunction(() => document.querySelectorAll('.record').length === 3);
     await page.locator('.record').filter({ hasText: '旧版录音' }).click();
     await page.waitForFunction(() => (document.querySelector('audio') as HTMLAudioElement).readyState >= 1);
     await page.locator('#legacy-folder').setInputFiles(old);
@@ -615,6 +637,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
             'delete',
             'media-recorder-webm-archive-transcribe-seek-summary',
             'legacy-folder-import-sound-and-text-only',
+            'search-title-and-copy-transcript',
           ],
           screenshots: 26,
           transcription: [

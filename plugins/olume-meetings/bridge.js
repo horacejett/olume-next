@@ -39,7 +39,10 @@ export function serve(service, channel) {
         if (op === 'open-recording') return service.capture('open');
         if (op === 'collect-recording' && typeof payload === 'string')
           return service.collectRecording(payload);
-        if (op === 'list') return service.list(typeof payload === 'number' ? payload : 0);
+        if (op === 'list') return service.list(
+          typeof payload === 'number' ? payload : typeof payload?.offset === 'number' ? payload.offset : 0,
+          typeof payload?.search === 'string' ? payload.search : '',
+        );
         if (op === 'detail' && typeof payload === 'string') return service.detail(payload);
         if (op === 'delete' && typeof payload === 'string') return service.delete(payload);
         if (op === 'rename' && typeof payload?.hash === 'string' && typeof payload.title === 'string')

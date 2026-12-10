@@ -35,6 +35,7 @@
       <div class="workspace">
         <section class="history" aria-labelledby="history-title">
           <h2 id="history-title" data-text="history"></h2>
+          <input id="search" type="search" maxlength="200" />
           <p id="loading" data-text="loading"></p>
           <p id="empty" data-text="empty" hidden></p>
           <ul id="list"></ul>
@@ -59,6 +60,7 @@
               <div class="actions">
                 <button id="transcribe" class="primary" data-text="asrStart"></button
                 ><button id="cancel-transcription" data-text="cancel" hidden></button>
+                <button id="copy-transcript" data-text="copyTranscript" hidden></button>
               </div>
               <p id="transcription-error" role="status" hidden></p>
               <div id="transcript-content"></div>
@@ -99,6 +101,14 @@
         </section>
       </div>
     </main>
+    <dialog id="transcript-copy-dialog" aria-labelledby="transcript-copy-title">
+      <form method="dialog">
+        <h2 id="transcript-copy-title" data-text="copyTranscript"></h2>
+        <p data-text="transcriptCopyHint"></p>
+        <textarea id="transcript-copy-text" readonly rows="8" aria-labelledby="transcript-copy-title"></textarea>
+        <button data-text="closeTranscriptCopy"></button>
+      </form>
+    </dialog>
     <dialog id="confirmation">
       <form method="dialog">
         <h2 data-text="deleteTitle"></h2>
