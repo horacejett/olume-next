@@ -2331,6 +2331,23 @@ export function getGhostNodeRuntimeBroker(): GhostNodeRuntimeBroker {
         });
       },
       ownerScope: ghostOwnerScope,
+      resolveConnectorDataDir: (ghost) => {
+        const owner = getActiveAppSession();
+        const storagePart = installedGhostStoragePart(ghost);
+        if (!owner.dataOwnerId || !ghostOwnerScope.isStable(owner) || ghost.instanceKey !== storagePart) return null;
+        const ownerPath = ownerScopedUserDataPath();
+        const root = ownerScopedUserDataPath('connector-runtime');
+        const dir = path.join(root, storagePart);
+        for (const entry of [ownerPath, root, dir]) {
+          fs.mkdirSync(entry, { recursive: true, mode: 0o700 });
+          const stat = fs.lstatSync(entry);
+          if (!stat.isDirectory() || stat.isSymbolicLink()) return null;
+        }
+        const canonicalOwner = fs.realpathSync(ownerPath);
+        const canonicalDir = fs.realpathSync(dir);
+        return ghostOwnerScope.isStable(owner)
+          && canonicalDir === path.join(canonicalOwner, 'connector-runtime', storagePart) ? canonicalDir : null;
+      },
       readSecret: (ghostId, secretKey) => readGhostSecret(ghostId, secretKey),
       secretSaved: ghostSecretSaved,
       resolveOauthSecret: async (ghostId, secretKey, accountId) => {
