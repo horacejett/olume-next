@@ -2,7 +2,7 @@
 const operations = { list_providers: 'connector/providers', describe_action: 'connector/schema', run_action: 'connector/run' };
 const channel = new BroadcastChannel('olume-connectors-catalog-v1');
 const connectionState = import('./connection-state.js');
-const platformMethods = new Set(['providers', 'provider', 'connections', 'connect', 'disconnect', 'oauth-config', 'oauth-start']);
+const platformMethods = new Set(['providers', 'provider', 'connections', 'connect', 'disconnect', 'oauth-config', 'oauth-start', 'schema', 'history', 'manual-run']);
 const toolMethods = { list_providers: 'providers', describe_action: 'schema', run_action: 'run' };
 
 async function platformState() {
@@ -78,13 +78,17 @@ cindy.onHostMessage(async (message) => {
   }
 });
 
-// 面板仅可读目录，不能借页面消息发起任意平台操作或伪造工具调用编号。
+// 本地连接页按固定方法管理授权、查看历史或发起手动试运行，不接受代理 URL 或工具调用编号。
 channel.onmessage = async ({ data }) => {
   if (!data || typeof data.id !== 'string' || data.id.length > 80) return;
   if (data.type === 'platform-request' && platformMethods.has(data.method)) {
     try {
-      const response = await cindy.node.request({ method: 'connector-platform/' + data.method,
-        params: data.params ?? {}, timeoutMs: 24_000 });
+      const manual = data.method === 'manual-run';
+      const params = manual
+        ? { action: data.params?.action, input: data.params?.input, connection: data.params?.connection, manual: true }
+        : (data.params ?? {});
+      const response = await cindy.node.request({ method: 'connector-platform/' + (manual ? 'run' : data.method),
+        params, timeoutMs: 24_000 });
       channel.postMessage({ type: 'platform-result', id: data.id, ...response });
     } catch { channel.postMessage({ type: 'platform-result', id: data.id, ok: false }); }
     return;

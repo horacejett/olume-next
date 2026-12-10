@@ -1,4 +1,4 @@
-OLUME Connectors 0.2.0
+OLUME Connectors 0.2.1
 
 OLUME integration code is licensed under Apache-2.0 (LICENSE).
 
@@ -6,7 +6,8 @@ This plugin embeds the OpenConnector headless runtime, provider catalog and
 migrations from `@oomol-lab/open-connector` v1.11.0 and selected original Hacker
 News and Abstract provider source, copyright 2026 OOMOL. Upstream source is
 oomol-lab/open-connector commit 3d673b103d5c14b4ade6b8fc4802fcbdafe62091.
-The bundle changes asset lookup for packaging and runs inside an OLUME
+The bundle changes asset lookup for packaging and adapts the OpenConnector
+run-log store to retain execution facts only. It runs inside an OLUME
 owner-scoped process. These embedded portions use OpenConnector's modified
 Apache-2.0 terms in vendor/open-connector/LICENSE.txt together with
 vendor/open-connector/LICENSE-APACHE-2.0.txt and NOTICE.md. This is an embedded

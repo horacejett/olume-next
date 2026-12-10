@@ -2,7 +2,7 @@ import { build } from '../../../node_modules/esbuild/lib/main.js';
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const snapshot = JSON.parse(readFileSync(resolve(root, 'vendor/open-connector/SOURCE.json'), 'utf8'));
@@ -16,7 +16,7 @@ await build({ absWorkingDir: root, entryPoints: ['src/vendor-entry.mjs'], bundle
 await build({ absWorkingDir: root, entryPoints: ['src/worker.ts'], bundle: true, platform: 'node',
   format: 'cjs', target: 'node22', outfile: 'node/worker.cjs', legalComments: 'eof' });
 
-// 完整目录沿用上游发布的 Node 运行库。只替换资产定位，协议与执行器保持原实现。
+// 完整目录与执行器沿用上游运行库，在资产定位与历史写入处适配本机宿主。
 const headless = await build({
   absWorkingDir: root,
   metafile: true,
@@ -26,8 +26,20 @@ const headless = await build({
   external: ['proxy-agent', 'bun:sqlite', 'cloudflare:workers', 'cpu-features', '*.node'],
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
   plugins: [{
-    name: 'olume-connector-assets',
+    name: 'olume-connector-embedding',
     setup(builder) {
+      builder.onLoad({ filter: /open-connector[\\/]src[\\/]server[\\/]connect-app\.js$/ }, ({ path }) => {
+        const contents = readFileSync(path, 'utf8');
+        const original = 'runs: options.runtimeDatabase.runLogStore,';
+        if (contents.split(original).length !== 2) throw new Error('OpenConnector 执行记录入口有变化，请核对固定版本。');
+        const historyImport = JSON.stringify(resolve(root, 'src/run-history.mjs'));
+        return {
+          contents: `import { protectRunHistory } from ${historyImport};\n`
+            + contents.replace(original, 'runs: protectRunHistory(options.runtimeDatabase.runLogStore),'),
+          resolveDir: dirname(path),
+          loader: 'js',
+        };
+      });
       builder.onLoad({ filter: /open-connector[\\/]src[\\/]server[\\/]connector-assets\.js$/ }, ({ path }) => {
         const contents = readFileSync(path, 'utf8');
         const original = '../../assets/open-connector/';

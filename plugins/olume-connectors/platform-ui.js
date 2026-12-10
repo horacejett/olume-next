@@ -1,4 +1,5 @@
 import { CONNECTION_LOCK, readConnectionState } from './connection-state.js';
+import { createOperationsView } from './platform-operations.js';
 
 const channel = new BroadcastChannel('olume-connectors-catalog-v1');
 const port = {
@@ -24,6 +25,8 @@ const port = {
     });
   },
 };
+
+const operationsView = createOperationsView(port);
 
 async function writeSecret(key, value) {
   const response = await fetch('/secrets/' + key, {
@@ -331,12 +334,20 @@ async function openProvider(id) {
       focused.append(oauthForm);
     }
 
-    const operations = element('details');
-    operations.append(element('summary', '平台操作'));
-    for (const action of provider.actions ?? []) {
-      operations.append(element('p', action.id + ' · ' + (action.description || '')));
+    const actions = provider.actions ?? [];
+    if (actions.length) {
+      const operations = element('details');
+      const select = element('select');
+      select.setAttribute('aria-label', '平台操作');
+      for (const action of actions) {
+        const option = element('option', action.id);
+        option.value = action.id;
+        select.append(option);
+      }
+      operations.append(element('summary', '平台操作'), select,
+        button('查看并试运行', () => operationsView.open(select.value, provider, connections)));
+      focused.append(operations);
     }
-    focused.append(operations);
   } catch (error) {
     if (version === detailVersion) focused.replaceChildren(element('p', error.message));
   }
@@ -357,6 +368,7 @@ async function initialize() {
     await readConnections();
     await renderCatalog();
     fallback.hidden = true;
+    operationsView.enable();
   } catch (error) {
     showError(error);
     fallback.hidden = false;

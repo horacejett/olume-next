@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -6,7 +6,7 @@ import { ConnectorError } from './service.js';
 
 type Fields = Record<string, unknown>;
 type Runtime = { fetch(request: Request): Promise<Response>; close(): Promise<void> };
-type RuntimeOptions = { dataDir: string; publicOrigin: string; encryptionKey: string; adminToken: string; runtimeToken: string };
+type RuntimeOptions = { dataDir: string; publicOrigin: string; encryptionKey: string; adminToken: string; runtimeToken: string; runLimit: number };
 type StartRuntime = (options: RuntimeOptions) => Promise<Runtime>;
 type StartedRuntime = { runtime: Runtime; adminToken: string; runtimeToken: string };
 export type PlatformAuthority = { dataDir?: string; key?: string; input?: string };
@@ -109,7 +109,7 @@ export function createPlatformService(startRuntime: StartRuntime = loadRuntime, 
     }
     const adminToken = randomBytes(32).toString('hex');
     const runtimeToken = randomBytes(32).toString('hex');
-    const ready = startRuntime({ dataDir, publicOrigin: localOrigin, encryptionKey: key, adminToken, runtimeToken })
+    const ready = startRuntime({ dataDir, publicOrigin: localOrigin, encryptionKey: key, adminToken, runtimeToken, runLimit: 500 })
       .then((runtime) => ({ runtime, adminToken, runtimeToken }));
     runtime = { directory: dataDir, key, ready };
     try {
@@ -273,11 +273,31 @@ export function createPlatformService(startRuntime: StartRuntime = loadRuntime, 
           if (args.provider !== undefined) throw new ConnectorError('INVALID_INPUT', '请选择查询平台或查看单项操作。');
           return request(start, '/api/actions/' + encodeURIComponent(text(args.action, actionId)));
         }
+        case 'connector-platform/history': {
+          const query = new URLSearchParams({ limit: '30' });
+          if (args.service !== undefined) query.set('service', text(args.service, providerId));
+          if (args.cursor !== undefined) query.set('cursor', text(args.cursor, /^[A-Za-z0-9%._-]{1,512}$/));
+          return request(start, '/api/runs?' + query);
+        }
         case 'connector-platform/run': {
           const action = text(args.action, actionId);
-          const selectedId = args.connection === undefined ? undefined : text(args.connection, connectionId);
+          const manual = args.manual === true;
           const service = action.slice(0, action.indexOf('.'));
           let connectionName: string | undefined;
+          const input = manual ? fields(args.input) : (args.input ?? {});
+          const publicRun = manual && args.connection === null;
+          if (publicRun) {
+            const provider = fields(await request(start, '/api/providers/' + service));
+            if (!Array.isArray(provider.authTypes) || provider.authTypes.length !== 1 || provider.authTypes[0] !== 'no_auth') {
+              throw new ConnectorError('CONNECTION_GONE', '请先选择当前已授权的连接。');
+            }
+            // A fresh alias forces the upstream anonymous connection path, even if old rows survive a provider update.
+            connectionName = 'olume-public-' + randomUUID();
+          }
+          if (manual && args.connection === undefined) {
+            throw new ConnectorError('CONNECTION_GONE', '请先选择当前已授权的连接。');
+          }
+          const selectedId = publicRun || args.connection === undefined ? undefined : text(args.connection, connectionId);
           if (selectedId) {
             const list = await request(start, '/api/connections') as Fields[];
             const selected = list.find((row) => row.id === selectedId && row.service === service
@@ -285,9 +305,13 @@ export function createPlatformService(startRuntime: StartRuntime = loadRuntime, 
             if (!selected) throw new ConnectorError('CONNECTION_GONE', '当前任务选择的连接不可用。');
             connectionName = publicConnection(selected).connectionName;
           }
-          return request(start, '/v1/actions/' + encodeURIComponent(action), 'POST', {
-            input: args.input ?? {}, ...(connectionName ? { connectionName } : {}),
+          const response = await request(start, '/v1/actions/' + encodeURIComponent(action), 'POST', {
+            input, ...(connectionName ? { connectionName } : {}),
           }, selectedId);
+          if (!manual) return response;
+          const payload = fields(response);
+          if (payload.success !== true) throw new ConnectorError('PLATFORM_OPERATION_FAILED', defaultFailure);
+          return { output: payload.data ?? null };
         }
         default:
           throw new ConnectorError('UNKNOWN_METHOD', '不支持此连接操作。');
