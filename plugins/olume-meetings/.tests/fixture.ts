@@ -132,6 +132,7 @@ export async function fixture() {
     owned,
     otherOwner,
     control,
+    mediaPath: (ref: string) => path.join(mediaRoot, ref),
     readMedia: (ref: string) => readFile(path.join(mediaRoot, ref)),
     close: async () => {
       await slot.disposeAll();

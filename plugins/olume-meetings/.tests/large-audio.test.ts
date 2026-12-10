@@ -3,17 +3,18 @@ import { MeetingService } from '../service.js';
 import { MAX_BYTES } from '../audio.js';
 import { createPcmWavHeader, PCM_BYTES_PER_SECOND } from '../../../apps/desktop/src/main/meeting-recording/wav';
 import { fixture } from './fixture';
+import { asrConfig, asrFixture, fakeToken } from './asr-fixture';
 
-function longFile() {
-  const bytes = MAX_BYTES + 1024;
-  const name = '长会议.wav';
+function longFile(bytes = MAX_BYTES + 1024, ext = 'wav') {
+  const name = `长会议.${ext}`;
   const header = createPcmWavHeader(bytes - 44);
-  const file = new File([], name, { lastModified: 123, type: 'audio/wav' });
+  const file = new File([], name, { lastModified: 123, type: ext === 'webm' ? 'audio/webm' : 'audio/wav' });
   Object.defineProperty(file, 'size', { value: bytes });
   const wholeFile = vi.spyOn(file, 'arrayBuffer').mockRejectedValue(new Error('Large file materialized'));
   const slices = vi.spyOn(file, 'slice').mockImplementation((start = 0, end = bytes) => {
     const block = Buffer.alloc(end - start);
     if (start < header.length) header.copy(block, 0, start);
+    if (ext === 'webm' && start === 0) Buffer.from([0x1a, 0x45, 0xdf, 0xa3]).copy(block);
     return new Blob([new Uint8Array(block)], { type: file.type });
   });
   return { file, slices, wholeFile, duration: (bytes - 44) / PCM_BYTES_PER_SECOND };
@@ -94,3 +95,150 @@ describe('大会议音频归档', () => {
     }
   });
 });
+
+// Unit integration: plugin import/transcription -> actual Library and Host/Network handlers.
+// A meeting above the removed 50 MiB gate previously never reached the configured ASR.
+// Read each synthetic HTTP body incrementally to catch buffering or incomplete segments.
+async function consumeBody(init: RequestInit, map = (part: Uint8Array) => part) {
+  const reader = (init.body as ReadableStream<Uint8Array>).getReader();
+  let bytes = 0;
+  const first: Buffer[] = [];
+  let headerBytes = 0;
+  let last = Buffer.alloc(0);
+  while (true) {
+    const block = await reader.read();
+    if (block.done) break;
+    const chunk = map(block.value);
+    bytes += block.value.byteLength;
+    expect(block.value.byteLength).toBeLessThan(400_000);
+    if (headerBytes < 1024) {
+      const header = Buffer.from(chunk.subarray(0, 1024 - headerBytes));
+      first.push(header);
+      headerBytes += header.length;
+    }
+    last = Buffer.from(chunk.subarray(-1024));
+  }
+  expect(bytes).toBe(Number(new Headers(init.headers).get('content-length')));
+  return { bytes, first: Buffer.concat(first), last };
+}
+
+it('自建兼容服务原样流式接收超过 50 MiB 的 WebM，保留归档并沿用凭据绑定', async () => {
+  const f = await asrFixture();
+  try {
+    f.asr.mime = 'audio/webm';
+    const service = new MeetingService(f.host);
+    const { file, duration } = longFile(MAX_BYTES + 4, 'webm');
+    const signal = new AbortController().signal;
+    const { meeting } = await service.importLargeFile(file, duration, signal);
+    f.streamFetch.mockImplementationOnce(async (_url, init) => {
+      const body = await consumeBody(init);
+      expect(body.bytes).toBeGreaterThan(file.size);
+      expect(body.first.indexOf(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))).toBeGreaterThan(0);
+      expect(body.first.toString('utf8')).toContain('filename="recording.webm"');
+      expect(body.first.toString('utf8')).toContain('Content-Type: audio/webm');
+      expect(body.last.toString('utf8')).toMatch(/--olume-meeting-[a-f0-9-]+--\r\n$/);
+      return Response.json(f.asr.body);
+    });
+    await service.transcriptions.start(meeting.hash, asrConfig);
+    await service.transcriptions.jobs.get(meeting.hash)?.done;
+    expect(f.streamFetch).toHaveBeenCalledExactlyOnceWith(
+      'https://asr.example.invalid/prefix/v1/audio/transcriptions',
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${fakeToken}` }), redirect: 'error' }),
+    );
+    expect(f.fetchImpl).not.toHaveBeenCalled();
+    expect(await new MeetingService(f.host).detail(meeting.hash)).toMatchObject({
+      libraryPath: meeting.libraryPath, bytes: file.size, transcription: { state: 'completed' },
+    });
+  } finally {
+    await f.close();
+  }
+}, 25_000);
+
+it('官方 OpenAI 分段上传长 WAV，保留原时间轴且不把独立说话人误认成同一人', async () => {
+  const f = await asrFixture();
+  try {
+    f.allowedHost.add('api.openai.com');
+    const service = new MeetingService(f.host);
+    const { file, duration } = longFile();
+    const { meeting } = await service.importLargeFile(file, duration, new AbortController().signal);
+    const audioBytes: number[] = [];
+    f.streamFetch.mockImplementation(async (_url, init) => {
+      const body = await consumeBody(init);
+      const at = body.first.indexOf('RIFF');
+      expect(at).toBeGreaterThan(0);
+      const dataBytes = body.first.readUInt32LE(at + 40);
+      expect(dataBytes + 44).toBeLessThanOrEqual(25_000_000);
+      audioBytes.push(dataBytes);
+      return Response.json(f.asr.body);
+    });
+    await service.transcriptions.start(meeting.hash, { ...asrConfig, endpoint: 'https://api.openai.com/v1' });
+    await service.transcriptions.jobs.get(meeting.hash)?.done;
+    expect(audioBytes).toHaveLength(3);
+    expect(audioBytes.reduce((sum, part) => sum + part, 0)).toBe(file.size - 44);
+    const offset = (index: number) => Math.round(audioBytes.slice(0, index).reduce((sum, bytes) => sum + bytes, 0) * 1000 / PCM_BYTES_PER_SECOND);
+    const detail = await service.detail(meeting.hash);
+    expect(detail?.transcription?.transcript.segments).toMatchObject([
+      { startMs: 125, endMs: 875, speaker: '1.A' },
+      { startMs: 125 + offset(1), endMs: 875 + offset(1), speaker: '2.A' },
+      { startMs: 125 + offset(2), endMs: 875 + offset(2), speaker: '3.A' },
+    ]);
+
+    // A provider rejection must not overwrite the prior complete transcript, or submit more parts.
+    f.streamFetch.mockClear().mockImplementationOnce(async (_url, init) => {
+      await (init.body as ReadableStream).cancel();
+      return new Response(null, { status: 413 });
+    });
+    await service.transcriptions.start(meeting.hash, { ...asrConfig, endpoint: 'https://api.openai.com/v1' });
+    await service.transcriptions.jobs.get(meeting.hash)?.done;
+    expect(f.streamFetch).toHaveBeenCalledTimes(1);
+    expect((await service.detail(meeting.hash))?.transcription).toMatchObject({
+      state: 'error', errorCode: 'AUDIO_PROVIDER_LIMIT', transcript: detail?.transcription?.transcript,
+    });
+  } finally {
+    await f.close();
+  }
+}, 25_000);
+
+it('火山极速版超过官方单文件上限时流送多个独立请求，合成逐字稿完整归档', async () => {
+  const f = await asrFixture();
+  try {
+    f.volcSecrets.set('volc_api_key', 'synthetic-key');
+    const service = new MeetingService(f.host);
+    const { file, duration } = longFile(100_000_044);
+    const { meeting } = await service.importLargeFile(file, duration, new AbortController().signal);
+    const dataSizes: number[] = [];
+    const requestIds = new Set<string>();
+    f.volcFetch.mockImplementation(async (_url, init) => {
+      requestIds.add(String(new Headers(init.headers).get('X-Api-Request-Id')));
+      // The first data chunk starts after the JSON template prefix. The WAV header
+      // may span adjacent base64 chunks; the end's padding is checked by Content-Length.
+      let index = 0;
+      const body = await consumeBody(init, (block) => {
+        if (index++ === 0 || block[0] === 34) return new Uint8Array();
+        return Buffer.from(Buffer.from(block).toString('ascii'), 'base64');
+      });
+      expect(body.first.toString('ascii', 0, 4)).toBe('RIFF');
+      const bytes = body.first.readUInt32LE(40);
+      expect(bytes + 44).toBeLessThanOrEqual(100_000_000);
+      dataSizes.push(bytes);
+      return Response.json({ result: {
+        text: '合成整段', utterances: [{ text: '合成整段', start_time: 0, additions: { speaker: 1 } }],
+      } }, { headers: { 'x-api-status-code': '20000000' } });
+    });
+    await service.transcriptions.start(meeting.hash, {
+      ...asrConfig, provider: 'doubao', authMode: 'api-key', hotwords: '', diarization: true,
+    });
+    await service.transcriptions.jobs.get(meeting.hash)?.done;
+    expect(requestIds.size).toBe(2);
+    expect(dataSizes.reduce((sum, part) => sum + part, 0)).toBe(file.size - 44);
+    expect((await service.detail(meeting.hash))?.transcription).toMatchObject({
+      state: 'completed',
+      transcript: { segments: [
+        { startMs: 0, speaker: '1.1' },
+        { startMs: Math.round(dataSizes[0] * 1000 / PCM_BYTES_PER_SECOND), speaker: '2.1' },
+      ] },
+    });
+  } finally {
+    await f.close();
+  }
+}, 30_000);

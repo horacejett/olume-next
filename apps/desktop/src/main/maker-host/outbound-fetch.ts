@@ -944,6 +944,16 @@ async function normalizeForUndici(
   };
 }
 
+/** 一次性文件流直接交给 dispatcher，不进入可重放请求的整包缓冲逻辑。 */
+export async function outboundStreamingPost(url: string, init: StreamingPostInit): Promise<Response> {
+  const dispatcher = await resolveOutboundDispatcher(url, { signal: init.signal ?? undefined });
+  init.signal?.throwIfAborted();
+  if (!dispatcher) return globalThis.fetch(url, init);
+  return (await undiciFetch(url, { ...init, dispatcher } as never)) as unknown as Response;
+}
+
+export type StreamingPostInit = RequestInit & { method: 'POST'; redirect: 'error'; duplex: 'half' };
+
 /**
  * `undici` 自己的 fetch 签名版本 —— 调用点已经在用 `import { fetch as undiciFetch }`
  * 且消费 undici 的 Response(如 `response.body?.cancel()`)时用这个,避免为了换通道

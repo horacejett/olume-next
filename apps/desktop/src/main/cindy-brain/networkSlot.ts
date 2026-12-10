@@ -780,6 +780,10 @@ export class GhostNetworkSlot {
     /** 仅统一 ASR Host 调用传入，沙箱 fetch-request 的同名字段不生效。 */
     signal: AbortSignal;
     connectionKey: string;
+    meetingUpload?: {
+      timeoutMs: number;
+      post(url: string, headers: Record<string, string>, signal: AbortSignal): Promise<Response>;
+    };
   }): Promise<GhostPipeFetchResult> {
     const p = payload as {
       url?: unknown;
@@ -805,6 +809,11 @@ export class GhostNetworkSlot {
         return { ok: false, message: `method 仅支持 ${GHOST_FETCH_METHODS.join(' / ')}` };
       }
       method = p.method as GhostFetchMethod;
+    }
+    const meetingUpload = hostOptions?.meetingUpload;
+    if (meetingUpload && (method !== 'POST' || p.body !== undefined || p.upload !== undefined ||
+        p.uploadDir !== undefined || p.as !== undefined || p.authAccount !== undefined || p.callId !== undefined)) {
+      return { ok: false, message: '会议转写上传参数无效' };
     }
     if (p.callId !== undefined && (typeof p.callId !== 'string' || p.callId.length === 0 || p.callId.length > MAX_CALL_ID_LEN)) {
       return { ok: false, message: 'callId 不合法(1–128 字符的字符串,或不传)' };
@@ -1119,7 +1128,7 @@ export class GhostNetworkSlot {
     const cancelFromHost = () => controller.abort();
     hostOptions?.signal.addEventListener('abort', cancelFromHost, { once: true });
     if (hostOptions?.signal.aborted) cancelFromHost();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), meetingUpload?.timeoutMs ?? timeoutMs);
     timer.unref?.();
     let holdingMediaGate = false;
     const guardedFetchReleases: Array<() => Promise<void>> = [];
@@ -1284,7 +1293,9 @@ export class GhostNetworkSlot {
           if (!hopHostDeclared && !hopAgentMediated) {
             return { ok: false, message: '当前 Agent 调用已结束，未声明目标不再允许访问' };
           }
-          if (hopAgentMediated) {
+          if (meetingUpload) {
+            response = await meetingUpload.post(currentUrl.toString(), hopHeaders, controller.signal);
+          } else if (hopAgentMediated) {
             const guarded = await this.deps.fetchPublicImpl(
               currentUrl.toString(),
               fetchInit,
@@ -1303,7 +1314,8 @@ export class GhostNetworkSlot {
           assertStillValid();
           responseConnectionInjected = currentConnectionInjected;
           responseMethod = currentMethod;
-          if (![301, 302, 303, 307, 308].includes(response.status)) break;
+          // 一次性音频流不重放，也不在重定向后重新上传。
+          if (meetingUpload || ![301, 302, 303, 307, 308].includes(response.status)) break;
           const location = response.headers.get('location');
           if (!location) break; // 3xx 无 Location:按普通响应回给意识
           if (hop === MAX_REDIRECTS) {
@@ -1353,6 +1365,7 @@ export class GhostNetworkSlot {
           response.status === 401
           && (usedExchange || oauthInjected.size > 0 || responseConnectionInjected.size > 0)
           && attempt === 0
+          && !meetingUpload
         ) {
           // 丢弃本次响应体(best-effort),换新令牌整链重试一次。
           try {

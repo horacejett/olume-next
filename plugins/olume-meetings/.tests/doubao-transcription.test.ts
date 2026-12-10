@@ -32,8 +32,8 @@ it('选用火山后走本账户保险库、固定端点及真实媒体归属，�
       method: 'POST', redirect: 'error',
       headers: { 'X-Api-Key': fakeKey, 'X-Api-Resource-Id': DOUBAO_FLASH_RESOURCE, 'X-Api-Sequence': '-1' },
     });
-    expect(String(init.body)).not.toContain(fakeKey);
-    expect(JSON.parse(String(init.body))).toMatchObject({
+    expect(f.volcBodies[0]).not.toContain(fakeKey);
+    expect(JSON.parse(f.volcBodies[0])).toMatchObject({
       audio: { data: Buffer.from(audio).toString('base64'), format: 'wav', language: 'zh-CN' },
       request: { enable_speaker_info: true, corpus: { context: expect.stringContaining('消防') } },
     });

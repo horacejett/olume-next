@@ -20,11 +20,14 @@ export function transcriptionLabel(state, t) {
 /** @param {string | undefined} code @param {Texts} t */
 export function transcriptionError(code, t) {
   if (!code) return '';
+  const errors = /** @type {Texts & {asrProviderLimit?: string, asrMediaChanged?: string}} */ (t);
   /** @type {Record<string, string>} */
   const labels = {
     AUTH_REJECTED: t.asrAuthRejected,
     AUDIO_FORMAT: t.asrDoubaoFormat,
-    AUDIO_TOO_LARGE: t.asrLargeLocal,
+    AUDIO_TOO_LARGE: errors.asrProviderLimit ?? t.asrError,
+    AUDIO_PROVIDER_LIMIT: errors.asrProviderLimit ?? t.asrError,
+    MEDIA_CHANGED: errors.asrMediaChanged ?? t.asrError,
     TIMEOUT: t.asrTimeout,
     RESPONSE_INVALID: t.asrInvalidResponse,
     UNSUPPORTED: t.asrUnsupported,

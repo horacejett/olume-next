@@ -58,6 +58,7 @@ import {
   createPinnedProxyDispatcher,
   guardedOutboundFetch,
   outboundFetch,
+  outboundStreamingPost,
   outboundUndiciFetch,
   resetOutboundFetchStateForTest,
   rewritePinnedProxyDispatchOptions,
@@ -81,6 +82,25 @@ beforeEach(() => {
 
 afterEach(() => {
   resetOutboundFetchStateForTest();
+});
+
+// Unit regression: using the usual replayable proxy request on a large meeting would read
+// all bytes before the dispatcher got them. This one-shot transport must leave ownership with undici.
+it('outboundStreamingPost hands the unread body to the selected proxy with no replay', async () => {
+  resolverState.resolve.mockResolvedValue('http://127.0.0.1:7890');
+  const pull = vi.fn((controller: ReadableStreamDefaultController<Uint8Array>) => {
+    controller.enqueue(new Uint8Array([1, 2, 3]));
+    controller.close();
+  });
+  const body = new ReadableStream({ pull }, { highWaterMark: 0 });
+  const signal = new AbortController().signal;
+  const url = 'https://asr.example.com/v1/audio/transcriptions';
+  await outboundStreamingPost(url, { method: 'POST', redirect: 'error', duplex: 'half', body, signal });
+  expect(pull).not.toHaveBeenCalled();
+  expect(undiciState.fetch).toHaveBeenCalledExactlyOnceWith(url, expect.objectContaining({
+    dispatcher: expect.any(Dispatcher), method: 'POST', body, signal, duplex: 'half', redirect: 'error',
+  }));
+  await body.cancel();
 });
 
 describe('resolveOutboundDispatcher', () => {

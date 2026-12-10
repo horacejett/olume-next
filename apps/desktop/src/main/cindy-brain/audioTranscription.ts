@@ -7,9 +7,15 @@ import {
   type InstalledGhost,
 } from '../../shared/ghost.js';
 import {
-  doubaoFileOptions, DOUBAO_FLASH_RESOURCE, DOUBAO_FLASH_TIMEOUT_MS,
+  doubaoFileOptions, DOUBAO_FLASH_RESOURCE,
   type DoubaoFileOptions, type DoubaoFileResult,
 } from '../meeting-recording/doubao-file-transcription.js';
+import {
+  accumulateAudioTranscript, MEETING_LIBRARY_AUDIO_PATH, MeetingAudioFileError, meetingAudioParts,
+  type AudioMediaSource, type AudioRequestPart,
+} from '../meeting-recording/audio-file-source.js';
+
+const OPENAI_UPLOAD_BYTES = 25_000_000;
 
 export const AUDIO_TRANSCRIPTION_TIMEOUT_MS = 300_000;
 const MAX_RESULT_CHARS = 1_000_000;
@@ -23,12 +29,20 @@ export interface AudioTranscriptionDeps {
   /** 仅 Host 内部可传入 signal；复用受控上传、凭据注入和现有归属检查。 */
   doubao?(
     ghostId: string, hash: string, options: DoubaoFileOptions, signal: AbortSignal, isCurrent: () => boolean,
+    libraryPath?: string,
   ): Promise<DoubaoFileResult>;
   fetch?(
     ghostId: string,
     request: GhostPipeFetchRequest,
     signal: AbortSignal,
     connectionKey: string,
+  ): Promise<GhostPipeFetchResult>;
+  openMeetingAudio?(
+    ghostId: string, hash: string, signal: AbortSignal, isCurrent: () => boolean, libraryPath?: string,
+  ): Promise<AudioMediaSource | null>;
+  fetchMeetingAudio?(
+    ghostId: string, request: GhostPipeFetchRequest, connectionKey: string, part: AudioRequestPart,
+    fields: Record<string, string>, timeoutMs: number, signal: AbortSignal,
   ): Promise<GhostPipeFetchResult>;
 }
 
@@ -112,6 +126,23 @@ function endpoint(value: unknown): string {
     : `${base.replace(/\/(?:chat\/completions|responses)$/i, '')}/audio/transcriptions`;
 }
 
+function transcriptFromResponse(response: GhostPipeFetchResult): GhostAudioTranscript {
+  if (!response.ok) throw new Error('TRANSPORT_ERROR');
+  if (response.status === 401 || response.status === 403) throw new Error('AUTH_REJECTED');
+  if (response.status === 413) throw new MeetingAudioFileError('AUDIO_PROVIDER_LIMIT');
+  if (response.status < 200 || response.status >= 300) throw new Error('UPSTREAM_UNAVAILABLE');
+  if (!('body' in response) || response.truncated) throw new Error('RESPONSE_INVALID');
+  try {
+    return parseAudioTranscript(response.body);
+  } catch {
+    throw new Error('RESPONSE_INVALID');
+  }
+}
+
+const KNOWN_TRANSCRIPTION_ERRORS = new Set([
+  'PERMISSION_DENIED', 'RESPONSE_INVALID', 'UPSTREAM_UNAVAILABLE', 'AUTH_REJECTED', 'TIMEOUT',
+]);
+
 function canTranscribeDoubao(ghost: InstalledGhost, options: DoubaoFileOptions): boolean {
   if (ghost.manifest.id !== 'olume-meetings') return false;
   const required = options.authMode === 'legacy' ? ['volc_app_id', 'volc_access_token'] : ['volc_api_key'];
@@ -166,6 +197,14 @@ export class GhostAudioTranscription {
     if (typeof input.hash !== 'string' || !/^[a-f0-9]{64}$/.test(input.hash))
       return failure('INVALID_PARAMS');
     const hash = input.hash;
+    let libraryPath: string | undefined;
+    if (input.libraryPath !== undefined) {
+      if (ghost.manifest.id !== 'olume-meetings' || !ghost.manifest.library)
+        return failure('PERMISSION_DENIED');
+      if (typeof input.libraryPath !== 'string' || !MEETING_LIBRARY_AUDIO_PATH.test(input.libraryPath))
+        return failure('INVALID_PARAMS');
+      libraryPath = input.libraryPath;
+    }
     const isDoubao = input.kind === 'transcribe_doubao_audio';
     const doubao = isDoubao ? doubaoFileOptions(input) : null;
     let connectionKey = '';
@@ -203,7 +242,11 @@ export class GhostAudioTranscription {
         },
       };
     }
-    const signature = JSON.stringify(doubao ? [hash, doubao] : [connectionKey, request]);
+    const officialOpenAI = request !== undefined && new URL(request.url).hostname === 'api.openai.com';
+    const shouldStream = request !== undefined && (libraryPath !== undefined || officialOpenAI)
+      && ghost.manifest.id === 'olume-meetings';
+    if (shouldStream && (!this.deps.openMeetingAudio || !this.deps.fetchMeetingAudio)) return failure('UNSUPPORTED');
+    const signature = JSON.stringify(doubao ? [hash, libraryPath, doubao] : [libraryPath, connectionKey, request]);
     this.sweep();
     const previous = this.runs.get(key);
     if (previous)
@@ -223,19 +266,21 @@ export class GhostAudioTranscription {
         current?.enabled === true &&
         ghostInstallApprovalToken(current.approval) === approval &&
         current.manifest.cindy?.media?.includes('deposit') === true &&
+        (!libraryPath || (current.manifest.id === 'olume-meetings' && Boolean(current.manifest.library))) &&
         (doubao ? canTranscribeDoubao(current, doubao)
           : current.manifest.network?.connections?.some((connection) => connection.key === connectionKey) === true)
       );
     };
     const promise = Promise.resolve().then(async (): Promise<GhostPipeModelResult> => {
-      const timer = setTimeout(() => controller.abort('TIMEOUT'),
-        doubao ? DOUBAO_FLASH_TIMEOUT_MS : AUDIO_TRANSCRIPTION_TIMEOUT_MS);
-      timer.unref?.();
+      const timer = !doubao && !shouldStream
+        ? setTimeout(() => controller.abort('TIMEOUT'), AUDIO_TRANSCRIPTION_TIMEOUT_MS)
+        : undefined;
+      timer?.unref?.();
       try {
         if (!isCurrent()) return failure('PERMISSION_DENIED');
         if (controller.signal.aborted) return failure('CANCELLED');
         if (doubao) {
-          const result = await this.deps.doubao!(ghostId, hash, doubao, controller.signal, isCurrent);
+          const result = await this.deps.doubao!(ghostId, hash, doubao, controller.signal, isCurrent, libraryPath);
           if (!isCurrent()) return failure('PERMISSION_DENIED');
           if (controller.signal.aborted)
             return failure(controller.signal.reason === 'TIMEOUT' ? 'TIMEOUT' : 'CANCELLED');
@@ -243,24 +288,12 @@ export class GhostAudioTranscription {
           return { ok: true, kind: 'audio_transcription', runId: String(input.runId),
             transcript: result.transcript, model: DOUBAO_FLASH_RESOURCE };
         }
-        const response = await this.deps.fetch!(ghostId, request!, controller.signal, connectionKey);
+        const transcript = shouldStream
+          ? await this.transcribeStream(ghostId, hash, libraryPath, request!, connectionKey, officialOpenAI, controller.signal, isCurrent)
+          : transcriptFromResponse(await this.deps.fetch!(ghostId, request!, controller.signal, connectionKey));
         if (!isCurrent()) return failure('PERMISSION_DENIED');
         if (controller.signal.aborted)
           return failure(controller.signal.reason === 'TIMEOUT' ? 'TIMEOUT' : 'CANCELLED');
-        if (!response.ok) return failure('TRANSPORT_ERROR');
-        if (response.status < 200 || response.status >= 300)
-          return failure(
-            response.status === 401 || response.status === 403
-              ? 'AUTH_REJECTED'
-              : 'UPSTREAM_UNAVAILABLE',
-          );
-        if (!('body' in response) || response.truncated) return failure('RESPONSE_INVALID');
-        let transcript: GhostAudioTranscript;
-        try {
-          transcript = parseAudioTranscript(response.body);
-        } catch {
-          return failure('RESPONSE_INVALID');
-        }
         return {
           ok: true,
           kind: 'audio_transcription',
@@ -268,15 +301,13 @@ export class GhostAudioTranscription {
           transcript,
           model: String(input.model).trim(),
         };
-      } catch {
+      } catch (error) {
         if (!isCurrent()) return failure('PERMISSION_DENIED');
-        return failure(
-          controller.signal.aborted
-            ? controller.signal.reason === 'TIMEOUT'
-              ? 'TIMEOUT'
-              : 'CANCELLED'
-            : 'TRANSPORT_ERROR',
-        );
+        if (controller.signal.aborted)
+          return failure(controller.signal.reason === 'TIMEOUT' ? 'TIMEOUT' : 'CANCELLED');
+        if (error instanceof MeetingAudioFileError) return failure(error.code);
+        return failure(error instanceof Error && KNOWN_TRANSCRIPTION_ERRORS.has(error.message)
+          ? error.message : 'TRANSPORT_ERROR');
       } finally {
         clearTimeout(timer);
         const run = this.runs.get(key);
@@ -285,6 +316,34 @@ export class GhostAudioTranscription {
     });
     this.runs.set(key, { ghostId, signature, controller, promise });
     return promise;
+  }
+
+  private async transcribeStream(
+    ghostId: string, hash: string, libraryPath: string | undefined, request: GhostPipeFetchRequest,
+    connectionKey: string, officialOpenAI: boolean, signal: AbortSignal, isCurrent: () => boolean,
+  ): Promise<GhostAudioTranscript> {
+    const source = await this.deps.openMeetingAudio!(ghostId, hash, signal, isCurrent, libraryPath);
+    if (!source) throw new Error('PERMISSION_DENIED');
+    try {
+      const { upload, ...networkRequest } = request;
+      const transcript: GhostAudioTranscript = { text: '', segments: [] };
+      for await (const part of meetingAudioParts(source, officialOpenAI ? { bytes: OPENAI_UPLOAD_BYTES } : {}, signal)) {
+        if (!isCurrent()) throw new Error('PERMISSION_DENIED');
+        // Independent connection/request budget: allow upload progress at 64 KiB/s plus the
+        // existing recognition response wait. The user's whole recording has no ASR job timer.
+        const timeoutMs = AUDIO_TRANSCRIPTION_TIMEOUT_MS + Math.ceil(part.bytes / 65_536) * 1_000;
+        const timeout = AbortSignal.timeout(timeoutMs);
+        const response = await this.deps.fetchMeetingAudio!(ghostId, networkRequest, connectionKey,
+          part, upload!.fields!, timeoutMs + 1_000, AbortSignal.any([signal, timeout]));
+        signal.throwIfAborted();
+        if (!isCurrent()) throw new Error('PERMISSION_DENIED');
+        if (timeout.aborted) throw new Error('TIMEOUT');
+        accumulateAudioTranscript(transcript, transcriptFromResponse(response), part);
+      }
+      return transcript;
+    } finally {
+      await source.close();
+    }
   }
 
   private sweep(): void {

@@ -154,8 +154,8 @@ function renderTranscription() {
   start.textContent = record ? t.asrRestart : t.asrStart;
   start.hidden = selected?.bytes === 0;
   element('asr-hint').hidden = start.hidden;
-  start.disabled = busy || active || selected?.state !== 'ready' || Boolean(selected?.libraryPath);
-  element('asr-hint').textContent = selected?.libraryPath ? t.asrLargeLocal : t.asrSendHint;
+  start.disabled = busy || active || selected?.state !== 'ready';
+  element('asr-hint').textContent = t.asrSendHint;
   const copy = /** @type {HTMLButtonElement} */ (element('copy-transcript'));
   copy.hidden = !record?.transcript.text && !record?.transcript.segments.length;
   const cancel = /** @type {HTMLButtonElement} */ (element('cancel-transcription'));

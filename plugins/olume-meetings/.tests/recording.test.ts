@@ -140,7 +140,7 @@ describe('桌面会议录音宿主', () => {
         model: '', endpoint: '', format: 'verbose_json',
       });
       await service.transcriptions.jobs.get(meeting.hash)?.done;
-      expect(JSON.parse(String(f.volcFetch.mock.calls[0][1].body)).audio.data)
+      expect(JSON.parse(f.volcBodies[0]).audio.data)
         .toBe(archive.toString('base64'));
       await expect(service.detail(meeting.hash)).resolves.toMatchObject({
         transcription: { state: 'completed', transcript: { text: '合成火山转写结果' } },

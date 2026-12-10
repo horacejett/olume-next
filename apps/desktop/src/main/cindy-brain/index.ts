@@ -341,6 +341,9 @@ import { GhostConnectionManager } from './ghostConnections.js';
 import { getResolvedMainLocale, t } from '../i18n.js';
 import { getMeetingRecording, hasMeetingRecordingWork, interruptMeetingRecording } from '../meeting-recording/index.js';
 import { transcribeMeetingFileWithDoubao } from '../meeting-recording/doubao-file-transcription.js';
+import {
+  MEETING_LIBRARY_AUDIO_PATH, meetingMultipartUpload, openMeetingAudioFile,
+} from '../meeting-recording/audio-file-source.js';
 import { getDeepLinkMainWindow, openMainWindowPluginEngineSettings } from '../deepLink.js';
 import { reconcileGhostSkillLinks, removeGhostSkillLinksForRoots, ghostSkillPluginRoot } from './skillSlot.js';
 import {
@@ -588,7 +591,7 @@ import {
 import { readModelDisableOverrides } from '../maker-host/model-disable-store.js';
 import { isCatalogMediaModelVisible } from './mediaDisplayVisibility.js';
 import { readProviderOrder } from '../maker-host/provider-order-store.js';
-import { guardedOutboundFetch, outboundFetch } from '../maker-host/outbound-fetch.js';
+import { guardedOutboundFetch, outboundFetch, outboundStreamingPost } from '../maker-host/outbound-fetch.js';
 import { getSharedGhCliTokenSource } from '../git-context/ghCliTokenSource.js';
 import { copyPrivateDeviceCode } from '../plugin-oauth/deviceCodeClipboard.js';
 import { hasCodexOAuthLoginReadOnly } from '../maker-host/codex-oauth-readiness.js';
@@ -5196,11 +5199,16 @@ export function getGhostCindySlot(): GhostCindySlot {
             && current.approval?.state === 'approved' && current.approval.revision === revision;
         }, action, recordingId, range);
       },
-      doubao: (id, hash, options, signal, isCurrent) => transcribeMeetingFileWithDoubao({
+      openMeetingAudio: openGhostMeetingAudio,
+      doubao: (id, hash, options, signal, isCurrent, libraryPath) => transcribeMeetingFileWithDoubao({
         readSecret: (key) => readGhostSecret(id, key),
-        readMedia: (mediaHash) => readGhostOwnedMedia(id, mediaHash),
-        fetch: outboundFetch,
-      }, hash, options, signal, isCurrent),
+        openMedia: () => openGhostMeetingAudio(id, hash, signal, isCurrent, libraryPath),
+        fetch: outboundStreamingPost,
+      }, options, signal, isCurrent),
+      fetchMeetingAudio: (id, request, connectionKey, part, fields, timeoutMs, signal) =>
+        getGhostNetworkSlot().handleFetchRequest(id, request, {
+          signal, connectionKey, meetingUpload: meetingMultipartUpload(part, fields, timeoutMs, outboundStreamingPost),
+        }),
       fetchAudio: (id, request, signal, connectionKey) =>
         getGhostNetworkSlot().handleFetchRequest(id, request, { signal, connectionKey }),
       getGhost: findGhostForInstanceId,
@@ -6035,6 +6043,27 @@ async function readGhostOwnedMedia(ghostId: string, hash: string) {
   } catch {
     return null;
   }
+}
+
+async function openGhostMeetingAudio(
+  ghostId: string, hash: string, signal: AbortSignal, isCurrent: () => boolean, libraryPath?: string,
+) {
+  if (!isCurrent()) return null;
+  if (libraryPath !== undefined) {
+    if (!MEETING_LIBRARY_AUDIO_PATH.test(libraryPath)) return null;
+    const absPath = await getGhostLibrarySlot().resolvePanelFilePath(ghostId, libraryPath);
+    const ext = path.extname(libraryPath);
+    const mimeType = ext === '.webm' ? 'audio/webm' : blobStore.mimeForExt(ext);
+    if (!absPath || !mimeType) return null;
+    const libraryRoot = path.resolve(absPath, '..', '..', '..');
+    return openMeetingAudioFile(absPath, mimeType, ext, isCurrent, signal, libraryRoot);
+  }
+  if (!(await ledger.ghostCanRead(hash, ghostId))) return null;
+  const info = await ledger.getBlobInfo(hash);
+  if (!info) return null;
+  const absPath = blobStore.resolveHashRef(hash, info.ext).absPath;
+  const ext = info.ext === '.weba' ? '.webm' : info.ext;
+  return openMeetingAudioFile(absPath, info.mimeType, ext, isCurrent, signal);
 }
 
 export function getGhostNetworkSlot(): GhostNetworkSlot {

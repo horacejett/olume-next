@@ -7564,6 +7564,8 @@ export type GhostPipeCindyRequest =
       kind: 'transcribe_audio';
       runId: string;
       hash: string;
+      /** 会议插件归档相对路径，由宿主重新解析当前账号作品库。 */
+      libraryPath?: string;
       connectionKey: string;
       endpoint: string;
       model: string;
@@ -7575,6 +7577,8 @@ export type GhostPipeCindyRequest =
       kind: 'transcribe_doubao_audio';
       runId: string;
       hash: string;
+      /** 会议插件归档相对路径，由宿主重新解析当前账号作品库。 */
+      libraryPath?: string;
       authMode: 'api-key' | 'legacy';
       language: string;
       hotwords: string;

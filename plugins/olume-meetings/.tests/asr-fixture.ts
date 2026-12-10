@@ -1,6 +1,7 @@
 import { vi } from 'vitest';
+import { extname } from 'node:path';
 import { fixture } from './fixture';
-import { GhostAudioTranscription } from '../../../apps/desktop/src/main/cindy-brain/audioTranscription';
+import { GhostAudioTranscription, type AudioTranscriptionDeps } from '../../../apps/desktop/src/main/cindy-brain/audioTranscription';
 import {
   GhostNetworkSlot,
   type NetworkSlotDeps,
@@ -8,6 +9,9 @@ import {
 import {
   transcribeMeetingFileWithDoubao, type DoubaoSecretKey,
 } from '../../../apps/desktop/src/main/meeting-recording/doubao-file-transcription';
+import {
+  meetingMultipartUpload, openMeetingAudioFile,
+} from '../../../apps/desktop/src/main/meeting-recording/audio-file-source';
 import packageManifest from '../ghost.json';
 import type { InstalledGhost } from '../../../apps/desktop/src/shared/ghost';
 
@@ -29,6 +33,7 @@ export async function asrFixture() {
       kind: 'chip',
       entry: 'main.js',
       cindy: { media: ['deposit'] },
+      library: true,
       network: {
         hosts: packageManifest.network.hosts,
         secrets: packageManifest.network.secrets,
@@ -50,6 +55,7 @@ export async function asrFixture() {
     enabled: true,
     approval: { state: 'approved', revision: '00000000-0000-4000-8000-000000000001' },
   };
+  const allowedHost = new Set(['asr.example.invalid']);
   const control = {
     hold: false,
     late: false,
@@ -90,9 +96,9 @@ export async function asrFixture() {
     readSecret: () => null,
     getLoginEmail: () => null,
     connections: {
-      hostsFor: (_id, key) => (key === 'asr' ? ['asr.example.invalid'] : ['other.example.invalid']),
+      hostsFor: (_id, key) => (key === 'asr' ? [...allowedHost] : ['other.example.invalid']),
       tokenFor: (_id, host, key) =>
-        control.token && key === 'asr' && host === 'asr.example.invalid'
+        control.token && key === 'asr' && allowedHost.has(host)
           ? { value: fakeToken, header: 'Authorization', format: 'Bearer {value}' }
           : null,
     },
@@ -112,19 +118,37 @@ export async function asrFixture() {
     isSupportedMediaMime: () => false,
   });
   const volcSecrets = new Map<DoubaoSecretKey, string>();
-  const volcFetch = vi.fn(async (_url: string, _init: RequestInit): Promise<Response> =>
-    new Response(JSON.stringify({ result: {
+  const volcBodies: string[] = [];
+  const volcFetch = vi.fn(async (_url: string, init: RequestInit): Promise<Response> => {
+    volcBodies.push(await new Response(init.body).text());
+    return new Response(JSON.stringify({ result: {
       text: '合成火山转写结果',
       utterances: [{ text: '合成火山转写结果', start_time: 125, end_time: 875, additions: { speaker: 2 } }],
-    }}), { headers: { 'x-api-status-code': '20000000' } }));
+    }}), { headers: { 'x-api-status-code': '20000000' } });
+  });
+  const streamFetch = vi.fn(async (_url: string, init: RequestInit): Promise<Response> => {
+    await new Response(init.body).arrayBuffer();
+    return new Response(JSON.stringify(control.body), { status: control.status });
+  });
+  const openMeetingAudio: NonNullable<AudioTranscriptionDeps['openMeetingAudio']> = async (id, hash, signal, current, libraryPath) => {
+    if (id !== 'olume-meetings') return null;
+    const filename = libraryPath === undefined
+      ? f.owned.has(hash) ? f.mediaPath(hash + control.ext) : null
+      : await f.slot.resolvePanelFilePath(id, libraryPath);
+    return filename ? openMeetingAudioFile(filename, control.mime, extname(filename), current, signal, libraryPath ? f.libraryRoot : undefined) : null;
+  };
   const audio = new GhostAudioTranscription({
     getGhost: () => ghost,
-    doubao: (id, hash, options, signal, isCurrent) => transcribeMeetingFileWithDoubao({
+    openMeetingAudio,
+    fetchMeetingAudio: (id, request, connectionKey, part, fields, timeoutMs, signal) =>
+      network.handleFetchRequest(id, request, {
+        signal, connectionKey, meetingUpload: meetingMultipartUpload(part, fields, timeoutMs, streamFetch),
+      }),
+    doubao: (id, hash, options, signal, isCurrent, libraryPath) => transcribeMeetingFileWithDoubao({
       readSecret: (key) => volcSecrets.get(key) ?? null,
-      readMedia: async (mediaHash) => id === 'olume-meetings' && f.owned.has(mediaHash)
-        ? { buffer: await f.readMedia(mediaHash + control.ext), mimeType: control.mime } : null,
+      openMedia: () => openMeetingAudio(id, hash, signal, isCurrent, libraryPath),
       fetch: volcFetch,
-    }, hash, options, signal, isCurrent),
+    }, options, signal, isCurrent),
     getOwnerScopeKey: () => control.owner,
     isOwnerBoundaryPending: () => control.boundary,
     fetch: (id, request, signal, connectionKey) =>
@@ -144,6 +168,9 @@ export async function asrFixture() {
     fetchImpl,
     volcSecrets,
     volcFetch,
+    volcBodies,
+    streamFetch,
+    allowedHost,
     release: () => finish?.(),
     close: async () => {
       audio.abort();

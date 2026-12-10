@@ -142,6 +142,8 @@ export interface CindySlotDeps {
   /** 显式 BYOK 文件转写的 Host 传输；不配置时只拒绝新操作。 */
   fetchAudio?: AudioTranscriptionDeps['fetch'];
   doubao?: AudioTranscriptionDeps['doubao'];
+  openMeetingAudio?: AudioTranscriptionDeps['openMeetingAudio'];
+  fetchMeetingAudio?: AudioTranscriptionDeps['fetchMeetingAudio'];
   meetingRecording?(ghostId: string, action: unknown, id: unknown, range?: { offset?: unknown; length?: unknown }): Promise<MeetingCaptureReply>;
   getGhost(id: string): InstalledGhost | null;
   /** 当前账号作用域；跨 await 的媒体任务必须捕获并持续复核。 */

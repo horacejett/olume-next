@@ -77,7 +77,6 @@ export class TranscriptionController {
       if (this.jobs.has(hash)) fail('asrBusy');
       const meeting = await this.store.get(hash);
       if (meeting?.state !== 'ready' || !meeting.bytes) fail('invalidRequest');
-      if (meeting.libraryPath) fail('asrLargeLocal');
       if (
         !config ||
         (config.provider !== 'doubao' && (!config.model || !config.endpoint || !['json', 'verbose_json'].includes(config.format)))
@@ -93,19 +92,20 @@ export class TranscriptionController {
       );
       const job = { runId, done: Promise.resolve() };
       this.jobs.set(hash, job);
-      job.done = this.finish(hash, meeting.mediaHash ?? hash, runId, config);
+      job.done = this.finish(hash, meeting.mediaHash ?? hash, runId, config, meeting.libraryPath);
       this.store.onChanged();
       return { runId };
     });
   }
 
-  /** @param {string} hash @param {string} mediaHash @param {string} runId @param {import('./.types/contracts').TranscriptionConfig} config */
-  async finish(hash, mediaHash, runId, config) {
+  /** @param {string} hash @param {string} mediaHash @param {string} runId @param {import('./.types/contracts').TranscriptionConfig} config @param {string} [libraryPath] */
+  async finish(hash, mediaHash, runId, config, libraryPath) {
     try {
       let result;
       try {
         const common = {
           type: 'cindy-request', runId, hash: mediaHash, language: config.language || '',
+          ...(libraryPath ? { libraryPath } : {}),
         };
         result = await this.store.host.send(config.provider === 'doubao' ? {
           ...common, kind: 'transcribe_doubao_audio', authMode: config.authMode,

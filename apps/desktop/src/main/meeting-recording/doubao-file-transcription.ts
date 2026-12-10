@@ -1,17 +1,23 @@
 import { randomUUID } from 'node:crypto';
+import type { StreamingPostInit } from '../maker-host/outbound-fetch.js';
 import type { GhostAudioTranscript } from '../../shared/ghost.js';
 import {
   buildDoubaoFileTranscriptionRequest,
   isDoubaoFileTranscriptionSuccess,
   parseDoubaoFileTranscriptionResponse,
 } from './doubao-file-transcription-wire.js';
+import {
+  accumulateAudioTranscript, meetingAudioParts, streamingBody,
+  type AudioMediaSource, type AudioRequestPart,
+} from './audio-file-source.js';
 
 export const DOUBAO_FLASH_URL = 'https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash';
 export const DOUBAO_FLASH_RESOURCE = 'volc.bigasr.auc_turbo';
 export const DOUBAO_FLASH_TIMEOUT_MS = 30 * 60_000;
 export const DOUBAO_SECRET_KEYS = ['volc_api_key', 'volc_app_id', 'volc_access_token'] as const;
 export type DoubaoSecretKey = (typeof DOUBAO_SECRET_KEYS)[number];
-const MAX_FILE_BYTES = 50 * 1024 * 1024;
+// 官方极速版单次文件合同。归档大小独立；超限 PCM 在本机切片。
+const FLASH_REQUEST_LIMIT = { bytes: 100_000_000, durationMs: 2 * 60 * 60_000 };
 const MAX_RESULT_BYTES = 2 * 1024 * 1024;
 const FORMATS: Readonly<Record<string, string>> = {
   'audio/wav': 'wav',
@@ -28,13 +34,13 @@ export interface DoubaoFileOptions {
 
 export interface DoubaoFileDependencies {
   readSecret(key: DoubaoSecretKey): string | null;
-  readMedia(hash: string): Promise<{ buffer: Buffer; mimeType: string } | null>;
-  fetch(url: string, init: RequestInit): Promise<Response>;
+  openMedia(): Promise<AudioMediaSource | null>;
+  fetch(url: string, init: StreamingPostInit): Promise<Response>;
 }
 
 export type DoubaoFileResult =
   | { ok: true; transcript: GhostAudioTranscript }
-  | { ok: false; errorCode: 'AUTH_REJECTED' | 'AUDIO_FORMAT' | 'AUDIO_TOO_LARGE' |
+  | { ok: false; errorCode: 'AUTH_REJECTED' | 'AUDIO_FORMAT' | 'AUDIO_PROVIDER_LIMIT' | 'TIMEOUT' |
       'PERMISSION_DENIED' | 'RESPONSE_INVALID' | 'UPSTREAM_UNAVAILABLE' };
 
 export function doubaoFileOptions(input: Record<string, unknown>): DoubaoFileOptions | null {
@@ -77,7 +83,6 @@ async function readJson(response: Response, signal: AbortSignal): Promise<unknow
  */
 export async function transcribeMeetingFileWithDoubao(
   deps: DoubaoFileDependencies,
-  hash: string,
   options: DoubaoFileOptions,
   signal: AbortSignal,
   isCurrent: () => boolean,
@@ -86,10 +91,9 @@ export async function transcribeMeetingFileWithDoubao(
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'X-Api-Resource-Id': DOUBAO_FLASH_RESOURCE,
-    'X-Api-Request-Id': randomUUID(),
     'X-Api-Sequence': '-1',
   };
-  let userId = headers['X-Api-Request-Id'];
+  let userId: string = randomUUID();
   if (options.authMode === 'legacy') {
     const appId = readDoubaoCredential(deps.readSecret('volc_app_id'));
     const token = readDoubaoCredential(deps.readSecret('volc_access_token'));
@@ -102,20 +106,73 @@ export async function transcribeMeetingFileWithDoubao(
     if (!apiKey) return { ok: false, errorCode: 'AUTH_REJECTED' };
     headers['X-Api-Key'] = apiKey;
   }
-  const media = await deps.readMedia(hash);
-  if (!isCurrent()) return { ok: false, errorCode: 'PERMISSION_DENIED' };
-  signal.throwIfAborted();
+  const media = await deps.openMedia();
   if (!media) return { ok: false, errorCode: 'PERMISSION_DENIED' };
-  if (media.buffer.length > MAX_FILE_BYTES) return { ok: false, errorCode: 'AUDIO_TOO_LARGE' };
-  const audioFormat = FORMATS[media.mimeType];
-  if (!audioFormat || !media.buffer.length) return { ok: false, errorCode: 'AUDIO_FORMAT' };
-  const body = buildDoubaoFileTranscriptionRequest({
-    userId, audioBase64: media.buffer.toString('base64'), audioFormat, language: options.language,
-    customHotwords: options.hotwords, diarization: options.diarization,
-  });
-  const response = await deps.fetch(DOUBAO_FLASH_URL, {
-    method: 'POST', headers, body: JSON.stringify(body), signal, redirect: 'error',
-  });
+  try {
+    if (!isCurrent()) return { ok: false, errorCode: 'PERMISSION_DENIED' };
+    signal.throwIfAborted();
+    const audioFormat = FORMATS[media.mimeType];
+    if (!audioFormat || !media.bytes) return { ok: false, errorCode: 'AUDIO_FORMAT' };
+    const template = buildDoubaoFileTranscriptionRequest({
+      userId, audioBase64: '', audioFormat, language: options.language,
+      customHotwords: options.hotwords, diarization: options.diarization,
+    });
+    const transcript: GhostAudioTranscript = { text: '', segments: [] };
+    for await (const part of meetingAudioParts(media, FLASH_REQUEST_LIMIT, signal)) {
+      if (!isCurrent()) return { ok: false, errorCode: 'PERMISSION_DENIED' };
+      const timeout = AbortSignal.timeout(DOUBAO_FLASH_TIMEOUT_MS);
+      const partSignal = AbortSignal.any([signal, timeout]);
+      try {
+        const response = await deps.fetch(DOUBAO_FLASH_URL, doubaoStreamingRequest(
+          part, template, { ...headers, 'X-Api-Request-Id': randomUUID() }, partSignal,
+        ));
+        const result = await readDoubaoResult(response, partSignal, isCurrent);
+        if (!result.ok) return result;
+        accumulateAudioTranscript(transcript, result.transcript, part);
+      } catch (error) {
+        if (timeout.aborted && !signal.aborted) return { ok: false, errorCode: 'TIMEOUT' };
+        throw error;
+      }
+    }
+    return { ok: true, transcript };
+  } finally {
+    await media.close();
+  }
+}
+
+function doubaoStreamingRequest(
+  part: AudioRequestPart,
+  template: ReturnType<typeof buildDoubaoFileTranscriptionRequest>,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+): StreamingPostInit {
+  const json = JSON.stringify(template);
+  const insertAt = json.indexOf('"data":""') + '"data":"'.length;
+  const prefix = Buffer.from(json.slice(0, insertAt));
+  const suffix = Buffer.from(json.slice(insertAt));
+  return {
+    method: 'POST', signal, redirect: 'error', duplex: 'half',
+    headers: {
+      ...headers, 'Content-Length': String(prefix.length + Math.ceil(part.bytes / 3) * 4 + suffix.length),
+    },
+    body: streamingBody((async function* () {
+      yield prefix;
+      let carry = Buffer.alloc(0);
+      for await (const block of part.stream(signal)) {
+        const combined = carry.length ? Buffer.concat([carry, block]) : block;
+        const end = combined.length - combined.length % 3;
+        if (end) yield Buffer.from(combined.subarray(0, end).toString('base64'));
+        carry = Buffer.from(combined.subarray(end));
+      }
+      if (carry.length) yield Buffer.from(carry.toString('base64'));
+      yield suffix;
+    })()),
+  };
+}
+
+async function readDoubaoResult(
+  response: Response, signal: AbortSignal, isCurrent: () => boolean,
+): Promise<DoubaoFileResult> {
   if (!isCurrent() || signal.aborted) {
     void response.body?.cancel().catch(() => {});
     signal.throwIfAborted();
@@ -126,7 +183,8 @@ export async function transcribeMeetingFileWithDoubao(
     void response.body?.cancel().catch(() => {});
     return {
       ok: false,
-      errorCode: response.status === 401 || response.status === 403 ? 'AUTH_REJECTED' : 'UPSTREAM_UNAVAILABLE',
+      errorCode: response.status === 413 ? 'AUDIO_PROVIDER_LIMIT'
+        : response.status === 401 || response.status === 403 ? 'AUTH_REJECTED' : 'UPSTREAM_UNAVAILABLE',
     };
   }
   if (status === '20000003') {
