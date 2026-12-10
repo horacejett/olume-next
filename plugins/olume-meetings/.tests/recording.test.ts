@@ -226,8 +226,17 @@ describe('桌面会议录音宿主', () => {
       recording.revoke();
       recording.recorder.cancel();
       expect(await other.request('status')).toMatchObject({ ok: true, state: 'idle' });
-      const state = await reopened.request('status');
-      expect(state).toMatchObject({ ok: true, state: 'ready', id: started.id });
+      const states = await Promise.all([
+        reopened.request('status'),
+        reopened.request('open'),
+        reopened.request('status'),
+      ]);
+      expect(states).toEqual(Array(3).fill(expect.objectContaining({ ok: true, state: 'ready', id: started.id })));
+      const changedOwner = setup(undefined, neverStart, folder);
+      const expired = changedOwner.request('status');
+      changedOwner.revoke();
+      await expect(expired).resolves.toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
+      changedOwner.recorder.cancel();
       const raw = await reopened.request('take', started.id);
       expect(raw).toMatchObject({ interrupted: true, duration: 0.25 });
       const send = f.host.send;

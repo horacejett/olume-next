@@ -49,6 +49,7 @@ interface Capture {
 export class MeetingRecordingController {
   private capture: Capture | undefined;
   private timer: NodeJS.Timeout | undefined;
+  private readonly restoreInflight = new Map<string, Promise<void>>();
 
   constructor(
     private readonly createWindow: () => BrowserWindow,
@@ -146,8 +147,24 @@ export class MeetingRecordingController {
   }
 
   private async restore(key: string, current: () => boolean): Promise<void> {
-    if (!this.getSpoolRoot) return;
-    const recovered = await findRecoverableRecording(this.getSpoolRoot(key), MAX_AUDIO_BYTES, current);
+    if (!this.getSpoolRoot || !current()) return;
+    const root = this.getSpoolRoot(key);
+    const pending = this.restoreInflight.get(root);
+    if (pending) {
+      await pending;
+      return;
+    }
+    const restore = this.restoreFromRoot(root, key, current);
+    this.restoreInflight.set(root, restore);
+    try {
+      await restore;
+    } finally {
+      if (this.restoreInflight.get(root) === restore) this.restoreInflight.delete(root);
+    }
+  }
+
+  private async restoreFromRoot(root: string, key: string, current: () => boolean): Promise<void> {
+    const recovered = await findRecoverableRecording(root, MAX_AUDIO_BYTES, current);
     if (!recovered || this.capture || !current()) return;
     const { meta, dir } = recovered;
     const capture: Capture = {

@@ -58,6 +58,7 @@ async function readRecordingSpoolState(dir: string): Promise<RecordingSpoolState
     if (!st.isFile() || st.size > MAX_METADATA_BYTES) return null;
     const value = JSON.parse(await file.readFile('utf8')) as RecordingSpoolState;
     if (!value || !CAPTURE_ID.test(value.id) || !Number.isSafeInteger(value.startedAt) ||
+        value.startedAt < 0 || value.startedAt > 8_640_000_000_000_000 ||
         (value.extension !== 'wav' && !COMPRESSED_EXTENSIONS.has(value.extension)) ||
         (value.phase !== 'recording' && value.phase !== 'ready')) return null;
     return value;
