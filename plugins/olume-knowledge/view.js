@@ -1,5 +1,5 @@
 import { configuredConnection, readConnectionState, SOURCES } from './connection-state.js';
-import { drawGraph } from './graph-view.js';
+import { createGraphViewport, mergeGraph } from './graph-view.js';
 import { loadWords } from './locale.js';
 import { renderSourceManager } from './source-view.js';
 
@@ -10,6 +10,10 @@ const providerNames = { bisheng: words.bisheng, gbrain: 'GBrain' };
 const sources = $('source');
 const results = $('results');
 let currentGraph;
+let graphMatches;
+let graphSelection;
+let graphSearchTimer;
+let graphSearchRevision = 0;
 let documentState;
 let revision = 0;
 let folders = [];
@@ -21,6 +25,12 @@ for (const element of document.querySelectorAll('[data-copy]')) element.textCont
 $('query').ariaLabel = words.query;
 $('query').placeholder = words.query;
 $('breadcrumbs').ariaLabel = words.browse;
+$('graph-search').ariaLabel = words.graphSearch;
+$('graph-search').placeholder = words.graphSearch;
+const graphViewport = createGraphViewport($('graph-canvas'), {
+  select: id => selectGraphNode(id),
+  expand: id => void showGraph(id),
+});
 
 async function request(source, operation, params) {
   try {
@@ -76,6 +86,7 @@ function clearResults() {
   folders = [];
   remainingResults = [];
   currentGraph = undefined;
+  resetGraphSearch();
   results.replaceChildren();
   clearDocument();
   show('graph-view', false);
@@ -132,6 +143,7 @@ function appendNodes() {
 async function browse() {
   if (!selected()) return;
   currentGraph = undefined;
+  resetGraphSearch();
   clearDocument();
   show('graph-view', false);
   const parentId = folders.at(-1)?.id;
@@ -163,27 +175,99 @@ async function openDocument(nodeId) {
   }
 }
 
+function resetGraphSearch() {
+  clearTimeout(graphSearchTimer);
+  graphSearchRevision++;
+  graphMatches = undefined;
+  graphSelection = undefined;
+  $('graph-search').value = '';
+  text('graph-match-count', '');
+}
+
+function updateGraphSelection() {
+  const nodes = $('graph-nodes').querySelectorAll('button[aria-pressed]');
+  for (const button of nodes) button.setAttribute('aria-pressed', String(button.dataset.nodeId === graphSelection));
+  graphViewport.select(graphSelection);
+}
+
+function renderGraphNodes() {
+  const list = $('graph-nodes');
+  const focused = document.activeElement;
+  const focusedId = list.contains(focused) ? focused.dataset.nodeId : undefined;
+  list.replaceChildren();
+  for (const node of graphMatches ?? currentGraph.nodes) {
+    const row = document.createElement('li');
+    const pick = action(node.label, () => selectGraphNode(node.id, true));
+    pick.dataset.nodeId = node.id;
+    pick.setAttribute('aria-pressed', 'false');
+    const expand = action(words.expand, () => void showGraph(node.id));
+    expand.dataset.nodeId = node.id;
+    expand.dataset.action = 'expand';
+    expand.ariaLabel = `${words.expand} · ${node.label}`;
+    row.append(pick, expand);
+    list.append(row);
+    if (node.id === focusedId) (focused.dataset.action === 'expand' ? expand : pick).focus();
+  }
+  updateGraphSelection();
+}
+
+function selectGraphNode(id, focus = false) {
+  if (!currentGraph) return;
+  const result = graphMatches?.find(node => node.id === id);
+  const onGraph = currentGraph.nodes.some(node => node.id === id);
+  if (!result && !onGraph) return;
+  if (result && !onGraph) {
+    const added = mergeGraph(currentGraph, { nodes: [result], edges: [] });
+    if (added.nodes.some(node => node.id === id)) {
+      currentGraph = added;
+      graphViewport.setGraph(currentGraph, true);
+    }
+  }
+  graphSelection = id;
+  updateGraphSelection();
+  if (focus) graphViewport.focus(id);
+  void openDocument(id);
+}
+
 async function showGraph(nodeId) {
+  if (!nodeId) {
+    resetGraphSearch();
+    if (currentGraph) {
+      graphViewport.highlight([]);
+      renderGraphNodes();
+    }
+  }
+  const previous = nodeId ? currentGraph : undefined;
   const graph = await visibleRequest(nodeId ? 'expand' : 'graph', { nodeId });
   if (!graph) return;
-  currentGraph = graph;
+  currentGraph = mergeGraph(previous, graph);
   show('graph-view', true);
   show('welcome', false);
   show('upload', false);
-  show('graph-truncated', graph.truncated);
-  const graphNodes = $('graph-nodes');
-  graphNodes.replaceChildren();
-  const points = drawGraph($('graph-canvas'), graph);
-  for (const node of graph.nodes) {
-    const row = document.createElement('li');
-    row.append(action(node.label, () => void openDocument(node.id)),
-      action(words.expand, () => void showGraph(node.id)));
-    graphNodes.append(row);
+  show('graph-truncated', currentGraph.truncated);
+  graphViewport.setGraph(currentGraph, Boolean(previous), nodeId);
+  if (nodeId) {
+    graphSelection = nodeId;
+    graphViewport.focus(nodeId);
+  } else {
+    clearDocument();
   }
-  $('graph-canvas').onclick = event => {
-    const point = points.find(p => Math.hypot(event.offsetX - p.x, event.offsetY - p.y) < 11);
-    if (point) void openDocument(point.node.id);
-  };
+  renderGraphNodes();
+}
+
+async function searchGraph(source, query, searchRevision) {
+  const reply = await request(source, 'search', { query });
+  if (!currentGraph || sources.value !== source || graphSearchRevision !== searchRevision) return;
+  if (!reply.ok) {
+    text('graph-match-count', words[reply.error] || words.operationFailed);
+    return;
+  }
+  graphMatches = reply.value.map(hit => ({ id: hit.nodeId, label: hit.title }));
+  text('graph-match-count', graphMatches.length ? words.graphMatches.replace('{count}', graphMatches.length) : words.graphNoMatches);
+  graphViewport.highlight(graphMatches.map(node => node.id));
+  const located = graphMatches.find(hit => currentGraph.nodes.some(node => node.id === hit.id));
+  if (located) graphViewport.focus(located.id);
+  renderGraphNodes();
 }
 
 async function refresh(textAfter) {
@@ -224,6 +308,23 @@ sources.addEventListener('change', () => {
 });
 $('browse').addEventListener('click', () => { clearResults(); void browse(); });
 $('graph').addEventListener('click', () => void showGraph());
+$('graph-zoom-in').addEventListener('click', () => graphViewport.zoomBy(1.2));
+$('graph-zoom-out').addEventListener('click', () => graphViewport.zoomBy(1 / 1.2));
+$('graph-fit').addEventListener('click', graphViewport.fit);
+$('graph-search').addEventListener('input', event => {
+  const query = event.target.value.trim();
+  const searchRevision = ++graphSearchRevision;
+  clearTimeout(graphSearchTimer);
+  graphMatches = undefined;
+  graphViewport.highlight([]);
+  text('graph-match-count', query ? words.working : '');
+  if (!currentGraph) return;
+  renderGraphNodes();
+  if (query) {
+    const source = sources.value;
+    graphSearchTimer = setTimeout(() => void searchGraph(source, query, searchRevision), 250);
+  }
+});
 $('more-results').addEventListener('click', appendNodes);
 $('search-form').addEventListener('submit', async event => {
   event.preventDefault();

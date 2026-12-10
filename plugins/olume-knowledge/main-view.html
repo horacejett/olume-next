@@ -33,6 +33,20 @@
       </aside>
       <div class="content">
         <p id="welcome" data-copy="selectDocument"></p>
+        <section id="graph-view" hidden aria-labelledby="graph-title">
+          <h2 id="graph-title" data-copy="graph"></h2>
+          <p id="graph-truncated" hidden data-copy="graphTruncated"></p>
+          <div class="graph-controls">
+            <input type="search" id="graph-search" maxlength="200">
+            <button type="button" id="graph-zoom-in" data-copy="graphZoomIn"></button>
+            <button type="button" id="graph-zoom-out" data-copy="graphZoomOut"></button>
+            <button type="button" id="graph-fit" data-copy="graphFit"></button>
+          </div>
+          <p id="graph-match-count" role="status"></p>
+          <p id="graph-keyboard" class="screen-reader-only" data-copy="graphKeyboard"></p>
+          <canvas id="graph-canvas" tabindex="0" aria-labelledby="graph-title" aria-describedby="graph-keyboard"></canvas>
+          <ul id="graph-nodes"></ul>
+        </section>
         <article id="document" hidden>
           <h2 id="document-title"></h2>
           <p id="citation"></p>
@@ -43,12 +57,6 @@
           <pre id="content"></pre>
           <button type="button" id="more" hidden data-copy="more"></button>
         </article>
-        <section id="graph-view" hidden aria-labelledby="graph-title">
-          <h2 id="graph-title" data-copy="graph"></h2>
-          <p id="graph-truncated" hidden data-copy="graphTruncated"></p>
-          <canvas id="graph-canvas" aria-hidden="true"></canvas>
-          <ul id="graph-nodes"></ul>
-        </section>
         <details id="upload" hidden>
           <summary data-copy="upload"></summary>
           <form id="upload-form">
