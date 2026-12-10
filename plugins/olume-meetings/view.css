@@ -263,6 +263,9 @@ dialog .actions {
   align-items: start;
   margin-bottom: 16px;
 }
+.transcript-segment > button {
+  justify-self: start;
+}
 .transcript-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

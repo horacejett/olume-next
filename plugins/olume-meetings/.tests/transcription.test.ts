@@ -1,3 +1,5 @@
+import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MeetingService } from '../service.js';
 import { asrFixture, asrConfig, fakeToken } from './asr-fixture';
@@ -42,7 +44,7 @@ describe('会议转写完整候选：真实 Library 和统一槽，合成音频 
     expect(await settled(service, hash)).toMatchObject({state: 'completed', transcript: {text: '合成转写结果'}});
     expect(f.asr.aborted).toBe(0);
   });
-  it('schema 1 归档原样升级；旧插件降级会被拒绝', async () => {
+  it('备份 schema 1 后原样升级；旧插件直接降级会被拒绝', async () => {
     const f = await asrFixture();
     fixtures.push(f);
     await f.host.library({ op: 'open' });
@@ -67,8 +69,16 @@ describe('会议转写完整候选：真实 Library 和统一槽，合成音频 
       sql: 'INSERT INTO meetings VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       params: ['a'.repeat(64), '原归档', 'old.wav', 100, 1, 1, '.wav', 'ready'],
     });
+    const backupRoot = join(f.root, 'libraries', 'olume-meetings', '.cindy-library', 'backups');
+    const oldBackups = await readdir(backupRoot);
     const service = new MeetingService(f.host);
     expect((await service.list())[0]).toMatchObject({ title: '原归档', state: 'ready' });
+    const newBackups = await readdir(backupRoot);
+    expect(newBackups.filter(name => !oldBackups.includes(name))).toEqual([
+      expect.stringMatching(/^pre-migrate-\d+-\d+\.db$/),
+    ]);
+    expect((await new MeetingService(f.host).list())[0]).toMatchObject({ title: '原归档' });
+    expect((await readdir(backupRoot)).sort()).toEqual(newBackups.sort());
     expect(f.fetchImpl).not.toHaveBeenCalled();
     expect(
       await f.host.library({

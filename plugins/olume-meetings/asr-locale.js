@@ -40,8 +40,7 @@ export const transcriptionTranslations = {
     asrConnectionLabel: 'ファイル文字起こしサービス',
     asrNoSpeech: '音声の内容が返されませんでした。',
     asrNoTimestamps: '本文のみが返されました。タイムスタンプはありません。',
-    asrSendHint:
-      '設定したサービスに音声を送信し、料金が発生する場合があります。中止はローカルのリクエストを終了しますが、サービス側で処理済みの場合があります。',
+    asrSendHint: '設定した音声サービスで文字起こしします。',
     asrRetryHint:
       'サービスを確認してから再試行してください。新しいリクエストで再び料金が発生する場合があります。',
     asrAuthRejected: '認証が拒否されました。保存したキーを確認してください。',
@@ -92,8 +91,7 @@ export const transcriptionTranslations = {
     asrConnectionLabel: '파일 전사 서비스',
     asrNoSpeech: '음성 내용이 반환되지 않았습니다.',
     asrNoTimestamps: '타임스탬프 없이 본문만 반환되었습니다.',
-    asrSendHint:
-      '오디오를 설정한 서비스로 전송하며 요금이 발생할 수 있습니다. 중지는 로컬 요청을 종료하지만 서비스에서 이미 처리했을 수 있습니다.',
+    asrSendHint: '설정한 음성 서비스로 녹음을 전사합니다.',
     asrRetryHint: '서비스를 확인한 후 재시도하세요. 새 요청에 요금이 다시 발생할 수 있습니다.',
     asrAuthRejected: '인증이 거부되었습니다. 저장된 키를 확인하세요.',
     asrTimeout: '요청이 5분을 초과했습니다.',
@@ -143,8 +141,7 @@ export const transcriptionTranslations = {
     asrConnectionLabel: 'File transcription service',
     asrNoSpeech: 'No speech was returned.',
     asrNoTimestamps: 'This service returned text without timestamps.',
-    asrSendHint:
-      'This sends audio to your configured service and may incur charges. Stopping ends the local request; the service may already have processed it.',
+    asrSendHint: 'Uses your configured transcription service.',
     asrRetryHint: 'Check the service before retrying. A new request may incur charges again.',
     asrAuthRejected: 'The service rejected the credentials. Check the saved key.',
     asrTimeout: 'The request exceeded five minutes.',
@@ -193,8 +190,7 @@ export const transcriptionTranslations = {
     asrConnectionLabel: '文件转写服务',
     asrNoSpeech: '服务未返回语音内容。',
     asrNoTimestamps: '服务只返回了全文，没有时间戳。',
-    asrSendHint:
-      '转写会将此音频发送到你配置的服务，可能产生费用。中止会结束本机请求，服务端可能已经处理。',
+    asrSendHint: '使用已配置的语音服务转写。',
     asrRetryHint: '请检查服务后再重试；新请求可能再次产生费用。',
     asrAuthRejected: '服务拒绝了凭据，请检查已保存的密钥。',
     asrTimeout: '请求已超过 5 分钟。',
@@ -242,8 +238,7 @@ export const transcriptionTranslations = {
     asrConnectionLabel: '檔案轉寫服務',
     asrNoSpeech: '服務未回傳語音內容。',
     asrNoTimestamps: '服務只回傳全文，沒有時間戳記。',
-    asrSendHint:
-      '轉寫會傳送此音訊至你設定的服務，可能產生費用。中止會結束本機請求，服務端可能已處理。',
+    asrSendHint: '使用已設定的語音服務轉寫。',
     asrRetryHint: '請檢查服務後再重試；新請求可能再次產生費用。',
     asrAuthRejected: '服務拒絕憑證，請檢查已儲存的金鑰。',
     asrTimeout: '請求已超過 5 分鐘。',

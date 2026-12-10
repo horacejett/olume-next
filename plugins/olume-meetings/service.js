@@ -4,6 +4,7 @@ import { SPEAKER_SCHEMA, SUMMARY_SCHEMA, SummaryController } from './summary.js'
 
 /** @typedef {import('./.types/contracts').Meeting} Meeting */
 const DB = 'meetings.sqlite';
+const SCHEMA_VERSION = 4;
 const MEDIA_EXT = /^\.(wav|mp3|m4a|ogg|webm|mp4)$/;
 const MEETING_HASH = /^[a-f0-9]{64}$/;
 const LEGACY_ID = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -34,10 +35,14 @@ export class MeetingService {
       if (!this.initialized) {
         await this.library({ op: 'open' });
         await this.library({ op: 'db.open', dbPath: DB });
-        await this.library({
+        const { version } = await this.library({ op: 'db.userVersion', dbPath: DB });
+        if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0) fail('storageError');
+        if (version > SCHEMA_VERSION) fail('archiveRequiresUpdate');
+        // The Library host takes an online SQLite backup before db.migrate.
+        if (version < SCHEMA_VERSION) await this.library({
           op: 'db.migrate',
           dbPath: DB,
-          targetVersion: 4,
+          targetVersion: SCHEMA_VERSION,
           steps: [
             { toVersion: 1, sql: [SCHEMA] },
             { toVersion: 2, sql: [TRANSCRIPT_SCHEMA] },
