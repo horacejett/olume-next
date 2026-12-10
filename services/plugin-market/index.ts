@@ -16,7 +16,12 @@ import {
   canManage,
   marketAvailable,
 } from "./views.ts";
-import { supportsCindyVersion } from "./upstream/protocol/src/manifest.js";
+import {
+  LEGACY_DESKTOP_PLUGIN_FEATURE,
+  marketClientCompatibility,
+  supportsMarketRelease,
+  type MarketClientCompatibility,
+} from "./clientCompatibility.ts";
 import type { Release, RequestIdentity } from "./state.ts";
 import { listedMarketCategory } from "./marketCategory.ts";
 export type { PluginMarketOptions } from "./model.ts";
@@ -125,7 +130,10 @@ export function createPluginMarket(options: PluginMarketOptions) {
     );
     return { events: page.page, nextCursor: page.nextCursor };
   }
-  function marketRelease(pluginId: string, version: string) {
+  function marketRelease(
+    pluginId: string,
+    client: MarketClientCompatibility,
+  ) {
     const state = model.store.read();
     const plugin = state.plugins.find((row) => row.id === pluginId);
     if (!plugin) return null;
@@ -142,7 +150,7 @@ export function createPluginMarket(options: PluginMarketOptions) {
     const release = candidates.find(
       (row) =>
         marketAvailable(plugin, row) &&
-        supportsCindyVersion(version, row.manifest.minCindyVersion),
+        supportsMarketRelease(client, row),
     );
     return release ? { plugin, release } : null;
   }
@@ -473,8 +481,7 @@ export function createPluginMarket(options: PluginMarketOptions) {
         }
       }
       if (parts[1] === "plugins" && request.method === "GET") {
-        const rawVersion = request.headers["x-olume-version"] ?? request.headers["x-cindy-version"];
-        const version = typeof rawVersion === "string" ? rawVersion : "";
+        const client = marketClientCompatibility(request.headers);
         if (parts.length === 2) {
           const scope = url.searchParams.get("scope") ?? "all";
           requireMarket(
@@ -485,7 +492,7 @@ export function createPluginMarket(options: PluginMarketOptions) {
           const plugins = ["all", "public"].includes(scope)
             ? model.store
                 .read()
-                .plugins.map((plugin) => marketRelease(plugin.id, version))
+                .plugins.map((plugin) => marketRelease(plugin.id, client))
                 .filter((row) => row !== null)
                 .map((row) => visible(row.release, identity, false))
                 .filter((row) =>
@@ -495,12 +502,17 @@ export function createPluginMarket(options: PluginMarketOptions) {
                 )
                 .sort((a, b) => a.id.localeCompare(b.id))
             : [];
-          // 客户端版本参与游标绑定，防止跨版本续页丢项。
+          // 游标绑定版本与影响目录的能力。旧客户端仍使用原作用域。
           const page = paginate(
             model,
             plugins,
             url,
-            ownerId + "\0" + version,
+            ownerId +
+              "\0" +
+              client.version +
+              (client.legacyDesktopPlugins
+                ? "\0" + LEGACY_DESKTOP_PLUGIN_FEATURE
+                : ""),
             true,
           );
           return json(200, {
@@ -511,7 +523,7 @@ export function createPluginMarket(options: PluginMarketOptions) {
             nextCursor: page.nextCursor,
           });
         }
-        const selected = marketRelease(parts[2], version);
+        const selected = marketRelease(parts[2], client);
         requireMarket(selected, 404, "PLUGIN_NOT_FOUND");
         if (parts.length === 3)
           return json(200, {
@@ -532,7 +544,7 @@ export function createPluginMarket(options: PluginMarketOptions) {
           requireMarket(
             release &&
               marketAvailable(selected.plugin, release) &&
-              supportsCindyVersion(version, release.manifest.minCindyVersion),
+              supportsMarketRelease(client, release),
             404,
             "RELEASE_UNAVAILABLE",
           );

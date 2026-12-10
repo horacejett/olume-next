@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 插件市场按桌面宿主能力分发 Meetings、Knowledge Bases 和连接器。旧客户端继续取得对应的已上架历史版本。目录、详情、下载和分页已通过隔离验证。 [兼容和发版顺序](docs/plugin-market-integration-2026-11-03.md#2026-12-10-桌面插件兼容候选)
+
 - 自建设备中继使用等概率的四位配对核对码，统一配置地址的尾斜杠处理。现有配对和媒体链接格式保持兼容。 [上游与验收](docs/upstream-parity/relay-v168.md)
 - 插件市场目录和详情同步已审核发布版本的用途分类。支持在原上架命令中指定分类，旧客户端仍可浏览。 [合同与验收](docs/upstream-parity/plugin-market-category-v166.md)
 - 托管语音在正常结束时向供应商发送 WebSocket 关闭握手。供应商一秒内未确认时终止连接，鉴权失败与传输故障仍立即切断供应商。 [对标与验证](docs/upstream-parity/speech-close-v166.md)

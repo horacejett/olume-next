@@ -10,6 +10,10 @@ import {
 } from "node:fs";
 import os from "node:os";
 import { sendReviewCommand } from "./review-control.ts";
+import {
+  marketClientCompatibility,
+  supportsMarketRelease,
+} from "./clientCompatibility.ts";
 import { statSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -1128,6 +1132,194 @@ describe("个人社区投稿 HTTP 行为", () => {
       parseGetPluginResponse(await response.json()).plugin.currentRelease.id,
     ).toBe(first.receipt.releaseId);
   });
+  it("三个正式插件按宿主能力分流，目录、详情、下载和分页一致", async () => {
+    const releasePlans = [
+      {
+        pluginId: "c3145fa38bd1e7f8e5ed081a1",
+        id: "olume-meetings",
+        oldVersion: "0.1.1",
+        newVersion: "0.2.0",
+      },
+      {
+        pluginId: "cfbf4fd96b76d1aefd9770310",
+        id: "olume-knowledge",
+        oldVersion: "0.1.0",
+        newVersion: "0.2.1",
+      },
+      {
+        pluginId: "cf56e1fe6715100c79160fb8d",
+        id: "olume-connectors",
+        oldVersion: "0.1.1",
+        newVersion: "0.2.0-candidate.1",
+      },
+    ];
+    const fixtures = [];
+    for (const plan of releasePlans) {
+      const old = await submit({
+        id: plan.id,
+        version: plan.oldVersion,
+        minCindyVersion: "0.0.55",
+      });
+      approve(old.receipt);
+      list(old.receipt);
+      const current = await submit(
+        {
+          id: plan.id,
+          version: plan.newVersion,
+          minCindyVersion: "0.0.64",
+          releaseNotes: "合成更新",
+        },
+        old.receipt.pluginId,
+      );
+      approve(current.receipt);
+      list(current.receipt);
+      fixtures.push({ ...plan, old, current });
+    }
+    // Keep the actual submissions and bytes. Map only these temporary fixture IDs to ledger IDs.
+    await service.close();
+    const filename = path.join(directory, "state.json");
+    let serialized = readFileSync(filename, "utf8");
+    for (const fixture of fixtures)
+      serialized = serialized.replaceAll(
+        fixture.old.receipt.pluginId,
+        fixture.pluginId,
+      );
+    writeFileSync(filename, serialized);
+    service = createPluginMarket(options);
+
+    const clientOptions = { developmentObjectOrigin: origin };
+    const modern = {
+      "x-olume-host-features": "unknown-feature, legacy-desktop-plugins-v1",
+    };
+    const headers = [{}, modern] as const;
+    for (const [i, header] of headers.entries()) {
+      const catalog = await request(
+        "/api/plugins?scope=public",
+        "GET",
+        undefined,
+        "bob",
+        header,
+      );
+      expect(catalog.status).toBe(200);
+      const { plugins } = parseListPluginsResponse(
+        await catalog.json(),
+        clientOptions,
+      );
+      expect(plugins).toHaveLength(3);
+      for (const fixture of fixtures) {
+        const expected = i === 0 ? fixture.old : fixture.current;
+        const prefix = `/api/plugins/${fixture.pluginId}`;
+        expect(
+          plugins.find((plugin) => plugin.id === fixture.pluginId)
+            ?.currentRelease.id,
+        ).toBe(expected.receipt.releaseId);
+        const detail = await request(prefix, "GET", undefined, "bob", header);
+        expect(detail.status).toBe(200);
+        expect(
+          parseGetPluginResponse(await detail.json(), clientOptions).plugin
+            .currentRelease.id,
+        ).toBe(expected.receipt.releaseId);
+        const download = await request(
+          `${prefix}/releases/${expected.receipt.releaseId}/download`,
+          "GET",
+          undefined,
+          "bob",
+          header,
+        );
+        expect(download.status).toBe(200);
+        const ticket = parsePluginDownloadResponse(
+          await download.json(),
+          clientOptions,
+        );
+        expect(ticket.sha256).toBe(expected.receipt.releaseRevision.sha256);
+        const object = await fetch(ticket.url);
+        expect(object.status).toBe(200);
+        expect(Buffer.from(await object.arrayBuffer())).toEqual(expected.bytes);
+      }
+    }
+    for (const fixture of fixtures) {
+      const prefix = `/api/plugins/${fixture.pluginId}/releases/`;
+      await errorCode(
+        await request(
+          prefix + fixture.current.receipt.releaseId + "/download",
+          "GET",
+          undefined,
+          "bob",
+        ),
+        404,
+        "RELEASE_UNAVAILABLE",
+      );
+      expect(
+        (
+          await request(
+            prefix + fixture.old.receipt.releaseId + "/download",
+            "GET",
+            undefined,
+            "bob",
+            modern,
+          )
+        ).status,
+      ).toBe(200);
+    }
+    const page = await request(
+      "/api/plugins?limit=1",
+      "GET",
+      undefined,
+      "bob",
+      modern,
+    );
+    const cursor = parseListPluginsResponse(
+      await page.json(),
+      clientOptions,
+    ).nextCursor;
+    expect(cursor).toBeTruthy();
+    const next = "/api/plugins?limit=1&cursor=" + encodeURIComponent(cursor!);
+    await errorCode(
+      await request(next, "GET", undefined, "bob"),
+      400,
+      "INVALID_CURSOR",
+    );
+    expect((await request(next, "GET", undefined, "bob", modern)).status).toBe(
+      200,
+    );
+  });
+
+  it("独立市场身份不被官方插件门混淆，协议最低版本仍有效", () => {
+    const legacy = marketClientCompatibility({ "x-olume-version": "0.1.121" });
+    const feature = "legacy-desktop-plugins-v1";
+    const modern = marketClientCompatibility({
+      "x-olume-version": "0.1.121",
+      "x-olume-host-features": feature,
+    });
+    const official = {
+      pluginId: "cf56e1fe6715100c79160fb8d",
+      version: "0.2.0-candidate.1",
+      manifest: { minCindyVersion: "0.0.64", id: "olume-connectors" },
+    };
+    const independent = { ...official, pluginId: "c000000000000000000000000" };
+    expect(supportsMarketRelease(legacy, independent)).toBe(true);
+    expect(supportsMarketRelease(legacy, official)).toBe(false);
+    expect(supportsMarketRelease(modern, official)).toBe(true);
+    expect(
+      supportsMarketRelease(modern, {
+        ...official,
+        manifest: { minCindyVersion: "0.1.122" },
+      }),
+    ).toBe(false);
+    expect(
+      marketClientCompatibility({
+        "x-cindy-version": "0.1.200",
+        "x-olume-host-features": feature,
+      }).legacyDesktopPlugins,
+    ).toBe(false);
+    expect(
+      marketClientCompatibility({
+        "x-olume-version": "0.1.121",
+        "x-olume-host-features": feature + "-ignored",
+      }).legacyDesktopPlugins,
+    ).toBe(false);
+  });
+
   it("受理旧客户端版本头并可发布已有旧后缀的对象", async () => {
     const { receipt } = await submit({ minCindyVersion: "0.1.1" });
     const current = path.join(directory, "objects", `${receipt.operationId}.olume`);
