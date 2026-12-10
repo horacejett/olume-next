@@ -24,6 +24,7 @@ export type MeetingCaptureReply =
       name?: string;
       duration?: number;
       live?: MeetingLiveArchive;
+      interrupted?: boolean;
     };
 
 export type MeetingRecordingEncoding = 'compressed' | 'wav';

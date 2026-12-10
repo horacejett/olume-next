@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { createResourceUsageWindow } from '../resource-usage-window/window.js';
 import { markResourceUsageWebContentsId } from '../resource-usage-window/registry.js';
 import { MEETING_CAPTURE_IPC } from '../../shared/meetingRecording.js';
+import { ownerScopedUserDataPath } from '../appSessionState.js';
 import { readGhostSecret } from '../secrets/providerSecretStore.js';
 import { VolcengineSaucAsrProvider } from '../voice-input/VolcengineSaucAsrProvider.js';
 import { resolveMeetingLiveCredentials } from './live-meeting.js';
@@ -44,7 +46,7 @@ function installRecorder(): MeetingRecordingController {
       resourceId: options.resource, sourceLanguage: options.language,
       meetingPersonal: { auth, hotwords, diarization: options.diarization },
     });
-  });
+  }, (key) => ownerScopedUserDataPath('meeting-recordings', createHash('sha256').update(key).digest('hex')));
   function sender(event: IpcMainInvokeEvent): number {
     if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
       throw new Error('MEETING_CAPTURE_NOT_AUTHORIZED');

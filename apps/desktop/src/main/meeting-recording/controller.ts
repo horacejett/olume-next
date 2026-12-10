@@ -1,3 +1,4 @@
+import { createRecordingSpool, findRecoverableRecording, writeRecordingSpoolState, type RecordingSpoolState } from './recordingSpool.js';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, open, readFile, rm, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -17,7 +18,11 @@ interface Capture {
   key: string;
   id: string;
   current: () => boolean;
-  window: BrowserWindow;
+  window?: BrowserWindow;
+  startedAt: number;
+  persists: boolean;
+  lastSync?: number;
+  interrupted?: boolean;
   state: MeetingCaptureState;
   dir?: string;
   fd?: FileHandle;
@@ -45,15 +50,20 @@ export class MeetingRecordingController {
     private readonly createWindow: () => BrowserWindow,
     private readonly microphoneAllowed: () => Promise<boolean>,
     private readonly createLiveProvider?: (key: string, options: MeetingLiveOptions) => Promise<MeetingLiveProvider>,
+    private readonly getSpoolRoot?: (key: string) => string,
   ) {}
 
   async request(key: string, current: () => boolean, action: unknown, id: unknown): Promise<MeetingCaptureReply> {
     if (!current()) return { ok: false, errorCode: 'PERMISSION_DENIED' };
+    if (!this.capture && (action === 'open' || action === 'status') && this.getSpoolRoot) {
+      await this.restore(key, current);
+      if (!current()) return { ok: false, errorCode: 'PERMISSION_DENIED' };
+    }
     const existing = this.capture;
     if (action === 'open') {
       if (existing) {
         if (existing.key !== key || !existing.current()) return { ok: false, errorCode: 'BUSY' };
-        if (!existing.window.isDestroyed()) {
+        if (existing.window && !existing.window.isDestroyed()) {
           if (existing.window.isMinimized()) existing.window.restore();
           if (existing.window.isVisible()) existing.window.focus();
         }
@@ -62,19 +72,16 @@ export class MeetingRecordingController {
       const window = this.createWindow();
       const capture: Capture = {
         key, id: randomUUID(), current, window, state: 'waiting', bytes: 0, queue: Promise.resolve(),
+        startedAt: Date.now(), persists: Boolean(this.getSpoolRoot),
       };
       this.capture = capture;
       window.on('close', (event) => {
         if (capture.state === 'recording') event.preventDefault();
       });
       window.once('closed', () => {
-        if (this.capture === capture && capture.state !== 'ready') this.dispose(capture);
+        if (this.capture === capture && capture.state !== 'ready') this.dispose(capture, true);
       });
-      this.timer = setInterval(() => {
-        if (!capture.current() || (capture.expiresAt !== undefined && capture.expiresAt <= Date.now()))
-          this.dispose(capture);
-      }, RETENTION_INTERVAL_MS);
-      this.timer.unref();
+      this.watch(capture);
       return this.reply(capture);
     }
     if (action !== 'status' && action !== 'take' && action !== 'ack') return { ok: false, errorCode: 'INVALID_PARAMS' };
@@ -93,10 +100,36 @@ export class MeetingRecordingController {
       if (this.capture !== existing || !existing.current() || bytes.length !== existing.bytes)
         return { ok: false, errorCode: 'PERMISSION_DENIED' };
       return { ...this.reply(existing), data: bytes.toString('base64'), name: existing.name,
-        duration: existing.duration, live: existing.liveArchive };
+        duration: existing.duration, live: existing.liveArchive, interrupted: existing.interrupted };
     } finally {
       existing.taking = false;
     }
+  }
+
+  private watch(capture: Capture): void {
+    this.timer = setInterval(() => {
+      if (!capture.current()) this.dispose(capture, true);
+      else if (capture.expiresAt !== undefined && capture.expiresAt <= Date.now()) this.dispose(capture);
+    }, RETENTION_INTERVAL_MS);
+    this.timer.unref();
+  }
+
+  private async restore(key: string, current: () => boolean): Promise<void> {
+    if (!this.getSpoolRoot) return;
+    const recovered = await findRecoverableRecording(this.getSpoolRoot(key), MAX_AUDIO_BYTES, current);
+    if (!recovered || this.capture || !current()) return;
+    const { meta, dir } = recovered;
+    const capture: Capture = {
+      key, current, dir, state: 'ready', id: meta.id, startedAt: meta.startedAt, queue: Promise.resolve(),
+      persists: true, bytes: meta.bytes!, duration: meta.duration, interrupted: meta.interrupted,
+      name: this.captureName(meta.startedAt, meta.extension), liveArchive: meta.live,
+    };
+    this.capture = capture;
+    this.watch(capture);
+  }
+
+  private captureName(startedAt: number, extension: string): string {
+    return `Meeting ${new Date(startedAt).toISOString().replace(/[:.]/g, '-')}.${extension}`;
   }
 
   private reply(capture: Capture) {
@@ -105,19 +138,19 @@ export class MeetingRecordingController {
 
   private assertWindow(senderId: number): Capture {
     const capture = this.capture;
-    if (!capture || !capture.current() || capture.window.isDestroyed() || capture.window.webContents.id !== senderId)
+    if (!capture || !capture.current() || !capture.window || capture.window.isDestroyed() || capture.window.webContents.id !== senderId)
       throw new Error('MEETING_CAPTURE_NOT_AUTHORIZED');
     return capture;
   }
 
   ready(senderId: number): void {
     const capture = this.assertWindow(senderId);
-    capture.window.show();
+    capture.window!.show();
   }
 
   async prepare(senderId: number): Promise<void> {
     const capture = this.assertWindow(senderId);
-    if (capture.state !== 'waiting' || !capture.window.isFocused() || !await this.microphoneAllowed())
+    if (capture.state !== 'waiting' || !capture.window!.isFocused() || !await this.microphoneAllowed())
       throw new Error('MEETING_CAPTURE_MICROPHONE_DENIED');
     if (this.assertWindow(senderId) !== capture) throw new Error('MEETING_CAPTURE_NOT_AUTHORIZED');
     capture.prepared = true;
@@ -134,7 +167,8 @@ export class MeetingRecordingController {
     capture.starting = true;
     let dir: string | undefined;
     try {
-      dir = await mkdtemp(join(tmpdir(), 'olume-meeting-recording-'));
+      dir = this.getSpoolRoot ? await createRecordingSpool(this.getSpoolRoot(capture.key), capture.id)
+        : await mkdtemp(join(tmpdir(), 'olume-meeting-recording-'));
       const fd = await open(join(dir, 'recording'), 'wx', 0o600);
       if (this.capture !== capture || !capture.current()) {
         await fd.close();
@@ -143,6 +177,10 @@ export class MeetingRecordingController {
       if (encoding === 'wav') {
         try {
           await fd.writeFile(createPcmWavHeader(0));
+          if (capture.persists) {
+            await fd.sync();
+            await writeRecordingSpoolState(dir, { id: capture.id, startedAt: capture.startedAt, extension: 'wav', phase: 'recording' });
+          }
         } catch (error) {
           await fd.close();
           throw error;
@@ -161,7 +199,7 @@ export class MeetingRecordingController {
         capture.live = new LiveMeetingTranscription(live.resource,
           () => this.capture === capture && capture.current(),
           () => create(capture.key, live),
-          (update) => { if (!capture.window.isDestroyed()) capture.window.webContents.send(MEETING_CAPTURE_IPC.liveUpdate, update); },
+          (update) => { if (capture.window && !capture.window.isDestroyed()) capture.window.webContents.send(MEETING_CAPTURE_IPC.liveUpdate, update); },
         );
         void capture.live.start(0);
       }
@@ -186,6 +224,10 @@ export class MeetingRecordingController {
     const operation = capture.queue.then(async () => {
       if (this.capture !== capture || !capture.current()) throw new Error('MEETING_CAPTURE_NOT_AUTHORIZED');
       await fd.writeFile(data);
+      if (capture.persists && Date.now() - (capture.lastSync ?? 0) >= 2_000) {
+        await fd.sync();
+        capture.lastSync = Date.now();
+      }
       if (!capture.livePaused) capture.live?.append(value);
     });
     capture.queue = operation;
@@ -205,6 +247,7 @@ export class MeetingRecordingController {
     const wav = capture.encoding === 'wav';
     try {
       if (wav) await fd.write(createPcmWavHeader(capture.bytes), 0, WAV_HEADER_BYTES, 0);
+      if (capture.persists) await fd.sync();
     } finally {
       capture.fd = undefined;
       await fd.close();
@@ -213,12 +256,21 @@ export class MeetingRecordingController {
     await capture.liveTransition;
     capture.liveArchive = await capture.live?.finish();
     if (this.capture !== capture || !capture.current()) throw new Error('MEETING_CAPTURE_NOT_AUTHORIZED');
-    capture.state = 'ready';
-    capture.name = `Meeting ${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`;
+    const extension = ext as RecordingSpoolState['extension'];
+    capture.name = this.captureName(capture.startedAt, extension);
     capture.duration = wav ? capture.bytes / PCM_BYTES_PER_SECOND : duration;
     if (wav) capture.bytes += WAV_HEADER_BYTES;
-    capture.expiresAt = Date.now() + COMPLETED_LEASE_MS;
-    capture.window.destroy();
+    if (capture.persists && capture.dir) {
+      await writeRecordingSpoolState(capture.dir, {
+        id: capture.id, startedAt: capture.startedAt, extension, phase: 'ready', bytes: capture.bytes,
+        duration: capture.duration, live: capture.liveArchive,
+      });
+    } else {
+      capture.expiresAt = Date.now() + COMPLETED_LEASE_MS;
+    }
+    if (this.capture !== capture || !capture.current()) throw new Error('MEETING_CAPTURE_NOT_AUTHORIZED');
+    capture.state = 'ready';
+    capture.window?.destroy();
   }
 
   async setLivePaused(senderId: number, paused: unknown): Promise<void> {
@@ -246,18 +298,20 @@ export class MeetingRecordingController {
   }
 
   cancel(key?: string): void {
-    if (this.capture && (key === undefined || key === this.capture.key)) this.dispose(this.capture);
+    if (this.capture && (key === undefined || key === this.capture.key)) this.dispose(this.capture, true);
   }
 
-  private dispose(capture: Capture): void {
+  private dispose(capture: Capture, preserve = false): void {
     if (this.capture !== capture) return;
     this.capture = undefined;
     capture.live?.cancel();
     clearInterval(this.timer);
-    if (!capture.window.isDestroyed()) capture.window.destroy();
+    if (capture.window && !capture.window.isDestroyed()) capture.window.destroy();
+    const keep = preserve && capture.persists && (capture.state === 'ready' || capture.encoding === 'wav');
     void capture.queue.catch(() => {}).then(async () => {
+      if (keep) await capture.fd?.sync().catch(() => {});
       await capture.fd?.close().catch(() => {});
-      if (capture.dir) await rm(capture.dir, { recursive: true, force: true });
+      if (capture.dir && !keep) await rm(capture.dir, { recursive: true, force: true });
     }).catch(() => {});
   }
 }
