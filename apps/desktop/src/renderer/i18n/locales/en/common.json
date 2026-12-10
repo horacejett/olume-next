@@ -7014,6 +7014,8 @@
         "cindyVideoEdit": "Image-to-video (delegated to {{appName}}, reference images from its own media only)",
         "cindyMediaDeposit": "Can save images, video or audio it holds into your media library",
         "cindyMediaDepositDetail": "This lets AI work on material you paste or drop into the plugin. Saved items are recorded under this plugin, use at most {{quota}}, and are cleaned up when you uninstall it.",
+        "cindyMediaRecordMeeting": "Can open the desktop meeting recorder",
+        "cindyMediaRecordMeetingDetail": "You start and stop recording in an OLUME window. The recording is saved in this plugin.",
         "cindyTextOneshot": "Can ask {{appName}}'s fast lane a question and receive a text answer",
         "cindyTextOneshotDetail": "Uses the system's lightweight utility model chain (the same lane as auto titles). No Agent involved and no file access. Model charges may apply.",
         "cindyEmbedText": "Can send text to be turned into vectors (for semantic search)",

@@ -2963,6 +2963,7 @@ export class GhostManager {
           approval: { state: 'approved', revision: receipt.revision },
           ...(receipt.taskCapabilityApproved === true ? { taskCapabilityApproved: true as const } : {}),
           ...(receipt.targetCapabilityApproved === true ? { targetCapabilityApproved: true as const } : {}),
+          ...(receipt.meetingRecordingApproved === true ? { meetingRecordingApproved: true as const } : {}),
           ...approvedHarnessesField(receipt.approvedHarnesses, receipt.manifest),
           trust: receipt.trust,
           ...(!retired && receipt.manifest.skill?.items.length
@@ -3841,6 +3842,7 @@ export class GhostManager {
     opts?: {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
+      meetingRecordingApproved?: true;
       approvedHarnesses?: readonly string[];
       initiallyEnabled?: boolean;
       expectedPackageSha256?: string;
@@ -3867,6 +3869,7 @@ export class GhostManager {
     opts?: {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
+      meetingRecordingApproved?: true;
       approvedHarnesses?: readonly string[];
       initiallyEnabled?: boolean;
       expectedPackageSha256?: string;
@@ -4041,6 +4044,7 @@ export class GhostManager {
           enabled: initiallyEnabled,
           ...(opts?.taskCapabilityApproved === true && approvedManifest.agent?.tasks === true ? {taskCapabilityApproved:true as const} : {}),
           ...(opts?.targetCapabilityApproved === true && approvedManifest.agent?.tasks === true && approvedManifest.agent.targets === true ? {targetCapabilityApproved:true as const} : {}),
+          meetingRecordingApproved: opts?.meetingRecordingApproved,
           approvedHarnesses: opts?.approvedHarnesses,
           trust,
           // 指纹取自包投影而不是刚发布的 finalDir:发布后被换的字节应当在快照
@@ -4165,6 +4169,7 @@ export class GhostManager {
     opts: {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
+      meetingRecordingApproved?: true;
       approvedHarnesses?: readonly string[];
       expectedInstalledApproval: string;
       expectedPackageSha256?: string;
@@ -4185,6 +4190,7 @@ export class GhostManager {
     opts: {
       taskCapabilityApproved?: true;
       targetCapabilityApproved?: true;
+      meetingRecordingApproved?: true;
       approvedHarnesses?: readonly string[];
       expectedInstalledApproval: string;
       expectedPackageSha256?: string;
@@ -4434,6 +4440,8 @@ export class GhostManager {
           ...((archiveId === undefined && approvalResult.state === 'approved')
             ? unchangedApprovedHarnesses(approvalResult.receipt, approvedManifest) : []),
         ],
+        ...((opts.meetingRecordingApproved === true || (archiveId === undefined && approvalResult.state === 'approved' && approvalResult.receipt.meetingRecordingApproved === true)) &&
+          approvedManifest.cindy?.media?.includes('record-meeting') ? { meetingRecordingApproved: true as const } : {}),
         ...((opts.taskCapabilityApproved === true || (archiveId === undefined && approvalResult.state === 'approved' && approvalResult.receipt.taskCapabilityApproved === true)) &&
           approvedManifest.agent?.tasks === true ? { taskCapabilityApproved: true as const } : {}),
         ...((opts.targetCapabilityApproved === true || (archiveId === undefined && approvalResult.state === 'approved' && approvalResult.receipt.targetCapabilityApproved === true)) &&
@@ -4843,6 +4851,8 @@ export class GhostManager {
         trust,
         skillContentSha256,
         packageSha256,
+        ...(current.state === 'approved' && current.receipt.meetingRecordingApproved === true &&
+          approvedManifest.cindy?.media?.includes('record-meeting') ? { meetingRecordingApproved: true as const } : {}),
         ...(current.state === 'approved' && current.receipt.taskCapabilityApproved === true &&
           approvedManifest.agent?.tasks === true ? { taskCapabilityApproved: true as const } : {}),
         ...(current.state === 'approved' && current.receipt.targetCapabilityApproved === true &&

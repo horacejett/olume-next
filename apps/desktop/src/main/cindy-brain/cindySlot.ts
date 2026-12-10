@@ -81,6 +81,7 @@ import {
 } from '../../shared/ghost.js';
 import type { CindyProxySearchService } from '../mcp-integrations/cindyProxySearch.js';
 import { probeImageSize } from './imageProbe.js';
+import type { MeetingCaptureReply } from '../../shared/meetingRecording.js';
 import { GhostAudioTranscription, type AudioTranscriptionDeps } from './audioTranscription.js';
 import { isLibraryBlobRelPath, isLibrarySidecarRelPath } from './librarySlot.js';
 import { assertLibraryEditImageSource } from './imageChannelRegistry.js';
@@ -140,6 +141,7 @@ export interface CindyImageCapabilities {
 export interface CindySlotDeps {
   /** 显式 BYOK 文件转写的 Host 传输；不配置时只拒绝新操作。 */
   fetchAudio?: AudioTranscriptionDeps['fetch'];
+  meetingRecording?(ghostId: string, action: unknown, id: unknown): Promise<MeetingCaptureReply>;
   getGhost(id: string): InstalledGhost | null;
   /** 当前账号作用域；跨 await 的媒体任务必须捕获并持续复核。 */
   getOwnerScopeKey(): string;
@@ -624,6 +626,15 @@ export class GhostCindySlot {
       provider?: unknown;
       callerTool?: unknown;
     };
+    if (p?.kind === 'meeting_recording') {
+      if (!this.deps.meetingRecording) return { ok: false, errorCode: 'UNSUPPORTED' };
+      const input = payload as { action?: unknown; id?: unknown };
+      try {
+        return await this.deps.meetingRecording(ghostId, input.action, input.id);
+      } catch {
+        return { ok: false, errorCode: 'PERMISSION_DENIED' };
+      }
+    }
     if (p?.kind === 'transcribe_audio' || p?.kind === 'cancel_audio_transcription') {
       return this.audio.handle(ghostId, payload);
     }

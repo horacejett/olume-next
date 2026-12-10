@@ -7,11 +7,14 @@
  */
 
 const urlParams = new URLSearchParams(window.location.search);
+const isMeetingRecording = urlParams.get('meetingRecording') === '1';
 const isRemoteDesktopViewer = urlParams.get('remoteDesktopViewer') === '1';
 const isResourceUsageWindow = urlParams.get('resourceUsageWindow') === '1';
 const isSidebarWindow = urlParams.get('sidebarWindow') === '1';
 
-void (isRemoteDesktopViewer
+void (isMeetingRecording
+  ? import('./meeting-recording-entry')
+  : isRemoteDesktopViewer
   ? import('./remote-desktop-viewer-entry')
   : isResourceUsageWindow
   ? import('./resource-usage-entry')

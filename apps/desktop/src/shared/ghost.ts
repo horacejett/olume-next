@@ -12,6 +12,7 @@ import {
   type GhostLocale,
   type GhostManifestLocales,
 } from '@cindy/plugin-protocol';
+import type { MeetingCaptureAction, MeetingCaptureReply } from './meetingRecording.js';
 import { PLUGIN_STORAGE_PART_RE } from './pluginStoragePartPattern.js';
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES, type SupportedLocale } from './locale';
 
@@ -556,7 +557,7 @@ export type GhostModelVideoAction = (typeof GHOST_MODEL_VIDEO_ACTIONS)[number];
  * 没有撤回口的配额等于"用满即永久坏掉",不成立。撤回只删本意识的寄存引用,
  * 不删字节(字节归回收器按引用归零处理),因此不是额外的信任面。
  */
-export const GHOST_CINDY_MEDIA_ACTIONS = ['deposit'] as const;
+export const GHOST_CINDY_MEDIA_ACTIONS = ['deposit', 'record-meeting'] as const;
 export type GhostCindyMediaAction = (typeof GHOST_CINDY_MEDIA_ACTIONS)[number];
 
 /**
@@ -1667,6 +1668,8 @@ export interface InstalledGhost {
   taskCapabilityApproved?: true;
   /** Independent Host consent for cross-task/companion target access. */
   targetCapabilityApproved?: true;
+  /** Host receipt fact for explicitly reviewed, user-started meeting recording. */
+  meetingRecordingApproved?: true;
   /** Explicit approval only. Missing on older installations. */
   approvedHarnesses?: string[];
   manifest: GhostManifest;
@@ -1913,6 +1916,7 @@ const GHOST_CINDY_PERM_LABEL: Record<string, string> = {
   'video.generate': 'cindyVideoGenerate',
   'video.edit': 'cindyVideoEdit',
   'media.deposit': 'cindyMediaDeposit',
+  'media.record-meeting': 'cindyMediaRecordMeeting',
   'text.oneshot': 'cindyTextOneshot',
   'embed.text': 'cindyEmbedText',
   'search.web': 'cindySearchWeb',
@@ -1925,6 +1929,7 @@ const GHOST_CINDY_PERM_LABEL: Record<string, string> = {
  */
 const GHOST_CINDY_PERM_DETAIL: Record<string, string> = {
   'media.deposit': 'cindyMediaDepositDetail',
+  'media.record-meeting': 'cindyMediaRecordMeetingDetail',
   'text.oneshot': 'cindyTextOneshotDetail',
   // 向量:用户要知道的是"文字会被送去算向量"(计费面)与"结果不落主机"
   // (向量归意识自己保管)。单次条数上限一并插值,同 deposit 的口径。
@@ -2628,7 +2633,9 @@ export function diffInstalledGhostPermissionItems(
   if (installed.approval.state === 'approved') {
     // A historical manifest can contain declarations that never got approved.
     const harnesses = installed.manifest.harnesses?.filter(harness => installed.approvedHarnesses?.includes(harness.id));
-    return diffGhostPermissionItems({ ...installed.manifest, harnesses }, next);
+    const cindy = installed.manifest.cindy;
+    const media = cindy?.media?.filter(action => action !== 'record-meeting' || installed.meetingRecordingApproved === true);
+    return diffGhostPermissionItems({ ...installed.manifest, harnesses, cindy: cindy ? { ...cindy, media } : undefined }, next);
   }
   return {
     added: ghostPermissionItems(next),
@@ -7551,6 +7558,7 @@ export interface GhostAudioTranscript {
 }
 
 export type GhostPipeCindyRequest =
+  | { type: 'cindy-request'; kind: 'meeting_recording'; action: MeetingCaptureAction; id?: string }
   | {
       type: 'cindy-request';
       kind: 'transcribe_audio';
@@ -7905,6 +7913,7 @@ interface GhostCindyEmbedResultMeta {
 
 /** cindy 槽代办的返回(cindy.send 的 resolve 值)。 */
 export type GhostPipeModelResult =
+  | MeetingCaptureReply
   | { ok: true; kind: 'audio_transcription'; runId: string; model: string; transcript: GhostAudioTranscript }
   | { ok: true; kind: 'audio_transcription_cancel'; runId: string; cancelled: boolean }
   | {

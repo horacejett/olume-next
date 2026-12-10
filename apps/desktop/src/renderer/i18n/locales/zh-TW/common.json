@@ -6983,6 +6983,8 @@
         "cindyVideoEdit": "圖生影片(請 {{appName}} 代辦，參考圖僅限它名下的圖)",
         "cindyMediaDeposit": "可將它手中的圖片、影片或音訊存入你的媒體庫",
         "cindyMediaDepositDetail": "用於讓你在插件裡貼上或拖入的素材也能被 AI 加工。存入的內容記在這個插件名下，最多佔用 {{quota}}，解除安裝插件時一併清理。",
+        "cindyMediaRecordMeeting": "可開啟桌面會議錄音視窗",
+        "cindyMediaRecordMeetingDetail": "你在 OLUME 視窗中開始和結束錄音，完成的錄音儲存在此插件。",
         "cindyTextOneshot": "可向 {{appName}} 的快速通道提問並獲得文字回答",
         "cindyTextOneshotDetail": "走系統的輕量任務模型鏈(與自動起標題同一條通道)，不動用 Agent、碰不到你的檔案，可能產生模型費用。",
         "cindyEmbedText": "可把文字送去算成向量（用於語義檢索）",

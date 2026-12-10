@@ -339,6 +339,7 @@ import { mapGhostOauthConnectError } from './ghostOauthSetupError.js';
 import { reclaimLoopbackPort } from './portReclaim.js';
 import { GhostConnectionManager } from './ghostConnections.js';
 import { getResolvedMainLocale, t } from '../i18n.js';
+import { getMeetingRecording, hasMeetingRecordingWork, interruptMeetingRecording } from '../meeting-recording/index.js';
 import { getDeepLinkMainWindow, openMainWindowPluginEngineSettings } from '../deepLink.js';
 import { reconcileGhostSkillLinks, removeGhostSkillLinksForRoots, ghostSkillPluginRoot } from './skillSlot.js';
 import {
@@ -452,6 +453,7 @@ import {
   assertGhostInstallConsent,
   confirmedTaskCapability,
   confirmedHarnesses,
+  confirmedMeetingRecording,
   obtainGhostInstallConsent,
   type GhostInstallConsentDecision,
   type GhostInstallConsentPrompt,
@@ -1258,6 +1260,7 @@ export function suspendCindyAccountGhosts(): void {
  * setup writes, and post-dispatch cleanup cannot cross into the next owner.
  */
 export async function interruptGhostCallsForAccountBoundary(): Promise<void> {
+  interruptMeetingRecording();
   cindySlotSingleton?.abortAudioTranscriptions();
   pluginDownloads.abortAll();
   cancelActiveGhostOauthFlow();
@@ -1299,6 +1302,7 @@ function listGhostOwnerProjectionRoots(): string[] {
 
 /** Stop every sandbox and revoke private and legacy skill projections before changing the active data owner. */
 export async function suspendAllGhosts(): Promise<void> {
+  interruptMeetingRecording();
   cindySlotSingleton?.abortAudioTranscriptions();
   runtimeSingleton?.destroyAll();
   resetNodeRuntimeBrokerForAccountBoundary();
@@ -2052,6 +2056,7 @@ export function getGhostRuntime(): GhostRuntime {
         if (state !== 'running') disconnectRoutineSource(storagePart);
         if (['off', 'stopping', 'crashed', 'fused'].includes(state)) {
           pluginDeviceSync.invalidate(storagePart);
+          interruptMeetingRecording(storagePart);
           cindySlotSingleton?.abortAudioTranscriptions(storagePart);
         }
         // 崩溃/熄灯时把该意识名下的在途工具调用收掉(结构化失败给 agent)。
@@ -2217,7 +2222,7 @@ export function hasRunningGhostErrand(ghostId: string): boolean {
 }
 
 export function hasRunningGhostCindyWork(ghostId: string): boolean {
-  return getGhostCindySlot().hasInflightWorkFor(ghostId);
+  return hasMeetingRecordingWork(ghostId) || getGhostCindySlot().hasInflightWorkFor(ghostId);
 }
 
 /** maker-ipc 完成初始化后注入真实派活 runner;传 null 用于退出清理。 */
@@ -5155,6 +5160,24 @@ function isGhostBoundaryPending(): boolean {
 export function getGhostCindySlot(): GhostCindySlot {
   if (!cindySlotSingleton) {
     cindySlotSingleton = new GhostCindySlot({
+      meetingRecording: async (id, action, recordingId) => {
+        const ghost = findGhostForInstanceId(id);
+        if (!ghost?.enabled || ghost.manifest.id !== 'olume-meetings'
+          || ghost.approval?.state !== 'approved' || ghost.meetingRecordingApproved !== true
+          || !ghost.manifest.cindy?.media?.includes('record-meeting')
+          || !ghost.manifest.cindy.media.includes('deposit')) {
+          return { ok: false, errorCode: 'PERMISSION_DENIED' };
+        }
+        const owner = activeOwnerScopeKey();
+        const revision = ghost.approval.revision;
+        return getMeetingRecording().request(id, () => {
+          const current = findGhostForInstanceId(id);
+          return activeOwnerScopeKey() === owner && !isGhostBoundaryPending()
+            && current?.enabled === true && current.dir === ghost.dir
+            && current.meetingRecordingApproved === true
+            && current.approval?.state === 'approved' && current.approval.revision === revision;
+        }, action, recordingId);
+      },
       fetchAudio: (id, request, signal, connectionKey) =>
         getGhostNetworkSlot().handleFetchRequest(id, request, { signal, connectionKey }),
       getGhost: findGhostForInstanceId,
@@ -7005,6 +7028,7 @@ async function installAndDockLocked(
   // 则走 manager.update 延续既有状态。保留 false 缺省以兼容内部受控调用方。
   const result = await manager.install(lizFilePath, {
     approvedHarnesses: confirmedHarnesses(opts.consent.decision, installedBefore, opts.consent.manifest),
+    meetingRecordingApproved: confirmedMeetingRecording(opts.consent.decision, installedBefore, opts.consent.manifest),
     taskCapabilityApproved: confirmedTaskCapability(opts.consent.decision, installedBefore, opts.consent.manifest),
     targetCapabilityApproved: confirmedTaskCapability(opts.consent.decision, installedBefore, opts.consent.manifest, 'targets'),
     initiallyEnabled: opts.enable ?? false,
@@ -7185,6 +7209,7 @@ async function updateLocalGhostPackageLocked(
         () =>
           manager.update(cindyFilePath, {
           approvedHarnesses: confirmedHarnesses(consent, previousGhost, inspected.manifest),
+          meetingRecordingApproved: confirmedMeetingRecording(consent, previousGhost, inspected.manifest),
           taskCapabilityApproved: confirmedTaskCapability(consent, previousGhost, inspected.manifest),
           targetCapabilityApproved: confirmedTaskCapability(consent, previousGhost, inspected.manifest, 'targets'),
           expectedPackageSha256,
@@ -7650,6 +7675,7 @@ async function installOrUpdateMarketGhostPackageLocked(
       result = await withActiveOwnerGhostOauthMutationLock(installedGhostStoragePart(installed), () =>
         manager.update(cindyFilePath, {
           approvedHarnesses: confirmedHarnesses(expected.consent, installed, inspected.manifest),
+          meetingRecordingApproved: confirmedMeetingRecording(expected.consent, installed, inspected.manifest),
           taskCapabilityApproved: confirmedTaskCapability(expected.consent, installed, inspected.manifest),
           targetCapabilityApproved: confirmedTaskCapability(expected.consent, installed, inspected.manifest, 'targets'),
           expectedPackageSha256: inspected.packageSha256,
@@ -8511,6 +8537,7 @@ export function registerGhostIpc(): void {
   // 主机正常退出:逐个销毁沙箱(docs/dev-rules/plugin-security-and-authoring.md 的"关完才走";
   // 主进程被强杀时 Chromium 会级联回收渲染子进程,无孤儿)。
   app.on('before-quit', () => {
+    interruptMeetingRecording();
     cindySlotSingleton?.abortAudioTranscriptions();
     runtime.destroyAll();
     getGhostNodeRuntimeBroker().destroyAll();

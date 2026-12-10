@@ -124,6 +124,7 @@ export interface GhostInstallReceipt {
   /** Explicit Host confirmation; absent on older receipts, never inferred from manifest. */
   taskCapabilityApproved?: true;
   targetCapabilityApproved?: true;
+  meetingRecordingApproved?: true;
   /** Explicit engine approvals. Missing on older receipts. */
   approvedHarnesses?: string[];
   schemaVersion: typeof RECEIPT_SCHEMA_VERSION;
@@ -1267,6 +1268,7 @@ export function createGhostInstallReceipt(input: {
   approvedHarnesses?: readonly string[];
   taskCapabilityApproved?: true;
   targetCapabilityApproved?: true;
+  meetingRecordingApproved?: true;
   manifest: GhostManifest;
   localeResources: Record<string, GhostManifestLocaleResource>;
   enabled: boolean;
@@ -1297,6 +1299,8 @@ export function createGhostInstallReceipt(input: {
     skillContentSha256: input.skillContentSha256,
     ...(input.taskCapabilityApproved === true ? { taskCapabilityApproved: true as const } : {}),
     ...(input.targetCapabilityApproved === true ? { targetCapabilityApproved: true as const } : {}),
+    ...(input.meetingRecordingApproved === true && input.manifest.cindy?.media?.includes('record-meeting')
+      ? { meetingRecordingApproved: true as const } : {}),
     ...approvedHarnessesField(input.approvedHarnesses, input.manifest),
     ...(input.packageSha256 ? { packageSha256: input.packageSha256 } : {}),
     ...(input.iconDataUrl ? { iconDataUrl: input.iconDataUrl } : {}),
@@ -1493,6 +1497,8 @@ function validateReceipt(
       skillContentSha256,
       ...(value.taskCapabilityApproved === true ? { taskCapabilityApproved: true as const } : {}),
       ...(value.targetCapabilityApproved === true ? { targetCapabilityApproved: true as const } : {}),
+      ...(value.meetingRecordingApproved === true && manifestResult.manifest.cindy?.media?.includes('record-meeting')
+        ? { meetingRecordingApproved: true as const } : {}),
       ...approvedHarnessesField(value.approvedHarnesses, manifestResult.manifest),
       ...(typeof value.packageSha256 === 'string' ? { packageSha256: value.packageSha256 } : {}),
       ...(typeof value.iconDataUrl === 'string' ? { iconDataUrl: value.iconDataUrl } : {}),
