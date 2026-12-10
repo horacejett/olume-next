@@ -1,6 +1,6 @@
 {
   "name": "olume-connectors",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "description": "OLUME 桌面连接器插件",
   "scripts": {

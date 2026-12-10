@@ -13,7 +13,7 @@ async function refreshStatus() {
     const secrets = await response.json();
     const generation = await navigator.locks.request(CONNECTION_LOCK, { mode: 'shared' },
       async () => readyGeneration(await readConnectionState(fetch), 'abstract'));
-    status.textContent = generation && secrets.some((secret) => secret.key === 'abstract_api_key' && secret.saved) ? 'API Key 已保存' : '尚未保存 API Key';
+    status.textContent = generation && secrets.some((secret) => secret.key === 'abstract_api_key' && secret.saved) ? 'API 密钥 已保存' : '尚未保存 API 密钥';
   } catch { status.textContent = '暂时无法读取设置，请重新打开。'; }
 }
 form.addEventListener('submit', async (event) => {
@@ -31,7 +31,7 @@ form.addEventListener('submit', async (event) => {
         if (!response.ok) throw new Error();
       } });
     await refreshStatus();
-  } catch { status.textContent = 'API Key 未保存，请重新输入。'; }
+  } catch { status.textContent = 'API 密钥 未保存，请重新输入。'; }
   finally { input.value = ''; lock(false); }
 });
 remove.addEventListener('click', async () => {

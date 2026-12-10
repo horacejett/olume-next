@@ -15,12 +15,12 @@ function fixture(version = '22.23.4') {
   const request = vi.fn(async (input: Request) => {
     const path = new URL(input.url).pathname;
     if (path === '/api/providers') return Response.json([
-      { service: 'abstract', displayName: 'Abstract', categories: ['Developer Tools'], authTypes: ['api_key'], actions: [{}] },
-      { service: 'github', displayName: 'GitHub', categories: ['Developer Tools'], authTypes: ['oauth2'], actions: [{ id: 'github.list_repos' }] },
+      { service: 'abstract', displayName: 'Abstract', categories: ['Developer Tools'], categoryDisplayNames: { 'Developer Tools': '开发工具' }, authTypes: ['api_key'], actions: [{}] },
+      { service: 'github', displayName: 'GitHub', categories: ['Developer Tools'], categoryDisplayNames: { 'Developer Tools': '开发工具' }, authTypes: ['oauth2'], actions: [{ id: 'github.list_repos' }] },
     ]);
     if (path === '/api/actions/search') {
       expect(new URL(input.url).searchParams.get('q')).toBe('list repositories');
-      expect(new URL(input.url).searchParams.get('limit')).toBe('24');
+      expect(new URL(input.url).searchParams.get('limit')).toBe('50');
       return Response.json([{ id: 'github.list_repos', service: 'github', name: 'List repositories',
         operationType: 'read', inputSchema: { type: 'object' }, metadata: 'omit from search' }]);
     }
@@ -54,7 +54,7 @@ describe('完整连接工作台', () => {
     const { service, start } = fixture();
     try {
       const dir = await service.handle('connector-platform/providers', { query: 'GitHub', category: 'Developer Tools' }, authority);
-      expect(dir).toMatchObject({ total: 1, entries: [{ id: 'github', actionIds: ['github.list_repos'] }] });
+      expect(dir).toMatchObject({ total: 1, categoryLabels: { 'Developer Tools': '开发工具' }, entries: [{ id: 'github', actionIds: ['github.list_repos'] }] });
       await expect(service.handle('connector-platform/schema', { provider: 'github' }, authority))
         .resolves.toMatchObject({ provider: 'github', actions: [{ id: 'github.list_repos', operationType: 'read' }] });
       const result = await service.handle('connector-platform/connections', {}, authority);
@@ -147,7 +147,7 @@ it('使用官方只读操作搜索和 Schema，从工具及本地参数说明省
       .resolves.toEqual({ entries: [{
         id: 'github.list_repos', service: 'github', name: 'List repositories', operationType: 'read',
       }] });
-    await expect(service.handle('connector-platform/schema', { query: 'q'.repeat(201) }, authority))
+    await expect(service.handle('connector-platform/schema', { query: 'q'.repeat(257) }, authority))
       .rejects.toMatchObject({ code: 'INVALID_INPUT' });
     await expect(service.handle('connector-platform/schema', { query: 'q', provider: 'github' }, authority))
       .rejects.toMatchObject({ code: 'INVALID_INPUT' });

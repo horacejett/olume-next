@@ -15,7 +15,7 @@ nav { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
 .workspace { display: grid; grid-template-columns: 2fr minmax(18rem, 1fr); gap: 20px; align-items: start; margin-top: 14px; }
 #catalog { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 10px; }
 .provider, aside { border: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); border-radius: 11px; padding: 14px; }
-.provider { display: grid; gap: 8px; align-content: space-between; }
+.provider { display: grid; gap: 8px; align-content: space-between; min-inline-size: 0; overflow-wrap: anywhere; }
 .provider p { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .provider button { justify-self: start; }
 aside form { display: grid; gap: 8px; margin: 14px 0; }
