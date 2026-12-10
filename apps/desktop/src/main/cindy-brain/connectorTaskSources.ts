@@ -22,6 +22,11 @@ export function connectorTaskKey(sessionId: string): string {
   return createHash('sha256').update(sessionId).digest('hex').slice(0, 32);
 }
 
+/** An imported binding can be recorded before the matching account is connected. */
+export function markConnectorTaskSourcePending(store: GhostKvStore, sessionId: string): void {
+  store.write(connectorTaskKey(sessionId), { selectionPending: true });
+}
+
 export function getConnectorTaskSource(
   store: GhostKvStore,
   sessionId: string,
@@ -41,8 +46,8 @@ export function getConnectorTaskSource(
   }
   const binding = store.readStrict(key);
   const selectedId = isConnectorSourceId(binding.connectionId) ? binding.connectionId : null;
-  const selectionUnavailable = binding.connectionId !== undefined && (binding.origin !== origin ||
-    !sources.some((source) => source.id === selectedId && source.state === 'connected'));
+  const selectionUnavailable = binding.selectionPending === true || (binding.connectionId !== undefined &&
+    (binding.origin !== origin || !sources.some((source) => source.id === selectedId && source.state === 'connected')));
   return { selectedId, selectionUnavailable, sources };
 }
 
@@ -53,6 +58,7 @@ export function resolveConnectorTaskSource(
   catalog: unknown,
 ): { ok: true; connectionId?: string } | { ok: false } {
   const binding = store.readStrict(connectorTaskKey(sessionId));
+  if (binding.selectionPending === true) return { ok: false };
   if (binding.connectionId === undefined) return { ok: true };
   if (binding.origin !== origin || !isConnectorSourceId(binding.connectionId)) return { ok: false };
   const sources = readConnectorSourceProjection(catalog);

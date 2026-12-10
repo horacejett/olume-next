@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { InstalledGhost } from '../../../shared/ghost.js';
 import { readConnectorSourceProjection } from '../../../shared/connectorTaskSources.js';
-import { connectorSourceOrigin, getConnectorTaskSource, resolveConnectorTaskSource } from '../connectorTaskSources.js';
+import { connectorSourceOrigin, getConnectorTaskSource, markConnectorTaskSourcePending, resolveConnectorTaskSource } from '../connectorTaskSources.js';
 import { createGhostKvStore } from '../ghostKvStore.js';
 
 const market = (revision = 'approved-1'): InstalledGhost => ({
@@ -45,6 +45,21 @@ describe('connector task source selection', () => {
     expect(resolveConnectorTaskSource(store(), 'one', 'local:manual', catalog)).toEqual({ ok: false });
     getConnectorTaskSource(store(), 'one', origin(), reduced, null);
     expect(resolveConnectorTaskSource(store(), 'one', origin(), reduced)).toEqual({ ok: true });
+  });
+
+  it('keeps an unmapped imported task unavailable until the current user explicitly selects a source or Auto', () => {
+    markConnectorTaskSourcePending(store(), 'imported');
+    expect(getConnectorTaskSource(store(), 'imported', origin(), catalog)).toMatchObject({
+      selectedId: null, selectionUnavailable: true,
+    });
+    expect(resolveConnectorTaskSource(store(), 'imported', origin(), catalog)).toEqual({ ok: false });
+    expect(resolveConnectorTaskSource(store('b'), 'imported', origin(), catalog)).toEqual({ ok: true });
+    getConnectorTaskSource(store(), 'imported', origin(), catalog, 'github/work');
+    expect(resolveConnectorTaskSource(store(), 'imported', origin(), catalog))
+      .toEqual({ ok: true, connectionId: 'github/work' });
+    markConnectorTaskSourcePending(store(), 'imported');
+    getConnectorTaskSource(store(), 'imported', origin(), catalog, null);
+    expect(resolveConnectorTaskSource(store(), 'imported', origin(), catalog)).toEqual({ ok: true });
   });
 
   it('projects non-secret fields only and keeps the host route limited to approved root installs', () => {
