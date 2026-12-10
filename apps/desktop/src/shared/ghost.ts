@@ -7544,7 +7544,25 @@ export const GHOST_CINDY_EMBED_TIMEOUT_MS = 60_000;
  *   白名单外一律拒。意识自己**不要**替用户做选型。
  * 两者都给时 model 优先。意识永远不经手 key,也决定不了白名单之外的路由。
  */
+/** 显式 BYOK 文件转写；复用寄存与指定连接的批准，不使用托管凭据或默认模型。 */
+export interface GhostAudioTranscript {
+  text: string;
+  segments: Array<{ text: string; startMs: number; endMs?: number; speaker?: string }>;
+}
+
 export type GhostPipeCindyRequest =
+  | {
+      type: 'cindy-request';
+      kind: 'transcribe_audio';
+      runId: string;
+      hash: string;
+      connectionKey: string;
+      endpoint: string;
+      model: string;
+      format: 'json' | 'verbose_json';
+      language?: string;
+    }
+  | { type: 'cindy-request'; kind: 'cancel_audio_transcription'; runId: string }
   | {
       type: 'cindy-request';
       kind: 'gen_image';
@@ -7887,6 +7905,8 @@ interface GhostCindyEmbedResultMeta {
 
 /** cindy 槽代办的返回(cindy.send 的 resolve 值)。 */
 export type GhostPipeModelResult =
+  | { ok: true; kind: 'audio_transcription'; runId: string; model: string; transcript: GhostAudioTranscript }
+  | { ok: true; kind: 'audio_transcription_cancel'; runId: string; cancelled: boolean }
   | {
       ok: true;
       /** 生成媒体的取件地址(cindy-media://…,聊天与面板皆可渲染)。 */

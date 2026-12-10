@@ -210,6 +210,30 @@ const REQ = { type: 'cindy-request', kind: 'gen_image', prompt: '一只猫' };
 const HASH_S = '5'.repeat(64);
 const EDIT_REQ = { type: 'cindy-request', kind: 'edit_image', prompt: '加顶帽子', hashes: [HASH_S] };
 
+describe('文件转写统一入口', () => {
+  it('进入既有 cindy-request 派发，在途状态参与插件生命周期，取消到达实际传输', async () => {
+    const ghost = fakeGhost({ model: { media: ['deposit'] } });
+    ghost.approval = { state: 'approved', revision: '00000000-0000-4000-8000-000000000001' };
+    ghost.manifest.network = { hosts: [], connections: [{ key: 'asr', label: '合成服务', inject: { header: 'Authorization', format: 'Bearer {value}' } }] };
+    const fetchAudio = vi.fn<NonNullable<CindySlotDeps['fetchAudio']>>(async (_id, _request, signal) => {
+      await new Promise<void>((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('已中断')), { once: true }));
+      throw new Error('不会完成');
+    });
+    const { slot, generateImage, generateVideo } = makeSlot({ getGhost: () => ghost, fetchAudio });
+    const pending = slot.handleModelRequest('art', { type: 'cindy-request', kind: 'transcribe_audio', runId: 'asr-1', hash: HASH_S, connectionKey: 'asr', endpoint: 'https://asr.example.invalid/v1', model: 'synthetic', format: 'json' });
+    await Promise.resolve();
+    expect(slot.anyInflightWork()).toBe(true);
+    expect(slot.hasInflightWorkFor('art')).toBe(true);
+    expect(slot.hasInflightWorkFor('other')).toBe(false);
+    expect(await slot.handleModelRequest('art', { type: 'cindy-request', kind: 'cancel_audio_transcription', runId: 'asr-1' })).toMatchObject({ok: true, cancelled: true});
+    expect(await pending).toMatchObject({ok: false, errorCode: 'CANCELLED'});
+    expect(fetchAudio.mock.calls[0][2].aborted).toBe(true);
+    expect(slot.anyInflightWork()).toBe(false);
+    expect(generateImage).not.toHaveBeenCalled();
+    expect(generateVideo).not.toHaveBeenCalled();
+  });
+});
+
 describe('载荷校验', () => {
   it('未知 kind / 空 prompt / 超长 prompt → 结构化拒绝', async () => {
     const { slot } = makeSlot();

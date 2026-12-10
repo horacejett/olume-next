@@ -1,4 +1,5 @@
-export const translations = {
+import { transcriptionTranslations } from './asr-locale.js';
+const archiveTranslations = {
   en: {
     title: 'Meetings',
     subtitle: 'Keep meeting audio close at hand.',
@@ -255,6 +256,14 @@ export const translations = {
       '재생할 수 없습니다. 새로 고침하고 다시 선택하세요. 계속 실패하면 원본을 보관하고 이 기록을 삭제한 후 다시 가져오세요.',
     deleted: '녹음이 삭제되었습니다.',
   },
+};
+
+export const translations = {
+  en: { ...archiveTranslations['en'], ...transcriptionTranslations['en'] },
+  'zh-CN': { ...archiveTranslations['zh-CN'], ...transcriptionTranslations['zh-CN'] },
+  'zh-TW': { ...archiveTranslations['zh-TW'], ...transcriptionTranslations['zh-TW'] },
+  ja: { ...archiveTranslations['ja'], ...transcriptionTranslations['ja'] },
+  ko: { ...archiveTranslations['ko'], ...transcriptionTranslations['ko'] },
 };
 
 /** 宿主未支持的语言固定回退英文；zh-TW 资源待宿主合同支持后自动生效。
