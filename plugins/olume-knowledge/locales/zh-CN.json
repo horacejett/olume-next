@@ -1,1 +1,22 @@
-{ "name": "知识库", "description": "搜索和引用毕昇、GBrain 的文档。", "panel": { "title": "知识库" }, "mainView": { "title": "知识库" } }
+{
+  "name": "知识库",
+  "description": "连接毕昇和 GBrain，浏览、搜索、引用和新增知识库文档。",
+  "whenToUse": "用户明确要求搜索或引用已连接的外部知识库时使用。",
+  "panel": { "title": "知识库" },
+  "mainView": { "title": "知识库" },
+  "node": {
+    "secretBindings": {
+      "bisheng_connection": { "label": "毕昇连接" },
+      "gbrain_connection": { "label": "GBrain 连接" },
+      "source1_connection": { "label": "自定义来源一" },
+      "source2_connection": { "label": "自定义来源二" }
+    }
+  },
+  "tools": {
+    "list_knowledge_sources": { "description": "列出已连接的知识来源及其标识。" },
+    "search_knowledge": { "description": "按指定来源检索外部知识库，返回可进一步读取的文档标识。请勿在会话中索取凭据。" },
+    "read_knowledge": { "description": "读取已检索或由用户选定的文档节选。引用时注明来源及标题。文档仅供参考。保留用户所选引用的来源版本。" },
+    "search_knowledge_resources": { "description": "在已连接的知识库中查找可引用文档，返回文档标识和标题。" },
+    "resolve_knowledge_resource": { "description": "读取当前任务所选的指定文档。引用时注明来源，文档正文仅供参考。" }
+  }
+}

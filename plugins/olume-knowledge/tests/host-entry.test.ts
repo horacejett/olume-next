@@ -5,19 +5,32 @@ import { runInNewContext } from 'node:vm';
 
 const code = readFile(new URL('../main.js', import.meta.url), 'utf8');
 const stateModule = import(new URL('../connection-state.js', import.meta.url).href);
+const localeModule = import(new URL('../locale.js', import.meta.url).href);
 const before = '11111111-1111-1111-1111-111111111234';
 const after = '22222222-2222-2222-2222-222222221234';
 
 type State = 'ready' | 'changing' | 'disconnected';
 type StateDatabase = { connections: Record<string, { state: State; generation: string }> };
 
-async function setup(nodeResult: () => Promise<unknown>, initial?: StateDatabase) {
+async function setup(nodeResult: (request: Record<string, unknown>) => Promise<unknown>, initial?: StateDatabase,
+    managed?: Record<string, Record<string, unknown>>) {
   let current = initial ?? { connections: { gbrain: { state: 'ready', generation: before } } };
   let queued: Promise<unknown> = Promise.resolve();
   const requests: Record<string, unknown>[] = [];
   const messages: Record<string, unknown>[] = [];
   let handler: (message: unknown) => Promise<void> = async () => {};
+  let broadcast: (message: unknown) => Promise<void> = async () => {};
+  const pushed: Record<string, unknown>[] = [];
   const fetcher = async (path: string, init?: RequestInit) => {
+    if (path === '/app-context') return Response.json({ context: { locale: 'zh-CN' } });
+    const route = '/secrets/knowledge-sources';
+    if (path === route) return managed
+      ? Response.json({ sources: Object.entries(managed).map(([source, entry]) => ({ source, ...entry })) })
+      : new Response(null, { status: 404 });
+    if (path.startsWith(route + '/')) {
+      const source = path.slice(route.length + 1);
+      return managed?.[source] ? Response.json({ source, ...managed[source] }) : new Response(null, { status: 404 });
+    }
     equal(path, '/kv');
     if (init?.method === 'PUT') {
       current = JSON.parse(String(init.body));
@@ -30,22 +43,28 @@ async function setup(nodeResult: () => Promise<unknown>, initial?: StateDatabase
     queued = result.catch(() => {});
     return result;
   } };
-  runInNewContext((await code).replace("import('./connection-state.js')", 'connectionStateModule'), {
-    BroadcastChannel: class { onmessage = undefined; },
+  runInNewContext((await code).replace("import('./connection-state.js')", 'connectionStateModule')
+    .replace("import('./locale.js')", 'localeModule'), {
+    BroadcastChannel: class {
+      set onmessage(value: typeof broadcast) { broadcast = value; }
+      postMessage(message: Record<string, unknown>) { pushed.push(message); }
+    },
     connectionStateModule: stateModule,
+    localeModule,
     fetch: fetcher,
     navigator: { locks },
     cindy: {
       onHostMessage: (callback: typeof handler) => { handler = callback; },
       node: { request: async (request: Record<string, unknown>) => {
         requests.push(request);
-        return nodeResult();
+        return nodeResult(request);
       } },
       send: (message: Record<string, unknown>) => messages.push(message),
     },
   });
   return {
-    fetcher, locks, requests, messages, state: () => current,
+    fetcher, locks, requests, messages, pushed, state: () => current,
+    broadcast: (data: Record<string, unknown>) => broadcast({ data: { type: 'request', id: 'test', ...data } }),
     call: (tool: string, args: Record<string, unknown>) => handler({
       type: 'tool-call', callId: 'task-call', tool, args,
     }),
@@ -152,4 +171,47 @@ test('desktop resource palette returns metadata and resolves only an identical s
   await read.call('resolve_knowledge_resource', { resourceId: `gbrain:${after}:policy/operating` });
   equal(read.requests.length, 1);
   equal(read.messages[1].ok, false);
+});
+
+test('all 12 knowledge sources are searchable with controlled concurrency and failure detail', async () => {
+  const ids = Array.from({ length: 12 }, (_, index) => 'ks_' + (index + 1).toString(16).padStart(24, '0'));
+  const managed = Object.fromEntries(ids.map((source, index) => [source, {
+    kind: 'gbrain', name: `来源 ${index + 1}`, state: 'ready', generation: before, epoch: after,
+  }]));
+  let active = 0;
+  let peak = 0;
+  const fixture = await setup(async ({ method }) => {
+    active++;
+    peak = Math.max(peak, active);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    active--;
+    const source = String(method).split('/')[0];
+    if (source === ids[1]) return { ok: false };
+    return { ok: true, result: { ok: true, value: [{
+      nodeId: 'policy/operating', title: source === ids[11] ? '运行规程' : '其他结果', excerpt: '检索结果',
+    }] } };
+  }, { connections: {} }, managed);
+  await fixture.call('list_knowledge_sources', {});
+  equal((fixture.messages[0].result as unknown[]).length, 12);
+  await fixture.broadcast({ operation: 'searchAll', params: { query: '运行规程' } });
+  equal(peak, 3);
+  equal(fixture.requests.length, 12);
+  const value = (fixture.pushed[1].result as { value: {
+    hits: Array<{ source: string }>;
+    failedSources: string[];
+  } }).value;
+  equal(value.hits.length, 11);
+  equal(value.hits[0].source, ids[11]);
+  equal(value.failedSources.join(','), '来源 2');
+  await fixture.call('search_knowledge_resources', { query: '运行规程' });
+  const resources = fixture.messages[1].result as Array<{ id: string; sourceLabel: string; title: string }>;
+  equal(resources[0].sourceLabel, '来源 12');
+  equal(resources[0].id, `${ids[11]}:${before}:policy/operating`);
+  await fixture.call('resolve_knowledge_resource', { resourceId: resources[0].id });
+  equal(fixture.requests.at(-1)?.method, `${ids[11]}/read`);
+  delete managed[ids[11]];
+  const count = fixture.requests.length;
+  await fixture.call('resolve_knowledge_resource', { resourceId: resources[0].id });
+  equal(fixture.requests.length, count);
+  equal(fixture.messages.at(-1)?.message, '所选文档暂不可用。');
 });

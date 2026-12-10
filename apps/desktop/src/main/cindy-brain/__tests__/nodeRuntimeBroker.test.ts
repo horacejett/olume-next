@@ -165,6 +165,74 @@ function rpcRequest(method = 'echo', params: unknown = { value: 1 }) {
 }
 
 describe('nodeRuntimeBroker owner boundary races', () => {
+  it('binds one approved knowledge source to its worker and drops results after source, owner or install revocation', async () => {
+    const ghost = fakeGhost();
+    ghost.manifest.id = 'olume-knowledge';
+    ghost.manifest.confirm = true;
+    Object.assign(ghost.manifest.node!, { olumeKnowledgeSourceVault: 1 });
+    ghost.approval = { state: 'approved', revision: 'installation-one' };
+    ghost.namespace = null;
+    ghost.namespaceState = 'confirmed';
+    ghost.instanceKey = 'olume-knowledge';
+    const key = 'ks_0123456789abcdef01234567';
+    const otherKey = 'ks_0123456789abcdef01234568';
+    const generation = '11111111-1111-1111-1111-111111111111';
+    const epoch = '22222222-2222-2222-2222-222222222222';
+    const base = { version: 3, kind: 'gbrain', name: '仓储规程', url: 'https://kb.example/mcp',
+      local: false, generation, epoch, state: 'ready' };
+    const records = new Map([[key, { ...base, credential: 'fixture-key-a' }], [otherKey, { ...base, credential: 'fixture-key-b' }]]);
+    let owner = 'owner-a';
+    let child!: FakeNodeProcess;
+    let response = Promise.withResolvers<Record<string, unknown>>();
+    const readKnowledgeSourceRecord = vi.fn((_ghostId: string, source: string) => {
+      const value = records.get(source);
+      return value ? JSON.stringify(value) : null;
+    });
+    const broker = new GhostNodeRuntimeBroker({
+      getGhost: () => ghost,
+      readKnowledgeSourceRecord,
+      ownerScope: { capture: () => owner, isCurrent: value => value === owner, isStable: value => value === owner },
+      spawnProcess: () => {
+        child = new FakeNodeProcess((request) => response.resolve(request));
+        return child as unknown as NodeWorkerProcess;
+      },
+    });
+    try {
+      const invoke = () => broker.handleRequest(ghost.instanceKey!, rpcRequest(key + '/search', { generation, epoch }));
+      const read = invoke();
+      const first = await response.promise;
+      const secrets = (first.cindy as { secrets: Record<string, string> }).secrets;
+      expect(Object.keys(secrets)).toEqual([key]);
+      expect(JSON.parse(secrets[key])).toMatchObject({ url: base.url, credential: 'fixture-key-a' });
+      records.set(key, { ...base, state: 'disabled', credential: 'fixture-key-a' });
+      child.send({ jsonrpc: '2.0', id: first.id, result: 'revoked excerpt' });
+      await expect(read).resolves.toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
+      await expect(invoke()).resolves.toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
+
+      records.set(key, { ...base, credential: 'fixture-key-a' });
+      response = Promise.withResolvers();
+      const switched = invoke();
+      const second = await response.promise;
+      owner = 'owner-b';
+      child.send({ jsonrpc: '2.0', id: second.id, result: 'previous owner excerpt' });
+      await expect(switched).resolves.toMatchObject({ ok: false });
+      owner = 'owner-a';
+
+      response = Promise.withResolvers();
+      const replaced = invoke();
+      const third = await response.promise;
+      ghost.approval = { state: 'approved', revision: 'installation-two' };
+      child.send({ jsonrpc: '2.0', id: third.id, result: 'previous installation excerpt' });
+      await expect(replaced).resolves.toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
+      ghost.namespace = 'third-party';
+      readKnowledgeSourceRecord.mockClear();
+      await expect(invoke()).resolves.toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
+      expect(readKnowledgeSourceRecord).not.toHaveBeenCalled();
+    } finally {
+      broker.destroyAll();
+    }
+  });
+
   it('binds the connector data directory only to an approved root installation and declared method', async () => {
     const ghost = fakeGhost();
     ghost.manifest.id = 'olume-connectors';

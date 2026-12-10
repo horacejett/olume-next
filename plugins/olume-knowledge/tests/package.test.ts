@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { GhostManager } from '../../../apps/desktop/src/main/cindy-brain/GhostManager.js';
 import { runGhostSnapshotWorkerRequest } from '../../../apps/desktop/src/main/cindy-brain/ghostSnapshotWorkerProcess.js';
+import { supportsKnowledgeSourceVault } from '../../../apps/desktop/src/main/cindy-brain/knowledgeSourceVault.js';
 
 test('Desktop GhostManager inspects and installs the packaged node entry in a temporary directory', async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'olume-knowledge-install-')));
@@ -31,7 +32,7 @@ test('Desktop GhostManager inspects and installs the packaged node entry in a te
     const previous = upgradeFrom ? await manager.install(upgradeFrom) : undefined;
     if (previous) {
       ok(!('rejection' in previous), 'rejection' in previous && previous.rejection.reason || undefined);
-      equal(previous.ghost.manifest.version, '0.1.0');
+      ok(['0.1.0', '0.2.4'].includes(previous.ghost.manifest.version));
     }
     const installed = previous && !('rejection' in previous)
       ? await manager.update(file, { expectedPackageSha256: inspected.packageSha256,
@@ -40,7 +41,8 @@ test('Desktop GhostManager inspects and installs the packaged node entry in a te
     ok(!('rejection' in installed), 'rejection' in installed && installed.rejection.reason || undefined);
     equal(installed.ghost.manifest.name, '知识库');
     equal(installed.ghost.manifest.node?.entry, 'node/worker.cjs');
-    equal(installed.ghost.manifest.version, '0.2.4');
+    equal(installed.ghost.manifest.version, '0.2.5');
+    ok(supportsKnowledgeSourceVault(installed.ghost, installed.ghost.instanceKey!));
     if (previous && !('rejection' in previous)) {
       equal(installed.ghost.instanceKey, previous.ghost.instanceKey);
       const previousKeys = previous.ghost.manifest.node?.secretBindings?.map(binding => binding.key) ?? [];
