@@ -1,6 +1,6 @@
 {
   "name": "olume-connectors",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "description": "OLUME 桌面连接器插件",
   "scripts": {
@@ -9,6 +9,7 @@
     "test": "node ../../node_modules/vitest/vitest.mjs run --config vitest.config.ts"
   },
   "dependencies": {
-    "@cfworker/json-schema": "4.1.1"
+    "@cfworker/json-schema": "4.1.1",
+    "@oomol-lab/open-connector": "1.11.0"
   }
 }

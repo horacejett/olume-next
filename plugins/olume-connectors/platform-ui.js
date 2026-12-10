@@ -1,0 +1,365 @@
+import { CONNECTION_LOCK, readConnectionState } from './connection-state.js';
+
+const channel = new BroadcastChannel('olume-connectors-catalog-v1');
+const port = {
+  async call(method, params = {}) {
+    const id = crypto.randomUUID();
+    return new Promise((resolve, reject) => {
+      function finish() {
+        clearTimeout(timer);
+        channel.removeEventListener('message', listener);
+      }
+      function listener({ data }) {
+        if (data?.type !== 'platform-result' || data.id !== id) return;
+        finish();
+        if (data.ok) resolve(data.result);
+        else reject(new Error('操作未完成，请确认 OLUME 版本或连接设置。'));
+      }
+      const timer = setTimeout(() => {
+        finish();
+        reject(new Error('连接器未响应，请重试。'));
+      }, 30_000);
+      channel.addEventListener('message', listener);
+      channel.postMessage({ type: 'platform-request', id, method, params });
+    });
+  },
+};
+
+async function writeSecret(key, value) {
+  const response = await fetch('/secrets/' + key, {
+    method: 'PUT', body: JSON.stringify({ value }),
+  });
+  if (!response.ok) throw new Error('无法保存到本机凭据库。');
+}
+
+async function ensureRuntimeKey() {
+  await navigator.locks.request(CONNECTION_LOCK, { mode: 'exclusive' }, async () => {
+    const response = await fetch('/secrets', { cache: 'no-store' });
+    if (!response.ok) throw new Error('无法打开本机凭据库。');
+    const saved = (await response.json()).some((secret) => secret.key === 'connector_runtime_key' && secret.saved);
+    if (saved) return;
+    const value = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    await writeSecret('connector_runtime_key', value);
+  });
+}
+
+async function writeAuthorization(method, args, values) {
+  return navigator.locks.request(CONNECTION_LOCK, { mode: 'exclusive' }, async () => {
+    const operationId = crypto.randomUUID();
+    await writeSecret('connector_write_input', JSON.stringify({ operationId, values }));
+    try {
+      return await port.call(method, { ...args, operationId });
+    } finally {
+      const response = await fetch('/secrets/connector_write_input', { method: 'DELETE' });
+      if (!response.ok) throw new Error('授权没有确认完成，请重新打开连接页面检查。');
+    }
+  });
+}
+
+function element(tag, text, cssClass) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (cssClass) node.className = cssClass;
+  return node;
+}
+function button(text, handler, cssClass) {
+  const node = element('button', text, cssClass);
+  node.type = 'button';
+  node.addEventListener('click', handler);
+  return node;
+}
+
+const catalog = document.getElementById('catalog');
+const focused = document.getElementById('detail');
+const search = document.getElementById('search');
+const filters = document.getElementById('filters');
+const status = document.getElementById('status');
+const more = document.getElementById('more');
+const fallback = document.getElementById('fallback');
+const oauthRedirect = 'http://127.0.0.1:44973/oauth/callback';
+// 从旧版连接工作台沿用平台分类名称及高频分类的入口顺序。
+const categoryLabels = {
+  Data: '数据分析', Productivity: '生产力', 'Developer Tools': '开发者',
+  Marketing: '营销', Communication: '沟通', AI: 'AI', Finance: '财务',
+  'Design & Media': '设计与媒体', Security: '安全', Location: '位置',
+  Social: '社交', Storage: '存储', Design: '设计', Media: '媒体',
+  'Project Management': '项目管理',
+};
+
+let connections = [];
+let category = '';
+let showConnected = false;
+let nextOffset = 0;
+let requestVersion = 0;
+let detailVersion = 0;
+let searchTimer;
+
+async function readConnections() {
+  await navigator.locks.request(CONNECTION_LOCK, { mode: 'exclusive' }, async () => {
+    const current = await port.call('connections');
+    const sources = current.filter((row) => !row.virtual && row.configured).slice(0, 100)
+      .map((row) => ({
+        id: row.id, label: row.connectionName || row.service, providerId: row.service,
+        state: row.status === 'reauth_required' ? 'expired' : 'connected',
+      }));
+    const state = await readConnectionState(fetch);
+    const response = await fetch('/kv', { method: 'PUT', body: JSON.stringify({
+      ...state, connectorPlatformEnabled: true, connectorSourcesV1: sources,
+    }) });
+    if (!response.ok) throw new Error('未能同步任务可选的连接。');
+    connections = current;
+  });
+}
+
+function showError(error) { status.textContent = error.message; }
+
+async function renderCatalog(paginate = false) {
+  const version = ++requestVersion;
+  const offset = paginate ? nextOffset : 0;
+  more.disabled = true;
+  status.textContent = '正在获取平台目录…';
+  try {
+    const result = await port.call('providers', { query: search.value, category, connected: showConnected, offset });
+    if (requestVersion !== version) return;
+    if (!paginate) catalog.replaceChildren();
+    const count = result.total;
+    status.textContent = count ? count + ' 个平台' : '没有匹配的平台';
+    if (!category && !showConnected && !search.value && Array.isArray(result.categories)) {
+      const categoryButton = (name) => button(categoryLabels[name] ?? name, () => {
+        category = name;
+        showConnected = false;
+        void renderCatalog();
+      });
+      const additional = element('details');
+      const additionalButtons = element('div', '', 'categories');
+      additionalButtons.append(...result.categories.slice(4).map(categoryButton));
+      additional.append(element('summary', '更多分类'), additionalButtons);
+      filters.replaceChildren(
+        button('全部', () => { category = ''; showConnected = false; void renderCatalog(); }),
+        button('已连接', () => { category = ''; showConnected = true; void renderCatalog(); }),
+        ...result.categories.slice(0, 4).map(categoryButton),
+        additional,
+      );
+    }
+    catalog.append(...result.entries.map((provider) => {
+      const active = connections.some((row) => row.service === provider.id && row.configured && !row.virtual);
+      const item = element('article', '', 'provider');
+      const title = element('div', '', 'provider-title');
+      const icon = element('span', provider.name?.slice(0, 2).toUpperCase(), 'provider-icon');
+      icon.setAttribute('aria-hidden', 'true');
+      title.append(icon, element('h3', provider.name));
+      item.append(title, element('p', provider.description || ''),
+        element('small', provider.actionCount + ' 项操作'), button(active ? '管理连接' : '连接', () => {
+          void openProvider(provider.id);
+        }, 'primary'));
+      return item;
+    }));
+    nextOffset = offset + result.entries.length;
+    more.hidden = nextOffset >= count;
+  } catch (error) {
+    if (requestVersion === version) showError(error);
+  } finally {
+    if (requestVersion === version) more.disabled = false;
+  }
+}
+
+function inputField(label, type = 'text', name = '') {
+  const input = element('input');
+  input.type = type;
+  input.name = name;
+  input.autocomplete = 'off';
+  const wrapper = element('label', label);
+  wrapper.append(input);
+  return { input, wrapper };
+}
+
+function addCredentialField(form, field) {
+  const input = element(field.inputType === 'textarea' || field.inputType === 'json' ? 'textarea' : 'input');
+  if (input.tagName === 'INPUT') input.type = field.secret || field.inputType === 'password' ? 'password' : 'text';
+  input.name = field.key;
+  input.required = field.required === true;
+  input.maxLength = 16384;
+  input.placeholder = field.placeholder || '';
+  input.value = field.defaultValue || '';
+  input.autocomplete = 'off';
+  const wrapper = element('label', field.label);
+  wrapper.append(input);
+  if (field.description) wrapper.append(element('small', field.description));
+  if (field.inputType === 'json') {
+    input.addEventListener('input', () => {
+      try {
+        if (input.value.trim()) JSON.parse(input.value);
+        input.setCustomValidity('');
+      } catch {
+        input.setCustomValidity('请输入有效的 JSON。');
+      }
+    });
+  }
+  form.append(wrapper);
+}
+
+function credentialFields(auth) {
+  if (auth.type === 'api_key') return [
+    { key: 'apiKey', label: auth.label || 'API Key', secret: true, required: true, placeholder: auth.placeholder, description: auth.description }, ...(auth.extraFields ?? []),
+  ];
+  return auth.fields ?? [];
+}
+
+async function openProvider(id) {
+  const version = ++detailVersion;
+  focused.hidden = false;
+  focused.replaceChildren(element('p', '正在读取平台详情…'));
+  try {
+    const provider = await port.call('provider', { provider: id });
+    if (version !== detailVersion) return;
+    focused.replaceChildren(element('h2', provider.displayName));
+    if (provider.description) focused.append(element('p', provider.description));
+    const existing = connections.filter((row) => row.service === id && !row.virtual);
+    const refresh = async () => {
+      await readConnections();
+      await renderCatalog();
+      if (version === detailVersion) await openProvider(id);
+    };
+    for (const row of existing) {
+      const item = element('div', '', 'connection-row');
+      item.append(element('span', row.connectionName || '默认账号'),
+        element('small', row.status === 'reauth_required' ? '需要重新授权' : '已连接'),
+        button('断开', async () => {
+          try {
+            await navigator.locks.request(CONNECTION_LOCK, { mode: 'exclusive' }, () => port.call('disconnect', { id: row.id }));
+            await refresh();
+          } catch (error) { showError(error); }
+        }));
+      focused.append(item);
+    }
+    const authorization = provider.auth?.find((auth) => auth.type === 'oauth2');
+    for (const auth of provider.auth ?? []) {
+      if (auth.type === 'no_auth') {
+        focused.append(element('p', '该平台无需登录，可直接在任务中使用。'));
+        continue;
+      }
+      if (!['api_key', 'custom_credential', 'oauth', 'oauth2'].includes(auth.type)) continue;
+      const form = element('form');
+      const name = inputField('连接名称', 'text', 'connectionName');
+      name.input.maxLength = 64;
+      name.input.pattern = '[A-Za-z0-9][A-Za-z0-9_\\-]{0,63}';
+      name.input.title = '以字母或数字开头，可用字母、数字、短横线和下划线。';
+      name.input.addEventListener('input', () => {
+        name.input.setCustomValidity(name.input.validity.patternMismatch ? name.input.title : '');
+      });
+      form.append(name.wrapper);
+      for (const field of credentialFields(auth)) addCredentialField(form, field);
+      const submit = element('button', auth.type.startsWith('oauth') ? '发起 OAuth 授权' : '保存连接', 'primary');
+      submit.type = 'submit';
+      form.append(submit);
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        submit.disabled = true;
+        const connectionName = name.input.value.trim() || undefined;
+        const args = { provider: id, authType: auth.type, name: connectionName };
+        try {
+          if (auth.type.startsWith('oauth')) {
+            const { url } = await port.call('oauth-start', args);
+            const link = element('a', '打开平台授权页面', 'primary');
+            link.href = url;
+            // 交给桌面现有外链确认，弹窗型导航在插件内会被拒绝。
+            link.rel = 'noopener noreferrer';
+            form.append(link, button('确认授权后刷新', async () => { try { await refresh(); } catch (error) { showError(error); } }));
+            link.addEventListener('click', () => {
+              const previous = new Set(connections.filter(row => row.service === id).map(row => row.id));
+              const deadline = Date.now() + 5 * 60_000;
+              async function poll() {
+                if (version !== detailVersion || Date.now() >= deadline) return;
+                try {
+                  const current = await port.call('connections');
+                  if (current.some(row => row.service === id && !row.virtual && row.configured
+                      && row.status !== 'reauth_required' && (!previous.has(row.id) || row.connectionName === connectionName))) {
+                    await refresh();
+                    return;
+                  }
+                } catch { return; }
+                setTimeout(poll, 1500);
+              }
+              setTimeout(poll, 1500);
+            }, { once: true });
+          } else {
+            const values = Object.fromEntries(new FormData(form));
+            delete values.connectionName;
+            form.reset();
+            await writeAuthorization('connect', args, values);
+            await refresh();
+          }
+        } catch (error) { showError(error); }
+        finally { submit.disabled = false; }
+      });
+      const method = element('details');
+      method.append(element('summary', auth.type.startsWith('oauth') ? 'OAuth 登录'
+        : auth.type === 'api_key' ? 'API Key' : '平台凭据'), form);
+      focused.append(method);
+    }
+
+    if (authorization) {
+      const oauthForm = element('form');
+      const clientId = inputField('OAuth Client ID', 'text', 'clientId');
+      const clientSecret = inputField('OAuth Client Secret', 'password', 'clientSecret');
+      clientId.input.required = true;
+      const save = element('button', '保存自建 OAuth 应用');
+      save.type = 'submit';
+      const additionalFields = authorization.clientConfigFields ?? [];
+      oauthForm.append(element('h3', 'OAuth 应用'), element('p', '回调地址 ' + oauthRedirect),
+        clientId.wrapper, clientSecret.wrapper);
+      for (const field of additionalFields) addCredentialField(oauthForm, field);
+      oauthForm.append(save);
+      oauthForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        save.disabled = true;
+        const controls = new FormData(oauthForm);
+        const extra = {};
+        const secretExtra = {};
+        for (const field of additionalFields) {
+          const value = controls.get(field.key);
+          if (!value) continue;
+          if (field.location === 'secretExtra' || field.secret) secretExtra[field.key] = value;
+          else extra[field.key] = value;
+        }
+        const values = { clientId: clientId.input.value.trim(), clientSecret: clientSecret.input.value, extra, secretExtra };
+        oauthForm.reset();
+        try { await writeAuthorization('oauth-config', { provider: id }, values); status.textContent = 'OAuth 应用已保存'; }
+        catch (error) { showError(error); }
+        finally { save.disabled = false; }
+      });
+      focused.append(oauthForm);
+    }
+
+    const operations = element('details');
+    operations.append(element('summary', '平台操作'));
+    for (const action of provider.actions ?? []) {
+      operations.append(element('p', action.id + ' · ' + (action.description || '')));
+    }
+    focused.append(operations);
+  } catch (error) {
+    if (version === detailVersion) focused.replaceChildren(element('p', error.message));
+  }
+}
+
+more.addEventListener('click', () => { void renderCatalog(true); });
+search.addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { void renderCatalog(); }, 200);
+});
+document.getElementById('refresh').addEventListener('click', async () => {
+  try { await readConnections(); await renderCatalog(); } catch (error) { showError(error); }
+});
+
+async function initialize() {
+  try {
+    await ensureRuntimeKey();
+    await readConnections();
+    await renderCatalog();
+    fallback.hidden = true;
+  } catch (error) {
+    showError(error);
+    fallback.hidden = false;
+  }
+}
+void initialize();

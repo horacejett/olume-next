@@ -18,18 +18,29 @@ export function createConnectorService(fetcher: typeof fetch = providerFetch) {
       }
       const params = raw as Record<string, unknown>;
       if (method === 'connector/providers') {
-        if (Object.keys(params).length) throw new ConnectorError('INVALID_INPUT', '目录查询不接受额外参数。');
-        return providers.map((item) => ({ id: item.service, name: item.displayName,
+        if (Object.keys(params).some((key) => !['query', 'offset'].includes(key))) {
+          throw new ConnectorError('INVALID_INPUT', '目录查询包含不支持的字段。');
+        }
+        const query = typeof params.query === 'string' ? params.query.trim().toLowerCase() : '';
+        const offset = typeof params.offset === 'number' && Number.isSafeInteger(params.offset) && params.offset >= 0 ? params.offset : 0;
+        return providers.filter((item) => [item.service, item.displayName].some((name) => name.toLowerCase().includes(query)))
+          .slice(offset).map((item) => ({ id: item.service, name: item.displayName,
           authentication: item.service === 'abstract' ? 'api_key' : 'none',
           actions: item.actions.map(({ id, description }) => ({ id, description })) }));
       }
       if (!['connector/schema', 'connector/run', 'connector/run-abstract'].includes(method)) {
         throw new ConnectorError('UNKNOWN_METHOD', '不支持此连接器操作。');
       }
-      const allowedKeys = method === 'connector/schema' ? ['action'] :
+      const allowedKeys = method === 'connector/schema' ? ['action', 'provider'] :
         method === 'connector/run-abstract' ? ['action', 'input', 'generation'] : ['action', 'input'];
       if (Object.keys(params).some((key) => !allowedKeys.includes(key))) {
         throw new ConnectorError('INVALID_INPUT', '连接器参数包含不支持的字段。');
+      }
+      if (method === 'connector/schema' && params.provider !== undefined) {
+        const provider = params.action === undefined && providers.find((item) => item.service === params.provider);
+        if (!provider) throw new ConnectorError('ACTION_UNAVAILABLE', '请选择可用的平台。');
+        return { provider: provider.service, actions: provider.actions.map(({ id, description, operationType }) =>
+          ({ id, description, operationType })) };
       }
       const action = typeof params.action === 'string' ? actions.get(params.action) : undefined;
       if (!action || action.operationType !== 'read') {

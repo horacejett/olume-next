@@ -1,21 +1,20 @@
 # OLUME 连接器插件
 
-开发候选 0.1.1，首批基线客户端 `de9e89bcb20e922c521806ead2e71ec8d5670cfc`。本目录独立维护插件内容、依赖锁与构建，未改桌面宿主、根依赖、云服务或旧版用户环境。
+开发候选 0.2.0。连接目录、动作执行和账号管理由独立桌面插件提供，市场发布与签名桌面版本由整合流程验收。
 
-## 当前能力
+## 连接工作台
 
-- 插件主页面列出 Hacker News 的 14 项公开只读操作，以及 Abstract 邮箱检查。Abstract API Key 从设置页交给现有 Host 保险库，只按声明的方法临时注入 Node，不进入 main.js、面板通道或工具参数。
-- Agent 先用 `list_providers`、`describe_action` 发现真实目录和 JSON Schema，再用 `run_action` 调用。工具链沿既有 `tool-call → cindy.node.request → GhostNodeRuntimeBroker → Node Worker → tool-result`。
-- 原 OpenConnector v1.11.0 两个 provider 的定义、Actions、handlers、输入校验和请求基础代码按原字节复用；固定提交为 `3d673b103d5c14b4ade6b8fc4802fcbdafe62091`。来源及文件摘要见 `vendor/open-connector/SOURCE.json`，构建前逐一验证。
-- 只接受该 provider 已声明的只读 Action。请求不可指定 provider URL、owner、账号、凭据或命令；正式 Worker 只访问固定 HTTPS 目标。每次查询 15 秒、最多 8 条并发、结果最多 512 KiB。宿主继续掌握调用编号、取消、启停和账号代次。
-
-本批 API Key 为合成凭据/合成平台的协议与权限验收；没有真实 Abstract 账号授权、供应商费用或正式签名桌面证明。未接通 OAuth、多账号、旧 SQLite 或凭据迁移，也没有完整 OpenConnector 平台目录。H5 沿既有远程任务与插件工具路由，不运行本机 Node，不新增移动配置。
+- 在插件主页面搜索 1735 个 OpenConnector 平台，按分类或已连接平台筛选，并查看动作。平台为允许匿名访问的操作可直接使用。
+- 在平台详情配置 API Key、自定义凭据或自建 OAuth 应用，可通过连接名称配置多个账号。OAuth 由系统浏览器完成，按平台要求把 `http://127.0.0.1:44973/oauth/callback` 登记为回调地址。移除本机连接后，如果需要在供应商侧撤销授权，须到供应商设置处理。
+- 任务侧使用宿主选定的连接，先调用 `list_providers`、`describe_action`，再执行 `run_action`。选中项失效、需要授权或属于其他平台时，动作会失败并提示检查当前连接。旧 Hacker News 与 Abstract 保留兼容入口。
+- 平台凭据与授权数据进入当前账户和安装实例的加密 SQLite。临时输入和存储保护密钥经宿主保险库按方法注入，不写入工具参数或任务可选来源列表。H5 只通过当前桌面任务调用已接入的连接。
+- 旧版本独立浏览器会话、旧 sidecar 管理控制台与插件的账号存储仍是独立功能。旧 SQLite 和保存的凭据需另行确认受支持的迁移路径。
 
 ## 准备与复跑
 
-在独立客户端工作树按 `docs/dev-rules/environment-setup.md` 用固定 pnpm 10.33.2 安装根依赖。本插件另执行 `npm ci --prefix plugins/olume-connectors`；不链接其他 checkout 的依赖。
+在独立客户端工作树按 `docs/dev-rules/environment-setup.md` 使用固定 pnpm 10.33.2 安装根依赖，再执行 `npm ci --prefix plugins/olume-connectors`。插件运行时固定 `@oomol-lab/open-connector@1.11.0` 及 registry 完整性。源码提交为 `3d673b103d5c14b4ade6b8fc4802fcbdafe62091`。另行嵌入的兼容文件精确摘要见 `vendor/open-connector/SOURCE.json`。
 
-在本目录运行：
+在插件目录运行：
 
 ```sh
 node scripts/package.mjs
@@ -23,7 +22,14 @@ node ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.json
 node ../../node_modules/vitest/vitest.mjs run --config vitest.config.ts
 ```
 
-构建将已固定源码打入 JavaScript Worker，不在安装或首次使用时安装依赖/下载代码，不要求终端用户自备 Node。生成的 `node/upstream.cjs`、`node/worker.cjs` 不纳入 Git；测试配置会自动从已校验源码构建候选包，打包同样先构建。包位于 `dist/olume-connectors-0.1.1.olume`，只含运行内容、许可和来源，不包含依赖目录、测试或开发服务器。
+构建将固定运行时打入 Worker，候选包位于 `dist/olume-connectors-0.2.0.olume`。安装时使用包内代码和资源。原 OpenConnector 要求 Node `^22.23.4 || ^24.22.1 || >=26.12.1`，完整工作台还需要相同发行版的桌面宿主接入。签名 0.0.63 的 Electron 42 内部 Node 为 24.19.0，在其上只能使用旧兼容操作。
+
+## 2026-12-10 验收
+
+- Node 22.23.4 下插件 typecheck 及 63 项通过，包含原安装器安装和重载、两条现有兼容操作、同平台不同连接按 ID 路由，以及受信存储与授权输入收单。
+- 在隔离进程运行解包后的 Worker，Node 22.23.4 和 Node 24.23.0 均验证实际 1735 个服务商、Hacker News 动作、临时 SQLite 跨启动配置、OAuth 回调拒绝与重复使用拒绝、失效任务连接拒绝。
+- Chromium 载入候选包中的真实页面、主脚本和 Node 24.23.0 Worker，使用本机 Host 替身与合成凭据，走通搜索、OAuth 应用保存、连接名称校验、系统浏览器授权链接生成和临时凭据清除。外部 OAuth 页面未提交授权。
+- 候选包 1796 个文件，SHA-256 `61c1b573055bb65ebda448789d091ef869f4b90726dad72743ec53af81df6451`。正式桌面运行、真实供应商同意回跳及 API Key、市场发布仍需整合验收。
 
 ## 2026-12-03 验收
 

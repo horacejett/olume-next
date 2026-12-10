@@ -1,3 +1,27 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>连接器</title><link rel="stylesheet" href="view.css"></head>
-<body><main><h1>连接器</h1><p>在任务中使用外部平台的数据与操作。</p><div id="status" role="status">正在加载平台…</div><div id="providers"></div><button id="refresh" type="button">刷新</button></main><script type="module" src="view.js"></script></body></html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self';">
+  <link rel="stylesheet" href="./platform-view.css" />
+  <title>连接器</title>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>连接器</h1><p>连接外部平台，并在任务中选用已授权的账号。</p></div>
+    <button id="refresh" type="button">刷新</button>
+  </header>
+  <label class="search">搜索平台<input id="search" type="search" maxlength="200" placeholder="按名称或用途搜索" /></label>
+  <nav id="filters" aria-label="平台分类"></nav>
+  <p id="status" role="status">正在打开连接工作台…</p>
+  <p id="fallback" hidden><a href="./quick-view.html">使用现有的 Hacker News 与 Abstract</a></p>
+  <section class="workspace">
+    <div><div id="catalog" aria-label="平台目录"></div><button id="more" type="button" hidden>查看更多</button></div>
+    <aside id="detail" aria-label="平台详情" hidden></aside>
+  </section>
+</main>
+<script type="module" src="./platform-ui.js"></script>
+</body>
+</html>
