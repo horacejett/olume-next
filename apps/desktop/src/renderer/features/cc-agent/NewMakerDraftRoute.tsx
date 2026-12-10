@@ -3223,6 +3223,16 @@ export function NewMakerDraftRoute() {
   // 避免其中一半提前释放后让旧草稿目标被消费。
   const sendInFlightRef = useRef(false);
   const [sendInFlight, setSendInFlight] = useState(false);
+  const [draftConnector, setDraftConnector] = useState<{ generation: number; choice: string | null } | null>(null);
+  const connectorAvailableOnDraft = !effectiveRemoteHostId && !effectiveAgentDeviceId &&
+    !effectiveDeviceLinkDeviceId && !selectedPluginEngine;
+  const draftConnectorChoice = connectorAvailableOnDraft && draftConnector?.generation === dataOwnerGeneration
+    ? draftConnector.choice : null;
+  const bindDraftConnector = useCallback(async (sessionId: string) => {
+    if (draftConnectorChoice === null) return;
+    const saved = await window.electronAPI.ghosts.connectorTaskSource(sessionId, draftConnectorChoice);
+    if (saved?.selectedId !== draftConnectorChoice) throw new Error(t('settings.ghosts.connectorTaskSource.saveFailed'));
+  }, [draftConnectorChoice, t]);
   const markSendInFlight = useCallback((value: boolean) => {
     sendInFlightRef.current = value;
     setSendInFlight(value);
@@ -4372,6 +4382,7 @@ export function NewMakerDraftRoute() {
               toastCreateSessionFailed();
               return;
             }
+            await bindDraftConnector(newSession.id);
             // 草稿里选中的那条收藏跟着会话走(见 carryDraftFavoriteAnchorToSession)。
             carryDraftFavoriteAnchorToSession(newSession.id, persistedAgentKind, model, providerId);
             // 计划模式是一次性选择:随本次发送被消耗,草稿勾选同步熄灭,
@@ -4647,6 +4658,7 @@ export function NewMakerDraftRoute() {
             toastCreateSessionFailed();
             return;
           }
+          await bindDraftConnector(newSession.id);
           // 草稿里选中的那条收藏跟着会话走(见 carryDraftFavoriteAnchorToSession)。
           carryDraftFavoriteAnchorToSession(newSession.id, persistedAgentKind, model, providerId);
           // 计划模式是一次性选择:随本次发送被消耗,草稿勾选同步熄灭。
@@ -4882,6 +4894,7 @@ export function NewMakerDraftRoute() {
       return false;
     },
     [
+      bindDraftConnector,
       effectiveWorkingDir,
       effectiveRemoteHostId,
       isRemoteProjectDraft,
@@ -5996,6 +6009,10 @@ export function NewMakerDraftRoute() {
                 <div className="w-full">
                   <ChatInput
                     onSend={handleSend}
+                    connectorDraftSource={connectorAvailableOnDraft ? {
+                      choice: draftConnectorChoice,
+                      select: (choice) => setDraftConnector({ generation: dataOwnerGeneration, choice }),
+                    } : undefined}
                     onComposerTyping={openProvisionalDraftTask}
                     // 创建在途期间锁住输入框:handleSend 立刻返回、真正的创建在后台跑,远程要经
                     // 几次隧道往返。锁定态即时告诉用户「已发出、处理中」,也免得这段时间补写的

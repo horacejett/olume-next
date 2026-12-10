@@ -1586,6 +1586,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     retryLegacyRecovery: (): Promise<
       import('../shared/legacyGhostRecovery').LegacyGhostRecoveryStatus
     > => ipcRenderer.invoke('ghosts:retry-legacy-recovery'),
+    connectorTaskSource: (sessionId: string | null, choice?: string | null): Promise<
+      import('../shared/connectorTaskSources').ConnectorTaskSourceState | null
+    > => ipcRenderer.invoke('ghosts:connector-task-source', sessionId, choice),
     // dev-only 运行时控制(packaged 版 main 侧不注册该 channel)。
     devRuntime: (action: 'status' | 'spawn' | 'stop' | 'crash', id?: string): Promise<unknown> =>
       ipcRenderer.invoke('ghosts:dev-runtime', action, id),

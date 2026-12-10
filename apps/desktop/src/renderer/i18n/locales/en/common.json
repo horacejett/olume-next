@@ -6683,6 +6683,13 @@
       }
     },
     "ghosts": {
+      "connectorTaskSource": {
+        "label": "Data source",
+        "automatic": "Automatic",
+        "unavailable": "Disconnected",
+        "loadFailed": "Could not load data sources.",
+        "saveFailed": "Could not save the data source."
+      },
       "title": "Plugins",
       "description": "Tools and integrations that extend {{appName}}.",
       "page": {

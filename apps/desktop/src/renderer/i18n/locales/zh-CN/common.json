@@ -6652,6 +6652,13 @@
       }
     },
     "ghosts": {
+      "connectorTaskSource": {
+        "label": "数据源",
+        "automatic": "自动",
+        "unavailable": "已断开",
+        "loadFailed": "无法读取数据源。",
+        "saveFailed": "无法保存数据源。"
+      },
       "title": "插件",
       "description": "扩展 {{appName}} 能力的工具与集成。",
       "page": {

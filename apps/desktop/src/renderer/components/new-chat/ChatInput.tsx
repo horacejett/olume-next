@@ -211,6 +211,8 @@ import {
 import { findInstalledGhostByInstanceId, installedGhostStoragePart } from '../../../shared/pluginIdentity';
 import { filterGhostsForWorkdir, getWorkdirDisabledGhostIds } from '@/cindy-brain/ghostWorkdirFilter';
 import { useInstalledGhosts } from '@/cindy-brain/useInstalledGhosts';
+import { OLUME_CONNECTORS_ID } from '../../../shared/connectorTaskSources';
+import { ConnectorTaskSourcePicker, type ConnectorDraftSource } from './ConnectorTaskSourcePicker';
 import { useRemoteComposerGhosts } from '@/cindy-brain/useRemoteComposerGhosts';
 import { projectGhostComposerEntries, type GhostCommandSource } from '../../../shared/ghostComposer';
 import {
@@ -497,6 +499,7 @@ function isPointInsideElement(
 }
 
 interface ChatInputProps {
+  connectorDraftSource?: ConnectorDraftSource;
   localPluginEngines?: import('./ModelSelector').LocalPluginEnginePicker;
   onSend: (
     message: string,
@@ -1229,6 +1232,7 @@ function resolveModelThinkingIntent(input: {
 }
 
 export function ChatInput({
+  connectorDraftSource,
   localPluginEngines,
   onSend,
   onComposerTyping,
@@ -9553,6 +9557,12 @@ export function ChatInput({
                   iconOnly={useUltraCompactToolbar}
                   visualVariant={isCreateAgentVariant ? 'create-agent' : 'default'}
                 />
+                {(sessionId || connectorDraftSource) && !sharedGuest && !remoteHostId && !deviceLinkDeviceId &&
+                  installedGhosts.some((ghost) => ghost.manifest.id === OLUME_CONNECTORS_ID &&
+                    ghost.namespace === null && ghost.enabled && ghost.manifest.sessionContext === true) && (
+                    <ConnectorTaskSourcePicker key={sessionId ?? 'draft'} sessionId={sessionId ?? null} draft={connectorDraftSource}
+                      disabled={composerEditorLocked || settingsLocked} />
+                  )}
                 {useNarrowToolbar && !useCompactMiddleToolbar && <>{middleToolbarSlot}</>}
               </div>
               <div

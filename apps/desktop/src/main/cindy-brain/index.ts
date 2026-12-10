@@ -293,6 +293,8 @@ import {
 } from './runtime/electronSandboxAdapter.js';
 import { CURRENT_CINDY_REGION } from '../../shared/brandRegion.js';
 import { createGhostKvStore, removeGhostKvBestEffort, type GhostKvStore } from './ghostKvStore.js';
+import { CONNECTOR_SOURCES_KEY, isConnectorSourceId, OLUME_CONNECTORS_ID, readConnectorSourceProjection } from '../../shared/connectorTaskSources.js';
+import { connectorSourceOrigin, getConnectorTaskSource, resolveConnectorTaskSource } from './connectorTaskSources.js';
 import { handleGhostHarnessesRequest, type GhostHarnessesEndpointStore } from './runtime/ghostHarnessesEndpoint.js';
 import { handleGhostEngineSettingsRequest } from './runtime/ghostEngineSettingsEndpoint.js';
 import { registerLocalPluginEngineIpc } from './localPluginEngineIpc.js';
@@ -5647,6 +5649,22 @@ function getGhostConnectionManager(): GhostConnectionManager {
 
 let ghostSetupKvStore: GhostKvStore | null = null;
 
+const connectorBindings = createGhostKvStore({
+  getRootDir: () => ownerScopedUserDataPath('connector-task-sources'),
+  log,
+});
+
+export function resolveGhostConnectorTaskSource(ghost: InstalledGhost, sessionId: string) {
+  const origin = connectorSourceOrigin(ghost);
+  if (!origin || !ghostSetupKvStore || isAppSessionBoundaryPending()) return { ok: false } as const;
+  try {
+    return resolveConnectorTaskSource(connectorBindings, sessionId, origin,
+      ghostSetupKvStore.readStrict(installedGhostStoragePart(ghost))[CONNECTOR_SOURCES_KEY]);
+  } catch {
+    return { ok: false } as const;
+  }
+}
+
 /** 默认 OAuth 账号的授权面陈旧建议；只返回首个凭证槽，保持 envelope 有界。 */
 function getGhostOauthReauthSuggest(
   runtimeManifest: GhostManifest,
@@ -9031,6 +9049,31 @@ export function registerGhostIpc(): void {
         ? sessionId.trim()
         : null;
     noteGhostWindowSessionFocused(event.sender, normalizedSessionId);
+  });
+
+  ipcMain.handle('ghosts:connector-task-source', async (event, sessionId: unknown, choice?: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    if ((sessionId !== null && (typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > 128)) ||
+        (sessionId === null && choice !== undefined) ||
+        (choice !== undefined && choice !== null && !isConnectorSourceId(choice))) {
+      throwIpcError('INVALID_PARAMS', '无法识别此任务或数据源。');
+    }
+    const owner = captureGhostMutationOwner();
+    if (sessionId !== null) {
+      const session = await getSessionRowSnapshot(sessionId);
+      if (!session || session.status !== 'active' || session.remoteHostId || session.agentDeviceId || session.orcaRemoteLead) return null;
+    }
+    const release = beginGhostMutation(owner);
+    try {
+      const ghost = findGhostForInstanceId(OLUME_CONNECTORS_ID, null);
+      const origin = connectorSourceOrigin(ghost);
+      if (!ghost || !origin || !ghostSetupKvStore) return null;
+      const catalog = ghostSetupKvStore.readStrict(installedGhostStoragePart(ghost))[CONNECTOR_SOURCES_KEY];
+      if (sessionId === null) return { selectedId: null, selectionUnavailable: false, sources: readConnectorSourceProjection(catalog) };
+      return getConnectorTaskSource(connectorBindings, sessionId, origin, catalog, choice);
+    } finally {
+      release();
+    }
   });
 
   // 会话批量取卡(卡槽③;宿主 renderer 会话打开时一次性灌 byCallId)。查询型
