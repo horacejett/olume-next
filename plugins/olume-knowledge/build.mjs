@@ -46,6 +46,18 @@ const { outputFiles, metafile } = await build({
 
 const archive = new JSZip();
 archive.file('node/worker.cjs', outputFiles[0].contents);
+const graphLayout = await build({
+  absWorkingDir: root,
+  entryPoints: [join(dir, 'graph-layout.js')],
+  bundle: true,
+  format: 'esm',
+  platform: 'browser',
+  target: 'es2022',
+  write: false,
+  metafile: true,
+  legalComments: 'inline',
+});
+archive.file('graph-layout.js', graphLayout.outputFiles[0].contents);
 for (const file of ['ghost.json', 'connection-state.js', 'legacy-sources.js', 'locale.js', 'main.js', 'main-view.html', 'settings.html', 'settings.js', 'view.js', 'source-view.js', 'graph-view.js', 'view.css', 'LICENSE', 'NOTICE']) {
   archive.file(file, await readFile(join(dir, file)));
 }
@@ -54,9 +66,9 @@ for (const folder of ['locales', 'licenses']) {
     archive.file(`${folder}/${file}`, await readFile(join(dir, folder, file)));
   }
 }
-// Ship license and NOTICE text for each third-party package in the Worker bundle.
+// Ship license and NOTICE text for each third-party package in the bundles.
 const dependencies = new Map();
-for (const input of Object.keys(metafile.inputs)) {
+for (const input of [...Object.keys(metafile.inputs), ...Object.keys(graphLayout.metafile.inputs)]) {
   if (input === 'knowledge:ocr-disabled') continue;
   const path = await realpath(join(root, input));
   const match = /^(.*\/node_modules\/(?:@[^/]+\/)?[^/]+)\//u.exec(path);

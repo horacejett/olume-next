@@ -1,3 +1,5 @@
+import { layoutGraph } from './graph-layout.js';
+
 // Keep the interactions of the old knowledge graph with the plugin's existing canvas.
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 4;
@@ -179,19 +181,11 @@ export function createGraphViewport(canvas, { select, expand }) {
   theme.addEventListener('change', draw);
 
   return {
-    setGraph(graph, preserve = false, anchor) {
-      if (!preserve) {
-        drag = undefined;
-        points.clear();
-      }
-      const center = points.get(anchor) ?? { x: 0, y: 0 };
-      const added = graph.nodes.filter(node => !points.has(node.id));
-      const spacing = preserve ? Math.max(62, added.length * 5) : Math.max(110, added.length * 3);
-      for (const [index, node] of added.entries()) {
-        const angle = (index * Math.PI * 2) / Math.max(1, added.length);
-        const radius = !preserve && added.length === 1 ? 0 : spacing;
-        points.set(node.id, { node, x: center.x + Math.cos(angle) * radius, y: center.y + Math.sin(angle) * radius });
-      }
+    setGraph(graph, preserve = false) {
+      drag = undefined;
+      const layout = layoutGraph(graph, preserve ? points : undefined);
+      points.clear();
+      for (const point of layout) points.set(point.node.id, point);
       edges = graph.edges;
       if (!preserve) {
         selected = undefined;

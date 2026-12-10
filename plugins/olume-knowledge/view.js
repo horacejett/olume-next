@@ -245,7 +245,7 @@ async function showGraph(nodeId) {
   show('welcome', false);
   show('upload', false);
   show('graph-truncated', currentGraph.truncated);
-  graphViewport.setGraph(currentGraph, Boolean(previous), nodeId);
+  graphViewport.setGraph(currentGraph, Boolean(previous));
   if (nodeId) {
     graphSelection = nodeId;
     graphViewport.focus(nodeId);

@@ -40,7 +40,7 @@ test('Desktop GhostManager inspects and installs the packaged node entry in a te
     ok(!('rejection' in installed), 'rejection' in installed && installed.rejection.reason || undefined);
     equal(installed.ghost.manifest.name, '知识库');
     equal(installed.ghost.manifest.node?.entry, 'node/worker.cjs');
-    equal(installed.ghost.manifest.version, '0.2.3');
+    equal(installed.ghost.manifest.version, '0.2.4');
     if (previous && !('rejection' in previous)) {
       equal(installed.ghost.instanceKey, previous.ghost.instanceKey);
       const previousKeys = previous.ghost.manifest.node?.secretBindings?.map(binding => binding.key) ?? [];
@@ -49,6 +49,11 @@ test('Desktop GhostManager inspects and installs the packaged node entry in a te
     const entry = join(installed.ghost.dir, installed.ghost.manifest.node!.entry);
     const view = await readFile(join(installed.ghost.dir, 'main-view.html'), 'utf8');
     ok(view.includes('view.js'));
+    const layout = await readFile(join(installed.ghost.dir, 'graph-layout.js'), 'utf8');
+    match(layout, /forceSimulation|function simulation/u);
+    ok(!layout.includes("from 'd3-force'"));
+    const licenses = await readFile(join(installed.ghost.dir, 'THIRD-PARTY-NOTICES.txt'), 'utf8');
+    match(licenses, /d3-force@3\.0\.0 \(ISC\)/u);
     const generation = '11111111-1111-1111-1111-111111111234';
     const request = {
       jsonrpc: '2.0', id: 42, method: 'bisheng/probe', params: { generation },

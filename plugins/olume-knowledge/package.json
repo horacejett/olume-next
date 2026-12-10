@@ -4,8 +4,14 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "d3-force": "3.0.0",
     "officeparser": "7.8.0",
     "word-extractor": "1.0.4"
+  },
+  "overrides": {
+    "d3-dispatch": "3.0.1",
+    "d3-quadtree": "3.0.1",
+    "d3-timer": "3.0.1"
   },
   "devDependencies": {
     "@types/word-extractor": "1.0.6"
