@@ -1,29 +1,13 @@
 import { fail } from './audio.js';
+import { readMeetingSettings, transcriptionConfigFrom } from './meeting-config.js';
+import { readMeetingDeliverySettings, withMeetingDeliverySettings } from './meeting-delivery-settings.js';
+export { readTranscriptionConfig } from './meeting-config.js';
 
 const VOLC_SECRET_KEYS = /** @type {const} */ (['volc_api_key', 'volc_app_id', 'volc_access_token']);
 
 /** @param {string} authMode */
 function doubaoKeys(authMode) {
   return authMode === 'legacy' ? VOLC_SECRET_KEYS.slice(1) : VOLC_SECRET_KEYS.slice(0, 1);
-}
-
-/** @returns {Promise<import('./.types/contracts').TranscriptionConfig>} */
-export async function readTranscriptionConfig() {
-  const response = await fetch('/kv');
-  if (!response.ok) return fail('asrConfigError');
-  const data = await response.json();
-  return {
-    ...(data.provider === 'doubao' ? {
-      provider: /** @type {const} */ ('doubao'),
-      authMode: data.authMode === 'legacy' ? /** @type {const} */ ('legacy') : /** @type {const} */ ('api-key'),
-      hotwords: typeof data.hotwords === 'string' ? data.hotwords : '',
-      diarization: data.diarization === true,
-    } : {}),
-    endpoint: typeof data.endpoint === 'string' ? data.endpoint : '',
-    model: typeof data.model === 'string' ? data.model : '',
-    format: data.format === 'json' ? 'json' : 'verbose_json',
-    language: typeof data.language === 'string' ? data.language : '',
-  };
 }
 
 /** 设置页与会议页共用；凭据只从密码框一次性交给宿主，永不进入 KV 或 BroadcastChannel。
@@ -57,6 +41,8 @@ export function mountSettings(container, texts) {
       <label><input name="diarization" type="checkbox"><span data-text="asrDiarization"></span></label>
     </div>
     <label><span data-text="asrLanguage"></span><input name="language" maxlength="32" placeholder="zh-CN" autocomplete="off"></label>
+    <label><input type="checkbox" name="auto-transcribe"><span data-text="autoTranscribeAfterRecording"></span></label>
+    <label><input type="checkbox" name="auto-notes"><span data-text="autoNotesAfterRecording"></span></label>
     <p class="connection-status"></p><div class="actions"><button type="submit" data-text="asrSave"></button><button type="button" class="disconnect" data-text="asrDisconnect"></button></div>
     <p class="settings-status" role="status" aria-live="polite"></p>`;
   container.append(form);
@@ -66,6 +52,8 @@ export function mountSettings(container, texts) {
   const compatible = /** @type {HTMLElement} */ (form.querySelector('.asr-compatible'));
   const volcengine = /** @type {HTMLElement} */ (form.querySelector('.asr-doubao'));
   const diarization = /** @type {HTMLInputElement} */ (field('diarization'));
+  const autoTranscribe = /** @type {HTMLInputElement} */ (field('auto-transcribe'));
+  const autoNotes = /** @type {HTMLInputElement} */ (field('auto-notes'));
   const provider = field('provider');
   const authMode = field('authMode');
   /** @type {Set<string>} */ let savedVolcCredentials = new Set();
@@ -147,6 +135,19 @@ export function mountSettings(container, texts) {
   provider.onchange = () => void selectProvider();
   authMode.onchange = translate;
 
+  /** @param {Record<string, unknown>} config */
+  async function saveConfig(config) {
+    const current = await readMeetingSettings();
+    const delivery = readMeetingDeliverySettings(current);
+    const body = withMeetingDeliverySettings({ ...current, ...config }, {
+      autoTranscribe: autoTranscribe.checked,
+      transcription: { providerId: provider.value },
+      summary: { ...delivery.summary, autoGenerate: autoNotes.checked },
+    });
+    const result = await fetch('/kv', { method: 'PUT', body: JSON.stringify(body) });
+    if (!result.ok) return fail('asrConfigError');
+  }
+
   /** @param {string} language */
   async function saveDoubao(language) {
     const mode = authMode.value;
@@ -162,14 +163,10 @@ export function mountSettings(container, texts) {
       const saved = await fetch(`/secrets/${key}`, { method: 'PUT', body: JSON.stringify({ value }) });
       if (!saved.ok) return fail('asrConfigError');
     }
-    const config = await readTranscriptionConfig();
-    const committed = await fetch('/kv', {
-      method: 'PUT', body: JSON.stringify({
-        ...config, provider: 'doubao', authMode: mode, language,
-        hotwords: field('hotwords').value.trim(), diarization: diarization.checked,
-      }),
+    await saveConfig({
+      provider: 'doubao', authMode: mode, language,
+      hotwords: field('hotwords').value.trim(), diarization: diarization.checked,
     });
-    if (!committed.ok) return fail('asrConfigError');
     await loadVolcCredentials();
   }
 
@@ -211,11 +208,7 @@ export function mountSettings(container, texts) {
         if (!response.ok || !(await response.json()).ok) return fail('asrConfigError');
       } else if (!connections.some((connection) => connection.host === url.hostname))
         return fail('asrConfigError');
-      const response = await fetch('/kv', {
-        method: 'PUT',
-        body: JSON.stringify({ endpoint, model, language, format }),
-      });
-      if (!response.ok) return fail('asrConfigError');
+      await saveConfig({ provider: 'compatible', endpoint, model, language, format });
       await loadConnections();
       status.textContent = texts().asrConfigSaved;
     } catch {
@@ -252,9 +245,12 @@ export function mountSettings(container, texts) {
   };
   translate();
   // 等两项初始读取都结算再允许编辑；失败也不留下能覆盖新草稿的迟到读取。
-  void Promise.allSettled([readTranscriptionConfig(), loadConnections()]).then(([config, list]) => {
+  void Promise.allSettled([readMeetingSettings(), loadConnections()]).then(([config, list]) => {
     if (config.status === 'fulfilled') {
-      const value = config.value;
+      const delivery = readMeetingDeliverySettings(config.value);
+      autoTranscribe.checked = delivery.autoTranscribe;
+      autoNotes.checked = delivery.summary.autoGenerate;
+      const value = transcriptionConfigFrom(config.value);
       for (const key of /** @type {const} */ (['endpoint', 'model', 'format', 'language', 'hotwords']))
         field(key).value = value[key] ?? '';
       provider.value = value.provider ?? 'compatible';

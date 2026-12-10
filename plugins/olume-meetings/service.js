@@ -1,3 +1,4 @@
+import { MeetingDeliveryController } from './meeting-delivery.js';
 import { base64, checkAudioBytes, checkSelection, fail, fingerprint, MAX_BYTES, MAX_LIBRARY_AUDIO_BYTES } from './audio.js';
 import { TRANSCRIPT_SCHEMA, transcript, TranscriptionController } from './transcription.js';
 import { SPEAKER_SCHEMA, SUMMARY_SCHEMA, SummaryController } from './summary.js';
@@ -28,6 +29,7 @@ export class MeetingService {
     this.queue = Promise.resolve();
     this.transcriptions = new TranscriptionController(this);
     this.summaries = new SummaryController(this);
+    this.delivery = new MeetingDeliveryController(this);
     /** @type {Promise<{meeting: Meeting, duplicate: boolean}> | undefined} */ this.captureImport = undefined;
     this.onChanged = () => {};
   }
@@ -446,6 +448,13 @@ export class MeetingService {
     return this.host.send({ type: 'cindy-request', kind: 'meeting_recording', action, id, ...range });
   }
 
+  async openRecording() {
+    const context = this.delivery.context;
+    const opened = await this.capture('open');
+    this.delivery.noteOpening(opened, context);
+    return opened;
+  }
+
   /** @param {unknown} value @param {number} limit */
   recordingBytes(value, limit) {
     if (typeof value !== 'string' || value.length > Math.ceil(limit / 3) * 4) return fail('recordingError');
@@ -499,6 +508,7 @@ export class MeetingService {
       // Keep the temporary file while the archive is pending. A lost acknowledgement
       // may be retried and the content-addressed archive will deduplicate it.
       await this.capture('ack', id);
+      this.delivery.complete(id, result.meeting.hash, recording.interrupted === true || result.duplicate);
       return result;
     })();
     void this.captureImport.finally(() => { this.captureImport = undefined; }).catch(() => {});

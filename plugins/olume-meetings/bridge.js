@@ -37,7 +37,7 @@ export function serve(service, channel) {
           && typeof payload.id === 'string' && typeof payload.completed === 'boolean')
           return service.summaries.setAction(payload.hash, payload.id, payload.completed);
         if (op === 'recording-status') return service.capture('status');
-        if (op === 'open-recording') return service.capture('open');
+        if (op === 'open-recording') return service.openRecording();
         if (op === 'collect-recording' && typeof payload === 'string')
           return service.collectRecording(payload);
         if (op === 'list') return service.list(

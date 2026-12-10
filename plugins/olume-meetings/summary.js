@@ -125,7 +125,7 @@ export class SummaryController {
   /** @param {import('./service.js').MeetingService} store */
   constructor(store) {
     this.store = store;
-    /** @type {Map<string, {done: Promise<void>, cancelled: boolean}>} */
+    /** @type {Map<string, {done: Promise<void>, cancelled: boolean, saved: boolean}>} */
     this.jobs = new Map();
     /** @type {Map<string, string>} */ this.errors = new Map();
   }
@@ -178,15 +178,16 @@ export class SummaryController {
     });
   }
 
-  /** @param {string} hash @param {unknown} input */
-  start(hash, input) {
+  /** @param {string} hash @param {unknown} input @param {string} [expectedTranscriptId] */
+  start(hash, input, expectedTranscriptId) {
     return this.store.run(async () => {
       const options = optionsFrom(input);
       if (this.jobs.has(hash)) fail('summaryRunning');
       const meeting = await this.store.get(hash);
-      if (meeting?.state !== 'ready' || meeting.transcription?.state !== 'completed' || !transcriptText(meeting))
+      if (meeting?.state !== 'ready' || meeting.transcription?.state !== 'completed' || !transcriptText(meeting) ||
+        (expectedTranscriptId !== undefined && meeting.transcription.runId !== expectedTranscriptId))
         return fail('summaryNeedsTranscript');
-      const job = { cancelled: false, done: Promise.resolve() };
+      const job = { cancelled: false, saved: false, done: Promise.resolve() };
       this.errors.delete(hash);
       this.jobs.set(hash, job);
       job.done = this.generate(meeting, options, job);
@@ -203,7 +204,7 @@ export class SummaryController {
   /**
    * @param {import('./.types/contracts').Meeting} original
    * @param {import('./.types/contracts').SummaryOptions} options
-   * @param {{cancelled: boolean, done: Promise<void>}} job
+   * @param {{cancelled: boolean, saved: boolean, done: Promise<void>}} job
    */
   async generate(original, options, job) {
     const { hash } = original;
@@ -259,6 +260,7 @@ export class SummaryController {
         }
         await this.store.sql('INSERT INTO summaries (hash, body) VALUES (?, ?) ON CONFLICT(hash) DO UPDATE SET body = excluded.body',
           [hash, JSON.stringify(summary)]);
+        job.saved = true;
       });
     } catch (error) {
       if (!job.cancelled)

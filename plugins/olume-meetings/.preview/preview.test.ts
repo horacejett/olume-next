@@ -569,6 +569,16 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     // A real Chromium MediaRecorder records a generated tone without opening a microphone.
     captureStatus = 'idle';
     await page.reload();
+    await page.locator('details.configuration > summary').click();
+    await page.locator('input[name="auto-transcribe"]').check();
+    await page.locator('input[name="auto-notes"]').check();
+    await page.locator('#asr-settings button[type="submit"]').click();
+    await page.waitForFunction(() => !(document.querySelector('input[name="auto-notes"]') as HTMLInputElement).disabled);
+    expect(config.meetingDelivery).toMatchObject({
+      autoTranscribe: true, summary: { autoGenerate: true },
+    });
+    await page.locator('details.configuration > summary').click();
+    const fileAsrBeforeRecording = f.fetchImpl.mock.calls.length;
     await page.locator('#record').click();
     await page.locator('#recording-status').waitFor();
     expect(captureStatus).toBe('waiting');
@@ -598,14 +608,13 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     await waitIdle();
     await page.waitForFunction(() => (document.querySelector('audio') as HTMLAudioElement).readyState >= 1);
     expect(captureStatus).toBe('idle');
-    await page.locator('#transcribe').click();
+    await page.getByText('复核结果').waitFor();
+    expect(f.fetchImpl.mock.calls.length).toBe(fileAsrBeforeRecording + 1);
     await page.locator('.transcript-segment button').first().click();
     await page.waitForFunction(() => {
       const audio = document.querySelector('audio') as HTMLAudioElement;
       return !audio.seeking && Math.abs(audio.currentTime - 0.2) < 0.06;
     });
-    await page.locator('#generate-summary').click();
-    await page.getByText('复核结果').waitFor();
     await page.screenshot({ path: path.join(output, 'recorded-meeting.png'), fullPage: true });
     const old = path.join(f.root, 'selected-meetings');
     await mkdir(path.join(old, 'with-notes'), { recursive: true });
@@ -629,6 +638,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     await truncate(largeOld, MAX_BYTES + 1024);
     await page.locator('#legacy-folder').setInputFiles(old);
     await page.locator('#notice').filter({ hasText: 'Imported 3' }).waitFor();
+    expect(f.fetchImpl.mock.calls.length).toBe(fileAsrBeforeRecording + 1);
     await page.locator('.record').filter({ hasText: '旧版长录音' }).click();
     await page.waitForFunction(() => {
       const audio = document.querySelector('audio') as HTMLAudioElement;
@@ -658,7 +668,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     await page.waitForFunction(() => document.querySelectorAll('.record').length === 1);
     expect(await page.locator('.record').textContent()).toContain('旧版纪要');
     await page.locator('#search').clear();
-    await page.waitForFunction(() => document.querySelectorAll('.record').length === 3);
+    await page.waitForFunction(() => document.querySelectorAll('.record').length === 4);
     await page.locator('.record').filter({ hasText: '旧版录音' }).click();
     await page.waitForFunction(() => (document.querySelector('audio') as HTMLAudioElement).readyState >= 1);
     const savedAudio = path.join(f.root, 'exported-meeting.wav');

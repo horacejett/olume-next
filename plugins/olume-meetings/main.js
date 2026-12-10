@@ -2,9 +2,13 @@
 void Promise.all([import('./service.js'), import('./bridge.js')]).then(
   ([{ MeetingService }, { serve, CHANNEL }]) => {
     const channel = new BroadcastChannel(CHANNEL);
-    serve(new MeetingService(cindy), channel);
+    const service = new MeetingService(cindy);
+    serve(service, channel);
     cindy.onHostMessage((message) => {
-      if (message.type === 'host-context-changed') channel.postMessage({ type: 'locale-changed' });
+      if (message.type === 'host-context-changed') {
+        service.delivery.revoke();
+        channel.postMessage({ type: 'locale-changed' });
+      }
     });
   },
 );
