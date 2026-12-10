@@ -10,7 +10,12 @@ import { mergeRecoveredTranscript } from './transcriptMerge.js';
 import { describeAsrHandshakeTraceId, describeAsrWebSocketTarget } from './voiceInputAsrConfig.js';
 import { createWebSocketHandshakeTiming } from './webSocketHandshakeTiming.js';
 
+export const VOLCENGINE_MEETING_LIVE_URL = 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async';
+
+type MeetingPersonalAuth = { apiKey: string } | { appId: string; accessToken: string };
+
 type VolcengineSaucAsrProviderOptions = {
+  meetingPersonal?: { auth: MeetingPersonalAuth; hotwords: string[]; diarization: boolean };
   proxyApiKey?: string;
   baseUrl?: string;
   endpointPath?: string;
@@ -37,6 +42,8 @@ const KEEPALIVE_PING_INTERVAL_MS = 25_000;
 const KEEPALIVE_PONG_TIMEOUT_MS = 8_000;
 const MODEL_NAME = 'bigmodel';
 const NONSTREAM_END_WINDOW_MS = 300;
+const MAX_MEETING_PACKET_BYTES = 2 * 1024 * 1024;
+const MAX_MEETING_SEND_BUFFER_BYTES = 512 * 1024;
 const MAX_REPLAY_AUDIO_MS = 60_000;
 const CONFIRMED_AUDIO_RETENTION_MS = 1_500;
 
@@ -81,6 +88,7 @@ type ReplayAudioChunk = {
  * instead of OpenAI-compatible realtime JSON events.
  */
 export class VolcengineSaucAsrProvider implements AsrProvider {
+  private readonly meetingPersonal: VolcengineSaucAsrProviderOptions['meetingPersonal'];
   private readonly proxyApiKey?: string;
   private readonly baseUrl?: string;
   private readonly endpointPath?: string;
@@ -104,6 +112,7 @@ export class VolcengineSaucAsrProvider implements AsrProvider {
   private unconfirmedAudioMs = 0;
   private flushResolvers: Array<() => void> = [];
   private finalRequested = false;
+  private finalResponseReceived = false;
   private stableEmitted = false;
   private confirmedEndMs = 0;
   private readonly soundActivity: StopSoundActivity;
@@ -117,6 +126,7 @@ export class VolcengineSaucAsrProvider implements AsrProvider {
   private startReject?: (error: Error) => void;
 
   constructor(options: VolcengineSaucAsrProviderOptions) {
+    this.meetingPersonal = options.meetingPersonal;
     this.proxyApiKey = options.proxyApiKey;
     this.baseUrl = options.baseUrl;
     this.endpointPath = options.endpointPath;
@@ -129,6 +139,10 @@ export class VolcengineSaucAsrProvider implements AsrProvider {
     this.missingCredentialMessage = options.missingCredentialMessage ?? 'API key is required for Volcengine SAUC ASR.';
     this.errorFallbackMessage = options.errorFallbackMessage ?? 'Volcengine SAUC transcription failed.';
     this.onAuthorizationRejected = options.onAuthorizationRejected;
+  }
+
+  get receivedFinalResponse(): boolean {
+    return this.finalResponseReceived;
   }
 
   readonly endpointing = 'segment-final' as const;
@@ -146,35 +160,42 @@ export class VolcengineSaucAsrProvider implements AsrProvider {
   }
 
   async start(): Promise<void> {
-    if (!this.connectionProvider && !this.proxyApiKey) throw new Error(this.missingCredentialMessage);
-    if (!this.connectionProvider && !this.baseUrl) throw new Error('Missing XD Gateway base URL');
+    if (!this.meetingPersonal && !this.connectionProvider && !this.proxyApiKey) throw new Error(this.missingCredentialMessage);
+    if (!this.meetingPersonal && !this.connectionProvider && !this.baseUrl) throw new Error('Missing XD Gateway base URL');
     this.resetState();
     await this.openSocket();
   }
 
   private async openSocket(): Promise<void> {
     const openStartedAt = performance.now();
-    const connection = this.connectionProvider
-      ? await this.connectionProvider()
-      : {
-          websocketUrl: toWebSocketUrl(this.baseUrl!, this.endpointPath!),
-          authorizationToken: this.proxyApiKey!,
-        };
+    const meeting = this.meetingPersonal;
+    const connection = meeting ? { websocketUrl: VOLCENGINE_MEETING_LIVE_URL, authorizationToken: '' }
+      : this.connectionProvider ? await this.connectionProvider() : {
+        websocketUrl: toWebSocketUrl(this.baseUrl!, this.endpointPath!),
+        authorizationToken: this.proxyApiKey!,
+      };
     if (this.stopRequested) throw new Error('Volcengine SAUC ASR connection stopped.');
     const connectionResolvedAt = performance.now();
-    // `ws` 不吃系统代理;直连时为 undefined,行为与不传一致。
-    const agent = await createOutboundHttpAgent(connection.websocketUrl);
-    // 解析代理是一次异步往返,期间可能已停录 —— 复查后再建连,不留孤儿 socket。
+    // Personal meeting audio dials the provider directly. The existing voice paths retain their proxy behavior.
+    const agent = meeting ? undefined : await createOutboundHttpAgent(connection.websocketUrl);
     if (this.stopRequested) throw new Error('Volcengine SAUC ASR connection stopped.');
     const dialStartedAt = performance.now();
     const handshakeTiming = createWebSocketHandshakeTiming();
     let socketOpenedAt = 0;
+    const connectId = buildConnectId();
+    const authHeaders = meeting
+      ? 'apiKey' in meeting.auth
+        ? { 'X-Api-Key': meeting.auth.apiKey }
+        : { 'X-Api-App-Key': meeting.auth.appId, 'X-Api-Access-Key': meeting.auth.accessToken }
+      : { Authorization: `Bearer ${connection.authorizationToken}` };
     const socket = new WebSocket(connection.websocketUrl, {
       headers: {
-        Authorization: `Bearer ${connection.authorizationToken}`,
+        ...authHeaders,
         'X-Api-Resource-Id': this.resourceId,
-        'X-Api-Connect-Id': buildConnectId(),
+        'X-Api-Connect-Id': connectId,
+        ...(meeting ? { 'X-Api-Request-Id': connectId } : {}),
       },
+      ...(meeting ? { maxPayload: MAX_MEETING_PACKET_BYTES, followRedirects: false } : {}),
       agent,
       finishRequest: handshakeTiming.finishRequest,
     });
@@ -289,6 +310,11 @@ export class VolcengineSaucAsrProvider implements AsrProvider {
     const entry = this.addUnconfirmedAudio(pcm, durationMs);
     const socket = this.socket;
     if (!this.connected || !socket || socket.readyState !== WebSocket.OPEN) return;
+    if (this.meetingPersonal && socket.bufferedAmount > MAX_MEETING_SEND_BUFFER_BYTES) {
+      this.callback({ type: 'error', message: this.errorFallbackMessage, at: Date.now() });
+      void this.stop();
+      return;
+    }
     // flushAudio sends a dedicated final silence packet. No need to hold a
     // real audio packet back until the next append (40 ms in live capture).
     this.sendAudioEntry(entry, socket);
@@ -339,7 +365,7 @@ export class VolcengineSaucAsrProvider implements AsrProvider {
       missedReasons,
     };
     log.debug('stop finalization decision', stopDecision);
-    if (stopDecision.fastFinish) {
+    if (stopDecision.fastFinish && !this.meetingPersonal) {
       log.debug('flush settled', { waitMs: 0, timedOut: false,
         sentAudioMs: Math.round(this.sentAudioMs), hasStable: true,
         reason: 'confirmed_before_stop', stopDecision });
@@ -420,6 +446,7 @@ export class VolcengineSaucAsrProvider implements AsrProvider {
     this.conversationSequence = 0;
     this.clearUnconfirmedAudio();
     this.finalRequested = false;
+    this.finalResponseReceived = false;
     this.stableEmitted = false;
     this.startResolve = undefined;
     this.startReject = undefined;
@@ -449,6 +476,7 @@ export class VolcengineSaucAsrProvider implements AsrProvider {
     // sent just before the partial transcript arrived.
     this.sequence = 1;
     this.finalRequested = false;
+    this.finalResponseReceived = false;
     this.stableEmitted = false;
     this.sessionTranscriptPrefix = prefix;
 
@@ -505,7 +533,7 @@ export class VolcengineSaucAsrProvider implements AsrProvider {
       if (this.socket !== socket) return;
       log.debug('volcengine sauc connection closed', {
         code,
-        reason: reason.toString('utf8'),
+        ...(this.meetingPersonal ? {} : { reason: reason.toString('utf8') }),
       });
       this.connected = false;
       this.stopKeepAlive();
@@ -514,7 +542,7 @@ export class VolcengineSaucAsrProvider implements AsrProvider {
     });
     socket.on('error', (error) => {
       if (this.socket !== socket) return;
-      log.warn('volcengine sauc connection error', { error: error.message });
+      if (!this.meetingPersonal) log.warn('volcengine sauc connection error', { error: error.message });
       this.connected = false;
       this.stopKeepAlive();
       this.resolveFlushWaiters();
@@ -528,7 +556,7 @@ export class VolcengineSaucAsrProvider implements AsrProvider {
     const language = volcengineSaucLanguageCode(this.sourceLanguage);
     socket.send(encodeFullClientRequest({
       user: {
-        uid: 'xdt-maker',
+        uid: this.meetingPersonal ? 'olume-meetings' : 'xdt-maker',
       },
       audio: {
         format: 'pcm',
@@ -545,6 +573,13 @@ export class VolcengineSaucAsrProvider implements AsrProvider {
         end_window_size: NONSTREAM_END_WINDOW_MS,
         enable_punc: true,
         enable_itn: true,
+        ...(this.meetingPersonal ? {
+          enable_ddc: true,
+          enable_speaker_info: this.meetingPersonal.diarization,
+          ...(this.meetingPersonal.hotwords.length ? {
+            corpus: { context: JSON.stringify({ hotwords: this.meetingPersonal.hotwords.map(word => ({ word })) }) },
+          } : {}),
+        } : {}),
         ...(language ? { language } : {}),
       },
     }));
@@ -553,7 +588,7 @@ export class VolcengineSaucAsrProvider implements AsrProvider {
   private handleMessage(data: Buffer): void {
     let message: ParsedVolcengineMessage;
     try {
-      message = decodeVolcengineMessage(data);
+      message = decodeVolcengineMessage(data, this.meetingPersonal ? MAX_MEETING_PACKET_BYTES : undefined);
     } catch (error) {
       const messageText = error instanceof Error ? error.message : String(error);
       log.warn('failed to decode volcengine sauc message', { error: messageText });
@@ -563,7 +598,8 @@ export class VolcengineSaucAsrProvider implements AsrProvider {
       return;
     }
     if (message.messageType === MESSAGE_TYPE_SERVER_ERROR) {
-      const errorMessage = extractErrorMessage(message.payload) ?? message.payloadText ?? this.errorFallbackMessage;
+      const errorMessage = this.meetingPersonal ? this.errorFallbackMessage
+        : extractErrorMessage(message.payload) ?? message.payloadText ?? this.errorFallbackMessage;
       this.callback({ type: 'error', message: errorMessage, at: Date.now() });
       this.startReject?.(new Error(errorMessage));
       this.resolveFlushWaiters();
@@ -594,6 +630,7 @@ export class VolcengineSaucAsrProvider implements AsrProvider {
       });
     }
     if (this.finalRequested && isLastResponse) {
+      this.finalResponseReceived = true;
       this.resolveFlushWaiters();
     }
   }
@@ -607,7 +644,7 @@ export class VolcengineSaucAsrProvider implements AsrProvider {
       || !Array.isArray(result.utterances)
       || result.utterances.some((item) => !isRecord(item) || typeof item.text !== 'string'
         || typeof item.start_time !== 'number' || !Number.isFinite(item.start_time)));
-    const segments = extractConversationSegments(payload);
+    const segments = extractConversationSegments(payload, this.meetingPersonal !== undefined);
     const keys = new Set(segments.map((segment) => segment.id));
     if (keys.size !== segments.length) return;
     let replacedPartials = 0;
@@ -773,7 +810,7 @@ function encodeVolcengineRequest(input: {
   return Buffer.concat([header, sequence, payloadSize, compressedPayload]);
 }
 
-export function decodeVolcengineMessage(data: Buffer): ParsedVolcengineMessage {
+export function decodeVolcengineMessage(data: Buffer, maxOutputLength?: number): ParsedVolcengineMessage {
   if (data.length < 4) {
     return { messageType: 0, flags: 0 };
   }
@@ -795,7 +832,7 @@ export function decodeVolcengineMessage(data: Buffer): ParsedVolcengineMessage {
     }
     let payloadBuffer = data.subarray(offset, offset + payloadSize);
     if (compression === COMPRESSION_GZIP) {
-      payloadBuffer = gunzipSync(payloadBuffer);
+      payloadBuffer = gunzipSync(payloadBuffer, maxOutputLength ? { maxOutputLength } : undefined);
     }
     const payloadText = payloadBuffer.toString('utf8');
     return { messageType, flags, payload: { code, message: payloadText }, payloadText };
@@ -813,7 +850,7 @@ export function decodeVolcengineMessage(data: Buffer): ParsedVolcengineMessage {
   }
   let payloadBuffer = data.subarray(offset, offset + payloadSize);
   if (compression === COMPRESSION_GZIP) {
-    payloadBuffer = gunzipSync(payloadBuffer);
+    payloadBuffer = gunzipSync(payloadBuffer, maxOutputLength ? { maxOutputLength } : undefined);
   }
   const payloadText = payloadBuffer.toString('utf8');
   if (serialization === SERIALIZATION_JSON || looksLikeJson(payloadText)) {
@@ -940,7 +977,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Snapshot coordinates only; provisional timestamps are not durable segment IDs. */
-export function extractConversationSegments(payload: unknown): AsrSegment[] {
+export function extractConversationSegments(payload: unknown, includeSpeaker = false): AsrSegment[] {
   if (!isRecord(payload)) return [];
   const results = Array.isArray(payload.result) ? payload.result : [payload.result];
   return results.flatMap((result) => {
@@ -951,10 +988,12 @@ export function extractConversationSegments(payload: unknown): AsrSegment[] {
       const audioEndMs = typeof utterance.end_time === 'number'
         && Number.isFinite(utterance.end_time) && utterance.end_time >= Math.max(0, utterance.start_time)
         ? utterance.end_time : undefined;
+      const speaker = includeSpeaker && isRecord(utterance.additions) ? utterance.additions.speaker : undefined;
       // `definite` locks this segment's text; it is not a semantic end-of-turn.
       return [{
         id: String(utterance.start_time), order: utterance.start_time,
         text: utterance.text, final: utterance.definite === true,
+        ...(typeof speaker === 'string' || typeof speaker === 'number' ? { speaker: String(speaker).slice(0, 80) } : {}),
         ...(audioEndMs !== undefined ? { audioEndMs } : {}),
       }];
     });

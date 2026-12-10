@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserWindow } from 'electron';
 import { createPcmWavHeader, PCM_BYTES_PER_SECOND, WAV_HEADER_BYTES } from './wav.js';
+import { LiveMeetingTranscription, parseMeetingLiveOptions, type MeetingLiveProvider } from './live-meeting.js';
+import { MEETING_CAPTURE_IPC, type MeetingLiveArchive, type MeetingLiveOptions } from '../../shared/meetingRecording.js';
 import type { MeetingCaptureReply, MeetingCaptureState, MeetingRecordingEncoding } from '../../shared/meetingRecording';
 
 const MAX_AUDIO_BYTES = 50 * 1024 * 1024;
@@ -29,6 +31,10 @@ interface Capture {
   starting?: boolean;
   finishing?: boolean;
   taking?: boolean;
+  live?: LiveMeetingTranscription;
+  liveArchive?: MeetingLiveArchive;
+  livePaused?: boolean;
+  liveTransition?: Promise<void>;
 }
 
 export class MeetingRecordingController {
@@ -38,6 +44,7 @@ export class MeetingRecordingController {
   constructor(
     private readonly createWindow: () => BrowserWindow,
     private readonly microphoneAllowed: () => Promise<boolean>,
+    private readonly createLiveProvider?: (key: string, options: MeetingLiveOptions) => Promise<MeetingLiveProvider>,
   ) {}
 
   async request(key: string, current: () => boolean, action: unknown, id: unknown): Promise<MeetingCaptureReply> {
@@ -85,7 +92,8 @@ export class MeetingRecordingController {
       const bytes = await readFile(join(existing.dir, 'recording'));
       if (this.capture !== existing || !existing.current() || bytes.length !== existing.bytes)
         return { ok: false, errorCode: 'PERMISSION_DENIED' };
-      return { ...this.reply(existing), data: bytes.toString('base64'), name: existing.name, duration: existing.duration };
+      return { ...this.reply(existing), data: bytes.toString('base64'), name: existing.name,
+        duration: existing.duration, live: existing.liveArchive };
     } finally {
       existing.taking = false;
     }
@@ -115,11 +123,14 @@ export class MeetingRecordingController {
     capture.prepared = true;
   }
 
-  async start(senderId: number, encoding: unknown = 'compressed'): Promise<void> {
+  async start(senderId: number, encoding: unknown = 'compressed', liveInput?: unknown): Promise<void> {
     const capture = this.assertWindow(senderId);
     if (!capture.prepared) throw new Error('MEETING_CAPTURE_MICROPHONE_DENIED');
     if (encoding !== 'compressed' && encoding !== 'wav') throw new Error('MEETING_CAPTURE_INVALID');
     if (capture.state !== 'waiting' || capture.starting) throw new Error('MEETING_CAPTURE_ALREADY_STARTED');
+    const live = parseMeetingLiveOptions(liveInput);
+    if (liveInput !== undefined && (!live || encoding !== 'wav' || !this.createLiveProvider))
+      throw new Error('MEETING_CAPTURE_INVALID');
     capture.starting = true;
     let dir: string | undefined;
     try {
@@ -145,6 +156,15 @@ export class MeetingRecordingController {
       capture.fd = fd;
       capture.encoding = encoding;
       capture.state = 'recording';
+      if (live && this.createLiveProvider) {
+        const create = this.createLiveProvider;
+        capture.live = new LiveMeetingTranscription(live.resource,
+          () => this.capture === capture && capture.current(),
+          () => create(capture.key, live),
+          (update) => { if (!capture.window.isDestroyed()) capture.window.webContents.send(MEETING_CAPTURE_IPC.liveUpdate, update); },
+        );
+        void capture.live.start(0);
+      }
     } catch (error) {
       if (dir) await rm(dir, { recursive: true, force: true });
       throw error;
@@ -166,6 +186,7 @@ export class MeetingRecordingController {
     const operation = capture.queue.then(async () => {
       if (this.capture !== capture || !capture.current()) throw new Error('MEETING_CAPTURE_NOT_AUTHORIZED');
       await fd.writeFile(data);
+      if (!capture.livePaused) capture.live?.append(value);
     });
     capture.queue = operation;
     await operation;
@@ -189,12 +210,31 @@ export class MeetingRecordingController {
       await fd.close();
     }
     if (this.capture !== capture || !capture.current()) throw new Error('MEETING_CAPTURE_NOT_AUTHORIZED');
+    await capture.liveTransition;
+    capture.liveArchive = await capture.live?.finish();
+    if (this.capture !== capture || !capture.current()) throw new Error('MEETING_CAPTURE_NOT_AUTHORIZED');
     capture.state = 'ready';
     capture.name = `Meeting ${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`;
     capture.duration = wav ? capture.bytes / PCM_BYTES_PER_SECOND : duration;
     if (wav) capture.bytes += WAV_HEADER_BYTES;
     capture.expiresAt = Date.now() + COMPLETED_LEASE_MS;
     capture.window.destroy();
+  }
+
+  async setLivePaused(senderId: number, paused: unknown): Promise<void> {
+    const capture = this.assertWindow(senderId);
+    if (!capture.live || typeof paused !== 'boolean' || capture.state !== 'recording' || capture.finishing) return;
+    const live = capture.live;
+    const transition = (capture.liveTransition ?? Promise.resolve()).then(async () => {
+      if (Boolean(capture.livePaused) === paused) return;
+      await capture.queue;
+      if (this.capture !== capture || !capture.current() || capture.finishing) return;
+      capture.livePaused = paused;
+      if (paused) await live.pause();
+      else void live.start(Math.round(capture.bytes / PCM_BYTES_PER_SECOND * 1000));
+    });
+    capture.liveTransition = transition;
+    await transition;
   }
 
   close(senderId: number): void {
@@ -212,6 +252,7 @@ export class MeetingRecordingController {
   private dispose(capture: Capture): void {
     if (this.capture !== capture) return;
     this.capture = undefined;
+    capture.live?.cancel();
     clearInterval(this.timer);
     if (!capture.window.isDestroyed()) capture.window.destroy();
     void capture.queue.catch(() => {}).then(async () => {

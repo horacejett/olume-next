@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { openMeetingWavInput } from './meeting-wav-input';
-import type { MeetingCaptureApi, MeetingRecordingEncoding, MeetingRecordingExtension } from '../shared/meetingRecording';
+import {
+  MEETING_LIVE_RESOURCES, type MeetingCaptureApi, type MeetingRecordingEncoding, type MeetingRecordingExtension,
+  type MeetingLiveOptions, type MeetingLiveUpdate,
+} from '../shared/meetingRecording';
 
 declare global {
   interface Window {
@@ -15,12 +18,22 @@ const text = navigator.language.startsWith('zh') ? {
   start: '开始录音', pause: '暂停', resume: '继续', finish: '结束并保存', discard: '放弃录音',
   error: '录音未保存。请检查麦克风权限后重新开始。',
   format: '录音格式', compressed: '压缩音频', wav: 'WAV（兼容火山引擎）',
+  live: '实时逐字稿', liveHint: '录音时会将音频发送到火山引擎，使用会议插件中保存的凭据。',
+  liveOptions: '实时转写设置', resource: '火山引擎资源', language: '识别语言',
+  hotwords: '热词', speakers: '区分说话人', connecting: '正在连接实时转写服务…',
+  liveActive: '正在实时转写', livePaused: '实时转写已暂停', liveIncomplete: '实时转写已中断，已确认的分句会随录音保存。',
+  liveComplete: '实时转写已完成',
 } : {
   title: 'Meeting recording', explanation: 'Start to record from your microphone. Open the meeting plugin to view the recording.',
   waiting: 'Ready', recording: 'Recording', paused: 'Paused', finishing: 'Saving',
   start: 'Start recording', pause: 'Pause', resume: 'Resume', finish: 'Stop and save', discard: 'Discard recording',
   error: 'The recording could not be saved. Check microphone access and try again.',
   format: 'Recording format', compressed: 'Compressed audio', wav: 'WAV (Volcengine-compatible)',
+  live: 'Live transcript', liveHint: 'Audio is sent to Volcengine while recording, using the credentials saved in the Meetings plugin.',
+  liveOptions: 'Live transcription settings', resource: 'Volcengine resource', language: 'Recognition language',
+  hotwords: 'Hotwords', speakers: 'Identify speakers', connecting: 'Connecting to live transcription…',
+  liveActive: 'Transcribing live', livePaused: 'Live transcription paused', liveIncomplete: 'Live transcription was interrupted. Confirmed lines will be saved with the recording.',
+  liveComplete: 'Live transcription complete',
 };
 
 type CaptureState = 'waiting' | 'recording' | 'paused' | 'finishing' | 'error';
@@ -31,6 +44,12 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [device, setDevice] = useState('');
   const [encoding, setEncoding] = useState<MeetingRecordingEncoding>('compressed');
+  const [isLive, setIsLive] = useState(false);
+  const [liveOptions, setLiveOptions] = useState<MeetingLiveOptions>({
+    resource: MEETING_LIVE_RESOURCES[0], authMode: 'api-key', language: '', hotwords: '', diarization: true,
+  });
+  const [liveUpdate, setLiveUpdate] = useState<MeetingLiveUpdate>();
+  const [transitioning, setTransitioning] = useState(false);
   const capture = useRef<MediaRecorder | null>(null);
   const wavInput = useRef<Awaited<ReturnType<typeof openMeetingWavInput>> | null>(null);
   const wavFinishing = useRef(false);
@@ -47,6 +66,7 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
   useEffect(() => {
     disposed.current = false;
     void api.ready().catch(() => setState('error'));
+    const stopListening = api.onLiveUpdate(setLiveUpdate);
     const timer = window.setInterval(() => setElapsed(
       elapsedBefore.current + (startedAt.current ? performance.now() - startedAt.current : 0),
     ), 250);
@@ -58,6 +78,7 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
     return () => {
       disposed.current = true;
       clearInterval(timer);
+      stopListening();
       wavInput.current?.close();
       stream.current?.getTracks().forEach((track) => track.stop());
     };
@@ -144,8 +165,9 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
         return;
       }
       stream.current = input;
-      if (encoding === 'wav') {
-        await api.start('wav');
+      for (const track of input.getTracks()) track.addEventListener('ended', stop, { once: true });
+      if (encoding === 'wav' || isLive) {
+        await api.start('wav', isLive ? liveOptions : undefined);
         if (disposed.current) return;
         const pcm = await openMeetingWavInput(input, (bytes) => append(bytes.byteLength, async () => bytes), failed);
         if (disposed.current || recordingFailed.current) {
@@ -175,24 +197,53 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
     }
   }
 
-  function pause() {
+  async function pause() {
+    const pcm = wavInput.current;
     const recorder = capture.current;
-    if (wavInput.current) wavInput.current.pause();
+    if (pcm) pcm.pause();
     else if (recorder?.state === 'recording') recorder.pause();
     else return;
     sealElapsed();
     setState('paused');
+    if (!isLive || !pcm) return;
+    setTransitioning(true);
+    try {
+      await pcm.flush();
+      await queue.current;
+      await api.setLivePaused(true);
+    } catch {
+      if (!disposed.current) setLiveUpdate({ state: 'incomplete', recent: [] });
+    } finally {
+      setTransitioning(false);
+    }
   }
 
-  function resume() {
+  async function resume() {
+    const pcm = wavInput.current;
     const recorder = capture.current;
-    if (wavInput.current) wavInput.current.resume();
-    else if (recorder?.state === 'paused') recorder.resume();
+    if (pcm) {
+      if (isLive) {
+        try {
+          await api.setLivePaused(false);
+        } catch {
+          if (!disposed.current) setLiveUpdate({ state: 'incomplete', recent: [] });
+        }
+      }
+      if (disposed.current) return;
+      pcm.resume();
+    } else if (recorder?.state === 'paused') recorder.resume();
     else return;
     startedAt.current = performance.now();
     setState('recording');
   }
 
+  const liveLabels = {
+    connecting: text.connecting,
+    live: text.liveActive,
+    paused: text.livePaused,
+    incomplete: text.liveIncomplete,
+    complete: text.liveComplete,
+  };
   const seconds = Math.floor(elapsed / 1000);
   return (
     <main style={{ padding: 24, fontFamily: 'system-ui, sans-serif' }}>
@@ -211,16 +262,56 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
       {state === 'waiting' && (
         <label style={{ display: 'block', marginBottom: 8 }}>
           {text.format}{' '}
-          <select value={encoding} onChange={(event) => setEncoding(event.target.value === 'wav' ? 'wav' : 'compressed')}>
+          <select disabled={isLive} value={isLive ? 'wav' : encoding} onChange={(event) => setEncoding(event.target.value === 'wav' ? 'wav' : 'compressed')}>
             <option value="compressed">{text.compressed}</option>
             <option value="wav">{text.wav}</option>
           </select>
         </label>
       )}
+      {state === 'waiting' && (
+        <>
+          <label style={{ display: 'block', marginBottom: 8 }}>
+            <input type="checkbox" checked={isLive} onChange={(event) => setIsLive(event.target.checked)} />
+            {' '}{text.live}
+          </label>
+          {isLive && (
+            <div style={{ marginBottom: 12 }}>
+              <p>{text.liveHint}</p>
+              <select aria-label={text.liveOptions} value={liveOptions.authMode}
+                onChange={(event) => setLiveOptions({ ...liveOptions, authMode: event.target.value === 'legacy' ? 'legacy' : 'api-key' })}>
+                <option value="api-key">API Key</option>
+                <option value="legacy">APP ID + Access Token</option>
+              </select>
+              <select aria-label={text.resource} value={liveOptions.resource}
+                onChange={(event) => {
+                  const resource = MEETING_LIVE_RESOURCES.find((item) => item === event.target.value);
+                  if (resource) setLiveOptions({ ...liveOptions, resource });
+                }}>
+                {MEETING_LIVE_RESOURCES.map((resource) => <option value={resource} key={resource}>{resource}</option>)}
+              </select>
+              <label style={{ display: 'block' }}>
+                {text.language}{' '}
+                <input value={liveOptions.language} placeholder="zh-CN" maxLength={32} pattern="[a-zA-Z-]{0,32}"
+                  onChange={(event) => setLiveOptions({ ...liveOptions, language: event.target.value.replace(/[^a-zA-Z-]/g, '') })} />
+              </label>
+              <label style={{ display: 'block' }}>
+                {text.hotwords}{' '}
+                <input value={liveOptions.hotwords} maxLength={4000}
+                  onChange={(event) => setLiveOptions({ ...liveOptions, hotwords: event.target.value })} />
+              </label>
+              <label style={{ display: 'block' }}>
+                <input type="checkbox" checked={liveOptions.diarization}
+                  onChange={(event) => setLiveOptions({ ...liveOptions, diarization: event.target.checked })} />
+                {' '}{text.speakers}
+              </label>
+            </div>
+          )}
+        </>
+      )}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         {state === 'waiting' && <button type="button" onClick={() => void start()}>{text.start}</button>}
-        {state === 'recording' && <button type="button" onClick={pause}>{text.pause}</button>}
-        {state === 'paused' && <button type="button" onClick={resume}>{text.resume}</button>}
+        {state === 'recording' && <button type="button" onClick={() => void pause()}>{text.pause}</button>}
+        {state === 'paused' && <button type="button" disabled={transitioning} onClick={() => void resume()}>{text.resume}</button>}
         {(state === 'recording' || state === 'paused') && (
           <button type="button" onClick={stop}>{text.finish}</button>
         )}
@@ -233,6 +324,18 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
           }}>{text.discard}</button>
         )}
       </div>
+      {isLive && liveUpdate && (
+        <section aria-label={text.live} style={{ maxHeight: 240, overflowY: 'auto' }}>
+          <p role="status">{liveLabels[liveUpdate.state]}</p>
+          <ol>
+            {liveUpdate.recent.map((part, index) => (
+              <li key={index} style={{ opacity: part.final ? 1 : 0.7 }}>
+                {part.speaker ? `${part.speaker}：` : ''}{part.text}
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
     </main>
   );
 }

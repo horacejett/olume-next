@@ -2,6 +2,9 @@ import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { createResourceUsageWindow } from '../resource-usage-window/window.js';
 import { markResourceUsageWebContentsId } from '../resource-usage-window/registry.js';
 import { MEETING_CAPTURE_IPC } from '../../shared/meetingRecording.js';
+import { readGhostSecret } from '../secrets/providerSecretStore.js';
+import { VolcengineSaucAsrProvider } from '../voice-input/VolcengineSaucAsrProvider.js';
+import { resolveMeetingLiveCredentials } from './live-meeting.js';
 import { MeetingRecordingController } from './controller.js';
 
 let controller: MeetingRecordingController | undefined;
@@ -21,7 +24,7 @@ export function interruptMeetingRecording(key?: string): void {
 function installRecorder(): MeetingRecordingController {
   const recording = new MeetingRecordingController(() => {
     const window = createResourceUsageWindow(undefined, {
-      title: 'OLUME', width: 520, height: 300, minWidth: 400, minHeight: 270,
+      title: 'OLUME', width: 520, height: 530, minWidth: 435, minHeight: 365,
       query: 'meetingRecording', hash: '/meeting-recording', preload: 'meetingRecordingPreload.js',
       register: markResourceUsageWebContentsId,
     });
@@ -33,6 +36,14 @@ function installRecorder(): MeetingRecordingController {
   }, async () => {
     const { requestDesktopMicrophonePermission } = await import('../voice-input/index.js');
     return (await requestDesktopMicrophonePermission()).ok;
+  }, async (key, options) => {
+    const auth = resolveMeetingLiveCredentials((name) => readGhostSecret(key, name), options.authMode);
+    if (!auth) throw new Error('MEETING_LIVE_CREDENTIAL_REQUIRED');
+    const hotwords = [...new Set(options.hotwords.split(/[\n,，、;；]+/u).map(word => word.trim()).filter(Boolean))].slice(0, 100);
+    return new VolcengineSaucAsrProvider({
+      resourceId: options.resource, sourceLanguage: options.language,
+      meetingPersonal: { auth, hotwords, diarization: options.diarization },
+    });
   });
   function sender(event: IpcMainInvokeEvent): number {
     if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
@@ -42,7 +53,9 @@ function installRecorder(): MeetingRecordingController {
   }
   ipcMain.handle(MEETING_CAPTURE_IPC.ready, (event) => recording.ready(sender(event)));
   ipcMain.handle(MEETING_CAPTURE_IPC.prepare, (event) => recording.prepare(sender(event)));
-  ipcMain.handle(MEETING_CAPTURE_IPC.start, (event, encoding: unknown) => recording.start(sender(event), encoding));
+  ipcMain.handle(MEETING_CAPTURE_IPC.start, (event, encoding: unknown, live: unknown) =>
+    recording.start(sender(event), encoding, live));
+  ipcMain.handle(MEETING_CAPTURE_IPC.livePaused, (event, paused: unknown) => recording.setLivePaused(sender(event), paused));
   ipcMain.handle(MEETING_CAPTURE_IPC.chunk, (event, bytes: unknown) => recording.chunk(sender(event), bytes));
   ipcMain.handle(MEETING_CAPTURE_IPC.finish, (event, duration: unknown, ext: unknown) =>
     recording.finish(sender(event), duration, ext));

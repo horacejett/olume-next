@@ -46,7 +46,7 @@ export function doubaoFileOptions(input: Record<string, unknown>): DoubaoFileOpt
   return { authMode, language, hotwords, diarization };
 }
 
-function credential(value: string | null): string | undefined {
+export function readDoubaoCredential(value: string | null): string | undefined {
   const clean = value?.trim();
   return clean && /^[!-~]{1,1024}$/.test(clean) ? clean : undefined;
 }
@@ -91,14 +91,14 @@ export async function transcribeMeetingFileWithDoubao(
   };
   let userId = headers['X-Api-Request-Id'];
   if (options.authMode === 'legacy') {
-    const appId = credential(deps.readSecret('volc_app_id'));
-    const token = credential(deps.readSecret('volc_access_token'));
+    const appId = readDoubaoCredential(deps.readSecret('volc_app_id'));
+    const token = readDoubaoCredential(deps.readSecret('volc_access_token'));
     if (!appId || !token) return { ok: false, errorCode: 'AUTH_REJECTED' };
     headers['X-Api-App-Key'] = appId;
     headers['X-Api-Access-Key'] = token;
     userId = appId;
   } else {
-    const apiKey = credential(deps.readSecret('volc_api_key'));
+    const apiKey = readDoubaoCredential(deps.readSecret('volc_api_key'));
     if (!apiKey) return { ok: false, errorCode: 'AUTH_REJECTED' };
     headers['X-Api-Key'] = apiKey;
   }
