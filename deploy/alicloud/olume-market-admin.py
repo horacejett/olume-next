@@ -344,7 +344,10 @@ def safe_inspection(value: object) -> None:
     filename = value['packageFile']
     require(isinstance(filename, str), 'INVALID_MARKET_RESULT')
     package = Path(filename)
-    require(package.parent == DATA / 'objects' and package.suffix == '.cindy' and valid_uuid(package.stem), 'INVALID_MARKET_RESULT')
+    require(
+        package.parent == DATA / 'objects' and package.suffix in ('.olume', '.cindy')
+        and valid_uuid(package.stem), 'INVALID_MARKET_RESULT'
+    )
 
 
 def run(args: list[str], stdin) -> object:

@@ -10,7 +10,7 @@ const inspection = { pluginId, releaseId, revision, submittedAt: revision.displa
   subject: { authority: 'https://auth.synthetic.invalid', membershipId: 'SYNTHETIC_MEMBERSHIP' },
   accountId: '22345678-1234-4234-8234-123456789abc', source: 'manual', manifest: { id: 'synthetic-plugin' },
   displayAuthorSnapshot: '合成作者', reviewStatus: 'pending', reason: null, sha256: revision.sha256, sizeBytes: 100,
-  packageFile: path.join(directory, 'objects', releaseId + '.cindy') };
+  packageFile: path.join(directory, 'objects', releaseId + '.olume') };
 function record(value: unknown): void { appendFileSync(path.join(directory, 'commands.jsonl'), JSON.stringify(value) + '\n', { mode: 0o600 }); }
 const control = await startReviewControl(directory, {
   pendingReviews(input) { record(input); return { releases: [inspection], nextCursor: null }; },

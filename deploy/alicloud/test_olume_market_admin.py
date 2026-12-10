@@ -100,6 +100,30 @@ class ProtocolTests(unittest.TestCase):
             with self.assertRaises(admin.MarketAdminError): admin.safe_result(json.dumps({**result, **change}).encode(), 'approve', request)
         with self.assertRaises(admin.MarketAdminError): admin.safe_result(b'{"unexpected":"SYNTHETIC_SECRET"}', 'list', payload('list'))
 
+    def test_review_inspection_accepts_only_current_and_legacy_package_paths(self):
+        package = admin.DATA / 'objects' / RELEASE
+        inspection = {
+            'pluginId': PLUGIN, 'releaseId': RELEASE, 'revision': REVISION,
+            'submittedAt': REVISION['displayUpdatedAt'], 'subject': {
+                'authority': 'https://auth.synthetic.invalid',
+                'membershipId': 'SYNTHETIC_MEMBERSHIP',
+            }, 'accountId': ACCOUNT, 'source': 'manual',
+            'manifest': {'id': 'synthetic-plugin'}, 'displayAuthorSnapshot': '合成作者',
+            'reviewStatus': 'pending', 'reason': None, 'sha256': REVISION['sha256'],
+            'sizeBytes': 100,
+        }
+        for suffix in ('.olume', '.cindy'):
+            with self.subTest(suffix=suffix):
+                admin.safe_inspection({**inspection, 'packageFile': str(package.with_suffix(suffix))})
+        for invalid in (
+            package.with_suffix('.zip'),
+            package.with_name('invalid.olume'),
+            admin.DATA / package.with_suffix('.olume').name,
+        ):
+            with self.subTest(filename=invalid):
+                with self.assertRaisesRegex(admin.MarketAdminError, 'INVALID_MARKET_RESULT'):
+                    admin.safe_inspection({**inspection, 'packageFile': str(invalid)})
+
     def test_actual_cli_extra_argv_fails_without_echoing_input(self):
         result = subprocess.run([sys.executable, '-I', str(SCRIPT), 'inspect', 'SYNTHETIC_SECRET'], capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 1)
