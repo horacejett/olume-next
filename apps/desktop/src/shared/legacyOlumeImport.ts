@@ -174,6 +174,7 @@ export interface LegacyChatCandidate {
   reasons: Reason[];
 }
 export interface LegacyAgentCandidate extends LegacyChatCandidate {
+  connectorReviewRequired?: true;
   tools: number;
   thinking: number;
   events: number;
@@ -188,6 +189,7 @@ export interface LegacyImportPreview {
 }
 export interface LegacyImportReceipt {
   kind?: 'agent';
+  connectorReviewRequired?: true;
   id: string;
   state: 'preparing' | 'committed' | 'undone' | 'interrupted' | 'modified';
   messages: number;

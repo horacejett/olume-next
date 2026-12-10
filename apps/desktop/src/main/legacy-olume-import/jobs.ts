@@ -38,6 +38,7 @@ interface Journal extends LegacyImportReceipt {
   workingDir: string;
   targetDigest?: string;
   undoing?: boolean;
+  connectorReview?: HistoryPlan['connectorReview'];
 }
 const ID = /^legacy-olume-[a-f0-9]{32}$/;
 // 单条 SQL 的快照同时用于摘要和撤销 CAS，避免检查后消息发生变更仍被删除。
@@ -174,7 +175,10 @@ function read(scope: ImportScope, id: string): Journal | undefined {
     !/^[a-f0-9]{64}$/.test(job.sourceDigest) ||
     !path.isAbsolute(job.workingDir) ||
     !['preparing', 'committed', 'undone', 'interrupted', 'modified'].includes(job.state) ||
-    (job.targetDigest !== undefined && !/^[a-f0-9]{64}$/.test(job.targetDigest))
+    (job.targetDigest !== undefined && !/^[a-f0-9]{64}$/.test(job.targetDigest)) ||
+    (job.connectorReview !== undefined && (job.kind !== 'agent' || !job.connectorReview ||
+      (job.connectorReview.reference !== null && (typeof job.connectorReview.reference !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(job.connectorReview.reference)))))
   )
     throw new ImportFailure('TARGET_UNAVAILABLE');
   return job;
@@ -186,6 +190,7 @@ function view(job: Journal): LegacyImportReceipt {
     messages: job.messages,
     attachments: job.attachments,
     ...(job.kind ? { kind: job.kind } : {}),
+    ...(job.connectorReview ? { connectorReviewRequired: true } : {}),
   };
 }
 async function reconcile(scope: ImportScope, job: Journal): Promise<Journal> {
@@ -352,6 +357,7 @@ export async function importHistory(
         // 未提交任务可在重新选副本后重试；旧准备文件留在原摘要目录，不覆盖。
         job.sourceDigest = plan.digest;
         job.targetDigest = undefined;
+        job.connectorReview = plan.connectorReview;
         job.messages = plan.messages.length;
         job.attachments = new Set(
           plan.messages.flatMap((message) =>
@@ -360,6 +366,11 @@ export async function importHistory(
         ).size;
       }
       if (job.state === 'modified') throw new ImportFailure('TARGET_CHANGED');
+      if (job.state === 'committed' && plan.connectorReview && !job.connectorReview) {
+        // 从相同的源快照补齐早期导入回执，保持已落盘的会话与源文件原样。
+        job.connectorReview = plan.connectorReview;
+        save(scope, job);
+      }
       if (job.state === 'committed' || job.state === 'undone') return view(job);
       await scope.removeRefs(id);
       check();
@@ -368,6 +379,7 @@ export async function importHistory(
       job = {
         version: 1,
         ...(plan.kind ? { kind: plan.kind } : {}),
+        ...(plan.connectorReview ? { connectorReview: plan.connectorReview } : {}),
         id,
         state: 'preparing',
         sourceDigest: plan.digest,

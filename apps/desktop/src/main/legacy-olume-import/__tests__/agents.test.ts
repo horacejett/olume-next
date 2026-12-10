@@ -212,6 +212,22 @@ it.each(['absolute', 'symlink', 'size'])(
     );
   },
 );
+it('旧任务的连接仅进入待确认索引，不把标识或运行配置复制到新任务', async () => {
+  const indexFile = path.join(root, 'agent-sessions.json');
+  const original = JSON.parse(fs.readFileSync(indexFile, 'utf8'));
+  const id = 'github/work-legacy-source';
+  original.sessions[0].dataSourceId = id;
+  original.sessions[0].settings = { token: 'legacy-synthetic-secret' };
+  const fixture = JSON.stringify(original);
+  fs.writeFileSync(indexFile, fixture);
+  const result = await prepareSource(root, new AbortController().signal);
+  expect(result.preview.agents[0]).toMatchObject({ connectorReviewRequired: true, eligible: true });
+  const plan = result.agents.get('agent:1')!;
+  expect(plan.connectorReview?.reference).toMatch(/^[a-f0-9]{64}$/);
+  expect(JSON.stringify({ preview: result.preview, plan })).not.toContain(id);
+  expect(JSON.stringify(result.preview)).not.toContain('legacy-synthetic-secret');
+  expect(fs.readFileSync(indexFile, 'utf8')).toBe(fixture);
+});
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 it('Given SDK 历史 When 预演 Then 形成包含类型的只读归档候选', async () => {
   const result = await prepareSource(root, new AbortController().signal);

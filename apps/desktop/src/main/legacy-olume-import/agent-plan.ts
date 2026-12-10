@@ -62,6 +62,11 @@ export async function prepareAgents(
       if (ids.get(meta.id.toLowerCase()) !== 1) throw new ReadFailure('DUPLICATE_ID');
       candidate.title = meta.title.slice(0, 200);
       candidate.createdAt = meta.createdAt;
+      const source = typeof meta.dataSourceId === 'string' ? meta.dataSourceId.trim() : undefined;
+      const connectorReview = source
+        ? { reference: /^[A-Za-z0-9._:@/-]{1,160}$/.test(source) ? digest('olume-legacy-source:' + source) : null }
+        : undefined;
+      if (connectorReview) candidate.connectorReviewRequired = true;
       const archive = await reader.read(`agent-sessions/${meta.id}.jsonl`);
       const lines = archive.split('\n');
       if (lines.length - Number(archive.endsWith('\n')) > reader.limits.maxLines)
@@ -120,6 +125,7 @@ export async function prepareAgents(
       candidate.eligible = true;
       plans.set(candidate.key, {
         kind: 'agent',
+        ...(connectorReview ? { connectorReview } : {}),
         key: candidate.key,
         sourceRoot: reader.root,
         identity: digest(JSON.stringify(['agent', meta.id, meta.createdAt])),
@@ -134,7 +140,7 @@ export async function prepareAgents(
         createdAt: meta.createdAt,
         messages: records.messages,
         archive,
-        // 运行配置不进入新任务或其元数据。原 JSONL 仅作为本地审查证据保存。
+        // 已识别的旧数据源仅保留待确认标记，其余运行配置不进入新任务。
         metadata: JSON.stringify(
           {
             kind: 'agent',
