@@ -55,6 +55,7 @@ export async function asrFixture() {
     } as unknown,
     token: true,
     mime: 'audio/wav',
+    ext: '.wav',
     aborted: 0,
     owner: 'local:synthetic:1',
     boundary: false,
@@ -96,7 +97,7 @@ export async function asrFixture() {
     },
     readGhostMedia: async (id, hash) =>
       id === 'olume-meetings' && f.owned.has(hash)
-        ? { buffer: await f.readMedia(`${hash}.wav`), mimeType: control.mime, ext: '.wav' }
+        ? { buffer: await f.readMedia(hash + control.ext), mimeType: control.mime, ext: control.ext }
         : null,
     takeDirDeposit: () => null,
     writeSaveDeposit: async () => null,

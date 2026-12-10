@@ -1,3 +1,4 @@
+import { assertGhostInstallConsent, confirmedMeetingRecording, obtainGhostInstallConsent } from '../../../apps/desktop/src/main/cindy-brain/ghostInstallConsent';
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -26,7 +27,7 @@ describe('会议插件包', () => {
         version: '0.2.0-candidate.1',
         minCindyVersion: '0.0.55',
         library: true,
-        cindy: { media: ['deposit'] },
+        cindy: { media: ['deposit', 'record-meeting'], text: ['oneshot'] },
         panel: { position: 'tab', html: 'main-view.html' },
         mainView: { html: 'main-view.html' },
       });
@@ -34,14 +35,19 @@ describe('会议插件包', () => {
       expect(supportsCindyVersion('0.0.54', inspected.manifest.minCindyVersion)).toBe(false);
       expect(inspected.manifest.node).toBeUndefined();
       if (!('packageSha256' in inspected)) throw new Error('Missing inspected package digest');
+      const reviewed = await obtainGhostInstallConsent({
+        mode: 'prompt', origin: 'local-file', initiator: 'user', prompt: async () => true,
+      }, null, inspected.manifest, inspected.packageSha256);
+      assertGhostInstallConsent(reviewed, null, inspected.manifest, inspected.packageSha256);
       const installed = await manager.install(packed.cindyPath, {
+        meetingRecordingApproved: confirmedMeetingRecording(reviewed, null, inspected.manifest),
         expectedPackageSha256: inspected.packageSha256,
         initiallyEnabled: true,
         installOrigin: 'manual',
       });
       expect(installed).toMatchObject({ ghost: { enabled: true, approval: { state: 'approved' } } });
       if (!('ghost' in installed)) throw new Error('Meeting package was not installed');
-      expect(manager.list()).toMatchObject([{ manifest: inspected.manifest }]);
+      expect(manager.list()).toMatchObject([{ manifest: inspected.manifest, meetingRecordingApproved: true }]);
       const installedPanel = await fs.readFile(
         path.join(installed.ghost.dir, 'main-view.html'),
         'utf8',

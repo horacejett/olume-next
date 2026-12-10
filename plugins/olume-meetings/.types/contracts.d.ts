@@ -9,6 +9,10 @@ export interface Meeting {
   state: 'pending' | 'ready' | 'deleting';
   transcription?: TranscriptionRecord;
   transcriptionState?: TranscriptionRecord['state'];
+  summary?: MeetingSummary;
+  speakers?: Record<string, string>;
+  summaryRunning?: boolean;
+  summaryError?: string;
 }
 export interface AudioInput {
   name: string;
@@ -49,4 +53,21 @@ export interface TranscriptionConfig {
   model: string;
   format: 'json' | 'verbose_json';
   language?: string;
+}
+
+export interface SummaryOptions {
+  template: 'standard' | 'decision' | 'project-sync' | 'interview';
+  language: string;
+  instruction: string;
+}
+export interface MeetingSummary {
+  overview: string;
+  keyPoints: string[];
+  decisions: string[];
+  topics: string[];
+  actionItems: Array<{id: string; text: string; completed: boolean; assignee?: string; dueDate?: string}>;
+  model: string;
+  template: SummaryOptions['template'];
+  language: string;
+  generatedAt: number;
 }

@@ -14,6 +14,26 @@ import { colorRegistry } from '../../../apps/desktop/src/renderer/themes/color-r
 // 运行临时 Chromium，不启动 OLUME/Electron，不读取真实用户文件或录音。
 it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题 × 双尺寸', async () => {
   const f = await asrFixture();
+  const send = f.host.send;
+  let recordedAudio: string | undefined;
+  let captureStatus: 'idle' | 'waiting' | 'ready' | undefined;
+  f.host.send = async (request) => {
+    if (request.kind === 'oneshot_text') {
+      return { ok: true, model: 'synthetic-oneshot', text: JSON.stringify({
+        overview: 'A：确认今日进度', actionItems: [{ text: '复核结果', assignee: 'A' }],
+      }) };
+    }
+    if (request.kind === 'meeting_recording') {
+      if (captureStatus === undefined) return { ok: false, errorCode: 'UNSUPPORTED' };
+      if (request.action === 'open' && captureStatus === 'idle') captureStatus = 'waiting';
+      if (request.action === 'ack') captureStatus = 'idle';
+      return {
+        ok: true, kind: 'meeting_recording', id: 'synthetic-recording', state: captureStatus,
+        ...(request.action === 'take' ? { data: recordedAudio, name: 'Synthetic meeting.webm', duration: 1 } : {}),
+      };
+    }
+    return send(request);
+  };
   const root = path.resolve('plugins/olume-meetings');
   const output = path.resolve('.codex-audit/meeting-asr-candidate');
   await mkdir(output, { recursive: true });
@@ -179,6 +199,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
   track(brain);
   const page = await context.newPage();
   track(page);
+  page.setDefaultTimeout(10_000);
   const input = { name: 'Weekly planning.wav', mimeType: 'audio/wav', buffer: Buffer.from(wav()) };
   const waitIdle = () =>
     page.waitForFunction(() => !(document.querySelector('#choose') as HTMLButtonElement).disabled);
@@ -330,12 +351,23 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     await page.screenshot({ path: path.join(output, 'settings.png'), fullPage: true });
     await page.locator('.configuration summary').click();
     await page.locator('#transcribe').click();
-    await page.locator('.transcript-segment button').waitFor();
-    await page.locator('.transcript-segment button').click();
+    await page.locator('.transcript-segment button').first().waitFor();
+    await page.locator('.transcript-segment button').first().click();
     expect(
       await page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.currentTime),
     ).toBeCloseTo(0.125, 3);
-    expect(await page.locator('#transcript-content').textContent()).toContain('A: 合成转写结果');
+    expect(await page.locator('#transcript-content').textContent()).toContain('合成转写结果');
+    await page.locator('#generate-summary').click();
+    await page.getByText('A：确认今日进度', { exact: true }).waitFor();
+    await page.locator('.transcript-segment').getByRole('button', { name: 'A', exact: true }).click();
+    await page.locator('#speaker-name').fill('周文');
+    await page.locator('#speaker-dialog button[value="save"]').click();
+    await page.getByText('周文：确认今日进度', { exact: true }).waitFor();
+    await page.locator('#summary-content input[type="checkbox"]').check();
+    await waitIdle();
+    await page.locator('#refresh').click();
+    await waitIdle();
+    expect(await page.locator('#summary-content input[type="checkbox"]').isChecked()).toBe(true);
     f.asr.hold = true;
     await page.locator('#transcribe').click();
     await page.locator('#cancel-transcription').waitFor({ state: 'visible' });
@@ -370,7 +402,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
       segments: [{ start: 0.125, end: 0.875, text: '合成转写结果', speaker: 'A' }],
     };
     await page.locator('#transcribe').click();
-    await page.locator('.transcript-segment button').waitFor();
+    await page.locator('.transcript-segment button').first().waitFor();
     const asrCalls = f.fetchImpl.mock.calls.length;
     await brain.close();
     await f.slot.disposeAll();
@@ -379,7 +411,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     await brain.goto(origin + '/__boot__');
     await page.reload();
     await page.locator('.record').click();
-    await page.locator('.transcript-segment button').waitFor();
+    await page.locator('.transcript-segment button').first().waitFor();
     expect(f.fetchImpl).toHaveBeenCalledTimes(asrCalls);
 
     const shots: string[] = [];
@@ -495,6 +527,48 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     await page.locator('button[value="delete"]').click();
     await page.locator('#empty').waitFor({ state: 'visible' });
     expect(f.owned.size).toBe(0);
+
+    // A real Chromium MediaRecorder records a generated tone without opening a microphone.
+    captureStatus = 'idle';
+    await page.reload();
+    await page.locator('#record').click();
+    await page.locator('#recording-status').waitFor();
+    expect(captureStatus).toBe('waiting');
+    recordedAudio = await page.evaluate(async () => {
+      const context = new AudioContext();
+      const out = context.createMediaStreamDestination();
+      const oscillator = context.createOscillator();
+      oscillator.connect(out);
+      oscillator.start();
+      await context.resume();
+      const recorder = new MediaRecorder(out.stream, { mimeType: 'audio/webm;codecs=opus' });
+      const blob = await new Promise<Blob>((resolve) => {
+        recorder.ondataavailable = (event) => resolve(event.data);
+        recorder.start();
+        window.setTimeout(() => recorder.stop(), 1_000);
+      });
+      oscillator.stop();
+      await context.close();
+      return btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer())));
+    });
+    captureStatus = 'ready';
+    f.asr.ext = '.webm';
+    f.asr.mime = 'video/webm';
+    f.asr.body = { text: '录音转写', segments: [{ text: '录音转写', start: 0.2, end: 0.9, speaker: 'A' }] };
+    f.control.beforeDeposit = async () => {};
+    await page.locator('.record').filter({ hasText: 'Synthetic meeting' }).waitFor();
+    await waitIdle();
+    await page.waitForFunction(() => (document.querySelector('audio') as HTMLAudioElement).readyState >= 1);
+    expect(captureStatus).toBe('idle');
+    await page.locator('#transcribe').click();
+    await page.locator('.transcript-segment button').first().click();
+    await page.waitForFunction(() => {
+      const audio = document.querySelector('audio') as HTMLAudioElement;
+      return !audio.seeking && Math.abs(audio.currentTime - 0.2) < 0.06;
+    });
+    await page.locator('#generate-summary').click();
+    await page.getByText('复核结果').waitFor();
+    await page.screenshot({ path: path.join(output, 'recorded-meeting.png'), fullPage: true });
     expect(errors).toEqual([]);
     await writeFile(
       path.join(output, 'summary.json'),
@@ -513,8 +587,9 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
             'cancel',
             'delete-confirmation',
             'delete',
+            'media-recorder-webm-archive-transcribe-seek-summary',
           ],
-          screenshots: 25,
+          screenshots: 26,
           transcription: [
             'settings-save-no-ASR',
             'timestamp-seek',

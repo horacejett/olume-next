@@ -15,7 +15,8 @@
           <p data-text="subtitle"></p>
         </div>
         <div class="actions">
-          <button id="refresh" data-text="refresh"></button
+          <button id="record" hidden data-text="recordMeeting"></button>
+          <button id="refresh" data-text="refresh"></button>
           ><button id="choose" class="primary" data-text="import"></button>
         </div>
       </header>
@@ -24,6 +25,7 @@
         <div id="asr-settings"></div>
       </details>
       <input id="file" type="file" hidden />
+      <p id="recording-status" role="status" hidden></p>
       <div id="notice" role="status" aria-live="polite" hidden></div>
       <div id="progress" role="status" hidden>
         <span data-text="importing"></span><button id="cancel" data-text="cancel"></button>
@@ -59,6 +61,34 @@
               <p id="transcription-error" role="status" hidden></p>
               <div id="transcript-content"></div>
             </div>
+            <section class="transcript" aria-labelledby="summary-heading">
+              <h3 id="summary-heading" data-text="summary"></h3>
+              <label for="summary-template" data-text="summaryTemplate"></label>
+              <select id="summary-template">
+                <option value="standard" data-text="summaryStandard"></option>
+                <option value="decision" data-text="summaryDecision"></option>
+                <option value="project-sync" data-text="summaryProject"></option>
+                <option value="interview" data-text="summaryInterview"></option>
+              </select>
+              <label for="summary-language" data-text="summaryLanguage"></label>
+              <select id="summary-language">
+                <option value="auto" data-text="summaryAutoLanguage"></option>
+                <option value="zh-CN">简体中文</option>
+                <option value="zh-TW">繁體中文</option>
+                <option value="en">English</option>
+                <option value="ja">日本語</option>
+                <option value="ko">한국어</option>
+              </select>
+              <label for="summary-instruction" data-text="summaryInstruction"></label>
+              <textarea id="summary-instruction" maxlength="4000" rows="2"></textarea>
+              <p data-text="summarySendHint"></p>
+              <div class="actions">
+                <button id="generate-summary" class="primary" data-text="summaryGenerate"></button>
+                <button id="cancel-summary" data-text="cancel" hidden></button>
+              </div>
+              <p id="summary-state" role="status" hidden></p>
+              <div id="summary-content"></div>
+            </section>
             <div class="actions">
               <button id="rename" data-text="rename"></button>
               <button id="delete" data-text="delete"></button>
@@ -75,6 +105,17 @@
         <div class="actions">
           <button value="cancel" autofocus data-text="cancel"></button
           ><button value="delete" class="primary" data-text="delete"></button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="speaker-dialog" aria-labelledby="speaker-heading">
+      <form method="dialog">
+        <h2 id="speaker-heading" data-text="renameSpeaker"></h2>
+        <label for="speaker-name" data-text="speakerName"></label>
+        <input id="speaker-name" required maxlength="60" autofocus />
+        <div class="actions">
+          <button value="cancel" formnovalidate data-text="cancel"></button>
+          <button value="save" class="primary" data-text="save"></button>
         </div>
       </form>
     </dialog>

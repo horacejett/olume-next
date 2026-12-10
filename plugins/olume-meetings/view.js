@@ -3,6 +3,7 @@ import { CHANNEL, client } from './bridge.js';
 import { words } from './locale.js';
 import { mountSettings, readTranscriptionConfig } from './settings-form.js';
 import { renderTranscript, transcriptionLabel, transcriptionError } from './transcript-view.js';
+import { renderSummary } from './summary-view.js';
 
 /** @typedef {import('./.types/contracts').Meeting} Meeting */
 /** @template {HTMLElement} T @param {string} id @returns {T} */
@@ -12,6 +13,9 @@ function element(id) {
 /** @type {HTMLInputElement} */ const file = element('file');
 /** @type {HTMLAudioElement} */ const audio = element('audio');
 /** @type {HTMLDialogElement} */ const confirmation = element('confirmation');
+/** @type {HTMLDialogElement} */ const speakerDialog = element('speaker-dialog');
+/** @type {HTMLInputElement} */ const speakerName = element('speaker-name');
+/** @type {{hash: string, speaker: string} | undefined} */ let speakerTarget;
 /** @type {HTMLDialogElement} */ const renameDialog = element('rename-dialog');
 /** @type {HTMLInputElement} */ const meetingTitle = element('meeting-title');
 const channel = new BroadcastChannel(CHANNEL);
@@ -25,6 +29,9 @@ let busy = false;
 let loaded = false;
 let hasMore = false;
 let noticeKey = '';
+let captureChecking = false;
+let hasCaptureHost = false;
+/** @type {string | undefined} */ let failedCapture;
 const settings = mountSettings(element('asr-settings'), () => t);
 
 /** @param {string} key */
@@ -133,13 +140,31 @@ function renderTranscription() {
   const error = element('transcription-error');
   error.hidden = !record?.errorCode;
   error.textContent = transcriptionError(record?.errorCode, t);
-  renderTranscript(element('transcript-content'), record, t, audio);
+  renderTranscript(element('transcript-content'), record, t, audio, selected?.speakers ?? {}, (speaker, name) => {
+    if (!selected || busy) return;
+    speakerTarget = { hash: selected.hash, speaker };
+    speakerName.value = name;
+    speakerDialog.returnValue = '';
+    speakerDialog.showModal();
+    speakerName.select();
+  });
+  renderSummary(
+    element('summary-content'), selected?.summary, t,
+    (id, completed) => void runDetailAction('toggle-summary-action', { hash: selected?.hash, id, completed }),
+  );
+  const generate = /** @type {HTMLButtonElement} */ (element('generate-summary'));
+  generate.disabled = busy || Boolean(selected?.summaryRunning) || record?.state !== 'completed';
+  element('cancel-summary').hidden = !selected?.summaryRunning;
+  const status = element('summary-state');
+  status.hidden = !selected?.summaryRunning && !selected?.summaryError;
+  status.textContent = selected?.summaryRunning ? t.summaryRunning
+    : selected?.summaryError ? translate(selected.summaryError) : '';
 }
 
 /** @param {boolean} value */
 function setBusy(value) {
   busy = value;
-  for (const id of ['choose', 'refresh', 'delete', 'more']) {
+  for (const id of ['choose', 'record', 'refresh', 'delete', 'more']) {
     /** @type {HTMLButtonElement} */ (element(id)).disabled = value;
   }
   /** @type {HTMLButtonElement} */ (element('rename')).disabled =
@@ -189,14 +214,79 @@ async function loadLocale() {
   renderLocale();
 }
 
+/** @param {boolean} [open] */
+async function checkRecording(open = false) {
+  if (captureChecking) return;
+  captureChecking = true;
+  try {
+    const status = /** @type {{ok: boolean, state?: string, id?: string}} */ (
+      await request(open ? 'open-recording' : 'recording-status')
+    );
+    if (!status.ok) {
+      if (open) notice('recordingError', true);
+      return;
+    }
+    hasCaptureHost = true;
+    element('record').hidden = false;
+    const current = element('recording-status');
+    current.hidden = status.state === 'idle';
+    current.textContent = status.state === 'ready' ? t.recordingSaving
+      : status.state === 'recording' ? t.recordingRunning : t.recordingWindow;
+    if (status.state === 'ready' && status.id && !busy && (open || failedCapture !== status.id)) {
+      failedCapture = undefined;
+      setBusy(true);
+      try {
+        const imported = /** @type {{meeting: Meeting}} */ (await request('collect-recording', status.id));
+        selected = imported.meeting;
+        await reload();
+        notice('saved');
+      } catch (error) {
+        failedCapture = status.id;
+        showError(error);
+      } finally {
+        setBusy(false);
+      }
+    }
+  } catch (error) {
+    if (open) showError(error);
+  } finally {
+    captureChecking = false;
+  }
+}
+element('record').onclick = () => { if (!busy) void checkRecording(true); };
+const captureTimer = window.setInterval(() => {
+  if (hasCaptureHost && !document.hidden) void checkRecording();
+}, 1500);
+window.addEventListener('pagehide', () => clearInterval(captureTimer), { once: true });
+void checkRecording();
 file.accept = ACCEPT;
 element('choose').onclick = () => {
   if (!busy) file.click();
 };
-file.onchange = async () => {
+file.onchange = () => {
   const chosen = file.files?.[0];
   file.value = '';
-  if (!chosen || busy) return;
+  if (chosen) void importFile(chosen);
+};
+// Same import path as the picker. The host can reject unsupported payloads even
+// when the browser drag target has already accepted a file.
+document.addEventListener('dragover', (event) => {
+  if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
+});
+document.addEventListener('drop', (event) => {
+  const files = event.dataTransfer?.files;
+  if (!files?.length) return;
+  event.preventDefault();
+  if (busy) return;
+  if (files.length !== 1) {
+    notice('chooseSingleAudio', true);
+    return;
+  }
+  void importFile(files[0]);
+});
+/** @param {File} chosen */
+async function importFile(chosen) {
+  if (busy) return;
   job = { id: crypto.randomUUID(), controller: new AbortController(), dispatched: false };
   const current = job;
   notice('');
@@ -223,7 +313,7 @@ file.onchange = async () => {
     }
     setBusy(false);
   }
-};
+}
 element('cancel').onclick = () => {
   if (!job) return;
   job.controller.abort();
@@ -277,6 +367,36 @@ renameDialog.onclose = async () => {
   } finally {
     setBusy(false);
   }
+};
+/** @param {string} op @param {unknown} payload */
+async function runDetailAction(op, payload) {
+  if (busy) return;
+  setBusy(true);
+  notice('');
+  try {
+    await request(op, payload);
+    await reload();
+  } catch (error) {
+    showError(error);
+  } finally {
+    setBusy(false);
+  }
+}
+speakerDialog.onclose = () => {
+  const target = speakerTarget;
+  speakerTarget = undefined;
+  if (speakerDialog.returnValue === 'save' && target)
+    void runDetailAction('rename-speaker', { ...target, name: speakerName.value });
+};
+element('generate-summary').onclick = () => {
+  if (!selected) return;
+  const template = /** @type {HTMLSelectElement} */ (element('summary-template')).value;
+  const language = /** @type {HTMLSelectElement} */ (element('summary-language')).value;
+  const instruction = /** @type {HTMLTextAreaElement} */ (element('summary-instruction')).value;
+  void runDetailAction('generate-summary', { hash: selected.hash, options: { template, language, instruction } });
+};
+element('cancel-summary').onclick = () => {
+  if (selected) void runDetailAction('cancel-summary', selected.hash);
 };
 element('transcribe').onclick = async () => {
   if (!selected || busy) return;

@@ -296,3 +296,31 @@ dialog .actions {
     column-gap: 16px;
   }
 }
+
+#speaker-name,
+#summary-template,
+#summary-language,
+#summary-instruction {
+  display: block;
+  width: 100%;
+  margin: 4px 0 12px;
+  padding: 8px 10px;
+  color: var(--text-primary);
+  background: var(--surface);
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  font: inherit;
+}
+
+#summary-content h4 {
+  margin: 16px 0 4px;
+}
+
+#summary-content ul {
+  padding-inline-start: 20px;
+  margin: 0 0 12px;
+}
+
+#summary-content input[type='checkbox'] {
+  margin-inline-end: 8px;
+}

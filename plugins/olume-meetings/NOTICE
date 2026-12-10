@@ -16,3 +16,6 @@ apps/electron/src/main/lib/openai-transcription-url.ts and olume-asr-service.ts.
 The new Host adapter is apps/desktop/src/main/cindy-brain/audioTranscription.ts.
 Persistence, cancellation and UI are adapted to the Cindy plugin boundaries.
 See docs/olume/iterations/meeting-asr-candidate.md for exact differences and tests.
+
+Meeting summary templates, structured response parsing and speaker name synchronization
+are adapted from OLUME 0.13.274 (ac41af3ca6), Apache License 2.0.

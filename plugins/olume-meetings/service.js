@@ -1,5 +1,6 @@
 import { base64, checkAudioBytes, fail, fingerprint } from './audio.js';
 import { TRANSCRIPT_SCHEMA, TranscriptionController } from './transcription.js';
+import { SPEAKER_SCHEMA, SUMMARY_SCHEMA, SummaryController } from './summary.js';
 
 /** @typedef {import('./.types/contracts').Meeting} Meeting */
 const DB = 'meetings.sqlite';
@@ -19,6 +20,8 @@ export class MeetingService {
     this.initialized = false;
     this.queue = Promise.resolve();
     this.transcriptions = new TranscriptionController(this);
+    this.summaries = new SummaryController(this);
+    /** @type {Promise<{meeting: Meeting, duplicate: boolean}> | undefined} */ this.captureImport = undefined;
     this.onChanged = () => {};
   }
 
@@ -31,10 +34,11 @@ export class MeetingService {
         await this.library({
           op: 'db.migrate',
           dbPath: DB,
-          targetVersion: 2,
+          targetVersion: 3,
           steps: [
             { toVersion: 1, sql: [SCHEMA] },
             { toVersion: 2, sql: [TRANSCRIPT_SCHEMA] },
+            { toVersion: 3, sql: [SUMMARY_SCHEMA, SPEAKER_SCHEMA] },
           ],
         });
         await this.sql(
@@ -114,7 +118,16 @@ export class MeetingService {
     const meeting = this.rows(
       (await this.sql('SELECT * FROM meetings WHERE hash = ?', [hash])).rows,
     )[0];
-    if (meeting) meeting.transcription = await this.transcriptions.get(hash);
+    if (meeting) {
+      meeting.transcription = await this.transcriptions.get(hash);
+      const summary = await this.summaries.get(hash);
+      const speakers = await this.summaries.speakers(hash);
+      const summaryError = this.summaries.errors.get(hash);
+      if (summary) meeting.summary = summary;
+      if (Object.keys(speakers).length) meeting.speakers = speakers;
+      if (this.summaries.jobs.has(hash)) meeting.summaryRunning = true;
+      if (summaryError) meeting.summaryError = summaryError;
+    }
     return meeting;
   }
 
@@ -215,10 +228,40 @@ export class MeetingService {
     });
   }
 
+  /** @param {'open' | 'status' | 'take' | 'ack'} action @param {string} [id] */
+  capture(action, id) {
+    return this.host.send({ type: 'cindy-request', kind: 'meeting_recording', action, id });
+  }
+
+  /** @param {string} id */
+  collectRecording(id) {
+    if (this.captureImport) return this.captureImport;
+    this.captureImport = (async () => {
+      const recording = await this.capture('take', id);
+      if (!recording.ok || recording.id !== id || typeof recording.name !== 'string'
+        || typeof recording.data !== 'string' || recording.data.length > 70_000_000
+        || typeof recording.duration !== 'number' || !Number.isFinite(recording.duration)
+        || recording.duration <= 0) return fail('recordingError');
+      const raw = atob(recording.data);
+      const data = new Uint8Array(raw.length);
+      for (let index = 0; index < raw.length; index++) data[index] = raw.charCodeAt(index);
+      const result = await this.importAudio(
+        { bytes: data.buffer, name: recording.name, duration: recording.duration }, new AbortController().signal,
+      );
+      // Keep the temporary file while the archive is pending. A lost acknowledgement
+      // may be retried and the content-addressed archive will deduplicate it.
+      await this.capture('ack', id);
+      return result;
+    })();
+    void this.captureImport.finally(() => { this.captureImport = undefined; }).catch(() => {});
+    return this.captureImport;
+  }
+
   /** @param {string} hash */
   async delete(hash) {
     // 先留下删除墓碑，晚到的转写结果不得重建记录；不持有 SQL 队列等待网络。
     await this.run(() => this.sql("UPDATE meetings SET state = 'deleting' WHERE hash = ?", [hash]));
+    this.summaries.cancel(hash);
     await this.transcriptions.cancel(hash);
     return this.run(() => this.remove(hash));
   }
@@ -233,6 +276,9 @@ export class MeetingService {
     const result = await this.host.send({ type: 'cindy-request', kind: 'release_media', hash });
     if (!result.ok) fail('deletePending');
     await this.sql('DELETE FROM transcriptions WHERE hash = ?', [hash]);
+    await this.sql('DELETE FROM summaries WHERE hash = ?', [hash]);
+    await this.sql('DELETE FROM speakers WHERE hash = ?', [hash]);
+    this.summaries.errors.delete(hash);
     await this.sql('DELETE FROM meetings WHERE hash = ?', [hash]);
   }
 }

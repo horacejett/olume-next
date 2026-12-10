@@ -25,6 +25,20 @@ export function serve(service, channel) {
           return service.transcriptions.start(payload.hash, payload.config);
         if (op === 'cancel-transcription' && typeof payload === 'string')
           return service.transcriptions.cancel(payload);
+        if (op === 'generate-summary' && typeof payload?.hash === 'string')
+          return service.summaries.start(payload.hash, payload.options);
+        if (op === 'cancel-summary' && typeof payload === 'string')
+          return service.summaries.cancel(payload);
+        if (op === 'rename-speaker' && typeof payload?.hash === 'string'
+          && typeof payload.speaker === 'string' && typeof payload.name === 'string')
+          return service.summaries.renameSpeaker(payload.hash, payload.speaker, payload.name);
+        if (op === 'toggle-summary-action' && typeof payload?.hash === 'string'
+          && typeof payload.id === 'string' && typeof payload.completed === 'boolean')
+          return service.summaries.setAction(payload.hash, payload.id, payload.completed);
+        if (op === 'recording-status') return service.capture('status');
+        if (op === 'open-recording') return service.capture('open');
+        if (op === 'collect-recording' && typeof payload === 'string')
+          return service.collectRecording(payload);
         if (op === 'list') return service.list(typeof payload === 'number' ? payload : 0);
         if (op === 'detail' && typeof payload === 'string') return service.detail(payload);
         if (op === 'delete' && typeof payload === 'string') return service.delete(payload);

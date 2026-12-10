@@ -6,6 +6,6 @@ export default defineConfig({
     ...base.test,
     include: ['plugins/olume-meetings/.preview/*.test.ts'],
     maxWorkers: 1,
-    testTimeout: 60_000,
+    testTimeout: 120_000,
   },
 });

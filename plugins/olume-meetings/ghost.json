@@ -2,14 +2,15 @@
   "schemaVersion": 3,
   "id": "olume-meetings",
   "name": "Meetings",
-  "description": "Archive audio and explicitly transcribe with your configured service. Candidate host required.",
+  "description": "Record or import meeting audio, transcribe it and organize notes.",
   "version": "0.2.0-candidate.1",
   "minCindyVersion": "0.0.55",
   "entry": "main.js",
   "launch": "on-demand",
   "library": true,
   "cindy": {
-    "media": ["deposit"]
+    "media": ["deposit", "record-meeting"],
+    "text": ["oneshot"]
   },
   "panel": {
     "title": "Meetings",

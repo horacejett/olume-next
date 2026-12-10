@@ -1,3 +1,5 @@
+import { speakerLabel } from './summary.js';
+
 /** @typedef {import('./.types/contracts').TranscriptionRecord} TranscriptionRecord */
 /** @typedef {typeof import('./locale.js').translations.en} Texts */
 
@@ -33,8 +35,9 @@ export function transcriptionError(code, t) {
 }
 
 /** @param {HTMLElement} container @param {TranscriptionRecord | undefined} record
- * @param {Texts} t @param {HTMLAudioElement} audio */
-export function renderTranscript(container, record, t, audio) {
+ * @param {Texts} t @param {HTMLAudioElement} audio
+ * @param {Record<string,string>} speakers @param {(id: string, name: string) => void} rename */
+export function renderTranscript(container, record, t, audio, speakers, rename) {
   container.replaceChildren();
   const body = record?.transcript;
   if (!body || (!body.text && body.segments.length === 0)) {
@@ -70,8 +73,18 @@ export function renderTranscript(container, record, t, audio) {
     };
     const text = document.createElement('p');
     text.className = 'transcript-text';
-    text.textContent = segment.speaker ? `${segment.speaker}: ${segment.text}` : segment.text;
-    row.append(seek, text);
+    text.textContent = segment.text;
+    row.append(seek);
+    const speaker = segment.speaker;
+    if (speaker) {
+      const name = speakerLabel(speakers, speaker);
+      const label = document.createElement('button');
+      label.textContent = name;
+      label.title = t.renameSpeaker;
+      label.onclick = () => rename(speaker, name);
+      row.append(label);
+    }
+    row.append(text);
     container.append(row);
   }
 }
