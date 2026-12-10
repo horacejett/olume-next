@@ -24,12 +24,14 @@ describe('会议插件包', () => {
         id: 'olume-meetings',
         name: '会议',
         version: '0.2.0-candidate.1',
+        minCindyVersion: '0.0.55',
         library: true,
         cindy: { media: ['deposit'] },
         panel: { position: 'tab', html: 'main-view.html' },
         mainView: { html: 'main-view.html' },
       });
       expect(supportsCindyVersion('0.0.55', inspected.manifest.minCindyVersion)).toBe(true);
+      expect(supportsCindyVersion('0.0.54', inspected.manifest.minCindyVersion)).toBe(false);
       expect(inspected.manifest.node).toBeUndefined();
       if (!('packageSha256' in inspected)) throw new Error('Missing inspected package digest');
       const installed = await manager.install(packed.cindyPath, {
