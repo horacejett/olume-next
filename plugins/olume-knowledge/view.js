@@ -353,13 +353,18 @@ $('search-all').addEventListener('click', async () => {
 });
 $('more').addEventListener('click', async () => {
   const active = documentState;
+  const cursor = active?.nextCursor;
+  if (!cursor) return;
   const source = sources.value;
-  const page = await request(source, 'chunks', { nodeId: active?.nodeId, cursor: active?.nextCursor });
-  if (!active || active !== documentState || sources.value !== source) return;
+  const page = await request(source, 'chunks', { nodeId: active.nodeId, cursor });
+  if (active !== documentState || sources.value !== source || active.nextCursor !== cursor) return;
   if (!page.ok) return formError('status', page.error);
-  $('content').textContent += `\n\n${page.value.content}`;
+  const content = $('content');
+  const gap = page.value.continuesPage || !content.textContent ? '' : '\n\n';
+  content.textContent += gap + page.value.content;
   active.nextCursor = page.value.nextCursor;
   show('more', Boolean(active.nextCursor));
+  show('partial', Boolean(active.nextCursor));
 });
 $('preview').addEventListener('click', async () => {
   const active = documentState;
