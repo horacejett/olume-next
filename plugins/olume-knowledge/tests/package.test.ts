@@ -40,7 +40,7 @@ test('Desktop GhostManager inspects and installs the packaged node entry in a te
     ok(!('rejection' in installed), 'rejection' in installed && installed.rejection.reason || undefined);
     equal(installed.ghost.manifest.name, '知识库');
     equal(installed.ghost.manifest.node?.entry, 'node/worker.cjs');
-    equal(installed.ghost.manifest.version, '0.2.1');
+    equal(installed.ghost.manifest.version, '0.2.2');
     if (previous && !('rejection' in previous)) {
       equal(installed.ghost.instanceKey, previous.ghost.instanceKey);
       const previousKeys = previous.ghost.manifest.node?.secretBindings?.map(binding => binding.key) ?? [];

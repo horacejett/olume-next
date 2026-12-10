@@ -1,10 +1,12 @@
 import { createLogger } from '@/lib/logger';
 import type { Session } from '@/lib/ccAgent.types';
 import { buildSessionDeepLink, strictEncodeURIComponent } from '@/lib/deepLink';
+import { buildPluginResourceReferenceHref } from '@cindy/maker-shared/agent-input-projection';
 import {
   conversationSearchTitle,
   type ConversationSearchResponse,
 } from '../../shared/conversationSearch';
+import { KNOWLEDGE_PLUGIN_ID, KNOWLEDGE_RESOURCE_READ_TOOL, knowledgeMentionQuery } from '../../shared/knowledgeReferences';
 
 const log = createLogger('AtResourceService');
 /**
@@ -344,6 +346,29 @@ export async function scanAtResources(
   context?: AtResourceScanContext,
 ): Promise<ScanResult> {
   const includeLocalContext = context?.includeLocalContext === true;
+  if (query && knowledgeMentionQuery(query)) {
+    if (!includeLocalContext || deviceId || !window.electronAPI.maker.searchKnowledgeResources) {
+      return { success: true, items: [], truncated: false };
+    }
+    try {
+      const resources = await window.electronAPI.maker.searchKnowledgeResources({ query, workingDir });
+      return {
+        success: true,
+        items: resources.map(candidate => ({
+          type: 'plugin-resource',
+          pluginId: KNOWLEDGE_PLUGIN_ID,
+          sourceLabel: candidate.sourceLabel,
+          name: candidate.title,
+          relPath: buildPluginResourceReferenceHref({
+            ghostId: KNOWLEDGE_PLUGIN_ID, tool: KNOWLEDGE_RESOURCE_READ_TOOL, resourceId: candidate.id,
+          }),
+        })),
+        truncated: false,
+      };
+    } catch {
+      return { success: false, error: 'Knowledge Bases unavailable', items: [], truncated: false };
+    }
+  }
   const includeTaskHistory = context?.includeTaskHistory === true;
   if (!workingDir && !includeLocalContext && !includeTaskHistory) {
     return { success: false, error: 'workingDir not bound', items: [], truncated: false };
@@ -524,6 +549,14 @@ export function scoreAtResourceItem(item: AtResourceItem, q: string): number {
 
 function scoreItem(item: AtResourceItem, q: string): number {
   if (!q) return 1; // empty query = everything matches with baseline score
+  const knowledgeQuery = knowledgeMentionQuery(q);
+  if (knowledgeQuery) {
+    if (item.type !== 'plugin-resource' || item.pluginId !== KNOWLEDGE_PLUGIN_ID) return -1;
+    const title = item.name.toLowerCase();
+    // Provider may match document content or semantics even when title does not contain the query.
+    return title.includes(knowledgeQuery) ? 500 - title.length : 1;
+  }
+  if (item.type === 'plugin-resource' && item.pluginId === KNOWLEDGE_PLUGIN_ID) return -1;
   const name = item._nameLower ?? item.name.toLowerCase();
   const rel = item._relPathLower ?? item.relPath.toLowerCase();
 

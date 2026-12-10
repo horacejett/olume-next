@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   parseBrowserTabReferenceHref,
   parseDesktopWindowReferenceHref,
+  parsePluginResourceReferenceHref,
 } from '@cindy/maker-shared/agent-input-projection';
 
 import {
@@ -24,6 +25,7 @@ function stubApi(options: {
   workspaceError?: Error;
   contextError?: Error;
   taskError?: Error;
+  knowledgeResults?: unknown;
 }) {
   vi.stubGlobal('window', {
     electronAPI: {
@@ -34,6 +36,7 @@ function stubApi(options: {
         listAtContext: options.contextError
           ? vi.fn().mockRejectedValue(options.contextError)
           : vi.fn().mockResolvedValue(options.context),
+        searchKnowledgeResources: vi.fn().mockResolvedValue(options.knowledgeResults ?? []),
       },
       deviceLink: {
         invoke: vi.fn((_deviceId: string, channel: string) => {
@@ -63,6 +66,23 @@ function stubApi(options: {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it('searches connected knowledge only for an explicit local @ query', async () => {
+  const resourceId = 'gbrain:11111111-1111-1111-1111-111111111234:plant/pump';
+  stubApi({ context: {}, knowledgeResults: [{ id: resourceId, title: 'Field report', sourceLabel: 'Plant records' }] });
+  const finder = window.electronAPI.maker.searchKnowledgeResources;
+  await scanAtResources('', 'claude-code', 20, '泵站', undefined, { includeLocalContext: true });
+  expect(finder).not.toHaveBeenCalled();
+  await scanAtResources('', 'claude-code', 20, '知识库:泵站', 'remote-host', { includeLocalContext: true });
+  expect(finder).not.toHaveBeenCalled();
+  const result = await scanAtResources('', 'claude-code', 20, '知识库:泵站', undefined, { includeLocalContext: true });
+  expect(finder).toHaveBeenCalledWith({ query: '知识库:泵站', workingDir: '' });
+  const candidate = filterAtResources(result.items, '知识库:泵站')[0];
+  expect(candidate.type).toBe('plugin-resource');
+  expect(parsePluginResourceReferenceHref(candidate.relPath)).toEqual({
+    ghostId: 'olume-knowledge', tool: 'resolve_knowledge_resource', resourceId,
+  });
 });
 
 function deferred<T>() {

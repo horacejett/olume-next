@@ -46,6 +46,9 @@ async function setup(nodeResult: () => Promise<unknown>, initial?: StateDatabase
   });
   return {
     fetcher, locks, requests, messages, state: () => current,
+    call: (tool: string, args: Record<string, unknown>) => handler({
+      type: 'tool-call', callId: 'task-call', tool, args,
+    }),
     invoke: () => handler({ type: 'tool-call', callId: 'task-call', tool: 'read_knowledge', args: {
       source: 'gbrain', nodeId: 'policy/operating', url: 'unused', credential: 'unused', generation: 'unused',
     } }),
@@ -130,4 +133,23 @@ test('Disable and re-enable preserve a credential but never return an earlier re
   await running;
   equal(fixture.messages[0].ok, false);
   ok(!JSON.stringify(fixture.messages).includes(reference.content));
+});
+
+test('desktop resource palette returns metadata and resolves only an identical source generation', async () => {
+  const search = await setup(async () => ({ ok: true, result: { ok: true, value: [
+    { nodeId: 'policy/operating', title: 'Operating policy', excerpt: 'fixture private excerpt' },
+  ] } }));
+  await search.call('search_knowledge_resources', { query: 'policy' });
+  equal(search.requests[0].method, 'gbrain/search');
+  const resourceId = `gbrain:${before}:policy/operating`;
+  ok(JSON.stringify(search.messages[0]).includes(resourceId));
+  ok(!JSON.stringify(search.messages[0]).includes('fixture private excerpt'));
+  const read = await setup(async () => toolResult);
+  await read.call('resolve_knowledge_resource', { resourceId });
+  equal(read.requests[0].method, 'gbrain/read');
+  equal((read.requests[0].params as { nodeId: string }).nodeId, 'policy/operating');
+  equal(read.messages[0].ok, true);
+  await read.call('resolve_knowledge_resource', { resourceId: `gbrain:${after}:policy/operating` });
+  equal(read.requests.length, 1);
+  equal(read.messages[1].ok, false);
 });

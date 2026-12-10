@@ -4,8 +4,18 @@
     'createBegin', 'createChunk', 'createFinish', 'createCancel']);
   const pending = new Set();
   const connectionState = import('./connection-state.js');
+  const MAX_RESOURCE_ID_LENGTH = 256;
+  const resourceIdPattern = /^(bisheng|gbrain|source1|source2):([0-9a-f-]{36}):([^\u0000-\u001f\u007f\u2028\u2029]+)$/u;
   const failed = { ok: false, error: 'operationFailed' };
   const missing = { ok: false, error: 'notConfigured' };
+
+  async function readySources() {
+    const { CONNECTION_LOCK, SOURCES, configuredConnection, readConnectionState } = await connectionState;
+    return navigator.locks.request(CONNECTION_LOCK, { mode: 'shared' }, async () => {
+      const state = await readConnectionState(fetch);
+      return SOURCES.map(source => configuredConnection(state, source)).filter(config => config?.state === 'ready');
+    });
+  }
 
   async function run(source, operation, args, callId, deliver) {
     try {
@@ -26,7 +36,7 @@
         async () => configuredConnection(await readConnectionState(fetch), source));
       if (config?.state !== 'ready') return deliver(missing);
       const generation = config.generation;
-      if (operation === 'read' && args?.referenceGeneration !== undefined && args.referenceGeneration !== generation) {
+      if (args?.referenceGeneration !== undefined && args.referenceGeneration !== generation) {
         return deliver(missing);
       }
 
@@ -80,19 +90,63 @@
     if (message.type !== 'tool-call') return;
     if (message.tool === 'list_knowledge_sources') {
       try {
-        const { CONNECTION_LOCK, SOURCES, configuredConnection, readConnectionState } = await connectionState;
-        const sources = await navigator.locks.request(CONNECTION_LOCK, { mode: 'shared' }, async () => {
-          const state = await readConnectionState(fetch);
-          return SOURCES.map(source => configuredConnection(state, source))
-            .filter(config => config?.state === 'ready')
-            .map(({ source, kind, name }) => ({ source, kind, name: name || kind }));
-        });
+        const sources = (await readySources()).map(({ source, kind, name }) => ({ source, kind, name: name || kind }));
         cindy.send({ type: 'tool-result', callId: message.callId, ok: true, result: sources });
       } catch {
         cindy.send({ type: 'tool-result', callId: message.callId, ok: false, message: 'Knowledge sources could not be listed.' });
       }
       return;
     }
+
+    if (message.tool === 'search_knowledge_resources') {
+      try {
+        const sources = await readySources();
+        const hitsBySource = await Promise.all(sources.map(async ({ source, generation, name, kind }) => {
+          const args = { query: message.args?.query, referenceGeneration: generation };
+          return new Promise(resolve => {
+            void run(source, 'search', args, message.callId, result => {
+              const hits = result?.ok && Array.isArray(result.value) ? result.value : [];
+              resolve(hits.slice(0, 8).flatMap(hit => {
+                const id = `${source}:${generation}:${hit.nodeId}`;
+                if (id.length > MAX_RESOURCE_ID_LENGTH || !resourceIdPattern.test(id)) return [];
+                return [{ id, title: hit.title, sourceLabel: name || kind }];
+              }));
+            });
+          });
+        }));
+        const current = await readySources();
+        const groups = hitsBySource.filter((_, index) => {
+          const { source, generation, epoch } = sources[index];
+          return current.some(config => config.source === source && config.generation === generation && config.epoch === epoch);
+        });
+        const resources = [];
+        for (let rank = 0; rank < 8 && resources.length < 8; rank++) {
+          for (const group of groups) {
+            if (group[rank]) resources.push(group[rank]);
+          }
+        }
+        cindy.send({ type: 'tool-result', callId: message.callId, ok: true, result: resources.slice(0, 8) });
+      } catch {
+        cindy.send({ type: 'tool-result', callId: message.callId, ok: false, message: 'Knowledge resources could not be searched.' });
+      }
+      return;
+    }
+
+    if (message.tool === 'resolve_knowledge_resource') {
+      const id = message.args?.resourceId;
+      const parts = typeof id === 'string' && id.length <= MAX_RESOURCE_ID_LENGTH ? resourceIdPattern.exec(id) : null;
+      if (!parts) {
+        cindy.send({ type: 'tool-result', callId: message.callId, ok: false, message: 'The selected knowledge reference is invalid.' });
+        return;
+      }
+      const [, source, referenceGeneration, nodeId] = parts;
+      await run(source, 'read', { nodeId, referenceGeneration }, message.callId, result => {
+        cindy.send(result?.ok ? { type: 'tool-result', callId: message.callId, ok: true, result: result.value }
+          : { type: 'tool-result', callId: message.callId, ok: false, message: 'The selected knowledge reference is unavailable.' });
+      });
+      return;
+    }
+
     const operation = message.tool === 'search_knowledge' ? 'search'
       : message.tool === 'read_knowledge' ? 'read' : undefined;
     await run(message.args?.source, operation, message.args, message.callId, result => {

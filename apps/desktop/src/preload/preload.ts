@@ -1,4 +1,5 @@
 import { LEGACY_OLUME_IMPORT_CHANNEL, type LegacyOlumeImportApi } from '../shared/legacyOlumeImport.js';
+import { KNOWLEDGE_RESOURCE_SEARCH_CHANNEL, type KnowledgeResourceCandidate } from '../shared/knowledgeReferences.js';
 import type { VoiceConversationApi } from '../shared/voiceConversation';
 import { createAccessibilitySupportBridge } from './accessibilitySupport';
 import { createGatewayBindingBridge } from './gatewayBinding';
@@ -6981,6 +6982,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
       }>;
       unavailable: Array<'browser-tabs' | 'desktop-windows'>;
     }> => ipcRenderer.invoke('maker:at-context:list', params),
+
+    searchKnowledgeResources: (params: { query: string; workingDir?: string }): Promise<KnowledgeResourceCandidate[]> =>
+      ipcRenderer.invoke(KNOWLEDGE_RESOURCE_SEARCH_CHANNEL, params),
 
     createSession: (opts: import('../shared/pluginEngines').LocalPluginEngineTaskCreateRequest | {
       /** 可选: 复用外部 sessionId(本端 chat 用 local-db:sessions:create 拿到的 id) */

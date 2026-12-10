@@ -6120,6 +6120,8 @@ interface ElectronAPI {
       }>;
       unavailable: Array<'browser-tabs' | 'desktop-windows'>;
     }>;
+    searchKnowledgeResources: (params: { query: string; workingDir?: string }) =>
+      Promise<import('../shared/knowledgeReferences').KnowledgeResourceCandidate[]>;
 
     createSession: (opts: import('../shared/pluginEngines').LocalPluginEngineTaskCreateRequest | {
       /** 可选: 复用外部 sessionId(本端 chat 用 local-db:sessions:create 拿到的 id) */

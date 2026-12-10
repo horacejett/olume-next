@@ -1157,6 +1157,7 @@ export function deriveAutoTitleSeed(
 export function buildMakerUserMessage(
   queued: AgentInputQueuedMessage,
   sessionReferenceContexts: AgentInputSessionReferenceContext[] = [],
+  knowledgeContext = '',
 ): AgentInputMakerMessage {
   const blocks: Array<{ type: string; [k: string]: unknown }> = [];
   const facingText = getAgentFacingText(queued);
@@ -1166,7 +1167,8 @@ export function buildMakerUserMessage(
     : facingText;
   // Combine the host source with the latest body, including any Ghost rewrite.
   const agentFacingText = (queued.botTaskCoordination ? coordinationModelPrefix(queued.botTaskCoordination) : '')
-    + (queued[HOST_ONLY_AGENT_PREFIX] ?? '') + authoredText;
+    + (queued[HOST_ONLY_AGENT_PREFIX] ?? '') + authoredText
+    + (knowledgeContext ? `\n\n${knowledgeContext}` : '');
   if (agentFacingText.length > 0) {
     blocks.push({ type: 'text', text: agentFacingText });
   }

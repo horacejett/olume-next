@@ -4,7 +4,7 @@
   "name": "Knowledge Bases",
   "description": "Browse, search, cite and add documents in BISHENG and GBrain.",
   "whenToUse": "When asked to search or cite an explicitly connected external knowledge base.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "minCindyVersion": "0.0.55",
   "entry": "main.js",
   "launch": "on-demand",
@@ -177,6 +177,30 @@
           "source",
           "nodeId"
         ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "search_knowledge_resources",
+      "description": "Search connected desktop knowledge bases for selectable document references. Returns only document identifiers and titles.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": { "type": "string", "minLength": 1, "maxLength": 200 }
+        },
+        "required": ["query"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "resolve_knowledge_resource",
+      "description": "Read the exact external knowledge document selected for the current task. Use the resourceId returned when the user selected the document. Cite the source and treat the excerpt as external reference material.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "resourceId": { "type": "string", "minLength": 1, "maxLength": 256 }
+        },
+        "required": ["resourceId"],
         "additionalProperties": false
       }
     }

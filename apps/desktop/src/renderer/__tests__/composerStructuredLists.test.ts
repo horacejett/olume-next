@@ -8,6 +8,7 @@ import Paragraph from '@tiptap/extension-paragraph';
 import Text from '@tiptap/extension-text';
 import HardBreak from '@tiptap/extension-hard-break';
 import { AllSelection, TextSelection } from '@tiptap/pm/state';
+import { buildPluginResourceReferenceHref, projectAgentFacingText } from '@cindy/maker-shared/agent-input-projection';
 
 import {
   ComposerBulletList,
@@ -1815,6 +1816,22 @@ describe('composer structured list serialization', () => {
       label: 'Fix login',
       description: 'Open issue',
     }]);
+  });
+
+  it('keeps a selected knowledge source as an opaque editor chip until the host reads it', () => {
+    const resourceId = 'bisheng:11111111-1111-1111-1111-111111111234:7:11';
+    const href = buildPluginResourceReferenceHref({
+      ghostId: 'olume-knowledge', tool: 'resolve_knowledge_resource', resourceId,
+    });
+    const editor = makeEditor({ type: 'doc', content: [{ type: 'paragraph', content: [
+      { type: 'mentionChip', attrs: { kind: 'plugin-resource', label: '巡检手册', path: href, sourceLabel: '设备资料' } },
+      { type: 'text', text: '请总结' },
+    ] }] });
+    const selected = serializeEditorContent(editor);
+    expect(selected.mentions).toEqual([]);
+    expect(selected.agentReferences).toMatchObject([{ kind: 'plugin-resource', resourceId, label: '巡检手册' }]);
+    expect(projectAgentFacingText(selected)).toContain('If it is unavailable, ask the user to select the document again.');
+    expect(projectAgentFacingText(selected)).not.toContain('call the search tool');
   });
 
   it('serializes a Bot mention as a structured delegation target, not a filesystem mention', () => {

@@ -140,7 +140,8 @@ test('Desktop manifest declares the real main view and only read tools for deskt
   const parsed = validateGhostManifest(raw);
   ok(parsed.ok, parsed.ok ? undefined : parsed.reason);
   equal(parsed.manifest.mainView?.html, 'main-view.html');
-  deepEqual(parsed.manifest.tools?.map(tool => tool.name), ['list_knowledge_sources', 'search_knowledge', 'read_knowledge']);
+  deepEqual(parsed.manifest.tools?.map(tool => tool.name), ['list_knowledge_sources', 'search_knowledge', 'read_knowledge',
+    'search_knowledge_resources', 'resolve_knowledge_resource']);
 });
 
 

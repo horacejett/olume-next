@@ -494,6 +494,7 @@ export interface AgentInputCoordinatorDeps {
   refreshAgentReferencesBeforeDispatch?: (
     item: AgentInputQueuedMessage,
   ) => Promise<void>;
+  resolveKnowledgeTurnContext?: (item: AgentInputQueuedMessage, sessionId: string, signal: AbortSignal) => Promise<string>;
   emitProjection: (projection: AgentInputProjection) => void;
   /**
    * 意识拦截钩(订阅槽①,will-user-message):派发与落库**之前**问一遍已装
@@ -2583,6 +2584,9 @@ export class AgentInputCoordinator {
     };
     try {
       const referenceContexts = await this.resolveReferenceContexts(item);
+      const knowledgeContext = await this.deps.resolveKnowledgeTurnContext?.(
+        item, sessionId, AbortSignal.any([inputBoundarySignal, steerAbort.signal]),
+      );
       await assertSteerAuthority();
       // A pause/Stop can arrive while references are being prepared. Recheck
       // before crossing the provider boundary, including direct UI/IM callers.
@@ -2615,7 +2619,7 @@ export class AgentInputCoordinator {
         taskActionInputGuard(sessionId, item),
         beforeMutation ? assertSteerAuthority : undefined,
       );
-      await this.deps.steerToAgent(sessionId, buildMakerUserMessage(item, referenceContexts), {
+      await this.deps.steerToAgent(sessionId, buildMakerUserMessage(item, referenceContexts, knowledgeContext), {
         ...(opts?.beforeMutation ? { beforeProviderStart: async () => {
           try { await opts.beforeMutation!(); }
           catch (error) { authorizationFailed = true; throw error; }
@@ -5061,11 +5065,15 @@ export class AgentInputCoordinator {
       if (!this.isActiveTurnCurrent(sessionId, active)) return;
       const referenceContexts = await this.resolveReferenceContexts(head);
       if (!this.isActiveTurnCurrent(sessionId, active)) return;
+      const knowledgeContext = await this.deps.resolveKnowledgeTurnContext?.(
+        head, sessionId, this.getInputAbortSignal(sessionId, active.generation),
+      );
+      if (!this.isActiveTurnCurrent(sessionId, active)) return;
       head.persistedContent = attachSessionReferenceMetadata(
         head.persistedContent,
         referenceContexts,
       );
-      const makerUserMessage = buildMakerUserMessage(head, referenceContexts);
+      const makerUserMessage = buildMakerUserMessage(head, referenceContexts, knowledgeContext);
       active.sendStarted = true;
       active.dispatchLifecycle = 'sending';
       // Freeze side-effect timestamps before entering vendor code. A dispatch
