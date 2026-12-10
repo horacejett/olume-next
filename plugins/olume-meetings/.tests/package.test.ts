@@ -55,8 +55,13 @@ describe('会议插件包', () => {
       expect(installedPanel).toContain('src="view.js"');
       expect(installedPanel).toContain('id="choose"');
       expect(inspected.manifest.settingsHtml).toBe('settings.html');
-      expect(inspected.manifest.network).toEqual({
-        hosts: [],
+      expect(inspected.manifest.network).toMatchObject({
+        hosts: ['openspeech.bytedance.com'],
+        secrets: [
+          { key: 'volc_api_key', inject: { hosts: ['openspeech.bytedance.com'] } },
+          { key: 'volc_app_id', inject: { hosts: ['openspeech.bytedance.com'] } },
+          { key: 'volc_access_token', inject: { hosts: ['openspeech.bytedance.com'] } },
+        ],
         connections: [
           {
             key: 'asr',

@@ -101,6 +101,47 @@ describe('桌面会议录音宿主', () => {
     }
   });
 
+  it('WAV 模式用旧版文件头封装 PCM，录音直接进入火山文件转写', async () => {
+    const f = await asrFixture();
+    const { recorder, request } = setup();
+    try {
+      const opened = await request('open');
+      if (!opened.ok || !opened.id) throw new Error('Recording did not open');
+      recorder.ready(123);
+      await recorder.prepare(123);
+      await recorder.start(123, 'wav');
+      await expect(recorder.chunk(123, new ArrayBuffer(3))).rejects.toThrow('MEETING_CAPTURE_LIMIT');
+      const samples = new Int16Array(16_000);
+      samples[0] = 123;
+      await recorder.chunk(123, samples.buffer);
+      await recorder.finish(123, 1.2, 'wav');
+      const send = f.host.send;
+      f.host.send = (message) => message.kind === 'meeting_recording'
+        ? request(message.action, message.id) : send(message);
+      const service = new MeetingService(f.host);
+      const { meeting } = await service.collectRecording(opened.id);
+      expect(meeting).toMatchObject({ ext: '.wav', duration: 1, bytes: 32_044 });
+      const archive = await f.readMedia(meeting.hash + '.wav');
+      expect(archive.toString('ascii', 0, 4)).toBe('RIFF');
+      expect(archive.readUInt32LE(40)).toBe(32_000);
+      expect(archive.readInt16LE(44)).toBe(123);
+      f.volcSecrets.set('volc_api_key', 'synthetic-volc-api-key');
+      await service.transcriptions.start(meeting.hash, {
+        provider: 'doubao', authMode: 'api-key', language: 'zh-CN', hotwords: '', diarization: true,
+        model: '', endpoint: '', format: 'verbose_json',
+      });
+      await service.transcriptions.jobs.get(meeting.hash)?.done;
+      expect(JSON.parse(String(f.volcFetch.mock.calls[0][1].body)).audio.data)
+        .toBe(archive.toString('base64'));
+      await expect(service.detail(meeting.hash)).resolves.toMatchObject({
+        transcription: { state: 'completed', transcript: { text: '合成火山转写结果' } },
+      });
+    } finally {
+      recorder.cancel();
+      await f.close();
+    }
+  });
+
   it('账号切换后系统授权迟到，不能开麦或读取旧录音', async () => {
     const permission = gate();
     const { recorder, window, request, revoke } = setup(async () => {

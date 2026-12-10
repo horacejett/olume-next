@@ -5,6 +5,10 @@ import {
   GhostNetworkSlot,
   type NetworkSlotDeps,
 } from '../../../apps/desktop/src/main/cindy-brain/networkSlot';
+import {
+  transcribeMeetingFileWithDoubao, type DoubaoSecretKey,
+} from '../../../apps/desktop/src/main/meeting-recording/doubao-file-transcription';
+import packageManifest from '../ghost.json';
 import type { InstalledGhost } from '../../../apps/desktop/src/shared/ghost';
 
 export const asrConfig = {
@@ -26,7 +30,8 @@ export async function asrFixture() {
       entry: 'main.js',
       cindy: { media: ['deposit'] },
       network: {
-        hosts: [],
+        hosts: packageManifest.network.hosts,
+        secrets: packageManifest.network.secrets,
         connections: [
           {
             key: 'asr',
@@ -106,8 +111,20 @@ export async function asrFixture() {
     },
     isSupportedMediaMime: () => false,
   });
+  const volcSecrets = new Map<DoubaoSecretKey, string>();
+  const volcFetch = vi.fn(async (_url: string, _init: RequestInit): Promise<Response> =>
+    new Response(JSON.stringify({ result: {
+      text: '合成火山转写结果',
+      utterances: [{ text: '合成火山转写结果', start_time: 125, end_time: 875, additions: { speaker: 2 } }],
+    }}), { headers: { 'x-api-status-code': '20000000' } }));
   const audio = new GhostAudioTranscription({
     getGhost: () => ghost,
+    doubao: (id, hash, options, signal, isCurrent) => transcribeMeetingFileWithDoubao({
+      readSecret: (key) => volcSecrets.get(key) ?? null,
+      readMedia: async (mediaHash) => id === 'olume-meetings' && f.owned.has(mediaHash)
+        ? { buffer: await f.readMedia(mediaHash + control.ext), mimeType: control.mime } : null,
+      fetch: volcFetch,
+    }, hash, options, signal, isCurrent),
     getOwnerScopeKey: () => control.owner,
     isOwnerBoundaryPending: () => control.boundary,
     fetch: (id, request, signal, connectionKey) =>
@@ -115,7 +132,7 @@ export async function asrFixture() {
   });
   const archivedSend = f.host.send;
   f.host.send = async (request) =>
-    request.kind === 'transcribe_audio' || request.kind === 'cancel_audio_transcription'
+    request.kind === 'transcribe_audio' || request.kind === 'transcribe_doubao_audio' || request.kind === 'cancel_audio_transcription'
       ? ((await audio.handle('olume-meetings', request)) as unknown as Record<string, unknown>)
       : archivedSend(request);
   return {
@@ -125,6 +142,8 @@ export async function asrFixture() {
     network,
     asr: control,
     fetchImpl,
+    volcSecrets,
+    volcFetch,
     release: () => finish?.(),
     close: async () => {
       audio.abort();

@@ -1,5 +1,6 @@
 import { it, expect } from 'vitest';
 import { createServer } from 'node:http';
+import { setTimeout as wait } from 'node:timers/promises';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, type Page } from 'playwright-core';
@@ -50,6 +51,19 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
   const server = createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
     try {
+      if (url.pathname === '/secrets' || url.pathname === '/secrets/volc_api_key') {
+        if (req.method === 'PUT' && url.pathname.endsWith('/volc_api_key')) {
+          const chunks: Buffer[] = [];
+          for await (const chunk of req) chunks.push(Buffer.from(chunk));
+          const submitted = JSON.parse(Buffer.concat(chunks).toString());
+          f.volcSecrets.set('volc_api_key', submitted.value);
+          res.writeHead(204).end();
+        } else {
+          res.setHeader('content-type', 'application/json');
+          res.end(JSON.stringify([{ key: 'volc_api_key', saved: f.volcSecrets.has('volc_api_key') }]));
+        }
+        return;
+      }
       if (url.pathname === '/kv' || url.pathname.startsWith('/connections')) {
         res.setHeader('content-type', 'application/json');
         if (req.method === 'PUT' || req.method === 'POST') {
@@ -510,10 +524,15 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     await page
       .locator('#file')
       .setInputFiles({ ...input, name: 'Cancelled.wav', buffer: Buffer.from(wav(2)) });
-    await held.entered;
+    await Promise.race([
+      held.entered,
+      wait(8_000, undefined, { ref: false }).then(async () => {
+        throw new Error(`Expected the cancellable import to reach the deposit. Notice: ${await page.locator('#notice').textContent()}`);
+      }),
+    ]);
     await page.locator('#cancel').click();
     // 等真正的取消请求送达逻辑页，再让在途寄存完成，避免用时间猜测。
-    await brain.waitForFunction(() => document.body.dataset.cancelAck === 'true');
+    await brain.waitForFunction(() => document.body.dataset.cancelAck === 'true', undefined, { timeout: 8000 });
     held.release();
     await page.waitForFunction(
       () => document.querySelector('#notice')?.textContent === 'Import cancelled.',
@@ -617,6 +636,25 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     await page.locator('#legacy-folder').setInputFiles(old);
     await page.locator('#notice').filter({ hasText: 'Already imported 2' }).waitFor();
     expect(await page.locator('.record').count()).toBe(3);
+    await page.locator('.record').filter({ hasText: '旧版录音' }).click();
+    await page.locator('.configuration summary').click();
+    await page.locator('select[name="provider"]').selectOption('doubao');
+    const providerKey = 'synthetic-volatile-volc-credential';
+    await page.locator('input[name="volc_api_key"]').fill(providerKey);
+    await page.locator('input[name="hotwords"]').fill('巡检');
+    await page.locator('input[name="diarization"]').check();
+    await page.locator('.asr-settings button[type="submit"]').click();
+    await page.locator('.settings-status').filter({ hasText: translations.en.asrConfigSaved }).waitFor();
+    expect(JSON.stringify(config)).not.toContain(providerKey);
+    expect(await page.locator('input[name="volc_api_key"]').inputValue()).toBe('');
+    const compatibleCalls = f.fetchImpl.mock.calls.length;
+    f.asr.ext = '.wav';
+    f.asr.mime = 'audio/wav';
+    await page.locator('#transcribe').click();
+    await page.getByText('合成火山转写结果', { exact: true }).waitFor();
+    expect(f.fetchImpl).toHaveBeenCalledTimes(compatibleCalls);
+    expect(f.volcFetch).toHaveBeenCalledTimes(1);
+    await page.screenshot({ path: path.join(output, 'volcengine-transcript.png'), fullPage: true });
     expect(errors).toEqual([]);
     await writeFile(
       path.join(output, 'summary.json'),
@@ -638,8 +676,9 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
             'media-recorder-webm-archive-transcribe-seek-summary',
             'legacy-folder-import-sound-and-text-only',
             'search-title-and-copy-transcript',
+            'volcengine-vault-settings-and-transcript',
           ],
-          screenshots: 26,
+          screenshots: 27,
           transcription: [
             'settings-save-no-ASR',
             'timestamp-seek',

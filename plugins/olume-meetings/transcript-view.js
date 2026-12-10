@@ -23,6 +23,8 @@ export function transcriptionError(code, t) {
   /** @type {Record<string, string>} */
   const labels = {
     AUTH_REJECTED: t.asrAuthRejected,
+    AUDIO_FORMAT: t.asrDoubaoFormat,
+    AUDIO_TOO_LARGE: t.tooLarge,
     TIMEOUT: t.asrTimeout,
     RESPONSE_INVALID: t.asrInvalidResponse,
     UNSUPPORTED: t.asrUnsupported,

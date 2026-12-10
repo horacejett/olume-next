@@ -31,6 +31,18 @@
   },
   "settingsHtml": "settings.html",
   "network": {
+    "hosts": ["openspeech.bytedance.com"],
+    "secrets": [
+      { "key": "volc_api_key", "label": "Volcengine API Key", "inject": {
+        "header": "X-Api-Key", "format": "{value}", "hosts": ["openspeech.bytedance.com"]
+      }},
+      { "key": "volc_app_id", "label": "Volcengine APP ID", "inject": {
+        "header": "X-Api-App-Key", "format": "{value}", "hosts": ["openspeech.bytedance.com"]
+      }},
+      { "key": "volc_access_token", "label": "Volcengine Access Token", "inject": {
+        "header": "X-Api-Access-Key", "format": "{value}", "hosts": ["openspeech.bytedance.com"]
+      }}
+    ],
     "connections": [
       {
         "key": "asr",

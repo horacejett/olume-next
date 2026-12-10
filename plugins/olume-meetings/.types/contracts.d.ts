@@ -51,6 +51,10 @@ export interface TranscriptionRecord {
   transcriptModel: string;
 }
 export interface TranscriptionConfig {
+  provider?: 'doubao';
+  authMode?: 'api-key' | 'legacy';
+  hotwords?: string;
+  diarization?: boolean;
   endpoint: string;
   model: string;
   format: 'json' | 'verbose_json';

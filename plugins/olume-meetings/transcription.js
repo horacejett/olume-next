@@ -79,9 +79,7 @@ export class TranscriptionController {
       if (meeting?.state !== 'ready' || !meeting.bytes) fail('invalidRequest');
       if (
         !config ||
-        !config.endpoint ||
-        !config.model ||
-        !['json', 'verbose_json'].includes(config.format)
+        (config.provider !== 'doubao' && (!config.model || !config.endpoint || !['json', 'verbose_json'].includes(config.format)))
       )
         fail('asrConfigure');
       const runId = crypto.randomUUID();
@@ -90,7 +88,7 @@ export class TranscriptionController {
         `INSERT INTO transcriptions (hash, runId, state, model)
         VALUES (?, ?, 'running', ?) ON CONFLICT(hash) DO UPDATE SET
         runId = excluded.runId, state = 'running', model = excluded.model, errorCode = ''`,
-        [hash, runId, config.model],
+        [hash, runId, config.provider === 'doubao' ? 'volc.bigasr.auc_turbo' : config.model],
       );
       const job = { runId, done: Promise.resolve() };
       this.jobs.set(hash, job);
@@ -105,16 +103,15 @@ export class TranscriptionController {
     try {
       let result;
       try {
-        result = await this.store.host.send({
-          type: 'cindy-request',
-          kind: 'transcribe_audio',
-          runId,
-          hash: mediaHash,
-          connectionKey: 'asr',
-          endpoint: config.endpoint,
-          model: config.model,
-          format: config.format,
-          language: config.language || '',
+        const common = {
+          type: 'cindy-request', runId, hash: mediaHash, language: config.language || '',
+        };
+        result = await this.store.host.send(config.provider === 'doubao' ? {
+          ...common, kind: 'transcribe_doubao_audio', authMode: config.authMode,
+          hotwords: config.hotwords, diarization: config.diarization,
+        } : {
+          ...common, kind: 'transcribe_audio', connectionKey: 'asr', endpoint: config.endpoint,
+          model: config.model, format: config.format,
         });
       } catch {
         result = { ok: false, errorCode: 'TRANSPORT_ERROR' };
@@ -126,7 +123,7 @@ export class TranscriptionController {
           const body = transcript(result.transcript);
           await this.store.sql(
             `UPDATE transcriptions SET state = 'completed', errorCode = '', transcript = ?, transcriptModel = ? WHERE hash = ? AND runId = ?`,
-            [JSON.stringify(body), config.model, hash, runId],
+            [JSON.stringify(body), typeof result.model === 'string' ? result.model : config.model, hash, runId],
           );
         } else {
           const code = typeof result.errorCode === 'string' ? result.errorCode : 'UNSUPPORTED';

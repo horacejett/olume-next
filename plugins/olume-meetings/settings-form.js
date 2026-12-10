@@ -1,11 +1,24 @@
 import { fail } from './audio.js';
 
+const VOLC_SECRET_KEYS = /** @type {const} */ (['volc_api_key', 'volc_app_id', 'volc_access_token']);
+
+/** @param {string} authMode */
+function doubaoKeys(authMode) {
+  return authMode === 'legacy' ? VOLC_SECRET_KEYS.slice(1) : VOLC_SECRET_KEYS.slice(0, 1);
+}
+
 /** @returns {Promise<import('./.types/contracts').TranscriptionConfig>} */
 export async function readTranscriptionConfig() {
   const response = await fetch('/kv');
   if (!response.ok) return fail('asrConfigError');
   const data = await response.json();
   return {
+    ...(data.provider === 'doubao' ? {
+      provider: /** @type {const} */ ('doubao'),
+      authMode: data.authMode === 'legacy' ? /** @type {const} */ ('legacy') : /** @type {const} */ ('api-key'),
+      hotwords: typeof data.hotwords === 'string' ? data.hotwords : '',
+      diarization: data.diarization === true,
+    } : {}),
     endpoint: typeof data.endpoint === 'string' ? data.endpoint : '',
     model: typeof data.model === 'string' ? data.model : '',
     format: data.format === 'json' ? 'json' : 'verbose_json',
@@ -21,17 +34,41 @@ export function mountSettings(container, texts) {
   form.className = 'asr-settings';
   // 固定结构，用户值与翻译随后仅通过 value / textContent 写入。
   form.innerHTML = `<p data-text="asrConfigHint"></p>
+    <label><span data-text="asrProvider"></span><select name="provider">
+      <option value="compatible" data-text="asrCompatible"></option>
+      <option value="doubao" data-text="asrDoubao"></option>
+    </select></label>
+    <div class="asr-compatible">
     <label><span data-text="asrEndpoint"></span><input name="endpoint" type="url" required placeholder="https://asr.example.invalid/v1" autocomplete="off"></label>
     <label><span data-text="asrModel"></span><input name="model" required maxlength="200" autocomplete="off"></label>
     <label><span data-text="asrFormat"></span><select name="format"><option value="verbose_json" data-text="asrTimed"></option><option value="json" data-text="asrTextOnly"></option></select></label>
-    <label><span data-text="asrLanguage"></span><input name="language" maxlength="32" placeholder="zh" autocomplete="off"></label>
     <label><span data-text="asrKey"></span><input name="token" type="password" autocomplete="new-password"></label>
+    </div>
+    <div class="asr-doubao" hidden>
+      <p data-text="asrDoubaoFormat"></p>
+      <label><span data-text="asrDoubaoAuth"></span><select name="authMode">
+        <option value="api-key">API Key</option>
+        <option value="legacy">APP ID + Access Token</option>
+      </select></label>
+      <label><span>API Key</span><input name="volc_api_key" type="password" autocomplete="new-password" maxlength="1024"></label>
+      <label><span>APP ID</span><input name="volc_app_id" type="password" autocomplete="new-password" maxlength="1024"></label>
+      <label><span>Access Token</span><input name="volc_access_token" type="password" autocomplete="new-password" maxlength="1024"></label>
+      <label><span data-text="asrHotwords"></span><input name="hotwords" maxlength="4000" autocomplete="off"></label>
+      <label><input name="diarization" type="checkbox"><span data-text="asrDiarization"></span></label>
+    </div>
+    <label><span data-text="asrLanguage"></span><input name="language" maxlength="32" placeholder="zh-CN" autocomplete="off"></label>
     <p class="connection-status"></p><div class="actions"><button type="submit" data-text="asrSave"></button><button type="button" class="disconnect" data-text="asrDisconnect"></button></div>
     <p class="settings-status" role="status" aria-live="polite"></p>`;
   container.append(form);
   /** @param {string} name @returns {HTMLInputElement | HTMLSelectElement} */
   const field = (name) =>
     /** @type {HTMLInputElement | HTMLSelectElement} */ (form.elements.namedItem(name));
+  const compatible = /** @type {HTMLElement} */ (form.querySelector('.asr-compatible'));
+  const volcengine = /** @type {HTMLElement} */ (form.querySelector('.asr-doubao'));
+  const diarization = /** @type {HTMLInputElement} */ (field('diarization'));
+  const provider = field('provider');
+  const authMode = field('authMode');
+  /** @type {Set<string>} */ let savedVolcCredentials = new Set();
   const status = /** @type {HTMLElement} */ (form.querySelector('.settings-status'));
   const connectionStatus = /** @type {HTMLElement} */ (form.querySelector('.connection-status'));
   const disconnect = /** @type {HTMLButtonElement} */ (form.querySelector('.disconnect'));
@@ -42,7 +79,20 @@ export function mountSettings(container, texts) {
     for (const control of form.querySelectorAll('button, input, select')) {
       /** @type {HTMLInputElement} */ (control).disabled = busy;
     }
-    disconnect.disabled = busy || connections.length === 0;
+    const isDoubao = provider.value === 'doubao';
+    const required = doubaoKeys(authMode.value);
+    compatible.hidden = isDoubao;
+    volcengine.hidden = !isDoubao;
+    for (const control of compatible.querySelectorAll('input, select')) {
+      /** @type {HTMLInputElement} */ (control).disabled = busy || isDoubao;
+    }
+    for (const key of VOLC_SECRET_KEYS) {
+      const input = field(key);
+      const available = required.includes(key);
+      input.disabled = busy || !isDoubao || !available;
+      if (input.parentElement) input.parentElement.hidden = !available;
+    }
+    disconnect.disabled = busy || (isDoubao ? savedVolcCredentials.size === 0 : connections.length === 0);
   }
   function translate() {
     const t = texts();
@@ -50,9 +100,12 @@ export function mountSettings(container, texts) {
       const key = /** @type {keyof typeof t} */ (/** @type {HTMLElement} */ (node).dataset.text);
       node.textContent = t[key];
     });
-    connectionStatus.textContent = connections.length
-      ? `${t.asrConnected} ${connections[0].host}`
-      : t.asrNotConnected;
+    if (provider.value === 'doubao') {
+      connectionStatus.textContent = doubaoKeys(authMode.value).every((key) => savedVolcCredentials.has(key))
+        ? `${t.asrConnected} openspeech.bytedance.com` : t.asrNotConnected;
+    } else {
+      connectionStatus.textContent = connections.length ? `${t.asrConnected} ${connections[0].host}` : t.asrNotConnected;
+    }
     syncControls();
   }
   async function loadConnections() {
@@ -69,6 +122,57 @@ export function mountSettings(container, texts) {
     busy = value;
     syncControls();
   }
+  async function loadVolcCredentials() {
+    const response = await fetch('/secrets');
+    if (!response.ok) return fail('asrUnsupported');
+    const entries = await response.json();
+    savedVolcCredentials = new Set(Array.isArray(entries)
+      ? entries.filter((entry) => entry.saved === true && VOLC_SECRET_KEYS.some((key) => key === entry.key)).map((entry) => entry.key) : []);
+    translate();
+  }
+  async function selectProvider() {
+    if (provider.value !== 'doubao') {
+      translate();
+      return;
+    }
+    setBusy(true);
+    try {
+      await loadVolcCredentials();
+    } catch {
+      status.textContent = texts().asrConfigError;
+    } finally {
+      setBusy(false);
+    }
+  }
+  provider.onchange = () => void selectProvider();
+  authMode.onchange = translate;
+
+  /** @param {string} language */
+  async function saveDoubao(language) {
+    const mode = authMode.value;
+    const values = doubaoKeys(mode).map((key) => {
+      const input = field(key);
+      const value = input.value.trim();
+      input.value = '';
+      return { key, value };
+    });
+    if (values.some(({ key, value }) => !value && !savedVolcCredentials.has(key))) return fail('asrConfigError');
+    for (const { key, value } of values) {
+      if (!value) continue;
+      const saved = await fetch(`/secrets/${key}`, { method: 'PUT', body: JSON.stringify({ value }) });
+      if (!saved.ok) return fail('asrConfigError');
+    }
+    const config = await readTranscriptionConfig();
+    const committed = await fetch('/kv', {
+      method: 'PUT', body: JSON.stringify({
+        ...config, provider: 'doubao', authMode: mode, language,
+        hotwords: field('hotwords').value.trim(), diarization: diarization.checked,
+      }),
+    });
+    if (!committed.ok) return fail('asrConfigError');
+    await loadVolcCredentials();
+  }
+
   form.onsubmit = async (event) => {
     event.preventDefault();
     if (busy) return;
@@ -77,6 +181,13 @@ export function mountSettings(container, texts) {
     const token = field('token').value;
     field('token').value = '';
     try {
+      const language = field('language').value.trim();
+      if (!/^[a-zA-Z-]{0,32}$/.test(language)) return fail('asrConfigError');
+      if (provider.value === 'doubao') {
+        await saveDoubao(language);
+        status.textContent = texts().asrConfigSaved;
+        return;
+      }
       const endpoint = field('endpoint').value.trim();
       const url = new URL(endpoint);
       if (
@@ -89,9 +200,8 @@ export function mountSettings(container, texts) {
       )
         return fail('asrConfigError');
       const model = field('model').value.trim();
-      const language = field('language').value.trim();
       const format = field('format').value;
-      if (!model || !/^[a-zA-Z-]{0,32}$/.test(language)) return fail('asrConfigError');
+      if (!model) return fail('asrConfigError');
       await loadConnections();
       if (token) {
         const response = await fetch('/connections/asr', {
@@ -118,6 +228,14 @@ export function mountSettings(container, texts) {
     if (busy) return;
     setBusy(true);
     try {
+      if (provider.value === 'doubao') {
+        for (const key of savedVolcCredentials) {
+          if (!(await fetch(`/secrets/${key}`, { method: 'DELETE' })).ok) return fail('asrConfigError');
+        }
+        await loadVolcCredentials();
+        status.textContent = texts().asrNotConnected;
+        return;
+      }
       for (const connection of connections) {
         const result = await fetch(`/connections/asr/${encodeURIComponent(connection.id)}`, {
           method: 'DELETE',
@@ -136,7 +254,16 @@ export function mountSettings(container, texts) {
   // 等两项初始读取都结算再允许编辑；失败也不留下能覆盖新草稿的迟到读取。
   void Promise.allSettled([readTranscriptionConfig(), loadConnections()]).then(([config, list]) => {
     if (config.status === 'fulfilled') {
-      for (const [key, value] of Object.entries(config.value)) field(key).value = value;
+      const value = config.value;
+      for (const key of /** @type {const} */ (['endpoint', 'model', 'format', 'language', 'hotwords']))
+        field(key).value = value[key] ?? '';
+      provider.value = value.provider ?? 'compatible';
+      authMode.value = value.authMode ?? 'api-key';
+      diarization.checked = value.diarization === true;
+      if (value.provider === 'doubao') {
+        void selectProvider();
+        return;
+      }
     }
     if (config.status === 'rejected' || list.status === 'rejected') {
       status.textContent = texts().asrConfigError;
