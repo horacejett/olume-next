@@ -633,6 +633,14 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     await page.waitForFunction(() => document.querySelectorAll('.record').length === 3);
     await page.locator('.record').filter({ hasText: '旧版录音' }).click();
     await page.waitForFunction(() => (document.querySelector('audio') as HTMLAudioElement).readyState >= 1);
+    const savedAudio = path.join(f.root, 'exported-meeting.wav');
+    f.control.saveTo = savedAudio;
+    await page.locator('#save-recording').click();
+    await page.locator('#notice').filter({ hasText: 'Recording saved.' }).waitFor();
+    expect(await readFile(savedAudio)).toEqual(await readFile(path.join(old, 'with-audio', 'recording.wav')));
+    expect((await f.host.library({ op: 'list' })).entries).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ path: expect.stringMatching(/^export-/) })]),
+    );
     await page.locator('#legacy-folder').setInputFiles(old);
     await page.locator('#notice').filter({ hasText: 'Already imported 2' }).waitFor();
     expect(await page.locator('.record').count()).toBe(3);
@@ -675,7 +683,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
             'delete',
             'media-recorder-webm-archive-transcribe-seek-summary',
             'legacy-folder-import-sound-and-text-only',
-            'search-title-and-copy-transcript',
+            'search-title-copy-transcript-save-original',
             'volcengine-vault-settings-and-transcript',
           ],
           screenshots: 27,

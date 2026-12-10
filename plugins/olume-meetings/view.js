@@ -139,6 +139,7 @@ function renderDetail() {
   element('record-state').textContent = meeting.state === 'ready' && !meeting.bytes
     ? t.legacyNoAudio : translate(meeting.state);
   audio.hidden = !source;
+  element('save-recording').hidden = !source;
   audio.setAttribute('aria-label', meeting.title);
   renderTranscription();
 }
@@ -184,7 +185,7 @@ function renderTranscription() {
 /** @param {boolean} value */
 function setBusy(value) {
   busy = value;
-  for (const id of ['choose', 'record', 'legacy', 'refresh', 'delete', 'more']) {
+  for (const id of ['choose', 'record', 'legacy', 'refresh', 'delete', 'more', 'save-recording']) {
     /** @type {HTMLButtonElement} */ (element(id)).disabled = value;
   }
   /** @type {HTMLButtonElement} */ (element('rename')).disabled =
@@ -311,6 +312,18 @@ element('copy-transcript').onclick = async () => {
     transcriptCopyText.value = text;
     transcriptCopyDialog.showModal();
     transcriptCopyText.select();
+  }
+};
+element('save-recording').onclick = async () => {
+  if (busy || !selected?.bytes || selected.state !== 'ready') return;
+  setBusy(true);
+  try {
+    const result = /** @type {{ cancelled: boolean }} */ (await request('save-recording', selected.hash));
+    if (!result.cancelled) notice('recordingExported');
+  } catch (error) {
+    showError(error);
+  } finally {
+    setBusy(false);
   }
 };
 file.accept = ACCEPT;

@@ -69,6 +69,9 @@ export async function fixture() {
         inProcessCtor: Database as unknown as SqliteDatabaseConstructor,
       }),
     getDiskFreeBytes: async () => 1024 ** 4,
+    showSaveDialog: async () => control.saveTo
+      ? { canceled: false, filePath: control.saveTo }
+      : { canceled: true },
     workerScriptPath: () => path.join(root, 'unused-worker.js'),
     betterSqliteModulePath: () => 'better-sqlite3',
   });
@@ -81,6 +84,7 @@ export async function fixture() {
     failDeposit: false,
     unavailable: false,
     deposits: 0,
+    saveTo: undefined as string | undefined,
   };
   const mediaRoot = path.join(root, 'fake-media');
   await mkdir(mediaRoot);

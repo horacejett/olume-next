@@ -1,4 +1,5 @@
 import { fail } from './audio.js';
+import { saveRecordingAs } from './recording-export.js';
 export const CHANNEL = 'olume-meetings-v1';
 
 /** @param {import('./service.js').MeetingService} service @param {BroadcastChannel} channel */
@@ -44,6 +45,7 @@ export function serve(service, channel) {
           typeof payload?.search === 'string' ? payload.search : '',
         );
         if (op === 'detail' && typeof payload === 'string') return service.detail(payload);
+        if (op === 'save-recording' && typeof payload === 'string') return saveRecordingAs(service, payload);
         if (op === 'delete' && typeof payload === 'string') return service.delete(payload);
         if (op === 'rename' && typeof payload?.hash === 'string' && typeof payload.title === 'string')
           return service.rename(payload.hash, payload.title);
