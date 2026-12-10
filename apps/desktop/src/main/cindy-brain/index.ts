@@ -5688,6 +5688,20 @@ export function getLegacyContinuationConnectorSources() {
   return connector ? readConnectorSourceProjection(connector.catalog) : [];
 }
 
+/** Reserve a new task's explicit-selection requirement before the import creates it. */
+export async function prepareLegacyContinuationConnectorSource(sessionId: string): Promise<void> {
+  const owner = captureGhostMutationOwner();
+  if (await getSessionRowSnapshot(sessionId)) {
+    throw new Error('无法为已存在的任务预置连接器来源。');
+  }
+  const release = beginGhostMutation(owner);
+  try {
+    markConnectorTaskSourcePending(connectorBindings, sessionId);
+  } finally {
+    release();
+  }
+}
+
 /** Called by the trusted continuation flow after creating the new account-scoped local task. */
 export async function setLegacyContinuationConnectorSource(sessionId: string, choice: string | null): Promise<void> {
   const owner = captureGhostMutationOwner();
