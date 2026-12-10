@@ -57,6 +57,17 @@ describe('旧版会议归档', () => {
     await expect(archive.read('missing')).rejects.toThrow('legacyRecordingMissing');
   });
 
+  it('逐条读取超过一万场的合法历史，即使目录还有其它文件', async () => {
+    const ids = Array.from({ length: 10_001 }, (_, index) => `history-${index}`);
+    const newest = ids.at(-1)!;
+    const archive = await openLegacyArchive([
+      indexed(...ids), file(`${newest}/meeting.json`, meeting(newest)),
+      file(`${newest}/原会议材料.pdf`, 'unused'),
+    ]);
+    expect(archive.ids.at(-1)).toBe(newest);
+    await expect(archive.read(newest)).resolves.toMatchObject({ meeting: { id: newest } });
+  });
+
   it('拒绝未索引条目、伪造身份和越界文件名', async () => {
     const archive = await openLegacyArchive([indexed('wrong', 'invalid'),
       file('wrong/meeting.json', meeting('other-id')),

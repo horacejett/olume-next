@@ -220,11 +220,19 @@ dialog .actions {
   display: list-item;
   align-content: center;
 }
-.asr-settings {
+.asr-settings,
+.asr-provider-fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
+  align-items: start;
+}
+.asr-settings {
+  max-width: 720px;
   margin-top: 16px;
+}
+.asr-provider-fields {
+  grid-column: 1 / -1;
 }
 .asr-settings p,
 .asr-settings .actions {
@@ -237,7 +245,7 @@ dialog .actions {
   gap: 8px;
   min-width: 0;
 }
-.asr-settings input,
+.asr-settings input:not([type="checkbox"]),
 .asr-settings select {
   width: 100%;
   min-width: 0;
@@ -248,6 +256,18 @@ dialog .actions {
   color: var(--text-primary);
   font: inherit;
   padding: 8px 12px;
+}
+.asr-settings .asr-checkbox {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  align-self: end;
+}
+.asr-checkbox input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
 }
 .settings-page {
   background: transparent;
@@ -275,7 +295,8 @@ dialog .actions {
   margin-top: 12px;
 }
 @media (max-width: 640px) {
-  .asr-settings {
+  .asr-settings,
+  .asr-provider-fields {
     grid-template-columns: minmax(0, 1fr);
   }
   main {

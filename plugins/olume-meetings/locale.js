@@ -1,6 +1,11 @@
 import { transcriptionTranslations } from './asr-locale.js';
 const archiveTranslations = {
   en: {
+    summarySimplifiedChinese: "Simplified Chinese",
+    summaryTraditionalChinese: "Traditional Chinese",
+    summaryEnglish: "English",
+    summaryJapanese: "Japanese",
+    summaryKorean: "Korean",
     recordMeeting: "Record meeting",
     recordingWindow: "Use the recording controls in the separate window.",
     recordingRunning: "Recording in the separate window…",
@@ -31,7 +36,7 @@ const archiveTranslations = {
     speakerName: "Speaker name",
     invalidSpeaker: "Enter a name of up to 60 characters.",
     title: 'Meetings',
-    subtitle: 'Keep meeting audio close at hand.',
+    subtitle: 'Record, transcribe, and summarize meetings.',
     refresh: 'Refresh',
     import: 'Import audio',
     legacyImport: "Import old meetings",
@@ -55,13 +60,10 @@ const archiveTranslations = {
     more: 'Load more',
     welcome: 'Your meeting audio, in one place',
     limit: "Import up to 2 GiB per file.",
-    local:
-      'Audio stays on this device. Keep your originals: uninstalling the plugin releases its audio copies.',
     importing: 'Importing audio…',
     cancel: 'Cancel',
     notTranscribed: 'Not transcribed',
     transcript: 'Transcript',
-    transcriptEmpty: 'Transcription and summaries are not available in this version.',
     delete: 'Delete',
     rename: 'Rename',
     recordTitle: 'Meeting title',
@@ -101,6 +103,11 @@ const archiveTranslations = {
     deleted: 'Recording deleted.',
   },
   'zh-CN': {
+    summarySimplifiedChinese: "简体中文",
+    summaryTraditionalChinese: "繁体中文",
+    summaryEnglish: "英语",
+    summaryJapanese: "日语",
+    summaryKorean: "韩语",
     recordMeeting: "录制会议",
     recordingWindow: "请在录音窗口中操作。",
     recordingRunning: "录音正在后台进行…",
@@ -131,7 +138,7 @@ const archiveTranslations = {
     speakerName: "发言人姓名",
     invalidSpeaker: "请输入不超过 60 字的姓名。",
     title: '会议',
-    subtitle: '把会议音频留在手边。',
+    subtitle: '录制会议、转写逐字稿和生成纪要。',
     refresh: '刷新',
     import: '导入音频',
     legacyImport: "导入旧版会议",
@@ -155,12 +162,10 @@ const archiveTranslations = {
     more: '加载更多',
     welcome: '集中保存你的会议音频',
     limit: "单个录音最多 2 GiB。",
-    local: '音频保存在本机。请保留原文件：卸载插件会释放归档音频副本。',
     importing: '正在导入音频…',
     cancel: '取消',
     notTranscribed: '未转写',
     transcript: '逐字稿',
-    transcriptEmpty: '此版本尚不提供转写与总结。',
     delete: '删除',
     rename: '重命名',
     recordTitle: '会议标题',
@@ -195,6 +200,11 @@ const archiveTranslations = {
     deleted: '录音已删除。',
   },
   'zh-TW': {
+    summarySimplifiedChinese: "簡體中文",
+    summaryTraditionalChinese: "繁體中文",
+    summaryEnglish: "英語",
+    summaryJapanese: "日語",
+    summaryKorean: "韓語",
     recordMeeting: "錄製會議",
     recordingWindow: "請在錄音視窗中操作。",
     recordingRunning: "錄音正在背景執行…",
@@ -225,7 +235,7 @@ const archiveTranslations = {
     speakerName: "發言人姓名",
     invalidSpeaker: "請輸入不超過 60 字的姓名。",
     title: '會議',
-    subtitle: '把會議音訊留在手邊。',
+    subtitle: '錄製會議、轉寫逐字稿並產生紀要。',
     refresh: '重新整理',
     import: '匯入音訊',
     legacyImport: "匯入舊版會議",
@@ -249,12 +259,10 @@ const archiveTranslations = {
     more: '載入更多',
     welcome: '集中儲存你的會議音訊',
     limit: "單個錄音最多 2 GiB。",
-    local: '音訊儲存在本機。請保留原始檔案：解除安裝外掛會釋放歸檔音訊副本。',
     importing: '正在匯入音訊…',
     cancel: '取消',
     notTranscribed: '尚未轉寫',
     transcript: '逐字稿',
-    transcriptEmpty: '此版本尚未提供轉寫與摘要。',
     delete: '刪除',
     rename: '重新命名',
     recordTitle: '會議標題',
@@ -290,6 +298,11 @@ const archiveTranslations = {
     deleted: '錄音已刪除。',
   },
   ja: {
+    summarySimplifiedChinese: "中国語（簡体字）",
+    summaryTraditionalChinese: "中国語（繁体字）",
+    summaryEnglish: "英語",
+    summaryJapanese: "日本語",
+    summaryKorean: "韓国語",
     recordMeeting: "会議を録音",
     recordingWindow: "録音ウィンドウで操作してください。",
     recordingRunning: "録音ウィンドウで収録中…",
@@ -320,7 +333,7 @@ const archiveTranslations = {
     speakerName: "話者名",
     invalidSpeaker: "60文字以内の名前を入力してください。",
     title: '会議',
-    subtitle: '会議の音声を手元に保存。',
+    subtitle: '会議を録音し、文字起こしや議事録を作成できます。',
     refresh: '更新',
     import: '音声を追加',
     legacyImport: "旧版の会議を読み込む",
@@ -344,13 +357,10 @@ const archiveTranslations = {
     more: 'さらに表示',
     welcome: '会議の音声をまとめて保存',
     limit: "1 ファイルは最大 2 GiB です。",
-    local:
-      '音声はこの端末に保存されます。プラグインを削除すると音声のコピーも解放されるため、元ファイルを保管してください。',
     importing: '音声を保存中…',
     cancel: 'キャンセル',
     notTranscribed: '未文字起こし',
     transcript: '文字起こし',
-    transcriptEmpty: 'このバージョンでは文字起こしと要約は利用できません。',
     delete: '削除',
     rename: '名前を変更',
     recordTitle: '会議のタイトル',
@@ -388,6 +398,11 @@ const archiveTranslations = {
     deleted: '録音を削除しました。',
   },
   ko: {
+    summarySimplifiedChinese: "중국어 간체",
+    summaryTraditionalChinese: "중국어 번체",
+    summaryEnglish: "영어",
+    summaryJapanese: "일본어",
+    summaryKorean: "한국어",
     recordMeeting: "회의 녹음",
     recordingWindow: "녹음 창에서 조작하세요.",
     recordingRunning: "녹음 창에서 녹음 중…",
@@ -418,7 +433,7 @@ const archiveTranslations = {
     speakerName: "발화자 이름",
     invalidSpeaker: "60자 이내의 이름을 입력하세요.",
     title: '회의',
-    subtitle: '회의 오디오를 가까이 보관하세요.',
+    subtitle: '회의를 녹음하고 전사문과 회의록을 작성합니다.',
     refresh: '새로 고침',
     import: '오디오 가져오기',
     legacyImport: "이전 버전 회의 가져오기",
@@ -442,13 +457,10 @@ const archiveTranslations = {
     more: '더 보기',
     welcome: '회의 오디오를 한곳에 보관',
     limit: "녹음 파일 하나당 최대 2 GiB입니다.",
-    local:
-      '오디오는 이 기기에 저장됩니다. 플러그인을 제거하면 오디오 사본이 해제되므로 원본을 보관하세요.',
     importing: '오디오를 가져오는 중…',
     cancel: '취소',
     notTranscribed: '전사 안 됨',
     transcript: '전사문',
-    transcriptEmpty: '이 버전은 전사와 요약을 지원하지 않습니다.',
     delete: '삭제',
     rename: '이름 바꾸기',
     recordTitle: '회의 제목',
@@ -496,9 +508,14 @@ export const translations = {
   ko: { ...archiveTranslations['ko'], ...transcriptionTranslations['ko'] },
 };
 
-/** 宿主未支持的语言固定回退英文；zh-TW 资源待宿主合同支持后自动生效。
- * @param {string} locale
- */
-export function words(locale) {
-  return translations[/** @type {keyof typeof translations} */ (locale)] || translations.en;
+/** @param {unknown} preferred @param {string} browserLanguage @returns {keyof typeof translations} */
+export function meetingLocale(preferred, browserLanguage) {
+  if (typeof preferred === 'string' && Object.hasOwn(translations, preferred)) {
+    return /** @type {keyof typeof translations} */ (preferred);
+  }
+  const [language, variant] = browserLanguage.toLowerCase().split('-');
+  if (language === 'zh') {
+    return ['tw', 'hk', 'mo', 'hant'].includes(variant) ? 'zh-TW' : 'zh-CN';
+  }
+  return language === 'ja' || language === 'ko' ? language : 'en';
 }

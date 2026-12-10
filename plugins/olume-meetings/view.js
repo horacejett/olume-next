@@ -1,7 +1,7 @@
 import { openLegacyArchive } from './legacy-archive.js';
 import { ACCEPT, MAX_BYTES, readAudio, readAudioDuration } from './audio.js';
 import { CHANNEL, client } from './bridge.js';
-import { words } from './locale.js';
+import { meetingLocale, translations } from './locale.js';
 import { mountSettings, readTranscriptionConfig } from './settings-form.js';
 import { formatTranscriptForClipboard, renderTranscript, transcriptionLabel, transcriptionError } from './transcript-view.js';
 import { renderSummary } from './summary-view.js';
@@ -26,8 +26,8 @@ function element(id) {
 transcriptCopyDialog.onclose = () => { transcriptCopyText.value = ''; };
 const channel = new BroadcastChannel(CHANNEL);
 const request = client(channel);
-let locale = 'en';
-let t = words(locale);
+let locale = meetingLocale(undefined, navigator.language);
+let t = translations[locale];
 /** @type {Meeting[]} */ let meetings = [];
 /** @type {Meeting | undefined} */ let selected;
 /** @type {{ id: string; controller: AbortController; dispatched: boolean } | undefined} */ let job;
@@ -241,9 +241,8 @@ async function loadLocale() {
   const response = await fetch('/app-context');
   if (!response.ok) throw new Error('hostUnavailable');
   const data = await response.json();
-  const next = data.context?.locale;
-  locale = ['en', 'zh-CN', 'zh-TW', 'ja', 'ko'].includes(next) ? next : 'en';
-  t = words(locale);
+  locale = meetingLocale(data.context?.locale, navigator.language);
+  t = translations[locale];
   renderLocale();
 }
 

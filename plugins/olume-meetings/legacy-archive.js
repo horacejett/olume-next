@@ -1,5 +1,4 @@
 const MAX_JSON_BYTES = 8 * 1024 * 1024;
-const MAX_MEETINGS = 10_000;
 const MEETING_ID = /^[a-zA-Z0-9_-]{1,128}$/;
 const RECORDING_NAME = /^recording\.[a-z0-9]{2,8}$/;
 const TEMPLATES = /** @type {const} */ (['standard', 'decision', 'project-sync', 'interview']);
@@ -122,16 +121,19 @@ export async function openLegacyArchive(files) {
     }
     root ??= parts[0];
     if (parts.length < 2 || parts[0] !== root) throw new Error('legacyArchiveInvalid');
+    const [, id, name] = parts;
+    const isIndex = parts.length === 2 && id === 'index.json';
+    const isMeetingFile = parts.length === 3 && MEETING_ID.test(id)
+      && (name === 'meeting.json' || RECORDING_NAME.test(name));
+    if (!isIndex && !isMeetingFile) continue;
     const path = parts.slice(1).join('/');
     if (byPath.has(path)) throw new Error('legacyArchiveInvalid');
     byPath.set(path, file);
-    if (byPath.size > MAX_MEETINGS * 3 + 1) throw new Error('legacyArchiveInvalid');
   }
 
   const index = record(await readJson(byPath.get('index.json')));
   if (index.version !== 1) throw new Error('legacyArchiveInvalid');
   const items = sequence(index.meetings);
-  if (items.length > MAX_MEETINGS) throw new Error('legacyArchiveInvalid');
   const ids = items.map((entry) => string(record(entry).id));
   const indexIds = new Set(ids);
   if (indexIds.size !== ids.length || ids.some((id) => !MEETING_ID.test(id))) {

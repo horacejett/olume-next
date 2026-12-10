@@ -65,12 +65,15 @@ describe('会议插件包', () => {
         connections: [
           {
             key: 'asr',
-            label: 'File transcription service',
+            label: '文件转写服务',
             inject: { header: 'Authorization', format: 'Bearer {value}' },
             maxConnections: 1,
           },
         ],
       });
+      expect(inspected.manifest.network?.secrets?.map(({ label }) => label)).toEqual([
+        '火山引擎 API 密钥', '火山引擎应用 ID', '火山引擎访问令牌',
+      ]);
       const zip = await JSZip.loadAsync(await fs.readFile(packed.cindyPath));
       const files = Object.keys(zip.files);
       expect(files).toContain('main.js');

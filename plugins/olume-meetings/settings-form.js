@@ -22,27 +22,27 @@ export function mountSettings(container, texts) {
       <option value="compatible" data-text="asrCompatible"></option>
       <option value="doubao" data-text="asrDoubao"></option>
     </select></label>
-    <div class="asr-compatible">
+    <label><span data-text="asrLanguage"></span><input name="language" maxlength="32" placeholder="zh-CN" autocomplete="off"></label>
+    <div class="asr-provider-fields asr-compatible">
     <label><span data-text="asrEndpoint"></span><input name="endpoint" type="url" required placeholder="https://asr.example.invalid/v1" autocomplete="off"></label>
     <label><span data-text="asrModel"></span><input name="model" required maxlength="200" autocomplete="off"></label>
     <label><span data-text="asrFormat"></span><select name="format"><option value="verbose_json" data-text="asrTimed"></option><option value="json" data-text="asrTextOnly"></option></select></label>
     <label><span data-text="asrKey"></span><input name="token" type="password" autocomplete="new-password"></label>
     </div>
-    <div class="asr-doubao" hidden>
+    <div class="asr-provider-fields asr-doubao" hidden>
       <p data-text="asrDoubaoFormat"></p>
       <label><span data-text="asrDoubaoAuth"></span><select name="authMode">
-        <option value="api-key">API Key</option>
-        <option value="legacy">APP ID + Access Token</option>
+        <option value="api-key" data-text="asrApiKey"></option>
+        <option value="legacy" data-text="asrLegacyAuth"></option>
       </select></label>
-      <label><span>API Key</span><input name="volc_api_key" type="password" autocomplete="new-password" maxlength="1024"></label>
-      <label><span>APP ID</span><input name="volc_app_id" type="password" autocomplete="new-password" maxlength="1024"></label>
-      <label><span>Access Token</span><input name="volc_access_token" type="password" autocomplete="new-password" maxlength="1024"></label>
+      <label><span data-text="asrApiKey"></span><input name="volc_api_key" type="password" autocomplete="new-password" maxlength="1024"></label>
+      <label><span data-text="asrAppId"></span><input name="volc_app_id" type="password" autocomplete="new-password" maxlength="1024"></label>
+      <label><span data-text="asrAccessToken"></span><input name="volc_access_token" type="password" autocomplete="new-password" maxlength="1024"></label>
       <label><span data-text="asrHotwords"></span><input name="hotwords" maxlength="4000" autocomplete="off"></label>
-      <label><input name="diarization" type="checkbox"><span data-text="asrDiarization"></span></label>
+      <label class="asr-checkbox"><input name="diarization" type="checkbox"><span data-text="asrDiarization"></span></label>
     </div>
-    <label><span data-text="asrLanguage"></span><input name="language" maxlength="32" placeholder="zh-CN" autocomplete="off"></label>
-    <label><input type="checkbox" name="auto-transcribe"><span data-text="autoTranscribeAfterRecording"></span></label>
-    <label><input type="checkbox" name="auto-notes"><span data-text="autoNotesAfterRecording"></span></label>
+    <label class="asr-checkbox"><input type="checkbox" name="auto-transcribe"><span data-text="autoTranscribeAfterRecording"></span></label>
+    <label class="asr-checkbox"><input type="checkbox" name="auto-notes"><span data-text="autoNotesAfterRecording"></span></label>
     <p class="connection-status"></p><div class="actions"><button type="submit" data-text="asrSave"></button><button type="button" class="disconnect" data-text="asrDisconnect"></button></div>
     <p class="settings-status" role="status" aria-live="polite"></p>`;
   container.append(form);
@@ -58,6 +58,12 @@ export function mountSettings(container, texts) {
   const authMode = field('authMode');
   /** @type {Set<string>} */ let savedVolcCredentials = new Set();
   const status = /** @type {HTMLElement} */ (form.querySelector('.settings-status'));
+  /** @type {keyof ReturnType<typeof texts> | undefined} */ let statusKey;
+  /** @param {keyof ReturnType<typeof texts>} key */
+  function showStatus(key) {
+    statusKey = key;
+    status.textContent = texts()[key];
+  }
   const connectionStatus = /** @type {HTMLElement} */ (form.querySelector('.connection-status'));
   const disconnect = /** @type {HTMLButtonElement} */ (form.querySelector('.disconnect'));
   /** @type {Array<{id: string, host: string}>} */ let connections = [];
@@ -84,6 +90,7 @@ export function mountSettings(container, texts) {
   }
   function translate() {
     const t = texts();
+    if (statusKey) status.textContent = t[statusKey];
     form.querySelectorAll('[data-text]').forEach((node) => {
       const key = /** @type {keyof typeof t} */ (/** @type {HTMLElement} */ (node).dataset.text);
       node.textContent = t[key];
@@ -127,7 +134,7 @@ export function mountSettings(container, texts) {
     try {
       await loadVolcCredentials();
     } catch {
-      status.textContent = texts().asrConfigError;
+      showStatus('asrConfigError');
     } finally {
       setBusy(false);
     }
@@ -174,7 +181,7 @@ export function mountSettings(container, texts) {
     event.preventDefault();
     if (busy) return;
     setBusy(true);
-    status.textContent = texts().asrSaving;
+    showStatus('asrSaving');
     const token = field('token').value;
     field('token').value = '';
     try {
@@ -182,7 +189,7 @@ export function mountSettings(container, texts) {
       if (!/^[a-zA-Z-]{0,32}$/.test(language)) return fail('asrConfigError');
       if (provider.value === 'doubao') {
         await saveDoubao(language);
-        status.textContent = texts().asrConfigSaved;
+        showStatus('asrConfigSaved');
         return;
       }
       const endpoint = field('endpoint').value.trim();
@@ -210,9 +217,9 @@ export function mountSettings(container, texts) {
         return fail('asrConfigError');
       await saveConfig({ provider: 'compatible', endpoint, model, language, format });
       await loadConnections();
-      status.textContent = texts().asrConfigSaved;
+      showStatus('asrConfigSaved');
     } catch {
-      status.textContent = texts().asrConfigError;
+      showStatus('asrConfigError');
     } finally {
       setBusy(false);
     }
@@ -226,7 +233,7 @@ export function mountSettings(container, texts) {
           if (!(await fetch(`/secrets/${key}`, { method: 'DELETE' })).ok) return fail('asrConfigError');
         }
         await loadVolcCredentials();
-        status.textContent = texts().asrNotConnected;
+        showStatus('asrNotConnected');
         return;
       }
       for (const connection of connections) {
@@ -236,9 +243,9 @@ export function mountSettings(container, texts) {
         if (!result.ok) return fail('asrConfigError');
       }
       await loadConnections();
-      status.textContent = texts().asrNotConnected;
+      showStatus('asrNotConnected');
     } catch {
-      status.textContent = texts().asrConfigError;
+      showStatus('asrConfigError');
     } finally {
       setBusy(false);
     }
@@ -262,7 +269,7 @@ export function mountSettings(container, texts) {
       }
     }
     if (config.status === 'rejected' || list.status === 'rejected') {
-      status.textContent = texts().asrConfigError;
+      showStatus('asrConfigError');
     }
     setBusy(false);
   });

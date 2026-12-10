@@ -1,17 +1,25 @@
-import { words } from './locale.js';
+import { meetingLocale, translations } from './locale.js';
 import { mountSettings } from './settings-form.js';
-let t = words('en');
+
+let locale = meetingLocale(undefined, navigator.language);
 const settings = mountSettings(
   /** @type {HTMLElement} */ (document.getElementById('settings')),
-  () => t,
+  () => translations[locale],
 );
+
+function renderLocale() {
+  document.documentElement.lang = locale;
+  document.title = translations[locale].asrSettings;
+  settings.translate();
+}
+
+renderLocale();
 void fetch('/app-context')
-  .then((response) => response.json())
+  .then((response) => response.ok ? response.json() : null)
   .then((data) => {
-    t = words(data.context?.locale || 'en');
-    document.documentElement.lang = data.context?.locale || 'en';
-    settings.translate();
+    locale = meetingLocale(data?.context?.locale, navigator.language);
+    renderLocale();
   })
   .catch(() => {
-    /* 设置表单自身显示宿主不可用状态。 */
+    /* 浏览器语言已用于首屏。 */
   });

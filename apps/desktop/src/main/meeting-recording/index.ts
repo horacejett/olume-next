@@ -3,6 +3,7 @@ import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { createResourceUsageWindow } from '../resource-usage-window/window.js';
 import { markResourceUsageWebContentsId } from '../resource-usage-window/registry.js';
 import { MEETING_CAPTURE_IPC } from '../../shared/meetingRecording.js';
+import { getResolvedMainLocale } from '../i18n.js';
 import { ownerScopedUserDataPath } from '../appSessionState.js';
 import { readGhostSecret } from '../secrets/providerSecretStore.js';
 import { VolcengineSaucAsrProvider } from '../voice-input/VolcengineSaucAsrProvider.js';
@@ -28,7 +29,7 @@ function installRecorder(): MeetingRecordingController {
     const window = createResourceUsageWindow(undefined, {
       title: 'OLUME', width: 520, height: 530, minWidth: 435, minHeight: 365,
       query: 'meetingRecording', hash: '/meeting-recording', preload: 'meetingRecordingPreload.js',
-      register: markResourceUsageWebContentsId,
+      register: markResourceUsageWebContentsId, locale: getResolvedMainLocale(),
     });
     window.webContents.setBackgroundThrottling(false);
     window.webContents.once('render-process-gone', () => {

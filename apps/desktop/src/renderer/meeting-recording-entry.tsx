@@ -12,25 +12,31 @@ declare global {
   }
 }
 
-const text = navigator.language.startsWith('zh') ? {
+const chineseText = {
   title: '会议录音', explanation: '点击开始后使用麦克风录音。结束后在会议插件中查看。',
   waiting: '等待开始', recording: '正在录音', paused: '录音已暂停', finishing: '正在保存',
   start: '开始录音', pause: '暂停', resume: '继续', finish: '结束并保存', discard: '放弃录音',
   error: '录音未保存。请检查麦克风权限后重新开始。',
   format: '录音格式', compressed: '压缩音频', wav: 'WAV（兼容火山引擎）',
   live: '实时逐字稿', liveHint: '录音时会将音频发送到火山引擎，使用会议插件中保存的凭据。',
-  liveOptions: '实时转写设置', resource: '火山引擎资源', language: '识别语言',
+  microphone: '麦克风', defaultMicrophone: '默认麦克风', authentication: '验证方式',
+  apiKey: 'API 密钥', legacyAuth: '应用 ID 和访问令牌',
+  resource: '实时转写资源', language: '识别语言',
   hotwords: '热词', speakers: '区分说话人', connecting: '正在连接实时转写服务…',
   liveActive: '正在实时转写', livePaused: '实时转写已暂停', liveIncomplete: '实时转写已中断，已确认的分句会随录音保存。',
   liveComplete: '实时转写已完成',
-} : {
+};
+
+const englishText = {
   title: 'Meeting recording', explanation: 'Start to record from your microphone. Open the meeting plugin to view the recording.',
   waiting: 'Ready', recording: 'Recording', paused: 'Paused', finishing: 'Saving',
   start: 'Start recording', pause: 'Pause', resume: 'Resume', finish: 'Stop and save', discard: 'Discard recording',
   error: 'The recording could not be saved. Check microphone access and try again.',
   format: 'Recording format', compressed: 'Compressed audio', wav: 'WAV (Volcengine-compatible)',
   live: 'Live transcript', liveHint: 'Audio is sent to Volcengine while recording, using the credentials saved in the Meetings plugin.',
-  liveOptions: 'Live transcription settings', resource: 'Volcengine resource', language: 'Recognition language',
+  microphone: 'Microphone', defaultMicrophone: 'Default microphone', authentication: 'Authentication',
+  apiKey: 'API key', legacyAuth: 'App ID and access token',
+  resource: 'Live transcription resource', language: 'Recognition language',
   hotwords: 'Hotwords', speakers: 'Identify speakers', connecting: 'Connecting to live transcription…',
   liveActive: 'Transcribing live', livePaused: 'Live transcription paused', liveIncomplete: 'Live transcription was interrupted. Confirmed lines will be saved with the recording.',
   liveComplete: 'Live transcription complete',
@@ -38,7 +44,8 @@ const text = navigator.language.startsWith('zh') ? {
 
 type CaptureState = 'waiting' | 'recording' | 'paused' | 'finishing' | 'error';
 
-function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
+function MeetingRecording({ api, language }: { api: MeetingCaptureApi; language: string }) {
+  const text = language.startsWith('zh') ? chineseText : englishText;
   const [state, setState] = useState<CaptureState>('waiting');
   const [elapsed, setElapsed] = useState(0);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
@@ -57,7 +64,7 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
   const queue = useRef(Promise.resolve());
   const pending = useRef(0);
   const total = useRef(0);
-  const capacity = useRef(50 * 1024 * 1024);
+  const capacity = useRef(0);
   const recordingFailed = useRef(false);
   const elapsedBefore = useRef(0);
   const startedAt = useRef(0);
@@ -252,11 +259,11 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
       <p>{text.explanation}</p>
       <p role="status">{text[state]} {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</p>
       {state === 'waiting' && devices.length > 1 && (
-        <select aria-label={navigator.language.startsWith('zh') ? '麦克风' : 'Microphone'} value={device}
+        <select aria-label={text.microphone} value={device}
           onChange={(event) => setDevice(event.target.value)}>
-          <option value="">{navigator.language.startsWith('zh') ? '默认麦克风' : 'Default microphone'}</option>
+          <option value="">{text.defaultMicrophone}</option>
           {devices.filter((entry) => entry.deviceId !== 'default' && entry.deviceId).map((entry) => (
-            <option key={entry.deviceId} value={entry.deviceId}>{entry.label || 'Microphone'}</option>
+            <option key={entry.deviceId} value={entry.deviceId}>{entry.label || text.microphone}</option>
           ))}
         </select>
       )}
@@ -278,10 +285,10 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
           {isLive && (
             <div style={{ marginBottom: 12 }}>
               <p>{text.liveHint}</p>
-              <select aria-label={text.liveOptions} value={liveOptions.authMode}
+              <select aria-label={text.authentication} value={liveOptions.authMode}
                 onChange={(event) => setLiveOptions({ ...liveOptions, authMode: event.target.value === 'legacy' ? 'legacy' : 'api-key' })}>
-                <option value="api-key">API Key</option>
-                <option value="legacy">APP ID + Access Token</option>
+                <option value="api-key">{text.apiKey}</option>
+                <option value="legacy">{text.legacyAuth}</option>
               </select>
               <select aria-label={text.resource} value={liveOptions.resource}
                 onChange={(event) => {
@@ -343,4 +350,10 @@ function MeetingRecording({ api }: { api: MeetingCaptureApi }) {
 
 const container = document.getElementById('root');
 const api = window.olumeMeetingRecording;
-if (container && api) createRoot(container).render(<MeetingRecording api={api} />);
+if (container && api) {
+  const language = new URLSearchParams(window.location.search).get('locale') ?? navigator.language;
+  const showChinese = language.startsWith('zh');
+  document.documentElement.lang = showChinese ? 'zh-CN' : 'en';
+  document.title = showChinese ? chineseText.title : englishText.title;
+  createRoot(container).render(<MeetingRecording api={api} language={language} />);
+}

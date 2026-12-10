@@ -338,6 +338,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     await page.locator('#refresh').click();
     await waitIdle();
     expect(await page.locator('.disconnect').isDisabled()).toBe(true);
+    expect(await page.locator('.settings-status').textContent()).toBe(translations['zh-CN'].asrSaving);
     await page.evaluate(async () => {
       const button = document.querySelector('.disconnect') as HTMLButtonElement;
       const form = document.querySelector('form.asr-settings') as HTMLFormElement;
@@ -381,6 +382,35 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
       translations.en.asrConfigSaved,
     );
     await page.screenshot({ path: path.join(output, 'settings.png'), fullPage: true });
+    // 国内系统在插件宿主暂未返回语言时保持中文。独立设置也使用同一份文案。
+    const chinese = await browser.newContext({ locale: 'zh-CN' });
+    try {
+      const settingsPage = await chinese.newPage();
+      settingsPage.setDefaultTimeout(6000);
+      track(settingsPage);
+      await settingsPage.route('**/app-context', (route) => route.fulfill({ status: 503 }));
+      await settingsPage.goto(origin + '/settings.html');
+      expect(await settingsPage.locator('[data-text=asrProvider]').textContent()).toBe('转写服务');
+      await settingsPage.locator('select[name=provider]').selectOption('doubao');
+      await settingsPage.locator('select[name=authMode]').selectOption('legacy');
+      expect(await settingsPage.title()).toBe('转写设置');
+      expect(await settingsPage.getByLabel('应用 ID', { exact: true }).isVisible()).toBe(true);
+      expect(await settingsPage.getByLabel('访问令牌', { exact: true }).isVisible()).toBe(true);
+      const providerControl = settingsPage.locator('select[name=provider]');
+      const credentialsControl = settingsPage.getByLabel('应用 ID', { exact: true });
+      expect((await providerControl.boundingBox())?.height).toBe((await credentialsControl.boundingBox())?.height);
+      const autoTranscribeBox = await settingsPage.getByRole('checkbox', { name: '录音结束后自动转写' }).boundingBox();
+      expect(autoTranscribeBox?.height).toBeLessThan(32);
+
+      await settingsPage.screenshot({ path: path.join(output, 'settings-zh-CN.png'), fullPage: true });
+      await settingsPage.unroute('**/app-context');
+      await settingsPage.reload();
+      await settingsPage.getByText('Provider', { exact: true }).waitFor();
+      expect(await settingsPage.title()).toBe('Transcription settings');
+    } finally {
+      await chinese.close();
+    }
+
     await page.locator('.configuration summary').click();
     await page.locator('#transcribe').click();
     await page.locator('.transcript-segment button').first().waitFor();
