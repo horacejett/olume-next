@@ -88,7 +88,6 @@ const archiveTranslations = {
     invalidAudio: 'This file is empty, damaged or cannot be played. Choose another audio file.',
     tooLarge: "Import up to 2 GiB per file.",
     largeAudioBusy: "An audio import is already in progress.",
-    asrLargeLocal: "Files over 50 MiB are saved locally. To transcribe, import a clip of up to 50 MiB.",
     storageError:
       'Storage is unavailable or could not be written. Restore access and Refresh. To recover an interrupted import, select the same file again.',
     depositError:
@@ -188,7 +187,6 @@ const archiveTranslations = {
     invalidAudio: '文件为空、已损坏或无法播放，请选择其他音频。',
     tooLarge: "单个录音最多 2 GiB。",
     largeAudioBusy: "有一项录音正在导入。",
-    asrLargeLocal: "超过 50 MiB 的录音可在本地回听。需要转写时，请导入不超过 50 MiB 的片段。",
     storageError: '存储不可用或写入失败。恢复访问后刷新；导入中断时可重新选择同一文件恢复。',
     depositError: '音频归档失败。检查插件媒体权限与存储空间后，重新选择同一文件重试。',
     importInterrupted: '导入中断。请刷新，再选择同一文件恢复。',
@@ -285,7 +283,6 @@ const archiveTranslations = {
     invalidAudio: '檔案為空、已損壞或無法播放，請選擇其他音訊。',
     tooLarge: "單個錄音最多 2 GiB。",
     largeAudioBusy: "有一項錄音正在匯入。",
-    asrLargeLocal: "超過 50 MiB 的錄音可在本機回聽。需要轉寫時，請匯入不超過 50 MiB 的片段。",
     storageError:
       '儲存空間無法存取或寫入失敗。恢復存取後重新整理；匯入中斷時可重新選擇同一檔案復原。',
     depositError: '音訊歸檔失敗。檢查外掛媒體權限與儲存空間後，重新選擇同一檔案重試。',
@@ -383,7 +380,6 @@ const archiveTranslations = {
     invalidAudio: '空のファイル、破損、または再生できない音声です。別のファイルを選んでください。',
     tooLarge: "1 ファイルは最大 2 GiB です。",
     largeAudioBusy: "音声を読み込み中です。",
-    asrLargeLocal: "50 MiB を超える録音はローカルで再生できます。文字起こしには 50 MiB 以下の音声を追加してください。",
     storageError:
       'ストレージにアクセスできないか、書き込みに失敗しました。アクセスを復旧して更新してください。中断した音声は同じファイルで再試行できます。',
     depositError:
@@ -484,7 +480,6 @@ const archiveTranslations = {
     invalidAudio: '파일이 비어 있거나 손상되었거나 재생할 수 없습니다. 다른 파일을 선택하세요.',
     tooLarge: "녹음 파일 하나당 최대 2 GiB입니다.",
     largeAudioBusy: "녹음을 가져오는 중입니다.",
-    asrLargeLocal: "50 MiB를 넘는 녹음은 로컬에서 재생할 수 있습니다. 전사하려면 50 MiB 이하의 오디오를 가져오세요.",
     storageError:
       '저장소에 접근할 수 없거나 쓰기에 실패했습니다. 접근을 복구하고 새로 고침하세요. 중단된 가져오기는 같은 파일로 복구할 수 있습니다.',
     depositError:

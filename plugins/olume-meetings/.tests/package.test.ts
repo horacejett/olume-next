@@ -16,7 +16,7 @@ describe('会议插件包', () => {
     const packed = await packGhostDir(source, { sessionWorkdir: root });
     expect(packed.ok, packed.ok ? '' : JSON.stringify(packed)).toBe(true);
     if (!packed.ok) return;
-    expect(path.basename(packed.cindyPath)).toBe('olume-meetings-0.2.0-candidate.1.olume');
+    expect(path.basename(packed.cindyPath)).toBe('olume-meetings-0.2.0-candidate.2.olume');
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'olume-meeting-pack-'));
     try {
       const manager = new GhostManager({ getRootDir: () => tmp, getLocale: () => 'zh-CN' });
@@ -24,7 +24,7 @@ describe('会议插件包', () => {
       expect(inspected.manifest).toMatchObject({
         id: 'olume-meetings',
         name: '会议',
-        version: '0.2.0-candidate.1',
+        version: '0.2.0-candidate.2',
         minCindyVersion: '0.0.55',
         library: true,
         cindy: { media: ['deposit', 'record-meeting'], text: ['oneshot'] },

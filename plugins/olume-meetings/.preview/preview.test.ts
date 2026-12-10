@@ -742,7 +742,11 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
       return audio.src.includes('/library/') && audio.readyState >= 1;
     });
     expect(libraryReads).toBeGreaterThan(0);
-    expect(await page.locator('#transcribe').isDisabled()).toBe(true);
+    expect(await page.locator('#transcribe').isEnabled()).toBe(true);
+    await page.locator('#transcribe').click();
+    await page.getByText('合成火山转写结果', { exact: true }).waitFor();
+    expect(await page.locator('#transcription-state').textContent()).toBe(translations.en.asrCompleted);
+    expect(f.volcFetch).toHaveBeenCalledTimes(2);
     await page.locator('audio').evaluate((audio: HTMLAudioElement) => { audio.currentTime = 1000; });
     await page.waitForFunction(() => {
       const audio = document.querySelector('audio') as HTMLAudioElement;
