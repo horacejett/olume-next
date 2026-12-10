@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { createPlatformService } from '../src/platform.js';
+import { connectorActionId } from '../src/action-id.js';
 
 const directory = process.platform === 'win32' ? 'C:\\connector-test' : '/synthetic/connector-test';
 const authority = { dataDir: directory, key: 'a'.repeat(64) };
@@ -17,6 +18,19 @@ function fixture(version = '22.23.4') {
       { service: 'abstract', displayName: 'Abstract', categories: ['Developer Tools'], authTypes: ['api_key'], actions: [{}] },
       { service: 'github', displayName: 'GitHub', categories: ['Developer Tools'], authTypes: ['oauth2'], actions: [{ id: 'github.list_repos' }] },
     ]);
+    if (path === '/api/actions/search') {
+      expect(new URL(input.url).searchParams.get('q')).toBe('list repositories');
+      expect(new URL(input.url).searchParams.get('limit')).toBe('24');
+      return Response.json([{ id: 'github.list_repos', service: 'github', name: 'List repositories',
+        operationType: 'read', inputSchema: { type: 'object' }, metadata: 'omit from search' }]);
+    }
+    if (path === '/api/actions/github.list_repos') return Response.json({
+      id: 'github.list_repos', service: 'github',
+      inputSchema: { type: 'object', required: ['owner'], properties: {
+        owner: { type: 'string', description: 'Repository owner' }, max: { type: 'integer' },
+      } },
+      outputSchema: { type: 'array' },
+    });
     if (path === '/api/providers/github') return Response.json({
       service: 'github', actions: [{ id: 'github.list_repos', operationType: 'read' }],
     });
@@ -124,4 +138,37 @@ it('手动调用要求已连接的明确账号，匿名公开操作独立选源'
     expect(history.searchParams.get('service')).toBe('abstract');
     expect(history.searchParams.get('limit')).toBe('30');
   } finally { await service.close(); }
+});
+
+it('使用官方只读操作搜索和 Schema，从工具及本地参数说明省去不相关字段', async () => {
+  const { service, request } = fixture();
+  try {
+    await expect(service.handle('connector-platform/schema', { query: ' list repositories ' }, authority))
+      .resolves.toEqual({ entries: [{
+        id: 'github.list_repos', service: 'github', name: 'List repositories', operationType: 'read',
+      }] });
+    await expect(service.handle('connector-platform/schema', { query: 'q'.repeat(201) }, authority))
+      .rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    await expect(service.handle('connector-platform/schema', { query: 'q', provider: 'github' }, authority))
+      .rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    await expect(service.handle('connector-platform/schema', { action: 'github.list_repos', preview: true }, authority))
+      .resolves.toMatchObject({
+        exampleInput: { owner: '' },
+        parameters: [
+          { name: 'owner', type: 'string', description: 'Repository owner', required: true },
+          { name: 'max', type: 'integer', description: '', required: false },
+        ],
+        outputSchema: { type: 'array' },
+      });
+    expect(request.mock.calls.every(([call]) => call.method === 'GET')).toBe(true);
+    expect(request.mock.calls).toHaveLength(2);
+  } finally { await service.close(); }
+});
+
+it('按上游目录接受命名空间和大小写，不放宽路径语法', () => {
+  expect(connectorActionId.test('googledrive.changes.getStartPageToken')).toBe(true);
+  expect(connectorActionId.test('dokploy.admin-setupMonitoring')).toBe(true);
+  expect(connectorActionId.test('github...repos')).toBe(false);
+  expect(connectorActionId.test('github.list/repos')).toBe(false);
+  expect(connectorActionId.test('github.list%2frepos')).toBe(false);
 });

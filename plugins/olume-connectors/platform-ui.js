@@ -76,6 +76,8 @@ const catalog = document.getElementById('catalog');
 const focused = document.getElementById('detail');
 const search = document.getElementById('search');
 const filters = document.getElementById('filters');
+const modePlatforms = document.getElementById('mode-platforms');
+const modeActions = document.getElementById('mode-actions');
 const status = document.getElementById('status');
 const more = document.getElementById('more');
 const fallback = document.getElementById('fallback');
@@ -89,6 +91,7 @@ const categoryLabels = {
   'Project Management': '项目管理',
 };
 
+let mode = 'platforms';
 let connections = [];
 let category = '';
 let showConnected = false;
@@ -122,6 +125,28 @@ async function renderCatalog(paginate = false) {
   more.disabled = true;
   status.textContent = '正在获取平台目录…';
   try {
+    if (mode === 'actions') {
+      catalog.replaceChildren();
+      more.hidden = true;
+      const query = search.value.trim();
+      if (!query) {
+        status.textContent = '输入关键词查找操作。';
+        return;
+      }
+      const result = await port.call('schema', { query });
+      if (requestVersion !== version) return;
+      status.textContent = result.entries.length
+        ? '已找到 ' + result.entries.length + ' 项匹配操作' : '没有匹配的操作';
+      catalog.append(...result.entries.map((action) => {
+        const card = element('article', '', 'provider');
+        const title = action.name === action.id ? action.id : action.name || action.id;
+        card.append(element('h3', title), element('small', action.id), element('p', action.description || ''),
+          button('查看并试运行', () => operationsView.open(action.id, { service: action.service }, connections)),
+          button('打开平台', () => { void openProvider(action.service); }));
+        return card;
+      }));
+      return;
+    }
     const result = await port.call('providers', { query: search.value, category, connected: showConnected, offset });
     if (requestVersion !== version) return;
     if (!paginate) catalog.replaceChildren();
@@ -353,6 +378,24 @@ async function openProvider(id) {
   }
 }
 
+function setMode(next) {
+  if (mode === next) return;
+  mode = next;
+  clearTimeout(searchTimer);
+  const isActions = mode === 'actions';
+  modePlatforms.setAttribute('aria-pressed', String(!isActions));
+  modeActions.setAttribute('aria-pressed', String(isActions));
+  document.getElementById('search-label').textContent = isActions ? '搜索操作' : '搜索平台';
+  catalog.setAttribute('aria-label', isActions ? '匹配操作' : '平台目录');
+  filters.hidden = isActions;
+  focused.hidden = true;
+  detailVersion += 1;
+  void renderCatalog();
+  search.focus();
+}
+
+modePlatforms.addEventListener('click', () => setMode('platforms'));
+modeActions.addEventListener('click', () => setMode('actions'));
 more.addEventListener('click', () => { void renderCatalog(true); });
 search.addEventListener('input', () => {
   clearTimeout(searchTimer);

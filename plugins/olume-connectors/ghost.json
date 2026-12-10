@@ -3,7 +3,7 @@
   "id": "olume-connectors",
   "name": "连接器",
   "description": "查找平台、连接多个账号，并在任务中使用已授权的连接。",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "minCindyVersion": "0.0.55",
   "entry": "main.js",
   "launch": "on-demand",
@@ -77,7 +77,7 @@
     },
     {
       "name": "describe_action",
-      "description": "填写平台 ID 查看全部操作，或填写完整操作 ID 查看参数和输出。",
+      "description": "按关键词搜索操作、按平台 ID 查看操作列表，或按完整操作 ID 查看参数和输出。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -88,6 +88,11 @@
           "provider": {
             "type": "string",
             "description": "list_providers 返回的平台 ID。"
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "全文搜索操作名称、用途或标识。"
           }
         },
         "additionalProperties": false

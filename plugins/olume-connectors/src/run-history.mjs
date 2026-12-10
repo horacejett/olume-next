@@ -1,14 +1,14 @@
+import { connectorActionId, connectorProviderId } from './action-id.ts';
+
 const runId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-const serviceId = /^[a-z0-9][a-z0-9_-]{0,79}$/;
-const operationId = /^[a-z0-9][a-z0-9_-]{0,127}$/;
 const isTimestamp = (value) => typeof value === 'string' &&
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) && Number.isFinite(Date.parse(value));
 
 function executionFacts(run) {
   if (!run || typeof run.id !== 'string' || !runId.test(run.id) ||
-      typeof run.service !== 'string' || !serviceId.test(run.service) ||
+      typeof run.service !== 'string' || !connectorProviderId.test(run.service) ||
       typeof run.actionId !== 'string' || !run.actionId.startsWith(run.service + '.') ||
-      !operationId.test(run.actionId.slice(run.service.length + 1)) ||
+      !connectorActionId.test(run.actionId) ||
       !['http', 'mcp', 'web'].includes(run.caller) ||
       !isTimestamp(run.startedAt) || !isTimestamp(run.completedAt) ||
       !Number.isSafeInteger(run.durationMs) || run.durationMs < 0 || typeof run.ok !== 'boolean') return undefined;

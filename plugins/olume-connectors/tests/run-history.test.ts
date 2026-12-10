@@ -4,7 +4,7 @@ import { protectRunHistory } from '../src/run-history.mjs';
 
 it('持久层只接收执行事实，过滤存量敏感字段和不可信游标', async () => {
   const facts = {
-    id: randomUUID(), service: 'github', actionId: 'github.list_repos', caller: 'http',
+    id: randomUUID(), service: 'googledrive', actionId: 'googledrive.changes.getStartPageToken', caller: 'http',
     startedAt: '2026-12-10T06:00:00.000Z', completedAt: '2026-12-10T06:00:00.100Z', durationMs: 100, ok: true,
   };
   const extras = {

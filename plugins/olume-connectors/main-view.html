@@ -16,7 +16,12 @@
       <button id="refresh" type="button">刷新</button>
     </div>
   </header>
-  <label class="search">搜索平台<input id="search" type="search" maxlength="200" placeholder="按名称或用途搜索" /></label>
+  <nav class="catalog-modes" aria-label="连接器目录">
+    <button id="mode-platforms" type="button" aria-pressed="true">平台</button>
+    <button id="mode-actions" type="button" aria-pressed="false">操作</button>
+    <a href="https://github.com/oomol-lab/open-connector/blob/v1.11.0/docs/sdk-cli.md" rel="noopener noreferrer">SDK 文档</a>
+  </nav>
+  <label class="search"><span id="search-label">搜索平台</span><input id="search" type="search" maxlength="200" placeholder="按名称或用途搜索" /></label>
   <nav id="filters" aria-label="平台分类"></nav>
   <p id="status" role="status">正在打开连接工作台…</p>
   <p id="fallback" hidden><a href="./quick-view.html">使用现有的 Hacker News 与 Abstract</a></p>
@@ -39,7 +44,15 @@
       <fieldset id="action-controls" disabled>
         <label>连接账号<select id="action-account" required></select></label>
         <label>参数 JSON<textarea id="action-input" required maxlength="65536" spellcheck="false" autocomplete="off"></textarea></label>
-        <details id="action-schema-details"><summary>参数与返回格式</summary><pre id="action-schema"></pre></details>
+        <details id="action-schema-details">
+          <summary>参数与返回格式</summary>
+          <dl id="action-parameters"></dl>
+          <pre id="action-schema"></pre>
+        </details>
+        <details id="action-example-details">
+          <summary>OLUME 任务调用示例</summary>
+          <pre id="action-example"></pre>
+        </details>
         <button class="primary" type="submit">执行</button>
       </fieldset>
       <p id="action-status" role="status"></p>

@@ -44,3 +44,11 @@ dialog textarea { font: 13px/1.45 ui-monospace, monospace; }
 dialog pre { max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 dialog h2 { overflow-wrap: anywhere; }
 aside details > select { margin-inline-end: 8px; }
+
+[hidden] { display: none !important; }
+.catalog-modes { align-items: center; }
+.catalog-modes a { color: LinkText; margin-inline-start: auto; }
+.catalog-modes button[aria-pressed="true"] { color: HighlightText; background: Highlight; }
+#action-parameters { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; }
+#action-parameters dt { font-weight: 600; overflow-wrap: anywhere; }
+#action-parameters dd { margin: 0; overflow-wrap: anywhere; }
