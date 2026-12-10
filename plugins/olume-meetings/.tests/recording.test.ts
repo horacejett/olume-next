@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events';
+import { appendFile, readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { BrowserWindow } from 'electron';
 import type { AsrSegment } from '@cindy/voice-input-core';
 import { describe, expect, it, vi } from 'vitest';
@@ -26,9 +28,10 @@ class RecorderWindow extends EventEmitter {
 function setup(
   microphoneAllowed = async () => true,
   live?: ConstructorParameters<typeof MeetingRecordingController>[2],
+  root?: string,
 ) {
   const window = new RecorderWindow();
-  const recorder = new MeetingRecordingController(() => window as unknown as BrowserWindow, microphoneAllowed, live);
+  const recorder = new MeetingRecordingController(() => window as unknown as BrowserWindow, microphoneAllowed, live, root ? () => root : undefined);
   let current = true;
   return {
     recorder, window,
@@ -194,6 +197,56 @@ describe('桌面会议录音宿主', () => {
       });
     } finally {
       recorder.cancel();
+      await f.close();
+    }
+  });
+
+  it('同账号重启修复未收尾的 PCM WAV，其他账号取不到，恢复时不重启 ASR', async () => {
+    const f = await asrFixture();
+    const folder = join(f.root, 'old-owner-capture');
+    const neverStart = vi.fn(async () => { throw new Error('Recovered audio must not open live ASR'); });
+    const recording = setup(undefined, neverStart, folder);
+    const reopened = setup(undefined, neverStart, folder);
+    const other = setup(undefined, neverStart, join(f.root, 'different-owner-capture'));
+    try {
+      const started = await recording.request('open');
+      if (!started.ok || !started.id) throw new Error('Recording did not open');
+      recording.recorder.ready(123);
+      await recording.recorder.prepare(123);
+      await recording.recorder.start(123, 'wav');
+      const samples = new Int16Array(4000);
+      samples[0] = 777;
+      await recording.recorder.chunk(123, samples.buffer);
+      const staged = join(folder, started.id, 'recording');
+      expect((await readFile(staged)).readUInt32LE(40)).toBe(0);
+      // Simulate a write torn in the middle of its last 16-bit PCM sample.
+      await appendFile(staged, Buffer.from([7]));
+      recording.revoke();
+      recording.recorder.cancel();
+      expect(await other.request('status')).toMatchObject({ ok: true, state: 'idle' });
+      const state = await reopened.request('status');
+      expect(state).toMatchObject({ ok: true, state: 'ready', id: started.id });
+      const raw = await reopened.request('take', started.id);
+      expect(raw).toMatchObject({ interrupted: true, duration: 0.25 });
+      const send = f.host.send;
+      f.host.send = (message) => message.kind === 'meeting_recording'
+        ? reopened.request(message.action, message.id) : send(message);
+      const meetingService = new MeetingService(f.host);
+      const { meeting } = await meetingService.collectRecording(started.id);
+      const wav = await f.readMedia(meeting.hash + '.wav');
+      expect(wav.length).toBe(8044);
+      expect(wav.readUInt32LE(40)).toBe(8000);
+      expect(wav.readInt16LE(44)).toBe(777);
+      await expect(meetingService.detail(meeting.hash)).resolves.toMatchObject({
+        transcription: { state: 'interrupted', errorCode: 'RECORDING_RECOVERED' },
+      });
+      expect(neverStart).not.toHaveBeenCalled();
+      expect(f.volcFetch).not.toHaveBeenCalled();
+      await vi.waitFor(async () => expect(await readdir(folder)).toEqual([]));
+    } finally {
+      recording.recorder.cancel();
+      reopened.recorder.cancel();
+      other.recorder.cancel();
       await f.close();
     }
   });

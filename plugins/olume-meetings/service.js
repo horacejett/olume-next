@@ -342,15 +342,17 @@ export class MeetingService {
       const result = await this.importAudio(
         { bytes: data.buffer, name: recording.name, duration: recording.duration }, new AbortController().signal,
       );
-      if (recording.live) {
-        const live = /** @type {{model?: unknown; complete?: unknown; transcript?: unknown}} */ (recording.live);
+      if (recording.live || recording.interrupted === true) {
+        const live = /** @type {{model?: unknown; complete?: unknown; transcript?: unknown}} */ (recording.live ||
+          { model: '', complete: false, transcript: { text: '', segments: [] } });
         const { model, complete } = live;
         if (typeof model !== 'string' || typeof complete !== 'boolean') return fail('recordingError');
         const body = transcript(live.transcript);
         await this.run(() => this.sql(
           'INSERT INTO transcriptions (hash, runId, state, errorCode, model, transcript, transcriptModel) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING',
           [result.meeting.hash, crypto.randomUUID(), complete ? 'completed' : 'interrupted',
-            complete ? '' : 'LIVE_INTERRUPTED', model, JSON.stringify(body), model],
+            complete ? '' : recording.interrupted === true ? 'RECORDING_RECOVERED' : 'LIVE_INTERRUPTED',
+            model, JSON.stringify(body), model],
         ));
       }
       // Keep the temporary file while the archive is pending. A lost acknowledgement
