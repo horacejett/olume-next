@@ -77,6 +77,7 @@ export class TranscriptionController {
       if (this.jobs.has(hash)) fail('asrBusy');
       const meeting = await this.store.get(hash);
       if (meeting?.state !== 'ready' || !meeting.bytes) fail('invalidRequest');
+      if (meeting.libraryPath) fail('asrLargeLocal');
       if (
         !config ||
         (config.provider !== 'doubao' && (!config.model || !config.endpoint || !['json', 'verbose_json'].includes(config.format)))

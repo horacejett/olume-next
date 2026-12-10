@@ -124,6 +124,7 @@ export async function fixture() {
   };
   return {
     root,
+    libraryRoot: getDefaultRoot(id),
     slot,
     host,
     owned,

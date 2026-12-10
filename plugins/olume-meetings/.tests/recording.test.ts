@@ -6,6 +6,7 @@ import type { AsrSegment } from '@cindy/voice-input-core';
 import { describe, expect, it, vi } from 'vitest';
 import { MeetingRecordingController } from '../../../apps/desktop/src/main/meeting-recording/controller';
 import { MeetingService } from '../service.js';
+import { MAX_BYTES } from '../audio.js';
 import { asrConfig, asrFixture } from './asr-fixture';
 import { gate } from './fixture';
 
@@ -35,7 +36,8 @@ function setup(
   let current = true;
   return {
     recorder, window,
-    request: (action: unknown, id?: unknown) => recorder.request('owner-a:meetings', () => current, action, id),
+    request: (action: unknown, id?: unknown, range?: { offset?: unknown; length?: unknown }) =>
+      recorder.request('owner-a:meetings', () => current, action, id, range),
     revoke: () => { current = false; },
   };
 }
@@ -247,6 +249,45 @@ describe('桌面会议录音宿主', () => {
       recording.recorder.cancel();
       reopened.recorder.cancel();
       other.recorder.cancel();
+      await f.close();
+    }
+  });
+
+  it('跨过 50 MiB 的原生录音用有界分片归档，即使取得内联数据也不能越过限额', async () => {
+    const f = await asrFixture();
+    const { recorder, request } = setup(undefined, undefined, join(f.root, 'large-capture'));
+    try {
+      const opened = await request('open');
+      if (!opened.ok || !opened.id) throw new Error('Recording did not open');
+      recorder.ready(123);
+      await recorder.prepare(123);
+      const capacity = await recorder.start(123, 'wav');
+      expect(capacity).toBeGreaterThan(MAX_BYTES);
+      const fragment = new Uint8Array(1024 * 1024).buffer;
+      for (let index = 0; index < 51; index++) await recorder.chunk(123, fragment);
+      await recorder.finish(123, 1, 'wav');
+      const descriptor = await request('describe', opened.id);
+      expect(descriptor).toMatchObject({ ok: true, bytes: fragment.byteLength * 51 + 44 });
+      expect(await request('take', opened.id)).toMatchObject({ ok: false, errorCode: 'INVALID_PARAMS' });
+      expect(await request('read-chunk', opened.id, { offset: 0, length: fragment.byteLength + 1 }))
+        .toMatchObject({ ok: false, errorCode: 'INVALID_PARAMS' });
+      const recordedCalls: Record<string, unknown>[] = [];
+      const send = f.host.send;
+      f.host.send = async (message) => {
+        if (message.kind !== 'meeting_recording') return send(message);
+        recordedCalls.push(message);
+        return request(message.action, message.id, { offset: message.offset, length: message.length });
+      };
+      const service = new MeetingService(f.host);
+      const { meeting } = await service.collectRecording(opened.id);
+      expect(meeting).toMatchObject({ bytes: fragment.byteLength * 51 + 44, ext: '.wav', state: 'ready',
+        libraryPath: expect.stringMatching(/^meeting-audio\//) });
+      expect(f.control.deposits).toBe(0);
+      expect(recordedCalls).toHaveLength(54);
+      expect(recordedCalls.some((message) => message.action === 'take')).toBe(false);
+      expect(await request('status')).toMatchObject({ state: 'idle' });
+    } finally {
+      recorder.cancel();
       await f.close();
     }
   });

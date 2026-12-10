@@ -54,7 +54,7 @@ const archiveTranslations = {
     closeTranscriptCopy: "Close",
     more: 'Load more',
     welcome: 'Your meeting audio, in one place',
-    limit: 'WAV, MP3, M4A, Ogg or WebM · up to 50 MiB per file.',
+    limit: "Import up to 2 GiB per file.",
     local:
       'Audio stays on this device. Keep your originals: uninstalling the plugin releases its audio copies.',
     importing: 'Importing audio…',
@@ -84,7 +84,9 @@ const archiveTranslations = {
     ready: 'Ready to play',
     unsupported: 'Choose a WAV, MP3, M4A, Ogg or WebM audio file.',
     invalidAudio: 'This file is empty, damaged or cannot be played. Choose another audio file.',
-    tooLarge: 'Choose a file no larger than 50 MiB.',
+    tooLarge: "Import up to 2 GiB per file.",
+    largeAudioBusy: "An audio import is already in progress.",
+    asrLargeLocal: "Files over 50 MiB are saved locally. To transcribe, import a clip of up to 50 MiB.",
     storageError:
       'Storage is unavailable or could not be written. Restore access and Refresh. To recover an interrupted import, select the same file again.',
     depositError:
@@ -152,7 +154,7 @@ const archiveTranslations = {
     closeTranscriptCopy: "关闭",
     more: '加载更多',
     welcome: '集中保存你的会议音频',
-    limit: '支持 WAV、MP3、M4A、Ogg、WebM，单个文件不超过 50 MiB。',
+    limit: "单个录音最多 2 GiB。",
     local: '音频保存在本机。请保留原文件：卸载插件会释放归档音频副本。',
     importing: '正在导入音频…',
     cancel: '取消',
@@ -179,7 +181,9 @@ const archiveTranslations = {
     ready: '可播放',
     unsupported: '请选择 WAV、MP3、M4A、Ogg 或 WebM 音频。',
     invalidAudio: '文件为空、已损坏或无法播放，请选择其他音频。',
-    tooLarge: '请选择不超过 50 MiB 的文件。',
+    tooLarge: "单个录音最多 2 GiB。",
+    largeAudioBusy: "有一项录音正在导入。",
+    asrLargeLocal: "超过 50 MiB 的录音可在本地回听。需要转写时，请导入不超过 50 MiB 的片段。",
     storageError: '存储不可用或写入失败。恢复访问后刷新；导入中断时可重新选择同一文件恢复。',
     depositError: '音频归档失败。检查插件媒体权限与存储空间后，重新选择同一文件重试。',
     importInterrupted: '导入中断。请刷新，再选择同一文件恢复。',
@@ -244,7 +248,7 @@ const archiveTranslations = {
     closeTranscriptCopy: "關閉",
     more: '載入更多',
     welcome: '集中儲存你的會議音訊',
-    limit: '支援 WAV、MP3、M4A、Ogg、WebM，單一檔案不超過 50 MiB。',
+    limit: "單個錄音最多 2 GiB。",
     local: '音訊儲存在本機。請保留原始檔案：解除安裝外掛會釋放歸檔音訊副本。',
     importing: '正在匯入音訊…',
     cancel: '取消',
@@ -271,7 +275,9 @@ const archiveTranslations = {
     ready: '可播放',
     unsupported: '請選擇 WAV、MP3、M4A、Ogg 或 WebM 音訊。',
     invalidAudio: '檔案為空、已損壞或無法播放，請選擇其他音訊。',
-    tooLarge: '請選擇不超過 50 MiB 的檔案。',
+    tooLarge: "單個錄音最多 2 GiB。",
+    largeAudioBusy: "有一項錄音正在匯入。",
+    asrLargeLocal: "超過 50 MiB 的錄音可在本機回聽。需要轉寫時，請匯入不超過 50 MiB 的片段。",
     storageError:
       '儲存空間無法存取或寫入失敗。恢復存取後重新整理；匯入中斷時可重新選擇同一檔案復原。',
     depositError: '音訊歸檔失敗。檢查外掛媒體權限與儲存空間後，重新選擇同一檔案重試。',
@@ -337,7 +343,7 @@ const archiveTranslations = {
     closeTranscriptCopy: "閉じる",
     more: 'さらに表示',
     welcome: '会議の音声をまとめて保存',
-    limit: 'WAV・MP3・M4A・Ogg・WebM、1ファイル最大50 MiB。',
+    limit: "1 ファイルは最大 2 GiB です。",
     local:
       '音声はこの端末に保存されます。プラグインを削除すると音声のコピーも解放されるため、元ファイルを保管してください。',
     importing: '音声を保存中…',
@@ -365,7 +371,9 @@ const archiveTranslations = {
     ready: '再生可能',
     unsupported: 'WAV・MP3・M4A・Ogg・WebMの音声を選んでください。',
     invalidAudio: '空のファイル、破損、または再生できない音声です。別のファイルを選んでください。',
-    tooLarge: '50 MiB以下のファイルを選んでください。',
+    tooLarge: "1 ファイルは最大 2 GiB です。",
+    largeAudioBusy: "音声を読み込み中です。",
+    asrLargeLocal: "50 MiB を超える録音はローカルで再生できます。文字起こしには 50 MiB 以下の音声を追加してください。",
     storageError:
       'ストレージにアクセスできないか、書き込みに失敗しました。アクセスを復旧して更新してください。中断した音声は同じファイルで再試行できます。',
     depositError:
@@ -433,7 +441,7 @@ const archiveTranslations = {
     closeTranscriptCopy: "닫기",
     more: '더 보기',
     welcome: '회의 오디오를 한곳에 보관',
-    limit: 'WAV, MP3, M4A, Ogg, WebM · 파일당 최대 50 MiB.',
+    limit: "녹음 파일 하나당 최대 2 GiB입니다.",
     local:
       '오디오는 이 기기에 저장됩니다. 플러그인을 제거하면 오디오 사본이 해제되므로 원본을 보관하세요.',
     importing: '오디오를 가져오는 중…',
@@ -462,7 +470,9 @@ const archiveTranslations = {
     ready: '재생 가능',
     unsupported: 'WAV, MP3, M4A, Ogg 또는 WebM 오디오를 선택하세요.',
     invalidAudio: '파일이 비어 있거나 손상되었거나 재생할 수 없습니다. 다른 파일을 선택하세요.',
-    tooLarge: '50 MiB 이하의 파일을 선택하세요.',
+    tooLarge: "녹음 파일 하나당 최대 2 GiB입니다.",
+    largeAudioBusy: "녹음을 가져오는 중입니다.",
+    asrLargeLocal: "50 MiB를 넘는 녹음은 로컬에서 재생할 수 있습니다. 전사하려면 50 MiB 이하의 오디오를 가져오세요.",
     storageError:
       '저장소에 접근할 수 없거나 쓰기에 실패했습니다. 접근을 복구하고 새로 고침하세요. 중단된 가져오기는 같은 파일로 복구할 수 있습니다.',
     depositError:

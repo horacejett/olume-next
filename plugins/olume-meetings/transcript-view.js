@@ -24,7 +24,7 @@ export function transcriptionError(code, t) {
   const labels = {
     AUTH_REJECTED: t.asrAuthRejected,
     AUDIO_FORMAT: t.asrDoubaoFormat,
-    AUDIO_TOO_LARGE: t.tooLarge,
+    AUDIO_TOO_LARGE: t.asrLargeLocal,
     TIMEOUT: t.asrTimeout,
     RESPONSE_INVALID: t.asrInvalidResponse,
     UNSUPPORTED: t.asrUnsupported,

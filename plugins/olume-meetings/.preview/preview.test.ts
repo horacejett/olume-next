@@ -1,13 +1,16 @@
 import { it, expect } from 'vitest';
 import { createServer } from 'node:http';
+import { createReadStream } from 'node:fs';
 import { setTimeout as wait } from 'node:timers/promises';
-import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { readFile, mkdir, writeFile, stat, truncate } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, type Page } from 'playwright-core';
 import sharp from 'sharp';
 import { gate, wav } from '../.tests/fixture';
 import { asrFixture, asrConfig, fakeToken } from '../.tests/asr-fixture';
 import { translations } from '../locale.js';
+import { MAX_BYTES } from '../audio.js';
+import { createPcmWavHeader } from '../../../apps/desktop/src/main/meeting-recording/wav';
 import '../../../apps/desktop/src/renderer/themes/colors';
 import { colorRegistry } from '../../../apps/desktop/src/renderer/themes/color-registry';
 
@@ -16,6 +19,7 @@ import { colorRegistry } from '../../../apps/desktop/src/renderer/themes/color-r
 it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题 × 双尺寸', async () => {
   const f = await asrFixture();
   const send = f.host.send;
+  let libraryReads = 0;
   let recordedAudio: string | undefined;
   let captureStatus: 'idle' | 'waiting' | 'ready' | undefined;
   f.host.send = async (request) => {
@@ -51,6 +55,20 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
   const server = createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
     try {
+      if (/^\/library\/meeting-audio\/[0-9a-f]{8}\/[0-9a-f]{56}\.wav$/.test(url.pathname)) {
+        const file = path.join(f.libraryRoot, url.pathname.slice('/library/'.length));
+        const { size } = await stat(file);
+        const match = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+        const start = Number(match?.[1] ?? 0);
+        const end = Math.min(size - 1, match?.[2] ? Number(match[2]) : size - 1);
+        libraryReads++;
+        res.writeHead(match ? 206 : 200, {
+          'Content-Type': 'audio/wav', 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1,
+          ...(match ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
+        });
+        createReadStream(file, { start, end }).pipe(res);
+        return;
+      }
       if (url.pathname === '/secrets' || url.pathname === '/secrets/volc_api_key') {
         if (req.method === 'PUT' && url.pathname.endsWith('/volc_api_key')) {
           const chunks: Buffer[] = [];
@@ -663,6 +681,23 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     expect(f.fetchImpl).toHaveBeenCalledTimes(compatibleCalls);
     expect(f.volcFetch).toHaveBeenCalledTimes(1);
     await page.screenshot({ path: path.join(output, 'volcengine-transcript.png'), fullPage: true });
+    const largeFile = path.join(f.root, 'Long recording.wav');
+    const bytes = MAX_BYTES + 1024;
+    await writeFile(largeFile, createPcmWavHeader(bytes - 44));
+    await truncate(largeFile, bytes);
+    await page.locator('#file').setInputFiles(largeFile);
+    await page.locator('.record').filter({ hasText: 'Long recording' }).waitFor();
+    await page.waitForFunction(() => {
+      const audio = document.querySelector('audio') as HTMLAudioElement;
+      return audio.src.includes('/library/') && audio.readyState >= 1;
+    });
+    expect(libraryReads).toBeGreaterThan(0);
+    expect(await page.locator('#transcribe').isDisabled()).toBe(true);
+    await page.locator('audio').evaluate((audio: HTMLAudioElement) => { audio.currentTime = 1000; });
+    await page.waitForFunction(() => {
+      const audio = document.querySelector('audio') as HTMLAudioElement;
+      return !audio.seeking && audio.currentTime === 1000;
+    });
     expect(errors).toEqual([]);
     await writeFile(
       path.join(output, 'summary.json'),
@@ -685,6 +720,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
             'legacy-folder-import-sound-and-text-only',
             'search-title-copy-transcript-save-original',
             'volcengine-vault-settings-and-transcript',
+            '51MiB-file-picker-library-play-and-seek',
           ],
           screenshots: 27,
           transcription: [

@@ -1,5 +1,5 @@
 import { openLegacyArchive } from './legacy-archive.js';
-import { ACCEPT, readAudio } from './audio.js';
+import { ACCEPT, MAX_BYTES, readAudio, readAudioDuration } from './audio.js';
 import { CHANNEL, client } from './bridge.js';
 import { words } from './locale.js';
 import { mountSettings, readTranscriptionConfig } from './settings-form.js';
@@ -109,7 +109,9 @@ function renderDetail() {
   const meeting = selected;
   element('placeholder').hidden = Boolean(meeting);
   element('detail').hidden = !meeting;
-  const source = meeting?.state === 'ready' && meeting.bytes > 0 ? `/media/${meeting.mediaHash ?? meeting.hash}${meeting.ext}` : null;
+  const source = meeting?.state === 'ready' && meeting.bytes > 0
+    ? meeting.libraryPath ? `/library/${meeting.libraryPath}` : `/media/${meeting.mediaHash ?? meeting.hash}${meeting.ext}`
+    : null;
   if (audio.getAttribute('src') !== source || (source && audio.error)) {
     audio.pause();
     if (source) audio.src = source;
@@ -152,7 +154,8 @@ function renderTranscription() {
   start.textContent = record ? t.asrRestart : t.asrStart;
   start.hidden = selected?.bytes === 0;
   element('asr-hint').hidden = start.hidden;
-  start.disabled = busy || active || selected?.state !== 'ready';
+  start.disabled = busy || active || selected?.state !== 'ready' || Boolean(selected?.libraryPath);
+  element('asr-hint').textContent = selected?.libraryPath ? t.asrLargeLocal : t.asrSendHint;
   const copy = /** @type {HTMLButtonElement} */ (element('copy-transcript'));
   copy.hidden = !record?.transcript.text && !record?.transcript.segments.length;
   const cancel = /** @type {HTMLButtonElement} */ (element('cancel-transcription'));
@@ -359,10 +362,13 @@ async function importFile(chosen) {
   notice('');
   setBusy(true);
   try {
-    const input = await readAudio(chosen, current.controller.signal);
+    const signal = current.controller.signal;
+    const large = chosen.size > MAX_BYTES;
+    const input = large ? { file: chosen, duration: await readAudioDuration(chosen, signal) }
+      : await readAudio(chosen, signal);
     current.dispatched = true;
     const result = /** @type {{ meeting: Meeting; duplicate: boolean }} */ (
-      await request('import', input, current.id, current.controller.signal)
+      await request(large ? 'import-library' : 'import', input, current.id, signal)
     );
     selected = result.meeting;
     notice(result.duplicate ? 'duplicate' : 'saved');

@@ -2,6 +2,7 @@ export interface Meeting {
   hash: string;
   title: string;
   mediaHash?: string;
+  libraryPath?: string;
   legacyId?: string;
   originalName: string;
   bytes: number;

@@ -1,12 +1,14 @@
-import { base64, checkAudioBytes, fail, fingerprint } from './audio.js';
+import { base64, checkAudioBytes, checkSelection, fail, fingerprint, MAX_BYTES, MAX_LIBRARY_AUDIO_BYTES } from './audio.js';
 import { TRANSCRIPT_SCHEMA, transcript, TranscriptionController } from './transcription.js';
 import { SPEAKER_SCHEMA, SUMMARY_SCHEMA, SummaryController } from './summary.js';
 
 /** @typedef {import('./.types/contracts').Meeting} Meeting */
 const DB = 'meetings.sqlite';
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const MEDIA_EXT = /^\.(wav|mp3|m4a|ogg|webm|mp4)$/;
 const MEETING_HASH = /^[a-f0-9]{64}$/;
+const LIBRARY_AUDIO_PATH = /^meeting-audio\/[a-f0-9]{8}\/[a-f0-9]{56}\.(wav|mp3|m4a|ogg|webm|mp4)$/;
+const LIBRARY_AUDIO_CHUNK_BYTES = 1024 * 1024;
 const LEGACY_ID = /^[a-zA-Z0-9_-]{1,128}$/;
 const SCHEMA = `CREATE TABLE meetings (
   hash TEXT PRIMARY KEY, title TEXT NOT NULL, originalName TEXT NOT NULL,
@@ -22,6 +24,7 @@ export class MeetingService {
   constructor(host) {
     this.host = host;
     this.initialized = false;
+    /** @type {string | undefined} */ this.pendingLibraryHash = undefined;
     this.queue = Promise.resolve();
     this.transcriptions = new TranscriptionController(this);
     this.summaries = new SummaryController(this);
@@ -52,6 +55,7 @@ export class MeetingService {
               "ALTER TABLE meetings ADD COLUMN mediaHash TEXT NOT NULL DEFAULT ''",
               'CREATE INDEX meeting_media_hash ON meetings(mediaHash)',
             ] },
+            { toVersion: 5, sql: ["ALTER TABLE meetings ADD COLUMN libraryPath TEXT NOT NULL DEFAULT ''"] },
           ],
         });
         await this.sql(
@@ -105,6 +109,7 @@ export class MeetingService {
         typeof row.createdAt !== 'number' ||
         !Number.isSafeInteger(row.createdAt) ||
         typeof row.ext !== 'string' ||
+        (row.libraryPath !== '' && (typeof row.libraryPath !== 'string' || !LIBRARY_AUDIO_PATH.test(row.libraryPath))) ||
         typeof row.state !== 'string' ||
         !['pending', 'ready', 'deleting'].includes(row.state) ||
         (row.state === 'ready' && !audioLess && !MEDIA_EXT.test(row.ext))
@@ -114,6 +119,7 @@ export class MeetingService {
         hash: row.hash,
         title: row.title,
         ...(legacyId ? { legacyId } : {}),
+        ...(typeof row.libraryPath === 'string' && row.libraryPath ? { libraryPath: row.libraryPath } : {}),
         ...(typeof row.mediaHash === 'string' && row.mediaHash ? { mediaHash: row.mediaHash } : {}),
         originalName: row.originalName,
         bytes: row.bytes,
@@ -248,6 +254,96 @@ export class MeetingService {
     });
   }
 
+  /** @param {File} file @param {number} duration @param {AbortSignal} signal */
+  async importLargeFile(file, duration, signal) {
+    checkSelection(file.name, file.size, MAX_LIBRARY_AUDIO_BYTES);
+    if (file.size <= MAX_BYTES || !Number.isFinite(duration) || duration <= 0) fail('invalidAudio');
+    const extension = file.name.toLowerCase().split('.').at(-1);
+    const ext = '.' + (extension === 'mpga' || extension === 'mpeg' ? 'mp3' : extension);
+    const prefix = await file.slice(0, 65536).arrayBuffer();
+    const fingerprintPrefix = await fingerprint(prefix);
+    const identity = JSON.stringify(['olume-meeting-library-audio', file.name, file.size, file.lastModified, fingerprintPrefix]);
+    const pendingHash = await fingerprint(new TextEncoder().encode(identity).buffer);
+    return this.importLibraryAudio({
+      pendingHash, name: file.name, bytes: file.size, duration, ext,
+      read: (offset, count) => file.slice(offset, offset + count).arrayBuffer(),
+    }, signal);
+  }
+
+  /**
+   * Only one user-initiated audio stream runs at once. Library owns checksummed,
+   * atomic placement; the pending row keeps a failed import discoverable.
+   * @param {{pendingHash: string, name: string, bytes: number, duration: number, ext: string,
+   *          read(offset: number, count: number): Promise<ArrayBuffer>}} source
+   * @param {AbortSignal} signal
+   */
+  async importLibraryAudio(source, signal) {
+    if (this.pendingLibraryHash) fail('largeAudioBusy');
+    const { pendingHash, name, bytes, duration, ext } = source;
+    const directory = `meeting-audio/${pendingHash.slice(0, 8)}`;
+    const path = `${directory}/${pendingHash.slice(8)}${ext}`;
+    if (!LIBRARY_AUDIO_PATH.test(path) || !Number.isSafeInteger(bytes) || bytes <= 0
+      || bytes > MAX_LIBRARY_AUDIO_BYTES || !Number.isFinite(duration) || duration <= 0) fail('invalidAudio');
+    this.pendingLibraryHash = pendingHash;
+    let streamId;
+    let prepared = false;
+    try {
+      await this.run(async () => {
+        const before = await this.get(pendingHash);
+        if (before?.state === 'deleting') fail('deletePending');
+        await this.library({ op: 'mkdir', path: directory });
+        if (!before) await this.sql(
+          'INSERT INTO meetings (hash, title, originalName, bytes, duration, createdAt, ext, state, libraryPath) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [pendingHash, name.replace(/\.[^.]+$/, '').slice(0, 200), name.slice(0, 255), bytes, duration, Date.now(), ext, 'pending', path],
+        );
+        prepared = true;
+      });
+      signal.throwIfAborted();
+      const begin = await this.library({ op: 'writeBegin', path, totalBytes: bytes });
+      if (typeof begin.streamId !== 'string') return fail('storageError');
+      streamId = begin.streamId;
+      let seq = 0;
+      for (let offset = 0; offset < bytes; offset += LIBRARY_AUDIO_CHUNK_BYTES) {
+        signal.throwIfAborted();
+        const count = Math.min(LIBRARY_AUDIO_CHUNK_BYTES, bytes - offset);
+        const chunk = await source.read(offset, count);
+        if (chunk.byteLength !== count) return fail('importInterrupted');
+        signal.throwIfAborted();
+        const written = await this.library({ op: 'writeChunk', streamId, seq: ++seq,
+          encoding: 'base64', content: base64(chunk) });
+        if (written.accepted !== count) return fail('storageError');
+      }
+      signal.throwIfAborted();
+      const result = await this.library({ op: 'writeCommit', streamId });
+      streamId = undefined;
+      if (result.bytes !== bytes || result.path !== path || typeof result.sha256 !== 'string' || !MEETING_HASH.test(result.sha256))
+        return fail('storageError');
+      const hash = result.sha256;
+      return await this.run(async () => {
+        const existing = await this.get(hash);
+        if (existing?.state === 'deleting') return fail('deletePending');
+        if (existing?.state === 'ready' && existing.hash !== pendingHash) {
+          await this.library({ op: 'delete', path });
+          await this.sql('DELETE FROM meetings WHERE hash = ?', [pendingHash]);
+          return { meeting: existing, duplicate: true };
+        }
+        await this.sql("UPDATE meetings SET hash = ?, state = 'ready' WHERE hash = ?", [hash, pendingHash]);
+        const meeting = await this.get(hash);
+        if (!meeting) return fail('storageError');
+        return { meeting, duplicate: false };
+      });
+    } catch (error) {
+      if (streamId) await this.library({ op: 'writeAbort', streamId }).catch(() => {});
+      if (signal.aborted && prepared) {
+        await this.run(() => this.remove(pendingHash));
+        return fail('cancelled');
+      }
+      throw error;
+    } finally {
+      this.pendingLibraryHash = undefined;
+    }
+  }
+
   /** @param {import('./.types/contracts').AudioInput} input @param {string} hash */
   async depositAudio(input, hash) {
     let result;
@@ -322,26 +418,51 @@ export class MeetingService {
     });
   }
 
-  /** @param {'open' | 'status' | 'take' | 'ack'} action @param {string} [id] */
-  capture(action, id) {
-    return this.host.send({ type: 'cindy-request', kind: 'meeting_recording', action, id });
+  /**
+   * @param {'open' | 'status' | 'describe' | 'read-chunk' | 'take' | 'ack'} action
+   * @param {string} [id] @param {{offset: number, length: number}} [range]
+   */
+  capture(action, id, range) {
+    return this.host.send({ type: 'cindy-request', kind: 'meeting_recording', action, id, ...range });
+  }
+
+  /** @param {unknown} value @param {number} limit */
+  recordingBytes(value, limit) {
+    if (typeof value !== 'string' || value.length > Math.ceil(limit / 3) * 4) return fail('recordingError');
+    const raw = atob(value);
+    if (raw.length > limit) return fail('recordingError');
+    const data = new Uint8Array(raw.length);
+    for (let index = 0; index < raw.length; index++) data[index] = raw.charCodeAt(index);
+    return data.buffer;
   }
 
   /** @param {string} id */
   collectRecording(id) {
     if (this.captureImport) return this.captureImport;
     this.captureImport = (async () => {
-      const recording = await this.capture('take', id);
+      const description = await this.capture('describe', id);
+      const large = description.ok && typeof description.bytes === 'number' && description.bytes > MAX_BYTES;
+      const recording = large ? description : await this.capture('take', id);
       if (!recording.ok || recording.id !== id || typeof recording.name !== 'string'
-        || typeof recording.data !== 'string' || recording.data.length > 70_000_000
         || typeof recording.duration !== 'number' || !Number.isFinite(recording.duration)
         || recording.duration <= 0) return fail('recordingError');
-      const raw = atob(recording.data);
-      const data = new Uint8Array(raw.length);
-      for (let index = 0; index < raw.length; index++) data[index] = raw.charCodeAt(index);
-      const result = await this.importAudio(
-        { bytes: data.buffer, name: recording.name, duration: recording.duration }, new AbortController().signal,
-      );
+      const { name, duration } = recording;
+      const signal = new AbortController().signal;
+      let result;
+      if (large && typeof recording.bytes === 'number') {
+        const pendingHash = await fingerprint(new TextEncoder().encode('olume-recorded-library-audio:' + id).buffer);
+        const ext = name.slice(name.lastIndexOf('.')).toLowerCase();
+        result = await this.importLibraryAudio({
+          pendingHash, name, duration, ext, bytes: recording.bytes,
+          read: async (offset, length) => {
+            const part = await this.capture('read-chunk', id, { offset, length });
+            if (!part.ok || part.id !== id) return fail('recordingError');
+            return this.recordingBytes(part.data, length);
+          },
+        }, signal);
+      } else {
+        result = await this.importAudio({ bytes: this.recordingBytes(recording.data, MAX_BYTES), name, duration }, signal);
+      }
       if (recording.live || recording.interrupted === true) {
         const live = /** @type {{model?: unknown; complete?: unknown; transcript?: unknown}} */ (recording.live ||
           { model: '', complete: false, transcript: { text: '', segments: [] } });
@@ -366,6 +487,7 @@ export class MeetingService {
 
   /** @param {string} hash */
   async delete(hash) {
+    if (this.pendingLibraryHash === hash) fail('largeAudioBusy');
     // 先留下删除墓碑，晚到的转写结果不得重建记录；不持有 SQL 队列等待网络。
     await this.run(() => this.sql("UPDATE meetings SET state = 'deleting' WHERE hash = ?", [hash]));
     this.summaries.cancel(hash);
@@ -381,7 +503,9 @@ export class MeetingService {
     const meeting = await this.get(hash);
     if (!meeting) return;
     await this.sql('UPDATE meetings SET state = ? WHERE hash = ?', ['deleting', hash]);
-    if (meeting.bytes) {
+    if (meeting.libraryPath) {
+      await this.library({ op: 'delete', path: meeting.libraryPath });
+    } else if (meeting.bytes) {
       const mediaHash = meeting.mediaHash ?? hash;
       const refs = await this.sql(
         "SELECT 1 FROM meetings WHERE (mediaHash = ? OR (mediaHash = '' AND hash = ?)) AND hash != ? AND state != 'deleting' LIMIT 1",

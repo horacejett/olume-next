@@ -52,14 +52,16 @@ export function serve(service, channel) {
         const isAudio = (/** @type {any} */ audio) =>
           audio?.bytes instanceof ArrayBuffer && typeof audio.name === 'string' && typeof audio.duration === 'number';
         const singleAudio = op === 'import' && isAudio(payload);
+        const libraryAudio = op === 'import-library' && payload?.file instanceof File && typeof payload.duration === 'number';
         const legacyMeeting = op === 'import-legacy' && payload?.meeting &&
           (payload.audio === undefined || isAudio(payload.audio));
-        if (singleAudio || legacyMeeting) {
+        if (singleAudio || libraryAudio || legacyMeeting) {
           const controller = new AbortController();
           imports.set(id, controller);
           try {
-            return singleAudio ? await service.importAudio(payload, controller.signal)
-              : await service.importLegacy(payload.meeting, payload.audio, controller.signal);
+            if (singleAudio) return await service.importAudio(payload, controller.signal);
+            if (libraryAudio) return await service.importLargeFile(payload.file, payload.duration, controller.signal);
+            return await service.importLegacy(payload.meeting, payload.audio, controller.signal);
           } finally {
             imports.delete(id);
           }
@@ -111,7 +113,7 @@ export function client(channel) {
       const timeout = setTimeout(() => {
         cleanup();
         reject(new Error('hostUnavailable'));
-      }, 120_000);
+      }, op === 'import-library' || op === 'collect-recording' ? 30 * 60_000 : 120_000);
       const receive = (
         /** @type {MessageEvent<import('./.types/contracts').PanelReply>} */ event,
       ) => {
