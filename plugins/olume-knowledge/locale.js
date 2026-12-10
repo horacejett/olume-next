@@ -1,4 +1,7 @@
 const en = {
+  addSource: 'Add source', newSource: 'New knowledge source', cancel: 'Cancel',
+  searchAll: 'Search all', searchIncomplete: 'Could not search {sources}. Select a source to search it separately.',
+  unavailableSources: 'Could not read {count} knowledge sources.',
   importSources: 'Import legacy knowledge sources', importedDraft: 'Enter the credentials to connect.',
   importedSources: 'Imported {imported}. Skipped {skipped}.', invalidImport: 'Choose a valid legacy knowledge configuration file.',
   preview: 'Open original', previewCopied: 'Local preview link copied.', previewUnavailable: 'Could not open the original document.',
@@ -28,10 +31,23 @@ const en = {
   invalidAddress: 'Enter an HTTPS service URL on the default port.',
   empty: 'No results. Try a different search or folder.', query: 'Search documents',
   desktopSettings: 'Manage connections in Knowledge Bases on the desktop.', bisheng: 'BISHENG',
+  localConfirmation: 'Connect to the local knowledge base at {origin}?',
+  configurationUnavailable: 'Could not load the sources. Reopen Knowledge Bases and try again.',
+  configurationChanged: 'This source changed. Reopen it and try again.',
+  credentialUnavailable: 'Could not save the connection. Try again.',
+  credentialRequired: 'Enter the credentials for the new address or account.',
+  keepCredential: 'Leave blank to keep the current credentials.',
+  invalidSource: 'Choose an existing knowledge source.',
+  listingFailed: 'Could not list the knowledge sources.',
+  invalidReference: 'The selected knowledge reference is invalid.',
+  unavailableReference: 'The selected document is unavailable.',
 };
 const translations = {
   en,
   'zh-CN': {
+    addSource: '添加来源', newSource: '新知识来源', cancel: '取消',
+    searchAll: '搜索全部', searchIncomplete: '未能搜索这些来源：{sources}。可选择该来源单独搜索。',
+    unavailableSources: '有 {count} 个知识来源暂时无法读取。',
     importSources: '导入旧版知识来源', importedDraft: '填写凭据后保存连接。',
     importedSources: '已导入 {imported} 个，跳过 {skipped} 个。', invalidImport: '请选择有效的旧版知识来源配置文件。',
     preview: '打开原件', previewCopied: '已复制局域网预览链接。', previewUnavailable: '无法打开原件。',
@@ -53,8 +69,18 @@ const translations = {
     save: '保存连接', check: '检查连接', remove: '断开连接', working: '正在处理…',
     reachable: '知识库可访问', saved: '已保存连接', removed: '已断开知识库', notConfigured: '请先连接知识库。',
     connectionFailed: '无法连接。请检查地址、凭据和访问权限。', operationFailed: '无法完成请求，请重试。',
-    invalidRequest: '请检查搜索词或文档，然后重试。', invalidAddress: '请输入使用默认端口的 HTTPS 服务地址。',
+    invalidRequest: '请检查搜索词或文档，然后重试。', invalidAddress: '请输入有效的服务地址。公网地址请使用 HTTPS 和默认端口。',
     empty: '没有找到结果，请换个关键词或目录。', query: '搜索文档', desktopSettings: '请在桌面端的「知识库」中管理连接。', bisheng: '毕昇',
+    localConfirmation: '连接到 {origin} 上的局域网知识库？',
+    configurationUnavailable: '无法读取知识来源。请重新打开「知识库」后重试。',
+    configurationChanged: '来源配置已更新。请重新打开该来源后重试。',
+    credentialUnavailable: '无法保存连接，请重试。',
+    credentialRequired: '地址或账号已变更，请填写对应的凭据。',
+    keepCredential: '留空可保留现有凭据',
+    invalidSource: '请选择已添加的知识来源。',
+    listingFailed: '无法读取知识来源。',
+    invalidReference: '所选知识库引用无效。',
+    unavailableReference: '所选文档暂不可用。',
   },
   'zh-TW': {
     importSources: '匯入舊版知識來源', importedDraft: '填寫憑證後儲存連線。',
@@ -109,15 +135,26 @@ const translations = {
   },
 };
 
-export async function loadWords() {
+async function readLocale(fetcher) {
   let locale = 'en';
   try {
-    const response = await fetch('/app-context');
+    const response = await fetcher('/app-context');
     if (response.ok) locale = (await response.json()).context?.locale ?? 'en';
   } catch {
     // Static previews use the host's English fallback.
   }
-  document.documentElement.lang = Object.hasOwn(translations, locale) ? locale : 'en';
-  document.title = translations[document.documentElement.lang].title;
-  return { ...en, ...translations[document.documentElement.lang] };
+  return Object.hasOwn(translations, locale) ? locale : 'en';
+}
+
+export async function readWords(fetcher) {
+  const locale = await readLocale(fetcher);
+  return { ...en, ...translations[locale] };
+}
+
+export async function loadWords() {
+  const locale = await readLocale(fetch);
+  const words = { ...en, ...translations[locale] };
+  document.documentElement.lang = locale;
+  document.title = words.title;
+  return words;
 }

@@ -10,11 +10,11 @@ const PREVIEW_CHARS = 16_000;
 const MAX_DOCUMENT_BYTES = 100 * 1024 * 1024;
 export const MAX_UPLOAD_CHUNK = 128 * 1024;
 const UPLOAD_TTL_MS = 5 * 60_000;
-const names = { bisheng: '毕昇 / BISHENG', gbrain: 'GBrain' } as const;
-const slots = ['bisheng', 'gbrain', 'source1', 'source2'] as const;
+const names = { bisheng: '毕昇', gbrain: 'GBrain' } as const;
+const managedSource = /^ks_[a-f0-9]{24}$/u;
+const slots = new Set(['bisheng', 'gbrain', 'source1', 'source2']);
 const methods = ['probe', 'bases', 'browse', 'search', 'read', 'chunks', 'preview', 'graph', 'expand',
   'createBegin', 'createChunk', 'createFinish', 'createCancel'] as const;
-type Slot = typeof slots[number];
 type Operation = typeof methods[number];
 type ErrorCode = 'invalidRequest' | 'notConfigured' | 'connectionFailed' | 'operationFailed' | 'uploadBusy' | 'formatUnsupported';
 type Reply = { ok: true; value: unknown } | { ok: false; error: ErrorCode };
@@ -99,10 +99,11 @@ function listNodes(nodes: KnowledgeNode[]) {
 }
 
 export async function execute(request: Request, fetchForOrigin = providerFetch): Promise<Reply> {
-  const [raw, operation] = typeof request.method === 'string' ? request.method.split('/') : [];
-  const slot = slots.find(value => value === raw);
-  if (!slot || !methods.includes(operation as Operation) || request.method !== `${slot}/${operation}`) return failed('invalidRequest');
-  const config = connection(slot, request.cindy?.secrets?.[`${slot}_connection`]);
+  const [slot, operation] = typeof request.method === 'string' ? request.method.split('/') : [];
+  if (!slot || (!slots.has(slot) && !managedSource.test(slot)) || !methods.includes(operation as Operation)
+    || request.method !== `${slot}/${operation}`) return failed('invalidRequest');
+  const key = slots.has(slot) ? `${slot}_connection` : slot;
+  const config = connection(slot, request.cindy?.secrets?.[key]);
   if (!config || config.generation !== request.params?.generation) return failed('notConfigured');
   const { source, password, origin, generation, local } = config;
   const params = request.params;
@@ -122,8 +123,10 @@ export async function execute(request: Request, fetchForOrigin = providerFetch):
     releaseDocument(document);
   }
 
+  const budget = typeof params?.searchTimeoutMs === 'number' && Number.isInteger(params.searchTimeoutMs) && operation === 'search'
+    ? Math.max(1000, Math.min(10_000, params.searchTimeoutMs)) : undefined;
   const fetch = fetchForOrigin === providerFetch
-    ? providerFetch(origin, { write: operation === 'createFinish', local })
+    ? providerFetch(origin, { write: operation === 'createFinish', local, deadlineMs: budget })
     : fetchForOrigin(origin);
   const adapter = source.type === 'bisheng'
     ? new BishengRestAdapter({ fetchFn: fetch, resolveCredential: () => password })
@@ -211,7 +214,7 @@ function text(value: unknown, limit: number): string | undefined {
   return value.trim() || undefined;
 }
 
-function connection(slot: Slot, raw: string | undefined) {
+function connection(slot: string, raw: string | undefined) {
   if (!raw || raw.length > 4096) return undefined;
   try {
     const value = JSON.parse(raw);

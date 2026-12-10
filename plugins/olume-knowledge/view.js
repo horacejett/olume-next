@@ -1,4 +1,4 @@
-import { configuredConnection, readConnectionState, SOURCES } from './connection-state.js';
+import { listKnowledgeSources } from './connection-state.js';
 import { createGraphViewport, mergeGraph } from './graph-view.js';
 import { loadWords } from './locale.js';
 import { renderSourceManager } from './source-view.js';
@@ -25,6 +25,7 @@ for (const element of document.querySelectorAll('[data-copy]')) element.textCont
 $('query').ariaLabel = words.query;
 $('query').placeholder = words.query;
 $('breadcrumbs').ariaLabel = words.browse;
+$('sources').ariaLabel = words.sources;
 $('graph-search').ariaLabel = words.graphSearch;
 $('graph-search').placeholder = words.graphSearch;
 const graphViewport = createGraphViewport($('graph-canvas'), {
@@ -125,14 +126,21 @@ function appendNodes() {
   for (const item of remainingResults.splice(0, 100)) {
     const row = document.createElement('li');
     row.append(action(item.title, () => {
+      if (item.source) {
+        const config = available.find(config => config.source === item.source && config.generation === item.generation);
+        if (!config) return formError('status', 'configurationChanged');
+        sources.value = item.source;
+        clearResults();
+        show('graph', selected()?.kind === 'gbrain');
+      }
       if (item.kind === 'folder' || item.kind === 'base') {
         folders.push({ id: item.id, title: item.title });
         void browse();
-      } else void openDocument(item.nodeId || item.id);
+      } else void openDocument(item.nodeId || item.id, item.generation);
     }));
-    if (item.status || item.excerpt) {
+    if (item.status || item.excerpt || item.sourceLabel) {
       const caption = document.createElement('small');
-      caption.textContent = item.status || item.excerpt;
+      caption.textContent = [item.sourceLabel, item.status || item.excerpt].filter(Boolean).join(' · ');
       row.append(caption);
     }
     results.append(row);
@@ -152,8 +160,8 @@ async function browse() {
   if (list) showNodes(list);
 }
 
-async function openDocument(nodeId) {
-  const doc = await visibleRequest('read', { nodeId });
+async function openDocument(nodeId, referenceGeneration) {
+  const doc = await visibleRequest('read', { nodeId, referenceGeneration });
   if (!doc) return;
   documentState = doc;
   show('welcome', false);
@@ -271,12 +279,13 @@ async function searchGraph(source, query, searchRevision) {
 }
 
 async function refresh(textAfter) {
-  const state = await readConnectionState(fetch);
+  const { configured } = await listKnowledgeSources(fetch);
   const current = sources.value;
-  available = SOURCES.map(source => configuredConnection(state, source)).filter(config => config?.state === 'ready');
+  available = configured.filter(config => config.state === 'ready');
   sources.replaceChildren(...available.map(config => new Option(labelFor(config), config.source)));
   if (available.some(config => config.source === current)) sources.value = current;
   $('query').disabled = $('browse').disabled = !selected();
+  show('search-all', available.length > 1);
   show('graph', selected()?.kind === 'gbrain');
   clearResults();
   if (selected()) await browse();
@@ -331,6 +340,16 @@ $('search-form').addEventListener('submit', async event => {
   clearResults();
   const list = await visibleRequest('search', { query: $('query').value });
   if (list) showNodes(list);
+});
+$('search-all').addEventListener('click', async () => {
+  if (!$('query').reportValidity()) return;
+  clearResults();
+  const catalog = await visibleRequest('searchAll', { query: $('query').value });
+  if (!catalog) return;
+  showNodes(catalog.hits);
+  if (catalog.failedSources.length) {
+    text('status', words.searchIncomplete.replace('{sources}', catalog.failedSources.join('、')));
+  }
 });
 $('more').addEventListener('click', async () => {
   const active = documentState;

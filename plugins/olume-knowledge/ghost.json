@@ -4,7 +4,7 @@
   "name": "Knowledge Bases",
   "description": "Browse, search, cite and add documents in BISHENG and GBrain.",
   "whenToUse": "When asked to search or cite an explicitly connected external knowledge base.",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "minCindyVersion": "0.0.55",
   "entry": "main.js",
   "launch": "on-demand",
@@ -33,6 +33,7 @@
   "node": {
     "entry": "node/worker.cjs",
     "protocol": "json-rpc-stdio",
+    "olumeKnowledgeSourceVault": 1,
     "secretBindings": [
       {
         "key": "bisheng_connection",
@@ -127,12 +128,7 @@
         "properties": {
           "source": {
             "type": "string",
-            "enum": [
-              "bisheng",
-              "gbrain",
-              "source1",
-              "source2"
-            ]
+            "pattern": "^(bisheng|gbrain|source1|source2|ks_[a-f0-9]{24})$"
           },
           "query": {
             "type": "string",
@@ -155,12 +151,7 @@
         "properties": {
           "source": {
             "type": "string",
-            "enum": [
-              "bisheng",
-              "gbrain",
-              "source1",
-              "source2"
-            ]
+            "pattern": "^(bisheng|gbrain|source1|source2|ks_[a-f0-9]{24})$"
           },
           "nodeId": {
             "type": "string",

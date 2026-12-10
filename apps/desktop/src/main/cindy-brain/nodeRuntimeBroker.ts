@@ -63,6 +63,7 @@ import {
 } from '../../shared/ghost.js';
 import { createAcpProcessTransport } from '../maker-host/acp-transport.js';
 import { resolveGhostContentPathSync } from './ghostContentTree.js';
+import { approvedKnowledgeSourceCredential, knowledgeSourceRequest, supportsKnowledgeSourceVault } from './knowledgeSourceVault.js';
 import { isGhostOwnerScopeUsable, type GhostOwnerScope } from './ghostOwnerScope.js';
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60_000;
@@ -178,6 +179,7 @@ export interface GhostNodeRuntimeBrokerDeps {
    * 未保存或保险库不可用。调用方不得记录返回值。
    */
   readSecret?: (ghostId: string, secretKey: string) => string | null;
+  readKnowledgeSourceRecord?: (ghostId: string, source: string) => string | null;
   /** Private owner/instance storage for the explicitly approved OLUME connector worker. */
   resolveConnectorDataDir?: (ghost: InstalledGhost) => string | null;
   secretSaved?: (ghostId: string, secretKey: string) => boolean;
@@ -967,6 +969,23 @@ export class GhostNodeRuntimeBroker {
         binding.methods.includes(request.method as string) &&
         (binding.entry ?? ghost.manifest.node!.entry) === entryRel,
     );
+    const knowledgeSource = ghost.manifest.id === 'olume-knowledge'
+      ? knowledgeSourceRequest(request.method, request.params)
+      : undefined;
+    if (knowledgeSource && (!knowledgeSource.valid || !supportsKnowledgeSourceVault(ghost, ghostId)
+      || entryRel !== ghost.manifest.node.entry || secretBindings.length > 0)) {
+      return errorResult('PERMISSION_DENIED', '当前知识库插件没有此来源的使用权限');
+    }
+    const knowledgeInstallRevision = knowledgeSource && ghost.approval?.state === 'approved' ? ghost.approval.revision : undefined;
+    const knowledgeCredential = () => {
+      const current = this.deps.getGhost(ghostId);
+      if (!knowledgeSource || !supportsKnowledgeSourceVault(current, ghostId)
+        || current?.approval.state !== 'approved' || current.approval.revision !== knowledgeInstallRevision
+        || !requestStillCurrent() || !this.ownerScopeUsable(ghostId, ownerScopeSnapshot)) return;
+      return approvedKnowledgeSourceCredential(
+        this.deps.readKnowledgeSourceRecord?.(ghostId, knowledgeSource.source) ?? null, knowledgeSource,
+      );
+    };
 
     if (
       ghost.manifest.node.protocol === 'mcp-stdio' &&
@@ -1137,6 +1156,11 @@ export class GhostNodeRuntimeBroker {
           return errorResult('RATE_LIMITED', '这个插件同时等待的 Node 请求太多');
         }
       }
+      if (knowledgeSource) {
+        const credential = knowledgeCredential();
+        if (!credential) return errorResult('PERMISSION_DENIED', '该知识来源已停用或授权已更新');
+        hostSecrets = { [knowledgeSource.source]: credential };
+      }
       if (hostSecrets) {
         if (!requestStillCurrent()) return errorResult('PERMISSION_DENIED', '插件已停止或更新，请重新发起调用');
         for (const v of Object.values(hostSecrets)) {
@@ -1163,6 +1187,9 @@ export class GhostNodeRuntimeBroker {
         hostSecrets = undefined;
       }
       const result = await pendingResult;
+      if (knowledgeSource && !knowledgeCredential()) {
+        return errorResult('PERMISSION_DENIED', '该知识来源已停用或授权已更新');
+      }
       return { ok: true, result };
     } catch (error) {
       if (error instanceof NodeRpcError) {

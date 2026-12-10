@@ -42,7 +42,7 @@ export async function approvedLocalAddresses(
 }
 
 /** Exact origin plus pinned public DNS or explicitly approved local DNS, without redirects. */
-export function providerFetch(origin: string, options: { write?: boolean; local?: boolean } = {}): typeof fetch {
+export function providerFetch(origin: string, options: { write?: boolean; local?: boolean; deadlineMs?: number } = {}): typeof fetch {
   const host = new URL(origin).hostname.replace(/^\[|\]$/gu, '');
   // The pinned DNS guard always calls lookup with all: true.
   const lookupLocal = (hostname: string) => approvedLocalAddresses(hostname);
@@ -50,7 +50,7 @@ export function providerFetch(origin: string, options: { write?: boolean; local?
     policy: { allowedHostnames: [host], hostnameAllowlist: [host] },
     lookupFn: lookupLocal as unknown as typeof lookup,
   } : {};
-  const deadline = AbortSignal.timeout(options.write ? 100_000 : 24_000);
+  const deadline = AbortSignal.timeout(options.deadlineMs ?? (options.write ? 100_000 : 24_000));
   return async (input, init) => {
     const url = approvedRequest(input, origin);
     // MCP only uses the preconfigured POST endpoint. A separate indefinite GET stream is optional.

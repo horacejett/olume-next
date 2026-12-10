@@ -293,6 +293,7 @@ import {
 } from './runtime/electronSandboxAdapter.js';
 import { CURRENT_CINDY_REGION } from '../../shared/brandRegion.js';
 import { createGhostKvStore, removeGhostKvBestEffort, type GhostKvStore } from './ghostKvStore.js';
+import { handleKnowledgeSourceVault, KNOWLEDGE_SOURCE_VAULT_PATH, supportsKnowledgeSourceVault } from './knowledgeSourceVault.js';
 import { CONNECTOR_SOURCES_KEY, isConnectorSourceId, OLUME_CONNECTORS_ID, readConnectorSourceProjection } from '../../shared/connectorTaskSources.js';
 import { connectorSourceOrigin, getConnectorTaskSource, markConnectorTaskSourcePending, resolveConnectorTaskSource } from './connectorTaskSources.js';
 import { handleGhostHarnessesRequest, type GhostHarnessesEndpointStore } from './runtime/ghostHarnessesEndpoint.js';
@@ -561,6 +562,7 @@ import { runGhostPreviewNavigation } from './ghostPreviewNavigation.js';
 import { ownerScopedGhostPartitionForInstalledGhost, resolveGhostWebviewPartitionClaim } from './ghostWebviewPartition.js';
 import {
   ghostSecretSaved,
+  listGhostSecretKeys,
   readGhostSecret,
   readGhostSecretStrict,
   getProviderSecretStore,
@@ -571,6 +573,7 @@ import {
   removeGhostSecrets,
   setMivoSecretAliasVerifier,
   storeGhostSecret,
+  storeGhostSecretRecord,
 } from '../secrets/providerSecretStore.js';
 import { getActiveCatalog, getXdGatewayModels } from '../maker-host/active-catalog.js';
 import {
@@ -2365,6 +2368,7 @@ export function getGhostNodeRuntimeBroker(): GhostNodeRuntimeBroker {
           && canonicalDir === path.join(canonicalOwner, 'connector-runtime', storagePart) ? canonicalDir : null;
       },
       readSecret: (ghostId, secretKey) => readGhostSecret(ghostId, secretKey),
+      readKnowledgeSourceRecord: readGhostSecretStrict,
       secretSaved: ghostSecretSaved,
       resolveOauthSecret: async (ghostId, secretKey, accountId) => {
         const ghost = findGhostForInstanceId(ghostId);
@@ -8462,9 +8466,49 @@ export function registerGhostIpc(): void {
   // 旧快照);login-email 派生凭证没有收单动作,不在键集内。保险库真身 =
   // providerSecretStore(safeStorage 键名与官方别名同一套)。卸下后的残留
   // 请求查无此意识,统一 404。
-  setGhostSecretsHandler(async ({ ghostId, method, pathname, readBodyText, isCurrent }) => {
+  setGhostSecretsHandler(async ({ ghostId, method, pathname, readBodyText, isCurrent, desktopRequest }) => {
     const ghost = findGhostForInstanceId(ghostId);
     if (!ghost) return { status: 404 };
+    if (pathname === KNOWLEDGE_SOURCE_VAULT_PATH || pathname.startsWith(`${KNOWLEDGE_SOURCE_VAULT_PATH}/`)) {
+      if (!desktopRequest || !supportsKnowledgeSourceVault(ghost, ghostId)) return { status: 404 };
+      const boundOwner = getActiveAppSession();
+      const approval = ghost.approval;
+      if (!boundOwner.dataOwnerId || approval.state !== 'approved') return { status: 403 };
+      return handleKnowledgeSourceVault({
+        method, pathname, readBodyText,
+        isCurrent: () => {
+          if (!isCurrent() || !ghostOwnerScope.isStable(boundOwner)) return false;
+          const current = findGhostForInstanceId(ghostId);
+          return supportsKnowledgeSourceVault(current, ghostId)
+            && current?.approval.state === 'approved' && current.approval.revision === approval.revision;
+        },
+        vault: {
+          keys: () => listGhostSecretKeys(ghostId),
+          read: (source) => readGhostSecretStrict(ghostId, source),
+          write: (source, value) => storeGhostSecretRecord(ghostId, source, value),
+          remove: (source) => {
+            removeGhostSecret(ghostId, source);
+            return !ghostSecretSaved(ghostId, source);
+          },
+        },
+        confirm: async ({ kind, url }) => {
+          const parent = mainShellWindows().find(window => window.isVisible() && !window.isMinimized());
+          if (!parent) return false;
+          const locale = getResolvedMainLocale();
+          const chinese = locale.toLowerCase().startsWith('zh');
+          const provider = kind === 'bisheng' ? (chinese ? '毕昇' : 'BISHENG') : 'GBrain';
+          const options = {
+            type: 'question' as const, noLink: true, defaultId: 1, cancelId: 1,
+            title: chinese ? '连接知识库' : 'Connect knowledge base',
+            message: chinese ? `连接此 ${provider} 知识库？` : `Connect to this ${provider} knowledge base?`,
+            detail: url,
+            buttons: chinese ? ['连接', '取消'] : ['Connect', 'Cancel'],
+          };
+          const { response } = await dialog.showMessageBox(parent, options);
+          return response === 0;
+        },
+      });
+    }
     const networkSecretDecls = ghost.manifest.network?.secrets ?? [];
     const nodeSecretDecls = (ghost.manifest.node?.secretBindings ?? []).filter(
       (s) => !s.oauthSecret,

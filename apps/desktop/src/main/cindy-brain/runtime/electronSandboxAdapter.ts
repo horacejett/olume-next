@@ -302,6 +302,7 @@ type GhostSecretsProtocolHandler = (args: {
   pathname: string;
   readBodyText: () => Promise<string>;
   isCurrent: () => boolean;
+  desktopRequest?: true;
 }) => Promise<{ status: number; body?: string }>;
 
 let ghostHarnessesHandler: GhostSecretsProtocolHandler | null = null;
@@ -638,7 +639,8 @@ function registerGhostProtocol(
           method: request.method,
           pathname: url.pathname,
           readBodyText: () => readBoundedBodyText(request),
-          isCurrent: isRegistrationCurrent,
+          isCurrent: () => isRegistrationCurrent() && !request.signal.aborted,
+          desktopRequest: true,
         });
         return new Response(out.body ?? null, {
           status: out.status,
