@@ -294,7 +294,7 @@ import {
 import { CURRENT_CINDY_REGION } from '../../shared/brandRegion.js';
 import { createGhostKvStore, removeGhostKvBestEffort, type GhostKvStore } from './ghostKvStore.js';
 import { CONNECTOR_SOURCES_KEY, isConnectorSourceId, OLUME_CONNECTORS_ID, readConnectorSourceProjection } from '../../shared/connectorTaskSources.js';
-import { connectorSourceOrigin, getConnectorTaskSource, resolveConnectorTaskSource } from './connectorTaskSources.js';
+import { connectorSourceOrigin, getConnectorTaskSource, markConnectorTaskSourcePending, resolveConnectorTaskSource } from './connectorTaskSources.js';
 import { handleGhostHarnessesRequest, type GhostHarnessesEndpointStore } from './runtime/ghostHarnessesEndpoint.js';
 import { handleGhostEngineSettingsRequest } from './runtime/ghostEngineSettingsEndpoint.js';
 import { registerLocalPluginEngineIpc } from './localPluginEngineIpc.js';
@@ -5701,6 +5701,44 @@ const connectorBindings = createGhostKvStore({
   log,
 });
 
+function readInstalledConnectorSources() {
+  const ghost = findGhostForInstanceId(OLUME_CONNECTORS_ID, null);
+  const origin = connectorSourceOrigin(ghost);
+  if (!ghost || !origin || !ghostSetupKvStore) return null;
+  return {
+    origin,
+    catalog: ghostSetupKvStore.readStrict(installedGhostStoragePart(ghost))[CONNECTOR_SOURCES_KEY],
+  };
+}
+
+/** No legacy address, identifier or credential is used to enumerate current connections. */
+export function getLegacyContinuationConnectorSources() {
+  if (isAppSessionBoundaryPending()) return [];
+  const connector = readInstalledConnectorSources();
+  return connector ? readConnectorSourceProjection(connector.catalog) : [];
+}
+
+/** Called by the trusted continuation flow after creating the new account-scoped local task. */
+export async function setLegacyContinuationConnectorSource(sessionId: string, choice: string | null): Promise<void> {
+  const owner = captureGhostMutationOwner();
+  const session = await getSessionRowSnapshot(sessionId);
+  if (!session || session.status !== 'active' || session.remoteHostId || session.agentDeviceId || session.orcaRemoteLead) {
+    throw new Error('无法为此任务设置连接器来源。');
+  }
+  const release = beginGhostMutation(owner);
+  try {
+    if (choice === null) {
+      markConnectorTaskSourcePending(connectorBindings, sessionId);
+      return;
+    }
+    const connector = readInstalledConnectorSources();
+    if (!connector) throw new Error('当前没有可用的连接器。');
+    getConnectorTaskSource(connectorBindings, sessionId, connector.origin, connector.catalog, choice);
+  } finally {
+    release();
+  }
+}
+
 export function resolveGhostConnectorTaskSource(ghost: InstalledGhost, sessionId: string) {
   const origin = connectorSourceOrigin(ghost);
   if (!origin || !ghostSetupKvStore || isAppSessionBoundaryPending()) return { ok: false } as const;
@@ -9119,12 +9157,14 @@ export function registerGhostIpc(): void {
     }
     const release = beginGhostMutation(owner);
     try {
-      const ghost = findGhostForInstanceId(OLUME_CONNECTORS_ID, null);
-      const origin = connectorSourceOrigin(ghost);
-      if (!ghost || !origin || !ghostSetupKvStore) return null;
-      const catalog = ghostSetupKvStore.readStrict(installedGhostStoragePart(ghost))[CONNECTOR_SOURCES_KEY];
-      if (sessionId === null) return { selectedId: null, selectionUnavailable: false, sources: readConnectorSourceProjection(catalog) };
-      return getConnectorTaskSource(connectorBindings, sessionId, origin, catalog, choice);
+      const connector = readInstalledConnectorSources();
+      if (!connector) return null;
+      if (sessionId === null) return {
+        selectedId: null,
+        selectionUnavailable: false,
+        sources: readConnectorSourceProjection(connector.catalog),
+      };
+      return getConnectorTaskSource(connectorBindings, sessionId, connector.origin, connector.catalog, choice);
     } finally {
       release();
     }
