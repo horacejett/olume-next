@@ -6,8 +6,8 @@
   const connectionState = import('./connection-state.js');
   const locale = import('./locale.js');
   let words = locale.then(module => module.readWords(fetch));
-  const MAX_RESOURCE_ID_LENGTH = 256;
-  const resourceIdPattern = /^(bisheng|gbrain|source1|source2|ks_[a-f0-9]{24}):([0-9a-f-]{36}):([^\u0000-\u001f\u007f\u2028\u2029]+)$/u;
+  const references = import('./resource-reference.js');
+  const referenceLibrary = request => cindy.library(request);
   const failed = { ok: false, error: 'operationFailed' };
   const missing = { ok: false, error: 'notConfigured' };
 
@@ -178,12 +178,14 @@
           return cindy.send({ type: 'tool-result', callId: message.callId, ok: false, message: text.invalidRequest });
         }
         const { hits } = await searchSources(query, message.callId);
-        const resources = hits.flatMap(hit => {
-          const id = `${hit.source}:${hit.generation}:${hit.nodeId}`;
-          return id.length <= MAX_RESOURCE_ID_LENGTH && resourceIdPattern.test(id)
-            ? [{ id, title: hit.title, sourceLabel: hit.sourceLabel }] : [];
-        });
-        cindy.send({ type: 'tool-result', callId: message.callId, ok: true, result: resources.slice(0, 8) });
+        const { knowledgeReferenceId } = await references;
+        const resources = [];
+        for (const hit of hits) {
+          const id = await knowledgeReferenceId(hit, referenceLibrary);
+          if (id) resources.push({ id, title: hit.title, sourceLabel: hit.sourceLabel });
+          if (resources.length === 8) break;
+        }
+        cindy.send({ type: 'tool-result', callId: message.callId, ok: true, result: resources });
       } catch {
         cindy.send({ type: 'tool-result', callId: message.callId, ok: false, message: text.operationFailed });
       }
@@ -192,9 +194,14 @@
 
     if (message.tool === 'resolve_knowledge_resource') {
       const id = message.args?.resourceId;
-      const parts = typeof id === 'string' && id.length <= MAX_RESOURCE_ID_LENGTH ? resourceIdPattern.exec(id) : null;
-      if (!parts) {
+      const { isKnowledgeReference, readKnowledgeReference } = await references;
+      if (!isKnowledgeReference(id)) {
         cindy.send({ type: 'tool-result', callId: message.callId, ok: false, message: text.invalidReference });
+        return;
+      }
+      const parts = await readKnowledgeReference(id, referenceLibrary);
+      if (!parts) {
+        cindy.send({ type: 'tool-result', callId: message.callId, ok: false, message: text.unavailableReference });
         return;
       }
       const [, source, referenceGeneration, nodeId] = parts;

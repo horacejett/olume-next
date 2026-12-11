@@ -11,6 +11,7 @@ const EXPORT_CHUNK_BYTES = 256 * 1024;
 export async function saveRecordingAs(service, id) {
   const meeting = await service.detail(id);
   if (!meeting || meeting.state !== 'ready' || !meeting.bytes) return fail('invalidRequest');
+  // eslint-disable-next-line no-control-regex -- 音频文件名需要移除控制字符。
   const title = meeting.title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 180).trim();
   const name = `${title || 'Meeting'}${meeting.ext}`;
   if (meeting.libraryPath) {

@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm';
 const code = readFile(new URL('../main.js', import.meta.url), 'utf8');
 const stateModule = import(new URL('../connection-state.js', import.meta.url).href);
 const localeModule = import(new URL('../locale.js', import.meta.url).href);
+const referencesModule = import(new URL('../resource-reference.js', import.meta.url).href);
 const before = '11111111-1111-1111-1111-111111111234';
 const after = '22222222-2222-2222-2222-222222221234';
 
@@ -13,7 +14,7 @@ type State = 'ready' | 'changing' | 'disconnected';
 type StateDatabase = { connections: Record<string, { state: State; generation: string }> };
 
 async function setup(nodeResult: (request: Record<string, unknown>) => Promise<unknown>, initial?: StateDatabase,
-    managed?: Record<string, Record<string, unknown>>) {
+    managed?: Record<string, Record<string, unknown>>, libraryFiles = new Map<string, string>()) {
   let current = initial ?? { connections: { gbrain: { state: 'ready', generation: before } } };
   let queued: Promise<unknown> = Promise.resolve();
   const requests: Record<string, unknown>[] = [];
@@ -45,18 +46,28 @@ async function setup(nodeResult: (request: Record<string, unknown>) => Promise<u
     return result;
   } };
   runInNewContext((await code).replace("import('./connection-state.js')", 'connectionStateModule')
-    .replace("import('./locale.js')", 'localeModule'), {
+    .replace("import('./locale.js')", 'localeModule')
+    .replace("import('./resource-reference.js')", 'referencesModule'), {
     BroadcastChannel: class {
       set onmessage(value: typeof broadcast) { broadcast = value; }
       postMessage(message: Record<string, unknown>) { pushed.push(message); }
     },
     connectionStateModule: stateModule,
     localeModule,
+    referencesModule,
     fetch: fetcher,
     URL,
     navigator: { locks },
     cindy: {
       onHostMessage: (callback: typeof handler) => { handler = callback; },
+      library: async ({ op, path, content }: { op: string; path: string; content: string }) => {
+        if (op === 'open') return { ok: true };
+        if (op === 'read') return { ok: libraryFiles.has(path), content: libraryFiles.get(path) };
+        equal(op, 'write');
+        if (libraryFiles.has(path)) return { ok: false, errorCode: 'ALREADY_EXISTS' };
+        libraryFiles.set(path, content);
+        return { ok: true };
+      },
       node: { request: async (request: Record<string, unknown>) => {
         requests.push(request);
         return nodeResult(request);
@@ -192,6 +203,45 @@ test('desktop resource palette returns metadata and resolves only an identical s
   await read.call('resolve_knowledge_resource', { resourceId: `gbrain:${after}:policy/operating` });
   equal(read.requests.length, 1);
   equal(read.messages[1].ok, false);
+});
+
+
+test('超长文档引用可跨逻辑页重开，仅以原知识来源和授权代次读取', async () => {
+  const files = new Map<string, string>();
+  const nodeId = '政策/'.repeat(130) + '文档';
+  const searchResult = { ok: true, result: { ok: true, value: [
+    { nodeId, title: '长路径文档', excerpt: '正文不可进入任务引用' },
+  ] } };
+  const search = await setup(async () => searchResult, undefined, undefined, files);
+  await search.call('search_knowledge_resources', { query: '政策' });
+  const [entry] = search.messages[0].result as { id: string; title: string }[];
+  ok(/^kr1:[0-9a-f]{64}$/.test(entry.id));
+  equal(entry.title, '长路径文档');
+  ok(!JSON.stringify(search.messages[0]).includes(nodeId));
+  ok(!JSON.stringify(search.messages[0]).includes('正文不可进入任务引用'));
+  await search.call('search_knowledge_resources', { query: '政策' });
+  deepEqual(search.messages[1].result, search.messages[0].result);
+  equal(files.size, 1);
+
+  const reopened = await setup(async () => toolResult, undefined, undefined, files);
+  await reopened.call('resolve_knowledge_resource', { resourceId: entry.id });
+  equal(reopened.messages[0].ok, true);
+  equal((reopened.requests[0].params as { nodeId: string }).nodeId, nodeId);
+  const replaced = await setup(async () => toolResult,
+    { connections: { gbrain: { state: 'ready', generation: after } } }, undefined, files);
+  await replaced.call('resolve_knowledge_resource', { resourceId: entry.id });
+  equal(replaced.messages[0].ok, false);
+  equal(replaced.requests.length, 0);
+  const differentOwner = await setup(async () => toolResult);
+  await differentOwner.call('resolve_knowledge_resource', { resourceId: entry.id });
+  equal(differentOwner.messages[0].ok, false);
+  equal(differentOwner.requests.length, 0);
+
+  const [stored] = files.keys();
+  files.set(stored, `gbrain:${before}:伪造的目标`);
+  await reopened.call('resolve_knowledge_resource', { resourceId: entry.id });
+  equal(reopened.messages[1].ok, false);
+  equal(reopened.requests.length, 1);
 });
 
 test('all 12 knowledge sources are searchable with controlled concurrency and failure detail', async () => {

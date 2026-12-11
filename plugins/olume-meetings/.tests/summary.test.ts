@@ -17,7 +17,7 @@ async function setup() {
     { name: 'synthetic.wav', bytes: wav(), duration: 1 }, new AbortController().signal,
   );
   const original = fixture.host.send;
-  const model = vi.fn(async (_request: Record<string, unknown>): Promise<Record<string, unknown>> => ({
+  const model = vi.fn<(request: Record<string, unknown>) => Promise<Record<string, unknown>>>(async () => ({
     ok: true, model: 'synthetic-oneshot', text: JSON.stringify({
       overview: 'A：说明进度', keyPoints: ['本周完成'], decisions: ['保持计划'],
       actionItems: [{ text: '确认验收', assignee: 'A', dueDate: '2026-12-12' }], topics: ['进度'],

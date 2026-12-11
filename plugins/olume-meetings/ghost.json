@@ -3,7 +3,7 @@
   "id": "olume-meetings",
   "name": "Meetings",
   "description": "Record or import meeting audio, transcribe it and organize notes.",
-  "version": "0.2.0-candidate.3",
+  "version": "0.2.0-candidate.4",
   "minCindyVersion": "0.0.55",
   "entry": "main.js",
   "launch": "on-demand",

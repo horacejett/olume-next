@@ -6,11 +6,16 @@ import { createConnectorService } from '../src/service.ts';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const service = createConnectorService();
 const files = new Map([['/view.css', 'text/css'], ['/view.js', 'text/javascript'], ['/main.js', 'text/javascript'],
-  ['/connection-state.js', 'text/javascript'], ['/settings.js', 'text/javascript']]);
+  ['/connection-state.js', 'text/javascript'], ['/settings.js', 'text/javascript'],
+  ['/platform-locale.js', 'text/javascript'], ['/wake.js', 'text/javascript']]);
 let state = {};
 let credentialSaved = false;
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
+  if (url.pathname === '/wake' && request.method === 'POST') {
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({ state: 'running' })); return;
+  }
   if (url.pathname === '/catalog') {
     response.setHeader('content-type', 'application/json');
     response.end(JSON.stringify(await service.handle('connector/providers', {}))); return;

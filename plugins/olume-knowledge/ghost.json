@@ -4,10 +4,11 @@
   "name": "Knowledge Bases",
   "description": "Browse, search, cite and add documents in BISHENG and GBrain.",
   "whenToUse": "When asked to search or cite an explicitly connected external knowledge base.",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "minCindyVersion": "0.0.55",
   "entry": "main.js",
   "launch": "on-demand",
+  "library": true,
   "command": "knowledge",
   "mainView": {
     "title": "Knowledge Bases",

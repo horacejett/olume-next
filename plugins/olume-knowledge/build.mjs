@@ -58,7 +58,7 @@ const graphLayout = await build({
   legalComments: 'inline',
 });
 archive.file('graph-layout.js', graphLayout.outputFiles[0].contents);
-for (const file of ['ghost.json', 'connection-state.js', 'legacy-sources.js', 'locale.js', 'main.js', 'main-view.html', 'settings.html', 'settings.js', 'view.js', 'source-view.js', 'graph-view.js', 'view.css', 'LICENSE', 'NOTICE']) {
+for (const file of ['ghost.json', 'connection-state.js', 'legacy-sources.js', 'locale.js', 'resource-reference.js', 'main.js', 'main-view.html', 'settings.html', 'settings.js', 'view.js', 'source-view.js', 'graph-view.js', 'view.css', 'LICENSE', 'NOTICE']) {
   archive.file(file, await readFile(join(dir, file)));
 }
 for (const folder of ['locales', 'licenses']) {

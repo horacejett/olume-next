@@ -8,6 +8,11 @@ export default [
       globals: Object.fromEntries(
         [
           'document',
+          'navigator',
+          'window',
+          'File',
+          'TextEncoder',
+          'atob',
           'crypto',
           'btoa',
           'URL',

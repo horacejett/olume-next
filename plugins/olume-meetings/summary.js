@@ -148,6 +148,7 @@ export class SummaryController {
   renameSpeaker(hash, speaker, value) {
     return this.store.run(async () => {
       const name = value.trim();
+      // eslint-disable-next-line no-control-regex -- 拒绝说话人名称中的控制字符。
       if (!name || name.length > 60 || /[\x00-\x1F\x7F]/u.test(name)) fail('invalidSpeaker');
       const meeting = await this.store.get(hash);
       const segments = meeting?.transcription?.transcript.segments;

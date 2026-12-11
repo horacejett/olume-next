@@ -2,6 +2,8 @@ import { CONNECTION_LOCK, readConnectionState } from './connection-state.js';
 import { createOperationsView } from './platform-operations.js';
 import { accountLabel, actionDisplay, actionSearchQuery, chineseText, credentialLabel } from './platform-locale.js';
 
+import { wakeConnector } from './wake.js';
+
 class ConnectorUiError extends Error {}
 
 function errorText(error) {
@@ -424,12 +426,14 @@ search.addEventListener('input', () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => { void renderCatalog(); }, 200);
 });
-document.getElementById('refresh').addEventListener('click', async () => {
-  try { await readConnections(); await renderCatalog(); } catch (error) { showError(error); }
-});
+const refresh = document.getElementById('refresh');
+refresh.addEventListener('click', () => void initialize());
 
 async function initialize() {
+  if (refresh.disabled) return;
+  refresh.disabled = true;
   try {
+    if (!await wakeConnector()) throw new ConnectorUiError('连接器暂未启动，请检查插件是否启用后重试。');
     await ensureRuntimeKey();
     await readConnections();
     await renderCatalog();
@@ -438,6 +442,8 @@ async function initialize() {
   } catch (error) {
     showError(error);
     fallback.hidden = false;
+  } finally {
+    refresh.disabled = false;
   }
 }
 void initialize();

@@ -1,4 +1,5 @@
 import { actionDisplay } from './platform-locale.js';
+import { wakeConnector } from './wake.js';
 
 const channel = new BroadcastChannel('olume-connectors-catalog-v1');
 const status = document.getElementById('status');
@@ -6,16 +7,19 @@ const providers = document.getElementById('providers');
 const refresh = document.getElementById('refresh');
 let pending;
 let timer;
-function load() {
-  pending = crypto.randomUUID();
+function showUnavailable() {
+  pending = undefined;
+  refresh.disabled = false;
+  status.textContent = '暂时无法加载平台，请重试。';
+}
+
+async function load() {
+  if (refresh.disabled) return;
   refresh.disabled = true;
   status.textContent = '正在加载平台…';
-  clearTimeout(timer);
-  timer = setTimeout(() => {
-    pending = undefined;
-    refresh.disabled = false;
-    status.textContent = '暂时无法加载平台，请重试。';
-  }, 12_000);
+  if (!await wakeConnector()) return showUnavailable();
+  pending = crypto.randomUUID();
+  timer = setTimeout(showUnavailable, 12_000);
   channel.postMessage({ type: 'catalog', id: pending });
 }
 channel.onmessage = ({ data }) => {
