@@ -2,7 +2,7 @@
 
 **跨 Agent / 模型接续先读统一交接。** 下一代 OLUME 工作台包含 BOT、任务、技能和自动化。主线负责工作台及上游对标，会议、外部知识库和连接器由官方插件专项维护。 [统一工作原则与开发交接](docs/olume/HANDOVER.md)
 
-**当前源码审计**固定比较 OLUME 主线与 Cindy v0.1.172。报告包括完整路径清单、必要差异和下一条基线建议。 [主线源码对照](docs/upstream-parity/mainline-v172-audit-2026-12-11.md)
+**当前源码审计**固定比较 OLUME 主线与 Cindy v0.1.172。报告包括完整路径清单、必要差异和现有主线的移植顺序。 [主线源码对照](docs/upstream-parity/mainline-v172-audit-2026-12-11.md)
 
 云服务和移动 H5 独立发布，版本及验收持续记录在交接正本。 [独立发行记录](docs/olume/HANDOVER.md#2-目录分支版本与证据位置)
 

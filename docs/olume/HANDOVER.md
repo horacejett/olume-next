@@ -6,9 +6,11 @@
 
 ## 1. 接手先看这几件事
 
+**2026-12-11 主线增量移植首项**。在现有桌面分支接入正式上游 Antigravity `run_tool` 参数修复及原 HTTP 回归。当前归属明确为工作台客户端、官方插件、OLUME 自有云三条线。 [进展与接续](../upstream-parity/mainline-v172-audit-2026-12-11.md#首项已移植)
+
 **长期规则｜每轮开发都追平正式上游**。功能、修复、优化和专项开工即核对 Cindy 最新正式发布与当前整合基线。无冲突的源码、完整接线和测试原样引入。同类上游能力完整覆盖时，默认替换自研实现。有缺口时采用上游主体并用现有 OLUME 代码补齐。遇到影响自有功能、数据兼容或既定原则的实质冲突，只暂停冲突部分，说明影响后交维护者决定。 2026-12-08 维护者重申直接引入可复用的已实现能力，内部接口先落、产品入口接续推进，互不依赖的部分及时整合。 [长期规则](../../AGENTS.md) · [上游升级验收](iterations/release-readiness.md#7-u01-可重复上游升级流程)
 
-**2026-12-11 工作台主线源码审计**。锁定正式上游 v0.1.172 `ebc9832cef81`、当前 OLUME 主线 `d867174295e7` 和已签名桌面 0.0.63 `d38953e5835c`。逐路径核对三棵 Git 树，原样复用规则、必要差异、已回植和实际缺口见报告。建议从有官方祖先的正式 tag 建候选并重放必要差异，待评估起点。 [对照报告与逐路径清单](../upstream-parity/mainline-v172-audit-2026-12-11.md)
+**2026-12-11 工作台主线源码审计**。锁定正式上游 v0.1.172 `ebc9832cef81`、当前 OLUME 主线 `d867174295e7` 和已签名桌面 0.0.63 `d38953e5835c`。逐路径核对三棵 Git 树，原样复用规则、必要差异、已回植和实际缺口见报告。维护者确认沿当前 `codex/olume-foundation` 增量移植，保留累计完成的品牌、身份、自有服务接线和历史兼容。 [对照报告与逐路径清单](../upstream-parity/mainline-v172-audit-2026-12-11.md)
 
 **2026-12-10 解除桌面插件的额外限制**。知识库支持超过四个来源、同一地址多账号、目录翻页和长文续读。会议可直接转写超过 50 MiB 的录音，按供方实际单次限制分段 PCM WAV，旧归档按记录导入。三插件补齐简体中文。桌面 typecheck、520 项宿主和 192 项插件回归通过。本轮候选已打包，正式市场发布继续经宿主审阅、签名及联验。 [候选验收](https://github.com/horacejett/olume-next/blob/codex/legacy-plugin-workflows/docs/olume/iterations/legacy-plugin-workflows-2026-12-10.md#多来源长录音与简体中文复核) · [桌面审阅](https://github.com/horacejett/olume-next/pull/4)
 
@@ -319,8 +321,9 @@ git -C /Users/horacejett/Documents/OLume-cloud diff --check
 
 ### 2026-12-11 工作台主线与插件会话
 
-- 主线基线建议从 Cindy v0.1.172 固定提交建有官方祖先的候选。先核对应用身份、数据库升级与回退、自有云的真实服务合同，再接工作台入口、三项插件宿主和 H5。积累的回植按来源折叠，逐项保留必要差异。候选起点及切换仍待评估，已签名 0.0.63 有独立发行基线。 [主线差异和建议](../upstream-parity/mainline-v172-audit-2026-12-11.md#建议的新起点)
-- 工作台主线沿 `codex/olume-foundation` 维护 BOT、任务、设备协作等工作台功能，持续对齐 Cindy 正式上游，并负责插件沙箱、权限、IPC、任务接口、兼容市场选择和桌面发行。
+- 维护者确认以现有主线增量接入完整上游模块。先移植可独立验证的桌面工具、任务和数据安全修复。依赖新 Host、H5 或云能力的改动按各端实际入口对齐。保留已有品牌回归，涉及数据库迁移另验 0.0.63 和开发主线的升级与回退。 [主线实施顺序](../upstream-parity/mainline-v172-audit-2026-12-11.md#现有主线的移植路线)
+- 工作台主线沿 `codex/olume-foundation` 维护 BOT、任务、设备协作等客户端功能，持续对齐 Cindy 正式上游，并负责插件沙箱、权限、IPC、任务接口、兼容市场选择和桌面发行。
+- 云服务接续使用已有「下一代 OLUME 在线服务迁移」会话 `01a17ba4-5673-7f63-a969-69817327597e`。真实服务源码根为 `/Users/horacejett/Documents/OLume-cloud`，正式分支 `codex/olume-cloud`。该线负责 API、持久化、部署、监控和回退；启动时以当前交接和云仓约定为准，旧会话开头仅作历史记录。上游未公开的服务端实现由 OLUME 按公开协议和可核验的产品行为开发。跨端项目先核实端点、能力协商及旧端退路，再分别记录两端提交和验证，维护者继续从统一交接查看状态。 [云源码与部署记录](https://github.com/horacejett/olume-next/tree/codex/olume-cloud)
 - 「OLUME 官方插件开发」会话 `01a262e3-87fc-7121-9818-a30bc2ecd647` 接手会议、外部知识库和统一连接器的业务实现、供应商适配、中文体验、插件数据升级、测试和候选包。沿用 `codex/legacy-plugin-workflows` 和既有工作树 `/Users/horacejett/.codex/worktrees/legacy-plugin-workflows/OLume-next`。侧栏项目使用现有「OLume开发」，默认旧仓仍为只读参照，执行必须显式指向下一代工作树。 [当前插件审阅](https://github.com/horacejett/olume-next/pull/4)
 - 只使用已发行宿主能力的插件改动可独立发包。新增宿主能力时，插件线给出最小接口及兼容测试，主线单独审阅和发布对应能力。先验证市场能按实际能力为新旧桌面选择不同版本，再发需要新宿主的插件。现有三插件候选仍有宿主依赖，先收束现有 PR 和联验。 [候选与市场分流](https://github.com/horacejett/olume-next/blob/codex/legacy-plugin-workflows/docs/olume/iterations/legacy-plugin-workflows-2026-12-10.md#多来源长录音与简体中文复核)
 - 工作台合并上游若触及插件合同，复验现有安装和三项插件各自最短的使用流程。插件升级检查当前及最低受支持宿主，包含版本选择、权限保留和数据回退。会议归档升级到 schema 5 后须按备份和升级后资料核对回退。双线共享本交接，宿主和市场的共用变更由主线串行整合。
