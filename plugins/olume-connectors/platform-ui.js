@@ -2,6 +2,12 @@ import { CONNECTION_LOCK, readConnectionState } from './connection-state.js';
 import { createOperationsView } from './platform-operations.js';
 import { accountLabel, actionDisplay, actionSearchQuery, chineseText, credentialLabel } from './platform-locale.js';
 
+class ConnectorUiError extends Error {}
+
+function errorText(error) {
+  return error instanceof ConnectorUiError ? error.message : '连接器操作未完成，请重试。';
+}
+
 const channel = new BroadcastChannel('olume-connectors-catalog-v1');
 const port = {
   async call(method, params = {}) {
@@ -15,11 +21,11 @@ const port = {
         if (data?.type !== 'platform-result' || data.id !== id) return;
         finish();
         if (data.ok) resolve(data.result);
-        else reject(new Error('操作未完成，请确认 OLUME 版本或连接设置。'));
+        else reject(new ConnectorUiError('操作未完成，请确认 OLUME 版本或连接设置。'));
       }
       const timer = setTimeout(() => {
         finish();
-        reject(new Error('连接器未响应，请重试。'));
+        reject(new ConnectorUiError('连接器未响应，请重试。'));
       }, 30_000);
       channel.addEventListener('message', listener);
       channel.postMessage({ type: 'platform-request', id, method, params });
@@ -33,13 +39,13 @@ async function writeSecret(key, value) {
   const response = await fetch('/secrets/' + key, {
     method: 'PUT', body: JSON.stringify({ value }),
   });
-  if (!response.ok) throw new Error('无法保存到本机凭据库。');
+  if (!response.ok) throw new ConnectorUiError('无法保存到本机凭据库。');
 }
 
 async function ensureRuntimeKey() {
   await navigator.locks.request(CONNECTION_LOCK, { mode: 'exclusive' }, async () => {
     const response = await fetch('/secrets', { cache: 'no-store' });
-    if (!response.ok) throw new Error('无法打开本机凭据库。');
+    if (!response.ok) throw new ConnectorUiError('无法打开本机凭据库。');
     const saved = (await response.json()).some((secret) => secret.key === 'connector_runtime_key' && secret.saved);
     if (saved) return;
     const value = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -55,7 +61,7 @@ async function writeAuthorization(method, args, values) {
       return await port.call(method, { ...args, operationId });
     } finally {
       const response = await fetch('/secrets/connector_write_input', { method: 'DELETE' });
-      if (!response.ok) throw new Error('授权没有确认完成，请重新打开连接页面检查。');
+      if (!response.ok) throw new ConnectorUiError('授权没有确认完成，请重新打开连接页面检查。');
     }
   });
 }
@@ -110,12 +116,12 @@ async function readConnections() {
     const response = await fetch('/kv', { method: 'PUT', body: JSON.stringify({
       ...state, connectorPlatformEnabled: true, connectorSourcesV1: sources,
     }) });
-    if (!response.ok) throw new Error('未能同步任务可选的连接。');
+    if (!response.ok) throw new ConnectorUiError('未能同步任务可选的连接。');
     connections = current;
   });
 }
 
-function showError(error) { status.textContent = error.message; }
+function showError(error) { status.textContent = errorText(error); }
 
 async function renderCatalog(paginate = false) {
   const version = ++requestVersion;
@@ -390,7 +396,7 @@ async function openProvider(id) {
       focused.append(operations);
     }
   } catch (error) {
-    if (version === detailVersion) focused.replaceChildren(element('p', error.message));
+    if (version === detailVersion) focused.replaceChildren(element('p', errorText(error)));
   }
 }
 

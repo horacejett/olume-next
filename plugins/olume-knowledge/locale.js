@@ -158,14 +158,17 @@ async function readLocale(fetcher) {
   return fallback;
 }
 
+export function wordsForLocale(locale) {
+  return { ...en, ...translations[supportedLocale(locale)] };
+}
+
 export async function readWords(fetcher) {
-  const locale = await readLocale(fetcher);
-  return { ...en, ...translations[locale] };
+  return wordsForLocale(await readLocale(fetcher));
 }
 
 export async function loadWords() {
   const locale = await readLocale(fetch);
-  const words = { ...en, ...translations[locale] };
+  const words = wordsForLocale(locale);
   document.documentElement.lang = locale;
   document.title = words.title;
   return words;

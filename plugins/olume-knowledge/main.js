@@ -4,7 +4,8 @@
     'createBegin', 'createChunk', 'createFinish', 'createCancel']);
   const pending = new Set();
   const connectionState = import('./connection-state.js');
-  const words = import('./locale.js').then(module => module.readWords(fetch));
+  const locale = import('./locale.js');
+  let words = locale.then(module => module.readWords(fetch));
   const MAX_RESOURCE_ID_LENGTH = 256;
   const resourceIdPattern = /^(bisheng|gbrain|source1|source2|ks_[a-f0-9]{24}):([0-9a-f-]{36}):([^\u0000-\u001f\u007f\u2028\u2029]+)$/u;
   const failed = { ok: false, error: 'operationFailed' };
@@ -152,6 +153,10 @@
   };
 
   cindy.onHostMessage(async (message) => {
+    if (message.type === 'host-context-changed' && message.context?.locale) {
+      words = locale.then(module => module.wordsForLocale(message.context?.locale));
+      return;
+    }
     if (message.type !== 'tool-call') return;
     const text = await words;
     if (message.tool === 'list_knowledge_sources') {

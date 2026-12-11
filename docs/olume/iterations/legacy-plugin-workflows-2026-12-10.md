@@ -66,3 +66,35 @@
 | 连接器 | 0.2.3 | `424e2a63fc6486dffdb68416613504b1382138f374ddf240c29b7e0827ab257f` |
 
 保留的边界均有具体用途。知识库 100 MiB 导入上限沿用旧版，当前上传工作进程整文件驻内存。图谱首屏有渲染预算，可按节点继续展开。GBrain 的提供方时间戳枚举停滞时显示提示，可按来源搜索。任务内「@知识库」的快捷建议仍为现行输入协议的八个结果和 7 秒时限，过长的源文档标识尚需兼容引用方案，插件面板的搜索和阅读可直接使用。会议尚需验证实际供应商长响应、超限压缩录音自动分段、火山标准版及 OpenAI 专用说话人模式。正式安装和市场上架仍须执行现有宿主审阅、签名及上线验证。
+
+## 2026-12-11 简体中文异常态与语言切换
+
+| 插件 | 行为和源码 | 验收 |
+| --- | --- | --- |
+| 会议 | [独立转写设置](../../../plugins/olume-meetings/settings.js)收到现有宿主语言通知后原地更新标签、状态和标题。插件休眠时，返回设置页会重新读取宿主语言。更新期间表单草稿保留，宿主暂不可用时保留当前显示语言。 | 84 项定向通过。Chromium 从英文切换到简体中文，再模拟休眠期间切回英文并返回设置页，两次均保留未保存的模型名。原五语、双主题、双尺寸及会议工作流同轮通过。 |
+| 知识库 | [插件逻辑页](../../../plugins/olume-knowledge/main.js)收到宿主语言变化后更新任务提示和局域网连接确认。打开面板或独立设置仍按宿主语言呈现。 | 37 项定向通过，包括切换语言后的工具提示和局域网确认。隔离安装器分别验证正式 0.1.0 和候选 0.2.5 升级到 0.2.6，保留实例与凭据绑定。Chromium 在英文浏览器中按宿主简体中文设置显示包内知识库首页、加载失败提示及独立设置。 |
+| 连接器 | [连接器面板](../../../plugins/olume-connectors/platform-ui.js)为浏览器网络异常和响应解析异常显示中文提示，继续显示本机凭据库等可定位的中文错误。第三方说明和接口结果仍可从原入口查看。 | 72 项定向通过。Chromium 在解包的 0.2.3 重现 `Failed to fetch` 和平台详情英文异常。同样的合成故障在 0.2.4 显示简体中文，凭据库返回 503 时仍显示对应提示。 |
+
+本批沿用现有 `/app-context` 和 `host-context-changed` 合同。2026-12-11 核对正式上游 [Cindy v0.1.172](https://github.com/makecindy/cindy/releases/tag/v0.1.172) 的提交 `ebc9832cef81527a140ef719c3285d9f2ddf51d4`，核对 Apache-2.0 LICENSE、NOTICE 和宿主 [语言通知实现](https://github.com/makecindy/cindy/blob/ebc9832cef81527a140ef719c3285d9f2ddf51d4/apps/desktop/src/main/cindy-brain/ghostLocalizationRefresh.ts)。公开树未见三项旧 OLUME 插件的等价实现。本批只在三项插件内接续，正式上游宿主增量由工作台主线复核。
+
+桌面与三项插件类型检查通过，会议改动文件 ESLint 通过。会议目录全量 ESLint 仍报告基线中的浏览器全局变量、控制字符正则及未使用参数。使用 Chromium 148.0.7778.96，安装及升级只在隔离目录进行。主要复测入口如下。
+
+```sh
+pnpm --filter desktop typecheck
+pnpm exec tsc --noEmit -p plugins/olume-meetings/.tests/tsconfig.json
+pnpm exec vitest run --config plugins/olume-meetings/.tests/vitest.config.mts
+node plugins/olume-meetings/.preview/run.mjs --engine chromium
+node --import tsx --test plugins/olume-knowledge/tests/*.test.ts
+pnpm exec tsc --noEmit --strict --allowJs --skipLibCheck --target ESNext --module preserve --moduleResolution bundler --esModuleInterop --types vite/client,node plugins/olume-knowledge/node/worker.ts plugins/olume-knowledge/tests/*.test.ts
+pnpm --dir plugins/olume-connectors typecheck
+# 连接器包测试使用 Node 24.23.0。
+pnpm --dir plugins/olume-connectors test
+```
+
+| 插件 | 候选 | SHA-256 |
+| --- | --- | --- |
+| 会议 | 0.2.0-candidate.3 | `f301375158328e396a18b2380ca0df6b6559ead555ac7427696631cb67a58262` |
+| 外部知识库 | 0.2.6 | `1024972e02555cc886683480e0c55b504a80aa36c0c64b06dd391c8610ae608c` |
+| 连接器 | 0.2.4 | `e23ef6aa8ca6d9ad459c2102990e040df9146f934a2e5432306b91eb3ae3b4d5` |
+
+三包的清单版本、ZIP 完整性和摘要已核对。正式发布仍走 PR #4 审阅、签名宿主安装、市场分流及真实供应商联验。待接续的插件工作包括长知识文档 ID 的任务引用兼容、会议归档升级后新增记录的回退演练、连接器真实 OAuth 和 API Key 撤销路径。共享交接由工作台主线串行整合。

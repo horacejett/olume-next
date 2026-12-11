@@ -18,6 +18,7 @@ async function setup(nodeResult: (request: Record<string, unknown>) => Promise<u
   let queued: Promise<unknown> = Promise.resolve();
   const requests: Record<string, unknown>[] = [];
   const messages: Record<string, unknown>[] = [];
+  const confirmations: string[] = [];
   let handler: (message: unknown) => Promise<void> = async () => {};
   let broadcast: (message: unknown) => Promise<void> = async () => {};
   const pushed: Record<string, unknown>[] = [];
@@ -52,6 +53,7 @@ async function setup(nodeResult: (request: Record<string, unknown>) => Promise<u
     connectionStateModule: stateModule,
     localeModule,
     fetch: fetcher,
+    URL,
     navigator: { locks },
     cindy: {
       onHostMessage: (callback: typeof handler) => { handler = callback; },
@@ -60,10 +62,15 @@ async function setup(nodeResult: (request: Record<string, unknown>) => Promise<u
         return nodeResult(request);
       } },
       send: (message: Record<string, unknown>) => messages.push(message),
+      confirm: async ({ body }: { body: string }) => {
+        confirmations.push(body);
+        return { ok: true, confirmed: false };
+      },
     },
   });
   return {
-    fetcher, locks, requests, messages, pushed, state: () => current,
+    fetcher, locks, requests, messages, pushed, confirmations, state: () => current,
+    changeLocale: (locale: string) => handler({ type: 'host-context-changed', context: { region: 'cn', locale } }),
     broadcast: (data: Record<string, unknown>) => broadcast({ data: { type: 'request', id: 'test', ...data } }),
     call: (tool: string, args: Record<string, unknown>) => handler({
       type: 'tool-call', callId: 'task-call', tool, args,
@@ -73,6 +80,20 @@ async function setup(nodeResult: (request: Record<string, unknown>) => Promise<u
     } }),
   };
 }
+
+test('已运行的知识库在切换桌面语言后使用简体中文工具提示和连接确认', async () => {
+  const fixture = await setup(async () => { throw new Error('无效查询不应访问服务商'); });
+  const reportInvalidQuery = () => fixture.call('search_knowledge_resources', { query: '' });
+  await fixture.changeLocale('en');
+  await reportInvalidQuery();
+  equal(fixture.messages.at(-1)?.message, 'Check the search or document and try again.');
+  await fixture.changeLocale('zh-CN');
+  await reportInvalidQuery();
+  equal(fixture.messages.at(-1)?.message, '请检查搜索词或文档，然后重试。');
+  await fixture.broadcast({ source: 'gbrain', operation: 'approveLocalOrigin', params: { origin: 'http://gbrain.example.invalid' } });
+  equal(fixture.confirmations.at(-1), '连接到 http://gbrain.example.invalid 上的局域网知识库？');
+  equal(fixture.requests.length, 0);
+});
 
 const reference = { content: 'Approved excerpt', citation: '[GBrain · Operating policy]' };
 const toolResult = { ok: true, result: { ok: true, value: reference } };

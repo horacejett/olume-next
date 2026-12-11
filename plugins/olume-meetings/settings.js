@@ -1,7 +1,8 @@
+import { CHANNEL } from './bridge.js';
 import { meetingLocale, translations } from './locale.js';
 import { mountSettings } from './settings-form.js';
 
-let locale = meetingLocale(undefined, navigator.language);
+let locale = meetingLocale(undefined, globalThis.navigator.language);
 const settings = mountSettings(
   /** @type {HTMLElement} */ (document.getElementById('settings')),
   () => translations[locale],
@@ -13,13 +14,28 @@ function renderLocale() {
   settings.translate();
 }
 
-renderLocale();
-void fetch('/app-context')
-  .then((response) => response.ok ? response.json() : null)
-  .then((data) => {
-    locale = meetingLocale(data?.context?.locale, navigator.language);
+let localeRequest = 0;
+async function refreshLocale() {
+  const request = ++localeRequest;
+  try {
+    const response = await fetch('/app-context');
+    if (!response.ok) return;
+    const data = await response.json();
+    if (request !== localeRequest || !data?.context?.locale) return;
+    const preferred = meetingLocale(data.context.locale, globalThis.navigator.language);
+    if (preferred === locale) return;
+    locale = preferred;
     renderLocale();
-  })
-  .catch(() => {
-    /* 浏览器语言已用于首屏。 */
-  });
+  } catch {
+    // 宿主暂不可用时保留当前语言。
+  }
+}
+
+const channel = new BroadcastChannel(CHANNEL);
+channel.addEventListener('message', ({ data }) => {
+  if (data?.type === 'locale-changed') void refreshLocale();
+});
+// 插件休眠时收不到广播，返回设置页时再向宿主查询。
+globalThis.addEventListener('focus', () => void refreshLocale());
+renderLocale();
+void refreshLocale();

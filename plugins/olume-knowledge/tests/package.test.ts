@@ -32,7 +32,7 @@ test('Desktop GhostManager inspects and installs the packaged node entry in a te
     const previous = upgradeFrom ? await manager.install(upgradeFrom) : undefined;
     if (previous) {
       ok(!('rejection' in previous), 'rejection' in previous && previous.rejection.reason || undefined);
-      ok(['0.1.0', '0.2.4'].includes(previous.ghost.manifest.version));
+      ok(['0.1.0', '0.2.4', '0.2.5'].includes(previous.ghost.manifest.version));
     }
     const installed = previous && !('rejection' in previous)
       ? await manager.update(file, { expectedPackageSha256: inspected.packageSha256,
@@ -41,7 +41,7 @@ test('Desktop GhostManager inspects and installs the packaged node entry in a te
     ok(!('rejection' in installed), 'rejection' in installed && installed.rejection.reason || undefined);
     equal(installed.ghost.manifest.name, '知识库');
     equal(installed.ghost.manifest.node?.entry, 'node/worker.cjs');
-    equal(installed.ghost.manifest.version, '0.2.5');
+    equal(installed.ghost.manifest.version, '0.2.6');
     ok(supportsKnowledgeSourceVault(installed.ghost, installed.ghost.instanceKey!));
     if (previous && !('rejection' in previous)) {
       equal(installed.ghost.instanceKey, previous.ghost.instanceKey);

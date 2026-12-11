@@ -411,6 +411,28 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
       await chinese.close();
     }
 
+    const settingsPage = await context.newPage();
+    track(settingsPage);
+    await settingsPage.goto(origin + '/settings.html');
+    await settingsPage.getByText('Provider', { exact: true }).waitFor();
+    const modelDraft = settingsPage.locator('input[name="model"]');
+    await modelDraft.fill('unsaved-model');
+    locale = 'zh-CN';
+    await brain.evaluate(() => {
+      const host = window as Window & { notifyHost: (event: { type: string }) => void };
+      host.notifyHost({ type: 'host-context-changed' });
+    });
+    await settingsPage.getByText('转写服务', { exact: true }).waitFor();
+    expect(await settingsPage.title()).toBe('转写设置');
+    expect(await modelDraft.inputValue()).toBe('unsaved-model');
+    locale = 'en';
+    await settingsPage.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await settingsPage.getByText('Provider', { exact: true }).waitFor();
+    expect(await modelDraft.inputValue()).toBe('unsaved-model');
+    await settingsPage.close();
+    await page.locator('#refresh').click();
+    await waitIdle();
+
     await page.locator('.configuration summary').click();
     await page.locator('#transcribe').click();
     await page.locator('.transcript-segment button').first().waitFor();
