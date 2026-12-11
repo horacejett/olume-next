@@ -1,6 +1,6 @@
 # 下一代 OLUME：统一工作原则与开发交接
 
-更新时间：2026-12-10（北京时间）。适用对象：接手本项目的任何 Agent、模型或开发者。
+更新时间：2026-12-11（北京时间）。适用对象：接手本项目的任何 Agent、模型或开发者。
 
 这是维护者要求的**统一交接正本**：集中维护目标、有效要求、当前成果、问题、依赖与下一动作。每次有开发进展、用户决定、失败或部署变化，都更新本文对应条目；不能只在聊天中说明，也不能只往文件顶部追加历史快照。详细实现和测试证据仍保存在各专项报告，本文链接过去，不复制多套完整台账。
 
@@ -175,6 +175,7 @@
 | P19 | 正式文案与登录入口 | 桌面、移动、云页面统一称 `BOT`，区分真人协作和第三方 IM。文案围绕用户操作及结果。普通账号和旧通道身份在桌面内输入，独立账户服务验证并签发会话；未来的外部联合身份走单独授权入口。 |
 | P20 | 防护按实际风险与业务代价评估 | 核对旧版能力、协议、风险和常用规模。不把桥接单次请求、分页规格或临时实现变成用户总量限制。优先分页、流式、自动分片和恢复。只保留能说明会造成明显损害的防护和供应商实际限制；测试原限制上方的正常输入 |
 | P21 | 国内版插件默认完整简体中文体验 | 入口、操作、设置、状态、错误和授权说明使用简体中文。品牌、专业术语和接口参数按实际用途保留，外部原始协议资料展开阅读。实际页面复查首屏、操作流程和错误态 |
+| P22 | 工作台与官方插件分别维护 | 主线负责工作台、正式上游对标、共享宿主与市场合同、桌面发行。插件会话负责业务、供应商、数据升级、验收和独立插件包。分别在现有分支和工作树推进，涉及共享合同时以独立变更交付主线审阅 |
 
 上游复用门禁：锁定来源→入口/UI/状态/IPC/服务/持久化/后台/取消恢复/跨平台完整映射→运行原测试或注明缺失条件→标记 `direct-port`、`adapted-port`、`intentional-divergence`；未实现用 `not-started`，真实依赖用 `blocked`。许可证、NOTICE、必要版权和源码引用必须保留。详见 [源码基线](../upstream-parity/BASELINE.md)、[升级流程](iterations/release-readiness.md)。
 
@@ -313,6 +314,14 @@ git -C /Users/horacejett/Documents/OLume-cloud diff --check
 证据：[技能目录](iterations/skill-namespace-parity.md)、[技能恢复](iterations/skillhub-publish-recovery.md)、[群分工/取消](iterations/group-division.md)、[插件投稿](iterations/plugin-contributions.md)、云分支 [语音31](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/speech-transport-integration-2026-11-03.md)、[OAuth配置](https://github.com/horacejett/olume-next/blob/codex/olume-cloud/docs/oauth-broker-configuration-2026-11-03.md)。
 
 ## 8. 专项接续与下一步
+
+### 2026-12-11 工作台主线与插件会话
+
+- 工作台主线沿 `codex/olume-foundation` 维护 BOT、任务、设备协作等工作台功能，持续对齐 Cindy 正式上游，并负责插件沙箱、权限、IPC、任务接口、兼容市场选择和桌面发行。
+- 「OLUME 官方插件开发」会话 `01a262e3-87fc-7121-9818-a30bc2ecd647` 接手会议、外部知识库和统一连接器的业务实现、供应商适配、中文体验、插件数据升级、测试和候选包。沿用 `codex/legacy-plugin-workflows` 和既有工作树 `/Users/horacejett/.codex/worktrees/legacy-plugin-workflows/OLume-next`。侧栏项目使用现有「OLume开发」，默认旧仓仍为只读参照，执行必须显式指向下一代工作树。 [当前插件审阅](https://github.com/horacejett/olume-next/pull/4)
+- 只使用已发行宿主能力的插件改动可独立发包。新增宿主能力时，插件线给出最小接口及兼容测试，主线单独审阅和发布对应能力。先验证市场能按实际能力为新旧桌面选择不同版本，再发需要新宿主的插件。现有三插件候选仍有宿主依赖，先收束现有 PR 和联验。 [候选与市场分流](https://github.com/horacejett/olume-next/blob/codex/legacy-plugin-workflows/docs/olume/iterations/legacy-plugin-workflows-2026-12-10.md#多来源长录音与简体中文复核)
+- 工作台合并上游若触及插件合同，复验现有安装和三项插件各自最短的使用流程。插件升级检查当前及最低受支持宿主，包含版本选择、权限保留和数据回退。会议归档升级到 schema 5 后须按备份和升级后资料核对回退。双线共享本交接，宿主和市场的共用变更由主线串行整合。
+
 
 2026-12-08 并行发布后的优先动作见 [当前接续与验证](iterations/parallel-release-2026-12-08.md)。Antigravity 接通正式任务、模型选择与 Google 账号后再走真实续聊；同时记录真实 BOT 群话题与实体 iPhone 验收。深圳统一冷备工具已识别当前同库版本，完整冷备另排停写窗口。
 
