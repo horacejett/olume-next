@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 工程记录补充工作台主线代码级复用规则和 Cindy v0.1.172 源码审计。以逐路径证据记录已复用、必要差异、实际缺口和候选基线建议。 [本轮报告](docs/upstream-parity/mainline-v172-audit-2026-12-11.md)
+
 - 富回答支持长选项折行、完整预览和显式发送。已授权的本机 Antigravity 任务在工具目录拥挤时仍优先保留异步提问。 [验证](docs/olume/iterations/upstream-v166-continuation-2026-12-08.md#v01168-后续整合)
 
 - 接入上游 ACP 引擎和官方 Antigravity 插件。已授权的本机安装可在模型菜单创建任务、发送消息并重开原会话。供应商设置支持 Google 登录和验证。桌面与 Maker 回归及可信安装状态见验收记录。 [桌面任务验收](docs/olume/iterations/upstream-v166-continuation-2026-12-08.md#antigravity-桌面正常任务)

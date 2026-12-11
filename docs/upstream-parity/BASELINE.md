@@ -1,5 +1,7 @@
 # 源码基线与行为映射
 
+[2026-12-11 主线与正式 v0.1.172 的三树审计](mainline-v172-audit-2026-12-11.md)提供当前差异和候选起点。下列来源记录用于追溯最初的 OLUME 源码快照。
+
 - 来源：https://github.com/makecindy/cindy
 - tag：`v0.1.115`
 - commit：`6e12261af3121a1fc8f56a23481f3b99bb32787c`

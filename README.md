@@ -1,6 +1,24 @@
 # OLUME
 
-**跨 Agent / 模型接续先读统一交接。** 客户端当前源码为 0.0.51 / desktop 0.0.34，包含桌面深链注册修复与恢复码入口。线上云服务仍运行 0.1.26，恢复码等待独立 V6 云候选部署。每次开发进展更新 [统一工作原则与开发交接](docs/olume/HANDOVER.md)。
+**跨 Agent / 模型接续先读统一交接。** 下一代 OLUME 工作台包含 BOT、任务、技能和自动化。主线负责工作台及上游对标，会议、外部知识库和连接器由官方插件专项维护。 [统一工作原则与开发交接](docs/olume/HANDOVER.md)
+
+**当前源码审计**固定比较 OLUME 主线与 Cindy v0.1.172。报告包括完整路径清单、必要差异和下一条基线建议。 [主线源码对照](docs/upstream-parity/mainline-v172-audit-2026-12-11.md)
+
+云服务和移动 H5 独立发布，版本及验收持续记录在交接正本。 [独立发行记录](docs/olume/HANDOVER.md#2-目录分支版本与证据位置)
+
+每轮开发都追平 Cindy 的最新正式发布。无冲突的上游源码和测试原样引入。上游同类实现完整覆盖所需行为时，默认替换 OLUME 自研实现。有缺口时以它为底座，用现有 OLUME 代码补齐。只有实质冲突需要维护者决策。 [开发规则](AGENTS.md) · [上游升级流程](docs/olume/iterations/release-readiness.md#7-u01-可重复上游升级流程)
+
+**当前桌面发行包**为国内 Apple 芯片 0.0.63，已签名、公证和装订。 [安装包验收](docs/olume/iterations/live-bot-group-invitation-2026-12-08.md#0063-补丁包验收) · [项目状态](docs/olume/PROJECT-STATE.md)
+
+- [官网](https://olume.ai) · [中国大陆站](https://olume.cn)
+- [项目状态与接续：原则、进展、决策与下一步](docs/olume/PROJECT-STATE.md)
+- [实施计划](docs/olume/PLAN.md) · [版本记录](CHANGELOG.md)
+- [下一阶段：服务、功能与数据迁移](docs/olume/NEXT-PHASE.md)
+- [开发环境](docs/dev-rules/environment-setup.md) · [仓库地图](docs/dev-rules/repo-map.md)
+
+## 历史开发记录
+
+以下条目记录各批当时的源码和发布状态。
 
 早期 **0.0.48 / desktop0.0.32 / maker-core0.0.7** 引入固定上游的一层作者／namespace 技能发现完整链路，重命名与卸载保持技能边界。同次技能列表复用已验证内置描述，预期兼容错误只降低日志等级。 [技能目录整合](docs/olume/iterations/skill-namespace-parity.md)
 
@@ -8,23 +26,7 @@
 
 上一源码 **0.0.46 / desktop0.0.30 / maker-shared0.0.10**：补齐群规划停止/替换的独立能力协商，避免“停止成功后超时再次执行旧请求”。保留分工、默认关闭的本机自动接续和单发言无法安排时立即回复。实际生效需云端同时声明取消能力；新云28尚未部署，当前26仍有旧兼容行为。类型和行为由主线验收，证据见[群分工与取消](docs/olume/iterations/group-division.md)；没有运行 Electron/手机或发布安装包。
 
-每轮先核验最新正式上游并直接复用可用源码和测试。2026-11-10 核验正式版为 v0.1.128 @9d62b213c960c63daa46996de8a606965f2f2299，Apache-2.0。本轮引入 v128 桌面协议注册子链。全应用基线为 v0.1.115，后续能力按完整子链逐项引入。 [发行专项](docs/olume/iterations/desktop-release-v128-2026-11-10.md)
-
-独立服务 [codex/olume-cloud](https://github.com/horacejett/olume-next/tree/codex/olume-cloud) 实际部署 **0.1.26 @aadb8983c**。账户、设备/WSS、媒体、名片、群聊/共享任务、公开模型目录、个人插件待审回执已通过对应合成或公网验证；插件审核管理委派与128MiB代理规则尚待管理员安装。TURN 公网 UDP/TCP/TLS 矩阵通过、ICE开启，但完整跨账户桌面与手机远控仍未实测。模型网关/APNs无配置、组织Connection无真实authority，保持关闭；SkillHub云28已完成源码集成和本地冷恢复，OAuth broker缺真实provider配置仍关闭；正式端点尚未开放。见 [持续云对齐](docs/olume/CONTINUOUS-CLOUD-PARITY.md)。
-
-下一代 OLUME AI 工作台。以成熟的本地 Agent、伙伴（Bot）、技能、工具和自动化能力为基础，统一接入 OLUME 品牌与账户服务。
-
 桌面 0.0.17 已引入上游自建中转设置、IPC、主人配对/证书、安全存储、REST/WS路由和随包CLI；保留OLUME身份、空端点能力边界与TapDB禁用。合入后桌面类型及103项定向回归通过。源码/Chromium证据与未验证项见 [v121客户端映射](docs/upstream-parity/2026-11-02-client.md)；正式安装包与手机远控仍待实机验收。
-
-每轮开发都追平 Cindy 的最新正式发布。无冲突的上游源码和测试原样引入。上游同类实现完整覆盖所需行为时，默认替换 OLUME 自研实现。有缺口时以它为底座，用现有 OLUME 代码补齐。只有实质冲突需要维护者决策。 [开发规则](AGENTS.md) · [上游升级流程](docs/olume/iterations/release-readiness.md#7-u01-可重复上游升级流程)
-
-**当前处于初始化与开发阶段，尚未发布可验收安装包。** 桌面主要品牌资产与独立系统身份已接入并通过定向检查，源码构建已通过。移动端仍在待验收范围内。现有代码不代表所有云服务已部署或接入完成；最新状态、优先级建议与待决策见 [项目状态与接续](docs/olume/PROJECT-STATE.md)，验证边界见 [验收清单](docs/olume/ACCEPTANCE.md)。
-
-- [官网](https://olume.ai) · [中国大陆站](https://olume.cn)
-- [项目状态与接续：原则、进展、决策与下一步](docs/olume/PROJECT-STATE.md)
-- [实施计划](docs/olume/PLAN.md) · [版本记录](CHANGELOG.md)
-- [下一阶段：服务、功能与数据迁移](docs/olume/NEXT-PHASE.md)
-- [开发环境](docs/dev-rules/environment-setup.md) · [仓库地图](docs/dev-rules/repo-map.md)
 
 服务迁移、大功能对齐和旧数据迁移的三份源码调研已归档，入口与分工见 [专项交接](docs/olume/NEXT-PHASE.md)。已实现账户服务离线 HTTP 验收、客户端云能力边界，以及设置中的旧数据预检和 Chat 历史/附件导入；导入结果为只读历史，旧源保持不变。钉钉已接通任务文件回传，真实平台验收仍待完成。每批持续同步状态、验证记录和 CHANGELOG，技术批次交付不作为重新索要方向确认的停点。
 
