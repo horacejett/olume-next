@@ -15,6 +15,7 @@ const zip = await JSZip.loadAsync(original, { checkCRC32: true });
 const options = { date: zip.file('ghost.json').date, createFolders: false };
 const manifest = JSON.parse(await zip.file('ghost.json').async('string'));
 manifest.version = '0.1.2';
+manifest.releaseNotes = '修复连接器休眠时平台目录无法加载的问题。打开页面或点击刷新时会先启动连接器，再读取平台列表。';
 zip.file('ghost.json', JSON.stringify(manifest, null, 2) + '\n', options);
 for (const file of ['view.js', 'wake.js', 'platform-locale.js']) {
   zip.file(file, await readFile(new URL('../' + file, import.meta.url)), options);
