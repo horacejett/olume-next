@@ -1645,6 +1645,9 @@ interface ElectronAPI {
     retryLegacyRecovery: () => Promise<
       import('../shared/legacyGhostRecovery').LegacyGhostRecoveryStatus
     >;
+    connectorTaskSource: (sessionId: string | null, choice?: string | null) => Promise<
+      import('../shared/connectorTaskSources').ConnectorTaskSourceState | null
+    >;
     /** dev-only 运行时控制(packaged 版 main 侧不注册,调用会 reject)。 */
     devRuntime: (
       action: 'status' | 'spawn' | 'stop' | 'crash',
@@ -6117,6 +6120,8 @@ interface ElectronAPI {
       }>;
       unavailable: Array<'browser-tabs' | 'desktop-windows'>;
     }>;
+    searchKnowledgeResources: (params: { query: string; workingDir?: string }) =>
+      Promise<import('../shared/knowledgeReferences').KnowledgeResourceCandidate[]>;
 
     createSession: (opts: import('../shared/pluginEngines').LocalPluginEngineTaskCreateRequest | {
       /** 可选: 复用外部 sessionId(本端 chat 用 local-db:sessions:create 拿到的 id) */

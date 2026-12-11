@@ -16,15 +16,16 @@ const sessionState = vi.hoisted(() => ({
 const electronState = vi.hoisted(() => ({
   userData: '/tmp/xdt-provider-secret-test',
   encryptionAvailable: false,
-  decryptString: (): string => '',
+  encryptString: (_value: string) => Buffer.from(''),
+  decryptString: (_value: Buffer): string => '',
 }));
 
 vi.mock('electron', () => ({
   app: { getPath: () => electronState.userData },
   safeStorage: {
     isEncryptionAvailable: () => electronState.encryptionAvailable,
-    encryptString: () => Buffer.from(''),
-    decryptString: () => electronState.decryptString(),
+    encryptString: (value: string) => electronState.encryptString(value),
+    decryptString: (value: Buffer) => electronState.decryptString(value),
   },
 }));
 
@@ -50,6 +51,9 @@ import {
   readCustomProviderHeadersForMutation,
   readCustomProviderKeyForMutation,
   readGhostSecretStrict,
+  listGhostSecretKeys,
+  removeGhostSecrets,
+  storeGhostSecretRecord,
   readGhostSecretTailFromIo,
   migrateGhostSecrets,
   setMivoSecretAliasVerifier,
@@ -73,6 +77,49 @@ import {
   PROVIDER_SECRET_IDS,
   REMOTE_MCP_BRIDGE_TOKEN_STORAGE_KEY,
 } from '../../../shared/providerSecrets';
+
+it('atomically replaces owner-scoped ghost records without merging installations or exposing plaintext at rest', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'olume-ghost-record-'));
+  const previous = { ...electronState };
+  const previousSession = { ...sessionState };
+  const storageKey = 'ks_0123456789abcdef01234567';
+  try {
+    electronState.userData = root;
+    electronState.encryptionAvailable = true;
+    const transform = (value: Buffer) => Buffer.from(value.map(byte => byte ^ 0x5a));
+    electronState.encryptString = value => transform(Buffer.from(value));
+    electronState.decryptString = value => transform(value).toString('utf8');
+    sessionState.mode = 'cloud';
+    sessionState.dataOwnerId = 'owner-a';
+    expect(storeGhostSecretRecord('olume-knowledge', storageKey, 'synthetic-old-password')).toBe(true);
+    expect(storeGhostSecretRecord('other-plugin', storageKey, 'third-party-test')).toBe(true);
+    expect(listGhostSecretKeys('olume-knowledge')).toEqual([storageKey]);
+    const saveDirectory = path.join(root, 'safe-storage');
+    const file = resolveOwnerScopedSecretStorageKey(ghostSecretStorageKey('olume-knowledge', storageKey));
+    expect(fs.readFileSync(path.join(saveDirectory, file + '.enc'), 'utf8')).not.toContain('synthetic-old-password');
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('synthetic file lock'); });
+    try {
+      expect(() => storeGhostSecretRecord('olume-knowledge', storageKey, 'synthetic-new-password')).toThrow('synthetic file lock');
+    } finally {
+      rename.mockRestore();
+    }
+    expect(readGhostSecretStrict('olume-knowledge', storageKey)).toBe('synthetic-old-password');
+    expect(fs.readdirSync(saveDirectory).some(name => name.endsWith('.tmp'))).toBe(false);
+    sessionState.dataOwnerId = 'owner-b';
+    expect(listGhostSecretKeys('olume-knowledge')).toEqual([]);
+    expect(readGhostSecretStrict('olume-knowledge', storageKey)).toBeNull();
+    expect(storeGhostSecretRecord('olume-knowledge', storageKey, 'current-owners-password')).toBe(true);
+    removeGhostSecrets('olume-knowledge');
+    expect(listGhostSecretKeys('olume-knowledge')).toEqual([]);
+    sessionState.dataOwnerId = 'owner-a';
+    expect(readGhostSecretStrict('olume-knowledge', storageKey)).toBe('synthetic-old-password');
+    expect(readGhostSecretStrict('other-plugin', storageKey)).toBe('third-party-test');
+  } finally {
+    Object.assign(electronState, previous);
+    Object.assign(sessionState, previousSession);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 /** 内存版 SecretStorageIo:按"存储键名"读写一个 Map,模拟 safeStorage 文件层。 */
 function createMemoryIo(): SecretStorageIo & { store: Map<string, string> } {

@@ -63,6 +63,7 @@ import {
 } from '../../shared/ghost.js';
 import { createAcpProcessTransport } from '../maker-host/acp-transport.js';
 import { resolveGhostContentPathSync } from './ghostContentTree.js';
+import { approvedKnowledgeSourceCredential, knowledgeSourceRequest, supportsKnowledgeSourceVault } from './knowledgeSourceVault.js';
 import { isGhostOwnerScopeUsable, type GhostOwnerScope } from './ghostOwnerScope.js';
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60_000;
@@ -178,6 +179,9 @@ export interface GhostNodeRuntimeBrokerDeps {
    * 未保存或保险库不可用。调用方不得记录返回值。
    */
   readSecret?: (ghostId: string, secretKey: string) => string | null;
+  readKnowledgeSourceRecord?: (ghostId: string, source: string) => string | null;
+  /** Private owner/instance storage for the explicitly approved OLUME connector worker. */
+  resolveConnectorDataDir?: (ghost: InstalledGhost) => string | null;
   secretSaved?: (ghostId: string, secretKey: string) => boolean;
   /** 只解析本插件显式引用的 OAuth 槽；不交付 refresh token。 */
   resolveOauthSecret?: (ghostId: string, secretKey: string, accountId?: string) => Promise<
@@ -965,6 +969,23 @@ export class GhostNodeRuntimeBroker {
         binding.methods.includes(request.method as string) &&
         (binding.entry ?? ghost.manifest.node!.entry) === entryRel,
     );
+    const knowledgeSource = ghost.manifest.id === 'olume-knowledge'
+      ? knowledgeSourceRequest(request.method, request.params)
+      : undefined;
+    if (knowledgeSource && (!knowledgeSource.valid || !supportsKnowledgeSourceVault(ghost, ghostId)
+      || entryRel !== ghost.manifest.node.entry || secretBindings.length > 0)) {
+      return errorResult('PERMISSION_DENIED', '当前知识库插件没有此来源的使用权限');
+    }
+    const knowledgeInstallRevision = knowledgeSource && ghost.approval?.state === 'approved' ? ghost.approval.revision : undefined;
+    const knowledgeCredential = () => {
+      const current = this.deps.getGhost(ghostId);
+      if (!knowledgeSource || !supportsKnowledgeSourceVault(current, ghostId)
+        || current?.approval.state !== 'approved' || current.approval.revision !== knowledgeInstallRevision
+        || !requestStillCurrent() || !this.ownerScopeUsable(ghostId, ownerScopeSnapshot)) return;
+      return approvedKnowledgeSourceCredential(
+        this.deps.readKnowledgeSourceRecord?.(ghostId, knowledgeSource.source) ?? null, knowledgeSource,
+      );
+    };
 
     if (
       ghost.manifest.node.protocol === 'mcp-stdio' &&
@@ -978,6 +999,26 @@ export class GhostNodeRuntimeBroker {
       ownerScopeSnapshot = this.captureOwnerScope();
     } catch {
       return errorResult('PERMISSION_DENIED', 'Plugin owner boundary is not stable');
+    }
+
+    let connectorDataDir: string | undefined;
+    if (ghost.manifest.id === 'olume-connectors' && (request.method as string).startsWith('connector-platform/')) {
+      try {
+        const approvedMethods = /^(providers|provider|connections|connect|disconnect|oauth-config|oauth-start|schema|run|history)$/;
+        const declared = secretBindings.some((binding) => binding.key === 'connector_runtime_key');
+        const boundMethod = declared && approvedMethods.test((request.method as string).slice('connector-platform/'.length));
+        const root = boundMethod && ghost.approval.state === 'approved' && ghost.namespace === null
+          && ghost.namespaceState === 'confirmed' && ghost.instanceKey === ghostId
+          && entryRel === ghost.manifest.node.entry && this.ownerScopeUsable(ghostId, ownerScopeSnapshot)
+          ? this.deps.resolveConnectorDataDir?.(ghost)
+          : null;
+        if (!root || !requestStillCurrent() || !this.ownerScopeUsable(ghostId, ownerScopeSnapshot)) {
+          return errorResult('PERMISSION_DENIED', '连接器存储或安装授权不可用');
+        }
+        connectorDataDir = root;
+      } catch {
+        return errorResult('PERMISSION_DENIED', '连接器存储或安装授权不可用');
+      }
     }
 
     let hostSecrets: Record<string, string> | undefined;
@@ -1115,6 +1156,11 @@ export class GhostNodeRuntimeBroker {
           return errorResult('RATE_LIMITED', '这个插件同时等待的 Node 请求太多');
         }
       }
+      if (knowledgeSource) {
+        const credential = knowledgeCredential();
+        if (!credential) return errorResult('PERMISSION_DENIED', '该知识来源已停用或授权已更新');
+        hostSecrets = { [knowledgeSource.source]: credential };
+      }
       if (hostSecrets) {
         if (!requestStillCurrent()) return errorResult('PERMISSION_DENIED', '插件已停止或更新，请重新发起调用');
         for (const v of Object.values(hostSecrets)) {
@@ -1132,6 +1178,7 @@ export class GhostNodeRuntimeBroker {
         signal,
         signal ? request.callId as string : undefined,
         secretInputCompleted,
+        connectorDataDir,
       );
       // writeLine/JSON.stringify 在 sendRpc 内同步完成；随即抹掉本次临时对象，
       // 不让凭证明文跟随 Promise 生命周期常驻在 broker 闭包里。
@@ -1140,6 +1187,9 @@ export class GhostNodeRuntimeBroker {
         hostSecrets = undefined;
       }
       const result = await pendingResult;
+      if (knowledgeSource && !knowledgeCredential()) {
+        return errorResult('PERMISSION_DENIED', '该知识来源已停用或授权已更新');
+      }
       return { ok: true, result };
     } catch (error) {
       if (error instanceof NodeRpcError) {
@@ -2374,6 +2424,7 @@ export class GhostNodeRuntimeBroker {
     signal?: AbortSignal,
     callId?: string,
     secretInputCompleted = false,
+    connectorDataDir?: string,
   ): Promise<unknown> {
     this.assertOwnerScopeUsable(GhostNodeRuntimeBroker.instanceId(entry.ghost), ownerScopeSnapshot);
     if (signal?.aborted) return Promise.reject(new NodeRpcError('cancelled', 'The tool call was cancelled'));
@@ -2427,9 +2478,10 @@ export class GhostNodeRuntimeBroker {
           id,
           method,
           params,
-          ...(signal || (hostSecrets && Object.keys(hostSecrets).length > 0)
+          ...(signal || connectorDataDir || (hostSecrets && Object.keys(hostSecrets).length > 0)
             ? { cindy: {
                 ...(signal ? { cancelWithCall: true } : {}),
+                ...(connectorDataDir ? { connectorDataDir } : {}),
                 ...(secretInputCompleted ? { secretInputCompleted: true } : {}),
                 ...(hostSecrets && Object.keys(hostSecrets).length > 0 ? { secrets: hostSecrets } : {}),
               } }

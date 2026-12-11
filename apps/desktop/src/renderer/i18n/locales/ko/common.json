@@ -6652,6 +6652,13 @@
       }
     },
     "ghosts": {
+      "connectorTaskSource": {
+        "label": "데이터 소스",
+        "automatic": "자동",
+        "unavailable": "연결 해제됨",
+        "loadFailed": "데이터 소스를 불러올 수 없습니다.",
+        "saveFailed": "데이터 소스를 저장할 수 없습니다."
+      },
       "title": "플러그인",
       "description": "{{appName}}의 기능을 확장하는 도구와 연동입니다.",
       "page": {
@@ -6976,6 +6983,8 @@
         "cindyVideoEdit": "이미지로 영상 만들기({{appName}}에게 대행 요청, 참조 이미지는 자신 소유만)",
         "cindyMediaDeposit": "보유한 이미지·영상·오디오를 내 미디어 라이브러리에 저장할 수 있음",
         "cindyMediaDepositDetail": "플러그인에 붙여넣거나 끌어다 놓은 소재도 AI가 편집할 수 있게 하는 권한입니다. 저장된 항목은 이 플러그인 이름으로 기록되며 최대 {{quota}}까지 사용하고, 플러그인을 삭제하면 함께 정리됩니다.",
+        "cindyMediaRecordMeeting": "데스크톱 회의 녹음 창을 열 수 있음",
+        "cindyMediaRecordMeetingDetail": "OLUME 창에서 녹음을 시작하고 종료합니다. 녹음은 이 플러그인에 저장됩니다.",
         "cindyTextOneshot": "{{appName}}의 빠른 채널에 질문하고 텍스트 답변을 받을 수 있음",
         "cindyTextOneshotDetail": "시스템의 경량 작업 모델 체인(자동 제목과 같은 경로)을 사용합니다. Agent를 사용하지 않고 파일에도 접근하지 않습니다. 모델 비용이 발생할 수 있습니다.",
         "cindyEmbedText": "텍스트를 벡터로 변환할 수 있습니다(의미 검색용)",

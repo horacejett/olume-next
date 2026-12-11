@@ -782,6 +782,30 @@ export function readGhostSecretStrict(instanceKey: string, secretKey: string): s
   return safeStorage.decryptString(Buffer.from(encoded, 'base64'));
 }
 
+/** 只列当前 owner、已绑定安装实例下的凭据键。由特定宿主持久化合同进一步筛选。 */
+export function listGhostSecretKeys(instanceKey: string): string[] {
+  const prefix = `${GHOST_SECRET_PREFIX}${instanceKey}_`;
+  return electronSecretIo.list().filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
+}
+
+/** 原子替换单个加密记录；替换遇文件锁时保留现有记录，等用户重试。 */
+export function storeGhostSecretRecord(instanceKey: string, secretKey: string, value: string): boolean {
+  const physicalKey = resolveOwnerScopedSecretStorageKey(approvedGhostSecretStorageKey(instanceKey, secretKey));
+  if (!physicalKey || !safeStorage.isEncryptionAvailable()) return false;
+  const directory = secretDir();
+  const target = path.join(directory, `${physicalKey}.enc`);
+  const temporary = path.join(directory, `${physicalKey}.${randomBytes(8).toString('hex')}.tmp`);
+  try {
+    const encrypted = safeStorage.encryptString(value).toString('base64');
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(temporary, encrypted, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    fs.renameSync(temporary, target);
+    return true;
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
+}
+
 /**
  * 只查某意识凭证是否已入库(加密文件存在性,**不解密**)。插件页 setup
  * 就绪检查专用:判定只需要「存没存」,解密既无必要,还会把 safeStorage

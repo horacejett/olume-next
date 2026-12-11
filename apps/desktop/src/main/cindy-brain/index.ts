@@ -293,6 +293,9 @@ import {
 } from './runtime/electronSandboxAdapter.js';
 import { CURRENT_CINDY_REGION } from '../../shared/brandRegion.js';
 import { createGhostKvStore, removeGhostKvBestEffort, type GhostKvStore } from './ghostKvStore.js';
+import { handleKnowledgeSourceVault, KNOWLEDGE_SOURCE_VAULT_PATH, supportsKnowledgeSourceVault } from './knowledgeSourceVault.js';
+import { CONNECTOR_SOURCES_KEY, isConnectorSourceId, OLUME_CONNECTORS_ID, readConnectorSourceProjection } from '../../shared/connectorTaskSources.js';
+import { connectorSourceOrigin, getConnectorTaskSource, markConnectorTaskSourcePending, resolveConnectorTaskSource } from './connectorTaskSources.js';
 import { handleGhostHarnessesRequest, type GhostHarnessesEndpointStore } from './runtime/ghostHarnessesEndpoint.js';
 import { handleGhostEngineSettingsRequest } from './runtime/ghostEngineSettingsEndpoint.js';
 import { registerLocalPluginEngineIpc } from './localPluginEngineIpc.js';
@@ -337,6 +340,11 @@ import { mapGhostOauthConnectError } from './ghostOauthSetupError.js';
 import { reclaimLoopbackPort } from './portReclaim.js';
 import { GhostConnectionManager } from './ghostConnections.js';
 import { getResolvedMainLocale, t } from '../i18n.js';
+import { getMeetingRecording, hasMeetingRecordingWork, interruptMeetingRecording } from '../meeting-recording/index.js';
+import { transcribeMeetingFileWithDoubao } from '../meeting-recording/doubao-file-transcription.js';
+import {
+  meetingMultipartUpload, openLibraryMeetingAudioFile, openMeetingAudioFile,
+} from '../meeting-recording/audio-file-source.js';
 import { getDeepLinkMainWindow, openMainWindowPluginEngineSettings } from '../deepLink.js';
 import { reconcileGhostSkillLinks, removeGhostSkillLinksForRoots, ghostSkillPluginRoot } from './skillSlot.js';
 import {
@@ -450,6 +458,7 @@ import {
   assertGhostInstallConsent,
   confirmedTaskCapability,
   confirmedHarnesses,
+  confirmedMeetingRecording,
   obtainGhostInstallConsent,
   type GhostInstallConsentDecision,
   type GhostInstallConsentPrompt,
@@ -553,6 +562,7 @@ import { runGhostPreviewNavigation } from './ghostPreviewNavigation.js';
 import { ownerScopedGhostPartitionForInstalledGhost, resolveGhostWebviewPartitionClaim } from './ghostWebviewPartition.js';
 import {
   ghostSecretSaved,
+  listGhostSecretKeys,
   readGhostSecret,
   readGhostSecretStrict,
   getProviderSecretStore,
@@ -563,6 +573,7 @@ import {
   removeGhostSecrets,
   setMivoSecretAliasVerifier,
   storeGhostSecret,
+  storeGhostSecretRecord,
 } from '../secrets/providerSecretStore.js';
 import { getActiveCatalog, getXdGatewayModels } from '../maker-host/active-catalog.js';
 import {
@@ -583,7 +594,7 @@ import {
 import { readModelDisableOverrides } from '../maker-host/model-disable-store.js';
 import { isCatalogMediaModelVisible } from './mediaDisplayVisibility.js';
 import { readProviderOrder } from '../maker-host/provider-order-store.js';
-import { guardedOutboundFetch, outboundFetch } from '../maker-host/outbound-fetch.js';
+import { guardedOutboundFetch, outboundFetch, outboundStreamingPost } from '../maker-host/outbound-fetch.js';
 import { getSharedGhCliTokenSource } from '../git-context/ghCliTokenSource.js';
 import { copyPrivateDeviceCode } from '../plugin-oauth/deviceCodeClipboard.js';
 import { hasCodexOAuthLoginReadOnly } from '../maker-host/codex-oauth-readiness.js';
@@ -1256,6 +1267,8 @@ export function suspendCindyAccountGhosts(): void {
  * setup writes, and post-dispatch cleanup cannot cross into the next owner.
  */
 export async function interruptGhostCallsForAccountBoundary(): Promise<void> {
+  interruptMeetingRecording();
+  cindySlotSingleton?.abortAudioTranscriptions();
   pluginDownloads.abortAll();
   cancelActiveGhostOauthFlow();
   await getBotAuthorizationService()?.dispose();
@@ -1296,6 +1309,8 @@ function listGhostOwnerProjectionRoots(): string[] {
 
 /** Stop every sandbox and revoke private and legacy skill projections before changing the active data owner. */
 export async function suspendAllGhosts(): Promise<void> {
+  interruptMeetingRecording();
+  cindySlotSingleton?.abortAudioTranscriptions();
   runtimeSingleton?.destroyAll();
   resetNodeRuntimeBrokerForAccountBoundary();
   brainRootCache = null;
@@ -2046,7 +2061,11 @@ export function getGhostRuntime(): GhostRuntime {
         const storagePart = isValidPluginInstallRelId(id) ? pluginInstallStoragePart(id) : id;
         log.info('ghost runtime state', { id, state });
         if (state !== 'running') disconnectRoutineSource(storagePart);
-        if (['off', 'stopping', 'crashed', 'fused'].includes(state)) pluginDeviceSync.invalidate(storagePart);
+        if (['off', 'stopping', 'crashed', 'fused'].includes(state)) {
+          pluginDeviceSync.invalidate(storagePart);
+          interruptMeetingRecording(storagePart);
+          cindySlotSingleton?.abortAudioTranscriptions(storagePart);
+        }
         // 崩溃/熄灯时把该意识名下的在途工具调用收掉(结构化失败给 agent)。
         getGhostPipeDispatcher().onRuntimeState(storagePart, state);
         broadcastGhostRuntimeStates();
@@ -2210,7 +2229,7 @@ export function hasRunningGhostErrand(ghostId: string): boolean {
 }
 
 export function hasRunningGhostCindyWork(ghostId: string): boolean {
-  return getGhostCindySlot().hasInflightWorkFor(ghostId);
+  return hasMeetingRecordingWork(ghostId) || getGhostCindySlot().hasInflightWorkFor(ghostId);
 }
 
 /** maker-ipc 完成初始化后注入真实派活 runner;传 null 用于退出清理。 */
@@ -2331,7 +2350,25 @@ export function getGhostNodeRuntimeBroker(): GhostNodeRuntimeBroker {
         });
       },
       ownerScope: ghostOwnerScope,
+      resolveConnectorDataDir: (ghost) => {
+        const owner = getActiveAppSession();
+        const storagePart = installedGhostStoragePart(ghost);
+        if (!owner.dataOwnerId || !ghostOwnerScope.isStable(owner) || ghost.instanceKey !== storagePart) return null;
+        const ownerPath = ownerScopedUserDataPath();
+        const root = ownerScopedUserDataPath('connector-runtime');
+        const dir = path.join(root, storagePart);
+        for (const entry of [ownerPath, root, dir]) {
+          fs.mkdirSync(entry, { recursive: true, mode: 0o700 });
+          const stat = fs.lstatSync(entry);
+          if (!stat.isDirectory() || stat.isSymbolicLink()) return null;
+        }
+        const canonicalOwner = fs.realpathSync(ownerPath);
+        const canonicalDir = fs.realpathSync(dir);
+        return ghostOwnerScope.isStable(owner)
+          && canonicalDir === path.join(canonicalOwner, 'connector-runtime', storagePart) ? canonicalDir : null;
+      },
       readSecret: (ghostId, secretKey) => readGhostSecret(ghostId, secretKey),
+      readKnowledgeSourceRecord: readGhostSecretStrict,
       secretSaved: ghostSecretSaved,
       resolveOauthSecret: async (ghostId, secretKey, accountId) => {
         const ghost = findGhostForInstanceId(ghostId);
@@ -5148,6 +5185,38 @@ function isGhostBoundaryPending(): boolean {
 export function getGhostCindySlot(): GhostCindySlot {
   if (!cindySlotSingleton) {
     cindySlotSingleton = new GhostCindySlot({
+      meetingRecording: async (id, action, recordingId, range) => {
+        const ghost = findGhostForInstanceId(id);
+        if (!ghost?.enabled || ghost.manifest.id !== 'olume-meetings'
+          || ghost.approval?.state !== 'approved' || ghost.meetingRecordingApproved !== true
+          || !ghost.manifest.cindy?.media?.includes('record-meeting')
+          || !ghost.manifest.cindy.media.includes('deposit')) {
+          return { ok: false, errorCode: 'PERMISSION_DENIED' };
+        }
+        const owner = activeOwnerScopeKey();
+        const revision = ghost.approval.revision;
+        return getMeetingRecording().request(id, () => {
+          const current = findGhostForInstanceId(id);
+          return activeOwnerScopeKey() === owner && !isGhostBoundaryPending()
+            && current?.enabled === true && current.dir === ghost.dir
+            && current.meetingRecordingApproved === true
+            && current.approval?.state === 'approved' && current.approval.revision === revision;
+        }, action, recordingId, range);
+      },
+      openMeetingAudio: openGhostMeetingAudio,
+      subscribeSetupChange: (id, listener) => getGhostSetupChangeBus().subscribe(id, listener),
+      doubao: (id, hash, options, signal, isCurrent, libraryPath) => transcribeMeetingFileWithDoubao({
+        readSecret: (key) => readGhostSecret(id, key),
+        openMedia: () => openGhostMeetingAudio(id, hash, signal, isCurrent, libraryPath),
+        fetch: outboundStreamingPost,
+      }, options, signal, isCurrent),
+      fetchMeetingAudio: (id, request, connectionKey, part, fields, timeoutMs, signal, validateHeaders) =>
+        getGhostNetworkSlot().handleFetchRequest(id, request, {
+          signal, connectionKey,
+          meetingUpload: meetingMultipartUpload(part, fields, timeoutMs, outboundStreamingPost, validateHeaders),
+        }),
+      fetchAudio: (id, request, signal, connectionKey) =>
+        getGhostNetworkSlot().handleFetchRequest(id, request, { signal, connectionKey }),
       getGhost: findGhostForInstanceId,
       getOwnerScopeKey: () => activeOwnerScopeKey(),
       isOwnerBoundaryPending: () => isGhostBoundaryPending(),
@@ -5647,6 +5716,74 @@ function getGhostConnectionManager(): GhostConnectionManager {
 
 let ghostSetupKvStore: GhostKvStore | null = null;
 
+const connectorBindings = createGhostKvStore({
+  getRootDir: () => ownerScopedUserDataPath('connector-task-sources'),
+  log,
+});
+
+function readInstalledConnectorSources() {
+  const ghost = findGhostForInstanceId(OLUME_CONNECTORS_ID, null);
+  const origin = connectorSourceOrigin(ghost);
+  if (!ghost || !origin || !ghostSetupKvStore) return null;
+  return {
+    origin,
+    catalog: ghostSetupKvStore.readStrict(installedGhostStoragePart(ghost))[CONNECTOR_SOURCES_KEY],
+  };
+}
+
+/** No legacy address, identifier or credential is used to enumerate current connections. */
+export function getLegacyContinuationConnectorSources() {
+  if (isAppSessionBoundaryPending()) return [];
+  const connector = readInstalledConnectorSources();
+  return connector ? readConnectorSourceProjection(connector.catalog) : [];
+}
+
+/** Reserve a new task's explicit-selection requirement before the import creates it. */
+export async function prepareLegacyContinuationConnectorSource(sessionId: string): Promise<void> {
+  const owner = captureGhostMutationOwner();
+  if (await getSessionRowSnapshot(sessionId)) {
+    throw new Error('无法为已存在的任务预置连接器来源。');
+  }
+  const release = beginGhostMutation(owner);
+  try {
+    markConnectorTaskSourcePending(connectorBindings, sessionId);
+  } finally {
+    release();
+  }
+}
+
+/** Called by the trusted continuation flow after creating the new account-scoped local task. */
+export async function setLegacyContinuationConnectorSource(sessionId: string, choice: string | null): Promise<void> {
+  const owner = captureGhostMutationOwner();
+  const session = await getSessionRowSnapshot(sessionId);
+  if (!session || session.status !== 'active' || session.remoteHostId || session.agentDeviceId || session.orcaRemoteLead) {
+    throw new Error('无法为此任务设置连接器来源。');
+  }
+  const release = beginGhostMutation(owner);
+  try {
+    if (choice === null) {
+      markConnectorTaskSourcePending(connectorBindings, sessionId);
+      return;
+    }
+    const connector = readInstalledConnectorSources();
+    if (!connector) throw new Error('当前没有可用的连接器。');
+    getConnectorTaskSource(connectorBindings, sessionId, connector.origin, connector.catalog, choice);
+  } finally {
+    release();
+  }
+}
+
+export function resolveGhostConnectorTaskSource(ghost: InstalledGhost, sessionId: string) {
+  const origin = connectorSourceOrigin(ghost);
+  if (!origin || !ghostSetupKvStore || isAppSessionBoundaryPending()) return { ok: false } as const;
+  try {
+    return resolveConnectorTaskSource(connectorBindings, sessionId, origin,
+      ghostSetupKvStore.readStrict(installedGhostStoragePart(ghost))[CONNECTOR_SOURCES_KEY]);
+  } catch {
+    return { ok: false } as const;
+  }
+}
+
 /** 默认 OAuth 账号的授权面陈旧建议；只返回首个凭证槽，保持 envelope 有界。 */
 function getGhostOauthReauthSuggest(
   runtimeManifest: GhostManifest,
@@ -5902,6 +6039,34 @@ function captureGhostNetworkRequestGuard(ghostId: string): () => void {
   };
 }
 
+async function readGhostOwnedMedia(ghostId: string, hash: string) {
+  if (!(await ledger.ghostCanRead(hash, ghostId))) return null;
+  const info = await ledger.getBlobInfo(hash);
+  if (!info) return null;
+  try {
+    const { buffer } = await blobStore.readFile(blobStore.blobUrl(hash, info.ext));
+    return { buffer, mimeType: info.mimeType, ext: info.ext };
+  } catch {
+    return null;
+  }
+}
+
+async function openGhostMeetingAudio(
+  ghostId: string, hash: string, signal: AbortSignal, isCurrent: () => boolean, libraryPath?: string,
+) {
+  if (!isCurrent()) return null;
+  if (libraryPath !== undefined) {
+    return openLibraryMeetingAudioFile(libraryPath,
+      (relativePath) => getGhostLibrarySlot().resolvePanelFilePath(ghostId, relativePath), isCurrent, signal);
+  }
+  if (!(await ledger.ghostCanRead(hash, ghostId))) return null;
+  const info = await ledger.getBlobInfo(hash);
+  if (!info) return null;
+  const absPath = blobStore.resolveHashRef(hash, info.ext).absPath;
+  const ext = info.ext === '.weba' ? '.webm' : info.ext;
+  return openMeetingAudioFile(absPath, info.mimeType, ext, isCurrent, signal);
+}
+
 export function getGhostNetworkSlot(): GhostNetworkSlot {
   if (!networkSlotSingleton) {
     networkSlotSingleton = new GhostNetworkSlot({
@@ -5969,17 +6134,7 @@ export function getGhostNetworkSlot(): GhostNetworkSlot {
       // 上传通道:归属(ghostCanRead)→ 元数据(账本)→ 读盘,三段式与
       // modelSlot 的 resolveOwnedMedia 同口径;任一环查无即 null,槽侧统一
       // 话术不泄露"不存在 vs 不属于你"的差异。
-      readGhostMedia: async (ghostId, hash) => {
-        if (!(await ledger.ghostCanRead(hash, ghostId))) return null;
-        const info = await ledger.getBlobInfo(hash);
-        if (!info) return null;
-        try {
-          const { buffer } = await blobStore.readFile(blobStore.blobUrl(hash, info.ext));
-          return { buffer, mimeType: info.mimeType, ext: info.ext };
-        } catch {
-          return null;
-        }
-      },
+      readGhostMedia: readGhostOwnedMedia,
       // 目录上传:凭 ghost_call 目录过户发放的一次性票据取货(dirDeposit
       // 票据库单例,与过户端同一本账)。
       takeDirDeposit: (ghostId, token) => getDirDepositVault().take(ghostId, token),
@@ -6007,8 +6162,9 @@ export function getGhostNetworkSlot(): GhostNetworkSlot {
       // 匹配注入那条连接自己的 token(tokenFor;同一 hostname 命中多个 decl
       // 时取第一个)。每单现查现读,设置页增删下一单即生效。
       connections: {
-        hostsFor: (ghostId) => {
-          const decls = (findGhostForInstanceId(ghostId))?.manifest.network?.connections ?? [];
+        hostsFor: (ghostId, connectionKey) => {
+          const decls = ((findGhostForInstanceId(ghostId))?.manifest.network?.connections ?? [])
+            .filter(decl => connectionKey === undefined || decl.key === connectionKey);
           const mgr = getGhostConnectionManager();
           const hosts: string[] = [];
           for (const decl of decls) {
@@ -6018,8 +6174,9 @@ export function getGhostNetworkSlot(): GhostNetworkSlot {
           }
           return hosts;
         },
-        tokenFor: (ghostId, hostname) => {
-          const decls = (findGhostForInstanceId(ghostId))?.manifest.network?.connections ?? [];
+        tokenFor: (ghostId, hostname, connectionKey) => {
+          const decls = ((findGhostForInstanceId(ghostId))?.manifest.network?.connections ?? [])
+            .filter(decl => connectionKey === undefined || decl.key === connectionKey);
           const mgr = getGhostConnectionManager();
           for (const decl of decls) {
             const token = mgr.resolveTokenByHost(ghostId, decl.key, hostname);
@@ -6978,6 +7135,7 @@ async function installAndDockLocked(
   // 则走 manager.update 延续既有状态。保留 false 缺省以兼容内部受控调用方。
   const result = await manager.install(lizFilePath, {
     approvedHarnesses: confirmedHarnesses(opts.consent.decision, installedBefore, opts.consent.manifest),
+    meetingRecordingApproved: confirmedMeetingRecording(opts.consent.decision, installedBefore, opts.consent.manifest),
     taskCapabilityApproved: confirmedTaskCapability(opts.consent.decision, installedBefore, opts.consent.manifest),
     targetCapabilityApproved: confirmedTaskCapability(opts.consent.decision, installedBefore, opts.consent.manifest, 'targets'),
     initiallyEnabled: opts.enable ?? false,
@@ -7158,6 +7316,7 @@ async function updateLocalGhostPackageLocked(
         () =>
           manager.update(cindyFilePath, {
           approvedHarnesses: confirmedHarnesses(consent, previousGhost, inspected.manifest),
+          meetingRecordingApproved: confirmedMeetingRecording(consent, previousGhost, inspected.manifest),
           taskCapabilityApproved: confirmedTaskCapability(consent, previousGhost, inspected.manifest),
           targetCapabilityApproved: confirmedTaskCapability(consent, previousGhost, inspected.manifest, 'targets'),
           expectedPackageSha256,
@@ -7623,6 +7782,7 @@ async function installOrUpdateMarketGhostPackageLocked(
       result = await withActiveOwnerGhostOauthMutationLock(installedGhostStoragePart(installed), () =>
         manager.update(cindyFilePath, {
           approvedHarnesses: confirmedHarnesses(expected.consent, installed, inspected.manifest),
+          meetingRecordingApproved: confirmedMeetingRecording(expected.consent, installed, inspected.manifest),
           taskCapabilityApproved: confirmedTaskCapability(expected.consent, installed, inspected.manifest),
           targetCapabilityApproved: confirmedTaskCapability(expected.consent, installed, inspected.manifest, 'targets'),
           expectedPackageSha256: inspected.packageSha256,
@@ -8303,9 +8463,49 @@ export function registerGhostIpc(): void {
   // 旧快照);login-email 派生凭证没有收单动作,不在键集内。保险库真身 =
   // providerSecretStore(safeStorage 键名与官方别名同一套)。卸下后的残留
   // 请求查无此意识,统一 404。
-  setGhostSecretsHandler(async ({ ghostId, method, pathname, readBodyText, isCurrent }) => {
+  setGhostSecretsHandler(async ({ ghostId, method, pathname, readBodyText, isCurrent, desktopRequest }) => {
     const ghost = findGhostForInstanceId(ghostId);
     if (!ghost) return { status: 404 };
+    if (pathname === KNOWLEDGE_SOURCE_VAULT_PATH || pathname.startsWith(`${KNOWLEDGE_SOURCE_VAULT_PATH}/`)) {
+      if (!desktopRequest || !supportsKnowledgeSourceVault(ghost, ghostId)) return { status: 404 };
+      const boundOwner = getActiveAppSession();
+      const approval = ghost.approval;
+      if (!boundOwner.dataOwnerId || approval.state !== 'approved') return { status: 403 };
+      return handleKnowledgeSourceVault({
+        method, pathname, readBodyText,
+        isCurrent: () => {
+          if (!isCurrent() || !ghostOwnerScope.isStable(boundOwner)) return false;
+          const current = findGhostForInstanceId(ghostId);
+          return supportsKnowledgeSourceVault(current, ghostId)
+            && current?.approval.state === 'approved' && current.approval.revision === approval.revision;
+        },
+        vault: {
+          keys: () => listGhostSecretKeys(ghostId),
+          read: (source) => readGhostSecretStrict(ghostId, source),
+          write: (source, value) => storeGhostSecretRecord(ghostId, source, value),
+          remove: (source) => {
+            removeGhostSecret(ghostId, source);
+            return !ghostSecretSaved(ghostId, source);
+          },
+        },
+        confirm: async ({ kind, url }) => {
+          const parent = mainShellWindows().find(window => window.isVisible() && !window.isMinimized());
+          if (!parent) return false;
+          const locale = getResolvedMainLocale();
+          const chinese = locale.toLowerCase().startsWith('zh');
+          const provider = kind === 'bisheng' ? (chinese ? '毕昇' : 'BISHENG') : 'GBrain';
+          const options = {
+            type: 'question' as const, noLink: true, defaultId: 1, cancelId: 1,
+            title: chinese ? '连接知识库' : 'Connect knowledge base',
+            message: chinese ? `连接此 ${provider} 知识库？` : `Connect to this ${provider} knowledge base?`,
+            detail: url,
+            buttons: chinese ? ['连接', '取消'] : ['Connect', 'Cancel'],
+          };
+          const { response } = await dialog.showMessageBox(parent, options);
+          return response === 0;
+        },
+      });
+    }
     const networkSecretDecls = ghost.manifest.network?.secrets ?? [];
     const nodeSecretDecls = (ghost.manifest.node?.secretBindings ?? []).filter(
       (s) => !s.oauthSecret,
@@ -8484,6 +8684,8 @@ export function registerGhostIpc(): void {
   // 主机正常退出:逐个销毁沙箱(docs/dev-rules/plugin-security-and-authoring.md 的"关完才走";
   // 主进程被强杀时 Chromium 会级联回收渲染子进程,无孤儿)。
   app.on('before-quit', () => {
+    interruptMeetingRecording();
+    cindySlotSingleton?.abortAudioTranscriptions();
     runtime.destroyAll();
     getGhostNodeRuntimeBroker().destroyAll();
   });
@@ -9031,6 +9233,33 @@ export function registerGhostIpc(): void {
         ? sessionId.trim()
         : null;
     noteGhostWindowSessionFocused(event.sender, normalizedSessionId);
+  });
+
+  ipcMain.handle('ghosts:connector-task-source', async (event, sessionId: unknown, choice?: unknown) => {
+    assertTrustedAppRendererEvent(event);
+    if ((sessionId !== null && (typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > 128)) ||
+        (sessionId === null && choice !== undefined) ||
+        (choice !== undefined && choice !== null && !isConnectorSourceId(choice))) {
+      throwIpcError('INVALID_PARAMS', '无法识别此任务或数据源。');
+    }
+    const owner = captureGhostMutationOwner();
+    if (sessionId !== null) {
+      const session = await getSessionRowSnapshot(sessionId);
+      if (!session || session.status !== 'active' || session.remoteHostId || session.agentDeviceId || session.orcaRemoteLead) return null;
+    }
+    const release = beginGhostMutation(owner);
+    try {
+      const connector = readInstalledConnectorSources();
+      if (!connector) return null;
+      if (sessionId === null) return {
+        selectedId: null,
+        selectionUnavailable: false,
+        sources: readConnectorSourceProjection(connector.catalog),
+      };
+      return getConnectorTaskSource(connectorBindings, sessionId, connector.origin, connector.catalog, choice);
+    } finally {
+      release();
+    }
   });
 
   // 会话批量取卡(卡槽③;宿主 renderer 会话打开时一次性灌 byCallId)。查询型

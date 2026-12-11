@@ -1111,7 +1111,9 @@ import {
   recordPiNativeCompatOverride,
 } from '../maker-host/pi-native-compat-overrides-store.js';
 import { readCodexThreadStorageReadOnly } from '../maker-host/codex-thread-storage.js';
-import { hydrateQueuedAgentReferences } from './agentInputReferences.js';
+import { hydrateQueuedAgentReferences, resolveKnowledgeTurnContext } from './agentInputReferences.js';
+import { createKnowledgeReferenceSearchHandler, type CallKnowledgeTool } from './knowledgeReferenceIpc.js';
+import { KNOWLEDGE_PLUGIN_ID, KNOWLEDGE_RESOURCE_SEARCH_CHANNEL } from '../../shared/knowledgeReferences.js';
 import { agentHandoffPending } from './agentHandoffPendingSingleton.js';
 import {
   getSessionLastLiveUsage,
@@ -7978,6 +7980,32 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       }
     },
   );
+
+  const callKnowledgeTool: CallKnowledgeTool = async (tool, args, workingDir, signal, sessionId) => {
+    if (signal.aborted || isAppSessionBoundaryPending()) return null;
+    const owner = activeOwnerScopeKey();
+    const getApprovedPlugin = () => {
+      const ghost = findGhostForInstanceId(KNOWLEDGE_PLUGIN_ID);
+      if (!ghost?.enabled || ghost.approval.state !== 'approved' || ghost.namespaceState !== 'confirmed' ||
+        ghost.manifest.id !== KNOWLEDGE_PLUGIN_ID || !ghost.manifest.tools?.some(candidate => candidate.name === tool)) return null;
+      const id = installedGhostStoragePart(ghost);
+      if (isGhostDisabledForWorkdir(id, workingDir) || isGhostDisabledForWorkdir(KNOWLEDGE_PLUGIN_ID, workingDir)) return null;
+      return { ghost, id, revision: ghost.approval.revision };
+    };
+    const target = getApprovedPlugin();
+    if (!target) return null;
+    const result = await getGhostPipeDispatcher().callGhostTool({
+      ghostId: KNOWLEDGE_PLUGIN_ID,
+      namespace: target.ghost.namespace,
+      tool, args, signal, sessionId,
+      timeoutMs: 20_000, recordUsage: false,
+    });
+    if (signal.aborted || isAppSessionBoundaryPending() || activeOwnerScopeKey() !== owner) return null;
+    const current = getApprovedPlugin();
+    if (current?.id !== target.id || current.revision !== target.revision) return null;
+    return result.ok ? result.result : null;
+  };
+  ipcMain.handle(KNOWLEDGE_RESOURCE_SEARCH_CHANNEL, createKnowledgeReferenceSearchHandler(callKnowledgeTool));
 
   ipcMain.handle(MAKER_INVOKE.AT_CONTEXT_LIST, async (event, payload: unknown) => {
     assertTrustedAppRendererEvent(event);
@@ -19518,6 +19546,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       Object.assign(item, refreshed);
       if (refreshed.agentReferences === undefined) delete item.agentReferences;
     },
+    resolveKnowledgeTurnContext: (item, sessionId, signal) =>
+      resolveKnowledgeTurnContext(item, sessionId, signal, callKnowledgeTool),
     // interrupted-turn-resume:retry 续跑判定走 DB 持久化行(见 dep 注释)。
     // 先 drain 持久化写队列:terminal error 到达时 flushAssistantBlock 只是把
     // 产出行入队,立即 Retry 可能在写入落盘前查询 → 有产出被误判为零产出而

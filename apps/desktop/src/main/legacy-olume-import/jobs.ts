@@ -6,7 +6,7 @@ import type { SessionImportShareArgs } from '../localDb/client/tx/types.js';
 import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile.js';
 import { sniffMediaMime } from '../cindy-media/sniffMediaMime.js';
 import { buildLooseUrl } from '../session-share/mediaUrlRewrite.pure.js';
-import type { LegacyHistoryContinuation, LegacyImportReceipt } from '../../shared/legacyOlumeImport.js';
+import type { LegacyConnectorReview, LegacyHistoryContinuation, LegacyImportReceipt } from '../../shared/legacyOlumeImport.js';
 import type { BotModelRoute } from '../../shared/botModelChain.js';
 import { digest, literalHistory, type HistoryPlan } from './history.js';
 import { buildLegacyContinuationNote, cleanLegacyContinuationText } from './continuation.js';
@@ -38,6 +38,7 @@ interface Journal extends LegacyImportReceipt {
   workingDir: string;
   targetDigest?: string;
   undoing?: boolean;
+  connectorReview?: HistoryPlan['connectorReview'];
 }
 const ID = /^legacy-olume-[a-f0-9]{32}$/;
 // 单条 SQL 的快照同时用于摘要和撤销 CAS，避免检查后消息发生变更仍被删除。
@@ -174,7 +175,10 @@ function read(scope: ImportScope, id: string): Journal | undefined {
     !/^[a-f0-9]{64}$/.test(job.sourceDigest) ||
     !path.isAbsolute(job.workingDir) ||
     !['preparing', 'committed', 'undone', 'interrupted', 'modified'].includes(job.state) ||
-    (job.targetDigest !== undefined && !/^[a-f0-9]{64}$/.test(job.targetDigest))
+    (job.targetDigest !== undefined && !/^[a-f0-9]{64}$/.test(job.targetDigest)) ||
+    (job.connectorReview !== undefined && (job.kind !== 'agent' || !job.connectorReview ||
+      (job.connectorReview.reference !== null && (typeof job.connectorReview.reference !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(job.connectorReview.reference)))))
   )
     throw new ImportFailure('TARGET_UNAVAILABLE');
   return job;
@@ -186,6 +190,7 @@ function view(job: Journal): LegacyImportReceipt {
     messages: job.messages,
     attachments: job.attachments,
     ...(job.kind ? { kind: job.kind } : {}),
+    ...(job.connectorReview ? { connectorReviewRequired: true } : {}),
   };
 }
 async function reconcile(scope: ImportScope, job: Journal): Promise<Journal> {
@@ -220,11 +225,23 @@ function continuationId(owner: string, archiveId: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
+export interface HistoryConnectorSelection {
+  choice?: string | null;
+  list(): LegacyConnectorReview['sources'];
+  prepare(sessionId: string): Promise<void>;
+  apply(sessionId: string, choice: string): Promise<void>;
+}
+
 export async function continueHistory(
   scope: ImportScope,
   archiveId: string,
   chooseModel: () => Promise<BotModelRoute | undefined> | undefined,
-): Promise<LegacyHistoryContinuation> {
+  connector: HistoryConnectorSelection = {
+    list: () => [],
+    prepare: async () => { throw new ImportFailure('TARGET_UNAVAILABLE'); },
+    apply: async () => { throw new ImportFailure('TARGET_UNAVAILABLE'); },
+  },
+): Promise<LegacyHistoryContinuation | LegacyConnectorReview> {
   if (!ID.test(archiveId)) throw new ImportFailure('INVALID_REQUEST');
   return scope.lock(archiveId, async () => {
     const job = read(scope, archiveId);
@@ -262,6 +279,28 @@ export async function continueHistory(
     };
     const existing = await reuse();
     if (existing) return existing;
+
+    if (!job.connectorReview && connector.choice !== undefined) throw new ImportFailure('INVALID_REQUEST');
+    if (job.connectorReview) {
+      const sources = connector.list();
+      scope.assertCurrent();
+      if (connector.choice === undefined || (connector.choice !== null &&
+        !sources.some(source => source.id === connector.choice))) return { sources };
+    }
+    const finish = async (result: LegacyHistoryContinuation): Promise<LegacyHistoryContinuation> => {
+      if (!job.connectorReview) return result;
+      if (typeof connector.choice === 'string') {
+        try {
+          await connector.apply(id, connector.choice);
+          scope.assertCurrent();
+          return result;
+        } catch {
+          // The pending guard already exists. An unlinked, usable task remains available for manual review.
+          scope.assertCurrent();
+        }
+      }
+      return { ...result, connectorReviewPending: true };
+    };
 
     const note = buildLegacyContinuationNote(archive.messages, job.kind === 'agent');
     if (!note) throw new ImportFailure('EMPTY_HISTORY');
@@ -318,6 +357,8 @@ export async function continueHistory(
       }],
     };
     scope.assertCurrent();
+    if (job.connectorReview) await connector.prepare(id);
+    scope.assertCurrent();
     try {
       await scope.db.tx('session.importShare', params);
     } catch (error) {
@@ -325,12 +366,14 @@ export async function continueHistory(
       scope.assertCurrent();
       const committed = await reuse();
       if (!committed) throw error;
+      const result = await finish(committed);
       scope.changed(id);
-      return committed;
+      return result;
     }
     scope.assertCurrent();
+    const result = await finish({ id, truncated: note.truncated });
     scope.changed(id);
-    return { id, truncated: note.truncated };
+    return result;
   });
 }
 
@@ -352,6 +395,7 @@ export async function importHistory(
         // 未提交任务可在重新选副本后重试；旧准备文件留在原摘要目录，不覆盖。
         job.sourceDigest = plan.digest;
         job.targetDigest = undefined;
+        job.connectorReview = plan.connectorReview;
         job.messages = plan.messages.length;
         job.attachments = new Set(
           plan.messages.flatMap((message) =>
@@ -360,6 +404,11 @@ export async function importHistory(
         ).size;
       }
       if (job.state === 'modified') throw new ImportFailure('TARGET_CHANGED');
+      if (job.state === 'committed' && plan.connectorReview && !job.connectorReview) {
+        // 从相同的源快照补齐早期导入回执，保持已落盘的会话与源文件原样。
+        job.connectorReview = plan.connectorReview;
+        save(scope, job);
+      }
       if (job.state === 'committed' || job.state === 'undone') return view(job);
       await scope.removeRefs(id);
       check();
@@ -368,6 +417,7 @@ export async function importHistory(
       job = {
         version: 1,
         ...(plan.kind ? { kind: plan.kind } : {}),
+        ...(plan.connectorReview ? { connectorReview: plan.connectorReview } : {}),
         id,
         state: 'preparing',
         sourceDigest: plan.digest,

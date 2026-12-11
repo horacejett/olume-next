@@ -61,12 +61,16 @@ button:hover {
   background: var(--surface-chip);
 }
 button:focus-visible,
+audio:focus-visible,
 input:focus-visible,
-audio:focus-visible {
+select:focus-visible,
+summary:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
 }
-#meeting-title {
+#meeting-title,
+#search,
+#transcript-copy-text {
   display: block;
   width: 100%;
   margin: 4px 0 16px;
@@ -204,7 +208,97 @@ dialog .actions {
   justify-content: flex-end;
   margin-top: 24px;
 }
+.configuration {
+  margin-bottom: 24px;
+  border-radius: 12px;
+  padding: 16px;
+  background: var(--surface-elevated);
+}
+.configuration summary {
+  cursor: pointer;
+  min-height: 36px;
+  display: list-item;
+  align-content: center;
+}
+.asr-settings,
+.asr-provider-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.asr-settings {
+  max-width: 720px;
+  margin-top: 16px;
+}
+.asr-provider-fields {
+  grid-column: 1 / -1;
+}
+.asr-settings p,
+.asr-settings .actions {
+  grid-column: 1 / -1;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.asr-settings label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.asr-settings input:not([type="checkbox"]),
+.asr-settings select {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-primary);
+  font: inherit;
+  padding: 8px 12px;
+}
+.asr-settings .asr-checkbox {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  align-self: end;
+}
+.asr-checkbox input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+}
+.settings-page {
+  background: transparent;
+  padding: 12px;
+}
+#transcript-content {
+  margin-top: 24px;
+}
+.transcript-segment {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  margin-bottom: 16px;
+}
+.transcript-segment > button {
+  justify-self: start;
+}
+.transcript-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+}
+#transcription-error {
+  margin-top: 12px;
+}
 @media (max-width: 640px) {
+  .asr-settings,
+  .asr-provider-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
   main {
     padding: 20px;
   }
@@ -227,4 +321,32 @@ dialog .actions {
   dl {
     column-gap: 16px;
   }
+}
+
+#speaker-name,
+#summary-template,
+#summary-language,
+#summary-instruction {
+  display: block;
+  width: 100%;
+  margin: 4px 0 12px;
+  padding: 8px 10px;
+  color: var(--text-primary);
+  background: var(--surface);
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  font: inherit;
+}
+
+#summary-content h4 {
+  margin: 16px 0 4px;
+}
+
+#summary-content ul {
+  padding-inline-start: 20px;
+  margin: 0 0 12px;
+}
+
+#summary-content input[type='checkbox'] {
+  margin-inline-end: 8px;
 }

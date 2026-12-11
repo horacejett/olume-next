@@ -62,6 +62,18 @@ export function confirmedTaskCapability(
   return shown?.some(item => item.key === `agent:${capability}`) ? true : undefined;
 }
 
+/** Set only after the exact package's recording permission was accepted. */
+export function confirmedMeetingRecording(
+  decision: GhostInstallConsentDecision,
+  installed: InstalledGhost | null | undefined,
+  next: GhostManifest,
+): true | undefined {
+  if (decision.mode !== 'confirmed') return undefined;
+  const facts = evaluateGhostInstallConsent(installed, next);
+  const shown = facts?.kind === 'install' ? facts.permissions : facts?.added;
+  return shown?.some(item => item.key === 'cindy:media.record-meeting') ? true : undefined;
+}
+
 /**
  * Bind the engine grant only to permission rows accepted for the actual package.
  * A server's default installation does not grant a new local execution engine.

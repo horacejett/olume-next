@@ -25,6 +25,7 @@ import { installSelectionContextMenu } from '../selection-context-menu.js';
 import { applyAppearanceToWindow } from '../appearance-settings-ipc.js';
 import { t } from '../i18n.js';
 import { markResourceUsageWebContentsId } from './registry.js';
+import type { SupportedLocale } from '../../shared/locale.js';
 
 const log = createLogger('resource-usage-window');
 
@@ -32,7 +33,7 @@ const log = createLogger('resource-usage-window');
 export function createResourceUsageWindow(parent?: BrowserWindow, surface?: {
   title: string; preload: string; query: string; hash: string;
   width: number; height: number; register(id: number): void;
-  minWidth?: number; minHeight?: number;
+  minWidth?: number; minHeight?: number; locale?: SupportedLocale;
 }): BrowserWindow {
   const platformOptions =
     process.platform === 'darwin'
@@ -89,17 +90,19 @@ export function createResourceUsageWindow(parent?: BrowserWindow, surface?: {
   installExternalLinkGuards(win);
 
   const hash = surface?.hash ?? '/resource-usage-window';
+  const query: Record<string, string> = { [surface?.query ?? 'resourceUsageWindow']: '1' };
+  if (surface?.locale) query.locale = surface.locale;
   let loadPromise: Promise<void>;
   if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
     const url = new URL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
-    url.searchParams.set(surface?.query ?? 'resourceUsageWindow', '1');
+    for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
     url.hash = hash;
     loadPromise = win.loadURL(url.toString());
   } else {
     loadPromise = win.loadFile(
       path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`),
       {
-        query: { [surface?.query ?? 'resourceUsageWindow']: '1' },
+        query,
         hash,
       },
     );

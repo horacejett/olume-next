@@ -69,6 +69,28 @@ describe('会议归档：真实隔离 Library + 媒体宿主桩', () => {
     expect(await service.list()).toEqual([]);
   });
 
+  it('跨归档分页搜索，对 Unicode 标题忽略大小写并按结果分页', async () => {
+    const { meeting } = await service.importAudio(input(), signal());
+    const rows = [
+      { hash: meeting.hash, title: 'Équipe 完成', createdAt: 1 },
+      ...Array.from({ length: 130 }, (_, i) => ({
+        hash: (i + 1).toString(16).padStart(64, '0'), title: `周例会 ${i}`, createdAt: 2 + i,
+      })),
+    ];
+    await service.rename(meeting.hash, rows[0].title);
+    await service.sql('UPDATE meetings SET createdAt = ? WHERE hash = ?', [1, meeting.hash]);
+    for (const row of rows.slice(1)) {
+      await service.sql(
+        'INSERT INTO meetings (hash, title, originalName, bytes, duration, createdAt, ext, state) VALUES (?, ?, ?, 1, 1, ?, ?, ?)',
+        [row.hash, row.title, 'test.wav', row.createdAt, '.wav', 'ready'],
+      );
+    }
+    expect(await service.list(0)).toHaveLength(50);
+    expect(await service.list(0, ' équipe ')).toEqual([expect.objectContaining({ hash: meeting.hash })]);
+    expect(await service.list(1, 'équipe')).toEqual([]);
+    expect(await service.list(100, '周例会')).toHaveLength(30);
+  });
+
   it('取消选择后的导入，在持久化前不创建记录或副本', async () => {
     const controller = new AbortController();
     controller.abort();

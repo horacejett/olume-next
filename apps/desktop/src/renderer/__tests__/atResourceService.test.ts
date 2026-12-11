@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   parseBrowserTabReferenceHref,
   parseDesktopWindowReferenceHref,
+  parsePluginResourceReferenceHref,
 } from '@cindy/maker-shared/agent-input-projection';
 
 import {
@@ -24,6 +25,7 @@ function stubApi(options: {
   workspaceError?: Error;
   contextError?: Error;
   taskError?: Error;
+  knowledgeResults?: unknown;
 }) {
   vi.stubGlobal('window', {
     electronAPI: {
@@ -34,6 +36,7 @@ function stubApi(options: {
         listAtContext: options.contextError
           ? vi.fn().mockRejectedValue(options.contextError)
           : vi.fn().mockResolvedValue(options.context),
+        searchKnowledgeResources: vi.fn().mockResolvedValue(options.knowledgeResults ?? []),
       },
       deviceLink: {
         invoke: vi.fn((_deviceId: string, channel: string) => {
@@ -65,6 +68,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('searches connected knowledge only for an explicit local @ query', async () => {
+  const resourceId = 'gbrain:11111111-1111-1111-1111-111111111234:plant/pump';
+  stubApi({ context: {}, knowledgeResults: [{ id: resourceId, title: 'Field report', sourceLabel: 'Plant records' }] });
+  const finder = window.electronAPI.maker.searchKnowledgeResources;
+  await scanAtResources('', 'claude-code', 20, '泵站', undefined, { includeLocalContext: true });
+  expect(finder).not.toHaveBeenCalled();
+  await scanAtResources('', 'claude-code', 20, '知识库:泵站', 'remote-host', { includeLocalContext: true });
+  expect(finder).not.toHaveBeenCalled();
+  const result = await scanAtResources('', 'claude-code', 20, '知识库:泵站', undefined, { includeLocalContext: true });
+  expect(finder).toHaveBeenCalledWith({ query: '知识库:泵站', workingDir: '' });
+  const candidate = filterAtResources(result.items, '知识库:泵站')[0];
+  expect(candidate.type).toBe('plugin-resource');
+  expect(parsePluginResourceReferenceHref(candidate.relPath)).toEqual({
+    ghostId: 'olume-knowledge', tool: 'resolve_knowledge_resource', resourceId,
+  });
+});
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -80,7 +100,7 @@ describe('filterAtResources', () => {
     AT_FILE_PICKER_RESOURCE,
     { type: 'file' as const, name: 'README.md', relPath: 'README.md' },
     { type: 'dir' as const, name: 'apps', relPath: 'apps' },
-    { type: 'session' as const, name: 'Release planning', relPath: 'cindy://session/1' },
+    { type: 'session' as const, name: 'Release planning', relPath: 'olume-next://session/1' },
     { type: 'agent' as const, name: 'reviewer', relPath: '.claude/agents/reviewer.md' },
     { type: 'plugin-command' as const, name: 'Issues', relPath: 'issues' },
   ];
@@ -105,8 +125,8 @@ describe('filterAtResources', () => {
 
   it('shows browser tabs immediately but searches desktop windows on demand', () => {
     const contextual = [
-      { type: 'browser-tab' as const, name: 'Docs', relPath: 'cindy://browser-tab/tab-1' },
-      { type: 'desktop-window' as const, name: 'Editor', relPath: 'cindy://desktop-window/1/2' },
+      { type: 'browser-tab' as const, name: 'Docs', relPath: 'olume-next://browser-tab/tab-1' },
+      { type: 'desktop-window' as const, name: 'Editor', relPath: 'olume-next://desktop-window/1/2' },
     ];
 
     expect(filterAtResources(contextual, '').map((item) => item.type)).toEqual([
@@ -205,7 +225,7 @@ describe('mergeAtResourceItems', () => {
     ];
     const incoming = [
       { type: 'dir' as const, name: 'prompts', relPath: 'packages/prompts', description: 'new' },
-      { type: 'session' as const, name: 'PR review', relPath: 'cindy://session/pr-review' },
+      { type: 'session' as const, name: 'PR review', relPath: 'olume-next://session/pr-review' },
     ];
 
     expect(mergeAtResourceItems(previous, incoming)).toEqual([
@@ -293,10 +313,10 @@ describe('scanAtResources context providers', () => {
       'file',
     ]);
     expect(result.items[0].relPath).toBe(
-      'cindy://browser-tab/tab-1?url=https%3A%2F%2Fexample.com%2Fdocs',
+      'olume-next://browser-tab/tab-1?url=https%3A%2F%2Fexample.com%2Fdocs',
     );
     expect(result.items[1].relPath).toBe(
-      'cindy://desktop-window/11/22?app=Code.exe',
+      'olume-next://desktop-window/11/22?app=Code.exe',
     );
   });
 
@@ -413,7 +433,7 @@ describe('scanAtResources context providers', () => {
         {
           type: 'session',
           name: 'Release planning',
-          relPath: 'cindy://session/history-1',
+          relPath: 'olume-next://session/history-1',
           description: 'Plan the release',
         },
       ],
@@ -438,7 +458,7 @@ describe('scanAtResources context providers', () => {
     expect(result.items).toMatchObject([
       {
         type: 'session',
-        relPath: 'cindy://session/remote-history?device=device-1',
+        relPath: 'olume-next://session/remote-history?device=device-1',
       },
     ]);
     expect(window.electronAPI.deviceLink.invoke).toHaveBeenCalledWith(
@@ -475,7 +495,7 @@ describe('scanAtResources context providers', () => {
     expect(result.items).toMatchObject([{
       type: 'session',
       name: '未命名任务',
-      relPath: 'cindy://session/older-than-sidebar-cap',
+      relPath: 'olume-next://session/older-than-sidebar-cap',
     }]);
     expect(window.electronAPI.localDb.conversations.search).toHaveBeenCalledWith({
       query: '未命名',
@@ -515,7 +535,7 @@ describe('scanAtResources context providers', () => {
     expect(result.items).toMatchObject([{
       type: 'session',
       name: 'Untitled session',
-      relPath: 'cindy://session/remote-history?device=device-1',
+      relPath: 'olume-next://session/remote-history?device=device-1',
     }]);
     expect(window.electronAPI.deviceLink.invoke).toHaveBeenCalledWith(
       'device-1',
@@ -548,7 +568,7 @@ describe('scanAtResources context providers', () => {
 
     expect(result.items).toMatchObject([{
       type: 'session',
-      relPath: 'cindy://session/legacy-remote-history?device=device-1',
+      relPath: 'olume-next://session/legacy-remote-history?device=device-1',
     }]);
     expect(window.electronAPI.deviceLink.invoke).toHaveBeenNthCalledWith(
       2,

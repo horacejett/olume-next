@@ -1,19 +1,25 @@
+import { actionDisplay } from './platform-locale.js';
+import { wakeConnector } from './wake.js';
+
 const channel = new BroadcastChannel('olume-connectors-catalog-v1');
 const status = document.getElementById('status');
 const providers = document.getElementById('providers');
 const refresh = document.getElementById('refresh');
 let pending;
 let timer;
-function load() {
-  pending = crypto.randomUUID();
+function showUnavailable() {
+  pending = undefined;
+  refresh.disabled = false;
+  status.textContent = '暂时无法加载平台，请重试。';
+}
+
+async function load() {
+  if (refresh.disabled) return;
   refresh.disabled = true;
   status.textContent = '正在加载平台…';
-  clearTimeout(timer);
-  timer = setTimeout(() => {
-    pending = undefined;
-    refresh.disabled = false;
-    status.textContent = '暂时无法加载平台，请重试。';
-  }, 12_000);
+  if (!await wakeConnector()) return showUnavailable();
+  pending = crypto.randomUUID();
+  timer = setTimeout(showUnavailable, 12_000);
   channel.postMessage({ type: 'catalog', id: pending });
 }
 channel.onmessage = ({ data }) => {
@@ -26,13 +32,14 @@ channel.onmessage = ({ data }) => {
   status.textContent = '';
   for (const provider of data.result) {
     const title = document.createElement('h2'); title.textContent = provider.name;
-    const auth = document.createElement('p'); auth.textContent = provider.authentication === 'api_key' ? '使用 API Key · 在插件设置中管理' : '无需账号';
+    const auth = document.createElement('p'); auth.textContent = provider.authentication === 'api_key' ? '在插件设置中管理 API 密钥' : '无需账号';
     const list = document.createElement('ul');
     for (const action of provider.actions) {
       const item = document.createElement('li');
       const name = document.createElement('code'); name.textContent = action.id;
-      const description = document.createElement('div'); description.textContent = action.description;
-      item.append(name, description); list.append(item);
+      const display = actionDisplay(action);
+      const description = document.createElement('div'); description.textContent = display.description || display.title;
+      item.append(description, name); list.append(item);
     }
     providers.append(title, auth, list);
   }

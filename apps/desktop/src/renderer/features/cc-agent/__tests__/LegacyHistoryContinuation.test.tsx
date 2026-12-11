@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
-import type { LegacyImportReply } from '../../../../shared/legacyOlumeImport';
+import type { LegacyImportReply, LegacyImportRequest } from '../../../../shared/legacyOlumeImport';
 import { LegacyHistoryContinuation } from '../LegacyHistoryContinuation';
 
 vi.mock('react-i18next', async (original) => ({
@@ -19,7 +19,7 @@ vi.mock('react-i18next', async (original) => ({
 const sessionId = 'legacy-olume-' + 'a'.repeat(32);
 const result = { id: '00000000-0000-4000-8000-000000000001', truncated: true };
 
-function mount(request: () => Promise<LegacyImportReply>, enabled = true) {
+function mount(request: (input: LegacyImportRequest) => Promise<LegacyImportReply>, enabled = true) {
   vi.stubGlobal('electronAPI', { legacyOlumeImport: { request } });
   const onOpen = vi.fn();
   render(<LegacyHistoryContinuation sessionId={sessionId} enabled={enabled} onOpen={onOpen} />);
@@ -76,4 +76,34 @@ it('keeps embedded or remote history in view-only mode', () => {
   mount(request, false);
   expect(screen.queryByRole('button', { name: 'continueHistory' })).toBeNull();
   expect(request).not.toHaveBeenCalled();
+});
+
+it('让用户确认当前连接或明确稍后选择，并从不把历史标识用作授权', async () => {
+  const request = vi.fn<(input: LegacyImportRequest) => Promise<LegacyImportReply>>()
+    .mockResolvedValueOnce({ ok: true, connectorReview: { sources: [{ id: 'current', label: '当前账号' }] } })
+    .mockResolvedValueOnce({ ok: true, continuation: result });
+  const onOpen = mount(request);
+  fireEvent.click(screen.getByRole('button', { name: 'continueHistory' }));
+  const select = await screen.findByRole('combobox');
+  const confirm = screen.getByRole('button', { name: 'continueConnectorConfirm' });
+  expect((confirm as HTMLButtonElement).disabled).toBe(true);
+  expect(onOpen).not.toHaveBeenCalled();
+  fireEvent.change(select, { target: { value: 'current' } });
+  await act(async () => { fireEvent.click(confirm); });
+  expect(request).toHaveBeenLastCalledWith({ action: 'continue-history', id: sessionId, connectorSource: 'current' });
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith(result);
+});
+
+it('没有已连接账号时可创建待确认任务', async () => {
+  const pending = { ...result, connectorReviewPending: true as const };
+  const request = vi.fn<(input: LegacyImportRequest) => Promise<LegacyImportReply>>()
+    .mockResolvedValueOnce({ ok: true, connectorReview: { sources: [] } })
+    .mockResolvedValueOnce({ ok: true, continuation: pending });
+  const onOpen = mount(request);
+  fireEvent.click(screen.getByRole('button', { name: 'continueHistory' }));
+  const later = await screen.findByRole('button', { name: 'continueConnectorLater' });
+  expect(screen.queryByRole('combobox')).toBeNull();
+  await act(async () => { fireEvent.click(later); });
+  expect(request).toHaveBeenLastCalledWith({ action: 'continue-history', id: sessionId, connectorSource: null });
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith(pending);
 });

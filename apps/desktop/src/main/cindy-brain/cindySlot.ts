@@ -81,6 +81,8 @@ import {
 } from '../../shared/ghost.js';
 import type { CindyProxySearchService } from '../mcp-integrations/cindyProxySearch.js';
 import { probeImageSize } from './imageProbe.js';
+import type { MeetingCaptureReply } from '../../shared/meetingRecording.js';
+import { GhostAudioTranscription, type AudioTranscriptionDeps } from './audioTranscription.js';
 import { isLibraryBlobRelPath, isLibrarySidecarRelPath } from './librarySlot.js';
 import { assertLibraryEditImageSource } from './imageChannelRegistry.js';
 import type { OneshotRoute } from '../utility-model/textOneshotPinOptions.js';
@@ -137,6 +139,13 @@ export interface CindyImageCapabilities {
 }
 
 export interface CindySlotDeps {
+  /** 显式 BYOK 文件转写的 Host 传输；不配置时只拒绝新操作。 */
+  fetchAudio?: AudioTranscriptionDeps['fetch'];
+  doubao?: AudioTranscriptionDeps['doubao'];
+  openMeetingAudio?: AudioTranscriptionDeps['openMeetingAudio'];
+  fetchMeetingAudio?: AudioTranscriptionDeps['fetchMeetingAudio'];
+  subscribeSetupChange?: AudioTranscriptionDeps['subscribeSetupChange'];
+  meetingRecording?(ghostId: string, action: unknown, id: unknown, range?: { offset?: unknown; length?: unknown }): Promise<MeetingCaptureReply>;
   getGhost(id: string): InstalledGhost | null;
   /** 当前账号作用域；跨 await 的媒体任务必须捕获并持续复核。 */
   getOwnerScopeKey(): string;
@@ -582,7 +591,13 @@ export class GhostCindySlot {
    */
   private readonly depositBuckets = new Map<string, { tokens: number; at: number }>();
 
-  constructor(private readonly deps: CindySlotDeps) {}
+  private readonly audio: GhostAudioTranscription;
+
+  constructor(private readonly deps: CindySlotDeps) {
+    this.audio = new GhostAudioTranscription({ ...deps, fetch: deps.fetchAudio });
+  }
+
+  abortAudioTranscriptions(ghostId?: string): void { this.audio.abort(ghostId); }
 
   /**
    * 处理一条 cindy-request(ghost-pipe:send 的 invoke 返回值即本结果)。
@@ -615,6 +630,18 @@ export class GhostCindySlot {
       provider?: unknown;
       callerTool?: unknown;
     };
+    if (p?.kind === 'meeting_recording') {
+      if (!this.deps.meetingRecording) return { ok: false, errorCode: 'UNSUPPORTED' };
+      const input = payload as { action?: unknown; id?: unknown; offset?: unknown; length?: unknown };
+      try {
+        return await this.deps.meetingRecording(ghostId, input.action, input.id, input);
+      } catch {
+        return { ok: false, errorCode: 'PERMISSION_DENIED' };
+      }
+    }
+    if (p?.kind === 'transcribe_audio' || p?.kind === 'transcribe_doubao_audio' || p?.kind === 'cancel_audio_transcription') {
+      return this.audio.handle(ghostId, payload);
+    }
     if (p?.kind === 'query_job') {
       return this.handleQueryJob(ghostId, p);
     }
@@ -1228,6 +1255,7 @@ export class GhostCindySlot {
    * 直接丢掉。所以这里给的是「所有 Cindy slot 在途工作」的统一快照,而不是某一种。
    */
   anyInflightWork(): boolean {
+    if (this.audio.hasInflightWork()) return true;
     for (const job of this.jobs.values()) {
       if (job.status === 'running') return true;
     }
@@ -1242,6 +1270,7 @@ export class GhostCindySlot {
 
   /** 是否有指定 Ghost 的在途 Cindy 工作；jobs、inflight、mediaOps 三类来源按 Ghost 隔离。 */
   hasInflightWorkFor(ghostId: string): boolean {
+    if (this.audio.hasInflightWork(ghostId)) return true;
     for (const job of this.jobs.values()) {
       if (job.ghostId === ghostId && job.status === 'running') return true;
     }

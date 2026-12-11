@@ -3,7 +3,6 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Meetings</title>
     <link rel="stylesheet" href="view.css" />
     <script type="module" src="view.js"></script>
   </head>
@@ -11,15 +10,23 @@
     <main>
       <header>
         <div>
-          <h1 data-text="title">Meetings</h1>
+          <h1 data-text="title"></h1>
           <p data-text="subtitle"></p>
         </div>
         <div class="actions">
-          <button id="refresh" data-text="refresh"></button
-          ><button id="choose" class="primary" data-text="import"></button>
+          <button id="record" hidden data-text="recordMeeting"></button>
+          <button id="refresh" data-text="refresh"></button>
+          <button id="legacy" data-text="legacyImport"></button>
+          <button id="choose" class="primary" data-text="import"></button>
         </div>
       </header>
+      <details class="configuration">
+        <summary data-text="asrSettings"></summary>
+        <div id="asr-settings"></div>
+      </details>
       <input id="file" type="file" hidden />
+      <input id="legacy-folder" type="file" webkitdirectory multiple hidden />
+      <p id="recording-status" role="status" hidden></p>
       <div id="notice" role="status" aria-live="polite" hidden></div>
       <div id="progress" role="status" hidden>
         <span data-text="importing"></span><button id="cancel" data-text="cancel"></button>
@@ -27,6 +34,7 @@
       <div class="workspace">
         <section class="history" aria-labelledby="history-title">
           <h2 id="history-title" data-text="history"></h2>
+          <input id="search" type="search" maxlength="200" />
           <p id="loading" data-text="loading"></p>
           <p id="empty" data-text="empty" hidden></p>
           <ul id="list"></ul>
@@ -39,7 +47,7 @@
             <p data-text="local"></p>
           </div>
           <article id="detail" hidden>
-            <p class="eyebrow" data-text="notTranscribed"></p>
+            <p class="eyebrow" id="transcription-state"></p>
             <h2 id="detail-title"></h2>
             <dl id="metadata"></dl>
             <audio id="audio" controls preload="metadata"></audio>
@@ -47,9 +55,45 @@
             <p id="record-state"></p>
             <div class="transcript">
               <h3 data-text="transcript"></h3>
-              <p data-text="transcriptEmpty"></p>
+              <p id="asr-hint" data-text="asrSendHint"></p>
+              <div class="actions">
+                <button id="transcribe" class="primary" data-text="asrStart"></button
+                ><button id="cancel-transcription" data-text="cancel" hidden></button>
+                <button id="copy-transcript" data-text="copyTranscript" hidden></button>
+              </div>
+              <p id="transcription-error" role="status" hidden></p>
+              <div id="transcript-content"></div>
             </div>
+            <section class="transcript" aria-labelledby="summary-heading">
+              <h3 id="summary-heading" data-text="summary"></h3>
+              <label for="summary-template" data-text="summaryTemplate"></label>
+              <select id="summary-template">
+                <option value="standard" data-text="summaryStandard"></option>
+                <option value="decision" data-text="summaryDecision"></option>
+                <option value="project-sync" data-text="summaryProject"></option>
+                <option value="interview" data-text="summaryInterview"></option>
+              </select>
+              <label for="summary-language" data-text="summaryLanguage"></label>
+              <select id="summary-language">
+                <option value="auto" data-text="summaryAutoLanguage"></option>
+                <option value="zh-CN" data-text="summarySimplifiedChinese"></option>
+                <option value="zh-TW" data-text="summaryTraditionalChinese"></option>
+                <option value="en" data-text="summaryEnglish"></option>
+                <option value="ja" data-text="summaryJapanese"></option>
+                <option value="ko" data-text="summaryKorean"></option>
+              </select>
+              <label for="summary-instruction" data-text="summaryInstruction"></label>
+              <textarea id="summary-instruction" maxlength="4000" rows="2"></textarea>
+              <p data-text="summarySendHint"></p>
+              <div class="actions">
+                <button id="generate-summary" class="primary" data-text="summaryGenerate"></button>
+                <button id="cancel-summary" data-text="cancel" hidden></button>
+              </div>
+              <p id="summary-state" role="status" hidden></p>
+              <div id="summary-content"></div>
+            </section>
             <div class="actions">
+              <button id="save-recording" data-text="saveRecording" hidden></button>
               <button id="rename" data-text="rename"></button>
               <button id="delete" data-text="delete"></button>
             </div>
@@ -57,6 +101,14 @@
         </section>
       </div>
     </main>
+    <dialog id="transcript-copy-dialog" aria-labelledby="transcript-copy-title">
+      <form method="dialog">
+        <h2 id="transcript-copy-title" data-text="copyTranscript"></h2>
+        <p data-text="transcriptCopyHint"></p>
+        <textarea id="transcript-copy-text" readonly rows="8" aria-labelledby="transcript-copy-title"></textarea>
+        <button data-text="closeTranscriptCopy"></button>
+      </form>
+    </dialog>
     <dialog id="confirmation">
       <form method="dialog">
         <h2 data-text="deleteTitle"></h2>
@@ -65,6 +117,17 @@
         <div class="actions">
           <button value="cancel" autofocus data-text="cancel"></button
           ><button value="delete" class="primary" data-text="delete"></button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="speaker-dialog" aria-labelledby="speaker-heading">
+      <form method="dialog">
+        <h2 id="speaker-heading" data-text="renameSpeaker"></h2>
+        <label for="speaker-name" data-text="speakerName"></label>
+        <input id="speaker-name" required maxlength="60" autofocus />
+        <div class="actions">
+          <button value="cancel" formnovalidate data-text="cancel"></button>
+          <button value="save" class="primary" data-text="save"></button>
         </div>
       </form>
     </dialog>

@@ -1,3 +1,4 @@
+import { assertGhostInstallConsent, confirmedMeetingRecording, obtainGhostInstallConsent } from '../../../apps/desktop/src/main/cindy-brain/ghostInstallConsent';
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -15,7 +16,7 @@ describe('会议插件包', () => {
     const packed = await packGhostDir(source, { sessionWorkdir: root });
     expect(packed.ok, packed.ok ? '' : JSON.stringify(packed)).toBe(true);
     if (!packed.ok) return;
-    expect(path.basename(packed.cindyPath)).toBe('olume-meetings-0.1.1.olume');
+    expect(path.basename(packed.cindyPath)).toBe('olume-meetings-0.2.0-candidate.4.olume');
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'olume-meeting-pack-'));
     try {
       const manager = new GhostManager({ getRootDir: () => tmp, getLocale: () => 'zh-CN' });
@@ -23,30 +24,56 @@ describe('会议插件包', () => {
       expect(inspected.manifest).toMatchObject({
         id: 'olume-meetings',
         name: '会议',
-        version: '0.1.1',
+        version: '0.2.0-candidate.4',
+        minCindyVersion: '0.0.55',
         library: true,
-        cindy: { media: ['deposit'] },
+        cindy: { media: ['deposit', 'record-meeting'], text: ['oneshot'] },
         panel: { position: 'tab', html: 'main-view.html' },
         mainView: { html: 'main-view.html' },
       });
       expect(supportsCindyVersion('0.0.55', inspected.manifest.minCindyVersion)).toBe(true);
+      expect(supportsCindyVersion('0.0.54', inspected.manifest.minCindyVersion)).toBe(false);
       expect(inspected.manifest.node).toBeUndefined();
-      expect(inspected.manifest.network).toBeUndefined();
       if (!('packageSha256' in inspected)) throw new Error('Missing inspected package digest');
+      const reviewed = await obtainGhostInstallConsent({
+        mode: 'prompt', origin: 'local-file', initiator: 'user', prompt: async () => true,
+      }, null, inspected.manifest, inspected.packageSha256);
+      assertGhostInstallConsent(reviewed, null, inspected.manifest, inspected.packageSha256);
       const installed = await manager.install(packed.cindyPath, {
+        meetingRecordingApproved: confirmedMeetingRecording(reviewed, null, inspected.manifest),
         expectedPackageSha256: inspected.packageSha256,
         initiallyEnabled: true,
         installOrigin: 'manual',
       });
       expect(installed).toMatchObject({ ghost: { enabled: true, approval: { state: 'approved' } } });
       if (!('ghost' in installed)) throw new Error('Meeting package was not installed');
-      expect(manager.list()).toMatchObject([{ manifest: inspected.manifest }]);
+      expect(manager.list()).toMatchObject([{ manifest: inspected.manifest, meetingRecordingApproved: true }]);
       const installedPanel = await fs.readFile(
         path.join(installed.ghost.dir, 'main-view.html'),
         'utf8',
       );
       expect(installedPanel).toContain('src="view.js"');
       expect(installedPanel).toContain('id="choose"');
+      expect(inspected.manifest.settingsHtml).toBe('settings.html');
+      expect(inspected.manifest.network).toMatchObject({
+        hosts: ['openspeech.bytedance.com'],
+        secrets: [
+          { key: 'volc_api_key', inject: { hosts: ['openspeech.bytedance.com'] } },
+          { key: 'volc_app_id', inject: { hosts: ['openspeech.bytedance.com'] } },
+          { key: 'volc_access_token', inject: { hosts: ['openspeech.bytedance.com'] } },
+        ],
+        connections: [
+          {
+            key: 'asr',
+            label: '文件转写服务',
+            inject: { header: 'Authorization', format: 'Bearer {value}' },
+            maxConnections: 1,
+          },
+        ],
+      });
+      expect(inspected.manifest.network?.secrets?.map(({ label }) => label)).toEqual([
+        '火山引擎 API 密钥', '火山引擎应用 ID', '火山引擎访问令牌',
+      ]);
       const zip = await JSZip.loadAsync(await fs.readFile(packed.cindyPath));
       const files = Object.keys(zip.files);
       expect(files).toContain('main.js');

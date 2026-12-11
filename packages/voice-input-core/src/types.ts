@@ -53,6 +53,8 @@ export type AsrSegment = {
   /** Text is immutable. This alone never means the user has finished their turn. */
   final: boolean;
   order?: number;
+  /** A provider-supplied speaker label; omitted when speaker separation is unavailable. */
+  speaker?: string;
   /**
    * End of this segment's audio in milliseconds from this provider's first
    * appendAudio(). Omit after replay/recovery if that clock cannot be preserved.

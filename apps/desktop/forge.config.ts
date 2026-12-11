@@ -2172,6 +2172,11 @@ const config: ForgeConfig = {
           target: 'preload',
         },
         {
+          entry: 'src/preload/meetingRecordingPreload.ts',
+          config: 'vite.preload.config.ts',
+          target: 'preload',
+        },
+        {
           entry: 'src/preload/desktopCapturePreload.ts',
           config: 'vite.preload.config.ts',
           target: 'preload',

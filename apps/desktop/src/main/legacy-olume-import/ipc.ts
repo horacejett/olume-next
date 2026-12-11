@@ -147,6 +147,19 @@ const controller = new LegacyImportController({
       : undefined;
     return preferred ?? local[0];
   },
+  historyContinuationConnectors: async (scope) => {
+    const { getLegacyContinuationConnectorSources, prepareLegacyContinuationConnectorSource,
+      setLegacyContinuationConnectorSource } = await import('../cindy-brain/index.js');
+    scope.assertCurrent();
+    return {
+      list: () => getLegacyContinuationConnectorSources().filter(source => source.state === 'connected')
+        .map(({ id, label, providerId }) => ({
+          id, label: label === providerId ? label : `${label} · ${providerId}`,
+        })),
+      prepare: prepareLegacyContinuationConnectorSource,
+      apply: setLegacyContinuationConnectorSource,
+    };
+  },
   schedules: async (scope) => {
     scope.assertCurrent();
     const { awaitReadyWithTimeout } = await import('../maker-ipc/schedule.js');

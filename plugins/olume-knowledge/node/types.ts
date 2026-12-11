@@ -126,9 +126,44 @@ export interface KnowledgeTreeAdapter {
   testConnection(source: KnowledgeSource): Promise<KnowledgeTestResult>
 }
 
+export interface KnowledgeTreePage {
+  items: KnowledgeNode[]
+  nextCursor?: string
+  incomplete?: boolean
+}
+
 /** 图谱能力：GBrain 完整实现；Bisheng 不实现 */
 export interface KnowledgeSearchAdapter {
   search(source: KnowledgeSource, query: string, limit?: number): Promise<KnowledgeSearchResult[]>
 }
 
 /** 新增能力：第一阶段只允许创建新文档，适配器不得覆盖已有内容。 */
+
+export interface KnowledgeGraphEdge {
+  id: string
+  source: string
+  target: string
+  type: string
+}
+
+export interface KnowledgeSubGraph {
+  nodes: KnowledgeGraphNode[]
+  edges: KnowledgeGraphEdge[]
+  truncated?: boolean
+}
+
+export interface KnowledgeDocumentWriteInput {
+  targetId: string
+  title: string
+  filename: string
+  bytes: Uint8Array<ArrayBuffer>
+  content?: string
+}
+
+export interface KnowledgeDocumentCreateResult {
+  sourceId: string
+  targetId: string
+  documentId?: string
+  title: string
+  status: 'processing' | 'completed'
+}

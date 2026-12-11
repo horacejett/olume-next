@@ -6652,6 +6652,13 @@
       }
     },
     "ghosts": {
+      "connectorTaskSource": {
+        "label": "データソース",
+        "automatic": "自動",
+        "unavailable": "接続が解除されました",
+        "loadFailed": "データソースを読み込めません。",
+        "saveFailed": "データソースを保存できません。"
+      },
       "title": "プラグイン",
       "description": "{{appName}} の機能を広げるツールと連携。",
       "page": {
@@ -6976,6 +6983,8 @@
         "cindyVideoEdit": "画像から動画({{appName}} に代行依頼、参照画像は自身名義のもののみ)",
         "cindyMediaDeposit": "保有している画像・動画・音声をあなたのメディアライブラリに保存できます",
         "cindyMediaDepositDetail": "プラグイン内で貼り付け・ドロップした素材も AI で加工できるようにするための権限です。保存内容はこのプラグイン名義で記録され、最大 {{quota}} まで使用し、アンインストール時に併せて削除されます。",
+        "cindyMediaRecordMeeting": "デスクトップの会議録音画面を開けます",
+        "cindyMediaRecordMeetingDetail": "OLUME 画面で録音を開始・終了します。録音はこのプラグインに保存されます。",
         "cindyTextOneshot": "{{appName}} のクイックチャンネルに質問してテキスト回答を受け取れます",
         "cindyTextOneshotDetail": "システムの軽量タスクモデルチェーン(自動タイトルと同じ経路)を使用します。Agent は使わず、ファイルにもアクセスしません。モデル料金が発生する場合があります。",
         "cindyEmbedText": "テキストをベクトルに変換できます（意味検索用）",

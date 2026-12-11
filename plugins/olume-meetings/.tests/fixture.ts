@@ -69,6 +69,10 @@ export async function fixture() {
         inProcessCtor: Database as unknown as SqliteDatabaseConstructor,
       }),
     getDiskFreeBytes: async () => 1024 ** 4,
+    now: () => Date.now() + control.clockOffset,
+    showSaveDialog: async () => control.saveTo
+      ? { canceled: false, filePath: control.saveTo }
+      : { canceled: true },
     workerScriptPath: () => path.join(root, 'unused-worker.js'),
     betterSqliteModulePath: () => 'better-sqlite3',
   });
@@ -81,6 +85,8 @@ export async function fixture() {
     failDeposit: false,
     unavailable: false,
     deposits: 0,
+    saveTo: undefined as string | undefined,
+    clockOffset: 0,
   };
   const mediaRoot = path.join(root, 'fake-media');
   await mkdir(mediaRoot);
@@ -120,11 +126,13 @@ export async function fixture() {
   };
   return {
     root,
+    libraryRoot: getDefaultRoot(id),
     slot,
     host,
     owned,
     otherOwner,
     control,
+    mediaPath: (ref: string) => path.join(mediaRoot, ref),
     readMedia: (ref: string) => readFile(path.join(mediaRoot, ref)),
     close: async () => {
       await slot.disposeAll();

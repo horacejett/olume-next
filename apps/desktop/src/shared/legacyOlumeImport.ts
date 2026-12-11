@@ -174,6 +174,7 @@ export interface LegacyChatCandidate {
   reasons: Reason[];
 }
 export interface LegacyAgentCandidate extends LegacyChatCandidate {
+  connectorReviewRequired?: true;
   tools: number;
   thinking: number;
   events: number;
@@ -188,6 +189,7 @@ export interface LegacyImportPreview {
 }
 export interface LegacyImportReceipt {
   kind?: 'agent';
+  connectorReviewRequired?: true;
   id: string;
   state: 'preparing' | 'committed' | 'undone' | 'interrupted' | 'modified';
   messages: number;
@@ -196,6 +198,10 @@ export interface LegacyImportReceipt {
 export interface LegacyHistoryContinuation {
   id: string;
   truncated: boolean;
+  connectorReviewPending?: true;
+}
+export interface LegacyConnectorReview {
+  sources: { id: string; label: string }[];
 }
 export type LegacyImportRequest =
   | {
@@ -224,7 +230,7 @@ export type LegacyImportRequest =
   | { action: 'export'; token: string }
   | { action: 'import'; token: string; key: string }
   | { action: 'import-agent'; token: string; key: string }
-  | { action: 'continue-history'; id: string }
+  | { action: 'continue-history'; id: string; connectorSource?: string | null }
   | { action: 'list' }
   | { action: 'undo'; id: string };
 export type LegacyImportError =
@@ -250,6 +256,7 @@ export type LegacyImportReply =
       providerDrafts?: LegacyProviderDraft[];
       providerConfig?: CustomProviderConfig;
       continuation?: LegacyHistoryContinuation;
+      connectorReview?: LegacyConnectorReview;
     };
 export interface LegacyOlumeImportApi {
   request(input: LegacyImportRequest): Promise<LegacyImportReply>;

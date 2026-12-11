@@ -319,7 +319,7 @@ export const GHOST_MODEL_VIDEO_ACTIONS = ['generate', 'edit'] as const;
 export type GhostModelVideoAction = (typeof GHOST_MODEL_VIDEO_ACTIONS)[number];
 
 /** cindy 槽·媒体类可申请的动作(deposit=寄存自己手里的媒体字节入总仓)。 */
-export const GHOST_CINDY_MEDIA_ACTIONS = ['deposit'] as const;
+export const GHOST_CINDY_MEDIA_ACTIONS = ['deposit', 'record-meeting'] as const;
 export type GhostCindyMediaAction = (typeof GHOST_CINDY_MEDIA_ACTIONS)[number];
 
 /**

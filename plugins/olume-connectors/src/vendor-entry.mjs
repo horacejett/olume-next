@@ -5,3 +5,4 @@ export { validateActionInput } from '../vendor/open-connector/src/core/validatio
 export { provider as abstractProvider } from '../vendor/open-connector/src/providers/abstract/definition.ts';
 export { abstractActionHandlers } from '../vendor/open-connector/src/providers/abstract/executors.ts';
 export { readBoundedResponseBytes } from '../vendor/open-connector/src/core/request.ts';
+export { describeSchemaType, readSchemaProperties, readSchemaRequired } from '../vendor/open-connector/src/core/json-schema.ts';

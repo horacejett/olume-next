@@ -1,12 +1,21 @@
 export interface Meeting {
   hash: string;
   title: string;
+  mediaHash?: string;
+  libraryPath?: string;
+  legacyId?: string;
   originalName: string;
   bytes: number;
   duration: number;
   createdAt: number;
   ext: string;
   state: 'pending' | 'ready' | 'deleting';
+  transcription?: TranscriptionRecord;
+  transcriptionState?: TranscriptionRecord['state'];
+  summary?: MeetingSummary;
+  speakers?: Record<string, string>;
+  summaryRunning?: boolean;
+  summaryError?: string;
 }
 export interface AudioInput {
   name: string;
@@ -29,3 +38,45 @@ export interface PanelReply {
   value?: unknown;
   error?: string;
 }
+
+export interface Transcript {
+  text: string;
+  segments: Array<{ text: string; startMs: number; endMs?: number; speaker?: string }>;
+}
+export interface TranscriptionRecord {
+  runId: string;
+  state: 'running' | 'cancelling' | 'completed' | 'error' | 'cancelled' | 'interrupted';
+  errorCode: string;
+  model: string;
+  transcript: Transcript;
+  transcriptModel: string;
+}
+export interface TranscriptionConfig {
+  provider?: 'doubao';
+  authMode?: 'api-key' | 'legacy';
+  hotwords?: string;
+  diarization?: boolean;
+  endpoint: string;
+  model: string;
+  format: 'json' | 'verbose_json';
+  language?: string;
+}
+
+export interface SummaryOptions {
+  template: 'standard' | 'decision' | 'project-sync' | 'interview';
+  language: string;
+  instruction: string;
+}
+export interface MeetingSummary {
+  overview: string;
+  keyPoints: string[];
+  decisions: string[];
+  topics: string[];
+  actionItems: Array<{id: string; text: string; completed: boolean; assignee?: string; dueDate?: string}>;
+  model: string;
+  template: SummaryOptions['template'];
+  language: string;
+  generatedAt: number;
+}
+
+export type LegacyMeeting = Awaited<ReturnType<Awaited<ReturnType<typeof import('../legacy-archive.js').openLegacyArchive>>['read']>>['meeting'];

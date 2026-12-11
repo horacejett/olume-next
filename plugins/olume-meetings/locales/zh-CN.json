@@ -1,10 +1,28 @@
 {
   "name": "会议",
-  "description": "把会议音频留在手边。",
+  "description": "录制会议、转写逐字稿和生成纪要。",
   "panel": {
     "title": "会议"
   },
   "mainView": {
     "title": "会议"
+  },
+  "network": {
+    "secrets": {
+      "volc_api_key": {
+        "label": "火山引擎 API 密钥"
+      },
+      "volc_app_id": {
+        "label": "火山引擎应用 ID"
+      },
+      "volc_access_token": {
+        "label": "火山引擎访问令牌"
+      }
+    },
+    "connections": {
+      "asr": {
+        "label": "文件转写服务"
+      }
+    }
   }
 }

@@ -1,10 +1,13 @@
 import { createLogger } from '@/lib/logger';
 import type { Session } from '@/lib/ccAgent.types';
 import { buildSessionDeepLink, strictEncodeURIComponent } from '@/lib/deepLink';
+import { buildPluginResourceReferenceHref } from '@cindy/maker-shared/agent-input-projection';
 import {
   conversationSearchTitle,
   type ConversationSearchResponse,
 } from '../../shared/conversationSearch';
+import { DEEP_LINK_URL_PREFIX } from '../../shared/deepLinkSchemes';
+import { KNOWLEDGE_PLUGIN_ID, KNOWLEDGE_RESOURCE_READ_TOOL, knowledgeMentionQuery } from '../../shared/knowledgeReferences';
 
 const log = createLogger('AtResourceService');
 /**
@@ -39,7 +42,7 @@ export interface AtResourceItem {
    *  - agent → filename without `.md`
    */
   name: string;
-  /** Workspace-relative path, an explicitly picked absolute path, or a stable Cindy context deep link. Used for:
+  /** Workspace-relative path, an explicitly picked absolute path, or a stable OLUME context link. Used for:
    *  - display "apps/server/src/routes" (minus basename) in right column
    *  - serialization on submit: `@relPath` / `@relPath/` / `@.claude/agents/<name>.md`
    */
@@ -70,7 +73,7 @@ export const AT_MENTION_EMPTY_WORKSPACE_SCAN_CAP = 2000;
 export const AT_FILE_PICKER_RESOURCE: AtResourceItem = {
   type: 'file-picker',
   name: '',
-  relPath: 'cindy://file-picker',
+  relPath: `${DEEP_LINK_URL_PREFIX}file-picker`,
 };
 
 const EMPTY_QUERY_SECTION_LIMIT = 3;
@@ -99,7 +102,7 @@ export interface AtResourceScanContext {
 }
 
 function browserTabReference(tabId: string, url: string): string {
-  return `cindy://browser-tab/${strictEncodeURIComponent(tabId)}?url=${strictEncodeURIComponent(url)}`;
+  return `${DEEP_LINK_URL_PREFIX}browser-tab/${strictEncodeURIComponent(tabId)}?url=${strictEncodeURIComponent(url)}`;
 }
 
 function desktopWindowReference(
@@ -107,7 +110,7 @@ function desktopWindowReference(
   windowId: number,
   appName: string,
 ): string {
-  return `cindy://desktop-window/${pid}/${windowId}?app=${strictEncodeURIComponent(appName)}`;
+  return `${DEEP_LINK_URL_PREFIX}desktop-window/${pid}/${windowId}?app=${strictEncodeURIComponent(appName)}`;
 }
 
 function oneLineText(value: unknown, maxLength: number): string {
@@ -344,6 +347,29 @@ export async function scanAtResources(
   context?: AtResourceScanContext,
 ): Promise<ScanResult> {
   const includeLocalContext = context?.includeLocalContext === true;
+  if (query && knowledgeMentionQuery(query)) {
+    if (!includeLocalContext || deviceId || !window.electronAPI.maker.searchKnowledgeResources) {
+      return { success: true, items: [], truncated: false };
+    }
+    try {
+      const resources = await window.electronAPI.maker.searchKnowledgeResources({ query, workingDir });
+      return {
+        success: true,
+        items: resources.map(candidate => ({
+          type: 'plugin-resource',
+          pluginId: KNOWLEDGE_PLUGIN_ID,
+          sourceLabel: candidate.sourceLabel,
+          name: candidate.title,
+          relPath: buildPluginResourceReferenceHref({
+            ghostId: KNOWLEDGE_PLUGIN_ID, tool: KNOWLEDGE_RESOURCE_READ_TOOL, resourceId: candidate.id,
+          }),
+        })),
+        truncated: false,
+      };
+    } catch {
+      return { success: false, error: 'Knowledge Bases unavailable', items: [], truncated: false };
+    }
+  }
   const includeTaskHistory = context?.includeTaskHistory === true;
   if (!workingDir && !includeLocalContext && !includeTaskHistory) {
     return { success: false, error: 'workingDir not bound', items: [], truncated: false };
@@ -524,6 +550,14 @@ export function scoreAtResourceItem(item: AtResourceItem, q: string): number {
 
 function scoreItem(item: AtResourceItem, q: string): number {
   if (!q) return 1; // empty query = everything matches with baseline score
+  const knowledgeQuery = knowledgeMentionQuery(q);
+  if (knowledgeQuery) {
+    if (item.type !== 'plugin-resource' || item.pluginId !== KNOWLEDGE_PLUGIN_ID) return -1;
+    const title = item.name.toLowerCase();
+    // Provider may match document content or semantics even when title does not contain the query.
+    return title.includes(knowledgeQuery) ? 500 - title.length : 1;
+  }
+  if (item.type === 'plugin-resource' && item.pluginId === KNOWLEDGE_PLUGIN_ID) return -1;
   const name = item._nameLower ?? item.name.toLowerCase();
   const rel = item._relPathLower ?? item.relPath.toLowerCase();
 

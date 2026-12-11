@@ -1,17 +1,21 @@
 // REST V1 read adapter adapted from OLume ac41af3ca, bisheng-rest.ts.
 
 import { createHash, randomBytes } from 'node:crypto'
+import { extname } from 'node:path'
 import type {
   KnowledgeAttr,
   KnowledgeChunk,
   KnowledgeChunkPage,
   KnowledgeDocDetail,
+  KnowledgeDocumentCreateResult,
+  KnowledgeDocumentWriteInput,
   KnowledgeNode,
   KnowledgeSearchAdapter,
   KnowledgeSearchResult,
   KnowledgeSource,
   KnowledgeTestResult,
   KnowledgeTreeAdapter,
+  KnowledgeTreePage,
 } from './types.js'
 
 // ===== Bisheng 侧返回数据的结构（按上方核实结论） =====
@@ -74,6 +78,13 @@ interface BishengFileChunk {
     bbox?: string
     page?: number
   }
+}
+
+interface BishengUploadData {
+  file_path?: string
+  file_name?: string
+  repeat?: boolean
+  repeat_file_name?: string
 }
 
 interface BishengChunkListData {
@@ -246,82 +257,72 @@ export class BishengRestAdapter implements KnowledgeTreeAdapter, KnowledgeSearch
   // ----- 树能力 -----
 
   async listBases(source: KnowledgeSource): Promise<KnowledgeNode[]> {
-    const nodes: KnowledgeNode[] = []
-    let cursor: string | undefined
-    for (let page = 0; page < MAX_PAGES; page++) {
-      const data = await this.request<BishengKnowledgeListData>(source, '/api/v1/knowledge', {
-        page_size: String(BASE_PAGE_SIZE),
-        type: '0',
-        sort_by: 'update_time',
-        ...(cursor ? { cursor } : {}),
-      })
-      for (const kb of data.data ?? []) {
-        nodes.push({
-          id: String(kb.id),
-          sourceId: source.id,
-          kind: 'base',
-          title: kb.name || `知识库 ${kb.id}`,
-          hasChildren: true,
-          meta: {
-            description: kb.description ?? '',
-            owner: kb.user_name ?? '',
-          },
-          updatedAt: kb.update_time ?? undefined,
-        })
-      }
-      if (!data.has_more || !data.next_cursor) break
-      cursor = data.next_cursor
-    }
-    return nodes
+    return this.collectPages(source)
   }
 
   async listChildren(source: KnowledgeSource, parentId?: string): Promise<KnowledgeNode[]> {
-    if (!parentId) return this.listBases(source)
-    if (this.parseDocId(parentId)) return [] // doc 无子树节点；分块走 listChunks
-    const knowledgeId = parentId
+    return this.collectPages(source, parentId)
+  }
+
+  private async collectPages(source: KnowledgeSource, parentId?: string): Promise<KnowledgeNode[]> {
     const nodes: KnowledgeNode[] = []
-    for (let pageNum = 1; pageNum <= MAX_PAGES; pageNum++) {
-      const data = await this.request<BishengFileListData>(
-        source,
-        `/api/v1/knowledge/file_list/${encodeURIComponent(knowledgeId)}`,
-        { page_size: String(FILE_PAGE_SIZE), page_num: String(pageNum) },
-      )
-      const files = data.data ?? []
-      for (const f of files) {
-        const statusText = f.status != null ? FILE_STATUS_TEXT[f.status] : undefined
-        nodes.push({
-          id: `${knowledgeId}:${f.id}`,
-          sourceId: source.id,
-          kind: 'doc',
-          title: f.file_name || `文件 ${f.id}`,
-          parentId: knowledgeId,
-          hasChildren: false,
-          meta: {
-            status: mapFileStatus(f.status),
-            fileStatus: f.status ?? null,
-            statusText: statusText ?? '',
-            fileSize: f.file_size ?? null,
-            remark: f.remark ?? '',
-          },
-          updatedAt: f.update_time ?? undefined,
-        })
-      }
-      const total = data.total ?? files.length
-      if (nodes.length >= total || files.length === 0) break
+    let cursor: string | undefined
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const next = await this.listTreePage(source, parentId, cursor)
+      nodes.push(...next.items)
+      if (!next.nextCursor) break
+      cursor = next.nextCursor
     }
     return nodes
   }
 
-  async getDocDetail(source: KnowledgeSource, docId: string): Promise<KnowledgeDocDetail> {
-    const ids = this.parseDocId(docId)
-    if (!ids) throw new Error(`无法识别的文档 id：${docId}`)
-    const list = await this.request<BishengFileListData>(
-      source,
-      `/api/v1/knowledge/file_list/${encodeURIComponent(ids.knowledgeId)}`,
-      { page_size: '1', page_num: '1', file_ids: ids.fileId },
+  /** 单次交互只读取服务商实际提供的一页。 */
+  async listTreePage(source: KnowledgeSource, parentId?: string, cursor?: string): Promise<KnowledgeTreePage> {
+    if (!parentId) {
+      const data = await this.request<BishengKnowledgeListData>(source, '/api/v1/knowledge', {
+        page_size: String(BASE_PAGE_SIZE), type: '0', sort_by: 'update_time', ...(cursor ? { cursor } : {}),
+      })
+      const items = (data.data ?? []).map(kb => ({
+        id: String(kb.id), sourceId: source.id, kind: 'base' as const, title: kb.name || `知识库 ${kb.id}`,
+        hasChildren: true, meta: { description: kb.description ?? '', owner: kb.user_name ?? '' },
+        updatedAt: kb.update_time ?? undefined,
+      }))
+      if (!data.has_more) return { items }
+      const next = data.next_cursor
+      return typeof next === 'string' && next.length > 0 && next.length <= 512 && next !== cursor
+        ? { items, nextCursor: next } : { items, incomplete: true }
+    }
+
+    if (this.parseDocId(parentId)) return { items: [] }
+    const page = cursor === undefined ? 1 : Number(cursor)
+    if (!Number.isSafeInteger(page) || page < 1 || page >= Number.MAX_SAFE_INTEGER / FILE_PAGE_SIZE) {
+      throw new Error('无效的目录页码')
+    }
+    const data = await this.request<BishengFileListData>(source,
+      `/api/v1/knowledge/file_list/${encodeURIComponent(parentId)}`,
+      { page_size: String(FILE_PAGE_SIZE), page_num: String(page) },
     )
-    const file = (list.data ?? [])[0]
-    if (!file) throw new Error('文档不存在或当前账号无权访问')
+    const items = (data.data ?? []).map(f => ({
+      id: `${parentId}:${f.id}`, sourceId: source.id, kind: 'doc' as const, title: f.file_name || `文件 ${f.id}`,
+      parentId, hasChildren: false,
+      meta: {
+        status: mapFileStatus(f.status),
+        fileStatus: f.status ?? null,
+        statusText: f.status != null ? FILE_STATUS_TEXT[f.status] ?? '' : '',
+        fileSize: f.file_size ?? null,
+        remark: f.remark ?? '',
+      },
+      updatedAt: f.update_time ?? undefined,
+    }))
+    const totalKnown = typeof data.total === 'number' && Number.isSafeInteger(data.total) && data.total >= 0
+    const seen = (page - 1) * FILE_PAGE_SIZE + items.length
+    const hasMore = totalKnown ? seen < data.total! : items.length === FILE_PAGE_SIZE
+    if (!hasMore) return { items }
+    return items.length ? { items, nextCursor: String(page + 1) } : { items, incomplete: true }
+  }
+
+  async getDocDetail(source: KnowledgeSource, docId: string): Promise<KnowledgeDocDetail> {
+    const file = await this.getAuthorizedFile(source, docId);
 
     const attrs: KnowledgeAttr[] = []
     const push = (key: string, label: string, value: unknown, group = '基本信息') => {
@@ -351,12 +352,33 @@ export class BishengRestAdapter implements KnowledgeTreeAdapter, KnowledgeSearch
     return {
       id: docId,
       sourceId: source.id,
-      title: file.file_name || `文件 ${ids.fileId}`,
+      title: file.file_name || `文件 ${file.id}`,
       attrs,
       tags,
       status: mapFileStatus(file.status),
       updatedAt: file.update_time ?? undefined,
     }
+  }
+
+  async getPreviewUrl(source: KnowledgeSource, docId: string): Promise<string | undefined> {
+    const file = await this.getAuthorizedFile(source, docId);
+    const share = await this.request<{ original_url?: string; preview_url?: string }>(
+      source, '/api/v1/knowledge/file_share', { file_id: String(file.id) },
+    );
+    return share.preview_url || share.original_url;
+  }
+
+  private async getAuthorizedFile(source: KnowledgeSource, docId: string) {
+    const ids = this.parseDocId(docId);
+    if (!ids) throw new Error('无法识别的文档 id');
+    const list = await this.request<BishengFileListData>(
+      source,
+      `/api/v1/knowledge/file_list/${encodeURIComponent(ids.knowledgeId)}`,
+      { page_size: '1', page_num: '1', file_ids: ids.fileId },
+    );
+    const file = (list.data ?? []).find(item => String(item.id) === ids.fileId);
+    if (!file) throw new Error('文档不存在或当前账号无权访问');
+    return file;
   }
 
   async listChunks(source: KnowledgeSource, docId: string, cursor?: string): Promise<KnowledgeChunkPage> {
@@ -463,6 +485,57 @@ export class BishengRestAdapter implements KnowledgeTreeAdapter, KnowledgeSearch
     }
 
     return [...results.values()].slice(0, cap)
+  }
+
+  // ----- 新增文档（只新增，不覆盖） -----
+
+  async createDocument(
+    source: KnowledgeSource,
+    input: KnowledgeDocumentWriteInput,
+  ): Promise<KnowledgeDocumentCreateResult> {
+    const knowledgeId = Number.parseInt(input.targetId, 10)
+    if (!Number.isSafeInteger(knowledgeId) || knowledgeId <= 0) {
+      throw new Error('请选择有效的 RAG 知识库')
+    }
+    const title = input.title.trim()
+    if (!title) throw new Error('请输入文档标题')
+
+    const extension = extname(input.filename)
+    const uploadName = extension && !title.toLowerCase().endsWith(extension.toLowerCase())
+      ? `${title}${extension}`
+      : title
+    const form = new FormData()
+    form.append('file', new Blob([input.bytes]), uploadName)
+
+    const uploaded = await this.authenticatedRequest<BishengUploadData>(
+      source,
+      `${this.baseUrl(source)}/api/v1/knowledge/upload/${encodeURIComponent(String(knowledgeId))}`,
+      { method: 'POST', body: form },
+    )
+    if (uploaded.repeat) {
+      throw new Error(`知识库中已存在相同文档「${uploaded.repeat_file_name || uploadName}」，本阶段不会覆盖已有内容`)
+    }
+    if (!uploaded.file_path) throw new Error('RAG 上传成功，但响应中未返回文件路径')
+
+    await this.authenticatedRequest<Record<string, unknown>>(
+      source,
+      `${this.baseUrl(source)}/api/v1/knowledge/process`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          knowledge_id: knowledgeId,
+          file_list: [{ file_path: uploaded.file_path }],
+        }),
+      },
+    )
+
+    return {
+      sourceId: source.id,
+      targetId: input.targetId,
+      title,
+      status: 'processing',
+    }
   }
 
   // ----- 连通性测试 -----
@@ -597,7 +670,7 @@ export class BishengRestAdapter implements KnowledgeTreeAdapter, KnowledgeSearch
     }
 
     if (res.status === 401) {
-      if (retried) throw new Error('认证失败（401）：登录态已失效，重新登录后仍被拒绝')
+      if (retried || (init.method && init.method !== 'GET')) throw new Error('认证失败（401）：登录态已失效，重新登录后仍被拒绝')
       this.tokenCache.delete(source.id)
       return this.authenticatedRequest<T>(source, url, init, true)
     }

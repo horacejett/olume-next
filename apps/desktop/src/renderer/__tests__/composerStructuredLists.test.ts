@@ -8,6 +8,7 @@ import Paragraph from '@tiptap/extension-paragraph';
 import Text from '@tiptap/extension-text';
 import HardBreak from '@tiptap/extension-hard-break';
 import { AllSelection, TextSelection } from '@tiptap/pm/state';
+import { buildPluginResourceReferenceHref, projectAgentFacingText } from '@cindy/maker-shared/agent-input-projection';
 
 import {
   ComposerBulletList,
@@ -1625,7 +1626,7 @@ describe('composer structured list serialization', () => {
   });
 
   it('preserves nested markers and projects atom ranges into wire offsets', () => {
-    const href = 'cindy://session/session-a?message=message-a';
+    const href = 'olume-next://session/session-a?message=message-a';
     const editor = makeEditor({
       type: 'doc',
       content: [
@@ -1733,8 +1734,8 @@ describe('composer structured list serialization', () => {
   });
 
   it('serializes browser-tab and desktop-window chips as structured non-file references', () => {
-    const tabHref = 'cindy://browser-tab/tab-1?url=https%3A%2F%2Fexample.com%2Fdocs';
-    const windowHref = 'cindy://desktop-window/11/22?app=Code.exe';
+    const tabHref = 'olume-next://browser-tab/tab-1?url=https%3A%2F%2Fexample.com%2Fdocs';
+    const windowHref = 'olume-next://desktop-window/11/22?app=Code.exe';
     const editor = makeEditor({
       type: 'doc',
       content: [
@@ -1782,7 +1783,7 @@ describe('composer structured list serialization', () => {
   });
 
   it('serializes Plugin business resources as opaque structured references', () => {
-    const href = 'cindy://plugin-resource/issues/search_issues/ISSUE-1';
+    const href = 'olume-next://plugin-resource/issues/search_issues/ISSUE-1';
     const editor = makeEditor({
       type: 'doc',
       content: [{
@@ -1817,6 +1818,22 @@ describe('composer structured list serialization', () => {
     }]);
   });
 
+  it('keeps a selected knowledge source as an opaque editor chip until the host reads it', () => {
+    const resourceId = 'bisheng:11111111-1111-1111-1111-111111111234:7:11';
+    const href = buildPluginResourceReferenceHref({
+      ghostId: 'olume-knowledge', tool: 'resolve_knowledge_resource', resourceId,
+    });
+    const editor = makeEditor({ type: 'doc', content: [{ type: 'paragraph', content: [
+      { type: 'mentionChip', attrs: { kind: 'plugin-resource', label: '巡检手册', path: href, sourceLabel: '设备资料' } },
+      { type: 'text', text: '请总结' },
+    ] }] });
+    const selected = serializeEditorContent(editor);
+    expect(selected.mentions).toEqual([]);
+    expect(selected.agentReferences).toMatchObject([{ kind: 'plugin-resource', resourceId, label: '巡检手册' }]);
+    expect(projectAgentFacingText(selected)).toContain('If it is unavailable, ask the user to select the document again.');
+    expect(projectAgentFacingText(selected)).not.toContain('call the search tool');
+  });
+
   it('serializes a Bot mention as a structured delegation target, not a filesystem mention', () => {
     const editor = makeEditor({
       type: 'doc',
@@ -1834,7 +1851,7 @@ describe('composer structured list serialization', () => {
     });
 
     const serialized = serializeEditorContent(editor);
-    const href = 'cindy://bot/bot-dash-1';
+    const href = 'olume-next://bot/bot-dash-1';
     expect(serialized.text).toBe(`[Dash Bot](${href})`);
     expect(serialized.mentions).toEqual([]);
     expect(serialized.agentReferences).toEqual([{
@@ -1849,7 +1866,7 @@ describe('composer structured list serialization', () => {
 
   // 近况里点一条待办插进来的 chip：发出去要带稳定 Todo ID，不能被当成文件提及。
   it('serializes a teammate Todo chip as a structured reference carrying its id', () => {
-    const href = 'cindy://bot-todo/bot-1/todo-7';
+    const href = 'olume-next://bot-todo/bot-1/todo-7';
     const editor = makeEditor({
       type: 'doc',
       content: [{

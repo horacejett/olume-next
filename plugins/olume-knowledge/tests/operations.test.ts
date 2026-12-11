@@ -1,8 +1,8 @@
-import { deepEqual, equal, match, ok } from 'node:assert/strict';
+import { deepEqual, equal, match, ok, rejects, throws } from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { execute } from '../node/operations.js';
-import { approvedEndpoint } from '../node/transport.js';
+import { approvedEndpoint, approvedLocalAddresses, isPermittedLocalAddress } from '../node/transport.js';
 import { validateGhostManifest } from '../../../apps/desktop/src/shared/ghost.js';
 
 const generation = '11111111-1111-1111-1111-111111111234';
@@ -29,7 +29,24 @@ function fixture(requests: string[]) {
       }
       equal(new Headers(init?.headers).get('authorization'), 'Bearer fixture-access');
       equal(new Headers(init?.headers).get('cookie'), 'access_token_cookie=fixture-access');
+      if (url.pathname.endsWith('/upload/7')) {
+        const form = init?.body;
+        ok(form instanceof FormData);
+        const file = form.get('file');
+        ok(file instanceof File);
+        equal(file.name, 'Repair notes.md');
+        equal(await file.text(), 'Check the supply valve.');
+        return data({ file_path: 'fixture/repair.md' });
+      }
+      if (url.pathname.endsWith('/process')) {
+        deepEqual(JSON.parse(String(init?.body)), { knowledge_id: 7, file_list: [{ file_path: 'fixture/repair.md' }] });
+        return data({});
+      }
       if (url.pathname.endsWith('/knowledge')) return data({ data: [{ id: 7, name: 'Plant procedures' }] });
+      if (url.pathname.endsWith('/file_share')) {
+        equal(url.searchParams.get('file_id'), '11');
+        return data({ preview_url: '/files/report.pdf?signature=fixture', original_url: '/files/report.docx' });
+      }
       if (url.pathname.includes('/file_list/')) return data({ data: [{ id: 11, file_name: 'Pump inspection' }], total: 1 });
       if (url.pathname.endsWith('/chunk')) return data({ data: [{ text: 'Inspect the seal.', metadata: { document_id: 11 } }], total: 1 });
       throw new Error('Unexpected REST route');
@@ -46,10 +63,20 @@ function fixture(requests: string[]) {
     if (request.method === 'notifications/initialized') return new Response(null, { status: 202 });
     equal(request.method, 'tools/call');
     const results: Record<string, unknown> = {
-      list_pages: [{ slug: 'plant/pump', title: 'Pump inspections' }],
+      list_pages: [{ slug: 'plant/pump', title: 'Pump inspections' }, { slug: 'plant/valve', title: 'Valve inspection' }],
+      get_links: [{ from_slug: 'plant/pump', to_slug: 'plant/valve', link_type: 'mentions' }],
+      traverse_graph: [{ slug: 'plant/pump', links: [{ to_slug: 'plant/valve', link_type: 'mentions' }] }, { slug: 'plant/valve' }],
       search: [{ slug: 'plant/pump', title: 'Pump inspections', chunk_text: 'Check working pressure.' }],
       get_page: { slug: 'plant/pump', title: 'Pump inspections', compiled_truth: 'Check working pressure.' },
     };
+    if (request.params.name === 'get_page' && request.params.arguments.slug === 'plant/repair-notes') {
+      return send({ isError: true, content: [{ type: 'text', text: JSON.stringify({ error: 'page_not_found' }) }] });
+    }
+    if (request.params.name === 'put_page') {
+      match(request.params.arguments.slug, /^plant\/repair-notes-[0-9a-f-]{36}$/u);
+      match(request.params.arguments.content, /Check the supply valve\./u);
+      return send({ content: [{ type: 'text', text: '{}' }] });
+    }
     ok(Object.hasOwn(results, request.params.name));
     return send({ content: [{ type: 'text', text: JSON.stringify(results[request.params.name]) }] });
   };
@@ -89,10 +116,93 @@ test('Missing or stale vault binding or malformed Worker method cannot open an u
   equal(approvedEndpoint('https://bisheng.example').origin, 'https://bisheng.example');
 });
 
-test('Desktop manifest declares the real main view and only the two read tools', async () => {
+test('Bisheng requests a preview only for an authorized document and keeps signed URLs out of Agent reads', async () => {
+  const requests: string[] = [];
+  const fetch = fixture(requests);
+  const call = (operation: string, nodeId: string, providerFetch = fetch) => execute({
+    method: `bisheng/${operation}`, params: { nodeId, generation }, cindy: host,
+  }, providerFetch);
+  const detail = await call('read', '7:11');
+  ok(detail.ok);
+  ok(!requests.some(path => path.endsWith('/file_share')));
+  deepEqual(await call('preview', '7:12'), { ok: false, error: 'operationFailed' });
+  ok(!requests.some(path => path.endsWith('/file_share')));
+  deepEqual(await call('preview', '7:11'), { ok: true, value: 'https://bisheng.example/files/report.pdf?signature=fixture' });
+  const invalidPreview = (origin: string): typeof globalThis.fetch => async (input, init) => {
+    if (String(input).includes('/file_share')) return data({ original_url: 'file:///private/report.pdf' });
+    return fetch(origin)(input, init);
+  };
+  deepEqual(await call('preview', '7:11', invalidPreview), { ok: false, error: 'operationFailed' });
+});
+
+test('Desktop manifest declares the real main view and only read tools for desktop tasks', async () => {
   const raw = JSON.parse(await readFile(new URL('../ghost.json', import.meta.url), 'utf8'));
   const parsed = validateGhostManifest(raw);
   ok(parsed.ok, parsed.ok ? undefined : parsed.reason);
   equal(parsed.manifest.mainView?.html, 'main-view.html');
-  deepEqual(parsed.manifest.tools?.map(tool => tool.name), ['search_knowledge', 'read_knowledge']);
+  deepEqual(parsed.manifest.tools?.map(tool => tool.name), ['list_knowledge_sources', 'search_knowledge', 'read_knowledge',
+    'search_knowledge_resources', 'resolve_knowledge_resource']);
+});
+
+
+test('Graph overview and neighbors use GBrain relation tools for the selected named source', async () => {
+  const scopes = {
+    secrets: { source1_connection: JSON.stringify({ version: 2, name: 'Plant wiki', kind: 'gbrain',
+      url: 'https://gbrain.example/mcp', credential: gbrainToken, revision: generation }) },
+  };
+  for (const operation of ['graph', 'expand']) {
+    const response = await execute({ method: `source1/${operation}`, cindy: scopes,
+      params: { generation, ...(operation === 'expand' ? { nodeId: 'plant/pump' } : {}) } }, fixture([]));
+    ok(response.ok);
+    const graph = response.value as { nodes: { id: string }[]; edges: { source: string; target: string }[] };
+    deepEqual(graph.nodes.map(node => node.id), ['plant/pump', 'plant/valve']);
+    equal(graph.edges[0].source, 'plant/pump');
+    equal(graph.edges[0].target, 'plant/valve');
+  }
+});
+
+for (const { source, targetId, status } of [
+  { source: 'bisheng', targetId: '7', status: 'processing' },
+  { source: 'gbrain', targetId: 'base:plant', status: 'completed' },
+]) {
+  test(`${source} creates only after all file bytes arrive and reports the provider index state`, async () => {
+    const bytes = Buffer.from('Check the supply valve.');
+    const log: string[] = [];
+    const invoke = (operation: string, params: Record<string, unknown>) =>
+      execute({ method: `${source}/${operation}`, cindy: host, params: { ...params, generation } }, fixture(log));
+    const started = await invoke('createBegin', { targetId, filename: 'repair.md', title: 'Repair notes', size: bytes.length });
+    ok(started.ok);
+    const { uploadId } = started.value as { uploadId: string };
+    equal(log.length, 0);
+    deepEqual(await invoke('createFinish', { uploadId }), { ok: false, error: 'invalidRequest' });
+    deepEqual(await invoke('createChunk', { uploadId, chunk: bytes.toString('base64'), offset: 10 }),
+      { ok: false, error: 'invalidRequest' });
+    deepEqual(await invoke('createChunk', { uploadId, chunk: bytes.toString('base64'), offset: 0 }),
+      { ok: true, value: { received: bytes.length } });
+    const response = await invoke('createFinish', { uploadId });
+    ok(response.ok);
+    equal((response.value as { status: string }).status, status);
+    ok(log.length > 0);
+    deepEqual(await invoke('createFinish', { uploadId }), { ok: false, error: 'invalidRequest' });
+  });
+}
+
+test('Local knowledge routing requires the exact confirmed origin and exclusively local DNS results', async () => {
+  const internal = 'http://kb.internal:3232/base';
+  throws(() => approvedEndpoint(internal));
+  throws(() => approvedEndpoint(internal, 'http://kb.internal:3233'));
+  equal(approvedEndpoint(internal, 'http://kb.internal:3232').href, internal);
+  for (const unsafe of ['169.254.169.254', '100.100.100.200', '0.0.0.0', '224.0.0.1', 'fe80::1', '::ffff:10.0.0.1']) {
+    equal(isPermittedLocalAddress(unsafe), false);
+  }
+  for (const local of ['10.2.3.4', '172.16.0.10', '192.168.8.15', '127.0.0.1', '::1', 'fd00::123']) {
+    equal(isPermittedLocalAddress(local), true);
+  }
+  const lookupFor = (address: string) => async () => [{ address, family: 4 }];
+  deepEqual(await approvedLocalAddresses('kb.internal', lookupFor('10.2.3.4')), [{ address: '10.2.3.4', family: 4 }]);
+  await rejects(approvedLocalAddresses('kb.internal', lookupFor('169.254.169.254')));
+  await rejects(approvedLocalAddresses('kb.internal', lookupFor('8.8.8.8')));
+  await rejects(approvedLocalAddresses('kb.internal', async () => [
+    { address: '10.2.3.4', family: 4 }, { address: '8.8.8.8', family: 4 },
+  ]));
 });

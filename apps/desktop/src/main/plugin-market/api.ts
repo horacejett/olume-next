@@ -16,7 +16,12 @@ import {
 import { getClientEndpoint } from '../clientEndpointsService.js';
 import { createLogger } from '../logger.js';
 import { serverApiFetch, type ApiFetchOptions } from '../serverApiClient.js';
-import { OLUME_PLUGIN_HOST_COMPATIBILITY_VERSION, OLUME_PLUGIN_VERSION_HEADER } from './hostCompatibility.js';
+import {
+  OLUME_PLUGIN_HOST_COMPATIBILITY_VERSION,
+  OLUME_PLUGIN_HOST_FEATURES_HEADER,
+  OLUME_PLUGIN_VERSION_HEADER,
+  olumePluginHostFeatures,
+} from './hostCompatibility.js';
 import { pluginObjectUrlOptions } from './objectUrlPolicy.js';
 
 const log = createLogger('plugin-market-api');
@@ -69,12 +74,17 @@ export class PluginMarketApi {
   constructor(
     private readonly fetcher: Fetcher = defaultFetcher,
     private readonly getClientVersion: () => string = () => OLUME_PLUGIN_HOST_COMPATIBILITY_VERSION,
+    private readonly getHostFeatures: () => string | undefined = olumePluginHostFeatures,
   ) {}
 
   private requestOptions(): Omit<ApiFetchOptions, 'baseUrl'> {
+    const features = this.getHostFeatures();
     return {
       cache: 'no-store',
-      headers: { [OLUME_PLUGIN_VERSION_HEADER]: this.getClientVersion() },
+      headers: {
+        [OLUME_PLUGIN_VERSION_HEADER]: this.getClientVersion(),
+        ...(features ? { [OLUME_PLUGIN_HOST_FEATURES_HEADER]: features } : {}),
+      },
       timeoutMs: PLUGIN_MARKET_API_TIMEOUT_MS,
     };
   }

@@ -1491,6 +1491,16 @@ function refreshMicrophonePermissionCache(): VoiceInputMicrophonePermissionCache
   return cachedMicrophonePermission;
 }
 
+export async function requestDesktopMicrophonePermission(): Promise<{ ok: true } | { ok: false; error: string }> {
+  const cached = refreshMicrophonePermissionCache();
+  if (cached.ok) return { ok: true };
+  if (process.platform !== 'darwin') return { ok: false, error: cached.error };
+  const granted = await systemPreferences.askForMediaAccess('microphone');
+  const next = refreshMicrophonePermissionCache();
+  if (granted && next.ok) return { ok: true };
+  return { ok: false, error: next.ok ? 'Microphone permission is required for voice input.' : next.error };
+}
+
 function getCachedMicrophonePermission(): VoiceInputMicrophonePermissionCache {
   return cachedMicrophonePermission ?? refreshMicrophonePermissionCache();
 }
@@ -1979,15 +1989,7 @@ export function registerVoiceInputIpc(): void {
     }
   });
 
-  ipcMain.handle('voice-input:request-microphone-permission', async (): Promise<{ ok: true } | { ok: false; error: string }> => {
-    const cached = refreshMicrophonePermissionCache();
-    if (cached.ok) return { ok: true };
-    if (process.platform !== 'darwin') return { ok: false, error: cached.error };
-    const granted = await systemPreferences.askForMediaAccess('microphone');
-    const next = refreshMicrophonePermissionCache();
-    if (granted && next.ok) return { ok: true };
-    return { ok: false, error: next.ok ? 'Microphone permission is required for voice input.' : next.error };
-  });
+  ipcMain.handle('voice-input:request-microphone-permission', requestDesktopMicrophonePermission);
 
   ipcMain.handle('voice-input:get-system-permissions', async (): Promise<VoiceInputSystemPermissions> => {
     return refreshVoiceInputSystemPermissions();

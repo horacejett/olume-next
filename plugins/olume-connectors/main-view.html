@@ -1,3 +1,69 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>连接器</title><link rel="stylesheet" href="view.css"></head>
-<body><main><h1>连接器</h1><p>在任务中使用外部平台的数据与操作。</p><div id="status" role="status">正在加载平台…</div><div id="providers"></div><button id="refresh" type="button">刷新</button></main><script type="module" src="view.js"></script></body></html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self';">
+  <link rel="stylesheet" href="./platform-view.css" />
+  <title>连接器</title>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>连接器</h1><p>连接外部平台，并在任务中选用已授权的账号。</p></div>
+    <div class="header-actions">
+      <button id="history-toggle" type="button" aria-expanded="false" aria-controls="run-history" disabled>执行记录</button>
+      <button id="refresh" type="button">刷新</button>
+    </div>
+  </header>
+  <nav class="catalog-modes" aria-label="连接器目录">
+    <button id="mode-platforms" type="button" aria-pressed="true">平台</button>
+    <button id="mode-actions" type="button" aria-pressed="false">操作</button>
+    <a href="https://github.com/oomol-lab/open-connector/blob/v1.11.0/docs/sdk-cli.md" rel="noopener noreferrer">SDK 与命令行参考</a>
+  </nav>
+  <label class="search"><span id="search-label">搜索平台</span><input id="search" type="search" maxlength="256" placeholder="按平台名称或用途搜索" /></label>
+  <nav id="filters" aria-label="平台分类"></nav>
+  <p id="status" role="status">正在打开连接工作台…</p>
+  <p id="fallback" hidden><a href="./quick-view.html">使用现有的 Hacker News 与 Abstract</a></p>
+  <section id="run-history" class="run-history" aria-label="执行记录" hidden>
+    <h2>执行记录</h2>
+    <p id="history-status" role="status"></p>
+    <ol id="history-rows"></ol>
+    <button id="history-more" type="button" hidden>查看更多记录</button>
+  </section>
+  <section class="workspace">
+    <div><div id="catalog" aria-label="平台目录"></div><button id="more" type="button" hidden>查看更多</button></div>
+    <aside id="detail" aria-label="平台详情" hidden></aside>
+  </section>
+  <dialog id="action-dialog" aria-labelledby="action-title">
+    <form id="action-form">
+      <header>
+        <div><h2 id="action-title">试运行</h2><small id="action-id"></small><p id="action-description"></p></div>
+        <button id="action-close" type="button" aria-label="关闭试运行">关闭</button>
+      </header>
+      <fieldset id="action-controls" disabled>
+        <label>连接账号<select id="action-account" required></select></label>
+        <label>参数 JSON<textarea id="action-input" required maxlength="65536" spellcheck="false" autocomplete="off"></textarea></label>
+        <details id="action-schema-details">
+          <summary>参数与返回格式</summary>
+          <dl id="action-parameters"></dl>
+          <details id="action-original-details">
+            <summary>原始接口定义</summary>
+            <p id="action-original-description"></p>
+            <pre id="action-schema"></pre>
+          </details>
+        </details>
+        <details id="action-example-details">
+          <summary>OLUME 任务调用示例</summary>
+          <pre id="action-example"></pre>
+        </details>
+        <button id="action-run" class="primary" type="submit" disabled>执行</button>
+      </fieldset>
+      <p id="action-status" role="status"></p>
+      <pre id="action-result" hidden></pre>
+    </form>
+  </dialog>
+</main>
+<script type="module" src="./platform-ui.js"></script>
+</body>
+</html>

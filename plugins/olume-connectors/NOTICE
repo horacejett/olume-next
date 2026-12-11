@@ -1,18 +1,24 @@
-OLUME Connectors 0.1.1
+OLUME Connectors 0.2.2
 
 OLUME integration code is licensed under Apache-2.0 (LICENSE).
 
-This plugin embeds selected, unmodified Hacker News and Abstract provider implementations
-and supporting runtime files from oomol-lab/open-connector v1.11.0,
-commit 3d673b103d5c14b4ade6b8fc4802fcbdafe62091, copyright 2026 OOMOL.
-These embedded portions are governed by OpenConnector's modified Apache-2.0
-terms in vendor/open-connector/LICENSE.txt together with
-vendor/open-connector/LICENSE-APACHE-2.0.txt and NOTICE.md.
-The package distributes them at those same paths. It is an embedded desktop
-product integration and does not expose a hosted connector gateway.
-Exact original source hashes are recorded in vendor/open-connector/SOURCE.json.
+This plugin embeds the OpenConnector headless runtime, provider catalog and
+migrations from `@oomol-lab/open-connector` v1.11.0 and selected original Hacker
+News and Abstract provider source, copyright 2026 OOMOL. Upstream source is
+oomol-lab/open-connector commit 3d673b103d5c14b4ade6b8fc4802fcbdafe62091.
+The bundle changes asset lookup for packaging and adapts the OpenConnector
+run-log store to retain execution facts only. It runs inside an OLUME
+owner-scoped process. These embedded portions use OpenConnector's modified
+Apache-2.0 terms in vendor/open-connector/LICENSE.txt together with
+vendor/open-connector/LICENSE-APACHE-2.0.txt and NOTICE.md. This is an embedded
+desktop integration. The npm artifact integrity is locked in package-lock.json.
+Exact hashes for separately vendored source are in vendor/open-connector/SOURCE.json.
+The action guide uses the upstream schema helpers and adapts input examples
+from the same tag's web/src/model.ts to the OLUME plugin tool contract.
 
 The compiled Node worker also includes @cfworker/json-schema 4.1.1 (MIT),
 gitHead 5409fdc2bd144f68e8b28c61c71fcb16600000a6.
 Its copyright and permission notice are reproduced in CFWORKER-LICENSE.
+Bundled runtime dependency licenses and notices are collected in
+node/THIRD-PARTY-NOTICES.txt.
 Other provider names and referenced services retain their original ownership.

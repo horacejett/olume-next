@@ -10,6 +10,8 @@ import {
   abortAllGhostInstallConsentPrompts,
   assertGhostInstallConsent,
   confirmedTaskCapability,
+  confirmedMeetingRecording,
+  GhostInstallConsentRequiredError,
   confirmedHarnesses,
   type GhostInstallConsentPrompt,
   isGhostInstallConsentRequiredError,
@@ -54,6 +56,24 @@ const userPrompt = (answer: boolean | Error) =>
   });
 
 const reviewedDigest = 'a'.repeat(64);
+it('requires the meeting recording permission even when an older receipt declared the same unknown action', async () => {
+  const next: GhostManifest = { ...manifest(['api.weather.test']), cindy: { media: ['deposit', 'record-meeting'] } };
+  const historical = installed(next);
+  const prompt = vi.fn<GhostInstallConsentPrompt>(async () => true);
+  const policy = { mode: 'prompt' as const, prompt, initiator: 'user' as const, origin: 'market' as const };
+  await expect(obtainGhostInstallConsent({ mode: 'automatic' }, historical, next, reviewedDigest)).rejects.toBeInstanceOf(GhostInstallConsentRequiredError);
+  const reviewed = await obtainGhostInstallConsent(policy, historical, next, reviewedDigest);
+  assertGhostInstallConsent(reviewed, historical, next, reviewedDigest);
+  expect(prompt.mock.calls[0][0].facts).toMatchObject({
+    kind: 'update', added: [{ key: 'cindy:media.record-meeting' }],
+  });
+  expect(confirmedMeetingRecording(reviewed, historical, next)).toBe(true);
+  expect(confirmedMeetingRecording({ mode: 'exempt', reason: 'server-default-install' }, historical, next)).toBeUndefined();
+  await expect(obtainGhostInstallConsent({ mode: 'automatic' }, { ...historical, meetingRecordingApproved: true }, next, reviewedDigest)).resolves.toEqual({
+    mode: 'unprompted',
+  });
+});
+
 it('records tasks only when that capability was included in explicit install/update consent', async () => {
   const next = {...manifest(['api.weather.test']),agent:{tasks:true as const}};
   const policy = {mode:'prompt' as const,prompt:userPrompt(true),initiator:'user' as const,origin:'market' as const};

@@ -597,6 +597,15 @@ function formatReference(reference: AgentInputReference): string {
     ].join('\n');
   }
   if (reference.kind === 'plugin-resource') {
+    if (reference.ghostId === 'olume-knowledge' && reference.tool === 'resolve_knowledge_resource') {
+      return [
+        '[Selected knowledge document]',
+        `Label: ${quotedMetadata(oneLine(reference.label))}`,
+        `Reference ID: ${quotedMetadata(reference.resourceId)}`,
+        'Use the exact host-provided excerpt when available. If it is unavailable, ask the user to select the document again.',
+        '[/Selected knowledge document]',
+      ].join('\n');
+    }
     return [
       '[Referenced plugin resource]',
       `Plugin: ${quotedMetadata(oneLine(reference.pluginName))} (${reference.ghostId})`,
