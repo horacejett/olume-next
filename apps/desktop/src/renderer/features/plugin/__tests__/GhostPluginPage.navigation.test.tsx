@@ -168,6 +168,93 @@ function page(entry: string, withRetirementNavigation = false) {
   );
 }
 
+describe('插件详情页的右侧面板', () => {
+  const meeting: InstalledGhost = {
+    manifest: {
+      ...detail.manifest,
+      id: 'olume-meetings',
+      name: '会议',
+      panel: { html: 'panel.html', position: 'tab' },
+    },
+    dir: '/tmp/olume-meetings',
+    enabled: true,
+    approval: { state: 'approved', revision: '00000000-0000-4000-8000-000000000001' },
+  };
+  const connector: InstalledGhost = {
+    ...meeting,
+    manifest: { ...detail.manifest, id: 'olume-connectors', name: '连接器' },
+    dir: '/tmp/olume-connectors',
+  };
+
+  beforeEach(() => {
+    vi.spyOn(window.electronAPI.ghosts, 'listSync').mockReturnValue({ ghosts: [meeting, connector] });
+  });
+
+  async function openMeetingPanel() {
+    const card = await screen.findByRole('button', { name: '会议' });
+    fireEvent.click(within(card).getByRole('button', { name: 'settings.ghosts.page.useAria' }));
+    expect((await screen.findByTestId('replacement-panel')).textContent).toBe('olume-meetings');
+    return card;
+  }
+
+  it('从会议面板进入连接器详情时关闭会议面板，返回列表也不会重新打开', async () => {
+    render(page('/plugins'));
+    await openMeetingPanel();
+    fireEvent.click(screen.getByRole('button', { name: '连接器' }));
+    const back = await screen.findByRole('button', { name: 'settings.ghosts.detail.backToList' });
+    expect(screen.queryByTestId('replacement-panel')).toBeNull();
+    fireEvent.click(back);
+    await screen.findByRole('button', { name: '连接器' });
+    expect(screen.queryByTestId('replacement-panel')).toBeNull();
+  });
+
+  it('进入会议自己的详情时保留已经打开的会议面板', async () => {
+    render(page('/plugins'));
+    const card = await openMeetingPanel();
+    fireEvent.click(card);
+    await screen.findByRole('button', { name: 'settings.ghosts.detail.backToList' });
+    expect(screen.getByTestId('replacement-panel').textContent).toBe('olume-meetings');
+  });
+
+  it('浏览未安装插件的市场详情时关闭上一个插件的面板', async () => {
+    render(page('/plugins'));
+    await openMeetingPanel();
+    fireEvent.click(await screen.findByRole('button', { name: detail.name }));
+    await screen.findByRole('button', { name: 'settings.ghosts.detail.backToList' });
+    expect(screen.queryByTestId('replacement-panel')).toBeNull();
+  });
+
+  it.each([
+    ['olume-meetings', true],
+    ['不存在的面板', false],
+  ])('从连接器详情显式打开面板 %s（有效=%s）', async (panelId, available) => {
+    function OpenPanel() {
+      const navigate = useNavigate();
+      return (
+        <button onClick={() => navigate(`/plugins?panel=${encodeURIComponent(panelId)}`)}>
+          打开指定面板
+        </button>
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={['/plugins?ghost=olume-connectors']}>
+        <OpenPanel />
+        <GhostPluginPage />
+      </MemoryRouter>,
+    );
+    const back = { name: 'settings.ghosts.detail.backToList' };
+    await screen.findByRole('button', back);
+    fireEvent.click(screen.getByRole('button', { name: '打开指定面板' }));
+    if (available) {
+      expect((await screen.findByTestId('replacement-panel')).textContent).toBe('olume-meetings');
+      expect(screen.queryByRole('button', back)).toBeNull();
+    } else {
+      expect(screen.queryByTestId('replacement-panel')).toBeNull();
+      expect(screen.getByRole('button', back)).toBeTruthy();
+    }
+  });
+});
+
 // Unit: PR #6433 reproduced a user Skill stealing the creation action when Claude
 // namespaces the built-in command. Click the real action, then run the production
 // command lookup/dispatch rewrite; existing prompt checks never covered ownership.

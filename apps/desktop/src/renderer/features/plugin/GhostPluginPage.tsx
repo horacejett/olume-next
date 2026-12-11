@@ -749,27 +749,34 @@ function LocalGhostPluginPage({
         }
       });
   }, [dataOwnerId, installedGhostLocationsKey, mode]);
-  // /plugins?ghost=<id> 深链:直接打开该插件详情(配置就绪弹窗等入口复用;
-  // 读后即清参数,避免从详情返回列表后又被同一参数拉回详情)。
+  const findPagePanel = useCallback((id: string) => {
+    const ghost = findInstalledGhostByInstanceId(ghosts, id);
+    if (ghost?.manifest.panel?.position !== 'tab') return null;
+    return effectiveEnabled(installedGhostStoragePart(ghost), ghost.enabled) ? ghost : null;
+  }, [effectiveEnabled, ghosts]);
+
+  // 详情与面板深链只消费一次。单独打开有效面板时，先退出其它插件详情。
   useEffect(() => {
-    const target = searchParams.get('ghost');
-    if (!target) return;
-    setSelectedId(target);
+    const detailTarget = searchParams.get('ghost');
+    const panelTarget = searchParams.get('panel');
+    if (!detailTarget && !panelTarget) return;
+    if (detailTarget) setSelectedId(detailTarget);
+    const panel = panelTarget ? findPagePanel(panelTarget) : null;
+    if (panel) {
+      if (!detailTarget) {
+        setSelectedId((current) =>
+          current && findInstalledGhostByInstanceId(ghosts, current) === panel ? current : null,
+        );
+        marketDetailRequestRef.current += 1;
+        setMarketDetail(null);
+      }
+      setOpenPanelId(installedGhostStoragePart(panel));
+    }
     const next = new URLSearchParams(searchParams);
     next.delete('ghost');
-    setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
-  // /plugins?panel=<id> 深链:打开该插件的页签面板(装入流程「立即开启并
-  // 打开面板」从其它视图跳转进来)。合法性由 openPanelGhost 统一裁决:
-  // 非 tab 形态或未启用的目标会被下方失效 effect 自动清掉。
-  useEffect(() => {
-    const target = searchParams.get('panel');
-    if (!target) return;
-    setOpenPanelId(target);
-    const next = new URLSearchParams(searchParams);
     next.delete('panel');
     setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
+  }, [findPagePanel, ghosts, searchParams, setSearchParams]);
   // 引用稳定:批次对账 effect 以它为依赖,裸 `?? []` 每次渲染都是新数组会空转。
   const marketItems = useMemo(() => marketSnapshot?.items ?? [], [marketSnapshot]);
   const customSourceNames = useMemo(
@@ -998,15 +1005,15 @@ function LocalGhostPluginPage({
     ? readMainViewSidebarVisible(dataOwnerId, selectedDetail.id)
     : true;
 
-  // ── 面板收束:页面独占的插件面板宿主;停用/卸载/换形态自动失效 ──
+  // 插件列表可以打开面板。本地详情只承载当前安装实例的面板，市场详情只展示市场内容。
+  const activeDetailId = selectedDetail?.id;
+  const showingMarketDetail = marketDetail !== null;
   const openPanelGhost = useMemo(() => {
-    if (!openPanelId) return null;
-    const ghost = findInstalledGhostByInstanceId(ghosts, openPanelId) ?? null;
-    if (!ghost) return null;
-    if (ghost.manifest.panel?.position !== 'tab') return null;
-    if (!effectiveEnabled(installedGhostStoragePart(ghost), ghost.enabled)) return null;
-    return ghost;
-  }, [effectiveEnabled, ghosts, openPanelId]);
+    if (!openPanelId || showingMarketDetail) return null;
+    const panel = findPagePanel(openPanelId);
+    if (panel && activeDetailId && installedGhostStoragePart(panel) !== activeDetailId) return null;
+    return panel;
+  }, [activeDetailId, findPagePanel, openPanelId, showingMarketDetail]);
   useEffect(() => {
     if (openPanelId && !openPanelGhost) setOpenPanelId(null);
   }, [openPanelGhost, openPanelId]);
@@ -1812,7 +1819,7 @@ function LocalGhostPluginPage({
     />
   ) : null;
 
-  // 面板收束:aside 只挂在插件页语境里(列表/详情/市场详情共用),
+  // 插件列表和匹配的本地详情共用面板。
   // 路由离开本页组件整体卸载 → webview 一并回收,绝不残留到别的界面。
   const panelAside = openPanelGhost ? (
     // key 纳入 owner 代际:双保险。即便将来某条路径漏了上面的清空,换身份也会
@@ -1931,7 +1938,6 @@ function LocalGhostPluginPage({
             />
           </div>
         </div>
-        {panelAside}
       </div>
     );
   }

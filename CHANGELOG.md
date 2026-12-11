@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 切换到其他插件详情时收起上一款插件的面板。同一插件的面板仍可在自己的详情页使用。 [验收](docs/olume/iterations/plugin-detail-panel-2026-12-11.md)
+
 - 工作台回植正式上游的 Antigravity 工具调用修复。JSON 字符串中的对象参数及并发回执可正确传递，无效参数会在转发前返回错误。 [上游补丁](https://github.com/makecindy/cindy/commit/d180e8c3ced358eac0bf52eda7cbc9e16cac66fe)
 
 - 工程记录补充工作台主线代码级复用规则和 Cindy v0.1.172 源码审计。以逐路径证据记录已复用、必要差异、实际缺口和后续移植路线。 [本轮报告](docs/upstream-parity/mainline-v172-audit-2026-12-11.md)
