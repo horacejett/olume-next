@@ -1,7 +1,81 @@
+import type { CloudPrincipal } from "../cloud-contract.ts";
 import type { Actor, Owner, Preference } from "./state.ts";
-import { CloudError, object, requireValue } from "./store.ts";
+import { CloudError, hash, object, requireValue } from "./store.ts";
 
 export const deletionKeyPrefix = "companion.deleted.v2:";
+export const installationKey = "companion.install.v1";
+const installFields = ["expectedInstallationId", "expectedInstallRevision"];
+
+interface InstallationCondition {
+  id: string;
+  revision: number;
+}
+
+function validInstallId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 200 &&
+    value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
+export function installationId(value: unknown, deviceId: string) {
+  if (value && typeof value === "object" && !Array.isArray(value) &&
+      "deviceId" in value && value.deviceId === deviceId &&
+      "installationId" in value && validInstallId(value.installationId))
+    return value.installationId;
+}
+
+function installationCondition(body: Record<string, unknown>): InstallationCondition | undefined {
+  if (!installFields.some(key => Object.hasOwn(body, key))) return;
+  const { expectedInstallationId: id, expectedInstallRevision: revision } = body;
+  requireValue(
+    validInstallId(id) && typeof revision === "number" &&
+      Number.isSafeInteger(revision) && revision > 0,
+  );
+  return { id, revision };
+}
+
+// 只有认证后的主力能写该伙伴偏好。安装 ID 可读，仅作比较条件，会话取自授权桥。
+function installBinding(principal: CloudPrincipal, actorId: string, id: string, revision: number) {
+  const { region, ownerId, sessionId, deviceId } = principal;
+  return hash(JSON.stringify([region, ownerId, sessionId, deviceId, actorId, id, revision]));
+}
+
+function installation(owner: Owner, id: string) {
+  return owner.preferences[id]?.find(row => row.key === installationKey);
+}
+
+/** 仅在新版本真正提交时调用。回放旧认领回执不得替换会话或撤销新标记。 */
+export function bindInstallation(owner: Owner, id: string, row: Preference, principal: CloudPrincipal) {
+  // 旧端允许不带设备的记录。保留原值，但没有可信设备绑定就不能用于条件停用。
+  const current = installationId(row.value, principal.deviceId);
+  if (current) row.installBinding = installBinding(principal, id, current, row.revision);
+  if (deletionMarker(owner, id)?.pendingInstallRevision === undefined) return false;
+  return forgetPendingDeletion(owner, id);
+}
+
+/** 迁出再迁回同一设备也需重新认领，旧会话不能复用原绑定。 */
+export function releaseHome(owner: Owner, id: string) {
+  delete installation(owner, id)?.installBinding;
+  return forgetPendingDeletion(owner, id);
+}
+
+function assertInstallation(
+  owner: Owner,
+  id: string,
+  expected: InstallationCondition,
+  principal: CloudPrincipal,
+) {
+  const row = installation(owner, id);
+  requireValue(
+    row?.revision === expected.revision &&
+      installationId(row.value, principal.deviceId) === expected.id &&
+      row.installBinding === installBinding(principal, id, expected.id, expected.revision),
+    409, "INSTALLATION_CONFLICT",
+  );
+}
+
+function deletionMarker(owner: Owner, id: string) {
+  return owner.preferences[owner.human.id]?.find(row => row.key === deletionKeyPrefix + id);
+}
 
 export function isDisposition(
   value: unknown,
@@ -24,23 +98,28 @@ export function recordDeletion(
   owner: Owner,
   key: string,
   body: Record<string, unknown>,
-  deviceId: string,
+  principal: CloudPrincipal,
 ) {
+  const { deviceId } = principal;
+  const expected = installationCondition(body);
   const id = key.slice(deletionKeyPrefix.length);
   const value = object(body.value);
   requireValue(
     body.operationId === key &&
       body.expectedRevision === 0 &&
       Object.keys(body).every((field) =>
-        ["key", "value", "operationId", "expectedRevision"].includes(field),
+        ["key", "value", "operationId", "expectedRevision", ...installFields].includes(field),
       ) &&
       Object.keys(value).length === 2 &&
       value.actorId === id &&
       isDisposition(value.disposition),
   );
   const target = ownedBot(owner, id);
-  const rows = (owner.preferences[owner.human.id] ??= []);
-  const existing = rows.find((row) => row.key === key);
+  if (expected) {
+    requireValue(target.homeDeviceId === deviceId || target.disabled, 403, "NOT_HOME");
+    assertInstallation(owner, id, expected, principal);
+  }
+  const existing = deletionMarker(owner, id);
   if (existing) {
     const previous = object(existing.value);
     requireValue(
@@ -49,7 +128,10 @@ export function recordDeletion(
       "REVISION_CONFLICT",
       { revision: existing.revision },
     );
-    if (!target.disabled) existing.pendingDeviceId = deviceId;
+    if (!target.disabled) {
+      requireValue(existing.pendingInstallRevision === expected?.revision, 409, "INSTALLATION_CONFLICT");
+      existing.pendingDeviceId = deviceId;
+    }
     return { row: existing, created: false };
   }
   // 禁止事后为一条没有清理依据的历史停用记录补写删除指令。
@@ -59,13 +141,14 @@ export function recordDeletion(
     value: { actorId: id, disposition: value.disposition },
     revision: 1,
     pendingDeviceId: deviceId,
+    ...(expected && { pendingInstallRevision: expected.revision }),
   };
-  rows.push(row);
+  (owner.preferences[owner.human.id] ??= []).push(row);
   return { row, created: true };
 }
 
 /** 换主力会使原机尚未完成的退休失效，不能让新主力继承旧处置。 */
-export function forgetPendingDeletion(owner: Owner, id: string) {
+function forgetPendingDeletion(owner: Owner, id: string) {
   const rows = owner.preferences[owner.human.id];
   const index =
     rows?.findIndex((row) => row.key === deletionKeyPrefix + id) ?? -1;
@@ -79,8 +162,14 @@ export function retirement(
   owner: Owner,
   id: string,
   body: Record<string, unknown>,
-  deviceId: string,
+  principal: CloudPrincipal,
 ) {
+  const { deviceId } = principal;
+  const expected = installationCondition(body);
+  if (expected) {
+    requireValue(typeof body.expectedHomeDeviceId === "string");
+    requireValue(body.expectedHomeDeviceId === deviceId, 403, "NOT_HOME");
+  }
   requireValue(
     Object.keys(body).every((field) =>
       [
@@ -88,6 +177,7 @@ export function retirement(
         "homeDeviceId",
         "expectedHomeDeviceId",
         "deleteDisposition",
+        ...installFields,
       ].includes(field),
     ) &&
       (body.deleteDisposition === undefined ||
@@ -98,9 +188,7 @@ export function retirement(
   );
   const target = ownedBot(owner, id);
   const retired = target.disabled && target.homeDeviceId === null;
-  const row = owner.preferences[owner.human.id]?.find(
-    (item) => item.key === deletionKeyPrefix + id,
-  );
+  const row = deletionMarker(owner, id);
   if (
     !retired &&
     "expectedHomeDeviceId" in body &&
@@ -108,14 +196,18 @@ export function retirement(
   ) {
     // 原机可能在迁走后才补写第一步。只撤销它自己的待定标记，提交后再返回冲突。
     if (
-      body.expectedHomeDeviceId === deviceId &&
-      row?.pendingDeviceId === deviceId
+      !expected && body.expectedHomeDeviceId === deviceId &&
+      row?.pendingDeviceId === deviceId && row.pendingInstallRevision === undefined
     )
       forgetPendingDeletion(owner, id);
     return new CloudError(409, "HOME_DEVICE_CONFLICT", {
       homeDeviceId: target.homeDeviceId,
     });
   }
+  if (expected) assertInstallation(owner, id, expected, principal);
+  // 有标记时两步必须使用同一份条件，不能通过删字段降级，或把别人的处置带进本次重试。
+  if (row && !retired)
+    requireValue(row.pendingInstallRevision === expected?.revision, 409, "INSTALLATION_CONFLICT");
   const marker = row && object(row.value);
   if (marker)
     requireValue(
@@ -142,6 +234,7 @@ export function retirement(
   if (confirmed && isDisposition(disposition)) {
     target.deleteDisposition = disposition;
     delete row.pendingDeviceId;
+    delete row.pendingInstallRevision;
   } else {
     // 无处置的旧本机重试只能停用。其他设备尚未确认的意图不能作为文件清理依据。
     forgetPendingDeletion(owner, id);

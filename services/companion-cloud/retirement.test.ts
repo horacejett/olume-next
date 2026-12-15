@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import WebSocket from "ws";
 import { expect, test } from "vitest";
@@ -9,10 +9,12 @@ import {
   externalBot,
   finish,
 } from "./externalCompanionTestHarness.ts";
+import { key, mockAccountBridge } from "./authorizationTestHarness.ts";
 import { guestFixture, guestPost } from "./guestTestHarness.ts";
 import { openSqliteModelStorage } from "./modelStorage.ts";
 import { openCompanionSqliteStore } from "./sqlite-store.ts";
 import { validateState, type Execution, type State } from "./state.ts";
+import { migrateBotStorage } from "./storage-migration.ts";
 import { cleanups, harness, setup } from "./testHarness.ts";
 
 function marker(actorId: string, disposition = "keep_project") {
@@ -542,4 +544,231 @@ test("冷恢复拒绝篡改的清理方式和缺失标记，历史无处置的�
   expect(() => validateState(state)).toThrow("INVALID_STORE");
   delete actor.deleteDisposition;
   validateState(state);
+});
+
+// #18026，integration。原换机测试改变 deviceId，漏掉同机接管。
+// 最小复现：A 读到版本 1，B 在 A 的 PATCH 等待授权时提交版本 2。A 应收到冲突，B 保持可用。
+const installKey = "companion.install.v1";
+const localDisable = { ...disable, expectedHomeDeviceId: "a" };
+function install(bot: string, installationId: string, expectedRevision: number) {
+  return {
+    key: installKey,
+    operationId: `cinstall:${bot}:${installationId}:${expectedRevision}`,
+    expectedRevision,
+    value: { installationId, deviceId: "a" },
+  };
+}
+function condition(expectedInstallationId: string, expectedInstallRevision: number) {
+  return { expectedInstallationId, expectedInstallRevision };
+}
+const conflict = { status: 409, data: { error: { code: "INSTALLATION_CONFLICT" } } };
+
+test.each(["json", "sqlite"])(
+  "%s 同机接管先提交，旧标记、回执和迟到停用都不能误删新安装",
+  async (mode) => {
+    const bridge = mockAccountBridge();
+    const h = await harness(undefined, {
+      ...bridge.options,
+      ...(mode === "sqlite" ? { openStorage: sqlite } : {}),
+    });
+    const { bot, human, room } = await setup(h);
+    const route = `/actors/${bot}`;
+    const changes = `/changes?scope=actor:${human}`;
+    const old = install(bot, "release-A", 0);
+    const next = install(bot, "dev-B", 1);
+    expect((await h.call("/preferences", "POST", old, bot)).data.revision).toBe(1);
+    const a = condition("release-A", 1);
+    const conversation = `/conversations/${room}`;
+    expect((await h.call(conversation + "/messages", "POST", {
+      operationId: "queued", content: [{ type: "text", text: "合成任务" }],
+    })).status).toBe(200);
+    expect((await h.call("/executions/claim", "POST", claimBody, bot)).data.execution.status).toBe("running");
+    const mark = { ...marker(bot, "purge"), ...a };
+    const patch = { ...localDisable, deleteDisposition: "purge", ...a };
+    expect((await h.call("/preferences", "POST", mark)).status).toBe(200);
+    bridge.beforeNextReply(async () => {
+      expect((await h.call("/preferences", "POST", next, bot)).data.revision).toBe(2);
+    });
+    expect(await h.call(route, "PATCH", patch)).toEqual(conflict);
+    expect((await h.call("/preferences?key=" + mark.key)).data).toEqual([]);
+    const afterTakeover = (await h.call(changes)).data;
+    expect(await h.call("/preferences", "POST", mark)).toEqual(conflict);
+    expect(await h.call(route, "PATCH", { ...localDisable, ...a })).toEqual(conflict);
+    expect((await h.call("/actors")).data).toContainEqual(
+      expect.objectContaining({ id: bot, homeDeviceId: "a", disabled: false }),
+    );
+
+    expect((await h.call(changes)).data).toEqual(afterTakeover);
+    expect((await h.call(conversation + "/executions")).data).toMatchObject([{ status: "running" }]);
+
+    const b = condition("dev-B", 2);
+    const keep = { ...marker(bot), ...b };
+    expect((await h.call("/preferences", "POST", keep)).data).toEqual({
+      key: keep.key, value: keep.value, revision: 1,
+    });
+    await h.close();
+    const restarted = await harness(h.root, {
+      ...bridge.options,
+      ...(mode === "sqlite" ? { openStorage: openSqliteModelStorage } : {}),
+    });
+    const { call } = restarted;
+    const restored = (await call(changes)).data;
+    expect(await call(route, "PATCH", patch)).toEqual(conflict);
+    expect((await call("/preferences", "POST", old, bot)).status).toBe(200);
+    expect((await call("/preferences", "POST", next, bot)).data).toEqual({
+      key: installKey, value: next.value, revision: 2,
+    });
+    expect((await call("/preferences?key=" + installKey, "GET", undefined, bot)).data)
+      .toEqual([{ key: installKey, value: next.value, revision: 2 }]);
+    expect(await call(route, "PATCH", localDisable)).toEqual(conflict);
+    expect(await call("/preferences", "POST", marker(bot))).toEqual(conflict);
+    expect((await call(changes)).data).toEqual(restored);
+    const current = { ...localDisable, deleteDisposition: "keep_project", ...b };
+    for (let i = 0; i < 2; i++)
+      expect((await call(route, "PATCH", current)).data).toMatchObject({
+        ...disable, deleteDisposition: "keep_project",
+      });
+    expect(await call(route, "PATCH", patch)).toEqual(conflict);
+    expect((await call(conversation + "/executions")).data).toMatchObject([{ status: "cancelled" }]);
+    expect((await call("/preferences", "POST", install(bot, "release-A", 2), bot)).status).toBe(403);
+  },
+);
+
+test("同设备相同安装 ID 再次认领也要核对版本和认领会话，不能借回执、请求字段或其他账户停用", async () => {
+  const bridge = mockAccountBridge();
+  const h = await harness(undefined, bridge.options);
+  const { bot } = await setup(h);
+  const route = `/actors/${bot}`;
+  const guard = condition("release-A", 1);
+  const patch = { ...localDisable, ...guard };
+  const mark = { ...marker(bot), ...guard };
+  expect(await h.call(route, "PATCH", patch)).toEqual(conflict);
+  const first = install(bot, "release-A", 0);
+  expect((await h.call("/preferences", "POST", first, bot)).status).toBe(200);
+  expect((await h.call(route, "PATCH", patch, undefined, "two:a")).status).toBe(404);
+  expect((await h.call(route, "PATCH", patch, bot)).status).toBe(403);
+  expect((await h.call(route, "PATCH", patch, undefined, "one:b")).status).toBe(403);
+  expect(await h.call(route, "PATCH", patch, undefined, "one:a:other")).toEqual(conflict);
+  expect(await h.call("/preferences", "POST", mark, undefined, "one:a:other")).toEqual(conflict);
+  expect(await h.call(route, "PATCH", { ...patch, expectedInstallationId: "other" })).toEqual(conflict);
+
+  for (const fields of [
+    { expectedInstallationId: "release-A" }, { expectedInstallRevision: 1 },
+    condition("", 1), condition(" ", 1), condition("release-A", 0), condition("release-A", 1.5),
+    { ...guard, expectedInstallRevision: "1" }, { ...guard, deviceId: "a" },
+    { ...guard, sessionId: "one:a" }, { ...guard, ownerId: "one" },
+  ]) {
+    expect((await h.call(route, "PATCH", { ...localDisable, ...fields })).status).toBe(400);
+    expect((await h.call("/preferences", "POST", { ...marker(bot), ...fields })).status).toBe(400);
+  }
+  expect((await h.call(route, "PATCH", { ...disable, ...guard })).status).toBe(400);
+  expect((await h.call("/preferences?key=" + mark.key)).data).toEqual([]);
+  expect((await h.call("/preferences", "POST", mark)).status).toBe(200);
+  expect((await h.call("/preferences", "POST", mark)).data.revision).toBe(1);
+  expect((await h.call("/preferences", "POST", install(bot, "loser", 0), bot)).data.error.code)
+    .toBe("REVISION_CONFLICT");
+  expect((await h.call("/preferences?key=" + mark.key)).data).toEqual([
+    { key: mark.key, value: mark.value, revision: 1 },
+  ]);
+  const second = install(bot, "release-A", 1);
+  expect((await h.call("/preferences", "POST", second, bot, "one:a:new")).data.revision).toBe(2);
+  await h.call("/preferences", "POST", first, bot);
+  expect(await h.call(route, "PATCH", patch)).toEqual(conflict);
+  const renewed = { ...patch, expectedInstallRevision: 2 };
+  expect(await h.call(route, "PATCH", renewed)).toEqual(conflict);
+  expect(await h.call(route, "PATCH", patch, undefined, "one:a:new")).toEqual(conflict);
+  expect((await h.call(route, "PATCH", renewed, undefined, "one:a:new")).data)
+    .toMatchObject(disable);
+  expect((await h.call("/preferences?key=" + mark.key)).data).toEqual([]);
+});
+
+test("停用在先，授权等待中的同机认领无法复活，未协商的老设备仍可主动删除离线伙伴", async () => {
+  const bridge = mockAccountBridge();
+  const h = await harness(undefined, bridge.options);
+  const { bot } = await setup(h);
+  const route = `/actors/${bot}`;
+  const guard = condition("release-A", 1);
+  expect((await h.call("/me")).data).not.toHaveProperty("capabilities.companionInstallRetirementVersion");
+  expect((await h.call("/preferences", "POST", install(bot, "release-A", 0), bot)).status).toBe(200);
+  const mark = { ...marker(bot), ...guard };
+  expect((await h.call("/preferences", "POST", mark)).status).toBe(200);
+  const patch = { ...localDisable, ...guard, deleteDisposition: "keep_project" };
+  bridge.beforeNextReply(async () => { bridge.disabled.add(key("one")); });
+  expect((await h.call(route, "PATCH", patch)).status).toBe(401);
+  bridge.disabled.clear();
+  bridge.beforeNextReply(async () => {
+    expect((await h.call(route, "PATCH", patch)).data).toMatchObject(disable);
+  });
+  expect((await h.call("/preferences", "POST", install(bot, "dev-B", 1), bot)).status).toBe(403);
+  const legacy = await harness();
+  const { bot: other } = await setup(legacy);
+  expect((await legacy.call("/preferences", "POST", install(other, "old", 0), other)).status).toBe(200);
+  expect((await legacy.call("/preferences", "POST", marker(other), undefined, "one:b")).status).toBe(200);
+  expect(await legacy.call(`/actors/${other}`, "PATCH", { ...localDisable, ...condition("old", 1) }))
+    .toEqual(conflict);
+  expect((await legacy.call("/preferences", "POST", install(other, "new", 1), other)).data.revision).toBe(2);
+  expect((await legacy.call(`/actors/${other}`, "PATCH", disable, undefined, "one:b")).data)
+    .toMatchObject({ ...disable, deleteDisposition: "keep_project" });
+});
+
+// 旧库没有认领会话。即使 ID 完全一致，也不能用第一条条件请求给历史记录补签。
+test("旧 JSON 导入后，错误设备和旧回执不能补签，重新认领的待定标记经 SQLite 重启仍有效", async () => {
+  const h = await harness();
+  const { human, bot } = await setup(h);
+  const route = `/actors/${bot}`;
+  const first = install(bot, "A", 0);
+  expect((await h.call("/preferences", "POST", first, bot)).status).toBe(200);
+  const root = await realpath(h.root);
+  await h.close();
+  const file = path.join(root, "state.json");
+  const state = JSON.parse(await readFile(file, "utf8")) as State;
+  const account = Object.values(state.owners)[0]!;
+  const row = account.preferences[bot]![0]!;
+  delete row.installBinding;
+  await writeFile(file, JSON.stringify(state));
+  const previous = await harness(root);
+  expect((await previous.call("/preferences", "POST", first, bot)).status).toBe(200);
+  expect(await previous.call(route, "PATCH", { ...localDisable, ...condition("A", 1) })).toEqual(conflict);
+
+  const clone = { ...install(bot, "A", 1), value: { installationId: "A", deviceId: "b" } };
+  expect((await previous.call("/preferences", "POST", clone, bot)).data.revision).toBe(2);
+  expect(await previous.call(route, "PATCH", { ...localDisable, ...condition("A", 2) })).toEqual(conflict);
+  expect((await previous.call("/preferences", "POST", install(bot, "A", 2), bot)).data.revision).toBe(3);
+  const guard = condition("A", 3);
+  expect((await previous.call("/preferences", "POST", { ...marker(bot), ...guard })).status).toBe(200);
+  await previous.close();
+  const pending = JSON.parse(await readFile(file, "utf8")) as State;
+  const intention = Object.values(pending.owners)[0]!.preferences[human]![0]!;
+  intention.pendingInstallRevision = 1;
+  expect(() => validateState(pending)).toThrow("INVALID_STORE");
+  migrateBotStorage("import", root);
+  const next = await harness(root, { openStorage: openSqliteModelStorage });
+  const patch = { ...localDisable, ...guard, deleteDisposition: "keep_project" };
+  expect((await next.call(route, "PATCH", patch)).data).toMatchObject({
+    ...disable, deleteDisposition: "keep_project",
+  });
+  await next.close();
+  migrateBotStorage("check", root);
+  const restored = await harness(root, { openStorage: openSqliteModelStorage });
+  expect((await restored.call(route, "PATCH", patch)).data).toMatchObject({
+    ...disable, deleteDisposition: "keep_project",
+  });
+});
+
+test("迁出再迁回同一设备，未更新的安装记录不重新获得本机停用权", async () => {
+  const h = await harness();
+  const { bot } = await setup(h);
+  const route = `/actors/${bot}`;
+  expect((await h.call("/preferences", "POST", install(bot, "A", 0), bot)).data.revision).toBe(1);
+  const patch = { ...localDisable, ...condition("A", 1) };
+  expect((await h.call("/preferences", "POST", {
+    operationId: "profile", key: "companion.profile.v1", expectedRevision: 0,
+    value: { name: "n", description: "", soul: "", systemPrompt: "", user: "" },
+  }, bot)).status).toBe(200);
+  expect((await h.call(route, "PATCH", { homeDeviceId: "b", expectedHomeDeviceId: "a" },
+    undefined, "one:b")).status).toBe(200);
+  expect((await h.call(route, "PATCH", patch)).data.error.code).toBe("HOME_DEVICE_CONFLICT");
+  expect((await h.call(route, "PATCH", { homeDeviceId: "a", expectedHomeDeviceId: "b" })).status).toBe(200);
+  expect(await h.call(route, "PATCH", patch)).toEqual(conflict);
+  expect((await h.call(route, "PATCH", localDisable)).data).toMatchObject(disable);
 });

@@ -6,7 +6,16 @@ import {
   type WorkTargets,
 } from "./workNotifications.ts";
 import { editableMessage, editMessage } from "./messageEdit.ts";
-import { actorChange, deletionKeyPrefix, forgetPendingDeletion, publicPreference, recordDeletion, retirement } from "./retirement.ts";
+import {
+  actorChange,
+  bindInstallation,
+  deletionKeyPrefix,
+  installationKey,
+  publicPreference,
+  recordDeletion,
+  releaseHome,
+  retirement,
+} from "./retirement.ts";
 import { ownershipTarget, transferOwnership } from "./groupOwnership.ts";
 import {
   authorizeMemberProfile,
@@ -49,6 +58,7 @@ import type {
   Execution,
   Room,
   Owner,
+  Preference,
   State,
   GroupRoom,
 } from "./state.ts";
@@ -849,7 +859,7 @@ export function createModel(
       requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
       if (b.disabled === true && b.homeDeviceId === null) {
         const result = write(ctx, (o, _actor, state) => {
-          const target = retirement(o, parts[1]!, b, ctx.principal.deviceId);
+          const target = retirement(o, parts[1]!, b, ctx.principal);
           if (target instanceof CloudError || target.disabled) return target;
           disableActor(state, o, target);
           event(o, `actor:${o.human.id}`, "actor.changed", target.id, actorChange(target));
@@ -911,7 +921,7 @@ export function createModel(
             );
           const changedHome = target.homeDeviceId !== b.homeDeviceId;
           target.homeDeviceId = text(b.homeDeviceId);
-          if (changedHome && forgetPendingDeletion(o, target.id))
+          if (changedHome && releaseHome(o, target.id))
             event(o, `actor:${a.id}`, "preference.changed", a.id, {});
           if (changedHome)
             for (const { host, r } of actorRooms(state, o, target.id)) {
@@ -982,7 +992,7 @@ export function createModel(
         const key = text(b.key, 160);
         if (key.startsWith(deletionKeyPrefix)) {
           requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
-          const { row, created } = recordDeletion(o, key, b, ctx.principal.deviceId);
+          const { row, created } = recordDeletion(o, key, b, ctx.principal);
           if (created) event(o, `actor:${a.id}`, "preference.changed", a.id, {});
           return publicPreference(row);
         }
@@ -994,22 +1004,25 @@ export function createModel(
               Buffer.byteLength(JSON.stringify(b.value)) <= 60 * 1024,
           );
           const rows = (o.preferences[a.id] ??= []);
-          const old = rows.find((r) => r.key === key);
+          const index = rows.findIndex(r => r.key === key);
+          const old = rows[index];
           requireValue(
             b.expectedRevision === (old?.revision ?? 0),
             409,
             "REVISION_CONFLICT",
             { revision: old?.revision ?? 0 },
           );
-          const row = {
+          const row: Preference = {
             key,
             value: b.value,
             revision: (old?.revision ?? 0) + 1,
           };
-          if (old) Object.assign(old, row);
+          if (key === installationKey && bindInstallation(o, a.id, row, ctx.principal))
+            event(o, `actor:${o.human.id}`, "preference.changed", o.human.id, {});
+          if (old) rows[index] = row;
           else rows.push(row);
           event(o, `actor:${o.human.id}`, "preference.changed", a.id, {});
-          return row;
+          return publicPreference(row);
         });
       });
     requireValue(false, 501, "UNSUPPORTED_CAPABILITY");

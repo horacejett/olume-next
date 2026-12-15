@@ -1,4 +1,4 @@
-import { deletionKeyPrefix, isDisposition } from "./retirement.ts";
+import { deletionKeyPrefix, installationId, installationKey, isDisposition } from "./retirement.ts";
 import { validGroupAvatar } from "./groupMemberProfile.ts";
 import {
   hasListMembership,
@@ -215,6 +215,9 @@ export interface GroupRoom extends RoomBase {
 export type Room = DirectRoom | GroupRoom;
 export interface Preference {
   pendingDeviceId?: string;
+  pendingInstallRevision?: number;
+  /** 认领会话与安装记录的摘要，仅内部持久化。 */
+  installBinding?: string;
   key: string;
   value: unknown;
   revision: number;
@@ -405,6 +408,16 @@ export function validateState(value: unknown): void {
           );
           keys.add(preference.key);
           integer(preference.revision, 1);
+          if (preference.installBinding !== undefined) {
+            const bot = actors.find(actor => actor.id === actorId);
+            const device = record(preference.value).deviceId;
+            requireValue(preference.key === installationKey && bot &&
+              typeof device === "string" && (bot.homeDeviceId === device || (bot.disabled && bot.homeDeviceId === null)) &&
+              installationId(preference.value, device) &&
+              typeof preference.installBinding === "string" && /^[a-f\d]{64}$/.test(preference.installBinding));
+          }
+          if (preference.pendingInstallRevision !== undefined)
+            requireValue(actorId === human.id && preference.key.startsWith(deletionKeyPrefix));
         }
       }
       // 退休处置和真人标记是同一事务的结果。备份损坏时不能把保留项目还原成清除。
@@ -416,10 +429,18 @@ export function validateState(value: unknown): void {
         const bot = actors.find(actor => actor.id === value.actorId);
         requireValue(bot && marker.key === deletionKeyPrefix + bot.id && marker.revision === 1 &&
           isDisposition(value.disposition) && Object.keys(value).length === 2);
-        if (bot.disabled && bot.homeDeviceId === null)
-          requireValue(bot.deleteDisposition === value.disposition && marker.pendingDeviceId === undefined);
-        else
-          requireValue(typeof marker.pendingDeviceId === "string" && marker.pendingDeviceId.length > 0);
+        if (bot.disabled && bot.homeDeviceId === null) {
+          requireValue(bot.deleteDisposition === value.disposition &&
+            marker.pendingDeviceId === undefined && marker.pendingInstallRevision === undefined);
+          continue;
+        }
+        requireValue(typeof marker.pendingDeviceId === "string" && marker.pendingDeviceId.length > 0);
+        if (marker.pendingInstallRevision !== undefined) {
+          const current = rows(preferences[String(bot.id)] ?? []).map(record)
+            .find(row => row.key === installationKey);
+          requireValue(current?.installBinding && current.revision === marker.pendingInstallRevision &&
+            bot.homeDeviceId === marker.pendingDeviceId);
+        }
       }
       for (const bot of actors)
         if (bot.deleteDisposition !== undefined)
