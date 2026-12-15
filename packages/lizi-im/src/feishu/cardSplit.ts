@@ -17,6 +17,8 @@
  * 保证不会死循环。
  */
 
+import { collectXdtImageRefs } from '../xdtRefs.js';
+
 /** 飞书: 单个富文本(markdown)组件最多放 4 个表格。 */
 export const FEISHU_MARKDOWN_MAX_TABLES = 4;
 
@@ -258,7 +260,13 @@ export function cutMarkdownPrefix(text: string, fits: (chunk: string) => boolean
   }
   if (byLine) return byLine;
   // 切点 i 对应字符偏移 i + 1。
-  return largestFitting(text.length - 1, (i) => cutAtChar(text, lines, i + 1), text, fits);
+  // 正文图片必须完整落在一张卡里，切断链接会令两张卡都无法解析图片。
+  const images = text.includes('![') ? collectXdtImageRefs(text) : [];
+  return largestFitting(text.length - 1, (i) => {
+    const offset = i + 1;
+    const hit = images.find((ref) => ref.start < offset && offset < ref.end);
+    return cutAtChar(text, lines, hit?.start ?? offset);
+  }, text, fits);
 }
 
 /**

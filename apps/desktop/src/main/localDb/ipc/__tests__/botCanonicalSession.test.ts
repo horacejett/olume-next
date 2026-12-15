@@ -279,6 +279,7 @@ function createDb(filename = ':memory:'): void {
       permission_mode TEXT NOT NULL DEFAULT 'ask',
       status TEXT NOT NULL DEFAULT 'active',
       sdk_session_id TEXT,
+      plugin_engine_approval_key TEXT,
       total_token_usage INTEGER NOT NULL DEFAULT 0,
       total_cost_usd REAL NOT NULL DEFAULT 0,
       total_cost_amount REAL NOT NULL DEFAULT 0,
@@ -1156,7 +1157,7 @@ describe('Bot canonical Session lifecycle', () => {
         name: 'Unknown',
         templateId: 'designer',
       }),
-    ).rejects.toThrow('未知的伙伴模板');
+    ).rejects.toThrow('未知的 BOT 模板');
     expect(
       h.sqlite!.prepare('SELECT id FROM bot_profiles WHERE id = ?').get('bot-unknown-template'),
     ).toBeUndefined();
@@ -1580,7 +1581,7 @@ describe('Bot canonical Session lifecycle', () => {
       botId: 'bot-pi-default',
       expectedCanonicalSessionId: null,
       expectedProfileVersion: 1,
-    })).rejects.toThrow('请先连接模型供应商或选择伙伴模型');
+    })).rejects.toThrow('请先连接模型供应商或选择 BOT 模型');
   });
 
   it('repairs a physically missing canonical task using the persisted pointer as its CAS', async () => {
@@ -1778,7 +1779,10 @@ describe('Bot canonical Session lifecycle', () => {
     expect(fresh.ok && fresh.sessionId).not.toBe(first.sessionId);
   });
 
-  it('opens one private-chat topic per main-chat message, with its own context note and timeline entry', async () => {
+  it.each(['local', 'remote'])('opens one private-chat topic per main-chat message via %s, with its own context note and timeline entry', async (entry) => {
+    const topicInvoke = (channel: string, body: unknown) => entry === 'local'
+      ? invoke(channel, body)
+      : runDeviceLinkInvokeContext({ controllerDeviceId: 'mobile-1', channel }, () => invoke(channel, body));
     const created = await invoke('local-db:bots:create-canonical-session', {
       botId: 'bot-1', expectedCanonicalSessionId: null, expectedProfileVersion: 1,
     });
@@ -1789,11 +1793,15 @@ describe('Bot canonical Session lifecycle', () => {
     const root = { botId: 'bot-1', rootSessionId: chatId, rootClientId: 'bot-opening:inv-1' };
 
     // A root outside the companion's main Chat cannot carry a topic.
-    await expect(invoke('local-db:bots:dm-thread:ensure', { ...root, rootClientId: 'missing' }))
+    await expect(topicInvoke('local-db:bots:dm-thread:ensure', { ...root, rootClientId: 'missing' }))
       .resolves.toMatchObject({ ok: false, errorCode: 'ROOT_UNAVAILABLE' });
-    const first = await invoke('local-db:bots:dm-thread:ensure', { ...root, title: 'Plan the launch post' });
+    const first = await topicInvoke('local-db:bots:dm-thread:ensure', {
+      ...root, title: entry === 'local' ? 'Plan the launch post' : 'Untrusted title',
+    });
     expect(first).toMatchObject({ ok: true, created: true });
-    await expect(invoke('local-db:bots:dm-thread:ensure', root))
+    expect(h.sqlite!.prepare('SELECT title FROM sessions WHERE id = ?').get(first.sessionId))
+      .toEqual({ title: 'Plan the launch post' });
+    await expect(topicInvoke('local-db:bots:dm-thread:ensure', root))
       .resolves.toEqual({ ok: true, sessionId: first.sessionId, created: false });
     const canonical = h.sqlite!.prepare('SELECT working_dir AS workingDir, permission_mode AS permissionMode FROM sessions WHERE id = ?')
       .get(chatId);
@@ -1805,11 +1813,17 @@ describe('Bot canonical Session lifecycle', () => {
       id: first.sessionId, kind: 'thread', threadRoot: { rootSessionId: chatId, rootClientId: 'bot-opening:inv-1' },
     })]));
 
+    const remoteProfile = await runDeviceLinkInvokeContext({ controllerDeviceId: 'mobile-1', channel: 'local-db:bots:get' },
+      () => h.handlers.get('local-db:bots:get')!({}, 'bot-1'));
+    expect(remoteProfile).toMatchObject({ dmThreadsSupported: true, sessions: expect.arrayContaining([
+      { id: first.sessionId, role: 'thread', status: 'active', threadRoot: { rootSessionId: chatId, rootClientId: 'bot-opening:inv-1' } },
+    ]) });
+
     // Opened and left empty: no entry under the root yet.
-    await expect(invoke('local-db:bots:dm-thread:list', { botId: 'bot-1', rootSessionId: chatId })).resolves.toEqual([]);
+    await expect(topicInvoke('local-db:bots:dm-thread:list', { botId: 'bot-1', rootSessionId: chatId })).resolves.toEqual([]);
     insert.run('t-1', 'topic-1', first.sessionId, 'user', JSON.stringify({ text: 'Shorter, please' }), 2_000);
     insert.run('t-2', 'topic-2', first.sessionId, 'assistant', JSON.stringify('Here is a shorter draft.'), 3_000);
-    await expect(invoke('local-db:bots:dm-thread:list', { botId: 'bot-1', rootSessionId: chatId })).resolves.toEqual([{
+    await expect(topicInvoke('local-db:bots:dm-thread:list', { botId: 'bot-1', rootSessionId: chatId })).resolves.toEqual([{
       sessionId: first.sessionId, rootSessionId: chatId, rootClientId: 'bot-opening:inv-1',
       replyCount: 2, lastReplyAt: 3_000, lastAssistantAt: 3_000, createdAt: expect.any(Number),
     }]);
@@ -1822,6 +1836,60 @@ describe('Bot canonical Session lifecycle', () => {
     const note = await readBotDmThreadContextNote(first.sessionId);
     expect(note).toContain('不可用');
     expect(note).not.toContain('Plan the launch post');
+  });
+
+  it('checks private-topic roots against the current BOT before creating or reopening a remote lane', async () => {
+    const { session: { id } } = await invoke('local-db:bots:create-canonical-session', {
+      botId: 'bot-1', expectedCanonicalSessionId: null, expectedProfileVersion: 1,
+    });
+    h.sqlite!.prepare('INSERT INTO messages (id, client_id, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run('root', 'opening:1', id, 'user', JSON.stringify({ text: 'Actual subject' }), 1_000);
+    const body = { botId: 'bot-1', rootSessionId: id, rootClientId: 'opening:1', title: 'untrusted title' };
+    const remote = (channel: string, args = body) => runDeviceLinkInvokeContext(
+      { controllerDeviceId: 'mobile-1', channel }, () => invoke(channel, args));
+    const ensure = 'local-db:bots:dm-thread:ensure';
+    const topic = await remote(ensure);
+    expect(topic).toMatchObject({ ok: true, created: true });
+    expect(h.sqlite!.prepare('SELECT title FROM sessions WHERE id = ?').get(topic.sessionId))
+      .toEqual({ title: 'Actual subject' });
+    await invoke('local-db:bots:create', { id: 'bot-2', name: 'Research BOT' });
+    for (const channel of [ensure, 'local-db:bots:dm-thread:list']) {
+      // Both the second BOT and the first BOT's chat are visible separately.
+      const foreign = { ...body, botId: 'bot-2' };
+      await expect(assertRemoteBotInvocationAllowed([foreign], channel)).rejects.toThrow('NOT_FOUND');
+      await expect(remote(channel, foreign)).rejects.toThrow('NOT_FOUND');
+      await expect(remote(channel, { ...body, rootSessionId: topic.sessionId })).rejects.toThrow('NOT_FOUND');
+    }
+    h.sqlite!.prepare('UPDATE sessions SET cleared_at = 1000 WHERE id = ?').run(id);
+    await expect(remote(ensure)).resolves.toMatchObject({ ok: false, errorCode: 'ROOT_UNAVAILABLE' });
+    h.sqlite!.prepare('UPDATE sessions SET cleared_at = NULL WHERE id = ?').run(id);
+    h.sqlite!.prepare('UPDATE messages SET rewind_at = 2000 WHERE id = ?').run('root');
+    await expect(remote(ensure)).resolves.toMatchObject({ ok: false, errorCode: 'ROOT_UNAVAILABLE' });
+    h.sqlite!.prepare('UPDATE bot_profiles SET hidden_at = 3000 WHERE id = ?').run('bot-1');
+    await expect(remote(ensure)).rejects.toThrow('NOT_FOUND');
+    await expect(assertRemoteBotInvocationAllowed([body], ensure)).rejects.toThrow('NOT_FOUND');
+  });
+
+  it.each(['device', 'owner', 'hidden'])('rechecks private-topic access after asynchronous preparation (%s)', async (change) => {
+    const { session: { id } } = await invoke('local-db:bots:create-canonical-session', {
+      botId: 'bot-1', expectedCanonicalSessionId: null, expectedProfileVersion: 1,
+    });
+    h.sqlite!.prepare('INSERT INTO messages (id, client_id, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run('root', 'opening:1', id, 'user', JSON.stringify({ text: 'Actual subject' }), 1_000);
+    const channel = 'local-db:bots:dm-thread:ensure';
+    let revoked = false;
+    h.ensureGit.mockImplementationOnce(async () => {
+      if (change === 'owner') h.ownerScopeKey = 'owner-b:2';
+      if (change === 'device') revoked = true;
+      if (change === 'hidden') h.sqlite!.prepare('UPDATE bot_profiles SET hidden_at = 3000 WHERE id = ?').run('bot-1');
+    });
+    const request = runDeviceLinkInvokeContext({
+      controllerDeviceId: 'mobile-1', channel,
+      assertTopicAccess: () => { if (revoked) throw new Error('ACCESS_REVOKED'); },
+    }, () => invoke(channel, { botId: 'bot-1', rootSessionId: id, rootClientId: 'opening:1' }));
+    if (change === 'hidden') await expect(request).resolves.toMatchObject({ ok: false, errorCode: 'ROOT_UNAVAILABLE' });
+    else await expect(request).rejects.toThrow(change === 'owner' ? 'PRECONDITION_FAILED' : 'ACCESS_REVOKED');
+    expect(h.sqlite!.prepare("SELECT 1 FROM bot_session_links WHERE role = 'thread'").get()).toBeUndefined();
   });
 
   it('gives the companion the quoted message of a quote reply, re-read from its own chat', async () => {

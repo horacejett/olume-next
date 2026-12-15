@@ -542,6 +542,8 @@ import {
 
 import { onQuit, installQuitHandler } from './lifecycle';
 import { initStartupDiagnostics } from './startup-diagnostics';
+import { runSingleInstanceStartupGate } from './singleInstanceStartupGate';
+import { createDesktopReadyInitializer } from './desktopStartupLifecycle.js';
 import {
   installPowerEventDiagnostics,
   installWindowResponsivenessDiagnostics,
@@ -2225,12 +2227,6 @@ try {
   createLogger('agent-process-priority').warn('watcher start threw', { error: String(err) });
 }
 
-// ── 启动诊断 (issue #758) ────────────────────────────────────────────────
-// 上次异常退出尸检 (run marker) + Crashpad 本地 minidump + crash dump 扫描。
-// 必须在 app ready 前 (crashReporter.start 约束)、userData 定型后 (index.ts 的
-// devFlags override 已生效) 调用 —— 此处顶层满足两者。内部全兜底,永不阻断启动。
-initStartupDiagnostics();
-
 // ── Dev-only: Chrome DevTools Protocol remote debugging port ─────────────
 // 仅 dev 模式开放。开了之后 main 进程会在 127.0.0.1:9222 上提供 /json/list
 // 列出所有 renderer/utility 的 webSocketDebuggerUrl, 用 CDP 抓 heap snapshot
@@ -3702,40 +3698,40 @@ function applyPageZoomLevel(mainWindow: BrowserWindow, nextFactor: number): numb
   return zoomFactor;
 }
 
-// ── Custom URL scheme (olume-next://...) ────────────────────────────
-// registerDeepLinkProtocol() 仅为打包版注册 OS 协议。macOS 冷启动的 open-url
-// 事件可在 app.whenReady() 之前触发，开发版也提前挂接以接收显式投递的事件。
+// 版本切换需要在抢锁前观察失败结果。胜出的实例在分发缓冲事件前接管打开请求。
 watchCindyVersionStartupResult();
-if (!isCindyPersonalRuntime()) registerDeepLinkProtocol();
-app.on('open-url', (event, url) => {
-  event.preventDefault();
-  handleIncomingDeepLink(url, 'open-url');
-});
 
-// macOS Finder "打开方式 → Cindy" 入口:声明 CFBundleDocumentTypes 接受
-// public.folder 后,Finder 把目录路径通过 open-file 事件推过来 (冷启动 / 已运行
-// 都走此路径)。事件也可能被文件触发:.cindy 意识走双击装入,其余文件
-// 静默忽略。
-//
-// 必须在 app.whenReady() 之前 attach,与 open-url 同理 (冷启动早于 ready 触发)。
-//
-// Windows / Linux 不触发此事件,无需平台分支。fs.statSync 是同步调用,主进程
-// 阻塞 < 10ms,只在用户主动点 Finder 时触发,非热路径,可接受。
-app.on('open-file', (event, filePath) => {
-  event.preventDefault();
-  // mac 双击 .cindy(CFBundleDocumentTypes 关联):装入 + 停靠,文件存在性
-  // 校验在处理器内部完成。
-  if (isPluginPackagePath(filePath)) {
-    void handleIncomingCindyFile(filePath, 'open-file');
-    return;
-  }
-  try {
-    if (!fs.statSync(filePath).isDirectory()) return;
-  } catch {
-    return; // 路径不存在 / 权限不足 → 静默忽略
-  }
-  handleIncomingOpenFolder(filePath, 'open-file');
-});
+function registerStartupOpenEvents(): void {
+  app.on('open-url', (event, url) => {
+    event.preventDefault();
+    handleIncomingDeepLink(url, 'open-url');
+  });
+
+  // macOS Finder "打开方式 → OLUME" 入口:声明 CFBundleDocumentTypes 接受
+  // public.folder 后,Finder 把目录路径通过 open-file 事件推过来 (冷启动 / 已运行
+  // 都走此路径)。事件也可能被文件触发:插件包走双击装入,其余文件
+  // 静默忽略。
+  //
+  // 必须在 app.whenReady() 之前 attach,与 open-url 同理 (冷启动早于 ready 触发)。
+  //
+  // Windows / Linux 不触发此事件,无需平台分支。fs.statSync 是同步调用,主进程
+  // 阻塞 < 10ms,只在用户主动点 Finder 时触发,非热路径,可接受。
+  app.on('open-file', (event, filePath) => {
+    event.preventDefault();
+    // mac 双击插件包(CFBundleDocumentTypes 关联):装入 + 停靠,文件存在性
+    // 校验在处理器内部完成。
+    if (isPluginPackagePath(filePath)) {
+      void handleIncomingCindyFile(filePath, 'open-file');
+      return;
+    }
+    try {
+      if (!fs.statSync(filePath).isDirectory()) return;
+    } catch {
+      return; // 路径不存在 / 权限不足 → 静默忽略
+    }
+    handleIncomingOpenFolder(filePath, 'open-file');
+  });
+}
 
 // ── Single instance lock ─────────────────────────────────────────────────
 // 正常 dev 与 packaged 一律启用。这是把 OS 因深链(cindy://focus 授权返回 /
@@ -3757,46 +3753,50 @@ app.on('open-file', (event, filePath) => {
 // pending / 超前 / drift 都拒绝启动。passive 自己不迁移/repair schema,并用多
 // reader lease 阻止之后的 primary 抢跑 migration。
 // 隔离数据实例走 `--isolated[=<名字>]`(独立 userData → 独立锁域,见 docs/dev-rules/desktop-development.md)。
-if (
+const shouldRequestLockForInstance =
   getCindyVersionLockScope() !== null ||
   shouldRequestSingleInstanceLock({
     isPackaged: app.isPackaged,
     schedulerPassive: process.env.XDT_SCHEDULER_PASSIVE === '1',
-  })
-) {
-  const realUserDataDir = app.getPath('userData');
-  const lockScopeDir =
-    getCindyVersionLockScope() === 'profile'
-      ? realUserDataDir
-      : getCindyVersionLockScope() === 'dev'
-        ? path.join(realUserDataDir, 'dev-single-instance-lock')
-        : resolveSingleInstanceLockUserDataDir({
-            isPackaged: app.isPackaged,
-            userDataDir: realUserDataDir,
-          });
-  let gotTheLock: boolean;
-  if (lockScopeDir === realUserDataDir) {
-    gotTheLock = app.requestSingleInstanceLock();
-  } else {
-    // Electron 没有自定义锁作用域的 API:锁文件 / socket 按调用时刻的 userData
-    // 路径生成。这里在同步窗口内临时切换 userData 再还原——主进程单线程,中间
-    // 不会有其它 JS 观察到临时值;锁建立后内部通道与 userData 后续取值无关。
-    fs.mkdirSync(lockScopeDir, { recursive: true });
-    app.setPath('userData', lockScopeDir);
-    try {
-      gotTheLock = app.requestSingleInstanceLock();
-    } finally {
-      app.setPath('userData', realUserDataDir);
+  });
+const realUserDataDirForLock = app.getPath('userData');
+const lockScopeDirForLock =
+  getCindyVersionLockScope() === 'profile'
+    ? realUserDataDirForLock
+    : getCindyVersionLockScope() === 'dev'
+      ? path.join(realUserDataDirForLock, 'dev-single-instance-lock')
+      : resolveSingleInstanceLockUserDataDir({
+          isPackaged: app.isPackaged,
+          userDataDir: realUserDataDirForLock,
+        });
+
+const startupGate = runSingleInstanceStartupGate({
+  shouldRequestLock: shouldRequestLockForInstance,
+  isPackaged: app.isPackaged,
+  squirrelStartup: started,
+  acquireLock: () => {
+    if (lockScopeDirForLock === realUserDataDirForLock) {
+      return app.requestSingleInstanceLock();
     }
-  }
-  if (!gotTheLock) {
+    fs.mkdirSync(lockScopeDirForLock, { recursive: true });
+    app.setPath('userData', lockScopeDirForLock);
+    try {
+      return app.requestSingleInstanceLock();
+    } finally {
+      app.setPath('userData', realUserDataDirForLock);
+    }
+  },
+  onLockRejected: () => {
+    // OS 已把启动参数交给现有实例，本进程不再处理邀请或导入链接。
+    redactConsumedDeepLinkInArgv(process.argv);
     markDesktopDevStartupFailed(
       'SINGLE_INSTANCE_OWNED',
       `Another ${BRAND_NAME} instance already owns this single-instance lock scope.`,
-      { userDataDir: realUserDataDir, lockScopeDir },
+      { userDataDir: realUserDataDirForLock, lockScopeDir: lockScopeDirForLock },
     );
     app.quit();
-  } else {
+  },
+  onLockAcquired: () => {
     finishCindyVersionStartup();
     app.on('second-instance', (_event, argv) => {
       // Windows: 用户点 cindy://(或历史 xdt-maker://)链接 / 右键 "通过 Cindy 打开" 时,
@@ -3835,62 +3835,43 @@ if (
         createWindow();
       }
     });
-  }
-}
-
-if (
-  app.hasSingleInstanceLock() ||
-  (getCindyVersionLockScope() === null &&
-    !shouldRequestSingleInstanceLock({
-      isPackaged: app.isPackaged,
-      schedulerPassive: process.env.XDT_SCHEDULER_PASSIVE === '1',
-    }))
-)
-  deliverCindyVersionOpenEvents();
-
-// 冷启动 argv 扫描 — Windows 上首次点链接 / 右键 "通过 Cindy 打开" 启动 app
-// 时, URL 或 --open-folder 在 process.argv 末尾。macOS deep link 走 open-url
-// (已在上面 attach), 这里扫到也不会重复 dispatch; --open-folder 是 Windows-only
-// 入口 (mac 走 LSItemContentTypes / open-file 事件), 也不会在 mac argv 出现。
-//
-// 同 second-instance:两类入口互斥, 优先 deep link URL。
-if (process.platform !== 'darwin') {
-  const coldStartUrl = findDeepLinkInArgv(process.argv);
-  if (coldStartUrl) {
-    redactConsumedDeepLinkInArgv(process.argv, coldStartUrl);
-    handleIncomingDeepLink(coldStartUrl, 'cold-start-argv');
-  } else {
-    const coldStartOpenFolder = findOpenFolderInArgv(process.argv);
-    if (coldStartOpenFolder) {
-      handleIncomingOpenFolder(coldStartOpenFolder, 'cold-start-argv');
+  },
+  // 只有主实例能分析上次退出记录。此时 userData 已还原，且尚未进入 ready。
+  initStartupDiagnostics,
+  shouldDeliverVersionOpenEvents: () => app.hasSingleInstanceLock() || !shouldRequestLockForInstance,
+  deliverVersionOpenEvents: () => {
+    registerStartupOpenEvents();
+    deliverCindyVersionOpenEvents();
+  },
+  runColdStartLaunchAction: () => {
+    if (process.platform === 'darwin') return;
+    const coldStartUrl = findDeepLinkInArgv(process.argv);
+    if (coldStartUrl) {
+      redactConsumedDeepLinkInArgv(process.argv, coldStartUrl);
+      handleIncomingDeepLink(coldStartUrl, 'cold-start-argv');
     } else {
-      // 双击已关联的 .cindy 冷启动(Windows):装入发生在窗口创建前,首帧
-      // listSync 即含新意识,面板第一帧就位(规则 7)。
-      const coldStartShareFile = findOpenShareFileInArgv(process.argv);
-      if (coldStartShareFile) {
-        handleIncomingShareFile(coldStartShareFile, 'cold-start-argv');
+      const coldStartOpenFolder = findOpenFolderInArgv(process.argv);
+      if (coldStartOpenFolder) {
+        handleIncomingOpenFolder(coldStartOpenFolder, 'cold-start-argv');
       } else {
-        const coldStartCindy = findCindyFileInArgv(process.argv);
-        if (coldStartCindy) void handleIncomingCindyFile(coldStartCindy, 'cold-start-argv');
+        // Windows 文件关联冷启动时，在首次建窗前处理共享文件或插件包。
+        const coldStartShareFile = findOpenShareFileInArgv(process.argv);
+        if (coldStartShareFile) {
+          handleIncomingShareFile(coldStartShareFile, 'cold-start-argv');
+        } else {
+          const coldStartCindy = findCindyFileInArgv(process.argv);
+          if (coldStartCindy) void handleIncomingCindyFile(coldStartCindy, 'cold-start-argv');
+        }
       }
     }
-  }
-}
-
-// 启动时尝试自注册 Windows 右键菜单(显示文案走 BRAND_NAME)。fire-and-forget,
-// 完全不阻塞启动流程;失败仅 warn log。详见 folderContextMenu.ts 模块头注释。
-//
-// 位置在 single-instance 锁之后,但 app.quit() 不中止顶层同步代码,第二实例
-// (gotTheLock=false)仍会执行到这里——三个自愈都是幂等 + 全吞错,重复执行无害,
-// 不为此加门控。
-if (app.isPackaged) {
-  void registerFolderContextMenu();
-  // Windows .cindy 文件关联自注册(双击装入意识)。同款 best-effort 口径。
-  registerCindyFileAssociation();
-  // 品牌改名快捷方式自愈(XDMaker.lnk → Cindy.lnk;差量更新不重跑安装器,
-  // 存量用户靠这里换名)。同款 best-effort 口径,详见模块头注释。
-  void healWindowsShortcuts();
-}
+  },
+  registerPackagedOsIntegrations: () => {
+    if (!isCindyPersonalRuntime()) registerDeepLinkProtocol();
+    void registerFolderContextMenu();
+    registerCindyFileAssociation();
+    void healWindowsShortcuts();
+  },
+});
 
 const createWindow = () => {
   let resourceUsagePrewarmTimer: ReturnType<typeof setTimeout> | null = null;
@@ -9127,8 +9108,7 @@ function cleanupLegacyDevShortcut(): Promise<void> {
   });
 }
 
-app.on('ready', async () => {
-
+async function initializeReadyDesktop(): Promise<void> {
   // Smoke-test flag short-circuit: skip all normal init paths.
   const smoke = parseSmokeArgs();
   if (smoke.enabled) {
@@ -9997,7 +9977,7 @@ app.on('ready', async () => {
       console.log(`[mem] ${parts.join(' | ')}`);
     }, 30_000);
   }
-});
+}
 
 // ---------------------------------------------------------------------------
 // 退出 / 崩溃统一编排 —— 所有清理逻辑通过 onQuit() 注册到 lifecycle 模块的
@@ -10411,7 +10391,9 @@ onQuit('local-db-close', () => localDbCloseDb(), 'post-async');
 // A display restore may join an in-flight native mode write (5s), restore the
 // original mode (5s), then await Electron geometry (5s). Keep a margin before
 // the existing 20s hard-exit watchdog; completed disposers never wait this long.
-installQuitHandler(16000);
+if (startupGate.canRunPrimaryLifecycle) {
+  installQuitHandler(16000);
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
@@ -10420,6 +10402,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('activate', () => {
+  if (!startupGate.canRunPrimaryLifecycle) return;
   // macOS Dock clicks should restore/create the primary app window, not reason
   // about every BrowserWindow in the process. Global voice input keeps a hidden
   // cached overlay window alive after first use; using getAllWindows().length
@@ -10627,23 +10610,8 @@ function gitSafetyWire() {
   };
 }
 
-/**
- * bootstrapElectron - exported entry point for dynamic import from index.ts.
- * The Electron startup code above runs as module top-level side effects when
- * this module is dynamically imported. This function exists only to satisfy
- * the import contract; actual boot sequence is initiated by app.on("ready").
- */
-export async function bootstrapElectron(): Promise<void> {
-  // Side effects already in motion from module-level code above.
-  // Return a promise that resolves when app is ready.
-  return new Promise<void>((resolve) => {
-    if (app.isReady()) {
-      resolve();
-    } else {
-      app.once('ready', () => resolve());
-    }
-  });
-}
+// 动态载入时 ready 可能已经触发。重复调用共享同一次初始化。
+export const bootstrapElectron = createDesktopReadyInitializer(app, startupGate.shouldRunAppReady, initializeReadyDesktop);
 
 // ---------------------------------------------------------------------------
 // CJS 缓存自愈(必须是本文件最后一条顶层语句)。

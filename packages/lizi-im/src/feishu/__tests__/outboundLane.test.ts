@@ -200,6 +200,24 @@ describe('feishu outbound lane routing', () => {
     next.close();
   });
 
+  it('keeps every continuation on this topic without consuming the next turn', async () => {
+    const lane = 'g/oc_chat/omt_topic';
+    outbound.pushReplyAnchor(lane, 'om_first');
+    outbound.pushReplyAnchor(lane, 'om_second');
+    const handle = await start(lane);
+    await handle.finalize('长'.repeat(29_000) + '末尾');
+    expect(larkMocks.patch).toHaveBeenCalledTimes(1);
+    expect(larkMocks.reply.mock.calls.length).toBeGreaterThan(2);
+    for (const [payload] of larkMocks.reply.mock.calls) {
+      expect(payload.path).toEqual({ message_id: 'om_first' });
+    }
+    expect(larkMocks.reply.mock.calls.at(-1)?.[0].data).toMatchObject({ content: expect.stringContaining('末尾') });
+    expect(larkMocks.create).not.toHaveBeenCalled();
+    const next = await start(lane);
+    expect(larkMocks.reply.mock.calls.at(-1)?.[0].path).toEqual({ message_id: 'om_second' });
+    next.close();
+  });
+
   it.each([false, true])('failed final edit falls back in the same lane without taking the next turn (thread=%s)', async (thread) => {
     const lane = thread ? 'g/oc_chat/omt_topic' : 'g/oc_chat';
     outbound.pushReplyAnchor(lane, 'om_first');

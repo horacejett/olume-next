@@ -75,6 +75,7 @@ import {
   wireInboundDispatch,
 } from '../dispatch';
 import { __testing as invokeRegistry } from '../invoke-registry';
+import { getDeviceLinkInvokeContext } from '../invoke-context';
 import { setRemoteBotSessionLookup } from '../remoteBotSessionBoundary';
 import * as subscriptions from '../subscriptions';
 import { remoteDesktop } from '../../remote-desktop';
@@ -500,6 +501,47 @@ describe('[2b] outbox 重试只在状态转换时记日志', () => {
   afterEach(() => {
     setRemoteBotSessionLookup(null);
     invokeRegistry.reset();
+  });
+
+  it('rechecks private-topic ownership after backpressure without executing the handler again', async () => {
+    const channel = 'local-db:bots:dm-thread:ensure';
+    const host = wireBackpressuredHost();
+    let visible = true;
+    setRemoteBotSessionLookup(async () => 'visible', null, async () => visible);
+    const open = vi.fn(() => {
+      expect(getDeviceLinkInvokeContext()?.assertTopicAccess).toBeTypeOf('function');
+      return { ok: true, sessionId: 'private-topic', created: true };
+    });
+    invokeRegistry.register(channel, open);
+    host.frame({ ...statInvoke, payload: { channel, args: [{ botId: 'bot', rootSessionId: 'main', rootClientId: 'msg' }] } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(host.sendInvokeResult).toHaveBeenCalledWith('ctrl-phone', 'stat-1', expect.objectContaining({ ok: true }));
+    visible = false;
+    host.drain();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(host.sendInvokeResult).toHaveBeenLastCalledWith('ctrl-phone', 'stat-1', expect.objectContaining({ ok: false }));
+    expect(JSON.stringify(host.sendInvokeResult.mock.calls.at(-1))).not.toContain('private-topic');
+  });
+
+  it('rejects private-topic writes after the controller loses permission', async () => {
+    const channel = 'local-db:bots:dm-thread:ensure';
+    const host = wireBackpressuredHost();
+    host.drain();
+    setRemoteBotSessionLookup(async () => 'visible');
+    let committed = false;
+    invokeRegistry.register(channel, () => {
+      deviceLinkSettings.value.remoteControlEnabled = false;
+      getDeviceLinkInvokeContext()!.assertTopicAccess!();
+      committed = true;
+      return {};
+    });
+    host.frame({ ...statInvoke, payload: { channel, args: [{ botId: 'bot', rootSessionId: 'main', rootClientId: 'msg' }] } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(deviceLinkSettings.value.remoteControlEnabled).toBe(false);
+    expect(committed).toBe(false);
+    expect(host.sendInvokeResult).toHaveBeenCalledWith('ctrl-phone', 'stat-1', expect.objectContaining({ ok: false }));
   });
 
   it.each([

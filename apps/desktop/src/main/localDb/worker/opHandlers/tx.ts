@@ -873,6 +873,9 @@ function botsCreateThreadLane(db: Database.Database, args: BotsCreateThreadLaneA
       WHERE m.session_id = ? AND m.client_id = ? AND m.role IN ('user', 'assistant') AND m.rewind_at IS NULL
         AND l.bot_id = ? AND l.role = 'canonical' AND l.archived_at IS NULL
         AND s.source = 'bot' AND s.status = 'active'
+        ${p.remote === true ? `AND (s.cleared_at IS NULL OR m.created_at > s.cleared_at)
+          AND EXISTS (SELECT 1 FROM bot_profiles b WHERE b.id = l.bot_id
+            AND (b.hidden_at IS NULL OR b.hidden_at = 0) AND b.canonical_session_id = l.session_id)` : ''}
       LIMIT 1`).get(rootSessionId, rootClientId, botId);
     if (!root) throw Object.assign(new Error('原消息已不在私聊里'), { code: 'ROOT_UNAVAILABLE' });
     const existing = db.prepare(`SELECT l.session_id AS sessionId FROM bot_session_links l

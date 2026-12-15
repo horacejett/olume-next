@@ -45,6 +45,8 @@ export interface DeviceLinkInvokeContext {
   controllerName?: string;
   /** Captured before asynchronous dispatch checks; cannot mutate a replacement subscription. */
   historyView?: ReturnType<typeof subscriptions.prepareHistoryView>;
+  /** 仅由本机分发器提供，话题异步准备后、落库前再次校验设备和账号。 */
+  assertTopicAccess?: () => void;
 }
 
 const storage = new AsyncLocalStorage<DeviceLinkInvokeContext>();

@@ -87,7 +87,7 @@ import { installInvokeCapture } from './device-link/invoke-registry.js';
 
 const stripped = stripSensitiveAnthropicEnv();
 if (stripped.length > 0) {
-  stderr.write(`[cindy] stripped user-level Anthropic env: ${stripped.join(', ')}\n`);
+  stderr.write(`[${BRAND_NAME}] stripped user-level Anthropic env: ${stripped.join(', ')}\n`);
 }
 
 installInvokeCapture();
@@ -132,7 +132,7 @@ if (devFlags.isolatedOnProductionProfile) {
   // 报实际目标目录：可能是当前区域，也可能是另一地区的正式 profile。
   const targetDir = devFlags.userDataDirOverride ?? app.getPath('userData');
   stderr.write(
-    `[cindy] FATAL: --isolated cannot use the official ${BRAND_NAME} profile (${targetDir}). ` +
+    `[${BRAND_NAME}] FATAL: --isolated cannot use the official ${BRAND_NAME} profile (${targetDir}). ` +
       'Use the default sandbox, --isolated=<name>, or a directory that is not an official userData.\n',
   );
   exit(1);
@@ -147,7 +147,7 @@ if (!app.isPackaged && devFlags.profileKind === 'production-shared') {
 if (devFlags.schedulerPassive) {
   // 统一收敛到 env:scheduler-host 只认 XDT_SCHEDULER_PASSIVE,不重复解析 argv。
   process.env.XDT_SCHEDULER_PASSIVE = '1';
-  stderr.write('[cindy] dev scheduler passive mode (--passive)\n');
+  stderr.write(`[${BRAND_NAME}] dev scheduler passive mode (--passive)\n`);
 }
 if (shouldEnforcePassiveMigrationCompatibility({
   isPackaged: app.isPackaged,
@@ -164,13 +164,13 @@ if (shouldEnforcePassiveMigrationCompatibility({
 if (devFlags.endpointsCdn) {
   // 统一收敛到 env:clientEndpointsService 只认 XDT_ENDPOINTS_CDN,不重复解析 argv。
   process.env.XDT_ENDPOINTS_CDN = '1';
-  stderr.write('[cindy] dev endpoints via CDN (--endpoints-cdn)\n');
+  stderr.write(`[${BRAND_NAME}] dev endpoints via CDN (--endpoints-cdn)\n`);
 }
 if (devFlags.userDataDirOverride) {
   // 同步回 env,让读 env 的下游(日志、诊断)与实际生效目录一致。
   process.env.XDT_USER_DATA_DIR = devFlags.userDataDirOverride;
   app.setPath('userData', devFlags.userDataDirOverride);
-  stderr.write(`[cindy] dev userData override → ${devFlags.userDataDirOverride}\n`);
+  stderr.write(`[${BRAND_NAME}] dev userData override → ${devFlags.userDataDirOverride}\n`);
   // 隔离 dev 独立钥匙串条目(#871 候选 B 收窄):userData 已在上一行显式 pin,
   // 改名只影响 safeStorage 服务名(`<app.name> Safe Storage`)与 dev-only 派生
   // 路径(crashDumps 等),不改数据目录。身份由 profile 标记文件粘住并原子认领;
@@ -193,7 +193,7 @@ if (devFlags.userDataDirOverride) {
   });
   if (keychainDecision.kind === 'abort') {
     stderr.write(
-      `[cindy] FATAL: 沙箱钥匙串身份不确定(${keychainDecision.reason});` +
+      `[${BRAND_NAME}] FATAL: 沙箱钥匙串身份不确定(${keychainDecision.reason});` +
         `为避免用错误主密钥覆盖沙箱既有密文,拒绝启动。\n` +
         `  标记文件: ${keychainMarkerPath}\n` +
         `  处置: 若确认该沙箱从未用过 CindyDev 身份,删除该标记文件后重启` +
@@ -208,14 +208,14 @@ if (devFlags.userDataDirOverride) {
   }
   if (keychainDecision.kind === 'rename') {
     app.setName(keychainDecision.appName);
-    stderr.write(`[cindy] dev keychain isolation → app.name=${keychainDecision.appName}\n`);
+    stderr.write(`[${BRAND_NAME}] dev keychain isolation → app.name=${keychainDecision.appName}\n`);
   }
 }
 if (devFlags.invalidIsolationName !== null) {
   // 名字不合法(字符集 / 长度)→ 已按默认沙箱处理(回落到不隔离会混进正式版
   // 数据,更危险),这里只大声警告,让用户发现自己起错了名字。
   stderr.write(
-    `[cindy] WARN: invalid --isolated name "${devFlags.invalidIsolationName}"` +
+    `[${BRAND_NAME}] WARN: invalid --isolated name "${devFlags.invalidIsolationName}"` +
       ' (allowed: A-Za-z0-9_-, max 32 chars); falling back to the DEFAULT sandbox\n',
   );
 }
@@ -237,7 +237,7 @@ if (devFlags.needsIsolatedDeviceId) {
     isolatedDeviceId = `isolated-dev${devFlags.isolationName ? `-${devFlags.isolationName}` : ''}`;
   }
   process.env.XDT_DEVICE_ID_OVERRIDE = isolatedDeviceId;
-  stderr.write(`[cindy] dev isolated deviceId → ${isolatedDeviceId}\n`);
+  stderr.write(`[${BRAND_NAME}] dev isolated deviceId → ${isolatedDeviceId}\n`);
 }
 
 // 实例注册表对 dev 与 packaged 一律登记:dev/release 按 flavor 分锁域、共享同一
@@ -298,6 +298,6 @@ async function dispatch(): Promise<void> {
 }
 
 dispatch().catch((err) => {
-  stderr.write(`[cindy] fatal: ${(err as Error).stack ?? err}\n`);
+  stderr.write(`[${BRAND_NAME}] fatal: ${(err as Error).stack ?? err}\n`);
   exit(1);
 });

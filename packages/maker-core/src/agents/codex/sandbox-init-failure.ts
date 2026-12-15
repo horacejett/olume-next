@@ -35,7 +35,7 @@ export function isBwrapSandboxInitFailureOutput(output: string | null | undefine
 
 /**
  * 追加进 tool_result 的宿主标注。英文(模型消费面,与其余宿主注入一致);
- * `[Cindy]` 前缀明示这是宿主归因而非命令输出。
+ * `[OLUME]` 前缀明示这是宿主归因而非命令输出。
  */
 export const CODEX_SANDBOX_INIT_FAILURE_NOTE =
   '[OLUME] The Codex command sandbox (bubblewrap) failed to initialize on this restricted Linux host — ' +

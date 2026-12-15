@@ -3453,11 +3453,15 @@ async function authorizeRemoteBotResult(
   });
 }
 
+function isBotTopicChannel(channel: string | undefined): boolean {
+  return channel === 'local-db:bots:dm-thread:list' || channel === 'local-db:bots:dm-thread:ensure';
+}
+
 /** Revalidate cached/replayed replies without executing a mutation twice. */
 async function sendAuthorizedInvokeResultSafe(
   ...args: Parameters<typeof sendInvokeResultSafe>
 ): Promise<boolean> {
-  if (!hasRemoteBotSessionLookup() && !(args[4] === DL_MEDIA_FETCH_CHANNEL && getBotHistoryFileKind(args[5]?.[0]))) {
+  if (!hasRemoteBotSessionLookup() && !isBotTopicChannel(args[4]) && !(args[4] === DL_MEDIA_FETCH_CHANNEL && getBotHistoryFileKind(args[5]?.[0]))) {
     return sendInvokeResultSafe(...args);
   }
   const [client, src] = args;
@@ -3772,7 +3776,7 @@ function flushRemoteInvokeResultOutbox(onlySrc?: string): void {
       blockedPeers.add(queued.src);
       continue;
     }
-    if (hasRemoteBotSessionLookup() && queued.result.ok) {
+    if ((hasRemoteBotSessionLookup() || isBotTopicChannel(queued.channel)) && queued.result.ok) {
       flushAuthorizedBotOutboxEntry(key, queued, client);
       continue;
     }
@@ -4828,7 +4832,18 @@ async function executeRemoteInvoke(src: string, payload: InvokePayload | undefin
     const invocationOwner = broadcastTap.captureDataOwnerBroadcastScope();
     const historyView = (payload.channel === 'local-db:messages:view' || payload.channel === 'local-db:messages:view-intent')
       && typeof args[0] === 'string' ? subscriptions.prepareHistoryView(src, args[0]) : undefined;
-    if (hasRemoteBotSessionLookup()) await timing.measure('authorizeBefore', () => assertRemoteBotInvocationAllowed(args, payload.channel));
+    const topic = isBotTopicChannel(payload.channel);
+    const topicClient = activeClient;
+    const topicEpoch = topic ? remoteInvokeLinkEpoch.get(src) ?? 0 : 0;
+    const assertTopicAccess = topic ? () => {
+      if (!isSameAccountController(src) || currentRemoteInvokeAdmissionFailure(src) ||
+          activeClient !== topicClient || (remoteInvokeLinkEpoch.get(src) ?? 0) !== topicEpoch ||
+          !broadcastTap.isDataOwnerBroadcastScopeCurrent(invocationOwner)) {
+        throw new Error('[ACCESS_REVOKED] Remote control is no longer allowed');
+      }
+    } : undefined;
+    assertTopicAccess?.();
+    if (topic || hasRemoteBotSessionLookup()) await timing.measure('authorizeBefore', () => assertRemoteBotInvocationAllowed(args, payload.channel));
     const listingCapabilities = payload.channel === 'maker:provider:list'
       ? invokeControllerCapabilities(payload)
       : [];
@@ -4844,6 +4859,7 @@ async function executeRemoteInvoke(src: string, payload: InvokePayload | undefin
         // 来源展示名快照:presence / 目录权威名优先,其次控制帧自报名;只用于归属展示。
         controllerName: resolveControllerName(src, undefined),
         historyView,
+        assertTopicAccess,
       },
       // provider:list 的首参只承载隧道能力协商，不进入本机 IPC handler。
       () =>
@@ -4869,7 +4885,8 @@ async function executeRemoteInvoke(src: string, payload: InvokePayload | undefin
       ),
     ));
     handlerCompleted = true;
-    if (hasRemoteBotSessionLookup()) await timing.measure('authorizeAfter', () => assertRemoteBotInvocationAllowed(args, payload.channel));
+    if (topic || hasRemoteBotSessionLookup()) await timing.measure('authorizeAfter', () => assertRemoteBotInvocationAllowed(args, payload.channel));
+    assertTopicAccess?.();
     if (!broadcastTap.isDataOwnerBroadcastScopeCurrent(invocationOwner)) throw new Error('[NOT_FOUND] Session does not exist');
     if (getDeviceLinkInvokeContext()?.sharedTask?.isCurrent() === false &&
         !getDeviceLinkInvokeContext()?.sharedTaskSetting?.admitted) throw new Error('[PERMISSION_DENIED] SharedTask task access denied');

@@ -1,6 +1,6 @@
-import { inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { getDbClient } from '../client/current.js';
-import { botProfiles, sessions } from '../schema.js';
+import { botProfiles, botSessionLinks, sessions } from '../schema.js';
 import { isBotVisibleRemotely, remoteVisibleSessionSql } from './botRemoteVisibility.js';
 import { captureDataOwnerBroadcastScope, isDataOwnerBroadcastScopeCurrent } from '../../device-link/broadcast-tap.js';
 import type { RemoteBotSessionAccess } from '../../device-link/remoteBotSessionBoundary.js';
@@ -51,4 +51,26 @@ export async function readRemoteBotSessionAccessBatch(
 /** Never infer companion authority from a controller's cached Session or resource link. */
 export async function readRemoteBotSessionAccess(sessionId: string, kind: 'session' | 'bot' = 'session'): Promise<RemoteBotSessionAccess> {
   return (await readRemoteBotSessionAccessBatch([sessionId], kind)).get(sessionId) ?? 'hidden';
+}
+
+/** 远程私聊话题只属于可见 BOT 的当前主会话，重放时也重新核对。 */
+export async function isRemoteBotTopicRoot(botId: string, rootSessionId: string): Promise<boolean> {
+  const owner = captureDataOwnerBroadcastScope();
+  if (!isDataOwnerBroadcastScopeCurrent(owner)) return false;
+  const [root] = await getDbClient().drizzle.select({ id: botSessionLinks.sessionId })
+    .from(botSessionLinks)
+    .innerJoin(botProfiles, eq(botProfiles.id, botSessionLinks.botId))
+    .innerJoin(sessions, eq(sessions.id, botSessionLinks.sessionId))
+    .where(and(
+      eq(botProfiles.id, botId),
+      eq(botProfiles.status, 'active'),
+      or(isNull(botProfiles.hiddenAt), eq(botProfiles.hiddenAt, 0)),
+      eq(botProfiles.canonicalSessionId, rootSessionId),
+      eq(botSessionLinks.sessionId, rootSessionId),
+      eq(botSessionLinks.role, 'canonical'),
+      isNull(botSessionLinks.archivedAt),
+      eq(sessions.source, 'bot'),
+      eq(sessions.status, 'active'),
+    )).limit(1);
+  return !!root && isDataOwnerBroadcastScopeCurrent(owner);
 }

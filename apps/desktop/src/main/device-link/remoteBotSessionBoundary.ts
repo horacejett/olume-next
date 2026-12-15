@@ -18,7 +18,13 @@ export type RemoteBotSessionBatchLookup = (ids: readonly string[], kind: 'sessio
 let lookup: Lookup | null = null;
 let batchLookup: RemoteBotSessionBatchLookup | null = null;
 
-export function setRemoteBotSessionLookup(value: Lookup | null, batch: RemoteBotSessionBatchLookup | null = null): void {
+type TopicRootLookup = (botId: string, rootSessionId: string) => Promise<boolean>;
+let topicRootLookup: TopicRootLookup | null = null;
+
+export function setRemoteBotSessionLookup(
+  value: Lookup | null, batch: RemoteBotSessionBatchLookup | null = null, topicRoot: TopicRootLookup | null = null,
+): void {
+  topicRootLookup = value ? topicRoot : null;
   lookup = value;
   batchLookup = value ? batch : null;
   // Joined requests keep the lookup they were issued against; new ones use the new one.
@@ -97,6 +103,26 @@ function sessionIds(value: unknown): string[] {
 
 /** Resolve channel-specific Bot IDs before checking generic Session references. */
 export async function assertRemoteBotInvocationAllowed(args: unknown[], channel = ''): Promise<void> {
+  if (channel === 'local-db:bots:dm-thread:list' || channel === 'local-db:bots:dm-thread:ensure') {
+    const body = record(args[0]);
+    const botId = body?.botId;
+    const rootSessionId = body?.rootSessionId;
+    const rootClientId = body?.rootClientId;
+    if (args.length !== 1 || typeof botId !== 'string' || !/^\S{1,128}$/.test(botId)
+      || typeof rootSessionId !== 'string' || !/^[^:\s]{1,128}$/.test(rootSessionId)
+      || (channel.endsWith(':ensure') && (typeof rootClientId !== 'string' || !/^\S{1,256}$/.test(rootClientId)))) {
+      throw new Error('[INVALID_PARAMS] Invalid private topic root');
+    }
+    if (!lookup) throw new Error('[HOST_NOT_READY] Topic visibility is not ready');
+    // 在正式入口用一次联表核对归属；两个各自可见的不同 BOT 不能拼成同一个话题。
+    const allowed = topicRootLookup
+      ? await topicRootLookup(botId, rootSessionId)
+      : await lookup(botId, 'bot') === 'visible' && await lookup(rootSessionId, 'session') === 'visible';
+    if (!allowed) {
+      throw new Error('[NOT_FOUND] Topic does not exist');
+    }
+    return;
+  }
   if (channel === DL_HISTORY_QUERY_CHANNEL) {
     if (!lookup) throw new Error('[HOST_NOT_READY] History visibility is not ready');
     const ids = record(record(args[0])?.args)?.session_ids;

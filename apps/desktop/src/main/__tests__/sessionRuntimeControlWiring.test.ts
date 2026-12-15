@@ -1170,7 +1170,7 @@ describe('session runtime control wiring', () => {
 
   it('preserves the exact auto-resume attempt across a fallback route rebuild', () => {
     expect(registerSource).toContain(
-      'const pendingSessionRuntimeFallbackRebuilds = new WeakMap<Session, number>();',
+      'const pendingSessionRuntimeFallbackRebuilds = new WeakMap<WiredSession, number>();',
     );
     expect(registerSource).toContain(
       'pendingSessionRuntimeFallbackRebuilds.set(runtimeSession, attemptToken);',

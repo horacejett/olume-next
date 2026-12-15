@@ -356,6 +356,37 @@ export interface InteractiveCardSpec {
   buttons: InteractiveCardButton[];
 }
 
+export type StreamingPlanItemStatus = 'pending' | 'in_progress' | 'completed';
+
+export interface StreamingPlanItem {
+  content: string;
+  status: StreamingPlanItemStatus;
+}
+
+export interface StreamingPlanSnapshot {
+  title: string;
+  items: readonly StreamingPlanItem[];
+  omittedBefore?: number;
+  omittedAfter?: number;
+  omittedBeforeLabel?: string;
+  omittedAfterLabel?: string;
+}
+
+export interface StreamingProcessRecord {
+  title: string;
+  lines: readonly string[];
+  plan?: StreamingPlanSnapshot;
+}
+
+export interface StreamingReplaceOptions {
+  plan?: StreamingPlanSnapshot | null;
+}
+
+export interface StreamingFinalizeOptions {
+  process?: StreamingProcessRecord;
+  plan?: StreamingPlanSnapshot;
+}
+
 /** Handle returned by `startStreamingText`; allows throttled append + finalise. */
 export interface StreamingTextHandle {
   readonly messageId: string;
@@ -366,11 +397,11 @@ export interface StreamingTextHandle {
    * caller composes the full view from multiple sources (e.g. thinking +
    * text) and append-deltas don't fit naturally.
    */
-  replace(fullText: string): void;
+  replace(fullText: string, options?: StreamingReplaceOptions): void;
   /**
    * Replace the card with `finalText` and stop throttling.
    */
-  finalize(finalText: string): Promise<void>;
+  finalize(finalText: string, options?: StreamingFinalizeOptions): Promise<void>;
   /** Cancel without finalising (still leaves the last rendered text on screen). */
   close(): void;
   /**

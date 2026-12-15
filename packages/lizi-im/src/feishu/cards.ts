@@ -14,8 +14,71 @@
  * `streamingText.ts` 里的 `buildStreamingTextCard`.
  */
 
-import type { InteractiveCardSpec } from '../types.js';
+import type { InteractiveCardSpec, StreamingPlanSnapshot, StreamingProcessRecord } from '../types.js';
 import { collectXdtImageRefs } from '../xdtRefs.js';
+import { messages as transportMessages } from './messages.js';
+
+function escapeFeishuHtmlText(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function sanitizeFeishuPlanLine(text: string): string {
+  return stripSegmentInlineCode(text.replace(/`{3,}/g, "'''")).replace(/`/g, "'");
+}
+
+function escapeFeishuBoldText(text: string): string {
+  return escapeFeishuHtmlText(sanitizeFeishuPlanLine(text)).replace(/\*/g, '∗');
+}
+
+export function formatFeishuPlanMarkdown(plan: StreamingPlanSnapshot): string {
+  const lines: string[] = [];
+  if (plan.omittedBefore && plan.omittedBefore > 0 && plan.omittedBeforeLabel) {
+    lines.push(
+      `<font color='grey'>${escapeFeishuHtmlText(sanitizeFeishuPlanLine(plan.omittedBeforeLabel))}</font>`,
+    );
+  }
+  for (const item of plan.items) {
+    if (item.status === 'completed') {
+      lines.push(
+        `<font color='grey'>✓ ${escapeFeishuHtmlText(sanitizeFeishuPlanLine(item.content))}</font>`,
+      );
+    } else if (item.status === 'in_progress') {
+      lines.push(`◉ **${escapeFeishuBoldText(item.content)}**`);
+    } else {
+      lines.push(`○ ${escapeFeishuHtmlText(sanitizeFeishuPlanLine(item.content))}`);
+    }
+  }
+  if (plan.omittedAfter && plan.omittedAfter > 0 && plan.omittedAfterLabel) {
+    lines.push(
+      `<font color='grey'>${escapeFeishuHtmlText(sanitizeFeishuPlanLine(plan.omittedAfterLabel))}</font>`,
+    );
+  }
+  return lines.join('\n');
+}
+
+function planPanelElement(plan: StreamingPlanSnapshot, expanded: boolean): unknown {
+  return {
+    tag: 'collapsible_panel',
+    expanded,
+    header: {
+      title: { tag: 'plain_text', content: plan.title },
+      background_color: 'grey',
+      vertical_align: 'center',
+      icon: { tag: 'standard_icon', token: 'down-small-ccm_outlined', size: '16px 16px' },
+      icon_position: 'right',
+      icon_expanded_angle: -180,
+    },
+    border: { color: 'grey', corner_radius: '5px' },
+    vertical_spacing: '8px',
+    padding: '8px 12px 8px 12px',
+    elements: [
+      {
+        tag: 'markdown',
+        content: formatFeishuPlanMarkdown(plan),
+      },
+    ],
+  };
+}
 
 /**
  * 去掉 markdown inline code 的反引号，保留 fenced code block（```）不动。
@@ -146,39 +209,42 @@ export function buildInteractiveCardV1(spec: InteractiveCardSpec): unknown {
  * Build a feishu v2 markdown-only card. Used by streamingText for high-frequency
  * patches (v2 is more efficient for pure-text rendering).
  */
-export function buildMarkdownCardV2(text: string): unknown {
+export function buildMarkdownCardV2(
+  text: string,
+  footerNote?: string,
+  plan?: StreamingPlanSnapshot | null,
+): unknown {
+  const elements: unknown[] = [];
+  if (plan && plan.items.length > 0) {
+    elements.push(planPanelElement(plan, true));
+  }
+  if (text.trim().length > 0 || elements.length === 0) {
+    elements.push({
+      tag: 'markdown',
+      content: stripInlineCode(text),
+    });
+  }
+  if (footerNote) {
+    elements.push({
+      tag: 'markdown',
+      content: `<font color='grey'>${escapeFeishuHtmlText(footerNote)}</font>`,
+      text_size: 'notation',
+    });
+  }
   return {
     schema: '2.0',
     config: { update_multi: true },
     body: {
-      elements: [
-        {
-          tag: 'markdown',
-          content: stripInlineCode(text),
-        },
-      ],
+      elements,
     },
   };
 }
 
-/**
- * Build a feishu v2 card with mixed markdown text and inline `img` elements
- * for managed-image references resolved to feishu image_keys. Falls back
- * to italicised "_[图片加载失败:alt]_" placeholder text when imageMap is
- * missing the URL (upload failed).
- *
- * 图片引用识别用 xdtRefs 的共享双协议正则(老 xdt-image + 媒体总仓
- * cindy-media)——此前这里是只认 xdt-image 的本地副本,cindy-media 引用
- * 匹配不上:上传拿到了 image_key 却拼不进卡片,正文残留字面量 markdown。
- *
- * Used by streamingText during finalize after all managed image URLs have
- * been uploaded in parallel.
- */
-export function buildMixedMarkdownCardV2(
+function mixedBodyElements(
   text: string,
   imageMap: Map<string, string>,
   appendImageKeys?: ReadonlyArray<string>,
-): unknown {
+): unknown[] {
   const elements: unknown[] = [];
   let lastIdx = 0;
   for (const ref of collectXdtImageRefs(text)) {
@@ -195,15 +261,13 @@ export function buildMixedMarkdownCardV2(
     } else {
       elements.push({
         tag: 'markdown',
-        content: `_[图片加载失败:${alt || url}]_`,
+        content: transportMessages.card.imageLoadFailed(alt || url),
       });
     }
     lastIdx = ref.end;
   }
   const tail = text.slice(lastIdx);
   if (tail) elements.push({ tag: 'markdown', content: stripInlineCode(tail) });
-  // 追加来自 tool_result 的图片 (没有对应 markdown 链接, 直接挂在末尾):
-  // 调用方已经把它们 upload 拿到 image_key, 这里只负责拼 element。
   if (appendImageKeys && appendImageKeys.length > 0) {
     for (const key of appendImageKeys) {
       elements.push({
@@ -213,8 +277,88 @@ export function buildMixedMarkdownCardV2(
       });
     }
   }
-  if (elements.length === 0) {
-    elements.push({ tag: 'markdown', content: '_(空回复)_' });
+  return elements;
+}
+
+function processPanelElement(process: StreamingProcessRecord): unknown {
+  const elements: unknown[] = [];
+  const hasPlan = Boolean(process.plan && process.plan.items.length > 0);
+  const hasLines = process.lines.length > 0;
+  if (hasPlan && process.plan) {
+    elements.push({
+      tag: 'markdown',
+      content: formatFeishuPlanMarkdown(process.plan),
+      text_size: 'notation',
+    });
+    if (hasLines) {
+      elements.push({ tag: 'hr' });
+    }
+  }
+  if (hasLines || !hasPlan) {
+    elements.push({
+      tag: 'markdown',
+      content: stripInlineCode(process.lines.join('\n')),
+      text_size: 'notation',
+    });
+  }
+  return {
+    tag: 'collapsible_panel',
+    expanded: false,
+    header: {
+      title: { tag: 'plain_text', content: process.title },
+      vertical_align: 'center',
+      icon: { tag: 'standard_icon', token: 'down-small-ccm_outlined', size: '16px 16px' },
+      icon_position: 'right',
+      icon_expanded_angle: -180,
+    },
+    border: { color: 'grey', corner_radius: '5px' },
+    vertical_spacing: '8px',
+    padding: '8px 8px 8px 8px',
+    elements,
+  };
+}
+
+export interface ReplyCardSpec {
+  text: string;
+  imageMap: Map<string, string> | null;
+  appendImageKeys?: ReadonlyArray<string>;
+  process?: StreamingProcessRecord;
+  plan?: StreamingPlanSnapshot;
+  partNote?: string;
+  footerNote?: string;
+}
+
+export function buildReplyCardV2(spec: ReplyCardSpec): unknown {
+  const text = spec.text;
+  const hasImages = spec.imageMap !== null || Boolean(spec.appendImageKeys?.length);
+  const body =
+    !hasImages
+      ? text.trim().length > 0
+        ? [{ tag: 'markdown', content: stripInlineCode(text) }]
+        : []
+      : mixedBodyElements(text, spec.imageMap ?? new Map(), spec.appendImageKeys);
+  const elements: unknown[] = [];
+  const plan = spec.process ? spec.process.plan : spec.plan;
+  const hasPlan = !!plan?.items.length;
+  if (spec.process) elements.push(processPanelElement(spec.process));
+  else if (plan && hasPlan) elements.push(planPanelElement(plan, true));
+  if (body.length === 0 && !hasPlan) {
+    body.push({ tag: 'markdown', content: transportMessages.streaming.emptyReply });
+  }
+  elements.push(...body);
+  if (spec.partNote) {
+    elements.push({
+      tag: 'markdown',
+      content: `<font color='grey'>${spec.partNote}</font>`,
+      text_size: 'notation',
+    });
+  }
+  if (spec.footerNote) {
+    elements.push({
+      tag: 'markdown',
+      content: `<font color='grey'>${escapeFeishuHtmlText(spec.footerNote)}</font>`,
+      text_size: 'notation',
+    });
   }
   return { schema: '2.0', config: { update_multi: true }, body: { elements } };
 }

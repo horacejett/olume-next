@@ -31,6 +31,11 @@ export const messages = {
   // unsupported" / "mixed unsupported" replies; @cindy/im just emits the raw
   // entries via IMMessageEvent.unsupported.)
   /** Throttled streaming card placeholder texts. */
+  card: {
+    imageLoadFailed(target: string): string {
+      return `_[图片加载失败:${target}]_`;
+    },
+  },
   streaming: {
     /**
      * Initial card placeholder shown before the first text-delta arrives.
@@ -55,8 +60,11 @@ export const messages = {
     },
     /** Finalize: card text empty AND no files (rare — agent emitted nothing useful). */
     emptyReply: '_(空回复)_',
-    replyTruncated:
-      '\n\n---\n⚠️ 回复过长，飞书仅展示前半部分；完整内容仍可在 OLUME 桌面端查看。',
+    replyContinues: '\n\n---\n回复较长，完成后将分条发送。',
+    partNote(index: number, total: number): string {
+      return index < total ? `${index}/${total} · 未完，接下一条` : `${index}/${total} · 完`;
+    },
+    continuationFailed: '后续内容发送失败，请在 OLUME 桌面端查看完整回复。',
     deliveryFailed:
       '⚠️ 这条回复过长或包含飞书暂不支持的内容，请在 OLUME 桌面端查看完整回复。',
   },

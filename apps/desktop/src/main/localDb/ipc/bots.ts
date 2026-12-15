@@ -1,5 +1,6 @@
 import { todoAccess } from '../../maker-ipc/botTodoAccess.js';
 import type { TodoPatch } from '@cindy/maker-shared/teammate-todo';
+import { normalizeAutoTitle } from '@cindy/maker-shared/session-title';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /** Cindy Bots 的 main-side 权威数据边界。
  *
@@ -34,10 +35,10 @@ import {
   sessions,
 } from '../schema';
 import { assertTrustedAppRendererEvent } from '../../security/trustedAppRenderer.js';
-import { isDeviceLinkInvoke } from '../../device-link/invoke-context.js';
+import { getDeviceLinkInvokeContext, isDeviceLinkInvoke } from '../../device-link/invoke-context.js';
 import { requireObject, requireString, throwIpcError } from '../../utils/ipcValidate.js';
 import { isBotVisibleRemotely } from './botRemoteVisibility.js';
-import { readRemoteBotSessionAccess, readRemoteBotSessionAccessBatch } from './botRemoteSessionAccess.js';
+import { isRemoteBotTopicRoot, readRemoteBotSessionAccess, readRemoteBotSessionAccessBatch } from './botRemoteSessionAccess.js';
 import { setRemoteBotSessionLookup } from '../../device-link/remoteBotSessionBoundary.js';
 import { resolveBusinessSessionId } from '../../sessionIds.js';
 import { ensureProjectGitInitialized } from '../../git-snapshot/projectGitBootstrap.js';
@@ -351,7 +352,7 @@ export async function ensureBotGroupLaneSession(input: {
   if (existing) return { ok: true, sessionId: existing.sessionId, created: false };
   const [profile] = await db.select().from(botProfiles).where(eq(botProfiles.id, input.botId)).limit(1);
   if (!profile || profile.status !== 'active') {
-    return { ok: false, errorCode: 'MEMBER_UNAVAILABLE', message: '伙伴当前不可用' };
+    return { ok: false, errorCode: 'MEMBER_UNAVAILABLE', message: 'BOT 当前不可用' };
   }
   const [profileVersion] = await db
     .select()
@@ -361,10 +362,10 @@ export async function ensureBotGroupLaneSession(input: {
       eq(botProfileVersions.version, profile.currentVersion),
     ))
     .limit(1);
-  if (!profileVersion) return { ok: false, errorCode: 'MEMBER_UNAVAILABLE', message: '伙伴资料版本不存在' };
+  if (!profileVersion) return { ok: false, errorCode: 'MEMBER_UNAVAILABLE', message: 'BOT 资料版本不存在' };
   const config = parseJson(profileVersion.capabilitiesJson);
   const primaryRoute = (await readEffectiveBotModelChain(config))[0] ?? null;
-  if (!primaryRoute) return { ok: false, errorCode: 'NO_MODEL', message: '伙伴还没有可用模型' };
+  if (!primaryRoute) return { ok: false, errorCode: 'NO_MODEL', message: 'BOT 还没有可用模型' };
   const workspaceKind = input.plan && input.chatAccess?.mode !== 'chat' ? ('project' as const) : ('dialogue' as const);
   const workingDir = input.chatAccess?.mode === 'chat'
     ? await ensureBotChatOnlyWorkspaceDir(owner.userDataDir, input.botId, groupLaneOfRouteKey(routeKey))
@@ -464,7 +465,7 @@ export async function ensureBotChannelLaneSession(input: {
   if (existing) return { ok: true, sessionId: existing, created: false };
   const [profile] = await db.select().from(botProfiles).where(eq(botProfiles.id, input.botId)).limit(1);
   if (!profile || profile.status !== 'active') {
-    return { ok: false, errorCode: 'BOT_UNAVAILABLE', message: '伙伴当前不可用' };
+    return { ok: false, errorCode: 'BOT_UNAVAILABLE', message: 'BOT 当前不可用' };
   }
   const [profileVersion] = await db
     .select()
@@ -474,10 +475,10 @@ export async function ensureBotChannelLaneSession(input: {
       eq(botProfileVersions.version, profile.currentVersion),
     ))
     .limit(1);
-  if (!profileVersion) return { ok: false, errorCode: 'BOT_UNAVAILABLE', message: '伙伴资料版本不存在' };
+  if (!profileVersion) return { ok: false, errorCode: 'BOT_UNAVAILABLE', message: 'BOT 资料版本不存在' };
   const config = parseJson(profileVersion.capabilitiesJson);
   const primaryRoute = (await readEffectiveBotModelChain(config))[0] ?? null;
-  if (!primaryRoute) return { ok: false, errorCode: 'NO_MODEL', message: '伙伴还没有可用模型' };
+  if (!primaryRoute) return { ok: false, errorCode: 'NO_MODEL', message: 'BOT 还没有可用模型' };
   const workspaceKind = 'dialogue' as const;
   const workingDir = await ensureBotWorkspaceDir(owner.userDataDir, input.botId, app.getPath('userData'));
   const now = Date.now();
@@ -534,7 +535,7 @@ export async function ensureBotChannelLaneSession(input: {
   } catch (cause) {
     if ((cause as { code?: unknown } | null)?.code === 'BOT_UNAVAILABLE'
       || (cause instanceof Error && cause.message.includes('伙伴当前不可用'))) {
-      return { ok: false, errorCode: 'BOT_UNAVAILABLE', message: '伙伴当前不可用' };
+      return { ok: false, errorCode: 'BOT_UNAVAILABLE', message: 'BOT 当前不可用' };
     }
     throw cause;
   }
@@ -545,6 +546,20 @@ export async function ensureBotChannelLaneSession(input: {
 export type EnsureBotDmThreadResult =
   | { ok: true; sessionId: string; created: boolean }
   | { ok: false; errorCode: 'BOT_UNAVAILABLE' | 'NO_MODEL' | 'ROOT_UNAVAILABLE'; message: string };
+
+function captureTopicOwner(op: 'ensure' | 'list') {
+  const owner = captureBotOperationOwner();
+  const device = getDeviceLinkInvokeContext();
+  const assertCurrent = () => {
+    owner.assertCurrent();
+    if (device?.sharedTask || (device && device.channel !== `local-db:bots:dm-thread:${op}`)) {
+      throwIpcError('NOT_FOUND', '话题不存在');
+    }
+    device?.assertTopicAccess?.();
+  };
+  assertCurrent();
+  return { ...owner, assertCurrent, remote: !!device };
+}
 
 /**
  * The Bot's hidden lane for one private-chat topic (`role = 'thread'`,
@@ -559,9 +574,28 @@ export async function ensureBotDmThreadSession(input: {
   rootClientId: string;
   title: string;
 }): Promise<EnsureBotDmThreadResult> {
-  const owner = captureBotOperationOwner();
+  const owner = captureTopicOwner('ensure');
   const client = getDbClient();
   const db = client.drizzle;
+  let title = input.title;
+  // 复用已有话题同样要核对当前主会话及消息；不信任控制端提供的标题。
+  if (owner.remote) {
+    if (!await isRemoteBotTopicRoot(input.botId, input.rootSessionId)) throwIpcError('NOT_FOUND', '话题不存在');
+    owner.assertCurrent();
+    const [root] = await db.select({ role: messages.role, content: messages.content })
+      .from(messages)
+      .innerJoin(sessions, eq(messages.sessionId, sessions.id))
+      .where(and(
+        eq(messages.sessionId, input.rootSessionId),
+        eq(messages.clientId, input.rootClientId),
+        inArray(messages.role, ['user', 'assistant']),
+        isNull(messages.rewindAt),
+        or(isNull(sessions.clearedAt), gt(messages.createdAt, sessions.clearedAt)),
+      )).limit(1);
+    owner.assertCurrent();
+    if (!root) return { ok: false, errorCode: 'ROOT_UNAVAILABLE', message: '原消息已不在私聊里' };
+    title = normalizeAutoTitle(extractMessagePreview(root.content, root.role) ?? '') || '话题';
+  }
   const routeKey = botDmThreadRouteKey(input.rootSessionId, input.rootClientId);
   const [existing] = await db
     .select({ sessionId: botSessionLinks.sessionId })
@@ -576,10 +610,11 @@ export async function ensureBotDmThreadSession(input: {
       eq(sessions.status, 'active'),
     ))
     .limit(1);
+  owner.assertCurrent();
   if (existing) return { ok: true, sessionId: existing.sessionId, created: false };
   const [profile] = await db.select().from(botProfiles).where(eq(botProfiles.id, input.botId)).limit(1);
   if (!profile || profile.status !== 'active') {
-    return { ok: false, errorCode: 'BOT_UNAVAILABLE', message: '伙伴当前不可用' };
+    return { ok: false, errorCode: 'BOT_UNAVAILABLE', message: 'BOT 当前不可用' };
   }
   const [profileVersion] = await db
     .select()
@@ -589,10 +624,10 @@ export async function ensureBotDmThreadSession(input: {
       eq(botProfileVersions.version, profile.currentVersion),
     ))
     .limit(1);
-  if (!profileVersion) return { ok: false, errorCode: 'BOT_UNAVAILABLE', message: '伙伴资料版本不存在' };
+  if (!profileVersion) return { ok: false, errorCode: 'BOT_UNAVAILABLE', message: 'BOT 资料版本不存在' };
   const config = parseJson(profileVersion.capabilitiesJson);
   const primaryRoute = (await readEffectiveBotModelChain(config))[0] ?? null;
-  if (!primaryRoute) return { ok: false, errorCode: 'NO_MODEL', message: '伙伴还没有可用模型' };
+  if (!primaryRoute) return { ok: false, errorCode: 'NO_MODEL', message: 'BOT 还没有可用模型' };
   // The canonical Chat's permission profile, not the default of a new Bot session.
   const [canonical] = await db
     .select({ permissionMode: sessions.permissionMode })
@@ -600,7 +635,9 @@ export async function ensureBotDmThreadSession(input: {
     .where(eq(sessions.id, input.rootSessionId))
     .limit(1);
   const workspaceKind = 'dialogue' as const;
+  owner.assertCurrent();
   const workingDir = await ensureBotWorkspaceDir(owner.userDataDir, input.botId, app.getPath('userData'));
+  owner.assertCurrent();
   const now = Date.now();
   const sessionId = resolveBusinessSessionId(undefined);
   const row = {
@@ -615,7 +652,7 @@ export async function ensureBotDmThreadSession(input: {
       },
       now,
     ),
-    title: input.title,
+    title,
   };
   const gitSafety = readGitSafetySettings();
   await ensureProjectGitInitialized({
@@ -633,6 +670,7 @@ export async function ensureBotDmThreadSession(input: {
     result = await client.tx<BotGroupsCreateLaneResult>('bots.createThreadLane', {
       botId: input.botId,
       routeKey,
+      remote: owner.remote,
       rootSessionId: input.rootSessionId,
       rootClientId: input.rootClientId,
       session: {
@@ -661,7 +699,7 @@ export async function ensureBotDmThreadSession(input: {
       return { ok: false, errorCode: 'ROOT_UNAVAILABLE', message: '原消息已不在私聊里' };
     }
     if (code === 'BOT_UNAVAILABLE' || message.includes('伙伴当前不可用')) {
-      return { ok: false, errorCode: 'BOT_UNAVAILABLE', message: '伙伴当前不可用' };
+      return { ok: false, errorCode: 'BOT_UNAVAILABLE', message: 'BOT 当前不可用' };
     }
     throw cause;
   }
@@ -680,8 +718,10 @@ const DM_THREAD_STATS_SCAN = 500;
  * message yet (opened and left empty) are omitted.
  */
 export async function listBotDmThreads(botId: string, rootSessionId: string): Promise<BotDmThreadSummary[]> {
-  const owner = captureBotOperationOwner();
+  const owner = captureTopicOwner('list');
   const db = getDbClient().drizzle;
+  if (owner.remote && !await isRemoteBotTopicRoot(botId, rootSessionId)) throwIpcError('NOT_FOUND', '话题不存在');
+  owner.assertCurrent();
   const links = await db
     .select({
       sessionId: botSessionLinks.sessionId,
@@ -1111,10 +1151,10 @@ async function readProfile(
   const owner = captureBotOperationOwner();
   const db = client.drizzle;
   let [profile] = await db.select().from(botProfiles).where(eq(botProfiles.id, botId)).limit(1);
-  if (!profile) throwIpcError('NOT_FOUND', 'Bot 不存在');
+  if (!profile) throwIpcError('NOT_FOUND', 'BOT 不存在');
   if (await migrateLegacyTeammateAvatar(client, profile, owner.assertCurrent)) {
     [profile] = await db.select().from(botProfiles).where(eq(botProfiles.id, botId)).limit(1);
-    if (!profile) throwIpcError('NOT_FOUND', 'Bot 不存在');
+    if (!profile) throwIpcError('NOT_FOUND', 'BOT 不存在');
   }
   const canonicalResolution = await reconcileCanonicalLink(botId, client);
   const canonicalSessionId = canonicalResolution.canonicalSessionId;
@@ -1323,7 +1363,7 @@ async function readRemoteBotProfile(client: ReturnType<typeof getDbClient>, botI
   const owner = captureBotOperationOwner();
   const db = client.drizzle;
   const [stored] = await db.select().from(botProfiles).where(eq(botProfiles.id, botId)).limit(1);
-  if (!stored) throwIpcError('NOT_FOUND', 'Bot 不存在');
+  if (!stored) throwIpcError('NOT_FOUND', 'BOT 不存在');
   if (!isBotVisibleRemotely(stored)) return null;
   await migrateLegacyTeammateAvatar(client, stored, owner.assertCurrent);
   const [profile] = await db
@@ -1341,21 +1381,21 @@ async function readRemoteBotProfile(client: ReturnType<typeof getDbClient>, botI
     .from(botProfiles)
     .where(eq(botProfiles.id, botId))
     .limit(1);
-  if (!profile) throwIpcError('NOT_FOUND', 'Bot 不存在');
+  if (!profile) throwIpcError('NOT_FOUND', 'BOT 不存在');
   if (!isBotVisibleRemotely(profile)) return null;
   const canonicalResolution = await reconcileCanonicalLink(botId, client);
   owner.assertCurrent();
-  // Personal transcript links let search entries open the exact historical task.
-  // No group/channel lanes, prompts, credentials or runtime configuration.
   const personalSessions = await db.select({
     id: sessions.id,
     role: botSessionLinks.role,
+    routeKey: botSessionLinks.routeKey,
     status: sessions.status,
   }).from(botSessionLinks)
     .innerJoin(sessions, eq(sessions.id, botSessionLinks.sessionId))
     .where(and(
       eq(botSessionLinks.botId, botId),
-      inArray(botSessionLinks.role, ['canonical', 'history']),
+      inArray(botSessionLinks.role, ['canonical', 'history', 'thread']),
+      or(ne(botSessionLinks.role, 'thread'), isNull(botSessionLinks.archivedAt)),
       ne(sessions.status, 'deleted'),
     ));
   owner.assertCurrent();
@@ -1363,7 +1403,10 @@ async function readRemoteBotProfile(client: ReturnType<typeof getDbClient>, botI
   return {
     ...visibleProfile,
     canonicalSessionId: canonicalResolution.canonicalSessionId ?? undefined,
-    sessions: personalSessions,
+    dmThreadsSupported: true,
+    sessions: personalSessions.map(({ routeKey, ...row }) => ({ ...row,
+      ...(row.role === 'thread' ? { threadRoot: parseBotDmThreadRouteKey(routeKey) } : {}),
+    })),
   };
 }
 
@@ -1401,7 +1444,7 @@ async function readBotRemoteResourceSource(
   const owner = captureBotOperationOwner();
   const db = client.drizzle;
   const [profile] = await db.select().from(botProfiles).where(eq(botProfiles.id, botId)).limit(1);
-  if (!profile) throwIpcError('NOT_FOUND', 'Bot 不存在');
+  if (!profile) throwIpcError('NOT_FOUND', 'BOT 不存在');
   const { canonicalSessionId } = await reconcileCanonicalLink(botId, client);
   owner.assertCurrent();
   const [canonical] = canonicalSessionId ? await db
@@ -1498,7 +1541,7 @@ export async function getBotRemoteSettingsSource(botId: string) {
   const client = getDbClient();
   const source = await readBotRemoteResourceSource(client, botId);
   owner.assertCurrent();
-  if (!isBotVisibleRemotely(source)) throwIpcError('NOT_FOUND', 'Bot does not exist');
+  if (!isBotVisibleRemotely(source)) throwIpcError('NOT_FOUND', 'BOT 不存在');
   const [version] = await client.drizzle.select().from(botProfileVersions).where(and(
     eq(botProfileVersions.botId, botId), eq(botProfileVersions.version, source.currentVersion),
   )).limit(1);
@@ -1630,7 +1673,7 @@ export async function setBotProfileAvatar(botId: string, image: { buffer: Buffer
   const client = getDbClient();
   const db = client.drizzle;
     const [current] = await db.select().from(botProfiles).where(eq(botProfiles.id, botId)).limit(1);
-    if (!current) throwIpcError('NOT_FOUND', 'Bot 不存在');
+    if (!current) throwIpcError('NOT_FOUND', 'BOT 不存在');
     if (expectedVersion !== undefined && current.currentVersion !== expectedVersion) throwIpcError('PRECONDITION_FAILED', 'Teammate changed');
     if (current.status === 'archived') {
       throwIpcError('PRECONDITION_FAILED', '已停止的 Bot 不能修改头像');
@@ -1710,9 +1753,9 @@ export async function createBotProfile(raw: unknown) {
   // Accept those as ordinary teammates, without installing or reconstructing a template.
   const retiredTemplate = body.templateId === 'dash' || body.templateId === 'lizi';
   const templateId = retiredTemplate ? undefined : body.templateId;
-  if (draftEntry && templateId !== undefined) throwIpcError('INVALID_PARAMS', '请选择创建伙伴或预设伙伴');
+  if (draftEntry && templateId !== undefined) throwIpcError('INVALID_PARAMS', '请选择创建 BOT 或使用预设 BOT');
   if (templateId !== undefined && !isBotTemplatePresetId(templateId)) {
-    throwIpcError('INVALID_PARAMS', '未知的伙伴模板');
+    throwIpcError('INVALID_PARAMS', '未知的 BOT 模板');
   }
   const creationOwnerBoundary = {
     scopeKey: activeOwnerScopeKey(),
@@ -1723,7 +1766,7 @@ export async function createBotProfile(raw: unknown) {
       isAppSessionBoundaryPending() ||
       activeOwnerScopeKey() !== creationOwnerBoundary.scopeKey
     ) {
-      throwIpcError('PRECONDITION_FAILED', '账号已切换，请在当前账号重新创建伙伴');
+      throwIpcError('PRECONDITION_FAILED', '账号已切换，请在当前账号重新创建 BOT');
     }
   };
   if (isAppSessionBoundaryPending()) {
@@ -1794,7 +1837,7 @@ export async function createBotProfile(raw: unknown) {
       if (existing?.status === 'deleting') throwIpcError('PRECONDITION_FAILED', 'BOT 正在删除，请稍后重试');
       if (existing) return existing;
     }
-    if ((error as { code?: string }).code === 'ALREADY_EXISTS') throwIpcError('ALREADY_EXISTS', '已有同名伙伴，请换一个名字');
+    if ((error as { code?: string }).code === 'ALREADY_EXISTS') throwIpcError('ALREADY_EXISTS', '已有同名 BOT，请换一个名字');
     throw error;
   }
   assertCreationOwnerStillCurrent();
@@ -1825,12 +1868,12 @@ export async function prepareImportedBotInvitation(botId: string, requestId: str
   const client = getDbClient();
   const [profile] = await client.drizzle.select().from(botProfiles).where(eq(botProfiles.id, botId)).limit(1);
   owner.assertCurrent();
-  if (!profile || profile.status === 'deleting' || profile.status === 'archived') throwIpcError('NOT_FOUND', 'Bot 不存在');
+  if (!profile || profile.status === 'deleting' || profile.status === 'archived') throwIpcError('NOT_FOUND', 'BOT 不存在');
   const [version] = await client.drizzle.select().from(botProfileVersions).where(and(
     eq(botProfileVersions.botId, botId), eq(botProfileVersions.version, profile.currentVersion),
   )).limit(1);
   owner.assertCurrent();
-  if (!version) throwIpcError('NOT_FOUND', 'Bot 不存在');
+  if (!version) throwIpcError('NOT_FOUND', 'BOT 不存在');
   const config = parseJson(version.capabilitiesJson);
   // The original invitation is the only welcome receipt, including failures and ready.
   if (config.invitation) return;
@@ -1861,9 +1904,9 @@ export async function updateBotProfile(raw: unknown, expectedVersion?: number,
   }
   const db = client.drizzle;
   const [current] = await db.select().from(botProfiles).where(eq(botProfiles.id, id)).limit(1);
-  if (!current) throwIpcError('NOT_FOUND', 'Bot 不存在');
+  if (!current) throwIpcError('NOT_FOUND', 'BOT 不存在');
   if (expectedVersion !== undefined && current.currentVersion !== expectedVersion) {
-    throwIpcError('PRECONDITION_FAILED', '伙伴配置已更新，请重新读取后重试');
+    throwIpcError('PRECONDITION_FAILED', 'BOT 配置已更新，请刷新后重试');
   }
   const now = Date.now();
   const patch: Partial<typeof botProfiles.$inferInsert> = { updatedAt: now };
@@ -1926,7 +1969,7 @@ export async function updateBotProfile(raw: unknown, expectedVersion?: number,
   const preparation = botInvitationProgress(previous.invitation);
   const retryingPortrait = preparation?.stage === 'avatar' && current.canonicalSessionId;
   if (preparation && preparation.stage !== 'ready' && !retryingPortrait && (body.name !== undefined || body.description !== undefined || body.identitySource !== undefined)) {
-    throwIpcError('PRECONDITION_FAILED', '伙伴正在准备见面，请完成准备后再编辑资料');
+    throwIpcError('PRECONDITION_FAILED', 'BOT 正在初始化，请稍后编辑资料');
   }
   const nextConfig = mergeBotProfileCapabilities({
     previous,
@@ -2092,7 +2135,7 @@ export function registerBotIpc(): void {
     owner.assertCurrent();
     return generateBotCreationDraft(raw, profiles.map(p => p.name));
   });
-  setRemoteBotSessionLookup(readRemoteBotSessionAccess, readRemoteBotSessionAccessBatch);
+  setRemoteBotSessionLookup(readRemoteBotSessionAccess, readRemoteBotSessionAccessBatch, isRemoteBotTopicRoot);
   ipcMain.handle('local-db:bots:model-chain-settings-get', async (event) => {
     assertTrustedAppRendererEvent(event);
     const state = await readBotModelChainSettingsState();
@@ -2164,7 +2207,7 @@ export function registerBotIpc(): void {
     const botId = requireString(rawId, 'botId');
     if (!remote) return readProfile(client, botId);
     const profile = await readRemoteBotProfile(client, botId);
-    if (!profile) throwIpcError('NOT_FOUND', 'Bot 不存在');
+    if (!profile) throwIpcError('NOT_FOUND', 'BOT 不存在');
     return profile;
   });
 
@@ -2181,7 +2224,7 @@ export function registerBotIpc(): void {
       .from(botProfiles)
       .where(eq(botProfiles.id, botId))
       .limit(1);
-    if (!initial) throwIpcError('NOT_FOUND', 'Bot 不存在');
+    if (!initial) throwIpcError('NOT_FOUND', 'BOT 不存在');
     if (initial.status === 'archived') {
       throwIpcError('PRECONDITION_FAILED', '已停止的 Bot 不能修改头像');
     }
@@ -2229,7 +2272,7 @@ export function registerBotIpc(): void {
       .from(botProfiles)
       .where(eq(botProfiles.id, botId))
       .limit(1);
-    if (!profile) throwIpcError('NOT_FOUND', 'Bot 不存在');
+    if (!profile) throwIpcError('NOT_FOUND', 'BOT 不存在');
     // Group / IM channel lanes only hold hidden channel turns; the group chat or
     // the IM conversation itself is the user's record.
     const links = await db
@@ -2292,7 +2335,7 @@ export function registerBotIpc(): void {
     const client = getDbClient();
     const db = client.drizzle;
     const [profile] = await db.select().from(botProfiles).where(eq(botProfiles.id, botId)).limit(1);
-    if (!profile) throwIpcError('NOT_FOUND', 'Bot 不存在');
+    if (!profile) throwIpcError('NOT_FOUND', 'BOT 不存在');
     if (profile.status !== 'active' && profile.status !== 'paused') {
       throwIpcError('PRECONDITION_FAILED', `Bot 当前状态为 ${profile.status}`);
     }
@@ -2338,9 +2381,9 @@ export function registerBotIpc(): void {
     const config = parseJson(profileVersion.capabilitiesJson);
     const invitation = botInvitationProgress(config.invitation);
     if (invitation && invitation.stage !== 'ready' && invitation.stage !== 'welcome')
-      throwIpcError('PRECONDITION_FAILED', '伙伴正在准备见面');
+      throwIpcError('PRECONDITION_FAILED', 'BOT 正在初始化');
     const primaryRoute = (await readEffectiveBotModelChain(config))[0] ?? null;
-    if (!primaryRoute) throwIpcError('PRECONDITION_FAILED', '请先连接模型供应商或选择伙伴模型');
+    if (!primaryRoute) throwIpcError('PRECONDITION_FAILED', '请先连接模型供应商或选择 BOT 模型');
     const workspaceKind = 'dialogue' as const;
     const workingDir = await ensureBotWorkspaceDir(
       owner.userDataDir,
@@ -2656,7 +2699,8 @@ export function registerBotIpc(): void {
 
   // 私聊话题：打开话题时建（或复用）它的隐藏 Session；时间线读本私聊的话题入口。
   ipcMain.handle('local-db:bots:dm-thread:ensure', async (event, raw: unknown) => {
-    assertTrustedAppRendererEvent(event);
+    const remote = isDeviceLinkInvoke();
+    if (!remote) assertTrustedAppRendererEvent(event);
     const body = requireObject(raw, 'body');
     const botId = readText(body.botId, 'botId', 128, true);
     const rootSessionId = readText(body.rootSessionId, 'rootSessionId', 128, true);
@@ -2668,7 +2712,8 @@ export function registerBotIpc(): void {
     return ensureBotDmThreadSession({ botId, rootSessionId, rootClientId, title: title || '话题' });
   });
   ipcMain.handle('local-db:bots:dm-thread:list', async (event, raw: unknown) => {
-    assertTrustedAppRendererEvent(event);
+    const remote = isDeviceLinkInvoke();
+    if (!remote) assertTrustedAppRendererEvent(event);
     const body = requireObject(raw, 'body');
     const botId = readText(body.botId, 'botId', 128, true);
     const rootSessionId = readText(body.rootSessionId, 'rootSessionId', 128, true);

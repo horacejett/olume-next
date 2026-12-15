@@ -43,7 +43,7 @@ describe('REMOTE_INVOKE_ALLOWLIST', () => {
     expect(REMOTE_INVOKE_ALLOWLIST.has('local-db:sessions:update')).toBe(false);
   });
   it('allows the reduced teammate directory while keeping native configuration local', () => {
-    for (const channel of ['local-db:bots:list', 'local-db:bots:get']) {
+    for (const channel of ['local-db:bots:list', 'local-db:bots:get', 'local-db:bots:dm-thread:list', 'local-db:bots:dm-thread:ensure']) {
       expect(REMOTE_INVOKE_ALLOWLIST.has(channel)).toBe(true);
     }
     for (const channel of [

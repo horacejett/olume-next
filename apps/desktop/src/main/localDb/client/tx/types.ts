@@ -850,6 +850,7 @@ export interface BotsCreateChannelLaneArgs {
  * user / assistant 消息;`routeKey` 由调用方按 `botDmThreadRouteKey` 生成。
  */
 export interface BotsCreateThreadLaneArgs {
+  remote?: boolean;
   botId: string;
   routeKey: string;
   rootSessionId: string;

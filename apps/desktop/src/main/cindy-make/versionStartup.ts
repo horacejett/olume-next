@@ -1,3 +1,4 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { BRAND_IDENTITY, brandExecutableName } from '@cindy/maker-shared/brand-identity';
 import { app, dialog } from 'electron';
 import path from 'node:path';
@@ -671,7 +672,7 @@ async function recoverOriginalAfterReady(profile: string): Promise<true> {
   // Dev cannot relaunch itself: Forge/Vite exit with this process. The dev runner reports the
   // exit; the reset selection makes the next start open the original.
   process.stderr.write(
-    '[cindy] personal version handoff failed after Electron became ready; ' +
+    `[${BRAND_NAME}] personal version handoff failed after Electron became ready; ` +
       'the selection was reset to the original. Start Dev again.\n',
   );
   app.exit(1);
