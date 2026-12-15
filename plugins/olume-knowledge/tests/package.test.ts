@@ -2,10 +2,10 @@ import { ghostInstallApprovalToken } from '../../../apps/desktop/src/shared/ghos
 import { deepEqual, equal, match, ok } from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, realpath, readFile, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, realpath, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -13,12 +13,19 @@ import { GhostManager } from '../../../apps/desktop/src/main/cindy-brain/GhostMa
 import { runGhostSnapshotWorkerRequest } from '../../../apps/desktop/src/main/cindy-brain/ghostSnapshotWorkerProcess.js';
 import { supportsKnowledgeSourceVault } from '../../../apps/desktop/src/main/cindy-brain/knowledgeSourceVault.js';
 
+const sourceDir = fileURLToPath(new URL('../', import.meta.url));
+const workspace = fileURLToPath(new URL('../../../', import.meta.url));
+const generation = '11111111-1111-1111-1111-111111111234';
+
+function buildPackage(source: string, output: string) {
+  return spawnSync(process.execPath, [join(source, 'build.mjs'), output], { encoding: 'utf8', timeout: 15_000 });
+}
+
 test('Desktop GhostManager inspects and installs the packaged node entry in a temporary directory', async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'olume-knowledge-install-')));
   try {
     const file = join(dir, 'knowledge.olume');
-    const build = fileURLToPath(new URL('../build.mjs', import.meta.url));
-    const packaged = spawnSync(process.execPath, [build, file], { encoding: 'utf8', timeout: 15_000 });
+    const packaged = buildPackage(sourceDir, file);
     equal(packaged.status, 0, packaged.stderr);
     const installedRoot = join(dir, 'plugins');
     const manager = new GhostManager({
@@ -32,7 +39,21 @@ test('Desktop GhostManager inspects and installs the packaged node entry in a te
     const previous = upgradeFrom ? await manager.install(upgradeFrom) : undefined;
     if (previous) {
       ok(!('rejection' in previous), 'rejection' in previous && previous.rejection.reason || undefined);
-      ok(['0.1.0', '0.2.4', '0.2.5', '0.2.6', '0.2.7'].includes(previous.ghost.manifest.version));
+      ok(['0.1.0', '0.2.4', '0.2.5', '0.2.6', '0.2.7', '0.2.8'].includes(previous.ghost.manifest.version));
+      const instance = previous.ghost.instanceKey!;
+      const oldEntry = join(previous.ghost.dir, previous.ghost.manifest.node!.entry);
+      const oldWorker = await readFile(oldEntry);
+      const approval = ghostInstallApprovalToken(previous.ghost.approval);
+      const failure = '模拟插件更新提交失败';
+      const rejected = await manager.update(file, { expectedPackageSha256: inspected.packageSha256,
+        expectedInstalledApproval: approval, beforePackageCommit: () => { throw new Error(failure); } });
+      deepEqual(rejected, { rejection: { code: 'io', reason: failure } });
+      const recovered = manager.findInstalledInstance(instance);
+      ok(recovered);
+      equal(recovered.manifest.version, previous.ghost.manifest.version);
+      equal(recovered.enabled, previous.ghost.enabled);
+      equal(ghostInstallApprovalToken(recovered.approval), approval);
+      deepEqual(await readFile(oldEntry), oldWorker);
     }
     const installed = previous && !('rejection' in previous)
       ? await manager.update(file, { expectedPackageSha256: inspected.packageSha256,
@@ -41,8 +62,8 @@ test('Desktop GhostManager inspects and installs the packaged node entry in a te
     ok(!('rejection' in installed), 'rejection' in installed && installed.rejection.reason || undefined);
     equal(installed.ghost.manifest.name, '知识库');
     equal(installed.ghost.manifest.node?.entry, 'node/worker.cjs');
-    equal(installed.ghost.manifest.version, '0.2.8');
-    ok(installed.ghost.manifest.releaseNotes?.trim());
+    equal(installed.ghost.manifest.version, '0.2.9');
+    match(installed.ghost.manifest.releaseNotes ?? '', /\p{Script=Han}/u);
     equal(installed.ghost.manifest.library, true);
     ok(supportsKnowledgeSourceVault(installed.ghost, installed.ghost.instanceKey!));
     if (previous && !('rejection' in previous)) {
@@ -58,7 +79,6 @@ test('Desktop GhostManager inspects and installs the packaged node entry in a te
     ok(!layout.includes("from 'd3-force'"));
     const licenses = await readFile(join(installed.ghost.dir, 'THIRD-PARTY-NOTICES.txt'), 'utf8');
     match(licenses, /d3-force@3\.0\.0 \(ISC\)/u);
-    const generation = '11111111-1111-1111-1111-111111111234';
     const request = {
       jsonrpc: '2.0', id: 42, method: 'bisheng/probe', params: { generation },
       cindy: { secrets: { bisheng_connection: JSON.stringify({
@@ -69,6 +89,37 @@ test('Desktop GhostManager inspects and installs the packaged node entry in a te
     equal(worker.status, 0, worker.stderr);
     equal(worker.stdout.trim(), JSON.stringify({ jsonrpc: '2.0', id: 42, result: { ok: false, error: 'connectionFailed' } }));
     await exercisePackagedUpload(entry, dir, generation);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// Integration：正常工作区包测不到共享目录软链。实际打包、安装并访问回环服务，
+// 同时验证漏打运行时须在打包阶段用中文失败，不能覆盖已有制品。
+test('共享运行时经符号链接打包后可连接回环服务，漏打时保留原制品并给出中文提示', async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'olume-knowledge-linked-')));
+  try {
+    const source = join(dir, 'plugins', 'olume-knowledge');
+    await mkdir(join(dir, 'plugins'));
+    await cp(sourceDir, source, { recursive: true, filter: path => !['node_modules', 'tests'].includes(basename(path)) });
+    await symlink(join(workspace, 'packages'), join(dir, 'packages'), 'junction');
+    await symlink(join(workspace, 'node_modules'), join(dir, 'node_modules'), 'junction');
+    await symlink(join(sourceDir, 'node_modules'), join(source, 'node_modules'), 'junction');
+    const file = join(dir, 'knowledge.olume');
+    const packaged = buildPackage(source, file);
+    equal(packaged.status, 0, packaged.stderr);
+    const manager = new GhostManager({ getRootDir: () => join(dir, 'installed'),
+      mutateSnapshot: async ({ parentDir, ...request }) => runGhostSnapshotWorkerRequest(request, parentDir) });
+    const installed = await manager.install(file);
+    ok(!('rejection' in installed), 'rejection' in installed && installed.rejection.reason || undefined);
+    await exercisePackagedUpload(join(installed.ghost.dir, installed.ghost.manifest.node!.entry), dir, generation);
+
+    const previous = await readFile(file);
+    await writeFile(join(source, 'node', 'worker.ts'), 'export {};\n');
+    const rejected = buildPackage(source, file);
+    equal(rejected.status, 1, rejected.stderr);
+    match(rejected.stderr, /知识库网络运行时未打入插件包，请检查共享依赖路径。/u);
+    deepEqual(await readFile(file), previous);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

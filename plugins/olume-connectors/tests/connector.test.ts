@@ -20,6 +20,7 @@ async function createHarness() {
   let enabled = true;
   let generation = 1;
   let spawnCount = 0;
+  let kvAvailable = true;
   const requests: string[] = [];
   const keys = new Map<number, string>();
   const states = new Map<number, Record<string, unknown>>();
@@ -32,6 +33,7 @@ async function createHarness() {
     if (options?.method === 'PUT') {
       states.set(generation, JSON.parse(String(options.body))); return new Response(null, { status: 204 });
     }
+    if (!kvAvailable) return new Response(null, { status: 503 });
     return Response.json(states.get(generation) ?? {});
   };
   const secretReads: Array<{ owner: number; key: string }> = [];
@@ -79,6 +81,7 @@ async function createHarness() {
   let handler: (message: unknown) => Promise<void>;
   const output: Array<Record<string, unknown>> = [];
   const rpc: Array<Record<string, unknown>> = [];
+  let connectionList: object[] | null | undefined;
   class LocalChannel { onmessage = null; postMessage() {} }
   runInNewContext(readFileSync(`${root}main.js`, 'utf8').replace("import('./connection-state.js')", 'connectionStateModule'), {
     BroadcastChannel: LocalChannel,
@@ -88,6 +91,9 @@ async function createHarness() {
       send: (message: Record<string, unknown>) => { output.push(message); },
       node: { request: (request: Record<string, unknown>) => {
         rpc.push(request);
+        if (request.method === 'connector-platform/connections' && connectionList !== undefined) {
+          return Promise.resolve(connectionList ? { ok: true, result: connectionList } : { ok: false });
+        }
         return broker.handleRequest(manifest.id, { type: 'node-request', ...request });
       } },
     },
@@ -101,6 +107,11 @@ async function createHarness() {
       const credentialGeneration = crypto.randomUUID();
       if (key) keys.set(generation, JSON.stringify({ generation: credentialGeneration, apiKey: key })); else keys.delete(generation);
       states.set(generation, { connections: { abstract: { generation: credentialGeneration, state: key ? 'ready' : 'disconnected' } } });
+    },
+    setKvAvailable(available: boolean) { kvAvailable = available; },
+    enablePlatform(rows: object[] | null) {
+      connectionList = rows;
+      states.set(generation, { ...states.get(generation), connectorPlatformEnabled: true, connectorSourcesV1: [] });
     },
     credentialGeneration() { return connectionStateModule.readyGeneration(states.get(generation) ?? {}, 'abstract'); },
     async replaceKey(key?: string, duringCommit?: () => Promise<void>) {
@@ -203,6 +214,49 @@ describe('真实插件入口 × 原宿主 × 实际 Node 子进程 × OpenConnec
     await expect.poll(() => harness.requests.length).toBe(1);
     harness.call.abort(); release();
     expect(await pending).toMatchObject({ ok: false });
+  });
+
+  // integration：空的任务列表不能证明没有完整授权。旧用例只覆盖单独配置的简版密钥。
+  it('列表未同步时，完整授权过期、查询失败或选中其他账号都不能自动使用简版密钥', async () => {
+    const harness = await createHarness();
+    harness.setKey('synthetic-legacy');
+    const args = { action: 'abstract.validate_email', input: { email: 'worker@example.test' } };
+    const account = { id: 'later-account', service: 'abstract', configured: true, virtual: false };
+    harness.enablePlatform([{ ...account, status: 'reauth_required' }]);
+    expect(await harness.invoke('run_action', args)).toMatchObject({ ok: false });
+    harness.enablePlatform(null);
+    expect(await harness.invoke('run_action', args)).toMatchObject({ ok: false });
+    harness.enablePlatform([{ ...account, status: 'active' }]);
+    await harness.invoke('run_action', args);
+    expect(harness.rpc.at(-1)?.method).toBe('connector-platform/run');
+    harness.enablePlatform([]);
+    await harness.invoke('run_action', { ...args, session_context: { connector_connection_id: account.id } });
+    expect(harness.rpc.at(-1)).toMatchObject({ method: 'connector-platform/run', params: { connection: account.id } });
+    expect(harness.requests).toEqual([]);
+    expect(harness.secretReads).toEqual([]);
+    expect(await harness.invoke('run_action', args)).toMatchObject({ ok: true });
+    expect(harness.requests).toHaveLength(1);
+    expect(harness.secretReads).toEqual([{ owner: 1, key: 'abstract_api_key' }]);
+  });
+
+  // integration：配置读取暂时失败或任务已取消时，禁止继续用简版授权发起请求。
+  it('读取失败后可以重试，检查完整授权和执行操作均跟随原任务取消', async () => {
+    const harness = await createHarness();
+    harness.setKey('synthetic-legacy');
+    harness.enablePlatform([]);
+    const args = { action: 'abstract.validate_email', input: { email: 'worker@example.test' } };
+    harness.setKvAvailable(false);
+    expect(await harness.invoke('run_action', args)).toMatchObject({ ok: false, message: expect.stringContaining('检查授权') });
+    expect(harness.rpc).toEqual([]);
+    harness.setKvAvailable(true);
+    harness.call.abort();
+    expect(await harness.invoke('run_action', args)).toMatchObject({ ok: false });
+    expect(harness.rpc).toMatchObject([
+      { method: 'connector-platform/connections', callId: 'approved-call', cancelWithCall: true },
+      { method: 'connector/run-abstract', callId: 'approved-call', cancelWithCall: true },
+    ]);
+    expect(harness.requests).toEqual([]);
+    expect(harness.secretReads).toEqual([]);
   });
 
   it('API Key 只由当前宿主按绑定方法注入，原平台 handler 确实使用该密钥执行', async () => {

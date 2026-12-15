@@ -5,6 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it } from 'vitest';
 import { ghostInstallApprovalToken } from '../../../apps/desktop/src/shared/ghost';
+import { installedGhostStoragePart } from '../../../apps/desktop/src/shared/pluginIdentity';
+import { createGhostKvStore } from '../../../apps/desktop/src/main/cindy-brain/ghostKvStore';
 import { GhostManager } from '../../../apps/desktop/src/main/cindy-brain/GhostManager';
 import { GhostNodeRuntimeBroker, type NodeWorkerProcess } from '../../../apps/desktop/src/main/cindy-brain/nodeRuntimeBroker';
 import { runGhostSnapshotWorkerRequest } from '../../../apps/desktop/src/main/cindy-brain/ghostSnapshotWorkerProcess';
@@ -90,6 +92,49 @@ it('重开后只允许用宿主授予的目录加载完整平台，缺少授权�
   } finally {
     await broker.stopAndWait(id);
   }
+});
+
+// integration：原兼容包用例只覆盖 0.1.1 → 0.1.2。完整工作台更新失败后须保留原先的任务账号和授权。
+const upgradeFrom = process.env.OLUME_CONNECTOR_UPGRADE_PACKAGE;
+it.skipIf(!upgradeFrom)('完整工作台升级中断后保留原实例、已同步账号和简版设置，可重试升级', async () => {
+  const options = makeManagerOptions();
+  const manager = new GhostManager(options);
+  const previous = await manager.install(upgradeFrom!);
+  const inspected = await manager.inspect(pkg);
+  if (!('ghost' in previous) || !('manifest' in inspected)) throw new Error('无法读取升级包');
+  const original = previous.ghost;
+  const key = installedGhostStoragePart(original);
+  const kv = createGhostKvStore({ getRootDir: () => path.join(options.getRootDir(), '..', 'kv') });
+  const state = {
+    connectorPlatformEnabled: true,
+    connectorSourcesV1: [{ id: 'source-a', providerId: 'github', label: '原有连接', state: 'connected' }],
+    connections: { abstract: { generation: crypto.randomUUID(), state: 'ready' } },
+  };
+  kv.write(key, state);
+  const update = {
+    expectedPackageSha256: inspected.packageSha256,
+    expectedInstalledApproval: ghostInstallApprovalToken(original.approval),
+  };
+  const failed = await manager.update(pkg, {
+    ...update, beforePackageCommit: () => { throw new Error('模拟更新中断'); },
+  });
+  expect(failed).toMatchObject({ rejection: { code: 'io', reason: '模拟更新中断' } });
+  const reopened = new GhostManager(options);
+  const [restored] = reopened.list();
+  expect(restored).toMatchObject({
+    instanceKey: original.instanceKey, enabled: original.enabled, manifest: { version: original.manifest.version },
+  });
+  expect(ghostInstallApprovalToken(restored!.approval)).toBe(update.expectedInstalledApproval);
+  expect(kv.readStrict(key)).toEqual(state);
+  const result = await reopened.update(pkg, update);
+  if (!('ghost' in result)) throw new Error(JSON.stringify(result.rejection));
+  const [current] = new GhostManager(options).list();
+  expect(current).toMatchObject({
+    instanceKey: original.instanceKey, enabled: original.enabled, approval: { state: 'approved' },
+    manifest: { version: manifest.version, node: { secretBindings: original.manifest.node?.secretBindings } },
+  });
+  expect(current?.manifest.releaseNotes).toMatch(/\p{Script=Han}/u);
+  expect(kv.readStrict(installedGhostStoragePart(current!))).toEqual(state);
 });
 
 const compatFrom = process.env.OLUME_CONNECTOR_COMPAT_FROM;

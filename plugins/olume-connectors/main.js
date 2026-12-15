@@ -5,37 +5,46 @@ const connectionState = import('./connection-state.js');
 const platformMethods = new Set(['providers', 'provider', 'connections', 'connect', 'disconnect', 'oauth-config', 'oauth-start', 'schema', 'history', 'manual-run']);
 const toolMethods = { list_providers: 'providers', describe_action: 'schema', run_action: 'run' };
 
-async function platformState() {
-  const { readConnectionState } = await connectionState;
-  try { return await readConnectionState(fetch); }
-  catch { return {}; }
+async function requestPlatform(callId, method, params) {
+  const response = await cindy.node.request({
+    method: 'connector-platform/' + method, params, callId, cancelWithCall: true, timeoutMs: 24_000,
+  });
+  if (!response.ok) throw new Error();
+  return response.result;
 }
 
+async function usePlatform(message, args, selected) {
+  if (selected !== undefined) return true;
+  const { readConnectionState } = await connectionState;
+  const state = await readConnectionState(fetch);
+  if (state.connectorPlatformEnabled !== true) return false;
+  if (message.tool !== 'run_action' || args.action !== 'abstract.validate_email'
+      || state.connections?.abstract?.state !== 'ready') return true;
+
+  // 任务列表可能过期或只同步了部分账号。只有确认没有完整授权时才能使用简版密钥。
+  const rows = await requestPlatform(message.callId, 'connections', {});
+  if (!Array.isArray(rows)) throw new Error();
+  const accounts = rows.filter(row => row.service === 'abstract' && !row.virtual && row.configured);
+  if (!accounts.length) return false;
+  if (!accounts.some(row => row.status === 'active')) throw new Error();
+  return true;
+}
 
 cindy.onHostMessage(async (message) => {
   if (message.type !== 'tool-call') return;
   const args = { ...(message.args ?? {}) };
   const selected = args.session_context?.connector_connection_id;
   delete args.session_context;
-  const state = toolMethods[message.tool] ? await platformState() : {};
-  const useLegacyAbstract = selected === undefined && message.tool === 'run_action'
-    && args.action === 'abstract.validate_email' && state.connections?.abstract?.state === 'ready'
-    && !state.connectorSourcesV1?.some(source => source.providerId === 'abstract' && source.state === 'connected');
-  if (toolMethods[message.tool] && (selected !== undefined || (state.connectorPlatformEnabled === true && !useLegacyAbstract))) {
+  if (toolMethods[message.tool]) {
     try {
       if (selected !== undefined && (typeof selected !== 'string' || !/^[A-Za-z0-9._:@/-]{1,160}$/.test(selected))) throw new Error();
       if (message.tool === 'run_action' && Object.keys(args).some(key => !['action', 'input'].includes(key))) throw new Error();
-      const params = message.tool === 'run_action' && selected !== undefined ? { ...args, connection: selected } : args;
-      const result = await cindy.node.request({
-        method: 'connector-platform/' + toolMethods[message.tool], params,
-        callId: message.callId, cancelWithCall: true, timeoutMs: 24_000,
-      });
-      if (result.ok) {
-        cindy.send({ type: 'tool-result', callId: message.callId, ok: true, result: result.result });
+      if (await usePlatform(message, args, selected)) {
+        const params = message.tool === 'run_action' && selected !== undefined ? { ...args, connection: selected } : args;
+        const result = await requestPlatform(message.callId, toolMethods[message.tool], params);
+        cindy.send({ type: 'tool-result', callId: message.callId, ok: true, result });
         return;
       }
-      // A chosen connection is authoritative. Never retry a failed remote action using another identity.
-      throw new Error();
     } catch {
       cindy.send({ type: 'tool-result', callId: message.callId, ok: false,
         errorCode: 'CONNECTOR_FAILED', message: '连接器调用未完成，请在连接页面检查授权和任务选用的账号。' });
@@ -53,7 +62,6 @@ cindy.onHostMessage(async (message) => {
     let params = args;
     let generation;
     if (method === 'connector/run-abstract') {
-      if (Object.keys(params).some((key) => !['action', 'input'].includes(key))) throw new Error();
       const { CONNECTION_LOCK, readyGeneration, readConnectionState } = await connectionState;
       generation = await navigator.locks.request(CONNECTION_LOCK, { mode: 'shared' },
         async () => readyGeneration(await readConnectionState(fetch), 'abstract'));

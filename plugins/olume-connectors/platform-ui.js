@@ -124,19 +124,52 @@ let requestVersion = 0;
 let detailVersion = 0;
 let searchTimer;
 
+// 宿主限制整份 KV 为 64 KiB。给简版 Abstract 的保存、断开操作留出所需空间。
+function fitTaskSources(state, sources) {
+  const encoder = new TextEncoder();
+  const bytes = (value) => encoder.encode(JSON.stringify(value)).length;
+  const connections = {
+    ...state.connections, abstract: { generation: '0'.repeat(36), state: 'disconnected' },
+  };
+  const base = { ...state, connectorPlatformEnabled: true, connectorSourcesV1: [] };
+  let remaining = 64 * 1024 - Math.max(bytes(base), bytes({ ...base, connections }));
+  if (bytes(sources) - bytes([]) <= remaining) return sources;
+
+  // 容量不足时优先保留已同步的可用账号，避免目录重排或过期账号挤掉它们。
+  const previous = Array.isArray(state.connectorSourcesV1) ? state.connectorSourcesV1 : [];
+  const known = new Set(previous.map((row) => row?.id));
+  function priority(row) {
+    if (row.state === 'expired') return 2;
+    return known.has(row.id) ? 0 : 1;
+  }
+  const selected = [];
+  for (const row of sources.toSorted((a, b) => priority(a) - priority(b))) {
+    const size = bytes(row) + (selected.length ? 1 : 0);
+    if (size > remaining) continue;
+    selected.push(row);
+    remaining -= size;
+  }
+  return selected;
+}
+
 async function readConnections() {
   await navigator.locks.request(CONNECTION_LOCK, { mode: 'exclusive' }, async () => {
     const current = await port.call('connections');
-    const sources = current.filter((row) => !row.virtual && row.configured).slice(0, 100)
+    const sources = current.filter((row) => !row.virtual && row.configured)
       .map((row) => ({
         id: row.id, label: row.connectionName || row.service, providerId: row.service,
         state: row.status === 'reauth_required' ? 'expired' : 'connected',
       }));
     const state = await readConnectionState(fetch);
+    const published = fitTaskSources(state, sources);
     const response = await fetch('/kv', { method: 'PUT', body: JSON.stringify({
-      ...state, connectorPlatformEnabled: true, connectorSourcesV1: sources,
+      ...state, connectorPlatformEnabled: true, connectorSourcesV1: published,
     }) });
     if (!response.ok) throw new ConnectorUiError('未能同步任务可选的连接。');
+    const missing = sources.length - published.length;
+    const notice = document.getElementById('source-notice');
+    notice.hidden = missing === 0;
+    notice.textContent = missing ? '任务可选账号列表已满，另有 ' + missing + ' 个账号未同步。你仍可在这里管理这些账号。' : '';
     connections = current;
   });
 }
