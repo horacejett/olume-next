@@ -1,8 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
+import { BRAND_IDENTITY } from '@cindy/maker-shared/brand-identity';
 
 import type { DatabaseConstructor } from './runtime.js';
+
+// 工作树回收前还须核对同目录中的历史引用。这里只匹配文件名，不认领或迁移旧库。
+const currentPrefix = BRAND_IDENTITY.dbFilePrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export const TASK_DATABASE_NAME = new RegExp('^(?:' + currentPrefix + '|cindy|xdt)-.+\\.db$');
 
 /** Machine-local deletion evidence only; never exposes messages or credentials. */
 export interface LocalWorktreeReference {
@@ -52,7 +57,7 @@ export function readLocalWorktreeReferences(
   if (fs.existsSync(path.join(root, 'profiles')) && fs.readdirSync(path.join(root, 'profiles')).length) {
     throw new Error('profile database catalog requires a compatible reader');
   }
-  const names = fs.readdirSync(root).filter((name) => /^(?:cindy|xdt)-.+\.db$/.test(name));
+  const names = fs.readdirSync(root).filter((name) => TASK_DATABASE_NAME.test(name));
   if (!names.includes(path.basename(currentPath))) throw new Error('unknown task database layout');
   const rows: LocalWorktreeReference[] = [];
   for (const name of names) {
@@ -71,7 +76,7 @@ export function readLocalWorktreeReferences(
     }
   }
   // A source created during the scan has not been checked yet.
-  const after = fs.readdirSync(root).filter((name) => /^(?:cindy|xdt)-.+\.db$/.test(name));
+  const after = fs.readdirSync(root).filter((name) => TASK_DATABASE_NAME.test(name));
   if (after.length !== names.length || after.some((name) => !names.includes(name))) {
     throw new Error('task database catalog changed during scan');
   }

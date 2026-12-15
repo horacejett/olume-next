@@ -56,6 +56,17 @@ describe('machine-local task reference reader', () => {
       expect(sql).not.toContain('messages');
     }
   });
+  it('reads the OLUME owner and siblings without opening unrelated names, backups or sidecars', () => {
+    currentPath = path.join(root, 'olume-current.db');
+    fs.renameSync(path.join(root, 'cindy-current.db'), currentPath);
+    for (const name of ['olume-2.db', 'olume-.db', 'olume-otherXdb', 'olume-other.db.bak', 'olume-2.db-wal', 'other-3.db']) {
+      fs.writeFileSync(path.join(root, name), '');
+    }
+    expect(read().map(row => row.currentDatabase).sort()).toEqual([false, true]);
+    expect(opened.mock.calls.map(([file]) => path.basename(file))).toEqual(['olume-2.db']);
+    expect(opened.mock.calls[0]![1]).toMatchObject({ readonly: true, fileMustExist: true });
+  });
+
   it('does not return a partial view when another database cannot be queried', () => {
     fs.writeFileSync(path.join(root, 'cindy-other.db'), '');
     otherQuery.mockImplementation(() => { throw new Error('locked database'); });
@@ -67,11 +78,11 @@ describe('machine-local task reference reader', () => {
     fs.mkdirSync(path.join(root, 'profiles', 'another-profile'));
     expect(read).toThrow('profile database catalog');
   });
-  it('rejects a source created during the scan', () => {
+  it.each(['cindy-new.db', 'olume-new.db'])('rejects a source created during the scan: %s', fileName => {
     fs.writeFileSync(path.join(root, 'cindy-other.db'), '');
     otherQuery.mockImplementation((sql: string) => {
       if (sql === 'PRAGMA table_info(sessions)') return schemaRows();
-      fs.writeFileSync(path.join(root, 'cindy-new.db'), '');
+      fs.writeFileSync(path.join(root, fileName), '');
       return [];
     });
     expect(read).toThrow('catalog changed');

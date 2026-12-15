@@ -14,10 +14,14 @@ import { runAsBackgroundDbRpc } from '../rpcAdmission.js';
 import { WorkerThreadTransport } from '../WorkerThreadTransport.js';
 
 describe('WorkerThreadTransport', () => {
-  it('supports worktree reference reads in the inline worker fallback', async () => {
+  it.each([
+    { fileName: 'xdt-inline.db', inline: true },
+    { fileName: 'olume-inline.db', inline: true },
+    { fileName: 'olume-worker.db', inline: false },
+  ])('supports worktree reference reads for $fileName', async ({ fileName, inline }) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xdt-db-worker-refs-'));
     const drizzleDir = path.join(dir, 'drizzle');
-    const dbPath = path.join(dir, 'xdt-inline.db');
+    const dbPath = path.join(dir, fileName);
     let transport: WorkerThreadTransport | undefined;
     try {
       fs.mkdirSync(drizzleDir);
@@ -29,8 +33,10 @@ describe('WorkerThreadTransport', () => {
       db.prepare('INSERT INTO sessions (id, status, working_dir, worktree_path, source, remote_host_id) VALUES (?, ?, ?, ?, ?, NULL)')
         .run('session-one', 'archived', 'C:/repo/.cindy-worktrees/one', 'C:/repo/.cindy-worktrees/one', 'desktop');
       db.close();
+      // 不是数据库的同名前缀文件不能被当成 SQLite 打开。
+      fs.writeFileSync(path.join(dir, 'olume-not-a-databaseXdb'), 'not a database');
       transport = new WorkerThreadTransport({
-        useInlineWorker: true,
+        ...(inline ? { useInlineWorker: true } : { workerScriptPath: await buildDbWorkerBundle(path.join(dir, 'build')) }),
         dbPath,
         drizzleDir,
         betterSqliteModulePath: require.resolve('better-sqlite3'),

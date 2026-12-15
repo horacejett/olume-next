@@ -57,6 +57,7 @@ const DRIZZLE_PROXY_SCHEMA = [
       writable_dirs TEXT NOT NULL DEFAULT '[]',
       remote_host_id TEXT,
       agent_device_id TEXT,
+      plugin_engine_approval_key TEXT,
       orca_remote_lead TEXT,
       active_turn_started_at INTEGER,
       active_turn_pid INTEGER,

@@ -22,8 +22,10 @@ import {
   type WorkerMessage,
 } from './DbTransport.js';
 import { isBackgroundDbRpc } from './rpcAdmission.js';
+import { TASK_DATABASE_NAME } from '../worker/worktreeReferences.js';
 
 const WORKER_CODE = `
+const TASK_DATABASE_NAME = new RegExp(${JSON.stringify(TASK_DATABASE_NAME.source)});
 const TOOL_RESULT_PERSIST_CONTENT_LIMIT = ${TOOL_RESULT_PERSIST_CONTENT_LIMIT};
 const TOOL_RESULT_PERSIST_TRUNCATION_SUFFIX = ${JSON.stringify(TOOL_RESULT_PERSIST_TRUNCATION_SUFFIX)};
 const compactToolCardResult = ${compactToolCardResult.toString()};
@@ -396,7 +398,7 @@ function readLocalWorktreeReferences() {
   if (fs.existsSync(profiles) && fs.readdirSync(profiles).length) {
     throw new Error('profile database catalog requires a compatible reader');
   }
-  const names = fs.readdirSync(root).filter((name) => /^(?:cindy|xdt)-.+\.db$/.test(name));
+  const names = fs.readdirSync(root).filter((name) => TASK_DATABASE_NAME.test(name));
   if (!names.includes(path.basename(currentPath))) throw new Error('unknown task database layout');
   const rows = [];
   for (const name of names) {
@@ -414,7 +416,7 @@ function readLocalWorktreeReferences() {
       if (!isCurrent) nextDb.close();
     }
   }
-  const after = fs.readdirSync(root).filter((name) => /^(?:cindy|xdt)-.+\.db$/.test(name));
+  const after = fs.readdirSync(root).filter((name) => TASK_DATABASE_NAME.test(name));
   if (after.length !== names.length || after.some((name) => !names.includes(name))) {
     throw new Error('task database catalog changed during scan');
   }

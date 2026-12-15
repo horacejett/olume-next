@@ -54,3 +54,30 @@ node scripts/audit-upstream-patches.mjs "$UPSTREAM" "$dir/stable-refs.tsv"   fd4
 ```
 
 `UPSTREAM` 为包含所列正式标签和历史对象的上游 Git 仓，`OUT` 为新建输出目录。各次发包以相同提交的制品、升级及回退证据为准。
+
+## 追加复核与下一组
+
+首批整合提交 [50dceeebc6](https://github.com/horacejett/olume-next/commit/50dceeebc691ec0e0d5f52309ed368c57b820277) 已核实本地与远端 SHA。复查 GitHub 正式发布仍为 v0.1.184。
+
+### 工作树引用检查
+
+复核 #19556 的扩展测试时，在未套用该补丁的主线上也复现 6 项失败。另加 3 条 OLUME 库名回归后合计 9 项失败。根因分两处。
+
+- `worktreeReferences.ts` 和备用内联 Worker 都只匹配历史库名前缀，正常的 `olume-*.db` 会触发 `unknown task database layout`，阻断工作树引用核对。统一使用产品身份中的前缀与原有历史格式，扫描前后都使用同一个模式。内联代码直接序列化正则源，避免点号被模板字符串错误转义。仅查当前应用目录及引用信息，保留只读打开、目录变更、未知结构和文件类型校验。
+- Drizzle 代理测试的简化表缺 `plugin_engine_approval_key`，导致 5 项映射失败。只更新合成表，未修改 0130 或真实数据库。
+
+加测真实构建的 Worker，连同内联及进程内备用路径、只读句柄、目录新增和工作树回收回归，共 7 个文件 **115 项通过**。本批与前面的 5,411 项独立计数。没有运行真实清理、迁移或用户数据库扫描。
+
+```sh
+XDT_ISOLATED=1 pnpm --filter desktop exec vitest run --minWorkers=1 --maxWorkers=2   src/main/localDb/client/__tests__/{drizzleProxy,DbClient.inproc,WorkerThreadTransport}.test.ts   src/main/localDb/worker/__tests__/worktreeReferences.test.ts   src/main/__tests__/{worktreeRecycleMaintenance,managedWorktreeRecycle,worktreePoolSafety}.test.ts
+```
+
+### 对应会话交付与待核验项
+
+| 专项 | 已核验 | 下一步 |
+|---|---|---|
+| [云 0.1.52](https://github.com/horacejett/olume-next/commit/eb42f0864a319013437fb57f58add33b4bdc5f3e) | 516 项专项通过。JSON 与 SQLite 都复现同设备旧安装读完后，新安装接管仍可能被旧请求停用 | 原子校验两次写入的归属、版本和现有授权，保留旧端协商。桌面工作通知未启用 |
+| [H5 0.1.35](https://github.com/horacejett/olume-mobile/blob/8e55b92fc354163e6bd3edcb9e6a67c45e8bbca0/docs/upstream-parity/2026-12-15-v184/mobile.md) | 图片引用定位及翻页，product 与 pilot 项目类型检查通过，Chromium 和 WebKit 回环通过 | 额外依赖声明检查各 97 条诊断，pilot 扩展回归 47 项既有失败，继续复核 |
+| 桌面大功能 | BOT 主力候选已合入，独立 18 个增量文件核过内容 | #15312 桌面依消息归属查原图，不能让客户端自报的文件路径直接交给模型 |
+| 数据迁移 | #19556 预览只读和进程互斥已独立演练，未合入 | 预览期间同路径换库，损坏回调可能误停原健康库。副窗口可能把已损坏客户端报为就绪。两处已交回专项做失败复现和修复。清理子进程未确认退出不能解除占用 |
+| [官方插件](https://github.com/horacejett/olume-next/blob/cf50aeaf0570179c341cf6e8d56cbe9031a73a97/docs/upstream-parity/2026-12-15-v184/plugin.md) | 连接器 0.2.7、知识库 0.2.9 源码已推送，89 和 41 项通过。早期 0.1.1 到 0.1.2 升级跳过。会议为 0.2.0-candidate.5 | 继续核对宿主账号容量及版本分流。另核对 11 处旧进程展示名与内部协议的边界。未发市场、未合入自研插件宿主 |
