@@ -57,7 +57,7 @@
 | [#18678](https://github.com/makecindy/cindy/pull/18678) | 已引入 `project-context` 查询、CLI 测试及工作区测试配置。`./`、多个点段和 Windows 分隔符的相对路径现在能命中项目知识，原测试修前失败、修后通过 |
 | [#18805](https://github.com/makecindy/cindy/pull/18805) | 接入 `filterFiles` 和审查跳转 `fileTree` 及原测。旧入口 `FileBrowserBody.tsx` 已直接调用筛选函数，未移植不存在的 DirectoryContents 视图。回查后续 [#18862](https://github.com/makecindy/cindy/pull/18862) 又复现目录挤掉同名文件，补齐先排序后取 200 项，合计 25 项通过 |
 | [#18663](https://github.com/makecindy/cindy/pull/18663) | 本仓独立评测工具的 `plan --output --scheduled` 曾在临时目录把同名的 5 字节文件覆盖为 522 字节。引入 CLI 与 eval-cli 校验，真实临时打包后两入口均拒绝缺失的输出路径。未发现桌面调用此命令 |
-| [#18685](https://github.com/makecindy/cindy/pull/18685) | 同一评测工具，已引入已知组编号、缺编号及含冒号 ID 的配对统计修复与原测试。两个评测文件共 35 项通过 |
+| [#18685](https://github.com/makecindy/cindy/pull/18685) | 同一评测工具，已引入已知组编号、缺编号及含冒号 ID 的配对统计修复与原测试。本次连同后续补丁共 41 项通过 |
 | [#18101](https://github.com/makecindy/cindy/pull/18101) | 工作区撤销。现有 `turn-change-set/store.ts` 有目录及 OwnerScope 校验。仍缺 workspaceHistoryWriteCore、turnChangeApplyCore、sessionRewindCommitCore、Worker 发出前检查和 Host 锚点协议。与租约及并发撤销测试成组处理 |
 | [#16723](https://github.com/makecindy/cindy/pull/16723) | macOS 浏览器 Dock。当前 `htmlPdfRenderer.ts` 使用隐藏窗口。需对照离屏截图、shell、MCP 和浏览器 runtime 后再迁，不以单个文件判定整个问题相同 |
 | [#18243](https://github.com/makecindy/cindy/pull/18243) | Windows 文件句柄。`feishu/outbound.ts` 仍在用 PowerShell。上游动态加载 koffi，缺失时也会回退。需验证原生绑定、Windows ARM64 打包、WorktreeManager 与 IM 发送 |
@@ -65,6 +65,8 @@
 | [#18812](https://github.com/makecindy/cindy/pull/18812) | 私聊话题新窗口。依赖新 useSessionBinding 和独立窗口恢复流程，还需验证从群和私聊开启、返回、关闭及重开 |
 | [#17825](https://github.com/makecindy/cindy/pull/17825) | 手机显示实际电脑名。桌面仓移动快照缺 useResolvedDeviceName 和新版会话头部，需在独立 H5 生成树复核远程设备名，未判为线上复现 |
 | [#18537](https://github.com/makecindy/cindy/pull/18537) | Duo 键盘避让。移动快照缺 keyboardOverlap。H5 还要检验 Safari 视觉视口、分屏和键盘状态，原生测试不能覆盖这些路径 |
+
+**二次回放**　第一次修复后，再次比对命中 [#18748](https://github.com/makecindy/cindy/pull/18748)。顺查同一组文件余下的 [#18824](https://github.com/makecindy/cindy/pull/18824)、[#18860](https://github.com/makecindy/cindy/pull/18860)、[#18861](https://github.com/makecindy/cindy/pull/18861)，原回归出现 5 项失败。四份补丁与测试已原样引入，覆盖 UTF-8 BOM、能力清单缺参、生成配置时误把选项当文件、任务编号重复和缺失。全部为独立评测工具范围。
 
 ## 正式版十组变化的验收边界
 
@@ -97,9 +99,9 @@
 | Device Link | 1,138 | 包内全量，含并发与跨设备调用 |
 | 远程文件服务 | 18 | 包内全量 |
 | 桌面专项 | 696 | 32 个文件 649 项，另有内置技能 47 项 |
-| 项目知识与评测命令 | 36 | 前者 CLI 1 项，后者 35 项 |
+| 项目知识与评测命令 | 42 | 前者 CLI 1 项，后者 41 项 |
 | 工作区及回放脚本 | 108 | 覆盖真实 Git 合并、修改权限、短暂文件和未带入测试 |
-| **合计** | **2,892** | 同批重复运行只计一次，未加上隔离副本和 H5 试验 |
+| **合计** | **2,898** | 同批重复运行只计一次，未加上隔离副本和 H5 试验 |
 
 - 桌面 `pnpm --filter desktop typecheck`、评测和项目知识 typecheck、三个共享包的 `tsc --noEmit` 均通过。本次未做所有工作区的全量测试。`check:dev-docs`、`check:endpoints`、`check:brand-terminology` 通过，另验 TapDB 禁用及改动中的文字。单一品牌检查脚本的既有覆盖缺口仍在。
 - 工作区检查首次有 1 项失败，原因是旧名技能升级测试跳过全部 Windows。已按现有生产逻辑给 Windows 使用 junction，去掉整平台跳过，当前 macOS 复跑通过。未在 Windows 实机运行。
