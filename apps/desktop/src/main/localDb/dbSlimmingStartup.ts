@@ -37,6 +37,7 @@ interface DbSlimmingStartupLog {
 export interface RunPendingDbSlimmingAtStartupOptions {
   userDataDir: string;
   dbFilePath: string;
+  drizzleDir: string;
   ownerId: string;
   leaseKind: 'reader' | 'writer';
   loadVectorExtension: (db: Database.Database) => boolean;
@@ -142,6 +143,7 @@ export async function runPendingDbSlimmingAtStartup(
       maintenance = await runMaintenance({
         userDataDir: options.userDataDir,
         dbFilePath: options.dbFilePath,
+        drizzleDir: options.drizzleDir,
         request,
         loadVectorExtension: options.loadVectorExtension,
         log: options.log,
@@ -162,6 +164,7 @@ export async function runPendingDbSlimmingAtStartup(
         const outcome = await runDbSlimmingMaintenance({
           userDataDir: options.userDataDir,
           dbFilePath: options.dbFilePath,
+          drizzleDir: options.drizzleDir,
           request: durable,
           loadVectorExtension: options.loadVectorExtension,
           now: options.now,

@@ -65,6 +65,8 @@ export function createCompanionUploader(deps: {
   api: CompanionApi;
   state: CompanionCloudState;
   readValues: (botId: string) => Promise<CompanionPreferenceValue[]>;
+  /** 为本轮上传捕获主力与绑定，避免在读取期间迁出后写回。 */
+  beginSync?: (botId: string, actorId: string) => () => void;
   /** Re-read the server: is this computer still the home? Asked before overwriting a conflicting value. */
   confirmHome?: (botId: string, actorId: string) => Promise<boolean>;
   /** The home moved away while uploading: re-read actors so this copy is demoted. */
@@ -87,8 +89,9 @@ export function createCompanionUploader(deps: {
   }
 
   /** Read the server's revisions once, so a lost state file never conflicts forever. Keeps which keys were ours. */
-  async function seed(botId: string, actorId: string) {
+  async function seed(botId: string, actorId: string, assertCurrent: () => void) {
     const rows = await readRows(actorId);
+    assertCurrent();
     deps.state.update(botId, actorId, entry => {
       for (const row of rows) {
         if (!owned(row.key) || typeof row.revision !== 'number') continue;
@@ -105,12 +108,14 @@ export function createCompanionUploader(deps: {
   }
 
   /** Someone else wrote this key: only the home may overwrite it, and only once. */
-  async function resolveConflict(botId: string, actorId: string, key: string, value: unknown, json: string, hash: string, fallbackRevision: number) {
+  async function resolveConflict(botId: string, actorId: string, key: string, value: unknown, json: string, hash: string, fallbackRevision: number, assertCurrent: () => void) {
     if (deps.confirmHome && !(await deps.confirmHome(botId, actorId))) {
       deps.onLostHome?.();
       throw new CompanionLostHomeError();
     }
+    assertCurrent();
     const server = (await readRows(actorId)).find(row => row.key === key);
+    assertCurrent();
     if (server && valueHash(server.value) === hash) return server.revision;
     return write(actorId, key, value, json, server?.revision ?? fallbackRevision);
   }
@@ -121,11 +126,14 @@ export function createCompanionUploader(deps: {
    */
   async function syncBot(botId: string, actorId: string, budget = Number.POSITIVE_INFINITY,
     options: { requireAll?: boolean } = {}): Promise<number> {
+    const assertCurrent = deps.beginSync?.(botId, actorId) ?? (() => undefined);
     const read = await deps.readValues(botId);
+    assertCurrent();
     const unread = read.filter(entry => entry.unread).map(entry => entry.key);
     if (unread.length && options.requireAll) throw new Error(COMPANION_READ_INCOMPLETE);
     const values = read.filter(entry => !entry.unread);
-    if (deps.state.bot(botId)?.actorId !== actorId || !deps.state.bot(botId)?.prefsSeeded) await seed(botId, actorId);
+    if (deps.state.bot(botId)?.actorId !== actorId || !deps.state.bot(botId)?.prefsSeeded) await seed(botId, actorId, assertCurrent);
+    assertCurrent();
     const desired = new Map<string, unknown>();
     for (const { key, value } of values) desired.set(key, value);
     // Only keys this device itself had are tombstoned; never what merely exists on the server,
@@ -157,8 +165,10 @@ export function createCompanionUploader(deps: {
       } catch (error) {
         const conflict = chatRejection(error, 409, 'REVISION_CONFLICT');
         if (!conflict || typeof conflict.revision !== 'number') throw error;
-        revision = await resolveConflict(botId, actorId, key, value, json, hash, conflict.revision);
+        assertCurrent();
+        revision = await resolveConflict(botId, actorId, key, value, json, hash, conflict.revision, assertCurrent);
       }
+      assertCurrent();
       deps.state.update(botId, actorId, entry => { entry.prefs[key] = { hash, revision, local: true }; });
     }
     if (skipped > 0 && options.requireAll) throw new Error(COMPANION_VALUE_TOO_LARGE);

@@ -12,6 +12,9 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   navigate: vi.fn(),
   pinSessionOrigin: vi.fn(),
+  getSessionDeviceId: vi.fn<(id: string) => string | undefined>(),
+  canRebindCompanionSessionOrigin: vi.fn<(id: string) => boolean>(),
+  remoteBots: [] as Array<{ id: string; deviceId: string; sessionId: string; online: boolean }>,
   resolveSessionRoute: vi.fn(async (sessionId: string) => `/cc-agent/${sessionId}`),
   getSession: vi.fn(async (sessionId: string) => ({
     id: sessionId,
@@ -43,10 +46,12 @@ vi.mock('@/features/device-link/remoteProjectsStore', () => ({
   useRemoteSessionTitle: () => null,
   getSessionDeviceId: () => undefined,
   remoteProjectsStore: {
-    getSessionDeviceId: () => undefined,
+    getSessionDeviceId: mocks.getSessionDeviceId,
+    canRebindCompanionSessionOrigin: mocks.canRebindCompanionSessionOrigin,
     pinSessionOrigin: mocks.pinSessionOrigin,
   },
 }));
+vi.mock('@/features/bots/useRemoteBots', () => ({ readRemoteBots: () => mocks.remoteBots }));
 vi.mock('@/lib/sessionService', () => ({ get: mocks.getSession }));
 vi.mock('@/lib/toast', () => ({ toast: { error: mocks.error, success: vi.fn() } }));
 vi.mock('@/contexts/AuthContext', () => ({ useOptionalAuthDeviceId: () => 'this-mac' }));
@@ -126,7 +131,7 @@ describe('sidebar-embedded session navigation boundary', () => {
   });
 
   it('opens embedded session links in a separate window without taking the host route', async () => {
-    render(embedded(<SessionLinkChip href="xdt-maker://session/session-a" label="Session A" />));
+    render(embedded(<SessionLinkChip href="olume-next://session/session-a" label="Session A" />));
 
     fireEvent.click(screen.getByRole('button', { name: 'Session A' }));
     await waitFor(() => expect(mocks.openSessionInNewWindow)
@@ -142,7 +147,7 @@ describe('sidebar-embedded session navigation boundary', () => {
     'opens remote task links separately for modifier %j, keeping the message anchor', async (modifier) => {
       const onNavigate = vi.fn();
       render(splitPane(<SessionLinkChip
-        href="cindy://session/remote-task?device=remote-mac&message=m%2F1" label="Remote task"
+        href="olume-next://session/remote-task?device=remote-mac&message=m%2F1" label="Remote task"
       />, onNavigate));
       fireEvent.click(screen.getByRole('button', { name: 'Remote task' }), modifier);
       await waitFor(() => expect(mocks.openSessionInNewWindow)
@@ -153,14 +158,14 @@ describe('sidebar-embedded session navigation boundary', () => {
   );
 
   it('supports Shift+Enter on an inline task chip', async () => {
-    render(<SessionLinkChip href="cindy://session/local?device=this-mac" label="Local" />);
+    render(<SessionLinkChip href="olume-next://session/local?device=this-mac" label="Local" />);
     fireEvent.keyDown(screen.getByRole('button', { name: 'Local' }), { key: 'Enter', shiftKey: true });
     await waitFor(() => expect(mocks.openSessionInNewWindow).toHaveBeenCalledWith('local', undefined, null));
     expect(mocks.navigate).not.toHaveBeenCalled();
   });
 
   it('supports middle click without navigating the source pane', async () => {
-    render(<SessionLinkChip href="cindy://session/local" label="Local" />);
+    render(<SessionLinkChip href="olume-next://session/local" label="Local" />);
     fireEvent(screen.getByRole('button', { name: 'Local' }), new MouseEvent('auxclick', { bubbles: true, button: 1 }));
     await waitFor(() => expect(mocks.openSessionInNewWindow).toHaveBeenCalledWith('local', undefined, null));
     expect(mocks.navigate).not.toHaveBeenCalled();
@@ -169,7 +174,7 @@ describe('sidebar-embedded session navigation boundary', () => {
   it('offers the same new-window action in the context menu without triggering parent clicks', async () => {
     const parentClick = vi.fn();
     render(<div onClick={parentClick}><SessionLinkChip
-      href="cindy://session/remote-task?device=remote-mac" label="Remote task"
+      href="olume-next://session/remote-task?device=remote-mac" label="Remote task"
     /></div>);
     fireEvent.contextMenu(screen.getByRole('button', { name: 'Remote task' }), { clientX: 12, clientY: 24 });
     fireEvent.click(await screen.findByRole('menuitem', { name: 'ccAgent.sidebar.sessionMenu.openInNewWindow' }));
@@ -179,7 +184,7 @@ describe('sidebar-embedded session navigation boundary', () => {
   });
 
   it('opens the menu with Shift+F10 and copies the complete link', async () => {
-    const href = 'cindy://session/remote-task?device=remote-mac&message=m%2F1';
+    const href = 'olume-next://session/remote-task?device=remote-mac&message=m%2F1';
     render(<SessionLinkChip href={href} label="Remote task" />);
     const link = screen.getByRole('button', { name: 'Remote task' });
     fireEvent.keyDown(link, { key: 'F10', shiftKey: true });
@@ -191,14 +196,14 @@ describe('sidebar-embedded session navigation boundary', () => {
 
   it('reports a rejected window-open request and leaves the source pane intact', async () => {
     mocks.openSessionInNewWindow.mockRejectedValueOnce(new Error('unavailable'));
-    render(<SessionLinkChip href="cindy://session/local" label="Local" />);
+    render(<SessionLinkChip href="olume-next://session/local" label="Local" />);
     fireEvent.click(screen.getByRole('button', { name: 'Local' }), { shiftKey: true });
     await waitFor(() => expect(mocks.error).toHaveBeenCalledWith('chat.markdownRenderer.openLinkFailed'));
     expect(mocks.navigate).not.toHaveBeenCalled();
   });
 
   it('routes an unmirrored remote history link through its host before resolving the task', async () => {
-    render(<SessionLinkChip href="cindy://session/archived-task?device=remote-mac" />);
+    render(<SessionLinkChip href="olume-next://session/archived-task?device=remote-mac" />);
     expect(mocks.getSession).not.toHaveBeenCalled();
     expect(mocks.pinSessionOrigin).not.toHaveBeenCalled();
 
@@ -212,7 +217,7 @@ describe('sidebar-embedded session navigation boundary', () => {
   });
 
   it('keeps a link to this computer local', async () => {
-    render(<SessionLinkChip href="cindy://session/local-task?device=this-mac" label="Local task" />);
+    render(<SessionLinkChip href="olume-next://session/local-task?device=this-mac" label="Local task" />);
     fireEvent.click(screen.getByRole('button'));
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/cc-agent/local-task', undefined));
     expect(mocks.pinSessionOrigin).not.toHaveBeenCalled();
@@ -222,7 +227,7 @@ describe('sidebar-embedded session navigation boundary', () => {
     const onSessionNavigate = vi.fn();
     render(
       splitPane(
-        <SessionLinkChip href="xdt-maker://session/session-target" label="Session target" />,
+        <SessionLinkChip href="olume-next://session/session-target" label="Session target" />,
         onSessionNavigate,
       ),
     );
@@ -243,7 +248,7 @@ describe('sidebar-embedded session navigation boundary', () => {
     const onSessionNavigate = vi.fn();
     render(
       splitPane(
-        <SessionLinkChip href="xdt-maker://session/worker-target" label="Worker target" />,
+        <SessionLinkChip href="olume-next://session/worker-target" label="Worker target" />,
         onSessionNavigate,
       ),
     );
@@ -265,7 +270,7 @@ describe('sidebar-embedded session navigation boundary', () => {
     const onSessionNavigate = vi.fn();
     const view = render(
       splitPane(
-        <SessionLinkChip href="xdt-maker://session/session-target" label="Session target" />,
+        <SessionLinkChip href="olume-next://session/session-target" label="Session target" />,
         onSessionNavigate,
       ),
     );
@@ -284,7 +289,7 @@ describe('sidebar-embedded session navigation boundary', () => {
   });
 
   it.each([false, true])('keeps the anchored pill visibly clickable and on a single line (embedded=%s)', async (isEmbedded) => {
-    const chip = <SessionLinkChip href="cindy://session/session-a?message=message-1" label="Session A" />;
+    const chip = <SessionLinkChip href="olume-next://session/session-a?message=message-1" label="Session A" />;
     const { container } = render(isEmbedded ? embedded(chip) : chip);
     await act(async () => {
       await Promise.resolve();
@@ -543,7 +548,7 @@ describe('sidebar-embedded session navigation boundary', () => {
   });
 
   it('keeps route-owner session links interactive', async () => {
-    render(<SessionLinkChip href="xdt-maker://session/session-d" label="Session D" />);
+    render(<SessionLinkChip href="olume-next://session/session-d" label="Session D" />);
     fireEvent.click(screen.getByRole('button'));
 
     await waitFor(() => expect(mocks.resolveSessionRoute).toHaveBeenCalledWith('session-d', null));
@@ -553,7 +558,7 @@ describe('sidebar-embedded session navigation boundary', () => {
   it('renders anchored links from message content and preserves jump navigation', async () => {
     const { container } = render(
       <SessionLinkChip
-        href="cindy://session/session-message?message=client-1"
+        href="olume-next://session/session-message?message=client-1"
         label="Session Message"
       />,
     );
@@ -588,7 +593,7 @@ describe('sidebar-embedded session navigation boundary', () => {
     const longMessage = `  ${'x'.repeat(320)}  `;
     mocks.resolveSessionMessageText.mockResolvedValueOnce(longMessage);
     const { container } = render(
-      <SessionLinkChip href="cindy://session/session-message?message=client-long" />,
+      <SessionLinkChip href="olume-next://session/session-message?message=client-long" />,
     );
 
     await waitFor(() =>
@@ -652,4 +657,29 @@ describe('session navigation interaction policy', () => {
   ] as const)('%s interactive=%s', (mode, expected) => {
     expect(isInteractiveSessionNavigationMode(mode)).toBe(expected);
   });
+});
+
+it('routes a migrated companion session deep link to the target home while rejecting non-bot cross-device conflicts', async () => {
+
+  mocks.navigate.mockClear();
+  mocks.error.mockClear();
+  mocks.getSessionDeviceId.mockImplementation((id: string) => (id === 'bot-chat' || id === 'ordinary-chat' ? 'old-mac' : undefined));
+  mocks.canRebindCompanionSessionOrigin.mockImplementation((id: string) => id === 'bot-chat');
+  mocks.remoteBots = [{ id: 'tap', deviceId: 'new-mini', sessionId: 'bot-chat', online: true }];
+
+  const movedView = render(<SessionLinkChip href="olume-next://session/bot-chat?device=new-mini" label="Moved companion" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Moved companion' }));
+  await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/bots/remote/new-mini/tap/session/bot-chat?companionChat=1', undefined));
+  movedView.unmount();
+
+  mocks.navigate.mockClear();
+  mocks.error.mockClear();
+  const conflictView = render(<SessionLinkChip href="olume-next://session/ordinary-chat?device=new-mini" label="Ordinary conflict" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Ordinary conflict' }));
+  await waitFor(() => expect(mocks.error).toHaveBeenCalledTimes(1));
+  expect(mocks.navigate).not.toHaveBeenCalled();
+  conflictView.unmount();
+
+  mocks.remoteBots = [];
+  mocks.canRebindCompanionSessionOrigin.mockReturnValue(false);
 });

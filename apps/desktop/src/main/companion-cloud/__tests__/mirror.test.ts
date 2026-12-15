@@ -102,7 +102,8 @@ function setup(rows: CompanionMirrorRow[], failImport?: (call: number) => boolea
     canonicalSession: async () => 'session-1',
     rowsAfter: async (_sessionId, cursor, limit) => rows.filter(after(cursor))
       .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)).slice(0, limit),
-    latestRows: async (_sessionId, limit) => [...rows].reverse().slice(0, limit),
+    latestRows: async (_sessionId, limit, options) => [...rows].reverse()
+      .filter(row => !options?.excludeClientIdPrefix || !row.clientId.startsWith(options.excludeClientIdPrefix)).slice(0, limit),
     ...(uploadMedia ? { uploadMedia } : {}),
   });
   const imported = () => calls.filter(call => call.route.endsWith('/import'))
@@ -256,6 +257,42 @@ describe('companion conversation mirror', () => {
 });
 
 describe('cursor safety', () => {
+  it('迁出前还会读取回扫窗口第二页，补传晚入库的回复', async () => {
+    const rows = Array.from({ length: 201 }, (_, i) => user(String(i), { createdAt: 1000 + 2 * i }));
+    const t = setup(rows);
+    await t.mirror.syncBot('bot', 'actor', 'Mia', { drain: true });
+    rows.push(reply('late', { createdAt: 1399 }));
+    await t.mirror.syncBot('bot', 'actor', 'Mia', { drain: true });
+    expect(t.imported().flat().filter(m => m.content[0]?.text === 'late')).toHaveLength(1);
+  });
+
+  it.each([false, true])('大量导入行不会挡住自有消息，已有零游标=%s', async seeded => {
+    const own = user('own', { createdAt: seeded ? 5000 : 1 });
+    const history = Array.from({ length: 2001 }, (_, i) => reply('cloud', {
+      createdAt: 100 + i, clientId: 'cloud-history:' + i,
+    }));
+    const t = setup(seeded ? [...history, own] : [own, ...history]);
+    if (seeded) t.state.update('bot', 'actor', entry => { entry.mirror = { sessionId: 'session-1', id: '', createdAt: 0 }; });
+    await t.mirror.syncBot('bot', 'actor', 'Mia', { drain: !seeded });
+    expect(t.imported().flat().map(m => m.content[0]!.text)).toEqual(['own']);
+    expect(t.state.bot('bot')?.mirror?.id).toBe(own.id);
+  });
+
+  it('迁出期间的本地行不会被尾部重扫和历史补传送到云端，正常迟到行仍能补传', async () => {
+    const before = user('own history');
+    const stale = reply('old copy');
+    const after = user('new on this home');
+    const t = setup([before, stale, after]);
+    t.state.update('bot', 'actor', entry => {
+      entry.mirror = { sessionId: 'session-1', createdAt: stale.createdAt, id: stale.id, localOnly: [stale.clientId] };
+    });
+    await t.mirror.syncBot('bot', 'actor', 'Mia', { drain: true });
+    expect(t.imported().flat().map(m => m.content[0]!.text)).toEqual(['own history', 'new on this home']);
+    expect(t.state.bot('bot')?.mirror?.localOnly).toEqual([stale.clientId]);
+    await t.mirror.syncBot('bot', 'actor', 'Mia');
+    expect(t.imported().flat()).toHaveLength(2);
+  });
+
   it('re-scans a trailing window for rows persisted late, without re-sending recent imports', async () => {
     const rows = [user('one'), reply('two')];
     const t = setup(rows);

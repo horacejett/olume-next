@@ -53,13 +53,12 @@ export function LegacyScheduleRebuildDialog({
     };
   }, [draft]);
   const submit = async (value: CreateScheduleInput | UpdateScheduleInput) => {
-    // 只投影用户新选配置；脚本/绑定等不属于本轮时间规则重建范围。
-    const {
-      scriptConfig: _script,
-      preRunHook: _hook,
-      targetSessionId: _target,
-      ...input
-    } = value as CreateScheduleInput;
+    // 旧版规则重建仅允许本机模型。IPC 按字段名校验，设备键即使为空也要移除。
+    const input = { ...value } as CreateScheduleInput;
+    delete input.scriptConfig;
+    delete input.preRunHook;
+    delete input.targetSessionId;
+    delete input.agentDeviceId;
     await onSubmit(input);
   };
   return (

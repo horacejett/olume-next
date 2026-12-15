@@ -143,6 +143,7 @@ const SCHEDULER_DDL = [
       model_agent_kind TEXT,
       model TEXT,
       provider_id TEXT,
+      agent_device_id TEXT,
       effort TEXT,
       fast_mode INTEGER NOT NULL DEFAULT 0,
       working_dir TEXT,
@@ -324,6 +325,23 @@ function enableLegacySessionFallback(
 }
 
 describe('DrizzleScheduleStorage (in-memory)', () => {
+  it('stores the execution device and protects a changed paused task from undo', async () => {
+    const harness = createStorageHarness();
+    const { storage } = harness;
+    const schedule = baseSchedule({ agentDeviceId: 'remote', providerId: 'same-id', model: 'selected' });
+    try {
+      await storage.insert(schedule);
+      expect(await storage.get(schedule.id)).toMatchObject(schedule);
+      expect(await storage.listActive()).toMatchObject([{ agentDeviceId: 'remote' }]);
+      const paused = await storage.update(schedule.id, { status: 'paused', nextFireAt: undefined });
+      expect(paused?.agentDeviceId).toBe('remote');
+      await storage.update(schedule.id, { agentDeviceId: undefined });
+      expect((await storage.get(schedule.id))?.agentDeviceId).toBeUndefined();
+      expect(await storage.deletePausedUnchanged({ ...schedule, status: 'paused', nextFireAt: undefined })).toBe(false);
+      expect(await storage.get(schedule.id)).toMatchObject({ status: 'paused', providerId: 'same-id' });
+    } finally { harness.close(); }
+  });
+
   it('round-trips schedule and run CRUD through SQLite', async () => {
     const harness = createStorageHarness();
     const schedule = baseSchedule({

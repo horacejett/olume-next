@@ -57,7 +57,7 @@ it('checks the normalized source task before remote Review and rechecks visibili
   setRemoteBotSessionLookup(lookup);
   const args = [{ sourceSessionId: ' source ' }];
   await assertRemoteBotInvocationAllowed(args, 'maker:review:start');
-  expect(lookup).toHaveBeenCalledWith('source', 'session');
+  expect(lookup).toHaveBeenCalledWith('source', 'active-session');
   hidden = true;
   await expect(assertRemoteBotInvocationAllowed(args, 'maker:review:start')).rejects.toThrow('[NOT_FOUND]');
 });

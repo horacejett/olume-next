@@ -737,7 +737,7 @@ describe('createContextOverflowRollover', () => {
     deps.getSessionRow.mockResolvedValue({ ...await deps.getSessionRow(), contextTokens: 1200 });
     await expect(createContextOverflowRollover(deps).prepareNativeSessionRecovery('s1', {
       model: 'gpt-6-astra', providerId: 'openai', effort: null, fastMode: false,
-    }, vi.fn())).rejects.toThrow('Cindy history is unavailable');
+    }, vi.fn())).rejects.toThrow('OLUME history is unavailable for native session recovery');
     expect(deps.closeSession).not.toHaveBeenCalled();
     expect(deps.commitRebuild).not.toHaveBeenCalled();
     expect(deps.setPendingHandoff).not.toHaveBeenCalled();
@@ -2437,7 +2437,7 @@ describe('persistedUserContentToWireMessage', () => {
   });
 
   it('projects structured references for legacy persisted messages', () => {
-    const href = 'cindy://project/%2Frepos%2Fcindy';
+    const href = 'olume-next://project/%2Frepos%2Fexample';
     const text = `请处理 ${href}`;
     expect(
       persistedUserContentToWireMessage({
@@ -2456,7 +2456,7 @@ describe('persistedUserContentToWireMessage', () => {
         files: [],
       }),
     ).toBe(
-      '请处理 [Referenced project]\nName: src\nWorking directory: /repos/cindy\n[/Referenced project]',
+      '请处理 [Referenced project]\nName: src\nWorking directory: /repos/example\n[/Referenced project]',
     );
   });
 });

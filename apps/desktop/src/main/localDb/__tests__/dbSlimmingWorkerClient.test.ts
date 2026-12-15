@@ -72,6 +72,7 @@ describe('runDbSlimmingMaintenanceInWorker', () => {
     const resultPromise = runDbSlimmingMaintenanceInWorker(
       {
         userDataDir: 'C:\\user-data',
+        drizzleDir: 'fixture-drizzle',
         dbFilePath: 'C:\\user-data\\owner.db',
         request: createRequest(),
         log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -109,6 +110,7 @@ describe('runDbSlimmingMaintenanceInWorker', () => {
     const resultPromise = runDbSlimmingMaintenanceInWorker(
       {
         userDataDir: 'C:\\user-data',
+        drizzleDir: 'fixture-drizzle',
         dbFilePath: 'C:\\user-data\\owner.db',
         request,
         log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -136,6 +138,7 @@ describe('runDbSlimmingMaintenanceInWorker', () => {
     const resultPromise = runDbSlimmingMaintenanceInWorker(
       {
         userDataDir: 'C:\\user-data',
+        drizzleDir: 'fixture-drizzle',
         dbFilePath: 'C:\\user-data\\owner.db',
         request,
         log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -192,6 +195,7 @@ describe('runDbSlimmingMaintenanceInWorker', () => {
     const resultPromise = runDbSlimmingMaintenanceInWorker(
       {
         userDataDir: 'C:\\user-data',
+        drizzleDir: 'fixture-drizzle',
         dbFilePath: 'C:\\user-data\\owner.db',
         request,
         loadVectorExtension: vi.fn(() => true),
@@ -206,6 +210,7 @@ describe('runDbSlimmingMaintenanceInWorker', () => {
       type: 'start',
       input: {
         userDataDir: 'C:\\user-data',
+        drizzleDir: 'fixture-drizzle',
         dbFilePath: 'C:\\user-data\\owner.db',
         request,
         sqliteVecExtensionPath: 'C:\\native\\vec0.dll',
@@ -242,6 +247,7 @@ describe('runDbSlimmingMaintenanceInWorker', () => {
     const resultPromise = runDbSlimmingMaintenanceInWorker(
       {
         userDataDir: 'C:\\user-data',
+        drizzleDir: 'fixture-drizzle',
         dbFilePath: 'C:\\user-data\\owner.db',
         request: createRequest(),
         signal: controller.signal,
@@ -272,7 +278,7 @@ describe('runDbSlimmingMaintenanceInWorker', () => {
       const child = new FakeUtilityProcess();
       const controller = new AbortController();
       const resultPromise = runDbSlimmingMaintenanceInWorker(
-        { userDataDir, dbFilePath, request, signal: controller.signal, log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } },
+        { userDataDir, dbFilePath, drizzleDir: 'fixture-drizzle', request, signal: controller.signal, log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } },
         () => child,
       );
 
@@ -292,6 +298,7 @@ describe('runDbSlimmingMaintenanceInWorker', () => {
     const child = new FakeUtilityProcess();
     const result = runDbSlimmingMaintenanceInWorker({
       userDataDir: os.tmpdir(),
+      drizzleDir: 'fixture-drizzle',
       dbFilePath: path.join(os.tmpdir(), 'synthetic.db'),
       request: { ...createRequest(), phase: 'swap-prepared' },
       signal: AbortSignal.abort(),
@@ -313,6 +320,7 @@ describe('runDbSlimmingMaintenanceInWorker', () => {
     const resultPromise = runDbSlimmingMaintenanceInWorker(
       {
         userDataDir: 'C:\\user-data',
+        drizzleDir: 'fixture-drizzle',
         dbFilePath: 'C:\\user-data\\owner.db',
         request: createRequest(),
         signal: controller.signal,
@@ -346,6 +354,7 @@ describe('runDbSlimmingMaintenanceInWorker', () => {
     const resultPromise = runDbSlimmingMaintenanceInWorker(
       {
         userDataDir: 'C:\\user-data',
+        drizzleDir: 'fixture-drizzle',
         dbFilePath: 'C:\\user-data\\owner.db',
         request: createRequest(),
         signal: controller.signal,
@@ -392,6 +401,7 @@ describe('runDbSlimmingMaintenanceInWorker', () => {
     const resultPromise = runDbSlimmingMaintenanceInWorker(
       {
         userDataDir: 'C:\\user-data',
+        drizzleDir: 'fixture-drizzle',
         dbFilePath: 'C:\\user-data\\owner.db',
         request: createRequest(),
         log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -425,6 +435,7 @@ describe('runDbSlimmingMaintenanceInWorker', () => {
     const resultPromise = runDbSlimmingMaintenanceInWorker(
       {
         userDataDir: 'C:\\user-data',
+        drizzleDir: 'fixture-drizzle',
         dbFilePath: 'C:\\user-data\\owner.db',
         request: createRequest(),
         log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -443,6 +454,7 @@ describe('runDbSlimmingMaintenanceInWorker', () => {
     const resultPromise = runDbSlimmingMaintenanceInWorker(
       {
         userDataDir: 'C:\\user-data',
+        drizzleDir: 'fixture-drizzle',
         dbFilePath: 'C:\\user-data\\owner.db',
         request: createRequest(),
         log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -465,6 +477,7 @@ describe('runDbSlimmingMaintenanceInWorker', () => {
     const resultPromise = runDbSlimmingMaintenanceInWorker(
       {
         userDataDir: 'C:\\user-data',
+        drizzleDir: 'fixture-drizzle',
         dbFilePath: 'C:\\user-data\\owner.db',
         request: createRequest(),
         log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },

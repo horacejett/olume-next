@@ -6,7 +6,7 @@ export default {
   real: 'SystemCard agent-switch branch and localized native-resume / summary-fallback badges',
   notCovered: 'Actual device transport, Harness startup and native mobile rendering. Uses fixture history.',
   stubs: {
-    'src/renderer/features/bots/useRemoteBots': 'export const useRemoteBots = () => [];',
+    'src/renderer/features/bots/useRemoteBots': 'export const readRemoteBots = () => []; export const useRemoteBots = readRemoteBots;',
     'src/renderer/features/bots/BotCollaborationCard': 'export const BotTaskCard = () => null; export const BotSessionTaskCard = () => null; export const BotSessionTaskMessageTrace = () => null;',
     'src/renderer/features/learn/LearnStatusCard': 'export const LearnStatusCard = () => null;',
   },

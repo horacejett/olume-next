@@ -7,7 +7,7 @@ import { sessionsStore } from '@/lib/sessionsStore';
 import { projectSidebarSessionActivity } from '@/features/cc-agent/sidebar/sidebarRightStatus';
 import { useSessionAttentionKind } from '@/lib/sessionAttentionStore';
 import { useSessionDisplayRunningState } from '@/features/cc-agent/hooks/useSessionDisplayRunningState';
-import { remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
+import { remoteProjectsStore, useRemoteSessionDeviceId } from '@/features/device-link/remoteProjectsStore';
 import {
   getDataOwnerGeneration,
   isDataOwnerGenerationCurrent,
@@ -39,7 +39,12 @@ export function useBotTaskSession(card: BotCollaborationMeta, sessionId?: string
   const navigate = useNavigate();
   const { row, resolved, stale } = useBotDelegation(sessionId ?? card.parentSessionId, card.delegationId);
   const targetId = row?.childSessionId ?? card.childSessionId;
-  const [session, setSession] = useState<Session | null>(null);
+  const parentSessionId = sessionId ?? card.parentSessionId ?? undefined;
+  const sourceDevice = useRemoteSessionDeviceId(parentSessionId);
+  const targetDevice = useRemoteSessionDeviceId(targetId ?? undefined);
+  const originConflict = Boolean(targetDevice && targetDevice !== sourceDevice);
+  const [loaded, setSession] = useState<Session | null>(null);
+  const session = !originConflict && loaded?.id === targetId && loaded?.deviceLinkDeviceId === sourceDevice ? loaded : null;
   const activity = useAgentIslandActivity(targetId ?? '');
   const remoteActivity = useRemoteSessionActivity(targetId ?? '', session?.deviceLinkDeviceId);
   const locallyRunning = useSyncExternalStore(makerChatStore.subscribeAll, () =>
@@ -57,11 +62,14 @@ export function useBotTaskSession(card: BotCollaborationMeta, sessionId?: string
     if (!targetId) return;
     let alive = true;
     const owner = getDataOwnerGeneration();
-    const sourceDeviceId = remoteProjectsStore.getSessionDeviceId(
-      sessionId ?? card.parentSessionId ?? '',
-    );
-    const existingOrigin = remoteProjectsStore.getSessionDeviceId(targetId);
-    if (existingOrigin && existingOrigin !== sourceDeviceId) return;
+    const sourceDeviceId = sourceDevice;
+    if (originConflict) return;
+    const isCurrent = () => {
+      const currentTarget = remoteProjectsStore.getSessionDeviceId(targetId);
+      return alive && isDataOwnerGenerationCurrent(owner)
+        && remoteProjectsStore.getSessionDeviceId(parentSessionId ?? '') === sourceDeviceId
+        && (!currentTarget || currentTarget === sourceDeviceId);
+    };
     if (sourceDeviceId) remoteProjectsStore.pinSessionOrigin(sourceDeviceId, targetId);
     const remoteRead = sourceDeviceId
       ? remoteProjectsStore.captureSessionRead(sourceDeviceId, targetId)
@@ -70,7 +78,7 @@ export function useBotTaskSession(card: BotCollaborationMeta, sessionId?: string
       ? window.electronAPI.deviceLink.invoke(sourceDeviceId, 'local-db:sessions:get', [targetId])
       : sessionService.get(targetId);
     const syncRemote = () => {
-      if (alive && sourceDeviceId && isDataOwnerGenerationCurrent(owner))
+      if (sourceDeviceId && isCurrent())
         setSession(
           remoteProjectsStore
             .getDeviceSessions(sourceDeviceId)
@@ -80,7 +88,7 @@ export function useBotTaskSession(card: BotCollaborationMeta, sessionId?: string
     const offRemote = sourceDeviceId ? remoteProjectsStore.subscribe(syncRemote) : () => {};
     void read
       .then((value) => {
-        if (!alive || !isDataOwnerGenerationCurrent(owner)) return;
+        if (!isCurrent()) return;
         if (sourceDeviceId && remoteRead) {
           const remote = value as Session | null;
           if (remoteRead() && remote?.id === targetId) {
@@ -113,7 +121,7 @@ export function useBotTaskSession(card: BotCollaborationMeta, sessionId?: string
       offRemote();
       offReset();
     };
-  }, [targetId, sessionId, card.parentSessionId]);
+  }, [targetId, parentSessionId, sourceDevice, originConflict]);
   const currentActivity = session
     ? projectSidebarSessionActivity({
         interruption: session,
@@ -129,16 +137,16 @@ export function useBotTaskSession(card: BotCollaborationMeta, sessionId?: string
         hasAttentionNotification: Boolean(attention),
       })
     : null;
-  const sourceDevice = remoteProjectsStore.getSessionDeviceId(
-    sessionId ?? card.parentSessionId ?? '',
-  );
-  const targetDevice = targetId ? remoteProjectsStore.getSessionDeviceId(targetId) : undefined;
-  const originConflict = Boolean(targetDevice && targetDevice !== sourceDevice);
   const live = session?.deviceLinkDeviceId ? remoteActivity : activity;
   const open = useCallback(() => {
     if (!targetId || originConflict) return;
-    void resolveSessionRoute(targetId, session ?? undefined).then((route) => navigate(route));
-  }, [navigate, originConflict, session, targetId]);
+    const owner = getDataOwnerGeneration();
+    void resolveSessionRoute(targetId, session ?? undefined).then((route) => {
+      const currentTarget = remoteProjectsStore.getSessionDeviceId(targetId);
+      if (isDataOwnerGenerationCurrent(owner) && remoteProjectsStore.getSessionDeviceId(parentSessionId ?? '') === sourceDevice
+        && (!currentTarget || currentTarget === sourceDevice)) navigate(route);
+    });
+  }, [navigate, originConflict, session, targetId, parentSessionId, sourceDevice]);
   return {
     row: row ?? null,
     resolved: resolved === true,

@@ -17,9 +17,10 @@ const MIA = { name: 'Mia', description: '', soul: '', systemPrompt: '', user: ''
 let runtime: CompanionCloudRuntime | undefined;
 afterEach(() => { runtime?.dispose(); runtime = undefined; });
 
-function setup(options: { home: string | null; handler?: ApiHandler; devices?: DeviceLinkDeviceView[]; profiles?: string[];
+function setup(options: { onRetiredCopy?: CompanionCloudHost['onRetiredCopy']; home: string | null; handler?: ApiHandler; devices?: DeviceLinkDeviceView[]; profiles?: string[];
   installationId?: string; probe?: (deviceId: string) => Promise<boolean>; values?: Array<{ key: string; value: unknown }>;
   readValues?: () => Promise<Array<{ key: string; value: unknown }>>; syncProfile?: (botId: string) => Promise<void>;
+  pendingReplyClientId?: CompanionCloudHost['pendingReplyClientId']; rowsAfter?: CompanionCloudHost['rowsAfter'];
   turnActive?: () => boolean; homeLink?: CompanionCloudHost['homeLink']; stopBotTurns?: CompanionCloudHost['stopBotTurns'];
   canonicalSession?: CompanionCloudHost['canonicalSession']; paused?: (botId: string) => boolean }) {
   const actors: CompanionRuntimeActor[] = [{ id: 'actor-1', kind: 'bot', externalId: 'bot_mia', name: 'Mia', avatar: null, homeDeviceId: options.home }];
@@ -39,8 +40,10 @@ function setup(options: { home: string | null; handler?: ApiHandler; devices?: D
   const host: CompanionCloudHost = {
     homes: createCompanionHomeRegistry(), openState: () => state,
     readValues: options.readValues ?? (async () => options.values ?? [{ key: 'companion.profile.v1', value: { name: 'Mia' } }]),
-    canonicalSession: options.canonicalSession ?? (async () => 'session-1'), rowsAfter: async () => [], latestRows: async () => [],
+    canonicalSession: options.canonicalSession ?? (async () => 'session-1'), rowsAfter: options.rowsAfter ?? (async () => []), latestRows: async () => [],
     deliverToCanonical: async () => ({ ok: true }),
+    ...(options.pendingReplyClientId ? { pendingReplyClientId: options.pendingReplyClientId } : {}),
+    ...(options.onRetiredCopy ? { onRetiredCopy: options.onRetiredCopy } : {}),
     materializer: local.host, listDevices: async () => options.devices ?? [],
     ...(options.installationId ? { installationId: () => options.installationId! } : {}),
     ...(options.probe ? { probeCompanionCloud: options.probe } : {}),
@@ -195,6 +198,27 @@ describe('transfer', () => {
       readValues: async () => [{ key: 'companion.profile.v1', value: { name: `Mia ${tick++}` } }] });
     expect(await busy.runtime.transfer('bot_mia', 'laptop')).toEqual({ ok: false, code: 'FAILED' });
     expect(busy.calls.some(call => call.method === 'PATCH')).toBe(false);
+  });
+
+  it.each(['profile', 'mirror'])('stops an in-flight %s before writing after hand-over', async stage => {
+    let release!: () => void;
+    const held = new Promise<void>(done => { release = done; });
+    const t = setup({ home: 'desk',
+      readValues: async () => {
+        if (stage === 'profile') await held;
+        return [{ key: 'companion.profile.v1', value: MIA }];
+      },
+      canonicalSession: async () => { if (stage === 'mirror') await held; return 'session-1'; },
+    });
+    const pass = t.runtime.syncNow();
+    await new Promise(done => setImmediate(done));
+    t.actors[0]!.homeDeviceId = 'laptop';
+    t.runtime.reconcile([{ id: 'bot_mia', status: 'active' }]);
+    const before = t.calls.length;
+    release();
+    await pass;
+    expect(t.calls.slice(before)).toEqual([]);
+    expect(t.state.isDemoted('bot_mia')).toBe(true);
   });
 
   it('waits for a background upload already in flight before flushing and moving the home', async () => {
@@ -521,6 +545,106 @@ describe('review fixes', () => {
   });
 });
 
+describe('retirement proof on reconnect', () => {
+  const local = [{ id: 'bot_mia', status: 'active' }];
+  const marker = { key: 'companion.deleted.v2:actor-1', value: { actorId: 'actor-1', disposition: 'keep_project' } };
+  const inspect = () => vi.fn(async (_botId: string, _disposition: string, assertCurrent: () => void) => assertCurrent());
+  function retired(handler: ApiHandler = () => [marker], bound = true) {
+    const onRetiredCopy = inspect();
+    const t = setup({ home: null, handler, onRetiredCopy });
+    t.actors[0]!.disabled = true;
+    if (bound) t.state.update('bot_mia', 'actor-1', entry => { entry.demoted = true; });
+    return { ...t, onRetiredCopy };
+  }
+  const tick = () => new Promise<void>(done => setImmediate(done));
+
+  it('reads actor.deleteDisposition directly on reconnect without querying preferences', async () => {
+    const t = retired();
+    t.actors[0]!.deleteDisposition = 'keep_project';
+    t.runtime.reconcile(local);
+    t.runtime.reconcile(local);
+    await tick();
+    t.runtime.reconcile(local);
+    expect(t.calls).toEqual([]);
+    expect(t.onRetiredCopy).toHaveBeenCalledExactlyOnceWith('bot_mia', 'keep_project', expect.any(Function));
+    expect(t.runtime.isShadowed('bot_mia')).toBe(true);
+  });
+
+  it('checks the human v2 preference once, retaining an offline copy through retry', async () => {
+    let attempts = 0;
+    const t = retired(() => {
+      if (!attempts++) throw new Error('ECONNRESET');
+      return [marker];
+    });
+    t.runtime.reconcile(local);
+    await tick();
+    expect(t.onRetiredCopy).not.toHaveBeenCalled();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+    try {
+      t.runtime.reconcile(local);
+      t.runtime.reconcile(local);
+      await tick();
+      expect(t.calls).toHaveLength(2);
+      expect(t.calls[1]).toEqual({ route: '/preferences?key=companion.deleted.v2%3Aactor-1', method: 'GET', actorId: undefined, data: undefined });
+      expect(t.onRetiredCopy).toHaveBeenCalledExactlyOnceWith('bot_mia', 'keep_project', expect.any(Function));
+    } finally { clock.mockRestore(); }
+  });
+
+  it.each(['unbound', 'replaced', 'wrong actor', 'legacy', 'other home', 'undefined home', 'not disabled', 'duplicate'])(
+    'never infers a disposition from %s', async change => {
+      const t = retired(() => [marker], change !== 'unbound');
+      const actor = t.actors[0]!;
+      actor.deleteDisposition = 'purge';
+      if (change === 'wrong actor') actor.id = 'another';
+      if (change === 'legacy') actor.homeDeviceId = 'desk';
+      if (change === 'other home') actor.homeDeviceId = 'other';
+      if (change === 'undefined home') delete actor.homeDeviceId;
+      if (change === 'not disabled') actor.disabled = false;
+      if (change === 'duplicate' || change === 'replaced') t.actors.push({ ...actor, id: 'other', disabled: change === 'duplicate' });
+      t.runtime.reconcile(local);
+      await tick();
+      t.runtime.reconcile(local);
+      await tick();
+      expect(t.onRetiredCopy).not.toHaveBeenCalled();
+      expect(t.calls).toEqual([]);
+    });
+
+  it.each(['cancel', 'switch', 'replacement', 'repair', 'removed profile'])('drops a late proof after %s', async change => {
+    let release!: () => void;
+    const held = new Promise<void>(done => { release = done; });
+    const t = retired(async () => { await held; return [marker]; });
+    t.runtime.reconcile(local);
+    expect(t.calls).toHaveLength(1);
+    if (change === 'cancel') t.runtime.dispose();
+    if (change === 'switch') t.actors[0]!.homeDeviceId = 'other';
+    if (change === 'replacement') t.actors.push({ ...t.actors[0]!, id: 'new', disabled: false });
+    if (change === 'repair') {
+      t.actors[0]!.disabled = false;
+      t.runtime.reconcile(local);
+      t.actors[0]!.disabled = true;
+    }
+    if (change === 'removed profile') t.runtime.reconcile([]);
+    release();
+    await tick();
+    expect(t.onRetiredCopy).not.toHaveBeenCalled();
+  });
+
+  it('keeps content when the guard changes during a review, then rechecks on reconnect', async () => {
+    const t = retired();
+    let committed = 0;
+    t.onRetiredCopy.mockImplementationOnce(async (_id, _choice, assertCurrent) => {
+      t.actors[0]!.homeDeviceId = 'desk';
+      assertCurrent();
+      committed++;
+    });
+    t.runtime.reconcile(local);
+    await tick();
+    expect(committed).toBe(0);
+    expect(t.state.isDemoted('bot_mia')).toBe(true);
+    expect(t.calls.every(call => call.method === 'GET')).toBe(true);
+  });
+});
+
 describe('installation guard', () => {
   const guarded = (owner: string | { installationId: string; deviceId: string } | null) => {
     const record = typeof owner === 'string' ? { installationId: owner } : owner;
@@ -540,6 +664,15 @@ describe('installation guard', () => {
       return {};
     } });
   };
+
+  it.each(['install-a', 'install-b'])('旧安装记录 %s 没有设备字段时按安装归属判断，不自动认领', async (owner) => {
+    const t = guarded(owner);
+    t.runtime.reconcile([{ id: 'bot_mia', status: 'active' }]);
+    await vi.waitFor(() => expect(t.runtime.installConfirmed('bot_mia') || t.runtime.isShadowed('bot_mia')).toBe(true));
+    expect(t.runtime.installConfirmed('bot_mia')).toBe(owner === 'install-a');
+    expect(t.runtime.isShadowed('bot_mia')).toBe(owner !== 'install-a');
+    expect(t.calls.filter(call => call.method === 'POST' && (call.data as { key?: string }).key === 'companion.install.v1')).toHaveLength(0);
+  });
 
   it('shadows a companion another installation on this device runs', async () => {
     const t = guarded({ installationId: 'install-b', deviceId: 'desk' });
@@ -659,6 +792,228 @@ describe('installation guard', () => {
     expect(t.calls.some(call => call.method === 'POST' && (call.data as { key?: string; value?: unknown }).key === 'companion.install.v1'
       && JSON.stringify((call.data as { value: unknown }).value) === JSON.stringify({ installationId: 'install-a', deviceId: 'desk' }))).toBe(true);
     await vi.waitFor(() => expect(t.state.isDemoted('bot_mia')).toBe(false));
+    expect(t.runtime.isShadowed('bot_mia')).toBe(false);
+  });
+
+  const here = [{ id: 'bot_mia', status: 'active' }];
+  const clone = [{ key: 'companion.install.v1', value: { installationId: 'install-a', deviceId: 'old' }, revision: 4 }];
+
+  it.each(['move', 'replace', 'dispose'])('ignores a late install read after %s', async change => {
+    let resolve!: (rows: typeof clone) => void;
+    const read = new Promise<typeof clone>(done => { resolve = done; });
+    const t = setup({ home: 'desk', installationId: 'install-a', handler: () => read });
+    t.runtime.reconcile(here);
+    if (change === 'move') t.actors[0]!.homeDeviceId = 'other';
+    if (change === 'replace') t.actors[0]!.id = 'replacement';
+    if (change === 'dispose') t.runtime.dispose();
+    resolve([]);
+    await new Promise(done => setImmediate(done));
+    expect(t.calls.map(call => call.method)).toEqual(['GET']);
+    expect(t.runtime.installConfirmed('bot_mia')).toBe(false);
+  });
+
+  it('re-checks an installation on this device after the other installation hands it back', async () => {
+    let installationId = 'other';
+    const t = setup({ home: 'desk', installationId: 'mine', handler: (route, method) => {
+      if (route === '/preferences' && method === 'GET') return [
+        { key: 'companion.profile.v1', value: MIA, revision: 1 },
+        { key: 'companion.install.v1', value: { installationId, deviceId: 'desk' }, revision: 1 },
+      ];
+      if (route === '/conversations') return { id: ROOM };
+      if (route.includes('/messages?')) return [];
+      return {};
+    } });
+    t.state.update('bot_mia', 'actor-1', row => { row.demoted = true; });
+    t.local.setProfile({ status: 'active', displayName: 'Mia', description: '' });
+    t.runtime.reconcile(here);
+    await new Promise(done => setImmediate(done));
+    expect(t.state.isDemoted('bot_mia')).toBe(true);
+    installationId = 'mine';
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 121_000);
+    try {
+      t.runtime.reconcile(here);
+      await new Promise(done => setImmediate(done));
+      expect(t.state.isDemoted('bot_mia')).toBe(false);
+      expect(t.local.host.updateProfile).toHaveBeenCalledOnce();
+    } finally { clock.mockRestore(); }
+  });
+
+  it.each(['in', 'out'])('accepts authoritative %s move when its notification precedes the matching HTTP response', async direction => {
+    const arriving = direction === 'in';
+    const target = arriving ? 'desk' : 'laptop';
+    let release!: () => void;
+    const moved = new Promise<void>(done => { release = done; });
+    const t = setup({ home: arriving ? 'laptop' : 'desk', devices: [device('laptop')], handler: (route, method) => {
+      if (method === 'PATCH') return moved;
+      if (route === '/preferences') return method === 'GET' ? [{ key: 'companion.profile.v1', value: MIA, revision: 1 }] : { revision: 1 };
+      if (route === '/conversations') return { id: ROOM };
+      return [];
+    } });
+    const action = arriving ? t.runtime.takeOver('bot_mia') : t.runtime.transfer('bot_mia', target);
+    await vi.waitFor(() => expect(t.calls.some(call => call.method === 'PATCH')).toBe(true));
+    t.actors[0] = { ...t.actors[0]!, homeDeviceId: target };
+    t.runtime.reconcile(here);
+    release();
+    expect(await action).toEqual({ ok: true });
+    expect(t.state.isDemoted('bot_mia')).toBe(!arriving);
+    expect(t.local.host.createProfile).toHaveBeenCalledTimes(arriving ? 1 : 0);
+  });
+
+  it('does not overlap a manual take-over with an automatic claim', async () => {
+    let release!: () => void;
+    const held = new Promise<void>(done => { release = done; });
+    const t = setup({ home: 'desk', handler: (_route, method) => method === 'PATCH' ? held : [] });
+    t.runtime.reconcile([]);
+    const result = await t.runtime.takeOver('bot_mia');
+    release();
+    expect(result).toEqual({ ok: false, code: 'BUSY' });
+    expect(t.calls.filter(call => call.method === 'PATCH')).toHaveLength(1);
+  });
+
+  it('ignores an old home acknowledgement even if the same actor has since moved back', async () => {
+    let release!: () => void;
+    const ack = new Promise<void>(done => { release = done; });
+    let patches = 0;
+    const t = setup({ home: 'desk', installationId: 'install-a', handler: (_route, method) => {
+      if (method === 'GET') return clone;
+      if (method === 'PATCH' && ++patches === 1) return ack;
+      throw new Error('OFFLINE');
+    } });
+    t.runtime.reconcile(here);
+    await vi.waitFor(() => expect(patches).toBe(1));
+    t.actors[0]!.homeDeviceId = 'other';
+    t.runtime.reconcile(here);
+    t.actors[0]!.homeDeviceId = 'desk';
+    t.runtime.reconcile(here);
+    release();
+    await new Promise(done => setImmediate(done));
+    expect(t.calls.filter(call => call.method === 'POST')).toEqual([]);
+    expect(t.state.isDemoted('bot_mia')).toBe(true);
+    expect(patches).toBe(2);
+  });
+
+  it('does not lift demotion when a take-over loses the home during materialization', async () => {
+    let release!: () => void;
+    const update = new Promise<void>(done => { release = done; });
+    const t = setup({ home: 'laptop' });
+    t.local.setProfile({ status: 'active', displayName: 'Mia', description: '' });
+    vi.mocked(t.local.host.updateProfile).mockImplementationOnce(() => update);
+    const taking = t.runtime.takeOver('bot_mia');
+    await vi.waitFor(() => expect(t.local.host.updateProfile).toHaveBeenCalledOnce());
+    t.actors[0]!.homeDeviceId = 'other';
+    t.runtime.reconcile(here);
+    release();
+    expect(await taking).toMatchObject({ ok: false });
+    expect(t.state.isDemoted('bot_mia')).toBe(true);
+    expect(t.local.host.ensureCanonicalSession).not.toHaveBeenCalled();
+    const since = t.state.bot('bot_mia')?.demotedAt;
+    expect(since).toEqual(expect.any(Number));
+    t.runtime.reconcile(here);
+    expect(t.state.bot('bot_mia')?.demotedAt).toBe(since);
+  });
+
+  it('迁出前开始、迁出后落盘的回复留在原机，迁回后仍能上传新回复', async () => {
+    const started = Date.now() - 1000;
+    const pendingReplyClientId = vi.fn((sessionId: string) => sessionId === 'session-1' ? 'streaming' : undefined);
+    const t = setup({ home: 'desk', pendingReplyClientId, rowsAfter: async (_sessionId, cursor) =>
+      t.local.rows.filter(row => row.createdAt > cursor.createdAt || (row.createdAt === cursor.createdAt && row.id > cursor.id)) });
+    t.local.setProfile({ status: 'active', displayName: 'Mia', description: '' });
+    t.state.update('bot_mia', 'actor-1', entry => {
+      entry.mirror = { sessionId: 'session-1', createdAt: started - 1, id: 'before' };
+    });
+    t.actors[0]!.homeDeviceId = 'laptop';
+    t.runtime.reconcile(here);
+    const reply = { role: 'assistant', agentMeta: null, content: JSON.stringify([{ type: 'text', text: '原机回复' }]) };
+    t.local.rows.push({ ...reply, id: 'late', clientId: 'streaming', createdAt: started });
+    expect(await t.runtime.takeOver('bot_mia')).toEqual({ ok: true });
+    t.local.rows.push({ ...reply, id: 'fresh', clientId: 'new', createdAt: Date.now() });
+    await t.runtime.syncNow();
+    const imports = t.calls.filter(call => call.route.endsWith('/import')).map(call => call.data);
+    expect(imports).toMatchObject([{ messages: [{ sourceId: 'cindy:session-1:fresh' }] }]);
+    expect(t.state.bot('bot_mia')?.mirror?.localOnly).toContain('streaming');
+    expect(t.local.rows.map(row => row.id)).toEqual(['late', 'fresh']);
+  });
+
+  it('binds the installation confirmation to the active actor before the next reconcile', async () => {
+    const t = guarded({ installationId: 'install-a', deviceId: 'desk' });
+    t.runtime.reconcile(here);
+    await vi.waitFor(() => expect(t.runtime.installConfirmed('bot_mia', 'actor-1')).toBe(true));
+    t.actors[0] = { ...t.actors[0]!, id: 'new' };
+    expect(t.runtime.installConfirmed('bot_mia', 'actor-1')).toBe(false);
+    expect(t.runtime.installConfirmed('bot_mia', 'new')).toBe(false);
+    t.runtime.reconcile(here);
+    await vi.waitFor(() => expect(t.runtime.installConfirmed('bot_mia', 'new')).toBe(true));
+    expect(t.runtime.installConfirmed('bot_mia', 'actor-1')).toBe(false);
+  });
+
+  it('rechecks the installation before retirement even inside the ownership cache window', async () => {
+    let installationId = 'mine';
+    const t = setup({ home: 'desk', installationId, handler: (route, method) => {
+      if (route === '/preferences' && method === 'GET') return [
+        { key: 'companion.install.v1', value: { installationId, deviceId: 'desk' }, revision: 2 },
+      ];
+      return {};
+    } });
+    t.runtime.reconcile(here);
+    await vi.waitFor(() => expect(t.runtime.installConfirmed('bot_mia', 'actor-1')).toBe(true));
+    installationId = 'other';
+    await t.runtime.retire('bot_mia');
+    expect(t.calls.some(call => call.method === 'PATCH')).toBe(false);
+    expect(t.state.bot('bot_mia')?.retirePending).toBeUndefined();
+    expect(t.runtime.isShadowed('bot_mia')).toBe(true);
+  });
+
+  it('does not let old actor evidence authorize retirement of a new namesake', async () => {
+    const t = setup({ home: 'desk' });
+    t.state.update('bot_mia', 'old', entry => { entry.prefsSeeded = true; });
+    await t.runtime.retire('bot_mia');
+    expect(t.calls).toEqual([]);
+    expect(t.state.bot('bot_mia')?.actorId).toBe('old');
+  });
+
+  it('clears a lost retirement response after the original profile has already gone', () => {
+    const t = setup({ home: 'desk' });
+    t.state.update('bot_mia', 'actor-1', entry => { entry.retirePending = true; });
+    t.actors[0]!.disabled = true;
+    t.runtime.reconcile([]);
+    expect(t.state.bot('bot_mia')?.retirePending).toBeUndefined();
+    expect(t.calls).toEqual([]);
+  });
+
+  it('does not let a late history room overwrite the replacement actor', async () => {
+    let release!: () => void;
+    const held = new Promise<void>(done => { release = done; });
+    const t = setup({ home: 'other', handler: async route => {
+      await held;
+      return route === '/conversations' ? { id: ROOM } : [];
+    } });
+    const history = t.runtime.transcript('bot_mia');
+    t.actors[0] = { ...t.actors[0]!, id: 'new' };
+    t.state.update('bot_mia', 'new', row => { row.demoted = true; });
+    t.runtime.reconcile(here);
+    release();
+    await expect(history).rejects.toThrow('COMPANION_HOME_CHANGED');
+    expect(t.state.bot('bot_mia')).toMatchObject({ actorId: 'new', demoted: true });
+  });
+
+  it('does not copy a retirement pending for an old actor to its replacement', async () => {
+    const t = setup({ home: 'desk' });
+    t.state.update('bot_mia', 'retired', entry => { entry.retirePending = true; });
+    t.runtime.reconcile(here);
+    await new Promise(done => setImmediate(done));
+    expect(t.calls).toEqual([]);
+    expect(t.actors[0]!.disabled).toBeFalsy();
+  });
+
+  it('treats a disk-cloned installationId whose cloud record belongs to another deviceId as handed and updates deviceId', async () => {
+    const t = guarded({ installationId: 'install-a', deviceId: 'old-mac' });
+    t.local.setProfile({ status: 'active', displayName: 'Mia', description: '' });
+    t.runtime.reconcile([{ id: 'bot_mia', status: 'active' }]);
+    await vi.waitFor(() => expect(t.runtime.installConfirmed('bot_mia')).toBe(true));
+    await vi.waitFor(() => expect(t.local.host.updateProfile).toHaveBeenCalledOnce());
+    expect(t.calls.some(call => call.method === 'POST'
+      && (call.data as { key?: string; value?: unknown }).key === 'companion.install.v1'
+      && JSON.stringify((call.data as { value: unknown }).value) === JSON.stringify({ installationId: 'install-a', deviceId: 'desk' }))).toBe(true);
     expect(t.runtime.isShadowed('bot_mia')).toBe(false);
   });
 });

@@ -11182,10 +11182,14 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     getTarget: async () => {
       const row = await agentSwitchDeps.getSessionRow(sessionId);
       return row ? { agentKind: dbToMakerAgentKind(row.agentKind), status: row.status,
-        remoteHostId: row.remoteHostId, orcaRole: row.orcaRole } : null;
+        agentDeviceId: row.agentDeviceId, remoteHostId: row.remoteHostId, orcaRole: row.orcaRole } : null;
     },
     isBusy: () => isSessionInTurn(sessionId) || !!maker.getSession(sessionId)?.isTurnRunning(),
-    resolveSelection: async (route) => {
+    resolveSelection: async (route, target) => {
+      // 复用锁内已核验的会话快照，避免二次查询时把消失的远端任务当成本机任务。
+      if (target.agentDeviceId && !target.remoteHostId) {
+        return resolveScheduledModelSelectionLive(route, { agentDeviceId: target.agentDeviceId });
+      }
       const reroute = await assertModelRouteUsable(route.agentKind, route.model, route.providerId);
       return resolveScheduledModelSelectionLive({ ...route,
         providerId: reroute && shouldApplyExclusiveProviderRerouteLive(route.providerId)
@@ -12896,6 +12900,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         return 'rebuilt';
       },
       isTurnActive: companionTurnActive,
+      pendingReplyClientId: sessionId => getSessionTextSnapshot(sessionId)?.persistId,
       // Moving a companion that is still working, when the user chose to stop it first.
       stopTurn: stopSessionTurnExplicitly,
       listDevices: listCompanionDevices,
@@ -17948,6 +17953,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       .drizzle.select({
         status: sessions.status,
         source: sessions.source,
+        botId: botSessionLinks.botId,
         botRole: botSessionLinks.role,
         botLinkArchivedAt: botSessionLinks.archivedAt,
         botStatus: botProfiles.status,
@@ -17968,6 +17974,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       .where(eq(sessions.id, sessionId))
       .limit(1);
     if (!row) return null;
+    if (row.source === 'bot' && isShadowedCompanionCanonical(
+      { botId: row.botId, role: row.botRole }, isCompanionShadowed,
+    )) return null;
     return {
       ...row,
       botRole: row.botStatus === 'active' && !row.botHiddenAt && row.botLinkArchivedAt === null
@@ -18123,13 +18132,18 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     recordPiNativeCompatOverride: async (providerId, modelId, compat, routeKey) =>
       recordPiNativeCompatOverride(providerId, modelId, compat, routeKey),
     replayUserMessage: async (sessionId, content, agentFacingWireContent, recovery) => {
-      const [row] = await getDbClient()
+      const ownerScope = captureDataOwnerBroadcastScope();
+      const dbSnapshot = getCurrentDbClientSnapshot();
+      if (!dbSnapshot) return { accepted: false };
+      const isReplayCurrent = () => !recovery?.signal?.aborted &&
+        isDataOwnerBroadcastScopeCurrent(ownerScope) &&
+        getCurrentDbClientSnapshot()?.clientEpoch === dbSnapshot.clientEpoch;
+      const [row] = await dbSnapshot.client
         .drizzle.select()
         .from(sessions)
         .where(eq(sessions.id, sessionId))
         .limit(1);
-      if (!row?.workingDir) return { accepted: false };
-      if (recovery?.signal?.aborted) return { accepted: false };
+      if (!row?.workingDir || !isReplayCurrent()) return { accepted: false };
       const createOpts = buildCreateOptsWithStderr({
         id: sessionId,
         agentKind: dbToMakerAgentKind(row.agentKind),
@@ -18158,36 +18172,46 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         const writableDirs = await readSessionWritableDirsFromDb(sessionId).catch(() => []);
         if (writableDirs.length > 0) createOpts.writableDirs = writableDirs;
       }
+      if (!isReplayCurrent()) return { accepted: false };
       const recoveryIntent = recovery?.continueFromHistory
         ? restoreAutoReviewUserIntent(await readAutoReviewHistory(sessionId), {
             clientId: recovery.sourceUserClientId,
             content: recovery.sourceUserContent,
           })
         : undefined;
-      if (recovery?.continueFromHistory) {
-        const current = await readContextRecoverySession(sessionId);
-        if (!current || !canContinueContextRecovery(current) || current.status !== 'active'
-          || isHeadlessGhostSetupTurn(sessionId) || bindingStore.findByTarget(sessionId)) {
-          return { accepted: false };
+      const sendReplay = async () => {
+        // 已持有发送锁。项目准备期间仍可能迁出，普通溢出重放也要复核伙伴归属。
+        if (!isReplayCurrent()) return { accepted: false };
+        if (row.source === 'bot' || recovery?.continueFromHistory) {
+          const current = await readContextRecoverySession(sessionId);
+          if (!isReplayCurrent() || !current || current.source !== row.source || current.status !== 'active') {
+            return { accepted: false };
+          }
+          if (current.source === 'bot' && (!current.botRole || current.botRole === 'history')) {
+            return { accepted: false };
+          }
+          if (recovery?.continueFromHistory && (!canContinueContextRecovery(current)
+            || isHeadlessGhostSetupTurn(sessionId) || bindingStore.findByTarget(sessionId))) {
+            return { accepted: false };
+          }
         }
-      }
-      const sendReplay = () => sendToAgentAcceptedUnlocked(
-        sessionId,
-        persistedUserContentToWireMessage(agentFacingWireContent ?? content),
-        createOpts,
-        recovery?.continueFromHistory
-          ? {
-              signal: recovery.signal,
-              [PI_CACHE_RECOVERY_EXPECTATION]: recovery.piCacheCompatibility,
-              ...(recovery.piCacheCompatibility ? { retryUserClientId: recovery.sourceUserClientId } : {}),
-              [INHERITED_CAPABILITY_SELECTION]: recovery.sourceCapabilitySelectionText,
-              // The internal continuation is not fresh user authorization. Restore
-              // intent from authored history, never attachment/quote projections.
-              [AUTO_REVIEW_SOURCE_CONTENT]: readAutoReviewUserText(recovery.sourceUserContent) ?? '',
-              [AUTO_REVIEW_USER_INTENT]: recoveryIntent,
-            }
-          : { signal: recovery?.signal },
-      );
+        return sendToAgentAcceptedUnlocked(
+          sessionId,
+          persistedUserContentToWireMessage(agentFacingWireContent ?? content),
+          createOpts,
+          recovery?.continueFromHistory
+            ? {
+                signal: recovery.signal,
+                [PI_CACHE_RECOVERY_EXPECTATION]: recovery.piCacheCompatibility,
+                ...(recovery.piCacheCompatibility ? { retryUserClientId: recovery.sourceUserClientId } : {}),
+                [INHERITED_CAPABILITY_SELECTION]: recovery.sourceCapabilitySelectionText,
+                // 内部续接不代表新的用户授权，只从原始历史还原意图，不采信附件或引用投影。
+                [AUTO_REVIEW_SOURCE_CONTENT]: readAutoReviewUserText(recovery.sourceUserContent) ?? '',
+                [AUTO_REVIEW_USER_INTENT]: recoveryIntent,
+              }
+            : { signal: recovery?.signal },
+        );
+      };
       const result = row.remoteHostId ? await sendReplay()
         : await withCindyMakeProjectUse(app.getPath('userData'), row.workingDir, sendReplay);
       return { accepted: result.accepted === true };
@@ -18216,6 +18240,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       .drizzle.select({
         source: sessions.source,
         role: botSessionLinks.role,
+        botId: botSessionLinks.botId,
         profileStatus: botProfiles.status,
       })
       .from(sessions)
@@ -18253,7 +18278,14 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       readonly [MCP_APP_MESSAGE_GUARD]?: McpAppMessageGuard;
       readonly [REPLY_QUOTE_SOURCE_CONTENT]?: string;
     };
+    // 插话不经过新一轮发送锁。附件准备与授权等待期间，伙伴可能已迁到另一台设备。
+    const assertSteerHome = () => {
+      if (botInput?.source === 'bot' && isShadowedCompanionCanonical(botInput, isCompanionShadowed)) {
+        throwIpcError('PRECONDITION_FAILED', SHADOWED_COMPANION_INPUT_MESSAGE);
+      }
+    };
     const readCurrentSteerSession = () => {
+      assertSteerHome();
       const current = maker.getSession(sessionId);
       if (!current) {
         log.warn('steer: session not running', { sessionId });
@@ -18396,11 +18428,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       // A channel route vouches only for its triggering sender; steered input ends that.
       noteInteractionRouteSteer(sess);
       await sess.steer(steerPayload as never, {
-        ...(so[MCP_APP_MESSAGE_GUARD] || so.beforeProviderStart || appContext?.text ? {
+        ...(so[MCP_APP_MESSAGE_GUARD] || so.beforeProviderStart || appContext?.text || botInput?.source === 'bot' ? {
           beforeProviderStart: async () => {
             await so[MCP_APP_MESSAGE_GUARD]?.();
             await appContext?.assertCurrent();
             await so.beforeProviderStart?.();
+            assertSteerHome();
           },
         } : {}),
         logTitle: meta?.title,
@@ -18416,6 +18449,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       steerNotePlan?.commit();
       log.info('steer: delivered', { sessionId, agentKind: sess.agentKind });
     } catch (err) {
+      if (isIpcError(err) && err.code === 'PRECONDITION_FAILED' && err.message.endsWith(SHADOWED_COMPANION_INPUT_MESSAGE)) throw err;
       const messageText = err instanceof Error ? err.message : String(err);
       const isClosedDeliveryFailure =
         /session (?:is )?closed|closed session|input queue is closed/i.test(messageText);

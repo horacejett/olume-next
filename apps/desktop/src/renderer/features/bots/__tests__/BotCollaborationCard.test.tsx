@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useBotTaskSession } from '../BotSessionTaskLink';
 import { BotSessionTaskCard, BotSessionTaskMessageTrace } from '../BotCollaborationCard';
 import { SessionQuickSendProvider, useSessionQuickSend } from '@/components/chat/SessionQuickSendContext';
 import type { BotCollaborationMeta } from '../../../../shared/botCollaboration';
@@ -83,6 +84,7 @@ vi.mock('@/features/cc-agent/hooks/useSessionDisplayRunningState', () => ({
   }),
 }));
 vi.mock('@/features/device-link/remoteProjectsStore', () => ({
+  useRemoteSessionDeviceId: (id?: string) => id ? mocks.origin(id) : undefined,
   remoteProjectsStore: {
     getSessionDeviceId: mocks.origin,
     pinSessionOrigin: mocks.pin,
@@ -406,4 +408,16 @@ it('keeps expanded child result controls read-only inside a writable parent', as
   expect((submit as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(submit);
   expect(send).not.toHaveBeenCalled();
+});
+
+it('stops opening the former child when its parent changes home', async () => {
+  mocks.origin.mockReturnValue('old-mac');
+  const view = renderHook(() => useBotTaskSession(card));
+  await waitFor(() => expect(view.result.current.session?.title).toBe('Remote title'));
+  mocks.origin.mockImplementation((id: string) => id === 'parent' ? 'new-mac' : 'old-mac');
+  view.rerender();
+  expect(view.result.current.originConflict).toBe(true);
+  expect(view.result.current.session).toBeNull();
+  view.result.current.open();
+  expect(mocks.navigate).not.toHaveBeenCalled();
 });

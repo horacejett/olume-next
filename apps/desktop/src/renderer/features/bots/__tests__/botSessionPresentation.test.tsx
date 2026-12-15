@@ -165,3 +165,29 @@ it.each(['history', 'channel'])('checks remote %s links before displaying a sear
     expect(h.invoke).toHaveBeenCalledTimes(1);
   }
 });
+
+it('does not replace a verified local main chat with an explicit former-host transcript', async () => {
+  h.params.deviceId = 'former';
+  remoteProjectsStore.claimLocalCompanionSessionOrigin('chat');
+  h.invoke.mockResolvedValue({ id: 'bot', sessions: [{ id: 'chat', role: 'canonical', status: 'active' }] });
+  await act(async () => { render(<BotHistorySessionView />); });
+  expect(screen.getByText('unavailable')).toBeTruthy();
+  expect(h.invoke).not.toHaveBeenCalledWith('former', 'local-db:sessions:get', ['chat']);
+  expect(remoteProjectsStore.hasLocalCompanionSessionOrigin('chat')).toBe(true);
+});
+
+it('rejects a former transcript response after the verified main chat has moved', async () => {
+  h.params.deviceId = 'former';
+  let settle!: (value: unknown) => void;
+  h.invoke.mockResolvedValueOnce({ id: 'bot', sessions: [{ id: 'chat', role: 'canonical', status: 'active' }] })
+    .mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
+  remoteProjectsStore.markCompanionSessionOrigin('former', 'chat');
+  await act(async () => { render(<BotHistorySessionView />); });
+  await act(async () => {
+    remoteProjectsStore.claimLocalCompanionSessionOrigin('chat');
+    settle({ id: 'chat', source: 'bot', status: 'active' });
+  });
+  expect(screen.getByText('unavailable')).toBeTruthy();
+  expect(remoteProjectsStore.getDeviceSessions('former')).toEqual([]);
+  expect(remoteProjectsStore.hasLocalCompanionSessionOrigin('chat')).toBe(true);
+});

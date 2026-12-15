@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, args?: { device?: string }) => args?.device ? `${key} ${args.device}` : key,
   }),
 }));
 
@@ -61,7 +61,9 @@ vi.mock('@/components/new-chat/ModelSelector', () => ({
     selectedRowClickOpensConfiguration,
     reselectEmitsChange,
     onProviderChange,
+    remoteAgent,
   }: {
+    remoteAgent?: { devices: readonly { deviceId: string; name: string }[] };
     overlayContentClassName?: string;
     selectedRowClickOpensConfiguration?: boolean;
     reselectEmitsChange?: boolean;
@@ -76,12 +78,25 @@ vi.mock('@/components/new-chat/ModelSelector', () => ({
       data-reselect-emits-change={String(reselectEmitsChange === true)}
       data-provider-change={String(onProviderChange !== undefined)}
       onClick={() => onProviderChange?.('openai')}
-    />
+    >
+      {remoteAgent?.devices.map((device) => <span key={device.deviceId}>{device.name}</span>)}
+    </div>
   ),
   ModelIconMark: () => null,
 }));
 
 vi.mock('@/hooks/useAvailableAgents', () => ({ useModelPickerAgents: () => ['claude-code', 'codex', 'pi'] }));
+
+// #6832 · unit/jsdom。保持原有选择和刷新用例与真实账号隔离，远端同名模型靠设备名区分。
+vi.mock('@/hooks/useModelRouteDevices', () => ({
+  useModelRouteDevices: vi.fn(({ leadAgentDeviceId }: { leadAgentDeviceId: string | null }) => ({
+    leadAgentDeviceId,
+    devices: [{ deviceId: 'desktop-2', name: 'Studio' }, { deviceId: 'desktop-3', name: 'Office' }],
+  })),
+}));
+vi.mock('@/hooks/useDeviceProviders', () => ({
+  useDeviceProviders: () => ({ providers: [], loading: false }),
+}));
 
 vi.mock('@/hooks/useAgentCapabilities', () => ({
   getCachedCapabilities: () => null,
@@ -107,18 +122,42 @@ vi.mock('@/hooks/useProviders', () => ({
   }] }),
 }));
 
+import { useModelRouteDevices } from '@/hooks/useModelRouteDevices';
 import { ModelEffortChip } from '@/features/scheduler/components/ScheduleChips';
 
 const requestProviderModelsAutoRefresh = vi.fn(async () => ({ ok: true as const }));
 
 beforeEach(() => {
   requestProviderModelsAutoRefresh.mockClear();
+  vi.mocked(useModelRouteDevices).mockClear();
   (window as unknown as { electronAPI: unknown }).electronAPI = {
     maker: { requestProviderModelsAutoRefresh },
   };
 });
 
 describe('scheduler model popover overlay behavior', () => {
+  // OLUME 旧任务重建不提供 AuthProvider，调用设备发现就会崩溃。既有本机模型用例
+  // 只覆盖了选择与刷新，未区分禁用发现、列出全部设备和锁定绑定位置。
+  it('本机重建不订阅设备，切换到可选或绑定任务时展示相应设备', () => {
+    const props = {
+      onSelect: vi.fn(), onFollowSession: vi.fn(), agentKind: 'codex' as const,
+      modelValue: '', onChangeModel: vi.fn(), effortValue: '' as const, onChangeEffort: vi.fn(),
+      providerId: '', onChangeProviderId: vi.fn(),
+    };
+    const view = render(<ModelEffortChip {...props} remoteLocation="none" emptySelectionLabel="选择本机模型" />);
+    expect(screen.getByRole('button', { name: '选择本机模型' })).toBeTruthy();
+    expect(useModelRouteDevices).not.toHaveBeenCalled();
+    expect(screen.queryByText('Studio')).toBeNull();
+
+    view.rerender(<ModelEffortChip {...props} remoteLocation="any" />);
+    expect(screen.getByText('Studio')).toBeTruthy();
+    expect(screen.getByText('Office')).toBeTruthy();
+
+    view.rerender(<ModelEffortChip {...props} remoteLocation="locked" agentDeviceId="desktop-2" />);
+    expect(screen.getByText('Studio')).toBeTruthy();
+    expect(screen.queryByText('Office')).toBeNull();
+  });
+
   it('pins an explicitly selected native default instead of storing automatic selection', () => {
     const onChangeProviderId = vi.fn();
     render(<ModelEffortChip onSelect={vi.fn()} onFollowSession={vi.fn()}
@@ -164,6 +203,17 @@ describe('scheduler model popover overlay behavior', () => {
     expect(screen.getByTestId('model-selector-content').getAttribute('data-provider-change')).toBe(
       'true',
     );
+  });
+
+  it('远程任务的模型按钮与截断文案向读屏和悬停用户说明运行电脑', () => {
+    render(<ModelEffortChip
+      onSelect={vi.fn()} onFollowSession={vi.fn()} agentKind="claude-code"
+      modelValue="claude-opus-4-8" onChangeModel={vi.fn()} effortValue="" onChangeEffort={vi.fn()}
+      providerId="" onChangeProviderId={vi.fn()} agentDeviceId="desktop-2" remoteLocation="locked"
+    />);
+    const button = screen.getByRole('button', { name: /Opus 4.8.*Studio/ });
+    expect(button.title).toContain('Studio');
+    expect(screen.getByText(/Opus 4.8/).title).toBe(button.title);
   });
 
   it('requests a silent refresh when the scheduler model selector opens', async () => {

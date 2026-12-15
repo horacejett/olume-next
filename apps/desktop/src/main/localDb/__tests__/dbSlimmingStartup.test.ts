@@ -22,6 +22,7 @@ import {
   writeDbSlimmingRequest,
 } from '../maintenanceStore';
 
+const drizzleDir = path.resolve(__dirname, '../../../../drizzle');
 const REQUEST_ID = '9c5c7e99-6a6a-4d21-9152-4034a4959490';
 
 let tmpDir: string;
@@ -87,6 +88,7 @@ describe('runPendingDbSlimmingAtStartup', () => {
 
     await runPendingDbSlimmingAtStartup({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       ownerId: pending.ownerId,
       leaseKind: 'writer',
@@ -106,6 +108,7 @@ describe('runPendingDbSlimmingAtStartup', () => {
       fs.writeFileSync(dbFilePath + suffix, 'pre-swap');
       await expect(runPendingDbSlimmingAtStartup({
         userDataDir: tmpDir,
+        drizzleDir,
         dbFilePath,
         ownerId: 'owner-1',
         leaseKind: 'writer',
@@ -124,6 +127,7 @@ describe('runPendingDbSlimmingAtStartup', () => {
     await expect(
       runPendingDbSlimmingAtStartup({
         userDataDir: tmpDir,
+        drizzleDir,
         dbFilePath,
         ownerId: 'owner-1',
         leaseKind: 'writer',
@@ -143,6 +147,7 @@ describe('runPendingDbSlimmingAtStartup', () => {
     await expect(
       runPendingDbSlimmingAtStartup({
         userDataDir: tmpDir,
+        drizzleDir,
         dbFilePath,
         ownerId: pending.ownerId,
         leaseKind: 'writer',
@@ -164,6 +169,7 @@ describe('runPendingDbSlimmingAtStartup', () => {
 
     const outcome = await runPendingDbSlimmingAtStartup({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath: path.join(tmpDir, 'cindy-owner-2.db'),
       ownerId: 'owner-2',
       leaseKind: 'writer',
@@ -203,6 +209,7 @@ describe('runPendingDbSlimmingAtStartup', () => {
 
     const outcome = await runPendingDbSlimmingAtStartup({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       ownerId: pending.ownerId,
       leaseKind: 'writer',
@@ -214,6 +221,7 @@ describe('runPendingDbSlimmingAtStartup', () => {
     expect(runMaintenance).toHaveBeenCalledWith(
       expect.objectContaining({
         userDataDir: tmpDir,
+        drizzleDir,
         dbFilePath,
         request: pending,
       }),
@@ -231,6 +239,7 @@ describe('runPendingDbSlimmingAtStartup', () => {
 
     const outcome = await runPendingDbSlimmingAtStartup({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       ownerId: 'owner-1',
       leaseKind: 'reader',
@@ -274,6 +283,7 @@ describe('runPendingDbSlimmingAtStartup', () => {
     await expect(
       runPendingDbSlimmingAtStartup({
         userDataDir: tmpDir,
+        drizzleDir,
         dbFilePath,
         ownerId: pending.ownerId,
         leaseKind: 'reader',
@@ -307,6 +317,7 @@ describe('runPendingDbSlimmingAtStartup', () => {
 
     const outcome = await runPendingDbSlimmingAtStartup({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       ownerId: pending.ownerId,
       leaseKind: 'reader',
@@ -346,6 +357,7 @@ describe('runPendingDbSlimmingAtStartup', () => {
     await expect(
       runPendingDbSlimmingAtStartup({
         userDataDir: tmpDir,
+        drizzleDir,
         dbFilePath,
         ownerId: pending.ownerId,
         leaseKind: 'reader',
@@ -375,6 +387,7 @@ describe('runPendingDbSlimmingAtStartup', () => {
 
     const outcome = await runPendingDbSlimmingAtStartup({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       ownerId: pending.ownerId,
       leaseKind: 'writer',
@@ -399,6 +412,7 @@ describe('runPendingDbSlimmingAtStartup', () => {
 
     const outcome = await runPendingDbSlimmingAtStartup({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       ownerId: pending.ownerId,
       leaseKind: 'writer',
@@ -433,6 +447,7 @@ describe('runPendingDbSlimmingAtStartup', () => {
 
     const outcome = await runPendingDbSlimmingAtStartup({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       ownerId: pending.ownerId,
       leaseKind: 'writer',
@@ -476,6 +491,7 @@ describe('runPendingDbSlimmingAtStartup', () => {
     await expect(
       runPendingDbSlimmingAtStartup({
         userDataDir: tmpDir,
+        drizzleDir,
         dbFilePath,
         ownerId: pending.ownerId,
         leaseKind: 'writer',
@@ -502,6 +518,7 @@ describe('runPendingDbSlimmingAtStartup', () => {
 
     const outcome = await runPendingDbSlimmingAtStartup({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       ownerId: pending.ownerId,
       leaseKind: 'writer',
@@ -535,6 +552,7 @@ describe('runPendingDbSlimmingAtStartup', () => {
     await expect(
       runPendingDbSlimmingAtStartup({
         userDataDir: tmpDir,
+        drizzleDir,
         dbFilePath,
         ownerId: pending.ownerId,
         leaseKind: 'writer',

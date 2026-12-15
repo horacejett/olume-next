@@ -7,7 +7,7 @@
  * automatic take-over retries it.
  */
 import type { CompanionMirrorCursor, CompanionMirrorRow } from './mirror.js';
-import { COMPANION_HISTORY_CLIENT_PREFIX } from './mirror.js';
+import { COMPANION_HISTORY_CLIENT_PREFIX, mirrorAttachments, mirrorMessageText, splitMirrorText } from './mirror.js';
 import { directRoomSourceId } from './directRoom.js';
 import { readAllRoomMessages } from './room.js';
 import type { CompanionCloudState } from './state.js';
@@ -162,7 +162,8 @@ export async function materializeCompanion(input: {
   let failures = 0;
   const apply = async (kind: string, run: () => Promise<void>) => {
     try { await run(); } catch (error) {
-      if (errorCode(error) === 'OWNER_CHANGED') throw error;
+      fence.assertCurrent();
+      if (errorCode(error) === 'OWNER_CHANGED' || errorCode(error) === 'COMPANION_HOME_CHANGED') throw error;
       failures += 1;
       log?.warn('Companion content could not be restored', { actorId: actor.id, kind, code: errorCode(error) });
     }
@@ -175,7 +176,7 @@ export async function materializeCompanion(input: {
       const filename = key.slice(COMPANION_MEMORY_PREFIX.length);
       const content = text(record(value)?.content);
       await apply('memory', async () => {
-        const current = await host.readMemory(botId, filename);
+        const current = await step(() => host.readMemory(botId, filename));
         if (value === null) {
           if (current !== null) await step(() => host.removeMemory(botId, filename, fence));
           applied.set(key, { hash: TOMBSTONE_HASH, revision: row.revision });
@@ -189,7 +190,7 @@ export async function materializeCompanion(input: {
       const slug = key.slice(COMPANION_SKILL_PREFIX.length);
       const content = text(record(value)?.content);
       await apply('skill', async () => {
-        const current = await host.readSkill(botId, slug);
+        const current = await step(() => host.readSkill(botId, slug));
         if (value === null) {
           if (current !== null) await step(() => host.removeSkill(botId, slug, fence));
           applied.set(key, { hash: TOMBSTONE_HASH, revision: row.revision });
@@ -233,6 +234,7 @@ export async function materializeCompanion(input: {
     });
   }
 
+  fence.assertCurrent();
   if (failures > 0) {
     // Keep what was restored (so the retry does not back the copy up again) and stay demoted.
     state.update(botId, actor.id, entry => { for (const [key, value] of applied) entry.prefs[key] = { ...value, local: true }; });
@@ -241,29 +243,42 @@ export async function materializeCompanion(input: {
 
   const sessionId = await step(() => host.ensureCanonicalSession(botId, fence));
   const roomId = await step(() => input.roomId());
+  const previousMirror = known?.actorId === actor.id && known.mirror?.sessionId === sessionId ? known.mirror : undefined;
+  const demotedAt = known?.actorId === actor.id ? known.demotedAt : undefined;
+  const from = previousMirror?.createdAt
+    ? Math.min(previousMirror.createdAt, demotedAt ?? previousMirror.createdAt) : demotedAt;
   const inserted = await importCloudHistory({ api, host, sessionId, botActorId: actor.id, roomId, fence,
+    // 写入已成功但回执丢失时，重启按消息 ID 去重仍需要重建上下文。
+    beforeFirstInsert: () => state.update(botId, actor.id, entry => { entry.pendingRebuild = true; }),
+    ...(known?.demoted && from !== undefined ? { tail: { from, latestRows: host.latestRows } } : {}),
     ...(input.download ? { download: input.download } : {}), ...(log ? { log } : {}) });
   // Keep the mirror coherent: everything up to now is already in the room. Imported history
   // (possibly stamped by a peer's clock) never sets the cursor.
   const [latest] = await host.latestRows(sessionId, 1, { excludeClientIdPrefix: COMPANION_HISTORY_CLIENT_PREFIX });
   const cursor: CompanionMirrorCursor = latest ? { createdAt: latest.createdAt, id: latest.id } : { createdAt: 0, id: '' };
-  const keepCursor = known?.actorId === actor.id && known.mirror?.sessionId === sessionId
-    && (known.mirror.createdAt > cursor.createdAt || (known.mirror.createdAt === cursor.createdAt && known.mirror.id >= cursor.id));
-  const needsRebuild = inserted > 0 || known?.pendingRebuild === true;
+  const keepCursor = previousMirror && (previousMirror.createdAt > cursor.createdAt
+    || (previousMirror.createdAt === cursor.createdAt && previousMirror.id >= cursor.id));
+  const needsRebuild = inserted > 0 || (known?.actorId === actor.id && known.pendingRebuild === true);
   fence.assertCurrent();
   state.update(botId, actor.id, entry => {
     // Revisions may have moved on while another computer was the home.
     entry.prefsSeeded = false;
     for (const [key, value] of applied) entry.prefs[key] = { ...value, local: true };
-    if (!keepCursor) entry.mirror = { sessionId, ...cursor };
-    if (needsRebuild) entry.pendingRebuild = true;
+    if (!keepCursor) entry.mirror = { ...previousMirror, sessionId, ...cursor };
   });
   // Rebuild while still demoted: a failure, or a turn still running (`busy`), leaves the copy
   // demoted and the automatic take-over retries until the rebuild completes.
   const rebuild = needsRebuild ? await rebuildPending({ state, host, botId, actorId: actor.id, sessionId, fence }) : 'skipped';
   if (rebuild === 'busy') throw new Error('CONTEXT_REBUILD_PENDING');
+  const localOnly = demotedAt === undefined ? [] : (await step(() => host.localMessageTimes(sessionId, demotedAt)))
+    .filter(row => !row.removed && !row.clientId.startsWith(COMPANION_HISTORY_CLIENT_PREFIX) && !directRoomSourceId(row.clientId))
+    .map(row => row.clientId);
   fence.assertCurrent();
   state.update(botId, actor.id, entry => {
+    if (localOnly.length && entry.mirror?.sessionId === sessionId) {
+      entry.mirror.localOnly = [...new Set([...(entry.mirror.localOnly ?? []), ...localOnly])];
+    }
+    delete entry.demotedAt;
     delete entry.demoted;
     // The next take-over (after this copy hands the companion away again) backs it up anew.
     delete entry.backedUp;
@@ -275,6 +290,8 @@ export async function materializeCompanion(input: {
 export async function importCloudHistory(input: {
   api: CompanionApi;
   host: Pick<CompanionMaterializeHost, 'localMessageTimes' | 'insertHistory'>;
+  tail?: { from: number; latestRows: CompanionMaterializeHost['latestRows'] };
+  beforeFirstInsert?: () => void;
   sessionId: string;
   botActorId: string;
   roomId: string;
@@ -294,9 +311,31 @@ export async function importCloudHistory(input: {
     ? row.clientId.slice(COMPANION_HISTORY_CLIENT_PREFIX.length) : directRoomSourceId(row.clientId)) ?? []));
   const present = new Set(local.flatMap(row => row.clientId.startsWith(COMPANION_HISTORY_CLIENT_PREFIX) ? []
     : row.removed ? [`user:${row.createdAt}`, `assistant:${row.createdAt}`] : [`${row.role}:${row.createdAt}`]));
+  // 只在迁回时核对同角色、同毫秒的文本，包含游标所在毫秒。撤回和附件保留原规则。
+  const tail = input.tail;
+  const variants = new Map<string, Set<string>>();
+  if (tail && messages.some(m => m.createdAt >= tail.from && !known.has(m.id) && present.has(`${m.role}:${m.createdAt}`))) {
+    const count = local.filter(row => row.createdAt >= tail.from && !row.removed).length;
+    const removed = new Set(local.filter(row => row.removed).map(row => row.createdAt));
+    fence.assertCurrent();
+    const rows = count ? await tail.latestRows(input.sessionId, count) : [];
+    fence.assertCurrent();
+    for (const row of rows) {
+      if (row.createdAt < tail.from || removed.has(row.createdAt) || mirrorAttachments(row).length) continue;
+      const text = mirrorMessageText(row);
+      if (!text) continue;
+      const key = `${row.role}:${row.createdAt}`;
+      const parts = variants.get(key) ?? new Set<string>();
+      for (const part of splitMirrorText(text)) parts.add(part.trim());
+      variants.set(key, parts);
+    }
+  }
   let inserted = 0;
   for (const message of messages) {
-    if (known.has(message.id) || present.has(`${message.role}:${message.createdAt}`)) continue;
+    if (known.has(message.id)) continue;
+    const key = `${message.role}:${message.createdAt}`;
+    const texts = variants.get(key);
+    if (present.has(key) && (!texts || message.attachments?.length || texts.has(message.text))) continue;
     fence.assertCurrent();
     // Files come along when they can be fetched; a file that cannot keeps its name in the text.
     const attachments: CompanionHistoryAttachment[] = [];
@@ -314,6 +353,8 @@ export async function importCloudHistory(input: {
       fence.assertCurrent();
     }
     const text = [message.text, ...missing.map(name => `[附件: ${name}]`)].filter(Boolean).join('\n');
+    fence.assertCurrent();
+    if (!inserted) input.beforeFirstInsert?.();
     await input.host.insertHistory(input.sessionId, { clientId: `${COMPANION_HISTORY_CLIENT_PREFIX}${message.id}`,
       role: message.role, text, createdAt: message.createdAt, ...(attachments.length ? { attachments } : {}) }, fence);
     inserted += 1;

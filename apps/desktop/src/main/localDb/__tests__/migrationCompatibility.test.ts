@@ -1,12 +1,13 @@
 import Database from 'better-sqlite3';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import {
   checkMigrationCompatibility,
   hashMigrationFile,
+  migrationRuntimeManifestPath,
   MigrationRuntimeManifestError,
   prepareMigrationRuntimeManifest,
 } from '../migrationRunner';
@@ -63,6 +64,116 @@ function seedExactHistory(db: Database.Database, drizzleDir: string): void {
     );
   }
 }
+
+describe('writer migration identity at the 0130 fork', () => {
+  const drizzleDir = path.resolve(__dirname, '../../../../drizzle');
+  const fileName = '0130_plugin_engine_approval_key.sql';
+  const sqlPath = path.join(drizzleDir, fileName);
+
+  function ownerDbPath(): string {
+    const dir = mkdtempSync(path.join(tmpdir(), 'olume-writer-migrations-'));
+    cleanupDirs.push(dir);
+    return path.join(dir, 'owner.db');
+  }
+
+  it('allows a 0129 database to prepare a pending upgrade', () => {
+    const db = createDb(129);
+    onTestFinished(() => { db.close(); });
+    expect(prepareMigrationRuntimeManifest(ownerDbPath(), drizzleDir, db).bootstrappedLegacyBaseline).toBe(true);
+  });
+
+  it('accepts an applied OLUME 0130 migration without a manifest and on restart', () => {
+    const dbFile = ownerDbPath();
+    const db = createDb(130);
+    try {
+      const prepare = () => prepareMigrationRuntimeManifest(dbFile, drizzleDir, db);
+      db.exec('CREATE TABLE sessions (id TEXT PRIMARY KEY)');
+      db.exec(readFileSync(sqlPath, 'utf8'));
+      db.prepare('INSERT INTO migration_history VALUES (130, ?, ?, 1)').run(fileName, hashMigrationFile(sqlPath));
+      expect(prepare().bootstrappedLegacyBaseline).toBe(true);
+      expect(prepare().bootstrappedLegacyBaseline).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+
+  it.each([
+    [129, 'premature local history'],
+    [129, 'foreign name'],
+    [130, 'foreign name'],
+    [130, 'different SQL'],
+    [130, 'missing history'],
+    [130, 'missing approval column'],
+  ] as const)(
+    'at schema %i refuses %s before publishing an OLUME manifest',
+    (version, conflict) => {
+      const dbFile = ownerDbPath();
+      const db = createDb(version);
+      try {
+        db.exec('CREATE TABLE sessions (id TEXT PRIMARY KEY)');
+        if (version === 130 && conflict !== 'missing approval column') db.exec(readFileSync(sqlPath, 'utf8'));
+        if (conflict !== 'missing history') {
+          db.prepare('INSERT INTO migration_history VALUES (130, ?, ?, 1)').run(
+            conflict === 'foreign name' ? '0130_parallel_devos.sql' : fileName,
+            conflict === 'different SQL' ? 'other' : hashMigrationFile(sqlPath),
+          );
+        }
+        const before = db.serialize();
+        expect(() => prepareMigrationRuntimeManifest(dbFile, drizzleDir, db)).toThrow(/0130/);
+        expect(existsSync(migrationRuntimeManifestPath(dbFile))).toBe(false);
+        expect(db.serialize().equals(before)).toBe(true);
+      } finally {
+        db.close();
+      }
+    },
+  );
+
+  it.each(['foreign', 'missing column', 'premature', 'different hash', 'matching'])(
+    'checks the second fork before recreating a lost sidecar (%s)', conflict => {
+      const dbFile = ownerDbPath();
+      const db = createDb(conflict === 'premature' ? 130 : 131);
+      onTestFinished(() => { db.close(); });
+      db.exec('CREATE TABLE sessions (id TEXT PRIMARY KEY); CREATE TABLE schedules (id TEXT PRIMARY KEY)');
+      db.exec(readFileSync(sqlPath, 'utf8'));
+      const insert = db.prepare('INSERT INTO migration_history VALUES (?, ?, ?, 1)');
+      insert.run(130, fileName, hashMigrationFile(sqlPath));
+      const name = '0131_schedule_agent_device.sql';
+      if (conflict !== 'missing column') db.exec('ALTER TABLE schedules ADD COLUMN agent_device_id TEXT');
+      insert.run(131, conflict === 'foreign' ? '0131_other.sql' : name,
+        conflict === 'different hash' ? 'bad' : hashMigrationFile(path.join(drizzleDir, name)));
+      const prepare = () => prepareMigrationRuntimeManifest(dbFile, drizzleDir, db);
+      if (conflict === 'matching') {
+        expect(prepare().bootstrappedLegacyBaseline).toBe(true);
+      } else {
+        expect(prepare).toThrow(/0131/);
+        expect(existsSync(migrationRuntimeManifestPath(dbFile))).toBe(false);
+      }
+    },
+  );
+
+  it.each([130, 131])(
+    'does not substitute the writer manifest for missing or foreign history at %i',
+    (version) => {
+      const dbFile = ownerDbPath();
+      const db = createDb(129);
+      try {
+        prepareMigrationRuntimeManifest(dbFile, drizzleDir, db);
+        const manifest = migrationRuntimeManifestPath(dbFile);
+        const original = readFileSync(manifest, 'utf8');
+        db.prepare('UPDATE migration_meta SET value = ?').run(String(version));
+        db.exec('CREATE TABLE sessions (id TEXT PRIMARY KEY)');
+        db.exec(readFileSync(sqlPath, 'utf8'));
+        if (version === 131) {
+          db.exec("INSERT INTO migration_history VALUES (130, '0130_parallel_devos.sql', 'other', 1)");
+        }
+        expect(() => prepareMigrationRuntimeManifest(dbFile, drizzleDir, db)).toThrow(/0130/);
+        expect(readFileSync(manifest, 'utf8')).toBe(original);
+      } finally {
+        db.close();
+      }
+    },
+  );
+});
 
 describe('checkMigrationCompatibility', () => {
   it('accepts an exact schema version and migration history match', () => {
@@ -185,7 +296,7 @@ describe('checkMigrationCompatibility', () => {
     const db = createDb(1);
     try {
       seedExactHistory(db, drizzleDir);
-      prepareMigrationRuntimeManifest(dbFilePath, drizzleDir, 1);
+      prepareMigrationRuntimeManifest(dbFilePath, drizzleDir, db);
       expect(checkMigrationCompatibility(db, drizzleDir, dbFilePath).compatible).toBe(true);
 
       writeFileSync(scriptPath, 'export function run() { return "changed"; }\n', 'utf8');
@@ -198,6 +309,8 @@ describe('checkMigrationCompatibility', () => {
   });
 
   it('never overwrites the identity of an already applied companion TS migration', () => {
+    const db = createDb(1);
+    onTestFinished(() => { db.close(); });
     const drizzleDir = createDrizzleDir();
     const scriptsDir = path.join(drizzleDir, 'scripts');
     mkdirSync(scriptsDir);
@@ -205,22 +318,24 @@ describe('checkMigrationCompatibility', () => {
     writeFileSync(scriptPath, 'export function run() { return "applied-a"; }\n', 'utf8');
     const dbFilePath = path.join(drizzleDir, 'shared.db');
 
-    prepareMigrationRuntimeManifest(dbFilePath, drizzleDir, 1);
+    prepareMigrationRuntimeManifest(dbFilePath, drizzleDir, db);
     writeFileSync(scriptPath, 'export function run() { return "checkout-b"; }\n', 'utf8');
 
-    expect(() => prepareMigrationRuntimeManifest(dbFilePath, drizzleDir, 1)).toThrow(
+    expect(() => prepareMigrationRuntimeManifest(dbFilePath, drizzleDir, db)).toThrow(
       /applied migration runtime identity changed at seq 1/,
     );
   });
 
   it('classifies an application missing an applied migration without weakening the guard', () => {
+    const db = createDb(1);
+    onTestFinished(() => { db.close(); });
     const drizzleDir = createDrizzleDir();
     const dbFilePath = path.join(drizzleDir, 'shared.db');
-    prepareMigrationRuntimeManifest(dbFilePath, drizzleDir, 1);
+    prepareMigrationRuntimeManifest(dbFilePath, drizzleDir, db);
     rmSync(path.join(drizzleDir, '0001_second.sql'));
 
     try {
-      prepareMigrationRuntimeManifest(dbFilePath, drizzleDir, 1);
+      prepareMigrationRuntimeManifest(dbFilePath, drizzleDir, db);
       throw new Error('expected a missing applied migration failure');
     } catch (error) {
       expect(error).toBeInstanceOf(MigrationRuntimeManifestError);
@@ -259,21 +374,20 @@ describe('checkMigrationCompatibility', () => {
     );
 
     const dbFilePath = path.join(drizzleDir, 'shared.db');
-    prepareMigrationRuntimeManifest(dbFilePath, drizzleDir, 62);
-    writeFileSync(scriptPath, canonicalScript, 'utf8');
-    expect(hashMigrationFile(scriptPath)).toBe(
-      '0a72ba2d89237b4b7322ffbbeb644c94e01be7d159851e220f51c03edfa80b78',
-    );
-
     const db = createDb(62);
     try {
+      prepareMigrationRuntimeManifest(dbFilePath, drizzleDir, db);
+      writeFileSync(scriptPath, canonicalScript, 'utf8');
+      expect(hashMigrationFile(scriptPath)).toBe(
+        '0a72ba2d89237b4b7322ffbbeb644c94e01be7d159851e220f51c03edfa80b78',
+      );
       db.prepare(
         `INSERT INTO migration_history (seq, file_name, content_hash, applied_at)
          VALUES (?, ?, ?, ?)`,
       ).run(62, fileName, hashMigrationFile(sqlPath), 123);
 
       expect(checkMigrationCompatibility(db, drizzleDir, dbFilePath).compatible).toBe(true);
-      expect(() => prepareMigrationRuntimeManifest(dbFilePath, drizzleDir, 62)).not.toThrow();
+      expect(() => prepareMigrationRuntimeManifest(dbFilePath, drizzleDir, db)).not.toThrow();
       const repaired = JSON.parse(readFileSync(`${dbFilePath}.migration-runtime.json`, 'utf8')) as {
         migrations: Array<{ scriptHash: string | null }>;
       };

@@ -56,8 +56,25 @@ function normalizeScriptConfig(
   return { command, capabilities, ...(timeoutMs ? { timeoutMs } : {}) };
 }
 
+// 写入和执行共用。历史空值表示本机，损坏的设备标识不能静默降级为本机。
+function validateScheduleAgentDevice(
+  schedule: Pick<Schedule, 'agentDeviceId' | 'executionMode' | 'model'>,
+): void {
+  const { agentDeviceId } = schedule;
+  if (agentDeviceId == null) return;
+  if (typeof agentDeviceId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(agentDeviceId)) {
+    throw new Error('agentDeviceId must be a valid device id');
+  }
+  if (schedule.executionMode === 'script') {
+    throw new Error('script execution does not support agentDeviceId');
+  }
+  if (!schedule.model?.trim()) {
+    throw new Error('agentDeviceId requires an explicit model');
+  }
+}
+
 function validateScheduleExecutionShape(
-  schedule: Pick<Schedule, 'executionMode' | 'scriptConfig' | 'workspaceKind' | 'workingDir' | 'useWorktree' | 'targetSessionId' | 'persistentSession' | 'prompt' | 'silentWhenIdle' | 'modelAgentKind' | 'model'>,
+  schedule: Pick<Schedule, 'executionMode' | 'scriptConfig' | 'workspaceKind' | 'workingDir' | 'useWorktree' | 'targetSessionId' | 'persistentSession' | 'prompt' | 'silentWhenIdle' | 'modelAgentKind' | 'model' | 'agentDeviceId'>,
   opts: { checkAgentPrompt: boolean } = { checkAgentPrompt: true },
 ): void {
   if (schedule.modelAgentKind != null) {
@@ -65,6 +82,7 @@ function validateScheduleExecutionShape(
       throw new Error('Explicit scheduled model Harness requires a supported Harness and model');
     }
   }
+  validateScheduleAgentDevice(schedule);
   if ((schedule.executionMode ?? 'agent') !== 'script') {
     // 堵 update 逃逸:script 任务(prompt 合法为空)经 patch 只切 executionMode='agent'
     // 时,若不校验会落库空提示词的 agent 任务,触发即烧一轮空输入。checkAgentPrompt
@@ -104,6 +122,8 @@ export interface SchedulerOptions {
    * 命中时 create/update 会把任务归一成对话任务(清 workingDir + workspaceKind='dialogue')。
    */
   isManagedWorkspaceDir?: (dir: string) => boolean;
+  /** 写入前由宿主校验完整模型路由。更新同时传入旧任务，供宿主跳过未变更的路由。 */
+  validateModelSelection?: (schedule: Schedule, previous?: Schedule) => Promise<void>;
   /**
    * Host-owned validation for a persisted bound-session target. The scheduler
    * calls it before CRUD persistence and again immediately before every fire,
@@ -351,6 +371,7 @@ export class Scheduler extends EventEmitter {
   private readonly notifyForcedFailureHook?: SchedulerOptions['notifyForcedFailure'];
   private readonly isManagedWorkspaceDir?: (dir: string) => boolean;
   private readonly validateTargetSession?: SchedulerOptions['validateTargetSession'];
+  private readonly validateModelSelection?: SchedulerOptions['validateModelSelection'];
   private readonly passive: boolean;
   private lastDbSyncAt = 0;
 
@@ -396,6 +417,7 @@ export class Scheduler extends EventEmitter {
     this.generateId = opts.generateId ?? defaultGenerateId;
     this.isManagedWorkspaceDir = opts.isManagedWorkspaceDir;
     this.validateTargetSession = opts.validateTargetSession;
+    this.validateModelSelection = opts.validateModelSelection;
     this.notifyForcedFailureHook = opts.notifyForcedFailure;
     this.passive = opts.passive ?? false;
     this.maxConcurrentRuns = Math.max(1, opts.maxConcurrentRuns ?? DEFAULT_MAX_CONCURRENT_RUNS);
@@ -777,6 +799,7 @@ export class Scheduler extends EventEmitter {
     let knownSessionId: string | undefined;
     this.updateInflightAttempt(runId, 'running');
     try {
+      validateScheduleAgentDevice(schedule);
       if (schedule.targetSessionId) {
         await this.validateTargetSession?.(schedule.targetSessionId, 'fire', schedule);
       }
@@ -1087,6 +1110,7 @@ export class Scheduler extends EventEmitter {
     let knownSessionId: string | undefined;
     this.updateInflightAttempt(runId, 'running');
     try {
+      validateScheduleAgentDevice(schedule);
       if (schedule.targetSessionId) {
         await this.validateTargetSession?.(schedule.targetSessionId, 'fire', schedule);
       }
@@ -1324,6 +1348,7 @@ export class Scheduler extends EventEmitter {
       workspaceKind: inferredWorkspaceKind,
       // null(JSON 边界的"清空"表达)归一成 undefined,Schedule 内存形态只有两态
       preRunHook: input.preRunHook ?? undefined,
+      agentDeviceId: input.agentDeviceId ?? undefined,
       executionMode: input.executionMode ?? 'agent',
       scriptConfig: normalizeScriptConfig(input.scriptConfig),
       manual,
@@ -1341,6 +1366,10 @@ export class Scheduler extends EventEmitter {
       await this.validateTargetSession?.(schedule.targetSessionId, 'create', schedule);
     }
     options.assertCurrent?.();
+    if (this.validateModelSelection) {
+      await this.validateModelSelection(schedule);
+      options.assertCurrent?.();
+    }
     if (options.beforeInsert) await options.beforeInsert(schedule);
     options.assertCurrent?.();
     const inserted = await this.storage.insert(schedule);
@@ -1416,6 +1445,19 @@ export class Scheduler extends EventEmitter {
       }
       if (!Object.prototype.hasOwnProperty.call(patch, 'fastMode')) updates.fastMode = false;
     }
+    // 运行位置与来源/模型成对:来源属于那台电脑的目录。改了路由却没带运行位置的
+    // 调用方(旧版手机端 / 旧版桌面远程编辑不认识这个字段)选的是本机目录,
+    // 沿用旧位置会把本机来源派到另一台电脑上,所以回到本机。路由原样回传不算改。
+    if (
+      !Object.prototype.hasOwnProperty.call(patch, 'agentDeviceId') &&
+      (['agentKind', 'modelAgentKind', 'model', 'providerId'] as const).some((key) =>
+        Object.prototype.hasOwnProperty.call(patch, key) &&
+        (patch[key] || undefined) !== (existing[key] || undefined))
+    ) {
+      updates.agentDeviceId = undefined;
+    } else if ((patch as { agentDeviceId?: string | null }).agentDeviceId === null) {
+      updates.agentDeviceId = undefined;
+    }
     const candidate: Schedule = { ...existing, ...updates };
     validateScheduleExecutionShape(
       candidate,
@@ -1428,6 +1470,7 @@ export class Scheduler extends EventEmitter {
     if (candidate.targetSessionId) {
       await this.validateTargetSession?.(candidate.targetSessionId, 'update', candidate);
     }
+    await this.validateModelSelection?.(candidate, existing);
     // expired 是一次性任务已消费的终态。编辑后的配置若已经表达为“循环且非手动”，
     // 继续保留 expired 会让持久化状态与排期语义冲突：即使算出了 nextFireAt，任务也
     // 不会进入 activeSchedules，重启后 listActive() 同样加载不到。状态恢复集中在引擎

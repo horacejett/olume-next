@@ -52,10 +52,10 @@ import { botGroupRuntimeFailureCode, botGroupRuntimeFailureDetail } from './botG
 import { botGroupExecutionFailureBatches } from '@cindy/maker-shared/botGroupPresentation';
 import { createThreadProjection, isShareableThreadReply, threadPreviewAttachments, threadPreviewText } from './chatServerThreads.js';
 import { companionSnapshot, registerCompanionHomes } from '../companion-cloud/homes.js';
-import { startCompanionCloud, type CompanionCloudRuntime } from '../companion-cloud/runtime.js';
+import { startCompanionCloud, type CompanionCloudRuntime, type CompanionRuntimeActor } from '../companion-cloud/runtime.js';
 import { DIRECT_ROOM_COMPLETION, deliverDirectRoomMessage, directRoomClientId } from '../companion-cloud/directRoom.js';
 
-interface Actor { id: string; kind: string; externalId: string; name: string; avatar?: string | null; avatarSource?: string | null; homeDeviceId?: string | null; disabled?: boolean }
+interface Actor extends CompanionRuntimeActor { avatarSource?: string | null }
 interface Member { id: string; kind: 'human' | 'bot' | 'integration'; name: string; state: string; role: 'owner' | 'admin' | 'member' | 'guest';
   displayName: string; avatar: string | null; groupAvatar?: string | null; defaultAvatarUrl?: string | null; nickname: string | null; ownerActorId: string; ownerName: string;
   guestAccess: 'none' | 'chat' | 'tools'; accessRevision: number }
@@ -356,6 +356,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   let directRoomClaims = false;
   let companion: CompanionCloudRuntime | undefined;
   let companionSelf: string | null = null;
+  let companionOwner: string | null = null;
   let actorsStale = false;
   // Who reacted can change while counts stay the same. A realtime reaction change versions only its
   // message; a reset that skipped events versions the whole room (and makes per-message versions moot).
@@ -721,19 +722,22 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   /** Publish one companion's name and avatar to its actor (home copy only). */
   async function publishActorProfile(profile: typeof profiles[number], found: Actor) {
     // Only the confirmed home installation publishes (same predicate as claiming work).
-    if (companionHome && (found.homeDeviceId !== selfDeviceId || !!companion?.isShadowed(profile.id)
-      || !companion?.installConfirmed(profile.id))) return;
+    const mayPublish = () => current() && !found.disabled && actors.includes(found) && (!companionHome
+      || (found.homeDeviceId === selfDeviceId && !companion?.isShadowed(profile.id) && companion?.installConfirmed(profile.id, found.id)));
+    if (!mayPublish()) return;
     const source = profile.avatar?.startsWith('cindy-media://') ? createHash('sha256').update(profile.avatar).digest('hex') : null;
     let avatar = source && found.avatarSource === source ? found.avatar ?? null : profile.avatar || null;
     if (source && found.avatarSource !== source) {
       const media = await readMedia(profile.avatar!);
       if (media.buffer.length > 5 * 1024 * 1024 || !['image/png', 'image/jpeg', 'image/webp'].includes(media.mimeType)) throw new Error('INVALID_AVATAR');
       if (!current()) throw new Error('OWNER_CHANGED');
+      if (!mayPublish()) return;
       const uploaded = await uploadPublicAsset({ fetchImpl: net.fetch, getBaseUrl: () => getClientEndpoint('ossApiBaseUrl'), getToken: getAccessToken },
         { scene: 'avatar', contentType: media.mimeType, body: media.buffer });
       if (!uploaded.ok) throw new Error('AVATAR_UPLOAD_FAILED');
       avatar = uploaded.publicUrl;
     }
+    if (!mayPublish()) return;
     if (found.name === profile.displayName && (found.avatar ?? null) === avatar && (found.avatarSource ?? null) === source) return;
     await api(`/actors/${found.id}/profile`, 'POST', { name: profile.displayName, avatar, avatarSource: source });
     Object.assign(found, { name: profile.displayName, avatar, avatarSource: source });
@@ -794,7 +798,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       // Homes first: only the home's own copy may publish the companion's name and avatar.
       await syncCompanionHomes();
       for (const profile of profiles.filter(p => p.status === 'active')) {
-        const found = actors.find(a => a.kind === 'bot' && a.externalId === profile.id);
+        const found = actors.find(a => a.kind === 'bot' && !a.disabled && a.externalId === profile.id);
         if (!found) continue;
         try { await publishActorProfile(profile, found); } catch (error) {
           if (!current()) throw error;
@@ -826,9 +830,12 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       return;
     }
     const self = selfDeviceId;
-    if (companion && companionSelf !== self) { companion.dispose(); companion = undefined; }
+    if (companion && (companionSelf !== self || companionOwner !== selfId)) { companion.dispose(); companion = undefined; }
     companionSelf = self;
-    companion ??= startCompanionCloud({ api, host, endpoint: config.baseUrl, humanActorId: selfId, selfDeviceId: self, current, log: deps.log,
+    companionOwner = selfId;
+    const owner = selfId;
+    companion ??= startCompanionCloud({ api, host, endpoint: config.baseUrl, humanActorId: owner, selfDeviceId: self,
+      current: () => current() && companionHome && selfId === owner && selfDeviceId === self, log: deps.log,
       bots: () => actors.filter(a => a.kind === 'bot' && !a.disabled && a.homeDeviceId === self && localBot(a.id)?.status === 'active'
         && !companion?.isShadowed(a.externalId)).map(a => ({ botId: a.externalId, actorId: a.id, name: a.name })),
       paused: botId => profiles.find(p => p.id === botId)?.status === 'paused',
@@ -849,7 +856,10 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   function publishHomes() {
     const host = deps.companionCloud;
     if (!host || !current() || !companionHome || !companion) return;
-    const shadows = companion.shadowIds();
+    // 重启后，已降级的本地副本须等当前安装确认归属，不能因查询超时恢复写入。
+    const runtime = companion;
+    const pending = host.homes.persistedShadows().filter(id => !runtime.installConfirmed(id));
+    const shadows = [...new Set([...runtime.shadowIds(), ...pending])].sort();
     // Persist demotion so it holds before the next /me, offline, and with the feature off.
     const key = JSON.stringify(shadows);
     if (key !== savedShadows) {
@@ -899,6 +909,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       try {
         const event = JSON.parse(String(raw));
         if (event.type === 'ready') {
+          if (companionHome && snapshotConnection > 0) void refreshHomes();
           memberJoinedClaims = true;
           reconnectDelay = 500; connected = true;
           threads.reset();
@@ -961,6 +972,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
           const head = event.error?.details?.head;
           if (event.error?.code !== 'RESET_REQUIRED' || typeof head !== 'string' || !/^\d+$/.test(head)) { ws.close(); return; }
           void (async () => {
+            if (companionHome) await refreshHomes();
             if (supportsListRemoval) await personalList.resync(api);
             if (!current() || socket !== ws || ws.readyState !== WebSocket.OPEN) return;
             for (const roomId of rooms.keys()) changed(roomId);
@@ -2012,7 +2024,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
         await updateExecution(run, 'heartbeat');
         if (!current() || running.get(execution.id) !== run) throw new Error('STALE_EXECUTOR');
         // Handed to another computer since the claim (the hand-over demotes this copy): never run it here.
-        if (companion?.isShadowed(botId) || !companion?.installConfirmed(botId)) throw new Error('MEMBER_UNAVAILABLE');
+        if (companion?.isShadowed(botId) || !companion?.installConfirmed(botId, execution.bot_id)) throw new Error('MEMBER_UNAVAILABLE');
       } });
     run.accepted = true;
     run.settlement = { terminal: { sessionId: '', activeInputClientId: run.clientId, outcome: 'done', resultText: '' },
@@ -2033,7 +2045,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       pollRetryAt = Date.now() + Math.min(60_000, 2_000 * 2 ** Math.min(pollFailures - 1, 5));
     }
   }
-  const ownedActiveBot = (actorId: string) => actors.some(a => a.id === actorId && a.kind === 'bot' && localBot(a.id)?.status === 'active');
+  const ownedActiveBot = (actorId: string) => actors.some(a => a.id === actorId && a.kind === 'bot' && !a.disabled && localBot(a.id)?.status === 'active');
   /** A companion this installation runs: active here, homed on this computer, and not shadowed or unconfirmed. */
   const claimable = (a: Actor) => a.kind === 'bot' && localBot(a.id)?.status === 'active'
     // Only the registered home runs a companion: skip while the home is elsewhere or not yet
@@ -2041,7 +2053,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     && !(companionHome && a.homeDeviceId !== selfDeviceId)
     // Shadowed here (demoted, or run by another installation on this device), or this
     // installation is not yet confirmed to run it (the server only tells devices apart): never claim.
-    && !(companionHome && (companion?.isShadowed(a.externalId) || !companion?.installConfirmed(a.externalId)));
+    && !(companionHome && (companion?.isShadowed(a.externalId) || !companion?.installConfirmed(a.externalId, a.id)));
   /** A realtime change announcing work this device may claim: newly queued, for one of its companions or unspecified. */
   function queuedForThisDevice(change: unknown) {
     const value = change as { type?: unknown; data?: { status?: unknown; botId?: unknown } } | null;

@@ -254,6 +254,24 @@ it('Given 原子撤销后回执丢失 When 重试 Then 完成墓碑且绝不重�
   await assertQuiet();
 });
 
+it('重建后只变更执行设备，重开后恢复和撤销均保留用户的暂停任务', async () => {
+  expect(await create(await draft())).toMatchObject({ ok: true });
+  const receipt = await latest();
+  const id = receipt.rebuild!.scheduleId;
+  // 仅修改 0131 新列，不依赖 updated_at 或其他字段触发冲突。
+  runtime.sqlite.prepare('UPDATE schedules SET agent_device_id = ? WHERE id = ?').run('device-b', id);
+  runtime.sqlite.close();
+  runtime = openRuntime();
+  runtimes.push(runtime);
+  restartController();
+
+  for (const action of ['recover-schedule', 'undo-rebuilt-schedule'] as const) {
+    expect(await change(receipt, action)).toEqual({ ok: false, code: 'TARGET_CHANGED' });
+  }
+  expect(await runtime.scheduler.get(id)).toMatchObject({ agentDeviceId: 'device-b', status: 'paused' });
+  await assertQuiet();
+});
+
 it.each(['edit', 'resume', 'run', 'delete'] as const)(
   'Given 用户已 %s When 恢复/撤销 Then 不覆盖用户状态',
   async (operation) => {

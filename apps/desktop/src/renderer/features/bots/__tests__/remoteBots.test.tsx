@@ -5,8 +5,12 @@ const h = vi.hoisted(() => ({
   owner: 'owner-a',
   devices: [] as any[],
   invoke: vi.fn(),
+  cloudEnabled: false, actors: [] as Array<{ externalId: string; homeDeviceId: string | null }>,
   status: null as any,
   push: null as any,
+}));
+vi.mock('../companionCloudStore', () => ({
+  useCompanionCloud: () => ({ enabled: h.cloudEnabled, actors: h.actors }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ dataOwnerId: h.owner, isAuthenticated: true }),
@@ -16,7 +20,7 @@ vi.mock('@/features/device-link/useDeviceLinkDeviceList', () => ({
 }));
 vi.mock('@/lib/remoteDataOwnerPushFence', () => ({ isDeviceLinkRemotePushCurrent: () => true }));
 import { useRemoteBotSync, useRemoteBots, markRemoteBotRead } from '../useRemoteBots';
-import { parseRemoteCollectionListRequest } from '@cindy/device-link';
+import { REMOTE_RESOURCE_LIST_CHANNEL, parseRemoteCollectionListRequest } from '@cindy/device-link';
 import { parseRemoteBots, remoteBotKey, isRemoteBotUnread } from '../remoteBotRoster';
 const host = (deviceId: string, online = true) => ({
   deviceId,
@@ -41,6 +45,8 @@ function useRoster() {
   return useRemoteBots();
 }
 beforeEach(() => {
+  h.cloudEnabled = false;
+  h.actors = [];
   h.owner = `owner-${Math.random()}`;
   h.devices = [host('a'), host('b')];
   h.invoke.mockReset().mockResolvedValue(collection());
@@ -163,4 +169,29 @@ it('does not reinterpret a resource read error as device disconnection', async (
   act(() => h.status({ status: 'stopped' }));
   expect(result.current[0].online).toBe(false);
   expect(result.current[0].connectionKnown).toBe(true);
+});
+
+it('refreshes an online home roster when cloud actors assign a moved companion to it', async () => {
+  h.devices = [host('new-mini')];
+  h.cloudEnabled = true;
+  h.actors = [{ externalId: 'same-bot', homeDeviceId: 'old-mac' }];
+
+  let moved = false;
+  h.invoke.mockImplementation(async (_device, channel) => {
+    if (channel === REMOTE_RESOURCE_LIST_CHANNEL) return moved ? collection('Moved Writer') : { collectionId: 'teammates', items: [] };
+    return { ok: true, delegations: [] };
+  });
+  const { result, rerender } = renderHook(useRoster);
+  await waitFor(() => expect(h.invoke).toHaveBeenCalledWith('new-mini', REMOTE_RESOURCE_LIST_CHANNEL, [expect.anything()]));
+  expect(result.current).toEqual([]);
+
+  moved = true;
+  h.actors = [{ externalId: 'same-bot', homeDeviceId: 'new-mini' }];
+  rerender();
+  await waitFor(() => expect(result.current).toEqual([expect.objectContaining({
+    deviceId: 'new-mini',
+    id: 'same-bot',
+    name: 'Moved Writer',
+    online: true,
+  })]));
 });

@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { homedir } from 'node:os';
 import { app } from 'electron';
 import { and, asc, desc, eq, gt, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 import { portableBotAvatarOrFallback, BOT_AVATAR_MAX_BYTES } from '../../shared/botAvatarValue.js';
@@ -27,7 +28,7 @@ import type { TeammateTodo } from '@cindy/maker-shared/teammate-todo';
 import { portableTodo, travellingTodos } from './travel.js';
 import type { CompanionMaterializeHost } from './materialize.js';
 import { companionHomes } from './homes.js';
-import type { CompanionMirrorCursor, CompanionMirrorRow } from './mirror.js';
+import { COMPANION_HISTORY_CLIENT_PREFIX, type CompanionMirrorCursor, type CompanionMirrorRow } from './mirror.js';
 import type { CompanionCloudHost } from './runtime.js';
 import { createCompanionCloudState } from './state.js';
 import type { CompanionLog } from './types.js';
@@ -263,7 +264,9 @@ const visibleRows = (sessionId: string) => and(eq(messages.sessionId, sessionId)
 
 export async function readMirrorRowsAfter(sessionId: string, cursor: CompanionMirrorCursor, limit: number): Promise<CompanionMirrorRow[]> {
   return getDbClient().drizzle.select(mirrorColumns).from(messages)
-    .where(and(visibleRows(sessionId), or(gt(messages.createdAt, cursor.createdAt),
+    .where(and(visibleRows(sessionId),
+      sql`substr(${messages.clientId}, 1, ${COMPANION_HISTORY_CLIENT_PREFIX.length}) <> ${COMPANION_HISTORY_CLIENT_PREFIX}`,
+      or(gt(messages.createdAt, cursor.createdAt),
       and(eq(messages.createdAt, cursor.createdAt), gt(messages.id, cursor.id)))))
     .orderBy(asc(messages.createdAt), asc(messages.id)).limit(limit);
 }
@@ -315,6 +318,7 @@ export function createCompanionCloudHost(input: {
   rebuildContext: (sessionId: string) => Promise<'rebuilt' | 'busy'>;
   /** A turn is running (or queued) in this Session. */
   isTurnActive?: (sessionId: string) => boolean;
+  pendingReplyClientId?: CompanionCloudHost['pendingReplyClientId'];
   listDevices: () => Promise<DeviceLinkDeviceView[]>;
   probeCompanionCloud?: (deviceId: string) => Promise<boolean>;
   homeLink?: CompanionCloudHost['homeLink'];
@@ -329,6 +333,13 @@ export function createCompanionCloudHost(input: {
   companionHomes.bindOwner(activeOwnerScopeKey, () => companionShadowStore().read());
   return {
     homes: companionHomes,
+    // 仅核对保留条件。此分支没有上游的项目根配置，沿用其默认目录，缺目录时不创建。
+    async onRetiredCopy(botId, disposition, assertCurrent) {
+      if (disposition !== 'keep_project') return;
+      const { prepareBotProjectRetention } = await import('../maker-ipc/botLifecycleProjectRetention.js');
+      assertCurrent();
+      await prepareBotProjectRetention({ botId, projectRoot: path.join(homedir(), 'Projects'), assertCurrent });
+    },
     openState: (endpoint, humanActorId, current) => createCompanionCloudState({
       filePath: ownerScopedUserDataPath('companion-cloud',
         `${createHash('sha256').update(`${endpoint}\n${humanActorId}`).digest('hex')}.json`),
@@ -343,6 +354,7 @@ export function createCompanionCloudHost(input: {
       return resolved.status === 'resolved' ? resolved.sessionId : null;
     },
     rowsAfter: readMirrorRowsAfter,
+    ...(input.pendingReplyClientId ? { pendingReplyClientId: input.pendingReplyClientId } : {}),
     latestRows: readLatestMirrorRows,
     deliverToCanonical: input.deliverToCanonical,
     onLocalChange: onBotRemoteResourceChanged,

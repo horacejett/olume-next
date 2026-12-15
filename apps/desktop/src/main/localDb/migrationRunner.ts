@@ -232,23 +232,39 @@ function readMigrationRuntimeManifest(dbFilePath: string): MigrationRuntimeManif
   }
 }
 
-/**
- * primary 在执行 migration 前准备 runtime identity intent。
- *
- * 已经落入 `schema_version` 的 identity 永远不可被另一 checkout 覆盖；只有尚未执行的
- * pending 部分可以随当前 checkout 重写。sidecar 首次出现时，无法追溯旧版本 companion
- * TS 的历史 hash，因此由持有 writer lease 的 primary 一次性认领 legacy baseline，之后
- * 同一 seq 的身份永久冻结。intent 先于 DB 事务写入；若进程中途退出，下一次启动依据
- * 实际 schema_version 只冻结已提交部分，未执行部分仍可安全替换。
- */
-export function prepareMigrationRuntimeManifest(
+// 同号迁移在不同分支有不同含义。恢复遗失的清单前，同时验证文件身份与实际列。
+function assertOlumeMigrationForks(
+  db: Database.Database,
+  databaseVersion: number,
+  manifest: MigrationRuntimeManifest,
+): void {
+  if (databaseVersion < 129) return;
+  const historyAt = db.prepare('SELECT file_name, content_hash FROM migration_history WHERE seq = ?');
+  const hasColumn = db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?');
+  for (const [seq, file, table, column] of [
+    [130, '0130_plugin_engine_approval_key.sql', 'sessions', 'plugin_engine_approval_key'],
+    [131, '0131_schedule_agent_device.sql', 'schedules', 'agent_device_id'],
+  ] as const) {
+    const history = historyAt.get(seq) as { file_name: string; content_hash: string } | undefined;
+    if (databaseVersion < seq) {
+      if (history) throw new Error(`数据库版本为 0${databaseVersion}，但已存在 0${seq} 迁移记录，已停止升级。`);
+      continue;
+    }
+    const expected = manifest.migrations.find(migration => migration.seq === seq);
+    if (expected?.fileName !== file || history?.file_name !== file ||
+        history.content_hash !== expected.sqlHash || !hasColumn.get(table, column)) {
+      throw new Error(`本地数据库的 0${seq} 迁移与 OLUME 不兼容，已停止升级。`);
+    }
+  }
+}
+
+/** 只读核对已提交历史。启动瘦身和 writer 共用，确认可升级之前不得写入新清单。 */
+export function inspectMigrationRuntimeManifest(
   dbFilePath: string,
   drizzleDir: string,
-  databaseVersion: number,
-): { bootstrappedLegacyBaseline: boolean } {
-  if (!Number.isSafeInteger(databaseVersion) || databaseVersion < -1) {
-    throw new Error(`invalid database schema_version for runtime manifest: ${databaseVersion}`);
-  }
+  db: Database.Database,
+): { existing: MigrationRuntimeManifest | null; next: MigrationRuntimeManifest } {
+  const databaseVersion = readMigrationStartVersion(db);
   const expected = createMigrationRuntimeManifest(drizzleDir);
   const existing = readMigrationRuntimeManifest(dbFilePath);
   if (existing) {
@@ -279,11 +295,31 @@ export function prepareMigrationRuntimeManifest(
     }
   }
 
+  assertOlumeMigrationForks(db, databaseVersion, expected);
+
   const next: MigrationRuntimeManifest = {
     version: 1,
     legacyBaselineVersion: existing?.legacyBaselineVersion ?? databaseVersion,
     migrations: expected.migrations,
   };
+  return { existing, next };
+}
+
+/**
+ * primary 在执行 migration 前准备 runtime identity intent。
+ *
+ * 已经落入 `schema_version` 的 identity 永远不可被另一 checkout 覆盖；只有尚未执行的
+ * pending 部分可以随当前 checkout 重写。sidecar 首次出现时，无法追溯旧版本 companion
+ * TS 的历史 hash，因此由持有 writer lease 的 primary 一次性认领 legacy baseline，之后
+ * 同一 seq 的身份永久冻结。intent 先于 DB 事务写入；若进程中途退出，下一次启动依据
+ * 实际 schema_version 只冻结已提交部分，未执行部分仍可安全替换。
+ */
+export function prepareMigrationRuntimeManifest(
+  dbFilePath: string,
+  drizzleDir: string,
+  db: Database.Database,
+): { bootstrappedLegacyBaseline: boolean } {
+  const { existing, next } = inspectMigrationRuntimeManifest(dbFilePath, drizzleDir, db);
   if (!existing || JSON.stringify(existing) !== JSON.stringify(next)) {
     writeMigrationRuntimeManifestFile(dbFilePath, next);
   }

@@ -45,6 +45,7 @@ import type { ListStatusFilter } from '@/lib/sessionService';
 import type { AutomationScheduleSessionInfo } from '../cc-agent/lib/automationSidebarGrouping';
 import { buildBindingMap, type ScheduleBinding } from '../scheduler/lib/scheduleBindingIndex';
 import { clearCachedMessages } from './mirrorCacheClient';
+import { clearStickySessionOrigin, getStickySessionDeviceId } from './stickySessionOrigin';
 
 export type RemoteSessionStatus = Exclude<ListStatusFilter, 'all'>;
 
@@ -174,15 +175,15 @@ const sessionTitleIndex = new Map<string, string>();
  * 那个窗口里 sessionDeviceIndex 没有这条,`getSessionDeviceId` 返回 undefined —— 传输层据此把
  * 一个**远程**会话的操作发给本机 maker:首条消息、setGoal、流订阅全落错边(#807 review P1)。
  *
- * 所以创建成功后立刻把这个已确定的事实钉进来,recompute 时先铺钉子、再让分片派生值覆盖
- * (分片更完整,且与钉子不可能冲突)。钉子只影响 origin 判定,不伪造会话行 —— 会话进列表仍等
- * 权威快照。
- *
- * 不主动清理(含 clear / removeDevice):与 stickySessionOrigin 同一论证 —— 归属是单向的
- * (会话不会从远程变回本机,本机会话永远不会进这张表),单次 app 运行内新建会话数量有限。
- * 设备真被解除配对后,钉子只会让操作走隧道并明确报错,而不是静默落到本机执行 —— 后者严重得多。
+ * 固定的设备优先于同 ID 的旧分片，只影响归属判断，不伪造会话行。
+ * 断链不撤销已确认的来源。仅对已验证的 BOT 主对话允许迁出或迁回。
  */
-const pinnedOrigins = new Map<string, string>();
+interface PinnedOriginEntry {
+  deviceId: string | null;
+  companion: boolean;
+}
+
+const pinnedOrigins = new Map<string, PinnedOriginEntry>();
 
 const EMPTY: Session[] = [];
 
@@ -445,27 +446,81 @@ function settlePendingStatuses(
   return settled;
 }
 
+interface SessionIndexCandidate {
+  connectionRank: number;
+  live: boolean;
+  activityMs: number;
+}
+
+function connectionStatusRank(status: DeviceLinkConnectionStatus): number {
+  if (status === 'connected') return 2;
+  return 0;
+}
+
+function sessionIndexActivityMs(session: Session): number {
+  const ts = Date.parse(session.updatedAt || session.createdAt);
+  return Number.isFinite(ts) ? ts : 0;
+}
+
+function shouldReplaceSessionIndex(
+  existing: SessionIndexCandidate | undefined,
+  incoming: SessionIndexCandidate,
+): boolean {
+  if (!existing) return true;
+  if (incoming.connectionRank !== existing.connectionRank) {
+    return incoming.connectionRank > existing.connectionRank;
+  }
+  if (incoming.live !== existing.live) return incoming.live;
+  if (incoming.activityMs !== existing.activityMs) return incoming.activityMs > existing.activityMs;
+  return true;
+}
+
+// 已验证的 BOT 主对话只能由当前主力回填。普通任务和其他历史 ID 沿用原路径。
+function acceptsCompanionRow(deviceId: string, session: Session): boolean {
+  const pinned = pinnedOrigins.get(session.id);
+  return session.source !== 'bot' || !pinned?.companion || pinned.deviceId === deviceId;
+}
+
+function invalidateCompanionReads(sessionId: string): void {
+  for (const [key, epoch] of detailPatchEpoch) {
+    if (key.endsWith(`\u0000${sessionId}`)) detailPatchEpoch.set(key, epoch + 1);
+  }
+}
+
 /** 重算扁平快照 + origin 注册表,然后通知订阅者。所有 mutation 走这里。 */
 function recompute(): void {
   recomputeScheduleIndex();
   sessionDeviceIndex.clear();
   sessionTitleIndex.clear();
-  // 先铺 origin 钉子:分片还没到的新建远程会话也必须能被判定为远程(见 pinnedOrigins)。
-  // 分片派生值随后覆盖同 id 的条目。
-  for (const [sessionId, deviceId] of pinnedOrigins) sessionDeviceIndex.set(sessionId, deviceId);
+  for (const [sessionId, entry] of pinnedOrigins) {
+    if (entry.deviceId !== null) sessionDeviceIndex.set(sessionId, entry.deviceId);
+  }
   if (shards.size === 0) {
     mergedSnapshot = EMPTY;
   } else {
     const flat: Session[] = [];
+    const indexCandidates = new Map<string, SessionIndexCandidate>();
     for (const shard of shards.values()) {
+      const connectionRank = connectionStatusRank(shard.connectionStatus);
       for (const s of shard.sessions) {
         const projected = withPendingStatus(
           withPendingFirstSend(withPendingTitle(s)),
           shard.deviceId,
         );
         flat.push(projected);
+        const pinned = pinnedOrigins.get(s.id);
+        if (pinned && pinned.deviceId !== shard.deviceId) continue;
+        const status = projected.status === 'archived' ? 'archived' : 'active';
+        const candidate = {
+          connectionRank,
+          live: shard.loadedStatuses.has(status),
+          activityMs: sessionIndexActivityMs(projected),
+        };
+        if (!shouldReplaceSessionIndex(indexCandidates.get(s.id), candidate)) continue;
+        indexCandidates.set(s.id, candidate);
         sessionDeviceIndex.set(s.id, shard.deviceId);
         if (projected.title) sessionTitleIndex.set(s.id, projected.title);
+        else sessionTitleIndex.delete(s.id);
       }
     }
     mergedSnapshot = flat;
@@ -605,7 +660,7 @@ const actions = {
     const connectionStatus: DeviceLinkConnectionStatus = 'connected';
     // 状态桶本身是权威筛选条件：跨版本兼容行 / 测试夹具可能缺 status，统一按本次
     // 请求桶补齐；refresh 层已在到达这里之前拒绝混入其它状态的协议损坏响应。
-    const stamped = rawSessions.map((session) =>
+    const stamped = rawSessions.filter((session) => acceptsCompanionRow(deviceId, session)).map((session) =>
       stamp({ ...session, status }, deviceId, deviceName, connectionStatus),
     );
     const existing = shards.get(deviceId);
@@ -695,12 +750,13 @@ const actions = {
       if (!deviceId || shards.has(deviceId)) continue;
       if (device.sessions.length === 0) continue;
       const deviceName = device.deviceName?.trim() || deviceId;
-      const cachedSessions: Session[] = device.sessions.map((session) => ({
+      const cachedSessions: Session[] = device.sessions.filter((session) => acceptsCompanionRow(deviceId, session)).map((session) => ({
         ...session,
         // 历史缓存 / 测试夹具若缺 status，按旧版镜像语义视为 active；否则 active
         // bootstrap 会把它误当成另一个状态桶永久保留下来。
         status: session.status === 'archived' ? 'archived' : 'active',
       }));
+      if (!cachedSessions.length) continue;
       shards.set(deviceId, {
         deviceId,
         deviceName,
@@ -1250,12 +1306,92 @@ const actions = {
 
   /**
    * 远程新建会话后**立刻**登记归属(见 pinnedOrigins)。只让 origin 判定即刻可用,不制造会话行;
-   * 权威快照回流后由分片派生值接管。幂等。
+   * 同设备重复登记幂等，普通来源提示不能覆盖已核实的伙伴归属。
    */
   pinSessionOrigin(deviceId: string, sessionId: string): void {
-    if (pinnedOrigins.get(sessionId) === deviceId) return;
-    pinnedOrigins.set(sessionId, deviceId);
+    const existing = pinnedOrigins.get(sessionId);
+    if (!deviceId || !sessionId || existing?.companion || existing?.deviceId === deviceId) return;
+    pinnedOrigins.set(sessionId, { deviceId, companion: false });
     recompute();
+  },
+
+  markCompanionSessionOrigin(deviceId: string, sessionId: string): void {
+    if (!deviceId || !sessionId || actions.hasLocalCompanionSessionOrigin(sessionId)) return;
+    const existing = pinnedOrigins.get(sessionId);
+    if (existing?.companion || (existing && existing.deviceId !== deviceId)) return;
+    pinnedOrigins.set(sessionId, { deviceId, companion: true });
+    recompute();
+  },
+
+  hasLocalCompanionSessionOrigin(sessionId: string): boolean {
+    return pinnedOrigins.get(sessionId)?.deviceId === null;
+  },
+
+  canRebindCompanionSessionOrigin(sessionId: string, targetDeviceId: string | null): boolean {
+    if (!sessionId || targetDeviceId === '') return false;
+    for (const shard of shards.values()) {
+      const conflict = shard.sessions.find((session) => session.id === sessionId);
+      if (conflict && conflict.source !== 'bot') return false;
+    }
+    const pinned = pinnedOrigins.get(sessionId);
+    if (pinned?.deviceId && pinned.deviceId !== targetDeviceId && !pinned.companion) {
+      const pinnedRow = shards.get(pinned.deviceId)?.sessions.find((session) => session.id === sessionId);
+      if (pinnedRow?.source !== 'bot') return false;
+    }
+    return true;
+  },
+
+  claimLocalCompanionSessionOrigin(sessionId: string): void {
+    if (actions.hasLocalCompanionSessionOrigin(sessionId)
+      || !actions.canRebindCompanionSessionOrigin(sessionId, null)) return;
+    invalidateCompanionReads(sessionId);
+    for (const shard of shards.values()) {
+      shard.sessions = shard.sessions.filter((row) => row.id !== sessionId);
+    }
+    pendingStatuses.delete(sessionId);
+    dropSessionOverlays(sessionId);
+    pinnedOrigins.set(sessionId, { deviceId: null, companion: true });
+    clearStickySessionOrigin(sessionId);
+    recompute();
+  },
+
+  rebindCompanionSessionOrigin(
+    targetDeviceId: string,
+    targetDeviceName: string,
+    session: Session,
+    options?: { merge?: boolean },
+  ): boolean {
+    if (!targetDeviceId || session.source !== 'bot' || session.status !== 'active') return false;
+    if (!actions.canRebindCompanionSessionOrigin(session.id, targetDeviceId)) return false;
+    invalidateCompanionReads(session.id);
+    let evicted = false;
+    for (const [shardId, shard] of shards) {
+      if (shardId === targetDeviceId) continue;
+      const filtered = shard.sessions.filter((row) => row.id !== session.id);
+      if (filtered.length !== shard.sessions.length) {
+        shard.sessions = filtered;
+        evicted = true;
+      }
+    }
+    const previousOrigin = sessionDeviceIndex.get(session.id) ?? pinnedOrigins.get(session.id)?.deviceId;
+    if (pendingStatuses.get(session.id)?.token.deviceId !== targetDeviceId) {
+      pendingStatuses.delete(session.id);
+    }
+    if (evicted || (previousOrigin && previousOrigin !== targetDeviceId)) dropSessionOverlays(session.id);
+    pinnedOrigins.set(session.id, { deviceId: targetDeviceId, companion: true });
+    if (options?.merge !== false) {
+      const before = mergedSnapshot;
+      actions.mergeDeviceSessions(
+        targetDeviceId,
+        targetDeviceName,
+        [session],
+        'active',
+      );
+      if (mergedSnapshot === before) recompute();
+    } else {
+      recompute();
+    }
+    return true;
   },
 
   /** 取设备友好名(tooltip / 日志用)。 */
@@ -1403,6 +1539,23 @@ export function useRemoteSessionTitle(sessionId: string | undefined): string | n
   return useSyncExternalStore(subscribe, () =>
     sessionId ? actions.getSessionTitle(sessionId) : null,
   );
+}
+
+export function useRemoteSessionDeviceId(sessionId: string | undefined): string | undefined {
+  return useSyncExternalStore(subscribe, () => sessionId ? actions.getSessionDeviceId(sessionId) : undefined);
+}
+
+export function useStickyRemoteSessionDeviceId(sessionId: string | undefined): string | undefined {
+  return useSyncExternalStore(subscribe, () => getStickySessionDeviceId(sessionId));
+}
+
+export function useRemoteProjectSessionById(sessionId: string | undefined): Session | null {
+  return useSyncExternalStore(subscribe, () => {
+    if (!sessionId || actions.hasLocalCompanionSessionOrigin(sessionId)) return null;
+    const deviceId = actions.getSessionDeviceId(sessionId);
+    return actions.getVisibleMergedRemoteSessions().find((s) => s.id === sessionId
+      && (!deviceId || s.deviceLinkDeviceId === deviceId)) ?? null;
+  });
 }
 
 /** 组件内订阅:返回扁平远端会话快照(喂给 sidebar 合并点)。 */

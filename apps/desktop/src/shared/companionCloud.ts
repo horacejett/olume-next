@@ -30,6 +30,13 @@ export interface CompanionCloudSnapshot {
   demotedBotIds: string[];
 }
 
+export function companionCopyIsReadOnly(view: CompanionCloudSnapshot, botId: string): boolean {
+  if (view.demotedBotIds.includes(botId)) return true;
+  if (!view.enabled || !view.selfDeviceId) return false;
+  const home = view.actors.find(actor => actor.externalId === botId)?.homeDeviceId;
+  return !!home && home !== view.selfDeviceId;
+}
+
 export const EMPTY_COMPANION_CLOUD_SNAPSHOT: CompanionCloudSnapshot = Object.freeze({
   enabled: false,
   selfDeviceId: null,

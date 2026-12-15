@@ -235,6 +235,7 @@ import { tx as runWorkerTx } from '../../worker/opHandlers/tx.js';
 import * as modelSettings from '../../../maker-host/bot-model-chain-settings-store.js';
 import { assertTrustedAppRendererEvent } from '../../../security/trustedAppRenderer.js';
 import { runDeviceLinkInvokeContext } from '../../../device-link/invoke-context.js';
+import { companionHomes } from '../../../companion-cloud/homes.js';
 import {
   hydrateBotProfileRuntime,
   markBotProfileRuntimeApplied,
@@ -1870,7 +1871,28 @@ describe('Bot canonical Session lifecycle', () => {
     await expect(assertRemoteBotInvocationAllowed([body], ensure)).rejects.toThrow('NOT_FOUND');
   });
 
-  it.each(['device', 'owner', 'hidden'])('rechecks private-topic access after asynchronous preparation (%s)', async (change) => {
+  it('keeps private-topic history after migration while rejecting topic creation and remote settings until return', async () => {
+    const { session: { id } } = await invoke('local-db:bots:create-canonical-session', {
+      botId: 'bot-1', expectedCanonicalSessionId: null, expectedProfileVersion: 1,
+    });
+    const { getBotRemoteSettingsSource } = await import('../bots');
+    const body = { botId: 'bot-1', rootSessionId: id, rootClientId: 'opening:1', title: 'Topic' };
+    const ensure = 'local-db:bots:dm-thread:ensure';
+    const remote = (channel: string) => runDeviceLinkInvokeContext(
+      { controllerDeviceId: 'mobile-1', channel }, () => invoke(channel, body));
+    companionHomes.setPersistedShadows(['bot-1']);
+    try {
+      await expect(remote('local-db:bots:dm-thread:list')).resolves.toEqual([]);
+      await expect(remote(ensure)).rejects.toThrow('NOT_FOUND');
+      await expect(invoke(ensure, body)).rejects.toThrow('NOT_FOUND');
+      await expect(getBotRemoteSettingsSource('bot-1')).rejects.toThrow('NOT_FOUND');
+    } finally {
+      companionHomes.setPersistedShadows([]);
+    }
+    await expect(getBotRemoteSettingsSource('bot-1')).resolves.toMatchObject({ source: { id: 'bot-1' } });
+  });
+
+  it.each(['device', 'owner', 'hidden', 'migration'])('rechecks private-topic access after asynchronous preparation (%s)', async (change) => {
     const { session: { id } } = await invoke('local-db:bots:create-canonical-session', {
       botId: 'bot-1', expectedCanonicalSessionId: null, expectedProfileVersion: 1,
     });
@@ -1879,6 +1901,7 @@ describe('Bot canonical Session lifecycle', () => {
     const channel = 'local-db:bots:dm-thread:ensure';
     let revoked = false;
     h.ensureGit.mockImplementationOnce(async () => {
+      if (change === 'migration') companionHomes.setPersistedShadows(['bot-1']);
       if (change === 'owner') h.ownerScopeKey = 'owner-b:2';
       if (change === 'device') revoked = true;
       if (change === 'hidden') h.sqlite!.prepare('UPDATE bot_profiles SET hidden_at = 3000 WHERE id = ?').run('bot-1');
@@ -1887,7 +1910,10 @@ describe('Bot canonical Session lifecycle', () => {
       controllerDeviceId: 'mobile-1', channel,
       assertTopicAccess: () => { if (revoked) throw new Error('ACCESS_REVOKED'); },
     }, () => invoke(channel, { botId: 'bot-1', rootSessionId: id, rootClientId: 'opening:1' }));
-    if (change === 'hidden') await expect(request).resolves.toMatchObject({ ok: false, errorCode: 'ROOT_UNAVAILABLE' });
+    if (change === 'migration') {
+      try { await expect(request).rejects.toThrow('NOT_FOUND'); }
+      finally { companionHomes.setPersistedShadows([]); }
+    } else if (change === 'hidden') await expect(request).resolves.toMatchObject({ ok: false, errorCode: 'ROOT_UNAVAILABLE' });
     else await expect(request).rejects.toThrow(change === 'owner' ? 'PRECONDITION_FAILED' : 'ACCESS_REVOKED');
     expect(h.sqlite!.prepare("SELECT 1 FROM bot_session_links WHERE role = 'thread'").get()).toBeUndefined();
   });

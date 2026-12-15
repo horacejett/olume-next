@@ -53,6 +53,8 @@ export interface ProjectScheduleConfig {
   model?: string;
   /** 可选：显式来源(供应商)id。省略 → 走原生默认来源（与旧配置字节级一致）。详见 Schedule.providerId。 */
   providerId?: string;
+  /** Agent 运行位置，相对项目自动化所在电脑；省略 = 本机。 */
+  agentDeviceId?: string;
   effort?: string;
   /** Codex Fast 模式开关，仅 Codex 有意义。详见 Schedule.fastMode。 */
   fastMode?: boolean | 'ultrafast';
@@ -97,6 +99,7 @@ export class ProjectAutomationLoader {
   private readonly cache = new Map<string, { value: CachedRead; ts: number }>();
   private readonly inflight = new Map<string, Promise<CachedRead>>();
   private readonly listeners = new Set<Listener>();
+  private readonly mutationTails = new Map<string, Promise<void>>();
 
   constructor(
     private readonly deps: {
@@ -144,13 +147,19 @@ export class ProjectAutomationLoader {
   }
 
   async reconcile(workingDir: string): Promise<ReconcileResult> {
+    return this.enqueueProjectMutation(workingDir, () => this.reconcileUnlocked(workingDir));
+  }
+
+  private async reconcileUnlocked(workingDir: string): Promise<ReconcileResult> {
     const read = await this.readProjectAutomations(workingDir);
-    if (read.kind === 'migration-incomplete') {
-      return { workingDir, inserted: 0, updated: 0, deleted: 0, skipped: 'migration-incomplete' };
+    // 配置暂不可读不表示用户删除了任务。保留原有记录、执行历史和上次确认的摘要。
+    if (read.kind === 'migration-incomplete' || read.kind === 'parse-error') {
+      this.invalidateProjectRead(workingDir);
+      return { workingDir, inserted: 0, updated: 0, deleted: 0, skipped: read.kind };
     }
-    if (read.kind !== 'loaded') {
+    if (read.kind === 'missing') {
       const lastReconciledHash = await this.getLastHash(workingDir);
-      const deleted = await this.deleteProjectSchedules(workingDir);
+      const deleted = await this.deleteProjectSchedulesUnlocked(workingDir);
       if (lastReconciledHash !== null) {
         await this.deleteLastHash(workingDir);
       }
@@ -170,16 +179,14 @@ export class ProjectAutomationLoader {
         inserted: 0,
         updated: 0,
         deleted,
-        skipped: read.kind === 'missing' ? 'no-file' : 'parse-error',
+        skipped: 'no-file',
       };
     }
 
     const lastReconciledHash = await this.getLastHash(workingDir);
     const hashChanged = lastReconciledHash !== read.configHash;
 
-    const existing = (await this.deps.storage.list()).filter(
-      (schedule) => schedule.source === 'project' && sameWorkingDir(schedule.workingDir, workingDir),
-    );
+    const existing = await this.projectSchedulesIn(workingDir);
     const byConfigId = new Map(
       existing
         .filter((schedule) => typeof schedule.projectConfigId === 'string')
@@ -240,6 +247,13 @@ export class ProjectAutomationLoader {
     workingDir: string,
     config: ProjectScheduleConfig,
   ): Promise<ReconcileResult> {
+    return this.enqueueProjectMutation(workingDir, () => this.upsertScheduleUnlocked(workingDir, config));
+  }
+
+  private async upsertScheduleUnlocked(
+    workingDir: string,
+    config: ProjectScheduleConfig,
+  ): Promise<ReconcileResult> {
     if (!isProjectScheduleConfig(config)) {
       throwInvalidParams('invalid project schedule config');
     }
@@ -247,7 +261,13 @@ export class ProjectAutomationLoader {
       throwInvalidParams('project schedule id must be kebab-case ascii');
     }
     const read = await this.readProjectAutomationsFromDisk(workingDir);
+    if (read.kind !== 'loaded' && read.kind !== 'missing') {
+      const err = new Error(`project automations unreadable (${read.kind}); left as it is`);
+      (err as { code?: string }).code = 'PRECONDITION_FAILED';
+      throw err;
+    }
     const schedules = read.kind === 'loaded' ? read.schedules : [];
+    const input = scheduleConfigToCreateInput(config, workingDir);
     const next: ProjectAutomationsFile = {
       version: 1,
       schedules: [
@@ -255,24 +275,45 @@ export class ProjectAutomationLoader {
         config,
       ],
     };
-    await this.writeProjectAutomationsFile(workingDir, next);
-    return this.reconcileAfterWrite(workingDir);
+    const current = (await this.projectSchedulesIn(workingDir))
+      .find((s) => s.projectConfigId === config.id);
+    const inserted = current ? 0 : 1;
+    const updated = current && schedulesDiffer(current, config, workingDir) ? 1 : 0;
+    const writtenContent = await this.writeProjectAutomationsFile(workingDir, next);
+    try {
+      if (!current) await this.deps.scheduler.create(input);
+      else if (updated) await this.deps.scheduler.update(
+        current.id, scheduleConfigToUpdateInput(config, workingDir),
+      );
+    } catch (err) {
+      await this.restoreProjectAutomationsFile(workingDir, read, writtenContent);
+      throw err;
+    }
+    this.emit({ type: 'reconciled', workingDir, inserted, updated, deleted: 0,
+      isFirstTime: !current, hashChanged: true });
+    return { workingDir, inserted, updated, deleted: 0, skipped: null };
   }
 
   async removeSchedule(workingDir: string, id: string): Promise<ReconcileResult> {
+    return this.enqueueProjectMutation(workingDir, () => this.removeScheduleUnlocked(workingDir, id));
+  }
+
+  private async removeScheduleUnlocked(workingDir: string, id: string): Promise<ReconcileResult> {
     if (!id.trim()) {
       throwInvalidParams('project schedule id is required');
     }
     const read = await this.readProjectAutomationsFromDisk(workingDir);
-    if (read.kind !== 'loaded') {
-      return this.reconcileAfterWrite(workingDir);
+    const selected = (await this.projectSchedulesIn(workingDir)).filter(s => s.projectConfigId === id);
+    const published = read.kind === 'loaded' ? await this.writeProjectAutomationsFile(workingDir, {
+      version: 1, schedules: read.schedules.filter(item => item.id !== id),
+    }) : null;
+    try {
+      for (const schedule of selected) await this.deps.scheduler.delete(schedule.id);
+    } catch (error) {
+      if (published) await this.restoreProjectAutomationsFile(workingDir, read, published);
+      throw error;
     }
-    const next: ProjectAutomationsFile = {
-      version: 1,
-      schedules: read.schedules.filter((item) => item.id !== id),
-    };
-    await this.writeProjectAutomationsFile(workingDir, next);
-    return this.reconcileAfterWrite(workingDir);
+    return { workingDir, inserted: 0, updated: 0, deleted: selected.length, skipped: null };
   }
 
   async reconcileAll(): Promise<void> {
@@ -289,42 +330,64 @@ export class ProjectAutomationLoader {
   }
 
   async deleteProjectSchedules(workingDir: string): Promise<number> {
-    const existing = (await this.deps.storage.list()).filter(
-      (schedule) => schedule.source === 'project' && sameWorkingDir(schedule.workingDir, workingDir),
-    );
+    return this.enqueueProjectMutation(workingDir, () => this.deleteProjectSchedulesUnlocked(workingDir));
+  }
+
+  private async deleteProjectSchedulesUnlocked(workingDir: string): Promise<number> {
+    const existing = await this.projectSchedulesIn(workingDir);
     for (const schedule of existing) {
       await this.deps.scheduler.delete(schedule.id);
     }
     return existing.length;
   }
 
-  private async readProjectAutomations(
-    workingDir: string,
-    options: { force?: boolean } = {},
-  ): Promise<CachedRead> {
+  private async enqueueProjectMutation<T>(workingDir: string, mutation: () => Promise<T>): Promise<T> {
+    const key = workingDirKey(workingDir);
+    const previous = this.mutationTails.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const tail = previous.then(() => gate);
+    this.mutationTails.set(key, tail);
+    await previous;
+    try {
+      return await mutation();
+    } finally {
+      release();
+      if (this.mutationTails.get(key) === tail) this.mutationTails.delete(key);
+    }
+  }
+
+  private async projectSchedulesIn(workingDir: string): Promise<Schedule[]> {
+    return (await this.deps.storage.list()).filter(
+      (schedule) => schedule.source === 'project' && sameWorkingDir(schedule.workingDir, workingDir),
+    );
+  }
+
+  private async readProjectAutomations(workingDir: string): Promise<CachedRead> {
     if (!workingDir) return { kind: 'missing' };
-    const key = path.resolve(workingDir);
-    const now = Date.now();
+    const key = workingDirKey(workingDir);
     const cached = this.cache.get(key);
-    if (!options.force && cached && now - cached.ts < CACHE_TTL_MS) {
+    if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
       this.deps.logger.debug?.('[project-automation] cache hit', { workingDir });
       return cached.value;
     }
-
-    let pending = this.inflight.get(key);
-    if (!pending || options.force) {
-      pending = this.readProjectAutomationsFromDisk(workingDir);
-      this.inflight.set(key, pending);
-      pending.finally(() => this.inflight.delete(key));
+    const pending = this.inflight.get(key);
+    if (pending) return pending;
+    const read = this.readProjectAutomationsFromDisk(workingDir);
+    this.inflight.set(key, read);
+    try {
+      const value = await read;
+      if (this.inflight.get(key) === read) this.cache.set(key, { value, ts: Date.now() });
+      return value;
+    } finally {
+      if (this.inflight.get(key) === read) this.inflight.delete(key);
     }
-    const value = await pending;
-    this.cache.set(key, { value, ts: Date.now() });
-    return value;
   }
 
-  private async reconcileAfterWrite(workingDir: string): Promise<ReconcileResult> {
-    await this.readProjectAutomations(workingDir, { force: true });
-    return this.reconcile(workingDir);
+  private invalidateProjectRead(workingDir: string): void {
+    const key = workingDirKey(workingDir);
+    this.cache.delete(key);
+    this.inflight.delete(key);
   }
 
   private async readProjectAutomationsFromDisk(workingDir: string): Promise<CachedRead> {
@@ -366,17 +429,56 @@ export class ProjectAutomationLoader {
     }
   }
 
-  private async writeProjectAutomationsFile(
-    workingDir: string,
-    file: ProjectAutomationsFile,
+  private async restoreProjectAutomationsFile(
+    workingDir: string, read: CachedRead, written: { content: string; identity: { dev: bigint; ino: bigint } },
   ): Promise<void> {
     const filePath = path.join(workingDir, AUTOMATIONS_REL_PATH);
-    const dir = path.dirname(filePath);
-    await fs.mkdir(dir, { recursive: true });
-    const tmpPath = path.join(dir, `schedules.json.tmp.${randomUUID()}`);
+    let tmpPath: string | undefined;
+    try {
+      if (read.kind !== 'loaded' && read.kind !== 'missing') return;
+      if (read.kind === 'loaded') {
+        tmpPath = `${filePath}.tmp.${randomUUID()}`;
+        await fs.writeFile(tmpPath, read.content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+      }
+      const stat = await fs.lstat(filePath, { bigint: true });
+      if (!stat.isFile() || !stat.ino || stat.ino !== written.identity.ino || stat.dev !== written.identity.dev) return;
+      if (await fs.readFile(filePath, 'utf8') !== written.content) return;
+      if (tmpPath) {
+        await fs.rename(tmpPath, filePath);
+      } else {
+        await fs.rm(filePath, { force: true });
+      }
+    } catch (restoreErr) {
+      if ((restoreErr as NodeJS.ErrnoException).code === 'ENOENT') return;
+      this.deps.logger.warn?.('[project-automation] restore after rejected save failed', {
+        workingDir,
+        error: restoreErr instanceof Error ? restoreErr.message : String(restoreErr),
+      });
+    } finally {
+      this.invalidateProjectRead(workingDir);
+      if (tmpPath) await fs.rm(tmpPath, { force: true }).catch((cleanupErr: unknown) => {
+        this.deps.logger.warn?.('[project-automation] restore temp cleanup failed', {
+          workingDir,
+          error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+        });
+      });
+    }
+  }
+
+  private async writeProjectAutomationsFile(workingDir: string, file: ProjectAutomationsFile) {
+    const filePath = path.join(workingDir, AUTOMATIONS_REL_PATH);
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    const tmpPath = `${filePath}.tmp.${randomUUID()}`;
     const content = `${JSON.stringify(file, null, 2)}\n`;
-    await fs.writeFile(tmpPath, content, 'utf8');
-    await fs.rename(tmpPath, filePath);
+    await fs.writeFile(tmpPath, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    try {
+      const identity = await fs.lstat(tmpPath, { bigint: true });
+      await fs.rename(tmpPath, filePath);
+      this.invalidateProjectRead(workingDir);
+      return { content, identity };
+    } finally {
+      await fs.rm(tmpPath, { force: true });
+    }
   }
 
   private async listKnownWorkingDirs(): Promise<string[]> {
@@ -459,6 +561,8 @@ function scheduleConfigToCreateInput(
     modelAgentKind: config.modelAgentKind,
     model: config.model,
     providerId: config.providerId,
+    // 恒带 key：配置删掉运行位置时清除已保存的位置。
+    agentDeviceId: config.agentDeviceId,
     effort: config.effort,
     fastMode: config.fastMode,
     workspaceKind: 'project',
@@ -500,6 +604,7 @@ export function schedulesDiffer(
     schedule.modelAgentKind !== expected.modelAgentKind ||
     schedule.model !== expected.model ||
     (schedule.providerId ?? undefined) !== (expected.providerId ?? undefined) ||
+    (schedule.agentDeviceId ?? undefined) !== (expected.agentDeviceId ?? undefined) ||
     schedule.effort !== expected.effort ||
     (schedule.fastMode ?? false) !== (expected.fastMode ?? false) ||
     schedule.workspaceKind !== expected.workspaceKind ||
@@ -529,16 +634,44 @@ export const __testing = {
   scheduleConfigToUpdateInput,
 };
 
-function sameWorkingDir(a: string | undefined, b: string): boolean {
-  if (!a) return false;
-  const left = path.resolve(a);
-  const right = path.resolve(b);
-  return process.platform === 'win32'
-    ? left.toLowerCase() === right.toLowerCase()
-    : left === right;
+function workingDirKey(workingDir: string): string {
+  const resolved = path.resolve(workingDir);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
-function isProjectAutomationsFile(value: unknown): value is ProjectAutomationsFile {
+/** #18026 只生成绑定差异，保留定时任务 ID 和已有目标会话。 */
+export function planProjectScheduleBindings(
+  rows: readonly { id: string; workingDir: string | null; targetSessionId: string | null }[],
+  fromWorkingDir: string | readonly string[],
+  toWorkingDir: string,
+  sessionBindings: readonly { id: string; from: string; to: string }[] = [],
+) {
+  const roots = typeof fromWorkingDir === 'string' ? [fromWorkingDir] : fromWorkingDir;
+  if (roots.some(root => sameWorkingDir(root, toWorkingDir))) return [];
+  const targets = new Map(sessionBindings.map(binding => [binding.id, binding]));
+  return rows.flatMap(({ id, workingDir, targetSessionId }) => {
+    if (!workingDir) return [];
+    if (roots.some(root => sameWorkingDir(workingDir, root))) {
+      return [{ id, targetSessionId, from: workingDir, to: toWorkingDir }];
+    }
+    // 子目录可能属于独立项目，只有绑定任务也从同一目录迁出时才跟随。
+    if (!targetSessionId) return [];
+    const target = targets.get(targetSessionId);
+    if (!target) return [];
+    // 同一子目录可能分别使用重定位前后的根路径，不能仅按文件夹名字匹配。
+    const suffix = path.relative(toWorkingDir, target.to);
+    if (path.isAbsolute(suffix) || suffix.split(path.sep).includes('..')) return [];
+    const matches = (dir: string) => roots.some(root => sameWorkingDir(dir, path.join(root, suffix)));
+    if (!matches(target.from) || !matches(workingDir)) return [];
+    return [{ id, targetSessionId, from: workingDir, to: target.to }];
+  });
+}
+
+function sameWorkingDir(a: string | undefined, b: string): boolean {
+  return !!a && workingDirKey(a) === workingDirKey(b);
+}
+
+export function isProjectAutomationsFile(value: unknown): value is ProjectAutomationsFile {
   if (!value || typeof value !== 'object') return false;
   const file = value as { version?: unknown; schedules?: unknown };
   if (file.version !== 1 || !Array.isArray(file.schedules)) return false;
@@ -570,6 +703,10 @@ function isProjectScheduleConfig(value: unknown): value is ProjectScheduleConfig
     (config.modelAgentKind === undefined || (typeof config.model === 'string' && config.model.trim() !== '')) &&
     optionalString(config.model) &&
     optionalString(config.providerId) &&
+    (config.agentDeviceId === undefined || (
+      typeof config.agentDeviceId === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(config.agentDeviceId) &&
+      typeof config.model === 'string' && config.model.trim() !== ''
+    )) &&
     optionalString(config.effort) &&
     (optionalBoolean(config.fastMode) || config.fastMode === 'ultrafast') &&
     optionalBoolean(config.useWorktree) &&

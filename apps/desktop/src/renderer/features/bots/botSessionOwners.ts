@@ -101,14 +101,52 @@ export function botRouteForOwnedSession(
  * A companion whose main computer is another device: its chat opens on that device's
  * companion page. Only its main chat is projected here, so that is all an entry can name.
  */
-export function remoteBotRouteForSession(
-  remoteBots: readonly Pick<RemoteBot, 'id' | 'deviceId' | 'sessionId'>[],
+type RemoteBotSessionCandidate = Pick<RemoteBot, 'id' | 'deviceId' | 'sessionId'>
+  & Partial<Pick<RemoteBot, 'online' | 'connectionKnown' | 'lastReplyAt' | 'activityAt'>>;
+
+function isBetterSessionCandidate(
+  candidate: RemoteBotSessionCandidate,
+  existing: RemoteBotSessionCandidate,
+): boolean {
+  const candidateOnline = candidate.online === true;
+  const existingOnline = existing.online === true;
+  if (candidateOnline !== existingOnline) return candidateOnline;
+  const candidateKnown = candidate.connectionKnown !== false;
+  const existingKnown = existing.connectionKnown !== false;
+  if (candidateKnown !== existingKnown) return candidateKnown;
+  const candidateFresh = Math.max(candidate.lastReplyAt ?? 0, candidate.activityAt ?? 0);
+  const existingFresh = Math.max(existing.lastReplyAt ?? 0, existing.activityAt ?? 0);
+  return candidateFresh > existingFresh;
+}
+
+export function pickRemoteBotForSession<T extends RemoteBotSessionCandidate>(
+  remoteBots: readonly T[],
   sessionId: string,
+  preferredDeviceId?: string | null,
+): T | undefined {
+  let best: T | undefined;
+  for (const candidate of remoteBots) {
+    if (candidate.sessionId !== sessionId) continue;
+    if (preferredDeviceId && candidate.deviceId === preferredDeviceId) return candidate;
+    if (!best || isBetterSessionCandidate(candidate, best)) best = candidate;
+  }
+  return best;
+}
+
+export const CANONICAL_COMPANION_ROUTE_PARAM = 'companionChat';
+
+export function remoteBotRouteForSession(
+  remoteBots: readonly RemoteBotSessionCandidate[],
+  sessionId: string,
+  canonicalEntry = false,
 ): BotSessionEntryTarget | null {
-  const bot = remoteBots.find((candidate) => candidate.sessionId === sessionId);
+  const bot = pickRemoteBotForSession(remoteBots, sessionId);
   if (!bot) return null;
+  const route = `/bots/remote/${encodeURIComponent(bot.deviceId)}/${encodeURIComponent(bot.id)}`;
   return {
-    route: `/bots/remote/${encodeURIComponent(bot.deviceId)}/${encodeURIComponent(bot.id)}`,
+    route: canonicalEntry
+      ? `${route}/session/${encodeURIComponent(sessionId)}?${CANONICAL_COMPANION_ROUTE_PARAM}=1`
+      : route,
     consumesAlert: false,
   };
 }

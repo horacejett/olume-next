@@ -25,6 +25,7 @@ import type { FeishuIM } from '@cindy/im';
 import { dialogueWorkspaceRoots } from '../localDb/dialogueWorkspace';
 import { sessions } from '../localDb/schema.js';
 import { getDbClient } from '../localDb/client/current';
+import { getSessionRowSnapshotStrict } from '../localDb/ipc/sessions.js';
 import { isReviewSessionSource } from '../../shared/sessionSource.js';
 import { dbToMakerAgentKind } from '../../shared/agentKindConversion.js';
 import { assertScheduledHarnessSupported } from '../maker-ipc/scheduledModelSelection';
@@ -134,6 +135,8 @@ async function startSchedulerInternal(deps: StartSchedulerDeps): Promise<Schedul
     preserveModelPreferences: preserveScheduledModelPreferencesUnderLock,
     onModelDispatched: recordDispatchedModel,
     applyPiModelSelectionUnderLock: applyPiImModelSelectionUnderLock,
+    // 位置读取失败必须抛错，不能按会话缺失在本机重建。
+    getSessionRow: getSessionRowSnapshotStrict,
     resolveModelSelection: resolveScheduledModelSelectionLive,
     onSessionCreated: broadcastSessionCreated,
     // 停用轴裁决:每次 fire 前判保存路由是否已被用户停用(见 runner deps 注释)。
@@ -226,6 +229,7 @@ async function startSchedulerInternal(deps: StartSchedulerDeps): Promise<Schedul
         ...row, agentKind: dbToMakerAgentKind(row.agentKind),
       } : null, selection.modelAgentKind);
     },
+    validateModelSelection: (schedule, previous) => promptRunner.validateModelSelection(schedule, previous),
     // 卡死收口的通知出口。通知投递平时住在两个 runner 里(它们各自持 notifier),而
     // 卡死收口刻意绕过 runner —— 要么它压根不返回、要么它把守卫 abort 当普通中断处理。
     // 没有这条线,用户配了桌面/飞书通知也只会看到一个未读红点(PR #944 review P1)。

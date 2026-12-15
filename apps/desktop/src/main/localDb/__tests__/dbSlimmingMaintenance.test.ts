@@ -5,6 +5,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { migrationRuntimeManifestPath } from '../migrationRunner';
 import { createBetterSqliteDatabase } from '../betterSqliteFactory';
 import {
   discardCancelledDbSlimmingMaintenance,
@@ -27,6 +28,7 @@ import {
   writeDbSlimmingResult,
 } from '../maintenanceStore';
 
+const drizzleDir = path.resolve(__dirname, '../../../../drizzle');
 const REQUEST_ID = '9c5c7e99-6a6a-4d21-9152-4034a4959490';
 
 let tmpDir: string;
@@ -272,7 +274,7 @@ function readMarker(filePath: string): string {
 }
 
 async function expectDiskFailure(pending: DbSlimmingRequestRecord, reason: string, restored: boolean, ready = true) {
-  const outcome = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, request: pending, log });
+  const outcome = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, drizzleDir, request: pending, log });
   expect(outcome.originalDatabaseReady).toBe(ready);
   expect(outcome.result).toMatchObject({ status: 'failed', reason, originalDatabaseRestored: restored });
   expect(readDbSlimmingResult(tmpDir)).toEqual(outcome.result);
@@ -287,6 +289,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: request({ beforeBytes }),
       now: () => 3_000,
@@ -435,6 +438,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: request({
         beforeBytes,
@@ -560,12 +564,76 @@ describe('runDbSlimmingMaintenance', () => {
     }
   });
 
+  it.each(['scheduled', 'swap-prepared'] as const)(
+    '拒绝在外来 0130 库上开始清理，保留 %s 的原始内容和待处理请求',
+    async (phase) => {
+      createLegacyCleanupFixture();
+      const db = createBetterSqliteDatabase(dbFilePath);
+      try {
+        db.exec(`
+          CREATE TABLE migration_meta (key TEXT PRIMARY KEY, value TEXT);
+          INSERT INTO migration_meta VALUES ('schema_version', '130');
+          CREATE TABLE migration_history (seq INTEGER PRIMARY KEY, file_name TEXT, content_hash TEXT);
+          INSERT INTO migration_history VALUES (130, '0130_parallel_devos.sql', 'foreign');
+        `);
+      } finally {
+        db.close();
+      }
+      const pending = request({ phase, archivedTaskCount: 1, messageCount: 1 });
+      writeDbSlimmingRequest(tmpDir, pending);
+      const original = fs.readFileSync(dbFilePath);
+      if (phase === 'swap-prepared') {
+        fs.renameSync(dbFilePath, `${dbFilePath}.slimming-${pending.id}.rollback`);
+      }
+      const beforeReplacement = vi.fn();
+      const outcome = await runPendingDbSlimmingAtStartup({
+        userDataDir: tmpDir,
+        drizzleDir,
+        dbFilePath,
+        ownerId: pending.ownerId,
+        leaseKind: 'writer',
+        loadVectorExtension: () => false,
+        runMaintenance: (options) => runDbSlimmingMaintenance({ ...options, beforeReplacement }),
+        log,
+      });
+
+      expect(beforeReplacement).not.toHaveBeenCalled();
+      expect(outcome).toMatchObject({
+        handled: true,
+        originalDatabaseReady: false,
+        result: { status: 'failed', reason: 'recovery-failed' },
+      });
+      expect(fs.readFileSync(dbFilePath).equals(original)).toBe(true);
+      expect(fs.existsSync(migrationRuntimeManifestPath(dbFilePath))).toBe(false);
+      expect(readDbSlimmingRequest(tmpDir)).toMatchObject({ id: pending.id, phase: 'scheduled' });
+    },
+  );
+
+  it('已有清单损坏时不覆盖清单或执行瘦身，恢复后可重试', async () => {
+    createLegacyCleanupFixture();
+    const pending = request({ archivedTaskCount: 1, messageCount: 1 });
+    writeDbSlimmingRequest(tmpDir, pending);
+    const original = fs.readFileSync(dbFilePath);
+    const manifest = migrationRuntimeManifestPath(dbFilePath);
+    fs.writeFileSync(manifest, '{');
+    const run = () => runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, drizzleDir, request: pending, log });
+    expect((await run()).originalDatabaseReady).toBe(false);
+    expect(readDbSlimmingRequest(tmpDir)).toMatchObject({ id: pending.id });
+    expect(fs.readFileSync(manifest, 'utf8')).toBe('{');
+    expect(fs.readFileSync(dbFilePath).equals(original)).toBe(true);
+    const valid = JSON.stringify({ version: 1, legacyBaselineVersion: -1, migrations: [] });
+    fs.writeFileSync(manifest, valid);
+    expect((await run()).result).toMatchObject({ status: 'completed', messageCount: 1 });
+    expect(fs.readFileSync(manifest, 'utf8')).toBe(valid);
+  });
+
   it('cleans a pre-0097 database before list projection columns are migrated', async () => {
     createLegacyCleanupFixture();
     const beforeBytes = estimateDbFilesBytes(dbFilePath);
 
     const outcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: request({ beforeBytes }),
       now: () => 3_000,
@@ -642,6 +710,7 @@ describe('runDbSlimmingMaintenance', () => {
 
       const outcome = await runDbSlimmingMaintenance({
         userDataDir: tmpDir,
+        drizzleDir,
         dbFilePath,
         request: request({ includeActiveTasks: true }),
         now: () => 3_000,
@@ -706,6 +775,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: request({ beforeBytes, backupEnabled: true, includeActiveTasks: true }),
       now: () => 3_000,
@@ -742,6 +812,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: request({
         phase: 'replacement-installed',
@@ -782,7 +853,7 @@ describe('runDbSlimmingMaintenance', () => {
       return write(file, data, options);
     });
 
-    const first = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, request: pending, log });
+    const first = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, drizzleDir, request: pending, log });
     writeSpy.mockRestore();
     expect(injected).toBe(true);
     expect(first.originalDatabaseReady).toBe(false);
@@ -792,7 +863,7 @@ describe('runDbSlimmingMaintenance', () => {
     if (backupEnabled) expect(readMarker(previous)).toBe('older backup');
     expect(fs.existsSync(displaced)).toBe(false);
 
-    const retry = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, request: readDbSlimmingRequest(tmpDir)!, log });
+    const retry = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, drizzleDir, request: readDbSlimmingRequest(tmpDir)!, log });
     expect(retry).toMatchObject({
       originalDatabaseReady: true,
       result: { status: 'failed', reason: 'integrity-check-failed', originalDatabaseRestored: true },
@@ -829,6 +900,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const firstOutcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: pending,
       now: () => 3_000,
@@ -851,6 +923,7 @@ describe('runDbSlimmingMaintenance', () => {
     rmSpy.mockRestore();
     const secondOutcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: persisted!,
       now: () => 4_000,
@@ -891,6 +964,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const firstOutcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: pending,
       now: () => 3_000,
@@ -913,6 +987,7 @@ describe('runDbSlimmingMaintenance', () => {
     const persisted = readDbSlimmingRequest(tmpDir)!;
     const secondOutcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: persisted,
       now: () => 4_000,
@@ -953,6 +1028,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const firstOutcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: pending,
       now: () => 3_000,
@@ -975,6 +1051,7 @@ describe('runDbSlimmingMaintenance', () => {
     const persisted = readDbSlimmingRequest(tmpDir)!;
     const secondOutcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: persisted,
       now: () => 4_000,
@@ -1006,6 +1083,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const firstOutcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: pending,
       now: () => 3_000,
@@ -1027,6 +1105,7 @@ describe('runDbSlimmingMaintenance', () => {
     const persisted = readDbSlimmingRequest(tmpDir)!;
     const secondOutcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: persisted,
       now: () => 4_000,
@@ -1045,7 +1124,7 @@ describe('runDbSlimmingMaintenance', () => {
     const bytes = fs.readFileSync(dbFilePath);
     const prefix = dbFilePath + '.slimming-' + pending.id;
     const first = await runDbSlimmingMaintenance({
-      userDataDir: tmpDir, dbFilePath, request: pending, log,
+      userDataDir: tmpDir, dbFilePath, drizzleDir, request: pending, log,
       beforeReplacement: async () => {
         fs.mkdirSync(prefix + '.rollback');
         fs.mkdirSync(prefix + '.work.vacuum');
@@ -1067,6 +1146,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: pending,
       now: () => 3_000,
@@ -1090,6 +1170,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: request({
         phase: 'replacement-installed',
@@ -1124,7 +1205,7 @@ describe('runDbSlimmingMaintenance', () => {
     });
     writeDbSlimmingRequest(tmpDir, pending);
     const outcome = await runDbSlimmingMaintenance({
-      userDataDir: tmpDir, dbFilePath, request: readDbSlimmingRequest(tmpDir)!, log,
+      userDataDir: tmpDir, dbFilePath, drizzleDir, request: readDbSlimmingRequest(tmpDir)!, log,
     });
     expect(fs.readdirSync(other)).toEqual([]);
     if (mode === 'legacy') {
@@ -1151,7 +1232,7 @@ describe('runDbSlimmingMaintenance', () => {
     writeDbSlimmingRequest(tmpDir, pending);
 
     const outcome = await runDbSlimmingMaintenance({
-      userDataDir: tmpDir, dbFilePath, request: readDbSlimmingRequest(tmpDir)!, log,
+      userDataDir: tmpDir, dbFilePath, drizzleDir, request: readDbSlimmingRequest(tmpDir)!, log,
     });
 
     expect(outcome).toMatchObject({ originalDatabaseReady: true, result: { reason: 'backup-failed' } });
@@ -1173,7 +1254,7 @@ describe('runDbSlimmingMaintenance', () => {
     const rollback = dbFilePath + '.slimming-' + pending.id + '.rollback';
     createMarkerDatabase(rollback, 'original');
     writeDbSlimmingRequest(tmpDir, pending);
-    const outcome = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, request: pending, log });
+    const outcome = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, drizzleDir, request: pending, log });
     expect(outcome).toMatchObject({ originalDatabaseReady: true, result: { reason: 'backup-failed' } });
     expect(outcome.result).toMatchObject({ originalDatabaseRestored: true });
     expect(readDbSlimmingResult(tmpDir)).toEqual(outcome.result);
@@ -1226,7 +1307,7 @@ describe('runDbSlimmingMaintenance', () => {
     createMarkerDatabase(rollback, 'only original');
     createMarkerDatabase(work, 'replacement');
     const outcome = await runPendingDbSlimmingAtStartup({
-      userDataDir: tmpDir, dbFilePath, ownerId: pending.ownerId, leaseKind: 'writer', log, loadVectorExtension: () => false,
+      userDataDir: tmpDir, dbFilePath, drizzleDir, ownerId: pending.ownerId, leaseKind: 'writer', log, loadVectorExtension: () => false,
       runMaintenance: async () => { throw new DbSlimmingWorkerPreReplacementError('worker exited'); },
     });
     expect([rollback, work].map(file => fs.existsSync(file))).toEqual([true, true]);
@@ -1237,6 +1318,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const retry = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: readDbSlimmingRequest(tmpDir)!,
       now: () => 4_000,
@@ -1269,6 +1351,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: pending,
       now: () => 4_000,
@@ -1301,6 +1384,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const blocked = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: pending,
       now: () => 3_000,
@@ -1317,6 +1401,7 @@ describe('runDbSlimmingMaintenance', () => {
     fs.rmdirSync(rollback);
     const recovered = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: readDbSlimmingRequest(tmpDir)!,
       now: () => 4_000,
@@ -1339,6 +1424,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: pending,
       now: () => 3_000,
@@ -1369,6 +1455,7 @@ describe('runDbSlimmingMaintenance', () => {
 
       const outcome = await runDbSlimmingMaintenance({
         userDataDir: tmpDir,
+        drizzleDir,
         dbFilePath,
         request: pending,
         now: () => 3_000,
@@ -1403,6 +1490,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: pending,
       now: () => 3_000,
@@ -1438,6 +1526,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: pending,
       now: () => 3_000,
@@ -1476,6 +1565,7 @@ describe('runDbSlimmingMaintenance', () => {
     for (const nowMs of [3_000, 4_000]) {
       const outcome = await runDbSlimmingMaintenance({
         userDataDir: tmpDir,
+        drizzleDir,
         dbFilePath,
         request: readDbSlimmingRequest(tmpDir)!,
         now: () => nowMs,
@@ -1532,6 +1622,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: pending,
       now: () => 3_000,
@@ -1560,6 +1651,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: pending,
       now: () => 3_000,
@@ -1586,6 +1678,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runPendingDbSlimmingAtStartup({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       ownerId: pending.ownerId,
       leaseKind: 'writer',
@@ -1613,7 +1706,7 @@ describe('runDbSlimmingMaintenance', () => {
     if (backupEnabled) createMarkerDatabase(`${source}.${pending.id}.previous`, 'previous backup');
     writeDbSlimmingRequest(tmpDir, pending);
 
-    const outcome = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, request: pending, log });
+    const outcome = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, drizzleDir, request: pending, log });
 
     expect(outcome).toMatchObject({
       originalDatabaseReady: true,
@@ -1640,7 +1733,7 @@ describe('runDbSlimmingMaintenance', () => {
       return remove(file, options);
     });
 
-    const first = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, request: pending, log });
+    const first = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, drizzleDir, request: pending, log });
     removeSpy.mockRestore();
 
     expect(first.originalDatabaseReady).toBe(false);
@@ -1648,7 +1741,7 @@ describe('runDbSlimmingMaintenance', () => {
     expect(readMarker(displaced)).toBe('replacement');
     const durable = readDbSlimmingRequest(tmpDir)!;
     expect(durable.displacedRollbackVerified).toBe(true);
-    const second = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, request: durable, log });
+    const second = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, drizzleDir, request: durable, log });
     expect(second.originalDatabaseReady).toBe(true);
     expect(readMarker(dbFilePath)).toBe('original');
     expect(fs.existsSync(displaced)).toBe(false);
@@ -1678,12 +1771,12 @@ describe('runDbSlimmingMaintenance', () => {
       return prepare.call(this, sql);
     });
 
-    const first = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, request: pending, log });
+    const first = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, drizzleDir, request: pending, log });
     renameSpy.mockRestore();
     prepareSpy.mockRestore();
     expect(first.originalDatabaseReady).toBe(false);
 
-    const retry = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, request: readDbSlimmingRequest(tmpDir)!, log });
+    const retry = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, drizzleDir, request: readDbSlimmingRequest(tmpDir)!, log });
     expect(retry.originalDatabaseReady).toBe(false);
     expect(readMarker(displaced)).toBe('unique checkpointed data');
     expect(readMarker(sourceInstalled ? dbFilePath : rollback)).toBe('different original snapshot');
@@ -1700,7 +1793,7 @@ describe('runDbSlimmingMaintenance', () => {
     fs.renameSync(displaced, work);
     writeDbSlimmingRequest(tmpDir, pending);
 
-    const outcome = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, request: pending, log });
+    const outcome = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, drizzleDir, request: pending, log });
 
     expect(outcome.originalDatabaseReady).toBe(false);
     expect(readMarker(dbFilePath)).toBe('live');
@@ -1747,14 +1840,14 @@ describe('runDbSlimmingMaintenance', () => {
       return write(file, data, options);
     });
 
-    const first = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, request: pending, log });
+    const first = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, drizzleDir, request: pending, log });
     spy.mockRestore();
     expect(first.originalDatabaseReady).toBe(false);
     const durable = readDbSlimmingRequest(tmpDir)!;
     expect(durable.phase).toBe('replacement-installed');
     expect(fs.existsSync(rollback)).toBe(true);
 
-    const retry = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, request: durable, log });
+    const retry = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, drizzleDir, request: durable, log });
     expect(retry).toMatchObject({ originalDatabaseReady: true, result: { status: 'completed' } });
     expect(readDbSlimmingRequest(tmpDir)).toBeNull();
     expect(fs.existsSync(rollback)).toBe(false);
@@ -1776,7 +1869,7 @@ describe('runDbSlimmingMaintenance', () => {
     writeDbSlimmingResult(tmpDir, completed);
     if (mode === 'worker-exit') {
       const interrupted = await runPendingDbSlimmingAtStartup({
-        userDataDir: tmpDir, dbFilePath, ownerId: pending.ownerId, leaseKind: 'writer', log,
+        userDataDir: tmpDir, dbFilePath, drizzleDir, ownerId: pending.ownerId, leaseKind: 'writer', log,
         loadVectorExtension: () => false,
         runMaintenance: async () => { throw new DbSlimmingWorkerPreReplacementError('worker exited'); },
       });
@@ -1784,7 +1877,7 @@ describe('runDbSlimmingMaintenance', () => {
       expect(readDbSlimmingResult(tmpDir)).toEqual(completed);
     }
 
-    const outcome = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, request: pending, log });
+    const outcome = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, drizzleDir, request: pending, log });
     expect(readMarker(dbFilePath)).toBe('new message');
     expect(outcome).toEqual({ originalDatabaseReady: true, result: completed });
     expect(readDbSlimmingRequest(tmpDir)).toBeNull();
@@ -1819,7 +1912,7 @@ describe('runDbSlimmingMaintenance', () => {
       }
       return write(file, data, options);
     });
-    const blocked = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, request: pending, log });
+    const blocked = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, drizzleDir, request: pending, log });
     spy.mockRestore();
     expect(blocked.originalDatabaseReady).toBe(false);
     expect(readMarker(dbFilePath)).toBe('original');
@@ -1827,7 +1920,7 @@ describe('runDbSlimmingMaintenance', () => {
     const durable = readDbSlimmingRequest(tmpDir)!;
     expect(durable.displacedRollbackVerified).toBe(true);
 
-    const retry = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, request: durable, log });
+    const retry = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, drizzleDir, request: durable, log });
     expect(retry.originalDatabaseReady).toBe(true);
     expect(readMarker(dbFilePath)).toBe('original');
     expect(readMarker(backup)).toBe('older backup');
@@ -1863,7 +1956,7 @@ describe('runDbSlimmingMaintenance', () => {
     const pending = request();
     writeDbSlimmingRequest(tmpDir, pending);
     const outcome = await runDbSlimmingMaintenance({
-      userDataDir: tmpDir, dbFilePath, request: pending, log,
+      userDataDir: tmpDir, dbFilePath, drizzleDir, request: pending, log,
       beforeReplacement: async () => {
         const late = createBetterSqliteDatabase(dbFilePath);
         try {
@@ -1909,6 +2002,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: pending,
       now: () => 3_000,
@@ -1959,6 +2053,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const firstOutcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: pending,
       now: () => 3_000,
@@ -1993,6 +2088,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const retryOutcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: readDbSlimmingRequest(tmpDir)!,
       now: () => 4_000,
@@ -2052,6 +2148,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const firstOutcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: pending,
       now: () => 3_000,
@@ -2074,6 +2171,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const cleanRetryOutcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: readDbSlimmingRequest(tmpDir)!,
       now: () => 4_000,
@@ -2110,6 +2208,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: pending,
       now: () => 3_000,
@@ -2126,7 +2225,7 @@ describe('runDbSlimmingMaintenance', () => {
     expect(fs.existsSync(work)).toBe(false);
     const durable = readDbSlimmingRequest(tmpDir)!;
     expect(durable).toMatchObject({ id: pending.id, phase: 'scheduled', displacedRollbackVerified: true });
-    const retry = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, request: durable, log });
+    const retry = await runDbSlimmingMaintenance({ userDataDir: tmpDir, dbFilePath, drizzleDir, request: durable, log });
     expect(retry.originalDatabaseReady).toBe(true);
     expect(readMarker(dbFilePath)).toBe('only-original');
     expect(fs.existsSync(displaced)).toBe(false);
@@ -2162,6 +2261,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runPendingDbSlimmingAtStartup({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       ownerId: pending.ownerId,
       leaseKind: 'writer',
@@ -2193,6 +2293,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runPendingDbSlimmingAtStartup({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       ownerId: pending.ownerId,
       leaseKind: 'writer',
@@ -2222,6 +2323,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runPendingDbSlimmingAtStartup({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       ownerId: pending.ownerId,
       leaseKind: 'writer',
@@ -2256,6 +2358,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runPendingDbSlimmingAtStartup({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       ownerId: pending.ownerId,
       leaseKind: 'writer',
@@ -2287,6 +2390,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runPendingDbSlimmingAtStartup({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       ownerId: pending.ownerId,
       leaseKind: 'writer',
@@ -2340,6 +2444,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: request({
         phase: 'committed',
@@ -2387,6 +2492,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const outcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: pending,
       now: () => 3_000,
@@ -2425,6 +2531,7 @@ describe('runDbSlimmingMaintenance', () => {
 
     const firstOutcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: pending,
       now: () => 3_000,
@@ -2439,6 +2546,7 @@ describe('runDbSlimmingMaintenance', () => {
     const persisted = readDbSlimmingRequest(tmpDir)!;
     const secondOutcome = await runDbSlimmingMaintenance({
       userDataDir: tmpDir,
+      drizzleDir,
       dbFilePath,
       request: persisted,
       now: () => 4_000,

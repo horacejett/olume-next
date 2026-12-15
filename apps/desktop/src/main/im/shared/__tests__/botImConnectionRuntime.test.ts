@@ -8,6 +8,12 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ConnectionRetry } from '@cindy/im/connection-retry';
+import { DiscordIM, type IMHost } from '@cindy/im';
+import {
+  activateImAccountBoundary, captureImAccountGeneration, deactivateImAccountBoundary,
+  runInImAccountGeneration, waitForImAccountGenerationIdle,
+} from '../../accountBoundary';
 import type { BotImConnectionRecord } from '../../../../shared/botImConnection';
 
 const h = vi.hoisted(() => ({
@@ -328,6 +334,93 @@ describe('bot im connection runtime', () => {
       }),
       listKnownGroups: async () => [{ chatId: '-1001', chatName: 'Dev Group' }],
     });
+  });
+
+  it('stops a persisted Discord gateway retry during account drain and permits a fresh instance on relogin', async () => {
+    await addBotImConnectionRecord({ botId: 'bot-mia', channel: 'discord' });
+    const connect = vi.fn(async () => { throw new Error('controlled offline'); });
+    const host = { paths: { feishuMediaDir: 'unused' }, ipc: { broadcast: vi.fn() },
+      secrets: { isAvailable: () => true, read: (k: string) => k.endsWith('discord-bot-token') ? 'fixture' : null } };
+    configureBotImConnectionRuntime({
+      removeWechatCompanionBinding: h.drainWechat,
+      create: record => ({
+        kind: 'discord',
+        im: new DiscordIM(host as unknown as IMHost, {
+          secretKeyPrefix: secretKeyPrefixFor(record.id), ipc: false,
+          gatewayFactory: () => ({ connect, destroy: vi.fn() }) as never,
+        }),
+        orchestrator: fakeOrchestrator() as never,
+      }),
+      settingsIdentity: () => ({ telegramToken: null, feishuAppId: null, wecomBotId: null, dingtalkAppKey: null, discordToken: null }),
+      listKnownGroups: async () => [],
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const edit = Promise.withResolvers<void>();
+    activateImAccountBoundary();
+    try {
+      await startBotImConnections();
+      expect(connect).toHaveBeenCalledTimes(1);
+      const generation = captureImAccountGeneration()!;
+      const active = runInImAccountGeneration(generation, () => edit.promise);
+      await Promise.resolve();
+      deactivateImAccountBoundary();
+      const drained = waitForImAccountGenerationIdle(generation);
+      await vi.advanceTimersByTimeAsync(1_200);
+      expect(connect).toHaveBeenCalledTimes(1);
+      edit.resolve();
+      await Promise.all([active, drained]);
+      await stopBotImConnections();
+      activateImAccountBoundary();
+      await startBotImConnections();
+      expect(connect).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1_200);
+      expect(connect).toHaveBeenCalledTimes(3);
+    } finally {
+      edit.resolve();
+      await stopBotImConnections();
+      activateImAccountBoundary();
+      vi.useRealTimers();
+    }
+  });
+
+  it('fences a lazy retry timer first created during Feishu init or credential setup', async () => {
+    await addBotImConnectionRecord({ botId: 'bot-mia', channel: 'feishu' });
+    const retry = vi.fn();
+    const timers: ConnectionRetry[] = [];
+    const schedule = async () => {
+      await Promise.resolve();
+      const timer = new ConnectionRetry();
+      timers.push(timer);
+      timer.schedule(retry);
+    };
+    configureBotImConnectionRuntime({
+      removeWechatCompanionBinding: h.drainWechat,
+      create: () => ({
+        kind: 'feishu',
+        im: {
+          init: schedule, onStatusChange: () => () => undefined, dispose: async () => {},
+          getStatus: () => ({ kind: 'idle' }),
+          saveCredentials: async () => { await schedule(); return { verdict: 'pending' }; },
+        } as never,
+        orchestrator: fakeOrchestrator() as never,
+      }),
+      settingsIdentity: () => ({ telegramToken: null, feishuAppId: null, wecomBotId: null, dingtalkAppKey: null, discordToken: null }),
+      listKnownGroups: async () => [],
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    activateImAccountBoundary();
+    try {
+      await startBotImConnections();
+      await addBotImConnection({ botId: 'bot-mia', channel: 'feishu', appId: 'app-fake', appSecret: 'fixture', service: 'feishu' });
+      expect(timers).toHaveLength(2);
+      deactivateImAccountBoundary();
+      await vi.advanceTimersByTimeAsync(1_200);
+      expect(retry).not.toHaveBeenCalled();
+    } finally {
+      await stopBotImConnections();
+      activateImAccountBoundary();
+      vi.useRealTimers();
+    }
   });
 
   // #6439: persisted connections can fail init and remain in instances. Exercise

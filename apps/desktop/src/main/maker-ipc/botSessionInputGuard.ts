@@ -23,13 +23,10 @@ export function botSessionInputBlockReason(
 export const SHADOWED_COMPANION_INPUT_MESSAGE =
   'This teammate now runs on its main computer; continue it there or take it over on this computer';
 
-/**
- * A demoted copy's companion runs on another computer (cloud-companions.md §3): its main
- * task never starts a turn here, whichever send path (renderer, internal, queue drain) asks.
- */
+/** 主对话与私聊话题共用伙伴归属。独立委派任务保留自己的输入权限。 */
 export function isShadowedCompanionCanonical(
   link: { role?: string | null; botId?: string | null } | null | undefined,
   isShadowed: (botId: string) => boolean,
 ): boolean {
-  return link?.role === 'canonical' && !!link.botId && isShadowed(link.botId);
+  return (link?.role === 'canonical' || link?.role === 'thread') && !!link.botId && isShadowed(link.botId);
 }

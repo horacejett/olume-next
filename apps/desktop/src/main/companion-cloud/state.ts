@@ -25,6 +25,8 @@ const bot = z.object({
     sessionId: z.string(), createdAt: z.number(), id: z.string(),
     /** Recently imported local message ids, so the trailing re-scan does not re-send them. */
     recent: z.array(z.string()).optional(),
+    // 已迁出期间仍落入本机的消息只在原会话保留，重启后也不补传。
+    localOnly: z.array(z.string()).optional(),
   }).optional(),
   /**
    * Older history of the Session (before the mirror cursor) uploaded so far, so the room holds the
@@ -37,12 +39,15 @@ const bot = z.object({
   prefsSeeded: z.boolean().optional(),
   /** This computer gave the companion away; never re-register it as home here. */
   demoted: z.boolean().optional(),
+  demotedAt: z.number().optional(),
   /** Cloud history was added while the canonical Session was busy; rebuild at the next idle point. */
   pendingRebuild: z.boolean().optional(),
   /** The never-synced local copy was backed up before a take-over; retries do not back it up again. */
   backedUp: z.boolean().optional(),
   /** Deleted here while this computer was the home; disable the cloud actor until it succeeds. */
   retirePending: z.boolean().optional(),
+  // 首次看到的主体已退役。为只读而写入的降级记录不能在重启后反过来证明曾绑定过。
+  unboundRetirement: z.boolean().optional(),
 });
 const file = z.object({ version: z.literal(1), bots: z.record(z.string(), bot) });
 

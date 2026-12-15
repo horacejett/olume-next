@@ -5,6 +5,7 @@ import type { DbSlimmingRequestRecord } from './maintenanceStore';
 export interface DbSlimmingProcessInput {
   userDataDir: string;
   dbFilePath: string;
+  drizzleDir: string;
   request: DbSlimmingRequestRecord;
   sqliteVecExtensionPath?: string;
 }

@@ -160,6 +160,7 @@ interface Harness {
 function makeHarness(opts?: {
   runnerImpl?: (s: Schedule, ctx: FireContext) => Promise<FireResult>;
   isManagedWorkspaceDir?: (dir: string) => boolean;
+  validateModelSelection?: (schedule: Schedule, previous?: Schedule) => Promise<void>;
   validateTargetSession?: (
     targetSessionId: string,
     operation: 'create' | 'update' | 'fire',
@@ -197,6 +198,7 @@ function makeHarness(opts?: {
     tickIntervalMs: 60_000_000, // effectively disabled; tests call tick() manually
     isManagedWorkspaceDir: opts?.isManagedWorkspaceDir,
     validateTargetSession: opts?.validateTargetSession,
+    validateModelSelection: opts?.validateModelSelection,
     passive: opts?.passive,
     maxConcurrentRuns: opts?.maxConcurrentRuns,
     runStallMs: opts?.runStallMs,
@@ -372,6 +374,40 @@ describe('Scheduler', () => {
     expect(blankDir.workspaceKind).toBe('dialogue');
   });
 
+  // Cindy #9904 · unit。已有目标会话校验覆盖不到未绑定任务。用不可用模型验证
+  // 宿主拒绝时 create/update 保持原记录，并保护 OLume 暂停重建的写入前快照。
+  it('keeps storage unchanged when model admission rejects create or update', async () => {
+    const validateModelSelection = vi.fn(async (candidate: Schedule, previous?: Schedule) => {
+      if (candidate.model === 'unavailable') throw new Error('invalid model location');
+      if (previous) expect(previous.model).toBe('available');
+    });
+    const h = makeHarness({ validateModelSelection });
+    await expect(h.scheduler.create({ ...baseInput, model: 'unavailable' }))
+      .rejects.toThrow('invalid model location');
+    expect(h.storage.schedules.size).toBe(0);
+    const saved = await h.scheduler.create({ ...baseInput, model: 'available' });
+    await expect(h.scheduler.update(saved.id, { model: 'unavailable' }))
+      .rejects.toThrow('invalid model location');
+    expect(await h.storage.get(saved.id)).toEqual(saved);
+    await h.scheduler.update(saved.id, { name: 'renamed' });
+    expect(validateModelSelection).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: 'renamed', model: 'available' }), saved);
+    expect(h.fireCalls).toHaveLength(0);
+  });
+
+  it('模型校验等待期间切换账号，暂停重建不保存快照或任务', async () => {
+    let current = true;
+    const local = makeHarness({ validateModelSelection: async () => { current = false; } });
+    const beforeInsert = vi.fn();
+    await expect(local.scheduler.create({ ...baseInput, model: 'available' }, {
+      initialStatus: 'paused',
+      assertCurrent: () => { if (!current) throw new Error('OWNER_CHANGED'); },
+      beforeInsert,
+    })).rejects.toThrow('OWNER_CHANGED');
+    expect(beforeInsert).not.toHaveBeenCalled();
+    expect(local.storage.schedules.size).toBe(0);
+  });
+
   it('passes the complete candidate Harness to host validation before saving and firing', async () => {
     let allowedAgent = 'codex';
     const validateTargetSession = vi.fn(async (
@@ -407,6 +443,33 @@ describe('Scheduler', () => {
     expect(local.fireCalls).toHaveLength(0);
     const follow = await local.scheduler.update(schedule.id, { modelAgentKind: undefined });
     expect(follow.modelAgentKind).toBeUndefined();
+  });
+
+  // #6832 · unit。另一实例可在缓存加载后写坏设备字段，绕过 create/update。
+  // 覆盖自动认领、手动读取及修复后重试，避免异常位置静默回退本机执行。
+  it.each([
+    { executionMode: 'agent', agentDeviceId: '  ', errorMsg: 'agentDeviceId must be a valid device id' },
+    { executionMode: 'script', agentDeviceId: 'studio', errorMsg: 'script execution does not support agentDeviceId' },
+  ] as const)('拦截持久化的异常设备位置，旧版本机任务允许重试 ($executionMode)', async ({
+    executionMode, agentDeviceId, errorMsg,
+  }) => {
+    const saved = await h.scheduler.create({
+      ...baseInput, executionMode, model: 'm', workspaceKind: 'project', workingDir: '/repo',
+      scriptConfig: executionMode === 'script' ? { command: 'fixture', capabilities: [] } : undefined,
+    });
+    await h.storage.update(saved.id, { agentDeviceId });
+    h.clock.setTo(saved.nextFireAt!);
+    await h.scheduler.tick();
+    await h.scheduler.runNow(saved.id);
+    expect(h.fireCalls).toHaveLength(0);
+    expect(await h.scheduler.listRuns(saved.id)).toMatchObject([
+      { status: 'failed', errorMsg }, { status: 'failed', errorMsg },
+    ]);
+
+    // 模拟旧存储直接返回 NULL。调用的执行器仅记录输入。
+    await h.storage.update(saved.id, { agentDeviceId: null } as unknown as Partial<Schedule>);
+    await h.scheduler.runNow(saved.id);
+    expect(h.fireCalls).toHaveLength(1);
   });
 
   it('rejects persisted Review targets at create, update, automatic fire, and runNow after restart', async () => {
@@ -564,6 +627,52 @@ describe('Scheduler', () => {
     expect(keepFast.fastMode).toBe(true);
   });
 
+  // #6832 · unit。原换引擎测试未涉及远程位置。用内存存储验证 create/update 接受旧表单、
+  // 显式清空与非法设备时的落库结果，防止改模型后仍派往旧电脑或脚本被指向远端。
+  it('update() 改了模型或来源却没带运行位置时回到本机(旧版远程编辑的全量表单)', async () => {
+    // 来源属于运行位置那台电脑的目录。旧手机端 / 旧桌面远程编辑不认识 agentDeviceId,
+    // 它们选的是本机目录;沿用旧位置会把本机来源派到另一台电脑上。
+    const sch = await h.scheduler.create({
+      ...baseInput,
+      modelAgentKind: 'claude-code',
+      model: 'claude-opus-5-5',
+      providerId: 'remote-sub',
+      agentDeviceId: 'studio',
+    });
+    expect(sch.agentDeviceId).toBe('studio');
+    // 路由原样回传(全量表单只改了名字)→ 位置保留
+    const renamed = await h.scheduler.update(sch.id, {
+      name: 'renamed', agentKind: 'claude-code', model: 'claude-opus-5-5', providerId: 'remote-sub',
+    });
+    expect(renamed.agentDeviceId).toBe('studio');
+    const moved = await h.scheduler.update(sch.id, { model: 'claude-sonnet-5-5', providerId: 'anthropic' });
+    expect(moved.agentDeviceId).toBeUndefined();
+    expect(Object.prototype.hasOwnProperty.call(h.storage.schedules.get(sch.id)!, 'agentDeviceId')).toBe(true);
+    // 远程位置只配显式模型(那台的默认模型本机解析不了)
+    await expect(h.scheduler.create({ ...baseInput, agentDeviceId: 'studio' }))
+      .rejects.toThrow('agentDeviceId requires an explicit model');
+  });
+
+  it('update() 显式换设备时保留新位置，JSON null 仅清空位置', async () => {
+    const sch = await h.scheduler.create({ ...baseInput, model: 'm1', agentDeviceId: 'studio' });
+    const moved = await h.scheduler.update(sch.id, { model: 'm2', agentDeviceId: 'lab:desktop-2' });
+    expect(moved.agentDeviceId).toBe('lab:desktop-2');
+    const clear = { agentDeviceId: null } as unknown as Partial<CreateScheduleInput>;
+    const local = await h.scheduler.update(sch.id, clear);
+    expect(local.agentDeviceId).toBeUndefined();
+    expect(local.model).toBe('m2');
+  });
+
+  it('create/update 拒绝非法 agentDeviceId 且不写入无效位置', async () => {
+    await expect(h.scheduler.create({ ...baseInput, model: 'm', agentDeviceId: '../bad' }))
+      .rejects.toThrow('agentDeviceId must be a valid device id');
+    expect(h.storage.schedules.size).toBe(0);
+    const sch = await h.scheduler.create({ ...baseInput, model: 'm', agentDeviceId: 'x'.repeat(128) });
+    await expect(h.scheduler.update(sch.id, { agentDeviceId: 'x'.repeat(129) }))
+      .rejects.toThrow('agentDeviceId must be a valid device id');
+    expect((await h.scheduler.get(sch.id))?.agentDeviceId).toBe(sch.agentDeviceId);
+  });
+
   it('update() 给了真实 workingDir 时翻成 project(与 create 推断对称)', async () => {
     // 对话任务后来被显式改了项目目录 → 不能仍留 dialogue,否则 fire 时
     // 新目录会被管理工作区分配覆盖,显式设置被静默丢弃
@@ -615,6 +724,10 @@ describe('Scheduler', () => {
     );
     await expect(h.scheduler.update(script.id, { silentWhenIdle: true })).rejects.toThrow(
       'does not support silentWhenIdle',
+    );
+
+    await expect(h.scheduler.update(script.id, { agentDeviceId: 'studio' })).rejects.toThrow(
+      'script execution does not support agentDeviceId',
     );
 
     const bound = await h.scheduler.update(script.id, { targetSessionId: 'owner-session' });

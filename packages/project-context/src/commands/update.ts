@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import chalk from 'chalk';
 import { findRepoRoot, getCurrentHead, getDiff, getDiffText } from '../git.js';
-import { loadConfig, migrateLegacyContextRoot, resolvePaths } from '../config.js';
+import { loadConfig, migrateLegacyContextRoot, resolvePaths, resolveReadOnlyPaths } from '../config.js';
 import { buildIgnoreFilter } from '../ignore.js';
 import { readKnowledgeFile, writeKnowledgeFile } from '../knowledge.js';
 import {
@@ -49,8 +49,8 @@ Rules:
 export async function runUpdate(options: UpdateOptions = {}): Promise<UpdateResult> {
   const cwd = options.cwd ?? process.cwd();
   const repoRoot = await findRepoRoot(cwd);
-  migrateLegacyContextRoot(repoRoot);
-  const paths = resolvePaths(repoRoot);
+  if (!options.checkOnly) migrateLegacyContextRoot(repoRoot);
+  const paths = options.checkOnly ? resolveReadOnlyPaths(repoRoot) : resolvePaths(repoRoot);
 
   if (!fs.existsSync(paths.contextDir)) {
     throw new Error(
@@ -59,8 +59,8 @@ export async function runUpdate(options: UpdateOptions = {}): Promise<UpdateResu
   }
 
   // Acquire lock to avoid concurrent update conflicts (§8.5).
-  const lockHandle = tryAcquireLock(paths.lockPath);
-  if (!lockHandle) {
+  const lockHandle = options.checkOnly ? null : tryAcquireLock(paths.lockPath);
+  if (options.checkOnly ? fs.existsSync(paths.lockPath) : lockHandle === null) {
     console.log(chalk.dim('update: another instance is running (lock held). Skipping.'));
     return {
       updated: [],
@@ -129,7 +129,7 @@ export async function runUpdate(options: UpdateOptions = {}): Promise<UpdateResu
       }
     }
 
-    const adapter = makeAdapter(config);
+    const adapter = options.checkOnly ? null : makeAdapter(config);
 
     const updated: string[] = [];
     const staled: string[] = [];
@@ -176,7 +176,7 @@ export async function runUpdate(options: UpdateOptions = {}): Promise<UpdateResu
         continue;
       }
 
-      if (options.checkOnly) {
+      if (!adapter) {
         updated.push(id);
         continue;
       }

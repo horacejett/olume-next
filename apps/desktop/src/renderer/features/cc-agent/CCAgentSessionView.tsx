@@ -388,7 +388,9 @@ import {
 } from '@/features/right-sidebar/plugins/orca-workers/actions';
 // device-link 跨设备远程控制:远程会话的元数据来自 remoteProjectsStore(本地 DB 没有)。
 import {
-  useRemoteProjectSessions,
+  useRemoteProjectSessionById,
+  useRemoteSessionDeviceId,
+  useStickyRemoteSessionDeviceId,
   getSessionDeviceId,
   remoteProjectsStore,
 } from '@/features/device-link/remoteProjectsStore';
@@ -1027,14 +1029,12 @@ function CCAgentSessionContent({
   }, [sessionId]);
   // device-link:远程会话不在本地 DB(allSessions),从 remoteProjectsStore 找;该 store
   // 响应式,远程元数据(model/title 等)随 listing/push 刷新自动更新。
-  const remoteProjectSessions = useRemoteProjectSessions();
-  const sessionFromList = sessionId
-    ? (allSessions.find((s) => s.id === sessionId) ??
-      remoteProjectSessions.find((s) => s.id === sessionId) ??
-      null)
-    : null;
+  const remoteSession = useRemoteProjectSessionById(sessionId);
+  const storeRemoteDeviceId = useRemoteSessionDeviceId(sessionId);
+  const remoteDeviceId = useStickyRemoteSessionDeviceId(sessionId);
+  const sessionFromList = remoteDeviceId ? remoteSession : allSessions.find((s) => s.id === sessionId) ?? null;
   // 切 session 后 effect 才清 state；同步按 id 过滤，避免旧 serverSession 污染新视图或作为 patch base。
-  const currentServerSession = serverSession?.id === sessionId ? serverSession : null;
+  const currentServerSession = !remoteDeviceId && serverSession?.id === sessionId ? serverSession : null;
   const currentServerSessionRef = useRef<Session | null>(null);
   useLayoutEffect(() => {
     currentServerSessionRef.current = currentServerSession;
@@ -1047,7 +1047,7 @@ function CCAgentSessionContent({
   // 尚未到达时，暂存 patch 也覆盖到 list snapshot 上，但不把不完整 list 提升为 serverSession。
   // 远程会话 currentServerSession 恒为 null(下方 effect 跳过本地 get),故走 sessionFromList。
   const sessionBase = currentServerSession ?? sessionFromList
-    ?? (sessionSnapshotProp?.id === sessionId ? sessionSnapshotProp : null);
+    ?? (sessionSnapshotProp?.id === sessionId && sessionSnapshotProp?.deviceLinkDeviceId === remoteDeviceId ? sessionSnapshotProp : null);
   const session =
     sessionId && sessionBase
       ? sessionSnapshotPatchBufferRef.current.merge(sessionId, sessionBase)
@@ -1110,7 +1110,7 @@ function CCAgentSessionContent({
     setServerSession(null); // reset so stale data from previous session doesn't linger
     if (!sessionId) return;
     // device-link 远程会话:跳过本地 DB get(会 404),元数据走 remoteProjectsStore。
-    if (getSessionDeviceId(sessionId)) return;
+    if (remoteDeviceId) return;
     const requestSequence = refreshSequence.begin(sessionId);
     if (requestSequence === null) return;
     sessionService
@@ -1123,37 +1123,19 @@ function CCAgentSessionContent({
     return () => {
       refreshSequence.invalidate(sessionId);
     };
-  }, [sessionId]);
+  }, [sessionId, remoteDeviceId]);
 
   // device-link streaming tier:进入远程会话时订阅该会话的 `session:<id>` topic → 被控端把该会话
   // 的实时流(heavy:maker:event/status/input/interaction/messages)经 push 流回 makerChatStore,
   // 并触发被控端"正在被控"横幅(订阅 session:<id> = 活跃控制)。离开 / 切走时取消订阅(停推流 + 清
   // 横幅)。listing tier 只订阅 'sessions'(列表,不开横幅),故只有真正打开会话才让对方看到被控。
-  // 解析当前会话所属远程设备 id。store 有 origin 时取 store 值(随 store 变化更新,useMemo 让同设备
-  // 返回同一字符串,避免下游 effect 无谓重跑)。
   const wasRemoteSessionRef = useRef(false);
   const lastRemoteSessionIdRef = useRef<string | undefined>(undefined);
-  const storeRemoteDeviceId = useMemo(
-    () => (sessionId ? getSessionDeviceId(sessionId) : undefined),
-    [sessionId, remoteProjectSessions],
-  );
   // 切会话:在 render 阶段同步重置"曾是远程会话"标记(不靠 effect,避免新会话首帧误判)。
   if (lastRemoteSessionIdRef.current !== sessionId) {
     lastRemoteSessionIdRef.current = sessionId;
     wasRemoteSessionRef.current = false;
   }
-  // 粘滞:本机 relay 瞬时重连会 clear() 掉镜像(含当前会话 origin)。此时回退到最后已知 deviceId,
-  // 让当前远程会话在重连窗口内不被判成"已结束"——视图保留、RemoteSessionBanner 显示「重连中」、
-  // 同步引擎仍绑定该设备(relay 回 online 自动重订阅 + 对账),子组件继续按远程处理。
-  //
-  // 走共享的 stickySessionOrigin,而不是本视图自己记一份 ref(greptile P1):那份模块级缓存
-  // 正是 makerApiForSticky 等消费方读的同一份,而它只在被查询时预热。视图各记各的,会出现
-  // 「视图这份热了、模块那份还是冷的」—— 用户在**首次开启协同之前**撞上 relay 瞬断,
-  // makerApiForSticky 就会退回本机,在控制端建出 team。一份缓存,不会有两份各自预热的问题。
-  const remoteDeviceId = useMemo(
-    () => (sessionId ? getStickySessionDeviceId(sessionId) : undefined),
-    [sessionId, remoteProjectSessions],
-  );
   // 右栏本地-only 能力需要区分三态：字符串=远端、null=已确认本机、undefined=归属尚未解析。
   // 冷启动 / bootstrap 竞态期间宁可暂时禁用系统文件打开，也不能把被控端 file:// 交给控制端。
   const rightSidebarDeviceLinkDeviceId =
@@ -1336,6 +1318,10 @@ function CCAgentSessionContent({
   //       · 设备掉线/关被控(整片移除)→ 提示「远程设备已离线」并退回。
   useEffect(() => {
     if (!sessionId) return;
+    if (remoteProjectsStore.hasLocalCompanionSessionOrigin(sessionId)) {
+      wasRemoteSessionRef.current = false;
+      return;
+    }
     if (storeRemoteDeviceId !== undefined) {
       wasRemoteSessionRef.current = true;
       return;

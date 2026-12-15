@@ -15,7 +15,15 @@ import {
 import { useDetectCwd } from '@/hooks/useWorktreeQueries';
 import { useAgentCapabilities, type ModelDescriptor } from '@/hooks/useAgentCapabilities';
 import { useProviders } from '@/hooks/useProviders';
-import { ModelIconMark, ModelSelectorContent } from '@/components/new-chat/ModelSelector';
+import { useDeviceProviders } from '@/hooks/useDeviceProviders';
+import { useModelRouteDevices } from '@/hooks/useModelRouteDevices';
+import { agentDeviceModelMemoryAccessors } from '@/state/agentDeviceModelMemory';
+import { RemoteSourceMark } from '@/components/icons/RemoteSourceMark';
+import {
+  ModelIconMark,
+  ModelSelectorContent,
+  type RemoteAgentSelectorOptions,
+} from '@/components/new-chat/ModelSelector';
 import { useModelDiscoveryPending } from '@/components/new-chat/useModelDiscoveryPending';
 import {
   effectiveSourceIdForModel,
@@ -37,7 +45,6 @@ import {
   resolveScheduleTimingPresentation,
   summarizeConfig,
   switchScheduleTimingMode,
-  WEEKDAY_LABELS,
   DEFAULT_CONFIG,
   isSupportedIntervalMinutes,
   resolveIntervalMinutesPresetValue,
@@ -63,17 +70,21 @@ interface ChipButtonProps {
   active?: boolean;
   variant?: 'toolbar' | 'pill';
   className?: string;
+  /** 悬停 / 读屏的完整说明(label 会被截断时用)。 */
+  title?: string;
   onClick?: () => void;
 }
 
 export const ChipButton = React.forwardRef<HTMLButtonElement, ChipButtonProps>(function ChipButton(
-  { icon, label, disabled, active, variant = 'toolbar', className, onClick, ...rest },
+  { icon, label, disabled, active, variant = 'toolbar', className, title, onClick, ...rest },
   ref,
 ) {
   return (
     <button
       ref={ref}
       type="button"
+      title={title}
+      aria-label={title}
       disabled={disabled}
       onClick={onClick}
       className={cn(
@@ -95,7 +106,7 @@ export const ChipButton = React.forwardRef<HTMLButtonElement, ChipButtonProps>(f
       {...rest}
     >
       {icon && <span className="shrink-0 -translate-y-px">{icon}</span>}
-      {label && <span title={typeof label === 'string' ? label : undefined} className="truncate text-center text-13 font-normal leading-[1.33]">{label}</span>}
+      {label && <span title={title ?? label} className="truncate text-center text-13 font-normal leading-[1.33]">{label}</span>}
       <ChevronDown size={13} className="shrink-0 opacity-60" />
     </button>
   );
@@ -1044,24 +1055,18 @@ function previewConfigFor(mode: EditableScheduleMenuMode, current: CodexSchedule
   return { ...current, mode };
 }
 
-export function ModelEffortChip({
-  onSelect,
-  onFollowSession,
-  agentKind,
-  modelValue,
-  onChangeModel,
-  effortValue,
-  onChangeEffort,
-  disabled,
-  followSession,
-  providerId,
-  onChangeProviderId,
-  onNavigateToProviders,
-  fastMode,
-  onChangeFast,
-  emptySelectionLabel,
-}: {
+interface ModelEffortChipProps {
   onSelect: NonNullable<React.ComponentProps<typeof ModelSelectorContent>['onUnifiedSelect']>;
+  /**
+   * Agent 运行位置(同账号另一台电脑或分享来的供应商);null = 本机。模型目录、能力与
+   * 按钮上的来源标识都按这个位置读。
+   */
+  agentDeviceId?: string | null;
+  /**
+   * 模型面板是否列出其他电脑与分享来的供应商:any = 全部可选(每次新建任务);
+   * locked = 只列 agentDeviceId 那一处(绑定已有任务,运行位置跟随任务);none = 只列本机。
+   */
+  remoteLocation?: 'any' | 'locked' | 'none';
   onFollowSession: () => void;
   agentKind: AgentKind;
   modelValue: string;
@@ -1086,7 +1091,48 @@ export function ModelEffortChip({
   onChangeFast?: (v: boolean | 'ultrafast') => void;
   /** 要求用户重新选择时显示占位文本，不展示自动回退路由。 */
   emptySelectionLabel?: string;
-}) {
+}
+
+// 旧任务重建没有账号上下文。本机模式不挂载设备发现，避免订阅在线设备与分享列表。
+export function ModelEffortChip(props: ModelEffortChipProps) {
+  if (!props.remoteLocation || props.remoteLocation === 'none') {
+    return <ModelEffortChipContent {...props} />;
+  }
+  return <DeviceModelEffortChip {...props} />;
+}
+
+function DeviceModelEffortChip(props: ModelEffortChipProps) {
+  const { agentDeviceId = null, remoteLocation } = props;
+  const { devices } = useModelRouteDevices({ controlledDeviceId: null, leadAgentDeviceId: agentDeviceId });
+  const remoteAgent = useMemo<RemoteAgentSelectorOptions | undefined>(() => {
+    const choices = remoteLocation === 'locked'
+      ? devices?.filter((device) => device.deviceId === agentDeviceId)
+      : devices;
+    if (!choices?.length) return undefined;
+    return { devices: choices, selectedDeviceId: agentDeviceId, deviceModelMemory: agentDeviceModelMemoryAccessors };
+  }, [agentDeviceId, devices, remoteLocation]);
+  return <ModelEffortChipContent {...props} remoteAgent={remoteAgent} />;
+}
+
+function ModelEffortChipContent({
+  onSelect,
+  onFollowSession,
+  agentKind,
+  modelValue,
+  onChangeModel,
+  effortValue,
+  onChangeEffort,
+  disabled,
+  followSession,
+  providerId,
+  onChangeProviderId,
+  onNavigateToProviders,
+  fastMode,
+  onChangeFast,
+  agentDeviceId = null,
+  remoteAgent,
+  emptySelectionLabel,
+}: ModelEffortChipProps & { remoteAgent?: RemoteAgentSelectorOptions }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const openRef = useRef(false);
@@ -1112,12 +1158,17 @@ export function ModelEffortChip({
     },
     [disabled, discovery],
   );
-  const pickerAgents = useModelPickerAgents(agentKind);
-  const caps = useAgentCapabilities(agentKind);
+  const pickerAgents = useModelPickerAgents(agentKind, agentDeviceId);
+  const caps = useAgentCapabilities(agentKind, agentDeviceId ?? undefined);
   // 触发器(trigger)展示用:仍按 openai-codex/ 与 codex/ 折扣模型的 XD 网关来源可见性过滤,算出当前
   // 选中模型名。下拉内容本体改用聊天的 ModelSelectorContent(它内部按来源/api-key 自行
-  // 过滤 + 分组),这里只为 trigger 文案保留最小化 model 解析。
-  const { providers, loading: providersLoading } = useProviders();
+  // 过滤 + 分组),这里只为 trigger 文案保留最小化 model 解析。Agent 在另一台电脑时读那台的目录。
+  const localProviders = useProviders();
+  const deviceProviders = useDeviceProviders(agentDeviceId ?? undefined);
+  const { providers, loading: providersLoading } = agentDeviceId ? deviceProviders : localProviders;
+  const agentDeviceName = agentDeviceId
+    ? (remoteAgent?.devices.find((device) => device.deviceId === agentDeviceId)?.name || agentDeviceId)
+    : null;
   const xdConnected = providers.some((p) => p.id === 'xd' && p.connected);
   const availableModels = caps.capabilities?.availableModels;
   const models = useMemo(
@@ -1176,26 +1227,35 @@ export function ModelEffortChip({
     [providers, effectiveProviderId, effectiveId, agentKind],
   );
   const activeProvider = providers.find((p) => p.id === activeSourceId);
+  const activeMark = activeSourceId ? (
+    // 图标统一规则(与聊天 trigger 同口径):模型条目 icon(AI Gateway / 目录设定)
+    // 优先,缺省回落来源供应商标。
+    <ModelIconMark
+      icon={activeProvider ? getModel(activeProvider, effectiveId, agentKind)?.icon : undefined}
+      modelId={effectiveId}
+      providerId={activeSourceId}
+      name={activeProvider?.name}
+      routing={activeProvider?.routing}
+      logoKind={activeProvider?.logoKind}
+      colorClass={agentDeviceId ? 'text-current' : ''}
+      withMargin={false}
+    />
+  ) : null;
+  // Agent 在另一台电脑:与聊天 trigger 一样在来源标上叠信号波纹,悬停说出是哪台。
+  const agentDeviceTitle = agentDeviceName
+    ? t('newChat.modelSelector.trigger.agentDevice', { device: agentDeviceName })
+    : null;
 
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <ChipButton
           icon={
-            !isFollowingSession && activeSourceId ? (
-              // 图标统一规则(与聊天 trigger 同口径):模型条目 icon(AI Gateway / 目录设定)
-              // 优先,缺省回落来源供应商标。
-              <ModelIconMark
-                icon={activeProvider ? getModel(activeProvider, effectiveId, agentKind)?.icon : undefined}
-                modelId={effectiveId}
-                providerId={activeSourceId}
-                name={activeProvider?.name}
-                routing={activeProvider?.routing}
-                colorClass=""
-                withMargin={false}
-              />
-            ) : undefined
+            !isFollowingSession && activeMark
+              ? agentDeviceId ? <RemoteSourceMark>{activeMark}</RemoteSourceMark> : activeMark
+              : undefined
           }
+          title={agentDeviceTitle ? `${display} · ${agentDeviceTitle}` : undefined}
           label={!modelValue && emptySelectionLabel ? emptySelectionLabel : display}
           active={open}
           disabled={disabled}
@@ -1222,6 +1282,8 @@ export function ModelEffortChip({
           fastModeConfigurable={['codex', 'pi']}
           unifiedAgents={pickerAgents}
           onUnifiedSelect={onSelect}
+          remoteAgent={remoteAgent}
+          {...(agentDeviceId ? { modelMemory: agentDeviceModelMemoryAccessors(agentDeviceId) } : {})}
           vendorKey={vendorKey}
           modelId={effectiveId}
           effort={effectiveEffort}

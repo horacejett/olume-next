@@ -247,16 +247,21 @@ function sendBotCheckedPush(
   const client = activeClient;
   const linkEpoch = remoteInvokeLinkEpoch.get(dst) ?? 0;
   const owner = broadcastTap.captureDataOwnerBroadcastScope();
+  // 旧端的通配订阅是活动镜像，不能当作明确打开的会话。离线积压也在此处重新鉴权。
+  const topic = subscriptions.controllerHasTopic(dst, LEGACY_TOPIC) ? topicForPush(channel, payload) : null;
+  const legacyMirrorSessionId = topic?.startsWith('session:') && !subscriptions.controllerHasTopic(dst, topic)
+    ? topic.slice('session:'.length) : undefined;
+  const project = () => projectRemoteBotPush(payload, channel, legacyMirrorSessionId);
   // A push that is already at the head of an idle queue starts its read now, so all peers of
   // one fan-out share a round. One queued behind another reads only when it reaches the head:
   // an earlier read would be a visibility verdict taken before waiting out the slower pushes.
   const atHead = queue.count === 0;
   queue.count += 1; queue.bytes += size;
-  const early = atHead ? projectRemoteBotPush(payload, channel) : null;
+  const early = atHead ? project() : null;
   // Settled below in per-peer order; do not surface as unhandled meanwhile.
   early?.catch(() => undefined);
   queue.tail = queue.tail.then(async () => {
-    const projected = await (early ?? projectRemoteBotPush(payload, channel));
+    const projected = await (early ?? project());
     if (projected !== null && activeClient === client && (remoteInvokeLinkEpoch.get(dst) ?? 0) === linkEpoch && !isControllerRevoked(dst) && broadcastTap.isDataOwnerBroadcastScopeCurrent(owner)) send(projected);
   }).catch(failed).finally(() => {
     queue.count -= 1; queue.bytes -= size;

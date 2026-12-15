@@ -50,7 +50,7 @@ vi.mock('../settings-store', () => ({
 
 import { __testing, runInvoke, wireInboundDispatch, setRemoteTurnChangeAction } from '../dispatch';
 import { __testing as registry } from '../invoke-registry';
-import { setRemoteBotSessionLookup } from '../remoteBotSessionBoundary';
+import { setRemoteBotSessionLookup, type RemoteSessionLookupKind } from '../remoteBotSessionBoundary';
 import { currentDbRpcAdmissionClass } from '../../localDb/client/rpcAdmission';
 import { getDeviceLinkInvokeContext } from '../invoke-context';
 import { HistoryViewController, type HistoryViewPage, type HistoryMessageSource } from '@cindy/maker-shared/message-window';
@@ -978,6 +978,26 @@ describe('[13] forwardPush — 转发失败 best-effort,不冒泡', () => {
 
 
 describe('remote companion Session visibility at the device-link boundary', () => {
+  it('denies plugin actions and sends after migration without losing explicit history reads', async () => {
+    setRemoteBotSessionLookup(async (id, kind) => id === 's1' && kind === 'active-session' ? 'hidden' : 'visible');
+    const send = vi.fn();
+    const plugin = vi.fn();
+    registry.register('maker:send', send);
+    registry.register('maker:remote-resources:invoke', plugin);
+    registry.register('local-db:sessions:get', () => ({ id: 's1' }));
+    const resourceRef = { collectionId: 'plugin-results', kind: 'card', id: JSON.stringify(['s1', 'call']) };
+    for (const request of [
+      { channel: 'maker:send', args: ['s1', { text: 'hello' }] },
+      { channel: 'maker:remote-resources:invoke', args: [{ resourceRef }] },
+    ]) {
+      expect(await runInvoke('ctrl-1', request)).toMatchObject({ ok: false, error: { message: expect.stringContaining('[NOT_FOUND]') } });
+    }
+    expect(send).not.toHaveBeenCalled();
+    expect(plugin).not.toHaveBeenCalled();
+    expect(await runInvoke('ctrl-1', { channel: 'local-db:sessions:get', args: ['s1'] }))
+      .toEqual({ ok: true, result: { id: 's1' } });
+  });
+
   it.each([
     ['local-db:sessions:get', ['s1']],
     ['local-db:messages:list', ['s1', {}]],
@@ -996,7 +1016,7 @@ describe('remote companion Session visibility at the device-link boundary', () =
   it.each(['hidden', 'missing'] as const)('rejects a private thread when the viewer Bot is %s, using Bot identity rather than the opaque thread ID', async (access) => {
     const handler = vi.fn(() => ({ ok: true, thread: { messages: [{ content: 'private' }] } }));
     registry.register('maker:bot-direct-message-thread:get', handler);
-    const lookup = vi.fn(async (id: string, kind?: 'session' | 'bot') =>
+    const lookup = vi.fn(async (id: string, kind?: RemoteSessionLookupKind) =>
       kind === 'bot' && id === 'viewer-bot' ? access : 'ordinary' as const);
     setRemoteBotSessionLookup(lookup);
     expect(await runInvoke('ctrl-1', { channel: 'maker:bot-direct-message-thread:get', args: ['opaque-thread', 'viewer-bot'] }))

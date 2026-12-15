@@ -1,5 +1,6 @@
 /** Which computer runs each companion (cloud-companions.md §3), fed by chatServer register(). */
 import {
+  companionCopyIsReadOnly,
   EMPTY_COMPANION_CLOUD_SNAPSHOT,
   type CompanionCloudActor,
   type CompanionCloudSnapshot,
@@ -64,7 +65,7 @@ export function createCompanionHomeRegistry() {
     },
     actorIdFor: (botId: string): string | null => actorOf(botId)?.id ?? null,
     /** The local copy of a companion that runs elsewhere (or in another install): hidden, never runs here. */
-    isShadowed: (botId: string): boolean => current().demotedBotIds.includes(botId),
+    isShadowed: (botId: string): boolean => companionCopyIsReadOnly(current(), botId),
     onChange(listener: CompanionHomeListener): () => void {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -83,6 +84,14 @@ export function isCompanionShadowed(botId: string): boolean {
   return companionHomes.isShadowed(botId);
 }
 
+export function inactiveCompanionCopyIds(view: CompanionCloudSnapshot): string[] {
+  if (!view.enabled || !view.selfDeviceId) return [];
+  return view.demotedBotIds.filter(id => {
+    const actor = view.actors.find(candidate => candidate.externalId === id);
+    return !actor || (!!actor.homeDeviceId && actor.homeDeviceId !== view.selfDeviceId);
+  });
+}
+
 interface HomeActor { id: string; kind: string; externalId: string; homeDeviceId?: string | null; disabled?: boolean }
 
 /**
@@ -99,8 +108,9 @@ export async function registerCompanionHomes(input: {
   log?: CompanionLog;
 }): Promise<void> {
   for (const botId of input.botIds) {
-    const actor = input.actors.find(a => a.kind === 'bot' && a.externalId === botId);
-    if (!actor || actor.disabled || actor.homeDeviceId != null || input.isDemoted(botId)) continue;
+    const active = input.actors.filter(a => a.kind === 'bot' && !a.disabled && a.externalId === botId);
+    const actor = active.length === 1 ? active[0] : undefined;
+    if (!actor || actor.homeDeviceId != null || input.isDemoted(botId)) continue;
     try {
       const result = await input.api<{ homeDeviceId?: string | null }>(`/actors/${actor.id}`, 'PATCH',
         { homeDeviceId: input.selfDeviceId, expectedHomeDeviceId: null });

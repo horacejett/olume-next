@@ -4,6 +4,7 @@
  * companion-cloud modules. Skipped unless CINDY_CHAT_HARNESS_URL points at a throwaway
  * server whose stub auth accepts `<owner>@<device>` bearer tokens.
  *
+ *   本地 OLUME 回环在仓库根目录运行 node --experimental-transform-types scripts/companion-loopback-smoke.mjs ../OLume-cloud
  *   CINDY_CHAT_HARNESS_URL=http://127.0.0.1:3018 npx vitest run --project standard \
  *     src/main/companion-cloud/__tests__/twoDevices.harness.test.ts
  */
@@ -22,7 +23,10 @@ import { createCompanionCloudState } from '../state.js';
 import type { CompanionApi } from '../types.js';
 import { COMPANION_MEMORY_PREFIX, COMPANION_PROFILE_KEY, COMPANION_SKILL_PREFIX, type CompanionPreferenceValue } from '../uploader.js';
 
-const BASE = process.env.CINDY_CHAT_HARNESS_URL?.replace(/\/$/, '');
+// 本地 OLUME 合同使用独立入口。未指定时保留原上游服务的断言。
+const localService = process.env.OLUME_CHAT_LOOPBACK_URL;
+if (localService && !/^http:\/\/127\.0\.0\.1:\d+$/.test(localService)) throw new Error('服务地址必须是临时回环端口');
+const BASE = localService || process.env.CINDY_CHAT_HARNESS_URL?.replace(/\/$/, '');
 const OWNER = `e2e${Date.now().toString(36)}${randomUUID().slice(0, 6)}`;
 const BOT = `bot_e2e_${randomUUID().slice(0, 8)}`;
 const tempDirs: string[] = [];
@@ -248,9 +252,17 @@ describe.skipIf(!BASE)('cloud companions against a real chat-server (two devices
       { operationId: `e2e-post-${randomUUID()}`, content: [{ type: 'text', text: 'from laptop' }], mentions: [] });
     const queued = await waitFor(async () => (await laptop.api<Array<{ id: string; source_message_id: string; status: string }>>(
       `/conversations/${roomId}/executions`)).find(e => e.source_message_id === posted.id && e.status === 'queued'), 'queued execution');
-    const claim = { executorId: 'desktop:e2e', accessPolicyVersion: 1, planVersion: 1 };
-    const laptopClaim = await laptop.api<{ execution: unknown }>('/executions/claim', 'POST', { operationId: randomUUID(), ...claim }, actorId);
-    expect(laptopClaim.execution).toBeNull();
+    const me = await macmini.api<{ capabilities?: { directRoomClaim?: boolean } }>('/me');
+    const directRoomClaims = me.capabilities?.directRoomClaim === true;
+    const claim = { executorId: 'desktop:e2e', accessPolicyVersion: 1, planVersion: 1,
+      ...(directRoomClaims ? { directRoomVersion: 1 } : {}) };
+    const otherClaim = laptop.api<{ execution: unknown }>('/executions/claim', 'POST', { operationId: randomUUID(), ...claim }, actorId);
+    if (localService) {
+      await expect(otherClaim).rejects.toMatchObject({ status: 403, message: 'NOT_HOME' });
+      expect(directRoomClaims).toBe(true);
+    } else {
+      expect((await otherClaim).execution).toBeNull();
+    }
     const execution = await waitFor(async () => (await macmini.api<{ execution: { id: string; epoch: number; source_message_id: string } | null }>(
       '/executions/claim', 'POST', { operationId: randomUUID(), ...claim }, actorId)).execution, 'macmini claim');
     expect(execution.id).toBe(queued.id);
@@ -341,7 +353,7 @@ describe.skipIf(!BASE)('cloud companions against a real chat-server (two devices
     laptop.stop();
   });
 
-  it('lets only one Cindy installation on the same computer run a companion', { timeout: 60_000 }, async () => {
+  it('lets only one installation on the same computer run a companion', { timeout: 60_000 }, async () => {
     const bot = `bot_e2e_inst_${randomUUID().slice(0, 8)}`;
     const local = { status: 'active', displayName: 'E2E Twin', description: '', soul: 'twin', user: '', systemPrompt: '' };
     const release = await createDevice('studio', () => [], { installationId: `release-${randomUUID()}` });
@@ -374,4 +386,82 @@ describe.skipIf(!BASE)('cloud companions against a real chat-server (two devices
     release.stop();
     dev.stop();
   });
+
+  // 同一安装标识随整盘复制到了另一台电脑，仍须区分各自主会话和写入归属。
+  it('changes the device and revision in both directions, preserves history and stops the old mirror', async () => {
+    const bot = 'clone_' + randomUUID().slice(0, 8);
+    const installationId = 'clone-' + randomUUID();
+    const a = await createDevice('macmini', () => [eligible('laptop')], { installationId });
+    const b = await createDevice('laptop', () => [eligible('macmini')], { installationId });
+    try {
+      const original = {
+        status: 'active',
+        displayName: 'Cloud copy',
+        description: '',
+        soul: 'cloud',
+        user: '',
+        systemPrompt: '',
+      };
+      a.profiles.set(bot, original);
+      const main = a.ensureSession(bot);
+      a.addRow(main, 'user', { text: 'before move', images: [], files: [] });
+      await a.refresh();
+      await waitFor(() => a.runtime.installConfirmed(bot), 'A installed');
+      const actor = a.actor(bot)!.id;
+      const read = async () =>
+        (
+          await a.api<Array<{ key: string; value: unknown; revision: number }>>('/preferences', 'GET', undefined, actor)
+        ).find((row) => row.key === 'companion.install.v1');
+      const initial = await read();
+      expect(initial?.value).toEqual({ installationId, deviceId: 'macmini' });
+      await a.runtime.syncNow();
+      expect(await a.runtime.transfer(bot, 'laptop')).toEqual({ ok: true });
+      b.profiles.set(bot, { ...original, displayName: 'Stale', soul: 'old' });
+      b.ensureSession(bot);
+      await b.refresh();
+      await waitFor(
+        () => b.runtime.installConfirmed(bot) && !b.runtime.isShadowed(bot) && b.profiles.get(bot)?.soul === 'cloud',
+        'B restored',
+      );
+      const moved = await read();
+      expect(moved?.value).toEqual({ installationId, deviceId: 'laptop' });
+      expect(moved!.revision).toBeGreaterThan(initial!.revision);
+      expect(a.runtime.isShadowed(bot)).toBe(true);
+      const before = a.calls.length;
+      const collisionAt = Date.now() + 1;
+      a.addRow(main, 'assistant', [{ type: 'text', text: 'stale reply' }], undefined, collisionAt);
+      await a.runtime.syncNow();
+      expect(a.calls.slice(before).filter((c) => c.method !== 'GET')).toEqual([]);
+      expect(b.visible(b.sessions.get(bot)!)).toHaveLength(1);
+      b.addRow(b.sessions.get(bot)!, 'assistant', [{ type: 'text', text: 'after move' }], undefined, collisionAt);
+      expect(await b.runtime.transfer(bot, 'macmini')).toEqual({ ok: true });
+      await a.refresh();
+      await waitFor(() => a.runtime.installConfirmed(bot) && !a.runtime.isShadowed(bot), 'A restored');
+      const back = await read();
+      expect(back?.value).toEqual({ installationId, deviceId: 'macmini' });
+      expect(back!.revision).toBeGreaterThan(moved!.revision);
+      expect(b.runtime.isShadowed(bot)).toBe(true);
+      expect(a.visible(main).filter((row) => row.content.includes('after move'))).toHaveLength(1);
+      await a.refresh();
+      expect(a.visible(main).filter((row) => row.content.includes('after move'))).toHaveLength(1);
+      await a.runtime.syncNow();
+      expect((await a.runtime.transcript(bot)).messages.map((row) => row.text)).toEqual(['before move', 'after move']);
+      a.stop();
+      a.restart();
+      await a.refresh();
+      await waitFor(() => a.runtime.installConfirmed(bot), 'A confirmed after restart');
+      await a.runtime.syncNow();
+      expect((await a.runtime.transcript(bot)).messages.map((row) => row.text)).toEqual(['before move', 'after move']);
+      a.addRow(main, 'user', { text: 'after restart', images: [], files: [] });
+      await a.runtime.syncNow();
+      expect((await a.runtime.transcript(bot)).messages.map((row) => row.text)).toEqual([
+        'before move',
+        'after move',
+        'after restart',
+      ]);
+    } finally {
+      a.stop();
+      b.stop();
+    }
+  }, 30000);
 });

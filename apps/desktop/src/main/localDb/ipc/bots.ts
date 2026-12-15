@@ -39,6 +39,8 @@ import { getDeviceLinkInvokeContext, isDeviceLinkInvoke } from '../../device-lin
 import { requireObject, requireString, throwIpcError } from '../../utils/ipcValidate.js';
 import { isBotVisibleRemotely } from './botRemoteVisibility.js';
 import { isRemoteBotTopicRoot, readRemoteBotSessionAccess, readRemoteBotSessionAccessBatch } from './botRemoteSessionAccess.js';
+import { isCompanionShadowed } from '../../companion-cloud/homes.js';
+import { watchCompanionRemoteSessionProjection } from '../../companion-cloud/remoteSessionProjection.js';
 import { setRemoteBotSessionLookup } from '../../device-link/remoteBotSessionBoundary.js';
 import { resolveBusinessSessionId } from '../../sessionIds.js';
 import { ensureProjectGitInitialized } from '../../git-snapshot/projectGitBootstrap.js';
@@ -547,7 +549,7 @@ export type EnsureBotDmThreadResult =
   | { ok: true; sessionId: string; created: boolean }
   | { ok: false; errorCode: 'BOT_UNAVAILABLE' | 'NO_MODEL' | 'ROOT_UNAVAILABLE'; message: string };
 
-function captureTopicOwner(op: 'ensure' | 'list') {
+function captureTopicOwner(op: 'ensure' | 'list', botId: string) {
   const owner = captureBotOperationOwner();
   const device = getDeviceLinkInvokeContext();
   const assertCurrent = () => {
@@ -556,6 +558,7 @@ function captureTopicOwner(op: 'ensure' | 'list') {
       throwIpcError('NOT_FOUND', '话题不存在');
     }
     device?.assertTopicAccess?.();
+    if (op === 'ensure' && isCompanionShadowed(botId)) throwIpcError('NOT_FOUND', '话题不存在');
   };
   assertCurrent();
   return { ...owner, assertCurrent, remote: !!device };
@@ -574,7 +577,7 @@ export async function ensureBotDmThreadSession(input: {
   rootClientId: string;
   title: string;
 }): Promise<EnsureBotDmThreadResult> {
-  const owner = captureTopicOwner('ensure');
+  const owner = captureTopicOwner('ensure', input.botId);
   const client = getDbClient();
   const db = client.drizzle;
   let title = input.title;
@@ -718,7 +721,7 @@ const DM_THREAD_STATS_SCAN = 500;
  * message yet (opened and left empty) are omitted.
  */
 export async function listBotDmThreads(botId: string, rootSessionId: string): Promise<BotDmThreadSummary[]> {
-  const owner = captureTopicOwner('list');
+  const owner = captureTopicOwner('list', botId);
   const db = getDbClient().drizzle;
   if (owner.remote && !await isRemoteBotTopicRoot(botId, rootSessionId)) throwIpcError('NOT_FOUND', '话题不存在');
   owner.assertCurrent();
@@ -1539,6 +1542,7 @@ export async function getBotRemoteResourceSource(botId: string): Promise<BotRemo
 export async function getBotRemoteSettingsSource(botId: string) {
   const owner = captureBotOperationOwner();
   const client = getDbClient();
+  if (isCompanionShadowed(botId)) throwIpcError('NOT_FOUND', 'BOT 不存在');
   const source = await readBotRemoteResourceSource(client, botId);
   owner.assertCurrent();
   if (!isBotVisibleRemotely(source)) throwIpcError('NOT_FOUND', 'BOT 不存在');
@@ -1548,6 +1552,7 @@ export async function getBotRemoteSettingsSource(botId: string) {
   const config = normalizeBotToolCapabilities(parseJson(version?.capabilitiesJson ?? '{}'));
   const modelChain = await readEffectiveBotModelChain(config);
   owner.assertCurrent();
+  if (isCompanionShadowed(botId)) throwIpcError('NOT_FOUND', 'BOT 不存在');
   const strings = (value: unknown) => Array.isArray(value)
     ? value.filter((item): item is string => typeof item === 'string') : [];
   return {
@@ -2121,6 +2126,8 @@ async function findExistingCindy(client: ReturnType<typeof getDbClient>) {
   return existing ? readProfile(client, existing.id) : null;
 }
 
+let unsubscribeCompanionSessionProjection: (() => void) | undefined;
+
 export function registerBotIpc(): void {
   ipcMain.handle('local-db:bots:generate-avatar', async (event, token: unknown) => {
     assertTrustedAppRendererEvent(event);
@@ -2136,6 +2143,8 @@ export function registerBotIpc(): void {
     return generateBotCreationDraft(raw, profiles.map(p => p.name));
   });
   setRemoteBotSessionLookup(readRemoteBotSessionAccess, readRemoteBotSessionAccessBatch, isRemoteBotTopicRoot);
+  unsubscribeCompanionSessionProjection?.();
+  unsubscribeCompanionSessionProjection = watchCompanionRemoteSessionProjection();
   ipcMain.handle('local-db:bots:model-chain-settings-get', async (event) => {
     assertTrustedAppRendererEvent(event);
     const state = await readBotModelChainSettingsState();

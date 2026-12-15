@@ -52,7 +52,6 @@ import { loadSqliteVec, resetSqliteVecState } from './sqliteVecLoader';
 import {
   checkMigrationCompatibility,
   prepareMigrationRuntimeManifest,
-  readSchemaVersion,
 } from './migrationRunner';
 import {
   acquireSchemaStartupLease,
@@ -219,6 +218,7 @@ export async function ensureReady(userId: string): Promise<EnsureReadyResult> {
     maintenance = await runPendingDbSlimmingAtStartup({
       userDataDir: app.getPath('userData'),
       dbFilePath: filePath,
+      drizzleDir: getDrizzleDir(),
       ownerId: userId,
       leaseKind: startupLease.kind,
       loadVectorExtension: (maintenanceDb) => loadSqliteVec(maintenanceDb).loaded,
@@ -337,11 +337,7 @@ export async function ensureReady(userId: string): Promise<EnsureReadyResult> {
       checkCompatibility: () => checkMigrationCompatibility(db, getDrizzleDir(), filePath),
       checkReadOnlyInvariants: () => ({ compatible: !hasStaleOrcaLeadIndex(db) }),
       prepareRuntimeManifest: () => {
-        const prepared = prepareMigrationRuntimeManifest(
-          filePath,
-          getDrizzleDir(),
-          readSchemaVersion(db),
-        );
+        const prepared = prepareMigrationRuntimeManifest(filePath, getDrizzleDir(), db);
         if (prepared.bootstrappedLegacyBaseline) {
           log.warn(
             JSON.stringify({

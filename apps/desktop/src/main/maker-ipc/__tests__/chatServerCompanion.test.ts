@@ -244,6 +244,32 @@ describe('Chat Server cloud companions', () => {
     expect(host.homes.snapshot()).toMatchObject({ enabled: false, demotedBotIds: ['local-bot'] });
   });
 
+  it('keeps the persisted read-only state until installation ownership is confirmed', async () => {
+    service.dispose();
+    const persisted = { ids: ['local-bot'] };
+    host = { ...host, homes: createCompanionHomeRegistry(), installationId: () => 'install-b',
+      shadows: { read: () => persisted.ids, write: (ids: string[]) => { persisted.ids = ids; } } } as typeof host;
+    deps = { ...deps, companionCloud: host } as BotGroupChatServiceDeps;
+    home = 'desk-1';
+    fixture.profiles = [{ id: 'local-bot', displayName: 'Mia', avatar: null, status: 'active' }];
+    let offline = true;
+    fixture.handle.mockImplementation((route, method, body) => {
+      if (route !== '/preferences' || method !== 'GET') return respond(route, method, body);
+      if (offline) throw new Error('preferences unavailable');
+      return { body: [{ key: 'companion.install.v1', value: { installationId: 'install-b', deviceId: 'desk-1' }, revision: 1 }] };
+    });
+    service = withChatServer({ listGroups: vi.fn(async () => ({ ok: true, groups: [] })), dispose: vi.fn() } as unknown as BotGroupChatService, deps);
+    claimed = true;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(calls('/preferences').length).toBeGreaterThan(0);
+    expect(persisted.ids).toEqual(['local-bot']);
+    expect(host.homes.isShadowed('local-bot')).toBe(true);
+    offline = false;
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(host.homes.isShadowed('local-bot')).toBe(false);
+    expect(persisted.ids).toEqual([]);
+  });
+
   it('retries saving the demotion until it reaches the disk', async () => {
     service.dispose();
     const writes: string[][] = [];
@@ -331,6 +357,60 @@ describe('Chat Server cloud companions', () => {
       && ['complete', 'fail'].includes(body?.action));
     expect(results.map(call => call[2].action)).toEqual(['fail']);
     expect(typeof results[0]![2].detail).toBe('string');
+  });
+
+  it('does not claim work for a disabled actor that shares an external id with a live replacement', async () => {
+    claimed = true;
+    const retired = '60000000-0000-4000-8000-0000000000a0';
+    fixture.handle.mockImplementation((route, method, body) => route === '/actors' && method === 'GET'
+      ? { body: [retired, botActor].map(id => ({
+        id, kind: 'bot', externalId: 'local-bot', name: 'Mia', disabled: id === retired, homeDeviceId: 'desk-1',
+      })) }
+      : respond(route, method, body));
+    await vi.advanceTimersByTimeAsync(2000);
+    const claims = calls('/executions/claim');
+    expect(claims.length).toBeGreaterThan(0);
+    expect(claims.every(call => call[3] === botActor)).toBe(true);
+    expect(host.homes.isShadowed('local-bot')).toBe(false);
+  });
+
+  it('uses only a refreshed actor list to review a retired copy, with a single callback on replay', async () => {
+    claimed = true;
+    home = 'laptop';
+    const inspect = vi.fn(async (_id: string, _choice: string, assertCurrent: () => void) => assertCurrent());
+    host.onRetiredCopy = inspect;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(host.homes.isShadowed('local-bot')).toBe(true);
+    const socket = fixture.sockets[0]!;
+    socket.emit('message', JSON.stringify({ type: 'ready' }));
+    const notify = () => socket.emit('message', JSON.stringify({ type: 'changes', scope: `actor:${selfId}`, cursor: '2',
+      changes: [{ type: 'actor.changed', entityId: botActor, data: { disabled: true, homeDeviceId: null, deleteDisposition: 'purge' } }] }));
+    notify();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(inspect).not.toHaveBeenCalled();
+    fixture.handle.mockImplementation((route, method, body) => route === '/actors' && method === 'GET'
+      ? { body: [{ id: botActor, kind: 'bot', externalId: 'local-bot', name: 'Mia', homeDeviceId: null, disabled: true, deleteDisposition: 'keep_project' }] }
+      : respond(route, method, body));
+    notify();
+    await vi.advanceTimersByTimeAsync(0);
+    notify();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(inspect).toHaveBeenCalledExactlyOnceWith('local-bot', 'keep_project', expect.any(Function));
+    expect(calls(`/actors/${botActor}`, 'PATCH')).toEqual([]);
+    expect(host.homes.isShadowed('local-bot')).toBe(true);
+  });
+
+  it('refreshes authoritative homes after an actor stream reset even if no change is replayed', async () => {
+    claimed = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    const socket = fixture.sockets[0]!;
+    socket.emit('message', JSON.stringify({ type: 'ready' }));
+    await vi.advanceTimersByTimeAsync(0);
+    home = 'laptop';
+    socket.emit('message', JSON.stringify({ type: 'scope_error', scope: `actor:${selfId}`,
+      error: { code: 'RESET_REQUIRED', details: { head: '42' } } }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.homes.isShadowed('local-bot')).toBe(true);
   });
 
   it('re-reads homes immediately when the actor stream reports a move', async () => {

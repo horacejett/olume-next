@@ -1,12 +1,14 @@
-import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
+import { remoteProjectsStore, useStickyRemoteSessionDeviceId } from '@/features/device-link/remoteProjectsStore';
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent, subscribeDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { Button } from '@/components/ui/button';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowLeft, CircleAlert, RefreshCcw } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { Spinner } from '@/components/ui/spinner';
 import { CCAgentSessionView } from '@/features/cc-agent/CCAgentSessionView';
+import { companionCopyIsReadOnly } from '../../../shared/companionCloud';
 import { useCompanionCloud } from './companionCloudStore';
 import { CompanionShadowBanner } from './CompanionShadowBanner';
 import type { ComposerBotMention } from '@/lib/fileTypes';
@@ -75,7 +77,10 @@ function readBotMention(value: unknown, currentBotId: string): ComposerBotMentio
  */
 export function BotSessionView() {
   const { botId, sessionId } = useParams();
-  return <BotSessionGateView key={JSON.stringify([botId, sessionId])} />;
+  const owner = useSyncExternalStore(subscribeDataOwnerGeneration, getDataOwnerGeneration);
+  const cloud = useCompanionCloud();
+  const actor = cloud.enabled ? cloud.actors.find(row => row.externalId === botId) : undefined;
+  return <BotSessionGateView key={JSON.stringify([owner, botId, sessionId, actor?.id, actor?.homeDeviceId])} />;
 }
 
 function BotSessionGateView() {
@@ -86,8 +91,9 @@ function BotSessionGateView() {
   const [reloadVersion, setReloadVersion] = useState(0);
   const [gate, setGate] = useState<BotSessionGate>({ kind: 'loading' });
   // The companion now runs on its main computer: this copy's main task is read only.
-  const shadowed = useCompanionCloud().demotedBotIds.includes(botId ?? '');
-  useBotIslandVisibleSession(gate.kind === 'ready' ? sessionId ?? null : null);
+  const cloud = useCompanionCloud();
+  const actor = cloud.enabled ? cloud.actors.find(row => row.externalId === botId) : undefined;
+  const shadowed = !!botId && companionCopyIsReadOnly(cloud, botId);
   // The gate proves ownership once; name and avatar edited in settings must
   // still reach the open chat's header and composer.
   const liveProfile = useBotProfiles().find((profile) => profile.id === botId);
@@ -110,6 +116,15 @@ function BotSessionGateView() {
   );
   // A read-only demoted copy offers no add-to-group entry, like its settings.
   const canonicalChat = gate.kind === 'ready' && gate.isCanonical && !shadowed;
+  const verifiedLocalHome = canonicalChat && !!actor?.id && !!cloud.humanActorId && !!cloud.selfDeviceId
+    && actor.homeDeviceId === cloud.selfDeviceId;
+  const oldRemoteOrigin = useStickyRemoteSessionDeviceId(canonicalChat ? sessionId : undefined);
+  useBotIslandVisibleSession(gate.kind === 'ready' && !oldRemoteOrigin ? sessionId ?? null : null);
+  useLayoutEffect(() => {
+    if (verifiedLocalHome && sessionId && isDataOwnerGenerationCurrent(readOwner.current)) {
+      remoteProjectsStore.claimLocalCompanionSessionOrigin(sessionId);
+    }
+  }, [verifiedLocalHome, sessionId, oldRemoteOrigin]);
   const chatIdentity = useMemo(
     () => (gateIdentity ? { ...(identity ?? gateIdentity), canonicalChat } : null),
     [gateIdentity, identity, canonicalChat],
@@ -134,7 +149,7 @@ function BotSessionGateView() {
     ])
       .then(([bot, bots]) => {
         if (cancelled || !isDataOwnerGenerationCurrent(owner)) return;
-        if (!bot || typeof bot !== 'object') {
+        if (!bot || typeof bot !== 'object' || (bot as { id?: unknown }).id !== botId) {
           setGate({ kind: 'unavailable' });
           return;
         }
@@ -213,7 +228,7 @@ function BotSessionGateView() {
       </main>
     );
   }
-  if (gate.kind !== 'ready' || !sessionId) {
+  if (gate.kind !== 'ready' || !sessionId || oldRemoteOrigin) {
     const failed = gate.kind === 'error';
     return (
       <main className="flex h-full items-center justify-center bg-[var(--surface)] p-6">

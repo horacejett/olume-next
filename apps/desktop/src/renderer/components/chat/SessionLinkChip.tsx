@@ -1,11 +1,11 @@
 /**
- * SessionLinkChip — 聊天正文里 `cindy://session/<id>[?message=<clientId>]`(历史 xdt-maker:// 同)
+ * SessionLinkChip — 聊天正文里 `olume-next://session/<id>[?message=<clientId>]`
  * 深链的行内 chip 渲染:整段会话显示跳转图标 + 会话标题;带 `?message=`
  * 锚点时直接显示目标消息正文的单行摘要,hover 展开全文,点击后定位并高亮
  * 目标消息(复用会话搜索的 searchJump 机制)。
  *
  * 标题解析三级降级:
- *   1. 作者显式给的 label(`[自定义文案](cindy://…)`)——作者意图优先,不查库;
+ *   1. 作者显式给的 label(`[自定义文案](olume-next://…)`)——作者意图优先,不查库;
  *   2. 异步查本地库(sessionService.get),miss 再查 device-link 远程会话镜像;
  *   3. 都查不到 → 中性占位文字(未知 / 离线设备的会话),不露内部 ID。
  * 查询期间先显示占位文字,拿到标题后原地刷新——chip 宽度变化是行内文本流的自然
@@ -39,6 +39,8 @@ import {
 import { InlineReferenceChip } from './InlineReferenceChip';
 import { QuoteChip } from './QuoteChip';
 import { toast } from '@/lib/toast';
+import { remoteBotRouteForSession } from '@/features/bots/botSessionOwners';
+import { readRemoteBots } from '@/features/bots/useRemoteBots';
 import { useLinkContextMenu } from './useLinkContextMenu';
 import { activateInlineLinkFromKeyboard, isSeparateLinkActivation } from './linkInteraction';
 
@@ -116,7 +118,9 @@ export function SessionLinkChip({ href, label }: SessionLinkChipProps) {
     };
   }, [sessionId, messageClientId]);
 
-  const remoteSession = remoteSessions.find((s) => s.id === sessionId) ?? null;
+  const targetOrigin = targetDeviceId ?? (sessionId && remoteProjectsStore.getSessionDeviceId(sessionId));
+  const remoteSession = remoteSessions.find((s) => s.id === sessionId &&
+    (!targetOrigin || s.deviceLinkDeviceId === targetOrigin)) ?? null;
   const remoteTitle = fetchedTitle ? null : remoteSession?.title?.trim() || null;
   const openTarget = async (separate: boolean) => {
     if (!target || !sessionId) return;
@@ -126,11 +130,21 @@ export function SessionLinkChip({ href, label }: SessionLinkChipProps) {
       if (deviceId) {
         const selfDeviceId = localDeviceId ?? (await window.electronAPI.getDeviceId());
         if (navigationRequestVersionRef.current !== navigationRequestVersion) return null;
-        // 归档任务可能尚未进入远程镜像；先登记链接的归属，再由现有传输层按设备读取。
-        if (deviceId !== selfDeviceId) {
-          remoteProjectsStore.pinSessionOrigin(deviceId, sessionId);
-        } else {
+        const known = remoteProjectsStore.getSessionDeviceId(sessionId);
+        if (deviceId === selfDeviceId || deviceId === 'local') {
+          if (known) throw new Error('Conflicting local session origin');
           deviceId = undefined;
+        } else {
+          // 主会话只能由伙伴入口核实后换机，链接本身不授予归属。
+          const remoteBotTarget = targetDeviceId && !separate
+            ? remoteBotRouteForSession(readRemoteBots().filter((bot) => bot.deviceId === targetDeviceId), sessionId, true)
+            : null;
+          const conflict = (known && known !== deviceId) || remoteProjectsStore.hasLocalCompanionSessionOrigin?.(sessionId);
+          if (remoteBotTarget && (!conflict || remoteProjectsStore.canRebindCompanionSessionOrigin(sessionId, deviceId))) {
+            return remoteBotTarget.route;
+          }
+          if (conflict) throw new Error('Conflicting remote session origin');
+          remoteProjectsStore.pinSessionOrigin(deviceId, sessionId);
         }
       }
       if (separate) {

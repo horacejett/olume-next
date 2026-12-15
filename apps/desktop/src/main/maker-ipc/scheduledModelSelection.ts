@@ -67,6 +67,7 @@ export class ScheduledModelSelectionBusyError extends Error {}
 interface ScheduledModelTarget {
   agentKind: AgentKind;
   status: string;
+  agentDeviceId?: string | null;
   remoteHostId?: string | null;
   orcaRole?: string | null;
 }
@@ -108,19 +109,21 @@ export async function applyScheduledModelSelection(
   deps: {
     getTarget: () => Promise<ScheduledModelTarget | null>;
     isBusy: () => boolean;
-    resolveSelection: (selection: ScheduledModelSelection) => Promise<ScheduledModelSelection>;
+    resolveSelection: (selection: ScheduledModelSelection, target: ScheduledModelTarget) => Promise<ScheduledModelSelection>;
     switchHarness: (selection: ScheduledModelSelection) => Promise<{ engineReady: boolean; retryPending?: boolean }>;
     applyModel: (selection: ScheduledModelSelection) => Promise<void>;
   },
 ): Promise<ScheduledModelSelection> {
   const target = await deps.getTarget();
   // The runner owns missing/archived target recovery, including persistent-task rebinding.
+  // Its replacement resolves at the schedule's saved location. Do not query the old
+  // target's catalog: that device may be offline or its provider share revoked.
   if (!target || target.status === 'archived' || target.status === 'deleted') {
-    return deps.resolveSelection(selection);
+    return selection;
   }
   if (deps.isBusy()) throw new ScheduledModelSelectionBusyError('Scheduled model selection waits for the current turn');
   assertScheduledHarnessSupported(target, selection.agentKind);
-  const resolved = await deps.resolveSelection(selection);
+  const resolved = await deps.resolveSelection(selection, target);
   if (target.agentKind !== resolved.agentKind) {
     const result = await deps.switchHarness(resolved);
     if (!result.engineReady || result.retryPending) throw new Error('Scheduled Harness switch did not become ready');

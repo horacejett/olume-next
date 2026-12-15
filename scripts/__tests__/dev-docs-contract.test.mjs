@@ -157,7 +157,12 @@ test("developer docs do not duplicate canonical command lines", () => {
 });
 
 test("AGENTS and CONTRIBUTING route to the canonical developer docs", () => {
-	const agents = readText("AGENTS.md");
+	const root = readText("AGENTS.md");
+	const topics = "docs/olume/AGENTS-topics.md";
+	// Only follow the topic index if the root instructions actually link to it.
+	const agents = localMarkdownLinks("AGENTS.md").includes(topics)
+		? [root, readText(topics)].join("\n")
+		: root;
 	const contributingDocs = CONTRIBUTING_DOCS.map(readText);
 	for (const relativePath of CANONICAL_DOCS) {
 		assert.match(agents, new RegExp(relativePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));

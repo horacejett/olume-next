@@ -43,7 +43,7 @@ import { registerScheduleSilenceCurrentRunTool } from '../scheduler/silenceCurre
 import { registerScheduleCreateTool } from '../scheduler/create.js';
 import { registerScheduleUpdateTool } from '../scheduler/update.js';
 import { registerScheduleSetPreRunHookTool } from '../scheduler/setPreRunHook.js';
-import type { LiziMcpSessionContext } from '../types.js';
+import type { LiziMcpSessionContext, SchedulerMcpDeps } from '../types.js';
 
 // ── In-memory ScheduleStorage / Runner / Clock (same shape as Phase 1 tests) ──
 
@@ -154,6 +154,7 @@ interface Harness {
 
 async function makeHarness(opts?: {
   schedulerNotReady?: boolean;
+  listModels?: SchedulerMcpDeps['listModels'];
 }): Promise<Harness> {
   const storage = new InMemoryStorage();
   const clock = new FakeClock();
@@ -168,6 +169,7 @@ async function makeHarness(opts?: {
   // to compute nextFireAt for any pre-existing actives (none here).
 
   const server = createSchedulerMcpServer({
+    listModels: opts?.listModels,
     getScheduler: () => {
       if (opts?.schedulerNotReady) {
         throw new Error('scheduler not started');
@@ -213,6 +215,39 @@ function parseToolResult(result: { content: unknown[]; isError?: boolean }): {
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────
+
+it('lists authorized locations and round-trips one remote schedule through the MCP JSON boundary', async () => {
+  const remote = { agentDeviceId: 'studio', name: 'Studio' };
+  const listModels = vi.fn<NonNullable<SchedulerMcpDeps['listModels']>>(async ({ agentDeviceId }) => ({
+    ok: true, agentDeviceId, locations: [remote],
+    claude_code: agentDeviceId ? [{ id: 'model-b', label: 'Remote' }] : [],
+  }));
+  const h = await makeHarness({ listModels });
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const result = await h.client.callTool({ name: 'call_tool', arguments: { name, args } });
+    return parseToolResult(result as { content: unknown[] }).envelope;
+  };
+  try {
+    expect(await call('schedule_list_models', {})).toMatchObject({
+      ok: true, data: { agentDeviceId: 'local', locations: [{ agentDeviceId: 'local' }, remote] },
+    });
+    expect(await call('schedule_list_models', { agentDeviceId: 'studio' })).toMatchObject({
+      ok: true, data: { agentDeviceId: 'studio', claude_code: [{ id: 'model-b' }] },
+    });
+    const route = { agentDeviceId: 'studio', model: 'model-b', providerId: 'provider-b' };
+    const created = await call('schedule_create', { ...baseCreate, ...route });
+    expect(created).toMatchObject({ ok: true, data: route });
+    if (!created.ok) throw new Error(created.message);
+    const { id } = created.data as Schedule;
+    expect(await call('schedule_update', { id, name: 'renamed' })).toMatchObject({ ok: true, data: route });
+    expect(await call('schedule_update', { id, agentDeviceId: null })).toMatchObject({ ok: true });
+    expect((await h.scheduler.get(id))?.agentDeviceId).toBeUndefined();
+    expect(await call('schedule_create', { ...baseCreate, ...route, targetSessionId: 'bound' }))
+      .toMatchObject({ ok: false, code: 'INVALID_PARAMS' });
+    expect(h.storage.schedules.size).toBe(1);
+    expect(h.storage.runs.size).toBe(0);
+  } finally { await h.cleanup(); }
+});
 
 describe('cindy_scheduler MCP server (in-process smoke)', () => {
   let h: Harness;
@@ -1553,6 +1588,7 @@ describe('schedule_set_pre_run_hook — 统一安装通道', () => {
     withService?: boolean;
     scheduleRow?: Record<string, unknown> | null;
     resolveSessionWorkDir?: (sessionId: string) => Promise<string | undefined>;
+    isSessionAgentOnOtherDevice?: (sessionId: string) => Promise<boolean>;
   }) {
     const installCalls: InstallCall[] = [];
     const updates: Array<{ id: string; patch: Record<string, unknown> }> = [];
@@ -1571,6 +1607,9 @@ describe('schedule_set_pre_run_hook — 统一安装通道', () => {
         ? {}
         : {
             hookScript: {
+              ...(opts.isSessionAgentOnOtherDevice
+                ? { isSessionAgentOnOtherDevice: opts.isSessionAgentOnOtherDevice }
+                : {}),
               ...(opts.resolveSessionWorkDir
                 ? { resolveSessionWorkDir: opts.resolveSessionWorkDir }
                 : {}),
@@ -1659,6 +1698,38 @@ describe('schedule_set_pre_run_hook — 统一安装通道', () => {
     const data = env.data as Record<string, unknown>;
     expect(data.attached).toBe(true);
     expect((data.test as Record<string, unknown>).decision).toBe('skip');
+  });
+
+  // PR #6832: the real tool must select the local utility route for remote bound
+  // tasks. Existing tests only inherited cwd, without remote-only model/provider.
+  // Minimal input: targetSessionId + remote provider, no schedule.agentDeviceId.
+  // Tier: unit; fake installer captures its public route and attachment result.
+  // Windows standalone: 0.85s for the file's 70 tests.
+  it.each([true, false])('uses the bound task location for hook generation (remote=%s)', async (remote) => {
+    const { registry, installCalls, updates } = setup({
+      scheduleRow: { id: 'sch-1', targetSessionId: 'bound', providerId: 'selected-provider',
+        agentKind: 'claude-code', model: 'selected-model' },
+      isSessionAgentOnOtherDevice: async () => remote,
+    });
+    const env = await callTool(registry, { scheduleId: 'sch-1', description: 'Check for pending work' });
+    expect(env.ok).toBe(true);
+    expect(installCalls[0]).toMatchObject({
+      providerId: remote ? undefined : 'selected-provider',
+      agentKind: remote ? undefined : 'claude-code',
+      model: remote ? undefined : 'selected-model',
+    });
+    expect(updates).toHaveLength(1);
+  });
+
+  it('does not install a hook using a local route after a failed device lookup', async () => {
+    const { registry, installCalls, updates } = setup({
+      scheduleRow: { id: 'sch-1', targetSessionId: 'bound', providerId: 'remote-only' },
+      isSessionAgentOnOtherDevice: async () => { throw new Error('device lookup failed'); },
+    });
+    expect(await callTool(registry, { scheduleId: 'sch-1', description: 'Check work' }))
+      .toMatchObject({ ok: false });
+    expect(installCalls).toEqual([]);
+    expect(updates).toEqual([]);
   });
 
   it('bound script hooks are installed in script cwd rather than owner cwd', async () => {

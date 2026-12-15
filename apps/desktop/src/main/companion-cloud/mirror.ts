@@ -176,7 +176,7 @@ export function createCompanionMirror(deps: {
   /** Strictly after the cursor, ascending by (createdAt, id); user/assistant rows that were not rewound. */
   rowsAfter: (sessionId: string, cursor: CompanionMirrorCursor, limit: number) => Promise<CompanionMirrorRow[]>;
   /** Newest first, same filters as rowsAfter. */
-  latestRows: (sessionId: string, limit: number) => Promise<CompanionMirrorRow[]>;
+  latestRows: (sessionId: string, limit: number, options?: { excludeClientIdPrefix?: string }) => Promise<CompanionMirrorRow[]>;
   /** Uploads the owner's attachments so other devices can open them; absent keeps name placeholders. */
   uploadMedia?: CompanionMediaUpload;
   log?: CompanionLog;
@@ -205,8 +205,10 @@ export function createCompanionMirror(deps: {
    */
   async function importRows(botId: string, actorId: string, roomId: string, sessionId: string, rows: CompanionMirrorRow[], advance = true) {
     const parts: Array<{ message: ImportMessage; row: number; last: boolean; bytes: number }> = [];
+    const mirror = deps.state.bot(botId)?.mirror;
+    const localOnly = new Set(mirror?.sessionId === sessionId ? mirror.localOnly : undefined);
     for (const [index, row] of rows.entries()) {
-      if (!mirrorMessageText(row)) continue;
+      if (localOnly.has(row.clientId) || !mirrorMessageText(row)) continue;
       const sourceId = `cindy:${sessionId}:${row.id}`;
       const authorId = row.role === 'user' ? deps.humanActorId() : actorId;
       // The files themselves when they can be uploaded; a file that cannot (too large, gone, an old
@@ -249,7 +251,7 @@ export function createCompanionMirror(deps: {
       deps.state.update(botId, actorId, entry => {
         const current = entry.mirror?.sessionId === sessionId ? entry.mirror : undefined;
         if (current && (current.createdAt > row.createdAt || (current.createdAt === row.createdAt && current.id >= row.id))) return;
-        entry.mirror = { sessionId, createdAt: row.createdAt, id: row.id, ...(current?.recent ? { recent: current.recent } : {}) };
+        entry.mirror = { ...current, sessionId, createdAt: row.createdAt, id: row.id };
       });
     };
     const remember = (ids: string[]) => {
@@ -292,11 +294,11 @@ export function createCompanionMirror(deps: {
     const cursor = known?.actorId === actorId && known.mirror?.sessionId === sessionId ? known.mirror : null;
     if (!cursor) {
       // First run for this Session: only the most recent conversation goes up.
-      const rows = (await deps.latestRows(sessionId, BACKFILL_SCAN)).reverse();
+      const rows = (await deps.latestRows(sessionId, BACKFILL_SCAN, { excludeClientIdPrefix: COMPANION_HISTORY_CLIENT_PREFIX })).reverse();
       const eligible = rows.flatMap((row, index) => mirrorMessageText(row) ? [index] : []);
       const from = eligible.length > COMPANION_BACKFILL_LIMIT ? eligible[eligible.length - COMPANION_BACKFILL_LIMIT]! : 0;
+      deps.state.update(botId, actorId, entry => { entry.mirror = { sessionId, createdAt: 0, id: '' }; });
       if (rows.length) await importRows(botId, actorId, roomId, sessionId, rows.slice(from));
-      else deps.state.update(botId, actorId, entry => { entry.mirror = { sessionId, createdAt: 0, id: '' }; });
       // Before a hand-over the older history goes up too: this copy stops mirroring once demoted.
       if (options.drain) await backfillBot(botId, actorId, roomId, sessionId, true);
       return;
@@ -306,14 +308,25 @@ export function createCompanionMirror(deps: {
     // Server-side sourceId dedupe makes any repeat a no-op; recent ids avoid the request.
     const recent = new Set(cursor.recent ?? []);
     const behind = (row: CompanionMirrorRow) => row.createdAt < cursor.createdAt || (row.createdAt === cursor.createdAt && row.id <= cursor.id);
-    const missed = (await deps.rowsAfter(sessionId, { createdAt: cursor.createdAt - RESCAN_WINDOW_MS, id: '' }, RESCAN_LIMIT))
-      .filter(row => behind(row) && !recent.has(row.id) && mirrorMessageText(row));
-    if (missed.length) await importRows(botId, actorId, roomId, sessionId, missed, false);
-    let after: CompanionMirrorCursor = { createdAt: cursor.createdAt, id: cursor.id };
-    for (let page = 0; options.drain || page < MAX_PAGES; page += 1) {
+    // 平时保持一页回扫预算，交出前读完整个窗口，避免第 201 行以后的迟到回复丢失。
+    let scan: CompanionMirrorCursor = { createdAt: cursor.createdAt - RESCAN_WINDOW_MS, id: '' };
+    do {
+      const rows = await deps.rowsAfter(sessionId, scan, RESCAN_LIMIT);
+      const missed = rows.filter(row => behind(row) && !recent.has(row.id) && mirrorMessageText(row));
+      if (missed.length) await importRows(botId, actorId, roomId, sessionId, missed, false);
+      const last = rows.at(-1);
+      if (!last || rows.length < RESCAN_LIMIT || !behind(last) || last.id === cursor.id) break;
+      scan = last;
+    } while (options.drain);
+    let after: CompanionMirrorCursor = cursor;
+    for (let page = 0; options.drain || page < MAX_PAGES;) {
       const rows = await deps.rowsAfter(sessionId, after, PAGE);
       if (!rows.length) break;
-      await importRows(botId, actorId, roomId, sessionId, rows);
+      const own = rows.filter(row => !row.clientId.startsWith(COMPANION_HISTORY_CLIENT_PREFIX));
+      if (own.length) {
+        await importRows(botId, actorId, roomId, sessionId, own);
+        page += 1;
+      }
       after = rows[rows.length - 1]!;
       if (rows.length < PAGE) break;
     }

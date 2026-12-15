@@ -21,6 +21,7 @@ import {
   writeDbSlimmingRequest,
   writeDbSlimmingResult,
 } from './maintenanceStore';
+import { inspectMigrationRuntimeManifest } from './migrationRunner';
 import { CLOSE_SHARED_TASKS_FOR_SESSION_SQL } from './sharedTaskClosureSql';
 
 const TEMP_SPACE_MARGIN_BYTES = 64 * 1024 * 1024;
@@ -35,6 +36,7 @@ export interface DbSlimmingMaintenanceLog {
 export interface RunDbSlimmingMaintenanceOptions {
   userDataDir: string;
   dbFilePath: string;
+  drizzleDir: string;
   request: DbSlimmingRequestRecord;
   loadVectorExtension?: (db: Database.Database) => boolean;
   now?: () => number;
@@ -361,6 +363,8 @@ export async function runDbSlimmingMaintenance(
     if (probeRecoveryNeeded(options.dbFilePath, request)) {
       throw new DbSlimmingMaintenanceError('recovery-failed', 'scheduled database cleanup has unresolved recovery artifacts', false);
     }
+    // 先恢复权威库，再核对迁移历史。外来同号历史不能触发备份轮换、清理或替换。
+    assertCleanupMigrationHistory(options.dbFilePath, options.drizzleDir);
     if (backupFailure) throw backupFailure;
     recoverInterruptedCustomBackupInstall(paths);
     cleanupUncommittedArtifacts(paths);
@@ -650,6 +654,24 @@ function assertMaintenanceSpace(
         `backup volume needs ${backupRequired} bytes but only ${backupFree} bytes are free`,
       );
     }
+  }
+}
+
+function assertCleanupMigrationHistory(dbFilePath: string, drizzleDir: string): void {
+  try {
+    const db = createBetterSqliteDatabase(dbFilePath, { readonly: true, fileMustExist: true });
+    try {
+      inspectMigrationRuntimeManifest(dbFilePath, drizzleDir, db);
+    } finally {
+      db.close();
+    }
+  } catch (cause) {
+    throw new DbSlimmingMaintenanceError(
+      'recovery-failed',
+      '无法确认数据库迁移历史，已保留原库和待处理请求。',
+      false,
+      { cause },
+    );
   }
 }
 

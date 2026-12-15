@@ -19,6 +19,7 @@ import {
   setRemoteReseedImpl,
   setRemoteSessionBootstrapRetryImpl,
 } from '@/features/device-link/remoteProjectsStore';
+import { getStickySessionDeviceId } from '@/features/device-link/stickySessionOrigin';
 import type { Session } from '@/lib/ccAgent.types';
 
 /** 造一个最小可用 Session(store 只存/透传,不校验字段)。 */
@@ -1182,5 +1183,94 @@ describe('remoteProjectsStore pending status (remote archive / unarchive)', () =
     remoteProjectsStore.clear();
     remoteProjectsStore.setDeviceSessions('dev-A', 'A', [mk('b')]);
     expect(projected('b')?.status).toBe('active');
+  });
+});
+
+describe('migrated companion origin rebinding and shard ranking', () => {
+  beforeEach(() => {
+    remoteProjectsStore.clear();
+    remoteProjectsStore.__resetPinnedOriginsForTest();
+  });
+  it('releases only the main chat when the verified companion returns to this computer', () => {
+    const main = mk('returning-chat', { source: 'bot' });
+    const history = mk('old-history', { source: 'bot', parentSessionId: main.id });
+    const ordinary = mk('old-task', { source: 'desktop' });
+    const device = 'old-mac';
+    remoteProjectsStore.setDeviceSessions(device, 'Old Mac', [main, history, ordinary]);
+    remoteProjectsStore.markCompanionSessionOrigin(device, main.id);
+    remoteProjectsStore.pinSessionOrigin(device, history.id);
+    remoteProjectsStore.pinSessionOrigin(device, ordinary.id);
+    expect(getStickySessionDeviceId(main.id)).toBe(device);
+    const oldRead = remoteProjectsStore.captureSessionRead(device, main.id);
+
+    remoteProjectsStore.claimLocalCompanionSessionOrigin(main.id);
+    remoteProjectsStore.claimLocalCompanionSessionOrigin(ordinary.id);
+    expect(oldRead()).toBe(false);
+    expect(getStickySessionDeviceId(main.id)).toBeUndefined();
+    expect(getSessionDeviceId(history.id)).toBe(device);
+    expect(getSessionDeviceId(ordinary.id)).toBe(device);
+
+    remoteProjectsStore.removeDevice(device);
+    remoteProjectsStore.hydrateFromCache([{ deviceId: device, deviceName: 'Old Mac', sessions: [main] }]);
+    remoteProjectsStore.setDeviceSessions(device, 'Old Mac', [main]);
+    remoteProjectsStore.mergeDeviceSessions(device, 'Old Mac', [main]);
+    expect(remoteProjectsStore.getDeviceSessions(device)).toEqual([]);
+    expect(getStickySessionDeviceId(main.id)).toBeUndefined();
+
+    expect(remoteProjectsStore.rebindCompanionSessionOrigin('new-mac', 'New Mac', main)).toBe(true);
+    expect(getStickySessionDeviceId(main.id)).toBe('new-mac');
+  });
+
+  it('rebinds a migrated bot session from an offline shard or companion pin and blocks late cache resurrection', () => {
+    const staleBot = { ...mk('bot-main', { title: 'Old Mac Bot' }), source: 'bot' as const, updatedAt: '2026-12-08T10:00:00.000Z' };
+    const freshBot = { ...mk('bot-main', { title: 'New Mini Bot' }), source: 'bot' as const, updatedAt: '2026-12-11T08:00:00.000Z' };
+    remoteProjectsStore.hydrateFromCache([{ deviceId: 'old-mac', deviceName: 'Old Mac', sessions: [staleBot] }]);
+    remoteProjectsStore.markDeviceDisconnected('old-mac');
+    remoteProjectsStore.pinSessionOrigin('old-mac', 'bot-main');
+    remoteProjectsStore.markCompanionSessionOrigin('old-mac', 'bot-main');
+
+    expect(remoteProjectsStore.canRebindCompanionSessionOrigin('bot-main', 'new-mini')).toBe(true);
+    expect(remoteProjectsStore.rebindCompanionSessionOrigin('new-mini', 'New Mini', freshBot)).toBe(true);
+    expect(getSessionDeviceId('bot-main')).toBe('new-mini');
+    expect(remoteProjectsStore.getDeviceSessions('old-mac').some((s) => s.id === 'bot-main')).toBe(false);
+    expect(remoteProjectsStore.getDeviceSessions('new-mini').find((s) => s.id === 'bot-main')?.title).toBe('New Mini Bot');
+    expect(remoteProjectsStore.getVisibleMergedRemoteSessions().filter((s) => s.id === 'bot-main')).toHaveLength(1);
+
+    remoteProjectsStore.removeDevice('old-mac');
+    remoteProjectsStore.hydrateFromCache([{ deviceId: 'old-mac', deviceName: 'Old Mac', sessions: [staleBot] }]);
+    expect(remoteProjectsStore.getDeviceSessions('old-mac').some((s) => s.id === 'bot-main')).toBe(false);
+    expect(getSessionDeviceId('bot-main')).toBe('new-mini');
+  });
+
+  it('strictly refuses to rebind non-bot tasks or ordinary pinned sessions', () => {
+    const ordinary = { ...mk('ordinary-1', { title: 'Work Task' }), source: 'desktop' as const };
+    remoteProjectsStore.setDeviceSessions('old-mac', 'Old Mac', [ordinary]);
+    remoteProjectsStore.markDeviceDisconnected('old-mac');
+
+    expect(remoteProjectsStore.canRebindCompanionSessionOrigin('ordinary-1', 'new-mini')).toBe(false);
+    expect(remoteProjectsStore.rebindCompanionSessionOrigin('new-mini', 'New Mini', { ...ordinary, source: 'bot' })).toBe(false);
+    expect(getSessionDeviceId('ordinary-1')).toBe('old-mac');
+    expect(remoteProjectsStore.getDeviceSessions('old-mac').some((s) => s.id === 'ordinary-1')).toBe(true);
+
+    remoteProjectsStore.pinSessionOrigin('old-mac', 'pinned-ordinary');
+    expect(remoteProjectsStore.canRebindCompanionSessionOrigin('pinned-ordinary', 'new-mini')).toBe(false);
+    expect(remoteProjectsStore.rebindCompanionSessionOrigin('new-mini', 'New Mini', { ...mk('pinned-ordinary'), source: 'bot' })).toBe(false);
+    expect(getSessionDeviceId('pinned-ordinary')).toBe('old-mac');
+
+    const bot = { ...mk('bot-only'), source: 'bot' as const };
+    remoteProjectsStore.setDeviceSessions('old-mac', 'Old Mac', [bot]);
+    expect(remoteProjectsStore.rebindCompanionSessionOrigin('new-mini', 'New Mini', { ...bot, source: 'desktop' })).toBe(false);
+    expect(getSessionDeviceId('bot-only')).toBe('old-mac');
+  });
+
+  it('prefers connected and fresher shards over disconnected cached shards for duplicate unpinned session ids', () => {
+    const oldCopy = { ...mk('dup-migrated', { title: 'Old Copy' }), source: 'bot' as const, updatedAt: '2026-12-08T10:00:00.000Z' };
+    const newCopy = { ...mk('dup-migrated', { title: 'New Copy' }), source: 'bot' as const, updatedAt: '2026-12-11T08:00:00.000Z' };
+    remoteProjectsStore.setDeviceSessions('new-mini', 'New Mini', [newCopy]);
+    remoteProjectsStore.hydrateFromCache([{ deviceId: 'old-mac', deviceName: 'Old Mac', sessions: [oldCopy] }]);
+    remoteProjectsStore.markDeviceDisconnected('old-mac');
+
+    expect(getSessionDeviceId('dup-migrated')).toBe('new-mini');
+    expect(remoteProjectsStore.getSessionTitle('dup-migrated')).toBe('New Copy');
   });
 });

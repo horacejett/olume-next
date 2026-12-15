@@ -13,8 +13,9 @@ const mocks = vi.hoisted(() => ({
   read: undefined as undefined | ((at: number) => void),
   params: { botId: 'bot-1', sessionId: 'session-1' } as Record<string, string | undefined>,
   demoted: [] as string[],
+  cloudCache: null as import('../../../../shared/companionCloud').CompanionCloudSnapshot | null,
 }));
-vi.mock('../companionCloudStore', () => ({ useCompanionCloud: () => ({ enabled: false, selfDeviceId: null, humanActorId: null, actors: [], demotedBotIds: mocks.demoted }) }));
+vi.mock('../companionCloudStore', () => ({ useCompanionCloud: () => mocks.cloudCache ?? ({ enabled: false, selfDeviceId: null, humanActorId: null, actors: [], demotedBotIds: mocks.demoted }) }));
 vi.mock('../CompanionShadowBanner', () => ({ CompanionShadowBanner: ({ botId }: { botId: string }) => <div data-testid="shadow-banner">{botId}</div> }));
 
 vi.mock('react-router-dom', () => ({
@@ -30,6 +31,8 @@ vi.mock('@/features/cc-agent/CCAgentSessionView', () => ({
   },
 }));
 
+import { getStickySessionDeviceId } from '@/features/device-link/stickySessionOrigin';
+import { remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
 import { BotSessionView } from '../BotSessionView';
 import {
   getBotLastReadAt,
@@ -78,6 +81,7 @@ beforeEach(() => {
   setBotReadStateOwner('owner-1');
   mocks.params = { botId: 'bot-1', sessionId: 'session-1' };
   mocks.demoted = [];
+  mocks.cloudCache = null;
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(10_000);
   installElectronApi(readyBot);
@@ -85,6 +89,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  remoteProjectsStore.__resetPinnedOriginsForTest();
   vi.useRealTimers();
   resetBotReadStateForTests();
 });
@@ -149,4 +154,27 @@ describe('a demoted copy', () => {
     expect(view.getByTestId('chat').getAttribute('data-readonly')).toBe('no');
     expect(view.getByTestId('chat').dataset.canonicalChat).toBe('true');
   });
+});
+
+it('clears the old remote origin only after verifying the canonical chat on this computer', async () => {
+  mocks.cloudCache = {
+    enabled: true,
+    selfDeviceId: 'this-mac',
+    humanActorId: 'human',
+    demotedBotIds: mocks.demoted,
+    actors: [{ id: 'actor', externalId: 'bot-1', name: 'PR steward', avatar: null, homeDeviceId: 'this-mac' }],
+  };
+
+  remoteProjectsStore.markCompanionSessionOrigin('old-mac', 'session-1');
+  expect(getStickySessionDeviceId('session-1')).toBe('old-mac');
+  let verify!: (profile: typeof readyBot) => void;
+  vi.mocked(window.electronAPI.localDb.bots.get).mockImplementationOnce(() =>
+    new Promise(resolve => { verify = resolve; }));
+
+  const view = render(<BotSessionView />);
+  expect(view.queryByTestId('chat')).toBeNull();
+  expect(getStickySessionDeviceId('session-1')).toBe('old-mac');
+  await act(async () => verify(readyBot));
+  expect(view.getByTestId('chat').dataset.readonly).toBe('no');
+  expect(getStickySessionDeviceId('session-1')).toBeUndefined();
 });

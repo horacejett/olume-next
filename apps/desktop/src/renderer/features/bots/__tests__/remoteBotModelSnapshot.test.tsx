@@ -8,10 +8,14 @@ import { makerApiFor } from '@/lib/makerTransport';
 import { resolveComposerModelSelection } from '@/components/new-chat/composerModelSelection';
 
 const h = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock('react-router-dom', () => ({ useParams: () => ({ deviceId: 'snapshot-host', botId: 'writer' }) }));
+vi.mock('react-router-dom', () => ({ useLocation: () => ({ search: '' }), useParams: () => ({ deviceId: 'snapshot-host', botId: 'writer' }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('../useRemoteBots', () => ({
   markRemoteBotRead: vi.fn(),
+  readRemoteBots: () => [
+    { id: 'writer', deviceId: 'snapshot-host', sessionId: 'canonical', online: true },
+    { id: 'writer', deviceId: 'old-mac', sessionId: 'canonical', online: false, connectionKnown: true },
+  ],
   useRemoteBots: () => [{ id: 'writer', deviceId: 'snapshot-host', deviceName: 'Host', name: 'Writer', sessionId: 'canonical', online: true }],
 }));
 // Keep the real entry, mirror, reconciliation, model projection and transport.
@@ -59,7 +63,7 @@ beforeEach(() => {
   h.invoke.mockReset();
   window.electronAPI = { deviceLink: { invoke: h.invoke } } as unknown as Window['electronAPI'];
 });
-afterEach(() => { cleanup(); remoteProjectsStore.clear(); });
+afterEach(() => { cleanup(); remoteProjectsStore.clear(); remoteProjectsStore.__resetPinnedOriginsForTest(); });
 
 it('keeps Astra through reply completion and delayed ordinary-list refresh, then routes the next send to Astra', async () => {
   entry(Promise.resolve(astra));
@@ -291,3 +295,31 @@ it.each(['disconnect', 'remove', 'all-disconnected'] as const)(
     expect(current()).toBe(false);
   },
 );
+
+it('rebinds a cloned companion canonical session from an offline old computer and routes sends to the new home', async () => {
+  remoteProjectsStore.hydrateFromCache([{ deviceId: 'old-mac', deviceName: 'Old Mac', sessions: [fable] }]);
+  remoteProjectsStore.markDeviceDisconnected('old-mac');
+  remoteProjectsStore.pinSessionOrigin('old-mac', 'canonical');
+  remoteProjectsStore.markCompanionSessionOrigin('old-mac', 'canonical');
+
+  entry(Promise.resolve(astra));
+  fireEvent.click(await screen.findByRole('button', { name: astra.model }));
+  await waitFor(() => expect(h.invoke).toHaveBeenCalledWith('snapshot-host', 'maker:send', [
+    astra.id, 'next turn', expect.objectContaining({ model: astra.model, providerId: 'openai', effort: 'medium' }),
+  ]));
+  expect(remoteProjectsStore.getSessionDeviceId('canonical')).toBe('snapshot-host');
+  expect(remoteProjectsStore.getDeviceSessions('old-mac').some((row) => row.id === 'canonical')).toBe(false);
+  remoteProjectsStore.__resetPinnedOriginsForTest();
+});
+
+it('refuses to hijack an ordinary non-bot task cached on another computer with the same session id', async () => {
+  const ordinary = { ...fable, source: 'desktop' as const };
+  remoteProjectsStore.hydrateFromCache([{ deviceId: 'old-mac', deviceName: 'Old Mac', sessions: [ordinary] }]);
+  remoteProjectsStore.markDeviceDisconnected('old-mac');
+
+  entry(Promise.resolve(astra));
+  await screen.findByText('bots.sessionLoadFailedDescription');
+  expect(screen.queryByRole('button', { name: astra.model })).toBeNull();
+  expect(remoteProjectsStore.getSessionDeviceId('canonical')).toBe('old-mac');
+  expect(remoteProjectsStore.getDeviceSessions('old-mac').some((row) => row.id === 'canonical')).toBe(true);
+});

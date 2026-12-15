@@ -17,6 +17,8 @@
 
 import { BrowserWindow, ipcMain } from 'electron';
 import { eq } from 'drizzle-orm';
+import { withConnectionRetryGuard } from '@cindy/im/connection-retry';
+import { captureImAccountGeneration, ImAccountScopeClosedError, isImAccountGenerationCurrent } from '../accountBoundary.js';
 import type { DingTalkIM, DiscordIM, FeishuIM, IMStatus, TelegramIM, WecomIM } from '@cindy/im';
 
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../../appSessionState';
@@ -94,6 +96,7 @@ interface LiveInstance {
   record: BotImConnectionRecord;
   transport: BotImTransportInstance;
   offStatus: () => void;
+  assertRetryCurrent: () => void;
 }
 
 /** 传输层按前缀写进安全存储的全部键名(移除连接时一并清掉)。 */
@@ -234,7 +237,16 @@ function broadcastChanged(): void {
 }
 
 function instantiate(record: BotImConnectionRecord): LiveInstance {
-  const transport = requireDeps().create(record);
+  // 登出先关闭账号入口，已接收的任务完成后才会释放传输层。等待期间旧实例不能重连。
+  const generation = captureImAccountGeneration();
+  const owner = activeOwnerScopeKey();
+  const assertRetryCurrent = (): void => {
+    if (generation === null || !isImAccountGenerationCurrent(generation) ||
+        activeOwnerScopeKey() !== owner || instances.get(record.id)?.transport !== transport) {
+      throw new ImAccountScopeClosedError();
+    }
+  };
+  const transport = withConnectionRetryGuard(assertRetryCurrent, () => requireDeps().create(record));
   const offStatus = transport.im.onStatusChange((status) => {
     // 连上后记下平台身份: 专线 route key 与移除时的归档范围都按它。
     const routingIdentity = routingIdentityOf(transport, status);
@@ -249,7 +261,7 @@ function instantiate(record: BotImConnectionRecord): LiveInstance {
     }
     broadcastChanged();
   });
-  const live: LiveInstance = { record, transport, offStatus };
+  const live: LiveInstance = { record, transport, offStatus, assertRetryCurrent };
   instances.set(record.id, live);
   return live;
 }
@@ -272,7 +284,8 @@ export async function startBotImConnections(): Promise<void> {
     if (instances.has(record.id)) continue;
     try {
       const live = instantiate(record);
-      await live.transport.im.init();
+      // 飞书的连接状态按实例惰性创建，可能到首次 init 或保存配置才创建重试器。
+      await withConnectionRetryGuard(live.assertRetryCurrent, () => live.transport.im.init());
     } catch (err) {
       log.error(`bot im connection ${record.id} (${record.channel}) start failed: ${String(err)}`);
     }
@@ -525,12 +538,12 @@ async function addBotImConnectionNow(
       }
       case 'feishu': {
         if (input.channel !== 'feishu') return rollback('channel mismatch');
-        const { verdict } = await transport.im.saveCredentials({
+        const { verdict } = await withConnectionRetryGuard(live.assertRetryCurrent, () => transport.im.saveCredentials({
           appId: input.appId,
           appSecret: input.appSecret,
           service: input.service as BotImFeishuService,
           ...(carriedOwner ? { ownerOpenId: carriedOwner } : {}),
-        });
+        }));
         if (verdict !== 'connected' && verdict !== 'pending') return rollback(verdict);
         break;
       }

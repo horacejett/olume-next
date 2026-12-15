@@ -87,6 +87,22 @@ describe('materializeCompanion', () => {
     expect(log.info).toHaveBeenCalledWith('Companion local copy backed up before take-over', { actorId: 'actor-1', backup: '/backups/bot_mia-1' });
   });
 
+  it('does not overwrite the new owner when a pending read loses its binding', async () => {
+    const { api } = cloud([profilePref, { key: 'companion.memory.v1:one.md', value: { content: 'one' } }]);
+    const { state } = memoryState();
+    const local = fakeLocal({ readMemory: async () => {
+      state.update(actor.externalId, 'new-owner', entry => { entry.demoted = true; entry.roomId = 'new-room'; });
+      return null;
+    } });
+    const fence = { assertCurrent() {
+      if (state.bot(actor.externalId)?.actorId === 'new-owner') throw new Error('COMPANION_HOME_CHANGED');
+    } };
+    await expect(materializeCompanion({ api, state, host: local.host, actor, roomId: async () => ROOM, fence }))
+      .rejects.toThrow('COMPANION_HOME_CHANGED');
+    expect(state.bot(actor.externalId)).toMatchObject({ actorId: 'new-owner', demoted: true, roomId: 'new-room' });
+    expect(local.host.restoreMemory).not.toHaveBeenCalled();
+  });
+
   it('stops at the first step after the account changed', async () => {
     const { api } = cloud([profilePref, { key: 'companion.memory.v1:user_tea.md', value: { filename: 'user_tea.md', content: 'tea' } }],
       [roomMessage('m1', 1, 'human', 'hello', 1_700_000_000_000)]);
@@ -133,6 +149,102 @@ describe('materializeCompanion', () => {
     const result = await materializeCompanion({ api, state: memoryState().state, host: local.host, actor, roomId: async () => ROOM });
     expect(result.inserted).toBe(1);
     expect(vi.mocked(local.host.insertHistory).mock.calls.map(call => call[1].clientId)).toEqual(['cloud-history:m2']);
+  });
+
+  it('迁回时仅保留停用期间新增的本地消息标识，启动前的历史仍可正常补传', async () => {
+    const at = 1_700_000_000_000;
+    const { api } = cloud([profilePref]);
+    const { state, files } = memoryState();
+    state.update('bot_mia', actor.id, entry => {
+      entry.demoted = true;
+      entry.demotedAt = at;
+      entry.mirror = { sessionId: 'session-1', id: 'previous', createdAt: at - 10 };
+    });
+    const local = fakeLocal();
+    local.setProfile({ status: 'active', displayName: 'Mia', description: '' });
+    for (const [i, clientId] of ['early', 'stale', 'cloud-history:m1', 'chat-direct:exec-1:m2'].entries()) {
+      local.rows.push({ id: String(i), clientId, role: 'assistant', createdAt: at + i - 1, content: 'text', agentMeta: null });
+    }
+    await materializeCompanion({ api, state, host: local.host, actor, roomId: async () => ROOM });
+    const restored = memoryState(files.get('state.json')).state.bot('bot_mia');
+    expect(restored?.mirror?.localOnly).toEqual(['stale']);
+    expect(restored?.demotedAt).toBeUndefined();
+    expect(local.rows).toHaveLength(4);
+    local.rows.push({ id: 'later', clientId: 'active', role: 'user', createdAt: at + 3, content: 'new', agentMeta: null });
+    await materializeCompanion({ api, state, host: local.host, actor, roomId: async () => ROOM });
+    expect(state.bot('bot_mia')?.mirror?.localOnly).toEqual(['stale']);
+  });
+
+  it.each(['empty', 'same-ms'])('已迁出且游标为 %s 时不丢同毫秒的新机回复', async cursor => {
+    const at = 1_700_000_000_000;
+    const { api } = cloud([profilePref], [roomMessage('fresh', 1, actor.id, 'new home', at)]);
+    const { state } = memoryState();
+    state.update(actor.externalId, actor.id, entry => {
+      entry.demoted = true;
+      entry.demotedAt = at;
+      if (cursor === 'same-ms') entry.mirror = { sessionId: 'session-1', id: 'previous', createdAt: at };
+    });
+    const local = fakeLocal();
+    local.setProfile({ status: 'active', displayName: 'Mia', description: '' });
+    local.rows.push({ id: 'old', clientId: 'old', role: 'assistant', createdAt: at,
+      content: JSON.stringify([{ type: 'text', text: 'old home' }]), agentMeta: null });
+    await materializeCompanion({ api, state, host: local.host, actor, roomId: async () => ROOM });
+    expect(local.rows.map(row => row.clientId)).toEqual(['old', 'cloud-history:fresh']);
+  });
+
+  it.each(['insert', 'cursor'])('历史已落盘但 %s 回执丢失，重启后只重建一次，既不重插也不重放', async stage => {
+    const { api } = cloud([profilePref], [roomMessage('first', 1, 'human', 'import me', 1_700_000_000_000)]);
+    const { state, files } = memoryState();
+    const local = fakeLocal();
+    const input = { api, host: local.host, actor, roomId: async () => ROOM };
+    if (stage === 'insert') {
+      const insert = local.host.insertHistory;
+      input.host = { ...local.host, insertHistory: async (...args) => {
+        await insert(...args);
+        throw new Error('LOST_REPLY');
+      } };
+    } else {
+      vi.mocked(local.host.latestRows).mockRejectedValueOnce(new Error('LOST_REPLY'));
+    }
+    await expect(materializeCompanion({ ...input, state })).rejects.toThrow('LOST_REPLY');
+    const restored = memoryState(files.get('state.json')).state;
+    expect(restored.isDemoted(actor.externalId)).toBe(true);
+    const retry = { ...input, state: restored, host: local.host };
+    expect(await materializeCompanion(retry)).toMatchObject({ inserted: 0, rebuild: 'rebuilt' });
+    expect(await materializeCompanion(retry)).toMatchObject({ inserted: 0, rebuild: 'skipped' });
+    expect(local.rows).toHaveLength(1);
+    expect(local.host.rebuildContext).toHaveBeenCalledOnce();
+  });
+
+  it('迁回时同毫秒的旧机尾条不能遮住新机回复，已入云的同文、撤回和重试不重复插入', async () => {
+    const at = 1_700_000_000_000;
+    const { api } = cloud([profilePref], [
+      roomMessage('fresh', 1, actor.id, 'new home', at),
+      roomMessage('ack', 2, actor.id, 'sent before disconnect', at + 1),
+      roomMessage('removed', 3, 'human', 'removed locally', at + 2),
+    ]);
+    const { state } = memoryState();
+    state.update('bot_mia', actor.id, entry => {
+      entry.demoted = true;
+      entry.mirror = { sessionId: 'session-1', id: 'previous', createdAt: at - 1 };
+    });
+    const local = fakeLocal();
+    local.setProfile({ status: 'active', displayName: 'Mia', description: '' });
+    for (const [i, text] of ['old home', 'sent before disconnect'].entries()) {
+      local.rows.push({ id: String(i), clientId: 'local-' + i, role: 'assistant', createdAt: at + i,
+        content: JSON.stringify([{ type: 'text', text }]), agentMeta: null });
+    }
+    const host = {
+      ...local.host,
+      localMessageTimes: async (session: string, from: number) => [
+        ...await local.host.localMessageTimes(session, from),
+        { role: 'message_tombstone', clientId: 'removed', createdAt: at + 2, removed: true },
+      ],
+    };
+    const input = { api, state, host, actor, roomId: async () => ROOM };
+    expect(await materializeCompanion(input)).toMatchObject({ inserted: 1 });
+    expect(await materializeCompanion(input)).toMatchObject({ inserted: 0 });
+    expect(vi.mocked(local.host.insertHistory).mock.calls.map(call => call[1].clientId)).toEqual(['cloud-history:fresh']);
   });
 
   it('does not bring back a message that was rewound or deleted here', async () => {

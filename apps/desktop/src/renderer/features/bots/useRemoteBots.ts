@@ -1,4 +1,6 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent, subscribeDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
+import { useCompanionCloud } from './companionCloudStore';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import {
   REMOTE_RESOURCE_CHANGED_CHANNEL,
   REMOTE_RESOURCE_LIST_CHANNEL,
@@ -46,6 +48,9 @@ export function useRemoteBots(): readonly RemoteBot[] {
 export function useRemoteBotSync(): void {
   const { dataOwnerId, isAuthenticated } = useAuth();
   const devices = useDeviceLinkDeviceList();
+  const cloud = useCompanionCloud();
+  const dataOwner = useSyncExternalStore(subscribeDataOwnerGeneration, getDataOwnerGeneration);
+  const refreshRoster = useRef<((deviceId: string) => Promise<void>) | null>(null);
   const revoked = useSyncExternalStore(
     revokedDevicesStore.subscribe,
     revokedDevicesStore.getSnapshot,
@@ -90,7 +95,7 @@ export function useRemoteBotSync(): void {
     );
     const generations = new Map<string, number>();
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
-    const current = () => !disposed && owner === nextOwner;
+    const current = () => !disposed && owner === nextOwner && isDataOwnerGenerationCurrent(dataOwner);
     async function refresh(deviceId: string) {
       const host = byId.get(deviceId);
       if (!host?.online || !relayAvailable || !current()) return;
@@ -121,6 +126,7 @@ export function useRemoteBotSync(): void {
         publish(snapshot.map(bot => bot.deviceId === deviceId ? { ...bot, generation: undefined } : bot));
       }
     }
+    refreshRoster.current = refresh;
     // The app's existing remote-session synchronizer owns the sessions topic.
     // Sharing its pushes avoids competing subscribe/unsubscribe owners.
     // Subscribe before reading status: a stopped/connecting relay cannot inherit
@@ -167,11 +173,30 @@ export function useRemoteBotSync(): void {
     });
     return () => {
       disposed = true;
+      refreshRoster.current = null;
       offPush();
       offStatus();
       timers.forEach(clearTimeout);
     };
-  }, [dataOwnerId, isAuthenticated, devices, revoked]);
+  }, [dataOwnerId, isAuthenticated, devices, revoked, dataOwner]);
+  const actorsKey = JSON.stringify(cloud.actors.map(actor => [actor.id, actor.externalId, actor.homeDeviceId]));
+  const cloudActorsKey = cloud.enabled ? actorsKey : '';
+  const previousCloudActorsKeyRef = useRef(cloudActorsKey);
+  useEffect(() => {
+    const prev = previousCloudActorsKeyRef.current;
+    previousCloudActorsKeyRef.current = cloudActorsKey;
+    if (prev === cloudActorsKey || !isAuthenticated || !dataOwnerId || !cloud.enabled || !devices) return;
+    const hostsToRefresh = new Set<string>();
+    for (const actor of cloud.actors) {
+      const home = actor.homeDeviceId;
+      if (!home) continue;
+      if (!devices.some(d => d.deviceId === home && !d.isSelf && d.online && d.controlEnabled && d.remoteControlEnabled && !revoked.has(d.deviceId))) continue;
+      if (!snapshot.some(bot => bot.deviceId === home && bot.id === actor.externalId && bot.online)) {
+        hostsToRefresh.add(home);
+      }
+    }
+    for (const deviceId of hostsToRefresh) void refreshRoster.current?.(deviceId);
+  }, [dataOwnerId, isAuthenticated, cloud.enabled, cloud.actors, cloudActorsKey, devices, revoked]);
 }
 
 export function markRemoteBotRead(deviceId: string, botId: string, at: number): void {

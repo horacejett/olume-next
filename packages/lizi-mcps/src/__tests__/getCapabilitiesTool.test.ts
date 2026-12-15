@@ -59,6 +59,15 @@ describe('capabilities data source', () => {
     }
   });
 
+  it('自我管理和调度入口都区分定时任务的保存地点与实际运行位置', () => {
+    for (const key of ['self-management', 'scheduler']) {
+      const detail = findCapability(key)?.detail;
+      expect(detail).toContain('schedule_list_models');
+      expect(detail).toContain('agentDeviceId');
+      expect(detail).not.toContain('cindy_scheduler');
+    }
+  });
+
   it('key 不重复', () => {
     const keys = CAPABILITIES.map((c) => c.key);
     expect(new Set(keys).size).toBe(keys.length);

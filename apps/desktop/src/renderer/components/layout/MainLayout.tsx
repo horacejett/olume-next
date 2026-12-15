@@ -128,6 +128,8 @@ import { makeGenericNewMakerRouteState } from '@/features/cc-agent/lib/genericNe
 import { resolveSessionRoute } from '@/lib/orcaSessionIdentity';
 import { canonicalBotSessionId, ensureBotProfilesLoaded, getBotProfiles, useBotProfiles } from '@/features/bots/botStore';
 import { botRouteForOwnedSession, createSessionEntryNavigator, findBotProfileForSession, remoteBotRouteForSession, resolveBotRouteForSessionEntry } from '@/features/bots/botSessionOwners';
+import { cloudRemoteBots, withoutShadowedBots } from '@/features/bots/companionCloudPresentation';
+import { getCompanionCloudSnapshot } from '@/features/bots/companionCloudStore';
 import { readRemoteBots } from '@/features/bots/useRemoteBots';
 import { useSessionEntryLocationCommits } from '@/features/bots/useSessionEntryLocationCommits';
 import { islandEntryRouteState, requestIslandEntryAlertDisposal } from '@/features/bots/islandEntryAlert';
@@ -559,8 +561,9 @@ export function MainLayout() {
       // 会 miss → 远程 Orca lead/worker 被当普通会话路由,CCAgentSessionView 再
       // redirect 到 orca 路由时会丢 searchJump 锚点。传入远程镜像的 session 对象,
       // 让 Orca 路由一步到位(Codex review P2,与 SessionLinkChip 同款处理)。
-      const remoteSession =
-        remoteProjectsStore.getVisibleMergedRemoteSessions().find((s) => s.id === sessionId) ?? null;
+      const deviceId = remoteProjectsStore.getSessionDeviceId(sessionId);
+      const remoteSession = remoteProjectsStore.getVisibleMergedRemoteSessions()
+        .find((s) => s.id === sessionId && s.deviceLinkDeviceId === deviceId) ?? null;
       void resolveSessionRoute(sessionId, remoteSession).then((target) => {
         if (!isLatest()) return;
         const visibleSession = resolveAgentIslandVisibleSessionFromRouteTarget(target);
@@ -601,8 +604,15 @@ export function MainLayout() {
   // One navigator for the layout's lifetime: its sequence must span re-renders so a
   // late lookup for an earlier notification cannot override a newer click.
   const [navigateToSession] = useState(() => createSessionEntryNavigator({
-    readKnownBotRoute: (sessionId) => botRouteForOwnedSession(getBotProfiles(), sessionId)
-      ?? remoteBotRouteForSession(readRemoteBots(), sessionId),
+    readKnownBotRoute: (sessionId) => {
+      const cloud = getCompanionCloudSnapshot();
+      const profiles = getBotProfiles();
+      const local = botRouteForOwnedSession(profiles, sessionId);
+      const owner = findBotProfileForSession(profiles, sessionId);
+      if (local && (!owner || local.route !== `/bots/${encodeURIComponent(owner.id)}`
+        || withoutShadowedBots([owner], cloud).length)) return local;
+      return remoteBotRouteForSession(cloudRemoteBots(cloud, readRemoteBots()), sessionId, true) ?? local;
+    },
     resolveBotRoute: (sessionId) => resolveBotRouteForSessionEntry(sessionId, {
       readProfiles: getBotProfiles,
       loadProfiles: ensureBotProfilesLoaded,

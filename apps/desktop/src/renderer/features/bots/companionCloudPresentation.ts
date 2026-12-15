@@ -64,15 +64,26 @@ export function cloudOnlyRemoteBots(cloud: CompanionCloudSnapshot, remoteBots: r
   });
 }
 
+export function dedupeMigratedRemoteBots(remoteBots: readonly RemoteBot[]): RemoteBot[] {
+  const onlineKeys = new Set<string>();
+  for (const bot of remoteBots) {
+    if (bot.online && bot.sessionId) onlineKeys.add(`${bot.id}\u0000${bot.sessionId}`);
+  }
+  if (onlineKeys.size === 0) return [...remoteBots];
+  return remoteBots.filter((bot) => bot.online || !bot.sessionId || !onlineKeys.has(`${bot.id}\u0000${bot.sessionId}`));
+}
+
 /**
  * One row per cloud companion: rows another computer still lists for a companion whose home is
  * known to be elsewhere (old copies, possibly cached while that computer is offline) are
  * dropped, and companions homed on a computer never listed here get an offline row.
  */
 export function cloudRemoteBots(cloud: CompanionCloudSnapshot, remoteBots: readonly RemoteBot[]): RemoteBot[] {
-  if (!cloud.enabled) return [...remoteBots];
+  if (!cloud.enabled) return dedupeMigratedRemoteBots(remoteBots);
   const homes = new Map(cloud.actors.flatMap((actor) => actor.homeDeviceId ? [[actor.externalId, actor.homeDeviceId] as const] : []));
-  const listed = remoteBots.filter((bot) => { const home = homes.get(bot.id); return !home || home === bot.deviceId; });
+  const listed = dedupeMigratedRemoteBots(
+    remoteBots.filter((bot) => { const home = homes.get(bot.id); return !home || home === bot.deviceId; }),
+  );
   return [...listed, ...cloudOnlyRemoteBots(cloud, listed)];
 }
 

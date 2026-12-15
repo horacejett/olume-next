@@ -3,7 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   catalog: { modelRegistry: {} },
   listProviders: vi.fn(),
+  readRemoteProviderRoute: vi.fn(),
   effectiveSourceIdForModel: vi.fn(),
+}));
+
+vi.mock('../../remote-agent/controller/deviceCatalog.js', () => ({
+  readRemoteProviderRoute: h.readRemoteProviderRoute,
 }));
 
 vi.mock('@cindy/model-providers', async (importOriginal) => ({
@@ -136,6 +141,21 @@ describe('resolveLenientSessionRoute provider-list outage', () => {
 
 
 describe('scheduled selection uses the live source copy', () => {
+  it('uses only the authorized remote catalog and propagates a revoked share', async () => {
+    vi.clearAllMocks();
+    const selection = { agentKind: 'pi' as const, model: 'same-model', providerId: null, effort: null, fastMode: false };
+    const location = { agentDeviceId: 'remote' };
+    h.readRemoteProviderRoute.mockResolvedValueOnce({ provider: {
+      id: 'remote-provider', connected: true, models: { pi: [{ id: 'same-model', efforts: [] }] },
+    } });
+    await expect(resolveScheduledModelSelectionLive(selection, location))
+      .resolves.toMatchObject({ providerId: 'remote-provider' });
+    expect(h.readRemoteProviderRoute).toHaveBeenCalledWith({ ...location, agentKind: 'pi', model: 'same-model', providerId: null });
+    h.readRemoteProviderRoute.mockRejectedValueOnce(new Error('revoked'));
+    await expect(resolveScheduledModelSelectionLive(selection, location)).rejects.toThrow('revoked');
+    expect(h.listProviders).not.toHaveBeenCalled();
+  });
+
   it('reads the current catalog without claiming credentials and preserves the requested route', async () => {
     const selection = { agentKind: 'pi' as const, model: 'same-model', providerId: 'selected', effort: 'ultra' as const, fastMode: true };
     h.listProviders.mockResolvedValue([

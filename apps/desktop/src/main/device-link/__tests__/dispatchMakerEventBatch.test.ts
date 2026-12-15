@@ -288,6 +288,64 @@ it.each(['superseded', 'offline', 'hidden'] as const)('discards %s activity whil
 });
 
 describe('[1] 能力协商', () => {
+  it('按主会话路由的协作事件不经通配订阅镜像，迁回后恢复', async () => {
+    const h = mkClient();
+    __testing.setActiveClient(h.client as never);
+    subscriptions.subscribe('legacy', ['*']);
+    subscriptions.subscribe('detail', ['session:s1']);
+    let moved = true;
+    setRemoteBotSessionLookup(async (id, kind) =>
+      moved && id === 's1' && kind === 'active-session' ? 'hidden' : 'visible');
+    const send = async () => {
+      __testing.forwardPush('maker:orca:worker-changed', { leadSessionId: 's1' });
+      await vi.advanceTimersByTimeAsync(WINDOW_MS);
+    };
+    await send();
+    expect(h.sent.map(push => push.dst)).toEqual(['detail']);
+    moved = false;
+    await send();
+    expect(h.sent.filter(push => push.dst === 'legacy').map(push => push.payload)).toEqual([{ leadSessionId: 's1' }]);
+  });
+
+  it.each(['online', 'reconnect'])('旧端通配订阅在 %s 时不镜像迁出会话，保留普通消息和显式历史', async (mode) => {
+    const h = mkClient();
+    __testing.setActiveClient(h.client as never);
+    subscriptions.subscribe('legacy', ['*']);
+    subscriptions.subscribe('detail', ['session:s1']);
+    let moved = mode === 'online';
+    setRemoteBotSessionLookup(async (id, kind) =>
+      moved && id === 's1' && kind === 'active-session' ? 'hidden' : 'visible');
+    if (!moved) subscriptions.clearController('legacy');
+    const event = { sessionId: 's1', event: { type: 'text', data: { text: 'fragment' } } };
+    const message = { sessionId: 's1', message: { id: 'm1', role: 'assistant', content: 'history' } };
+    const ordinary = { sessionId: 's2', id: 'm2' };
+    __testing.forwardPush('maker:event', event);
+    __testing.forwardPush('local-db:messages:created', message);
+    __testing.forwardPush('local-db:messages:created', ordinary);
+    if (!moved) {
+      moved = true;
+      __testing.handleLinkOpen(h.client as never, 'legacy', 'open-1', undefined);
+    }
+    await vi.advanceTimersByTimeAsync(WINDOW_MS);
+    const received = (dst: string) => h.sent.filter(push => push.dst === dst).map(push => push.payload);
+    expect(received('detail')).toMatchObject([event, message]);
+    expect(received('legacy')).toEqual([ordinary]);
+  });
+
+  it('withdraws migrated list previews while retaining the explicit history subscription', async () => {
+    const h = mkClient();
+    __testing.setActiveClient(h.client as never);
+    const caps = [CONTROLLER_CAPABILITY_SESSION_LIST_MESSAGES_V1];
+    subscriptions.subscribe('list', ['sessions'], 'list', caps);
+    subscriptions.subscribe('detail', ['sessions', 'session:s1'], 'detail', caps);
+    setRemoteBotSessionLookup(async (id, kind) => id === 's1' && kind === 'active-session' ? 'hidden' : 'visible');
+    const row = { sessionId: 's1', message: { id: 'm1', clientId: 'm1', role: 'assistant', content: 'history' } };
+    __testing.forwardPush('local-db:messages:created', row);
+    await vi.advanceTimersByTimeAsync(WINDOW_MS);
+    expect(h.sent.map(push => push.dst)).toEqual(['detail']);
+    expect(h.sent[0].payload).toMatchObject(row);
+  });
+
   it('keeps SDK done off the list subscription while retaining full detail events', async () => {
     const h = mkClient();
     __testing.setActiveClient(h.client as never);

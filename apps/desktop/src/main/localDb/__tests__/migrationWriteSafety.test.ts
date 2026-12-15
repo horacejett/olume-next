@@ -7,7 +7,13 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { runMigrations } from '../migrate';
-import { readSchemaVersion, runMigrationReplay } from '../migrationRunner';
+import {
+  listMigrations,
+  migrationRuntimeManifestPath,
+  prepareMigrationRuntimeManifest,
+  readSchemaVersion,
+  runMigrationReplay,
+} from '../migrationRunner';
 vi.mock('electron', () => ({ app: { isPackaged: true } }));
 vi.mock('../../logger', () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
@@ -260,4 +266,60 @@ it.each(['WAL', 'DELETE'])('keeps concurrent messages when an upgrade after 0129
   expect(db.prepare('SELECT title, plugin_engine_approval_key FROM sessions').all()).toEqual([
     { title: 'Existing task', plugin_engine_approval_key: null },
   ]);
+});
+
+it.each([
+  [129, 'WAL'], [129, 'DELETE'], [130, 'WAL'], [130, 'DELETE'],
+] as const)('retries the real schedule migration from %i after a history failure (%s)', async (version, mode) => {
+  const drizzle = fileURLToPath(new URL('../../../../drizzle/', import.meta.url));
+  // 使用快照内的实际 SQL 和配套脚本，只在隔离目录模拟打包资源。
+  fs.rmSync(migrations, { recursive: true });
+  fs.mkdirSync(path.join(migrations, 'scripts'), { recursive: true });
+  for (const relative of [
+    '0130_plugin_engine_approval_key.sql', '0131_schedule_agent_device.sql',
+    'scripts/0131_schedule_agent_device.ts',
+  ]) {
+    fs.copyFileSync(path.join(drizzle, relative), path.join(migrations, relative));
+  }
+  db.pragma('journal_mode=' + mode);
+  db.exec(`
+    UPDATE migration_meta SET value = '129' WHERE key = 'schema_version';
+    CREATE TABLE sessions(id TEXT PRIMARY KEY);
+    INSERT INTO sessions(id) VALUES ('s');
+    INSERT INTO schedules(id) VALUES ('preserved');
+    CREATE TRIGGER fail_schedule_history BEFORE INSERT ON migration_history
+    WHEN NEW.seq = 131 BEGIN SELECT RAISE(ABORT, 'history unavailable'); END;
+  `);
+  if (version === 130) {
+    runMigrationReplay(db, { drizzleDir: migrations, pending: listMigrations(migrations).slice(0, 1) });
+    db.exec("UPDATE sessions SET plugin_engine_approval_key = 'fixture' WHERE id = 's'");
+  }
+  prepareMigrationRuntimeManifest(file, migrations, db);
+  const manifest = () => fs.readFileSync(migrationRuntimeManifestPath(file), 'utf8');
+  const published = manifest();
+  const historyBefore = history(db);
+  const originalSessions = db.prepare('SELECT * FROM sessions').all();
+  await expect(runMigrations(db, file)).rejects.toThrow('history unavailable');
+  reopen();
+  expect(readSchemaVersion(db)).toBe(version);
+  expect(history(db)).toEqual(historyBefore);
+  expect(db.prepare('SELECT * FROM sessions').all()).toEqual(originalSessions);
+  expect(db.prepare('SELECT * FROM schedules').all()).toEqual([{ id: 'preserved' }]);
+  expect(db.pragma('table_info(schedules)')).toHaveLength(1);
+  expect(manifest()).toBe(published);
+
+  db.exec('DROP TRIGGER fail_schedule_history');
+  prepareMigrationRuntimeManifest(file, migrations, db);
+  await runMigrations(db, file);
+  reopen();
+  expect(readSchemaVersion(db)).toBe(131);
+  expect(history(db)).toEqual([130, 131]);
+  expect(db.prepare('SELECT * FROM schedules').all()).toEqual([{ id: 'preserved', agent_device_id: null }]);
+  expect(db.prepare('SELECT plugin_engine_approval_key FROM sessions').pluck().get())
+    .toBe(version === 130 ? 'fixture' : null);
+  prepareMigrationRuntimeManifest(file, migrations, db);
+  await runMigrations(db, file);
+  expect(history(db)).toEqual([130, 131]);
+  expect(manifest()).toBe(published);
+  expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
 });

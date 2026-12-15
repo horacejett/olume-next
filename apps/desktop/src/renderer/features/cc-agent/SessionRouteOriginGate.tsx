@@ -23,7 +23,7 @@ export function SessionRouteOriginGate({ sessionId, ownsWindowRoute, children }:
     const owner = getDataOwnerGeneration();
     const valid = () => !disposed && isDataOwnerGenerationCurrent(owner);
     const existing = remoteProjectsStore.getSessionDeviceId(sessionId);
-    if (existing && existing !== deviceId) {
+    if ((existing && existing !== deviceId) || remoteProjectsStore.hasLocalCompanionSessionOrigin?.(sessionId)) {
       setRegistered({ key, unavailable: true });
       return;
     }
@@ -37,6 +37,8 @@ export function SessionRouteOriginGate({ sessionId, ownsWindowRoute, children }:
         const current = remoteProjectsStore.captureSessionRead(deviceId, sessionId);
         const value = await getSessionFor(sessionId);
         if (!valid()) return;
+        if (remoteProjectsStore.getSessionDeviceId(sessionId) !== deviceId)
+          throw new Error('Conflicting remote session owner');
         if (!value || value.id !== sessionId) throw new Error('Remote task not found');
         if (current()) {
           remoteProjectsStore.mergeDeviceSessions(deviceId, remoteProjectsStore.getDeviceName(deviceId) ?? '',

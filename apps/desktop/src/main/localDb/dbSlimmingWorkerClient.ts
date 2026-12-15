@@ -305,6 +305,7 @@ export function runDbSlimmingMaintenanceInWorker(
           input: {
             userDataDir: options.userDataDir,
             dbFilePath: options.dbFilePath,
+            drizzleDir: options.drizzleDir,
             request: options.request,
             sqliteVecExtensionPath: resolveSqliteVecExtPath(),
           },

@@ -1,4 +1,9 @@
-import { DL_HISTORY_QUERY_CHANNEL } from '@cindy/device-link';
+import {
+  DL_HISTORY_QUERY_CHANNEL, DL_HISTORY_MESSAGES_CHANNEL, REMOTE_RESOURCE_GET_CHANNEL,
+  REMOTE_RESOURCE_INVOKE_CHANNEL, REMOTE_RESOURCE_CHANGED_CHANNEL, parseRemoteResourceRef, topicForPush,
+  type RemoteResourceRef,
+} from '@cindy/device-link';
+import { isCompanionShadowed } from '../companion-cloud/homes.js';
 import { currentDbRpcAdmissionClass, type DbRpcAdmissionClass } from '../localDb/client/rpcAdmission.js';
 
 /**
@@ -12,9 +17,23 @@ export type RemoteBotSessionAccess = 'ordinary' | 'visible' | 'hidden' | 'backgr
 const BACKGROUND_EXCLUDED_LIST_CHANNELS = new Set([
   'local-db:sessions:list',
   'maker:list-active',
+  'local-db:sessions:interrupted-pending',
 ]);
-type Lookup = (sessionId: string, kind?: 'session' | 'bot') => Promise<RemoteBotSessionAccess>;
-export type RemoteBotSessionBatchLookup = (ids: readonly string[], kind: 'session' | 'bot') => Promise<ReadonlyMap<string, RemoteBotSessionAccess>>;
+
+// 已迁出的副本只保留明确的历史读取。执行、编辑、插件调用都必须重新核对主机。
+const HISTORY_READ_CHANNELS = new Set([
+  DL_HISTORY_MESSAGES_CHANNEL,
+  'local-db:sessions:get', 'local-db:sessions:get-many',
+  'local-db:messages:list', 'local-db:messages:view', 'local-db:messages:work-details',
+  'local-db:messages:view-intent', 'local-db:messages:around', 'local-db:messages:around-client-id',
+  'local-db:messages:estimatedSessionValue', 'local-db:subagent-runs:list',
+  'local-db:subagent-runs:detail', 'local-db:subagent-runs:transcript',
+  'maker:input:get-projection', 'maker:get-pending-interactions', 'maker:session-in-turn',
+]);
+
+export type RemoteSessionLookupKind = 'session' | 'active-session' | 'bot';
+type Lookup = (sessionId: string, kind?: RemoteSessionLookupKind) => Promise<RemoteBotSessionAccess>;
+export type RemoteBotSessionBatchLookup = (ids: readonly string[], kind: RemoteSessionLookupKind) => Promise<ReadonlyMap<string, RemoteBotSessionAccess>>;
 let lookup: Lookup | null = null;
 let batchLookup: RemoteBotSessionBatchLookup | null = null;
 
@@ -45,20 +64,20 @@ interface PushAccessRound {
   /** Settles per ID so an injected single lookup failure stays scoped to that ID. */
   readonly result: Promise<ReadonlyMap<string, Promise<RemoteBotSessionAccess>>>;
 }
-const pendingPushAccess = new Map<DbRpcAdmissionClass, PushAccessRound>();
+const pendingPushAccess = new Map<`${DbRpcAdmissionClass}:${RemoteSessionLookupKind}`, PushAccessRound>();
 
 function readSessionAccess(
-  single: Lookup, batch: RemoteBotSessionBatchLookup | null, ids: readonly string[],
+  single: Lookup, batch: RemoteBotSessionBatchLookup | null, ids: readonly string[], kind: RemoteSessionLookupKind,
 ): ReadonlyMap<string, Promise<RemoteBotSessionAccess>> {
   const access = new Map<string, Promise<RemoteBotSessionAccess>>();
   if (batch) {
-    const rows = batch(ids, 'session');
+    const rows = batch(ids, kind);
     for (const id of ids) access.set(id, rows.then((map) => map.get(id) ?? 'hidden'));
   } else {
     // Injected single-lookup consumers keep the previous one-at-a-time read shape.
     let previous: Promise<unknown> = Promise.resolve();
     for (const id of ids) {
-      const current = previous.then(() => single(id, 'session'));
+      const current = previous.then(() => single(id, kind));
       access.set(id, current);
       previous = current.catch(() => undefined);
     }
@@ -67,15 +86,15 @@ function readSessionAccess(
   return access;
 }
 
-function readPushSessionAccess(single: Lookup, ids: readonly string[]): Promise<RemoteBotSessionAccess[]> {
-  const admission = currentDbRpcAdmissionClass();
+function readPushSessionAccess(single: Lookup, ids: readonly string[], kind: RemoteSessionLookupKind): Promise<RemoteBotSessionAccess[]> {
+  const admission = `${currentDbRpcAdmissionClass()}:${kind}` as const;
   let round = pendingPushAccess.get(admission);
   if (!round) {
     const roundIds = new Set<string>();
     const activeBatch = batchLookup;
     let start!: () => void;
     const result = new Promise<void>((resolve) => { start = resolve; })
-      .then(() => readSessionAccess(single, activeBatch, [...roundIds]));
+      .then(() => readSessionAccess(single, activeBatch, [...roundIds], kind));
     const created: PushAccessRound = { ids: roundIds, result };
     round = created;
     pendingPushAccess.set(admission, created);
@@ -101,6 +120,21 @@ function sessionIds(value: unknown): string[] {
     .filter((id): id is string => typeof id === 'string' && id.length > 0);
 }
 
+// 远程卡片、插件名称和邮件的 ref 使用 [sessionId, ...]，包括缓存回包的复验。
+function pluginSessionId(ref: RemoteResourceRef | null): string | null {
+  if (!ref || !['plugin-results', 'plugin-identities', 'mail-messages'].includes(ref.collectionId)) return null;
+  try {
+    const ids: unknown = JSON.parse(ref.id);
+    if (Array.isArray(ids) && typeof ids[0] === 'string' && ids[0].length > 0 && ids[0].length <= 128) return ids[0];
+  } catch { /* 与插件资源读取端一样拒绝无效引用。 */ }
+  throw new Error('[NOT_FOUND] Resource does not exist');
+}
+
+/** 设置、待办和工作状态使用同一个 BOT 的派生资源 ID。 */
+function botIdForResource(id: string): string {
+  return /^(?:settings|todos|working):([^/]+)/.exec(id)?.[1] ?? id;
+}
+
 /** Resolve channel-specific Bot IDs before checking generic Session references. */
 export async function assertRemoteBotInvocationAllowed(args: unknown[], channel = ''): Promise<void> {
   if (channel === 'local-db:bots:dm-thread:list' || channel === 'local-db:bots:dm-thread:ensure') {
@@ -118,7 +152,7 @@ export async function assertRemoteBotInvocationAllowed(args: unknown[], channel 
     const allowed = topicRootLookup
       ? await topicRootLookup(botId, rootSessionId)
       : await lookup(botId, 'bot') === 'visible' && await lookup(rootSessionId, 'session') === 'visible';
-    if (!allowed) {
+    if (!allowed || (channel.endsWith(':ensure') && isCompanionShadowed(botId))) {
       throw new Error('[NOT_FOUND] Topic does not exist');
     }
     return;
@@ -138,7 +172,7 @@ export async function assertRemoteBotInvocationAllowed(args: unknown[], channel 
     if (typeof id !== 'string' || !id.trim() || id.length > 512) {
       throw new Error('[INVALID_PARAMS] Invalid review source session ID');
     }
-    if (lookup && await lookup(id.trim(), 'session') === 'hidden') {
+    if (lookup && await lookup(id.trim(), 'active-session') === 'hidden') {
       throw new Error('[NOT_FOUND] Session does not exist');
     }
     return;
@@ -171,7 +205,9 @@ export async function assertRemoteBotInvocationAllowed(args: unknown[], channel 
     }
     if (lookup && Array.isArray(targets)) {
       for (const id of new Set(targets.map((id: string) => id.trim()))) {
-        if (await lookup(id, 'session') === 'hidden') throw new Error('[NOT_FOUND] Session does not exist');
+        if (await lookup(id, request.action === 'get' ? 'session' : 'active-session') === 'hidden') {
+          throw new Error('[NOT_FOUND] Session does not exist');
+        }
       }
     }
     return;
@@ -190,16 +226,24 @@ export async function assertRemoteBotInvocationAllowed(args: unknown[], channel 
   const ids = new Set(args.flatMap((arg, index) => [
     ...(index === 0 && typeof arg === 'string' ? [arg] : []), ...sessionIds(arg),
   ]));
-  for (const id of ids) {
-    if (
-      (await lookup(id, channel.startsWith('local-db:bots:') ? 'bot' : 'session')) === 'hidden') throw new Error('[NOT_FOUND] Session does not exist');
-  }
+  const kind = channel.startsWith('local-db:bots:') ? 'bot'
+    : HISTORY_READ_CHANNELS.has(channel) ? 'session' : 'active-session';
   for (const arg of args) {
     const row = record(arg);
-    const ref = record(row?.ref) ?? record(row?.resourceRef);
-    if (ref?.kind === 'bot' && typeof ref.id === 'string' && await lookup(ref.id, 'bot') === 'hidden') {
-      throw new Error('[NOT_FOUND] Resource does not exist');
+    const ref = record(channel === REMOTE_RESOURCE_INVOKE_CHANNEL ? row?.resourceRef : row?.ref ?? row?.resourceRef);
+    if (channel === REMOTE_RESOURCE_GET_CHANNEL || channel === REMOTE_RESOURCE_INVOKE_CHANNEL) {
+      const sessionId = pluginSessionId(parseRemoteResourceRef(ref));
+      if (sessionId) ids.add(sessionId);
     }
+    if (ref?.kind === 'bot' && typeof ref.id === 'string') {
+      const botId = botIdForResource(ref.id);
+      if (await lookup(botId, 'bot') === 'hidden' || isCompanionShadowed(botId)) {
+        throw new Error('[NOT_FOUND] Resource does not exist');
+      }
+    }
+  }
+  for (const id of ids) {
+    if (await lookup(id, kind) === 'hidden') throw new Error('[NOT_FOUND] Session does not exist');
   }
 }
 
@@ -278,20 +322,26 @@ export async function projectRemoteSessionResult(channel: string, value: unknown
   const activeLookup = lookup;
   const activeBatchLookup = batchLookup;
   const excludeBackground = BACKGROUND_EXCLUDED_LIST_CHANNELS.has(channel);
-  const excluded = (access: RemoteBotSessionAccess) =>
-    access === 'hidden' || (excludeBackground && access === 'background');
+  const lookupKind = (kind: 'session' | 'bot'): RemoteSessionLookupKind =>
+    kind === 'session' && excludeBackground ? 'active-session' : kind;
   const identity = (item: unknown) => {
+    if (channel === 'local-db:sessions:interrupted-pending' && typeof item === 'string') {
+      return { id: item, kind: 'session' as const };
+    }
     const row = record(item);
     const ref = record(row?.ref);
     if (channel.startsWith('maker:remote-resources:') && ref?.kind !== 'bot') return null;
-    const id = ref?.id ?? row?.id ?? row?.sessionId;
+    const id = ref?.kind === 'bot' && typeof ref.id === 'string' ? botIdForResource(ref.id) : ref?.id ?? row?.id ?? row?.sessionId;
     if (!row || typeof id !== 'string') return null;
     return { id, kind: ref?.kind === 'bot' || channel.startsWith('local-db:bots:') ? 'bot' as const : 'session' as const };
   };
+  const excluded = (access: RemoteBotSessionAccess, key: NonNullable<ReturnType<typeof identity>>) =>
+    access === 'hidden' || (excludeBackground && access === 'background') ||
+    (key.kind === 'bot' && channel !== 'local-db:bots:get' && isCompanionShadowed(key.id));
   const project = async (item: unknown) => {
     const key = identity(item);
     if (!key) return item;
-    return excluded(await activeLookup(key.id, key.kind)) ? null : item;
+    return excluded(await activeLookup(key.id, lookupKind(key.kind)), key) ? null : item;
   };
   if (Array.isArray(value)) {
     const identities = value.map(identity);
@@ -300,17 +350,17 @@ export async function projectRemoteSessionResult(channel: string, value: unknown
       const ids = [...new Set(identities.filter((key) => key?.kind === kind).map((key) => key!.id))];
       if (!ids.length) continue;
       if (activeBatchLookup) {
-        accessByKind.set(kind, await activeBatchLookup(ids, kind));
+        accessByKind.set(kind, await activeBatchLookup(ids, lookupKind(kind)));
       } else {
         // Injected single-lookup consumers must not recreate the per-row RPC burst.
         const access = new Map<string, RemoteBotSessionAccess>();
-        for (const id of ids) access.set(id, await activeLookup(id, kind));
+        for (const id of ids) access.set(id, await activeLookup(id, lookupKind(kind)));
         accessByKind.set(kind, access);
       }
     }
     return value.filter((item, index) => {
       const key = identities[index];
-      return item !== null && (!key || !excluded(accessByKind.get(key.kind)?.get(key.id) ?? 'hidden'));
+      return item !== null && (!key || !excluded(accessByKind.get(key.kind)?.get(key.id) ?? 'hidden', key));
     });
   }
   const row = record(value);
@@ -329,14 +379,28 @@ export async function projectRemoteSessionResult(channel: string, value: unknown
  * shared only with pushes reaching the wire boundary in the same pass (see
  * readPushSessionAccess); it is never reused once issued.
  */
-export async function projectRemoteBotPush(value: unknown, channel = ''): Promise<unknown | null> {
+export async function projectRemoteBotPush(
+  value: unknown, channel = '', legacyMirrorSessionId?: string,
+): Promise<unknown | null> {
   if (!lookup) return value;
   const ids = sessionIds(value);
+  // 协作事件按 leadSessionId 等字段路由，不能只看负载顶层的 sessionId。
+  if (legacyMirrorSessionId) ids.push(legacyMirrorSessionId);
   const row = record(value);
+  if (channel === REMOTE_RESOURCE_CHANGED_CHANNEL && Array.isArray(row?.resourceRefs)) {
+    for (const ref of row.resourceRefs) {
+      const parsed = parseRemoteResourceRef(ref);
+      if (parsed?.kind === 'bot' && isCompanionShadowed(botIdForResource(parsed.id))) return null;
+      const sessionId = pluginSessionId(parsed);
+      if (sessionId) ids.push(sessionId);
+    }
+  }
   if (channel === 'local-db:sessions:created' && typeof row?.id === 'string') ids.push(row.id);
   const unique = [...new Set(ids)];
   if (!unique.length) return value;
-  for (const status of await readPushSessionAccess(lookup, unique)) {
+  // 只有显式打开会话的订阅可以按历史权限读取迁出伙伴。
+  const mirror = !!legacyMirrorSessionId || row?.listMessage === true || topicForPush(channel, value) === 'sessions';
+  for (const status of await readPushSessionAccess(lookup, unique, mirror ? 'active-session' : 'session')) {
     if (status === 'hidden' || (status === 'missing' && row?.source === 'bot')) return null;
   }
   return value;

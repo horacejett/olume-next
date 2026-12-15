@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Navigate, useLocation, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -7,7 +7,7 @@ import type { BotChatIdentity } from './BotSessionContentHeader';
 import { readIslandEntryRouteState, requestIslandEntryAlertDisposal } from './islandEntryAlert';
 import { useBotIslandVisibleSession } from './useBotIslandVisibleSession';
 import { remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
-import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent, subscribeDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import type { Session } from '@/lib/ccAgent.types';
 
 function readBotChatIdentity(bot: unknown, botId: string): BotChatIdentity | null {
@@ -24,13 +24,21 @@ function readBotChatIdentity(bot: unknown, botId: string): BotChatIdentity | nul
 /** Historical Bot transcripts are reviewable but never writable from the history route. */
 export function BotHistorySessionView() {
   const { botId, sessionId, deviceId } = useParams();
-  return <BotHistorySessionGateView key={JSON.stringify([deviceId, botId, sessionId])} />;
+  const owner = useSyncExternalStore(subscribeDataOwnerGeneration, getDataOwnerGeneration);
+  return <BotHistorySessionGateView key={JSON.stringify([owner, deviceId, botId, sessionId])} />;
 }
 
 function BotHistorySessionGateView() {
   const { t } = useTranslation();
   const { botId, sessionId, deviceId } = useParams();
-  const [allowed, setAllowed] = useState<boolean | null>(null);
+  const [verified, setAllowed] = useState<boolean | null>(null);
+  // 历史只读入口必须保留指定的主机，不能跟随主对话的迁移换成另一份。
+  const conflict = useSyncExternalStore(remoteProjectsStore.subscribe, () => {
+    if (!sessionId) return false;
+    const origin = remoteProjectsStore.getSessionDeviceId(sessionId);
+    return origin ? origin !== deviceId : !!deviceId && remoteProjectsStore.hasLocalCompanionSessionOrigin(sessionId);
+  });
+  const allowed = conflict ? false : verified;
   useBotIslandVisibleSession(allowed === true ? sessionId ?? null : null);
   // 灵动岛点进来的那张卡,只在本门禁确认并显示了这段历史后才处置;被重定向走则保留。
   const islandEntryId = readIslandEntryRouteState(useLocation().state);
@@ -81,7 +89,8 @@ function BotHistorySessionGateView() {
         );
         if (found && deviceId) {
           const origin = remoteProjectsStore.getSessionDeviceId(sessionId);
-          if (origin && origin !== deviceId) throw new Error('Conflicting remote session owner');
+          if ((origin && origin !== deviceId) || remoteProjectsStore.hasLocalCompanionSessionOrigin(sessionId))
+            throw new Error('Conflicting remote session owner');
           remoteProjectsStore.pinSessionOrigin(deviceId, sessionId);
           const isReadCurrent = remoteProjectsStore.captureSessionRead(deviceId, sessionId);
           const value = await window.electronAPI.deviceLink.invoke(deviceId, 'local-db:sessions:get', [sessionId]);
@@ -89,7 +98,8 @@ function BotHistorySessionGateView() {
           const readIsCurrent = isReadCurrent();
           const mirror = remoteProjectsStore.getDeviceSessions(deviceId).find(row => row.id === sessionId);
           const session = readIsCurrent ? value as Session | null : mirror;
-          if (!session || session.id !== sessionId
+          if (remoteProjectsStore.getSessionDeviceId(sessionId) !== deviceId
+            || !session || session.id !== sessionId || session.source !== 'bot'
             || (session.status !== 'active' && session.status !== 'archived')
             || (!readIsCurrent && session.deviceLinkConnectionStatus !== 'connected')) {
             throw new Error('Invalid remote companion history');
@@ -126,6 +136,7 @@ function BotHistorySessionGateView() {
       </main>
     );
   }
+  if (conflict) return <Navigate to="/bots" replace />;
   if (!allowed || !botId || !sessionId) {
     return <Navigate to={botId
       ? deviceId ? `/bots/remote/${encodeURIComponent(deviceId)}/${encodeURIComponent(botId)}`

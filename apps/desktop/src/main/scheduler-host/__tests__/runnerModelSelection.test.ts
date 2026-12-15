@@ -37,6 +37,8 @@ import {
 
 const mocks = vi.hoisted(() => ({
   createMessage: vi.fn(),
+  rewindPersistedUserMessageAfterClear: vi.fn(),
+  getSessionFsSnapshot: vi.fn(),
   getSessionRowSnapshot: vi.fn(),
   ensureDialogueWorkspaceDir: vi.fn(),
   wireSessionToIpc: vi.fn(),
@@ -63,10 +65,12 @@ vi.mock('../../maker-host/session-effort-store.js', () => ({
 
 vi.mock('../../localDb/ipc/messages.js', () => ({
   createMessage: mocks.createMessage,
+  rewindPersistedUserMessageAfterClear: mocks.rewindPersistedUserMessageAfterClear,
 }));
 
 vi.mock('../../localDb/ipc/sessions.js', () => ({
   getSessionRowSnapshot: mocks.getSessionRowSnapshot,
+  getSessionFsSnapshot: mocks.getSessionFsSnapshot,
   touchUserSendInDb: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -117,9 +121,7 @@ function createSessionHarness(): FakeSessionHarness {
   });
   // setModel 声明 string 入参(签名与真实 Session.setModel 一致),下面 mockImplementation 才能
   // 按 (m) 更新 session.model;测试可再用 mockRejectedValue / mockImplementation 覆盖。
-  const setModel = vi.fn(
-    async (_m: string, _opts?: { providerId?: string | null }): Promise<void> => {},
-  );
+  const setModel = vi.fn<(model: string, opts?: { providerId?: string | null }) => Promise<void>>();
   const setEffort = vi.fn(async () => undefined);
   const session = {
     id: 'scheduler-session',
@@ -145,7 +147,7 @@ function createSessionHarness(): FakeSessionHarness {
   // session.model(而非 getSessionMeta 快照)确定复用会话实际在跑的模型,harness 必须同样更新。
   // 需要模拟"setModel 抛错"的用例用 mockRejectedValue 覆盖本实现(reject → 不更新 = Claude 语义);
   // 模拟 Codex"await 前先改 model 再抛"的用例用 mockImplementation 显式先改 model 再 throw。
-  setModel.mockImplementation(async (m: string, _opts?: { providerId?: string | null }) => {
+  setModel.mockImplementation(async (m) => {
     (session as { model: string }).model = m;
   });
 
@@ -248,6 +250,10 @@ function createRunnerHarness(
   } | null = null,
   opts: {
     sessionAlive?: boolean;
+    getSessionRow?: ConstructorParameters<typeof MakerScheduleRunner>[0]['getSessionRow'];
+    beforeDispatchUserTurn?: ConstructorParameters<typeof MakerScheduleRunner>[0]['beforeDispatchUserTurn'];
+    readAutoReviewHistory?: ConstructorParameters<typeof MakerScheduleRunner>[0]['readAutoReviewHistory'];
+    schedulerQueue?: ConstructorParameters<typeof MakerScheduleRunner>[0]['schedulerQueue'];
     acquirePendingAgentSwitch?: ConstructorParameters<typeof MakerScheduleRunner>[0]['acquirePendingAgentSwitch'];
     preserveModelPreferences?: ConstructorParameters<typeof MakerScheduleRunner>[0]['preserveModelPreferences'];
     onModelDispatched?: ConstructorParameters<typeof MakerScheduleRunner>[0]['onModelDispatched'];
@@ -270,7 +276,12 @@ function createRunnerHarness(
     getSessionMeta?: () => Promise<typeof meta>;
   } = {},
 ): RunnerHarness {
-  const createSession = vi.fn(async () => h.session);
+  const createSession = vi.fn(async (input: Parameters<Maker['createSession']>[0]) => {
+    if (!opts.sessionAlive && input.agentDeviceId) {
+      Object.assign(h.session, { agentDeviceId: input.agentDeviceId, model: input.model, agentKind: input.agentKind });
+    }
+    return h.session;
+  });
   const closeSession = vi.fn(async () => undefined);
   const maker = {
     createSession,
@@ -279,7 +290,7 @@ function createRunnerHarness(
     listActiveSessions: vi.fn(() => opts.activeSessions ?? [h.session]),
     closeSession,
     // issue #456:runner fire 时按所选模型 efforts reconcile effort;测试经 availableModels 注入能力。
-    getCapabilities: vi.fn((_agent: string) => ({ availableModels: opts.availableModels ?? [] })),
+    getCapabilities: vi.fn(() => ({ availableModels: opts.availableModels ?? [] })),
     // 默认 false = fresh spawn（opts.model/effort 已生效）；true 模拟进程内
     // 复用 active session 的路径（createSession 忽略 opts, setModel/setEffort 是唯一通道）。
     isSessionAlive: vi.fn(() => opts.sessionAlive ?? false),
@@ -290,6 +301,10 @@ function createRunnerHarness(
     getDb: () => ({}) as never,
     notifier,
     logger: createLogger(),
+    getSessionRow: opts.getSessionRow,
+    beforeDispatchUserTurn: opts.beforeDispatchUserTurn,
+    readAutoReviewHistory: opts.readAutoReviewHistory,
+    schedulerQueue: opts.schedulerQueue,
     checkModelRoute: opts.checkModelRoute,
     ...(opts.isAgentOnOtherDevice ? { isAgentOnOtherDevice: opts.isAgentOnOtherDevice } : {}),
     acquirePendingAgentSwitch: opts.acquirePendingAgentSwitch,
@@ -324,6 +339,8 @@ describe('MakerScheduleRunner model selection', () => {
     setCodexAppliedCustomProviderRoutes([]);
     vi.clearAllMocks();
     mocks.createMessage.mockResolvedValue(undefined);
+    mocks.rewindPersistedUserMessageAfterClear.mockResolvedValue(undefined);
+    mocks.getSessionFsSnapshot.mockResolvedValue({ permissionMode: 'ask', planModeEnabled: false });
     mocks.backfillSessionMeta.mockResolvedValue(undefined);
     mocks.resolveWorkingDir.mockResolvedValue({ ok: true, path: '/work' });
     mocks.getSessionProvider.mockReturnValue(null);
@@ -378,7 +395,152 @@ describe('MakerScheduleRunner model selection', () => {
     expect(preserve).toHaveBeenCalledTimes(route === 'legacy' ? 1 : 0);
   });
 
+  // v180 保存入口，按 #6832 的设备字段确定来源，不能提前创建会话或修改绑定任务。
+  it('validates the bound execution location before saving an explicit model', async () => {
+    const h = createSessionHarness();
+    mocks.getSessionRowSnapshot.mockResolvedValue({ status: 'active', agentDeviceId: 'other-computer' });
+    const resolveModelSelection = vi.fn(async () => { throw new Error('not offered'); });
+    const harness = createRunnerHarness(h, null, { resolveModelSelection });
+    const schedule = baseSchedule({ targetSessionId: 'bound', modelAgentKind: 'codex',
+      model: 'local-model', providerId: 'local-account' });
+    await expect(harness.runner.validateModelSelection(schedule)).rejects.toThrow('not offered');
+    expect(resolveModelSelection).toHaveBeenLastCalledWith(expect.objectContaining({
+      model: 'local-model', providerId: 'local-account',
+    }), { agentDeviceId: 'other-computer' });
+    expect(harness.createSession).not.toHaveBeenCalled();
+    expect(h.setModel).not.toHaveBeenCalled();
+    expect(h.send).not.toHaveBeenCalled();
+  });
+
+  it('does not require a live catalog for unrelated edits or legacy followed models', async () => {
+    const resolveModelSelection = vi.fn(async () => { throw new Error('offline'); });
+    const harness = createRunnerHarness(createSessionHarness(), null, { resolveModelSelection });
+    const saved = baseSchedule({ targetSessionId: 'bound', modelAgentKind: 'codex', model: 'saved' });
+    await harness.runner.validateModelSelection({ ...saved, name: 'renamed' }, saved);
+    await harness.runner.validateModelSelection({ ...saved, modelAgentKind: undefined });
+    await harness.runner.validateModelSelection({ ...saved, executionMode: 'script' });
+    await harness.runner.validateModelSelection({ ...saved, targetSessionId: undefined });
+    expect(resolveModelSelection).not.toHaveBeenCalled();
+    expect(mocks.getSessionRowSnapshot).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { target: undefined, expected: 'fresh-computer' },
+    { target: { status: 'archived', agentDeviceId: 'old-computer' }, expected: 'fresh-computer' },
+    { target: { status: 'deleted', agentDeviceId: 'old-computer' }, expected: 'fresh-computer' },
+    { target: null, expected: 'fresh-computer' },
+    { target: { status: 'active', agentDeviceId: 'bound-computer' }, expected: 'bound-computer' },
+    { target: { status: 'active', remoteHostId: 'ssh-host' }, expected: null },
+    { target: { status: 'active', agentDeviceId: null }, expected: null },
+  ])('preserves dispatch location semantics during save: %j', async ({ target, expected }) => {
+    mocks.getSessionRowSnapshot.mockResolvedValue(target);
+    const resolveModelSelection = vi.fn(async (choice: Parameters<typeof resolveScheduledModelSelection>[0]) => choice);
+    const harness = createRunnerHarness(createSessionHarness(), null, { resolveModelSelection });
+    const saved = baseSchedule({
+      targetSessionId: target === undefined ? undefined : 'bound', persistentSession: true,
+      agentDeviceId: 'fresh-computer', model: 'saved-model',
+    });
+    await harness.runner.validateModelSelection(saved, { ...saved, model: 'previous' });
+    if (expected) {
+      expect(resolveModelSelection).toHaveBeenCalledWith(
+        expect.objectContaining({ model: 'saved-model' }), { agentDeviceId: expected },
+      );
+    } else {
+      expect(resolveModelSelection).not.toHaveBeenCalled();
+    }
+  });
+
   describe('resolved automation selection survives the full fire', () => {
+    // PR #6832: fire must resolve a replacement at the saved location from the saved
+    // preferences, not the relocated target's clamped copy. Existing archived cases
+    // used identical catalogs. Minimal input: archived persistent target on another
+    // device, with different effort/Fast support. Tier: unit (in-memory host).
+    // Windows standalone: 14.30s (collection 10.08s, 72 tests 3.85s). Reuses the
+    // existing file-level imports/fixture; no module resets or new real I/O.
+    it.each([undefined, 'studio'])('re-resolves an archived relocated target at %s', async (agentDeviceId) => {
+      const h = createSessionHarness();
+      Object.assign(h.session, { agentKind: 'codex', model: 'gpt-5.5' });
+      mocks.getSessionRowSnapshot.mockResolvedValue({ status: 'archived', agentDeviceId: 'relocated' });
+      const resolveModelSelection = vi.fn(async (choice) => ({ ...choice, effort: 'high' as const }));
+      const harness = createRunnerHarness(h, null, {
+        acquirePendingAgentSwitch: async () => ({ release: vi.fn(), selection: {
+          agentKind: 'codex', model: 'gpt-5.5', providerId: 'relocated-provider',
+          effort: 'low', fastMode: false,
+        } }),
+        resolveModelSelection,
+      });
+      harness.runner.attachScheduler({ update: vi.fn(), isRunSilenced: () => false } as unknown as Scheduler);
+      const schedule = baseSchedule({ targetSessionId: h.session.id, persistentSession: true,
+        agentDeviceId, agentKind: 'codex', modelAgentKind: 'codex', model: 'gpt-5.5',
+        providerId: 'saved-provider', effort: 'ultra', fastMode: true });
+      const opts = await fireToCompletion(harness, h, schedule);
+      expect(resolveModelSelection.mock.calls[0]).toEqual([
+        expect.objectContaining({ providerId: 'saved-provider', effort: 'ultra', fastMode: true }),
+        ...(agentDeviceId ? [{ agentDeviceId }] : []),
+      ]);
+      expect(opts).toMatchObject({ providerId: 'saved-provider', effort: 'high' });
+      expect(harness.createSession.mock.calls[0][0].agentDeviceId).toBe(agentDeviceId);
+    });
+
+    // PR #6832: the old rebinding fixture returned a successful catalog snapshot.
+    // Exercise the real selection entry with an unavailable old catalog; fire must
+    // still create at the saved location with its route (unit, in-memory host).
+    it.each([undefined, 'studio'])('rebinds at %s when the archived target catalog is unavailable', async (agentDeviceId) => {
+      const h = createSessionHarness();
+      Object.assign(h.session, { agentKind: 'codex', model: 'gpt-5.5' });
+      mocks.getSessionRowSnapshot.mockResolvedValue({ status: 'archived', agentDeviceId: 'relocated' });
+      const oldCatalog = vi.fn(async () => { throw new Error('old target offline or share revoked'); });
+      const resolveModelSelection = vi.fn(async (choice) => ({ ...choice, effort: 'high' as const }));
+      const harness = createRunnerHarness(h, null, {
+        acquirePendingAgentSwitch: async (_id, _signal, selection) => ({
+          release: vi.fn(),
+          selection: await applyScheduledModelSelection(selection!, {
+            getTarget: async () => ({ agentKind: 'codex', status: 'archived' }),
+            isBusy: () => false,
+            resolveSelection: oldCatalog,
+            switchHarness: async () => ({ engineReady: true }),
+            applyModel: async () => {},
+          }),
+        }),
+        resolveModelSelection,
+      });
+      harness.runner.attachScheduler({ update: vi.fn(), isRunSilenced: () => false } as unknown as Scheduler);
+      const opts = await fireToCompletion(harness, h, baseSchedule({
+        targetSessionId: h.session.id, persistentSession: true, agentDeviceId,
+        agentKind: 'codex', modelAgentKind: 'codex', model: 'gpt-5.5', providerId: 'saved-provider',
+      }));
+      expect(opts).toMatchObject({ providerId: 'saved-provider', effort: 'high' });
+      expect(harness.createSession.mock.calls[0][0].agentDeviceId).toBe(agentDeviceId);
+      expect(oldCatalog).not.toHaveBeenCalled();
+      expect(resolveModelSelection.mock.calls[0]).toEqual([
+        expect.objectContaining({ providerId: 'saved-provider' }),
+        ...(agentDeviceId ? [{ agentDeviceId }] : []),
+      ]);
+    });
+
+    // PR #6832: existing remote coverage only created new tasks. Cold resume and
+    // model-triggered rebuild must dispatch at the bound row's current location,
+    // even when the automation still saves its original location. Tier: unit.
+    it.each(['cold', 'rebuild'] as const)('keeps the bound task location during %s resume', async (mode) => {
+      const h = createSessionHarness();
+      if (mode === 'rebuild') Object.assign(h.session, {
+        agentDeviceId: 'relocated', requiresModelSwitchRebuild: async () => true,
+      });
+      mocks.getSessionRowSnapshot.mockResolvedValue({ status: 'active', agentDeviceId: 'relocated' });
+      const harness = createRunnerHarness(h, { model: h.session.model, workDir: '/work', sdkSessionId: 'native-history' }, {
+        sessionAlive: mode === 'rebuild',
+        resolveModelSelection: async (choice, location) => {
+          expect(location).toEqual({ agentDeviceId: 'relocated' });
+          return choice;
+        },
+      });
+      const opts = await fireToCompletion(harness, h, baseSchedule({
+        targetSessionId: h.session.id, persistentSession: true, agentDeviceId: 'original',
+      }));
+      expect(opts).toMatchObject({ agentDeviceId: 'relocated', resumeSessionId: 'native-history' });
+      expect(harness.closeSession).toHaveBeenCalledTimes(mode === 'rebuild' ? 1 : 0);
+    });
+
     it.each(['active', 'archived', 'missing'] as const)('uses the explicit Pi route for a %s Codex target', async (status) => {
       const h = createSessionHarness();
       Object.assign(h.session, { agentKind: 'pi', model: 'shared-model' });
@@ -391,6 +553,7 @@ describe('MakerScheduleRunner model selection', () => {
       mocks.getSessionRowSnapshot.mockResolvedValue(status === 'missing' ? null : { status });
       const harness = createRunnerHarness(h, { agentKind: 'pi', model: 'shared-model', effort: 'high', fastMode: false, workDir: '/work' }, {
         sessionAlive: status === 'active',
+        resolveModelSelection: async (choice) => resolveScheduledModelSelection(choice, providers),
         // The merged copy deliberately conflicts with the selected provider copy.
         availableModels: [{ id: 'shared-model', efforts: ['low'], defaultEffort: 'low' }],
         acquirePendingAgentSwitch: async (_id, _signal, selection) => ({
@@ -415,6 +578,7 @@ describe('MakerScheduleRunner model selection', () => {
       expect(mocks.setSessionEffort).toHaveBeenLastCalledWith(h.session.id, 'high');
       expect(mocks.backfillSessionMeta).toHaveBeenCalledWith(expect.anything(), h.session.id,
         expect.objectContaining({ effort: 'high', fastMode: false, providerId: 'selected' }), expect.anything());
+      expect(mocks.setSessionProvider).toHaveBeenCalledWith(h.session.id, 'selected');
       expect(h.setEffort.mock.calls.flat()).not.toContain('low');
       expect(schedule).toEqual(saved);
       expect(release).toHaveBeenCalledTimes(1);
@@ -475,6 +639,155 @@ describe('MakerScheduleRunner model selection', () => {
       expect(h.setEffort).not.toHaveBeenCalled();
       expect(mocks.setSessionEffort).toHaveBeenLastCalledWith(h.session.id, null);
       expect(mocks.backfillSessionMeta.mock.calls.at(-1)?.[2].effort).toBeUndefined();
+    });
+
+    // OLUME 保护持久任务的归属，读库失败不能视作会话已删除并在本机重建。
+    it('does not replace a bound session on local storage failure', async () => {
+      const h = createSessionHarness();
+      const harness = createRunnerHarness(h, null, {
+        getSessionRow: async () => { throw new Error('session storage unavailable'); },
+      });
+      const update = vi.fn();
+      harness.runner.attachScheduler({ update, isRunSilenced: () => false } as unknown as Scheduler);
+      await expect(harness.runner.fire(baseSchedule({
+        targetSessionId: h.session.id, persistentSession: true,
+      }), createFireContext())).rejects.toThrow('session storage unavailable');
+      expect(update).not.toHaveBeenCalled();
+      expect(harness.createSession).not.toHaveBeenCalled();
+    });
+
+    it.each(['model', 'resolver', 'bound resolver'] as const)('rejects a missing remote %s before session creation', async (missing) => {
+      const h = createSessionHarness();
+      const resolveDefaultModelRoute = vi.fn(async () => null);
+      mocks.getSessionRowSnapshot.mockResolvedValue({ status: 'active', agentDeviceId: 'studio' });
+      const harness = createRunnerHarness(h, { model: h.session.model, workDir: '/work' }, { resolveDefaultModelRoute });
+      const schedule = baseSchedule({
+        targetSessionId: missing === 'bound resolver' ? h.session.id : undefined,
+        agentDeviceId: 'studio', model: missing === 'model' ? undefined : h.session.model,
+      });
+      await expect(harness.runner.fire(schedule, createFireContext())).rejects.toThrow(
+        missing === 'model' ? 'requires an explicit model' : 'Scheduled model selection is not available',
+      );
+      expect(resolveDefaultModelRoute).not.toHaveBeenCalled();
+      expect(harness.createSession).not.toHaveBeenCalled();
+      expect(h.send).not.toHaveBeenCalled();
+    });
+
+    // v180 直发复核，模拟 Session.send 在接受后、实际发送前执行授权回调。
+    it.each(['accepted', 'intent'])('rejects a remote source suspended during direct dispatch preparation (%s)', async (stage) => {
+      const h = createSessionHarness();
+      Object.assign(h.session, { agentDeviceId: 'studio' });
+      mocks.getSessionProvider.mockReturnValue('remote-sub');
+      const onModelDispatched = vi.fn();
+      let revoked = false;
+      h.send.mockImplementation(async (_message, options) => {
+        await options?.onAccepted?.();
+        await options?.resolveAutoReviewUserIntent?.();
+        options?.onDispatching?.();
+        h.emit({ type: 'done', data: {} });
+        return { accepted: true };
+      });
+      const harness = createRunnerHarness(h, { model: h.session.model, workDir: '/work' }, {
+        sessionAlive: true, onModelDispatched,
+        resolveModelSelection: async (choice, location) => {
+          expect(location).toEqual({ agentDeviceId: 'studio' });
+          if (revoked) throw new Error('share revoked');
+          return choice;
+        },
+        beforeDispatchUserTurn: async () => { if (stage === 'accepted') revoked = true; },
+        readAutoReviewHistory: async () => {
+          if (stage === 'intent') revoked = true;
+          return [];
+        },
+      });
+      mocks.getSessionRowSnapshot.mockResolvedValue({ status: 'active', agentDeviceId: 'studio', providerId: 'remote-sub' });
+      await expect(harness.runner.fire(baseSchedule({ targetSessionId: h.session.id }), createFireContext()))
+        .rejects.toThrow('Session send failed before dispatch');
+      expect(revoked).toBe(true);
+      expect(onModelDispatched).not.toHaveBeenCalled();
+      expect(mocks.rewindPersistedUserMessageAfterClear)
+        .toHaveBeenCalledExactlyOnceWith(h.session.id, mocks.createMessage.mock.calls[0][1].clientId);
+    });
+
+    // 生产由排队桥派发，不能因排队时丢失位置或授权被撤销而把请求交给本机。
+    it.each(['authorized', 'revoked', 'moved'] as const)('rechecks a queued remote route (%s)', async (reason) => {
+      const h = createSessionHarness();
+      let queued = false;
+      mocks.getSessionRowSnapshot.mockResolvedValue({ status: 'active', agentDeviceId: 'studio' });
+      mocks.getSessionProvider.mockReturnValue('remote-sub');
+      const harness = createRunnerHarness(h, null, {
+        resolveModelSelection: async (choice, location) => {
+          expect(location).toEqual({ agentDeviceId: 'studio' });
+          if (queued && reason === 'revoked') throw new Error('share revoked');
+          return choice;
+        },
+        schedulerQueue: {
+          isSessionBusy: () => false, hasQueuedPrompt: () => false,
+          isPromptTracked: () => true, removeQueuedPrompt: vi.fn(),
+          enqueuePrompt: async (request) => {
+            await request.onPreparing?.();
+            queued = true;
+            if (reason === 'moved') Object.assign(h.session, { agentDeviceId: null });
+            await request.onAccepted({ permissionMode: 'ask', planMode: false });
+            h.emit({ type: 'done', data: {}, turnOrigin: request.origin });
+            return { clientId: 'queued' };
+          },
+        },
+      });
+      const result = harness.runner.fire(baseSchedule({
+        agentDeviceId: 'studio', model: h.session.model, providerId: 'remote-sub',
+      }), createFireContext());
+      if (reason === 'authorized') {
+        await expect(result).resolves.toMatchObject({ sessionId: h.session.id });
+        expect(h.session.abort).not.toHaveBeenCalled();
+      } else {
+        await expect(result).rejects.toThrow(reason === 'revoked' ? 'share revoked' : 'location changed');
+        expect(h.session.abort).toHaveBeenCalledOnce();
+      }
+      expect(queued).toBe(true);
+    });
+
+    it('does not dispatch through a local handle returned for a remote device', async () => {
+      const h = createSessionHarness();
+      const harness = createRunnerHarness(h, null, { resolveModelSelection: async (choice) => choice });
+      harness.createSession.mockResolvedValueOnce(h.session);
+      await expect(harness.runner.fire(baseSchedule({
+        agentDeviceId: 'studio', model: h.session.model,
+      }), createFireContext())).rejects.toThrow('location changed');
+      expect(h.send).not.toHaveBeenCalled();
+      expect(mocks.setSessionProvider).not.toHaveBeenCalled();
+    });
+
+    // 自动化选了另一台电脑上的供应商:新建任务必须带上运行位置,并按那台的目录解析;本机停用轴
+    // 与默认路由不参与(修复前本机裁决把那台的来源判成不可用,且任务建在本机)。
+    it.each(['resolved', 'unavailable'] as const)('creates a fresh remote-agent task on its computer (%s)', async (outcome) => {
+      const h = createSessionHarness();
+      const remoteProviders = [{
+        id: 'remote-sub', name: 'Remote', connected: true, agents: ['claude-code'],
+        models: { 'claude-code': [{ id: 'claude-opus-5-5', name: 'Opus', efforts: ['high'], defaultEffort: 'high' }] },
+      }] as unknown as ProviderView[];
+      const resolveModelSelection = vi.fn(async (choice: Parameters<typeof resolveScheduledModelSelection>[0],
+        location?: { agentDeviceId: string }) => {
+        if (outcome === 'unavailable') throw new Error('[REMOTE_AGENT_UNAVAILABLE] Selected remote provider or model is unavailable.');
+        expect(location).toEqual({ agentDeviceId: 'studio' });
+        return resolveScheduledModelSelection(choice, remoteProviders);
+      });
+      const checkModelRoute = vi.fn(async () => ({ kind: 'reject' as const, reason: 'explicit-source-unavailable' as const }));
+      const resolveDefaultModelRoute = vi.fn(async () => null);
+      // 建好的任务行带运行位置,派发前复核按那台电脑处理(生产 isAgentOnOtherDevice 读 sessions 行)。
+      const harness = createRunnerHarness(h, null, { resolveModelSelection, checkModelRoute, resolveDefaultModelRoute,
+        isAgentOnOtherDevice: async () => true });
+      const schedule = baseSchedule({ modelAgentKind: 'claude-code', model: 'claude-opus-5-5',
+        providerId: 'remote-sub', agentDeviceId: 'studio' });
+      if (outcome === 'unavailable') {
+        await expect(harness.runner.fire(schedule, createFireContext())).rejects.toThrow('REMOTE_AGENT_UNAVAILABLE');
+        expect(harness.createSession).not.toHaveBeenCalled();
+      } else {
+        const opts = await fireToCompletion(harness, h, schedule);
+        expect(opts).toMatchObject({ agentDeviceId: 'studio', providerId: 'remote-sub', model: 'claude-opus-5-5', effort: 'high' });
+      }
+      expect(checkModelRoute).not.toHaveBeenCalled();
+      expect(resolveDefaultModelRoute).not.toHaveBeenCalled();
     });
   });
 
