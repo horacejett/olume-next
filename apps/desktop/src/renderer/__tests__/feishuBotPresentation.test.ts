@@ -21,4 +21,14 @@ describe('Feishu bot saved-credential presentation', () => {
   ] as const)('maps %s to an explicit saved-credential explanation', (status, key) => {
     expect(savedCredentialsNoteKey(status)).toBe(key);
   });
+
+  it.each([
+    ['auth_failed', 'credentialsErrorNote'],
+    ['ETIMEDOUT', 'timeoutErrorNote'],
+    ['getaddrinfo ENOTFOUND', 'networkErrorNote'],
+    ['unexpected', 'errorNote'],
+  ] as const)('explains %s only while the connection is in error', (reason, key) => {
+    expect(savedCredentialsNoteKey('error', reason)).toBe(`settings.feishuBot.saved.${key}`);
+    expect(savedCredentialsNoteKey('connected', reason)).toBe('settings.feishuBot.connected.note');
+  });
 });

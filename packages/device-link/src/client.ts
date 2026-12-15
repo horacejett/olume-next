@@ -1717,6 +1717,7 @@ export class DeviceLinkClient {
     return bypassInvokeScheduling(payload) ? send() : this.invokeScheduler.run(
       dst, resolveInvokePriority(payload.channel, options?.background),
       Math.min(timeoutMs ?? this.timing.requestTimeoutMs, 30_000), send,
+      { channel: payload.channel, request: createRequestId(), source: 'client' },
     );
   }
 

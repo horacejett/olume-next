@@ -4002,6 +4002,11 @@
       "toggleAria": "ファイル復元ポイントのモード",
       "saveFailed": "Git セーフティ設定の保存に失敗しました"
     },
+    "imConnection": {
+      "reconnect": "再接続",
+      "savedNote": "連携情報は保存されています。そのまま再接続できます。",
+      "failed": "ボットに接続できませんでした"
+    },
     "feishuBot": {
       "title": "Feishu / Lark ボット",
       "description": "Feishu または Lark ボット経由で {{appName}} に接続し、いつでもどこでも作業できます。",
@@ -4035,7 +4040,12 @@
         "connectingNote": "ボットの認証情報は保存されています。接続しています。",
         "reconnectingNote": "ボットの認証情報は保存されています。接続を復旧しています。",
         "conflictNote": "ボットの認証情報は保存されていますが、この App ID は別のデバイスで使用中です。",
-        "errorNote": "ボットの認証情報は保存されていますが、接続に失敗しました。再接続してもう一度お試しください。",
+        "errorNote": "ボットの連携は保持されていますが、接続できませんでした。",
+        "errorHeading": "{{service}} ボットの接続に失敗しました",
+        "reconnect": "ボットを再接続",
+        "networkErrorNote": "IM サービスにアクセスできません。ネットワーク接続を確認してください。",
+        "timeoutErrorNote": "接続がタイムアウトしました。連携を解除せずに再接続できます。",
+        "credentialsErrorNote": "App ID または App Secret が正しくありません。設定を確認してください。",
         "idleNote": "ボットの認証情報は保存されていますが、現在接続されていません。再接続してください。"
       },
       "appIdLabel": "App ID",

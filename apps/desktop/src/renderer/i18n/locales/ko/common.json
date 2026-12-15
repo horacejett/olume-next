@@ -4002,6 +4002,11 @@
       "toggleAria": "파일 복구 지점 모드",
       "saveFailed": "Git 안전 설정 저장에 실패했습니다"
     },
+    "imConnection": {
+      "reconnect": "다시 연결",
+      "savedNote": "연결 정보가 저장되어 있습니다. 바로 다시 연결할 수 있습니다.",
+      "failed": "봇 연결 실패"
+    },
     "feishuBot": {
       "title": "Feishu / Lark 봇",
       "description": "Feishu 또는 Lark 봇을 통해 언제 어디서나 {{appName}}에 연결하여 작업하세요.",
@@ -4035,7 +4040,12 @@
         "connectingNote": "봇 자격 증명이 저장되어 있습니다. 연결하는 중입니다.",
         "reconnectingNote": "봇 자격 증명이 저장되어 있습니다. 연결을 복구하는 중입니다.",
         "conflictNote": "봇 자격 증명이 저장되어 있지만 이 App ID는 다른 기기에서 사용 중입니다.",
-        "errorNote": "봇 자격 증명이 저장되어 있지만 연결에 실패했습니다. 다시 연결해 보세요.",
+        "errorNote": "봇 연동은 유지되지만 연결하지 못했습니다.",
+        "errorHeading": "{{service}} 봇 연결 실패",
+        "reconnect": "봇 다시 연결",
+        "networkErrorNote": "IM 서비스에 접근할 수 없습니다. 네트워크 연결을 확인하세요.",
+        "timeoutErrorNote": "연결 시간이 초과되었습니다. 봇 연동을 해제하지 않고 다시 연결할 수 있습니다.",
+        "credentialsErrorNote": "App ID 또는 App Secret이 올바르지 않습니다. 설정을 확인하세요.",
         "idleNote": "봇 자격 증명이 저장되어 있지만 현재 연결되지 않았습니다. 다시 연결해 보세요."
       },
       "appIdLabel": "App ID",

@@ -120,7 +120,7 @@ describe('built-in Skills', () => {
     }
   });
 
-  it.skipIf(process.platform === 'win32')('upgrades a committed old-name bundle and retires only managed links', async () => {
+  it('upgrades a committed old-name bundle and retires only managed links', async () => {
     const input = fixture();
     const previous = await prepareAndProjectBuiltInSkills({ ...input, bundleVersion: 17 });
     expect(previous.projectionSafe).toBe(true);
@@ -138,7 +138,7 @@ describe('built-in Skills', () => {
     const currentLink = path.join(privateSkills, currentName);
     const legacyLink = path.join(privateSkills, legacyName);
     fs.unlinkSync(currentLink);
-    fs.symlinkSync(path.join(activeRoot, legacyName), legacyLink, 'dir');
+    fs.symlinkSync(path.join(activeRoot, legacyName), legacyLink, process.platform === 'win32' ? 'junction' : 'dir');
     const userSkill = path.join(input.homeDir, '.agents', 'skills', legacyName);
     fs.mkdirSync(userSkill, { recursive: true });
     expect(builtInSkillDescriptors(input.userDataDir, input.appDataDir).map((entry) => entry.name))

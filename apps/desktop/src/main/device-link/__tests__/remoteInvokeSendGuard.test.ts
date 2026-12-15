@@ -42,6 +42,7 @@ function loadBackgroundInvoke(overrides: Record<string, unknown>) {
   }).outputText;
   const dependencies = {
     resolveRemoteAgentTargetWhenReady: async (id: string) => id,
+    parseProviderSharePeer: () => null,
     client: { isLinkReady: () => true },
     remoteInvoke: loadRemoteInvoke({}),
     openRemoteLink: vi.fn(),

@@ -403,7 +403,7 @@ export async function ensureReady(userId: string): Promise<EnsureReadyResult> {
         message,
       }),
     );
-    closeDb({ preserveSchemaMigrationLease: !readerLeaseAcquiredThisCall });
+    closeDb({ skipOptimize: true, preserveSchemaMigrationLease: !readerLeaseAcquiredThisCall });
     showFatalDialog('本地数据库 schema 迁移失败', message, 'MIGRATE_FAILED');
     return { ready: false, error: { code: 'MIGRATE_FAILED', message } };
   } finally {
@@ -544,6 +544,8 @@ function stopOptimizeSchedule(): void {
 }
 
 export interface CloseDbOptions {
+  /** 迁移失败时直接关闭，避免追加维护写入。 */
+  skipOptimize?: boolean;
   /** worker takeover 只关闭 main 连接；schema reader lease 仍由本 app 生命周期持有。 */
   preserveSchemaMigrationLease?: boolean;
 }
@@ -551,7 +553,7 @@ export interface CloseDbOptions {
 export function closeDb(options: CloseDbOptions = {}): void {
   // 关连接前再跑一次 optimize, 把会话期内积累的统计变化落盘 (官方推荐)
   stopOptimizeSchedule();
-  runOptimize();
+  if (!options.skipOptimize) runOptimize();
   try {
     _db?.close();
   } catch {

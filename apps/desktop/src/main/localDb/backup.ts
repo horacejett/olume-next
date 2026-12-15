@@ -31,6 +31,10 @@ const NUKE_BACKUP_INFIX = '.bak.nuke-';
 
 // ===== .bak.{ISO} 系列（F3 schema migration 备份） =====
 
+export interface BackupDbOptions {
+  onFailure?: (error: unknown) => void;
+}
+
 /**
  * 在 schema migration 前对 db 文件做在线备份快照。
  *
@@ -49,6 +53,7 @@ const NUKE_BACKUP_INFIX = '.bak.nuke-';
 export async function backupDb(
   db: Database.Database,
   dbFilePath: string,
+  options?: BackupDbOptions,
 ): Promise<string | 'NO_DB_TO_BACKUP' | null> {
   if (!fs.existsSync(dbFilePath)) return 'NO_DB_TO_BACKUP';
   const ts = new Date().toISOString().replace(/[:.]/g, '-');
@@ -70,6 +75,7 @@ export async function backupDb(
     log.error('[localDb] backupDb failed', err);
     // 清理可能残留的半写入文件——不要让失败的备份占着配额
     cleanupFailedBackupArtifacts(backupPath);
+    options?.onFailure?.(err);
     return null;
   }
 }

@@ -467,6 +467,25 @@ describe("DingTalkIM", () => {
     }
   });
 
+  it("preserves the Markdown reply after a long whitespace prefix in a continuation", async () => {
+    const { host } = makeHost();
+    const fetcher = outboundImageFetcher();
+    const im = new DingTalkIM(host, { clientFactory: () => new FakeClient(), fetcher });
+    const text = "# " + "x".repeat(3498) + " ".repeat(2100) + "尾".repeat(2000);
+    try {
+      await im.init();
+      await im.commitFinal({ userId: "owner-1", text, terminal: "done" });
+      const chunks = fetcher.mock.calls.filter(([url]) => String(url).endsWith("/oToMessages/batchSend"))
+        .map(([, init]) => {
+          const body = JSON.parse(String(init?.body));
+          expect(body.msgKey).toBe("sampleMarkdown");
+          return JSON.parse(body.msgParam).text as string;
+        });
+      expect(chunks.every((chunk) => chunk.length <= 3500)).toBe(true);
+      expect(chunks.join("")).toBe(text);
+    } finally { await im.dispose(); }
+  });
+
   it.each(["prose", "inline", "fence"])("uses existing Feishu splitting for %s", async (kind) => {
     const { host } = makeHost();
     const fetcher = outboundImageFetcher();

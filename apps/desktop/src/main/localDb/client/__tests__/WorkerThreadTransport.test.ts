@@ -217,6 +217,7 @@ describe('WorkerThreadTransport', () => {
           codex_history_has_product_prompt INTEGER,
           parent_session_id TEXT,
           forked_at_message_id TEXT,
+          agent_device_id TEXT,
           created_at INTEGER NOT NULL,
           updated_at INTEGER NOT NULL
         )`,
@@ -300,6 +301,7 @@ describe('WorkerThreadTransport', () => {
             codexHistoryHasProductPrompt: null,
             parentSessionId: 'src',
             forkedAtMessageId: 'm1',
+            agentDeviceId: 'fixture-device',
             createdAt: 1,
             updatedAt: 1,
           },
@@ -315,10 +317,10 @@ describe('WorkerThreadTransport', () => {
 
       await expect(
         transport.send('queryOne', {
-          sql: 'SELECT working_dir FROM sessions WHERE id = ?',
+          sql: 'SELECT working_dir, agent_device_id FROM sessions WHERE id = ?',
           params: ['forked'],
         }),
-      ).resolves.toEqual({ working_dir: 'D:/repo/project' });
+      ).resolves.toEqual({ working_dir: 'D:/repo/project', agent_device_id: 'fixture-device' });
       const copiedSwitch = await transport.send<{ content: string }>('queryOne', {
         sql: 'SELECT content FROM messages WHERE id = ?',
         params: ['forked-switch'],

@@ -147,6 +147,32 @@ function makeHarness(opts?: {
 const tick = (ms = 0): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('outbound invoke admission', () => {
+  it('keeps task reads available under file pressure through DeviceLinkClient.invoke', async () => {
+    vi.useFakeTimers();
+    const h = makeHarness({ timing: { pingIntervalMs: 60_000, requestTimeoutMs: 30_000 } });
+    const calls: Promise<unknown>[] = [];
+    try {
+      h.client.start();
+      await vi.advanceTimersByTimeAsync(0);
+      const ws = h.current();
+      ws.ack();
+      const enqueue = (channel: string, background = false) =>
+        calls.push(h.client.invoke('host', { channel, args: [] }, 30_000, { background }).catch(e => e));
+      for (let i = 0; i < 4; i++) enqueue('git-context:pr-status', true);
+      for (let i = 0; i < 12; i++) enqueue(i % 2 ? 'file-browser:remote-op' : 'device-link:file-peer');
+      enqueue('local-db:messages:view');
+      enqueue('local-db:sessions:list');
+      enqueue('maker:send');
+      const sent = ws.sent.filter(e => e.kind === 'invoke').map(e => (e.payload as { channel: string }).channel);
+      expect(sent.slice(-3)).toEqual(['local-db:messages:view', 'local-db:sessions:list', 'maker:send']);
+      expect(sent.filter(key => key.includes('file'))).toHaveLength(6);
+    } finally {
+      h.client.stop();
+      await Promise.all(calls);
+      vi.useRealTimers();
+    }
+  });
+
   it('distinguishes a suspended reliable peer from legacy reads and another healthy controller', async () => {
     const h = makeHarness({ timing: { pingIntervalMs: 60_000 } });
     try {

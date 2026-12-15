@@ -4002,6 +4002,11 @@
       "toggleAria": "檔案恢復點模式",
       "saveFailed": "儲存 Git 安全設定失敗"
     },
+    "imConnection": {
+      "reconnect": "重新連線",
+      "savedNote": "繫結資訊已保留，可直接重試連線。",
+      "failed": "機器人連線失敗"
+    },
     "feishuBot": {
       "title": "飛書 / Lark 機器人",
       "description": "透過飛書或 Lark 機器人隨時隨地連線 {{appName}} 進行工作。",
@@ -4035,7 +4040,12 @@
         "connectingNote": "已儲存機器人憑證，正在建立連線。",
         "reconnectingNote": "已儲存機器人憑證，正在恢復連線。",
         "conflictNote": "已儲存機器人憑證，但該 App ID 當前被其他裝置佔用。",
-        "errorNote": "已儲存機器人憑證，但當前連線失敗。請點選重新連線重試。",
+        "errorNote": "已保留機器人繫結，目前無法連線。",
+        "errorHeading": "{{service}} 機器人連線失敗",
+        "reconnect": "重新連線",
+        "networkErrorNote": "暫時無法存取 IM 服務，請檢查網路連線。",
+        "timeoutErrorNote": "連線逾時，可重新連線。無須解綁機器人。",
+        "credentialsErrorNote": "App ID 或 App Secret 不正確，請核對設定。",
         "idleNote": "已儲存機器人憑證，當前尚未連線。請點選重新連線。"
       },
       "appIdLabel": "App ID",

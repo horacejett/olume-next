@@ -213,7 +213,11 @@ function largestFitting(
   while (low <= high) {
     const middle = (low + high) >> 1;
     const cut = cutOf(middle);
-    if (cut.chunk.trim() !== '' && fits(cut.chunk)) {
+    if (cut.chunk.trim() === '') {
+      low = middle + 1;
+      continue;
+    }
+    if (fits(cut.chunk)) {
       // 续段要重开围栏 / 补表头, 可能和原文一样长: 那一刀没有进展, 不算数。
       if (cut.rest.length < text.length) best = cut;
       low = middle + 1;

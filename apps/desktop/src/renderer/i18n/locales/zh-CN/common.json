@@ -4002,6 +4002,11 @@
       "toggleAria": "文件恢复点模式",
       "saveFailed": "保存 Git 安全设置失败"
     },
+    "imConnection": {
+      "reconnect": "重新连接",
+      "savedNote": "绑定信息已保留，可直接重试连接。",
+      "failed": "机器人连接失败"
+    },
     "feishuBot": {
       "title": "飞书 / Lark 机器人",
       "description": "通过飞书或 Lark 机器人随时随地连接 {{appName}} 进行工作。",
@@ -4035,7 +4040,12 @@
         "connectingNote": "已保存机器人凭证，正在建立连接。",
         "reconnectingNote": "已保存机器人凭证，正在恢复连接。",
         "conflictNote": "已保存机器人凭证，但该 App ID 当前被其他设备占用。",
-        "errorNote": "已保存机器人凭证，但当前连接失败。请点击重新连接重试。",
+        "errorNote": "机器人绑定已保留，当前未能连接。",
+        "errorHeading": "{{service}} 机器人连接失败",
+        "reconnect": "重新连接",
+        "networkErrorNote": "暂时无法访问 IM 服务，请检查网络连接。",
+        "timeoutErrorNote": "连接超时，可重新连接。无需解绑机器人。",
+        "credentialsErrorNote": "App ID 或 App Secret 不正确，请核对配置。",
         "idleNote": "已保存机器人凭证，当前尚未连接。请点击重新连接。"
       },
       "appIdLabel": "App ID",

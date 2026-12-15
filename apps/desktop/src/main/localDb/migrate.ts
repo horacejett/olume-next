@@ -6,10 +6,8 @@
  *   2. 扫描 drizzle 目录中的 `NNNN_xxx.sql`，过滤出待 apply 的（seq > current）
  *   3. apply 前先做磁盘准备（腾旧备份预算 + 剩余空间预检，见 `prepareBackupDiskSpace`），
  *      再用 `backupDb` 在线备份 → `.bak.{ISO}`（失败 throw 阻断，报错带磁盘状况）
- *   4. 单事务内：执行 SQL → 可选执行同名 TS 脚本（必须导出 `run(db)` 且幂等）→ 写新 `schema_version`
- *   5. 任一 migration apply 失败 → 关闭当前 db 连接 + 用本次 apply 前的 `.bak.{ISO}`
- *      覆盖回主 db 文件，再 throw（让上层 `ensureReady` 弹对话框）—— 对多条 migration
- *      扩展后的中间版本状态同样生效
+ *   4. 备份后用 BEGIN IMMEDIATE 取得写锁，复核版本与迁移清单。
+ *   5. 待执行步骤、历史与初始标签在同一事务提交。失败保留快照，不覆盖备份后提交的消息。
  *   6. 全部 apply 完后调用 `pruneIsoBackupsToBudget` 清理 `.bak.{ISO}`——"份数 +
  *      总体积"双上限，大库自动少留份数（不触碰 `.bak.clean`，ADR-FE9）
  */
@@ -30,7 +28,7 @@ import {
 import {
   hashMigrationFile,
   listPendingMigrations,
-  readSchemaVersion,
+  readMigrationStartVersion,
   runMigrationReplay,
 } from './migrationRunner';
 import {
@@ -64,7 +62,11 @@ function resolveDrizzleDir(): string {
   return path.resolve(__dirname, '../../drizzle');
 }
 
-export async function runMigrations(db: Database.Database, dbFilePath: string): Promise<void> {
+export async function runMigrations(
+  db: Database.Database,
+  dbFilePath: string,
+  assertConnectionAvailable?: () => void,
+): Promise<void> {
   const drizzleDir = resolveDrizzleDir();
   log.info(
     JSON.stringify({
@@ -78,7 +80,7 @@ export async function runMigrations(db: Database.Database, dbFilePath: string): 
     throw new Error(`drizzle 目录不存在：${drizzleDir}`);
   }
 
-  const currentVersion = readSchemaVersion(db);
+  const currentVersion = readMigrationStartVersion(db);
   const pending = listPendingMigrations(drizzleDir, currentVersion);
   log.info(
     JSON.stringify({
@@ -115,12 +117,18 @@ export async function runMigrations(db: Database.Database, dbFilePath: string): 
   const diskHint = prepareBackupDiskSpace(dbFilePath);
 
   // 备份失败 → throw 阻断启动（开战前的备份步骤失败，不进入后续任何 apply）
-  const backupResult = await backupDb(db, dbFilePath);
+  let backupError: unknown;
+  const backupResult = await backupDb(db, dbFilePath, {
+    onFailure: error => { backupError = error; },
+  });
+  assertConnectionAvailable?.();
   if (backupResult === null) {
-    throw new Error(`schema migration 前的备份失败，阻断启动${diskHint}`);
+    const failure = new Error(`schema migration 前的备份失败，阻断启动${diskHint}`, { cause: backupError });
+    if (backupError instanceof Error && 'code' in backupError) {
+      Object.assign(failure, { code: backupError.code });
+    }
+    throw failure;
   }
-  // 'NO_DB_TO_BACKUP' 表示首次启动 db 文件不存在 —— 没有数据可丢，继续。
-  // 此时 backupResult 不是 string，无法回滚——但也无需回滚，因为没有旧数据。
   const backupPath = typeof backupResult === 'string' ? backupResult : null;
   log.info(
     JSON.stringify({
@@ -130,10 +138,20 @@ export async function runMigrations(db: Database.Database, dbFilePath: string): 
   );
 
   try {
-    const apply = () =>
+    db.transaction(() => {
+      const lockedVersion = readMigrationStartVersion(db);
+      if (lockedVersion !== currentVersion) {
+        throw new Error(`schema version changed before migration (${currentVersion} → ${lockedVersion}); restart to replan`);
+      }
+      const lockedPending = listPendingMigrations(drizzleDir, lockedVersion);
+      if (lockedPending.length !== pending.length || lockedPending.some((m, i) =>
+        m.fileName !== pending[i].fileName || m.tsScriptPath !== pending[i].tsScriptPath)) {
+        throw new Error('pending migrations changed before migration; restart to replan');
+      }
       runMigrationReplay(db, {
         drizzleDir,
-        currentVersion,
+        currentVersion: lockedVersion,
+        pending: lockedPending,
         onMigrationStart: (m) => {
           log.info(
             JSON.stringify({
@@ -163,32 +181,20 @@ export async function runMigrations(db: Database.Database, dbFilePath: string): 
               error: failure.error instanceof Error ? failure.error.message : String(failure.error),
             }),
           );
+          throw failure.error;
         },
       });
-    if (currentVersion < 110) {
-      // Commit the first tag catalog together with its schema version. A crash
-      // must not leave the temporary color seeds marked as fully initialized.
-      db.transaction(() => {
-        apply();
-        initializeTaskTagPresets(db);
-      })();
-    } else {
-      apply();
-    }
+      if (currentVersion < 110) initializeTaskTagPresets(db);
+    }).immediate();
   } catch (err) {
     log.error(
       JSON.stringify({
         event: 'localDb.migrate.apply.failed',
+        code: err instanceof Error && 'code' in err ? err.code : undefined,
         message: err instanceof Error ? err.message : String(err),
         backupPath,
       }),
     );
-    // F3 验收条件：apply 失败 → 自动用本次 apply 前的备份回滚 db 文件。
-    // 事务 DDL rollback 只保证单次 SQL 级别；物理 db 文件若中途被破坏
-    // （以及多条 migration 扩展后的中间版本状态）仍需 fallback 到备份文件。
-    if (backupPath) {
-      restoreDbFromBackup(db, dbFilePath, backupPath, err);
-    }
     throw err;
   }
 
@@ -264,55 +270,4 @@ export function pruneMigrationBackupsToBudget(dbFilePath: string): string[] {
     maxCount: MAX_ISO_BACKUPS,
     maxTotalBytes: isoBackupTotalBudgetBytes(estimateDbSizeBytes(dbFilePath)),
   });
-}
-
-/**
- * migration apply 失败后的 db 文件回滚：
- *   1. 关闭当前已半迁移/损坏的 db 连接（避免持锁阻止 copy）
- *   2. 用 apply 前的备份覆盖回主 db 文件
- *   3. 若 copy back 再次失败，也 throw——不要静默吞错
- *
- * 注意：调用方（`runMigrations` catch 分支）会在本函数返回后重新 throw 原始
- * migration 错误，由上层 `ensureReady` catch 弹对话框；即便本函数抛出新的
- * restore 错误，也会取代原错误冒泡到 `ensureReady`——都会走到 MIGRATE_FAILED
- * 对话框路径。
- */
-function restoreDbFromBackup(
-  db: Database.Database,
-  dbFilePath: string,
-  backupPath: string,
-  originalErr: unknown,
-): void {
-  try {
-    db.close();
-  } catch (closeErr) {
-    // close 失败不影响后续 copy——better-sqlite3 close 幂等，记录即可
-    log.warn('[localDb] migrate rollback: db.close() failed', closeErr);
-  }
-  try {
-    fs.copyFileSync(backupPath, dbFilePath);
-    log.warn(
-      JSON.stringify({
-        event: 'migrate_rollback.ok',
-        backupPath,
-        dbFilePath,
-        originalErr: String(originalErr),
-      }),
-    );
-  } catch (copyErr) {
-    // 备份覆盖回主文件失败——此时 db 文件可能处于半迁移损坏状态、
-    // 但备份文件本身仍在磁盘上，SQLITE_CORRUPT 回落路径下次启动时还能兜住。
-    log.error(
-      JSON.stringify({
-        event: 'error.migrate_rollback_copy_failed',
-        backupPath,
-        dbFilePath,
-        originalErr: String(originalErr),
-        copyErr: String(copyErr),
-      }),
-    );
-    throw new Error(
-      `schema migration 失败后的备份回滚也失败：${String(copyErr)}（原始错误：${String(originalErr)}）`,
-    );
-  }
 }

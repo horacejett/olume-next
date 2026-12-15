@@ -67,7 +67,7 @@ interface Message {
   mentions?: string[];
 }
 interface Room {
-  id: string; name: string; topic: string; description: string; response_mode: 'all' | 'mentioned'; speaking_mode: 'auto' | 'sequential';
+  id: string; name: string; topic: string; description: string; response_mode: 'all' | 'mentioned'; speaking_mode: 'auto' | 'sequential'; chat_mode?: 'standard' | 'topic';
   created_at: string; updated_at: string; revision: number; archived: boolean; dissolved_at?: string | null; organizer_id?: string | null; kind?: string;
 }
 /** `reads`: this reader's read position per Thread (`thread_key` = root ID, `main` for the main timeline); older servers omit it. */
@@ -2251,9 +2251,11 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   });
   /** A message that names nobody needs no member read: its mention list is empty either way. */
   const namesNobody = (mentions: { all: boolean; botIds: string[] }) => !mentions.all && !mentions.botIds.length;
-  async function mentionIds(roomId: string, mentions: { all: boolean; botIds: string[] }, rootId: string) {
+  async function mentionIds(roomId: string, mentions: { all: boolean; botIds: string[] }, rootId: string, room: Room) {
+    const inferRootAuthor = namesNobody(mentions);
+    if (inferRootAuthor && room.chat_mode === 'topic') return [];
     const [members, root] = await Promise.all([
-      api<Member[]>(`/conversations/${roomId}/members`), readMessage(roomId, rootId),
+      api<Member[]>(`/conversations/${roomId}/members`), inferRootAuthor ? readMessage(roomId, rootId) : undefined,
     ]);
     const target = root && !root.deleted && root.threadRootId === null && root.origin !== 'system'
       && root.author.kind === 'bot' ? root.authorId : undefined;
@@ -2261,8 +2263,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   }
   /** Only the server-read author can become an implicit recipient, never names in quoted text. */
   function withReplyRecipient(members: Member[], mentions: { all: boolean; botIds: string[] }, target?: string) {
-    return target && members.some(member => member.id === target && member.state === 'joined')
-      ? { ...mentions, botIds: [...new Set([...mentions.botIds, target])] } : mentions;
+    return namesNobody(mentions) && target && members.some(member => member.id === target && member.state === 'joined')
+      ? { ...mentions, botIds: [target] } : mentions;
   }
   function resolveMentions(members: Member[], mentions: { all: boolean; botIds: string[] }) {
     const joined = members.filter(m => m.state === 'joined');
@@ -2509,10 +2511,11 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     reply: input => result(async () => {
       const i = z.object({ groupId: id, rootId: id, text: z.string().trim().min(1).max(8000), clientId: operationId,
         mentions: z.object({ all: z.boolean(), botIds: z.array(z.string()).max(100) }) }).parse(input);
-      i.groupId = await groupRoom(i.groupId);
+      i.groupId = await resolveGroup(i.groupId);
+      const { room } = await groupSnapshot(i.groupId);
       // Include the caller's intent: editing a failed send must not reuse old recipients.
       const key = JSON.stringify(i);
-      const recipients = postedThreadRecipients.get(key) ?? await mentionIds(i.groupId, i.mentions, i.rootId);
+      const recipients = postedThreadRecipients.get(key) ?? await mentionIds(i.groupId, i.mentions, i.rootId, room);
       postedThreadRecipients.set(key, recipients);
       if (postedThreadRecipients.size > 128) postedThreadRecipients.delete(postedThreadRecipients.keys().next().value!);
       let posted: { id: string };
