@@ -1,7 +1,7 @@
 import { lstatSync } from "node:fs";
 import path from "node:path";
 import { openCompanionSqliteStore } from "./sqlite-store.ts";
-import type { Execution, GroupRoom, Owner, Room, State } from "./state.ts";
+import type { Actor, Execution, GroupRoom, Owner, Room, State } from "./state.ts";
 import { validateState } from "./state.ts";
 import { acquireStateWriter, openStore, requireValue } from "./store.ts";
 import { historicalRoomActorIds } from "./profileProjection.ts";
@@ -28,6 +28,11 @@ export interface ModelStorage {
   ownerOrder(ownerKey: string): number;
   actorRoomRefs(actorId: string): readonly ModelRoomRef[];
   roomOwnerKeys(roomId: string): readonly string[];
+  /** SQLite 在通知初筛时跳过消息、附件和已完成的任务。 */
+  workIndex?: {
+    actors(ownerKey: string): Actor[];
+    room(ownerKey: string, roomId: string): Room | undefined;
+  };
   authorizationGroup(ownerKey: string, roomId: string): AuthorizationGroup | undefined;
   invitationRoomRefs(tokenHash: string): readonly ModelRoomRef[];
   threadIndex?: {
@@ -189,6 +194,7 @@ export function openSqliteModelStorage(dataDir: string): ModelStorage {
     ownerOrder: key => storage.ownerOrder(key) ?? Number.MAX_SAFE_INTEGER,
     actorRoomRefs: storage.roomRefsForActor,
     roomOwnerKeys: storage.roomOwnerKeys,
+    workIndex: { actors: storage.workActors, room: storage.workRoom },
     authorizationGroup: storage.authorizationGroup,
     invitationRoomRefs: storage.invitationRoomRefs,
     threadIndex: {

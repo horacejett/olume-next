@@ -14,6 +14,10 @@ import { groupMember } from "./groups.ts";
 import { requireValue } from "./store.ts";
 import { executionStatus, requestExecutionStop } from "./executionState.ts";
 
+export function deferredWorkId(round: GroupRound, botId: string) {
+  return `deferred:${round.id}:${botId}`;
+}
+
 interface RoundDependencies {
   bot(o: Owner, r: GroupRoom, id: string): Actor;
   mode(
@@ -125,7 +129,10 @@ export function createGroupRounds({
   }
   // 旧版即时轮次只在执行上保存主人证明。没有原证明时不能用当前权限补签。
   function ownerProof(r: GroupRoom, round: GroupRound, botId: string) {
-    return round.botOwnerAuthorizations?.[botId] ??
+    const proof = groupMember(r, botId).foreignOwner
+      ? round.botOwnerAuthorizations?.[botId]
+      : round.hostBotOwnerAuthorization;
+    return proof ??
       r.executions.find(e => e.roundId === round.id && e.bot_id === botId)?.botOwnerAuthorization;
   }
   function eligibleBots(o: Owner, r: GroupRoom, round: GroupRound) {
@@ -141,7 +148,7 @@ export function createGroupRounds({
       // 延期结束时未获准进入首轮的伙伴，后续自动续轮也不能重新加入。
       if (round.cycle > 1 && !r.executions.some(e => e.roundId === round.id && e.bot_id === id))
         return false;
-      if (member.foreignOwner) {
+      if (member.foreignOwner || source.authorId !== o.human.id) {
         const proof = ownerProof(r, round, id);
         if (!round.requesterAuthorization || !proof || !botAuthorizationCurrent(o, r, id, proof))
           return false;
@@ -165,13 +172,14 @@ export function createGroupRounds({
       );
     });
   }
-  function hasDeferredWork(o: Owner, r: GroupRoom, botId: string) {
-    return r.rounds.some(
+  function deferredWork(o: Owner, r: GroupRoom, botId: string, pendingIds?: ReadonlySet<string>) {
+    return r.rounds.find(
       (round) =>
         !round.cancelled &&
         round.deferredUntil !== undefined &&
         round.deferredUntil <= now() &&
         round.botIds.includes(botId) &&
+        (!pendingIds || pendingIds.has(deferredWorkId(round, botId))) &&
         eligibleBots(o, r, round)?.includes(botId),
     );
   }
@@ -205,7 +213,7 @@ export function createGroupRounds({
         status: "queued",
         access_mode: mode(o, r, source.authorId, botId)!,
         access_revision: groupMember(r, botId).accessRevision,
-        ...(groupMember(r, botId).foreignOwner
+        ...(groupMember(r, botId).foreignOwner || source.authorId !== o.human.id
           ? { botOwnerAuthorization: ownerProof(r, round, botId) }
           : {}),
         ...(source.origin === "system"
@@ -275,6 +283,9 @@ export function createGroupRounds({
       id: randomUUID(),
       sourceId: source.id,
       botIds,
+      ...(source.authorId !== o.human.id && botIds.length > external.length
+        ? { hostBotOwnerAuthorization: ownerAuthorization(o, r, o.human.id) }
+        : {}),
       ...(external.length
         ? {
             botOwnerAuthorizations: Object.fromEntries(
@@ -444,7 +455,7 @@ export function createGroupRounds({
     start,
     cancel,
     stopBot,
-    hasDeferredWork,
+    deferredWork,
     needsMaintenance,
     maintain,
     canClaim,

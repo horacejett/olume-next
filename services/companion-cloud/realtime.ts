@@ -7,7 +7,7 @@ import type { CompanionCloudOptions } from "./index.ts";
 import type { ReadAccountAuthorization } from "./invitationAccount.ts";
 import type { Change } from "./state.ts";
 import type { createModel } from "./model.ts";
-import { createWorkReadBudget } from "./workNotifications.ts";
+import { createWorkReadBudget, type WorkSubscription } from "./workNotifications.ts";
 import { CloudError, object, requireValue, text } from "./store.ts";
 
 const RESTART_CLOSE_TIMEOUT_MS = 250;
@@ -107,21 +107,22 @@ export function createRealtime(options: {
     let flushScheduled = false;
     let workChanged = false;
     let subscribing: string | undefined;
-    const notified = new Map<string, string>();
+    const subscription: WorkSubscription = {
+      deadlines: new Map(),
+      notified: new Map(),
+    };
     const scopes = new Map<string, string>();
     const isOpen = () => active && !closed && ws.readyState === WebSocket.OPEN;
 
-    function send(value: unknown, fallback?: unknown) {
-      if (!isOpen()) return;
-      const available = 1024 * 1024 - ws.bufferedAmount;
-      let payload = JSON.stringify(value);
-      // 附加提示不能挤掉原本可投递的普通事件。
-      if (fallback && Buffer.byteLength(payload) > available) payload = JSON.stringify(fallback);
-      if (Buffer.byteLength(payload) > available) {
-        ws.terminate();
-        return;
+    function send(value: unknown, optional = false) {
+      if (!isOpen()) return false;
+      const payload = JSON.stringify(value);
+      if (Buffer.byteLength(payload) + ws.bufferedAmount > 1024 * 1024) {
+        if (!optional) ws.terminate();
+        return false;
       }
       ws.send(payload);
+      return true;
     }
     async function check() {
       requireValue(isOpen() && token && principal, 401, "UNAUTHENTICATED");
@@ -137,12 +138,12 @@ export function createRealtime(options: {
     async function sendWork(
       identity: CloudPrincipal,
       changes: Change[],
-      deliver: (hints?: WorkHint[]) => void,
+      deliver: (hints?: WorkHint[]) => boolean,
     ) {
       const { work } = options;
       const credential = token;
-      if (!work || !ownerKey || !credential || !changes.length) return deliver();
-      const targets = options.model.notificationTargets(identity, changes, notified);
+      if (!work || !ownerKey || !credential) return deliver();
+      const targets = options.model.notificationTargets(identity, changes, subscription);
       if (!targets) return deliver();
       const release = acquireWorkRead(ownerKey);
       if (!release) return deliver();
@@ -153,12 +154,13 @@ export function createRealtime(options: {
         if (!waiting || !isOpen()) return;
         requireValue(work.read(identity)?.active === true, 401, "UNAUTHENTICATED");
         const current = options.model.currentWork(identity, targets);
+        waiting = false;
+        if (!deliver(current.map(({ botId, conversationId }) => ({ botId, conversationId })))) return;
+        const { notified } = subscription;
         for (const { id, botId } of current) {
           notified.set(id, botId);
           if (notified.size > MAX_NOTIFIED_EXECUTIONS) notified.delete(notified.keys().next().value!);
         }
-        waiting = false;
-        deliver(current.map(({ botId, conversationId }) => ({ botId, conversationId })));
       };
       const request = Promise.resolve()
         .then(() => work.authorize
@@ -179,21 +181,26 @@ export function createRealtime(options: {
       try {
         const actorScope = Boolean(options.work && scope.startsWith("actor:"));
         const batch = options.model.changes({ principal: identity }, scope, after, actorScope);
-        if (!initial && !batch.changes.length) return;
+        const ordinary = initial || batch.changes.length > 0;
+        if (!ordinary && !actorScope) return;
         const deliver = (hints?: WorkHint[]) => {
-          if (!isOpen()) return;
-          const frame = { type: "changes", scope, ...batch };
+          // 纯提示沿用这条连接已投递的游标。缓冲不足时省略提示，保留普通事件。
+          const cursor = ordinary ? batch.cursor : after;
+          const frame = { type: "changes", scope, cursor, changes: batch.changes };
+          let hinted = false;
           if (hints?.length) {
             const hint = { type: "work.available", entityId: scope.slice(6), data: { work: hints } };
-            send({ ...frame, changes: [...batch.changes, hint] }, frame);
-          } else send(frame);
-          scopes.set(scope, batch.cursor);
+            hinted = send({ ...frame, changes: [...batch.changes, hint] }, true);
+          }
+          if (ordinary && (hinted || send(frame))) scopes.set(scope, cursor);
+          return hinted;
         };
-        if (!actorScope || (!initial && !workChanged)) return deliver();
+        if (!actorScope) return deliver();
+        const changes = initial || workChanged ? batch.changes : [];
         workChanged = false;
         // 历史事件按请求重放，已发送过的增量不再触发工作查询。
         const last = scopes.get(scope);
-        const unseen = last ? batch.changes.filter(c => Number(c.seq) > Number(last)) : batch.changes;
+        const unseen = last ? changes.filter(c => Number(c.seq) > Number(last)) : changes;
         await sendWork(identity, unseen, deliver);
       } catch (error) {
         if (error instanceof CloudError && error.status === 401) throw error;
@@ -203,7 +210,10 @@ export function createRealtime(options: {
           scope,
           ...object(options.errorBody(error)),
         });
-        scopes.delete(scope);
+        if (scopes.delete(scope) && scope.startsWith("actor:")) {
+          subscription.recovery = undefined;
+          subscription.deadlines.clear();
+        }
       }
     }
     async function flush() {

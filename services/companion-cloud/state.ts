@@ -134,6 +134,8 @@ export interface GroupMember {
 export interface GroupRound {
   /** 延期期间尚无执行可核对 access_revision，单独保留发起时的伙伴权限版本。 */
   deferredAccessRevisions?: Record<string, number>;
+  /** 访客请求宿主的伙伴时，同一轮的本地伙伴共用宿主原始证明。 */
+  hostBotOwnerAuthorization?: RequesterAuthorization;
   botOwnerAuthorizations?: Record<string, RequesterAuthorization>;
   stoppedBotIds?: string[];
   requesterAuthorization?: RequesterAuthorization;
@@ -843,6 +845,7 @@ export function validateState(value: unknown): void {
                 requireValue(revision <= Number(member.accessRevision));
               }
             }
+            validateRequesterAuthorization(human.id, round.hostBotOwnerAuthorization);
             if (round.botOwnerAuthorizations !== undefined)
               for (const [id, proof] of Object.entries(
                 record(round.botOwnerAuthorizations),

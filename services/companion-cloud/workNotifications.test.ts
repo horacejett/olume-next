@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
 import path from "node:path";
 import { realpath, writeFile } from "node:fs/promises";
 import { expect, test } from "vitest";
@@ -13,43 +12,14 @@ import { guestClaim, guestFinish, guestFixture, guestPost } from "./guestTestHar
 import { openSqliteModelStorage } from "./modelStorage.ts";
 import { migrateBotStorage } from "./storage-migration.ts";
 import type { Execution } from "./state.ts";
-import { cleanups, harness, setup } from "./testHarness.ts";
+import { harness, setup } from "./testHarness.ts";
+import { connect, observe } from "./workNotificationTestHarness.ts";
 
-interface Frame {
-  type: string;
-  cursor: string;
-  scope: string;
-  changes?: Array<{
-    type: string;
-    entityId: string;
-    data: { work?: { botId: string; conversationId: string }[] };
-  }>;
-  error?: { code: string };
-}
-
+// integration，真实 WS 认证、增量、重放与并发领取。0.1.51 的最小复现和实测耗时见专项报告。
 const options = { workNotifications: true };
 const text = (text: string) => [{ type: "text", text }];
 const post = (h: Awaited<ReturnType<typeof harness>>, room: string, operationId = randomUUID()) =>
   h.call(`/conversations/${room}/messages`, "POST", { operationId, content: text("合成消息") });
-
-async function connect(url: string, human: string, token = "one:a", after = "0") {
-  const ws = new WebSocket(url.replace("http:", "ws:") + "/v1/ws");
-  cleanups.push(async () => ws.terminate());
-  const scope = "actor:" + human;
-  const frames: Frame[] = [];
-  const send = (body: object) => ws.send(JSON.stringify(body));
-  const prompts = () => frames.flatMap((f) => f.changes ?? []).filter((c) => c.type === "work.available");
-  const hints = () => prompts().flatMap((change) => change.data.work ?? []);
-  const cursor = () => frames.at(-1)!.cursor;
-  const subscribe = (after: string) => send({ type: "subscribe", scope, after });
-  ws.on("message", (raw) => frames.push(JSON.parse(raw.toString())));
-  await once(ws, "open");
-  send({ type: "auth", token });
-  await expect.poll(() => frames[0]?.type).toBe("ready");
-  subscribe(after);
-  await expect.poll(() => frames.length).toBeGreaterThan(1);
-  return { ws, frames, hints, prompts, scope, cursor, send, subscribe };
-}
 
 test.each(["JSON", "SQLite"])(
   "%s 主力未订阅房间也可获提示，重复请求、过期 ACK 和两执行端争领不会重复派发",
@@ -64,7 +34,7 @@ test.each(["JSON", "SQLite"])(
     const previous = primary.cursor();
     const id = randomUUID();
     expect((await post(initial, room, id)).status).toBe(200);
-    await expect.poll(primary.hints).toEqual([{ botId: bot, conversationId: room }]);
+    await observe(primary.hints).toEqual([{ botId: bot, conversationId: room }]);
     expect(primary.prompts()[0]).toEqual({
       type: "work.available",
       entityId: human,
@@ -72,13 +42,13 @@ test.each(["JSON", "SQLite"])(
     });
     const cursor = primary.cursor();
     expect(BigInt(cursor)).toBeGreaterThan(BigInt(previous));
-    await expect.poll(other.cursor).toBe(cursor);
+    await observe(other.cursor).toBe(cursor);
     expect(other.hints()).toEqual([]);
     for (const ack of [cursor, previous, cursor])
       primary.send({ type: "ack", scope: primary.scope, cursor: ack });
     expect((await post(initial, room, id)).status).toBe(200);
     primary.subscribe("0");
-    await expect.poll(() => primary.frames.length).toBeGreaterThan(3);
+    await observe(() => primary.frames.length).toBeGreaterThan(3);
     expect(primary.hints()).toHaveLength(1);
     expect(primary.frames.at(-1)?.changes?.some((c) => c.type === "execution.changed")).toBe(true);
     const persisted = await initial.call(`/changes?scope=actor:${human}&after=${previous}`);
@@ -121,7 +91,7 @@ test("主力换机后只提示新设备，旧主力重放旧游标不能领取",
   const target = await connect(h.url, human, "one:b");
   const original = await connect(h.url, human);
   await post(h, room);
-  await expect.poll(original.hints).toHaveLength(1);
+  await observe(original.hints).toHaveLength(1);
   await h.call(
     "/preferences",
     "POST",
@@ -144,7 +114,7 @@ test("主力换机后只提示新设备，旧主力重放旧游标不能领取",
       )
     ).status,
   ).toBe(200);
-  await expect.poll(target.hints).toEqual([{ botId: bot, conversationId: room }]);
+  await observe(target.hints).toEqual([{ botId: bot, conversationId: room }]);
   expect((await connect(h.url, human)).hints()).toEqual([]);
   expect(
     (
@@ -164,7 +134,7 @@ test("主力换机后只提示新设备，旧主力重放旧游标不能领取",
       })
     ).status,
   ).toBe(200);
-  await expect.poll(original.hints).toHaveLength(2);
+  await observe(original.hints).toHaveLength(2);
   expect(target.hints()).toHaveLength(1);
 });
 
@@ -175,7 +145,7 @@ test("外部伙伴只通知实际主人，移除后断线补读不再提示", as
   const recipient = await connect(h.url, guest, "two:a");
   const host = await connect(h.url, human);
   expect((await guestPost(h, room, bot, "one:a")).status).toBe(200);
-  await expect.poll(recipient.hints).toEqual([{ botId: bot, conversationId: room }]);
+  await observe(recipient.hints).toEqual([{ botId: bot, conversationId: room }]);
   expect(host.hints().some((item) => item.botId === bot)).toBe(false);
   expect((await change(h, room, bot, "remove", "one:a")).status).toBe(200);
   expect((await connect(h.url, guest, "two:a")).hints()).toEqual([]);
@@ -203,7 +173,7 @@ test("编辑群消息后旧游标不再提示已取消的任务，显式继续�
   expect((await guestClaim(h, bot)).data.execution).toBeNull();
   const request = { operationId: randomUUID() };
   for (let i = 0; i < 2; i++) expect((await h.call(route + "/continue", "POST", request)).status).toBe(200);
-  await expect.poll(ws.hints).toEqual([{ botId: bot, conversationId: room }]);
+  await observe(ws.hints).toEqual([{ botId: bot, conversationId: room }]);
   const run = (await guestClaim(h, bot)).data.execution as Execution;
   expect(
     (
@@ -225,11 +195,9 @@ test("缺省模式没有提示，原房间事件、只读探测和单伙伴领�
   const scope = "conversation:" + room;
   ws.send({ type: "subscribe", scope, after: "0" });
   await post(h, room);
-  await expect
-    .poll(() =>
-      ws.frames.some((f) => f.scope === scope && f.changes?.some((c) => c.type === "execution.changed")),
-    )
-    .toBe(true);
+  await observe(() =>
+    ws.frames.some((f) => f.scope === scope && f.changes?.some((c) => c.type === "execution.changed")),
+  ).toBe(true);
   expect(ws.hints()).toEqual([]);
   expect((await h.call("/executions/availability", "POST", { botIds: [bot] })).data).toMatchObject({
     items: [{ pending: true }],
@@ -281,12 +249,12 @@ test("外部伙伴顺序接棒时，只有本步主人的订阅收到通知", as
   const next = await connect(h.url, human);
   const initial = next.hints().length;
   expect((await guestPost(h, room, external, "two:a", { mentions: [external, bot] })).status).toBe(200);
-  await expect.poll(first.hints).toEqual([{ botId: external, conversationId: room }]);
+  await observe(first.hints).toEqual([{ botId: external, conversationId: room }]);
   const execution = (await plans.claim(h, external)).data.execution as Execution;
   expect(execution.plan_id).toBeTruthy();
   expect(next.hints()).toHaveLength(initial);
   expect((await plans.finish(h, execution)).status).toBe(200);
-  await expect.poll(() => next.hints().length).toBe(initial + 1);
+  await observe(() => next.hints().length).toBe(initial + 1);
   expect(next.hints().at(-1)).toEqual({ botId: bot, conversationId: room });
   expect((await plans.claim(h, bot, "one:a")).data.execution).toMatchObject({ plan_id: execution.plan_id });
 });
@@ -322,15 +290,13 @@ test("授权桥等待时换主力，不能向旧设备投递。迟到订阅不�
   });
   const old = await connect(h.url, human);
   old.subscribe("0");
-  await expect
-    .poll(() =>
-      old.frames.some((f) =>
-        f.changes?.some(
-          (c) => c.type === "actor.changed" && "homeDeviceId" in c.data && c.data.homeDeviceId === "b",
-        ),
+  await observe(() =>
+    old.frames.some((f) =>
+      f.changes?.some(
+        (c) => c.type === "actor.changed" && "homeDeviceId" in c.data && c.data.homeDeviceId === "b",
       ),
-    )
-    .toBe(true);
+    ),
+  ).toBe(true);
   expect(old.hints()).toEqual([]);
   const cursors = old.frames.filter((f) => f.type === "changes").map((f) => Number(f.cursor));
   expect(cursors).toEqual([...cursors].sort((a, b) => a - b));
@@ -350,7 +316,7 @@ test("授权桥不可用时不推断可领，不修改游标和任务，补扫�
   expect(ws.frames.at(-1)?.type).toBe("changes");
   expect(ws.hints()).toEqual([]);
   ws.subscribe("0");
-  await expect.poll(() => ws.frames.length).toBeGreaterThan(2);
+  await observe(() => ws.frames.length).toBeGreaterThan(2);
   expect(bridge.calls.slice(before)).toEqual([[key("one")]]);
   expect((await h.call("/executions/availability", "POST", { botIds: [bot] })).data).toMatchObject({
     items: [{ pending: true }],
@@ -364,7 +330,7 @@ test("授权桥明确停用当前账户时不发送旧提示", async () => {
   await post(h, room);
   bridge.disabled.add(key("one"));
   const ws = await connect(h.url, human);
-  await expect.poll(() => ws.ws.readyState).toBe(WebSocket.CLOSED);
+  await observe(() => ws.ws.readyState).toBe(WebSocket.CLOSED);
   expect(ws.frames.some((f) => f.type === "changes")).toBe(false);
   expect(ws.hints()).toEqual([]);
 });
@@ -384,7 +350,7 @@ test("群表情反复变化只同步原事件，未领取的任务不会重复�
       present,
     });
     expect(response.status).toBe(200);
-    await expect.poll(ws.cursor).not.toBe(cursor);
+    await observe(ws.cursor).not.toBe(cursor);
   }
   expect(bridge.calls.length - before).toBe(6);
   expect(ws.hints()).toHaveLength(1);
@@ -416,7 +382,7 @@ test("隔离模式本人游标超前时允许按 v180 协议重置，再从零�
   const ws = await connect(h.url, human, "one:a", "9999999999");
   expect(ws.frames.at(-1)).toMatchObject({ type: "scope_error", error: { code: "CURSOR_AHEAD" } });
   ws.subscribe("0");
-  await expect.poll(ws.hints).toEqual([{ botId: bot, conversationId: room }]);
+  await observe(ws.hints).toEqual([{ botId: bot, conversationId: room }]);
 });
 
 test("同一账户并发重连受授权读取预算限制，省略提示的连接仍可读补扫", async () => {
@@ -454,7 +420,7 @@ test("通知授权超时不能阻塞原订阅，迟到的授权也不能再次�
     expect(ws.hints()).toEqual([]);
     release();
     ws.subscribe(ws.cursor());
-    await expect.poll(() => ws.frames.length).toBeGreaterThan(2);
+    await observe(() => ws.frames.length).toBeGreaterThan(2);
     expect(ws.hints()).toEqual([]);
     expect((await h.call("/executions/availability", "POST", { botIds: [bot] })).data).toMatchObject({
       items: [{ pending: true }],
@@ -499,7 +465,7 @@ test("授权在途的两次群编辑与继续，只有新一轮所在的批次�
   const ws = await connect(h.url, guest, "two:a");
   expect(replies).toEqual([200, 200, 200, 200]);
   expect(ws.frames[1]!.changes?.some((c) => c.type === "work.available")).toBe(false);
-  await expect.poll(ws.hints).toEqual([{ botId: external, conversationId: room }]);
+  await observe(ws.hints).toEqual([{ botId: external, conversationId: room }]);
   expect((await claim(h, external)).data.execution).toMatchObject({
     status: "running",
     source_message_id: source.data.id,
@@ -521,3 +487,39 @@ test("独立 Worker 的额外授权查询按在途数、账户和滚动窗口限
   now = 1000;
   acquire("one")!();
 });
+
+// 0.1.51 仅冻结外部伙伴主人。访客请求宿主的伙伴后，仅变更宿主授权即可复现旧任务复活。
+test.each(["即时", "延期", "旧记录缺证明"])(
+  "访客请求宿主的伙伴，主人授权代次变化或缺失后，%s任务不能复活",
+  async (mode) => {
+    const bridge = mockAccountBridge();
+    const { h, human, bot, room } = await guestFixture(bridge.options);
+    const source = await guestPost(h, room, bot, "two:a", { deferExecution: mode === "延期" });
+    expect(source.status).toBe(200);
+    await h.close();
+    if (mode === "旧记录缺证明") {
+      const state = await plans.stored(h);
+      const group = plans.group(state, room);
+      for (const round of group.rounds) delete round.hostBotOwnerAuthorization;
+      for (const task of group.executions) delete task.botOwnerAuthorization;
+      await writeFile(path.join(h.root, "state.json"), JSON.stringify(state));
+    }
+    if (mode !== "旧记录缺证明") bridge.generations.set(key("one"), 2);
+    const restored = await harness(h.root, { ...options, ...bridge.options });
+    restored.advance(121_000);
+    const ws = await connect(restored.url, human);
+    expect.soft(ws.hints()).toEqual([]);
+    expect
+      .soft((await restored.call("/executions/availability", "POST", { botIds: [bot] })).data)
+      .toMatchObject({ items: [{ pending: false }] });
+    expect.soft((await guestClaim(restored, bot)).data.execution).toBeNull();
+    const next = await guestPost(restored, room, bot);
+    expect(next.status).toBe(200);
+    await observe(ws.hints).toEqual([{ botId: bot, conversationId: room }]);
+    const run = (await guestClaim(restored, bot)).data.execution as Execution;
+    expect(run).toMatchObject({ source_message_id: next.data.id });
+    expect(run).not.toHaveProperty("botOwnerAuthorization");
+    bridge.generations.set(key("one"), 3);
+    expect((await guestFinish(restored, run, "heartbeat")).status).toBe(409);
+  },
+);

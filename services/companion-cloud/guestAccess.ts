@@ -136,16 +136,17 @@ export function createGuestAuthorization(
     const member = groupMember(r, e.bot_id);
     const identity = memberIdentity(state, o, r, e.bot_id);
     const botOwner = groupMember(r, identity.owner.human.id);
+    const localRequest = !member.foreignOwner && e.requester_id === o.human.id;
     return (
       member.state === "joined" &&
       member.accessRevision === e.access_revision &&
       !identity.actor.disabled &&
       !identity.owner.human.disabled &&
       botOwner.state === "joined" &&
-      ((!member.foreignOwner && !e.botOwnerAuthorization) ||
+      ((localRequest && !e.botOwnerAuthorization) ||
         current(r, botOwner.actorId, e.botOwnerAuthorization)) &&
       guestMode(state, o, r, e.requester_id, e.bot_id) === e.access_mode &&
-      ((!member.foreignOwner && e.requester_id === o.human.id && !e.requesterAuthorization) ||
+      ((localRequest && !e.requesterAuthorization) ||
         current(
           r,
           e.requester_id,

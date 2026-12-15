@@ -1,6 +1,6 @@
 # OLUME 云服务开发约定
 
-- 伙伴工作提示仅在隔离回环验证。保持正式入口关闭、缺省不声明 `workNotificationsVersion`。提示与补扫均不签发租约，只有单伙伴领取可取得执行权。修改群任务时复验发起者与伙伴主人授权、延期时的权限版本和无通知回退。见[专项边界](docs/upstream-parity/work-notifications-v180.md)。
+- 伙伴工作提示仅在隔离回环验证。保持正式入口关闭、缺省不声明 `workNotificationsVersion`。提示与补扫均不签发租约，只有单伙伴领取可取得执行权。修改群任务时双向复验发起者与伙伴主人原授权、延期时的权限版本、无事件续租和无通知回退。到期纯提示沿用该连接已投递的本人游标。见[专项边界](docs/upstream-parity/work-notifications-v180.md)。
 
 - 伙伴删除须核验当前账户、两步请求和主力变化。不能凭单条事件、待定标记或缺失的处置方式清理项目。修改时覆盖两种换机顺序、撤权、旧注册回执、重连与冷恢复，见[云端契约](docs/upstream-parity/companion-v180.md)。
 

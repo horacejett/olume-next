@@ -8,7 +8,12 @@ import WebSocket from "ws";
 import { z } from "zod";
 import { cleanups, harness, setup } from "./testHarness.ts";
 
-const source = process.env.OLUME_V180_SOURCE;
+// integration 测试价值（耗时见专项报告）：0.1.51 的夹具只能载入 v180，无法验证 v184 的入口。
+// 真实 /v1/ws 提示遇到滞留的空探测时，原桌面轮询器仍应只通过 HTTP 领取一次。
+// 每次只装入一个正式版本，避免将同一轮询器的 18 项原测重复计入套件。
+const v184 = Boolean(process.env.OLUME_V184_SOURCE);
+const source = process.env.OLUME_V184_SOURCE || process.env.OLUME_V180_SOURCE;
+const version = v184 ? "v0.1.184" : "v0.1.180";
 const tests = { afterEach, beforeEach, expect, it, vi };
 interface Consumer {
   registerTests(api: typeof tests): void;
@@ -27,9 +32,10 @@ interface Consumer {
 }
 
 // makecindy/cindy v0.1.180 @ 21acff9a35e687a93d02b7a228807e8199fbf7a2，Apache-2.0。
+// v0.1.184 @ 5703027da876b87484cb7f8fc37086b9fae8e332，执行相同，服务入口行号移动。
 // 保留轮询、传输恢复和原测试正文，在同一模块中注入 Vitest 并解析原相对依赖。
 async function load(root: string): Promise<Consumer> {
-  if (!path.isAbsolute(root)) throw Error("OLUME_V180_SOURCE 必须是绝对路径");
+  if (!path.isAbsolute(root)) throw Error(`${version} 源码根必须是绝对路径`);
   async function lines(file: string, blob: string) {
     const raw = await readFile(path.join(root, "apps/desktop/src/main/maker-ipc", file));
     const hash = createHash("sha1").update(`blob ${raw.length}\0`).update(raw).digest("hex");
@@ -41,7 +47,10 @@ async function load(root: string): Promise<Consumer> {
     lines("chatTransportRecovery.ts", "bb94c670e7fa674c58a4c289268c66e21c34c815"),
     lines("chatWorkPolling.ts", "d3bd67cd576209ab2d9afe6cd4ac113ca0609a45"),
     lines("__tests__/chatWorkPolling.test.ts", "6f760be5437f326d19042f390ff756a0058d71b6"),
-    lines("chatServer.ts", "957449b2c0014bc3a495ba389720280b6484d731"),
+    lines(
+      "chatServer.ts",
+      v184 ? "8c7470d28ff29fcbaa53c9be013363bdc3df5175" : "957449b2c0014bc3a495ba389720280b6484d731",
+    ),
   ]);
   // 只注册一个本机空闲伙伴，保留原能力协商、通知筛选和唤醒逻辑。
   const original = `
@@ -55,19 +64,19 @@ async function load(root: string): Promise<Consumer> {
       const assistantActorId = null, boundAssistantDevice = false, selfId = me.actor.id;
       const noop = () => {}, noteUnresolvedWork = noop, executionCore = { noteRoomWork: noop };
       const personalMask = false, connected = true, errorInfo = () => ({});
-      ${server(548, 549)}
+      ${v184 ? server(552, 553) : server(548, 549)}
       let busy = false;
       const workPolling = createChatWorkPolling({
         ...ports, current: () => true, gate: createWorkRequestGate(errorInfo), errorInfo,
         actors: () => [{ id: botId, ready: true, busy }], scan: async () => {}, disabled: noop,
         accept(run) { busy = true; ports.accept(run); },
-        ${server(3017, 3018)}
+        ${v184 ? server(3084, 3085) : server(3017, 3018)}
       });
-      ${server(1335, 1338)}
-      ${server(3052, 3055)}
+      ${v184 ? server(1348, 1351) : server(1335, 1338)}
+      ${v184 ? server(3119, 3122) : server(3052, 3055)}
       function receive(event) {
         for (const change of event.changes) {
-          ${server(1698, 1713)}
+          ${v184 ? server(1712, 1727) : server(1698, 1713)}
         }
       }
       return { ...workPolling, receive };
@@ -78,7 +87,7 @@ async function load(root: string): Promise<Consumer> {
 }
 
 const original = source ? await load(source) : undefined;
-if (original) describe("Cindy v0.1.180 原轮询测试", () => original.registerTests(tests));
+if (original) describe(`Cindy ${version} 原轮询测试`, () => original.registerTests(tests));
 
 test.skipIf(!original)("原桌面消费者收到账号通知后越过滞留的空探测，只领取一次", async () => {
   const h = await harness(undefined, { workNotifications: true });
@@ -101,7 +110,7 @@ test.skipIf(!original)("原桌面消费者收到账号通知后越过滞留的�
     const { status, data } = await h.call(
       "/executions/claim",
       "POST",
-      { operationId: randomUUID(), executorId: "v180", directRoomVersion: 1 },
+      { operationId: randomUUID(), executorId: version, directRoomVersion: 1 },
       actor,
     );
     if (status !== 200) throw Error(data.error.code);
@@ -143,9 +152,7 @@ test.skipIf(!original)("原桌面消费者收到账号通知后越过滞留的�
   send({ type: "subscribe", scope, after: "0" });
   client.tick();
   await expect.poll(() => subscribed).toBe(true);
-  await expect
-    .poll(() => snapshot)
-    .toEqual({ items: [{ botId: bot, pending: false, enabled: true }] });
+  await expect.poll(() => snapshot).toEqual({ items: [{ botId: bot, pending: false, enabled: true }] });
   const sent = await h.call(
     `/conversations/${room}/messages`,
     "POST",
@@ -164,7 +171,7 @@ test.skipIf(!original)("原桌面消费者收到账号通知后越过滞留的�
     }),
   );
   release();
-  // 跨过原 wake() 的 250ms 合并窗口，确认没有重复领取。
+  // real-wait: 原消费者和回环连接共用真实计时，跨过 wake() 的 250ms 合并窗口确认没有重复领取。
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(hints).toEqual([
     {

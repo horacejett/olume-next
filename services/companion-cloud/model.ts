@@ -1,4 +1,10 @@
-import { currentWork, notificationTargets, type WorkTargets } from "./workNotifications.ts";
+import {
+  currentWork,
+  expiredWorkId,
+  notificationTargets,
+  type WorkSubscription,
+  type WorkTargets,
+} from "./workNotifications.ts";
 import { editableMessage, editMessage } from "./messageEdit.ts";
 import { actorChange, deletionKeyPrefix, forgetPendingDeletion, publicPreference, recordDeletion, retirement } from "./retirement.ts";
 import { ownershipTarget, transferOwnership } from "./groupOwnership.ts";
@@ -65,7 +71,7 @@ import {
   authorizePlan,
 } from "./plans.ts";
 import { createPlanAuthorization, publicPlan } from "./planAuthorization.ts";
-import { createGroupRounds } from "./groupRounds.ts";
+import { createGroupRounds, deferredWorkId } from "./groupRounds.ts";
 import { reactionSummary, reactorPage, setReaction } from "./reactions.ts";
 import { quoteBlock, validateQuoteBody } from "./quotes.ts";
 import { executionStatus, requestExecutionStop } from "./executionState.ts";
@@ -1605,6 +1611,8 @@ export function createModel(
                 threadRootId: rootId,
               });
               m.mentions = [...new Set(mentions as string[])];
+              // 延期轮次目前只有消息事件，订阅要记住首次到期时间。
+              if (b.deferExecution) activeWrite!.events.workChanged = true;
               groupRounds(state).start(
                 o,
                 r,
@@ -2031,19 +2039,31 @@ export function createModel(
   }
   const workVersions = { directRoomVersion: 1, planVersion: 1, memberJoinedVersion: 1 };
   // 只给出领取提示。延期排程、过期回收和实际租约都留在 claim 事务内。
-  function pendingWork(state: State, o: Owner, a: Actor) {
+  function pendingWorkId(
+    state: State,
+    rooms: ReturnType<typeof actorRooms>,
+    a: Actor,
+    pendingIds?: ReadonlySet<string>,
+  ) {
     const rounds = groupRounds(state);
-    const rooms = actorRooms(state, o, a.id);
-    if (rooms.some(({host, r}) =>
-      r.kind === "group" && !r.archived && !r.dissolved_at &&
-      rounds.hasDeferredWork(host, r, a.id),
-    )) return true;
+    for (const { host, r } of rooms) {
+      if (r.kind !== "group" || r.archived || r.dissolved_at) continue;
+      const round = rounds.deferredWork(host, r, a.id, pendingIds);
+      if (round) return deferredWorkId(round, a.id);
+    }
     const all = candidates(rooms, a, workVersions).filter(({host, r, e}) =>
       r.kind === "direct" || (!r.archived && !r.dissolved_at &&
         guestAuthorization.executionCurrent(state, host, r, e)),
     );
-    return all.some(({e}) => e.status === "running" && e.leaseUntil <= now()) ||
-      Boolean(findQueued(state, all));
+    const at = now();
+    for (const { e } of all) {
+      if (e.status !== "running" || e.leaseUntil > at) continue;
+      const id = expiredWorkId(e);
+      if (!pendingIds || (!e.stopRequested && pendingIds.has(id))) return id;
+    }
+    // 领取会先回收过期租约。已停止的旧执行不能触发提示，也不能挡住后续工作。
+    const active = all.filter(({ e }) => e.status !== "running" || e.leaseUntil > at);
+    return findQueued(state, active, undefined, pendingIds)?.e.id;
   }
   function claimExecution(
     ctx: Context,
@@ -2242,7 +2262,8 @@ export function createModel(
       const { state, account, ids, homeBots } = workTargets(ctx, body);
       return { items: ids.map(botId => {
         const bot = homeBots.get(botId);
-        return { botId, enabled: Boolean(bot), pending: Boolean(account && bot && pendingWork(state, account, bot)) };
+        const pending = account && bot && pendingWorkId(state, actorRooms(state, account, bot.id), bot);
+        return { botId, enabled: Boolean(bot), pending: Boolean(pending) };
       }) };
     }
     // 初始化身份只写一次，随后 GET 不落盘。
@@ -2543,12 +2564,12 @@ export function createModel(
       };
     },
     changes,
-    notificationTargets: (principal: CloudPrincipal, changes: Change[], notified: Map<string, string>) =>
-      notificationTargets(store, principal, changes, notified),
+    notificationTargets: (principal: CloudPrincipal, changes: Change[], subscription: WorkSubscription) =>
+      notificationTargets(store, principal, changes, subscription, now()),
     currentWork(principal: CloudPrincipal, targets: WorkTargets) {
       const state = store.read();
       return currentWork(state, principal, targets, (host, r, bot, pendingIds) =>
-        findQueued(state, candidates([{ host, r }], bot, workVersions), undefined, pendingIds)?.e.id,
+        pendingWorkId(state, [{ host, r }], bot, pendingIds),
       );
     },
   };

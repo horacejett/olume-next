@@ -16,6 +16,7 @@ import { createRequire } from "node:module";
 import type { SQLInputValue, StatementSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
+  type Actor,
   type Execution,
   type GroupMember,
   type Message,
@@ -278,6 +279,12 @@ export function openCompanionSqliteStore(filename: string) {
     roomRows:
       db.prepare(`SELECT kind, parent, key, payload FROM room_rows WHERE owner_key = ? AND room_id = ?
       ORDER BY kind, parent, position, key`),
+    workRows: db.prepare(`SELECT kind, parent, key, payload FROM room_rows
+      WHERE owner_key = ? AND room_id = ? AND parent = '' AND kind IN ('members','executions','rounds')
+        AND (kind = 'members'
+          OR (kind = 'executions' AND json_extract(payload, '$.status') IN ('queued', 'running'))
+          OR (kind = 'rounds' AND json_extract(payload, '$.deferredUntil') IS NOT NULL))
+      ORDER BY kind, position, key`),
     groupMembers: db.prepare(`SELECT payload FROM room_rows WHERE owner_key = ? AND room_id = ?
       AND kind = 'members' AND parent = '' ORDER BY position, key`),
     threadReplies: db.prepare(`SELECT payload FROM room_rows WHERE owner_key = ? AND room_id = ?
@@ -386,6 +393,17 @@ export function openCompanionSqliteStore(filename: string) {
       assertOpen();
       const row = sql.room.get(ownerKey, roomId);
       return row ? getRoom(ownerKey, roomId, row.payload) : undefined;
+    },
+    workActors(ownerKey: string) {
+      assertOpen();
+      return sql.ownerActors.all(ownerKey).map(({ payload }) => decode<Actor>(payload));
+    },
+    workRoom(ownerKey: string, roomId: string) {
+      assertOpen();
+      const row = sql.room.get(ownerKey, roomId);
+      if (!row) return undefined;
+      const rows = sql.workRows.all(ownerKey, roomId);
+      return decodeRoom(String(row.payload), rows as unknown as Parameters<typeof decodeRoom>[1]);
     },
     readThreadAccessOwner(ownerKey: string, roomId: string): Owner | undefined {
       assertOpen();

@@ -61,3 +61,9 @@
 | `chatServer.ts` | `957449b2c0014bc3a495ba389720280b6484d731` | 548–549、1335–1338、1698–1713、3017–3018、3052–3055 |
 
 原轮询、恢复、测试正文和事件分支为 direct-port。事务、账户桥、WS 定向投递及最小消费者宿主为 adapted-port。未获得私有 Chat Server 源码。[历史补丁、移动端对照、客户端差异与复验](../../../docs/upstream-parity/work-notifications-v180.md)。
+
+### 0.1.52 增验 v0.1.184
+
+[makecindy/cindy v0.1.184](https://github.com/makecindy/cindy/tree/5703027da876b87484cb7f8fc37086b9fae8e332/apps/desktop/src/main/maker-ipc) 固定 `5703027da876b87484cb7f8fc37086b9fae8e332`，2026-12-15 复核，Apache-2.0，XD Inc.。与上表的轮询、传输恢复及原轮询测试三个 Git 对象完全一致。`chatServer.ts` 变为 `8c7470d28ff29fcbaa53c9be013363bdc3df5175`，对应行段为 552–553、1348–1351、1712–1727、3084–3085、3119–3122，五段内容逐字相同。`../workPolling-interop.test.ts` 单独运行时使用 `OLUME_V184_SOURCE` 选择新版原件，优先于 `OLUME_V180_SOURCE`，按各自对象严格验证。两版各跑一次，原测结果不累加。
+
+隔离联验还加载了原 `chatExecutionCore.ts`（`79f74dcfa6602be90351716c0456937dee3705d7`）及 `chatExecutionRequests.ts`（`bfd3e7c2df1721aa42fc4481c9bd54fb94957ef2`）。两版移动 `chatServerSubscription.ts` 和原测对象也一致。桌面与移动源码均只供测试，授权、租约及定时投递由云仓按公开合同实现。[操作边界和复测](../../../docs/upstream-parity/work-notifications-v180.md)。
