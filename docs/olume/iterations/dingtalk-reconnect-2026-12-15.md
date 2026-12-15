@@ -24,6 +24,14 @@
 
 复验入口为工作区根的 `pnpm --filter @cindy/im build`、`pnpm --filter @cindy/im test`、`pnpm --filter desktop typecheck`，以及桌面目录下的 `vitest run src/main/im/dingtalk/__tests__ src/main/im/__tests__/connectionLifecycle.test.ts src/main/im/shared/__tests__/botImConnectionRuntime.test.ts src/main/im/shared/__tests__/botImConnectionStore.test.ts src/main/__tests__/olumeAnalyticsDisabled.test.ts src/renderer/__tests__/olumeTapdbDisabled.test.ts`。
 
+### 用同一套输入复验
+
+在已装好工作区依赖的主线根目录运行 `node --import tsx scripts/dingtalk-reconnect-smoke.mjs`。这条[独立测试](../../../scripts/dingtalk-reconnect-smoke.mjs)约需 30 秒，使用合成凭据和本地随机端口，保留 SDK 的 8 秒真实心跳，适合修改重连、升级依赖或发布前复验。测试先关闭首个连接并延迟第二次握手 8.8 秒，收到心跳和回执后再强制断开，连续两次模拟网关地址获取失败。恢复后重放首条消息并另投一条，须有 3 次成功回执、2 条唯一消息，停用后无连接。
+
+将同一脚本的入口指向各版本源码。0.0.63 `d38953e5835c` 以 1 退出，栈指向 `ws/lib/websocket.js:369:13`。修复版 `9d35f070a25e` 与开发主线 `e943f35dc7dd` 都以 0 退出。另对补丁做了 4 次连续断线的回环压力测试，含 2 次寻址失败，共 5 次握手，7 次投递全部确认，4 条唯一消息仅各处理一次，停用后无残留连接。
+
 ## 安装包状态
 
-0.0.64 独立构建。待核对签名、安装包、公证回执与实际交付。未改变线上下载或自动更新。
+发行源码 [9d35f070a25e](https://github.com/horacejett/olume-next/commit/9d35f070a25ea7f3f408b469e82a5ef79d48bd59) 与[主线修复](https://github.com/horacejett/olume-next/commit/e943f35dc7dd9dea27e3ec477c6079010acc36ca) 已同步。0.0.64 国内 macOS arm64 应用已完成 Developer ID 签名、严格验签、国区服务地址检查和隔离空目录启动测试。启动返回数据库版本 129，0 个会话、0 条消息。检查 `app.asar` 内 56 份主进程构建脚本的 6 处直接 `.ping()` 调用，2 处为 HTTP/2，3 处语音 WebSocket 均检查 OPEN 并捕获异常，剩余 1 处来自钉钉 SDK。已在打包代码中确认钉钉关闭实例内自动重连并按连接重新创建客户端。
+
+DMG 正在提交 Apple 公证。未更新线上下载或自动更新，也未覆盖已安装的应用。
