@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DWClientDownStream } from "dingtalk-stream";
+import { DWClient, type DWClientDownStream } from "dingtalk-stream";
 
 import type { IMHost, IMMessageEvent } from "../../types.js";
 import { DingTalkIM, type DingTalkStreamClient } from "../index.js";
@@ -85,6 +85,157 @@ function validCredentialFetcher() {
       ),
   );
 }
+
+// 上游 9c5771d22f9b。0.0.63 断线时，旧心跳会在新握手完成前触发。这里通过生产入口验证重连和停用。
+describe('DingTalk connection recovery', () => {
+  it("stops before opening a socket if endpoint discovery finishes after disposal", async () => {
+    const { host } = makeHost();
+    const im = new DingTalkIM(host, { fetcher: validCredentialFetcher() });
+    let finish!: () => void;
+    const waiting = new Promise<void>((resolve) => { finish = resolve; });
+    const endpoint = vi.spyOn(DWClient.prototype, "getEndpoint").mockImplementation(async function (this: DWClient) {
+      await waiting;
+      return this;
+    });
+    const open = vi.spyOn(DWClient.prototype, "_connect").mockResolvedValue(undefined);
+    try {
+      const starting = im.init();
+      await vi.waitFor(() => expect(endpoint).toHaveBeenCalledOnce());
+      await im.dispose();
+      finish();
+      await starting;
+      expect(open).not.toHaveBeenCalled();
+      expect(im.getStatus().kind).toBe("idle");
+    } finally {
+      finish();
+      await im.dispose();
+      open.mockRestore();
+      endpoint.mockRestore();
+    }
+  });
+
+  it("does not acknowledge or retry the old stream after an account switch", async () => {
+    vi.useFakeTimers();
+    const { host } = makeHost();
+    let generation = 1;
+    host.accountScope = {
+      capture: () => generation,
+      isCurrent: (token) => token === generation,
+      run: async (_token, work) => work(),
+    };
+    const client = new FakeClient();
+    const fetcher = validCredentialFetcher();
+    const im = new DingTalkIM(host, { fetcher, clientFactory: () => client });
+    try {
+      await im.init();
+      client.connected = false;
+      await vi.advanceTimersByTimeAsync(2_000);
+      generation++;
+      client.emit(directMessage());
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(client.acknowledgements).toHaveLength(0);
+      expect(fetcher).toHaveBeenCalledOnce();
+    } finally {
+      await im.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('backs off repeated failures and cancels retries when credentials are cleared', async () => {
+    vi.useFakeTimers();
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+    const { host } = makeHost();
+    const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error('offline'));
+    const im = new DingTalkIM(host, { fetcher });
+    try {
+      await im.init();
+      await vi.advanceTimersByTimeAsync(800);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1_599);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      await im.clearCredentials();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      expect(im.getStatus().kind).toBe('idle');
+    } finally {
+      await im.dispose();
+      random.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('recovers a dropped stream without enabling the SDK retry loop', async () => {
+    vi.useFakeTimers();
+    const { host } = makeHost();
+    const clients: FakeClient[] = [];
+    const im = new DingTalkIM(host, {
+      fetcher: validCredentialFetcher(),
+      clientFactory: () => { const client = new FakeClient(); clients.push(client); return client; },
+    });
+    const received = vi.fn();
+    im.onMessage(received);
+    try {
+      await im.init();
+      expect(clients[0].config.autoReconnect).toBe(false);
+      clients[0].emit(directMessage());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(received).toHaveBeenCalledOnce();
+      clients[0].connected = false;
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(clients).toHaveLength(2);
+      expect(im.getStatus().kind).toBe('connected');
+      clients[1].emit(directMessage());
+      clients[0].emit(directMessage({ msgId: 'stale-client' }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(received).toHaveBeenCalledOnce();
+      clients[1].emit(directMessage({ msgId: 'new-message' }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(received).toHaveBeenCalledTimes(2);
+      await im.dispose();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(clients).toHaveLength(2);
+    } finally { await im.dispose(); vi.useRealTimers(); }
+  });
+
+  it('does not open a socket when disposed during credential validation', async () => {
+    const { host } = makeHost();
+    let resolve!: (response: Response) => void;
+    const fetcher = vi.fn<typeof fetch>(() => new Promise((done) => { resolve = done; }));
+    const clientFactory = vi.fn(() => new FakeClient());
+    const im = new DingTalkIM(host, { fetcher, clientFactory });
+    const starting = im.init();
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+    await im.dispose();
+    resolve(new Response(JSON.stringify({ accessToken: 'token', expireIn: 7200 })));
+    await starting;
+    expect(clientFactory).not.toHaveBeenCalled();
+    expect(im.getStatus().kind).toBe('idle');
+  });
+
+  it.each(['recover', 'dispose', 'auth'])('handles startup failure: %s', async (outcome) => {
+    vi.useFakeTimers();
+    const { host } = makeHost();
+    const fetcher = validCredentialFetcher();
+    if (outcome === 'auth') {
+      fetcher.mockResolvedValueOnce(new Response('{}', { status: 401 }));
+    } else {
+      fetcher.mockRejectedValueOnce(new Error('network down'));
+    }
+    const im = new DingTalkIM(host, { fetcher, clientFactory: () => new FakeClient() });
+    try {
+      await im.init();
+      if (outcome === 'dispose') await im.dispose();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(fetcher).toHaveBeenCalledTimes(outcome === 'recover' ? 2 : 1);
+      if (outcome === 'recover') expect(im.getStatus().kind).toBe('connected');
+    } finally {
+      await im.dispose();
+      vi.useRealTimers();
+    }
+  });
+});
 
 function outboundImageFetcher() {
   return vi.fn<typeof fetch>(async (input) => {
