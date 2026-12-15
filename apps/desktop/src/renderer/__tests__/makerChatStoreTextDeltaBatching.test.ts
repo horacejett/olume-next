@@ -8387,6 +8387,29 @@ describe('makerChatStore text delta batching', () => {
     expect(messageService.dismissError).not.toHaveBeenCalled();
   });
 
+  it('does not dismiss another account’s error when the old direct continue is accepted late', async () => {
+    vi.mocked(sessionService.get).mockResolvedValueOnce(
+      null as unknown as Awaited<ReturnType<typeof sessionService.get>>,
+    );
+    const api = window.electronAPI.maker;
+    vi.mocked(api.send).mockImplementationOnce(async () => {
+      setDataOwnerGeneration('owner-b');
+      return { accepted: true };
+    });
+    emitDbMessageCreated({
+      clientId: 'persisted-error-tail-direct',
+      role: 'error',
+      content: 'interrupted',
+      createdAt: '2026-07-23T00:00:00.000Z',
+    });
+
+    await makerChatStore.sendUiTrigger(SESSION_ID, CONTINUE_AFTER_APP_EXIT_PROMPT);
+
+    expect(api.send).toHaveBeenCalledOnce();
+    expect(messageService.dismissError).not.toHaveBeenCalled();
+    expect(makerChatStore.getSnapshot(SESSION_ID).messages.at(-1)?.errorDismissed).not.toBe(true);
+  });
+
   it('dismisses the error tail after a direct-send continue fallback is accepted', async () => {
     const api = window.electronAPI.maker;
     const ackInterrupted = window.electronAPI.localDb.sessions.ackInterrupted;

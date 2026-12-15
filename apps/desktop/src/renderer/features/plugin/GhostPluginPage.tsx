@@ -765,11 +765,18 @@ function LocalGhostPluginPage({
   useEffect(() => {
     const target = searchParams.get('panel');
     if (!target) return;
+    // 从其他详情显式打开面板时，先离开不相干的详情，避免新面板被当成旧面板清除。
+    const ghost = findInstalledGhostByInstanceId(ghosts, target);
+    if (ghost?.manifest.panel?.position === 'tab' && effectiveEnabled(installedGhostStoragePart(ghost), ghost.enabled)) {
+      marketDetailRequestRef.current += 1;
+      if (marketDetail && !marketItemMatchesInstalledGhost(marketDetail, ghost)) setMarketDetail(null);
+      if (selectedId && findInstalledGhostByInstanceId(ghosts, selectedId) !== ghost) setSelectedId(null);
+    }
     setOpenPanelId(target);
     const next = new URLSearchParams(searchParams);
     next.delete('panel');
     setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
+  }, [effectiveEnabled, ghosts, marketDetail, searchParams, selectedId, setSearchParams]);
   // 引用稳定:批次对账 effect 以它为依赖,裸 `?? []` 每次渲染都是新数组会空转。
   const marketItems = useMemo(() => marketSnapshot?.items ?? [], [marketSnapshot]);
   const customSourceNames = useMemo(
@@ -1003,10 +1010,14 @@ function LocalGhostPluginPage({
     if (!openPanelId) return null;
     const ghost = findInstalledGhostByInstanceId(ghosts, openPanelId) ?? null;
     if (!ghost) return null;
+    // 详情只允许展示本实例的面板，列表仍可停靠。按安装实例区分同名插件。
+    if (marketDetail) {
+      if (!marketItemMatchesInstalledGhost(marketDetail, ghost)) return null;
+    } else if (selectedGhost && selectedGhost !== ghost) return null;
     if (ghost.manifest.panel?.position !== 'tab') return null;
     if (!effectiveEnabled(installedGhostStoragePart(ghost), ghost.enabled)) return null;
     return ghost;
-  }, [effectiveEnabled, ghosts, openPanelId]);
+  }, [effectiveEnabled, ghosts, marketDetail, openPanelId, selectedGhost]);
   useEffect(() => {
     if (openPanelId && !openPanelGhost) setOpenPanelId(null);
   }, [openPanelGhost, openPanelId]);

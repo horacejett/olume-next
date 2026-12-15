@@ -4,6 +4,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useAuth } from '@/contexts/AuthContext';
 import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 import { resetRemoteDataOwnerPushFence } from '@/lib/remoteDataOwnerPushFence';
+import { notifySharedTaskMembershipChanged } from './useSharedTaskTasks';
 import { toast } from '@/lib/toast';
 import { remoteProjectsStore } from './remoteProjectsStore';
 import { sharedTaskErrorKey } from './sharedTaskCompatibility';
@@ -50,9 +51,10 @@ export function SharedTaskExitDialog({ target, onDismiss, onComplete }: {
         }
       }
       if (!current()) return;
-      window.dispatchEvent(new Event('cindy:shared-task-owned-changed'));
+      window.dispatchEvent(new Event('olume:shared-task-owned-changed'));
       onComplete();
       if (target.kind === 'leave') {
+        notifySharedTaskMembershipChanged();
         resetRemoteDataOwnerPushFence(target.peer);
         void window.electronAPI.deviceLink.closeLink(target.peer).catch(() => undefined);
         remoteProjectsStore.removeDevice(target.peer);

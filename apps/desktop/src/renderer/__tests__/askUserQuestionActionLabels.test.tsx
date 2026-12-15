@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '@/i18n';
 import type { PendingAskUser } from '@/lib/makerChatStore';
 import { _clearSmartResolveCache } from '@/lib/localPathResolver';
+import { AskUserQuestionBubble } from '../components/chat/AskUserQuestionBubble';
 import { AskUserQuestionPrompt } from '../components/new-chat/AskUserQuestionPrompt';
 import { BotGroupPendingInteraction } from '../features/bots/BotGroupPendingInteraction';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -244,5 +245,82 @@ describe('AskUserQuestionPrompt action labels', () => {
         'chat.askUserQuestion.answerPlaceholder',
       );
     }
+  });
+});
+
+describe('重启后的待答问题', () => {
+  it('opens the answer form for a question left unanswered by an app exit', async () => {
+    const onFollowUp = vi.fn(async () => true);
+    const message = {
+      clientId: 'msg-exit',
+      id: 'msg-exit',
+      role: 'ask_user' as const,
+      content: '',
+      askUserRequestId: 'ask-exit',
+      askUserStatus: 'expired' as const,
+      askUserQuestions: [{ id: 'file', question: 'a.txt or b.txt?', options: [{ label: 'a.txt' }, { label: 'b.txt' }] }],
+    };
+    const view = render(createElement(AskUserQuestionBubble, { sessionId: 's', message, onFollowUp }));
+    expect(view.queryByTestId('ask-user-followup-editor-0')).toBeNull();
+
+    view.rerender(createElement(AskUserQuestionBubble, { sessionId: 's', message, onFollowUp, autoOpenFollowUp: true }));
+    expect(view.getByTestId('ask-user-followup-editor-0')).toBeTruthy();
+    fireEvent.click(view.getByRole('button', { name: 'b.txt' }));
+    fireEvent.click(view.getByTestId('ask-user-followup-submit'));
+    await waitFor(() => expect(onFollowUp).toHaveBeenCalledWith(message.askUserQuestions, { file: 'b.txt' }));
+
+    view.rerender(createElement(AskUserQuestionBubble, {
+      sessionId: 's', message: { ...message, clientId: 'msg-ro' }, readOnly: true, autoOpenFollowUp: true, key: 'ro',
+    }));
+    expect(view.queryByTestId('ask-user-followup-editor-0')).toBeNull();
+  });
+
+  it('收起和提交失败均保留多选和自定义补答，允许重试', async () => {
+    const onFollowUp = vi.fn().mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(true);
+    const questions = [
+      { question: 'Colors?', multiSelect: true, options: [{ label: 'Red' }, { label: 'Blue' }] },
+      { id: 'notes', question: 'Notes?' },
+    ];
+    const view = render(createElement(AskUserQuestionBubble, {
+      message: { clientId: 'colors', role: 'ask_user', content: '', askUserStatus: 'expired', askUserQuestions: questions },
+      autoOpenFollowUp: true, onFollowUp,
+    }));
+    const submit = () => fireEvent.click(view.getByTestId('ask-user-followup-submit'));
+    submit();
+    expect(onFollowUp).not.toHaveBeenCalled();
+    fireEvent.click(view.getByRole('checkbox', { name: 'Blue' }));
+    fireEvent.change(view.getByTestId('ask-user-followup-input-0'), { target: { value: ' Green ' } });
+    fireEvent.click(view.getByTestId('ask-user-followup-toggle'));
+    expect(view.queryByTestId('ask-user-followup-editor-0')).toBeNull();
+    fireEvent.click(view.getByTestId('ask-user-followup-toggle'));
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      submit();
+      await waitFor(() => expect(view.getByRole('alert')).toBeTruthy());
+      expect(onFollowUp).toHaveBeenCalledTimes(attempt);
+      expect(onFollowUp).toHaveBeenLastCalledWith([questions[0]], { 'Colors?': '["Blue","Green"]' });
+      expect(view.getByTestId('ask-user-followup-input-0')).toHaveProperty('value', ' Green ');
+    }
+    submit();
+    await waitFor(() => expect(view.queryByTestId('ask-user-followup-editor-0')).toBeNull());
+  });
+
+  it('按题目 ID 区分同名问题，输入法选字时不提交，等待确认时不可重复提交', async () => {
+    let confirm!: (accepted: boolean) => void;
+    const onFollowUp = vi.fn(() => new Promise<boolean>((resolve) => { confirm = resolve; }));
+    const questions = [{ id: 'first', question: 'Name?' }, { id: 'second', question: 'Name?' }];
+    const view = render(createElement(AskUserQuestionBubble, {
+      message: { clientId: 'names', role: 'ask_user', content: '', askUserStatus: 'expired', askUserQuestions: questions },
+      autoOpenFollowUp: true, onFollowUp,
+    }));
+    const input = view.getByTestId('ask-user-followup-input-1');
+    fireEvent.change(input, { target: { value: ' 华 ' } });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(onFollowUp).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.click(view.getByTestId('ask-user-followup-submit'));
+    expect(onFollowUp).toHaveBeenCalledTimes(1);
+    expect(onFollowUp).toHaveBeenCalledWith([questions[1]], { second: '华' });
+    await act(async () => { confirm(true); });
+    expect(view.queryByTestId('ask-user-followup-editor-1')).toBeNull();
   });
 });

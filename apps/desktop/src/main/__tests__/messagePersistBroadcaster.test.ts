@@ -3962,6 +3962,31 @@ describe('媒体 echo 兜底:flushOrphanToolResults 从 fallback 池认领', () 
 });
 
 describe('ask_user persist first-write-wins', () => {
+  it('retains async delivery when a question is created and cancelled', async () => {
+    const request = {
+      kind: 'ask_user_question', requestId: 'async-request', delivery: 'async', questions: [{ question: 'What color?' }],
+    };
+    const persistId = onInteractionMessage(SESSION, request);
+    onInteractionResolved(SESSION, persistId, 'ask_user_question', request, { dismissed: true });
+    await flushWrites();
+    expect(createMessage).toHaveBeenCalledWith(SESSION, expect.objectContaining({
+      role: 'ask_user', content: expect.objectContaining({ status: 'pending', delivery: 'async' }),
+    }), expect.objectContaining({ shouldBroadcast: expect.any(Function) }));
+    expect(updateMessageContent).toHaveBeenCalledWith(SESSION, persistId,
+      expect.objectContaining({ status: 'cancelled', delivery: 'async' }),
+      { text: '', acceptedAt: expect.any(Number) });
+  });
+
+  it('persists a withdrawal reason with the existing cancelled status', async () => {
+    const request = { kind: 'ask_user_question', requestId: 'obsolete-question', questions: [{ question: 'Logged in?' }] };
+    const persistId = onInteractionMessage(SESSION, request);
+    onInteractionResolved(SESSION, persistId, 'ask_user_question', request, { dismissed: true, withdrawalReason: 'superseded' });
+    await flushWrites();
+    expect(updateMessageContent).toHaveBeenCalledWith(SESSION, persistId,
+      expect.objectContaining({ status: 'cancelled', withdrawalReason: 'superseded' }),
+      { text: '', acceptedAt: expect.any(Number) });
+  });
+
   it.each([
     [{ ' Scope? ': ' only inspect ' }, 'Clarifications:\n- Scope? → only inspect'],
     [{ ' ': ' only inspect ' }, 'Clarifications:\n- only inspect'],

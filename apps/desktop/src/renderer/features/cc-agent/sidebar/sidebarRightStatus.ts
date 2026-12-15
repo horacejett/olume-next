@@ -1,16 +1,18 @@
 import {
+  hasPendingSessionInterruption,
   projectSessionActivity,
   type SessionActivitySnapshot,
   type SessionInterruptionState,
 } from '@cindy/maker-shared/session-activity';
 
 import type { AttentionKind } from '@/lib/sessionAttentionStore';
+import { isInterruptedAwaitingAnswer } from '@/hooks/usePendingAlertAttention';
 
 export { resolveSessionRightStatus as resolveSidebarRightStatus } from '@cindy/maker-shared/session-activity';
 export type { SessionRightStatus as SidebarRightStatusKind } from '@cindy/maker-shared/session-activity';
 
 export interface SidebarRightStatusInput {
-  interruption?: SessionInterruptionState;
+  interruption?: SessionInterruptionState & { deviceLinkDeviceId?: string | null };
   sessionId: string;
   title?: string | null;
   recordStatus?: SessionActivitySnapshot['recordStatus'];
@@ -53,15 +55,18 @@ export function projectSidebarSessionActivity({
     isUrgentFromContext || (hasAttentionNotification && attentionKind === 'error');
   const awaitingAttention = hasAttentionNotification && attentionKind === 'awaiting';
   const doneAttention = hasAttentionNotification && !errorAttention && !awaitingAttention;
+  const awaitingAnswer = !interruption?.deviceLinkDeviceId
+    && hasPendingSessionInterruption(interruption)
+    && isInterruptedAwaitingAnswer(sessionId);
   return projectSessionActivity({
-    interruption,
+    interruption: awaitingAnswer ? undefined : interruption,
     sessionId,
     recordStatus: liveActivity?.recordStatus ?? recordStatus,
     title,
     source: liveActivity?.source ?? 'fallback',
     livePhase: liveActivity?.phase ?? null,
     running: isRunning || liveActivity?.currentTurnActive === true,
-    waitingForUser: awaitingAttention,
+    waitingForUser: awaitingAttention || awaitingAnswer,
     terminal: errorAttention ? 'error' : doneAttention ? 'completed' : null,
     startedAtMs: liveActivity?.startedAtMs,
     lastActivityAtMs: liveActivity?.lastActivityAtMs,

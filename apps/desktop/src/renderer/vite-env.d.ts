@@ -2371,6 +2371,7 @@ interface ElectronAPI {
   // ── 伙伴自有 IM 机器人连接(Telegram / 飞书, 伙伴设置「消息平台」页)──
   botImConnection: {
     list: () => Promise<import('../shared/botImConnection').BotImConnectionListPayload>;
+    setFeishuReplySetting?: (payload: import('../shared/botImConnection').FeishuReplySettingInput) => Promise<import('../shared/botImConnection').BotImConnectionListPayload>;
     /**
      * 填凭证并建连。伙伴不存在 → NOT_FOUND; 其余都是 PRECONDITION_FAILED, 以 message 前缀
      * 区分: BOT_INACTIVE(未启用)、TOKEN_IN_USE / APP_IN_USE(同一个 bot 已在这台电脑上用)、
@@ -4917,6 +4918,7 @@ interface ElectronAPI {
       setPinnedCardSummaries: (enabled: boolean) => Promise<void>;
       /** interrupted-turn-resume:「疑似中断」(startedAt > endedAt)的 active 会话 id。 */
       interruptedPending: () => Promise<string[]>;
+      interruptedAwaitingAnswer?: () => Promise<import('../shared/interruptedTurn').InterruptedAwaitingAnswer[]>;
       /** 启动「继续上次中断的任务」弹窗:中断会话 + 中断时间 + 中断前正在做的事。 */
       interruptedResumeCandidates: () => Promise<
         { sessionId: string; interruptedAt: number; activity: string | null }[]

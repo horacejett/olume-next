@@ -6,6 +6,7 @@ import { SharedTasksSection } from '../SharedTasksSection';
 import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import type { Session } from '@/lib/ccAgent.types';
 const state = vi.hoisted(() => ({ sessions: [] as Session[], account: vi.fn(), openLink: vi.fn(), invoke: vi.fn(), getSession: vi.fn(), pin: vi.fn(), row: vi.fn(), mode: 'list' as 'list' | 'text' }));
+vi.mock('../useDeviceLinkDeviceList', () => ({ useDeviceLinkDeviceList: () => null }));
 vi.mock('@/lib/sessionsStore', () => ({ sessionsStore: { findById: () => undefined } }));
 vi.mock('@/lib/sessionService', () => ({ get: state.getSession }));
 vi.mock('@/hooks/useSidebarCardMode', () => ({ useSidebarMainViewMode: () => ({ mode: state.mode }) }));
@@ -52,17 +53,24 @@ it.each(['cindy-make', 'cindy-make-merge'])('does not expose a cold legacy %s sh
   expect(state.openLink).not.toHaveBeenCalled();
 });
 it('keeps an offline unknown owner share hidden until its ordinary source is confirmed', async () => {
-  const item = { sharedTaskId: 'offline-share', sessionId: 'offline-task', ownerAccountId: 'guest', hostDeviceId: 'offline-host', local: false, title: 'Recovered ordinary share' };
-  state.account.mockResolvedValue([item]); state.sessions = [];
-  state.invoke.mockRejectedValue(new Error('offline'));
-  render(<SharedTasksSection onSelect={vi.fn()} />);
-  await waitFor(() => expect(state.invoke).toHaveBeenCalled());
-  await act(async () => {});
-  expect(screen.queryByText(item.title)).toBeNull();
-  state.invoke.mockResolvedValue({ id: item.sessionId });
-  fireEvent(window, new Event('focus'));
-  expect(await screen.findByText(item.title)).toBeTruthy();
-  expect(state.openLink).not.toHaveBeenCalled();
+  vi.useFakeTimers();
+  try {
+    const item = { sharedTaskId: 'offline-share', sessionId: 'offline-task', ownerAccountId: 'guest', hostDeviceId: 'offline-host', local: false, title: 'Recovered ordinary share' };
+    state.account.mockResolvedValue([item]); state.sessions = [];
+    state.invoke.mockRejectedValue(new Error('offline'));
+    render(<SharedTasksSection onSelect={vi.fn()} />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(state.invoke).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(item.title)).toBeNull();
+    state.invoke.mockResolvedValue({ id: item.sessionId });
+    await act(async () => { fireEvent(window, new Event('focus')); await Promise.resolve(); });
+    expect(state.invoke).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(screen.getByText(item.title)).toBeTruthy();
+    expect(state.openLink).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 it('uses the ordinary list row with the joined session preview and live status props', async () => {
   const session = { ...guestTask, preview: 'Latest shared message', agentKind: 'codex' } as Session;
@@ -220,7 +228,7 @@ it('mixes roles by the sidebar activity clock, then removes an owner row when sh
   expect(screen.getByText('Joined task')).toBeTruthy();
   expect(screen.getAllByTestId('ordinary-list-row').map(row => row.textContent)).toEqual(['Joined task', 'Hosted task']);
   state.account.mockResolvedValue([]);
-  window.dispatchEvent(new Event('cindy:shared-task-owned-changed'));
+  window.dispatchEvent(new Event('olume:shared-task-owned-changed'));
   await waitFor(() => expect(screen.queryByText('Hosted task')).toBeNull());
   expect(screen.getByText('Joined task')).toBeTruthy();
   state.sessions = [];
@@ -234,10 +242,10 @@ it('keeps the sidebar empty until sharing starts and hides it when the last owne
   expect(screen.queryByRole('region')).toBeNull();
   expect(screen.queryByRole('button')).toBeNull();
   state.account.mockResolvedValue([{ sharedTaskId: 'owned-1', sessionId: 'host-task', local: true, title: 'Hosted task' }]);
-  window.dispatchEvent(new Event('cindy:shared-task-owned-changed'));
+  window.dispatchEvent(new Event('olume:shared-task-owned-changed'));
   expect(await screen.findByRole('button', { name: 'sharedTask.title' })).toBeTruthy();
   state.account.mockResolvedValue([]);
-  window.dispatchEvent(new Event('cindy:shared-task-owned-changed'));
+  window.dispatchEvent(new Event('olume:shared-task-owned-changed'));
   await waitFor(() => expect(screen.queryByRole('region')).toBeNull());
 });
 it('does not register a remote origin or navigate after an account change during opening', async () => {
@@ -247,4 +255,70 @@ it('does not register a remote origin or navigate after an account change during
   fireEvent.click(await screen.findByRole('button', { name: /Hosted task/ }));
   await act(async () => { setDataOwnerGeneration('new-account'); finish(); });
   expect(state.pin).not.toHaveBeenCalled(); expect(select).not.toHaveBeenCalled();
+});
+
+it.each(['DEVICE_LINK_REMOTE_DISABLED', 'LINK_NOT_OPEN'])('cools down owner peers after %s and resumes on host recovery', async code => {
+  const transient = code === 'LINK_NOT_OPEN';
+  vi.useFakeTimers();
+  try {
+    let presenceListener: ((snap: { deviceId: string; online: boolean; remoteControlEnabled: boolean; busy: boolean }) => void) | undefined;
+    Object.assign(window, {
+      electronAPI: {
+        sharedTask: { account: state.account },
+        deviceLink: {
+          openLink: state.openLink,
+          invoke: state.invoke,
+          onPresenceChanged: (listener: typeof presenceListener) => {
+            presenceListener = listener;
+            return () => { presenceListener = undefined; };
+          },
+        },
+      },
+    });
+    const disabledItem = { sharedTaskId: 'disabled-share', sessionId: 'disabled-task', ownerAccountId: 'guest', hostDeviceId: 'disabled-host', local: false, title: 'Disabled host share' };
+    const healthyItem = { sharedTaskId: 'healthy-share', sessionId: 'healthy-task', ownerAccountId: 'guest', hostDeviceId: 'healthy-host', local: false, title: 'Healthy host share' };
+    state.sessions = [];
+    state.account.mockResolvedValue([disabledItem, healthyItem]);
+    let unavailable = true;
+    state.invoke.mockImplementation(async (peer: string, _channel: string, [sessionId]: [string]) => {
+      if (peer === disabledItem.hostDeviceId && unavailable) {
+        throw new Error('[' + code + '] peer unavailable');
+      }
+      return { id: sessionId, source: 'desktop' };
+    });
+
+    render(<SharedTasksSection onSelect={vi.fn()} />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    const disabledCalls = () => state.invoke.mock.calls.filter(([peer]) => peer === disabledItem.hostDeviceId).length;
+    const healthyCalls = () => state.invoke.mock.calls.filter(([peer]) => peer === healthyItem.hostDeviceId).length;
+
+    expect(disabledCalls()).toBe(1);
+    expect(healthyCalls()).toBe(1);
+    expect(screen.queryByText(disabledItem.title)).toBeNull();
+    expect(screen.getByText(healthyItem.title)).toBeTruthy();
+
+    const online = { deviceId: disabledItem.hostDeviceId, online: true, remoteControlEnabled: true, busy: true };
+    if (transient) {
+      await act(async () => { presenceListener?.(online); });
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(transient ? 30_000 : 90_000); });
+    await act(async () => { fireEvent(window, new Event('focus')); await Promise.resolve(); await Promise.resolve(); });
+    expect(disabledCalls()).toBe(1);
+    expect(healthyCalls()).toBe(1);
+    expect(screen.queryByText(disabledItem.title)).toBeNull();
+    expect(screen.getByText(healthyItem.title)).toBeTruthy();
+
+    unavailable = false;
+    await act(async () => {
+      if (transient) presenceListener?.({ ...online, online: false });
+      presenceListener?.(online);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(disabledCalls()).toBe(2);
+    expect(screen.getByText(disabledItem.title)).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -37,6 +37,7 @@ export const messages = {
     },
   },
   streaming: {
+    answerBelow: '回复见下方。',
     /**
      * Initial card placeholder shown before the first text-delta arrives.
      * Picks one variant at random per turn so back-to-back replies don't all

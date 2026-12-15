@@ -4,13 +4,15 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { sharedTaskHostPeer } from '@cindy/device-link';
 import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
-import { useSharedTaskTasks } from '../useSharedTaskTasks';
+import { clearSharedTaskHostRemoteDisabled } from '../sharedTaskVisibility';
+import { notifySharedTaskMembershipChanged, useSharedTaskTasks } from '../useSharedTaskTasks';
 
 const state = vi.hoisted(() => ({
   account: vi.fn(), openLink: vi.fn(), closeLink: vi.fn(), invoke: vi.fn(),
   subscribe: vi.fn(), unsubscribe: vi.fn(), setSessions: vi.fn(), removeDevice: vi.fn(),
   disconnected: vi.fn(), bind: vi.fn(), reset: vi.fn(),
-  rawSessions: vi.fn(),
+  rawSessions: vi.fn(), status: undefined as undefined | ((state: { status: string }) => void),
+  peerReopened: undefined as undefined | ((event: { deviceId: string }) => void),
 }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ isAuthenticated: true, dataOwnerId: 'guest', dataOwnerRecoveryEpoch: 0 }) }));
 vi.mock('@/lib/sessionsStore', () => ({ sessionsStore: { findById: vi.fn() } }));
@@ -36,6 +38,8 @@ beforeEach(() => {
   Object.assign(window, { electronAPI: { sharedTask: { account: state.account }, deviceLink: {
     openLink: state.openLink, closeLink: state.closeLink, invoke: state.invoke,
     subscribe: state.subscribe, unsubscribe: state.unsubscribe,
+    onStatusChanged: (listener: typeof state.status) => { state.status = listener; return () => { state.status = undefined; }; },
+    onPeerLinkReopened: (listener: typeof state.peerReopened) => { state.peerReopened = listener; return () => { state.peerReopened = undefined; }; },
   } } });
   root = createRoot(document.createElement('div'));
 });
@@ -100,7 +104,7 @@ it('retries a failed disabled membership leave on the next authority poll', asyn
   await render();
   expect(state.closeLink).not.toHaveBeenCalled();
   expect(state.setSessions).not.toHaveBeenCalled();
-  await act(async () => vi.advanceTimersByTimeAsync(5_000));
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
   expect(state.account.mock.calls.filter(([command]) => command.action === 'leave')).toHaveLength(2);
   expect(state.closeLink).toHaveBeenCalledExactlyOnceWith(peer);
   expect(state.setSessions).not.toHaveBeenCalled();
@@ -126,4 +130,197 @@ it('does not clean up a new account after a late disabled membership leave respo
   expect(state.closeLink).not.toHaveBeenCalled();
   expect(state.removeDevice).not.toHaveBeenCalled();
   expect(state.setSessions).not.toHaveBeenCalled();
+});
+
+it('rereads the guest directory on join, reconnect and return instead of a fixed 5 s poll', async () => {
+  state.invoke.mockResolvedValue({ id: task.sessionId, source: 'desktop' });
+  const lists = () => state.account.mock.calls.filter(([command]) => command.action === 'list').length;
+  await render();
+  await act(async () => vi.advanceTimersByTimeAsync(29_999));
+  expect(lists()).toBe(1);
+  await act(async () => { notifySharedTaskMembershipChanged(); });
+  expect(lists()).toBe(2);
+  await act(async () => { state.status?.({ status: 'online' }); });
+  expect(lists()).toBe(3);
+  expect(state.account.mock.calls.filter(([command]) => command.action === 'list').map(([command]) => command.fresh))
+    .toEqual([undefined, true, true]);
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  await act(async () => vi.advanceTimersByTimeAsync(10 * 60_000));
+  expect(lists()).toBe(3);
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(lists()).toBe(4);
+});
+
+it('cools down REMOTE_DISABLED joined peers across 30s polls and recovers on presence re-enable', async () => {
+  let presenceListener: ((snap: { deviceId: string; online: boolean; remoteControlEnabled: boolean }) => void) | undefined;
+  Object.assign(window.electronAPI.deviceLink, {
+    onPresenceChanged: (listener: typeof presenceListener) => {
+      presenceListener = listener;
+      return () => { presenceListener = undefined; };
+    },
+  });
+  const healthy = { ...task, sharedTaskId: 'healthy-share', sessionId: 'healthy-task', hostDeviceId: 'healthy-host', title: 'Healthy shared task' };
+  const healthyPeer = sharedTaskHostPeer(healthy.sharedTaskId, healthy.hostDeviceId);
+  state.account.mockImplementation(async command => command.action === 'list' ? [task, healthy] : {});
+  let disabled = true;
+  state.invoke.mockImplementation(async (targetPeer: string, _channel: string, [sessionId]: [string]) => {
+    if (targetPeer === peer && disabled) {
+      throw new Error('[DEVICE_LINK_REMOTE_DISABLED] remote control is disabled by the target');
+    }
+    return { id: sessionId, source: 'desktop' };
+  });
+
+  await render();
+  const disabledCalls = () => state.invoke.mock.calls.filter(([targetPeer]) => targetPeer === peer).length;
+  const healthyCalls = () => state.invoke.mock.calls.filter(([targetPeer]) => targetPeer === healthyPeer).length;
+  expect(disabledCalls()).toBe(1);
+  expect(healthyCalls()).toBe(1);
+  expect(state.disconnected).toHaveBeenCalledWith(peer);
+  expect(state.setSessions).toHaveBeenCalledWith(healthyPeer, healthy.title, [{ id: healthy.sessionId, source: 'desktop' }]);
+
+  await act(async () => vi.advanceTimersByTimeAsync(90_000));
+  expect(disabledCalls()).toBe(1);
+  expect(healthyCalls()).toBeGreaterThan(1);
+
+  disabled = false;
+  await act(async () => {
+    presenceListener?.({ deviceId: task.hostDeviceId, online: true, remoteControlEnabled: true });
+    await Promise.resolve();
+  });
+  expect(disabledCalls()).toBe(2);
+  expect(state.setSessions).toHaveBeenCalledWith(peer, task.title, [{ id: task.sessionId, source: 'desktop' }]);
+});
+
+it('isolates per-host recovery without bypassing other disabled hosts and preserves hidden session checks', async () => {
+  let presenceListener: ((snap: { deviceId: string; online: boolean; remoteControlEnabled: boolean }) => void) | undefined;
+  Object.assign(window.electronAPI.deviceLink, {
+    onPresenceChanged: (listener: typeof presenceListener) => {
+      presenceListener = listener;
+      return () => { presenceListener = undefined; };
+    },
+  });
+  const taskB = { ...task, sharedTaskId: 'share-b', sessionId: 'task-b', hostDeviceId: 'desktop-b', title: 'Host B share' };
+  const hiddenByServer = { ...task, sharedTaskId: 'share-hidden', sessionId: 'task-hidden', hostDeviceId: 'desktop-c', title: 'Hidden', sessionSource: 'cindy-make' };
+  const peerB = sharedTaskHostPeer(taskB.sharedTaskId, taskB.hostDeviceId);
+  const peerHidden = sharedTaskHostPeer(hiddenByServer.sharedTaskId, hiddenByServer.hostDeviceId);
+  state.rawSessions.mockImplementation(id => id === peerHidden
+    ? [{ id: hiddenByServer.sessionId, source: hiddenByServer.sessionSource }] : []);
+  state.account.mockImplementation(async command => command.action === 'list' ? [task, taskB, hiddenByServer] : {});
+  let hostADisabled = true;
+  state.invoke.mockImplementation(async (targetPeer: string, _channel: string, [sessionId]: [string]) => {
+    if (targetPeer === peer && hostADisabled) {
+      throw new Error('[DEVICE_LINK_REMOTE_DISABLED] remote control is disabled');
+    }
+    if (targetPeer === peerB) {
+      throw new Error('[DEVICE_LINK_ACCESS_REVOKED] access revoked');
+    }
+    return { id: sessionId, source: 'desktop' };
+  });
+
+  await render();
+  const callsFor = (target: string) => state.invoke.mock.calls.filter(([p]) => p === target).length;
+  expect(callsFor(peer)).toBe(1);
+  expect(callsFor(peerB)).toBe(1);
+  expect(state.account).toHaveBeenCalledWith({ action: 'leave', sharedTaskId: hiddenByServer.sharedTaskId });
+  expect(state.openLink).not.toHaveBeenCalledWith(peerHidden);
+  expect(callsFor(peerHidden)).toBe(0);
+
+  hostADisabled = false;
+  await act(async () => {
+    presenceListener?.({ deviceId: task.hostDeviceId, online: true, remoteControlEnabled: true });
+    await Promise.resolve();
+  });
+  expect(callsFor(peer)).toBe(2);
+  expect(callsFor(peerB)).toBe(1);
+  expect(state.setSessions).toHaveBeenCalledWith(peer, task.title, [{ id: task.sessionId, source: 'desktop' }]);
+
+  state.invoke.mockImplementation(async (_targetPeer: string, _channel: string, [sessionId]: [string]) => ({
+    id: sessionId,
+    source: 'desktop',
+  }));
+  await act(async () => {
+    expect(clearSharedTaskHostRemoteDisabled(taskB.hostDeviceId)).toBe(true);
+    await Promise.resolve();
+  });
+  expect(callsFor(peerB)).toBe(2);
+  expect(state.setSessions).toHaveBeenCalledWith(peerB, taskB.title, [{ id: taskB.sessionId, source: 'desktop' }]);
+});
+
+const routedLinkNotConnected = "Error invoking remote method 'device-link:open-link': Error: [DEVICE_LINK_NOT_CONNECTED] not online within 1500ms";
+
+it.each([
+  { online: false, remoteControlEnabled: true },
+  { online: true, remoteControlEnabled: false },
+])('keeps a joined peer in backoff on busy broadcasts and retries after host recovery from %j', async unavailable => {
+  let presenceListener: ((snap: { deviceId: string; online: boolean; remoteControlEnabled: boolean; busy: boolean }) => void) | undefined;
+  Object.assign(window.electronAPI.deviceLink, {
+    onPresenceChanged: (listener: typeof presenceListener) => {
+      presenceListener = listener;
+      return () => { presenceListener = undefined; };
+    },
+  });
+  const online = { deviceId: task.hostDeviceId, online: true, remoteControlEnabled: true, busy: false };
+  state.openLink.mockRejectedValue(new Error(routedLinkNotConnected));
+  state.invoke.mockResolvedValue({ id: task.sessionId, source: 'desktop' });
+
+  await render();
+  expect(state.openLink).toHaveBeenCalledExactlyOnceWith(peer);
+  await act(async () => { presenceListener?.(online); });
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  await act(async () => { presenceListener?.({ ...online, busy: true }); });
+  expect(state.openLink).toHaveBeenCalledTimes(1);
+
+  state.openLink.mockResolvedValue(undefined);
+  await act(async () => { presenceListener?.({ ...online, ...unavailable }); });
+  expect(state.openLink).toHaveBeenCalledTimes(1);
+  await act(async () => { presenceListener?.(online); });
+  expect(state.openLink).toHaveBeenCalledTimes(2);
+  expect(state.setSessions).toHaveBeenCalledExactlyOnceWith(peer, task.title, [{ id: task.sessionId, source: 'desktop' }]);
+});
+
+it('backs off openLink for a joined peer that stays NOT_CONNECTED and resumes on relay online and peer reopen', async () => {
+  const healthy = { ...task, sharedTaskId: 'healthy-share', sessionId: 'healthy-task', hostDeviceId: 'healthy-host', title: 'Healthy shared task' };
+  const healthyPeer = sharedTaskHostPeer(healthy.sharedTaskId, healthy.hostDeviceId);
+  state.account.mockImplementation(async command => command.action === 'list' ? [task, healthy] : {});
+  let unreachable = true;
+  state.openLink.mockImplementation(async (target: string) => {
+    if (target === peer && unreachable) throw new Error(routedLinkNotConnected);
+  });
+  state.invoke.mockImplementation(async (_target: string, _channel: string, [sessionId]: [string]) => ({ id: sessionId, source: 'desktop' }));
+  const opens = () => state.openLink.mock.calls.filter(([target]) => target === peer).length;
+  const healthyReads = () => state.invoke.mock.calls.filter(([target]) => target === healthyPeer).length;
+
+  await render();
+  expect(opens()).toBe(1);
+  expect(state.disconnected).toHaveBeenCalledWith(peer);
+  await act(async () => vi.advanceTimersByTimeAsync(10 * 60_000));
+  expect(opens()).toBe(4);
+  expect(healthyReads()).toBe(21);
+
+  await act(async () => { state.status?.({ status: 'online' }); });
+  expect(opens()).toBe(5);
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  expect(opens()).toBe(5);
+
+  unreachable = false;
+  await act(async () => { state.peerReopened?.({ deviceId: peer }); });
+  expect(opens()).toBe(6);
+  expect(state.setSessions).toHaveBeenCalledWith(peer, task.title, [{ id: task.sessionId, source: 'desktop' }]);
+});
+
+it('probes a backed-off peer immediately on an explicit membership change', async () => {
+  let unreachable = true;
+  state.openLink.mockImplementation(async () => {
+    if (unreachable) throw new Error(routedLinkNotConnected);
+  });
+  state.invoke.mockResolvedValue({ id: task.sessionId, source: 'desktop' });
+  await render();
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  expect(state.openLink).toHaveBeenCalledTimes(1);
+  unreachable = false;
+  await act(async () => { notifySharedTaskMembershipChanged(); });
+  expect(state.openLink).toHaveBeenCalledTimes(2);
+  expect(state.setSessions).toHaveBeenCalledExactlyOnceWith(peer, task.title, [{ id: task.sessionId, source: 'desktop' }]);
 });

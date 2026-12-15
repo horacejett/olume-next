@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { useAuth } from '@/contexts/AuthContext';
 import { getDataOwnerGeneration, isDataOwnerGenerationCurrent, type DataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 
-const endedEvent = 'cindy:shared-task-access-ended';
+const endedEvent = 'olume:shared-task-access-ended';
 
 /** Presentation only, after the existing remote-session exit decision has revoked the view. */
 export function notifySharedTaskEnded(peer: string | undefined): boolean {

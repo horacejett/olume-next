@@ -31,6 +31,7 @@ import {
 } from '@cindy/im';
 import { TencentIlinkTransport } from '@cindy/wechat-ilink';
 
+import { personalFeishuReply, readBotImConnection } from './shared/botImConnectionStore';
 import { inboundFileStaging } from './shared/inboundFileStaging';
 import { verifiedInboundMediaMime } from './shared/inboundMediaVerify';
 import { sniffMediaMime } from '../cindy-media/sniffMediaMime';
@@ -196,13 +197,22 @@ const host: IMHost = {
   createLogger,
 };
 
-export const feishuIm = createFeishuIM(host);
+export const feishuIm = createFeishuIM(host, {
+  resultOnlyReplies: () => personalFeishuReply()?.progressCard === false,
+  reactionsEnabled: () => personalFeishuReply()?.reactions !== false,
+});
 /**
  * 伙伴自有飞书 / Lark 连接的传输层实例: 凭证与 TOFU 主人按连接前缀隔离、不注册设置卡
  * IPC、对外开放(非主人的私聊与群 @ 带非主人标记进业务层)。
  */
-export function createBotFeishuIM(secretKeyPrefix: string): FeishuIM {
-  return createFeishuIM(host, { secretKeyPrefix, ipc: false, guests: true });
+export function createBotFeishuIM(secretKeyPrefix: string, connectionId: string): FeishuIM {
+  return createFeishuIM(host, {
+    secretKeyPrefix,
+    ipc: false,
+    guests: true,
+    resultOnlyReplies: () => readBotImConnection(connectionId)?.feishuReply?.progressCard === false,
+    reactionsEnabled: () => readBotImConnection(connectionId)?.feishuReply?.reactions !== false,
+  });
 }
 export const discordIm = createDiscordIM(host, {
   resolveImageUrl: resolveManagedImageAbsPath,

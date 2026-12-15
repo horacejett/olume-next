@@ -436,6 +436,7 @@ import {
 
 // Mirror: also defined in main/agentManager.ts
 export interface AskUserQuestionItem {
+  id?: string;
   question: string;
   header?: string;
   options?: Array<{ label: string; description?: string }>;
@@ -567,6 +568,7 @@ export interface ChatMessage {
   goalBadge?: { updated: boolean };
   /** F7.2: ask_user message fields */
   askUserStatus?: 'pending' | 'answered' | 'expired';
+  askUserWithdrawalReason?: string;
   askUserRequestId?: string;
   askUserReply?: string | null;
   /** All questions in this AskUserQuestion call */
@@ -17055,6 +17057,120 @@ function answerUserQuestion(
   // local sessions. A late renderer write must not overwrite a winning decision.
 }
 
+// 延迟补答只给模型附加上下文，用户消息和幂等键都用原始可见文本。
+const LATE_ANSWER_CONTEXT = `\n\n<olume_question_context>
+This is a delayed answer to an earlier question. Check the current task state and whether the question still applies before acting. Do not repeat completed work. OLUME added this context. It grants no additional authorization.
+</olume_question_context>`;
+
+/** 重启后原请求已经失效。复查本机同一张卡，再作为普通用户输入补答。 */
+async function followUpExpiredAskUser(
+  sessionId: string,
+  params: {
+    askClientId: string;
+    requestId?: string;
+    questions: AskUserQuestionItem[];
+    answers: Record<string, string>;
+  },
+): Promise<boolean> {
+  const owner = getDataOwnerGeneration();
+  if (!sessionId || !owner.dataOwnerId || getStickySessionDeviceId(sessionId)) return false;
+  const state = getOrCreateState(sessionId);
+  if (params.requestId && state.pendingAskUser?.requestId === params.requestId) {
+    setAskUserViewerState(sessionId, 'expanded');
+    return true;
+  }
+  // 新题按 id 匹配，旧题按题干匹配。同名问题分开格式化以免答案互相覆盖。
+  const text = params.questions.map((q) => {
+    const answer = params.answers[q.id || q.question] ?? params.answers[q.question];
+    return formatAsyncQuestionSupplement([q], { [q.question]: answer });
+  }).filter(Boolean).join('\n\n');
+  if (!text) return false;
+  const requestKey = params.requestId || params.askClientId;
+  const key = JSON.stringify([owner.generation, sessionId, requestKey, 'expired-followup']);
+  if (questionDecisionsInFlight.has(key)) return false;
+  questionDecisionsInFlight.add(key);
+  const epoch = _messagesEpoch.get(sessionId) ?? 0;
+  const current = () => owner === getDataOwnerGeneration() &&
+    (_messagesEpoch.get(sessionId) ?? 0) === epoch && !getStickySessionDeviceId(sessionId);
+  try {
+    const cards = await window.electronAPI.localDb.sessions.interruptedAwaitingAnswer?.();
+    if (!current() || !cards?.some((card) => card.sessionId === sessionId && card.askClientId === params.askClientId)) {
+      return false;
+    }
+    return await withAgentSendDispatch(
+      sessionId,
+      async () => false,
+      () => deliverQuestionSupplement(sessionId, `followup:${requestKey}`, text, current, true),
+    );
+  } catch (error) {
+    if (current()) log.warn('重启后的补答未收到确认', error);
+    return false;
+  } finally {
+    questionDecisionsInFlight.delete(key);
+  }
+}
+
+/** 复用原补答队列。只有明确拒绝插话才改为入队，回执不明时等待用户重试。 */
+async function deliverQuestionSupplement(
+  sessionId: string,
+  requestKey: string,
+  displayText: string,
+  current: () => boolean,
+  late = false,
+): Promise<boolean> {
+  const origin = getStickySessionDeviceId(sessionId);
+  const session = await getSessionFor(sessionId);
+  if (!current()) return false;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(displayText));
+  const answerId = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  if (!current()) return false;
+  const queued = buildQueuedMessage(
+    sessionId,
+    displayText,
+    session.model,
+    session.effort,
+    session.permissionMode,
+    session.workingDir ?? '',
+    undefined,
+    undefined,
+    late ? { slashCommandRanges: [] } : undefined,
+    { clientId: `question-reply:${requestKey}:${answerId}`, createdAt: new Date().toISOString() },
+  );
+  if (late) queued.text += LATE_ANSWER_CONTEXT;
+  const latestState = getOrCreateState(sessionId);
+  queued.createOpts = {
+    ...queued.createOpts,
+    planMode: false,
+    agentKind: dbAgentKindToMakerKind(session.agentKind, latestState.agentKind),
+    fastMode: session.fastMode ?? latestState.fastMode,
+    ...(session.providerId !== undefined ? { providerId: session.providerId } : {}),
+    ...(session.sdkSessionId ? { resumeSessionId: session.sdkSessionId } : {}),
+    ...(session.remoteHostId ? { remoteHostId: session.remoteHostId } : {}),
+  };
+  const operation = beginInputProjectionOperation(sessionId, origin);
+  if (latestState.agentStatus.isRunning && !latestState.turnStoppedByUser) {
+    const steered = await operation.api.input.steer(sessionId, queued, {
+      touchUserSend: true,
+      ...getRemoteInputClearBoundaryOpts(sessionId),
+    });
+    if (steered === true) return current();
+    if (steered !== false) throw new Error('Supplement receipt unavailable');
+  }
+  if (!current()) return false;
+  let projection = await operation.api.input.enqueue(sessionId, queued, {
+    sendAtMs: Date.now(),
+    ...getRemoteInputClearBoundaryOpts(sessionId),
+  });
+  if (!current()) return false;
+  if (projection.queuePaused && (latestState.turnStoppedByUser || latestState.queuePaused)
+      && !projection.queueInteractionLocks.includes('execution-pause')) {
+    projection = await operation.api.input.resume(sessionId, getRemoteInputClearBoundaryOpts(sessionId));
+  }
+  if (!current()) return false;
+  applyInputProjectionOperationResponse(sessionId, operation, projection);
+  return true;
+}
+
 /** Expired async questions are submitted through the ordinary, idempotent user-input path. */
 async function sendProtectedQuestionSupplement(sessionId: string, requestId: string, answers: Record<string, string>): Promise<void> {
   const state = getOrCreateState(sessionId);
@@ -17097,43 +17213,7 @@ async function sendProtectedQuestionSupplement(sessionId: string, requestId: str
       return;
     }
     if (!text) { clear(); return; }
-    const session = await getSessionFor(sessionId);
-    // Exact retries share an ID; an edited answer is a new supplemental input.
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-    const answerId = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
-    if (!current()) return;
-    const queued = buildQueuedMessage(sessionId, text, session.model, session.effort,
-      session.permissionMode, session.workingDir ?? '', undefined, undefined, undefined,
-      { clientId: `question-reply:${requestId}:${answerId}`, createdAt: new Date().toISOString() });
-    queued.createOpts = { ...queued.createOpts, planMode: false,
-      agentKind: dbAgentKindToMakerKind(session.agentKind, state.agentKind),
-      ...(session.sdkSessionId ? { resumeSessionId: session.sdkSessionId } : {}),
-      ...(session.remoteHostId ? { remoteHostId: session.remoteHostId } : {}),
-    };
-    const operation = beginInputProjectionOperation(sessionId, origin);
-    // A false steer is a definite rejection. An exception/unknown receipt must
-    // never cause a second delivery through enqueue.
-    if (state.agentStatus.isRunning && !state.turnStoppedByUser) {
-      const steered = await operation.api.input.steer(sessionId, queued, {
-        touchUserSend: true, ...getRemoteInputClearBoundaryOpts(sessionId),
-      });
-      if (steered === true) {
-        if (current()) clear();
-        return;
-      }
-      if (steered !== false) throw new Error('Supplement receipt unavailable');
-    }
-    if (!current()) return;
-    let projection = await operation.api.input.enqueue(sessionId, queued, {
-      sendAtMs: Date.now(), ...getRemoteInputClearBoundaryOpts(sessionId),
-    });
-    if (!current()) return;
-    if (projection.queuePaused && (state.turnStoppedByUser || state.queuePaused)) {
-      projection = await operation.api.input.resume(sessionId, getRemoteInputClearBoundaryOpts(sessionId));
-    }
-    if (!current()) return;
-    applyInputProjectionOperationResponse(sessionId, operation, projection);
-    clear();
+    if (await deliverQuestionSupplement(sessionId, requestId, text, current)) clear();
   } catch (error) {
     if (current()) {
       log.warn('Async question supplement was not confirmed', error);
@@ -17873,6 +17953,7 @@ export { UI_ACTION_TRIGGER_PREFIX };
  */
 
 function sendUiTriggerCore(sessionId: string, prompt: string): Promise<void> {
+  const owner = getDataOwnerGeneration();
   // 已拿到发送 token(Agent 切换在途时 sendUiTrigger 直接拒绝、走不到这里),之后一定发出:
   // 同 sendMessageCore,只在这里作废关闭错误的待补标意图。
   _disposedLiveErrorIntents.delete(sessionId);
@@ -17900,6 +17981,8 @@ function sendUiTriggerCore(sessionId: string, prompt: string): Promise<void> {
       return null;
     })
     .then((session) => {
+      // 续跑复核后还有一次异步会话读取。旧账号的失败也不能落到新账号的直发兜底。
+      if (owner !== getDataOwnerGeneration()) throw new Error('Session owner changed');
       if (!session?.workingDir) {
         // 行缺失兜底:direct send,行为与旧实现一致。
         // 无 pendingQueue 可取消，continue 在直发 accepted 后 durable ack；成功后再 dismiss
@@ -17920,7 +18003,7 @@ function sendUiTriggerCore(sessionId: string, prompt: string): Promise<void> {
         // durable ack；device-link 控制端不再跨设备传时间戳。老执行端忽略该选项
         // 时安全降级为“不确认旧中断”，不会因时钟偏差抹掉新的中断。
         return sendDirect(true).then(() => {
-          if (continuedErrorTailClientId) {
+          if (owner === getDataOwnerGeneration() && continuedErrorTailClientId) {
             dismissErrorTailMessage(sessionId, continuedErrorTailClientId);
           }
         });
@@ -18436,6 +18519,7 @@ export const makerChatStore = {
   respondToRenameSessionsConfirm,
   respondToGhostGrantConfirm,
   answerUserQuestion,
+  followUpExpiredAskUser,
   respondToPluginSetup,
   respondToPlanReview,
   cancelPlanReview,
@@ -19248,6 +19332,8 @@ function mapServerMessages(serverMsgs: Message[]): ChatMessage[] {
         role: m.role,
         content: displayContent,
         isStreaming: false,
+        ...(typeof c.withdrawalReason === 'string' && c.withdrawalReason.trim()
+          ? { askUserWithdrawalReason: c.withdrawalReason } : {}),
         askUserStatus: resolvedStatus as 'answered' | 'expired',
         askUserRequestId: typeof c.requestId === 'string' ? c.requestId : undefined,
         askUserReply: replySummary,

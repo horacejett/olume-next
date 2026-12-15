@@ -159,7 +159,7 @@ import {
   CONTINUE_AFTER_ERROR_PROMPT,
 } from '../../../shared/interruptedTurn';
 import { CLAUDE_SUBSCRIPTION_OPUS_PLAN_MISMATCH_REASON } from '../../../shared/claudeGatewayError';
-import { refreshPendingAlerts } from '@/hooks/usePendingAlertAttention';
+import { refreshPendingAlerts, useInterruptedAskClientId } from '@/hooks/usePendingAlertAttention';
 import { CredentialSwitchWaitBanner } from '@/components/chat/CredentialSwitchWaitBanner';
 import { UpgradeBanner } from '@/components/chat/UpgradeBanner';
 import { WorktreeRestoreBanner } from '@/components/chat/WorktreeRestoreBanner';
@@ -2646,6 +2646,13 @@ function CCAgentSessionContent({
       mainTurnActiveForSession,
     ],
   );
+  // 卡片与普通中断横幅共用同一显示条件，避免续跑已排队时又打开补答。
+  const showInterruptedTurn = !readOnly && !errorTailMsg && interruptedFromSession &&
+    !syntheticContinuationPending && !error && !credentialSwitchWait && !isStreaming && !agentStatus.isRunning;
+  const interruptedAskClientId = useInterruptedAskClientId(
+    showInterruptedTurn && !turnActiveDeviceId && !cindyMakeInputLocked ? sessionId : undefined,
+  );
+  const [reopenedAskClientId, setReopenedAskClientId] = useState<string | null>(null);
   // 打开会话且中断判定不成立(peer 已忽略 / 续跑已完成 / 用户已操作)时重算告警:
   // 红点是 pending-alerts 的派生,这里只触发重查,由差分决定清不清 —— 不直接清点,
   // 否则会抹掉同一会话上仍未处理的错误尾行告警。
@@ -2684,6 +2691,7 @@ function CCAgentSessionContent({
   }, [syntheticContinuationPending, remoteDeviceId, sessionId]);
   const handleSessionInterruptContinue = useCallback(async () => {
     if (!sessionId) return;
+    const owner = getDataOwnerGeneration();
     setSessionInterruptAcked(true);
     try {
       // main 侧把续跑项插到队首；durable ack 延后到 vendor dispatch 成功后，
@@ -2694,26 +2702,30 @@ function CCAgentSessionContent({
       // 同 handleErrorTailContinue:enqueue 成功但续跑还没落库、durable ack 也要等
       // dispatch 成功,而横幅已隐藏 —— 先临时清点保持一致,排队被取消时由 pending
       // 落回 false 的 effect 重算恢复。远程会话同样延后(见那里的说明)。
+      if (owner !== getDataOwnerGeneration()) return;
       if (!remoteDeviceId) ackErrorAlertHandled(sessionId);
       await markCurrentUnreadFailedScheduleRun();
     } catch (err) {
+      if (owner !== getDataOwnerGeneration()) return;
       setSessionInterruptAcked(false);
       toast.error(err instanceof Error ? err.message : String(err));
     }
   }, [markCurrentUnreadFailedScheduleRun, remoteDeviceId, sessionId]);
   const handleSessionInterruptDismiss = useCallback(() => {
     if (!sessionId) return;
+    const owner = getDataOwnerGeneration();
     void markCurrentUnreadFailedScheduleRun().then((marked) => {
-      if (!marked) return;
+      if (!marked || owner !== getDataOwnerGeneration()) return;
       setSessionInterruptAcked(true);
       return ackInterruptedTurnFor(sessionId)
         .then(() => {
           // 远程会话同 handleErrorTailDismiss:ack 落的是被控端 DB,控制端本机库里没有
           // 这个会话,派生腿管不到它的红点 —— 显式 ack。本机会话靠 ended 落库广播的
           // sessions:patched(lastTurnEndedAt)收敛,不重复 ack。
-          if (remoteDeviceId) ackErrorAlertHandled(sessionId);
+          if (owner === getDataOwnerGeneration() && remoteDeviceId) ackErrorAlertHandled(sessionId);
         })
         .catch((err) => {
+          if (owner !== getDataOwnerGeneration()) return;
           // 落库失败(典型:device-link 断连时忽略远程中断)必须复位闩锁 —— 否则横幅
           // 永久隐藏而中断并未被确认,红点还挂着,用户不离开再重进就没法重试
           // (PR #879 review P1)。与 handleSessionInterruptContinue 的失败处理一致。
@@ -5277,6 +5289,8 @@ function CCAgentSessionContent({
       botUnreadBoundaryAt={botChatIdentity ? botUnreadBoundaryAt : null}
       onBotReadThrough={viewVisible ? onBotReadThrough : undefined}
       messages={timelineMessages}
+      reopenAskClientId={interruptedAskClientId}
+      onReopenedAskChange={setReopenedAskClientId}
       activeVoiceCallId={activeVoiceCallId}
       historyVisibleAfter={session?.source === 'side-chat' ? new Date(session.createdAt).getTime() : undefined}
       onAskInSideChat={!readOnly && canNavigateSession && sessionId && session?.source !== 'side-chat' && session?.source !== 'bot'
@@ -5748,14 +5762,8 @@ function CCAgentSessionContent({
 
             {/* interrupted-turn-resume(简化版):session 双时间戳驱动的中断提示。
               历史中断行(上方 errorTailMsg 判定)优先;互斥条件与 error-tail 同款。 */}
-            {!readOnly &&
-              !errorTailMsg &&
-              interruptedFromSession &&
-              !syntheticContinuationPending &&
-              !error &&
-              !credentialSwitchWait &&
-              !isStreaming &&
-              !agentStatus.isRunning &&
+            {showInterruptedTurn &&
+              (!interruptedAskClientId || reopenedAskClientId !== interruptedAskClientId) &&
               sessionId && (
                 <InterruptedTurnBanner
                   onContinue={handleSessionInterruptContinue}

@@ -68,6 +68,9 @@ vi.mock('@/lib/composerDraftStore', () => ({
   }),
 }));
 
+import { get as getSession } from '@/lib/sessionService';
+import { CONTINUE_AFTER_APP_EXIT_PROMPT } from '../../shared/interruptedTurn';
+import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { aroundClientId, updateContent as updateMessageContent } from '@/lib/messageService';
 import { makerChatStore, type AskUserQuestionItem } from '@/lib/makerChatStore';
 
@@ -87,6 +90,7 @@ function emptyProjection(sessionId: string) {
     error: null,
     recovery: null,
     errorRetryText: null,
+    credentialSwitchWait: null,
   };
 }
 
@@ -133,6 +137,7 @@ function installElectronBridge(): void {
         listActive: vi.fn(async () => []),
       },
       localDb: {
+        sessions: { interruptedAwaitingAnswer: vi.fn(async () => [{ sessionId: SESSION_ID, askClientId: 'exit-card' }]) },
         messages: {
           onCreated: vi.fn(() => vi.fn()),
         },
@@ -317,6 +322,94 @@ describe('ask_user 与 done 的时序', () => {
     }
     expect(window.electronAPI.maker.input.enqueue).toHaveBeenCalledTimes(action === 'stop' ? 1 : 0);
     expect(window.electronAPI.maker.input.resume).toHaveBeenCalledTimes(action === 'stop' ? 1 : 0);
+  });
+
+  describe('重启后向原会话补答', () => {
+    const send = () => makerChatStore.followUpExpiredAskUser(SESSION_ID, {
+      askClientId: 'exit-card', requestId: 'exit-request',
+      questions: [{ id: 'a', question: '范围？' }, { id: 'b', question: '范围？' }, { question: '备注？' }],
+      answers: { a: '甲', b: '乙', '备注？': '原样' },
+    });
+    beforeEach(() => setDataOwnerGeneration('owner-a'));
+    afterEach(() => setDataOwnerGeneration(null));
+
+    it('只作为新输入发送，保留同名问题与旧题干，丢失回执后重试使用相同 ID', async () => {
+      const { input, resolveInteraction } = window.electronAPI.maker;
+      vi.mocked(input.enqueue).mockRejectedValueOnce(new Error('lost receipt'));
+      const first = send();
+      expect(await send()).toBe(false);
+      expect(await first).toBe(false);
+      expect(await send()).toBe(true);
+      expect(resolveInteraction).not.toHaveBeenCalled();
+      const calls = vi.mocked(input.enqueue).mock.calls;
+      expect(calls).toHaveLength(2);
+      const queued = calls[0][1];
+      expect(queued.clientId).toMatch(/^question-reply:followup:exit-request:/);
+      expect(queued.clientId).toBe(calls[1][1].clientId);
+      expect(queued.createOpts?.planMode).toBe(false);
+      expect(queued.text).toContain('delayed answer');
+      expect(queued.text).toContain('<olume_question_context>');
+      expect(queued.persistedContent).not.toContain('<olume_question_context>');
+      expect(queued.chatMessage.content).toBe('> 范围？\n\n甲\n\n> 范围？\n\n乙\n\n> 备注？\n\n原样');
+      expect(queued.persistedContent).not.toContain('delayed answer');
+    });
+
+    it('卡片已答、撤回或被另一张替换时不再投递', async () => {
+      vi.mocked(window.electronAPI.localDb.sessions.interruptedAwaitingAnswer!).mockResolvedValueOnce([
+        { sessionId: SESSION_ID, askClientId: 'new-card' },
+      ]);
+      expect(await send()).toBe(false);
+      expect(window.electronAPI.maker.input.enqueue).not.toHaveBeenCalled();
+    });
+
+    it.each(['owner-a', 'owner-b'])('异步复核时切换账号代次 %s 不再投递', async (owner) => {
+      vi.mocked(window.electronAPI.localDb.sessions.interruptedAwaitingAnswer!).mockImplementationOnce(async () => {
+        setDataOwnerGeneration(owner);
+        return [{ sessionId: SESSION_ID, askClientId: 'exit-card' }];
+      });
+      expect(await send()).toBe(false);
+      expect(window.electronAPI.maker.input.enqueue).not.toHaveBeenCalled();
+    });
+
+    it('普通续跑已复核，读取任务元数据时切号也不得入队或直发', async () => {
+      vi.mocked(getSession).mockImplementationOnce(async () => {
+        setDataOwnerGeneration('owner-b');
+        throw new Error('owner switched');
+      });
+      await expect(makerChatStore.sendUiTrigger(SESSION_ID, CONTINUE_AFTER_APP_EXIT_PROMPT)).rejects.toThrow('Session owner changed');
+      expect(window.electronAPI.maker.send).not.toHaveBeenCalled();
+      expect(window.electronAPI.maker.input.enqueue).not.toHaveBeenCalled();
+    });
+
+    it('用户暂停执行时补答可以入队，但不能解除执行锁', async () => {
+      const { input } = window.electronAPI.maker;
+      makerChatStore.stopSession(SESSION_ID);
+      await vi.waitFor(() => expect(makerChatStore.getSnapshot(SESSION_ID).queuePaused).toBe(true));
+      vi.mocked(input.enqueue).mockResolvedValueOnce({
+        ...emptyProjection(SESSION_ID), queuePaused: true, queueInteractionLocks: ['execution-pause'],
+      });
+      expect(await send()).toBe(true);
+      expect(input.enqueue).toHaveBeenCalledOnce();
+      expect(input.resume).not.toHaveBeenCalled();
+    });
+
+    it('插话回执不明时不再重复入队', async () => {
+      const { input } = window.electronAPI.maker;
+      onEvent?.({ sessionId: SESSION_ID, event: { type: 'status', source: 'codex', data: { isRunning: true } } });
+      vi.mocked(input.steer).mockRejectedValueOnce(new Error('lost receipt'));
+      expect(await send()).toBe(false);
+      expect(input.steer).toHaveBeenCalledOnce();
+      expect(input.enqueue).not.toHaveBeenCalled();
+    });
+
+    it('已恢复的同一活问题只展开，不调用旧 resolver 或入队', async () => {
+      emitAskUserRequest('exit-request');
+      makerChatStore.setAskUserViewerState(SESSION_ID, 'minimized');
+      expect(await send()).toBe(true);
+      expect(makerChatStore.getSnapshot(SESSION_ID).askUserViewerState).toBe('expanded');
+      expect(window.electronAPI.maker.resolveInteraction).not.toHaveBeenCalled();
+      expect(window.electronAPI.maker.input.enqueue).not.toHaveBeenCalled();
+    });
   });
 
   it('keeps the same delivery ID when a supplemental receipt is lost and retried', async () => {

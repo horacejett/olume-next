@@ -514,6 +514,8 @@ interface MessageStreamProps {
   /** Returns the current numeric content width for geometry consumers without rerendering. */
   getContentWidth?: () => number;
   /** Message clientId to scroll into view and briefly highlight after search navigation. */
+  reopenAskClientId?: string | null;
+  onReopenedAskChange?: (clientId: string | null) => void;
   focusMessageClientId?: string | null;
   /** Incremented by the parent for each search navigation, including repeated hits. */
   focusMessageRequestId?: number;
@@ -1525,6 +1527,7 @@ export function buildRenderItems(
   taskUpdates?: ReadonlyMap<string, AgentTaskUpdate>,
   ghostCards?: GhostCardSnapshot,
   opts?: {
+    reopenAskClientId?: string | null;
     /** Live cards must belong to this task; explicit result IDs support history/forks. */
     sessionId?: string;
     /**
@@ -2022,13 +2025,14 @@ export function buildRenderItems(
       turnStartIdx = i;
     }
 
-    // ask_user: pending lives in the bottom input overlay; expired/unanswered
-    // questions have no user selection to show. Only the answered state surfaces
-    // in the stream — rendered by AskUserQuestionBubble so the choice the user
-    // made stays visible after the agent moves on.
+    // 活问题由输入区处理。重启后只恢复本机指定的那张过期卡片，已答记录照常展示。
     if (msg.role === 'ask_user' && msg.askUserStatus !== 'answered') {
-      i++;
-      continue;
+      const reopen = msg.clientId === opts?.reopenAskClientId && msg.askUserStatus === 'expired'
+        && !msg.askUserWithdrawalReason && (msg.askUserQuestions?.length || msg.content.trim());
+      if (!reopen) {
+        i++;
+        continue;
+      }
     }
 
     if (msg.role === 'tool_use') {
@@ -2455,6 +2459,7 @@ export function buildCachedRenderItems(
     ghostCards,
     ghostCards?.version,
     opts?.sessionId,
+    opts?.reopenAskClientId,
     opts?.historyWindowIncomplete,
     opts?.turnChangeSets,
     opts?.workingDir,
@@ -2596,6 +2601,7 @@ export function buildMessageStreamRenderProjection({
         ghostCardSnapshot,
         ghostCardSnapshot?.version,
         renderOptions?.sessionId,
+        renderOptions?.reopenAskClientId,
         renderOptions?.turnChangeSets,
         renderOptions?.workingDir,
         renderOptions?.botSessionId,
@@ -3019,6 +3025,8 @@ export function MessageStream({
   bottomCenterClearanceOffset,
   contentWidth,
   getContentWidth,
+  reopenAskClientId,
+  onReopenedAskChange,
   focusMessageClientId,
   focusMessageRequestId,
   forkOrigin,
@@ -3281,7 +3289,7 @@ export function MessageStream({
     historyProjection,
     generatedFilesItemCache: generatedFilesItemCacheRef.current,
     renderOptions: {
-      sessionId, turnChangeSets, workingDir,
+      sessionId, reopenAskClientId, turnChangeSets, workingDir,
       botSessionId: simplifiedBotConversation ? sessionId : undefined,
       activeVoiceCallId,
       markdownImageTargetCache: markdownImageTargetCacheRef.current,
@@ -3302,6 +3310,7 @@ export function MessageStream({
         simplifiedBotConversation,
         activeVoiceCallId,
         sessionId,
+        reopenAskClientId,
         cindyMakeSessionId,
         cindyMakeCompletionInComposer,
         subagentRunStatuses,
@@ -3310,6 +3319,7 @@ export function MessageStream({
       () =>
         buildCachedRenderItems(displayMessages, taskUpdates, ghostCardSnapshot, {
           sessionId,
+          reopenAskClientId,
           historyWindowIncomplete:
             !historyLoaded || Boolean(hasMoreMessages) || historyWindowHasIsland,
           turnChangeSets,
@@ -3325,6 +3335,7 @@ export function MessageStream({
     ),
   }), [
     displayMessages,
+    reopenAskClientId,
     activeVoiceCallId,
     cindyMakeSessionId,
     cindyMakeCompletionInComposer,
@@ -3393,6 +3404,15 @@ export function MessageStream({
     visibleGeneratedFileKeys,
     workGroupProjection,
   ]);
+  // 历史快照和原始消息窗口可以不同。只有最终消息流确实有可答卡时才收起中断横幅。
+  useLayoutEffect(() => {
+    if (!onReopenedAskChange) return;
+    const found = reopenAskClientId && allRenderItems.some((item) => item.type === 'message'
+      && item.message.role === 'ask_user' && item.message.askUserStatus === 'expired'
+      && item.message.clientId === reopenAskClientId);
+    onReopenedAskChange(found ? reopenAskClientId : null);
+  }, [allRenderItems, reopenAskClientId, onReopenedAskChange]);
+
   const renderMetadataItems = renderMetadataProjection(allRenderItems);
   const botMessageTimeGroups = useMemo(() => {
     if (!simplifiedBotConversation) return new Map<string, number>();
@@ -6706,6 +6726,7 @@ export function MessageStream({
                     const messageNode = (
                       <MessageItem
                         message={msg}
+                        reopenAskFollowUp={msg.role === 'ask_user' && msg.clientId === reopenAskClientId}
                         toolResult={singleResultMap.get(msg.clientId)}
                         workingDir={workingDir}
                         sessionId={sessionId}
@@ -6903,6 +6924,7 @@ function withAssistantAvatar(avatar: ReactNode | undefined, bubble: ReactNode): 
 
 const MessageItem = memo(function MessageItem({
   message,
+  reopenAskFollowUp,
   toolResult,
   workingDir,
   sessionId,
@@ -6926,6 +6948,7 @@ const MessageItem = memo(function MessageItem({
   sessionSource,
 }: {
   message: ChatMessage;
+  reopenAskFollowUp?: boolean;
   toolResult?: string;
   workingDir: string;
   /** Forwarded to User/AssistantMessage so the Fork button can call the IPC. */
@@ -7134,7 +7157,20 @@ const MessageItem = memo(function MessageItem({
       // (consumed by tool_use card or group), but render as fallback
       return null;
     case 'ask_user':
-      return <AskUserQuestionBubble message={message} />;
+      return (
+        <AskUserQuestionBubble
+          message={message}
+          sessionId={sessionId}
+          autoOpenFollowUp={reopenAskFollowUp}
+          onFollowUp={reopenAskFollowUp && sessionId ? (questions, answers) =>
+            makerChatStore.followUpExpiredAskUser(sessionId, {
+              askClientId: message.clientId,
+              requestId: message.askUserRequestId,
+              questions,
+              answers,
+            }) : undefined}
+        />
+      );
     case 'plan_review':
       // 计划正文是会话消息内容,解析上下文与 AssistantMessage 保持一致
       // (currentSessionId 缺失会让远程会话里计划内的媒体链接绕过

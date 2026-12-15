@@ -13,6 +13,11 @@ import { messages, sessions } from '../../schema';
 const h = vi.hoisted(() => ({
   db: null as ReturnType<typeof drizzle> | null,
   sqlite: null as InstanceType<typeof import('better-sqlite3')> | null,
+  dbUserId: 'test-user',
+  clientEpoch: 1,
+  ownerGeneration: 1,
+  assertTrusted: vi.fn(),
+  expose: vi.fn<(name: string, api: Window['electronAPI']) => void>(),
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   tapWindowBroadcast: vi.fn(),
   emitSessionCreated: vi.fn(),
@@ -20,6 +25,13 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('electron', () => ({
+  contextBridge: { exposeInMainWorld: h.expose },
+  webUtils: { getPathForFile: vi.fn() },
+  ipcRenderer: {
+    sendSync: () => ({}),
+    on: vi.fn(),
+    invoke: (channel: string, ...args: unknown[]) => h.handlers.get(channel)!({}, ...args),
+  },
   app: { getPath: vi.fn(() => '/tmp/olume-hidden-task-fixture') },
   ipcMain: {
     handle: vi.fn((channel: string, handler: (...args: unknown[]) => unknown) => {
@@ -36,7 +48,7 @@ vi.mock('../../client/current', () => {
   return {
     getDbClient: () => client,
     getCurrentDbClientUserId: () => 'test-user',
-    getCurrentDbClientSnapshot: () => ({ client, userId: 'test-user', clientEpoch: 1 }),
+    getCurrentDbClientSnapshot: () => ({ client, userId: h.dbUserId, clientEpoch: h.clientEpoch }),
   };
 });
 vi.mock('../../dialogueWorkspace', () => ({ ensureDialogueWorkspaceDir: vi.fn() }));
@@ -44,6 +56,11 @@ vi.mock('../../../git-context/prRefsStore', () => ({ recomputePrRefsForSession: 
 vi.mock('../../../imageCacheStore', () => ({ removeSession: vi.fn(async () => undefined) }));
 vi.mock('../recentWorkdirs', () => ({ upsertRecentWorkdir: vi.fn(async () => undefined) }));
 vi.mock('../../../device-link/broadcast-tap.js', () => ({
+  captureDataOwnerBroadcastScope: () => ({
+    ownerScopeKey: String(h.ownerGeneration),
+    ownerStamp: { dataOwnerId: 'test-user', ownerGeneration: h.ownerGeneration },
+  }),
+  isDataOwnerBroadcastScopeCurrent: (scope: { ownerScopeKey: string }) => scope.ownerScopeKey === String(h.ownerGeneration),
   getSafeDataOwnerPushStamp: vi.fn(() => undefined),
   tapWindowBroadcast: h.tapWindowBroadcast,
 }));
@@ -51,7 +68,7 @@ vi.mock('../../agentIslandSessionPatch', () => ({ notifyAgentIslandSessionPatch:
 vi.mock('../sessionCreatedBroadcast', () => ({ emitSessionCreated: h.emitSessionCreated }));
 vi.mock('../../../messagePersistBroadcaster', () => ({ noteSessionClearBoundary: vi.fn() }));
 vi.mock('../../../sessionTaskSummary.js', () => ({ backfillPinnedSessionSummaries: vi.fn() }));
-vi.mock('../../../security/trustedAppRenderer.js', () => ({ assertTrustedAppRendererEvent: vi.fn(), isTrustedAppRendererWindow: () => true }));
+vi.mock('../../../security/trustedAppRenderer.js', () => ({ assertTrustedAppRendererEvent: h.assertTrusted, isTrustedAppRendererWindow: () => true }));
 
 import { registerSessionIpc } from '../sessions';
 import { setSessionHidden } from '../sessionHidden';
@@ -156,10 +173,46 @@ function readRow(id: string): { hidden_at: number | null; updated_at: number } {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.dbUserId = 'test-user';
   h.handlers.clear();
   createDb();
   resetHiddenSessionRegistryForTesting();
   registerSessionIpc();
+});
+
+describe('重启恢复 IPC', () => {
+  it('本机可见的未答卡片和普通续跑互斥，隐藏任务不出现在两个入口', async () => {
+    h.sqlite!.exec(`
+      UPDATE sessions SET active_turn_started_at = 100;
+      INSERT INTO messages (id, client_id, session_id, role, content, created_at) VALUES
+        ('1', 'ask-visible', 'visible', 'ask_user', '{"status":"pending"}', 120),
+        ('2', 'ask-hidden', 'background', 'ask_user', '{"status":"pending"}', 130);
+    `);
+    // 用实际 preload 注册的函数调用本机 IPC，覆盖通道、入参和返回格式。
+    await import('../../../../preload/preload');
+    const sessionsApi = h.expose.mock.calls.find(([name]) => name === 'electronAPI')![1].localDb.sessions;
+    expect(await sessionsApi.interruptedAwaitingAnswer!()).toEqual([
+      { sessionId: 'visible', askClientId: 'ask-visible' },
+    ]);
+    expect(await sessionsApi.interruptedResumeCandidates()).toEqual([
+      { sessionId: 'plugin-visible', interruptedAt: 100, activity: null },
+    ]);
+    expect(h.assertTrusted).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['interrupted-awaiting-answer', 'interrupted-resume-candidates'])('%s 拒绝非受信窗口、换代和数据库重建前发出的查询', async (channel) => {
+    const read = h.handlers.get(`local-db:sessions:${channel}`)!;
+    h.assertTrusted.mockImplementationOnce(() => { throw new Error('untrusted'); });
+    await expect(read({})).rejects.toThrow('untrusted');
+    const beforeSwitch = read({});
+    h.ownerGeneration++;
+    await expect(beforeSwitch).rejects.toThrow('Session owner changed');
+    const beforeReopen = read({});
+    h.clientEpoch++;
+    await expect(beforeReopen).rejects.toThrow('Session owner changed');
+    h.dbUserId = 'still-opening-previous-user';
+    await expect(read({})).rejects.toThrow('Session owner changed');
+  });
 });
 
 describe('plugin background tasks in the local task list', () => {

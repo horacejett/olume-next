@@ -168,6 +168,80 @@ function page(entry: string, withRetirementNavigation = false) {
   );
 }
 
+describe('插件侧栏跟随当前详情', () => {
+  const meeting: InstalledGhost = {
+    manifest: { ...detail.manifest, id: 'meeting', name: '会议', panel: { html: 'panel.html', position: 'tab' } },
+    dir: path.join('plugins', 'meeting'),
+    enabled: true,
+    approval: { state: 'approved', revision: 'meeting-test' },
+  };
+  const knowledge: InstalledGhost = {
+    ...meeting,
+    manifest: { ...detail.manifest, id: 'knowledge', name: '知识库' },
+    dir: path.join('plugins', 'knowledge'),
+  };
+  beforeEach(() => {
+    window.electronAPI.ghosts.listSync = () => ({ ghosts: [meeting, knowledge] });
+  });
+
+  it('查看同一插件保留面板，切到其他插件后返回列表不再显示旧面板', async () => {
+    render(page('/plugins?panel=meeting'));
+    const panel = () => screen.queryByTestId('replacement-panel');
+    expect((await screen.findByTestId('replacement-panel')).textContent).toBe('meeting');
+    const back = () => fireEvent.click(screen.getByRole('button', { name: 'settings.ghosts.detail.backToList' }));
+    fireEvent.click(screen.getByText('会议'));
+    await screen.findByRole('heading', { level: 1, name: '会议' });
+    expect(panel()?.textContent).toBe('meeting');
+    back();
+    expect(panel()?.textContent).toBe('meeting');
+    fireEvent.click(await screen.findByText('知识库'));
+    await screen.findByRole('heading', { level: 1, name: '知识库' });
+    expect(panel()).toBeNull();
+    back();
+    expect(panel()).toBeNull();
+  });
+
+  it('查看其他市场插件时关闭已装插件的侧栏', async () => {
+    auth.mode = 'cloud';
+    render(page('/plugins?panel=meeting'));
+    await screen.findByTestId('replacement-panel');
+    fireEvent.click(await screen.findByText(detail.name));
+    await screen.findByRole('heading', { level: 1, name: detail.name });
+    expect(screen.queryByTestId('replacement-panel')).toBeNull();
+  });
+
+  it('从另一插件详情显式打开会议面板时，保留新面板并离开旧详情', async () => {
+    function OpenMeeting() {
+      const navigate = useNavigate();
+      return <button onClick={() => navigate('/plugins?panel=meeting')}>打开会议</button>;
+    }
+    render(<MemoryRouter initialEntries={['/plugins?ghost=knowledge']}>
+      <OpenMeeting /><GhostPluginPage />
+    </MemoryRouter>);
+    await screen.findByRole('heading', { level: 1, name: '知识库' });
+    fireEvent.click(screen.getByRole('button', { name: '打开会议' }));
+    expect((await screen.findByTestId('replacement-panel')).textContent).toBe('meeting');
+    expect(screen.queryByRole('heading', { level: 1, name: '知识库' })).toBeNull();
+  });
+
+  it('已打开的插件卸载后自动关闭，重新安装不恢复旧面板', async () => {
+    const changed = new Set<Parameters<typeof window.electronAPI.ghosts.onChanged>[0]>();
+    window.electronAPI.ghosts.onChanged = (listener) => {
+      changed.add(listener);
+      return () => { changed.delete(listener); };
+    };
+    render(page('/plugins?panel=meeting'));
+    await screen.findByTestId('replacement-panel');
+    const publish = (ghosts: InstalledGhost[]) => act(async () => {
+      changed.forEach((listener) => listener({ ghosts }));
+    });
+    await publish([knowledge]);
+    expect(screen.queryByTestId('replacement-panel')).toBeNull();
+    await publish([meeting, knowledge]);
+    expect(screen.queryByTestId('replacement-panel')).toBeNull();
+  });
+});
+
 // Unit: PR #6433 reproduced a user Skill stealing the creation action when Claude
 // namespaces the built-in command. Click the real action, then run the production
 // command lookup/dispatch rewrite; existing prompt checks never covered ownership.

@@ -2477,12 +2477,12 @@
         "dbSlimmingToastCompleted": "Database cleanup complete; freed {{size}}",
         "dbSlimmingHistoryCleared": "History has been cleared",
         "dbSlimmingFailure": {
-          "backup-failed": "The database backup could not be created or retained. No history was cleaned.",
-          "cleanup-failed": "Database cleanup did not finish. The original database is unchanged.",
+          "backup-failed": "The database backup could not be created or retained.",
+          "cleanup-failed": "Database cleanup did not finish.",
           "database-in-use": "Another instance is using the database, so cleanup was not run.",
           "insufficient-space": "There was not enough disk space to clean up the database.",
-          "integrity-check-failed": "The database integrity check failed. The original database was restored.",
-          "replacement-failed": "The compacted database could not be installed. The original database was restored.",
+          "integrity-check-failed": "The database integrity check failed.",
+          "replacement-failed": "The compacted database could not be installed.",
           "recovery-failed": "Database recovery failed. {{appName}} stopped opening the database to protect the original data.",
           "unknown": "Database cleanup did not finish. Try again."
         },
@@ -10634,6 +10634,13 @@
       "remove": "Remove",
       "removeAria": "Remove {{platform}}",
       "empty": "Add a bot you already have, or connect personal WeChat below, and {{name}} will reply there.",
+      "feishuReply": {
+        "reactions": "Emoji reactions",
+        "reactionsHint": "Automatically react to incoming messages with an emoji.",
+        "progressCard": "Progress card",
+        "progressCardHint": "Turn off to skip progress cards and get the result in a new message when it’s ready.",
+        "saveFailed": "Couldn’t save. Try again."
+      },
       "externalNote": "Anyone who messages this bot is talking to {{name}}. Your own messages run with {{name}}’s permissions; everyone else gets a separate hidden task with restricted permissions.",
       "sharedMemoryNote": "{{name}} uses information from here and from other conversations together. To keep memories separate, use another BOT.",
       "groups": {

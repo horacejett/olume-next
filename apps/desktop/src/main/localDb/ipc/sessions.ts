@@ -110,7 +110,7 @@ import {
   listInterruptedPendingSessionIds,
   setOnSessionTurnEndedPersisted,
 } from '../sessionActiveTurn';
-import { listInterruptedResumeCandidateRows } from '../interruptedResumeCandidates';
+import { listInterruptedAwaitingAnswer, listInterruptedResumeCandidateRows } from '../interruptedResumeCandidates';
 import { formatIslandToolDetail } from '../../agent-island/toolDetail';
 import { createLocalizedToolRowWording } from '../../agent-island/toolWording';
 import { dismissErrorMessage, rebroadcastAgentSwitchBoundary } from './messages';
@@ -207,6 +207,23 @@ function isOwnerScopeCurrent(scope: OwnerScope): boolean {
   } catch {
     return true;
   }
+}
+
+/** 两次或更多查询只能使用捕获的同一客户端，切号或重开数据库后丢弃旧结果。 */
+async function readInterruptedSessions<T>(read: (client: DbClient) => Promise<T>): Promise<T> {
+  const owner = broadcastTap.captureDataOwnerBroadcastScope();
+  const snapshot = readCurrentDbClientSnapshot();
+  if (!snapshot || snapshot.userId !== owner.ownerStamp?.dataOwnerId ||
+      !broadcastTap.isDataOwnerBroadcastScopeCurrent(owner)) {
+    throwIpcError('PRECONDITION_FAILED', 'Session owner changed');
+  }
+  const result = await read(snapshot.client);
+  const current = readCurrentDbClientSnapshot();
+  if (!broadcastTap.isDataOwnerBroadcastScopeCurrent(owner) || current?.client !== snapshot.client ||
+      current.userId !== snapshot.userId || current.clientEpoch !== snapshot.clientEpoch) {
+    throwIpcError('PRECONDITION_FAILED', 'Session owner changed');
+  }
+  return result;
 }
 
 async function withStatusWriteLock<T>(
@@ -1709,12 +1726,17 @@ export function registerSessionIpc(
     return listInterruptedPendingSessionIds();
   });
 
-  // 启动「继续上次中断的任务」弹窗:同一批中断会话,附中断时间与中断那一轮最后一次
+  ipcMain.handle('local-db:sessions:interrupted-awaiting-answer', async (event) => {
+    assertTrustedAppRendererEvent(event);
+    return readInterruptedSessions(listInterruptedAwaitingAnswer);
+  });
+
+  // 启动「继续上次中断的任务」弹窗:排除待答卡片后的中断会话,附中断时间与中断那一轮最后一次
   // 工具调用的文案(与灵动岛同源)。查询带 bootAt 守卫,任何时刻调用都不会把本进程
   // 正在跑的 turn 算进来。只服务本机顶层 renderer,不进 device-link allowlist。
   ipcMain.handle('local-db:sessions:interrupted-resume-candidates', async (event) => {
     assertTrustedAppRendererEvent(event);
-    const rows = await listInterruptedResumeCandidateRows();
+    const rows = await readInterruptedSessions(listInterruptedResumeCandidateRows);
     const wording = createLocalizedToolRowWording();
     return rows.map(({ sessionId, interruptedAt, lastToolUse }) => ({
       sessionId,

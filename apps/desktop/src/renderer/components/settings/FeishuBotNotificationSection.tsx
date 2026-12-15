@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useFeishuBot } from '@/hooks/useFeishuBot';
 import { useFeishuNotificationSettings } from '@/hooks/useFeishuNotificationSettings';
+import { PersonalFeishuReplySection } from './FeishuReplySettings';
 import { ImLifecycleAnnouncementSection } from './ImLifecycleAnnouncementSection';
 
 export function FeishuBotNotificationSection() {
@@ -30,6 +31,7 @@ export function FeishuBotNotificationSection() {
 
   return (
     <>
+      <PersonalFeishuReplySection />
       <ImLifecycleAnnouncementSection
         label={t('settings.feishuBot.lifecycleAnnouncement.label')}
         cellLabel={t('settings.feishuBot.lifecycleAnnouncement.cellLabel')}

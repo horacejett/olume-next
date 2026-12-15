@@ -1,4 +1,5 @@
 import { LEGACY_OLUME_IMPORT_CHANNEL, type LegacyOlumeImportApi } from '../shared/legacyOlumeImport.js';
+import type { InterruptedAwaitingAnswer } from '../shared/interruptedTurn';
 import type { VoiceConversationApi } from '../shared/voiceConversation';
 import { createAccessibilitySupportBridge } from './accessibilitySupport';
 import { createGatewayBindingBridge } from './gatewayBinding';
@@ -2498,6 +2499,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
       mode: import('../shared/botImConnection').BotImGroupActivationMode;
     }): Promise<import('../shared/botImConnection').BotImConnectionGroupsPayload> =>
       ipcRenderer.invoke('botImConnection:set-group-activation', payload),
+    setFeishuReplySetting: async (payload: import('../shared/botImConnection').FeishuReplySettingInput): Promise<import('../shared/botImConnection').BotImConnectionListPayload> => {
+      await ipcRenderer.invoke('botImConnection:set-feishu-reply-setting', payload);
+      return ipcRenderer.invoke('botImConnection:list');
+    },
     listLanes: (payload: {
       id: string;
     }): Promise<import('../shared/botImConnection').BotImConnectionLanesPayload> =>
@@ -5752,6 +5757,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       /** interrupted-turn-resume:「疑似中断」(startedAt > endedAt)的 active 会话 id。 */
       interruptedPending: (): Promise<string[]> =>
         ipcRenderer.invoke('local-db:sessions:interrupted-pending'),
+      interruptedAwaitingAnswer: (): Promise<InterruptedAwaitingAnswer[]> =>
+        ipcRenderer.invoke('local-db:sessions:interrupted-awaiting-answer'),
       /** 启动「继续上次中断的任务」弹窗:中断会话 + 中断时间 + 中断前正在做的事。 */
       interruptedResumeCandidates: (): Promise<
         { sessionId: string; interruptedAt: number; activity: string | null }[]

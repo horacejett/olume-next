@@ -1,11 +1,19 @@
 import type Database from 'better-sqlite3';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import type { DbSlimmingResultRecord } from './maintenanceStore';
 import type {
   RunDbSlimmingMaintenanceOptions,
   RunDbSlimmingMaintenanceOutcome,
 } from './dbSlimmingMaintenance';
-import { discardCancelledDbSlimmingMaintenance } from './dbSlimmingMaintenance';
+import {
+  canCancelDbSlimmingMaintenance,
+  discardCancelledDbSlimmingMaintenance,
+  hasRestoredScheduledDatabase,
+  needsDbSlimmingRecovery,
+  runDbSlimmingMaintenance,
+} from './dbSlimmingMaintenance';
 import {
   DbSlimmingCancelledError,
   DbSlimmingWorkerPreReplacementError,
@@ -48,11 +56,7 @@ export type PendingDbSlimmingStartupOutcome =
       originalDatabaseReady: boolean;
     };
 
-/**
- * Consumes the cross-restart marker only after the schema lease is acquired and
- * before the normal database connection is opened. A reader lease records a
- * safe failure instead of attempting any file replacement.
- */
+// 已取得 schema 租约，尚未打开业务库。只允许写租约处理未决的文件交换。
 export async function runPendingDbSlimmingAtStartup(
   options: RunPendingDbSlimmingAtStartupOptions,
 ): Promise<PendingDbSlimmingStartupOutcome> {
@@ -66,6 +70,16 @@ export async function runPendingDbSlimmingAtStartup(
       });
       throw error;
     }
+    // 换库途中原库可能已被移走。丢掉标记后继续启动会在原路径新建空库。
+    if (!fs.existsSync(options.dbFilePath)) {
+      const name = path.basename(options.dbFilePath);
+      const files = fs.readdirSync(path.dirname(options.dbFilePath));
+      if (files.some((entry) => entry.startsWith(`${name}.slimming-`) ||
+        entry === `${name}-wal` || entry === `${name}-journal`)) {
+        options.log.error('invalid database slimming request with unresolved recovery files');
+        throw error;
+      }
+    }
     options.log.error('invalid database slimming request marker was discarded', {
       error: error instanceof Error ? error.message : String(error),
     });
@@ -78,7 +92,7 @@ export async function runPendingDbSlimmingAtStartup(
   }
 
   if (options.leaseKind !== 'writer') {
-    if (request.phase !== 'scheduled') {
+    if (needsDbSlimmingRecovery(options.dbFilePath, request)) {
       options.log.error('database slimming recovery requires the writer lease', {
         requestId: request.id,
         phase: request.phase,
@@ -92,7 +106,7 @@ export async function runPendingDbSlimmingAtStartup(
       finishedAt: (options.now ?? Date.now)(),
       archiveAgeMonths: request.archiveAgeMonths,
       reason: 'database-in-use',
-      originalDatabaseRestored: true,
+      originalDatabaseRestored: hasRestoredScheduledDatabase(options.dbFilePath, request),
     };
     let resultPersisted = false;
     try {
@@ -117,7 +131,11 @@ export async function runPendingDbSlimmingAtStartup(
   }
 
   const runMaintenance = options.runMaintenance ?? runDbSlimmingMaintenanceInWorker;
-  const progressJob = beginDbSlimmingStartupProgress(request, options.now ?? Date.now);
+  const progressJob = beginDbSlimmingStartupProgress(
+    request,
+    options.now ?? Date.now,
+    canCancelDbSlimmingMaintenance(options.dbFilePath, request),
+  );
   let maintenance: RunDbSlimmingMaintenanceOutcome;
   try {
     try {
@@ -131,66 +149,84 @@ export async function runPendingDbSlimmingAtStartup(
         onProgress: progressJob.update,
       });
     } catch (error) {
-      if (error instanceof DbSlimmingCancelledError) {
-        try {
-          discardCancelledDbSlimmingMaintenance(options.userDataDir, options.dbFilePath, request);
-        } catch (cleanupError) {
-          options.log.error('database cleanup cancellation could not be committed', {
-            requestId: request.id,
-            error: cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
-          });
-          throw cleanupError;
-        }
-        options.log.info('database cleanup cancelled before replacement', {
-          requestId: request.id,
-        });
-        return { handled: false, originalDatabaseReady: true };
-      }
       if (
+        !(error instanceof DbSlimmingCancelledError) &&
         !(error instanceof DbSlimmingWorkerStartupError) &&
         !(error instanceof DbSlimmingWorkerPreReplacementError)
       ) {
         throw error;
       }
+      const durable = readDbSlimmingRequest(options.userDataDir);
+      if (!durable || durable.id !== request.id || durable.ownerId !== request.ownerId) throw error;
+      if (durable.phase === 'committed' || durable.phase === 'rollback-completed') {
+        const outcome = await runDbSlimmingMaintenance({
+          userDataDir: options.userDataDir,
+          dbFilePath: options.dbFilePath,
+          request: durable,
+          loadVectorExtension: options.loadVectorExtension,
+          now: options.now,
+          log: options.log,
+        });
+        return { handled: true, ...outcome };
+      }
+      const recoveryRequired = needsDbSlimmingRecovery(options.dbFilePath, durable);
+      if (error instanceof DbSlimmingCancelledError && !recoveryRequired) {
+        try {
+          discardCancelledDbSlimmingMaintenance(options.userDataDir, options.dbFilePath, durable);
+        } catch (cleanupError) {
+          options.log.error('database cleanup cancellation could not be committed', {
+            requestId: durable.id,
+            error: cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
+          });
+          throw cleanupError;
+        }
+        options.log.info('database cleanup cancelled before replacement', {
+          requestId: durable.id,
+        });
+        return { handled: false, originalDatabaseReady: true };
+      }
       const result: DbSlimmingResultRecord = {
-        id: request.id,
-        ownerId: request.ownerId,
+        id: durable.id,
+        ownerId: durable.ownerId,
         status: 'failed',
         finishedAt: (options.now ?? Date.now)(),
-        archiveAgeMonths: request.archiveAgeMonths,
-        reason: 'cleanup-failed',
-        originalDatabaseRestored: true,
+        archiveAgeMonths: durable.archiveAgeMonths,
+        reason: recoveryRequired ? 'recovery-failed' : 'cleanup-failed',
+        originalDatabaseRestored: hasRestoredScheduledDatabase(options.dbFilePath, durable),
       };
+      // 旧版可能只写入了完成结果。进程异常不能抹去供下次启动判断新旧库的证据。
+      if (durable.phase === 'replacement-installed') return { handled: true, result, originalDatabaseReady: false };
       let resultPersisted = false;
       try {
         writeDbSlimmingResult(options.userDataDir, result);
         resultPersisted = true;
       } catch (persistError) {
         options.log.warn('database cleanup process failure could not be persisted', {
-          requestId: request.id,
+          requestId: durable.id,
           error: persistError instanceof Error ? persistError.message : String(persistError),
         });
       }
+      if (recoveryRequired) return { handled: true, result, originalDatabaseReady: false };
       if (resultPersisted) {
         if (error instanceof DbSlimmingWorkerPreReplacementError) {
           try {
-            discardCancelledDbSlimmingMaintenance(options.userDataDir, options.dbFilePath, request);
+            discardCancelledDbSlimmingMaintenance(options.userDataDir, options.dbFilePath, durable);
           } catch (cleanupError) {
             options.log.error('failed database cleanup artifacts could not be fully removed', {
-              requestId: request.id,
+              requestId: durable.id,
               error: cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
             });
             throw cleanupError;
           }
         } else if (!clearDbSlimmingRequest(options.userDataDir)) {
           options.log.error('database cleanup process failure request marker could not be cleared', {
-            requestId: request.id,
+            requestId: durable.id,
           });
           throw new Error('database slimming request marker could not be cleared');
         }
       }
       options.log.error('database cleanup process failed before replacement', {
-        requestId: request.id,
+        requestId: durable.id,
         error: error.message,
       });
       return { handled: true, result, originalDatabaseReady: true };

@@ -52,6 +52,7 @@
 import { and, desc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
 
 import { getDbClient } from './client/current';
+import type { DbClient } from './client/DbClient';
 import { listCindyMakePendingFailureSessionIds } from './cindyMakeAttention';
 import {
   getSessionInterruptionBootAt,
@@ -375,11 +376,10 @@ export function _setBootAtMsForTests(ms: number): void {
  * 启动首拉消费它(见下方两条腿消费周期的说明);但 startedAt < bootAt 的守卫让它
  * 在任何时刻调用都不会把运行中的会话算进来,批量处置因此也可以安全复用。
  */
-export async function listInterruptedPendingRows(): Promise<
+export async function listInterruptedPendingRows(client: DbClient = getDbClient()): Promise<
   { sessionId: string; startedAt: number }[]
 > {
-  const db = getDbClient().drizzle;
-  const rows = await db
+  const rows = await client.drizzle
     .select({ id: sessions.id, startedAt: sessions.activeTurnStartedAt })
     .from(sessions)
     .where(

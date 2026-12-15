@@ -4,6 +4,7 @@ import {
   type SessionInterruptionState,
 } from '@cindy/maker-shared/session-activity';
 import type { RemoteSessionActivityPhase } from '@/features/device-link/remoteSessionActivityStore';
+import { isInterruptedAwaitingAnswer } from '@/hooks/usePendingAlertAttention';
 
 export type CollapsedAttentionTone = 'error' | 'done';
 /** @deprecated 保留旧名给既有调用点;新代码用 CollapsedAttentionTone。 */
@@ -59,7 +60,8 @@ export function resolveCollapsedAttention({
   const errorSessionIds: string[] = [];
 
   for (const session of sessions) {
-    if (hasPendingSessionInterruption(session)) {
+    if (hasPendingSessionInterruption(session)
+      && (session.deviceLinkDeviceId || !isInterruptedAwaitingAnswer(session.id))) {
       errorSessionIds.push(session.id);
       continue;
     }

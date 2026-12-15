@@ -2448,12 +2448,12 @@
         "dbSlimmingToastCompleted": "데이터베이스 정리 완료, {{size}} 확보",
         "dbSlimmingHistoryCleared": "기록이 정리되었습니다",
         "dbSlimmingFailure": {
-          "backup-failed": "데이터베이스 백업을 만들거나 유지할 수 없어 기록을 정리하지 않았습니다.",
-          "cleanup-failed": "데이터베이스 정리가 완료되지 않았습니다. 원본 데이터베이스는 변경되지 않았습니다.",
+          "backup-failed": "데이터베이스 백업을 만들거나 유지할 수 없습니다.",
+          "cleanup-failed": "데이터베이스 정리가 완료되지 않았습니다.",
           "database-in-use": "다른 인스턴스가 데이터베이스를 사용 중이어서 정리를 실행하지 않았습니다.",
           "insufficient-space": "디스크 공간이 부족해 데이터베이스 정리를 실행하지 않았습니다.",
-          "integrity-check-failed": "데이터베이스 무결성 검사에 실패해 원본 데이터베이스를 복원했습니다.",
-          "replacement-failed": "압축된 데이터베이스를 설치할 수 없어 원본 데이터베이스를 복원했습니다.",
+          "integrity-check-failed": "데이터베이스 무결성 검사에 실패했습니다.",
+          "replacement-failed": "압축된 데이터베이스를 설치할 수 없습니다.",
           "recovery-failed": "데이터베이스 복구에 실패했습니다. 원본 데이터를 보호하기 위해 {{appName}}가 데이터베이스를 열지 않았습니다.",
           "unknown": "데이터베이스 정리가 완료되지 않았습니다. 다시 시도해 주세요."
         },
@@ -10600,6 +10600,13 @@
       "remove": "제거",
       "removeAria": "{{platform}} 제거",
       "empty": "기존 봇을 추가하거나 아래에서 개인 WeChat을 연결하면 {{name}}이 그곳에서 답장합니다.",
+      "feishuReply": {
+        "reactions": "이모지 반응",
+        "reactionsHint": "메시지를 받으면 자동으로 이모지로 반응합니다.",
+        "progressCard": "진행 상황 카드",
+        "progressCardHint": "끄면 진행 상황을 표시하지 않고 작업 완료 시 결과를 새 메시지로 보냅니다.",
+        "saveFailed": "저장하지 못했습니다. 다시 시도해 주세요."
+      },
       "externalNote": "이 봇에게 메시지를 보내는 사람은 모두 {{name}}과(와) 대화하게 됩니다. 내 메시지는 {{name}}의 권한으로 실행되고, 다른 사람에게는 권한이 제한된 숨겨진 작업이 따로 만들어집니다.",
       "sharedMemoryNote": "{{name}}은(는) 여기의 정보와 다른 대화의 정보를 함께 사용합니다. 기억을 분리하려면 다른 BOT를 사용하세요.",
       "groups": {

@@ -4,9 +4,10 @@ import path from 'node:path';
 
 import { utilityProcess } from 'electron';
 
-import type {
-  RunDbSlimmingMaintenanceOptions,
-  RunDbSlimmingMaintenanceOutcome,
+import {
+  canCancelDbSlimmingMaintenance,
+  type RunDbSlimmingMaintenanceOptions,
+  type RunDbSlimmingMaintenanceOutcome,
 } from './dbSlimmingMaintenance';
 import {
   BETTER_SQLITE_NATIVE_BINDING_ENV,
@@ -163,7 +164,7 @@ export function runDbSlimmingMaintenanceInWorker(
     let terminationRequested = false;
     let commitSent = false;
     let timeoutError: Error | null = null;
-    let cancellable = options.request.phase === 'scheduled';
+    let cancellable = canCancelDbSlimmingMaintenance(options.dbFilePath, options.request);
     let lastProgress = 0;
     let lastPhase: string | null = null;
     let watchdogTimer: NodeJS.Timeout | null = null;
@@ -284,7 +285,7 @@ export function runDbSlimmingMaintenanceInWorker(
         if (progress <= lastProgress) return;
         lastProgress = progress;
         armWatchdog(inactivityTimeoutMs, 'compacting the database');
-        options.onProgress?.({ phase: 'compacting', progress, cancellable: true });
+        options.onProgress?.({ phase: 'compacting', progress, cancellable });
       } catch {
         // VACUUM INTO creates its output lazily; absence before the first page is normal.
       }
@@ -365,7 +366,8 @@ export function runDbSlimmingMaintenanceInWorker(
     });
 
     options.signal?.addEventListener('abort', cancel, { once: true });
+    // 恢复阶段会忽略取消，仍须监控工作进程是否就绪。
+    armWatchdog(DB_SLIMMING_WORKER_READY_TIMEOUT_MS, 'waiting for readiness');
     if (options.signal?.aborted) cancel();
-    else armWatchdog(DB_SLIMMING_WORKER_READY_TIMEOUT_MS, 'waiting for readiness');
   });
 }

@@ -20,6 +20,7 @@ import { describe, it, expect } from 'vitest';
 import { join } from 'node:path';
 import {
   assistantHasFollowingUserBoundary,
+  buildCachedRenderItems,
   buildRenderItems,
   collectDeleteAnchorClientIds,
   collectStableLocalFileRefs,
@@ -39,7 +40,7 @@ import {
   type RenderItem,
 } from '../components/chat/MessageStream';
 import { shouldHandleNavigationKey } from '../components/chat/useNavigationKeyListener';
-import { handleStreamEvent, EMPTY_SESSION_STATE, type ChatMessage } from '@/lib/makerChatStore';
+import { handleStreamEvent, EMPTY_SESSION_STATE, makerChatStore, type ChatMessage } from '@/lib/makerChatStore';
 import type { TurnChangeSetSummary } from '../../shared/turnChangeSet';
 
 // ── 工厂 / 用例构造工具 ────────────────────────────────────────────────────
@@ -1592,6 +1593,28 @@ describe('buildRenderItems — key stability', () => {
   // 锁住"只过滤未回答的 ask_user"这条规则:回答完的 ask_user 必须以 message item
   // 进流(由 AskUserQuestionBubble 渲染成用户回复气泡),而 undefined/pending 态
   // 仍然被丢弃(留在底部 overlay)。
+
+  it('只让本次中断指定的过期卡片进入消息流，缓存随待答 ID 切换', () => {
+    const rows = makerChatStore.__mapServerMessagesForTest([
+      { requestId: 'first', status: 'pending', question: '旧问题' },
+      { requestId: 'last', status: 'cancelled', questions: [{ question: '继续吗？' }] },
+      { requestId: 'withdrawn', status: 'cancelled', question: '已撤回', withdrawalReason: 'superseded' },
+      { requestId: 'empty', status: 'pending', questions: [] },
+    ].map((content) => ({
+      clientId: content.requestId, id: content.requestId, sessionId: 's', role: 'ask_user' as const,
+      toolUseId: null, agentMeta: null, createdAt: '2026-12-15T00:00:00.000Z', content,
+    })));
+    rows.push({ ...mkAskUser('live'), askUserStatus: 'pending' }, mkAnsweredAskUser('answered'));
+    const render = (reopenAskClientId?: string) => buildCachedRenderItems(rows, undefined, undefined, {
+      sessionId: 's', reopenAskClientId,
+    }).items.map((item) => item.key);
+    expect(render()).toEqual(['msg-answered']);
+    expect(render('last')).toEqual(['msg-last', 'msg-answered']);
+    expect(render('first')).toEqual(['msg-first', 'msg-answered']);
+    for (const id of ['withdrawn', 'live', 'empty', 'missing', undefined]) {
+      expect(render(id)).toEqual(['msg-answered']);
+    }
+  });
 
   it('answered ask_user becomes a message item; undefined-status ask_user stays dropped', () => {
     const seq: ChatMessage[] = [

@@ -76,6 +76,7 @@ export interface BotImConnectionRecord {
    * 个人 bot 的同名配置互不相干 —— 每条连接自己一份。
    */
   groupActivation?: Record<string, 'always'>;
+  feishuReply?: FeishuReplySettings;
 }
 
 export type BotImGroupActivationMode = 'mention' | 'always';
@@ -102,7 +103,18 @@ export interface BotImConnectionView extends BotImConnectionRecord {
   };
 }
 
+export type FeishuReplySetting = 'progressCard' | 'reactions';
+export type FeishuReplySettings = Partial<Record<FeishuReplySetting, false>>;
+export interface FeishuReplySettingInput {
+  id: string;
+  setting: FeishuReplySetting;
+  enabled: boolean;
+}
+
+export const PERSONAL_FEISHU_CONNECTION_ID = 'personal';
+
 export interface BotImConnectionListPayload {
+  personalFeishuReply?: FeishuReplySettings;
   connections: BotImConnectionView[];
 }
 

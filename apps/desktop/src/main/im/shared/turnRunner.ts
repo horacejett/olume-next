@@ -103,7 +103,7 @@ import type {
   InteractiveCardSpec,
   StreamingTextHandle,
 } from '@cindy/im';
-import { transformXdtRefs } from '@cindy/im';
+import { transformXdtRefs, reactToMessageAutomatically } from '@cindy/im';
 import type { AutoReviewUserReferences } from '@cindy/maker-shared/auto-review-intent';
 
 import { persistUserMessage } from '../messagePersistence';
@@ -2663,7 +2663,7 @@ export function createTurnRunner(
    */
   async function ackProcessing(messageId: string): Promise<string | null> {
     try {
-      return (await im.reactToMessage?.(messageId, adapter.processingEmoji)) ?? null;
+      return await reactToMessageAutomatically(im, messageId, adapter.processingEmoji);
     } catch {
       return null;
     }
@@ -2686,7 +2686,7 @@ export function createTurnRunner(
         }
         if (turn.ackReactionIdPromise !== next) return null;
         try {
-          return (await im.reactToMessage?.(messageId, emoji)) ?? null;
+          return await reactToMessageAutomatically(im, messageId, emoji);
         } catch {
           return null;
         }
@@ -2737,7 +2737,7 @@ export function createTurnRunner(
         // 替换成功(返回 token)即顶掉旧 ack;返回 null = 渠道本轮拒放表情
         // (如 telegram 在 turn 进行中被切到 emoji off)— 必须回落撤 ack,
         // 否则 👀 永久卡在用户消息上。
-        const replaced = await im.reactToMessage?.(turn.userMessageId, terminalEmoji);
+        const replaced = await reactToMessageAutomatically(im, turn.userMessageId, terminalEmoji);
         if (replaced) return;
       }
       await im.removeMessageReaction?.(turn.userMessageId, reactionId);

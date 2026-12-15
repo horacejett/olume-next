@@ -15,6 +15,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 import type { Session } from '@/lib/ccAgent.types';
 import { resolveSessionRoute } from '@/lib/orcaSessionIdentity';
+import { useDeviceLinkDeviceList } from './useDeviceLinkDeviceList';
+import { notifySharedTaskMembershipChanged } from './useSharedTaskTasks';
 import { toast } from '@/lib/toast';
 import { bindSharedTaskPushOwner, resetRemoteDataOwnerPushFence } from '@/lib/remoteDataOwnerPushFence';
 import { remoteProjectsStore, isRemoteDeviceMarkedDisconnected } from './remoteProjectsStore';
@@ -46,6 +48,9 @@ export function SharedTaskDialog({ open, onOpenChange, session, returnFocus, ini
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { dataOwnerId, isAuthenticated, user } = useAuth();
+  const devices = useDeviceLinkDeviceList();
+  const devicesRef = useRef(devices);
+  devicesRef.current = devices;
   const invitationOwner = useRef(getDataOwnerGeneration());
   const autoAttempted = useRef<string | null>(null);
   const ownerGeneration = getDataOwnerGeneration().generation;
@@ -72,36 +77,58 @@ export function SharedTaskDialog({ open, onOpenChange, session, returnFocus, ini
   const targetEpoch = useRef(0);
   const detailRequest = useRef<{ target: Target; epoch: number; sequence: number } | null>(null);
   const pending = useRef(false);
-  const lists = useRef({ owned: { sequence: 0, loading: false }, joined: { sequence: 0, loading: false } });
+  const lists = useRef({
+    owned: { sequence: 0, loading: false, pendingBypass: false },
+    joined: { sequence: 0, loading: false, pendingBypass: false },
+  });
   const codeInput = useRef<HTMLTextAreaElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const confirmationOrigin = useRef<Origin>(null);
   const detailOrigin = useRef<Origin>(null);
 
-  const loadList = useCallback(async (kind: 'owned' | 'joined') => {
+  const loadList = useCallback(async (kind: 'owned' | 'joined', bypassRemoteDisabledCooldown = false) => {
     const slot = lists.current[kind];
-    if (slot.loading) return;
+    if (slot.loading) {
+      if (bypassRemoteDisabledCooldown) slot.pendingBypass = true;
+      return;
+    }
     slot.loading = true;
+    slot.pendingBypass = false;
     const sequence = ++slot.sequence;
     const captured = epoch.current;
     const owner = getDataOwnerGeneration();
     const current = () => captured === epoch.current && sequence === slot.sequence && isDataOwnerGenerationCurrent(owner);
+    let rerunBypass = false;
     try {
       const items = await window.electronAPI.sharedTask.account({ action: kind === 'owned' ? 'owned' : 'list' });
       if (!Array.isArray(items)) throw new Error('Invalid shared task list');
       if (!current()) return;
-      const visible = await filterVisibleSharedTasks(items as SharedTaskOwnedItem[], current);
+      const visible = await filterVisibleSharedTasks(items as SharedTaskOwnedItem[], current, {
+        bypassRemoteDisabledCooldown,
+        devices: devicesRef.current,
+      });
       if (!current()) return;
       if (kind === 'owned') setOwned(visible);
       else setJoined(visible);
       setListErrors(previous => ({ ...previous, [kind]: false }));
     } catch {
       if (current()) setListErrors(previous => ({ ...previous, [kind]: true }));
-    } finally { if (sequence === slot.sequence) slot.loading = false; }
+    } finally {
+      if (sequence === slot.sequence) {
+        slot.loading = false;
+        rerunBypass = slot.pendingBypass && current();
+        slot.pendingBypass = false;
+      }
+    }
+    if (rerunBypass) void loadList(kind, true);
   }, []);
   const invalidateLists = () => {
-    for (const slot of Object.values(lists.current)) { slot.sequence++; slot.loading = false; }
+    for (const slot of Object.values(lists.current)) {
+      slot.sequence++;
+      slot.loading = false;
+      slot.pendingBypass = false;
+    }
   };
   const loadDetail = useCallback(async (item: Target, connect = false) => {
     const captured = epoch.current;
@@ -138,7 +165,7 @@ export function SharedTaskDialog({ open, onOpenChange, session, returnFocus, ini
     setInvitation(isDataOwnerGenerationCurrent(invitationOwner.current) ? initialInvitation ?? '' : '');
     setErrors({}); setSuccess(null); setConfirm(null);
     pending.current = false; setBusy(false);
-    if (open && isAuthenticated) { void loadList('owned'); void loadList('joined'); }
+    if (open && isAuthenticated) { void loadList('owned', true); void loadList('joined', true); }
     return () => { epoch.current++; targetEpoch.current++; invalidateLists(); };
   }, [open, dataOwnerId, ownerGeneration, isAuthenticated, initialTarget, initialInvitation, loadList, embedded]);
   useEffect(() => {
@@ -174,7 +201,7 @@ export function SharedTaskDialog({ open, onOpenChange, session, returnFocus, ini
     if (embedded && next === 'join') { setManualOpen(true); setInvitation(''); setErrors({}); return; }
     setManualOpen(false);
     setTarget(null); setSuccess(null); setTab(next);
-    if (next !== 'join') void loadList(next);
+    if (next !== 'join') void loadList(next, true);
   };
   const ask = (next: Confirmation) => {
     confirmationOrigin.current = { element: document.activeElement as HTMLElement, scroll: panel.current?.scrollTop ?? 0 };
@@ -193,7 +220,7 @@ export function SharedTaskDialog({ open, onOpenChange, session, returnFocus, ini
   const back = () => {
     if (pending.current) return;
     setTarget(null); setTab(target?.guestId ? 'joined' : 'owned');
-    void loadList(target?.guestId ? 'joined' : 'owned');
+    void loadList(target?.guestId ? 'joined' : 'owned', true);
     restore(detailOrigin.current);
   };
   const manage = (item: SharedTaskOwnedItem) => {
@@ -201,7 +228,7 @@ export function SharedTaskDialog({ open, onOpenChange, session, returnFocus, ini
     setTarget({ sessionId: item.sessionId, title: item.title, sharedTaskId: item.sharedTaskId,
       deviceId: item.local ? undefined : item.hostDeviceId, connect: !item.local });
   };
-  const changed = () => window.dispatchEvent(new Event('cindy:shared-task-owned-changed'));
+  const changed = () => window.dispatchEvent(new Event('olume:shared-task-owned-changed'));
   const detail = state?.detail?.status === 'active' ? state.detail : null;
   const deviceName = (item: { local: boolean; hostDeviceId: string }) => item.local
     ? t('sharedTask.thisDevice') : remoteProjectsStore.getDeviceName(item.hostDeviceId) || t('sharedTask.otherDevice');
@@ -233,6 +260,7 @@ export function SharedTaskDialog({ open, onOpenChange, session, returnFocus, ini
     } else {
       await window.electronAPI.sharedTask.account({ action: 'leave', sharedTaskId: snapshot.item.sharedTaskId });
       if (!current()) return;
+      notifySharedTaskMembershipChanged();
       const peer = sharedTaskHostPeer(snapshot.item.sharedTaskId, snapshot.item.hostDeviceId);
       resetRemoteDataOwnerPushFence(peer);
       void window.electronAPI.deviceLink.closeLink(peer).catch(() => undefined);
@@ -250,9 +278,10 @@ export function SharedTaskDialog({ open, onOpenChange, session, returnFocus, ini
       try {
         const result = await window.electronAPI.sharedTask.account({ action: 'join', invitation: invitation.trim(), displayName: sharedTaskAccountName(user?.name) }) as { sharedTaskId: string };
         if (!current()) return;
+        notifySharedTaskMembershipChanged();
         const joinedDetail = await window.electronAPI.sharedTask.account({ action: 'get', sharedTaskId: result.sharedTaskId }) as SharedTaskDetail;
         if (!current()) return;
-        const visible = await filterVisibleSharedTasks([joinedDetail], current);
+        const visible = await filterVisibleSharedTasks([joinedDetail], current, { bypassRemoteDisabledCooldown: true });
         if (!current()) return;
         if (!visible.length) { toast.error(t('sharedTask.invitationUnavailable')); return; }
         setInvitation(''); setSuccess({ sharedTaskId: result.sharedTaskId, title: joinedDetail.title });
@@ -373,7 +402,7 @@ export function SharedTaskDialog({ open, onOpenChange, session, returnFocus, ini
     const items = kind === 'owned' ? owned : joined;
     return <>
       {!embedded && <p className="mb-5 text-13 text-[var(--text-secondary)]">{t(kind === 'owned' ? 'sharedTask.ownedManageIntro' : 'sharedTask.joinedManageIntro')}</p>}
-      {listErrors[kind] && <div className="mb-4 flex items-center justify-between gap-3 text-13" role="status"><p>{t(kind === 'owned' ? 'sharedTask.ownedLoadFailed' : 'sharedTask.joinedLoadFailed')}</p><Button variant="secondary" onClick={() => void loadList(kind)}>{t('sharedTask.retryAction')}</Button></div>}
+      {listErrors[kind] && <div className="mb-4 flex items-center justify-between gap-3 text-13" role="status"><p>{t(kind === 'owned' ? 'sharedTask.ownedLoadFailed' : 'sharedTask.joinedLoadFailed')}</p><Button variant="secondary" onClick={() => void loadList(kind, true)}>{t('sharedTask.retryAction')}</Button></div>}
       {items === null ? !listErrors[kind] && <p role="status" className="text-13 text-[var(--text-secondary)]">{t('sharedTask.loadingOwned')}</p>
         : !items.length ? <>{empty(kind === 'owned' ? 'sharedTask.ownedEmptyTitle' : 'sharedTask.joinedEmptyTitle', kind === 'owned' ? 'sharedTask.ownedEmptyHint' : 'sharedTask.joinedEmptyHint')}
           {kind === 'joined' && !embedded && <div className="text-center"><Button variant="secondary" onClick={() => switchTab('join')}>{t('sharedTask.joinTab')}</Button></div>}</>

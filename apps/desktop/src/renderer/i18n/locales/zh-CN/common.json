@@ -2448,12 +2448,12 @@
         "dbSlimmingToastCompleted": "数据库清理完成，已释放 {{size}}",
         "dbSlimmingHistoryCleared": "历史内容已清除",
         "dbSlimmingFailure": {
-          "backup-failed": "未能创建或保留数据库备份，未清理历史内容。",
-          "cleanup-failed": "数据库清理未完成，原数据库保持不变。",
+          "backup-failed": "未能创建或保留数据库备份。",
+          "cleanup-failed": "数据库清理未完成。",
           "database-in-use": "数据库正被其他实例使用，未执行清理。",
           "insufficient-space": "磁盘空间不足，未执行数据库清理。",
-          "integrity-check-failed": "数据库完整性校验未通过，已恢复原数据库。",
-          "replacement-failed": "无法安装压缩后的数据库，已恢复原数据库。",
+          "integrity-check-failed": "数据库完整性校验未通过。",
+          "replacement-failed": "无法安装压缩后的数据库。",
           "recovery-failed": "数据库恢复失败，{{appName}} 已停止打开数据库以保护原始数据。",
           "unknown": "数据库清理未完成，请重试。"
         },
@@ -10600,6 +10600,13 @@
       "remove": "移除",
       "removeAria": "移除 {{platform}}",
       "empty": "把你已有的机器人添加到平台，或在下方连接个人微信，{{name}} 就会在那里回复。",
+      "feishuReply": {
+        "reactions": "表情回应",
+        "reactionsHint": "自动为收到的消息添加表情。",
+        "progressCard": "工作进度卡",
+        "progressCardHint": "关闭后，仅在任务完成时发送结果。",
+        "saveFailed": "保存失败，请重试。"
+      },
       "externalNote": "给这个机器人发消息的人都是在和 {{name}} 对话。你自己的消息按 {{name}} 的权限执行；其他人各有一条隐藏任务，权限受限。",
       "sharedMemoryNote": "{{name}} 会把这里和其它对话里的信息放在一起用。想隔开记忆，请换一个 BOT。",
       "groups": {

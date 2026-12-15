@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -99,6 +100,50 @@ export function estimateDbFilesBytes(dbFilePath: string): number {
   return total;
 }
 
+export function needsDbSlimmingRecovery(dbFilePath: string, request: DbSlimmingRequestRecord): boolean {
+  if (request.phase !== 'scheduled' || request.displacedRollbackVerified === true) return true;
+  const { rollback, work } = maintenancePaths(dbFilePath, request);
+  return (
+    hasDisplacedStaging(work) ||
+    pathExistsNoFollow(rollback) ||
+    hasPendingDatabaseSidecars(rollback) ||
+    (!pathExistsNoFollow(work) && hasPendingDatabaseSidecars(work)) ||
+    (!pathExistsNoFollow(dbFilePath) && (
+      hasPendingDatabaseSidecars(dbFilePath) || pathExistsNoFollow(work) || pathExistsNoFollow(dbFilePath + '.slimming-backup')
+    ))
+  );
+}
+
+export function canCancelDbSlimmingMaintenance(dbFilePath: string, request: DbSlimmingRequestRecord): boolean {
+  try {
+    return !needsDbSlimmingRecovery(dbFilePath, request);
+  } catch {
+    return false;
+  }
+}
+
+export function hasRestoredScheduledDatabase(dbFilePath: string, request: DbSlimmingRequestRecord): boolean {
+  if (request.originalDatabaseRestored !== true) return false;
+  try {
+    return !needsDbSlimmingRecovery(dbFilePath, request) && verifyDatabaseFile(dbFilePath);
+  } catch {
+    return false;
+  }
+}
+
+function probeRecoveryNeeded(dbFilePath: string, request: DbSlimmingRequestRecord): boolean {
+  try {
+    return needsDbSlimmingRecovery(dbFilePath, request);
+  } catch (probeError) {
+    throw new DbSlimmingMaintenanceError(
+      'recovery-failed',
+      probeError instanceof Error ? probeError.message : 'database recovery state could not be inspected',
+      false,
+      { cause: probeError },
+    );
+  }
+}
+
 /**
  * Runs only while ensureReady owns the schema writer lease and before the normal
  * database connection or worker is opened. All destructive work happens on a
@@ -108,29 +153,90 @@ export async function runDbSlimmingMaintenance(
   options: RunDbSlimmingMaintenanceOptions,
 ): Promise<RunDbSlimmingMaintenanceOutcome> {
   const now = options.now ?? Date.now;
-  let request = options.request;
-  const paths = maintenancePaths(options.dbFilePath, request);
+  const pending = options.request;
+  const { displacedRollbackVerified, ...unverifiedRequest } = pending;
+  let request: DbSlimmingRequestRecord = unverifiedRequest;
+  let originalDatabaseRestored = hasRestoredScheduledDatabase(options.dbFilePath, pending);
   let replacementInstalled = request.phase === 'replacement-installed';
   let committed = request.phase === 'committed';
 
-  reportProgress(options, 'preparing', 2, request.phase === 'scheduled');
+  reportProgress(options, 'preparing', 2, canCancelDbSlimmingMaintenance(options.dbFilePath, pending));
 
+  const { paths, backupFailure } = resolveBackupPaths(options.dbFilePath, request);
+  // 先把原库校验结果落盘，再动暂存文件。清理中断后无需猜测哪个文件是原库。
+  const checkpointDisplacedRollback = () => writeDbSlimmingRequest(options.userDataDir, {
+    ...request,
+    displacedRollbackVerified: true,
+  });
   try {
-    // A failed rollback-marker write leaves the previous replacement-installed
-    // marker on disk, while the restored replacement is parked back at work.
-    // Advance that durable state before treating the active database as the
-    // committed replacement on a later startup.
-    if (request.phase === 'replacement-installed' && fs.existsSync(paths.work)) {
-      request = {
-        ...request,
-        phase: 'rollback-completed',
-        rollbackFailureReason: request.rollbackFailureReason ?? 'recovery-failed',
-      };
-      writeDbSlimmingRequest(options.userDataDir, request);
+    let resumedDisplacedRollback = false;
+    try {
+      if (displacedRollbackVerified === true || hasDisplacedStaging(paths.work)) {
+        await verifyInterruptedDisplacedRollback(options.dbFilePath, paths, pending, options.log);
+        if (request.phase !== 'rollback-completed' || displacedRollbackVerified !== true) {
+          request = {
+            ...request,
+            phase: 'rollback-completed',
+            rollbackFailureReason: request.rollbackFailureReason ?? 'cleanup-failed',
+            originalDatabaseRestored: true,
+            displacedRollbackVerified: true,
+          };
+          writeDbSlimmingRequest(options.userDataDir, request);
+        }
+        resumedDisplacedRollback = true;
+      }
+      // 旧版回滚会把替换库移回 work，同时消耗 rollback。三份都在时不能认领原库。
+      if (request.phase === 'replacement-installed' && pathExistsNoFollow(paths.work) &&
+          pathExistsNoFollow(options.dbFilePath) && pathExistsNoFollow(paths.rollback)) {
+        throw new Error('replacement has competing rollback and work files');
+      }
+    } catch (probeError) {
+      throw new DbSlimmingMaintenanceError(
+        'recovery-failed',
+        probeError instanceof Error ? probeError.message : 'database recovery state could not be inspected',
+        false,
+        { cause: probeError },
+      );
+    }
+    if (request.phase === 'replacement-installed') {
+      // 旧版可能在结果写入后、committed 标记写入前已允许新消息进入主库。
+      // 读取证据失败时保留现场，不能让普通失败分支回滚或覆盖完成记录。
+      try {
+        const previous = readDbSlimmingResult(options.userDataDir);
+        const sameRequest = previous?.id === request.id && previous.ownerId === request.ownerId;
+        if (sameRequest && previous.status === 'completed') {
+          if (!verifyDatabaseFile(options.dbFilePath)) {
+            throw new Error('completed replacement database is invalid');
+          }
+          return commitReplacement(options, request, paths, previous);
+        }
+        // 旧版回滚成功但未写完标记时，替换库已移回 work。
+        if (pathExistsNoFollow(paths.work) && pathExistsNoFollow(options.dbFilePath)) {
+          request = {
+            ...request,
+            phase: 'rollback-completed',
+            originalDatabaseRestored: sameRequest && previous.status === 'failed' && previous.originalDatabaseRestored,
+            rollbackFailureReason: request.rollbackFailureReason ?? 'recovery-failed',
+          };
+          writeDbSlimmingRequest(options.userDataDir, request);
+        }
+      } catch (error) {
+        options.log.error('无法确认数据库瘦身结果，保留主库与恢复文件', {
+          requestId: request.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return {
+          originalDatabaseReady: false,
+          result: {
+            id: request.id, ownerId: request.ownerId, status: 'failed', finishedAt: now(),
+            archiveAgeMonths: request.archiveAgeMonths, reason: 'recovery-failed', originalDatabaseRestored: false,
+          },
+        };
+      }
     }
 
     if (request.phase === 'rollback-completed') {
-      const originalDatabaseReady = verifyDatabaseFile(options.dbFilePath);
+      const originalDatabaseReady = resumedDisplacedRollback || verifyDatabaseFile(options.dbFilePath);
       const result: DbSlimmingResultRecord = {
         id: request.id,
         ownerId: request.ownerId,
@@ -140,11 +246,8 @@ export async function runDbSlimmingMaintenance(
         reason: originalDatabaseReady
           ? (request.rollbackFailureReason ?? 'recovery-failed')
           : 'recovery-failed',
-        originalDatabaseRestored: originalDatabaseReady,
+        originalDatabaseRestored: originalDatabaseReady && request.originalDatabaseRestored === true,
       };
-      if (!originalDatabaseReady) {
-        return { result, originalDatabaseReady: false };
-      }
       try {
         writeDbSlimmingResult(options.userDataDir, result);
       } catch (error) {
@@ -152,14 +255,17 @@ export async function runDbSlimmingMaintenance(
           requestId: request.id,
           error: error instanceof Error ? error.message : String(error),
         });
-        return { result, originalDatabaseReady: true };
+        return { result, originalDatabaseReady };
       }
-      if (!finalizeFailedCleanup(options.userDataDir, paths)) {
+      if (originalDatabaseReady && (
+        (resumedDisplacedRollback && !removeDatabaseFamily(displacedStagingBase(paths.work))) ||
+        !finalizeFailedCleanup(options.userDataDir, paths)
+      )) {
         options.log.warn('database slimming rollback cleanup will be retried', {
           requestId: request.id,
         });
       }
-      return { result, originalDatabaseReady: true };
+      return { result, originalDatabaseReady };
     }
 
     if (request.phase === 'committed') {
@@ -185,25 +291,60 @@ export async function runDbSlimmingMaintenance(
         result.ownerId !== request.ownerId ||
         result.status !== 'completed'
       ) {
-        registerInstalledBackup(options, request, paths);
-        result = completedResult(request, paths, options.dbFilePath, now());
+        if (backupFailure) {
+          result = {
+            id: request.id, ownerId: request.ownerId, status: 'failed', finishedAt: now(),
+            archiveAgeMonths: request.archiveAgeMonths, reason: backupFailure.reason, originalDatabaseRestored: false,
+          };
+        } else {
+          registerInstalledBackup(options, request, paths);
+          result = completedResult(request, paths, options.dbFilePath, now());
+        }
         writeDbSlimmingResult(options.userDataDir, result);
       }
-      try {
-        finalizeCommittedCleanup(options.userDataDir, paths, request.activeTaskIds);
-      } catch (error) {
-        options.log.warn('database slimming committed cleanup will be retried', {
-          requestId: request.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
+      retryCommittedCleanup(options, request, paths);
       return { result, originalDatabaseReady: true };
     }
 
-    if (request.phase === 'swap-prepared') {
-      restoreOriginalDatabase(options.dbFilePath, paths, options.log);
-      request = { ...request, phase: 'scheduled' };
-      writeDbSlimmingRequest(options.userDataDir, request);
+    if (
+      request.phase === 'swap-prepared' ||
+      (request.phase === 'scheduled' && probeRecoveryNeeded(options.dbFilePath, request))
+    ) {
+      let restored = false;
+      try {
+        // scheduled 还未轮换默认备份。只有带本次任务 ID 的 rollback 才能作为恢复来源。
+        if (request.phase === 'scheduled' && (paths.defaultDirectoryBackup || !pathExistsNoFollow(paths.rollback))) {
+          throw new Error('scheduled recovery has no request-specific rollback source');
+        }
+        restored = restoreOriginalDatabase(options.dbFilePath, paths, options.log, checkpointDisplacedRollback);
+      } catch (restoreError) {
+        throw new DbSlimmingMaintenanceError(
+          'recovery-failed',
+          restoreError instanceof Error ? restoreError.message : 'original database could not be restored',
+          false,
+          { cause: restoreError },
+        );
+      }
+      const nextRequest: DbSlimmingRequestRecord = {
+        ...request,
+        phase: 'scheduled',
+        originalDatabaseRestored: restored || request.originalDatabaseRestored === true,
+      };
+      if (probeRecoveryNeeded(options.dbFilePath, nextRequest)) {
+        throw new DbSlimmingMaintenanceError(
+          'recovery-failed',
+          'database cleanup still has unresolved recovery artifacts',
+          false,
+        );
+      }
+      originalDatabaseRestored = nextRequest.originalDatabaseRestored === true;
+      try {
+        writeDbSlimmingRequest(options.userDataDir, nextRequest);
+      } catch (cause) {
+        // 磁盘上可能仍是 swap-prepared，但默认备份已轮换。禁止再次执行交换。
+        throw new DbSlimmingMaintenanceError('recovery-failed', 'cannot persist rescheduled recovery', false, { cause });
+      }
+      request = nextRequest;
     } else if (request.phase === 'replacement-installed') {
       if (!verifyDatabaseFile(options.dbFilePath)) {
         throw new DbSlimmingMaintenanceError(
@@ -211,31 +352,16 @@ export async function runDbSlimmingMaintenance(
           'replacement database did not pass startup recovery validation',
         );
       }
+      if (backupFailure) throw backupFailure;
       registerInstalledBackup(options, request, paths);
-      const recoveredResult = completedResult(request, paths, options.dbFilePath, now());
-      try {
-        writeDbSlimmingResult(options.userDataDir, recoveredResult);
-      } catch (error) {
-        options.log.warn('database slimming recovery result could not be persisted', {
-          requestId: request.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-        return { result: recoveredResult, originalDatabaseReady: true };
-      }
-      request = { ...request, phase: 'committed' };
-      try {
-        writeDbSlimmingRequest(options.userDataDir, request);
-        committed = true;
-        finalizeCommittedCleanup(options.userDataDir, paths, request.activeTaskIds);
-      } catch (error) {
-        options.log.warn('database slimming recovery cleanup will be retried', {
-          requestId: request.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-      return { result: recoveredResult, originalDatabaseReady: true };
+      const result = completedResult(request, paths, options.dbFilePath, now());
+      return commitReplacement(options, request, paths, result);
     }
 
+    if (probeRecoveryNeeded(options.dbFilePath, request)) {
+      throw new DbSlimmingMaintenanceError('recovery-failed', 'scheduled database cleanup has unresolved recovery artifacts', false);
+    }
+    if (backupFailure) throw backupFailure;
     recoverInterruptedCustomBackupInstall(paths);
     cleanupUncommittedArtifacts(paths);
     assertMaintenanceSpace(options.dbFilePath, request, paths);
@@ -286,12 +412,17 @@ export async function runDbSlimmingMaintenance(
 
     reportProgress(options, 'finalizing', 96, false);
     await options.beforeReplacement?.();
+    // 复制后若又出现事务日志，工作副本可能已经过期，不能把日志当临时文件删除。
+    if (hasPendingDatabaseSidecars(options.dbFilePath)) {
+      throw new DbSlimmingMaintenanceError('replacement-failed', 'source database has pending transactions');
+    }
     request = { ...request, phase: 'swap-prepared' };
     writeDbSlimmingRequest(options.userDataDir, request);
     installReplacement(options.dbFilePath, paths);
     replacementInstalled = true;
 
-    request = { ...request, phase: 'replacement-installed' };
+    originalDatabaseRestored = false;
+    request = { ...request, phase: 'replacement-installed', originalDatabaseRestored };
     writeDbSlimmingRequest(options.userDataDir, request);
     // The verified VACUUM INTO output is renamed within the same directory.
     // Re-reading the same multi-gigabyte file after each rename adds no useful
@@ -299,30 +430,9 @@ export async function runDbSlimmingMaintenance(
     registerInstalledBackup(options, request, paths, true);
 
     const result = completedResult(request, paths, options.dbFilePath, now());
-    try {
-      writeDbSlimmingResult(options.userDataDir, result);
-    } catch (error) {
-      options.log.warn('database slimming result could not be persisted', {
-        requestId: request.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return { result, originalDatabaseReady: true };
-    }
-    request = { ...request, phase: 'committed' };
-    try {
-      writeDbSlimmingRequest(options.userDataDir, request);
-      committed = true;
-      finalizeCommittedCleanup(options.userDataDir, paths, request.activeTaskIds);
-    } catch (error) {
-      // The replacement and the completed result are already durable. Keep the
-      // on-disk committed marker so the next startup can retry artifact cleanup
-      // instead of reporting a false failure or rolling back a database that
-      // already passed both integrity checks.
-      options.log.warn('database slimming committed cleanup will be retried', {
-        requestId: request.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
+    const outcome = commitReplacement(options, request, paths, result);
+    if (!outcome.originalDatabaseReady) return outcome;
+    committed = true;
     options.log.info('database slimming completed', {
       requestId: request.id,
       activeTasks: request.activeTaskCount ?? 0,
@@ -333,16 +443,20 @@ export async function runDbSlimmingMaintenance(
       backupCreated: result.backupCreated,
     });
     reportProgress(options, 'finalizing', 100, false);
-    return { result, originalDatabaseReady: true };
+    return outcome;
   } catch (error) {
     const maintenanceError = normalizeMaintenanceError(error);
     let originalDatabaseReady = maintenanceError.originalDatabaseReady;
-    let rollbackMarkerDurable = false;
     let recoveryStateDurable = true;
-    if (!committed && (replacementInstalled || request.phase === 'swap-prepared')) {
+    if (
+      !committed &&
+      maintenanceError.reason !== 'recovery-failed' &&
+      (replacementInstalled || request.phase === 'swap-prepared')
+    ) {
       try {
-        restoreOriginalDatabase(options.dbFilePath, paths, options.log);
-        originalDatabaseReady = verifyDatabaseFile(options.dbFilePath);
+        const restored = restoreOriginalDatabase(options.dbFilePath, paths, options.log, checkpointDisplacedRollback);
+        originalDatabaseRestored = restored || originalDatabaseRestored;
+        originalDatabaseReady = true;
       } catch (restoreError) {
         originalDatabaseReady = false;
         options.log.error('database slimming rollback failed', {
@@ -356,9 +470,9 @@ export async function runDbSlimmingMaintenance(
             ...request,
             phase: 'rollback-completed',
             rollbackFailureReason: maintenanceError.reason,
+            originalDatabaseRestored,
           };
           writeDbSlimmingRequest(options.userDataDir, request);
-          rollbackMarkerDurable = true;
         } catch (markerError) {
           recoveryStateDurable = false;
           options.log.warn('database slimming rollback marker could not be advanced', {
@@ -375,7 +489,7 @@ export async function runDbSlimmingMaintenance(
       finishedAt: now(),
       archiveAgeMonths: request.archiveAgeMonths,
       reason: originalDatabaseReady ? maintenanceError.reason : 'recovery-failed',
-      originalDatabaseRestored: originalDatabaseReady,
+      originalDatabaseRestored: !committed && originalDatabaseReady && originalDatabaseRestored,
     };
     let resultPersisted = false;
     try {
@@ -387,18 +501,11 @@ export async function runDbSlimmingMaintenance(
         error: resultError instanceof Error ? resultError.message : String(resultError),
       });
     }
-    if (originalDatabaseReady && recoveryStateDurable) {
-      if (rollbackMarkerDurable) {
-        if (resultPersisted && !finalizeFailedCleanup(options.userDataDir, paths)) {
-          options.log.warn('database slimming rollback cleanup will be retried', {
-            requestId: request.id,
-          });
-        }
-      } else if (resultPersisted && !finalizeFailedCleanup(options.userDataDir, paths)) {
-        options.log.warn('database slimming failed cleanup will be retried', {
-          requestId: request.id,
-        });
-      }
+    if (originalDatabaseReady && recoveryStateDurable && resultPersisted &&
+        !finalizeFailedCleanup(options.userDataDir, paths)) {
+      options.log.warn('database slimming failed cleanup will be retried', {
+        requestId: request.id,
+      });
     }
     options.log.error('database slimming failed', {
       requestId: request.id,
@@ -407,6 +514,62 @@ export async function runDbSlimmingMaintenance(
       error: maintenanceError.message,
     });
     return { result, originalDatabaseReady: originalDatabaseReady && recoveryStateDurable };
+  }
+}
+
+function commitReplacement(
+  options: RunDbSlimmingMaintenanceOptions,
+  request: DbSlimmingRequestRecord,
+  paths: MaintenancePaths,
+  result: Extract<DbSlimmingResultRecord, { status: 'completed' }>,
+): RunDbSlimmingMaintenanceOutcome {
+  // 两个标记都落盘后才能开放写入。此后清理失败只需重试，不能用旧库覆盖新写入。
+  try {
+    writeDbSlimmingResult(options.userDataDir, result);
+    writeDbSlimmingRequest(options.userDataDir, { ...request, phase: 'committed' });
+  } catch (error) {
+    options.log.warn('数据库瘦身提交标记写入失败，保留恢复文件', {
+      requestId: request.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return { result, originalDatabaseReady: false };
+  }
+  retryCommittedCleanup(options, request, paths);
+  return { result, originalDatabaseReady: true };
+}
+
+function retryCommittedCleanup(
+  options: RunDbSlimmingMaintenanceOptions,
+  request: DbSlimmingRequestRecord,
+  paths: MaintenancePaths,
+): void {
+  try {
+    finalizeCommittedCleanup(options.userDataDir, paths, request.activeTaskIds);
+  } catch (error) {
+    options.log.warn('database slimming committed cleanup will be retried', {
+      requestId: request.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+function resolveBackupPaths(dbFilePath: string, request: DbSlimmingRequestRecord): {
+  paths: MaintenancePaths;
+  backupFailure?: DbSlimmingMaintenanceError;
+} {
+  const paths = maintenancePaths(dbFilePath, request);
+  if (!request.backupEnabled || !request.backupDirectory) return { paths };
+  try {
+    // OLUME 的 v1 目录授权只保存路径。不能把带有新版身份约束的请求降级成路径授权。
+    if (request.backupDirectoryIdentity !== undefined || !fs.lstatSync(request.backupDirectory).isDirectory()) {
+      throw new Error('Selected backup directory cannot be verified');
+    }
+    return { paths };
+  } catch (cause) {
+    return {
+      paths: maintenancePaths(dbFilePath, { ...request, backupEnabled: paths.defaultDirectoryBackup, backupDirectory: undefined }),
+      backupFailure: new DbSlimmingMaintenanceError('backup-failed', 'Selected backup directory is unavailable', true, { cause }),
+    };
   }
 }
 
@@ -836,7 +999,8 @@ export function discardCancelledDbSlimmingMaintenance(
   dbFilePath: string,
   request: DbSlimmingRequestRecord,
 ): void {
-  const paths = maintenancePaths(dbFilePath, request);
+  if (needsDbSlimmingRecovery(dbFilePath, request)) throw new Error('database recovery artifacts must be preserved');
+  const { paths } = resolveBackupPaths(dbFilePath, request);
   recoverInterruptedCustomBackupInstall(paths);
   if (!cleanupUncommittedArtifacts(paths)) {
     throw new Error('cancelled database slimming artifacts could not be removed');
@@ -889,38 +1053,301 @@ function installReplacement(dbFilePath: string, paths: MaintenancePaths): void {
   }
 }
 
+function lstatOrNull(filePath: string): fs.BigIntStats | null {
+  try {
+    return fs.lstatSync(filePath, { bigint: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function pathExistsNoFollow(filePath: string): boolean {
+  return lstatOrNull(filePath) !== null;
+}
+
+function isNonEmptyRegularFile(filePath: string): boolean {
+  const stat = lstatOrNull(filePath);
+  return stat !== null && !stat.isSymbolicLink() && stat.isFile() && stat.size > 0n;
+}
+
+function assertStandaloneDatabaseSnapshot(filePath: string, label: string): void {
+  const stat = lstatOrNull(filePath);
+  if (stat === null) throw new Error(`${label} is missing`);
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new Error(`${label} must be a regular file`);
+  }
+  if (stat.size <= 0n) {
+    throw new Error(`${label} is empty`);
+  }
+  assertNoPendingDatabaseSidecars(filePath, label);
+  if (!verifyDatabaseFile(filePath)) {
+    throw new Error(`${label} failed integrity checks`);
+  }
+}
+
+function hasPendingDatabaseSidecars(filePath: string): boolean {
+  for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
+    const sidecarStat = lstatOrNull(`${filePath}${suffix}`);
+    if (sidecarStat === null) continue;
+    if (!sidecarStat.isFile() || (suffix !== '-shm' && sidecarStat.size > 0n)) return true;
+  }
+  return false;
+}
+
+function assertNoPendingDatabaseSidecars(filePath: string, label: string): void {
+  if (hasPendingDatabaseSidecars(filePath)) {
+    throw new Error(`${label} has unresolved sidecar state`);
+  }
+}
+
+function displacedStagingBase(workPath: string): string {
+  return `${workPath}.displaced`;
+}
+
+function hasDisplacedStaging(workPath: string): boolean {
+  const base = displacedStagingBase(workPath);
+  return [base, ...SQLITE_SIDECAR_SUFFIXES.map((suffix) => `${base}${suffix}`)]
+    .some((candidate) => pathExistsNoFollow(candidate));
+}
+
+async function databaseFileDigest(filePath: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of fs.createReadStream(filePath)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+async function verifyLegacyDisplacedCopy(displaced: string, original: string, work: string): Promise<void> {
+  if (pathExistsNoFollow(work) || !isNonEmptyRegularFile(displaced) || !isNonEmptyRegularFile(original) ||
+      (await databaseFileDigest(displaced)) !== (await databaseFileDigest(original))) {
+    throw new Error('displaced recovery database could contain different data');
+  }
+}
+
+async function verifyInterruptedDisplacedRollback(
+  dbFilePath: string,
+  paths: MaintenancePaths,
+  request: DbSlimmingRequestRecord,
+  log: DbSlimmingMaintenanceLog,
+): Promise<void> {
+  if (request.phase === 'committed') throw new Error('committed cleanup has unexpected displaced recovery files');
+  const displaced = displacedStagingBase(paths.work);
+  const displacedExists = pathExistsNoFollow(displaced);
+  if (displacedExists && !isNonEmptyRegularFile(displaced)) {
+    throw new Error('displaced recovery database must be a non-empty regular file');
+  }
+  assertNoPendingDatabaseSidecars(displaced, 'displaced recovery database');
+  assertNoPendingDatabaseSidecars(paths.work, 'database cleanup working copy');
+  assertNoPendingDatabaseSidecars(paths.rollback, 'database rollback source');
+
+  if (!pathExistsNoFollow(dbFilePath)) {
+    if (!displacedExists || request.displacedRollbackVerified === true || request.phase === 'rollback-completed' ||
+        SQLITE_SIDECAR_SUFFIXES.some((suffix) => pathExistsNoFollow(`${dbFilePath}${suffix}`))) {
+      throw new Error('missing live database has unresolved recovery files');
+    }
+    const source = paths.defaultDirectoryBackup ? paths.backupFinal : paths.rollback;
+    if (!source) throw new Error('missing live database has no rollback source');
+    await verifyLegacyDisplacedCopy(displaced, source, paths.work);
+    restoreOriginalDatabase(dbFilePath, paths, log);
+    return;
+  }
+
+  if (pathExistsNoFollow(paths.rollback)) {
+    throw new Error('live database has a competing rollback source');
+  }
+  if (request.displacedRollbackVerified !== true) {
+    assertNoPendingDatabaseSidecars(dbFilePath, 'live database');
+    await verifyLegacyDisplacedCopy(displaced, dbFilePath, paths.work);
+  }
+  if (!verifyDatabaseFile(dbFilePath)) {
+    throw new Error('live database failed integrity checks after interrupted rollback');
+  }
+  if (paths.defaultDirectoryBackup && paths.backupPrevious && pathExistsNoFollow(paths.backupPrevious)) {
+    const backup = paths.backupFinal;
+    if (!backup || pathExistsNoFollow(backup)) throw new Error('interrupted rollback has competing backup files');
+    assertNoPendingDatabaseSidecars(backup, 'database backup');
+    assertStandaloneDatabaseSnapshot(paths.backupPrevious, 'previous database backup');
+    renameWithRetry(paths.backupPrevious, backup);
+  }
+}
+
+function removeEmptyProbeSidecars(dbFilePath: string): void {
+  for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
+    const sidecarPath = `${dbFilePath}${suffix}`;
+    try {
+      const stat = lstatOrNull(sidecarPath);
+      if (stat === null || stat.isSymbolicLink() || !stat.isFile()) continue;
+      if (suffix !== '-shm' && stat.size > 0n) continue;
+      removeExactFile(sidecarPath);
+    } catch {
+      // 只清理探测生成的空文件。无法确认归属时留给下次恢复。
+    }
+  }
+}
+
+function moveFamilyToDisplaced(
+  fromBase: string,
+  toBase: string,
+): { restore: () => void } {
+  const candidates = [fromBase, ...SQLITE_SIDECAR_SUFFIXES.map((suffix) => `${fromBase}${suffix}`)];
+  const targets = [toBase, ...SQLITE_SIDECAR_SUFFIXES.map((suffix) => `${toBase}${suffix}`)];
+  for (const target of targets) {
+    if (pathExistsNoFollow(target)) {
+      throw new Error('database recovery staging path already exists');
+    }
+  }
+  const existingPairs: Array<{ from: string; to: string }> = [];
+  for (let index = 0; index < candidates.length; index += 1) {
+    const stat = lstatOrNull(candidates[index]);
+    if (stat === null) continue;
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      throw new Error('database recovery file must be a regular file');
+    }
+    existingPairs.push({ from: candidates[index], to: targets[index] });
+  }
+  const moved: Array<{ from: string; to: string }> = [];
+  const restoreMoved = (): void => {
+    for (let index = moved.length - 1; index >= 0; index -= 1) {
+      const pair = moved[index];
+      try {
+        if (!pathExistsNoFollow(pair.from) && pathExistsNoFollow(pair.to)) {
+          renameWithRetry(pair.to, pair.from);
+        }
+      } catch {
+        // 继续尝试放回其余文件，残留的 displaced 会阻止下次启动误清理。
+      }
+    }
+  };
+  try {
+    for (const pair of existingPairs) {
+      renameWithRetry(pair.from, pair.to);
+      moved.push(pair);
+    }
+  } catch (error) {
+    restoreMoved();
+    throw error;
+  }
+  return { restore: restoreMoved };
+}
+
+function installVerifiedSource(
+  sourcePath: string,
+  dbFilePath: string,
+  workPath: string,
+): { cleanupDisplaced: () => void; rollbackSwap: () => void } {
+  const liveFamilyExists =
+    pathExistsNoFollow(dbFilePath) ||
+    SQLITE_SIDECAR_SUFFIXES.some((suffix) => pathExistsNoFollow(`${dbFilePath}${suffix}`));
+  if (!liveFamilyExists) {
+    renameWithRetry(sourcePath, dbFilePath);
+    return {
+      cleanupDisplaced: () => {},
+      rollbackSwap: () => {
+        let movedBack = false;
+        try {
+          if (pathExistsNoFollow(dbFilePath) && !pathExistsNoFollow(sourcePath)) {
+            renameWithRetry(dbFilePath, sourcePath);
+            movedBack = !pathExistsNoFollow(dbFilePath);
+          }
+        } catch {
+          movedBack = false;
+        }
+        if (movedBack) removeEmptyProbeSidecars(dbFilePath);
+      },
+    };
+  }
+  const workFamilyExists =
+    pathExistsNoFollow(workPath) ||
+    SQLITE_SIDECAR_SUFFIXES.some((suffix) => pathExistsNoFollow(`${workPath}${suffix}`));
+  const displacedBase = displacedStagingBase(workPath);
+  const { restore: restoreLiveFamily } = moveFamilyToDisplaced(dbFilePath, displacedBase);
+  try {
+    renameWithRetry(sourcePath, dbFilePath);
+  } catch (error) {
+    restoreLiveFamily();
+    throw error;
+  }
+  return {
+    cleanupDisplaced: () => {
+      if (workFamilyExists) {
+        if (!removeDatabaseFamily(displacedBase)) throw new Error('displaced recovery files could not be removed');
+        return;
+      }
+      if (pathExistsNoFollow(displacedBase)) {
+        renameWithRetry(displacedBase, workPath);
+      }
+      removeSidecars(displacedBase);
+      if (hasDisplacedStaging(workPath)) throw new Error('displaced recovery sidecars could not be removed');
+    },
+    rollbackSwap: () => {
+      let movedBack = false;
+      try {
+        if (pathExistsNoFollow(dbFilePath) && !pathExistsNoFollow(sourcePath)) {
+          renameWithRetry(dbFilePath, sourcePath);
+          movedBack = !pathExistsNoFollow(dbFilePath);
+        }
+      } catch {
+        movedBack = false;
+      }
+      if (!movedBack) return;
+      removeEmptyProbeSidecars(dbFilePath);
+      restoreLiveFamily();
+    },
+  };
+}
+
 function restoreOriginalDatabase(
   dbFilePath: string,
   paths: MaintenancePaths,
   log: DbSlimmingMaintenanceLog,
-): void {
-  removeSidecars(dbFilePath);
-  const replacementWasInstalled = fs.existsSync(dbFilePath) && !fs.existsSync(paths.work);
+  checkpointDisplacedRollback?: () => void,
+): boolean {
+  let restored = false;
+  let cleanupDisplaced: () => void = () => {};
+  let rollbackSwap: () => void = () => {};
+  const defaultBackup = paths.defaultDirectoryBackup ? paths.backupFinal : null;
+  const replacementWasInstalled = pathExistsNoFollow(dbFilePath) && !pathExistsNoFollow(paths.work);
   if (paths.defaultDirectoryBackup) {
-    const backup = paths.backupFinal;
-    if (!backup) throw new Error('default backup path is missing during rollback');
-    if ((!fs.existsSync(dbFilePath) || replacementWasInstalled) && !fs.existsSync(backup)) {
-      throw new Error('original database backup is missing during rollback');
+    if (!defaultBackup) throw new Error('default backup path is missing during rollback');
+    if (lstatOrNull(paths.rollback)?.isSymbolicLink()) {
+      throw new Error('original database rollback path must not be a symbolic link');
     }
-    if (!fs.existsSync(dbFilePath) || replacementWasInstalled) {
-      if (replacementWasInstalled) renameWithRetry(dbFilePath, paths.work);
-      renameWithRetry(backup, dbFilePath);
+    if (!pathExistsNoFollow(dbFilePath) || replacementWasInstalled) {
+      assertStandaloneDatabaseSnapshot(defaultBackup, 'original database backup');
+      ({ cleanupDisplaced, rollbackSwap } = installVerifiedSource(defaultBackup, dbFilePath, paths.work));
+      restored = true;
     }
-    if (paths.backupPrevious && fs.existsSync(paths.backupPrevious)) {
-      renameWithRetry(paths.backupPrevious, backup);
+  } else {
+    const rollbackStat = lstatOrNull(paths.rollback);
+    if (rollbackStat?.isSymbolicLink()) {
+      throw new Error('original database rollback path must not be a symbolic link');
     }
-  } else if (!fs.existsSync(dbFilePath) || replacementWasInstalled) {
-    if (!fs.existsSync(paths.rollback)) {
-      throw new Error('original database rollback file is missing');
+    const rollbackIsFile = rollbackStat !== null && rollbackStat.isFile();
+    if (!pathExistsNoFollow(dbFilePath) || replacementWasInstalled || rollbackIsFile) {
+      assertStandaloneDatabaseSnapshot(paths.rollback, 'original database rollback file');
+      ({ cleanupDisplaced, rollbackSwap } = installVerifiedSource(paths.rollback, dbFilePath, paths.work));
+      restored = true;
     }
-    if (replacementWasInstalled) renameWithRetry(dbFilePath, paths.work);
-    renameWithRetry(paths.rollback, dbFilePath);
   }
-  if (!fs.existsSync(dbFilePath) || !verifyDatabaseFile(dbFilePath)) {
-    throw new Error('original database could not be restored');
+  try {
+    if (!verifyDatabaseFile(dbFilePath)) throw new Error('original database could not be restored');
+    restrictDbFilePermissions(dbFilePath);
+    if (restored) {
+      // 暂存库可能仍有已提交的 WAL。归属不明时撤销交换，禁止标记为可清理。
+      assertNoPendingDatabaseSidecars(displacedStagingBase(paths.work), 'displaced recovery database');
+      checkpointDisplacedRollback?.();
+    }
+  } catch (error) {
+    rollbackSwap();
+    throw error;
   }
-  restrictDbFilePermissions(dbFilePath);
-  log.warn('database slimming replacement rolled back', { databaseName: path.basename(dbFilePath) });
+  if (defaultBackup && paths.backupPrevious && pathExistsNoFollow(paths.backupPrevious)) {
+    assertStandaloneDatabaseSnapshot(paths.backupPrevious, 'previous database backup');
+    renameWithRetry(paths.backupPrevious, defaultBackup);
+  }
+  cleanupDisplaced();
+  if (restored) log.warn('database slimming replacement rolled back', { databaseName: path.basename(dbFilePath) });
+  return restored;
 }
 
 function completedResult(
@@ -986,9 +1413,9 @@ function triggerSql(db: Database.Database, triggerName: string): string | null {
 }
 
 function verifyDatabaseFile(filePath: string): boolean {
-  if (!fs.existsSync(filePath)) return false;
   let db: Database.Database | null = null;
   try {
+    if (!isNonEmptyRegularFile(filePath)) return false;
     db = createBetterSqliteDatabase(filePath, { readonly: true, fileMustExist: true });
     verifyOpenDatabase(db);
     return true;

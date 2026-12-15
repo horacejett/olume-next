@@ -21,6 +21,7 @@ export type {
   ImFinalOutput,
   ImOutputDriver,
 } from './channelIM.js';
+export { reactToMessageAutomatically } from './channelIM.js';
 
 export type { Logger } from './logger.js';
 

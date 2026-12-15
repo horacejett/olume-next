@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   archived: [] as string[],
   archiveCalls: [] as unknown[],
   sent: [] as Array<{ channel: string; payload: unknown }>,
+  ipcHandlers: new Map<string, (e: unknown, payload: unknown) => unknown>(),
   ownerKey: 'owner-a',
   drainWechat: vi.fn(async (update: () => void, isCurrent: () => boolean) => { if (isCurrent()) update(); }),
   /** 每次 Telegram setConfig 落盘前调用(测并发添加 / 建连期间切账号)。 */
@@ -25,7 +26,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('electron', () => ({
   app: { getPath: () => h.root },
-  ipcMain: { handle: vi.fn() },
+  ipcMain: { handle: (name: string, handler: (e: unknown, payload: unknown) => unknown) => h.ipcHandlers.set(name, handler) },
   BrowserWindow: {
     getAllWindows: () => [
       { isDestroyed: () => false, webContents: { send: (channel: string, payload: unknown) => h.sent.push({ channel, payload }) } },
@@ -82,6 +83,7 @@ vi.mock('../../../security/trustedAppRenderer', () => ({ assertTrustedAppRendere
 
 import {
   addBotImConnection,
+  registerBotImConnectionIpc,
   configureBotImConnectionRuntime,
   setWechatCompanionBinding,
   getBotFeishuTransport,
@@ -93,7 +95,7 @@ import {
   stopBotImConnections,
   __testing,
 } from '../botImConnectionRuntime';
-import { addBotImConnectionRecord, listBotImConnections, secretKeyPrefixFor } from '../botImConnectionStore';
+import { addBotImConnectionRecord, listBotImConnections, readBotImConnection, secretKeyPrefixFor } from '../botImConnectionStore';
 import { withBotProfileLocks } from '../../../maker-ipc/botProfileLock';
 import { readWechatChannelSettings, writeWechatCompanionBinding, writeWechatWorkingDir } from '../../wechat/channelSettings';
 import {
@@ -389,6 +391,26 @@ describe('bot im connection runtime', () => {
     const off = await setBotImConnectionGroupMode(id, '-1001', 'mention');
     expect(off.groups[0]?.activation).toBe('mention');
     expect(listBotImConnections()[0]?.groupActivation).toBeUndefined();
+  });
+
+  it.each(['reactions', 'progressCard'])('toggles Feishu %s through the settings IPC', async (setting) => {
+    const feishu = await addBotImConnectionRecord({ botId: 'bot-mia', channel: 'feishu' });
+    const telegram = await addBotImConnectionRecord({ botId: 'bot-mia', channel: 'telegram' });
+    registerBotImConnectionIpc();
+    const handler = h.ipcHandlers.get('botImConnection:set-feishu-reply-setting')!;
+    expect(await handler({}, { setting, id: feishu.id, enabled: false })).toEqual({ enabled: false });
+    expect(await handler({}, { setting, id: 'personal', enabled: false })).toEqual({ enabled: false });
+    expect(await h.ipcHandlers.get('botImConnection:list')!({}, undefined)).toMatchObject({ personalFeishuReply: { [setting]: false } });
+    await handler({}, { setting, id: 'personal', enabled: true });
+    expect(await h.ipcHandlers.get('botImConnection:list')!({}, undefined)).not.toHaveProperty('personalFeishuReply');
+    const on = await h.ipcHandlers.get('botImConnection:list')!({}, undefined) as { connections: Array<{ id: string; feishuReply?: Record<string, false> }> };
+    expect(readBotImConnection(feishu.id)?.feishuReply).toEqual({ [setting]: false });
+    expect(on.connections.find((view) => view.id === feishu.id)?.feishuReply).toEqual({ [setting]: false });
+    await handler({}, { setting, id: feishu.id, enabled: true });
+    expect(readBotImConnection(feishu.id)?.feishuReply).toBeUndefined();
+    expect(() => handler({}, { id: feishu.id, setting: 'invalid', enabled: false })).toThrow(/INVALID_PARAMS/);
+    await expect(handler({}, { setting, id: telegram.id, enabled: false })).rejects.toThrow(/NOT_FOUND/);
+    expect(() => handler({}, { setting, id: feishu.id, enabled: 'yes' })).toThrow(/INVALID_PARAMS/);
   });
 
   afterEach(async () => {

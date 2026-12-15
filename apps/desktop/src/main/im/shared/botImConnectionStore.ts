@@ -16,6 +16,9 @@ import { createOverrideSettingsFile } from '../../maker-host/override-settings-f
 import { ownerScopedImUserDataPath } from '../ownerScopedStorage.js';
 import {
   BOT_IM_CHANNELS,
+  PERSONAL_FEISHU_CONNECTION_ID,
+  type FeishuReplySettings,
+  type FeishuReplySettingInput,
   type BotImChannel,
   type BotImConnectionRecord,
   type BotImFeishuService,
@@ -28,6 +31,7 @@ export function isBotImChannel(value: unknown): value is BotImChannel {
 }
 
 interface BotImConnectionDocument {
+  personalFeishuReply?: FeishuReplySettings;
   connections: Record<string, Omit<BotImConnectionRecord, 'id'>>;
 }
 
@@ -46,6 +50,14 @@ function normalizeService(value: unknown): BotImFeishuService | undefined {
   return value === 'lark' ? 'lark' : value === 'feishu' ? 'feishu' : undefined;
 }
 
+function normalizeFeishuReply(raw: unknown): FeishuReplySettings | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const reply: FeishuReplySettings = {};
+  if ('reactions' in raw && raw.reactions === false) reply.reactions = false;
+  if ('progressCard' in raw && raw.progressCard === false) reply.progressCard = false;
+  return Object.keys(reply).length ? reply : undefined;
+}
+
 function normalizeRecord(id: string, raw: unknown): Omit<BotImConnectionRecord, 'id'> | null {
   if (!isBotImConnectionId(id)) return null;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -60,6 +72,7 @@ function normalizeRecord(id: string, raw: unknown): Omit<BotImConnectionRecord, 
       ? r.botContextId
       : null;
   const groupActivation = normalizeGroupActivation(r.groupActivation);
+  const feishuReply = r.channel === 'feishu' ? normalizeFeishuReply(r.feishuReply) : undefined;
   return {
     botId: r.botId,
     channel: r.channel,
@@ -67,6 +80,7 @@ function normalizeRecord(id: string, raw: unknown): Omit<BotImConnectionRecord, 
     ...(service ? { service } : {}),
     botContextId,
     ...(groupActivation ? { groupActivation } : {}),
+    ...(feishuReply ? { feishuReply } : {}),
   };
 }
 
@@ -91,7 +105,7 @@ function normalizeDocument(raw: unknown): BotImConnectionDocument {
     const record = normalizeRecord(id, value);
     if (record) connections[id] = record;
   }
-  return { connections };
+  return { connections, personalFeishuReply: normalizeFeishuReply(r.personalFeishuReply) };
 }
 
 const file = createOverrideSettingsFile<BotImConnectionDocument>({
@@ -179,6 +193,30 @@ export async function setBotImConnectionGroupActivation(
   return updateBotImConnectionRecord(id, {
     groupActivation: Object.keys(next).length > 0 ? next : undefined,
   });
+}
+
+export function personalFeishuReply(): FeishuReplySettings | undefined {
+  return readDocument().personalFeishuReply;
+}
+
+export async function setBotImConnectionFeishuReplySetting(
+  { id, setting, enabled }: FeishuReplySettingInput,
+  assertWritable?: () => void,
+): Promise<boolean> {
+  if ((setting !== 'progressCard' && setting !== 'reactions') || typeof enabled !== 'boolean') return false;
+  const personal = id === PERSONAL_FEISHU_CONNECTION_ID;
+  if (!personal && !isBotImConnectionId(id)) return false;
+  assertWritable?.();
+  const result = await file.updateAtomic(({ value }) => {
+    assertWritable?.();
+    const existing = value.connections[id];
+    if (!personal && existing?.channel !== 'feishu') return {};
+    const current = personal ? value.personalFeishuReply : existing.feishuReply;
+    const next = normalizeFeishuReply({ ...current, [setting]: enabled });
+    if (personal) return { personalFeishuReply: next };
+    return { connections: { ...value.connections, [id]: { ...existing, feishuReply: next } } };
+  }, { preserveDefaults: true });
+  return personal || result.connections[id]?.channel === 'feishu';
 }
 
 export async function removeBotImConnectionRecord(id: string): Promise<BotImConnectionRecord | null> {

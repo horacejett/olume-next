@@ -14,10 +14,14 @@
  * 每个窗口生命周期只弹一次;更新说明弹窗打开期间先不弹,关掉后再出现。
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { useAuth } from '@/contexts/AuthContext';
+import {
+  getDataOwnerGeneration,
+  subscribeDataOwnerGeneration,
+  type DataOwnerGeneration,
+} from '@/contexts/dataOwnerGeneration';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { VendorIcon, agentKindToVendor } from '@/components/sidebar/VendorIcon';
 import type { Session } from '@/lib/ccAgent.types';
@@ -36,11 +40,8 @@ const log = createLogger('interrupted-tasks-resume');
 /** localDb 登录后才 ready,首拉沿用 usePendingAlertAttention 的线性退避。 */
 const MAX_LOAD_ATTEMPTS = 5;
 
-/**
- * 窗口级单例:布局重挂载不重复查询;弹窗关过一次后本窗口不再弹。
- * 都按数据所有者(账号)隔离:同一窗口换账号登录时,旧账号的任务列表与「已处理」标记不得带入。
- */
-let _load: { ownerId: string | null; promise: Promise<InterruptedTask[]> } | null = null;
+// 同一窗口每个账号只处理一次。布局重挂载可共享查询，但同账号重新登录也要重新读取。
+const loads = new WeakMap<DataOwnerGeneration, Promise<InterruptedTask[]>>();
 const _handledOwnerIds = new Set<string | null>();
 
 interface InterruptedTask {
@@ -54,10 +55,10 @@ async function listStillInterruptedIds(): Promise<Set<string>> {
   return new Set(candidates.map((c) => c.sessionId));
 }
 
-async function loadInterruptedTasks(): Promise<InterruptedTask[]> {
+async function loadInterruptedTasks(owner: DataOwnerGeneration): Promise<InterruptedTask[]> {
   const sessionsApi = window.electronAPI.localDb.sessions;
   const candidates = await sessionsApi.interruptedResumeCandidates();
-  if (candidates.length === 0) return [];
+  if (owner !== getDataOwnerGeneration() || candidates.length === 0) return [];
   const ids = candidates.map((c) => c.sessionId);
   const batches: Promise<Session[]>[] = [];
   for (let i = 0; i < ids.length; i += SESSION_READ_BATCH_LIMIT) {
@@ -72,11 +73,15 @@ async function loadInterruptedTasks(): Promise<InterruptedTask[]> {
     .sort((a, b) => b.interruptedAt - a.interruptedAt);
 }
 
-async function loadInterruptedTasksWithRetry(): Promise<InterruptedTask[]> {
+async function loadInterruptedTasksWithRetry(
+  owner: DataOwnerGeneration,
+): Promise<InterruptedTask[]> {
   for (let attempt = 1; ; attempt += 1) {
+    if (owner !== getDataOwnerGeneration()) return [];
     try {
-      return await loadInterruptedTasks();
+      return await loadInterruptedTasks(owner);
     } catch (err) {
+      if (owner !== getDataOwnerGeneration()) return [];
       if (attempt >= MAX_LOAD_ATTEMPTS) {
         log.warn('interrupted tasks load gave up:', err);
         return [];
@@ -114,19 +119,40 @@ function TaskCheckbox({
 }
 
 export function InterruptedTasksResumeDialog({ suspended = false }: { suspended?: boolean }) {
+  const owner = useSyncExternalStore(subscribeDataOwnerGeneration, getDataOwnerGeneration);
+  if (owner.dataOwnerId === null) return null;
+  return (
+    <OwnerResumeDialog
+      key={`${owner.dataOwnerId}:${owner.generation}`}
+      owner={owner}
+      suspended={suspended}
+    />
+  );
+}
+
+function OwnerResumeDialog({
+  owner,
+  suspended,
+}: {
+  owner: DataOwnerGeneration;
+  suspended: boolean;
+}) {
   const { t } = useTranslation();
-  const { dataOwnerId } = useAuth();
   const [tasks, setTasks] = useState<InterruptedTask[]>([]);
   const [deselected, setDeselected] = useState<ReadonlySet<string>>(() => new Set());
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
+    if (_handledOwnerIds.has(owner.dataOwnerId)) return;
     let active = true;
-    if (_load?.ownerId !== dataOwnerId) {
-      _load = { ownerId: dataOwnerId, promise: loadInterruptedTasksWithRetry() };
+    let load = loads.get(owner);
+    if (!load) {
+      load = loadInterruptedTasksWithRetry(owner);
+      loads.set(owner, load);
     }
-    void _load.promise.then((loaded) => {
-      if (!active || _handledOwnerIds.has(dataOwnerId) || loaded.length === 0) return;
+    void load.then((loaded) => {
+      if (!active || owner !== getDataOwnerGeneration() || loaded.length === 0) return;
+      if (_handledOwnerIds.has(owner.dataOwnerId)) return;
       log.info(`found ${loaded.length} interrupted task(s) to offer for resume`);
       setTasks(loaded);
       setOpen(true);
@@ -134,10 +160,11 @@ export function InterruptedTasksResumeDialog({ suspended = false }: { suspended?
     return () => {
       active = false;
     };
-  }, [dataOwnerId]);
+  }, [owner]);
 
   const handleOpenChange = (next: boolean) => {
-    if (!next) _handledOwnerIds.add(dataOwnerId);
+    if (owner !== getDataOwnerGeneration()) return;
+    if (!next) _handledOwnerIds.add(owner.dataOwnerId);
     setOpen(next);
   };
 
@@ -169,11 +196,13 @@ export function InterruptedTasksResumeDialog({ suspended = false }: { suspended?
   };
 
   const handleContinue = () => {
+    if (owner !== getDataOwnerGeneration()) return;
     const picked = selectedIds;
     void (async () => {
       // 弹窗可能在更新说明后才出现,期间任务可能已被其它窗口/横幅继续:提交前重新取
       // 仍处于中断态的集合再取交集,避免对已恢复的任务重复续跑。
       const stillInterrupted = await listStillInterruptedIds().catch(() => null);
+      if (owner !== getDataOwnerGeneration()) return;
       if (!stillInterrupted) {
         toast.error(t('chat.interruptedResumeDialog.continueFailed', { count: picked.length }));
         return;
@@ -182,6 +211,7 @@ export function InterruptedTasksResumeDialog({ suspended = false }: { suspended?
       const results = await Promise.allSettled(
         ids.map((id) => makerChatStore.sendUiTrigger(id, CONTINUE_AFTER_APP_EXIT_PROMPT)),
       );
+      if (owner !== getDataOwnerGeneration()) return;
       const failed = results.filter((r) => r.status === 'rejected');
       if (failed.length === 0) return;
       log.warn(`failed to continue ${failed.length}/${ids.length} interrupted task(s)`);

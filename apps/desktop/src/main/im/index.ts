@@ -295,7 +295,7 @@ export function startImOrchestrators(): void {
         return { kind: 'telegram', im, orchestrator };
       }
       if (record.channel === 'feishu') {
-        const im = createBotFeishuIM(prefix);
+        const im = createBotFeishuIM(prefix, record.id);
         const orchestrator = wireFeishuOrchestrator(im, FEISHU_CONFIG, {
           instanceKey: `feishu#${record.id}`,
           companionBotId: record.botId,

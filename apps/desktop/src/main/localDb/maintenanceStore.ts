@@ -44,8 +44,11 @@ export interface DbSlimmingRequestRecord {
   beforeBytes: number;
   backupEnabled: boolean;
   backupDirectory?: string;
+  backupDirectoryIdentity?: string;
   phase: DbSlimmingRequestPhase;
   rollbackFailureReason?: DbSlimmingFailureReason;
+  originalDatabaseRestored?: boolean;
+  displacedRollbackVerified?: true;
 }
 
 /** The marker was readable, but its JSON or validated record shape is invalid. */
@@ -133,11 +136,10 @@ export function clearDbSlimmingResult(userDataDir: string): boolean {
 }
 
 export function publicDbSlimmingResult(record: DbSlimmingResultRecord): DbSlimmingResult {
-  if (record.status === 'failed') {
-    const { ownerId: _ownerId, ...result } = record;
-    return result;
-  }
-  const { ownerId: _ownerId, backupPath: _backupPath, ...result } = record;
+  // 清理失败和恢复成功都使用同一出口，旧结果里的私有字段也不能传给渲染进程。
+  const result: DbSlimmingResult & { ownerId?: string; backupPath?: string } = { ...record };
+  delete result.ownerId;
+  delete result.backupPath;
   return result;
 }
 

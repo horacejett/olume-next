@@ -13,7 +13,8 @@ const mocks = vi.hoisted(() => ({
   confirm: vi.fn(async () => true),
 }));
 
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) =>
       opts ? `${key}:${JSON.stringify(opts)}` : key,
@@ -23,6 +24,7 @@ vi.mock('@/components/ui/confirm-dialog-provider', () => ({
   useConfirmDialog: () => ({ confirm: mocks.confirm }),
 }));
 
+import { PersonalFeishuReplySection } from '@/components/settings/FeishuReplySettings';
 import { BotChannelsPage } from '../BotChannelsPage';
 
 function profile(id: string, name: string): BotProfile {
@@ -93,6 +95,43 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('BotChannelsPage', () => {
+  it('keeps both Feishu switches on by default and saves only this connection', async () => {
+    const item = connection({ channel: 'feishu', service: 'lark' });
+    const api = installApi({ connections: [item, connection({ id: 'bbbbbbbbbbbb' })] });
+    const setFeishuReplySetting = vi.fn(async () => ({
+      connections: [{ ...item, feishuReply: { progressCard: false } }],
+    }));
+    Object.assign(api, { setFeishuReplySetting });
+    render(<BotChannelsPage bot={mia} />);
+    const progress = await screen.findByRole('switch', { name: 'bots.channels.feishuReply.progressCard' });
+    const reactions = screen.getByRole('switch', { name: 'bots.channels.feishuReply.reactions' });
+    expect(progress.getAttribute('aria-checked')).toBe('true');
+    expect(reactions.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(progress);
+    await waitFor(() => expect(progress.getAttribute('aria-checked')).toBe('false'));
+    expect(setFeishuReplySetting).toHaveBeenCalledExactlyOnceWith({ id: item.id, setting: 'progressCard', enabled: false });
+    expect(reactions.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('reads and saves personal Feishu settings independently of BOT connections', async () => {
+    const api = installApi({ connections: [], personalFeishuReply: { reactions: false } });
+    const setFeishuReplySetting = vi.fn(async () => ({ connections: [] }));
+    Object.assign(api, { setFeishuReplySetting });
+    render(<PersonalFeishuReplySection />);
+    const reactions = screen.getByRole('switch', { name: 'bots.channels.feishuReply.reactions' });
+    await waitFor(() => expect(reactions.getAttribute('aria-checked')).toBe('false'));
+    fireEvent.click(reactions);
+    await waitFor(() => expect(reactions.getAttribute('aria-checked')).toBe('true'));
+    expect(setFeishuReplySetting).toHaveBeenCalledExactlyOnceWith({ id: 'personal', setting: 'reactions', enabled: true });
+  });
+
+  it('omits Feishu switches when a previous preload cannot persist them', async () => {
+    installApi({ connections: [connection({ channel: 'feishu' })] });
+    render(<BotChannelsPage bot={mia} />);
+    await screen.findByText('bots.channels.remove');
+    expect(screen.queryByRole('switch', { name: 'bots.channels.feishuReply.progressCard' })).toBeNull();
+  });
+
   it('lets the owner switch a known group to always-on per connection, and hides the section without groups', async () => {
     let activation: 'mention' | 'always' = 'mention';
     const groups = () => ({

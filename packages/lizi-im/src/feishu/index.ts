@@ -63,6 +63,8 @@ export interface FeishuIMOptions {
   ipc?: boolean;
   /** 对外开放: 非主人的私聊与群 @ 进业务层(带非主人标记), 命令仍只认主人。 */
   guests?: boolean;
+  resultOnlyReplies?: () => boolean;
+  reactionsEnabled?: () => boolean;
 }
 
 export class FeishuIM extends BaseIM implements ChannelIM {
@@ -94,8 +96,13 @@ export class FeishuIM extends BaseIM implements ChannelIM {
   private retryFlushAttempt = 0;
   private disposed = false;
 
+  private readonly resultOnlyReplies: () => boolean;
+  private readonly reactionsEnabled?: () => boolean;
+
   constructor(host: IMHost, options: FeishuIMOptions = {}) {
     super('feishu', host);
+    this.reactionsEnabled = options.reactionsEnabled;
+    this.resultOnlyReplies = options.resultOnlyReplies ?? (() => false);
     this.scope = createFeishuScope({
       host,
       log: this.log,
@@ -524,7 +531,7 @@ export class FeishuIM extends BaseIM implements ChannelIM {
     initial?: string,
     opts?: { threadTs?: string },
   ): Promise<StreamingTextHandle> {
-    return streamingText.start(userId, initial, opts);
+    return streamingText.start(userId, initial, opts, { resultOnly: this.resultOnlyReplies() });
   }
 
   /**
@@ -863,6 +870,10 @@ export class FeishuIM extends BaseIM implements ChannelIM {
     }
     // 只供群历史上下文: 图片按可回收缓存写入(只进模型、不落库, 没有任务引用)。
     return downloadAttachments(c, messageId, refs, { history: true });
+  }
+
+  allowsAutomaticReactions(): boolean {
+    return this.reactionsEnabled?.() !== false;
   }
 
   /**

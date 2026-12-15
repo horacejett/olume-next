@@ -36,6 +36,7 @@ import type {
   BotImFeishuService,
   BotImGroupActivationMode,
 } from '../../../shared/botImConnection';
+import { FeishuReplyRows } from '@/components/settings/FeishuReplySettings';
 import { useBotTranslation } from './botPronounContext';
 import type { BotProfile } from './botStore';
 import {
@@ -210,6 +211,9 @@ export function BotChannelsPage({ bot }: { bot: BotProfile }) {
                   {t('bots.channels.remove')}
                 </Button>
                 </div>
+                {view.channel === 'feishu' ? (
+                  <FeishuReplyRows id={view.id} payload={payload} apply={apply} />
+                ) : null}
                 {view.channel === 'telegram' && view.botContextId && botImConnectionGroupsSupported() ? (
                   <ConnectionGroups connectionId={view.id} botName={bot.name} />
                 ) : null}
