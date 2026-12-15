@@ -10,6 +10,18 @@ function errorText(error) {
   return error instanceof ConnectorUiError ? error.message : '连接器操作未完成，请重试。';
 }
 
+function platformError({ errorCode, message }) {
+  // Node broker 将 worker 的 ConnectorError.code 封装在 PROTOCOL_ERROR 的 message 字段。
+  if (errorCode === 'PROTOCOL_ERROR' && message === 'RUNTIME_UPDATE_REQUIRED') {
+    return new ConnectorUiError('当前桌面版本无法运行完整连接工作台。请更新 OLUME。');
+  }
+  if (errorCode === 'PERMISSION_DENIED') {
+    return new ConnectorUiError('连接器权限不可用，请检查插件的安装与授权状态。');
+  }
+  if (errorCode === 'TIMEOUT') return new ConnectorUiError('连接器未响应，请重试。');
+  return new ConnectorUiError('连接器操作未完成，请重试。');
+}
+
 const channel = new BroadcastChannel('olume-connectors-catalog-v1');
 const port = {
   async call(method, params = {}) {
@@ -23,7 +35,7 @@ const port = {
         if (data?.type !== 'platform-result' || data.id !== id) return;
         finish();
         if (data.ok) resolve(data.result);
-        else reject(new ConnectorUiError('操作未完成，请确认 OLUME 版本或连接设置。'));
+        else reject(platformError(data));
       }
       const timer = setTimeout(() => {
         finish();
@@ -48,8 +60,13 @@ async function ensureRuntimeKey() {
   await navigator.locks.request(CONNECTION_LOCK, { mode: 'exclusive' }, async () => {
     const response = await fetch('/secrets', { cache: 'no-store' });
     if (!response.ok) throw new ConnectorUiError('无法打开本机凭据库。');
-    const saved = (await response.json()).some((secret) => secret.key === 'connector_runtime_key' && secret.saved);
-    if (saved) return;
+    const key = (await response.json()).find((secret) => secret.key === 'connector_runtime_key');
+    if (key?.saved === true) return;
+    if (key?.saved !== false) throw new ConnectorUiError('无法确认连接器的本机存储保护状态。');
+    // 宿主可能把凭据读取失败报告为未保存。已启用的工作台应等待原密钥恢复。
+    if ((await readConnectionState(fetch)).connectorPlatformEnabled === true) {
+      throw new ConnectorUiError('暂时无法读取连接器的本机存储保护，请重新打开 OLUME 后重试。');
+    }
     const value = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, '0')).join('');
     await writeSecret('connector_runtime_key', value);
   });
@@ -93,6 +110,7 @@ const search = document.getElementById('search');
 const filters = document.getElementById('filters');
 const modePlatforms = document.getElementById('mode-platforms');
 const modeActions = document.getElementById('mode-actions');
+const catalogControls = [modePlatforms, modeActions, search];
 const status = document.getElementById('status');
 const more = document.getElementById('more');
 const fallback = document.getElementById('fallback');
@@ -125,7 +143,7 @@ async function readConnections() {
 
 function showError(error) { status.textContent = errorText(error); }
 
-async function renderCatalog(paginate = false) {
+async function renderCatalog({ paginate = false, opening = false } = {}) {
   const version = ++requestVersion;
   const offset = paginate ? nextOffset : 0;
   more.disabled = true;
@@ -197,6 +215,7 @@ async function renderCatalog(paginate = false) {
     nextOffset = offset + result.entries.length;
     more.hidden = nextOffset >= count;
   } catch (error) {
+    if (opening) throw error;
     if (requestVersion === version) showError(error);
   } finally {
     if (requestVersion === version) more.disabled = false;
@@ -421,7 +440,7 @@ function setMode(next) {
 
 modePlatforms.addEventListener('click', () => setMode('platforms'));
 modeActions.addEventListener('click', () => setMode('actions'));
-more.addEventListener('click', () => { void renderCatalog(true); });
+more.addEventListener('click', () => { void renderCatalog({ paginate: true }); });
 search.addEventListener('input', () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => { void renderCatalog(); }, 200);
@@ -432,12 +451,14 @@ refresh.addEventListener('click', () => void initialize());
 async function initialize() {
   if (refresh.disabled) return;
   refresh.disabled = true;
+  for (const control of catalogControls) control.disabled = true;
   try {
     if (!await wakeConnector()) throw new ConnectorUiError('连接器暂未启动，请检查插件是否启用后重试。');
     await ensureRuntimeKey();
     await readConnections();
-    await renderCatalog();
+    await renderCatalog({ opening: true });
     fallback.hidden = true;
+    for (const control of catalogControls) control.disabled = false;
     operationsView.enable();
   } catch (error) {
     showError(error);

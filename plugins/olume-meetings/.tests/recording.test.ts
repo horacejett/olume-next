@@ -292,7 +292,8 @@ describe('桌面会议录音宿主', () => {
       expect(meeting).toMatchObject({ bytes: fragment.byteLength * 51 + 44, ext: '.wav', state: 'ready',
         libraryPath: expect.stringMatching(/^meeting-audio\//) });
       expect(f.control.deposits).toBe(0);
-      expect(recordedCalls).toHaveLength(54);
+      expect(recordedCalls.filter(message => message.action !== 'status')).toHaveLength(54);
+      expect(recordedCalls.filter(message => message.action === 'status')).toHaveLength(1);
       expect(recordedCalls.some((message) => message.action === 'take')).toBe(false);
       expect(await request('status')).toMatchObject({ state: 'idle' });
     } finally {

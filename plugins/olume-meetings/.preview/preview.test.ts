@@ -22,6 +22,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
   let libraryReads = 0;
   let recordedAudio: string | undefined;
   let captureStatus: 'idle' | 'waiting' | 'ready' | undefined;
+  let legacyHost = true;
   f.host.send = async (request) => {
     if (request.kind === 'oneshot_text') {
       return { ok: true, model: 'synthetic-oneshot', text: JSON.stringify({
@@ -29,7 +30,8 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
       }) };
     }
     if (request.kind === 'meeting_recording') {
-      if (captureStatus === undefined) return { ok: false, errorCode: 'UNSUPPORTED' };
+      if (legacyHost) return { ok: false, message: '未知的代办类型' };
+      if (captureStatus === undefined) return { ok: false, errorCode: 'PERMISSION_DENIED' };
       if (request.action === 'open' && captureStatus === 'idle') captureStatus = 'waiting';
       if (request.action === 'ack') captureStatus = 'idle';
       return {
@@ -237,8 +239,15 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
     page.waitForFunction(() => !(document.querySelector('#choose') as HTMLButtonElement).disabled);
   try {
     await brain.goto(origin + '/__boot__');
+    locale = 'zh-CN';
     await page.goto(origin + '/main-view.html');
+    await page.locator('#notice').filter({ hasText: translations['zh-CN'].desktopUpdateRequired }).waitFor();
+    expect(await page.locator('#empty').isVisible()).toBe(false);
+    legacyHost = false;
+    locale = 'en';
+    await page.locator('#refresh').click();
     await page.locator('#empty').waitFor({ state: 'visible' });
+    expect(await page.locator('#notice').isVisible()).toBe(false);
     await initialKv.entered;
     expect(await page.locator('input[name="model"]').isDisabled()).toBe(true);
     await page.evaluate(async () => {

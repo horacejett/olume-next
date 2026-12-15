@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { validateGhostManifest } from '../../../packages/plugin-protocol/src/manifest';
 import type { InstalledGhost } from '../../../apps/desktop/src/shared/ghost';
 import { GhostNodeRuntimeBroker, type NodeWorkerProcess } from '../../../apps/desktop/src/main/cindy-brain/nodeRuntimeBroker';
@@ -121,6 +121,21 @@ async function createHarness() {
 }
 
 describe('真实插件入口 × 原宿主 × 实际 Node 子进程 × OpenConnector v1.11 provider', () => {
+  // integration：原测试只覆盖 RPC 在途。OAuth 链接返回后，回调仍依赖同一进程中的状态和监听器。
+  it('停止面板轮询后宿主仍保留五分钟授权窗口，随后按需回收进程', async () => {
+    const harness = await createHarness();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      expect(await harness.invoke('list_providers')).toMatchObject({ ok: true });
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(harness.broker.stateOf(manifest.id)).toBe('running');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(harness.broker.stateOf(manifest.id)).toBe('off');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('宿主接受清单，通过插件入口发现原上游平台与操作定义', async () => {
     const parsed = validateGhostManifest(manifest);
     expect(parsed.ok).toBe(true);

@@ -98,6 +98,9 @@ export async function fixture() {
       return result as unknown as Record<string, unknown>;
     },
     async send(request) {
+      if (request.kind === 'meeting_recording' && request.action === 'status') {
+        return { ok: true, kind: 'meeting_recording', state: 'idle' };
+      }
       if (request.kind === 'release_media') {
         if (control.failRelease) return { ok: false };
         owned.delete(String(request.hash));

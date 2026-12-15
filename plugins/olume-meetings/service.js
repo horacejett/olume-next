@@ -43,23 +43,26 @@ export class MeetingService {
         const { version } = await this.library({ op: 'db.userVersion', dbPath: DB });
         if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0) fail('storageError');
         if (version > SCHEMA_VERSION) fail('archiveRequiresUpdate');
-        // The Library host takes an online SQLite backup before db.migrate.
-        if (version < SCHEMA_VERSION) await this.library({
-          op: 'db.migrate',
-          dbPath: DB,
-          targetVersion: SCHEMA_VERSION,
-          steps: [
-            { toVersion: 1, sql: [SCHEMA] },
-            { toVersion: 2, sql: [TRANSCRIPT_SCHEMA] },
-            { toVersion: 3, sql: [SUMMARY_SCHEMA, SPEAKER_SCHEMA] },
-            { toVersion: 4, sql: [
-              "ALTER TABLE meetings ADD COLUMN legacyId TEXT NOT NULL DEFAULT ''",
-              "ALTER TABLE meetings ADD COLUMN mediaHash TEXT NOT NULL DEFAULT ''",
-              'CREATE INDEX meeting_media_hash ON meetings(mediaHash)',
-            ] },
-            { toVersion: 5, sql: ["ALTER TABLE meetings ADD COLUMN libraryPath TEXT NOT NULL DEFAULT ''"] },
-          ],
-        });
+        if (version < SCHEMA_VERSION) {
+          await this.checkMigrationSupport();
+          // Library 在迁移前会对当前 SQLite 数据库做在线备份。
+          await this.library({
+            op: 'db.migrate',
+            dbPath: DB,
+            targetVersion: SCHEMA_VERSION,
+            steps: [
+              { toVersion: 1, sql: [SCHEMA] },
+              { toVersion: 2, sql: [TRANSCRIPT_SCHEMA] },
+              { toVersion: 3, sql: [SUMMARY_SCHEMA, SPEAKER_SCHEMA] },
+              { toVersion: 4, sql: [
+                "ALTER TABLE meetings ADD COLUMN legacyId TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE meetings ADD COLUMN mediaHash TEXT NOT NULL DEFAULT ''",
+                'CREATE INDEX meeting_media_hash ON meetings(mediaHash)',
+              ] },
+              { toVersion: 5, sql: ["ALTER TABLE meetings ADD COLUMN libraryPath TEXT NOT NULL DEFAULT ''"] },
+            ],
+          });
+        }
         await this.sql(
           "UPDATE transcriptions SET state = 'interrupted', errorCode = 'INTERRUPTED' WHERE state IN ('running', 'cancelling')",
         );
@@ -72,6 +75,15 @@ export class MeetingService {
       () => undefined,
     );
     return result;
+  }
+
+  // 旧桌面能装入新清单，却不识别会议请求。迁移后旧插件无法再打开归档。
+  async checkMigrationSupport() {
+    const status = await this.capture('status');
+    if (status.ok && status.kind === 'meeting_recording') return;
+    // 桌面能识别录音请求即可。读取归档不要求录音授权或空闲麦克风。
+    if (status.errorCode === 'PERMISSION_DENIED' || status.errorCode === 'BUSY') return;
+    fail('desktopUpdateRequired');
   }
 
   /** @param {Record<string, unknown>} request */

@@ -220,7 +220,9 @@ export async function renderSourceManager({ container, words, providerNames, ope
           }
           privateOrigin = approval.value;
         }
-        const value = JSON.stringify({ ...profile, version: 2, credential: password, revision: generation, privateOrigin });
+        // 旧版只读取固定槽的 v1 公网凭据，局域网授权与额外槽沿用 v2。
+        const version = fixed && !profile.local ? 1 : 2;
+        const value = JSON.stringify({ ...profile, version, credential: password, revision: generation, privateOrigin });
         await update(true, generation, 'PUT', value, profile, startDisabled);
         if (startDisabled) {
           await onChanged(words.disabled);

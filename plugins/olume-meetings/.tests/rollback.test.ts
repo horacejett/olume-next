@@ -14,6 +14,32 @@ const v1 = { op: 'db.migrate', dbPath, targetVersion: 1, steps: [{
 )`],
 }] };
 
+// db 回归：旧桌面接受新清单却不识别会议请求。已有恢复演练只从支持迁移的宿主开始。
+it('旧宿主首次列出历史时保留原库，切换到支持会议但未授权录音的宿主后可重试', async () => {
+  const live = await fixture();
+  try {
+    await live.host.library({ op: 'open' });
+    await live.host.library({ op: 'db.open', dbPath });
+    expect(await live.host.library(v1)).toMatchObject({ ok: true });
+    const version = () => live.host.library({ op: 'db.userVersion', dbPath });
+    live.host.send = async () => ({ ok: false, message: '未知的代办类型' });
+    const service = new MeetingService(live.host);
+    await expect(service.list()).rejects.toThrow('desktopUpdateRequired');
+    expect(await version()).toMatchObject({ version: 1 });
+    live.host.send = async () => ({ ok: false, errorCode: 'UNSUPPORTED' });
+    await expect(service.list()).rejects.toThrow('desktopUpdateRequired');
+    expect(await version()).toMatchObject({ version: 1 });
+    live.host.send = async (request) => {
+      expect(request).toMatchObject({ kind: 'meeting_recording', action: 'status' });
+      return { ok: false, errorCode: 'PERMISSION_DENIED' };
+    };
+    await expect(service.list()).resolves.toEqual([]);
+    expect(await version()).toMatchObject({ version: 5 });
+  } finally {
+    await live.close();
+  }
+});
+
 it('可在隔离目录恢复升级前的归档，并完整保留升级后记录和共享录音', async () => {
   const live = await fixture();
   const rollback = await fixture();

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { Server, get } from 'node:http';
 import { describe, expect, it, vi } from 'vitest';
 import { createPlatformService } from '../src/platform.js';
 import { connectorActionId } from '../src/action-id.js';
@@ -50,6 +51,53 @@ function fixture(version = '22.23.4') {
 }
 
 describe('完整连接工作台', () => {
+  // integration：原串行授权未覆盖并发首开。改用系统分配的回环端口，两个状态应共享一个回调入口。
+  it('授权监听失败后可重试，并发申请的两个回调各生效一次', async () => {
+    const listen = Server.prototype.listen;
+    const servers: Server[] = [];
+    const binding = vi.spyOn(Server.prototype, 'listen').mockImplementation(function (this: Server, ...args) {
+      servers.push(this);
+      if (servers.length === 1) {
+        queueMicrotask(() => this.emit('error', new Error('EADDRINUSE')));
+        return this;
+      }
+      return Reflect.apply(listen, this, [0, '127.0.0.1', args.at(-1)]);
+    });
+    const { service, request } = fixture();
+    const start = () => service.handle('connector-platform/oauth-start', { provider: 'github' }, authority);
+    try {
+      await expect(start()).rejects.toThrow('EADDRINUSE');
+      request.mockImplementation(async input => {
+        const url = new URL(input.url);
+        if (url.pathname === '/oauth/callback') return new Response('ok');
+        const remote = new URL('https://example.invalid/oauth');
+        remote.searchParams.set('state', randomUUID());
+        remote.searchParams.set('redirect_uri', url.origin + '/oauth/callback');
+        return Response.json({ authorizationUrl: remote.href });
+      });
+      const links = await Promise.all([start(), start()]) as { url: string }[];
+      const address = servers[1]!.address();
+      if (!address || typeof address === 'string') throw new Error('回环监听未就绪');
+      const callback = (url: string) => new Promise<number | undefined>((resolve, reject) => {
+        const state = new URL(url).searchParams.get('state');
+        get({ host: '127.0.0.1', port: address.port, path: '/oauth/callback?state=' + state,
+          headers: { host: '127.0.0.1:44973' } }, response => {
+          response.resume();
+          resolve(response.statusCode);
+        }).on('error', reject);
+      });
+      for (const { url } of links) {
+        expect(await callback(url)).toBe(200);
+        expect(await callback(url)).toBe(404);
+      }
+      expect(servers).toHaveLength(2);
+    } finally {
+      binding.mockRestore();
+      for (const server of servers) if (server.listening) server.close();
+      await service.close();
+    }
+  });
+
   it('按类别和关键词搜索，连接目录只投影非秘密字段', async () => {
     const { service, start } = fixture();
     try {

@@ -17,14 +17,14 @@
     </div>
   </header>
   <nav class="catalog-modes" aria-label="连接器目录">
-    <button id="mode-platforms" type="button" aria-pressed="true">平台</button>
-    <button id="mode-actions" type="button" aria-pressed="false">操作</button>
+    <button id="mode-platforms" type="button" aria-pressed="true" disabled>平台</button>
+    <button id="mode-actions" type="button" aria-pressed="false" disabled>操作</button>
     <a href="https://github.com/oomol-lab/open-connector/blob/v1.11.0/docs/sdk-cli.md" rel="noopener noreferrer">SDK 与命令行参考</a>
   </nav>
-  <label class="search"><span id="search-label">搜索平台</span><input id="search" type="search" maxlength="256" placeholder="按平台名称或用途搜索" /></label>
+  <label class="search"><span id="search-label">搜索平台</span><input id="search" type="search" maxlength="256" placeholder="按平台名称或用途搜索" disabled /></label>
   <nav id="filters" aria-label="平台分类"></nav>
   <p id="status" role="status">正在打开连接工作台…</p>
-  <p id="fallback" hidden><a href="./quick-view.html">使用现有的 Hacker News 与 Abstract</a></p>
+  <p id="fallback" hidden><a href="./quick-view.html">打开简版连接器（Hacker News 与 Abstract）</a></p>
   <section id="run-history" class="run-history" aria-label="执行记录" hidden>
     <h2>执行记录</h2>
     <p id="history-status" role="status"></p>

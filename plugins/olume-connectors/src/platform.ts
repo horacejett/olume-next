@@ -105,7 +105,7 @@ const publicConnection = (row: Fields) => ({
 
 export function createPlatformService(startRuntime: StartRuntime = loadRuntime, nodeVersion = process.versions.node) {
   let runtime: { directory: string; key: string; ready: Promise<StartedRuntime> } | undefined;
-  let callbackServer: Server | undefined;
+  let callbackServer: Promise<Server> | undefined;
   const outstanding = new Map<string, { expiresAt: number; service: string; name: string }>();
   const consumedInputs = new Map<string, number>();
 
@@ -165,8 +165,7 @@ export function createPlatformService(startRuntime: StartRuntime = loadRuntime, 
     return response.status === 204 ? null : response.json();
   }
 
-  async function openCallbackServer(start: StartedRuntime): Promise<void> {
-    if (callbackServer?.listening) return;
+  async function openCallbackServer(start: StartedRuntime): Promise<Server> {
     const server = createServer({ headersTimeout: 5_000, keepAliveTimeout: 1000 }, (incoming, response) => {
       void (async () => {
         try {
@@ -197,8 +196,8 @@ export function createPlatformService(startRuntime: StartRuntime = loadRuntime, 
         resolve();
       });
     });
-    callbackServer = server;
     server.unref();
+    return server;
   }
 
   return {
@@ -282,7 +281,15 @@ export function createPlatformService(startRuntime: StartRuntime = loadRuntime, 
         case 'connector-platform/oauth-start': {
           const id = text(args.provider, providerId);
           const name = args.name === undefined ? 'default' : text(args.name, connectionNamePattern);
-          await openCallbackServer(start);
+          // 所有授权共用固定回调端口，首次监听尚未就绪时也要复用同一次启动。
+          callbackServer ??= openCallbackServer(start);
+          const opening = callbackServer;
+          try {
+            await opening;
+          } catch (error) {
+            if (callbackServer === opening) callbackServer = undefined;
+            throw error;
+          }
           const authorization = fields(await request(start, '/api/oauth/authorizations', 'POST', {
             service: id, connectionName: name,
           }));
@@ -365,12 +372,14 @@ export function createPlatformService(startRuntime: StartRuntime = loadRuntime, 
       }
     },
     async close() {
-      callbackServer?.close();
+      const server = callbackServer;
       callbackServer = undefined;
       outstanding.clear();
       consumedInputs.clear();
       const current = runtime;
       runtime = undefined;
+      const listener = await server?.catch(() => undefined);
+      listener?.close();
       if (current) await (await current.ready).runtime.close();
     },
   };

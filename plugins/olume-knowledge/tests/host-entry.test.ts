@@ -1,7 +1,10 @@
 import { deepEqual, equal, ok, rejects } from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { handleGhostSecretsRequest } from '../../../apps/desktop/src/main/cindy-brain/runtime/ghostSecretsEndpoint.js';
+import { renderSourceManager } from '../source-view.js';
 
 const code = readFile(new URL('../main.js', import.meta.url), 'utf8');
 const stateModule = import(new URL('../connection-state.js', import.meta.url).href);
@@ -13,10 +16,19 @@ const after = '22222222-2222-2222-2222-222222221234';
 type State = 'ready' | 'changing' | 'disconnected';
 type StateDatabase = { connections: Record<string, { state: State; generation: string }> };
 
+function inMemoryLocks() {
+  let queued: Promise<unknown> = Promise.resolve();
+  return { request: (_name: string, _options: unknown, callback: () => Promise<unknown>) => {
+    const result = queued.then(callback);
+    queued = result.catch(() => {});
+    return result;
+  } };
+}
+
 async function setup(nodeResult: (request: Record<string, unknown>) => Promise<unknown>, initial?: StateDatabase,
     managed?: Record<string, Record<string, unknown>>, libraryFiles = new Map<string, string>()) {
   let current = initial ?? { connections: { gbrain: { state: 'ready', generation: before } } };
-  let queued: Promise<unknown> = Promise.resolve();
+  const locks = inMemoryLocks();
   const requests: Record<string, unknown>[] = [];
   const messages: Record<string, unknown>[] = [];
   const confirmations: string[] = [];
@@ -40,11 +52,6 @@ async function setup(nodeResult: (request: Record<string, unknown>) => Promise<u
     }
     return Response.json(current);
   };
-  const locks = { request: (_name: string, _options: unknown, callback: () => Promise<unknown>) => {
-    const result = queued.then(callback);
-    queued = result.catch(() => {});
-    return result;
-  } };
   runInNewContext((await code).replace("import('./connection-state.js')", 'connectionStateModule')
     .replace("import('./locale.js')", 'localeModule')
     .replace("import('./resource-reference.js')", 'referencesModule'), {
@@ -163,6 +170,126 @@ test('A failed vault update leaves the connection unavailable until it can be sa
   equal(fixture.requests.length, 0);
   equal(fixture.messages[0].ok, false);
   equal(fixture.state().connections.gbrain.state, 'changing');
+});
+
+// Unit：在设置卡片修改 0.1.0 已连接的固定来源，旧包需要可读的凭据协议与启用状态。
+// 现有主进程和升级安装用例不会点击保存，也就没有发现保险库记录被改写成 v2。
+test('保存原有公网知识库后可回退，内网和新增来源保留独立授权', { timeout: 2000 }, async t => {
+  const { JSDOM } = createRequire(import.meta.url)('jsdom') as {
+    JSDOM: new (html: string) => { window: Window & typeof globalThis };
+  };
+  const { window } = new JSDOM('<div id="sources"></div>');
+  const container = window.document.getElementById('sources')!;
+  const { wordsForLocale } = await localeModule;
+  const words = wordsForLocale('zh-CN');
+  const slots = ['bisheng', 'gbrain', 'source1', 'source2'];
+  const vault = new Map<string, string>();
+  let state: { connections: Record<string, { state: string; generation: string }> } = { connections: {} };
+  for (const source of slots.slice(0, 2)) {
+    state.connections[source] = { state: 'ready', generation: before };
+    vault.set(`${source}_connection`, JSON.stringify({ version: 1, revision: before,
+      url: `https://${source}.example`, username: 'fixture', credential: 'original' }));
+  }
+  t.mock.method(globalThis, 'fetch', async (path: string, init?: RequestInit) => {
+    if (path === '/kv') {
+      if (init?.method !== 'PUT') return Response.json(state);
+      state = JSON.parse(String(init.body));
+      return new Response(null, { status: 204 });
+    }
+    const result = await handleGhostSecretsRequest({
+      method: init?.method ?? 'GET', pathname: path, readBodyText: async () => String(init?.body ?? ''),
+      ghostId: 'olume-knowledge', userSecretKeys: slots.map(slot => `${slot}_connection`),
+      vault: {
+        saved: (_id, key) => vault.has(key), tail: () => null,
+        store: (_id, key, value) => { vault.set(key, value); return true; },
+        remove: (_id, key) => { vault.delete(key); },
+      },
+    });
+    return new Response(result.body ?? null, { status: result.status });
+  });
+  for (const [target, property, value] of [
+    [globalThis, 'document', window.document],
+    [globalThis, 'Option', window.Option],
+    [navigator, 'locks', inMemoryLocks()],
+  ] as const) {
+    const previous = Object.getOwnPropertyDescriptor(target, property);
+    Object.defineProperty(target, property, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(target, property, previous);
+      else Reflect.deleteProperty(target, property);
+    });
+  }
+  t.after(() => window.close());
+
+  const approvals: string[] = [];
+  let allowLocal = false;
+  let changed = Promise.withResolvers<string>();
+  const render = () => renderSourceManager({ container, words, providerNames: { bisheng: '毕昇', gbrain: 'GBrain' },
+    operation: async (_slot: string, command: string, args?: { origin: string }) => {
+      if (command === 'probe') return { ok: true };
+      equal(command, 'approveLocalOrigin');
+      approvals.push(args!.origin);
+      return allowLocal ? { ok: true, value: args!.origin } : { ok: false, error: 'cancelled' };
+    },
+    onChanged: (message: string) => changed.resolve(message),
+  });
+  const submit = (form: HTMLFormElement, url: string, local: boolean) => {
+    form.querySelector<HTMLInputElement>('[name="url"]')!.value = url;
+    form.querySelector<HTMLInputElement>('[name="username"]')!.value = 'fixture';
+    form.querySelector<HTMLInputElement>('[type="checkbox"]')!.checked = local;
+    const secret = form.querySelector<HTMLInputElement>('[name="credential"]')!;
+    secret.value = 'replacement';
+    changed = Promise.withResolvers<string>();
+    form.dispatchEvent(new window.Event('submit', { cancelable: true }));
+    equal(secret.value, '');
+  };
+  const stored = (source: string) => JSON.parse(vault.get(`${source}_connection`)!);
+  for (const source of slots.slice(0, 2)) {
+    await render();
+    const index = slots.indexOf(source);
+    const url = `https://${source}.example/mcp`;
+    submit(container.querySelectorAll('form')[index], url, false);
+    equal(await changed.promise, words.reachable);
+    equal(stored(source).version, 1, '知识库 0.1.0 仅读取 v1 凭据');
+    equal(stored(source).url, url);
+    equal(stored(source).credential, 'replacement');
+    equal(stored(source).revision, state.connections[source].generation);
+    equal(state.connections[source].state, 'ready');
+    ok(!JSON.stringify(state).includes('replacement'));
+
+    await render();
+    const form = container.querySelectorAll('form')[index];
+    changed = Promise.withResolvers<string>();
+    [...form.querySelectorAll('button')].find(button => button.textContent === words.disable)!.click();
+    equal(await changed.promise, words.disabled);
+    equal(state.connections[source].state, 'disabled', '知识库 0.1.0 只调用 ready 槽');
+    equal(stored(source).credential, 'replacement');
+  }
+  deepEqual(approvals, []);
+
+  await render();
+  const [bisheng, gbrain, extra] = container.querySelectorAll('form');
+  submit(gbrain, 'https://gbrain.example/updated/mcp', false);
+  equal(await changed.promise, words.disabled);
+  equal(stored('gbrain').version, 1);
+  equal(state.connections.gbrain.state, 'disabled');
+
+  submit(bisheng, 'http://127.0.0.1:8080', true);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  equal(bisheng.querySelector('[role="status"]')?.textContent, words.cancelled);
+  equal(stored('bisheng').version, 1);
+  allowLocal = true;
+  submit(bisheng, 'http://127.0.0.1:8080', true);
+  equal(await changed.promise, words.disabled);
+  equal(state.connections.bisheng.state, 'disabled');
+  equal(stored('bisheng').version, 2);
+  equal(stored('bisheng').privateOrigin, 'http://127.0.0.1:8080');
+  deepEqual(approvals, ['http://127.0.0.1:8080', 'http://127.0.0.1:8080']);
+  submit(extra, 'https://additional.example', false);
+  equal(await changed.promise, words.reachable);
+  equal(stored('source1').version, 2);
+  equal(stored('source1').kind, 'bisheng');
+  equal(stored('source1').privateOrigin, undefined);
 });
 
 test('Disable and re-enable preserve a credential but never return an earlier response', async () => {
