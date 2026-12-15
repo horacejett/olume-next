@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 修复钉钉断线重连时工作台可能意外退出的问题。切换账号或解除绑定后，旧连接停止重试。 [回归记录](docs/olume/iterations/dingtalk-reconnect-2026-12-15.md)
+
 - 工程评估补充 0.0.63 与主线差异、上游 v0.1.174 逐路径对照、文件浏览库隔离验证及后续验收顺序。 [评估报告](docs/upstream-parity/mainline-v174-review-2026-12-13.md)
 
 - 工作台回植正式上游的 Antigravity 工具调用修复。JSON 字符串中的对象参数及并发回执可正确传递，无效参数会在转发前返回错误。 [上游补丁](https://github.com/makecindy/cindy/commit/d180e8c3ced358eac0bf52eda7cbc9e16cac66fe)
