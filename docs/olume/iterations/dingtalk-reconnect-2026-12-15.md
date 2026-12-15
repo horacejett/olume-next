@@ -34,4 +34,10 @@
 
 发行源码 [9d35f070a25e](https://github.com/horacejett/olume-next/commit/9d35f070a25ea7f3f408b469e82a5ef79d48bd59) 与[主线修复](https://github.com/horacejett/olume-next/commit/e943f35dc7dd9dea27e3ec477c6079010acc36ca) 已同步。0.0.64 国内 macOS arm64 应用已完成 Developer ID 签名、严格验签、国区服务地址检查和隔离空目录启动测试。启动返回数据库版本 129，0 个会话、0 条消息。检查 `app.asar` 内 56 份主进程构建脚本的 6 处直接 `.ping()` 调用，2 处为 HTTP/2，3 处语音 WebSocket 均检查 OPEN 并捕获异常，剩余 1 处来自钉钉 SDK。已在打包代码中确认钉钉关闭实例内自动重连并按连接重新创建客户端。
 
-DMG 正在提交 Apple 公证。未更新线上下载或自动更新，也未覆盖已安装的应用。
+### 2026-12-15 16:44 北京时间，已交付手动安装包
+
+- `olume-next-0.0.64-arm64.dmg`，534,358,651 字节。制品目录为发行工作树 `apps/desktop/release/artifacts/cn/0.0.64/darwin-arm64/`，交付副本位于本机 `~/Downloads/`。只适用于 Apple 芯片 Mac。退出应用后从 DMG 拖入「应用程序」替换旧版，重开后在「关于」确认 0.0.64。未更新线上下载或自动更新，也未覆盖已安装的应用。
+- Apple 公证 `3b6f9afd-1de2-4268-8f65-f7ed279a8527`，`Accepted`，0 项问题。回执及提交前 DMG 的 SHA-256 均为 `4c2ae080377289792abc4c16c978afaac8c16a41d13dcf074e4ae306e733b408`。首次上传在 48 个分片后连接超时，未取得完整上传回执。复用相同签名文件，临时只对 Apple 公证上传地址直连，成功后已恢复并复核原代理例外列表。
+- 票据装订在 DMG 上。镜像通过 `stapler validate`、严格验签、`hdiutil verify` 和 Gatekeeper 检查。只读挂载后核对应用版本、标识、应用程序目录链接、深度验签及 Gatekeeper，两项 Gatekeeper 评估均为 `Notarized Developer ID`。应用 CDHash `52adc02c639062b9b991c2afdcf0df08bce55b2c` 与签名后启动测试的应用一致。应用本身没有单独装订，分发时使用完整 DMG。
+- 装订后交付文件 SHA-256 为 `0d9a8badbe51ae9920c4fd79333f6f664ee52923fc758163a6a4ff25dd3c448d`。与构建清单和「下载」副本一致，副本另经逐字节比对、验签、票据和 Gatekeeper 检查。
+- 后续观察 0.0.64 在实际钉钉网络切换时的自动重连与消息收发。如再次退出，按新版本栈定位，不能将不同来源的主进程异常一并判为本次问题。
