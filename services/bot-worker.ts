@@ -81,6 +81,7 @@ interface BotWorkerOptions {
   dataDirectory: string;
   authorization: BotWorkerAuthorization;
   storageEngine?: 'sqlite';
+  workNotifications?: boolean;
   /** 正式入口固定监听；0 供回环测试使用。 */
   port?: number;
   drainTimeoutMs?: number;
@@ -131,6 +132,7 @@ export async function createBotWorker({
   dataDirectory,
   authorization,
   storageEngine,
+  workNotifications,
   port = botWorkerPort,
   drainTimeoutMs = 10_000,
 }: BotWorkerOptions) {
@@ -154,6 +156,8 @@ export async function createBotWorker({
     region,
     openStorage,
     groupSingleSpeaker: true,
+    // 定向通知仅供临时回环实例联验，固定服务端口保持原协议。
+    workNotifications: port === 0 && workNotifications === true,
     objects: {
       publicBaseUrl,
       allowLoopback: new URL(publicBaseUrl).protocol === 'http:',

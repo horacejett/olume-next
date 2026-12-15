@@ -145,7 +145,7 @@ export function createGuestAuthorization(
       ((!member.foreignOwner && !e.botOwnerAuthorization) ||
         current(r, botOwner.actorId, e.botOwnerAuthorization)) &&
       guestMode(state, o, r, e.requester_id, e.bot_id) === e.access_mode &&
-      ((e.requester_id === o.human.id && !e.requesterAuthorization) ||
+      ((!member.foreignOwner && e.requester_id === o.human.id && !e.requesterAuthorization) ||
         current(
           r,
           e.requester_id,

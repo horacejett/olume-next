@@ -28,11 +28,11 @@ interface RoundDependencies {
     id: string,
     proof: RequesterAuthorization,
   ): boolean;
-  botAuthorization(
+  ownerAuthorization(
     o: Owner,
     r: GroupRoom,
     id: string,
-  ): RequesterAuthorization | undefined;
+  ): RequesterAuthorization;
   executionRevoked(o: Owner, r: GroupRoom, e: Execution): boolean;
   requesterCurrent(
     r: GroupRoom,
@@ -63,7 +63,7 @@ export function createGroupRounds({
   now,
   bot,
   mode,
-  botAuthorization,
+  ownerAuthorization,
   botAuthorizationCurrent,
   notice,
   singleSpeaker = false,
@@ -123,27 +123,38 @@ export function createGroupRounds({
         changed(o, r, item);
       }
   }
+  // 旧版即时轮次只在执行上保存主人证明。没有原证明时不能用当前权限补签。
+  function ownerProof(r: GroupRoom, round: GroupRound, botId: string) {
+    return round.botOwnerAuthorizations?.[botId] ??
+      r.executions.find(e => e.roundId === round.id && e.bot_id === botId)?.botOwnerAuthorization;
+  }
   function eligibleBots(o: Owner, r: GroupRoom, round: GroupRound) {
     const source = r.messages.find((m) => m.id === round.sourceId)!;
     if (
-      source.authorId !== o.human.id &&
+      (source.authorId !== o.human.id || round.requesterAuthorization) &&
       !requesterCurrent(r, source.authorId, round.requesterAuthorization)
     )
       return null;
     return round.botIds.filter((id) => {
       const member = groupMember(r, id);
+      if (round.stoppedBotIds?.includes(id) || member.state !== "joined") return false;
+      // 延期结束时未获准进入首轮的伙伴，后续自动续轮也不能重新加入。
+      if (round.cycle > 1 && !r.executions.some(e => e.roundId === round.id && e.bot_id === id))
+        return false;
+      if (member.foreignOwner) {
+        const proof = ownerProof(r, round, id);
+        if (!round.requesterAuthorization || !proof || !botAuthorizationCurrent(o, r, id, proof))
+          return false;
+      }
+      const access = mode(o, r, source.authorId, id);
+      if (access === null) return false;
+      if (access !== "owner" && (round.deferredUntil !== undefined || round.deferredAccessRevisions)) {
+        // 旧轮次未记版本时，只接受从未变更过的初始聊天权限。
+        const revision = round.deferredAccessRevisions?.[id] ?? (access === "chat" ? 1 : undefined);
+        if (revision !== member.accessRevision) return false;
+      }
       return (
-        !round.stoppedBotIds?.includes(id) &&
-        (!round.botOwnerAuthorizations?.[id] ||
-          botAuthorizationCurrent(
-            o,
-            r,
-            id,
-            round.botOwnerAuthorizations[id]!,
-          )) &&
-        member.state === "joined" &&
         availableBot(o, r, id) &&
-        mode(o, r, source.authorId, id) !== null &&
         !r.executions.some(
           (e) =>
             e.roundId === round.id &&
@@ -166,6 +177,7 @@ export function createGroupRounds({
   }
   function schedule(o: Owner, r: GroupRoom, round: GroupRound) {
     const eligible = eligibleBots(o, r, round);
+    delete round.deferredUntil;
     if (!eligible) {
       cancel(o, r, round);
       return;
@@ -194,11 +206,7 @@ export function createGroupRounds({
         access_mode: mode(o, r, source.authorId, botId)!,
         access_revision: groupMember(r, botId).accessRevision,
         ...(groupMember(r, botId).foreignOwner
-          ? {
-              botOwnerAuthorization:
-                round.botOwnerAuthorizations?.[botId] ??
-                botAuthorization(o, r, botId),
-            }
+          ? { botOwnerAuthorization: ownerProof(r, round, botId) }
           : {}),
         ...(source.origin === "system"
           ? {
@@ -259,16 +267,18 @@ export function createGroupRounds({
       planRows(r).some(planOpen)
     )
       botIds = botIds.slice(0, 1);
+    // 宿主也会请求其他账户的伙伴。冻结请求者和伙伴主人的授权，覆盖延期和后续轮次。
+    const external = botIds.filter(id => groupMember(r, id).foreignOwner);
+    if (external.length)
+      requesterAuthorization ??= ownerAuthorization(o, r, source.authorId);
     const round: GroupRound = {
       id: randomUUID(),
       sourceId: source.id,
       botIds,
-      ...(defer
+      ...(external.length
         ? {
             botOwnerAuthorizations: Object.fromEntries(
-              botIds
-                .filter((id) => groupMember(r, id).foreignOwner)
-                .map((id) => [id, botAuthorization(o, r, id)!]),
+              external.map(id => [id, ownerAuthorization(o, r, id)]),
             ),
           }
         : {}),
@@ -281,7 +291,12 @@ export function createGroupRounds({
       replies: 0,
       cancelled: false,
       ...(requesterAuthorization ? { requesterAuthorization } : {}),
-      ...(defer ? { deferredUntil: now() + 120000 } : {}),
+      ...(defer ? {
+        deferredUntil: now() + 120000,
+        deferredAccessRevisions: Object.fromEntries(
+          botIds.map(id => [id, groupMember(r, id).accessRevision]),
+        ),
+      } : {}),
       ...(singleSpeaker ? { singleSpeaker: true as const } : {}),
     };
     r.rounds.push(round);
@@ -329,7 +344,6 @@ export function createGroupRounds({
       if (round.cancelled) continue;
       if (round.deferredUntil !== undefined) {
         if (round.deferredUntil > now()) continue;
-        delete round.deferredUntil;
         schedule(o, r, round);
       }
       const executions = r.executions.filter(
@@ -407,7 +421,6 @@ export function createGroupRounds({
   ) {
     const round = r.rounds.filter((item) => item.sourceId === source.id).at(-1);
     if (round?.deferredUntil !== undefined && !round.cancelled) {
-      delete round.deferredUntil;
       schedule(o, r, round);
       return round;
     }

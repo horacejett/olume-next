@@ -1,50 +1,12 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { expect, test } from "vitest";
-import { createScopedBotWorkerAuthorization } from "../bot-worker.ts";
-import type { CloudPrincipal } from "../cloud-contract.ts";
 import { guestClaim, guestFinish, guestFixture, guestPost } from "./guestTestHarness.ts";
 import { openSqliteModelStorage } from "./modelStorage.ts";
 import { openCompanionSqliteStore, readLegacyCompanionState } from "./sqlite-store.ts";
 import type { Execution } from "./state.ts";
-import { hash } from "./store.ts";
 import { harness } from "./testHarness.ts";
-
-const key = (ownerId: string) => hash(`cn\0${ownerId}`);
-function mockAccountBridge() {
-  const calls: string[][] = [];
-  const disabled = new Set<string>();
-  let beforeReply: (() => Promise<void>) | undefined;
-  async function authenticate(token: string): Promise<CloudPrincipal> {
-    const [ownerId, deviceId] = token.split(":");
-    if (deviceId !== "a" || !["one", "two", "three"].includes(ownerId!)) throw Error("拒绝");
-    return { ownerId: ownerId!, deviceId, region: "cn", sessionId: token, expiresAt: Date.now() + 60_000 };
-  }
-  return {
-    calls,
-    disabled,
-    beforeNextReply(callback: () => Promise<void>) { beforeReply = callback; },
-    options: createScopedBotWorkerAuthorization({
-      authenticate,
-      async check() {},
-      async canUseHomeDevice() { return true; },
-      async readAccountProfile({ ownerId, region }) {
-        return { ownerId, region, displayName: ownerId, avatarUrl: null };
-      },
-      async readAuthorizations(token, keys) {
-        expect(keys.length).toBeLessThanOrEqual(2048);
-        calls.push([...keys].sort());
-        const principal = await authenticate(token);
-        const callback = beforeReply;
-        beforeReply = undefined;
-        if (callback) await callback();
-        return { principal, authorizations: keys.map(ownerKey => ({ ownerKey,
-          access: { active: !disabled.has(ownerKey), generation: 1 },
-        })) };
-      },
-    }, ({ ownerId, region }) => hash(`${region}\0${ownerId}`)),
-  };
-}
+import { key, mockAccountBridge } from "./authorizationTestHarness.ts";
 
 test.each(["JSON", "SQLite"])("%s 群执行仅读取房间授权，账号停用后拒绝旧执行交付", async mode => {
   const bridge = mockAccountBridge();

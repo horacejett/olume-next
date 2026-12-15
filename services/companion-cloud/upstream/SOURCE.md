@@ -48,3 +48,16 @@
 | `packages/maker-shared/src/__tests__/botGroupMessageEdit.test.ts` | `3385ad512b9520c1ccbd0d55b55ff6ea092800ff` | `botGroupMessageEdit.test.ts`，第 48–120 行两项原测 |
 
 正文算法与两项断言为 direct-port。模块入口为 adapted-port，改用云仓已有的 `./botGroupQuote.ts`，去掉展示层类型、编辑资格和活动任务分类函数。云端另行检查当前成员、真人作者、版本和执行撤销。`../retirement-interop.test.ts` 按 Git blob 核对移动消费者、共享名单和原测，运行时才读取上游源码。云服务按公开契约适配。[行为、命令与保留差异](../../../docs/upstream-parity/companion-v180.md)。
+
+## 2026-12-15 工作提示和漏收补扫
+
+[makecindy/cindy v0.1.180](https://github.com/makecindy/cindy/tree/21acff9a35e687a93d02b7a228807e8199fbf7a2/apps/desktop/src/main/maker-ipc)，XD Inc.，Apache-2.0。沿用仓库 LICENSE 和 NOTICE。`../workPolling-interop.test.ts` 在运行测试时从 `OLUME_V180_SOURCE` 读以下文件并逐一验证 Git blob。未配置时跳过互操作，内容不一致直接失败。正式服务不加载桌面代码。
+
+| maker-ipc 下的路径 | Git blob | 采用范围 |
+| --- | --- | --- |
+| `chatTransportRecovery.ts` | `bb94c670e7fa674c58a4c289268c66e21c34c815` | 完整模块 |
+| `chatWorkPolling.ts` | `d3bd67cd576209ab2d9afe6cd4ac113ca0609a45` | 第 2 行至末尾，恢复函数同模块引入 |
+| `__tests__/chatWorkPolling.test.ts` | `6f760be5437f326d19042f390ff756a0058d71b6` | 第 3 行至末尾，注入原 Vitest 入口，保留 18 项测试正文 |
+| `chatServer.ts` | `957449b2c0014bc3a495ba389720280b6484d731` | 548–549、1335–1338、1698–1713、3017–3018、3052–3055 |
+
+原轮询、恢复、测试正文和事件分支为 direct-port。事务、账户桥、WS 定向投递及最小消费者宿主为 adapted-port。未获得私有 Chat Server 源码。[历史补丁、移动端对照、客户端差异与复验](../../../docs/upstream-parity/work-notifications-v180.md)。

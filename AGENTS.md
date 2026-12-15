@@ -1,5 +1,7 @@
 # OLUME 云服务开发约定
 
+- 伙伴工作提示仅在隔离回环验证。保持正式入口关闭、缺省不声明 `workNotificationsVersion`。提示与补扫均不签发租约，只有单伙伴领取可取得执行权。修改群任务时复验发起者与伙伴主人授权、延期时的权限版本和无通知回退。见[专项边界](docs/upstream-parity/work-notifications-v180.md)。
+
 - 伙伴删除须核验当前账户、两步请求和主力变化。不能凭单条事件、待定标记或缺失的处置方式清理项目。修改时覆盖两种换机顺序、撤权、旧注册回执、重连与冷恢复，见[云端契约](docs/upstream-parity/companion-v180.md)。
 
 - **统一交接必须持续更新**：维护者2026-11-04指定客户端分支 `docs/olume/HANDOVER.md` 为跨项目、跨Agent/模型正本（本机 `/Users/horacejett/Documents/OLume-next/docs/olume/HANDOVER.md`；[GitHub入口](https://github.com/horacejett/olume-next/blob/codex/olume-foundation/docs/olume/HANDOVER.md)）。每次开工/恢复先读；每次进展、用户决定、失败或部署变化由整合者串行回写功能状态、证据、问题和下一动作，不能只写本仓或聊天。云PROJECT-STATE和专项报告保留细节，不复制一份会漂移的全文。文档维护已明确授权。

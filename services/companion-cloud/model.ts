@@ -1,3 +1,4 @@
+import { currentWork, notificationTargets, type WorkTargets } from "./workNotifications.ts";
 import { editableMessage, editMessage } from "./messageEdit.ts";
 import { actorChange, deletionKeyPrefix, forgetPendingDeletion, publicPreference, recordDeletion, retirement } from "./retirement.ts";
 import { ownershipTarget, transferOwnership } from "./groupOwnership.ts";
@@ -36,6 +37,7 @@ import { historicalRoomActorIds } from "./profileProjection.ts";
 
 import type {
   Actor,
+  Change,
   Block,
   Message,
   Execution,
@@ -192,7 +194,11 @@ export function createModel(
 ) {
   const store = storage ?? openJsonModelStorage(dataDir);
   const allowThreadRead = threadReadBudget(now);
-  const listeners = new Set<() => void>();
+  interface CommittedEvents {
+    scopes: Set<string>;
+    workChanged: boolean;
+  }
+  const listeners = new Set<(events: CommittedEvents) => void>();
   interface Transaction {
     scope: ModelWriteScope;
     keys: Map<Owner, string>;
@@ -200,6 +206,7 @@ export function createModel(
     rooms: Map<Owner, Map<string, Room>>;
     groupHosts: Set<string>;
     profiles: Set<string>;
+    events: CommittedEvents;
   }
   let activeWrite: Transaction | undefined;
   function owner(state: State, p: CloudPrincipal): Owner {
@@ -276,6 +283,9 @@ export function createModel(
     data: unknown,
   ) {
     touchOwner(o);
+    const { events } = activeWrite!;
+    events.scopes.add(scope);
+    if (type === "execution.changed" || type === "actor.changed") events.workChanged = true;
     o.changes.push({ seq: String(++o.seq), scope, type, entityId, data });
     if (o.changes.length > 2000) o.changes.splice(0, o.changes.length - 2000);
   }
@@ -357,7 +367,7 @@ export function createModel(
       if (!appended) continue;
       const changedRooms = new Set(
         host.changes.slice(-appended)
-          .filter(c => c.scope.startsWith("conversation:"))
+          .filter(c => Number(c.seq) > (before?.seq ?? 0) && c.scope.startsWith("conversation:"))
           .map((c) => c.scope.slice(13)),
       );
       for (const id of changedRooms) {
@@ -402,6 +412,7 @@ export function createModel(
     action: (o: Owner, a: Actor, state: State) => T,
   ): T {
     const previous = store.read();
+    const events: CommittedEvents = { scopes: new Set(), workChanged: false };
     const value = store.transaction((s, scope) => {
       const o = owner(s, ctx.principal);
       const transaction: Transaction = {
@@ -411,6 +422,7 @@ export function createModel(
         rooms: new Map(),
         groupHosts: new Set(),
         profiles: new Set(),
+        events,
       };
       requireValue(!activeWrite, 500, "INVALID_STORE");
       activeWrite = transaction;
@@ -424,7 +436,8 @@ export function createModel(
         activeWrite = undefined;
       }
     });
-    for (const listener of listeners) listener();
+    if (events.scopes.size)
+      for (const listener of listeners) listener(events);
     return value;
   }
   function writeRoom<T>(
@@ -463,7 +476,7 @@ export function createModel(
           memberIdentity(state, o, r, id).owner.human.id,
           proof,
         ),
-      botAuthorization: (o, r, id) =>
+      ownerAuthorization: (o, r, id) =>
         guestAuthorization.capture(
           state,
           o,
@@ -1029,7 +1042,8 @@ export function createModel(
   function executionHeartbeat(
     ctx: Context, roomId: string, executionId: string, b: Record<string, unknown>,
   ) {
-    const result = store.heartbeat!(roomId, executionId, state => {
+    // SQLite 续租未产生事件，无需令所有连接重新认证。
+    return store.heartbeat!(roomId, executionId, state => {
       const caller = state.owners[keyOf(ctx.principal)];
       requireValue(caller, 500, "INVALID_STORE");
       const a = actor(caller, ctx.actorId);
@@ -1048,8 +1062,6 @@ export function createModel(
       requireValue(ownerKey, 500, "INVALID_STORE");
       return { ownerKey, execution: e, result: resultForExecution(e) };
     });
-    for (const listener of listeners) listener();
-    return result;
   }
   function conversationRequest(
     ctx: Context,
@@ -1976,11 +1988,17 @@ export function createModel(
           left.e.id.localeCompare(right.e.id),
       );
   }
-  function findQueued(state: State, all: ReturnType<typeof candidates>, executionId?: unknown) {
+  function findQueued(
+    state: State,
+    all: ReturnType<typeof candidates>,
+    executionId?: unknown,
+    pendingIds?: ReadonlySet<string>,
+  ) {
     return all.find(
       ({ host, r, e, lane }, index) =>
         e.status === "queued" &&
         (!executionId || e.id === executionId) &&
+        (!pendingIds || pendingIds.has(e.id)) &&
         !all.some(
           (item, earlier) =>
             item.r.id === r.id &&
@@ -2011,6 +2029,7 @@ export function createModel(
     ).map(a => [a.id, a]));
     return { state, account, ids, homeBots };
   }
+  const workVersions = { directRoomVersion: 1, planVersion: 1, memberJoinedVersion: 1 };
   // 只给出领取提示。延期排程、过期回收和实际租约都留在 claim 事务内。
   function pendingWork(state: State, o: Owner, a: Actor) {
     const rounds = groupRounds(state);
@@ -2019,9 +2038,7 @@ export function createModel(
       r.kind === "group" && !r.archived && !r.dissolved_at &&
       rounds.hasDeferredWork(host, r, a.id),
     )) return true;
-    const all = candidates(rooms, a, {
-      directRoomVersion: 1, planVersion: 1, memberJoinedVersion: 1,
-    }).filter(({host, r, e}) =>
+    const all = candidates(rooms, a, workVersions).filter(({host, r, e}) =>
       r.kind === "direct" || (!r.archived && !r.dissolved_at &&
         guestAuthorization.executionCurrent(state, host, r, e)),
     );
@@ -2142,7 +2159,7 @@ export function createModel(
       );
     });
   }
-  function changes(ctx: Context, scope: string, after: string) {
+  function changes(ctx: Context, scope: string, after: string, resetAhead = false) {
     const caller = owner(store.read(), ctx.principal);
     const a = actor(caller, ctx.actorId);
     let o = caller;
@@ -2152,7 +2169,9 @@ export function createModel(
       o = roomOwner(store.read(), ctx.principal, a, id, "PERMISSION_DENIED");
       requireRoomAccess(o, room(o, id), a);
     }
-    requireValue(/^\d{1,16}$/.test(after) && BigInt(after) <= BigInt(o.seq));
+    requireValue(/^\d{1,16}$/.test(after));
+    if (resetAhead) requireValue(BigInt(after) <= BigInt(o.seq), 409, "CURSOR_AHEAD");
+    else requireValue(BigInt(after) <= BigInt(o.seq));
     const first = o.changes[0];
     requireValue(
       !first || after === "0" || BigInt(after) >= BigInt(first.seq) - 1n,
@@ -2182,15 +2201,7 @@ export function createModel(
         limit >= 1 &&
         limit <= 100,
     );
-    let batch: ReturnType<typeof changes>;
-    try {
-      batch = changes(ctx, scope, after);
-    } catch (error) {
-      // 原持久历史消费者通过此码重新bootstrap，WS保留既有游标错误合同。
-      if (error instanceof CloudError && error.code === "INVALID_INPUT")
-        throw new CloudError(409, "CURSOR_AHEAD");
-      throw error;
-    }
+    const batch = changes(ctx, scope, after, true);
     const page = batch.changes.slice(0, limit);
     const hasMore = batch.changes.length > page.length;
     return {
@@ -2525,12 +2536,20 @@ export function createModel(
       return write(ctx, (o) => ({ actor: updateHumanProfile(o, profile) }));
     },
     close: () => store.close(),
-    listen(fn: () => void) {
+    listen(fn: (events: CommittedEvents) => void) {
       listeners.add(fn);
       return () => {
         listeners.delete(fn);
       };
     },
     changes,
+    notificationTargets: (principal: CloudPrincipal, changes: Change[], notified: Map<string, string>) =>
+      notificationTargets(store, principal, changes, notified),
+    currentWork(principal: CloudPrincipal, targets: WorkTargets) {
+      const state = store.read();
+      return currentWork(state, principal, targets, (host, r, bot, pendingIds) =>
+        findQueued(state, candidates([{ host, r }], bot, workVersions), undefined, pendingIds)?.e.id,
+      );
+    },
   };
 }

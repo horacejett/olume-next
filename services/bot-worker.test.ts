@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { access, constants, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, constants, copyFile, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -39,6 +39,7 @@ function principal(ownerId: string): CloudPrincipal {
 async function fixture(
   dataDirectory?: string,
   overrides: Partial<BotWorkerAuthorization> = {},
+  workNotifications?: boolean,
 ) {
   const revoked = new Set<string>();
   const directory = dataDirectory ?? await temporaryDirectory();
@@ -60,6 +61,7 @@ async function fixture(
     region: 'cn',
     dataDirectory: directory,
     authorization,
+    workNotifications,
     port: 0,
     drainTimeoutMs: 200,
   });
@@ -80,6 +82,66 @@ async function fixture(
   }
   const getMe = () => accountRequest('/me');
   return { ...worker, url, request, accountRequest, transferUrl, getMe, directory, address, revoked, authorization };
+}
+
+type TestWorker = Awaited<ReturnType<typeof fixture>>;
+
+async function directRoom(worker: TestWorker) {
+  const actor = await worker.accountRequest('/actors', {
+    operationId: 'bot', kind: 'bot', externalId: 'synthetic-bot', name: '合成 BOT',
+  });
+  expect(actor.status).toBe(200);
+  const { id: bot } = await actor.json() as { id: string };
+  expect((await worker.request('/v1/actors/' + bot, {
+    method: 'PATCH',
+    headers: { Authorization: 'Bearer one', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ homeDeviceId: 'desktop-synthetic', expectedHomeDeviceId: null }),
+  })).status).toBe(200);
+  const conversation = await worker.accountRequest('/conversations', {
+    operationId: 'room', kind: 'direct', name: '合成对话', participants: [bot], sourceId: bot,
+  });
+  expect(conversation.status).toBe(200);
+  const { id: room } = await conversation.json() as { id: string };
+  return { bot, room };
+}
+
+interface WorkFrame {
+  type: string;
+  scope: string;
+  cursor: string;
+  changes: Array<{
+    type: string;
+    entityId: string;
+    data: { work?: Array<{ botId: string; conversationId: string }> };
+  }>;
+}
+
+async function subscribeWork(worker: TestWorker, after = '0') {
+  const me = await (await worker.getMe()).json() as { actor: { id: string }; capabilities: object };
+  expect(me.capabilities).not.toHaveProperty('workNotificationsVersion');
+  const ws = new WebSocket(worker.url.replace('http:', 'ws:') + '/v1/ws');
+  cleanups.push(async () => { ws.terminate(); });
+  await once(ws, 'open');
+  const ready = once(ws, 'message');
+  ws.send(JSON.stringify({ type: 'auth', token: 'one' }));
+  expect(JSON.parse(String((await ready)[0]))).toEqual({ type: 'ready', actorId: me.actor.id });
+  const scope = 'actor:' + me.actor.id;
+  const frames: WorkFrame[] = [];
+  ws.on('message', raw => frames.push(JSON.parse(raw.toString())));
+  const cursor = () => frames.at(-1)?.cursor ?? after;
+  const changes = () => frames.flatMap(frame => frame.changes);
+  const hints = () => changes().filter(c => c.type === 'work.available').flatMap(c => c.data.work ?? []);
+  ws.send(JSON.stringify({ type: 'subscribe', scope, after }));
+  await expect.poll(() => frames[0]).toMatchObject({ type: 'changes', scope });
+  return { ws, scope, cursor, changes, hints };
+}
+
+async function queueWork(worker: TestWorker, room: string) {
+  const response = await worker.accountRequest('/conversations/' + room + '/messages', {
+    operationId: 'send-work', content: [{ type: 'text', text: '合成任务' }],
+  });
+  expect(response.status).toBe(200);
+  return (await response.json() as { id: string }).id;
 }
 
 describe('BOT 独立进程入口', () => {
@@ -153,21 +215,7 @@ describe('BOT 独立进程入口', () => {
 
   it('同一目录只允许一个写者，重启后已确认消息、附件与幂等回执可继续读取', async () => {
     const worker = await fixture();
-    const actor = await worker.accountRequest('/actors', {
-      operationId: 'bot', kind: 'bot', externalId: 'synthetic-bot', name: '合成 BOT',
-    });
-    expect(actor.status).toBe(200);
-    const { id: bot } = await actor.json() as { id: string };
-    expect((await worker.request('/v1/actors/' + bot, {
-      method: 'PATCH',
-      headers: { Authorization: 'Bearer one', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ homeDeviceId: 'desktop-synthetic', expectedHomeDeviceId: null }),
-    })).status).toBe(200);
-    const conversation = await worker.accountRequest('/conversations', {
-      operationId: 'room', kind: 'direct', name: '合成对话', participants: [bot], sourceId: bot,
-    });
-    expect(conversation.status).toBe(200);
-    const { id: room } = await conversation.json() as { id: string };
+    const { room } = await directRoom(worker);
     const conversationRoute = '/conversations/' + room;
     const attachment = await worker.accountRequest(conversationRoute + '/media', {
       operationId: 'prepare-media', name: 'synthetic.txt', type: 'text/plain', size: 5,
@@ -196,6 +244,74 @@ describe('BOT 独立进程入口', () => {
     const { url } = await media.json() as { url: string };
     expect(await (await fetch(recovered.transferUrl(url))).text()).toBe('hello');
     expect((await recovered.accountRequest(conversationRoute + '/media/' + file.id, undefined, 'two')).status).toBe(404);
+  });
+
+  it('Given 两个目录的同一身份 When 分别派发任务 Then 同目录拒绝双写，两个实例的 WS 事件互不串用', async () => {
+    // 仅复制已关停的合成账户，保证两个独立实例的用户、设备、会话和 actor scope 完全相同。
+    const seed = await fixture();
+    expect((await seed.getMe()).status).toBe(200);
+    await seed.close();
+    const second = await temporaryDirectory();
+    await copyFile(path.join(seed.directory, 'state.json'), path.join(second, 'state.json'));
+    const left = await fixture(seed.directory, {}, true);
+    const right = await fixture(second, {}, true);
+    await expect(fixture(left.directory, {}, true)).rejects.toMatchObject({ code: 'EEXIST' });
+    const [leftRoom, rightRoom] = await Promise.all([directRoom(left), directRoom(right)]);
+    const [leftStream, rightStream] = await Promise.all([subscribeWork(left), subscribeWork(right)]);
+    expect(leftStream.scope).toBe(rightStream.scope);
+    expect(leftRoom.room).not.toBe(rightRoom.room);
+    const before = rightStream.cursor();
+    const leftId = await queueWork(left, leftRoom.room);
+    const leftHint = { botId: leftRoom.bot, conversationId: leftRoom.room };
+    await expect.poll(leftStream.hints).toEqual([leftHint]);
+    expect(rightStream.cursor()).toBe(before);
+    const rightId = await queueWork(right, rightRoom.room);
+    await expect.poll(rightStream.hints).toEqual([{ botId: rightRoom.bot, conversationId: rightRoom.room }]);
+    expect(leftStream.hints()).toEqual([leftHint]);
+    for (const [stream, id] of [[leftStream, leftId], [rightStream, rightId]] as const) {
+      expect(stream.changes().filter(c => c.type === 'message.created').map(c => c.entityId)).toEqual([id]);
+    }
+  });
+
+  it('Given 默认关闭通知的待领任务 When 关停后启用通知并从旧游标恢复 Then 仅一次唤醒且并发领取只成功一次', async () => {
+    const worker = await fixture();
+    const { room, bot } = await directRoom(worker);
+    const initial = await subscribeWork(worker);
+    const before = initial.cursor();
+    const message = await queueWork(worker, room);
+    await expect.poll(() => initial.changes().some(c => c.type === 'execution.changed')).toBe(true);
+    const queued = initial.cursor();
+    expect(BigInt(queued)).toBeGreaterThan(BigInt(before));
+    expect(initial.hints()).toEqual([]);
+    const closed = once(initial.ws, 'close');
+    await worker.close();
+    expect((await closed)[0]).toBe(1012);
+
+    const restored = await fixture(worker.directory, {}, true);
+    const replay = await subscribeWork(restored, before);
+    expect(replay.scope).toBe(initial.scope);
+    expect(replay.cursor()).toBe(queued);
+    expect(replay.hints()).toEqual([{ botId: bot, conversationId: room }]);
+    expect((await subscribeWork(restored, queued)).changes()).toEqual([]);
+    const executions = () => replay.changes().filter(c => c.type === 'execution.changed');
+    expect(executions()).toHaveLength(1);
+    const executionId = executions()[0].entityId;
+    const claims = await Promise.all(['first', 'second'].map(async executorId => {
+      const response = await restored.request('/v1/executions/claim', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer one', 'Content-Type': 'application/json', 'X-Chat-Actor': bot },
+        body: JSON.stringify({ operationId: 'claim-' + executorId, executorId, executionId, directRoomVersion: 1 }),
+      });
+      expect(response.status).toBe(200);
+      return (await response.json() as { execution: object | null }).execution;
+    }));
+    expect(claims).toContain(null);
+    expect(claims.filter(Boolean)).toMatchObject([{
+      id: executionId, source_message_id: message, conversation_id: room, bot_id: bot, status: 'running',
+    }]);
+    await expect.poll(executions).toHaveLength(2);
+    expect(replay.hints()).toHaveLength(1);
+    expect((await subscribeWork(restored, before)).hints()).toEqual([]);
   });
 
   it('独立入口按设备补扫，拒绝无效会话与他人代删，原主力重启可读退休状态', async () => {

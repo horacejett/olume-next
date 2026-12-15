@@ -28,6 +28,8 @@ export interface CompanionCloudOptions {
   now?: () => number;
   /** 逐项验收后由宿主显式启用；缺省保留旧群轮次，避免切换既有实例行为。 */
   groupSingleSpeaker?: boolean;
+  /** 隔离联验开关。提示可独立消费，尚不允许客户端延长空闲补扫。 */
+  workNotifications?: boolean;
   invitations?: InvitationPolicy;
   /** 邀请及访客执行的账户正本；缺省拒绝这些授权操作，不能用本地Actor状态代替。 */
   readAccountAuthorization?: ReadAccountAuthorization;
@@ -320,6 +322,10 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
       authenticate,
       errorBody: (error) => errorPayload(error).body,
       limits: options.realtimeLimits,
+      work: options.workNotifications === true && options.readAccountAuthorization ? {
+        read: options.readAccountAuthorization,
+        authorize: options.withAccountAuthorizations,
+      } : undefined,
     });
   } catch (error) {
     void objects?.close().catch(() => {});

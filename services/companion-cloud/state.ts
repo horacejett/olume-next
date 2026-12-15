@@ -132,6 +132,8 @@ export interface GroupMember {
   groupAvatar?: string | null;
 }
 export interface GroupRound {
+  /** 延期期间尚无执行可核对 access_revision，单独保留发起时的伙伴权限版本。 */
+  deferredAccessRevisions?: Record<string, number>;
   botOwnerAuthorizations?: Record<string, RequesterAuthorization>;
   stoppedBotIds?: string[];
   requesterAuthorization?: RequesterAuthorization;
@@ -831,6 +833,16 @@ export function validateState(value: unknown): void {
                 (id) => roomActors.has(id) && !humanIds.has(id),
               ),
             );
+            if (round.deferredAccessRevisions !== undefined) {
+              const revisions = record(round.deferredAccessRevisions);
+              requireValue(Object.keys(revisions).length === rows(round.botIds).length);
+              for (const id of rows(round.botIds)) {
+                const revision = revisions[String(id)];
+                integer(revision, 1);
+                const member = rows(room.members).map(record).find(m => m.actorId === id)!;
+                requireValue(revision <= Number(member.accessRevision));
+              }
+            }
             if (round.botOwnerAuthorizations !== undefined)
               for (const [id, proof] of Object.entries(
                 record(round.botOwnerAuthorizations),

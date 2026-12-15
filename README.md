@@ -1,6 +1,8 @@
 # OLUME Cloud
 
-云源码 **0.1.50** 已支持同一账户跨设备停用离线伙伴、群消息正文编辑和待领取任务补扫。云端保留历史，项目处置由客户端核验。当前为未部署候选，详见[接口与回归](docs/upstream-parity/companion-v180.md)。
+云源码 **0.1.51** 在隔离回环中验证了伙伴主力设备的定向工作提示和漏收补扫，并修复跨账户任务沿用过期授权的问题。正式入口仍关闭提示，当前桌面仍用原领取流程。未部署。详见[工作通知与桌面接线](docs/upstream-parity/work-notifications-v180.md)。
+
+云源码 0.1.50 已支持同一账户跨设备停用离线伙伴、群消息正文编辑和待领取任务补扫。云端保留历史，项目处置由客户端核验。当前为未部署候选，详见[接口与回归](docs/upstream-parity/companion-v180.md)。
 
 云源码 0.1.45 候选在既有国内、国际账号绑定上识别官方图像模型，支持 OpenAI Images 与明确开放原生协议的 Gemini 生图和参考图编辑。现网发布状态见台账。 [Gemini 能力与验收](docs/official-gemini-images-2026-11-23.md) · [部署记录](docs/cloud40-dual-gateway-login-2026-11-16.md)
 

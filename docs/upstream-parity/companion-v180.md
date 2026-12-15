@@ -29,7 +29,9 @@
 | 同步编辑版本、失效历史、等待旧任务停止再继续 | `renderer/features/bots/useBotGroupMessageEdit.ts` 237–287，`main/maker-ipc/chatMessageEditCore.ts` 87–289，`__tests__/chatServerParity.test.ts` 1082–1559，`chatServer.ts` 1631、2899，`packages/maker-shared/src/botGroupChat.ts` 389 | `messageEdit.ts`、`model.ts`、`groupRounds.ts`、`state.ts`，`messageEdit.test.ts`、`thread-index.test.ts` | adapted-port |
 | 已编辑的原请求仍有未结束分工时停止该分工 | 公开编辑核心仅定义等待和继续，未提供服务端撤销事务 | `model.ts` 复用 `plans.ts` 的 stop，`plans.test.ts` | intentional-divergence |
 | 轮询漏掉的任务，不在查询时领取 | `main/maker-ipc/chatServer.ts` 1335、3010–3050，`chatWorkPolling.ts` 与 `__tests__/chatWorkPolling.test.ts` | `model.ts` 共用领取筛选，`groupRounds.ts`、`plans.ts`，`workAvailability.test.ts`、`authorizationScope.test.ts`、`plans.test.ts` | adapted-port |
-| 工作通知推送与原生客户端全链路 | `chatServer.ts` 能力分支 | 本轮未声明 `workNotificationsVersion`，只实现只读补扫 | not-started |
+| 工作提示与漏收补扫 | `chatServer.ts` 1698–1713、3017–3055 | 0.1.51 [隔离回环验证](work-notifications-v180.md)，正式入口关闭 | adapted-port |
+| `workNotificationsVersion` 与延长空闲间隔 | `chatServer.ts` 1337–1338、3018 | 未声明，可靠投递与桌面接入仍有缺口 | blocked |
+| OLUME 原生桌面接线 | `chatWorkPolling.ts` | 由客户端负责人接续，云仓未改桌面 | not-started |
 
 ## 两步删除和恢复
 
@@ -45,7 +47,7 @@
 - `PATCH /v1/conversations/:room/messages/:id` 使用 `{operationId,expectedRevision,content}`，返回 `{id,revision}`。历史消息缺版本按 1 处理。先查当前房间状态、成员和真人作者，再查幂等回执。系统、已删除或非本人消息不能改。版本不符返回 `409 REVISION_CONFLICT`。按原块重建正文并比较整个请求内容，保留引用、媒体、话题、提及、反应和本地历史元数据。上限为 8,000 字符、32 块、64 KiB。相同正文不加版本、不打断任务。成功后用 `message.updated` 的版本和话题标识刷新，`snapshot.historicalMutationCursor` 取对应会话事件的实际序号。
 - 编辑只停止由原消息触发的普通轮次和未完成分工，拒绝旧执行的迟到提交。分工基于旧正文，沿用已有停止流程以保留历史卡片与已交付内容。需要重新分工时按新正文显式发起。编辑不自动启动下一轮。客户端决定是否重跑，执行器收到 `STOP_REQUESTED` 后确认取消。`POST …/continue` 遇到 `409 DISCUSSION_ACTIVE` 可在释放后用同一操作 ID 重试。无关计划仍保留，可能返回 `409 PLAN_OPEN`。其他排队任务长时间占用同一执行通道时，桌面仍可能显示 `stop_timeout`，应刷新后再试。
 - `GET /v1/me` 声明 `capabilities.workAvailabilityVersion === 1`。真人调用 `POST /v1/executions/availability`，输入 `{botIds,deviceName?}`，1–128 个互异 ID，可选设备名最多 160 字符。`items` 按输入顺序返回 `{botId,enabled,pending}`。他人、未知、已停用和非本机主力均返回两个 false。授权桥只查询相关账户并去重。检查轮次、已到期延迟、授权及前序租约，不写回执、不排程、不取租约。`pending` 表示值得尝试领取，若只需回收过期状态，实际领取仍可为空。
-- 旧端继续使用原领取入口。新版轮询器遇到 401 或 429 退避，遇到 404 停用补扫，保持原领取路径。本轮未增加编辑能力开关或消息删除接口，也未实现单设备助手和任务通知推送。
+- 旧端继续使用原领取入口。新版轮询器遇到 401 或 429 退避，遇到 404 停用补扫，保持原领取路径。0.1.50 未增加编辑能力开关或消息删除接口，也未实现单设备助手和任务通知推送。通知续批见[0.1.51 记录](work-notifications-v180.md)。
 
 ## 复验与回退
 

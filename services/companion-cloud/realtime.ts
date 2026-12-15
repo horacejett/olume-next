@@ -3,10 +3,20 @@ import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { CloudPrincipal } from "../cloud-contract.ts";
 import { BOT_CLOUD_WEB_SOCKET_PATH } from "../bot-worker-routing.ts";
+import type { CompanionCloudOptions } from "./index.ts";
+import type { ReadAccountAuthorization } from "./invitationAccount.ts";
+import type { Change } from "./state.ts";
 import type { createModel } from "./model.ts";
+import { createWorkReadBudget } from "./workNotifications.ts";
 import { CloudError, object, requireValue, text } from "./store.ts";
 
 const RESTART_CLOSE_TIMEOUT_MS = 250;
+const WORK_READ_TIMEOUT_MS = 500;
+const MAX_NOTIFIED_EXECUTIONS = 512;
+interface WorkHint {
+  botId: string;
+  conversationId: string;
+}
 
 export interface RealtimeLimits {
   connections: number;
@@ -34,11 +44,28 @@ export function sameIdentity(a: CloudPrincipal, b: CloudPrincipal) {
   );
 }
 
+// 只停止等待，实际请求结束前仍占用并发预算。
+async function withDeadline<T>(request: Promise<T>, timeoutMs: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new CloudError(503, "AUTH_TIMEOUT")), timeoutMs);
+  });
+  try {
+    return await Promise.race([request, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function createRealtime(options: {
   model: ReturnType<typeof createModel>;
   authenticate(token: string): Promise<CloudPrincipal>;
   errorBody(error: unknown): unknown;
   limits?: Partial<RealtimeLimits>;
+  work?: {
+    read: ReadAccountAuthorization;
+    authorize?: CompanionCloudOptions["withAccountAuthorizations"];
+  };
 }) {
   const limits = { ...defaults, ...options.limits };
   for (const value of Object.values(limits))
@@ -51,6 +78,7 @@ export function createRealtime(options: {
   const owners = new Map<string, number>();
   let closed = false;
   let authRequests = 0;
+  const acquireWorkRead = createWorkReadBudget();
 
   async function authenticate(token: string) {
     requireValue(
@@ -65,18 +93,7 @@ export function createRealtime(options: {
       .finally(() => {
         authRequests--;
       });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(
-        () => reject(new Error("认证超时")),
-        limits.authTimeoutMs,
-      );
-    });
-    try {
-      return await Promise.race([request, deadline]);
-    } finally {
-      clearTimeout(timer);
-    }
+    return withDeadline(request, limits.authTimeoutMs);
   }
 
   function attach(ws: WebSocket) {
@@ -87,14 +104,20 @@ export function createRealtime(options: {
     let pending = Promise.resolve();
     let pendingFrames = 0;
     let pendingBytes = 0;
-    let flushing = false;
+    let flushScheduled = false;
+    let workChanged = false;
+    let subscribing: string | undefined;
+    const notified = new Map<string, string>();
     const scopes = new Map<string, string>();
     const isOpen = () => active && !closed && ws.readyState === WebSocket.OPEN;
 
-    function send(value: unknown) {
+    function send(value: unknown, fallback?: unknown) {
       if (!isOpen()) return;
-      const payload = JSON.stringify(value);
-      if (ws.bufferedAmount + Buffer.byteLength(payload) > 1024 * 1024) {
+      const available = 1024 * 1024 - ws.bufferedAmount;
+      let payload = JSON.stringify(value);
+      // 附加提示不能挤掉原本可投递的普通事件。
+      if (fallback && Buffer.byteLength(payload) > available) payload = JSON.stringify(fallback);
+      if (Buffer.byteLength(payload) > available) {
         ws.terminate();
         return;
       }
@@ -111,18 +134,69 @@ export function createRealtime(options: {
       );
       return fresh;
     }
-    function sendScope(scope: string, after: string, identity: CloudPrincipal, initial: boolean) {
-      try {
-        const batch = options.model.changes(
-          { principal: identity },
-          scope,
-          after,
-        );
-        if (initial || batch.changes.length) {
-          send({ type: "changes", scope, ...batch });
-          scopes.set(scope, batch.cursor);
+    async function sendWork(
+      identity: CloudPrincipal,
+      changes: Change[],
+      deliver: (hints?: WorkHint[]) => void,
+    ) {
+      const { work } = options;
+      const credential = token;
+      if (!work || !ownerKey || !credential || !changes.length) return deliver();
+      const targets = options.model.notificationTargets(identity, changes, notified);
+      if (!targets) return deliver();
+      const release = acquireWorkRead(ownerKey);
+      if (!release) return deliver();
+
+      // 在授权快照有效的同步回调中复查并投递。超时后忽略迟到的结果。
+      let waiting = true;
+      const confirm = () => {
+        if (!waiting || !isOpen()) return;
+        requireValue(work.read(identity)?.active === true, 401, "UNAUTHENTICATED");
+        const current = options.model.currentWork(identity, targets);
+        for (const { id, botId } of current) {
+          notified.set(id, botId);
+          if (notified.size > MAX_NOTIFIED_EXECUTIONS) notified.delete(notified.keys().next().value!);
         }
+        waiting = false;
+        deliver(current.map(({ botId, conversationId }) => ({ botId, conversationId })));
+      };
+      const request = Promise.resolve()
+        .then(() => work.authorize
+          ? work.authorize(credential, identity, [...targets.keys], confirm)
+          : confirm())
+        .finally(release);
+      try {
+        await withDeadline(request, Math.min(WORK_READ_TIMEOUT_MS, limits.authTimeoutMs));
       } catch (error) {
+        if (!(error instanceof CloudError && error.status === 503)) throw error;
+        if (!waiting) return;
+        waiting = false;
+        await check();
+        deliver();
+      }
+    }
+    async function sendScope(scope: string, after: string, identity: CloudPrincipal, initial: boolean) {
+      try {
+        const actorScope = Boolean(options.work && scope.startsWith("actor:"));
+        const batch = options.model.changes({ principal: identity }, scope, after, actorScope);
+        if (!initial && !batch.changes.length) return;
+        const deliver = (hints?: WorkHint[]) => {
+          if (!isOpen()) return;
+          const frame = { type: "changes", scope, ...batch };
+          if (hints?.length) {
+            const hint = { type: "work.available", entityId: scope.slice(6), data: { work: hints } };
+            send({ ...frame, changes: [...batch.changes, hint] }, frame);
+          } else send(frame);
+          scopes.set(scope, batch.cursor);
+        };
+        if (!actorScope || (!initial && !workChanged)) return deliver();
+        workChanged = false;
+        // 历史事件按请求重放，已发送过的增量不再触发工作查询。
+        const last = scopes.get(scope);
+        const unseen = last ? batch.changes.filter(c => Number(c.seq) > Number(last)) : batch.changes;
+        await sendWork(identity, unseen, deliver);
+      } catch (error) {
+        if (error instanceof CloudError && error.status === 401) throw error;
         if (!initial && !(error instanceof CloudError && error.code === "RESET_REQUIRED")) throw error;
         send({
           type: "scope_error",
@@ -133,15 +207,17 @@ export function createRealtime(options: {
       }
     }
     async function flush() {
-      if (flushing || !principal || !isOpen()) return;
-      flushing = true;
+      // 本轮等待授权期间若又有写入，只追加一次刷新。
+      flushScheduled = false;
       try {
         const identity = await check();
-        for (const [scope, after] of scopes) sendScope(scope, after, identity, false);
+        // 本人订阅可能等待授权桥，先同步完成其他订阅的读取。
+        const actorScope = [...scopes.keys()].find(scope => scope.startsWith("actor:"));
+        for (const [scope, after] of scopes)
+          if (scope !== actorScope) await sendScope(scope, after, identity, false);
+        if (actorScope) await sendScope(actorScope, scopes.get(actorScope)!, identity, false);
       } catch {
         ws.terminate();
-      } finally {
-        flushing = false;
       }
     }
     async function receive(data: RawData) {
@@ -188,7 +264,12 @@ export function createRealtime(options: {
           429,
           "TOO_MANY_SCOPES",
         );
-        sendScope(scope, cursor, identity, true);
+        subscribing = scope;
+        try {
+          await sendScope(scope, cursor, identity, true);
+        } finally {
+          subscribing = undefined;
+        }
       } else {
         requireValue(
           scopes.has(scope) && BigInt(cursor) <= BigInt(scopes.get(scope)!),
@@ -198,16 +279,25 @@ export function createRealtime(options: {
       }
     }
 
-    const unlisten = options.model.listen(() => {
-      void flush();
+    function scheduleFlush() {
+      if (flushScheduled || !principal || !isOpen()) return;
+      flushScheduled = true;
+      // 与 subscribe、ack 共用每条连接的串行队列，慢授权不能让旧批次覆盖新游标。
+      pending = pending.then(flush);
+    }
+    const unlisten = options.model.listen((events) => {
+      for (const scope of events.scopes) {
+        if (!scopes.has(scope) && subscribing !== scope) continue;
+        if (events.workChanged) workChanged = true;
+        scheduleFlush();
+        break;
+      }
     });
     const deadline = setTimeout(() => {
       if (!principal) ws.terminate();
     }, limits.authTimeoutMs);
     // 每秒检查撤销；每次读取、订阅、ack 和推送还会重新验证。
-    const timer = setInterval(() => {
-      void flush();
-    }, 1000);
+    const timer = setInterval(scheduleFlush, 1000);
     timer.unref();
     ws.on("message", (data, binary) => {
       const bytes = Array.isArray(data)
