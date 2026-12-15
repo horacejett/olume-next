@@ -1,3 +1,4 @@
+import { deletionKeyPrefix, isDisposition } from "./retirement.ts";
 import { validGroupAvatar } from "./groupMemberProfile.ts";
 import {
   hasListMembership,
@@ -17,6 +18,7 @@ export interface Actor {
   avatarSource?: string | null;
   homeDeviceId: string | null;
   disabled: boolean;
+  deleteDisposition?: "purge" | "keep_project";
 }
 export interface Block {
   type: "text" | "media" | "card";
@@ -34,6 +36,7 @@ export interface StoredReaction {
   actorIds: string[];
 }
 export interface Message {
+  revision?: number;
   admissionRevision?: number;
   reactionActors?: StoredReaction[];
   id: string;
@@ -190,6 +193,7 @@ export interface ThreadRead {
   following: boolean;
 }
 export interface GroupRoom extends RoomBase {
+  historicalMutationCursor?: string;
   region?: "cn" | "global";
   invitations?: Invitation[];
   plans?: GroupPlan[];
@@ -205,7 +209,8 @@ export interface GroupRoom extends RoomBase {
   threadReads?: Record<string, Record<string, ThreadRead>>;
 }
 export type Room = DirectRoom | GroupRoom;
-interface Preference {
+export interface Preference {
+  pendingDeviceId?: string;
   key: string;
   value: unknown;
   revision: number;
@@ -302,6 +307,12 @@ function validateActor(value: unknown) {
     500,
     "INVALID_STORE",
   );
+  requireValue(
+    actor.deleteDisposition === undefined ||
+      (actor.kind === "bot" && actor.disabled === true && actor.homeDeviceId === null &&
+        isDisposition(actor.deleteDisposition)),
+    500, "INVALID_STORE",
+  );
   return actor;
 }
 
@@ -392,6 +403,23 @@ export function validateState(value: unknown): void {
           integer(preference.revision, 1);
         }
       }
+      // 退休处置和真人标记是同一事务的结果。备份损坏时不能把保留项目还原成清除。
+      const preferences = record(owner.preferences);
+      const markers = rows(preferences[String(human.id)] ?? []).map(record)
+        .filter(row => String(row.key).startsWith(deletionKeyPrefix));
+      for (const marker of markers) {
+        const value = record(marker.value);
+        const bot = actors.find(actor => actor.id === value.actorId);
+        requireValue(bot && marker.key === deletionKeyPrefix + bot.id && marker.revision === 1 &&
+          isDisposition(value.disposition) && Object.keys(value).length === 2);
+        if (bot.disabled && bot.homeDeviceId === null)
+          requireValue(bot.deleteDisposition === value.disposition && marker.pendingDeviceId === undefined);
+        else
+          requireValue(typeof marker.pendingDeviceId === "string" && marker.pendingDeviceId.length > 0);
+      }
+      for (const bot of actors)
+        if (bot.deleteDisposition !== undefined)
+          requireValue(markers.some(row => row.key === deletionKeyPrefix + bot.id));
       const roomIds = new Set<string>();
       for (const rawRoom of rows(owner.rooms)) {
         const room = record(rawRoom);
@@ -565,6 +593,11 @@ export function validateState(value: unknown): void {
           ["all", "mentioned"].includes(String(room.response_mode)) &&
             ["auto", "sequential"].includes(String(room.speaking_mode)),
         );
+        if (room.historicalMutationCursor !== undefined) {
+          const cursor = room.historicalMutationCursor;
+          requireValue(room.kind === "group" && typeof cursor === "string" &&
+            /^[1-9]\d{0,15}$/.test(cursor) && Number(cursor) <= owner.seq);
+        }
         const messages = new Map<string, Record<string, unknown>>();
         const sourceIds = new Set<string>();
         const admissions = new Set<string>();
@@ -598,6 +631,10 @@ export function validateState(value: unknown): void {
                     record(block).namespace !== "cindy.quote",
                 ),
             );
+          }
+          if (message.revision !== undefined) {
+            integer(message.revision, 1);
+            requireValue(room.kind === "group" && message.origin === "user" && humanIds.has(message.authorId));
           }
           if (message.reactionActors !== undefined) {
             requireValue(room.kind === "group");

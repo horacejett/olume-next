@@ -72,6 +72,9 @@ test.each(["JSON", "SQLite"])("%s 群执行仅读取房间授权，账号停用�
   expect((await guestPost(active, room, bot)).status).toBe(200);
   const roomKeys = [key("one"), key("two")].sort();
   expect(bridge.calls.at(-1)).toEqual(roomKeys);
+  const probe = await active.call("/executions/availability", "POST", { botIds: [bot] });
+  expect(probe.data).toEqual({ items: [{ botId: bot, enabled: true, pending: true }] });
+  expect(bridge.calls.at(-1)).toEqual(roomKeys);
   const result = await guestClaim(active, bot);
   expect(result.status).toBe(200);
   expect(result.data.execution).toMatchObject({ bot_id: bot, status: "running" });
@@ -100,4 +103,32 @@ test("查询桥期间有新成员入群时，在实际写入前重新读取房�
   const before = [key("one"), key("two")].sort();
   const after = [key("one"), key("two"), key("three")].sort();
   expect(bridge.calls.slice(start)).toEqual([before, after, after]);
+});
+
+test("补扫按当前主力的群成员请求授权，访客撤权后不再提示旧任务", async () => {
+  const bridge = mockAccountBridge();
+  const { h, bot, room } = await guestFixture(bridge.options);
+  expect((await guestPost(h, room, bot)).status).toBe(200);
+  const probe = (token: string) => h.call("/executions/availability", "POST", { botIds: [bot] }, undefined, token);
+  expect((await probe("two:a")).data).toEqual({ items: [{ botId: bot, enabled: false, pending: false }] });
+  expect(bridge.calls.at(-1)).toEqual([key("two")]);
+  expect((await probe("one:a")).data).toEqual({ items: [{ botId: bot, enabled: true, pending: true }] });
+  expect(bridge.calls.at(-1)).toEqual([key("one"), key("two")].sort());
+  bridge.disabled.add(key("two"));
+  expect((await probe("one:a")).data).toEqual({ items: [{ botId: bot, enabled: true, pending: false }] });
+  expect((await guestClaim(h, bot)).data.execution).toBeNull();
+});
+
+test("写完标记后授权桥返回当前账户已停用，不能完成删除或读取补扫结果", async () => {
+  const bridge = mockAccountBridge();
+  const { h, bot } = await guestFixture(bridge.options);
+  const marker = "companion.deleted.v2:" + bot;
+  const request = { key: marker, operationId: marker, expectedRevision: 0, value: { actorId: bot, disposition: "keep_project" } };
+  expect((await h.call("/preferences", "POST", request)).status).toBe(200);
+  bridge.disabled.add(key("one"));
+  const patch = { disabled: true, homeDeviceId: null, deleteDisposition: "keep_project" };
+  expect((await h.call(`/actors/${bot}`, "PATCH", patch)).status).toBe(401);
+  expect((await h.call("/executions/availability", "POST", { botIds: [bot] })).status).toBe(401);
+  bridge.disabled.clear();
+  expect((await h.call("/actors")).data).toContainEqual(expect.objectContaining({ id: bot, disabled: false }));
 });

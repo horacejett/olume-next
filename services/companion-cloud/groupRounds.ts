@@ -123,16 +123,14 @@ export function createGroupRounds({
         changed(o, r, item);
       }
   }
-  function schedule(o: Owner, r: GroupRoom, round: GroupRound) {
+  function eligibleBots(o: Owner, r: GroupRoom, round: GroupRound) {
     const source = r.messages.find((m) => m.id === round.sourceId)!;
     if (
       source.authorId !== o.human.id &&
       !requesterCurrent(r, source.authorId, round.requesterAuthorization)
-    ) {
-      cancel(o, r, round);
-      return;
-    }
-    const eligible = round.botIds.filter((id) => {
+    )
+      return null;
+    return round.botIds.filter((id) => {
       const member = groupMember(r, id);
       return (
         !round.stoppedBotIds?.includes(id) &&
@@ -155,6 +153,24 @@ export function createGroupRounds({
         )
       );
     });
+  }
+  function hasDeferredWork(o: Owner, r: GroupRoom, botId: string) {
+    return r.rounds.some(
+      (round) =>
+        !round.cancelled &&
+        round.deferredUntil !== undefined &&
+        round.deferredUntil <= now() &&
+        round.botIds.includes(botId) &&
+        eligibleBots(o, r, round)?.includes(botId),
+    );
+  }
+  function schedule(o: Owner, r: GroupRoom, round: GroupRound) {
+    const eligible = eligibleBots(o, r, round);
+    if (!eligible) {
+      cancel(o, r, round);
+      return;
+    }
+    const source = r.messages.find((m) => m.id === round.sourceId)!;
     if (
       !source.threadRootId &&
       source.origin === "user" &&
@@ -342,11 +358,18 @@ export function createGroupRounds({
       }
     }
   }
-  function canClaim(r: GroupRoom, e: Execution) {
+  function canClaim(o: Owner, r: GroupRoom, e: Execution) {
     const round = r.rounds.find((item) => item.id === e.roundId);
     if (!round || round.cancelled || round.deferredUntil !== undefined)
       return false;
-    const peers = r.executions.filter((item) => item.roundId === round.id);
+    // 补扫不会执行 maintain。已超时或已撤权的前序执行不能阻塞下一台设备。
+    const peers = r.executions.filter(
+      (item) =>
+        item.roundId === round.id &&
+        active(item) &&
+        !(item.status === "running" && item.leaseUntil <= now()) &&
+        !executionRevoked(o, r, item),
+    );
     if (
       round.replies +
         peers.filter((item) => item.status === "running").length >=
@@ -357,9 +380,7 @@ export function createGroupRounds({
       round.sequential &&
       peers.some(
         (item) =>
-          item.cycle === e.cycle &&
-          (item.position ?? 0) < (e.position ?? 0) &&
-          active(item),
+          item.cycle === e.cycle && (item.position ?? 0) < (e.position ?? 0),
       )
     )
       return false;
@@ -399,7 +420,7 @@ export function createGroupRounds({
             source.threadRootId,
       ),
       409,
-      "EXECUTION_BUSY",
+      (source.revision ?? 1) > 1 ? "DISCUSSION_ACTIVE" : "EXECUTION_BUSY",
     );
     return start(o, r, source, source.mentions ?? [], false, {
       sequential: true,
@@ -410,6 +431,7 @@ export function createGroupRounds({
     start,
     cancel,
     stopBot,
+    hasDeferredWork,
     needsMaintenance,
     maintain,
     canClaim,

@@ -198,6 +198,46 @@ describe('BOT 独立进程入口', () => {
     expect((await recovered.accountRequest(conversationRoute + '/media/' + file.id, undefined, 'two')).status).toBe(404);
   });
 
+  it('独立入口按设备补扫，拒绝无效会话与他人代删，原主力重启可读退休状态', async () => {
+    const worker = await fixture(undefined, {
+      async authenticate(token) {
+        if (token === 'mobile') return { ...principal('one'), deviceId: 'phone', sessionId: 'session-mobile' };
+        if (token === 'desktop') return principal('one');
+        if (token === 'other') return principal('two');
+        throw Error('拒绝');
+      },
+    });
+    const me = await worker.accountRequest('/me', undefined, 'desktop');
+    expect(await me.json()).toMatchObject({
+      capabilities: { companionDeleteDisposition: 1, workAvailabilityVersion: 1 },
+    });
+    const registration = await worker.accountRequest('/actors', {
+      operationId: 'register', kind: 'bot', externalId: 'synthetic-bot', name: '合成 BOT',
+    }, 'desktop');
+    const { id } = await registration.json() as { id: string };
+    const patch = (token: string, body: object) => worker.request('/v1/actors/' + id, {
+      method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    expect((await patch('desktop', { homeDeviceId: 'desktop-synthetic', expectedHomeDeviceId: null })).status).toBe(200);
+    const availability = async (token: string) =>
+      (await worker.accountRequest('/executions/availability', { botIds: [id] }, token)).json();
+    expect(await availability('desktop')).toEqual({ items: [{ botId: id, enabled: true, pending: false }] });
+    expect(await availability('mobile')).toEqual({ items: [{ botId: id, enabled: false, pending: false }] });
+    const key = 'companion.deleted.v2:' + id;
+    const intent = { key, operationId: key, expectedRevision: 0, value: { actorId: id, disposition: 'keep_project' } };
+    expect((await worker.accountRequest('/preferences', intent, 'mobile')).status).toBe(200);
+    const disable = { disabled: true, homeDeviceId: null, deleteDisposition: 'keep_project' };
+    expect((await patch('other', disable)).status).toBe(404);
+    expect((await patch('expired', disable)).status).toBe(401);
+    expect((await patch('mobile', disable)).status).toBe(200);
+    expect(await availability('desktop')).toEqual({ items: [{ botId: id, enabled: false, pending: false }] });
+    await worker.close();
+    const next = await fixture(worker.directory);
+    expect(await (await next.accountRequest('/actors')).json()).toContainEqual(expect.objectContaining({ ...disable, id }));
+    expect(await (await next.accountRequest('/preferences?key=' + key, undefined, 'two')).json()).toEqual([]);
+  });
+
   it('配置仅读取 BOT 私钥和固定区域的公开原点', async () => {
     const directory = await temporaryDirectory();
     const keyFile = path.join(directory, 'bridge.key');

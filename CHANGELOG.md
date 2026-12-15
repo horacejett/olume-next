@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 0.1.50 支持同一账户跨设备删除离线伙伴、编辑本人群消息和只读补扫伙伴任务。修复旧注册回执返回停用前状态及账户停用后仍可完成请求的问题。 [接口与兼容性](docs/upstream-parity/companion-v180.md)
+
 - 自建设备中继使用等概率的四位配对核对码，统一配置地址的尾斜杠处理。现有配对和媒体链接格式保持兼容。 [上游与验收](docs/upstream-parity/relay-v168.md)
 - 插件市场目录和详情同步已审核发布版本的用途分类。支持在原上架命令中指定分类，旧客户端仍可浏览。 [合同与验收](docs/upstream-parity/plugin-market-category-v166.md)
 - 托管语音在正常结束时向供应商发送 WebSocket 关闭握手。供应商一秒内未确认时终止连接，鉴权失败与传输故障仍立即切断供应商。 [对标与验证](docs/upstream-parity/speech-close-v166.md)

@@ -37,3 +37,14 @@
 
 固定同一makecindy/cindy v0.1.121 / 727afb1ad6902176e2ec55254154b900c489a998，Apache-2.0。
 `verify-upstream-shared-plans.ts`从固定Git tree提取chatServer完整managementActor、planView、actPlan、openWrittenPlan、claim、updateExecution及runExecution内完整laneSetup异步块，并打包完整手机chatServerClient。原函数体保持；最小宿主注入合成目录/内存元数据，不能当作原生引擎验收。复用verify-upstream-plans的原botGroupsTx/botGroupDivision测试与verify-upstream-guest的完整实时执行授权和工具授权验证器，实际计划租约走真实HTTP。后端计划状态、授权快照和JSON存储属于公开合同adapted-port；映射/限制/回退见docs/companion-shared-plans-2026-11-03.md。
+
+## 2026-12-15 群消息编辑与伙伴删除消费端
+
+[makecindy/cindy v0.1.180](https://github.com/makecindy/cindy/tree/21acff9a35e687a93d02b7a228807e8199fbf7a2) 固定 `21acff9a35e687a93d02b7a228807e8199fbf7a2`，Apache-2.0，Copyright 2026 XD Inc.。根目录保留原 LICENSE 和 NOTICE。
+
+| 上游文件 | Git blob | 本目录采用范围 |
+| --- | --- | --- |
+| `packages/maker-shared/src/botGroupMessageEdit.ts` | `6c4e266da7baa015a40c21729de3a22041767c1a` | `botGroupMessageEdit.ts`，第 4–49、82–138 行的正文重建及依赖 |
+| `packages/maker-shared/src/__tests__/botGroupMessageEdit.test.ts` | `3385ad512b9520c1ccbd0d55b55ff6ea092800ff` | `botGroupMessageEdit.test.ts`，第 48–120 行两项原测 |
+
+正文算法与两项断言为 direct-port。模块入口为 adapted-port，改用云仓已有的 `./botGroupQuote.ts`，去掉展示层类型、编辑资格和活动任务分类函数。云端另行检查当前成员、真人作者、版本和执行撤销。`../retirement-interop.test.ts` 按 Git blob 核对移动消费者、共享名单和原测，运行时才读取上游源码。云服务按公开契约适配。[行为、命令与保留差异](../../../docs/upstream-parity/companion-v180.md)。

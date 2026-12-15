@@ -188,7 +188,7 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
       if (
         req.method === "PATCH" &&
         /^\/v1\/actors\/[^/]+$/.test(url.pathname) &&
-        object(body).homeDeviceId !== undefined &&
+        object(body).homeDeviceId != null &&
         object(body).homeDeviceId !== initial.deviceId
       ) {
         requireValue(
@@ -279,6 +279,8 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
       for (let attempt = 0; attempt < 2; attempt++) {
         const keys = new Set(model.authorizationKeys(ctx, route, method, body));
         const result = await options.withAccountAuthorizations(token, p, [...keys], () => {
+          // 同一快照明确停用或查无当前账户时，即使之前的会话验证通过也不执行请求。
+          requireValue(options.readAccountAuthorization?.(p)?.active === true, 401, "UNAUTHENTICATED");
           // 成员可在桥查询期间变化。新增的授权对象未读取前不能执行同步事务。
           if (!model.authorizationKeys(ctx, route, method, body).every(key => keys.has(key))) return scopeChanged;
           return complete();

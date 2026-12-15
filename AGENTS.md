@@ -1,5 +1,7 @@
 # OLUME 云服务开发约定
 
+- 伙伴删除须核验当前账户、两步请求和主力变化。不能凭单条事件、待定标记或缺失的处置方式清理项目。修改时覆盖两种换机顺序、撤权、旧注册回执、重连与冷恢复，见[云端契约](docs/upstream-parity/companion-v180.md)。
+
 - **统一交接必须持续更新**：维护者2026-11-04指定客户端分支 `docs/olume/HANDOVER.md` 为跨项目、跨Agent/模型正本（本机 `/Users/horacejett/Documents/OLume-next/docs/olume/HANDOVER.md`；[GitHub入口](https://github.com/horacejett/olume-next/blob/codex/olume-foundation/docs/olume/HANDOVER.md)）。每次开工/恢复先读；每次进展、用户决定、失败或部署变化由整合者串行回写功能状态、证据、问题和下一动作，不能只写本仓或聊天。云PROJECT-STATE和专项报告保留细节，不复制一份会漂移的全文。文档维护已明确授权。
 
 - 语音身份/准入外部等待必须有界，取消后的迟到结果不能打开供应商；双向心跳不能由代理代答掩盖故障，零字节帧也计入队列和累计帧数预算。有限试用配置不要求尚未实现的账本接口，仍不代表全员付费语音已可用。

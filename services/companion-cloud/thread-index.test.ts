@@ -227,3 +227,39 @@ test("接近 SQLite 单账户 8 MiB 配额时，响应字节有界，游标没�
   } while (before);
   expect(found).toEqual(roots);
 });
+
+test.each(["json", "sqlite"])("%s 编辑旧话题后重启，变更游标与索引都指向新正文，保持原顺序", async storage => {
+  const { h, room, human } = await guestFixture(storage === "sqlite" ? { openStorage: initializeSqlite } : {});
+  const base = `/conversations/${room}`;
+  const messages = base + "/messages";
+  const content = (text: string) => [{ type: "text", text }];
+  const root = (await h.call(messages, "POST", {
+    operationId: randomUUID(), content: content("历史主题"), mentions: [human],
+  })).data;
+  const original = (await h.call(messages, "POST", {
+    operationId: randomUUID(), content: content("旧版正文"), threadRootId: root.id, mentions: [human],
+  })).data as unknown as Message;
+  const edit = { operationId: randomUUID(), content: content("修订正文"), expectedRevision: 1 };
+  const route = messages + "/" + original.id;
+  const receipt = await h.call(route, "PATCH", edit);
+  expect(receipt.data).toEqual({ id: original.id, revision: 2 });
+  const snapshot = await h.call(base + "/snapshot");
+  const { historicalMutationCursor } = snapshot.data as unknown as { historicalMutationCursor: string };
+  expect(historicalMutationCursor).toMatch(/^[1-9]\d*$/);
+  const changes = await h.call(`/changes?scope=conversation:${room}`);
+  expect(changes.data).toMatchObject({
+    changes: expect.arrayContaining([expect.objectContaining({
+      seq: historicalMutationCursor, type: "message.updated", entityId: original.id,
+    })]),
+  });
+  await h.close();
+  const next = await harness(h.root, storage === "sqlite" ? { openStorage: openSqliteModelStorage } : {});
+  expect(await next.call(route, "PATCH", edit)).toEqual(receipt);
+  expect(await next.call(base + "/snapshot")).toEqual(snapshot);
+  expect((await next.call(base + "/threads?q=" + encodeURIComponent("旧版正文"))).data).toMatchObject({ threads: [] });
+  expect((await next.call(base + "/threads?q=" + encodeURIComponent("修订正文"))).data).toMatchObject({
+    threads: [{ root: { id: root.id }, latestReply: {
+      id: original.id, seq: original.seq, content: edit.content, revision: 2,
+    } }],
+  });
+});

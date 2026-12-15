@@ -1,3 +1,5 @@
+import { editableMessage, editMessage } from "./messageEdit.ts";
+import { actorChange, deletionKeyPrefix, forgetPendingDeletion, publicPreference, recordDeletion, retirement } from "./retirement.ts";
 import { ownershipTarget, transferOwnership } from "./groupOwnership.ts";
 import {
   authorizeMemberProfile,
@@ -312,12 +314,13 @@ export function createModel(
     const hostKey = touchRoom(o, r);
     if (r.kind === "group") activeWrite!.groupHosts.add(hostKey);
     event(o, `conversation:${r.id}`, type, entityId, data);
-    if (r.kind === "group" && groupMember(r, o.human.id).state !== "joined")
-      return;
-    event(o, `actor:${o.human.id}`, type, entityId, {
-      conversationId: r.id,
-      ...object(data),
-    });
+    const cursor = String(o.seq);
+    if (r.kind !== "group" || groupMember(r, o.human.id).state === "joined")
+      event(o, `actor:${o.human.id}`, type, entityId, {
+        conversationId: r.id,
+        ...object(data),
+      });
+    return cursor;
   }
   function inOwnerOrder(keys: Iterable<string>) {
     return [...keys].sort((left, right) => store.ownerOrder(left) - store.ownerOrder(right));
@@ -675,7 +678,7 @@ export function createModel(
   function members(o: Owner, r: Room, state = store.read(), viewer = o) {
     const identities =
       r.kind === "direct"
-        ? [o.human, actor(o, r.botId)].map((actor) => ({ actor, owner: o }))
+        ? [o.human, ownedActor(o, r.botId)].map((actor) => ({ actor, owner: o }))
         : r.members.map((m) => memberIdentity(state, o, r, m.actorId));
     return identities.map(({ actor: a, owner: account }) => {
       const membership = r.kind === "group" ? groupMember(r, a.id) : undefined;
@@ -720,6 +723,7 @@ export function createModel(
       threadReads: _threadReads,
       region: _region,
       invitations: _invitations,
+      historicalMutationCursor: _mutationCursor,
       ...view
     } = stored;
     return { ...view, ...common };
@@ -753,14 +757,15 @@ export function createModel(
     route: string,
     method: string,
     b: Record<string, unknown>,
+    query: URLSearchParams,
   ): unknown {
     const o = owner(store.read(), ctx.principal);
     const a = actor(o, ctx.actorId);
     const parts = route.split("/").filter(Boolean);
     if (route === "/actors" && method === "GET") return [o.human, ...o.actors];
     if (route === "/actors" && method === "POST")
-      return write(ctx, (o, a) =>
-        once(o, a, route, b, () => {
+      return write(ctx, (o, a) => {
+        const registration = once(o, a, route, b, () => {
           requireValue(
             a.kind === "human" && b.kind === "bot",
             403,
@@ -785,8 +790,12 @@ export function createModel(
           o.actors.push(result);
           event(o, `actor:${o.human.id}`, "actor.changed", result.id, {});
           return result;
-        }),
-      );
+        });
+        // 重放只认回执中的 ID，不能把创建时的旧主力或未停用状态交还给客户端。
+        const current = o.actors.find(bot => bot.id === registration.id);
+        requireValue(current && !current.disabled, 409, "ACTOR_DISABLED");
+        return current;
+      });
     if (
       parts[0] === "actors" &&
       parts.length === 3 &&
@@ -817,9 +826,20 @@ export function createModel(
         event(o, `actor:${o.human.id}`, "actor.changed", target.id, {});
         return target;
       });
-    if (parts[0] === "actors" && parts.length === 2 && method === "PATCH")
+    if (parts[0] === "actors" && parts.length === 2 && method === "PATCH") {
+      requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
+      if (b.disabled === true && b.homeDeviceId === null) {
+        const result = write(ctx, (o, _actor, state) => {
+          const target = retirement(o, parts[1]!, b, ctx.principal.deviceId);
+          if (target instanceof CloudError || target.disabled) return target;
+          disableActor(state, o, target);
+          event(o, `actor:${o.human.id}`, "actor.changed", target.id, actorChange(target));
+          return target;
+        });
+        if (result instanceof CloudError) throw result;
+        return result;
+      }
       return write(ctx, (o, a, state) => {
-        requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
         const target = actor(o, parts[1]);
         requireValue(target.kind === "bot");
         if ("homeDeviceId" in b) {
@@ -872,6 +892,8 @@ export function createModel(
             );
           const changedHome = target.homeDeviceId !== b.homeDeviceId;
           target.homeDeviceId = text(b.homeDeviceId);
+          if (changedHome && forgetPendingDeletion(o, target.id))
+            event(o, `actor:${a.id}`, "preference.changed", a.id, {});
           if (changedHome)
             for (const { host, r } of actorRooms(state, o, target.id)) {
               touchRoom(host, r);
@@ -927,16 +949,26 @@ export function createModel(
           requireValue(b.disabled === true);
           disableActor(state, o, target);
         }
-        event(o, `actor:${o.human.id}`, "actor.changed", target.id, {});
+        event(o, `actor:${o.human.id}`, "actor.changed", target.id, actorChange(target));
         return target;
       });
-    if (route === "/preferences" && method === "GET")
-      return o.preferences[a.id] ?? [];
+    }
+    if (route === "/preferences" && method === "GET") {
+      const rows = o.preferences[a.id] ?? [];
+      const key = query.get("key");
+      return rows.filter(row => key === null || row.key === key).map(publicPreference);
+    }
     if (route === "/preferences" && method === "POST")
       return write(ctx, (o, a) => {
+        const key = text(b.key, 160);
+        if (key.startsWith(deletionKeyPrefix)) {
+          requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
+          const { row, created } = recordDeletion(o, key, b, ctx.principal.deviceId);
+          if (created) event(o, `actor:${a.id}`, "preference.changed", a.id, {});
+          return publicPreference(row);
+        }
         home(a, ctx.principal);
         return once(o, a, route, b, () => {
-          const key = text(b.key, 160);
           requireValue(
             key.startsWith("companion.") &&
               Object.hasOwn(b, "value") &&
@@ -1183,6 +1215,25 @@ export function createModel(
           requireValue(r.kind === "group");
           if (parts[2] !== "read") requireNotDissolved(r);
           requireRoomAccess(o, r, a, parts.length !== 2 && parts[2] !== "read");
+          if (parts[2] === "messages" && parts.length === 4 && method === "PATCH") {
+            const source = editableMessage(r, a, parts[3]!);
+            return once(o, a, route, b, () => {
+              if (editMessage(source, b)) {
+                const rounds = groupRounds(state);
+                for (const round of r.rounds)
+                  if (!round.cancelled && round.sourceId === source.id)
+                    rounds.cancel(o, r, round, { waitForExecutor: true });
+                // 分工以旧请求为依据。只停止该请求对应的未结束计划，保留原卡片和已交付内容。
+                for (const plan of planRows(r))
+                  if (plan.source_message_id === source.id && planOpen(plan))
+                    plans(state).stop(o, r, plan);
+                r.historicalMutationCursor = notice(o, r, "message.updated", source.id, {
+                  revision: source.revision, threadRootId: source.threadRootId,
+                });
+              }
+              return { id: source.id, revision: source.revision ?? 1 };
+            });
+          }
           // 幂等重放仍须满足当前角色，降权不保留旧管理权。
           if (parts.length === 2 && method === "PATCH")
             requireGroupManager(r, a);
@@ -1627,6 +1678,8 @@ export function createModel(
               requester.id,
             ),
             cursor: String(o.seq),
+            ...(r.kind === "group" && r.historicalMutationCursor
+              ? { historicalMutationCursor: r.historicalMutationCursor } : {}),
             reads: r.kind === "group" ? threadReadStates(r, requester.id) : [],
           };
         if (parts[2] === "members" && parts.length === 3)
@@ -1890,6 +1943,91 @@ export function createModel(
     }
     requireValue(false, 501, "UNSUPPORTED_CAPABILITY");
   }
+  function candidates(rooms: ReturnType<typeof actorRooms>, a: Actor, b: Record<string, unknown>) {
+    return rooms
+      .filter(({ r }) => r.kind === "group" || b.directRoomVersion === 1)
+      .flatMap(({ host, r }) =>
+        r.executions
+          .filter(
+            (e) =>
+              e.bot_id === a.id &&
+              (e.status === "queued" || e.status === "running") &&
+              (!e.plan_id || b.planVersion === 1) &&
+              (!e.trigger ||
+                b.memberJoinedVersion === 1 ||
+                e.status !== "queued"),
+          )
+          .map((e, position) => ({
+            host,
+            r,
+            e,
+            position,
+            lane: executionLane(r, e),
+          })),
+      )
+      .sort(
+        (left, right) =>
+          left.e.created_at.localeCompare(right.e.created_at) ||
+          (left.r.id === right.r.id
+            ? left.position - right.position
+            : Number(
+                BigInt(left.e.context_seq) - BigInt(right.e.context_seq),
+              )) ||
+          left.e.id.localeCompare(right.e.id),
+      );
+  }
+  function findQueued(state: State, all: ReturnType<typeof candidates>, executionId?: unknown) {
+    return all.find(
+      ({ host, r, e, lane }, index) =>
+        e.status === "queued" &&
+        (!executionId || e.id === executionId) &&
+        !all.some(
+          (item, earlier) =>
+            item.r.id === r.id &&
+            item.lane === lane &&
+            (item.e.status === "running" ||
+              (item.e.status === "queued" && earlier < index)),
+        ) &&
+        (r.kind === "direct" ||
+          ((e.plan_id
+            ? plans(state).canClaim(r, e)
+            : groupRounds(state).canClaim(host, r, e)) &&
+            guestAuthorization.executionCurrent(state, host, r, e))),
+    );
+  }
+  function workTargets(ctx: Context, body: unknown) {
+    const b = object(body);
+    requireValue(Object.keys(b).every(key => key === "botIds" || key === "deviceName"));
+    if (b.deviceName !== undefined) text(b.deviceName, 160);
+    requireValue(Array.isArray(b.botIds) && b.botIds.length > 0 && b.botIds.length <= 128);
+    const ids = b.botIds.map(id => text(id));
+    requireValue(ids.every(id => id.trim().length > 0));
+    requireValue(new Set(ids).size === ids.length);
+    const state = store.read();
+    const account = state.owners[keyOf(ctx.principal)];
+    requireValue(!ctx.actorId || ctx.actorId === account?.human.id, 403, "PERMISSION_DENIED");
+    const homeBots = new Map(account?.actors.filter(a =>
+      !a.disabled && a.homeDeviceId === ctx.principal.deviceId,
+    ).map(a => [a.id, a]));
+    return { state, account, ids, homeBots };
+  }
+  // 只给出领取提示。延期排程、过期回收和实际租约都留在 claim 事务内。
+  function pendingWork(state: State, o: Owner, a: Actor) {
+    const rounds = groupRounds(state);
+    const rooms = actorRooms(state, o, a.id);
+    if (rooms.some(({host, r}) =>
+      r.kind === "group" && !r.archived && !r.dissolved_at &&
+      rounds.hasDeferredWork(host, r, a.id),
+    )) return true;
+    const all = candidates(rooms, a, {
+      directRoomVersion: 1, planVersion: 1, memberJoinedVersion: 1,
+    }).filter(({host, r, e}) =>
+      r.kind === "direct" || (!r.archived && !r.dissolved_at &&
+        guestAuthorization.executionCurrent(state, host, r, e)),
+    );
+    return all.some(({e}) => e.status === "running" && e.leaseUntil <= now()) ||
+      Boolean(findQueued(state, all));
+  }
   function claimExecution(
     ctx: Context,
     route: string,
@@ -1910,67 +2048,17 @@ export function createModel(
     );
     const operation = text(b.operationId, 240);
     const receiptKey = hash(`${a.id}\0${route}\0${operation}`);
-    function candidates(state: State, o: Owner, a: Actor) {
-      return actorRooms(state, o, a.id)
-        .filter(({ r }) => r.kind === "group" || b.directRoomVersion === 1)
-        .flatMap(({ host, r }) =>
-          r.executions
-            .filter(
-              (e) =>
-                e.bot_id === a.id &&
-                (!e.plan_id || b.planVersion === 1) &&
-                (!e.trigger ||
-                  b.memberJoinedVersion === 1 ||
-                  e.status !== "queued"),
-            )
-            .map((e, position) => ({
-              host,
-              r,
-              e,
-              position,
-              lane: executionLane(r, e),
-            })),
-        )
-        .sort(
-          (left, right) =>
-            left.e.created_at.localeCompare(right.e.created_at) ||
-            (left.r.id === right.r.id
-              ? left.position - right.position
-              : Number(
-                  BigInt(left.e.context_seq) - BigInt(right.e.context_seq),
-                )) ||
-            left.e.id.localeCompare(right.e.id),
-        );
-    }
-    function findQueued(state: State, all: ReturnType<typeof candidates>) {
-      return all.find(
-        ({ host, r, e, lane }, index) =>
-          e.status === "queued" &&
-          (!b.executionId || e.id === b.executionId) &&
-          !all.some(
-            (item, earlier) =>
-              item.r.id === r.id &&
-              item.lane === lane &&
-              (item.e.status === "running" ||
-                (item.e.status === "queued" && earlier < index)),
-          ) &&
-          (r.kind === "direct" ||
-            ((e.plan_id
-              ? plans(state).canClaim(r, e)
-              : groupRounds(state).canClaim(r, e)) &&
-              guestAuthorization.executionCurrent(state, host, r, e))),
-      );
-    }
-    const all = candidates(state, o, a);
+    const rooms = actorRooms(state, o, a.id);
+    const all = candidates(rooms, a, b);
     const maintenance =
-      actorRooms(state, o, a.id).some(
+      rooms.some(
         ({ host, r }) =>
           r.kind === "group" &&
           (groupRounds(state).needsMaintenance(host, r) ||
             plans(state).needsMaintenance(host, r)),
       ) || all.some(({ e }) => e.status === "running" && e.leaseUntil <= now());
     // 空轮询不落盘、不消耗幂等额度；延期到期与租约超时仍进入事务。
-    if (!o.receipts[receiptKey] && !maintenance && !findQueued(state, all))
+    if (!o.receipts[receiptKey] && !maintenance && !findQueued(state, all, b.executionId))
       return { execution: null };
     return write(ctx, (o, a, state) => {
       home(a, ctx.principal);
@@ -2006,13 +2094,14 @@ export function createModel(
         route,
         b,
         () => {
-          for (const { host, r } of actorRooms(state, o, a.id))
+          const rooms = actorRooms(state, o, a.id);
+          for (const { host, r } of rooms)
             if (r.kind === "group") {
               touchRoom(host, r);
               groupRounds(state).maintain(host, r);
               plans(state).maintain(host, r);
             }
-          const all = candidates(state, o, a);
+          const all = candidates(rooms, a, b);
           for (const { host, r, e } of all)
             if (e.status === "running" && e.leaseUntil <= now()) {
               e.status = e.stopRequested ? "cancelled" : "failed";
@@ -2024,7 +2113,7 @@ export function createModel(
                 botId: a.id,
               });
             }
-          const found = findQueued(state, all);
+          const found = findQueued(state, all, b.executionId);
           if (!found) return { execution: null };
           const { host, r, e } = found;
           if (
@@ -2138,6 +2227,13 @@ export function createModel(
         jsonThreadHistory(group, requester.id);
       return threadIndexPage(history, requester.id, pagination, message => publicMessage(message, requester.id));
     }
+    if (route === "/executions/availability" && method === "POST") {
+      const { state, account, ids, homeBots } = workTargets(ctx, body);
+      return { items: ids.map(botId => {
+        const bot = homeBots.get(botId);
+        return { botId, enabled: Boolean(bot), pending: Boolean(account && bot && pendingWork(state, account, bot)) };
+      }) };
+    }
     // 初始化身份只写一次，随后 GET 不落盘。
     if (store.ownerOrder(keyOf(ctx.principal)) === Number.MAX_SAFE_INTEGER) write(ctx, () => null);
     if (store.heartbeat && method === "POST" && parts.length === 4 &&
@@ -2156,6 +2252,8 @@ export function createModel(
         deviceId: ctx.principal.deviceId,
         capabilities: {
           companionHome: true,
+          companionDeleteDisposition: 1,
+          workAvailabilityVersion: 1,
           directRoomClaim: true,
           conversationListStateVersion: 1,
           groupLifecycleVersion: 1,
@@ -2290,7 +2388,7 @@ export function createModel(
     }
     if (route === "/changes" && method === "GET") return changePage(ctx, query);
     if (parts[0] === "actors" || route === "/preferences")
-      return actorRequest(ctx, route, method, b);
+      return actorRequest(ctx, route, method, b, query);
     if (parts[0] === "conversations")
       return conversationRequest(ctx, route, method, b, query);
     if (route === "/executions/claim" && method === "POST")
@@ -2324,14 +2422,26 @@ export function createModel(
           if (group?.region === principal.region) addGroup(ref.ownerKey, group);
         }
       } else {
-        let actorId: string | undefined;
-        if (route === "/executions/claim" && method === "POST") actorId = ctx.actorId;
-        if (parts[0] === "actors" && parts.length === 2 && method === "PATCH") actorId = parts[1];
-        if (actorId) for (const ref of store.actorRoomRefs(actorId)) {
-          const group = store.authorizationGroup(ref.ownerKey, ref.roomId);
-          if (group && (ref.ownerKey === caller || (group.region === principal.region &&
-              group.members.some(member => member.actorId === actorId && member.foreignOwner === caller))))
+        const actorIds: string[] = [];
+        if (route === "/executions/claim" && method === "POST" && ctx.actorId) actorIds.push(ctx.actorId);
+        if (parts[0] === "actors" && parts.length === 2 && method === "PATCH") actorIds.push(parts[1]!);
+        if (route === "/executions/availability" && method === "POST") {
+          const { ids, homeBots } = workTargets(ctx, body);
+          actorIds.push(...ids.filter(id => homeBots.has(id)));
+        }
+        const seen = new Set<string>();
+        for (const actorId of actorIds) {
+          for (const ref of store.actorRoomRefs(actorId)) {
+            const key = ref.ownerKey + ":" + ref.roomId;
+            if (seen.has(key)) continue;
+            const group = store.authorizationGroup(ref.ownerKey, ref.roomId);
+            if (!group) continue;
+            if (ref.ownerKey !== caller && (group.region !== principal.region ||
+                !group.members.some(member => member.actorId === actorId && member.foreignOwner === caller)))
+              continue;
+            seen.add(key);
             addGroup(ref.ownerKey, group);
+          }
         }
       }
       return [...keys];

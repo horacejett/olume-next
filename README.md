@@ -1,5 +1,7 @@
 # OLUME Cloud
 
+云源码 **0.1.50** 已支持同一账户跨设备停用离线伙伴、群消息正文编辑和待领取任务补扫。云端保留历史，项目处置由客户端核验。当前为未部署候选，详见[接口与回归](docs/upstream-parity/companion-v180.md)。
+
 云源码 0.1.45 候选在既有国内、国际账号绑定上识别官方图像模型，支持 OpenAI Images 与明确开放原生协议的 Gemini 生图和参考图编辑。现网发布状态见台账。 [Gemini 能力与验收](docs/official-gemini-images-2026-11-23.md) · [部署记录](docs/cloud40-dual-gateway-login-2026-11-16.md)
 
 **跨Agent/模型先读 [统一开发交接](https://github.com/horacejett/olume-next/blob/codex/olume-foundation/docs/olume/HANDOVER.md)**（本机客户端 `docs/olume/HANDOVER.md`）。维护者要求每次进展更新该正本；本仓状态/专项报告保留服务证据，由整合者串行回写综合状态，避免两套全文漂移。2026-11-04只读复核实际部署仍26、云/TURN active，市场/技能管理工具仍未装；本批只整理文档。

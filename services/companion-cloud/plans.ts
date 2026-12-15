@@ -192,6 +192,7 @@ export function createPlans({
     for (const e of r.executions)
       if (e.plan_id === plan.id && active(e)) {
         e.status = "cancelled";
+        delete e.stopRequested;
         e.epoch++;
         executionChanged(o, r, e);
       }

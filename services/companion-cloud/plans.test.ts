@@ -473,3 +473,36 @@ test("Given 运行中持久计划 When 重启与检查损坏快照 Then 保留�
     status: "waiting",
   });
 });
+
+test("编辑正在分工的原请求只停止对应计划，保留原计划内容，旧步骤不能再交付", async () => {
+  const h = await harness();
+  const { room, source, bots, plan } = await arrange(h);
+  expect((await act(h, room, plan, "start")).status).toBe(200);
+  const probe = () => h.call("/executions/availability", "POST", { botIds: bots });
+  expect((await probe()).data).toMatchObject({ items: [{ pending: true }, { pending: false }] });
+  const old = (await claim(h, bots[0]!))!;
+  const patch = { operationId: randomUUID(), expectedRevision: 1, content: [{ type: "text", text: "修改要求" }] };
+  const route = `/conversations/${room}/messages/${source}`;
+  expect((await h.call(route, "PATCH", patch)).status).toBe(200);
+  expect(await read(h, room, plan.id)).toMatchObject({ status: "stopped", request_text: plan.request_text });
+  expect((await finish(h, room, old)).status).toBe(409);
+  expect((await probe()).data).toMatchObject({ items: [{ pending: false }, { pending: false }] });
+  await h.close();
+  const restored = await harness(h.root);
+  expect((await restored.call(route, "PATCH", patch)).data).toEqual({ id: source, revision: 2 });
+  expect(await claim(restored, bots[0]!)).toBeNull();
+});
+
+test("编辑另一条普通请求不影响既有分工，继续请求明确返回 PLAN_OPEN", async () => {
+  const h = await harness();
+  const { room, bots, plan } = await arrange(h);
+  const sent = await h.call(`/conversations/${room}/messages`, "POST", {
+    operationId: randomUUID(), content: [{ type: "text", text: "普通请求" }], mentions: [bots[0]],
+  });
+  expect(sent.status).toBe(200);
+  const route = `/conversations/${room}/messages/${sent.data.id}`;
+  const patch = { operationId: randomUUID(), expectedRevision: 1, content: [{ type: "text", text: "修改普通请求" }] };
+  expect((await h.call(route, "PATCH", patch)).status).toBe(200);
+  expect((await h.call(route + "/continue", "POST", { operationId: randomUUID() })).data.error.code).toBe("PLAN_OPEN");
+  expect(await read(h, room, plan.id)).toMatchObject({ status: "proposed" });
+});
