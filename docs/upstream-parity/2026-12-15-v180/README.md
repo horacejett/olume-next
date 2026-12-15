@@ -107,3 +107,34 @@
 - 工作区检查首次有 1 项失败，原因是旧名技能升级测试跳过全部 Windows。已按现有生产逻辑给 Windows 使用 junction，去掉整平台跳过，当前 macOS 复跑通过。未在 Windows 实机运行。
 - 比较同一批改动的 TypeScript 文件，桌面 ESLint 修前、修后均报 22 个相同旧问题，分布在微信测试、WorkerThreadTransport、chatServer 及其测试。未新增该类错误，仍不能称桌面 lint 全绿。Device Link 没有单包 lint 配置，借用共享层规则作增量复核。隔离试验中一次 4 GiB 内存上限的临时 TypeScript Program 未完成，以项目正式类型检查结果为准。
 - 真实 SDK 回环可用 `node --import tsx scripts/dingtalk-reconnect-smoke.mjs` 复验。没有真实账号、外部消息、用户库、供应商请求、正式服务切换、新安装包或自动更新。实际终端验收仍需模拟网络切换、切号停用、双客户端引用派单、升级中断和长消息送达。
+
+## 可复跑的 Git 清单
+
+[首批修复 321a8e9782](https://github.com/horacejett/olume-next/commit/321a8e9782d4342df8fcc6b59308fd78f9318880) 和[评测复核 e06f77dad3](https://github.com/horacejett/olume-next/commit/e06f77dad3d73a1c20d1bbaf940be4dc339a576c)是本轮代码提交。本清单固定后者，后附报告和表格不会被计为又一次产品变更。复扫剩余七项同路径旧源码信号为 #17825、#18101、#16723、#18243、#18537、#18812、#18851。仍有跨文件、重构和端侧差异需要按上文追踪。
+
+| 清单 | 用法 |
+|---|---|
+| [汇总](summary.json)、[正式发布快照](versions.tsv) | 查看全部 SHA、每版净变化和三个目标树的同版路径数 |
+| [最近 786 个提交](recent.tsv) | 按 PR、标题、范围和测试数筛选。筛选“类型 = fix”及“原主线为补丁前源码 > 0”可复算 11 条，改用“仍为补丁前源码 > 0”可复算 7 条 |
+| [全量变更](patches.tsv.gz) | 解压为 TSV，每次合入一行，含 6,333 条记录。末列 JSON 是全部变更类型与路径，改名以删除和新增表示。当次匹配按合入后的文件状态计算，末版匹配对比 v0.1.180，同时缺失的已删除文件也会匹配。测试数按路径识别测试文件，执行结果以上文为准 |
+| [逐路径比较](paths.tsv.gz) | 解压后有 31,522 条记录，可按变更频率、末次合入、原主线与发行包差异、本轮变更筛选。历史同版指第一父链回放中出现过相同对象和模式，未见同路径不排除功能在其他路径实现 |
+
+比对 `apps/cindy-headless/src` 中此次修改的五个文件，四个与正式版完全相同，`cli.ts` 唯一剩余区别是 `persistent` 推理档位。需合并审阅 [#18152](https://github.com/makecindy/cindy/pull/18152) 的 119 个路径和 [#18564](https://github.com/makecindy/cindy/pull/18564) 的订阅能力判断，不单独开放参数。SSH 解码器及测试、项目知识查询源文件均与末版对象一致。
+
+在 OLUME 主仓运行下列命令。`UPSTREAM` 指向已获取完整提交和树对象的上游 Git 仓库，支持裸仓。使用 Node 22、Git 2.54，输出到新建临时目录。脚本只读 Git 对象，无需切换分支、凭据或运行应用。
+
+```sh
+dir=docs/upstream-parity/2026-12-15-v180
+out=$(mktemp -d)
+node --test scripts/__tests__/audit-upstream-patches.test.mjs
+node scripts/audit-upstream-patches.mjs "$UPSTREAM" "$dir/stable-refs.tsv" \
+  fd4657b00c13d3036bed71464bb6346013746a7a \
+  9d35f070a25ea7f3f408b469e82a5ef79d48bd59 \
+  e06f77dad3d73a1c20d1bbaf940be4dc339a576c "$out"
+for f in summary.json versions.tsv recent.tsv patches.tsv.gz paths.tsv.gz
+do
+  cmp "$dir/$f" "$out/$f" || exit 1
+done
+```
+
+下次把新正式版与核实后的提交加入新的发布点清单，保留未解决记录。先复查可能造成退出、数据损坏、越权和静默漏发的问题，再按各端入口更新验收状态。
