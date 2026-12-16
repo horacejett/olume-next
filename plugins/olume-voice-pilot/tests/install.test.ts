@@ -1,0 +1,217 @@
+import { spawn, execFileSync } from 'node:child_process';
+import { existsSync, lstatSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import JSZip from 'jszip';
+import { ghostInstallApprovalToken } from '../../../apps/desktop/src/shared/ghost';
+import { build } from 'esbuild';
+import { it, expect } from 'vitest';
+import { GhostManager } from '../../../apps/desktop/src/main/cindy-brain/GhostManager';
+import {
+  GhostNodeRuntimeBroker,
+  type NodeWorkerProcess,
+} from '../../../apps/desktop/src/main/cindy-brain/nodeRuntimeBroker';
+import { runGhostSnapshotWorkerRequest } from '../../../apps/desktop/src/main/cindy-brain/ghostSnapshotWorkerProcess';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const manifest = JSON.parse(readFileSync(join(root, 'ghost.json'), 'utf8'));
+
+// 对比归档和实际安装目录，避免安装器丢失可执行位、签名资源或已装订的公证票据。
+async function verifyNativeApps(directory: string, archive: JSZip) {
+  for (const [name, identifier] of [
+    ['VoicePilot', 'app.olume.voicepilot'],
+    ['CityGuide', 'app.olume.voicepilot.example'],
+  ]) {
+    const folder = 'node/' + name + '.app';
+    const app = join(directory, folder);
+    const contents = join(app, 'Contents');
+    const executable = 'MacOS/' + name;
+    const ticket = 'CodeResources';
+    const files = ['Info.plist', '_CodeSignature/CodeResources', executable];
+    const stapled = archive.file(folder + '/Contents/' + ticket) !== null;
+    if (stapled) files.push(ticket);
+    expect(existsSync(join(contents, ticket)), folder).toBe(stapled);
+    for (const file of files) {
+      const relative = folder + '/Contents/' + file;
+      const entry = archive.file(relative);
+      if (!entry) throw new Error('归档缺少 ' + relative);
+      const installed = join(contents, file);
+      const stat = lstatSync(installed);
+      expect(stat.isFile(), relative).toBe(true);
+      expect(stat.mode & 0o7022, relative).toBe(0);
+      expect(stat.mode & 0o700, relative).toBe(file === executable ? 0o700 : 0o600);
+      if (file !== executable) expect(stat.mode & 0o111, relative).toBe(0);
+      expect(readFileSync(installed).equals(await entry.async('nodebuffer')), relative).toBe(true);
+    }
+    const plist: Record<string, unknown> = JSON.parse(
+      execFileSync('plutil', ['-convert', 'json', '-o', '-', join(contents, 'Info.plist')], { encoding: 'utf8' }),
+    );
+    expect(plist).toMatchObject({ CFBundleIdentifier: identifier, CFBundleExecutable: name });
+    if (name === 'CityGuide') {
+      expect(Object.keys(plist).filter((key) => key.endsWith('UsageDescription'))).toEqual([]);
+    } else {
+      expect(plist.NSMicrophoneUsageDescription).toMatch(/\S/);
+      expect(plist.NSAccessibilityUsageDescription).toMatch(/\S/);
+    }
+    const archs = execFileSync('lipo', ['-archs', join(contents, executable)], { encoding: 'utf8' });
+    expect(archs.trim().split(/\s+/).sort()).toEqual(['arm64', 'x86_64']);
+    execFileSync('codesign', ['--verify', '--all-architectures', '--strict', app]);
+    if (stapled) execFileSync('xcrun', ['stapler', 'validate', app]);
+  }
+}
+
+// 使用真实虚拟 stdin、require 入口和 broker，仅模拟 Electron parentPort 和不接触桌面的原生助手。
+async function bootstrap(directory: string) {
+  const outfile = join(directory, 'bootstrap.cjs');
+  await build({
+    entryPoints: [join(root, '../../apps/desktop/src/main/cindy-brain/nodeRuntimeWorkerProcess.ts')],
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    outfile,
+    alias: {
+      '@cindy/maker-shared/branding': join(root, '../../packages/maker-shared/src/branding.ts'),
+      '@cindy/plugin-protocol': join(root, '../../packages/plugin-protocol/src/index.ts'),
+      '@cindy/device-link': join(root, '../../packages/device-link/src/index.ts'),
+    },
+    banner: {
+      js: [
+        'const actual = process.stdin;',
+        'const port = new (require("node:events").EventEmitter)();',
+        'port.postMessage = () => {};',
+        'actual.on("data", data => port.emit("message", { data: { type: "stdin", chunk: data.toString() } }));',
+        'actual.on("end", () => port.emit("message", {data:{type:"stdin-end"}}));',
+
+        'process.parentPort = port;',
+        'const stream = require("node:stream");',
+        'const cp = require("node:child_process");',
+        'cp.spawn = (file, args, settings) => {',
+        '  if (!file.endsWith("/node/VoicePilot.app/Contents/MacOS/VoicePilot") || args.length || settings.shell !== false) throw Error();',
+        '  const child = Object.assign(new (require("node:events").EventEmitter)(), {',
+        '    stdin: new stream.PassThrough(), stdout: new stream.PassThrough(), exitCode: null, signalCode: null,',
+        '  });',
+        '  child.stdin.once("close", () => { child.exitCode = 0; child.emit("close"); });',
+        '  child.stdin.once("data", payload => {',
+        '    const {mode, source, text} = JSON.parse(String(payload));',
+        '    if (source !== "text" || !text || !["guide", "assist"].includes(mode)) throw Error();',
+        '  });',
+        '  return child;',
+        '};',
+      ].join('\n'),
+    },
+  });
+  return outfile;
+}
+
+it('安装和重载候选包，保留可执行位与签名。旧宿主通用接口支持两种模式', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'voice-pilot-test-'));
+  try {
+    const options = {
+      getRootDir: () => join(dir, 'plugins'),
+      getLocale: () => 'zh-CN',
+      mutateSnapshot: async (
+        request: Parameters<typeof runGhostSnapshotWorkerRequest>[0] & {
+          parentDir: string;
+        },
+      ) => {
+        const { parentDir, ...workerRequest } = request;
+        await runGhostSnapshotWorkerRequest(workerRequest, parentDir);
+      },
+    };
+    const pkg = join(root, 'dist', manifest.id + '-' + manifest.version + '.olume');
+    const initial = new GhostManager(options);
+    expect(initial.list()).toHaveLength(0);
+    const result = await initial.install(pkg);
+    if (!('ghost' in result)) throw new Error(JSON.stringify(result));
+    const manager = new GhostManager(options);
+    const [ghost] = manager.list();
+    if (!ghost?.instanceKey) throw new Error('插件重载失败');
+    expect(ghost.manifest.mainView?.title).toBe('言出法随');
+    expect(ghost.manifest.tools ?? []).toHaveLength(0);
+    const zip = await JSZip.loadAsync(readFileSync(pkg));
+    await verifyNativeApps(ghost.dir, zip);
+    expect(await manager.install(pkg)).toHaveProperty('rejection');
+    const bootstrapFile = await bootstrap(dir);
+    const id = ghost.instanceKey;
+    const broker = new GhostNodeRuntimeBroker({
+      getGhost: (key) => (key === id ? ghost : null),
+      spawnProcess: (entry) =>
+        spawn(process.execPath, [bootstrapFile, entry], {
+          cwd: dir,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        }) as unknown as NodeWorkerProcess,
+    });
+    try {
+      const status = await broker.handleRequest(id, {
+        type: 'node-request',
+        method: 'pilot/status',
+        params: {},
+      });
+      expect(status).toMatchObject({
+        ok: true,
+        result: { phase: 'idle', supported: true },
+      });
+      for (const mode of ['guide', 'assist']) {
+        const started = await broker.handleRequest(id, {
+          type: 'node-request',
+          method: 'pilot/start',
+          params: { mode, source: 'text', text: '点击搜索' },
+        });
+        expect(started).toMatchObject({
+          ok: true,
+          result: { phase: 'waiting', mode },
+        });
+        if (!started.ok) throw new Error('启动失败');
+        const session = started.result as { id: string };
+        const stopped = await broker.handleRequest(id, {
+          type: 'node-request',
+          method: 'pilot/stop',
+          params: { id: session.id },
+        });
+        expect(stopped).toMatchObject({
+          ok: true,
+          result: { phase: 'cancelled', mode },
+        });
+      }
+    } finally {
+      await broker.stopAndWait(id);
+    }
+    // 只改变测试副本的版本，验证插件可独立升级，绝不把这份合成包交付给用户。
+    const next = manifest.version.split('.').map(Number);
+    next[2]++;
+    zip.file('ghost.json', JSON.stringify({ ...manifest, version: next.join('.') }), {
+      unixPermissions: 0o100644,
+    });
+    const updated = join(dir, 'synthetic.olume');
+    writeFileSync(updated, await zip.generateAsync({ type: 'nodebuffer', platform: 'UNIX' }));
+    const inspection = await manager.inspect(updated);
+    if (!('manifest' in inspection)) throw new Error('测试升级包无法打开');
+    const update = {
+      expectedPackageSha256: inspection.packageSha256,
+      expectedInstalledApproval: ghostInstallApprovalToken(ghost.approval),
+    };
+    const interrupted = await manager.update(updated, {
+      ...update,
+      beforePackageCommit: () => {
+        throw new Error('模拟中断');
+      },
+    });
+    expect(interrupted).toHaveProperty('rejection');
+    const restored = new GhostManager(options);
+    const [original] = restored.list();
+    expect(original.manifest.version).toBe(manifest.version);
+    await verifyNativeApps(original.dir, zip);
+    const success = await restored.update(updated, update);
+    if (!('ghost' in success)) throw new Error(JSON.stringify(success));
+    expect(success.ghost.instanceKey).toBe(id);
+    expect(success.ghost.manifest.version).toBe(next.join('.'));
+    await verifyNativeApps(success.ghost.dir, zip);
+    expect(await restored.uninstall(ghost.manifest.id)).toEqual({ ok: true });
+    expect(new GhostManager(options).list()).toHaveLength(0);
+    expect(existsSync(ghost.dir)).toBe(false);
+    expect(existsSync(success.ghost.dir)).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

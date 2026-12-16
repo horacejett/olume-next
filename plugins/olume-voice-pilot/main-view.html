@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>言出法随</title>
+    <link rel="stylesheet" href="view.css" />
+    <script type="module" src="view.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M3 14v4m5-9v14m5-19v24m5-17v10m5-14v18m5-12v6" />
+        </svg>
+        <h1>言出法随</h1>
+        <span>哔哔代驾</span>
+      </header>
+
+      <form id="pilot" autocomplete="off">
+        <fieldset disabled aria-label="协助方式" aria-describedby="description">
+          <label>
+            <input type="radio" name="mode" value="guide" checked />
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="8" />
+              <path d="M12 2v4m0 12v4M2 12h4m12 0h4" />
+              <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+            </svg>
+            指给我看
+          </label>
+          <label>
+            <input type="radio" name="mode" value="assist" />
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m10 10 11 4-5 2-2 5zM4 4l2 2m4-4v3M2 10h3m9-4 2-2M4 16l2-2" />
+            </svg>
+            帮我操作
+          </label>
+        </fieldset>
+        <p id="description" aria-live="polite"></p>
+
+        <section class="composer" aria-label="发送指令">
+          <textarea
+            id="command"
+            aria-label="中文指令"
+            rows="2"
+            placeholder="输入中文指令，最多 5 步…"
+            aria-describedby="limit"
+            disabled
+          ></textarea>
+          <p id="limit" role="status"></p>
+          <div class="actions">
+            <button type="button" id="voice" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="8.5" y="2" width="7" height="13" rx="3.5" />
+                <path d="M5 11a7 7 0 0 0 14 0m-7 7v4m-3 0h6" />
+              </svg>
+              用语音
+            </button>
+            <button type="button" id="send" disabled>
+              发送指令
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M20 5v7a2 2 0 0 1-2 2H4m5-5-5 5 5 5" />
+              </svg>
+            </button>
+          </div>
+        </section>
+
+        <p id="voice-limit" hidden>
+          听写需要 macOS 26 或更高版本及本机普通话模型。你可以直接打字。
+        </p>
+        <div id="feedback" hidden>
+          <p id="status" role="status"></p>
+          <button type="button" id="stop" hidden>
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="3" y="3" width="10" height="10" rx="1.5" fill="currentColor" stroke="none" />
+            </svg>
+            停止本次
+          </button>
+          <button type="button" id="retry" hidden>刷新状态</button>
+        </div>
+        <div class="samples">
+          <div id="examples" role="group" aria-label="填入示例指令"></div>
+          <button id="example" type="button" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M9 12h6m-6 4h4"
+              />
+            </svg>
+            用示例文稿试试
+          </button>
+        </div>
+      </form>
+
+      <footer>
+        <p id="note">在 Mac 助手中选择应用，切到前台后逐步确认。</p>
+        <details>
+          <summary>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="5" y="10" width="14" height="11" rx="2" />
+              <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2" />
+            </svg>
+            权限与隐私
+            <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="m5 7 3 3 3-3" />
+            </svg>
+          </summary>
+          <p>助手只操作选定的应用，需「辅助功能」，无需录屏。</p>
+          <p>
+            代操作前需通过一次 Mac 系统身份验证，每一步都要在本机确认。请勿同时用其他工具操控这台
+            Mac。
+          </p>
+          <p>输入会替换当前选中的文字。请勿输入密码或验证码。</p>
+          <p>
+            听写需要 macOS 26
+            或更高版本。<span>点击「安装普通话模型」后</span>，系统才会联网下载。仅在听写时使用麦克风。
+          </p>
+        </details>
+      </footer>
+    </main>
+  </body>
+</html>

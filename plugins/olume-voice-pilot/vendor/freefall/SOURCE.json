@@ -1,0 +1,12 @@
+{
+  "repository": "https://github.com/walidboulanouar/freefall",
+  "tag": "v0.2.0",
+  "commit": "e92774592e0f7502c630040acdf3fe2df6da1872",
+  "license": "MIT",
+  "verified": "2026-12-16",
+  "source": "app/Sources/FreefallCore/Safety.swift",
+  "sourceSha256": "09d8b9539914ff7feb58656667ac14faa7b1f79e45044834f85508fdf31f4e73",
+  "excerpt": "Lines 1-37, through KillSwitch",
+  "excerptSha256": "40b7b5ecf33c422ef09e6182666634decb4447598c75b20fe01361c9e2cacbef",
+  "licenseSha256": "88609e5af51d7179633b2f967375596b4d99dc9f3c58d713d3be57b23ba9d9ad"
+}

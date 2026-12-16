@@ -1,0 +1,86 @@
+// 只重放由系统合成的普通话，不录音、不申请权限、不下载模型，也不执行识别出的动作。
+import AVFoundation
+import Speech
+
+@main struct SpeechLive {
+    @MainActor static func main() async {
+        guard #available(macOS 26, *), SpeechTranscriber.isAvailable,
+              let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "zh-CN"))
+        else { return print("SKIP 这台 Mac 不支持普通话离线识别。") }
+
+        let commands: [(String, [PilotAction])] = [
+            ("指出搜索按钮", [.show("搜索")]),
+            ("向下滚动", [.scroll(1)]),
+            ("先点击搜索，然后输入上海", [.press("搜索"), .type("上海")]),
+            ("指出搜索按钮。[[slnc 1600]]然后指出返回按钮。", [.show("搜索"), .show("返回")])
+        ]
+        do {
+            for (phrase, expected) in commands {
+                let module = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
+                let status = await AssetInventory.status(forModules: [module])
+                let installed = await SpeechTranscriber.installedLocales.contains(locale)
+                let next = try PilotSpeech.modelStep(for: status, intent: .listen, localeInstalled: installed)
+                guard next == .listen else { return print("SKIP 普通话模型未安装。") }
+                let text = try await recognize(module, phrase: phrase)
+                let guide = expected.allSatisfy { if case .show = $0 { return true }; return false }
+                let actions = try PilotParser.parse(text, guide: guide)
+                guard actions == expected else { throw PilotError("识别结果与预期动作不同，\(text)") }
+                print("OK", text, actions.map(\.summary))
+            }
+        } catch {
+            print("FAIL", error.localizedDescription)
+            exit(1)
+        }
+    }
+
+    private static func synthesize(_ phrase: String, to file: URL) throws {
+        let say = Process()
+        say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        say.arguments = ["-v", "Tingting", "-o", file.path, "--data-format=LEF32@48000", "--", phrase]
+        try say.run()
+        say.waitUntilExit()
+        guard say.terminationStatus == 0 else { throw PilotError("缺少可用的 Tingting 语音。") }
+    }
+
+    @available(macOS 26, *)
+    private static func recognize(_ module: SpeechTranscriber, phrase: String) async throws -> String {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try synthesize(phrase, to: file)
+        let audio = try AVAudioFile(forReading: file)
+        let source = audio.processingFormat
+        guard let target = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]),
+              let converter = AVAudioConverter(from: source, to: target) else { throw PilotError("无法转换音频格式。") }
+        converter.primeMethod = .none
+        let analyzer = SpeechAnalyzer(modules: [module])
+        let (stream, input) = AsyncThrowingStream<AnalyzerInput, Error>.makeStream(bufferingPolicy: .bufferingOldest(32))
+        try await analyzer.prepareToAnalyze(in: target)
+        try await analyzer.start(inputSequence: stream)
+        let results = Task {
+            var transcript = PilotTranscript()
+            var value = ""
+            for try await result in module.results {
+                value = transcript.update(String(result.text.characters), final: result.isFinal)
+            }
+            return value
+        }
+        defer {
+            input.finish()
+            results.cancel()
+        }
+        while audio.framePosition < audio.length {
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 1024) else {
+                throw PilotError("无法创建音频缓冲区。")
+            }
+            try audio.read(into: buffer)
+            let converted = try PilotSpeech.convert(buffer, using: converter)
+            guard case .enqueued = input.yield(AnalyzerInput(buffer: converted)) else {
+                throw PilotError("音频帧丢失。")
+            }
+            try await Task.sleep(for: .seconds(Double(buffer.frameLength) / source.sampleRate))
+        }
+        input.finish()
+        try await analyzer.finalizeAndFinishThroughEndOfInput()
+        return try await results.value
+    }
+}

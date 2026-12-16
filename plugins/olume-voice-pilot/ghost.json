@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 3,
+  "id": "olume-voice-pilot",
+  "name": "言出法随",
+  "description": "哔哔代驾 · 用中文指令在 Mac 上找控件。macOS 14 起支持文字，26 起可用本机普通话模型。选择应用后，可逐步确认点击、滚动和输入。",
+  "version": "0.1.0",
+  "releaseNotes": "用「城市手册」试试圈出搜索框、翻页和输入。代为操作时，先由 Mac 验证身份，再由你逐步确认。",
+  "minCindyVersion": "0.0.63",
+  "entry": "main.js",
+  "launch": "on-demand",
+  "node": {
+    "entry": "node/worker.cjs",
+    "protocol": "json-rpc-stdio",
+    "lifecycle": "on-demand",
+    "idleTimeoutSeconds": 180
+  },
+  "mainView": { "title": "言出法随", "icon": "message-circle", "html": "main-view.html" },
+  "showTaskPreferences": false
+}

@@ -1,0 +1,366 @@
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  --ink: var(--text-primary, CanvasText);
+  --muted: color-mix(in srgb, var(--ink) 38%, var(--text-secondary, GrayText));
+  --paper: var(--surface-elevated, Canvas);
+  --line: var(--border-default, ButtonBorder);
+  --tint: var(--surface-chip, ButtonFace);
+  --accent: var(--accent-cta-bg, Highlight);
+  --on-accent: var(--accent-pure-cta-fg, HighlightText);
+  margin: 0;
+  background: var(--panel-bg, var(--surface, Canvas));
+  color: var(--ink);
+  font:
+    14px/1.55 Inter,
+    system-ui,
+    -apple-system,
+    sans-serif;
+}
+
+main {
+  max-width: 704px;
+  padding: clamp(32px, 15vh, 160px) 32px 32px;
+  margin: 0 auto;
+}
+
+h1,
+p {
+  margin: 0;
+}
+
+svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+header,
+fieldset,
+label,
+.actions,
+button,
+#feedback,
+#examples,
+summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+header {
+  gap: 12px;
+  margin-bottom: 32px;
+}
+
+header svg {
+  width: 32px;
+  height: 32px;
+  stroke-width: 3;
+}
+
+h1 {
+  font-size: 24px;
+  font-weight: 600;
+}
+
+header span,
+#description,
+#voice-limit,
+footer {
+  color: var(--muted);
+}
+
+fieldset {
+  width: fit-content;
+  margin: 0;
+  padding: 3px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  gap: 0;
+  border: 0;
+  border-radius: 9999px;
+}
+
+label,
+button,
+summary {
+  position: relative;
+  justify-content: center;
+  user-select: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 9999px;
+  cursor: pointer;
+}
+
+label,
+button {
+  min-height: 36px;
+  padding: 6px 16px;
+  border: 1px solid transparent;
+  color: inherit;
+  background: transparent;
+}
+
+label {
+  color: var(--muted);
+}
+
+label:has(:checked) {
+  color: var(--ink);
+  background: var(--paper);
+  border-color: color-mix(in srgb, var(--ink) 36%, var(--line));
+  font-weight: 600;
+}
+
+input[type='radio'] {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: inherit;
+}
+
+button:disabled,
+label:has(:disabled) {
+  cursor: default;
+}
+
+button:disabled {
+  color: var(--muted);
+}
+
+button:focus-visible,
+summary:focus-visible,
+label:has(:focus-visible),
+.composer:has(textarea:focus) {
+  outline: 2px solid var(--focus-ring, Highlight);
+  outline-offset: 3px;
+}
+
+#description {
+  margin: 12px 0 20px;
+}
+
+#voice-limit {
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.composer {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+textarea {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  resize: none;
+  field-sizing: content;
+  max-height: 10em;
+  min-height: 3em;
+  font: inherit;
+  font-size: 16px;
+}
+
+#command::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.actions,
+#feedback {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.actions {
+  margin-top: 16px;
+}
+
+button {
+  --fill: var(--tint);
+  background: var(--fill);
+}
+
+#voice,
+#examples button {
+  --fill: var(--paper);
+  border-color: var(--line);
+}
+
+#voice:enabled:has(+ :disabled),
+#send:enabled,
+#stop {
+  --fill: var(--accent);
+  color: var(--on-accent);
+  border-color: transparent;
+}
+
+label:has(:enabled:not(:checked)):hover,
+summary:hover {
+  color: var(--ink);
+}
+
+button:enabled:hover,
+label:has(:enabled:not(:checked)):hover,
+summary:hover {
+  background: color-mix(in srgb, currentColor 8%, var(--fill, var(--paper)));
+}
+
+button:enabled:active,
+label:has(:enabled:not(:checked)):active {
+  background: color-mix(in srgb, currentColor 15%, var(--fill, var(--paper)));
+}
+
+#feedback {
+  margin-top: 16px;
+}
+
+#feedback p {
+  flex: 1 1 220px;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+#feedback.error p,
+#limit {
+  color: color-mix(in srgb, var(--error-fg, var(--ink)) 85%, var(--ink));
+}
+
+.samples {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.samples:has(> :not([hidden])) {
+  margin-top: 16px;
+}
+
+#example {
+  --fill: transparent;
+  color: var(--muted);
+  min-height: 32px;
+  gap: 5px;
+  padding: 5px 8px;
+}
+
+#example:enabled:hover {
+  color: var(--ink);
+}
+
+#examples {
+  flex-wrap: wrap;
+}
+
+#examples button {
+  min-height: 32px;
+  padding: 5px 12px;
+  font-weight: 400;
+}
+
+footer {
+  margin-top: 32px;
+  font-size: 13px;
+}
+
+summary {
+  width: fit-content;
+  min-height: 36px;
+  gap: 5px;
+  list-style: none;
+}
+
+summary svg {
+  width: 15px;
+  height: 15px;
+}
+
+details[open] .chevron {
+  transform: rotate(180deg);
+}
+
+details[open] summary,
+footer > p {
+  margin-bottom: 6px;
+}
+
+footer p {
+  text-wrap: balance;
+}
+
+details p span {
+  white-space: nowrap;
+}
+
+details p + p {
+  margin-top: 8px;
+}
+
+@media (max-width: 520px) {
+  main {
+    padding: 32px 16px;
+  }
+
+  fieldset {
+    width: 100%;
+  }
+
+  label,
+  button,
+  #examples button,
+  #example,
+  summary {
+    min-height: 44px;
+  }
+
+  label {
+    flex: 1;
+    padding-inline: 4px;
+  }
+
+  .composer {
+    padding: 12px;
+  }
+
+  .actions button {
+    padding-inline: 12px;
+  }
+}
+
+@media (max-width: 280px) {
+  header,
+  fieldset {
+    flex-wrap: wrap;
+  }
+
+  fieldset {
+    border-radius: 12px;
+  }
+
+  label {
+    flex-basis: 100%;
+  }
+}
