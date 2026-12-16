@@ -1,4 +1,4 @@
-OLUME Voice Pilot (言出法随) 0.1.5
+OLUME Voice Pilot (言出法随) 0.1.6
 OLUME plugin integration is licensed under Apache-2.0 (LICENSE).
 
 Incorporates walidboulanouar/freefall v0.2.0
@@ -8,7 +8,7 @@ Includes FreefallCore, FreefallClient, Brain, prompts, element tables, command
 parser, task storage, deciders and safety checks. The Python capture package exports
 FrameRing only. The macOS build applies scripts/embedded/{Session,Capture}.patch
 to ClientSession, BrainConnection and ScreenCapturer for an in-process transport
-and a single authorized window. The plugin adapts voice activity detection, live agent, Gemini
+and one authorized application with process-bound window capture. The plugin adapts voice activity detection, live agent, Gemini
 transport, target selection, risk review, frame capture, input, overlays and
 the embedded runtime for Mandarin and the macOS plugin host.
 Source and test hashes are in vendor/freefall/SOURCE.json and

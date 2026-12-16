@@ -141,7 +141,7 @@ private struct BrainMessage: Decodable {
         let data = try encoder.encode(["type": "model", "id": id, "kind": kind, "jpeg": jpeg, "prompt": prompt])
         pending = id
         armTimeout(seconds: 105, message: "视觉模型未及时回复。已停止当前操作。")
-        publish(.working(kind == "check" ? "正在用新画面核对操作结果…" : "正在根据画面规划，随时可以说“停止”。"))
+        publish(.working(kind == "check" ? "正在根据画面核对操作…" : "正在根据画面规划，随时可以说“停止”。"))
         if !stopped { send(data) }
     }
 
@@ -180,6 +180,11 @@ private struct BrainMessage: Decodable {
         let outcome: AxisOutcome
         do {
             outcome = try await target.execute(line, seq: seq, approved: approved, forceConfirmation: force)
+        } catch is FreefallPointObscured {
+            guard !approved, !force, valid, !Task.isCancelled,
+                  line.hasPrefix("click ") || line.hasPrefix("double ") else { throw FreefallFailure.stale }
+            process?.write(Data(#"{"off_target_window":true}"#.utf8))
+            return
         } catch is FreefallPointChanged {
             guard !approved, valid, !Task.isCancelled else { throw FreefallFailure.stale }
             process?.write(Data(#"{"stale_target":true}"#.utf8))

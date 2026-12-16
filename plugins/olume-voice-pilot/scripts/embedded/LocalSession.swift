@@ -9,10 +9,11 @@ extension ClientSession {
         dispatchPrecondition(condition: .onQueue(.main))
         guard !stopped, !connection.embedded, !connection.isOpen, connection.task == nil,
               config.isPrivate, let target = config.targetApp, !target.isEmpty,
-              configCapture().targetApp == target, (config.capture.windowID ?? 0) > 0,
-              (config.capture.windowPID ?? 0) > 0, !config.blankFrames,
+              configCapture().targetApp == target, let owner = config.capture.expectedProcess,
+              owner.pid > 0, ProcessIdentity.stillBound(owner, current: .of(owner.pid)),
+              config.capture.heartbeat.isFinite, config.capture.heartbeat > 0, !config.blankFrames,
               embeddedReadElements != nil else {
-            onError("无法绑定专用窗口，请重新选择。")
+            onError("无法绑定所选应用，请重新选择。")
             return
         }
         connection.embedded = true
@@ -49,14 +50,14 @@ extension ClientSession {
         return true
     }
 
-    /// 由上游执行队列调用，不能同步回到主线程。文字仅由宿主对已验证的选区写一次。
+    /// 由上游执行队列调用，不能同步回到主线程。仅前台已核验的普通输入可由上游发送 Unicode 事件。
     func checkEmbedded(_ command: Command, _ mapping: Mapping?, _ node: AXNode?) -> ExecOutcome? {
         guard connection.embedded, config.mode == .drive || config.mode == .background else { return nil }
         let refused = ExecOutcome(ok: false, error: "stale_target", via: "none")
         guard let mapping, let verify = embeddedBeforeExecute else { return refused }
         if let result = verify(command, mapping, node) { return result }
         switch command {
-        case .type, .typeElement: return refused
+        case .type where config.mode != .drive, .typeElement: return refused
         default: return nil
         }
     }

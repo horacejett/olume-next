@@ -18,7 +18,7 @@ struct PilotRequest: Codable {
     }
 }
 
-struct PilotError: LocalizedError {
+struct PilotError: LocalizedError, Equatable {
     let errorDescription: String?
     init(_ message: String) { errorDescription = message }
 }

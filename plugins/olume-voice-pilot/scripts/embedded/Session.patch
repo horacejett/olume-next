@@ -56,7 +56,7 @@
          c.onError = { [weak self] e in
              DispatchQueue.main.async {
 +                if self?.connection.embedded == true {
-+                    self?.failEmbedded("所选窗口采集已中断。")
++                    self?.failEmbedded("所选应用采集已中断。")
 +                    return
 +                }
                  self?.events.log(e)
@@ -68,11 +68,11 @@
 @@ -327,2 +341,6 @@
      func captureStartFailed(_ source: ScreenCapturer, error: Error, permitted: Bool) {
 +        if connection.embedded {
-+            failEmbedded(permitted ? "无法启动所选窗口的采集。" : "请在系统设置中允许录制屏幕。")
++            failEmbedded(permitted ? "无法启动所选应用的采集。" : "请在系统设置中允许录制屏幕。")
 +            return
 +        }
          guard capturer === source, !source.stopped else { return }
-@@ -554,6 +572,17 @@
+@@ -554,6 +572,14 @@
          let target = config.targetApp
 +        let embedded = connection.embedded
 +        let read = embeddedReadElements
@@ -80,18 +80,23 @@
              let t0 = Date()
 -            let app = AXSearch.app(target: target, bound: bound)
 -            let (entries, truncated) = ElementReader.table(of: app, mapping: mapping)
-+            let entries: [ElementEntry<AXNode>], truncated: Bool
++            let entries: [ElementEntry<AXNode>]?, truncated: Bool
 +            if embedded {
-+                guard let read, let rows = try? read(mapping) else {
-+                    DispatchQueue.main.async { [weak self] in self?.failEmbedded("无法核验所选窗口，请重新选择。") }
-+                    return
-+                }
-+                (entries, truncated) = (rows, false)
++                entries = try? read?(mapping)
++                truncated = false
 +            } else {
 +                let app = AXSearch.app(target: target, bound: bound)
 +                (entries, truncated) = ElementReader.table(of: app, mapping: mapping)
 +            }
              let ms = Date().timeIntervalSince(t0) * 1000
+@@ -564,3 +590,6 @@
+                 if self.elementReads.count > 200 { self.elementReads.removeFirst(100) }
+-                self.publishTable(seq: seq, mapping: mapping, entries: entries, truncated: truncated)
++                // 切窗时 AX 可能短暂不可用。丢弃未配对帧，照常处理最新待采帧。
++                if let entries {
++                    self.publishTable(seq: seq, mapping: mapping, entries: entries, truncated: truncated)
++                }
+                 if let next = self.pendingElements {
 @@ -576,3 +605,5 @@
          let size = [mapping.shotW, mapping.shotH]
 -        if let last = lastTable, last.size == size, ElementOrdering.sameTable(last.entries, entries) {
@@ -119,3 +124,10 @@
 +            let out = checked ?? backend.executeElement(command, node: entry.ref, expected: entry.snapshot,
 +                                                        mapping: mapping, axOnly: cmd.ax_only == true)
              DispatchQueue.main.async {
+--- a/Sources/FreefallClient/Executor.swift
++++ b/Sources/FreefallClient/Executor.swift
+@@ -103,3 +103,3 @@
+     /// global points) go on top as blocking.
+-    static func clickStack(_ info: [[String: Any]], target pid: pid_t, own: pid_t,
++    public static func clickStack(_ info: [[String: Any]], target pid: pid_t, own: pid_t,
+                            ownClickThrough: Set<Int>, ownTakingClicks: [CGRect]) -> [StackedWindow] {

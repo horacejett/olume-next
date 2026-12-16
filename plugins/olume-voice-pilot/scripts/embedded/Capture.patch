@@ -1,97 +1,60 @@
 --- a/Sources/FreefallClient/Capture.swift
 +++ b/Sources/FreefallClient/Capture.swift
-@@ -45,2 +45,8 @@
+@@ -45,2 +45,4 @@
      public var targetApp: String?
-+    // OLUME 仅授权当前单窗。在开始异步枚举窗口前绑定进程实例。
-+    public var windowID: CGWindowID?
-+    public var windowPID: pid_t? {
-+        didSet { windowOwner = windowPID.flatMap(ProcessIdentity.of) }
-+    }
-+    private(set) var windowOwner: ProcessIdentity?
++    /// 选择应用时锁定的进程实例；异步枚举期间不得改绑同名应用。
++    public var expectedProcess: ProcessIdentity?
      /// Private mode with a target app: mask, crop and bind to its process.
-@@ -108,2 +114,3 @@
-     public func start() async throws {
-+        try options.validateWindowRequest()
-         var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-@@ -151,6 +158,10 @@
+@@ -151,2 +153,3 @@
              guard let app = targetApp, let id = ProcessIdentity.of(app.processID) else { throw Self.stoppedError }
--            filter = SCContentFilter(display: scDisplay, including: [app], exceptingWindows: [])
-+            if let windowID = options.windowID {
-+                filter = try windowFilter(windowID, owner: id, in: content)
-+            } else {
-+                filter = SCContentFilter(display: scDisplay, including: [app], exceptingWindows: [])
-+            }
-             bound = id
-             // Crop only here, to the process matched and bound above.
--            if options.cropToTarget {
-+            if options.windowID == nil && options.cropToTarget {
-                 targetPID = id.pid
-@@ -174,2 +185,3 @@
++            if let expected = options.expectedProcess, id != expected { throw Self.stoppedError }
+             filter = SCContentFilter(display: scDisplay, including: [app], exceptingWindows: [])
+@@ -174,2 +177,3 @@
          if stopped { stop() }  // stop() raced the asynchronous start
-+        else if options.windowID != nil { scheduleWindowHeartbeat(filter) }
++        else if options.expectedProcess != nil { scheduleAppHeartbeat(filter) }
      }
-@@ -196,3 +208,9 @@
-         cfg.height = h
--        if area != fullDisplay {
-+        if options.windowID != nil {
-+            // 独立窗口的流已经按窗口裁剪，不能再套用显示器坐标的 sourceRect。
-+            cfg.scalesToFit = true
-+            cfg.capturesAudio = false
-+            cfg.ignoreShadowsSingleWindow = true
-+            if #available(macOS 14.2, *) { cfg.includeChildWindows = false }
-+        } else if area != fullDisplay {
-             cfg.sourceRect = CGRect(x: area.x - fullDisplay.x, y: area.y - fullDisplay.y, width: area.widthPt, height: area.heightPt)
-@@ -201,3 +219,3 @@
+@@ -201,3 +205,3 @@
          cfg.pixelFormat = kCVPixelFormatType_32BGRA
 -        cfg.showsCursor = true
-+        cfg.showsCursor = options.windowID == nil
++        cfg.showsCursor = options.expectedProcess == nil
          cfg.queueDepth = 3
-@@ -339,2 +357,3 @@
-     public func stream(_ stream: SCStream, didStopWithError error: Error) {
-+        if options.windowID != nil { return stopWindowCapture() }
-         onError?("capture stopped: \(error.localizedDescription)")
-@@ -343,5 +362,14 @@
-     public func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
--        guard type == .screen, sb.isValid, let pb = sb.imageBuffer else { return }
-+        guard type == .screen, sb.isValid, !stopped else { return }
-+        let info = (CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
-+        let status = (info?[.status] as? Int).flatMap(SCFrameStatus.init(rawValue:))
-+        if options.windowID != nil {
-+            switch status {
-+            case .complete: break
-+            case .started, .idle: return
-+            default: return stopWindowCapture()
-+            }
-+        }
-+        guard let pb = sb.imageBuffer else { return }
-         refreshRegionIfDue()
--        let info = (CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
-         // This frame's own geometry: masking and mapping never use another config's.
-@@ -349,3 +377,3 @@
+@@ -349,2 +353,5 @@
          // Only complete frames carry new pixels; idle/blank/suspended do not.
--        if let raw = info?[.status] as? Int, let status = SCFrameStatus(rawValue: raw), status != .complete {
-+        if let status, status != .complete {
-             if status != .idle { return }
-@@ -354,2 +382,6 @@
++        // 内嵌模式只接受新像素。静止时由同一应用过滤器补采，避免给旧图打新时间戳。
++        if options.expectedProcess != nil,
++           info?[.status] as? Int != SCFrameStatus.complete.rawValue { return }
+         if let raw = info?[.status] as? Int, let status = SCFrameStatus(rawValue: raw), status != .complete {
+@@ -354,2 +361,6 @@
          }
 +        processPixels(pb, area: area)
 +    }
 +
 +    func processPixels(_ pb: CVPixelBuffer, area: DisplayGeometry) {
          framesSeen += 1
-@@ -378,3 +410,9 @@
-         var windows: Int?
--        if options.guardsFrames {
-+        if options.windowID != nil {
-+            guard windowIsCurrent(), let data = windowJPEG(pb), windowIsCurrent() else {
-+                return stopWindowCapture()
-+            }
-+            windows = 1
-+            jpeg = data
-+        } else if options.guardsFrames {
-             // Private mode: only while the bound process instance is
-@@ -447,3 +485,3 @@
-         onFrame(CapturedFrame(jpeg: jpeg, seq: seq, ts: ts, width: width, height: height, display: area, changedRect: changed,
--                              cropped: area != fullDisplay, windows: windows))
-+                              cropped: options.windowID != nil || area != fullDisplay, windows: windows))
+@@ -384,3 +395,4 @@
+             guard let out = Self.maskedJPEG(CIImage(cvPixelBuffer: pb), windows: Self.windowBounds(pid: id.pid),
+-                                            width: width, height: height, area: area, quality: options.jpegQuality, context: ci)
++                                            width: width, height: height, area: area, quality: options.jpegQuality, context: ci,
++                                            maxBytes: options.expectedProcess == nil ? nil : 500 * 1024)
+             else { return }
+@@ -423,8 +435,15 @@
+     static func maskedJPEG(_ img: CIImage, windows: [(x: Double, y: Double, w: Double, h: Double)], width: Int, height: Int,
+-                           area: DisplayGeometry, quality: Double, context: CIContext) -> (jpeg: Data, windows: Int)? {
++                           area: DisplayGeometry, quality: Double, context: CIContext,
++                           maxBytes: Int? = nil) -> (jpeg: Data, windows: Int)? {
+         let rects = CaptureSource.maskRects(windows: windows, mapping: Mapping(shotW: width, shotH: height, display: area))
+-        guard !rects.isEmpty, let data = jpeg(masked(img, rects: rects, height: height), quality: quality, context: context) else {
+-            return nil
+-        }
+-        return (data, rects.count)
++        guard !rects.isEmpty else { return nil }
++        let image = masked(img, rects: rects, height: height)
++        // 宿主单行通知有大小限制，超限时只降低已遮罩图像的 JPEG 质量。
++        let qualities = maxBytes == nil ? [quality] : [quality, 0.50, 0.30, 0.12]
++        for q in qualities where q <= quality {
++            guard let data = jpeg(image, quality: q, context: context) else { continue }
++            if let maxBytes, data.count >= maxBytes { continue }
++            return (data, rects.count)
++        }
++        return nil
      }

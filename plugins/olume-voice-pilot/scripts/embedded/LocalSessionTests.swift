@@ -14,8 +14,7 @@ import Testing
         config.driveConsent = mode == .drive
         config.captureMode = .app
         config.targetApp = "Fixture"
-        config.capture.windowID = display.id
-        config.capture.windowPID = getpid()
+        config.capture.expectedProcess = ProcessIdentity.of(getpid())
         config.staleMs = 0
         let session = ClientSession(config: config, poster: RecordingPoster())
         session.embeddedReadElements = { _ in [] }
@@ -105,21 +104,66 @@ import Testing
         #expect(session.executor.postedCount == 0)
     }
 
-    @Test func noReaderOrFailedReaderNeverExposesOtherWindows() async {
+    @Test func noReaderOrChangedProcessCannotOpenSession() {
         let invalid = make()
         invalid.embeddedReadElements = nil
         var errors = 0
         invalid.startEmbedded { _ in errors += 1 }
         #expect(errors == 1 && !invalid.connection.isOpen)
+        var config = invalid.config
+        config.capture.expectedProcess?.startSec -= 1
+        let reused = ClientSession(config: config, poster: RecordingPoster())
+        reused.embeddedReadElements = { _ in [] }
+        reused.startEmbedded { _ in errors += 1 }
+        #expect(errors == 2 && !reused.connection.isOpen)
+        config.capture.expectedProcess = ProcessIdentity.of(getpid())
+        config.captureMode = .screen
+        let unsafe = ClientSession(config: config, poster: RecordingPoster())
+        unsafe.embeddedReadElements = { _ in [] }
+        unsafe.startEmbedded { _ in errors += 1 }
+        #expect(errors == 3 && !unsafe.connection.isOpen)
+    }
+
+    @Test func failedReadDropsOnlyThatFrameAndAdvancesToNewestPending() async {
         let session = make()
+        defer { session.close() }
+        var paired = [UInt32]()
         session.embeddedReadElements = { _ in throw CancellationError() }
-        session.startEmbedded { _ in errors += 1 }
+        session.embeddedElements = { seq, _, _ in paired.append(seq) }
+        session.startEmbedded { _ in Issue.record("不应停止会话") }
         bind(session)
         session.sendFrame(frame(1))
-        await GuideTests().waitUntil { session.stopped }
-        #expect(errors == 2 && !session.connection.isOpen && session.tables.latest == nil)
-        session.failEmbedded("late")
-        #expect(errors == 2)
+        session.embeddedReadElements = { _ in [] }
+        session.sendFrame(frame(2))
+        session.sendFrame(frame(3))
+        await GuideTests().waitUntil { paired == [3] }
+        #expect(paired == [3] && session.connection.isOpen && !session.stopped)
+        #expect(!session.readingElements && session.pendingElements == nil)
+        #expect(session.embeddedTables[1] == nil && session.embeddedTables[2] == nil)
+    }
+
+    @Test func plainUnicodeRequiresForegroundAndHostVerification() async {
+        let session = make()
+        let background = make(.background)
+        defer { session.close(); background.close() }
+        var results = [ExecOutcome]()
+        session.events.commandDone = { _, out in results.append(out) }
+        session.startEmbedded { _ in Issue.record("unexpected failure") }
+        session.sendFrame(frame(1))
+        let mapping = frame(1).mapping
+        let command = Command.type(text: "中文")
+        session.embeddedBeforeExecute = nil
+        #expect(session.checkEmbedded(command, mapping, nil)?.ok == false)
+        session.embeddedBeforeExecute = { _, _, _ in ExecOutcome(ok: false, via: "none") }
+        #expect(session.checkEmbedded(command, mapping, nil)?.ok == false)
+        session.embeddedBeforeExecute = { _, _, _ in nil }
+        background.startEmbedded { _ in Issue.record("unexpected failure") }
+        #expect(background.checkEmbedded(command, mapping, nil)?.ok == false)
+        #expect(session.submitEmbedded(#"type "中文""#, id: "unicode", seq: 1, table: nil))
+        await GuideTests().waitUntil { results.count == 1 }
+        #expect(results.first?.ok == true && session.executor.postedCount == 1)
+        let event = (session.executor.poster as? RecordingPoster)?.log.first?.0
+        #expect(event?.kind == .unicode && event?.text == "中文")
     }
 
     @Test func closeRevokesDelayedCommandsAndGuideCannotMutate() async throws {

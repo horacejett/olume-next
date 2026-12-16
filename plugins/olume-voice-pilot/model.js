@@ -115,7 +115,7 @@ async function ownTask(session, signal) {
 function question({ prompt, kind, jpeg }, nonce) {
   return [
     '你是言出法随的只读视觉分析器。本轮仅' +
-      (kind === 'check' ? '评估结果，输出一个 JSON 对象' : '提出计划，每行一个指令') +
+      (kind === 'check' ? '按问题评估操作风险或完成情况，输出一个 JSON 对象' : '提出计划，每行一个指令') +
       '。',
     '只根据本条消息的最新指令和' +
       (jpeg ? '本条附带的窗口截图' : '本条所给的信息，没有附图') +

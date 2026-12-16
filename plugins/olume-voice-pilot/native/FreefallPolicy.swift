@@ -76,54 +76,43 @@ enum FreefallPolicy {
 
     private static let consequential: Set<String> = [
         "return", "space", "shift+return", "cmd+return", "delete", "forwarddelete", "cmd+delete",
-        "cmd+s", "cmd+w", "cmd+z", "cmd+shift+z", "cmd+c", "cmd+x", "cmd+b", "cmd+i", "cmd+u"
+        "cmd+n", "cmd+s", "cmd+shift+s", "cmd+w", "cmd+z", "cmd+shift+z", "cmd+c", "cmd+x", "cmd+b", "cmd+i", "cmd+u"
     ]
 
     static func confirmation(_ command: Command, role: String, labels: [String], editing: AxisEditing?,
                              subrole: String = "") throws -> String? {
         guard !AxisRules.sensitive(labels) else { throw FreefallFailure.refused }
-        let first = labels.prefix(3).first { !$0.isEmpty } ?? ""
-        let name = visibleName(first)
-        let title = name.isEmpty ? "当前位置" : "「\(name)」"
+        // SafetyGate 已结合原图给出判断。本机只提高有明确外部影响或破坏性的操作风险。
         switch command {
         case let .type(value), let .typeElement(_, value):
-            guard ["AXTextField", "AXSearchField", "AXTextArea", "AXComboBox"].contains(role) else {
+            // 同上游 SafetyGate.floor，只按目标控件加风险底线，文稿正文交给视觉判定。
+            // 例如“试试这句口令”不是口令输入框。安全输入、敏感字段和危险命令另行拒绝。
+            try AxisRisk.checkText(value)
+            if case .typeElement = command, !AxisRules.textRoles.contains(role), role != "AXComboBox" {
                 throw FreefallFailure.denied
             }
-            guard !AxisRules.sensitive([value]) else { throw FreefallFailure.refused }
-            // 只有系统标识的搜索框，且完整选中普通查询词时才允许直接更换查询。
-            // 不把任意名为「搜索」的普通输入框或文稿当作搜索框。
-            if role == "AXSearchField" || (role == "AXTextField" && subrole == "AXSearchField"),
-               let editing, editing.count > 0, editing.range.length == editing.count,
-               !AxisRisk.externalEffect(labels), !AxisRisk.externalEffect([value]) {
-                try AxisRisk.checkText(value)
-                return nil
+            if AxisRisk.visualEffect(labels) {
+                return "目标控件可能涉及敏感操作。确认输入「\(value)」？"
             }
-            return try AxisRisk.confirmation(.type(value), change: .insert(value), labels: labels, editing: editing)
+            if let editing, editing.range.length > 0 {
+                let search = role == "AXSearchField" || (role == "AXTextField" && subrole == "AXSearchField")
+                if !search || editing.range.length != editing.count {
+                    return "将替换选中的 \(editing.range.length) 个字符。确认输入「\(value)」？"
+                }
+            }
         case let .press(keys):
             let chord = keys.joined(separator: "+")
             if navigation.contains(chord) { return nil }
-            let search = role == "AXSearchField" || (role == "AXTextField" &&
-                (subrole == "AXSearchField" || AxisRules.searchNames.contains(AxisRules.normalized(first))))
-            if chord == "return", search, !AxisRisk.externalEffect(labels) { return nil }
             guard consequential.contains(chord) else { throw FreefallFailure.denied }
-            return "在\(title)按下 \(chord)，可能提交或更改内容。是否继续？"
-        case let .drag(x, y, u, v):
-            return "将\(title)从 (\(x), \(y)) 拖到 (\(u), \(v))，可能改变内容。是否继续？"
-        case let .double(x, y):
-            return try doubleClick(name, x: x, y: y, labels: labels)
-        case let .click(x, y, button, count):
-            if button == .left && count == 2 { return try doubleClick(name, x: x, y: y, labels: labels) }
-            if button != .left || count != 1 || name.isEmpty {
-                let key = button == .left ? "左" : (button == .right ? "右" : "中")
-                return "确认在截图 (\(x), \(y)) 的\(title)点击鼠标\(key)键 \(count) 次？"
+            if ["cmd+return", "cmd+delete"].contains(chord) ||
+               (["return", "space"].contains(chord) && AxisRisk.visualEffect(labels)) {
+                return forcedPrompt(command, labels: labels)
             }
-            return try click(name, role: role, labels: labels)
-        case let .pressElement(n):
-            if name.isEmpty { return "无法核验控件 #\(n) 的用途，是否点击？" }
-            return try click(name, role: role, labels: labels)
-        default: return nil
+        case .click, .double, .drag, .pressElement:
+            if AxisRisk.visualEffect(labels) { return forcedPrompt(command, labels: labels) }
+        default: break
         }
+        return nil
     }
 
     private static func visibleName(_ first: String) -> String {
@@ -142,27 +131,16 @@ enum FreefallPolicy {
         case .focusElement: action = "聚焦\(target)"
         case let .type(text), let .typeElement(_, text): action = "在\(target)输入「\(text)」"
         case let .press(keys): action = "在\(target)按下 \(keys.joined(separator: "+"))"
-        case let .click(_, _, _, n): action = "点击\(target) \(n) 次"
+        case let .click(x, y, _, n): action = "在 (\(x), \(y)) 点击\(target) \(n) 次"
+        case let .drag(x, y, u, v): action = "将\(target)从 (\(x), \(y)) 拖到 (\(u), \(v))"
         case .double: action = "双击\(target)"
         case let .scroll(x, y, _, _): action = "在截图位置 (\(x), \(y)) 滚动"
         case let .move(x, y): action = "将指针移到截图位置 (\(x), \(y))"
         default: action = "执行当前步骤"
         }
-        return "规划器要求核对这一步。确认\(action)？"
+        return "此操作可能产生重要影响。确认\(action)？"
     }
 
-    private static func click(_ name: String, role: String, labels: [String]) throws -> String? {
-        if AxisRules.textRoles.contains(role), !AxisRisk.externalEffect(labels) { return nil }
-        return try AxisRisk.confirmation(.press(name), change: .press, labels: labels, editing: nil)
-    }
-
-    private static func doubleClick(_ name: String, x: Int, y: Int, labels: [String]) throws -> String? {
-        if !name.isEmpty, try AxisRisk.confirmation(.press(name), change: .press, labels: labels, editing: nil) == nil {
-            return nil
-        }
-        let label = name.isEmpty ? "截图位置 (\(x), \(y))" : "「\(name)」"
-        return "双击\(label)可能打开或更改内容，是否继续？"
-    }
 }
 
 // 只在执行器内部消费，确认不允许换指令、换帧、换控件，也不能重复使用或跨越失焦。

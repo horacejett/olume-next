@@ -1,20 +1,21 @@
 // Freefall v0.2.0 e92774592，MIT，见 vendor/freefall/LICENSE。
-// OLUME 只绑定获准的窗口并转交模型请求。帧、控件表、动作队列、标注和释放由原版会话管理。
+// OLUME 只绑定获准的应用并转交模型请求。帧、控件表、动作队列、标注和释放由原版会话管理。
 import AppKit
 import FreefallCore
 import FreefallClient
 
 @MainActor final class FreefallTarget {
     private weak var panel: PilotWindow?
-    private let target: FreefallWindow
-    private let bounds: CGRect
+    private var target: FreefallWindow
+    private var bounds = CGRect.zero
+    private let poster: FreefallPoster
     private let client: ClientSession
     private let overlay = OverlayController()
     private var overlayVisible = false
     private var expiry: Task<Void, Never>?
     private var stopped = false
     private var failure: ((Error) -> Void)?
-    private var frames: [UInt32: CapturedFrame] = [:]
+    private var frames: [UInt32: (frame: CapturedFrame, target: FreefallWindow, bounds: CGRect)] = [:]
     private var sequence = FreefallSequence()
     private var mapping: Mapping?
     private var table: String?
@@ -25,42 +26,43 @@ import FreefallClient
     private var approval = FreefallApproval<FreefallIdentity>()
     private var lastDelivered = 0
     private var waitingSince: Double = 0
-    private var reader: CheckedContinuation<Data, Error>?
+    private var reader: CheckedContinuation<FreefallFrame, Error>?
     private var timeout: Task<Void, Never>?
+    private var frameIssue: PilotError?
     private var action: (id: String, result: CheckedContinuation<AxisOutcome, Error>)?
 
     init(app: NSRunningApplication, background: Bool, guide: Bool, panel: PilotWindow) throws {
         self.panel = panel
         let bound = try FreefallWindow(app: app, background: background, guide: guide)
-        let frame = try bound.bounds()
         target = bound
-        bounds = frame
         var config = SessionConfig()
         config.targetApp = bound.bundle
         config.mode = bound.mode
         config.driveConsent = bound.mode == .drive
         config.captureMode = .app
-        config.capture.windowID = bound.id
-        config.capture.windowPID = bound.pid
+        config.capture.expectedProcess = bound.process
         config.capture.heartbeat = 0.5
         config.flyToTargets = false
         config.inputTap = false // PilotSession 已监听本机接管与双 Esc。
         config.staleMs = 0
-        let poster = FreefallPoster(target: background ? .process(bound.pid) : .system, poster: CGEventPoster()) { event in
-            guard (try? bound.bounds()) == frame else { return false }
-            guard let x = event.x, let y = event.y else { return true }
-            let point = CGPoint(x: x, y: y)
-            return frame.contains(point) && FreefallWindow.hitsWindow(point, id: bound.id, pid: bound.pid,
-                                                                     background: background, windows: FreefallWindow.windows())
-        }
+        poster = FreefallPoster(target: background ? .process(bound.pid) : .system, poster: CGEventPoster()) { _ in false }
         overlay.setVisibleToCapture(false)
         overlay.drawing.setVisibleToModel(false)
         overlay.model.followPointer = false
         client = ClientSession(config: config, overlay: overlay, poster: poster)
         client.executor.preferAX = false
-        client.embeddedReadElements = { mapping in
-            guard mapping.display.id == bound.id, try bound.bounds() == frame else { throw FreefallFailure.stale }
-            return try FreefallTree(target: bound, frame: frame).table(mapping)
+        client.embeddedReadElements = { [weak self] mapping in
+            do {
+                let snapshot = try bound.focused()
+                let tree = try FreefallTree(target: snapshot.target, frame: snapshot.bounds)
+                let entries = try tree.table(mapping)
+                guard try snapshot.target.bounds() == snapshot.bounds else { throw FreefallFailure.stale }
+                return entries
+            } catch let error as PilotError {
+                // 换窗仍会自动重试。只在最终超时时显示本地原因，避免把安全拒绝误报为无画面。
+                Task { @MainActor [weak self] in self?.frameIssue = error }
+                throw error
+            }
         }
         client.events.frame = { [weak self] frame in self?.received(frame) }
         client.embeddedElements = { [weak self] seq, id, rows in self?.paired(seq, id, rows) }
@@ -68,7 +70,7 @@ import FreefallClient
     }
 
     var current: Bool {
-        !stopped && AxisController.allows(target.app) && (try? target.bounds()) == bounds
+        !stopped && AxisController.allows(target.app) && (try? target.validateApp()) != nil
     }
 
     func watch(_ failed: @escaping (Error) -> Void) {
@@ -80,27 +82,40 @@ import FreefallClient
 
     private func received(_ frame: CapturedFrame) {
         guard !stopped else { return }
-        let area = frame.display
-        guard current, area.id == target.id, frame.windows == 1, frame.jpeg.count < 500 * 1024,
-              CGRect(x: area.x, y: area.y, width: area.widthPt, height: area.heightPt) == bounds
-        else { return fail(FreefallFailure.stale) }
-        // refreshElements 会合并尚未读取的请求。仅在同序号元素表到达后才允许交付这一帧。
-        frames[frame.seq] = frame
-        if frames.count > 12 { fail(PilotError("窗口控件响应超时，请重新选择目标。")) }
+        guard current else { return fail(FreefallFailure.stale) }
+        guard frame.jpeg.count < 500 * 1024 else { return fail(PilotError("应用画面过大，请缩小窗口后重试。")) }
+        // 上游会合并未读的 AX 请求。短暂失焦或换窗只丢弃过渡帧，不能沿用旧坐标。
+        guard (frame.windows ?? 0) > 0, let snapshot = try? target.focused(),
+              frame.mapping.covers(snapshot.bounds) else { return invalidateFrame() }
+        frames[frame.seq] = (frame, snapshot.target, snapshot.bounds)
+        if frames.count > 12, let oldest = frames.keys.min() { frames[oldest] = nil }
+    }
+
+    private func invalidateFrame() {
+        frames.removeAll()
+        approval.invalidate()
+        sequence.invalidate()
     }
 
     private func paired(_ seq: UInt32, _ id: String, _ entries: [FreefallEntry]) {
-        guard !stopped, let frame = frames[seq] else { return }
+        guard !stopped, let (frame, observed, box) = frames[seq] else { return }
         frames = frames.filter { $0.key > seq }
+        guard current else { return fail(FreefallFailure.stale) }
+        guard (try? observed.bounds()) == box, let tree = try? FreefallTree(target: observed, frame: box)
+        else { return invalidateFrame() }
         do {
-            guard current else { throw FreefallFailure.stale }
-            let tree = try FreefallTree(target: target, frame: bounds)
+            try Task.checkCancellation()
+            let moved = observed.id != target.id || box != bounds || mapping != frame.mapping
+            target = observed
+            bounds = box
             let focused = tree.application.focused
             let editing = focused?.selection
-            let structural = table != id || window != tree.window.element || focused?.element != focus || editing != selection
+            let structural = moved || table != id || window != tree.window.element || focused?.element != focus || editing != selection
             var motion = frame.changedRect.flatMap { $0.isEmpty ? nil : $0 }
-            if let rect = motion, !structural, editing?.range.length == 0, let box = focused?.frame,
-               FreefallSequence.caret(rect, in: box, mapping: frame.mapping, insertionX: focused?.insertionX) {
+            // 自绘画布可能只向 AX 暴露窗口级焦点。结构稳定且只有单列光标闪烁时允许输入。
+            if let rect = motion, !structural, editing?.range.length ?? 0 == 0,
+               FreefallSequence.caret(rect, in: focused?.frame ?? box, mapping: frame.mapping,
+                                      insertionX: focused?.insertionX) {
                 motion = nil
             }
             let changed = structural || motion.map { !FreefallSequence.small($0, in: frame.mapping) } == true
@@ -122,17 +137,12 @@ import FreefallClient
             if let focused, let field = entries.first(where: { $0.ref.element == focused.element }),
                let number = field.info.n {
                 packet.editing = editing?.hint(number)
-                if field.info.role == "AXSearchField" || (field.info.role == "AXTextField" && field.ref.subrole == "AXSearchField") {
-                    packet.focusedSearch = number
-                }
             }
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.withoutEscapingSlashes]
-            let data = try encoder.encode(packet)
             lastDelivered = n
             mapping = frame.mapping
+            frameIssue = nil
             timeout?.cancel()
-            reader?.resume(returning: data)
+            reader?.resume(returning: packet)
             reader = nil
         } catch { fail(error) }
     }
@@ -141,18 +151,42 @@ import FreefallClient
         try Task.checkCancellation()
         guard current, reader == nil, failure != nil else { throw FreefallFailure.stale }
         waitingSince = client.clock.now()
-        return try await withCheckedThrowingContinuation { continuation in
+        var packet: FreefallFrame = try await withCheckedThrowingContinuation { continuation in
             reader = continuation
             timeout = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(8)) } catch { return }
-                self?.fail(PilotError("没有收到所选窗口的新画面，请重新选择目标。"))
+                guard let self else { return }
+                fail(frameIssue ?? PilotError("没有收到所选窗口的新画面，请重新选择目标。"))
             }
         }
+        // 复用 ClientSession.publishState 的焦点读取。只在请求的帧上读取，
+        // 不启动额外轮询。切窗、换焦点或过期时不给原版 SafetyGate 提供焦点证据。
+        if let focus, let window {
+            let app = target.app
+            let report = await Task.detached(priority: .userInitiated) { AXSearch.focus(of: app) }.value
+            try Task.checkCancellation()
+            guard current else { throw FreefallFailure.stale }
+            if let report, !report.title.isEmpty, !report.role.isEmpty,
+               sequence.accepts(packet.seq), self.window == window, self.focus == focus,
+               let node = AXNode.application(pid: target.pid).focused, node.element == focus,
+               node.pid == target.pid, node.role == report.role, !node.isSecure,
+               node.relatedNode(kAXWindowAttribute)?.element == window,
+               !AxisRules.sensitive([report.title, report.context]) {
+                packet.axFocus = ["role": report.role, "title": report.title, "dialog": report.context]
+            }
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        return try encoder.encode(packet)
     }
 
     func execute(_ line: String, seq: Int, approved: Bool, forceConfirmation: Bool = false) async throws -> AxisOutcome {
         try Task.checkCancellation()
-        guard current, action == nil, sequence.accepts(seq), let mapping else { throw FreefallFailure.stale }
+        guard current, action == nil, let mapping else { throw FreefallFailure.stale }
+        guard sequence.accepts(seq) else {
+            if approved { throw FreefallFailure.stale }
+            throw FreefallPointChanged()
+        }
         let command = try FreefallPolicy.parse(line, mapping: mapping, guide: target.mode == .guide)
         var moved = false
         if target.mode == .drive, command.isMutating, let point = command.point {
@@ -164,14 +198,17 @@ import FreefallClient
         try Task.checkCancellation()
         var ticket = approval
         approval.invalidate()
-        guard current, self.mapping == mapping, let table else { throw FreefallFailure.stale }
-        if !sequence.accepts(seq) || sequence.affected(seq, command: command) {
+        guard current, let table else { throw FreefallFailure.stale }
+        if self.mapping != mapping || (try? target.bounds()) != bounds || !sequence.accepts(seq) || sequence.affected(seq, command: command) {
             if approved { throw FreefallFailure.stale }
             throw FreefallPointChanged()
         }
         let tree = try FreefallTree(target: target, frame: bounds)
-        guard tree.window.element == window else { throw FreefallFailure.stale }
-        let node = try resolve(command, tree: tree, mapping: mapping)
+        guard tree.window.element == window else {
+            if approved { throw FreefallFailure.stale }
+            throw FreefallPointChanged()
+        }
+        let (node, hitWindow) = try resolve(command, tree: tree, mapping: mapping)
         let control = try node.map(tree.control)
         var destination: FreefallControl?
         if case let .drag(_, _, x, y) = command {
@@ -180,9 +217,10 @@ import FreefallClient
             destination = try tree.control(hit)
         }
         let identity = FreefallIdentity(line: line, seq: seq, force: forceConfirmation, window: tree.window.element,
-                                        focus: tree.application.focused?.element, control: control, destination: destination)
+                                        hitWindow: hitWindow, focus: tree.application.focused?.element,
+                                        control: control, destination: destination)
         var prompt = try FreefallPolicy.confirmation(command, role: control?.snapshot.role ?? "",
-                                                    labels: control?.labels ?? [], editing: control?.selection,
+                                                    labels: (control?.labels ?? []) + (destination?.labels ?? []), editing: control?.selection,
                                                     subrole: control?.subrole ?? "")
         if forceConfirmation && prompt == nil { prompt = FreefallPolicy.forcedPrompt(command, labels: control?.labels ?? []) }
         if let message = try ticket.validate(identity, approved: approved, prompt: prompt) {
@@ -193,12 +231,13 @@ import FreefallClient
         else { throw FreefallFailure.stale }
         try Task.checkCancellation()
         let permission = FreefallPermission(target: target, identity: identity, frame: bounds, node: node)
+        poster.permits = permission.permits
         client.embeddedBeforeExecute = permission.check
         if target.mode == .drive, let shot = command.point {
             let pos = mapping.toGlobal(Double(shot.x), Double(shot.y))
             client.executor.windowStack = { [target, bounds] in
                 guard (try? target.bounds()) == bounds else { return nil }
-                return FreefallWindow.clickStack(FreefallWindow.windows(), id: target.id, pid: target.pid,
+                return FreefallWindow.clickStack(FreefallWindow.windows(), pid: target.pid,
                                                  background: false, point: CGPoint(x: pos.0, y: pos.1))
             }
         }
@@ -212,8 +251,8 @@ import FreefallClient
             if !client.submitEmbedded(line, id: id, seq: UInt32(seq), table: table) {
                 action = nil
                 client.embeddedBeforeExecute = nil
-                // 原版仅保留最近 64 帧。指令尚未入队，允许未确认的计划取新图重试。
-                if !approved && client.embeddedFrameExpired(UInt32(seq)) {
+                // 原版帧或控件表已变更，指令尚未入队，允许未确认的计划取新图重试。
+                if !approved && current {
                     pending.resume(throwing: FreefallPointChanged())
                 } else {
                     pending.resume(throwing: FreefallFailure.stale)
@@ -231,8 +270,8 @@ import FreefallClient
         else if result.error == "stale_target" { pending.result.resume(throwing: FreefallPointChanged()) }
         else if result.error == "window_changed" || result.error == "no_target_app" {
             pending.result.resume(throwing: FreefallFailure.stale)
-        } else if result.error?.hasPrefix("off_target_window") == true {
-            pending.result.resume(throwing: PilotError("操作位置被遮挡，请移开遮挡的窗口后重试。"))
+        } else if result.via == "none", result.error?.hasPrefix("off_target_window") == true {
+            pending.result.resume(throwing: FreefallPointObscured())
         } else {
             pending.result.resume(throwing: PilotError("未能核实操作结果，已暂停。请先查看目标窗口。"))
         }
@@ -279,26 +318,40 @@ import FreefallClient
         hideOverlay()
     }
 
-    private func resolve(_ command: Command, tree: FreefallTree, mapping: Mapping) throws -> AXNode? {
+    private func resolve(_ command: Command, tree: FreefallTree, mapping: Mapping) throws -> (AXNode?, CGWindowID?) {
         if let n = command.element {
             guard let row = rows.first(where: { $0.info.n == n }), !row.ref.isSecure,
                   ElementCheck.changed(row.snapshot, ElementReader.snapshot(row.ref)) == nil,
                   row.ref.enabled else { throw FreefallFailure.stale }
-            return row.ref
+            return (row.ref, nil)
         }
         switch command {
         case .type, .press:
-            guard let focus = tree.application.focused else { throw FreefallFailure.unavailable }
-            return focus
+            guard let focus = tree.application.focused else {
+                guard target.mode == .drive,
+                      tree.application.relatedNode(kAXFocusedWindowAttribute)?.element == tree.window.element
+                else { throw FreefallFailure.unavailable }
+                return (nil, nil)
+            }
+            if target.mode == .drive, !focus.isSecure, !focus.isText, !focus.isPressable,
+               focus.role == "AXApplication" || focus.role == "AXGroup" {
+                guard focus.pid == target.pid,
+                      !AxisRules.sensitive([focus.title, focus.label, focus.subrole]) else { throw FreefallFailure.refused }
+                if let owner = focus.relatedNode(kAXWindowAttribute), owner.element != tree.window.element {
+                    throw FreefallFailure.stale
+                }
+                return (nil, nil)
+            }
+            return (focus, nil)
         case .click, .double, .drag:
             guard let shot = command.point else { throw FreefallFailure.unavailable }
             let pos = mapping.toGlobal(Double(shot.x), Double(shot.y))
             let point = CGPoint(x: pos.0, y: pos.1)
-            guard FreefallWindow.hitsWindow(point, id: target.id, pid: target.pid,
-                                            background: target.background, windows: FreefallWindow.windows())
-            else { throw FreefallFailure.stale }
-            return try tree.hit(point, coordinateClick: command.verb != "drag")
-        default: return nil
+            guard let id = FreefallWindow.hitWindowID(point, pid: target.pid,
+                                                      background: target.background, windows: FreefallWindow.windows())
+            else { throw FreefallPointObscured() }
+            return (try tree.hit(point, coordinateClick: command.verb != "drag"), id)
+        default: return (nil, nil)
         }
     }
 }

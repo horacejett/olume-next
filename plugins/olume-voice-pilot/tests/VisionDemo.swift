@@ -65,7 +65,10 @@ import Speech
             } else if query.kind == "plan" && sent == 2 && prompt.contains("not done yet") {
                 text = "type \"上海\"\ndone \"已筛到上海\""
                 original = jpeg
-            } else if query.kind == "check" && sent == 3 && jpeg != original {
+            } else if query.kind == "check" && sent == 3 && jpeg == original &&
+                      prompt.contains("Proposed action: type") && prompt.contains(#""name": "risk""#) {
+                text = #"{"answers":[{"type":"score","name":"risk","score":0}]}"#
+            } else if query.kind == "check" && sent == 4 && jpeg != original {
                 guard let state = try? ExampleState(pid: pid), (try? state.verify(.type("上海"), after: nil)) != nil
                 else { return }
                 text = #"{"answers":[{"type":"predicate","name":"step_done","probability":0.99}]}"#
@@ -85,7 +88,7 @@ import Speech
         let heard = try await SpeechReplay.recognize(speech, phrase: "请帮我找到有外滩的那座城市。[[slnc 5200]]停止。", freeform: true) {
             session.acceptFixture($0)
         }
-        guard heard.contains("外滩"), verified, sent == 4, phases.last == "cancelled",
+        guard heard.contains("外滩"), verified, sent == 5, phases.last == "cancelled",
               !phases.contains("confirming"), !phases.contains("paused"), phases.filter({ $0 == "listening" }).count > 1
         else { throw PilotError("未能完成视觉验收。") }
         try ExampleState(pid: pid).verify(.type("上海"), after: nil)

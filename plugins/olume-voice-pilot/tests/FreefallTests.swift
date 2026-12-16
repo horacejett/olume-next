@@ -91,26 +91,35 @@ import ImageIO
             ("press #1", "AXButton", "上一页"), ("double 3 6", "AXButton", "Next"),
             ("click 3 4 left x2", "AXButton", "下一页"), ("press return", "AXTextField", "搜索框"),
             ("press enter", "AXSearchField", "Search"), ("press cmd+f", "AXWindow", ""),
-            ("type \"杭州\"", "AXTextArea", "Notes"), ("type #1 \"上海\"", "AXTextField", "标题")
+            ("press cmd+n", "AXWindow", ""), ("press cmd+shift+s", "AXWindow", ""),
+            ("click 4 5", "AXGroup", ""), ("press #1", "AXButton", "全部会议"),
+            ("press return", "AXTextField", "留言"), ("press cmd+s", "AXWindow", "文稿"),
+            ("click 4 5", "AXButton", "保存"), ("drag 1 2 3 4", "AXGroup", "列表"),
+            ("type \"杭州\"", "AXTextArea", "Notes"), ("type #1 \"上海\"", "AXTextField", "标题"),
+            ("type \"试试这句口令\"", "", ""), ("type #1 \"邮件发送流程\"", "AXTextField", "标题")
         ] {
             let reason = try decision(line, role: role, labels: [label])
             precondition(reason == nil, line)
         }
         for (line, role, label) in [
-            ("double 3 4", "AXButton", "Send"), ("click 4 5", "AXGroup", ""), ("press #1", "AXButton", "删除"),
-            ("press return", "AXTextField", "留言"), ("press cmd+s", "AXWindow", "文稿"),
-            ("drag 1 2 3 4", "AXGroup", "列表"), ("type \"发送\"", "AXTextField", "备注")
+            ("double 3 4", "AXButton", "Send"), ("click 4 5", "AXButton", "覆盖"), ("press #1", "AXButton", "删除"),
+            ("press return", "AXButton", "提交"), ("press cmd+delete", "AXWindow", "文稿"),
+            ("drag 1 2 3 4", "AXGroup", "移除"), ("type \"备注\"", "AXTextField", "发送")
         ] {
             let reason = try decision(line, role: role, labels: [label])
             precondition(reason?.contains("？") == true, line)
         }
-        // 自绘界面没有 AX 按钮时只能按坐标确认，且不可伪造出可写的文本框。
+        // 无障碍名称缺失时由原版视觉门禁判断，不能伪造出可写的编号控件。
         let point = try decision("click 122 134", role: "", labels: [])
-        precondition(point?.contains("(122, 134)") == true)
-        precondition((try? decision("type \"替换\"", role: "", labels: [])) == nil)
+        precondition(point == nil)
+        let text = try decision("type \"标题\"", role: "", labels: [])
+        precondition(text == nil)
+        precondition((try? decision("type #1 \"替换\"", role: "", labels: [])) == nil)
         let overwrite = try decision("type \"杭州\"", role: "AXTextField", labels: ["搜索"], selected: 2)
         let disguised = try decision("press #1", role: "AXButton", labels: ["Search", "", "", "Delete selected"])
         precondition(overwrite != nil && disguised != nil)
+        let drag = try decision("drag 5 4 30 40", role: "AXGroup", labels: ["正文", "", "", "删除项目"])
+        precondition(drag != nil)
         let all = AxisEditing(range: NSRange(location: 0, length: 2), count: 2, ranges: nil)!
         let end = AxisEditing(range: NSRange(location: 2, length: 0), count: 2, ranges: nil)!
         precondition(all.hint(3).contains("#3") && all.hint(3).contains("已全选") && end.hint(3).contains("追加"))
@@ -121,10 +130,14 @@ import ImageIO
         let partial = try decision("type \"杭州\"", role: "AXSearchField", labels: ["搜索"], selected: 2)
         let send = try FreefallPolicy.confirmation(query, role: "AXSearchField", labels: ["发送"], editing: all)
         let falseReturn = try decision("press return", role: "AXTextField", labels: ["条目", "", "AXSearchField"])
-        precondition(change == nil && fake != nil && partial != nil && send != nil && falseReturn != nil)
+        precondition(change == nil && fake != nil && partial != nil && send != nil && falseReturn == nil)
         precondition(FreefallPolicy.forcedPrompt(.pressElement(n: 1), labels: ["上一页"]).contains("点击「上一页」"))
         precondition(FreefallPolicy.forcedPrompt(.pressElement(n: 2), labels: []).contains("控件 #2"))
-        for sensitive in ["密码", "API Key", "支付", "Password", "安装", "登录"] {
+        for sensitive in ["密码", "口令", "API Key", "支付", "Password", "安装", "登录"] {
+            do {
+                _ = try decision("type \"普通文字\"", role: "AXTextField", labels: [sensitive])
+                preconditionFailure("不能写入敏感字段")
+            } catch {}
             do {
                 _ = try decision("click 5 6", role: "AXButton", labels: [sensitive])
                 preconditionFailure("敏感操作不能仅靠确认放行")
@@ -222,6 +235,10 @@ import ImageIO
     }
 
     static func windowBoundaries() {
+        // 旧的应用裁剪框还未更新时，只有左上角落入画面的副窗也要扫描安全字段。
+        precondition(mapping.mayShow(CGRect(x: 119, y: 279, width: 300, height: 200)))
+        precondition(!mapping.mayShow(CGRect(x: 120, y: 279, width: 300, height: 200)))
+        precondition(mapping.mayShow(nil))
         func item(_ pid: Int, _ id: Int, _ layer: Int = 0, alpha: Double = 1, onScreen: Bool = true) -> NSDictionary {
             [kCGWindowOwnerPID as String: pid, kCGWindowNumber as String: id, kCGWindowLayer as String: layer,
              kCGWindowAlpha as String: alpha, kCGWindowIsOnscreen as String: onScreen,
@@ -237,7 +254,7 @@ import ImageIO
                                   kCGWindowName as String: "Dock",
                                   kCGWindowBounds as String: CGDisplayBounds(CGMainDisplayID()).dictionaryRepresentation]
         func accepts(_ rows: [NSDictionary], system: pid_t?, hit: pid_t?) -> Bool {
-            let stack = FreefallWindow.clickStack(rows, id: 2, pid: 42, background: false, point: point,
+            let stack = FreefallWindow.clickStack(rows, pid: 42, background: false, point: point,
                                                   dockPID: { system }, hitPID: { _ in hit })
             return CaptureSource.offTarget([OSEvent(.mouseDown, x: 20, y: 20)], stack: stack, pointer: (0, 0)) == nil
         }
@@ -246,13 +263,26 @@ import ImageIO
         precondition(!accepts([dock, own], system: 88, hit: nil))
         precondition(!accepts([dock, own], system: 51, hit: 42))
         precondition(!accepts([dock, other, own], system: 88, hit: 42))
-        precondition(!accepts([dock, next, own], system: 88, hit: 42))
+        precondition(accepts([dock, next, own], system: 88, hit: 42))
         let visible = [item(88, 9, alpha: 0), item(42, 3, onScreen: false), item(42, 4, 1), own]
         precondition(PilotWindows.selected(visible, pid: 42, background: false, focusedFrame: { _ in nil }) == own)
-        precondition(!FreefallWindow.hitsWindow(point, id: 2, pid: 42, background: false, windows: windows))
-        precondition(FreefallWindow.hitsWindow(point, id: 2, pid: 42, background: true, windows: windows))
-        precondition(!FreefallWindow.hitsWindow(point, id: 2, pid: 42, background: true, windows: [next, own]))
-        precondition(!FreefallWindow.hitsWindow(CGPoint(x: 62, y: 20), id: 2, pid: 42, background: true, windows: [own]))
+        precondition(!FreefallWindow.hitsWindow(point, pid: 42, background: false, windows: windows))
+        precondition(FreefallWindow.hitsWindow(point, pid: 42, background: true, windows: windows))
+        precondition(FreefallWindow.hitsWindow(point, pid: 42, background: true, windows: [next, own]))
+        // 同一应用的浮层可响应点击，其他应用的通知仍然拦截。
+        func hit(_ rows: [NSDictionary]) -> CGWindowID? {
+            FreefallWindow.hitWindowID(point, pid: 42, background: false, windows: rows)
+        }
+        let menu = item(42, 12, 101)
+        let original = hit([own]), opened = hit([menu, own])
+        precondition(original == 2 && opened == 12 && original != opened)
+        precondition(hit([menu, own]) == opened)
+        precondition(hit([item(42, 13, 101), menu, own]) != opened)
+        precondition(hit([item(42, 13, 101, alpha: 0), menu, own]) == opened)
+        precondition(hit([other, menu, own]) == nil)
+        precondition(accepts([item(42, 12, 101), own], system: nil, hit: nil))
+        precondition(!accepts([item(88, 12, 101), own], system: nil, hit: nil))
+        precondition(!FreefallWindow.hitsWindow(CGPoint(x: 62, y: 20), pid: 42, background: true, windows: [own]))
     }
 
     // 腾讯会议的第 0 层小窗排在主窗口前，AX 有焦点窗口边界，却没有三个系统按钮。
@@ -271,6 +301,16 @@ import ImageIO
         let small = CGRect(x: 403, y: 242, width: 66, height: 20)
         let chrome = item(42, 11, small), main = item(42, 12, window), other = item(88, 31, window)
         let rows = [chrome, main]
+        // 应用内的另存为对话框。AX 可能省略标题栏，且对话框层级可高于文稿。
+        let content = CGRect(x: 420, y: 300, width: 500, height: 300)
+        let dialog = item(42, 17, CGRect(x: 420, y: 272, width: 500, height: 328)).mutableCopy() as! NSMutableDictionary
+        dialog[kCGWindowLayer] = 8
+        let surface = FreefallWindow.surface([dialog, main], pid: 42, focus: content)
+        precondition(surface?.id == 17 && surface?.box == content)
+        precondition(FreefallWindow.surface([dialog, other], pid: 42, focus: content) == nil)
+        precondition(FreefallWindow.surface([dialog, chrome], pid: 42, focus: content) == nil)
+        precondition(FreefallWindow.surface([main, item(42, 13, window)], pid: 42, focus: window) == nil)
+        precondition(FreefallWindow.surface(rows, pid: 42, focus: nil) == nil)
         precondition(select([main], focus: nil) == main)
         precondition(select(rows, focus: window) == main)
         precondition(select(rows, focus: small) == chrome)
@@ -282,9 +322,9 @@ import ImageIO
         precondition(select([other, chrome, main], focus: window, background: true) == main)
         for background in [false, true] {
             precondition(select(rows, focus: nil, background: background) == nil)
-            precondition(!FreefallWindow.hitsWindow(CGPoint(x: 420, y: 250), id: 12, pid: 42,
+            precondition(FreefallWindow.hitsWindow(CGPoint(x: 420, y: 250), pid: 42,
                                                     background: background, windows: rows))
-            precondition(FreefallWindow.hitsWindow(CGPoint(x: 500, y: 400), id: 12, pid: 42,
+            precondition(FreefallWindow.hitsWindow(CGPoint(x: 500, y: 400), pid: 42,
                                                    background: background, windows: rows))
         }
 

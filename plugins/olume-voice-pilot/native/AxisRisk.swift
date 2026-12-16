@@ -75,6 +75,12 @@ enum AxisRisk {
         return risky.firstMatch(in: clean, range: NSRange(clean.startIndex..., in: clean)) != nil
     }
 
+    // 视觉判断已经覆盖上下文。保存新文稿、打开对话框等本身不代表覆盖或提交。
+    private static let visualFloor = irreversible.filter { !["保存", "导出", "确认"].contains($0) }
+    static func visualEffect(_ labels: [String]) -> Bool {
+        AxisRules.matches(labels, blocked: visualFloor) || labels.contains(where: riskyLabel)
+    }
+
     static func externalEffect(_ labels: [String]) -> Bool {
         AxisRules.matches(labels, blocked: irreversible) || labels.contains(where: riskyLabel)
     }

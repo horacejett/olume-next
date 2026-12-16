@@ -88,14 +88,14 @@ function describeMode() {
   disclosure.hidden = local;
   const target =
     engine.value === 'background'
-      ? '先选择窗口，切到其他应用后仍会继续。'
-      : '在 Mac 助手中选择要操作的窗口。';
+      ? '选择目标应用后，切到其他应用仍会继续。'
+      : '在 Mac 助手中选择应用。视觉模式会跟随该应用的新窗口。';
   const action =
     modeGroup.value === 'guide'
       ? '助手会指出控件位置，不会点击。'
       : '普通操作直接执行，高风险操作会暂停确认。';
   let hint = target + action;
-  if (engine.value === 'preview') hint = '选择一个窗口，查看建议步骤。仅预演不会点击或输入。';
+  if (engine.value === 'preview') hint = '选择应用，查看建议步骤。仅预演不会点击或输入。';
   if (local) hint = textOnly ? selected.textHint : selected.hint;
   if (description.textContent !== hint) description.textContent = hint;
 }

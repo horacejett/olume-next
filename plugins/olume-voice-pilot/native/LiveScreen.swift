@@ -21,7 +21,8 @@ enum PilotWindows {
     static func focusedFrame(_ pid: pid_t) -> CGRect? {
         let app = AXNode.application(pid: pid)
         guard AXUIElementSetMessagingTimeout(app.element, 0.25) == .success,
-              let window = app.relatedNode(kAXFocusedWindowAttribute), window.pid == pid else { return nil }
+              let window = app.relatedNode(kAXFocusedWindowAttribute) ?? app.focused?.relatedNode(kAXWindowAttribute),
+              window.pid == pid else { return nil }
         return window.frame
     }
 

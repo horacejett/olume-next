@@ -90,16 +90,24 @@ import AppKit
         return await waitUntil { app.isActive && self.target == app }
     }
 
-    // 只在用户从菜单明确选择应用时重新打开无窗的进程。不可用时不切换到其他应用。
+    // 只在用户从菜单明确选择时请求系统激活同一应用，不创建新实例。
     private func selectWindow(_ app: NSRunningApplication) async -> Bool {
-        guard await activate(app), !Task.isCancelled else { return false }
-        guard request.visual else { return true }
+        guard request.visual else { return await activate(app) }
+        guard AxisController.allows(app), !Task.isCancelled else { return false }
         let pid = app.processIdentifier
-        if PilotWindows.candidates(FreefallWindow.windows(), pid: pid, background: true).isEmpty {
+        // 与 Freefall 私密模式共用可采集条件。这里选应用，不再套用 Gemini 的单窗口前台条件。
+        func visible() -> Bool {
+            !app.isHidden && !PilotWindows.candidates(FreefallWindow.windows(), pid: pid, background: true).isEmpty
+        }
+        if background && visible() { return true }
+        let activated = background ? false : await activate(app)
+        guard !Task.isCancelled, bound == app else { return false }
+        if !activated || !visible() {
             guard let url = app.bundleURL, Bundle(url: url)?.bundleIdentifier == app.bundleIdentifier,
                   !app.isTerminated, bound == app else { return false }
             let config = NSWorkspace.OpenConfiguration()
             config.createsNewApplicationInstance = false
+            config.activates = !background
             config.promptsUserIfNeeded = false
             guard (try? await NSWorkspace.shared.openApplication(at: url, configuration: config)) == app else {
                 return false
@@ -107,7 +115,7 @@ import AppKit
         }
         let deadline = Date().addingTimeInterval(CaptureOptions().targetWait)
         while !ended && !Task.isCancelled && !app.isTerminated && bound == app {
-            if target == app, LiveScreen.Window.front(app) != nil { return true }
+            if (background || target == app) && visible() { return true }
             guard Date() < deadline else { break }
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return false }
         }
@@ -561,6 +569,7 @@ extension PilotSession {
 extension PilotSession {
     // 助手从 OLUME 打开。未主动选择时绝不把启动页当成共享目标。
     private var eligibleVisualApp: NSRunningApplication? {
+        if background, let bound, AxisController.allows(bound) { return bound }
         guard let app = target else { return nil }
         if bound == nil && app.bundleIdentifier?.lowercased().hasPrefix("com.olume.next") == true { return nil }
         return app

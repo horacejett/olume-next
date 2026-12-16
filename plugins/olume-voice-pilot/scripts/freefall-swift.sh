@@ -22,7 +22,7 @@ cd "$stage"
 for name in Capture Session; do
     /usr/bin/patch -f -F 0 -p1 < "$embedded/$name.patch"
 done
-for name in WindowCapture LocalSession; do
+for name in AppCapture LocalSession; do
     if [ -f "$embedded/$name.swift" ]; then cp "$embedded/$name.swift" Sources/FreefallClient/; fi
     cp "$embedded/${name}Tests.swift" Tests/FreefallClientTests/
 done
