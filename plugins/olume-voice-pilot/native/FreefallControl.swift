@@ -128,9 +128,15 @@ struct FreefallTree {
         try FreefallControl(node, window: window, pid: pid)
     }
 
-    func hit(_ point: CGPoint) throws -> AXNode {
-        guard frame.contains(point), let node = application.elementOrDeepest(at: point),
-              node.pid == pid, node.frame?.contains(point) == true else { throw FreefallFailure.unavailable }
+    // 对应上游 ClientSession.runElement 与 Executor.execute 的分流。
+    // 自绘界面可能只暴露一层 AXGroup。它不代表具体按钮，不用容器名授权点击。
+    func hit(_ point: CGPoint, coordinateClick: Bool = false) throws -> AXNode? {
+        guard frame.contains(point) else { throw FreefallFailure.denied }
+        guard let node = application.elementOrDeepest(at: point) else {
+            if coordinateClick { return nil }
+            throw FreefallFailure.unavailable
+        }
+        guard node.pid == pid, node.frame?.contains(point) == true else { throw FreefallFailure.stale }
         // 命中图标或文字时向上找到实际按钮。遇到安全字段立即拒绝。
         var current = node
         for _ in 0..<8 {
@@ -139,6 +145,14 @@ struct FreefallTree {
             guard current.element != window.element, let parent = current.parent,
                   parent.pid == pid, parent.frame?.contains(point) == true else { break }
             current = parent
+        }
+        if coordinateClick && ["AXGroup", "AXWindow", "AXApplication"].contains(node.role) {
+            if let owner = node.relatedNode(kAXWindowAttribute), owner.element != window.element {
+                throw FreefallFailure.stale
+            }
+            guard !AxisRules.sensitive([node.title, node.label, node.subrole, node.string(kAXHelpAttribute) ?? ""])
+            else { throw FreefallFailure.refused }
+            return nil
         }
         return node
     }

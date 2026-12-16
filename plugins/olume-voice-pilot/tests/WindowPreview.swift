@@ -10,6 +10,8 @@ import AppKit
             let dark = state == "assist"
             let engine = ["vision", "preview"].contains(state) ? state : nil
             let panel = PilotWindow(guide: !dark && engine == nil, engine: engine)
+            precondition(panel.styleMask.contains(.nonactivatingPanel) && panel.becomesKeyOnlyIfNeeded)
+            precondition(panel.canBecomeKey && !panel.canBecomeMain, "须允许编辑指令，不能替换目标主窗口")
             panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             if let engine {
                 panel.visualTitle = engine == "preview" ? "仅预演" : "OLUME 视觉"

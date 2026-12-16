@@ -34,7 +34,7 @@ import ImageIO
         precondition(!FreefallSequence.caret([104, 200, 5, 16], in: search, mapping: low, insertionX: 1645.6))
         try dispatchAndInterruption()
         windowBoundaries()
-        titleBarWindow()
+        focusedWindow()
         print("FreefallTests OK")
     }
 
@@ -94,6 +94,10 @@ import ImageIO
             let reason = try decision(line, role: role, labels: [label])
             precondition(reason?.contains("？") == true, line)
         }
+        // 自绘界面没有 AX 按钮时只能按坐标确认，且不可伪造出可写的文本框。
+        let point = try decision("click 122 134", role: "", labels: [])
+        precondition(point?.contains("(122, 134)") == true)
+        precondition((try? decision("type \"替换\"", role: "", labels: [])) == nil)
         let overwrite = try decision("type \"杭州\"", role: "AXTextField", labels: ["搜索"], selected: 2)
         let disguised = try decision("press #1", role: "AXButton", labels: ["Search", "", "", "Delete selected"])
         precondition(overwrite != nil && disguised != nil)
@@ -151,6 +155,21 @@ import ImageIO
         precondition(first == 1 && timeline.accepts(first) && !timeline.accepts(252))
         let replacement = timeline.record(changed: true)
         precondition(!timeline.accepts(first) && timeline.accepts(replacement))
+        let animation = [228, 315, 160, 18]
+        precondition(FreefallSequence.small(animation, in: mapping))
+        precondition(!FreefallSequence.small([0, 0, 320, 15], in: mapping))
+        _ = timeline.record(changed: false, motion: animation)
+        _ = timeline.record(changed: false)
+        let away = try parse("click 161 210")
+        let near = try parse("click 228 308")
+        let write = try parse("press return")
+        let dismiss = try parse("press escape")
+        precondition(!timeline.affected(replacement, command: dismiss))
+        precondition(!timeline.affected(replacement, command: away))
+        precondition(timeline.affected(replacement, command: near))
+        precondition(timeline.affected(replacement, command: write))
+        for _ in 0..<130 { _ = timeline.record(changed: false) }
+        precondition(timeline.affected(replacement, command: away))
         timeline.invalidate()
         precondition(!timeline.accepts(replacement))
     }
@@ -190,8 +209,9 @@ import ImageIO
     }
 
     static func windowBoundaries() {
-        func item(_ pid: Int, _ id: Int, _ layer: Int = 0) -> NSDictionary {
+        func item(_ pid: Int, _ id: Int, _ layer: Int = 0, alpha: Double = 1, onScreen: Bool = true) -> NSDictionary {
             [kCGWindowOwnerPID as String: pid, kCGWindowNumber as String: id, kCGWindowLayer as String: layer,
+             kCGWindowAlpha as String: alpha, kCGWindowIsOnscreen as String: onScreen,
              kCGWindowBounds as String: ["X": CGFloat(0), "Y": CGFloat(0), "Width": CGFloat(60), "Height": CGFloat(80)]]
         }
         let other = item(88, 9), own = item(42, 2), next = item(42, 3)
@@ -199,36 +219,67 @@ import ImageIO
         let point = CGPoint(x: 20, y: 20)
         precondition(PilotWindows.selected(windows, pid: 42, background: false) == nil)
         precondition(PilotWindows.selected(windows, pid: 42, background: true) == own)
+        let dock: NSDictionary = [kCGWindowOwnerPID as String: 88, kCGWindowNumber as String: 23,
+                                  kCGWindowLayer as String: CGWindowLevelForKey(.dockWindow),
+                                  kCGWindowName as String: "Dock",
+                                  kCGWindowBounds as String: CGDisplayBounds(CGMainDisplayID()).dictionaryRepresentation]
+        func accepts(_ rows: [NSDictionary], system: pid_t?, hit: pid_t?) -> Bool {
+            let stack = FreefallWindow.clickStack(rows, id: 2, pid: 42, background: false, point: point,
+                                                  dockPID: { system }, hitPID: { _ in hit })
+            return CaptureSource.offTarget([OSEvent(.mouseDown, x: 20, y: 20)], stack: stack, pointer: (0, 0)) == nil
+        }
+        precondition(accepts([dock, own], system: 88, hit: 42))
+        precondition(!accepts([dock, own], system: 88, hit: 88))
+        precondition(!accepts([dock, own], system: 88, hit: nil))
+        precondition(!accepts([dock, own], system: 51, hit: 42))
+        precondition(!accepts([dock, other, own], system: 88, hit: 42))
+        precondition(!accepts([dock, next, own], system: 88, hit: 42))
+        let visible = [item(88, 9, alpha: 0), item(42, 3, onScreen: false), item(42, 4, 1), own]
+        precondition(PilotWindows.selected(visible, pid: 42, background: false, focusedFrame: { _ in nil }) == own)
         precondition(!FreefallWindow.hitsWindow(point, id: 2, pid: 42, background: false, windows: windows))
         precondition(FreefallWindow.hitsWindow(point, id: 2, pid: 42, background: true, windows: windows))
         precondition(!FreefallWindow.hitsWindow(point, id: 2, pid: 42, background: true, windows: [next, own]))
         precondition(!FreefallWindow.hitsWindow(CGPoint(x: 62, y: 20), id: 2, pid: 42, background: true, windows: [own]))
     }
 
-    // macOS 27 实机《城市手册》会把三个窗口按钮放在独立的第 0 层窗口内。
-    static func titleBarWindow() {
+    // 腾讯会议的第 0 层小窗排在主窗口前，AX 有焦点窗口边界，却没有三个系统按钮。
+    static func focusedWindow() {
         func item(_ pid: Int, _ id: Int, _ frame: CGRect) -> NSDictionary {
             [kCGWindowOwnerPID as String: pid, kCGWindowNumber as String: id, kCGWindowLayer as String: 0,
              kCGWindowBounds as String: frame.dictionaryRepresentation]
         }
-        let window = CGRect(x: 26, y: 148, width: 610, height: 662)
-        let buttons = CGRect(x: 34, y: 156, width: 62, height: 16)
-        let chrome = item(42, 11, buttons.insetBy(dx: -2, dy: -2))
-        let main = item(42, 12, window), other = item(88, 31, window)
-        let title = PilotWindows.TitleBar(window: window, buttons: buttons)
-        func select(_ rows: [NSDictionary], background: Bool = false) -> NSDictionary? {
-            PilotWindows.selected(rows, pid: 42, background: background) { _ in title }
+        func select(_ rows: [NSDictionary], focus: CGRect?, background: Bool = false) -> NSDictionary? {
+            PilotWindows.selected(rows, pid: 42, background: background) { pid in
+                precondition(pid == 42)
+                return focus
+            }
         }
-        precondition(select([chrome, main]) == main)
-        precondition(select([other, chrome, main]) == nil)
-        precondition(select([other, chrome, main], background: true) == main)
-        precondition(select([chrome, other, main]) == chrome)
-        precondition(select([chrome, item(42, 13, window.offsetBy(dx: 4, dy: 0))]) == chrome)
-        let panel = item(42, 14, buttons.offsetBy(dx: 0, dy: 6))
-        precondition(select([panel, main]) == panel)
-        precondition(PilotWindows.selected([chrome, main], pid: 42, background: true, titleBar: { _ in nil }) == chrome)
-        precondition(!FreefallWindow.hitsWindow(CGPoint(x: 50, y: 160), id: 12, pid: 42,
-                                                background: true, windows: [chrome, main]))
+        let window = CGRect(x: 396, y: 239, width: 720, height: 480)
+        let small = CGRect(x: 403, y: 242, width: 66, height: 20)
+        let chrome = item(42, 11, small), main = item(42, 12, window), other = item(88, 31, window)
+        let rows = [chrome, main]
+        precondition(select([main], focus: nil) == main)
+        precondition(select(rows, focus: window) == main)
+        precondition(select(rows, focus: small) == chrome)
+        precondition(select(rows, focus: window.offsetBy(dx: 2, dy: -2)) == main)
+        precondition(select(rows, focus: window.offsetBy(dx: 3, dy: 0)) == nil)
+        precondition(select([main, item(42, 13, window)], focus: window) == nil)
+        precondition(select([chrome, other, main], focus: window) == main)
+        precondition(select([other, chrome, main], focus: window) == nil)
+        precondition(select([other, chrome, main], focus: window, background: true) == main)
+        for background in [false, true] {
+            precondition(select(rows, focus: nil, background: background) == nil)
+            precondition(!FreefallWindow.hitsWindow(CGPoint(x: 420, y: 250), id: 12, pid: 42,
+                                                    background: background, windows: rows))
+            precondition(FreefallWindow.hitsWindow(CGPoint(x: 500, y: 400), id: 12, pid: 42,
+                                                   background: background, windows: rows))
+        }
+
+        // 《城市手册》原有的独立标题栏按钮窗口仍不影响选择主窗口。
+        let guide = CGRect(x: 26, y: 148, width: 610, height: 662)
+        let buttons = item(42, 14, CGRect(x: 32, y: 154, width: 66, height: 20))
+        let guideMain = item(42, 15, guide)
+        precondition(select([buttons, guideMain], focus: guide) == guideMain)
     }
 
     static func syntheticFrame() throws -> Data {

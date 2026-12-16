@@ -27,10 +27,12 @@ struct FreefallWindow: Sendable {
 
     @MainActor init(app: NSRunningApplication, background: Bool, guide: Bool) throws {
         guard AxisController.allows(app), AXPermission.trusted,
-              let bundle = app.bundleIdentifier, let process = ProcessIdentity.of(app.processIdentifier),
-              let row = PilotWindows.selected(Self.windows(), pid: app.processIdentifier, background: background),
+              let bundle = app.bundleIdentifier, let process = ProcessIdentity.of(app.processIdentifier) else {
+            throw FreefallFailure.denied
+        }
+        guard let row = PilotWindows.selected(Self.windows(), pid: app.processIdentifier, background: background),
               let id = row[kCGWindowNumber] as? CGWindowID, id != kCGNullWindowID else {
-            throw FreefallFailure.unavailable
+            throw PilotError("没有找到唯一的目标窗口。请打开要操作的窗口并切到前台，再开始收听。")
         }
         self.app = app
         self.bundle = bundle
@@ -68,21 +70,41 @@ struct FreefallWindow: Sendable {
         return frame
     }
 
-    // 在原版 Executor 前台窗口堆栈检查之外逐事件检查具体窗口编号，后台按同进程窗口顺序检查。
+    // 移植原版 Executor.clickStack，授权范围收紧到同一个窗口编号。
+    // 系统 Dock 可能报告整屏大小的层。只有系统命中测试确认该点属于目标进程，
+    // 才忽略该层。真实 Dock 按钮、通知、其他应用和本插件的交互区依旧拦截。
+    static func clickStack(_ windows: [NSDictionary], id: CGWindowID, pid: pid_t, background: Bool,
+                           point: CGPoint?, dockPID: () -> pid_t? = systemDock,
+                           hitPID: (CGPoint) -> pid_t? = { AXNode.systemWide.element(at: $0)?.pid }) -> [StackedWindow] {
+        let own = OwnWindows.snapshot()
+        func entry(_ frame: CGRect, target: Bool) -> StackedWindow {
+            StackedWindow(x: frame.minX, y: frame.minY, w: frame.width, h: frame.height, isTarget: target)
+        }
+        var stack = background ? [] : own.takingClicks.map { entry($0, target: false) }
+        for row in windows {
+            guard let frame = PilotWindows.frame(row), (row[kCGWindowAlpha] as? Double ?? 1) > 0 else { continue }
+            let owner = row[kCGWindowOwnerPID] as? pid_t
+            let number = row[kCGWindowNumber] as? CGWindowID
+            if background && owner != pid { continue }
+            if owner == getpid(), let number, own.clickThrough.contains(Int(number)) { continue }
+            if !background, let point, frame.contains(point),
+               row[kCGWindowLayer] as? Int32 == CGWindowLevelForKey(.dockWindow),
+               row[kCGWindowName] as? String == "Dock", frame == CGDisplayBounds(CGMainDisplayID()),
+               let owner, owner == dockPID(), hitPID(point) == pid { continue }
+            stack.append(entry(frame, target: owner == pid && number == id))
+        }
+        return stack
+    }
+
+    private static func systemDock() -> pid_t? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock")
+            .first { $0.bundleURL?.path == "/System/Library/CoreServices/Dock.app" }?.processIdentifier
+    }
+
     static func hitsWindow(_ point: CGPoint, id: CGWindowID, pid: pid_t, background: Bool,
                            windows: [NSDictionary]) -> Bool {
-        let own = OwnWindows.snapshot()
-        if !background && own.takingClicks.contains(where: { $0.contains(point) }) { return false }
-        for row in windows {
-            guard let frame = PilotWindows.frame(row), frame.contains(point),
-                  let owner = row[kCGWindowOwnerPID] as? pid_t, let number = row[kCGWindowNumber] as? CGWindowID
-            else { continue }
-            if let alpha = row[kCGWindowAlpha] as? Double, alpha <= 0 { continue }
-            if background && owner != pid { continue }
-            if owner == getpid(), own.clickThrough.contains(Int(number)) { continue }
-            return owner == pid && number == id
-        }
-        return false
+        let stack = clickStack(windows, id: id, pid: pid, background: background, point: point)
+        return stack.first { $0.contains(point.x, point.y) }?.isTarget == true
     }
 
     func capture(_ frame: CGRect) async throws -> CGImage {

@@ -125,12 +125,13 @@ import ImageIO
     private static func windowsAndFrames() throws {
         typealias Window = LiveScreen.Window
         func item(_ pid: Int, _ id: Int, _ layer: Int = 0) -> NSDictionary {
-            [kCGWindowOwnerPID as String: pid, kCGWindowNumber as String: id, kCGWindowLayer as String: layer]
+            [kCGWindowOwnerPID as String: pid, kCGWindowNumber as String: id, kCGWindowLayer as String: layer,
+             kCGWindowBounds as String: CGRect(x: 8, y: 12, width: 720, height: 480).dictionaryRepresentation]
         }
         let bound = Window(pid: 4, id: 42)
-        precondition(Window.first([item(9, 90, 25), item(4, 42), item(4, 41)], pid: 4) == bound)
+        precondition(Window.first([item(9, 90, 25), item(4, 42), item(4, 41, 1)], pid: 4) == bound)
         precondition(Window.first([item(9, 90), item(4, 42)], pid: 4) == nil)
-        precondition(Window.first([item(4, 41), item(4, 42)], pid: 4) != bound)
+        precondition(Window.first([item(4, 41)], pid: 4) != bound)
         precondition(Window.first([], pid: 4) == nil)
         precondition(bound.accepts(42, owner: 4, layer: 0, onScreen: true))
         precondition(!bound.accepts(42, owner: 5, layer: 0, onScreen: true))

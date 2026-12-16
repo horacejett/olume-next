@@ -1,4 +1,5 @@
 import FreefallCore
+import FreefallClient
 import AppKit
 @preconcurrency import ApplicationServices
 
@@ -89,6 +90,30 @@ import AppKit
         return await waitUntil { app.isActive && self.target == app }
     }
 
+    // 只在用户从菜单明确选择应用时重新打开无窗的进程。不可用时不切换到其他应用。
+    private func selectWindow(_ app: NSRunningApplication) async -> Bool {
+        guard await activate(app), !Task.isCancelled else { return false }
+        guard request.visual else { return true }
+        let pid = app.processIdentifier
+        if PilotWindows.candidates(FreefallWindow.windows(), pid: pid, background: true).isEmpty {
+            guard let url = app.bundleURL, Bundle(url: url)?.bundleIdentifier == app.bundleIdentifier,
+                  !app.isTerminated, bound == app else { return false }
+            let config = NSWorkspace.OpenConfiguration()
+            config.createsNewApplicationInstance = false
+            config.promptsUserIfNeeded = false
+            guard (try? await NSWorkspace.shared.openApplication(at: url, configuration: config)) == app else {
+                return false
+            }
+        }
+        let deadline = Date().addingTimeInterval(CaptureOptions().targetWait)
+        while !ended && !Task.isCancelled && !app.isTerminated && bound == app {
+            if target == app, LiveScreen.Window.front(app) != nil { return true }
+            guard Date() < deadline else { break }
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return false }
+        }
+        return false
+    }
+
     private func startupFailure() {
         if !Task.isCancelled { end("error") }
     }
@@ -154,8 +179,8 @@ import AppKit
         window.busy()
         transition = Task { [weak self] in
             guard let self else { return }
-            if let app, !(await activate(app)) {
-                if !Task.isCancelled { pause("未能切到所选应用，请检查目标窗口。") }
+            if let app, !(await selectWindow(app)) {
+                if !Task.isCancelled { pause("没找到可用窗口。请将目标窗口打开并切到前台，再重新选择。") }
                 return
             }
             guard !Task.isCancelled else { return }

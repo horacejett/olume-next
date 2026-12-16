@@ -197,7 +197,14 @@ private struct BrainMessage: Decodable {
             process?.write(Data(#"{"stale_target":true}"#.utf8))
             return
         }
-        let outcome = try await target.execute(line, seq: seq, approved: approved, forceConfirmation: force)
+        let outcome: AxisOutcome
+        do {
+            outcome = try await target.execute(line, seq: seq, approved: approved, forceConfirmation: force)
+        } catch is FreefallPointChanged {
+            guard !approved, valid, !Task.isCancelled else { throw FreefallFailure.stale }
+            process?.write(Data(#"{"stale_target":true}"#.utf8))
+            return
+        }
         try Task.checkCancellation()
         guard valid else { throw FreefallFailure.stale }
         switch outcome {

@@ -4,14 +4,27 @@ import AppKit
 import FreefallCore
 import FreefallClient
 
+// 只表示尚未派发的指令。已经提交的输入不能借此自动重放。
+struct FreefallPointChanged: Error {}
+
 struct FreefallSequence {
     private(set) var last = 0
     private var first = 1
+    private var lastMotion = 0
+    private let clock = SessionClock()
+    private var history = FrameHistory(staleMs: 0, capacity: 128)
+
+    // 原版 Brain._small_change 的默认阈值。结构变化由调用方无条件作废。
+    static func small(_ rect: [Int], in mapping: Mapping) -> Bool {
+        rect.count == 4 && rect[2] * rect[3] * 50 < mapping.shotW * mapping.shotH
+    }
 
     // 每次观察均产生不同 seq。保留同一画面的整个连续区间，不缓存旧截图。
-    mutating func record(changed: Bool) -> Int {
+    mutating func record(changed: Bool, motion: [Int]? = nil) -> Int {
         last += 1
         if changed { first = last }
+        if motion != nil { lastMotion = last }
+        history.record(seq: UInt32(last), ts: clock.now(), changedRect: motion ?? [])
         return last
     }
 
@@ -29,6 +42,16 @@ struct FreefallSequence {
     }
 
     func accepts(_ seq: Int) -> Bool { first <= seq && seq <= last }
+    // ClientSession 的坐标检查。审核中的点击也要核验，不使用 1.5 秒宽限期。
+    func affected(_ seq: Int, command: Command) -> Bool {
+        guard seq < lastMotion else { return false }
+        if case let .press(keys) = command, keys == ["escape"] { return false }
+        if case .drag = command { return true }
+        guard let point = command.point else { return command.isMutating }
+        guard let oldest = history.entries.first, seq >= oldest.seq else { return true }
+        return history.isStale(seq: UInt32(seq), now: clock.now(), point: point)
+    }
+
     mutating func invalidate() { first = last + 1 }
 }
 
@@ -161,9 +184,11 @@ actor FreefallDriver {
         }
         focus = focused?.element
         selection = editing
-        let changed = pixelsChanged || pixels.mapping != mapping || !sameWindow || !sameRows || !sameRefs || !sameFocus
+        let structureChanged = pixels.mapping != mapping || !sameWindow || !sameRows || !sameRefs || !sameFocus
+        let motion = pixelsChanged ? changedRect : nil
+        let changed = structureChanged || motion.map { !FreefallSequence.small($0, in: pixels.mapping) } == true
         if changed { approval.invalidate() }
-        let seq = sequence.record(changed: changed)
+        let seq = sequence.record(changed: changed, motion: motion)
         rows = next
         mapping = pixels.mapping
         scannedWindow = tree.window.element
@@ -194,6 +219,10 @@ actor FreefallDriver {
         approval.invalidate()
         guard sequence.accepts(seq), let mapping else { throw FreefallFailure.stale }
         let command = try FreefallPolicy.parse(line, mapping: mapping, guide: target.mode == .guide)
+        if sequence.affected(seq, command: command) {
+            if approved { throw FreefallFailure.stale }
+            throw FreefallPointChanged()
+        }
         let frame = try target.bounds()
         let display = mapping.display
         guard frame == CGRect(x: display.x, y: display.y, width: display.widthPt, height: display.heightPt) else {
@@ -206,7 +235,8 @@ actor FreefallDriver {
         var destination: FreefallControl?
         if case let .drag(_, _, x, y) = command {
             let end = mapping.toGlobal(Double(x), Double(y))
-            destination = try tree.control(tree.hit(CGPoint(x: end.0, y: end.1)))
+            guard let hit = try tree.hit(CGPoint(x: end.0, y: end.1)) else { throw FreefallFailure.unavailable }
+            destination = try tree.control(hit)
         }
         let identity = FreefallIdentity(line: line, seq: seq, force: force, window: tree.window.element,
                                         focus: tree.application.focused?.element, control: control, destination: destination)
@@ -248,9 +278,13 @@ actor FreefallDriver {
             guard let focus = tree.application.focused else { throw FreefallFailure.unavailable }
             return focus
         case .click, .double, .drag:
-            guard let point = command.point else { throw FreefallFailure.unavailable }
-            let pos = mapping.toGlobal(Double(point.x), Double(point.y))
-            return try tree.hit(CGPoint(x: pos.0, y: pos.1))
+            guard let shot = command.point else { throw FreefallFailure.unavailable }
+            let pos = mapping.toGlobal(Double(shot.x), Double(shot.y))
+            let point = CGPoint(x: pos.0, y: pos.1)
+            guard FreefallWindow.hitsWindow(point, id: target.id, pid: target.pid,
+                                            background: target.background, windows: FreefallWindow.windows())
+            else { throw FreefallFailure.stale }
+            return try tree.hit(point, coordinateClick: command.verb != "drag")
         default: return nil
         }
     }
@@ -279,6 +313,14 @@ actor FreefallDriver {
         }
         let executor = Executor(mode: bound.mode, targetApp: bound.bundle, poster: poster)
         executor.restrictClicksToTarget = true
+        if bound.mode == .drive, let shot = command.point {
+            let pos = mapping.toGlobal(Double(shot.x), Double(shot.y))
+            executor.windowStack = {
+                guard (try? bound.bounds()) == frame else { return nil }
+                return FreefallWindow.clickStack(FreefallWindow.windows(), id: bound.id, pid: bound.pid,
+                                                  background: false, point: CGPoint(x: pos.0, y: pos.1))
+            }
+        }
         executor.preferAX = false
         defer { executor.releaseAll() }
         let result: ExecOutcome

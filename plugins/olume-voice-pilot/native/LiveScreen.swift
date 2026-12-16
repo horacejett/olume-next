@@ -15,38 +15,36 @@ extension AXNode {
     }
 }
 
-// macOS 可在标准窗口之前单独列出标题栏按钮。仅当同进程、紧邻、
-// AX 焦点窗口和三个系统按钮的边界都吻合时跳过这一层，绝不按尺寸猜测。
+// Freefall 按 PID 过滤可采集窗口。单窗授权下用焦点窗口消除歧义，
+// 不要求应用向辅助功能公开标题栏按钮，也不按尺寸或排列顺序猜测。
 enum PilotWindows {
-    struct TitleBar {
-        let window: CGRect
-        let buttons: CGRect
+    static func focusedFrame(_ pid: pid_t) -> CGRect? {
+        let app = AXNode.application(pid: pid)
+        guard AXUIElementSetMessagingTimeout(app.element, 0.25) == .success,
+              let window = app.relatedNode(kAXFocusedWindowAttribute), window.pid == pid else { return nil }
+        return window.frame
+    }
 
-        static func focused(_ pid: pid_t) -> TitleBar? {
-            let app = AXNode.application(pid: pid)
-            guard AXUIElementSetMessagingTimeout(app.element, 0.25) == .success,
-                  let window = app.relatedNode(kAXFocusedWindowAttribute), window.pid == pid,
-                  window.subrole == "AXStandardWindow", let frame = window.frame else { return nil }
-            var buttons = CGRect.null
-            for key in [kAXCloseButtonAttribute, kAXMinimizeButtonAttribute, kAXZoomButtonAttribute] {
-                guard let button = window.relatedNode(key), button.pid == pid,
-                      let box = button.frame, !box.isEmpty, frame.contains(box) else { return nil }
-                buttons = buttons.union(box)
-            }
-            return TitleBar(window: frame, buttons: buttons)
+    static func candidates(_ windows: [NSDictionary], pid: pid_t, background: Bool) -> [NSDictionary] {
+        var result: [NSDictionary] = []
+        for row in windows {
+            guard let owner = row[kCGWindowOwnerPID] as? pid_t, let layer = row[kCGWindowLayer] as? Int,
+                  (row[kCGWindowAlpha] as? Double ?? 1) > 0, frame(row) != nil else { continue }
+            // 调用方只传入 optionOnScreenOnly 的窗口列表。
+            let source = CaptureSource.Window(pid: owner, onScreen: row[kCGWindowIsOnscreen] as? Bool ?? true, layer: layer)
+            if !background && result.isEmpty && source.onScreen && layer == 0 && owner != pid { return [] }
+            if CaptureSource.capturable(pid: pid, windows: [source]) { result.append(row) }
         }
+        return result
     }
 
     static func selected(_ windows: [NSDictionary], pid: pid_t, background: Bool,
-                         titleBar: (pid_t) -> TitleBar? = TitleBar.focused) -> NSDictionary? {
-        var rows = windows.lazy.filter {
-            $0[kCGWindowLayer] as? Int == 0 && (!background || $0[kCGWindowOwnerPID] as? pid_t == pid)
-        }.makeIterator()
-        guard let top = rows.next(), top[kCGWindowOwnerPID] as? pid_t == pid else { return nil }
-        guard let next = rows.next(), next[kCGWindowOwnerPID] as? pid_t == pid,
-              let small = frame(top), let main = frame(next), main.contains(small), main != small,
-              let bar = titleBar(pid), same(main, bar.window), same(small, bar.buttons) else { return top }
-        return next
+                         focusedFrame: (pid_t) -> CGRect? = PilotWindows.focusedFrame) -> NSDictionary? {
+        let rows = candidates(windows, pid: pid, background: background)
+        guard rows.count > 1 else { return rows.first }
+        guard let focused = focusedFrame(pid) else { return nil }
+        let matches = rows.filter { row in frame(row).map { same($0, focused) } == true }
+        return matches.count == 1 ? matches.first : nil
     }
 
     static func frame(_ row: NSDictionary) -> CGRect? {

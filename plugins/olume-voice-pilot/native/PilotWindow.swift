@@ -21,6 +21,7 @@ final class PilotWindow: NSPanel, NSWindowDelegate, NSMenuDelegate, NSTextViewDe
     var target: NSRunningApplication? { picker.selectedItem?.representedObject as? NSRunningApplication }
     var isExposed: Bool { isVisible && occlusionState.contains(.visible) }
     override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
 
     var text: String {
         get { editor.string }
@@ -41,6 +42,8 @@ final class PilotWindow: NSPanel, NSWindowDelegate, NSMenuDelegate, NSTextViewDe
         isReleasedWhenClosed = false
         isRestorable = false
         hidesOnDeactivate = false
+        // 沿用 Freefall OverlayPanel 的焦点策略，点击确认时不抢走目标应用的键盘焦点。
+        becomesKeyOnlyIfNeeded = true
         isFloatingPanel = true
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
