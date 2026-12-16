@@ -576,7 +576,7 @@ extension PilotSession {
             return pause("请在系统设置的「辅助功能」中允许言出法随，再试一次。")
         }
         do {
-            let screen = try FreefallTarget(app: app, background: background, guide: guide)
+            let screen = try FreefallTarget(app: app, background: background, guide: guide, panel: window)
             var brain = VisionProcess.executable
             var write: (Data) -> Void = { FileHandle.standardOutput.write($0 + Data([10])) }
             #if PILOT_TEST

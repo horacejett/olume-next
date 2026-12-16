@@ -1,0 +1,121 @@
+--- a/Sources/FreefallClient/BrainConnection.swift
++++ b/Sources/FreefallClient/BrainConnection.swift
+@@ -19,3 +19,10 @@
+
++    var embedded = false
++
+     public func connect() {
++        if embedded {
++            isOpen = true
++            onOpen?()
++            return
++        }
+         let t = session.webSocketTask(with: url)
+--- a/Sources/FreefallClient/ClientSession.swift
++++ b/Sources/FreefallClient/ClientSession.swift
+@@ -173,3 +173,9 @@
+
+-    public init(config: SessionConfig, overlay: OverlayController? = nil) {
++    public var embeddedReadElements: ((Mapping) throws -> [ElementEntry<AXNode>])?
++    public var embeddedElements: ((UInt32, String, [ElementEntry<AXNode>]) -> Void)?
++    public var embeddedBeforeExecute: ((Command, Mapping, AXNode?) -> ExecOutcome?)?
++    var embeddedError: ((String) -> Void)?
++    var embeddedTables: [UInt32: String] = [:]
++
++    public init(config: SessionConfig, overlay: OverlayController? = nil, poster: EventPoster? = nil) {
+         self.config = config
+@@ -178,3 +184,3 @@
+         self.overlay = overlay
+-        executor = Executor(mode: config.mode, targetApp: config.targetApp, clock: clock)
++        executor = Executor(mode: config.mode, targetApp: config.targetApp, poster: poster, clock: clock)
+         executor.restrictClicksToTarget = config.captureMode.restrictsClicks(targetApp: config.targetApp)
+@@ -231,3 +237,3 @@
+         // Connect only after the takeover tap is installed in drive mode.
+-        if config.inputTap || config.mode == .drive {
++        if !connection.embedded && (config.inputTap || config.mode == .drive) {
+             let t = UserInputTap(clock: clock)
+@@ -261,3 +267,3 @@
+         }
+-        installCrashRelease()
++        if !connection.embedded { installCrashRelease() }
+     }
+@@ -278,2 +284,3 @@
+         connection.close()
++        if connection.embedded { detachEmbedded() }
+     }
+@@ -296,2 +303,3 @@
+         }
++        if connection.embedded { return }
+         stateTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.publishState() }
+@@ -303,5 +311,11 @@
+         }
+-        c.onLog = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
++        if !connection.embedded {
++            c.onLog = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
++        }
+         c.onError = { [weak self] e in
+             DispatchQueue.main.async {
++                if self?.connection.embedded == true {
++                    self?.failEmbedded("所选窗口采集已中断。")
++                    return
++                }
+                 self?.events.log(e)
+@@ -319,3 +333,3 @@
+         }
+-        watchTargetApp()
++        if !connection.embedded { watchTargetApp() }
+     }
+@@ -327,2 +341,6 @@
+     func captureStartFailed(_ source: ScreenCapturer, error: Error, permitted: Bool) {
++        if connection.embedded {
++            failEmbedded(permitted ? "无法启动所选窗口的采集。" : "请在系统设置中允许录制屏幕。")
++            return
++        }
+         guard capturer === source, !source.stopped else { return }
+@@ -554,6 +572,17 @@
+         let target = config.targetApp
++        let embedded = connection.embedded
++        let read = embeddedReadElements
+         axWork.async { [weak self] in
+             let t0 = Date()
+-            let app = AXSearch.app(target: target, bound: bound)
+-            let (entries, truncated) = ElementReader.table(of: app, mapping: mapping)
++            let entries: [ElementEntry<AXNode>], truncated: Bool
++            if embedded {
++                guard let read, let rows = try? read(mapping) else {
++                    DispatchQueue.main.async { [weak self] in self?.failEmbedded("无法核验所选窗口，请重新选择。") }
++                    return
++                }
++                (entries, truncated) = (rows, false)
++            } else {
++                let app = AXSearch.app(target: target, bound: bound)
++                (entries, truncated) = ElementReader.table(of: app, mapping: mapping)
++            }
+             let ms = Date().timeIntervalSince(t0) * 1000
+@@ -576,3 +605,5 @@
+         let size = [mapping.shotW, mapping.shotH]
+-        if let last = lastTable, last.size == size, ElementOrdering.sameTable(last.entries, entries) {
++        if let last = lastTable, last.size == size, ElementOrdering.sameTable(last.entries, entries),
++           !connection.embedded || sameEmbeddedRefs(last.entries, entries) {
++            if connection.embedded { publishEmbedded(seq, last.id, last.entries) }
+             send(EventType.axElements, AXElements(table: last.id, frameSeq: seq, frame: size, elements: nil, unchanged: true))
+@@ -582,2 +613,3 @@
+         lastTable = (id, entries, size)
++        if connection.embedded { publishEmbedded(seq, id, entries) }
+         send(EventType.axElements, AXElements(table: id, frameSeq: seq, frame: size, elements: entries.map(\.info),
+@@ -981,3 +1013,5 @@
+             guard let self, self.generation == ticket else { return }
+-            let out = backend.execute(command, mapping: mapping)
++            let checked = self.checkEmbedded(command, mapping, nil)
++            guard self.generation == ticket else { return }
++            let out = checked ?? backend.execute(command, mapping: mapping)
+             DispatchQueue.main.async {
+@@ -1006,4 +1040,6 @@
+             guard let self, self.generation == ticket else { return }
+-            let out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
+-                                             axOnly: cmd.ax_only == true)
++            let checked = self.checkEmbedded(command, mapping, entry.ref)
++            guard self.generation == ticket else { return }
++            let out = checked ?? backend.executeElement(command, node: entry.ref, expected: entry.snapshot,
++                                                        mapping: mapping, axOnly: cmd.ax_only == true)
+             DispatchQueue.main.async {

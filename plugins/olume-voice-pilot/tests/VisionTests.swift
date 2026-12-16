@@ -11,6 +11,9 @@ import AppKit
     var searchFocused = false
     var lastJPEG = ""
 
+    var captureFailure: ((Error) -> Void)?
+    func watch(_ failed: @escaping (Error) -> Void) { captureFailure = failed }
+
     func observe() async throws -> Data {
         seq += 1
         let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 320, pixelsHigh: 200,
@@ -233,13 +236,20 @@ private struct Outgoing: Decodable {
         changed.session.watch()
         try await changed.wait { !changed.requests.isEmpty }
         changed.screen.changed = true
-        let seq = changed.screen.seq
-        try await changed.wait { changed.screen.seq > seq }
         try await changed.reply("click 50 50")
         try await changed.reply("say \"目标已变动\"")
         try await changed.wait { !changed.results.isEmpty }
         precondition(changed.screen.moves.isEmpty)
         changed.session.stop()
+
+        // 采集失败必须终止等待中的真实规划器，不能再把晚到的计划送往窗口。
+        let disconnected = Scenario()
+        try await disconnected.wait { !disconnected.requests.isEmpty }
+        let staleID = disconnected.requests[0].id
+        disconnected.screen.captureFailure?(FreefallFailure.stale)
+        disconnected.session.receive(ModelReply(type: "modelResult", id: staleID, text: "click 5 5", error: nil))
+        precondition(!disconnected.screen.current && !disconnected.errors.isEmpty)
+        precondition(disconnected.requests.last?.type == "cancelModel" && disconnected.screen.moves.isEmpty)
 
         let zoom = Scenario()
         try await zoom.reply("inspect 140 10 40 40")

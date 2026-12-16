@@ -1,5 +1,5 @@
 // Freefall v0.2.0 e92774592，MIT，见 vendor/freefall/LICENSE。
-// ClientSession.swift::pump/runElement 的适配入口。一个 actor 串行持有 AX 引用、画面和确认票据。
+// 只保留单窗授权与输入保护。会话、动作队列和执行回执由 FreefallClient.ClientSession 持有。
 import AppKit
 import FreefallCore
 import FreefallClient
@@ -20,9 +20,11 @@ struct FreefallSequence {
     }
 
     // 每次观察均产生不同 seq。保留同一画面的整个连续区间，不缓存旧截图。
-    mutating func record(changed: Bool, motion: [Int]? = nil) -> Int {
-        last += 1
-        if changed { first = last }
+    mutating func record(changed: Bool, motion: [Int]? = nil, seq: Int? = nil) -> Int {
+        let next = seq ?? last + 1
+        // 上游 AX 队列繁忙时会跳过中间表，不能假设跳过的画面没有变化。
+        if changed || next != last + 1 { first = next }
+        last = next
         if motion != nil { lastMotion = last }
         history.record(seq: UInt32(last), ts: clock.now(), changedRect: motion ?? [])
         return last
@@ -55,20 +57,7 @@ struct FreefallSequence {
     mutating func invalidate() { first = last + 1 }
 }
 
-struct FreefallDrawing: Sendable {
-    let command: Command
-    let mapping: Mapping
-    let bounds: CGRect
-    let element: CGRect?
-}
-
-enum FreefallResult: Sendable {
-    case outcome(AxisOutcome)
-    case drawing(FreefallDrawing)
-    case delay(Int)
-}
-
-private struct FreefallIdentity: Equatable {
+struct FreefallIdentity: Equatable {
     let line: String
     let seq: Int
     let force: Bool
@@ -112,225 +101,41 @@ final class FreefallPoster: EventPoster {
     }
 }
 
-actor FreefallDriver {
-    private let target: FreefallWindow
-    private var epoch = 0
-    private var round = 0
-    private var sequence = FreefallSequence()
-    private var gate = FrameGate()
-    private var rows: [FreefallEntry] = []
-    private var mapping: Mapping?
-    private var scannedWindow: AXUIElement?
-    private var focus: AXUIElement?
-    private var selection: AxisEditing?
-    private var approval = FreefallApproval<FreefallIdentity>()
+// 在原版执行队列再次比对控件与选区。单窗授权不会延伸到 AXValue 覆盖或全局键盘回退。
+struct FreefallPermission {
+    let target: FreefallWindow
+    let identity: FreefallIdentity
+    let frame: CGRect
+    let node: AXNode?
 
-    init(_ target: FreefallWindow) { self.target = target }
-
-    func finish(_ next: Int) {
-        guard next > round else { return }
-        round = next
-        approval.invalidate()
-    }
-
-    func recheck(epoch token: Int, round request: Int) async throws {
+    func check(_ command: Command, mapping: Mapping, element: AXNode?) -> ExecOutcome? {
         do {
-            _ = try await observe(epoch: token)
-        } catch {
-            if token == epoch && request == round { approval.invalidate() }
-            throw error
-        }
-    }
-
-    func reset(_ next: Int) {
-        guard next > epoch else { return }
-        epoch = next
-        sequence.invalidate()
-        gate.reset()
-        rows.removeAll()
-        mapping = nil
-        scannedWindow = nil
-        focus = nil
-        selection = nil
-        approval.invalidate()
-    }
-
-    func observe(epoch token: Int) async throws -> Data {
-        reset(token)
-        guard token == epoch else { throw CancellationError() }
-        let frame = try target.bounds()
-        let before = try FreefallTree(target: target, frame: frame)
-        let image = try await target.capture(frame)
-        try Task.checkCancellation()
-        guard token == epoch else { throw CancellationError() }
-        let pixels = try FreefallPixels(image: image, bounds: frame, id: target.id)
-        let tree = try FreefallTree(target: target, frame: frame)
-        guard before.window.element == tree.window.element else { throw FreefallFailure.stale }
-        let next = try tree.table(pixels.mapping)
-        guard try target.bounds() == frame else { throw FreefallFailure.stale }
-        let changedRect = gate.feed(pixels.grid, width: pixels.mapping.shotW, height: pixels.mapping.shotH)
-        let sameWindow = scannedWindow == tree.window.element
-        let sameRows = ElementOrdering.sameTable(rows, next)
-        let sameRefs = zip(rows, next).allSatisfy { before, after in
-            before.ref.element == after.ref.element && ElementCheck.changed(before.snapshot, after.snapshot) == nil
-        }
-        let focused = tree.application.focused
-        let editing = focused?.selection
-        let sameFocus = focused?.element == focus && editing == selection
-        var pixelsChanged = changedRect != nil
-        if let changedRect, sameFocus, editing?.range.length == 0, let box = focused?.frame,
-           FreefallSequence.caret(changedRect, in: box, mapping: pixels.mapping, insertionX: focused?.insertionX) {
-            pixelsChanged = false
-        }
-        focus = focused?.element
-        selection = editing
-        let structureChanged = pixels.mapping != mapping || !sameWindow || !sameRows || !sameRefs || !sameFocus
-        let motion = pixelsChanged ? changedRect : nil
-        let changed = structureChanged || motion.map { !FreefallSequence.small($0, in: pixels.mapping) } == true
-        if changed { approval.invalidate() }
-        let seq = sequence.record(changed: changed, motion: motion)
-        rows = next
-        mapping = pixels.mapping
-        scannedWindow = tree.window.element
-        let elements = next.map { row -> AXElementInfo in
-            var info = row.info
-            info.enabled = row.snapshot.enabled
-            return info
-        }
-        var result = FreefallFrame(seq: seq, jpeg: pixels.jpeg, width: pixels.mapping.shotW,
-                                   height: pixels.mapping.shotH, elements: elements, changed: changed, app: target.name)
-        if let focus, let field = next.first(where: { $0.ref.element == focus }), let number = field.info.n {
-            result.editing = editing?.hint(number)
-            if field.info.role == "AXSearchField" || (field.info.role == "AXTextField" && field.ref.subrole == "AXSearchField") {
-                result.focusedSearch = number
-            }
-        }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.withoutEscapingSlashes]
-        return try encoder.encode(result)
-    }
-
-    func execute(_ line: String, seq: Int, approved: Bool, force: Bool, epoch token: Int, round request: Int) throws -> FreefallResult {
-        reset(token)
-        finish(request)
-        guard token == epoch && request == round else { throw CancellationError() }
-        // 先撤销旧票。解析失败、失焦、对象不匹配均不能留下可重放的授权。
-        var ticket = approval
-        approval.invalidate()
-        guard sequence.accepts(seq), let mapping else { throw FreefallFailure.stale }
-        let command = try FreefallPolicy.parse(line, mapping: mapping, guide: target.mode == .guide)
-        if sequence.affected(seq, command: command) {
-            if approved { throw FreefallFailure.stale }
-            throw FreefallPointChanged()
-        }
-        let frame = try target.bounds()
-        let display = mapping.display
-        guard frame == CGRect(x: display.x, y: display.y, width: display.widthPt, height: display.heightPt) else {
-            throw FreefallFailure.stale
-        }
-        let tree = try FreefallTree(target: target, frame: frame)
-        guard tree.window.element == scannedWindow else { throw FreefallFailure.stale }
-        let node = try resolve(command, tree: tree, mapping: mapping)
-        let control = try node.map(tree.control)
-        var destination: FreefallControl?
-        if case let .drag(_, _, x, y) = command {
-            let end = mapping.toGlobal(Double(x), Double(y))
-            guard let hit = try tree.hit(CGPoint(x: end.0, y: end.1)) else { throw FreefallFailure.unavailable }
-            destination = try tree.control(hit)
-        }
-        let identity = FreefallIdentity(line: line, seq: seq, force: force, window: tree.window.element,
-                                        focus: tree.application.focused?.element, control: control, destination: destination)
-        var prompt = try FreefallPolicy.confirmation(command, role: control?.snapshot.role ?? "",
-                                                    labels: control?.labels ?? [], editing: control?.selection,
-                                                    subrole: control?.subrole ?? "")
-        if force && prompt == nil { prompt = FreefallPolicy.forcedPrompt(command, labels: control?.labels ?? []) }
-        if let message = try ticket.validate(identity, approved: approved, prompt: prompt) {
-            approval = ticket
-            return .outcome(.confirmation(message))
-        }
-        guard try target.bounds() == frame, tree.application.focused?.element == identity.focus,
-              try node.map(tree.control) == control else { throw FreefallFailure.stale }
-        try Task.checkCancellation()
-        if command.isShow || command.verb == "say" {
-            return .drawing(FreefallDrawing(command: command, mapping: mapping, bounds: frame, element: node?.frame))
-        }
-        switch command {
-        case let .wait(ms): return .delay(ms)
-        case .inspect, .done: return .outcome(.completed("已完成。"))
-        case let .type(text), let .typeElement(_, text):
-            guard let node, let control else { throw FreefallFailure.unavailable }
-            try insert(text, into: node, expected: control, tree: tree)
-        default:
-            try perform(command, node: node, control: control, frame: frame, mapping: mapping)
-        }
-        return .outcome(.completed("已在所选窗口执行。"))
-    }
-
-    private func resolve(_ command: Command, tree: FreefallTree, mapping: Mapping) throws -> AXNode? {
-        if let n = command.element {
-            guard let row = rows.first(where: { $0.info.n == n }), !row.ref.isSecure,
-                  ElementCheck.changed(row.snapshot, ElementReader.snapshot(row.ref)) == nil,
-                  row.ref.enabled else { throw FreefallFailure.stale }
-            return row.ref
-        }
-        switch command {
-        case .type, .press:
-            guard let focus = tree.application.focused else { throw FreefallFailure.unavailable }
-            return focus
-        case .click, .double, .drag:
-            guard let shot = command.point else { throw FreefallFailure.unavailable }
-            let pos = mapping.toGlobal(Double(shot.x), Double(shot.y))
-            let point = CGPoint(x: pos.0, y: pos.1)
-            guard FreefallWindow.hitsWindow(point, id: target.id, pid: target.pid,
-                                            background: target.background, windows: FreefallWindow.windows())
+            guard try target.bounds() == frame, mapping.display.id == target.id,
+                  try FreefallPolicy.parse(identity.line, mapping: mapping, guide: target.mode == .guide) == command
             else { throw FreefallFailure.stale }
-            return try tree.hit(point, coordinateClick: command.verb != "drag")
-        default: return nil
-        }
-    }
-
-    // 原版 axType 会在不确定的写入后尝试键盘回退。绑定到选定控件时只写一次 AXSelectedText。
-    private func insert(_ text: String, into node: AXNode, expected: FreefallControl, tree: FreefallTree) throws {
-        guard node.isText, node.isSettable(kAXSelectedTextAttribute) else { throw FreefallFailure.denied }
-        if tree.application.focused?.element != node.element {
-            guard node.set(kAXFocusedAttribute, kCFBooleanTrue) else { throw FreefallFailure.unavailable }
-        }
-        guard try target.bounds() == tree.frame, tree.application.focused?.element == node.element,
-              try tree.control(node) == expected else { throw FreefallFailure.stale }
-        try Task.checkCancellation()
-        guard node.set(kAXSelectedTextAttribute, text as CFString) else { throw FreefallFailure.unavailable }
-    }
-
-    private func perform(_ command: Command, node: AXNode?, control: FreefallControl?,
-                         frame: CGRect, mapping: Mapping) throws {
-        let bound = target
-        let poster = FreefallPoster(target: bound.background ? .process(bound.pid) : .system, poster: CGEventPoster()) { event in
-            guard (try? bound.bounds()) == frame else { return false }
-            guard let x = event.x, let y = event.y else { return true }
-            let point = CGPoint(x: x, y: y)
-            return frame.contains(point) && FreefallWindow.hitsWindow(point, id: bound.id, pid: bound.pid,
-                                                                     background: bound.background, windows: FreefallWindow.windows())
-        }
-        let executor = Executor(mode: bound.mode, targetApp: bound.bundle, poster: poster)
-        executor.restrictClicksToTarget = true
-        if bound.mode == .drive, let shot = command.point {
-            let pos = mapping.toGlobal(Double(shot.x), Double(shot.y))
-            executor.windowStack = {
-                guard (try? bound.bounds()) == frame else { return nil }
-                return FreefallWindow.clickStack(FreefallWindow.windows(), id: bound.id, pid: bound.pid,
-                                                  background: false, point: CGPoint(x: pos.0, y: pos.1))
+            let tree = try FreefallTree(target: target, frame: frame)
+            guard tree.window.element == identity.window, tree.application.focused?.element == identity.focus,
+                  try node.map(tree.control) == identity.control,
+                  command.element == nil || element?.element == node?.element else { throw FreefallFailure.stale }
+            if case let .drag(_, _, x, y) = command {
+                let end = mapping.toGlobal(Double(x), Double(y))
+                guard let hit = try tree.hit(CGPoint(x: end.0, y: end.1)),
+                      try tree.control(hit) == identity.destination else { throw FreefallFailure.stale }
             }
+            switch command {
+            case let .type(text), let .typeElement(_, text):
+                guard let node, let control = identity.control, target.mode != .guide,
+                      node.isText, node.isSettable(kAXSelectedTextAttribute) else { throw FreefallFailure.denied }
+                if tree.application.focused?.element != node.element {
+                    guard node.set(kAXFocusedAttribute, kCFBooleanTrue) else { throw FreefallFailure.unavailable }
+                }
+                guard try target.bounds() == frame, tree.application.focused?.element == node.element,
+                      try tree.control(node) == control else { throw FreefallFailure.stale }
+                return ExecOutcome(ok: node.set(kAXSelectedTextAttribute, text as CFString), via: "ax-insert")
+            default: return nil
+            }
+        } catch {
+            return ExecOutcome(ok: false, error: "window_changed", via: "none")
         }
-        executor.preferAX = false
-        defer { executor.releaseAll() }
-        let result: ExecOutcome
-        if command.element != nil {
-            guard let node, let control else { throw FreefallFailure.stale }
-            result = executor.executeElement(command, node: node, expected: control.snapshot, mapping: mapping, axOnly: true)
-        } else {
-            guard CGEventPoster.canPost else { throw FreefallFailure.denied }
-            result = executor.execute(command, mapping: mapping)
-        }
-        guard result.ok else { throw FreefallFailure.unavailable }
     }
 }

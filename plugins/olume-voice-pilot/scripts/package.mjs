@@ -193,6 +193,7 @@ function sourceDigest() {
     ...assets,
     'scripts/package.mjs',
     'scripts/freefall-swift.sh',
+    ...filesUnder('scripts/embedded'),
     'scripts/brain-runtime.py',
     ...filesUnder('scripts/brain-runtime'),
     ...filesUnder('vendor/python'),

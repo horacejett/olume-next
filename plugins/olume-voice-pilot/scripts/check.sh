@@ -42,7 +42,7 @@ node --test tests/worker.cjs
 
 # 用同一份 FreefallCore / FreefallClient 模块的上游离线测试，构建产物隔离在临时目录。
 plugins="$(xcode-select -p)/usr/lib/swift/host/plugins/testing"
-set -- --package-path vendor/freefall/swift --scratch-path "$out/upstream"
+set -- --package-path "$(cat "$libs/test-package")" --scratch-path "$out/upstream"
 if [ -f "$plugins/libTestingMacros.dylib" ]; then
   set -- "$@" -Xswiftc -plugin-path -Xswiftc "$plugins"
 fi

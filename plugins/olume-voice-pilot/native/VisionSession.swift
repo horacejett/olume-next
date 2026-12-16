@@ -2,6 +2,7 @@ import Foundation
 
 @MainActor protocol VisionTarget: AnyObject {
     var current: Bool { get }
+    func watch(_ failed: @escaping (Error) -> Void)
     func observe() async throws -> Data
     func execute(_ line: String, seq: Int, approved: Bool, forceConfirmation: Bool) async throws -> AxisOutcome
     func finish()
@@ -39,8 +40,6 @@ private struct BrainMessage: Decodable {
     private let visible: () -> Bool
     private let send: (Data) -> Void
     private let publish: (Event) -> Void
-    private var read: Task<Data, Error>?
-    private var monitor: Task<Void, Never>?
     private var run: Task<Void, Never>?
     private var process: VisionProcess?
     private var validate: Task<Void, Never>?
@@ -51,7 +50,6 @@ private struct BrainMessage: Decodable {
     private var sentSeq = 0
     private var queue: [String] = []
     private var stopped = false
-    private var executing = false
     var confirming: Bool { confirmation != nil }
     var busy: Bool { run != nil }
     private var valid: Bool { !stopped && visible() && target.current }
@@ -67,37 +65,20 @@ private struct BrainMessage: Decodable {
         self.publish = publish
     }
 
-    // 持续观察只在本机更新 FrameGate 与控件表，收到指令后才按规划轮次发送图片。
+    // 上游 ClientSession 持续采集。请求新帧只等待它的回调，不重复启动轮询器。
     func watch() {
-        guard monitor == nil, !stopped else { return }
-        monitor = Task { [weak self] in
-            while !Task.isCancelled {
-                do {
-                    guard let self, !self.stopped else { break }
-                    if !executing && !confirming { _ = try await observe() }
-                } catch {
-                    self?.fail(error)
-                    break
-                }
-                try? await Task.sleep(for: .milliseconds(1200))
-            }
-        }
+        guard !stopped else { return }
+        target.watch { [weak self] error in self?.fail(error) }
     }
 
     private func observe() async throws -> Data {
         guard valid else { throw FreefallFailure.stale }
-        if let read { return try await read.value }
-        let task = Task { [target] in
-            let data = try await target.observe()
-            try Task.checkCancellation()
-            guard self.valid else { throw FreefallFailure.stale }
-            let frame = try JSONDecoder().decode(Observation.self, from: data)
-            if frame.changed { self.lastChange = frame.seq }
-            return data
-        }
-        read = task
-        defer { read = nil }
-        return try await task.value
+        let data = try await target.observe()
+        try Task.checkCancellation()
+        guard valid else { throw FreefallFailure.stale }
+        let frame = try JSONDecoder().decode(Observation.self, from: data)
+        if frame.changed { lastChange = frame.seq }
+        return data
     }
 
     private func snapshot() async throws -> Data {
@@ -122,6 +103,7 @@ private struct BrainMessage: Decodable {
     }
 
     private func plan(_ text: String) async throws {
+        watch()
         let initial = try await snapshot()
         try Task.checkCancellation()
         let child = VisionProcess()
@@ -186,8 +168,6 @@ private struct BrainMessage: Decodable {
     private func execute(_ message: BrainMessage, approved: Bool) async throws {
         guard let line = message.line, let seq = message.seq, seq == sentSeq, let force = message.confirm,
               request.engine != "preview", valid else { throw FreefallFailure.denied }
-        executing = true
-        defer { executing = false }
         // 同轮命令逐条确认目标。只有尚未派发、且没有消费用户确认的操作允许换图再规划。
         if !approved { _ = try await observe() }
         try Task.checkCancellation()
@@ -271,9 +251,7 @@ private struct BrainMessage: Decodable {
         confirmation = nil
         queue.removeAll()
         watchdog?.cancel()
-        monitor?.cancel()
         validate?.cancel()
-        read?.cancel()
         run?.cancel()
         run = nil
         process?.stop()

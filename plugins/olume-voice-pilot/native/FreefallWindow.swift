@@ -4,9 +4,6 @@ import AppKit
 import ApplicationServices
 import FreefallCore
 import FreefallClient
-import ImageIO
-import ScreenCaptureKit
-import UniformTypeIdentifiers
 
 enum FreefallFailure {
     static let stale = PilotError("窗口、焦点或画面已变化，请观察当前窗口后重新操作。")
@@ -106,27 +103,6 @@ struct FreefallWindow: Sendable {
         let stack = clickStack(windows, id: id, pid: pid, background: background, point: point)
         return stack.first { $0.contains(point.x, point.y) }?.isTarget == true
     }
-
-    func capture(_ frame: CGRect) async throws -> CGImage {
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        guard let window = content.windows.first(where: { $0.windowID == id }),
-              let owner = window.owningApplication, owner.processID == pid, owner.bundleIdentifier == bundle,
-              window.windowLayer == 0, window.isOnScreen, PilotWindows.same(frame, window.frame),
-              try bounds() == frame else { throw FreefallFailure.stale }
-        let filter = SCContentFilter(desktopIndependentWindow: window)
-        let config = SCStreamConfiguration()
-        let size = Mapping.frameSize(widthPt: frame.width, heightPt: frame.height, scale: Double(filter.pointPixelScale))
-        config.width = size.0
-        config.height = size.1
-        config.pixelFormat = kCVPixelFormatType_32BGRA
-        config.capturesAudio = false
-        config.showsCursor = false
-        config.ignoreShadowsSingleWindow = true
-        if #available(macOS 14.2, *) { config.includeChildWindows = false }
-        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        guard try bounds() == frame else { throw FreefallFailure.stale }
-        return image
-    }
 }
 
 struct FreefallFrame: Encodable, Sendable {
@@ -139,37 +115,4 @@ struct FreefallFrame: Encodable, Sendable {
     let app: String
     var editing: String?
     var focusedSearch: Int?
-}
-
-struct FreefallPixels {
-    let jpeg: Data
-    let grid: [UInt8]
-    let mapping: Mapping
-    static let limit = 500 * 1024
-
-    // 重新绘制去掉无关元数据。只编码当前单窗图像，超限时降低 JPEG 质量。
-    init(image: CGImage, bounds: CGRect, id: CGWindowID) throws {
-        let w = image.width, h = image.height
-        guard (1...1280).contains(w), (1...1280).contains(h),
-              let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
-              let bytes = context.data else { throw FreefallFailure.unavailable }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        guard let pixels = context.makeImage() else { throw FreefallFailure.unavailable }
-        grid = FrameGate.grid(bytes: bytes, width: w, height: h, bytesPerRow: context.bytesPerRow)
-        mapping = Mapping(shotW: w, shotH: h, display: .init(id: id, x: bounds.minX, y: bounds.minY,
-                          widthPt: bounds.width, heightPt: bounds.height, scale: CGFloat(w) / bounds.width))
-        for quality in [0.70, 0.50, 0.30, 0.12] {
-            let output = NSMutableData()
-            guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil)
-            else { break }
-            CGImageDestinationAddImage(destination, pixels, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
-            if CGImageDestinationFinalize(destination), output.length < Self.limit {
-                jpeg = output as Data
-                return
-            }
-        }
-        throw PilotError("窗口图像过大，请缩小窗口。")
-    }
 }

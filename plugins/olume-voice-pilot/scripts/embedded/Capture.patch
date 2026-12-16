@@ -1,0 +1,97 @@
+--- a/Sources/FreefallClient/Capture.swift
++++ b/Sources/FreefallClient/Capture.swift
+@@ -45,2 +45,8 @@
+     public var targetApp: String?
++    // OLUME 仅授权当前单窗。在开始异步枚举窗口前绑定进程实例。
++    public var windowID: CGWindowID?
++    public var windowPID: pid_t? {
++        didSet { windowOwner = windowPID.flatMap(ProcessIdentity.of) }
++    }
++    private(set) var windowOwner: ProcessIdentity?
+     /// Private mode with a target app: mask, crop and bind to its process.
+@@ -108,2 +114,3 @@
+     public func start() async throws {
++        try options.validateWindowRequest()
+         var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+@@ -151,6 +158,10 @@
+             guard let app = targetApp, let id = ProcessIdentity.of(app.processID) else { throw Self.stoppedError }
+-            filter = SCContentFilter(display: scDisplay, including: [app], exceptingWindows: [])
++            if let windowID = options.windowID {
++                filter = try windowFilter(windowID, owner: id, in: content)
++            } else {
++                filter = SCContentFilter(display: scDisplay, including: [app], exceptingWindows: [])
++            }
+             bound = id
+             // Crop only here, to the process matched and bound above.
+-            if options.cropToTarget {
++            if options.windowID == nil && options.cropToTarget {
+                 targetPID = id.pid
+@@ -174,2 +185,3 @@
+         if stopped { stop() }  // stop() raced the asynchronous start
++        else if options.windowID != nil { scheduleWindowHeartbeat(filter) }
+     }
+@@ -196,3 +208,9 @@
+         cfg.height = h
+-        if area != fullDisplay {
++        if options.windowID != nil {
++            // 独立窗口的流已经按窗口裁剪，不能再套用显示器坐标的 sourceRect。
++            cfg.scalesToFit = true
++            cfg.capturesAudio = false
++            cfg.ignoreShadowsSingleWindow = true
++            if #available(macOS 14.2, *) { cfg.includeChildWindows = false }
++        } else if area != fullDisplay {
+             cfg.sourceRect = CGRect(x: area.x - fullDisplay.x, y: area.y - fullDisplay.y, width: area.widthPt, height: area.heightPt)
+@@ -201,3 +219,3 @@
+         cfg.pixelFormat = kCVPixelFormatType_32BGRA
+-        cfg.showsCursor = true
++        cfg.showsCursor = options.windowID == nil
+         cfg.queueDepth = 3
+@@ -339,2 +357,3 @@
+     public func stream(_ stream: SCStream, didStopWithError error: Error) {
++        if options.windowID != nil { return stopWindowCapture() }
+         onError?("capture stopped: \(error.localizedDescription)")
+@@ -343,5 +362,14 @@
+     public func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
+-        guard type == .screen, sb.isValid, let pb = sb.imageBuffer else { return }
++        guard type == .screen, sb.isValid, !stopped else { return }
++        let info = (CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
++        let status = (info?[.status] as? Int).flatMap(SCFrameStatus.init(rawValue:))
++        if options.windowID != nil {
++            switch status {
++            case .complete: break
++            case .started, .idle: return
++            default: return stopWindowCapture()
++            }
++        }
++        guard let pb = sb.imageBuffer else { return }
+         refreshRegionIfDue()
+-        let info = (CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
+         // This frame's own geometry: masking and mapping never use another config's.
+@@ -349,3 +377,3 @@
+         // Only complete frames carry new pixels; idle/blank/suspended do not.
+-        if let raw = info?[.status] as? Int, let status = SCFrameStatus(rawValue: raw), status != .complete {
++        if let status, status != .complete {
+             if status != .idle { return }
+@@ -354,2 +382,6 @@
+         }
++        processPixels(pb, area: area)
++    }
++
++    func processPixels(_ pb: CVPixelBuffer, area: DisplayGeometry) {
+         framesSeen += 1
+@@ -378,3 +410,9 @@
+         var windows: Int?
+-        if options.guardsFrames {
++        if options.windowID != nil {
++            guard windowIsCurrent(), let data = windowJPEG(pb), windowIsCurrent() else {
++                return stopWindowCapture()
++            }
++            windows = 1
++            jpeg = data
++        } else if options.guardsFrames {
+             // Private mode: only while the bound process instance is
+@@ -447,3 +485,3 @@
+         onFrame(CapturedFrame(jpeg: jpeg, seq: seq, ts: ts, width: width, height: height, display: area, changedRect: changed,
+-                              cropped: area != fullDisplay, windows: windows))
++                              cropped: options.windowID != nil || area != fullDisplay, windows: windows))
+     }
