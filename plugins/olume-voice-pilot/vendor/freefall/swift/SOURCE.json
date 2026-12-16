@@ -1,0 +1,21 @@
+{
+  "repository": "https://github.com/walidboulanouar/freefall",
+  "tag": "v0.2.0",
+  "commit": "e92774592e0f7502c630040acdf3fe2df6da1872",
+  "license": "MIT",
+  "copyright": "Copyright (c) 2026 Freefall contributors",
+  "licenseFile": "../LICENSE",
+  "licenseSha256": "88609e5af51d7179633b2f967375596b4d99dc9f3c58d713d3be57b23ba9d9ad",
+  "checked": "2026-12-16",
+  "root": "app",
+  "digestList": "SHA256SUMS",
+  "digestSha256": "2e6626838a9d51a4d5921228c21b9029d029af75b264a4d3ea23f50310630769",
+  "direct-port": ["Sources/FreefallCore", "Sources/FreefallClient", "Tests/FreefallCoreTests", "Tests/FreefallClientTests"],
+  "scope": "所有库源码和 SHA256SUMS 中的离线测试均按上游路径原样提取。排除独立应用、CLI、示例程序、资源、依赖真实桌面的端到端测试和无关测试。",
+  "adapted-port": {
+    "Package.swift": {
+      "upstreamSha256": "e20712497e71ab7c6a35e38bd86e51e643df5c8d3d34b92860a380811c5f8ced",
+      "changes": "仅保留两个库及其测试，删除 FreefallApp、freefall-client、FixtureApp 和 FreefallAppTests 对应产品或目标声明。"
+    }
+  }
+}

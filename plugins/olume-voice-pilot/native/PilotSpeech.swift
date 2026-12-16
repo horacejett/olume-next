@@ -17,6 +17,7 @@ final class PilotSpeech {
     }
 
     // 仅供用户明确授权的实时提供方，默认不导出声音。回调须在启动前设置。
+    var freeform = false
     var pcm16: (@Sendable (Data) -> Void)?
     private let event: (Event) -> Void
     private let visible: () -> Bool
@@ -147,7 +148,7 @@ final class PilotSpeech {
         let audio = live ? try LiveAudio(format: format, analyzer: analyzer, pcm16: pcm16) : nil
         try record(into: input, format: format, live: audio)
         if live {
-            try await Self.observeLive(transcriber) { [weak self] next in
+            try await Self.observeLive(transcriber, freeform: freeform) { [weak self] next in
                 guard let self, !self.ended else { return }
                 guard self.visible() else { return self.finish("助手已隐藏，实时语音已停止。") }
                 self.event(next)
@@ -164,12 +165,12 @@ final class PilotSpeech {
     }
 
     @available(macOS 26, *)
-    static func observeLive(_ transcriber: SpeechTranscriber, event: @escaping (Event) -> Void) async throws {
+    static func observeLive(_ transcriber: SpeechTranscriber, freeform: Bool = false, event: @escaping (Event) -> Void) async throws {
         var live = LiveUtterance()
         for try await result in transcriber.results {
             try Task.checkCancellation()
             let events = live.update(String(result.text.characters), start: result.range.start.seconds,
-                                     end: result.range.end.seconds, final: result.isFinal)
+                                     end: result.range.end.seconds, final: result.isFinal, freeform: freeform)
             for next in events {
                 try Task.checkCancellation()
                 event(next)

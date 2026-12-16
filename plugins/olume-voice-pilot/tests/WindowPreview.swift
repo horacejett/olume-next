@@ -6,11 +6,17 @@ import AppKit
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         let output = URL(fileURLWithPath: CommandLine.arguments[1])
-        for state in ["guide", "assist", "install"] {
+        for state in ["guide", "assist", "install", "vision", "preview"] {
             let dark = state == "assist"
-            let panel = PilotWindow(guide: !dark)
+            let engine = ["vision", "preview"].contains(state) ? state : nil
+            let panel = PilotWindow(guide: !dark && engine == nil, engine: engine)
             panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            if dark {
+            if let engine {
+                panel.visualTitle = engine == "preview" ? "仅预演" : "OLUME 视觉"
+                panel.text = "帮我找到有外滩的那座城市。"
+                panel.live(cloud: false)
+                panel.tell("正在根据画面规划，随时可以说“停止”。")
+            } else if dark {
                 let popup = panel.contentView?.subviews.compactMap { $0 as? NSStackView }.first?
                     .arrangedSubviews.compactMap { $0 as? NSPopUpButton }.first
                 popup?.addItem(withTitle: "示例文稿")

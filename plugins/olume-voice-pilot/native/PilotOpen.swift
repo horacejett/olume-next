@@ -1,3 +1,4 @@
+import FreefallCore
 // Freefall v0.2.0，MIT。移植 instant.py 的 open 和 AX.swift 的 Apps.find。
 // 仅用户本机说出的独立口令可切换应用。云端、指引、固定目标和示例均不能改变目标。
 import AppKit

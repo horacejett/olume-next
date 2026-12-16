@@ -30,7 +30,7 @@ final class PilotWindow: NSPanel, NSWindowDelegate, NSMenuDelegate, NSTextViewDe
         }
     }
 
-    init(guide: Bool) {
+    init(guide: Bool, engine: String? = nil) {
         let scroll = NSTextView.scrollableTextView()
         editor = scroll.documentView as! NSTextView
         super.init(
@@ -46,14 +46,15 @@ final class PilotWindow: NSPanel, NSWindowDelegate, NSMenuDelegate, NSTextViewDe
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         delegate = self
 
-        let scope = guide
-            ? "仅圈出所选应用中的控件，不点击或输入。"
-            : "自动执行日常操作。敏感操作会先请你确认。"
+        let scope: String
+        if engine == "preview" { scope = "仅预演。查看所选窗口并列出步骤，不会操作。" }
+        else if guide { scope = "在所选窗口显示指引，不点击或输入。" }
+        else { scope = "自动执行日常操作。敏感操作会先请你确认。" }
         let note = NSTextField(wrappingLabelWithString: scope + " 默认在本机识别普通话。")
         note.textColor = .secondaryLabelColor
         picker.setAccessibilityLabel("目标应用")
         picker.autoenablesItems = false
-        picker.addItem(withTitle: "跟随前台应用")
+        picker.addItem(withTitle: engine == nil || engine == "local" ? "跟随前台应用" : "选择要共享的应用")
         picker.menu?.delegate = self
         picker.target = self
         picker.action = #selector(didSelect)
@@ -120,8 +121,10 @@ final class PilotWindow: NSPanel, NSWindowDelegate, NSMenuDelegate, NSTextViewDe
         picker.select(item)
     }
 
+    var visualTitle: String?
+
     func edit(offerInstallation: Bool = false) {
-        heading.stringValue = "中文指令"
+        heading.stringValue = visualTitle.map { $0 + " · 中文指令" } ?? "中文指令"
         listen.title = "开始收听"
         var actions = [stop, run]
         if #available(macOS 26, *) { actions.append(offerInstallation ? install : listen) }
@@ -130,8 +133,9 @@ final class PilotWindow: NSPanel, NSWindowDelegate, NSMenuDelegate, NSTextViewDe
 
     func live(cloud online: Bool) {
         heading.stringValue = online ? "Gemini Live · 共享单个窗口与语音" : "正在收听 · 本机普通话"
+        if let visualTitle { heading.stringValue = visualTitle + " · 正在收听" }
         listen.title = online ? "断开并暂停" : "暂停收听"
-        display(online ? [stop, listen] : [stop, cloud, listen], selectable: !online)
+        display(online || visualTitle != nil ? [stop, listen] : [stop, cloud, listen], selectable: !online)
     }
 
     func review(_ summary: String, app: String) {
@@ -181,7 +185,7 @@ final class PilotWindow: NSPanel, NSWindowDelegate, NSMenuDelegate, NSTextViewDe
         guard isExposed, picker.isEnabled else { return }
         let selected = target
         menu.removeAllItems()
-        menu.addItem(withTitle: "跟随前台应用", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: visualTitle == nil ? "跟随前台应用" : "选择要共享的应用", action: nil, keyEquivalent: "")
         let apps = NSWorkspace.shared.runningApplications.filter(AxisController.allows)
         for app in apps.sorted(by: { ($0.localizedName ?? "") < ($1.localizedName ?? "") }) {
             guard let name = app.localizedName, !name.isEmpty else { continue }

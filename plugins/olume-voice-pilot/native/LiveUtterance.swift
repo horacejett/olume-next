@@ -95,7 +95,7 @@ struct LiveUtterance {
         return [.halt]
     }
 
-    mutating func update(_ raw: String, start: Double, end: Double, final: Bool) -> [PilotSpeech.Event] {
+    mutating func update(_ raw: String, start: Double, end: Double, final: Bool, freeform: Bool = false) -> [PilotSpeech.Event] {
         guard !halted, start.isFinite, end.isFinite, start >= 0, end > start, end > through else { return [] }
         // 不因同一句的旧定稿、迟到的临时结果或重叠范围而重复执行。
         guard start + 0.001 >= through else { return [] }
@@ -111,6 +111,12 @@ struct LiveUtterance {
         guard raw.utf16.count <= 320 else { return final && !delivered.isEmpty ? halt() : [] }
         let parts = Self.clauses(raw)
         if parts.contains(where: Self.isStop) { return halt() }
+        // 视觉规划必须拿到原话，包括否定、条件和疑问，不能提前执行中间识别结果。
+        if freeform {
+            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return [] }
+            return final ? [.utterance(text)] : [.transcript(text)]
+        }
         if raw.contains("？") || raw.contains("?") {
             // “搜索框在哪里？”只能用于定位。“点击搜索？”一类不确定的动作不应执行。
             guard parts.count == 1, case .show = Self.earlyAction(parts[0]) else {

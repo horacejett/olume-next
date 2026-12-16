@@ -5,6 +5,17 @@ struct PilotRequest: Codable {
     let source: String
     let text: String
     var examplePID: Int32? = nil
+    var engine: String? = nil
+
+    var visual: Bool { ["vision", "background", "preview"].contains(engine ?? "") }
+    var visualTitle: String? {
+        switch engine {
+        case "vision": "OLUME 视觉"
+        case "background": "后台视觉"
+        case "preview": "仅预演"
+        default: nil
+        }
+    }
 }
 
 struct PilotError: LocalizedError {

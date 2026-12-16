@@ -1,9 +1,10 @@
 import AppKit
 
-// 只收一条启动请求。用户输入和选中的应用留在本机，不写日志，也不放到参数列表。
+// 首行是启动请求。后续行只接受当前视觉会话正在等待的模型回复。
 private func readRequest() -> PilotRequest? {
     guard let line = readLine(), line.utf8.count <= 4096,
           let request = try? JSONDecoder().decode(PilotRequest.self, from: Data(line.utf8)),
+          ["local", "vision", "preview", "background"].contains(request.engine ?? "local"),
           ["guide", "assist"].contains(request.mode) else { return nil }
     switch request.source {
     case "voice" where request.text.isEmpty: return request
@@ -14,6 +15,7 @@ private func readRequest() -> PilotRequest? {
 
 @main struct VoicePilot {
     @MainActor static func main() {
+        signal(SIGPIPE, SIG_IGN)
         guard let request = readRequest() else { exit(64) }
         guard let instance = PilotInstance() else {
             FileHandle.standardOutput.write(Data("{\"phase\":\"busy\"}\n".utf8))
@@ -36,7 +38,12 @@ private func readRequest() -> PilotRequest? {
         }
         // 停用、更新和 worker 退出都会关闭管道，即使主线程卡住也要终止。
         DispatchQueue.global(qos: .userInitiated).async {
-            _ = readLine()
+            while let line = readLine() {
+                guard request.visual, line.utf8.count <= 256 * 1024,
+                      let result = try? JSONDecoder().decode(ModelReply.self, from: Data(line.utf8)),
+                      result.type == "modelResult" else { break }
+                DispatchQueue.main.async { session.receive(result) }
+            }
             DispatchQueue.main.async { session.cancel() }
             usleep(500_000)
             exit(0)

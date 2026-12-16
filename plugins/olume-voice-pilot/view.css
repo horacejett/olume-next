@@ -76,7 +76,6 @@ h1 {
 }
 
 header span,
-#description,
 #voice-limit,
 #demo-tip,
 #voice-tip,
@@ -150,10 +149,6 @@ label:has(:focus-visible),
 .composer:has(textarea:focus) {
   outline: 2px solid var(--focus-ring, Highlight);
   outline-offset: 3px;
-}
-
-#description {
-  margin: 12px 0 20px;
 }
 
 #voice-limit,
@@ -424,5 +419,83 @@ details p + p {
 
   label {
     flex-basis: 100%;
+  }
+}
+
+#routing,
+#selection {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+#routing {
+  margin-top: 18px;
+}
+
+#selection {
+  flex: 1;
+}
+
+select {
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  min-height: 36px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+
+select:focus-visible {
+  outline: 2px solid var(--focus-ring, Highlight);
+  outline-offset: 2px;
+}
+
+#model {
+  flex: 1;
+}
+
+#choose-model {
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  --fill: var(--paper);
+}
+
+#description {
+  margin: 14px 0 8px;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+
+#disclosure,
+#model-hint,
+#active-model {
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+#model-hint,
+#active-model {
+  margin-top: 8px;
+}
+
+@media (max-width: 520px) {
+  #routing {
+    flex-wrap: wrap;
+  }
+  #selection,
+  #engine {
+    flex-basis: 100%;
+  }
+  select {
+    min-height: 44px;
   }
 }

@@ -2,7 +2,11 @@
 const { createInterface } = require('node:readline');
 const { createService } = require('./service.cjs');
 
-const service = createService();
+const service = createService({
+  notify(method, params) {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
+  },
+});
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 lines.on('line', async (line) => {
   let id;

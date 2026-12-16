@@ -1,3 +1,5 @@
+import FreefallCore
+import FreefallClient
 // Freefall v0.2.0 e92774592e0f7502c630040acdf3fe2df6da1872，MIT，见 vendor/freefall/LICENSE。
 // Copyright (c) 2026 Freefall contributors。离线模拟，不申请权限，不访问麦克风、系统窗口、网络或密钥。
 import AppKit

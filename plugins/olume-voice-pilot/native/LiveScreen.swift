@@ -1,3 +1,5 @@
+import FreefallCore
+import FreefallClient
 // Freefall v0.2.0 e92774592e0f7502c630040acdf3fe2df6da1872，MIT，见 vendor/freefall/LICENSE。
 // Copyright (c) 2026 Freefall contributors。适配 FreefallClient/Capture.swift 的私密模式。
 // ScreenCaptureKit 仅捕获首次选定的独立窗口，禁止切换到另一个窗口或回退到整个显示器。

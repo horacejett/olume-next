@@ -1,3 +1,4 @@
+import FreefallCore
 import AppKit
 @preconcurrency import ApplicationServices
 
@@ -18,6 +19,10 @@ import AppKit
     private var installing = false
     private var partial = false
     private var consent = false
+    private var vision: VisionSession?
+    private var visualApp: NSRunningApplication?
+    private var confirming: Bool { dispatcher.confirming || vision?.confirming == true }
+    private var background: Bool { request.engine == "background" }
     private var bound: NSRunningApplication?
     private var foreground: NSRunningApplication?
     private var online: GeminiLive?
@@ -28,7 +33,8 @@ import AppKit
     init(request: PilotRequest, emit: @escaping (String, String) -> Void) {
         self.request = request
         self.emit = emit
-        window = PilotWindow(guide: request.mode == "guide")
+        window = PilotWindow(guide: request.mode == "guide", engine: request.engine)
+        window.visualTitle = request.visualTitle
     }
 
     private var target: NSRunningApplication? {
@@ -101,6 +107,8 @@ import AppKit
     }
 
     #if PILOT_TEST
+    var fixtureReply: ((Data) -> Void)?
+    var fixtureBrain: URL?
     func startFixture(target: NSRunningApplication) {
         precondition(request.examplePID == target.processIdentifier && target.isActive)
         bound = target
@@ -116,15 +124,21 @@ import AppKit
         guard !ended else { return }
         switch action {
         case .hidden:
-            if !consent && (active || installing || dispatcher.busy || online != nil) { cancel() }
+            if !consent && (active || installing || dispatcher.busy || online != nil || vision != nil) { cancel() }
         case .stop: cancel()
         case .listen:
             if active { pause("已暂停。点「开始收听」继续。") } else { listen() }
         case .install: listen(install: true)
         case .run: submit(window.text)
         case .select: select(window.target)
-        case .cloud: connect()
+        case .cloud: if !request.visual { connect() }
         case .confirm:
+            if let vision, vision.confirming, window.isExposed {
+                window.busy()
+                window.text = ""
+                vision.approve()
+                return
+            }
             guard dispatcher.confirming, window.isExposed else { return }
             window.busy()
             window.text = ""
@@ -178,6 +192,7 @@ import AppKit
                 }
             }
         }
+        stream.freeform = request.visual
         speech = stream
         stream.start(install ? .install : .live)
     }
@@ -191,14 +206,18 @@ import AppKit
             window.tell(target.map { "正在收听。当前应用为「\($0.localizedName ?? "")」，说“停止”结束。" }
                 ?? "请切到目标应用，或从上方菜单选择。说“停止”结束。")
             emit("listening", "")
+            if request.visual {
+                if let app = eligibleVisualApp { prepareVision(app) }
+                else { window.tell("请先切到目标应用或从上方选择。说“停止”结束。") }
+            }
         case .transcript(let text):
-            if active && !dispatcher.confirming {
+            if active && !confirming {
                 partial = true
                 window.text = text
             }
         case .utterance(let text):
             partial = false
-            if active && online == nil && transition == nil && !dispatcher.confirming { submit(text) }
+            if active && online == nil && transition == nil && !confirming { submit(text) }
         case .halt: cancel()
         case .finishing: break
         case let .ended(message, offer):
@@ -207,12 +226,26 @@ import AppKit
     }
 
     private func submit(_ text: String) {
-        guard !ended, window.isExposed, !dispatcher.confirming, transition == nil,
+        guard !ended, window.isExposed, !confirming, transition == nil,
               foreground == NSWorkspace.shared.frontmostApplication else { return }
         if !active, LiveUtterance.isStop(text) { return cancel() }
         if !guide, bound == nil, online == nil, request.examplePID == nil,
-           !dispatcher.busy, transition == nil, let name = PilotOpen.name(text) {
+           !dispatcher.busy, transition == nil, let name = PilotOpen.name(text),
+           !request.visual || (vision == nil && request.engine != "preview" &&
+            (PilotOpen.systemApp(name) != nil || text.hasPrefix("切到") || text.hasPrefix("切换到"))) {
             switchTo(name)
+            return
+        }
+        if request.visual {
+            if vision == nil, let app = eligibleVisualApp { prepareVision(app) }
+            guard let vision else {
+                if eligibleVisualApp == nil {
+                    window.tell("请先切到目标窗口或在上方选择应用，再发出指令。")
+                    emit(active ? "listening" : "waiting", "")
+                }
+                return
+            }
+            vision.submit(text)
             return
         }
         guard let target else {
@@ -336,6 +369,9 @@ import AppKit
         online?.close()
         online = nil
         screen = nil
+        vision?.stop()
+        vision = nil
+        visualApp = nil
         dispatcher.clear()
     }
 
@@ -377,6 +413,10 @@ extension PilotSession {
         guard !ended, !consent, transition == nil, front != foreground else { return }
         foreground = front
         guard !installing else { return }
+        if vision != nil {
+            if background { return }
+            return pause("已停止共享原窗口。选择新目标后可继续。")
+        }
         if online != nil { return pause("共享窗口已变化，已断开 Gemini Live。") }
         if active || speech != nil {
             // 清空分析器，包括尚未定稿的上一句，禁止跨应用重放。
@@ -400,8 +440,12 @@ extension PilotSession {
         default: kind = .mouseDown
         }
         let key = kind == .keyDown && event.keyCode == Keys.escapeKeyCode ? Keys.escapeKeyCode : nil
-        let sample = ObservedInput(kind: kind, keyCode: key, time: event.timestamp)
-        let busy = dispatcher.busy || partial || online != nil || (active && transition != nil)
+        let sample = ObservedInput(kind: kind, keyCode: key,
+                                   userData: event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? 0,
+                                   time: event.timestamp)
+        let otherApp = background && visualApp != nil && foreground != visualApp
+        let busy = dispatcher.busy || (!otherApp && (partial || vision?.busy == true)) ||
+            online != nil || (active && transition != nil)
         switch input.observe(sample, agentBusy: busy) {
         case .ignore: break
         case .interrupt: interrupt("已由你接管，后续操作已取消。")
@@ -485,6 +529,68 @@ extension PilotSession {
         case .message(let text):
             if !dispatcher.confirming { window.tell(text) }
         case .failed(let message): pause(message)
+        }
+    }
+}
+
+extension PilotSession {
+    // 助手从 OLUME 打开。未主动选择时绝不把启动页当成共享目标。
+    private var eligibleVisualApp: NSRunningApplication? {
+        guard let app = target else { return nil }
+        if bound == nil && app.bundleIdentifier?.lowercased().hasPrefix("com.olume.next") == true { return nil }
+        return app
+    }
+
+    func receive(_ result: ModelReply) { vision?.receive(result) }
+
+    private func prepareVision(_ app: NSRunningApplication) {
+        guard vision == nil, !ended, window.isExposed else { return }
+        guard AXIsProcessTrusted() else {
+            let option = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+            _ = AXIsProcessTrustedWithOptions([option: true] as CFDictionary)
+            return pause("请在系统设置的「辅助功能」中允许言出法随，再试一次。")
+        }
+        do {
+            let screen = try FreefallTarget(app: app, background: background, guide: guide)
+            var brain = VisionProcess.executable
+            var write: (Data) -> Void = { FileHandle.standardOutput.write($0 + Data([10])) }
+            #if PILOT_TEST
+            if let fixtureBrain, let fixtureReply, app.bundleIdentifier == "app.olume.voicepilot.example" {
+                brain = fixtureBrain
+                write = fixtureReply
+            }
+            #endif
+            let session = VisionSession(target: screen, request: request, executable: brain,
+                                        visible: { [weak window] in window?.isExposed == true },
+                                        send: write,
+                                        publish: { [weak self] in self?.visionProgress($0) })
+            visualApp = app
+            vision = session
+            window.select(app)
+            if active {
+                session.watch()
+                window.tell("正在看「" + (app.localizedName ?? "所选窗口") + "」。直接说出目标，说“停止”结束。")
+            }
+        } catch {
+            pause((error as? PilotError)?.errorDescription ?? "无法共享这个窗口，请重新选择。")
+        }
+    }
+
+    private func visionProgress(_ event: VisionSession.Event) {
+        guard !ended, let app = visualApp else { return }
+        switch event {
+        case let .working(status):
+            progress(.working(status))
+        case let .confirm(reason):
+            progress(.confirm(reason, app))
+        case let .idle(label, summary):
+            progress(.idle(label))
+            if !partial { window.text = summary }
+        case let .failed(message):
+            #if PILOT_TEST
+            if fixtureReply != nil { print("视觉流程已暂停", message) }
+            #endif
+            pause(message)
         }
     }
 }

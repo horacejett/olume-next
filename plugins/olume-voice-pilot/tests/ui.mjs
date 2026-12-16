@@ -28,7 +28,7 @@ const waiting = {
 };
 const cancelled = { ...waiting, phase: 'cancelled', message: '已停止本次操作。' };
 
-async function pageFor(browser, t, reply) {
+async function pageFor(browser, t, reply, onTask = undefined) {
   const context = await browser.newContext({ locale: 'zh-CN', reducedMotion: 'reduce' });
   const errors = [];
   context.setDefaultTimeout(5000);
@@ -43,8 +43,15 @@ async function pageFor(browser, t, reply) {
 
   // 使用两个独立页面运行真实 main.js 与 client.js，让 Chromium 实际传递广播消息。
   const main = await context.newPage();
+  await main.exposeFunction(
+    'mockTask',
+    onTask ??
+      (() => {
+        throw Error('没有预期任务');
+      }),
+  );
   await main.exposeFunction('reply', (method, params) => {
-    assert.match(method, /^pilot\/(status|start|stop|example|demo)$/);
+    assert.match(method, /^pilot\/(status|start|stop|example|demo|modelResult)$/);
     return reply(method.slice('pilot/'.length), params);
   });
   await context.route('**/*', (route) => {
@@ -56,8 +63,15 @@ async function pageFor(browser, t, reply) {
       if (url.pathname === '/background') {
         return route.fulfill({
           contentType: 'text/html',
-          body: `<script>
-            window.cindy = { node: {
+          body: `<meta charset="utf-8"><script>
+            window.cindy = {
+              onHostMessage(listener){window.emitModel=listener;},
+              async send({type,kind,...input}) {
+                if(type!=='tasks-request') throw new Error('未预期的任务协议');
+                const data=await window.mockTask(kind,input);
+                return data?.failure ? {ok:false,error:{message:'仅测试的内部路径',code:data.failure}} : {ok:true,data};
+              },
+              node: {
               async request({ method, params }) {
                 return { ok: true, result: await window.reply(method, params) };
               }
@@ -66,9 +80,14 @@ async function pageFor(browser, t, reply) {
         });
       }
       if (
-        ['/main.js', '/client.js', '/main-view.html', '/view.css', '/view.js'].includes(
-          url.pathname,
-        )
+        [
+          '/main.js',
+          '/model.js',
+          '/client.js',
+          '/main-view.html',
+          '/view.css',
+          '/view.js',
+        ].includes(url.pathname)
       ) {
         return route.fulfill({
           path: fileURLToPath(new URL('..' + url.pathname, import.meta.url)),
@@ -143,7 +162,7 @@ test('言出法随主视图', async (t) => {
     await stop.waitFor();
     assert.deepEqual(calls[1], {
       method: 'start',
-      params: { mode: 'assist', text: '向下滚动', source: 'text' },
+      params: { engine: 'vision', mode: 'assist', text: '向下滚动', source: 'text' },
     });
     await stop.click();
     await page.getByText(cancelled.message).waitFor();
@@ -193,7 +212,7 @@ test('言出法随主视图', async (t) => {
       assert.deepEqual(starts, []);
       await page.getByRole('button', { name: '开始实时语音' }).press('Enter');
       await page.locator('#stop').waitFor();
-      assert.deepEqual(starts, [{ mode: 'assist', source: 'voice', text: '' }]);
+      assert.deepEqual(starts, [{ engine: 'vision', mode: 'assist', source: 'voice', text: '' }]);
       await layout(page, 'cindy-dark', 320, 600, 'waiting');
       await queried.promise;
       assert.equal(queries, 2);
@@ -259,7 +278,7 @@ test('言出法随主视图', async (t) => {
       await layout(page, 'default-light', 1016, 800, 'privacy');
       await page.locator('#voice').click();
       await page.locator('#stop').waitFor();
-      assert.deepEqual(requests, [{ mode: 'assist', source: 'voice', text: '' }]);
+      assert.deepEqual(requests, [{ engine: 'vision', mode: 'assist', source: 'voice', text: '' }]);
     },
   );
 
@@ -283,7 +302,7 @@ test('言出法随主视图', async (t) => {
       await layout(page, 'default-dark', 360, 740, 'text-' + mode);
       await page.locator('#send').click();
       await page.locator('#stop').waitFor();
-      assert.deepEqual(requests, [{ mode, source: 'text', text }]);
+      assert.deepEqual(requests, [{ engine: 'vision', mode, source: 'text', text }]);
     });
   }
 
@@ -344,7 +363,7 @@ test('言出法随主视图', async (t) => {
         assert.equal(await page.locator('textarea').inputValue(), text);
         const refreshed = await page.evaluate(async () => {
           const { held } = await navigator.locks.query();
-          const local = held.find(({ name }) => name.startsWith('olume-voice-pilot-v2:'));
+          const local = held.find(({ name }) => name.startsWith('olume-voice-pilot-v3:'));
           return new Promise((resolve) => {
             const bus = new BroadcastChannel(local.name);
             bus.onmessage = ({ data }) => {
@@ -363,7 +382,10 @@ test('言出法随主视图', async (t) => {
         await page.locator('#send').click();
         await page.locator('#stop').waitFor();
         assert.ok(await page.locator('#example').isDisabled());
-        assert.deepEqual(calls.at(-1), { method: 'start', params: { mode, source: 'text', text } });
+        assert.deepEqual(calls.at(-1), {
+          method: 'start',
+          params: { engine: 'vision', mode, source: 'text', text },
+        });
       },
     );
   }
@@ -428,7 +450,7 @@ test('言出法随主视图', async (t) => {
     await page.locator('#stop').click();
     await page.getByText(cancelled.message).waitFor();
     assert.deepEqual(actions, [
-      { method: 'demo', params: { mode: 'guide' } },
+      { method: 'demo', params: { engine: 'vision', mode: 'guide' } },
       { method: 'stop', params: { id: waiting.id } },
     ]);
     assert.equal(await page.locator('textarea').inputValue(), '请勿发送');
@@ -445,7 +467,7 @@ test('言出法随主视图', async (t) => {
       page.evaluate(async () =>
         (await navigator.locks.query()).held
           .map(({ name }) => name)
-          .filter((name) => name.startsWith('olume-voice-pilot-v2:')),
+          .filter((name) => name.startsWith('olume-voice-pilot-v3:')),
       );
     await page.waitForSelector('#voice:enabled');
     const first = await channels();
@@ -500,7 +522,7 @@ test('主视图卸载后活动会话持续发状态心跳，瞬时故障可恢�
     navigator: { locks: { request: (name) => assert.equal(channel.name, name) } },
     BroadcastChannel: class {
       constructor(name) {
-        assert.match(name, /^olume-voice-pilot-v2:[a-f0-9-]{36}$/);
+        assert.match(name, /^olume-voice-pilot-v3:[a-f0-9-]{36}$/);
         this.name = name;
         channel = this;
       }
@@ -547,4 +569,266 @@ test('主视图卸载后活动会话持续发状态心跳，瞬时故障可恢�
   }
   assert.equal(timers.size, 0);
   assert.deepEqual(calls, ['pilot/status', 'pilot/start', ...Array(10).fill('pilot/status')]);
+});
+
+const route = {
+  agentKind: 'codex',
+  providerId: 'my-provider',
+  model: 'vision-pro',
+  effort: 'medium',
+  fastMode: false,
+};
+const testCaps = {
+  hiddenTasks: true,
+  operations: ['create', 'get', 'send', 'getRun', 'readMessages', 'cancel'],
+  messageAttachments: { kinds: ['image'] },
+};
+const testTask = {
+  taskId: 'mock-task',
+  status: 'active',
+  permissionMode: 'ask',
+  revision: 7,
+  hidden: true,
+  resolvedConfig: route,
+};
+const testRun = {
+  taskId: testTask.taskId,
+  status: 'completed',
+  acceptedConfig: route,
+  runId: 'run-1',
+  inputMessageId: 'input',
+  outputMessageId: 'output',
+};
+
+async function plannerPage(browser, t, scenario = 'ok') {
+  const calls = [];
+  const tasks = [];
+  const answers = [];
+  const sent = Promise.withResolvers();
+  const receipt = Promise.withResolvers();
+  let nonce;
+  let body = 'click 1';
+  const page = await pageFor(
+    browser,
+    t,
+    (method, params) => {
+      calls.push({ method, params });
+      if (method === 'modelResult') answers.push(params);
+      if (method === 'stop') return cancelled;
+      return calls.some((call) => call.method === 'start')
+        ? { ...waiting, source: 'voice', mode: 'assist' }
+        : idle;
+    },
+    (kind, input) => {
+      tasks.push({ kind, input });
+      if (kind === 'models') return { models: [{ route }] };
+      if (kind === 'capabilities')
+        return scenario === 'denied' ? { failure: 'PERMISSION_DENIED' } : testCaps;
+      if (kind === 'create')
+        return scenario === 'auto' ? { ...testTask, permissionMode: 'auto' } : testTask;
+      if (kind === 'get')
+        return scenario === 'changed'
+          ? { ...testTask, resolvedConfig: { ...route, providerId: 'other' } }
+          : testTask;
+      if (kind === 'send') {
+        nonce = /BEGIN_OLUME_([a-f0-9]{32})/.exec(input.text)?.[1];
+        sent.resolve();
+        if (scenario === 'network') return { failure: 'HOST_NOT_READY' };
+        if (scenario === 'pending') return receipt.promise;
+        return scenario === 'abort' ? { ...testRun, status: 'running' } : testRun;
+      }
+      if (kind === 'getRun') return { ...testRun, status: 'running' };
+      if (kind === 'cancel') return { ...testRun, status: 'cancelled' };
+      if (kind === 'readMessages') {
+        if (!input.after)
+          return {
+            items: [{ id: 'input', role: 'user', content: '本次输入' }],
+            nextCursor: 'page-2',
+          };
+        return {
+          items: [
+            {
+              id: 'another',
+              role: scenario === 'tool' ? 'tool_use' : 'assistant',
+              content: '不要取这里',
+            },
+            {
+              id: 'output',
+              role: 'assistant',
+              content: [
+                {
+                  type: 'text',
+                  text:
+                    'BEGIN_OLUME_' +
+                    nonce +
+                    '\n' +
+                    body +
+                    '\nEND_OLUME_' +
+                    (scenario === 'tampered' ? 'mismatch' : nonce),
+                },
+              ],
+            },
+          ],
+        };
+      }
+      throw Error('未预期的模型方法');
+    },
+  );
+  const main = page.context().pages()[0];
+  const event = (id, kind = 'plan', method = 'pilot/model') =>
+    main.evaluate((envelope) => globalThis.emitModel(envelope), {
+      name: 'node-notification',
+      type: 'event',
+      method,
+      params: { id, sessionId: waiting.id, kind, prompt: '仅处理本次指令', jpeg: '/9j/AP/Z' },
+    });
+  const start = async () => {
+    await page.locator('#voice').click();
+    await page.locator('#stop').waitFor();
+  };
+  await page.waitForSelector('#voice:enabled');
+  return {
+    page,
+    event,
+    start,
+    tasks,
+    calls,
+    answers,
+    sent,
+    receipt,
+    setBody: (text) => {
+      body = text;
+    },
+  };
+}
+
+test('视觉规划使用隔离的 OLUME 任务', async (t) => {
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+
+  await t.test(
+    '默认前台操作，选路后保持来源、独立目录及权限，规划和检查仅接收各自答案',
+    async (t) => {
+      const f = await plannerPage(browser, t);
+      const { page } = f;
+      assert.equal(await page.locator('#engine').inputValue(), 'vision');
+      assert.match(
+        await page.locator('#disclosure').innerText(),
+        /屏幕录制.*窗口.*截图.*指令.*回复.*后台任务.*费用/,
+      );
+      assert.deepEqual(f.tasks, []);
+      await page.locator('#choose-model').click();
+      await page.waitForSelector('#model:enabled');
+      await page.locator('#model').selectOption({ index: 1 });
+      assert.match(await page.locator('#model-hint').innerText(), /Codex.*my-provider.*vision-pro/);
+      await page.locator('#engine').selectOption('background');
+      assert.match(await page.locator('#description').innerText(), /切到其他应用/);
+      await layout(page, 'default-dark', 360, 800, 'vision-model');
+      await f.start();
+      assert.deepEqual(f.calls[1].params, {
+        mode: 'assist',
+        engine: 'background',
+        source: 'voice',
+        text: '',
+      });
+      assert.match(
+        await page.locator('#active-model').innerText(),
+        /Codex.*my-provider.*vision-pro/,
+      );
+      await f.event('plan');
+      assert.deepEqual(
+        f.tasks.map((t) => t.kind),
+        ['models', 'capabilities', 'create', 'get', 'send', 'readMessages', 'readMessages'],
+      );
+      const created = f.tasks[2].input;
+      assert.ok(created.hidden && created.isolatedWorkspace);
+      assert.equal('permissionMode' in created, false);
+      assert.deepEqual(created.route, route);
+      const sent = f.tasks[4].input;
+      assert.deepEqual(sent.attachments, [{ name: 'window.jpg', base64: '/9j/AP/Z' }]);
+      assert.equal(sent.expectedRevision, testTask.revision);
+      assert.match(sent.text, /最新指令.*窗口截图/);
+      assert.match(sent.text, /不调用任何工具/);
+      assert.deepEqual(f.answers, [{ id: 'plan', sessionId: waiting.id, text: 'click 1' }]);
+      f.setBody('{"ok":true}');
+      await f.event('check', 'check');
+      assert.deepEqual(f.answers[1], { id: 'check', sessionId: waiting.id, text: '{"ok":true}' });
+      assert.equal(f.tasks.filter((task) => task.kind === 'create').length, 1);
+      assert.doesNotMatch(
+        await page.locator('body').innerText(),
+        /仅处理本次指令|click 1|BEGIN_OLUME/,
+      );
+    },
+  );
+
+  await t.test('仅预演跟随插件任务模型，切换到本机快捷指令后不走模型', async (t) => {
+    const f = await plannerPage(browser, t);
+    await f.page.locator('#engine').selectOption('preview');
+    assert.match(await f.page.locator('#description').innerText(), /仅预演不会点击或输入/);
+    await f.start();
+    await f.event('plan');
+    assert.equal('route' in f.tasks.find((task) => task.kind === 'create').input, false);
+    assert.equal(f.calls[1].params.engine, 'preview');
+    await f.page.waitForSelector('#active-model:visible');
+    assert.match(
+      await f.page.locator('#active-model').innerText(),
+      /Codex.*my-provider.*vision-pro/,
+    );
+    await f.page.locator('#stop').click();
+    await f.page.waitForSelector('#voice:enabled');
+    await f.page.locator('#engine').selectOption('local');
+    assert.ok(await f.page.locator('#selection').isHidden());
+    assert.ok(await f.page.locator('#active-model').isHidden());
+    assert.ok(await f.page.locator('#disclosure').isHidden());
+    const count = f.tasks.length;
+    await f.start();
+    await f.event('invalid');
+    assert.equal(f.tasks.length, count);
+    assert.match(f.answers.at(-1).error, /视觉会话/);
+  });
+
+  for (const [scenario, message] of /** @type {[string,RegExp][]} */ ([
+    ['network', /网络/],
+    ['denied', /授权/],
+    ['auto', /询问/],
+    ['changed', /模型或来源/],
+    ['tampered', /本次结果/],
+    ['tool', /本次结果/],
+  ])) {
+    await t.test('错误处理不重发也不泄露内部错误 ' + scenario, async (t) => {
+      const f = await plannerPage(browser, t, scenario);
+      await f.start();
+      await f.event('plan');
+      assert.match(f.answers[0].error, message);
+      assert.doesNotMatch(f.answers[0].error, /内部路径/);
+      assert.equal(
+        f.tasks.filter((task) => task.kind === 'send').length,
+        ['network', 'tampered', 'tool'].includes(scenario) ? 1 : 0,
+      );
+    });
+  }
+
+  for (const scenario of ['abort', 'pending']) {
+    await t.test(
+      '处理中或未收单时取消，只停止关联任务且不再转发迟到回复 ' + scenario,
+      async (t) => {
+        const f = await plannerPage(browser, t, scenario);
+        await f.start();
+        const delivering = f.event('plan');
+        await f.sent.promise;
+        if (scenario === 'abort') await f.event('plan', 'plan', 'pilot/cancelModel');
+        else {
+          await f.page.locator('#stop').click();
+          await f.page.waitForSelector('#voice:enabled');
+          f.receipt.resolve({ ...testRun, status: 'running' });
+        }
+        await delivering;
+        assert.deepEqual(
+          f.tasks.filter((task) => task.kind === 'cancel').map((task) => task.input.runId),
+          [testRun.runId],
+        );
+        assert.deepEqual(f.answers, []);
+      },
+    );
+  }
 });

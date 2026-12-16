@@ -1,3 +1,4 @@
+import FreefallCore
 // Freefall v0.2.0 e92774592e0f7502c630040acdf3fe2df6da1872，MIT，见 vendor/freefall/LICENSE。
 // Copyright (c) 2026 Freefall contributors。移植 providers/gemini_live.py、live/gemini.py、live/agent.py。
 // 仅在插件内连接，输入由会话层提供。断开即删除会话状态，不恢复旧的语音、截图或动作。

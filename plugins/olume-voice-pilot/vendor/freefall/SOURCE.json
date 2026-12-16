@@ -6,65 +6,152 @@
   "verified": "2026-12-16",
   "licenseSha256": "88609e5af51d7179633b2f967375596b4d99dc9f3c58d713d3be57b23ba9d9ad",
   "files": {
-    "JSONValue.swift": {
-      "path": "app/Sources/FreefallCore/JSONValue.swift",
-      "sha256": "96e2489662b1e825de7b44f6248f47b18bc0cda3fa2e664f6c58ce16afd5b110",
-      "includedSha256": "96e2489662b1e825de7b44f6248f47b18bc0cda3fa2e664f6c58ce16afd5b110",
-      "lines": "all"
+    "vendor/freefall/py/freefall/__init__.py": {
+      "path": "src/freefall/__init__.py",
+      "sha256": "e3e9188113a7fd0d0a939e2c69faf62dc5cbe782681ade059d7fb3a69893acb5"
     },
-    "Keys.swift": {
-      "path": "app/Sources/FreefallCore/Keys.swift",
-      "sha256": "d5275a73f161a96e267b7fbb03ec920bad30c235221d96e557b89d1edbf6fcff",
-      "includedSha256": "d5275a73f161a96e267b7fbb03ec920bad30c235221d96e557b89d1edbf6fcff",
-      "lines": "all"
+    "vendor/freefall/py/freefall/draw.py": {
+      "path": "src/freefall/draw.py",
+      "sha256": "74c4351500aa79d8ec2553e4016bc56107491b79d3e52b8b856b2e19edad6a46"
     },
-    "Safety.swift": {
-      "path": "app/Sources/FreefallCore/Safety.swift",
-      "sha256": "09d8b9539914ff7feb58656667ac14faa7b1f79e45044834f85508fdf31f4e73",
-      "includedSha256": "09d8b9539914ff7feb58656667ac14faa7b1f79e45044834f85508fdf31f4e73",
-      "lines": "all"
+    "vendor/freefall/py/freefall/commands.py": {
+      "path": "src/freefall/commands.py",
+      "sha256": "40de7abca0fea7544589d65bc6b66d787cb96d8f17c8a23def2e6a52c499ffa4"
     },
-    "Protocol.swift": {
-      "path": "app/Sources/FreefallCore/Protocol.swift",
-      "sha256": "ac12593eb599adabfd0a58f005fcfd0c518ab886ae6dd062f84772a5e00645e5",
-      "includedSha256": "a88dec3fc8d13a213d4543c4cc65e2303ec88ec5839d54d4a5ea53f0a84e6e75",
-      "lines": [
-        [
-          97,
-          104
-        ],
-        [
-          136,
-          150
-        ],
-        [
-          642,
-          652
-        ]
-      ]
+    "vendor/freefall/py/freefall/types.py": {
+      "path": "src/freefall/types.py",
+      "sha256": "0f26cb3df1ed5ecb6ef9664f1a830c6ea7b34ac715a12857fac8fb9acd6195ac"
     },
-    "FrameGate.swift": {
-      "path": "app/Sources/FreefallClient/FrameGate.swift",
-      "sha256": "c4104c3b5926abf286c672e1ffb1b1676ecb28fb5e0b27564f527b4b40b77c7c",
-      "includedSha256": "c4104c3b5926abf286c672e1ffb1b1676ecb28fb5e0b27564f527b4b40b77c7c",
-      "lines": "all"
+    "vendor/freefall/py/freefall/clock.py": {
+      "path": "src/freefall/clock.py",
+      "sha256": "d092bbb71e2a089642a746095615856c4b77db740f422b6e522aa616f8735c7f"
     },
-    "CapturePlan.swift": {
-      "path": "app/Sources/FreefallCore/CapturePlan.swift",
-      "sha256": "eb6ca7ea45b3c9c282e5dd3ae51d339d16134ad4a43a7d1d89605c333a64fbc0",
-      "includedSha256": "55e1b06e2775591db18bdf5fcfb82f23f73cf3a8c9c04832d1969add437459df",
-      "lines": [
-        [
-          1,
-          68
-        ]
-      ]
+    "vendor/freefall/py/freefall/config.py": {
+      "path": "src/freefall/config.py",
+      "sha256": "ef8cf238e91f283afc4ace1114d5a99b1a5df13063eaa86a46bc052239e9eee7"
     },
-    "OpenTarget.swift": {
-      "path": "app/Sources/FreefallCore/OpenTarget.swift",
-      "sha256": "d2657e8f8b3ba1fac5f1f87703164a407ad49944a1311ead0200e8ff1a92b395",
-      "includedSha256": "d2657e8f8b3ba1fac5f1f87703164a407ad49944a1311ead0200e8ff1a92b395",
-      "lines": "all"
+    "vendor/freefall/py/freefall/platforms.py": {
+      "path": "src/freefall/platforms.py",
+      "sha256": "7681622b8722389a9205cd55414abfd5f59bf5b58ad7d06a67e199669b363224"
+    },
+    "vendor/freefall/py/freefall/telemetry.py": {
+      "path": "src/freefall/telemetry.py",
+      "sha256": "05265f6aed9dda4d1534d2aded1fba3a9b43fbedd3759c783e66d7a13390f514"
+    },
+    "vendor/freefall/py/freefall/elements.py": {
+      "path": "src/freefall/elements.py",
+      "sha256": "d68ddd36dc94c452e8b064fd28da56a899a962f27741138a7690c92e54ee9671"
+    },
+    "vendor/freefall/py/freefall/redact.py": {
+      "path": "src/freefall/redact.py",
+      "sha256": "74adff8c687981c760045e4ae886e5a61e001296678685f694bfa52f31ed8ac2"
+    },
+    "vendor/freefall/py/freefall/act/__init__.py": {
+      "path": "src/freefall/act/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "vendor/freefall/py/freefall/act/keys.py": {
+      "path": "src/freefall/act/keys.py",
+      "sha256": "000618d7111c179ca19c3581a4bfc95c41d9c16388c6b5076b004401dd622f28"
+    },
+    "vendor/freefall/py/freefall/act/mapping.py": {
+      "path": "src/freefall/act/mapping.py",
+      "sha256": "4ae679d4064731cd7f29f2148b66a8b60de1c83a16ec6cb6168571a39f4bbeed"
+    },
+    "vendor/freefall/py/freefall/act/events.py": {
+      "path": "src/freefall/act/events.py",
+      "sha256": "bbf42e9a50e48c791b335523b9b12326a54c2207fd90759143c16efa0b420902"
+    },
+    "vendor/freefall/py/freefall/act/executor.py": {
+      "path": "src/freefall/act/executor.py",
+      "sha256": "1f1b6f465067dc63cee69e84d5408be9809e95fa3bb9574e6addceec48ee070d"
+    },
+    "vendor/freefall/py/freefall/act/quartz.py": {
+      "path": "src/freefall/act/quartz.py",
+      "sha256": "9e4258ea704c71d973ba2d8e954f4fc1338ce1e767bf148eea0af5afa928f30d"
+    },
+    "vendor/freefall/py/freefall/providers/__init__.py": {
+      "path": "src/freefall/providers/__init__.py",
+      "sha256": "444c29d624c478974c9bc7ae21743622e064a34e065ce658f541cf8ffa8a0ef2"
+    },
+    "vendor/freefall/py/freefall/providers/base.py": {
+      "path": "src/freefall/providers/base.py",
+      "sha256": "01806ef3abc2c5a49108772790e5c9e2a6f00b73b990d6783af7e95f2e6ce304"
+    },
+    "vendor/freefall/py/freefall/providers/fake.py": {
+      "path": "src/freefall/providers/fake.py",
+      "sha256": "ad82cccfcba1c1a0d674e9af7f9f39c9e4b2775edf039487e3ee5903eb7337cf"
+    },
+    "vendor/freefall/py/freefall/decide/__init__.py": {
+      "path": "src/freefall/decide/__init__.py",
+      "sha256": "5745c958f199588087f2f300de656a920ae05586fdda831df9e822727701aa00"
+    },
+    "vendor/freefall/py/freefall/decide/base.py": {
+      "path": "src/freefall/decide/base.py",
+      "sha256": "a6670ed1a266ec4ab9669403299ef4993b3c023691b5cc003ceedb9ab85874be"
+    },
+    "vendor/freefall/py/freefall/decide/local.py": {
+      "path": "src/freefall/decide/local.py",
+      "sha256": "9ec0a1e17b7f23b5a6639417a70b0d09e642a4cca69feeaee1223f0d9643a05f"
+    },
+    "vendor/freefall/py/freefall/decide/structured.py": {
+      "path": "src/freefall/decide/structured.py",
+      "sha256": "973f847c7be54aa847e5a309a8049bc5492e7235bdf95e5646d9220bc7e6e843"
+    },
+    "vendor/freefall/py/freefall/decide/fake.py": {
+      "path": "src/freefall/decide/fake.py",
+      "sha256": "fd0034589c469104f2de84222daf35e64f90678437cfa5b96ca5e6da65b63c69"
+    },
+    "vendor/freefall/py/freefall/safety/__init__.py": {
+      "path": "src/freefall/safety/__init__.py",
+      "sha256": "9c6a97e852fb0fa7493f17043616fec181a1f53c8ccb4f2e56e0179e993a251f"
+    },
+    "vendor/freefall/py/freefall/safety/gate.py": {
+      "path": "src/freefall/safety/gate.py",
+      "sha256": "6918a4522366b7cb74b6cf90850b28c7df166ea4737ce14769eab0e08cec6cba"
+    },
+    "vendor/freefall/py/freefall/safety/killswitch.py": {
+      "path": "src/freefall/safety/killswitch.py",
+      "sha256": "adc41a273fea448ba63692782bc45564bc68ada2c6c0289fd2d44faa95260aa0"
+    },
+    "vendor/freefall/py/freefall/tasks/__init__.py": {
+      "path": "src/freefall/tasks/__init__.py",
+      "sha256": "9fd84d34f9674f21bc348541b5aedec961f9d437ea996ae9cd5d9dbba079f111"
+    },
+    "vendor/freefall/py/freefall/brain/__init__.py": {
+      "path": "src/freefall/brain/__init__.py",
+      "sha256": "d3a836fd04f56b5642a938902a2fb73b7af997f7fb112c68b82f2e4959f07301"
+    },
+    "vendor/freefall/py/freefall/brain/prompt.py": {
+      "path": "src/freefall/brain/prompt.py",
+      "sha256": "0f45f98f46c0714540c617937cd40cd8e947bdaac82d5424273022ab9f6048ba"
+    },
+    "vendor/freefall/py/freefall/brain/loop.py": {
+      "path": "src/freefall/brain/loop.py",
+      "sha256": "01990e98369311a6cf25825fa1e6d3e4c9a7e6d815a0bef45aeacebc42c6898d"
+    },
+    "vendor/freefall/py/freefall/capture/__init__.py": {
+      "path": "src/freefall/capture/__init__.py",
+      "sha256": "df11cadcf9e93b7193fc7ead9ba4163758cf76bd165e113fda5f2d1ff0881cd0",
+      "upstreamSha256": "d23d72e5636a67dfbe33b288d104e5857c0057e54697801000484ca7f8dcc704",
+      "adaptation": "Use FrameRing only. ScreenCaptureKit, ImageIO and FreefallClient replace Pillow."
+    },
+    "vendor/freefall/py/freefall/capture/ring.py": {
+      "path": "src/freefall/capture/ring.py",
+      "sha256": "0951f8d6e8f58ebb357ed3d2bb3d00ab96e5263d98670e8d74d5ff6d319a2048"
+    },
+    "tests/upstream/test_brain.py": {
+      "path": "tests/test_brain.py",
+      "sha256": "5fbc5115a6c21a9b142302008048e4c0fcafb79837bb1a9a14e9ce11fcd12571"
+    },
+    "tests/upstream/test_commands.py": {
+      "path": "tests/test_commands.py",
+      "sha256": "2799fc4a51626eeac676965cd471633e16ff02acdd238158a16ff73f37e25e31"
+    },
+    "tests/upstream/test_local_decider.py": {
+      "path": "tests/test_local_decider.py",
+      "sha256": "6e09555757b51c7c14dbc401d21274decd8a3cf612346e454005ab4b5e655625"
     }
-  }
+  },
+  "swift": "vendor/freefall/swift/SOURCE.json"
 }

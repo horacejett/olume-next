@@ -5,6 +5,17 @@ import Testing
 /// `open "name"`: the line instant commands send for "open Safari" and
 /// "open the Downloads folder" (src/freefall/instant.py).
 @Suite struct OpenCommandTests {
+    @Test func parses() throws {
+        #expect(CommandParser.parse("open \"Safari\"")?.command == .open(target: "Safari"))
+        #expect(CommandParser.parse("open \"~/Projects\"")?.command == .open(target: "~/Projects"))
+        #expect(CommandParser.parse("open \"\"")?.command == nil)
+        #expect(CommandParser.parse("Open the app and click Send") == nil)  // prose
+        let c = Command.open(target: "Safari")
+        #expect(c.verb == "open" && c.isMutating && c.point == nil)
+        var held = HeldState()
+        #expect(try EventPlanner.plan(c, mapping: nil, held: &held).isEmpty)  // no input events
+    }
+
     let home = "/Homes/me"
     let folders: Set<String> = ["/Homes/me", "/Homes/me/Downloads", "/Homes/me/Desktop", "/Homes/me/Projects", "/Applications"]
     let apps: [String: [String]] = [

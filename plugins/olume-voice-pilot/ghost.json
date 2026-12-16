@@ -2,9 +2,9 @@
   "schemaVersion": 3,
   "id": "olume-voice-pilot",
   "name": "言出法随",
-  "description": "哔哔代驾 · 在 Mac 上边说边操作。说出中文指令，连续查找、翻页、点击和输入。macOS 26 起支持本机实时语音，14 起可用文字。",
-  "version": "0.1.1",
-  "releaseNotes": "一键开始实时语音。普通操作直接执行，风险操作暂停确认。说“停止”或连按两次 Esc 可随时结束。新增可选 Gemini Live，默认在本机处理。",
+  "description": "哔哔代驾 · 在 Mac 上用语音或文字操作应用。使用 OLUME 的任务模型查看所选窗口，支持前台操作、后台操作、仅预演和本机快捷指令。",
+  "version": "0.1.2",
+  "releaseNotes": "可使用已配置的 OLUME 任务模型规划和检查操作。视觉模式会将所选窗口的截图与指令发送给模型，截图、指令和回复保存在插件后台任务中，可能产生费用。可随时改用本机快捷指令。",
   "minCindyVersion": "0.0.63",
   "entry": "main.js",
   "launch": "on-demand",
@@ -14,6 +14,13 @@
     "lifecycle": "on-demand",
     "idleTimeoutSeconds": 180
   },
-  "mainView": { "title": "言出法随", "icon": "message-circle", "html": "main-view.html" },
-  "showTaskPreferences": false
+  "mainView": {
+    "title": "言出法随",
+    "icon": "message-circle",
+    "html": "main-view.html"
+  },
+  "agent": {
+    "tasks": true,
+    "hiddenTasks": true
+  }
 }

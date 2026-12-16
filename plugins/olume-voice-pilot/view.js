@@ -7,6 +7,14 @@ const modeGroup = /** @type {RadioNodeList} */ (form.elements.namedItem('mode'))
 const command = document.querySelector('textarea');
 const note = document.getElementById('note');
 const description = document.getElementById('description');
+const controls = document.getElementById('controls');
+const engine = /** @type {HTMLSelectElement} */ (document.getElementById('engine'));
+const model = /** @type {HTMLSelectElement} */ (document.getElementById('model'));
+const selection = document.getElementById('selection');
+const chooseModel = /** @type {HTMLButtonElement} */ (document.getElementById('choose-model'));
+const modelHint = document.getElementById('model-hint');
+const activeModel = document.getElementById('active-model');
+const disclosure = document.getElementById('disclosure');
 const live = document.getElementById('live');
 const voiceTip = document.getElementById('voice-tip');
 const demoTip = document.getElementById('demo-tip');
@@ -45,11 +53,50 @@ let failure = '';
 let exampleMessage = '';
 let poll;
 let revision = 0;
+let loadingModels = false;
+
+async function listModels(event) {
+  if (!event.isTrusted || document.hidden || chooseModel.disabled) return;
+  loadingModels = true;
+  modelHint.textContent = '正在读取可用模型…';
+  render();
+  try {
+    const result = await request('models');
+    if (!result.models?.length) {
+      modelHint.textContent = result.error || '暂无可用模型，请检查 OLUME 的模型设置。';
+      return;
+    }
+    const rows = result.models.map(({ key, label }) => new Option(label, key));
+    model.replaceChildren(new Option('跟随 OLUME 任务模型', ''), ...rows);
+    chooseModel.textContent = '刷新模型';
+    modelHint.textContent = '请选择支持图片的模型。任务使用本次选定的来源。';
+  } catch {
+    modelHint.textContent = '无法读取模型列表，请稍后重试。';
+  } finally {
+    loadingModels = false;
+    render();
+    if (!model.disabled) model.focus();
+  }
+}
 
 function describeMode() {
   const selected = options[modeGroup.value];
   const textOnly = snapshot?.voiceSupported === false;
-  const hint = textOnly ? selected.textHint : selected.hint;
+  const local = engine.value === 'local';
+  selection.hidden = local;
+  modelHint.hidden = local || !modelHint.textContent;
+  disclosure.hidden = local;
+  const target =
+    engine.value === 'background'
+      ? '先选择窗口，切到其他应用后仍会继续。'
+      : '在 Mac 助手中选择要操作的窗口。';
+  const action =
+    modeGroup.value === 'guide'
+      ? '助手会指出控件位置，不会点击。'
+      : '普通操作直接执行，高风险操作会暂停确认。';
+  let hint = target + action;
+  if (engine.value === 'preview') hint = '选择一个窗口，查看建议步骤。仅预演不会点击或输入。';
+  if (local) hint = textOnly ? selected.textHint : selected.hint;
   if (description.textContent !== hint) description.textContent = hint;
 }
 
@@ -103,7 +150,7 @@ function statusMessage() {
 
 function render() {
   const running = active();
-  const ready = snapshot?.supported && !running && !pending && !failure;
+  const ready = snapshot?.supported && !running && !pending && !failure && !loadingModels;
   const unavailable = snapshot?.supported === false;
   if (running && snapshot.mode && modeGroup.value !== snapshot.mode) {
     modeGroup.value = snapshot.mode;
@@ -112,7 +159,13 @@ function render() {
   describeMode();
   modes.disabled = !ready;
   modes.hidden = unavailable;
-  description.hidden = unavailable || running;
+  controls.hidden = unavailable || running;
+  const label = running && snapshot.modelLabel ? '任务模型 · ' + snapshot.modelLabel : '';
+  if (activeModel.textContent !== label) activeModel.textContent = label;
+  activeModel.hidden = !label;
+  engine.disabled = !ready;
+  model.disabled = !ready || selection.hidden || model.options.length === 1;
+  chooseModel.disabled = !ready || selection.hidden || Boolean(model.value);
   editor.hidden = unavailable || running;
   note.hidden = editor.hidden || Boolean(exampleMessage);
   command.disabled = !ready;
@@ -175,19 +228,29 @@ async function call(method, params = {}) {
 // 仅信任可见主视图中的真实手势。加载、恢复、脚本派发事件和合成点击均不得开麦或执行。
 function start(event, source) {
   if (!event.isTrusted || document.hidden) return;
-  const mode = modeGroup.value;
+  const settings = {
+    mode: modeGroup.value,
+    engine: engine.value,
+    ...(engine.value !== 'local' && model.value ? { choice: model.value } : {}),
+  };
   if (source === 'demo') {
-    if (!demo.disabled) call('demo', { mode });
+    if (!demo.disabled) call('demo', settings);
   } else if (source === 'example') {
     if (!exampleButton.disabled) call('example');
   } else if (source === 'voice') {
-    if (!voice.disabled) call('start', { mode, source, text: '' });
+    if (!voice.disabled) call('start', { ...settings, source, text: '' });
   } else if (!send.disabled) {
-    call('start', { mode, source: 'text', text: command.value.trim() });
+    call('start', { ...settings, source: 'text', text: command.value.trim() });
   }
 }
 
 modes.addEventListener('change', showMode);
+engine.addEventListener('change', render);
+model.addEventListener('change', () => {
+  modelHint.textContent = model.value ? model.selectedOptions[0].text : '请选择支持图片的模型。';
+  render();
+});
+chooseModel.addEventListener('click', listModels);
 command.addEventListener('input', updateDraft);
 command.addEventListener('keydown', (event) => {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;

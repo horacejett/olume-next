@@ -1,3 +1,4 @@
+import FreefallCore
 import Foundation
 
 @main struct Commands {

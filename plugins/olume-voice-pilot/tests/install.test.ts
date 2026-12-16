@@ -22,15 +22,21 @@ async function verifyNativeApps(directory: string, archive: JSZip) {
   for (const [name, identifier] of [
     ['VoicePilot', 'app.olume.voicepilot'],
     ['CityGuide', 'app.olume.voicepilot.example'],
+    ['PilotBrain', 'app.olume.voicepilot.brain'],
   ]) {
     const folder = 'node/' + name + '.app';
     const app = join(directory, folder);
     const contents = join(app, 'Contents');
     const executable = 'MacOS/' + name;
     const ticket = 'CodeResources';
-    const files = ['Info.plist', '_CodeSignature/CodeResources', executable];
-    const stapled = archive.file(folder + '/Contents/' + ticket) !== null;
-    if (stapled) files.push(ticket);
+    const prefix = folder + '/Contents/';
+    const files = Object.keys(archive.files)
+      .filter((name) => name.startsWith(prefix) && !archive.files[name].dir)
+      .map((name) => name.slice(prefix.length));
+    expect(files).toEqual(expect.arrayContaining(['Info.plist', '_CodeSignature/CodeResources', executable]));
+    const stapled = files.includes(ticket);
+    if (name === 'PilotBrain')
+      expect(files).toEqual(expect.arrayContaining(['Resources/brain/pilot.py', 'Resources/stdlib.zip']));
     expect(existsSync(join(contents, ticket)), folder).toBe(stapled);
     for (const file of files) {
       const relative = folder + '/Contents/' + file;
@@ -40,8 +46,11 @@ async function verifyNativeApps(directory: string, archive: JSZip) {
       const stat = lstatSync(installed);
       expect(stat.isFile(), relative).toBe(true);
       expect(stat.mode & 0o7022, relative).toBe(0);
-      expect(stat.mode & 0o700, relative).toBe(file === executable ? 0o700 : 0o600);
-      if (file !== executable) expect(stat.mode & 0o111, relative).toBe(0);
+      const launchable =
+        file === executable ||
+        (file.startsWith('Frameworks/') && Boolean(Number(entry.unixPermissions) & 0o111));
+      expect(stat.mode & 0o700, relative).toBe(launchable ? 0o700 : 0o600);
+      if (!launchable) expect(stat.mode & 0o111, relative).toBe(0);
       expect(readFileSync(installed).equals(await entry.async('nodebuffer')), relative).toBe(true);
     }
     const plist: Record<string, unknown> = JSON.parse(
@@ -50,7 +59,7 @@ async function verifyNativeApps(directory: string, archive: JSZip) {
       }),
     );
     expect(plist).toMatchObject({ CFBundleIdentifier: identifier, CFBundleExecutable: name });
-    if (name === 'CityGuide') {
+    if (name !== 'VoicePilot') {
       expect(Object.keys(plist).filter((key) => key.endsWith('UsageDescription'))).toEqual([]);
     } else {
       expect(plist.NSMicrophoneUsageDescription).toMatch(/\S/);
@@ -58,7 +67,22 @@ async function verifyNativeApps(directory: string, archive: JSZip) {
     }
     const archs = execFileSync('lipo', ['-archs', join(contents, executable)], { encoding: 'utf8' });
     expect(archs.trim().split(/\s+/).sort()).toEqual(['arm64', 'x86_64']);
-    execFileSync('codesign', ['--verify', '--all-architectures', '--strict', app]);
+    execFileSync('codesign', ['--verify', '--all-architectures', '--deep', '--strict', app]);
+    if (name === 'PilotBrain') {
+      const library = files.find((file) => /^Frameworks\/libpython[0-9.]+\.dylib$/.test(file));
+      if (!library) throw new Error('缺少隔离运行库');
+      const archs = execFileSync('lipo', ['-archs', join(contents, library)], { encoding: 'utf8' });
+      expect(archs.trim().split(/\s+/).sort()).toEqual(['arm64', 'x86_64']);
+      // 只验证无图、无音频的协议握手。两个 UI 应用都在测试替身之后。
+      const pong = execFileSync(join(contents, executable), [], {
+        input: JSON.stringify({ type: 'ping' }) + '\n',
+        encoding: 'utf8',
+        timeout: 8_000,
+        cwd: directory,
+        env: { PATH: '/usr/bin:/bin', HOME: directory, LANG: 'zh_CN.UTF-8' },
+      });
+      expect(JSON.parse(pong)).toMatchObject({ type: 'ready', version: '0.2.0' });
+    }
     if (stapled) execFileSync('xcrun', ['stapler', 'validate', app]);
   }
 }
@@ -103,7 +127,16 @@ async function bootstrap(directory: string) {
         '  child.stdin.once("data", payload => {',
         '    const input = JSON.parse(String(payload));',
         '    if (demo || !["guide", "assist"].includes(input.mode) || input.examplePID !== examplePID) throw Error();',
-        '    if (input.source === "voice" && input.text === "") {',
+        '    if (input.engine === "vision") {',
+        '      const id = "00000000-0000-4000-8000-000000000001";',
+        '      child.stdin.once("data", line => {',
+        '        const result = JSON.parse(String(line));',
+        '        if (result.type !== "modelResult" || result.id !== id || result.text !== "click 1") throw Error();',
+        '        child.stdout.write(JSON.stringify({phase:"working"}) + "\\n");',
+        '      });',
+        '      const jpeg = Buffer.from([255,216,255,0,255,217]).toString("base64");',
+        '      child.stdout.write(JSON.stringify({type:"model",id,prompt:"单窗测试",jpeg,kind:"plan"}) + "\\n");',
+        '    } else if (input.source === "voice" && input.text === "") {',
         '      child.stdout.write(JSON.stringify({phase: "listening"}) + "\\n");',
         '    } else if (input.source !== "text" || !input.text) throw Error();',
         '  });',
@@ -133,19 +166,25 @@ it('安装和重载候选包，保留可执行位与签名。旧宿主通用接�
     const pkg = join(root, 'dist', manifest.id + '-' + manifest.version + '.olume');
     const initial = new GhostManager(options);
     expect(initial.list()).toHaveLength(0);
-    const result = await initial.install(pkg);
+    const result = await initial.install(pkg, { taskCapabilityApproved: true });
     if (!('ghost' in result)) throw new Error(JSON.stringify(result));
     const manager = new GhostManager(options);
     const [ghost] = manager.list();
     if (!ghost?.instanceKey) throw new Error('插件重载失败');
     expect(ghost.manifest.mainView?.title).toBe('言出法随');
     expect(ghost.manifest.tools ?? []).toHaveLength(0);
+    expect(ghost.manifest.agent).toMatchObject({ tasks: true, hiddenTasks: true });
+    expect(ghost.taskCapabilityApproved).toBe(true);
     const zip = await JSZip.loadAsync(readFileSync(pkg));
     await verifyNativeApps(ghost.dir, zip);
     expect(await manager.install(pkg)).toHaveProperty('rejection');
     const bootstrapFile = await bootstrap(dir);
     const id = ghost.instanceKey;
+    let incoming: unknown;
     const broker = new GhostNodeRuntimeBroker({
+      sendToGhost: (key, event) => {
+        if (key === id && event.name === 'node-notification') incoming = event;
+      },
       getGhost: (key) => (key === id ? ghost : null),
       spawnProcess: (entry) =>
         spawn(process.execPath, ['--require', join(root, 'tests/prevent-launch.cjs'), bootstrapFile, entry], {
@@ -176,6 +215,21 @@ it('安装和重载候选包，保留可执行位与签名。旧宿主通用接�
         });
         if (!started.ok) throw new Error('启动失败');
         const session = started.result as { id: string };
+        if (params.engine === 'vision') {
+          const request = { id: '00000000-0000-4000-8000-000000000001', sessionId: session.id };
+          expect(incoming).toMatchObject({
+            type: 'event',
+            name: 'node-notification',
+            method: 'pilot/model',
+            params: { ...request, kind: 'plan', prompt: '单窗测试' },
+          });
+          const accepted = await broker.handleRequest(id, {
+            type: 'node-request',
+            method: 'pilot/modelResult',
+            params: { ...request, text: 'click 1' },
+          });
+          expect(accepted).toMatchObject({ ok: true, result: { phase: 'working' } });
+        }
         const stopped = await broker.handleRequest(id, {
           type: 'node-request',
           method: 'pilot/stop',
@@ -189,6 +243,11 @@ it('安装和重载候选包，保留可执行位与签名。旧宿主通用接�
       for (const mode of ['guide', 'assist']) {
         await run('pilot/start', { mode, source: 'text', text: '点击搜索' }, 'waiting');
       }
+      await run(
+        'pilot/start',
+        { mode: 'assist', source: 'text', engine: 'vision', text: '点击搜索' },
+        'waiting',
+      );
       if (status.ok && (status.result as { voiceSupported: boolean }).voiceSupported) {
         await run('pilot/start', { mode: 'assist', source: 'voice', text: '' }, 'listening');
         await run('pilot/demo', { mode: 'guide' }, 'listening');
@@ -233,4 +292,4 @@ it('安装和重载候选包，保留可执行位与签名。旧宿主通用接�
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}, 100_000);

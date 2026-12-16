@@ -54,7 +54,7 @@ enum SpeechReplay {
         guard say.terminationStatus == 0 else { throw PilotError("缺少可用的 Tingting 语音。") }
     }
 
-    static func recognize(_ module: SpeechTranscriber, phrase: String,
+    static func recognize(_ module: SpeechTranscriber, phrase: String, freeform: Bool = false,
                           receive: ((PilotSpeech.Event) -> Void)? = nil) async throws -> String {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
         defer { try? FileManager.default.removeItem(at: file) }
@@ -74,7 +74,7 @@ enum SpeechReplay {
         var stopped = false
         let results = Task {
             if let receive {
-                try await PilotSpeech.observeLive(module) { event in
+                try await PilotSpeech.observeLive(module, freeform: freeform) { event in
                     receive(event)
                     switch event {
                     case .utterance(let text):
@@ -116,6 +116,10 @@ enum SpeechReplay {
         input.finish()
         try await analyzer.finalizeAndFinishThroughEndOfInput()
         let value = try await results.value
+        if receive != nil && freeform {
+            guard early >= 1, stopped else { throw PilotError("未收到自由语音或停止信号。") }
+            return heard.joined()
+        }
         if receive != nil {
             let actions = try heard.flatMap { try PilotParser.parse($0, guide: false) }
             guard early >= 4, actions == expected, stopped else { throw PilotError("连续回放未产生预期动作。") }

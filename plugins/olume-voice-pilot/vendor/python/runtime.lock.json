@@ -1,0 +1,15 @@
+{
+  "repository": "https://github.com/astral-sh/python-build-standalone",
+  "release": "20261124",
+  "checksums": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/SHA256SUMS",
+  "version": "3.13.18",
+  "upstream": "https://github.com/walidboulanouar/freefall/blob/e92774592e0f7502c630040acdf3fe2df6da1872/scripts/dmg_brain.py",
+  "license": "PSF-2.0",
+  "licenseSha256": "78b12c3a81360b357002334f0e70ea0e92eebf7a9b358805c03c48484945f3bb",
+  "sha256": {
+    "cpython-3.13.18+20261124-aarch64-apple-darwin-install_only_stripped.tar.gz": "296f0903cccda15a5c9d3d8393cd2204718aeffd9b095a00f812d75c7b1c0967",
+    "cpython-3.13.18+20261124-x86_64-apple-darwin-install_only_stripped.tar.gz": "bb16e167ec9e38368118ce3e43ba2c7852fea2cdba16e1852555a8997747f78a"
+  },
+  "thirdPartySource": "https://github.com/astral-sh/python-build-standalone/tree/48d61fcd7d85d7013b95576f62f779008c316a63",
+  "thirdPartySha256": "09d6e27a2b5d7d227d39ecd6e0849bc46148231901b2606f45ef704916f2938f"
+}

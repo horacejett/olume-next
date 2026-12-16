@@ -121,7 +121,7 @@ function verify(version, commit) {
     summary.command = ['node', ...args].join(' ');
     const result = spawnSync(process.execPath, args, {
       cwd: root,
-      timeout: 90000,
+      timeout: 150000,
       encoding: 'utf8',
       env: {
         PATH: process.env.PATH,

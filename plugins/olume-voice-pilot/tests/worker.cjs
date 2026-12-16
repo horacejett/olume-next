@@ -49,7 +49,8 @@ function rig(t, options = {}) {
   return {
     attempts,
     update,
-    start: (params = guide) => service.request('pilot/start', params),
+    start: (params) => service.request('pilot/start', params === undefined ? guide : params),
+    result: (params) => service.request('pilot/modelResult', params),
     example: (params = {}) => service.request('pilot/example', params),
     demo: (params) => service.request('pilot/demo', params === undefined ? { mode: 'assist' } : params),
     status: () => service.request('pilot/status'),
@@ -278,4 +279,93 @@ test('实时中断开助手输出管道立即停止收音，可再次手动启�
   assert.equal((await f.status()).phase, 'error');
   assert.equal((await f.start(voice)).phase, 'waiting');
   assert.equal(f.attempts.length, 2);
+});
+
+const visionRequest = (params = {}) => ({
+  type: 'model',
+  id: crypto.randomUUID(),
+  kind: 'plan',
+  prompt: '识别本次窗口',
+  jpeg: '',
+  ...params,
+});
+
+function modelRig(t, options = {}) {
+  const events = [];
+  const f = rig(t, { ...options, notify: (method, params) => events.push({ method, params }) });
+  const write = (message) => f.attempts.at(-1).child.stdout.write(JSON.stringify(message) + '\n');
+  return { ...f, events, write };
+}
+
+test('只有视觉模式可请求模型，500 KiB 截图分段输入只发一次，状态和进程参数不泄露内容', async (t) => {
+  const f = modelRig(t);
+  await assert.rejects(f.start({ ...assist, engine: 'other' }));
+  const vision = await f.start({ ...assist, engine: 'vision' });
+  const jpeg = Buffer.alloc(500 * 1024, 32);
+  jpeg.set([255, 216, 255]);
+  jpeg.set([255, 217], jpeg.length - 2);
+  const event = visionRequest({ jpeg: jpeg.toString('base64') });
+  const encoded = JSON.stringify(event) + '\n';
+  const { child, writes, args } = f.attempts[0];
+  for (let i = 0; i < encoded.length; i += 9997) child.stdout.write(encoded.slice(i, i + 9997));
+  assert.equal(f.events.length, 1);
+  const notification = f.events[0];
+  assert.equal(notification.method, 'pilot/model');
+  assert.ok(Buffer.byteLength(JSON.stringify(notification)) < 1024 * 1024);
+  assert.equal(notification.params.sessionId, vision.id);
+  assert.equal(notification.params.jpeg, event.jpeg);
+  assert.deepEqual(args, []);
+  assert.deepEqual(writes, [{ ...assist, engine: 'vision' }]);
+  assert.doesNotMatch(JSON.stringify(await f.status()), /识别本次窗口|jpeg|上海/);
+  const result = { id: event.id, sessionId: vision.id, text: 'press 1' };
+  await assert.rejects(f.result({ ...result, sessionId: 'other' }));
+  await assert.rejects(f.result({ ...result, id: crypto.randomUUID() }));
+  await f.result(result);
+  assert.deepEqual(writes.at(-1), { type: 'modelResult', id: event.id, text: 'press 1' });
+  await assert.rejects(f.result(result));
+  await f.cancel(vision.id);
+  await f.start({ ...guide, engine: 'local' });
+  f.write(visionRequest());
+  assert.equal(f.events.length, 1);
+  assert.equal((await f.status()).phase, 'error');
+});
+
+test('截屏超限、损坏、提示过长和并发请求均不进入模型任务', async (t) => {
+  const f = modelRig(t);
+  await f.start({ ...guide, engine: 'preview' });
+  for (const invalid of [
+    { jpeg: '1234' },
+    { jpeg: Buffer.alloc(600 * 1024).toString('base64') },
+    { prompt: '字'.repeat(31001) },
+    { kind: 'auto' },
+  ]) {
+    f.write(visionRequest(invalid));
+    assert.match(f.attempts[0].writes.at(-1).error, /格式/);
+  }
+  assert.equal(f.events.length, 0);
+  f.write(visionRequest());
+  f.write(visionRequest());
+  assert.equal(f.events.length, 1);
+  assert.match(f.attempts[0].writes.at(-1).error, /上一条/);
+});
+
+test('助手取消、超时与卸载分别终止关联待办，拒收迟到结果', async (t) => {
+  const f = modelRig(t, { modelTimeout: 25 });
+  const live = await f.demo({ mode: 'assist', engine: 'background' });
+  assert.equal(f.attempts[1].writes[0].engine, 'background');
+  const first = visionRequest();
+  f.write(first);
+  f.write({ type: 'cancelModel', id: first.id });
+  assert.equal(f.events[1].method, 'pilot/cancelModel');
+  await assert.rejects(f.result({ id: first.id, sessionId: live.id, text: 'click' }));
+  const second = visionRequest({ kind: 'check' });
+  f.write(second);
+  await wait(55);
+  assert.equal(f.events[3].method, 'pilot/cancelModel');
+  assert.equal(f.events[3].params.id, second.id);
+  assert.match(f.attempts[1].writes.at(-1).error, /超时/);
+  f.write(visionRequest());
+  f.close();
+  assert.equal(f.events[5].method, 'pilot/cancelModel');
+  assert.ok(f.attempts[1].child.stdin.destroyed);
 });

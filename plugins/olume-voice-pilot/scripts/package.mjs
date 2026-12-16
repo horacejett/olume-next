@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -16,18 +17,62 @@ import { fileURLToPath } from 'node:url';
 
 process.chdir(fileURLToPath(new URL('../', import.meta.url)));
 const manifest = JSON.parse(readFileSync('ghost.json', 'utf8'));
-const source = JSON.parse(readFileSync('vendor/freefall/SOURCE.json', 'utf8'));
-const vendor = Object.keys(source.files)
-  .sort()
-  .map((name) => join('vendor/freefall', name));
 const sha = (data) => createHash('sha256').update(data).digest('hex');
-if (
-  Object.entries(source.files).some(
-    ([name, pin]) => sha(readFileSync(join('vendor/freefall', name))) !== pin.includedSha256,
-  ) ||
-  sha(readFileSync('vendor/freefall/LICENSE')) !== source.licenseSha256
-)
-  throw new Error('上游源码或许可与核验记录不一致');
+const digest = (file) => sha(readFileSync(file));
+const cache = resolve(process.env.PILOT_BRAIN_CACHE || '../../.codex-audit/voice-pilot/vision-0.1.2/runtime');
+
+function filesUnder(root) {
+  if (!lstatSync(root).isDirectory()) throw new Error('无效的目录 ' + root);
+  return readdirSync(root)
+    .sort()
+    .flatMap((name) => {
+      const file = join(root, name);
+      const status = lstatSync(file);
+      if (status.isDirectory()) return filesUnder(file);
+      if (status.isFile()) return [file];
+      throw new Error('构建目录中不允许符号链接或特殊文件 ' + file);
+    });
+}
+
+function verifySources() {
+  const source = JSON.parse(readFileSync('vendor/freefall/SOURCE.json', 'utf8'));
+  const swift = JSON.parse(readFileSync('vendor/freefall/swift/SOURCE.json', 'utf8'));
+  const python = JSON.parse(readFileSync('vendor/python/runtime.lock.json', 'utf8'));
+  if (
+    source.commit !== swift.commit ||
+    source.licenseSha256 !== swift.licenseSha256 ||
+    digest('vendor/freefall/LICENSE') !== source.licenseSha256 ||
+    digest('vendor/freefall/swift/SHA256SUMS') !== swift.digestSha256 ||
+    digest('vendor/python/LICENSE.txt') !== python.licenseSha256 ||
+    digest('vendor/python/THIRD-PARTY.txt') !== python.thirdPartySha256
+  )
+    throw new Error('上游版本、清单或许可与核验记录不一致');
+  // --verify 和公证恢复同样比对真实文件，避免只验证清单本身。
+  const base = 'vendor/freefall/swift/';
+  const files = [base + 'Package.swift', ...filesUnder(base + 'Sources'), ...filesUnder(base + 'Tests')];
+  const list = files
+    .filter((name) => name.endsWith('.swift'))
+    .sort()
+    .map((name) => digest(name) + '  ' + name.slice(base.length) + '\n')
+    .join('');
+  if (sha(list) !== swift.digestSha256) throw new Error('上游 Swift 源码或文件列表已变化');
+  for (const [file, pin] of Object.entries(source.files)) {
+    if (
+      !/^(vendor\/freefall\/py\/freefall|tests\/upstream)\/[\w/]+\.py$/.test(file) ||
+      !lstatSync(file).isFile() ||
+      digest(file) !== pin.sha256
+    ) {
+      throw new Error('上游 Python 源码核验失败 ' + file);
+    }
+  }
+  for (const file of [...filesUnder('vendor/freefall/py'), ...filesUnder('tests/upstream')]) {
+    if (file.endsWith('.py') && !Object.hasOwn(source.files, file)) throw new Error('未登记上游文件 ' + file);
+  }
+}
+if (process.argv.includes('--verify')) {
+  verifySources();
+  process.exit(0);
+}
 
 const release = process.argv.includes('--release');
 const resume = process.argv.includes('--resume');
@@ -42,6 +87,25 @@ const stage = join(dir, 'stage');
 const programs = [
   { name: 'VoicePilot', folder: 'native' },
   { name: 'CityGuide', folder: 'example' },
+];
+const applications = [...programs.map(({ name }) => name), 'PilotBrain'];
+const assets = [
+  'ghost.json',
+  'main.js',
+  'main-view.html',
+  'view.css',
+  'view.js',
+  'client.js',
+  'model.js',
+  'node/service.cjs',
+  'node/worker.cjs',
+  'node/model.cjs',
+  'LICENSE',
+  'NOTICE',
+  'vendor/freefall/LICENSE',
+  'vendor/freefall/SOURCE.json',
+  'vendor/freefall/swift/SOURCE.json',
+  'vendor/freefall/swift/SHA256SUMS',
 ];
 const run = (file, args) => execFileSync(file, args, { stdio: 'inherit' });
 const capture = (file, args) => execFileSync(file, args, { encoding: 'utf8' });
@@ -72,9 +136,14 @@ function compile({ name, folder }, signer) {
     .filter((file) => file.endsWith('.swift'))
     .sort()
     .map((file) => join(folder, file));
-  if (folder === 'native') sources.push(...vendor);
   const architectures = ['arm64', 'x86_64'];
   for (const arch of architectures) {
+    const libraries = join(dir, 'freefall', arch);
+    const link = [];
+    if (folder === 'native') {
+      run('/bin/sh', ['scripts/freefall-swift.sh', arch, libraries]);
+      link.push('-I', libraries, '-L', libraries, '-lFreefallClient', '-lFreefallCore');
+    }
     run('xcrun', [
       'swiftc',
       '-parse-as-library',
@@ -86,6 +155,7 @@ function compile({ name, folder }, signer) {
       '-strict-concurrency=complete',
       '-O',
       '-whole-module-optimization',
+      ...link,
       ...sources,
       '-o',
       join(dir, arch),
@@ -109,35 +179,58 @@ function compile({ name, folder }, signer) {
     ...(folder === 'native' ? ['--entitlements', 'native/VoicePilot.entitlements'] : []),
     app,
   ]);
-  run('codesign', ['--verify', '--strict', '--all-architectures', app]);
+  run('codesign', ['--verify', '--strict', '--deep', '--all-architectures', app]);
 }
 
-// 续传只能复用同一份原生源码和二进制文件，防止旧签名混入新版本。
+function appFiles() {
+  return applications.flatMap((name) => filesUnder(bundle(name)).map((file) => file.slice(stage.length + 1)));
+}
+
+// 公证后唯有装订票据可新增。脚本、原生输入、运行库、签名文件和分发资源均参与恢复核对。
+function sourceDigest() {
+  verifySources();
+  const inputs = [
+    ...assets,
+    'scripts/package.mjs',
+    'scripts/freefall-swift.sh',
+    'scripts/brain-runtime.py',
+    ...filesUnder('scripts/brain-runtime'),
+    ...filesUnder('vendor/python'),
+    ...filesUnder('brain').filter((file) => file.endsWith('.py')),
+    ...programs.flatMap(({ folder }) =>
+      filesUnder(folder).filter((file) => /\.(swift|plist|entitlements)$/.test(file)),
+    ),
+  ];
+  return sha(JSON.stringify(inputs.map((file) => [file, digest(file)])));
+}
+
 function nativeDigest() {
-  const hash = createHash('sha256').update(manifest.version);
-  for (const { name, folder } of programs) {
-    for (const file of readdirSync(folder)
-      .filter((f) => /\.(swift|plist|entitlements)$/.test(f))
-      .sort()) {
-      hash.update(file).update(readFileSync(join(folder, file)));
-    }
-    hash.update(readFileSync(join(bundle(name), 'Contents/MacOS', name)));
-  }
-  return hash.update(JSON.stringify(source.files)).digest('hex');
+  const pins = appFiles()
+    .filter((file) => !file.endsWith('/Contents/CodeResources'))
+    .map((file) => {
+      const installed = join(stage, file);
+      return [file, lstatSync(installed).mode & 0o777, digest(installed)];
+    });
+  return sha(JSON.stringify([sourceDigest(), pins]));
 }
 
-// 公证只上传本次签名的两个应用。保留回执，中断后直接在原目录用 --resume 恢复。
+// 仅上传本次构建的三个应用，保留回执供 --resume 使用。
 function notarize() {
   const zip = join(dir, 'native.zip');
   const receipt = join(dir, 'submission.json');
   const auth = ['--keychain-profile', profile, '--output-format', 'json'];
   if (!resume) {
+    const native = nativeDigest();
     run('/usr/bin/ditto', ['-c', '-k', '--keepParent', join(stage, 'node'), zip]);
     const result = JSON.parse(capture('xcrun', ['notarytool', 'submit', zip, ...auth]));
     if (!result.id) throw new Error('公证请求未取得回执');
     writeFileSync(
       receipt,
-      JSON.stringify({ id: result.id, digest: sha(readFileSync(zip)), native: nativeDigest() }),
+      JSON.stringify({
+        id: result.id,
+        digest: sha(readFileSync(zip)),
+        native,
+      }),
     );
   }
   const { id, digest, native } = JSON.parse(readFileSync(receipt, 'utf8'));
@@ -146,44 +239,43 @@ function notarize() {
   console.log('正在等待 Apple 公证');
   const info = JSON.parse(capture('xcrun', ['notarytool', 'wait', id, ...auth]));
   if (info.status !== 'Accepted') throw new Error('Apple 公证未通过 ' + info.status);
-  for (const { name } of programs) {
+  if (nativeDigest() !== native) throw new Error('公证期间代码或产物已变更，请重新构建');
+  for (const name of applications) {
     const app = bundle(name);
     if (!existsSync(join(app, 'Contents/CodeResources'))) run('xcrun', ['stapler', 'staple', app]);
     run('xcrun', ['stapler', 'validate', app]);
-    run('codesign', ['--verify', '--strict', '--all-architectures', app]);
+    run('codesign', ['--verify', '--strict', '--deep', '--all-architectures', app]);
     run('spctl', ['--assess', '--type', 'execute', app]);
   }
 }
 try {
+  const input = sourceDigest();
   if (!resume) {
     const signer = identity();
+    run('/usr/bin/python3', [
+      '-I',
+      '-B',
+      'scripts/brain-runtime.py',
+      '--stage',
+      join(stage, 'node'),
+      '--identity',
+      signer,
+      '--cache',
+      cache,
+    ]);
     for (const program of programs) compile(program, signer);
+    if (sourceDigest() !== input) throw new Error('构建期间输入文件已变更，请重新构建');
   }
   if (release) notarize();
-  // 显式列出运行时文件，插件目录之外的客户端、依赖目录和开发工具都不会进包。
-  const entries = [
-    'ghost.json',
-    'main.js',
-    'main-view.html',
-    'view.css',
-    'view.js',
-    'client.js',
-    'node/service.cjs',
-    'node/worker.cjs',
-    'LICENSE',
-    'NOTICE',
-    'vendor/freefall/LICENSE',
-    'vendor/freefall/SOURCE.json',
-  ];
-  for (const file of entries) {
+  // 归档只包含明确声明的插件资源、签名应用与其公证票据。
+  for (const file of assets) {
     mkdirSync(dirname(join(stage, file)), { recursive: true });
     copyFileSync(file, join(stage, file));
   }
-  for (const { name } of programs) {
-    const prefix = 'node/' + name + '.app/Contents/';
-    entries.push(prefix + 'Info.plist', prefix + '_CodeSignature/CodeResources', prefix + 'MacOS/' + name);
-    if (release) entries.push(prefix + 'CodeResources');
-  }
+  if (sourceDigest() !== input) throw new Error('打包期间输入已变更，请重新构建');
+  const entries = [...assets, ...appFiles()];
+  const unpacked = entries.reduce((size, file) => size + lstatSync(join(stage, file)).size, 0);
+  if (entries.length > 2048 || unpacked > 256 * 1024 * 1024) throw new Error('超过插件解包限制');
   const archive = join(dir, 'package.zip');
   rmSync(archive, { force: true });
   execFileSync('/usr/bin/zip', ['-X', '-q', archive, ...entries], {

@@ -8,7 +8,7 @@ async function wake() {
     if (state === 'running') {
       const { held } = await navigator.locks.query();
       // 热更新、重载期间旧逻辑页可能还未销毁。只在唯一新频道就绪后发送，避免投错。
-      const channels = held.filter(({ name }) => name.startsWith('olume-voice-pilot-v2:'));
+      const channels = held.filter(({ name }) => name.startsWith('olume-voice-pilot-v3:'));
       if (channels.length === 1) return channels[0].name;
     } else if (state !== 'starting') break;
     await new Promise((resolve) => setTimeout(resolve, 150));
