@@ -20,7 +20,14 @@
       <form id="pilot" autocomplete="off">
         <fieldset disabled aria-label="协助方式" aria-describedby="description">
           <label>
-            <input type="radio" name="mode" value="guide" checked />
+            <input type="radio" name="mode" value="assist" checked />
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m10 10 11 4-5 2-2 5zM4 4l2 2m4-4v3M2 10h3m9-4 2-2M4 16l2-2" />
+            </svg>
+            帮我操作
+          </label>
+          <label>
+            <input type="radio" name="mode" value="guide" />
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="12" cy="12" r="8" />
               <path d="M12 2v4m0 12v4M2 12h4m12 0h4" />
@@ -28,45 +35,29 @@
             </svg>
             指给我看
           </label>
-          <label>
-            <input type="radio" name="mode" value="assist" />
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="m10 10 11 4-5 2-2 5zM4 4l2 2m4-4v3M2 10h3m9-4 2-2M4 16l2-2" />
-            </svg>
-            帮我操作
-          </label>
         </fieldset>
         <p id="description" aria-live="polite"></p>
 
-        <section class="composer" aria-label="发送指令">
-          <textarea
-            id="command"
-            aria-label="中文指令"
-            rows="2"
-            placeholder="输入中文指令，最多 5 步…"
-            aria-describedby="limit"
-            disabled
-          ></textarea>
-          <p id="limit" role="status"></p>
+        <div id="live" hidden>
           <div class="actions">
-            <button type="button" id="voice" disabled>
+            <button id="voice" type="button" aria-describedby="description voice-tip" disabled>
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <rect x="8.5" y="2" width="7" height="13" rx="3.5" />
                 <path d="M5 11a7 7 0 0 0 14 0m-7 7v4m-3 0h6" />
               </svg>
-              用语音
+              开始实时语音
             </button>
-            <button type="button" id="send" disabled>
-              发送指令
+            <button id="demo" type="button" aria-describedby="demo-tip voice-tip" disabled>
               <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M20 5v7a2 2 0 0 1-2 2H4m5-5-5 5 5 5" />
+                <path d="M3 10v4m4-7v10m5-14v18m5-13v8m4-6v4" />
               </svg>
+              用示例开始语音
             </button>
           </div>
-        </section>
-
+          <p id="demo-tip"></p>
+        </div>
         <p id="voice-limit" hidden>
-          听写需要 macOS 26 或更高版本及本机普通话模型。你可以直接打字。
+          实时语音需要 macOS 26 或更高版本和本机普通话模型。你可以直接打字。
         </p>
         <div id="feedback" hidden>
           <p id="status" role="status"></p>
@@ -78,21 +69,43 @@
           </button>
           <button type="button" id="retry" hidden>刷新状态</button>
         </div>
+        <p id="voice-tip" hidden>开始后麦克风会持续收音。说“停止”或连按两次 Esc 即可结束。</p>
+
+        <section class="composer" aria-label="发送指令">
+          <textarea
+            id="command"
+            aria-label="中文指令"
+            rows="2"
+            placeholder="也可以输入文字指令…"
+            aria-describedby="limit"
+            disabled
+          ></textarea>
+          <p id="limit" role="status"></p>
+          <div class="actions">
+            <button id="example" type="button" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M9 12h6m-6 4h4"
+                />
+              </svg>
+              打开示例文稿
+            </button>
+            <button type="button" id="send" disabled>
+              发送指令
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M20 5v7a2 2 0 0 1-2 2H4m5-5-5 5 5 5" />
+              </svg>
+            </button>
+          </div>
+        </section>
+
         <div class="samples">
           <div id="examples" role="group" aria-label="填入示例指令"></div>
-          <button id="example" type="button" disabled>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M9 12h6m-6 4h4"
-              />
-            </svg>
-            用示例文稿试试
-          </button>
         </div>
       </form>
 
       <footer>
-        <p id="note">在 Mac 助手中选择应用，切到前台后逐步确认。</p>
+        <p id="note">在 Mac 助手中查看目标应用和执行进度。</p>
         <details>
           <summary>
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -104,16 +117,20 @@
               <path d="m5 7 3 3 3-3" />
             </svg>
           </summary>
-          <p>助手只操作选定的应用，需「辅助功能」，无需录屏。</p>
           <p>
-            代操作前需通过一次 Mac 系统身份验证，每一步都要在本机确认。请勿同时用其他工具操控这台
-            Mac。
+            只有你主动开始语音后，助手才会使用麦克风。普通话默认在本机识别，语音指令可以连续说。
           </p>
-          <p>输入会替换当前选中的文字。请勿输入密码或验证码。</p>
           <p>
-            听写需要 macOS 26
-            或更高版本。<span>点击「安装普通话模型」后</span>，系统才会联网下载。仅在听写时使用麦克风。
+            切到目标窗口后，可在 Mac 助手中选择「Gemini Live…」。只有填入本次会话的 API Key
+            并点击「同意并连接」后，助手才会将语音和指定窗口的画面发送给
+            Google，可能产生费用。请先关闭敏感内容。切换窗口或暂停会断开连接。
           </p>
+          <p>
+            助手通过
+            Mac「辅助功能」访问目标应用。低风险操作会直接执行，高风险操作会暂停，请在助手中点「确认执行」或「取消操作」。
+          </p>
+          <p>请勿口述密码或验证码。输入可能替换选中的文字，请勿同时用其他工具操控这台 Mac。</p>
+          <p>如需普通话模型，<span>点击「安装普通话模型」后</span>由系统下载。</p>
         </details>
       </footer>
     </main>

@@ -1,22 +1,27 @@
 import AVFoundation
 import Speech
 
-/// 一次点击仅对应听写或安装其中一项。安装完成也要重新点听写才能开麦。
+/// 安装模型与采集声音是独立操作。安装结束不会自行开麦。
 @MainActor
 final class PilotSpeech {
-    enum Intent { case listen, install }
+    enum Intent { case listen, live, install }
     enum ModelStep { case listen, offerInstallation, download, ready }
 
     enum Event {
         case listening
         case transcript(String)
+        case utterance(String)
+        case halt
         case finishing
         case ended(String?, offerInstallation: Bool)
     }
 
+    // 仅供用户明确授权的实时提供方，默认不导出声音。回调须在启动前设置。
+    var pcm16: (@Sendable (Data) -> Void)?
     private let event: (Event) -> Void
     private let visible: () -> Bool
     private var ended = false
+    private var isLive = false
     private var engine: AVAudioEngine?
     private var audioChange: NSObjectProtocol?
     private var task: Task<Void, Never>?
@@ -31,7 +36,8 @@ final class PilotSpeech {
     }
 
     func start(_ intent: Intent = .listen) {
-        guard !ended, visible() else { return finish() }
+        guard !ended, task == nil, visible() else { return finish() }
+        isLive = intent == .live
         guard #available(macOS 26, *) else {
             return finish("离线听写需要 macOS 26 或更高版本，请键入指令。")
         }
@@ -72,18 +78,18 @@ final class PilotSpeech {
             finish("系统需要联网下载普通话模型，文件可能较大。安装不会开启麦克风，也可以直接键入。", offerInstallation: true)
         case .download, .ready:
             if step == .download { try await installModel(for: transcriber) }
-            finish("普通话模型已就绪。请点「开始听写」说出指令。")
+            finish("普通话模型已就绪。请点「开始收听」说出指令。")
         case .listen:
-            try await transcribe(with: transcriber)
+            try await transcribe(with: transcriber, live: intent == .live)
         }
     }
 
     @available(macOS 26, *)
     static func modelStep(for status: AssetInventory.Status, intent: Intent, localeInstalled: Bool = false) throws -> ModelStep {
         switch status {
-        case .installed: return intent == .listen ? .listen : .ready
-        case .supported where localeInstalled: return intent == .listen ? .listen : .ready
-        case .supported: return intent == .listen ? .offerInstallation : .download
+        case .installed: return intent == .install ? .ready : .listen
+        case .supported where localeInstalled: return intent == .install ? .ready : .listen
+        case .supported: return intent == .install ? .download : .offerInstallation
         case .downloading: throw PilotError("普通话模型正在下载，请先键入指令，稍后再试。")
         default: throw PilotError("这台 Mac 暂不支持普通话离线转写，请键入指令。")
         }
@@ -106,7 +112,11 @@ final class PilotSpeech {
     }
 
     @available(macOS 26, *)
-    private func transcribe(with transcriber: SpeechTranscriber) async throws {
+    private func transcribe(with transcriber: SpeechTranscriber, live: Bool) async throws {
+        #if PILOT_TEST
+        // 即使测试期间抢占焦点或误点监听，回放也不能申请权限或接入真实设备。
+        throw PilotError("隔离验收进程不允许打开麦克风。")
+        #else
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
             throw PilotError("没有可用的音频格式，请键入指令。")
         }
@@ -134,17 +144,43 @@ final class PilotSpeech {
                 catch { self?.finish("听写已停止，请核对最后几个字。") }
             }
         }
-        try record(into: input, format: format)
+        let audio = live ? try LiveAudio(format: format, analyzer: analyzer, pcm16: pcm16) : nil
+        try record(into: input, format: format, live: audio)
+        if live {
+            try await Self.observeLive(transcriber) { [weak self] next in
+                guard let self, !self.ended else { return }
+                guard self.visible() else { return self.finish("助手已隐藏，实时语音已停止。") }
+                self.event(next)
+            }
+            return
+        }
         var transcript = PilotTranscript()
         for try await result in transcriber.results {
             try checkActive()
             let text = transcript.update(String(result.text.characters), final: result.isFinal)
             event(.transcript(text))
         }
+        #endif
     }
 
     @available(macOS 26, *)
-    private func record(into stream: AsyncThrowingStream<AnalyzerInput, Error>.Continuation, format: AVAudioFormat) throws {
+    static func observeLive(_ transcriber: SpeechTranscriber, event: @escaping (Event) -> Void) async throws {
+        var live = LiveUtterance()
+        for try await result in transcriber.results {
+            try Task.checkCancellation()
+            let events = live.update(String(result.text.characters), start: result.range.start.seconds,
+                                     end: result.range.end.seconds, final: result.isFinal)
+            for next in events {
+                try Task.checkCancellation()
+                event(next)
+                if case .halt = next { return }
+            }
+        }
+    }
+
+    @available(macOS 26, *)
+    private func record(into stream: AsyncThrowingStream<AnalyzerInput, Error>.Continuation,
+                        format: AVAudioFormat, live: LiveAudio?) throws {
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let source = input.outputFormat(forBus: 0)
@@ -158,7 +194,7 @@ final class PilotSpeech {
         ) { [weak self] _ in
             Task { @MainActor in self?.finish("声音输入已变化，请重新开始听写。") }
         }
-        Self.connect(input, converter: converter, stream: stream)
+        Self.connect(input, converter: converter, stream: stream, live: live)
         try engine.start()
         event(.listening)
     }
@@ -167,15 +203,18 @@ final class PilotSpeech {
     @available(macOS 26, *)
     nonisolated private static func connect(
         _ input: AVAudioInputNode, converter: AVAudioConverter,
-        stream: AsyncThrowingStream<AnalyzerInput, Error>.Continuation
+        stream: AsyncThrowingStream<AnalyzerInput, Error>.Continuation, live: LiveAudio?
     ) {
         converter.primeMethod = .none
         input.installTap(onBus: 0, bufferSize: 1024, format: converter.inputFormat) { buffer, _ in
             do {
                 let converted = try convert(buffer, using: converter)
                 guard converted.frameLength > 0 else { return }
-                if case .dropped = stream.yield(AnalyzerInput(buffer: converted)) {
-                    throw PilotError("音频处理过慢，听写已停止。请核对已有文字。")
+                switch stream.yield(AnalyzerInput(buffer: converted)) {
+                case .enqueued: try live?.accept(converted)
+                case .terminated: return
+                case .dropped: throw PilotError("音频处理过慢，听写已停止。请核对已有文字。")
+                @unknown default: throw PilotError("声音处理意外停止。")
                 }
             } catch { stream.finish(throwing: error) }
         }
@@ -205,6 +244,8 @@ final class PilotSpeech {
 
     func stopListening() {
         guard !ended else { return }
+        // 停止实时操控时丢弃未定稿的语音，不在退出时补发动作。
+        if isLive { return finish() }
         guard let endInput else { return finish("已取消听写。") }
         stopInput()
         event(.finishing)
@@ -228,6 +269,7 @@ final class PilotSpeech {
         guard !ended else { return }
         ended = true
         task?.cancel()
+        pcm16 = nil
         if let download, download.isCancellable { download.cancel() }
         download = nil
         deadline?.cancel()
@@ -247,5 +289,75 @@ struct PilotTranscript {
         let result = confirmed + text
         if final { confirmed = result }
         return result
+    }
+}
+
+// Freefall live/agent.py 的音频输入和活动检测适配。每个实例仅在一条音频回调队列使用。
+// 不阻塞采集线程：停顿时异步要求分析器就地定稿，继续使用同一个音频流。
+@available(macOS 26, *)
+final class LiveAudio {
+    private let analyzer: SpeechAnalyzer
+    private let converter: AVAudioConverter?
+    private let pcm16: (@Sendable (Data) -> Void)?
+    private var activity = LiveVoiceActivity()
+
+    init(format: AVAudioFormat, analyzer: SpeechAnalyzer, pcm16: (@Sendable (Data) -> Void)? = nil) throws {
+        guard let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1,
+                                         interleaved: false) else { throw PilotError("无法创建语音格式。") }
+        self.analyzer = analyzer
+        self.pcm16 = pcm16
+        if format == target {
+            converter = nil
+        } else {
+            guard let bridge = AVAudioConverter(from: format, to: target) else {
+                throw PilotError("无法转换语音输入。")
+            }
+            bridge.primeMethod = .none
+            converter = bridge
+        }
+    }
+
+    func accept(_ buffer: AVAudioPCMBuffer) throws {
+        let pcm = try converter.map { try PilotSpeech.convert(buffer, using: $0) } ?? buffer
+        let length = Int(pcm.frameLength)
+        guard length > 0, let samples = pcm.int16ChannelData?[0] else { return }
+        pcm16?(Data(bytes: samples, count: length * MemoryLayout<Int16>.size))
+        if activity.ended(UnsafeBufferPointer(start: samples, count: length)) {
+            Task { [analyzer] in
+                // 结束和取消时分析器可能已关闭。未能提前定稿时等待其正常最终结果。
+                try? await analyzer.finalize(through: nil)
+            }
+        }
+    }
+}
+
+/// 适配 Freefall v0.2.0 src/freefall/audio/vad.py 的 EnergyVAD，MIT 见 vendor/freefall/LICENSE。
+/// 识别器已连续接收所有帧，只复用静音边界，不额外缓存音频，也不在 20 秒时强行截断输入。
+struct LiveVoiceActivity {
+    private var noiseDB = -60.0
+    private var voicedSamples = 0
+    private var silentSamples = 0
+    private var active = false
+
+    mutating func ended(_ pcm: UnsafeBufferPointer<Int16>) -> Bool {
+        guard !pcm.isEmpty else { return false }
+        let energy = pcm.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(pcm.count)
+        let db = energy > 0 ? 10 * log10(energy / (32768 * 32768)) : -120.0
+        let voiced = db > max(-45, noiseDB + 12)
+        // 以 16 kHz 样本数累计，不按不等长的回调次数估算时长。
+        if !active {
+            if !voiced { noiseDB = 0.95 * noiseDB + 0.05 * db }
+            voicedSamples = voiced ? voicedSamples + pcm.count : 0
+            if voicedSamples >= 90 * 16 {
+                active = true
+                silentSamples = 0
+            }
+            return false
+        }
+        silentSamples = voiced ? 0 : silentSamples + pcm.count
+        guard silentSamples >= 500 * 16 else { return false }
+        active = false
+        voicedSamples = 0
+        return true
     }
 }

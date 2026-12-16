@@ -45,7 +45,9 @@ async function verifyNativeApps(directory: string, archive: JSZip) {
       expect(readFileSync(installed).equals(await entry.async('nodebuffer')), relative).toBe(true);
     }
     const plist: Record<string, unknown> = JSON.parse(
-      execFileSync('plutil', ['-convert', 'json', '-o', '-', join(contents, 'Info.plist')], { encoding: 'utf8' }),
+      execFileSync('plutil', ['-convert', 'json', '-o', '-', join(contents, 'Info.plist')], {
+        encoding: 'utf8',
+      }),
     );
     expect(plist).toMatchObject({ CFBundleIdentifier: identifier, CFBundleExecutable: name });
     if (name === 'CityGuide') {
@@ -86,15 +88,24 @@ async function bootstrap(directory: string) {
         'process.parentPort = port;',
         'const stream = require("node:stream");',
         'const cp = require("node:child_process");',
+        'if (Object.getOwnPropertyDescriptor(cp.ChildProcess.prototype, "spawn")?.writable !== false) throw Error("测试保护未启用");',
+        'let examplePID;',
         'cp.spawn = (file, args, settings) => {',
-        '  if (!file.endsWith("/node/VoicePilot.app/Contents/MacOS/VoicePilot") || args.length || settings.shell !== false) throw Error();',
+        '  const demo = file.endsWith("/node/CityGuide.app/Contents/MacOS/CityGuide");',
+        '  if ((!demo && !file.endsWith("/node/VoicePilot.app/Contents/MacOS/VoicePilot")) || args.length || settings.shell !== false) throw Error();',
         '  const child = Object.assign(new (require("node:events").EventEmitter)(), {',
-        '    stdin: new stream.PassThrough(), stdout: new stream.PassThrough(), exitCode: null, signalCode: null,',
+        '    pid: demo ? 2200 : 2201, stdin: new stream.PassThrough(), stdout: new stream.PassThrough(), exitCode: null, signalCode: null,',
+        '    kill(signal) { this.signalCode = signal; this.emit("close"); return true; },',
         '  });',
+        '  if (demo) examplePID = child.pid;',
+        '  queueMicrotask(() => child.emit("spawn"));',
         '  child.stdin.once("close", () => { child.exitCode = 0; child.emit("close"); });',
         '  child.stdin.once("data", payload => {',
-        '    const {mode, source, text} = JSON.parse(String(payload));',
-        '    if (source !== "text" || !text || !["guide", "assist"].includes(mode)) throw Error();',
+        '    const input = JSON.parse(String(payload));',
+        '    if (demo || !["guide", "assist"].includes(input.mode) || input.examplePID !== examplePID) throw Error();',
+        '    if (input.source === "voice" && input.text === "") {',
+        '      child.stdout.write(JSON.stringify({phase: "listening"}) + "\\n");',
+        '    } else if (input.source !== "text" || !input.text) throw Error();',
         '  });',
         '  return child;',
         '};',
@@ -137,7 +148,7 @@ it('安装和重载候选包，保留可执行位与签名。旧宿主通用接�
     const broker = new GhostNodeRuntimeBroker({
       getGhost: (key) => (key === id ? ghost : null),
       spawnProcess: (entry) =>
-        spawn(process.execPath, [bootstrapFile, entry], {
+        spawn(process.execPath, ['--require', join(root, 'tests/prevent-launch.cjs'), bootstrapFile, entry], {
           cwd: dir,
           stdio: ['pipe', 'pipe', 'pipe'],
         }) as unknown as NodeWorkerProcess,
@@ -152,15 +163,16 @@ it('安装和重载候选包，保留可执行位与签名。旧宿主通用接�
         ok: true,
         result: { phase: 'idle', supported: true },
       });
-      for (const mode of ['guide', 'assist']) {
+      async function run(method: string, params: Record<string, string>, phase: string) {
+        const { mode } = params;
         const started = await broker.handleRequest(id, {
           type: 'node-request',
-          method: 'pilot/start',
-          params: { mode, source: 'text', text: '点击搜索' },
+          method,
+          params,
         });
         expect(started).toMatchObject({
           ok: true,
-          result: { phase: 'waiting', mode },
+          result: { phase, mode },
         });
         if (!started.ok) throw new Error('启动失败');
         const session = started.result as { id: string };
@@ -173,6 +185,13 @@ it('安装和重载候选包，保留可执行位与签名。旧宿主通用接�
           ok: true,
           result: { phase: 'cancelled', mode },
         });
+      }
+      for (const mode of ['guide', 'assist']) {
+        await run('pilot/start', { mode, source: 'text', text: '点击搜索' }, 'waiting');
+      }
+      if (status.ok && (status.result as { voiceSupported: boolean }).voiceSupported) {
+        await run('pilot/start', { mode: 'assist', source: 'voice', text: '' }, 'listening');
+        await run('pilot/demo', { mode: 'guide' }, 'listening');
       }
     } finally {
       await broker.stopAndWait(id);

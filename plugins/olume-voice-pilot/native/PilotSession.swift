@@ -1,275 +1,490 @@
 import AppKit
 @preconcurrency import ApplicationServices
 
-@MainActor
-final class PilotSession {
+/// 一次明确启动对应一个可见的会话。语音、模型和文字入口共用同一执行器。
+@MainActor final class PilotSession {
     private let request: PilotRequest
     private let emit: (String, String) -> Void
     private let window: PilotWindow
-    private let axis = AxisController()
-    private let access = PilotAccess<NSRunningApplication>()
-    private var plan: PilotSessionPlan<NSRunningApplication>?
+    private let dispatcher = LiveDispatcher()
+    private var input = InputArbiter()
+    private var monitors: [Any] = []
+    private var observer: NSObjectProtocol?
+    private var transition: Task<Void, Never>?
     private var speech: PilotSpeech?
-    private var work: Task<Void, Never>?
-    private var idle: Task<Void, Never>?
-    private var localEscape: Any?
-    private var globalEscape: Any?
-    private var killSwitch = KillSwitch()
-    private var voice: Bool
-    private var completedRound = false
+    private var epoch = 0
     private var ended = false
+    private var active = false
+    private var installing = false
+    private var partial = false
+    private var consent = false
+    private var bound: NSRunningApplication?
+    private var foreground: NSRunningApplication?
+    private var online: GeminiLive?
+    private var screen: LiveScreen?
+    private var frames: Task<Void, Never>?
+    private var guide: Bool { request.mode == "guide" }
 
     init(request: PilotRequest, emit: @escaping (String, String) -> Void) {
         self.request = request
         self.emit = emit
-        voice = request.source == "voice"
         window = PilotWindow(guide: request.mode == "guide")
+    }
+
+    private var target: NSRunningApplication? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              bound == nil || app == bound, AxisController.allows(app) else { return nil }
+        return app
     }
 
     func start() {
         guard !ended, window.onAction == nil else { return }
-        guard ["guide", "assist"].contains(request.mode), ["text", "voice"].contains(request.source) else {
-            return end("error", "无法识别这次请求。")
+        setup()
+        window.tell("正在准备…")
+        transition = Task { [weak self] in
+            guard let self else { return }
+            if let pid = request.examplePID {
+                let executable = Bundle.main.bundleURL.deletingLastPathComponent()
+                    .appendingPathComponent("CityGuide.app/Contents/MacOS/CityGuide").resolvingSymlinksInPath()
+                guard await waitUntil({
+                    guard let app = NSRunningApplication(processIdentifier: pid), AxisController.allows(app),
+                          app.bundleIdentifier == "app.olume.voicepilot.example",
+                          app.executableURL?.resolvingSymlinksInPath() == executable else { return false }
+                    self.bound = app
+                    return true
+                }), let bound else { return startupFailure() }
+                window.select(bound)
+                guard await activate(bound) else { return startupFailure() }
+            }
+            guard await waitUntil({ self.window.isExposed }) else { return startupFailure() }
+            transition = nil
+            foreground = NSWorkspace.shared.frontmostApplication
+            if request.source == "voice" {
+                listen()
+            } else {
+                window.text = request.text
+                window.edit()
+                submit(request.text)
+            }
         }
-        window.onAction = { [weak self] action in self?.handle(action) }
-        window.text = request.text
-        window.edit()
-        window.orderFrontRegardless()
-        localEscape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode != 53 { return event }
-            self?.escape(event)
-            if let editor = event.window?.firstResponder as? NSTextView, editor.hasMarkedText() { return event }
-            return nil
-        }
-        resetIdleTimer()
-        if voice, #available(macOS 26, *) {
-            window.tell("点「开始听写」说出指令，或直接键入文字。")
-        } else if voice {
-            voice = false
-            window.tell("听写需要 macOS 26 或更高版本，请键入指令。")
-        } else {
-            window.tell("选择目标应用，再预览要执行的指令。")
-        }
-        emit("waiting", "请在「言出法随」窗口选择应用并预览指令。")
     }
 
-    func cancel() { end("cancelled", "已停止。") }
+    private func waitUntil(_ ready: () -> Bool) async -> Bool {
+        for _ in 0..<50 {
+            guard !ended, !Task.isCancelled else { return false }
+            if ready() { return true }
+            do { try await Task.sleep(for: .milliseconds(60)) } catch { return false }
+        }
+        return false
+    }
+
+    private func activate(_ app: NSRunningApplication) async -> Bool {
+        guard AxisController.allows(app), app.isActive || app.activate(options: [.activateAllWindows]) else { return false }
+        return await waitUntil { app.isActive && self.target == app }
+    }
+
+    private func startupFailure() {
+        if !Task.isCancelled { end("error") }
+    }
+
+    private func setup() {
+        window.onAction = { [weak self] in self?.handle($0) }
+        dispatcher.permits = { [weak self] app in
+            guard let self, !ended, window.isExposed, foreground == app, target == app else { return false }
+            return screen?.current ?? true
+        }
+        dispatcher.event = { [weak self] in self?.progress($0) }
+        window.busy()
+        window.orderFrontRegardless()
+        emit("waiting", "")
+        monitor()
+    }
+
+    #if PILOT_TEST
+    func startFixture(target: NSRunningApplication) {
+        precondition(request.examplePID == target.processIdentifier && target.isActive)
+        bound = target
+        foreground = target
+        window.select(target)
+        setup()
+        active = true
+    }
+    func acceptFixture(_ event: PilotSpeech.Event) { consume(event) }
+    #endif
 
     private func handle(_ action: PilotWindow.Action) {
         guard !ended else { return }
-        if action == .stop { return cancel() }
-        if action == .hidden {
-            speech?.finish("面板已隐藏，语音任务已停止。请重新开始或键入指令。")
-            return
-        }
-        guard work == nil else { return }
-        resetIdleTimer()
         switch action {
-        case .activity, .stop, .hidden: break
-        case .listen where plan == nil:
-            if let speech { speech.stopListening() }
-            else { startSpeech(.listen) }
-        case .install where plan == nil && speech == nil:
-            startSpeech(.install)
-        case .preview where plan == nil && speech == nil:
-            preview()
-        case .showTarget:
-            guard let plan, !plan.executing, window.isExposed, window.target == plan.target,
-                  AxisController.allows(plan.target), !plan.target.isTerminated else { return }
-            if plan.target.activate(options: []) {
-                window.tell("请核对前台窗口和这一步的内容，再点「确认这一步」。")
-            } else {
-                window.tell("请手动切换到所选应用，再点「确认这一步」。")
-            }
-        case .confirm:
-            if let plan { confirm(plan) }
-        case .back:
-            if let plan { edit(plan.index == 0 ? "请修改指令，再重新预览。" : "已放弃后续步骤。之前完成的操作仍然保留。") }
-        case .done where completedRound:
-            end("completed", "已完成。")
-        default: break
-        }
-    }
-
-    private func startSpeech(_ intent: PilotSpeech.Intent) {
-        guard window.isExposed else { return }
-        let prefix = window.text
-        switch intent {
+        case .hidden:
+            if !consent && (active || installing || dispatcher.busy || online != nil) { cancel() }
+        case .stop: cancel()
         case .listen:
-            window.dictating(requesting: true)
-            window.tell("正在检查本机普通话模型。可用时会请求麦克风权限。")
-        case .install:
+            if active { pause("已暂停。点「开始收听」继续。") } else { listen() }
+        case .install: listen(install: true)
+        case .run: submit(window.text)
+        case .select: select(window.target)
+        case .cloud: connect()
+        case .confirm:
+            guard dispatcher.confirming, window.isExposed else { return }
             window.busy()
-            window.tell("系统正在安装普通话模型，请保持联网。麦克风未开启。")
+            window.text = ""
+            dispatcher.approve()
+        case .back: interrupt("已取消此次操作。")
         }
-        let speech = PilotSpeech(visible: { [weak window] in window?.isExposed == true }) { [weak self] event in
-            guard let self, !self.ended else { return }
-            self.resetIdleTimer()
-            switch event {
-            case .listening:
-                self.voice = true
-                self.window.dictating(requesting: false)
-                self.window.tell("正在听写。说完请点「结束听写」，再核对文字。")
-                self.emit("listening", "正在本机听写普通话。")
-            case .transcript(let text):
-                self.window.text = prefix + text
-            case .finishing:
-                self.window.busy()
-                self.window.tell("麦克风已关闭，正在整理文字…")
-            case .ended(let message, let offerInstallation):
-                self.speech = nil
-                self.window.edit(completed: self.completedRound, offerInstallation: offerInstallation)
-                let hint = self.window.text == prefix ? "没有听到指令，请重试或键入文字。" : "请核对文字，再点「预览」。"
-                self.window.tell(message ?? hint)
-                self.emit("waiting", "请在「言出法随」窗口核对指令。")
+    }
+
+    private func select(_ app: NSRunningApplication?) {
+        let resume = active
+        reset()
+        bound = app
+        window.busy()
+        transition = Task { [weak self] in
+            guard let self else { return }
+            if let app, !(await activate(app)) {
+                if !Task.isCancelled { pause("未能切到所选应用，请检查目标窗口。") }
+                return
             }
-        }
-        self.speech = speech
-        speech.start(intent)
-    }
-
-    private func preview() {
-        guard let target = window.target, !target.isTerminated, AxisController.allows(target) else {
-            return window.tell("请选择一个可用的目标应用。")
-        }
-        do {
-            plan = try PilotSessionPlan(text: window.text, guide: request.mode == "guide", target: target,
-                                        validate: AxisRules.validate)
-            if request.mode == "guide" || access.permits(target) { return showStep() }
-            window.busy()
-            window.tell("请通过 Mac 身份验证。验证后仍需逐步确认，切换应用要重新验证。")
-            work = Task { [weak self] in
-                guard let self, !self.ended else { return }
-                let allowed = await self.access.authorize(target, using: MacPresence())
-                guard !self.ended else { return }
-                self.work = nil
-                guard allowed, !target.isTerminated, self.window.target == target else {
-                    return self.edit("未通过验证或目标已改变。本次未执行操作，可重新预览。")
-                }
-                self.showStep()
-            }
-        } catch {
-            window.tell(error.localizedDescription)
+            guard !Task.isCancelled else { return }
+            transition = nil
+            foreground = NSWorkspace.shared.frontmostApplication
+            if resume { listen() }
+            else { pause("目标已切换。请核对文字再执行，或开始收听。") }
         }
     }
 
-    private func showStep() {
-        guard let plan, let summary = plan.summary else { return }
-        window.review(summary, step: plan.index + 1, total: plan.total)
-        window.tell("点「显示应用」切到目标窗口。确认后使用辅助功能，执行时连按两次 Esc 可停止。")
-        emit("waiting", "请在 Mac 上核对并确认当前步骤。")
-    }
-
-    private func confirm(_ plan: PilotSessionPlan<NSRunningApplication>) {
-        guard !plan.executing, window.isExposed else { return }
-        guard !plan.target.isTerminated, window.target == plan.target, AxisController.allows(plan.target) else {
-            return edit("目标应用已变化，请重新选择。")
-        }
-        guard plan.guide || access.permits(plan.target) else { return cancel() }
-        guard AXIsProcessTrusted() else {
+    private func listen(install: Bool = false) {
+        guard !ended, !active, speech == nil, window.isExposed else { return }
+        if !install && !AXIsProcessTrusted() {
             let option = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
             _ = AXIsProcessTrustedWithOptions([option: true] as CFDictionary)
-            window.tell("请在「隐私与安全性」的「辅助功能」中允许访问，回到目标应用后再确认。")
+            return pause("请在系统设置的「辅助功能」中允许言出法随，再点「开始收听」。")
+        }
+        foreground = NSWorkspace.shared.frontmostApplication
+        installing = install
+        window.busy()
+        window.text = ""
+        window.tell(install ? "正在准备普通话模型…" : "正在连接麦克风…")
+        let token = epoch
+        let stream = PilotSpeech(visible: { [weak window] in window?.isExposed == true }) { [weak self] event in
+            guard let self, self.epoch == token else { return }
+            self.consume(event)
+        }
+        if online != nil {
+            stream.pcm16 = { [weak self] pcm in
+                Task { @MainActor [weak self] in
+                    guard let self, self.epoch == token, self.active, !self.dispatcher.confirming else { return }
+                    if self.screen?.current == true { self.online?.sendAudio(pcm) }
+                    else { self.pause("共享窗口已变化，实时连接已断开。") }
+                }
+            }
+        }
+        speech = stream
+        stream.start(install ? .install : .live)
+    }
+
+    private func consume(_ event: PilotSpeech.Event) {
+        guard !ended else { return }
+        switch event {
+        case .listening:
+            active = true
+            window.live(cloud: online != nil)
+            window.tell(target.map { "正在收听。当前应用为「\($0.localizedName ?? "")」，说“停止”结束。" }
+                ?? "请切到目标应用，或从上方菜单选择。说“停止”结束。")
+            emit("listening", "")
+        case .transcript(let text):
+            if active && !dispatcher.confirming {
+                partial = true
+                window.text = text
+            }
+        case .utterance(let text):
+            partial = false
+            if active && online == nil && transition == nil && !dispatcher.confirming { submit(text) }
+        case .halt: cancel()
+        case .finishing: break
+        case let .ended(message, offer):
+            pause(message ?? "收听已结束。", offer: offer)
+        }
+    }
+
+    private func submit(_ text: String) {
+        guard !ended, window.isExposed, !dispatcher.confirming, transition == nil,
+              foreground == NSWorkspace.shared.frontmostApplication else { return }
+        if !active, LiveUtterance.isStop(text) { return cancel() }
+        if !guide, bound == nil, online == nil, request.examplePID == nil,
+           !dispatcher.busy, transition == nil, let name = PilotOpen.name(text) {
+            switchTo(name)
+            return
+        }
+        guard let target else {
+            window.tell("请切到可操作的普通应用窗口，或在上方选择应用。")
+            emit(active ? "listening" : "waiting", "")
+            return
+        }
+        if ["有哪些按钮", "我能点什么", "能点什么", "有哪些控件"].contains(PilotParser.clean(text)) {
+            showControls(in: target)
             return
         }
         do {
-            let action = try plan.confirm(frontmost: NSWorkspace.shared.frontmostApplication)
-            window.busy()
-            window.tell("正在执行已确认的步骤…")
-            emit("working", "正在执行已确认的步骤。")
-            monitorEscapeOutsidePanel()
-            work = Task { [weak self] in await self?.execute(action, plan: plan) }
+            let plan = try LiveDispatcher.Plan(text: text, guide: guide, target: target)
+            try dispatcher.enqueue(plan)
         } catch {
             window.tell(error.localizedDescription)
         }
     }
 
-    private func execute(_ action: PilotAction, plan: PilotSessionPlan<NSRunningApplication>) async {
-        guard !ended else { return }
-        do {
-            try Task.checkCancellation()
-            guard window.isExposed, plan.guide || access.permits(plan.target) else { return cancel() }
-            let message = try await axis.perform(action, in: plan.target, guide: plan.guide)
-            try Task.checkCancellation()
-            if case .show = action {
-                window.tell(message)
-                try await Task.sleep(for: .seconds(3))
-            }
-            try Task.checkCancellation()
-        } catch {
-            guard !ended else { return }
-            // 失败后只显示本机详情。涉及写入的步骤清空草稿，防止误重放。
-            if !plan.guide { self.plan = nil }
-            return edit(error.localizedDescription)
-        }
-        plan.succeeded()
-        resetIdleTimer()
-        guard plan.done else {
-            clearStep()
-            return showStep()
-        }
-        guard voice else { return end("completed", "已完成所有确认的步骤。") }
-        completedRound = true
-        edit("已完成。可以继续输入下一条指令，或点「结束」。")
-    }
-
-    private func edit(_ message: String) {
-        clearStep()
-        window.text = plan?.draft ?? ""
-        plan = nil
-        window.edit(completed: completedRound)
-        window.tell(message)
-        emit("waiting", "请在「言出法随」窗口查看结果。")
-    }
-
-    private func resetIdleTimer() {
-        idle?.cancel()
-        idle = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(120)) }
-            catch { return }
+    // 与 Freefall 的 AX 目标提示相同，只按需列出控件名，不将名称当作指令。
+    private func showControls(in app: NSRunningApplication) {
+        guard !dispatcher.busy, let original = LiveScreen.Window.front(app) else { return }
+        transition = Task { [weak self] in
             guard let self else { return }
-            if self.completedRound, self.plan == nil, self.speech == nil, self.window.text.isEmpty {
-                self.end("completed", "已完成。")
-            } else {
-                self.end("cancelled", "超过两分钟没有操作，已停止。")
+            defer { if !Task.isCancelled { transition = nil } }
+            do {
+                let names = try await AxisController().visibleControls(in: app).map(\.label)
+                guard !Task.isCancelled, foreground == app, original == LiveScreen.Window.front(app) else { return }
+                let ordinary = names.filter { !AxisRisk.externalEffect([$0]) && $0.count <= 24 }
+                let labels = ordinary.prefix(10).joined(separator: "、")
+                window.text = labels
+                window.tell(labels.isEmpty ? "当前窗口没有可识别的常用控件。" : "可以说“点击”或“指出”，再加上控件名称。")
+            } catch {
+                if !Task.isCancelled { window.tell("无法读取当前窗口的控件。") }
             }
         }
     }
 
-    // 全局 Esc 只在用户确认且系统已准许辅助功能后监听，不记录其他按键。
-    private func monitorEscapeOutsidePanel() {
-        globalEscape = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53 { self?.escape(event) }
+    private func switchTo(_ name: String) {
+        let resume = active
+        window.tell("正在切换到「" + name + "」…")
+        transition = Task { [weak self] in
+            guard let self else { return }
+            defer { if !Task.isCancelled { transition = nil } }
+            do {
+                let app = try await PilotOpen.open(name)
+                try Task.checkCancellation()
+                guard await activate(app) else { throw PilotError("目标应用无法切到前台。") }
+                guard !Task.isCancelled else { return }
+                foreground = app
+                if resume {
+                    transition = nil
+                    reset()
+                    listen()
+                } else {
+                    window.text = ""
+                    progress(.idle("已切换到「" + name + "」。"))
+                }
+            } catch {
+                if !Task.isCancelled { window.tell("未能切换应用。请先打开目标应用或从上方菜单选择。") }
+            }
         }
     }
 
-    private func clearStep() {
-        if let globalEscape { NSEvent.removeMonitor(globalEscape) }
-        globalEscape = nil
-        axis.clear()
-        work = nil
-    }
-
-    private func escape(_ event: NSEvent) {
-        guard !event.isARepeat else { return }
-        if killSwitch.onEscape(at: event.timestamp) { cancel() }
-    }
-
-    private func end(_ phase: String, _ message: String) {
+    private func progress(_ event: LiveDispatcher.Event) {
         guard !ended else { return }
-        ended = true
-        idle?.cancel()
-        work?.cancel()
+        switch event {
+        case .working(let summary):
+            if !active { window.busy() }
+            else { window.live(cloud: online != nil) }
+            window.tell(summary)
+            emit("working", "")
+        case let .confirm(reason, app):
+            window.review(reason, app: app.localizedName ?? "目标应用")
+            window.tell("请核对目标与操作。只能在此处手动确认，说“停止”可结束。")
+            emit("confirming", "")
+        case let .reply(id, ok):
+            online?.reply(id: id, success: ok, message: "")
+        case .idle(let message):
+            if active {
+                window.live(cloud: online != nil)
+                emit("listening", "")
+            } else {
+                window.text = ""
+                window.edit()
+                emit("ready", "")
+            }
+            window.tell(message)
+        }
+    }
+
+    private func interrupt(_ message: String) {
+        let resume = active && online == nil
+        if online != nil { return pause(message + " 已断开 Gemini Live。") }
+        reset()
+        window.text = ""
+        if resume { listen() }
+        else { progress(.idle(message)) }
+    }
+
+    private func pause(_ message: String, offer: Bool = false) {
+        guard !ended else { return }
+        reset()
+        window.edit(offerInstallation: offer)
+        window.tell(message)
+        emit("paused", "")
+    }
+
+    private func reset() {
+        epoch += 1
+        transition?.cancel()
+        transition = nil
+        if active { window.text = "" }
+        active = false
+        partial = false
+        installing = false
         speech?.finish()
         speech = nil
-        clearStep()
-        access.stop()
-        plan = nil
-        if let localEscape { NSEvent.removeMonitor(localEscape) }
-        localEscape = nil
+        frames?.cancel()
+        frames = nil
+        online?.close()
+        online = nil
+        screen = nil
+        dispatcher.clear()
+    }
+
+    func cancel() { end("cancelled") }
+
+    private func end(_ phase: String) {
+        guard !ended else { return }
+        ended = true
+        reset()
+        monitors.forEach { NSEvent.removeMonitor($0) }
+        monitors.removeAll()
+        if let observer { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        if consent { NSApp.abortModal() }
         window.onAction = nil
-        window.text = ""
         window.orderOut(nil)
-        emit(phase, message)
+        emit(phase, "")
+    }
+}
+
+extension PilotSession {
+    private func monitor() {
+        observer = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let next = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated { self?.changedApp(next) }
+        }
+        let mask: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel, .leftMouseDragged]
+        if let local = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
+            if event.keyCode == Keys.escapeKeyCode { self?.observe(event) }
+            return event
+        }) { monitors.append(local) }
+        if let other = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] in self?.observe($0) }) {
+            monitors.append(other)
+        }
+    }
+
+    private func changedApp(_ front: NSRunningApplication?) {
+        guard !ended, !consent, transition == nil, front != foreground else { return }
+        foreground = front
+        guard !installing else { return }
+        if online != nil { return pause("共享窗口已变化，已断开 Gemini Live。") }
+        if active || speech != nil {
+            // 清空分析器，包括尚未定稿的上一句，禁止跨应用重放。
+            reset()
+            if bound != nil && target == nil { return pause("目标已离开前台。切回目标后可继续收听。") }
+            listen()
+        } else if dispatcher.busy {
+            interrupt("目标应用已变化，已取消操作。")
+        }
+    }
+
+    private func observe(_ event: NSEvent) {
+        guard !ended, !consent else { return }
+        let kind: ObservedInput.Kind
+        switch event.type {
+        case .keyDown:
+            if event.isARepeat { return }
+            kind = .keyDown
+        case .scrollWheel: kind = .scroll
+        case .leftMouseDragged: kind = .mouseDrag
+        default: kind = .mouseDown
+        }
+        let key = kind == .keyDown && event.keyCode == Keys.escapeKeyCode ? Keys.escapeKeyCode : nil
+        let sample = ObservedInput(kind: kind, keyCode: key, time: event.timestamp)
+        let busy = dispatcher.busy || partial || online != nil || (active && transition != nil)
+        switch input.observe(sample, agentBusy: busy) {
+        case .ignore: break
+        case .interrupt: interrupt("已由你接管，后续操作已取消。")
+        case .killAll: cancel()
+        }
+    }
+
+    // 对应 Freefall AppState.setLive。每次入云都重新授权，不保存密钥，不捕获整个桌面。
+    private func connect() {
+        guard online == nil, active, !dispatcher.busy, let app = target else {
+            return window.tell("请先切到目标窗口，等当前操作结束后再连接。")
+        }
+        reset()
+        window.busy()
+        consent = true
+        let key = window.requestCloudKey(for: app.localizedName ?? "当前应用")
+        consent = false
+        guard !ended else { return }
+        guard let key else { return pause("已取消连接。点「开始收听」可在本机继续。") }
+        bound = app
+        window.select(app)
+        let token = epoch
+        transition = Task { [weak self] in
+            guard let self else { return }
+            guard await activate(app), window.isExposed, epoch == token else {
+                if epoch == token { pause("目标不可用，已取消连接。") }
+                return
+            }
+            foreground = app
+            transition = nil
+            do {
+                screen = try LiveScreen(target: app)
+                let provider = GeminiLive { [weak self] event in
+                    guard let self, self.epoch == token else { return }
+                    self.receive(event)
+                }
+                online = provider
+                window.tell("正在连接 Gemini Live…")
+                provider.connect(key: key)
+            } catch { pause(error.localizedDescription) }
+        }
+    }
+
+    private func receive(_ event: GeminiLive.Event) {
+        guard !ended, let online, let screen else { return }
+        switch event {
+        case .connected:
+            frames = Task { [weak self] in
+                do {
+                    while !Task.isCancelled, let self, self.online === online {
+                        guard screen.current, window.isExposed else {
+                            return pause("共享窗口已变化，已断开 Gemini Live。")
+                        }
+                        if !dispatcher.confirming, let jpeg = try await screen.frame() {
+                            guard !Task.isCancelled, self.online === online else { return }
+                            if screen.current && !dispatcher.confirming {
+                                online.sendFrame(jpeg)
+                                if speech == nil && self.online === online { listen() }
+                            }
+                        }
+                        try await Task.sleep(for: .seconds(1))
+                    }
+                } catch {
+                    guard !Task.isCancelled, self?.online === online else { return }
+                    self?.pause("无法安全获取当前窗口，已断开 Gemini Live。")
+                }
+            }
+        case let .call(id, actions):
+            guard screen.current, active, let target, !dispatcher.confirming else {
+                return online.reply(id: id, success: false, message: "")
+            }
+            do {
+                let plan = try LiveDispatcher.Plan(actions: actions, guide: guide, target: target)
+                try dispatcher.enqueue(plan, call: id)
+            } catch {
+                online.reply(id: id, success: false, message: "")
+                window.tell(error.localizedDescription)
+            }
+        case .interrupted:
+            if dispatcher.busy { interrupt("已中断，等待新指令。") }
+        case .message(let text):
+            if !dispatcher.confirming { window.tell(text) }
+        case .failed(let message): pause(message)
+        }
     }
 }

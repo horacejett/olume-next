@@ -12,6 +12,6 @@
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>当你开始听写时，言出法随使用麦克风接收中文指令。</string>
-  <key>NSAccessibilityUsageDescription</key><string>定位你选定的前台应用中的控件，或按你逐步确认的指令操作。</string>
+  <key>NSMicrophoneUsageDescription</key><string>你开始实时语音后，言出法随会持续收听指令。默认在本机处理，结束即关闭。</string>
+  <key>NSAccessibilityUsageDescription</key><string>定位你选定的前台应用中的控件，并响应你的操作指令。高风险操作需确认。</string>
 </dict></plist>

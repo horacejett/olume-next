@@ -26,7 +26,7 @@ body {
 
 main {
   max-width: 704px;
-  padding: clamp(32px, 15vh, 160px) 32px 32px;
+  padding: clamp(32px, 10vh, 120px) 32px 32px;
   margin: 0 auto;
 }
 
@@ -78,6 +78,8 @@ h1 {
 header span,
 #description,
 #voice-limit,
+#demo-tip,
+#voice-tip,
 footer {
   color: var(--muted);
 }
@@ -154,12 +156,36 @@ label:has(:focus-visible),
   margin: 12px 0 20px;
 }
 
-#voice-limit {
-  margin-top: 12px;
+#voice-limit,
+#demo-tip,
+#voice-tip {
   font-size: 13px;
+  text-wrap: pretty;
+}
+
+#demo-tip {
+  margin-top: 14px;
+}
+
+#voice-tip {
+  margin-top: 5px;
+}
+
+#live .actions {
+  justify-content: start;
+  gap: 12px;
+}
+
+#voice,
+#demo {
+  min-height: 44px;
+  padding: 9px 20px;
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .composer {
+  margin-top: 24px;
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -202,13 +228,13 @@ button {
   background: var(--fill);
 }
 
-#voice,
+#demo,
 #examples button {
   --fill: var(--paper);
   border-color: var(--line);
 }
 
-#voice:enabled:has(+ :disabled),
+#voice:enabled,
 #send:enabled,
 #stop {
   --fill: var(--accent);
@@ -234,6 +260,25 @@ label:has(:enabled:not(:checked)):active {
 
 #feedback {
   margin-top: 16px;
+}
+
+#feedback.active {
+  min-height: 64px;
+  padding: 14px 16px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+#feedback.active p::before {
+  content: '';
+  display: inline-block;
+  height: 9px;
+  width: 9px;
+  margin-right: 9px;
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: currentColor;
 }
 
 #feedback p {
@@ -347,6 +392,23 @@ details p + p {
 
   .actions button {
     padding-inline: 12px;
+  }
+
+  #voice,
+  #demo {
+    flex: 1 1 auto;
+    padding-inline: 12px;
+  }
+}
+
+@media (max-width: 360px) {
+  #live .actions {
+    gap: 8px;
+  }
+
+  #voice,
+  #demo {
+    flex-basis: 100%;
   }
 }
 

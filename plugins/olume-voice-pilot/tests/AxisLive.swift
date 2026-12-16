@@ -27,6 +27,10 @@ import ApplicationServices
         search.placeholderString = "搜索"
         let button = NSButton(title: "帮助", target: self, action: #selector(buttonInvoked))
         button.frame = NSRect(x: 341, y: 228, width: 95, height: 32)
+        // 只记录本地哨兵，不发送、不删除，也没有联网逻辑。
+        let risky = NSButton(title: "提交", target: self, action: #selector(markApproved))
+        risky.frame = NSRect(x: 335, y: 270, width: 95, height: 32)
+        banner.frame.size.width = 294
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = false
         scroll.scrollerStyle = .legacy
@@ -41,7 +45,7 @@ import ApplicationServices
         scroll.reflectScrolledClipView(scroll.contentView)
         window.title = "言出法随 · 隔离验收"
         window.isRestorable = false
-        for view in [banner, button, search, scroll] { window.contentView?.addSubview(view) }
+        for view in [banner, button, risky, search, scroll] { window.contentView?.addSubview(view) }
         window.center()
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(search)
@@ -62,11 +66,17 @@ import ApplicationServices
         guard events.insert(name).inserted else { return }
         FileHandle.standardOutput.write(Data((name + "\n").utf8))
     }
+    @objc func markApproved() {
+        record(events.contains("已确认") ? "重复确认" : "已确认")
+    }
     @objc func buttonInvoked() { record("button") }
     @objc func menuInvoked(_ item: NSMenuItem) { record(item.title) }
 }
 
-@main struct AxisLive {
+#if !PILOT_TEST
+@main
+#endif
+struct AxisLive {
     @MainActor static func main() {
         let app = NSApplication.shared
         if CommandLine.arguments.dropFirst().first == "--fixture" {
@@ -85,7 +95,7 @@ import ApplicationServices
     }
 
     // 无参数时自建一次性验证窗口。仅允许 --example /绝对路径/城市手册.app 指定练习程序。
-    @MainActor private static func run() async throws {
+    @MainActor static func run(useExample: (@MainActor (Process, NSRunningApplication) async throws -> Void)? = nil) async throws {
         let fm = FileManager.default
         let test = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
         let nonce = UUID().uuidString
@@ -95,6 +105,7 @@ import ApplicationServices
         let bundleID: String
         let binary: URL
         let example = CommandLine.arguments.count > 1
+        guard example || useExample == nil else { throw PilotError("语音回放只允许使用指定的练习程序。") }
         if example {
             bundleID = "app.olume.voicepilot.example"
             guard CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--example",
@@ -148,12 +159,21 @@ import ApplicationServices
         guard target.isActive else { throw PilotError("测试程序未获得前台焦点。") }
         guard AxisController.allows(target) else { throw PilotError("测试程序不是唯一可用的应用。") }
         print("OK 本次新建的目标进程已核验")
+        if let useExample {
+            try await useExample(child, target)
+            return
+        }
         let axis = AxisController()
         defer { axis.clear() }
         try await Task.sleep(for: .milliseconds(250))
         let fixtureSteps = ["指出帮助按钮", "指出搜索", "点击帮助", "点击搜索", "输入「验收成功」",
                             "向下滚动", "向上滚动", "查找", "放大", "缩小", "下一个标签页", "上一个标签页"]
         let exampleSteps = ["指出搜索按钮", "向下滚动", "向上滚动", "放大", "缩小", "查找", "先点击搜索，然后输入『上海』"]
+        let controls = try await axis.visibleControls(in: target)
+        guard controls.contains(where: { $0.label == "搜索" }), controls.contains(where: { $0.label == "帮助" }) else {
+            throw PilotError("可见控件摘要缺少搜索或帮助。")
+        }
+        print("OK 可见控件摘要包含搜索、帮助")
         var previous: ExampleState?
         for command in example ? exampleSteps : fixtureSteps {
             let guide = command.hasPrefix("指出")
@@ -161,7 +181,9 @@ import ApplicationServices
             for action in actions {
                 guard child.isRunning, target.isActive, target.processIdentifier == child.processIdentifier,
                       target.bundleIdentifier == bundleID, !target.isTerminated else { throw PilotError("目标窗口已变化。") }
-                let result = try await axis.perform(action, in: target, guide: guide)
+                guard case .completed(let result) = try await axis.performLive(action, in: target, guide: guide) else {
+                    throw PilotError("低风险步骤被错误拦截。")
+                }
                 try await Task.sleep(for: .milliseconds(command.contains("滚动") ? 400 : 160))
                 print("OK", action.summary, result)
                 if example {
@@ -174,10 +196,20 @@ import ApplicationServices
             }
         }
         if example { print("AxisLive Example OK"); return }
+        guard case .confirmation = try await axis.performLive(.press("提交"), in: target, guide: false)
+        else { throw PilotError("模拟提交没有请求确认。") }
+        axis.clear()
+        guard (try? await axis.confirmLive(in: target)) == nil else { throw PilotError("取消后不应执行。") }
+        guard case .confirmation = try await axis.performLive(.press("提交"), in: target, guide: false)
+        else { throw PilotError("第二次模拟提交没有请求确认。") }
+        _ = try await axis.confirmLive(in: target)
+        guard (try? await axis.confirmLive(in: target)) == nil else { throw PilotError("不应重复执行。") }
+        try await Task.sleep(for: .milliseconds(200))
+        print("OK 本地模拟提交等待确认，取消、单次确认与重复确认拦截")
         child.terminate()
         child.waitUntilExit()
         let observed = String(decoding: events.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        let expected: Set<String> = ["button", "typed", "scrollDown", "scrollUp", "查找…", "放大", "缩小", "显示下一个标签页", "显示上一个标签页"]
+        let expected: Set<String> = ["button", "typed", "已确认", "scrollDown", "scrollUp", "查找…", "放大", "缩小", "显示下一个标签页", "显示上一个标签页"]
         let delivered = Set(observed.split(separator: "\n").map(String.init))
         print("合成目标收到", expected.intersection(delivered).sorted())
         guard delivered == expected else { throw PilotError("仍有操作未通过目标侧核验。") }
@@ -186,7 +218,7 @@ import ApplicationServices
 }
 
 // 仅用于本次启动的《城市手册》。核对两条固定静态标签、字号变化和滚动条数字，不读取输入框内容。
-private struct ExampleState {
+struct ExampleState {
     private var shanghaiHeight: CGFloat = 0
     private var singleCity = false
     private var scrollPosition: Double?

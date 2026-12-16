@@ -1,8 +1,7 @@
-/// 预览后绑定到同一个进程对象。只有一次新的明确确认可以取出下一步。
+/// 本机与实时模型共用同一个串行计划。每步取出时重核进程，风险确认由 AX 另行绑定。
 final class PilotSessionPlan<Target: Equatable> {
     let target: Target
     let guide: Bool
-    private let original: String
     private let actions: [PilotAction]
     private(set) var index = 0
     private(set) var executing = false
@@ -11,21 +10,22 @@ final class PilotSessionPlan<Target: Equatable> {
     var done: Bool { index == total }
     var summary: String? { done ? nil : actions[index].summary }
 
-    // 已执行的步骤不能在返回编辑时被悄悄带入下一次预览。
-    var draft: String { index == 0 ? original : "" }
-
-    init(text: String, guide: Bool, target: Target, validate: (PilotAction) throws -> Void = { _ in }) throws {
-        self.target = target
+    init(actions: [PilotAction], guide: Bool, target: Target) throws {
+        guard !actions.isEmpty, actions.count <= 12 else { throw PilotError("请用较短的指令。") }
+        self.actions = actions
         self.guide = guide
-        original = text
-        actions = try PilotParser.parse(text, guide: guide)
+        self.target = target
+    }
+
+    convenience init(text: String, guide: Bool, target: Target, validate: (PilotAction) throws -> Void = { _ in }) throws {
+        try self.init(actions: PilotParser.parse(text, guide: guide), guide: guide, target: target)
         try actions.forEach(validate)
     }
 
-    func confirm(frontmost: Target?) throws -> PilotAction {
-        guard !executing, !done else { throw PilotError("这一步已确认。") }
+    func next(frontmost: Target?) throws -> PilotAction {
+        guard !executing, !done else { throw PilotError("这一步已开始执行。") }
         guard frontmost == target else {
-            throw PilotError("请先将所选应用切到前台，再确认这一步。")
+            throw PilotError("请先将所选应用切到前台，再发出指令。")
         }
         let action = actions[index]
         if guide {

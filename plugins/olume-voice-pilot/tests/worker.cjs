@@ -17,6 +17,7 @@ function rig(t, options = {}) {
   const attempts = [];
   const launch = (executable, args, settings) => {
     const child = Object.assign(new EventEmitter(), {
+      pid: 1024 + attempts.length,
       stdin: new PassThrough(),
       stdout: new PassThrough(),
       exitCode: null,
@@ -50,6 +51,7 @@ function rig(t, options = {}) {
     update,
     start: (params = guide) => service.request('pilot/start', params),
     example: (params = {}) => service.request('pilot/example', params),
+    demo: (params) => service.request('pilot/demo', params === undefined ? { mode: 'assist' } : params),
     status: () => service.request('pilot/status'),
     cancel: (id) => service.request('pilot/stop', { id }),
     close: service.close,
@@ -62,6 +64,7 @@ test('无专用宿主接口也能使用两种模式，旧系统文字可用，�
   for (const params of [
     { ...assist, local: true },
     { ...guide, path: '/tmp/test' },
+    { ...guide, examplePID: 999 },
     { ...guide, text: '\n' },
     { ...guide, text: '字'.repeat(321) },
     { ...guide, mode: 'drive' },
@@ -148,14 +151,15 @@ test('助手退出、启动失败和超时均能恢复', async (t) => {
   });
   assert.equal((await bad.start()).phase, 'error');
   assert.doesNotMatch(JSON.stringify(await bad.status()), /本机路径/);
-  const f = rig(t, { deadline: 20 });
+  const f = rig(t, { startupTimeout: 20 });
   await f.start();
   f.attempts[0].child.emit('close');
   await flush();
   assert.equal((await f.status()).phase, 'error');
   await f.start();
   await wait(45);
-  assert.equal((await f.status()).phase, 'cancelled');
+  assert.equal((await f.status()).phase, 'error');
+  assert.match((await f.status()).message, /启动超时/);
   assert.ok(f.attempts[1].child.stdin.destroyed);
 });
 
@@ -174,6 +178,7 @@ test('只按需启动固定的示例，切换到助手时保持打开，退出�
   assert.equal((await f.start()).phase, 'waiting');
   assert.equal((await f.example()).phase, 'waiting');
   assert.equal(f.attempts.length, 2);
+  assert.deepEqual(f.attempts[1].writes, [{ ...guide, examplePID: sample.child.pid }]);
   assert.equal(sample.child.signalCode, null);
   f.close();
   assert.equal(sample.child.signalCode, 'SIGTERM');
@@ -190,4 +195,87 @@ test('示例启动失败可重试，非 Mac 不启动', async (t) => {
   const unsupported = rig(t, { available: false });
   assert.equal((await unsupported.example()).supported, false);
   assert.equal(unsupported.attempts.length, 0);
+});
+
+test('实时会话只在启动前计时，大量合并状态不触发协议上限，不泄露语音文本', async (t) => {
+  const f = rig(t, { startupTimeout: 20 });
+  const live = await f.start({ mode: 'assist', source: 'voice', text: '' });
+  const { child, writes } = f.attempts[0];
+  assert.deepEqual(writes, [{ mode: 'assist', source: 'voice', text: '' }]);
+  child.stdout.write('{"phase":"listening","text":"本机指令"}\n{"phase":"working"}\n'.repeat(500));
+  await wait(45);
+  assert.equal((await f.status()).phase, 'working');
+  for (const phase of ['confirming', 'paused', 'ready', 'listening']) {
+    f.update(phase);
+    assert.equal((await f.status()).phase, phase);
+    assert.doesNotMatch(JSON.stringify(await f.status()), /本机指令/);
+  }
+  assert.equal((await f.cancel(live.id)).phase, 'cancelled');
+  assert.ok(child.stdin.destroyed);
+});
+
+test('一键试说只允许 worker 注入自己启动的示例 PID，示例被关闭或停用时不会继续发起语音', async (t) => {
+  const f = rig(t);
+  for (const bad of [
+    { mode: 'assist', examplePID: 2 },
+    { mode: 'assist', text: '输入' },
+    { mode: 'run' },
+    {},
+    null,
+  ]) {
+    await assert.rejects(f.demo(bad), /invalid/);
+  }
+  assert.equal(f.attempts.length, 0);
+  const [voice] = await Promise.all([f.demo(), f.demo()]);
+  assert.equal(f.attempts.length, 2);
+  assert.equal(voice.source, 'voice');
+  assert.deepEqual(f.attempts[1].writes, [
+    { mode: 'assist', source: 'voice', text: '', examplePID: f.attempts[0].child.pid },
+  ]);
+  assert.doesNotMatch(JSON.stringify(voice), /examplePID/);
+  await f.cancel(voice.id);
+  const normal = { mode: 'assist', source: 'voice', text: '' };
+  const resumed = await f.start(normal);
+  assert.deepEqual(f.attempts[2].writes, [normal]);
+  await f.cancel(resumed.id);
+  f.attempts[0].child.kill('SIGTERM');
+  await flush();
+  await f.start();
+  assert.deepEqual(f.attempts[3].writes, [guide]);
+  const closing = rig(t);
+  const pending = closing.demo();
+  closing.close();
+  await pending;
+  assert.equal(closing.attempts.length, 1);
+  assert.equal(closing.attempts[0].child.signalCode, 'SIGTERM');
+  await assert.rejects(closing.start(), /closed/);
+});
+
+test('不可用或示例启动异常绝不回退到其他目标', async (t) => {
+  const old = rig(t, { voice: false });
+  assert.equal((await old.demo()).phase, 'error');
+  assert.equal(old.attempts.length, 0);
+  const f = rig(t);
+  const pending = f.demo();
+  f.attempts[0].child.emit('error', new Error('私有路径'));
+  const result = await pending;
+  assert.equal(result.phase, 'error');
+  assert.doesNotMatch(result.message, /私有路径/);
+  assert.equal(f.attempts.length, 1);
+  const retry = await f.demo({ mode: 'guide' });
+  assert.equal(retry.mode, 'guide');
+  assert.equal(f.attempts.length, 3);
+});
+
+test('实时中断开助手输出管道立即停止收音，可再次手动启动', async (t) => {
+  const f = rig(t);
+  const voice = { mode: 'assist', source: 'voice', text: '' };
+  await f.start(voice);
+  f.update('listening');
+  f.attempts[0].child.stdout.end();
+  await flush();
+  assert.ok(f.attempts[0].child.stdin.destroyed);
+  assert.equal((await f.status()).phase, 'error');
+  assert.equal((await f.start(voice)).phase, 'waiting');
+  assert.equal(f.attempts.length, 2);
 });

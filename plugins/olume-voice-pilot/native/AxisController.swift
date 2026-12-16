@@ -15,9 +15,51 @@ private func unambiguous(_ target: NSRunningApplication, bundleID: String) -> Bo
     }
 }
 
+enum AxisOutcome: Sendable, Equatable {
+    case completed(String)
+    case confirmation(String)
+}
+
+// AXUIElement 仅由这一条串行执行路径持有。主线程只拿到提示，不接收可变控件引用。
+private actor AxisExecutor {
+    enum Request: Sendable {
+        case manual(PilotAction, Bool)
+        case live(PilotAction, Bool)
+        case confirm
+    }
+
+    enum Reply: Sendable {
+        case done(AxisResult)
+        case pending(String)
+    }
+
+    private var approval: AxisApproval<AXUIElement>?
+
+    func execute(_ request: Request, on context: AxisContext) throws -> Reply {
+        let tree = context.tree()
+        let previous = approval
+        approval = nil
+        let decision: AxisDecision<AXUIElement>
+        switch request {
+        case let .manual(action, guide): return .done(try tree.run(action, guide: guide))
+        case let .live(action, guide): decision = try tree.runLive(action, guide: guide)
+        case .confirm:
+            guard let previous else { throw PilotError("确认已失效，请重新发出指令。") }
+            decision = try tree.runLive(previous.action, guide: false, approval: previous)
+        }
+        switch decision {
+        case let .completed(result): return .done(result)
+        case let .confirmation(challenge):
+            approval = challenge
+            return .pending(challenge.message)
+        }
+    }
+}
+
 @MainActor
 final class AxisController {
-    private var pending: Task<AxisResult, Error>?
+    private var pending: Task<AxisExecutor.Reply, Error>?
+    private var confirmation: (target: NSRunningApplication, executor: AxisExecutor)?
     private var dismissal: Task<Void, Never>?
     private var marker: AxisPanel?
     private var generation = 0
@@ -34,6 +76,7 @@ final class AxisController {
         generation += 1
         pending?.cancel()
         pending = nil
+        confirmation = nil
         dismissal?.cancel()
         dismissal = nil
         marker?.orderOut(nil)
@@ -41,45 +84,119 @@ final class AxisController {
     }
 
     func perform(_ action: PilotAction, in target: NSRunningApplication, guide: Bool) async throws -> String {
+        let result = try await execute(.manual(action, guide), in: target)
+        guard case let .completed(message) = result else { throw PilotError("操作未完成。") }
+        return message
+    }
+
+    func performLive(_ action: PilotAction, in target: NSRunningApplication, guide: Bool) async throws -> AxisOutcome {
+        try await execute(.live(action, guide), in: target)
+    }
+
+    func confirmLive(in target: NSRunningApplication) async throws -> String {
+        guard let approval = confirmation, approval.target == target else {
+            clear()
+            throw PilotError("确认已失效，请重新发出指令。")
+        }
+        // execute 在第一个挂起点之前清空本地票据，只有这次请求能消费它。
+        let result = try await execute(.confirm, in: target, executor: approval.executor)
+        guard case let .completed(message) = result else { throw PilotError("请重新发出指令。") }
+        return message
+    }
+
+    static func captureBounds(in target: NSRunningApplication) async throws -> CGRect {
+        let context = try AxisContext(target: target)
+        let read = Task.detached(priority: .userInitiated) {
+            try context.tree().captureBounds()
+        }
+        let bounds = try await withTaskCancellationHandler(operation: { try await read.value }, onCancel: { read.cancel() })
+        try Task.checkCancellation()
+        guard context.current else { throw PilotError("目标窗口已变化，已停止共享。") }
+        return bounds
+    }
+
+    func visibleControls(in target: NSRunningApplication) async throws -> [AxisControl] {
+        let context = try AxisContext(target: target)
+        let read = Task.detached(priority: .userInitiated) {
+            try context.tree().visibleControls()
+        }
+        let controls = try await withTaskCancellationHandler(operation: { try await read.value },
+                                                              onCancel: { read.cancel() })
+        try Task.checkCancellation()
+        guard context.current else { throw PilotError("目标已变化，请重新获取控件。") }
+        return controls
+    }
+
+    private func execute(_ request: AxisExecutor.Request, in target: NSRunningApplication,
+                         executor: AxisExecutor = AxisExecutor()) async throws -> AxisOutcome {
         clear()
         try Task.checkCancellation()
-        guard Self.allows(target), target.isActive, !target.isHidden,
-              let bundleID = target.bundleIdentifier else {
-            throw PilotError("请先切到所选应用的普通窗口。")
-        }
-        guard AXIsProcessTrusted() else { throw PilotError("请在系统设置中为助手开启辅助功能权限。") }
-        let screens = NSScreen.screens.map(\.frame)
-        guard let top = screens.first?.maxY else { throw PilotError("无法确定当前显示器，请重试。") }
-        let displays = screens.map { AxisGeometry.flip($0, top: top) }
+        let context = try AxisContext(target: target)
         let ticket = generation
-        let pid = target.processIdentifier
         // AX 查询可能被第三方应用拖慢。主线程始终可接收停止和退出。
         let work = Task.detached(priority: .userInitiated) {
-            let tree = MacAxisTree(application: AXUIElementCreateApplication(pid), target: target,
-                                   pid: pid, bundleID: bundleID, displays: displays)
-            return try tree.run(action, guide: guide)
+            try await executor.execute(request, on: context)
         }
         pending = work
         defer { if generation == ticket { pending = nil } }
-        let result = try await withTaskCancellationHandler(operation: {
+        let reply = try await withTaskCancellationHandler(operation: {
             try await work.value
         }, onCancel: { work.cancel() })
         try Task.checkCancellation()
         guard generation == ticket else { throw CancellationError() }
-        if let box = result.marker {
-            guard target.isActive, !target.isTerminated, !target.isHidden, target.processIdentifier == pid,
-                  screens == NSScreen.screens.map(\.frame) else { throw PilotError("目标已变化，请重新定位。") }
-            marker = AxisPanel(target: AxisGeometry.flip(box, top: top))
-            marker?.orderFrontRegardless()
-            dismissal = Task { [weak self] in
-                let end = ContinuousClock.now + .seconds(3)
-                while ContinuousClock.now < end, target.isActive, !target.isTerminated, !target.isHidden {
-                    do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        switch reply {
+        case let .pending(reason):
+            guard context.current else { throw PilotError("目标已变化，请重新发出指令。") }
+            confirmation = (target, executor)
+            return .confirmation(reason)
+        case let .done(result):
+            if let box = result.marker {
+                guard context.current else { throw PilotError("目标已变化，请重新定位。") }
+                let top = context.top
+                marker = AxisPanel(target: AxisGeometry.flip(box, top: top))
+                marker?.orderFrontRegardless()
+                dismissal = Task { [weak self] in
+                    let end = ContinuousClock.now + .seconds(3)
+                    while ContinuousClock.now < end, target.isActive, !target.isTerminated, !target.isHidden {
+                        do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                    }
+                    if self?.generation == ticket { self?.clear() }
                 }
-                if self?.generation == ticket { self?.clear() }
             }
+            return .completed(result.message)
         }
-        return result.message
+    }
+}
+
+private struct AxisContext: Sendable {
+    let target: NSRunningApplication
+    let pid: pid_t
+    let bundleID: String
+    let screens: [CGRect]
+    let top: CGFloat
+
+    @MainActor init(target: NSRunningApplication) throws {
+        guard AxisController.allows(target), target.isActive, !target.isHidden,
+              let bundleID = target.bundleIdentifier else {
+            throw PilotError("请先切到所选应用的普通窗口。")
+        }
+        guard AXIsProcessTrusted() else { throw PilotError("请在系统设置中为助手开启辅助功能权限。") }
+        self.screens = NSScreen.screens.map(\.frame)
+        guard let top = screens.first?.maxY else { throw PilotError("无法确定当前显示器，请重试。") }
+        self.top = top
+        self.target = target
+        self.pid = target.processIdentifier
+        self.bundleID = bundleID
+    }
+
+    @MainActor var current: Bool {
+        target.isActive && !target.isTerminated && !target.isHidden && target.processIdentifier == pid
+            && screens == NSScreen.screens.map(\.frame)
+    }
+
+    func tree() -> MacAxisTree {
+        MacAxisTree(application: AXUIElementCreateApplication(pid), target: target, pid: pid, bundleID: bundleID,
+                    displays: screens.map { AxisGeometry.flip($0, top: top) })
     }
 }
 

@@ -33,13 +33,13 @@ struct AxisEditing: Equatable {
     }
 }
 
-private struct Interaction<Node: Hashable>: Equatable {
+fileprivate struct Interaction<Node: Hashable>: Equatable {
     let window: Node
     let bounds: CGRect
     let focus: Focus<Node>?
 }
 
-private struct Focus<Node: Hashable>: Equatable {
+fileprivate struct Focus<Node: Hashable>: Equatable {
     let node: Node
     let role: String
     let subrole: String
@@ -58,11 +58,29 @@ struct AxisResult: Sendable {
     let message: String
 }
 
-private struct Selection<Node: Hashable>: Equatable {
+fileprivate struct Selection<Node: Hashable>: Equatable {
     let node: Node
     let marker: CGRect
     let role: String
     let labels: [String]
+}
+
+struct AxisControl: Sendable, Equatable {
+    let role: String
+    let label: String
+}
+
+// 只在原生助手中保存，未离开 AX 执行器。绑定控件本身，不能凭同名标签或位置恢复。
+struct AxisApproval<Node: Hashable> {
+    let action: PilotAction
+    let message: String
+    fileprivate let interaction: Interaction<Node>
+    fileprivate let selection: Selection<Node>
+}
+
+enum AxisDecision<Node: Hashable> {
+    case completed(AxisResult)
+    case confirmation(AxisApproval<Node>)
 }
 
 enum AxisRules {
@@ -99,26 +117,32 @@ enum AxisRules {
         "zoom in", "zoom out", "expand", "collapse", "show sidebar", "hide sidebar"
     ]
     static let searchNames: Set<String> = ["搜索", "查找", "搜索框", "search", "find", "search field"]
+    static let buttonRoles = ["AXButton", "AXRadioButton", "AXMenuButton", "AXDisclosureTriangle", "AXTab",
+                              "AXCheckBox", "AXLink", "AXPopUpButton"]
     static let textRoles = ["AXTextArea", "AXTextField", "AXSearchField"]
 
     private static let unsafe = [
         "密码", "口令", "验证码", "校验码", "动态码", "安全码", "密钥", "令牌", "凭据", "登录", "授权",
         "账号", "帐号", "账户", "用户名", "身份证", "手机号", "邮箱", "卡号", "助记词", "恢复码",
-        "支付", "付款", "转账", "银行卡", "信用卡", "删除", "发送", "提交", "清空", "终端", "执行",
+        "支付", "付款", "转账", "轉帳", "购买", "購買", "下单", "刷卡", "收款", "银行卡", "信用卡", "终端", "执行",
+        "登录", "登入", "密碼", "密钥", "管理权限", "允许访问", "安装", "安全设置", "验证身份", "授予权限", "运行脚本",
         "secure", "password", "passcode", "passkey", "passwd", "secret", "token", "credential",
         "authentication", "verification", "otp", "pin", "cvv", "cvc", "creditcard", "cardnumber",
         "onetimecode", "securitycode", "recoverycode", "accountnumber", "username", "seedphrase",
-        "login", "signin", "apikey", "privatekey", "terminal", "shell", "payment", "submit",
-        "purchase", "delete", "erase", "send"
+        "login", "signin", "apikey", "privatekey", "terminal", "shell", "payment", "checkout", "purchase",
+        "paynow", "buynow", "placeorder", "wiretransfer", "grantaccess", "install", "allowaccess",
+        "authorize", "permission", "passphrase", "execute", "runscript", "adminaccess", "touchid", "faceid"
     ]
 
     static func sensitive(_ labels: [String]) -> Bool {
-        matches(labels, blocked: unsafe)
+        matches(labels, blocked: unsafe) || labels.contains {
+            ["pay", "buy", "transfer", "allow", "login"].contains(normalized($0))
+        }
     }
 
-    private static func matches(_ labels: [String], blocked: [String]) -> Bool {
+    static func matches(_ labels: [String], blocked: [String]) -> Bool {
         labels.contains { label in
-            let id = label.lowercased().filter { $0.isLetter || $0.isNumber }
+            let id = label.precomposedStringWithCompatibilityMapping.lowercased().filter { $0.isLetter || $0.isNumber }
             return blocked.contains(where: id.contains)
         }
     }
@@ -156,12 +180,28 @@ private struct MenuCommand {
 extension AxisTree {
     func run(_ action: PilotAction, guide: Bool) throws -> AxisResult {
         if !guide { try AxisRules.validate(action) }
+        let result = try evaluate(action, guide: guide, live: false, approval: nil)
+        guard case let .completed(completed) = result else { throw Self.unsafe }
+        return completed
+    }
+
+    func runLive(_ action: PilotAction, guide: Bool, approval: AxisApproval<Node>? = nil) throws -> AxisDecision<Node> {
+        try evaluate(action, guide: guide, live: true, approval: approval)
+    }
+
+    private func evaluate(_ action: PilotAction, guide: Bool, live: Bool,
+                          approval: AxisApproval<Node>?) throws -> AxisDecision<Node> {
+        guard AxisRules.allowsApp([bundleID]) else { throw Self.unsafe }
         try checkTarget()
         let writing: Bool
         if case .show = action { writing = false } else { writing = !guide }
         let initial = try interaction(writing: writing)
         let selection = try locate(action, in: initial.window)
         if case .type = action, writing, selection.node != initial.focus?.node { throw Self.stale }
+        if let approval {
+            guard live, writing, action == approval.action, initial == approval.interaction,
+                  selection == approval.selection else { throw Self.stale }
+        }
 
         let change: AxisChange?
         let hint: String
@@ -189,7 +229,16 @@ extension AxisTree {
             hint = "请在圈出的菜单中选择“\(title)”。"
             done = "已请求应用执行“\(title)”。"
         }
-        if writing, let change { try checkWritable(change, at: selection) }
+        var prompt: String?
+        if writing, let change {
+            try checkWritable(change, at: selection)
+            if live {
+                prompt = try AxisRisk.confirmation(action, change: change, labels: selection.labels,
+                                                   editing: initial.focus?.editing)
+            } else if change == .press && AxisRisk.externalEffect(selection.labels) {
+                throw Self.unsafe
+            }
+        }
         try checkTarget()
         let current = try locate(action, in: initial.window)
         guard selection == current else { throw Self.stale }
@@ -198,14 +247,17 @@ extension AxisTree {
         try recheck(current, in: initial)
         guard try interaction(writing: writing) == initial else { throw Self.stale }
         try Task.checkCancellation()
-        guard writing, let change else { return AxisResult(marker: current.marker, message: hint) }
+        guard writing, let change else { return .completed(AxisResult(marker: current.marker, message: hint)) }
+        if let prompt, approval == nil {
+            return .confirmation(AxisApproval(action: action, message: prompt, interaction: initial, selection: current))
+        }
         // 上面的窗口检查可能遍历多个子控件，临写前再核对焦点和模态状态。
         guard try related(application, kAXFocusedWindowAttribute) == initial.window,
               try flag(initial.window, kAXModalAttribute) == false,
               try related(application, kAXFocusedUIElementAttribute) == initial.focus?.node else { throw Self.stale }
         try Task.checkCancellation()
         try apply(change, to: current.node)
-        return AxisResult(marker: nil, message: done)
+        return .completed(AxisResult(marker: nil, message: done))
     }
 
     private static var stale: PilotError { PilotError("窗口或控件已变化，请重新确认。") }
@@ -278,7 +330,7 @@ extension AxisTree {
 
     // 只读取标签元数据。控件正文、选区内容、剪贴板都不会进入结果。
     private func labels(_ node: Node) throws -> [String] {
-        try [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXIdentifierAttribute]
+        try [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXIdentifierAttribute, kAXHelpAttribute]
             .map { try text(node, $0) ?? "" }
     }
 
@@ -288,8 +340,8 @@ extension AxisTree {
         case let .show(query): return try named(query, in: window, bounds: bounds, press: false)
         case let .press(query): return try named(query, in: window, bounds: bounds, press: true)
         case let .type(value):
-            guard !value.isEmpty, value.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil,
-                  let node = try related(application, kAXFocusedUIElementAttribute),
+            try AxisRisk.checkText(value)
+            guard let node = try related(application, kAXFocusedUIElementAttribute),
                   try related(node, kAXWindowAttribute) == window,
                   try flag(node, kAXFocusedAttribute) == true,
                   let role = try text(node, kAXRoleAttribute), AxisRules.textRoles.contains(role) else { throw Self.unsafe }
@@ -336,10 +388,9 @@ extension AxisTree {
     private func named(_ query: String, in window: Node, bounds: CGRect, press: Bool) throws -> Selection<Node> {
         let name = AxisRules.normalized(query)
         guard !name.isEmpty, !AxisRules.sensitive([name]) else { throw Self.unsafe }
-        let buttons = ["AXButton", "AXRadioButton", "AXMenuButton", "AXDisclosureTriangle", "AXTab"]
         return try unique(in: window) { node, role, subrole in
             let textField = AxisRules.textRoles.contains(role)
-            guard buttons.contains(role) || textField || (!press && ["AXCheckBox", "AXLink"].contains(role)) else { return nil }
+            guard AxisRules.buttonRoles.contains(role) || textField else { return nil }
             let names = try labels(node)
             let primary = names.prefix(3).map(AxisRules.normalized).first { !$0.isEmpty }
             let search = role == "AXSearchField" || subrole == "AXSearchField"
@@ -363,6 +414,45 @@ extension AxisTree {
         }
     }
 
+    // 仅为单窗口共享核对普通窗口和焦点。不读取字段内容或选区。
+    func captureBounds() throws -> CGRect {
+        guard AxisRules.allowsApp([bundleID]) else { throw Self.unsafe }
+        try checkTarget()
+        let active = try interaction(writing: false)
+        guard !AxisRules.sensitive([try text(active.window, kAXTitleAttribute) ?? ""]),
+              let focus = try related(application, kAXFocusedUIElementAttribute),
+              try focus == active.window || related(focus, kAXWindowAttribute) == active.window,
+              let role = try text(focus, kAXRoleAttribute), role != "AXSecureTextField",
+              try text(focus, kAXSubroleAttribute) != "AXSecureTextField" else { throw Self.unsafe }
+        if AxisRules.textRoles.contains(role), try AxisRules.sensitive(labels(focus)) { throw Self.unsafe }
+        return active.bounds
+    }
+
+    // 仅提取当前窗口内可操作控件的显示名。跳过正文、不可见控件、敏感标签和选区。
+    func visibleControls() throws -> [AxisControl] {
+        guard AxisRules.allowsApp([bundleID]) else { throw Self.unsafe }
+        try checkTarget()
+        let initial = try interaction(writing: false)
+        var output: [AxisControl] = []
+        try visit(in: initial.window) { node, role, subrole in
+            guard AxisRules.buttonRoles.contains(role) || ["AXSearchField", "AXTextField"].contains(role),
+                  try related(node, kAXWindowAttribute) == initial.window, try flag(node, kAXEnabledAttribute) == true,
+                  let box = try frame(node), initial.bounds.intersects(box) else { return }
+            let names = try labels(node)
+            guard !AxisRules.sensitive(names + [subrole]) else { return }
+            let search = role == "AXSearchField" || subrole == "AXSearchField"
+            let title = names.prefix(3).first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            guard let label = title ?? (search ? "搜索" : nil),
+                  !label.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0)
+                    || CharacterSet.newlines.contains($0) || $0.properties.generalCategory == .format }) else { return }
+            if AxisRules.textRoles.contains(role), !AxisRules.searchNames.contains(AxisRules.normalized(label)) { return }
+            output.append(AxisControl(role: role, label: label))
+        }
+        try checkTarget()
+        guard try interaction(writing: false) == initial else { throw Self.stale }
+        return output
+    }
+
     private static func menuTitle(_ title: String) -> String {
         AxisRules.normalized(title).trimmingCharacters(in: CharacterSet(charactersIn: ".…"))
     }
@@ -370,9 +460,21 @@ extension AxisTree {
     // 与上游首个命中不同，必须遍历完允许范围并证明结果唯一。超时或局部失败时不执行。
     private func unique(in root: Node, menu: MenuCommand? = nil,
                         match: (Node, String, String) throws -> Selection<Node>?) throws -> Selection<Node> {
+        var result: Selection<Node>?
+        try visit(in: root, menu: menu) { node, role, subrole in
+            if let selection = try match(node, role, subrole) {
+                guard result == nil else { throw PilotError("有多个匹配的控件，请缩小范围或手动操作。") }
+                result = selection
+            }
+        }
+        guard let result else { throw Self.unavailable }
+        return result
+    }
+
+    private func visit(in root: Node, menu: MenuCommand? = nil,
+                       inspect: (Node, String, String) throws -> Void) throws {
         var stack = try children(root)
         var seen = Set<Node>()
-        var result: Selection<Node>?
         while let node = stack.popLast() {
             try Task.checkCancellation()
             guard seen.insert(node).inserted else { continue }
@@ -383,15 +485,14 @@ extension AxisTree {
                 if role == "AXMenuBarItem", !menu.headings.contains(Self.menuTitle(try text(node, kAXTitleAttribute) ?? "")) { continue }
                 if role == "AXMenuItem", !menu.titles.contains(Self.menuTitle(try text(node, kAXTitleAttribute) ?? "")) { continue }
             }
-            if let selection = try match(node, role, subrole) {
-                guard result == nil else { throw PilotError("有多个匹配的控件，请缩小范围或手动操作。") }
-                result = selection
+            if try flag(node, "AXHidden") == true { continue }
+            if role == "AXSheet" || role == "AXWindow" || role == "AXDialog" || subrole == "AXDialog" {
+                throw Self.unsafe
             }
+            try inspect(node, role, subrole)
             if !AxisRules.textRoles.contains(role) && role != "AXStaticText" {
                 stack.append(contentsOf: try children(node))
             }
         }
-        guard let result else { throw Self.unavailable }
-        return result
     }
 }

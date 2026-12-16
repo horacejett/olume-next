@@ -1,9 +1,12 @@
-OLUME Voice Pilot (言出法随) 0.1.0
+OLUME Voice Pilot (言出法随) 0.1.1
 OLUME plugin integration is licensed under Apache-2.0 (LICENSE).
 
 Incorporates portions of walidboulanouar/freefall v0.2.0
 https://github.com/walidboulanouar/freefall/tree/e92774592e0f7502c630040acdf3fe2df6da1872
 Copyright (c) 2026 Freefall contributors. MIT License (vendor/freefall/LICENSE).
-Safety.swift includes the original SessionClock and KillSwitch. The Chinese command
-parser, front-window accessibility operations and overlay adapt the offline
-command, target selection and presentation behavior for this plugin.
+Includes FreefallCore Safety, Keys, OpenTarget, JSONValue, excerpts of Protocol and CapturePlan,
+and FreefallClient FrameGate. See vendor/freefall/SOURCE.json for source hashes.
+Includes SafetyTests, OpenCommandTests (resolver) and FrameGateDriftTests in the source distribution.
+Adapts Freefall voice activity detection, live agent and Gemini transport,
+instant commands, safety gate, input arbitration, private capture, accessibility
+execution and overlays to the macOS plugin runtime and Mandarin speech.

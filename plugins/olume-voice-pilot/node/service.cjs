@@ -9,38 +9,50 @@ const helper = join(__dirname, 'VoicePilot.app', 'Contents', 'MacOS', 'VoicePilo
 const cityGuide = join(__dirname, 'CityGuide.app', 'Contents', 'MacOS', 'CityGuide');
 const supported = process.platform === 'darwin' && Number.parseInt(release(), 10) >= 23;
 const messages = {
-  waiting: '请在 Mac 助手中选择目标应用并确认。',
-  listening: '正在本机听写，请对着麦克风说出指令。',
-  working: '请查看目标应用和 Mac 助手中的进度。',
+  waiting: '请查看 Mac 助手中的提示。',
+  ready: '请在 Mac 助手中输入下一条指令，或点「停止」结束。',
+  listening: '正在听，请说指令。',
+  working: '正在操作，请查看目标窗口。',
+  paused: '已暂停。请检查目标窗口和 Mac 助手中的提示。',
+  confirming: '请在 Mac 助手中核对这一步，再点「确认执行」或「取消操作」。',
   completed: '本次操作已完成。',
   cancelled: '已停止本次操作。',
   error: 'Mac 助手未能完成操作，请检查系统权限或尝试其他指令。',
 };
 const terminal = new Set(['completed', 'cancelled', 'error']);
 
-/** @returns {params is PilotStart} */
-function validRequest(params) {
-  return (
-    params &&
-    Object.keys(params).length === 3 &&
-    ['guide', 'assist'].includes(params.mode) &&
-    typeof params.text === 'string' &&
-    (params.source === 'voice'
-      ? params.text === ''
-      : params.source === 'text' &&
-        params.text.length <= 320 &&
-        params.text.trim().length > 0 &&
-        !/[\p{Control}\p{Format}\p{Surrogate}\u2028\u2029]/u.test(params.text))
-  );
+// 示例语音只接受协助模式。进程号和实际指令都不能由调用方指定。
+/**
+ * @param {Partial<PilotStart>} params
+ * @returns {PilotStart | undefined}
+ */
+function startOptions(method, params) {
+  if (!params || typeof params !== 'object' || Array.isArray(params)) throw new Error('invalid');
+  const count = Object.keys(params).length;
+  if (method === 'pilot/example' && count === 0) return;
+  const { mode, source, text } = params;
+  if (mode !== 'assist' && mode !== 'guide') throw new Error('invalid');
+  if (method === 'pilot/demo' && count === 1) return { mode, source: 'voice', text: '' };
+  if (method !== 'pilot/start' || count !== 3) throw new Error('invalid');
+  if (source === 'voice' && text === '') return { mode, source, text };
+  if (
+    source === 'text' &&
+    typeof text === 'string' &&
+    text.length <= 320 &&
+    text.trim() &&
+    !/[\p{Control}\p{Format}\p{Surrogate}\u2028\u2029]/u.test(text)
+  )
+    return { mode, source, text };
+  throw new Error('invalid');
 }
 
-// 一条管道只归一个助手所有。启动后只接收固定状态，身份验证、预览和操作全部在原生面板内完成。
+// 一条管道只归一个助手所有。启动后只接收固定状态，确认和操作全部在原生面板内完成。
 /** @param {PilotOptions} options */
 function createService({
   launch = spawn,
   available = supported,
   voice = available && Number.parseInt(release(), 10) >= 25,
-  deadline = 150_000,
+  startupTimeout = 20_000,
 } = {}) {
   const capabilities = {
     supported: available,
@@ -53,6 +65,8 @@ function createService({
     message: available ? '' : '言出法随需要 macOS 14 或更高版本。',
   };
   let active;
+  let closed = false;
+  let opening = false;
   /** @type {PilotProcess | undefined} */
   let example;
 
@@ -65,40 +79,28 @@ function createService({
     });
   }
 
-  // 仅在用户点选时打开随包文稿，绝不转发指令、文件或启动参数。
+  function examplePID() {
+    if (!example || example.exitCode !== null || example.signalCode) return;
+    const { pid } = example;
+    return Number.isSafeInteger(pid) && pid > 1 ? pid : undefined;
+  }
+
+  // 只信任此工作进程自己启动的示例。示例启动失败时绝不改为控制其他前台应用。
   async function openExample() {
-    if (example)
-      return {
-        ...capabilities,
-        phase: 'idle',
-        message: '「城市手册」已打开。请在 Mac 助手中选择它。',
-      };
-    try {
-      const child = spawnLocal(cityGuide);
-      example = child;
-      const clear = () => {
-        if (example === child) example = undefined;
-      };
-      child.once('close', clear);
-      await new Promise((resolve, reject) => {
-        child.once('error', (error) => {
-          clear();
-          reject(error);
-        });
-        child.once('spawn', resolve);
+    if (examplePID()) return;
+    const child = spawnLocal(cityGuide);
+    example = child;
+    const clear = () => {
+      if (example === child) example = undefined;
+    };
+    child.once('close', clear);
+    await new Promise((resolve, reject) => {
+      child.once('error', (error) => {
+        clear();
+        reject(error);
       });
-      return {
-        ...capabilities,
-        phase: 'idle',
-        message: '已打开「城市手册」。发送指令或用语音后，在 Mac 助手中选择它。',
-      };
-    } catch {
-      return {
-        ...capabilities,
-        phase: 'error',
-        message: '无法打开「城市手册」。请重新安装插件后再试。',
-      };
-    }
+      child.once('spawn', resolve);
+    });
   }
 
   function finish(session, phase, message = messages[phase]) {
@@ -118,7 +120,7 @@ function createService({
   }
 
   /** @param {PilotStart} options */
-  function start({ mode, source, text }) {
+  function start({ mode, source, text }, demo = false) {
     snapshot = {
       ...capabilities,
       id: randomUUID(),
@@ -136,7 +138,8 @@ function createService({
     }
     const session = {
       child,
-      timer: setTimeout(() => finish(session, 'cancelled', '本次操作已超时，请重新开始。'), deadline),
+      // 只守护启动阶段。收到首个状态后，主动停止或工作进程断开才收尾。
+      timer: setTimeout(() => finish(session, 'error', 'Mac 助手启动超时，请重试。'), startupTimeout),
       exited: new Promise((resolve) => child.once('close', resolve)),
       closing: false,
       kill: undefined,
@@ -150,52 +153,78 @@ function createService({
       if (active === session) active = undefined;
     });
     child.stdin.on('error', failed);
+    child.stdin.once('close', failed);
     child.stdout.on('error', failed);
+    child.stdout.once('end', failed);
+    child.stdout.once('close', failed);
     let pending = '';
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
       if (session.closing) return;
       pending += chunk;
-      if (pending.length > 8192) return failed();
+      // 一次读取可能合并很多条短消息。仅约束单条记录，不累计会话长度。
       const lines = pending.split('\n');
       pending = lines.pop();
+      if (pending.length > 8192) return failed();
       for (const line of lines) {
         if (session.closing) return;
+        if (line.length > 8192) return failed();
         try {
           const { phase } = JSON.parse(line);
           if (phase === 'busy') return finish(session, 'error', '另一个言出法随窗口正在运行，请先结束它。');
           if (typeof phase !== 'string' || !Object.hasOwn(messages, phase)) return failed();
           if (terminal.has(phase)) return finish(session, phase);
+          clearTimeout(session.timer);
           snapshot = { ...snapshot, phase, message: messages[phase] };
         } catch {
           return failed();
         }
       }
     });
-    child.stdin.write(JSON.stringify({ mode, source, text }) + '\n');
+    // 开着练习文稿时，普通语音入口仍然跟随前台。只有示例语音与示例文字沿用子进程。
+    const pid = demo || source === 'text' ? examplePID() : undefined;
+    child.stdin.write(JSON.stringify({ mode, source, text, examplePID: pid }) + '\n');
   }
 
   /** @returns {Promise<PilotSnapshot>} */
   async function request(method, params = {}) {
+    if (closed && method !== 'pilot/status') throw new Error('closed');
     switch (method) {
       case 'pilot/example':
-        if (!params || typeof params !== 'object' || Array.isArray(params) || Object.keys(params).length)
-          throw new Error('invalid');
-        if (!available || active) break;
-        return openExample();
-      case 'pilot/start':
-        if (!validRequest(params)) throw new Error('invalid');
+      case 'pilot/demo':
+      case 'pilot/start': {
+        const options = startOptions(method, params);
         if (active?.closing) await active.exited;
-        if (!available || active) break;
-        if (params.source === 'voice' && !capabilities.voiceSupported) {
+        if (closed || !available || active || opening) break;
+        if (options?.source === 'voice' && !capabilities.voiceSupported) {
           return {
             ...capabilities,
             phase: 'error',
             message: '语音需要 macOS 26 和本机普通话模型，请输入文字。',
           };
         }
-        start(params);
+        if (method === 'pilot/start') {
+          start(options);
+          break;
+        }
+        opening = true;
+        try {
+          await openExample();
+          if (closed || !examplePID()) throw new Error('closed');
+          if (options) start(options, true);
+          else
+            return {
+              ...capabilities,
+              phase: 'idle',
+              message: '已打开「城市手册」。发送指令后，助手会自动选中它。',
+            };
+        } catch {
+          return { ...capabilities, phase: 'error', message: '无法打开「城市手册」，请重试。' };
+        } finally {
+          opening = false;
+        }
         break;
+      }
       case 'pilot/stop':
         if (typeof params?.id !== 'string') throw new Error('invalid');
         if (active && params.id === snapshot.id) {
@@ -212,6 +241,7 @@ function createService({
     return { ...snapshot };
   }
   function close() {
+    closed = true;
     finish(active, 'cancelled');
     if (example && example.exitCode === null && !example.signalCode) example.kill('SIGTERM');
   }

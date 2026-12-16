@@ -25,7 +25,7 @@ mkdirSync(reports, { recursive: true });
 const plugin = 'plugins/olume-voice-pilot';
 const src = join(repo, plugin);
 const readJSON = (f) => JSON.parse(readFileSync(f, 'utf8'));
-const inputs = ['tests/install.test.ts', 'vitest.config.ts'];
+const inputs = ['tests/install.test.ts', 'tests/prevent-launch.cjs', 'vitest.config.ts'];
 const manifest = readJSON(join(src, 'ghost.json'));
 const file = resolve(process.argv[2] ?? join(src, 'dist', manifest.id + '-' + manifest.version + '.olume'));
 const data = readFileSync(file);
@@ -111,7 +111,6 @@ function verify(version, commit) {
       throw new Error('候选插件标识异常');
     writeFileSync(join(dest, 'ghost.json'), ghost);
     copyFileSync(zip, join(dest, 'dist', meta.id + '-' + meta.version + '.olume'));
-    copyFileSync(join(here, 'prevent-launch.cjs'), join(root, 'prevent-launch.cjs'));
     const args = [
       'node_modules/vitest/vitest.mjs',
       'run',
@@ -130,7 +129,6 @@ function verify(version, commit) {
         TMPDIR: join(root, 'tmp'),
         NO_COLOR: '1',
         CI: '1',
-        NODE_OPTIONS: '--require=' + join(root, 'prevent-launch.cjs'),
         VOICE_PILOT_TEST_GUARD: guard,
       },
     });

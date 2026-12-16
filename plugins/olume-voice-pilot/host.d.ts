@@ -24,6 +24,7 @@ declare const cindy: {
 interface PilotProcess extends NodeJS.EventEmitter {
   stdin: import('node:stream').Writable;
   stdout: import('node:stream').Readable;
+  pid?: number;
   exitCode: number | null;
   signalCode: string | null;
   kill(signal: NodeJS.Signals): boolean;
@@ -32,5 +33,5 @@ interface PilotOptions {
   launch?: (path: string, args: string[], options: import('node:child_process').SpawnOptions) => PilotProcess;
   available?: boolean;
   voice?: boolean;
-  deadline?: number;
+  startupTimeout?: number;
 }

@@ -3,7 +3,7 @@ import Speech
 
 @main struct SessionTests {
     @MainActor static func main() throws {
-        try confirmEachStep()
+        try bindEachStep()
         try disallowActionsInGuide()
         let blocked = try? PilotSessionPlan(text: "点击搜索，然后点击发送", guide: false, target: 1) { action in
             if action == .press("发送") { throw PilotError("阻止") }
@@ -21,37 +21,37 @@ import Speech
         let launch: Int
     }
 
-    private static func confirmEachStep() throws {
+    private static func bindEachStep() throws {
         let app = Target(name: "示例", launch: 1)
         let restarted = Target(name: "示例", launch: 2)
         let text = "先点击搜索，然后输入「上海」"
         let plan = try PilotSessionPlan(text: text, guide: false, target: app)
-        precondition(plan.total == 2 && plan.draft == text)
+        precondition(plan.total == 2)
         precondition(plan.summary == PilotAction.press("搜索").summary)
-        precondition((try? plan.confirm(frontmost: nil)) == nil)
-        precondition((try? plan.confirm(frontmost: restarted)) == nil)
+        precondition((try? plan.next(frontmost: nil)) == nil)
+        precondition((try? plan.next(frontmost: restarted)) == nil)
         plan.succeeded()
         precondition(plan.index == 0 && !plan.executing)
 
-        let first = try plan.confirm(frontmost: app)
+        let first = try plan.next(frontmost: app)
         precondition(first == .press("搜索") && plan.executing)
-        precondition((try? plan.confirm(frontmost: app)) == nil)
+        precondition((try? plan.next(frontmost: app)) == nil)
         plan.succeeded()
         plan.succeeded()
-        precondition(plan.index == 1 && plan.draft.isEmpty && !plan.executing)
+        precondition(plan.index == 1 && !plan.executing)
         precondition(plan.summary == PilotAction.type("上海").summary)
-        precondition((try? plan.confirm(frontmost: restarted)) == nil)
+        precondition((try? plan.next(frontmost: restarted)) == nil)
 
-        let second = try plan.confirm(frontmost: app)
+        let second = try plan.next(frontmost: app)
         precondition(second == .type("上海"))
         plan.succeeded()
         precondition(plan.done && plan.summary == nil)
-        precondition((try? plan.confirm(frontmost: app)) == nil)
+        precondition((try? plan.next(frontmost: app)) == nil)
     }
 
     private static func disallowActionsInGuide() throws {
         let plan = try PilotSessionPlan(text: "点击搜索", guide: true, target: 1)
-        let guide = try plan.confirm(frontmost: 1)
+        let guide = try plan.next(frontmost: 1)
         precondition(guide == .show("搜索"))
         for text in ["输入「文字」", "指出帮助，然后向下滚动", "放大"] {
             precondition((try? PilotSessionPlan(text: text, guide: true, target: 1)) == nil)
@@ -77,6 +77,16 @@ import Speech
         cancelled.start()
         cancelled.finish()
         precondition(finishes == 2)
+
+        // 开始后同一轮主线程即停止，不等待异步授权也不冲刷未定稿文本。
+        let live = PilotSpeech(visible: { true }) { event in
+            guard case .ended = event else { preconditionFailure("停止实时操控后收到识别内容") }
+            finishes += 1
+        }
+        live.start(.live)
+        live.stopListening()
+        live.finish()
+        precondition(finishes == 3)
     }
 
     @MainActor private static func testOfflineTranscription() throws {
@@ -91,7 +101,11 @@ import Speech
             let shared = try PilotSpeech.modelStep(for: .supported, intent: .listen, localeInstalled: true)
             let acquired = try PilotSpeech.modelStep(for: .supported, intent: .install, localeInstalled: true)
             precondition(shared == .listen && acquired == .ready)
-            for intent in [PilotSpeech.Intent.listen, .install] {
+            let liveInstalled = try PilotSpeech.modelStep(for: .installed, intent: .live)
+            let liveMissing = try PilotSpeech.modelStep(for: .supported, intent: .live)
+            let liveShared = try PilotSpeech.modelStep(for: .supported, intent: .live, localeInstalled: true)
+            precondition(liveInstalled == .listen && liveMissing == .offerInstallation && liveShared == .listen)
+            for intent in [PilotSpeech.Intent.listen, .live, .install] {
                 for status in [AssetInventory.Status.downloading, .unsupported] {
                     do {
                         _ = try PilotSpeech.modelStep(for: status, intent: intent)

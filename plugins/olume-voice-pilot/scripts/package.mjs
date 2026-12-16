@@ -17,9 +17,14 @@ import { fileURLToPath } from 'node:url';
 process.chdir(fileURLToPath(new URL('../', import.meta.url)));
 const manifest = JSON.parse(readFileSync('ghost.json', 'utf8'));
 const source = JSON.parse(readFileSync('vendor/freefall/SOURCE.json', 'utf8'));
+const vendor = Object.keys(source.files)
+  .sort()
+  .map((name) => join('vendor/freefall', name));
 const sha = (data) => createHash('sha256').update(data).digest('hex');
 if (
-  sha(readFileSync('vendor/freefall/Safety.swift')) !== source.excerptSha256 ||
+  Object.entries(source.files).some(
+    ([name, pin]) => sha(readFileSync(join('vendor/freefall', name))) !== pin.includedSha256,
+  ) ||
   sha(readFileSync('vendor/freefall/LICENSE')) !== source.licenseSha256
 )
   throw new Error('上游源码或许可与核验记录不一致');
@@ -67,7 +72,7 @@ function compile({ name, folder }, signer) {
     .filter((file) => file.endsWith('.swift'))
     .sort()
     .map((file) => join(folder, file));
-  if (folder === 'native') sources.push('vendor/freefall/Safety.swift');
+  if (folder === 'native') sources.push(...vendor);
   const architectures = ['arm64', 'x86_64'];
   for (const arch of architectures) {
     run('xcrun', [
@@ -118,7 +123,7 @@ function nativeDigest() {
     }
     hash.update(readFileSync(join(bundle(name), 'Contents/MacOS', name)));
   }
-  return hash.update(source.excerptSha256).digest('hex');
+  return hash.update(JSON.stringify(source.files)).digest('hex');
 }
 
 // 公证只上传本次签名的两个应用。保留回执，中断后直接在原目录用 --resume 恢复。

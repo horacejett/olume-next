@@ -23,9 +23,10 @@ lines.on('line', async (line) => {
   }
 });
 lines.once('close', service.close);
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-  process.once(signal, () => {
-    service.close();
-    process.exit(0);
-  });
+function shutdown() {
+  service.close();
+  process.exit(0);
 }
+lines.once('error', shutdown);
+process.stdout.once('error', shutdown);
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, shutdown);

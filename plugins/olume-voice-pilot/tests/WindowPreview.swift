@@ -15,15 +15,15 @@ import AppKit
                     .arrangedSubviews.compactMap { $0 as? NSPopUpButton }.first
                 popup?.addItem(withTitle: "示例文稿")
                 popup?.selectItem(withTitle: "示例文稿")
-                panel.review("输入以下内容（将替换选中文字）「上海」", step: 2, total: 2)
-                panel.tell("将所选应用切到前台，检查当前窗口。确认后才会使用辅助功能。")
+                panel.review("将用「上海」替换选中的 2 个字符，是否继续？", app: "城市手册")
+                panel.tell("请核对目标窗口和操作。收听期间不会接受语音确认。")
             } else if state == "install" {
                 panel.edit(offerInstallation: true)
                 panel.tell("系统需要联网下载普通话模型，文件可能较大。安装不会开启麦克风，也可以直接键入。")
             } else {
                 panel.text = "指出搜索按钮"
-                panel.edit()
-                panel.tell("选择目标应用，再预览要执行的指令。")
+                panel.live(cloud: false)
+                panel.tell("已圈出搜索按钮。请继续说，或说“停止”结束。")
             }
             guard let view = panel.contentView else { preconditionFailure() }
             view.wantsLayer = true

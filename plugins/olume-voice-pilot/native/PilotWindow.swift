@@ -3,7 +3,7 @@ import AppKit
 /// 面板接收键盘输入，但不替换用户要操作的前台应用。
 @MainActor
 final class PilotWindow: NSPanel, NSWindowDelegate, NSMenuDelegate, NSTextViewDelegate {
-    enum Action { case listen, install, preview, showTarget, confirm, back, stop, done, activity, hidden }
+    enum Action { case listen, install, run, cloud, confirm, back, stop, select, hidden }
     var onAction: ((Action) -> Void)?
 
     private let picker = NSPopUpButton()
@@ -12,12 +12,11 @@ final class PilotWindow: NSPanel, NSWindowDelegate, NSMenuDelegate, NSTextViewDe
     private let status = NSTextField(wrappingLabelWithString: "")
     private let listen = NSButton(title: "开始听写", target: nil, action: nil)
     private let install = NSButton(title: "安装普通话模型", target: nil, action: nil)
-    private let preview = NSButton(title: "预览", target: nil, action: nil)
-    private let showTarget = NSButton(title: "显示应用", target: nil, action: nil)
-    private let confirm = NSButton(title: "确认这一步", target: nil, action: nil)
-    private let back = NSButton(title: "返回修改", target: nil, action: nil)
+    private let run = NSButton(title: "执行指令", target: nil, action: nil)
+    private let cloud = NSButton(title: "Gemini Live…", target: nil, action: nil)
+    private let confirm = NSButton(title: "确认执行", target: nil, action: nil)
+    private let back = NSButton(title: "取消操作", target: nil, action: nil)
     private let stop = NSButton(title: "停止", target: nil, action: nil)
-    private let done = NSButton(title: "结束", target: nil, action: nil)
 
     var target: NSRunningApplication? { picker.selectedItem?.representedObject as? NSRunningApplication }
     var isExposed: Bool { isVisible && occlusionState.contains(.visible) }
@@ -35,7 +34,7 @@ final class PilotWindow: NSPanel, NSWindowDelegate, NSMenuDelegate, NSTextViewDe
         let scroll = NSTextView.scrollableTextView()
         editor = scroll.documentView as! NSTextView
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 414, height: 348),
+            contentRect: NSRect(x: 0, y: 0, width: 436, height: 326),
             styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: false
         )
         title = guide ? "言出法随 · 指给我看" : "言出法随 · 帮我操作"
@@ -48,13 +47,13 @@ final class PilotWindow: NSPanel, NSWindowDelegate, NSMenuDelegate, NSTextViewDe
         delegate = self
 
         let scope = guide
-            ? "确认后，只读取所选应用的控件并圈出位置。不会点击或输入。"
-            : "确认后，读取所选应用的控件并执行这一步。请将它切到前台。"
-        let note = NSTextField(wrappingLabelWithString: scope + " 听写仅在本机进行。")
+            ? "仅圈出所选应用中的控件，不点击或输入。"
+            : "自动执行日常操作。敏感操作会先请你确认。"
+        let note = NSTextField(wrappingLabelWithString: scope + " 默认在本机识别普通话。")
         note.textColor = .secondaryLabelColor
         picker.setAccessibilityLabel("目标应用")
         picker.autoenablesItems = false
-        picker.addItem(withTitle: "选择正在运行的应用")
+        picker.addItem(withTitle: "跟随前台应用")
         picker.menu?.delegate = self
         picker.target = self
         picker.action = #selector(didSelect)
@@ -73,16 +72,16 @@ final class PilotWindow: NSPanel, NSWindowDelegate, NSMenuDelegate, NSTextViewDe
         scroll.borderType = .bezelBorder
         scroll.autohidesScrollers = true
 
-        let buttons = [stop, done, install, listen, preview, back, showTarget, confirm]
+        let buttons = [stop, install, listen, run, back, cloud, confirm]
         for button in buttons {
             button.target = self
             button.action = #selector(didPress(_:))
         }
-        let shortcut = NSTextField(labelWithString: "在面板内连按两次 Esc 停止")
+        let shortcut = NSTextField(labelWithString: "连按两次 Esc 停止")
         shortcut.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         shortcut.textColor = .secondaryLabelColor
         stop.toolTip = shortcut.stringValue
-        let actions = NSStackView(views: [stop, done, install, NSView(), listen, preview, back, showTarget, confirm])
+        let actions = NSStackView(views: [stop, install, NSView(), listen, run, back, cloud, confirm])
         heading.font = .systemFont(ofSize: 13, weight: .semibold)
         heading.lineBreakMode = .byTruncatingTail
         heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -112,37 +111,62 @@ final class PilotWindow: NSPanel, NSWindowDelegate, NSMenuDelegate, NSTextViewDe
         }
     }
 
-    func edit(completed: Bool = false, offerInstallation: Bool = false) {
+    func select(_ app: NSRunningApplication?) {
+        picker.selectItem(at: 0)
+        guard let app else { return }
+        let item = NSMenuItem(title: app.localizedName ?? "当前应用", action: nil, keyEquivalent: "")
+        item.representedObject = app
+        picker.menu?.addItem(item)
+        picker.select(item)
+    }
+
+    func edit(offerInstallation: Bool = false) {
         heading.stringValue = "中文指令"
-        listen.title = completed ? "继续听写" : "开始听写"
-        var actions = [completed ? done : stop, preview]
+        listen.title = "开始收听"
+        var actions = [stop, run]
         if #available(macOS 26, *) { actions.append(offerInstallation ? install : listen) }
-        display(actions, editable: true)
+        display(actions, editable: true, selectable: true)
     }
 
-    func dictating(requesting: Bool) {
-        heading.stringValue = "普通话听写"
-        listen.title = requesting ? "取消听写" : "结束听写"
-        display([stop, listen])
+    func live(cloud online: Bool) {
+        heading.stringValue = online ? "Gemini Live · 共享单个窗口与语音" : "正在收听 · 本机普通话"
+        listen.title = online ? "断开并暂停" : "暂停收听"
+        display(online ? [stop, listen] : [stop, cloud, listen], selectable: !online)
     }
 
-    func review(_ summary: String, step: Int, total: Int) {
-        heading.stringValue = "第 \(step)/\(total) 步 · \(target?.localizedName ?? picker.title)"
+    func review(_ summary: String, app: String) {
+        heading.stringValue = "等待确认 · " + app
         heading.toolTip = heading.stringValue
         text = summary
-        back.title = step == 1 ? "返回修改" : "放弃后续"
-        display([stop, back, showTarget, confirm])
+        display([stop, back, confirm])
     }
 
     func busy() { display([stop]) }
 
-    private func display(_ buttons: [NSButton], editable: Bool = false) {
-        picker.isEnabled = editable
+    private func display(_ buttons: [NSButton], editable: Bool = false, selectable: Bool = false) {
+        picker.isEnabled = selectable
         editor.isEditable = editable
         editor.setAccessibilityLabel(heading.stringValue)
-        for button in [stop, done, install, listen, preview, back, showTarget, confirm] {
+        for button in [stop, install, listen, run, back, cloud, confirm] {
             button.isHidden = !buttons.contains(button)
         }
+    }
+
+    func requestCloudKey(for app: String) -> String? {
+        let alert = NSAlert()
+        alert.messageText = "在「" + app + "」中使用 Gemini Live？"
+        alert.informativeText = "仅本次会话，麦克风声音和该应用当前窗口的画面将发送给 Google，可能计费。请先关闭敏感内容。切换窗口或暂停会断开。密钥只保存在内存里。"
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 26))
+        field.placeholderString = "Gemini API Key"
+        field.setAccessibilityLabel("Gemini API Key")
+        alert.accessoryView = field
+        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: "同意并连接")
+        alert.window.initialFirstResponder = field
+        defer { field.stringValue = "" }
+        guard alert.runModal() == .alertSecondButtonReturn else { return nil }
+        let key = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return key.isEmpty ? nil : key
     }
 
     func tell(_ message: String) {
@@ -157,7 +181,7 @@ final class PilotWindow: NSPanel, NSWindowDelegate, NSMenuDelegate, NSTextViewDe
         guard isExposed, picker.isEnabled else { return }
         let selected = target
         menu.removeAllItems()
-        menu.addItem(withTitle: "选择正在运行的应用", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "跟随前台应用", action: nil, keyEquivalent: "")
         let apps = NSWorkspace.shared.runningApplications.filter(AxisController.allows)
         for app in apps.sorted(by: { ($0.localizedName ?? "") < ($1.localizedName ?? "") }) {
             guard let name = app.localizedName, !name.isEmpty else { continue }
@@ -168,10 +192,10 @@ final class PilotWindow: NSPanel, NSWindowDelegate, NSMenuDelegate, NSTextViewDe
         }
     }
 
-    @objc private func didSelect() { onAction?(.activity) }
+    @objc private func didSelect() { onAction?(.select) }
 
     @objc private func didPress(_ sender: NSButton) {
-        // 连点预览或上一步时，第二击不得落到新出现的确认按钮上。
+        // 连点执行或上一步时，第二击不得落到新出现的确认按钮上。
         guard !sender.isHidden else { return }
         if sender == confirm || sender == install, let event = NSApp.currentEvent {
             if event.type == .leftMouseUp && event.clickCount > 1 { return }
@@ -180,12 +204,11 @@ final class PilotWindow: NSPanel, NSWindowDelegate, NSMenuDelegate, NSTextViewDe
         switch sender {
         case listen: onAction?(.listen)
         case install: onAction?(.install)
-        case preview: onAction?(.preview)
-        case showTarget: onAction?(.showTarget)
+        case run: onAction?(.run)
+        case cloud: onAction?(.cloud)
         case confirm: onAction?(.confirm)
         case back: onAction?(.back)
         case stop: onAction?(.stop)
-        case done: onAction?(.done)
         default: break
         }
     }
@@ -218,7 +241,6 @@ final class PilotWindow: NSPanel, NSWindowDelegate, NSMenuDelegate, NSTextViewDe
         return true
     }
 
-    func textDidChange(_ notification: Notification) { onAction?(.activity) }
     func windowWillClose(_ notification: Notification) { onAction?(.stop) }
     func windowDidChangeOcclusionState(_ notification: Notification) {
         if !isExposed { onAction?(.hidden) }

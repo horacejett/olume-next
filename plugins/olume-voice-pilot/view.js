@@ -7,6 +7,10 @@ const modeGroup = /** @type {RadioNodeList} */ (form.elements.namedItem('mode'))
 const command = document.querySelector('textarea');
 const note = document.getElementById('note');
 const description = document.getElementById('description');
+const live = document.getElementById('live');
+const voiceTip = document.getElementById('voice-tip');
+const demoTip = document.getElementById('demo-tip');
+const demo = /** @type {HTMLButtonElement} */ (document.getElementById('demo'));
 const voiceLimit = document.getElementById('voice-limit');
 const limit = document.getElementById('limit');
 const examples = document.getElementById('examples');
@@ -20,12 +24,16 @@ const retry = /** @type {HTMLButtonElement} */ (document.getElementById('retry')
 
 const options = {
   guide: {
-    hint: '在屏幕上圈出你要找的位置，不会点击。',
+    hint: '说出要找的控件，助手会圈出它的位置，不会点击。',
+    textHint: '输入要找的控件，助手会圈出它的位置，不会点击。',
+    demo: '指出搜索按钮',
     sample: '指出搜索按钮',
     examples: ['指出搜索按钮', '设置在哪儿', '指出返回按钮'],
   },
   assist: {
-    hint: '验证一次身份后，帮你点击、滚动或输入文字。',
+    hint: '切到要操作的应用，直接说出指令。点击、滚动和输入可连续进行，高风险操作才需要确认。',
+    textHint: '输入指令并选择目标应用。低风险操作直接执行，高风险操作才需要确认。',
+    demo: '先点击搜索，然后输入上海',
     sample: '先点击搜索，然后输入「上海」',
     examples: ['点击搜索', '向下滚动', '输入「你好」', '先点击搜索，然后输入「上海」'],
   },
@@ -38,9 +46,17 @@ let exampleMessage = '';
 let poll;
 let revision = 0;
 
+function describeMode() {
+  const selected = options[modeGroup.value];
+  const textOnly = snapshot?.voiceSupported === false;
+  const hint = textOnly ? selected.textHint : selected.hint;
+  if (description.textContent !== hint) description.textContent = hint;
+}
+
 function showMode() {
   const selected = options[modeGroup.value];
-  description.textContent = selected.hint;
+  describeMode();
+  demoTip.textContent = '在《城市手册》里试说“' + selected.demo + '”。';
   examples.replaceChildren();
   for (const text of selected.examples) {
     const button = document.createElement('button');
@@ -69,11 +85,14 @@ function updateDraft() {
 }
 
 function active() {
-  return ['waiting', 'listening', 'working'].includes(snapshot?.phase);
+  return ['waiting', 'ready', 'listening', 'working', 'confirming', 'paused'].includes(
+    snapshot?.phase,
+  );
 }
 
 function statusMessage() {
   if (failure) return failure;
+  if (pending === 'demo') return '正在打开《城市手册》和实时语音…';
   if (pending === 'example') return '正在打开「城市手册」…';
   if (pending === 'start') return '正在打开 Mac 助手…';
   if (pending === 'stop') return '正在停止…';
@@ -90,14 +109,20 @@ function render() {
     modeGroup.value = snapshot.mode;
     showMode();
   }
+  describeMode();
   modes.disabled = !ready;
   modes.hidden = unavailable;
-  description.hidden = unavailable;
+  description.hidden = unavailable || running;
   editor.hidden = unavailable || running;
   note.hidden = editor.hidden || Boolean(exampleMessage);
   command.disabled = !ready;
   voiceLimit.hidden = editor.hidden || snapshot?.voiceSupported !== false;
-  voice.disabled = !ready || !voiceLimit.hidden;
+  live.hidden = editor.hidden || !snapshot || !voiceLimit.hidden;
+  voice.disabled = demo.disabled = !ready || live.hidden;
+  const listening =
+    snapshot?.phase === 'listening' ||
+    (snapshot?.source === 'voice' && ['working', 'confirming'].includes(snapshot.phase));
+  voiceTip.hidden = live.hidden && !listening;
   examples.hidden = !ready;
   exampleButton.disabled = !ready;
   exampleButton.hidden = editor.hidden || !snapshot || Boolean(failure);
@@ -106,6 +131,7 @@ function render() {
   const message = statusMessage();
   if (statusText.textContent !== message) statusText.textContent = message;
   const showError = !pending && !exampleMessage && snapshot?.phase === 'error';
+  feedback.classList.toggle('active', running);
   feedback.classList.toggle('error', Boolean(failure) || showError);
   stop.hidden = !running || !snapshot.id;
   stop.disabled = pending === 'stop';
@@ -132,10 +158,7 @@ async function call(method, params = {}) {
     if (!result.supported || active()) exampleMessage = '';
     if (method === 'example' && result.supported && result.phase === 'idle') {
       if (!command.value) command.value = options[modeGroup.value].sample;
-      exampleMessage =
-        result.voiceSupported === false
-          ? '已打开「城市手册」。发送指令后，在 Mac 助手里选择它。'
-          : result.message || '已打开「城市手册」。发送指令或用语音后，在 Mac 助手里选择它。';
+      exampleMessage = result.message || '已打开「城市手册」。发送指令后，助手会自动选中它。';
     }
     if (method === 'start' && params.source === 'text' && active()) command.value = '';
   } catch (error) {
@@ -149,13 +172,19 @@ async function call(method, params = {}) {
   }
 }
 
-function start(source) {
-  if (source === 'voice' ? voice.disabled : send.disabled) return;
-  call('start', {
-    mode: modeGroup.value,
-    source,
-    text: source === 'text' ? command.value.trim() : '',
-  });
+// 仅信任可见主视图中的真实手势。加载、恢复、脚本派发事件和合成点击均不得开麦或执行。
+function start(event, source) {
+  if (!event.isTrusted || document.hidden) return;
+  const mode = modeGroup.value;
+  if (source === 'demo') {
+    if (!demo.disabled) call('demo', { mode });
+  } else if (source === 'example') {
+    if (!exampleButton.disabled) call('example');
+  } else if (source === 'voice') {
+    if (!voice.disabled) call('start', { mode, source, text: '' });
+  } else if (!send.disabled) {
+    call('start', { mode, source: 'text', text: command.value.trim() });
+  }
 }
 
 modes.addEventListener('change', showMode);
@@ -163,12 +192,13 @@ command.addEventListener('input', updateDraft);
 command.addEventListener('keydown', (event) => {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
   event.preventDefault();
-  if (!event.repeat) start('text');
+  if (!event.repeat) start(event, 'text');
 });
 form.addEventListener('submit', (event) => event.preventDefault());
-send.addEventListener('click', () => start('text'));
-voice.addEventListener('click', () => start('voice'));
-exampleButton.addEventListener('click', () => call('example'));
+send.addEventListener('click', (event) => start(event, 'text'));
+voice.addEventListener('click', (event) => start(event, 'voice'));
+exampleButton.addEventListener('click', (event) => start(event, 'example'));
+demo.addEventListener('click', (event) => start(event, 'demo'));
 stop.addEventListener('click', () => call('stop', { id: snapshot.id }));
 retry.addEventListener('click', () => call('status'));
 document.addEventListener('visibilitychange', () => {

@@ -14,15 +14,41 @@ compile() {
 cp tests/Cities.swift "$out/CityTests.swift"
 compile Cities example/Cities.swift "$out/CityTests.swift"
 "$out/Cities"
-compile Commands native/PilotCommand.swift vendor/freefall/Safety.swift tests/Commands.swift
+compile Commands native/PilotCommand.swift vendor/freefall/*.swift tests/Commands.swift
 compile Access native/PilotAccess.swift tests/Access.swift
-compile Session native/PilotCommand.swift native/PilotSessionPlan.swift native/PilotSpeech.swift tests/SessionTests.swift
-compile Axis native/PilotCommand.swift native/Axis*.swift tests/AxisTests.swift
+compile Session native/PilotCommand.swift native/PilotSessionPlan.swift native/PilotSpeech.swift native/LiveUtterance.swift tests/SessionTests.swift
+compile Live native/PilotCommand.swift native/PilotSpeech.swift native/LiveUtterance.swift tests/LiveUtteranceTests.swift
+compile Gemini native/PilotCommand.swift native/Axis*.swift native/GeminiLive.swift native/LiveScreen.swift vendor/freefall/*.swift tests/GeminiTests.swift
+compile Axis native/PilotCommand.swift native/Axis*.swift native/PilotOpen.swift vendor/freefall/OpenTarget.swift tests/AxisTests.swift
 compile Preview native/PilotCommand.swift native/Axis*.swift native/PilotWindow.swift tests/WindowPreview.swift
 "$out/Commands"
 "$out/Access"
 "$out/Session"
+"$out/Live"
+"$out/Gemini"
 "$out/Axis"
 mkdir -p "$out/home" "${PILOT_PREVIEWS:-$out}"
 HOME="$out/home" CFFIXED_USER_HOME="$out/home" "$out/Preview" "${PILOT_PREVIEWS:-$out}"
 node --test tests/worker.cjs
+
+# 上游测试不改源码。只在临时包内将两个模块的导入名统一到插件实际使用的模块。
+project="$out/Upstream"
+mkdir -p "$project/Sources/FreefallCore" "$project/Tests/UpstreamTests"
+cp vendor/freefall/*.swift "$project/Sources/FreefallCore/"
+for f in tests/upstream/*.swift; do
+  sed 's/import FreefallClient/import FreefallCore/' "$f" > "$project/Tests/UpstreamTests/$(basename "$f")"
+done
+cat > "$project/Package.swift" <<'EOF'
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "Upstream", platforms: [.macOS(.v14)], targets: [
+    .target(name: "FreefallCore"),
+    .testTarget(name: "UpstreamTests", dependencies: ["FreefallCore"])
+])
+EOF
+plugins="$(xcode-select -p)/usr/lib/swift/host/plugins/testing"
+if [ -f "$plugins/libTestingMacros.dylib" ]; then
+  xcrun swift test --package-path "$project" -Xswiftc -plugin-path -Xswiftc "$plugins"
+else
+  xcrun swift test --package-path "$project"
+fi

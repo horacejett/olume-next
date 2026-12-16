@@ -9,6 +9,15 @@ import Foundation
             ("请帮我往下翻一页，最后放大一点", false, [.scroll(1), .key("zoomIn")]),
             ("请帮我找到搜索框", true, [.show("搜索框")]),
             ("先点击搜索框，然后输入上海。", false, [.press("搜索框"), .type("上海。")]),
+            ("搜索上海。", false, [.press("搜索框"), .type("上海")]),
+            ("搜索按钮在哪", false, [.show("搜索")]),
+            ("搜索框在哪里？", false, [.show("搜索框")]),
+            ("搜索框输入上海在哪里", false, [.press("搜索框"), .type("上海在哪里")]),
+            ("搜索一下北京", false, [.press("搜索框"), .type("北京")]),
+            ("点击搜索框输入上海", false, [.press("搜索框"), .type("上海")]),
+            ("请帮我在搜索栏里输入北京", false, [.press("搜索框"), .type("北京")]),
+            ("请你帮我在搜索框里输入杭州", false, [.press("搜索框"), .type("杭州")]),
+            ("搜索框输入「你好，然后点击发送」", false, [.press("搜索框"), .type("你好，然后点击发送")]),
             ("先点击搜索 ，然后输入上海", false, [.press("搜索"), .type("上海")]),
             ("请把设置圈出来", true, [.show("设置")]), ("点击搜索", true, [.show("搜索")]),
             ("请帮我点一下「搜索」按钮", false, [.press("搜索")]),
@@ -27,7 +36,7 @@ import Foundation
             let actual = try PilotParser.parse(text, guide: guide)
             precondition(actual == expected, text)
         }
-        let invalid = ["先点击搜索，然后输入上海最后放大", "", "先", "输入", "输入「」", "输入abc然后点击搜索", "点击；输入", "输入「你好",
+        let invalid = ["搜索上海然后点击发送", "搜索框输入上海然后点击发送", "先点击搜索，然后输入上海最后放大", "", "先", "输入", "输入「」", "输入abc然后点击搜索", "点击；输入", "输入「你好",
                        "输入a\n点击搜索", "输入\u{202E}abc", "按下回车键并执行脚本；", "open Terminal",
                        "放大；放大；放大；放大；放大；放大", String(repeating: "字", count: 321)]
         for text in invalid { precondition((try? PilotParser.parse(text, guide: false)) == nil, text) }

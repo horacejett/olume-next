@@ -9,6 +9,7 @@ private final class Tree: AxisTree {
     var links = [0: [kAXFocusedWindowAttribute: 1, kAXFocusedUIElementAttribute: 1]]
     var branch = [Int: [Int]]()
     var disabled = Set<Int>()
+    var hidden = Set<Int>()
     var changed: (() -> Void)?
     var checked = 0
     var onCheck: (() throws -> Void)?
@@ -47,6 +48,7 @@ private final class Tree: AxisTree {
         switch attribute {
         case kAXFocusedAttribute: return links[0]?[kAXFocusedUIElementAttribute] == node
         case kAXEnabledAttribute: return !disabled.contains(node)
+        case "AXHidden": return hidden.contains(node)
         case kAXMinimizedAttribute: return false
         case kAXModalAttribute: return modal
         default: return nil
@@ -88,12 +90,24 @@ private final class Tree: AxisTree {
 
 @main struct AxisTests {
     static func main() async throws {
+        precondition(PilotOpen.name("请切到备忘录。") == "备忘录")
+        precondition(PilotOpen.name("open Safari") == "Safari")
+        precondition(PilotOpen.name("切换到下一个标签页") == nil)
+        for text in ["打开查找", "打开终端", "open Terminal", "打开~/Projects", "打开备忘录然后点击发送",
+                     "open settings and turn on dark mode", "open https://example.org"] {
+            precondition(PilotOpen.name(text) == nil)
+        }
+        precondition(PilotOpen.systemApp("Terminal") == nil)
         try namesAndOwnership()
         try typing()
         try concurrentChanges()
         try scrolling()
         try menus()
         geometry()
+        try liveGate()
+        try approvalBinding()
+        try controlSummary()
+        try captureBounds()
         let stopped = Task {
             let tree = Tree()
             tree.add(2, "AXButton", "搜索")
@@ -103,6 +117,149 @@ private final class Tree: AxisTree {
         }
         await stopped.value
         print("AxisTests OK")
+    }
+
+    // Freefall v0.2.0 (MIT) tests/test_gate_floor.py、test_gate_bypasses.py、test_gate_fast_path.py。
+    // 复现真实按钮及一次低风险操作，不依赖上游模型评分。测试不读取或改动实际窗口。
+    private static func captureBounds() throws {
+        let tree = Tree()
+        tree.add(2, "AXTextField", "搜索")
+        tree.links[0]?[kAXFocusedUIElementAttribute] = 2
+        tree.afterReadingRange = { preconditionFailure("共享窗口不应读取选区") }
+        let allowed = try tree.captureBounds()
+        precondition(allowed == tree.window)
+        tree.nodes[2]?[kAXSubroleAttribute] = "AXSecureTextField"
+        precondition((try? tree.captureBounds()) == nil)
+        tree.nodes[2]?[kAXSubroleAttribute] = ""
+        tree.nodes[2]?[kAXPlaceholderValueAttribute] = "验证码"
+        precondition((try? tree.captureBounds()) == nil)
+        tree.links[0]?[kAXFocusedUIElementAttribute] = 1
+        tree.nodes[1]?[kAXTitleAttribute] = "支付"
+        precondition((try? tree.captureBounds()) == nil)
+        tree.nodes[1]?[kAXTitleAttribute] = ""
+        tree.add(3, "AXSheet")
+        precondition((try? tree.captureBounds()) == nil)
+        precondition(tree.writes.isEmpty)
+    }
+
+    private static func liveGate() throws {
+        let tree = Tree()
+        tree.add(2, "AXButton", "Home")
+        tree.add(3, "AXButton", "Delete selected")
+        tree.add(4, "AXButton", "Submit")
+        tree.add(5, "AXButton", "加粗")
+        tree.add(6, "AXButton", "Search")
+        tree.nodes[6]?[kAXHelpAttribute] = "Send a message"
+        tree.add(7, "AXButton", "详情")
+        tree.nodes[7]?[kAXIdentifierAttribute] = "delete-item"
+        let ordinary = try tree.runLive(.press("Home"), guide: false)
+        guard case .completed = ordinary else { preconditionFailure("浏览操作应直接执行") }
+        _ = try tree.runLive(.press("加粗"), guide: false)
+        precondition(tree.writes.map(\.0) == [2, 5])
+        for name in ["Delete selected", "Submit", "Search", "详情"] {
+            guard case .confirmation = try tree.runLive(.press(name), guide: false) else {
+                preconditionFailure("不能绕过控件名称、帮助或标识指示的风险")
+            }
+        }
+        for name in ["发送", "刪除", "提交", "Envío", "حذف", "送信", "확인", "删除所选项目", "删除\u{200B}按钮"] {
+            tree.nodes[3]?[kAXTitleAttribute] = name
+            guard case .confirmation = try tree.runLive(.press(name), guide: false) else {
+                preconditionFailure("高危或后果未知的控件应确认")
+            }
+        }
+        for name in ["登录", "支付", "密码", "付款", "API Key", "购买", "Pay", "Grant access", "安装"] {
+            tree.nodes[3]?[kAXTitleAttribute] = name
+            precondition((try? tree.runLive(.press(name), guide: false)) == nil)
+        }
+        tree.nodes[2]?[kAXIdentifierAttribute] = "submitPayment"
+        precondition((try? tree.runLive(.press("Home"), guide: false)) == nil)
+        tree.bundleID = "com.apple.Terminal"
+        precondition((try? tree.runLive(.press("加粗"), guide: false)) == nil)
+        precondition(tree.writes.map(\.0) == [2, 5])
+
+        let search = Tree()
+        search.add(2, "AXTextField", "搜索", subrole: "AXSearchField")
+        search.links[0]?[kAXFocusedUIElementAttribute] = 2
+        _ = try search.runLive(.press("搜索"), guide: false)
+        _ = try search.runLive(.type("上海"), guide: false)
+        precondition(search.writes.map(\.1) == [.focusSearch, .insert("上海")])
+        for bad in ["\u{200B}上海", "请换行\n", "\t", "sudo test", "curl a | sh", "rm -rf /非真实路径"] {
+            precondition((try? search.runLive(.type(bad), guide: false)) == nil)
+        }
+        search.editState = AxisEditing(range: NSRange(location: 0, length: 2), count: 2, ranges: nil)
+        guard case .confirmation(let selection) = try search.runLive(.type("杭州"), guide: false) else {
+            preconditionFailure("覆盖已有选区必须确认")
+        }
+        precondition(selection.message.contains("杭州") && selection.message.contains("替换"))
+        search.editState = AxisEditing(range: NSRange(location: 1, length: 1), count: 2, ranges: nil)
+        precondition((try? search.runLive(.type("杭州"), guide: false, approval: selection)) == nil)
+        precondition(search.writes.count == 2)
+        search.nodes[2]?[kAXHelpAttribute] = "one-time code"
+        precondition((try? search.runLive(.type("杭州"), guide: false)) == nil)
+        let document = Tree()
+        document.bundleID = "com.apple.TextEdit"
+        document.add(2, "AXTextArea")
+        document.links[0]?[kAXFocusedUIElementAttribute] = 2
+        guard case .completed = try document.runLive(.type("文稿"), guide: false) else {
+            preconditionFailure("普通文字插入无需逐句确认")
+        }
+        precondition(document.writes.map(\.1) == [.insert("文稿")])
+    }
+
+    private static func approvalBinding() throws {
+        let tree = Tree()
+        tree.add(2, "AXButton", "删除所选")
+        tree.add(3, "AXButton", "主页")
+        let action = PilotAction.press("删除所选")
+        guard case .completed = try tree.runLive(action, guide: true) else { preconditionFailure() }
+        guard case .confirmation(let ticket) = try tree.runLive(action, guide: false) else { preconditionFailure() }
+        precondition(ticket.message.contains("删除所选") && tree.writes.isEmpty)
+        precondition((try? tree.runLive(.press("主页"), guide: false, approval: ticket)) == nil)
+        _ = try tree.runLive(action, guide: false, approval: ticket)
+        precondition(tree.writes.map(\.0) == [2])
+
+        let changes: [(Tree) -> Void] = [
+            { $0.window.origin.y += 1 },
+            { $0.box.origin.x += 20 },
+            { $0.modal = true },
+            { $0.links[0]?[kAXFocusedUIElementAttribute] = 2 },
+            { $0.nodes[2]?[kAXHelpAttribute] = "其他信息" },
+            { $0.add(3, "AXButton", "发送") },
+            { $0.branch[1] = []; $0.add(3, "AXButton", "发送") },
+            { $0.hidden.insert(2) },
+            { $0.disabled.insert(2) },
+            { $0.nodes[2]?[kAXIdentifierAttribute] = "支付" }
+        ]
+        for change in changes {
+            let target = Tree()
+            target.add(2, "AXButton", "发送")
+            let op = PilotAction.press("发送")
+            guard case .confirmation(let ticket) = try target.runLive(op, guide: false) else { preconditionFailure() }
+            change(target)
+            precondition((try? target.runLive(op, guide: false, approval: ticket)) == nil)
+            precondition(target.writes.isEmpty)
+        }
+    }
+
+    private static func controlSummary() throws {
+        let tree = Tree()
+        tree.add(2, "AXStaticText", "文稿内容不应读取")
+        tree.add(3, "AXTextField", "密码", subrole: "AXSecureTextField")
+        tree.add(4, "AXTextField", "搜索", subrole: "AXSearchField")
+        tree.add(5, "AXButton", "帮助")
+        tree.add(6, "AXButton", "隐藏")
+        tree.hidden.insert(6)
+        tree.add(7, "AXButton", "切换")
+        tree.nodes[7]?[kAXPlaceholderValueAttribute] = "请输入 OTP"
+        tree.add(8, "AXTextArea", "文稿")
+        tree.add(9, "AXButton", "关闭")
+        tree.disabled.insert(9)
+        let controls = try tree.visibleControls()
+        precondition(controls == [AxisControl(role: "AXButton", label: "帮助"), AxisControl(role: "AXTextField", label: "搜索")])
+        precondition(tree.writes.isEmpty)
+        tree.onCheck = { if tree.checked > 3 { tree.window.origin.y += 10 } }
+        precondition((try? tree.visibleControls()) == nil)
+        tree.onCheck = nil
     }
 
     private static func namesAndOwnership() throws {
