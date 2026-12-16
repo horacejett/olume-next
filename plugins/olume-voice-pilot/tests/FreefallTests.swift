@@ -23,8 +23,18 @@ import ImageIO
         for rect in [[24, 25, 6, 25], [24, 200, 3, 25], [24, 25, 3, 90], [24, 25, 1, 1]] {
             precondition(!FreefallSequence.caret(rect, in: field, mapping: mapping))
         }
+        let low = Mapping(shotW: 610, shotH: 662, display: .init(id: 42, x: 1538, y: 224,
+                                                                 widthPt: 610, heightPt: 662, scale: 1))
+        let search = CGRect(x: 1565, y: 322, width: 489, height: 30)
+        let blink = [104, 103, 5, 16]
+        precondition(FreefallSequence.caret(blink, in: search, mapping: low, insertionX: 1645.6))
+        precondition(!FreefallSequence.caret(blink, in: search, mapping: low))
+        precondition(!FreefallSequence.caret(blink, in: search, mapping: low, insertionX: 1650))
+        precondition(!FreefallSequence.caret([104, 103, 7, 16], in: search, mapping: low, insertionX: 1645.6))
+        precondition(!FreefallSequence.caret([104, 200, 5, 16], in: search, mapping: low, insertionX: 1645.6))
         try dispatchAndInterruption()
         windowBoundaries()
+        titleBarWindow()
         print("FreefallTests OK")
     }
 
@@ -87,6 +97,17 @@ import ImageIO
         let overwrite = try decision("type \"杭州\"", role: "AXTextField", labels: ["搜索"], selected: 2)
         let disguised = try decision("press #1", role: "AXButton", labels: ["Search", "", "", "Delete selected"])
         precondition(overwrite != nil && disguised != nil)
+        let all = AxisEditing(range: NSRange(location: 0, length: 2), count: 2, ranges: nil)!
+        let end = AxisEditing(range: NSRange(location: 2, length: 0), count: 2, ranges: nil)!
+        precondition(all.hint(3).contains("#3") && all.hint(3).contains("已全选") && end.hint(3).contains("追加"))
+        let query = try parse("type \"杭州\"")
+        let change = try FreefallPolicy.confirmation(query, role: "AXTextField", labels: ["搜索"], editing: all,
+                                                      subrole: "AXSearchField")
+        let fake = try FreefallPolicy.confirmation(query, role: "AXTextField", labels: ["搜索", "AXSearchField"], editing: all)
+        let partial = try decision("type \"杭州\"", role: "AXSearchField", labels: ["搜索"], selected: 2)
+        let send = try FreefallPolicy.confirmation(query, role: "AXSearchField", labels: ["发送"], editing: all)
+        let falseReturn = try decision("press return", role: "AXTextField", labels: ["条目", "", "AXSearchField"])
+        precondition(change == nil && fake != nil && partial != nil && send != nil && falseReturn != nil)
         precondition(FreefallPolicy.forcedPrompt(.pressElement(n: 1), labels: ["上一页"]).contains("点击「上一页」"))
         precondition(FreefallPolicy.forcedPrompt(.pressElement(n: 2), labels: []).contains("控件 #2"))
         for sensitive in ["密码", "API Key", "支付", "Password", "安装", "登录"] {
@@ -176,12 +197,38 @@ import ImageIO
         let other = item(88, 9), own = item(42, 2), next = item(42, 3)
         let windows = [other, own]
         let point = CGPoint(x: 20, y: 20)
-        precondition(FreefallWindow.selected(windows, pid: 42, background: false) == nil)
-        precondition(FreefallWindow.selected(windows, pid: 42, background: true) == own)
+        precondition(PilotWindows.selected(windows, pid: 42, background: false) == nil)
+        precondition(PilotWindows.selected(windows, pid: 42, background: true) == own)
         precondition(!FreefallWindow.hitsWindow(point, id: 2, pid: 42, background: false, windows: windows))
         precondition(FreefallWindow.hitsWindow(point, id: 2, pid: 42, background: true, windows: windows))
         precondition(!FreefallWindow.hitsWindow(point, id: 2, pid: 42, background: true, windows: [next, own]))
         precondition(!FreefallWindow.hitsWindow(CGPoint(x: 62, y: 20), id: 2, pid: 42, background: true, windows: [own]))
+    }
+
+    // macOS 27 实机《城市手册》会把三个窗口按钮放在独立的第 0 层窗口内。
+    static func titleBarWindow() {
+        func item(_ pid: Int, _ id: Int, _ frame: CGRect) -> NSDictionary {
+            [kCGWindowOwnerPID as String: pid, kCGWindowNumber as String: id, kCGWindowLayer as String: 0,
+             kCGWindowBounds as String: frame.dictionaryRepresentation]
+        }
+        let window = CGRect(x: 26, y: 148, width: 610, height: 662)
+        let buttons = CGRect(x: 34, y: 156, width: 62, height: 16)
+        let chrome = item(42, 11, buttons.insetBy(dx: -2, dy: -2))
+        let main = item(42, 12, window), other = item(88, 31, window)
+        let title = PilotWindows.TitleBar(window: window, buttons: buttons)
+        func select(_ rows: [NSDictionary], background: Bool = false) -> NSDictionary? {
+            PilotWindows.selected(rows, pid: 42, background: background) { _ in title }
+        }
+        precondition(select([chrome, main]) == main)
+        precondition(select([other, chrome, main]) == nil)
+        precondition(select([other, chrome, main], background: true) == main)
+        precondition(select([chrome, other, main]) == chrome)
+        precondition(select([chrome, item(42, 13, window.offsetBy(dx: 4, dy: 0))]) == chrome)
+        let panel = item(42, 14, buttons.offsetBy(dx: 0, dy: 6))
+        precondition(select([panel, main]) == panel)
+        precondition(PilotWindows.selected([chrome, main], pid: 42, background: true, titleBar: { _ in nil }) == chrome)
+        precondition(!FreefallWindow.hitsWindow(CGPoint(x: 50, y: 160), id: 12, pid: 42,
+                                                background: true, windows: [chrome, main]))
     }
 
     static func syntheticFrame() throws -> Data {

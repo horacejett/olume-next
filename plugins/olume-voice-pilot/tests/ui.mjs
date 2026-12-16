@@ -635,9 +635,16 @@ async function plannerPage(browser, t, scenario = 'ok') {
         sent.resolve();
         if (scenario === 'network') return { failure: 'HOST_NOT_READY' };
         if (scenario === 'pending') return receipt.promise;
-        return scenario === 'abort' ? { ...testRun, status: 'running' } : testRun;
+        if (scenario === 'cold') return { ...testRun, status: 'queued' };
+        return ['abort', 'toolPending'].includes(scenario) ? { ...testRun, status: 'running' } : testRun;
       }
-      if (kind === 'getRun') return { ...testRun, status: 'running' };
+      if (kind === 'getRun') {
+        if (scenario === 'cold') {
+          const polls = tasks.filter((task) => task.kind === 'getRun').length;
+          return { ...testRun, status: ['reconciling', 'running', 'completed'][polls - 1] };
+        }
+        return { ...testRun, status: 'running' };
+      }
       if (kind === 'cancel') return { ...testRun, status: 'cancelled' };
       if (kind === 'readMessages') {
         if (!input.after)
@@ -649,7 +656,7 @@ async function plannerPage(browser, t, scenario = 'ok') {
           items: [
             {
               id: 'another',
-              role: scenario === 'tool' ? 'tool_use' : 'assistant',
+              role: ['tool', 'toolPending'].includes(scenario) ? 'tool_use' : 'assistant',
               content: '不要取这里',
             },
             {
@@ -793,20 +800,37 @@ test('视觉规划使用隔离的 OLUME 任务', async (t) => {
     ['auto', /询问/],
     ['changed', /模型或来源/],
     ['tampered', /本次结果/],
-    ['tool', /本次结果/],
+    ['tool', /额外工具/],
+    ['toolPending', /额外工具/],
   ])) {
     await t.test('错误处理不重发也不泄露内部错误 ' + scenario, async (t) => {
       const f = await plannerPage(browser, t, scenario);
       await f.start();
       await f.event('plan');
       assert.match(f.answers[0].error, message);
+      if (scenario === 'toolPending') {
+        assert.deepEqual(f.tasks.filter((task) => task.kind === 'cancel').map((task) => task.input.runId), [testRun.runId]);
+      }
       assert.doesNotMatch(f.answers[0].error, /内部路径/);
       assert.equal(
         f.tasks.filter((task) => task.kind === 'send').length,
-        ['network', 'tampered', 'tool'].includes(scenario) ? 1 : 0,
+        ['network', 'tampered', 'tool', 'toolPending'].includes(scenario) ? 1 : 0,
       );
     });
   }
+
+  await t.test('模型启动时暂未登记执行，沿用原请求等待，不取消或重发', async (t) => {
+    const f = await plannerPage(browser, t, 'cold');
+    await f.start();
+    await f.event('plan');
+    assert.equal(f.tasks.filter(({ kind }) => kind === 'send').length, 1);
+    assert.deepEqual(
+      f.tasks.filter(({ kind }) => kind === 'getRun').map(({ input }) => input.runId),
+      Array(3).fill(testRun.runId),
+    );
+    assert.ok(!f.tasks.some(({ kind }) => kind === 'cancel'));
+    assert.equal(f.answers[0].text, 'click 1');
+  });
 
   for (const scenario of ['abort', 'pending']) {
     await t.test(

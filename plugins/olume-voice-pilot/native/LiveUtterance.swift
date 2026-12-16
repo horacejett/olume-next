@@ -114,7 +114,8 @@ struct LiveUtterance {
         // 视觉规划必须拿到原话，包括否定、条件和疑问，不能提前执行中间识别结果。
         if freeform {
             let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return [] }
+            // Freefall audio/utterance.py::clean_transcript 按字母、数字识别有效内容。
+            guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return [] }
             return final ? [.utterance(text)] : [.transcript(text)]
         }
         if raw.contains("？") || raw.contains("?") {

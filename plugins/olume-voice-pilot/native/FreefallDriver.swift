@@ -15,13 +15,17 @@ struct FreefallSequence {
         return last
     }
 
-    // FrameGate 会把闪烁的输入光标当成新画面。只接受位于同一编辑框、
-    // 同一空选区内的一列窄变化，其他像素变化仍会撤销旧计划和确认。
-    static func caret(_ rect: [Int], in field: CGRect, mapping: Mapping) -> Bool {
-        guard rect.count == 4, (1...Int(ceil(Double(mapping.shotW) / Double(FrameGate.cols)))).contains(rect[2]),
-              (4...64).contains(rect[3]), rect[3] >= 2 * rect[2] else { return false }
+    // 闪烁光标在 1 倍屏幕上可能跨两个采样列。第二列仅在系统给出插入点，
+    // 且变化落在插入点附近时才接受。调用方还会核对焦点、选区、控件和窗口。
+    static func caret(_ rect: [Int], in field: CGRect, mapping: Mapping, insertionX: CGFloat? = nil) -> Bool {
+        guard rect.count == 4, (4...64).contains(rect[3]), rect[2] > 0, rect[3] >= 2 * rect[2] else { return false }
+        let cell = Double(mapping.shotW) / Double(FrameGate.cols)
+        guard rect[2] <= Int(ceil(2 * cell)) else { return false }
         let center = mapping.toGlobal(Double(rect[0]) + Double(rect[2]) / 2, Double(rect[1]) + Double(rect[3]) / 2)
-        return field.contains(CGPoint(x: center.x, y: center.y))
+        guard field.contains(CGPoint(x: center.x, y: center.y)) else { return false }
+        if rect[2] <= Int(ceil(cell)) { return true }
+        guard let insertionX, mapping.display.widthPt / Double(FrameGate.cols) <= 3 else { return false }
+        return abs(center.x - insertionX) <= 2
     }
 
     func accepts(_ seq: Int) -> Bool { first <= seq && seq <= last }
@@ -152,7 +156,7 @@ actor FreefallDriver {
         let sameFocus = focused?.element == focus && editing == selection
         var pixelsChanged = changedRect != nil
         if let changedRect, sameFocus, editing?.range.length == 0, let box = focused?.frame,
-           FreefallSequence.caret(changedRect, in: box, mapping: pixels.mapping) {
+           FreefallSequence.caret(changedRect, in: box, mapping: pixels.mapping, insertionX: focused?.insertionX) {
             pixelsChanged = false
         }
         focus = focused?.element
@@ -168,8 +172,14 @@ actor FreefallDriver {
             info.enabled = row.snapshot.enabled
             return info
         }
-        let result = FreefallFrame(seq: seq, jpeg: pixels.jpeg, width: pixels.mapping.shotW,
+        var result = FreefallFrame(seq: seq, jpeg: pixels.jpeg, width: pixels.mapping.shotW,
                                    height: pixels.mapping.shotH, elements: elements, changed: changed, app: target.name)
+        if let focus, let field = next.first(where: { $0.ref.element == focus }), let number = field.info.n {
+            result.editing = editing?.hint(number)
+            if field.info.role == "AXSearchField" || (field.info.role == "AXTextField" && field.ref.subrole == "AXSearchField") {
+                result.focusedSearch = number
+            }
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes]
         return try encoder.encode(result)
@@ -201,7 +211,8 @@ actor FreefallDriver {
         let identity = FreefallIdentity(line: line, seq: seq, force: force, window: tree.window.element,
                                         focus: tree.application.focused?.element, control: control, destination: destination)
         var prompt = try FreefallPolicy.confirmation(command, role: control?.snapshot.role ?? "",
-                                                    labels: control?.labels ?? [], editing: control?.selection)
+                                                    labels: control?.labels ?? [], editing: control?.selection,
+                                                    subrole: control?.subrole ?? "")
         if force && prompt == nil { prompt = FreefallPolicy.forcedPrompt(command, labels: control?.labels ?? []) }
         if let message = try ticket.validate(identity, approved: approved, prompt: prompt) {
             approval = ticket

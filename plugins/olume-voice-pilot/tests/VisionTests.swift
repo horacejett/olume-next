@@ -8,6 +8,7 @@ import AppKit
     var force = false
     var changed = true
     var blue = false
+    var searchFocused = false
     var lastJPEG = ""
 
     func observe() async throws -> Data {
@@ -24,10 +25,12 @@ import AppKit
         lastJPEG = bitmap.representation(using: .jpeg, properties: [:])!.base64EncodedString()
         defer { changed = false }
         return try JSONSerialization.data(withJSONObject: [
-            "seq": seq, "width": 320, "height": 200,
-            "app": "城市手册", "changed": changed, "jpeg": lastJPEG,
+            "seq": seq, "width": 320, "height": 200, "focusedSearch": searchFocused ? 2 : 0,
+            "app": "城市手册", "changed": changed, "jpeg": lastJPEG, "editing": "输入框 #2 已聚焦，光标在末尾。",
             "elements": [["n": 1, "role": "AXButton", "title": "切换颜色",
-                          "x": 150, "y": 10, "w": 20, "h": 20, "enabled": true]],
+                          "x": 150, "y": 10, "w": 20, "h": 20, "enabled": true],
+                         ["n": 2, "role": "AXTextField", "title": "搜索",
+                          "x": 10, "y": 70, "w": 90, "h": 20, "enabled": true]],
         ])
     }
 
@@ -62,7 +65,8 @@ private struct Outgoing: Decodable {
     var errors: [String] = []
     var confirmations = 0
 
-    init(_ engine: String = "vision", guide: Bool = false) {
+    init(_ engine: String = "vision", guide: Bool = false, searchFocused: Bool = false) {
+        screen.searchFocused = searchFocused
         let options = PilotRequest(mode: guide ? "guide" : "assist", source: "voice", text: "", engine: engine)
         session = VisionSession(target: screen, request: options,
                                 executable: URL(fileURLWithPath: CommandLine.arguments[1]),
@@ -107,6 +111,11 @@ private struct Outgoing: Decodable {
         signal(SIGPIPE, SIG_IGN)
         var speech = LiveUtterance()
         let question = "这个页面哪个地方能查找？不要点它。"
+        for final in [false, true] {
+            var silence = LiveUtterance()
+            precondition(silence.update(" 。", start: 0, end: 1, final: final, freeform: true).isEmpty)
+            precondition(silence.update(" ♪", start: 1, end: 2, final: final, freeform: true).isEmpty)
+        }
         let partial = speech.update(question, start: 0, end: 1, final: false, freeform: true)
         guard case .transcript(question) = partial.first else { fatalError("临时语音误执行") }
         let spoken = speech.update(question, start: 0, end: 1, final: true, freeform: true)
@@ -119,6 +128,7 @@ private struct Outgoing: Decodable {
         try await fix.wait { !fix.requests.isEmpty }
         let original = fix.requests[0].jpeg
         precondition(fix.requests[0].prompt!.contains("切换颜色"))
+        precondition(fix.requests[0].prompt!.contains("光标在末尾"))
         try await fix.reply("click 50 50\ndone \"已点中\"")
         try await fix.wait { !fix.requests.isEmpty }
         precondition(fix.requests[0].jpeg == original)
@@ -133,6 +143,35 @@ private struct Outgoing: Decodable {
         precondition(fix.screen.moves == ["click 50 50 left", "click 160 20 left"] && fix.confirmations == 0)
         precondition(fix.results.first?.1 == "已改蓝")
         fix.session.stop()
+
+        // 对应 Freefall tests/test_elements.py，同帧安全动作可连续执行。
+        let batch = Scenario()
+        try await batch.reply("click 50 50\nclick 160 20\ndone \"已改蓝\"")
+        try await batch.wait { !batch.requests.isEmpty }
+        precondition(batch.screen.moves == ["click 50 50 left", "click 160 20 left"])
+        try await batch.verify(0.98)
+        try await batch.wait { batch.results.count == 1 }
+        batch.session.stop()
+
+        // 第一条命令改变目标时，不派发旧目标上的下一条，不采信后续 done。
+        let stale = Scenario()
+        try await stale.reply("click 160 20\npress cmd+a\ntype \"旧计划\"\ndone \"不应完成\"")
+        try await stale.wait { !stale.requests.isEmpty }
+        precondition(stale.screen.moves == ["click 160 20 left"] && stale.results.isEmpty)
+        precondition(stale.requests[0].kind == "plan" && stale.requests[0].prompt!.contains("stale_target"))
+        try await stale.reply("say \"已经变蓝\"\ndone \"已改蓝\"")
+        try await stale.verify(0.98)
+        try await stale.wait { stale.results.count == 1 }
+        precondition(stale.screen.moves == ["click 160 20 left"])
+        stale.session.stop()
+
+        let search = Scenario(searchFocused: true)
+        try await search.reply("press return\ndone \"搜索完成\"")
+        try await search.wait { !search.requests.isEmpty || search.confirmations > 0 }
+        precondition(search.confirmations == 0 && search.screen.moves == ["press return"])
+        try await search.verify(1)
+        try await search.wait { search.results.count == 1 }
+        search.session.stop()
 
         let guarded = Scenario()
         try await guarded.reply("press return\ndone \"已提交\"")
@@ -158,6 +197,23 @@ private struct Outgoing: Decodable {
         try await guide.wait { !guide.results.isEmpty }
         precondition(guide.screen.moves.count == 1 && guide.screen.moves[0].hasPrefix("arrow"))
         guide.session.stop()
+
+        let staleGuide = Scenario(guide: true)
+        try await staleGuide.reply("say \"旧答案\"\narrow 12 15 160 20 \"这里\"\narrow 12 15 110 20 \"过期\"\ndone \"好了\"")
+        try await staleGuide.wait { !staleGuide.requests.isEmpty }
+        precondition(staleGuide.results.isEmpty && staleGuide.screen.moves.count == 1)
+        try await staleGuide.reply("say \"新答案\"\ndone \"已刷新\"")
+        try await staleGuide.wait { !staleGuide.results.isEmpty }
+        precondition(staleGuide.results[0].1 == "新答案")
+        staleGuide.session.stop()
+
+        // Freefall tests/test_draw.py::test_over_the_limit_lines_never_reach_the_client
+        let limited = Scenario(guide: true)
+        let boxes = (0..<10).map { "box 1 1 5 5 @k\($0) keep\n" }.joined()
+        try await limited.reply(boxes + "say \"完成标注\"")
+        try await limited.wait { !limited.results.isEmpty }
+        precondition(limited.screen.moves.count == 8 && limited.results[0].1 == "完成标注")
+        limited.session.stop()
 
         let unknown = Scenario("background")
         try await unknown.reply("click 160 20\ndone \"好了\"")

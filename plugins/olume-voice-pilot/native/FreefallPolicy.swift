@@ -79,7 +79,8 @@ enum FreefallPolicy {
         "cmd+s", "cmd+w", "cmd+z", "cmd+shift+z", "cmd+c", "cmd+x", "cmd+b", "cmd+i", "cmd+u"
     ]
 
-    static func confirmation(_ command: Command, role: String, labels: [String], editing: AxisEditing?) throws -> String? {
+    static func confirmation(_ command: Command, role: String, labels: [String], editing: AxisEditing?,
+                             subrole: String = "") throws -> String? {
         guard !AxisRules.sensitive(labels) else { throw FreefallFailure.refused }
         let first = labels.prefix(3).first { !$0.isEmpty } ?? ""
         let name = visibleName(first)
@@ -90,12 +91,20 @@ enum FreefallPolicy {
                 throw FreefallFailure.denied
             }
             guard !AxisRules.sensitive([value]) else { throw FreefallFailure.refused }
+            // 只有系统标识的搜索框，且完整选中普通查询词时才允许直接更换查询。
+            // 不把任意名为「搜索」的普通输入框或文稿当作搜索框。
+            if role == "AXSearchField" || (role == "AXTextField" && subrole == "AXSearchField"),
+               let editing, editing.count > 0, editing.range.length == editing.count,
+               !AxisRisk.externalEffect(labels), !AxisRisk.externalEffect([value]) {
+                try AxisRisk.checkText(value)
+                return nil
+            }
             return try AxisRisk.confirmation(.type(value), change: .insert(value), labels: labels, editing: editing)
         case let .press(keys):
             let chord = keys.joined(separator: "+")
             if navigation.contains(chord) { return nil }
             let search = role == "AXSearchField" || (role == "AXTextField" &&
-                (labels.contains("AXSearchField") || AxisRules.searchNames.contains(AxisRules.normalized(first))))
+                (subrole == "AXSearchField" || AxisRules.searchNames.contains(AxisRules.normalized(first))))
             if chord == "return", search, !AxisRisk.externalEffect(labels) { return nil }
             guard consequential.contains(chord) else { throw FreefallFailure.denied }
             return "在\(title)按下 \(chord)，可能提交或更改内容。是否继续？"

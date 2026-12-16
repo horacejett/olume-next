@@ -28,7 +28,7 @@ struct FreefallWindow: Sendable {
     @MainActor init(app: NSRunningApplication, background: Bool, guide: Bool) throws {
         guard AxisController.allows(app), AXPermission.trusted,
               let bundle = app.bundleIdentifier, let process = ProcessIdentity.of(app.processIdentifier),
-              let row = Self.selected(Self.windows(), pid: app.processIdentifier, background: background),
+              let row = PilotWindows.selected(Self.windows(), pid: app.processIdentifier, background: background),
               let id = row[kCGWindowNumber] as? CGWindowID, id != kCGNullWindowID else {
             throw FreefallFailure.unavailable
         }
@@ -51,25 +51,6 @@ struct FreefallWindow: Sendable {
             as? [NSDictionary] ?? []
     }
 
-    static func selected(_ windows: [NSDictionary], pid: pid_t, background: Bool) -> NSDictionary? {
-        let first = windows.first {
-            $0[kCGWindowLayer] as? Int == 0 && (!background || $0[kCGWindowOwnerPID] as? pid_t == pid)
-        }
-        guard first?[kCGWindowOwnerPID] as? pid_t == pid else { return nil }
-        return first
-    }
-
-    static func frame(_ row: NSDictionary) -> CGRect? {
-        guard let box = row[kCGWindowBounds] as? [String: CGFloat],
-              let x = box["X"], let y = box["Y"], let width = box["Width"], let height = box["Height"],
-              width > 0, height > 0 else { return nil }
-        return CGRect(x: x, y: y, width: width, height: height)
-    }
-
-    static func same(_ a: CGRect, _ b: CGRect) -> Bool {
-        a.insetBy(dx: -2, dy: -2).contains(b) && b.insetBy(dx: -2, dy: -2).contains(a)
-    }
-
     // 后台允许被别的进程遮住，仍不允许进程内切换窗口、最小化或 PID 重用。
     func bounds() throws -> CGRect {
         try Task.checkCancellation()
@@ -81,8 +62,8 @@ struct FreefallWindow: Sendable {
               app.bundleIdentifier == bundle, Apps.find(bundle) == app,
               ProcessIdentity.stillBound(process, current: .of(pid)),
               AXPermission.trusted, CGPreflightScreenCaptureAccess(),
-              let row = Self.selected(Self.windows(), pid: pid, background: background),
-              row[kCGWindowNumber] as? CGWindowID == id, let frame = Self.frame(row),
+              let row = PilotWindows.selected(Self.windows(), pid: pid, background: background),
+              row[kCGWindowNumber] as? CGWindowID == id, let frame = PilotWindows.frame(row),
               frame.width >= 8, frame.height >= 8 else { throw FreefallFailure.stale }
         return frame
     }
@@ -93,7 +74,7 @@ struct FreefallWindow: Sendable {
         let own = OwnWindows.snapshot()
         if !background && own.takingClicks.contains(where: { $0.contains(point) }) { return false }
         for row in windows {
-            guard let frame = frame(row), frame.contains(point),
+            guard let frame = PilotWindows.frame(row), frame.contains(point),
                   let owner = row[kCGWindowOwnerPID] as? pid_t, let number = row[kCGWindowNumber] as? CGWindowID
             else { continue }
             if let alpha = row[kCGWindowAlpha] as? Double, alpha <= 0 { continue }
@@ -108,7 +89,7 @@ struct FreefallWindow: Sendable {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         guard let window = content.windows.first(where: { $0.windowID == id }),
               let owner = window.owningApplication, owner.processID == pid, owner.bundleIdentifier == bundle,
-              window.windowLayer == 0, window.isOnScreen, Self.same(frame, window.frame),
+              window.windowLayer == 0, window.isOnScreen, PilotWindows.same(frame, window.frame),
               try bounds() == frame else { throw FreefallFailure.stale }
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let config = SCStreamConfiguration()
@@ -134,6 +115,8 @@ struct FreefallFrame: Encodable, Sendable {
     let elements: [AXElementInfo]
     let changed: Bool
     let app: String
+    var editing: String?
+    var focusedSearch: Int?
 }
 
 struct FreefallPixels {

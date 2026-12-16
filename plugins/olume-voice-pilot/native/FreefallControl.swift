@@ -8,11 +8,6 @@ import FreefallCore
 typealias FreefallEntry = ElementEntry<AXNode>
 
 extension AXNode {
-    func relatedNode(_ attribute: String) -> AXNode? {
-        guard let value = attr(attribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        return AXNode(value as! AXUIElement)
-    }
-
     // 上游的元素上下文规则。只使用同一窗口中命名容器的标签，不读取正文或其他窗口。
     func enclosingName(in window: AXNode, pid: pid_t) throws -> String {
         var current = self
@@ -28,13 +23,47 @@ extension AXNode {
         return ""
     }
 
+    // 仅在已核验的空选区上读取插入点横坐标，不读取文字。
+    var insertionX: CGFloat? {
+        guard !isSecure, isText, let selection = attr(kAXSelectedTextRangeAttribute) else { return nil }
+        var value: CFTypeRef?
+        let key = kAXBoundsForRangeParameterizedAttribute as CFString
+        guard AXUIElementCopyParameterizedAttributeValue(element, key, selection, &value) == .success,
+              let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var box = CGRect.zero
+        guard AXValueGetValue(value as! AXValue, .cgRect, &box), box.width == 0, box.height > 0 else { return nil }
+        return box.minX
+    }
+
     var selection: AxisEditing? {
         guard !isSecure, isText, let count = attr(kAXNumberOfCharactersAttribute) as? Int,
-              let value = attr(kAXSelectedTextRangeAttribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
-        if let multiple = attr(kAXSelectedTextRangesAttribute) as? [CFTypeRef], multiple.count != 1 { return nil }
-        var range = CFRange()
-        guard AXValueGetValue(value as! AXValue, .cfRange, &range) else { return nil }
-        return AxisEditing(range: NSRange(location: range.location, length: range.length), count: count, ranges: nil)
+              let value = attr(kAXSelectedTextRangeAttribute) else { return nil }
+        func selectedRange(_ item: CFTypeRef) -> NSRange? {
+            var range = CFRange()
+            guard CFGetTypeID(item) == AXValueGetTypeID(),
+                  AXValueGetValue(item as! AXValue, .cfRange, &range) else { return nil }
+            return NSRange(location: range.location, length: range.length)
+        }
+        guard let range = selectedRange(value) else { return nil }
+        var ranges: [NSRange]?
+        if let multiple = attr(kAXSelectedTextRangesAttribute) {
+            guard let list = multiple as? [CFTypeRef], list.count == 1, let only = selectedRange(list[0]) else { return nil }
+            ranges = [only]
+        }
+        return AxisEditing(range: range, count: count, ranges: ranges)
+    }
+}
+
+extension AxisEditing {
+    // 只描述当前可见控件的编辑状态，不读取或上传文字、字符数与选区内容。
+    func hint(_ number: Int) -> String {
+        let state: String
+        if count == 0 { state = "为空" }
+        else if range.length == count { state = "已全选，键入会替换全部文字" }
+        else if range.length > 0 { state = "有部分选区，键入会覆盖选区" }
+        else if range.location == count { state = "光标在末尾，键入会追加" }
+        else { state = "光标不在末尾" }
+        return "输入框 #\(number) 已聚焦，" + state + "。"
     }
 }
 
@@ -43,6 +72,7 @@ struct FreefallControl: Equatable {
     let snapshot: ElementSnapshot
     let labels: [String]
     let selection: AxisEditing?
+    let subrole: String
 
     init(_ source: AXNode, window: AXNode, pid: pid_t) throws {
         guard source.pid == pid, source.element == window.element ||
@@ -51,8 +81,9 @@ struct FreefallControl: Equatable {
         guard let snap = ElementReader.snapshot(source), snap.enabled else { throw FreefallFailure.unavailable }
         node = source.element
         snapshot = snap
+        subrole = source.subrole
         labels = snap.name.components(separatedBy: "\u{1F}") +
-            [source.string(kAXHelpAttribute) ?? "", source.subrole, try source.enclosingName(in: window, pid: pid)]
+            [source.string(kAXHelpAttribute) ?? "", subrole, try source.enclosingName(in: window, pid: pid)]
         guard !AxisRules.sensitive(labels) else { throw FreefallFailure.refused }
         selection = source.selection
     }
@@ -73,11 +104,11 @@ struct FreefallTree {
             throw FreefallFailure.unavailable
         }
         let active = application.relatedNode(kAXFocusedWindowAttribute)
-        if let active, let box = active.frame, FreefallWindow.same(box, frame) {
+        if let active, let box = active.frame, PilotWindows.same(box, frame) {
             window = active
         } else {
             guard target.background else { throw FreefallFailure.stale }
-            let matching = application.windows.filter { $0.frame.map { FreefallWindow.same($0, frame) } == true }
+            let matching = application.windows.filter { $0.frame.map { PilotWindows.same($0, frame) } == true }
             guard matching.count == 1, let unique = matching.first else { throw FreefallFailure.unavailable }
             window = unique
         }

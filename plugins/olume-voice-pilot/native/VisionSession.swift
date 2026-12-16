@@ -188,8 +188,15 @@ private struct BrainMessage: Decodable {
               request.engine != "preview", valid else { throw FreefallFailure.denied }
         executing = true
         defer { executing = false }
-        if let read { _ = try await read.value }
-        guard valid, seq >= lastChange else { throw FreefallFailure.stale }
+        // 同轮命令逐条确认目标。只有尚未派发、且没有消费用户确认的操作允许换图再规划。
+        if !approved { _ = try await observe() }
+        try Task.checkCancellation()
+        guard valid else { throw FreefallFailure.stale }
+        if seq < lastChange {
+            guard !approved else { throw FreefallFailure.stale }
+            process?.write(Data(#"{"stale_target":true}"#.utf8))
+            return
+        }
         let outcome = try await target.execute(line, seq: seq, approved: approved, forceConfirmation: force)
         try Task.checkCancellation()
         guard valid else { throw FreefallFailure.stale }

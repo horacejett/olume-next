@@ -8,14 +8,66 @@ import ImageIO
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
+extension AXNode {
+    func relatedNode(_ attribute: String) -> AXNode? {
+        guard let value = attr(attribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return AXNode(value as! AXUIElement)
+    }
+}
+
+// macOS 可在标准窗口之前单独列出标题栏按钮。仅当同进程、紧邻、
+// AX 焦点窗口和三个系统按钮的边界都吻合时跳过这一层，绝不按尺寸猜测。
+enum PilotWindows {
+    struct TitleBar {
+        let window: CGRect
+        let buttons: CGRect
+
+        static func focused(_ pid: pid_t) -> TitleBar? {
+            let app = AXNode.application(pid: pid)
+            guard AXUIElementSetMessagingTimeout(app.element, 0.25) == .success,
+                  let window = app.relatedNode(kAXFocusedWindowAttribute), window.pid == pid,
+                  window.subrole == "AXStandardWindow", let frame = window.frame else { return nil }
+            var buttons = CGRect.null
+            for key in [kAXCloseButtonAttribute, kAXMinimizeButtonAttribute, kAXZoomButtonAttribute] {
+                guard let button = window.relatedNode(key), button.pid == pid,
+                      let box = button.frame, !box.isEmpty, frame.contains(box) else { return nil }
+                buttons = buttons.union(box)
+            }
+            return TitleBar(window: frame, buttons: buttons)
+        }
+    }
+
+    static func selected(_ windows: [NSDictionary], pid: pid_t, background: Bool,
+                         titleBar: (pid_t) -> TitleBar? = TitleBar.focused) -> NSDictionary? {
+        var rows = windows.lazy.filter {
+            $0[kCGWindowLayer] as? Int == 0 && (!background || $0[kCGWindowOwnerPID] as? pid_t == pid)
+        }.makeIterator()
+        guard let top = rows.next(), top[kCGWindowOwnerPID] as? pid_t == pid else { return nil }
+        guard let next = rows.next(), next[kCGWindowOwnerPID] as? pid_t == pid,
+              let small = frame(top), let main = frame(next), main.contains(small), main != small,
+              let bar = titleBar(pid), same(main, bar.window), same(small, bar.buttons) else { return top }
+        return next
+    }
+
+    static func frame(_ row: NSDictionary) -> CGRect? {
+        guard let box = row[kCGWindowBounds] as? [String: CGFloat],
+              let x = box["X"], let y = box["Y"], let width = box["Width"], let height = box["Height"],
+              width > 0, height > 0 else { return nil }
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    static func same(_ a: CGRect, _ b: CGRect) -> Bool {
+        a.insetBy(dx: -2, dy: -2).contains(b) && b.insetBy(dx: -2, dy: -2).contains(a)
+    }
+}
+
 @MainActor final class LiveScreen {
     struct Window: Equatable {
         let pid: pid_t
         let id: CGWindowID
 
         static func first(_ windows: [NSDictionary], pid: pid_t) -> Window? {
-            guard let visible = windows.first(where: { $0[kCGWindowLayer] as? Int == 0 }),
-                  visible[kCGWindowOwnerPID] as? pid_t == pid,
+            guard let visible = PilotWindows.selected(windows, pid: pid, background: false),
                   let id = visible[kCGWindowNumber] as? CGWindowID, id != kCGNullWindowID else { return nil }
             return Window(pid: pid, id: id)
         }
