@@ -1,3 +1,4 @@
+import { assertPiReloadPreservesContext } from '../modelSwitchGateInput.js';
 import { rehydrateCloseSuppression } from '../../maker-host/rehydrateCloseSuppression.js';
 import { BUNDLED_CATALOG } from '@cindy/model-providers';
 import { setCustomProviders } from '../../maker-host/active-catalog.js';
@@ -1226,6 +1227,123 @@ describe('applyRuntimeSetModelChange', () => {
     // 唤醒在 close + 写路由完成之后。
     expect(order).toEqual(['clear-no-wake', 'close', 'wake']);
     expect(getSessionProvider(sessionId)).toBe('xd');
+  });
+
+  it.each(['hot', 'refresh', 'rebuild', 'unavailable'] as const)(
+    'checks the live Pi configuration before a same-route effort change (%s)', async action => {
+      const sessionId = rememberSession('pi-same-route');
+      setSessionProvider(sessionId, 'xd');
+      const model = 'gpt-6.3-astra';
+      const previewModelSwitch = vi.fn(async () => ({
+        action, targetContextWindow: 272_000, windowVerified: false, reason: 'native settings unavailable',
+      }));
+      const setModel = vi.fn();
+      const closeSession = vi.fn();
+      const wakeSessionInputQueue = vi.fn();
+      const registerPendingCredentialSwitch = vi.fn();
+      let busy = true;
+      const live = { id: sessionId, agentKind: 'pi' as const, model, previewModelSwitch, setModel,
+        isTurnRunning: () => busy };
+      const input = { maker: { getSession: () => live, listActiveSessions: () => [live], closeSession },
+        sessionId, model, providerId: 'xd', effort: 'high' as const, wakeSessionInputQueue, registerPendingCredentialSwitch };
+
+      if (action === 'unavailable') {
+        await expect(applyRuntimeSetModelChange(input)).rejects.toThrow('native settings unavailable');
+        expect(setModel).not.toHaveBeenCalled();
+      } else if (action === 'rebuild') {
+        await expect(applyRuntimeSetModelChange(input)).resolves.toEqual({ status: 'deferred' });
+        expect(registerPendingCredentialSwitch).toHaveBeenCalledExactlyOnceWith(sessionId, {
+          model, providerId: 'xd', forceSessionRebuild: true,
+        });
+        expect(closeSession).not.toHaveBeenCalled();
+        expect(wakeSessionInputQueue).not.toHaveBeenCalled();
+        busy = false;
+        await expect(applyRuntimeSetModelChange({ ...input, forceSessionRebuild: true }))
+          .resolves.toEqual({ status: 'applied', retiredRuntime: true });
+        expect(closeSession).toHaveBeenCalledExactlyOnceWith(sessionId, 'runtime-refresh');
+        expect(wakeSessionInputQueue).toHaveBeenCalledExactlyOnceWith(sessionId);
+        expect(setModel).not.toHaveBeenCalled();
+      } else {
+        await expect(applyRuntimeSetModelChange(input)).resolves.toEqual({ status: 'applied' });
+        expect(setModel).toHaveBeenCalledExactlyOnceWith(model, { providerId: 'xd', effort: 'high' });
+      }
+      expect(previewModelSwitch).toHaveBeenCalledExactlyOnceWith(model, { providerId: 'xd' });
+      if (action !== 'rebuild') {
+        expect(closeSession).not.toHaveBeenCalled();
+        expect(wakeSessionInputQueue).not.toHaveBeenCalled();
+        expect(registerPendingCredentialSwitch).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it.each(['ssh', 'owner', 'unknown', 'smaller', 'unverified', 'current-unknown', 'empty', 'unchanged'] as const)(
+    'checks live history before retiring a same-route Pi session (%s)', async scenario => {
+      const sessionId = rememberSession('pi-reload-history');
+      setSessionProvider(sessionId, 'xd');
+      const model = 'gpt-6.3-astra';
+      const targetContextWindow = scenario === 'unknown' ? null : scenario === 'smaller' ? 100_000 : 200_000;
+      const previewModelSwitch = vi.fn(async () => ({ action: 'rebuild' as const, targetContextWindow, windowVerified: false }));
+      const setModel = vi.fn();
+      const closeSession = vi.fn();
+      const wakeSessionInputQueue = vi.fn();
+      const live = { id: sessionId, agentKind: 'pi' as const, model, previewModelSwitch, setModel,
+        isTurnRunning: () => false };
+      const resolveVerifiedWindow = vi.fn(() => scenario === 'unverified' || scenario === 'empty' ? null : 200_000);
+      const apply = applyRuntimeSetModelChange({
+        maker: { getSession: () => live, listActiveSessions: () => [live], closeSession },
+        sessionId, model, providerId: 'xd', effort: 'high', wakeSessionInputQueue,
+        assertSessionCloseSupported: piTargetWindow => assertPiReloadPreservesContext({
+          persisted: { contextTokens: scenario === 'empty' ? 0 : 195_000 },
+          usage: { contextTokens: 0, contextWindow: scenario === 'current-unknown' ? null : 200_000 },
+          localWindowRebuild: scenario !== 'owner' && scenario !== 'ssh',
+          piTargetWindow,
+          resolveVerifiedWindow,
+        }),
+      });
+      if (scenario === 'unchanged' || scenario === 'empty') {
+        await expect(apply).resolves.toEqual({ status: 'applied', retiredRuntime: true });
+        expect(closeSession).toHaveBeenCalledExactlyOnceWith(sessionId, 'runtime-refresh');
+        expect(wakeSessionInputQueue).toHaveBeenCalledExactlyOnceWith(sessionId);
+        if (scenario === 'empty') expect(resolveVerifiedWindow).not.toHaveBeenCalled();
+      } else {
+        await expect(apply).rejects.toHaveProperty('code', scenario === 'owner' || scenario === 'ssh'
+          ? 'PRECONDITION_FAILED' : 'MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN');
+        expect(closeSession).not.toHaveBeenCalled();
+        expect(wakeSessionInputQueue).not.toHaveBeenCalled();
+      }
+      expect(previewModelSwitch).toHaveBeenCalledOnce();
+      expect(setModel).not.toHaveBeenCalled();
+    },
+  );
+
+  it('reloads Pi once before resuming queued input on an effort-only change with stale compaction settings', async () => {
+    const sessionId = rememberSession('pi-effort-compaction');
+    setSessionProvider(sessionId, 'xd');
+    const model = 'gpt-6.3-astra';
+    const reason = 'Pi must load the changed native compaction settings before selecting this model';
+    const setModel = vi.fn(async () => { throw new Error(reason); });
+    const order: string[] = [];
+    const maker: RuntimeSetModelMaker = {
+      getSession: () => ({
+        agentKind: 'pi', model, remoteHostId: null, setModel,
+        previewModelSwitch: async () => ({
+          action: 'rebuild', targetContextWindow: 272_000, windowVerified: false, reason,
+        }),
+      }),
+      listActiveSessions: () => [
+        { id: sessionId, agentKind: 'pi', remoteHostId: null, isTurnRunning: () => false },
+      ],
+      closeSession: async () => { order.push('close'); },
+    };
+
+    await expect(applyRuntimeSetModelChange({
+      maker, sessionId, model, providerId: 'xd', effort: 'high',
+      wakeSessionInputQueue: () => { order.push('wake'); },
+    })).resolves.toEqual({ status: 'applied', retiredRuntime: true });
+
+    expect(setModel).not.toHaveBeenCalled();
+    expect(getSessionProvider(sessionId)).toBe('xd');
+    expect(order).toEqual(['close', 'wake']);
   });
 
   it('retires only a Pi runtime whose preview proves a rebuild is required', async () => {

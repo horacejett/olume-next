@@ -50,11 +50,12 @@ export function resolveConfiguredContextWindow(
   agent: AgentKind,
   providerId: string | null | undefined,
   modelId: string,
+  verification?: 'required',
 ): number | null {
   const source = resolveDesktopModelContextProviderId(catalog, agent, providerId, modelId);
   const budget = source ? readModelContextLimit(agent, source, modelId) : null;
   const verified = resolveVerifiedContextWindow(catalog, agent, source, modelId, budget);
-  if (verified !== null) return verified;
+  if (verified !== null || verification === 'required') return verified;
   // A saved budget configures the native runtime even if catalog capacity is
   // unknown. It is a working ceiling, not evidence of physical model capacity.
   const rows = catalog.providers.filter(provider => provider.id === source && provider.routing[agent]?.disabled !== true)

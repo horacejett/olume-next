@@ -2658,12 +2658,12 @@ function compiledBridgeModule(): string {
 }
 
 async function loadRejectedRequestHooks(): Promise<{
-  hooks: Map<string, Array<(event: any, ctx: any) => unknown>>;
-  fire: (name: string, event: any, ctx: any) => Promise<any>;
-  commands: Map<string, (args: string, ctx: any) => unknown>;
+  hooks: Map<string, Array<(event: unknown, ctx: unknown) => unknown>>;
+  fire: (name: string, event: unknown, ctx: unknown) => Promise<unknown>;
+  commands: Map<string, (args: string, ctx: unknown) => unknown>;
 }> {
-  const hooks = new Map<string, Array<(event: any, ctx: any) => unknown>>();
-  const commands = new Map<string, (args: string, ctx: any) => unknown>();
+  const hooks = new Map<string, Array<(event: unknown, ctx: unknown) => unknown>>();
+  const commands = new Map<string, (args: string, ctx: unknown) => unknown>();
   const module = { exports: {} as { default?: (pi: unknown) => Promise<unknown> } };
   const nodeRequire = createRequire(import.meta.url);
   runInNewContext(compiledBridgeModule(), {
@@ -2688,12 +2688,12 @@ async function loadRejectedRequestHooks(): Promise<{
     performance,
   });
   const pi = {
-    on: (name: string, handler: (event: any, ctx: any) => unknown) => {
+    on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => {
       const list = hooks.get(name) ?? [];
       list.push(handler);
       hooks.set(name, list);
     },
-    registerCommand: (name: string, definition: { handler: (args: string, ctx: any) => unknown }) => {
+    registerCommand: (name: string, definition: { handler: (args: string, ctx: unknown) => unknown }) => {
       commands.set(name, definition.handler);
     },
     registerTool: () => undefined,
@@ -2701,7 +2701,7 @@ async function loadRejectedRequestHooks(): Promise<{
     getSettings: () => undefined,
   };
   await module.exports.default?.(pi);
-  const fire = async (name: string, event: any, ctx: any) => {
+  const fire = async (name: string, event: unknown, ctx: unknown) => {
     let result: unknown;
     for (const handler of hooks.get(name) ?? []) result = (await handler(event, ctx)) ?? result;
     return result;
@@ -2709,31 +2709,31 @@ async function loadRejectedRequestHooks(): Promise<{
   return { hooks, fire, commands };
 }
 
-  it('disables incompatible Luna Chat reasoning only for function tools on the first request', async () => {
-    const live = await loadRejectedRequestHooks();
-    const model = { api: 'openai-completions', provider: 'custom', id: 'gpt-6-luna' };
-    const payload = {
-      model: model.id,
-      messages: [{ role: 'user', content: 'hello' }],
-      tools: [{ type: 'function', function: { name: 'lookup' } }],
-      reasoning_effort: 'max',
-    };
-    const prepare = (request: object, selection = model) =>
-      live.fire('before_provider_request', { payload: request }, { model: selection, ui: { notify: vi.fn() } });
-    expect(await prepare(payload)).toEqual({ ...payload, reasoning_effort: 'none' });
-    expect(payload.reasoning_effort).toBe('max');
-    const qualified = { ...payload, model: 'openai/gpt-6-luna[1m]', reasoning_effort: 'high' };
-    expect(await prepare(qualified)).toEqual({ ...qualified, reasoning_effort: 'none' });
-    const implicit = { ...payload, model: undefined };
-    expect(await prepare(implicit)).toEqual({ ...implicit, reasoning_effort: 'none' });
-    for (const request of [
-      { ...payload, tools: [] },
-      { ...payload, tools: [{ type: 'custom' }] },
-      { ...payload, reasoning_effort: undefined },
-      { ...payload, model: 'gpt-6-luna-preview' },
-    ]) expect(await prepare(request)).toEqual(request);
-    expect(await prepare(payload, { ...model, api: 'openai-responses' })).toEqual(payload);
-  });
+it('disables incompatible Luna Chat reasoning only for function tools on the first request', async () => {
+  const live = await loadRejectedRequestHooks();
+  const model = { api: 'openai-completions', provider: 'custom', id: 'gpt-6-luna' };
+  const payload = {
+    model: model.id,
+    messages: [{ role: 'user', content: 'hello' }],
+    tools: [{ type: 'function', function: { name: 'lookup' } }],
+    reasoning_effort: 'max',
+  };
+  const prepare = (request: object, selection = model) =>
+    live.fire('before_provider_request', { payload: request }, { model: selection, ui: { notify: vi.fn() } });
+  expect(await prepare(payload)).toEqual({ ...payload, reasoning_effort: 'none' });
+  expect(payload.reasoning_effort).toBe('max');
+  const qualified = { ...payload, model: 'openai/gpt-6-luna[1m]', reasoning_effort: 'high' };
+  expect(await prepare(qualified)).toEqual({ ...qualified, reasoning_effort: 'none' });
+  const implicit = { ...payload, model: undefined };
+  expect(await prepare(implicit)).toEqual({ ...implicit, reasoning_effort: 'none' });
+  for (const request of [
+    { ...payload, tools: [] },
+    { ...payload, tools: [{ type: 'custom' }] },
+    { ...payload, reasoning_effort: undefined },
+    { ...payload, model: 'gpt-6-luna-preview' },
+  ]) expect(await prepare(request)).toEqual(request);
+  expect(await prepare(payload, { ...model, api: 'openai-responses' })).toEqual(payload);
+});
 
 it('removes cache fields only for an exact learned Chat Completions route and preserves Fast', () => {
   const start = CINDY_BRIDGE_EXTENSION_SOURCE.indexOf('  function learnedCachePayload(');

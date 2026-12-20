@@ -123,3 +123,11 @@ export function agentSwitchKeepsContextHeadroom(input: {
   if (contextTokens === null) return false;
   return assessModelSwitchContext({ contextTokens, targetContextWindow }).level === 'ok';
 }
+
+export function modelSwitchPreservesContextWindow(
+  currentWindow: number | null | undefined,
+  targetWindow: number | null | undefined,
+): boolean {
+  return typeof currentWindow === 'number' && Number.isFinite(currentWindow) && currentWindow > 0
+    && typeof targetWindow === 'number' && Number.isFinite(targetWindow) && targetWindow >= currentWindow;
+}

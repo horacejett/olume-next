@@ -81,7 +81,7 @@ export interface ApplyRuntimeSetModelChangeInput {
   /** Re-evaluate the current Pi descriptor, including immutable spawn inputs. */
   refreshPiConfiguration?: boolean;
   /** Fail closed before an otherwise-required runtime replacement mutates route state. */
-  assertSessionCloseSupported?: () => void;
+  assertSessionCloseSupported?: (piTargetWindow?: number | null) => void;
   /** Called after async preflight, immediately before the first setting side effect. */
   admit?: () => void;
   /** Host authorization refreshed after async route preparation, before admission. */
@@ -215,12 +215,13 @@ export async function applyRuntimeSetModelChange(
   // Pi owns the decision about its live model directory, proxy bridge and
   // spawn-time inputs. A provider id or credential family alone cannot prove
   // that its native session needs replacement.
-  const piRouteChanged = sess?.agentKind === 'pi' &&
-    (sess.model !== model || currentProviderId !== nextProviderId);
-  const piPreview = piRouteChanged || (sess?.agentKind === 'pi' && input.refreshPiConfiguration === true)
+  const needsPiPreview = sess?.agentKind === 'pi' &&
+    (sess.model !== model || currentProviderId !== nextProviderId || input.refreshPiConfiguration === true ||
+      (input.forceSessionRebuild !== true && sess.previewModelSwitch !== undefined));
+  const piPreview = needsPiPreview
     ? await sess.previewModelSwitch?.(model, { providerId: nextProviderId })
     : undefined;
-  if ((piRouteChanged || (sess?.agentKind === 'pi' && input.refreshPiConfiguration === true)) && !piPreview) {
+  if (needsPiPreview && !piPreview) {
     throw new Error('Pi model switch preview is unavailable; runtime selection was not changed');
   }
   if (piPreview?.action === 'unavailable') {
@@ -309,7 +310,7 @@ export async function applyRuntimeSetModelChange(
   }
 
   if (sess && (shouldCloseSession || requiresCodexThreadRelink)) {
-    input.assertSessionCloseSupported?.();
+    input.assertSessionCloseSupported?.(piPreview?.targetContextWindow);
     if (input.beforeMutation) await input.beforeMutation();
     input.admit?.();
     if (isSelfBusy() && input.registerPendingCredentialSwitch) {

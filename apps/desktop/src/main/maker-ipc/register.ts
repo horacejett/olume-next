@@ -1275,6 +1275,7 @@ import {
   isCredentialModeSwitchBusyError,
   isLocalSessionBusy,
 } from '../maker-host/codex-credential-switch.js';
+import { assertPiReloadPreservesContext, resolveModelSwitchContextTokens } from './modelSwitchGateInput.js';
 import {
   applyRuntimeSetModelChange,
   refreshActiveModelContextSettings,
@@ -22794,24 +22795,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             !runtimeStatus.orcaRole && !parseOrcaRemoteLead(runtimeStatus.orcaRemoteLead)) {
           targetContextWindow = confirmedContextWindow ?? targetContextWindow;
         }
-        const persistedContextTokens =
-          typeof runtimeStatus.contextTokens === 'number' &&
-          Number.isFinite(runtimeStatus.contextTokens) &&
-          runtimeStatus.contextTokens >= 0
-            ? runtimeStatus.contextTokens
-            : null;
         const liveContextTokens = liveSessionBeforeRouteChange?.getUsageSnapshot?.().contextTokens;
-        const verifiedLiveContextTokens =
-          typeof liveContextTokens === 'number' && Number.isFinite(liveContextTokens)
-            ? liveContextTokens
-            : null;
-        const liveUsageIsAuthoritative =
-          verifiedLiveContextTokens !== null &&
-          (verifiedLiveContextTokens > 0 || persistedContextTokens === 0);
-        const contextTokensKnown = liveUsageIsAuthoritative || persistedContextTokens !== null;
-        const contextTokens = liveUsageIsAuthoritative
-          ? verifiedLiveContextTokens
-          : (persistedContextTokens ?? 0);
+        const { contextTokensKnown, contextTokens } = resolveModelSwitchContextTokens(runtimeStatus, liveContextTokens);
         modelWindowContextNeedsProtection = hasModelWindowContextToProtect(
           contextTokensKnown,
           contextTokens,
@@ -23151,6 +23136,19 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
               model,
               providerId: effectiveProviderId,
               ...(piConfigurationRefresh ? { refreshPiConfiguration: true } : {}),
+              assertSessionCloseSupported: (piTargetWindow) => {
+                if (runtimeAgentKind !== 'pi' || runtimeRouteChanged || piConfigurationRefresh || !runtimeStatus.sdkSessionId) return;
+                assertPiReloadPreservesContext({
+                  persisted: runtimeStatus,
+                  usage: liveSessionBeforeRouteChange?.getUsageSnapshot?.(),
+                  localWindowRebuild: !isDeviceLinkInvoke() && !runtimeStatus.remoteHostId &&
+                    !runtimeStatus.orcaRole && !parseOrcaRemoteLead(runtimeStatus.orcaRemoteLead),
+                  piTargetWindow,
+                  resolveVerifiedWindow: () => resolveConfiguredContextWindow(
+                    getActiveCatalog(), 'pi', targetRouteProviderId, model, 'required',
+                  ),
+                });
+              },
               ...(canTransferThread ? {
                 requiresCodexThreadRelink: () => maker.requiresCodexThreadHostTransfer({
                   ...transferTarget, threadId: transferStatus.sdkSessionId!,

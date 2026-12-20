@@ -97,6 +97,7 @@ describe('implicit context settings use the startup source in history protection
     expect(target).toBe(100_000);
     expect(shouldRebuildForModelWindowSwitch({ contextTokens: 180_000, currentContextWindow: 272_000,
       targetContextWindow: target! })).toBe(true);
+    expect(resolveConfiguredContextWindow(catalog, agent, 'xd', 'shared-model', 'required')).toBeNull();
     expect(resolveConfiguredContextWindow(catalog, agent, 'xd', 'missing-model')).toBeNull();
     const provider = catalog.providers.find(provider => provider.id === 'xd')!;
     provider.routing[agent] = { ...provider.routing[agent]!, disabled: true };

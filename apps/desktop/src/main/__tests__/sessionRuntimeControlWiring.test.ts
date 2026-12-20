@@ -923,8 +923,11 @@ describe('session runtime control wiring', () => {
       'const handleSetModel = async (',
       'const recoverRemoteRuntimeAxisPersistence',
     );
-    expect(setModel).toContain("typeof runtimeStatus.contextTokens === 'number'");
-    expect(setModel).toContain('runtimeStatus.contextTokens >= 0');
+    expect(setModel).toContain('resolveModelSwitchContextTokens(runtimeStatus, liveContextTokens)');
+    expect(setModel).toContain('assertPiReloadPreservesContext({');
+    const gate = readFileSync(resolve(mainRoot, 'maker-ipc/modelSwitchGateInput.ts'), 'utf8');
+    expect(gate).toContain("typeof runtimeStatus.contextTokens === 'number'");
+    expect(gate).toContain('runtimeStatus.contextTokens >= 0');
     const persistFinalRoute = setModel.indexOf('await persistSessionFields(sessionId, patch);');
     const projectFinalWindow = setModel.indexOf(
       '// commitRebuild first projects zero usage against the still-authoritative',
