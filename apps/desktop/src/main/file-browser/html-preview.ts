@@ -241,7 +241,7 @@ export async function createHtmlPreview(args: HtmlPreviewArgs, source: PreviewSo
       }
       return { path: assetPath, size: assetSize };
     };
-    const cookieName = `cindy_preview_${token}`;
+    const cookieName = `olume_preview_${token}`;
     let origin = '';
     server = createServer((req, res) => {
       res.setHeader('Content-Security-Policy', HTML_SNAPSHOT_CSP);
