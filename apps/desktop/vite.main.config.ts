@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mainAsciiPlugin } from './main-ascii';
 import { defineConfig, loadEnv } from 'vite';
 import { desktopClientBuildEnv } from '../../scripts/shared/client-endpoint-build-env.mjs';
 import { cindyRuntimeSourcePlugin } from './cindy-runtime-source';
@@ -17,7 +18,8 @@ const loginFixturesStub = path.resolve(
 // keeping the watcher peak bounded without changing packaged builds.
 const DEV_WATCH_BUILD_DELAY_MS = 250;
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
+  const production = command === 'build' && mode === 'production';
   const env = loadEnv(mode, process.cwd(), 'VITE_');
   // Local dev does not go through dev-remote-env.mjs, so provide the same
   // production service endpoints from the shared config at bundle time. An
@@ -34,7 +36,11 @@ export default defineConfig(({ mode }) => {
       ? (process.env[key] ?? '')
       : (allEnv[key] ?? '');
   return {
-    plugins: [cindyRuntimeSourcePlugin(path.resolve(configDir, '../..'), mode === 'development')],
+    esbuild: production ? { charset: 'ascii', supported: { 'template-literal': false } } : undefined,
+    plugins: [
+      production && mainAsciiPlugin(),
+      cindyRuntimeSourcePlugin(path.resolve(configDir, '../..'), mode === 'development'),
+    ],
     resolve: {
       // 仅 fixtures 生产排除条件(v6.17 允许范围):production 构建把
       // '@cindy/auth-client/fixtures' 整模块替换为空 stub,dev 构建保留真模块。

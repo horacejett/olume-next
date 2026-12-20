@@ -24,7 +24,7 @@ import type {
 import { createLogger } from '../logger.js';
 import { outboundFetch } from '../maker-host/outbound-fetch.js';
 import { resolveDesktopOutboundProxy } from '../maker-host/outbound-proxy-resolver.js';
-import { adaptComputerDriverArgs, type ComputerDriverToolSchema } from './computer-contract.js';
+import { adaptComputerDriverArgs, ComputerContractError, HostWindowInputRefusal, type ComputerDriverToolSchema } from './computer-contract.js';
 import { computerResultOutcome, getComputerTool, isUnavailableWindowObservation } from '@cindy/mcps/computer';
 import { callComputerToolWithOutputValidation } from './computer-output.js';
 
@@ -1967,6 +1967,9 @@ function applyDriverSessionArgs(
   if (!DRIVER_SESSION_ARG_TOOL_NAMES.has(name)) return args;
   const result = { ...args };
   const schema = schemas.get(name);
+  if (name === 'drag' && isMacHostWindow(args) && !Object.hasOwn(schema?.properties ?? {}, 'delivery_mode')) {
+    throw new ComputerContractError('当前驱动不支持前台拖动 OLUME 窗口，请手动操作。');
+  }
   const keys = name === 'get_agent_cursor_state'
     ? ['cursor_id', ...(schema?.properties && 'session' in schema.properties ? ['session'] : [])]
     : name === 'move_cursor' ? ['cursor_id', 'session'] : ['session'];
@@ -3475,11 +3478,21 @@ export async function grantComputerDriverPermissions(
 // Own sequential primitives retain their observations; overlapping reads do not.
 const inputObservations = new Map<string, { windows: Map<string, number | symbol>; requiresObservation: boolean }>();
 
+function isMacHostWindow(args: Record<string, unknown>): boolean {
+  return process.platform === 'darwin' && args.pid === process.pid;
+}
+
 export async function callComputerDriverTool(
   name: ComputerMcpToolName,
   args: Record<string, unknown>,
   context?: ComputerMcpCallContext,
 ): Promise<unknown> {
+  if (isMacHostWindow(args) && (
+    (name === 'drag' && args.delivery_mode !== 'foreground') ||
+    (name === 'move_cursor' && args.window_id !== undefined)
+  )) {
+    throw new HostWindowInputRefusal();
+  }
   const sessionId = readSessionIdFromContext(context);
   const revision = desktopInputRevision();
   let observations = sessionId ? inputObservations.get(sessionId) : undefined;

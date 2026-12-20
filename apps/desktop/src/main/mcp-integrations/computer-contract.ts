@@ -9,6 +9,15 @@ export class ComputerContractError extends Error {
   readonly code = 'COMPUTER_DRIVER_INCOMPATIBLE';
 }
 
+export class HostWindowInputRefusal extends Error {
+  readonly code = 'background_unavailable';
+  readonly outcomeUnknown = false;
+
+  constructor() {
+    super('后台拖动 OLUME 窗口可能导致应用退出，请手动操作。');
+  }
+}
+
 /** Fields Cindy may advertise after an older installed driver froze its schema. */
 const DRIVER_COMPAT_OPTIONAL_FIELDS = new Set(['delivery_mode']);
 

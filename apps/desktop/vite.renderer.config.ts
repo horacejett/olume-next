@@ -1,5 +1,6 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { mainAsciiPlugin } from './main-ascii';
 import path from 'node:path';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -299,7 +300,7 @@ function invalidateStalePrebundleCache(): void {
   console.log('[vite.renderer] internal package sources changed — cleared dep prebundle cache (will re-optimize)');
 }
 
-export default defineConfig(({ command }) => {
+export default defineConfig(({ command, mode }) => {
   if (command === 'serve') invalidateStalePrebundleCache();
   if (command !== 'build') return rendererConfig;
   // 仅 fixtures 生产排除条件(implementation-plan v6.17 允许范围):renderer 现状
@@ -308,6 +309,7 @@ export default defineConfig(({ command }) => {
   // (check-login-production-guard.mjs 以 sentinel 扫描产物兜底)。
   return {
     ...rendererConfig,
+    plugins: [...rendererConfig.plugins, mode === 'production' && mainAsciiPlugin('renderer')],
     resolve: {
       ...rendererConfig.resolve,
       alias: {

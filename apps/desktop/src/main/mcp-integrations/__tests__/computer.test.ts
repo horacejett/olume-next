@@ -1442,6 +1442,61 @@ describe('computer mcp integration', () => {
     },
   );
 
+  describe('macOS host window input', () => {
+    const target = { pid: process.pid, window_id: 7 };
+    const drag = { ...target, from_x: 10, from_y: 20, to_x: 30, to_y: 20 };
+    const context = { sessionId: 'host-window' };
+
+    beforeEach(() => {
+      setPlatform('darwin');
+      mcpCallToolMock.mockResolvedValue({ content: [], structuredContent: { effect: 'confirmed' } });
+    });
+
+    it.each([
+      ['drag', drag],
+      ['drag', { ...drag, delivery_mode: 'background' }],
+      ['move_cursor', { ...target, x: 10, y: 20 }],
+    ] as const)('refuses %s before the driver can signal the host (%#)', async (name, args) => {
+      const revision = inputOwnership.agentDesktopInputRevision();
+      await expect(getComputerMcpDeps().callTool(name, args, context)).rejects.toMatchObject({
+        code: 'background_unavailable',
+        outcomeUnknown: false,
+      });
+      expect(mcpConnectMock).not.toHaveBeenCalled();
+      expect(mcpCallToolMock).not.toHaveBeenCalled();
+      expect(inputOwnership.agentDesktopInputRevision()).toBe(revision);
+    });
+
+    it('does not let a legacy driver drop foreground mode on a host drag', async () => {
+      mcpListToolsMock.mockResolvedValue({ tools: [{
+        name: 'drag',
+        inputSchema: {
+          type: 'object',
+          properties: Object.fromEntries(Object.keys(drag).map(key => [key, {}])),
+          additionalProperties: false,
+        },
+      }] });
+      await expect(callComputerDriverTool('drag', { ...drag, delivery_mode: 'foreground' }, context))
+        .rejects.toMatchObject({ code: 'COMPUTER_DRIVER_INCOMPATIBLE' });
+      expect(mcpCallToolMock).not.toHaveBeenCalled();
+    });
+
+    it('keeps background field edits and cursor overlay movement available after a refusal', async () => {
+      await expect(callComputerDriverTool('drag', drag, context)).rejects.toMatchObject({ code: 'background_unavailable' });
+      await callComputerDriverTool('set_value', { ...target, element_token: 's1:1', value: 'test' }, context);
+      await callComputerDriverTool('move_cursor', { x: 10, y: 20 }, context);
+      expect(mcpCallToolMock.mock.calls.map(([call]) => call.name)).toEqual([
+        'set_agent_cursor_motion', 'set_agent_cursor_style', 'set_value', 'move_cursor',
+      ]);
+    });
+
+    it.each(['linux', 'win32'] as const)('preserves host drag on %s', async platform => {
+      setPlatform(platform);
+      await callComputerDriverTool('drag', drag, context);
+      expect(mcpCallToolMock.mock.calls.filter(([call]) => call.name === 'drag')).toHaveLength(1);
+    });
+  });
+
   it('does not inject a delivery mode into a legacy driver that does not advertise it', async () => {
     setPlatform('darwin');
     const args = { pid: 1, window_id: 2, from_x: 1, from_y: 1, to_x: 5, to_y: 5 };
