@@ -9,11 +9,24 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { once } from 'node:events';
 import type { AttachmentUpload } from '../attachmentUpload';
 import type { Duplex } from 'node:stream';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+import { createHookBindingStore } from '../bindings';
+import { createHookDispatcher } from '../dispatcher';
+import { collectOutboundAttachments } from '../outbound';
+import { createSlackHookStore } from '../store';
 
 import { WebSocketServer, type WebSocket as ServerSocket } from 'ws';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  ATTACHMENT_UPLOAD_FEATURE,
+  HOOK_FEATURE_PROVIDER_DISCORD,
+  HOOK_FEATURE_PROVIDER_FEISHU,
+  TELEGRAM_UPLOAD_CHUNK,
   HOOK_FEATURE_GROUP_RELAY,
   HOOK_FEATURE_GROUP_RELAY_RECIPIENT,
   HOOK_FEATURE_LIFECYCLE_ANNOUNCEMENT,
@@ -638,6 +651,35 @@ describe('provider dispatch boundary', () => {
         externalKey: 'telegram:dm:bot-1:user-1:g0',
         source: { im: 'x' },
       }),
+    ).toBeNull();
+  });
+
+  it('routes official Feishu dispatches only when source and lane key agree', () => {
+    for (const externalKey of [
+      'feishu:dm:cli_a000000000000001:ou_user:g0',
+      'feishu:topic:cli_a000000000000001:oc_chat:om_root:ou_user:g0',
+    ]) {
+      expect(providerForTaskDispatch({ externalKey, source: { im: 'feishu' } })).toBe('feishu');
+      expect(providerForTaskDispatch({ externalKey })).toBeNull();
+      expect(providerForTaskDispatch({ externalKey, source: { im: 'telegram' } })).toBeNull();
+    }
+    expect(
+      providerForTaskDispatch({ externalKey: 'telegram:dm:bot-1:user-1:g0', source: { im: 'feishu' } }),
+    ).toBeNull();
+    expect(providerForTaskDispatch({ externalKey: 'T1:C1:1.1', source: { im: 'feishu' } })).toBeNull();
+  });
+
+  it('routes official Discord dispatches only when source and lane key agree', () => {
+    for (const externalKey of [
+      'discord:dm:100000000000000001:200000000000000002:g0',
+      'discord:ch:100000000000000001:300000000000000003:200000000000000002:g1',
+    ]) {
+      expect(providerForTaskDispatch({ externalKey, source: { im: 'discord' } })).toBe('discord');
+      expect(providerForTaskDispatch({ externalKey })).toBeNull();
+      expect(providerForTaskDispatch({ externalKey, source: { im: 'telegram' } })).toBeNull();
+    }
+    expect(
+      providerForTaskDispatch({ externalKey: 'telegram:dm:bot-1:user-1:g0', source: { im: 'discord' } }),
     ).toBeNull();
   });
 
@@ -4276,4 +4318,153 @@ it.each(['telegram', 'slack'])('negotiates and acknowledges %s binary attachment
   expect(ids).toEqual([id, id]);
   expect(offsets).toEqual([0, 1024 * 1024]);
   expect(progress.mock.calls).toEqual([[99], [100]]);
+});
+
+describe.each(['feishu', 'discord'] as const)('官方 %s 会话附件', (provider) => {
+  it('未配置端点时不会连接到其他通道', () => {
+    const createTransport = vi.fn(() => ({ send: () => true, dispose: vi.fn() }));
+    const store = memoryStore({ url: 'wss://unused.example', enabled: false });
+    const read = store.get;
+    store.get = () => ({ ...read(), [provider + 'Enabled']: true });
+    const manager = makeManager(store, { createTransport });
+    try {
+      manager.sync();
+      expect(createTransport).not.toHaveBeenCalled();
+      expect(manager.snapshot()[provider]).toMatchObject({ status: 'error', available: false });
+    } finally {
+      manager.dispose();
+    }
+  });
+
+  it.each(['分块', '内联', '上传时撤销绑定'])('经真实 WebSocket 派发、回传 PDF（%s）', async mode => {
+    const chunked = mode !== '内联';
+    const revoke = mode === '上传时撤销绑定';
+    const { wss, url } = await startServer();
+    const dir = await mkdtemp(path.join(tmpdir(), 'olume-hook-'));
+    const store = createSlackHookStore({
+      filePath: path.join(dir, 'settings.json'), defaultUrl: () => '',
+      getAccountFingerprint: () => 'test-user', log: noopLog,
+    });
+    const file = path.join(dir, '测试.pdf');
+    const pdf = Buffer.alloc(TELEGRAM_UPLOAD_CHUNK + 5, 0x61);
+    pdf.write('%PDF-');
+    await writeFile(file, pdf);
+    store.setWorkspaces({ report: dir });
+    store.setProviderEnabled(provider, true);
+    const runs: string[] = [];
+    const dispatcher = createHookDispatcher({
+      getConnection: id => id.endsWith(':' + provider)
+        ? { id, name: provider, url, enabled: true, workspaces: store.get().workspaces, createdAt: 0 }
+        : null,
+      bindings: createHookBindingStore({ filePath: path.join(dir, 'bindings.json'), log: noopLog }),
+      runner: {
+        isBusy: () => false,
+        inspect: async () => null,
+        run: async req => {
+          runs.push(req.source?.im ?? '');
+          const link = pathToFileURL(file).href.replace('file:', 'xdt-file:');
+          const result = await collectOutboundAttachments('[报告](' + link + ')', [], {
+            provider: req.source?.im, uploadAttachment: req.uploadAttachment, log: noopLog,
+            resolveImageUrl: () => { throw new Error('unexpected image'); },
+            allowedFileRoots: [req.workingDir],
+          });
+          return { status: 'ok', finalText: result.text, errorMessage: null,
+            durationMs: 1, attachments: result.attachments };
+        },
+      },
+      log: noopLog,
+    });
+    const manager = makeManager(store, {
+      dispatcher, getAccountFingerprint: () => 'test-user',
+      getFeishuUrl: () => provider === 'feishu' ? url : '',
+      getDiscordUrl: () => provider === 'discord' ? url : '',
+    });
+    try {
+      const connected = once(wss, 'connection') as Promise<[ServerSocket]>;
+      manager.sync();
+      const [sock] = await connected;
+      const principalId = provider === 'feishu' ? 'ou_user' : '111111111111111111';
+      const scopeId = provider === 'feishu' ? 'cli_a000000000000001' : '222222222222222222';
+      const binding: ProviderBindStatusPayload = {
+        provider, replyTo: null, state: 'confirmed', attemptId: null, bindingId: 'binding-1',
+        principalId, principalName: 'Alice', scopeId, scopeName: 'Test', connectUrl: null,
+        expiresAt: null, reason: null, remediationUrl: null, actions: ['revoke'],
+      };
+      const frames: HookMessage[] = [];
+      const chunks: Buffer[] = [];
+      sock.on('message', (data, isBinary) => {
+        if (isBinary) {
+          const frame = data as Buffer;
+          chunks.push(frame);
+          if (revoke) {
+            sock.send(serializeHookMessage(makeProviderBindUpdate({
+              ...binding, state: 'revoked', reason: 'user-revoked', actions: [],
+            })));
+          }
+          sock.send(serializeHookMessage(makeToolResponse({
+            replyTo: frame.toString('ascii', 4, 40), ok: true, result: {},
+          })));
+          return;
+        }
+        const parsed = parseHookMessage(data.toString());
+        if (!parsed.ok) throw new Error(parsed.error);
+        frames.push(parsed.message);
+      });
+      await expect.poll(() => frames[0]?.type).toBe('hello');
+      const hello = frames[0];
+      if (hello?.type !== 'hello') throw new Error('missing hello');
+      expect(hello.payload.features).toContain(ATTACHMENT_UPLOAD_FEATURE);
+      sock.send(serializeHookMessage(makeWelcome({ serverName: provider, features: [
+        HOOK_FEATURE_PROVIDER_BIND, HOOK_FEATURE_PROVIDER_PREFS,
+        provider === 'feishu' ? HOOK_FEATURE_PROVIDER_FEISHU : HOOK_FEATURE_PROVIDER_DISCORD,
+        ...(chunked ? [ATTACHMENT_UPLOAD_FEATURE] : []),
+      ] })));
+      const sendTask = (requestId: string, user = principalId, app = scopeId) => {
+        const lane = chunked
+          ? [provider, 'dm', app]
+          : provider === 'feishu' ? [provider, 'topic', app, 'oc_chat', 'om_root']
+            : [provider, 'ch', app, '300000000000000003'];
+        sock.send(serializeHookMessage(makeTaskDispatch({
+          requestId, workspace: 'report', prompt: '生成 PDF',
+          externalKey: [...lane, user, 'g1'].join(':'), source: { im: provider },
+        })));
+      };
+      sendTask('before-bind');
+      sock.send(serializeHookMessage(makeProviderBindState(binding)));
+      sendTask('other-user', principalId + '2');
+      sendTask('other-app', principalId, scopeId.slice(0, -1) + '3');
+      sendTask('report');
+      await expect.poll(() => frames.find(f => f.type === 'turn.end'), { timeout: 3000 }).toBeDefined();
+      expect(frames.flatMap(f => f.type === 'task.ack' && f.payload.result === 'rejected'
+        ? [f.payload.requestId] : [])).toEqual(['before-bind', 'other-user', 'other-app']);
+      expect(runs).toEqual([provider]);
+      const end = frames.find(f => f.type === 'turn.end');
+      if (end?.type !== 'turn.end') throw new Error('missing turn.end');
+      expect(end.payload.status).toBe('ok');
+      if (revoke) {
+        expect(manager.snapshot()[provider]?.binding?.state).toBe('revoked');
+        expect(chunks).toHaveLength(1);
+        expect(end.payload.attachments ?? []).toHaveLength(0);
+        expect(end.payload.finalText).not.toContain('xdt-file:');
+        return;
+      }
+      expect(end.payload.attachments).toHaveLength(1);
+      const attachment = end.payload.attachments?.[0];
+      expect(attachment?.mimeType).toBe('application/pdf');
+      if (chunked) {
+        expect(chunks.map(f => f.readUInt32BE(80))).toEqual([0, TELEGRAM_UPLOAD_CHUNK]);
+        expect(chunks.every(f => f.toString('ascii', 0, 4) === 'CIM1'
+          && f.toString('ascii', 40, 76) === attachment?.attachmentUploadId)).toBe(true);
+        expect(Buffer.concat(chunks.map(f => f.subarray(84))).equals(pdf)).toBe(true);
+        expect(attachment?.dataBase64).toBe('');
+      } else {
+        expect(chunks).toHaveLength(0);
+        expect(attachment?.attachmentUploadId).toBeUndefined();
+        expect(Buffer.from(attachment?.dataBase64 ?? '', 'base64').equals(pdf)).toBe(true);
+      }
+    } finally {
+      manager.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

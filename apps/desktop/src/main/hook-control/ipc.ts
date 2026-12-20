@@ -111,6 +111,8 @@ import { createMakerHookSessionRunner } from './session-runner.js';
 import { resolveHookInteraction } from './interactions.js';
 import { listRecentHookSessions } from './recentSessions.js';
 import { validateTelegramExternalUrl } from './telegramDeepLink.js';
+import { validateFeishuExternalUrl } from './feishuDeepLink.js';
+import { validateDiscordExternalUrl } from './discordDeepLink.js';
 import { validateXExternalUrl } from './xDeepLink.js';
 import { isAppContentWindow } from '../windowFocusClassifier.js';
 import { resetTelegramSpeakerRegistrationCache } from '../im/telegram/contactsAutoRegister.js';
@@ -282,7 +284,7 @@ function slackLocalPrefsView(): HookPrefsView {
 
 function providerLocalPrefsView(provider: Exclude<HookPrefsChannel, 'slack'>): ProviderPrefsView {
   const lane = ensureInstances().manager.snapshot()[provider];
-  const confirmed = lane.binding?.state === 'confirmed' ? lane.binding : null;
+  const confirmed = lane?.binding?.state === 'confirmed' ? lane.binding : null;
   return {
     provider,
     bindingId: confirmed?.bindingId ?? null,
@@ -391,7 +393,7 @@ function channelLiveBindingKey(channel: HookPrefsChannel): string | null {
       ? `slack:single:${binding.slackUserId ?? ''}:${binding.teamName ?? ''}`
       : null;
   }
-  const binding = snap[channel].binding;
+  const binding = snap[channel]?.binding;
   return binding?.state === 'confirmed'
     ? `${channel}:${binding.bindingId}:${binding.scopeId ?? ''}`
     : null;
@@ -491,7 +493,7 @@ function ensureInstances(): { store: SlackHookStore; manager: HookControlManager
   if (!manager) {
     const mediaStore = createHookMediaStore();
     const dispatcher = createHookDispatcher({
-      // 两个 provider 复用 dispatcher，但连接身份和服务地址彼此隔离。
+      // 多个 provider 复用 dispatcher，但连接身份和服务地址彼此隔离。
       getConnection: (connectionId) => {
         const config = store!.get();
         // connectionId 形如 `slack:<账号指纹>:<provider>`(manager 的 dispatchId
@@ -504,6 +506,16 @@ function ensureInstances(): { store: SlackHookStore; manager: HookControlManager
           string,
           { name: string; url: string; enabled: boolean } | undefined
         > = {
+          feishu: {
+            name: `${BRAND_NAME} 飞书`,
+            url: getClientEndpoint('feishuHookWsUrl'),
+            enabled: !!config.feishuEnabled,
+          },
+          discord: {
+            name: `${BRAND_NAME} Discord`,
+            url: getClientEndpoint('discordHookWsUrl'),
+            enabled: !!config.discordEnabled,
+          },
           telegram: {
             name: `${BRAND_NAME} Telegram`,
             url: getClientEndpoint('telegramHookWsUrl'),
@@ -628,6 +640,8 @@ function ensureInstances(): { store: SlackHookStore; manager: HookControlManager
       createTransport: createHookTransport,
       getTelegramUrl: () => getClientEndpoint('telegramHookWsUrl'),
       getXUrl: () => getClientEndpoint('xHookWsUrl'),
+      getFeishuUrl: () => getClientEndpoint('feishuHookWsUrl'),
+      getDiscordUrl: () => getClientEndpoint('discordHookWsUrl'),
       // 与 device-link 同款 token 源: 现值优先, 缺失 refresh 一次
       getAuthToken: async () => {
         if (!hookControlAvailable()) return null;
@@ -709,6 +723,8 @@ function ensureInstances(): { store: SlackHookStore; manager: HookControlManager
         const safeUrl = validateTelegramExternalUrl(url);
         return shell.openExternal(safeUrl);
       },
+      openFeishuUrl: (url) => shell.openExternal(validateFeishuExternalUrl(url)),
+      openDiscordUrl: (url) => shell.openExternal(validateDiscordExternalUrl(url)),
       openXUrl: (url) => {
         const safeUrl = validateXExternalUrl(url);
         return shell.openExternal(safeUrl);
@@ -814,24 +830,24 @@ export function registerHookControlIpc(): void {
     requireHookControl();
     const { manager: m } = ensureInstances();
     const p = requireObject(payload);
-    if (p.provider !== 'telegram' && p.provider !== 'x') {
-      throwIpcError('INVALID_PARAMS', 'provider must be telegram or x');
+    if (p.provider !== 'telegram' && p.provider !== 'x' && p.provider !== 'feishu' && p.provider !== 'discord') {
+      throwIpcError('INVALID_PARAMS', '不支持此消息平台');
     }
     if (typeof p.enabled !== 'boolean') throwIpcError('INVALID_PARAMS', 'enabled must be boolean');
     m.setProviderEnabled(p.provider, p.enabled);
     return { hook: m.snapshot() };
   });
 
-  /** provider-neutral 绑定动作的 provider 形参校验(telegram / x)。 */
-  const requireNeutralProvider = (payload: unknown): 'telegram' | 'x' => {
+  /** 官方通道绑定动作的 provider 形参校验。 */
+  const requireNeutralProvider = (payload: unknown): Exclude<HookPrefsChannel, 'slack'> => {
     const p = requireObject(payload);
-    if (p.provider !== 'telegram' && p.provider !== 'x') {
-      throwIpcError('INVALID_PARAMS', 'provider must be telegram or x');
+    if (p.provider !== 'telegram' && p.provider !== 'x' && p.provider !== 'feishu' && p.provider !== 'discord') {
+      throwIpcError('INVALID_PARAMS', '不支持此消息平台');
     }
     return p.provider;
   };
-  const providerDisplayName = (provider: 'telegram' | 'x'): string =>
-    provider === 'telegram' ? 'Telegram' : 'X';
+  const providerDisplayName = (provider: Exclude<HookPrefsChannel, 'slack'>): string =>
+    ({ telegram: 'Telegram', x: 'X', feishu: '飞书', discord: 'Discord' })[provider];
 
   registerTrustedHookControlHandler(HOOK_CONTROL_INVOKE.PROVIDER_BIND_START, (_e, payload) => {
     requireHookControl();
@@ -1193,8 +1209,8 @@ export function registerHookControlIpc(): void {
     async (_e, payload) => {
       const p = requireObject(payload);
       const channel = requireString(p.channel, 'channel');
-      if (channel !== 'slack' && channel !== 'telegram' && channel !== 'x') {
-        throwIpcError('INVALID_PARAMS', 'channel must be slack, telegram or x');
+      if (channel !== 'slack' && channel !== 'telegram' && channel !== 'x' && channel !== 'feishu' && channel !== 'discord') {
+        throwIpcError('INVALID_PARAMS', '不支持此消息平台');
       }
       // 输入设界(codex review): 即使 renderer 被攻破, 也不允许任意长度/格式的键
       // 无限追加条目撑爆本地文件 —— workspace 按别名正则(与 prefs 同规), 其余限长。

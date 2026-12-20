@@ -39,6 +39,8 @@ export const CROSS_REGION_ENDPOINT_KEYS: ReadonlySet<string> = new Set([
   'chatApiBaseUrl',
   'slackHookWsUrl',
   'telegramHookWsUrl',
+  'feishuHookWsUrl',
+  'discordHookWsUrl',
   'xHookWsUrl',
 ]);
 

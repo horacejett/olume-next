@@ -805,7 +805,7 @@ export interface BindStatePayload {
  * capability — an old peer that does not know the new id never negotiates it,
  * and its parse rejects stray frames without dropping the connection.
  */
-export const HOOK_PROVIDERS = ['slack', 'telegram', 'x'] as const;
+export const HOOK_PROVIDERS = ['slack', 'telegram', 'x', 'feishu', 'discord'] as const;
 export type HookProvider = (typeof HOOK_PROVIDERS)[number];
 
 /**
@@ -1328,6 +1328,8 @@ export const HOOK_FEATURE_PROVIDER_TELEGRAM = 'provider:telegram';
 
 /** Server capability announcing that its provider registry enables X (Twitter). */
 export const HOOK_FEATURE_PROVIDER_X = 'provider:x';
+export const HOOK_FEATURE_PROVIDER_FEISHU = 'provider:feishu';
+export const HOOK_FEATURE_PROVIDER_DISCORD = 'provider:discord';
 
 /**
  * server 支持 hello.lifecycleAnnouncement 与 lifecycle.preference,可由

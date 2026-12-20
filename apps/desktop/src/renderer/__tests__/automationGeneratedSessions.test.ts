@@ -113,6 +113,8 @@ describe('automation-generated sessions', () => {
       'telegram',
       'x',
       'discord',
+      'feishu-hook',
+      'discord-hook',
       'wechat',
       'dingtalk',
       'wecom',
@@ -138,6 +140,8 @@ describe('automation-generated sessions', () => {
     expect(normalizeSessionSource('feishu')).toBe('feishu');
     expect(normalizeSessionSource('telegram')).toBe('telegram');
     expect(normalizeSessionSource('discord')).toBe('discord');
+    expect(normalizeSessionSource('feishu-hook')).toBe('feishu-hook');
+    expect(normalizeSessionSource('discord-hook')).toBe('discord-hook');
     expect(normalizeSessionSource('dingtalk')).toBe('dingtalk');
     expect(normalizeSessionSource('wecom')).toBe('wecom');
     expect(normalizeSessionSource('plugin')).toBe('plugin');

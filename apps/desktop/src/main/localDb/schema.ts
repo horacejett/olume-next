@@ -90,6 +90,8 @@ const SESSION_SOURCES = [
   'telegram',
   'x',
   'discord',
+  'feishu-hook',
+  'discord-hook',
   'wechat',
   'dingtalk',
   'wecom',

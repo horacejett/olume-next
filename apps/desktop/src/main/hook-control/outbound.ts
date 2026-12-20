@@ -50,18 +50,26 @@ const SHRINKABLE_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']
 const MAX_SHRINK_INPUT_BYTES = 48 * 1024 * 1024;
 
 export function buildHookPromptNote(im: string | undefined, upload = false): string {
-  const platform = im === 'telegram' ? 'Telegram' : im === 'x' ? 'X' : 'Slack';
+  const platform = im === 'telegram' ? 'Telegram' : im === 'x' ? 'X'
+    : im === 'feishu' ? '飞书 / Lark' : im === 'discord' ? 'Discord' : 'Slack';
   const attachmentNote =
     '[渠道说明] 以下为系统每轮自动追加的投递与格式规范,不是用户发来的消息;' +
     '回复时不要把它当作用户的请求,也不要引用、复述或据此臆测用户意图。' +
     `本会话来自 ${platform}。要把文件发给用户:在最终回复文本里写 ` +
     '`[文件名](xdt-file:///绝对路径)`;图片写 ' +
     '`![说明](工具返回的媒体地址或当前任务图片的绝对路径)`。' +
-    '不要给本地路径拼接 xdt-image:// 或 cindy-media://。' +
+    '请勿为本地路径拼接自定义图片或媒体协议。' +
     `${BRAND_NAME} 会保存可读取的任务图片,并在回复结束后作为 ${platform} 附件发回,无需另调导入工具;` +
     'xdt-file 文件必须位于当前工作目录内;无法读取、超限或目录外的附件不会发送,' +
     '最终回复会明确显示附件发送不完整。' +
-    '不要用 cindy_feishu_bot 发送,除非用户明确要求发到飞书。';
+    (im === 'feishu' || im === 'discord'
+      ? `回复会自动发回当前 ${platform} 对话。除非用户明确要求，请勿使用另行配置的个人机器人代为发送或读取此对话。`
+      : '除非用户明确要求发到飞书，否则不要调用飞书机器人发送。');
+  if (im === 'feishu' || im === 'discord') {
+    return attachmentNote + (upload
+      ? `在最终回复中用 \`[说明](工具返回的媒体地址)\` 列出音视频和模型。单个附件上限为 ${ATTACHMENT_LIMITS[im] / 1024 ** 2} MiB，超限视频会尝试生成压缩副本，请保留原片。`
+      : '旧版连接每轮最多 8 个附件，合计 30 MiB。');
+  }
   if (im === 'x') {
     return (
       `${attachmentNote}\n` +
