@@ -552,6 +552,8 @@ import {
   installPowerEventDiagnostics,
   installWindowResponsivenessDiagnostics,
 } from './powerWakeDiagnostics';
+import { installSleepAware, resolveSleepAwareMode } from './sleepAware.js';
+import { createSharedPowerMonitorAdapter, onPowerMonitorEvent } from './powerMonitorHub.js';
 import {
   broadcastVoiceInputPowerState,
   installVoiceInputPowerRelease,
@@ -9932,12 +9934,31 @@ async function initializeReadyDesktop(): Promise<void> {
 
   // 睡醒白屏取证:suspend/resume/lock/unlock 全部落日志,给 renderer 侧
   // render-watchdog 的漂移/无帧日志提供时间锚点。
-  installPowerEventDiagnostics({ powerMonitor });
+  const sharedPowerMonitor = createSharedPowerMonitorAdapter();
+  installPowerEventDiagnostics({ powerMonitor: sharedPowerMonitor });
+
+  const sleepAwareLog = createLogger('sleep-aware');
+  const sleepAwareMode = resolveSleepAwareMode(process.platform);
+  sleepAwareLog.info('mode configured', { mode: sleepAwareMode });
+  const stopSleepAware = installSleepAware({
+    platform: process.platform,
+    mode: sleepAwareMode,
+    subscribe: (event, listener) => onPowerMonitorEvent(event, listener),
+    now: Date.now,
+    getSystemIdleTime: () => powerMonitor.getSystemIdleTime(),
+    startSampling(listener, intervalMs) {
+      const timer = setInterval(listener, intervalMs);
+      timer.unref();
+      return () => clearInterval(timer);
+    },
+    log: (message, fields) => sleepAwareLog.info(message, fields),
+  });
+  onQuit('sleep-aware', stopSleepAware, 'sync');
 
   // 挂起/锁屏时通知 renderer 释放语音输入的保活麦克风(用户已离开,再占着采集
   // 设备只剩隐私指示灯常亮和 idle-sleep assertion 的代价)。
   installVoiceInputPowerRelease({
-    powerMonitor,
+    powerMonitor: sharedPowerMonitor,
     releaseActiveShortcut: releaseActiveGlobalVoiceInputShortcut,
     broadcast: (channel, payload) => {
       broadcastVoiceInputPowerState(

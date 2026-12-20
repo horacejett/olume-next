@@ -25,3 +25,17 @@ pnpm --filter @cindy/voice-input-core test
 pnpm --filter desktop typecheck
 (cd apps/desktop && pnpm exec vitest run --maxWorkers=3 --minWorkers=1 $(rg --files src | grep -Ei '(voice|dictation|speakerGate|[Aa][Ss][Rr]).*\.test\.tsx?$'))
 ```
+
+## 调度心跳与休眠观测
+
+[调度修正 #20959](https://github.com/makecindy/cindy/commit/42ff06606b) 的四个新增用例在原实现均失败。调度心跳过去将全部长间隔写成系统休眠。现将有休眠事件、未发生休眠和无观测依据分开记录，不改变原有时间补偿、并发占位和任务超时判定。
+
+- 复用 [上游休眠状态机](https://github.com/makecindy/cindy/blob/1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036/apps/desktop/src/main/sleepAware.ts)、电源事件订阅、事件回放和调度选项，接到当前桌面启动及调度器构造。按平台默认值，macOS 仅观察，其他平台没有信号时记录未知。退出时停止观测。
+- 以实际电源诊断、语音释放与调度观测三个入口验证一次挂起只增加一个底层监听。其他窗口与锁屏模块未全量改造。未接强制暂停、网络恢复控制和独立 Host，也未执行真实睡眠、解锁或旧定时任务。
+- 调度器类型检查和 292 项测试通过。桌面调度、电源、语音释放及睡眠事件回放 34 文件通过 750 项，限 Windows 的 taskkill 用例跳过。此组在 0.0.65 冻结后完成。
+
+```sh
+pnpm --filter @cindy/maker-scheduler build
+pnpm --filter @cindy/maker-scheduler test
+pnpm --filter desktop exec vitest run --minWorkers=1 --maxWorkers=3 src/main/__tests__/sleepAware.test.ts src/main/__tests__/powerMonitorHub.test.ts src/main/__tests__/powerWakeDiagnostics.test.ts src/main/scheduler-host/__tests__ src/main/voice-input/__tests__/powerReleaseNotifier.test.ts
+```

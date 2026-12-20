@@ -22,6 +22,7 @@ import type { Logger, ScheduleRunner } from '@cindy/maker-scheduler';
 import type { Maker } from '@cindy/maker-core';
 import type { FeishuIM } from '@cindy/im';
 
+import { didSystemSuspendSince } from '../sleepAware.js';
 import { dialogueWorkspaceRoots } from '../localDb/dialogueWorkspace';
 import { sessions } from '../localDb/schema.js';
 import { getDbClient } from '../localDb/client/current';
@@ -196,6 +197,7 @@ async function startSchedulerInternal(deps: StartSchedulerDeps): Promise<Schedul
   const passive = !app.isPackaged && process.env.XDT_SCHEDULER_PASSIVE === '1';
 
   const scheduler = new Scheduler({
+    didSystemSuspendSince,
     storage,
     runner,
     logger: deps.logger,
