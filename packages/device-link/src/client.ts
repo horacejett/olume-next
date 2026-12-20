@@ -227,9 +227,30 @@ function uuidFromBytes(bytes: Uint8Array): string {
 
 // ─── host 注入契约 ────────────────────────────────────────────────────────────
 
+export const LINK_OPEN_LOST = 'LINK_OPEN_LOST';
+
+export interface WsWireEpochCheck {
+  buffer: SharedArrayBuffer;
+  expected: number;
+}
+
+export interface WsWireGuard {
+  isAuthorized?: () => boolean;
+  epochs?: readonly WsWireEpochCheck[];
+  replacement: string | null;
+}
+
+export interface TransportCloseReceipt {
+  readonly executorClosed: Promise<void>;
+}
+
 /** ws 库风格的最小 socket 接口(host 注入 ctor;测试注入 fake) */
-export interface WsLike {
+export interface WsLike extends Partial<TransportCloseReceipt> {
+  /** 仅本地 Agent Net 传输在物理连接换代时报告丢失的建链请求。 */
+  readonly reportsLostLinkOpen?: true;
   send(data: string): void;
+  sendGuarded?(data: string, wireGuard: WsWireGuard): void;
+  scrubUnauthorizedPending?(): void;
   close(code?: number, reason?: string): void;
   terminate?(): void;
   /** browser / ws 都提供的发送缓冲字节数；缺省表示 host 无法观测。 */
@@ -238,6 +259,16 @@ export interface WsLike {
   on(event: 'message', cb: (data: { toString(): string }) => void): void;
   on(event: 'close', cb: (code: number, reason?: unknown) => void): void;
   on(event: 'error', cb: (err: Error) => void): void;
+}
+
+export function computeDuplicateIdentityCooldownMs(input: {
+  streak: number;
+  baseMs: number;
+  maxMs: number;
+}): number {
+  const streak = Number.isFinite(input.streak) ? Math.max(0, Math.floor(input.streak)) : 0;
+  if (streak === 0) return 0;
+  return Math.min(input.baseMs * 2 ** (streak - 1), input.maxMs);
 }
 
 /**
@@ -604,6 +635,7 @@ interface PendingRequest {
   retryAfterPeerReset?: () => void;
   /** 仅自建中转建链可在对端启动挑战更新后重送；沿用原 id、签名身份与请求期限。 */
   relayLinkRetry?: { envelope: Envelope; session: object };
+  lostLinkOpen?: { envelope: Envelope; resent: boolean };
 }
 
 
@@ -2002,9 +2034,14 @@ export class DeviceLinkClient {
         dst: env.dst,
         linkGeneration: env.dst ? this.getPeerLinkGeneration(env.dst) : undefined,
       };
-      const relaySigningSession = this.opts.frameAuth?.()?.peerChallenge?.session;
+      const frameAuth = this.opts.frameAuth?.();
+      const relaySigningSession = frameAuth?.peerChallenge?.session;
       if (env.kind === 'link-open' && relaySigningSession) {
         pendingRequest.relayLinkRetry = { envelope: { ...env, id }, session: relaySigningSession };
+      }
+      if (env.kind === 'link-open' && this.ws?.reportsLostLinkOpen && !frameAuth
+        && env.dst && !isProviderSharePeer(env.dst) && !isSharedTaskPeer(env.dst)) {
+        pendingRequest.lostLinkOpen = { envelope: { ...env, id }, resent: false };
       }
       this.pending.set(id, pendingRequest);
       if (
@@ -2898,6 +2935,12 @@ export class DeviceLinkClient {
       }
       case 'relay-error': {
         const payload = env.payload as RelayErrorPayload;
+        if (this.ws?.reportsLostLinkOpen && (payload?.code as string) === LINK_OPEN_LOST) {
+          if (env.id && !env.src && payload.dst && !env.sharedTask && !env.providerShare) {
+            this.resendLostLinkOpen(env.id, payload.dst);
+          }
+          return true;
+        }
         // During a rolling deploy, a newer ingress can advertise signaling while an
         // older provider-share relay hop still rejects the scoped push. It is only
         // this best-effort signal that failed, not the already-open reliable link.
@@ -4042,6 +4085,17 @@ export class DeviceLinkClient {
     );
     this.rejectedSignatureLogAt = now;
     this.rejectedSignatureCount = 0;
+  }
+
+  private resendLostLinkOpen(id: string, dst: string): void {
+    const pending = this.pending.get(id);
+    const lost = pending?.lostLinkOpen;
+    if (!pending || !lost || lost.resent || pending.dst !== dst || !pending.hasWritten() || pending.expireIfOverdue()) return;
+    if (this.opts.frameAuth?.() || this.peerTransport.get(dst)?.outboundExplicitlyClosed) return;
+    lost.resent = true;
+    try {
+      this.sendRoutedEnvelope(lost.envelope, pending.linkGeneration);
+    } catch { /* 保留原请求期限，只重发一次同 ID 的建链请求。 */ }
   }
 
   private recoverRelayLinkOpen(dst: string, auth: DeviceLinkFrameAuth): void {

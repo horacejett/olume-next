@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { PROVIDER_SHARE_DIRECT_SIGNAL_CAPABILITY } from '@cindy/device-link-protocol';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { describe, it, expect, vi } from 'vitest';
-import { DeviceLinkClient, computeReconnectDelayMs, type WsLike } from '../client.js';
+import { DeviceLinkClient, computeReconnectDelayMs, LINK_OPEN_LOST, type WsLike } from '../client.js';
 import {
   PROTOCOL_VERSION,
   DeviceLinkError,
@@ -145,6 +145,42 @@ function makeHarness(opts?: {
 }
 
 const tick = (ms = 0): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe('本地传输换代', () => {
+  it.each([true, false])('仅显式支持的传输可按原 ID 重开一次，支持=%s', async supported => {
+    const h = makeHarness({ timing: { pingIntervalMs: 60_000, requestTimeoutMs: 30_000 } });
+    try {
+      h.client.start();
+      await tick();
+      const ws = h.current();
+      if (supported) Object.assign(ws, { reportsLostLinkOpen: true });
+      ws.ack();
+      const opening = h.client.openLink('dev-b', {}).catch(error => error);
+      const opens = () => ws.sent.filter(e => e.kind === 'link-open');
+      const id = opens()[0].id;
+      const lost: Envelope = { v: PROTOCOL_VERSION, kind: 'relay-error', id,
+        payload: { code: LINK_OPEN_LOST, message: 'replaced', dst: 'dev-b' } };
+      if (supported) {
+        ws.push({ ...lost, src: 'dev-b' });
+        ws.push({ ...lost, payload: { code: LINK_OPEN_LOST, message: 'replaced', dst: 'dev-c' } });
+        ws.push({ ...lost, id: 'non-matching' });
+        expect(opens()).toHaveLength(1);
+        ws.push(lost);
+        ws.push(lost);
+        expect(opens().map(e => e.id)).toEqual([id, id]);
+        ws.push({ v: PROTOCOL_VERSION, kind: 'link-accept', id, src: 'dev-b',
+          payload: { appVersion: '1', allowlistHash: 'test' } });
+        expect(await opening).toMatchObject({ allowlistHash: 'test' });
+        ws.push(lost);
+        expect(opens()).toHaveLength(2);
+      } else {
+        ws.push(lost);
+        expect(await opening).toMatchObject({ code: LINK_OPEN_LOST });
+        expect(opens()).toHaveLength(1);
+      }
+    } finally { h.client.stop(); }
+  });
+});
 
 describe('outbound invoke admission', () => {
   it('keeps task reads available under file pressure through DeviceLinkClient.invoke', async () => {

@@ -108,6 +108,7 @@ export interface RelayErrorPayload {
 export interface HelloPayload {
   deviceName: string;
   platform: string;
+  app?: string;
   appVersion: string;
   remoteControlEnabled: boolean;
   busy: boolean;
@@ -200,6 +201,7 @@ export interface PresenceSnapshot {
   selfName?: string | null;
   deviceInfo?: DeviceInfo | null;
   platform: string;
+  app?: string;
   appVersion: string;
   /** unix ms */
   lastSeenAt: number;
