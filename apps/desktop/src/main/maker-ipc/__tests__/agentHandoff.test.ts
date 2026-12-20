@@ -496,6 +496,67 @@ describe('composeForkOriginHandoff', () => {
   });
 });
 
+describe('Pi to Codex handoff text', () => {
+  const options = { fromLabel: 'Pi', toLabel: 'Codex' };
+
+  it('keeps intact characters and literal escapes in a complete replay', () => {
+    const text = '🔊𠮷 \\ud83d';
+    expect(buildHandoffText([msg('assistant', text)], options)).toContain(text);
+  });
+
+  it('repairs already damaged history before saving a new replay', () => {
+    const result = buildHandoffText([msg('assistant', 'before\ud83d after\udd0a 🔊')], options);
+    expect(result).toContain('before\ufffd after\ufffd 🔊');
+  });
+
+  it('omits both split characters at the edges of a condensed assistant reply', () => {
+    const marker = '\n…(middle omitted)…\n';
+    const room = 2000 - marker.length;
+    const head = '🔊' + 'x'.repeat(Math.ceil(room / 2) - 3);
+    const tail = 'y'.repeat(Math.floor(room / 2) - 3) + '𠮷';
+    const result = buildHandoffText([msg('assistant', head + '🔊' + 'z'.repeat(16_000) + '𠮷' + tail)], options);
+    expect(result).toContain(`${head}${marker}${tail}`);
+    expect(result.length).toBeLessThanOrEqual(16_000);
+    expect(result.isWellFormed()).toBe(true);
+  });
+
+  it('keeps command prefixes within the original limit', () => {
+    const command = 'x'.repeat(119);
+    const handoff = buildHandoffText([
+      msg('user', 'Check'),
+      msg('tool_use', { toolName: 'Bash', input: { command: command + '🔊end' } }),
+    ], options);
+    expect(handoff).toContain(command + '…(truncated)');
+    expect(handoff).toContain(command + '🔊end');
+  });
+
+  it('keeps a condensed handoff valid when an excerpt splits an emoji', () => {
+    const handoff = buildHandoffText([msg('assistant', '🔊'.repeat(18_000))], options);
+    const wire = prependHandoffToUserMessage('continue', handoff);
+    expect(String(wire).isWellFormed()).toBe(true);
+    expect(wire).toContain('🔊');
+    expect(wire).toMatch(/\n\ncontinue$/);
+  });
+
+  it('repairs only lone surrogates in the final handoff attached to a retry', () => {
+    const saved = '🔊\ud83d\n…(middle omitted)…\n\udd0a\\ud83d';
+    const message = { type: 'user' as const, content: [{ type: 'text', text: 'retry 🔊' }] };
+    expect(prependHandoffToUserMessage(message, saved)).toEqual({
+      type: 'user',
+      content: [{ type: 'text', text: '🔊\ufffd\n…(middle omitted)…\n\ufffd\\ud83d' }, ...message.content],
+    });
+    expect(prependHandoffToUserMessage('user\ud83d', 'context\udd0a')).toBe('context\ufffd\n\nuser\ud83d');
+  });
+
+  it('normalizes old persisted and decorated handoffs while preserving the originals', async () => {
+    const pending = createAgentHandoffPendingRegistry(async () => 'db\ud83d', undefined, async (_, text) => text + '\udd0a');
+    expect(await pending.peek('restored')).toBe('db\ufffd');
+    pending.set('live', 'fresh 🔊');
+    expect(await pending.peek('live')).toBe('fresh 🔊\ufffd');
+    expect(await pending.peek('live')).toBe('fresh 🔊\ufffd');
+  });
+});
+
 describe('prependHandoffToUserMessage', () => {
   it('string 形态直接前拼', () => {
     expect(prependHandoffToUserMessage('新消息', 'HANDOFF')).toBe('HANDOFF\n\n新消息');

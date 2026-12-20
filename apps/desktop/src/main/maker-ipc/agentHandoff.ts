@@ -140,6 +140,7 @@ const CHANGED_FILES_CAP = 20;
 const COMMANDS_CAP = 10;
 /** 工作状态区:单条命令摘要上限(字符)。 */
 const COMMAND_LINE_CAP = 120;
+const TRUNCATION_SUFFIX = '…(truncated)';
 
 /** 会写文件的工具名(Claude 系 + Codex 系),input 里带路径字段。 */
 const FILE_EDIT_TOOL_NAMES = new Set([
@@ -153,18 +154,24 @@ const FILE_EDIT_TOOL_NAMES = new Set([
 /** 执行命令的工具名(Claude Bash / Codex shell 系)。 */
 const COMMAND_TOOL_NAMES = new Set(['Bash', 'shell', 'exec_command', 'local_shell']);
 
+function sliceWholeCodePoints(text: string, start: number, end = text.length): string {
+  const splitsPair = (at: number) => (text.codePointAt(at - 1) ?? 0) > 0xffff;
+  return text.slice(splitsPair(start) ? start + 1 : start, splitsPair(end) ? end - 1 : end);
+}
+
 function truncate(text: string, cap: number): string {
   if (text.length <= cap) return text;
-  return `${text.slice(0, cap)}…(truncated)`;
+  return sliceWholeCodePoints(text, 0, cap) + TRUNCATION_SUFFIX;
 }
 
 /** Preserve both the request/setup and the final correction/outcome within the same budget. */
 function excerpt(text: string, cap: number): string {
   if (text.length <= cap) return text;
   const marker = '\n…(middle omitted)…\n';
-  if (cap <= marker.length) return text.slice(0, cap);
+  if (cap <= marker.length) return sliceWholeCodePoints(text, 0, cap);
   const head = Math.ceil((cap - marker.length) / 2);
-  return text.slice(0, head) + marker + text.slice(-(cap - marker.length - head));
+  const tail = cap - marker.length - head;
+  return sliceWholeCodePoints(text, 0, head) + marker + sliceWholeCodePoints(text, text.length - tail);
 }
 
 /** 折叠换行成单行(提要区用)。 */
@@ -607,11 +614,11 @@ export function buildHandoffText(
   for (let recentCount = RECENT_TURNS; recentCount >= 1; recentCount--) {
     const text = assembleHandoffText(turns, messages, opts, recentCount);
     if (text.length <= HANDOFF_HARD_CAP || recentCount === 1) {
-      return capPreservingTerminator(text, opts);
+      return capPreservingTerminator(text, opts).toWellFormed();
     }
   }
   /* istanbul ignore next -- 循环必然 return */
-  return capPreservingTerminator(assembleHandoffText(turns, messages, opts, 1), opts);
+  return capPreservingTerminator(assembleHandoffText(turns, messages, opts, 1), opts).toWellFormed();
 }
 
 const REBUILD_TERMINATOR = "== End of rebuild note; the user's new message follows ==";
@@ -727,7 +734,7 @@ function capPreservingTerminator(text: string, opts: BuildHandoffOptions): strin
   const { body, tail } = splitMandatoryHandoffTail(text, opts);
   const separator = '\n\n';
   const room = HANDOFF_HARD_CAP - tail.length - separator.length;
-  if (room <= 0) return tail.slice(0, HANDOFF_HARD_CAP);
+  if (room <= 0) return sliceWholeCodePoints(tail, 0, HANDOFF_HARD_CAP);
   // The latest request and outcome outrank the old ledger/index. Previously slicing the
   // prefix could discard the entire recent conversation when the working-memory tail grew.
   const recentAt = Math.max(body.lastIndexOf('== Recent conversation =='), body.lastIndexOf('== Conversation while you were away =='));
@@ -986,7 +993,7 @@ export function composeForkOriginHandoff(
   // 极端情形(当前上限下不可达)也要守住优先级:交接关系到跨引擎的对话连续性,
   // 来源标记只是元信息——挤不下时丢后者,绝不能反过来把整段交接换成一行来源说明。
   if (room <= 0) return pendingHandoff;
-  return `${fact}${separator}${body.slice(0, room).trimEnd()}${separator}${tail}`;
+  return `${fact}${separator}${sliceWholeCodePoints(body, 0, room).trimEnd()}${separator}${tail}`;
 }
 
 /** send 路径的 wire 消息形态(与 makerSendTransaction 的 IpcUserMessage 对齐)。 */
@@ -1019,7 +1026,7 @@ export function prependHandoffToUserMessage(
   message: HandoffWireMessage,
   handoff: string,
 ): HandoffWireMessage {
-  return prependNoteToWireUserMessage(message, handoff);
+  return prependNoteToWireUserMessage(message, handoff.toWellFormed());
 }
 
 /**
@@ -1137,7 +1144,7 @@ export function createAgentHandoffPendingRegistry(
       // 这份交接算的是已作废的历史,丢弃而不是盖回去。纪元只由 clear 推进,所以同一
       // 流程内的二次写入、以及与别处 consume 的并发,都不会被误拒。
       if (expectedGeneration !== undefined && genOf(sessionId) !== expectedGeneration) return;
-      pending.set(sessionId, handoff);
+      pending.set(sessionId, handoff.toWellFormed());
       // 外部直接塞进来的交接没经过 queryPending 的组合,重新纳入 decorate 范围。
       composedByQuery.delete(sessionId);
     },
@@ -1150,7 +1157,7 @@ export function createAgentHandoffPendingRegistry(
         if (cached === null || !decorateCached || composedByQuery.has(sessionId)) return cached;
         const gen = genOf(sessionId);
         try {
-          const decorated = await decorateCached(sessionId, cached);
+          const decorated = (await decorateCached(sessionId, cached)).toWellFormed();
           // 期间被 /clear:本次结果基于已作废的状态,既不写回也不返回——返回它等于
           // 把 clear 掉的交接注入这一次发送。
           if (genOf(sessionId) !== gen) return null;
@@ -1176,7 +1183,7 @@ export function createAgentHandoffPendingRegistry(
       const gen = genOf(sessionId);
       let fromDb: string | null = null;
       try {
-        fromDb = await queryPending(sessionId);
+        fromDb = (await queryPending(sessionId))?.toWellFormed() ?? null;
       } catch {
         // 查询失败按无 pending 处理(不阻塞发送);下次 send 重查。
         return null;
