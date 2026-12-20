@@ -648,6 +648,40 @@
       "modelUnavailable": "模型不可用"
     }
   },
+  "modelGroups": {
+    "title": "模型组",
+    "sourceCount_other": "{{count}} 个来源",
+    "strategy": {
+      "expiring": {
+        "title": "自动"
+      },
+      "order": {
+        "title": "按顺序用"
+      },
+      "rotate": {
+        "title": "轮流"
+      },
+      "cheapest": {
+        "title": "最省钱"
+      },
+      "drain": {
+        "title": "用完一个再换"
+      },
+      "headroom": {
+        "title": "剩得最多的先用"
+      },
+      "weighted": {
+        "title": "按比例分配"
+      }
+    },
+    "picker": {
+      "chooseUnavailable": "「{{name}}」暂无可用模型。"
+    },
+    "settings": {
+      "name": "模型组名称",
+      "saveFailed": "模型组保存失败，请重试。"
+    }
+  },
   "providerGroup": {
     "management": {
       "note": "正在管理 {{device}} 上的供应商组。修改会保存到那台电脑，请保持它在线。",
@@ -9652,6 +9686,11 @@
       "restoreDefault": "恢复默认模型"
     },
     "modelChain": {
+      "detachGroup": "取消使用模型组",
+      "groupHint": "按当前首选和备用模型的顺序保存，其他 BOT 也可选用。",
+      "saveGroup": "保存为模型组",
+      "chooseLocal": "请选择指定供应商的本机模型后再保存。",
+      "retryGroup": "重新加载模型组",
       "primary": "首选模型",
       "fallback": "备用 {{index}}",
       "routeLabel": "模型候选 {{index}}",

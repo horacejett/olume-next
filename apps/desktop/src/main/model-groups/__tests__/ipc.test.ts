@@ -22,6 +22,9 @@ vi.mock('../../device-link/invoke-context.js', () => ({ isDeviceLinkInvoke: () =
 vi.mock('../../security/trustedAppRenderer.js', () => ({
   assertTrustedAppRendererEvent: () => { if (!state.trusted) throw new Error('not trusted'); },
 }));
+vi.mock('../../maker-host/bot-model-chain-settings-store.js', () => ({
+  previewLocalBotModelGroup: async (id: string) => ({ outcome: 'unavailable', groupName: id, trace: [] }),
+}));
 vi.mock('../../maker-host/logger-adapter.js', () => ({
   desktopMakerLogger: { child: () => ({ info() {}, warn() {} }) },
 }));
@@ -63,6 +66,15 @@ describe('local model group settings IPC', () => {
     await expect(write({ routes: [null] })).rejects.toThrow();
     await expect(write({ routes: [], sourceRouteEdits: [{ id: 'work', change: 'remove' }] })).rejects.toThrow();
     expect(read()).toMatchObject(config);
+  });
+
+  it('rejects live dispatches and remote selection through the local preview bridge', async () => {
+    const resolve = state.handlers.get(MODEL_GROUPS_IPC.RESOLVE)!;
+    const selection = { type: 'route', id: 'work' };
+    await expect(resolve({}, { selection, dryRun: true })).resolves.toMatchObject({ groupName: 'work' });
+    await expect(resolve({}, { selection })).rejects.toThrow();
+    await expect(resolve({}, { selection: { ...selection, deviceId: 'other' }, dryRun: true })).rejects.toThrow();
+    await expect(resolve({}, { selection, dryRun: true, sshHostId: 'other' })).rejects.toThrow();
   });
 
   it.each([{ owner: '' }, { remote: true }, { trusted: false }, { pending: true }])(

@@ -648,6 +648,41 @@
       "modelUnavailable": "모델을 사용할 수 없음"
     }
   },
+  "modelGroups": {
+    "title": "모델 그룹",
+    "sourceCount_one": "소스 {{count}}개",
+    "sourceCount_other": "소스 {{count}}개",
+    "strategy": {
+      "expiring": {
+        "title": "자동"
+      },
+      "order": {
+        "title": "순서대로 사용"
+      },
+      "rotate": {
+        "title": "번갈아"
+      },
+      "cheapest": {
+        "title": "가장 저렴하게"
+      },
+      "drain": {
+        "title": "하나를 다 쓰고 다음으로"
+      },
+      "headroom": {
+        "title": "남은 양이 많은 순"
+      },
+      "weighted": {
+        "title": "비율대로 배분"
+      }
+    },
+    "picker": {
+      "chooseUnavailable": "“{{name}}”에 사용 가능한 모델이 없습니다."
+    },
+    "settings": {
+      "name": "그룹 이름",
+      "saveFailed": "모델 그룹을 저장할 수 없습니다. 다시 시도하세요."
+    }
+  },
   "providerGroup": {
     "management": {
       "note": "{{device}}의 제공자 그룹을 관리하고 있습니다. 변경 사항은 해당 컴퓨터에 저장되므로 온라인 상태를 유지해 주세요.",
@@ -9652,6 +9687,11 @@
       "restoreDefault": "기본 모델로 되돌리기"
     },
     "modelChain": {
+      "detachGroup": "그룹 연결 해제",
+      "groupHint": "기본 모델과 예비 모델을 순서대로 저장해 다른 BOT에서도 사용할 수 있습니다.",
+      "saveGroup": "모델 그룹으로 저장",
+      "chooseLocal": "공급자를 지정한 로컬 모델을 선택하세요.",
+      "retryGroup": "모델 그룹 다시 로드",
       "primary": "기본 모델",
       "fallback": "대체 {{index}}",
       "routeLabel": "모델 후보 {{index}}",

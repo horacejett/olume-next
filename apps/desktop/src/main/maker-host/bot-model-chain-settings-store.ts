@@ -8,7 +8,10 @@ import {
   type ProviderView,
 } from '@cindy/model-providers';
 import { modelGroupRouteFor } from '../../shared/modelGroupRouteFor.js';
-import { modelGroupAutoSwitchFor, modelGroupAutoSwitchOn, resolveModelGroupCandidateEffort } from '../../shared/modelGroups.js';
+import {
+  modelGroupAutoSwitchFor, modelGroupAutoSwitchOn, resolveModelGroupCandidateEffort,
+  type ModelGroupResolveResult, type ModelGroupsConfig,
+} from '../../shared/modelGroups.js';
 import { expandBotModelGroups, modelGroupCandidateRoute } from '../model-groups/botRoutes.js';
 import { pickModelGroupCandidate } from '../model-groups/pick.js';
 import { readStoredModelGroupsConfig } from '../model-groups/store.js';
@@ -231,6 +234,35 @@ export async function readBotDispatchSelection(
   const owner = activeOwnerScopeKey();
   const selection = await readEffectiveBotModelSelection(config, options);
   if (!selection.chain.some(item => item.modelGroup)) return selection;
+  const available = await availableLocalModelGroups(owner, options);
+  if (activeOwnerScopeKey() !== owner) throw new Error('Bot model chain owner changed');
+  const now = Date.now();
+  const chain = selection.chain.flatMap(entry => {
+    const groupId = entry.modelGroup;
+    if (!groupId || entry.agentDeviceId) return [entry];
+    const group = { type: 'route' as const, id: groupId };
+    const result = resolveLocalGroup(available, groupId, now);
+    if (result.outcome === 'missing') return expandBotModelGroups([entry], available, now);
+    if (result.outcome !== 'routed' || result.route.agentKind === 'acp') return [entry];
+    const first = modelGroupCandidateRoute({ ...result.route, agentKind: result.route.agentKind }, groupId, result.route.effort);
+    if (!result.autoSwitch || !modelGroupAutoSwitchFor(available, group)) return [first];
+    const expanded = expandBotModelGroups([entry], available, now);
+    return [first, ...expanded];
+  });
+  // 原组、分时组和手动备用链可能引用同一个真实来源，整轮最多尝试一次。
+  const seen = new Set<string>();
+  return { ...selection, chain: chain.filter(item => {
+    const key = botModelRouteRuntimeKey(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }) };
+}
+
+async function availableLocalModelGroups(
+  owner: string,
+  options?: Parameters<typeof readBotModelChainSettingsState>[0],
+): Promise<ModelGroupsConfig> {
   const assertOwner = () => {
     if (activeOwnerScopeKey() !== owner) throw new Error('Bot model chain owner changed');
   };
@@ -243,7 +275,6 @@ export async function readBotDispatchSelection(
     (getMakerIfReady()?.listAvailableAgents() ?? []).map(agent => agent === 'claude-code' ? 'cc' : agent),
   );
   const groups = readStoredModelGroupsConfig(options?.rootPath);
-  const now = Date.now();
   const routes = groups.routes.map(route => ({
     ...route,
     candidates: route.candidates.map(candidate => {
@@ -261,31 +292,35 @@ export async function readBotDispatchSelection(
       return { ...candidate, effort: resolveModelGroupCandidateEffort(route, candidate, copy.efforts) ?? '' };
     }),
   }));
-  const available = { ...groups, routes };
-  const chain = selection.chain.flatMap(entry => {
-    const groupId = entry.modelGroup;
-    if (!groupId || entry.agentDeviceId) return [entry];
-    const group = { type: 'route' as const, id: groupId };
-    const target = modelGroupRouteFor(available, group, now);
-    if (target.outcome === 'missing') return expandBotModelGroups([entry], available, now);
-    const { route } = target;
-    const facts = route.candidates.map(candidate => ({
-      available: !candidate.off, modelName: candidate.model, sourceName: candidate.providerId, windows: null,
-    }));
-    const pick = pickModelGroupCandidate(route, facts, { now });
-    const candidate = pick.index === null ? undefined : route.candidates[pick.index];
-    if (!candidate || candidate.agentKind === 'acp') return [entry];
-    const first = modelGroupCandidateRoute({ ...candidate, agentKind: candidate.agentKind }, groupId, candidate.effort);
-    if (!modelGroupAutoSwitchOn(route) || !modelGroupAutoSwitchFor(available, group)) return [first];
-    const expanded = expandBotModelGroups([entry], available, now);
-    return [first, ...expanded];
-  });
-  // 原组、分时组和手动备用链可能引用同一个真实来源，整轮最多尝试一次。
-  const seen = new Set<string>();
-  return { ...selection, chain: chain.filter(item => {
-    const key = botModelRouteRuntimeKey(item);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  }) };
+  return { ...groups, routes };
+}
+
+function resolveLocalGroup(
+  config: ModelGroupsConfig, groupId: string, now: number,
+): ModelGroupResolveResult & { autoSwitch?: boolean } {
+  const target = modelGroupRouteFor(config, { type: 'route', id: groupId }, now);
+  if (target.outcome === 'missing') return { ...target, trace: [] };
+  const { groupName, route, via } = target;
+  const facts = route.candidates.map(candidate => ({
+    available: !candidate.off, modelName: candidate.model, sourceName: candidate.providerId, windows: null,
+  }));
+  const { index, trace } = pickModelGroupCandidate(route, facts, { now });
+  if (index === null) return { outcome: 'unavailable', groupName, trace };
+  const { agentKind, model, providerId, effort } = route.candidates[index]!;
+  const { modelName, sourceName, why, quota } = trace[index]!;
+  return {
+    outcome: 'routed', groupName, modelName, sourceName, why, quota, trace,
+    route: { agentKind, model, providerId, ...(effort ? { effort } : {}) },
+    ...(via.length ? { exceptions: via } : {}),
+    autoSwitch: modelGroupAutoSwitchOn(route),
+  };
+}
+
+/** 与实际发送共用候选检查和选择，不提交消耗或启动模型。 */
+export async function previewLocalBotModelGroup(groupId: string): Promise<ModelGroupResolveResult> {
+  const owner = activeOwnerScopeKey();
+  const config = await availableLocalModelGroups(owner);
+  if (activeOwnerScopeKey() !== owner) throw new Error('Bot model chain owner changed');
+  const { autoSwitch: _autoSwitch, ...result } = resolveLocalGroup(config, groupId, Date.now());
+  return result;
 }

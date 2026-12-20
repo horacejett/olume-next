@@ -1,7 +1,8 @@
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';
-import { MODEL_GROUPS_IPC, normalizeModelGroupsConfig } from '../../shared/modelGroups.js';
+import { MODEL_GROUPS_IPC, normalizeModelGroupsConfig, sanitizeLocalCustomModelGroupSelection } from '../../shared/modelGroups.js';
 import { activeOwnerScopeKey, getActiveAppSession, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { isDeviceLinkInvoke } from '../device-link/invoke-context.js';
+import { previewLocalBotModelGroup } from '../maker-host/bot-model-chain-settings-store.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { requireObject, throwIpcError } from '../utils/ipcValidate.js';
 import { modelGroupsStore, readStoredModelGroupsConfig } from './store.js';
@@ -19,6 +20,18 @@ export function registerModelGroupsIpc(): void {
   ipcMain.handle(MODEL_GROUPS_IPC.GET, (event) => {
     assertLocal(event, activeOwnerScopeKey());
     return readStoredModelGroupsConfig();
+  });
+  ipcMain.handle(MODEL_GROUPS_IPC.RESOLVE, async (event, raw: unknown) => {
+    const owner = activeOwnerScopeKey();
+    assertLocal(event, owner);
+    const input = requireObject(raw);
+    const selection = sanitizeLocalCustomModelGroupSelection(input.selection);
+    if (!selection || input.dryRun !== true || input.context || input.location || input.remoteInvocableOnly || input.sshHostId) {
+      throwIpcError('INVALID_PARAMS', '请选择本机的模型组。');
+    }
+    const result = await previewLocalBotModelGroup(selection.id);
+    assertLocal(event, owner);
+    return result;
   });
   ipcMain.handle(MODEL_GROUPS_IPC.SET, async (event, raw: unknown) => {
     const owner = activeOwnerScopeKey();

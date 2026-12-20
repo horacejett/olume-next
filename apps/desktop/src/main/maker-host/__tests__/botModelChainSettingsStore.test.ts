@@ -15,6 +15,7 @@ import {
   resetBotModelChainSettings,
   readEffectiveBotModelChain,
   readBotDispatchSelection,
+  previewLocalBotModelGroup,
   writeBotModelChainSettings,
 } from '../bot-model-chain-settings-store';
 
@@ -457,6 +458,27 @@ describe('local model groups at BOT dispatch', () => {
     expect(apply).toHaveBeenCalledWith('session', expect.objectContaining({
       providerId: 'custom', agentKind: 'pi', model: 'same-name',
     }), expect.objectContaining({ providerId: 'original' }));
+  });
+
+  it('previews the same eligible provider and effort that will be applied at dispatch', async () => {
+    const previous = owner.root;
+    owner.root = await testRoot();
+    providerService.listProviders.mockResolvedValue([provider('offline', false), provider('custom')]);
+    try {
+      await modelGroupsStore().writePatchAtomic({ routes: [{
+        id: 'work', name: 'Work', strategy: 'order', effort: 'high', candidates: [source('offline'), source('custom')],
+      }] });
+      const result = await previewLocalBotModelGroup('work');
+      expect(result).toMatchObject({ outcome: 'routed', route: { providerId: 'custom', model: 'same-name', effort: 'high' } });
+      expect(result.trace[1]?.state).toBe('picked');
+      const { chain } = await readBotDispatchSelection({ modelChainOverride: [saved] });
+      expect(chain[0]).toMatchObject({ providerId: 'custom', model: 'same-name', effort: 'high' });
+      expect(await previewLocalBotModelGroup('deleted')).toMatchObject({ outcome: 'missing' });
+      providerService.listProviders.mockResolvedValue([]);
+      expect(await previewLocalBotModelGroup('work')).toMatchObject({ outcome: 'unavailable' });
+    } finally {
+      owner.root = previous;
+    }
   });
 
   it('does not reuse an in-flight provider read after switching owners', async () => {

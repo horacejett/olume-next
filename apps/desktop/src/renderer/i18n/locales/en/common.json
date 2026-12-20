@@ -652,6 +652,41 @@
       "modelUnavailable": "Model unavailable"
     }
   },
+  "modelGroups": {
+    "title": "Model groups",
+    "sourceCount_one": "{{count}} source",
+    "sourceCount_other": "{{count}} sources",
+    "strategy": {
+      "expiring": {
+        "title": "Automatic"
+      },
+      "order": {
+        "title": "In order"
+      },
+      "rotate": {
+        "title": "Rotate"
+      },
+      "cheapest": {
+        "title": "Cheapest"
+      },
+      "drain": {
+        "title": "Use one until empty"
+      },
+      "headroom": {
+        "title": "Most quota left"
+      },
+      "weighted": {
+        "title": "Split by ratio"
+      }
+    },
+    "picker": {
+      "chooseUnavailable": "No models available in “{{name}}”."
+    },
+    "settings": {
+      "name": "Group name",
+      "saveFailed": "Could not save the model group. Try again."
+    }
+  },
   "providerGroup": {
     "management": {
       "note": "Managing the provider group on {{device}}. Changes are saved on that computer; keep it online.",
@@ -9686,6 +9721,11 @@
       "restoreDefault": "Restore default model"
     },
     "modelChain": {
+      "detachGroup": "Detach group",
+      "groupHint": "Save the primary and backup models in order for use by other BOTs.",
+      "saveGroup": "Save as group",
+      "chooseLocal": "Choose local models with an explicit provider to save a group.",
+      "retryGroup": "Reload model groups",
       "primary": "Primary model",
       "fallback": "Fallback {{index}}",
       "routeLabel": "Model candidate {{index}}",
