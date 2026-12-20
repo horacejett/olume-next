@@ -679,6 +679,12 @@
     },
     "settings": {
       "name": "グループ名",
+      "rename": "「{{name}}」の名前を変更",
+      "save": "保存",
+      "delete": "削除",
+      "cancel": "キャンセル",
+      "deleteRouteConfirmTitle": "「{{name}}」を削除しますか？",
+      "deleteRouteConfirmDescription": "このグループを使用する BOT は保存済みのモデルに切り替わります。",
       "saveFailed": "保存できませんでした。もう一度お試しください。"
     }
   },

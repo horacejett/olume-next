@@ -679,6 +679,12 @@
     },
     "settings": {
       "name": "模型群組名稱",
+      "rename": "重新命名「{{name}}」",
+      "save": "儲存",
+      "delete": "刪除",
+      "cancel": "取消",
+      "deleteRouteConfirmTitle": "刪除「{{name}}」？",
+      "deleteRouteConfirmDescription": "使用此群組的 BOT 將改用已儲存的模型。",
       "saveFailed": "無法儲存模型群組，請重試。"
     }
   },

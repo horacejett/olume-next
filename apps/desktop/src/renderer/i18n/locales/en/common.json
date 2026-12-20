@@ -684,6 +684,12 @@
     },
     "settings": {
       "name": "Group name",
+      "rename": "Rename “{{name}}”",
+      "save": "Save",
+      "delete": "Delete",
+      "cancel": "Cancel",
+      "deleteRouteConfirmTitle": "Delete “{{name}}”?",
+      "deleteRouteConfirmDescription": "BOTs using this group will fall back to their saved models.",
       "saveFailed": "Could not save the model group. Try again."
     }
   },

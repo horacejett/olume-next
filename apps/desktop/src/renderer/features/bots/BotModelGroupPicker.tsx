@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Layers, Unlink } from 'lucide-react';
+import { Check, ChevronDown, Layers, Pencil, Trash2, Unlink } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { Button } from '@/components/ui/button';
+import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
+import { toast } from '@/lib/toast';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { getDataOwnerGeneration, isDataOwnerGenerationCurrent, subscribeDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
@@ -67,6 +69,8 @@ export function BotModelGroupPicker({ routes, disabled, vendors, onChange }: {
   const { t } = useBotTranslation();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
+  const [editing, setEditing] = useState<string | null>(null);
+  const dialog = useOptionalConfirmDialog();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const { config, loaded, loadFailed } = useModelGroups();
@@ -83,6 +87,7 @@ export function BotModelGroupPicker({ routes, disabled, vendors, onChange }: {
       pickSeq.current += 1;
       setPending(false);
       setName('');
+      setEditing(null);
       setError('');
       setOpen(false);
     });
@@ -117,12 +122,12 @@ export function BotModelGroupPicker({ routes, disabled, vendors, onChange }: {
     setOpen(false);
   }
 
-  async function addRoute() {
-    if (!canSave || !name.trim() || pending || disabled) return;
+  async function saveRoute() {
+    if ((!editing && !canSave) || !name.trim() || pending || disabled) return;
     const owner = getDataOwnerGeneration();
     const seq = ++pickSeq.current;
     const route: ModelGroupRoute = {
-      id: crypto.randomUUID(),
+      id: editing ?? crypto.randomUUID(),
       name: name.trim(),
       strategy: 'order',
       candidates,
@@ -130,9 +135,15 @@ export function BotModelGroupPicker({ routes, disabled, vendors, onChange }: {
     setPending(true);
     setError('');
     try {
-      await saveModelGroups(latest => ({ ...latest, routes: [...latest.routes, route] }));
+      await saveModelGroups(latest => ({
+        ...latest,
+        routes: editing
+          ? latest.routes.map(current => current.id === editing ? { ...current, name: route.name } : current)
+          : [...latest.routes, route],
+      }));
       if (seq !== pickSeq.current || !isDataOwnerGenerationCurrent(owner)) return;
       setName('');
+      setEditing(null);
     } catch {
       if (seq === pickSeq.current && isDataOwnerGenerationCurrent(owner)) setError(t('modelGroups.settings.saveFailed'));
     } finally {
@@ -140,11 +151,32 @@ export function BotModelGroupPicker({ routes, disabled, vendors, onChange }: {
     }
   }
 
+  async function removeRoute(row: PickerRow) {
+    if (!dialog || disabled || pending) return;
+    const owner = getDataOwnerGeneration();
+    if (!await dialog.confirm({
+      title: t('modelGroups.settings.deleteRouteConfirmTitle', { name: row.name }),
+      description: t('modelGroups.settings.deleteRouteConfirmDescription'),
+      confirmText: t('modelGroups.settings.delete'),
+      cancelText: t('modelGroups.settings.cancel'),
+      confirmVariant: 'destructive',
+    }) || !isDataOwnerGenerationCurrent(owner)) return;
+    try {
+      await saveModelGroups(latest => ({ ...latest, routes: latest.routes.filter(item => item.id !== row.selection.id) }));
+      if (isDataOwnerGenerationCurrent(owner) && !latest.current.disabled
+        && latest.current.routes[0]?.modelGroup === row.selection.id) {
+        latest.current.onChange({ modelGroup: undefined });
+      }
+    } catch {
+      if (isDataOwnerGenerationCurrent(owner)) toast.error(t('modelGroups.settings.saveFailed'));
+    }
+  }
+
   return (
     <Popover open={open} onOpenChange={next => {
       if (next && disabled) return;
       if (next) void refreshModelGroups();
-      else { pickSeq.current += 1; setPending(false); setName(''); }
+      else { pickSeq.current += 1; setPending(false); setName(''); setEditing(null); }
       setError('');
       setOpen(next);
     }}>
@@ -163,35 +195,49 @@ export function BotModelGroupPicker({ routes, disabled, vendors, onChange }: {
         ) : null}
         <div className="max-h-56 space-y-1 overflow-y-auto" aria-busy={pending || !loaded}>
           {rows.map(row => (
-            <button key={row.selection.id} type="button" disabled={pending || disabled}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-[var(--surface-hover)]"
-              aria-pressed={currentId === row.selection.id}
-              onClick={() => void pickGroup(row.selection, row.name)}>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-13">{row.name}</span>
-                <span className="block text-12 text-[var(--text-secondary)]">{row.hint}</span>
-              </span>
-              {currentId === row.selection.id && <Check size={14} />}
-            </button>
+            <div key={row.selection.id} className="flex min-w-0 items-center gap-1">
+              <button type="button" disabled={pending || disabled || !!editing}
+                className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-[var(--surface-hover)]"
+                aria-pressed={currentId === row.selection.id}
+                onClick={() => void pickGroup(row.selection, row.name)}>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-13">{row.name}</span>
+                  <span className="block text-12 text-[var(--text-secondary)]">{row.hint}</span>
+                </span>
+                {currentId === row.selection.id && <Check size={14} />}
+              </button>
+              <Button type="button" compact size="sm" variant="secondary" tone="quiet" disabled={pending || disabled}
+                aria-label={t('modelGroups.settings.rename', { name: row.name })}
+                onClick={() => { setEditing(row.selection.id); setName(row.name); setError(''); }}>
+                <Pencil size={13} />
+              </Button>
+              {dialog && <Button type="button" compact size="sm" variant="secondary" tone="quiet" disabled={pending || disabled || !!editing}
+                aria-label={t('modelGroups.settings.deleteRouteConfirmTitle', { name: row.name })}
+                onClick={() => void removeRoute(row)}>
+                <Trash2 size={13} />
+              </Button>}
+            </div>
           ))}
         </div>
-        {currentId ? (
+        {currentId && !editing ? (
           <Button type="button" disabled={pending || disabled} compact size="sm" variant="secondary" tone="quiet"
             onClick={() => { onChange({ modelGroup: undefined }); setOpen(false); }}>
             <Unlink size={14} />{t('bots.modelChain.detachGroup')}
           </Button>
-        ) : canSave ? (
+        ) : canSave || editing ? (
           <div className="space-y-2">
-            <p className="text-12 text-[var(--text-secondary)]">{t('bots.modelChain.groupHint')}</p>
-            <Input size="sm" ariaLabel={t('modelGroups.settings.name')} placeholder={t('modelGroups.settings.name')}
+            {!editing && <p className="text-12 text-[var(--text-secondary)]">{t('bots.modelChain.groupHint')}</p>}
+            <Input key={editing ?? 'new'} autoFocus={!!editing} size="sm" ariaLabel={t('modelGroups.settings.name')} placeholder={t('modelGroups.settings.name')}
               value={name} onChange={setName} disabled={!loaded || pending || disabled}
               maxLength={MODEL_GROUP_LIMITS.name} onKeyDown={event => {
                 if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
                 event.preventDefault();
-                void addRoute();
+                void saveRoute();
               }} />
-            <Button type="button" compact size="sm" variant="secondary" onClick={() => void addRoute()}
-              disabled={!loaded || pending || disabled || !name.trim()}>{t('bots.modelChain.saveGroup')}</Button>
+            <Button type="button" compact size="sm" variant="secondary" onClick={() => void saveRoute()}
+              disabled={!loaded || pending || disabled || !name.trim()}>{t(editing ? 'modelGroups.settings.save' : 'bots.modelChain.saveGroup')}</Button>
+            {editing && <Button type="button" compact size="sm" variant="secondary" tone="quiet" disabled={pending}
+              onClick={() => { setEditing(null); setName(''); setError(''); }}>{t('modelGroups.settings.cancel')}</Button>}
           </div>
         ) : <p className="text-12 text-[var(--text-secondary)]">{t('bots.modelChain.chooseLocal')}</p>}
         {error && <p role="alert" className="text-12 text-[var(--text-danger)]">{error}</p>}

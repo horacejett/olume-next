@@ -680,6 +680,12 @@
     },
     "settings": {
       "name": "그룹 이름",
+      "rename": "'{{name}}' 이름 바꾸기",
+      "save": "저장",
+      "delete": "삭제",
+      "cancel": "취소",
+      "deleteRouteConfirmTitle": "'{{name}}'을(를) 삭제할까요?",
+      "deleteRouteConfirmDescription": "이 그룹을 사용하는 BOT은 저장된 모델로 전환됩니다.",
       "saveFailed": "모델 그룹을 저장할 수 없습니다. 다시 시도하세요."
     }
   },
