@@ -320,7 +320,27 @@ const requiredUnitWorkspace = (name, cwd, { workers = 1, execution, pool, exclud
 
 export default {
   workspaces: [
+    {
+      name: '@olume/account-service',
+      cwd: 'apps/account-service',
+      status: 'external',
+      reason: '按 docs/olume/HANDOVER.md 的边界，客户端只保留账号服务来源快照，服务验收随云分支执行。',
+      tiers: {},
+    },
     requiredUnitWorkspace('cindy-headless', 'apps/cindy-headless'),
+    {
+      name: '@olume/host-storage-probe',
+      cwd: 'apps/host',
+      status: 'required',
+      tiers: {
+        db: {
+          status: 'manual',
+          reason: '独立进程用原生 SQLite 和 sqlite-vec 回放全量迁移，随数据库专项运行。',
+          command: { type: 'packageScript', script: 'test' },
+          include: ['src/*.test.ts'],
+        },
+      },
+    },
     {
       name: 'desktop',
       cwd: 'apps/desktop',

@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { createLogger } from '../../logger';
 
 import type {
-  DbSlimmingArchiveAge,
   DbSlimmingBackupDirectorySelection,
   DbSlimmingResult,
   DbSlimmingScanInput,
@@ -10,9 +9,7 @@ import type {
   DbSlimmingScheduleInput,
   DbSlimmingScheduleResult,
 } from '../../../shared/localDbMaintenance';
-import {
-  DB_SLIMMING_ARCHIVE_AGE_OPTIONS,
-} from '../../../shared/localDbMaintenance';
+import { archiveCutoffForAge, validateArchiveAge, validateIncludeActiveTasks } from '../dbSlimmingScanCore.js';
 import { throwIpcError } from '../../utils/ipcValidate';
 import { databaseIdentity } from '../dbSlimmingIdentity.js';
 import type { DbSlimmingScanRequest, ScanAggregateRow } from '../dbSlimmingProcessProtocol.js';
@@ -395,37 +392,4 @@ export function createLocalDbMaintenanceIpcHandlers(deps: LocalDbMaintenanceIpcD
   };
 }
 
-function validateArchiveAge(value: unknown): DbSlimmingArchiveAge {
-  if (!DB_SLIMMING_ARCHIVE_AGE_OPTIONS.includes(value as DbSlimmingArchiveAge)) {
-    throwIpcError('INVALID_PARAMS', 'invalid database maintenance archive threshold');
-  }
-  return value as DbSlimmingArchiveAge;
-}
-
-function validateIncludeActiveTasks(value: unknown): boolean {
-  // Missing means the legacy, safest scope for older callers.
-  if (value === undefined) return false;
-  if (typeof value !== 'boolean') {
-    throwIpcError('INVALID_PARAMS', 'invalid active-task database maintenance option');
-  }
-  return value;
-}
-
-/** Uses an exact seven-day duration or calendar months with month-end clamping. */
-export function archiveCutoffForAge(
-  scannedAt: number,
-  archiveAge: DbSlimmingArchiveAge,
-): number {
-  if (archiveAge === '7-days') {
-    return scannedAt - 7 * 24 * 60 * 60 * 1000;
-  }
-  const cutoff = new Date(scannedAt);
-  const dayOfMonth = cutoff.getUTCDate();
-  cutoff.setUTCDate(1);
-  cutoff.setUTCMonth(cutoff.getUTCMonth() - archiveAge);
-  const lastDayOfTargetMonth = new Date(
-    Date.UTC(cutoff.getUTCFullYear(), cutoff.getUTCMonth() + 1, 0),
-  ).getUTCDate();
-  cutoff.setUTCDate(Math.min(dayOfMonth, lastDayOfTargetMonth));
-  return cutoff.getTime();
-}
+export { archiveCutoffForAge };
