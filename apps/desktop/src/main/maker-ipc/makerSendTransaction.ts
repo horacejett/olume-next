@@ -155,6 +155,7 @@ function canTrustDesktopPiCommand(item: AgentInputQueuedMessage): boolean {
     && (item.mentions?.length ?? 0) === 0
     && (item.sessionRefs?.length ?? 0) === 0
     && (item.agentReferences?.length ?? 0) === 0
+    && !item.peerInbox
     && item.fromMobileClient !== true
     && item.autoResume !== true
     && item.originalSyntheticTrigger === undefined
@@ -182,7 +183,7 @@ export function stampTrustedDesktopQueuedOrigin(
   // Preserve the user's text independently of any later plugin rewrite, without granting
   // mobile inputs the separate Pi desktop-command privilege.
   delete explicitUserItem.autoReviewUserText;
-  const ordinary = !item.autoResume && item.originalSyntheticTrigger === undefined
+  const ordinary = !item.peerInbox && !item.autoResume && item.originalSyntheticTrigger === undefined
     && (!item.origin || (item.origin as { kind: string }).kind === 'desktop');
   // Keep the complete input until the shared atomic history budget is applied.
   // Pre-compacting a revocation would leave older grants beside an omission marker.
@@ -224,6 +225,7 @@ export function stampTrustedDeviceLinkQueuedOrigin(
   else delete stamped.fromDeviceLinkClient;
   delete stamped.sourceDevice;
   delete stamped.sourcePlugin;
+  delete stamped.peerInbox;
   delete stamped.agentOmitsTriggerPrefix;
   delete stamped.botTaskCoordination;
   if (deviceLinkInvoke && sourceDevice) stamped.sourceDevice = { ...sourceDevice };
@@ -254,6 +256,7 @@ export function revokeTrustedDesktopQueuedOrigin(item: AgentInputQueuedMessage):
 }
 
 type MakerSendOptions = {
+  peerInbox?: AgentInputQueuedMessage['peerInbox'];
   readonly [PI_CACHE_RECOVERY_EXPECTATION]?: import('@cindy/maker-core').SendOptions[typeof PI_CACHE_RECOVERY_EXPECTATION];
   /** Main-only live card guard, never serialized to queue history or provider options. */
   readonly [MCP_APP_MESSAGE_GUARD]?: McpAppMessageGuard;
@@ -390,6 +393,9 @@ export interface MakerSendTransactionLog {
 }
 
 export interface MakerSendTransactionDeps {
+  preparePeerTurn?: (
+    session: object, sessionId: string, messageId: string, clientId: string,
+  ) => ReturnType<typeof import('../peer-inbox/peerInboxTurn.js').preparePeerInboxTurn>;
   getSession(sessionId: string): MakerSendTransactionSession | undefined | null;
   resolveLocalPluginEngine?: (
     sessionId: string, trustedLocalInput: boolean, signal?: AbortSignal,
@@ -1061,8 +1067,8 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       const requestedSendOpts = (sendOpts ?? {}) as MakerSendOptions;
       const openLocalPluginEngine = deps.resolveLocalPluginEngine ? await deps.resolveLocalPluginEngine(
         sessionId,
-        requestedSendOpts[MAIN_OWNED_SEND_CONTEXT]?.origin.kind === 'desktop'
-          || Boolean(readTrustedDesktopQueueReceipt(readPersistUserMessageOption(requestedSendOpts))),
+        !requestedSendOpts.peerInbox && (requestedSendOpts[MAIN_OWNED_SEND_CONTEXT]?.origin.kind === 'desktop'
+          || Boolean(readTrustedDesktopQueueReceipt(readPersistUserMessageOption(requestedSendOpts)))),
         requestedSendOpts.signal,
       ) : null;
       if (!openLocalPluginEngine && deps.prepareExternalInput) await deps.prepareExternalInput(sessionId);
@@ -1384,6 +1390,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           ? reconcileSlashRanges.some((range) => (range as { start?: unknown } | null)?.start === 0)
           : reconcilePersistText.startsWith('/');
       const isOrdinaryUserTurn =
+        !soForReconcile.peerInbox &&
         soForReconcile.origin === undefined &&
         soForReconcile.persistUserMessage?.autoResume !== true &&
         soForReconcile.persistUserMessage?.origin === undefined &&
@@ -1505,6 +1512,10 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         : undefined;
       const meta = await deps.getSessionMeta(sessionId).catch(() => null);
       let persistUserMessage = readPersistUserMessageOption(so);
+      const peerTurn = so.peerInbox && deps.preparePeerTurn?.(
+        sess, sessionId, so.peerInbox.messageId, so.peerInbox.claimClientId ?? persistUserMessage?.clientId ?? '',
+      );
+      if (so.peerInbox && !peerTurn) throw new Error('PEER_INBOX_UNAVAILABLE');
       const trustedDesktopQueueReceipt = readTrustedDesktopQueueReceipt(persistUserMessage);
       const directDesktopContext =
         trustedDesktopQueueReceipt !== undefined &&
@@ -1519,15 +1530,15 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         !so.fromMobileClient
           ? { origin: { kind: 'desktop' as const }, rawChannelText: trustedDesktopQueueReceipt.text }
           : undefined;
-      const mainOwnedSendContext = so[MAIN_OWNED_SEND_CONTEXT] ?? directDesktopContext;
+      const mainOwnedSendContext = so.peerInbox ? undefined : so[MAIN_OWNED_SEND_CONTEXT] ?? directDesktopContext;
       // Capture before handoff, reconciliation and mobile notes. Identity-bearing channels
       // still use MAIN_OWNED_SEND_CONTEXT.rawChannelText in core; do not mint owner identity.
-      const trustedUserText = typeof so[AUTO_REVIEW_SOURCE_CONTENT] === 'string'
+      const trustedUserText = so.peerInbox ? undefined : typeof so[AUTO_REVIEW_SOURCE_CONTENT] === 'string'
         ? so[AUTO_REVIEW_SOURCE_CONTENT] as string
         : mainOwnedSendContext?.origin.kind === 'desktop' ? mainOwnedSendContext.rawChannelText : undefined;
-      const autoReviewSourceContent = so[AUTO_REVIEW_SOURCE_CONTENT]
+      const autoReviewSourceContent = so.peerInbox ? '' : so[AUTO_REVIEW_SOURCE_CONTENT]
         ?? (typeof normalized === 'string' ? normalized : normalized.content) as UserMessage['content'];
-      let restoredAutoReviewIntent = so[AUTO_REVIEW_USER_INTENT];
+      let restoredAutoReviewIntent = so.peerInbox ? '' : so[AUTO_REVIEW_USER_INTENT];
       // The coordinator's scheduled continuation is not a new user message. Restore
       // the owning task's authored requests at dispatch, including later revocations.
       // Never use the agent-authored schedule prompt as evidence of permission.
@@ -1665,7 +1676,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         // Every Cindy harness consumes this exact-path pin at its provider
         // boundary: Codex sends a structured Skill item, Pi validates the live
         // command provenance, and Claude expands the attested file directly.
-        if (persistUserMessage && deps.captureCindyLearnInvocation) {
+        if (!so.peerInbox && persistUserMessage && deps.captureCindyLearnInvocation) {
           try {
             // Capture before Session.send: onAccepted persists this exact snapshot,
             // and the provider cannot start until that durable write completes.
@@ -1718,6 +1729,13 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
                 },
               }
             : resolveScheduledIntent ? { resolveAutoReviewUserIntent: resolveScheduledIntent } : {}),
+          ...(peerTurn && {
+            turnPermissionPolicy: peerTurn.policy,
+            beforeProviderStart: async () => {
+              await assertAppCurrent?.();
+              await peerTurn.beforeStart();
+            },
+          }),
           [AUTO_REVIEW_SOURCE_CONTENT]: autoReviewSourceContent,
           ...(so[AUTO_REVIEW_DELEGATED_CONTINUATION] ? { [AUTO_REVIEW_DELEGATED_CONTINUATION]: true as const } : {}),
           ...(so[INHERITED_CAPABILITY_SELECTION] !== undefined
@@ -1809,6 +1827,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
                         ...(persistUserMessage.sharedTaskAuthor ? { sharedTaskAuthor: persistUserMessage.sharedTaskAuthor } : {}),
                         // 来源标签数据(只用于归属展示,不是权限判据)。
                         ...(sourceDevice ? { sourceDevice } : {}),
+                        ...(so.peerInbox && { peerInbox: so.peerInbox }),
                         ...(persistUserMessage.sourcePlugin ? { sourcePlugin: persistUserMessage.sourcePlugin } : {}),
                         uuid: so.messageUuid,
                         ...(persistUserMessage[FORWARDED_REQUEST_RECEIPT]
@@ -1870,6 +1889,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
               }
             : undefined,
           onDispatching: () => {
+            peerTurn?.assertCurrent();
             if (resolveScheduledIntent) assertScheduledModes();
             if (persistUserMessage?.shouldBroadcast && !persistUserMessage.shouldBroadcast()) {
               throwIpcError(
@@ -1891,6 +1911,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           },
         }));
         sendAccepted = sendResult.accepted;
+        if (!sendAccepted) peerTurn?.stop();
         if (sendAccepted) {
           appContext?.consume();
           cleanupAfterAcceptance?.();
@@ -1958,6 +1979,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         );
       } catch (err) {
         if (!sendAccepted) {
+          peerTurn?.stop();
           await rewindPersistedUserMessageAfterClearIfStale();
           await cleanupRejectedMaterialization();
         }

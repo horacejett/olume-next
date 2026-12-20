@@ -608,6 +608,24 @@ export function createPeerInbox(ports: PeerInboxPorts) {
     return [...accepted, ...colleagues].filter(person => !seen.has(person.id) && Boolean(seen.add(person.id)));
   }
 
+  // 消息从领取到出队可能已换设备、撤回或解除联系人，发送前须复核同一代领取。
+  async function authorizeDelivery(messageId: string, clientId: string): Promise<() => void> {
+    const entry = (await localState()).claims[messageId];
+    const assertCurrent = () => {
+      if (disposed || !handlesHere() || !entry || entry.clientId !== clientId || entry.settlement
+        || local?.claims[messageId] !== entry || active.get(messageId)?.epoch !== entry.epoch) {
+        throw new PeerInboxError('CLAIM_LOST');
+      }
+    };
+    assertCurrent();
+    const renewed = await ports.request(`/inbox/messages/${messageId}/claim`, {
+      method: 'POST', body: { epoch: entry.epoch }, assertCurrent,
+    }) as { epoch?: number };
+    assertCurrent();
+    if (renewed?.epoch !== entry.epoch) throw new PeerInboxError('CLAIM_LOST');
+    return assertCurrent;
+  }
+
   function dispose(): void {
     disposed = true;
     cancelDebounce?.();
@@ -623,6 +641,7 @@ export function createPeerInbox(ports: PeerInboxPorts) {
     snapshot,
     act,
     settle,
+    authorizeDelivery,
     targets,
     thread: (threadId: string) => ports.request(`/inbox/threads/${threadId}`, { method: 'GET' }),
     isCapped: (actorId: string) => isPeerInboxCapReached(local?.autoRuns[actorId], ports.now(), preferences.hourlyCap),

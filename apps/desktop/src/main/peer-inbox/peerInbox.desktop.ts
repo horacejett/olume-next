@@ -11,6 +11,7 @@ import {
 } from '../appSessionState.js';
 import { getCurrentDbClientSnapshot } from '../localDb/client/current.js';
 import { createLogger } from '../logger.js';
+import { bindPeerInboxTurnOutcome as bindTurnOutcome } from './peerInboxTurn.js';
 import type { PeerInbox } from './peerInboxCore.js';
 import { createPeerInboxHolder, type PeerInboxHolderPorts, type PeerInboxHost } from './peerInboxHolderCore.js';
 import { PEER_INBOX_LOCAL_STATE_FILE } from './peerInboxLocalStateCore.js';
@@ -26,7 +27,7 @@ function lifetime(): number | null {
 
 // 宿主必须提供真实的回执绑定。队列与访客权限还未就绪时，不能注册只收不回的收件箱。
 export function createDesktopPeerInboxHolder(
-  host: PeerInboxHost, bindPeerInboxTurnOutcome: PeerInboxHolderPorts['bindTurnOutcome'],
+  host: PeerInboxHost, bindPeerInboxTurnOutcome: PeerInboxHolderPorts['bindTurnOutcome'] = bindTurnOutcome,
 ) {
   let disposed = false;
   const holder = createPeerInboxHolder({
