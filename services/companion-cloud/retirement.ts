@@ -47,11 +47,18 @@ function installation(owner: Owner, id: string) {
   return owner.preferences[id]?.find(row => row.key === installationKey);
 }
 
+function protectedInstallation(row: Preference | undefined) {
+  return row?.installGeneration !== undefined || row?.installReclaimRequired === true;
+}
+
 /** 仅在新版本真正提交时调用。回放旧认领回执不得替换会话或撤销新标记。 */
 export function bindInstallation(owner: Owner, id: string, row: Preference, principal: InstallationPrincipal) {
   // 旧端允许不带设备的记录。保留原值，但没有可信设备绑定就不能用于条件停用。
   const current = installationId(row.value, principal.deviceId);
-  if (current) {
+  // 关掉协商后仍可接管和同步，但不能把受保护的伙伴改成仅凭设备就能停用。
+  if (principal.installGeneration === undefined && protectedInstallation(installation(owner, id))) {
+    row.installReclaimRequired = true;
+  } else if (current) {
     row.installBinding = installBinding(principal, id, current, row.revision);
     if (principal.installGeneration !== undefined) row.installGeneration = principal.installGeneration;
   }
@@ -59,11 +66,18 @@ export function bindInstallation(owner: Owner, id: string, row: Preference, prin
   return forgetPendingDeletion(owner, id);
 }
 
-/** 迁出再迁回同一设备也需重新认领，旧会话不能复用原绑定。 */
-export function releaseHome(owner: Owner, id: string) {
+/** 0.0.64 重申同机主力时可能沿用安装 ID，且不再写认领。此时不能继续认可上一次绑定。 */
+export function updateHomeBinding(owner: Owner, id: string, changedHome: boolean, enabled: boolean) {
   const row = installation(owner, id);
-  delete row?.installBinding;
-  delete row?.installGeneration;
+  const guarded = enabled || protectedInstallation(row);
+  if (!changedHome && !guarded) return false;
+  if (row) {
+    delete row.installBinding;
+    delete row.installGeneration;
+    if (guarded) row.installReclaimRequired = true;
+  }
+  // 同机重申只撤销安装条件标记。显式账户删除仍按原合同处理。
+  if (!changedHome && deletionMarker(owner, id)?.pendingInstallRevision === undefined) return false;
   return forgetPendingDeletion(owner, id);
 }
 
@@ -177,8 +191,7 @@ function forgetPendingDeletion(owner: Owner, id: string) {
 /** 旧版仅能识别主力冲突。返回真实设备，让它停止本机重试并刷新，不能借同设备的另一份认领。 */
 export function checkLegacyDisable(owner: Owner, target: Actor, enabled: boolean) {
   const row = installation(owner, target.id);
-  if (!row) return;
-  if (enabled || row.installGeneration !== undefined)
+  if (enabled || protectedInstallation(row))
     throw new CloudError(409, "HOME_DEVICE_CONFLICT", { homeDeviceId: target.homeDeviceId });
   requireValue(deletionMarker(owner, target.id)?.pendingInstallRevision === undefined, 409, "INSTALLATION_CONFLICT");
 }

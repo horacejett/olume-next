@@ -1,115 +1,12 @@
-// 由 verify.mjs 放入一次性目录。两个客户端的请求都走本地真实 HTTP，仅在指定位置中断传输。
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { join } from "node:path";
-import { harness } from "../../services/companion-cloud/testHarness.ts";
-import { openCompanionSqliteStore } from "../../services/companion-cloud/sqlite-store.ts";
-import { openSqliteModelStorage } from "../../services/companion-cloud/modelStorage.ts";
-import { createDevice, waitFor } from "./current/apps/desktop/src/main/companion-cloud/__tests__/device.ts";
-import { createDevice as oldDevice } from "./legacy/apps/desktop/src/main/companion-cloud/__tests__/device.ts";
-
-const profile = {
-  status: "active",
-  displayName: "Local",
-  description: "",
-  soul: "cloud",
-  user: "",
-  systemPrompt: "",
-};
-const bot = "mixed_bot";
-const stops: Array<() => void> = [];
-afterEach(() => {
-  for (const stop of stops.splice(0)) stop();
-  vi.unstubAllGlobals();
-});
-
-interface Write {
-  method: string;
-  body: Record<string, unknown>;
-}
-
-async function fixture(sqlite: boolean, startOld = false) {
-  function init(dir: string) {
-    const db = openCompanionSqliteStore(join(dir, "state.sqlite"));
-    try {
-      db.importState({ version: 1, owners: {} });
-    } finally {
-      db.close();
-    }
-    return openSqliteModelStorage(dir);
-  }
-  const open = (enabled: boolean, root?: string) =>
-    harness(root, {
-      companionInstallRetirement: enabled,
-      openStorage: sqlite ? (root ? openSqliteModelStorage : init) : undefined,
-      authenticate: async (token) => {
-        if (token !== "e2emixed@studio") throw Error("拒绝");
-        return {
-          ownerId: "e2emixed",
-          deviceId: "studio",
-          sessionId: "test",
-          region: "cn",
-          expiresAt: Date.now() + 3600000,
-        };
-      },
-    });
-  let service = await open(true);
-  const restart = async (enabled: boolean) => {
-    await service.close();
-    service = await open(enabled, service.root);
-  };
-  const writes: Write[] = [];
-  const hooks: { beforePatch?: () => Promise<void>; loseReply?: string } = {};
-  const send = globalThis.fetch;
-  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
-    const { origin, pathname, search } = new URL(url);
-    expect(origin).toBe(process.env.OLUME_CHAT_LOOPBACK_URL);
-    const body = options.body ? (JSON.parse(String(options.body)) as Record<string, unknown>) : {};
-    const method = options.method!;
-    const patch = method === "PATCH" && body.disabled === true;
-    if (patch || String(body.key).startsWith("companion.deleted.v2:")) writes.push({ method, body });
-    if (patch) await hooks.beforePatch?.();
-    const response = await send(service.url + pathname + search, { ...options, redirect: "error" });
-    if (patch && hooks.loseReply) {
-      expect(response.status).toBe(200);
-      await response.text();
-      throw new Error(hooks.loseReply);
-    }
-    return response;
-  });
-  const first = await (startOld ? oldDevice : createDevice)("studio", () => [], { installationId: "A" });
-  stops.push(first.stop);
-  first.profiles.set(bot, { ...profile });
-  await first.refresh();
-  await waitFor(() => first.runtime.installConfirmed(bot), "确认 A");
-  await first.runtime.syncNow();
-  const actorId = first.actor(bot)!.id;
-  const actor = async () => (await first.api<Array<{ id: string }>>("/actors")).find((a) => a.id === actorId);
-  const markers = () => first.api("/preferences?key=companion.deleted.v2%3A" + actorId);
-  const competitor = async () => {
-    const next = await (startOld ? createDevice : oldDevice)("studio", () => [], { installationId: "B" });
-    stops.push(next.stop);
-    next.profiles.set(bot, { ...profile });
-    await next.refresh();
-    await waitFor(() => next.runtime.isShadowed(bot), "B 识别 A");
-    return async () => {
-      expect(await next.runtime.takeOver(bot)).toEqual({ ok: true });
-      expect(next.runtime.installConfirmed(bot)).toBe(true);
-    };
-  };
-  const resume = async (enabled: boolean) => {
-    first.stop();
-    await restart(enabled);
-    first.restart();
-    await first.refresh();
-  };
-  return { first, hooks, actor, markers, writes, resume, competitor };
-}
+import { describe, expect, it } from "vitest";
+import { bot, createDevice, fixture, oldDevice, waitFor } from "./devices.ts";
 
 describe.each(["json", "sqlite"])("%s", (format) => {
   it.each([false, true])("双方同机，另一版在最后一步前接管，旧版先启动 %s", async (old) => {
     const { first, hooks, actor, markers, competitor, writes, resume } = await fixture(
       format === "sqlite",
-      old,
+      old ? oldDevice : createDevice,
+      old ? createDevice : oldDevice,
     );
     hooks.beforePatch = await competitor();
     first.profiles.delete(bot);

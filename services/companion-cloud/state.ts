@@ -221,6 +221,8 @@ export interface Preference {
   installBinding?: string;
   /** 仅限启用安装保护时的认领。关闭协商不能让旧端接管未完成的本机停用。 */
   installGeneration?: number;
+  /** 原保护已失效，须在开启协商时重新认领，不能退回仅核对设备。 */
+  installReclaimRequired?: true;
   key: string;
   value: unknown;
   revision: number;
@@ -413,6 +415,9 @@ export function validateState(value: unknown): void {
           );
           keys.add(preference.key);
           integer(preference.revision, 1);
+          if (preference.installReclaimRequired !== undefined)
+            requireValue(preference.installReclaimRequired === true && preference.key === installationKey &&
+              actorId !== human.id && preference.installBinding === undefined);
           if (preference.installGeneration !== undefined) {
             integer(preference.installGeneration);
             requireValue(preference.installBinding !== undefined);

@@ -18,7 +18,7 @@ import {
   installationKey,
   publicPreference,
   recordDeletion,
-  releaseHome,
+  updateHomeBinding,
   retirement,
 } from "./retirement.ts";
 import { ownershipTarget, transferOwnership } from "./groupOwnership.ts";
@@ -948,7 +948,7 @@ export function createModel(
             );
           const changedHome = target.homeDeviceId !== b.homeDeviceId;
           target.homeDeviceId = text(b.homeDeviceId);
-          if (changedHome && releaseHome(o, target.id))
+          if (!("disabled" in b) && updateHomeBinding(o, target.id, changedHome, principal.installGeneration !== undefined))
             event(o, `actor:${a.id}`, "preference.changed", a.id, {});
           if (changedHome)
             for (const { host, r } of actorRooms(state, o, target.id)) {
