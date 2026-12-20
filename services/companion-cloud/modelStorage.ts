@@ -1,7 +1,7 @@
 import { lstatSync } from "node:fs";
 import path from "node:path";
 import { openCompanionSqliteStore } from "./sqlite-store.ts";
-import type { Actor, Execution, GroupRoom, Owner, Room, State } from "./state.ts";
+import type { Actor, Execution, GroupRoom, Message, Owner, Room, State } from "./state.ts";
 import { validateState } from "./state.ts";
 import { acquireStateWriter, openStore, requireValue } from "./store.ts";
 import { historicalRoomActorIds } from "./profileProjection.ts";
@@ -37,6 +37,7 @@ export interface ModelStorage {
   invitationRoomRefs(tokenHash: string): readonly ModelRoomRef[];
   threadIndex?: {
     accessView(roomId: string): State;
+    messagesBefore(ownerKey: string, roomId: string, before: bigint): Iterable<Message>;
     history(ownerKey: string, roomId: string, actorId: string): ThreadHistory;
   };
   heartbeat?<T>(roomId: string, executionId: string, renew: (state: State) => {
@@ -199,6 +200,7 @@ export function openSqliteModelStorage(dataDir: string): ModelStorage {
     invitationRoomRefs: storage.invitationRoomRefs,
     threadIndex: {
       accessView: roomId => state(key => storage.readThreadAccessOwner(key, roomId)),
+      messagesBefore: storage.messagesBefore,
       history: storage.readThreadHistory,
     },
     referencedMedia: storage.referencedMedia,

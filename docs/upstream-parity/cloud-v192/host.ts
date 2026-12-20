@@ -41,11 +41,25 @@ function load(name: string) {
 }
 const store = {};
 deps["./store.js"] = store;
-for (const name of ["types", "room", "state", "uploader", "store", "homes", "runtime"]) {
+const roomModules = process.env.ROOM_TEST === "1" ? ["mirror", "directRoom"] : [];
+for (const name of ["types", "room", ...roomModules, "state", "uploader", "store", "homes", "runtime"]) {
   const mod = load(name);
   if (name === "store") Object.assign(store, mod);
   deps["./" + name + ".js"] = deps["../" + name + ".js"] = mod;
 }
+export const {
+  createCompanionTranscriptCache,
+  createRoomScanFailureReporter,
+  ROOM_HISTORY_MAX_PAGES,
+  readAllRoomMessages,
+  readCompanionRoomHistory,
+  searchCompanionRooms,
+  transcriptPageOf,
+} = deps["./room.js"] as typeof import("./original/room.ts");
+export const { COMPANION_HISTORY_CLIENT_PREFIX } = (deps["./mirror.js"] ??
+  {}) as typeof import("./original/mirror.ts");
+export const { deliverDirectRoomMessage, directRoomSourceId } = (deps["./directRoom.js"] ??
+  {}) as typeof import("./original/directRoom.ts");
 export const { startCompanionCloud, readCompanionDeletionMarker } = deps[
   "./runtime.js"
 ] as typeof import("./original/runtime.ts");

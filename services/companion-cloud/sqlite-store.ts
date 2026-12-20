@@ -287,6 +287,8 @@ export function openCompanionSqliteStore(filename: string) {
       ORDER BY kind, position, key`),
     groupMembers: db.prepare(`SELECT payload FROM room_rows WHERE owner_key = ? AND room_id = ?
       AND kind = 'members' AND parent = '' ORDER BY position, key`),
+    messagesBefore: db.prepare(`SELECT payload FROM room_rows WHERE owner_key = ? AND room_id = ?
+      AND kind = 'messages' AND parent = '' AND position < ? ORDER BY position DESC`),
     threadReplies: db.prepare(`SELECT payload FROM room_rows WHERE owner_key = ? AND room_id = ?
       AND kind = 'messages' AND parent = '' AND lookup IS NOT NULL ORDER BY position, key`),
     threadMessage: db.prepare(`SELECT payload FROM room_rows WHERE owner_key = ? AND room_id = ?
@@ -419,6 +421,11 @@ export function openCompanionSqliteStore(filename: string) {
         caller.rooms.push(room);
       }
       return caller;
+    },
+    *messagesBefore(ownerKey: string, roomId: string, before: bigint) {
+      assertOpen();
+      for (const { payload } of sql.messagesBefore.iterate(ownerKey, roomId, before))
+        yield decode<Message>(payload);
     },
     readThreadHistory(ownerKey: string, roomId: string, actorId: string): ThreadHistory {
       assertOpen();

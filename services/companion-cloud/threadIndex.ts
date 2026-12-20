@@ -5,8 +5,6 @@ import { extractBotGroupThreadCodeRefs } from "./upstream/threadCodeRefs.ts";
 
 const responseAuthorsLimit = 8;
 const pageBytesLimit = 2 * 1024 * 1024;
-const processReadsPerSecond = 4;
-const accountReadsPerWindow = 8;
 const accountWindowMs = 10_000;
 
 export interface ThreadHistory {
@@ -101,7 +99,7 @@ export function threadIndexQuery(query: URLSearchParams) {
   return { limit, scope, cursor, needle: search.trim().toLocaleLowerCase() };
 }
 
-export function threadReadBudget(now: () => number) {
+export function roomReadBudget(now: () => number, processReadsPerSecond: number, accountReadsPerWindow: number) {
   let second = -1;
   let readCount = 0;
   let window = -1;

@@ -177,5 +177,5 @@ export function createGuestAuthorization(
       throw error;
     }
   }
-  return { capture, current, executionCurrent, executionRevoked };
+  return { account, capture, current, executionCurrent, executionRevoked };
 }

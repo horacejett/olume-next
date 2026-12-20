@@ -4,6 +4,6 @@ export default {
     environment: "node",
     maxWorkers: 1,
     testTimeout: 8000,
-    include: ["live/source.test.ts", "loopback.test.ts"],
+    include: ["live/source.test.ts", "live/dedup.test.ts", "loopback.test.ts", "rooms.test.ts"],
   },
 };

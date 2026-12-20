@@ -8,7 +8,7 @@ export async function guestFixture(
   options: Partial<CompanionCloudOptions> = {},
 ) {
   const h = await harness(undefined, options);
-  const { bot, human } = await setup(h);
+  const { bot, human, room: direct } = await setup(h);
   const room = (
     await h.call("/conversations", "POST", {
       operationId: randomUUID(),
@@ -32,7 +32,7 @@ export async function guestFixture(
   expect(join.status).toBe(200);
   const guest = (await h.call("/me", "GET", undefined, undefined, "two:a")).data
     .actor.id;
-  return { h, room, bot, human, guest, token };
+  return { h, room, direct, bot, human, guest, token };
 }
 export const guestPost = (
   h: H,

@@ -241,6 +241,9 @@ describe('BOT 独立进程入口', () => {
     expect(await (await recovered.accountRequest(conversationRoute + '/messages', message)).json()).toEqual(receipt);
     const messages = await (await recovered.accountRequest(conversationRoute + '/messages')).json();
     expect(messages).toHaveLength(1);
+    const matches = await recovered.accountRequest(conversationRoute + '/search?q=' + encodeURIComponent('合成附件'));
+    expect(matches.status).toBe(200);
+    expect(await matches.json()).toEqual(messages);
     const media = await recovered.accountRequest(conversationRoute + '/media/' + file.id);
     expect(media.status).toBe(200);
     const { url } = await media.json() as { url: string };

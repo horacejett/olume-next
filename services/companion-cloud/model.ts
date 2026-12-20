@@ -103,7 +103,8 @@ import {
   writeThreadRead,
 } from "./threads.ts";
 import { threadShareBlock, isThreadShare } from "./threadShares.ts";
-import { jsonThreadHistory, threadIndexPage, threadIndexQuery, threadReadBudget } from "./threadIndex.ts";
+import { jsonThreadHistory, threadIndexPage, threadIndexQuery, roomReadBudget } from "./threadIndex.ts";
+import { jsonRoomHistory, roomSearchPage, roomSearchQuery } from "./roomSearch.ts";
 import { readBotGroupThreadShareCard } from "./upstream/threadShare.ts";
 import {
   guestMode,
@@ -221,7 +222,9 @@ export function createModel(
   features: ModelFeatures = {},
 ) {
   const store = storage ?? openJsonModelStorage(dataDir);
-  const allowThreadRead = threadReadBudget(now);
+  const allowThreadRead = roomReadBudget(now, 4, 8);
+  // 单房间最多连续 10 页，独立计数，避免查历史耗尽话题读取预算。
+  const allowSearch = roomReadBudget(now, 40, 30);
   const inbox = features.peerInbox && readAccountAuthorization
     ? createInbox(store, readAccountAuthorization,
         o => event(o, `actor:${o.human.id}`, "inbox.changed", o.human.id, {}))
@@ -2283,22 +2286,35 @@ export function createModel(
   ): unknown {
     const parts = route.split("/").filter(Boolean);
     if (method === "GET" && parts[0] === "conversations" &&
-        parts.length === 3 && parts[2] === "threads") {
+        parts.length === 3 && (parts[2] === "threads" || parts[2] === "search")) {
       const roomId = parts[1]!;
       const state = store.threadIndex?.accessView(roomId) ?? store.read();
       const caller = state.owners[keyOf(ctx.principal)];
       requireValue(caller, 404, "CONVERSATION_NOT_FOUND");
       const requester = actor(caller, ctx.actorId);
       const host = roomOwner(state, ctx.principal, requester, roomId);
-      const group = room(host, roomId);
-      requireRoomAccess(host, group, requester);
-      requireValue(group.kind === "group", 400, "NOT_A_GROUP");
+      const targetRoom = room(host, roomId);
+      requireRoomAccess(host, targetRoom, requester);
       const hostKey = store.ownerKeyForHuman(host.human.id);
       requireValue(hostKey, 500, "INVALID_STORE");
+      if (parts[2] === "search") {
+        requireValue(guestAuthorization.account(ctx.principal)?.active, 401, "UNAUTHENTICATED");
+        if (host !== caller) {
+          const ref = { ownerId: host.human.externalId, region: ctx.principal.region };
+          requireValue(guestAuthorization.account(ref)?.active, 403, "PERMISSION_DENIED");
+        }
+        if (requester.kind === "bot") home(requester, ctx.principal);
+        const search = roomSearchQuery(query);
+        allowSearch(keyOf(ctx.principal));
+        const messages = store.threadIndex?.messagesBefore(hostKey, roomId, search.before) ??
+          jsonRoomHistory(targetRoom.messages, search.before);
+        return roomSearchPage(messages, search).map(message => publicMessage(message, requester.id));
+      }
+      requireValue(targetRoom.kind === "group", 400, "NOT_A_GROUP");
       const pagination = threadIndexQuery(query);
       allowThreadRead(keyOf(ctx.principal));
       const history = store.threadIndex?.history(hostKey, roomId, requester.id) ??
-        jsonThreadHistory(group, requester.id);
+        jsonThreadHistory(targetRoom, requester.id);
       return threadIndexPage(history, requester.id, pagination, message => publicMessage(message, requester.id));
     }
     if (route === "/executions/availability" && method === "POST") {
@@ -2499,7 +2515,19 @@ export function createModel(
       const { principal } = ctx;
       const caller = keyOf(principal);
       if (inbox && route.startsWith("/inbox/")) return inbox.authorizationKeys(caller, route, body);
-      if (method === "GET") return [caller];
+      if (method === "GET") {
+        // 查询只需要调用账户和所在共享群的宿主，不向授权桥展开其他成员。
+        const search = /^\/conversations\/([^/]+)\/search$/.exec(route);
+        if (!search) return [caller];
+        const id = search[1]!;
+        const hosts = store.roomOwnerKeys(id);
+        if (hosts.includes(caller)) return [caller];
+        return [caller, ...hosts.filter(host => {
+          const group = store.authorizationGroup(host, id);
+          return group?.region === principal.region && group.members.some(member =>
+            member.foreignOwner === caller && member.state === "joined");
+        })];
+      }
       const keys = new Set([caller]);
       function addGroup(host: string, group: AuthorizationGroup) {
         keys.add(host);
