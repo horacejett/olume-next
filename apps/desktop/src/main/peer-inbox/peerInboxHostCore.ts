@@ -55,6 +55,58 @@ export function hostPeerInboxRoute(route: ModelRoute | undefined): PeerInboxRout
   };
 }
 
+type PeerInboxTaskPorts = Pick<HostPeerInboxPorts,
+  'createId' | 'createTask' | 'discardTask' | 'enqueue' | 'isSessionUsable' | 'hasPendingInput'
+  | 'defaultRoute' | 'taskTitle' | 'publishChanged'>;
+
+export function createPeerInboxTaskHost(ports: PeerInboxTaskPorts): PeerInboxHost {
+  return {
+    async send(input) {
+      input.assertCurrent();
+      const created = !input.targetSessionId;
+      const sessionId = input.targetSessionId ?? ports.createId();
+      if (created) {
+        const route = input.route;
+        if (!route) return { ok: false, errorCode: 'ROUTE_UNAVAILABLE' };
+        await ports.createTask({
+          id: sessionId, title: input.title, agentKind: route.agentKind, model: route.model,
+          ...(route.providerId ? { providerId: route.providerId } : {}),
+          ...(route.effort ? { effort: route.effort } : {}),
+          ...(route.fastMode !== undefined ? { fastMode: route.fastMode } : {}),
+          workspaceKind: 'dialogue', permissionMode: 'default', deferRuntimeStart: true,
+        }, input.assertCurrent);
+      }
+      let result: Awaited<ReturnType<HostPeerInboxPorts['enqueue']>>;
+      const discardUnsent = async () => {
+        if (!created) return;
+        try {
+          input.assertCurrent();
+          await ports.discardTask(sessionId, input.assertCurrent);
+        } catch {
+          // 清理失败不能覆盖原来的入队错误。
+        }
+      };
+      try {
+        input.assertCurrent();
+        result = await ports.enqueue(sessionId, { clientId: input.clientId, text: input.message }, {
+          sourcePlugin: input.sourcePlugin, peerInbox: input.peerInbox, firstInput: created,
+        }, input.assertCurrent);
+      } catch (error) {
+        await discardUnsent();
+        throw error;
+      }
+      if (result.ok) return { ok: true, targetSessionId: sessionId };
+      await discardUnsent();
+      return { ok: false, errorCode: result.errorCode };
+    },
+    isSessionUsable: sessionId => ports.isSessionUsable(sessionId),
+    hasPendingInput: (sessionId, messageId, clientId, assertCurrent) => ports.hasPendingInput(sessionId, messageId, clientId, assertCurrent),
+    defaultRoute: () => ports.defaultRoute(),
+    taskTitle: name => ports.taskTitle(name),
+    broadcast: () => ports.publishChanged(),
+  };
+}
+
 export function createHostPeerInbox(ports: HostPeerInboxPorts) {
   const request: AccountPreferenceRequest = async (path, init) => {
     if (!ports.ready()) throw new AccountPreferenceError('UNAVAILABLE');
@@ -62,51 +114,7 @@ export function createHostPeerInbox(ports: HostPeerInboxPorts) {
   };
 
   const holder = createPeerInboxHolder({
-    host: {
-      async send(input) {
-        input.assertCurrent();
-        const created = !input.targetSessionId;
-        const sessionId = input.targetSessionId ?? ports.createId();
-        if (created) {
-          const route = input.route;
-          if (!route) return { ok: false, errorCode: 'ROUTE_UNAVAILABLE' };
-          await ports.createTask({
-            id: sessionId, title: input.title, agentKind: route.agentKind, model: route.model,
-            ...(route.providerId ? { providerId: route.providerId } : {}),
-            ...(route.effort ? { effort: route.effort } : {}),
-            ...(route.fastMode !== undefined ? { fastMode: route.fastMode } : {}),
-            workspaceKind: 'dialogue', permissionMode: 'default', deferRuntimeStart: true,
-          }, input.assertCurrent);
-        }
-        let result: Awaited<ReturnType<HostPeerInboxPorts['enqueue']>>;
-        const discardUnsent = async () => {
-          if (!created) return;
-          try {
-            input.assertCurrent();
-            await ports.discardTask(sessionId, input.assertCurrent);
-          } catch {
-            // 清理失败不能覆盖原来的入队错误。
-          }
-        };
-        try {
-          input.assertCurrent();
-          result = await ports.enqueue(sessionId, { clientId: input.clientId, text: input.message }, {
-            sourcePlugin: input.sourcePlugin, peerInbox: input.peerInbox, firstInput: created,
-          }, input.assertCurrent);
-        } catch (error) {
-          await discardUnsent();
-          throw error;
-        }
-        if (result.ok) return { ok: true, targetSessionId: sessionId };
-        await discardUnsent();
-        return { ok: false, errorCode: result.errorCode };
-      },
-      isSessionUsable: sessionId => ports.isSessionUsable(sessionId),
-      hasPendingInput: (sessionId, messageId, clientId, assertCurrent) => ports.hasPendingInput(sessionId, messageId, clientId, assertCurrent),
-      defaultRoute: () => ports.defaultRoute(),
-      taskTitle: name => ports.taskTitle(name),
-      broadcast: () => ports.publishChanged(),
-    },
+    host: createPeerInboxTaskHost(ports),
     request,
     preferences: createAccountPreferences({ request, operationPrefix: 'peer-inbox' }),
     subscribePreferenceChanges: listener => ports.subscribePreferenceChanges(key => { if (ports.ready()) listener(key); }),

@@ -1,4 +1,136 @@
 {
+  "peerInbox": {
+    "messageSource": "{{name}} 的 OLUME 发来",
+    "messageSourceUnnamed": "一条 OLUME 消息",
+    "title": "消息",
+    "taskTitle": "{{name}} 的消息",
+    "bell": {
+      "new": "有新消息"
+    },
+    "list": {
+      "open": "未处理",
+      "done": "已处理",
+      "emptyTitle": "还没有消息",
+      "emptyHint": "这里会显示同事和好友通过 OLUME 发来的消息。"
+    },
+    "summary": {
+      "ask": "收到后等你决定",
+      "scheduled": "每 {{n}} 分钟处理一次",
+      "now": "收到后马上处理"
+    },
+    "status": {
+      "recalled": "对方已撤回",
+      "working": "OLUME 正在处理",
+      "requested": "马上开始处理",
+      "requestedOn": "等 {{device}} 处理",
+      "failed": "没处理成，等你决定",
+      "capped": "这一小时自动处理到上限了，等你决定",
+      "ask": "等你决定",
+      "scheduled": "等定时处理",
+      "now": "等处理",
+      "replied": "已回复",
+      "noReply": "已处理，不用回",
+      "manual": "已标为已处理"
+    },
+    "request": {
+      "status": "想加你为好友",
+      "body": "{{name}} 想加你为好友。同意后，对方的 OLUME 可以给你发消息。",
+      "accept": "同意",
+      "decline": "拒绝"
+    },
+    "detail": {
+      "mine": "我的 OLUME",
+      "handle": "让 OLUME 处理",
+      "handleOn": "在 {{device}} 上处理",
+      "markDone": "标为已处理",
+      "markOpen": "标为未处理",
+      "openTask": "打开任务",
+      "recalled": "这条消息已被对方撤回。"
+    },
+    "note": {
+      "person": "交给 OLUME 后，会放进 {{name}} 的任务里处理。",
+      "message": "交给 OLUME 后，会为这条消息开一个任务。"
+    },
+    "arrival": {
+      "label": "收到后",
+      "ask": "我来决定",
+      "scheduled": "定时处理",
+      "now": "马上处理",
+      "default": "跟随默认（{{value}}）"
+    },
+    "settings": {
+      "title": "消息设置",
+      "receive": "接收消息",
+      "modeLabel": "收到的消息怎么接",
+      "device": "处理的电脑",
+      "thisDevice": "这台电脑",
+      "otherDevice": "另一台电脑",
+      "useThis": "改为这台电脑",
+      "every": "间隔",
+      "minutes": "{{n}} 分钟",
+      "cap": "每人自动处理上限",
+      "capValue": "每小时 {{n}} 次",
+      "hint": "只有这台电脑会处理，要换只能手动换。每个人可以单独设置收到后怎么办。"
+    },
+    "mode": {
+      "person": "每个人一条任务",
+      "personHint": "每个找你的人各开一条任务，之后都进这条",
+      "message": "每条消息开一个任务",
+      "messageHint": "每条消息单独开任务"
+    },
+    "welcome": {
+      "title": "开启消息",
+      "body": "开启后，同事和好友的 OLUME 可以给你发消息。你可以逐条决定是否处理。只有这台电脑会执行任务。",
+      "enable": "开启",
+      "hint": "之后可以在消息页右上角改。"
+    },
+    "unavailable": {
+      "title": "现在用不了消息",
+      "body": "请确认网络连接并登录 OLUME。"
+    },
+    "people": {
+      "title": "人",
+      "add": "加人",
+      "search": "搜索同事",
+      "friends": "好友",
+      "pending": "等对方同意",
+      "colleagues": "同事",
+      "emptyTitle": "还没有可以联系的人",
+      "emptyHint": "把名片码发给对方，或者粘贴对方的名片码来加人。",
+      "receiving": "已开启接收",
+      "notReceiving": "还没开启接收",
+      "send": "让 OLUME 发消息",
+      "remove": "删除好友",
+      "removeConfirm": "确认删除",
+      "recent": "最近往来",
+      "noRecent": "还没有往来",
+      "back": "返回消息",
+      "sendDraft": "请通过 OLUME 给 {{name}} 发送消息，内容如下。"
+    },
+    "add": {
+      "myCode": "我的名片码",
+      "copy": "复制",
+      "copied": "已复制",
+      "theirCode": "对方的名片码",
+      "find": "查找",
+      "request": "申请加好友",
+      "requested": "已申请，等对方同意",
+      "already": "你们已经可以互相发消息",
+      "self": "这是你自己的名片码",
+      "notFound": "没找到这个名片码",
+      "hint": "把名片码发给对方，对方申请后你在消息里同意。"
+    },
+    "error": {
+      "UNAVAILABLE": "现在用不了消息",
+      "RATE_LIMITED": "操作太频繁，稍后再试",
+      "NOT_FOUND": "这条内容已经不在了",
+      "CONFLICT": "已经被处理过了",
+      "NOT_HANDLING_DEVICE": "这台电脑不是处理消息的电脑",
+      "DEVICE_REQUIRED": "这台电脑还不能处理消息",
+      "OFFLINE": "网络连不上，稍后再试",
+      "FAILED": "没成功，稍后再试"
+    }
+  },
   "localAgent": {
     "createVisibleSessions": "在 {{appName}} 中创建可见任务",
     "createVisibleSessionsHint": "仅影响该应用之后打开的任务。消息会保存在 {{appName}} 中，关闭后已有任务仍保留。",
@@ -10874,6 +11006,7 @@
     "dismiss": "关闭"
   },
   "commonUi": {
+    "clearSearch": "清除搜索",
     "retry": "重试",
     "crossAgentConvert": {
       "asking": {
