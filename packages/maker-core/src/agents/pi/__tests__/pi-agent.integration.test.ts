@@ -348,6 +348,7 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
   }> = [];
   // 权限测试用的脚本化响应队列:非空时按序出队,空了回落默认 pong 文本。
   const scriptedResponses: string[] = [];
+  let validateRequest: ((body: { model?: string; reasoning_effort?: string; tools?: { type: string }[] }) => string | undefined) | undefined;
 
   beforeAll(async () => {
     agentHome = mkdtempSync(path.join(tmpdir(), 'pi-agent-int-'));
@@ -363,6 +364,12 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
           providerId: req.headers['x-cindy-pi-provider-id'] as string | undefined,
           body,
         });
+        const invalid = validateRequest?.(JSON.parse(body));
+        if (invalid) {
+          res.writeHead(400, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: invalid, type: 'invalid_request_error' } }));
+          return;
+        }
         res.writeHead(200, {
           'content-type': 'text/event-stream',
           'cache-control': 'no-cache',
@@ -384,6 +391,82 @@ describe.skipIf(!piAvailable)('PiAgent integration (real pi binary + fake gatewa
   afterAll(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(agentHome, { recursive: true, force: true });
+  });
+
+  async function sendCompletedTurn(handle: AgentSessionHandle, content: string) {
+    const events: AgentEvent[] = [];
+    const done = (async () => {
+      for await (const event of handle.events()) {
+        events.push(event);
+        if (event.type === 'done') break;
+      }
+    })();
+    await handle.send({ type: 'user', content });
+    await done;
+    expect(events.filter(event => event.type === 'error')).toEqual([]);
+    expect(events.at(-1)).toMatchObject({ type: 'done', data: { status: 'completed' } });
+    return events;
+  }
+
+  it('keeps Luna Chat tools usable on startup and switch without changing the selected effort', { timeout: 30_000 }, async () => {
+    const workingDir = mkdtempSync(path.join(tmpdir(), 'pi-luna-chat-'));
+    const fixture = path.join(workingDir, 'fixture.txt');
+    const providerId = 'custom-chat';
+    const luna = 'gpt-6-luna';
+    const other = 'gpt-6-sol';
+    const deps = buildDeps();
+    deps.capabilityAdditions = { availableModels: [luna, other].map(id => ({
+      id, displayName: id, contextWindow: 200_000, efforts: ['low', 'max'], defaultEffort: 'low',
+    })) };
+    deps.resolvePiNativeProviders = async () => ({
+      providers: [{ id: providerId, name: 'Custom Chat', baseUrl: endpoint + '/v1',
+        api: 'openai-completions', apiKeyEnvVar: 'CINDY_PI_API_KEY',
+        models: [luna, other].map(id => ({
+          id, reasoning: true, thinkingLevelMap: { low: 'low', max: 'max' },
+        })) }],
+      env: {},
+    });
+    let handle: AgentSessionHandle | undefined;
+    const start = seenRequests.length;
+    try {
+      validateRequest = body => body.model === luna && body.reasoning_effort && body.reasoning_effort !== 'none'
+        && body.tools?.some((tool: { type: string }) => tool.type === 'function')
+        ? 'Function tools with reasoning_effort are not supported for gpt-6-luna in /v1/chat/completions.' : undefined;
+      writeFileSync(fixture, 'LUNA_READ_RESULT');
+      scriptedResponses.push([
+        { choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'luna-read',
+          type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: fixture }) },
+        }] }, finish_reason: null }] },
+        { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] },
+      ].map(chunk => `data: ${JSON.stringify({ id: 'luna-chat', object: 'chat.completion.chunk',
+        created: 1, model: luna, ...chunk })}\n\n`).join('') + 'data: [DONE]\n\n', chatCompletionsStreamBody('read complete', luna));
+      handle = await new PiAgent(deps).startSession({ sessionId: 'luna-chat', workingDir,
+        providerId, model: luna, effort: 'max', permissionMode: 'bypassPermissions' });
+      await sendCompletedTurn(handle, 'Read fixture.txt and reply briefly.');
+      expect(handle.getEffort!()).toBe('max');
+      for (const id of [other, luna, other]) {
+        await handle.setModel!(id, { providerId });
+        await sendCompletedTurn(handle, 'Reply again.');
+        expect(handle.getEffort!()).toBe('max');
+      }
+      const requests = seenRequests.slice(start);
+      expect(requests.map(row => row.url)).toEqual(Array(5).fill('/v1/chat/completions'));
+      const bodies = requests.map(row => JSON.parse(row.body));
+      expect(bodies.map(body => [body.model, body.reasoning_effort])).toEqual([
+        [luna, 'none'], [luna, 'none'], [other, 'max'], [luna, 'none'], [other, 'max'],
+      ]);
+      expect(bodies[1].messages).toContainEqual(expect.objectContaining({
+        role: 'tool', tool_call_id: 'luna-read', content: expect.stringContaining('LUNA_READ_RESULT'),
+      }));
+      for (const body of bodies) expect(body.tools).toContainEqual(expect.objectContaining({
+        type: 'function', function: expect.objectContaining({ name: 'read' }),
+      }));
+    } finally {
+      validateRequest = undefined;
+      scriptedResponses.length = 0;
+      await handle?.close();
+      rmSync(workingDir, { recursive: true, force: true });
+    }
   });
 
   function buildDeps(): AgentDeps {

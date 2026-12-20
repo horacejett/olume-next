@@ -74,7 +74,12 @@ describe('ChatInput:换位置进切换事务', () => {
   });
 
   it('回声匹配把位置算进意图;登记时写入位置;换电脑不写本机新建任务记忆', () => {
-    expect(chatInputSource).toContain('registeredIntent.agentDeviceId === relocateTo;');
+    const match = chatInputSource.match(/const registeredIntentMatchesCurrent =[^;]+;/)?.[0];
+    expect(match?.replace(/\s+/g, ' ')).toContain(
+      '&& (registeredIntent.agentDeviceId === relocateTo || ' +
+      '(registeredIntentRev !== intentRevAtSend && registeredIntent.agentDeviceId === null && ' +
+      'relocateTo === undefined && agentDeviceId === null && !deviceLinkDeviceId && !remoteHostId));',
+    );
     expect(chatInputSource).toContain(
       '...(relocateTo !== undefined ? { agentDeviceId: relocateTo } : {}),',
     );

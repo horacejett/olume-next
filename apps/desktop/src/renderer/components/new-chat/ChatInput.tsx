@@ -7146,13 +7146,16 @@ export function ChatInput({
         // 只认 target + model —— main 解析出什么来源,都是我这一份意图。
         // 「用户又点了一次」仍由写序号守卫独立覆盖,不靠这一维。
         const registeredIntent = makerChatStore.getAgentSwitchIntent(sourceSessionId);
+        const registeredIntentRev = makerChatStore.getAgentSwitchIntentRev(sourceSessionId);
         const registeredIntentMatchesCurrent =
           registeredIntent !== null &&
           registeredIntent.target === targetAgentKind &&
           registeredIntent.model === newModelId &&
           (providerId === null || registeredIntent.providerId === providerId) &&
-          // 位置同样是这份意图的一部分:没换位置时 main 的投影也不带该字段。
-          registeredIntent.agentDeviceId === relocateTo;
+          (registeredIntent.agentDeviceId === relocateTo ||
+            (registeredIntentRev !== intentRevAtSend &&
+              registeredIntent.agentDeviceId === null && relocateTo === undefined &&
+              agentDeviceId === null && !deviceLinkDeviceId && !remoteHostId));
         const ackAction = resolveAgentSwitchAckAction({
           deferred: result.deferred === true,
           switched: result.switched,
@@ -7164,7 +7167,7 @@ export function ChatInput({
             writeSeqAtStart: writeSeq,
             writeSeqNow: getAgentSwitchWriteSeq(sourceSessionId),
             intentRevAtStart: intentRevAtSend,
-            intentRevNow: makerChatStore.getAgentSwitchIntentRev(sourceSessionId),
+            intentRevNow: registeredIntentRev,
           },
         });
         // 被更新的选择超车 → 这次点选没有落地(权威值属于后来那次),按「没切」上报:
@@ -7338,6 +7341,7 @@ export function ChatInput({
       modelMemory,
       taskComputerModelMemory,
       deviceLinkDeviceId,
+      remoteHostId,
       agentLocationAware,
       agentDeviceId,
       effectiveAgentDeviceId,
