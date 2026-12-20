@@ -83,6 +83,31 @@ afterEach(() => {
   resetOutboundFetchStateForTest();
 });
 
+describe('account-bound dispatch', () => {
+  it.each([null, 'http://127.0.0.1:7890'])('checks the owner after resolving the route via %s', async proxy => {
+    const direct = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected fetch'));
+    let active = true;
+    resolverState.resolve.mockImplementation(async () => { active = false; return proxy; });
+    try {
+      await expect(outboundFetch('https://chat.example/v1/inbox/settings', {}, () => {
+        if (!active) throw new Error('OWNER_CHANGED');
+      })).rejects.toThrow('OWNER_CHANGED');
+      expect(direct).not.toHaveBeenCalled();
+      expect(undiciState.fetch).not.toHaveBeenCalled();
+    } finally {
+      direct.mockRestore();
+    }
+  });
+
+  it('prevents a guarded proxy request from following a second hop', async () => {
+    resolverState.resolve.mockResolvedValue('http://127.0.0.1:7890');
+    const before = vi.fn();
+    await outboundFetch('https://chat.example/v1/inbox/settings', {}, before);
+    expect(before).toHaveBeenCalledOnce();
+    expect(undiciState.fetch).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ redirect: 'error' }));
+  });
+});
+
 describe('resolveOutboundDispatcher', () => {
   it('returns the caller fallback when the resolver says direct', async () => {
     const fallback = new UndiciAgent();

@@ -783,6 +783,7 @@ export async function resolveOutboundDispatcher(
 export const outboundFetch = (async (
   input: Parameters<typeof globalThis.fetch>[0],
   init?: Parameters<typeof globalThis.fetch>[1],
+  beforeDispatch?: () => void,
 ) => {
   const target =
     typeof input === 'string'
@@ -792,14 +793,24 @@ export const outboundFetch = (async (
         : ((input as { url?: string }).url ?? '');
   const signal = signalOf(input, init);
   const dispatcher = await resolveOutboundDispatcher(target, { signal });
-  if (!dispatcher) return globalThis.fetch(input, init);
+  // 授权检查放在代理解析和请求准备之后，不能自动把带身份的请求转发给下一跳。
+  if (beforeDispatch && init?.redirect !== 'manual') init = { ...init, redirect: 'error' };
+  if (!dispatcher) {
+    beforeDispatch?.();
+    return globalThis.fetch(input, init);
+  }
   const request = await normalizeForUndici(input, init);
   if (request.init.redirect !== 'follow') {
+    beforeDispatch?.();
     // 调用方要 manual / error 语义(插件 network 槽靠 manual 逐跳守门),原样交给 undici。
     return undiciFetch(request.url as never, { ...request.init, dispatcher } as never);
   }
   return followRedirectsThroughProxy(request, dispatcher, signal);
-}) as unknown as typeof globalThis.fetch;
+}) as unknown as (
+  input: Parameters<typeof globalThis.fetch>[0],
+  init?: Parameters<typeof globalThis.fetch>[1],
+  beforeDispatch?: () => void,
+) => Promise<Response>;
 
 function signalOf(
   input: Parameters<typeof globalThis.fetch>[0],
