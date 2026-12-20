@@ -1,0 +1,28 @@
+{
+  "name": "@cindy/agent-net",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./portable": "./src/portable.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@cindy/agent-net-protocol": "workspace:*",
+    "@cindy/device-link": "workspace:*",
+    "@cindy/device-link-protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "*",
+    "typescript": "^5.7.0",
+    "vitest": "^3.2.4"
+  },
+  "license": "Apache-2.0"
+}
