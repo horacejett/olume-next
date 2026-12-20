@@ -1,21 +1,20 @@
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
-import Database from 'better-sqlite3';
 
 import { createLogger } from '../../logger.js';
-import { ensureReady, getDrizzle, getRawDb } from '../index.js';
+import { ensureReady, getRawDb, markRuntimeDbCorrupt } from '../index.js';
 import type * as schema from '../schema.js';
-import { isSqliteVecAvailable } from '../sqliteVecLoader.js';
+import { createDbClientForHandle } from './createDbClientForHandle.js';
+import { isSqliteCorruption } from './sqliteCorruption.js';
 import { DbErrorBoundary } from './DbErrorBoundary.js';
 import type { DbTransport } from './DbTransport.js';
 import { UtilityProcessTransport } from './UtilityProcessTransport.js';
 import { WorkerThreadTransport } from './WorkerThreadTransport.js';
 import { createDrizzleProxy } from './drizzleProxy.js';
 import type { DbTxArgsByName, DbTxName, DbTxResultByName } from './tx/types.js';
-import { tx as runInprocTx } from '../worker/opHandlers/tx.js';
 import type { LocalWorktreeReference } from '../worker/worktreeReferences.js';
-import { readLocalWorktreeReferences } from '../worker/worktreeReferences.js';
 
 export interface DbClient {
+  withMaintenanceRead?<T>(operation: (reportCorruption: () => void) => Promise<T>): Promise<T>;
   /** Optional only for legacy transports; callers must preserve on absence. */
   readLocalWorktreeReferences?(): Promise<LocalWorktreeReference[]>;
   query<T = unknown>(sql: string, params?: unknown[]): Promise<T[]>;
@@ -31,6 +30,7 @@ export interface DbClient {
   ): Promise<DbTxResultByName[N]>;
   tx<R = unknown>(name: string, args: unknown, transferList?: unknown[]): Promise<R>;
   drizzle: BetterSQLite3Database<typeof schema>;
+  readonly corruptionError?: Error | null;
   readonly vecAvailable: boolean;
   dispose(): Promise<void>;
 }
@@ -47,6 +47,7 @@ export interface CreateDbClientOptions {
   betterSqliteModulePath?: string;
   workerScriptPath?: string;
   useInlineWorker?: boolean;
+  onCorruption?: (error: Error) => void;
 }
 
 export async function createDbClient(opts: CreateDbClientOptions = {}): Promise<DbClient> {
@@ -55,8 +56,9 @@ export async function createDbClient(opts: CreateDbClientOptions = {}): Promise<
   }
 
   const kind = resolveTransportKind(opts.transport);
-  let transport = createTransport(kind, opts);
-  const boundary = new DbErrorBoundary();
+  const boundary = new DbErrorBoundary({ onCorruption: opts.onCorruption });
+  const transportOptions = { ...opts, onCorruption: (error: Error) => boundary.observeError(error) };
+  let transport = createTransport(kind, transportOptions);
   let disposed = false;
   let unavailableError: Error | null = null;
   const bindTransportEvents = (): void => {
@@ -70,11 +72,12 @@ export async function createDbClient(opts: CreateDbClientOptions = {}): Promise<
 
   const rebindTerminationHandler = (): void => {
     if (kind === 'utility-process') return;
+    const observedTransport = transport;
     transport.onTerminated((info) => {
-      if (disposed) return;
+      if (disposed || transport !== observedTransport) return;
       const { shouldRestart } = boundary.onWorkerTerminated(info);
       if (shouldRestart && kind === 'worker-thread') {
-        transport = createTransport(kind, opts);
+        transport = createTransport(kind, transportOptions);
         bindTransportEvents();
         rebindTerminationHandler();
       } else {
@@ -85,6 +88,20 @@ export async function createDbClient(opts: CreateDbClientOptions = {}): Promise<
   rebindTerminationHandler();
 
   const client: DbClient = {
+    withMaintenanceRead: operation => withTransport('maintenanceScan', async () => {
+      const reportCorruption = () => {
+        if (disposed || boundary.failure) return;
+        const error = Object.assign(new Error('database scan detected corruption'), { code: 'SQLITE_CORRUPT' });
+        if (transport instanceof WorkerThreadTransport) transport.recordCorruption(error);
+        else boundary.observeError(error);
+      };
+      try {
+        return await operation(reportCorruption);
+      } catch (error) {
+        if (isSqliteCorruption(error)) reportCorruption();
+        throw error;
+      }
+    }),
     readLocalWorktreeReferences: () =>
       withTransport('worktreeReferences', () => transport.send('worktreeReferences')),
     query: (sql, params) =>
@@ -96,6 +113,7 @@ export async function createDbClient(opts: CreateDbClientOptions = {}): Promise<
     tx: (name: string, args: unknown, transferList?: unknown[]) =>
       withTransport('tx', () => transport.send('tx', { name, args }, transferList)),
     drizzle: createDrizzleProxy(() => transport) as BetterSQLite3Database<typeof schema>,
+    get corruptionError() { return boundary.failure; },
     get vecAvailable() {
       return (transport as DbTransport & { isVecAvailable?: boolean }).isVecAvailable ?? false;
     },
@@ -107,6 +125,8 @@ export async function createDbClient(opts: CreateDbClientOptions = {}): Promise<
   };
 
   async function withTransport<T>(opName: string, fn: () => Promise<T>): Promise<T> {
+    if (disposed) throw new Error('DbClient is disposed');
+    boundary.assertAvailable();
     if (unavailableError) throw unavailableError;
     return boundary.wrap(opName, fn);
   }
@@ -122,26 +142,15 @@ export async function createInprocDbClient(opts: CreateDbClientOptions = {}): Pr
     }
   }
 
-  return {
-    readLocalWorktreeReferences: async () =>
-      readLocalWorktreeReferences(getRawDb(), Database, opts.nativeBinding),
-    query: async <T = unknown>(sql: string, params: unknown[] = []) =>
-      getRawDb().prepare(sql).all(...params) as T[],
-    queryOne: async <T = unknown>(sql: string, params: unknown[] = []) =>
-      getRawDb().prepare(sql).get(...params) as T | undefined,
-    exec: async (sql, params = []) => getRawDb().prepare(sql).run(...params),
-    tx: async (name: string, args: unknown) =>
-      runInprocTx(getRawDb(), { name, args }) as never,
-    get drizzle() {
-      return getDrizzle();
+  const db = getRawDb();
+  return createDbClientForHandle({
+    db,
+    nativeBinding: opts.nativeBinding,
+    onCorruption: (error) => {
+      markRuntimeDbCorrupt(db, error);
+      opts.onCorruption?.(error);
     },
-    get vecAvailable() {
-      return isSqliteVecAvailable();
-    },
-    dispose: async () => {
-      // The legacy in-proc handle is owned by the existing localDb lifecycle.
-    },
-  };
+  });
 }
 
 function resolveTransportKind(explicit?: DbTransportKind): DbTransportKind {
@@ -167,5 +176,6 @@ function createTransport(kind: DbTransportKind, opts: CreateDbClientOptions): Db
     betterSqliteModulePath: opts.betterSqliteModulePath,
     workerScriptPath: opts.workerScriptPath,
     useInlineWorker: opts.useInlineWorker,
+    onCorruption: opts.onCorruption,
   });
 }

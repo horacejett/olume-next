@@ -1,5 +1,8 @@
 import fs from 'node:fs';
 
+import { isIpcError } from '../../shared/ipc-errors.js';
+import { readDbSlimmingScan } from './dbSlimmingScan.js';
+import { isSqliteCorruption } from './client/sqliteCorruption.js';
 import { runDbSlimmingMaintenance } from './dbSlimmingMaintenance';
 import type {
   DbSlimmingProcessCommand,
@@ -77,6 +80,22 @@ processPort.on('message', (event) => {
     const resolve = releaseCommit;
     releaseCommit = null;
     resolve?.();
+    return;
+  }
+  if (command?.type === 'scan' && !started && command.input) {
+    started = true;
+    try {
+      post({ type: 'scan-result', row: readDbSlimmingScan(command.input) });
+    } catch (error) {
+      post({
+        type: 'error',
+        error: {
+          message: error instanceof Error ? error.message : String(error),
+          code: isSqliteCorruption(error) ? 'SQLITE_CORRUPT'
+            : isIpcError(error) && error.code === 'PRECONDITION_FAILED' ? error.code : undefined,
+        },
+      });
+    }
     return;
   }
   if (command?.type !== 'start' || started || !command.input) return;

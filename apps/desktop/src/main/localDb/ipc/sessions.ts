@@ -1402,10 +1402,10 @@ export function registerSessionIpc(
   // 会话仍弹「应用退出中断」。注入而非让 sessionActiveTurn 直接 import,避免
   // 反向依赖成环(本文件已 import sessionActiveTurn)。
   setOnSessionTurnEndedPersisted(
-    (sid, endedAt, capturedOwnerScope) =>
+    (sid, patch, capturedOwnerScope) =>
       broadcastSessionPatched(
         sid,
-        { lastTurnEndedAt: endedAt },
+        patch,
         capturedOwnerScope as OwnerScope | undefined,
       ),
     captureOwnerScope,
@@ -1982,7 +1982,7 @@ export function registerSessionIpc(
         workspaceKind: updated.workspaceKind,
       });
       if (isOwnerScopeCurrent(ownerScope)) {
-        broadcastSessionPatched(sid, { status: 'active' }, ownerScope);
+        broadcastSessionPatched(sid, { status: 'active', lastTurnInboxPolicy: null }, ownerScope);
       }
       scheduleWorktreeRecycleForStatusChange(sid, 'active');
       notifyGhostSessionStatusChange(sid, 'active', updated.workingDir);
@@ -2353,6 +2353,7 @@ export async function updateSessionInDb(
             ...p,
             ...(p.pinnedAt !== undefined ? { pinnedAt: updated.pinnedAt } : {}),
             ...(p.status !== undefined ? { status: broadcastStatus } : {}),
+            ...(p.status === 'active' && { lastTurnInboxPolicy: updated.lastTurnInboxPolicy }),
             ...(p.pinnedAt !== undefined && updated.pinnedAt === null ? { summary: null } : {}),
             ...(p.pinnedAt !== undefined && updated.pinnedAt !== null
               ? { status: broadcastStatus }
@@ -2539,7 +2540,10 @@ export async function patchSessionMetaInDb(
   const broadcastPatch =
     patch.pinnedAt !== undefined && updated.pinnedAt == null ? { ...patch, summary: null } : patch;
   if (isOwnerScopeCurrent(ownerScope)) {
-    broadcastSessionPatched(sessionId, broadcastPatch, ownerScope);
+    broadcastSessionPatched(sessionId, {
+      ...broadcastPatch,
+      ...(patch.status === 'active' && { lastTurnInboxPolicy: updated.lastTurnInboxPolicy }),
+    }, ownerScope);
   }
   if (patch.pinnedAt !== undefined && updated.pinnedAt != null) {
     void import('../../sessionTaskSummary.js').then((m) =>
@@ -2741,7 +2745,10 @@ export async function setSessionsStatusInDb(
       workingDir: item.workingDir,
       workspaceKind: item.workspaceKind,
     });
-    broadcastSessionPatched(item.sessionId, { status: item.status }, ownerScope);
+    broadcastSessionPatched(item.sessionId, {
+      status: item.status,
+      ...(item.status === 'active' && { lastTurnInboxPolicy: null }),
+    }, ownerScope);
     scheduleWorktreeRecycleForStatusChange(item.sessionId, item.status, {
       ownerScope,
       mediaDb: dbClient.drizzle,

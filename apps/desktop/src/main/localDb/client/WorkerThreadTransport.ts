@@ -14,18 +14,24 @@ import {
   createDbTransportError,
   DB_TRANSPORT_NOT_SENT,
   DB_TRANSPORT_OUTCOME_UNKNOWN,
+  type SerializedDbError,
   type DbTransport,
   type DbTransportTerminationInfo,
   type LogEvent,
   type RpcRequest,
+  type RpcResponse,
   type VecStatusEvent,
   type WorkerMessage,
 } from './DbTransport.js';
+import { isSqliteCorruption, createCorruptDbUnavailableError } from './sqliteCorruption.js';
 import { isBackgroundDbRpc } from './rpcAdmission.js';
 import { TASK_DATABASE_NAME } from '../worker/worktreeReferences.js';
 
 const WORKER_CODE = `
 const TASK_DATABASE_NAME = new RegExp(${JSON.stringify(TASK_DATABASE_NAME.source)});
+const isSqliteCorruption = ${isSqliteCorruption.toString()};
+const createCorruptDbUnavailableError = ${createCorruptDbUnavailableError.toString()};
+let corruptionError = null;
 const TOOL_RESULT_PERSIST_CONTENT_LIMIT = ${TOOL_RESULT_PERSIST_CONTENT_LIMIT};
 const TOOL_RESULT_PERSIST_TRUNCATION_SUFFIX = ${JSON.stringify(TOOL_RESULT_PERSIST_TRUNCATION_SUFFIX)};
 const compactToolCardResult = ${compactToolCardResult.toString()};
@@ -84,6 +90,7 @@ function applyPragmas(nextDb) {
   nextDb.pragma('mmap_size = 268435456');
   nextDb.pragma('cache_size = -65536');
   nextDb.pragma('busy_timeout = 5000');
+  nextDb.pragma('analysis_limit = 1000');
 }
 
 function registerCjkSeg(nextDb) {
@@ -405,15 +412,21 @@ function readLocalWorktreeReferences() {
     const file = path.join(root, name);
     if (!fs.lstatSync(file).isFile()) throw new Error('task database is not a regular file');
     const isCurrent = file === currentPath;
-    const nextDb = isCurrent ? db : new Database(file, {
-      readonly: true, fileMustExist: true,
-      ...(workerData && workerData.nativeBinding ? { nativeBinding: workerData.nativeBinding } : {}),
-    });
+    let nextDb;
     try {
+      nextDb = isCurrent ? db : new Database(file, {
+        readonly: true, fileMustExist: true,
+        ...(workerData && workerData.nativeBinding ? { nativeBinding: workerData.nativeBinding } : {}),
+      });
       const references = nextDb.transaction(() => nextDb.prepare(worktreeReferenceQuery(nextDb)).all())();
       rows.push(...references.map((row) => ({ ...row, currentDatabase: isCurrent })));
+    } catch (error) {
+      if (!isCurrent && isSqliteCorruption(error)) {
+        throw Object.assign(new Error('Task reference source is corrupt'), { code: 'DB_REFERENCE_SOURCE_CORRUPT', cause: error });
+      }
+      throw error;
     } finally {
-      if (!isCurrent) nextDb.close();
+      if (!isCurrent && nextDb) nextDb.close();
     }
   }
   const after = fs.readdirSync(root).filter((name) => TASK_DATABASE_NAME.test(name));
@@ -1134,7 +1147,7 @@ function sessionsSetStatus(readyDb, args) {
     'SELECT id, title, working_dir AS workingDir, workspace_kind AS workspaceKind, status, source FROM sessions WHERE id = ? LIMIT 1',
   );
   const updateSession = readyDb.prepare(
-    'UPDATE sessions SET status = ?, updated_at = ? WHERE id = ? RETURNING id, title, working_dir AS workingDir, workspace_kind AS workspaceKind, remote_host_id AS remoteHostId, source',
+    'UPDATE sessions SET status = ?, last_turn_inbox_policy = CASE WHEN ? THEN NULL ELSE last_turn_inbox_policy END, updated_at = ? WHERE id = ? RETURNING id, title, working_dir AS workingDir, workspace_kind AS workspaceKind, remote_host_id AS remoteHostId, source',
   );
   return readyDb.transaction(() => {
     const applied = [];
@@ -1152,7 +1165,7 @@ function sessionsSetStatus(readyDb, args) {
           code: 'PRECONDITION_FAILED',
         });
       }
-      const updated = updateSession.get(status, now, sessionId);
+      const updated = updateSession.get(status, status === 'active' ? 1 : 0, now, sessionId);
       if (closeSharedTasks && status === 'archived') {
         readyDb.prepare(CLOSE_SHARED_TASKS_FOR_SESSION_SQL).run(now, sessionId);
       }
@@ -2646,24 +2659,40 @@ parentPort.on('message', async (req) => {
   const startedAt = performance.timeOrigin + performance.now();
   const timing = () => ({ startedAt, finishedAt: performance.timeOrigin + performance.now() });
   try {
+    if (workerData.corruptionFlag && Atomics.load(workerData.corruptionFlag, 0)) {
+      corruptionError ??= new Error('database corruption reported by another connection');
+    }
+    if (corruptionError && req.op !== 'closeDb') throw createCorruptDbUnavailableError(corruptionError);
     const result = await dispatch(req.op, req.args);
     parentPort.postMessage({ id: req.id, ok: true, result, timing: timing() });
   } catch (err) {
+    if (isSqliteCorruption(err)) corruptionError ??= err;
     parentPort.postMessage({ id: req.id, ok: false, error: rpcError(err), timing: timing() });
   }
 });
 `;
 
-interface PendingRpc {
+interface RpcDispatch {
   op: string;
   enqueuedAt: number;
   dispatchedAt: number;
+}
+
+interface PendingRpc extends RpcDispatch {
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
   timeout: ReturnType<typeof setTimeout>;
   /** 当前预算窗口的起点(挂钟)。跨睡眠重武装时会重置,见 evaluateRpcTimeout。 */
   sentAtMs: number;
   background: boolean;
+}
+
+interface TimedOutRpc extends RpcDispatch {
+  timedOutAt: number;
+}
+
+function elapsedMs(from: number, to: number): number {
+  return Math.round(Math.max(0, to - from));
 }
 
 interface QueuedRpc {
@@ -2683,6 +2712,23 @@ interface QueuedRpc {
  * 挂起过(系统睡眠 / dark wake 间隙),不是事件循环正常的毫秒级调度延迟。
  */
 const SLEEP_DETECTION_SLACK_MS = 5_000;
+const RPC_SLOW_DEBUG_MS = 250;
+const RPC_SLOW_WARN_MS = 1_000;
+const LOGGED_OPS = new Set([
+  'rawAll',
+  'rawGet',
+  'query',
+  'queryOne',
+  'run',
+  'exec',
+  'tx',
+  'closeDb',
+  'worktreeReferences',
+]);
+
+function normalizeLoggedOp(op: string): string {
+  return LOGGED_OPS.has(op) ? op : 'other';
+}
 
 /** RPC 超时评估结果:reject = 真超时;rearm = 定时器横跨系统睡眠,应重置预算续等。 */
 export type RpcTimeoutVerdict =
@@ -2712,6 +2758,7 @@ export function evaluateRpcTimeout(
 type EventName = 'log' | 'vec-status';
 
 export interface WorkerThreadTransportOptions {
+  onCorruption?: (error: Error) => void;
   userId?: string;
   dbPath?: string;
   drizzleDir?: string;
@@ -2747,7 +2794,12 @@ export class WorkerThreadTransport implements DbTransport {
   private nextId = 1;
   private closed = false;
   private closing = false;
+  private corruptionError: Error | null = null;
+  private readonly corruptionFlag = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
   private vecLoaded = false;
+  // 超时后只保留有界的计时记录，不保存 SQL、实参、结果或回调。
+  private static readonly MAX_TIMED_OUT_RPCS = 128;
+  private readonly timedOut = new Map<number, TimedOutRpc>();
   private readonly pending = new Map<number, PendingRpc>();
   private readonly queued: QueuedRpc[] = [];
   private readonly eventListeners = new Map<EventName, Set<(payload: unknown) => void>>();
@@ -2760,6 +2812,9 @@ export class WorkerThreadTransport implements DbTransport {
   }
 
   send<R = unknown>(op: string, args?: unknown, transferList?: unknown[]): Promise<R> {
+    if (this.corruptionError && op !== 'closeDb') {
+      return Promise.reject(createCorruptDbUnavailableError(this.corruptionError));
+    }
     if (this.closed || this.closing) {
       return Promise.reject(
         createDbTransportError(DB_TRANSPORT_NOT_SENT, 'db worker transport is closed'),
@@ -2958,6 +3013,25 @@ export class WorkerThreadTransport implements DbTransport {
         return;
       }
       this.pending.delete(id);
+      const { enqueuedAt, dispatchedAt } = pending;
+      const timedOutAt = performance.timeOrigin + performance.now();
+      const headOfLine = this.findHeadOfLine(id, dispatchedAt, timedOutAt);
+      const dispatch: TimedOutRpc = {
+        op,
+        enqueuedAt,
+        dispatchedAt,
+        timedOutAt,
+      };
+      if (this.timedOut.size >= WorkerThreadTransport.MAX_TIMED_OUT_RPCS) {
+        const oldest = this.timedOut.keys().next().value;
+        if (oldest !== undefined) this.timedOut.delete(oldest);
+      }
+      this.timedOut.set(id, dispatch);
+      this.emitRpcDiagnostic('rpc.timeout', id, dispatch, timedOutAt, {
+        dispatchedMs: elapsedMs(dispatchedAt, timedOutAt),
+        workerTiming: 'unknown',
+        ...(headOfLine ? { headOfLine } : {}),
+      });
       pending.reject(
         createDbTransportError(
           DB_TRANSPORT_OUTCOME_UNKNOWN,
@@ -3007,7 +3081,7 @@ export class WorkerThreadTransport implements DbTransport {
   }
 
   private drainQueue(): void {
-    while (!this.closed && this.pending.size < this.maxInFlightRpcs) {
+    while (!this.closed && !this.corruptionError && this.pending.size < this.maxInFlightRpcs) {
       const next = this.takeNextQueued();
       if (!next) return;
       this.dispatch(next);
@@ -3042,14 +3116,15 @@ export class WorkerThreadTransport implements DbTransport {
   }
 
   private createWorker(): Worker {
+    const workerData = { ...this.opts, onCorruption: undefined, corruptionFlag: this.corruptionFlag };
     // 显式 workerScriptPath 用于真实文件 worker 校验，不能被临时 inline fallback 覆盖。
     if (this.opts.workerScriptPath) {
-      return new Worker(this.resolveWorkerScriptPath(), { workerData: this.opts });
+      return new Worker(this.resolveWorkerScriptPath(), { workerData });
     }
     if (this.shouldUseInlineWorker()) {
-      return new Worker(WORKER_CODE, { eval: true, workerData: this.opts });
+      return new Worker(WORKER_CODE, { eval: true, workerData });
     }
-    return new Worker(this.resolveWorkerScriptPath(), { workerData: this.opts });
+    return new Worker(this.resolveWorkerScriptPath(), { workerData });
   }
 
   private shouldUseInlineWorker(): boolean {
@@ -3068,34 +3143,45 @@ export class WorkerThreadTransport implements DbTransport {
     );
   }
 
+  recordCorruption(serialized: SerializedDbError): void {
+    if (this.corruptionError || !isSqliteCorruption(serialized)) return;
+    Atomics.store(this.corruptionFlag, 0, 1);
+    this.corruptionError = Object.assign(new Error(serialized.message), {
+      code: serialized.code,
+      ...(serialized.stack ? { stack: serialized.stack } : {}),
+    });
+    for (const queued of this.queued.splice(0)) {
+      if (queued.queueTimeout) clearTimeout(queued.queueTimeout);
+      queued.reject(createCorruptDbUnavailableError(this.corruptionError));
+    }
+    try {
+      this.opts.onCorruption?.(this.corruptionError);
+    } catch {
+      // 通知失败不能解除队列保护。
+    }
+  }
+
   private handleMessage(msg: WorkerMessage): void {
     if ('id' in msg) {
+      if (!msg.ok && isSqliteCorruption(msg.error)) this.recordCorruption(msg.error);
       const pending = this.pending.get(msg.id);
-      if (!pending) return;
+      const receivedAt = performance.timeOrigin + performance.now();
+      if (!pending) {
+        const timedOut = this.timedOut.get(msg.id);
+        if (timedOut) {
+          this.timedOut.delete(msg.id);
+          this.emitRpcDiagnostic('rpc.lateReply', msg.id, timedOut, receivedAt, {
+            ...this.replyTiming(msg, timedOut, receivedAt),
+            lateByMs: elapsedMs(timedOut.timedOutAt, receivedAt),
+            ...(msg.timing ? { workerFinishedBeforeTimeout: msg.timing.finishedAt <= timedOut.timedOutAt } : {}),
+          });
+        }
+        return;
+      }
       this.pending.delete(msg.id);
       clearTimeout(pending.timeout);
-      const receivedAt = performance.timeOrigin + performance.now();
-      const totalMs = receivedAt - pending.enqueuedAt;
-      if (totalMs >= 250) {
-        // Local debug only: operation class and durations, never query/args/results.
-        // Delivery includes result transfer and main event-loop scheduling; execution
-        // includes a whole worker operation (possibly a transaction), not only SQL.
-        const ms = (value: number) => Math.round(Math.max(0, value));
-        try {
-          this.emitClientLog('debug', {
-            event: 'rpc.slow', id: msg.id, totalMs: ms(totalMs),
-            op: ['rawAll', 'rawGet', 'query', 'queryOne', 'run', 'exec', 'tx', 'closeDb', 'worktreeReferences'].includes(pending.op) ? pending.op : 'other',
-            queueMs: ms(pending.dispatchedAt - pending.enqueuedAt),
-            ...(msg.timing ? {
-              workerWaitMs: ms(msg.timing.startedAt - pending.dispatchedAt),
-              workerExecutionMs: ms(msg.timing.finishedAt - msg.timing.startedAt),
-              deliveryMs: ms(receivedAt - msg.timing.finishedAt),
-            } : {}),
-            inFlight: this.pending.size, queued: this.queued.length, ok: msg.ok,
-          });
-        } catch {
-          // Debug sinks must not prevent settling the RPC or draining the queue.
-        }
+      if (receivedAt - pending.enqueuedAt >= RPC_SLOW_DEBUG_MS) {
+        this.emitRpcDiagnostic('rpc.slow', msg.id, pending, receivedAt, this.replyTiming(msg, pending, receivedAt));
       }
       if (msg.ok) {
         pending.resolve(msg.result);
@@ -3116,6 +3202,78 @@ export class WorkerThreadTransport implements DbTransport {
     for (const cb of listeners) cb(msg.payload);
   }
 
+  private replyTiming(msg: RpcResponse, rpc: RpcDispatch, receivedAt: number) {
+    if (!msg.timing) return { ok: msg.ok, workerTiming: 'unknown' };
+    const { startedAt, finishedAt } = msg.timing;
+    return {
+      ok: msg.ok,
+      workerWaitMs: elapsedMs(rpc.dispatchedAt, startedAt),
+      workerExecutionMs: elapsedMs(startedAt, finishedAt),
+      deliveryMs: elapsedMs(finishedAt, receivedAt),
+    };
+  }
+
+  private findHeadOfLine(
+    excludeId: number,
+    excludeDispatchedAt: number,
+    observedAt: number,
+  ): { id: number; op: string; dispatchedMs: number; alreadyTimedOut: boolean } | undefined {
+    let best: { id: number; rpc: RpcDispatch; alreadyTimedOut: boolean } | undefined;
+    const consider = (candidateId: number, candidate: RpcDispatch, alreadyTimedOut: boolean): void => {
+      const earlierThanExcluded =
+        candidate.dispatchedAt < excludeDispatchedAt
+        || (candidate.dispatchedAt === excludeDispatchedAt && candidateId < excludeId);
+      if (!earlierThanExcluded) return;
+      const earlierThanBest =
+        !best
+        || candidate.dispatchedAt < best.rpc.dispatchedAt
+        || (candidate.dispatchedAt === best.rpc.dispatchedAt && candidateId < best.id);
+      if (earlierThanBest) {
+        best = { id: candidateId, rpc: candidate, alreadyTimedOut };
+      }
+    };
+    for (const [candidateId, candidate] of this.timedOut) {
+      consider(candidateId, candidate, true);
+    }
+    for (const [candidateId, candidate] of this.pending) {
+      consider(candidateId, candidate, false);
+    }
+    if (!best) return undefined;
+    return {
+      id: best.id,
+      op: normalizeLoggedOp(best.rpc.op),
+      dispatchedMs: elapsedMs(best.rpc.dispatchedAt, observedAt),
+      alreadyTimedOut: best.alreadyTimedOut,
+    };
+  }
+
+  private emitRpcDiagnostic(
+    event: 'rpc.timeout' | 'rpc.lateReply' | 'rpc.slow',
+    id: number,
+    rpc: RpcDispatch,
+    observedAt: number,
+    fields: object,
+  ): void {
+    try {
+      const totalMs = elapsedMs(rpc.enqueuedAt, observedAt);
+      const level: LogEvent['level'] =
+        event === 'rpc.timeout' || event === 'rpc.lateReply' || totalMs >= RPC_SLOW_WARN_MS
+          ? 'warn'
+          : 'debug';
+      this.emitClientLog(level, {
+        event, id,
+        op: normalizeLoggedOp(rpc.op),
+        queueMs: elapsedMs(rpc.enqueuedAt, rpc.dispatchedAt),
+        totalMs,
+        inFlight: this.pending.size,
+        queued: this.queued.length,
+        ...fields,
+      });
+    } catch {
+      // 日志接收方抛错不能阻塞 RPC 结算或队列推进。
+    }
+  }
+
   /**
    * 客户端侧(非 worker)产生的日志走同一条 'log' 事件通道,由 DbClient 汇入
    * 统一 logger —— transport 自身不 import logger,保持零 Electron 依赖可测。
@@ -3133,6 +3291,7 @@ export class WorkerThreadTransport implements DbTransport {
       pending.reject(pendingError);
     }
     this.pending.clear();
+    this.timedOut.clear();
     for (const queued of this.queued.splice(0)) {
       if (queued.queueTimeout) clearTimeout(queued.queueTimeout);
       queued.reject(queuedError);

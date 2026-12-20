@@ -12,6 +12,23 @@ function deferred<T>() {
 }
 
 describe('createOwnerEnsureCoordinator', () => {
+  // #19556 单测：烟测在主库打开后报告损坏，不能把原始 SQLite 路径带到恢复界面。
+  it('discards the opened database without exposing a corrupt worker’s SQLite details', async () => {
+    const discardReadyOwner = vi.fn();
+    const corrupt = Object.assign(new Error('private-owner-a.db'), { code: 'SQLITE_CORRUPT_INDEX' });
+    const run = createOwnerEnsureCoordinator({
+      isOwnerCurrent: () => true,
+      ensureReady: async () => ({ ready: true }),
+      onReady: async () => { throw corrupt; },
+      discardReadyOwner,
+    });
+    await expect(run('a')).resolves.toMatchObject({
+      ready: false,
+      error: { code: 'DB_INIT_FAILED', message: expect.not.stringContaining(corrupt.message) },
+    });
+    expect(discardReadyOwner).toHaveBeenCalledExactlyOnceWith('a');
+  });
+
   it('keeps the target unopened when preflight fails and allows a later retry', async () => {
     let failPreflight = true;
     const ensure = vi.fn(async () => ({ ready: true as const }));
@@ -150,5 +167,7 @@ describe('registerLocalDbIpc ready-hook composition', () => {
     expect(hook).toContain('!client');
     expect(hook).toContain('!withSessionLock');
     expect(hook).toContain('withSessionLock,');
+    const discard = source.slice(source.indexOf('discardReadyOwner: async'), source.indexOf('ipcMain.handle('));
+    expect(discard).toContain('if (getCurrentUserId() === userId) closeDb({ skipOptimize: true })');
   });
 });

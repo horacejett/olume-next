@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { getSystemErrorMap } from 'node:util';
+import { createLogger } from '../logger';
 
 import {
   DB_SLIMMING_ARCHIVE_AGE_OPTIONS,
@@ -9,8 +11,9 @@ import {
   DbSlimmingResult,
 } from '../../shared/localDbMaintenance';
 import { isSafeTurnChangeSetSessionId } from '../turn-change-set/storagePaths';
-import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile';
+import { AtomicBackupUnrecoverableError, atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile';
 
+const log = createLogger('localDb:maintenance-store');
 const REQUEST_FILE_NAME = 'db-slimming-request.json';
 const RESULT_FILE_NAME = 'db-slimming-result.json';
 const BACKUP_INDEX_FILE_NAME = 'db-slimming-backups.json';
@@ -58,6 +61,16 @@ export class InvalidDbSlimmingRequestMarkerError extends Error {
     this.name = 'InvalidDbSlimmingRequestMarkerError';
     if (cause !== undefined) this.cause = cause;
   }
+}
+
+export function describeDbMaintenanceFileFailure(error: unknown): string {
+  if (error instanceof InvalidDbSlimmingRequestMarkerError) {
+    // JSON.parse 的异常可能带有用户数据，只保留错误类型。
+    return error.cause instanceof SyntaxError ? error.message + ' <- SyntaxError' : error.message;
+  }
+  if (error instanceof AtomicBackupUnrecoverableError) return error.code;
+  const errno = (error as NodeJS.ErrnoException | null)?.errno;
+  return getSystemErrorMap().get(errno ?? 0)?.[0] ?? 'UNKNOWN';
 }
 
 /** Persisted result keeps the privileged backup path out of the Renderer contract. */
@@ -170,7 +183,8 @@ export function adoptDbSlimmingBackup(
     index.owners[ownerId] = { currentPath: backupPath, stalePaths: remaining };
     try {
       writeDbSlimmingBackupIndex(userDataDir, index);
-    } catch {
+    } catch (error) {
+      log.warn(`database slimming backup index cleanup write failed: ${describeDbMaintenanceFileFailure(error)}`);
       // The first index write already made the new verified backup authoritative.
       // Keeping already-removed paths in stalePaths is safe and lets a future
       // adoption retry the idempotent cleanup without invalidating the backup.

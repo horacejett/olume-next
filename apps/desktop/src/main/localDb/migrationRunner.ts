@@ -232,7 +232,7 @@ function readMigrationRuntimeManifest(dbFilePath: string): MigrationRuntimeManif
   }
 }
 
-// 同号迁移在不同分支有不同含义。恢复遗失的清单前，同时验证文件身份与实际列。
+// 同号迁移在不同分支有不同含义。恢复遗失的清单前，同时验证文件身份、列和索引。
 function assertOlumeMigrationForks(
   db: Database.Database,
   databaseVersion: number,
@@ -241,9 +241,18 @@ function assertOlumeMigrationForks(
   if (databaseVersion < 129) return;
   const historyAt = db.prepare('SELECT file_name, content_hash FROM migration_history WHERE seq = ?');
   const hasColumn = db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?');
-  for (const [seq, file, table, column] of [
-    [130, '0130_plugin_engine_approval_key.sql', 'sessions', 'plugin_engine_approval_key'],
-    [131, '0131_schedule_agent_device.sql', 'schedules', 'agent_device_id'],
+  const hasRewindIndex = () => db.prepare(`
+    SELECT 1 FROM pragma_index_list('messages') AS i
+    JOIN sqlite_schema AS s ON s.name = i.name AND s.type = 'index'
+    WHERE i.name = 'idx_messages_rewind_at' AND i.partial = 1
+      AND s.sql LIKE '% WHERE "messages"."rewind_at" IS NOT NULL'
+      AND (SELECT group_concat(name) FROM pragma_index_info(i.name)) = 'rewind_at'
+  `).get();
+  for (const [seq, file, matchesSchema] of [
+    [130, '0130_plugin_engine_approval_key.sql', () => hasColumn.get('sessions', 'plugin_engine_approval_key')],
+    [131, '0131_schedule_agent_device.sql', () => hasColumn.get('schedules', 'agent_device_id')],
+    [132, '0132_partial_messages_rewind_at_index.sql', hasRewindIndex],
+    [133, '0133_last_turn_inbox_policy.sql', () => hasColumn.get('sessions', 'last_turn_inbox_policy')],
   ] as const) {
     const history = historyAt.get(seq) as { file_name: string; content_hash: string } | undefined;
     if (databaseVersion < seq) {
@@ -252,7 +261,7 @@ function assertOlumeMigrationForks(
     }
     const expected = manifest.migrations.find(migration => migration.seq === seq);
     if (expected?.fileName !== file || history?.file_name !== file ||
-        history.content_hash !== expected.sqlHash || !hasColumn.get(table, column)) {
+        history.content_hash !== expected.sqlHash || !matchesSchema()) {
       throw new Error(`本地数据库的 0${seq} 迁移与 OLUME 不兼容，已停止升级。`);
     }
   }

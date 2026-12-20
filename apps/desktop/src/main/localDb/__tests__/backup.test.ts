@@ -47,6 +47,25 @@ afterEach(() => {
 });
 
 describe('pruneIsoBackupsToBudget', () => {
+  it('低磁盘预算时保留已有标记的首份快照和最新备份，忽略日志与无效时间', () => {
+    const first = makeBackup('2026-01-01T00-00-00-000Z', 100);
+    const middle = makeBackup('2026-01-01T00-00-00-001Z', 100);
+    const newest = makeBackup('2026-01-01T00-00-00-002Z', 100);
+    const marker = dbFilePath + '.beta-backup-pin.2026-01-01T00-00-00-000Z';
+    fs.writeFileSync(marker, '');
+    const ignored = [
+      makeBackup('2026-02-30T00-00-00-003Z', 100),
+      makeBackup('2026-01-01T00-00-00-002Z-wal', 100),
+      makeBackup('other.bak.2026-01-01T00-00-00-004Z', 100),
+    ];
+    const budget = { maxCount: 0, maxTotalBytes: 0, keepNewest: true };
+    expect(pruneIsoBackupsToBudget(dbFilePath, budget)).toEqual([middle]);
+    expect(listIsoBackups(dbFilePath)).toEqual([first, newest]);
+    expect(ignored.every(file => fs.existsSync(file))).toBe(true);
+    fs.unlinkSync(marker);
+    expect(pruneIsoBackupsToBudget(dbFilePath, budget)).toEqual([first]);
+  });
+
   it('小库场景：3 份小备份都在预算内 → 全保留', () => {
     makeBackup('2026-07-01T00-00-00-000Z', 100);
     makeBackup('2026-07-02T00-00-00-000Z', 100);
@@ -148,7 +167,7 @@ describe('tryRestoreWithFallback', () => {
   it('自动损坏恢复不会读取数据库瘦身备份', () => {
     fs.writeFileSync(`${dbFilePath}.slimming-backup`, 'not an automatic recovery source');
 
-    expect(tryRestoreWithFallback(dbFilePath)).toBeNull();
+    expect(tryRestoreWithFallback(dbFilePath, path.resolve(__dirname, '../../../../drizzle'))).toBeNull();
     expect(fs.existsSync(dbFilePath)).toBe(false);
   });
 });

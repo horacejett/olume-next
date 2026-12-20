@@ -51,7 +51,8 @@
 
 import { and, desc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
 
-import { getDbClient } from './client/current';
+import { getCurrentDbClientSnapshot, getDbClient } from './client/current';
+import type { TurnInboxPolicy } from '../../shared/liveTaskPriority';
 import type { DbClient } from './client/DbClient';
 import { listCindyMakePendingFailureSessionIds } from './cindyMakeAttention';
 import {
@@ -114,14 +115,15 @@ function isEndedWriteSuppressed(): boolean {
  * 因为 ipc/sessions.ts 已 import 本模块(ack 路径),反向依赖会成环;注入也让单测
  * 无需 mock electron。回调异常吞掉,绝不影响写链。
  */
-let _onTurnEndedPersisted:
-  | ((sessionId: string, endedAt: number, context: unknown) => void)
-  | null = null;
+type TurnPersistedPatch = { lastTurnEndedAt: number } | { lastTurnInboxPolicy: TurnInboxPolicy | null };
+type TurnEndedListener = (sessionId: string, patch: TurnPersistedPatch, context: unknown) => void;
+
+let _onTurnEndedPersisted: TurnEndedListener | null = null;
 let _captureTurnEndedPersistedContext: (() => unknown) | null = null;
 
 /** 注入 ended 落库后的广播回调(传 null 清除;测试与 registerSessionIpc 用)。 */
 export function setOnSessionTurnEndedPersisted(
-  fn: ((sessionId: string, endedAt: number, context: unknown) => void) | null,
+  fn: TurnEndedListener | null,
   captureContext: (() => unknown) | null = null,
 ): void {
   _onTurnEndedPersisted = fn;
@@ -142,7 +144,7 @@ function captureTurnEndedPersistedContext(): unknown {
 function notifyTurnEndedPersisted(sessionId: string, endedAt: number, context: unknown): void {
   if (!_onTurnEndedPersisted) return;
   try {
-    _onTurnEndedPersisted(sessionId, endedAt, context);
+    _onTurnEndedPersisted(sessionId, { lastTurnEndedAt: endedAt }, context);
   } catch (notifyErr) {
     log.warn('onTurnEndedPersisted notify failed', {
       sessionId,
@@ -182,6 +184,26 @@ function chainWrite(sessionId: string, op: () => Promise<void>): Promise<void> {
   const next = prev.then(op).catch(() => undefined);
   _writeChains.set(sessionId, next);
   return next;
+}
+
+// 复用每会话的写队列。换号或重建客户端后，旧事件不能写入新库或向新窗口广播。
+export function recordSessionTurnInboxPolicy(sessionId: string, policy: TurnInboxPolicy | null): Promise<void> {
+  const owner = getCurrentDbClientSnapshot();
+  if (!owner || isEndedWriteSuppressed()) return Promise.resolve();
+  const notifyContext = captureTurnEndedPersistedContext();
+  return chainWrite(sessionId, async () => {
+    if (owner !== getCurrentDbClientSnapshot()) return;
+    try {
+      const result = await owner.client.drizzle.update(sessions)
+        .set({ lastTurnInboxPolicy: policy })
+        .where(and(eq(sessions.id, sessionId), sql`${sessions.lastTurnInboxPolicy} IS NOT ${policy}`))
+        .run();
+      if (!result.changes || owner !== getCurrentDbClientSnapshot()) return;
+      _onTurnEndedPersisted?.(sessionId, { lastTurnInboxPolicy: policy }, notifyContext);
+    } catch (err) {
+      log.warn('记录本轮会话通知策略失败', { sessionId, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
 }
 
 /** turn 启动:写 active_turn_started_at = now。fire-and-forget,失败只落日志。 */

@@ -88,6 +88,8 @@ export interface RegisterLocalDbIpcOpts {
   isOwnerCurrent?: (userId: string) => boolean;
   /** Dispose any secondary DB client committed by a stale onReady callback. */
   discardStaleOwner?: (userId: string) => void | Promise<void>;
+  /** 同步检查当前账号的客户端，在异步预检前后均执行。 */
+  prepareForEnsure?: (userId: string) => void;
   /** ensureReady 打开/创建目标库前执行；失败时阻断，避免跳过认领后创建空库。 */
   beforeEnsureReady?: (userId: string) => void | Promise<void>;
   /** Record worktree recycle intent before a terminal session status is persisted. */
@@ -120,6 +122,7 @@ export function registerLocalDbIpc(opts: RegisterLocalDbIpcOpts = {}): void {
   setSessionRouteLockImplementation(opts.withSessionLock ?? null);
   const runEnsureReady = createOwnerEnsureCoordinator({
     isOwnerCurrent: opts.isOwnerCurrent ?? (() => true),
+    prepareForEnsure: opts.prepareForEnsure,
     beforeEnsureReady: opts.beforeEnsureReady,
     ensureReady,
     onReady: async (userId) => {
@@ -174,7 +177,8 @@ export function registerLocalDbIpc(opts: RegisterLocalDbIpcOpts = {}): void {
     discardReadyOwner: async (userId) => {
       // The queue prevents a newer IPC ensure from starting first. Keep the
       // identity check for non-IPC callers so stale cleanup never closes them.
-      if (getCurrentUserId() === userId) closeDb();
+      // 启动失败可能源自尚未接管的损坏 Worker，放弃连接时不要再写入统计。
+      if (getCurrentUserId() === userId) closeDb({ skipOptimize: true });
       await opts.discardStaleOwner?.(userId);
     },
   });

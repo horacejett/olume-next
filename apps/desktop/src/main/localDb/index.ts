@@ -79,6 +79,14 @@ let _drizzle: BetterSQLite3Database<typeof schema> | null = null;
 let _currentUserId: string | null = null;
 let _currentDbPath: string | null = null;
 let _optimizeTimer: NodeJS.Timeout | null = null;
+// 进程内回退时只隔离发生损坏的连接，换号或重开后仍按原启动流程校验。
+const corruptHandles = new WeakMap<Database.Database, Error>();
+
+export function markRuntimeDbCorrupt(db: Database.Database, error: Error): void {
+  corruptHandles.set(db, error);
+  if (_db === db) stopOptimizeSchedule();
+}
+
 const schemaMigrationReaderLeaseLifecycle = new SchemaMigrationReaderLeaseLifecycle();
 
 // PRAGMA optimize 周期 (SQLite 官方对长连接的推荐: 启动一次 + 周期一次 + 关闭前一次)
@@ -95,6 +103,8 @@ export function getRawDb(): Database.Database {
   if (!_db) {
     throw new Error('localDb not ready');
   }
+  const error = corruptHandles.get(_db);
+  if (error) throw error;
   return _db;
 }
 
@@ -264,7 +274,7 @@ export async function ensureReady(userId: string): Promise<EnsureReadyResult> {
           error: { code: 'DB_CORRUPT_NO_BACKUP', message: readOnlyStartupMessage },
         };
       }
-      const restored = tryRestoreWithFallback(filePath);
+      const restored = tryRestoreWithFallback(filePath, getDrizzleDir());
       if (!restored) {
         showFatalDialog('数据库损坏且无可用备份', message, 'DB_CORRUPT_NO_BACKUP');
         releaseSchemaLeasesAfterFailure();
@@ -489,6 +499,7 @@ function openWithPragmas(filePath: string): Database.Database {
     db.pragma('mmap_size = 268435456');
     db.pragma('cache_size = -65536');
     db.pragma('busy_timeout = 5000');
+    db.pragma('analysis_limit = 1000');
     // temp_store 切换刚清掉了工厂挂的 TEMP 触发器；收口重挂（#3841）。
     ensureCjkFtsTempTriggersInstalled(db);
     return db;
@@ -509,7 +520,7 @@ function openWithPragmas(filePath: string): Database.Database {
  * 失败仅记日志, 不影响业务。
  */
 function runOptimize(mask?: number): void {
-  if (!_db) return;
+  if (!_db || corruptHandles.has(_db)) return;
   const t0 = performance.now();
   try {
     _db.pragma(mask !== undefined ? `optimize=${mask}` : 'optimize');

@@ -1,3 +1,5 @@
+import { createCorruptDbUnavailableError, isSqliteCorruption } from '../client/sqliteCorruption.js';
+
 export type OwnerEnsureResult =
   | { ready: true }
   | {
@@ -7,6 +9,7 @@ export type OwnerEnsureResult =
 
 interface OwnerEnsureCoordinatorDeps {
   isOwnerCurrent(ownerId: string): boolean;
+  prepareForEnsure?(ownerId: string): void;
   beforeEnsureReady?(ownerId: string): void | Promise<void>;
   ensureReady(ownerId: string): Promise<OwnerEnsureResult>;
   onReady?(ownerId: string): void | Promise<void>;
@@ -26,9 +29,9 @@ const readyHookFailureResult = (error: unknown): OwnerEnsureResult => ({
   ready: false,
   error: {
     code: 'DB_INIT_FAILED',
-    message: `local database startup hook failed: ${
-      error instanceof Error ? error.message : String(error)
-    }`,
+    message: isSqliteCorruption(error)
+      ? createCorruptDbUnavailableError(error).message
+      : `local database startup hook failed: ${error instanceof Error ? error.message : String(error)}`,
   },
 });
 
@@ -44,8 +47,11 @@ export function createOwnerEnsureCoordinator(deps: OwnerEnsureCoordinatorDeps) {
     const operation = tail.then(async () => {
       if (!deps.isOwnerCurrent(ownerId)) return staleResult();
 
+      // 异步预检期间旧连接也可能上报损坏。开库前同步复核，失败时保留原连接的熔断状态。
+      deps.prepareForEnsure?.(ownerId);
       await deps.beforeEnsureReady?.(ownerId);
       if (!deps.isOwnerCurrent(ownerId)) return staleResult();
+      deps.prepareForEnsure?.(ownerId);
 
       const result = await deps.ensureReady(ownerId);
       if (!deps.isOwnerCurrent(ownerId)) {

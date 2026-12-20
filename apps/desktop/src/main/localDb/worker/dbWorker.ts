@@ -3,6 +3,7 @@ import { parentPort, workerData } from 'node:worker_threads';
 import type Database from 'better-sqlite3';
 
 import type { RpcRequest, RpcResponse, WorkerEvent } from '../client/DbTransport.js';
+import { isSqliteCorruption, createCorruptDbUnavailableError } from '../client/sqliteCorruption.js';
 import { dispatch, serializeWorkerError } from './dispatcher.js';
 import { readLocalWorktreeReferences } from './worktreeReferences.js';
 import {
@@ -13,6 +14,7 @@ import {
 
 interface DbWorkerStartupOptions extends DbWorkerRuntimeOptions {
   betterSqliteModulePath?: string;
+  corruptionFlag?: Int32Array;
 }
 
 const workerPort = parentPort;
@@ -24,6 +26,7 @@ const startupOptions = (workerData ?? {}) as DbWorkerStartupOptions;
 const DatabaseCtor = loadDatabaseConstructor(startupOptions.betterSqliteModulePath);
 
 let db: Database.Database | null = null;
+let corruptionError: unknown = null;
 let initError: { code: string; message: string; stack?: string } | null = null;
 
 setDatabase(startupOptions);
@@ -32,9 +35,14 @@ activeWorkerPort.on('message', async (req: RpcRequest) => {
   const startedAt = performance.timeOrigin + performance.now();
   const timing = () => ({ startedAt, finishedAt: performance.timeOrigin + performance.now() });
   try {
+    if (startupOptions.corruptionFlag && Atomics.load(startupOptions.corruptionFlag, 0)) {
+      corruptionError ??= new Error('database corruption reported by another connection');
+    }
+    if (corruptionError && req.op !== 'closeDb') throw createCorruptDbUnavailableError(corruptionError);
     const result = await dispatchRequest(req);
     activeWorkerPort.postMessage({ id: req.id, ok: true, result, timing: timing() } satisfies RpcResponse);
   } catch (err) {
+    if (isSqliteCorruption(err)) corruptionError ??= err;
     activeWorkerPort.postMessage({
       id: req.id,
       ok: false,

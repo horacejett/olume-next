@@ -17,15 +17,18 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
 import type Database from 'better-sqlite3';
 
 import { createBetterSqliteDatabase, restrictDbFilePermissions } from './betterSqliteFactory';
+import { inspectMigrationRuntimeManifest, listMigrations } from './migrationRunner';
 import { createLogger } from '../logger';
 
 const log = createLogger('backup');
 
-/** 仅匹配 `.bak.{ISO}`——干净退出快照 `.bak.clean` 不会命中。 */
-const ISO_BACKUP_PATTERN = /\.bak\.\d{4}-\d{2}-\d{2}T/;
+const PIN_INFIX = '.beta-backup-pin.';
+const TIMESTAMP = /^(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3}Z)$/;
 const CLEAN_BACKUP_SUFFIX = '.bak.clean';
 const NUKE_BACKUP_INFIX = '.bak.nuke-';
 
@@ -33,6 +36,44 @@ const NUKE_BACKUP_INFIX = '.bak.nuke-';
 
 export interface BackupDbOptions {
   onFailure?: (error: unknown) => void;
+}
+
+// Cindy #21071。正式版只识别并保留现有标记，不创建或释放 Beta 恢复点。
+function parseBackupTimestamp(value: string): number | null {
+  const parts = TIMESTAMP.exec(value);
+  if (!parts) return null;
+  const time = Date.parse(`${parts[1]}:${parts[2]}:${parts[3]}.${parts[4]}`);
+  return Number.isFinite(time) && new Date(time).toISOString().replace(/[:.]/g, '-') === value ? time : null;
+}
+
+function pinNames(dbPath: string, entries: string[]): string[] {
+  const prefix = path.basename(dbPath) + PIN_INFIX;
+  return entries.filter(name => name.startsWith(prefix) && parseBackupTimestamp(name.slice(prefix.length)) !== null);
+}
+
+function findPinnedBetaBackup(dbPath: string, entries: string[]): string | null {
+  const base = path.basename(dbPath);
+  for (const name of pinNames(dbPath, entries)) {
+    const backup = base + '.bak.' + name.slice(base.length + PIN_INFIX.length);
+    if (entries.includes(backup)) return path.join(path.dirname(dbPath), backup);
+  }
+  return null;
+}
+
+// 即使系统时间回拨或同一毫秒内重试，也不能截断已存在的备份或复用残留日志。
+function reserveBackupDestination(dbFilePath: string): string {
+  const format = (time: number) => `${dbFilePath}.bak.${new Date(time).toISOString().replace(/[:.]/g, '-')}`;
+  let time = Date.now();
+  let candidate = format(time);
+  if (fs.existsSync(candidate) || !isCold(candidate)) {
+    const latest = listIsoBackups(dbFilePath).at(-1);
+    if (latest) time = Math.max(time, parseBackupTimestamp(latest.slice(latest.lastIndexOf('.bak.') + '.bak.'.length)) ?? time);
+    do {
+      candidate = format(++time);
+    } while (fs.existsSync(candidate) || !isCold(candidate));
+  }
+  fs.closeSync(fs.openSync(candidate, 'wx', 0o600));
+  return candidate;
 }
 
 /**
@@ -56,25 +97,16 @@ export async function backupDb(
   options?: BackupDbOptions,
 ): Promise<string | 'NO_DB_TO_BACKUP' | null> {
   if (!fs.existsSync(dbFilePath)) return 'NO_DB_TO_BACKUP';
-  const ts = new Date().toISOString().replace(/[:.]/g, '-');
-  const backupPath = `${dbFilePath}.bak.${ts}`;
+  let backupPath: string | undefined;
   try {
-    // 预先以 0o600 建文件,消除 db.backup() 写入期间的 TOCTOU 窗口(同机他人在备份
-    // 进行中读取该文件);SQLite 会写入已存在的目标文件并保留其权限位。best-effort:
-    // 若预建失败则回落到 db.backup() 自建 + 事后收紧。
-    try {
-      const fd = fs.openSync(backupPath, 'w', 0o600);
-      fs.closeSync(fd);
-    } catch {
-      /* best-effort */
-    }
+    backupPath = reserveBackupDestination(dbFilePath);
     await db.backup(backupPath);
     restrictDbFilePermissions(backupPath);
     return backupPath;
   } catch (err) {
     log.error('[localDb] backupDb failed', err);
     // 清理可能残留的半写入文件——不要让失败的备份占着配额
-    cleanupFailedBackupArtifacts(backupPath);
+    if (backupPath) cleanupFailedBackupArtifacts(backupPath);
     options?.onFailure?.(err);
     return null;
   }
@@ -100,18 +132,24 @@ export function cleanupFailedBackupArtifacts(backupPath: string): void {
  * 显式只接受 ISO 命名；`.bak.clean` 和 `.slimming-backup` 均不会进入升级配额。
  */
 export function listIsoBackups(dbFilePath: string): string[] {
+  return readIsoBackupInventory(dbFilePath).backups;
+}
+
+function readIsoBackupInventory(dbFilePath: string): { backups: string[]; pinned: string | null } {
   const dir = path.dirname(dbFilePath);
   const base = path.basename(dbFilePath);
   let entries: string[];
   try {
     entries = fs.readdirSync(dir);
   } catch {
-    return [];
+    return { backups: [], pinned: null };
   }
-  return entries
-    .filter((f) => f.startsWith(`${base}.bak.`) && ISO_BACKUP_PATTERN.test(f))
+  const prefix = base + '.bak.';
+  const backups = entries
+    .filter((f) => f.startsWith(prefix) && parseBackupTimestamp(f.slice(prefix.length)) !== null)
     .map((f) => path.join(dir, f))
-    .sort(); // ISO 时间戳天然字典序
+    .sort();
+  return { backups, pinned: findPinnedBetaBackup(dbFilePath, entries) };
 }
 
 /** 小库场景下备份总量的保底预算——不至于把 3 份小备份也裁掉。 */
@@ -195,7 +233,7 @@ export function getFreeDiskBytes(dirPath: string): number | null {
  *   - `keepNewest`（默认 true）：最新一份永远保留，即使单份就超预算——它是
  *     SQLITE_CORRUPT 恢复与迁移回滚的最后防线
  *   - `keepNewest: false` 用于"迁移备份前腾预算"场景：马上要写入一份全新备份，
- *     老备份全部纳入预算裁剪（必要时可清空）
+ *     未固定的老备份全部纳入预算裁剪（必要时可清空）
  *
  * @returns 实际删除的备份文件路径列表（给日志/测试用）
  */
@@ -204,7 +242,13 @@ export function pruneIsoBackupsToBudget(
   opts: { maxCount: number; maxTotalBytes: number; keepNewest?: boolean },
 ): string[] {
   const keepNewest = opts.keepNewest !== false;
-  const all = listIsoBackups(dbFilePath); // 升序：最旧在前
+  const { backups: all, pinned } = readIsoBackupInventory(dbFilePath);
+  const newest = all.at(-1);
+  // 固定恢复点先计入预算。在低磁盘空间下仍保留最新的可回退版本。
+  if (pinned) {
+    all.splice(all.indexOf(pinned), 1);
+    all.push(pinned);
+  }
   const removed: string[] = [];
   let keptCount = 0;
   let keptBytes = 0;
@@ -217,10 +261,10 @@ export function pruneIsoBackupsToBudget(
     } catch {
       /* stat 失败按 0 计——宁可多留不误删 */
     }
-    const isNewest = i === all.length - 1;
+    const isNewest = p === newest;
     const withinBudget =
       keptCount < opts.maxCount && keptBytes + size <= opts.maxTotalBytes;
-    if ((isNewest && keepNewest) || withinBudget) {
+    if (p === pinned || (isNewest && keepNewest) || withinBudget) {
       keptCount += 1;
       keptBytes += size;
       continue;
@@ -269,53 +313,87 @@ export interface RestoreResult {
  * 主动瘦身备份不参与这条自动恢复链，避免把用户选择的历史截面
  * 误当成 schema migration 的可兼容回滚点。
  *
- * 每一级恢复后会用 better-sqlite3 试只读打开 + quick_check 验证；打不开则继续下一级。
+ * 先只读检查来源，再用临时副本核对当前应用的迁移身份。任何一步失败都保留原库。
  */
-export function tryRestoreWithFallback(dbFilePath: string): RestoreResult | null {
-  // Step 1: .bak.clean 优先
-  const cleanPath = getCleanBackupPath(dbFilePath);
-  if (fs.existsSync(cleanPath)) {
-    if (tryRestoreFrom(cleanPath, dbFilePath)) {
-      return { source: 'clean', mtime: fs.statSync(cleanPath).mtime };
-    }
+export function tryRestoreWithFallback(dbFilePath: string, drizzleDir: string): RestoreResult | null {
+  let maxSchema: number | undefined;
+  try {
+    maxSchema = listMigrations(drizzleDir).at(-1)?.seq;
+    if (maxSchema === undefined || !isCold(dbFilePath)) return null;
+  } catch {
+    return null;
   }
-
-  // Step 2: 回落到最新 .bak.{ISO}（从最新到最旧逐个尝试）
-  const isoBackups = listIsoBackups(dbFilePath);
-  for (let i = isoBackups.length - 1; i >= 0; i--) {
-    const candidate = isoBackups[i];
-    if (tryRestoreFrom(candidate, dbFilePath)) {
-      return { source: 'iso', mtime: fs.statSync(candidate).mtime };
-    }
+  const clean = getCleanBackupPath(dbFilePath);
+  for (const file of [clean, ...listIsoBackups(dbFilePath).reverse()]) {
+    const mtime = tryRestoreFrom(file, dbFilePath, drizzleDir, maxSchema);
+    if (mtime) return { source: file === clean ? 'clean' : 'iso', mtime };
   }
-
   return null;
 }
 
-function tryRestoreFrom(srcBackup: string, dstDb: string): boolean {
+function isCold(file: string): boolean {
+  return !['-wal', '-shm', '-journal'].some(suffix =>
+    fs.lstatSync(file + suffix, { bigint: true, throwIfNoEntry: false }));
+}
+
+function compatibleSnapshot(file: string, maxSchema: number): boolean {
+  const before = fs.lstatSync(file, { bigint: true });
+  if (!before.isFile() || before.nlink !== 1n || !before.ino || !before.size || !isCold(file)) return false;
+  const probe = new DatabaseSync(pathToFileURL(file).href + '?mode=ro&immutable=1', {
+    readOnly: true, allowExtension: false,
+  });
   try {
-    fs.copyFileSync(srcBackup, dstDb);
-  } catch (err) {
-    log.warn('[localDb] tryRestoreFrom copy failed', srcBackup, err);
-    return false;
-  }
-  // 验证可只读打开 + quick_check 通过
-  let probe: Database.Database | null = null;
-  try {
-    probe = createBetterSqliteDatabase(dstDb, { readonly: true });
-    const row = probe.prepare('PRAGMA quick_check').get() as
-      | { quick_check?: string }
-      | undefined;
-    const value = row ? Object.values(row)[0] : undefined;
-    return value === 'ok';
-  } catch (err) {
-    log.warn('[localDb] tryRestoreFrom probe failed', srcBackup, err);
-    return false;
+    probe.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF');
+    const core = probe.prepare(`SELECT count(*) AS n FROM sqlite_schema
+      WHERE type='table' AND rootpage>0 AND name IN ('migration_meta','sessions','messages')`).get();
+    if (core?.n !== 3) return false;
+    const raw = probe.prepare("SELECT value FROM migration_meta WHERE key='schema_version'").get()?.value;
+    if (typeof raw !== 'string' || !/^(0|[1-9]\d*)$/.test(raw) || Number(raw) > maxSchema) return false;
+    const history = probe.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='migration_history'").get();
+    if (!history && Number(raw) >= 26) return false;
+    if (history && probe.prepare('SELECT 1 FROM migration_history WHERE seq > ? LIMIT 1').get(Number(raw))) return false;
+    if (probe.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok') return false;
   } finally {
+    probe.close();
+  }
+  const after = fs.lstatSync(file, { bigint: true });
+  return after.isFile() && after.nlink === 1n && before.dev === after.dev && before.ino === after.ino &&
+    before.size === after.size && before.mtimeNs === after.mtimeNs && isCold(file);
+}
+
+function tryRestoreFrom(source: string, target: string, drizzleDir: string, maxSchema: number): Date | null {
+  let staging: string | undefined;
+  try {
+    const stat = fs.lstatSync(source, { bigint: true, throwIfNoEntry: false });
+    if (!stat || !compatibleSnapshot(source, maxSchema)) return null;
+    // 同卷暂存，避免直接覆盖后才发现是其它分支的同号迁移。来源不挂载可写连接。
+    staging = fs.mkdtempSync(path.join(path.dirname(target), '.db-restore-'));
+    const copy = path.join(staging, 'snapshot.db');
+    fs.copyFileSync(source, copy, fs.constants.COPYFILE_EXCL);
+    const after = fs.lstatSync(source, { bigint: true });
+    if (after.dev !== stat.dev || after.ino !== stat.ino || after.size !== stat.size ||
+        after.mtimeNs !== stat.mtimeNs || !isCold(source)) return null;
+    const db = createBetterSqliteDatabase(copy, { readonly: true, fileMustExist: true });
     try {
-      probe?.close();
-    } catch {
-      /* noop */
+      db.pragma('trusted_schema = OFF');
+      if (db.pragma('quick_check(1)', { simple: true }) !== 'ok') return null;
+      inspectMigrationRuntimeManifest(target, drizzleDir, db);
+    } finally {
+      db.close();
+    }
+    if (!isCold(target)) return null;
+    fs.renameSync(copy, target);
+    return stat.mtime;
+  } catch {
+    log.warn('[localDb] 跳过无法验证或安装的数据库备份');
+    return null;
+  } finally {
+    if (staging) {
+      try {
+        fs.rmSync(staging, { recursive: true, force: true });
+      } catch {
+        log.warn('[localDb] 未能清理恢复临时目录');
+      }
     }
   }
 }

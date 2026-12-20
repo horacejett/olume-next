@@ -27,6 +27,7 @@ vi.mock('@/lib/toast', () => ({ toast }));
 vi.mock('@/lib/composerDraftStore', () => ({ getAllDraftAttachmentUrls: () => [] }));
 
 import { StorageManagementCard } from '../StorageManagementCard';
+import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { ConfirmDialogProvider } from '@/components/ui/confirm-dialog-provider';
 
 function render(ui: ReactElement) {
@@ -820,6 +821,93 @@ describe('StorageManagementCard database cleanup', () => {
     expect(
       await screen.findByText('settings.about.storage.dbSlimmingReportTasksWithActive'),
     ).toBeTruthy();
+  });
+
+  it.each([
+    ['[DB_SCAN_TIMEOUT] database scan timed out', 'ipcError.DB_SCAN_TIMEOUT'],
+    ['[INTERNAL] SELECT secret FROM private.db', 'settings.about.storage.dbSlimmingScanFailed'],
+    ['private.db', 'settings.about.storage.dbSlimmingScanFailed'],
+  ])('shows a safe persistent scan failure and unlocks retry for %s', async (message, key) => {
+    vi.mocked(window.electronAPI.localDb.maintenance.scan).mockRejectedValueOnce(
+      new Error(`Error invoking remote method 'local-db:maintenance:scan': Error: ${message}`),
+    );
+    render(<StorageManagementCard />);
+    const button = screen.getByRole('button', { name: 'settings.about.storage.dbSlimmingScanButton' });
+    fireEvent.click(button);
+    expect((await screen.findByRole('alert')).textContent).toBe(key);
+    expect(document.body.textContent).not.toContain('private.db');
+    expect(document.body.dataset.appInteractionLocked).not.toBe('1');
+    fireEvent.click(button);
+    await screen.findByText('settings.about.storage.dbSlimmingReportTasks');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('ignores a late timeout after switching accounts without releasing the new scan lock', async () => {
+    const { maintenance } = window.electronAPI.localDb;
+    const previous = Promise.withResolvers<never>();
+    const current = Promise.withResolvers<never>();
+    vi.mocked(maintenance.scan).mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise);
+    setDataOwnerGeneration('first');
+    const { unmount } = render(<StorageManagementCard />);
+    const scan = () => fireEvent.click(screen.getByRole('button', {
+      name: 'settings.about.storage.dbSlimmingScanButton',
+    }));
+    try {
+      scan();
+      act(() => setDataOwnerGeneration('second'));
+      expect(document.body.dataset.appInteractionLocked).toBeUndefined();
+      scan();
+      await act(async () => previous.reject(new Error('[DB_SCAN_TIMEOUT] database scan timed out')));
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(document.body.dataset.appInteractionLocked).toBe('1');
+      await act(async () => current.reject(new Error('[INTERNAL] private.db')));
+      expect(screen.getByRole('alert').textContent).toBe('settings.about.storage.dbSlimmingScanFailed');
+      expect(document.body.dataset.appInteractionLocked).toBeUndefined();
+    } finally {
+      unmount();
+      setDataOwnerGeneration(null);
+    }
+  });
+
+  it('blocks a second scan while scheduling and discards the old confirmation on owner change', async () => {
+    const { maintenance } = window.electronAPI.localDb;
+    const pending = Promise.withResolvers<never>();
+    vi.mocked(maintenance.schedule).mockReturnValueOnce(pending.promise);
+    const { unmount } = render(<StorageManagementCard />);
+    try {
+      const scan = screen.getByRole('button', { name: 'settings.about.storage.dbSlimmingScanButton' });
+      fireEvent.click(scan);
+      fireEvent.click(await screen.findByRole('button', { name: 'settings.about.storage.dbSlimmingConfirmButton' }));
+      fireEvent.click(scan);
+      expect(maintenance.scan).toHaveBeenCalledTimes(1);
+      expect(document.body.dataset.appInteractionLocked).toBe('1');
+      act(() => setDataOwnerGeneration('next'));
+      await act(async () => pending.reject(new Error('[PRECONDITION_FAILED] database owner changed')));
+      expect(document.body.dataset.appInteractionLocked).toBeUndefined();
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(toast.error).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+      setDataOwnerGeneration(null);
+    }
+  });
+
+  it('keeps a current scan report open when a previous cleanup result arrives late', async () => {
+    const { maintenance } = window.electronAPI.localDb;
+    const last = Promise.withResolvers<Awaited<ReturnType<typeof maintenance.getLastResult>>>();
+    vi.mocked(maintenance.getLastResult).mockReturnValueOnce(last.promise);
+    render(<StorageManagementCard />);
+    fireEvent.click(screen.getByRole('button', { name: 'settings.about.storage.dbSlimmingScanButton' }));
+    const report = await screen.findByText('settings.about.storage.dbSlimmingReportTasks');
+    await act(async () => last.resolve({
+      id: 'previous', status: 'failed', finishedAt: 1, archiveAgeMonths: 1,
+      reason: 'backup-failed', originalDatabaseRestored: true,
+    }));
+    expect(report.isConnected).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'settings.about.storage.cancelButton' }));
+    expect(maintenance.schedule).not.toHaveBeenCalled();
+    expect(document.body.dataset.appInteractionLocked).toBeUndefined();
   });
 
   it('locks the full window while a database scan is running, then shows results in a dialog', async () => {

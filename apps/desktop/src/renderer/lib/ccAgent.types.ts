@@ -101,6 +101,7 @@ export type StoredMessageOrigin =
  * 只接受 SDK 自己分配的 uuid，所以这是 fork 的唯一主键。
  */
 export interface CcMeta {
+  turnInboxPolicy?: import('../../shared/liveTaskPriority').TurnInboxPolicy;
   /** Model boundary recorded by the host when the next input is dispatched. */
   modelChange?: { fromModel: string; toModel: string; modelOnly: true };
   /** Host-authored official MCP App snapshot; not an assistant prose reply. */
@@ -408,6 +409,7 @@ export interface Session {
   /** Host-confirmed pre-boot interruption generation; absent on older hosts. */
   interruptedTurnStartedAt?: number | null;
   lastTurnEndedAt?: number | null;
+  lastTurnInboxPolicy?: import('../../shared/liveTaskPriority').TurnInboxPolicy | null;
   /**
    * worktree-parallel-sessions: 本 session 绑定的 git worktree 绝对路径（null = 无 worktree）。
    * 反范式快照——真 source of truth 是 main 进程 electron-store；DB 字段仅为 sidebar 一次性渲染优化。

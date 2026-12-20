@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { DbClient } from '../DbClient.js';
+import { createOwnerEnsureCoordinator } from '../../ipc/ownerEnsureCoordinator.js';
 import { retainDbClient } from '../pendingOperations.js';
 import {
   createLifecycleDbClientManager,
@@ -8,6 +9,61 @@ import {
 } from '../lifecycleDbClient.js';
 
 describe('lifecycle DbClient manager', () => {
+  // #19556 集成：健康连接的复用测试未覆盖同账号副窗口在损坏后重开主库。
+  it('同账号损坏后拦住副窗口和复用，其他账号及重启后的新连接仍能就绪', async () => {
+    const workerA = makeClient('worker-a');
+    const workerB = makeClient('worker-b');
+    const restarted = makeClient('new-worker-a');
+    const createWorkerClient = vi.fn()
+      .mockResolvedValueOnce(workerA)
+      .mockResolvedValueOnce(workerB)
+      .mockResolvedValueOnce(restarted);
+    let owner = 'a';
+    const manager = createLifecycleDbClientManager({
+      getCurrentDbPath: () => `${owner}.db`,
+      createWorkerClient,
+      createInprocClient: vi.fn(),
+      setCurrentDbClient: vi.fn(),
+      clearCurrentDbClient: vi.fn(),
+      log: makeLog(),
+    });
+    const openMain = vi.fn(async () => ({ ready: true as const }));
+    const discardReadyOwner = vi.fn();
+    const beforeEnsureReady = vi.fn();
+    const run = createOwnerEnsureCoordinator({
+      isOwnerCurrent: id => id === owner,
+      prepareForEnsure: manager.prepareForEnsure,
+      beforeEnsureReady,
+      ensureReady: openMain,
+      onReady: async id => { await manager.ensure(id, {}); },
+      discardReadyOwner,
+    });
+    await expect(run('a')).resolves.toEqual({ ready: true });
+    const damaged = Object.assign(new Error('private-owner-a.db'), { code: 'SQLITE_CORRUPT' });
+    beforeEnsureReady.mockImplementationOnce(async () => {
+      await Promise.resolve();
+      Object.assign(workerA, { corruptionError: damaged });
+    });
+    await expect(run('a')).rejects.toMatchObject({ code: 'DB_TRANSPORT_NOT_SENT' });
+    await expect(run('a')).rejects.toMatchObject({
+      code: 'DB_TRANSPORT_NOT_SENT',
+      message: expect.not.stringContaining(damaged.message),
+    });
+    await expect(manager.ensure('a', {})).rejects.toMatchObject({ code: 'DB_TRANSPORT_NOT_SENT' });
+    expect(beforeEnsureReady).toHaveBeenCalledTimes(2);
+    expect(openMain).toHaveBeenCalledOnce();
+    expect(discardReadyOwner).not.toHaveBeenCalled();
+    expect(createWorkerClient).toHaveBeenCalledOnce();
+    expect(workerA.dispose).not.toHaveBeenCalled();
+    owner = 'b';
+    await expect(run('b')).resolves.toEqual({ ready: true });
+    expect(workerA.dispose).toHaveBeenCalledOnce();
+    await manager.dispose('quit');
+    owner = 'a';
+    await expect(run('a')).resolves.toEqual({ ready: true });
+    expect(restarted.query).toHaveBeenCalledOnce();
+  });
+
   it.each(['worker', 'inproc-fallback'])('keeps the outgoing %s database open until all paid operations settle', async mode => {
     const worker = makeClient('worker');
     const fallback = makeClient('fallback');
@@ -36,6 +92,24 @@ describe('lifecycle DbClient manager', () => {
     second();
     await disposing;
     expect(client.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('确认损坏后不通过进程内回退绕开保护', async () => {
+    const worker = makeClient('worker');
+    const corrupt = Object.assign(new Error('database damaged'), { code: 'SQLITE_CORRUPT_INDEX' });
+    worker.query.mockRejectedValueOnce(corrupt);
+    const fallback = vi.fn(async () => makeClient('fallback'));
+    const manager = createLifecycleDbClientManager({
+      getCurrentDbPath: () => '/tmp/owner-a.db',
+      createWorkerClient: async () => worker,
+      createInprocClient: fallback,
+      setCurrentDbClient: vi.fn(),
+      clearCurrentDbClient: vi.fn(),
+      log: makeLog(),
+    });
+    await expect(manager.ensure('owner-a', {})).rejects.toBe(corrupt);
+    expect(fallback).not.toHaveBeenCalled();
+    expect(worker.dispose).toHaveBeenCalledOnce();
   });
 
   it('keeps main db active and installs inproc fallback when worker smoke fails', async () => {
