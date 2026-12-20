@@ -1,0 +1,97 @@
+{
+  "CLI /openapi/mcp_cloud_agent/get_access_url": [
+    "intentional-divergence",
+    "notes/scripts/note-images.cjs · 本机临时文件共享",
+    "插件不接收任意本机路径。由文件选择器取得图像，按官方内联模式追加，不公开临时访问链接。"
+  ],
+  "CLI /openapi/mcp_cloud_agent/upload_temp_file": [
+    "intentional-divergence",
+    "notes/scripts/note-images.cjs · 本机临时文件共享",
+    "插件不接收任意本机路径。由文件选择器取得图像，按官方内联模式追加，不公开临时访问链接。"
+  ],
+  "CLI /openapi/note/v1/append_doc": [
+    "adapted-port",
+    "node/tencent-ima-notes.ts",
+    "tests/tencent-management.test.ts · 分批图文追加、同名区分、版本复查"
+  ],
+  "POST /openapi/note/v1/append_doc": [
+    "adapted-port",
+    "node/tencent-ima-notes.ts",
+    "tests/tencent-management.test.ts · 分批图文追加、同名区分、版本复查"
+  ],
+  "POST /openapi/note/v1/get_doc_content": [
+    "adapted-port",
+    "node/tencent-ima-notes.ts",
+    "tests/tencent-management.test.ts · 正文与 JSON 结构化数据"
+  ],
+  "POST /openapi/note/v1/import_doc": [
+    "adapted-port",
+    "node/tencent-ima-notes.ts",
+    "tests/tencent-management.test.ts · 按笔记本名称或编号导入"
+  ],
+  "POST /openapi/note/v1/list_note": [
+    "adapted-port",
+    "node/tencent.ts",
+    "tests/tencent.test.ts · 分页与更新标识"
+  ],
+  "POST /openapi/note/v1/list_notebook": [
+    "adapted-port",
+    "node/tencent.ts",
+    "tests/tencent.test.ts · 笔记本分页"
+  ],
+  "POST /openapi/note/v1/search_note": [
+    "adapted-port",
+    "node/tencent-ima-notes.ts",
+    "tests/tencent-management.test.ts · 按标题或正文、四种排序"
+  ],
+  "POST /openapi/wiki/v1/add_knowledge": [
+    "adapted-port",
+    "node/tencent-management-ima.ts",
+    "tests/tencent-management.test.ts · 原件、笔记、网页、公众号、会话"
+  ],
+  "POST /openapi/wiki/v1/check_repeated_names": [
+    "adapted-port",
+    "node/tencent-management-ima.ts",
+    "tests/tencent-management.test.ts · 同名校验、带时间的副本"
+  ],
+  "POST /openapi/wiki/v1/create_media": [
+    "adapted-port",
+    "node/tencent.ts",
+    "tests/tencent.test.ts · 临时凭据与 COS 上传"
+  ],
+  "POST /openapi/wiki/v1/get_addable_knowledge_base_list": [
+    "adapted-port",
+    "node/tencent.ts",
+    "tests/tencent.test.ts · 可写库分页"
+  ],
+  "POST /openapi/wiki/v1/get_knowledge_base": [
+    "adapted-port",
+    "node/tencent-management-ima.ts",
+    "tests/tencent-management.test.ts · 库详情及推荐问题"
+  ],
+  "POST /openapi/wiki/v1/get_knowledge_list": [
+    "adapted-port",
+    "node/tencent.ts",
+    "tests/tencent.test.ts · 目录和资料"
+  ],
+  "POST /openapi/wiki/v1/get_media_info": [
+    "adapted-port",
+    "node/tencent.ts",
+    "tests/tencent.test.ts · 对象详情与正文，不向第三方站传递凭据"
+  ],
+  "POST /openapi/wiki/v1/import_urls": [
+    "adapted-port",
+    "node/tencent-management-ima.ts",
+    "tests/tencent-management.test.ts · 批量导入与逐项回执"
+  ],
+  "POST /openapi/wiki/v1/search_knowledge": [
+    "adapted-port",
+    "node/tencent.ts",
+    "tests/tencent.test.ts · 当前库与跨库查询"
+  ],
+  "POST /openapi/wiki/v1/search_knowledge_base": [
+    "adapted-port",
+    "node/tencent.ts",
+    "tests/tencent.test.ts · 可见库分页"
+  ]
+}

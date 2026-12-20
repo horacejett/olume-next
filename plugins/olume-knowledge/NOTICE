@@ -1,10 +1,40 @@
 OLUME Knowledge Bases
 
-Read-side TypeScript adapters and protocol types are adapted from the OLume
-repository at ac41af3ca. The original paths are recorded in the source files.
+Knowledge adapters, protocol types and document text extraction are adapted
+from the OLume repository at ac41af3ca. The original paths are recorded in
+the source files.
 
-This package interoperates with BISHENG v3.0.2 (dataelement/bisheng, Apache-2.0)
-and GBrain v0.60.794.0 (garrytan/gbrain, MIT). It does not ship their server code.
+Provider contracts were checked against BISHENG v3.1.0 (dataelement/bisheng,
+Apache-2.0) and GBrain v0.60.826.0 (garrytan/gbrain, MIT). The package
+contains client adapters and no server code from these providers.
 
 The public-IP DNS pinning policy uses the OpenClaw leaf at commit
 b972feb3f791ed38dafc27c1961dc87f2e30b210 (MIT). See licenses/openclaw-MIT.txt.
+
+The workbench, Agent knowledge selector, atoms, shared types, UI components,
+theme and BISHENG search are ported from OLume 0.13.278 (Apache-2.0),
+commit 02ff675e086f95a66136e1ff58354c8422b788c7. Source paths:
+apps/electron/src/renderer/{components,atoms,lib,styles},
+apps/electron/src/main/lib/knowledge/adapters/bisheng-rest.ts,
+packages/shared/src/types/knowledge.ts, apps/electron/tailwind.config.js.
+The plugin uses its own transport and the host's per-instance secret store.
+
+Provider integrations (0.2.18)
+
+Microsoft LLM Wiki reading, page creation, indexing, locking, ingestion,
+source removal, lint and whole-library repair are adapted
+from microsoft/llmwiki,
+32da49bf97743431a8cb3ff46e0e31c7fc629b18 (MIT, Microsoft Corporation).
+See licenses/microsoft-llmwiki.txt and licenses/fs-safe-MIT.txt.
+The Dify Node SDK dify-client 3.1.0 (MIT, Copyright (c) 2023 LangGenius),
+the MCP TypeScript SDK and JSZip 3.10.1 (MIT option) are bundled with notices in
+THIRD-PARTY-NOTICES.txt. The plugin uses the official service protocols for
+Tencent WeKnora v0.9.1, Tencent ima (ima-skills 1.1.10), RAGFlow v1.1.0
+and Dify 1.21.0. No server code or proprietary ima scripts are distributed.
+
+Tencent ima upload metadata and COS authentication adapted from
+@oomol-lab/open-connector 1.12.1, src/providers/ima/runtime.ts,
+https://github.com/oomol-lab/open-connector/tree/919212a2d677a6128bdea549e11006d8a28e69d6
+Copyright 2026 OOMOL. Adapted for in-memory uploads, approved network
+requests and ima-skills 1.1.10 validation. See licenses/open-connector-LICENSE.txt,
+licenses/open-connector-APACHE-2.0.txt and licenses/open-connector-NOTICE.txt.

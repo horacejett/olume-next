@@ -1,0 +1,222 @@
+{
+  "completion/ingest-and-integrate": [
+    "intentional-divergence",
+    "packages/vscode 或 packages/core/src/mcp · 编辑器、客户端和模型指令",
+    "沿用 OLUME 自身任务及模型选择，不安装 VS Code、Copilot 或新建额外 MCP 服务。资料管理使用原工具的操作入口。"
+  ],
+  "completion/research-topic": [
+    "intentional-divergence",
+    "packages/vscode 或 packages/core/src/mcp · 编辑器、客户端和模型指令",
+    "沿用 OLUME 自身任务及模型选择，不安装 VS Code、Copilot 或新建额外 MCP 服务。资料管理使用原工具的操作入口。"
+  ],
+  "completion/resource://wiki/pages/{path}": [
+    "intentional-divergence",
+    "packages/vscode 或 packages/core/src/mcp · 编辑器、客户端和模型指令",
+    "沿用 OLUME 自身任务及模型选择，不安装 VS Code、Copilot 或新建额外 MCP 服务。资料管理使用原工具的操作入口。"
+  ],
+  "completion/resource://wiki/sources/{path}": [
+    "intentional-divergence",
+    "packages/vscode 或 packages/core/src/mcp · 编辑器、客户端和模型指令",
+    "沿用 OLUME 自身任务及模型选择，不安装 VS Code、Copilot 或新建额外 MCP 服务。资料管理使用原工具的操作入口。"
+  ],
+  "llmwiki.fix": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · fix"
+  ],
+  "llmwiki.fixWithCopilot": [
+    "intentional-divergence",
+    "packages/vscode 或 packages/core/src/mcp · 编辑器、客户端和模型指令",
+    "沿用 OLUME 自身任务及模型选择，不安装 VS Code、Copilot 或新建额外 MCP 服务。资料管理使用原工具的操作入口。"
+  ],
+  "llmwiki.ingest": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · wikiImport / wikiIngest"
+  ],
+  "llmwiki.init": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · init"
+  ],
+  "llmwiki.lint": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · lint"
+  ],
+  "llmwiki.openPage": [
+    "adapted-port",
+    "node/llmwiki.ts",
+    "tests/llmwiki.test.ts · openPage"
+  ],
+  "llmwiki.query": [
+    "adapted-port",
+    "node/llmwiki.ts",
+    "tests/llmwiki.test.ts · query"
+  ],
+  "llmwiki.refresh": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · packages/vscode/src/commands.ts 的 refresh 和 fix 均执行 fixWiki。插件用全库修复入口确认，不在刷新列表时自动删除页面。"
+  ],
+  "llmwiki.removeSource": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · wikiRemove"
+  ],
+  "llmwiki.scanRaw": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · wikiSources / wikiIngest"
+  ],
+  "llmwiki.search": [
+    "adapted-port",
+    "node/llmwiki.ts",
+    "tests/llmwiki.test.ts · search"
+  ],
+  "llmwiki.searchRaw": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · wikiSources · 按文件名检索与读取原件"
+  ],
+  "llmwiki.selectModel": [
+    "intentional-divergence",
+    "packages/vscode 或 packages/core/src/mcp · 编辑器、客户端和模型指令",
+    "沿用 OLUME 自身任务及模型选择，不安装 VS Code、Copilot 或新建额外 MCP 服务。资料管理使用原工具的操作入口。"
+  ],
+  "llmwiki.status": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · status"
+  ],
+  "prompt/ingest-and-integrate": [
+    "intentional-divergence",
+    "packages/vscode 或 packages/core/src/mcp · 编辑器、客户端和模型指令",
+    "沿用 OLUME 自身任务及模型选择，不安装 VS Code、Copilot 或新建额外 MCP 服务。资料管理使用原工具的操作入口。"
+  ],
+  "prompt/lint-and-fix": [
+    "intentional-divergence",
+    "packages/vscode 或 packages/core/src/mcp · 编辑器、客户端和模型指令",
+    "沿用 OLUME 自身任务及模型选择，不安装 VS Code、Copilot 或新建额外 MCP 服务。资料管理使用原工具的操作入口。"
+  ],
+  "prompt/research-topic": [
+    "intentional-divergence",
+    "packages/vscode 或 packages/core/src/mcp · 编辑器、客户端和模型指令",
+    "沿用 OLUME 自身任务及模型选择，不安装 VS Code、Copilot 或新建额外 MCP 服务。资料管理使用原工具的操作入口。"
+  ],
+  "resource://wiki/index": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · wikiIndex"
+  ],
+  "resource://wiki/pages": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · wikiIndex"
+  ],
+  "resource://wiki/pages/{path}": [
+    "adapted-port",
+    "node/llmwiki.ts",
+    "tests/llmwiki.test.ts · resource://wiki/pages/{path}"
+  ],
+  "resource://wiki/sources": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · wikiSources"
+  ],
+  "resource://wiki/sources/{path}": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · wikiSources 指定路径读取"
+  ],
+  "wiki_add_crosslinks": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · wikiLinks"
+  ],
+  "wiki_create_concept": [
+    "adapted-port",
+    "node/llmwiki.ts",
+    "tests/llmwiki.test.ts · create_concept"
+  ],
+  "wiki_create_entity": [
+    "adapted-port",
+    "node/llmwiki.ts",
+    "tests/llmwiki.test.ts · create_entity"
+  ],
+  "wiki_delete_page": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · wikiDelete"
+  ],
+  "wiki_fix": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · fix"
+  ],
+  "wiki_ingest_with_context": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · wikiContext / wikiIngest"
+  ],
+  "wiki_init": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · init"
+  ],
+  "wiki_lint": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · lint"
+  ],
+  "wiki_list_pages": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · wikiIndex"
+  ],
+  "wiki_list_sources": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · wikiSources"
+  ],
+  "wiki_open": [
+    "adapted-port",
+    "node/llmwiki.ts",
+    "tests/llmwiki.test.ts · open"
+  ],
+  "wiki_query": [
+    "adapted-port",
+    "node/llmwiki.ts",
+    "tests/llmwiki.test.ts · query"
+  ],
+  "wiki_read_index": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · wikiIndex"
+  ],
+  "wiki_read_page": [
+    "adapted-port",
+    "node/llmwiki.ts",
+    "tests/llmwiki.test.ts · read_page"
+  ],
+  "wiki_status": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · status"
+  ],
+  "wiki_update_index": [
+    "adapted-port",
+    "node/llmwiki-management.ts",
+    "tests/wiki-management.test.ts · wikiUpdateIndex"
+  ],
+  "wiki_update_page": [
+    "adapted-port",
+    "node/llmwiki.ts",
+    "tests/llmwiki.test.ts · update_page"
+  ],
+  "wiki_write_page": [
+    "adapted-port",
+    "node/llmwiki.ts",
+    "tests/llmwiki.test.ts · write_page"
+  ]
+}

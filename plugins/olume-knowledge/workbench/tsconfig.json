@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "Preserve",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "jsx": "react-jsx",
+    "allowJs": true,
+    "types": ["react", "react-dom"],
+    "paths": { "@/*": ["./*"], "@olume/shared": ["./shared.ts"] }
+  },
+  "exclude": ["**/*.test.tsx", "node_modules"],
+  "include": ["**/*.ts", "**/*.tsx"]
+}

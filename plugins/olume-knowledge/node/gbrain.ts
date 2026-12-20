@@ -1,19 +1,28 @@
 // Streamable HTTP MCP read adapter adapted from OLume ac41af3ca, gbrain-mcp.ts.
 
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { randomUUID } from 'node:crypto'
+import { createMcpClient } from './mcp.js'
+import type { McpClientLike as GBrainMcpClientLike, McpClientFactory as GBrainClientFactory, McpCallToolResult } from './mcp.js'
+// 保留旧版适配器及其上游测试使用的导出。
+export { createMcpClient }
+export type { GBrainMcpClientLike, GBrainClientFactory }
 import type {
   KnowledgeAttr,
   KnowledgeChunk,
   KnowledgeChunkPage,
   KnowledgeDocDetail,
   KnowledgeGraphNode,
+  KnowledgeGraphEdge,
+  KnowledgeSubGraph,
+  KnowledgeDocumentCreateResult,
+  KnowledgeDocumentWriteInput,
   KnowledgeNode,
   KnowledgeSearchAdapter,
   KnowledgeSearchResult,
   KnowledgeSource,
   KnowledgeTestResult,
   KnowledgeTreeAdapter,
+  KnowledgeTreePage,
 } from './types.js'
 
 // ===== GBrain 侧返回数据的结构（按核实结论第 5 条） =====
@@ -37,18 +46,27 @@ interface GBrainPage {
   tags?: string[]
 }
 
+interface GBrainLinkRow {
+  from_slug: string
+  to_slug: string
+  link_type?: string
+  context?: string
+}
+
+interface GBrainTraverseNode {
+  slug: string
+  title?: string
+  type?: string
+  depth?: number
+  links?: { to_slug: string; link_type: string }[]
+}
+
 interface GBrainSearchRow {
   slug: string
   title?: string
   type?: string
   chunk_text?: string
   score?: number
-}
-
-/** MCP callTool 返回的封装形状（dispatch.ts 保证 text 恒为 JSON 字符串） */
-interface McpCallToolResult {
-  content?: { type?: string; text?: string }[]
-  isError?: boolean
 }
 
 class GBrainToolError extends Error {
@@ -61,32 +79,6 @@ class GBrainToolError extends Error {
   }
 }
 
-/**
- * 客户端抽象：只依赖 callTool/close 两个方法。
- * 默认实现是 @modelcontextprotocol/sdk 的 Client；单测注入 fake 实现（禁真实外呼）。
- */
-export interface GBrainMcpClientLike {
-  callTool(params: { name: string; arguments?: Record<string, unknown> }): Promise<McpCallToolResult>
-  close(): Promise<void>
-}
-
-/** 客户端工厂：给定 MCP 端点与认证头，完成 initialize 握手后返回已连接客户端 */
-export type GBrainClientFactory = (
-  endpoint: string,
-  headers: Record<string, string>,
-) => Promise<GBrainMcpClientLike>
-
-/** 默认工厂：真实 SDK Client + StreamableHTTPClientTransport，connect() 即 initialize 握手 */
-export const createMcpClient = (fetchImpl: typeof fetch): GBrainClientFactory => async (endpoint, headers) => {
-  const client = new Client({ name: 'olume-knowledge', version: '1.0.0' }, { capabilities: {} })
-  const transport = new StreamableHTTPClientTransport(new URL(endpoint), {
-    requestInit: { headers },
-    fetch: fetchImpl,
-  })
-  await client.connect(transport)
-  return client as unknown as GBrainMcpClientLike
-}
-
 export interface GBrainMcpAdapterOptions {
   /** 测试注入用；默认 defaultClientFactory */
   clientFactory?: GBrainClientFactory
@@ -94,6 +86,7 @@ export interface GBrainMcpAdapterOptions {
   resolveCredential?: (source: KnowledgeSource) => string
 }
 
+const OVERVIEW_LINK_FANOUT_CAP = 30 // overview 时最多对前 N 个节点补边，避免 N+1 失控
 const DEFAULT_PAGE_LIMIT = 100 // 服务端 clamp 上限（operations.ts list_pages: clampSearchLimit(?, 50, 100)）
 const MAX_PAGE_BATCHES = 50 // 防止异常服务端无止境返回满页，最多读取 5000 页
 const CHUNK_PAGE_SIZE = 20
@@ -209,22 +202,31 @@ export class GBrainMcpAdapter implements KnowledgeTreeAdapter, KnowledgeSearchAd
    * 因此按更新时间升序分批推进。阈值回退 1ms 可保留批次边界上同一时间戳的页面，
    * 再以 slug 去重；若服务端不推进则主动停止，避免死循环。
    */
-  private async fetchAllPages(source: KnowledgeSource): Promise<GBrainListPageRow[]> {
+  private async fetchAllPages(source: KnowledgeSource, allowPartial: boolean) {
     const pagesBySlug = new Map<string, GBrainListPageRow>()
     let updatedAfter: string | undefined
+    let incomplete = true
 
     for (let batch = 0; batch < MAX_PAGE_BATCHES; batch++) {
-      const rows = await this.callTool<GBrainListPageRow[]>(source, 'list_pages', {
-        limit: DEFAULT_PAGE_LIMIT,
-        sort: 'updated_asc',
-        ...(updatedAfter ? { updated_after: updatedAfter } : {}),
-      })
+      let rows: GBrainListPageRow[]
+      try {
+        rows = await this.callTool(source, 'list_pages', {
+          limit: DEFAULT_PAGE_LIMIT, sort: 'updated_asc',
+          ...(updatedAfter ? { updated_after: updatedAfter } : {}),
+        })
+      } catch (error) {
+        if (!allowPartial || pagesBySlug.size === 0) throw error
+        break
+      }
       const pages = Array.isArray(rows) ? rows : []
       const previousSize = pagesBySlug.size
       for (const page of pages) {
         if (page.slug) pagesBySlug.set(page.slug, page)
       }
-      if (pages.length < DEFAULT_PAGE_LIMIT) break
+      if (pages.length < DEFAULT_PAGE_LIMIT) {
+        incomplete = !Array.isArray(rows)
+        break
+      }
 
       const lastUpdatedAt = pages.at(-1)?.updated_at
       if (!lastUpdatedAt || pagesBySlug.size === previousSize) break
@@ -233,13 +235,30 @@ export class GBrainMcpAdapter implements KnowledgeTreeAdapter, KnowledgeSearchAd
       updatedAfter = new Date(timestamp - 1).toISOString()
     }
 
-    return [...pagesBySlug.values()].sort((a, b) => a.slug.localeCompare(b.slug))
+    return { pages: [...pagesBySlug.values()].sort((a, b) => a.slug.localeCompare(b.slug)), incomplete }
   }
 
   // ===== tree 能力：slug 前缀聚合 =====
 
   async listBases(source: KnowledgeSource): Promise<KnowledgeNode[]> {
-    const pages = await this.fetchAllPages(source)
+    return (await this.listTree(source)).items
+  }
+
+  async listChildren(source: KnowledgeSource, parentId?: string): Promise<KnowledgeNode[]> {
+    return (await this.listTree(source, parentId)).items
+  }
+
+  async listTree(source: KnowledgeSource, parentId?: string, allowPartial = false): Promise<KnowledgeTreePage> {
+    let prefix: string | undefined
+    if (parentId?.startsWith('base:')) prefix = parentId.slice('base:'.length)
+    else if (parentId?.startsWith('folder:')) prefix = parentId.slice('folder:'.length)
+    else if (parentId) throw new Error(`无法识别的 LLMWiki 目录节点：${parentId}`)
+    const { pages, incomplete } = await this.fetchAllPages(source, allowPartial)
+    const items = prefix === undefined ? this.treeBases(source, pages) : this.treeChildren(source, pages, prefix, parentId!)
+    return { items, incomplete }
+  }
+
+  private treeBases(source: KnowledgeSource, pages: GBrainListPageRow[]): KnowledgeNode[] {
     const groups = new Map<string, number>()
     for (const p of pages) {
       const seg = p.slug.split('/')[0]
@@ -258,16 +277,7 @@ export class GBrainMcpAdapter implements KnowledgeTreeAdapter, KnowledgeSearchAd
       }))
   }
 
-  async listChildren(source: KnowledgeSource, parentId?: string): Promise<KnowledgeNode[]> {
-    if (!parentId) return this.listBases(source)
-
-    // 解析父节点 id → slug 前缀
-    let prefix: string
-    if (parentId.startsWith('base:')) prefix = parentId.slice('base:'.length)
-    else if (parentId.startsWith('folder:')) prefix = parentId.slice('folder:'.length)
-    else throw new Error(`无法识别的 LLMWiki 目录节点：${parentId}`)
-
-    const pages = await this.fetchAllPages(source)
+  private treeChildren(source: KnowledgeSource, pages: GBrainListPageRow[], prefix: string, parentId: string): KnowledgeNode[] {
     const prefixWithSlash = `${prefix}/`
     const subFolders = new Map<string, number>()
     const docs: KnowledgeNode[] = []
@@ -358,7 +368,80 @@ export class GBrainMcpAdapter implements KnowledgeTreeAdapter, KnowledgeSearchAd
     return { items, nextCursor: next < paragraphs.length ? String(next) : undefined }
   }
 
-  private async searchNodes(source: KnowledgeSource, keyword: string, limit = 20): Promise<KnowledgeGraphNode[]> {
+  // ===== graph 能力 =====
+
+  async getOverview(source: KnowledgeSource, limit = 50): Promise<KnowledgeSubGraph> {
+    const cap = Math.max(1, Math.min(limit, DEFAULT_PAGE_LIMIT))
+    const pages = await this.fetchPages(source, cap)
+    const nodes: KnowledgeGraphNode[] = pages.map((p) => ({
+      id: p.slug,
+      label: p.title || p.slug,
+      entityType: p.type ?? 'note',
+      attrs: p.updated_at ? { updated_at: p.updated_at } : undefined,
+    }))
+    const inSet = new Set(nodes.map((n) => n.id))
+    // 只对前 N 个节点补边（N+1 防护），且仅保留两端都在节点集内的边
+    const edgeKeys = new Set<string>()
+    const edges: KnowledgeGraphEdge[] = []
+    const fanout = pages.slice(0, OVERVIEW_LINK_FANOUT_CAP)
+    const linkLists = await Promise.all(
+      fanout.map((p) =>
+        this.callTool<GBrainLinkRow[]>(source, 'get_links', { slug: p.slug }).catch(() => [] as GBrainLinkRow[]),
+      ),
+    )
+    for (const links of linkLists) {
+      for (const l of Array.isArray(links) ? links : []) {
+        if (!inSet.has(l.from_slug) || !inSet.has(l.to_slug)) continue
+        const type = l.link_type || 'mentions'
+        const key = `${l.from_slug}→${l.to_slug}→${type}`
+        if (edgeKeys.has(key)) continue
+        edgeKeys.add(key)
+        edges.push({ id: key, source: l.from_slug, target: l.to_slug, type })
+      }
+    }
+    return { nodes, edges, truncated: pages.length >= cap }
+  }
+
+  async expand(source: KnowledgeSource, nodeId: string, depth = 1, limit = 50): Promise<KnowledgeSubGraph> {
+    // 不传 link_type/direction → 服务端返回 GraphNode[]（核实结论第 5 条）
+    const rows = await this.callTool<GBrainTraverseNode[]>(source, 'traverse_graph', {
+      slug: nodeId,
+      depth: Math.max(1, depth),
+    })
+    const list = (Array.isArray(rows) ? rows : []).slice(0, Math.max(1, limit))
+    const nodes: KnowledgeGraphNode[] = []
+    const seen = new Set<string>()
+    for (const r of list) {
+      if (!r.slug || seen.has(r.slug)) continue
+      seen.add(r.slug)
+      nodes.push({
+        id: r.slug,
+        label: r.title || r.slug,
+        entityType: r.type ?? 'note',
+        attrs: r.depth !== undefined ? { depth: r.depth } : undefined,
+      })
+    }
+    // 根节点兜底（个别引擎版本可能不含 depth=0 的根）
+    if (!seen.has(nodeId)) {
+      nodes.unshift({ id: nodeId, label: nodeId, entityType: 'note' })
+      seen.add(nodeId)
+    }
+    const edgeKeys = new Set<string>()
+    const edges: KnowledgeGraphEdge[] = []
+    for (const r of list) {
+      for (const l of r.links ?? []) {
+        if (!seen.has(r.slug) || !seen.has(l.to_slug)) continue
+        const type = l.link_type || 'mentions'
+        const key = `${r.slug}→${l.to_slug}→${type}`
+        if (edgeKeys.has(key)) continue
+        edgeKeys.add(key)
+        edges.push({ id: key, source: r.slug, target: l.to_slug, type })
+      }
+    }
+    return { nodes, edges, truncated: (Array.isArray(rows) ? rows.length : 0) > list.length }
+  }
+
+  async searchNodes(source: KnowledgeSource, keyword: string, limit = 20): Promise<KnowledgeGraphNode[]> {
     const rows = await this.callTool<GBrainSearchRow[]>(source, 'search', {
       query: keyword,
       limit: Math.max(1, limit),
@@ -391,6 +474,73 @@ export class GBrainMcpAdapter implements KnowledgeTreeAdapter, KnowledgeSearchAd
       excerpt: cleanSearchExcerpt(node.summary),
       score: typeof node.attrs?.score === 'number' ? node.attrs.score : undefined,
     }))
+  }
+
+  // ===== 新增文档（只新增，不覆盖） =====
+
+  async createDocument(
+    source: KnowledgeSource,
+    input: KnowledgeDocumentWriteInput,
+  ): Promise<KnowledgeDocumentCreateResult> {
+    const title = input.title.trim()
+    const content = input.content?.trim()
+    if (!title) throw new Error('请输入文档标题')
+    if (!content) throw new Error('文档没有可写入 LLMWiki 的文本内容')
+
+    const prefix = this.writePrefix(input.targetId)
+    const candidate = `${prefix}/${this.slugSegment(title)}`
+    try {
+      await this.callTool<GBrainPage>(source, 'get_page', { slug: candidate })
+      throw new Error(`LLMWiki 中已存在页面「${candidate}」，本阶段不会覆盖已有内容`)
+    } catch (error) {
+      if (!(error instanceof GBrainToolError && error.code === 'page_not_found')) throw error
+    }
+
+    const slug = `${candidate}-${randomUUID()}`
+    const markdown = [
+      '---',
+      `title: ${JSON.stringify(title)}`,
+      'type: document',
+      `source_file: ${JSON.stringify(input.filename)}`,
+      'created_via: OLume',
+      '---',
+      '',
+      `# ${title}`,
+      '',
+      content,
+      '',
+    ].join('\n')
+    await this.callTool<Record<string, unknown>>(source, 'put_page', { slug, content: markdown })
+
+    return {
+      sourceId: source.id,
+      targetId: input.targetId,
+      documentId: slug,
+      title,
+      status: 'completed',
+    }
+  }
+
+  private writePrefix(targetId: string): string {
+    const prefix = targetId
+      .replace(/^base:/u, '')
+      .replace(/^folder:/u, '')
+      .replace(/^\/+|\/+$/gu, '')
+    if (!prefix || prefix.split('/').some((part) => !part || part === '.' || part === '..')) {
+      throw new Error('请选择有效的 LLMWiki 目录')
+    }
+    return prefix
+  }
+
+  private slugSegment(title: string): string {
+    const segment = title
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/[\\/#?%:]+/gu, '-')
+      .replace(/[^\p{L}\p{N}._-]+/gu, '-')
+      .replace(/^[.-]+|[.-]+$/gu, '')
+    if (!segment) throw new Error('文档标题无法生成有效的 LLMWiki 页面路径')
+    return segment
   }
 
   // ===== 连通性测试：真实 initialize 握手 =====

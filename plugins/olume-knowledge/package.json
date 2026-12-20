@@ -1,0 +1,15 @@
+{
+  "name": "olume-knowledge-worker-build",
+  "version": "0.2.19",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "dify-client": "3.1.0",
+    "jszip": "3.10.1",
+    "officeparser": "7.8.0",
+    "word-extractor": "1.0.4"
+  },
+  "devDependencies": {
+    "@types/word-extractor": "1.0.6"
+  }
+}

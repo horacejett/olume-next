@@ -1,14 +1,13 @@
 // Read contract adapted from OLume ac41af3ca, packages/shared/src/types/knowledge.ts.
 
-export type KnowledgeSourceType = 'bisheng' | 'gbrain'
+export type KnowledgeSourceType = keyof typeof import('../connection-state.js').SOURCE_NAMES
 
-/** 认证方式：jwt = 账号密码换 token（Bisheng v1）；bearer = 静态令牌（GBrain MCP HTTP） */
-export type KnowledgeAuthMode = 'jwt' | 'bearer'
+/** 本地 Wiki 只使用已确认目录，不需要远程凭据。 */
+export type KnowledgeAuthMode = 'jwt' | 'bearer' | 'local'
 
 /**
- * 知识源连接配置（持久化于 ~/.olume/knowledge-sources.json）
- * 凭据（密码 / token）经 safeStorage 加密后以 base64 存于 encryptedCredential，
- * 任何日志、IPC 回传、备份导出都不得携带明文。
+ * 知识源公开配置。工作进程按来源和代次使用宿主交接的私密凭据。
+ * 明文不进入页面回包、普通配置、日志或备份导出。
  */
 export interface KnowledgeSource {
   id: string
@@ -17,9 +16,11 @@ export interface KnowledgeSource {
   /** 远端服务地址，如 http://bisheng.internal:3001 或 https://gbrain.host:3131 */
   baseUrl: string
   authMode: KnowledgeAuthMode
-  /** Bisheng 服务账号用户名（authMode=jwt 时使用） */
+  /** bisheng 用户名或 ima 客户端 ID */
   username?: string
-  /** safeStorage 加密后的凭据（base64）；加密不可用时为空串并降级 */
+  /** 仅工作进程使用的 WeKnora 原件上传密钥，不能回传到界面。 */
+  uploadKey?: string
+  /** 旧适配器兼容字段。插件始终传空串，通过 resolveCredential 注入。 */
   encryptedCredential: string
   enabled: boolean
   createdAt: string
@@ -37,6 +38,8 @@ export type KnowledgeNodeKind = 'base' | 'folder' | 'doc' | 'chunk'
 
 /** 目录树节点（懒加载：hasChildren=true 的节点点击展开时再拉子级） */
 export interface KnowledgeNode {
+  noteTarget?: boolean
+  wikiTarget?: boolean
   id: string
   sourceId: string
   kind: KnowledgeNodeKind
@@ -74,6 +77,7 @@ export interface KnowledgeDocDetail {
 
 /** 文档分块 */
 export interface KnowledgeChunk {
+  excerpt?: boolean
   id: string
   docId: string
   index: number
@@ -126,9 +130,150 @@ export interface KnowledgeTreeAdapter {
   testConnection(source: KnowledgeSource): Promise<KnowledgeTestResult>
 }
 
+export interface KnowledgeTreePage {
+  items: KnowledgeNode[]
+  nextCursor?: string
+  incomplete?: boolean
+}
+
 /** 图谱能力：GBrain 完整实现；Bisheng 不实现 */
 export interface KnowledgeSearchAdapter {
   search(source: KnowledgeSource, query: string, limit?: number): Promise<KnowledgeSearchResult[]>
 }
 
-/** 新增能力：第一阶段只允许创建新文档，适配器不得覆盖已有内容。 */
+export interface KnowledgeGraphEdge {
+  id: string
+  source: string
+  target: string
+  type: string
+}
+
+export interface KnowledgeSubGraph {
+  nodes: KnowledgeGraphNode[]
+  edges: KnowledgeGraphEdge[]
+  truncated?: boolean
+}
+
+export interface KnowledgeDocumentWriteInput {
+  targetId: string
+  title: string
+  filename: string
+  bytes: Uint8Array<ArrayBuffer>
+  content?: string
+  url?: string
+}
+
+export interface KnowledgeDocumentCreateResult {
+  sourceId: string
+  targetId: string
+  documentId?: string
+  title: string
+  status: 'processing' | 'completed'
+}
+
+/** 既有文档的修改始终绑定来源、文档标识和读取时的版本。 */
+export type DocumentAction = 'edit' | 'replace' | 'rename' | 'delete' | 'move' | 'moveFolder'
+  | 'reparse' | 'enable' | 'disable' | 'append' | 'archive' | 'unarchive' | 'stop' | 'editChunk'
+  | 'deleteChunk' | 'metadata' | 'crosslink' | 'parser' | 'addToLibrary' | 'restore'
+
+interface PageFields {
+  metaFields?: string
+  parser?: string
+  tags?: string[]
+  summary?: string
+  category?: string
+  pageType?: string
+  sources?: string[]
+}
+
+export interface DocumentState extends PageFields {
+  title: string
+  version: string
+  actions: DocumentAction[]
+  children?: { id: string; title: string }[]
+  versions?: { id: string; title: string }[]
+  content?: string
+  path?: string
+  reason?: string
+  warning?: string
+  externalUrl?: string
+}
+
+export interface DocumentMutation extends PageFields {
+  nodeId: string
+  action: DocumentAction
+  expectedVersion: string
+  chunkId?: string
+  title?: string
+  content?: string
+  filename?: string
+  bytes?: Uint8Array<ArrayBuffer>
+  targetId?: string
+}
+
+export interface MutationResult {
+  status: 'completed' | 'processing'
+  documentId?: string
+  warning?: string
+}
+
+// 库管理与单篇维护共用来源授权、暂存和宿主确认。列表只描述当前对象可以执行的操作。
+export interface LibraryOption {
+  id: string
+  title: string
+}
+export interface LibraryField {
+  key: string
+  label: string
+  kind?: 'text' | 'textarea' | 'json' | 'select' | 'multi' | 'documents' | 'number' | 'files'
+  options?: LibraryOption[]
+  value?: string
+  required?: boolean
+  hint?: string
+  refresh?: boolean
+}
+export interface LibraryAction {
+  id: string
+  label: string
+  effect: string
+  fields?: LibraryField[]
+  group?: string
+  requiresSourceFiles?: boolean
+  readOnly?: boolean
+}
+export interface LibraryState {
+  title: string
+  actions: LibraryAction[]
+  reason?: string
+}
+export interface LibraryInput {
+  baseId?: string
+  action: string
+  values: Record<string, string | string[]>
+}
+export interface LibraryPlan {
+  exportText?: string
+  exportBase64?: string
+  exportName?: string
+  version: string
+  summary: string
+  details?: string[]
+  count?: number
+  commit: () => Promise<LibraryResult>
+}
+export interface LibraryPreview extends Pick<LibraryPlan, 'summary' | 'count' | 'details' | 'exportText' | 'exportBase64' | 'exportName'> {
+  title: string
+  label: string
+  effect: string
+  readOnly: boolean
+  uploadId?: string
+}
+export interface LibraryResult {
+  status: 'completed' | 'processing' | 'partial'
+  message: string
+  details?: string[]
+}
+export interface LibraryManager {
+  libraryActions(source: KnowledgeSource, baseId?: string, selection?: LibraryInput): Promise<LibraryState>
+  planLibrary(source: KnowledgeSource, input: LibraryInput): Promise<LibraryPlan>
+}

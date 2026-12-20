@@ -1,0 +1,144 @@
+{
+  "routesSha256": "e3662496d208ad8563bf98529351ac95838f3309592b59764d35294e87dceb7b",
+  "sources": {
+    "dify": {
+      "count": 23539,
+      "inputs": {
+        "dataset.py": [
+          "api/controllers/service_api/dataset/dataset.py",
+          "c176085d62e6503cce74b89062d3108e940ad0a7e8e7dd1b11a5a4c9d611f2b8"
+        ],
+        "document.py": [
+          "api/controllers/service_api/dataset/document.py",
+          "3d24b2c60e9f5c37d1e8c1a050140b75df0ae4854a814d9f4b43a237a5057890"
+        ],
+        "hit_testing.py": [
+          "api/controllers/service_api/dataset/hit_testing.py",
+          "b0fb397b74c97798c876dceda2330979d167fe285a4118e61fcf0897ea501e70"
+        ],
+        "metadata.py": [
+          "api/controllers/service_api/dataset/metadata.py",
+          "9001b67a50ca694032e4b68e78a2abad587ca2026c29458a317e53b4a9ab74f9"
+        ],
+        "models.py": [
+          "api/controllers/service_api/workspace/models.py",
+          "752ed2572b8dbb2da0011a63f54490c36f69e2aad5b87829e106e35be3ba9441"
+        ],
+        "rag_pipeline_workflow.py": [
+          "api/controllers/service_api/dataset/rag_pipeline/rag_pipeline_workflow.py",
+          "fb0503d72cac1fb7af0b2d771c57b6e2e02795be0f8c4b23a5644c228b46f947"
+        ],
+        "resources.py": [
+          "api/controllers/service_api/knowledge_fs/resources.py",
+          "40a93c2c9ecebbd8e3e3752feb66202b5f12af6889869b25432154e5aa8208fd"
+        ],
+        "segment.py": [
+          "api/controllers/service_api/dataset/segment.py",
+          "31ee702605739d5fd22c506c4a31094ccaf71c5cdc7bb7e72848cf2c3baf72dd"
+        ]
+      },
+      "revision": "2f409bc90a333987e460be51f9a14b4953d8cb43",
+      "sha256": "f76c379216d8636d61c5455e7b14a3853304e5c83ba0eaf1d43efa531792b704",
+      "url": "https://api.github.com/repos/langgenius/dify/git/trees/2f409bc90a333987e460be51f9a14b4953d8cb43"
+    },
+    "ima": {
+      "inputs": {
+        "ima-kb.md": [
+          "ima-skill/knowledge-base/references/api.md",
+          "fa434c4417f5a39f696aff23161d958a712ebf35c690745b71bc1ae54b04e596"
+        ],
+        "ima-notes.md": [
+          "ima-skill/notes/references/api.md",
+          "1dcd0615eb913a62a09c4fc164a3f8294f745196783791d20fe350120589311a"
+        ],
+        "note-images.cjs": [
+          "ima-skill/notes/scripts/note-images.cjs",
+          "3ee40feb18254ef81adeead4332fe9517d675f990809338ee92f459fa2477a7c"
+        ]
+      },
+      "revision": "1.1.10",
+      "sha256": "7e0d07cae0f98145dc5147e84b77bcc557e2fc4b256b08907922637952c20a7b",
+      "url": "https://app-dl.ima.qq.com/skills/ima-skills-1.1.10.zip"
+    },
+    "llmwiki": {
+      "count": 176,
+      "inputs": {
+        "completions.ts": [
+          "packages/core/src/mcp/completions.ts",
+          "ecea5c810dc45e4d139ca7ad0369e4703ee17c582700c7d8ac1538d27bc061ae"
+        ],
+        "prompts.ts": [
+          "packages/core/src/mcp/prompts.ts",
+          "d6392c7837f21adf7fe7a5d09509c7c0f4c9611446ccadef050420e4dacd44c5"
+        ],
+        "read-tools.ts": [
+          "packages/core/src/mcp/read-tools.ts",
+          "7e67d1c7204543b61bec61275915ed3b5c1c83d5eb1ff4e34a9095692bc32d74"
+        ],
+        "resources.ts": [
+          "packages/core/src/mcp/resources.ts",
+          "12dd634e3bd2155f9f433d6ed7d890ec2ca54e26816cc4be830682a247eeff25"
+        ],
+        "vscode.json": [
+          "packages/vscode/package.json",
+          "053a34eda7607b7b53e440ca68b7cace234948c98d81ce73fc256294d579124b"
+        ],
+        "workspace-tools.ts": [
+          "packages/core/src/mcp/workspace-tools.ts",
+          "b2b7480a9e7385dbb9235e27159806a3cb5fe0895d6c5b8055c08fdbb68cbe9d"
+        ],
+        "write-tools.ts": [
+          "packages/core/src/mcp/write-tools.ts",
+          "c154a22a3dd928538987e97484f5b6e7a5045e85ffad33d7dc71e1a1dc50dd4f"
+        ]
+      },
+      "revision": "32da49bf97743431a8cb3ff46e0e31c7fc629b18",
+      "sha256": "79a78c7a23b3aff8ecd0b7f86c2659a4652cbea5c78cffa006fbd45a5f6c00d4",
+      "url": "https://api.github.com/repos/microsoft/llmwiki/git/trees/32da49bf97743431a8cb3ff46e0e31c7fc629b18"
+    },
+    "ragflow": {
+      "count": 7716,
+      "inputs": {
+        "ragflow.go": [
+          "internal/router/router.go",
+          "756b6a60559d5322391c16f689c03925c64ed1dcd3be9f5c908afb1119fc29ec"
+        ]
+      },
+      "revision": "43ee1ef65c11b15f6979c7a487fed7cc47a3da98",
+      "sha256": "ac665647268acc7694359537457db8d605ab3e4a3acfb40550cf80ce07857f23",
+      "url": "https://api.github.com/repos/infiniflow/ragflow/git/trees/43ee1ef65c11b15f6979c7a487fed7cc47a3da98"
+    },
+    "weknora": {
+      "count": 6908,
+      "inputs": {
+        "internal__router__files.go": [
+          "internal/router/files.go",
+          "34c752ff9ee5941233dc86b8c680bab71e47f0cf0b1252df077ec5535a70ea1f"
+        ],
+        "internal__router__routes_agent.go": [
+          "internal/router/routes_agent.go",
+          "6aea1405da92a85fb0f5cc97a3b6acb5670ebbd1d3e1be5efbb6d6738f9eef98"
+        ],
+        "internal__router__routes_chat.go": [
+          "internal/router/routes_chat.go",
+          "ccda8eaa4d2d7e92465b11bd106fe74c7f62a57d34409c0f294840f779b1c226"
+        ],
+        "internal__router__routes_graph.go": [
+          "internal/router/routes_graph.go",
+          "8d6e366813c2aa5dbeac275b604c0a79af9f5d378af213a74162f9d29eff17ff"
+        ],
+        "weknora-infra.go": [
+          "internal/router/routes_infra.go",
+          "7e0cde71614f0d53fafd16909b6bc2ca6f1da4bd58e7a044e4eea9198df370fe"
+        ],
+        "weknora.go": [
+          "internal/router/routes_knowledge.go",
+          "b419b1dfe11e8f934f1763c84bceac049af0536bbd43032ff62177948dc9529c"
+        ]
+      },
+      "revision": "71c32af9273482e0dad013d0e3bea2f4d719516c",
+      "sha256": "4a8eef969f4759936825f2065f4a418278444ee5da990f385e2668599d6e64ac",
+      "url": "https://api.github.com/repos/Tencent/WeKnora/git/trees/71c32af9273482e0dad013d0e3bea2f4d719516c"
+    }
+  }
+}

@@ -1,0 +1,185 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ===== IconPark 图标适配（见 lib/icons.tsx）=====
+ * 让 IconPark 的 svg 填满外层 span，由 span 尺寸（className 或 size 属性）决定大小。
+ * 放在 base 层，确保 Tailwind 尺寸工具类（size-4 / h-4 w-4 等）能覆盖默认 1em。
+ */
+@layer base {
+  .i-icon {
+    width: 1em;
+    height: 1em;
+    line-height: 0;
+  }
+  .i-icon > svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+}
+@layer base {
+  /* ===== 全主题统一的几何与阴影 token =====
+   * --radius 基准 6px，按钮 sm/md/lg/xl 圆角全部由它派生（tailwind.config.js）；
+   * --shadow-* 五档语义阴影，由 :root（亮色）与 .dark（深色）分别定义，
+   * 深色态额外加 inset 顶高光来制造"浮起"感（弥补黑底缺乏自然阴影的问题）。
+   */
+  :root {
+    /* 向 goose 靠拢：默认圆角 6px→8px（goose md），角更圆更柔 */
+    --radius: 0.5rem;
+    --radius-cap: 8px;
+    --radius-xl-extra: 2px;
+    --radius-2xl-extra: 4px;
+    /* 极简/扁平方向：显著弱化投影，用 0 0 0 1px 发丝环替代厚重阴影界定面（Codex 风格） */
+    --shadow-xs: 0 1px 1px 0 rgb(0 0 0 / 0.03);
+    --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.04), 0 0 0 1px rgb(0 0 0 / 0.03);
+    --shadow-md: 0 2px 6px -2px rgb(0 0 0 / 0.06), 0 0 0 1px rgb(0 0 0 / 0.035);
+    --shadow-lg: 0 6px 16px -6px rgb(0 0 0 / 0.08), 0 0 0 1px rgb(0 0 0 / 0.035);
+    --shadow-xl: 0 12px 32px -12px rgb(0 0 0 / 0.12), 0 0 0 1px rgb(0 0 0 / 0.04);
+  }
+
+  .dark {
+    --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+    --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.4), 0 0 0 1px hsl(0 0% 100% / 0.04);
+    --shadow-md: 0 3px 10px -4px rgb(0 0 0 / 0.45), 0 0 0 1px hsl(0 0% 100% / 0.05);
+    --shadow-lg: 0 8px 20px -8px rgb(0 0 0 / 0.5), 0 0 0 1px hsl(0 0% 100% / 0.05);
+    --shadow-xl: 0 16px 40px -16px rgb(0 0 0 / 0.6), 0 0 0 1px hsl(0 0% 100% / 0.06);
+  }
+
+  :root {
+    /* 向 goose 靠拢·神似保品牌：白色主底 + 冷调石板中性 + 柔化文字（不用纯黑），
+     * 主色/危险色仍用 OLume 品牌蓝/红；成功·警告·信息三档状态色向 goose 友好色系微调。 */
+    --background: 0 0% 100%;
+    --foreground: 220 10% 27%;            /* goose 柔石板文字 #3f434b（替代近纯黑，观感更柔） */
+    --muted: 205 16% 96%;                 /* 冷调浅灰 goose #f4f6f7 */
+    --muted-foreground: 214 10% 46%;
+    --border: 214 15% 90%;                /* 冷调发丝边 goose #e3e6ea */
+    --input: 214 15% 90%;
+    --ring: 224 58% 46%;
+    /* OLume 品牌蓝（源自 logo 深蓝 #091842 的可用中蓝），作主色/主操作/选中/焦点环 */
+    --primary: 224 58% 46%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 205 16% 96%;
+    --secondary-foreground: 220 12% 25%;
+    --accent: 205 16% 96%;
+    --accent-foreground: 220 12% 25%;
+    /* 语义状态色：red 保留品牌红 #DA2B1F；success/warning/info 向 goose 友好色靠拢 */
+    --destructive: 5 68% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 126 34% 43%;               /* goose 友好绿系（微调更黄绿、更亲和，兼顾文字可读） */
+    --success-foreground: 0 0% 100%;
+    --warning: 40 88% 48%;                /* goose 暖琥珀 #fbcd44 方向 */
+    --warning-foreground: 0 0% 100%;
+    --info: 212 80% 55%;                  /* goose 友好蓝 #5c98f9 方向（与品牌主蓝区分开） */
+    --info-foreground: 0 0% 100%;
+    --stop-hover-bg: hsla(5, 68%, 51%, 0.10);
+    --card: 0 0% 100%;
+    --card-foreground: 220 10% 27%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 220 10% 27%;
+    --dialog: 0 0% 100%;
+    --dialog-foreground: 220 10% 27%;
+    --content-area: 0 0% 100%;            /* 主内容区域背景 */
+    --sidebar-surface: 210 20% 98%;       /* 冷调浅侧栏（替代原暖白 60°） */
+    --tabbar-surface: 210 20% 98%;        /* 冷调未选中 Tab 背景 */
+    --sidebar-control-surface: 210 14% 95%;
+    --sidebar-control-surface-hover: 210 14% 92%;
+    --sidebar-control-stroke: 220 10% 27% / 0.10;
+    --input-surface: 210 20% 98%;         /* 冷调输入框底 */
+    --tab-surface: 0 0% 100%;             /* 与内容区域无缝衔接 */
+    /* 毛玻璃 Tooltip：深色半透明背景 + 白色文字 */
+    --tooltip: 0 0% 15%;
+    --tooltip-foreground: 0 0% 98%;
+    --tooltip-muted: 0 0% 75%;
+    /* 代码块背景 */
+    --code-bg: 210 13% 12%;                   /* #1e2228 */
+    /* 虚线边框色（新会话按钮、搜索按钮）——随文字改为柔石板 */
+    --dashed-border: 220 10% 27% / 0.32;
+    --dashed-border-hover: 220 10% 27% / 0.48;
+    /* Markdown 预览正文字号（medium 档默认；initializer 加载用户偏好后会覆盖） */
+    --md-preview-font-size: 15px;
+  }
+
+  .dark {
+    /* 向 goose 靠拢：冷石板暗底 #22252a 家族（替代纯暗 zinc），文字近白略冷 */
+    --background: 214 12% 15%;            /* goose 暗主底 #22252a */
+    --foreground: 210 12% 96%;
+    --muted: 214 11% 20%;
+    --muted-foreground: 214 9% 62%;
+    --border: 214 10% 25%;               /* goose 暗边 #3f434b 方向 */
+    --input: 214 10% 23%;
+    --ring: 216 66% 62%;
+    /* 深色下品牌蓝调亮，保证在暗底上可读 */
+    --primary: 216 66% 62%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 214 11% 20%;
+    --secondary-foreground: 210 12% 96%;
+    --accent: 214 8% 42%;
+    --accent-foreground: 210 12% 96%;
+    /* 语义状态色（深色档，调亮以在暗底可读；success/warning/info 向 goose 友好色靠拢） */
+    --destructive: 5 62% 56%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 120 38% 62%;              /* goose 暗成功 #a3d795 方向 */
+    --success-foreground: 0 0% 100%;
+    --warning: 44 92% 64%;               /* goose 暗警告 #ffd966 方向 */
+    --warning-foreground: 214 20% 12%;
+    --info: 214 88% 71%;                 /* goose 暗信息 #7cacff 方向 */
+    --info-foreground: 0 0% 100%;
+    --stop-hover-bg: hsl(5, 45%, 18%);
+    --card: 214 12% 15%;                  /* 卡片背景 = 背景色 */
+    --card-foreground: 210 12% 96%;
+    --popover: 214 12% 15%;              /* 弹出层 = 背景色 */
+    --popover-foreground: 210 12% 96%;
+    --dialog: 214 12% 19%;               /* 设置弹窗：比背景更亮，悬浮感 */
+    --dialog-foreground: 210 12% 96%;
+    --content-area: 214 12% 15%;         /* 主内容区域背景 */
+    --sidebar-surface: 214 12% 15%;
+    --tabbar-surface: 214 12% 15%;
+    --sidebar-control-surface: 214 11% 21%;
+    --sidebar-control-surface-hover: 214 11% 25%;
+    --sidebar-control-stroke: 0 0% 100% / 0.08;
+    --input-surface: 214 12% 15%;
+    --tab-surface: 214 12% 15%;
+    /* 毛玻璃 Tooltip：深色半透明背景 + 白色文字 */
+    --tooltip: 0 0% 20%;
+    --tooltip-foreground: 0 0% 98%;
+    --tooltip-muted: 0 0% 70%;
+    /* 代码块背景 */
+    --code-bg: 210 13% 12%;                   /* #1e2228 */
+    /* 虚线边框色（新会话按钮、搜索按钮） */
+    --dashed-border: 0 0% 98% / 0.25;
+    --dashed-border-hover: 0 0% 98% / 0.40;
+  }
+}
+@layer base {
+  /* Electron 主窗口不应成为滚动容器；所有滚动必须停留在各自面板内。
+   * 浮窗（快捷任务/语音听写/detached 预览）不加 olume-main-window，滚动行为不受影响。 */
+  html.olume-main-window,
+  html.olume-main-window body,
+  html.olume-main-window #root {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+:root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+.dark { color-scheme: dark; }
+body[data-view="settings"] { overflow: auto; }
+[role="dialog"], [role="alertdialog"] { max-width: min(95vw, 42rem); max-height: 92vh; overflow-y: auto; }
+[role="dialog"] > * { min-width: 0; }
+[role="dialog"] button, [role="dialog"] input { min-width: 0; }
+@media (max-width: 480px) {
+  [role="dialog"] .grid-cols-2 { grid-template-columns: minmax(0, 1fr); }
+  [role="dialog"] { padding: 1rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+}

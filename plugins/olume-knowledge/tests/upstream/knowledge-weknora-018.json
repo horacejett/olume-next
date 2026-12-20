@@ -1,0 +1,672 @@
+{
+  "DELETE /chunks/:knowledge_id": [
+    "adapted-port",
+    "node/tencent-management-chunks.ts",
+    "tests/tencent-management.test.ts · 分块选择、清空与召回问句维护"
+  ],
+  "DELETE /chunks/:knowledge_id/:id": [
+    "adapted-port",
+    "node/tencent-weknora.ts",
+    "tests/tencent.test.ts · 分块原生 ID、版本和历史回退"
+  ],
+  "DELETE /chunks/by-id/:id/questions": [
+    "adapted-port",
+    "node/tencent-management-chunks.ts",
+    "tests/tencent-management.test.ts · 分块选择、清空与召回问句维护"
+  ],
+  "DELETE /datasource/:id": [
+    "adapted-port",
+    "node/tencent-management-sync.ts",
+    "tests/tencent-sync.test.ts · 同步策略、资源目录、暂停恢复、记录归属、状态和凭据隔离"
+  ],
+  "DELETE /datasource/:id/credentials/:field": [
+    "intentional-divergence",
+    "node/tencent-management-sync.ts",
+    "tests/tencent-sync.test.ts · 本插件未提供第三方 OAuth 与密码保险箱，不在普通表单新增、替换、测试或清除第三方凭据"
+  ],
+  "DELETE /knowledge-bases/:id": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "DELETE /knowledge-bases/:id/faq/entries": [
+    "adapted-port",
+    "node/tencent-management-faq.ts",
+    "tests/tencent-management.test.ts · 问答条目、逐条或同值批量更新、分类、问法、搜索和导入导出"
+  ],
+  "DELETE /knowledge-bases/:id/knowledge": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "DELETE /knowledge-bases/:id/shares/:share_id": [
+    "adapted-port",
+    "node/tencent-management-shares.ts",
+    "tests/tencent-extended.test.ts · 目标组织与本库分享归属、可见范围、读回验证及权限变化"
+  ],
+  "DELETE /knowledge-bases/:id/tags/:tag_id": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "DELETE /knowledge/:id": [
+    "adapted-port",
+    "node/tencent-weknora.ts",
+    "tests/tencent.test.ts · 文档更新、删除与解析生命周期"
+  ],
+  "DELETE /knowledgebase/:kb_id/wiki/folders/:folder_id": [
+    "adapted-port",
+    "node/tencent-management-wiki.ts",
+    "tests/tencent-management.test.ts · 维基目录、图谱、问题和修复"
+  ],
+  "DELETE /knowledgebase/:kb_id/wiki/pages/*slug": [
+    "adapted-port",
+    "node/tencent-weknora.ts",
+    "tests/tencent.test.ts · 页面创建、修订、移动、编辑和删除，恢复前检查归属"
+  ],
+  "GET /chunks/:knowledge_id": [
+    "adapted-port",
+    "node/tencent-management-chunks.ts",
+    "tests/tencent-management.test.ts · 分块选择、清空与召回问句维护"
+  ],
+  "GET /chunks/:knowledge_id/:id/revisions": [
+    "adapted-port",
+    "node/tencent-weknora.ts",
+    "tests/tencent.test.ts · 分块原生 ID、版本和历史回退"
+  ],
+  "GET /chunks/by-id/:id": [
+    "adapted-port",
+    "node/tencent-weknora.ts",
+    "tests/tencent.test.ts · 分块原生 ID、版本和历史回退"
+  ],
+  "GET /datasource": [
+    "adapted-port",
+    "node/tencent-management-sync.ts",
+    "tests/tencent-sync.test.ts · 同步策略、资源目录、暂停恢复、记录归属、状态和凭据隔离"
+  ],
+  "GET /datasource/:id": [
+    "adapted-port",
+    "node/tencent-management-sync.ts",
+    "tests/tencent-sync.test.ts · 同步策略、资源目录、暂停恢复、记录归属、状态和凭据隔离"
+  ],
+  "GET /datasource/:id/logs": [
+    "adapted-port",
+    "node/tencent-management-sync.ts",
+    "tests/tencent-sync.test.ts · 同步策略、资源目录、暂停恢复、记录归属、状态和凭据隔离"
+  ],
+  "GET /datasource/:id/resources": [
+    "adapted-port",
+    "node/tencent-management-sync.ts",
+    "tests/tencent-sync.test.ts · 同步策略、资源目录、暂停恢复、记录归属、状态和凭据隔离"
+  ],
+  "GET /datasource/logs/:log_id": [
+    "adapted-port",
+    "node/tencent-management-sync.ts",
+    "tests/tencent-sync.test.ts · 同步策略、资源目录、暂停恢复、记录归属、状态和凭据隔离"
+  ],
+  "GET /datasource/types": [
+    "adapted-port",
+    "node/tencent-management-sync.ts",
+    "tests/tencent-sync.test.ts · 同步策略、资源目录、暂停恢复、记录归属、状态和凭据隔离"
+  ],
+  "GET /faq/import/progress/:task_id": [
+    "adapted-port",
+    "node/tencent-management-faq.ts",
+    "tests/tencent-management.test.ts · 问答条目、逐条或同值批量更新、分类、问法、搜索和导入导出"
+  ],
+  "GET /image-attrs/schema": [
+    "adapted-port",
+    "node/tencent-management-inspection.ts",
+    "tests/tencent-management.test.ts · 图库、处理参数、分块调试与历史。stages 与 spans 为上游相同处理器"
+  ],
+  "GET /image-pipelines": [
+    "adapted-port",
+    "node/tencent-management-inspection.ts",
+    "tests/tencent-management.test.ts · 图库、处理参数、分块调试与历史。stages 与 spans 为上游相同处理器"
+  ],
+  "GET /initialization/config/:kbId": [
+    "adapted-port",
+    "node/tencent-management-initialization.ts",
+    "tests/tencent-initialization.test.ts · 按库配置读取、初始化和更新，检查字段和权限"
+  ],
+  "GET /knowledge-bases": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "GET /knowledge-bases/:id": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "GET /knowledge-bases/:id/activity": [
+    "blocked",
+    "internal/router/routes_knowledge.go RegisterKnowledgeBaseActivityRoutes 刻意限定 JWT 登录会话，不接受 API 密钥",
+    "不读取浏览器登录态或模拟 JWT"
+  ],
+  "GET /knowledge-bases/:id/faq/entries": [
+    "adapted-port",
+    "node/tencent-management-faq.ts",
+    "tests/tencent-management.test.ts · 问答条目、逐条或同值批量更新、分类、问法、搜索和导入导出"
+  ],
+  "GET /knowledge-bases/:id/faq/entries/:entry_id": [
+    "adapted-port",
+    "node/tencent-management-faq.ts",
+    "tests/tencent-management.test.ts · 问答原生条目详情和逐条字段、标签更新；按标签范围可勾选相应条目"
+  ],
+  "GET /knowledge-bases/:id/faq/entries/export": [
+    "adapted-port",
+    "node/tencent-management-faq.ts",
+    "tests/tencent-management.test.ts · 问答条目、逐条或同值批量更新、分类、问法、搜索和导入导出"
+  ],
+  "GET /knowledge-bases/:id/files": [
+    "adapted-port",
+    "node/tencent-management-retrieval.ts",
+    "tests/tencent-extended.test.ts · 图库仅导出本库可验证存储引用的常用位图，不访问外部签名网址。按库受限密钥由上游拒绝"
+  ],
+  "GET /knowledge-bases/:id/gallery-config": [
+    "adapted-port",
+    "node/tencent-management-inspection.ts",
+    "tests/tencent-management.test.ts · 图库、处理参数、分块调试与历史。stages 与 spans 为上游相同处理器"
+  ],
+  "GET /knowledge-bases/:id/hybrid-search": [
+    "adapted-port",
+    "node/tencent-management-retrieval.ts",
+    "tests/tencent-extended.test.ts · GET 与 POST 都由 HybridSearch 读取 JSON 正文，复用 POST 路径，不使用带请求体的 GET"
+  ],
+  "GET /knowledge-bases/:id/images": [
+    "adapted-port",
+    "node/tencent-management-inspection.ts",
+    "tests/tencent-management.test.ts · 图库、处理参数、分块调试与历史。stages 与 spans 为上游相同处理器"
+  ],
+  "GET /knowledge-bases/:id/knowledge": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "GET /knowledge-bases/:id/knowledge/folders": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "GET /knowledge-bases/:id/move-targets": [
+    "adapted-port",
+    "node/tencent-management-retrieval.ts",
+    "tests/tencent-extended.test.ts · 高级检索、维基游标、原件与图库文件。仅返回当前连接可见内容"
+  ],
+  "GET /knowledge-bases/:id/shares": [
+    "adapted-port",
+    "node/tencent-management-shares.ts",
+    "tests/tencent-extended.test.ts · 目标组织与本库分享归属、可见范围、读回验证及权限变化"
+  ],
+  "GET /knowledge-bases/:id/tags": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "GET /knowledge-bases/copy/progress/:task_id": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "GET /knowledge/:id": [
+    "adapted-port",
+    "node/tencent.ts",
+    "tests/tencent.test.ts · MCP 与同源原生上传、文档读写及来源范围核验"
+  ],
+  "GET /knowledge/:id/download": [
+    "adapted-port",
+    "node/tencent-management-retrieval.ts",
+    "tests/tencent-extended.test.ts · 高级检索、维基游标、原件与图库文件。仅返回当前连接可见内容"
+  ],
+  "GET /knowledge/:id/preview": [
+    "adapted-port",
+    "node/tencent-management-retrieval.ts",
+    "tests/tencent-extended.test.ts · 使用预览端点在本地提取支持格式的正文，无任意 HTML 脚本或内嵌 Office 编辑器"
+  ],
+  "GET /knowledge/:id/spans": [
+    "adapted-port",
+    "node/tencent-management-inspection.ts",
+    "tests/tencent-management.test.ts · 图库、处理参数、分块调试与历史。stages 与 spans 为上游相同处理器"
+  ],
+  "GET /knowledge/:id/stages": [
+    "adapted-port",
+    "node/tencent-management-inspection.ts",
+    "tests/tencent-management.test.ts · 图库、处理参数、分块调试与历史。stages 与 spans 为上游相同处理器"
+  ],
+  "GET /knowledge/batch": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "GET /knowledge/move/progress/:task_id": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "GET /knowledge/search": [
+    "adapted-port",
+    "node/tencent-management-retrieval.ts",
+    "tests/tencent-extended.test.ts · 高级检索、维基游标、原件与图库文件。仅返回当前连接可见内容"
+  ],
+  "GET /knowledgebase/:kb_id/wiki/folders": [
+    "adapted-port",
+    "node/tencent-management-wiki.ts",
+    "tests/tencent-management.test.ts · 维基目录、图谱、问题和修复"
+  ],
+  "GET /knowledgebase/:kb_id/wiki/graph": [
+    "adapted-port",
+    "node/tencent-management-wiki.ts",
+    "tests/tencent-management.test.ts · 维基目录、图谱、问题和修复"
+  ],
+  "GET /knowledgebase/:kb_id/wiki/index": [
+    "adapted-port",
+    "node/tencent-management-retrieval.ts",
+    "tests/tencent-extended.test.ts · 高级检索、维基游标、原件与图库文件。仅返回当前连接可见内容"
+  ],
+  "GET /knowledgebase/:kb_id/wiki/issues": [
+    "adapted-port",
+    "node/tencent-management-wiki.ts",
+    "tests/tencent-management.test.ts · 维基目录、图谱、问题和修复"
+  ],
+  "GET /knowledgebase/:kb_id/wiki/lint": [
+    "adapted-port",
+    "node/tencent-management-wiki.ts",
+    "tests/tencent-management.test.ts · 维基目录、图谱、问题和修复"
+  ],
+  "GET /knowledgebase/:kb_id/wiki/pages": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 整库操作前按页核验全部维基页面"
+  ],
+  "GET /knowledgebase/:kb_id/wiki/pages/*slug": [
+    "adapted-port",
+    "node/tencent-weknora.ts",
+    "tests/tencent.test.ts · 页面创建、修订、移动、编辑和删除，恢复前检查归属"
+  ],
+  "GET /knowledgebase/:kb_id/wiki/revisions/*slug": [
+    "adapted-port",
+    "node/tencent-weknora.ts",
+    "tests/tencent.test.ts · 页面创建、修订、移动、编辑和删除，恢复前检查归属"
+  ],
+  "GET /knowledgebase/:kb_id/wiki/search": [
+    "adapted-port",
+    "node/tencent-management-retrieval.ts",
+    "tests/tencent-extended.test.ts · 高级检索、维基游标、原件与图库文件。仅返回当前连接可见内容"
+  ],
+  "GET /knowledgebase/:kb_id/wiki/stats": [
+    "adapted-port",
+    "node/tencent-management-wiki.ts",
+    "tests/tencent-management.test.ts · 维基目录、图谱、问题和修复"
+  ],
+  "GET /organizations": [
+    "adapted-port",
+    "node/tencent-management-shares.ts",
+    "tests/tencent-extended.test.ts · 目标组织与本库分享归属、可见范围、读回验证及权限变化"
+  ],
+  "GET /organizations/:id/shared-knowledge-bases": [
+    "adapted-port",
+    "node/tencent-management-shares.ts",
+    "tests/tencent-extended.test.ts · 目标组织与本库分享归属、可见范围、读回验证及权限变化"
+  ],
+  "GET /organizations/:id/shares": [
+    "adapted-port",
+    "node/tencent-management-shares.ts",
+    "tests/tencent-extended.test.ts · 目标组织与本库分享归属、可见范围、读回验证及权限变化"
+  ],
+  "GET /shared-knowledge-bases": [
+    "adapted-port",
+    "node/tencent-management-shares.ts",
+    "tests/tencent-extended.test.ts · 目标组织与本库分享归属、可见范围、读回验证及权限变化"
+  ],
+  "PATCH /datasource/:id/sync-settings": [
+    "adapted-port",
+    "node/tencent-management-sync.ts",
+    "tests/tencent-sync.test.ts · 同步策略、资源目录、暂停恢复、记录归属、状态和凭据隔离"
+  ],
+  "PATCH /knowledge-bases/:id": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "PATCH /knowledge-bases/:id/faq/entries": [
+    "adapted-port",
+    "node/tencent-management-faq.ts",
+    "tests/tencent-management.test.ts · 问答条目、逐条或同值批量更新、分类、问法、搜索和导入导出"
+  ],
+  "POST /chunker/preview": [
+    "adapted-port",
+    "node/tencent-management-retrieval.ts",
+    "tests/tencent-extended.test.ts · 使用预览端点在本地提取支持格式的正文，无任意 HTML 脚本或内嵌 Office 编辑器"
+  ],
+  "POST /chunks/:knowledge_id/:id/revert": [
+    "adapted-port",
+    "node/tencent-weknora.ts",
+    "tests/tencent.test.ts · 分块原生 ID、版本和历史回退"
+  ],
+  "POST /chunks/by-id/:id/questions/regenerate": [
+    "adapted-port",
+    "node/tencent-management-chunks.ts",
+    "tests/tencent-management.test.ts · 分块选择、清空与召回问句维护"
+  ],
+  "POST /datasource": [
+    "intentional-divergence",
+    "node/tencent-management-sync.ts",
+    "tests/tencent-sync.test.ts · 直接新增公开订阅；其他需第三方账号或原生连接配置的新增仍在上游完成"
+  ],
+  "POST /datasource/:id/pause": [
+    "adapted-port",
+    "node/tencent-management-sync.ts",
+    "tests/tencent-sync.test.ts · 同步策略、资源目录、暂停恢复、记录归属、状态和凭据隔离"
+  ],
+  "POST /datasource/:id/resource-ancestors": [
+    "adapted-port",
+    "node/tencent-management-sync.ts",
+    "tests/tencent-sync.test.ts · 同步策略、资源目录、暂停恢复、记录归属、状态和凭据隔离"
+  ],
+  "POST /datasource/:id/resume": [
+    "adapted-port",
+    "node/tencent-management-sync.ts",
+    "tests/tencent-sync.test.ts · 同步策略、资源目录、暂停恢复、记录归属、状态和凭据隔离"
+  ],
+  "POST /datasource/:id/sync": [
+    "adapted-port",
+    "node/tencent-management-sync.ts",
+    "tests/tencent-sync.test.ts · 同步策略、资源目录、暂停恢复、记录归属、状态和凭据隔离"
+  ],
+  "POST /datasource/:id/validate": [
+    "adapted-port",
+    "node/tencent-management-sync.ts",
+    "tests/tencent-sync.test.ts · 同步策略、资源目录、暂停恢复、记录归属、状态和凭据隔离"
+  ],
+  "POST /datasource/validate-credentials": [
+    "intentional-divergence",
+    "node/tencent-management-sync.ts",
+    "tests/tencent-sync.test.ts · 本插件未提供第三方 OAuth 与密码保险箱，不在普通表单新增、替换、测试或清除第三方凭据"
+  ],
+  "POST /image-pipelines/validate": [
+    "adapted-port",
+    "node/tencent-management-inspection.ts",
+    "tests/tencent-management.test.ts · 图库、处理参数、分块调试与历史。stages 与 spans 为上游相同处理器"
+  ],
+  "POST /initialization/initialize/:kbId": [
+    "adapted-port",
+    "node/tencent-management-initialization.ts",
+    "tests/tencent-initialization.test.ts · 按库配置读取、初始化和更新，检查字段和权限"
+  ],
+  "POST /knowledge-bases": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "POST /knowledge-bases/:id/duplicate": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "POST /knowledge-bases/:id/faq/entries": [
+    "adapted-port",
+    "node/tencent-management-faq.ts",
+    "tests/tencent-management.test.ts · 问答条目、逐条或同值批量更新、分类、问法、搜索和导入导出"
+  ],
+  "POST /knowledge-bases/:id/faq/entries/:entry_id/similar-questions": [
+    "adapted-port",
+    "node/tencent-management-faq.ts",
+    "tests/tencent-management.test.ts · 问答条目、逐条或同值批量更新、分类、问法、搜索和导入导出"
+  ],
+  "POST /knowledge-bases/:id/faq/entry": [
+    "adapted-port",
+    "node/tencent-management-faq.ts",
+    "tests/tencent-management.test.ts · 问答条目、逐条或同值批量更新、分类、问法、搜索和导入导出"
+  ],
+  "POST /knowledge-bases/:id/faq/search": [
+    "adapted-port",
+    "node/tencent-management-faq.ts",
+    "tests/tencent-management.test.ts · 问答条目、逐条或同值批量更新、分类、问法、搜索和导入导出"
+  ],
+  "POST /knowledge-bases/:id/graph-search": [
+    "adapted-port",
+    "node/tencent-management-retrieval.ts",
+    "tests/tencent-extended.test.ts · 高级检索、维基游标、原件与图库文件。仅返回当前连接可见内容"
+  ],
+  "POST /knowledge-bases/:id/hybrid-search": [
+    "adapted-port",
+    "node/tencent-management-retrieval.ts",
+    "tests/tencent-extended.test.ts · 高级检索、维基游标、原件与图库文件。仅返回当前连接可见内容"
+  ],
+  "POST /knowledge-bases/:id/images": [
+    "adapted-port",
+    "node/tencent-management-inspection.ts",
+    "tests/tencent-management.test.ts · 图库、处理参数、分块调试与历史。stages 与 spans 为上游相同处理器"
+  ],
+  "POST /knowledge-bases/:id/knowledge/batch-download": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "POST /knowledge-bases/:id/knowledge/file": [
+    "adapted-port",
+    "node/tencent.ts",
+    "tests/tencent.test.ts · MCP 与同源原生上传、文档读写及来源范围核验"
+  ],
+  "POST /knowledge-bases/:id/knowledge/manual": [
+    "adapted-port",
+    "node/tencent.ts",
+    "tests/tencent.test.ts · MCP 与同源原生上传、文档读写及来源范围核验"
+  ],
+  "POST /knowledge-bases/:id/knowledge/url": [
+    "adapted-port",
+    "node/tencent.ts",
+    "tests/tencent.test.ts · MCP 与同源原生上传、文档读写及来源范围核验"
+  ],
+  "POST /knowledge-bases/:id/profile/generate": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "POST /knowledge-bases/:id/rebuild-index": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "POST /knowledge-bases/:id/shares": [
+    "adapted-port",
+    "node/tencent-management-shares.ts",
+    "tests/tencent-extended.test.ts · 目标组织与本库分享归属、可见范围、读回验证及权限变化"
+  ],
+  "POST /knowledge-bases/:id/tags": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "POST /knowledge-bases/copy": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "POST /knowledge-chat/:session_id": [
+    "intentional-divergence",
+    "internal/router/routes_chat.go · KnowledgeQA 使用已有聊天会话，需 apiKeyChat",
+    "聊天会创建消息。任务引用调用无会话检索，不替用户新建远端对话。"
+  ],
+  "POST /knowledge-search": [
+    "adapted-port",
+    "node/tencent-management-retrieval.ts",
+    "tests/tencent-extended.test.ts · 高级检索、维基游标、原件与图库文件。仅返回当前连接可见内容"
+  ],
+  "POST /knowledge/:id/cancel-parse": [
+    "adapted-port",
+    "node/tencent-weknora.ts",
+    "tests/tencent.test.ts · 文档更新、删除与解析生命周期"
+  ],
+  "POST /knowledge/:id/regenerate-summary": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "POST /knowledge/:id/reparse": [
+    "adapted-port",
+    "node/tencent-weknora.ts",
+    "tests/tencent.test.ts · 文档更新、删除与解析生命周期"
+  ],
+  "POST /knowledge/batch-delete": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "POST /knowledge/batch-reparse": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "POST /knowledge/folder": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "POST /knowledge/move": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "POST /knowledgebase/:kb_id/wiki/auto-fix": [
+    "adapted-port",
+    "node/tencent-management-wiki.ts",
+    "tests/tencent-management.test.ts · 维基目录、图谱、问题和修复"
+  ],
+  "POST /knowledgebase/:kb_id/wiki/folders": [
+    "adapted-port",
+    "node/tencent-management-wiki.ts",
+    "tests/tencent-management.test.ts · 维基目录、图谱、问题和修复"
+  ],
+  "POST /knowledgebase/:kb_id/wiki/pages": [
+    "adapted-port",
+    "node/tencent-weknora.ts",
+    "tests/tencent.test.ts · 页面创建、修订、移动、编辑和删除，恢复前检查归属"
+  ],
+  "POST /knowledgebase/:kb_id/wiki/rebuild-links": [
+    "adapted-port",
+    "node/tencent-management-wiki.ts",
+    "tests/tencent-management.test.ts · 维基目录、图谱、问题和修复"
+  ],
+  "POST /knowledgebase/:kb_id/wiki/revert": [
+    "adapted-port",
+    "node/tencent-weknora.ts",
+    "tests/tencent.test.ts · 页面创建、修订、移动、编辑和删除，恢复前检查归属"
+  ],
+  "POST /wiki-search": [
+    "adapted-port",
+    "node/tencent-management-retrieval.ts",
+    "tests/tencent-extended.test.ts · 高级检索、维基游标、原件与图库文件。仅返回当前连接可见内容"
+  ],
+  "PUT /chunks/:knowledge_id/:id": [
+    "adapted-port",
+    "node/tencent-weknora.ts",
+    "tests/tencent.test.ts · 分块原生 ID、版本和历史回退"
+  ],
+  "PUT /chunks/by-id/:id/questions": [
+    "adapted-port",
+    "node/tencent-management-chunks.ts",
+    "tests/tencent-management.test.ts · 分块选择、清空与召回问句维护"
+  ],
+  "PUT /datasource/:id": [
+    "intentional-divergence",
+    "node/tencent-management-sync.ts",
+    "tests/tencent-sync.test.ts · 重命名保留服务凭据。计划、冲突、同步范围等走 PATCH。连接器专有配置留在服务端"
+  ],
+  "PUT /datasource/:id/credentials": [
+    "intentional-divergence",
+    "node/tencent-management-sync.ts",
+    "tests/tencent-sync.test.ts · 本插件未提供第三方 OAuth 与密码保险箱，不在普通表单新增、替换、测试或清除第三方凭据"
+  ],
+  "PUT /initialization/config/:kbId": [
+    "adapted-port",
+    "node/tencent-management-initialization.ts",
+    "tests/tencent-initialization.test.ts · 按库配置读取、初始化和更新，检查字段和权限"
+  ],
+  "PUT /knowledge-bases/:id": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 使用上游 PATCH 更新对应名称与配置，避免完整 PUT 覆盖未编辑的配置块"
+  ],
+  "PUT /knowledge-bases/:id/faq/entries/:entry_id": [
+    "adapted-port",
+    "node/tencent-management-faq.ts",
+    "tests/tencent-management.test.ts · 问答原生条目详情和逐条字段、标签更新；按标签范围可勾选相应条目"
+  ],
+  "PUT /knowledge-bases/:id/faq/entries/fields": [
+    "adapted-port",
+    "node/tencent-management-faq.ts",
+    "tests/tencent-management.test.ts · 按条目 by_id 或原标签 by_tag 更新，支持 exclude_ids，确认前后比对标签及成员，拒绝越界和空范围"
+  ],
+  "PUT /knowledge-bases/:id/faq/entries/tags": [
+    "adapted-port",
+    "node/tencent-management-faq.ts",
+    "tests/tencent-management.test.ts · 问答原生条目详情和逐条字段、标签更新；按标签范围可勾选相应条目"
+  ],
+  "PUT /knowledge-bases/:id/faq/import/last-result/display": [
+    "adapted-port",
+    "node/tencent-management-faq.ts",
+    "tests/tencent-management.test.ts · 问答条目、逐条或同值批量更新、分类、问法、搜索和导入导出"
+  ],
+  "PUT /knowledge-bases/:id/knowledge/folders": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "PUT /knowledge-bases/:id/pin": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "PUT /knowledge-bases/:id/shares/:share_id": [
+    "adapted-port",
+    "node/tencent-management-shares.ts",
+    "tests/tencent-extended.test.ts · 目标组织与本库分享归属、可见范围、读回验证及权限变化"
+  ],
+  "PUT /knowledge-bases/:id/tags/:tag_id": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "PUT /knowledge/:id": [
+    "adapted-port",
+    "node/tencent-weknora.ts",
+    "tests/tencent.test.ts · 文档更新、删除与解析生命周期"
+  ],
+  "PUT /knowledge/image/:id/:chunk_id": [
+    "adapted-port",
+    "node/tencent-management-inspection.ts",
+    "tests/tencent-management.test.ts · 图库、处理参数、分块调试与历史。stages 与 spans 为上游相同处理器"
+  ],
+  "PUT /knowledge/manual/:id": [
+    "adapted-port",
+    "node/tencent-weknora.ts",
+    "tests/tencent.test.ts · 文档更新、删除与解析生命周期"
+  ],
+  "PUT /knowledge/tags": [
+    "adapted-port",
+    "node/tencent-management.ts",
+    "tests/tencent-management.test.ts · 知识库、标签、目录和异步任务管理"
+  ],
+  "PUT /knowledgebase/:kb_id/wiki/folders/:folder_id": [
+    "adapted-port",
+    "node/tencent-management-wiki.ts",
+    "tests/tencent-management.test.ts · 维基目录、图谱、问题和修复"
+  ],
+  "PUT /knowledgebase/:kb_id/wiki/issues/:issue_id/status": [
+    "adapted-port",
+    "node/tencent-management-wiki.ts",
+    "tests/tencent-management.test.ts · 维基目录、图谱、问题和修复"
+  ],
+  "PUT /knowledgebase/:kb_id/wiki/move-page": [
+    "adapted-port",
+    "node/tencent-weknora.ts",
+    "tests/tencent.test.ts · 页面创建、修订、移动、编辑和删除，恢复前检查归属"
+  ],
+  "PUT /knowledgebase/:kb_id/wiki/pages/*slug": [
+    "adapted-port",
+    "node/tencent-weknora.ts",
+    "tests/tencent.test.ts · 页面创建、修订、移动、编辑和删除，恢复前检查归属"
+  ]
+}

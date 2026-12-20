@@ -1,0 +1,257 @@
+{
+  "DELETE /datasets/<uuid:dataset_id>": [
+    "adapted-port",
+    "node/rag-library.ts",
+    "tests/rag-management.test.ts · 库详情与创建、修改、删除预演"
+  ],
+  "DELETE /datasets/<uuid:dataset_id>/documents/<uuid:document_id>": [
+    "adapted-port",
+    "node/rag-mutations.ts",
+    "tests/rag-mutations.test.ts · 单篇、分块或子块读写，锁内核对目标版本"
+  ],
+  "DELETE /datasets/<uuid:dataset_id>/documents/<uuid:document_id>/segments/<uuid:segment_id>": [
+    "adapted-port",
+    "node/rag-mutations.ts",
+    "tests/rag-mutations.test.ts · 单篇、分块或子块读写，锁内核对目标版本"
+  ],
+  "DELETE /datasets/<uuid:dataset_id>/documents/<uuid:document_id>/segments/<uuid:segment_id>/child_chunks/<uuid:child_chunk_id>": [
+    "adapted-port",
+    "node/rag-mutations.ts",
+    "tests/rag-mutations.test.ts · 单篇、分块或子块读写，锁内核对目标版本"
+  ],
+  "DELETE /datasets/<uuid:dataset_id>/metadata/<uuid:metadata_id>": [
+    "adapted-port",
+    "node/rag-library-dify.ts",
+    "tests/rag-management.test.ts · 工作区标签、库关联或属性管理"
+  ],
+  "DELETE /datasets/tags": [
+    "adapted-port",
+    "node/rag-library-dify.ts",
+    "tests/rag-management.test.ts · 工作区标签、库关联或属性管理"
+  ],
+  "GET /datasets": [
+    "adapted-port",
+    "node/rag-apis.ts",
+    "tests/rag-apis.test.ts · SDK 列表与文件创建，普通入口禁止静默覆盖"
+  ],
+  "GET /datasets/<uuid:dataset_id>": [
+    "adapted-port",
+    "node/rag-library.ts",
+    "tests/rag-management.test.ts · 库详情与创建、修改、删除预演"
+  ],
+  "GET /datasets/<uuid:dataset_id>/documents": [
+    "adapted-port",
+    "node/rag-apis.ts",
+    "tests/rag-apis.test.ts · SDK 列表与文件创建，普通入口禁止静默覆盖"
+  ],
+  "GET /datasets/<uuid:dataset_id>/documents/<string:batch>/indexing-status": [
+    "adapted-port",
+    "node/rag-library-dify-pipeline.ts",
+    "tests/dify-pipeline.test.ts · 知识流水线数据源、提交与进度"
+  ],
+  "GET /datasets/<uuid:dataset_id>/documents/<uuid:document_id>": [
+    "adapted-port",
+    "node/rag-mutations.ts",
+    "tests/rag-mutations.test.ts · 单篇、分块或子块读写，锁内核对目标版本"
+  ],
+  "GET /datasets/<uuid:dataset_id>/documents/<uuid:document_id>/download": [
+    "intentional-divergence",
+    "node/rag-apis.ts",
+    "tests/rag-management.test.ts · 单件同样使用原站 download-zip，避免把签名下载地址交给前端或转发凭据"
+  ],
+  "GET /datasets/<uuid:dataset_id>/documents/<uuid:document_id>/segments": [
+    "adapted-port",
+    "node/rag-apis.ts",
+    "tests/rag-apis.test.ts · SDK 列表与文件创建，普通入口禁止静默覆盖"
+  ],
+  "GET /datasets/<uuid:dataset_id>/documents/<uuid:document_id>/segments/<uuid:segment_id>": [
+    "adapted-port",
+    "node/rag-mutations.ts",
+    "tests/rag-mutations.test.ts · 单篇、分块或子块读写，锁内核对目标版本"
+  ],
+  "GET /datasets/<uuid:dataset_id>/documents/<uuid:document_id>/segments/<uuid:segment_id>/child_chunks": [
+    "adapted-port",
+    "node/rag-mutations.ts",
+    "tests/dify-advanced.test.ts · 父块未带齐子块时向 SDK 分页补查"
+  ],
+  "GET /datasets/<uuid:dataset_id>/metadata": [
+    "adapted-port",
+    "node/rag-library-dify.ts",
+    "tests/rag-management.test.ts · 工作区标签、库关联或属性管理"
+  ],
+  "GET /datasets/<uuid:dataset_id>/metadata/built-in": [
+    "adapted-port",
+    "node/rag-library-dify.ts",
+    "tests/rag-management.test.ts · 工作区标签、库关联或属性管理"
+  ],
+  "GET /datasets/<uuid:dataset_id>/pipeline/datasource-plugins": [
+    "adapted-port",
+    "node/rag-library-dify-pipeline.ts",
+    "tests/dify-pipeline.test.ts · 知识流水线数据源、提交与进度"
+  ],
+  "GET /datasets/<uuid:dataset_id>/tags": [
+    "adapted-port",
+    "node/rag-library-dify.ts",
+    "tests/rag-management.test.ts · 工作区标签、库关联或属性管理"
+  ],
+  "GET /datasets/tags": [
+    "adapted-port",
+    "node/rag-library-dify.ts",
+    "tests/rag-management.test.ts · 工作区标签、库关联或属性管理"
+  ],
+  "GET /workspaces/current/models/model-types/<string:model_type>": [
+    "adapted-port",
+    "node/rag-library-dify-models.ts",
+    "tests/dify-pipeline.test.ts · 工作区模型"
+  ],
+  "PATCH /datasets/<uuid:dataset_id>": [
+    "adapted-port",
+    "node/rag-library.ts",
+    "tests/rag-management.test.ts · 库详情与创建、修改、删除预演"
+  ],
+  "PATCH /datasets/<uuid:dataset_id>/documents/<uuid:document_id>": [
+    "intentional-divergence",
+    "node/rag-mutations.ts",
+    "tests/dify-advanced.test.ts · 官方 SDK 的 update_by_file 同样向 update_by_file 服务提交原件或仅设置，未另走 PATCH"
+  ],
+  "PATCH /datasets/<uuid:dataset_id>/documents/<uuid:document_id>/segments/<uuid:segment_id>/child_chunks/<uuid:child_chunk_id>": [
+    "adapted-port",
+    "node/rag-mutations.ts",
+    "tests/rag-mutations.test.ts · 单篇、分块或子块读写，锁内核对目标版本"
+  ],
+  "PATCH /datasets/<uuid:dataset_id>/documents/status/<string:action>": [
+    "adapted-port",
+    "node/rag-library-batch.ts",
+    "tests/rag-management.test.ts · 批量状态、原件导出与属性"
+  ],
+  "PATCH /datasets/<uuid:dataset_id>/metadata/<uuid:metadata_id>": [
+    "adapted-port",
+    "node/rag-library-dify.ts",
+    "tests/rag-management.test.ts · 工作区标签、库关联或属性管理"
+  ],
+  "PATCH /datasets/tags": [
+    "adapted-port",
+    "node/rag-library-dify.ts",
+    "tests/rag-management.test.ts · 工作区标签、库关联或属性管理"
+  ],
+  "POST /datasets": [
+    "adapted-port",
+    "node/rag-library.ts",
+    "tests/rag-management.test.ts · 库详情与创建、修改、删除预演"
+  ],
+  "POST /datasets/<uuid:dataset_id>/document/create-by-file": [
+    "intentional-divergence",
+    "node/rag-apis.ts",
+    "tests/rag-apis.test.ts · 普通上传调用官方 SDK 的 create_by_file 别名"
+  ],
+  "POST /datasets/<uuid:dataset_id>/document/create-by-text": [
+    "intentional-divergence",
+    "node/rag-library-dify-client.ts",
+    "tests/dify-advanced.test.ts · 锁定 SDK 对长文本仍使用 create_by_text 别名，10000、10001、50000 字回归"
+  ],
+  "POST /datasets/<uuid:dataset_id>/document/create_by_file": [
+    "adapted-port",
+    "node/rag-apis.ts",
+    "tests/rag-apis.test.ts · SDK 列表与文件创建，普通入口禁止静默覆盖"
+  ],
+  "POST /datasets/<uuid:dataset_id>/document/create_by_text": [
+    "adapted-port",
+    "node/rag-library-dify-client.ts",
+    "tests/dify-advanced.test.ts · 官方长文本调用与同名覆盖复核由 rag-library-dify-advanced.ts 接入"
+  ],
+  "POST /datasets/<uuid:dataset_id>/documents/<uuid:document_id>/segments": [
+    "adapted-port",
+    "node/rag-mutations.ts",
+    "tests/rag-mutations.test.ts · 单篇、分块或子块读写，锁内核对目标版本"
+  ],
+  "POST /datasets/<uuid:dataset_id>/documents/<uuid:document_id>/segments/<uuid:segment_id>": [
+    "adapted-port",
+    "node/rag-library-dify-advanced.ts",
+    "tests/dify-advanced.test.ts · 原生文本入库、分块属性与高级召回"
+  ],
+  "POST /datasets/<uuid:dataset_id>/documents/<uuid:document_id>/segments/<uuid:segment_id>/child_chunks": [
+    "adapted-port",
+    "node/rag-mutations.ts",
+    "tests/rag-mutations.test.ts · 单篇、分块或子块读写，锁内核对目标版本"
+  ],
+  "POST /datasets/<uuid:dataset_id>/documents/<uuid:document_id>/update-by-file": [
+    "intentional-divergence",
+    "node/rag-mutations.ts",
+    "tests/rag-mutations.test.ts · 替换原件调用 SDK 的 update_by_file 别名"
+  ],
+  "POST /datasets/<uuid:dataset_id>/documents/<uuid:document_id>/update-by-text": [
+    "intentional-divergence",
+    "node/rag-mutations.ts",
+    "tests/rag-mutations.test.ts · 改名和覆盖正文调用 SDK 的 update_by_text 别名"
+  ],
+  "POST /datasets/<uuid:dataset_id>/documents/<uuid:document_id>/update_by_file": [
+    "adapted-port",
+    "node/rag-mutations.ts",
+    "tests/rag-mutations.test.ts · 更换文件、仅设置重解析，详见 tests/dify-advanced.test.ts"
+  ],
+  "POST /datasets/<uuid:dataset_id>/documents/<uuid:document_id>/update_by_text": [
+    "adapted-port",
+    "node/rag-mutations.ts",
+    "tests/rag-mutations.test.ts · 单篇、分块或子块读写，锁内核对目标版本"
+  ],
+  "POST /datasets/<uuid:dataset_id>/documents/download-zip": [
+    "adapted-port",
+    "node/rag-library-batch.ts",
+    "tests/rag-management.test.ts · 100 篇为服务单卷上限，超过后继续分卷"
+  ],
+  "POST /datasets/<uuid:dataset_id>/documents/metadata": [
+    "adapted-port",
+    "node/rag-library-batch.ts",
+    "tests/rag-management.test.ts · 批量状态、原件导出与属性"
+  ],
+  "POST /datasets/<uuid:dataset_id>/hit-testing": [
+    "intentional-divergence",
+    "node/rag-library-dify-advanced.ts",
+    "tests/dify-advanced.test.ts · HitTestingApi 同时注册 retrieve 与 hit-testing，按 SDK 使用前者"
+  ],
+  "POST /datasets/<uuid:dataset_id>/metadata": [
+    "adapted-port",
+    "node/rag-library-dify.ts",
+    "tests/rag-management.test.ts · 工作区标签、库关联或属性管理"
+  ],
+  "POST /datasets/<uuid:dataset_id>/metadata/built-in/<string:action>": [
+    "adapted-port",
+    "node/rag-library-dify.ts",
+    "tests/rag-management.test.ts · 工作区标签、库关联或属性管理"
+  ],
+  "POST /datasets/<uuid:dataset_id>/pipeline/datasource/nodes/<string:node_id>/run": [
+    "adapted-port",
+    "node/rag-library-dify-pipeline.ts",
+    "tests/dify-pipeline.test.ts · 知识流水线数据源、提交与进度"
+  ],
+  "POST /datasets/<uuid:dataset_id>/pipeline/run": [
+    "adapted-port",
+    "node/rag-library-dify-pipeline.ts",
+    "tests/dify-pipeline.test.ts · 知识流水线数据源、提交与进度"
+  ],
+  "POST /datasets/<uuid:dataset_id>/retrieve": [
+    "adapted-port",
+    "node/rag-library-dify-advanced.ts",
+    "tests/dify-advanced.test.ts · 原生文本入库、分块属性与高级召回"
+  ],
+  "POST /datasets/pipeline/file-upload": [
+    "adapted-port",
+    "node/rag-library-dify-pipeline.ts",
+    "tests/dify-pipeline.test.ts · 知识流水线数据源、提交与进度"
+  ],
+  "POST /datasets/tags": [
+    "adapted-port",
+    "node/rag-library-dify.ts",
+    "tests/rag-management.test.ts · 工作区标签、库关联或属性管理"
+  ],
+  "POST /datasets/tags/binding": [
+    "adapted-port",
+    "node/rag-library-dify.ts",
+    "tests/rag-management.test.ts · 工作区标签、库关联或属性管理"
+  ],
+  "POST /datasets/tags/unbinding": [
+    "adapted-port",
+    "node/rag-library-dify.ts",
+    "tests/rag-management.test.ts · 工作区标签、库关联或属性管理"
+  ]
+}

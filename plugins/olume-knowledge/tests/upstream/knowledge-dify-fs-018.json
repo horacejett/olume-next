@@ -1,0 +1,347 @@
+{
+  "GET /knowledge-fs/spaces/<string:control_space_id>/documents": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsListDocuments 文档列表，在指定控制空间查询"
+  ],
+  "DELETE /knowledge-fs/spaces/<string:control_space_id>/documents/bulk": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsBulkDeleteDocuments 批量删除原件，预演及复核后提交"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/documents/reindex": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsReindexDocuments 重建索引，预演及复核后提交"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/documents/<string:document_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsGetDocument 文档详情，在指定控制空间查询"
+  ],
+  "PATCH /knowledge-fs/spaces/<string:control_space_id>/documents/<string:document_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsUpdateDocumentMetadata 修改文档属性，预演及复核后提交"
+  ],
+  "DELETE /knowledge-fs/spaces/<string:control_space_id>/documents/<string:document_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsDeleteDocument 删除文档原件，预演及复核后提交"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/documents/<string:document_id>/outline": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsGetDocumentOutline 文档大纲，在指定控制空间查询"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/documents/<string:document_id>/revisions": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsListDocumentRevisions 修订历史，在指定控制空间查询"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/documents/<string:document_id>/revisions/<int:revision>/chunks": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsListDocumentChunks 修订分块，在指定控制空间查询"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/documents/<string:document_id>/revisions/<int:revision>/chunks/<string:chunk_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsGetDocumentChunk 分块详情，在指定控制空间查询"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/jobs/<string:job_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsGetCompilationJob 编译任务，在指定控制空间查询"
+  ],
+  "DELETE /knowledge-fs/spaces/<string:control_space_id>/jobs/<string:job_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsCancelCompilationJob 取消编译，预演及复核后提交"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/jobs/<string:job_id>/retry": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsRetryCompilationJob 重试编译，预演及复核后提交"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/bulk-jobs/<string:job_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsGetBulkJob 批量任务，在指定控制空间查询"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/queries/admission": [
+    "adapted-port",
+    "node/rag-library-dify-client.ts",
+    "tests/dify-knowledge-fs.test.ts · fsCreateQuery 知识问答，预演及复核后提交"
+  ],
+  "POST /knowledge-fs/query-stream": [
+    "adapted-port",
+    "node/rag-library-dify-client.ts",
+    "tests/dify-knowledge-fs.test.ts · fsCreateQuery 问答事件流，仅使用临时授权和同源固定路径"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/settings": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsGetSettings 空间设置，在指定控制空间查询"
+  ],
+  "PATCH /knowledge-fs/spaces/<string:control_space_id>/settings": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsUpdateSettings 更改空间设置，预演及复核后提交"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/sources": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsListSources 数据源列表，在指定控制空间查询"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/sources": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsCreateSource 创建数据源，预演及复核后提交"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/sources/<string:source_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsGetSource 数据源详情，在指定控制空间查询"
+  ],
+  "PATCH /knowledge-fs/spaces/<string:control_space_id>/sources/<string:source_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsUpdateSource 修改数据源，预演及复核后提交"
+  ],
+  "DELETE /knowledge-fs/spaces/<string:control_space_id>/sources/<string:source_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsDeleteSource 删除数据源，预演及复核后提交"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/sources/<string:source_id>/test": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsTestSource 测试数据源连接，预演及复核后提交"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/sources/<string:source_id>/crawl": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsSourceCrawl 采集网页，预演及复核后提交"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/sources/<string:source_id>/pages": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsListSourcePages 浏览在线文档，在指定控制空间查询"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/sources/<string:source_id>/import": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsImportPages 导入在线页面，预演及复核后提交"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/sources/<string:source_id>/files": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsListSourceFiles 浏览网盘文件，在指定控制空间查询"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/sources/<string:source_id>/import-files": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsImportFiles 导入网盘文件，预演及复核后提交"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/research-tasks": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsListResearchTasks 研究任务列表，在指定控制空间查询"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/research-tasks": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsCreateResearchTask 创建研究任务，预演及复核后提交"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/research-tasks/plan": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsPlanResearchTask 制定研究计划，预演及复核后提交"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/research-tasks/<string:task_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsGetResearchTask 研究任务详情，在指定控制空间查询"
+  ],
+  "DELETE /knowledge-fs/spaces/<string:control_space_id>/research-tasks/<string:task_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsCancelResearchTask 取消研究任务，预演及复核后提交"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/research-tasks/<string:task_id>/partials": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsListResearchTaskPartials 阶段性研究成果，在指定控制空间查询"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/traces": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsListTraces 问答记录，在指定控制空间查询"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/traces/<string:trace_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsGetTrace 追踪详情，在指定控制空间查询"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/traces/<string:trace_id>/evidence": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsTraceEvidence 追踪证据，在指定控制空间查询"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/traces/<string:trace_id>/conflicts": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsTraceConflicts 追踪冲突，在指定控制空间查询"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/traces/<string:trace_id>/missing": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsTraceMissing 追踪缺失项，在指定控制空间查询"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/logical-documents": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsListLogicalDocuments 逻辑文档列表，在指定控制空间查询"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/logical-documents/<string:document_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsGetLogicalDocument 逻辑文档详情，在指定控制空间查询"
+  ],
+  "DELETE /knowledge-fs/spaces/<string:control_space_id>/logical-documents/<string:document_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsDeleteLogicalDocument 删除逻辑文档，预演及复核后提交"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/document-references/resolve": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsResolveDocumentReference 解析文档引用，在指定控制空间查询"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/deletion-jobs/<string:job_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsGetDeletionJob 删除进度，在指定控制空间查询"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/deletion-jobs/<string:job_id>/retry": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsRetryDeletionJob 重试删除，预演及复核后提交"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/research-tasks/<string:task_id>/resume": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsResumeResearchTask 恢复研究任务，预演及复核后提交"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/background-tasks": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsListBackgroundTasks 后台任务列表，在指定控制空间查询"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/settings/migrations/<string:migration_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsGetProfileMigration 模型迁移进度，在指定控制空间查询"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/sources/<string:source_id>/sync": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsSyncSource 同步数据源，预演及复核后提交"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/sources/<string:source_id>/crawl-preview": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsPreviewSourceCrawl 预览网页采集，预演及复核后提交"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/sources/<string:source_id>/crawl-import": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsImportSelectedSourceCrawl 导入采集结果，预演及复核后提交"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/sources/<string:source_id>/workflow-imports": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsImportSourceWorkflow 提交来源导入工作流，预演及复核后提交"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/sources/<string:source_id>/sync-policy": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsGetSourceSyncPolicy 查看同步策略，在指定控制空间查询"
+  ],
+  "PUT /knowledge-fs/spaces/<string:control_space_id>/sources/<string:source_id>/sync-policy": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsUpdateSourceSyncPolicy 修改同步策略，预演及复核后提交"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/source-connections": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsListSourceConnections 连接列表，在指定控制空间查询"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/source-connections": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsCreateSourceConnection 创建端点连接，预演及复核后提交"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/source-connections/<string:connection_id>/refresh": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsRefreshSourceConnection 刷新来源连接，预演及复核后提交"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/source-workflows": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsListSourceWorkflows 来源工作流列表，在指定控制空间查询"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/source-workflows/<string:run_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsGetSourceWorkflow 来源工作流详情，在指定控制空间查询"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/source-workflows/<string:run_id>/cancel": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsCancelSourceWorkflow 取消来源工作流，预演及复核后提交"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/source-workflows/<string:run_id>/retry": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsRetrySourceWorkflow 重试来源工作流，预演及复核后提交"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/source-workflows/<string:run_id>/pages": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsListCrawlPreviewPages 采集预览页面，在指定控制空间查询"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/source-workflows/<string:run_id>/selection": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsSelectCrawlPreviewPages 选择并导入采集页面，预演及复核后提交"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/deletion-batches/<string:batch_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsGetDeletionBatch 批量删除进度，在指定控制空间查询"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/logical-documents/<string:document_id>/processing-tasks": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsListDocumentProcessingTasks 文档处理任务列表，在指定控制空间查询"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/logical-documents/<string:document_id>/processing-tasks/<string:task_id>": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsGetDocumentProcessingTask 文档处理任务详情，在指定控制空间查询"
+  ],
+  "GET /knowledge-fs/spaces/<string:control_space_id>/source-providers": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsListSourceProviders 来源提供方，在指定控制空间查询"
+  ],
+  "POST /knowledge-fs/spaces/<string:control_space_id>/query-images": [
+    "adapted-port",
+    "node/rag-library-dify-fs.ts",
+    "tests/dify-knowledge-fs.test.ts · fsUploadQueryImage 上传问答图片，预演及复核后提交"
+  ]
+}

@@ -1,0 +1,632 @@
+{
+  "DELETE /compilation-template-groups/:group_id": [
+    "adapted-port",
+    "node/rag-library-templates.ts",
+    "tests/rag-management.test.ts · deleteTemplateGroup"
+  ],
+  "DELETE /connectors/:connector_id": [
+    "adapted-port",
+    "node/rag-library-connectors.ts",
+    "tests/rag-connectors.test.ts · connectorDelete，确认停止全部关联同步并删除连接器。仅当明确识别密钥缺失才允许以列表身份复核"
+  ],
+  "DELETE /datasets": [
+    "adapted-port",
+    "node/rag-library.ts",
+    "tests/rag-management.test.ts · deleteDataset、deleteDatasets"
+  ],
+  "DELETE /datasets/:dataset_id/chunks": [
+    "adapted-port",
+    "node/rag-library-batch.ts",
+    "tests/rag-management.test.ts · batchStop"
+  ],
+  "DELETE /datasets/:dataset_id/documents": [
+    "adapted-port",
+    "node/rag-library-batch.ts",
+    "tests/rag-management.test.ts · batchDelete"
+  ],
+  "DELETE /datasets/:dataset_id/documents/:document_id/chunks": [
+    "adapted-port",
+    "node/rag-library-batch.ts",
+    "tests/rag-management.test.ts · batchDeleteChunks"
+  ],
+  "DELETE /datasets/:dataset_id/documents/:document_id/structure/graph": [
+    "adapted-port",
+    "node/rag-library-flow.ts",
+    "tests/rag-management.test.ts · deleteGraph"
+  ],
+  "DELETE /datasets/:dataset_id/skills": [
+    "adapted-port",
+    "node/rag-library-flow.ts",
+    "tests/rag-management.test.ts · clearSkills，仅在能核对全库范围时清空，否则仅删除可见条目"
+  ],
+  "DELETE /datasets/:dataset_id/skills/:skill_kwd": [
+    "adapted-port",
+    "node/rag-library-flow.ts",
+    "tests/rag-management.test.ts · deleteSkills"
+  ],
+  "DELETE /datasets/ingestion/tasks": [
+    "adapted-port",
+    "node/rag-library-tasks.ts",
+    "tests/rag-tasks.test.ts · removeIngestionTasks，按本人任务ID逐条核对"
+  ],
+  "DELETE /documents/:id": [
+    "adapted-port",
+    "node/rag-mutations.ts",
+    "tests/rag-mutations.test.ts · 改用指定库的批量文档删除路由，单项传入一条 ID"
+  ],
+  "DELETE /files": [
+    "adapted-port",
+    "node/rag-library-files.ts",
+    "tests/rag-management.test.ts · deleteFiles"
+  ],
+  "DELETE /searches/:search_id": [
+    "intentional-divergence",
+    "独立搜索应用和对话",
+    "单库和跨库检索直接使用 /datasets 作用域接口"
+  ],
+  "DELETE /skills/index": [
+    "intentional-divergence",
+    "独立技能空间、全局配置和索引",
+    "当前库的知识技能使用 /datasets/:dataset_id/skills"
+  ],
+  "DELETE /skills/spaces/:space_id": [
+    "intentional-divergence",
+    "独立技能空间、全局配置和索引",
+    "当前库的知识技能使用 /datasets/:dataset_id/skills"
+  ],
+  "GET /compilation-template-groups": [
+    "adapted-port",
+    "node/rag-library-templates.ts",
+    "tests/rag-management.test.ts · templateGroups"
+  ],
+  "GET /compilation-template-groups/:group_id": [
+    "adapted-port",
+    "node/rag-library-templates.ts",
+    "tests/rag-management.test.ts · templateGroup"
+  ],
+  "GET /compilation-templates/builtins": [
+    "adapted-port",
+    "node/rag-library-templates.ts",
+    "tests/rag-management.test.ts · compilationTemplates"
+  ],
+  "GET /compilation-templates/wiki-presets": [
+    "adapted-port",
+    "node/rag-library-templates.ts",
+    "tests/rag-management.test.ts · wikiPresets"
+  ],
+  "GET /components": [
+    "adapted-port",
+    "node/rag-library-native.ts",
+    "tests/rag-management.test.ts · ingestionComponents，只查解析管线的组件"
+  ],
+  "GET /connectors": [
+    "adapted-port",
+    "node/rag-library-connectors.ts",
+    "tests/rag-connectors.test.ts · connectorList，只列当前身份范围，不传 access_user_id"
+  ],
+  "GET /connectors/:connector_id": [
+    "adapted-port",
+    "node/rag-library-connectors.ts",
+    "tests/rag-connectors.test.ts · connectorInfo，详情、表单、报告均不返回原始 config"
+  ],
+  "GET /connectors/:connector_id/logs": [
+    "adapted-port",
+    "node/rag-library-connectors.ts",
+    "tests/rag-connectors.test.ts · connectorLogs，按连接器分页并核对所属关系，跳过原始错误信息"
+  ],
+  "GET /connectors/sync-logs": [
+    "adapted-port",
+    "node/rag-library-connectors.ts",
+    "tests/rag-connectors.test.ts · connectorSyncLogs，当前账号的同步记录，可按 dataset_id 筛选"
+  ],
+  "GET /datasets": [
+    "adapted-port",
+    "node/rag-apis.ts",
+    "tests/rag-apis.test.ts · listBases、listTreePage"
+  ],
+  "GET /datasets/:dataset_id": [
+    "adapted-port",
+    "node/rag-library.ts",
+    "tests/rag-management.test.ts · datasetInfo，修改前回读授权"
+  ],
+  "GET /datasets/:dataset_id/artifacts": [
+    "adapted-port",
+    "node/rag-library-native.ts",
+    "tests/rag-management.test.ts · wikiPages，主题、类型、关键词与分页"
+  ],
+  "GET /datasets/:dataset_id/artifacts/:page_type/*slug": [
+    "adapted-port",
+    "node/rag-library-flow.ts",
+    "tests/rag-management.test.ts · wikiPage，保持多级slug"
+  ],
+  "GET /datasets/:dataset_id/artifacts/alteration": [
+    "adapted-port",
+    "node/rag-library-insights.ts",
+    "tests/rag-management.test.ts · wikiAlteration"
+  ],
+  "GET /datasets/:dataset_id/artifacts/graph": [
+    "adapted-port",
+    "node/rag-library-insights.ts",
+    "tests/rag-management.test.ts · wikiGraph"
+  ],
+  "GET /datasets/:dataset_id/artifacts/structure": [
+    "adapted-port",
+    "node/rag-library-insights.ts",
+    "tests/rag-management.test.ts · wikiStructure"
+  ],
+  "GET /datasets/:dataset_id/artifacts/topics": [
+    "adapted-port",
+    "node/rag-library-insights.ts",
+    "tests/rag-management.test.ts · wikiTopics"
+  ],
+  "GET /datasets/:dataset_id/compilation/status": [
+    "adapted-port",
+    "node/rag-library-ingestion.ts",
+    "tests/rag-management.test.ts · compilationStatus"
+  ],
+  "GET /datasets/:dataset_id/documents": [
+    "adapted-port",
+    "node/rag-apis.ts",
+    "tests/rag-apis.test.ts · listTreePage，按实际返回条数累计"
+  ],
+  "GET /datasets/:dataset_id/documents/:document_id": [
+    "adapted-port",
+    "node/rag-library-batch.ts",
+    "tests/rag-management.test.ts · batchDownload，授权后下载原件"
+  ],
+  "GET /datasets/:dataset_id/documents/:document_id/chunks": [
+    "adapted-port",
+    "node/rag-library-native.ts",
+    "tests/rag-management.test.ts · chunkDetails，筛选与分页"
+  ],
+  "GET /datasets/:dataset_id/documents/:document_id/chunks/:chunk_id": [
+    "adapted-port",
+    "node/rag-mutations.ts",
+    "tests/rag-mutations.test.ts · inspectForBatch，按原始分块ID回读完整内容"
+  ],
+  "GET /datasets/:dataset_id/documents/:document_id/structure/claims": [
+    "adapted-port",
+    "node/rag-library-insights.ts",
+    "tests/rag-management.test.ts · documentClaims"
+  ],
+  "GET /datasets/:dataset_id/documents/:document_id/structure/graph": [
+    "adapted-port",
+    "node/rag-library-flow.ts",
+    "tests/rag-management.test.ts · documentGraph"
+  ],
+  "GET /datasets/:dataset_id/graph": [
+    "adapted-port",
+    "node/rag-library-flow.ts",
+    "tests/rag-management.test.ts · graph"
+  ],
+  "GET /datasets/:dataset_id/ingestions": [
+    "adapted-port",
+    "node/rag-library-flow.ts",
+    "tests/rag-management.test.ts · ingestionLogs"
+  ],
+  "GET /datasets/:dataset_id/ingestions/:log_id": [
+    "adapted-port",
+    "node/rag-library-ingestion.ts",
+    "tests/rag-management.test.ts · ingestionDetail"
+  ],
+  "GET /datasets/:dataset_id/ingestions/:log_id/messages": [
+    "adapted-port",
+    "node/rag-library-ingestion.ts",
+    "tests/rag-management.test.ts · ingestionMessages"
+  ],
+  "GET /datasets/:dataset_id/ingestions/:log_id/progress": [
+    "adapted-port",
+    "node/rag-library-ingestion.ts",
+    "tests/rag-management.test.ts · ingestionProgress"
+  ],
+  "GET /datasets/:dataset_id/ingestions/summary": [
+    "adapted-port",
+    "node/rag-library-ingestion.ts",
+    "tests/rag-management.test.ts · ingestionSummary"
+  ],
+  "GET /datasets/:dataset_id/metadata/config": [
+    "adapted-port",
+    "node/rag-library-flow.ts",
+    "tests/rag-management.test.ts · metadataConfig，编辑前读取"
+  ],
+  "GET /datasets/:dataset_id/metadata/summary": [
+    "adapted-port",
+    "node/rag-library-flow.ts",
+    "tests/rag-management.test.ts · metadataSummary"
+  ],
+  "GET /datasets/:dataset_id/navigation": [
+    "adapted-port",
+    "node/rag-library-insights.ts",
+    "tests/rag-management.test.ts · navigation"
+  ],
+  "GET /datasets/:dataset_id/navigation/:name/children": [
+    "adapted-port",
+    "node/rag-library-insights.ts",
+    "tests/rag-management.test.ts · navigationChildren"
+  ],
+  "GET /datasets/:dataset_id/skills": [
+    "adapted-port",
+    "node/rag-library-flow.ts",
+    "tests/rag-management.test.ts · skills"
+  ],
+  "GET /datasets/:dataset_id/skills/:skill_kwd": [
+    "adapted-port",
+    "node/rag-library-insights.ts",
+    "tests/rag-management.test.ts · skillPage"
+  ],
+  "GET /datasets/ingestion/tasks": [
+    "adapted-port",
+    "node/rag-library-tasks.ts",
+    "tests/rag-tasks.test.ts · ingestionTasks，空对象列本人全部历史任务"
+  ],
+  "GET /datasets/metadata/flattened": [
+    "adapted-port",
+    "node/rag-library-insights.ts",
+    "tests/rag-management.test.ts · flattenedMetadata"
+  ],
+  "GET /datasets/tags/aggregation": [
+    "adapted-port",
+    "node/rag-library-insights.ts",
+    "tests/rag-management.test.ts · aggregateTags"
+  ],
+  "GET /documents": [
+    "adapted-port",
+    "node/rag-apis.ts",
+    "tests/rag-apis.test.ts · 同一 ListDocuments 处理器，用指定库的 documents 路由"
+  ],
+  "GET /documents/:id": [
+    "adapted-port",
+    "node/rag-library-native.ts",
+    "tests/rag-management.test.ts · documentInfo，文档进度和统计只能读取"
+  ],
+  "GET /documents/:id/images/:image_id": [
+    "adapted-port",
+    "node/rag-library-native.ts",
+    "tests/rag-management.test.ts · documentAssets，仅使用该文档分块返回的图片 ID"
+  ],
+  "GET /documents/:id/preview": [
+    "adapted-port",
+    "node/rag-library-native.ts",
+    "tests/rag-management.test.ts · documentAssets，按原文档 ID 读取，压缩后导出"
+  ],
+  "GET /documents/:id/thumbnail": [
+    "adapted-port",
+    "node/rag-library-native.ts",
+    "tests/rag-management.test.ts · documentAssets，缩略图资源由服务端决定是否存在"
+  ],
+  "GET /documents/artifact/:filename": [
+    "intentional-divergence",
+    "沙箱任务产物，不属于当前知识库资料",
+    "知识页面使用 /datasets/:dataset_id/artifacts，未扩展沙箱授权"
+  ],
+  "GET /documents/images/:image_id": [
+    "adapted-port",
+    "node/rag-library-native.ts",
+    "tests/rag-management.test.ts · 同一图片改用带文档 ID 的授权路由，防止跨文档读取"
+  ],
+  "GET /files": [
+    "adapted-port",
+    "node/rag-library-files.ts",
+    "tests/rag-management.test.ts · fileList，按父目录分页"
+  ],
+  "GET /files/:id": [
+    "adapted-port",
+    "node/rag-library-files.ts",
+    "tests/rag-management.test.ts · fileDownload"
+  ],
+  "GET /files/:id/ancestors": [
+    "adapted-port",
+    "node/rag-library-files.ts",
+    "tests/rag-management.test.ts · fileParents"
+  ],
+  "GET /files/:id/parent": [
+    "adapted-port",
+    "node/rag-library-files.ts",
+    "tests/rag-management.test.ts · fileParents"
+  ],
+  "GET /pipelines": [
+    "adapted-port",
+    "node/rag-library-templates.ts",
+    "tests/rag-management.test.ts · pipelines"
+  ],
+  "GET /pipelines/:id": [
+    "adapted-port",
+    "node/rag-library-templates.ts",
+    "tests/rag-management.test.ts · pipeline"
+  ],
+  "GET /searches": [
+    "intentional-divergence",
+    "独立搜索应用和对话",
+    "单库和跨库检索直接使用 /datasets 作用域接口"
+  ],
+  "GET /searches/:search_id": [
+    "intentional-divergence",
+    "独立搜索应用和对话",
+    "单库和跨库检索直接使用 /datasets 作用域接口"
+  ],
+  "GET /skills/config": [
+    "intentional-divergence",
+    "独立技能空间、全局配置和索引",
+    "当前库的知识技能使用 /datasets/:dataset_id/skills"
+  ],
+  "GET /skills/space/by-folder": [
+    "intentional-divergence",
+    "独立技能空间、全局配置和索引",
+    "当前库的知识技能使用 /datasets/:dataset_id/skills"
+  ],
+  "GET /skills/spaces": [
+    "intentional-divergence",
+    "独立技能空间、全局配置和索引",
+    "当前库的知识技能使用 /datasets/:dataset_id/skills"
+  ],
+  "GET /skills/spaces/:space_id": [
+    "intentional-divergence",
+    "独立技能空间、全局配置和索引",
+    "当前库的知识技能使用 /datasets/:dataset_id/skills"
+  ],
+  "GET /system/doc-analyzers": [
+    "adapted-port",
+    "node/rag-library-native.ts",
+    "tests/rag-management.test.ts · parserCatalog"
+  ],
+  "GET /thumbnails": [
+    "adapted-port",
+    "node/rag-library-native.ts",
+    "tests/rag-management.test.ts · documentThumbnails，以重复 doc_ids 传入"
+  ],
+  "HEAD /datasets/:dataset_id/artifacts": [
+    "adapted-port",
+    "node/rag-library-native.ts",
+    "tests/rag-management.test.ts · knowledgeAvailable，200与404分开处理"
+  ],
+  "HEAD /datasets/:dataset_id/skills": [
+    "adapted-port",
+    "node/rag-library-native.ts",
+    "tests/rag-management.test.ts · knowledgeAvailable，200与404分开处理"
+  ],
+  "PATCH /connectors/:connector_id": [
+    "adapted-port",
+    "node/rag-library-connectors.ts",
+    "tests/rag-connectors.test.ts · connectorUpdate，支持整体替换 config、频率、超时、重新调度、启动和停止；上游没有改名字段"
+  ],
+  "PATCH /datasets/:dataset_id/documents/:document_id": [
+    "adapted-port",
+    "node/rag-mutations.ts",
+    "tests/rag-mutations.test.ts · rename、parser、metadata"
+  ],
+  "PATCH /datasets/:dataset_id/documents/:document_id/chunks": [
+    "adapted-port",
+    "node/rag-library-batch.ts",
+    "tests/rag-management.test.ts · batchEnableChunks、batchDisableChunks"
+  ],
+  "PATCH /datasets/:dataset_id/documents/:document_id/chunks/:chunk_id": [
+    "adapted-port",
+    "node/rag-library-native.ts",
+    "tests/rag-management.test.ts · editChunkFields，按原ID修改，权限和版本复核"
+  ],
+  "PATCH /datasets/:dataset_id/documents/metadatas": [
+    "adapted-port",
+    "node/rag-library-batch.ts",
+    "tests/rag-management.test.ts · batchMetadata，确认所选文档后修改或删除匹配的属性"
+  ],
+  "POST /compilation-template-groups": [
+    "adapted-port",
+    "node/rag-library-templates.ts",
+    "tests/rag-management.test.ts · createTemplateGroup"
+  ],
+  "POST /connectors": [
+    "adapted-port",
+    "node/rag-library-connectors.ts",
+    "tests/rag-connectors.test.ts · connectorCreate，配置文件和 39 种上游类型，服务授权和部署开关决定实际可用性"
+  ],
+  "POST /connectors/:connector_id/rebuild": [
+    "adapted-port",
+    "node/rag-library-connectors.ts",
+    "tests/rag-connectors.test.ts · connectorRebuild，按当前可见库复查连接器绑定，确认清空该连接器产生的文档、分块和检查点后重建"
+  ],
+  "POST /connectors/:connector_id/resume-failed-sync": [
+    "adapted-port",
+    "node/rag-library-connectors.ts",
+    "tests/rag-connectors.test.ts · connectorResume，核验失败状态、任务、知识库和连接器；由服务检查存储的检查点"
+  ],
+  "POST /connectors/:connector_id/test": [
+    "adapted-port",
+    "node/rag-library-connectors.ts",
+    "tests/rag-connectors.test.ts · connectorTest，已保存的配置或本次上传的配置，服务验证第三方连接，成功回执为空"
+  ],
+  "POST /connectors/box/oauth/web/result": [
+    "blocked",
+    "上游 Google 或 Box 网页授权依赖用户登录浏览器、授权回调、flow_id 和凭据交接",
+    "现有插件没有外部授权回调和安全交接通道。可用服务端已授权连接或完整配置文件；本版不发起和轮询网页授权。"
+  ],
+  "POST /connectors/box/oauth/web/start": [
+    "blocked",
+    "上游 Google 或 Box 网页授权依赖用户登录浏览器、授权回调、flow_id 和凭据交接",
+    "现有插件没有外部授权回调和安全交接通道。可用服务端已授权连接或完整配置文件；本版不发起和轮询网页授权。"
+  ],
+  "POST /connectors/google/oauth/web/result": [
+    "blocked",
+    "上游 Google 或 Box 网页授权依赖用户登录浏览器、授权回调、flow_id 和凭据交接",
+    "现有插件没有外部授权回调和安全交接通道。可用服务端已授权连接或完整配置文件；本版不发起和轮询网页授权。"
+  ],
+  "POST /connectors/google/oauth/web/start": [
+    "blocked",
+    "上游 Google 或 Box 网页授权依赖用户登录浏览器、授权回调、flow_id 和凭据交接",
+    "现有插件没有外部授权回调和安全交接通道。可用服务端已授权连接或完整配置文件；本版不发起和轮询网页授权。"
+  ],
+  "POST /datasets": [
+    "adapted-port",
+    "node/rag-library.ts",
+    "tests/rag-management.test.ts · createDataset"
+  ],
+  "POST /datasets/:dataset_id/chunks": [
+    "adapted-port",
+    "node/rag-library-batch.ts",
+    "tests/rag-management.test.ts · batchReparse"
+  ],
+  "POST /datasets/:dataset_id/documents": [
+    "adapted-port",
+    "node/rag-apis.ts",
+    "tests/rag-apis.test.ts · createDocument，批量上传复用单次上传"
+  ],
+  "POST /datasets/:dataset_id/documents/:document_id/chunks": [
+    "adapted-port",
+    "node/rag-library-batch.ts",
+    "tests/rag-management.test.ts · batchAddChunks，含标签和图片字段"
+  ],
+  "POST /datasets/:dataset_id/documents/apply-parser-config": [
+    "adapted-port",
+    "node/rag-library-flow.ts",
+    "tests/rag-management.test.ts · applyParser"
+  ],
+  "POST /datasets/:dataset_id/documents/batch-update-status": [
+    "adapted-port",
+    "node/rag-library-batch.ts",
+    "tests/rag-management.test.ts · batchEnable、batchDisable"
+  ],
+  "POST /datasets/:dataset_id/documents/parse": [
+    "adapted-port",
+    "node/rag-library-native.ts",
+    "tests/rag-management.test.ts · startDocumentTasks，显式创建解析任务"
+  ],
+  "POST /datasets/:dataset_id/documents/stop": [
+    "adapted-port",
+    "node/rag-library-native.ts",
+    "tests/rag-management.test.ts · stopDocumentTasks，指定文档和按状态全库停止互斥"
+  ],
+  "POST /datasets/:dataset_id/embedding/check": [
+    "adapted-port",
+    "node/rag-library-flow.ts",
+    "tests/rag-management.test.ts · checkEmbedding"
+  ],
+  "POST /datasets/:dataset_id/metadata/update": [
+    "adapted-port",
+    "node/rag-library-batch.ts",
+    "tests/rag-management.test.ts · batchMetadata，原版document.go:1884–1896两个别名共用handleBatchUpdateDocumentMetadatas，使用PATCH documents/metadatas"
+  ],
+  "POST /datasets/:dataset_id/search": [
+    "adapted-port",
+    "node/rag-library-native.ts",
+    "tests/rag-management.test.ts · searchDataset，单库指定文档"
+  ],
+  "POST /datasets/search": [
+    "adapted-port",
+    "node/rag-library-native.ts",
+    "tests/rag-management.test.ts · searchDatasets，指定多库分页"
+  ],
+  "POST /documents/ingest": [
+    "adapted-port",
+    "node/rag-apis.ts",
+    "tests/rag-apis.test.ts · startParsing，管线任务保留原始文档 ID"
+  ],
+  "POST /documents/upload": [
+    "intentional-divergence",
+    "UploadInfo 只存附件或远端 URL 资源，file_upload.go:329–353 不创建知识库文档",
+    "知识库上传使用 /datasets/:dataset_id/documents，文件空间使用 /files"
+  ],
+  "POST /files": [
+    "adapted-port",
+    "node/rag-library-files.ts",
+    "tests/rag-management.test.ts · createFolder、createVirtual、fileUpload"
+  ],
+  "POST /files/link-to-datasets": [
+    "adapted-port",
+    "node/rag-library-files.ts",
+    "tests/rag-management.test.ts · linkFiles、unlinkFiles"
+  ],
+  "POST /files/move": [
+    "adapted-port",
+    "node/rag-library-files.ts",
+    "tests/rag-management.test.ts · renameFile、moveFiles"
+  ],
+  "POST /mcp": [
+    "adapted-port",
+    "node/rag-apis.ts",
+    "tests/rag-apis.test.ts · 内置 ragflow_list_datasets 与 ragflow_retrieval"
+  ],
+  "POST /retrieval": [
+    "adapted-port",
+    "node/rag-apis.ts",
+    "tests/rag-apis.test.ts · retrieve，任务检索和引用回读"
+  ],
+  "POST /searches": [
+    "intentional-divergence",
+    "独立搜索应用和对话",
+    "单库和跨库检索直接使用 /datasets 作用域接口"
+  ],
+  "POST /searches/:search_id/completions": [
+    "intentional-divergence",
+    "独立搜索应用和对话",
+    "单库和跨库检索直接使用 /datasets 作用域接口"
+  ],
+  "POST /skills/config": [
+    "intentional-divergence",
+    "独立技能空间、全局配置和索引",
+    "当前库的知识技能使用 /datasets/:dataset_id/skills"
+  ],
+  "POST /skills/index": [
+    "intentional-divergence",
+    "独立技能空间、全局配置和索引",
+    "当前库的知识技能使用 /datasets/:dataset_id/skills"
+  ],
+  "POST /skills/reindex": [
+    "intentional-divergence",
+    "独立技能空间、全局配置和索引",
+    "当前库的知识技能使用 /datasets/:dataset_id/skills"
+  ],
+  "POST /skills/search": [
+    "intentional-divergence",
+    "独立技能空间、全局配置和索引",
+    "当前库的知识技能使用 /datasets/:dataset_id/skills"
+  ],
+  "POST /skills/spaces": [
+    "intentional-divergence",
+    "独立技能空间、全局配置和索引",
+    "当前库的知识技能使用 /datasets/:dataset_id/skills"
+  ],
+  "PUT /compilation-template-groups/:group_id": [
+    "adapted-port",
+    "node/rag-library-templates.ts",
+    "tests/rag-management.test.ts · updateTemplateGroup"
+  ],
+  "PUT /datasets/:dataset_id": [
+    "adapted-port",
+    "node/rag-library.ts",
+    "tests/rag-management.test.ts · updateDataset"
+  ],
+  "PUT /datasets/:dataset_id/artifacts/:page_type/*slug": [
+    "adapted-port",
+    "node/rag-library-flow.ts",
+    "tests/rag-management.test.ts · editWiki"
+  ],
+  "PUT /datasets/:dataset_id/documents/:document_id/metadata/config": [
+    "adapted-port",
+    "node/rag-library-flow.ts",
+    "tests/rag-management.test.ts · documentMetadataConfig"
+  ],
+  "PUT /datasets/:dataset_id/metadata/config": [
+    "adapted-port",
+    "node/rag-library-flow.ts",
+    "tests/rag-management.test.ts · metadataConfig"
+  ],
+  "PUT /datasets/ingestion/tasks": [
+    "adapted-port",
+    "node/rag-library-tasks.ts",
+    "tests/rag-tasks.test.ts · stopIngestionTasks，含全局本人范围"
+  ],
+  "PUT /documents/:id": [
+    "adapted-port",
+    "node/rag-mutations.ts",
+    "tests/rag-mutations.test.ts · 仅改名，使用同一文档的 PATCH。document_crud.go 校验统计和进度为不可改字段"
+  ],
+  "PUT /searches/:search_id": [
+    "intentional-divergence",
+    "独立搜索应用和对话",
+    "单库和跨库检索直接使用 /datasets 作用域接口"
+  ],
+  "PUT /skills/spaces/:space_id": [
+    "intentional-divergence",
+    "独立技能空间、全局配置和索引",
+    "当前库的知识技能使用 /datasets/:dataset_id/skills"
+  ]
+}

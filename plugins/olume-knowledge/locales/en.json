@@ -1,1 +1,1 @@
-{ "name": "Knowledge Bases", "description": "Search and cite documents from BISHENG and GBrain.", "panel": { "title": "Knowledge Bases" }, "mainView": { "title": "Knowledge Bases" } }
+{ "name": "Knowledge Bases", "description": "Browse, search and cite bisheng, GBrain, WeKnora, ima, RAGFlow, Dify and Microsoft LLM Wiki.", "panel": { "title": "Knowledge Bases" }, "mainView": { "title": "Knowledge Bases" } }

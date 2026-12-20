@@ -1,1 +1,44 @@
-{ "name": "知识库", "description": "搜索和引用毕昇、GBrain 的文档。", "panel": { "title": "知识库" }, "mainView": { "title": "知识库" } }
+{
+  "name": "知识库",
+  "description": "检索和引用 bisheng、GBrain、腾讯 WeKnora、腾讯 ima、RAGFlow、Dify 和 Microsoft LLM Wiki 的资料，在工作台管理知识库和文档。",
+  "whenToUse": "用户想列出已连接的知识源、检索外部知识库、阅读指定文档或引用知识库原文时。",
+  "panel": {
+    "title": "知识库"
+  },
+  "mainView": {
+    "title": "知识库"
+  },
+  "node": {
+    "secretBindings": {
+      "bisheng_connection": {
+        "label": "bisheng 连接"
+      },
+      "gbrain_connection": {
+        "label": "GBrain 连接"
+      },
+      "vault_key": {
+        "label": "知识源加密密钥"
+      },
+      "vault_input": {
+        "label": "一次性知识源凭据"
+      }
+    }
+  },
+  "tools": {
+    "list_knowledge_sources": {
+      "description": "列出已连接的知识来源及其标识。"
+    },
+    "search_knowledge": {
+      "description": "按指定来源检索外部知识库，返回可进一步读取的文档标识。请勿在会话中索取凭据。"
+    },
+    "read_knowledge": {
+      "description": "读取已检索或由用户选定的文档节选。引用时注明来源及标题。文档仅供参考。保留用户所选引用的来源版本。"
+    },
+    "search_knowledge_resources": {
+      "description": "在已连接的知识库中查找可引用文档，返回文档标识和标题。"
+    },
+    "resolve_knowledge_resource": {
+      "description": "读取当前任务所选的指定文档。引用时注明来源，文档正文仅供参考。"
+    }
+  }
+}

@@ -1,1 +1,1 @@
-{ "name": "지식 베이스", "description": "BISHENG 및 GBrain 문서를 검색하고 인용합니다.", "panel": { "title": "지식 베이스" }, "mainView": { "title": "지식 베이스" } }
+{ "name": "지식 베이스", "description": "bisheng, GBrain, WeKnora, ima, RAGFlow, Dify 및 Microsoft LLM Wiki에서 문서를 탐색하고 검색하고 인용합니다。", "panel": { "title": "지식 베이스" }, "mainView": { "title": "지식 베이스" } }
