@@ -58,7 +58,7 @@ import {
   parseFsWatchTopic,
   type PushOwnerStamp,
 } from '@cindy/device-link';
-import { WorkdirWatchManager } from '@cindy/remote-file-service';
+import { FileServiceRpcError, WorkdirWatchManager } from '@cindy/remote-file-service';
 import type { FsRpcMethods } from '@cindy/remote-file-service/protocol';
 
 import { createLogger } from '../logger.js';
@@ -160,6 +160,7 @@ interface RemoteOpArgs {
   fromRel?: string;
   toRel?: string;
   content?: string;
+  expectedResolvedPath?: string;
   /** writeFile 内容的 gzip+base64 形态(与 content 互斥;控制端仅在 caps 探测确认后发)。 */
   contentGz?: string;
   /** readFile:控制端声明可接受 gzip 编码返回(老被控端忽略此字段,无害)。 */
@@ -548,12 +549,24 @@ async function handleRemoteOp(args: RemoteOpArgs): Promise<unknown> {
       case 'stat':
         return request('stat', { workdir, relPath: args.relPath ?? '' });
       case 'writeFile': {
-        const r = await request('writeFile', {
-          workdir,
-          relPath: args.relPath ?? '',
-          content: writeContent ?? '',
-        });
-        return { ok: true as const, ...r };
+        try {
+          const r = await request('writeFile', {
+            workdir,
+            relPath: args.relPath ?? '',
+            content: writeContent ?? '',
+            expectedResolvedPath: args.expectedResolvedPath,
+          });
+          return { ok: true as const, ...r };
+        } catch (err) {
+          if (
+            err instanceof FileServiceRpcError &&
+            err.code === 'OPERATION_FAILED' &&
+            err.message.startsWith('FILE_TARGET_CHANGED:')
+          ) {
+            return bad('FILE_TARGET_CHANGED');
+          }
+          throw err;
+        }
       }
       case 'createFile':
         return {
@@ -654,7 +667,7 @@ async function handleRemoteOp(args: RemoteOpArgs): Promise<unknown> {
       return statEntry(workdir, args.relPath ?? '');
     case 'writeFile': {
       try {
-        const r = await writeFile(workdir, args.relPath ?? '', writeContent ?? '');
+        const r = await writeFile(workdir, args.relPath ?? '', writeContent ?? '', args.expectedResolvedPath);
         return { ok: true as const, ...r };
       } catch (err) {
         return bad(String(err));

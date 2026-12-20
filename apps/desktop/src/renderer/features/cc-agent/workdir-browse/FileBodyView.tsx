@@ -104,30 +104,6 @@ import {
   type MarkdownAutosaveHandle,
 } from './lib/markdownAutosave';
 
-/**
- * 数 source text 中 `query`(case-insensitive) 在 `targetLine`(1-indexed) 之前
- * 出现了多少次。用作 project-search 跳转: 知道目标行后, 这个计数 = 在 in-file
- * 搜索结果列表里目标行第一个匹配的 0-based index(因为 in-file 搜索也是按
- * 文档顺序、case-insensitive 排出来的)。
- */
-function countMatchesBeforeLine(content: string, query: string, targetLine: number): number {
-  if (!query) return 0;
-  const lines = content.split(/\r?\n/);
-  const target = Math.min(Math.max(targetLine, 1), lines.length);
-  const needle = query.toLowerCase();
-  if (!needle) return 0;
-  let count = 0;
-  for (let i = 0; i < target - 1; i++) {
-    const text = lines[i].toLowerCase();
-    let pos = 0;
-    while ((pos = text.indexOf(needle, pos)) !== -1) {
-      count++;
-      pos += needle.length;
-    }
-  }
-  return count;
-}
-
 const MARKDOWN_AUTOSAVE_DELAY_MS = 900;
 const CONTEXT_MENU_VIEWPORT_PADDING = 8;
 const CONTEXT_MENU_ESTIMATED_WIDTH = 168;
@@ -175,6 +151,7 @@ export interface FileBodyViewProps {
     size: number;
     mtimeMs: number;
     truncated: boolean;
+    resolvedPath?: string;
   }) => void;
   /**
    * 来自 URL ?search 参数 — workdir-browse 搜索面板里点命中行时,父组件把命中
@@ -253,13 +230,16 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   // 用 ref 而不是 state 存 initial value:editor 内部是 uncontrolled 的,
   // 外部不需要为了对比而触发 re-render。
   const initialContentRef = useRef('');
+  const initialResolvedPathRef = useRef<string | undefined>(undefined);
   // initialContentRef 的 LF 归一化镜像:onChange 每键 dirty 判定只做一次
   // 原生 !==,归一化成本挪到基准写入时(setBaseline)一次性支付。
   const initialContentNormalizedRef = useRef('');
   const latestDiskContentRef = useRef('');
+  const latestResolvedPathRef = useRef<string | undefined>(undefined);
 
   /** dirty 比对基准的唯一写入口:同步维护原文与归一化两份。 */
-  const setBaseline = useCallback((raw: string) => {
+  const setBaseline = useCallback((raw: string, resolvedPath?: string) => {
+    initialResolvedPathRef.current = resolvedPath;
     initialContentRef.current = raw;
     initialContentNormalizedRef.current = normalizeBaseline(raw);
   }, []);
@@ -435,6 +415,7 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   useEffect(() => {
     if (content.kind === 'text') {
       latestDiskContentRef.current = content.content;
+      latestResolvedPathRef.current = content.resolvedPath;
     }
   }, [content]);
 
@@ -465,10 +446,10 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     const normalize = (s: string) => s.replace(/\r\n/g, '\n');
     if (isMarkdown) setMarkdownDraft(null);
     if (normalize(editor.getValue()) === normalize(content.content)) {
-      setBaseline(content.content);
+      setBaseline(content.content, content.resolvedPath);
       return;
     }
-    setBaseline(content.content);
+    setBaseline(content.content, content.resolvedPath);
     editor.setValue(content.content);
   }, [content, editMode, dirty, alwaysEdit, isMarkdown, setBaseline]);
 
@@ -485,7 +466,7 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     if (content.kind !== 'text') return;
     if (lastInitRelPathRef.current === relPath) return;
     lastInitRelPathRef.current = relPath;
-    setBaseline(content.content);
+    setBaseline(content.content, content.resolvedPath);
     setDirty(false);
     setEditMode(true);
   }, [alwaysEdit, content, relPath, setBaseline]);
@@ -536,7 +517,12 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
       opts?.guardExternalChange &&
       normalize(latestDiskContentRef.current) !== normalize(original)
     ) {
-      const msg = t('ccAgent.workdirBrowse.fileBody.externalChangeBlocked');
+      const targetChanged = initialResolvedPathRef.current !== undefined &&
+        latestResolvedPathRef.current !== undefined &&
+        initialResolvedPathRef.current !== latestResolvedPathRef.current;
+      const msg = targetChanged
+        ? t('ccAgent.workdirBrowse.fileBody.targetChanged')
+        : t('ccAgent.workdirBrowse.fileBody.externalChangeBlocked');
       setSaveError(msg);
       toast.error(t('ccAgent.workdirBrowse.fileBody.saveFailed', { message: msg }));
       return false;
@@ -554,27 +540,24 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
         remoteHostId,
         relPath,
         content: next,
+        expectedResolvedPath: initialResolvedPathRef.current,
       });
       if (!res.ok) {
-        setSaveError(res.message);
-        // 写盘失败:toast 立即提示 + saveError banner 持续展示详情,两者互补
-        // (toast 1.2s 自动消失,banner 留到下一次保存或切文件)。
-        toast.error(t('ccAgent.workdirBrowse.fileBody.saveFailed', { message: res.message }));
+        const message = res.message.includes('FILE_TARGET_CHANGED')
+          ? t('ccAgent.workdirBrowse.fileBody.targetChanged') : res.message;
+        setSaveError(message);
+        toast.error(t('ccAgent.workdirBrowse.fileBody.saveFailed', { message }));
         return false;
       }
-      // 同步推进 baseline,后续 dirty 比对从磁盘最新内容算起。
-      setBaseline(next);
+      setBaseline(next, res.resolvedPath ?? initialResolvedPathRef.current);
       latestDiskContentRef.current = next;
       setDirty(false);
-      // 把刚写到磁盘的内容直接回传给父层(走 setLocal 路径同步推 cache + state),
-      // 不走 refresh() 触发的 cache miss + loading 中间态 → 没有空白闪帧。
-      // canEdit 已经把 truncated 文件挡掉(见 canEdit = !isTruncated),所以
-      // 走到这里的保存内容一定是完整文件,truncated 固定 false。
       onSaved?.({
         content: next,
         size: res.size,
         mtimeMs: res.mtimeMs,
         truncated: false,
+        resolvedPath: initialResolvedPathRef.current,
       });
       if (!opts?.silent) {
         toast.success(t('ccAgent.workdirBrowse.fileBody.saved'));
@@ -628,23 +611,18 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   // 这个 handler 只在 FileBodyView 挂载期间存在,其它路由下完全不消费这个
   // 组合键。事件通过 window CustomEvent 派发给同路由下的 WorkdirBrowseSidebar,
   // 解耦两侧组件。
+  const ownsDocumentFind = visible && isText;
   useEffect(() => {
-    const release = acquireFindInPage();
-    return () => release();
-  }, []);
+    if (!ownsDocumentFind) return;
+    return acquireFindInPage();
+  }, [ownsDocumentFind]);
 
-  // Bail when an app-level mermaid source modal is open. The modal mounts
-  // AFTER us so any capture listener it registers can't preempt our
-  // `stopImmediatePropagation` by registration order. Without this gate,
-  // Cmd+F in the modal textarea would steal focus to a DocSearchBar hidden
-  // behind the modal — user types into an invisible input. See
-  // markdown/MermaidSourceEditor.tsx where the flag is set.
   const mermaidModalOpen = (): boolean => document.body.dataset.mermaidEditorOpen === '1';
 
   useAppShortcut(
     'find-in-page',
     () => {
-      if (mermaidModalOpen()) return false;
+      if (mermaidModalOpen() || hasOpenLightboxLayer(bodyRootRef.current)) return false;
       setBarVisible(true);
       queueMicrotask(() => {
         searchInputRef.current?.focus();
@@ -652,7 +630,7 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
       });
       return true;
     },
-    { stopImmediate: true },
+    { enabled: ownsDocumentFind, stopImmediate: true },
   );
 
   useAppShortcut(
@@ -662,24 +640,20 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
       window.dispatchEvent(new CustomEvent('workdir-open-project-search'));
       return true;
     },
-    { stopImmediate: true },
+    { enabled: visible, stopImmediate: true },
   );
 
-  // ── save-file → 写盘 (默认 Ctrl/⌘+S) ────────────────────────────────────
-  // capture + stopImmediatePropagation 的目的是吃掉浏览器默认 "保存网页" 弹窗
-  // 和潜在的 menu accelerator。markdown 常驻编辑器;其它文件只有 editMode
-  // 下才响应。mermaid modal gate 与查找快捷键同理:活跃 modal 拥有键盘域。
   useAppShortcut(
     'save-file',
     () => {
-      if (mermaidModalOpen()) return false;
+      if (mermaidModalOpen() || hasOpenLightboxLayer(bodyRootRef.current)) return false;
       if (!canEdit || !editMode) return false;
-      // 已经在写盘就不再排队,避免并发 IPC writeFile / chokidar 反弹混乱。
-      // 仍然消费事件, 压住浏览器默认"保存网页"弹窗。
+      const focusedFileEditor = document.activeElement?.closest('[data-file-save-owner]');
+      if (focusedFileEditor && focusedFileEditor !== bodyRootRef.current) return false;
       if (!saving) void writeToDisk();
       return true;
     },
-    { stopImmediate: true },
+    { enabled: visible, stopImmediate: true },
   );
 
   // ── Search runner ───────────────────────────────────────────────────────
@@ -717,7 +691,7 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     ) {
       const jumpKey = `${relPath}|${jumpQuery}|${jumpLine}`;
       if (lastJumpKeyRef.current !== jumpKey) {
-        const idx = countMatchesBeforeLine(content.content, jumpQuery, jumpLine);
+        const idx = editorRef.current?.search.indexOfLine(jumpLine) ?? 0;
         initialActive = Math.min(idx, total - 1);
         // 这里不立刻消费 jumpKey —— 留给下面 jumpEffect 兜底(防止 runner 在
         // 某些 race 下没跑到 scroll 那段时, jumpEffect 还能补一次)。
@@ -767,9 +741,9 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   // 注:这块 effect 必须放在 closeSearch (useCallback) 之后 —— deps 数组
   // 在 render 时同步求值,放前面会撞 const 的 temporal dead zone。
   useEffect(() => {
-    if (!barVisible) return;
+    if (!ownsDocumentFind || !barVisible) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || hasOpenLightboxLayer(bodyRootRef.current)) return;
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
@@ -777,7 +751,7 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     };
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
-  }, [barVisible, closeSearch]);
+  }, [barVisible, closeSearch, ownsDocumentFind]);
 
   // ── Project-search jump (URL ?search&line) ─────────────────────────────
   // 父组件从 workdir-browse 的搜索面板里点命中行 → URL 带上 ?search & ?line。
@@ -822,7 +796,7 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     const targetLine = jumpLine ?? null;
     const idx =
       targetLine !== null
-        ? countMatchesBeforeLine(content.content, jumpQuery, targetLine)
+        ? (editorRef.current?.search.indexOfLine(targetLine) ?? 0)
         : 0;
     const active = Math.min(idx, lastRun.total - 1);
     setSearchActive(active);
@@ -1032,6 +1006,7 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
   return (
     <div
       ref={bodyRootRef}
+      data-file-save-owner={visible && canEdit && editMode ? '' : undefined}
       data-outline-toggle={showOutlineToggle ? 'true' : undefined}
       className="relative flex h-full w-full min-h-0 flex-row overflow-hidden"
     >

@@ -41,7 +41,6 @@ import {
   EditorSelection,
   Prec,
   RangeSetBuilder,
-  StateEffect,
   StateField,
 } from '@codemirror/state';
 import {
@@ -74,19 +73,32 @@ import {
   clamp,
   findMarkdownTableAtLine,
   markdownTableDecorationField,
+  collectMarkdownTableBlocks,
+  collectMarkdownTableHiddenRanges,
   runHistoryCommandPreservingScroll,
   tableMenuLabelsFacet,
   type TableMenuLabels,
+  type MarkdownTableBlock,
 } from './markdownTableLivePreview';
 import {
   markdownMermaidDecorationField,
   mermaidLocaleFacet,
+  findMermaidBlocks,
 } from './markdownMermaidLivePreview';
 import {
   imageBaseDirFacet,
   imageLocaleFacet,
   markdownImageDecorationField,
+  findImageTargets,
 } from './markdownImageLivePreview';
+import {
+  docSearchIndexOfLine,
+  docSearchRangesField,
+  filterVisibleDocSearchRanges,
+  setDocSearchRangesEffect,
+  type DocSearchHiddenRange,
+  type DocSearchRange,
+} from './docSearchRanges';
 import { computeFenceLineRoles, type FenceLineRole } from './markdownFenceLines';
 import { getPlaintextEditorChrome } from './plaintextEditorChrome';
 import { useIsDarkMode } from './useIsDarkMode';
@@ -96,6 +108,7 @@ export interface PlaintextEditorSearchHandle {
   findAll: (query: string) => number;
   /** Focus / scroll to the nth match (0-indexed). No-op if out of range. */
   setActive: (index: number) => void;
+  indexOfLine: (line: number) => number;
   /** Drop cached matches + clear highlight. */
   clear: () => void;
 }
@@ -208,33 +221,77 @@ function detectLargeDoc(doc: string): { largeDoc: boolean; longLine: boolean } {
 // The effect carries the active set of `{from, to, active}` ranges; the field
 // rebuilds a DecorationSet from it. Decoupling search state from the editor
 // state means clearing is just dispatching an empty effect — no extra refs.
-type SearchRange = { from: number; to: number; active: boolean };
-
-const setSearchRangesEffect = StateEffect.define<SearchRange[]>();
-
 const matchDeco = Decoration.mark({ class: 'cm-doc-search-match' });
 const activeDeco = Decoration.mark({ class: 'cm-doc-search-match cm-doc-search-active' });
 
-const searchHighlightField = StateField.define<DecorationSet>({
+export const searchHighlightField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, tr) {
     let next = value.map(tr.changes);
     for (const e of tr.effects) {
-      if (e.is(setSearchRangesEffect)) {
-        const ranges = e.value;
-        if (ranges.length === 0) {
-          next = Decoration.none;
-        } else {
-          next = Decoration.set(
-            ranges.map((r) => (r.active ? activeDeco : matchDeco).range(r.from, r.to)),
-          );
-        }
-      }
+      if (!e.is(setDocSearchRangesEffect)) continue;
+      const ranges = e.value;
+      next =
+        ranges.length === 0
+          ? Decoration.none
+          : Decoration.set(ranges.map((r) => (r.active ? activeDeco : matchDeco).range(r.from, r.to)));
     }
     return next;
   },
   provide: (f) => EditorView.decorations.from(f),
 });
+
+export function collectDocSearchHiddenRanges(
+  doc: EditorView['state']['doc'],
+  isMarkdown: boolean,
+): DocSearchHiddenRange[] {
+  if (!isMarkdown) return [];
+  const blocks = collectMarkdownTableBlocks(doc);
+  return [
+    ...collectMarkdownTableHiddenRanges(doc, blocks),
+    ...findImageTargets(doc).map((target) => ({ from: target.from, to: target.to })),
+    ...findMermaidBlocks(doc).map((block) => ({ from: block.from, to: block.to })),
+    ...collectMarkdownConcealedRanges(doc, blocks),
+  ];
+}
+
+function collectMarkdownConcealedRanges(
+  doc: EditorView['state']['doc'],
+  tableBlocks: MarkdownTableBlock[],
+): DocSearchHiddenRange[] {
+  const out: DocSearchHiddenRange[] = [];
+  const fenceLines = computeFenceLineRoles(doc);
+  const tableRanges = tableBlocks.map((block) => ({
+    fromLine: doc.lineAt(block.from).number,
+    toLine: doc.lineAt(block.to).number,
+  }));
+  let tableIndex = 0;
+  for (let number = 1; number <= doc.lines; number++) {
+    const line = doc.line(number);
+    const role = fenceLines.get(number);
+    if (role === 'body') continue;
+    if (role === 'first' || role === 'last') {
+      if (line.text.length > 0) out.push({ from: line.from, to: line.to });
+      continue;
+    }
+    while (tableIndex < tableRanges.length && tableRanges[tableIndex].toLine < number) {
+      tableIndex++;
+    }
+    if (
+      tableIndex < tableRanges.length &&
+      number >= tableRanges[tableIndex].fromLine &&
+      number <= tableRanges[tableIndex].toLine
+    ) {
+      continue;
+    }
+    addMarkdownConcealDecorations(collectOnlyBuilder(out), line.from, line.text, []);
+  }
+  return out;
+}
+
+function collectOnlyBuilder(out: DocSearchHiddenRange[]): RangeSetBuilder<Decoration> {
+  return { add: (from: number, to: number) => void out.push({ from, to }) } as unknown as RangeSetBuilder<Decoration>;
+}
 
 class MarkdownMarkerWidget extends WidgetType {
   constructor(
@@ -987,6 +1044,8 @@ export const PlaintextEditor = forwardRef<PlaintextEditorHandle, PlaintextEditor
     const currentLocale = i18nInst.language;
     const editorChrome = getPlaintextEditorChrome(language);
     const isMarkdown = editorChrome === 'markdown';
+    const isMarkdownRef = useRef(isMarkdown);
+    isMarkdownRef.current = isMarkdown;
     // UI chrome 分三种:
     //   - code: monospace + 行号;parser 存在时才语法高亮。
     //   - markdown: sans 排版 + markdown parser/highlight + 无行号。
@@ -1028,7 +1087,7 @@ export const PlaintextEditor = forwardRef<PlaintextEditorHandle, PlaintextEditor
 
     // Cached search positions — written by findAll(), read by setActive().
     // Use a ref so search ops don't trigger re-renders.
-    const matchesRef = useRef<{ from: number; to: number }[]>([]);
+    const matchesRef = useRef<DocSearchRange[]>([]);
 
     // readOnly 用 Compartment 包起来,让 preview↔edit 可以 reconfigure 而不
     // remount。否则父组件靠 key 切换 readOnly 会让 CodeMirror 整个销毁重建,
@@ -1073,25 +1132,21 @@ export const PlaintextEditor = forwardRef<PlaintextEditorHandle, PlaintextEditor
           if (!view) return 0;
           if (!query) {
             matchesRef.current = [];
-            view.dispatch({ effects: setSearchRangesEffect.of([]) });
+            view.dispatch({ effects: setDocSearchRangesEffect.of([]) });
             return 0;
           }
           const doc = view.state.doc;
-          // Case-insensitive: SearchCursor's normalize fn is applied to BOTH
-          // the search term and the doc, so lowercase both sides → ascii-CI.
-          // Unicode folding could be added later if needed.
           const cursor = new SearchCursor(doc, query, 0, doc.length, (s) => s.toLowerCase());
-          const out: { from: number; to: number }[] = [];
+          const scanned: DocSearchRange[] = [];
           while (!cursor.next().done) {
-            out.push({ from: cursor.value.from, to: cursor.value.to });
+            scanned.push({ from: cursor.value.from, to: cursor.value.to, active: false });
           }
+          const out = filterVisibleDocSearchRanges(
+            scanned,
+            collectDocSearchHiddenRanges(doc, isMarkdownRef.current),
+          );
           matchesRef.current = out;
-          // Render all matches; no active until setActive() picks one.
-          view.dispatch({
-            effects: setSearchRangesEffect.of(
-              out.map((r) => ({ from: r.from, to: r.to, active: false })),
-            ),
-          });
+          view.dispatch({ effects: setDocSearchRangesEffect.of(out) });
           return out.length;
         },
         setActive: (index: number): void => {
@@ -1099,23 +1154,29 @@ export const PlaintextEditor = forwardRef<PlaintextEditorHandle, PlaintextEditor
           if (!view) return;
           const matches = matchesRef.current;
           if (index < 0 || index >= matches.length) return;
-          // 故意不改 selection —— 否则系统选区(蓝)会盖在我们的橙色 active
-          // decoration 上,视觉上变成蓝绿色选中态,跟 preview 模式的纯橙高亮
-          // 完全不一致。改用 scrollIntoView effect 单独把 active 滚入视野。
           view.dispatch({
             effects: [
               EditorView.scrollIntoView(matches[index].from, { y: 'center' }),
-              setSearchRangesEffect.of(
+              setDocSearchRangesEffect.of(
                 matches.map((r, i) => ({ from: r.from, to: r.to, active: i === index })),
               ),
             ],
           });
         },
+        indexOfLine: (line: number): number => {
+          const view = cmViewRef.current;
+          if (!view) return 0;
+          return docSearchIndexOfLine(
+            matchesRef.current,
+            (from) => view.state.doc.lineAt(from).number,
+            line,
+          );
+        },
         clear: (): void => {
           matchesRef.current = [];
           const view = cmViewRef.current;
           if (!view) return;
-          view.dispatch({ effects: setSearchRangesEffect.of([]) });
+          view.dispatch({ effects: setDocSearchRangesEffect.of([]) });
         },
       }),
       [],
@@ -1198,6 +1259,7 @@ export const PlaintextEditor = forwardRef<PlaintextEditorHandle, PlaintextEditor
         ...highlightExtensions,
         ...(initialConfig.isMarkdown
           ? [
+              docSearchRangesField,
               markdownTableDecorationField,
               tableLabelsCompartment.of(tableMenuLabelsFacet.of(tableMenuLabelsRef.current)),
               markdownFormattingKeymap,

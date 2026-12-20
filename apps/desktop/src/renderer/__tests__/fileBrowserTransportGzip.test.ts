@@ -95,6 +95,37 @@ describe('fileBrowserTransport gzip write gate', () => {
     expect(opsAfter.filter((o) => o === 'caps')).toHaveLength(1);
   });
 
+  it('preserves the original file target through gzip and never resends a rejected draft', async () => {
+    const api = transport.fileBrowserApiFor(freshDevice());
+    const file = { workdir: '/w', relPath: 'alias/a.md' };
+    invokeMock.mockResolvedValueOnce({
+      ok: true,
+      data: {
+        relPath: file.relPath,
+        resolvedPath: 'a/a.md',
+        content: gzipSync(Buffer.from(BIG)).toString('base64'),
+        contentEncoding: 'gzip',
+        size: Buffer.byteLength(BIG),
+        mtimeMs: 1,
+        truncated: false,
+      },
+    }).mockResolvedValueOnce({ ok: true, gzip: true })
+      .mockResolvedValueOnce({ ok: false, message: 'FILE_TARGET_CHANGED' });
+    const read = await api.readFile(file);
+    if (!read.ok) throw new Error('read failed');
+    expect(read.data.resolvedPath).toBe('a/a.md');
+    const result = await api.writeFile({
+      ...file,
+      content: read.data.content + ' edit',
+      expectedResolvedPath: read.data.resolvedPath,
+    });
+    expect(result).toEqual({ ok: false, message: 'FILE_TARGET_CHANGED' });
+    expect(opArgs(2)).toMatchObject({
+      op: 'writeFile', expectedResolvedPath: 'a/a.md', contentGz: expect.any(String),
+    });
+    expect(invokeMock).toHaveBeenCalledTimes(3);
+  });
+
   it('old target (unknown op: caps) gets plaintext writes, negative-cached', async () => {
     const deviceId = freshDevice();
     invokeMock.mockImplementation(async (_d: string, _c: string, [args]: [Record<string, unknown>]) => {

@@ -20,6 +20,7 @@ import { createLogger } from '@/lib/logger';
 import { observeFileTransferProgress } from '@/lib/fileTransferProgress';
 import { fileBrowserApiFor, onFileTreeEventFor } from '@/lib/fileBrowserTransport';
 import {
+  fileContentScope,
   getCachedFileContent,
   invalidateCachedFile,
   invalidateWorkdirCache,
@@ -43,6 +44,7 @@ export type FileContent =
       size: number;
       mtimeMs: number;
       truncated: boolean;
+      resolvedPath?: string;
     }
   | { kind: 'binary'; stat: FileStat }
   /** 远程文本文件超出传输上限(device-link 帧限预判):渲染"文件过大"占位卡。 */
@@ -71,6 +73,7 @@ export interface UseFileContentReturn {
     size: number;
     mtimeMs: number;
     truncated: boolean;
+    resolvedPath?: string;
   }) => void;
 }
 
@@ -135,11 +138,7 @@ export function useFileContent(
   // 内容缓存的作用域键:远程会话必须把传输端点编进 key——不同 SSH 主机 /
   // 被控设备可能暴露相同绝对路径 workdir,仅按 workdir|relPath 会串缓存
   // (A 机的内容渲染成 B 机的文件,保存时反向覆写)。本地会话保持裸 workdir。
-  const contentCacheScope = deviceId
-    ? `dev:${deviceId}|${workdir}`
-    : remoteHostId
-      ? `ssh:${remoteHostId}|${workdir}`
-      : workdir;
+  const contentCacheScope = fileContentScope(workdir, remoteHostId, deviceId);
 
   useEffect(() => {
     if (!workdir || !relPath) {
@@ -223,6 +222,7 @@ export function useFileContent(
               size: result.data.size,
               mtimeMs: result.data.mtimeMs,
               truncated: true,
+              resolvedPath: result.data.resolvedPath,
             });
             return;
           }
@@ -232,6 +232,7 @@ export function useFileContent(
             size: result.data.size,
             mtimeMs: result.data.mtimeMs,
             truncated: result.data.truncated,
+            resolvedPath: result.data.resolvedPath,
           });
           if (remoteHostId || deviceId) {
             // 远程小文件写穿磁盘缓存(fire-and-forget):断线兜底对大小文件
@@ -256,6 +257,7 @@ export function useFileContent(
               size: result.data.size,
               mtimeMs: result.data.mtimeMs,
               truncated: result.data.truncated,
+              resolvedPath: result.data.resolvedPath,
             },
           });
           return;
@@ -385,7 +387,7 @@ export function useFileContent(
             // race 守卫:重读期间用户可能切走了(文件或端点), ref 已变就丢弃。
             if (relPathRef.current !== targetRelPath) return;
             if (contentCacheScopeRef.current !== contentCacheScope) return;
-            if (!result.ok) {
+            if (!result.ok || (result.data.truncated && (remoteHostId || deviceId))) {
               // BINARY_FILE 等罕见状态:就保留当前显示, 不主动降级。
               return;
             }
@@ -395,6 +397,7 @@ export function useFileContent(
               size: result.data.size,
               mtimeMs: result.data.mtimeMs,
               truncated: result.data.truncated,
+              resolvedPath: result.data.resolvedPath,
             });
             setState({
               workdir,
@@ -406,6 +409,7 @@ export function useFileContent(
                 size: result.data.size,
                 mtimeMs: result.data.mtimeMs,
                 truncated: result.data.truncated,
+                resolvedPath: result.data.resolvedPath,
               },
             });
           } catch (err) {
@@ -434,7 +438,7 @@ export function useFileContent(
   }, [contentCacheScope, relPath]);
 
   const setLocal = useCallback(
-    (data: { content: string; size: number; mtimeMs: number; truncated: boolean }) => {
+    (data: { content: string; size: number; mtimeMs: number; truncated: boolean; resolvedPath?: string }) => {
       if (!relPath) return;
       setCachedFileContent(contentCacheScope, {
         content: data.content,
@@ -442,6 +446,7 @@ export function useFileContent(
         size: data.size,
         mtimeMs: data.mtimeMs,
         truncated: data.truncated,
+        resolvedPath: data.resolvedPath,
       });
       setState({
         workdir,
@@ -453,6 +458,7 @@ export function useFileContent(
           size: data.size,
           mtimeMs: data.mtimeMs,
           truncated: data.truncated,
+          resolvedPath: data.resolvedPath,
         },
       });
     },

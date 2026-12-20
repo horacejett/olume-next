@@ -9,7 +9,7 @@
  */
 
 import { PassThrough } from 'node:stream';
-import { mkdtemp, readFile, rm, writeFile as fsWriteFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile as fsWriteFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -189,6 +189,39 @@ describe('RemoteFileBrowserManager', () => {
     await mgr.request('h1', 'stat', { workdir, relPath: 'hello.txt' });
     expect(calls.install).toBe(1);
     await mgr.disposeAll();
+  });
+
+  it('upgrades the old daemon and rejects stale writes over the remote protocol', async () => {
+    const { deps, calls } = makeDeps({
+      probeResults: [{ ...READY_PROBE, schemaVersion: 3, bundleVersion: '0.2.5' }, READY_PROBE],
+    });
+    const mgr = new RemoteFileBrowserManager(deps);
+    try {
+      for (const name of ['a', 'b']) {
+        await mkdir(path.join(workdir, name));
+        await fsWriteFile(path.join(workdir, name, 'note.md'), name);
+      }
+      const link = path.join(workdir, 'alias');
+      const file = { workdir, relPath: 'alias/note.md' };
+      await symlink(path.join(workdir, 'a'), link, 'junction');
+      const original = await mgr.request('h1', 'readFile', file);
+      await rm(link);
+      await symlink(path.join(workdir, 'b'), link, 'junction');
+      await expect(mgr.request('h1', 'writeFile', {
+        ...file, content: 'draft', expectedResolvedPath: original.resolvedPath,
+      })).rejects.toThrow('FILE_TARGET_CHANGED');
+      expect(await readFile(path.join(workdir, 'a', 'note.md'), 'utf8')).toBe('a');
+      expect(await readFile(path.join(workdir, 'b', 'note.md'), 'utf8')).toBe('b');
+      const fresh = await mgr.request('h1', 'readFile', file);
+      await mgr.request('h1', 'writeFile', {
+        ...file, content: 'fresh', expectedResolvedPath: fresh.resolvedPath,
+      });
+      expect(await readFile(path.join(workdir, 'b', 'note.md'), 'utf8')).toBe('fresh');
+      expect(calls.install).toBe(1);
+      expect(calls.spawn).toBe(1);
+    } finally {
+      await mgr.disposeAll();
+    }
   });
 
   it('stale bundle (schema compatible) → reinstalls then serves', async () => {
