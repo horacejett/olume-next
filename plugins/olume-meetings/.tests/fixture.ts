@@ -69,6 +69,10 @@ export async function fixture() {
         inProcessCtor: Database as unknown as SqliteDatabaseConstructor,
       }),
     getDiskFreeBytes: async () => 1024 ** 4,
+    now: () => Date.now() + control.clockOffset,
+    showSaveDialog: async () => control.saveTo
+      ? { canceled: false, filePath: control.saveTo }
+      : { canceled: true },
     workerScriptPath: () => path.join(root, 'unused-worker.js'),
     betterSqliteModulePath: () => 'better-sqlite3',
   });
@@ -81,10 +85,26 @@ export async function fixture() {
     failDeposit: false,
     unavailable: false,
     deposits: 0,
+    saveTo: undefined as string | undefined,
+    clockOffset: 0,
   };
   const mediaRoot = path.join(root, 'fake-media');
   await mkdir(mediaRoot);
+  // 候选宿主契约仍做回归对照，生产插件通过独立 Worker 处理这三类请求。
   const host: Host = {
+    capture: (request) => host.send({ type: 'cindy-request', kind: 'meeting_recording', ...request }),
+    recognize(runId, meeting, config) {
+      const common = {type: 'cindy-request', runId, hash: meeting.mediaHash ?? meeting.hash,
+        language: config.language || '', ...(meeting.libraryPath ? { libraryPath: meeting.libraryPath } : {})};
+      return host.send(config.provider === 'doubao' ? {
+        ...common, kind: 'transcribe_doubao_audio', authMode: config.authMode,
+        hotwords: config.hotwords, diarization: config.diarization,
+      } : {
+        ...common, kind: 'transcribe_audio', connectionKey: 'asr', endpoint: config.endpoint,
+        model: config.model, format: config.format,
+      });
+    },
+    cancel: (runId) => host.send({ type: 'cindy-request', kind: 'cancel_audio_transcription', runId }),
     async library(request) {
       if (control.unavailable || control.failWrite(request))
         return { ok: false, errorCode: 'IO_ERROR' };
@@ -92,6 +112,9 @@ export async function fixture() {
       return result as unknown as Record<string, unknown>;
     },
     async send(request) {
+      if (request.kind === 'meeting_recording' && request.action === 'status') {
+        return { ok: true, kind: 'meeting_recording', state: 'idle' };
+      }
       if (request.kind === 'release_media') {
         if (control.failRelease) return { ok: false };
         owned.delete(String(request.hash));
@@ -120,11 +143,13 @@ export async function fixture() {
   };
   return {
     root,
+    libraryRoot: getDefaultRoot(id),
     slot,
     host,
     owned,
     otherOwner,
     control,
+    mediaPath: (ref: string) => path.join(mediaRoot, ref),
     readMedia: (ref: string) => readFile(path.join(mediaRoot, ref)),
     close: async () => {
       await slot.disposeAll();

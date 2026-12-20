@@ -1,16 +1,17 @@
 export const MAX_BYTES = 50 * 1024 * 1024;
-export const ACCEPT = '.wav,.mp3,.m4a,.ogg,.webm';
+export const MAX_LIBRARY_AUDIO_BYTES = 2 * 1024 * 1024 * 1024;
+export const ACCEPT = '.wav,.mp3,.m4a,.ogg,.webm,.mp4,.mpeg,.mpga';
 
 /** @param {string} code @returns {never} */
 export function fail(code) {
   throw new Error(code);
 }
 
-/** @param {string} name @param {number} size */
-export function checkSelection(name, size) {
-  if (!/\.(wav|mp3|m4a|ogg|webm)$/i.test(name)) fail('unsupported');
+/** @param {string} name @param {number} size @param {number} [limit] */
+export function checkSelection(name, size, limit = MAX_BYTES) {
+  if (!/\.(wav|mp3|m4a|ogg|webm|mp4|mpeg|mpga)$/i.test(name)) fail('unsupported');
   if (!Number.isSafeInteger(size) || size <= 0) fail('invalidAudio');
-  if (size > MAX_BYTES) fail('tooLarge');
+  if (size > limit) fail('tooLarge');
 }
 
 /** 验证完整 WAV 容器边界；其他格式继续由浏览器解码和宿主魔数共同核验。
@@ -68,10 +69,16 @@ export async function readAudio(file, signal) {
   const bytes = await file.arrayBuffer();
   signal.throwIfAborted();
   checkAudioBytes(bytes, file.name);
+  return { name: file.name, bytes, duration: await readAudioDuration(file, signal) };
+}
+
+/** Load only browser metadata. Deliberately never materialize a large file. @param {File} file @param {AbortSignal} signal */
+export async function readAudioDuration(file, signal) {
+  checkSelection(file.name, file.size, MAX_LIBRARY_AUDIO_BYTES);
   const url = URL.createObjectURL(file);
   const audio = new Audio();
   try {
-    const duration = await new Promise((resolve, reject) => {
+    return await new Promise((resolve, reject) => {
       const stop = () => finish(new Error('cancelled'));
       const timer = setTimeout(() => finish(new Error('invalidAudio')), 15_000);
       const finish = (/** @type {number | Error} */ value) => {
@@ -81,6 +88,7 @@ export async function readAudio(file, signal) {
         else resolve(value);
       };
       signal.addEventListener('abort', stop, { once: true });
+      if (signal.aborted) return stop();
       audio.onloadedmetadata = () =>
         finish(
           Number.isFinite(audio.duration) && audio.duration > 0
@@ -91,8 +99,6 @@ export async function readAudio(file, signal) {
       audio.preload = 'metadata';
       audio.src = url;
     });
-    signal.throwIfAborted();
-    return { name: file.name, bytes, duration };
   } finally {
     audio.removeAttribute('src');
     audio.load();

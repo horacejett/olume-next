@@ -1,10 +1,10 @@
 {
-  "name": "Meetings",
-  "description": "Keep meeting audio close at hand.",
+  "name": "会议",
+  "description": "在本机录音，导入旧会议，转写逐字稿和生成会议纪要。",
   "panel": {
-    "title": "Meetings"
+    "title": "会议"
   },
   "mainView": {
-    "title": "Meetings"
+    "title": "会议"
   }
 }

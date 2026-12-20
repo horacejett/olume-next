@@ -1,0 +1,84 @@
+.asr-settings,
+.asr-provider-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.asr-settings {
+  max-width: 720px;
+  margin-top: 16px;
+}
+.asr-provider-fields {
+  grid-column: 1 / -1;
+}
+.asr-settings p,
+.asr-settings .actions {
+  grid-column: 1 / -1;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.asr-settings label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.asr-settings input:not([type="checkbox"]),
+.asr-settings select {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-primary);
+  font: inherit;
+  padding: 8px 12px;
+}
+.asr-settings .asr-checkbox {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  align-self: end;
+}
+.asr-checkbox input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+}
+:root {
+  --surface: hsl(var(--background));
+  --border-default: hsl(var(--border));
+  --text-primary: hsl(var(--foreground));
+}
+body { color: hsl(var(--foreground)); background: hsl(var(--background)); }
+* { border-color: hsl(var(--border)); }
+[hidden] { display: none !important; }
+body:not([data-mode="settings"]) #workbench { height: 100dvh; min-width: 0; }
+body[data-mode="settings"] { background: transparent; }
+#workbench > div > header.titlebar-no-drag { flex-wrap: wrap; padding-top: 1.5rem; }
+.asr-settings .actions { display: flex; flex-wrap: wrap; gap: .75rem; }
+.asr-settings button { border-radius: .5rem; padding: .5rem 1rem; border: 1px solid hsl(var(--border)); }
+.asr-settings button[type="submit"] { background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); }
+.asr-settings button:disabled { opacity: .55; }
+.asr-settings p, .asr-settings button { line-height: 1.5; }
+button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+@media(max-width:680px) {
+  #workbench > div > header.titlebar-no-drag { padding: 1rem; gap: .5rem; align-items: center; }
+  #workbench nav[aria-label="会议页面"] { order: 1; width: 100%; }
+  #workbench nav[aria-label="会议页面"] button { flex: 1; justify-content: center; }
+  .asr-settings, .asr-provider-fields { grid-template-columns: 1fr; }
+  [role="dialog"] { max-height: 92dvh; max-width: calc(100vw - 1rem); overflow-y: auto; padding: 1rem; }
+  .overflow-y-auto.justify-center { justify-content: safe center; align-items: safe center; }
+}
+@media(max-width:420px) {
+  #workbench > div > header.titlebar-no-drag { padding: .65rem; gap: .2rem; }
+  #workbench > div > header.titlebar-no-drag button { padding: 0 .5rem; }
+  #workbench section.p-8 { padding: 1rem; }
+  [aria-label="会议设置分类"] { gap: 0; }
+  [aria-label="会议设置分类"] .i-icon { display: none; }
+}
+@media(prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}

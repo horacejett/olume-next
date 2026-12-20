@@ -1,23 +1,29 @@
 {
   "schemaVersion": 3,
   "id": "olume-meetings",
-  "name": "Meetings",
-  "description": "Import, organize and play meeting audio on this device.",
-  "version": "0.1.1",
-  "minCindyVersion": "0.0.55",
+  "name": "会议",
+  "description": "录音、导入旧会议、转写音频并生成纪要。录音时需要在本机浏览器允许使用麦克风。",
+  "version": "0.2.1",
+  "releaseNotes": "明确浏览器麦克风授权与音频转写方式。从旧版首次升级时自动备份，升级后的归档需使用新版插件打开。",
+  "minCindyVersion": "0.0.64",
   "entry": "main.js",
   "launch": "on-demand",
   "library": true,
   "cindy": {
-    "media": ["deposit"]
+    "media": [
+      "deposit"
+    ],
+    "text": [
+      "oneshot"
+    ]
   },
   "panel": {
-    "title": "Meetings",
+    "title": "会议",
     "position": "tab",
     "html": "main-view.html"
   },
   "mainView": {
-    "title": "Meetings",
+    "title": "会议",
     "icon": "calendar-days",
     "html": "main-view.html"
   },
@@ -27,5 +33,42 @@
     "zh-CN": "locales/zh-CN.json",
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
+  },
+  "settingsHtml": "settings.html",
+  "node": {
+    "entry": "node/worker.cjs",
+    "protocol": "json-rpc-stdio",
+    "lifecycle": "on-demand",
+    "idleTimeoutSeconds": 300,
+    "secretBindings": [
+      {
+        "key": "asr_api_key",
+        "label": "兼容转写服务的地址与密钥（在会议设置中填写）",
+        "methods": [
+          "asr/compatible"
+        ]
+      },
+      {
+        "key": "volc_api_key",
+        "label": "火山引擎 API 密钥",
+        "methods": [
+          "asr/doubao"
+        ]
+      },
+      {
+        "key": "volc_app_id",
+        "label": "火山引擎应用 ID",
+        "methods": [
+          "asr/legacy"
+        ]
+      },
+      {
+        "key": "volc_access_token",
+        "label": "火山引擎访问令牌",
+        "methods": [
+          "asr/legacy"
+        ]
+      }
+    ]
   }
 }

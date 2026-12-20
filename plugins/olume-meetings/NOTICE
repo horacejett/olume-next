@@ -6,6 +6,38 @@ contracts. Host baseline: makecindy/cindy v0.1.115,
 6e12261af3121a1fc8f56a23481f3b99bb32787c (Apache-2.0).
 
 Import, history, playback and cancellation behaviors were adapted from OLume
-26227bf615c7ec290e6e65731e0e91adb3d358db. No Meetily source is bundled.
+26227bf615c7ec290e6e65731e0e91adb3d358db.
 See docs/olume/iterations/meeting-library.md in the source repository for the
 behavior mapping, implementation differences and validation boundaries.
+
+The unreleased file-transcription candidate adapts endpoint normalization,
+multipart fields and real segment timestamps from the same OLume commit:
+apps/electron/src/main/lib/openai-transcription-url.ts and olume-asr-service.ts.
+The file transcription transport runs inside the plugin Node worker.
+Persistence, cancellation and UI are adapted to the Cindy plugin boundaries.
+See docs/olume/iterations/meeting-asr-candidate.md for exact differences and tests.
+
+Meeting summary templates, structured response parsing and speaker name synchronization
+are adapted from OLUME 0.13.274 (ac41af3ca6), Apache License 2.0.
+
+旧版工作台和音频处理源自 OLume 0.13.278（Apache-2.0）
+02ff675e086f95a66136e1ff58354c8422b788c7。
+图形界面由该版本 React / Jotai 组件构建，替换 Electron 桌面桥接和授权交互。
+WAV 封装、录音修复、纪要解析和说话人处理沿用旧版源码。
+上游路径、内容摘要和改动对照见插件源码 .port/source.json 与 .port/。
+第三方许可见 ui/LICENSES.txt 和 node/asr-NOTICE.txt。
+
+### Meetily
+- **用途**：会议专注态、历史详情、逐字稿、录音控制与会议设置的信息架构和部分交互实现；录音拖放提示改编自 `frontend/src/components/ImportAudio/ImportDropOverlay.tsx`，后台导入参考 `frontend/src/hooks/useImportAudio.ts`，适配 OLume 壳层与 BYOM。
+- **采用版本**：Git commit `0281737d87d26352fb0adc78c8c0975f691b23d1`
+- **许可**：MIT
+- **版权**：Copyright (c) 2024 Zackriya Solutions
+- **锁定源码来源**：https://github.com/Zackriya-Solutions/meeting-minutes/tree/0281737d87d26352fb0adc78c8c0975f691b23d1
+
+MIT License notice:
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

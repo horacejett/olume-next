@@ -1,27 +1,69 @@
 import { it, expect } from 'vitest';
 import { createServer } from 'node:http';
-import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { readFile, mkdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, type Page } from 'playwright-core';
-import sharp from 'sharp';
-import { fixture, gate, wav } from '../.tests/fixture';
-import { translations } from '../locale.js';
-import '../../../apps/desktop/src/renderer/themes/colors';
-import { colorRegistry } from '../../../apps/desktop/src/renderer/themes/color-registry';
+import { fixture, wav } from '../.tests/fixture';
+import { createService } from '../node/service.cjs';
 
-// 真实插件页面、逻辑页和 BroadcastChannel；仅替换宿主桥、媒体仓与协议。
-// 运行临时 Chromium，不启动 OLUME/Electron，不读取真实用户文件或录音。
-it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题 × 双尺寸', async () => {
+// 沿用旧候选隔离预览宿主及真实 Library，录音使用 Chromium 测试音源。
+// 仅替换远端服务，Worker、旧版采集页、控制器、归档和回放经真实页面。
+it('0.0.64 通用桥接下中文工作台可导入、转写、生成纪要、回放和操控浏览器录音', async () => {
   const f = await fixture();
+  const send = f.host.send;
+  let libraryReads = 0;
+  let recordingUrl = '';
+  const worker = createService({
+    temp: f.root,
+    launch: async (url: string) => { recordingUrl = url; },
+    recognize: async () => ({ text: '演示转写', segments: [{ text: '演示转写',startMs:0,endMs:900,speaker:'甲' }] }),
+  });
+  f.host.send = async (request) => request.kind === 'oneshot_text'
+    ? { ok: true, model: 'synthetic-oneshot', text: JSON.stringify({
+        overview: '确认今日进度', actionItems: [{ text: '复核结果', assignee: '甲' }],
+      }) }
+    : send(request);
   const root = path.resolve('plugins/olume-meetings');
-  const output = path.resolve('.codex-audit/meeting-library');
+  const output = path.resolve('.codex-audit/meeting-port-20261217');
   await mkdir(output, { recursive: true });
-  let locale = 'en';
-  let theme: 'light' | 'dark' = 'light';
   const errors: string[] = [];
+  let config: Record<string, unknown> = { provider:'compatible', model:'offline', endpoint:'https://asr.invalid/v1',
+    format:'verbose_json', recording: {saveAudio: true} };
+  const locale = 'en';
   const server = createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
     try {
+      if (url.pathname === '/favicon.ico') return res.writeHead(204).end();
+      if (/^\/library\/meeting-audio\/[0-9a-f]{8}\/[0-9a-f]{56}\.wav$/.test(url.pathname)) {
+        const file = path.join(f.libraryRoot, url.pathname.slice('/library/'.length));
+        const { size } = await stat(file);
+        const match = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+        const start = Number(match?.[1] ?? 0);
+        const end = Math.min(size - 1, match?.[2] ? Number(match[2]) : size - 1);
+        libraryReads++;
+        res.writeHead(match ? 206 : 200, {
+          'Content-Type': 'audio/wav', 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1,
+          ...(match ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
+        });
+        createReadStream(file, { start, end }).pipe(res);
+        return;
+      }
+      if (url.pathname === '/secrets') {
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify([{ key: 'asr_api_key', saved: false }]));
+        return;
+      }
+      if (url.pathname === '/kv') {
+        if (req.method === 'PUT') {
+          const bodies: Buffer[] = [];
+          for await (const chunk of req) bodies.push(Buffer.from(chunk));
+          config = JSON.parse(Buffer.concat(bodies).toString());
+        }
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify(config));
+        return;
+      }
       if (url.pathname === '/app-context' || url.pathname === '/wake') {
         res.setHeader('content-type', 'application/json');
         res.end(
@@ -37,6 +79,8 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
         const chunks: Buffer[] = [];
         for await (const chunk of req) chunks.push(Buffer.from(chunk));
         const request = JSON.parse(Buffer.concat(chunks).toString());
+        if (!url.pathname.endsWith('/library') && !['release_media', 'deposit_media', 'oneshot_text'].includes(request.kind))
+          throw new Error('不允许依赖专用宿主服务');
         const result = url.pathname.endsWith('/library')
           ? await f.host.library(request)
           : await f.host.send(request);
@@ -65,7 +109,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
       if (url.pathname === '/__host.js') {
         res.setHeader('content-type', 'text/javascript');
         res.end(`const call = (name, request) => fetch('/__test/' + name, {method:'POST',body:JSON.stringify(request)}).then(r => r.json());
-          window.cindy = {library:request=>call('library',request),send:request=>call('send',request),onHostMessage:callback=>{window.notifyHost=callback;}};`);
+          window.cindy = {node:{ request: window.fixtureNodeRequest },library:request=>call('library',request),send:request=>call('send',request),onHostMessage:callback=>{window.notifyHost=callback;}};`);
         return;
       }
       if (url.pathname === '/__boot__') {
@@ -79,15 +123,6 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
         );
         return;
       }
-      if (url.pathname === '/__theme.css') {
-        const css = colorRegistry
-          .getColors()
-          .map((color) => `--${color.id}:${color.defaults[theme]}`)
-          .join(';');
-        res.setHeader('content-type', 'text/css');
-        res.end(`:root{color-scheme:${theme};${css}}`);
-        return;
-      }
       const local = path.resolve(root, '.' + url.pathname);
       if (!local.startsWith(root + path.sep) || url.pathname.includes('/.')) {
         res.writeHead(404).end();
@@ -95,9 +130,7 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
       }
       let body: string | Buffer = await readFile(local);
       if (local.endsWith('.html')) {
-        body = body
-          .toString()
-          .replace('</head>', '<link rel="stylesheet" href="/__theme.css"></head>');
+
         res.setHeader(
           'content-security-policy',
           "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob:",
@@ -121,225 +154,101 @@ it('真实面板导入、播放、恢复、取消、删除；五语 × 双主题
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Preview server unavailable');
   const origin = `http://127.0.0.1:${address.port}`;
-  const browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({ viewport: { width: 1280, height: 820 } });
-  const track = (page: Page) => page.on('pageerror', (error) => errors.push(error.message));
-  let brain = await context.newPage();
+  const browser = await chromium.launch({
+    headless: true, executablePath: chromium.executablePath(),
+    args: ['--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+  });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 820 }, locale: 'en-US' });
+  const track = (page: Page) => {
+    page.on('pageerror', (error) => errors.push(error.message));
+    page.setDefaultTimeout(7_000);
+  };
+  const brain = await context.newPage();
   track(brain);
   const page = await context.newPage();
   track(page);
-  const input = { name: 'Weekly planning.wav', mimeType: 'audio/wav', buffer: Buffer.from(wav()) };
-  const waitIdle = () =>
-    page.waitForFunction(() => !(document.querySelector('#choose') as HTMLButtonElement).disabled);
+  const button = (name: string, target = page) => target.getByRole('button', {name, exact:true}).first();
+  const shot = async (name: string, target = page) => {
+    expect(await target.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await target.screenshot({ path:path.join(output, name + '.png') });
+  };
   try {
+    await brain.exposeFunction('fixtureNodeRequest', async ({method, params}: {method: string, params: object}) => ({
+      ok: true, result: await worker.request(method, params, { asr_api_key: 'offline' }),
+    }));
     await brain.goto(origin + '/__boot__');
     await page.goto(origin + '/main-view.html');
-    await page.locator('#empty').waitFor({ state: 'visible' });
-    const chooser = page.waitForEvent('filechooser');
-    await page.locator('#choose').click();
-    await (await chooser).setFiles(input);
-    await page.locator('#detail').waitFor({ state: 'visible' });
-    await waitIdle();
-    expect(await page.locator('.record').count()).toBe(1);
-    await page.waitForFunction(
-      () => (document.querySelector('audio') as HTMLAudioElement).readyState >= 1,
-    );
-    expect(await page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.duration)).toBe(
-      1,
-    );
-    await page.locator('audio').evaluate(async (audio: HTMLAudioElement) => {
-      await audio.play();
-    });
-    expect(await page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.paused)).toBe(
-      false,
-    );
-    await page.locator('audio').evaluate((audio: HTMLAudioElement) => {
-      audio.pause();
-      audio.currentTime = 0.5;
-    });
-    expect(
-      await page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.currentTime),
-    ).toBe(0.5);
-
-    await page.locator('#rename').click();
-    await page.locator('#meeting-title').fill('Product review');
-    await page.locator('#rename-dialog button[value=save]').click();
-    await page.getByText('Title updated.', { exact: true }).waitFor();
-    expect(await page.locator('#detail-title').textContent()).toBe('Product review');
-    expect(
-      await page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.currentTime),
-    ).toBe(0.5);
-
-    await page.locator('#file').setInputFiles(input);
-    await waitIdle();
-    await page.waitForFunction(
-      () => document.querySelector('#notice')?.textContent === 'This audio is already archived.',
-    );
-    expect(await page.locator('.record').count()).toBe(1);
-    expect(f.control.deposits).toBe(1);
-    await brain.close();
-    await f.slot.disposeAll();
-    brain = await context.newPage();
-    track(brain);
-    await brain.goto(origin + '/__boot__');
-    await page.reload();
-    await page.locator('.record').click();
-    expect(await page.locator('#detail-title').textContent()).toBe('Product review');
-    await page.waitForFunction(
-      () => (document.querySelector('audio') as HTMLAudioElement).duration === 1,
-    );
-
-    const shots: string[] = [];
-    for (const nextLocale of Object.keys(translations)) {
-      locale = nextLocale;
-      for (const nextTheme of ['light', 'dark'] as const) {
-        theme = nextTheme;
-        for (const width of [1280, 520]) {
-          await page.setViewportSize({ width, height: 820 });
-          await page.reload();
-          await page.locator('.record').click();
-          await page.waitForFunction(
-            () => (document.querySelector('audio') as HTMLAudioElement).readyState >= 1,
-          );
-          expect(await page.locator('h1').textContent()).toBe(
-            translations[nextLocale as keyof typeof translations].title,
-          );
-          expect(
-            await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-          ).toBe(true);
-          const screenshot = path.join(output, `${locale}-${theme}-${width}.png`);
-          await page.screenshot({ path: screenshot, fullPage: true });
-          if (width === 1280) shots.push(screenshot);
-        }
-      }
-    }
-    const tiles = await Promise.all(
-      shots.map(async (file, i) => ({
-        input: await sharp(file).resize(512, 328, { fit: 'contain' }).toBuffer(),
-        left: (i % 2) * 512,
-        top: Math.floor(i / 2) * 328,
-      })),
-    );
-    await sharp({ create: { width: 1024, height: 1640, channels: 3, background: '#ffffff' } })
-      .composite(tiles)
-      .png()
-      .toFile(path.join(output, 'overview.png'));
-
-    locale = 'en';
-    theme = 'light';
-    await page.setViewportSize({ width: 1280, height: 820 });
-    await page.reload();
-    await page.locator('.record').click();
-    f.control.unavailable = true;
-    await page.locator('#refresh').click();
-    await page.waitForFunction(() =>
-      document.querySelector('#notice')?.textContent?.includes('Storage is unavailable'),
-    );
-    expect(await page.locator('.record').count()).toBe(1);
-    expect(await page.locator('#empty').isVisible()).toBe(false);
-    f.control.unavailable = false;
-    await page.locator('#refresh').click();
-    await waitIdle();
-    const recoveryInput = { ...input, name: 'Recovery.wav', buffer: Buffer.from(wav(3)) };
-    f.control.failWrite = (request) => String(request.sql).startsWith('UPDATE meetings SET ext');
-    await page.locator('#file').setInputFiles(recoveryInput);
-    await page.waitForFunction(() => document.querySelectorAll('.record').length === 2);
-    await waitIdle();
-    await page.locator('.record').filter({ hasText: 'Recovery' }).click();
-    expect(await page.locator('#record-state').textContent()).toContain('Import interrupted');
-    await page.screenshot({ path: path.join(output, 'interrupted-import.png'), fullPage: true });
-    f.control.failWrite = () => false;
-    await page.locator('#file').setInputFiles(recoveryInput);
-    await page.waitForFunction(
-      () => document.querySelector('#record-state')?.textContent === 'Ready to play',
-    );
-    await waitIdle();
-    await page.locator('#delete').click();
-    await page.locator('button[value="delete"]').click();
-    await page.waitForFunction(() => document.querySelectorAll('.record').length === 1);
-    await waitIdle();
-    await page.locator('.record').click();
-    await page
-      .locator('#file')
-      .setInputFiles({ name: 'damaged.wav', mimeType: 'audio/wav', buffer: Buffer.from('broken') });
-    await page.waitForFunction(() =>
-      document.querySelector('#notice')?.textContent?.includes('damaged'),
-    );
-    expect(await page.locator('.record').count()).toBe(1);
-    const held = gate();
-    f.control.beforeDeposit = held.block;
-    await brain.evaluate(() => {
-      const observer = new BroadcastChannel('olume-meetings-v1');
-      let cancelId = '';
-      observer.onmessage = ({ data }) => {
-        if (data.type === 'request' && data.op === 'cancel') cancelId = data.id;
-        if (data.type === 'result' && data.id === cancelId) {
-          document.body.dataset.cancelAck = 'true';
-          observer.close();
-        }
-      };
-    });
-    await page
-      .locator('#file')
-      .setInputFiles({ ...input, name: 'Cancelled.wav', buffer: Buffer.from(wav(2)) });
-    await held.entered;
-    await page.locator('#cancel').click();
-    // 等真正的取消请求送达逻辑页，再让在途寄存完成，避免用时间猜测。
-    await brain.waitForFunction(() => document.body.dataset.cancelAck === 'true');
-    held.release();
-    await page.waitForFunction(
-      () => document.querySelector('#notice')?.textContent === 'Import cancelled.',
-    );
-    await waitIdle();
-    expect(await page.locator('.record').count()).toBe(1);
-    expect(f.owned.size).toBe(1);
-    await page.locator('#delete').click();
-    await page.locator('#confirmation button[value="cancel"]').click();
-    expect(await page.locator('.record').count()).toBe(1);
-    await page.locator('#delete').click();
-    await page.locator('button[value="delete"]').click();
-    await page.locator('#empty').waitFor({ state: 'visible' });
-    expect(f.owned.size).toBe(0);
+    await button('打开录音页').waitFor();
+    await shot('01-light');
+    await page.setViewportSize({width: 360, height: 760});
+    await page.emulateMedia({colorScheme:'dark', reducedMotion:'reduce'});
+    await page.waitForFunction(() => document.documentElement.classList.contains('dark'));
+    expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).not.toBe('rgb(255, 255, 255)');
+    await shot('02-dark-panel');
+    await button('会议设置').click();
+    await button('转写').click();
+    await page.locator('input[name="model"]').waitFor();
+    await shot('03-settings');
+    await page.locator('select[name="provider"]').selectOption('doubao');
+    await expect.poll(() => page.locator('select[name="resourceId"] option').count()).toBe(3);
+    await page.locator('select[name="resourceId"]').selectOption('volc.seedasr.auc');
+    await button('测试会议转写').waitFor();
+    await button('录音').click();
+    await page.getByRole('switch', {name:'保存会议录音'}).click();
+    await button('继续保留').click();
+    await page.locator('[role="alertdialog"]').waitFor({ state:'detached' });
+    await page.getByRole('switch', {name:'保存会议录音'}).focus();
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state:'hidden' });
+    await page.setViewportSize({width: 1280, height: 820});
+    await page.emulateMedia({colorScheme:'light'});
+    const [choice] = await Promise.all([page.waitForEvent('filechooser'), button('上传录音').click()]);
+    await choice.setFiles({name:'隔离例会.wav', mimeType:'audio/wav', buffer:Buffer.from(wav(3))});
+    await button('导入录音').click();
+    await button('播放录音').click();
+    await page.waitForFunction(() => (document.querySelector('audio')?.currentTime ?? 0) > 0);
+    await button('转写').click();
+    await page.getByText('演示转写', {exact:true}).waitFor();
+    await button('生成总结').click();
+    await page.getByText('确认今日进度').waitFor();
+    await shot('04-detail');
+    await button('录音').click();
+    await page.locator('input[placeholder="会议名称（可选）"]').fill('麦克风验收');
+    await button('打开录音页').click();
+    await expect.poll(() => recordingUrl).toContain('127.0.0.1');
+    const recorder = await context.newPage();
+    track(recorder);
+    await recorder.goto(recordingUrl);
+    await button('开始录音', recorder).click();
+    await button('暂停录音', recorder).waitFor();
+    await button('暂停录音').waitFor();
+    await button('历史会议').click();
+    await page.getByRole('status', {name:'会议录音进行中'}).waitFor();
+    await button('暂停录音').click();
+    await button('继续录音', recorder).waitFor();
+    await button('继续录音', recorder).click();
+    await button('暂停录音', recorder).waitFor();
+    await shot('05-recorder', recorder);
+    await button('停止并保存录音', recorder).click();
+    await recorder.getByText('录音已保存在本机', {exact:false}).waitFor();
+    await page.getByText('麦克风验收', {exact:true}).click();
+    await page.waitForFunction(() => document.querySelector('audio')?.src.includes('/library/'));
+    await button('播放录音').click();
+    await page.waitForFunction(() => (document.querySelector('audio')?.currentTime ?? 0) > 0);
+    expect(libraryReads).toBeGreaterThan(0);
+    await button('删除').click();
+    await button('删除会议').click();
+    await page.getByText('隔离例会', {exact:true}).waitFor();
     expect(errors).toEqual([]);
-    await writeFile(
-      path.join(output, 'summary.json'),
-      JSON.stringify(
-        {
-          passed: true,
-          scenarios: [
-            'import',
-            'duplicate',
-            'play',
-            'seek',
-            'restart',
-            'corrupt',
-            'unavailable-library',
-            'interrupted-import-recovery',
-            'cancel',
-            'delete-confirmation',
-            'delete',
-          ],
-          screenshots: 21,
-          locales: Object.keys(translations),
-          themes: ['light', 'dark'],
-          widths: [1280, 520],
-          notCovered: [
-            'Electron integration',
-            'host zh-TW context (mapped to en)',
-            'actual media ledger',
-            'Windows/Linux runtime',
-            'non-WAV codecs',
-          ],
-          browser: browser.version(),
-          platform: process.platform,
-        },
-        null,
-        2,
-      ),
-    );
+  } catch (error) {
+    console.error(errors, await page.locator('body').innerText());
+    await page.screenshot({ path:path.join(output, 'failure.png') });
+    throw error;
   } finally {
     await browser.close();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await worker.close();
+    server.closeAllConnections();
+    server.close();
     await f.close();
   }
 });

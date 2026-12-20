@@ -1,0 +1,380 @@
+{
+  "renderer/atoms/meeting-atoms.ts": {
+    "sha256": "5dbdc11b11b34ec67a6c87ff0f7863b36a46510c46a61f19cd690e006566b2b8",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js",
+      "ui/recorder.js"
+    ]
+  },
+  "renderer/lib/icons.tsx": {
+    "sha256": "00573e48a9c7867988fe463e9bc6a23a925d03fc321ceeed69c3bca1e29ae47b",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js",
+      "ui/recorder.js"
+    ]
+  },
+  "renderer/lib/utils.ts": {
+    "sha256": "fbb81bc6c329349f06f975433215ef934111f77372e8902e2d1d347fc29cfde1",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js",
+      "ui/recorder.js"
+    ]
+  },
+  "renderer/lib/audio-pcm.ts": {
+    "sha256": "63e835bcf51a53049fcc9bb8dfdfa26fbd1035a2ea9b51100c639f8e265ee096",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js",
+      "ui/recorder.js"
+    ]
+  },
+  "lib/meeting-transcript.ts": {
+    "sha256": "c6766d1d4b4d22f1546af8da07fe81d0f6199f1e4bc3c0eef0e6c5026e9d88d6",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js",
+      "ui/recorder.js"
+    ]
+  },
+  "types/meeting.ts": {
+    "sha256": "67f2b51086187fec57b20bf997b4eb8a19bae312c7cfeda6fb116a3c20774013",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/summary-core.js"
+    ]
+  },
+  "renderer/styles/globals.css": {
+    "sha256": "549aafe01df487aede1304e8bc2ee993ad64d0782ed57aea26f7cb9b2253e7c6",
+    "mode": "direct-port"
+  },
+  "renderer/components/meeting/MeetingTranscriptList.tsx": {
+    "sha256": "d538e70ba967598ce5472a74a39d886d1dc5285cb375dd19257529472b2825a6",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/meeting/MeetingImportDialog.tsx": {
+    "sha256": "597a2e65e9adae299c03b40be6dee83ccfa3983ee5ac5f7af291cf707005f33b",
+    "mode": "adapted-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/meeting/MeetingView.tsx": {
+    "sha256": "33a28d15f02b731013120e0f044cf182b22340955d5df5aa13a4e54c5a654cbb",
+    "mode": "adapted-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/meeting/MeetingCapsule.tsx": {
+    "sha256": "2e52f8040ec753e457c24b8db4cadfe214e787937008315518e0479596b6aa05",
+    "mode": "adapted-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/meeting/meeting-product-copy.test.ts": {
+    "sha256": "efb9a298b77e0be2624553305d647144c0e75568d9b07442a01420d7fce1d5ae",
+    "mode": "adapted-port"
+  },
+  "renderer/components/meeting/MeetingFocusView.tsx": {
+    "sha256": "db7dc68d5204cd1b828d5e0c628574580bd4ac9ea6521c9d92db06942304e8b2",
+    "mode": "adapted-port",
+    "outputs": [
+      "ui/workbench.js",
+      "ui/recorder.js"
+    ]
+  },
+  "renderer/components/meeting/MeetingDetailView.tsx": {
+    "sha256": "065b04b8f566115b7f08d45dec4e08e14028d5091e1903c37699ae7013ccd949",
+    "mode": "adapted-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/meeting/MeetingImportDropOverlay.tsx": {
+    "sha256": "855da24af8d22e6f107bba8cd38ef54e08a7e0f0a51ace0af42e0607a8d3ac1e",
+    "mode": "adapted-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/meeting/MeetingImportDropOverlay.test.tsx": {
+    "sha256": "ed6222045fac4c1c4907c84b31f7b488de6b99325af9583a4be3dd4162ed7c66",
+    "mode": "direct-port"
+  },
+  "renderer/components/meeting/MeetingAudioPlayer.tsx": {
+    "sha256": "800b6ec03a0fb3de1b19faf20e1fdfe4e01f7c214abd6fcb4eda6fcc7f989575",
+    "mode": "adapted-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/meeting/MeetingHistoryView.tsx": {
+    "sha256": "5a2554ff26dbdfb715a09bb5366c7c8435d9f8831b3b52799b171c32f9ad671a",
+    "mode": "adapted-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/meeting/MeetingAudioPlayer.test.ts": {
+    "sha256": "135087a4f97786d83af109efbb882492e891c72b6009380168bceebd63937657",
+    "mode": "direct-port"
+  },
+  "renderer/components/meeting/MeetingRuntimeProvider.tsx": {
+    "sha256": "2567810545b5b709756514d82ca6398fb47abf69b7a68a979979039b6026ed26",
+    "mode": "adapted-port",
+    "outputs": [
+      "ui/workbench.js",
+      "ui/recorder.js"
+    ]
+  },
+  "renderer/lib/meeting-transcript.ts": {
+    "sha256": "604c3ee370254d9a2c1724c78c49516afa8794cfc7d91840a3bd3f811e02583d",
+    "mode": "direct-port"
+  },
+  "renderer/lib/meeting-audio-player.ts": {
+    "sha256": "b31604de5884cde9a721cba3a183b409809da0ef7bd44a02527241f410a8b30b",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/lib/meeting-audio-constraints.test.ts": {
+    "sha256": "eeaaac8e0ef0e015ca2dcbe9e542ba24972501f8c3f9c7b0ffa84cf996887354",
+    "mode": "direct-port"
+  },
+  "renderer/lib/meeting-microphone-options.ts": {
+    "sha256": "9c5a96138bb269ef2f8834cc79f15f8789655364490070a69613e773cdd556bd",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/recorder.js"
+    ]
+  },
+  "renderer/lib/meeting-microphone-options.test.ts": {
+    "sha256": "7a8db4d9429693ce06fd63cb2da94c7b1dcd5045304ea4518935b83e317f88bc",
+    "mode": "direct-port"
+  },
+  "renderer/lib/meeting-transcript.test.ts": {
+    "sha256": "02dd34e94c305022a9a3d4dcbc41436465cd5ceca3af47e2dbdeb9ac7a9b83e6",
+    "mode": "direct-port"
+  },
+  "renderer/lib/meeting-audio-constraints.ts": {
+    "sha256": "70b319ac9ae12b546c5a3b09340f6127ee0aed21417f62ee4bf63d4b4287bbe9",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js",
+      "ui/recorder.js"
+    ]
+  },
+  "main/lib/meeting/meeting-recording.test.ts": {
+    "sha256": "ae89637d847c73fbeae9b092b80de3c09068ef884d3f6188b2db1d94b44df1d7",
+    "mode": "direct-port"
+  },
+  "main/lib/meeting/meeting-recording.ts": {
+    "sha256": "1bb9abc753583f6fda7759cbfbe825a4a41a27673586f8ce05e9b200363b9192",
+    "mode": "direct-port",
+    "outputs": [
+      "node/wav.cjs"
+    ]
+  },
+  "main/lib/meeting/meeting-speakers.ts": {
+    "sha256": "3522c97c663f8ed22d803688c54482141014b4b66395e9259fe816aab6cb4cb1",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/summary-core.js",
+      "ui/workbench.js"
+    ]
+  },
+  "main/lib/meeting/meeting-speakers.test.ts": {
+    "sha256": "869cf83eb0e5f267f9fea8c7cc948fbf6338354c9be7626c92226ad3759a59ac",
+    "mode": "direct-port"
+  },
+  "main/lib/meeting/meeting-summary.ts": {
+    "sha256": "d8704b8797ffab56839d95445a278d3c3b4f8060a420d8190021a24d80196063",
+    "mode": "adapted-port",
+    "outputs": [
+      "ui/summary-core.js"
+    ]
+  },
+  "main/lib/meeting/meeting-summary.test.ts": {
+    "sha256": "ac13191cc0ec8c7c18294c1cd27bb8ae66f75197ce93cadcbc0cb18220bdef65",
+    "mode": "direct-port"
+  },
+  "main/lib/meeting/meeting-summary-parser.ts": {
+    "sha256": "64dc8741786ca9a217609d76b67b411f6e613fb0ea7256fb3b4b1c4e429699e1",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/summary-core.js"
+    ]
+  },
+  "renderer/components/ui/button.tsx": {
+    "sha256": "3f94b80ade217118bc8b1b91c6580f6c775dde0069e202e72743717e6d28a21c",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js",
+      "ui/recorder.js"
+    ]
+  },
+  "renderer/components/ui/input.tsx": {
+    "sha256": "30e86773c15515b3a5edb1c89de3dbbdabff0165d7ff655ce1c74786d008a618",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js",
+      "ui/recorder.js"
+    ]
+  },
+  "renderer/components/ui/textarea.tsx": {
+    "sha256": "bd92f1d9214b437890b8191b871de6a98daf05c1bd3fb1f2211c253bc15c097f",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/ui/switch.tsx": {
+    "sha256": "ab2d009e0fa7366f47ae1a6e0ca35d0aac55c6264c5f61718e12366c196163b4",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/ui/slider.tsx": {
+    "sha256": "234e38fef59169bd02d8f5b56ca02e5ec13a0bd6846c328927b924e1299f7fb0",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/ui/alert-dialog.tsx": {
+    "sha256": "10972980efef276f34a5faf3e57b6b9d82ceff8a86b730953119847ee695f2ca",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/ui/dialog.tsx": {
+    "sha256": "80cbf7f07ec932cb38a530b9483d9720b9512fd1ed5484da63bfec2a8fbeed67",
+    "mode": "adapted-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/ui/tooltip.tsx": {
+    "sha256": "69549e44918d22a451181bf3dd6d1c64cf91f241027b66d6831595706ee558ee",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/settings/MeetingSettings.tsx": {
+    "sha256": "69e2d3ae6cee08912ccb31be5de7f120e9d41e7ab6a46d8a630a00f17bc743ab",
+    "mode": "adapted-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/settings/meeting-settings/MeetingDoubaoSettingsCard.tsx": {
+    "sha256": "8090e782c85e9d0d3935eb4eb80bc46f0fc45d7d43ddf4e9de684e973834cb64",
+    "mode": "direct-port"
+  },
+  "renderer/components/settings/meeting-settings/MeetingSettingsSections.tsx": {
+    "sha256": "0b014ef018253741ad7c68119a5f05a356a528caac6a8a739453a61eb21a7b09",
+    "mode": "adapted-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/settings/primitives/SettingsSection.tsx": {
+    "sha256": "5f98839514fb7ee1db4b394794932042d87e8d559eda3d6e8b8500d0d56022ed",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/settings/primitives/SettingsSegmentedControl.tsx": {
+    "sha256": "baba8efef96216107095dd271c9ec58dcd1c19b27531af984710de894a6f3033",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/settings/primitives/SettingsUIConstants.ts": {
+    "sha256": "73f56616ce24253936070bd10d780318f328badfb804608ca90294dbbbf20079",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/settings/primitives/SettingsTextarea.tsx": {
+    "sha256": "f3ff5d5f3bd4105dad96ee187e5a005249091ca510b8578b8b5118e8fddfda6f",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/settings/primitives/SettingsSecretInput.tsx": {
+    "sha256": "f0eed3e49b832214a4364e72188555d3ae50d76f13b9c9f7189f7ff70c44a05a",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/settings/primitives/SettingsInput.tsx": {
+    "sha256": "fffdc1fdf4c5e15feddcce5ba7ce2441b2240682a572312276e4dc2aa649007b",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/settings/primitives/SettingsRow.tsx": {
+    "sha256": "1ac695c8e39c693545c84512dc5a7760111f7a541dcd21665b7ccb880a4a5fcd",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/settings/primitives/SettingsToggle.tsx": {
+    "sha256": "c0bd493b36a62ed363a68ed0bdb6ac798bf04353170194f97b50b6efedc8e61f",
+    "mode": "adapted-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/settings/primitives/index.ts": {
+    "sha256": "7b3fb9876b7f7f228f78e3d7a934dc912aae71f7d77f2ce9d8d59e0873a9b6c4",
+    "mode": "direct-port"
+  },
+  "renderer/components/settings/primitives/SettingsCard.tsx": {
+    "sha256": "44f38ae6e841fa09fba15604c60bde742a3db53286c647a126dc69b435c80f68",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/settings/primitives/SettingsSelect.tsx": {
+    "sha256": "08068a0a947856745d3c2ca34d810b0f9dca17609d130d07aa26bc2ef3184e1d",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/ui/select.tsx": {
+    "sha256": "57d268a9ec07945e740e600a2085e146c9d98e377d28cf3dfaa52539a72a846a",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  },
+  "renderer/components/ui/separator.tsx": {
+    "sha256": "995c54f1c5c688f712a675fe35d55bcada2b31dba561dcc71553a1ad601e59ec",
+    "mode": "direct-port",
+    "outputs": [
+      "ui/workbench.js"
+    ]
+  }
+}
