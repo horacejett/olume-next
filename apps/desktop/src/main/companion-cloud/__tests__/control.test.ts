@@ -17,7 +17,8 @@ const MIA = { name: 'Mia', description: '', soul: '', systemPrompt: '', user: ''
 let runtime: CompanionCloudRuntime | undefined;
 afterEach(() => { runtime?.dispose(); runtime = undefined; });
 
-function setup(options: { onRetiredCopy?: CompanionCloudHost['onRetiredCopy']; home: string | null; handler?: ApiHandler; devices?: DeviceLinkDeviceView[]; profiles?: string[];
+function setup(options: { installRetirement?: () => boolean; deleteDisposition?: () => boolean; savedState?: string;
+  onRetiredCopy?: CompanionCloudHost['onRetiredCopy']; home: string | null; handler?: ApiHandler; devices?: DeviceLinkDeviceView[]; profiles?: string[];
   installationId?: string; probe?: (deviceId: string) => Promise<boolean>; values?: Array<{ key: string; value: unknown }>;
   readValues?: () => Promise<Array<{ key: string; value: unknown }>>; syncProfile?: (botId: string) => Promise<void>;
   pendingReplyClientId?: CompanionCloudHost['pendingReplyClientId']; rowsAfter?: CompanionCloudHost['rowsAfter'];
@@ -34,7 +35,7 @@ function setup(options: { onRetiredCopy?: CompanionCloudHost['onRetiredCopy']; h
     throw new Error(`unexpected ${method} ${route}`);
   }));
   const local = fakeLocal();
-  const { state } = memoryState();
+  const { state, files } = memoryState(options.savedState);
   const refresh = vi.fn(async () => undefined);
   const publish = vi.fn();
   const host: CompanionCloudHost = {
@@ -53,9 +54,9 @@ function setup(options: { onRetiredCopy?: CompanionCloudHost['onRetiredCopy']; h
   };
   runtime = startCompanionCloud({ api, host, endpoint: 'https://chat', humanActorId: 'human', selfDeviceId: 'desk', current: () => true,
     bots: () => actors.filter(a => a.homeDeviceId === 'desk' && !state.isDemoted(a.externalId)).map(a => ({ botId: a.externalId, actorId: a.id, name: a.name })),
-    actors: () => actors, refresh, publish, ...(options.syncProfile ? { syncProfile: options.syncProfile } : {}),
+    actors: () => actors, refresh, publish, installRetirement: options.installRetirement, deleteDisposition: options.deleteDisposition, ...(options.syncProfile ? { syncProfile: options.syncProfile } : {}),
     ...(options.paused ? { paused: options.paused } : {}) });
-  return { runtime, actors, calls, local, state, refresh, publish };
+  return { runtime, actors, calls, local, state, refresh, publish, files };
 }
 
 describe('take over', () => {
@@ -542,6 +543,238 @@ describe('review fixes', () => {
     await vi.waitFor(() => expect(t.state.bot('bot_mia')?.retirePending).toBeUndefined());
     expect(t.actors[0]!.disabled).toBe(true);
     expect(t.local.host.createProfile).not.toHaveBeenCalled();
+  });
+});
+
+// v192 control.test.ts 的本机停用与持久化恢复。补测同一设备在两次写之间被另一安装接管。
+describe('本机停用的安装条件', () => {
+  const key = 'companion.install.v1';
+  const marker = 'companion.deleted.v2:actor-1';
+  const condition = { expectedInstallationId: 'dev-A', expectedInstallRevision: 7 };
+  const mine = { key, value: { deviceId: 'desk', installationId: 'dev-A' }, revision: 7 };
+  const options = { home: 'desk', installationId: 'dev-A', installRetirement: () => true, deleteDisposition: () => true };
+  const disabled = { id: 'actor-1', kind: 'bot', externalId: 'bot_mia', disabled: true, homeDeviceId: null, deleteDisposition: 'keep_project' };
+
+  it.each([true, false])('两步由真人带相同条件，处置能力独立协商 %s，成功后复读身份', async supportsDisposition => {
+    const t = setup({ ...options, deleteDisposition: () => supportsDisposition,
+      handler: route => route === '/actors' ? [disabled] : [mine] });
+    await t.runtime.retire('bot_mia', { keepLocalProject: true });
+    expect(t.calls).toEqual([
+      { route: '/preferences?key=' + key, method: 'GET', actorId: 'actor-1' },
+      { route: '/preferences', method: 'POST', data: { key: marker, operationId: marker, expectedRevision: 0,
+        value: { actorId: 'actor-1', disposition: 'keep_project' }, ...condition } },
+      { route: '/actors/actor-1', method: 'PATCH', data: { disabled: true, expectedHomeDeviceId: 'desk', homeDeviceId: null,
+        ...condition, ...(supportsDisposition ? { deleteDisposition: 'keep_project' } : {}) } },
+      { route: '/actors', method: 'GET' },
+    ]);
+    expect(t.actors[0]).toMatchObject(disabled);
+    expect(t.state.bot('bot_mia')?.retirePending).toBeUndefined();
+  });
+
+  it.each(['POST', 'PATCH'])('在 %s 遇到安装冲突，停止重试、清理原意图且不自动认领', async stage => {
+    const t = setup({ ...options, handler: (_route, method) => {
+      if (method === stage) throw rejection(409, 'INSTALLATION_CONFLICT');
+      return [mine];
+    } });
+    await t.runtime.retire('bot_mia', { keepLocalProject: true });
+    const writes = t.calls.filter(call => call.method !== 'GET');
+    expect(writes.map(call => call.method)).toEqual(stage === 'POST' ? ['POST'] : ['POST', 'PATCH']);
+    expect(t.runtime.installConfirmed('bot_mia')).toBe(false);
+    expect(t.refresh).toHaveBeenCalledOnce();
+    expect(t.runtime.isShadowed('bot_mia')).toBe(true);
+    expect(t.runtime.shadowIds()).toContain('bot_mia');
+    expect(t.actors[0]?.disabled).toBeFalsy();
+    const saved = t.state.bot('bot_mia');
+    expect(saved?.retirePending).toBeUndefined();
+    expect(saved?.retireDisposition).toBeUndefined();
+    expect(saved?.retireInstall).toBeUndefined();
+    const count = t.calls.length;
+    t.runtime.reconcile([]);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(t.calls).toHaveLength(count);
+  });
+
+  it.each([[], [mine, mine], [{ ...mine, revision: 0 }], [{ ...mine, revision: 1.5 }],
+    [{ ...mine, value: { installationId: 'dev-A' } }], [{ ...mine, value: { ...mine.value, deviceId: 'old' } }],
+    [{ ...mine, value: { ...mine.value, installationId: 'dev-B' } }]].map(rows => ({ rows })))(
+    '拒绝无证明或非本机记录 $rows', async ({ rows }) => {
+      const t = setup({ ...options, handler: () => rows });
+      await t.runtime.retire('bot_mia');
+      expect(t.calls.filter(call => call.method !== 'GET')).toEqual([]);
+      expect(t.state.bot('bot_mia')?.retirePending).toBeUndefined();
+    });
+
+  it.each(['old server', 'same id new revision', 'unchanged'])('失败后冷启动仍受原安装版本限制 %s', async mode => {
+    const t = setup({ ...options, handler: (_route, method) => {
+      if (method === 'PATCH') throw rejection(503, 'UNAVAILABLE');
+      return [mine];
+    } });
+    await expect(t.runtime.retire('bot_mia', { keepLocalProject: true })).rejects.toThrow('UNAVAILABLE');
+    const savedState = t.files.get('state.json');
+    expect(t.state.bot('bot_mia')?.retireInstall).toMatchObject(condition);
+    t.runtime.dispose();
+    const next = setup({ ...options, savedState, installRetirement: () => mode !== 'old server',
+      handler: route => route === '/actors' ? [disabled] : [{ ...mine, revision: mode === 'same id new revision' ? 8 : 7 }] });
+    next.runtime.reconcile([]);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const writes = next.calls.filter(call => call.method !== 'GET');
+    if (mode === 'unchanged') {
+      expect(writes).toHaveLength(2);
+      for (const call of writes) expect(call.data).toMatchObject(condition);
+      expect(next.actors[0]).toMatchObject(disabled);
+    } else expect(writes).toHaveLength(0);
+    expect(next.state.bot('bot_mia')?.retirePending).toBe(mode === 'old server' ? true : undefined);
+  });
+
+  it('旧版待重试没有安装条件，协商升级后不能给它补签', async () => {
+    const t = setup({ ...options, handler: () => [mine] });
+    t.state.update('bot_mia', 'actor-1', entry => { entry.retirePending = true; });
+    t.runtime.reconcile([]);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(t.calls).toEqual([]);
+    expect(t.state.bot('bot_mia')?.retirePending).toBeUndefined();
+    expect(t.runtime.isShadowed('bot_mia')).toBe(true);
+  });
+
+  it('停用进行中，迟到的空偏好不能触发后台认领，重连也不能重复提交', async () => {
+    let completeCheck!: () => void;
+    const checking = new Promise<never[]>(resolve => { completeCheck = () => resolve([]); });
+    const t = setup({ ...options, handler: async (route, method) => {
+      if (route === '/preferences' && method === 'GET') return checking;
+      if (method === 'POST') {
+        completeCheck();
+        t.runtime.reconcile([]);
+        await new Promise<void>(resolve => setImmediate(resolve));
+      }
+      return route === '/actors' ? [disabled] : [mine];
+    } });
+    t.runtime.reconcile([{ id: 'bot_mia', status: 'active' }]);
+    await t.runtime.retire('bot_mia');
+    expect(t.calls.filter(call => call.method === 'POST').map(call => call.data)).toEqual([expect.objectContaining({ key: marker })]);
+    expect(t.calls.filter(call => call.method === 'PATCH')).toHaveLength(1);
+  });
+
+  it('复读期间本地状态被另一个主体接管，不能覆盖其记录', async () => {
+    const t = setup({ ...options, handler: () => {
+      t.state.update('bot_mia', 'new', entry => { entry.prefsSeeded = true; });
+      return [mine];
+    } });
+    await t.runtime.retire('bot_mia');
+    expect(t.calls.map(call => call.method)).toEqual(['GET']);
+    expect(t.state.bot('bot_mia')).toMatchObject({ actorId: 'new', prefsSeeded: true });
+  });
+
+  it('停用时主力已更换，刷新归属并停止旧意图', async () => {
+    const t = setup({ ...options, handler: (_route, method) => {
+      if (method === 'PATCH') throw rejection(409, 'HOME_DEVICE_CONFLICT', { homeDeviceId: 'new-device' });
+      return [mine];
+    } });
+    await t.runtime.retire('bot_mia');
+    expect(t.refresh).toHaveBeenCalledOnce();
+    expect(t.actors[0]?.homeDeviceId).toBe('new-device');
+    expect(t.state.bot('bot_mia')?.retirePending).toBeUndefined();
+    expect(t.state.bot('bot_mia')?.retireConflict).toBeUndefined();
+  });
+
+  it('读安装失败只重试决定停用时已确认的版本，同 ID 重签也不能续用', async () => {
+    let revision = 7;
+    const t = setup({ ...options, handler: route => {
+      if (route === '/preferences') return [mine];
+      if (revision === 7) throw new Error('ECONNRESET');
+      return [{ ...mine, revision }];
+    } });
+    t.runtime.reconcile([{ id: 'bot_mia', status: 'active' }]);
+    await vi.waitFor(() => expect(t.runtime.installConfirmed('bot_mia')).toBe(true));
+    await expect(t.runtime.retire('bot_mia')).rejects.toThrow('ECONNRESET');
+    expect(t.state.bot('bot_mia')?.retireInstall).toMatchObject(condition);
+    revision = 8;
+    t.runtime.reconcile([]);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(t.state.bot('bot_mia')?.retirePending).toBeUndefined();
+    expect(t.calls.filter(call => call.method !== 'GET')).toEqual([]);
+  });
+
+  it('认领 POST 的历史回执不能证明仍是当前安装，必须重读确切版本', async () => {
+    const t = setup({ ...options, handler: (route, method) => {
+      if (method === 'POST') return { ...mine, revision: 1 };
+      return route === '/preferences' ? [] : [mine];
+    } });
+    t.runtime.reconcile([{ id: 'bot_mia', status: 'active' }]);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(t.runtime.installConfirmed('bot_mia')).toBe(false);
+    expect(t.runtime.isShadowed('bot_mia')).toBe(true);
+    expect(t.calls.filter(call => call.method === 'POST')).toHaveLength(1);
+  });
+
+  it.each(['replace', 'dispose', 'capability'])('标记完成时 %s 不再投递 PATCH，也不跨主体清理', async change => {
+    let enabled = true;
+    const t = setup({ ...options, installRetirement: () => enabled, handler: (_route, method) => {
+      if (method === 'POST') {
+        if (change === 'dispose') t.runtime.dispose();
+        if (change === 'replace') {
+          t.actors[0] = { ...t.actors[0]!, id: 'new' };
+          t.state.update('bot_mia', 'new', entry => { entry.prefsSeeded = true; });
+        }
+        if (change === 'capability') enabled = false;
+      }
+      return [mine];
+    } });
+    const result = t.runtime.retire('bot_mia');
+    if (change === 'capability') await expect(result).rejects.toThrow('PERMISSION_DENIED');
+    else await result;
+    expect(t.calls.map(call => call.method)).toEqual(['GET', 'POST']);
+    if (change === 'replace') expect(t.state.bot('bot_mia')).toMatchObject({ actorId: 'new', prefsSeeded: true });
+    if (change === 'capability') expect(t.state.bot('bot_mia')?.retireInstall).toMatchObject(condition);
+  });
+
+  it.each(['old', 'disabled', 'duplicate', 'wrong disposition'])('没有充分依据时不能在本机确认停用 %s', async mode => {
+    const t = setup({ ...options, handler: route => {
+      if (route !== '/actors') return [mine];
+      if (mode === 'duplicate') return [disabled, disabled];
+      if (mode === 'disabled') return [{ ...disabled, homeDeviceId: 'desk' }];
+      if (mode === 'wrong disposition') return [{ ...disabled, deleteDisposition: 'purge' }];
+      return [];
+    } });
+    await expect(t.runtime.retire('bot_mia')).rejects.toThrow(/UNCONFIRMED/);
+    expect(t.actors[0]?.disabled).toBeFalsy();
+    expect(t.state.bot('bot_mia')?.retirePending).toBe(true);
+  });
+
+  it('明确重新接管同一安装时重新认领，不让冲突标志跨越新版本', async () => {
+    const t = setup({ ...options, handler: (route, method) => {
+      if (route === '/preferences' && method === 'GET') return [mine, { key: 'companion.profile.v1', value: MIA, revision: 1 }];
+      if (route === '/preferences?key=' + key) return [{ ...mine, revision: 8 }];
+      if (route === '/conversations') return { id: ROOM };
+      if (route.includes('/messages?')) return [];
+      return {};
+    } });
+    t.state.update('bot_mia', 'actor-1', entry => { entry.retireConflict = true; });
+    expect(await t.runtime.takeOver('bot_mia')).toEqual({ ok: true });
+    expect(t.calls.filter(call => call.route === '/preferences' && call.method === 'POST').map(call => call.data))
+      .toContainEqual({ operationId: 'cinstall:actor-1:dev-A:7', key, expectedRevision: 7, value: mine.value });
+    expect(t.state.bot('bot_mia')?.retireConflict).toBeUndefined();
+  });
+
+  it('PATCH 回执丢失时复读停用与处置，不重复写标记', async () => {
+    const t = setup({ ...options, handler: (route, method) => {
+      if (method === 'PATCH') throw new Error('ECONNRESET');
+      return route === '/actors' ? [disabled] : [mine];
+    } });
+    await t.runtime.retire('bot_mia', { keepLocalProject: true });
+    expect(t.actors[0]).toMatchObject(disabled);
+    expect(t.state.bot('bot_mia')?.retirePending).toBeUndefined();
+  });
+
+  it.each(['REVISION_CONFLICT', 'INVALID_INPUT', 'NOT_HOME'])('受保护请求不因 %s 删除条件或绕过标记', async code => {
+    const t = setup({ ...options, handler: (_route, method) => {
+      if (method === (code === 'REVISION_CONFLICT' ? 'POST' : 'PATCH')) {
+        throw rejection(code === 'REVISION_CONFLICT' ? 409 : code === 'NOT_HOME' ? 403 : 400, code);
+      }
+      return [mine];
+    } });
+    await expect(t.runtime.retire('bot_mia', { keepLocalProject: true })).rejects.toThrow(code);
+    expect(t.calls.filter(call => call.method === 'PATCH')).toHaveLength(code === 'REVISION_CONFLICT' ? 0 : 1);
+    expect(t.actors[0]?.disabled).toBeFalsy();
   });
 });
 

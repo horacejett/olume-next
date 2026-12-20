@@ -353,6 +353,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   // Cloud companions (cloud-companions.md): inert unless the server announces homes.
   let selfDeviceId: string | null = null;
   let companionHome = false;
+  let installRetirement = false;
+  let deleteDisposition = false;
   let directRoomClaims = false;
   let companion: CompanionCloudRuntime | undefined;
   let companionSelf: string | null = null;
@@ -761,7 +763,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     refreshActors = (async () => {
       actorsStale = false;
       profiles = await getDbClient().drizzle.select().from(botProfiles).where(undefined);
-      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; directRoomClaim?: boolean; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupMemberAvatar?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
+      const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number; directRoomClaim?: boolean; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupMemberAvatar?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
       supportsDissolve = me.capabilities?.groupLifecycleVersion === 1;
       supportsListRemoval = me.capabilities?.conversationListStateVersion === 1;
       supportsMemberAvatar = me.capabilities?.groupMemberAvatar === 1;
@@ -770,7 +772,11 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       singleSpeaker = me.capabilities?.groupSingleSpeaker === 1;
       supportsCancelPlanning = me.capabilities?.groupCancelPlanning === 1;
       selfDeviceId = typeof me.deviceId === 'string' && me.deviceId ? me.deviceId : null;
-      companionHome = !!deps.companionCloud && me.capabilities?.companionHome === true && !!selfDeviceId;
+      const requiresInstall = me.capabilities?.companionInstallRetirementVersion === 1;
+      companionHome = !!deps.companionCloud && me.capabilities?.companionHome === true && !!selfDeviceId
+        && (!requiresInstall || (me.actor.kind === 'human' && !!selfId));
+      installRetirement = companionHome && requiresInstall;
+      deleteDisposition = companionHome && me.capabilities?.companionDeleteDisposition === 1;
       // Work in a 1:1 room is only claimed by a copy that hands it to the companion's main task;
       // a server without the capability never sees the field (its strict contract would reject it).
       directRoomClaims = companionHome && me.capabilities?.directRoomClaim === true;
@@ -835,6 +841,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     companionOwner = selfId;
     const owner = selfId;
     companion ??= startCompanionCloud({ api, host, endpoint: config.baseUrl, humanActorId: owner, selfDeviceId: self,
+      installRetirement: () => installRetirement, deleteDisposition: () => deleteDisposition,
       current: () => current() && companionHome && selfId === owner && selfDeviceId === self, log: deps.log,
       bots: () => actors.filter(a => a.kind === 'bot' && !a.disabled && a.homeDeviceId === self && localBot(a.id)?.status === 'active'
         && !companion?.isShadowed(a.externalId)).map(a => ({ botId: a.externalId, actorId: a.id, name: a.name })),

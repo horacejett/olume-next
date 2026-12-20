@@ -675,6 +675,27 @@ describe('putBytesToOss — 传输栈回退', () => {
 });
 
 describe('uploadBuffer — 内存字节(base64 附件)', () => {
+  it.each([
+    { when: '预签名后', sent: 0, ownerCurrent: true },
+    { when: '切换网络栈前', sent: 1, ownerCurrent: true },
+    { when: '上传后', sent: 1, ownerCurrent: true },
+    { when: '上传后切号', sent: 1, ownerCurrent: false },
+  ])('私聊原图在$when撤权，不返回中转凭据，仅原账号可尝试清理', async ({ when, sent, ownerCurrent }) => {
+    okPut();
+    if (when === '切换网络栈前') undiciFetchMock.mockRejectedValueOnce(new Error('offline'));
+    let checks = 0;
+    const verify = async () => {
+      if (++checks > sent) throw new Error('revoked');
+    };
+    await expect(uploadBuffer(Buffer.from('image'), {
+      ext: 'jpeg', contentType: 'image/jpeg', privateImage: { verify, ownerCurrent: () => ownerCurrent },
+    })).rejects.toThrow('revoked');
+    expect(apiFetch).toHaveBeenCalledWith(PUT_PATH, expect.objectContaining({ body: { size: 5, ext: 'jpeg', contentType: 'image/jpeg' } }));
+    expect(undiciFetchMock).toHaveBeenCalledTimes(sent);
+    expect(netFetchMock).not.toHaveBeenCalled();
+    expect(apiFetch.mock.calls.filter(([path]) => path === DEL_PATH)).toHaveLength(ownerCurrent ? 1 : 0);
+  });
+
   it('presign-put 带 size/ext/contentType,整体 PUT,返回 key', async () => {
     okPut();
     const r = await uploadBuffer(Buffer.from([1, 2, 3, 4, 5]), {

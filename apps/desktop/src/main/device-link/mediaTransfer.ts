@@ -154,6 +154,8 @@ type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
  * 同时要能分辨"这一跳失败是网络问题还是本地读盘问题",并释放上一跳的资源。
  */
 interface OssPutBodySource {
+  /** 每次实际出站（包括传输栈重试）前复核授权。 */
+  verify?(): Promise<void>;
   /** 构造本跳的 body。抛错视为不可重试(源打不开,换栈无益)。 */
   create(): OssPutBody;
   /** 本跳是否因**本地源**出错而失败;返回原错误则不换栈重试。 */
@@ -301,6 +303,7 @@ async function putBytesToOss(
   const attempt = async (impl: FetchLike): Promise<void> => {
     let body: OssPutBody;
     try {
+      if (bodySource.verify) await bodySource.verify();
       body = bodySource.create();
     } catch (err) {
       throw new NonRetriableOssPutError(err);
@@ -571,7 +574,12 @@ export async function uploadLocalFile(
  */
 export async function uploadBuffer(
   bytes: Buffer,
-  opts: { ext: string; contentType?: string; assertCurrent?: () => void },
+  opts: {
+    ext: string;
+    contentType?: string;
+    assertCurrent?: () => void;
+    privateImage?: { verify: () => Promise<void>; ownerCurrent: () => boolean };
+  },
 ): Promise<UploadResult> {
   const size = bytes.byteLength;
   if (size <= 0) throw new Error('uploadBuffer: 空字节');
@@ -582,15 +590,22 @@ export async function uploadBuffer(
   const contentType = opts.contentType ?? mimeOf(ext);
   opts.assertCurrent?.();
   const { putUrl, key } = await presignPut(size, ext, contentType);
-  const ab = bytes.buffer.slice(
-    bytes.byteOffset,
-    bytes.byteOffset + bytes.byteLength,
-  ) as ArrayBuffer;
+  const ab = exactArrayBuffer(bytes);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
-  await putBytesToOss(putUrl, { create: () => {
-    opts.assertCurrent?.();
-    return ab;
-  } }, contentType);
+  try {
+    await putBytesToOss(putUrl, {
+      verify: opts.privateImage?.verify,
+      create: () => {
+        opts.assertCurrent?.();
+        return ab;
+      },
+    }, contentType);
+    if (opts.privateImage) await opts.privateImage.verify();
+  } catch (error) {
+    // 撤权时不回传 key。账号已经切换则由私有中转区生命周期回收。
+    if (opts.privateImage?.ownerCurrent()) await removeRemote(key);
+    throw error;
+  }
   log.debug(`uploaded(buffer) key=${key} size=${size} ct=${contentType} integrity=sha256`);
   return { key, size, contentType, sha256 };
 }

@@ -50,6 +50,9 @@ import {
 } from './interruptedTurnAutoResume.js';
 import type { SuppressedTurnErrorOwner } from './autoResumeBookkeeping.js';
 import {
+  expiredPrivateChatAccess,
+  PRIVATE_CHAT_IMAGE_GUARD,
+  type PrivateChatInput,
   restoreTrustedDesktopQueuedOrigin,
   revokeTrustedDesktopQueuedOrigin,
   TRUSTED_DESKTOP_PI_COMMAND_SNAPSHOT,
@@ -122,6 +125,26 @@ const TERMINAL_DONE_FALLBACK_DELAY_MS = 250;
 const REWIND_BOUNDARY_POLL_INTERVAL_MS = 100;
 
 type QueuedAttachment = NonNullable<AgentInputQueuedMessage['files']>[number];
+
+// 连接授权仅随内存中的队列项和发送参数传递，不进快照、IPC、历史或 provider。
+function queueSnapshotItem(item: AgentInputQueuedMessage): AgentInputQueuedMessage {
+  const snapshot = sanitizeQueuedMessageForPersistence(item);
+  if (!(PRIVATE_CHAT_IMAGE_GUARD in snapshot)) return snapshot;
+  const copy = { ...snapshot };
+  Reflect.deleteProperty(copy, PRIVATE_CHAT_IMAGE_GUARD);
+  return copy;
+}
+
+function currentImageAccess() {
+  const context = getDeviceLinkInvokeContext();
+  return context ? context.assertTopicAccess ?? expiredPrivateChatAccess : undefined;
+}
+
+function queuedImageAccess(item: PrivateChatInput, trigger?: () => void) {
+  const source = item[PRIVATE_CHAT_IMAGE_GUARD] ?? (item.fromDeviceLinkClient ? expiredPrivateChatAccess : undefined);
+  if (!source || !trigger || source === trigger) return source ?? trigger;
+  return () => { source(); trigger(); };
+}
 
 /** Typed Host continuations carry provenance, never user-authored permission text. */
 function queuedAutoReviewText(item: AgentInputQueuedMessage): string {
@@ -212,7 +235,7 @@ function hasRetryableQueuedContent(item: AgentInputQueuedMessage): boolean {
   );
 }
 
-export interface AgentInputSendOpts {
+export interface AgentInputSendOpts extends PrivateChatInput {
   /** Main-only authorization recheck after async steer preparation, before provider dispatch. */
   beforeProviderStart?: () => Promise<void>;
   /** Main-only App grant, checked by the send/steer transaction at dispatch. */
@@ -246,8 +269,6 @@ export interface AgentInputSendOpts {
    */
   fromMobileClient?: boolean;
   uiLanguage?: string;
-  /** Queue provenance stamped by the controlled desktop at device-link input IPC entry. */
-  fromDeviceLinkClient?: boolean;
   /**
    * 远程设备来源(见 AgentInputQueuedMessage.sourceDevice)。drain 与 steer 都透传:
    * 派发时生成 `[客户端说明]`,落库写 agentMeta.sourceDevice。**由 main 构造,不是 wire 输入。**
@@ -1269,6 +1290,8 @@ export class AgentInputCoordinator {
   /** Only this saved continuation can cross a restore pause; the ordinary queue stays paused. */
   private readonly restoredUsageLimitRetryItems = new WeakSet<AgentInputQueuedMessage>();
   private readonly restoredQueueItems = new WeakSet<AgentInputQueuedMessage>();
+  // 操作端只能增加本次投递的限制。即使原消息被另一台电脑提升、继续或重试，也不能替换原授权。
+  private readonly imageTriggers = new WeakMap<AgentInputQueuedMessage, () => void>();
   private readonly restoreAttempted = new Set<string>();
   private readonly queueRestorePromises = new Map<string, Promise<void>>();
   private readonly lastQueueSnapshotJson = new Map<string, string>();
@@ -1282,6 +1305,13 @@ export class AgentInputCoordinator {
   private readonly autoResumeDispatchAttempts = new Map<string, number>();
 
   constructor(private readonly deps: AgentInputCoordinatorDeps) {}
+
+  private captureImageTrigger(item: AgentInputQueuedMessage | undefined): void {
+    if (!item) return;
+    const trigger = currentImageAccess();
+    if (trigger) this.imageTriggers.set(item, trigger);
+    else this.imageTriggers.delete(item);
+  }
 
   /**
    * 媒体回收器活引用取证(recycler.ts 的内存队列暂存区):序列化所有会话在
@@ -1518,7 +1548,7 @@ export class AgentInputCoordinator {
     let items: AgentInputQueuedMessage[];
     try {
       items = (await this.deps.loadQueueSnapshot!(sessionId))
-        .map(sanitizeQueuedMessageForPersistence)
+        .map(queueSnapshotItem)
         .map(normalizeRestoredSyntheticTrigger)
         .map(restoreTrustedDesktopQueuedOrigin);
     } catch (err) {
@@ -1953,6 +1983,7 @@ export class AgentInputCoordinator {
     if (state.recovery?.kind === 'queue-head' && !automaticOrigin) {
       const abandonedClientId = state.recovery.clientId;
       if (isUiContinuationItem(item)) {
+        this.captureImageTrigger(state.pendingQueue[0]);
         state.error = null;
         clearErrorProjectionSignals(state);
         state.stickyError = null;
@@ -2368,6 +2399,7 @@ export class AgentInputCoordinator {
     // live state may advance when `/clear` wins the race; this turn must retain
     // the token from the moment it entered the steer transaction.
     const steerClearBoundaryMs = state.clearBoundaryMs;
+    const steerImageTrigger = currentImageAccess();
     let itemAlreadyOwnedByHost = false;
     let steersStoredQueueItem = false;
     if (opts?.removeFromQueue) {
@@ -2616,6 +2648,7 @@ export class AgentInputCoordinator {
         beforeMutation ? assertSteerAuthority : undefined,
       );
       await this.deps.steerToAgent(sessionId, buildMakerUserMessage(item, referenceContexts), {
+        [PRIVATE_CHAT_IMAGE_GUARD]: queuedImageAccess(item, steerImageTrigger),
         ...(opts?.beforeMutation ? { beforeProviderStart: async () => {
           try { await opts.beforeMutation!(); }
           catch (error) { authorizationFailed = true; throw error; }
@@ -3097,6 +3130,7 @@ export class AgentInputCoordinator {
     assertLegacyHistoryWritable(sessionId);
     assertSharedTaskQueueMutation(getDeviceLinkInvokeContext()?.sharedTask, sessionId, 'input.send');
     const state = this.getState(sessionId);
+    this.captureImageTrigger(state.pendingQueue[0]);
     const recovery = state.recovery;
     const pausedQueueHeadRecoveryClientId =
       state.queuePaused &&
@@ -3443,7 +3477,10 @@ export class AgentInputCoordinator {
         attemptToken ?? undefined,
       );
     }
-    if (!automatic) this.touchUserSend(sessionId);
+    if (!automatic) {
+      this.captureImageTrigger(state.pendingQueue[0]);
+      this.touchUserSend(sessionId);
+    }
     this.emit(sessionId);
     this.scheduleDrain(sessionId, 'retry');
     this.scheduleExternalTurnRetryIfNeeded(sessionId, state, 'retry');
@@ -4423,7 +4460,7 @@ export class AgentInputCoordinator {
     // 有对老快照的同款过滤,见 restoreQueueSnapshot)。
     return [...activeItem, ...state.pendingQueue]
       .filter((item) => item.origin?.kind !== 'scheduler')
-      .map(sanitizeQueuedMessageForPersistence);
+      .map(queueSnapshotItem);
   }
 
   private maybePersistQueueSnapshot(sessionId: string): void {
@@ -4507,6 +4544,7 @@ export class AgentInputCoordinator {
   private toProjectedItem(item: AgentInputQueuedMessage): AgentInputQueuedMessage {
     const projected = { ...item };
     Reflect.deleteProperty(projected, MCP_APP_MESSAGE_GUARD);
+    Reflect.deleteProperty(projected, PRIVATE_CHAT_IMAGE_GUARD);
     Reflect.deleteProperty(projected, TASK_ACTION_INPUT_GUARD);
     delete projected[HOST_ONLY_AGENT_PREFIX];
     delete projected.hostAcceptedAtMs;
@@ -5074,6 +5112,7 @@ export class AgentInputCoordinator {
       const preVendorDispatchAt = Math.max(0, Date.now() - 1);
       const appMessageGuard = combineInputGuards(queuedAppMessageGuard(head), taskActionInputGuard(sessionId, head));
       const result = await this.deps.sendToAgent(sessionId, makerUserMessage, head.createOpts, {
+        [PRIVATE_CHAT_IMAGE_GUARD]: queuedImageAccess(head, this.imageTriggers.get(head)),
         ...(appMessageGuard ? { [MCP_APP_MESSAGE_GUARD]: async () => {
           try {
             await appMessageGuard();
@@ -6969,7 +7008,7 @@ export class AgentInputCoordinator {
     const item = recovery.kind === 'active-turn' ? recovery.item
       : state.pendingQueue.find(item => item.clientId === recovery.clientId);
     return item && !item.sharedTaskAuthor
-      ? { kind: state.recovery.kind, item: sanitizeQueuedMessageForPersistence(item), error: state.error } : null;
+      ? { kind: state.recovery.kind, item: queueSnapshotItem(item), error: state.error } : null;
   }
 
   /** Rehydrate only an untouched task. The expired scheduler FireContext is never replayed. */
@@ -6979,7 +7018,7 @@ export class AgentInputCoordinator {
       state.pendingQueue.some(item => item.clientId !== snapshot.item.clientId)) return null;
     const queued = snapshot.kind === 'queue-head'
       ? state.pendingQueue.find(item => item.clientId === snapshot.item.clientId) : undefined;
-    const item = { ...sanitizeQueuedMessageForPersistence(queued ?? snapshot.item) };
+    const item = { ...(queued ? sanitizeQueuedMessageForPersistence(queued) : queueSnapshotItem(snapshot.item)) };
     // Restore task input, never the expired scheduler run. Do this once for both
     // recovery shapes, including a matching queue item already restored in memory.
     if (isSchedulerOriginItem(item)) item.origin = undefined;

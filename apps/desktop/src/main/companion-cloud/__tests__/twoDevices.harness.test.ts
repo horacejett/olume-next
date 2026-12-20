@@ -26,6 +26,7 @@ import { COMPANION_MEMORY_PREFIX, COMPANION_PROFILE_KEY, COMPANION_SKILL_PREFIX,
 // 本地 OLUME 合同使用独立入口。未指定时保留原上游服务的断言。
 const localService = process.env.OLUME_CHAT_LOOPBACK_URL;
 if (localService && !/^http:\/\/127\.0\.0\.1:\d+$/.test(localService)) throw new Error('服务地址必须是临时回环端口');
+const checkInstallRetirement = Boolean(localService && process.env.OLUME_EXPECT_INSTALL_RETIREMENT === '1');
 const BASE = localService || process.env.CINDY_CHAT_HARNESS_URL?.replace(/\/$/, '');
 const OWNER = `e2e${Date.now().toString(36)}${randomUUID().slice(0, 6)}`;
 const BOT = `bot_e2e_${randomUUID().slice(0, 8)}`;
@@ -54,9 +55,16 @@ function harnessApi(token: string, calls: Array<{ route: string; method: string 
 interface LocalBot { status: string; displayName: string; description: string; soul: string; user: string; systemPrompt: string }
 
 /** One computer: its own token/device claim, state file and in-memory local companion data. */
-async function createDevice(name: string, peers: () => DeviceLinkDeviceView[], options: { installationId?: string } = {}) {
+async function createDevice(name: string, peers: () => DeviceLinkDeviceView[], options: {
+  installationId?: string;
+  beforeWrite?: (method: string, data: unknown) => Promise<void>;
+} = {}) {
   const calls: Array<{ route: string; method: string }> = [];
-  const api = harnessApi(`${OWNER}@${name}`, calls);
+  const request = harnessApi(`${OWNER}@${name}`, calls);
+  const api: CompanionApi = async <T>(route: string, method = 'GET', data?: unknown, actorId?: string) => {
+    if (method !== 'GET' && !actorId) await options.beforeWrite?.(method, data);
+    return request<T>(route, method, data, actorId);
+  };
   const dir = mkdtempSync(path.join(os.tmpdir(), `companion-${name}-`));
   tempDirs.push(dir);
   const profiles = new Map<string, LocalBot>();
@@ -136,6 +144,8 @@ async function createDevice(name: string, peers: () => DeviceLinkDeviceView[], o
     ...(options.installationId ? { installationId: () => options.installationId! } : {}),
   };
 
+  let installRetirement = false;
+  let deleteDisposition = false;
   let selfDeviceId = '';
   let humanActorId = '';
   let actors: CompanionRuntimeActor[] = [];
@@ -145,9 +155,15 @@ async function createDevice(name: string, peers: () => DeviceLinkDeviceView[], o
   };
   /** The companion part of chatServer.register(), forced. */
   const refresh = async () => {
-    const me = await api<{ actor: { id: string }; deviceId: string; capabilities?: { companionHome?: boolean } }>('/me');
+    const me = await api<{ actor: { id: string; kind: string }; deviceId: string; capabilities?: { companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number } }>('/me');
     expect(me.capabilities?.companionHome).toBe(true);
     expect(me.deviceId).toBe(name);
+    installRetirement = me.capabilities?.companionInstallRetirementVersion === 1;
+    deleteDisposition = me.capabilities?.companionDeleteDisposition === 1;
+    if (checkInstallRetirement) {
+      expect(me.actor.kind).toBe('human');
+      expect(installRetirement).toBe(true);
+    }
     actors = await api<CompanionRuntimeActor[]>('/actors');
     for (const [id, profile] of profiles) {
       if (profile.status !== 'active' || actors.some(actor => actor.kind === 'bot' && actor.externalId === id)) continue;
@@ -161,6 +177,8 @@ async function createDevice(name: string, peers: () => DeviceLinkDeviceView[], o
   const start = () => {
     alive = true;
     runtime = startCompanionCloud({ api, host, endpoint: BASE!, humanActorId, selfDeviceId, current: () => alive,
+      installRetirement: () => installRetirement,
+      deleteDisposition: () => deleteDisposition,
       bots: () => actors.filter(actor => actor.kind === 'bot' && !actor.disabled && actor.homeDeviceId === selfDeviceId
         && profiles.get(actor.externalId)?.status === 'active' && !runtime.isShadowed(actor.externalId))
         .map(actor => ({ botId: actor.externalId, actorId: actor.id, name: actor.name })),
@@ -198,8 +216,10 @@ describe.skipIf(!BASE)('cloud companions against a real chat-server (two devices
   afterAll(() => { for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true }); });
 
   it('registers, syncs, takes over, conflicts, hands over and retires one companion', { timeout: 120_000 }, async () => {
-    const macmini = await createDevice('macmini', () => [eligible('laptop')]);
-    const laptop = await createDevice('laptop', () => [eligible('macmini')]);
+    const macmini = await createDevice('macmini', () => [eligible('laptop')],
+      checkInstallRetirement ? { installationId: 'mac-' + randomUUID() } : {});
+    const laptop = await createDevice('laptop', () => [eligible('macmini')],
+      checkInstallRetirement ? { installationId: 'laptop-' + randomUUID() } : {});
     const prefsOf = async (actorId: string) => new Map((await macmini.api<Array<{ key: string; value: unknown; revision: number }>>(
       '/preferences', 'GET', undefined, actorId)).map(row => [row.key, row.value]));
 
@@ -209,6 +229,7 @@ describe.skipIf(!BASE)('cloud companions against a real chat-server (two devices
     macmini.skills.set(BOT, new Map([['brew', '---\nname: "brew"\n---\n\nsteps v1\n']]));
     const macSession = macmini.ensureSession(BOT);
     await macmini.refresh();
+    if (checkInstallRetirement) await waitFor(() => macmini.runtime.installConfirmed(BOT), 'home installation');
     const actorId = macmini.actor(BOT)!.id;
     expect(macmini.actor(BOT)!.homeDeviceId).toBe('macmini');
     expect(macmini.homes.isHomeHere(BOT)).toBe(true);
@@ -385,6 +406,58 @@ describe.skipIf(!BASE)('cloud companions against a real chat-server (two devices
     expect(await installOf()).toMatch(/^dev-/);
     release.stop();
     dev.stop();
+  });
+
+  // 旧用例只在接管完成后读取归属。这里让 B 在 A 两次写入前分别接管，验证云端真实 CAS。
+  it.runIf(checkInstallRetirement).each(['POST', 'PATCH', 'same-id', 'success'])('同机接管与安装条件停用 %s', async stage => {
+    const bot = 'install_' + randomUUID().slice(0, 8);
+    const profile = { status: 'active', displayName: 'Local', description: '', soul: '', user: '', systemPrompt: '' };
+    const install = 'release-' + randomUUID();
+    // 同 ID 重新认领只改变版本，单靠比较安装 ID 拦不住旧 PATCH。
+    const dev = await createDevice('studio', () => [], { installationId: stage === 'same-id' ? install : 'dev-' + randomUUID() });
+    let deleting = false;
+    const writes: string[] = [];
+    const release = await createDevice('studio', () => [], {
+      installationId: install,
+      beforeWrite: async (method, body) => {
+        if (!deleting) return;
+        writes.push(method);
+        expect(body).toMatchObject({ expectedInstallationId: install, expectedInstallRevision: 1 });
+        if (method === (stage === 'same-id' ? 'PATCH' : stage)) expect(await dev.runtime.takeOver(bot)).toEqual({ ok: true });
+      },
+    });
+    try {
+      release.profiles.set(bot, { ...profile });
+      dev.profiles.set(bot, { ...profile });
+      await release.refresh();
+      await waitFor(() => release.runtime.installConfirmed(bot), 'A confirmed');
+      await release.runtime.syncNow();
+      await dev.refresh();
+      if (stage === 'same-id') await waitFor(() => dev.runtime.installConfirmed(bot), 'B saw matching ID');
+      else await waitFor(() => dev.runtime.isShadowed(bot), 'B saw A');
+      const actorId = release.actor(bot)!.id;
+      release.profiles.delete(bot);
+      deleting = true;
+      await release.runtime.retire(bot, { keepLocalProject: true });
+      deleting = false;
+      expect(writes).toEqual(stage === 'POST' ? ['POST'] : ['POST', 'PATCH']);
+      const actor = (await dev.api<CompanionRuntimeActor[]>('/actors')).find(row => row.id === actorId);
+      const markers = await dev.api<unknown[]>('/preferences?key=companion.deleted.v2%3A' + actorId);
+      expect(release.runtime.state.bot(bot)?.retirePending).toBeUndefined();
+      expect(release.runtime.installConfirmed(bot)).toBe(false);
+      if (stage === 'success') {
+        expect(actor).toMatchObject({ disabled: true, homeDeviceId: null, deleteDisposition: 'keep_project' });
+        expect(markers).toHaveLength(1);
+      } else {
+        expect(actor).toMatchObject({ disabled: false, homeDeviceId: 'studio' });
+        expect(markers).toEqual([]);
+        expect(dev.runtime.installConfirmed(bot)).toBe(true);
+        expect(dev.profiles.has(bot)).toBe(true);
+      }
+    } finally {
+      release.stop();
+      dev.stop();
+    }
   });
 
   // 同一安装标识随整盘复制到了另一台电脑，仍须区分各自主会话和写入归属。

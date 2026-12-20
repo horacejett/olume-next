@@ -18,7 +18,14 @@ import { BRAND_IDENTITY } from '@cindy/maker-shared/brand-identity';
 import { formatQuotesForSend, stripChatQuoteMarkerLines } from '@cindy/maker-shared/chat-quotes';
 import type { AgentInputQueuedMessage } from '../../../shared/agentInputQueue';
 import { parseOrcaRemoteLead } from '../../../shared/orcaRemoteWorker';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import * as schema from '../../localDb/schema.js';
+import { clearCurrentDbClient, getCurrentDbClientSnapshot, setCurrentDbClient } from '../../localDb/client/current.js';
+import { resolveSafe } from '../../imageCacheStore.js';
+import { getDeviceLinkInvokeContext, runDeviceLinkInvokeContext } from '../../device-link/invoke-context.js';
+import { normalizeUserMessage } from '../normalizeAttachments.js';
+import type { PrivateChatContext } from '../privateChatContext.js';
 import { AUTO_REVIEW_DELEGATED_CONTINUATION, restoreAutoReviewUserIntent, type AutoReviewHistoryMessage } from '../autoReviewUserIntent.js';
 import { FORWARDED_REQUEST_RECEIPT, formatForwardedRequest } from '../../../shared/forwardedRequest.js';
 import { appMessageInput, MCP_APP_MESSAGE_GUARD } from '../../mcp-apps/message.js';
@@ -36,7 +43,7 @@ import type { MakerSessionCreateOpts } from '../sessionRequest';
 import { CredentialModeSwitchBusyError } from '../../maker-host/codex-credential-switch';
 import path from 'node:path';
 import os from 'node:os';
-import { readFileSync } from 'node:fs';
+import { promises as fs, readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { createWorkingDirectoryRecovery } from '../workingDirectoryRecovery';
 import { createPreflightHarness, filesystemError } from './helpers/workingDirectoryPreflightHarness';
@@ -53,6 +60,9 @@ import {
   type AgentSwitchSessionRow,
   type MakerSessionAgentSwitchHandlerDeps,
 } from '../sessionAgentSwitchHandler';
+
+const privateMedia = vi.hoisted(() => ({ root: '' }));
+vi.mock('electron', () => ({ app: { getPath: () => privateMedia.root } }));
 
 function uiLanguageNote(): string {
   return buildUiLanguageErrorNote(getResolvedMainLocale());
@@ -350,6 +360,166 @@ function createDeps(overrides: Partial<MakerSendTransactionDeps> = {}) {
   };
   return { deps, session };
 }
+
+// #15312 通过发送入口验证模型图片，不把内部背景写回用户原话或下一次排队输入。
+describe('私聊引用和话题的模型输入', () => {
+  const content = JSON.stringify({ text: '看这张图', replyQuote: { clientId: 'old', role: 'user', excerpt: '客户端摘要' } });
+  const opts = { persistUserMessage: { clientId: 'reply', content } };
+  async function setup() {
+    const unexpected = async (): Promise<never> => { throw new Error('不应读写真实数据库'); };
+    const client = {
+      drizzle: drizzle.mock({ schema }), query: unexpected, queryOne: unexpected, exec: unexpected, tx: unexpected,
+      vecAvailable: false, dispose: async () => {},
+    };
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dm-send-'));
+    privateMedia.root = root;
+    setCurrentDbClient(client, 'user');
+    onTestFinished(async () => {
+      clearCurrentDbClient();
+      privateMedia.root = '';
+      await fs.rm(root, { recursive: true, force: true });
+    });
+    const owner = getCurrentDbClientSnapshot()!;
+    const imageUrl = 'xdt-image://session-1/chart.png';
+    const { absPath, mimeType } = resolveSafe(imageUrl);
+    await fs.mkdir(path.dirname(absPath), { recursive: true });
+    await fs.writeFile(absPath, Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64',
+    ));
+    const image = { type: 'image', path: absPath, mimeType, managedUrl: imageUrl };
+    const quote: PrivateChatContext = { text: '[引用说明] 原图', owner, sourceSessionId: 'session-1', imageUrls: [imageUrl] };
+    const memory = createWireNoteMemory();
+    const { deps, session } = createDeps({
+      readReplyQuoteNote: vi.fn(async () => quote),
+      privateChatInvoke: getDeviceLinkInvokeContext,
+      planRepeatableWireNotes: memory.plan,
+      preparePrivateChatMessage: vi.fn(normalizeUserMessage),
+    });
+    return { session, deps, quote, image, send: createMakerSendTransaction(deps).sendToAgentAccepted };
+  }
+
+  it('同一消息中的话题和引用保留说明，同一张图只送一次，用户原话不变', async () => {
+    const { deps, session, quote, image, send } = await setup();
+    deps.readBotThreadNote = async () => ({ ...quote, text: '[话题说明] 原消息' });
+    await send(session.id, '看这张图', undefined, opts);
+    expect(deps.readReplyQuoteNote).toHaveBeenCalledWith(session.id, content);
+    const message = vi.mocked(session.send).mock.calls[0][0];
+    expect(message).toMatchObject({ type: 'user', content: expect.arrayContaining([
+      { type: 'text', text: quote.text }, { type: 'text', text: '[话题说明] 原消息' }, expect.objectContaining(image),
+    ]) });
+    expect(JSON.stringify(message)).not.toContain('客户端摘要');
+    expect(deps.prepareSendUserMessage).toHaveBeenCalledTimes(1);
+    expect(deps.preparePrivateChatMessage).toHaveBeenCalledTimes(1);
+    expect(await fs.readdir(path.dirname(image.path))).toEqual(['chart.png']);
+    expect(deps.createDbMessage).toHaveBeenCalledWith(session.id, expect.objectContaining({ content }), undefined);
+  });
+
+  it('首次未接收后按新授权重读话题，已接收后仅图片变化仍重新附带', async () => {
+    const { deps, session, quote, image, send } = await setup();
+    deps.readReplyQuoteNote = undefined;
+    deps.readBotThreadNote = async () => ({ ...quote, text: '[话题说明] 同文' });
+    vi.mocked(session.send).mockResolvedValueOnce({ accepted: false, reason: 'cancelled-before-dispatch' });
+    const attempt = () => send(session.id, '看这张图', undefined, opts);
+    await attempt();
+    quote.imageUrls = [];
+    await attempt();
+    quote.imageUrls = [image.managedUrl];
+    await attempt();
+    await attempt();
+    const payloads = vi.mocked(session.send).mock.calls.map(([wire]) => JSON.stringify(wire));
+    expect(payloads[0]).toContain('chart.png');
+    expect(payloads[1]).toContain('同文');
+    expect(payloads[1]).not.toContain('chart.png');
+    expect(payloads[2]).toContain('chart.png');
+    expect(payloads[3]).not.toContain('同文');
+  });
+
+  it.each(['before-send', 'before-provider'])('引用在等待期间失效，拒绝继续投递 %s', async stage => {
+    const { deps, session, quote, send } = await setup();
+    let current = true;
+    quote.assertCurrent = async () => { if (!current) throw new Error('PRIVATE_CHAT_CONTEXT_CHANGED'); };
+    const dispatch = vi.fn();
+    if (stage === 'before-send') deps.getSessionMeta = async () => { current = false; return null; };
+    vi.mocked(session.send).mockImplementation(async (_message, options) => {
+      current = false;
+      await options?.beforeProviderStart?.();
+      dispatch();
+      return { accepted: true };
+    });
+    await expect(send(session.id, '看这张图', undefined, opts)).rejects.toThrow('PRIVATE_CHAT_CONTEXT_CHANGED');
+    if (stage === 'before-send') expect(session.send).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(deps.createDbMessage).not.toHaveBeenCalled();
+  });
+
+  it.each(['引用', '话题'])('远程直发%s图在视觉准备后失去原连接，不再投递', async source => {
+    const { deps, session, quote, send } = await setup();
+    if (source === '话题') {
+      deps.readReplyQuoteNote = undefined;
+      deps.readBotThreadNote = async () => quote;
+    }
+    let linked = true;
+    const dispatch = vi.fn();
+    vi.mocked(session.send).mockImplementation(async (_message, options) => {
+      await options?.beforeProviderStart?.();
+      linked = false;
+      await options?.resolveAutoReviewUserIntent?.();
+      dispatch();
+      return { accepted: true };
+    });
+    const remote = runDeviceLinkInvokeContext({
+      controllerDeviceId: 'phone', channel: 'maker:send',
+      assertTopicAccess: () => { if (!linked) throw new Error('ACCESS_REVOKED'); },
+    }, () => send(session.id, '看这张图', undefined, opts));
+    await expect(remote).rejects.toThrow('PRIVATE_CHAT_CONTEXT_CHANGED');
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(deps.createDbMessage).not.toHaveBeenCalled();
+  });
+
+  it('远端恢复的队列无原连接时不读背景图片，纯文本仍可发送', async () => {
+    const { deps, session, quote, send } = await setup();
+    const restored = { ...opts, fromDeviceLinkClient: true };
+    await expect(send(session.id, '看这张图', undefined, restored)).rejects.toThrow('PRIVATE_CHAT_CONTEXT_CHANGED');
+    expect(session.send).not.toHaveBeenCalled();
+    expect(deps.preparePrivateChatMessage).not.toHaveBeenCalled();
+    quote.imageUrls = [];
+    await send(session.id, '看文字', undefined, restored);
+    expect(session.send).toHaveBeenCalledOnce();
+  });
+
+  it('落库期间来源撤回，不继续调用视觉桥，已持久化的用户原话不重复写入', async () => {
+    const { session, quote, send, deps } = await setup();
+    let current = true;
+    const vision = vi.fn();
+    quote.assertCurrent = async () => { if (!current) throw new Error('PRIVATE_CHAT_CONTEXT_CHANGED'); };
+    vi.mocked(session.send).mockImplementation(async (_message, options) => {
+      await options?.beforeProviderStart?.();
+      await options?.onAccepted?.();
+      vision();
+      return { accepted: true };
+    });
+    await expect(send(session.id, '看这张图', undefined, {
+      persistUserMessage: { ...opts.persistUserMessage, onPersisted: async () => { current = false; } },
+    })).rejects.toThrow('PRIVATE_CHAT_CONTEXT_CHANGED');
+    expect(vision).not.toHaveBeenCalled();
+    expect(deps.createDbMessage).toHaveBeenCalledOnce();
+  });
+
+  it('读取引用时账号已切换则清理本轮物化附件，不把发送变成无引用重试', async () => {
+    const cleanupBeforeAcceptance = vi.fn();
+    const { session, deps } = createDeps({
+      readReplyQuoteNote: async () => { throw new Error('OWNER_CHANGED'); },
+      materializeDirectSendOssAttachments: async (_id, message, sendOpts) => ({
+        message, sendOpts, cleanupBeforeAcceptance,
+      }),
+    });
+    await expect(createMakerSendTransaction(deps).sendToAgentAccepted(
+      session.id, '看这张图', undefined, opts,
+    )).rejects.toThrow('OWNER_CHANGED');
+    expect(cleanupBeforeAcceptance).toHaveBeenCalledOnce();
+    expect(session.send).not.toHaveBeenCalled();
+  });
+});
 
 describe('MCP App message authorization', () => {
   it.each(['claude-code', 'pi', 'codex'] as const)(

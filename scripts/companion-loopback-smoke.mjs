@@ -2,13 +2,15 @@
 // 只加载指定源码仓的 BOT 模块。不读取部署配置，不连接真实账号或设备。
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 if (!process.argv[2]) throw new Error('请指定 OLUME 云服务源码目录');
+// 需要云端真实声明能力。缺省仍可用旧仓验证原合同。
+const installRetirement = process.argv.includes('--install-retirement');
 const root = resolve(import.meta.dirname, '..');
 const entry = resolve(process.argv[2], 'services/companion-cloud/index.ts');
 const { createCompanionCloud } = await import(pathToFileURL(entry).href);
@@ -19,9 +21,22 @@ let owner;
 let service;
 let server;
 try {
+  // 仅在刚创建的临时目录初始化空库，复用云仓真实存储和版本校验。
+  const dataDir = join(dir, 'cloud');
+  let openStorage;
+  if (process.argv.includes('--sqlite')) {
+    const moduleUrl = file => pathToFileURL(resolve(entry, '..', file)).href;
+    const { openCompanionSqliteStore } = await import(moduleUrl('sqlite-store.ts'));
+    const { openSqliteModelStorage } = await import(moduleUrl('modelStorage.ts'));
+    await mkdir(dataDir, { mode: 0o700 });
+    const db = openCompanionSqliteStore(join(dataDir, 'state.sqlite'));
+    try { db.importState({ version: 1, owners: {} }); } finally { db.close(); }
+    openStorage = openSqliteModelStorage;
+  }
   service = createCompanionCloud({
-    dataDir: join(dir, 'cloud'),
+    dataDir, openStorage,
     region: 'cn',
+    companionInstallRetirement: installRetirement,
     readAccountAuthorization: () => ({ active: true, generation: 1 }),
     authenticate: async token => {
       const match = /^(e2e[a-z0-9]+)@(macmini|laptop|studio)$/.exec(token);
@@ -47,7 +62,8 @@ try {
     'src/main/companion-cloud/__tests__/twoDevices.harness.test.ts',
   ], {
     cwd: join(root, 'apps/desktop'),
-    env: { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, XDT_ISOLATED: '1', OLUME_CHAT_LOOPBACK_URL: url },
+    env: { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, XDT_ISOLATED: '1', OLUME_CHAT_LOOPBACK_URL: url,
+      ...(installRetirement ? { OLUME_EXPECT_INSTALL_RETIREMENT: '1' } : {}) },
     stdio: 'inherit',
   });
   const [code] = await once(child, 'exit');
