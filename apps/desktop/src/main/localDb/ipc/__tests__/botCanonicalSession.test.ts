@@ -143,7 +143,25 @@ vi.mock('electron', () => ({
   dialog: { showOpenDialog: h.showOpenDialog },
 }));
 vi.mock('../../client/current', () => ({
-  getCurrentDbClientSnapshot: () => h,
+  getCurrentDbClientSnapshot: (() => {
+    let current: { key: string; userId: string; client: {
+      readonly drizzle: typeof h.db;
+      tx: (name: string, args: unknown) => Promise<unknown>;
+      query: (sql: string, params: unknown[]) => Promise<unknown[]>;
+    } } | null = null;
+    return () => {
+      if (!current || current.key !== h.ownerScopeKey) current = {
+        key: h.ownerScopeKey,
+        userId: h.ownerScopeKey.replace(/:\d+$/, ''),
+        client: {
+          get drizzle() { return h.db; },
+          tx: (name, args) => h.tx!(name, args),
+          query: async (sql, params) => h.sqlite!.prepare(sql).all(...params),
+        },
+      };
+      return current;
+    };
+  })(),
   getDbClient: () => ({ drizzle: h.db, tx: h.tx }),
   tryGetDbClient: () => ({ drizzle: h.db, tx: h.tx }),
 }));
@@ -1816,9 +1834,14 @@ describe('Bot canonical Session lifecycle', () => {
 
     const remoteProfile = await runDeviceLinkInvokeContext({ controllerDeviceId: 'mobile-1', channel: 'local-db:bots:get' },
       () => h.handlers.get('local-db:bots:get')!({}, 'bot-1'));
-    expect(remoteProfile).toMatchObject({ dmThreadsSupported: true, sessions: expect.arrayContaining([
-      { id: first.sessionId, role: 'thread', status: 'active', threadRoot: { rootSessionId: chatId, rootClientId: 'bot-opening:inv-1' } },
-    ]) });
+    expect(remoteProfile).toMatchObject({
+      dmThreadsSupported: true,
+      dmHistoryImagesSupported: true,
+      dmContextImagesSupported: true,
+      sessions: expect.arrayContaining([
+        { id: first.sessionId, role: 'thread', status: 'active', threadRoot: { rootSessionId: chatId, rootClientId: 'bot-opening:inv-1' } },
+      ]),
+    });
 
     // Opened and left empty: no entry under the root yet.
     await expect(topicInvoke('local-db:bots:dm-thread:list', { botId: 'bot-1', rootSessionId: chatId })).resolves.toEqual([]);
@@ -1831,12 +1854,19 @@ describe('Bot canonical Session lifecycle', () => {
 
     // The topic's model context names its root; a rewound root is reported as unavailable, not guessed.
     const { readBotDmThreadContextNote } = await import('../../../maker-ipc/botDmThreadContext');
-    await expect(readBotDmThreadContextNote(first.sessionId)).resolves.toContain('Plan the launch post');
+    expect((await readBotDmThreadContextNote(first.sessionId))?.text).toContain('Plan the launch post');
     await expect(readBotDmThreadContextNote(chatId)).resolves.toBeNull();
+    const rootImage = `xdt-image://${chatId}/plan.png`;
+    h.sqlite!.prepare("UPDATE messages SET content = ? WHERE id = 'm-root'")
+      .run(JSON.stringify({ images: [{ url: rootImage, originalName: 'plan.png' }] }));
+    expect(await readBotDmThreadContextNote(first.sessionId)).toMatchObject({
+      sourceSessionId: chatId, imageUrls: [rootImage], text: expect.stringContaining('plan.png'),
+    });
     h.sqlite!.prepare("UPDATE messages SET rewind_at = 5000 WHERE id = 'm-root'").run();
     const note = await readBotDmThreadContextNote(first.sessionId);
-    expect(note).toContain('不可用');
-    expect(note).not.toContain('Plan the launch post');
+    expect(note?.text).toContain('不可用');
+    expect(note?.imageUrls).toEqual([]);
+    expect(note?.text).not.toContain('Plan the launch post');
   });
 
   it('checks private-topic roots against the current BOT before creating or reopening a remote lane', async () => {
@@ -1927,25 +1957,196 @@ describe('Bot canonical Session lifecycle', () => {
       .run('m-quoted', 'quoted-1', chatId, 'assistant', JSON.stringify('Ship the launch post on Friday.'), 1_000);
     const { readReplyQuoteNote } = await import('../../../maker-ipc/chatReplyQuoteNote');
     const sent = (replyQuote: unknown) => JSON.stringify({ text: 'Why Friday?', images: [], files: [], replyQuote });
-    // The original comes from the chat itself; the excerpt the renderer sent is display only.
     const note = await readReplyQuoteNote(chatId, sent({ clientId: 'quoted-1', role: 'assistant', excerpt: 'forged' }));
-    expect(note).toContain('Ship the launch post on Friday.');
-    expect(note).not.toContain('forged');
+    expect(note?.text).toContain('Ship the launch post on Friday.');
+    expect(note?.text).not.toContain('forged');
     await expect(readReplyQuoteNote(chatId, sent({ clientId: 'quoted-1', role: 'system', excerpt: '' }))).resolves.toBeNull();
     await expect(readReplyQuoteNote(chatId, JSON.stringify({ text: 'no quote', images: [], files: [] }))).resolves.toBeNull();
-    // A quote that points elsewhere or at a rewound row says the original is unavailable.
-    await expect(readReplyQuoteNote('other-session', sent({ clientId: 'quoted-1', role: 'assistant', excerpt: '' })))
-      .resolves.toContain('不可用');
+    expect((await readReplyQuoteNote('other-session', sent({ clientId: 'quoted-1', role: 'assistant', excerpt: '' })))?.text)
+      .toContain('不可用');
     h.sqlite!.prepare("UPDATE messages SET rewind_at = 5000 WHERE id = 'm-quoted'").run();
     const rewound = await readReplyQuoteNote(chatId, sent({ clientId: 'quoted-1', role: 'assistant', excerpt: '' }));
-    expect(rewound).toContain('不可用');
-    expect(rewound).not.toContain('Ship the launch post');
-    // An owner message with only an attachment is still there, not "unavailable".
+    expect(rewound?.text).toContain('不可用');
+    expect(rewound?.text).not.toContain('Ship the launch post');
     h.sqlite!.prepare('INSERT INTO messages (id, client_id, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run('m-image', 'image-1', chatId, 'user', JSON.stringify({ text: '', images: [{ url: 'x', originalName: 'chart.png' }], files: [] }), 2_000);
+      .run('m-image', 'image-1', chatId, 'user', JSON.stringify({ text: '', images: [{ url: `xdt-image://${chatId}/chart.png`, originalName: 'chart.png' }], files: [] }), 2_000);
     const imageOnly = await readReplyQuoteNote(chatId, sent({ clientId: 'image-1', role: 'user', excerpt: 'chart.png' }));
-    expect(imageOnly).toContain('chart.png');
-    expect(imageOnly).not.toContain('不可用');
+    expect(imageOnly?.text).toContain('chart.png');
+    expect(imageOnly?.text).not.toContain('不可用');
+    expect(imageOnly).toMatchObject({ sourceSessionId: chatId, imageUrls: [`xdt-image://${chatId}/chart.png`] });
+  });
+
+  it('adds the actual local topic-root image and aborts if its source is rewound during preparation', async () => {
+    const { readBotDmThreadContextNote } = await import('../../../maker-ipc/botDmThreadContext');
+    const { prependPrivateChatContext } = await import('../../../maker-ipc/privateChatContext');
+    const { normalizeUserMessage } = await import('../../../maker-ipc/normalizeAttachments');
+    const { getSessionDir } = await import('../../../imageCacheStore');
+    const { session: { id } } = await invoke('local-db:bots:create-canonical-session', {
+      botId: 'bot-1', expectedCanonicalSessionId: null, expectedProfileVersion: 1,
+    });
+    const chart = join(getSessionDir(id), 'root.png');
+    const url = `xdt-image://${id}/root.png`;
+    mkdirSync(getSessionDir(id), { recursive: true });
+    writeFileSync(chart, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'));
+    h.sqlite!.prepare('INSERT INTO messages (id, client_id, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run('root', 'opening:1', id, 'user', JSON.stringify({ images: [{ originalName: 'root.png', url }] }), 1_000);
+    const { sessionId } = await invoke('local-db:bots:dm-thread:ensure', {
+      botId: 'bot-1', rootSessionId: id, rootClientId: 'opening:1', title: 'Topic',
+    });
+    const note = await readBotDmThreadContextNote(sessionId);
+    expect(note).toMatchObject({ sourceSessionId: id, imageUrls: [url] });
+    const prepare = vi.fn(normalizeUserMessage);
+    const wire = await prependPrivateChatContext('Describe', note!, sessionId, prepare);
+    expect(prepare).toHaveBeenCalledWith(sessionId, { type: 'user', content: [{ type: 'image', path: url }] });
+    expect(wire).toMatchObject({ content: [
+      { type: 'text', text: expect.stringContaining('root.png') }, { type: 'text', text: 'Describe' },
+      { type: 'image', path: chart, mimeType: 'image/png', managedUrl: url, pathOrigin: 'desktop-host' },
+    ] });
+    prepare.mockImplementationOnce(async (...args) => {
+      const result = await normalizeUserMessage(...args);
+      h.sqlite!.prepare("UPDATE messages SET rewind_at = 2000 WHERE id = 'root'").run();
+      return result;
+    });
+    await expect(prependPrivateChatContext('Retry', note!, sessionId, prepare)).rejects.toThrow('PRIVATE_CHAT_CONTEXT_CHANGED');
+    await expect(readBotDmThreadContextNote(sessionId)).resolves.toMatchObject({
+      imageUrls: [], text: expect.stringContaining('不可用'),
+    });
+  });
+
+  it.each(['owner', 'role', 'content', 'clear', 'rewind', 'hidden', 'moved', 'canonical', 'ssh', 'remote-agent', 'orca', 'shared'])(
+    'revalidates the host-owned private quote after %s changes', async change => {
+      const { readReplyQuoteNote } = await import('../../../maker-ipc/chatReplyQuoteNote');
+      const { session: { id } } = await invoke('local-db:bots:create-canonical-session', {
+        botId: 'bot-1', expectedCanonicalSessionId: null, expectedProfileVersion: 1,
+      });
+      const sql = h.sqlite!;
+      const image = `xdt-image://${id}/saved.png`;
+      sql.prepare('INSERT INTO messages (id, client_id, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run('quote', 'saved', id, 'assistant', JSON.stringify(`Visible ![chart](${image})`), 1_000);
+      const read = (role = 'assistant') => readReplyQuoteNote(id, JSON.stringify({
+        replyQuote: { clientId: 'saved', role, excerpt: 'forged', images: [{ url: '/forged' }] },
+      }));
+      await expect(read('user')).resolves.toMatchObject({ imageUrls: [], text: expect.stringContaining('不可用') });
+      const note = await read();
+      expect(note).toMatchObject({ imageUrls: [image], text: expect.stringContaining('Visible') });
+      expect(note?.text).not.toContain('forged');
+      await expect(note!.assertCurrent!()).resolves.toBeUndefined();
+      const shared = await import('../../../device-link/sharedTaskDispatch');
+      const sharing = vi.spyOn(shared, 'isSessionSharedTaskActive');
+      try {
+        if (change === 'owner') {
+          observeBotReadConcurrency();
+          const pending = read();
+          h.ownerScopeKey = 'owner-a:2';
+          await expect(pending).rejects.toThrow('OWNER_CHANGED');
+        }
+        if (change === 'role') sql.exec("UPDATE messages SET role = 'message_tombstone' WHERE id = 'quote'");
+        if (change === 'content') sql.exec("UPDATE messages SET content = 'new text' WHERE id = 'quote'");
+        if (change === 'clear') sql.prepare('UPDATE sessions SET cleared_at = 1000 WHERE id = ?').run(id);
+        if (change === 'rewind') sql.exec("UPDATE messages SET rewind_at = 2000 WHERE id = 'quote'");
+        if (change === 'hidden') sql.exec("UPDATE bot_profiles SET hidden_at = 1000 WHERE id = 'bot-1'");
+        if (change === 'moved') companionHomes.setPersistedShadows(['bot-1']);
+        if (change === 'canonical') sql.exec("UPDATE bot_profiles SET canonical_session_id = NULL WHERE id = 'bot-1'");
+        if (change === 'ssh') sql.prepare("UPDATE sessions SET remote_host_id = 'remote' WHERE id = ?").run(id);
+        if (change === 'remote-agent') sql.prepare("UPDATE sessions SET agent_device_id = 'other' WHERE id = ?").run(id);
+        if (change === 'orca') sql.prepare("UPDATE sessions SET orca_role = 'worker' WHERE id = ?").run(id);
+        if (change === 'shared') sharing.mockImplementation(sid => sid === id);
+        await expect(note!.assertCurrent!()).rejects.toThrow(change === 'owner' ? 'OWNER_CHANGED' : 'PRIVATE_CHAT_CONTEXT_CHANGED');
+        if (change !== 'owner' && change !== 'content') {
+          await expect(read()).resolves.toMatchObject({ imageUrls: [], text: expect.stringContaining('不可用') });
+        }
+      } finally {
+        sharing.mockRestore();
+        companionHomes.setPersistedShadows([]);
+      }
+    },
+  );
+
+  it('keeps private-topic quotes local to the thread and validates the active root after each read', async () => {
+    const { readReplyQuoteNote } = await import('../../../maker-ipc/chatReplyQuoteNote');
+    const { readBotDmThreadContextNote } = await import('../../../maker-ipc/botDmThreadContext');
+    const { session: { id } } = await invoke('local-db:bots:create-canonical-session', {
+      botId: 'bot-1', expectedCanonicalSessionId: null, expectedProfileVersion: 1,
+    });
+    const sql = h.sqlite!;
+    const insert = sql.prepare("INSERT INTO messages (id, client_id, session_id, role, content, created_at) VALUES (?, 'same', ?, 'user', ?, ?)");
+    const content = (sessionId: string) => JSON.stringify({ images: [{ url: `xdt-image://${sessionId}/pic.png` }] });
+    insert.run('root', id, content(id), 1_000);
+    const { sessionId } = await invoke('local-db:bots:dm-thread:ensure', {
+      botId: 'bot-1', rootSessionId: id, rootClientId: 'same', title: 'Topic',
+    });
+    insert.run('child', sessionId, content(sessionId), 2_000);
+    // 同步 SQLite 与实际 worker 传输都要能正确解析带别名的多表结果。
+    observeBotReadConcurrency();
+    const quote = () => readReplyQuoteNote(sessionId, JSON.stringify({ replyQuote: { clientId: 'same', role: 'user', excerpt: '' } }));
+    const root = await readBotDmThreadContextNote(sessionId);
+    const reply = await quote();
+    expect(root).toMatchObject({ sourceSessionId: id, imageUrls: [`xdt-image://${id}/pic.png`] });
+    expect(reply).toMatchObject({ sourceSessionId: sessionId, imageUrls: [`xdt-image://${sessionId}/pic.png`] });
+    sql.prepare('UPDATE sessions SET cleared_at = 1000 WHERE id = ?').run(id);
+    await expect(root!.assertCurrent!()).rejects.toThrow('PRIVATE_CHAT_CONTEXT_CHANGED');
+    await expect(reply!.assertCurrent!()).rejects.toThrow('PRIVATE_CHAT_CONTEXT_CHANGED');
+    await expect(quote()).resolves.toMatchObject({ imageUrls: [], text: expect.stringContaining('不可用') });
+    await expect(readBotDmThreadContextNote(sessionId)).resolves.toMatchObject({ imageUrls: [] });
+    sql.prepare("UPDATE sessions SET cleared_at = 999 WHERE id = ?").run(id);
+    await expect(quote()).resolves.toMatchObject({ imageUrls: [`xdt-image://${sessionId}/pic.png`] });
+    sql.prepare('UPDATE sessions SET cleared_at = 2000 WHERE id = ?').run(sessionId);
+    await expect(quote()).resolves.toMatchObject({ imageUrls: [] });
+    sql.prepare('UPDATE sessions SET cleared_at = NULL WHERE id = ?').run(sessionId);
+    sql.prepare("UPDATE bot_session_links SET route_key = 'dm-thread:other:same' WHERE session_id = ?").run(sessionId);
+    await expect(readBotDmThreadContextNote(sessionId)).resolves.toMatchObject({ imageUrls: [] });
+    await expect(quote()).resolves.toMatchObject({ imageUrls: [] });
+  });
+
+  it('preserves same-session text for ordinary chats without attaching private image blocks', async () => {
+    const { readReplyQuoteNote } = await import('../../../maker-ipc/chatReplyQuoteNote');
+    h.sqlite!.exec("INSERT INTO sessions (id, created_at, updated_at) VALUES ('ordinary', 1, 1)");
+    h.sqlite!.prepare("INSERT INTO messages (id, client_id, session_id, role, content, created_at) VALUES ('msg', 'saved', 'ordinary', 'user', ?, 1)")
+      .run(JSON.stringify({ text: 'Legacy text', images: [{ url: 'xdt-image://ordinary/chart.png', originalName: 'chart.png' }] }));
+    const value = JSON.stringify({ replyQuote: { clientId: 'saved', role: 'user', excerpt: 'forged' } });
+    const note = await readReplyQuoteNote('ordinary', value);
+    expect(note).toMatchObject({ imageUrls: [], text: expect.stringContaining('Legacy text') });
+    expect(note?.text).toContain('chart.png');
+  });
+
+  it('authorizes a migrated BOT image only for exact read-only history and invalidates the original source', async () => {
+    const { getCurrentDbClientSnapshot } = await import('../../client/current');
+    const { readBotHistoryImageSource } = await import('../../../maker-ipc/privateChatSource');
+    const { readReplyQuoteNote } = await import('../../../maker-ipc/chatReplyQuoteNote');
+    const { session: { id } } = await invoke('local-db:bots:create-canonical-session', {
+      botId: 'bot-1', expectedCanonicalSessionId: null, expectedProfileVersion: 1,
+    });
+    const content = JSON.stringify({ images: [{ url: `xdt-image://${id}/stored.png` }] });
+    h.sqlite!.prepare("INSERT INTO messages (id, client_id, session_id, role, content, created_at) VALUES ('msg', 'saved', ?, 'user', ?, 123)")
+      .run(id, content);
+    const owner = getCurrentDbClientSnapshot()!;
+    const target = {
+      botId: 'bot-1', messageId: 'msg', targetSessionId: id, sourceSessionId: id, clientId: 'saved', role: 'user' as const,
+    };
+    const quote = () => readReplyQuoteNote(id, JSON.stringify({ replyQuote: { clientId: 'saved', role: 'user', excerpt: '' } }));
+    const previous = await quote();
+    h.sqlite!.prepare("UPDATE bot_profiles SET hidden_at = 0 WHERE id = 'bot-1'").run();
+    companionHomes.setPersistedShadows(['bot-1']);
+    try {
+      await expect(previous!.assertCurrent!()).rejects.toThrow('PRIVATE_CHAT_CONTEXT_CHANGED');
+      await expect(quote()).resolves.toMatchObject({ imageUrls: [], text: expect.stringContaining('不可用') });
+      for (const override of [{ botId: 'bot-2' }, { messageId: 'forged' }, { role: 'assistant' as const }]) {
+        await expect(readBotHistoryImageSource(owner, { ...target, ...override })).resolves.toBeNull();
+      }
+      const history = await readBotHistoryImageSource(owner, target);
+      expect(history).toEqual({ content, assertCurrent: expect.any(Function) });
+      await expect(history!.assertCurrent()).resolves.toBeUndefined();
+      const edit = h.sqlite!.prepare("UPDATE messages SET content = ? WHERE id = 'msg'");
+      edit.run(content.replace('stored.png', 'edited.png'));
+      await expect(history!.assertCurrent()).rejects.toThrow('PRIVATE_CHAT_CONTEXT_CHANGED');
+      edit.run(content);
+      await expect(history!.assertCurrent()).resolves.toBeUndefined();
+      h.sqlite!.exec("UPDATE messages SET rewind_at = 200 WHERE id = 'msg'");
+      await expect(history!.assertCurrent()).rejects.toThrow('PRIVATE_CHAT_CONTEXT_CHANGED');
+      await expect(readBotHistoryImageSource(owner, target)).resolves.toBeNull();
+    } finally {
+      companionHomes.setPersistedShadows([]);
+    }
   });
 
   it('records runtime preparation separately from successful Agent startup', async () => {

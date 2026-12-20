@@ -938,8 +938,10 @@ import {
 import { startOrcaTeamWithPermissionGate } from './orcaStartTeamPermissionGate.js';
 import { createWorkerCreationPrefsSyncHandler } from './workerCreationPrefsSyncHandler.js';
 import {
+  bindPrivateChatImageAccess,
   containsManagedAttachment,
   createMakerSendTransaction,
+  type PrivateChatInput,
   prepareDirectoryGrantsForBootstrap,
   stampTrustedDeviceLinkQueuedOrigin,
   stampTrustedDesktopQueuedOrigin,
@@ -1122,6 +1124,7 @@ import { buildCompletedPlanGuardNote, buildPlanReconcileNote } from './planRecon
 import { peekGoalInactiveNote } from '../goal-host/inactiveNote.js';
 import { readReplyQuoteNote, REPLY_QUOTE_SOURCE_CONTENT } from './chatReplyQuoteNote.js';
 import { readBotDmThreadContextNote } from './botDmThreadContext.js';
+import { assertPrivateChatContextCurrent, handlePrivateChatReadError, prependPrivateChatContext } from './privateChatContext.js';
 import { readTurnUsageResetAt } from '../goal-host/usageLimit.js';
 import {
   readAccountUsageLimit,
@@ -13138,11 +13141,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     },
     onDeleted: async (botId, assertOwner) => {
       assertOwner();
-      // Deleted on its home: other devices stop showing it. Started first and independently, so a
-      // local cleanup failure below never skips it; it records retirePending and retries itself.
-      // A demoted copy never retires the cloud companion.
+      // 本机清理失败也不能跳过主力的停用请求。迁出副本或归属冲突不会停用云端 BOT。
       settleCompanionOwner();
-      void activeCompanionCloud()?.retire(botId).catch((error: unknown) => {
+      // 本版没有授权云端清除项目的选项。保留本地项目，沿用已确认的本机删除。
+      void activeCompanionCloud()?.retire(botId, { keepLocalProject: true }).catch((error: unknown) => {
         log.warn('companion cloud retire failed', { error: error instanceof Error ? error.message.slice(0, 80) : 'UNKNOWN' });
       });
       // Profile deletion has committed. Startup also purges orphaned routines
@@ -17552,6 +17554,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     broadcastSessionCreated,
     prepareSendUserMessage: (sessionId, message) =>
       prepareUserMessageForAgent(sessionId, message, 'send'),
+    preparePrivateChatMessage: normalizeUserMessage,
     materializeDirectSendOssAttachments,
     captureCindyLearnInvocation: async (session, persistedContent, dispatchedText) => {
       const invocationText = visibleMessageTextForConversationSearch(
@@ -17752,6 +17755,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     // 未知一律 false)。必须在这里现取,不能提前求值缓存——同一个装配好的事务会服务
     // 后续所有 send,来源是逐次调用的属性。
     isMobileClientInvoke: () => isMobileControllerInvoke(),
+    privateChatInvoke: () => {
+      const context = getDeviceLinkInvokeContext();
+      return context?.channel === MAKER_INVOKE.SEND ? context : null;
+    },
     // 被控电脑自身身份(设备说明里的「本机」),同样每次现取。
     readHostDeviceIdentity: () => getHostSourceDevice(),
     // 个人版制作任务说明:按持久化的 sessions.source 判定,每次 send 现读,不信任
@@ -18250,7 +18257,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       .limit(1);
     const blocked = botSessionInputBlockReason(botInput ?? null);
     if (blocked) throwIpcError('PRECONDITION_FAILED', blocked);
-    const so = (sendOpts ?? {}) as {
+    const so = (sendOpts ?? {}) as PrivateChatInput & {
       messageUuid?: string;
       userName?: string;
       signal?: AbortSignal;
@@ -18341,14 +18348,17 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     if (!sess.isTurnRunning()) {
       throwIpcError('NO_ACTIVE_TURN', `Session ${sessionId} has no active turn`);
     }
+    const authorizationSession = sess;
+    const authorizationTurn = sess.getTurnGeneration();
     // Same `[引用说明]` as an ordinary send (steer does not go through the send transaction).
     const steerReplyQuoteNote = shouldPrependMobileClientPromptNote(normalized, sess.agentKind)
-      ? ((await readReplyQuoteNote(sessionId, so[REPLY_QUOTE_SOURCE_CONTENT]).catch(() => null)) ?? null)
+      ? bindPrivateChatImageAccess(
+          await readReplyQuoteNote(sessionId, so[REPLY_QUOTE_SOURCE_CONTENT]).catch(handlePrivateChatReadError),
+          so, getDeviceLinkInvokeContext(),
+        )
       : null;
     const meta = await maker.getSessionMeta(sessionId).catch(() => null);
     sess = readCurrentSteerSession();
-    const authorizationSession = sess;
-    const authorizationTurn = sess.getTurnGeneration();
     const restoredSteerIntent = await restoreAutoReviewSteerIntent(
       typeof normalized === 'string' ? normalized : normalized.content,
       so,
@@ -18368,7 +18378,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         })
       : null;
     const withSteerReplyQuoteNote = steerReplyQuoteNote
-      ? prependNoteToWireUserMessage(normalized as HandoffWireMessage, steerReplyQuoteNote)
+      ? await prependPrivateChatContext(normalized as HandoffWireMessage, steerReplyQuoteNote, sessionId, normalizeUserMessage)
       : normalized;
     const withSteerSourceNote = steerSourceNote
       ? prependNoteToWireUserMessage(withSteerReplyQuoteNote as HandoffWireMessage, steerSourceNote)
@@ -18421,18 +18431,23 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       assertCurrentInputGeneration(sessionId, readExpectedInputGeneration(sendOpts));
       if (so[MCP_APP_MESSAGE_GUARD]) await so[MCP_APP_MESSAGE_GUARD]!();
       await so.beforeProviderStart?.();
+      if (steerReplyQuoteNote) await assertPrivateChatContextCurrent(steerReplyQuoteNote);
       sess = readCurrentSteerSession();
+      if (sess !== authorizationSession || sess.getTurnGeneration() !== authorizationTurn) {
+        throw new Error(`[STALE_TURN] Session ${sessionId} changed turns before steer delivery`);
+      }
       // 同轮插话也属于新输入。必须在 vendor await 前通知，旧轮可能先于 steer ack 结束。
       // 共用入口同时覆盖 INPUT_STEER、队列提升和旧 STEER IPC。
       publishUiSessionIntervention(sessionId);
       // A channel route vouches only for its triggering sender; steered input ends that.
       noteInteractionRouteSteer(sess);
       await sess.steer(steerPayload as never, {
-        ...(so[MCP_APP_MESSAGE_GUARD] || so.beforeProviderStart || appContext?.text || botInput?.source === 'bot' ? {
+        ...(so[MCP_APP_MESSAGE_GUARD] || so.beforeProviderStart || appContext?.text || steerReplyQuoteNote || botInput?.source === 'bot' ? {
           beforeProviderStart: async () => {
             await so[MCP_APP_MESSAGE_GUARD]?.();
             await appContext?.assertCurrent();
             await so.beforeProviderStart?.();
+            if (steerReplyQuoteNote) await assertPrivateChatContextCurrent(steerReplyQuoteNote);
             assertSteerHome();
           },
         } : {}),
@@ -20886,6 +20901,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             ),
             deviceLinkInvoke,
             readDeviceLinkInvokeSourceDevice(),
+            getDeviceLinkInvokeContext()?.assertTopicAccess,
           ),
           {
             remote: deviceLinkInvoke,
@@ -21138,6 +21154,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             ),
             deviceLinkInvoke,
             readDeviceLinkInvokeSourceDevice(),
+            getDeviceLinkInvokeContext()?.assertTopicAccess,
           ),
           {
             remote: deviceLinkInvoke,
@@ -21384,8 +21401,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   function readQueuedEditorProvenance(): {
     sourceDevice: ReturnType<typeof readDeviceLinkInvokeSourceDevice>;
     isMobile: boolean;
+    assertTopicAccess?: () => void;
   } {
-    return { sourceDevice: readDeviceLinkInvokeSourceDevice(), isMobile: isMobileControllerInvoke() };
+    return {
+      sourceDevice: readDeviceLinkInvokeSourceDevice(), isMobile: isMobileControllerInvoke(),
+      assertTopicAccess: getDeviceLinkInvokeContext()?.assertTopicAccess,
+    };
   }
   function stampQueuedEditProvenance(
     sessionId: string,
@@ -21408,6 +21429,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       stampTrustedDesktopQueuedOrigin(stampMobileClientOrigin(updated, editor.isMobile), remote, true),
       remote,
       editor.sourceDevice,
+      editor.assertTopicAccess,
     );
   }
 

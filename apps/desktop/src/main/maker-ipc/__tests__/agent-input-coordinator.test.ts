@@ -12,6 +12,7 @@ import { createPluginTaskReviewResolver, type PluginReviewSnapshot } from '../pl
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { admitTaskAction, bindTaskActionInput, taskActionInputGuard } from '../taskActionAuthorization.js';
 import { AgentInputCoordinator } from '../agent-input-coordinator.js';
+import { getDeviceLinkInvokeContext, runDeviceLinkInvokeContext, supportsOriginalAudioAttachments } from '../../device-link/invoke-context.js';
 import { ProviderGroupUsageLimitError } from '../../provider-group/failurePolicy.js';
 import type { Session } from '@cindy/maker-core';
 import { createSessionBindingLifecycle, createSessionCloseTeardown } from '../sessionBindingLifecycle.js';
@@ -64,6 +65,7 @@ import {
   stampTrustedDesktopQueuedOrigin,
   stampTrustedDeviceLinkQueuedOrigin,
   createMakerSendTransaction,
+  PRIVATE_CHAT_IMAGE_GUARD,
   type MakerSendTransactionSession,
   TRUSTED_DESKTOP_PI_COMMAND_SNAPSHOT,
   TRUSTED_DESKTOP_QUEUE_ORIGIN,
@@ -392,7 +394,9 @@ describe('INPUT_ENQUEUE crash-restored remote Worker pause', () => {
       prepareSharedTaskInput: (_sid: string, item: AgentInputQueuedMessage) => item,
       getCurrentDbClientSnapshot: () => owner,
       isDeviceLinkInvoke: () => remote,
+      getDeviceLinkInvokeContext,
       isMobileControllerInvoke: () => mobile,
+      supportsOriginalAudioAttachments,
       readDeviceLinkInvokeSourceDevice: () => mobile
         ? { deviceId: 'phone', name: 'Phone', platform: 'android' }
         : { deviceId: 'lead-computer', name: 'Lead Computer', platform: 'windows' },
@@ -4074,6 +4078,73 @@ describe('AgentInputCoordinator send transaction', () => {
 
     expect(h.sendToAgent).toHaveBeenCalledTimes(3);
     expect(h.sendToAgent.mock.calls[2]?.[1]).toEqual({ type: 'user', content: '/compact' });
+  });
+
+  it('引用在排队重试和插话时透传原始信封，准备过的背景图不进入队列', async () => {
+    const h = createHarness();
+    const sid = 'dm-quote';
+    const persistedContent = JSON.stringify({ text: '看图', replyQuote: { clientId: 'original', role: 'user', excerpt: '图片' } });
+    const guard = vi.fn();
+    const item = stampTrustedDeviceLinkQueuedOrigin(makeItem('quoted', '看图', { persistedContent }), true, undefined, guard);
+    await h.coordinator.ensureQueueRestored(sid);
+    h.setRunning(true);
+    h.coordinator.enqueue(sid, item);
+    expect(Object.getOwnPropertySymbols(h.coordinator.getProjection(sid).pendingQueue[0]!)).not.toContain(PRIVATE_CHAT_IMAGE_GUARD);
+    expect(Object.getOwnPropertySymbols(h.persistQueueSnapshot.mock.calls.at(-1)![1][0]!)).not.toContain(PRIVATE_CHAT_IMAGE_GUARD);
+    h.setRunning(false);
+    h.coordinator.wakeSession(sid, 'idle');
+    await flush();
+    h.setRunning(false);
+    h.coordinator.onTurnEvent(sid, 'error', '未产出');
+    await flush();
+    await h.coordinator.retryLastError(sid);
+    await flush();
+    expect(h.sendToAgent).toHaveBeenCalledTimes(2);
+    for (const [, message, , opts] of h.sendToAgent.mock.calls) {
+      expect(message).toEqual({ type: 'user', content: '看图' });
+      expect(opts.persistUserMessage?.content).toBe(persistedContent);
+      expect(opts[PRIVATE_CHAT_IMAGE_GUARD]).toBe(guard);
+    }
+    h.setRunning(true);
+    await h.coordinator.steer(sid, stampTrustedDeviceLinkQueuedOrigin(
+      makeItem('quoted-steer', '看图', { persistedContent }), true, undefined, guard,
+    ));
+    expect(h.steerToAgent.mock.calls[0]?.[2]?.[REPLY_QUOTE_SOURCE_CONTENT]).toBe(persistedContent);
+    expect(h.steerToAgent.mock.calls[0]?.[2]?.[PRIVATE_CHAT_IMAGE_GUARD]).toBe(guard);
+    expect(guard).not.toHaveBeenCalled();
+  });
+
+  it.each(['steer', 'retry-last-error', 'resume'])('远程 %s 要求原设备与操作设备同时有效', async operation => {
+    const h = createHarness();
+    const sid = 'dm-remote';
+    const original = vi.fn();
+    const trigger = vi.fn(() => { throw new Error('ACCESS_REVOKED'); });
+    const invoke = { channel: 'maker:input:' + operation, controllerDeviceId: 'tablet', assertTopicAccess: trigger };
+    await h.coordinator.ensureQueueRestored(sid);
+    h.setRunning(true);
+    h.coordinator.enqueue(sid, stampTrustedDeviceLinkQueuedOrigin(makeItem('quoted', '图'), true, undefined, original));
+    const projected = h.coordinator.getProjection(sid).pendingQueue[0]!;
+    if (operation === 'steer') {
+      await runDeviceLinkInvokeContext(invoke, () => h.coordinator.steer(sid, projected, { removeFromQueue: true }));
+    } else {
+      h.setRunning(false);
+      if (operation === 'retry-last-error') {
+        h.coordinator.wakeSession(sid, 'idle');
+        await flush();
+        h.setRunning(false);
+        h.coordinator.onTurnEvent(sid, 'error', '未产出');
+        await flush();
+        await runDeviceLinkInvokeContext(invoke, () => h.coordinator.retryLastError(sid));
+      } else {
+        runDeviceLinkInvokeContext(invoke, () => h.coordinator.resume(sid));
+      }
+      await flush();
+    }
+    const options = operation === 'steer' ? h.steerToAgent.mock.calls.at(-1)?.[2] : h.sendToAgent.mock.calls.at(-1)?.[3];
+    expect(original).not.toHaveBeenCalled();
+    expect(trigger).not.toHaveBeenCalled();
+    expect(() => options?.[PRIVATE_CHAT_IMAGE_GUARD]?.()).toThrow('ACCESS_REVOKED');
+    expect(original).toHaveBeenCalledOnce();
   });
 
   it('active-turn retry sends the hidden continue prompt when the failed turn made progress', async () => {

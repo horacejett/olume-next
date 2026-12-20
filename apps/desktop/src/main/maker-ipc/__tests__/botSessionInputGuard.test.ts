@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { promises as fs, readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import Database from 'better-sqlite3';
 import { eq, getTableColumns } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
@@ -7,15 +9,27 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createCompanionHomeRegistry } from '../../companion-cloud/homes.js';
 import { sessions, botSessionLinks, botProfiles } from '../../localDb/schema.js';
+import * as schema from '../../localDb/schema.js';
+import { clearCurrentDbClient, setCurrentDbClient } from '../../localDb/client/current.js';
+import { getDeviceLinkInvokeContext, runDeviceLinkInvokeContext } from '../../device-link/invoke-context.js';
+import { resolveSafe } from '../../imageCacheStore.js';
 import { throwIpcError } from '../../utils/ipcValidate.js';
 import { isIpcError } from '../../../shared/ipc-errors.js';
 import { runSchedulerQueuedPreparation } from '../schedulerQueuedPreparation.js';
+import { prependNoteToWireUserMessage } from '../agentHandoff.js';
+import { normalizeUserMessage } from '../normalizeAttachments.js';
+import { assertPrivateChatContextCurrent, handlePrivateChatReadError, prependPrivateChatContext } from '../privateChatContext.js';
+import { bindPrivateChatImageAccess } from '../makerSendTransaction.js';
+import { readReplyQuoteNote, REPLY_QUOTE_SOURCE_CONTENT } from '../chatReplyQuoteNote.js';
 import { canContinueContextRecovery, type ContextOverflowRolloverDeps } from '../contextOverflowRollover.js';
 import {
   botSessionInputBlockReason,
   isShadowedCompanionCanonical,
   SHADOWED_COMPANION_INPUT_MESSAGE,
 } from '../botSessionInputGuard.js';
+
+const media = vi.hoisted(() => ({ root: '' }));
+vi.mock('electron', () => ({ app: { getPath: () => media.root } }));
 
 describe('Bot task input guard', () => {
   it('does not affect ordinary Cindy tasks', () => {
@@ -76,22 +90,36 @@ const compiled = transpileModule([
   '};',
 ].join('\n'), { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText;
 
-function localInputs() {
+function localInputs(imageUrl?: string) {
   const sqlite = new Database(':memory:');
   onTestFinished(() => { sqlite.close(); });
   const sessionColumns = Object.values(getTableColumns(sessions)).map(column => `"${column.name}"`);
   sqlite.exec(`
     CREATE TABLE sessions(${sessionColumns.join(', ')});
-    CREATE TABLE bot_profiles(id TEXT PRIMARY KEY, status TEXT, hidden_at INTEGER);
-    CREATE TABLE bot_session_links(session_id TEXT PRIMARY KEY, bot_id TEXT, role TEXT, archived_at INTEGER);
+    CREATE TABLE bot_profiles(id TEXT PRIMARY KEY, status TEXT, hidden_at INTEGER, canonical_session_id TEXT);
+    CREATE TABLE bot_session_links(session_id TEXT PRIMARY KEY, bot_id TEXT, role TEXT, archived_at INTEGER, id TEXT, route_key TEXT);
     INSERT INTO sessions(id,source) VALUES ('root','bot'),('topic','bot'),('ordinary','desktop'),('child','bot'),('old','bot');
     UPDATE sessions SET status='active', working_dir='/fixture', agent_kind='codex';
-    INSERT INTO bot_profiles VALUES ('mia','active',NULL);
+    INSERT INTO bot_profiles VALUES ('mia','active',NULL,'root');
     INSERT INTO bot_session_links(session_id,bot_id,role) VALUES ('root','mia','canonical'),('topic','mia','thread'),('child','mia','delegation'),('old','mia','history');
   `);
-  const db = drizzle(sqlite);
+  const db = drizzle(sqlite, { schema });
+  if (imageUrl) {
+    sqlite.exec(`
+      UPDATE bot_session_links SET id = session_id;
+      CREATE TABLE messages(id TEXT,role TEXT,content TEXT,created_at INTEGER,session_id TEXT,client_id TEXT,rewind_at INTEGER);
+    `);
+    sqlite.prepare("INSERT INTO messages VALUES ('m1','user',?,1,'root','old',NULL)")
+      .run(JSON.stringify({ images: [{ url: imageUrl, originalName: 'chart.png' }] }));
+    const unused = async (): Promise<never> => { throw new Error('不应操作外部数据库'); };
+    setCurrentDbClient({
+      drizzle: db, query: unused, queryOne: unused, tx: unused, exec: unused,
+      vecAvailable: false, dispose: async () => {},
+    }, 'owner');
+    onTestFinished(() => clearCurrentDbClient());
+  }
   const homes = createCompanionHomeRegistry();
-  const deliver = vi.fn(async () => ({ accepted: true }));
+  const deliver = vi.fn<(wire?: unknown) => Promise<{ accepted: true }>>(async () => ({ accepted: true }));
   const prepareProject = vi.fn(async () => {});
   const owner = { generation: 1, clientEpoch: 1 };
   const normalize = vi.fn(async () => 'message');
@@ -100,10 +128,10 @@ function localInputs() {
   const runtime = {
     isTurnRunning: () => true, getTurnGeneration: () => 1,
     capabilities: { sameTurnSteer: { supported: true } },
-    steer: async (_text: string, opts: { beforeProviderStart?: () => Promise<void> }) => {
+    steer: async (wire: unknown, opts: { beforeProviderStart?: () => Promise<void> }) => {
       await prepareVision();
       await opts.beforeProviderStart?.();
-      deliver();
+      await deliver(wire);
     },
   };
   const deps = {
@@ -130,7 +158,13 @@ function localInputs() {
     PI_CACHE_RECOVERY_EXPECTATION: Symbol(), INHERITED_CAPABILITY_SELECTION: Symbol(),
     app: { getPath: noop }, sendToAgentAcceptedUnlocked: deliver,
     log: { info: noop, warn: noop, debug: noop }, prepareUserMessageForAgent: normalize,
-    summarizeIpcUserMessage: noop, shouldPrependMobileClientPromptNote: noop, restoreAutoReviewSteerIntent: noop,
+    summarizeIpcUserMessage: noop, shouldPrependMobileClientPromptNote: () => !!imageUrl, restoreAutoReviewSteerIntent: noop,
+    REPLY_QUOTE_SOURCE_CONTENT, readReplyQuoteNote, prependNoteToWireUserMessage, handlePrivateChatReadError,
+    getDeviceLinkInvokeContext, bindPrivateChatImageAccess,
+    prependPrivateChatContext, assertPrivateChatContextCurrent, normalizeUserMessage,
+    buildWireMessageSourceNote: noop, buildClientEnvironmentNote: noop, isMobileControllerInvoke: noop,
+    turnUiLanguageFromSendOpts: noop, getResolvedMainLocale: noop, buildUiLanguageErrorNote: noop,
+    wireNoteMemory: { plan: noop }, mcpAppModelContext: async () => null,
     readWireSourceDevice: noop, assertRemoteInputClearNotInFlight: noop,
     readRemoteInputClearBoundaryPrecondition: () => ({ present: false }),
     assertCurrentInputGeneration: noop, readExpectedInputGeneration: noop,
@@ -140,13 +174,45 @@ function localInputs() {
   };
   interface LocalInputs extends Pick<ContextOverflowRolloverDeps, 'getSessionRow' | 'replayUserMessage'> {
     send(id: string, text: string): Promise<void>;
-    steer(id: string, text: string, opts?: { beforeProviderStart(): Promise<void> }): Promise<void>;
+    steer(id: string, text: string, opts?: { beforeProviderStart?(): Promise<void>; [REPLY_QUOTE_SOURCE_CONTENT]?: string }): Promise<void>;
   }
   const inputs = new Function(...Object.keys(deps), compiled)(...Object.values(deps)) as LocalInputs;
   return { ...inputs, homes, deliver, normalize, prepareVision, prepareProject, owner };
 }
 
 describe('本机伙伴发送入口', () => {
+  it.each(['原图替换', '链接撤权'])('同轮插话从原库附图，视觉准备期间%s则不投递', async reason => {
+    const imageUrl = 'xdt-image://root/chart.png';
+    const h = localInputs(imageUrl);
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dm-steer-'));
+    media.root = root;
+    onTestFinished(async () => { media.root = ''; await fs.rm(root, { recursive: true, force: true }); });
+    const { absPath } = resolveSafe(imageUrl);
+    await fs.mkdir(path.dirname(absPath), { recursive: true });
+    await fs.writeFile(absPath, Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64',
+    ));
+    let linked = true;
+    const steer = () => runDeviceLinkInvokeContext({
+      controllerDeviceId: 'remote', channel: 'maker:steer',
+      assertTopicAccess: () => { if (!linked) throw new Error('ACCESS_REVOKED'); },
+    }, () => h.steer('root', '这张图', {
+      [REPLY_QUOTE_SOURCE_CONTENT]: JSON.stringify({ replyQuote: { clientId: 'old', role: 'user', excerpt: '客户端摘要' } }),
+    }));
+    await steer();
+    expect(h.deliver).toHaveBeenCalledWith({ type: 'user', content: expect.arrayContaining([
+      { type: 'text', text: expect.stringContaining('[引用说明]') },
+      expect.objectContaining({ type: 'image', path: absPath, managedUrl: imageUrl, mimeType: 'image/png' }),
+    ]) });
+    expect(JSON.stringify(h.deliver.mock.calls[0])).not.toContain('客户端摘要');
+    h.prepareVision.mockImplementationOnce(async () => {
+      if (reason === '原图替换') await fs.writeFile(absPath, 'replaced');
+      else linked = false;
+    });
+    await expect(steer()).rejects.toThrow('PRIVATE_CHAT_CONTEXT_CHANGED');
+    expect(h.deliver).toHaveBeenCalledTimes(1);
+  });
+
   it('迁出后不重建或重放主对话和话题，普通任务与独立委派保留，迁回恢复', async () => {
     const h = localInputs();
     const replay = (id: string) => h.replayUserMessage(id, 'repeat', undefined, { signal: new AbortController().signal });

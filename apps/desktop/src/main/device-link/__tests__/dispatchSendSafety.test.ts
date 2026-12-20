@@ -8,7 +8,19 @@
  *        (否则被控端本机 renderer 漏收事件),也不拖垮其它控制端的转发。
  * 只 mock electron(app)+ logger;subscriptions 用真实模块(注册控制端订阅)。
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { app } from 'electron';
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
+import * as appSession from '../../appSessionState.js';
+import * as current from '../../localDb/client/current.js';
+import * as media from '../../cindy-media/privateChatImage.js';
+import * as transfer from '../mediaTransfer.js';
+import { resolveSafe } from '../../cindy-media/blobStore.js';
 import {
   DeviceLinkError,
   DEVICE_LINK_CAPABILITY_COMPACT_MESSAGE_HISTORY_V1,
@@ -88,6 +100,259 @@ beforeEach(() => {
     revokedControllers: [],
   };
   __testing.reset();
+});
+
+describe('BOT 私聊原图', () => {
+  const readImage = media.readPrivateChatImage;
+  function fixture() {
+    const db = new Database(':memory:');
+    const userData = mkdtempSync(path.join(os.tmpdir(), 'olume-image-dispatch-'));
+    const dataPath = vi.spyOn(app, 'getPath').mockReturnValue(userData);
+    const legacyDir = path.join(userData, 'cc-agent', 'images', 'topic');
+    mkdirSync(legacyDir, { recursive: true });
+    const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+    const version = createHash('sha256').update(bytes).digest('hex');
+    const content = JSON.stringify('![card](cindy-media://blobs/' + version + '.png)');
+    const userContent = JSON.stringify({ images: [{ url: 'xdt-image://topic/small.png' }] });
+    const blob = resolveSafe('cindy-media://blobs/' + version + '.png').absPath;
+    mkdirSync(path.dirname(blob), { recursive: true });
+    writeFileSync(blob, bytes);
+    writeFileSync(path.join(legacyDir, 'small.png'), bytes);
+    db.exec(`
+      CREATE TABLE sessions(id TEXT PRIMARY KEY, source TEXT DEFAULT 'bot', status TEXT DEFAULT 'active',
+        hidden_at INTEGER, cleared_at INTEGER, remote_host_id TEXT, agent_device_id TEXT, orca_role TEXT);
+      CREATE TABLE bot_profiles(id TEXT PRIMARY KEY, status TEXT DEFAULT 'active', hidden_at INTEGER, canonical_session_id TEXT);
+      CREATE TABLE bot_session_links(id TEXT PRIMARY KEY, session_id TEXT, bot_id TEXT, role TEXT, route_key TEXT, archived_at INTEGER);
+      CREATE TABLE messages(id TEXT PRIMARY KEY, session_id TEXT, client_id TEXT, role TEXT, content TEXT, created_at INTEGER, rewind_at INTEGER);
+      CREATE TABLE media_refs(hash TEXT, origin_session_id TEXT, ref_kind TEXT, ref_id TEXT);
+      INSERT INTO bot_profiles(id,canonical_session_id) VALUES('bot','root');
+      INSERT INTO sessions(id) VALUES('root'),('topic');
+      INSERT INTO bot_session_links VALUES('l1','root','bot','canonical',NULL,NULL),('l2','topic','bot','thread','dm-thread:root:start:1',NULL);
+    `);
+    db.prepare("INSERT INTO media_refs VALUES(?,NULL,'session-attachment','root')").run(version);
+    db.prepare("INSERT INTO messages VALUES('m1','root','start:1','assistant',?,100,NULL),('m2','topic','other','user',?,120,NULL)").run(content, userContent);
+    const snapshot = {
+      userId: 'owner', clientEpoch: 1,
+      client: { drizzle: drizzle(db) },
+    } as unknown as current.CurrentDbClientSnapshot;
+    const database = vi.spyOn(current, 'getCurrentDbClientSnapshot').mockReturnValue(snapshot);
+    const account = vi.spyOn(appSession, 'getActiveAppSession')
+      .mockReturnValue({ mode: 'cloud', generation: 1, dataOwnerId: 'owner' });
+    const client = {
+      ...mkClient(), getConnectionEpoch: vi.fn(() => 3), getPeerLinkGeneration: vi.fn(() => 5),
+      needsLinkRecovery: vi.fn(() => false),
+    };
+    __testing.setActiveClient(client as never);
+    const open = (peer = 'mobile') => __testing.handleLinkOpen(client as never, peer, 'open', undefined);
+    open();
+    const read = vi.spyOn(media, 'readPrivateChatImage');
+    const input = (override = {}) => ({
+      url: 'olume-bot-image://history?' + new URLSearchParams({
+        botId: 'bot', sessionId: 'topic', sourceSessionId: 'root', messageId: 'm1',
+        clientId: 'start:1', role: 'assistant', index: '0', ...override,
+      }),
+    });
+    const payload = (arg: unknown = input()) => ({ channel: DL_MEDIA_FETCH_CHANNEL, args: [arg] });
+    const invoke = (id: string) => __testing.handleInvoke(client as never, 'mobile', id, payload());
+    onTestFinished(() => {
+      dataPath.mockRestore();
+      read.mockRestore();
+      database.mockRestore();
+      account.mockRestore();
+      db.close();
+      rmSync(userData, { recursive: true, force: true });
+      registry.reset();
+      __testing.reset();
+    });
+    return { db, database, account, snapshot, client, open, bytes, blob, version, content, userContent, read, input, payload, invoke };
+  }
+
+  it('按话题根消息复核 BOT 正文图，回包不含路径或正文，支持同会话用户图', async () => {
+    const h = fixture();
+    const expected = {
+      ossKey: '', size: h.bytes.length, mimeType: 'image/png', version: h.version,
+    };
+    await expect(runInvoke('mobile', h.payload({ ...h.input(), prepareOnly: true, metadataOnly: true })))
+      .resolves.toEqual({ ok: true, result: { ...expected, transferRequired: true } });
+    expect(h.read).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'root', role: 'assistant', content: h.content, index: 0 }));
+    await h.invoke('first');
+    expect(h.client.sendInvokeResult).toHaveBeenCalledWith('mobile', 'first', {
+      ok: true, result: { ...expected, inlineBase64: h.bytes.toString('base64') },
+    });
+    const own = h.input({ sourceSessionId: 'topic', messageId: 'm2', clientId: 'other', role: 'user' });
+    await expect(runInvoke('mobile', h.payload(own))).resolves.toMatchObject({ ok: true });
+    expect(h.read).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'topic', role: 'user', content: h.userContent, index: 0 }));
+  });
+
+  it('拒绝访客、未建立的连接、伪造消息或图片字段，不能改走通用媒体', async () => {
+    const h = fixture();
+    for (const peer of ['other', sharedTaskGuestPeer('task', 'member', 'mobile'), providerShareGuestPeer('share', 'member', 'mobile')]) {
+      await expect(runInvoke(peer, h.payload())).resolves.toMatchObject({ ok: false });
+    }
+    for (const override of [
+      { botId: 'wrong' }, { clientId: 'wrong' }, { role: 'user' }, { sourceSessionId: 'topic' },
+      { sessionId: 'wrong' }, { index: '6' }, { index: '-1' }, { messageId: 'm2' }, { href: '/file' },
+    ]) await expect(runInvoke('mobile', h.payload(h.input(override)))).resolves.toMatchObject({ ok: false });
+    await expect(runInvoke('mobile', h.payload({ ...h.input(), content: 'forged' }))).resolves.toMatchObject({ ok: false });
+    expect(h.read).not.toHaveBeenCalled();
+  });
+
+  it('按实际 BOT 资料传递图片能力，旧资料不隐式开启', async () => {
+    fixture();
+    setRemoteBotSessionLookup(async () => 'visible');
+    for (const profile of [{ id: 'bot' }, { id: 'bot', dmHistoryImagesSupported: true }]) {
+      registry.register('local-db:bots:get', () => profile);
+      await expect(runInvoke('mobile', { channel: 'local-db:bots:get', args: ['bot'] }))
+        .resolves.toEqual({ ok: true, result: profile });
+    }
+  });
+
+  it('主会话可单独读取可见图片，历史角色、已归档、隐藏或其他话题不授权', async () => {
+    const h = fixture();
+    const main = h.payload(h.input({ sessionId: 'root' }));
+    await expect(runInvoke('mobile', main)).resolves.toMatchObject({ ok: true });
+    for (const change of [
+      "UPDATE bot_session_links SET role = 'history' WHERE session_id = 'topic'",
+      "UPDATE bot_session_links SET archived_at = 10 WHERE session_id = 'topic'",
+      "UPDATE sessions SET status = 'archived' WHERE id = 'root'",
+      "UPDATE sessions SET hidden_at = 10 WHERE id = 'root'",
+      'UPDATE bot_profiles SET hidden_at = 10',
+      "UPDATE bot_session_links SET route_key = 'dm-thread:root:wrong' WHERE session_id = 'topic'",
+    ]) {
+      h.db.exec('SAVEPOINT test');
+      h.db.exec(change);
+      await expect(runInvoke('mobile', h.payload())).resolves.toMatchObject({ ok: false });
+      h.db.exec('ROLLBACK TO test; RELEASE test');
+    }
+    expect(h.read).toHaveBeenCalledOnce();
+  });
+
+  it('账号切换期间不以旧授权开始删除 OSS 对象', async () => {
+    const h = fixture();
+    const bytes = Buffer.alloc(270 * 1024);
+    let ownerCurrent: boolean | undefined;
+    const upload = vi.spyOn(transfer, 'uploadBuffer').mockImplementationOnce(async (_bytes, opts) => {
+      const release = appSession.beginAppSessionBoundary();
+      try {
+        ownerCurrent = opts.privateImage?.ownerCurrent();
+      } finally {
+        release();
+      }
+      throw new Error('owner changed');
+    });
+    onTestFinished(() => upload.mockRestore());
+    h.read.mockResolvedValueOnce({ bytes, mimeType: 'image/png', extension: 'png', assertCurrent: async () => {} });
+    await expect(runInvoke('mobile', h.payload())).resolves.toMatchObject({ ok: false });
+    expect(ownerCurrent).toBe(false);
+  });
+
+  it('上传使用经宿主核定的 jpeg 原后缀，不暴露读图授权', async () => {
+    const h = fixture();
+    const bytes = Buffer.alloc(270 * 1024);
+    bytes.set([0xff, 0xd8, 0xff, 0xe0]);
+    const version = createHash('sha256').update(bytes).digest('hex');
+    const url = 'cindy-media://blobs/' + version + '.jpeg';
+    const blob = resolveSafe(url).absPath;
+    mkdirSync(path.dirname(blob), { recursive: true });
+    writeFileSync(blob, bytes);
+    h.db.prepare("UPDATE media_refs SET hash = ? WHERE ref_id = 'root'").run(version);
+    h.db.prepare("UPDATE messages SET content = ? WHERE id = 'm1'").run(JSON.stringify('![card](' + url + ')'));
+    const key = 'cindy/device-link/owner/uuid.jpeg';
+    const upload = vi.spyOn(transfer, 'uploadBuffer').mockResolvedValueOnce({
+      key, size: bytes.length, sha256: version, contentType: 'image/jpeg',
+    });
+    onTestFinished(() => upload.mockRestore());
+    await expect(runInvoke('mobile', h.payload())).resolves.toEqual({
+      ok: true, result: { ossKey: key, size: bytes.length, version, mimeType: 'image/jpeg' },
+    });
+    expect(upload).toHaveBeenCalledWith(bytes, expect.objectContaining({
+      ext: 'jpeg', contentType: 'image/jpeg', privateImage: expect.objectContaining({ verify: expect.any(Function) }),
+    }));
+  });
+
+  it.each(['撤权', '可靠链接恢复中', '连接换代', '同账号数据库换代', '切号', '撤回', '清空', '图片账本变化'])('取图等待中%s，最终拒绝回包', async reason => {
+    const h = fixture();
+    h.read.mockImplementationOnce(async request => {
+      const image = await readImage(request);
+      if (reason === '撤权') deviceLinkSettings.value.revokedControllers = ['mobile'];
+      if (reason === '可靠链接恢复中') h.client.needsLinkRecovery.mockReturnValue(true);
+      if (reason === '连接换代') h.client.getPeerLinkGeneration.mockReturnValue(6);
+      if (reason === '同账号数据库换代') h.database.mockReturnValue({ ...h.snapshot, clientEpoch: 2 });
+      if (reason === '切号') h.account.mockReturnValue({ mode: 'cloud', generation: 2, dataOwnerId: 'other' });
+      if (reason === '撤回') h.db.exec('UPDATE messages SET rewind_at = 101');
+      if (reason === '清空') h.db.exec("UPDATE sessions SET cleared_at = 121 WHERE id = 'topic'");
+      if (reason === '图片账本变化') h.db.exec('DELETE FROM media_refs');
+      return image;
+    });
+    await h.invoke('wait');
+    expect(h.read).toHaveBeenCalledOnce();
+    expect(h.client.sendInvokeResult.mock.calls[0]?.[2]).toMatchObject({ ok: false });
+  });
+
+  it.each(['消息清空', '撤销账本', '文件替换', '连接换代'])('缓存结果在%s后不可重放', async reason => {
+    const h = fixture();
+    await h.invoke('cached');
+    expect(h.client.sendInvokeResult.mock.calls[0]?.[2]).toMatchObject({ ok: true });
+    await h.invoke('cached');
+    expect(h.client.sendInvokeResult.mock.calls[1]?.[2]).toMatchObject({ ok: true });
+    if (reason === '消息清空') h.db.exec("UPDATE sessions SET cleared_at = 100 WHERE id = 'root'");
+    if (reason === '撤销账本') h.db.exec('DELETE FROM media_refs');
+    if (reason === '文件替换') writeFileSync(h.blob, 'replacement');
+    if (reason === '连接换代') {
+      h.client.getPeerLinkGeneration.mockReturnValue(6);
+      h.open();
+    }
+    await h.invoke('cached');
+    expect(h.client.sendInvokeResult.mock.calls[2]?.[2]).toMatchObject({ ok: false });
+    expect(h.read).toHaveBeenCalledOnce();
+  });
+
+  it('积压的原图在话题脱离原消息后不重发', async () => {
+    const h = fixture();
+    h.client.sendInvokeResult.mockImplementationOnce(() => { throw new DeviceLinkError('BACKPRESSURE', 'full'); });
+    await h.invoke('retry');
+    expect(h.client.sendInvokeResult.mock.calls[0]?.[2]).toMatchObject({ ok: true });
+    h.db.exec("UPDATE bot_session_links SET route_key = 'dm-thread:root:new' WHERE role = 'thread'");
+    __testing.flushRemoteInvokeResultOutbox();
+    await vi.waitFor(() => expect(h.client.sendInvokeResult.mock.calls[1]?.[2]).toMatchObject({ ok: false }));
+  });
+
+  it.each([
+    'maker:send', 'maker:steer', 'maker:input:enqueue', 'maker:input:steer',
+    'maker:input:update-content', 'maker:input:update-text', 'maker:input:retry-last-error', 'maker:input:resume',
+  ])('%s 按需复核原控制端，不拦截普通发送', async channel => {
+    const h = fixture();
+    let check: (() => void) | undefined;
+    registry.register(channel, () => {
+      check = getDeviceLinkInvokeContext()?.assertTopicAccess;
+      return 'sent';
+    });
+    await expect(runInvoke('mobile', { channel, args: ['topic'] })).resolves.toMatchObject({ ok: true });
+    expect(check).toBeTypeOf('function');
+    expect(check).not.toThrow();
+    h.client.getPeerLinkGeneration.mockReturnValue(6);
+    h.open();
+    expect(check).toThrow(/ACCESS_REVOKED/);
+    await expect(runInvoke('unlinked', { channel, args: ['ordinary'] })).resolves.toMatchObject({ ok: true });
+    expect(check).toThrow(/ACCESS_REVOKED/);
+  });
+
+  it.each(['同名控制端', '同账号数据库', '同账号代次', '活动客户端'])('派发前替换%s不可沿用原请求', async reason => {
+    const h = fixture();
+    const owner = vi.spyOn(appSession, 'activeOwnerScopeKey').mockReturnValue('owner:1');
+    onTestFinished(() => owner.mockRestore());
+    const pending = h.invoke('reconnected');
+    if (reason === '同名控制端') {
+      h.client.getPeerLinkGeneration.mockReturnValue(6);
+      h.open();
+    }
+    if (reason === '同账号数据库') h.database.mockReturnValue({ ...h.snapshot, clientEpoch: 2 });
+    if (reason === '同账号代次') owner.mockReturnValue('owner:2');
+    if (reason === '活动客户端') __testing.setActiveClient({ ...h.client } as never);
+    await pending;
+    expect(h.client.sendInvokeResult.mock.calls[0]?.[2]).toMatchObject({ ok: false });
+    expect(h.read).not.toHaveBeenCalled();
+  });
 });
 
 it.each([

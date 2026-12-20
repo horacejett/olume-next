@@ -46,6 +46,15 @@ const bot = z.object({
   backedUp: z.boolean().optional(),
   /** Deleted here while this computer was the home; disable the cloud actor until it succeeds. */
   retirePending: z.boolean().optional(),
+  // v192 的处置标记。受保护意图跨重启沿用同一对条件，不能给旧请求补签。
+  retireDisposition: z.enum(['purge', 'keep_project']).optional(),
+  retireInstall: z.object({
+    expectedHomeDeviceId: z.string().min(1),
+    expectedInstallationId: z.string().min(1).max(200),
+    expectedInstallRevision: z.number().int().positive().safe(),
+  }).optional(),
+  // 同机接管后，已删除的本地副本不能触发自动恢复和重新认领。
+  retireConflict: z.boolean().optional(),
   // 首次看到的主体已退役。为只读而写入的降级记录不能在重启后反过来证明曾绑定过。
   unboundRetirement: z.boolean().optional(),
 });

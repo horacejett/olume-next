@@ -50,6 +50,7 @@ import { SIDE_CHAT_CONTEXT } from './sideChatContext.js';
 import { getResolvedMainLocale } from '../i18n.js';
 import { buildUiLanguageErrorNote, turnUiLanguageFromSendOpts } from './uiLanguageErrorNote.js';
 import type { RepeatableWireNotes, WireNotePlan } from './wireNoteMemory.js';
+import { assertPrivateChatContextCurrent, handlePrivateChatReadError, prependPrivateChatContext, type PrivateChatContext } from './privateChatContext.js';
 import {
   excludeDirectoryGrantConflicts,
   directoryGrantsForRuntime,
@@ -125,6 +126,36 @@ export async function prepareDirectoryGrantsForBootstrap(
 
 type IpcUserMessage =
   string | { type: 'user'; content: string | Array<{ type: string; [k: string]: unknown }> };
+
+// 和 App 卡片一样，运行中的授权仅在 main 内存中流转。远端快照恢复后没有原连接，不能再读图。
+export const PRIVATE_CHAT_IMAGE_GUARD = Symbol('PRIVATE_CHAT_IMAGE_GUARD');
+export interface PrivateChatInput {
+  [PRIVATE_CHAT_IMAGE_GUARD]?: () => void;
+  fromDeviceLinkClient?: boolean;
+}
+
+export function expiredPrivateChatAccess(): never {
+  throw new Error('PRIVATE_CHAT_CONTEXT_CHANGED');
+}
+
+export function bindPrivateChatImageAccess(
+  context: PrivateChatContext | null | undefined,
+  input: PrivateChatInput,
+  direct: { assertTopicAccess?: () => void } | null | undefined,
+): PrivateChatContext | null {
+  if (!context?.imageUrls.length) return context ?? null;
+  const guard = input[PRIVATE_CHAT_IMAGE_GUARD] ?? (input.fromDeviceLinkClient
+    ? expiredPrivateChatAccess
+    : direct && (direct.assertTopicAccess ?? expiredPrivateChatAccess));
+  if (!guard) return context;
+  return {
+    ...context,
+    assertCurrent: async () => {
+      await context.assertCurrent?.();
+      guard();
+    },
+  };
+}
 
 export const TRUSTED_DESKTOP_QUEUE_ORIGIN = Symbol('trusted-desktop-queue-origin');
 export const TRUSTED_DESKTOP_PI_COMMAND_SNAPSHOT = 'trustedDesktopPiCommandAuthorization';
@@ -218,8 +249,11 @@ export function stampTrustedDeviceLinkQueuedOrigin(
   item: AgentInputQueuedMessage,
   deviceLinkInvoke: boolean,
   sourceDevice?: MessageSourceDevice,
+  assertTopicAccess?: () => void,
 ): AgentInputQueuedMessage {
-  const stamped = { ...item };
+  const stamped: AgentInputQueuedMessage & PrivateChatInput = { ...item };
+  delete stamped[PRIVATE_CHAT_IMAGE_GUARD];
+  if (deviceLinkInvoke && assertTopicAccess) stamped[PRIVATE_CHAT_IMAGE_GUARD] = assertTopicAccess;
   if (deviceLinkInvoke) stamped.fromDeviceLinkClient = true;
   else delete stamped.fromDeviceLinkClient;
   delete stamped.sourceDevice;
@@ -253,7 +287,7 @@ export function revokeTrustedDesktopQueuedOrigin(item: AgentInputQueuedMessage):
   if ((item.origin as { kind?: unknown } | undefined)?.kind === 'desktop') delete item.origin;
 }
 
-type MakerSendOptions = {
+type MakerSendOptions = PrivateChatInput & {
   readonly [PI_CACHE_RECOVERY_EXPECTATION]?: import('@cindy/maker-core').SendOptions[typeof PI_CACHE_RECOVERY_EXPECTATION];
   /** Main-only live card guard, never serialized to queue history or provider options. */
   readonly [MCP_APP_MESSAGE_GUARD]?: McpAppMessageGuard;
@@ -295,8 +329,6 @@ type MakerSendOptions = {
   fromMobileClient?: boolean;
   /** Coordinator-stamped interface language. Direct wire values are stripped. */
   uiLanguage?: string;
-  /** Coordinator-transmitted provenance for device-link input.enqueue. */
-  fromDeviceLinkClient?: boolean;
   /**
    * 远程设备来源(coordinator 从队列项透传,或直连 maker:send 的 IPC 边界按 invoke
    * context 盖章;wire 值在 stripMainOnlySendOpts 剥掉)。驱动 `[客户端说明]` 与
@@ -436,6 +468,8 @@ export interface MakerSendTransactionDeps {
   ): Promise<void>;
   broadcastSessionCreated(sessionId: string): void;
   prepareSendUserMessage(sessionId: string, message: unknown): Promise<IpcUserMessage>;
+  /** 旧图片已在原消息提交。仅解析路径，不重复写入 imageCacheStore 的提交时间。 */
+  preparePrivateChatMessage?(sessionId: string, message: IpcUserMessage): Promise<IpcUserMessage>;
   /**
    * Direct device-link sends may carry OSS attachment references that need to
    * become local paths before normalization. Keep this after the transaction's
@@ -568,6 +602,8 @@ export interface MakerSendTransactionDeps {
    * 完整可信度说明见 device-link/invoke-context.ts。
    */
   isMobileClientInvoke?(): boolean;
+  /** 只捕获直连 maker:send。队列异步派发时必须使用入队时的连接。 */
+  privateChatInvoke?(): { assertTopicAccess?: () => void } | null;
   /**
    * 被控电脑自身的 device-link 身份(id + 名字),写进 `[客户端说明]` 的「本机」。
    * 缺省时说明只写控制端设备。
@@ -582,12 +618,12 @@ export interface MakerSendTransactionDeps {
    * 伙伴私聊引用回复的 `[引用说明]`:按落库内容里的 `replyQuote` 从库里重读原消息;没有引用时为 null。
    * 逐条都要带(陈述的是「本条」引用了什么),不进 wireNoteMemory 去重。
    */
-  readReplyQuoteNote?(sessionId: string, persistedContent: string | undefined): Promise<string | null>;
+  readReplyQuoteNote?(sessionId: string, persistedContent: string | undefined): Promise<PrivateChatContext | null>;
   /**
    * 私聊话题的 `[话题说明]`(话题开在主对话的哪条消息上);不是私聊话题时为 null。
    * 与 `[客户端说明]` 同层,只进 wire 消息。
    */
-  readBotThreadNote?(sessionId: string): Promise<string | null>;
+  readBotThreadNote?(sessionId: string): Promise<PrivateChatContext | null>;
   /**
    * 逐轮环境说明去重(见 wireNoteMemory.ts):返回本轮真正要前置的段;与上一次已被
    * 引擎接受的内容相同的段不再重复。`force` 在交接首条(原生上下文刚重建)时整体重发。
@@ -1059,6 +1095,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       if (typeof sessionId !== 'string') throwIpcError('INVALID_PARAMS', 'sessionId required');
       assertLegacyHistoryWritable(sessionId);
       const requestedSendOpts = (sendOpts ?? {}) as MakerSendOptions;
+      const privateChatInvoke = deps.privateChatInvoke?.();
       const openLocalPluginEngine = deps.resolveLocalPluginEngine ? await deps.resolveLocalPluginEngine(
         sessionId,
         requestedSendOpts[MAIN_OWNED_SEND_CONTEXT]?.origin.kind === 'desktop'
@@ -1423,11 +1460,19 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
             },
           )
         : null;
+      const preparePrivateChatMessage = deps.preparePrivateChatMessage ?? deps.prepareSendUserMessage;
+      const abortPrivateChat = async (error: unknown): Promise<never> => {
+        await cleanupRejectedMaterialization();
+        throw error;
+      };
       const replyQuoteNote = isOrdinaryUserTurn
-        ? ((await deps.readReplyQuoteNote?.(sessionId, typeof reconcilePersistContent === 'string' ? reconcilePersistContent : undefined).catch(() => null)) ?? null)
+        ? bindPrivateChatImageAccess(await deps.readReplyQuoteNote?.(
+            sessionId, typeof reconcilePersistContent === 'string' ? reconcilePersistContent : undefined,
+          ).catch(handlePrivateChatReadError).catch(abortPrivateChat), requestedSendOpts, privateChatInvoke)
         : null;
       const withReplyQuoteNote = replyQuoteNote
-        ? prependNoteToWireUserMessage(withGoalInactiveNote as HandoffWireMessage, replyQuoteNote)
+        ? await prependPrivateChatContext(withGoalInactiveNote as HandoffWireMessage, replyQuoteNote, sessionId, preparePrivateChatMessage)
+            .catch(abortPrivateChat)
         : withGoalInactiveNote;
       const withSourceNote = messageSourceNote
         ? prependNoteToWireUserMessage(withReplyQuoteNote as HandoffWireMessage, messageSourceNote)
@@ -1462,12 +1507,13 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       // (原生上下文刚重建)整体重发;只有引擎接受后才记为已发送。斜杠命令轮次本来就不带
       // 说明,也不改写记忆——它不代表模型已经看过新的环境。
       const botThreadNote = allowsEnvironmentNotes
-        ? ((await deps.readBotThreadNote?.(sessionId).catch(() => null)) ?? null)
+        ? bindPrivateChatImageAccess(await deps.readBotThreadNote?.(sessionId)
+            .catch(handlePrivateChatReadError).catch(abortPrivateChat), requestedSendOpts, privateChatInvoke)
         : null;
       const repeatableNotes: RepeatableWireNotes = {
         'side-chat': allowsEnvironmentNotes && taskSource === 'side-chat'
           ? SIDE_CHAT_CONTEXT : null,
-        'bot-thread': botThreadNote,
+        'bot-thread': botThreadNote ? JSON.stringify([botThreadNote.text, botThreadNote.imageUrls]) : null,
         'client-environment': mobileClientNote,
         'cindy-make': cindyMakeNote,
         'ui-language': uiLanguageNote,
@@ -1488,8 +1534,10 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       if (plannedNotes['side-chat']) {
         outgoing = prependNoteToWireUserMessage(outgoing as HandoffWireMessage, plannedNotes['side-chat']);
       }
-      if (plannedNotes['bot-thread']) {
-        outgoing = prependNoteToWireUserMessage(outgoing as HandoffWireMessage, plannedNotes['bot-thread']);
+      const sentThread = plannedNotes['bot-thread'] ? botThreadNote : null;
+      if (sentThread) {
+        outgoing = await prependPrivateChatContext(outgoing as HandoffWireMessage, sentThread, sessionId, preparePrivateChatMessage)
+          .catch(abortPrivateChat);
       }
       const appContext = (sess.agentKind !== 'acp' && shouldPrependMobileClientPromptNote(normalized, sess.agentKind))
         ? await mcpAppModelContext(sessionId)
@@ -1497,10 +1545,17 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       if (appContext?.text) {
         outgoing = prependNoteToWireUserMessage(outgoing as HandoffWireMessage, appContext.text);
       }
-      const assertAppCurrent = so[MCP_APP_MESSAGE_GUARD] || appContext?.text
+      const assertPrivateChatCurrent = replyQuoteNote || sentThread
+        ? async () => {
+            if (replyQuoteNote) await assertPrivateChatContextCurrent(replyQuoteNote);
+            if (sentThread) await assertPrivateChatContextCurrent(sentThread);
+          }
+        : undefined;
+      const assertContextCurrent = so[MCP_APP_MESSAGE_GUARD] || appContext?.text || assertPrivateChatCurrent
         ? async () => {
             await so[MCP_APP_MESSAGE_GUARD]?.();
             await appContext?.assertCurrent();
+            if (assertPrivateChatCurrent) await assertPrivateChatCurrent();
           }
         : undefined;
       const meta = await deps.getSessionMeta(sessionId).catch(() => null);
@@ -1696,15 +1751,16 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
         // another Cindy row. Keep later manual Retry attached to the active entry.
         const transcriptUserClientId = persistUserMessage?.clientId
           ?? (so[PI_CACHE_RECOVERY_EXPECTATION] ? so.retryUserClientId : undefined);
+        if (assertPrivateChatCurrent) await assertPrivateChatCurrent();
         // Other-task mail is the only non-scheduler turn whose reply IM relays (channelTurnSignal).
         const sendResult = await withChannelTurnSource(sess.id, channelTurnSourceFor(
           persistUserMessage?.origin,
           persistUserMessage?.botTaskCoordination !== undefined,
         ), () => sess.send(outgoing as never, {
           ...(retryTranscriptUserEntryId ? { retryTranscriptUserEntryId } : {}),
-          ...(assertAppCurrent
+          ...(assertContextCurrent
             ? {
-                beforeProviderStart: assertAppCurrent,
+                beforeProviderStart: assertContextCurrent,
                 resolveAutoReviewUserIntent: async () => {
                   const intent = resolveScheduledIntent
                     ? await resolveScheduledIntent()
@@ -1713,7 +1769,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
                       : undefined);
                   // Session awaits this existing authorization hook after all
                   // preparation (including vision), immediately before dispatch.
-                  await assertAppCurrent();
+                  await assertContextCurrent();
                   return intent;
                 },
               }
@@ -1867,6 +1923,8 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
                 // onPersisted 里可能挂着排队 orca 消息的 accepted 副作用(置 running /
                 // autoBridgePending), 必须 await 完再放行 turn(同直发路径语义)。
                 await persistUserMessage.onPersisted?.();
+                // 落库本身可能与消息撤回或断线并发。授权仍有效才能把背景图交给视觉桥。
+                if (assertPrivateChatCurrent) await assertPrivateChatCurrent();
               }
             : undefined,
           onDispatching: () => {

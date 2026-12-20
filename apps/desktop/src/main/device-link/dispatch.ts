@@ -137,9 +137,11 @@ import {
 } from './sharedTaskMessageOrigin';
 import { isProviderSharePeer, isSharedTaskPeer, parseProviderSharePeer, PROVIDER_SHARE_RELAY_CAPABILITY, SHARED_TASK_CAPABILITY } from '@cindy/device-link';
 import { captureSharedTaskPeer, captureSharedTaskPush, assertSharedTaskInvoke, sharedTaskMetadataTopic, sharedTaskAccessFailure } from './sharedTaskDispatch.js';
+import { getCurrentDbClientSnapshot } from '../localDb/client/current.js';
 import { runAsBackgroundDbRpc } from '../localDb/client/rpcAdmission.js';
 import { fetchLocalMediaToOss } from './mediaFetch';
 import { assertBotHistoryFileAvailable, botHistoryFileUnavailable, fetchBotHistoryFile, getBotHistoryFileKind } from './botHistoryAudio.js';
+import { BOT_IMAGE_UNAVAILABLE, botImageAccess, fetchBotHistoryImage, isBotHistoryImage } from './botHistoryImage.js';
 import { MAX_SHARED_TASK_TOPICS, refreshSharedTaskPeer, releaseSharedTaskWatchesOnWorkdirChange } from './sharedTaskDispatch.js';
 import { admitSharedTaskFsWatchTopics } from './sharedTaskFileAccess.js';
 import { transcribeRemoteVoiceInput } from './voiceTranscribe';
@@ -3143,8 +3145,9 @@ async function handleInvoke(
     : () => undefined;
   const handlerStartedAt = performance.now();
   const timing = new RemoteInvokeTiming();
+  const assertImageAccess = captureImageAccess(src, payload, client);
   const executionPromise = Promise.resolve()
-    .then(() => executeInvoke(src, payload, timing))
+    .then(() => runInvoke(src, payload, timing, assertImageAccess))
     .catch((err): InvokeResultPayload => {
       const message = err instanceof Error ? err.message : String(err);
       log.error(`remote invoke escaped execution boundary from ${shortId(src)}: ${message}`);
@@ -3208,14 +3211,6 @@ async function handleInvoke(
   )) {
     throw new DeviceLinkError('BACKPRESSURE', 'invoke-result could not be queued');
   }
-}
-
-async function executeInvoke(
-  src: string,
-  payload: InvokePayload | undefined,
-  timing: RemoteInvokeTiming,
-): Promise<InvokeResultPayload> {
-  return await runInvoke(src, payload, timing);
 }
 
 function settleRemoteInvokeWithOrphanDeadline(
@@ -3437,6 +3432,10 @@ async function authorizeRemoteBotResult(
   return withRemoteDbAdmission(channel, async () => {
     if (!result.ok) return result;
     try {
+      if (channel === DL_MEDIA_FETCH_CHANNEL && isBotHistoryImage(args?.[0])) {
+        await botImageAccess(result.result).verify();
+        return result;
+      }
       if (channel === DL_MEDIA_FETCH_CHANNEL && getBotHistoryFileKind(args?.[0])) {
         await assertBotHistoryFileAvailable(args?.[0]);
       }
@@ -3462,11 +3461,16 @@ function isBotTopicChannel(channel: string | undefined): boolean {
   return channel === 'local-db:bots:dm-thread:list' || channel === 'local-db:bots:dm-thread:ensure';
 }
 
+function needsBotResultCheck(channel?: string, args?: unknown[]): boolean {
+  return hasRemoteBotSessionLookup() || isBotTopicChannel(channel) ||
+    (channel === DL_MEDIA_FETCH_CHANNEL && isBotHistoryImage(args?.[0]));
+}
+
 /** Revalidate cached/replayed replies without executing a mutation twice. */
 async function sendAuthorizedInvokeResultSafe(
   ...args: Parameters<typeof sendInvokeResultSafe>
 ): Promise<boolean> {
-  if (!hasRemoteBotSessionLookup() && !isBotTopicChannel(args[4]) && !(args[4] === DL_MEDIA_FETCH_CHANNEL && getBotHistoryFileKind(args[5]?.[0]))) {
+  if (!needsBotResultCheck(args[4], args[5]) && !(args[4] === DL_MEDIA_FETCH_CHANNEL && getBotHistoryFileKind(args[5]?.[0]))) {
     return sendInvokeResultSafe(...args);
   }
   const [client, src] = args;
@@ -3576,6 +3580,13 @@ function trySendInvokeResult(
   // 开关撤销和关后重开都使旧投影失效；关系仍有效不代表可继续发送旧额度。
   if (isProviderSharePeer(src) && channel === PROVIDER_SHARE_INSIGHTS_CHANNEL && result.ok
     && !providerShareAccess?.insightsCurrent?.(src, result.result)) result = PROVIDER_SHARE_ACCESS_FAILURE;
+  if (result.ok && channel === DL_MEDIA_FETCH_CHANNEL && isBotHistoryImage(args?.[0])) {
+    try {
+      botImageAccess(result.result).assertCurrent();
+    } catch {
+      result = { ok: false, error: { code: 'MEDIA_FETCH_FAILED', message: BOT_IMAGE_UNAVAILABLE } };
+    }
+  }
   let candidate = result;
   try {
     client.sendInvokeResult(src, requestId, candidate);
@@ -3781,7 +3792,7 @@ function flushRemoteInvokeResultOutbox(onlySrc?: string): void {
       blockedPeers.add(queued.src);
       continue;
     }
-    if ((hasRemoteBotSessionLookup() || isBotTopicChannel(queued.channel)) && queued.result.ok) {
+    if (needsBotResultCheck(queued.channel, queued.args) && queued.result.ok) {
       flushAuthorizedBotOutboxEntry(key, queued, client);
       continue;
     }
@@ -4260,21 +4271,50 @@ function handleSubscriptionFrame(
   return { ok: true, result: { ok: true } };
 }
 
-/** 纯函数:执行远程 invoke 并产出 result(可单测,不依赖 client) */
+const imageInputChannels = new Set([
+  'maker:send', 'maker:steer', 'maker:input:enqueue', 'maker:input:steer',
+  'maker:input:update-content', 'maker:input:update-text', 'maker:input:retry-last-error', 'maker:input:resume',
+]);
+
+// 在入站帧进入异步队列前固定连接和账号。普通任务只有实际引用私聊图片时才触发校验。
+function captureImageAccess(src: string, payload: InvokePayload | undefined, client = activeClient) {
+  if (!payload || (!imageInputChannels.has(payload.channel) &&
+      !(payload.channel === DL_MEDIA_FETCH_CHANNEL && isBotHistoryImage(payload.args?.[0])))) return;
+  const owner = broadcastTap.captureDataOwnerBroadcastScope();
+  const db = getCurrentDbClientSnapshot();
+  const epoch = remoteInvokeLinkEpoch.get(src);
+  const connection = controllerConnectionEpochByDevice.get(src);
+  const generation = controllerLinkGenerationByDevice.get(src);
+  const linked = client && activeClient === client && acceptedLinkControllers.has(src) &&
+    broadcastTap.isDataOwnerBroadcastScopeCurrent(owner);
+  return () => {
+    if (!linked || activeClient !== client || client.getStatus() !== 'online' ||
+        !acceptedLinkControllers.has(src) || !isSameAccountController(src) || currentRemoteInvokeAdmissionFailure(src) ||
+        !db || getCurrentDbClientSnapshot() !== db || !broadcastTap.isDataOwnerBroadcastScopeCurrent(owner) ||
+        remoteInvokeLinkEpoch.get(src) !== epoch || connection === undefined || generation === undefined ||
+        client.getConnectionEpoch() !== connection || client.getPeerLinkGeneration(src) !== generation ||
+        client.needsLinkRecovery(src)) {
+      throw new Error('[ACCESS_REVOKED] Remote control is no longer allowed');
+    }
+  };
+}
+
+/** 执行远程 invoke 并产出 result。 */
 export async function runInvoke(
   src: string,
   payload: InvokePayload | undefined,
   timing = new RemoteInvokeTiming(),
+  assertImageAccess = captureImageAccess(src, payload),
 ): Promise<InvokeResultPayload> {
   if (isProviderSharePeer(src)) return runProviderShareInvoke(src, payload, timing);
-  if (!isSharedTaskPeer(src)) return runAuthorizedInvoke(src, payload, timing);
+  if (!isSharedTaskPeer(src)) return runAuthorizedInvoke(src, payload, timing, assertImageAccess);
   const sharedTask = captureSharedTaskPeer(src);
   try {
     if (!sharedTask || !payload) throw new Error('SharedTask unavailable');
     assertSharedTaskInvoke(sharedTask, payload);
     const result = await runDeviceLinkInvokeContext(
       { controllerDeviceId: src, channel: payload.channel, sharedTask, sharedTaskSetting: { admitted: false } },
-      () => runAuthorizedInvoke(src, payload, timing),
+      () => runAuthorizedInvoke(src, payload, timing, assertImageAccess),
     );
     if (!sharedTask.isCurrent()) throw new Error('SharedTask revoked');
     return result;
@@ -4548,12 +4588,14 @@ export async function abortProviderShareReshareRuns(
 }
 
 async function runAuthorizedInvoke(
-  src: string, payload: InvokePayload | undefined, timing: RemoteInvokeTiming,
+  src: string, payload: InvokePayload | undefined, timing: RemoteInvokeTiming, assertImageAccess?: () => void,
 ): Promise<InvokeResultPayload> {
-  return withRemoteDbAdmission(payload?.channel, () => executeRemoteInvoke(src, payload, timing));
+  return withRemoteDbAdmission(payload?.channel, () => executeRemoteInvoke(src, payload, timing, assertImageAccess));
 }
 
-async function executeRemoteInvoke(src: string, payload: InvokePayload | undefined, timing: RemoteInvokeTiming): Promise<InvokeResultPayload> {
+async function executeRemoteInvoke(
+  src: string, payload: InvokePayload | undefined, timing: RemoteInvokeTiming, assertImageAccess?: () => void,
+): Promise<InvokeResultPayload> {
   if (!payload || typeof payload.channel !== 'string') {
     return { ok: false, error: { code: 'INTERNAL', message: 'malformed invoke payload' } };
   }
@@ -4674,6 +4716,16 @@ async function executeRemoteInvoke(src: string, payload: InvokePayload | undefin
   // 上传 OSS 中转 → 回 { ossKey, mimeType, size }。已过三道 gate,等同受信本地访问。
   if (payload.channel === DL_MEDIA_FETCH_CHANNEL) {
     const args = payload.args ?? [];
+    if (isBotHistoryImage(args[0])) {
+      try {
+        if (args.length !== 1 || !assertImageAccess) throw new Error(BOT_IMAGE_UNAVAILABLE);
+        const result = await timing.measure('handler', () => fetchBotHistoryImage(args[0], assertImageAccess));
+        assertImageAccess();
+        return { ok: true, result };
+      } catch {
+        return { ok: false, error: { code: 'MEDIA_FETCH_FAILED', message: BOT_IMAGE_UNAVAILABLE } };
+      }
+    }
     const historyFileKind = getBotHistoryFileKind(args[0]);
     if (historyFileKind) {
       const unavailable = botHistoryFileUnavailable(historyFileKind);
@@ -4864,7 +4916,7 @@ async function executeRemoteInvoke(src: string, payload: InvokePayload | undefin
         // 来源展示名快照:presence / 目录权威名优先,其次控制帧自报名;只用于归属展示。
         controllerName: resolveControllerName(src, undefined),
         historyView,
-        assertTopicAccess,
+        assertTopicAccess: assertTopicAccess ?? assertImageAccess,
       },
       // provider:list 的首参只承载隧道能力协商，不进入本机 IPC handler。
       () =>

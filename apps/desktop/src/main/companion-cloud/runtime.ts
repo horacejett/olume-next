@@ -21,8 +21,8 @@ import { createCompanionMirror, type CompanionMediaUpload, type CompanionMirrorC
 import { readAllRoomMessages, transcriptPageOf } from './room.js';
 import { isCindyCompanion, mergeCompanionsInto, readProfileSnapshot } from './merge.js';
 import { importCloudHistory } from './materialize.js';
-import { readCompanionDeletionMarker, type CompanionDeletionDisposition } from './retirement.js';
-import type { CompanionCloudState } from './state.js';
+import { COMPANION_INSTALL_KEY, deleteCompanion, readRetirementInstall, readCompanionDeletionMarker, validInstallId, type CompanionDeletionDisposition } from './retirement.js';
+import type { CompanionBotState, CompanionCloudState } from './state.js';
 import { chatRejection, errorCode, isUnreachable, type CompanionApi, type CompanionLog } from './types.js';
 import { COMPANION_PROFILE_KEY, COMPANION_READ_INCOMPLETE, COMPANION_VALUE_TOO_LARGE, createCompanionUploader, isCompanionProfileSnapshot, type CompanionPreferenceValue } from './uploader.js';
 
@@ -109,8 +109,8 @@ export interface CompanionCloudRuntime {
   flushHere: (botId: string) => Promise<CompanionCloudActionResult>;
   /** One of the files in the companion's room, brought to this computer. */
   attachment: (botId: string, mediaId: string) => Promise<CompanionHistoryAttachment>;
-  /** The companion was deleted on its home (this computer): retire its cloud actor (retried until it succeeds). */
-  retire: (botId: string) => Promise<void>;
+  /** 本机删除后申请停用云端主体。重试沿用已确认的归属，冲突后停止。 */
+  retire: (botId: string, options?: { keepLocalProject: boolean }) => Promise<void>;
   /** Demoted here, or homed on this device but owned by another Cindy installation. */
   isShadowed: (botId: string) => boolean;
   /** This installation is confirmed to run the companion (always true without an install guard). */
@@ -125,7 +125,7 @@ export interface CompanionCloudRuntime {
  * installation on the same device defers to it; a record from another device means the
  * companion was handed here.
  */
-export const COMPANION_INSTALL_KEY = 'companion.install.v1';
+export { COMPANION_INSTALL_KEY };
 const INSTALL_RECHECK_MS = 2 * 60_000;
 
 let active: CompanionCloudRuntime | null = null;
@@ -176,6 +176,9 @@ export function startCompanionCloud(input: {
   humanActorId: string;
   selfDeviceId?: string;
   current: () => boolean;
+  /** 均由当前 /me 明确协商，主力归属本身不授予安装条件能力。 */
+  installRetirement?: () => boolean;
+  deleteDisposition?: () => boolean;
   /** Active local companions whose home is this computer (and not demoted). */
   bots: () => CompanionCloudBot[];
   /** A local companion the owner paused: not synced or moved, and a merge asks to resume it first. */
@@ -231,7 +234,7 @@ export function startCompanionCloud(input: {
   // Install guard: which bots this installation runs ('mine'), another install on this device
   // runs ('other'), or another computer ran before handing them here ('handed').
   type InstallOwner = 'mine' | 'other' | 'handed';
-  const installs = new Map<string, { owner: InstallOwner | 'pending'; checkedAt: number }>();
+  const installs = new Map<string, { owner: InstallOwner | 'pending'; checkedAt: number; revision?: number }>();
   const installId = input.host.installationId?.();
   const installOwner = (botId: string) => installId ? installs.get(botId)?.owner : 'mine';
   const pick = (only: Set<string> | null) => input.bots()
@@ -474,39 +477,58 @@ export function startCompanionCloud(input: {
     binding.assertCurrent();
     if (!installId) return 'mine';
     const botId = actor.externalId;
-    const attempt = { owner: installs.get(botId)?.owner ?? 'pending' as const, checkedAt: Date.now() };
+    const guarded = input.installRetirement?.() === true;
+    if (guarded && !validInstallId(installId)) throw new Error('INSTALLATION_ID_INVALID');
+    const known = installs.get(botId);
+    const attempt = { owner: known?.owner ?? 'pending' as const, checkedAt: Date.now(), revision: known?.revision };
     installs.set(botId, attempt);
     function assertCurrent() {
       binding.assertCurrent();
-      if (installs.get(botId) !== attempt) throw new Error('INSTALL_CHECK_REPLACED');
+      if (installs.get(botId) !== attempt || (mode === 'check' && retiring.has(botId))) throw new Error('INSTALL_CHECK_REPLACED');
     }
     const rows = await input.api<Array<{ key: string; value: unknown; revision: number }>>('/preferences', 'GET', undefined, actor.id);
     assertCurrent();
     const row = (Array.isArray(rows) ? rows : []).find(candidate => candidate.key === COMPANION_INSTALL_KEY);
     const record = row?.value && typeof row.value === 'object' ? row.value as { installationId?: unknown; deviceId?: unknown } : {};
+    let revision = row?.revision;
     const current = record.installationId;
     const handedFromOtherDevice = typeof record.deviceId === 'string'
       && !!input.selfDeviceId
       && record.deviceId !== input.selfDeviceId;
+    if (guarded && (!Array.isArray(rows) || rows.filter(item => item.key === COMPANION_INSTALL_KEY).length > 1
+      || (row && (!Number.isSafeInteger(revision) || !revision || revision < 1 || !validInstallId(current))))) {
+      throw new Error('PREFERENCES_RESPONSE_INVALID');
+    }
     let owner: InstallOwner = handedFromOtherDevice
       ? 'handed'
       : current === installId
         ? 'mine'
         : 'other';
     // A hand-over is completed by the take-over (which overwrites), never by this check.
-    if ((owner === 'other' && (mode === 'takeover' || typeof current !== 'string')) || (owner === 'handed' && mode !== 'check')) {
+    // 仅显式接管可以为相同 ID 重建已失效的会话绑定。后台检查不续签。
+    const reclaim = guarded && mode === 'takeover';
+    if (reclaim || (owner === 'other' && (mode === 'takeover' || typeof current !== 'string')) || (owner === 'handed' && mode !== 'check')) {
       try {
         await input.api('/preferences', 'POST', { operationId: `cinstall:${actor.id}:${installId}:${row?.revision ?? 0}`,
           key: COMPANION_INSTALL_KEY, expectedRevision: row?.revision ?? 0,
           value: { installationId: installId, ...(input.selfDeviceId ? { deviceId: input.selfDeviceId } : {}) } }, actor.id);
-        owner = 'mine';
+        assertCurrent();
+        if (guarded && input.selfDeviceId) {
+          // 认领回执可能是历史重放。必须读回本次 CAS 产生的同设备、同安装和相邻版本。
+          const confirmed = await readRetirementInstall(input.api, actor.id, input.selfDeviceId, installId);
+          revision = confirmed?.expectedInstallRevision;
+          owner = revision === (row?.revision ?? 0) + 1 ? 'mine' : 'other';
+        } else owner = 'mine';
       } catch (error) {
         // Another installation on this device claimed it first.
         if (!chatRejection(error, 409, 'REVISION_CONFLICT')) throw error;
+        if (guarded) owner = 'other';
       }
     }
     assertCurrent();
-    installs.set(botId, { owner, checkedAt: Date.now() });
+    // 旧版未声明设备的记录仍按原协议同步，不能作为停用时的版本证明。
+    const confirmed = owner === 'mine' && (record.deviceId === input.selfDeviceId || revision !== row?.revision);
+    installs.set(botId, { owner, checkedAt: Date.now(), revision: confirmed ? revision : undefined });
     return owner;
   }
 
@@ -518,7 +540,7 @@ export function startCompanionCloud(input: {
     const result = claimInstall(actor, 'check', binding);
     const attempt = installs.get(actor.externalId);
     void result.then(owner => {
-      if (!binding.current() || takingOver.has(actor.externalId)) return;
+      if (!binding.current() || takingOver.has(actor.externalId) || retiring.has(actor.externalId)) return;
       // Handed here before this computer ever saw the move: take the existing copy over.
       if ((owner === 'handed' || (owner === 'mine' && state.isDemoted(actor.externalId))) && input.host.materializer) scheduleAuto(actor);
       if (owner !== known?.owner) { publish(); uploads.kick(actor.externalId); mirrors.kick(actor.externalId); }
@@ -577,14 +599,149 @@ export function startCompanionCloud(input: {
     }).finally(() => { if (binding.current()) autoPending.delete(botId); });
   }
 
-  /** Retire only from the installation that may run it: another Cindy on this computer may own it. */
-  async function retireOwned(actor: CompanionRuntimeActor) {
+  function clearRetirement(botId: string, id: string, conflict = false) {
+    const saved = state.bot(botId);
+    if (saved && saved.actorId !== id) return;
+    if (!conflict && !saved?.retirePending && !saved?.retireConflict) return;
+    state.update(botId, id, entry => {
+      delete entry.retirePending;
+      delete entry.retireDisposition;
+      delete entry.retireInstall;
+      if (conflict) {
+        entry.retireConflict = true;
+        entry.demoted = true;
+      } else delete entry.retireConflict;
+    });
+  }
+
+  // 同一份意图只能有一次在途写入。重连读到旧状态时不与前台删除并发。
+  const retiring = new Set<string>();
+  async function retireOwned(actor: CompanionRuntimeActor, disposition?: CompanionDeletionDisposition) {
+    const { id, externalId: botId } = actor;
+    const entry = state.bot(botId);
+    if (retiring.has(botId) || (entry && entry.actorId !== id)) return;
+    retiring.add(botId);
+    try {
+      if (entry?.retireInstall || disposition) {
+        // 能力在重连后消失时冻结原意图，不降级成旧版无条件请求。
+        if (input.installRetirement?.() === true) await retireWithInstall(actor, disposition);
+      } else if (input.installRetirement?.() === true || entry?.retireDisposition) {
+        // 旧版待重试只有 actor，没有可复用的安装版本，不能给它借用新安装的证明。
+        clearRetirement(botId, id, true);
+        invalidateBinding(botId);
+        publish();
+      } else {
+        await retireLegacy(actor);
+      }
+    } finally {
+      retiring.delete(botId);
+    }
+  }
+
+  async function retireWithInstall(actor: CompanionRuntimeActor, requested?: CompanionDeletionDisposition) {
+    const { id, externalId: botId } = actor;
+    const self = input.selfDeviceId;
+    const binding = bind(actor);
+    const saved = state.bot(botId);
+    const previous = saved?.retireInstall;
+    const disposition = saved?.retireDisposition ?? requested;
+    const cached = installs.get(botId);
+    const revision = previous?.expectedInstallRevision ?? cached?.revision;
+    const current = () => binding.current() && input.installRetirement?.() === true
+      && !takingOver.has(botId) && !moves.has(botId) && !state.isDemoted(botId)
+      && (state.bot(botId)?.actorId ?? id) === id
+      && input.actors?.().filter(row => row.kind === 'bot' && row.externalId === botId).length === 1;
+    if (!self || !input.humanActorId || actor.homeDeviceId !== self || !current()) return;
+    const stop = (home?: Record<string, unknown>) => {
+      if (!binding.current()) return;
+      if (home) activeActor(botId)!.homeDeviceId = typeof home.homeDeviceId === 'string' ? home.homeDeviceId : null;
+      clearRetirement(botId, id, !home);
+      invalidateBinding(botId);
+      publish();
+      void input.refresh?.().catch(() => undefined);
+    };
+    if (!disposition || (previous && (previous.expectedHomeDeviceId !== self || previous.expectedInstallationId !== installId))) {
+      stop();
+      return;
+    }
+    const remember = (proof: NonNullable<CompanionBotState['retireInstall']>) => state.update(botId, id, next => {
+      next.retirePending = true;
+      next.retireDisposition = disposition;
+      next.retireInstall = proof;
+    });
+    // 先冻结已经确认的版本，即使下一次读取断网也只能按这个版本重试。
+    if (!previous && revision && Number.isSafeInteger(revision) && revision > 0
+      && validInstallId(installId) && cached?.owner === 'mine') {
+      remember({ expectedHomeDeviceId: self, expectedInstallationId: installId, expectedInstallRevision: revision });
+    }
+    // 删除不能认领。旧请求必须复读同一版本，不能借用相同 ID 的新绑定。
+    const install = await readRetirementInstall(input.api, id, self, installId).catch(error => {
+      if (!state.bot(botId)?.retireInstall) stop();
+      throw error;
+    });
+    if (!current()) return;
+    if (!install || (revision !== undefined && install.expectedInstallRevision !== revision)) {
+      stop();
+      return;
+    }
+    if (!state.bot(botId)?.retireInstall) remember(install);
+    const authorized = () => {
+      const pending = state.bot(botId);
+      return current() && pending?.actorId === id && pending.retirePending === true
+        && pending.retireDisposition === disposition && pending.retireInstall?.expectedInstallRevision === install.expectedInstallRevision
+        && pending.retireInstall.expectedInstallationId === installId && pending.retireInstall.expectedHomeDeviceId === self;
+    };
+    let lostResponse: unknown;
+    try {
+      await deleteCompanion({ api: input.api, actorId: id, disposition, install,
+        companionDeleteDisposition: input.deleteDisposition?.() ? 1 : 0, isAuthorized: authorized });
+    } catch (error) {
+      if (!binding.current()) return;
+      const home = chatRejection(error, 409, 'HOME_DEVICE_CONFLICT');
+      if (home || chatRejection(error, 409, 'INSTALLATION_CONFLICT')) {
+        stop(home ?? undefined);
+        return;
+      }
+      if (!isUnreachable(error)) {
+        if (chatRejection(error, 400, 'INVALID_INPUT')) stop();
+        if (error instanceof Error && 'status' in error && (error.status === 401 || error.status === 403 || error.status === 404)) {
+          void input.refresh?.().catch(() => undefined);
+        }
+        throw error;
+      }
+      lostResponse = error;
+    }
+    if (authorized()) await confirmRetirement(actor, disposition, authorized, lostResponse);
+  }
+
+  // 不能凭一次 PATCH 或事件处置项目。读回唯一的停用记录和真人处置，回执丢失也走同一路径。
+  async function confirmRetirement(
+    actor: CompanionRuntimeActor, disposition: CompanionDeletionDisposition, authorized: () => boolean, lostResponse: unknown,
+  ) {
+    const { id, externalId: botId } = actor;
+    const actors = await input.api<CompanionRuntimeActor[]>('/actors');
+    if (!authorized()) return;
+    const matches = actors.filter(row => row.kind === 'bot' && row.externalId === botId);
+    const retired = matches[0];
+    if (matches.length !== 1 || retired?.id !== id || retired.disabled !== true || retired.homeDeviceId !== null) {
+      throw lostResponse ?? new Error('COMPANION_RETIREMENT_UNCONFIRMED');
+    }
+    const marker = await readCompanionDeletionMarker(input.api, id, retired.deleteDisposition);
+    if (!authorized()) return;
+    if (marker?.disposition !== disposition) throw new Error('COMPANION_DISPOSITION_UNCONFIRMED');
+    Object.assign(activeActor(botId)!, { disabled: true, homeDeviceId: null, deleteDisposition: disposition });
+    clearRetirement(botId, id);
+    invalidateBinding(botId);
+    publish();
+  }
+
+  async function retireLegacy(actor: CompanionRuntimeActor) {
     const binding = bind(actor);
     if (!binding.current()) return;
     // 另一套安装可以在缓存有效期内接管同一台电脑。停用和重试前重新核对安装归属。
     const owner = await claimInstall(actor, 'handed', binding);
     if (!binding.current()) return;
-    if (owner !== 'mine') {
+    if (owner !== 'mine' || input.installRetirement?.() === true) {
       state.update(actor.externalId, actor.id, entry => { delete entry.retirePending; });
       publish();
       return;
@@ -746,6 +903,7 @@ export function startCompanionCloud(input: {
       // Taking over from this installation also takes it from another install on the same device.
       demoteNow(actor);
       if (await claimInstall(actor, 'takeover', binding) !== 'mine') return { ok: false, code: 'FAILED' };
+      clearRetirement(botId, actor.id);
       await materialize(actor, binding);
       binding.assertCurrent();
     } catch (error) {
@@ -843,7 +1001,7 @@ export function startCompanionCloud(input: {
         if (actor.disabled) {
           // Deleted on its main computer (perhaps while this one was offline): a copy here is no
           // longer the companion, so it is hidden and stopped like any other old copy.
-          if (entry?.retirePending) state.update(botId, actor.id, next => { delete next.retirePending; });
+          if (entry?.retirePending && (!entry.retireInstall || actor.homeDeviceId === null)) clearRetirement(botId, actor.id);
           if (local && local.status !== 'deleting') {
             if (!entry?.demoted) state.update(botId, actor.id, next => {
               next.demoted = true;
@@ -859,13 +1017,18 @@ export function startCompanionCloud(input: {
         if (entry?.retirePending && entry.actorId === actor.id && actor.homeDeviceId !== self) {
           // Another computer took the companion over before the retry: the deletion here only
           // removed a copy (as with HOME_DEVICE_CONFLICT), and must not retire it if handed back.
-          state.update(botId, actor.id, next => { delete next.retirePending; });
+          clearRetirement(botId, actor.id);
         } else if (entry?.retirePending && entry.actorId === actor.id) {
           if (Date.now() >= (autoRetryAt.get(`retire:${botId}`) ?? 0)) {
             autoRetryAt.set(`retire:${botId}`, Date.now() + AUTO_RETRY_MS);
             void retireOwned(actor).catch(error => input.log?.warn('Companion retire will retry', { actorId: actor.id, code: errorCode(error) }));
           }
           continue;
+        }
+        if (retiring.has(botId)) continue;
+        if (entry?.actorId === actor.id && entry.retireConflict) {
+          if (actor.homeDeviceId === self) continue;
+          clearRetirement(botId, actor.id);
         }
         if (actor.homeDeviceId === self && local && (!entry?.demoted || installOwner(botId) === 'other')
           && !materializing.has(botId) && !autoPending.has(botId)) checkInstall(actor);
@@ -893,7 +1056,7 @@ export function startCompanionCloud(input: {
       }
       if (!actor) return { ok: false, code: 'FAILED' };
       const externalId = actor.externalId;
-      if (takingOver.has(externalId) || moves.has(externalId) || autoPending.has(externalId) || materializing.has(externalId)) return { ok: false, code: 'BUSY' };
+      if (retiring.has(externalId) || takingOver.has(externalId) || moves.has(externalId) || autoPending.has(externalId) || materializing.has(externalId)) return { ok: false, code: 'BUSY' };
       takingOver.add(externalId);
       try {
         return await takeOverActor(actor, self);
@@ -1049,7 +1212,7 @@ export function startCompanionCloud(input: {
       return file;
     },
 
-    async retire(botId) {
+    async retire(botId, options) {
       const self = input.selfDeviceId;
       const actor = actorOf(botId);
       // A demoted copy is not the companion: deleting it never touches the cloud.
@@ -1057,13 +1220,20 @@ export function startCompanionCloud(input: {
       const bound = state.bot(botId);
       if ((bound && bound.actorId !== actor.id) || activeActor(botId)?.id !== actor.id
         || autoPending.has(botId) || takingOver.has(botId) || materializing.has(botId) || moves.has(botId)) return;
-      state.update(botId, actor.id, entry => { entry.retirePending = true; });
-      await retireOwned(actor);
+      if (bound?.retireConflict) return;
+      if (bound?.retirePending) return retireOwned(actor);
+      if (input.installRetirement?.() === true) {
+        // OLUME 既有删除确认没有跨设备清除项目的授权，默认保留。
+        await retireOwned(actor, options?.keepLocalProject === false ? 'purge' : 'keep_project');
+      } else {
+        state.update(botId, actor.id, entry => { entry.retirePending = true; });
+        await retireOwned(actor);
+      }
     },
 
     isShadowed: botId => state.isDemoted(botId) || installOwner(botId) === 'other',
     installConfirmed(botId, expectedActorId) {
-      if (!live() || installOwner(botId) !== 'mine') return false;
+      if (!live() || installOwner(botId) !== 'mine' || state.bot(botId)?.retireConflict) return false;
       if (!input.actors) return !expectedActorId;
       const actor = activeActor(botId);
       return !!actor && actor.homeDeviceId === input.selfDeviceId && (!expectedActorId || actor.id === expectedActorId)

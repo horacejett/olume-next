@@ -44,7 +44,7 @@ vi.mock('ws', async () => {
 import { withChatServer } from '../chatServer.js';
 import { createCompanionHomeRegistry } from '../../companion-cloud/homes.js';
 import { createCompanionCloudState } from '../../companion-cloud/state.js';
-import type { CompanionCloudHost } from '../../companion-cloud/runtime.js';
+import { activeCompanionCloud, type CompanionCloudHost } from '../../companion-cloud/runtime.js';
 import type { BotGroupChatService, BotGroupChatServiceDeps } from '../botGroupChatService.js';
 
 const selfId = '30000000-0000-4000-8000-000000000001';
@@ -83,7 +83,7 @@ describe('Chat Server cloud companions', () => {
     vi.stubEnv('XDT_ISOLATED', '1');
     fixture.profiles = [{ id: 'local-bot', displayName: 'Mia', avatar: null, status: 'active' }];
     fixture.sockets = [];
-    me = { actor: { id: selfId }, deviceId: 'desk-1', capabilities: { companionHome: true, directRoomClaim: true } };
+    me = { actor: { id: selfId, kind: 'human' }, deviceId: 'desk-1', capabilities: { companionHome: true, directRoomClaim: true } };
     home = null; claimed = false;
     directMembers = [{ id: selfId, state: 'joined' }, { id: botActor, state: 'joined' }];
     patch = () => { home = 'desk-1'; return { body: { id: botActor, homeDeviceId: 'desk-1' } }; };
@@ -100,6 +100,46 @@ describe('Chat Server cloud companions', () => {
     service = withChatServer({ listGroups: vi.fn(async () => ({ ok: true, groups: [] })), dispose: vi.fn() } as unknown as BotGroupChatService, deps);
   });
   afterEach(() => { service.dispose(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.clearAllMocks(); });
+
+  it.each([undefined, '1', true, 2, 1])('只有 /me 明确声明安装条件版本 1 才使用受保护的停用请求（%s）', async version => {
+    claimed = true;
+    home = 'desk-1';
+    host.installationId = () => 'dev-A';
+    me = { ...me, capabilities: { companionHome: true, companionDeleteDisposition: 1, companionInstallRetirementVersion: version } };
+    const key = 'companion.install.v1';
+    const row = { key, value: { deviceId: home, installationId: 'dev-A' }, revision: 3 };
+    fixture.handle.mockImplementation((route, method, body) => {
+      if (route.startsWith('/preferences') && method === 'GET') return { body: [row] };
+      if (route === '/preferences' && method === 'POST') return { status: 409, body: { error: { code: 'INSTALLATION_CONFLICT' } } };
+      return respond(route, method, body);
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    const cloud = activeCompanionCloud()!;
+    await cloud.retire('local-bot', { keepLocalProject: true });
+    if (version !== 1) {
+      expect(calls('/preferences', 'POST')).toHaveLength(0);
+      expect(calls(`/actors/${botActor}`, 'PATCH').map(call => call[2])).toEqual([
+        { homeDeviceId: home, expectedHomeDeviceId: home, disabled: true },
+      ]);
+      return;
+    }
+    expect(calls('/preferences?key=' + key).at(-1)?.[3]).toBe(botActor);
+    const marker = calls('/preferences', 'POST').at(-1);
+    expect(marker?.[2]).toMatchObject({ expectedInstallationId: 'dev-A', expectedInstallRevision: 3,
+      expectedRevision: 0, value: { actorId: botActor, disposition: 'keep_project' } });
+    expect(marker?.[3]).toBeUndefined();
+    expect(calls(`/actors/${botActor}`, 'PATCH')).toHaveLength(0);
+    expect(cloud.state.bot('local-bot')?.retirePending).toBeUndefined();
+  });
+
+  it.each([undefined, 'bot'])('安装条件已开启但 /me 缺少真人身份时停用云端主力入口（%s）', async kind => {
+    claimed = true;
+    me = { ...me, actor: { id: selfId, kind }, capabilities: { companionHome: true, companionInstallRetirementVersion: 1 } };
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(activeCompanionCloud()).toBeNull();
+    expect(calls(`/actors/${botActor}`, 'PATCH')).toHaveLength(0);
+    expect(calls('/preferences', 'POST')).toHaveLength(0);
+  });
 
   it('claims an empty home for this computer once', async () => {
     claimed = true;
