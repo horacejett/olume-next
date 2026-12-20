@@ -198,10 +198,15 @@ describe('provider.bind frames', () => {
     );
   });
 
+  it.each(['feishu', 'discord'] as const)('accepts %s provider binding', provider => {
+    roundTrip(makeProviderBindStart({ requestId: 'request-1', provider }));
+    roundTrip(makeProviderBindState({ ...PENDING, provider }));
+  });
+
   it('rejects unknown providers and unsafe links', () => {
     const start = makeProviderBindStart({ requestId: 'request-1', provider: 'telegram' });
     expectReject(
-      { ...start, payload: { ...start.payload, provider: 'discord' } },
+      { ...start, payload: { ...start.payload, provider: 'unsupported' } },
       'provider.bind.start.provider',
     );
     const state = makeProviderBindState(PENDING);

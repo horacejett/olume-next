@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderPrefsView, SlackHookView } from '../../../../shared/hookControlIpc';
 import { IM_DEFAULT_SETTINGS } from '../../../../shared/imDefaultSettings';
 
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({
     t: (key: string, vars?: { provider?: string }) =>
       vars?.provider ? `${key}:${vars.provider}` : key,
