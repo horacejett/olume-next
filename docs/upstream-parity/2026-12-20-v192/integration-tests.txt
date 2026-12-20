@@ -226,12 +226,14 @@ src/renderer/__tests__/voiceInputDraftDecoration.test.ts
 src/renderer/__tests__/voiceInputEnterToSend.test.ts
 src/renderer/__tests__/voiceTooltipControl.test.tsx
 src/renderer/components/chat/__tests__/MailCardEditor.test.tsx
+src/renderer/components/chat/__tests__/MessageSourceLabels.test.tsx
 src/renderer/components/settings/__tests__/CustomProviderDialogAccessibility.test.tsx
 src/renderer/components/settings/__tests__/HookWorkspacePrefsEditor.test.tsx
 src/renderer/components/settings/__tests__/StorageManagementCard.ownerSwitch.test.tsx
 src/renderer/components/settings/__tests__/StorageManagementCard.test.tsx
 src/renderer/components/settings/__tests__/VoiceSpeakerEnrollmentDialog.test.tsx
 src/renderer/components/settings/__tests__/VoiceSpeakerFilterCard.test.tsx
+src/renderer/components/sidebar/__tests__/Sidebar.lazy-feature-content.test.tsx
 src/renderer/features/bots/__tests__/botModelChainEditor.test.tsx
 src/renderer/features/bots/voice/__tests__/CompanionVoicePanel.test.tsx
 src/renderer/features/bots/voice/__tests__/CompanionVoiceSettings.test.tsx
@@ -246,6 +248,8 @@ src/renderer/features/bots/voice/__tests__/speechVoiceLabelCache.test.ts
 src/renderer/features/bots/voice/__tests__/useMessageReadAloud.test.tsx
 src/renderer/features/cc-agent/lib/__tests__/sessionRefreshSequence.test.ts
 src/renderer/features/cc-agent/workdir-browse/__tests__/FileBodyViewShortcutLightbox.test.tsx
+src/renderer/features/peer-inbox/__tests__/PeerInboxFeatureLayout.test.tsx
+src/renderer/features/peer-inbox/__tests__/peerInboxRoute.test.tsx
 src/renderer/features/peer-inbox/__tests__/peerInboxView.test.ts
 src/renderer/features/peer-inbox/__tests__/usePeerInboxSelection.test.tsx
 src/renderer/hooks/__tests__/useVoiceInputSettings.overrideReset.test.ts
