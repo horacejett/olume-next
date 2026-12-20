@@ -4,7 +4,7 @@ import * as locks from '../../device-link/crossProcessLock';
 import os from 'node:os';
 import path from 'node:path';
 
-import { nextBotModelRoute, botModelRouteRuntimeKey } from '../../../shared/botModelChain';
+import { nextBotModelRoute, botModelRouteRuntimeKey, selectBotFallbackRoute } from '../../../shared/botModelChain';
 import { createBotModelRouteReconciler } from '../../maker-ipc/botModelRouteReconciler';
 import { modelGroupsStore } from '../../model-groups/store';
 import type { ProviderView } from '@cindy/model-providers';
@@ -407,6 +407,26 @@ describe('local model groups at BOT dispatch', () => {
     expect(await readEffectiveBotModelChain({}, options)).toEqual([saved]);
     expect((await readBotDispatchSelection({ modelChainOverride: [saved] }, { ...options, rootPath: await testRoot() })).chain)
       .toEqual([{ harness: 'pi', model: 'saved', providerId: 'original', effort: '', fastMode: false }]);
+  });
+
+  it('can fail over to the only remaining same-model source after a provider disconnects', async () => {
+    const rootPath = await testRoot();
+    const config = { modelChainOverride: [{ ...saved, providerId: 'custom', model: 'same-name' }] };
+    await modelGroupsStore(rootPath).writePatchAtomic({ routes: [{
+      id: 'work', name: 'Work', strategy: 'order', candidates: [source('custom'), source('xd')],
+    }] });
+    const before = await readBotDispatchSelection(config,
+      { rootPath, providers: [provider('custom', false), provider('xd')] });
+    const failed = before.chain[0]!;
+    expect(failed.providerId).toBe('xd');
+    const { chain } = await readBotDispatchSelection(config,
+      { rootPath, providers: [provider('custom'), provider('xd', false)] });
+    expect(chain.map(route => route.providerId)).toEqual(['custom']);
+    const visited = [botModelRouteRuntimeKey(failed)];
+    expect(selectBotFallbackRoute(chain, failed, visited, null)).toEqual({ route: chain[0], routeLocked: false });
+    expect(nextBotModelRoute(chain, failed, [...visited, botModelRouteRuntimeKey(chain[0]!)])).toBeNull();
+    expect(nextBotModelRoute(chain, { ...failed, providerId: null })).toBeNull();
+    expect(nextBotModelRoute([{ ...chain[0], modelGroup: undefined }], failed)).toBeNull();
   });
 
   it('does not carry the primary effort into a fallback that has no effort options', async () => {

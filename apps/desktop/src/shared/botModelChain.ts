@@ -97,7 +97,11 @@ export function botModelRouteIndex(
     .map((route, index) => ({ route, index }))
     .filter(({ route }) => route.harness === current.harness && route.model === current.model
       && (route.agentDeviceId ?? null) === (current.agentDeviceId ?? null));
-  return legacyMatches.length === 1 ? legacyMatches[0]!.index : -1;
+  if (legacyMatches.length !== 1) return -1;
+  const match = legacyMatches[0]!;
+  // 模型组会在重试前剔除断开的来源。另一个明确指定的同名来源仍可重试，
+  // 只有旧的普通链或尚未确定来源的会话继续按模型名定位。
+  return current.providerId && match.route.modelGroup ? -1 : match.index;
 }
 
 const range = (from: number, to: number): number[] =>
