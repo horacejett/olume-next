@@ -8,6 +8,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./history-roles": "./src/xdt-helper/_history_roles.ts",
     "./computer": "./src/computer/index.ts"
   },
   "scripts": {

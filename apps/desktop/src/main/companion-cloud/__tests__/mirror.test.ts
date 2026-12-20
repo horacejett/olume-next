@@ -83,7 +83,7 @@ describe('splitMirrorText', () => {
   });
 });
 
-function setup(rows: CompanionMirrorRow[], failImport?: (call: number) => boolean, uploadMedia?: Parameters<typeof createCompanionMirror>[0]['uploadMedia']) {
+function setup(rows: CompanionMirrorRow[], failImport?: (call: number) => boolean, uploadMedia?: Parameters<typeof createCompanionMirror>[0]['uploadMedia'], syncSince?: number) {
   let imports = 0;
   const { api, calls } = fakeApi((route, method) => {
     if (route === '/conversations' && method === 'POST') return { id: ROOM };
@@ -98,7 +98,7 @@ function setup(rows: CompanionMirrorRow[], failImport?: (call: number) => boolea
   const after = (cursor: CompanionMirrorCursor) => (r: CompanionMirrorRow) =>
     r.createdAt > cursor.createdAt || (r.createdAt === cursor.createdAt && r.id > cursor.id);
   const mirror = createCompanionMirror({
-    api, state, humanActorId: () => 'human',
+    api, state, humanActorId: () => 'human', syncSince: () => syncSince,
     canonicalSession: async () => 'session-1',
     rowsAfter: async (_sessionId, cursor, limit) => rows.filter(after(cursor))
       .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)).slice(0, limit),
@@ -112,6 +112,13 @@ function setup(rows: CompanionMirrorRow[], failImport?: (call: number) => boolea
 }
 
 describe('companion conversation mirror', () => {
+  it('恢复同步时跳过停用期间的本机消息，包括后续回扫', async () => {
+    const t = setup([user('私有', { createdAt: 99 }), reply('恢复后', { createdAt: 100 })], undefined, undefined, 100);
+    await t.mirror.syncBot('bot', 'actor', 'Mia');
+    await t.mirror.syncBot('bot', 'actor', 'Mia');
+    expect(t.imported().flat().map(m => m.content[0]?.text)).toEqual(['恢复后']);
+  });
+
   it('creates the deterministic room once and imports authored messages in order', async () => {
     const rows = [user('hi'), row('tool_use', {}), reply('hello')];
     const t = setup(rows);

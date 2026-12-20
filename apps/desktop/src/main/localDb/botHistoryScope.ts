@@ -1,3 +1,5 @@
+import { parseBotMemoryScopeKey } from '@cindy/maker-core';
+import type { DbClient } from './client/DbClient.js';
 import { getDbClient } from './client/current.js';
 import { createLogger } from '../logger.js';
 
@@ -5,7 +7,7 @@ const log = createLogger('bot-history-scope');
 
 export type BotHistoryScope =
   | { kind: 'unscoped' }
-  | { kind: 'bot'; botId: string }
+  | { kind: 'bot'; botId: string; role: string }
   | { kind: 'denied' };
 
 /**
@@ -16,13 +18,14 @@ export type BotHistoryScope =
 export async function resolveBotHistoryScope(
   callerSessionId: string | undefined,
   callerMemoryScopeKey: string | undefined,
+  client?: DbClient,
 ): Promise<BotHistoryScope> {
   if (!callerSessionId) {
     return callerMemoryScopeKey?.startsWith('bot:') ? { kind: 'denied' } : { kind: 'unscoped' };
   }
-  const row = await getDbClient().queryOne<{ source: string; botId: string | null }>(
+  const row = await (client ?? getDbClient()).queryOne<{ source: string; botId: string | null; role: string }>(
     `SELECT s.source AS source,
-            bsl.bot_id AS botId
+            bsl.bot_id AS botId, bsl.role AS role
        FROM sessions s
        LEFT JOIN bot_session_links bsl ON bsl.session_id = s.id
       WHERE s.id = ?
@@ -30,24 +33,33 @@ export async function resolveBotHistoryScope(
     [callerSessionId],
   );
   if (!row) return { kind: 'denied' };
+  if (callerMemoryScopeKey?.startsWith('bot:') &&
+      (row.source !== 'bot' || !row.botId || parseBotMemoryScopeKey(callerMemoryScopeKey) !== row.botId)) {
+    return { kind: 'denied' };
+  }
   if (row.source !== 'bot') return { kind: 'unscoped' };
   if (!row.botId) {
     log.warn('Bot Session is missing its ownership link', { sessionId: callerSessionId });
     return { kind: 'denied' };
   }
-  return { kind: 'bot', botId: row.botId };
+  return { kind: 'bot', botId: row.botId, role: row.role };
 }
 
 export async function resolveBotHistorySessionIds(
   callerSessionId: string | undefined,
   callerMemoryScopeKey: string | undefined,
+  client: DbClient = getDbClient(),
 ): Promise<string[] | null> {
-  const scope = await resolveBotHistoryScope(callerSessionId, callerMemoryScopeKey);
+  const scope = await resolveBotHistoryScope(callerSessionId, callerMemoryScopeKey, client);
   if (scope.kind === 'unscoped') return null;
   if (scope.kind === 'denied') return [];
+  return listBotHistorySessionIds(scope.botId, client);
+}
+
+export async function listBotHistorySessionIds(botId: string, client: DbClient): Promise<string[]> {
   // The Bot's own sessions plus the background tasks it started (ordinary
   // `desktop` sessions without a bot_session_links row).
-  const rows = await getDbClient().query<{ sessionId: string }>(
+  const rows = await client.query<{ sessionId: string }>(
     `SELECT sessionId FROM (
        SELECT session_id AS sessionId, created_at AS createdAt
          FROM bot_session_links
@@ -58,7 +70,7 @@ export async function resolveBotHistorySessionIds(
         WHERE requesting_bot_id = ? AND child_session_id IS NOT NULL
      )
      ORDER BY createdAt DESC`,
-    [scope.botId, scope.botId],
+    [botId, botId],
   );
   return [...new Set(rows.map((row) => row.sessionId))];
 }

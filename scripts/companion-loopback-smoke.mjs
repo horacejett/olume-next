@@ -11,6 +11,8 @@ import { pathToFileURL } from 'node:url';
 if (!process.argv[2]) throw new Error('请指定 OLUME 云服务源码目录');
 // 需要云端真实声明能力。缺省仍可用旧仓验证原合同。
 const installRetirement = process.argv.includes('--install-retirement');
+const verifyRoom = process.argv.includes('--room-history') ? 'supported'
+  : process.argv.includes('--legacy-room-history') ? 'legacy' : undefined;
 const root = resolve(import.meta.dirname, '..');
 const entry = resolve(process.argv[2], 'services/companion-cloud/index.ts');
 const { createCompanionCloud } = await import(pathToFileURL(entry).href);
@@ -63,6 +65,7 @@ try {
   ], {
     cwd: join(root, 'apps/desktop'),
     env: { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, XDT_ISOLATED: '1', OLUME_CHAT_LOOPBACK_URL: url,
+      ...(verifyRoom ? { OLUME_EXPECT_ROOM_HISTORY: verifyRoom } : {}),
       ...(installRetirement ? { OLUME_EXPECT_INSTALL_RETIREMENT: '1' } : {}) },
     stdio: 'inherit',
   });

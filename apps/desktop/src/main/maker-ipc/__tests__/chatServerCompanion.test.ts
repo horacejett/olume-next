@@ -101,6 +101,21 @@ describe('Chat Server cloud companions', () => {
   });
   afterEach(() => { service.dispose(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.clearAllMocks(); });
 
+  it('保留同步关闭的本机 BOT，既不登记主力也不读取其远程房间', async () => {
+    home = 'laptop';
+    host.readCloudSync = async () => new Map([['local-bot', { off: true }]]);
+    await vi.advanceTimersByTimeAsync(2000);
+    const runtime = activeCompanionCloud()!;
+    expect(runtime.isLocalOnly('local-bot')).toBe(true);
+    expect(await runtime.searchOwnRoom('local-bot', 'tea')).toBeNull();
+    expect(await runtime.readOwnRoomHistory('local-bot')).toBeNull();
+    expect(await runtime.searchOtherRooms('tea', {})).toEqual({ hits: [], failed: [], incomplete: false });
+    expect(calls('/conversations', 'POST')).toHaveLength(0);
+    expect(calls('/executions/claim')).toHaveLength(0);
+    expect(calls('/actors/' + botActor, 'PATCH')).toHaveLength(0);
+    expect(host.homes.homeOf('local-bot')).toBeUndefined();
+  });
+
   it.each([undefined, '1', true, 2, 1])('只有 /me 明确声明安装条件版本 1 才使用受保护的停用请求（%s）', async version => {
     claimed = true;
     home = 'desk-1';

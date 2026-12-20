@@ -1,3 +1,4 @@
+import { DEEP_LINK_URL_PREFIX } from '../../../shared/deepLinkSchemes.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const dbMocks = vi.hoisted(() => ({
@@ -60,7 +61,7 @@ describe('searchSessionsFn', () => {
       {
         messageId: 'm1',
         sessionId: 's1',
-        sessionUrl: 'cindy://session/s1?device=host-device',
+        sessionUrl: `${DEEP_LINK_URL_PREFIX}session/s1?device=host-device`,
         role: 'user',
         ts: 1,
         snippet: '<mark>登录</mark> 报错了',

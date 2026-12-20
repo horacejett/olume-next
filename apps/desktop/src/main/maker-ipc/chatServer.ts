@@ -1,3 +1,4 @@
+import type { CompanionCloudSyncSetting } from '../../shared/companionCloudSync.js';
 import { buildDeepLink, DEEP_LINK_SCHEMES } from '../../shared/deepLinkSchemes.js';
 import { createConversationListState } from '@cindy/maker-shared/chatConversationList';
 /** Production chat transport. The server owns messages and execution leases;
@@ -376,6 +377,8 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     reactionRevisions.set(roomId, revisions);
   };
   let profiles: Array<typeof botProfiles.$inferSelect> = [];
+  let cloudSync = new Map<string, CompanionCloudSyncSetting>();
+  const localOnly = (botId: string) => cloudSync.get(botId)?.off === true;
   const workspaces = () => chatServerWorkspaces(config.baseUrl, selfId, current);
   const planning = new Map<string, { botId: string; controller: AbortController }>();
   // Invalidate even a send still preparing/uploading its attachments. Its delayed
@@ -762,7 +765,11 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
     if (Date.now() - registeredAt < 5000 && !actorsStale) return;
     refreshActors = (async () => {
       actorsStale = false;
-      profiles = await getDbClient().drizzle.select().from(botProfiles).where(undefined);
+      const localProfiles = await getDbClient().drizzle.select().from(botProfiles).where(undefined);
+      const settings = await deps.companionCloud?.readCloudSync?.();
+      if (!current()) return;
+      profiles = localProfiles;
+      if (settings) cloudSync = settings;
       const me = await api<{ actor: Actor; deviceId?: string | null; capabilities?: { groupDiscussionParity?: number; groupSingleSpeaker?: number; groupCancelPlanning?: number; companionHome?: boolean; companionInstallRetirementVersion?: number; companionDeleteDisposition?: number; directRoomClaim?: boolean; groupLifecycleVersion?: number; conversationListStateVersion?: number; groupMemberAvatar?: number; groupThreadIndex?: number } }>('/me'); selfId = me.actor.id;
       supportsDissolve = me.capabilities?.groupLifecycleVersion === 1;
       supportsListRemoval = me.capabilities?.conversationListStateVersion === 1;
@@ -786,7 +793,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       }
       actors = await api<Actor[]>('/actors');
       const failures = new Map<string, unknown>();
-      for (const profile of profiles.filter(p => p.status === 'active')) {
+      for (const profile of profiles.filter(p => p.status === 'active' && !localOnly(p.id))) {
         if (actors.some(a => a.kind === 'bot' && a.externalId === profile.id)) continue;
         try {
           actors.push(await api<Actor>('/actors', 'POST', {
@@ -803,7 +810,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       }
       // Homes first: only the home's own copy may publish the companion's name and avatar.
       await syncCompanionHomes();
-      for (const profile of profiles.filter(p => p.status === 'active')) {
+      for (const profile of profiles.filter(p => p.status === 'active' && !localOnly(p.id))) {
         const found = actors.find(a => a.kind === 'bot' && !a.disabled && a.externalId === profile.id);
         if (!found) continue;
         try { await publishActorProfile(profile, found); } catch (error) {
@@ -845,6 +852,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       current: () => current() && companionHome && selfId === owner && selfDeviceId === self, log: deps.log,
       bots: () => actors.filter(a => a.kind === 'bot' && !a.disabled && a.homeDeviceId === self && localBot(a.id)?.status === 'active'
         && !companion?.isShadowed(a.externalId)).map(a => ({ botId: a.externalId, actorId: a.id, name: a.name })),
+      cloudSync: { read: botId => cloudSync.get(botId) ?? { off: false } },
       paused: botId => profiles.find(p => p.id === botId)?.status === 'paused',
       actors: () => actors, refresh: refreshHomes, publish: publishHomes, syncProfile: syncActorProfiles,
       // The owner's attachments go with the conversation; other devices download them from the room.
@@ -855,7 +863,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       }, download: (room, mediaId) => media.download(room, mediaId) } });
     const runtime = companion;
     await registerCompanionHomes({ api, selfDeviceId: self, actors, log: deps.log,
-      botIds: profiles.filter(p => p.status === 'active').map(p => p.id), isDemoted: botId => runtime.state.isDemoted(botId) });
+      botIds: profiles.filter(p => p.status === 'active' && !localOnly(p.id)).map(p => p.id), isDemoted: botId => runtime.state.isDemoted(botId) });
     if (!current()) return;
     runtime.reconcile(profiles.map(p => ({ id: p.id, status: p.status })));
     publishHomes();
@@ -873,7 +881,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
       try { host.shadows?.write(shadows); savedShadows = key; } catch (error) { deps.log?.warn('Companion shadow list not saved', chatErrorDiagnostic(error)); }
     }
     if (key !== JSON.stringify(host.homes.persistedShadows())) host.homes.setPersistedShadows(shadows);
-    host.homes.update(companionSnapshot({ enabled: true, selfDeviceId, humanActorId: selfId, actors, demotedBotIds: shadows }));
+    host.homes.update(companionSnapshot({ enabled: true, selfDeviceId, humanActorId: selfId, actors: actors.filter(a => !localOnly(a.externalId)), demotedBotIds: shadows }));
   }
   /** Publish name and avatar now (before handing `botId` over); unlike refreshHomes, its failure surfaces. */
   async function syncActorProfiles(botId: string) {
@@ -1064,7 +1072,7 @@ function createChatServer(local: BotGroupChatService, deps: BotGroupChatServiceD
   }
   function localBot(actorId: string) {
     const actor = actors.find(a => a.id === actorId && a.kind === 'bot');
-    return profiles.find(p => p.id === actor?.externalId);
+    return profiles.find(p => p.id === actor?.externalId && !localOnly(p.id));
   }
   function messageView(m: Message, members: Member[]): BotGroupMessageView {
     // Only the server-owned origin establishes a system event. A user-supplied

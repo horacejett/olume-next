@@ -1,7 +1,11 @@
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import type { SessionSendResult } from '@cindy/maker-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const mockState = vi.hoisted(() => ({
+  invitationSession: undefined as { instanceId: string } | undefined,
+  invitationOwner: true,
+  sharedGuest: false,
   userDataDir: 'collab-send-outcome-test-user-data',
   logger: {
     warn: vi.fn(),
@@ -48,7 +52,9 @@ vi.mock('../../maker-ipc/register.js', () => ({
   tryGetOrcaCollabService: () => mockState.collabService,
   isSessionInTurn: () => false,
   getTaskActionInputState: () => ({ key: 'owner-input', ownerInput: true, boundary: 'runtime-1' }),
-  getTaskActionSession: () => undefined,
+  getTaskActionSession: () => mockState.invitationSession,
+  isActiveInputAccountScoped: () => mockState.invitationOwner,
+  getSessionInputProvenance: () => ({ input: mockState.sharedGuest ? { clientId: 'shared' } : null }),
   confirmTaskAction: vi.fn(async () => true),
 }));
 
@@ -134,6 +140,8 @@ import {
   logCollabDispatchFailure,
   resolveCollabDispatchResult,
 } from '../../maker-ipc/collabSendOutcome.js';
+import * as historyCallbacks from '../historyToolCallbacks.js';
+import { beginChannelToolScope } from '../../im/shared/channelToolScope.js';
 import { createDesktopMcpProviders } from '../mcp-providers.js';
 import { createDbClient } from '../../localDb/client/DbClient.js';
 import { clearCurrentDbClient, setCurrentDbClient } from '../../localDb/client/current.js';
@@ -205,6 +213,49 @@ describe('collab send outcome semantics', () => {
     mockState.consumeLearnInvocationGrant.mockResolvedValue({ ok: true });
     mockState.capturedProvidersConfig = null;
     vi.clearAllMocks();
+  });
+
+  it('requires account input for companion history after an IM lane is released', async () => {
+    const createHistory = vi.spyOn(historyCallbacks, 'createHistoryToolCallbacks');
+    const sessionId = 'companion-history-caller';
+    const sessionInstanceId = 'history-instance';
+    mockState.invitationSession = { instanceId: sessionInstanceId };
+    const attachLane = (requesterIsOwner: boolean) => beginChannelToolScope({
+      sessionId, sessionInstanceId,
+      scope: { channel: 'wechat', botId: 'companion', laneUserId: 'test-user', chatId: 'test-chat',
+        chatKind: 'direct', requesterIsOwner, companion: true },
+    });
+    try {
+      createDesktopMcpProviders({ botCapabilities, getMakerMemoryManager: vi.fn(), lspPool: {} as never,
+        pluginRegistry: { isEnabled: () => true, getPlugins: () => [] } as never, invokeRemote: vi.fn() });
+      const isBlocked = createHistory.mock.calls[0]?.[0].companionCloud?.isCallerBlocked;
+      expect(isBlocked).toBeTypeOf('function');
+
+      const history = createHistory.mock.results[0]!.value as ReturnType<typeof historyCallbacks.createHistoryToolCallbacks>;
+      const releaseGuestLane = attachLane(false);
+      try {
+        expect(isBlocked?.(sessionId)).toBe(true);
+        await expect(history.resolveSessionScope?.({ callerSessionId: sessionId }))
+          .resolves.toEqual({ ok: true, sessionIds: [sessionId] });
+      } finally { releaseGuestLane(); }
+
+      mockState.invitationOwner = false;
+      expect(isBlocked?.(sessionId)).toBe(true);
+
+      const releaseOwnerLane = attachLane(true);
+      try {
+        expect(isBlocked?.(sessionId)).toBe(false);
+        mockState.sharedGuest = true;
+        expect(isBlocked?.(sessionId)).toBe(true);
+      } finally { mockState.sharedGuest = false; releaseOwnerLane(); }
+
+      mockState.invitationOwner = true;
+      expect(isBlocked?.(sessionId)).toBe(false);
+    } finally {
+      mockState.invitationSession = undefined;
+      mockState.invitationOwner = true;
+      createHistory.mockRestore();
+    }
   });
 
   it('keeps cindy_orca registered when project policy is disabled at session startup', () => {
@@ -344,7 +395,7 @@ describe('collab send outcome semantics', () => {
     })).resolves.toEqual({
       ok: false,
       errorCode: 'SKILL_DISABLED',
-      message: 'Cindy Learn is disabled in Local Skills.',
+      message: `${BRAND_NAME} Learn is disabled in Local Skills.`,
     });
   });
 
@@ -438,7 +489,7 @@ describe('collab send outcome semantics', () => {
     })).resolves.toEqual({
       ok: false,
       errorCode: 'USER_REQUEST_REQUIRED',
-      message: 'Cindy Learn is not authorized for this task instance.',
+      message: `${BRAND_NAME} Learn is not authorized for this task instance.`,
     });
     expect(isCurrentLocalSessionInstance).toHaveBeenNthCalledWith(
       2,
