@@ -6,6 +6,7 @@
  * `IMHost` shape using whatever Electron / Node / browser APIs they need.
  */
 
+import type { AttachmentRef } from './feishu/incomingContent.js';
 import type { Logger } from './logger.js';
 
 /** Result of a secret read when callers must distinguish absence from failure. */
@@ -266,7 +267,10 @@ export interface IMMessageEvent {
    * 编排层可据此在送模型正文前拼引用上下文块;落库仍是渠道原文。
    * 不支持引用语义的渠道恒 undefined。
    */
+  feishuReplyAttachments?: AttachmentRef[];
   replyContext?: {
+    messageId?: string;
+    sentAt?: number;
     author: string;
     text: string;
     isBot?: boolean;

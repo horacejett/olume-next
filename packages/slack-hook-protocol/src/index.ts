@@ -6,6 +6,7 @@
  */
 
 export * from './types';
+export * from './channelHistory';
 export { parseHookMessage, isHookMessageType } from './parse';
 export {
   makeHello,

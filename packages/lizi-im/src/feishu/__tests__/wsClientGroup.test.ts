@@ -347,6 +347,19 @@ describe('feishu group inbound gate', () => {
     expect(mocks.openThread).not.toHaveBeenCalled();
   });
 
+  it('fetches directly received merged forwards instead of silently dropping them', async () => {
+    mocks.resolveReplyMessage.mockResolvedValueOnce({ replyContext: { author: 'Alice', text: 'forwarded content' } });
+    await connect();
+    const events = collectEvents();
+    const incoming = groupMessage({});
+    incoming.message.chat_type = 'p2p';
+    incoming.message.message_type = 'merge_forward';
+    incoming.message.content = 'Merged and Forwarded Message';
+    await mocks.eventHandlers['im.message.receive_v1']!(incoming);
+    expect(events[0]).toMatchObject({ text: '[合并转发消息]', replyContext: { text: 'forwarded content' } });
+    expect(mocks.resolveReplyMessage).toHaveBeenCalledWith('om_msg1', 'oc_chat1');
+  });
+
   it('main-stream reply fetch failure keeps the existing group-history fallback', async () => {
     mocks.resolveReplyMessage.mockResolvedValueOnce(null);
     await connect();

@@ -70,7 +70,7 @@ const fetchChatHistoryPage = vi.fn<
     pageSize?: number;
   }) => Promise<FeishuChatHistoryPage>
 >(async () => ({ messages: [], nextPageToken: null }));
-const downloadMessageAttachments = vi.fn(async () => ({ attachments: [], unsupported: [] }));
+const downloadMessageAttachments = vi.fn<FeishuIM['downloadMessageAttachments']>(async () => ({ attachments: [], unsupported: [] }));
 const getOwnerOpenId = vi.fn(() => 'ou_owner');
 const sendMarkdownText = vi.fn<(_userId: string, _text: string) => Promise<{ messageId: string }>>(
   async () => ({ messageId: 'om_notice' }),
@@ -409,6 +409,56 @@ describe('feishu group lane adapter hooks', () => {
       expect.objectContaining({ threadId: 'omt_new1' }),
     );
     expect(result?.agentText).toContain('群主流背景');
+  });
+
+  it('prepares private merged quotes with full text, screened image blocks and the same display snapshot', async () => {
+    downloadMessageAttachments.mockClear();
+    scopeMocks.utilityText.mockResolvedValueOnce({ ok: true, text: 'NONE' });
+    const image = { kind: 'image' as const, absPath: '/test/quote.png', originalName: 'quote.png', mimeType: 'image/png' };
+    downloadMessageAttachments.mockResolvedValueOnce({ attachments: [image], unsupported: [] });
+    const text = '[合并转发消息]\n[Alice] ' + 'context '.repeat(100) + 'LAST CHILD';
+    const result = await adapter.prepareAgentTurnText?.(groupEvent({
+      senderId: 'ou_owner', text: '解释这张图',
+      replyContext: { author: 'Alice', text },
+      feishuReplyAttachments: [{ kind: 'image', imageKey: 'img_child', messageId: 'om_child' }],
+    }));
+    expect(result?.agentText).toContain('LAST CHILD');
+    expect(result?.contextSnapshot?.replyContext).toContain('LAST CHILD');
+    expect(result?.contextAttachments).toEqual([image]);
+    expect(result?.replyContext?.attachmentCount).toBe(1);
+    expect(downloadMessageAttachments).toHaveBeenCalledWith('om_child', [{ kind: 'image', imageKey: 'img_child', messageId: 'om_child' }]);
+  });
+
+  it('bounds unavailable quote descriptions and summarizes excess attachments', async () => {
+    downloadMessageAttachments.mockClear();
+    scopeMocks.utilityText.mockResolvedValueOnce({ ok: true, text: 'NONE' });
+    for (let i = 0; i < 4; i++) {
+      downloadMessageAttachments.mockResolvedValueOnce({ attachments: [], unsupported: [{ type: 'file', label: 'failure '.repeat(1000) }] });
+    }
+    const result = await adapter.prepareAgentTurnText?.(groupEvent({
+      senderId: 'ou_owner',
+      replyContext: { author: 'Alice', text: 'Readable quoted record' },
+      feishuReplyAttachments: Array.from({ length: 100 }, (_, i) => ({
+        kind: 'file' as const, fileKey: `file_${i}`, messageId: `om_${i}`, fileName: 'long-name'.repeat(1000),
+      })),
+    }));
+    expect(downloadMessageAttachments).toHaveBeenCalledTimes(4);
+    expect(JSON.stringify(result?.replyContext?.unavailableAttachments).length).toBeLessThanOrEqual(1000);
+    expect(result?.replyContext?.unavailableAttachments?.at(-1)).toContain('96');
+    expect(result?.agentText).toContain('Readable quoted record');
+    expect(result?.contextSnapshot?.replyContext?.length).toBeLessThan(1500);
+  });
+
+  it('过滤引用内容时一并跳过子消息附件下载', async () => {
+    downloadMessageAttachments.mockClear();
+    scopeMocks.utilityText.mockResolvedValueOnce({ ok: true, text: 'quoted_reply' });
+    const result = await adapter.prepareAgentTurnText?.(groupEvent({
+      replyContext: { author: 'Alice', text: '不可见的引用' },
+      feishuReplyAttachments: [{ kind: 'image', imageKey: 'img_private', messageId: 'om_private' }],
+    }));
+    expect(result?.agentText).not.toContain('不可见的引用');
+    expect(downloadMessageAttachments).not.toHaveBeenCalled();
+    expect(result?.contextAttachments).toBeUndefined();
   });
 
   it('prepareAgentTurnText: 普通回复只注入 parent_id 内容, 不混入近期群历史', async () => {

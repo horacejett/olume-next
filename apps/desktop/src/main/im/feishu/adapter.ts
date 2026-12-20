@@ -25,7 +25,7 @@ import { resolveFeishuNotificationReply } from './notificationOrigin';
 import path from 'node:path';
 import fs from 'node:fs';
 import { app } from 'electron';
-import { decodeFeishuLaneUserId, type FeishuIM, type FeishuLane } from '@cindy/im';
+import { decodeFeishuLaneUserId, type FeishuIM, type FeishuLane, type IMAttachment } from '@cindy/im';
 
 import { imChannelNoteDirectSourceFromEvent } from '../shared/channelNote';
 import type { FeishuToolScope } from '../shared/channelToolScope';
@@ -34,6 +34,9 @@ import { readImDefaultSettings } from '../defaultSettingsStore';
 import { claimLegacyImPath, ownerScopedImUserDataPath } from '../ownerScopedStorage';
 import { createLogger } from '../../logger';
 import {
+  HISTORY_IMAGE_MAX,
+  HISTORY_FILE_MAX,
+  boundFeishuReplyText,
   buildFeishuGroupContext,
   buildFeishuReplyContextBlock,
   sanitizeDisplayText,
@@ -166,7 +169,7 @@ async function shouldFilterReplyContext(args: {
           line: `[${sanitizeDisplayText(args.reply.author)}] ${args.reply.text}`,
         },
       ],
-      maxLineChars: 600,
+      maxLineChars: 4100,
     });
     return scanned.has(REPLY_CONTEXT_SCAN_ID);
   } catch (err) {
@@ -437,30 +440,74 @@ export function buildFeishuAdapter(
     // 群 lane: 触发时按页回翻群历史拼上下文前缀(含媒体附件), 落库仍是渠道原文。
     prepareAgentTurnText: async (event) => {
       const lane = decodeFeishuLaneUserId(event.senderId);
-      if (!lane) return null;
       // 普通群主流「回复某条消息并 @bot」已经由 transport 精确解析 parent_id。
       // 成功时只给模型这条引用和当前问题，避免同页里无关的近期文字/图片再次
       // 抢走“这个”的指代；解析失败时 replyContext 缺省，继续走下面的旧群历史。
       if (event.replyContext) {
-        const filtered = await shouldFilterReplyContext({
-          question: event.text,
-          reply: event.replyContext,
-        });
-        const safeReply = filtered
+        const reply = { ...event.replyContext, text: boundFeishuReplyText(event.replyContext.text) };
+        const filtered = await shouldFilterReplyContext({ question: event.text, reply });
+        const safeReply: typeof reply = filtered
           ? {
-              author: event.replyContext.author,
+              author: reply.author,
               text: FILTERED_HISTORY_PLACEHOLDER,
-              ...(event.replyContext.isBot ? { isBot: true } : {}),
+              ...(reply.isBot ? { isBot: true } : {}),
             }
-          : event.replyContext;
+          : reply;
+        const contextAttachments: IMAttachment[] = [];
+        if (!filtered && event.feishuReplyAttachments?.length) {
+          let images = event.attachments.filter((a) => a.kind === 'image').length;
+          let files = event.attachments.filter((a) => a.kind !== 'image').length;
+          const unavailable: string[] = [];
+          let unavailableChars = 2;
+          let omitted = 0;
+          const addUnavailable = (description: string) => {
+            const note = description.slice(0, 160);
+            const size = JSON.stringify(note).length + 1;
+            if (unavailableChars + size > 900) {
+              omitted++;
+              return;
+            }
+            unavailable.push(note);
+            unavailableChars += size;
+          };
+          for (const note of safeReply.unavailableAttachments ?? []) addUnavailable(note);
+          for (const ref of event.feishuReplyAttachments) {
+            const overLimit = ref.kind === 'image' ? images++ >= HISTORY_IMAGE_MAX : files++ >= HISTORY_FILE_MAX;
+            if (!ref.messageId || overLimit) {
+              omitted++;
+              continue;
+            }
+            const label = ref.kind === 'image' ? '引用图片' : `引用文件 ${ref.fileName.slice(0, 80)}`;
+            try {
+              const active = () => {
+                const state = feishuIm.getStatus();
+                return state.kind === 'connected' && state.appId === event.contextId;
+              };
+              if (!active()) throw new Error('FEISHU_CONNECTION_CHANGED');
+              const downloaded = await feishuIm.downloadMessageAttachments(ref.messageId, [ref]);
+              if (!active()) throw new Error('FEISHU_CONNECTION_CHANGED');
+              contextAttachments.push(...downloaded.attachments);
+              for (const entry of downloaded.unsupported) addUnavailable(`${label}：${entry.label}`);
+              if (!downloaded.attachments.length && !downloaded.unsupported.length) {
+                addUnavailable(`${label}：未能下载`);
+              }
+            } catch {
+              addUnavailable(`${label}：下载失败`);
+            }
+          }
+          if (omitted) unavailable.push(`另有 ${omitted} 项未能提供，已省略详情。`);
+          if (contextAttachments.length) safeReply.attachmentCount = contextAttachments.length;
+          if (unavailable.length) safeReply.unavailableAttachments = unavailable;
+        }
         const replyPrefix = buildFeishuReplyContextBlock(safeReply);
         return {
           agentText: `${replyPrefix}${event.text}`,
           contextSnapshot: captureImContext({ replyPrefix, replyMessageCount: 1 }),
-          // 审阅器只见过滤后的同一份引用, 被拦下的成员文本不外传给审阅模型。
           replyContext: safeReply,
+          ...(contextAttachments.length ? { contextAttachments } : {}),
         };
       }
+      if (!lane) return null;
       // Ordinary inbound context follows its originating group/topic lane.
       // Retain explicit context overrides for existing callers.
       const contextLane = event.groupContextLane ?? lane;

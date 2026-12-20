@@ -17,7 +17,7 @@
  *   3. post（富文本）按"扁平化"处理。
  */
 
-export type AttachmentRef =
+export type AttachmentRef = { messageId?: string } & (
   | { kind: 'image'; imageKey: string }
   | {
       kind: 'file';
@@ -26,7 +26,7 @@ export type AttachmentRef =
       fileSize?: number;
       /** 视频消息(msg_type=media / 富文本 media 节点): 下载后入媒体总仓。 */
       video?: boolean;
-    };
+    });
 
 export interface UnsupportedEntry {
   type: string;
@@ -45,10 +45,15 @@ const EMPTY_RESULT: ParsedIncoming = {
   unsupported: [],
 };
 
+export const FEISHU_MERGE_FORWARD_PLACEHOLDER = '[合并转发消息]';
+
 export function parseIncoming(
   msgType: string,
   rawContent: string,
 ): ParsedIncoming {
+  if (msgType === 'merge_forward') {
+    return { text: FEISHU_MERGE_FORWARD_PLACEHOLDER, attachments: [], unsupported: [] };
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawContent);
@@ -121,8 +126,7 @@ export function parseIncoming(
     case 'location':
     case 'share_chat':
     case 'share_user':
-    case 'system':
-    case 'merge_forward': {
+    case 'system': {
       return EMPTY_RESULT;
     }
     case 'card':
