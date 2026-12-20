@@ -389,7 +389,6 @@ describe('INPUT_ENQUEUE crash-restored remote Worker pause', () => {
     const sameItem = (item: AgentInputQueuedMessage) => item;
     const owner = {};
     const bindings = {
-      supportsOriginalAudioAttachments: () => false,
       inputCoordinator: h.coordinator,
       requireSessionId: (id: string) => id,
       requireQueuedMessage: sameItem,

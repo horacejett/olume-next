@@ -1788,7 +1788,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           ...(peerTurn && {
             turnPermissionPolicy: peerTurn.policy,
             beforeProviderStart: async () => {
-              await assertAppCurrent?.();
+              await assertContextCurrent?.();
               await peerTurn.beforeStart();
             },
           }),

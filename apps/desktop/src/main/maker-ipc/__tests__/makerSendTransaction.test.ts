@@ -4522,7 +4522,11 @@ describe('收件箱输入派发', () => {
     expect(session.send).not.toHaveBeenCalled();
   });
 
-  it.each([true, false])('领取消息进入模型前复核授权，可用状态 %s', async valid => {
+  it.each([
+    { valid: true, revoked: false },
+    { valid: false, revoked: false },
+    { valid: false, revoked: true },
+  ])('领取消息进入模型前复核授权，领取有效 $valid，关联内容已撤权 $revoked', async ({ valid, revoked }) => {
     const prepared = {
       policy: {
         origin: { kind: 'im' as const, channel: 'olume' as const, taskId: 'm' },
@@ -4537,16 +4541,21 @@ describe('收件箱输入派发', () => {
     const preparePeerTurn = vi.fn(() => prepared);
     const dispatch = vi.fn();
     const { deps, session } = createDeps({ preparePeerTurn, prepareProductTurn: () => dispatch });
-    const sent = createMakerSendTransaction(deps).sendToAgentAccepted('session-1', '请处理', undefined, options);
+    const guard = vi.fn(async () => { throw new Error('MCP_APP_CARD_UNAVAILABLE'); });
+    const sent = createMakerSendTransaction(deps).sendToAgentAccepted('session-1', '请处理', undefined, {
+      ...options,
+      ...(revoked && { [MCP_APP_MESSAGE_GUARD]: guard }),
+    });
     if (valid) await expect(sent).resolves.toMatchObject({ accepted: true });
-    else await expect(sent).rejects.toThrow('CLAIM_LOST');
+    else await expect(sent).rejects.toThrow(revoked ? 'MCP_APP_CARD_UNAVAILABLE' : 'CLAIM_LOST');
     expect(preparePeerTurn).toHaveBeenCalledWith(session, 'session-1', 'm', 'first');
     const actual = vi.mocked(session.send).mock.calls[0]![1]!;
     expect(actual.turnPermissionPolicy).toBe(prepared.policy);
     expect(actual[MAIN_OWNED_SEND_CONTEXT]).toBeUndefined();
     expect(actual[AUTO_REVIEW_USER_INTENT]).toBe('');
-    expect(prepared.beforeStart).toHaveBeenCalledOnce();
-    expect(prepared.assertCurrent).toHaveBeenCalledOnce();
+    expect(guard).toHaveBeenCalledTimes(revoked ? 1 : 0);
+    expect(prepared.beforeStart).toHaveBeenCalledTimes(revoked ? 0 : 1);
+    expect(prepared.assertCurrent).toHaveBeenCalledTimes(revoked ? 0 : 1);
     expect(dispatch).toHaveBeenCalledTimes(valid ? 1 : 0);
     expect(prepared.stop).toHaveBeenCalledTimes(valid ? 0 : 1);
   });
