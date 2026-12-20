@@ -7,6 +7,7 @@
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
+import type { AttachmentUpload } from '../attachmentUpload';
 import type { Duplex } from 'node:stream';
 
 import { WebSocketServer, type WebSocket as ServerSocket } from 'ws';
@@ -4225,4 +4226,54 @@ describe('多 workspace 绑定(multi-team)', () => {
     );
     await expect(promise).resolves.toEqual({ bound: true, prefs: [] });
   });
+});
+
+it.each(['telegram', 'slack'])('negotiates and acknowledges %s binary attachment frames over loopback', async provider => {
+  const { wss, url } = await startServer();
+  const telegram = provider === 'telegram';
+  const feature = telegram ? 'telegram-upload-v1' : 'attachment-upload-v1';
+  const ready = vi.fn();
+  const dispatcher = {
+    onConnected: ready,
+    onDisconnected: vi.fn(),
+    setEmojiReactionsMode: vi.fn(),
+    settleAckReactions: vi.fn(),
+    activateAccount: vi.fn(),
+    deactivateAccount: vi.fn(async () => undefined),
+    dispose: vi.fn(),
+  } as unknown as NonNullable<HookControlManagerDeps['dispatcher']>;
+  const manager = makeManager(memoryStore({ url, enabled: !telegram, telegramEnabled: telegram }), { dispatcher });
+  cleanups.push(() => manager.dispose());
+  const connected = once(wss, 'connection') as Promise<[ServerSocket]>;
+  manager.sync();
+  const [sock] = await connected;
+  const offsets: number[] = [];
+  const ids: string[] = [];
+  let advertised = false;
+  sock.on('message', (data, isBinary) => {
+    if (!isBinary) {
+      const parsed = parseHookMessage(data.toString());
+      if (parsed.ok && parsed.message.type === 'hello') {
+        advertised = parsed.message.payload.features?.includes(feature) ?? false;
+        sock.send(serializeHookMessage(makeWelcome({
+          serverName: 'test-server', features: [...(telegram ? TELEGRAM_FEATURES : []), feature],
+        })));
+      }
+      return;
+    }
+    const frame = data as Buffer;
+    expect(frame.toString('ascii', 0, 4)).toBe(telegram ? 'CTG1' : 'CIM1');
+    expect(frame.readUInt32BE(76)).toBe(1024 * 1024 + 5);
+    offsets.push(frame.readUInt32BE(80));
+    ids.push(frame.toString('ascii', 40, 76));
+    sock.send(serializeHookMessage(makeToolResponse({ replyTo: frame.toString('ascii', 4, 40), ok: true, result: {} })));
+  });
+  await expect.poll(() => ready.mock.calls.length).toBe(1);
+  expect(advertised).toBe(true);
+  const upload = ready.mock.calls[0][3] as AttachmentUpload;
+  const progress = vi.fn();
+  const id = await upload(Buffer.alloc(1024 * 1024 + 5), progress);
+  expect(ids).toEqual([id, id]);
+  expect(offsets).toEqual([0, 1024 * 1024]);
+  expect(progress.mock.calls).toEqual([[99], [100]]);
 });

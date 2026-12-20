@@ -33,6 +33,7 @@
  * 以 Slack 卡片呈现(允许一次/本对话总是允许/拒绝), 超时安全默认拒绝。
  */
 
+import type { AttachmentUpload } from './attachmentUpload.js';
 import type { HookMediaStore } from '../cindy-media/hookOutbox';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -138,6 +139,7 @@ export interface HookSessionRunner {
  *   - onClaim 没调过时, 必然恰好有一次 onAbandon(会话已不在 / 目录已撤权 / 被撤销)。
  */
 export interface HookContinuationWatchRequest {
+  uploadAttachment?: AttachmentUpload;
   sessionId: string;
   /** 原任务的目录(出站附件的允许根; runner 会用 live session 的实际目录复核)。 */
   workingDir: string;
@@ -179,6 +181,7 @@ export interface HookContinuationWatchRequest {
 }
 
 export interface HookRunRequest {
+  uploadAttachment?: AttachmentUpload;
   /** Host-resolved companion channel lane; never accepted from the wire. */
   companionBotId?: string;
   /** Untruncated user body for persistence; source.userText is only a bounded display preview. */
@@ -427,6 +430,7 @@ export interface HookDispatcher {
     connectionId: string,
     send: (m: HookMessage) => boolean,
     features?: readonly string[],
+    upload?: AttachmentUpload,
   ): void;
   /** transport 离线或失去已协商能力时调用，禁止继续向旧 socket 发送帧。 */
   onDisconnected(connectionId: string): void;
@@ -911,6 +915,23 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
     publishingClientFinals.has(ackKey(connectionId, requestId));
   /** 每连接最近一次 welcome 宣告的能力集(turn.reopen 的 feature gate)。 */
   const serverFeatures = new Map<string, readonly string[]>();
+  const uploads = new Map<string, AttachmentUpload>();
+  // 每个文件从当前连接开始。换线、撤权或取消后，不得把剩余分块送上另一条连接。
+  function scopedUpload(connectionId: string, current: () => boolean): AttachmentUpload | undefined {
+    if (!uploads.has(connectionId)) return;
+    return async (source, report, check) => {
+      const upload = uploads.get(connectionId);
+      if (!upload) throw new Error('UPLOAD_FAILED');
+      const guard = (): void => {
+        if (!current() || uploads.get(connectionId) !== upload) throw new Error('UPLOAD_REVOKED');
+        check?.();
+      };
+      guard();
+      const id = await upload(source, report, guard);
+      guard();
+      return id;
+    };
+  }
   // 官方 bot 的 ack 表情(👀 → 👍/👎) —— 个人 bot 早有, 官方侧靠 msg.op 补上。
   // null = 档位未就绪(见 setEmojiReactionsMode), 就绪前一帧不发。
   let emojiReactionsMode: TelegramEmojiReactions | null = null;
@@ -1310,7 +1331,11 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
     // An X payload must either be staged into managed references below, or fail
     // persistence and retain the full in-memory fallback. Other channels remain text-only.
     if (provider === 'x') return turnEnd;
-    const { attachments: _attachments, ...withoutAttachments } = turnEnd;
+    const { attachments, ...withoutAttachments } = turnEnd;
+    if (attachments?.some(a => a.telegramUploadId || a.attachmentUploadId)) {
+      const warning = '附件未能送达：' + attachments.map(a => a.name || '未命名附件').join('、');
+      return { ...withoutAttachments, finalText: [turnEnd.finalText, warning].filter(Boolean).join('\n\n') };
+    }
     return withoutAttachments;
   }
 
@@ -1380,7 +1405,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
       return;
     }
     const send = sendOverride ?? sendFns.get(pending.connectionId);
-    if (!send || !send(pending.message)) return;
+    if (!send || !send(compatibleEnd(pending.connectionId, pending.message))) return;
     pending.attempts += 1;
     const delay = Math.min(
       TURN_DELIVERY_ACK_TIMEOUT_MS * 2 ** Math.min(3, Math.max(0, pending.attempts - 1)),
@@ -1415,6 +1440,15 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
     if (pendingDeliveryTurnEnds.get(key) === pending) sendPendingDelivery(key, pending);
   }
 
+  function compatibleEnd(connectionId: string, message: HookTurnEndMessage): HookTurnEndMessage {
+    const { attachments } = message.payload;
+    if (uploads.has(connectionId) || !attachments?.some(a => a.telegramUploadId || a.attachmentUploadId)) return message;
+    const inline = attachments.filter(a => !a.telegramUploadId && !a.attachmentUploadId);
+    const missing = attachments.filter(a => a.telegramUploadId || a.attachmentUploadId);
+    const fallback = durableTurnEnd({ ...message.payload, attachments: missing });
+    return makeTurnEnd(inline.length ? { ...fallback, attachments: inline } : fallback);
+  }
+
   function sendOrBuffer(
     connectionId: string,
     message: HookTurnEndMessage,
@@ -1435,7 +1469,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
       return;
     }
     const send = sendFns.get(connectionId);
-    if (send && send(message)) {
+    if (send && send(compatibleEnd(connectionId, message))) {
       if (durable) {
         if (!markTerminalSent(terminal.connectionId, terminal.requestId)) {
           persistTerminal({ ...terminal, delivery: 'sent' }, completedAt);
@@ -1677,6 +1711,9 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
       detach();
     };
     const cancelWatch = watch({
+      uploadAttachment: scopedUpload(entry.connectionId, () => !revoked && claimed
+        && isCurrentGeneration(entry.accountGeneration) && !cancelRequested.has(requestKey)
+        && dirStillAllowed(entry.connectionId, entry.workingDir, sessionId)),
       sessionId,
       workingDir: entry.workingDir,
       ...(entry.source ? { source: entry.source } : {}),
@@ -1940,6 +1977,8 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
       try {
         outcome = await runner.run({
           ...task.run,
+          uploadAttachment: scopedUpload(task.connectionId, () => isCurrentGeneration(task.accountGeneration)
+            && !cancelRequested.has(requestKey) && dirStillAllowed(task.connectionId, task.run.workingDir, task.run.sessionId)),
           onTurnTerminal: () => { runningEntry.observing = false; },
           onProgress,
           ...(task.run.source?.im === 'telegram' ? {
@@ -2988,6 +3027,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
       // 能力快照按连接存, 而连接身份含账号指纹 —— 换账号后旧条目永远不会再被
       // 命中, 但留着会让 supportsReopen 对"同名连接"给出上一个账号的答案。
       serverFeatures.clear();
+      uploads.clear();
       // ack 的待补发与可回落表随账号走 —— 换账号后它们指向的连接与消息都不再
       // 属于当前主人, 留着既补不出去也是一份只涨不落的内存。
       ackReactions.reset();
@@ -3293,6 +3333,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
       // 的快照: 滚动发布时重连可能落到不宣告 turn.reopen 的老实例上, 而在
       // onConnected 重设之前, supportsReopen 会按旧快照放行发帧。
       serverFeatures.delete(connectionId);
+      uploads.delete(connectionId);
     },
     dispose() {
       mediaDisposed = true;
@@ -3313,6 +3354,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
       staleTakeoverReplacements.clear();
       latestPromptBySession.clear();
       serverFeatures.clear();
+      uploads.clear();
       sendFns.clear();
       pendingTurnEnds.clear();
       for (const key of [...pendingDeliveryTurnEnds.keys()]) clearPendingDelivery(key);
@@ -3332,8 +3374,10 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
     settleAckReactions() {
       ackReactions.onAccountTeardown((cid) => sendFns.get(cid));
     },
-    onConnected(connectionId, send, features) {
+    onConnected(connectionId, send, features, upload) {
       if (!accountActive) return;
+      if (upload) uploads.set(connectionId, upload);
+      else uploads.delete(connectionId);
       // 能力集以最新一次握手为准: 滚动发布时重连可能落到另一版本的实例上,
       // 老实例不宣告 turn.reopen 时必须立刻停用回流, 不能拿上一次的快照发帧。
       serverFeatures.set(connectionId, features ? [...features] : []);
@@ -3353,6 +3397,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
       // opId 由 requestId 派生, 服务端按它去重, 补发不会打出第二个。
       ackReactions.onReconnected(connectionId, send);
       const deliveryAck = supportsDeliveryAck(connectionId);
+      const flushedRequestIds = new Set<string>();
       // ACK 缓冲有**两个**消费分支: 下面的 ACK 重放走 sendPendingDelivery(自带
       // 时效守卫), 能力降级回落则直接 send()。所以时效在**入口**一次性收口, 而不是
       // 在每个分支各加一道判据 —— 后者漏过的正是降级这一支, 而且以后再多一个消费
@@ -3379,13 +3424,12 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
           clearTimeout(pending.timer);
           pending.timer = null;
         }
-        if (send(pending.message)) {
-          // 滚动发布回落到老 server：按历史 fire-and-forget 语义收口。
-          clearPendingDelivery(key);
-        }
+        if (!send(compatibleEnd(connectionId, pending.message))) return;
+        clearPendingDelivery(key);
+        flushedRequestIds.add(pending.message.payload.requestId);
+        markTerminalSent(connectionId, pending.message.payload.requestId);
       }
       const buf = pendingTurnEnds.get(connectionId);
-      const flushedRequestIds = new Set<string>();
       if (buf?.length) {
         // 当前进程的完整帧优先(可能带附件); 发送失败时保留剩余项。
         // 新 server 转入 ACK 缓冲重放, 老 server 沿用 fire-and-forget。
@@ -3406,7 +3450,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
             // 账本保持 pending, 收到 turn.delivery 回执才收口(见 handleTurnDelivery)。
             trackPendingDelivery(connectionId, pending.message, pending.completedAt);
           } else {
-            if (!send(pending.message)) return;
+            if (!send(compatibleEnd(connectionId, pending.message))) return;
             if (!markTerminalSent(connectionId, pending.terminal.requestId)) {
               persistTerminalRecord({
                 ...pending.terminal,

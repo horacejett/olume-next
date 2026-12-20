@@ -38,6 +38,7 @@ import type {
 } from '../types.js';
 import {
   createTelegramApiClient,
+  fetchTelegramDownload,
   TelegramApiError,
   type TelegramApiClient,
   type TgChatMemberUpdated,
@@ -351,6 +352,7 @@ export type TelegramOutboundMediaKind =
 
 export interface TelegramOutboundMedia {
   kind: TelegramOutboundMediaKind;
+  assertCurrent?: () => void;
   /** 三选一: 本地文件(multipart 上传) / 公网 URL / Telegram file_id(转发已有文件)。 */
   absPath?: string;
   url?: string;
@@ -359,6 +361,37 @@ export interface TelegramOutboundMedia {
   caption?: string;
   /** 回复哪条消息(编码 messageId `chatId|msgId` 或原生数字 id)。 */
   replyToMessageId?: string;
+  disableNotification?: boolean;
+}
+
+async function uploadLocalMedia(
+  api: TelegramApiClient,
+  form: FormData,
+  absPath: string,
+  name: string,
+  kind: TelegramOutboundMediaKind,
+  assertCurrent?: () => void,
+): Promise<TgMessage> {
+  const bytes = await fs.promises.readFile(absPath);
+  if (!bytes.length || bytes.length > MAX_OUTBOUND_FILE_BYTES) throw new Error('INVALID_FILE_SIZE');
+  const photo = kind === 'photo' && bytes.length <= 10 * 1024 * 1024;
+  const spec = TELEGRAM_OUTBOUND_MEDIA[kind === 'photo' && !photo ? 'document' : kind];
+  const mp4 = kind === 'video' && path.extname(absPath).toLowerCase() === '.mp4';
+  const file = new Blob([bytes], mp4 ? { type: 'video/mp4' } : undefined);
+  form.set(spec.field, file, name);
+  assertCurrent?.();
+  try {
+    return await api.callForm<TgMessage>(spec.method, form);
+  } catch (err) {
+    if (!(err instanceof TelegramApiError) || err.errorCode !== 400) throw err;
+    const rejectedVideo = mp4 && /VIDEO_CONTENT_TYPE_INVALID|VIDEO_FILE_INVALID|failed to process (?:the )?video/i.test(err.message);
+    const rejectedPhoto = photo && /PHOTO_INVALID_DIMENSIONS|IMAGE_PROCESS_FAILED|PHOTO_EXT_INVALID|PHOTO_TOO_BIG/i.test(err.message);
+    if (!rejectedVideo && !rejectedPhoto) throw err;
+    assertCurrent?.();
+    form.delete(spec.field);
+    form.set('document', file, name);
+    return api.callForm<TgMessage>('sendDocument', form);
+  }
 }
 
 /** `telegramBot:get-status` / `set-config` 的返回形状(设置卡与伙伴连接页共用)。 */
@@ -1059,8 +1092,10 @@ export class TelegramIM extends BaseIM implements ChannelIM {
         form.set('message_thread_id', String(target.message_thread_id));
       }
       const name = displayName ?? path.basename(absPath);
-      form.set('document', new Blob([fs.readFileSync(absPath)]), name);
-      const sent = await api.callForm<TgMessage>('sendDocument', form);
+      const kind = path.extname(absPath).toLowerCase() === '.mp4' ? 'video' : 'document';
+      const sent = await uploadLocalMedia(api, form, absPath, name, kind, () => {
+        if (this.api !== api) throw new Error('TELEGRAM_CONNECTION_CHANGED');
+      });
       this.recordOwnEcho(userId, '', sent, [name]);
       return { ok: true, messageId: encodeMessageId(String(sent.chat.id), String(sent.message_id)) };
     } catch (err) {
@@ -1132,15 +1167,19 @@ export class TelegramIM extends BaseIM implements ChannelIM {
         form.set('message_thread_id', String(target.message_thread_id));
       }
       if (reply.reply_parameters) form.set('reply_parameters', JSON.stringify(reply.reply_parameters));
+      if (input.disableNotification) form.set('disable_notification', 'true');
       if (caption && captionAllowed) form.set('caption', caption);
-      form.set(spec.field, new Blob([fs.readFileSync(input.absPath)]), path.basename(input.absPath));
-      sent = await api.callForm<TgMessage>(spec.method, form);
+      sent = await uploadLocalMedia(api, form, input.absPath, path.basename(input.absPath), input.kind, () => {
+        if (this.api !== api) throw new Error('TELEGRAM_CONNECTION_CHANGED');
+        input.assertCurrent?.();
+      });
     } else {
       const source = input.url?.trim() || input.fileId?.trim();
       if (!source) throw new Error('NO_SOURCE');
       sent = await this.callSend<TgMessage>(spec.method, {
         ...target,
         ...reply,
+        ...(input.disableNotification ? { disable_notification: true } : {}),
         [spec.field]: source,
         ...(caption && captionAllowed ? { caption } : {}),
       });
@@ -1168,9 +1207,7 @@ export class TelegramIM extends BaseIM implements ChannelIM {
     if (file.file_size !== undefined && file.file_size > MAX_BOT_DOWNLOAD_BYTES) {
       throw new Error('TOO_LARGE');
     }
-    const res = await fetch(api.fileUrl(file.file_path), {
-      signal: AbortSignal.timeout(BOT_DOWNLOAD_TIMEOUT_MS),
-    });
+    const res = await fetchTelegramDownload(api, file.file_path, AbortSignal.timeout(BOT_DOWNLOAD_TIMEOUT_MS));
     if (!res.ok) throw new Error(`DOWNLOAD_FAILED:${res.status}`);
     const bytes = Buffer.from(await res.arrayBuffer());
     if (bytes.byteLength > MAX_BOT_DOWNLOAD_BYTES) throw new Error('TOO_LARGE');

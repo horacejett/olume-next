@@ -334,6 +334,18 @@ export interface TaskDispatchOptions {
   effort?: string | null;
 }
 
+export const ATTACHMENT_UPLOAD_FEATURE = 'attachment-upload-v1';
+export const MAX_ATTACHMENT_UPLOADS = 128;
+export const ATTACHMENT_LIMITS = {
+  telegram: 50 * 1024 * 1024,
+  discord: 20 * 1024 * 1024,
+  feishu: 30 * 1024 * 1024,
+  slack: 1_000_000_000,
+} as const;
+export const TELEGRAM_UPLOAD_FEATURE = 'telegram-upload-v1';
+export const TELEGRAM_UPLOAD_CHUNK = 1024 * 1024;
+export const TELEGRAM_UPLOAD_LIMIT = ATTACHMENT_LIMITS.telegram;
+
 /**
  * 入站附件(图片等), 随 dispatch 一起下发。base64 内联传输 —— 复用已建好、
  * 已鉴权的 WS 通道, 免去 desktop 再开 HTTP 拉取端点。desktop 侧解码落盘后
@@ -341,6 +353,8 @@ export interface TaskDispatchOptions {
  * 精细限额(单图大小 / 张数)由 provider 在生产端把关, 见其实现。
  */
 export interface TaskAttachment {
+  telegramUploadId?: string;
+  attachmentUploadId?: string;
   /** 原文件名(落盘 / 提示用); 无则 desktop 按序号命名。 */
   name: string | null;
   /** MIME 类型(如 image/png)。 */

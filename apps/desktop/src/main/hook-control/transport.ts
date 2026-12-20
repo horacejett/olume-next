@@ -63,6 +63,7 @@ export interface HookTransportOpts {
 
 export interface HookTransport {
   send(msg: HookMessage): boolean;
+  sendBinary?(frame: Buffer): boolean;
   dispose(): void;
 }
 
@@ -351,6 +352,15 @@ export function createHookTransport(opts: HookTransportOpts): HookTransport {
 
   return {
     send,
+    sendBinary(frame) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+      try {
+        ws.send(frame);
+        return true;
+      } catch {
+        return false;
+      }
+    },
     dispose() {
       stopped = true;
       clearTimers();

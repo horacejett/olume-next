@@ -15,8 +15,11 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { createAttachmentUpload } from './attachmentUpload.js';
 
 import {
+  ATTACHMENT_UPLOAD_FEATURE,
+  TELEGRAM_UPLOAD_FEATURE,
   HOOK_FEATURE_GROUP_RELAY,
   DEFAULT_TELEGRAM_BEHAVIOR,
   HOOK_FEATURE_MESSAGE_OPS,
@@ -526,11 +529,14 @@ interface NeutralProviderConfig {
   openUrl?: (url: string) => void | Promise<void>;
 }
 
+type PendingToolRequests = Map<string, { resolve: (v: HookSlackToolResult) => void; timer: NodeJS.Timeout }>;
+
 /**
  * Provider-neutral 连接线的运行时状态。字段语义与历史 telegram* 散装变量一一
  * 对应, 生命周期全部跟随本线 transport(Slack legacy 线不共享)。
  */
 interface NeutralProviderLane {
+  pendingTools: PendingToolRequests;
   config: NeutralProviderConfig;
   transport: HookTransport | null;
   status: HookTransportStatus | null;
@@ -569,6 +575,35 @@ interface NeutralProviderLane {
       timer: NodeJS.Timeout;
     }
   >;
+}
+
+function connectionUpload(
+  provider: 'slack' | 'telegram' | 'feishu' | 'discord',
+  transport: HookTransport,
+  current: () => boolean,
+  pending: PendingToolRequests,
+) {
+  return createAttachmentUpload((requestId, frame) => new Promise(resolve => {
+    if (!current() || !transport.sendBinary?.(frame)) {
+      resolve('failed');
+      return;
+    }
+    const timer = setTimeout(() => {
+      pending.delete(requestId);
+      resolve('retry');
+    }, 30_000);
+    timer.unref?.();
+    pending.set(requestId, { timer, resolve: response => resolve(response.ok ? 'ok' : 'failed') });
+  }), provider);
+}
+
+function uploadFor(lane: NeutralProviderLane, transport: HookTransport) {
+  const { provider } = lane.config;
+  if (provider !== 'telegram') return;
+  const features = lane.serverFeatures;
+  if (!transport.sendBinary || !features.includes(TELEGRAM_UPLOAD_FEATURE)) return;
+  return connectionUpload(provider, transport, () => lane.transport === transport && lane.serverFeatures === features
+    && lane.status === 'connected' && lane.config.isEnabled(), lane.pendingTools);
 }
 
 export function createHookControlManager(deps: HookControlManagerDeps): HookControlManager {
@@ -644,6 +679,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     requiredFeatures: telegramProviderBaseFeatures,
     helloFeatures: [
       ...telegramProviderBaseFeatures,
+      TELEGRAM_UPLOAD_FEATURE,
       HOOK_FEATURE_SESSION_RESULT,
       HOOK_FEATURE_GROUP_RELAY,
       HOOK_FEATURE_GROUP_RELAY_RECIPIENT,
@@ -797,6 +833,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
       serverWelcomeReceived: false,
       pendingPrefs: new Map(),
       pendingBehavior: new Map(),
+      pendingTools: new Map(),
     };
   }
 
@@ -857,10 +894,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     { resolve: (v: HookPrefsView) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
   >();
   /** 在途的 Slack 工具往返(requestId -> resolve; tool.response.replyTo 配对)。 */
-  const pendingTools = new Map<
-    string,
-    { resolve: (v: HookSlackToolResult) => void; timer: NodeJS.Timeout }
-  >();
+  const pendingTools: PendingToolRequests = new Map();
   /**
    * 最近一次成功 welcome 宣告的 server 能力集。瞬时断线不清空，避免 Codex MCP
    * 清单随网络抖动反复重建；重连后的新 welcome 会整组覆盖并触发 gate 复算。
@@ -999,15 +1033,15 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
   }
 
   /** 断线/重建时在途工具请求快速失败(resolve 结构化错误, 语义与 prefs 对齐)。 */
-  function drainPendingTools(): void {
-    for (const [, pending] of pendingTools) {
+  function drainPendingTools(requests: PendingToolRequests = pendingTools): void {
+    for (const [, pending] of requests) {
       clearTimeout(pending.timer);
       pending.resolve({
         ok: false,
-        error: { code: 'HOOK_NOT_CONNECTED', message: 'Slack 连接已断开, 请稍后重试' },
+        error: { code: 'HOOK_NOT_CONNECTED', message: '连接已断开，请稍后重试' },
       });
     }
-    pendingTools.clear();
+    requests.clear();
   }
 
   /** 发起一次 prefs 往返(get/set 共用): 连接就绪 -> 发帧 -> 等 replyTo 配对。 */
@@ -1626,6 +1660,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
       // or the generic timeout happens to arrive.
       drainLanePendingPrefs(lane);
       drainLanePendingBehavior(lane);
+      drainPendingTools(lane.pendingTools);
       if (lane.config.provider === 'telegram') {
         resetGroupContextCursorsSafely();
         resetTelegramSpeakerRegistrationCache();
@@ -1844,6 +1879,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
 
   /** Slack legacy 线的 hello 能力声明(provider-neutral 线各自在 config.helloFeatures)。 */
   const SLACK_HELLO_FEATURES: readonly string[] = [
+    ATTACHMENT_UPLOAD_FEATURE,
     HOOK_FEATURE_SESSION_RESULT,
     HOOK_FEATURE_MULTI_TEAM,
     HOOK_FEATURE_SESSION_PICKER,
@@ -2080,7 +2116,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
       msg.type === 'bind.state' ||
       msg.type === 'bind.update' ||
       msg.type === 'prefs.state' ||
-      msg.type === 'tool.response';
+      (msg.type === 'tool.response' && expectedProvider !== 'telegram');
     if (
       (expectedProvider === 'slack' && neutralOnly) ||
       (expectedProvider !== 'slack' && slackOnly)
@@ -2186,12 +2222,14 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     }
     if (msg.type === 'tool.response') {
       // Slack 网关工具应答: replyTo 配对在途请求; 迟到帧(已超时清理)静默丢
-      const pending = pendingTools.get(msg.payload.replyTo);
+      // 物理连接独立配对，Telegram 只接受本线上传等待中的回执。
+      const requests = lane?.pendingTools ?? pendingTools;
+      const pending = requests.get(msg.payload.replyTo);
       if (pending === undefined) {
         log.warn(`tool.response for unknown requestId=${msg.payload.replyTo}, dropped (late?)`);
         return;
       }
-      pendingTools.delete(msg.payload.replyTo);
+      requests.delete(msg.payload.replyTo);
       clearTimeout(pending.timer);
       if (msg.payload.ok) {
         pending.resolve({ ok: true, result: msg.payload.result });
@@ -2647,12 +2685,22 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     lane.serverWelcomeReceived = false;
     drainLanePendingPrefs(lane);
     drainLanePendingBehavior(lane);
+    drainPendingTools(lane.pendingTools);
     t?.dispose();
   }
 
   function stopAll(): void {
     stopSlack();
     for (const lane of lanes) stopLane(lane);
+  }
+
+  function connectSlackDispatcher(t: HookTransport) {
+    const features = serverFeatures;
+    const upload = t.sendBinary && features.includes(ATTACHMENT_UPLOAD_FEATURE)
+      ? connectionUpload('slack', t, () => transport === t && features === serverFeatures
+        && status === 'connected' && store.get().enabled, pendingTools)
+      : undefined;
+    dispatcher?.onConnected(dispatchId('slack'), (m) => t.send(m), features, ...(upload ? [upload] as const : []));
   }
 
   function startSlack(): void {
@@ -2690,6 +2738,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
         if (created === null || transport !== created) return;
         // server 能力集以最新一次握手为准(重连可能落到另一版本实例)
         serverFeatures = [...payload.features];
+        if (status === 'connected') connectSlackDispatcher(created);
         serverWelcomeReceived = true;
         // hello 发出后、welcome 返回前用户仍可能切换设置。能力协商完成时
         // 补发当前有效值，避免 server 留在 hello 携带的旧快照。
@@ -2731,7 +2780,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
           const t = created;
           // features 一并交出去: dispatcher 的 turn.reopen 回流按 server 本次
           // 握手宣告的能力开关(滚动发布时重连可能落到不支持的旧实例)。
-          dispatcher?.onConnected(dispatchId('slack'), (m) => t.send(m), serverFeatures);
+          connectSlackDispatcher(t);
           // 阶段 4 起绑定走 SIWS OIDC, 由用户点「连接 Slack」显式发起(需开浏览器),
           // 不再随连接就绪自动绑 —— 抢占式绑定若自动补绑会让两台设备互相顶。
         }
@@ -2789,6 +2838,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
           clearLaneBindWatchdog(lane);
           drainLanePendingPrefs(lane);
           drainLanePendingBehavior(lane);
+          drainPendingTools(lane.pendingTools);
           dispatcher?.onDisconnected(dispatchId(provider));
           log.warn(
             `${label} provider unavailable because ${label} service capability negotiation failed`,
@@ -2797,7 +2847,8 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
           // refreshHello() can upgrade an already-open socket after a rolling
           // deploy without another status transition.
           const t = created;
-          dispatcher?.onConnected(dispatchId(provider), (m) => t.send(m), lane.serverFeatures);
+          const upload = uploadFor(lane, t);
+          dispatcher?.onConnected(dispatchId(provider), (m) => t.send(m), lane.serverFeatures, ...(upload ? [upload] as const : []));
           if (provider === 'telegram') primeTelegramEmojiReactions();
         }
         notifyStatus(toView());
@@ -2810,10 +2861,12 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
           dispatcher?.onDisconnected(dispatchId(provider));
           drainLanePendingPrefs(lane);
           drainLanePendingBehavior(lane);
+          drainPendingTools(lane.pendingTools);
         }
         if (s === 'connected' && laneCapabilityReady(lane)) {
           const t = created;
-          dispatcher?.onConnected(dispatchId(provider), (m) => t.send(m), lane.serverFeatures);
+          const upload = uploadFor(lane, t);
+          dispatcher?.onConnected(dispatchId(provider), (m) => t.send(m), lane.serverFeatures, ...(upload ? [upload] as const : []));
           if (provider === 'telegram') primeTelegramEmojiReactions();
         }
         notifyStatus(toView());

@@ -19,6 +19,7 @@ import {
   HOOK_PROVIDERS,
   HOOK_PROTOCOL_VERSION,
   MAX_INTERACTION_BUTTONS,
+  MAX_ATTACHMENT_UPLOADS,
   PROVIDER_BEHAVIOR_PROVIDERS,
   QUERY_KINDS,
   PROVIDER_BIND_STATES,
@@ -208,7 +209,9 @@ const MAX_ATTACHMENTS = 16;
 function validateAttachments(v: unknown, label: string): string | null {
   if (v === undefined) return null;
   if (!Array.isArray(v)) return `${label}.attachments must be an array when present`;
-  if (v.length > MAX_ATTACHMENTS) {
+  if (v.length > MAX_ATTACHMENT_UPLOADS + MAX_ATTACHMENTS) return 'too many outstanding attachment references';
+  const relay = label === 'turn.end' && v.some(a => isPlainObject(a) && (a.telegramUploadId !== undefined || a.attachmentUploadId !== undefined));
+  if (v.length > MAX_ATTACHMENTS && (!relay || v.filter(a => !isPlainObject(a) || !(a.telegramUploadId || a.attachmentUploadId)).length > MAX_ATTACHMENTS)) {
     return `${label}.attachments must have at most ${MAX_ATTACHMENTS} items`;
   }
   for (let i = 0; i < v.length; i++) {
@@ -219,6 +222,15 @@ function validateAttachments(v: unknown, label: string): string | null {
     }
     if (!isNonEmptyString(a.mimeType)) {
       return `${label}.attachments[${i}].mimeType must be a non-empty string`;
+    }
+    if (a.telegramUploadId !== undefined || a.attachmentUploadId !== undefined) {
+      const id = a.telegramUploadId ?? a.attachmentUploadId;
+      if ((a.telegramUploadId !== undefined && a.attachmentUploadId !== undefined)
+        || !relay || a.dataBase64 !== '' || typeof id !== 'string'
+        || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id)) {
+        return 'invalid attachment reference';
+      }
+      continue;
     }
     if (!isNonEmptyString(a.dataBase64)) {
       return `${label}.attachments[${i}].dataBase64 must be a non-empty string`;

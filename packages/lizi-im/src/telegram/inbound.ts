@@ -17,6 +17,7 @@ import type {
   IMUnsupportedEntry,
 } from '../types.js';
 import type { TelegramApiClient, TgFile, TgMediaFile, TgMessage, TgMessageEntity, TgUser } from './api.js';
+import { fetchTelegramDownload } from './api.js';
 import { audioVideoMimeOf, classifyInboundAttachment } from '../inboundKind.js';
 import { encodeMessageId } from './codec.js';
 
@@ -550,9 +551,7 @@ async function fetchTelegramFileBytes(ctx: NormalizeContext, fileId: string): Pr
       AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
     );
     if (!file.file_path) return null;
-    const res = await fetch(ctx.api.fileUrl(file.file_path), {
-      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-    });
+    const res = await fetchTelegramDownload(ctx.api, file.file_path, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS));
     if (!res.ok) return null;
     return Buffer.from(await res.arrayBuffer());
   } catch {

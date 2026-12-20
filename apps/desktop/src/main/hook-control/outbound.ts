@@ -1,4 +1,3 @@
-import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * hook-control/outbound.ts
  * ---------------------------------------------------------------------------
@@ -14,6 +13,7 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
  * URL→路径转换是唯一的本地保留项: hook 会拿它自动读盘, 必须 fail-closed
  * (非法编码 / 相对路径 / null byte 一律拒绝), 严格版见 xdtFileUrlToAbsPath。
  *
+ * 已协商分块传输时，按通道限额传入独立上传引用；旧端采用下方内联限额。
  * 限额(protocol 单帧 48MiB 的安全水位): 单图 5MiB(与入站一致)、单文件
  * 10MiB、总数 8、总字节 30MiB(base64 膨胀 4/3 后约 40MiB)。xdt-file
  * 来源是模型最终文本, 必须先落在 allowedFileRoots 内才允许读盘; 超限 /
@@ -31,7 +31,10 @@ import type { Definition, PhrasingContent } from 'mdast';
 import { promises as fsp } from 'node:fs';
 import { localTaskImagePath, taskImageReferences, rewriteTaskImageReferences } from '../cindy-media/taskImageMarkdown';
 
-import type { TaskAttachment } from '@cindy/slack-hook-protocol';
+import { ATTACHMENT_LIMITS, MAX_ATTACHMENT_UPLOADS, type TaskAttachment } from '@cindy/slack-hook-protocol';
+import type { AttachmentUpload } from './attachmentUpload.js';
+import { withVideoCopy } from './attachmentVideoCopy.js';
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import {
   collectXdtFileRefs,
   normalizeXdtAbsPath,
@@ -40,25 +43,13 @@ import {
 
 const MAX_OUT_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_OUT_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_TELEGRAM_VIDEO_BYTES = 20 * 1024 * 1024;
 const MAX_OUT_ATTACHMENTS = 8;
 const MAX_OUT_TOTAL_BYTES = 30 * 1024 * 1024;
+const SHRINKABLE_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const MAX_SHRINK_INPUT_BYTES = 48 * 1024 * 1024;
 
-/**
- * hook 派发 turn 时附在用户消息末尾的渠道说明(session-runner 消费)。
- * 本收集器的出站契约只认最终回复文本里的 xdt-file / xdt-image 引用,但
- * 没有任何提示教模型这个约定 —— 实踩(2026-07-16)里模型两次把「把文件
- * 发给我」路由到 cindy_feishu_bot(hook 会话里唯一可见的推送工具)并失败。
- * 固定文本、逐 turn 追加,保证行为确定(规则 9);修改措辞时同步
- * collectOutboundAttachments 的实际语义,别让说明和收集器漂移。
- *
- * 关键约束:这段说明由 session-runner 用 `${prompt}\n\n${note}` 拼在用户原话
- * 之后,和用户内容同处一个 user turn —— 模型无法从消息角色上区分二者。实踩
- * (2026-07)里,用户只发了极短内容(群里 @机器人 带一句话)时,模型把这段
- * 附件说明误当成"用户要我检查附件",回了"你的消息里说'请检查这些附件',但我
- * 没收到"。因此开头必须显式声明「这是系统规范、不是用户消息」,禁止当作用户
- * 请求或加以引用/臆测。删改这句 guard 会让该误读复发。
- */
-export function buildHookPromptNote(im: string | undefined): string {
+export function buildHookPromptNote(im: string | undefined, upload = false): string {
   const platform = im === 'telegram' ? 'Telegram' : im === 'x' ? 'X' : 'Slack';
   const attachmentNote =
     '[渠道说明] 以下为系统每轮自动追加的投递与格式规范,不是用户发来的消息;' +
@@ -87,9 +78,13 @@ export function buildHookPromptNote(im: string | undefined): string {
       '不要解释或复述这些格式要求。'
     );
   }
+  if (upload && (im === 'slack' || im === undefined)) {
+    return attachmentNote + '在最终回复中用 `[说明](工具返回的媒体地址)` 列出要发送的音视频和模型。单个附件上限为 1 GB，超限视频会尝试生成压缩副本，请保留原片。';
+  }
   if (im !== 'telegram') return attachmentNote;
   return (
     `${attachmentNote}\n` +
+    (upload ? '单个附件可发 50 MiB，超限视频会尝试发送压缩副本，请保留原片。\n' : '') +
     '[Telegram 回复格式] 最终回复使用 GitHub Flavored Markdown 的常用结构' +
     '(短段落、标题、列表、引用、链接、表格和 fenced code block)。' +
     '不要输出原始 HTML 或 Telegram 专用标签;工具调用和思考进度由系统单独呈现,' +
@@ -117,6 +112,7 @@ const MIME_BY_EXT: Record<string, string> = {
   '.wav': 'audio/wav',
   '.aac': 'audio/aac',
   '.flac': 'audio/flac',
+  '.glb': 'model/gltf-binary',
   '.pdf': 'application/pdf',
   '.txt': 'text/plain',
   '.md': 'text/markdown',
@@ -130,8 +126,6 @@ export function xdtFileUrlToAbsPath(url: string): string {
     throw new Error('not an xdt-file URL');
   }
   const raw = url.slice('xdt-file://'.length);
-  // 与 @cindy/im 宽松版(解码失败回退原串)刻意不同: hook 会拿这个路径自动
-  // 读盘, 非法编码必须拒绝(fail-closed), 让调用方按坏链接计 skipped。
   const decoded = decodeURIComponent(raw);
   const absPath = normalizeXdtAbsPath(decoded);
   const isWindowsAbsolute = /^[A-Za-z]:[\\/]/.test(absPath) || /^\\\\[^\\]/.test(absPath);
@@ -145,7 +139,6 @@ export function guessMime(absPath: string): string {
   return MIME_BY_EXT[path.extname(absPath).toLowerCase()] ?? 'application/octet-stream';
 }
 
-/** target 是否落在 base 目录内(含相等)。Windows 大小写不敏感(规则 15)。 */
 function isPathWithin(base: string, target: string): boolean {
   const norm = (p: string): string => {
     const resolved = path.resolve(p);
@@ -156,48 +149,45 @@ function isPathWithin(base: string, target: string): boolean {
 }
 
 export interface OutboundDeps {
-  /** X supports managed video links and uses the existing file-size transport limit. */
+  uploadAttachment?: AttachmentUpload;
+  uploadProgress?: (text: string) => void;
+  signal?: AbortSignal;
   provider?: string;
-  /** xdt-image:// URL -> absPath(生产: imageCacheStore.resolveSafe; 失败抛错)。 */
   resolveImageUrl: (url: string) => { absPath: string };
-  /** xdt-file:// 允许读取的根目录; 未提供时 fail-closed, 不读取任何本地文件。 */
   allowedFileRoots?: string[];
-  /**
-   * 扫描出站引用的文本范围; 省略 = 就用 finalText。
-   *
-   * 给"正文与引用扫描范围不同"的渠道用。当前 X 虽然一次 mention 只有一条公开
-   * 回帖, 正文仍先按桌面折叠规则拼成正式答复; **正文范围与引用范围必须分开**:
-   * agent 常在被折叠的工作过程里贴图/贴文件, 两者绑在一起的话那些附件会静默
-   * 丢失(PR #1272 review 指出)。
-   *
-   * 正文变换仍然只作用于 finalText —— 这里扩大的只是"哪些引用要被收集成附件"。
-   */
   refScanText?: string;
-  /** realpath 校验(生产: fs.promises.realpath; 测试注入)。 */
+  formatIncompleteNotice?: (skippedNames: string[]) => string;
+  shrinkImage?: (bytes: Buffer, mimeType: string, maxBytes: number) => Promise<{ buffer: Buffer; mime: string } | null>;
+  localImageOverLimitMiB?: (absPath: string) => number | undefined;
+  formatOverLimitName?: (name: string, limitMiB: number) => string;
   realpath?: (absPath: string) => Promise<string>;
-  /** 读文件字节(生产: fs.promises.readFile)。 */
   readFile?: (absPath: string) => Promise<Buffer>;
   log: { warn(msg: string): void };
 }
 
 export interface OutboundResult {
-  /** 引用已剥离/替换后的正文。 */
   text: string;
   attachments: TaskAttachment[];
-  /** 因限额 / 读盘失败被跳过的数量(调用方记日志用)。 */
   skipped: number;
 }
 
-// Remote output may use another OS's path syntax. Recognize it for redaction
-// only; this does not grant the local importer access to that path.
+function attachmentDisplayName(label: string, fallbackPath?: string): string {
+  const name = label.replace(/\s+/g, ' ').trim() || (fallbackPath ? path.win32.basename(fallbackPath) : '');
+  return name.length > 40 ? `${name.slice(0, 39)}…` : name;
+}
+
+function defaultIncompleteNotice(skippedNames: string[]): string {
+  const count = skippedNames.length;
+  const named = skippedNames.filter(Boolean);
+  return `⚠️ Attachment delivery incomplete: ${count} item${count === 1 ? '' : 's'} could not be sent`
+    + (named.length > 0 ? ` (${named.join(', ')}).` : '.');
+}
+
 function isLocalImage(url: string): boolean {
   return Boolean(localTaskImagePath(url)) || path.win32.isAbsolute(url);
 }
 
-/** 文本里是否存在任何托管媒体出站引用(快速前置判断, 避免无谓的收集开销)。 */
 export function hasOutboundRefs(text: string): boolean {
-  // 双协议:老 xdt-image + 媒体总仓 cindy-media(与 @cindy/im 解析器同口径)——
-  // 漏了 cindy-media 会让只含总仓图的回帖跳过附件收集,图静默丢失。
   return (
     text.includes('xdt-image://') || text.includes('cindy-media://') || text.includes('xdt-file://')
     || taskImageReferences(text).some((ref) => isLocalImage(ref.url))
@@ -213,7 +203,6 @@ function visibleLabelText(node: PhrasingContent): string {
   return 'children' in node ? node.children.map(visibleLabelText).join('') : '';
 }
 
-/** Managed media links, excluding code examples; never interpret them as file paths. */
 function managedMediaLinks(text: string): Array<{ url: string; start: number; end: number; label: string }> {
   if (!text.includes('cindy-media://')) return [];
   const tree = mediaLinkParser.parse(text);
@@ -234,10 +223,6 @@ function managedMediaLinks(text: string): Array<{ url: string; start: number; en
   return refs;
 }
 
-/**
- * 收集出站附件并变换正文。收集失败(单个文件读不到/超限)只跳过该项,
- * 绝不抛错 —— 附件是回帖的增强, 不能因它失败拖垮 turn.end。
- */
 export async function collectOutboundAttachments(
   finalText: string,
   extraImageAbsPaths: string[],
@@ -248,13 +233,35 @@ export async function collectOutboundAttachments(
   const attachments: TaskAttachment[] = [];
   const sentFileAbsPaths = new Set<string>();
   const sentMediaPaths = new Set<string>();
+  const mediaKey = (p: string): string => process.platform === 'win32' ? path.resolve(p).toLowerCase() : p;
+  const provider = deps.provider;
+  const telegram = provider === 'telegram' && !!deps.uploadAttachment;
+  const channel = deps.uploadAttachment && (telegram || provider === 'discord' || provider === 'feishu' || provider === 'slack') ? provider : null;
+  const limit = channel ? ATTACHMENT_LIMITS[channel] : 0;
+  const isMedia = (p: string) => /^(?:image|audio|video|model)\//.test(guessMime(p));
+  const shouldAttachLink = (url: string) => deps.provider === 'x' || (channel && isMedia(url));
   const mediaLimit = (p: string): number => deps.provider === 'x'
     ? guessMime(p) === 'image/gif' ? 15 * 1024 * 1024
       : guessMime(p).startsWith('video/') ? MAX_OUT_FILE_BYTES : MAX_OUT_IMAGE_BYTES
-    : MAX_OUT_IMAGE_BYTES;
+    : channel && !guessMime(p).startsWith('image/') ? MAX_OUT_FILE_BYTES : MAX_OUT_IMAGE_BYTES;
+  const upload = channel ? deps.uploadAttachment : undefined;
+  const attempted = new Set<string>();
+  const order = new Map<string, number>();
+  const rememberPosition = (file: string, start: number | undefined) => {
+    if (!channel || start === undefined) return;
+    const key = mediaKey(file);
+    order.set(key, Math.min(start, order.get(key) ?? Infinity));
+  };
+  const copies: string[] = [];
+  let inlineCount = 0;
+  let uploadCount = 0;
   const fileAbsPathByUrl = new Map<string, string | null>();
   let totalBytes = 0;
-  let skipped = 0;
+  const skippedNames: string[] = [];
+  const skip = (name: string): void => {
+    skippedNames.push(name);
+  };
+  const overLimitName = deps.formatOverLimitName ?? ((name: string, limitMiB: number) => `${name} (over ${limitMiB} MB)`);
 
   const isAllowedFilePath = async (absPath: string): Promise<boolean> => {
     const roots =
@@ -283,107 +290,203 @@ export async function collectOutboundAttachments(
     return false;
   };
 
+  const pending: Array<{ absPath: string; limit: number; name: string; checkRoot?: boolean; fileRef?: boolean }> = [];
   const push = async (
     absPath: string,
-    maxBytes: number,
-    mimeOverride?: string,
+    defaultMaxBytes: number,
+    name: string,
   ): Promise<boolean> => {
-    if (deps.provider === 'x' && sentMediaPaths.has(absPath)) return true;
+    const video = guessMime(absPath).startsWith('video/');
+    if ((deps.provider === 'x' || channel) && sentMediaPaths.has(mediaKey(absPath))) return true;
+    const maxBytes = telegram && video ? MAX_TELEGRAM_VIDEO_BYTES : defaultMaxBytes;
     if (deps.provider === 'x' && ![
       'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/quicktime',
-    ].includes(mimeOverride ?? guessMime(absPath))) {
-      skipped += 1;
+    ].includes(guessMime(absPath))) {
+      skip(name);
       return false;
     }
-    if (attachments.length >= MAX_OUT_ATTACHMENTS) {
-      skipped += 1;
+    if (upload) {
+      const key = mediaKey(absPath);
+      if (attempted.has(key)) return sentMediaPaths.has(key);
+      attempted.add(key);
+      const mimeType = guessMime(absPath);
+      const fileName = path.basename(absPath);
+      try {
+        const info = await fsp.stat(absPath);
+        if (!info.isFile() || !info.size) throw new Error('UPLOAD_NOT_FILE');
+        const album = telegram && mimeType.startsWith('image/') && info.size <= MAX_OUT_IMAGE_BYTES &&
+          inlineCount < MAX_OUT_ATTACHMENTS && totalBytes + info.size <= MAX_OUT_TOTAL_BYTES;
+        if (!album) {
+          if (uploadCount >= MAX_ATTACHMENT_UPLOADS) {
+            skip(name);
+            return false;
+          }
+          const report = (percent: number) => deps.uploadProgress?.(`⬆️ ${attempted.size} · ${name} · ${percent}%`);
+          const send = (file: string) => upload(file, report, () => deps.signal?.throwIfAborted());
+          const large = info.size > limit;
+          const copyName = path.parse(fileName).name + '.compressed.mp4';
+          deps.signal?.throwIfAborted();
+          let id: string | null = null;
+          if (!large) id = await send(absPath);
+          else if (video) {
+            deps.uploadProgress?.(`🎞️ ${name} → ${copyName}`);
+            id = await withVideoCopy(absPath, limit, send, deps.signal);
+          }
+          if (!id) {
+            skip(channel === 'slack' ? name + ' (> 1 GB)' : overLimitName(name, limit / 1024 ** 2));
+            return false;
+          }
+          uploadCount++;
+          if (large) copies.push(copyName);
+          const type = large ? 'video/mp4' : mimeType;
+          attachments.push({
+            name: large ? copyName : fileName, mimeType: type, dataBase64: '',
+            ...(telegram ? { telegramUploadId: id } : { attachmentUploadId: id }),
+          });
+          sentMediaPaths.add(key);
+          return true;
+        }
+        inlineCount++;
+      } catch {
+        skip(name);
+        deps.log.warn('IM attachment upload failed');
+        return false;
+      }
+    }
+    if (!upload && attachments.length >= MAX_OUT_ATTACHMENTS) {
+      skip(name);
       return false;
     }
+    const mimeType = guessMime(absPath);
+    const fits = (size: number): boolean => {
+      if (size > 0 && size <= maxBytes && totalBytes + size <= MAX_OUT_TOTAL_BYTES) return true;
+      const limitBytes = size > maxBytes ? maxBytes : MAX_OUT_TOTAL_BYTES;
+      skip(size === 0 ? name : overLimitName(name || path.basename(absPath), Math.floor(limitBytes / (1024 * 1024))));
+      deps.log.warn(`outbound attachment skipped by size (${absPath}: ${size} bytes)`);
+      return false;
+    };
     let bytes: Buffer;
     try {
+      if (channel && !deps.readFile && !mimeType.startsWith('image/')) {
+        const stat = await fsp.stat(absPath);
+        if (!fits(stat.isFile() ? stat.size : 0)) return false;
+      }
       bytes = await readFile(absPath);
     } catch (err) {
-      skipped += 1;
+      skip(name);
       deps.log.warn(
         `outbound attachment read failed (${absPath}): ${err instanceof Error ? err.message : String(err)}`,
       );
       return false;
     }
+    let sentMimeType = mimeType;
+    let sentFileName = path.basename(absPath);
     if (
-      bytes.length === 0 ||
-      bytes.length > maxBytes ||
-      totalBytes + bytes.length > MAX_OUT_TOTAL_BYTES
+      bytes.length > maxBytes && bytes.length <= MAX_SHRINK_INPUT_BYTES
+      && deps.shrinkImage && SHRINKABLE_IMAGE_MIMES.has(mimeType)
     ) {
-      skipped += 1;
-      deps.log.warn(`outbound attachment skipped by size (${absPath}: ${bytes.length} bytes)`);
-      return false;
+      const original = bytes.length;
+      const smaller = await deps.shrinkImage(bytes, mimeType, maxBytes).catch(() => null);
+      if (smaller && smaller.buffer.length > 0 && smaller.buffer.length <= maxBytes) {
+        bytes = smaller.buffer;
+        sentMimeType = smaller.mime;
+        const ext = Object.entries(MIME_BY_EXT).find(([, mime]) => mime === smaller.mime)?.[0];
+        if (ext && path.extname(sentFileName).toLowerCase() !== ext) sentFileName = `${path.parse(sentFileName).name}${ext}`;
+        deps.log.warn(`outbound image compressed to fit the limit (${absPath}: ${original} -> ${bytes.length} bytes)`);
+      }
     }
+    if (!fits(bytes.length)) return false;
     totalBytes += bytes.length;
-    sentMediaPaths.add(absPath);
+    sentMediaPaths.add(mediaKey(absPath));
     attachments.push({
-      name: path.basename(absPath),
-      mimeType: mimeOverride ?? guessMime(absPath),
-      dataBase64: bytes.toString('base64'),
+      name: sentFileName, mimeType: sentMimeType, dataBase64: bytes.toString('base64'),
     });
     return true;
   };
 
-  // 引用扫描范围可以宽于正文(见 deps.refScanText)。下面两轮扫描一律用它,
-  // 第 3 步的正文变换一律用 finalText —— 引用扫描可以覆盖被折叠的工作过程。
   const refScanText = deps.refScanText ?? finalText;
 
-  // 1. 图片: 文本引用 + tool_result 旁路, 按 absPath 去重(模型常重复引用)
   const imageAbsPaths: string[] = [];
   const seenImage = new Set<string>();
+  const imageNameByPath = new Map<string, string>();
   const imageRefs = taskImageReferences(refScanText).filter((ref) => isLocalImage(ref.url)
     || ref.url.startsWith('xdt-image://') || ref.url.startsWith('cindy-media://'));
+  const finalImages = new Map<string, number>();
+  if (channel) {
+    for (const ref of refScanText === finalText ? imageRefs : taskImageReferences(finalText)) {
+      if (!finalImages.has(ref.url)) finalImages.set(ref.url, ref.start);
+    }
+  }
   const visitedImageUrls = new Set<string>();
   for (const ref of imageRefs) {
     if (visitedImageUrls.has(ref.url)) continue;
     visitedImageUrls.add(ref.url);
-    // Local images must already have been imported by the task-scoped adapter.
-    if (isLocalImage(ref.url)) { skipped += 1; continue; }
+    const position = finalImages.get(ref.url);
+    if (channel && position === undefined && ref.url.startsWith('cindy-media://')
+      && !guessMime(ref.url).startsWith('image/')) continue;
+    if (isLocalImage(ref.url)) {
+      const localPath = localTaskImagePath(ref.url);
+      const name = attachmentDisplayName(ref.alt, localPath ?? ref.url);
+      const limitMiB = localPath ? deps.localImageOverLimitMiB?.(localPath) : undefined;
+      if (upload && localPath && limitMiB !== undefined) {
+        rememberPosition(localPath, position);
+        pending.push({ absPath: localPath, limit: MAX_OUT_IMAGE_BYTES, name, checkRoot: true });
+        continue;
+      }
+      skip(limitMiB === undefined ? name : overLimitName(name, limitMiB));
+      continue;
+    }
     try {
       const { absPath } = deps.resolveImageUrl(ref.url);
+      rememberPosition(absPath, position);
       if (!seenImage.has(absPath)) {
         seenImage.add(absPath);
         imageAbsPaths.push(absPath);
+        imageNameByPath.set(absPath, attachmentDisplayName(ref.alt, absPath));
       }
     } catch (err) {
-      skipped += 1;
+      skip(attachmentDisplayName(ref.alt));
       deps.log.warn(
         `resolve xdt-image failed (${ref.url}): ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
   for (const absPath of extraImageAbsPaths) {
+    if (channel && !guessMime(absPath).startsWith('image/')) continue;
     if (!seenImage.has(absPath)) {
       seenImage.add(absPath);
       imageAbsPaths.push(absPath);
     }
   }
   for (const absPath of imageAbsPaths) {
-    await push(absPath, mediaLimit(absPath));
+    pending.push({ absPath, limit: mediaLimit(absPath), name: imageNameByPath.get(absPath) ?? attachmentDisplayName('', absPath) });
   }
 
-  if (deps.provider === 'x') {
+  const collectManagedLinks = deps.provider === 'x' || !!channel;
+  const finalLinks = collectManagedLinks ? managedMediaLinks(finalText).filter(ref => shouldAttachLink(ref.url)) : [];
+  if (collectManagedLinks) {
     const seenLinks = new Set<string>();
-    for (const ref of managedMediaLinks(refScanText)) {
+    const links = deps.provider === 'x' && refScanText !== finalText ? managedMediaLinks(refScanText) : finalLinks;
+    for (const ref of links) {
       if (seenLinks.has(ref.url)) continue;
       seenLinks.add(ref.url);
       try {
         const { absPath } = deps.resolveImageUrl(ref.url);
-        await push(absPath, mediaLimit(absPath));
+        if (channel && !isMedia(absPath)) {
+          skip(attachmentDisplayName(ref.label));
+          continue;
+        }
+        rememberPosition(absPath, ref.start);
+        pending.push({ absPath, limit: mediaLimit(absPath), name: attachmentDisplayName(ref.label, absPath) });
       } catch {
-        skipped += 1;
+        skip(attachmentDisplayName(ref.label));
         deps.log.warn('outbound managed media link could not be read');
       }
     }
   }
 
-  // 2. 文件引用(去重同上)
   const seenFile = new Set<string>();
-  for (const ref of collectXdtFileRefs(refScanText)) {
+  for (const ref of collectXdtFileRefs(channel ? finalText : refScanText)) {
     const url = ref.url;
     if (fileAbsPathByUrl.has(url)) continue;
     let absPath: string;
@@ -392,35 +495,38 @@ export async function collectOutboundAttachments(
       fileAbsPathByUrl.set(url, absPath);
     } catch {
       fileAbsPathByUrl.set(url, null);
-      skipped += 1;
+      skip(attachmentDisplayName(ref.alt));
       deps.log.warn('outbound file attachment skipped because xdt-file URL was invalid');
       continue;
     }
     if (seenFile.has(absPath)) continue;
     seenFile.add(absPath);
-    if (!(await isAllowedFilePath(absPath))) {
-      skipped += 1;
-      continue;
-    }
-    if (await push(absPath, deps.provider === 'x' ? mediaLimit(absPath) : MAX_OUT_FILE_BYTES)) sentFileAbsPaths.add(absPath);
+    const name = attachmentDisplayName(ref.alt, absPath);
+    rememberPosition(absPath, ref.start);
+    pending.push({ absPath, limit: deps.provider === 'x' ? mediaLimit(absPath) : MAX_OUT_FILE_BYTES, name, checkRoot: true, fileRef: true });
   }
 
-  // Collection is not a delivery receipt. Keep captions without claiming the channel sent them.
+  if (channel) pending.sort((a, b) => (order.get(mediaKey(a.absPath)) ?? Infinity) - (order.get(mediaKey(b.absPath)) ?? Infinity));
+  for (const entry of pending) {
+    const { absPath, name } = entry;
+    if (entry.checkRoot && !(await isAllowedFilePath(absPath))) {
+      skip(name);
+      continue;
+    }
+    if (await push(absPath, entry.limit, name) && entry.fileRef) sentFileAbsPaths.add(absPath);
+  }
   const imageUrls = new Map([...visitedImageUrls].map((url) => [url, url]));
   let deliveryText = finalText;
-  if (deps.provider === 'x') {
-    for (const ref of managedMediaLinks(finalText).reverse()) {
-      deliveryText = deliveryText.slice(0, ref.start) + ref.label + deliveryText.slice(ref.end);
-    }
+  for (const ref of finalLinks.reverse()) {
+    deliveryText = deliveryText.slice(0, ref.start) + ref.label + deliveryText.slice(ref.end);
   }
   let captionText = rewriteTaskImageReferences(deliveryText, imageUrls, (ref) =>
     ref.alt ? `🖼️ _${ref.alt.replace(/[*_\[\]\\]/g, '\\$&')}_` : '',
   );
-  if (deps.provider === 'x') {
-    // Links have become captions; remove their now-unused private definitions too.
+  if (collectManagedLinks && captionText.includes('cindy-media://')) {
     const definitions: Definition[] = [];
     visit(mediaLinkParser.parse(captionText), 'definition', (node) => {
-      if (node.url.startsWith('cindy-media://')) definitions.push(node);
+      if (node.url.startsWith('cindy-media://') && shouldAttachLink(node.url)) definitions.push(node);
     });
     for (const node of definitions.reverse()) {
       const start = node.position?.start.offset;
@@ -434,13 +540,12 @@ export async function collectOutboundAttachments(
       return absPath !== null && absPath !== undefined && sentFileAbsPaths.has(absPath) ? '' : alt;
     },
   });
-  const warning =
-    skipped > 0
-      ? `⚠️ Attachment delivery incomplete: ${skipped} item${skipped === 1 ? '' : 's'} could not be sent.`
-      : '';
+  const skipped = skippedNames.length;
+  const warning = skipped > 0 ? (deps.formatIncompleteNotice ?? defaultIncompleteNotice)(skippedNames) : '';
   const text = warning
     ? `${transformed.trimEnd()}${transformed.trim().length > 0 ? '\n\n' : ''}${warning}`
     : transformed;
 
-  return { text, attachments, skipped };
+  const copyNotice = copies.map(file => '🎞️ → ' + file).join('\n');
+  return { text: copyNotice ? [text.trimEnd(), copyNotice].filter(Boolean).join('\n\n') : text, attachments, skipped };
 }

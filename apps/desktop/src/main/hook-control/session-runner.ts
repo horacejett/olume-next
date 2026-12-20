@@ -561,6 +561,7 @@ async function collectOutboundForFinalText(
   allowedFileRoots: string[],
   log: { warn(msg: string): void },
   provider?: string,
+  transfer?: Pick<HookRunRequest, 'uploadAttachment' | 'onProgress'>,
 ): Promise<{ finalText: string; attachments?: HookRunOutcome['attachments'] }> {
   // Defense in depth for X/Slack/Telegram: live Codex traffic is normalized in
   // maker-core, but older persisted/continuation text and future adapters must
@@ -586,7 +587,15 @@ async function collectOutboundForFinalText(
         throw new Error('Remote media is not available on this host');
       },
       allowedFileRoots,
-      provider,
+      ...(getResolvedMainLocale() === 'zh-CN' ? {
+        formatIncompleteNotice: (names: string[]) =>
+          `有 ${names.length} 个附件未能发送（${names.map(name => name || '未命名附件').join('、')}）。`,
+        formatOverLimitName: (name: string, limitMiB: number) => `${name}（超过 ${limitMiB} MiB）`,
+      } : {}),
+      provider: provider ?? (transfer?.uploadAttachment ? 'slack' : undefined),
+      ...(canReadLocal && transfer?.uploadAttachment ? {
+        uploadAttachment: transfer.uploadAttachment, uploadProgress: transfer.onProgress,
+      } : {}),
       ...(wholeTurn !== publicText ? { refScanText: wholeTurn } : {}),
       log,
     });
@@ -1274,7 +1283,7 @@ export function createMakerHookSessionRunner(deps: {
       const publicCompanionNote = req.companionBotId
         ? '\n[渠道说明] 本轮是主人通过官方 X 账号绑定发起的公开提问，最终回答将公开回帖。请勿公开伙伴记忆或工作目录中的私人信息。回复由当前 X 通道投递，不要另用 X Manager 发帖。'
         : '';
-      const promptWithNote = `${req.prompt}\n\n${buildHookPromptNote(req.source?.im)}${publicCompanionNote}\n\n${buildUiLanguageErrorNote(getResolvedMainLocale())}`;
+      const promptWithNote = `${req.prompt}\n\n${buildHookPromptNote(req.source?.im, !!req.uploadAttachment)}${publicCompanionNote}\n\n${buildUiLanguageErrorNote(getResolvedMainLocale())}`;
       let replacementHandoff: string | null = null;
       if (req.isNew && req.replacementOfSessionId && req.source?.im === 'slack') {
         try {
@@ -1582,7 +1591,7 @@ export function createMakerHookSessionRunner(deps: {
         observer.stop();
         const collected = observer.errorReason === 'output-limit'
           ? await collectOutboundForFinalText(
-            session.id, turnTextsFor(observer), extraImageAbsPaths, allowedFileRoots, log, req.source?.im,
+            session.id, turnTextsFor(observer), extraImageAbsPaths, allowedFileRoots, log, req.source?.im, req,
           )
           : { finalText: '' };
         // 额度类失败要说清是哪个供应商: 名字只在这里按需读一次(读不到退回「当前供应商」)。
@@ -1615,6 +1624,7 @@ export function createMakerHookSessionRunner(deps: {
         allowedFileRoots,
         log,
         req.source?.im,
+        req,
       );
       let finalText = collected.finalText;
       const outAttachments = collected.attachments;
@@ -1778,6 +1788,7 @@ function beginContinuationWatch(
         allowedFileRoots,
         log,
         req.source?.im,
+        req,
       );
       req.onEnd({
         status: errorMessage === null ? 'ok' : 'error',
