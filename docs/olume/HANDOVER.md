@@ -347,7 +347,7 @@ git -C /Users/horacejett/Documents/OLume-cloud diff --check
 
 ## 8. 专项接续与下一步
 
-**12 月 20 日各项目按入口联验**　[封包后联验](https://github.com/horacejett/olume-next/blob/4f5f12e52e5087272e7bc43e77310a95a8f60aa6/docs/upstream-parity/2026-12-20-v192/integration.md)含 BOT 本机模型组、访客队列、语音核心及 IM 附件。#20305 原先 6 项失败已修，配合 `c908ff569e` 两种本地存储各通过 7 项。条件开关、独立 Host、跨用户真实登录及设备验收仍待完成。设备直连的浏览器运行文件已重建。本机隔离 Host 只覆盖存储。云端旧请求误停用修复 `29033b6fd9` 通过三版兼容测试 68 项，未正式开启。移动网页、云和插件各自独立，未切线上或插件市场。继续检查设备重连、旧安装兼容、账号池、端云混合语音和多屏远控。原生手机与 CAD 继续暂缓。
+**12 月 20 日各项目按入口联验**　[封包后联验](https://github.com/horacejett/olume-next/blob/4f5f12e52e5087272e7bc43e77310a95a8f60aa6/docs/upstream-parity/2026-12-20-v192/integration.md)含 BOT 本机模型组、访客队列、语音核心及 IM 附件。#20305 原先 6 项失败已修，配合 `c908ff569e` 两种本地存储各通过 7 项。条件开关、独立 Host、跨用户真实登录及设备验收仍待完成。设备直连的浏览器运行文件已重建。本机隔离 Host 只覆盖存储。云端旧请求误停用修复 `29033b6fd9` 通过三版兼容测试 68 项，未正式开启。移动网页 [0.1.38 源码与验收](https://github.com/horacejett/olume-mobile/blob/b3b77529923e9160aa10ba56223023a14e6c8019/docs/upstream-parity/2026-12-20-v192/mobile-sync.md) 的 11 组浏览器验证通过。WebKit 使用模拟麦克风，未实录。移动网页、云和插件各自独立，未切线上或插件市场。继续检查设备重连、旧安装兼容、账号池、端云混合语音和多屏远控。原生手机与 CAD 继续暂缓。
 
 **12 月 13 日评估建议**。先核对发行差异、品牌与数据升级，按包和真实调用方持续吸收上游。独立 Host 仅供相关功能使用。客户端线验收 H5 草稿同步，云线补群消息编辑和任务补扫，插件业务与共享宿主分别交付。现有会话归属不变。 [依据及试验范围](../upstream-parity/mainline-v174-review-2026-12-13.md#分工按实际依赖决定)
 
