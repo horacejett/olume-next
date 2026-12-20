@@ -155,6 +155,20 @@ export function hasDeclaredProviderInterface(model: ProviderRuntimeModelConfig, 
 
 /** Apply one accepted execution snapshot to every bridge/SDK consumer. */
 export function modelWithInterface(model: CatalogModel, selected?: ModelInterfaceSnapshot): CatalogModel {
-  return selected ? { ...applyModelMetadata(model, selected.defaults), interfaceUnavailable: false, api: selected.api, piApi: selected.api,
-    route: selected.route, selectedInterface: selected } : model;
+  if (!selected) return model;
+  const defaults = selected.defaults;
+  // 现有连接把手动档位直接保存在原模型配置中，未声明的档位仍取接口快照。
+  const saved = model.userModelConfig;
+  const override = model.reasoningOverride !== undefined || saved?.reasoning === false ||
+    (saved?.reasoning === true && saved.reasoningEfforts !== undefined);
+  const metadata = override ? {
+    ...defaults,
+    efforts: defaults.supportsReasoning === false ? [] : model.efforts,
+    defaultEffort: model.defaultEffort,
+    supportsReasoning: defaults.supportsReasoning !== false && (model.supportsReasoning ?? saved?.reasoning),
+  } : defaults;
+  const resolved = applyModelMetadata(model, metadata);
+  if (override) resolved.displayEfforts = resolved.efforts;
+  return { ...resolved, interfaceUnavailable: false, api: selected.api, piApi: selected.api,
+    route: selected.route, selectedInterface: selected };
 }

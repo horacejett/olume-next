@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
-import { BUNDLED_CATALOG, PROVIDER_MODEL_CATALOG, providerModelRecord, buildUserProvider, providerPresetOAuth, parseModelsListResponse, mergeDiscoveredRuntimeModels, type Catalog } from '@cindy/model-providers';
+import { BUNDLED_CATALOG, PROVIDER_MODEL_CATALOG, providerModelRecord, buildUserProvider, providerPresetOAuth, parseModelsListResponse, mergeDiscoveredRuntimeModels, modelWithInterface, type ModelInterfaceSnapshot, type Catalog } from '@cindy/model-providers';
 
 // Skill discovery is covered by managed-skills.test.ts, not this runtime/auth fixture.
 vi.mock('../managed-skills.js', () => ({
@@ -431,6 +431,49 @@ describe('resolvePiCindyGatewayModelApi', () => {
 });
 
 describe('buildPiNativeProvidersFromConfigs', () => {
+  it.each(['low-medium-high', 'low-high', 'omit', 'unavailable'] as const)(
+    'keeps user reasoning settings on pinned Pi sessions (%s)', setting => {
+      const id = 'fixture-unknown';
+      const cfg = { id: 'custom-local', name: 'Local', auth: { method: 'none' as const },
+        runtimes: { pi: { wireProtocol: 'openai-chat' as const, baseUrl: 'https://example.invalid/v1',
+          models: [{ id, name: id, discoveredMetadata: {} }] } },
+      };
+      const selected: ModelInterfaceSnapshot = {
+        providerId: cfg.id, profileId: 'chat', revision: '1', api: 'openai-completions',
+        wireModelId: id, preferred: true, compatibility: [],
+        route: { baseUrl: cfg.runtimes.pi.baseUrl, wireProtocol: 'openai-chat' },
+        defaults: setting === 'unavailable' ? { supportsReasoning: false }
+          : setting === 'omit' ? { efforts: ['high'], defaultEffort: 'high' } : { efforts: [], defaultEffort: null },
+      };
+      setCustomProviderConfigs([cfg]);
+      try {
+        const { overrides, invalid } = sanitizeModelCatalogOverrides({ version: 1, patches: {
+          [cfg.id + ':' + id]: { perAgent: { pi: { reasoningOverride: setting === 'unavailable' ? 'low-high' : setting } } },
+        } });
+        expect(invalid).toEqual([]);
+        setLocalCatalogOverrides(overrides);
+        const catalog = getActiveCatalog();
+        const provider = catalog.providers.find(p => p.id === cfg.id)!;
+        const pinned = modelWithInterface(provider.models.pi![0], selected);
+        const expected = setting === 'low-medium-high' ? ['low', 'medium', 'high'] : setting === 'low-high' ? ['low', 'high'] : [];
+        expect(pinned.efforts).toEqual(expected);
+        expect(pinned.displayEfforts).toEqual(expected);
+        expect(pinned.defaultEffort).toBe(setting === 'low-medium-high' ? 'medium' : setting === 'low-high' ? 'low' : null);
+        const { providers } = buildPiNativeProvidersFromConfigs([cfg], () => null, undefined, undefined, {
+          ...catalog, providers: [{ ...provider, models: { ...provider.models, pi: [pinned] } }],
+        });
+        const native = providers[0]?.models[0];
+        expect(native?.reasoning).toBe(expected.length > 0);
+        for (const tier of ['low', 'medium', 'high'] as const) {
+          expect(native?.thinkingLevelMap?.[tier]).toBe(expected.includes(tier) ? tier : null);
+        }
+      } finally {
+        setLocalCatalogOverrides(EMPTY_MODEL_CATALOG_OVERRIDES);
+        setCustomProviders([]);
+      }
+    },
+  );
+
   // Tier 2: the actual launch builder must carry a user's V6 selection, including
   // protocol limits, instead of reverting to the connection's Messages default.
   it.each(['anthropic-messages', 'openai-completions', 'openai-responses'] as const)(
@@ -1045,7 +1088,7 @@ describe('buildPiNativeProvidersFromConfigs', () => {
     expect([...(parsed.get('openai-codex') ?? [])]).toEqual(['gpt-5.6-sol', 'gpt-5.6-terra']);
   });
 
-  const bundledPiPath = path.join(process.cwd(), 'apps/pi-bin/darwin-arm64/pi');
+  const bundledPiPath = path.resolve(__dirname, '../../../../../pi-bin/darwin-arm64/pi');
   it('retries a transient null PI probe instead of caching it for the process lifetime', async () => {
     const binaryPath = path.join(process.cwd(), 'pi-temp-dir-probe-failure');
     const mkdtempSpy = vi
@@ -1067,7 +1110,9 @@ describe('buildPiNativeProvidersFromConfigs', () => {
     const catalog = await readPiBundledModels(bundledPiPath);
     expect(catalog?.get('openai-codex')?.get('gpt-5.6-sol')?.api).toBe('openai-codex-responses');
     expect(catalog?.get('xai')?.get('grok-4.5')?.api).toBe('openai-responses');
-    expect(catalog?.get('xai')?.get('grok-build-0.1')?.api).toBe('openai-responses');
+    // Pi 0.85.0 (#9093) 已下架 Grok Build 0.1，当前捆绑版使用 Grok 4.7。
+    expect(catalog?.get('xai')?.has('grok-build-0.1')).toBe(false);
+    expect(catalog?.get('xai')?.get('grok-4.7')?.api).toBe('openai-responses');
     const anthropicModels = [...(catalog?.get('anthropic')?.values() ?? [])];
     expect(anthropicModels.length).toBeGreaterThan(0);
     expect(anthropicModels.every((model) => model.api === 'anthropic-messages')).toBe(true);

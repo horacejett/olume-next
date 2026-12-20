@@ -1,9 +1,60 @@
 import { describe, expect, it } from 'vitest';
 import { buildUserProvider } from '../user-provider.js';
-import { alignModelApiRoute, providerInterfaceModelRoute } from '../providerInterfaceRoutes.js';
+import { alignModelApiRoute, modelWithInterface, providerInterfaceModelRoute } from '../providerInterfaceRoutes.js';
 import { BUNDLED_CATALOG } from '../catalog.js';
+import type { CatalogModel, ModelInterfaceSnapshot } from '../types.js';
 
 describe('documented supplier interfaces', () => {
+  it('keeps local reasoning settings separate from pinned defaults and interface restrictions', () => {
+    const model = buildUserProvider({ id: 'local', name: 'Local', runtimes: { pi: {
+      baseUrl: 'https://example.com/v1', wireProtocol: 'openai-chat', models: [{ id: 'unknown', name: 'Unknown' }],
+    } } }).models.pi![0];
+    const selected: ModelInterfaceSnapshot = {
+      profileId: 'chat', providerId: 'local', revision: '1', api: 'openai-completions',
+      wireModelId: model.id, preferred: true, compatibility: [],
+      route: { baseUrl: 'https://example.com/v1', wireProtocol: 'openai-chat' },
+      defaults: { efforts: [], defaultEffort: null, contextWindow: 8192, reasoningRequired: true },
+    };
+    const manual: CatalogModel = {
+      ...model, reasoningOverride: 'low-high', efforts: ['low', 'high'], defaultEffort: 'low', supportsReasoning: true,
+    };
+    expect(modelWithInterface(manual, selected)).toMatchObject({
+      efforts: ['low', 'high'], defaultEffort: 'low', supportsReasoning: true, reasoningRequired: true,
+      contextWindow: 8192, route: selected.route,
+    });
+    expect(modelWithInterface(manual, { ...selected, defaults: { supportsReasoning: false } })).toMatchObject({
+      efforts: [], displayEfforts: [], defaultEffort: null, supportsReasoning: false,
+    });
+    const known: ModelInterfaceSnapshot = {
+      ...selected, defaults: { efforts: ['high'], defaultEffort: 'high', supportsReasoning: true },
+    };
+    expect(modelWithInterface({ ...model, reasoningOverride: 'omit', supportsReasoning: false }, known)).toMatchObject({
+      efforts: [], defaultEffort: null, supportsReasoning: false,
+    });
+    expect(modelWithInterface(model, known)).toMatchObject({ efforts: ['high'], defaultEffort: 'high', supportsReasoning: true });
+    expect(selected.defaults.efforts).toEqual([]);
+  });
+
+  it.each([true, false])('keeps saved connection reasoning on an existing Pi interface (enabled=%s)', enabled => {
+    const model = buildUserProvider({ id: 'custom', name: 'Custom', runtimes: { pi: {
+      baseUrl: 'https://example.invalid/v1', wireProtocol: 'openai-chat',
+      models: [{ id: 'fixture', name: 'Fixture', reasoning: enabled, ...(enabled
+        ? { reasoningEfforts: ['low', 'medium', 'high'] as const, reasoningDefaultEffort: 'medium' as const } : {}) }],
+    } } }).models.pi![0];
+    const selected: ModelInterfaceSnapshot = {
+      profileId: 'chat', providerId: 'custom', revision: '1', api: 'openai-completions',
+      wireModelId: model.id, preferred: true, compatibility: [],
+      route: { baseUrl: 'https://example.invalid/v1', wireProtocol: 'openai-chat' },
+      defaults: { efforts: ['high'], defaultEffort: 'high' },
+    };
+    const efforts = enabled ? ['low', 'medium', 'high'] : [];
+    expect(modelWithInterface(model, selected)).toMatchObject({
+      efforts, displayEfforts: efforts, defaultEffort: enabled ? 'medium' : null,
+    });
+    expect(modelWithInterface(model, { ...selected, defaults: { supportsReasoning: false } }))
+      .toMatchObject({ efforts: [], defaultEffort: null, supportsReasoning: false });
+  });
+
   it('imports OpenCode Go DeepSeek 4.1 Flash capabilities for every engine', () => {
     const preset = BUNDLED_CATALOG.presets!.find(p => p.id === 'opencode-go')!;
     const provider = buildUserProvider({ id: 'go', name: 'Go', runtimes:

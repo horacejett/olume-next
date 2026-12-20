@@ -31,6 +31,7 @@ import {
  */
 
 import type { CatalogModel } from '@cindy/model-providers';
+import { applyReasoningOverride, isReasoningOverride, type ReasoningOverride } from '../../../shared/modelReasoningOverride.js';
 
 import {
   MODEL_PLANE_POLICIES,
@@ -64,6 +65,7 @@ export interface ModelCatalogOverrideFields {
   contextWindow?: number;
   maxOutput?: number;
   efforts?: Effort[];
+  reasoningOverride?: ReasoningOverride;
   defaultEffort?: Effort | null;
   supportsFastMode?: boolean;
   supportsImageInput?: boolean;
@@ -80,6 +82,7 @@ export type ModelCatalogPerAgentOverrideFields = Pick<
   | 'contextWindow'
   | 'maxOutput'
   | 'efforts'
+  | 'reasoningOverride'
   | 'defaultEffort'
   | 'supportsFastMode'
   | 'supportsImageInput'
@@ -157,6 +160,7 @@ function sanitizeFields(
       k !== 'contextWindow' &&
       k !== 'maxOutput' &&
       k !== 'efforts' &&
+      k !== 'reasoningOverride' &&
       k !== 'defaultEffort' &&
       k !== 'supportsFastMode' &&
       k !== 'supportsImageInput'
@@ -190,6 +194,10 @@ function sanitizeFields(
       case 'maxOutput':
         if (typeof v !== 'number' || !Number.isInteger(v) || v <= 0) return null;
         out[k] = v;
+        break;
+      case 'reasoningOverride':
+        if (scope !== 'perAgent' || !isReasoningOverride(v)) return null;
+        out.reasoningOverride = v;
         break;
       case 'efforts':
         if (
@@ -636,7 +644,10 @@ export function applyExistingModelLocalPatch(
   const source = agent === 'pi' && fields.contextWindow !== undefined
     ? { ...model, contextWindowMax: model.contextWindowMax ?? model.contextWindow }
     : model;
-  const result = overlayFields(source, fields);
+  const patched = overlayFields(source, fields);
+  const result = fields.reasoningOverride && typeof patched !== 'string'
+    ? applyReasoningOverride(patched, fields.reasoningOverride)
+    : patched;
   return typeof result === 'string'
     ? model
     : model.status === 'retired'

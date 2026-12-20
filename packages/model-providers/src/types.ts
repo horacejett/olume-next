@@ -330,6 +330,8 @@ export interface CatalogModel {
   costDiscount?: number;
 
   supportsToolCalls?: boolean;
+  supportsReasoning?: boolean;
+  reasoningOffEffort?: ModelMetadata["reasoningOffEffort"];
   reasoningRequired?: boolean;
   userModelConfig?: ProviderRuntimeModelConfig;
   catalogPresetId?: string;
@@ -430,6 +432,8 @@ export interface CatalogModel {
    * 在显式开启前就是非推理模型，放行的档位不会生效。
    */
   effortsUnknown?: boolean;
+  reasoningOverride?: 'low-high' | 'low-medium-high' | 'omit';
+  reasoningAutomatic?: 'levels' | 'toggle' | 'unknown' | 'unsupported';
   /** 思考只有开/关两档时，选择器显示开关而不是档位列表。 */
   thinkingToggle?: boolean;
   /**

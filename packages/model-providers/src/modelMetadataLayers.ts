@@ -34,6 +34,8 @@ export interface ModelMetadata {
   supportsFastMode?: boolean;
   supportsImageInput?: boolean;
   supportsToolCalls?: boolean;
+  supportsReasoning?: boolean;
+  reasoningOffEffort?: "none";
   reasoningRequired?: boolean;
 }
 export interface BaseModel {
@@ -59,6 +61,8 @@ export const MODEL_METADATA_FIELDS = [
   "supportsFastMode",
   "supportsImageInput",
   "supportsToolCalls",
+  "supportsReasoning",
+  "reasoningOffEffort",
   "reasoningRequired",
 ] as const;
 const efforts = new Set([
@@ -119,6 +123,7 @@ export function validModelMetadata(value: unknown): value is ModelMetadata {
         v.every((e) => efforts.has(e)) &&
         new Set(v).size === v.length
       );
+    if (key === "reasoningOffEffort") return v === "none";
     if (key === "defaultEffort") return v === null || efforts.has(v as string);
     return typeof v === "boolean";
   });
