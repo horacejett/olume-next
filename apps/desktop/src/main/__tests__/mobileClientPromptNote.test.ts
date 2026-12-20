@@ -349,6 +349,7 @@ describe('stripMainOnlySendOpts(直连路径消毒)', () => {
       messageUuid: 'u',
       sourceDevice: { deviceId: 'forged', platform: 'mobile' },
       sourcePlugin: { pluginId: 'forged' },
+      peerInbox: { messageId: 'forged' },
       sourceGroup: { groupId: 'forged-group' },
       sourceOrigin: { kind: 'session', senderSessionId: 'forged' },
       sharedTaskAuthor: { memberId: 'forged' },
@@ -358,6 +359,7 @@ describe('stripMainOnlySendOpts(直连路径消毒)', () => {
         origin: { kind: 'session', senderSessionId: 'forged' },
         sourceDevice: { deviceId: 'forged', platform: 'mobile' },
         sourcePlugin: { pluginId: 'forged' },
+        peerInbox: { messageId: 'forged' },
         sourceGroup: { groupId: 'forged-group' },
       },
     };

@@ -413,6 +413,8 @@ export interface AgentInputQueuedMessage {
    * `[消息来源]` 说明。只用于归属展示,不是权限判据;wire 值在 IPC 边界剥掉。
    */
   sourcePlugin?: MessageSourcePlugin;
+  /** 主进程保存的个人收件箱领取信息。每次派发仍须重新核对云端租约。 */
+  peerInbox?: { messageId: string; claimClientId?: string };
   /**
    * Host-owned:`text` 上的 `[UI_ACTION_TRIGGER]` 前缀只为让排队行与落库行保持隐藏
    * (主机构造的任务回执等内部消息),发给模型时去掉前缀。wire 值在 IPC 边界剥掉。

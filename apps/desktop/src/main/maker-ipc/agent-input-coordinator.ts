@@ -290,6 +290,7 @@ export interface AgentInputSendOpts extends PrivateChatInput {
   expectedTurnSession?: object;
   /** Main-owned maker-core turn generation for a control-plane same-turn steer. */
   expectedTurnGeneration?: number;
+  peerInbox?: AgentInputQueuedMessage['peerInbox'];
   /** Session reservation 时回调本轮 vendor generation；必须在 send 返回前绑定 leftover。 */
   onVendorTurnReserved?: (generation: number) => void;
   persistUserMessage?: {
@@ -1372,7 +1373,12 @@ export class AgentInputCoordinator {
   /** Account-scoped tools may not borrow the Host identity from a shared guest input. */
   isActiveInputAccountScoped(sessionId: string): boolean {
     const item = this.states.get(sessionId)?.activeTurn?.item;
-    return !!item && !item.sharedTaskAuthor;
+    return !!item && !item.sharedTaskAuthor && !item.peerInbox;
+  }
+
+  isActiveGuestInput(sessionId: string): boolean {
+    const item = this.states.get(sessionId)?.activeTurn?.item;
+    return !!(item?.sharedTaskAuthor || item?.peerInbox);
   }
 
   /**
@@ -1385,7 +1391,7 @@ export class AgentInputCoordinator {
     // A trusted Desktop receipt (`origin.kind === 'desktop'`) is still owner input.
     const originKind = (item?.origin as { kind?: unknown } | undefined)?.kind;
     if (!item || (originKind !== undefined && originKind !== 'desktop')) return false;
-    if (item.sourcePlugin || item.sharedTaskAuthor || item.botTaskCoordination) return false;
+    if (item.sourcePlugin || item.sharedTaskAuthor || item.peerInbox || item.botTaskCoordination) return false;
     if (item.clientId.startsWith('plugin-task:') || item.originalSyntheticTrigger) return false;
     // Automatic continuations and zero-output retries are never fresh owner input.
     if (item.autoResume) return false;
@@ -2391,6 +2397,7 @@ export class AgentInputCoordinator {
         this.deps.getTurnSessionIdentity?.(sessionId) === opts.expectedTurnSession) &&
       (opts?.expectedTurnGeneration === undefined ||
         this.deps.getTurnGeneration?.(sessionId) === opts.expectedTurnGeneration);
+    if (item.peerInbox || this.states.get(sessionId)?.activeTurn?.item?.peerInbox) return false;
     if (!matchesExpectedTurn()) return false;
     const sharedTask = getDeviceLinkInvokeContext()?.sharedTask;
     assertSharedTaskQueueMutation(sharedTask, sessionId, 'input.send');
@@ -2404,6 +2411,7 @@ export class AgentInputCoordinator {
     let steersStoredQueueItem = false;
     if (opts?.removeFromQueue) {
       const storedItem = state.pendingQueue.find((queued) => queued.clientId === item.clientId);
+      if (storedItem?.peerInbox) return false;
       if (sharedTask) assertSharedTaskQueueMutation(sharedTask, sessionId, 'input.edit', storedItem);
       if (storedItem) {
         steersStoredQueueItem = true;
@@ -3346,6 +3354,10 @@ export class AgentInputCoordinator {
         const clientId = crypto.randomUUID();
         continueItem = {
           ...recovery.item,
+          ...(recovery.item.peerInbox && { peerInbox: {
+            ...recovery.item.peerInbox,
+            claimClientId: recovery.item.peerInbox.claimClientId ?? recovery.item.clientId,
+          } }),
           clientId,
           text: continueText,
           originalSyntheticTrigger: 'continue',
@@ -3640,6 +3652,8 @@ export class AgentInputCoordinator {
       if (this.restoredQueueItems.has(current)) this.restoredQueueItems.add(replacement);
       // Editing content cannot erase or forge the host's stable retry lineage.
       replacement.retrySourceClientId = current.retrySourceClientId;
+      if (current.peerInbox) replacement.peerInbox = current.peerInbox;
+      else delete replacement.peerInbox;
     }
     return replacement;
   }
@@ -3709,7 +3723,7 @@ export class AgentInputCoordinator {
     const targets = clientIds.map((id, offset) => state.pendingQueue[firstIndex + offset]) as Array<
       AgentInputQueuedMessage | undefined
     >;
-    if (targets.some((item, offset) => item?.clientId !== clientIds[offset])) {
+    if (targets.some((item, offset) => item?.peerInbox || item?.clientId !== clientIds[offset])) {
       return { merged: false, projection: this.getProjection(sessionId) };
     }
     const presentTargets = targets as AgentInputQueuedMessage[];
@@ -5143,6 +5157,7 @@ export class AgentInputCoordinator {
         ...(head.uiLanguage ? { uiLanguage: head.uiLanguage } : {}),
         ...(head.fromDeviceLinkClient ? { fromDeviceLinkClient: true } : {}),
         ...(head.sourceDevice ? { sourceDevice: head.sourceDevice } : {}),
+        ...(head.peerInbox && { peerInbox: head.peerInbox }),
         persistUserMessage: {
           ...(typeof head.autoReviewUserText === 'object' ? { [FORWARDED_REQUEST_RECEIPT]: head.autoReviewUserText } : {}),
           ...(head.botTaskCoordination ? { botTaskCoordination: head.botTaskCoordination } : {}),
@@ -6776,7 +6791,7 @@ export class AgentInputCoordinator {
     return Boolean(
       this.deps.onUsageLimitedTurnError &&
         (!isSchedulerOriginItem(item) || Boolean(item.origin?.kind === 'scheduler' && item.origin.runId)) &&
-        !item.sharedTaskAuthor &&
+        !item.sharedTaskAuthor && !item.peerInbox &&
         (state.recovery?.kind === 'active-turn' || (beforeDispatch && state.recovery?.kind === 'queue-head')) &&
         state.error !== null,
     );
@@ -6837,7 +6852,7 @@ export class AgentInputCoordinator {
     message?: string,
     signals?: Omit<InterruptedTurnErrorSignals, 'message'>,
   ): AutoResumeAgentSwitchCause | null {
-    if (!this.deps.onUsageLimitedTurnError || isSchedulerOriginItem(item) || item.sharedTaskAuthor) return null;
+    if (!this.deps.onUsageLimitedTurnError || isSchedulerOriginItem(item) || item.sharedTaskAuthor || item.peerInbox) return null;
     try {
       return this.deps.providerGroupSwitchCandidate?.(sessionId, { ...(signals ?? {}), message }, item) ?? null;
     } catch (err) {
@@ -7007,14 +7022,14 @@ export class AgentInputCoordinator {
     const recovery = state.recovery;
     const item = recovery.kind === 'active-turn' ? recovery.item
       : state.pendingQueue.find(item => item.clientId === recovery.clientId);
-    return item && !item.sharedTaskAuthor
+    return item && !item.sharedTaskAuthor && !item.peerInbox
       ? { kind: state.recovery.kind, item: queueSnapshotItem(item), error: state.error } : null;
   }
 
   /** Rehydrate only an untouched task. The expired scheduler FireContext is never replayed. */
   restoreUsageLimitRecovery(sessionId: string, snapshot: UsageLimitRecoverySnapshot, generation: number): number | null {
     const state = this.getState(sessionId);
-    if (state.generation !== generation || state.activeTurn || state.recovery || state.error || this.isExecutionPaused(sessionId) ||
+    if (snapshot.item.peerInbox || state.generation !== generation || state.activeTurn || state.recovery || state.error || this.isExecutionPaused(sessionId) ||
       state.pendingQueue.some(item => item.clientId !== snapshot.item.clientId)) return null;
     const queued = snapshot.kind === 'queue-head'
       ? state.pendingQueue.find(item => item.clientId === snapshot.item.clientId) : undefined;

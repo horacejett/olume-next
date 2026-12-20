@@ -1,6 +1,6 @@
 # 对话收件箱移植与联验记录
 
-本专题在独立分支 `codex/peer-inbox-v192` 上推进，桌面基线 `a71ee1df0a`，核心提交 `e7dfb80ed7`。本机云仓使用 `codex/olume-cloud` 的 `d16c0638ee227410a7513439244eed4f33c7fdc8`。本批没有合入发行分支、注册产品入口或改动线上服务。
+本专题在独立分支 `codex/peer-inbox-v192` 上推进，桌面基线 `a71ee1df0a`，核心提交 `e7dfb80ed7`，网络与账户偏好提交 `b38799b079`。本机云仓使用 `codex/olume-cloud`，首轮回环基线 `d16c0638ee`，访客授权回环基线 `f763954bc42cb022f225b364e2009aa04a06b1dd`。本批没有合入发行分支、注册产品入口或改动线上服务。
 
 ## 已复用的实现
 
@@ -12,6 +12,9 @@
 | 网络 | 从 `accountPreferences.desktop.ts` 拆出 `accountPreferencesTransport.ts`，复用当前区域的 `chatApiBaseUrl`、登录令牌及刷新能力。正式适配只接收 HTTPS，回环测试单独注入动态本地地址。保留上游 Host 对错误码的区分，补充本服务的联系人错误码。401 仅对可刷新的认证失败重试一次，重试时仍须为同一账号、同一代次与同一端点。 |
 | 身份边界 | 当前桌面沿用 `main/maker-host/outbound-fetch.ts`。引入上游发送前回调，直连与代理均在异步准备之后重新核对身份，带回调的请求不自动跟随重定向。没有回调的现有调用保持原行为。桌面 holder 仅在云会话与数据库所有者一致时生效，切换账号时释放旧实例。 |
 | 任务与数据 | `main/peer-inbox/` 复用收件箱、领取、续租、回执、本地原子文件和 Host 交接核心。来源标记用 `olume-peer:<actorId>[:reply]`，只说明来源，不授予权限。返回关联任务的选中状态在 `renderer/features/peer-inbox/` 独立验证。 |
+| 入站 | 移植 `peerInboxTurn.ts`、队列领取标记、访客策略、记忆与敏感工具强制确认。通过 `onPeerInboxQueueReady` 提供主进程本机任务队列适配器。当前桌面创建分支会直发，因此沿用上游 Host 先建任务再入队的方式，只接受已有本机任务。入队标记由主进程提供，来自 renderer 或设备转发的同名字段会被删除。 |
+| 派发 | `makerSendTransaction.ts` 在模型启动前重新调用云端领取接口确认同代授权。转交模型前再查本地会话、数据库和领取状态。静默续跑按新代次再次核验。收件箱的排队项不能与其他指令合并、作为转向输入或自动跨额度恢复。停止、中断、后台和换号后不转交中间结果。 |
+| 出站 | 从上游 `imOutboundMcpServer.ts` 抽取调用方授权器及测试，`createDesktopPeerOutbound` 读取本地会话、BOT 归属、当前输入和登录代次，复用已有收件箱查询和发信。回执任务 ID 来自主进程，下游工具不能指定。访客不能借用个人收件箱发信。 |
 | 测试边界 | [回环脚本](loopback.ts) 使用云仓真实 HTTP 处理器、账户授权测试桥、桌面出网库和本地文件。账号、登录令牌、任务队列及模型结果均为合成输入。桌面主进程组装另有单元测试。无真实 IM、模型、Electron、生产凭据或真实用户数据。 |
 
 ## 已验证
@@ -19,7 +22,9 @@
 - 交换名片并确认后可发信。收件人手动领取，回复回到发起任务，再次回复不造成循环。第三人读线程被拒，解除联系后拒收新信。
 - 双方错开在线时，发起人先退出，接收人重开仍可领取。另一台未指定的设备不能领取。模拟服务端已保存回复而客户端丢失回执，重开后从临时目录复用原操作编号重试，线程中只有一条回复。
 - 同账号不同设备共享偏好，不同账号互相隔离。旧 revision 写入返回冲突。云端未开放时返回 404。
-- 代理解析期间切换账号、同账号重新登录、刷新期间端点改变、迟到成功响应、数据库所有者不匹配均已覆盖。收件箱与偏好设置、代理、来源和联验共 129 + 34 + 4 项通过。桌面专项 ESLint 通过。
+- 代理解析期间切换账号、同账号重新登录、刷新期间端点改变、迟到成功响应、数据库所有者不匹配均已覆盖。本轮桌面 21 个文件 1,303 项通过，本地 HTTP 回环 4 项通过，桌面专项 ESLint 通过。共享消息来源 34 项沿用上一批结果。
+- 访客、BOT 和未授权的会话不能借个人身份查询或发信。回环覆盖查询期间切换账号、伪造任务 ID、领取编号不符、领取后解除联系人和结案后旧领取失效。桌面测试覆盖排队、模型启动与派发守卫、静默续跑、停止和切号。尚未把真实任务队列、模型和云服务串在同一次运行中。
+- 回归中补齐旧测试夹具缺失的语音附件能力依赖，并将过期的渠道报错断言对齐现有 OLUME 文案。
 
 ## 复验步骤
 
@@ -28,7 +33,12 @@
 ```sh
 XDT_ISOLATED=1 pnpm --filter desktop exec vitest run --minWorkers=1 --maxWorkers=2 \
   src/main/peer-inbox/ src/main/account-preferences/ src/renderer/features/peer-inbox/ \
-  src/main/maker-host/__tests__/outboundFetch.test.ts
+  src/main/maker-host/__tests__/outboundFetch.test.ts \
+  src/main/im/shared/__tests__/{channelToolPolicy,channelGuestToolPolicy}.test.ts \
+  src/main/mcp-integrations/__tests__/imOutboundCaller.test.ts \
+  src/main/maker-ipc/__tests__/{agent-input-coordinator,makerSendTransaction,silentStopContinuationBinding}.test.ts \
+  src/main/__tests__/{mobileClientPromptNote,mobileClientPromptNote.contract}.test.ts \
+  src/main/hook-control/__tests__/session-runner.test.ts
 pnpm --filter @cindy/maker-shared exec vitest run --minWorkers=1 --maxWorkers=1 src/__tests__/messageSource.test.ts
 OLUME_CLOUD_SOURCE="$HOME/Documents/OLume-cloud" pnpm exec vitest run \
   --config docs/olume/peer-inbox-v192/vitest.config.mjs
@@ -39,6 +49,7 @@ OLUME_CLOUD_SOURCE="$HOME/Documents/OLume-cloud" pnpm exec vitest run \
 ## 仍需成组接通
 
 1. 业务入口还未开放。云仓 `services/bot-worker.ts` 仅当 `port === 0 && peerInbox === true` 才能开启。正式 Worker、账户授权桥、备份恢复和发布回退需由云端维护者验收。个人联系人已联验，组织同事检索会返回 `ORGANIZATION_REQUIRED`。国际配置中的 `chatApiBaseUrl` 为空，不能把这个区域计入通过范围。
-2. 桌面基线没有 `apps/host`。先合并上游队列的 `peerInbox` 标记、`peerInboxTurn.ts`、访客强制确认、模型结束与中断回执、重启补偿。将真实的 `bindPeerInboxTurnOutcome` 传给 `createDesktopPeerInboxHolder`。现有测试在入队处使用合成任务队列，不能作为访客权限验收证据。上游第十项 Host 错误码场景已在桌面传输层验证，尚未运行上游独立 Host 进程。
-3. 只挂可信本机的 `maker:peer-inbox:snapshot`、`thread` 和 `act`，补齐 preload、变化订阅、账户切换清理。联验中的重新读取由测试主动触发，仍需桌面真实 WebSocket 事件和离线补扫。当前未注册路由、按钮或通用远控权限。
-4. 一并接入上游收件箱视图、联系人、设置、未读提醒与新建任务入口。补齐 `search-input`、`newTaskEntry`、`clearComposerVoiceDictation` 等差异后，用两台隔离桌面验证领取、访客审批、撤权、重启、回复与返回定位。尚无整包或实机结论。
+2. 桌面基线没有 `apps/host`。整合时只构造一个桌面 holder，复用同一实例处理入站续签和结束回执。`createDesktopPeerInboxHolder` 已默认绑定 `bindPeerInboxTurnOutcome`，仍需把 Host 的创建、失败清理和默认模型路由接入桌面，绑定 `onPeerInboxQueueReady`。不能把两个独立 holder 并行启动。先在隔离桌面验证跨进程恢复、取消和旧领取不会重复执行。
+3. 目前仅接入桌面现有 `turnPermissionPolicy`。上游 `telegramQuestionReply` 的临时权限切换、共享渠道任务索引隔离、跨渠道访客上下文和完整 IM 出站服务尚未并入。本轮没有更改全局审批设置。必须先对齐这些边界并确认各模型引擎的权限行为，再注册出站工具。当前 `createDesktopPeerOutbound` 没有注册到 MCP。
+4. 只挂可信本机的 `maker:peer-inbox:snapshot`、`thread` 和 `act`，补齐 preload、变化订阅、账户切换清理。联验中的重新读取由测试主动触发，仍需桌面真实 WebSocket 事件和离线补扫。当前未注册路由、按钮或通用远控权限。
+5. 一并接入上游收件箱视图、联系人、设置、未读提醒与新建任务入口。补齐 `search-input`、`newTaskEntry`、`clearComposerVoiceDictation` 等差异后，用两台隔离桌面验证领取、访客审批、撤权、重启、回复与返回定位。尚无整包或实机结论。

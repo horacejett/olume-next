@@ -9,6 +9,8 @@ import { createChatAccountRequest } from '../../../apps/desktop/src/main/account
 import { createAccountPreferences } from '../../../apps/desktop/src/main/account-preferences/accountPreferencesCore.js';
 import { outboundFetch } from '../../../apps/desktop/src/main/maker-host/outbound-fetch.js';
 import { createHostPeerInbox, type HostPeerInboxHandoff } from '../../../apps/desktop/src/main/peer-inbox/peerInboxHostCore.js';
+import { createImOutboundCallerAuthorizer } from '../../../apps/desktop/src/main/mcp-integrations/imOutboundCaller.js';
+import { createAuthorizedPeerOutbound } from '../../../apps/desktop/src/main/peer-inbox/peerInboxCaller.js';
 import { PEER_INBOX_PREFERENCE_KEY } from '../../../apps/desktop/src/shared/peerInbox.js';
 
 // 只读云仓测试夹具，不加载 Electron 或系统代理。HTTP、收件箱、磁盘状态和派发器走实际代码。
@@ -101,7 +103,37 @@ test('两名用户通过名片收发，回复回到发起任务，第三人看�
   await b.inbox.act({ kind: 'requestContact', token });
   await a.inbox.act({ kind: 'decideContact', actorId: b.id, accept: true });
   expect(await a.inbox.targets('')).toMatchObject([{ id: b.id }]);
-  const { id } = await a.inbox.act({ kind: 'send', to: b.id, text: '巡检交接', sessionId: 'origin' }) as { id: string };
+  const db = {};
+  let guest = true;
+  let owner = 'a';
+  const authorize = createImOutboundCallerAuthorizer({
+    getDb: () => db,
+    getActiveAccountScopeKey: () => owner,
+    isAppSessionBoundaryPending: () => false,
+    getSessionInstanceId: () => 'inst',
+    getInputBoundary: () => 'boundary',
+    getInputKey: () => 'input',
+    readChannelScope: () => null,
+    isSharedGuestTurnActive: () => guest,
+    isActiveInputAccountScoped: () => !guest,
+    loadSessionRow: async () => ({ source: 'desktop', status: 'active', botId: null }),
+  });
+  const peer = createAuthorizedPeerOutbound(() => a.inbox, () => ({
+    sessionId: 'origin', sessionInstanceId: 'inst', agentKind: 'codex', workingDir: '/tmp',
+  }), authorize);
+  const targetId = `olume:${b.id}`;
+  const message = { targetId, text: '巡检交接', sessionId: '伪造任务' };
+  await expect(peer.list()).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  await expect(peer.send(message)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  guest = false;
+  const stale = peer.send(message);
+  owner = 'c';
+  await expect(stale).rejects.toMatchObject({ code: 'CALLER_CHANGED' });
+  owner = 'a';
+  await expect(peer.list()).resolves.toMatchObject({ targets: [{ target_id: targetId }] });
+  const sent = await peer.send(message);
+  if (!sent.ok) throw new Error(sent.errorCode);
+  const id = sent.messageId;
   await expect(c.inbox.thread(id)).rejects.toMatchObject({ code: 'INBOX_MESSAGE_NOT_FOUND' });
   await b.inbox.sync();
   expect(b.received).toHaveLength(0);
@@ -109,7 +141,11 @@ test('两名用户通过名片收发，回复回到发起任务，第三人看�
   expect(b.received).toMatchObject([{
     text: '巡检交接', handoff: { firstInput: true, sourcePlugin: { pluginId: `olume-peer:${a.id}` }, peerInbox: { messageId: id } },
   }]);
+  const confirm = await b.inbox.authorizeDelivery(id, b.received[0]!.clientId);
+  confirm();
+  await expect(b.inbox.authorizeDelivery(id, '伪造领取')).rejects.toMatchObject({ code: 'CLAIM_LOST' });
   await b.inbox.settle(id, { kind: 'reply', text: '已接收' }, b.received[0]!.clientId);
+  expect(confirm).toThrow('CLAIM_LOST');
   await a.inbox.sync();
   expect(a.received).toMatchObject([{
     sessionId: 'origin', text: '已接收', handoff: { firstInput: false, sourcePlugin: { pluginId: `olume-peer:${b.id}:reply` } },
@@ -120,7 +156,13 @@ test('两名用户通过名片收发，回复回到发起任务，第三人看�
   expect(a.inbox.snapshot().messages).toHaveLength(2);
   expect(a.inbox.snapshot().messages[0]).toMatchObject({ state: 'handled', outcome: 'no_reply' });
   await expect(a.inbox.thread(id)).resolves.toMatchObject({ messages: [{ text: '巡检交接' }, { text: '已接收' }] });
+  const pending = await peer.send({ targetId, text: '排队期间解除联系人' });
+  if (!pending.ok) throw new Error(pending.errorCode);
+  await b.inbox.sync();
+  await b.inbox.act({ kind: 'handle', messageId: pending.messageId });
+  const claim = b.received[1]!;
   await a.inbox.act({ kind: 'removeContact', actorId: b.id });
+  await expect(b.inbox.authorizeDelivery(pending.messageId, claim.clientId)).rejects.toMatchObject({ code: 'CLAIM_LOST' });
   await expect(b.inbox.act({ kind: 'send', to: a.id, text: '已解除' })).rejects.toMatchObject({ code: 'CONTACT_REQUIRED' });
   expect([...a.warnings, ...b.warnings, ...c.warnings]).toEqual([]);
 });
