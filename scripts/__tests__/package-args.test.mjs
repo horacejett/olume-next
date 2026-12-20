@@ -95,6 +95,16 @@ test('Desktop package and build launch Node with the expected heap, arguments an
   assert.equal(failed.status, 7, failed.stderr);
 });
 
+test('桌面打包的外置依赖与浏览器运行库保持一致', () => {
+  const readManifest = relative => JSON.parse(fs.readFileSync(new URL(relative, import.meta.url), 'utf8'));
+  const desktop = readManifest('../../apps/desktop/package.json');
+  const runtime = readManifest('../../packages/browser-control-runtime/package.json');
+  for (const name of ['playwright-core', 'undici']) {
+    assert.ok(runtime.dependencies[name], name);
+    assert.equal(desktop.dependencies[name] ?? desktop.devDependencies[name], runtime.dependencies[name], name);
+  }
+});
+
 test('Desktop 使用独立迭代版本，versionless 打包保留独立哨兵', () => {
   const desktopPackageJson = JSON.parse(fs.readFileSync(
     new URL('../../apps/desktop/package.json', import.meta.url),

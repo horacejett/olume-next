@@ -112,7 +112,7 @@
 | `tabs` / `open` / `focus` / `close` | 标签页:列 / 开(带 label)/ 切 / 关 |
 | `navigate` | 当前或指定 tab 导航到 URL |
 | `snapshot` | 读页面结构 + 拿 ref(交互前定位元素用) |
-| `act` | 执行 click/type/fill/press/select/hover/drag/wait/evaluate(见 `request.kind`) |
+| `act` | 执行 click/type/fill/press/select/hover/drag/scroll/wait/evaluate(见 `request.kind`) |
 | `extract` | 按字段 schema 从 DOM 提结构化数据(列表/详情,优于全页 snapshot) |
 | `requests` / `responseBody` | 看页面已发生的 XHR/fetch 列表(可 `filter`) / 等待并读下一个匹配响应的 body(先发起再触发;读 GET JSON 优先直接 navigate 到该 URL) |
 | `recipe` / `siteguide` | 跑某站现成配方(`recipeId`+`inputs`) / 取某站内置指南(`site`,含入口/关键页/可用配方;非 sitemap.xml) |

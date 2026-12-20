@@ -43,6 +43,29 @@ async function makeHarness(
 }
 
 describe('createBrowserMcpServer', () => {
+  it('sends a script-free scroll to the browser and rejects ambiguous or empty distances before dispatch', async () => {
+    const h = await makeHarness({ supportsSemanticQueries: () => true });
+    const invoke = (args: Record<string, unknown>) =>
+      h.client.callTool({ name: 'call_tool', arguments: { name: 'browser', args } });
+    try {
+      const { isError } = await invoke({ action: 'act', targetId: 't1', request: { kind: 'scroll', direction: 'up', pixels: 300, ref: 'e4' } });
+      expect(Boolean(isError)).toBe(false);
+      expect(h.calls[0]).toMatchObject({ action: 'act', targetId: 't1', request: { kind: 'scroll', direction: 'up', pixels: 300, ref: 'e4' } });
+      for (const args of [
+        { request: { kind: 'scroll', direction: 'down', deltaY: 100 } },
+        { request: { kind: 'scroll', deltaX: 0, deltaY: 0 } },
+        { request: { kind: 'scroll', deltaY: 20_001 } },
+        { request: { kind: 'scroll', query: { role: 'list' } } },
+        { request: { kind: 'scroll' }, frame: 'f1' },
+      ]) {
+        const refused = await invoke({ action: 'act', targetId: 't1', ...args });
+        expect(refused.isError).toBe(true);
+        expect(JSON.stringify(refused.content)).toMatch(/scroll|deltaY/);
+      }
+      expect(h.calls).toHaveLength(1);
+    } finally { await h.cleanup(); }
+  });
+
   it('switches modes in the same MCP instance and immediately updates backend capabilities', async () => {
     let backend: 'external' | 'rsb-webview' = 'external';
     const switched: string[] = [];

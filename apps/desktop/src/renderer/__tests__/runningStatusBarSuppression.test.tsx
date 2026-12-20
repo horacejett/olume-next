@@ -71,6 +71,7 @@ const RunningStatusBar = new Function(
 )(deps) as React.ComponentType<{
   visible: boolean;
   suppressContent?: boolean;
+  suppressDone?: boolean;
   rightLeadingSlot?: React.ReactNode;
   status: string;
   reconnectStatus?: string | null;
@@ -207,3 +208,13 @@ it.each([true, false])(
     expect(container.childElementCount).toBe(0);
   },
 );
+
+it('hides the lingering completion status on error and keeps success feedback after retry', () => {
+  const props = { status: 'Thinking', startedAt: 1, tokenUsage: 0, outputTokens: 0, generationDurationMs: 0 };
+  const { rerender } = render(<RunningStatusBar {...props} visible />);
+  rerender(<RunningStatusBar {...props} visible={false} status="Done" suppressDone />);
+  expect(screen.queryByText('ccAgent.agentStatus.done')).toBeNull();
+  rerender(<RunningStatusBar {...props} visible />);
+  rerender(<RunningStatusBar {...props} visible={false} status="Done" />);
+  expect(screen.getByText('ccAgent.agentStatus.done')).toBeTruthy();
+});

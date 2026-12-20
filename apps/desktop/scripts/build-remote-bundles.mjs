@@ -44,6 +44,7 @@ const TARGETS = [
   },
   {
     pkgName: '@cindy/remote-file-service',
+    dependencyDirs: [resolve(MONOREPO_ROOT, 'packages', 'file-browser-core')],
     pkgDir: resolve(MONOREPO_ROOT, 'packages', 'remote-file-service'),
     bundleFile: 'dist/file-service.mjs',
     destDir: resolve(DESKTOP_ROOT, 'resources', 'remote-file-service'),

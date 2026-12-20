@@ -1,3 +1,4 @@
+import { buildDeepLink } from '../../shared/deepLinkSchemes';
 import { createLogger } from '@/lib/logger';
 import type { Session } from '@/lib/ccAgent.types';
 import { buildSessionDeepLink, strictEncodeURIComponent } from '@/lib/deepLink';
@@ -39,7 +40,7 @@ export interface AtResourceItem {
    *  - agent → filename without `.md`
    */
   name: string;
-  /** Workspace-relative path, an explicitly picked absolute path, or a stable Cindy context deep link. Used for:
+  /** Workspace-relative path, an explicitly picked absolute path, or a stable context deep link. Used for:
    *  - display "apps/server/src/routes" (minus basename) in right column
    *  - serialization on submit: `@relPath` / `@relPath/` / `@.claude/agents/<name>.md`
    */
@@ -70,7 +71,7 @@ export const AT_MENTION_EMPTY_WORKSPACE_SCAN_CAP = 2000;
 export const AT_FILE_PICKER_RESOURCE: AtResourceItem = {
   type: 'file-picker',
   name: '',
-  relPath: 'cindy://file-picker',
+  relPath: buildDeepLink('file-picker'),
 };
 
 const EMPTY_QUERY_SECTION_LIMIT = 3;
@@ -99,7 +100,7 @@ export interface AtResourceScanContext {
 }
 
 function browserTabReference(tabId: string, url: string): string {
-  return `cindy://browser-tab/${strictEncodeURIComponent(tabId)}?url=${strictEncodeURIComponent(url)}`;
+  return buildDeepLink(`browser-tab/${strictEncodeURIComponent(tabId)}?url=${strictEncodeURIComponent(url)}`);
 }
 
 function desktopWindowReference(
@@ -107,12 +108,12 @@ function desktopWindowReference(
   windowId: number,
   appName: string,
 ): string {
-  return `cindy://desktop-window/${pid}/${windowId}?app=${strictEncodeURIComponent(appName)}`;
+  return buildDeepLink(`desktop-window/${pid}/${windowId}?app=${strictEncodeURIComponent(appName)}`);
 }
 
 function oneLineText(value: unknown, maxLength: number): string {
   return typeof value === 'string'
-    ? value.replace(/\s+/g, ' ').trim().slice(0, maxLength)
+    ? value.replace(/\s+/g, ' ').trim().slice(0, maxLength).replace(/[\uD800-\uDBFF]$/u, '')
     : '';
 }
 

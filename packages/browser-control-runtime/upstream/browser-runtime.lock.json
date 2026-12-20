@@ -15,6 +15,10 @@
   ],
   "patches": [
     {
+      "file": "extension/src/browser-control-state.ts",
+      "desc": "expose live state to the synchronous Windows ownership boundary"
+    },
+    {
       "file": "extension/src/browser/cdp.ts",
       "desc": "let callers create automation-only tabs without activating the headed browser window"
     },
@@ -27,6 +31,18 @@
       "desc": "classify macOS Google Chrome Beta within the Chrome-only fallback"
     },
     {
+      "file": "extension/src/browser/chrome.executables.ts",
+      "desc": "prefer cached Playwright chrome-headless-shell on macOS when headless mode is requested to prevent Dock recent-apps pollution"
+    },
+    {
+      "file": "extension/src/browser/chrome.ts",
+      "desc": "resolve fresh Linux Xvfb display/XAUTHORITY env at pre-check and spawn time without caching stale endpoints"
+    },
+    {
+      "file": "extension/src/browser/chrome.ts",
+      "desc": "read the selected managed Chrome profile for silent macOS startup"
+    },
+    {
       "file": "extension/src/browser/chrome.ts",
       "desc": "reuse the bounded CDP command helper for graceful Windows Chrome shutdown"
     },
@@ -36,11 +52,27 @@
     },
     {
       "file": "extension/src/browser/chrome.ts",
-      "desc": "start headed automation Chrome without an empty foreground window"
+      "desc": "start headed automation Chrome without a foreground window while preserving macOS Quit"
+    },
+    {
+      "file": "extension/src/browser/chrome.ts",
+      "desc": "handle Chromium Linux SetProcessTitleFromCommandLine collapsed /proc/<pid>/cmdline"
+    },
+    {
+      "file": "extension/src/browser/chrome.ts",
+      "desc": "require independent launch-time (pid, startTime) ownership proof in unresponsive recovery when Linux /proc/<pid>/cmdline is collapsed"
+    },
+    {
+      "file": "extension/src/browser/chrome.ts",
+      "desc": "share strict managedCommandHasExactArg matching with unresponsive-recovery processCommandHasArg so flat/collapsed cmdlines never substring-match sibling profiles"
     },
     {
       "file": "extension/src/browser/chrome.ts",
       "desc": "expose managed-profile PID lookup so the host can confirm process exit from the OS, not from CDP endpoint silence (a stalled Chrome stops answering while still alive)"
+    },
+    {
+      "file": "extension/src/browser/chrome.ts",
+      "desc": "clean up managed Chrome owner marker alongside Chromium singleton lock artifacts"
     },
     {
       "file": "extension/src/browser/chrome.ts",
@@ -51,6 +83,22 @@
       "desc": "pass chipName into decorateOpenClawProfile instead of the disk key"
     },
     {
+      "file": "extension/src/browser/chrome.ts",
+      "desc": "contain Chrome spawn errors in bootstrap and launch, revalidate automatic executables and rediscover once after ENOENT"
+    },
+    {
+      "file": "extension/src/browser/chrome.ts",
+      "desc": "carry the host launch guard across profile writes and every managed Chrome spawn"
+    },
+    {
+      "file": "extension/src/browser/chrome.ts",
+      "desc": "verify the Windows CDP listener after a clean launcher exit"
+    },
+    {
+      "file": "extension/src/browser/chrome.ts",
+      "desc": "pass effective headless mode into browser executable resolution so macOS headless launches prefer chrome-headless-shell"
+    },
+    {
       "file": "extension/src/browser/config.ts",
       "desc": "preserve narrow fake-IP SSRF allowances from the host config without enabling general private-network access"
     },
@@ -59,12 +107,28 @@
       "desc": "skip upstream auto-injected \"openclaw\"/\"user\" profiles when the host provides its own (avoids CDP port 18800 collision with the managed profile + never drives the user's Chrome)"
     },
     {
+      "file": "extension/src/browser/doctor.ts",
+      "desc": "report that discovery has not verified a browser launch"
+    },
+    {
+      "file": "extension/src/browser/local-dispatch.runtime.ts",
+      "desc": "verify adopted Windows Chrome before dispatching CDP operations"
+    },
+    {
       "file": "extension/src/browser/navigation-guard.ts",
       "desc": "allow explicit browser proxies only for public hostnames named in the strict hostname allowlist"
     },
     {
       "file": "extension/src/browser/pw-session.ts",
+      "desc": "use Playwright local-path uploads only for a live browser managed by this runtime"
+    },
+    {
+      "file": "extension/src/browser/pw-session.ts",
       "desc": "export a non-blocking quarantine so the popup-overflow path can mark a target unusable without awaiting close() (a hung page must not keep the interaction pending)"
+    },
+    {
+      "file": "extension/src/browser/pw-session.ts",
+      "desc": "bound the per-tab target-id probe: Target.attachToTarget can go unanswered for a tab mid-redirect, and every page lookup probes every tab, so one silent tab stalled read, snapshot and act on all tabs"
     },
     {
       "file": "extension/src/browser/pw-tools-core.interactions.ts",
@@ -88,6 +152,14 @@
     },
     {
       "file": "extension/src/browser/routes/agent.act.ts",
+      "desc": "execute fixed structured DOM reads in an isolated world without the interaction grace delay"
+    },
+    {
+      "file": "extension/src/browser/routes/agent.act.ts",
+      "desc": "resolve the selected tab alias before comparing or executing action targets"
+    },
+    {
+      "file": "extension/src/browser/routes/agent.act.ts",
       "desc": "carry the effective browser proxy mode through interaction navigation guards"
     },
     {
@@ -95,8 +167,24 @@
       "desc": "carry the background-open intent from the neutral runtime into tab creation"
     },
     {
+      "file": "extension/src/browser/routes/utils.ts",
+      "desc": "share the route profile selector with ownership checks"
+    },
+    {
+      "file": "extension/src/browser/server-context.availability.ts",
+      "desc": "retain adopted Chrome identity if profile reconciliation cannot stop it"
+    },
+    {
+      "file": "extension/src/browser/server-context.availability.ts",
+      "desc": "register verified Windows Chrome before using the managed route"
+    },
+    {
       "file": "extension/src/browser/server-context.selection.ts",
       "desc": "keep the implicit first tab used by agent navigation in the background"
+    },
+    {
+      "file": "extension/src/browser/server-context.tab-ops.ts",
+      "desc": "recheck the adopted browser before asynchronous tab cleanup"
     },
     {
       "file": "extension/src/browser/server-context.tab-ops.ts",
@@ -109,10 +197,18 @@
     {
       "file": "extension/src/browser/ssrf-policy-helpers.ts",
       "desc": "one-off hostname grants must also pass a strict hostnameAllowlist (else the loopback CDP endpoint is blocked by proxyAllowedHostnames and every proxied navigation fails)"
+    },
+    {
+      "file": "packages/net-policy/ip.ts",
+      "desc": "support explicit RFC 5180 benchmark fake-IP policy without allowing private networks"
+    },
+    {
+      "file": "leaf/src/infra/net/ssrf.ts",
+      "desc": "support explicit RFC 5180 benchmark fake-IP policy without allowing private networks"
     }
   ],
   "fileCount": 335,
-  "contentHash": "9a4e02b5c865d4f3cec6e44b1862050ba706542d96a67f564c4c3b60cf7fdc97",
+  "contentHash": "c3b567ab21e650a4fa4e9bf1f46b963119608d7078f268e71764c0067a1a2758",
   "fsSafe": {
     "package": "@openclaw/fs-safe",
     "version": "0.4.0"

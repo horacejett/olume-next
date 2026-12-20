@@ -1,5 +1,7 @@
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import {
+  MAX_SCROLL_PIXELS,
+  resolveScrollDelta,
   isPublicHttpResourceUrl,
   parseBrowserProxyServer,
   type BrowserControlRequest,
@@ -104,6 +106,7 @@ const ACT_KINDS = [
   'type',
   'press',
   'hover',
+  'scroll',
   'drag',
   'select',
   'fill',
@@ -144,6 +147,14 @@ function getRuntime(deps: BrowserMcpDeps): BrowserControlRuntime {
       return runtime.call(request);
     },
   };
+}
+
+function scrollRequestIssue(request: { direction?: unknown; pixels?: unknown; deltaX?: unknown; deltaY?: unknown }): string | undefined {
+  if ((request.deltaX !== undefined || request.deltaY !== undefined) && (request.direction !== undefined || request.pixels !== undefined)) {
+    return 'scroll 用 direction + pixels,或直接给 deltaX / deltaY,两种写法不要混用';
+  }
+  const { deltaX, deltaY } = resolveScrollDelta(request);
+  return deltaX === 0 && deltaY === 0 ? 'scroll 的滚动距离不能为 0' : undefined;
 }
 
 function actKindSchema(deps: BrowserMcpDeps) {
@@ -550,6 +561,10 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
           submit: z.boolean().optional(),
           slowly: z.boolean().optional(),
           key: z.string().optional(),
+          direction: z.enum(['up', 'down', 'left', 'right']).optional().describe('scroll: 滚动方向,默认 down'),
+          pixels: z.number().int().positive().max(MAX_SCROLL_PIXELS).optional().describe(`scroll: 滚动像素,默认 600,最多 ${MAX_SCROLL_PIXELS}`),
+          deltaX: z.number().finite().min(-MAX_SCROLL_PIXELS).max(MAX_SCROLL_PIXELS).optional().describe('scroll: 横向滚动像素(正数向右),与 direction/pixels 二选一'),
+          deltaY: z.number().finite().min(-MAX_SCROLL_PIXELS).max(MAX_SCROLL_PIXELS).optional().describe('scroll: 纵向滚动像素(正数向下),与 direction/pixels 二选一'),
           delayMs: z.number().int().nonnegative().optional(),
           startRef: z.string().optional(),
           endRef: z.string().optional(),
@@ -610,6 +625,13 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
               err instanceof Error ? err.message : 'proxyServer 不合法',
             );
           }
+        }
+        if (args.action === 'act' && args.request?.kind === 'scroll') {
+          if (args.request.query !== undefined || args.frame) {
+            return errorResult('act', 'scroll 用 ref 或 selector 指定要滚动的区域,不支持 query / frame;都不写时滚动整页');
+          }
+          const issue = scrollRequestIssue(args.request);
+          if (issue) return errorResult('act', issue);
         }
         const runtime = getRuntime(deps);
         // Block non-web schemes at the boundary: navigate/open to file:// /

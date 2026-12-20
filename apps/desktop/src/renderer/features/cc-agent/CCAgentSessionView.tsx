@@ -5321,6 +5321,17 @@ function CCAgentSessionContent({
     <SessionQuickSendProvider value={readOnly || cindyMakeInputLocked ? null : quickSend}>{messageStreamEl}</SessionQuickSendProvider>
   );
 
+  const showLiveErrorBanner = !readOnly && error && !hasInlineOverloadRetry({
+    error,
+    errorReason,
+    isRecoverable: errorIsRecoverable,
+    messages,
+    continuationTurnClientId,
+  });
+  const showErrorTailBanner = Boolean(
+    !readOnly && errorTailMsg && !errorTailBannerHidden &&
+    !syntheticContinuationPending && !error && !credentialSwitchWait && !isStreaming && !agentStatus.isRunning && sessionId
+  );
   const composerRuntimeVisible =
     !pendingPlanReview &&
     (agentStatus.isRunning || backgroundTasksActive || runningWorkflow !== null);
@@ -5614,6 +5625,7 @@ function CCAgentSessionContent({
                     remoteBackground.stopping
                   }
                   suppressContent={Boolean(pendingPlanReview)}
+                  suppressDone={showLiveErrorBanner || showErrorTailBanner}
                   onStopBackgroundTasks={() => {
                     if (remoteDeviceId) void remoteBackground.stopAll();
                     else if (backgroundActivity.active) void backgroundActivity.stopAll();
@@ -5700,15 +5712,7 @@ function CCAgentSessionContent({
                 Retry 门控与恢复路径(同步登录态 / fork 剥离),此前的简化红条
                 一律显示重试会把用户带进同样的失败循环。onRetry 忽略 retryText
                 (typed token),发隐藏续跑指令;onCancel = dismiss 持久化。 */}
-            {!readOnly &&
-              errorTailMsg &&
-              !errorTailBannerHidden &&
-              !syntheticContinuationPending &&
-              !error &&
-              !credentialSwitchWait &&
-              !isStreaming &&
-              !agentStatus.isRunning &&
-              sessionId &&
+            {showErrorTailBanner && sessionId &&
               (errorTailKind === 'interrupted' ? (
                 <InterruptedTurnBanner
                   onContinue={handleErrorTailContinue}
@@ -5775,13 +5779,7 @@ function CCAgentSessionContent({
               )}
 
             {/* 只隐藏已有同一错误活动行的过载重试；认证、额度等操作入口照常保留。 */}
-            {!readOnly && error && !hasInlineOverloadRetry({
-              error,
-              errorReason,
-              isRecoverable: errorIsRecoverable,
-              messages,
-              continuationTurnClientId,
-            }) && (
+            {showLiveErrorBanner && error && (
               <ErrorBanner
                 error={error}
                 dismissOnEscape={viewVisible && ownsHardwareTaskActions}
@@ -6567,7 +6565,8 @@ function RunningStatusBar({
   backgroundStopping = false,
   onStopBackgroundTasks,
   rightLeadingSlot = null,
-  suppressContent = false,
+  suppressContent: suppressStatus = false,
+  suppressDone = false,
   sessionKey = null,
   className,
 }: {
@@ -6613,6 +6612,7 @@ function RunningStatusBar({
   rightLeadingSlot?: ReactNode;
   /** 交互卡接管 composer 时立即隐藏旧运行文案/token，只保留折叠呼吸灯。 */
   suppressContent?: boolean;
+  suppressDone?: boolean;
   /** 会话身份：速度历史按它做进程内缓存，切任务再切回图表不清零。 */
   sessionKey?: string | null;
   className?: string;
@@ -6663,12 +6663,13 @@ function RunningStatusBar({
     return () => clearInterval(interval);
   }, [startedAt]);
 
-  const isHidden = suppressContent || (!showContent && !visible);
   const workflowWaiting = workflowStatus !== undefined;
 
   // side-task / 后台子任务运行中永远当成进行态 (即便上一轮 LLM 留下的 status 文案
   // 是 "Done", 此时任务还在跑, 显示 ✓ 完成图标会让用户以为已经做完)。
   const isDone = status === 'Done' && !reconnecting && !sideTaskRunning && !backgroundTasksRunning;
+  const suppressContent = suppressStatus || (suppressDone && isDone);
+  const isHidden = suppressContent || (!showContent && !visible);
   // 后台子任务模式的左段文案:上一轮残留的 status(多半是 "Done")在此语义下是
   // 误导信息,整体替换为后台运行提示。仅后台 Bash 时用带数量的专属文案 ——
   // 「模型用量仍在消耗」对不调模型的 bash 任务是错误陈述。

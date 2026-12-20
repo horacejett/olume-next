@@ -36,7 +36,7 @@ import sliderCss from '@/components/ui/slider.css?inline';
  * 历史卡片纯静态(净化器已剥 CSS 动画之外的一切动源,iframe 无脚本)。
  */
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toolNameForDisplay } from '@cindy/maker-shared/tool-use-descriptor';
 import { Check, ChevronDown, Copy, FolderOpen, Ghost, Loader2 } from 'lucide-react';
@@ -55,6 +55,7 @@ import {
 import { useInstalledGhosts } from '@/cindy-brain/useInstalledGhosts';
 import { findInstalledGhostByInstanceId } from '../../../shared/pluginIdentity';
 import {
+  getGhostCardEntry,
   getGhostCardSnapshot,
   listSpawnCards,
   noteCardMeasuredHeight,
@@ -305,12 +306,22 @@ function GhostCardCanvas({
     [renderedCardHtml],
   );
 
+  const cardSrcDoc = buildCardSrcDoc(renderedCardHtml, themeVars);
+  const heightInputs = useRef({ callId, height, formFields });
+  const measurementSeq = useRef(0);
+  useLayoutEffect(() => {
+    heightInputs.current = { callId, height, formFields };
+    return () => { measurementSeq.current++; };
+  }, [callId, height, formFields, cardSrcDoc]);
+
   const measureHeight = useCallback(() => {
+    const seq = ++measurementSeq.current;
+    const { callId, height, formFields } = heightInputs.current;
     const doc = iframeRef.current?.contentDocument;
     const body = doc?.body;
-    if (!doc || !body) return;
-    // scrollHeight is at least the iframe viewport height, so it cannot shrink a footer.
-    const h = Math.ceil(formFields ? body.getBoundingClientRect().height : body.scrollHeight);
+    if (!doc || !body || (!body.hasChildNodes() && doc.URL === 'about:blank')) return;
+    const rectHeight = body.getBoundingClientRect().height;
+    const h = Math.ceil(rectHeight > 0 ? rectHeight : body.scrollHeight);
     if (h <= 0) return;
     const clamped = Math.min(GHOST_CARD_HEIGHT_MAX, Math.max(formFields ? 1 : GHOST_CARD_HEIGHT_MIN, h));
     const imagesPending = Array.from(doc.images).some((img) => !img.complete);
@@ -325,14 +336,16 @@ function GhostCardCanvas({
     // 权威实测双写回(fire-and-forget):内存卡片库(本次运行内重挂载即
     // 准确首帧)+ 磁盘(重启后的历史回放)。下次渲染不再经历
     // "声明值 → 实测值"的可见收敛。
-    if (!formFields && Math.abs(clamped - height) > 2) {
+    if (formFields || Math.abs(clamped - height) <= 2) return;
+    const entry = getGhostCardEntry(callId);
+    queueMicrotask(() => {
+      if (measurementSeq.current !== seq || iframeRef.current?.contentDocument !== doc
+        || getGhostCardEntry(callId) !== entry) return;
       noteCardMeasuredHeight(callId, clamped);
       window.electronAPI?.ghosts?.reportCardHeight?.(callId, clamped)?.catch(() => {});
-    }
-  }, [callId, height, formFields]);
+    });
+  }, []);
 
-  /** data-ghost-audio 插槽装配:注入标准播放器行 + 双向接线(UI → audio 控制,
-   *  audio 事件 → UI 刷新)。同 url 复用同一 <audio>(跨文档重载接续播放)。 */
   const bindAudioSlot = useCallback(
     (slot: HTMLElement, url: string) => {
       let audio = audioMapRef.current.get(url);
@@ -721,7 +734,7 @@ function GhostCardCanvas({
         <iframe
           ref={iframeRef}
           sandbox="allow-same-origin"
-          srcDoc={buildCardSrcDoc(renderedCardHtml, themeVars)}
+          srcDoc={cardSrcDoc}
           onLoad={attachClickBridge}
           title={ariaTitle}
           className="block w-full border-0"
