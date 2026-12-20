@@ -61,6 +61,7 @@ vi.mock('../store.js', () => ({
   },
 }));
 import { configureRoutineHost, getRoutineEngine, routineTools, stopRoutines, updateBotRoutineLifecycle } from '../service.js';
+import { onPluginEventSubscriptionsChanged } from '../pluginEvents.js';
 import { handleRoutineRequest } from '../../cindy-brain/routineSlot.js';
 import type { InstalledGhost } from '../../../shared/ghost.js';
 import { companionHomes } from '../../companion-cloud/homes.js';
@@ -532,6 +533,35 @@ async function restoreEventRoutine() {
     request: (payload: unknown) => handleRoutineRequest(ghost, payload, getRoutineEngine, () => mock.scope === 'owner-a'),
   };
 }
+
+it('重启后可读取当前插件订阅，保存失败不推送，换账号不继承订阅', async () => {
+  const f = await restoreEventRoutine();
+  const read = () => f.request({ action: 'subscriptions' });
+  const notify = vi.fn();
+  const off = onPluginEventSubscriptionsChanged(notify);
+  try {
+    const subscription = { ok: true, subscriptions: [{ events: ['mail'] }] };
+    expect(await read()).toEqual(subscription);
+    expect(notify).not.toHaveBeenCalled();
+    const engine = await getRoutineEngine();
+    mock.save.mockRejectedValueOnce(new Error('write failed'));
+    await expect(engine.remove('bot', f.routine.id)).rejects.toThrow('write failed');
+    expect(await read()).toEqual(subscription);
+    expect(notify).not.toHaveBeenCalled();
+    await engine.setBotPaused('bot', true);
+    expect(await read()).toEqual({ ok: true, subscriptions: [] });
+    expect(notify).toHaveBeenCalledWith('mail', []);
+    await engine.setBotPaused('bot', false);
+    expect(await read()).toEqual(subscription);
+    await stopRoutines();
+    mock.scope = 'owner-b';
+    mock.load.mockResolvedValue(null);
+    expect(await read()).toMatchObject({ ok: false });
+    expect(notify).toHaveBeenCalledTimes(2);
+  } finally {
+    off();
+  }
+});
 
 it('retains the first plugin status until the owner database is ready and receives events without re-registration', async () => {
   const f = await restoreEventRoutine();

@@ -22,6 +22,7 @@ import {
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { createLogger } from '../logger.js';
+import { pluginEventsFor } from './pluginEvents.js';
 import { RoutineFileStore } from './store.js';
 import { assertPreRunHookCommandSyntax } from '../scheduler-host/pre-run-hook.js';
 import { untrustedJsonBlock } from '../../shared/untrustedPrompt.js';
@@ -306,6 +307,13 @@ export async function getRoutineEngine(): Promise<RoutineEngine> {
         if (epoch !== generation) throw new Error('Routine service was reset');
         await store.save(state);
         assertScope(scope);
+        if (epoch !== generation) return;
+        // 恢复时先建立快照。只在本账号的运行中引擎成功落盘后通知，不因插件窗口退出回滚已存的任务。
+        try {
+          pluginEventsFor(engine).committed(state, current?.engine === engine);
+        } catch (error) {
+          log.warn('插件订阅通知失败', { error: String(error) });
+        }
       },
       execute: (routine, run, signal, canDispatch) => {
         if (epoch !== generation) throw new Error('Routine service was reset');

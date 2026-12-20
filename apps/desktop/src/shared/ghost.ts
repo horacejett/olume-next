@@ -1,5 +1,5 @@
 import { parseGhostSecretCheck, type GhostSecretCheckDecl } from '@cindy/plugin-protocol';
-import { parseGhostRoutineEvents, type GhostRoutineEvents } from '@cindy/plugin-protocol';
+import { parsePluginImEntrance, parseGhostRoutineEvents, type GhostRoutineEvents } from '@cindy/plugin-protocol';
 import { activeGhostHarnesses, parseGhostHarnesses, type GhostHarnessDecl } from '@cindy/plugin-protocol';
 import { parseMailReader } from '@cindy/maker-shared/mail-message';
 import { parsePluginAuthorizationRequest, type PluginAuthorizationRequest, type PluginAuthorizationResult } from '@cindy/device-link';
@@ -1483,6 +1483,8 @@ export interface GhostManifest {
   launch?: GhostLaunchMode;
   /** Agent 新回合能力；空对象表示只允许真实用户点击触发。 */
   agent?: GhostAgentNeeds;
+  imEntrance?: boolean;
+  imEntranceMetadata?: { name: string };
   /** 随包本地 Node 工作进程声明。 */
   node?: GhostNodeNeeds;
   /**
@@ -2943,7 +2945,8 @@ export function ghostUnknownV3FieldsWithinCap(
   if (actual.schemaVersion !== 3) return true;
   return Object.entries(actual)
     .filter(
-      ([key]) => key === 'model' || !GHOST_MANIFEST_KNOWN_TOP_LEVEL_FIELDS.has(key),
+      ([key]) => key === 'model' || key === 'imEntrance' || key === 'imEntranceMetadata' ||
+        !GHOST_MANIFEST_KNOWN_TOP_LEVEL_FIELDS.has(key),
     )
     .every(
       ([key, value]) =>
@@ -3064,6 +3067,8 @@ const GHOST_MANIFEST_KNOWN_TOP_LEVEL_FIELDS = new Set([
   'entry',
   'launch',
   'agent',
+  'imEntrance',
+  'imEntranceMetadata',
   'node',
   'settingsHtml',
   'settingsHeight',
@@ -3911,6 +3916,8 @@ function validateGhostManifestInput(value: unknown, preserveHistoricalTasks: boo
       !raw.tools.some(tool => isPlainObject(tool) && tool.name === mailReader.tool))) {
     return { ok: false, reason: 'mailReader 必须同时声明 mail: true 与对应的 tools 工具' };
   }
+  const im = parsePluginImEntrance(raw);
+  if (!im.ok && !preserveHistoricalTasks) return im;
   if (!isValidGhostId(raw.id)) {
     return { ok: false, reason: 'id 必须是 1–32 位小写字母/数字/连字符(不能以连字符开头)' };
   }
@@ -6149,6 +6156,7 @@ function validateGhostManifestInput(value: unknown, preserveHistoricalTasks: boo
       ...(raw.icon !== undefined ? { icon: raw.icon as string } : {}),
       entry: raw.entry,
       ...(raw.launch !== undefined ? { launch: raw.launch as GhostLaunchMode } : {}),
+      ...(im.ok ? im.fields : {}),
       ...(raw.settingsHtml !== undefined ? { settingsHtml: raw.settingsHtml as string } : {}),
       ...(raw.mobile !== undefined ? { mobile: raw.mobile as GhostManifest['mobile'] } : {}),
       ...(raw.settingsHeight !== undefined ? { settingsHeight: raw.settingsHeight as number } : {}),
@@ -8911,7 +8919,13 @@ export function isGhostCallToolName(name: string | undefined | null): boolean {
   return typeof name === 'string' && GHOST_CALL_TOOL_NAMES.includes(name);
 }
 
+export interface GhostPipeRoutineSubscriptions {
+  type: 'routine-subscriptions';
+  subscriptions: import('@cindy/maker-scheduler').PluginEventSubscription[];
+}
+
 /** Plugin-to-host routine protocol; source identity always comes from the authenticated pipe. */
 export type GhostPipeRoutineRequest =
+  | { type: 'routine-request'; action: 'subscriptions' }
   | { type: 'routine-request'; action: 'status'; status: 'listening' | 'disconnected' | 'error' }
   | { type: 'routine-request'; action: 'publish'; event: import('@cindy/maker-scheduler').RoutineEvent };

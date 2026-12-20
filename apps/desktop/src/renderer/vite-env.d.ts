@@ -1570,6 +1570,7 @@ interface ElectronAPI {
     /** confirm 槽:插件请求弹主机同款确认框(main 已资格审+净化+限速+单飞)。
      *  main 只投单个窗口,所以收到即本窗口负责弹;答案用 resolveConfirm 回包。
      *  confirmText/cancelText 为 null 时用 renderer 自己的缺省文案(跟语言走)。 */
+    onConfirmDismissed: (callback: (payload: { requestId: string }) => void) => () => void;
     onConfirmRequest: (
       callback: (payload: {
         requestId: string;

@@ -1398,6 +1398,27 @@ describe("ghost_call · setup_plan MCP 边界", () => {
 });
 
 describe("cindy_ghosts · ghost_forge(锻造)", () => {
+  it("ghost_forge_scaffold 分别传递用户简介和召回场景", async () => {
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+    const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+    const forgeScaffold = vi.fn(fakeDeps().forgeScaffold);
+    const server = createCindyGhostsMcpServer(fakeDeps({ forgeScaffold }));
+    const client = new Client({ name: "scaffold", version: "1" });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await server.connect(st);
+    await client.connect(ct);
+    try {
+      const input = {
+        dir: "/src/agenda", template: "plain", id: "agenda", name: "日程助手",
+        description: "从今天的日程里找出空档。", whenToUse: "查询空闲时段、安排会面时",
+      };
+      await client.callTool({ name: "ghost_forge_scaffold", arguments: input });
+      expect(forgeScaffold).toHaveBeenCalledWith(input);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("forge_guide 无 ## 标题的短手册整本原样返回(退化路径,不 JSON 包裹)", async () => {
     const result = await handleForgeGuide(fakeDeps());
     expect(result.content[0].text).toBe("# 手册");

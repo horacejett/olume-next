@@ -2,6 +2,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import path from 'node:path';
 import { RoutineEngine } from '@cindy/maker-scheduler';
 import type { InstalledGhost } from '../../../shared/ghost.js';
+import { pluginEventsFor, onPluginEventSubscriptionsChanged } from '../../routines/pluginEvents.js';
 import { handleRoutineRequest } from '../routineSlot.js';
 
 const warn = vi.hoisted(() => vi.fn());
@@ -449,5 +450,66 @@ it('keeps slots reserved until publish finishes, not only until the engine is re
     saved.resolve();
     await Promise.all(pending);
     await engine.stop();
+  }
+});
+
+// 复用上游 routineSlot 的读订阅、变化通知用例，输入改为冻结版的真实 Routine 记录。
+it('订阅只返回当前安装实例的去重条件，暂停、恢复、删除后按变化推送', async () => {
+  const seen: Array<[string, unknown]> = [];
+  const off = onPluginEventSubscriptionsChanged((plugin, items) => seen.push([plugin, items]));
+  let sequence = 0;
+  const engine: RoutineEngine = new RoutineEngine({
+    load: async () => null,
+    save: async state => pluginEventsFor(engine).committed(state, true),
+    execute: async () => ({}), id: () => 'id-' + ++sequence, now: () => 10, changed: vi.fn(), onError: vi.fn(),
+  });
+  await engine.start();
+  const read = (current = true) => handleRoutineRequest(rootMail,
+    { action: 'subscriptions', sourceId: 'plugin:_ns__acme__mail' }, async () => engine, () => current);
+  const empty = { ok: true, subscriptions: [] };
+  const filter = { field: 'label', operator: 'equals' as const, value: 'inbox' };
+  const expected = [{ events: ['new'], filters: [filter] }];
+  const trigger = { id: 'a', kind: 'event' as const, sourceId: 'plugin:_root__mail', eventType: 'new', filters: [filter] };
+  try {
+    expect(await read()).toEqual(empty);
+    const routine = await engine.put('bot', {
+      name: '邮件', prompt: '私有任务指令', enabled: true,
+      triggers: [trigger, { ...trigger, id: 'b' }, { ...trigger, id: 'c', sourceId: 'plugin:_ns__acme__mail',
+        filters: [{ ...filter, value: 'other' }] }],
+    });
+    const result = await read();
+    expect(result).toEqual({ ok: true, subscriptions: expected });
+    result.subscriptions?.[0]?.filters?.splice(0);
+    expect((await read()).subscriptions).toEqual(expected);
+    expect((await read(false)).ok).toBe(false);
+    expect(seen).toHaveLength(2);
+    await engine.setBotPaused('bot', true);
+    expect(await read()).toEqual(empty);
+    await engine.setBotPaused('bot', false);
+    await engine.setBotPaused('bot', false);
+    expect((await read()).subscriptions).toEqual(expected);
+    await engine.remove('bot', routine.id);
+    expect(await read()).toEqual(empty);
+    expect(seen.filter(([id]) => id === '_root__mail').map(([, entries]) => entries)).toEqual([expected, [], expected, []]);
+  } finally {
+    off();
+    await engine.stop();
+  }
+});
+
+it('订阅读取沿用来源状态额度，事件投递和不同账号的引擎互不占用', async () => {
+  const f = await statusFixture();
+  const other = await statusFixture();
+  try {
+    await f.request(listening);
+    for (let i = 1; i < 60; i++) expect((await f.request({ action: 'subscriptions' })).ok).toBe(true);
+    expect(await f.request(listening)).toMatchObject({ ok: false, message: expect.stringContaining('rate limit') });
+    expect(await f.request(publish)).toMatchObject({ ok: true });
+    expect(await other.request({ action: 'subscriptions' })).toEqual({ ok: true, subscriptions: [] });
+    f.advance();
+    expect(await f.request({ action: 'subscriptions' })).toEqual({ ok: true, subscriptions: [] });
+  } finally {
+    await f.engine.stop();
+    await other.engine.stop();
   }
 });

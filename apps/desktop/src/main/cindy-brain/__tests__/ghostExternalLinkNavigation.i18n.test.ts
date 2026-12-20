@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+import { t } from '../../i18n.js';
 import { describe, expect, it } from 'vitest';
 
 const LOCALES = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko'] as const;
@@ -43,9 +44,13 @@ describe('Ghost 外链原生确认框 i18n', () => {
   });
 
   it('zh-CN 使用已确认的精确文案', () => {
-    expect(readCopy('zh-CN').ghostPanel?.externalLinkConfirm).toEqual({
-      title: '是否要 Cindy 打开外部网站',
-      message: '是否要 Cindy 打开外部网站',
+    expect({
+      ...readCopy('zh-CN').ghostPanel?.externalLinkConfirm,
+      title: t('ghostPanel.externalLinkConfirm.title', 'zh-CN'),
+      message: t('ghostPanel.externalLinkConfirm.message', 'zh-CN'),
+    }).toEqual({
+      title: '是否要 OLUME 打开外部网站',
+      message: '是否要 OLUME 打开外部网站',
       open: '打开网站',
       cancel: '取消',
     });
