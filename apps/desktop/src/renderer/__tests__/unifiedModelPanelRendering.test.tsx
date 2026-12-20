@@ -281,6 +281,22 @@ beforeEach(() => {
   resetFavorites();
 });
 
+it('selects the original mixed-case MiniMax ID from a custom connection', async ({ onTestFinished }) => {
+  const ids = ['minimax-m4', 'MiniMax-M3.1-Flash', 'kimi-k3', 'glm-5.3', 'gemini-4-pro'];
+  const previous = providersRef.providers;
+  onTestFinished(() => { providersRef.providers = previous; });
+  providersRef.providers = [{
+    id: 'gateway', name: 'Gateway', source: 'user', agents: ['codex'], connected: true,
+    auth: { method: 'api-key' }, routing: { codex: { wireProtocol: 'openai-chat' } },
+    models: { codex: ids.map((id) => ({ id, name: id, contextWindow: 200_000, efforts: ['high'], defaultEffort: 'high' })) },
+  }];
+  const change = vi.fn();
+  renderPanel({ currentProviderId: 'gateway', modelId: 'minimax-m4', vendorKey: 'codex', onProviderChange: change });
+  for (const id of ids) expect(rowFor(id)).toBeTruthy();
+  await act(async () => { fireEvent.click(rowFor('MiniMax-M3.1-Flash')); });
+  expect(change).toHaveBeenCalledWith('gateway', 'MiniMax-M3.1-Flash', 'high', false);
+});
+
 describe('分享模型收藏', () => {
   const received = {
     shareId: 's1', memberId: 'm1', providerId: 'anthropic', providerLabel: 'Anthropic',

@@ -29,6 +29,15 @@ describe('localized model display names', () => {
       expect(localizedModelName(name, i18n.getFixedT('zh-CN'))).toBe(name);
     }
   });
+  it('groups flat MiniMax IDs with their namespaced variants without overriding other namespaces', () => {
+    const brand = { key: 'minimax', label: 'MiniMax', logoKind: 'minimax' };
+    for (const id of ['minimax-m4', 'MiniMax-M3.1-Flash', 'minimax/minimax-m4']) {
+      expect(modelBrand({ id }), id).toEqual(brand);
+    }
+    expect(modelBrand({ id: 'custom/minimax-m4' })?.key).toBe('namespace:custom');
+    expect(modelBrand({ id: 'minimaximal-m4' })).toBeUndefined();
+  });
+
   it('separates the manufacturer from the model name and preserves unknown namespaces', () => {
     const t = i18n.getFixedT('zh-CN');
     expect(localizedBrandName(modelBrand({ id: 'z-ai/glm-5.3-flash' })!, t)).toBe('智谱');
