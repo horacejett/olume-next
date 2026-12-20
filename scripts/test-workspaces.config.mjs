@@ -519,6 +519,8 @@ export default {
         },
       },
     },
+    requiredUnitWorkspace('@cindy/agent-net', 'packages/agent-net'),
+    requiredUnitWorkspace('@cindy/agent-net-protocol', 'packages/agent-net-protocol'),
     requiredUnitWorkspace('@cindy/anthropic-compat-proxy', 'packages/anthropic-compat-proxy'),
     requiredUnitWorkspace('@cindy/anthropic-responses-bridge', 'packages/anthropic-responses-bridge'),
     requiredUnitWorkspace('@cindy/responses-anthropic-bridge', 'packages/responses-anthropic-bridge'),
