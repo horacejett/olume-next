@@ -219,6 +219,8 @@ export interface Preference {
   pendingInstallRevision?: number;
   /** 认领会话与安装记录的摘要，仅内部持久化。 */
   installBinding?: string;
+  /** 仅限启用安装保护时的认领。关闭协商不能让旧端接管未完成的本机停用。 */
+  installGeneration?: number;
   key: string;
   value: unknown;
   revision: number;
@@ -411,6 +413,10 @@ export function validateState(value: unknown): void {
           );
           keys.add(preference.key);
           integer(preference.revision, 1);
+          if (preference.installGeneration !== undefined) {
+            integer(preference.installGeneration);
+            requireValue(preference.installBinding !== undefined);
+          }
           if (preference.installBinding !== undefined) {
             const bot = actors.find(actor => actor.id === actorId);
             const device = record(preference.value).deviceId;

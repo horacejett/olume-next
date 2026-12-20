@@ -12,6 +12,8 @@ import {
   actorChange,
   bindInstallation,
   checkInstallReceipt,
+  checkLegacyDisable,
+  type InstallationPrincipal,
   deletionKeyPrefix,
   installationKey,
   publicPreference,
@@ -795,6 +797,13 @@ export function createModel(
       .slice(0, limit)
       .map((message) => publicMessage(message, actorId, r));
   }
+  function installationPrincipal(principal: CloudPrincipal): InstallationPrincipal {
+    if (!features.companionInstallRetirement) return principal;
+    const access = readAccountAuthorization?.(principal);
+    requireValue(access?.active === true, 401, "UNAUTHENTICATED");
+    requireValue(Number.isSafeInteger(access.generation) && access.generation >= 0, 503, "AUTHORIZATION_UNAVAILABLE");
+    return { ...principal, installGeneration: access.generation };
+  }
   function actorRequest(
     ctx: Context,
     route: string,
@@ -805,6 +814,7 @@ export function createModel(
     const o = owner(store.read(), ctx.principal);
     const a = actor(o, ctx.actorId);
     const parts = route.split("/").filter(Boolean);
+    const principal = installationPrincipal(ctx.principal);
     if (route === "/actors" && method === "GET") return [o.human, ...o.actors];
     if (route === "/actors" && method === "POST")
       return write(ctx, (o, a) => {
@@ -873,7 +883,7 @@ export function createModel(
       requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
       if (b.disabled === true && b.homeDeviceId === null) {
         const result = write(ctx, (o, _actor, state) => {
-          const target = retirement(o, parts[1]!, b, ctx.principal);
+          const target = retirement(o, parts[1]!, b, principal);
           if (target instanceof CloudError || target.disabled) return target;
           disableActor(state, o, target);
           event(o, `actor:${o.human.id}`, "actor.changed", target.id, actorChange(target));
@@ -990,6 +1000,7 @@ export function createModel(
         }
         if ("disabled" in b) {
           requireValue(b.disabled === true);
+          checkLegacyDisable(o, target, principal.installGeneration !== undefined);
           disableActor(state, o, target);
         }
         event(o, `actor:${o.human.id}`, "actor.changed", target.id, actorChange(target));
@@ -1006,7 +1017,7 @@ export function createModel(
         const key = text(b.key, 160);
         if (key.startsWith(deletionKeyPrefix)) {
           requireValue(a.kind === "human", 403, "PERMISSION_DENIED");
-          const { row, created } = recordDeletion(o, key, b, ctx.principal);
+          const { row, created } = recordDeletion(o, key, b, principal);
           if (created) event(o, `actor:${a.id}`, "preference.changed", a.id, {});
           return publicPreference(row);
         }
@@ -1033,7 +1044,7 @@ export function createModel(
             value: personal ? normalizePeerInboxPreferences(b.value) : b.value,
             revision: (old?.revision ?? 0) + 1,
           };
-          if (key === installationKey && bindInstallation(o, a.id, row, ctx.principal))
+          if (key === installationKey && bindInstallation(o, a.id, row, principal))
             event(o, `actor:${o.human.id}`, "preference.changed", o.human.id, {});
           if (old) rows[index] = row;
           else rows.push(row);
@@ -1041,7 +1052,7 @@ export function createModel(
           return publicPreference(row);
         });
         if (features.companionInstallRetirement && key === installationKey)
-          checkInstallReceipt(o, a.id, receipt, ctx.principal);
+          checkInstallReceipt(o, a.id, receipt, principal);
         return receipt;
       });
     requireValue(false, 501, "UNSUPPORTED_CAPABILITY");
@@ -2330,7 +2341,8 @@ export function createModel(
         return result;
       });
     }
-    if (route === "/me" && method === "GET")
+    if (route === "/me" && method === "GET") {
+      installationPrincipal(ctx.principal);
       return {
         actor: o.human,
         deviceId: ctx.principal.deviceId,
@@ -2349,6 +2361,7 @@ export function createModel(
           ...(singleSpeaker ? { groupSingleSpeaker: 1 } : {}),
         },
       };
+    }
     if (route === "/conversation-list-state" && method === "GET")
       return conversationListPage(o, query);
     if (
