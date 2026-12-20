@@ -268,6 +268,29 @@ describe.skipIf(!BASE)('cloud companions against a real chat-server (two devices
     expect(first.messages.map(m => [m.role, m.text])).toEqual([['user', 'hello'], ['assistant', 'hi there']]);
     expect(laptop.runtime.roomIdFor(BOT)).toBe(roomId);
 
+    if (localService && process.env.OLUME_EXPECT_ROOM_HISTORY) {
+      const history = await macmini.runtime.readOwnRoomHistory(BOT);
+      expect(history?.failed).toBeNull();
+      expect(history?.messages).toEqual(first.messages);
+      const start = macmini.calls.length;
+      const own = await macmini.runtime.searchOwnRoom(BOT, 'hello', { roles: ['user'] });
+      expect(macmini.calls.slice(start)).toEqual([{ method: 'GET', route: '/conversations/' + roomId + '/search?q=hello&limit=50' }]);
+      const elsewhere = await laptop.runtime.searchOtherRooms('hello', { teammateId: BOT });
+      if (process.env.OLUME_EXPECT_ROOM_HISTORY === 'supported') {
+        for (const result of [own, elsewhere]) {
+          expect(result?.failed).toEqual([]);
+          expect(result?.hits).toMatchObject([{ teammateId: BOT, role: 'user', text: 'hello' }]);
+        }
+        const older = await macmini.api<unknown[]>('/conversations/' + roomId + '/search?q=hello&limit=1&before=' + first.messages[0]!.seq);
+        expect(older).toEqual([]);
+      } else {
+        for (const result of [own, elsewhere]) {
+          expect(result?.hits).toEqual([]);
+          expect(result?.failed).toMatchObject([{ teammateId: BOT, code: 'UNSUPPORTED_CAPABILITY' }]);
+        }
+      }
+    }
+
     // 4. A message written straight into the room is claimed only by the home and delivered to its main task.
     const posted = await laptop.api<{ id: string }>(`/conversations/${roomId}/messages`, 'POST',
       { operationId: `e2e-post-${randomUUID()}`, content: [{ type: 'text', text: 'from laptop' }], mentions: [] });

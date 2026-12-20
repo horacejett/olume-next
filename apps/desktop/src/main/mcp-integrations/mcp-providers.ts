@@ -66,21 +66,18 @@ import {
   getSessionInputProvenance,
   getTaskActionInputState,
   getTaskActionSession,
+  isActiveInputAccountScoped,
   confirmTaskAction,
 } from '../maker-ipc/register.js';
 import { createBotProfile } from '../localDb/ipc/bots.js';
 import { submitGithubIssueForSession } from '../github-issue/index.js';
-import {
-  listWorkdirsForHistory,
-  listSessionsForHistory,
-  getMessagesForHistory,
-} from '../localDb/chatHistoryReader.js';
+import { createHistoryToolCallbacks } from './historyToolCallbacks.js';
+import { isSessionSharedTaskActive } from '../device-link/sharedTaskDispatch.js';
+import { authorizeGroupTool } from '../maker-ipc/botGroupToolAuthorization.js';
 import {
   isDbClientNotReadyError,
   tryGetDbClient,
 } from '../localDb/client/current.js';
-import { searchChatHistoryHybrid } from '../localDb/chatHistorySearch.js';
-import { resolveBotHistorySessionIds } from '../localDb/botHistoryScope.js';
 import {
   listBotSkillsForSession,
   saveBotSkillForSession,
@@ -113,10 +110,7 @@ import { readSystemContacts, writeSystemContacts } from '../maker-host/system-co
 import { BUILTIN_LIZI_MCP_IDS, pluginIdForProviderName } from '../maker-host/plugins/builtin-plugins.js';
 import { isFrozenBuiltinPluginAllowed } from './codexBuiltinToolPolicy.js';
 import { GLOBAL_PLUGIN_IDS } from '../maker-host/plugins/types.js';
-import {
-  readChatHistoryMessages,
-  type ChatHistoryReaderDeps,
-} from './remoteChatHistory.js';
+import type { ChatHistoryReaderDeps } from './remoteChatHistory.js';
 import { botSessionLinks, sessions } from '../localDb/schema.js';
 import { createSchedulerRemoteDeps } from './schedulerDevices.js';
 import { createRemoteSessionHandoff } from './sessionHandoffRemote.js';
@@ -1156,38 +1150,29 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
       }),
       history: {
         remote: deps.historyRemote,
-        resolveSessionScope: async ({ callerSessionId, callerMemoryScopeKey }) => {
-          try {
-            if (await botReadsAccountHistory(callerSessionId)) return { ok: true, sessionIds: null };
-            const sessionIds = await resolveBotHistorySessionIds(
-              callerSessionId,
-              callerMemoryScopeKey,
-            );
-            return { ok: true, sessionIds };
-          } catch (err) {
-            const message = err instanceof Error ? err.message : String(err);
-            const errorCode = /localDb not ready/i.test(message) ? 'HOST_NOT_READY' : 'INTERNAL';
-            return { ok: false, errorCode, message };
-          }
-        },
-        listWorkdirs: async (args) => {
-          try { const page = await listWorkdirsForHistory(args); return { ok: true, page }; }
-          catch (err) { const msg = err instanceof Error ? err.message : String(err); const errorCode = isDbClientNotReadyError(err) ? 'HOST_NOT_READY' : 'INTERNAL'; return { ok: false, errorCode, message: msg }; }
-        },
-        listSessions: async (args) => {
-          try { const page = await listSessionsForHistory(args); return { ok: true, page }; }
-          catch (err) { const msg = err instanceof Error ? err.message : String(err); const errorCode = isDbClientNotReadyError(err) ? 'HOST_NOT_READY' : 'INTERNAL'; return { ok: false, errorCode, message: msg }; }
-        },
-        getMessages: async (args) => {
-          return readChatHistoryMessages(args, {
-            readLocal: getMessagesForHistory,
-            invokeRemote: deps.invokeRemote,
-          });
-        },
-        searchChatHistory: async (args) => {
-          try { const result = await searchChatHistoryHybrid(args); return { ok: true, result }; }
-          catch (err) { const msg = err instanceof Error ? err.message : String(err); const errorCode = isDbClientNotReadyError(err) ? 'HOST_NOT_READY' : 'INTERNAL'; return { ok: false, errorCode, message: msg }; }
-        },
+        ...createHistoryToolCallbacks({
+          authorizeCall: authorizeTaskToolCall,
+          invokeRemote: deps.invokeRemote,
+          companionCloud: {
+            getDb: () => (isAppSessionBoundaryPending() ? null : tryGetDbClient()),
+            isScopeCurrent: (db) => !isAppSessionBoundaryPending() && db === tryGetDbClient(),
+            getRuntime: (botId) => {
+              const runtime = activeCompanionCloud();
+              return botId && runtime?.isLocalOnly(botId) ? null : runtime;
+            },
+            isCallerBlocked: (callerSessionId) => {
+              if (isSessionSharedTaskActive(callerSessionId)) return true;
+              const accountInput = isActiveInputAccountScoped(callerSessionId);
+              if (!accountInput && getSessionInputProvenance(callerSessionId).input) return true;
+              const lane = readChannelToolScope({
+                sessionId: callerSessionId,
+                sessionInstanceId: getTaskActionSession(callerSessionId)?.instanceId,
+              });
+              return !(lane?.requesterIsOwner ?? accountInput);
+            },
+            authorizeGroupOwner: (callerSessionId, botId) => authorizeGroupTool(callerSessionId, botId, 'owner-action'),
+          },
+        }),
         // get_task_digest:一件任务的短摘要(本机或 deviceId::sessionId 只读)。
         taskDigest: async (args) => {
           try { return await readTaskDigest(args); }

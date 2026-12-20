@@ -32,7 +32,8 @@ export type HistoryRole =
   | 'tool_result'
   | 'ask_user'
   | 'plan_review'
-  | 'thinking';
+  | 'thinking'
+  | 'error';
 
 export interface HistoryCursor {
   /** unix ms */
@@ -82,6 +83,7 @@ export interface HistorySession {
 }
 
 export interface HistoryMessage {
+  clientId?: string;
   id: string;
   sessionId: string;
   sessionWorkingDir: string | null;
@@ -125,22 +127,27 @@ export interface GetMessagesArgs {
   toMs: number | null;
   agentKind: HistoryAgentKind | null;
   roles: HistoryRole[] | null;
-  /** Whether roles were filled from get_chat_history's default role set. */
   rolesDefaulted?: boolean;
   includeRewound: boolean;
   limit: number;
   cursor: HistoryCursor | null;
   order: HistoryOrder;
+  callerSessionId?: string;
+  callerMemoryScopeKey?: string;
+  requestedSessionIds?: string[] | null;
+  scopeUnrestricted?: boolean;
 }
 
-// ── search_chat_history (混合检索: FTS5 + 向量 RRF 融合) ─────────────────────
-//
-// 与 GetMessagesArgs 的关系: GetMessages 是"按元数据精确捞", SearchChatHistory 是
-// "按内容语义找"。后者输入多一个 query(自然语言)+ contextRadius(上下文窗口半径),
-// 结构化过滤维度对齐 GetMessages。host 侧引擎做 FTS arm + vector arm + RRF 融合 +
-// 上下文窗口拼装; 向量不可用 / 未开 embedding 时静默退化为纯 FTS。
+export interface CompanionCloudHistoryFailure {
+  teammateId: string;
+  teammateName: string;
+  code: string;
+}
 
 export interface SearchChatHistoryArgs {
+  teammateId?: string;
+  source?: string;
+  historyToolPageBudget?: boolean;
   /** 自然语言查询(必填)。 */
   query: string;
   sessionIds: string[] | null;
@@ -198,6 +205,7 @@ export interface SearchChatHistorySessionMeta {
 }
 
 export interface SearchChatHistoryResult {
+  candidateMessageIds?: string[];
   hits: SearchChatHistoryHit[];
   /** 涉及到的 session 元数据(按 id 索引一次, 避免逐条命中重复)。 */
   sessions: Record<string, SearchChatHistorySessionMeta>;
@@ -225,13 +233,34 @@ export interface XdtHelperHistoryDeps {
   }) => Promise<ControlResult<{ sessionIds: string[] | null }>>;
   listWorkdirs: (args: ListWorkdirsArgs) => Promise<ControlResult<{ page: HistoryPage<HistoryWorkdir> }>>;
   listSessions: (args: ListSessionsArgs) => Promise<ControlResult<{ page: HistoryPage<HistorySession> }>>;
+  sessionUrl?: (sessionId: string) => string;
   getMessages: (
     args: GetMessagesArgs,
-  ) => Promise<ControlResult<{ page: HistoryPage<HistoryMessage> }, HistoryReadErrorCode>>;
+  ) => Promise<ControlResult<{
+    page: HistoryPage<HistoryMessage>;
+    cloudIncomplete?: boolean;
+    cloudFailed?: CompanionCloudHistoryFailure[];
+  }, HistoryReadErrorCode>>;
   searchChatHistory: (
     args: SearchChatHistoryArgs,
   ) => Promise<ControlResult<{ result: SearchChatHistoryResult }>>;
-  /** get_task_digest:一件任务的短摘要(本机 id 或 deviceId::sessionId)。不注入则不注册该工具。 */
+  searchCompanionRooms?: (args: {
+    query: string;
+    localCandidateIds: readonly string[];
+    teammateId?: string;
+    callerSessionId: string;
+    callerMemoryScopeKey?: string;
+    requestedSessionIds?: string[] | null;
+    scopedSessionIds?: string[] | null;
+    scopeUnrestricted?: boolean;
+    roles: Array<'user' | 'assistant'>;
+    fromMs: number | null;
+    toMs: number | null;
+  }) => Promise<{
+    hits: Array<{ teammateId: string; teammateName: string; sessionId?: string; messageId: string; role: 'user' | 'assistant'; text: string; createdAt: number }>;
+    failed: CompanionCloudHistoryFailure[];
+    incomplete: boolean;
+  } | null>;
   taskDigest?: (args: {
     sessionId: string;
     callerSessionId?: string;

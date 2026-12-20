@@ -15,6 +15,7 @@ import { createBotProfile, getBotMemoryService, setBotProfileAvatar, updateBotPr
 import { decodeBotAvatarImage } from '../localDb/ipc/botAvatarSelection.js';
 import { createMessage } from '../localDb/ipc/messages.js';
 import { commitChatImageUrls } from '../cindy-media/chatAttachments.js';
+import { readCompanionCloudSync, type CompanionCloudSyncSetting } from '../../shared/companionCloudSync.js';
 import { botProfileVersions, botProfiles, botSessionLinks, messages } from '../localDb/schema.js';
 import { inferBotTemplatePresetId } from '../../shared/botTemplatePreset.js';
 import { resolveBotCanonicalSession } from '../maker-ipc/botCanonicalSessionRegistry.js';
@@ -345,6 +346,20 @@ export function createCompanionCloudHost(input: {
         `${createHash('sha256').update(`${endpoint}\n${humanActorId}`).digest('hex')}.json`),
       current, log: input.log,
     }),
+    async readCloudSync() {
+      const rows = await getDbClient().drizzle
+        .select({ id: botProfiles.id, config: botProfileVersions.capabilitiesJson })
+        .from(botProfiles).innerJoin(botProfileVersions,
+          and(eq(botProfileVersions.botId, botProfiles.id), eq(botProfileVersions.version, botProfiles.currentVersion)));
+      const settings = new Map<string, CompanionCloudSyncSetting>();
+      for (const row of rows) {
+        let config: Record<string, unknown> = {};
+        try { config = JSON.parse(row.config ?? '{}') as Record<string, unknown>; } catch {}
+        const setting = readCompanionCloudSync(config);
+        if (setting.off || setting.since !== undefined) settings.set(row.id, setting);
+      }
+      return settings;
+    },
     readValues: botId => readCompanionValues(botId, input.selfDeviceId?.() ?? null),
     // No main task yet is nothing to sync; conflicting ones are not: syncing, a hand-over and a merge
     // must stop rather than count this computer's history as sent.

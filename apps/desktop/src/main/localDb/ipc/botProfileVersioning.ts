@@ -1,3 +1,4 @@
+import { carryCompanionCloudSync } from '../../../shared/companionCloudSync.js';
 import { normalizeBotModelChain, readBotTaskModelOverride } from '../../../shared/botModelChain.js';
 import { normalizeBotToolCapabilities, reconcileBotCapabilityList } from '../../../shared/botCapabilitySelection.js';
 import { throwIpcError } from '../../utils/ipcValidate.js';
@@ -60,6 +61,8 @@ export function mergeBotProfileCapabilities(input: {
         Array.isArray(current) ? current.filter((id): id is string => typeof id === 'string') : []);
     }
   }
+  // 普通资料保存不可覆盖独立同步设置，包括旧窗口提交的完整表单。
+  carryCompanionCloudSync(next, input.previous);
   return normalizeBotToolCapabilities(next);
 }
 

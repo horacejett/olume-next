@@ -13,8 +13,11 @@
  *  - 时间参数从工具层进来时已经是 unix ms (由 tool handler 把 ISO 转好); reader 不做时间转换
  */
 
-import { and, asc, desc, eq, gt, gte, lt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, lt, inArray, isNotNull, isNull, ne, not, or, sql } from 'drizzle-orm';
 
+import { COMPANION_DIRECT_CLIENT_PREFIX, COMPANION_HISTORY_CLIENT_PREFIX } from '../companion-cloud/mirror.js';
+import type { DbClient } from './client/DbClient.js';
+import { historyPageWithinBudget } from './historyPageBudget';
 import { getDbClient } from './client/current';
 import { sessions, messages } from './schema';
 import { messageToCamel } from './mapper';
@@ -320,7 +323,8 @@ export type HistoryRole =
   | 'tool_result'
   | 'ask_user'
   | 'plan_review'
-  | 'thinking';
+  | 'thinking'
+  | 'error';
 
 export interface GetMessagesParams {
   sessionIds: string[] | null;
@@ -333,9 +337,16 @@ export interface GetMessagesParams {
   limit: number;
   cursor: HistoryCursor | null; // (messages.createdAt(ms), messages.rowid); id remains for legacy cursors
   order: HistoryOrder;
+  tieBreaker?: 'rowid' | 'id' | 'cloud-id';
+  roomOrder?: {
+    sessionIds: string[];
+    sourceIds: string[];
+    positions: ReadonlyMap<string, HistoryCursor>;
+  };
 }
 
 export interface HistoryMessage {
+  historySortId?: string;
   id: string;
   /** Stable send/terminal identity, distinct from the storage row ID. */
   clientId?: string;
@@ -365,13 +376,52 @@ export interface HistoryMessage {
  */
 const MAX_WORKDIR_SESSION_RESOLUTION = 5000;
 
+export const HISTORY_CLOUD_ID_PREFIX = 'cloud:';
+
+export function cloudHistoryPosition(message: { id: string; seq: string; createdAt: number }): HistoryCursor {
+  const sequence = /^\d{1,20}$/.test(message.seq) ? message.seq.padStart(20, '0') + ':' : '';
+  return { createdAt: message.createdAt, id: HISTORY_CLOUD_ID_PREFIX + sequence + message.id };
+}
+
+export function historyCloudSortId(message: Pick<HistoryMessage, 'id' | 'clientId' | 'historySortId'>): string {
+  if (message.historySortId !== undefined) return message.historySortId;
+  return message.clientId?.startsWith(COMPANION_HISTORY_CLIENT_PREFIX)
+    ? HISTORY_CLOUD_ID_PREFIX + message.clientId.slice(COMPANION_HISTORY_CLIENT_PREFIX.length)
+    : message.id;
+}
+
+export function compareHistoryMessageOrder(a: HistoryCursor, b: HistoryCursor, order: HistoryOrder): number {
+  const diff = a.createdAt !== b.createdAt
+    ? a.createdAt - b.createdAt
+    : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  return order === 'desc' ? -diff : diff;
+}
+
+function excludeRoomCopies(room: NonNullable<GetMessagesParams['roomOrder']>) {
+  const startsWith = (prefix: string) => sql`substr(${messages.clientId}, 1, ${prefix.length}) = ${prefix}`;
+  const directBody = sql`substr(${messages.clientId}, ${COMPANION_DIRECT_CLIENT_PREFIX.length + 1})`;
+  const directSeparator = sql`instr(${directBody}, ':')`;
+  const directSource = sql`substr(${directBody}, ${directSeparator} + 1)`;
+  const sourceId = sql`CASE
+    WHEN ${startsWith(COMPANION_HISTORY_CLIENT_PREFIX)}
+      THEN substr(${messages.clientId}, ${COMPANION_HISTORY_CLIENT_PREFIX.length + 1})
+    WHEN ${startsWith(COMPANION_DIRECT_CLIENT_PREFIX)} AND ${directSeparator} > 0 AND instr(${directSource}, ':') = 0
+      THEN ${directSource}
+    END`;
+  return not(and(
+    inArray(messages.sessionId, room.sessionIds),
+    sql`coalesce(${sourceId}, '') IN (SELECT value FROM json_each(${JSON.stringify(room.sourceIds)}))`,
+  )!);
+}
+
 export async function getMessagesForHistory(
   params: GetMessagesParams,
+  client?: DbClient,
 ): Promise<HistoryPage<HistoryMessage>> {
   if (params.sessionIds !== null && params.sessionIds.length === 0) {
     return { items: [], nextCursor: null, hasMore: false };
   }
-  const db = getDbClient().drizzle;
+  const db = (client ?? getDbClient()).drizzle;
   const orderFn = params.order === 'asc' ? asc : desc;
 
   // ── 两段查询: 当存在 sessions 侧过滤(workdir / agentKind), 先预解析 sessionId 集合 ──
@@ -426,36 +476,33 @@ export async function getMessagesForHistory(
     conds.push(inArray(messages.role, params.roles));
   }
 
+  const useCloudOrder = params.tieBreaker === 'cloud-id';
+  const roomOrder = useCloudOrder && params.roomOrder?.sessionIds.length && params.roomOrder.sourceIds.length
+    ? params.roomOrder
+    : undefined;
+  const useRowidOrder = params.tieBreaker !== 'id' && !useCloudOrder
+    && (!params.cursor || params.cursor.rowid !== undefined);
+  const idOrder = useCloudOrder
+    ? sql<string>`CASE WHEN substr(${messages.clientId}, 1, ${COMPANION_HISTORY_CLIENT_PREFIX.length}) = ${COMPANION_HISTORY_CLIENT_PREFIX}
+      THEN ${HISTORY_CLOUD_ID_PREFIX} || substr(${messages.clientId}, ${COMPANION_HISTORY_CLIENT_PREFIX.length + 1})
+      ELSE ${messages.id} END`
+    : messages.id;
+  const pageConds = [...conds];
+  if (roomOrder) pageConds.push(excludeRoomCopies(roomOrder));
+
   if (params.cursor) {
     const { createdAt: c, id, rowid } = params.cursor;
-    const tieBreaker = rowid === undefined
-      ? params.order === 'desc'
-        ? lt(messages.id, id)
-        : sql`${messages.id} > ${id}`
-      : params.order === 'desc'
-        ? lt(messageRowid, rowid)
-        : gt(messageRowid, rowid);
-    if (params.order === 'desc') {
-      conds.push(
-        or(
-          lt(messages.createdAt, c),
-          and(eq(messages.createdAt, c), tieBreaker),
-        ),
-      );
-    } else {
-      conds.push(
-        or(
-          sql`${messages.createdAt} > ${c}`,
-          and(eq(messages.createdAt, c), tieBreaker),
-        ),
-      );
-    }
+    const compare = params.order === 'desc' ? lt : gt;
+    const tieBreaker = useRowidOrder && rowid !== undefined
+      ? compare(messageRowid, rowid)
+      : compare(sql<string>`${idOrder}`, id);
+    const afterCursor = or(compare(messages.createdAt, c), and(eq(messages.createdAt, c), tieBreaker));
+    if (afterCursor) pageConds.push(afterCursor);
   }
 
   const fetchLimit = params.limit + 1;
 
-  const rows = await db
-    .select({
+  const selectMessages = () => db.select({
       m: messages,
       rowid: messageRowid,
       sWorkingDir: sessions.workingDir,
@@ -463,18 +510,35 @@ export async function getMessagesForHistory(
       sTitle: sessions.title,
     })
     .from(messages)
-    .innerJoin(sessions, eq(messages.sessionId, sessions.id))
-    .where(and(...conds))
-    .orderBy(orderFn(messages.createdAt), orderFn(!params.cursor || params.cursor.rowid !== undefined
-      ? messageRowid
-      : messages.id))
+    .innerJoin(sessions, eq(messages.sessionId, sessions.id));
+
+  const rows = await selectMessages()
+    .where(and(...pageConds))
+    .orderBy(orderFn(messages.createdAt), orderFn(useRowidOrder ? messageRowid : idOrder))
     .limit(fetchLimit);
 
-  const hasMore = rows.length > params.limit;
-  const sliced = hasMore ? rows.slice(0, params.limit) : rows;
-  const items: HistoryMessage[] = sliced.map((r) => {
-    // 复用 messageToCamel 拿 content/agentMeta JSON 解析 + 错误兜底
+  if (roomOrder) {
+    const cursor = params.cursor;
+    const ids = [...roomOrder.positions]
+      .filter(([, position]) => !cursor || compareHistoryMessageOrder(position, cursor, params.order) > 0)
+      .sort((a, b) => compareHistoryMessageOrder(a[1], b[1], params.order))
+      .slice(0, fetchLimit)
+      .map(([id]) => id);
+    if (ids.length) {
+      const projected = await selectMessages().where(and(...conds,
+        sql`${messages.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
+      ));
+      rows.push(...projected);
+      const position = ({ m }: typeof rows[number]) => roomOrder.positions.get(m.id)
+        ?? { createdAt: m.createdAt, id: historyCloudSortId(m) };
+      rows.sort((a, b) => compareHistoryMessageOrder(position(a), position(b), params.order));
+    }
+  }
+
+  const sliced = rows.slice(0, params.limit);
+  const items: HistoryMessage[] = historyPageWithinBudget(sliced.map((r) => {
     const camel = messageToCamel(r.m);
+    const position = roomOrder?.positions.get(camel.id);
     return {
       id: camel.id,
       clientId: camel.clientId,
@@ -486,17 +550,19 @@ export async function getMessagesForHistory(
       content: camel.content,
       toolUseId: camel.toolUseId,
       agentMeta: camel.agentMeta,
-      createdAt: r.m.createdAt,
+      createdAt: position?.createdAt ?? r.m.createdAt,
       rewindAt: r.m.rewindAt,
+      ...(position ? { historySortId: position.id } : {}),
     };
-  });
+  }));
+  const hasMore = rows.length > items.length;
   const last = items[items.length - 1];
   const nextCursor: HistoryCursor | null = hasMore && last
     ? {
       createdAt: last.createdAt,
-      id: last.id,
-      ...(typeof sliced[sliced.length - 1]?.rowid === 'number'
-        ? { rowid: sliced[sliced.length - 1].rowid }
+      id: useCloudOrder ? historyCloudSortId(last) : last.id,
+      ...(useRowidOrder && typeof sliced[items.length - 1]?.rowid === 'number'
+        ? { rowid: sliced[items.length - 1].rowid }
         : {}),
     }
     : null;
