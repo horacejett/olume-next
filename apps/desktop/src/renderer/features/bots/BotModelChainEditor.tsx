@@ -130,7 +130,7 @@ export function BotModelChainEditor({
         excludeSubscriptionDirect={remote && !deviceId}
         excludeChatBridgedCodex={remote && !deviceId}
         fastMode={route.fastMode}
-        onModelChange={(model) => replace(index, { model })}
+        onModelChange={(model) => replace(index, { model, modelGroup: undefined })}
         onEffortChange={(effort) => replace(index, { effort })}
         onFastModeChange={(fastMode) => replace(index, { fastMode })}
         onNavigateToProviders={remote || deviceId ? undefined : onNavigateToProviders}
@@ -144,6 +144,7 @@ export function BotModelChainEditor({
             ...(route.agentDeviceId || selection.agentDevice ? { agentDeviceId: selection.agentDevice?.deviceId ?? null } : {}),
             providerId: selection.providerId,
             model: selection.modelId,
+            modelGroup: undefined,
             effort: selection.effort ?? '',
             fastMode: selection.fast,
           });

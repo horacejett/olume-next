@@ -4,6 +4,9 @@ import * as locks from '../../device-link/crossProcessLock';
 import os from 'node:os';
 import path from 'node:path';
 
+import { nextBotModelRoute, botModelRouteRuntimeKey } from '../../../shared/botModelChain';
+import { createBotModelRouteReconciler } from '../../maker-ipc/botModelRouteReconciler';
+import { modelGroupsStore } from '../../model-groups/store';
 import type { ProviderView } from '@cindy/model-providers';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,6 +14,7 @@ import {
   readBotModelChainSettingsState,
   resetBotModelChainSettings,
   readEffectiveBotModelChain,
+  readBotDispatchSelection,
   writeBotModelChainSettings,
 } from '../bot-model-chain-settings-store';
 
@@ -369,5 +373,112 @@ describe('bot model chain settings store', () => {
         ),
       ).toEqual([route('xd')]);
     });
+  });
+});
+
+// Integration: a group reference previously disappeared on save, so neither
+// the send path nor fallback could see configured members on the next turn.
+describe('local model groups at BOT dispatch', () => {
+  const saved = { harness: 'pi' as const, providerId: 'original', model: 'saved', modelGroup: 'work', effort: '', fastMode: false };
+  const source = (providerId: string, model = 'same-name') => ({ agentKind: 'pi' as const, providerId, model });
+  const provider = (id: string, connected = true) => ({
+    id, name: id, connected, source: id === 'xd' ? 'builtin' : 'user',
+    agents: ['pi'], routing: { pi: {} }, auth: { method: 'api-key' },
+    models: { pi: [{ id: 'same-name', name: 'model', defaultEnabled: true, efforts: ['low', 'high'], defaultEffort: 'low' }] },
+  }) as unknown as ProviderView;
+
+  it('only expands at dispatch, keeps distinct sources, skips unavailable members and retries inside the group', async () => {
+    const rootPath = await testRoot();
+    const options = { rootPath, providers: [provider('custom'), provider('xd'), provider('offline', false)] };
+    await modelGroupsStore(rootPath).writePatchAtomic({ routes: [{
+      id: 'work', name: 'Work', strategy: 'order', effort: 'high',
+      candidates: [
+        source('offline'), { ...source('custom'), agentDeviceId: 'other-host' },
+        { ...source('custom'), accountId: 'not-this-account' }, source('custom'), source('xd'),
+      ],
+    }] });
+    await writeBotModelChainSettings([saved], { rootPath });
+    const { chain } = await readBotDispatchSelection({}, options);
+    expect(chain.map(row => row.providerId)).toEqual(['custom', 'xd', 'original']);
+    expect(chain[0]).toMatchObject({ model: 'same-name', effort: 'high', modelGroup: 'work' });
+    expect(nextBotModelRoute(chain, chain[0]!)).toEqual(chain[1]);
+    expect(nextBotModelRoute(chain, chain[0]!, [botModelRouteRuntimeKey(chain[1]!)])).toEqual(chain[2]);
+    expect(await readEffectiveBotModelChain({}, options)).toEqual([saved]);
+    expect((await readBotDispatchSelection({ modelChainOverride: [saved] }, { ...options, rootPath: await testRoot() })).chain)
+      .toEqual([{ harness: 'pi', model: 'saved', providerId: 'original', effort: '', fastMode: false }]);
+  });
+
+  it('does not carry the primary effort into a fallback that has no effort options', async () => {
+    const rootPath = await testRoot();
+    await modelGroupsStore(rootPath).writePatchAtomic({ routes: [{
+      id: 'work', name: 'Work', strategy: 'order', effort: 'high',
+      candidates: [source('custom'), source('xd')],
+    }] });
+    const plain = provider('xd');
+    const providers = [provider('custom'), {
+      ...plain, models: { pi: plain.models.pi!.map(copy => ({ ...copy, efforts: [] })) },
+    }];
+    const { chain } = await readBotDispatchSelection({ modelChainOverride: [saved] }, { rootPath, providers });
+    expect(chain[0]?.effort).toBe('high');
+    expect(nextBotModelRoute(chain, chain[0]!)?.effort).toBe('');
+  });
+
+  it('honors automatic tier order without adding an alternate when auto-switch is off', async () => {
+    const rootPath = await testRoot();
+    await modelGroupsStore(rootPath).writePatchAtomic({ routes: [{
+      id: 'work', name: 'Work', strategy: 'expiring', autoSwitch: false,
+      candidates: [{ ...source('custom'), tier: 'fallback' }, source('xd')],
+    }] });
+    const { chain } = await readBotDispatchSelection({ modelChainOverride: [saved] },
+      { rootPath, providers: [provider('custom'), provider('xd')] });
+    expect(chain.map(row => row.providerId)).toEqual(['xd']);
+    expect(nextBotModelRoute(chain, chain[0]!)).toBeNull();
+  });
+
+  it('applies the time-routed model before sending without re-enabling a disabled fallback', async () => {
+    const rootPath = await testRoot();
+    const hour = new Date().getHours();
+    await modelGroupsStore(rootPath).writePatchAtomic({ routes: [{
+      id: 'work', name: 'Work', strategy: 'order', autoSwitch: false, candidates: [source('xd')],
+      exceptions: [{ when: { type: 'hours', from: hour, to: (hour + 2) % 24 }, use: { type: 'route', routeId: 'day' } }],
+    }, { id: 'day', name: 'Day', strategy: 'order', candidates: [source('custom'), source('xd')] }] });
+    const apply = vi.fn().mockResolvedValue(undefined);
+    const reconcile = createBotModelRouteReconciler({
+      ownerEpoch: () => owner.key,
+      read: async () => {
+        const selection = await readBotDispatchSelection({ modelChainOverride: [saved] },
+          { rootPath, providers: [provider('custom'), provider('xd')] });
+        expect(selection.chain.map(route => route.providerId)).toEqual(['custom']);
+        return { ...selection, current: { ...saved, agentKind: 'pi' }, hasRuntimeOverride: false };
+      },
+      apply,
+    });
+    await reconcile('session');
+    expect(apply).toHaveBeenCalledWith('session', expect.objectContaining({
+      providerId: 'custom', agentKind: 'pi', model: 'same-name',
+    }), expect.objectContaining({ providerId: 'original' }));
+  });
+
+  it('does not reuse an in-flight provider read after switching owners', async () => {
+    const rootPath = await testRoot();
+    const oldKey = owner.key;
+    providerService.listProviders.mockImplementationOnce(async () => {
+      owner.key = 'owner-new:2';
+      return [provider('custom')];
+    });
+    try {
+      await expect(readBotDispatchSelection({ modelChainOverride: [saved] }, { rootPath })).rejects.toThrow('owner changed');
+    } finally {
+      owner.key = oldKey;
+    }
+  });
+
+  it('leaves an unreadable group file untouched and runs the saved model', async () => {
+    const rootPath = await testRoot();
+    const file = path.join(rootPath, 'model-groups.json');
+    await fs.writeFile(file, '{');
+    const { chain } = await readBotDispatchSelection({ modelChainOverride: [saved] }, { rootPath, providers: [] });
+    expect(chain[0]?.model).toBe(saved.model);
+    expect(await fs.readFile(file, 'utf8')).toBe('{');
   });
 });
