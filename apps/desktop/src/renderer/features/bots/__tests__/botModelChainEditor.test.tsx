@@ -12,6 +12,10 @@ const { modelSelectorProps, roster, defaultModel } = vi.hoisted(() => ({
   roster: { availableVendors: new Set(['cc', 'codex', 'pi']), loaded: true },
 }));
 
+const confirmGroupRemoval = vi.hoisted(() => vi.fn());
+vi.mock('@/components/ui/confirm-dialog-provider', () => ({
+  useOptionalConfirmDialog: () => ({ confirm: confirmGroupRemoval }),
+}));
 vi.mock('react-i18next', async importActual => ({ ...await importActual<typeof import('react-i18next')>(), useTranslation: () => ({ t: (key: string) => key }) }));
 
 vi.mock('@/hooks/useAvailableAgents', () => ({ useAvailableAgents: () => roster }));
@@ -156,6 +160,28 @@ describe('BotModelChainEditor', () => {
         modelGroup: saved.id, model: primary.model, providerId: 'openai',
       })]));
       expect(api.resolve).toHaveBeenCalledWith({ selection: { type: 'route', id: saved.id }, dryRun: true });
+    });
+
+    it('keeps the group identity when renamed, and detaches only on confirmed removal', async () => {
+      const api = setup();
+      const group = { id: 'day', name: 'Day', strategy: 'order' as const, candidates: [] };
+      await api.set({ routes: [group] });
+      api.set.mockClear();
+      const change = vi.fn();
+      render(<BotModelChainEditor value={[{ ...primary, modelGroup: group.id }]} onChange={change} />);
+      fireEvent.click(screen.getByRole('button', { name: 'modelGroups.title' }));
+      fireEvent.click(await screen.findByLabelText('modelGroups.settings.rename:{"name":"Day"}'));
+      fireEvent.change(screen.getByLabelText('modelGroups.settings.name'), { target: { value: 'Work' } });
+      fireEvent.click(screen.getByText('modelGroups.settings.save'));
+      const remove = await screen.findByLabelText('modelGroups.settings.deleteRouteConfirmTitle:{"name":"Work"}');
+      expect(api.set).toHaveBeenCalledWith({ routes: [{ ...group, name: 'Work' }] });
+      confirmGroupRemoval.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      await act(async () => { fireEvent.click(remove); });
+      expect(api.set).toHaveBeenCalledTimes(1);
+      expect(change).not.toHaveBeenCalled();
+      fireEvent.click(remove);
+      await waitFor(() => expect(api.set).toHaveBeenLastCalledWith({ routes: [] }));
+      expect(change).toHaveBeenCalledWith([primary]);
     });
 
     it('ignores a preview arriving after the owner has changed', async () => {

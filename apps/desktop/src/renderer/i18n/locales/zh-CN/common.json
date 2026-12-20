@@ -679,6 +679,12 @@
     },
     "settings": {
       "name": "模型组名称",
+      "rename": "重命名「{{name}}」",
+      "save": "保存",
+      "delete": "删除",
+      "cancel": "取消",
+      "deleteRouteConfirmTitle": "删除「{{name}}」？",
+      "deleteRouteConfirmDescription": "使用此组的 BOT 将改用已保存的模型。",
       "saveFailed": "模型组保存失败，请重试。"
     }
   },
