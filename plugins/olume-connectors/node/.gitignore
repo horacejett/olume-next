@@ -1,2 +1,6 @@
 /upstream.cjs
 /worker.cjs
+
+/runtime.cjs
+/*.zst
+/console/

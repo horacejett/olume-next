@@ -13,7 +13,7 @@ vi.mock('../../../apps/desktop/src/main/clientEndpointsService.js', () => ({
   getClientEndpoint: () => 'https://plugins.example.test',
 }));
 
-it('插件声明实际已验的 OLUME 0.0.55；市场列表/详情/下载使用已验 Host 兼容合同', async () => {
+it('市场列表、详情和下载均使用宿主兼容版本，插件不依赖私有特性声明', async () => {
   const manifest = JSON.parse(readFileSync(fileURLToPath(new URL('../ghost.json', import.meta.url)), 'utf8'));
   expect(manifest.minCindyVersion).toBe('0.0.55');
   expect(supportsCindyVersion('0.0.55', manifest.minCindyVersion)).toBe(true);

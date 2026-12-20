@@ -1,14 +1,24 @@
 {
   "name": "olume-connectors",
-  "version": "0.1.1",
+  "version": "0.3.2",
   "private": true,
   "description": "OLUME 桌面连接器插件",
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "node ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.json",
-    "test": "node ../../node_modules/vitest/vitest.mjs run --config vitest.config.ts"
+    "test": "node ../../node_modules/vitest/vitest.mjs run --config vitest.config.ts",
+    "prepare:console": "npm ci --prefix vendor/console --workspace web --include-workspace-root=false --ignore-scripts --no-fund --no-audit",
+    "prepare:runtimes": "node scripts/runtime.mjs --prepare",
+    "package": "node scripts/package.mjs"
   },
   "dependencies": {
-    "@cfworker/json-schema": "4.1.1"
+    "@cfworker/json-schema": "4.1.1",
+    "@hono/node-server": "2.1.11",
+    "@oomol-lab/open-connector": "1.12.1",
+    "proper-lockfile": "4.1.2"
+  },
+  "devDependencies": {
+    "@hyrious/configs": "0.1.6",
+    "@types/proper-lockfile": "4.1.4"
   }
 }

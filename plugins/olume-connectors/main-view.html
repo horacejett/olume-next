@@ -1,3 +1,39 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>连接器</title><link rel="stylesheet" href="view.css"></head>
-<body><main><h1>连接器</h1><p>在任务中使用外部平台的数据与操作。</p><div id="status" role="status">正在加载平台…</div><div id="providers"></div><button id="refresh" type="button">刷新</button></main><script type="module" src="view.js"></script></body></html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>连接器 · OpenConnector</title>
+    <link rel="stylesheet" href="./node/console/console.css">
+    <style>
+      /* 原版按钮定高会裁切中文三行分类卡片，窄屏导航允许折行。 */
+      .provider-scenario-grid .provider-scenario-card { height: auto; }
+      @media (max-width: 960px) {
+        .sidebar-nav .nav-item { padding-inline: 8px; }
+        .sidebar-content .sidebar-nav { flex-wrap: wrap; }
+      }
+      dialog { max-width: min(880px, 92vw); max-height: 86vh; margin: auto; padding: 24px;
+        color: var(--foreground); background: var(--card); border: thin solid var(--border); border-radius: 8px; }
+      dialog::backdrop { background: #0006; }
+      dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+    </style>
+    <script type="module" src="./console.js"></script>
+  </head>
+  <body>
+    <p id="source-notice" role="status" hidden style="padding:8px 16px"></p>
+    <dialog id="reference" aria-label="接口文档">
+      <form method="dialog" style="margin-bottom:16px"><button autofocus>关闭</button></form>
+      <pre></pre>
+    </dialog>
+    <div id="root">
+      <main style="padding:32px;max-width:48rem;margin:auto">
+        <h1 style="font-size:1.5rem;font-weight:600">连接器</h1>
+        <p id="status" role="status" style="margin:1rem 0">正在打开本机控制台…</p>
+        <div id="recovery" hidden>
+          <button type="button" id="retry" style="padding:.5rem 1rem;border:1px solid;border-radius:8px">重试</button>
+          <a href="./quick-view.html" style="margin-inline-start:1rem;text-decoration:underline">打开旧版连接器</a>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>

@@ -1,18 +1,24 @@
-OLUME Connectors 0.1.1
+OLUME Connectors 0.3.2
 
-OLUME integration code is licensed under Apache-2.0 (LICENSE).
+The OLUME integration is licensed under Apache-2.0 (LICENSE).
 
-This plugin embeds selected, unmodified Hacker News and Abstract provider implementations
-and supporting runtime files from oomol-lab/open-connector v1.11.0,
-commit 3d673b103d5c14b4ade6b8fc4802fcbdafe62091, copyright 2026 OOMOL.
-These embedded portions are governed by OpenConnector's modified Apache-2.0
-terms in vendor/open-connector/LICENSE.txt together with
-vendor/open-connector/LICENSE-APACHE-2.0.txt and NOTICE.md.
-The package distributes them at those same paths. It is an embedded desktop
-product integration and does not expose a hosted connector gateway.
-Exact original source hashes are recorded in vendor/open-connector/SOURCE.json.
+OpenConnector v1.12.1, copyright 2026 OOMOL.
+https://github.com/oomol-lab/open-connector/tree/919212a2d677a6128bdea549e11006d8a28e69d6
+The embedded web console, runtime, providers, catalog and migrations are subject
+to the OpenConnector License, a modified Apache 2.0 license. Original terms are
+included in vendor/console/LICENSE.txt, LICENSE-APACHE-2.0.txt and NOTICE.md.
+This local desktop integration adapts web routing, API transport, locale and
+branding, the runtime asset directory and run-log privacy. Source hashes and
+provider icon catalog attribution are in vendor/console/SOURCE.json. Runtime
+dependencies are pinned in package-lock.json. Web dependency acknowledgments
+are in node/console/THIRD-PARTY-NOTICES.md.
 
-The compiled Node worker also includes @cfworker/json-schema 4.1.1 (MIT),
-gitHead 5409fdc2bd144f68e8b28c61c71fcb16600000a6.
-Its copyright and permission notice are reproduced in CFWORKER-LICENSE.
+Compatibility path only: OpenConnector v1.11.0 Hacker News and Abstract source,
+copyright 2026 OOMOL, commit 3d673b103d5c14b4ade6b8fc4802fcbdafe62091.
+Source hashes, original notices and license are included in vendor/open-connector.
+The compiled Node worker includes @cfworker/json-schema 4.1.1 (MIT),
+gitHead 5409fdc2bd144f68e8b28c61c71fcb16600000a6 (CFWORKER-LICENSE).
+Bundled runtime dependency notices are in node/THIRD-PARTY-NOTICES.txt.
+Node.js 24.23.0 terms are in node/NODE-LICENSE.txt. Binary provenance and
+checksums are in node/binaries.json.
 Other provider names and referenced services retain their original ownership.

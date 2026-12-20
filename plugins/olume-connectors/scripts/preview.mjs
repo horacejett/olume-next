@@ -6,11 +6,16 @@ import { createConnectorService } from '../src/service.ts';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const service = createConnectorService();
 const files = new Map([['/view.css', 'text/css'], ['/view.js', 'text/javascript'], ['/main.js', 'text/javascript'],
-  ['/connection-state.js', 'text/javascript'], ['/settings.js', 'text/javascript']]);
+  ['/connection-state.js', 'text/javascript'], ['/settings.js', 'text/javascript'],
+  ['/platform-locale.js', 'text/javascript'], ['/wake.js', 'text/javascript']]);
 let state = {};
 let credentialSaved = false;
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
+  if (url.pathname === '/wake' && request.method === 'POST') {
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({ state: 'running' })); return;
+  }
   if (url.pathname === '/catalog') {
     response.setHeader('content-type', 'application/json');
     response.end(JSON.stringify(await service.handle('connector/providers', {}))); return;
@@ -41,7 +46,7 @@ const server = createServer(async (request, response) => {
     ? '--text-primary:#fafafa;--text-secondary:#a1a1aa;--surface:#18181b;--surface-elevated:#27272a;--border-default:#3f3f46;--focus-ring:#a78bfa'
     : '--text-primary:#18181b;--text-secondary:#71717a;--surface:#fafafa;--surface-elevated:#fff;--border-default:#e4e4e7;--focus-ring:#7c3aed';
   const bootstrap = `<style>:root{${tokens}}</style><script>window.cindy={onHostMessage(){},send(){},node:{async request(){const r=await fetch('/catalog');return {ok:true,result:await r.json()}}}};</script><script src="/main.js"></script>`;
-  const html = (await readFile(root + (url.pathname === '/settings' ? 'settings.html' : 'main-view.html'), 'utf8'))
+  const html = (await readFile(root + (url.pathname === '/settings' ? 'settings.html' : 'quick-view.html'), 'utf8'))
     .replace('</head>', `${bootstrap}</head>`);
   response.setHeader('content-type', 'text/html; charset=utf-8'); response.end(html);
 });

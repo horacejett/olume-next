@@ -1,0 +1,29 @@
+{
+  "version": "24.23.0",
+  "platforms": {
+    "darwin-arm64": {
+      "source": "https://registry.npmjs.org/node-bin-darwin-arm64/-/node-bin-darwin-arm64-24.23.0.tgz",
+      "integrity": "sha512-MPXIE5cG8cMjC2T8OmmPNEuHYcCzBqty8eftjj6KGMWLpwPfNaKd3z5hMPrm1jWu7/NbwfxjOD9wBXtepKrvEA==",
+      "size": 122786048,
+      "sha256": "894ae01870116658d6b7e55b0af48100b27f2929cd42a9da3b75be23efa7197e",
+      "compressedSize": 29139443,
+      "zstdSha256": "4730a0abfcf604d3bf55d4f5a200ddaad59117033379bbeaca5e073399a9e8e4"
+    },
+    "darwin-x64": {
+      "source": "https://registry.npmjs.org/node-darwin-x64/-/node-darwin-x64-24.23.0.tgz",
+      "integrity": "sha512-fDiKHvnaGncPnglo8nQHTWoad6TVnJIf16eDyWUWeH8hqfiM+KHrZ4GHLyLOqBqc3A1qcxU8j0Ob97EUA6zFYw==",
+      "size": 126180192,
+      "sha256": "7281c6e841c1528b6cb17b0af38f7dde3ebf28ea2f561c11237fb843ac6d7331",
+      "compressedSize": 30317723,
+      "zstdSha256": "2c8f34100bf4dcf2c1d01e141c7e065521247add1ef846f5e6737724dd63b8c9"
+    },
+    "win32-x64": {
+      "source": "https://registry.npmjs.org/node-win-x64/-/node-win-x64-24.23.0.tgz",
+      "integrity": "sha512-XvtON1naumAOLoJkgvvQoBjdYdnqBMubeP+KxQoSjLH+ax6mDEAbRlx1+Eb4wa3nXiFuO2RZtB8qk2R09AVIpw==",
+      "size": 91011912,
+      "sha256": "1a86b01b32f129527aaf4226c334a8f75a0d318fd021c9f05112f3b8bac08c25",
+      "compressedSize": 26355273,
+      "zstdSha256": "e279d7f2b12459ea6ea06f8713f610e5ac9ad7aeb0a5f674a0eaf7400eefcf6a"
+    }
+  }
+}

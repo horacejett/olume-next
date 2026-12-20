@@ -23,3 +23,6 @@ export const abstractActionHandlers: Record<string,
 export function readBoundedResponseBytes(response: Response, options: {
   maxBytes: number; fieldName: string; createError: (message: string) => Error; signal?: AbortSignal;
 }): Promise<Uint8Array<ArrayBuffer>>;
+export function describeSchemaType(schema?: Record<string, unknown>): string;
+export function readSchemaProperties(schema: Record<string, unknown>): Record<string, Record<string, unknown>>;
+export function readSchemaRequired(schema: Record<string, unknown>): string[];
