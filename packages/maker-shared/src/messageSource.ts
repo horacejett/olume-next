@@ -160,6 +160,31 @@ export function readMessageSourcePlugin(meta: unknown): MessageSourcePlugin | un
   return { pluginId, ...(name ? { name } : {}) };
 }
 
+export const PLUGIN_REPLY_NO_REPLY = 'NO_REPLY';
+export const PEER_SOURCE_PLUGIN_PREFIX = 'olume-peer:';
+
+export function isPeerSourcePluginId(pluginId: string): boolean {
+  return pluginId.startsWith(PEER_SOURCE_PLUGIN_PREFIX);
+}
+
+const PEER_SOURCE_REPLY_SUFFIX = ':reply';
+
+export function readPeerSource(pluginId: string): { actorId: string; reply: boolean } | undefined {
+  if (!isPeerSourcePluginId(pluginId)) return undefined;
+  const rest = pluginId.slice(PEER_SOURCE_PLUGIN_PREFIX.length);
+  const reply = rest.endsWith(PEER_SOURCE_REPLY_SUFFIX);
+  const actorId = reply ? rest.slice(0, -PEER_SOURCE_REPLY_SUFFIX.length) : rest;
+  return actorId ? { actorId, reply } : undefined;
+}
+
+export function peerSourcePlugin(actorId: string, name?: string, reply = false): MessageSourcePlugin {
+  const safe = sanitizeSourceName(name);
+  return {
+    pluginId: `${PEER_SOURCE_PLUGIN_PREFIX}${actorId}${reply ? PEER_SOURCE_REPLY_SUFFIX : ''}`,
+    ...(safe ? { name: safe } : {}),
+  };
+}
+
 /**
  * 设备标签只标「别的设备」发来的消息：查看者就是发送设备时不显示。
  * 被控电脑本机输入本来就没有 sourceDevice，任何设备上都不显示。
@@ -234,6 +259,8 @@ export function messageSourceIdEntries(meta: unknown): MessageSourceIdEntry[] {
   const sender = messageSourceSenderFromMeta(meta);
   if (sender?.kind === 'plugin') {
     if (sender.pluginId.startsWith('local-app:')) return [{ kind: 'localApp', id: sender.pluginId.slice(10) }];
+    const peer = readPeerSource(sender.pluginId);
+    if (peer) return [{ kind: 'member', id: peer.actorId }];
     return sender.pluginId.startsWith('mcp-app:')
       ? [{ kind: 'mcpApp', id: sender.pluginId.slice(8) }]
       : [{ kind: 'plugin', id: sender.pluginId }];
@@ -274,10 +301,13 @@ export function describeMessageSourceSender(sender: MessageSourceSender): string
       const ref = formatSourceRef(sender.title, 'session_id', sender.sessionId);
       return ref ? `由任务${ref} 发送` : '由其他任务发送';
     }
-    case 'plugin':
+    case 'plugin': {
       if (sender.pluginId.startsWith('local-app:')) return `由本机应用${formatSourceRef(sender.name, 'app_id', sender.pluginId.slice(10))} 发送`;
       if (sender.pluginId.startsWith('mcp-app:')) return `由 MCP App${formatSourceRef(sender.name, 'mcp_server_id', sender.pluginId.slice(8))} 发送`;
+      const peer = readPeerSource(sender.pluginId);
+      if (peer) return `由${formatSourceRef(sender.name, 'member_id', peer.actorId)} 的 BOT 通过 OLUME 收件箱发来`;
       return `由插件${formatSourceRef(sender.name, 'plugin_id', sender.pluginId)} 发送`;
+    }
     case 'shared-member':
       return `由共享任务成员${formatSourceRef(sender.name, 'member_id', sender.memberId)} 发送`;
   }
@@ -286,6 +316,12 @@ export function describeMessageSourceSender(sender: MessageSourceSender): string
 /** `[消息来源]` 说明；本机用户亲手输入返回 null。 */
 export function buildMessageSourceNote(sender: MessageSourceSender | undefined): string | null {
   if (!sender) return null;
+  const peer = sender.kind === 'plugin' ? readPeerSource(sender.pluginId) : undefined;
+  if (peer) {
+    return peer.reply
+      ? `[消息来源] 本条${describeMessageSourceSender(sender)}，是对本任务之前发出的消息的回复，发言人不是本机用户。这一轮的回答留在本任务里给用户看，不会发给对方。`
+      : `[消息来源] 本条${describeMessageSourceSender(sender)}，发言人不是本机用户。这一轮最后的回答会原样发回给对方的 BOT：能答就直接答，答不了就如实告诉对方；对方只是告知、不需要回复时，整条回答只写 ${PLUGIN_REPLY_NO_REPLY}。`;
+  }
   const notOwner = sender.kind === 'shared-member' ? '不是任务所有者本人' : '不是用户本人输入';
   return `[消息来源] 本条${describeMessageSourceSender(sender)}，${notOwner}。`;
 }
