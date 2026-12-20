@@ -207,7 +207,7 @@ describe('Codex custom Provider identity', () => {
     const route = deriveCodexCustomProviderRoutes(catalog())[0]!;
     const config = buildCodexCustomProviderArgs('http://127.0.0.1:43210', 'oauth-bearer', [route]);
     const argv = config.extraArgs.join(' ');
-    expect(argv).toContain(`model_providers.${route.modelProviderId}.name="Cindy Custom Provider"`);
+    expect(argv).toContain(`model_providers.${route.modelProviderId}.name="OLUME Custom Provider"`);
     expect(argv).toContain('x-openai-actor-authorization = "local-image-extension"');
     expect(argv).toContain('supports_websockets=false');
     expect(argv).toContain(`/_cindy/custom-provider/${route.routeId}`);
@@ -248,6 +248,22 @@ describe('Codex custom Provider identity', () => {
     const perProviderSignature = codexCustomProviderConfigSignature(storedConfig);
     expect(perProviderSignature).not.toContain(secret);
     expect(perProviderSignature).not.toContain('fake-token');
+  });
+
+  it('skips model catalog construction when Codex image generation is off', () => {
+    const config: CustomProviderConfig = {
+      id: 'provider-alpha',
+      name: 'Text only',
+      runtimes: {
+        codex: {
+          baseUrl: 'https://provider.example/v1',
+          get models(): never {
+            throw new Error('Unexpected model catalog read');
+          },
+        },
+      },
+    };
+    expect(codexCustomProviderConfigSignature(config)).toBe('');
   });
 
   it('signs only fields that affect the generic Codex route or capability', () => {

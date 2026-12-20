@@ -181,13 +181,22 @@ export interface LocalModelPullProgress {
   error?: string;
 }
 
-export type OllamaPullErrorKind = 'not-gguf' | 'not-found' | 'unauthorized' | 'refused' | 'generic';
+export type OllamaPullErrorKind =
+  | 'not-gguf'
+  | 'not-found'
+  | 'unauthorized'
+  | 'refused'
+  | 'permission-denied'
+  | 'disk-full'
+  | 'generic';
 
 const OLLAMA_PULL_ERROR_KINDS = new Set<OllamaPullErrorKind>([
   'not-gguf',
   'not-found',
   'unauthorized',
   'refused',
+  'permission-denied',
+  'disk-full',
   'generic',
 ]);
 
@@ -209,11 +218,14 @@ export function isHfMlxPullName(name: string): boolean {
 }
 
 export function classifyOllamaPullError(value: unknown, pullName?: string): OllamaPullErrorKind {
-  if (typeof value === 'string' && OLLAMA_PULL_ERROR_KINDS.has(value as OllamaPullErrorKind)) {
-    return value as OllamaPullErrorKind;
-  }
-  if (pullName && isHfMlxPullName(pullName)) return 'not-gguf';
   const text = pullErrorText(value).toLowerCase();
+  const kind = text.match(/ollama \/api\/pull failed \(\d+\): ([a-z-]+)$/)?.[1] ?? text;
+  if (OLLAMA_PULL_ERROR_KINDS.has(kind as OllamaPullErrorKind)) return kind as OllamaPullErrorKind;
+  if (text.includes('no such host') || /\benotfound\b/.test(text)) return 'generic';
+  if (/permission denied|\beacces\b/.test(text)) return 'permission-denied';
+  if (/no space left on device|\benospc\b|disk full/.test(text)) return 'disk-full';
+  if (text.includes('manifest unknown')) return 'not-found';
+  if (pullName && isHfMlxPullName(pullName)) return 'not-gguf';
   if (text.includes('not gguf') || text.includes('not compatible with llama.cpp')) {
     return 'not-gguf';
   }
@@ -225,12 +237,7 @@ export function classifyOllamaPullError(value: unknown, pullName?: string): Olla
   ) {
     return 'unauthorized';
   }
-  if (
-    text.includes('404') ||
-    text.includes('not found') ||
-    text.includes('file does not exist') ||
-    text.includes('no such host')
-  ) {
+  if (text.includes('404') || text.includes('not found') || text.includes('file does not exist')) {
     return 'not-found';
   }
   if (

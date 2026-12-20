@@ -3757,6 +3757,16 @@ function astraResponsesPayload(payload, model) {
   return out;
 }
 
+function lunaChatToolPayload(payload, model) {
+  if (model?.api !== 'openai-completions' || !Array.isArray(payload?.tools)
+      || typeof payload.reasoning_effort !== 'string' || !payload.reasoning_effort || payload.reasoning_effort === 'none') return payload;
+  const id = payload.model ?? model.id;
+  if (typeof id !== 'string' || !/(^|\/)gpt-6-luna(?:\[1m\])?$/.test(id)
+      || !payload.tools.some(tool => tool?.type === 'function')) return payload;
+  return { ...payload, reasoning_effort: 'none' };
+}
+
+
 async function nativeFastPayload(payload, model, ctx) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return undefined;
   if (!model || !['openai-responses', 'azure-openai-responses', 'openai-completions', 'openai-codex-responses'].includes(model.api)) return undefined;
@@ -4038,7 +4048,8 @@ export default async function cindyBridge(piApi: any) {
   }
   pi.on('before_provider_request', async (event, ctx) => {
     const payload = astraResponsesPayload(event.payload, ctx.model) ?? event.payload;
-    return learnedCachePayload((await nativeFastPayload(payload, ctx.model, ctx)) ?? payload, ctx.model);
+    const next = learnedCachePayload((await nativeFastPayload(payload, ctx.model, ctx)) ?? payload, ctx.model);
+    return lunaChatToolPayload(next, ctx.model);
   });
   const mcpGateway = new CindyMcpGateway();
   // bash 隔离 home 经 resolveBashPackageHome 解析(首次加载读删 + 防篡改 stash,

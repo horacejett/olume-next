@@ -175,6 +175,7 @@ function routeForProvider(provider: Provider): CodexCustomProviderRoute | null {
  * handled separately by the Main mutation transaction; header values are stripped by routeForProvider.
  */
 export function codexCustomProviderConfigSignature(config: CustomProviderConfig): string {
+  if (config.runtimes.codex?.supportsImageGeneration !== true) return '';
   const route = routeForProvider(buildUserProvider(config));
   if (!route) return '';
   return createHash('sha256')

@@ -1927,16 +1927,15 @@ export class AcpSession {
           || mapped instanceof AcpNetworkError || error instanceof AcpConnectionClosedError) {
           throw mapped;
         }
-        if (this.requireSelectedModel) throw error;
         const modelOption = findModelOption(this.configOptions);
         if (
-          this.resumeOutcome === 'new' &&
           requestedModel !== 'default' &&
-          !this.model &&
+          (this.requireSelectedModel || (this.resumeOutcome === 'new' && !this.model)) &&
           (!modelOption || modelOption.options.length === 0)
         ) {
           throw new AcpModelCatalogUnavailableError(requestedModel, error);
         }
+        if (this.requireSelectedModel) throw error;
         this.logger?.warn('acp: stored model not applied; keeping the agent default', { error: String(error) });
       }
     }

@@ -38,6 +38,12 @@ function formatModelSize(bytes?: number): string {
   return gb >= 10 ? `${Math.round(gb)} GB` : `${gb.toFixed(1)} GB`;
 }
 
+function pullErrorKey(kind: ReturnType<typeof classifyOllamaPullError>) {
+  if (kind === 'disk-full') return 'bots.import.diskFull';
+  if (kind === 'permission-denied') return 'bots.import.permissionDenied';
+  return `settings.providers.local.pullError.${kind}`;
+}
+
 function PullMeter({ pull }: { pull: LocalModelPullProgress }) {
   const { t } = useTranslation();
   const pullPhase = (pull.phase ?? 'starting') as LocalModelPullPhase;
@@ -46,7 +52,7 @@ function PullMeter({ pull }: { pull: LocalModelPullProgress }) {
     <DownloadMeter
       progress={{
         label: errorKind
-          ? t(`settings.providers.local.pullError.${errorKind}`)
+          ? t(pullErrorKey(errorKind))
           : t(`settings.providers.local.pullPhase.${pullPhase}`),
         percent: pull.percent,
         completed: pull.completed,
@@ -215,7 +221,7 @@ export function OllamaProviderDetail({ onChanged }: { onChanged: () => void }) {
       toast.error(
         code === 'PRECONDITION_FAILED'
           ? t('settings.providers.local.conflict')
-          : t(`settings.providers.local.pullError.${kind ?? 'generic'}`),
+          : t(pullErrorKey(kind ?? 'generic')),
       );
     }
   };
@@ -268,9 +274,9 @@ export function OllamaProviderDetail({ onChanged }: { onChanged: () => void }) {
   const renderCatalogCard = (entry: CuratedOllamaModel) => {
     const installed = models.some((model) => ollamaModelRefsEqual(model.name, entry.libraryName));
     const pull = pulls[canonicalOllamaModelRef(entry.libraryName)];
-    const pulling = Boolean(pull && (!pull.done || pull.phase === 'paused'));
-    const failed = pull?.phase === 'error';
-    if (!searching && installed && !pulling && !failed) return null;
+    const pulling = Boolean(pull && pull.phase !== 'error' && (!pull.done || pull.phase === 'paused'));
+    const failed = !installed && pull?.phase === 'error';
+    if (!searching && installed && !pulling) return null;
     const lowMemory = memoryGb > 0 && memoryGb < entry.minUnifiedMemoryGb;
     const badge =
       !searching && featured[0]?.id === entry.id
@@ -332,7 +338,15 @@ export function OllamaProviderDetail({ onChanged }: { onChanged: () => void }) {
             />
           )
         }
-        progress={pulling && pull ? <PullMeter pull={pull} /> : undefined}
+        progress={
+          failed ? (
+            <span role="status" className="text-11 leading-snug" style={{ color: 'var(--error-flat)' }}>
+              {t(pullErrorKey(classifyOllamaPullError(pull.error, pull.name)))}
+            </span>
+          ) : pulling && pull ? (
+            <PullMeter pull={pull} />
+          ) : undefined
+        }
       />
     );
   };
