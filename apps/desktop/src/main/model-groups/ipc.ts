@@ -1,0 +1,40 @@
+import { ipcMain, type IpcMainInvokeEvent } from 'electron';
+import { MODEL_GROUPS_IPC, normalizeModelGroupsConfig } from '../../shared/modelGroups.js';
+import { activeOwnerScopeKey, getActiveAppSession, isAppSessionBoundaryPending } from '../appSessionState.js';
+import { isDeviceLinkInvoke } from '../device-link/invoke-context.js';
+import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
+import { requireObject, throwIpcError } from '../utils/ipcValidate.js';
+import { modelGroupsStore, readStoredModelGroupsConfig } from './store.js';
+
+function assertLocal(event: IpcMainInvokeEvent, owner: string): void {
+  assertTrustedAppRendererEvent(event);
+  if (isDeviceLinkInvoke() || !getActiveAppSession().dataOwnerId || isAppSessionBoundaryPending()
+    || activeOwnerScopeKey() !== owner) {
+    throwIpcError('PRECONDITION_FAILED', '请在当前电脑重新打开模型组设置。');
+  }
+}
+
+/** 仅接入本机配置。来源合并、远端绑定及配额编辑仍由完整的模型组运行时处理。 */
+export function registerModelGroupsIpc(): void {
+  ipcMain.handle(MODEL_GROUPS_IPC.GET, (event) => {
+    assertLocal(event, activeOwnerScopeKey());
+    return readStoredModelGroupsConfig();
+  });
+  ipcMain.handle(MODEL_GROUPS_IPC.SET, async (event, raw: unknown) => {
+    const owner = activeOwnerScopeKey();
+    assertLocal(event, owner);
+    const value = requireObject(raw);
+    if (!Array.isArray(value.routes) || (value.sourceRouteEdits !== undefined
+      && (!Array.isArray(value.sourceRouteEdits) || value.sourceRouteEdits.length > 0))) {
+      throwIpcError('INVALID_PARAMS', '请检查模型组设置。');
+    }
+    const { routes } = normalizeModelGroupsConfig(value);
+    if (routes.length !== value.routes.length) throwIpcError('INVALID_PARAMS', '请检查模型组的名称和标识。');
+    const saved = await modelGroupsStore().updateAtomic(() => {
+      assertLocal(event, owner);
+      return { routes };
+    });
+    assertLocal(event, owner);
+    return saved;
+  });
+}

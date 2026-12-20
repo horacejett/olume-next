@@ -98,6 +98,15 @@ describe('BotModelChainEditor', () => {
   const firstFallback = { ...primary, model: 'first-fallback' };
   const secondFallback = { ...primary, model: 'second-fallback' };
 
+  it('detaches a saved group when a concrete source is selected', () => {
+    const onChange = vi.fn();
+    render(<BotModelChainEditor value={[{ ...primary, modelGroup: 'work' }]} onChange={onChange} />);
+    fireEvent.click(screen.getByText('choose-official-claude-model'));
+    const next = onChange.mock.calls[0]![0][0];
+    expect(next.modelGroup).toBeUndefined();
+    expect(next.providerId).toBe('anthropic');
+  });
+
   function expand(container: HTMLElement) {
     const details = container.querySelector('details')!;
     details.open = true;

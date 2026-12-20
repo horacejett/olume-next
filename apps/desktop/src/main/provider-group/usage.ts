@@ -15,7 +15,7 @@ export const PROVIDER_GROUP_USAGE_READ_TIMEOUT_MS = 1_500;
 const REMOTE_USAGE_CACHE_MS = 15_000;
 const MAX_CACHED_ACCOUNTS = 512;
 const WEEK_MS = 7 * 86_400_000;
-const FIVE_HOURS_MS = 5 * 3_600_000;
+export const FIVE_HOURS_MS = 5 * 3_600_000;
 
 /**
  * 5 小时配额用到这么多以上算快满：离重置还早时先不分新任务，免得刚开始就撞上限、被迫换电脑丢上下文
@@ -98,6 +98,39 @@ function paceOf(
 function paceState(windows: readonly ProviderGroupMemberQuota[] | null, now: number) {
   const pace = windows ? paceOf(windows, now) : null;
   return { urgency: pace?.urgency ?? null, quota: pace?.window ?? null };
+}
+
+function fiveHourLeft(usedPercent: number | undefined, resetAtMs: number | null, now: number): number | null {
+  if (usedPercent === undefined || !Number.isFinite(usedPercent)) return null;
+  if (resetAtMs !== null && (resetAtMs <= now || resetAtMs - now <= PROVIDER_GROUP_FIVE_HOUR_RESET_SOON_MS)) return null;
+  return Math.max(0, Math.min(100, 100 - usedPercent));
+}
+
+function liveWindowLeft(usedPercent: number | undefined, resetAtMs: number | null, now: number): number | null {
+  if (usedPercent === undefined || !Number.isFinite(usedPercent)) return null;
+  if (resetAtMs !== null && resetAtMs <= now) return null;
+  return Math.max(0, Math.min(100, 100 - usedPercent));
+}
+
+function tightestLeft(values: readonly (number | null)[]): number | null {
+  const known = values.filter((value): value is number => value !== null);
+  return known.length > 0 ? Math.min(...known) : null;
+}
+
+export function quotaWindowsScheduleState(windows: readonly ProviderGroupMemberQuota[], now: number) {
+  const live = windows.filter((w) => w.resetAtMs === null || w.resetAtMs > now);
+  const full = live.filter((w) => w.usedPercent >= 100);
+  const long = live.filter((w) => w.windowMs > FIVE_HOURS_MS);
+  const paced = long.length > 0 ? long : live;
+  const minWindowLeft = tightestLeft(live.map((w) => liveWindowLeft(w.usedPercent, w.resetAtMs, now)));
+  return {
+    limited: full.length > 0,
+    resetAtMs: full.length > 0 && full.every((w) => w.resetAtMs !== null) ? Math.max(...full.map((w) => w.resetAtMs!)) : null,
+    fiveHourTight: live.some((w) => w.windowMs <= FIVE_HOURS_MS && fiveHourTight(w.usedPercent, w.resetAtMs, now)),
+    fiveHourLeft: tightestLeft(live.filter((w) => w.windowMs <= FIVE_HOURS_MS).map((w) => fiveHourLeft(w.usedPercent, w.resetAtMs, now))),
+    ...(minWindowLeft !== null ? { minWindowLeft } : {}),
+    ...paceState(paced.length > 0 ? paced : null, now),
+  };
 }
 
 interface CodexUsageWindow {

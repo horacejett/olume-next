@@ -3,12 +3,20 @@ import path from 'node:path';
 import {
   isCindyAutoModelId,
   isModelVisible,
+  isModelSelectableForNewRoute,
   movedCindyAutoSourceId,
   type ProviderView,
 } from '@cindy/model-providers';
+import { modelGroupRouteFor } from '../../shared/modelGroupRouteFor.js';
+import { modelGroupAutoSwitchFor, modelGroupAutoSwitchOn, resolveModelGroupCandidateEffort } from '../../shared/modelGroups.js';
+import { expandBotModelGroups, modelGroupCandidateRoute } from '../model-groups/botRoutes.js';
+import { pickModelGroupCandidate } from '../model-groups/pick.js';
+import { readStoredModelGroupsConfig } from '../model-groups/store.js';
+import { checkModelRoute } from './model-route-guard.js';
 import { defaultBotModelChain } from '../../shared/botDefaultModelChain.js';
 
 import {
+  botModelRouteRuntimeKey,
   normalizeBotModelChain,
   type BotModelRoute,
 } from '../../shared/botModelChain.js';
@@ -213,4 +221,71 @@ export async function readEffectiveBotModelChain(
   options?: Parameters<typeof readBotModelChainSettingsState>[0],
 ): Promise<BotModelRoute[]> {
   return (await readEffectiveBotModelSelection(config, options)).chain;
+}
+
+/** 只在主进程实际发送和失败换源前展开。编辑、同步和授权确认仍保留用户保存的原始链。 */
+export async function readBotDispatchSelection(
+  config: Record<string, unknown>,
+  options?: Parameters<typeof readBotModelChainSettingsState>[0],
+): Promise<{ chain: BotModelRoute[]; followsCindyDefault: boolean }> {
+  const owner = activeOwnerScopeKey();
+  const selection = await readEffectiveBotModelSelection(config, options);
+  if (!selection.chain.some(item => item.modelGroup)) return selection;
+  const assertOwner = () => {
+    if (activeOwnerScopeKey() !== owner) throw new Error('Bot model chain owner changed');
+  };
+  assertOwner();
+  await waitForModelVisibilityMirror();
+  assertOwner();
+  const views = options?.providers ?? await readConnectedProviders(owner);
+  assertOwner();
+  const agents = options?.availableAgents ?? new Set(
+    (getMakerIfReady()?.listAvailableAgents() ?? []).map(agent => agent === 'claude-code' ? 'cc' : agent),
+  );
+  const groups = readStoredModelGroupsConfig(options?.rootPath);
+  const now = Date.now();
+  const routes = groups.routes.map(route => ({
+    ...route,
+    candidates: route.candidates.map(candidate => {
+      const { agentKind, model, providerId } = candidate;
+      // 本地选路不能把指定设备、账号或插件的请求降级到同名的本机来源。
+      if (candidate.off || candidate.agentDeviceId || candidate.accountId || candidate.merged
+        || agentKind === 'acp' || !agents.has(agentKind)) return { ...candidate, off: true };
+      const agent = agentKind === 'cc' ? 'claude-code' : agentKind;
+      const provider = views.find(view => view.id === providerId);
+      const copy = provider?.models[agent]?.find(item => item.id === model);
+      if (!provider?.connected || provider.suspended || provider.removed || !copy
+        || !isModelSelectableForNewRoute(copy, { userProvider: provider.source === 'user' })
+        || !isModelVisible(getModelVisibilityOverride(agent, providerId, model), copy.defaultEnabled)
+        || checkModelRoute(views, agent, model, providerId).kind !== 'pass') return { ...candidate, off: true };
+      return { ...candidate, effort: resolveModelGroupCandidateEffort(route, candidate, copy.efforts) ?? '' };
+    }),
+  }));
+  const available = { ...groups, routes };
+  const chain = selection.chain.flatMap(entry => {
+    const groupId = entry.modelGroup;
+    if (!groupId || entry.agentDeviceId) return [entry];
+    const group = { type: 'route' as const, id: groupId };
+    const target = modelGroupRouteFor(available, group, now);
+    if (target.outcome === 'missing') return expandBotModelGroups([entry], available, now);
+    const { route } = target;
+    const facts = route.candidates.map(candidate => ({
+      available: !candidate.off, modelName: candidate.model, sourceName: candidate.providerId, windows: null,
+    }));
+    const pick = pickModelGroupCandidate(route, facts, { now });
+    const candidate = pick.index === null ? undefined : route.candidates[pick.index];
+    if (!candidate || candidate.agentKind === 'acp') return [entry];
+    const first = modelGroupCandidateRoute({ ...candidate, agentKind: candidate.agentKind }, groupId, candidate.effort);
+    if (!modelGroupAutoSwitchOn(route) || !modelGroupAutoSwitchFor(available, group)) return [first];
+    const expanded = expandBotModelGroups([entry], available, now);
+    return [first, ...expanded];
+  });
+  // 原组、分时组和手动备用链可能引用同一个真实来源，整轮最多尝试一次。
+  const seen = new Set<string>();
+  return { ...selection, chain: chain.filter(item => {
+    const key = botModelRouteRuntimeKey(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }) };
 }
