@@ -9,7 +9,7 @@ import type {
   VecStatusEvent,
 } from '../../client/DbTransport.js';
 import type { DbWorkerRuntimeEvents } from '../runtime.js';
-import { createWorkerDatabase } from '../runtime.js';
+import { createWorkerDatabase, WORKER_SQLITE_ANALYSIS_LIMIT } from '../runtime.js';
 
 describe('db worker runtime', () => {
   const tempDirs: string[] = [];
@@ -55,6 +55,7 @@ describe('db worker runtime', () => {
       expect(db
         .prepare("SELECT value FROM migration_meta WHERE key='schema_version'")
         .get()).toEqual({ value: '0' });
+      expect(db.pragma('analysis_limit', { simple: true })).toBe(WORKER_SQLITE_ANALYSIS_LIMIT);
       expect(vecStatus).toEqual([{
         loaded: false,
         error: 'sqlite-vec path not provided',

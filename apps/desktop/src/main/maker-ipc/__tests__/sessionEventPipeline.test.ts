@@ -164,7 +164,7 @@ vi.mock('../../localDb/ipc/sessions.js', () => ({
   persistSessionFields: effects.fn('persistSessionFields'),
 }));
 vi.mock('../../localDb/sessionActiveTurn.js', () => ({
-  markSessionTurnStarted: effects.fn('markSessionTurnStarted'),
+  markSessionTurnStarted: effects.fn('markSessionTurnStarted'), recordSessionTurnInboxPolicy: vi.fn(),
 }));
 vi.mock('../../remote-ssh/index.js', () => ({
   isCcMgrUpgradeInFlight: effects.fn('isCcMgrUpgradeInFlight'),
@@ -348,6 +348,7 @@ function harness() {
     deferredCodexRestartHolder: null,
     refreshRemoteCodexMcpOnTurnSettledHolder: null,
     markTurnEndedAfterPersistDrain: effects.fn('turn-drain'),
+    recordTurnInboxPolicy: vi.fn(),
     contextOverflowRolloverHolder: null,
     lastReportedModelUsageBySession: new Map(),
     claudeOutputLagTimingGuard: new ClaudeOutputLagTimingGuard(),
@@ -421,6 +422,18 @@ function ordered(...names: string[]) {
 }
 
 describe('production Session event pipeline', () => {
+  it('只持久化前台回合的终态通知策略', async () => {
+    const h = harness();
+    try {
+      h.emit(event('done', {}, { turnScope: 'background' }));
+      expect(h.deps.recordTurnInboxPolicy).not.toHaveBeenCalled();
+      h.emit(event('done', {}, { agentMeta: { turnInboxPolicy: 'silent' } }));
+      expect(h.deps.recordTurnInboxPolicy).toHaveBeenCalledWith(h.session.id, 'silent');
+    } finally {
+      await h.dispose();
+    }
+  });
+
   it('delivers coordination actions without public prose, then preserves ordinary and completion replies', async () => {
     const h = harness();
     h.deps.agentInputCoordinatorHolder.isActiveTaskCoordination.mockReturnValue(true);

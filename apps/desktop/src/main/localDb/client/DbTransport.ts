@@ -49,9 +49,15 @@ export interface RpcRequest {
 /** Epoch-aligned monotonic timestamps; never includes SQL or parameters. */
 export interface RpcTiming { startedAt: number; finishedAt: number }
 
+export interface SerializedDbError {
+  code: string;
+  message: string;
+  stack?: string;
+}
+
 export type RpcResponse = (
   | { id: number; ok: true; result: unknown }
-  | { id: number; ok: false; error: { code: string; message: string; stack?: string } }) & { timing?: RpcTiming };
+  | { id: number; ok: false; error: SerializedDbError }) & { timing?: RpcTiming };
 
 export type WorkerEvent =
   { event: 'log'; payload: LogEvent } | { event: 'vec-status'; payload: VecStatusEvent };

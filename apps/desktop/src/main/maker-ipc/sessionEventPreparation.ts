@@ -21,7 +21,7 @@ import { noteSubagentObservationTurnStarted } from '../subagentObservationRewind
 import { createLogger } from '../logger.js';
 import { t } from '../i18n.js';
 import type { GitSnapshotCoordinator } from '../git-snapshot/gitSnapshotCoordinator.js';
-import { markSessionTurnStarted } from '../localDb/sessionActiveTurn.js';
+import { markSessionTurnStarted, recordSessionTurnInboxPolicy } from '../localDb/sessionActiveTurn.js';
 import {
   backgroundTurnPredatesSessionClear,
   noteAgentMeta,
@@ -370,6 +370,8 @@ export function prepareSessionEvent(
         // agent 跑在远端;device-link 被控会话不进本进程 maker-core,天然不经过。
         clearPromptPredictionSessionStopped(session.id);
         markSessionTurnStarted(session.id);
+        // 本地供应商可能在 onDispatchedUserTurn 前同步结束，在首个 running 事件清除旧策略。
+        if (event.turnOrigin?.kind !== 'scheduler') void recordSessionTurnInboxPolicy(session.id, null);
       }
       if (
         (event.source === 'claude-code' || event.source === 'codex' || event.source === 'pi') &&

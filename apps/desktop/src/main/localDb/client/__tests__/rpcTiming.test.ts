@@ -74,7 +74,7 @@ it('separates transport queue, worker wait, execution and main delivery without 
   const logs: LogEvent[] = [];
   transport.on('log', (event) => logs.push(event));
   const first = transport.send('rawAll', { sql: 'SECRET_SQL', params: ['SECRET_PARAMETER'] });
-  const second = transport.send('rawAll', { sql: 'SECRET_SQL' });
+  const second = transport.send('rawAll', { sql: "SELECT id FROM messages WHERE content = 'SECRET_LITERAL'" });
   const epoch = performance.timeOrigin;
   now = 400;
   h.worker!.emit('message', { id: h.worker!.sent[0]!.id, ok: true, result: [], timing: { startedAt: epoch + 100, finishedAt: epoch + 300 } });
@@ -88,7 +88,7 @@ it('separates transport queue, worker wait, execution and main delivery without 
     expect.objectContaining({ totalMs: 400, queueMs: 0, workerWaitMs: 100, workerExecutionMs: 200, deliveryMs: 100 }),
     expect.objectContaining({ totalMs: 600, queueMs: 400, workerWaitMs: 50, workerExecutionMs: 100, deliveryMs: 50, ok: false }),
   ]);
-  expect(JSON.stringify(logs)).not.toContain('SECRET');
+  expect(JSON.stringify(logs)).not.toMatch(/SELECT|messages|target|SECRET/);
   transport.on('log', () => { throw new Error('broken debug sink'); });
   const third = transport.send('rawAll', {});
   now = 900;

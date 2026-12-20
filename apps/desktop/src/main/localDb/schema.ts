@@ -318,6 +318,7 @@ export const sessions = sqliteTable(
      * sessionActiveTurn.ts 文件头。
      */
     lastTurnEndedAt: integer('last_turn_ended_at'),
+    lastTurnInboxPolicy: text('last_turn_inbox_policy', { enum: ['silent', 'notify'] }),
     /**
      * 侧栏列表投影：已提炼的 preview 纯文本（最多 140 字）。NULL = 尚未回填，
      * sessions:list 回落到 messages 相关子查询。不在 migration 里扫历史库。
@@ -936,7 +937,9 @@ export const messages = sqliteTable(
     // 服务 getMessagesForHistory 仅按时间窗口 / 不带 sessionId 的路径, 以及
     // 游标分页先用 createdAt 过滤；同毫秒次序在 IPC 层用 SQLite rowid 保持写入顺序。
     idxCreatedAtId: index('idx_messages_created_at').on(t.createdAt, t.id),
-    idxRewindAt: index('idx_messages_rewind_at').on(t.rewindAt),
+    idxRewindAt: index('idx_messages_rewind_at')
+      .on(t.rewindAt)
+      .where(sql`${t.rewindAt} IS NOT NULL`),
     idxActiveErrorTail: index('idx_messages_active_error_tail')
       .on(t.sessionId, t.createdAt)
       .where(sql`${t.role} = 'error' AND ${t.rewindAt} IS NULL`),

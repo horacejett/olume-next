@@ -16,12 +16,17 @@
  * 点击用 ref 标志,不产生任何视觉变化。
  */
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown, RefreshCw } from 'lucide-react';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { SelectParts as Select } from '@/components/ui/select';
 
+import {
+  getDataOwnerGeneration,
+  subscribeDataOwnerGeneration,
+  type DataOwnerGeneration,
+} from '@/contexts/dataOwnerGeneration';
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
 import { mapIpcErrorToI18nKey } from '@/utils/ipcError';
@@ -58,6 +63,11 @@ type CleanPhase =
   | { kind: 'done'; result: CleanupResult };
 
 export function StorageManagementCard() {
+  const owner = useSyncExternalStore(subscribeDataOwnerGeneration, getDataOwnerGeneration);
+  return <OwnerStorageManagementCard key={JSON.stringify([owner.dataOwnerId, owner.generation])} owner={owner} />;
+}
+
+function OwnerStorageManagementCard({ owner }: { owner: DataOwnerGeneration }) {
   const { t } = useTranslation();
   const { confirm } = useConfirmDialog();
   const [stats, setStats] = useState<StatsResult | null>(null);
@@ -446,6 +456,7 @@ export function StorageManagementCard() {
         )}
       >
         <DatabaseSlimmingSection
+          owner={owner}
           warningThresholdGiB={warningThresholdGiB}
           onWarningThresholdChange={setWarningThresholdGiB}
         />
@@ -601,9 +612,11 @@ type DbSlimmingPhase =
   | { kind: 'done'; result: DbSlimmingResult };
 
 function DatabaseSlimmingSection({
+  owner,
   warningThresholdGiB,
   onWarningThresholdChange,
 }: {
+  owner: DataOwnerGeneration;
   warningThresholdGiB: number;
   onWarningThresholdChange: (value: number) => void;
 }) {
@@ -626,6 +639,7 @@ function DatabaseSlimmingSection({
   const [backupDirectory, setBackupDirectory] =
     useState<DbSlimmingBackupDirectorySelection>({ selected: false });
   const [phase, setPhase] = useState<DbSlimmingPhase>({ kind: 'idle' });
+  const [scanErrorKey, setScanErrorKey] = useState<string | null>(null);
   const [scanLoading, setScanLoading] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [executionLocked, setExecutionLocked] = useState(false);
@@ -720,6 +734,10 @@ function DatabaseSlimmingSection({
     setWarningThresholdInvalid(false);
   };
 
+  // 账号切换或导航离开后，旧请求不应再打开报告或向当前窗口推送提示。
+  const hasCurrentInteraction = () =>
+    interactionLockReleaseRef.current !== null && owner === getDataOwnerGeneration();
+
   const acquireInteractionLock = () => {
     if (!interactionLockReleaseRef.current) {
       interactionLockReleaseRef.current = acquireAppInteractionLock();
@@ -742,7 +760,10 @@ function DatabaseSlimmingSection({
     let cancelled = false;
     void window.electronAPI.localDb.maintenance.getLastResult().then(
       (result) => {
-        if (!cancelled && result) setPhase({ kind: 'done', result });
+        // 上一次清理结果可能晚于本次扫描，不能覆盖仍在等待用户决定的报告。
+        if (!cancelled && result) {
+          setPhase((current) => current.kind === 'idle' ? { kind: 'done', result } : current);
+        }
       },
       () => undefined,
     );
@@ -752,6 +773,7 @@ function DatabaseSlimmingSection({
   }, []);
 
   const invalidateScan = () => {
+    setScanErrorKey(null);
     setReportOpen(false);
     releaseInteractionLock();
     setPhase((current) => (current.kind === 'scanned' ? { kind: 'idle' } : current));
@@ -807,6 +829,7 @@ function DatabaseSlimmingSection({
     busyRef.current = true;
     acquireInteractionLock();
     setReportOpen(false);
+    setScanErrorKey(null);
     setScanLoading(true);
     let completed = false;
     try {
@@ -814,17 +837,17 @@ function DatabaseSlimmingSection({
         archiveAgeMonths: archiveAge,
         includeActiveTasks,
       });
+      if (!hasCurrentInteraction()) return;
       setPhase({ kind: 'scanned', scan });
       setReportOpen(true);
       completed = true;
     } catch (error) {
-      toast.error(
-        t(
-          mapIpcErrorToI18nKey(error, {
-            fallback: 'settings.about.storage.dbSlimmingScanFailed',
-          }),
-        ),
-      );
+      if (!hasCurrentInteraction()) return;
+      const fallback = 'settings.about.storage.dbSlimmingScanFailed';
+      const key = mapIpcErrorToI18nKey(error, { fallback });
+      const errorKey = key === 'ipcError.INTERNAL' ? fallback : key;
+      setScanErrorKey(errorKey);
+      toast.error(t(errorKey));
     } finally {
       busyRef.current = false;
       if (!completed) releaseInteractionLock();
@@ -833,9 +856,8 @@ function DatabaseSlimmingSection({
   };
 
   const handleSchedule = async () => {
-    if (phase.kind !== 'scanned' || busyRef.current || executionLocked) return;
+    if (phase.kind !== 'scanned' || busyRef.current || executionLocked || !hasCurrentInteraction()) return;
     busyRef.current = true;
-    acquireInteractionLock();
     setReportOpen(false);
     setExecutionLocked(true);
     try {
@@ -846,12 +868,13 @@ function DatabaseSlimmingSection({
           ? { backupDirectoryGrantId: backupDirectory.grantId }
           : {}),
       });
-      if (!result.scheduled) {
+      if (!result.scheduled && hasCurrentInteraction()) {
         busyRef.current = false;
         setExecutionLocked(false);
         setReportOpen(true);
       }
     } catch (error) {
+      if (!hasCurrentInteraction()) return;
       busyRef.current = false;
       setExecutionLocked(false);
       setReportOpen(true);
@@ -907,6 +930,10 @@ function DatabaseSlimmingSection({
           {t('settings.about.storage.dbSlimmingScanButton')}
         </Button>
       </div>
+
+      {scanErrorKey && (
+        <p role="alert" className="text-12 text-[var(--text-danger)]">{t(scanErrorKey)}</p>
+      )}
 
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-lg border border-[var(--settings-theme-card-border)] px-3 py-2.5">
         <label

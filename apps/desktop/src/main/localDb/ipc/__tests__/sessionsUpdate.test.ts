@@ -278,6 +278,8 @@ function createDb(): void {
       active_turn_started_at INTEGER,
       active_turn_pid INTEGER,
       last_turn_ended_at INTEGER,
+      plugin_engine_approval_key TEXT,
+      last_turn_inbox_policy TEXT,
       list_preview TEXT,
       list_preview_role TEXT,
       list_message_count INTEGER
@@ -871,7 +873,7 @@ describe('local-db:sessions:update handler wiring', () => {
     expect(h.sqlite!.prepare('SELECT status FROM sessions WHERE id = ?').get('codex-local')).toEqual({ status: 'active' });
     expect(h.routeLock).toHaveBeenCalledTimes(routeLockHeld ? 0 : 1);
     expect(h.tapWindowBroadcast).toHaveBeenCalledWith('local-db:sessions:patched', expect.objectContaining({
-      sessionId: 'codex-local', patch: { status: 'active' },
+      sessionId: 'codex-local', patch: { status: 'active', lastTurnInboxPolicy: null },
     }));
   });
 
@@ -1145,7 +1147,7 @@ describe('local-db:sessions:update handler wiring', () => {
     expect(persisted.status).toBe('active');
     expect(h.tapWindowBroadcast).toHaveBeenCalledWith('local-db:sessions:patched', {
       sessionId: 'codex-local',
-      patch: { status: 'active' },
+      patch: { status: 'active', lastTurnInboxPolicy: null },
     });
     expect(h.compactSessionToolResultsBestEffort).not.toHaveBeenCalled();
   });

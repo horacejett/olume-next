@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { buildDbWorkerBundle, createMigratedSmokeDb } from '../../__tests__/dbWorkerTestUtils.js';
 import {
@@ -14,6 +14,28 @@ import { runAsBackgroundDbRpc } from '../rpcAdmission.js';
 import { WorkerThreadTransport } from '../WorkerThreadTransport.js';
 
 describe('WorkerThreadTransport', () => {
+  it.each(['file', 'inline'])('blocks queued and posted work on external corruption in the %s worker', async worker => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cindy-db-corruption-'));
+    const transport = new WorkerThreadTransport({
+      ...(worker === 'inline' ? { useInlineWorker: true } : { workerScriptPath: await buildDbWorkerBundle(dir) }),
+      betterSqliteModulePath: require.resolve('better-sqlite3'),
+      maxInFlightRpcs: 1,
+    });
+    try {
+      const posted = transport.send('exec', { sql: 'CREATE TABLE must_not_run (id INTEGER)' });
+      const queued = transport.send('query', { sql: 'SELECT 1' });
+      const results = Promise.allSettled([posted, queued]);
+      transport.recordCorruption({ code: 'SQLITE_CORRUPT', message: 'external scan' });
+      for (const result of await results) {
+        expect(result).toMatchObject({ status: 'rejected', reason: { code: DB_TRANSPORT_NOT_SENT } });
+      }
+      await expect(transport.send('query', { sql: 'SELECT 1' })).rejects.toMatchObject({ code: DB_TRANSPORT_NOT_SENT });
+    } finally {
+      await transport.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     { fileName: 'xdt-inline.db', inline: true },
     { fileName: 'olume-inline.db', inline: true },
@@ -717,6 +739,92 @@ describe('WorkerThreadTransport', () => {
       );
     } finally {
       if (transport) await transport.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('logs headOfLine without SQL or arguments when an RPC times out behind an earlier blocking query', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xdt-db-worker-diag-'));
+    const workerScriptPath = path.join(dir, 'slow-worker.cjs');
+    fs.writeFileSync(
+      workerScriptPath,
+      [
+        "const { parentPort } = require('node:worker_threads');",
+        "parentPort.on('message', (req) => {",
+        "  if (req.op === 'closeDb') { parentPort.postMessage({ id: req.id, ok: true, result: null }); return; }",
+        '  const startedAt = performance.timeOrigin + performance.now();',
+        '  const timer = setTimeout(() => {',
+        '    const finishedAt = performance.timeOrigin + performance.now();',
+        '    parentPort.postMessage({ id: req.id, ok: true, result: [{ ok: 1 }], timing: { startedAt, finishedAt } });',
+        '  }, 220);',
+        '  timer.unref?.();',
+        '});',
+      ].join('\n'),
+      'utf-8',
+    );
+    const transport = new WorkerThreadTransport({
+      workerScriptPath,
+      maxInFlightRpcs: 4,
+      maxQueuedRpcs: 4,
+      rpcTimeoutMs: 100,
+    });
+    const events: LogEvent[] = [];
+    transport.on('log', (event) => {
+      if (event.scope === 'db-rpc') events.push(event);
+    });
+    try {
+      const blocker = transport.send('query', {
+        sql: "SELECT id FROM messages WHERE content = 'blocker-secret' AND session_id = ?",
+        params: ['secret-blocker'],
+      });
+      const victim = transport.send('query', {
+        sql: "SELECT 1 AS ok WHERE 'private-value' != ?",
+        params: ['secret-param'],
+      });
+      const [blockerResult, victimResult] = await Promise.allSettled([blocker, victim]);
+      expect(blockerResult.status).toBe('rejected');
+      expect(victimResult.status).toBe('rejected');
+
+      const blockerId = Number(((blockerResult as PromiseRejectedResult).reason as Error).message.match(/id=(\d+)/)?.[1]);
+      const victimId = Number(((victimResult as PromiseRejectedResult).reason as Error).message.match(/id=(\d+)/)?.[1]);
+
+      const victimTimeout = events.find(
+        (event) => (event.payload as { event?: string; id?: number }).event === 'rpc.timeout'
+          && (event.payload as { id?: number }).id === victimId,
+      );
+      expect(victimTimeout?.level).toBe('warn');
+      expect(victimTimeout?.payload).toMatchObject({
+        event: 'rpc.timeout',
+        id: victimId,
+        op: 'query',
+        headOfLine: expect.objectContaining({
+          id: blockerId,
+          op: 'query',
+          alreadyTimedOut: true,
+        }),
+      });
+      expect(JSON.stringify(events)).not.toMatch(/SELECT|messages|target|secret|private-value/);
+      expect(JSON.stringify(victimTimeout?.payload)).not.toContain('private-value');
+      expect(JSON.stringify(victimTimeout?.payload)).not.toContain('secret-param');
+      expect(JSON.stringify(victimTimeout?.payload)).not.toContain('blocker-secret');
+      expect(JSON.stringify(victimTimeout?.payload)).not.toContain('secret-blocker');
+
+      await vi.waitFor(() => {
+        const victimLate = events.find(
+          (event) => (event.payload as { event?: string; id?: number }).event === 'rpc.lateReply'
+            && (event.payload as { id?: number }).id === victimId,
+        );
+        expect(victimLate?.level).toBe('warn');
+        expect(victimLate?.payload).toMatchObject({
+          event: 'rpc.lateReply',
+          id: victimId,
+          op: 'query',
+          ok: true,
+        });
+      });
+      expect(JSON.stringify(events)).not.toMatch(/SELECT|messages|target|secret|private-value/);
+    } finally {
+      await transport.close();
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

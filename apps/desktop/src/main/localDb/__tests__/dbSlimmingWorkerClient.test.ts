@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+
+import { runPendingDbSlimmingAtStartup } from '../dbSlimmingStartup';
+import { readDbSlimmingRequest, readDbSlimmingResult, writeDbSlimmingRequest } from '../maintenanceStore';
 
 vi.mock('electron', () => ({
   utilityProcess: { fork: vi.fn() },
@@ -14,6 +17,9 @@ vi.mock('../sqliteVecLoader', () => ({
 }));
 
 const {
+  isDbSlimmingWorkerBusy,
+  runDbSlimmingScanInWorker,
+  DB_SLIMMING_SCAN_TIMEOUT_MS,
   DB_SLIMMING_WORKER_READY_TIMEOUT_MS,
   DB_SLIMMING_WORKER_TERMINATION_TIMEOUT_MS,
   DbSlimmingCancelledError,
@@ -52,6 +58,163 @@ function createRequest() {
     phase: 'scheduled' as const,
   };
 }
+
+function createCompletedOutcome(request: ReturnType<typeof createRequest>) {
+  return {
+    result: {
+      id: request.id,
+      ownerId: request.ownerId,
+      status: 'completed' as const,
+      finishedAt: 8,
+      archiveAgeMonths: request.archiveAgeMonths,
+      deletedTaskCount: request.deletedTaskCount,
+      archivedTaskCount: request.archivedTaskCount,
+      messageCount: request.messageCount,
+      beforeBytes: request.beforeBytes,
+      afterBytes: 4_096,
+      reclaimedBytes: 4_096,
+      backupCreated: false,
+    },
+    originalDatabaseReady: true,
+  };
+}
+
+describe('runDbSlimmingScanInWorker', () => {
+  const input = { dbFilePath: 'owner.db', archivedBeforeMs: 42, includeActiveTasks: false };
+  const row = { activeTaskCount: 0, archivedTaskCount: 1, deletedTaskCount: 0, messageCount: 2, estimatedMessageBytes: 64 };
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('reaps a timed out scan, ignores late replies and accepts a fresh retry', async () => {
+    vi.useFakeTimers();
+    const child = new FakeUtilityProcess();
+    const result = runDbSlimmingScanInWorker(input, vi.fn(), () => child);
+    child.emit('message', { type: 'ready' });
+    child.emit('message', { type: 'ready' });
+    expect(child.posted).toEqual([{ type: 'scan', input }]);
+    vi.advanceTimersByTime(DB_SLIMMING_SCAN_TIMEOUT_MS);
+    child.emit('message', { type: 'scan-result', row });
+    child.emit('exit', 1);
+    await expect(result).rejects.toMatchObject({ code: 'DB_SCAN_TIMEOUT' });
+    expect(child.kill).toHaveBeenCalledTimes(2);
+    const retry = new FakeUtilityProcess();
+    const next = runDbSlimmingScanInWorker(input, vi.fn(), () => retry);
+    retry.emit('message', { type: 'ready' });
+    retry.emit('message', { type: 'scan-result', row });
+    retry.emit('exit', 0);
+    await expect(next).resolves.toEqual(row);
+    expect(retry.kill).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('reports corruption even after timeout without replacing the timeout result', async () => {
+    vi.useFakeTimers();
+    const child = new FakeUtilityProcess();
+    child.kill.mockReturnValue(false);
+    const report = vi.fn();
+    const pending = runDbSlimmingScanInWorker(input, report, () => child);
+    child.emit('message', { type: 'ready' });
+    vi.advanceTimersByTime(DB_SLIMMING_SCAN_TIMEOUT_MS);
+    await expect(pending).rejects.toMatchObject({ code: 'DB_SCAN_TIMEOUT' });
+    child.emit('message', { type: 'error', error: { code: 'SQLITE_CORRUPT', message: 'bad page' } });
+    child.emit('exit', 1);
+    expect(report).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('bounds termination when kill fails and an exit event never arrives', async () => {
+    vi.useFakeTimers();
+    const child = new FakeUtilityProcess();
+    child.kill.mockReturnValue(false);
+    const pending = runDbSlimmingScanInWorker(input, vi.fn(), () => child);
+    vi.advanceTimersByTime(DB_SLIMMING_SCAN_TIMEOUT_MS + DB_SLIMMING_WORKER_TERMINATION_TIMEOUT_MS);
+    await expect(pending).rejects.toMatchObject({ code: 'DB_SCAN_TIMEOUT' });
+    expect(child.kill).toHaveBeenCalledTimes(2);
+    const retry = new FakeUtilityProcess();
+    const fork = vi.fn(() => retry);
+    await expect(runDbSlimmingScanInWorker(input, vi.fn(), fork)).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+    expect(fork).not.toHaveBeenCalled();
+    child.emit('message', { type: 'scan-result', row });
+    expect(child.kill).toHaveBeenCalledTimes(3);
+    child.emit('exit', 1);
+    const next = runDbSlimmingScanInWorker(input, vi.fn(), fork);
+    retry.emit('message', { type: 'ready' });
+    retry.emit('message', { type: 'scan-result', row });
+    retry.emit('exit', 0);
+    await expect(next).resolves.toEqual(row);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('fails closed on early exit, invalid counts and SQLite corruption', async () => {
+    const child = new FakeUtilityProcess();
+    const first = runDbSlimmingScanInWorker(input, vi.fn(), () => child);
+    child.emit('exit', 1);
+    await expect(first).rejects.toThrow('exited');
+    const second = runDbSlimmingScanInWorker(input, vi.fn(), () => child);
+    child.emit('message', { type: 'ready' });
+    child.emit('message', { type: 'scan-result', row: { ...row, messageCount: -1 } });
+    child.emit('exit', 1);
+    await expect(second).rejects.toThrow('invalid database scan result');
+    const third = runDbSlimmingScanInWorker(input, vi.fn(), () => child);
+    child.emit('message', { type: 'error', error: { code: 'SQLITE_CORRUPT', message: 'bad page' } });
+    child.emit('exit', 1);
+    await expect(third).rejects.toMatchObject({ code: 'SQLITE_CORRUPT' });
+  });
+
+  // #19556 集成：上游只测扫描重试。另一账号有待清理标记时，阻止换库且保留恢复入口。
+  it('preserves another owner’s pending cleanup until a timed-out scan actually exits', async () => {
+    vi.useFakeTimers();
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'db-scan-switch-'));
+    onTestFinished(() => fs.rmSync(userDataDir, { recursive: true, force: true }));
+    const request = { ...createRequest(), id: '9c5c7e99-6a6a-4d21-9152-4034a4959490', ownerId: 'next' };
+    writeDbSlimmingRequest(userDataDir, request);
+    const child = new FakeUtilityProcess();
+    const pending = runDbSlimmingScanInWorker(input, vi.fn(), () => child);
+    child.emit('message', { type: 'ready' });
+    vi.advanceTimersByTime(DB_SLIMMING_SCAN_TIMEOUT_MS);
+    await expect(pending).rejects.toMatchObject({ code: 'DB_SCAN_TIMEOUT' });
+    const cleanup = new FakeUtilityProcess();
+    const fork = vi.fn(() => cleanup);
+    const start = () => runPendingDbSlimmingAtStartup({
+      userDataDir,
+      dbFilePath: path.join(userDataDir, 'next.db'),
+      ownerId: request.ownerId,
+      leaseKind: 'writer',
+      drizzleDir: 'fixture-drizzle',
+      loadVectorExtension: () => false,
+      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      runMaintenance: options => runDbSlimmingMaintenanceInWorker(options, fork),
+    });
+    try {
+      await expect(start()).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+      expect(fork).not.toHaveBeenCalled();
+      expect(readDbSlimmingRequest(userDataDir)).toEqual(request);
+      expect(readDbSlimmingResult(userDataDir)).toBeNull();
+    } finally {
+      child.emit('exit', 1);
+    }
+    const retry = start();
+    cleanup.emit('message', { type: 'ready' });
+    expect(cleanup.posted).toMatchObject([{ type: 'start', input: { request } }]);
+    const outcome = createCompletedOutcome(request);
+    cleanup.emit('message', { type: 'result', outcome });
+    cleanup.emit('exit', 0);
+    await expect(retry).resolves.toEqual({ handled: true, ...outcome });
+  });
+
+  // 只读结果不能代替退出确认。上游未覆盖已有结果但终止等待超时的分支。
+  it('rejects a valid preview when the process fails to confirm termination', async () => {
+    vi.useFakeTimers();
+    const child = new FakeUtilityProcess();
+    const pending = runDbSlimmingScanInWorker(input, vi.fn(), () => child);
+    child.emit('message', { type: 'ready' });
+    child.emit('message', { type: 'scan-result', row });
+    vi.advanceTimersByTime(DB_SLIMMING_WORKER_TERMINATION_TIMEOUT_MS);
+    await expect(pending).rejects.toThrow('database scan process did not exit');
+    child.emit('exit', 0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
 
 describe('runDbSlimmingMaintenanceInWorker', () => {
   beforeEach(() => {
@@ -239,6 +402,19 @@ describe('runDbSlimmingMaintenanceInWorker', () => {
     await expect(resultPromise).resolves.toEqual(outcome);
     expect(log.info).toHaveBeenCalledExactlyOnceWith('phase', { step: 1 });
     expect(child.kill).toHaveBeenCalledTimes(1);
+    // #19556 单测：清理有结果但尚未退出，不应接受迟到的提交请求或新的预览。
+    child.emit('message', { type: 'commit-ready' });
+    expect(child.posted).toHaveLength(2);
+    const fork = vi.fn(() => new FakeUtilityProcess());
+    const blocked = runDbSlimmingScanInWorker(
+      { dbFilePath: 'owner.db', archivedBeforeMs: 42, includeActiveTasks: false },
+      vi.fn(),
+      fork,
+    );
+    expect(fork).not.toHaveBeenCalled();
+    await expect(blocked).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+    child.emit('exit', 0);
+    expect(isDbSlimmingWorkerBusy()).toBe(false);
   });
 
   it('kills cancellable native work and resolves cancellation after the process exits', async () => {
@@ -372,27 +548,11 @@ describe('runDbSlimmingMaintenanceInWorker', () => {
     controller.abort();
     expect(child.kill).not.toHaveBeenCalled();
 
-    const request = createRequest();
-    const outcome = {
-      result: {
-        id: request.id,
-        ownerId: request.ownerId,
-        status: 'completed' as const,
-        finishedAt: 8,
-        archiveAgeMonths: request.archiveAgeMonths,
-        deletedTaskCount: 4,
-        archivedTaskCount: 5,
-        messageCount: 6,
-        beforeBytes: 8_192,
-        afterBytes: 4_096,
-        reclaimedBytes: 4_096,
-        backupCreated: false,
-      },
-      originalDatabaseReady: true,
-    };
+    const outcome = createCompletedOutcome(createRequest());
     child.emit('message', { type: 'result', outcome });
 
     await expect(resultPromise).resolves.toEqual(outcome);
+    child.emit('exit', 0);
   });
 
   it('holds the writer lease when a process error does not confirm exit', async () => {

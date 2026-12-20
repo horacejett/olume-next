@@ -1,4 +1,5 @@
 import type { CreateDbClientOptions, DbClient } from './DbClient.js';
+import { createCorruptDbUnavailableError, isSqliteCorruption } from './sqliteCorruption.js';
 import { waitForRetainedDbClient } from './pendingOperations.js';
 
 export type LifecycleDbClientMode =
@@ -29,6 +30,7 @@ export interface LifecycleDbClientManagerDeps {
 }
 
 export interface LifecycleDbClientManager {
+  prepareForEnsure(userId: string): void;
   ensure(
     userId: string,
     workerOptions: Omit<CreateDbClientOptions, 'userId' | 'dbPath'>,
@@ -65,10 +67,18 @@ export function createLifecycleDbClientManager(
     }
   }
 
+  // 副窗口会先重开主库再复用客户端。两个入口都不能绕过当前账号的损坏保护。
+  function prepareForEnsure(userId: string): void {
+    if (lifecycleDbClientUserId !== userId) return;
+    const error = lifecycleDbClient?.corruptionError;
+    if (error) throw createCorruptDbUnavailableError(error);
+  }
+
   async function ensure(
     userId: string,
     workerOptions: Omit<CreateDbClientOptions, 'userId' | 'dbPath'>,
   ): Promise<LifecycleDbClientEnsureResult> {
+    prepareForEnsure(userId);
     const dbPath = deps.getCurrentDbPath();
     if (!dbPath) {
       deps.log.warn('[DbClient] skip lifecycle start: localDb path unavailable', { userId });
@@ -123,6 +133,7 @@ export function createLifecycleDbClientManager(
           });
         }
       }
+      if (isSqliteCorruption(err)) throw err;
       return activateInprocFallback(userId, dbPath);
     }
   }
@@ -152,5 +163,5 @@ export function createLifecycleDbClientManager(
     }
   }
 
-  return { ensure, dispose };
+  return { prepareForEnsure, ensure, dispose };
 }

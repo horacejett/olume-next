@@ -16,10 +16,13 @@ import {
   isTerminalTurnErrorEvent,
   SessionTurnActivityTracker,
 } from './sessionTurnActivityTracker.js';
+import { parseTurnInboxPolicy, type TurnInboxPolicy } from '../../shared/liveTaskPriority';
+import { isSilencedSchedulerTurn } from '../scheduler-host/silent-output';
 import type { PreparedSessionEvent } from './sessionEventPreparation.js';
 import type { SessionStreamResult } from './sessionEventStream.js';
 import { isSessionErrorSuppressed } from './sessionErrorSuppression.js';
 export interface DeliverSessionEventDeps {
+  readonly recordTurnInboxPolicy: (sessionId: string, policy: TurnInboxPolicy | null) => void;
   readonly attemptBotCompactRuntimeRefresh: (session: EngineSession, reason: string) => void;
   readonly orcaTeamServiceForEvents: Pick<OrcaTeamService, 'captureWorkerTerminalTurn'> | null;
   readonly agentInputCoordinatorHolder: Pick<
@@ -158,6 +161,11 @@ export function deliverSessionEvent(
     deps.handleAgentIslandEventAfterBroadcast(session, broadcastEvent);
   }
   if (shouldMarkTurnTerminalIdleAfterBroadcast) {
+    if (event.turnScope !== 'background') {
+      const policy = parseTurnInboxPolicy(eventAgentMeta?.turnInboxPolicy);
+      const silent = event.type === 'done' && isSilencedSchedulerTurn(event.turnOrigin);
+      deps.recordTurnInboxPolicy(session.id, policy ?? (silent ? 'silent' : null));
+    }
     deps.sessionTurnActivityTracker.scheduleIdleAfterTerminalBroadcast(session.id);
     // #9 idle 兜底:正常 done、终止型 error（含 abort）统一在 tracker 已置 idle 后
     // 唤醒 Goal controller。无 goal / 非 active / 已取消的 deferred Resume 均为 no-op。

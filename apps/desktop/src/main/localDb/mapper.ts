@@ -8,6 +8,7 @@ import { richAnswerText } from '@cindy/maker-shared/rich-answer';
  * 目的：让上层 sessionService/messageService 函数签名与原 HTTP 响应字段完全一致，hooks 零改动。
  */
 
+import { parseTurnInboxPolicy } from '../../shared/liveTaskPriority';
 import { DEFAULT_DRAFT_SESSION_TITLE } from '@cindy/maker-shared/session-title';
 import { hasPendingSessionInterruption } from '@cindy/maker-shared/session-activity';
 import { DESKTOP_VISIBLE_SESSION_SOURCES } from '../../shared/sessionSource.js';
@@ -283,6 +284,7 @@ export function sessionToCamel(row: SessionRowWithCount): Session {
     // renderer 打开会话时比较 startedAt > endedAt,见 sessionActiveTurn.ts)。
     activeTurnStartedAt: row.activeTurnStartedAt ?? null,
     lastTurnEndedAt: row.lastTurnEndedAt ?? null,
+    lastTurnInboxPolicy: parseTurnInboxPolicy(row.lastTurnInboxPolicy),
     createdAt: new Date(row.createdAt).toISOString(),
     updatedAt: new Date(row.updatedAt).toISOString(),
     _count: { messages: row.messageCount },
@@ -500,6 +502,7 @@ export function sessionPatchToRow(
   if (patch.clearedAt !== undefined) out.clearedAt = isoToMs(patch.clearedAt);
   if (patch.pinnedAt !== undefined) out.pinnedAt = isoToMs(patch.pinnedAt);
   if (patch.status !== undefined) out.status = patch.status;
+  if (patch.status === 'active') out.lastTurnInboxPolicy = null;
   if (patch.orcaRole !== undefined) out.orcaRole = patch.orcaRole;
   if (patch.extraDirs !== undefined) out.extraDirs = safeStringify(patch.extraDirs);
   if (patch.writableDirs !== undefined) out.writableDirs = safeStringify(patch.writableDirs);

@@ -3,6 +3,7 @@ import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { BRAND_IDENTITY } from '@cindy/maker-shared/brand-identity';
 
+import { isSqliteCorruption } from '../client/sqliteCorruption.js';
 import type { DatabaseConstructor } from './runtime.js';
 
 // 工作树回收前还须核对同目录中的历史引用。这里只匹配文件名，不认领或迁移旧库。
@@ -64,15 +65,21 @@ export function readLocalWorktreeReferences(
     const file = path.join(root, name);
     if (!fs.lstatSync(file).isFile()) throw new Error('task database is not a regular file');
     const isCurrent = file === currentPath;
-    const db = isCurrent ? current : new DatabaseCtor(file, {
-      readonly: true, fileMustExist: true, ...(nativeBinding ? { nativeBinding } : {}),
-    });
+    let db: Database.Database | undefined;
     try {
-      // Inspect columns and rows in one read snapshot if another instance upgrades the DB.
-      const references = db.transaction(() => db.prepare(referenceQuery(db)).all())() as Omit<LocalWorktreeReference, 'currentDatabase'>[];
+      db = isCurrent ? current : new DatabaseCtor(file, {
+        readonly: true, fileMustExist: true, ...(nativeBinding ? { nativeBinding } : {}),
+      });
+      const source = db;
+      const references = source.transaction(() => source.prepare(referenceQuery(source)).all())() as Omit<LocalWorktreeReference, 'currentDatabase'>[];
       rows.push(...references.map((row) => ({ ...row, currentDatabase: isCurrent })));
+    } catch (error) {
+      if (!isCurrent && isSqliteCorruption(error)) {
+        throw Object.assign(new Error('Task reference source is corrupt'), { code: 'DB_REFERENCE_SOURCE_CORRUPT', cause: error });
+      }
+      throw error;
     } finally {
-      if (!isCurrent) db.close();
+      if (!isCurrent) db?.close();
     }
   }
   // A source created during the scan has not been checked yet.

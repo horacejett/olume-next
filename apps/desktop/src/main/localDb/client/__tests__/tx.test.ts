@@ -98,6 +98,8 @@ CREATE TABLE sessions (
   remote_host_id TEXT,
   active_turn_started_at INTEGER,
   last_turn_ended_at INTEGER,
+  plugin_engine_approval_key TEXT,
+  last_turn_inbox_policy TEXT,
   workspace_kind TEXT NOT NULL DEFAULT 'project',
   codex_history_has_product_prompt INTEGER,
   codex_plan_json TEXT,
@@ -1874,7 +1876,7 @@ describe('db worker tx handlers', () => {
             'plugin',
             'remote',
           ]);
-
+          await client.exec("UPDATE sessions SET last_turn_inbox_policy = 'silent'");
           await expect(
             client.tx('sessions.setStatus', {
               sessionIds: ['local', 'remote'],
@@ -1891,6 +1893,13 @@ describe('db worker tx handlers', () => {
               remoteHostId: 'host-a',
               source: 'plugin',
             }),
+          ]);
+          await expect(client.query('SELECT DISTINCT last_turn_inbox_policy AS policy FROM sessions')).resolves.toEqual([
+            { policy: 'silent' },
+          ]);
+          await client.tx('sessions.setStatus', { sessionIds: ['local'], status: 'active' });
+          await expect(client.query('SELECT id, last_turn_inbox_policy AS policy FROM sessions ORDER BY id')).resolves.toEqual([
+            { id: 'local', policy: null }, { id: 'remote', policy: 'silent' },
           ]);
         },
         { useInlineWorker },

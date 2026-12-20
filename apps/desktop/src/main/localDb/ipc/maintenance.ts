@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import fs from 'node:fs';
+import { createLogger } from '../../logger';
 
 import type {
   DbSlimmingArchiveAge,
@@ -14,6 +14,8 @@ import {
   DB_SLIMMING_ARCHIVE_AGE_OPTIONS,
 } from '../../../shared/localDbMaintenance';
 import { throwIpcError } from '../../utils/ipcValidate';
+import { databaseIdentity } from '../dbSlimmingIdentity.js';
+import type { DbSlimmingScanRequest, ScanAggregateRow } from '../dbSlimmingProcessProtocol.js';
 import type { DbClient } from '../client/DbClient';
 import {
   dbSlimmingTemporaryBytesRequired,
@@ -23,12 +25,14 @@ import {
 import {
   clearDbSlimmingResult,
   publicDbSlimmingResult,
+  describeDbMaintenanceFileFailure,
   readDbSlimmingRequest,
   readDbSlimmingResult,
   type DbSlimmingResultRecord,
   writeDbSlimmingRequest,
 } from '../maintenanceStore';
 
+const log = createLogger('localDb:maintenance');
 const GRANT_TTL_MS = 30 * 60 * 1000;
 
 interface OwnerSnapshot {
@@ -37,6 +41,7 @@ interface OwnerSnapshot {
 }
 
 interface ScanGrant extends DbSlimmingScanResult {
+  database: DatabaseSnapshot;
   ownerId: string;
   scopeKey: string;
   expiresAt: number;
@@ -49,18 +54,18 @@ interface DirectoryGrant {
   expiresAt: number;
 }
 
-interface ScanAggregateRow {
-  activeTaskCount: number | null;
-  deletedTaskCount: number | null;
-  archivedTaskCount: number | null;
-  messageCount: number;
-  estimatedMessageBytes: number | null;
+interface DatabaseSnapshot {
+  path: string;
+  identity: string;
+  client: WeakRef<DbClient>;
 }
 
 export interface LocalDbMaintenanceIpcDeps {
   captureOwner(): OwnerSnapshot | null;
   isOwnerCurrent(snapshot: OwnerSnapshot): boolean;
   getDbClient(): DbClient;
+  isWorkerBusy(): boolean;
+  scanDatabase(input: DbSlimmingScanRequest, reportCorruption: () => void): Promise<ScanAggregateRow>;
   getDbClientOwnerId(): string | null;
   getCurrentDbPath(): string | null;
   getUserDataDir(): string;
@@ -77,7 +82,7 @@ export function createLocalDbMaintenanceIpcHandlers(deps: LocalDbMaintenanceIpcD
   const scanGrants = new Map<string, ScanGrant>();
   const directoryGrants = new Map<string, DirectoryGrant>();
   const resultCache = new Map<string, DbSlimmingResultRecord>();
-  const pendingScheduleIds = new Set<string>();
+  let busy = false;
 
   const captureReadyOwner = (): OwnerSnapshot => {
     const owner = deps.captureOwner();
@@ -90,6 +95,29 @@ export function createLocalDbMaintenanceIpcHandlers(deps: LocalDbMaintenanceIpcD
   const assertOwnerCurrent = (owner: OwnerSnapshot): void => {
     if (!deps.isOwnerCurrent(owner) || deps.getDbClientOwnerId() !== owner.ownerId) {
       throwIpcError('PRECONDITION_FAILED', 'database owner changed during maintenance request');
+    }
+  };
+
+  const assertIdle = (): void => {
+    if (busy || deps.isWorkerBusy()) {
+      throwIpcError('PRECONDITION_FAILED', 'database maintenance already in progress');
+    }
+  };
+
+  const matchesDatabase = (database: DatabaseSnapshot): boolean => {
+    try {
+      return deps.getDbClient() === database.client.deref() &&
+        deps.getCurrentDbPath() === database.path &&
+        databaseIdentity(database.path) === database.identity;
+    } catch {
+      // 客户端已卸载或文件不可访问，不能再归因到本次扫描。
+      return false;
+    }
+  };
+
+  const assertDatabaseCurrent = (database: DatabaseSnapshot): void => {
+    if (!matchesDatabase(database) || database.client.deref()?.corruptionError) {
+      throwIpcError('PRECONDITION_FAILED', 'database changed during maintenance request');
     }
   };
 
@@ -120,40 +148,57 @@ export function createLocalDbMaintenanceIpcHandlers(deps: LocalDbMaintenanceIpcD
       const owner = captureReadyOwner();
       const scannedAt = Date.now();
       const archivedBeforeMs = archiveCutoffForAge(scannedAt, archiveAgeMonths);
-      const row = await deps.getDbClient().queryOne<ScanAggregateRow>(
-        `WITH target_sessions AS (
-           SELECT id, status
-             FROM sessions
-            WHERE ((status = 'deleted' AND updated_at <= ?)
-               OR (status = 'archived' AND updated_at <= ?)
-               OR (? = 1 AND status = 'active' AND updated_at <= ?))
-              AND EXISTS (SELECT 1 FROM messages WHERE messages.session_id = sessions.id)
-         )
-         SELECT
-           (SELECT COUNT(*) FROM target_sessions WHERE status = 'active') AS activeTaskCount,
-           (SELECT COUNT(*) FROM target_sessions WHERE status = 'deleted') AS deletedTaskCount,
-           (SELECT COUNT(*) FROM target_sessions WHERE status = 'archived') AS archivedTaskCount,
-           (SELECT COUNT(*)
-              FROM messages message
-              JOIN target_sessions target ON target.id = message.session_id) AS messageCount,
-           (SELECT COALESCE(SUM(
-                     length(CAST(message.id AS BLOB)) +
-                     length(CAST(message.client_id AS BLOB)) +
-                     length(CAST(message.role AS BLOB)) +
-                     length(CAST(message.content AS BLOB)) +
-                     COALESCE(length(CAST(message.tool_use_id AS BLOB)), 0) +
-                     COALESCE(length(CAST(message.agent_meta AS BLOB)), 0) +
-                     COALESCE(length(CAST(message.agent_kind AS BLOB)), 0)
-                   ), 0)
-              FROM messages message
-              JOIN target_sessions target ON target.id = message.session_id) AS estimatedMessageBytes`,
-        [archivedBeforeMs, archivedBeforeMs, includeActiveTasks ? 1 : 0, archivedBeforeMs],
-      );
-      assertOwnerCurrent(owner);
+      assertIdle();
       const dbFilePath = deps.getCurrentDbPath();
-      if (!dbFilePath || !fs.existsSync(dbFilePath)) {
-        throwIpcError('PRECONDITION_FAILED', 'database path is unavailable');
+      if (!dbFilePath) throwIpcError('PRECONDITION_FAILED', 'database path is unavailable');
+      const client = deps.getDbClient();
+      if (!client.withMaintenanceRead) {
+        throwIpcError('PRECONDITION_FAILED', 'database maintenance is unavailable');
       }
+      const database = {
+        path: dbFilePath, identity: databaseIdentity(dbFilePath), client: new WeakRef(client),
+      };
+      // 不能把替代库的错误交给原客户端。超时后仍可能收到通知，一旦失配即永久作废。
+      let stale = false;
+      const assertSourceCurrent = () => {
+        try {
+          assertOwnerCurrent(owner);
+          if (stale || !matchesDatabase(database)) {
+            throwIpcError('PRECONDITION_FAILED', 'database changed during maintenance request');
+          }
+        } catch (error) {
+          stale = true;
+          throw error;
+        }
+      };
+
+      let row: ScanAggregateRow;
+      busy = true;
+      try {
+        row = await client.withMaintenanceRead(async reportCorruption => {
+          const reportIfCurrent = () => {
+            try {
+              assertSourceCurrent();
+            } catch {
+              return;
+            }
+            reportCorruption();
+          };
+          try {
+            return await deps.scanDatabase(
+              { dbFilePath, expectedIdentity: database.identity, archivedBeforeMs, includeActiveTasks },
+              reportIfCurrent,
+            );
+          } finally {
+            // 在 withMaintenanceRead 观察到原始异常之前检查，成功路径也要复核。
+            assertSourceCurrent();
+          }
+        });
+      } finally {
+        busy = false;
+      }
+      assertOwnerCurrent(owner);
+      assertDatabaseCurrent(database);
       const databaseBytes = estimateDbFilesBytes(dbFilePath);
       const scanId = randomUUID();
       const result: DbSlimmingScanResult = {
@@ -162,11 +207,11 @@ export function createLocalDbMaintenanceIpcHandlers(deps: LocalDbMaintenanceIpcD
         includeActiveTasks,
         scannedAt,
         archivedBeforeMs,
-        activeTaskCount: row?.activeTaskCount ?? 0,
-        deletedTaskCount: row?.deletedTaskCount ?? 0,
-        archivedTaskCount: row?.archivedTaskCount ?? 0,
-        messageCount: row?.messageCount ?? 0,
-        estimatedMessageBytes: row?.estimatedMessageBytes ?? 0,
+        activeTaskCount: row.activeTaskCount,
+        deletedTaskCount: row.deletedTaskCount,
+        archivedTaskCount: row.archivedTaskCount,
+        messageCount: row.messageCount,
+        estimatedMessageBytes: row.estimatedMessageBytes,
         databaseBytes,
         temporaryBytesRequired: dbSlimmingTemporaryBytesRequired(databaseBytes),
         databaseVolumeFreeBytes: dbVolumeFreeBytes(dbFilePath),
@@ -174,6 +219,7 @@ export function createLocalDbMaintenanceIpcHandlers(deps: LocalDbMaintenanceIpcD
       pruneExpiredGrants();
       scanGrants.set(scanId, {
         ...result,
+        database,
         ownerId: owner.ownerId,
         scopeKey: owner.scopeKey,
         expiresAt: Date.now() + GRANT_TTL_MS,
@@ -221,11 +267,11 @@ export function createLocalDbMaintenanceIpcHandlers(deps: LocalDbMaintenanceIpcD
       ) {
         throwIpcError('PRECONDITION_FAILED', 'database maintenance scan expired; scan again');
       }
+      assertDatabaseCurrent(scan.database);
       if (scan.messageCount === 0) return { scheduled: false };
-      if (pendingScheduleIds.has(scan.scanId)) {
-        throwIpcError('PRECONDITION_FAILED', 'database maintenance confirmation is already open');
-      }
-      pendingScheduleIds.add(scan.scanId);
+      assertIdle();
+      busy = true;
+      let scheduled = false;
       try {
         let backupDirectory: string | undefined;
         let directoryGrant: DirectoryGrant | undefined;
@@ -279,15 +325,14 @@ export function createLocalDbMaintenanceIpcHandlers(deps: LocalDbMaintenanceIpcD
             'database maintenance authorization expired during confirmation',
           );
         }
-        const dbFilePath = deps.getCurrentDbPath();
-        if (!dbFilePath || !fs.existsSync(dbFilePath)) {
-          throwIpcError('PRECONDITION_FAILED', 'database path is unavailable');
-        }
+        assertDatabaseCurrent(scan.database);
+        if (deps.isWorkerBusy()) throwIpcError('PRECONDITION_FAILED', 'database worker is busy');
         const userDataDir = deps.getUserDataDir();
         let existingRequest: ReturnType<typeof readDbSlimmingRequest>;
         try {
           existingRequest = readDbSlimmingRequest(userDataDir);
-        } catch {
+        } catch (error) {
+          log.warn(`database maintenance request marker read failed: ${describeDbMaintenanceFileFailure(error)}`);
           throwIpcError(
             'PRECONDITION_FAILED',
             'database maintenance request marker is unavailable',
@@ -324,10 +369,12 @@ export function createLocalDbMaintenanceIpcHandlers(deps: LocalDbMaintenanceIpcD
         if (input.backupDirectoryGrantId) {
           directoryGrants.delete(input.backupDirectoryGrantId);
         }
+        scheduled = true;
         deps.relaunch(scan.scanId);
         return { scheduled: true };
       } finally {
-        pendingScheduleIds.delete(scan.scanId);
+        // 请求已落盘，等待重启期间也不能再发起预览。
+        busy = scheduled;
       }
     },
 

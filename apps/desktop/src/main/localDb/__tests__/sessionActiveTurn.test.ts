@@ -54,6 +54,8 @@ describe('sessionActiveTurn', () => {
         active_turn_started_at INTEGER,
         active_turn_pid INTEGER,
         last_turn_ended_at INTEGER,
+        plugin_engine_approval_key TEXT,
+        last_turn_inbox_policy TEXT,
         list_preview TEXT,
         list_preview_role TEXT,
         list_message_count INTEGER,
@@ -395,13 +397,32 @@ describe('sessionActiveTurn', () => {
     release();
   });
 
+  it('按顺序保存会话通知策略，去重并丢弃换号前的排队写入', async () => {
+    const { recordSessionTurnInboxPolicy, setOnSessionTurnEndedPersisted } = await import('../sessionActiveTurn.js');
+    const client = createTestDbClient();
+    await seedSession(client, 's-policy');
+    const patches: unknown[] = [];
+    setOnSessionTurnEndedPersisted((_sid, patch) => patches.push(patch));
+    const readPolicy = () => client.queryOne('SELECT last_turn_inbox_policy AS policy FROM sessions');
+    await recordSessionTurnInboxPolicy('s-policy', 'silent');
+    await recordSessionTurnInboxPolicy('s-policy', 'silent');
+    expect(await readPolicy()).toEqual({ policy: 'silent' });
+    const stale = recordSessionTurnInboxPolicy('s-policy', 'notify');
+    setCurrentDbClient(client, 'owner-b');
+    await stale;
+    expect(await readPolicy()).toEqual({ policy: 'silent' });
+    await recordSessionTurnInboxPolicy('s-policy', null);
+    expect(await readPolicy()).toEqual({ policy: null });
+    expect(patches).toEqual([{ lastTurnInboxPolicy: 'silent' }, { lastTurnInboxPolicy: null }]);
+  });
+
   it('ended write notifies the injected listener with the effective DB value', async () => {
     const { markSessionTurnStarted, markSessionTurnEnded, setOnSessionTurnEndedPersisted } =
       await import('../sessionActiveTurn.js');
     const client = createTestDbClient();
     await seedSession(client, 's-notify');
     const notified: Array<[string, number]> = [];
-    setOnSessionTurnEndedPersisted((sid, endedAt) => notified.push([sid, endedAt]));
+    setOnSessionTurnEndedPersisted((sid, patch) => { if ('lastTurnEndedAt' in patch) notified.push([sid, patch.lastTurnEndedAt]); });
 
     // 正常收尾:落库后必须通知(→ ipc 层广播 sessions:patched),否则 renderer
     // 在飞行中/空窗期取的 startedAt > endedAt 快照永不纠正,任务正常结束后切回
@@ -443,7 +464,7 @@ describe('sessionActiveTurn', () => {
     const newerEndedAt = Date.now() - 1000;
     await seedSession(client, 's-notify-max', { startedAt: newerEndedAt - 500, endedAt: newerEndedAt });
     const notified: number[] = [];
-    setOnSessionTurnEndedPersisted((_sid, endedAt) => notified.push(endedAt));
+    setOnSessionTurnEndedPersisted((_sid, patch) => { if ('lastTurnEndedAt' in patch) notified.push(patch.lastTurnEndedAt); });
 
     // 延后定格写(值更旧)被 MAX 守卫挡下:广播必须发读回的生效值,盲播入参会把
     // renderer 快照的 ended 回退、复活假中断。
@@ -478,7 +499,7 @@ describe('sessionActiveTurn', () => {
     const client = createTestDbClient();
     await seedSession(client, 's-notify-ack');
     const notified: number[] = [];
-    setOnSessionTurnEndedPersisted((_sid, endedAt) => notified.push(endedAt));
+    setOnSessionTurnEndedPersisted((_sid, patch) => { if ('lastTurnEndedAt' in patch) notified.push(patch.lastTurnEndedAt); });
 
     // ack IPC handler 不再显式广播,完全依赖本回调:必须在 ack resolve 前发出,
     // 否则「忽略」后其它窗口的 banner / 红点收敛丢失。

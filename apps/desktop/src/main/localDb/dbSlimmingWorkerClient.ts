@@ -4,6 +4,8 @@ import path from 'node:path';
 
 import { utilityProcess } from 'electron';
 
+import { createIpcError } from '../../shared/ipc-errors.js';
+
 import {
   canCancelDbSlimmingMaintenance,
   type RunDbSlimmingMaintenanceOptions,
@@ -15,6 +17,8 @@ import {
   resolveBetterSqliteNativeBinding,
 } from './betterSqliteFactory';
 import type {
+  DbSlimmingScanRequest,
+  ScanAggregateRow,
   DbSlimmingProcessCommand,
   DbSlimmingProcessMessage,
 } from './dbSlimmingProcessProtocol';
@@ -118,6 +122,104 @@ function forkDbSlimmingUtilityProcess(): DbSlimmingUtilityProcessLike {
   });
 }
 
+export const DB_SLIMMING_SCAN_TIMEOUT_MS = 5 * 60_000;
+
+// 失败、超时和 kill() 都不代表数据库句柄已关闭。扫描和换库只能在 exit 后交接。
+let activeWorker: DbSlimmingUtilityProcessLike | undefined;
+
+export function isDbSlimmingWorkerBusy(): boolean {
+  return activeWorker !== undefined;
+}
+
+export function runDbSlimmingScanInWorker(
+  input: DbSlimmingScanRequest,
+  reportCorruption: () => void,
+  fork = forkDbSlimmingUtilityProcess,
+): Promise<ScanAggregateRow> {
+  return new Promise((resolve, reject) => {
+    if (isDbSlimmingWorkerBusy()) {
+      reject(createIpcError('PRECONDITION_FAILED', 'previous database maintenance process has not exited'));
+      return;
+    }
+    const child = fork();
+    activeWorker = child;
+    const terminate = () => {
+      try {
+        child.kill();
+      } catch {
+        // 未确认退出时继续互斥，终止定时器会再尝试一次。
+      }
+    };
+    let sent = false;
+    let outcome: ScanAggregateRow | Error | undefined;
+    let terminationTimer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (result: ScanAggregateRow | Error): void => {
+      if (outcome) return;
+      outcome = result;
+      if (result instanceof Error) reject(result);
+      clearTimeout(timer);
+      terminationTimer = setTimeout(() => {
+        reject(result instanceof Error ? result : new Error('database scan process did not exit'));
+        terminate();
+      }, DB_SLIMMING_WORKER_TERMINATION_TIMEOUT_MS);
+      terminationTimer.unref?.();
+      terminate();
+    };
+    const timer = setTimeout(() => {
+      finish(createIpcError('DB_SCAN_TIMEOUT', 'database scan timed out'));
+    }, DB_SLIMMING_SCAN_TIMEOUT_MS);
+    timer.unref?.();
+    child.on('exit', code => {
+      if (activeWorker === child) activeWorker = undefined;
+      clearTimeout(timer);
+      if (terminationTimer) clearTimeout(terminationTimer);
+      outcome ??= new Error(`database scan process exited with code ${code}`);
+      if (outcome instanceof Error) reject(outcome);
+      else resolve(outcome);
+    });
+    child.on('error', (...args) => finish(new Error(`database scan process error: ${args.map(String).join(' ')}`)));
+    child.on('message', (value: unknown) => {
+      if (activeWorker !== child || !value || typeof value !== 'object') return;
+      const message = value as DbSlimmingProcessMessage;
+      if (sent && message.type === 'error' && message.error?.code === 'SQLITE_CORRUPT') {
+        reportCorruption();
+      }
+      if (outcome) {
+        terminate();
+        return;
+      }
+      if (message.type === 'ready' && !sent) {
+        sent = true;
+        try {
+          child.postMessage({ type: 'scan', input });
+        } catch (error) {
+          finish(error instanceof Error ? error : new Error(String(error)));
+        }
+      } else if (message.type === 'error') {
+        if (typeof message.error?.message !== 'string') {
+          finish(new Error('invalid database scan error'));
+          return;
+        }
+        if (message.error.code === 'PRECONDITION_FAILED') {
+          finish(createIpcError('PRECONDITION_FAILED', 'database changed during maintenance request'));
+          return;
+        }
+        const failure = new Error(message.error.message);
+        if (message.error.code === 'SQLITE_CORRUPT') Object.assign(failure, { code: 'SQLITE_CORRUPT' });
+        finish(failure);
+      } else if (message.type === 'scan-result' && sent) {
+        const row = message.row;
+        if (!row || ![row.activeTaskCount, row.deletedTaskCount, row.archivedTaskCount,
+          row.messageCount, row.estimatedMessageBytes].every(count => Number.isSafeInteger(count) && count >= 0)) {
+          finish(new Error('invalid database scan result'));
+          return;
+        }
+        finish(row);
+      }
+    });
+  });
+}
+
 function isProgressMessage(
   value: unknown,
 ): value is Extract<DbSlimmingProcessMessage, { type: 'progress' }> {
@@ -147,9 +249,13 @@ export function runDbSlimmingMaintenanceInWorker(
   options: RunDbSlimmingMaintenanceOptions,
   fork: () => DbSlimmingUtilityProcessLike = forkDbSlimmingUtilityProcess,
 ): Promise<RunDbSlimmingMaintenanceOutcome> {
+  if (isDbSlimmingWorkerBusy()) {
+    return Promise.reject(createIpcError('PRECONDITION_FAILED', 'previous database maintenance process has not exited'));
+  }
   let child: DbSlimmingUtilityProcessLike;
   try {
     child = fork();
+    activeWorker = child;
   } catch (error) {
     throw new DbSlimmingWorkerStartupError('database cleanup process could not start', {
       cause: error,
@@ -293,7 +399,7 @@ export function runDbSlimmingMaintenanceInWorker(
     vacuumProgressTimer.unref?.();
 
     child.on('message', (message: unknown) => {
-      if (terminationRequested) return;
+      if (settled || terminationRequested) return;
       if (!message || typeof message !== 'object' || Array.isArray(message)) return;
       const typed = message as DbSlimmingProcessMessage;
       if (typed.type === 'ready') {
@@ -351,6 +457,7 @@ export function runDbSlimmingMaintenanceInWorker(
       );
     });
     child.on('exit', (code) => {
+      if (activeWorker === child) activeWorker = undefined;
       exited = true;
       confirmTermination();
       const pendingTimeout = timeoutError;

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { getSystemErrorMap } from 'node:util';
 
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -29,6 +30,16 @@ import {
 } from '../maintenanceStore';
 
 const drizzleDir = path.resolve(__dirname, '../../../../drizzle');
+const { backupIndexWarn } = vi.hoisted(() => ({ backupIndexWarn: vi.fn() }));
+vi.mock('../../logger', async (importOriginal) => {
+  const logger = await importOriginal<typeof import('../../logger')>();
+  return {
+    ...logger, createLogger: (scope: string) => scope === 'localDb:maintenance-store'
+      ? { ...logger.createLogger(scope), warn: backupIndexWarn }
+      : logger.createLogger(scope),
+  };
+});
+
 const REQUEST_ID = '9c5c7e99-6a6a-4d21-9152-4034a4959490';
 
 let tmpDir: string;
@@ -2599,5 +2610,32 @@ describe('adoptDbSlimmingBackup', () => {
     expect(fs.existsSync(first)).toBe(false);
     expect(fs.readFileSync(second, 'utf8')).toBe('second');
     expect(fs.readFileSync(migrationBackup, 'utf8')).toBe('migration');
+  });
+
+  it('logs failure to persist backup cleanup and keeps the adopted backup', () => {
+    backupIndexWarn.mockClear();
+    const first = path.join(tmpDir, 'first.db.slimming-backup');
+    const second = path.join(tmpDir, 'second.db.slimming-backup');
+    fs.writeFileSync(first, 'first');
+    fs.writeFileSync(second, 'second');
+    adoptDbSlimmingBackup(tmpDir, 'owner-1', first);
+
+    const indexFile = path.join(tmpDir, 'db-slimming-backups.json');
+    const rename = fs.renameSync;
+    const errno = [...getSystemErrorMap()].find(([, [code]]) => code === 'EIO')?.[0];
+    let indexWrites = 0;
+    vi.spyOn(fs, 'renameSync').mockImplementation((source, destination) => {
+      if (destination === indexFile && ++indexWrites === 2) {
+        throw Object.assign(new Error(`private write details for ${indexFile}`), { errno });
+      }
+      rename(source, destination);
+    });
+
+    adoptDbSlimmingBackup(tmpDir, 'owner-1', second);
+
+    expect(backupIndexWarn).toHaveBeenCalledExactlyOnceWith('database slimming backup index cleanup write failed: EIO');
+    expect(fs.existsSync(first)).toBe(false);
+    expect(fs.readFileSync(second, 'utf8')).toBe('second');
+    expect(JSON.parse(fs.readFileSync(indexFile, 'utf8')).owners['owner-1'].currentPath).toBe(second);
   });
 });

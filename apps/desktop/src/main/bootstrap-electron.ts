@@ -492,6 +492,10 @@ import {
   getDatabaseSizeWarningSettingsFilePath,
 } from './database-size-warning-settings';
 import { createDatabaseSizeWarningSettingsWatcher } from './database-size-warning-settings-watcher.js';
+import {
+  isDbSlimmingWorkerBusy,
+  runDbSlimmingScanInWorker,
+} from './localDb/dbSlimmingWorkerClient';
 import { createLocalDbMaintenanceIpcHandlers } from './localDb/ipc/maintenance';
 import {
   createDialogueWorkspaceHandlers,
@@ -8739,6 +8743,8 @@ const registerIpcHandlers = () => {
         getActiveAppSession().dataOwnerId === ownerId &&
         activeOwnerScopeKey() === scopeKey,
       getDbClient,
+      isWorkerBusy: isDbSlimmingWorkerBusy,
+      scanDatabase: runDbSlimmingScanInWorker,
       getDbClientOwnerId: getCurrentDbClientUserId,
       getCurrentDbPath: () => {
         const ownerId = getActiveAppSession().dataOwnerId;
@@ -9300,6 +9306,7 @@ async function initializeReadyDesktop(): Promise<void> {
       isLocalDbOwnerCurrent(authManager.getAuthState(), userId, isAppSessionBoundaryPending()),
     discardStaleOwner: (userId) =>
       lifecycleDbClientManager.dispose(`stale-owner-after-ready:${userId}`),
+    prepareForEnsure: lifecycleDbClientManager.prepareForEnsure,
     beforeEnsureReady: async (userId) => {
       // Provider discovery is detached from DB read readiness for the same owner, but a
       // different owner must not replace the DB while the previous account task can still
