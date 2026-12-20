@@ -16,12 +16,12 @@ import {
   readInvitationAccountProof,
   type ReadAccountAuthorization,
 } from "./invitationAccount.ts";
-import { createModel, type Context } from "./model.ts";
+import { createModel, type Context, type ModelFeatures } from "./model.ts";
 import type { ModelStorage } from "./modelStorage.ts";
 import { CloudError, object, requireValue, text } from "./store.ts";
 import { isBotCloudHttpPath } from "../bot-worker-routing.ts";
 
-export interface CompanionCloudOptions {
+export interface CompanionCloudOptions extends ModelFeatures {
   dataDir: string;
   region: CloudPrincipal["region"];
   authenticate: CloudAuthenticate;
@@ -111,6 +111,10 @@ export function createCompanionCloud(options: CompanionCloudOptions) {
     options.invitations,
     options.readAccountAuthorization,
     options.openStorage?.(options.dataDir),
+    {
+      companionInstallRetirement: options.companionInstallRetirement === true && !!options.readAccountAuthorization,
+      peerInbox: options.peerInbox === true && !!options.readAccountAuthorization,
+    },
   );
   let closed = false;
   async function authenticate(token: string) {

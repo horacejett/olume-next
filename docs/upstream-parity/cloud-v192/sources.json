@@ -1,0 +1,109 @@
+{
+  "repository": "https://github.com/makecindy/cindy",
+  "tag": "v0.1.192",
+  "commit": "1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036",
+  "license": "Apache-2.0",
+  "copyright": "Copyright 2026 XD Inc.",
+  "upstreamTree": "f32c3213facf3de351baa86ff272f8f87f0cd578",
+  "checkedAt": "2026-12-20",
+  "sources": [
+    {
+      "path": "apps/desktop/src/main/hook-control/__tests__/telegramUpload.test.ts",
+      "blob": "83ccc8b12ab8596856d4fb4c32a4fe42bd3401e9",
+      "local": "services/hook-upload/upstream/__tests__/attachmentUpload.test.ts",
+      "status": "adapted-port",
+      "sha256": "abb4e1bca8951b7462b8d37856b0bf198f80fb31aa68fbb3cc7def0174aa8075"
+    },
+    {
+      "path": "apps/desktop/src/main/hook-control/attachmentUpload.ts",
+      "blob": "d1ca45ea0b24526ba6f42eaf5fdde70bce57f7eb",
+      "local": "services/hook-upload/upstream/attachmentUpload.ts",
+      "status": "adapted-port",
+      "sha256": "1df5d900abbc7b3585fcce3c743e6429a557ce8c45a3558031e7c63f2da9b7e0"
+    },
+    {
+      "path": "apps/desktop/src/shared/peerInbox.ts",
+      "blob": "623cbac34ab9c9ae3d506bcc10329e9f0147e984",
+      "local": "services/companion-cloud/upstream/peerInbox.ts",
+      "status": "direct-port",
+      "sha256": "40b8752c6126ff118a4d58ec2c9d05d85e766bee9c441b778fdb2c170d897b7d"
+    },
+    {
+      "path": "packages/device-link-relay/scripts/nginx-interop.ts",
+      "blob": "4484a6c89933a84523d1073f64a7079ac5bd9927",
+      "local": "packages/device-link-relay/scripts/nginx-interop.ts",
+      "status": "adapted-port",
+      "sha256": "3956aa5fd271b58c651c41c6dfef58af6fc155eb8a9ecc630e906e6064ca102f"
+    },
+    {
+      "path": "packages/device-link-relay/src/__tests__/nginx.test.ts",
+      "blob": "cfb42520e36cf922cedd5e573a4f83a0773ddb54",
+      "local": "packages/device-link-relay/src/__tests__/nginx.test.ts",
+      "status": "adapted-port",
+      "sha256": "7f10db46bdea41c4e880b4ce93963946a9e8da27e2a889b2709b257751bea20a"
+    },
+    {
+      "path": "packages/device-link-relay/src/nginx.ts",
+      "blob": "092f402fbc96123f6c863288dbe7a4748e3bf7a5",
+      "local": "packages/device-link-relay/src/nginx.ts",
+      "status": "adapted-port",
+      "sha256": "5f5c04227a082142f5a226ce6b734796ab2e15b18c93e9318122b54337af3bf6"
+    },
+    {
+      "path": "packages/slack-hook-protocol/src/__tests__/protocol-provider.test.ts",
+      "blob": "7b0c1b76653a6761e4d64828b3dd6653cace4cf6",
+      "local": "services/hook-upload/upstream/__tests__/protocol-provider.test.ts",
+      "status": "direct-port",
+      "sha256": "ef2768a404f599cce3481e0df82dc84e3672d53f432d6cd5800d15cf39396c94"
+    },
+    {
+      "path": "packages/slack-hook-protocol/src/__tests__/protocol.test.ts",
+      "blob": "2f642f31db38c630d7ebc9e63273c59952755d66",
+      "local": "services/hook-upload/upstream/__tests__/protocol.test.ts",
+      "status": "direct-port",
+      "sha256": "9a570b96796fa3371ef2b1011903f9c630afda1d0a331133d9ecd75d58aa1f5b"
+    },
+    {
+      "path": "packages/slack-hook-protocol/src/build.ts",
+      "blob": "de20056ef511a4e2b2e05ffd3e57b5aa19cecc13",
+      "local": "services/hook-upload/upstream/build.ts",
+      "status": "direct-port",
+      "sha256": "f1f7d1a486332abe7f96746881a5e1d8bbaa3d20c8e7c0d317f4def4b618dc27"
+    },
+    {
+      "path": "packages/slack-hook-protocol/src/channelHistory.ts",
+      "blob": "1fafc499999fcaac95f0bf953764f654217742b5",
+      "local": "services/hook-upload/upstream/channelHistory.ts",
+      "status": "direct-port",
+      "sha256": "f9f113e966a77e84443dd826b663347a16113d4f1071c92924ab7cedb642caf2"
+    },
+    {
+      "path": "packages/slack-hook-protocol/src/feishuCards.ts",
+      "blob": "a6b243e4ac6997a952e5fb0d267997c287e71683",
+      "local": "services/hook-upload/upstream/feishuCards.ts",
+      "status": "direct-port",
+      "sha256": "acba63204c2572446bc33dec7df3651925efa2a2d5675ecd1633bd6eb2e969b6"
+    },
+    {
+      "path": "packages/slack-hook-protocol/src/index.ts",
+      "blob": "ef2f2103cd9b3c590c46c83845af31e77b70f7c4",
+      "local": "services/hook-upload/upstream/index.ts",
+      "status": "direct-port",
+      "sha256": "a31c3ed8ac2508fd4f554a785013fa63c5da9a4ff04fd4c9c49cc9686439ecdd"
+    },
+    {
+      "path": "packages/slack-hook-protocol/src/parse.ts",
+      "blob": "e0e0b05c5e5f41c224ce4e32567e7dd0fa4e711c",
+      "local": "services/hook-upload/upstream/parse.ts",
+      "status": "direct-port",
+      "sha256": "80079d40b7e451d4e93bfa130fecf94c331adc5d49b7cbd36f4dd0fcae14a870"
+    },
+    {
+      "path": "packages/slack-hook-protocol/src/types.ts",
+      "blob": "826f8a15ea5190c4bb4ecac89063326dfc0fe1b7",
+      "local": "services/hook-upload/upstream/types.ts",
+      "status": "direct-port",
+      "sha256": "b998ec3fb91a14bf10d332101f627eca7d067912616fe3668dd0cbfbe1302f37"
+    }
+  ]
+}

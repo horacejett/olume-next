@@ -40,6 +40,7 @@ async function fixture(
   dataDirectory?: string,
   overrides: Partial<BotWorkerAuthorization> = {},
   workNotifications?: boolean,
+  companionInstallRetirement?: boolean,
 ) {
   const revoked = new Set<string>();
   const directory = dataDirectory ?? await temporaryDirectory();
@@ -62,6 +63,7 @@ async function fixture(
     dataDirectory: directory,
     authorization,
     workNotifications,
+    companionInstallRetirement,
     port: 0,
     drainTimeoutMs: 200,
   });
@@ -433,4 +435,45 @@ describe('BOT 请求级账号代次视图', () => {
     })).rejects.toMatchObject({ status: 503 });
     expect(write).not.toHaveBeenCalled();
   });
+});
+
+it.each([false, true])('临时 BOT 宿主按开关协商安装保护，接管后旧操作号不能获得新授权 (%s)', async enabled => {
+  const worker = await fixture(undefined, {
+    async authenticate(token) {
+      return { ...principal('one'), sessionId: token };
+    },
+  }, false, enabled);
+  const { capabilities } = await (await worker.getMe()).json() as { capabilities: Record<string, unknown> };
+  expect(capabilities.companionInstallRetirementVersion).toBe(enabled ? 1 : undefined);
+  const { bot } = await directRoom(worker);
+  const register = (installationId: string, expectedRevision: number, token = 'one') =>
+    worker.request('/v1/preferences', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Chat-Actor': bot },
+      body: JSON.stringify({
+        operationId: 'cinstall:' + bot + ':' + installationId + ':' + expectedRevision,
+        key: 'companion.install.v1', expectedRevision, value: { installationId, deviceId: 'desktop-synthetic' },
+      }),
+    });
+  expect((await register('A', 0)).status).toBe(200);
+  expect((await register('A', 0)).status).toBe(200);
+  expect((await register('A', 0, 'second')).status).toBe(enabled ? 409 : 200);
+  expect((await register('B', 1, 'second')).status).toBe(200);
+  const replay = await register('A', 0);
+  expect(replay.status).toBe(enabled ? 409 : 200);
+  if (!enabled) return;
+  expect(await replay.json()).toMatchObject({ error: { code: 'REVISION_CONFLICT', details: { revision: 2 } } });
+  const key = 'companion.deleted.v2:' + bot;
+  const mark = { operationId: key, key, value: { actorId: bot, disposition: 'keep_project' }, expectedRevision: 0 };
+  const condition = { expectedInstallationId: 'B', expectedInstallRevision: 2 };
+  const stale = await worker.accountRequest('/preferences', { ...mark, expectedInstallationId: 'A', expectedInstallRevision: 1 });
+  expect(await stale.json()).toMatchObject({ error: { code: 'INSTALLATION_CONFLICT' } });
+  expect((await worker.accountRequest('/preferences', { ...mark, ...condition }, 'second')).status).toBe(200);
+  expect((await register('C', 2)).status).toBe(200);
+  const patch = await worker.request('/v1/actors/' + bot, {
+    method: 'PATCH', headers: { Authorization: 'Bearer second', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ disabled: true, homeDeviceId: null, expectedHomeDeviceId: 'desktop-synthetic', ...condition }),
+  });
+  expect(await patch.json()).toMatchObject({ error: { code: 'INSTALLATION_CONFLICT' } });
+  expect(await (await worker.accountRequest('/actors')).json()).toContainEqual(expect.objectContaining({ id: bot, disabled: false }));
 });

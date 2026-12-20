@@ -58,19 +58,27 @@ export function releaseHome(owner: Owner, id: string) {
   return forgetPendingDeletion(owner, id);
 }
 
-function assertInstallation(
+function matchesInstallation(
   owner: Owner,
   id: string,
   expected: InstallationCondition,
   principal: CloudPrincipal,
 ) {
   const row = installation(owner, id);
-  requireValue(
-    row?.revision === expected.revision &&
-      installationId(row.value, principal.deviceId) === expected.id &&
-      row.installBinding === installBinding(principal, id, expected.id, expected.revision),
-    409, "INSTALLATION_CONFLICT",
-  );
+  return row?.revision === expected.revision &&
+    installationId(row.value, principal.deviceId) === expected.id &&
+    row.installBinding === installBinding(principal, id, expected.id, expected.revision);
+}
+
+function assertInstallation(owner: Owner, id: string, expected: InstallationCondition, principal: CloudPrincipal) {
+  requireValue(matchesInstallation(owner, id, expected, principal), 409, "INSTALLATION_CONFLICT");
+}
+
+/** 同一个操作号可能在接管、往返迁移或重新登录后重放。旧回执不能证明现在仍是主力安装。 */
+export function checkInstallReceipt(owner: Owner, actorId: string, row: Preference, principal: CloudPrincipal) {
+  const id = installationId(row.value, principal.deviceId);
+  requireValue(id && matchesInstallation(owner, actorId, { id, revision: row.revision }, principal),
+    409, "REVISION_CONFLICT", { revision: installation(owner, actorId)?.revision ?? 0 });
 }
 
 function deletionMarker(owner: Owner, id: string) {

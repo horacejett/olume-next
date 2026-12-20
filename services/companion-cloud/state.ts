@@ -1,3 +1,4 @@
+import { validateInboxes, type Inbox } from "./inboxState.ts";
 import { deletionKeyPrefix, installationId, installationKey, isDisposition } from "./retirement.ts";
 import { validGroupAvatar } from "./groupMemberProfile.ts";
 import {
@@ -234,6 +235,7 @@ export interface Change {
   data: unknown;
 }
 export interface Owner {
+  inbox?: Inbox;
   conversationList?: Record<string, ConversationListState>;
   human: Actor;
   actors: Actor[];
@@ -383,6 +385,7 @@ export function validateState(value: unknown): void {
         globalIds.add(actor.id);
       }
     }
+    validateInboxes(owners as Record<string, Owner>);
     for (const [key, rawOwner] of Object.entries(record(state.owners))) {
       requireValue(/^[a-f\d]{64}$/.test(key));
       const owner = record(rawOwner);

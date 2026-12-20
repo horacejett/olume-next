@@ -16,6 +16,8 @@ const HTTP = `${ROOT}/http.conf`;
 const DATA = '/var/lib/cindy-relay';
 const API = '/api/device-link/';
 const CHALLENGE = '/.well-known/acme-challenge/';
+const CHALLENGE_PATTERN = '^/[.]well-known/acme-challenge/';
+const API_PATTERN = '^/api/device-link/';
 const BEGIN = '# BEGIN Cindy relay';
 const END = '# END Cindy relay';
 
@@ -46,7 +48,15 @@ export interface NginxPlan {
 
 /** 解析语法与位置，不用正则改写任意 Nginx 配置；引号、注释、变量与嵌套块分别处理。 */
 function parse(file: string, source: string): Directive[] {
-  const tokens: Array<{ value: string; start: number; end: number }> = [];
+  const tokens: Array<{ kind: 'word' | '{' | '}' | ';'; value: string; start: number; end: number }> = [];
+  const fail = (reason: string, offset: number, directive?: string): never => {
+    const prefix = source.slice(0, offset);
+    const line = prefix.split('\n').length;
+    const column = offset - prefix.lastIndexOf('\n');
+    const name = directive && /^[a-z_][a-z0-9_]{0,63}$/i.test(directive)
+      ? ` (directive: ${directive})` : '';
+    throw new Error(`${reason} at ${JSON.stringify(file)}:${line}:${column}${name}`);
+  };
   let i = 0;
   while (i < source.length) {
     if (/\s/.test(source[i])) {
@@ -58,8 +68,9 @@ function parse(file: string, source: string): Directive[] {
       continue;
     }
     const start = i;
-    if ('{};'.includes(source[i])) {
-      tokens.push({ value: source[i++], start, end: i });
+    const char = source[i];
+    if (char === '{' || char === '}' || char === ';') {
+      tokens.push({ kind: char, value: char, start, end: ++i });
       continue;
     }
     let value = '';
@@ -84,7 +95,7 @@ function parse(file: string, source: string): Directive[] {
       }
       if (c === '$' && source[i + 1] === '{') {
         const end = source.indexOf('}', i + 2);
-        if (end < 0) throw new Error('Unclosed Nginx variable');
+        if (end < 0) fail('Unclosed Nginx variable', i);
         value += source.slice(i, end + 1);
         i = end + 1;
         continue;
@@ -93,18 +104,19 @@ function parse(file: string, source: string): Directive[] {
       value += c;
       i++;
     }
-    if (quote || i === start) throw new Error('Invalid Nginx token');
-    tokens.push({ value, start, end: i });
+    if (quote || i === start) fail('Invalid Nginx token', start);
+    tokens.push({ kind: 'word', value, start, end: i });
   }
   let cursor = 0;
-  function block(nested: boolean): Directive[] {
+  function block(nested: boolean, opening?: { start: number; value: string }): Directive[] {
     const nodes: Directive[] = [];
-    while (cursor < tokens.length && tokens[cursor].value !== '}') {
+    while (cursor < tokens.length && tokens[cursor].kind !== '}') {
       const first = tokens[cursor++];
+      if (first.kind !== 'word') fail('Invalid Nginx directive', first.start);
       const args: string[] = [];
-      while (cursor < tokens.length && ![';', '{', '}'].includes(tokens[cursor].value)) args.push(tokens[cursor++].value);
+      while (cursor < tokens.length && tokens[cursor].kind === 'word') args.push(tokens[cursor++].value);
       const delimiter = tokens[cursor++];
-      if (!delimiter || delimiter.value === '}') throw new Error('Invalid Nginx directive');
+      if (!delimiter || delimiter.kind === '}') fail('Invalid Nginx directive', first.start, first.value);
       const node: Directive = {
         file,
         name: first.value,
@@ -112,14 +124,15 @@ function parse(file: string, source: string): Directive[] {
         start: first.start,
         end: delimiter.end,
       };
-      if (delimiter.value === '{') {
+      if (delimiter.kind === '{') {
         node.open = delimiter.end;
-        node.children = block(true);
+        node.children = block(true, first);
         node.end = tokens[cursor - 1].end;
       }
       nodes.push(node);
     }
-    if (nested && tokens[cursor++]?.value !== '}') throw new Error('Unclosed Nginx block');
+    if (nested && tokens[cursor++]?.kind !== '}') fail('Unclosed Nginx block', opening?.start ?? source.length, opening?.value);
+    if (!nested && cursor < tokens.length) fail('Invalid Nginx directive', tokens[cursor].start);
     return nodes;
   }
   return block(false);
@@ -131,13 +144,17 @@ function escapeRegex(value: string): string {
 
 function included(pattern: string, files: Map<string, string>, main: string): string[] {
   const absolute = path.posix.resolve(path.posix.dirname(main), pattern);
+  if (absolute.includes('[')) {
+    if (!path.posix.matchesGlob) throw new Error('Cannot safely expand the Nginx include pattern');
+    return [...files.keys()].filter((file) => path.posix.matchesGlob(path.posix.normalize(file), absolute));
+  }
   const match = new RegExp(
     `^${absolute
       .split('*')
-      .map((part) => part.split('?').map(escapeRegex).join('.'))
-      .join('.*')}$`,
+      .map((part) => part.split('?').map(escapeRegex).join('[^/]'))
+      .join('[^/]*')}$`,
   );
-  return [...files.keys()].filter((file) => match.test(file));
+  return [...files.keys()].filter((file) => match.test(path.posix.normalize(file)));
 }
 
 function children(nodes: Directive[], files: Map<string, string>, main: string, seen: string[] = []): Directive[] {
@@ -248,6 +265,26 @@ function marked(text: string): string {
   return `${BEGIN}\n${text}\n${END}`;
 }
 
+function redirectsPlainHttp(node: Directive, files: Map<string, string>, main: string): boolean {
+  if (node.name !== 'if') return false;
+  const condition = /^\(\s*\$(scheme|https|http_x_forwarded_proto)\s+(!?=)\s+([^\s$()]*)\s*\)$/.exec(node.args.join(' '));
+  if (!condition) return false;
+  const [, variable, operator, value] = condition;
+  const actual = variable === 'scheme' ? 'http' : '';
+  if (operator === '=' ? actual !== value : actual === value) return false;
+  return children(node.children ?? [], files, main).some(
+    (d) => d.name === 'return' && /^(?:30[12378]$|https?:\/\/|\$scheme)/.test(d.args[0]),
+  );
+}
+
+function isDirectRegexReturn(node: Directive): boolean {
+  if (node.name !== 'location' || node.children?.length !== 1) return false;
+  const [modifier] = node.args;
+  const regex = node.args.length === 1 ? modifier.startsWith('~') : node.args.length === 2 && ['~', '~*'].includes(modifier);
+  const [handler] = node.children;
+  return regex && handler.name === 'return' && !handler.children && handler.args.every((arg) => !/\$(?![1-9])/.test(arg));
+}
+
 function location(port: number, tls: boolean): string {
   return `location ^~ ${API} {
     proxy_pass ${tls ? 'https' : 'http'}://127.0.0.1:${port};
@@ -343,16 +380,39 @@ export function planNginx(options: {
       after,
     });
   };
+  const usesNumberedCapture = (node: Directive, seen: string[] = []): boolean => {
+    if (node.args.some((arg) => /\$[1-9]/.test(arg))) return true;
+    if (!node.children) return false;
+    if (!seen.length && isDirectRegexReturn(node)) return false;
+    const ancestors = [...seen, node.file];
+    return children(node.children, files, main, ancestors).some((child) => usesNumberedCapture(child, ancestors));
+  };
+  const exemptRedirect = (body: string, directives: Directive[], d: Directive, pattern: string): string => {
+    const replace = (rule: string) => body.slice(0, d.start) + rule + body.slice(d.end);
+    if (d.name === 'return') return replace(`if ($uri !~ "${pattern}") { ${body.slice(d.start, d.end)} }`);
+    if (d.name !== 'if' || !/^\( ?\$http_x_forwarded_proto != https ?\)$/.test(d.args.join(' '))) return body;
+    const redirect = d.children?.find((child) => child.name === 'return' && child.args[0] === '301');
+    if (!redirect) return body;
+    const proto = '$cindy_relay_forwarded_proto';
+    const captureAtRisk = directives.some((node) => {
+      const earlierRewrite = node.start < d.start && ['if', 'set', 'rewrite', 'return', 'break'].includes(node.name);
+      return !earlierRewrite && usesNumberedCapture(node);
+    });
+    const variableConflict = [...files.values()].some((text) => /\$\{?cindy_relay_forwarded_proto\b/i.test(text));
+    if (d.children?.length !== 1 || captureAtRisk || variableConflict) {
+      throw new Error('Cannot safely preserve the Nginx conditional redirect');
+    }
+    return replace(`set ${proto} $http_x_forwarded_proto;
+if ($uri ~ "${pattern}") { set ${proto} https; }
+if (${proto} != https) { ${body.slice(redirect.start, redirect.end)} }`);
+  };
   const routeApi = (body: string, tls: boolean): string => {
     body = body.replaceAll(`if ($uri !~ "^${CHALLENGE}")`, 'if ($uri !~ "^/(?:api/device-link/|[.]well-known/acme-challenge/)")');
     const directives = parse('body', body);
     if (directives.some((d) => d.name === 'location' && d.args.some((a) => a.startsWith(API) || a === '/api/device-link'))) {
       throw new Error('The existing site already serves the Cindy relay API path');
     }
-    for (const d of [...directives].reverse()) {
-      if (d.name === 'return')
-        body = body.slice(0, d.start) + `if ($uri !~ "^${API}") { ${body.slice(d.start, d.end)} }` + body.slice(d.end);
-    }
+    for (const d of directives.reverse()) body = exemptRedirect(body, directives, d, API_PATTERN);
     return `${body}\n${marked(location(port, tls))}\n`;
   };
   let httpServer: string | null = null;
@@ -381,11 +441,18 @@ export function planNginx(options: {
           fallback = body.slice(old.open, old.end - 1);
           body = body.slice(0, old.start) + body.slice(old.end);
         }
-        for (const d of [...parse('body', body)].reverse()) {
-          if (d.name === 'return')
-            body = body.slice(0, d.start) + `if ($uri !~ "^${CHALLENGE}") { ${body.slice(d.start, d.end)} }` + body.slice(d.end);
+        body += `\n${marked(`${challenge}\nlocation @cindy_relay_existing_acme { ${fallback} }`)}\n`;
+        const staged = parse('body', body);
+        for (const directive of staged.reverse()) {
+          const rewritten = exemptRedirect(body, staged, directive, CHALLENGE_PATTERN);
+          if (rewritten === body && redirectsPlainHttp(directive, files, main)) {
+            throw new Error(
+              'A server-level Nginx if redirect may block HTTP-01. Move the redirect into a location that excludes /.well-known/acme-challenge/ and retry.',
+            );
+          }
+          body = rewritten;
         }
-        return `${body}\n${marked(`${challenge}\nlocation @cindy_relay_existing_acme { ${fallback} }`)}\n`;
+        return body;
       });
     }
     httpServer =
@@ -404,13 +471,14 @@ export function planNginx(options: {
         body = children(source.children, files, main)
           .map((d) => files.get(d.file)!.slice(d.start, d.end))
           .join('\n');
-      for (const d of [...parse('clone', body)].reverse()) {
+      const directives = parse('clone', body);
+      for (const d of directives.reverse()) {
         if (
           ['listen', 'server_name', ...(relay ? ['ssl_certificate', 'ssl_certificate_key', 'ssl_reject_handshake'] : [])].includes(d.name)
         ) {
           body = body.slice(0, d.start) + body.slice(d.end);
-        } else if (relay && d.name === 'return') {
-          body = body.slice(0, d.start) + `if ($uri !~ "^${API}") { ${body.slice(d.start, d.end)} }` + body.slice(d.end);
+        } else if (relay && (d.name === 'return' || d.name === 'if')) {
+          body = exemptRedirect(body, directives, d, API_PATTERN);
         } else if (relay && d.name === 'location' && d.args.some((a) => a.startsWith(API)))
           throw new Error('The default site already serves the relay API path');
       }

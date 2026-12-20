@@ -5,10 +5,13 @@ import {
   type WorkSubscription,
   type WorkTargets,
 } from "./workNotifications.ts";
+import { createInbox } from "./inbox.ts";
+import { normalizePeerInboxPreferences, PEER_INBOX_PREFERENCE_KEY } from "./upstream/peerInbox.ts";
 import { editableMessage, editMessage } from "./messageEdit.ts";
 import {
   actorChange,
   bindInstallation,
+  checkInstallReceipt,
   deletionKeyPrefix,
   installationKey,
   publicPreference,
@@ -196,6 +199,12 @@ function failureCode(detail: unknown): string {
 }
 const MAX_BOT_DISPLAY_NAME_LENGTH = 200;
 
+/** 仅供隔离回环联验，缺省关闭，不能由请求参数或环境变量开启。 */
+export interface ModelFeatures {
+  companionInstallRetirement?: boolean;
+  peerInbox?: boolean;
+}
+
 export function createModel(
   dataDir: string,
   now: () => number,
@@ -207,9 +216,14 @@ export function createModel(
   invitationPolicy: InvitationPolicy = { lifetimeMs: null },
   readAccountAuthorization?: ReadAccountAuthorization,
   storage?: ModelStorage,
+  features: ModelFeatures = {},
 ) {
   const store = storage ?? openJsonModelStorage(dataDir);
   const allowThreadRead = threadReadBudget(now);
+  const inbox = features.peerInbox && readAccountAuthorization
+    ? createInbox(store, readAccountAuthorization,
+        o => event(o, `actor:${o.human.id}`, "inbox.changed", o.human.id, {}))
+    : undefined;
   interface CommittedEvents {
     scopes: Set<string>;
     workChanged: boolean;
@@ -996,10 +1010,12 @@ export function createModel(
           if (created) event(o, `actor:${a.id}`, "preference.changed", a.id, {});
           return publicPreference(row);
         }
-        home(a, ctx.principal);
-        return once(o, a, route, b, () => {
+        const personal = inbox && key === PEER_INBOX_PREFERENCE_KEY;
+        if (personal) requireValue(a.kind === "human", 403, "HUMAN_REQUIRED");
+        else home(a, ctx.principal);
+        const receipt = once(o, a, route, b, () => {
           requireValue(
-            key.startsWith("companion.") &&
+            (personal || key.startsWith("companion.")) &&
               Object.hasOwn(b, "value") &&
               Buffer.byteLength(JSON.stringify(b.value)) <= 60 * 1024,
           );
@@ -1014,16 +1030,19 @@ export function createModel(
           );
           const row: Preference = {
             key,
-            value: b.value,
+            value: personal ? normalizePeerInboxPreferences(b.value) : b.value,
             revision: (old?.revision ?? 0) + 1,
           };
           if (key === installationKey && bindInstallation(o, a.id, row, ctx.principal))
             event(o, `actor:${o.human.id}`, "preference.changed", o.human.id, {});
           if (old) rows[index] = row;
           else rows.push(row);
-          event(o, `actor:${o.human.id}`, "preference.changed", a.id, {});
+          event(o, `actor:${o.human.id}`, "preference.changed", personal ? key : a.id, {});
           return publicPreference(row);
         });
+        if (features.companionInstallRetirement && key === installationKey)
+          checkInstallReceipt(o, a.id, receipt, ctx.principal);
+        return receipt;
       });
     requireValue(false, 501, "UNSUPPORTED_CAPABILITY");
   }
@@ -2288,9 +2307,29 @@ export function createModel(
       if (input.action === "heartbeat")
         return executionHeartbeat(ctx, parts[1]!, parts[3]!, input);
     }
-    const o = owner(store.read(), ctx.principal);
-    actor(o, ctx.actorId);
+    const state = store.read();
+    const o = owner(state, ctx.principal);
+    const requester = actor(o, ctx.actorId);
     const b = method === "GET" ? {} : object(body);
+    if (parts[0] === "inbox") {
+      requireValue(inbox, 404, "INBOX_UNAVAILABLE");
+      requireValue(requester.kind === "human", 403, "HUMAN_REQUIRED");
+      if (method === "GET" || (method === "POST" && route === "/inbox/card/preview"))
+        return inbox.request(state, o, ctx.principal, route, method, b, query, now());
+      requireValue(method === "POST", 405, "METHOD_NOT_ALLOWED");
+      return write(ctx, (account, human, draft) => {
+        const run = () => inbox.request(draft, account, ctx.principal, route, method, b, query, now());
+        if (/^\/inbox\/messages\/[^/]+\/(claim|release)$/.test(route)) return run();
+        const result = once(account, human, route, b, run);
+        if (route === "/inbox/card") {
+          const card = account.inbox?.card;
+          requireValue(card && card.generation === object(result).generation &&
+            card.generation === readAccountAuthorization?.(ctx.principal)?.generation, 409, "CARD_NOT_FOUND");
+          return { token: card.token };
+        }
+        return result;
+      });
+    }
     if (route === "/me" && method === "GET")
       return {
         actor: o.human,
@@ -2298,6 +2337,7 @@ export function createModel(
         capabilities: {
           companionHome: true,
           companionDeleteDisposition: 1,
+          ...(features.companionInstallRetirement ? { companionInstallRetirementVersion: 1 } : {}),
           workAvailabilityVersion: 1,
           directRoomClaim: true,
           conversationListStateVersion: 1,
@@ -2445,6 +2485,7 @@ export function createModel(
     authorizationKeys(ctx: Context, route: string, method: string, body: unknown): string[] {
       const { principal } = ctx;
       const caller = keyOf(principal);
+      if (inbox && route.startsWith("/inbox/")) return inbox.authorizationKeys(caller, route, body);
       if (method === "GET") return [caller];
       const keys = new Set([caller]);
       function addGroup(host: string, group: AuthorizationGroup) {

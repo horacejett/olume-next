@@ -75,7 +75,7 @@ export function createScopedBotWorkerAuthorization(
   };
 }
 
-interface BotWorkerOptions {
+interface BotWorkerOptions extends Pick<CompanionCloudOptions, 'companionInstallRetirement' | 'peerInbox'> {
   publicBaseUrl: string;
   region: CloudPrincipal['region'];
   dataDirectory: string;
@@ -133,6 +133,8 @@ export async function createBotWorker({
   authorization,
   storageEngine,
   workNotifications,
+  companionInstallRetirement,
+  peerInbox,
   port = botWorkerPort,
   drainTimeoutMs = 10_000,
 }: BotWorkerOptions) {
@@ -156,8 +158,10 @@ export async function createBotWorker({
     region,
     openStorage,
     groupSingleSpeaker: true,
-    // 定向通知仅供临时回环实例联验，固定服务端口保持原协议。
+    // 新合同仅供临时回环实例联验，固定服务端口保持原协议。
     workNotifications: port === 0 && workNotifications === true,
+    companionInstallRetirement: port === 0 && companionInstallRetirement === true,
+    peerInbox: port === 0 && peerInbox === true,
     objects: {
       publicBaseUrl,
       allowLoopback: new URL(publicBaseUrl).protocol === 'http:',
