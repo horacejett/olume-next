@@ -648,6 +648,40 @@
       "modelUnavailable": "モデルを利用できません"
     }
   },
+  "modelGroups": {
+    "title": "モデルグループ",
+    "sourceCount_other": "{{count}} 件の接続先",
+    "strategy": {
+      "expiring": {
+        "title": "自動"
+      },
+      "order": {
+        "title": "順番に使用"
+      },
+      "rotate": {
+        "title": "交互"
+      },
+      "cheapest": {
+        "title": "最安"
+      },
+      "drain": {
+        "title": "使い切ってから切り替え"
+      },
+      "headroom": {
+        "title": "残量優先"
+      },
+      "weighted": {
+        "title": "比率配分"
+      }
+    },
+    "picker": {
+      "chooseUnavailable": "「{{name}}」に利用可能なモデルがありません。"
+    },
+    "settings": {
+      "name": "グループ名",
+      "saveFailed": "保存できませんでした。もう一度お試しください。"
+    }
+  },
   "providerGroup": {
     "management": {
       "note": "{{device}} のプロバイダーグループを管理しています。変更はそのパソコンに保存されます。オンラインの状態にしておいてください。",
@@ -9652,6 +9686,11 @@
       "restoreDefault": "デフォルトのモデルに戻す"
     },
     "modelChain": {
+      "detachGroup": "グループの選択を解除",
+      "groupHint": "優先モデルと予備モデルを順に保存し、ほかの BOT でも使用できます。",
+      "saveGroup": "グループとして保存",
+      "chooseLocal": "プロバイダーを指定したローカルモデルを選択してください。",
+      "retryGroup": "グループを再読み込み",
       "primary": "優先モデル",
       "fallback": "予備 {{index}}",
       "routeLabel": "モデル候補 {{index}}",
