@@ -15,7 +15,9 @@ import { configureBotTodoDispatch, settleBotTodoForSession } from './botTodoAcce
 import { createBotTodoDispatch } from './botTodoDispatch.js';
 import { assertBotTaskCoordination, classifySessionMessagePurpose, coordinationInput } from './botTaskCoordination.js';
 import { readDesktopPeerInbox } from '../peer-inbox/peerInbox.desktop.js';
-import { createPeerInboxQueue, type PeerInboxQueue } from '../peer-inbox/peerInboxQueue.js';
+import { registerPeerInboxIpc } from '../peer-inbox/peerInboxIpc.js';
+import { connectDesktopPeerInbox, type DesktopPeerInboxServices } from '../peer-inbox/peerInboxServices.js';
+import { createPeerInboxQueue } from '../peer-inbox/peerInboxQueue.js';
 import { discardPeerInboxQueuedInput, peerInboxSilentStopContinuation, preparePeerInboxTurn } from '../peer-inbox/peerInboxTurn.js';
 import type { BotTaskCoordination, SessionMessagePurpose } from '../../shared/botTaskCoordination.js';
 import { openSession, setSessionOpeningModelAdmission } from '../localDb/sessionOpening.js';
@@ -6323,7 +6325,7 @@ async function confirmReviewExternalArtifacts(
 const PEER_SESSION_INPUT = Symbol('peer-session-input');
 
 export interface RegisterMakerIpcOptions {
-  onPeerInboxQueueReady?: (queue: PeerInboxQueue) => void;
+  peerInbox?: DesktopPeerInboxServices;
   /** Reuse the normal settings save notifications, including credential-generation invalidation. */
   builtinApiKeyDeps: BuiltinApiKeyBridgeDeps;
   onAnySessionTurnKeepaliveChange?: (isRunning: boolean) => void;
@@ -6335,6 +6337,7 @@ export interface RegisterMakerIpcOptions {
   onProviderModelAutoRefreshConfigured(): void;
 }
 
+let disposePeerInbox: (() => void) | null = null;
 let disposePiPackagesChangedBroadcast: (() => void) | null = null;
 
 /**
@@ -19971,7 +19974,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     getPersistedClientIds: getPersistedInputClientIds,
   });
   agentInputCoordinatorHolder = inputCoordinator;
-  options.onPeerInboxQueueReady?.(createPeerInboxQueue({
+  const peerQueue = createPeerInboxQueue({
     session: getSessionRowSnapshot,
     coordinator: inputCoordinator,
     flush: awaitAgentInputQueueSnapshotPersistence,
@@ -19983,7 +19986,15 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       });
       return result.ok ? { ok: true } : { ok: false, errorCode: result.errorCode };
     },
-  }));
+  });
+  disposePeerInbox?.();
+  const peerInbox = options.peerInbox ? connectDesktopPeerInbox(options.peerInbox, peerQueue,
+    () => broadcastToAllWindows(MAKER_PUSH.PEER_INBOX_CHANGED, null)) : null;
+  disposePeerInbox = peerInbox?.dispose ?? null;
+  registerPeerInboxIpc(createElectronIpcHandlerRegistry(), {
+    assertTrustedCaller: event => assertTrustedAppRendererEvent(event as Parameters<typeof assertTrustedAppRendererEvent>[0]),
+    inbox: () => peerInbox?.inbox() ?? null,
+  });
   explicitStopImpl = async (sessionId) => {
     await inputCoordinator.ensureQueueRestored(sessionId);
     resetAutomaticRecoveryForExplicitStop(sessionId);

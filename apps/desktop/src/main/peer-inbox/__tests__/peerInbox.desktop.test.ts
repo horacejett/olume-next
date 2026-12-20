@@ -30,6 +30,7 @@ vi.mock('../../clientEndpointsService.js', () => ({ getClientEndpoint: () => 'ht
 vi.mock('../../logger.js', () => ({ createLogger: () => ({ warn: vi.fn() }) }));
 vi.mock('../../maker-host/outbound-fetch.js', () => ({ outboundFetch: h.fetch }));
 
+import { connectDesktopPeerInbox, type DesktopPeerInboxServices } from '../peerInboxServices.js';
 import { createDesktopPeerInboxHolder, readDesktopPeerInbox } from '../peerInbox.desktop.js';
 
 test('桌面收件箱只有云账号与数据库一致时才收发，换号后旧实例失效', async t => {
@@ -87,4 +88,52 @@ test('桌面收件箱只有云账号与数据库一致时才收发，换号后�
   holder.dispose();
   expect(h.invalidated).toBeUndefined();
   expect(unbind).toHaveBeenCalledOnce();
+});
+
+test('仅完整宿主和当前授权账号能启动收件箱，撤权使接收器失效', async t => {
+  h.root = await mkdtemp(path.join(tmpdir(), 'olume-inbox-scoped-'));
+  t.onTestFinished(() => rm(h.root, { recursive: true, force: true }));
+  h.mode = 'cloud';
+  h.boundary = false;
+  h.dbOwner = h.owner = 'new';
+  h.fetch.mockReset().mockImplementation(async url => {
+    const route = new URL(url).pathname;
+    if (route === '/v1/inbox/settings') return Response.json({ enabled: false, thisDevice: 'device' });
+    if (route === '/v1/inbox/messages') return Response.json({ messages: [], people: {} });
+    return Response.json([]);
+  });
+  let scope: string | null = 'old';
+  let changed!: () => void;
+  const stop = vi.fn();
+  const services: DesktopPeerInboxServices = {
+    authorizedAccountScope: () => scope,
+    defaultRoute: () => ({ agentKind: 'codex', model: 'test' }),
+    createId: () => 'id',
+    createTask: vi.fn(),
+    discardTask: vi.fn(),
+    taskTitle: name => name,
+    subscribe: cb => { changed = cb; return stop; },
+  };
+  const queue = { enqueue: vi.fn(), isSessionUsable: vi.fn(), hasPendingInput: vi.fn() };
+  const publish = vi.fn();
+  expect(connectDesktopPeerInbox({} as DesktopPeerInboxServices, queue, publish)).toBeNull();
+  const service = connectDesktopPeerInbox(services, queue, publish)!;
+  try {
+    expect(service.inbox()).toBeNull();
+    expect(h.fetch).not.toHaveBeenCalled();
+    scope = h.owner + ':' + h.generation;
+    changed();
+    const inbox = service.inbox()!;
+    await inbox.sync();
+    expect(inbox.snapshot().available).toBe(true);
+    expect(readDesktopPeerInbox()).toBe(inbox);
+    scope = null;
+    changed();
+    expect(readDesktopPeerInbox()).toBeNull();
+    expect(publish).toHaveBeenCalled();
+    expect(queue.enqueue).not.toHaveBeenCalled();
+  } finally {
+    service.dispose();
+  }
+  expect(stop).toHaveBeenCalledOnce();
 });

@@ -14,6 +14,9 @@ import {
 } from '../../shared/rightSidebarWindow.js';
 
 export const MAKER_INVOKE = {
+  PEER_INBOX_SNAPSHOT: 'maker:peer-inbox:snapshot',
+  PEER_INBOX_THREAD: 'maker:peer-inbox:thread',
+  PEER_INBOX_ACT: 'maker:peer-inbox:act',
   CREATE_SESSION: 'maker:create-session',
   START_REVIEW: 'maker:review:start',
   TURN_CHANGE_SETS_LIST: 'maker:turn-change-sets:list',
@@ -1011,6 +1014,7 @@ export const MAKER_PUSH = {
   /** Bot 间委派状态改变；payload 带父/子任务 id，广播自动附 owner generation。 */
   BOT_DELEGATION_CHANGED: 'maker:bot-delegation:changed',
   /** Hidden Bot pair conversation accepted another message or reached its limit. */
+  PEER_INBOX_CHANGED: 'maker:peer-inbox:changed',
   BOT_DIRECT_MESSAGE_CHANGED: 'maker:bot-direct-message:changed',
   /** A Bot group, its members, messages or running round changed. */
   BOT_GROUP_CHANGED: 'maker:bot-group:changed',

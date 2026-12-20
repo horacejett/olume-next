@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   isSecondaryWindow: true,
 }));
 
+vi.mock('@/features/peer-inbox/PeerInboxBell', () => ({ PeerInboxBell: () => null }));
+
 vi.mock('@/lib/secondaryWindow', () => ({
   isSecondaryWindow: () => mocks.isSecondaryWindow,
 }));

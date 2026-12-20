@@ -18,7 +18,7 @@ import { PEER_INBOX_LOCAL_STATE_FILE } from './peerInboxLocalStateCore.js';
 
 const log = createLogger('peer-inbox');
 
-function lifetime(): number | null {
+function accountLifetime(): number | null {
   if (isAppSessionBoundaryPending()) return null;
   const session = getActiveAppSession();
   const db = getCurrentDbClientSnapshot();
@@ -28,7 +28,9 @@ function lifetime(): number | null {
 // 宿主必须提供真实的回执绑定。队列与访客权限还未就绪时，不能注册只收不回的收件箱。
 export function createDesktopPeerInboxHolder(
   host: PeerInboxHost, bindPeerInboxTurnOutcome: PeerInboxHolderPorts['bindTurnOutcome'] = bindTurnOutcome,
+  authorized: () => boolean = () => true,
 ) {
+  const lifetime = () => authorized() ? accountLifetime() : null;
   let disposed = false;
   const holder = createPeerInboxHolder({
     host,
