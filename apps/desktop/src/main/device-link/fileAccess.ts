@@ -40,6 +40,7 @@ export function readRemoteDeviceFile(
     stream?: boolean;
     workdir?: string;
     relPath?: string;
+    previewBaseDir?: string;
     fallback?: () => Promise<DeviceFileResult>;
     assertCacheCurrent?: () => void;
   } = {},
@@ -78,6 +79,9 @@ export function readRemoteDeviceFile(
     }
     return response.result as DeviceFileResult;
   };
+  const fallback = !isSharedTaskPeer(device) && options.fallback
+    ? options.fallback
+    : () => fetch(false);
   return readDeviceFile<LocalFileResult>({
     cacheFirst: options.skipCache || options.cacheFirst === false || isSharedTaskPeer(device) ? undefined : {
       read: async () => {
@@ -153,7 +157,7 @@ export function readRemoteDeviceFile(
         if (options.signal?.aborted || !isCurrent())
           throw new Error('FILE_PEER_CANCELLED');
         if (!caps.ok) throw new Error('FILE_CAPABILITY_FAILED');
-        if (!(caps.result as { fileRead?: boolean })?.fileRead) return options.fallback();
+        if (!(caps.result as { fileRead?: boolean })?.fileRead) return fallback();
         const reference = await invoke(device, 'file-browser:remote-op', [
           { op: 'fileUrl', workdir: options.workdir, relPath: options.relPath },
         ]);
@@ -163,9 +167,10 @@ export function readRemoteDeviceFile(
         url = file.url;
         // The snapshot's limit may be smaller than the host's newer stat.
         // Retain it when replacing the caller path with the authorized reference.
-        if (options.maxBytes !== undefined) {
+        if (options.maxBytes !== undefined || options.previewBaseDir) {
           const bounded = new URL(url);
-          bounded.searchParams.set('maxBytes', String(options.maxBytes));
+          if (options.previewBaseDir) bounded.searchParams.set('baseDir', options.previewBaseDir);
+          if (options.maxBytes !== undefined) bounded.searchParams.set('maxBytes', String(options.maxBytes));
           url = bounded.toString();
         }
       }
@@ -189,6 +194,6 @@ export function readRemoteDeviceFile(
       }
       return result ? { ...result, ossKey: '' } : null;
     },
-    fallback: options.fallback ?? (() => fetch(false)),
+    fallback,
   }).then((result) => { if (!returnedCached) remember(result); return result; });
 }
