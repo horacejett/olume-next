@@ -1,3 +1,4 @@
+import { installAgentNetMediaBackend } from '../agentNetMediaRouting.js';
 /**
  * mediaFetch.test.ts — 被控端入方向媒体取件:原始媒体 URL → 本地路径解析 → 上传 OSS。
  * mock cache-store resolver + mediaTransfer + fs,验 scheme 路由 / 路径解析 / 上传委托,
@@ -819,4 +820,26 @@ describe('__testing.isInsideRealDir', () => {
     // 兄弟目录靠字符串前缀会误判成"在内"(`/a/bb` 以 `/a/b` 开头),必须按路径段比。
     expect(inside(path.resolve('/a/bb/c.png'), path.resolve('/a/b'))).toBe(false);
   });
+});
+
+it('同一图片不向另一个加密接收端复用引用', async () => {
+  let scope = 'one';
+  installAgentNetMediaBackend({
+    guard: () => () => {}, available: () => true, cacheScope: () => scope,
+    upload: vi.fn(), open: vi.fn(), remove: vi.fn(),
+  });
+  try {
+    imageResolve.mockReturnValue({ absPath: '/cache/a.png', mimeType: 'image/png' });
+    uploadLocalFile.mockImplementation(async () => ({
+      key: 'agent-net-v3/' + scope, size: 42, contentType: 'image/png',
+    }));
+    const arg = { url: 'xdt-image://task/a.png' };
+    expect((await fetchLocalMediaToOss(arg)).ossKey).toBe('agent-net-v3/one');
+    expect((await fetchLocalMediaToOss(arg)).ossKey).toBe('agent-net-v3/one');
+    scope = 'two';
+    expect((await fetchLocalMediaToOss(arg)).ossKey).toBe('agent-net-v3/two');
+    expect(uploadLocalFile).toHaveBeenCalledTimes(2);
+  } finally {
+    installAgentNetMediaBackend(null);
+  }
 });
