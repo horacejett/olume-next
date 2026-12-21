@@ -77,7 +77,28 @@ export function parseTrustedEndpointSnapshot(
 
 const bundledManifests = { cn: cnManifest, global: globalManifest };
 
-/** Custom/self-hosted discovery must never fall back to Cindy production. */
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 0x2f) end -= 1;
+  return value.slice(0, end);
+}
+
+export function getOfficialAgentNetPeerBase(apiBase: string): string | null {
+  const normalized = trimTrailingSlashes(apiBase.trim());
+  if (!normalized) return null;
+  const cnBase = trimTrailingSlashes(
+    (cnManifest.deviceLinkApiBaseUrl ?? '').trim(),
+  );
+  const globalBase = trimTrailingSlashes(
+    (globalManifest.deviceLinkApiBaseUrl ?? '').trim(),
+  );
+  if (!cnBase || !globalBase || cnBase === globalBase) return null;
+  if (normalized === cnBase) return globalBase;
+  if (normalized === globalBase) return cnBase;
+  return null;
+}
+
+/** 自托管地址不可回退至官方端点。 */
 export function getBundledEndpointManifest(
   region: ClientEndpointRegion,
   sourceUrl: string,

@@ -92,3 +92,5 @@ export * from "./voiceCall.js";
 export * from "./sshTunnel.js";
 export * from "./composerDraft.js";
 export * from "./metadataContinuity.js";
+export * from "./deviceNameMerge.js";
+export * from "./agentNetSwitch.js";
