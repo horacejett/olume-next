@@ -44,7 +44,12 @@ import { ImageMissingPlaceholder } from './ImageMissingPlaceholder';
 import { ChatLoadingImage } from './ChatLoadingImage';
 import { useRemoteMediaUrl } from '@/hooks/useRemoteMediaUrl';
 import { useRemoteMediaErrorRetry } from '@/hooks/useRemoteMediaErrorRetry';
-import { isRemoteMediaUrl } from '../../../shared/remoteMediaUrl';
+import {
+  isRemoteMediaUrl,
+  toRemoteMediaManualRetryUrl,
+  toRemoteMediaPreviewUrl,
+} from '../../../shared/remoteMediaUrl';
+import { DownloadImageMenuItem } from './DownloadImageMenuItem';
 import { useImageLoadFailure } from './useImageLoadFailure';
 import type { ToolMediaModelFile } from './AgentActionRow';
 
@@ -128,9 +133,9 @@ export function ChatImageView({
   };
   // Remote URLs retain bounded transport retries; local images share Markdown's
   // confirmed-missing diagnosis and focus/online retry, using the displayed URL.
-  const { errored, onLoadError } = useRemoteMediaErrorRetry(displaySrc);
-  const localFailure = useImageLoadFailure(displaySrc);
   const remote = isRemoteMediaUrl(displaySrc);
+  const { errored, onLoadError, retry: retryRemote, manualRetryToken } = useRemoteMediaErrorRetry(displaySrc);
+  const localFailure = useImageLoadFailure(remote ? undefined : displaySrc);
   const imageStatus = remote ? (errored ? 'unavailable' : null) : localFailure.status;
   // Right-click → 复制图片 / 打开图片所在目录. Mirrors MarkdownRenderer.LightboxImage
   // and ImageLightbox so user-attached 图和 assistant tool-output 图右键交互一致。
@@ -143,10 +148,22 @@ export function ChatImageView({
   const { canCopy, canReveal: canRevealInFolder, copyImage, revealImage } = useImageClipboard(displaySrc);
 
   if (imageStatus) {
-    return <ImageMissingPlaceholder filename={filename} status={imageStatus} />;
+    return (
+      <ImageMissingPlaceholder
+        filename={filename}
+        status={imageStatus}
+        onRetry={remote ? retryRemote : localFailure.canRetry ? localFailure.retry : undefined}
+      />
+    );
   }
 
   const { style, className } = VARIANT_STYLES[variant];
+
+  const previewSrc = remote ? toRemoteMediaPreviewUrl(displaySrc) : displaySrc;
+  const inlineSrc =
+    remote && manualRetryToken
+      ? toRemoteMediaManualRetryUrl(previewSrc, manualRetryToken)
+      : previewSrc;
 
   const showMenu = modelFile !== undefined || canCopy || canRevealInFolder;
 
@@ -193,7 +210,7 @@ export function ChatImageView({
     <>
       <ChatLoadingImage
         ref={previewTriggerRef}
-        src={displaySrc}
+        src={inlineSrc}
         alt={filename}
         style={style}
         className={cn(className, CHAT_FOCUS_CLASS, 'motion-reduce:transition-none')}
@@ -255,6 +272,7 @@ export function ChatImageView({
             />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" sideOffset={2}>
+            <DownloadImageMenuItem src={displaySrc} />
             {modelFile ? (
               <>
                 <DropdownMenuItem
