@@ -133,6 +133,7 @@ import {
   isSubscriptionDirectModel,
 } from '../../../shared/subscriptionModels';
 import { extractIpcError } from '@/utils/ipcError';
+import { sshCodexReadinessErrorKeys, type SshCodexCatalog } from '@/lib/sshCodexCatalog';
 import { isModelEnabled, useModelVisibilityVersion } from '@/state/modelVisibilityPrefs';
 import { seedDefaultFavorite } from '@/state/modelFavorites';
 import { useProviderModelMemoryVersion } from '@/state/providerModelMemory';
@@ -719,7 +720,7 @@ interface ModelSelectorProps {
   localPluginEngines?: LocalPluginEnginePicker;
   /** Authoritative surface-specific allowlist (e.g. one-shot or vision routes). */
   providersOverride?: ProviderView[];
-  providersOverrideState?: { status: 'loading' | 'error' | 'ready'; refresh: () => void };
+  providersOverrideState?: Pick<SshCodexCatalog, 'status' | 'readinessError' | 'refresh'>;
   currentSelection?: SessionRuntimeProfileProjection;
   /** Open recovery for the selected source; generic Add model navigation stays separate. */
   onReconnectSource?: () => void;
@@ -3259,8 +3260,10 @@ function ModelSelectorContentView({
     [cc.capabilities, codex.capabilities, pi.capabilities, onFastModeChange, onUnifiedSelect, fastModeConfigurable],
   );
 
-  if (providersOverrideState && providersOverrideState.status !== 'ready') {
-    return <RemoteModelLoadNotice status={providersOverrideState.status} onRetry={providersOverrideState.refresh} />;
+  if (providersOverrideState?.status === 'loading' || providersOverrideState?.status === 'error') {
+    const message = providersOverrideState.readinessError
+      ? t(sshCodexReadinessErrorKeys[providersOverrideState.readinessError]) : undefined;
+    return <RemoteModelLoadNotice status={providersOverrideState.status} message={message} onRetry={providersOverrideState.refresh} />;
   }
 
   const localCatalogNotice = !deviceId && !providersOverride && localProviders.error

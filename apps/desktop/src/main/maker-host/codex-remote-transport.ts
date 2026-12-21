@@ -34,6 +34,7 @@ import path from 'node:path';
 
 import type { RemoteHost, ExecStreamHandle } from '@cindy/maker-remote-ssh';
 import { REMOTE_INSTALL_ROOT } from '@cindy/maker-remote-ssh';
+import { createIpcError } from '../../shared/ipc-errors.js';
 
 // ws lib doesn't export Receiver / Sender from its main entry — they live as
 // internal classes under ws/lib/. The package's `exports` field also
@@ -165,6 +166,80 @@ interface DaemonVersionOutput {
   [k: string]: unknown;
 }
 
+function codexCommand(installRoot: string, subArgs: string[], sourceAgentProxy: boolean): string {
+  const wrapper = `
+INSTALL_ROOT="${installRoot}"
+export CODEX_HOME="$INSTALL_ROOT/codex-home"
+CODEX="$CODEX_HOME/packages/standalone/current/codex"
+if [ ! -x "$CODEX" ]; then
+  printf 'codex not installed at %s — run P1 install flow first\\n' "$CODEX" >&2
+  exit 127
+fi
+${sourceAgentProxy ? 'if [ -f "$INSTALL_ROOT/agent-proxy.env" ]; then . "$INSTALL_ROOT/agent-proxy.env"; fi' : ''}
+exec "$CODEX" "$@"
+`.trim();
+  const quotedArgs = subArgs.map(shellQuote).join(' ');
+  return `bash -c ${shellQuote(wrapper)} _ ${quotedArgs}`;
+}
+
+function readDaemonSocket(raw: string): string | undefined {
+  const parsed = JSON.parse(raw) as DaemonVersionOutput | null;
+  const socket = parsed?.socketPath ?? parsed?.socket_path;
+  return typeof socket === 'string' && socket.length > 0 ? socket : undefined;
+}
+
+const DAEMON_SOCKET_MISSING = 'No such file or directory (os error 2)';
+const DAEMON_SOCKET_PERMISSION = 'Permission denied (os error 13)';
+
+export async function probeSshCodexDaemon(
+  remoteHost: Pick<RemoteHost, 'exec'>,
+  assertCurrent: () => void,
+  requireDefiniteStop = false,
+  signal?: AbortSignal,
+): Promise<string> {
+  const run = (args: string[]) => {
+    assertCurrent();
+    signal?.throwIfAborted();
+    return remoteHost.exec(`LC_ALL=C ${codexCommand(REMOTE_INSTALL_ROOT, args, false)}`, {
+      timeoutMs: 5_000, maxOutputBytes: 16 * 1024, label: 'codex-daemon-readiness',
+      signal, beforeDispatch: assertCurrent,
+    });
+  };
+  const help = await run(['app-server', 'daemon', 'version', '--help']);
+  assertCurrent();
+  signal?.throwIfAborted();
+  if (help.exitCode == null || help.signal || help.truncated) {
+    throw createIpcError('SSH_EXEC_FAILED', 'Could not verify the remote Codex command');
+  }
+  if (help.exitCode === 127) throw createIpcError('REMOTE_CODEX_NOT_INSTALLED', 'Codex is not installed on the SSH host');
+  if (help.exitCode !== 0) {
+    throw createIpcError('REMOTE_CODEX_INCOMPATIBLE', 'The SSH Codex version does not support daemon status');
+  }
+  const version = await run(['app-server', 'daemon', 'version']);
+  assertCurrent();
+  signal?.throwIfAborted();
+  if (version.exitCode == null || version.signal || version.truncated
+      || (requireDefiniteStop && ![0, 1].includes(version.exitCode))) {
+    throw createIpcError('SSH_EXEC_FAILED', 'Could not verify the remote Codex daemon status');
+  }
+  if (version.exitCode === 0) {
+    try {
+      const socket = readDaemonSocket(version.stdout);
+      if (socket?.startsWith('/') && !/[\x00-\x1f\x7f]/.test(socket)) return socket;
+    } catch { }
+    throw createIpcError('REMOTE_CODEX_INCOMPATIBLE', 'The SSH Codex daemon returned an incompatible status');
+  }
+  if (requireDefiniteStop) {
+    if (version.stderr.includes(DAEMON_SOCKET_PERMISSION)) {
+      throw createIpcError('SSH_EXEC_FAILED', 'Permission denied reading the SSH Codex daemon socket');
+    }
+    if (!version.stderr.includes(DAEMON_SOCKET_MISSING)) {
+      throw createIpcError('SSH_EXEC_FAILED', 'Could not verify the remote Codex daemon status');
+    }
+  }
+  throw createIpcError('REMOTE_CODEX_DAEMON_UNAVAILABLE', 'The SSH Codex daemon is not ready');
+}
+
 type State = 'connecting' | 'open' | 'closed';
 
 /**
@@ -200,26 +275,7 @@ export function createSshDaemonTransport(opts: SshDaemonTransportOptions): Trans
   // reconcile 写入 (export HTTPS_PROXY=http://127.0.0.1:<forwardPort> 等)。
   // daemon bootstrap / 一次性命令统一 source — codex 的后端流量因此经隧道
   // 流回用户本地 Proxy。文件不存在 = 功能未开启, 直连。
-  const codexCmd = (subArgs: string[]): string => {
-    // installRoot is interpolated UNQUOTED so the default `$HOME/.xdt-server/v1`
-    // gets shell-expanded remotely. We don't know remote $HOME from the client
-    // side, and asking up-front is an extra round trip. Caller overrides are
-    // treated as bash expressions (e.g. `$HOME/...` or `/abs`); default is
-    // fixed + test overrides are caller-controlled, so injection isn't real.
-    const wrapper = `
-INSTALL_ROOT="${installRoot}"
-export CODEX_HOME="$INSTALL_ROOT/codex-home"
-CODEX="$CODEX_HOME/packages/standalone/current/codex"
-if [ ! -x "$CODEX" ]; then
-  printf 'codex not installed at %s — run P1 install flow first\\n' "$CODEX" >&2
-  exit 127
-fi
-if [ -f "$INSTALL_ROOT/agent-proxy.env" ]; then . "$INSTALL_ROOT/agent-proxy.env"; fi
-exec "$CODEX" "$@"
-`.trim();
-    const quotedArgs = subArgs.map(shellQuote).join(' ');
-    return `bash -c ${shellQuote(wrapper)} _ ${quotedArgs}`;
-  };
+  const codexCmd = (subArgs: string[]): string => codexCommand(installRoot, subArgs, true);
 
   const lineHandlers = new Set<LineHandler>();
   const stderrHandlers = new Set<StderrHandler>();

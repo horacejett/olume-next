@@ -118,3 +118,32 @@ describe('SSH Codex model discovery', () => {
     })).toEqual({ ok: false, reason: 'catalog-error' });
   });
 });
+
+describe('SSH Codex readiness on creation and retry', () => {
+  it.each([
+    ['REMOTE_CODEX_NOT_INSTALLED', 'codex-not-installed'],
+    ['REMOTE_CODEX_INCOMPATIBLE', 'codex-incompatible'],
+    ['REMOTE_CODEX_NOT_SIGNED_IN', 'codex-not-signed-in'],
+    ['REMOTE_CODEX_DAEMON_UNAVAILABLE', 'codex-daemon-unavailable'],
+    ['SSH_HOST_UNVERIFIED', 'ssh-trust-required'],
+    ['SSH_HOST_KEY_MISMATCH', 'ssh-trust-required'],
+    ['SSH_PASSPHRASE_REQUIRED', 'ssh-passphrase-required'],
+    ['PRECONDITION_FAILED', 'catalog-loading'],
+    ['UNRECOGNIZED', 'catalog-error'],
+  ])('classifies %s after IPC serialization', async (code, reason) => {
+    list.mockRejectedValue(new Error(`Error invoking remote method: Error: [${code}] Remote failure`));
+    await expect(loadSshSessionModelSelection('builder')).resolves.toEqual({ ok: false, reason });
+  });
+
+  it('preserves a hint through a disconnect, clearing it on successful retry', async () => {
+    list.mockRejectedValueOnce(new Error('[REMOTE_CODEX_INCOMPATIBLE] failure'))
+      .mockResolvedValue(providers('updated'));
+    const view = renderHook(() => useSshCodexProviders('builder'));
+    await waitFor(() => expect(view.result.current.readinessError).toBe('codex-incompatible'));
+    act(() => statusChanged({ config: { id: 'builder' }, status: 'disconnected' } as RemoteHostSnapshot));
+    expect(view.result.current.readinessError).toBe('codex-incompatible');
+    act(() => view.result.current.refresh());
+    await waitFor(() => expect(view.result.current.status).toBe('ready'));
+    expect(view.result.current.readinessError).toBeUndefined();
+  });
+});

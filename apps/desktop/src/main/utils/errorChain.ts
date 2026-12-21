@@ -9,6 +9,39 @@
  */
 
 const MAX_CAUSE_DEPTH = 4;
+const MAX_AGGREGATE_ERRORS = 5;
+
+const TRANSPORT_ERROR_CODES = [
+  'ETIMEDOUT',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ECONNABORTED',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_SOCKET',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'CERT_HAS_EXPIRED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+] as const;
+
+type TransportErrorCode = typeof TRANSPORT_ERROR_CODES[number];
+export type SafeTransportErrorCode = TransportErrorCode | 'CLIENT_TIMEOUT' | 'ABORTED' | 'UNKNOWN';
+
+const CHROMIUM_TRANSPORT_CODES: ReadonlyMap<string, TransportErrorCode> = new Map([
+  ['net::ERR_TIMED_OUT', 'ETIMEDOUT'],
+  ['net::ERR_CONNECTION_TIMED_OUT', 'ETIMEDOUT'],
+  ['net::ERR_CONNECTION_REFUSED', 'ECONNREFUSED'],
+  ['net::ERR_CONNECTION_RESET', 'ECONNRESET'],
+  ['net::ERR_CONNECTION_ABORTED', 'ECONNABORTED'],
+  ['net::ERR_NAME_NOT_RESOLVED', 'ENOTFOUND'],
+  ['net::ERR_CERT_COMMON_NAME_INVALID', 'ERR_TLS_CERT_ALTNAME_INVALID'],
+]);
 
 /**
  * 单个 Error → 可读片段:message 为空时回退 errno / name,message 不含 errno
@@ -39,4 +72,44 @@ export function describeErrorChain(err: unknown): string {
     current = current.cause;
   }
   return parts.filter(Boolean).join(' <- ');
+}
+
+function aggregateErrors(error: unknown): unknown[] {
+  if (!(error instanceof AggregateError)) return [];
+  const errors: unknown = error.errors;
+  return Array.isArray(errors) ? errors : [];
+}
+
+function findTransportErrorCode(err: unknown, depth: number): TransportErrorCode | undefined {
+  if (err === null || typeof err !== 'object') return;
+  try {
+    const value = err as { code?: unknown; errno?: unknown; cause?: unknown };
+    const code = value.code;
+    const errno = value.errno;
+    const knownCode = TRANSPORT_ERROR_CODES.find(candidate => candidate === code)
+      ?? TRANSPORT_ERROR_CODES.find(candidate => candidate === errno)
+      ?? (err instanceof Error ? CHROMIUM_TRANSPORT_CODES.get(err.message) : undefined);
+    if (knownCode || depth >= MAX_CAUSE_DEPTH) return knownCode;
+
+    const causeCode = findTransportErrorCode(value.cause, depth + 1);
+    if (causeCode) return causeCode;
+    const errors = aggregateErrors(err);
+    const count = Math.min(errors.length, MAX_AGGREGATE_ERRORS);
+    for (let index = 0; index < count; index += 1) {
+      const entryCode = findTransportErrorCode(errors[index], depth + 1);
+      if (entryCode) return entryCode;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export function extractSafeTransportErrorCode(
+  err: unknown,
+  opts?: { timedOut?: boolean; aborted?: boolean },
+): SafeTransportErrorCode {
+  if (opts?.timedOut) return 'CLIENT_TIMEOUT';
+  if (opts?.aborted) return 'ABORTED';
+  return findTransportErrorCode(err, 0) ?? 'UNKNOWN';
 }

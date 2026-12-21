@@ -188,7 +188,8 @@ import { resetProviderModelAutoRefreshCooldowns } from './provider-model-auto-re
 import { clearProviderModelMemoryCache, getThinkingEnabledFromMemory } from './newMakerDefaultsCache.js';
 import { registerUsagePricing, clearUsagePricing } from './model-usage-pricing.js';
 import { getSessionFastMode } from './session-effort-store.js';
-import { createSshDaemonTransport } from './codex-remote-transport.js';
+import { createSshDaemonTransport, probeSshCodexDaemon } from './codex-remote-transport.js';
+import { isIpcError } from '../../shared/ipc-errors.js';
 import { getRemoteSshPool, broadcastSilentInstallStatus, ensureRemoteAgentInstalledOrInstall } from '../remote-ssh/index.js';
 import {
   getRemoteAgentProxyEnv,
@@ -3341,8 +3342,12 @@ export async function listSshCodexProviders(hostId: string) {
   const remote = getRemoteSshPool().get(hostId);
   if (!remote || remote.getStatus() !== 'ready') throw new Error('SSH host is not connected');
   let changed = false;
+  let diagnostic: AbortController | undefined;
   const stop = remote.onStatus((snapshot) => {
-    if (snapshot.status !== 'ready') changed = true;
+    if (snapshot.status !== 'ready') {
+      changed = true;
+      diagnostic?.abort();
+    }
   });
   const assertCurrent = () => {
     if (changed || getActiveAppSession().generation !== owner ||
@@ -3356,9 +3361,30 @@ export async function listSshCodexProviders(hostId: string) {
     getMaker();
     const agent = _codexAgent;
     if (!agent) throw new Error('Codex is not ready');
-    const models = await agent.listRemoteModels(hostId);
-    assertCurrent();
-    if (_codexAgent !== agent) throw new Error('Codex runtime changed');
+    const assertCurrentAgent = () => {
+      assertCurrent();
+      if (_codexAgent !== agent) throw new Error('Codex runtime changed');
+    };
+    const models = await agent.listRemoteModels(hostId).catch(async (error: unknown) => {
+      assertCurrentAgent();
+      if (isIpcError(error) || (error instanceof Error && error.name === 'AbortError')) throw error;
+      // 原始 RPC 无法区分安装、版本和守护进程故障。仅对同一连接做只读探测，不重连或再安装。
+      diagnostic = new AbortController();
+      // 传入 signal，使超时也覆盖 SSH 等待分配通道的阶段。两轮探测共用 5 秒。
+      const deadline = setTimeout(() => diagnostic?.abort(), 5_000);
+      deadline.unref?.();
+      try {
+        await probeSshCodexDaemon(remote, assertCurrentAgent, false, diagnostic.signal);
+      } catch (failure) {
+        assertCurrentAgent();
+        if (isIpcError(failure)) throw failure;
+      } finally {
+        clearTimeout(deadline);
+      }
+      assertCurrentAgent();
+      throw error;
+    });
+    assertCurrentAgent();
     return [remoteCodexProvider(models)];
   } finally {
     stop();
