@@ -72,6 +72,9 @@ import { agentOptionOf } from './agentOptions';
 import type { SelectableVendor } from '@/lib/agentVendors';
 import { FastModeToggle } from './FastModeToggle';
 import {
+  ModelGroupsPickerSection, buildModelGroupPickerRows, matchModelGroupRows, type ModelGroupsPickerProps,
+} from './ModelGroupsPickerSection';
+import {
   UnifiedModelPanel,
   type UnifiedModelPanelProps,
   type UnifiedSelectedRow,
@@ -709,6 +712,7 @@ export interface LocalPluginEnginePicker {
 }
 
 interface ModelSelectorProps {
+  modelGroups?: ModelGroupsPickerProps;
   localPluginEngines?: LocalPluginEnginePicker;
   /** Authoritative surface-specific allowlist (e.g. one-shot or vision routes). */
   providersOverride?: ProviderView[];
@@ -916,6 +920,7 @@ interface ModelSelectorProps {
 }
 
 interface ModelSelectorContentProps {
+  modelGroups?: ModelGroupsPickerProps;
   providersOverride?: ProviderView[];
   providersOverrideState?: ModelSelectorProps['providersOverrideState'];
   modelId: string;
@@ -1212,6 +1217,7 @@ function ModelSelectorContentView({
   unifiedSelectionPolicy = 'personalized',
   selectedFavoriteUid = null,
   onSessionFavoriteAnchorChange,
+  modelGroups,
   onUnifiedSelect,
   reselectEmitsChange = false,
   selectedRowClickOpensConfiguration = false,
@@ -3342,7 +3348,7 @@ function ModelSelectorContentView({
     // 选中直通带上这一行属于哪台电脑(仅远程 Agent 入口);落点不同由调用方连运行位置一起换。
     const withAgentDevice = remoteAgent ? { agentDevice: remoteBrowseDevice } : {};
     // 浏览的不是草稿当前落点的目录时,没有任何一行是「正在用的那一行」;归组的任务在组那一项里显示为正在用的。
-    const panelSelection = browsingSelectedCatalog
+    const panelSelection = browsingSelectedCatalog && !modelGroups?.active
       ? { providerId: activeSourceId, modelId }
       : browsingBoundGroupEntry
         ? { providerId: boundEntry!.providerId, modelId }
@@ -3546,6 +3552,10 @@ function ModelSelectorContentView({
               excludeChatBridgedCodex ? 1 : 0,
               remoteProviders.modelVisibilityOverrides ? 'ov' : 'no-ov',
             ].join('|')}
+            modelGroupsView={modelGroups && browsingSelectedCatalog &&
+              matchModelGroupRows(buildModelGroupPickerRows(modelGroups.config, t), query) > 0 ? (
+                <ModelGroupsPickerSection picker={modelGroups} query={query} onPicked={() => onDismiss?.()} />
+              ) : undefined}
             query={query}
             // field 形态的面板宽度绑 trigger,定宽 sizer 无用武之地(见该 prop 说明)。
             panelWidthFluid={fluidWidth}
@@ -3976,6 +3986,7 @@ function ModelSelectorContentView({
 }
 
 export function ModelSelector({
+  modelGroups,
   localPluginEngines,
   providersOverride,
   providersOverrideState,
@@ -4517,7 +4528,8 @@ export function ModelSelector({
     engine => engine.providerId === localPluginEngines.selection?.providerId,
   );
   const selectedEngineModel = selectedEngine?.models.find(model => model.id === localPluginEngines?.selection?.modelId);
-  const pluginModelLabel = localPluginEngines?.lockedModelLabel ?? (
+  const groupName = modelGroups?.active && modelGroups.config.routes.find(route => route.id === modelGroups.active?.id)?.name;
+  const overrideLabel = groupName ?? localPluginEngines?.lockedModelLabel ?? (
     selectedEngine && selectedEngineModel
       ? `${selectedEngine.name} · ${selectedEngineModel.displayName}`
       : localPluginEngines?.selection
@@ -4535,7 +4547,7 @@ export function ModelSelector({
       onClick={morphEnabled ? () => handleOpenChange(!openRef.current) : undefined}
       aria-expanded={open && !disabled}
       aria-haspopup="listbox"
-      title={pluginModelLabel ?? triggerTitle}
+      title={overrideLabel ?? triggerTitle}
       className={cn(
         'flex min-w-0 max-w-full items-center gap-1 transition-colors',
         isFieldTrigger
@@ -4562,13 +4574,13 @@ export function ModelSelector({
         // device-link 远程切换 in-flight:置灰 + 禁用点击(复用本文件 disabled 行的 opacity-50 习惯)。
         (switching || disabled) && 'pointer-events-none opacity-50',
       )}
-      aria-label={pluginModelLabel ?? ariaLabel}
+      aria-label={overrideLabel ?? ariaLabel}
     >
       {agentIdentity?.state === 'pending' && (
         <Clock3 size={dense ? 11 : 12} data-model-selection-pending aria-hidden className="shrink-0 text-[var(--model-trigger-meta)]" />
       )}
-      {pluginModelLabel ? (
-        <span className="truncate text-13 font-medium">{pluginModelLabel}</span>
+      {overrideLabel ? (
+        <span className="truncate text-13 font-medium">{overrideLabel}</span>
       ) : noSource ? (
         <>
           <PlugZap
@@ -4809,9 +4821,13 @@ export function ModelSelector({
   );
 
   const pluginEngineOptions = localPluginEngines?.choices;
-  const clearPluginSelectionAfter = async (change: void | boolean | Promise<void | boolean>) => {
+  const hasOverride = !!(localPluginEngines?.selection || modelGroups?.active);
+  const clearOverrideAfter = async (change: void | boolean | Promise<void | boolean>) => {
     const applied = await change;
-    if (applied !== false) localPluginEngines?.select?.();
+    if (applied !== false) {
+      if (modelGroups?.active) modelGroups.onSelect(null);
+      if (localPluginEngines?.selection) localPluginEngines.select?.();
+    }
     return applied;
   };
   const content = (
@@ -4839,7 +4855,7 @@ export function ModelSelector({
           )))}
         </div>
       )}
-      {showSourceDisconnected && onReconnectSource && !deviceId && (
+      {!groupName && showSourceDisconnected && onReconnectSource && !deviceId && (
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-default)] px-3 py-2" role="status">
           <span className="min-w-0 truncate text-12 text-[var(--text-secondary)]">
             {disconnectedProvider ? providerDisplayName(disconnectedProvider, t) : currentProviderId} · {sourceIssueLabel}
@@ -4850,10 +4866,11 @@ export function ModelSelector({
         </div>
       )}
     <ModelSelectorContentView
+      modelGroups={modelGroups}
       modelId={modelId}
       effort={effort}
-      onModelChange={localPluginEngines?.selection
-        ? (next) => clearPluginSelectionAfter(onModelChange(next))
+      onModelChange={hasOverride
+        ? (next) => clearOverrideAfter(onModelChange(next))
         : onModelChange}
       onEffortChange={onEffortChange}
       fastMode={fastMode}
@@ -4871,8 +4888,8 @@ export function ModelSelector({
       taskStarted={taskStarted}
       maxVisibleModelRows={maxVisibleModelRows}
       currentProviderId={currentProviderId}
-      onProviderChange={onProviderChange && localPluginEngines?.selection
-        ? (...args) => clearPluginSelectionAfter(onProviderChange(...args))
+      onProviderChange={onProviderChange && hasOverride
+        ? (...args) => clearOverrideAfter(onProviderChange(...args))
         : onProviderChange}
       onNavigateToProviders={onNavigateToProviders}
       configurationEnabled={configurationEnabled}
@@ -4885,10 +4902,10 @@ export function ModelSelector({
       unifiedSelectionPolicy={unifiedSelectionPolicy}
       selectedFavoriteUid={selectedFavoriteUid}
       onSessionFavoriteAnchorChange={onSessionFavoriteAnchorChange}
-      onUnifiedSelect={onUnifiedSelect && localPluginEngines?.selection
-        ? selection => clearPluginSelectionAfter(onUnifiedSelect(selection))
+      onUnifiedSelect={onUnifiedSelect && hasOverride
+        ? selection => clearOverrideAfter(onUnifiedSelect(selection))
         : onUnifiedSelect}
-      reselectEmitsChange={!!pluginModelLabel || reselectEmitsChange}
+      reselectEmitsChange={!!overrideLabel || reselectEmitsChange}
       selectedRowClickOpensConfiguration={selectedRowClickOpensConfiguration}
       pointerRevealRequiresIntent={morphEnabled}
       optionsPanelUsesLayoutPositioning={isCreateAgentVariant}

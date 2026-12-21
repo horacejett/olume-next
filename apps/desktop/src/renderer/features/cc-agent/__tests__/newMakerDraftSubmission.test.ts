@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { buildUserProvider, getModel, type PiReasoningEffort, type ProviderView } from '@cindy/model-providers';
 import { resolveSessionExecutionSelection } from '../../../../main/maker-ipc/sessionExecutionSelection';
+import { resolveDraftModelGroup } from '../../model-groups/draftModelGroupRouting';
 import * as draftEffort from '../newMakerDraftModelPrefs';
 import { resolveDeviceLinkSubmission } from '../deviceLinkCreateArgs';
 import { parseRemoteWorktreeCreateResult } from '../remotePrecreatedWorktree';
@@ -61,6 +62,7 @@ function provider(id = providerId, efforts: PiReasoningEffort[] = []): ProviderV
 
 async function submit(options: {
   entry?: 'send' | 'goal';
+  group?: 'routed' | 'unavailable' | 'missing' | 'owner-changed';
   effort?: Effort;
   submittedEffort?: Effort;
   model?: string;
@@ -142,6 +144,10 @@ async function submit(options: {
     sessionId: params.id, agentKind: params.agentKind, workDir: params.workingDir ?? '/fixture/acp',
   }));
   vi.stubGlobal('window', { electronAPI: {
+    modelGroups: { resolve: vi.fn(async () => {
+      if (options.group === 'owner-changed') ownerCurrent = false;
+      return { outcome: options.group, route: { agentKind: 'pi', model: modelId, providerId: 'other', effort: 'high' } };
+    }) },
     deviceLink: { invoke: invokeRemote },
     worktreeCreate: vi.fn(async () => ({ ok: true, meta: { path: worktreePath, branch: 'cindy/creator' } })),
     localDb: { sessions: { create: ipcCreate } }, maker: {
@@ -156,7 +162,10 @@ async function submit(options: {
     catch (error) { errors.push(error); return null; }
   });
   const sendMessage = vi.fn(async (_id, _text, model, effort) => {
-    if (!options.localPlugin) admit({ model, effort, agentKind, providerId: selectedProviderId });
+    if (!options.localPlugin) admit({
+      model, effort, agentKind,
+      providerId: options.group ? ipcCreate.mock.calls[0]?.[0].providerId : selectedProviderId,
+    });
     return true;
   });
   let done!: () => void;
@@ -177,7 +186,10 @@ async function submit(options: {
     localPluginEngineChoices: [{ key: 'official:agy', providerId: localPluginProviderId, models:
       options.localPlugin === 'unavailable-model' ? [] : [{ id: localPluginModelId }],
     }],
-    discardProvisionalDraftTask: async () => {},
+    activeModelGroup: options.group ? { type: 'route', id: 'team' } : null,
+    resolveDraftModelGroup: vi.fn(resolveDraftModelGroup),
+    dbToMakerAgentKind: (kind: string) => kind === 'cc' ? 'claude-code' : kind,
+    discardProvisionalDraftTask: vi.fn(async () => {}),
     pluginEngineTaskRef: { current: undefined },
     pickLocalPluginEngine: vi.fn(),
     sendInFlightRef: { current: false }, effectiveCollab: { enabled: !!options.worktreeSkillsAfterCollab },
@@ -259,6 +271,30 @@ async function submit(options: {
 }
 
 describe('homepage submission to Main admission and first-message handoff', () => {
+  it('resolves a local model group at send time and submits the exact alternate source through Main', async () => {
+    const result = await submit({ group: 'routed', providers: [provider(), provider('other', ['high'])] });
+    expect(result.errors).toEqual([]);
+    expect(result.environment.resolveDraftModelGroup).toHaveBeenCalledWith({ type: 'route', id: 'team' });
+    expect(result.environment.discardProvisionalDraftTask).toHaveBeenCalledOnce();
+    expect(result.ipcCreate.mock.calls[0][0]).toMatchObject({ agentKind: 'pi', providerId: 'other', model: modelId, effort: 'high' });
+    expect(result.sendMessage.mock.calls[0].slice(0, 4)).toEqual(['created', 'hello', modelId, 'high']);
+  });
+
+  it('uses the same local group for a new goal', async () => {
+    const result = await submit({ entry: 'goal', group: 'routed', providers: [provider(), provider('other', ['high'])] });
+    expect(result.errors).toEqual([]);
+    expect(result.ipcCreate.mock.calls[0][0]).toMatchObject({ providerId: 'other', model: modelId, effort: 'high' });
+    expect(result.setGoal).toHaveBeenCalledOnce();
+  });
+
+  it.each(['unavailable', 'missing', 'owner-changed'] as const)('keeps the draft when model group resolution returns %s', async group => {
+    const result = await submit({ group });
+    expect(result.errors).toEqual([]);
+    expect(result.ipcCreate).not.toHaveBeenCalled();
+    expect(result.sendMessage).not.toHaveBeenCalled();
+    expect(result.environment.navigate).not.toHaveBeenCalled();
+  });
+
   it('uses the chosen local plugin and its exact model instead of the draft builtin', async () => {
     const result = await submit({ localPlugin: 'ready' });
     expect(result.errors).toEqual([]);

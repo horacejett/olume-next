@@ -497,6 +497,7 @@ function isPointInsideElement(
 }
 
 interface ChatInputProps {
+  modelGroups?: import('./ModelGroupsPickerSection').ModelGroupsPickerProps;
   localPluginEngines?: import('./ModelSelector').LocalPluginEnginePicker;
   onSend: (
     message: string,
@@ -1229,6 +1230,7 @@ function resolveModelThinkingIntent(input: {
 }
 
 export function ChatInput({
+  modelGroups,
   localPluginEngines,
   onSend,
   onComposerTyping,
@@ -9596,6 +9598,7 @@ export function ChatInput({
                     : useNarrowToolbar ? 'min-w-0 shrink' : undefined}
                 >
                   {!sessionModelLoading && <ModelSelector
+                    modelGroups={modelGroups}
                     localPluginEngines={localPluginEngines}
                     providersOverride={sshCodexHostId ? sshCodexProviders.providers : undefined}
                     providersOverrideState={sshCodexHostId ? sshCodexProviders : undefined}
