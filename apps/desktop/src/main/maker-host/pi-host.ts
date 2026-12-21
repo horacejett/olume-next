@@ -57,6 +57,7 @@ import type {
 } from '@cindy/maker-core';
 import {
   PI_REASONING_EFFORTS,
+  discoveredVideoModelMaxOutput,
   resolvePiModelRoute,
   runtimeCustomProviderId,
   storedCustomProviderId,
@@ -1460,6 +1461,13 @@ export function buildPiNativeProvidersFromConfigs(
           nativeAnthropicBaseUrl ??
           (m.api && m.route ? m.route.baseUrl :
             m.route && explicitRouteApi === modelApi ? explicitRoute?.baseUrl : nativeGoogleBaseUrl);
+        const maxTokens =
+          resolved?.maxOutput ??
+          bundledModel?.maxTokens ??
+          discoveredVideoModelMaxOutput(m.id) ??
+          (m.selectedInterface?.wireModelId
+            ? discoveredVideoModelMaxOutput(m.selectedInterface.wireModelId)
+            : undefined);
         const spec = {
           id: m.id,
           ...(m.selectedInterface ? { wireId: m.selectedInterface.wireModelId } : {}),
@@ -1472,8 +1480,7 @@ export function buildPiNativeProvidersFromConfigs(
           name: m.name ?? bundledModel?.name,
           // 下发文件明确写出的上下文优先；本地 Pi 目录只补缺失值。
           contextWindow: m.contextWindow ?? bundledModel?.contextWindow,
-          ...(resolved?.maxOutput !== undefined || bundledModel?.maxTokens !== undefined
-            ? { maxTokens: resolved?.maxOutput ?? bundledModel?.maxTokens } : {}),
+          ...(maxTokens !== undefined ? { maxTokens } : {}),
           ...(m.supportsImageInput !== undefined
             ? { input: (m.supportsImageInput ? ['text', 'image'] : ['text']) as Array<'text' | 'image'> }
             : bundledModel?.input ? { input: [...bundledModel.input] } : {}),
