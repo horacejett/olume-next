@@ -1,4 +1,27 @@
 {
+  "downloadProgress": {
+    "bytes": "{{done}} / {{total}}",
+    "eta": "{{time}} 남음",
+    "attempt": "{{attempt}}번째 시도",
+    "phase": {
+      "preparing": "준비 중…",
+      "queued": "대기 중…",
+      "downloading": "다운로드 중…",
+      "retrying": "다시 시도 중…",
+      "verifying": "확인 중…",
+      "installing": "설치 중…",
+      "paused": "일시 중지됨",
+      "completed": "완료됨",
+      "failed": "다운로드 실패",
+      "cancelled": "취소됨"
+    },
+    "retry": {
+      "slow": "연결이 느려 다시 연결하는 중…",
+      "network": "연결이 끊겨 다시 시도하는 중…",
+      "timeout": "연결 시간이 초과되어 다시 시도하는 중…",
+      "server": "서버가 혼잡해 다시 시도하는 중…"
+    }
+  },
   "peerInbox": {
     "messageSource": "{{name}} 님의 OLUME가 보냄",
     "messageSourceUnnamed": "OLUME 메시지",
@@ -2695,7 +2718,13 @@
         "busy": "다른 Pi 업데이트가 진행 중입니다.",
         "installFailed": "Pi 설치에 실패하여 이전 버전을 계속 사용합니다. 네트워크와 디스크 여유 공간을 확인한 후 다시 시도해 주세요.",
         "openFailed": "릴리스 노트를 열 수 없습니다.",
-        "restartRequired": "Pi {{version}}이 설치되었습니다. {{appName}}를 재시작하면 사용할 수 있습니다."
+        "restartRequired": "Pi {{version}}이 설치되었습니다. {{appName}}를 재시작하면 사용할 수 있습니다.",
+        "verifying": "결과 확인 중…",
+        "selectedRestart": "{{version}} 선택됨. {{appName}}를 다시 시작하면 적용",
+        "notApplied": "Pi {{version}}이(가) 설치되지 않아 이전 버전을 계속 사용합니다. 다시 시도할 수 있습니다.",
+        "notNewer": "이 Pi 버전 이상을 이미 사용하고 있습니다.",
+        "versionUnknown": "지금은 현재 Pi 버전을 확인할 수 없습니다. 잠시 후 다시 시도하세요.",
+        "selectionInvalid": "선택한 버전을 사용할 수 없습니다. 복구하려면 버전을 설치하세요."
       },
       "openSourceAttribution": "Cindy 기반 · Apache-2.0"
     },

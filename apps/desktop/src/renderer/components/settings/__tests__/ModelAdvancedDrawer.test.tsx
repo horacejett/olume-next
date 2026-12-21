@@ -684,6 +684,14 @@ describe('model advanced editor', () => {
     expect(input.getAttribute('aria-invalid')).toBe('true');
   });
 
+  it('keeps the saved primary effort when another harness has a different default', () => {
+    vi.mocked(getProviderModelEffort).mockImplementation((agent) => agent === 'codex' ? 'max' : undefined);
+    draw({ ...model, efforts: ['low', 'high', 'max'], defaultEffort: 'low' }, 'low');
+
+    expect(screen.getByRole('radio', { name: 'effortLevels.max' }).getAttribute('aria-checked'))
+      .toBe('true');
+  });
+
   it('retains a mixed saved selection without showing per-engine default labels', () => {
     draw(model, 'low');
     expect(screen.getByText('settings.providers.models.advanced.effortMixed')).toBeTruthy();
@@ -695,9 +703,9 @@ describe('model advanced editor', () => {
     expect(setProviderModelEffort).toHaveBeenCalledWith('claude-code', 'openai', 'chatgpt/gpt-6', 'high');
   });
 
-  it('shows one selected depth when another harness needs a supported-level mapping', () => {
+  it('shows actual engine differences even when one choice maps to both levels', () => {
     render(drawer(model, 'low', ['low']));
-    expect(screen.queryByText('settings.providers.models.advanced.effortMixed')).toBeNull();
+    expect(screen.getByText('settings.providers.models.advanced.effortMixed')).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'effortLevels.high' }).getAttribute('aria-checked'))
       .toBe('true');
     fireEvent.click(screen.getByRole('radio', { name: 'effortLevels.high' }));
