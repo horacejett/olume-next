@@ -6,6 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as sidebarBrowser from '@/features/right-sidebar/lib/openInSidebarBrowser';
 import { GHOST_SETUP_MAX_INTERACTION_STEPS, GHOST_SETUP_MAX_STEPS } from '../../shared/ghost';
 import type { AgentInputProjection, AgentInputQueuedMessage } from '../../shared/agentInputQueue';
 import type { Message, Session } from '@/lib/ccAgent.types';
@@ -903,6 +904,49 @@ describe('makerChatStore text delta batching', () => {
     expect(notifyCount).toBe(2);
 
     unsubscribe();
+  });
+
+  it.each(['?secondaryWindow=1&bootSession=preview_task', '?sidebarWindow=1', '?sidebarWindow=1&sidebarTabWindow=1'])(
+    'leaves the plugin preview broadcast to the main window when running with %s',
+    (search) => {
+      Object.defineProperty(window, 'location', { configurable: true, value: { search } });
+      const open = vi.spyOn(sidebarBrowser, 'openUrlInSidebarBrowser').mockResolvedValue('opened');
+      try {
+        onGhostPreviewOpen?.({
+          ghostId: '_root__preview-ghost', name: 'Preview Ghost', sessionId: 'preview_task',
+          url: 'http://localhost:8792/studio', slot: 'studio', reload: true,
+        }, { dataOwnerId: 'owner-a', ownerGeneration: 1 });
+        expect(open).not.toHaveBeenCalled();
+      } finally {
+        open.mockRestore();
+      }
+    },
+  );
+
+  it('routes the current plugin preview to its own slot without taking focus', () => {
+    const open = vi.spyOn(sidebarBrowser, 'openUrlInSidebarBrowser').mockResolvedValue('opened');
+    const payload = {
+      ghostId: '_root__preview-ghost', name: 'Preview Ghost', sessionId: SESSION_ID,
+      url: 'http://localhost:8792/studio', slot: 'studio', reload: true, reuseExisting: true,
+    };
+    const ownerStamp = { dataOwnerId: 'owner-a', ownerGeneration: 1 };
+    try {
+      onGhostPreviewOpen?.(payload, { ...ownerStamp, dataOwnerId: 'owner-b' });
+      onGhostPreviewOpen?.(payload, { ...ownerStamp, ownerGeneration: 0 });
+      onGhostPreviewOpen?.(payload, ownerStamp);
+      expect(open).toHaveBeenCalledExactlyOnceWith(SESSION_ID, payload.url, {
+        userInitiated: false,
+        pluginPreview: {
+          instanceId: payload.ghostId, ownerStamp, slot: 'studio', reload: true, reuseExisting: true,
+        },
+      });
+      onGhostPreviewOpen?.(payload);
+      expect(open).toHaveBeenLastCalledWith(SESSION_ID, payload.url, {
+        userInitiated: false, pluginPreview: undefined,
+      });
+    } finally {
+      open.mockRestore();
+    }
   });
 
   it('drops stale ghost pushes before they mutate the current owner slice', () => {

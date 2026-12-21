@@ -6,6 +6,7 @@ import {
   getAutomationSessionDisplayTitle,
   isAutomationGeneratedSession,
 } from './scheduledSessionGrouping';
+import { sessionRowKey } from '../sidebar/sessionRowKey';
 import { normalizeWorkingDir } from './projectGrouping';
 import { sessionActivityMs } from './dateSessionGrouping';
 import {
@@ -38,6 +39,25 @@ export interface AutomationScheduleSessionInfo {
    * 是否至少有一个未读失败 run —— 侧栏右侧据此涂红,而不是和成功完成一样涂绿。
    */
   hasUnreadFailedRun: boolean;
+}
+
+/** 查看态只携带会话 ID。来源不唯一时保留未读，避免代另一台设备确认。 */
+export function canAutoReadScheduleRuns(
+  sessionId: string,
+  deviceId: string | undefined,
+  local: readonly Session[],
+  remote: readonly Session[],
+): boolean {
+  const hasLocal = local.some((session) => session.id === sessionId);
+  if (hasLocal) return !deviceId && !remote.some((session) => session.id === sessionId);
+  if (!deviceId) return false;
+  let found = false;
+  for (const session of remote) {
+    if (session.id !== sessionId) continue;
+    if (session.deviceLinkDeviceId !== deviceId) return false;
+    found = true;
+  }
+  return found;
 }
 
 export function unreadSuccessScheduleRunIds(
@@ -113,7 +133,8 @@ export function getAutomationSidebarGroupInfo(
 } | null {
   if (!isAutomationGeneratedSession(session)) return null;
 
-  const indexed = scheduleSessionIndex?.get(session.id);
+  // 混合设备列表按行键查。单机清单仍可直接传入按会话 ID 建的索引。
+  const indexed = scheduleSessionIndex?.get(sessionRowKey(session)) ?? scheduleSessionIndex?.get(session.id);
   if (indexed) {
     const scopedKey = scopeAutomationGroupKey(`schedule:${indexed.scheduleId}`, session);
     return {
@@ -172,14 +193,14 @@ export function groupAutomationSidebarEntries(
         attentionSessionIds: options.notifications.has(session.id) ? [session.id] : [],
       });
     }
-    sessionGroupKey.set(session.id, groupInfo.key);
+    sessionGroupKey.set(sessionRowKey(session), groupInfo.key);
   }
 
   const emittedGroups = new Set<string>();
   const entries: SidebarSessionEntry[] = [];
 
   for (const session of sessions) {
-    const groupKey = sessionGroupKey.get(session.id);
+    const groupKey = sessionGroupKey.get(sessionRowKey(session));
     const group = groupKey ? groups.get(groupKey) : undefined;
     if (!group || group.sessions.length <= 1) {
       entries.push({ kind: 'session', session });

@@ -19,6 +19,7 @@
  *   - workdir 为空串 = remote session 或还没解析,plugin 自行降级渲染占位。
  */
 
+import { getHostedTabIds } from './lib/tabHosting';
 import {
   Suspense,
   useCallback,
@@ -76,6 +77,7 @@ import {
   isGlobalTabId,
   removeGlobalTab,
   setActiveGlobalTabId,
+  subscribeRevealSessionTab,
   useActiveGlobalTabId,
   useGlobalTabs,
 } from './globalTabs';
@@ -681,6 +683,28 @@ export function RightSidebarShell({
 
   // 主窗:已弹出的页签窗口(同任务或只有全局页签的),右键菜单「移到窗口 …」的目标。
   // 标签用窗口里第一个页签的标题(插件的 TabPillTitle 组件,不是字符串)。
+  const revealContextRef = useRef({ activeGlobalTabId, inGroup, pinnedTabs, hostedTabIds });
+  revealContextRef.current = { activeGlobalTabId, inGroup, pinnedTabs, hostedTabIds };
+  useEffect(() => {
+    if (!sessionId) return undefined;
+    return subscribeRevealSessionTab((targetSessionId, tabId) => {
+      if (targetSessionId !== sessionId) return;
+      const context = revealContextRef.current;
+      if (soloMode) {
+        if (context.hostedTabIds?.has(tabId) || getHostedTabIds().has(tabId)) {
+          setHostedActiveTabId(tabId);
+        }
+        return;
+      }
+      if (!context.inGroup(tabId) || isTabPoppedOut(tabId)) return;
+      setGroupActiveTabId(groupId, sessionId, tabId);
+      const activeGlobal = context.activeGlobalTabId;
+      if (activeGlobal && context.pinnedTabs.some((tab) => tab.id === activeGlobal)) {
+        setActiveGlobalTabId(null);
+      }
+    });
+  }, [groupId, sessionId, soloMode]);
+
   const popoutWindows = useMemo<PopoutWindowOption[] | undefined>(() => {
     if (soloMode || !onDetachTab) return undefined;
     const options: PopoutWindowOption[] = [];

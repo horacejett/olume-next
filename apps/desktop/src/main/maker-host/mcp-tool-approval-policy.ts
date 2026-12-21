@@ -242,6 +242,7 @@ export function getDesktopMcpToolApprovalPolicy(
     const action = progressive ? innerName : toolName;
     // Use the normal runtime permission flow once: Full Access bypasses approval,
     // Auto reviews the call, and Ask requests confirmation. Host guards retain scope checks.
+    // send_to_session 的新建（device）和续发（target_session_id）都按同一任务动作审核。
     if (action && TASK_ACTION_TOOLS.has(action)) return 'prompt-each-time';
     if (toolName === 'call_tool' && (!innerName || !args)) return 'prompt-each-time';
     // Installing or saving a host command uses the session's existing approval flow.
@@ -251,10 +252,6 @@ export function getDesktopMcpToolApprovalPolicy(
     if (action === 'move_session' || action === 'publish_skill') return 'prompt-each-time';
     // Moving a teammate hands its running to another computer: the task's permission mode decides.
     if (action === 'move_teammate_home') return 'prompt-each-time';
-    // 发给另一台电脑上的任务：作用范围越出本机，交给当前任务的权限档，不走可信 server 的静默放行。
-    if (action === 'send_to_session' && targetsAnotherComputer(sessionIdDevice(args?.target_session_id))) {
-      return 'prompt-each-time';
-    }
     // 伙伴跟进另一台电脑上的任务(只有总调度伙伴可以)同样是跨电脑写入,口径与 send_to_session 一致。
     if (action === 'continue_workbench_task' && targetsAnotherComputer(sessionIdDevice(args?.task_id))) {
       return 'prompt-each-time';

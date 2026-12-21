@@ -23,6 +23,7 @@
  *     回答」和「跑完没看」混在同一档,完成未读一多就把真正要回应的淹掉。
  */
 
+import { sessionRowKey } from '../sidebar/sessionRowKey';
 import type { Session } from '@/lib/ccAgent.types';
 import { CINDY_MAKE_ENABLED } from '@cindy/maker-shared/cindy-make-feature';
 import { isCindyMakeFamilySource } from '../../../../shared/cindyMakeMerge';
@@ -58,6 +59,11 @@ export interface MainListPriorityContext {
    * 让新任务立刻排在运行中档顶,而不是先沉到其余档再跳上来。
    */
   runningSessionIds: ReadonlySet<string>;
+  remotePriorityByRow?: ReadonlyMap<string, number>;
+  remoteUnreadScheduleRows?: ReadonlySet<string>;
+  remoteWaitingRows?: ReadonlySet<string>;
+  /** 同 ID 跨设备时不能把当前查看档位套到其他行。 */
+  ambiguousSessionIds?: ReadonlySet<string>;
   /** 需关注(等待确认 / 完成未读等 attention 通知)的 sessionIds。 */
   attentionSessionIds: ReadonlySet<string>;
   /**
@@ -107,7 +113,7 @@ export function naturalPriorityRankForId(
 }
 
 export function sessionNaturalPriorityRank(session: Session, ctx: MainListPriorityContext): number {
-  return naturalPriorityRankForId(session.id, ctx);
+  return ctx.remotePriorityByRow?.get(sessionRowKey(session)) ?? naturalPriorityRankForId(session.id, ctx);
 }
 
 function viewedPriorityRank(natural: number, held: number | undefined): number {
@@ -119,6 +125,7 @@ function viewedPriorityRank(natural: number, held: number | undefined): number {
 
 export function sessionPriorityRank(session: Session, ctx: MainListPriorityContext): number {
   const natural = sessionNaturalPriorityRank(session, ctx);
+  if (ctx.ambiguousSessionIds?.has(session.id)) return natural;
   const held = ctx.heldPriorityRanks?.get(session.id);
   return viewedPriorityRank(natural, held);
 }
@@ -179,6 +186,7 @@ export function sessionPriorityRecencyMs(session: Session, ctx: MainListPriority
   if (sessionPriorityRank(session, ctx) !== LIVE_TASK_PRIORITY.rest) {
     return sessionActivityMs(session);
   }
+  if (ctx.ambiguousSessionIds?.has(session.id)) return sessionActivityMs(session);
   const viewedAt = ctx.recentlyViewedAtMs?.get(session.id) ?? 0;
   return Math.max(sessionActivityMs(session), viewedAt);
 }
@@ -409,11 +417,11 @@ export function buildMainListEntries({
     if (!groupDialogue) {
       entries.push(...flatEntries);
     } else {
-      const dialogueSessionIds = new Set(dialogues.map((session) => session.id));
+      const dialogueRowKeys = new Set(dialogues.map(sessionRowKey));
       const groupedDialogues: Session[] = [];
       for (const entry of flatEntries) {
         const sessions = getMainListEntrySessions(entry);
-        if (sessions.every((session) => dialogueSessionIds.has(session.id))) {
+        if (sessions.every((session) => dialogueRowKeys.has(sessionRowKey(session)))) {
           groupedDialogues.push(...sessions);
         } else {
           entries.push(entry);

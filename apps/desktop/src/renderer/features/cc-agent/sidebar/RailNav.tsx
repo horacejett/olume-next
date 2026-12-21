@@ -23,6 +23,7 @@ import type { useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import type { Session } from '@/lib/ccAgent.types';
 import type { AttentionKind } from '@/lib/sessionAttentionStore';
+import { useRemoteScheduleSignals } from '@/features/device-link/remoteProjectsStore';
 import {
   useRemoteSessionActivityRevision,
 } from '@/features/device-link/remoteSessionActivityStore';
@@ -198,6 +199,7 @@ export function RailNav({
 
   // 远程活动镜像整表版本号:revision 变化 → 聚合重算(remoteLampOf 直接查
   // store,不是 React 状态,必须靠版本号入依赖才能跟上被控端 relay 推送)。
+  const remoteSchedules = useRemoteScheduleSignals();
   const remoteActivityRevision = useRemoteSessionActivityRevision();
 
   const aggregateSessions = useCallback(
@@ -205,7 +207,7 @@ export function RailNav({
       rows, runningSessionIds, notifications, attentionKinds, urgentSessionIds,
     ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- remoteActivityRevision 代表 remoteLampOf 读到的整表内容
-    [runningSessionIds, notifications, attentionKinds, urgentSessionIds, remoteActivityRevision],
+    [runningSessionIds, notifications, attentionKinds, urgentSessionIds, remoteActivityRevision, remoteSchedules],
   );
 
   // 项目段聚合灯从 sessions(sessionsWithRemote,已按机器切换过滤)派生 ——

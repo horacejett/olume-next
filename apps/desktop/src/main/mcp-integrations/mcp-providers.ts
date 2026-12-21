@@ -1,3 +1,9 @@
+import { randomUUID } from 'node:crypto';
+import { isScopedPeer } from '@cindy/device-link';
+import { permissionModeOrAsk } from '@cindy/maker-shared/permission-mode';
+import { readDeviceLinkSettings } from '../device-link/settings-store.js';
+import { getDeviceId } from '../authManager.js';
+import { withRemotePluginTaskCreation } from '../maker-ipc/remotePluginTaskReturn.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { todoForCaller } from '../maker-ipc/botTodoAccess.js';
 import { activeCompanionCloud } from '../companion-cloud/runtime.js';
@@ -8,7 +14,7 @@ import { getPluginMarketService } from '../plugin-market/service.js';
 import { resolveHelperSurface } from './helperSurface.js';
 import { createProject } from './createProject.js';
 import { createMoveSession } from './moveSession.js';
-import { listProjects, renameProject, removeProject } from './projectManagement.js';
+import { listProjects, renameProject, removeProject, resolveHandoffProject } from './projectManagement.js';
 import { activeOwnerScopeKey, getActiveAppSession, isAppSessionBoundaryPending } from '../appSessionState.js';
 import type { createBotCapabilityService } from '../maker-ipc/botCapabilityService.js';
 import { routineTools } from '../routines/service.js';
@@ -142,7 +148,7 @@ export interface DesktopMcpProvidersDeps {
     deviceId: string,
     channel: string,
     args: unknown[],
-    options?: { preSend?: () => void },
+    options?: { preSend?: () => void; onRequestWritten?: () => void },
   ) => ReturnType<ChatHistoryReaderDeps['invokeRemote']>;
   historyRemote?: import('@cindy/mcps').HistoryRemoteDeps;
   /** 插件文件交接只认活跃 Session 的实时权限；缺失时由 ghost.ts fail closed。 */
@@ -224,6 +230,10 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
     ? createRemoteSessionHandoff({
         captureRequest: async (id, text) => (await import('../maker-ipc/register.js')).captureSessionAgentRequest(id, text),
         captureAccess: deps.historyRemote.captureAccess,
+        inboundAccessBlock: deviceId => {
+          const settings = readDeviceLinkSettings();
+          return !settings.remoteControlEnabled || settings.revokedControllers.includes(deviceId);
+        },
         invoke: deps.invokeRemote,
       })
     : null;
@@ -864,6 +874,8 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
         : {}),
       sendToSession: async ({
         targetSessionId,
+        device,
+        projectDir,
         message,
         dispatcherSessionId,
         messagePurpose,
@@ -875,7 +887,80 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
         effort,
         fast,
       }) => {
-        // deviceId::sessionId → 目标在另一台电脑:交给那台电脑按它本机的同一条通路投递。
+        if (device !== undefined && (targetSessionId || !device.trim() || device === 'all' ||
+          device.length > 128 || device.includes('::') || /\s/.test(device) || isScopedPeer(device))) {
+          return { ok: false, errorCode: 'INVALID_ARGS', message: '只能为新任务指定一台同账号电脑。' };
+        }
+        if (device && device !== 'local' && device !== getDeviceId()) {
+          if (!remoteSessionHandoff || !deps.historyRemote || !dispatcherSessionId)
+            return { ok: false, errorCode: 'REMOTE_UNSUPPORTED', message: '此宿主暂不支持跨机新建任务。' };
+          if (messagePurpose === 'coordination' || isSessionSharedTaskActive(dispatcherSessionId))
+            return { ok: false, errorCode: 'PERMISSION_DENIED', message: '当前任务不能在另一台电脑上新建任务。' };
+          const id = randomUUID();
+          const qualifiedId = `${device}::${id}`;
+          let checkOwner: () => void;
+          let openedByPlugin: ((taskId: string) => Promise<void>) | undefined;
+          try {
+            checkOwner = deps.historyRemote.captureAccess();
+            const { captureRemotePluginTaskOpener } = await import('../maker-ipc/register.js');
+            checkOwner();
+            openedByPlugin = captureRemotePluginTaskOpener(dispatcherSessionId);
+          } catch {
+            return { ok: false, errorCode: 'HOST_NOT_READY', message: '当前账号的任务服务未就绪，未发出建档请求。' };
+          }
+          let recordCreation: Awaited<ReturnType<typeof captureBotCreatedTaskResponsibility>> = null;
+          const create = () => remoteSessionHandoff({ deviceId: device, sessionId: id }, {
+            message, sender: () => remoteHandoffSender(dispatcherSessionId),
+            assertSourceCurrent: () => {
+              checkOwner();
+              if (isSessionSharedTaskActive(dispatcherSessionId)) throw new Error('共享任务不允许跨机新建。');
+            },
+            create: async () => {
+              const db = tryGetDbClient();
+              if (!db || isSessionSharedTaskActive(dispatcherSessionId)) throw new Error('发起任务不可用。');
+              const [source] = await db.drizzle.select({ permissionMode: sessions.permissionMode })
+                .from(sessions).where(eq(sessions.id, dispatcherSessionId)).limit(1);
+              if (!source || db !== tryGetDbClient() || isSessionSharedTaskActive(dispatcherSessionId))
+                throw new Error('发起任务已变更。');
+              recordCreation = await captureBotCreatedTaskResponsibility(dispatcherSessionId, { remoteDeviceId: device });
+              return { title: title?.trim() || undefined, projectDir, workingDir, useWorktree,
+                agentKind, model, effort, fast, permissionMode: permissionModeOrAsk(source.permissionMode) };
+            },
+          });
+          const result = await withRemotePluginTaskCreation(qualifiedId, openedByPlugin, create).catch(() => ({
+            ok: false as const, errorCode: 'DELIVERY_UNKNOWN' as const, message: '无法确认远端任务关联。',
+          }));
+          const ownerChanged = {
+            ok: false as const, errorCode: 'DELIVERY_UNKNOWN' as const, message: '账号已切换，请回到原账号核对远端任务后再操作。',
+          };
+          try { checkOwner(); } catch { return ownerChanged; }
+          if (!result.ok) {
+            if (result.errorCode !== 'DELIVERY_UNKNOWN' && result.errorCode !== 'CREATED_NOT_DELIVERED') return result;
+            return { ...result, recoverySessionId: qualifiedId,
+              message: `${result.message} 请先查看 ${qualifiedId}，不要重复创建。` };
+          }
+          const accepted = { ...result, targetSessionId: qualifiedId, targetDeviceId: device };
+          if (!recordCreation) return accepted;
+          let recorded = true;
+          try { await (recordCreation as (sessionId: string) => Promise<void>)(qualifiedId); }
+          catch { recorded = false; }
+          try { checkOwner(); } catch { return ownerChanged; }
+          return recorded ? accepted : { ...accepted, responsibilityRecorded: false };
+        }
+        if (projectDir !== undefined) {
+          if (!device || projectDir === null)
+            return { ok: false, errorCode: 'INVALID_ARGS', message: '本机创建请传已登记的项目路径，或省略 project_path。' };
+          const db = tryGetDbClient();
+          try {
+            const project = await resolveHandoffProject({ projectDir, workingDir }, () => {
+              if (!db || db !== tryGetDbClient() || isAppSessionBoundaryPending()) throw new Error('账号已变更。');
+            });
+            if (!project.ok) return { ok: false, errorCode: 'INVALID_ARGS', message: project.message };
+            workingDir = projectDir;
+          } catch {
+            return { ok: false, errorCode: 'INVALID_ARGS', message: '无法确认当前账号的项目，请重新选择。' };
+          }
+        }
         const svc = tryGetOrcaCollabService();
         if (!svc) {
           return { ok: false, errorCode: 'HOST_NOT_READY', message: 'orca collab service not initialized' };

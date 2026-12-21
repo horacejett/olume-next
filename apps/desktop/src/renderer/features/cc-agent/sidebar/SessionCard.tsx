@@ -83,6 +83,7 @@ import {
   useOrcaLeadWorkerAttentionKind,
 } from '../lib/orcaLeadWorkerAttention';
 import { useSessionAttentionUrgency } from '../contexts/SessionAttentionUrgencyContext';
+import { getNeutralAwaitingKind, useRemoteScheduleActivity } from './useRemoteScheduleActivity';
 import { useRemoteSessionScheduleInfo } from '@/features/device-link/remoteProjectsStore';
 import { useRemoteSessionActivity } from '@/features/device-link/remoteSessionActivityStore';
 import { useSessionBoundSchedules } from '@/features/scheduler/lib/scheduleSessionBinding';
@@ -108,23 +109,6 @@ const CARD_TITLE_STATUS_SLOT_CLASS =
 const CARD_ARCHIVE_CONFIRM_CLASS = 'w-max min-w-14 whitespace-nowrap';
 const CARD_TITLE_META_SLOT_CLASS =
   'ml-1 inline-flex h-[1em] w-3 items-center justify-center align-[-0.08em]';
-
-/**
- * 平台中立的“待用户交互”判定:直接读 maker session 状态(makerChatStore),不依赖
- * 只在 macOS Sonoma+ 可用的 Agent Island。返回精确待交互类型,非待交互态返回
- * ''(基本类型,适配 useSyncExternalStore 的稳定比较)。
- */
-function getNeutralAwaitingKind(
-  sessionId: string,
-): 'permission' | 'plan_review' | 'ask_user' | 'plugin_setup' | 'input_handoff' | '' {
-  const info = makerChatStore.getRunningSnapshot().get(sessionId);
-  if (info?.hasPendingPermission) return 'permission';
-  if (info?.hasPendingPlanReview) return 'plan_review';
-  if (info?.hasPendingAskUser) return 'ask_user';
-  if (info?.hasPendingPluginSetup) return 'plugin_setup';
-  if (info?.hasPendingInputHandoff) return 'input_handoff';
-  return '';
-}
 
 /** SessionCard 与 SessionItem 共用同一份 props 契约（indented 在卡片流中无意义，忽略）。
  *  variant:
@@ -183,20 +167,24 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
   const attentionKind = mergeOrcaLeadAttentionKind(ownAttentionKind, orcaWorkerAttentionKind);
   const isUrgentFromContext = useSessionAttentionUrgency(session.id);
   const remoteActivity = useRemoteSessionActivity(session.id, session.deviceLinkDeviceId);
-  const remoteSchedule = useRemoteSessionScheduleInfo(session.id);
+  const remoteSchedule = useRemoteSessionScheduleInfo(session.id, session.deviceLinkDeviceId ?? null);
+  const schedule = useRemoteScheduleActivity(session, remoteActivity);
   const sessionActivity = projectSidebarSessionActivity({
     interruption: session,
     sessionId: session.id,
     title: session.title,
     recordStatus: session.status,
     liveActivity: session.deviceLinkDeviceId ? remoteActivity : islandActivity,
-    attentionKind,
-    isUrgentFromContext: isUrgentFromContext || remoteSchedule?.hasUnreadFailedRun === true,
+    attentionKind: schedule.pending ? 'awaiting' : attentionKind,
+    isUrgentFromContext: session.deviceLinkDeviceId
+      ? remoteSchedule?.hasUnreadFailedRun === true
+      : isUrgentFromContext,
     isRunning: session.deviceLinkDeviceId
-      ? remoteActivity?.phase === 'running'
+      ? schedule.running
       : isRunning || cindyMakeActivity != null,
     hasAttentionNotification:
-      hasAttentionNotification ||
+      schedule.pending ||
+      (hasAttentionNotification && (!session.deviceLinkDeviceId || attentionKind !== undefined)) ||
       orcaWorkerAttentionKind !== undefined ||
       remoteSchedule?.hasUnreadRun === true,
   });

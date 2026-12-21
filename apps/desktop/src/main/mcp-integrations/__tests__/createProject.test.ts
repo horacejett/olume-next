@@ -65,7 +65,7 @@ vi.mock('../../localDb/client/current.js', async () => {
       }),
     },
   };
-  return { tryGetDbClient: () => (h.ready ? client : null) };
+  return { getDbClient: () => client, tryGetDbClient: () => (h.ready ? client : null) };
 });
 vi.mock('../../localDb/ipc/recentWorkdirs.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../localDb/ipc/recentWorkdirs.js')>();
@@ -87,7 +87,7 @@ vi.mock('../../sidebarSettingsStore.js', () => ({
 vi.mock('../../logger.js', () => ({ createLogger: () => ({ warn: vi.fn() }) }));
 
 import { createProject } from '../createProject.js';
-import { listProjects, renameProject, removeProject } from '../projectManagement.js';
+import { listProjects, renameProject, removeProject, resolveHandoffProject } from '../projectManagement.js';
 
 describe('createProject', () => {
   let directory: string;
@@ -117,6 +117,23 @@ describe('createProject', () => {
     await rm(directory, { recursive: true, force: true });
   });
   const run = (workingDir: string) => createProject({ callerSessionId: 'caller', workingDir });
+
+  it('accepts an unbound dialogue or a registered visible project on the receiving computer', async () => {
+    const check = vi.fn();
+    const input = { projectDir: directory };
+    expect(await resolveHandoffProject({ projectDir: null }, check)).toEqual({ ok: true, projectDir: null });
+    expect(await resolveHandoffProject({ workingDir: directory }, check)).toEqual({ ok: true, projectDir: h.registered[0]!.path });
+    expect(await resolveHandoffProject({ projectDir: null, workingDir: directory }, check)).toEqual({ ok: true, projectDir: null });
+    expect(await resolveHandoffProject(input, check)).toEqual({ ok: true, projectDir: h.registered[0]!.path });
+    expect(await resolveHandoffProject({ ...input, workingDir: path.join(directory, 'other') }, check))
+      .toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
+    h.hiddenKeys = [`local:${directory}`];
+    expect(await resolveHandoffProject(input, check)).toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
+    h.registered = [];
+    await expect(resolveHandoffProject(input, check)).rejects.toThrow(/NOT_FOUND|not registered/);
+    expect(h.restore).not.toHaveBeenCalled();
+    expect(h.upsert).not.toHaveBeenCalled();
+  });
 
   describe.each(['current', 'historical'])('%s workspace', (kind) => {
     it.each(['EIO', 'ENOTCONN', 'EACCES', 'EPERM', 'ENODEV', 'ESTALE', 'ETIMEDOUT'])(

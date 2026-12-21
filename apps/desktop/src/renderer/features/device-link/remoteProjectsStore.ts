@@ -38,7 +38,10 @@ import { CINDY_MAKE_ENABLED, isCindyMakeSource } from '@cindy/maker-shared/cindy
  * 仅在分片真正变化时才换新数组(满足 getSnapshot 引用稳定性,否则无限重渲染)。
  */
 
-import { useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
+import type { SchedulerInflightRunPolicy } from '@cindy/maker-scheduler';
+import type { ScheduleEventRunPatch } from '@cindy/maker-shared/schedule-events';
+import { sessionRowKey } from '../cc-agent/sidebar/sessionRowKey';
 import { DEFAULT_DRAFT_SESSION_TITLE } from '@cindy/maker-shared/session-title';
 import type { DeviceLinkConnectionStatus, Session } from '@/lib/ccAgent.types';
 import type { ListStatusFilter } from '@/lib/sessionService';
@@ -64,11 +67,81 @@ interface DeviceShard {
 
 const EMPTY_SCHEDULE_BINDINGS: readonly ScheduleBinding[] = Object.freeze([]);
 const shards = new Map<string, DeviceShard>();
+// 索引请求期间到达的绑定 / 终态优先于在途快照。旧设备可不返回 inflightPolicies。
+const pendingScheduleIndexReads = new Map<string, Map<string, string | null>>();
+const inflightRunsByDevice = new Map<string, Map<string, string>>();
+let runningScheduleRows: ReadonlySet<string> = new Set();
+
+const runningScheduleListeners = new Set<() => void>();
+
+export function subscribeRunningSchedules(listener: () => void) {
+  runningScheduleListeners.add(listener);
+  return () => { runningScheduleListeners.delete(listener); };
+}
+
+function syncRunningScheduleRows(): void {
+  const rows = new Set<string>();
+  for (const [deviceLinkDeviceId, runs] of inflightRunsByDevice) {
+    for (const id of runs.values()) rows.add(sessionRowKey({ id, deviceLinkDeviceId }));
+  }
+  if (rows.size === runningScheduleRows.size && [...rows].every(key => runningScheduleRows.has(key))) return;
+  runningScheduleRows = rows;
+  runningScheduleListeners.forEach(fn => fn());
+}
+
+function setInflightRuns(deviceId: string, runs?: Map<string, string>): void {
+  if (runs?.size) inflightRunsByDevice.set(deviceId, runs);
+  else if (!inflightRunsByDevice.delete(deviceId)) return;
+  syncRunningScheduleRows();
+}
+
+function resetRunningSchedules(): void {
+  pendingScheduleIndexReads.clear();
+  inflightRunsByDevice.clear();
+  syncRunningScheduleRows();
+}
+
 let mergedScheduleIndex: ReadonlyMap<string, AutomationScheduleSessionInfo> = new Map();
+let unreadScheduleRows: ReadonlySet<string> = new Set();
+let failedScheduleRows: ReadonlySet<string> = new Set();
+
+function sameScheduleInfo(a: AutomationScheduleSessionInfo, b: AutomationScheduleSessionInfo): boolean {
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
+}
+
+function sameScheduleIndex(
+  previous: DeviceShard['scheduleIndex'],
+  next: ReadonlyMap<string, AutomationScheduleSessionInfo>,
+): boolean {
+  if (!previous) return next.size === 0;
+  if (previous === next) return true;
+  if (previous.size !== next.size) return false;
+  const entries = previous.entries();
+  for (const [id, info] of next) {
+    const entry = entries.next().value;
+    if (!entry || entry[0] !== id || !sameScheduleInfo(entry[1], info)) return false;
+  }
+  return true;
+}
+
 function recomputeScheduleIndex(): void {
-  const next = new Map([...shards.values()].flatMap((shard) => [...(shard.scheduleIndex ?? [])]));
-  if (JSON.stringify([...next]) !== JSON.stringify([...mergedScheduleIndex]))
-    mergedScheduleIndex = next;
+  const next = new Map<string, AutomationScheduleSessionInfo>();
+  const nextUnreadRows = new Set<string>();
+  const nextFailedRows = new Set<string>();
+  for (const shard of shards.values()) {
+    if (!shard.scheduleIndex) continue;
+    for (const [id, info] of shard.scheduleIndex) {
+      const row = sessionRowKey({ id, deviceLinkDeviceId: shard.deviceId });
+      next.set(row, info);
+      if (info.hasUnreadRun) nextUnreadRows.add(row);
+      if (info.hasUnreadFailedRun) nextFailedRows.add(row);
+    }
+  }
+  if (!sameScheduleIndex(mergedScheduleIndex, next)) mergedScheduleIndex = next;
+  if (nextUnreadRows.size !== unreadScheduleRows.size || [...nextUnreadRows].some(key => !unreadScheduleRows.has(key)))
+    unreadScheduleRows = nextUnreadRows;
+  if (nextFailedRows.size !== failedScheduleRows.size || [...nextFailedRows].some(key => !failedScheduleRows.has(key)))
+    failedScheduleRows = nextFailedRows;
 }
 const subs = new Set<() => void>();
 /**
@@ -137,6 +210,8 @@ function snapshotEpochKey(deviceId: string, status: RemoteSessionStatus): string
 }
 
 function invalidateDeviceSnapshotEpochs(deviceId: string): void {
+  pendingScheduleIndexReads.delete(deviceId);
+  setInflightRuns(deviceId);
   if (detailDeviceEpoch.has(deviceId)) {
     detailDeviceEpoch.set(deviceId, detailDeviceEpoch.get(deviceId)! + 1);
   }
@@ -630,19 +705,57 @@ const actions = {
   getSessionScheduleBindings(deviceId: string, sessionId: string): readonly ScheduleBinding[] {
     return shards.get(deviceId)?.scheduleBindings?.get(sessionId) ?? EMPTY_SCHEDULE_BINDINGS;
   },
+  applyScheduleRunPatch(deviceId: string, patch: ScheduleEventRunPatch): void {
+    const { runId, status } = patch;
+    if (!runId || (status !== 'bound' && status !== 'terminal' && status !== 'deferred')) return;
+    const sessionId = status === 'bound' ? patch.sessionId : null;
+    const connection = shards.get(deviceId)?.connectionStatus;
+    if (sessionId && connection && connection !== 'connected') return;
+    pendingScheduleIndexReads.get(deviceId)?.set(runId, sessionId);
+    const runs = inflightRunsByDevice.get(deviceId) ?? new Map<string, string>();
+    if (sessionId) runs.set(runId, sessionId);
+    else if (!runs.delete(runId)) return;
+    setInflightRuns(deviceId, runs);
+  },
+  beginDeviceScheduleIndexRead(deviceId: string) {
+    const runChanges = new Map<string, string | null>();
+    pendingScheduleIndexReads.set(deviceId, runChanges);
+    return {
+      commit(index: ReadonlyMap<string, AutomationScheduleSessionInfo>, policies?: readonly SchedulerInflightRunPolicy[]) {
+        if (pendingScheduleIndexReads.get(deviceId) !== runChanges) return false;
+        if (Array.isArray(policies)) {
+          const runs = new Map<string, string>();
+          for (const policy of policies) {
+            if (typeof policy?.runId === 'string' && typeof policy.sessionId === 'string' && policy.sessionId)
+              runs.set(policy.runId, policy.sessionId);
+          }
+          for (const [id, session] of runChanges) {
+            if (session) runs.set(id, session);
+            else runs.delete(id);
+          }
+          setInflightRuns(deviceId, runs);
+        }
+        actions.setDeviceScheduleIndex(deviceId, index);
+        return true;
+      },
+      release() {
+        if (pendingScheduleIndexReads.get(deviceId) === runChanges)
+          pendingScheduleIndexReads.delete(deviceId);
+      },
+    };
+  },
   setDeviceScheduleIndex(
     deviceId: string,
     index: ReadonlyMap<string, AutomationScheduleSessionInfo>,
   ): void {
     const shard = shards.get(deviceId);
-    if (!shard || JSON.stringify([...(shard.scheduleIndex ?? [])]) === JSON.stringify([...index]))
-      return;
+    if (!shard || sameScheduleIndex(shard.scheduleIndex, index)) return;
     shard.scheduleIndex = index;
     recomputeScheduleIndex();
     subs.forEach((fn) => fn());
   },
-  getSessionScheduleInfo(sessionId: string): AutomationScheduleSessionInfo | undefined {
-    const deviceId = sessionDeviceIndex.get(sessionId);
+  getSessionScheduleInfo(sessionId: string, origin?: string | null): AutomationScheduleSessionInfo | undefined {
+    const deviceId = origin === undefined ? sessionDeviceIndex.get(sessionId) : origin;
     return deviceId ? shards.get(deviceId)?.scheduleIndex?.get(sessionId) : undefined;
   },
   /**
@@ -978,6 +1091,7 @@ const actions = {
 
   /** 标记全部已缓存远程设备暂不可达,但不清空侧边栏会话快照。 */
   markAllDisconnected(): void {
+    resetRunningSchedules();
     for (const [k, v] of snapshotEpoch) snapshotEpoch.set(k, v + 1);
     for (const [k, v] of detailDeviceEpoch) detailDeviceEpoch.set(k, v + 1);
     const bootstrapStateChanged =
@@ -1039,6 +1153,7 @@ const actions = {
 
   /** 清空所有远端项目(登出 / device-link stopped / 卸载)。 */
   clear(): void {
+    resetRunningSchedules();
     // 所有设备 epoch 无条件**自增**(不 clear-to-0,见 snapshotEpoch 注释的 ABA):清空时在途
     // 首拉立即失效;下一轮 bootstrap 拿到更高 epoch,不会与清空前的 epoch 撞值把陈旧 snapshot 盖回。
     for (const [k, v] of snapshotEpoch) snapshotEpoch.set(k, v + 1);
@@ -1615,19 +1730,59 @@ export function isRemoteDeviceMarkedDisconnected(deviceId: string): boolean {
 
 export function useRemoteSessionScheduleInfo(
   sessionId: string,
+  origin?: string | null,
 ): AutomationScheduleSessionInfo | undefined {
   return useSyncExternalStore(
     subscribe,
-    () => actions.getSessionScheduleInfo(sessionId),
+    () => actions.getSessionScheduleInfo(sessionId, origin),
     () => undefined,
   );
 }
 
-export function useRemoteScheduleIndex(): ReadonlyMap<string, AutomationScheduleSessionInfo> {
+export function useRemoteScheduleIndexByRow(): ReadonlyMap<string, AutomationScheduleSessionInfo> {
   return useSyncExternalStore(
     subscribe,
     () => mergedScheduleIndex,
     () => mergedScheduleIndex,
+  );
+}
+
+export function useRemoteRunningScheduleRows(): ReadonlySet<string> {
+  return useSyncExternalStore(subscribeRunningSchedules, () => runningScheduleRows, () => runningScheduleRows);
+}
+
+export function useRemoteUnreadScheduleRows(): ReadonlySet<string> {
+  return useSyncExternalStore(subscribe, () => unreadScheduleRows, () => unreadScheduleRows);
+}
+
+export function useRemoteFailedScheduleRows(): ReadonlySet<string> {
+  return useSyncExternalStore(subscribe, () => failedScheduleRows, () => failedScheduleRows);
+}
+
+/** 仅供项目 / 设备入口聚合订阅。单行按设备与会话精确订阅。 */
+export function useRemoteScheduleSignals() {
+  const running = useRemoteRunningScheduleRows();
+  const unread = useRemoteUnreadScheduleRows();
+  const failed = useRemoteFailedScheduleRows();
+  return useMemo(() => ({ running, unread, failed }), [running, unread, failed]);
+}
+
+export function getRemoteSchedulePhase(id: string, deviceLinkDeviceId: string) {
+  const key = sessionRowKey({ id, deviceLinkDeviceId });
+  if (failedScheduleRows.has(key)) return 'error';
+  if (runningScheduleRows.has(key)) return 'running';
+  return unreadScheduleRows.has(key) ? 'completed' : undefined;
+}
+
+export function useRemoteScheduleRunning(session?: Session): boolean {
+  const key = session?.deviceLinkDeviceId &&
+    (!session.deviceLinkConnectionStatus || session.deviceLinkConnectionStatus === 'connected')
+    ? sessionRowKey(session)
+    : undefined;
+  return useSyncExternalStore(
+    subscribeRunningSchedules,
+    () => !!key && runningScheduleRows.has(key),
+    () => false,
   );
 }
 

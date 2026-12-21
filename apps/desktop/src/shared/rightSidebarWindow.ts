@@ -8,6 +8,21 @@
 import type { SubagentProvider } from '@cindy/maker-shared/subagent-workspace';
 
 import type { ConversationSearchJump } from './conversationSearchJump.js';
+import type { DataOwnerPushStamp } from './dataOwnerPush.js';
+
+export const PLUGIN_PREVIEW_SLOT_RE = /^[A-Za-z0-9._:-]{1,64}$/;
+
+export function isValidPluginPreviewSlot(value: unknown): value is string {
+  return typeof value === 'string' && PLUGIN_PREVIEW_SLOT_RE.test(value);
+}
+
+export interface RsbPluginPreview {
+  instanceId: string;
+  reuseExisting?: true;
+  slot?: string;
+  reload?: true;
+  ownerStamp: DataOwnerPushStamp;
+}
 
 /** 子窗口全局状态：均仅在当前进程有效；重启后 detached / lastOpen 重置。 */
 export interface RsbWindowState {
@@ -44,7 +59,7 @@ export type RsbWindowCommand =
   | { type: 'open-routines-tab'; sessionId: string; botId: string }
   | { type: 'open-terminal'; sessionId: string }
   | { type: 'toggle-review-tab'; sessionId: string }
-  | { type: 'open-web-browser'; sessionId: string; url: string }
+  | { type: 'open-web-browser'; sessionId: string; url: string; pluginPreview?: RsbPluginPreview }
   | { type: 'open-mail-preview'; sessionId: string; url: string }
   | { type: 'open-mail-card'; sessionId: string; callId: string }
   | {

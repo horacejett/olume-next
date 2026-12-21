@@ -127,4 +127,10 @@ describe('executeSidebarCommand', () => {
     expect(closeTab).toHaveBeenCalledWith('s1', 'review-1');
     expect(addOrFocusSingletonTab).not.toHaveBeenCalled();
   });
+  it('passes plugin preview reuse through the detached command executor', async () => {
+    const pluginPreview = { instanceId: 'sim', ownerStamp: { dataOwnerId: 'owner', ownerGeneration: 1 }, reuseExisting: true as const };
+    await executeSidebarCommand({ type: 'open-web-browser', sessionId: 's1', url: 'https://example.com/', pluginPreview });
+    expect(openUrlInSidebarBrowser).toHaveBeenCalledWith('s1', 'https://example.com/', { pluginPreview, forwarded: true });
+  });
+
 });

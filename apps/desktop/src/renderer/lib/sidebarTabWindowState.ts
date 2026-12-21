@@ -58,7 +58,15 @@ export function getSidebarTabWindowsState(): SidebarTabWindowsState {
   return state;
 }
 
-/** 该页签当前是否活在弹出窗口里(非 hook,store 等纯函数路径用)。 */
+/** 首次读取前等待主进程返回弹窗归属，防止先把预览写入错误窗口。 */
+export async function ensureSidebarTabWindowsStateReady(): Promise<SidebarTabWindowsState> {
+  ensureWired();
+  if (bootstrapPromise) {
+    await bootstrapPromise.catch(() => undefined);
+  }
+  return state;
+}
+
 export function isTabPoppedOut(tabId: string): boolean {
   return getSidebarTabWindowsState()[tabId] !== undefined;
 }

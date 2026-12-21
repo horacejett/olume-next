@@ -160,3 +160,71 @@ export async function prepareHandoffWorktree(
   }
   return { ok: true, sessionId, meta: resp.meta };
 }
+
+async function raceWithAbort<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal,
+): Promise<{ aborted: true } | { aborted: false; value: T }> {
+  if (!signal) return { aborted: false, value: await promise };
+  if (signal.aborted) {
+    void promise.catch(() => undefined);
+    return { aborted: true };
+  }
+  return new Promise<{ aborted: true } | { aborted: false; value: T }>((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      resolve({ aborted: true });
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        if (settled) return;
+        settled = true;
+        resolve({ aborted: false, value });
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        if (settled) return;
+        settled = true;
+        reject(err);
+      },
+    );
+  });
+}
+
+export async function runCancellableHandoffWorktree<
+  T extends { ok: true } | { ok: false },
+>(
+  prepare: () => Promise<T>,
+  signal: AbortSignal | undefined,
+  discardOrphan: (result: Extract<T, { ok: true }>) => Promise<unknown>,
+): Promise<{ aborted: true } | { aborted: false; result: T }> {
+  if (signal?.aborted) {
+    return { aborted: true };
+  }
+  const task = prepare();
+  if (!signal) {
+    return { aborted: false, result: await task };
+  }
+  const raced = await raceWithAbort(task, signal);
+  if (raced.aborted) {
+    void task
+      .then((late) => {
+        if (late.ok) {
+          return discardOrphan(late as Extract<T, { ok: true }>).catch(() => undefined);
+        }
+      })
+      .catch(() => undefined);
+    return { aborted: true };
+  }
+  if (signal.aborted) {
+    if (raced.value.ok) {
+      await discardOrphan(raced.value as Extract<T, { ok: true }>).catch(() => undefined);
+    }
+    return { aborted: true };
+  }
+  return { aborted: false, result: raced.value };
+}

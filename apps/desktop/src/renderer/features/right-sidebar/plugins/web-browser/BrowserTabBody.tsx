@@ -43,6 +43,13 @@ import { cn } from '@/lib/utils';
 import { Tip } from '@/components/ui/tooltip';
 import { mapIpcErrorToI18nKey } from '@/utils/ipcError';
 
+import {
+  cancelBrowserTabNavigation,
+  clearBrowserTabNavigation,
+  consumeBrowserTabNavigation,
+  peekBrowserTabNavigation,
+  subscribeBrowserTabNavigation,
+} from '../../lib/browserTabNavigation';
 import { browserWebviewPool } from '../../lib/browserWebviewPool';
 import { findNativePopupSurfaceForTab } from '../../lib/nativePopupTabs';
 import { forceKillBrowserTab, setForegroundBrowserTab } from '../../lib/rsbBrowserBridge';
@@ -91,6 +98,8 @@ export function BrowserTabBody({ state, ctx, active, shellVisible }: BrowserTabB
   // sessionId 跟 tabId 一起喂给 hook,用于 dom-ready 后给 main 端 TabRegistry
   // 上报 (sessionId, tabId, webContentsId) 三元组(Phase 2 browser bridge)。
   const { tabId, sessionId } = ctx;
+  const { url: savedUrl, title: savedTitle, favicon: savedFavicon, isAudible: savedAudible } = state;
+
   // device-link 归属由 host context 携带三态事实：字符串=远端、null=已确认本机、
   // undefined=冷启动/bootstrap 尚未解析。系统文件打开对后两者只放行已确认本机。
   const deviceLinkDeviceId = ctx.deviceLinkDeviceId;
@@ -121,11 +130,16 @@ export function BrowserTabBody({ state, ctx, active, shellVisible }: BrowserTabB
   const lastNavigatedWrapperRef = useRef<HTMLDivElement | null>(null);
   const stateUrlRef = useRef(state.url);
   const browserUrlRef = useRef(browser.url);
+  const crashRef = useRef(browser.crash);
   const suppressStaleUrlRef = useRef<{ targetUrl: string; staleUrl: string } | null>(null);
   const navigateRef = useRef(browser.navigate);
+  const [navSignal, setNavSignal] = useState(0);
   stateUrlRef.current = state.url;
   browserUrlRef.current = browser.url;
+  crashRef.current = browser.crash;
   navigateRef.current = browser.navigate;
+
+  useEffect(() => subscribeBrowserTabNavigation(tabId, () => setNavSignal((n) => n + 1)), [tabId]);
 
   // 当前会话一轮结束后，如果该轮产物修改了正在预览的本地 HTML，则刷新一次。
   // 不监听磁盘；非激活 tab 与 SSH 远程会话不参与。
@@ -165,83 +179,28 @@ export function BrowserTabBody({ state, ctx, active, shellVisible }: BrowserTabB
     };
   }, [browser.wrapper, tabId]);
 
-  // hook 事件 → patchState。注意 onPatchState 引用稳定,这里只在 url / title /
-  // favicon 真实改变(由 webview 推上来)时才写回,不会无限循环。
   useEffect(() => {
-    // 只有当 hook state 与 plugin state 不一致时才 patch(初次 mount 时 hook 先
-    // 是空串,主动 navigate state.url 后才推回来,中间不要把 plugin.url 写空)。
-    if (!browser.url) return;
+    if (peekBrowserTabNavigation(tabId)) return;
     const suppress = suppressStaleUrlRef.current;
-    if (suppress) {
+    if (suppress && browser.url) {
+      suppressStaleUrlRef.current = null;
       if (
         isSameNavigationUrl(browser.url, suppress.staleUrl) &&
         !isSameNavigationUrl(browser.url, suppress.targetUrl) &&
-        isSameNavigationUrl(state.url || 'about:blank', suppress.targetUrl)
-      ) {
-        // 刚发起导航后,webview 可能还会回报一次旧地址。只忽略这一个 stale URL,
-        // 不阻止真实目标 URL / 重定向 URL / 页面内导航回写。
-        suppressStaleUrlRef.current = null;
-        return;
-      }
-      suppressStaleUrlRef.current = null;
+        isSameNavigationUrl(savedUrl || 'about:blank', suppress.targetUrl)
+      ) return;
     }
-    if (browser.url === state.url) return;
-    ctx.patchState({ url: browser.url });
-  }, [browser.url, ctx, state.url]);
 
-  useEffect(() => {
-    if (browser.title === state.title) return;
-    // 空 title 时不写回,让 UI 走 "新标签" 占位文案。
-    if (!browser.title) return;
-    ctx.patchState({ title: browser.title });
-  }, [browser.title, ctx, state.title]);
-
-  useEffect(() => {
-    // null 表示当前 webview 代际尚未观测到 favicon,或观测到但全部候选不可
-    // 持久化(如只有 blob:)——两种都不能据此清掉 / 覆盖已持久化图标。
-    if (browser.favicon === null) return;
-    // 空串才是 page-favicon-updated 明确报告 "页面无图标" → 清空持久化 favicon。
-    if (browser.favicon === '') {
-      if (state.favicon === null) return;
-      ctx.patchState({ favicon: null });
-      return;
+    const patch: Partial<WebBrowserState> = {};
+    if (browser.url && browser.url !== savedUrl) patch.url = browser.url;
+    if (browser.title && browser.title !== savedTitle) patch.title = browser.title;
+    if (browser.favicon !== null) {
+      const favicon = browser.favicon === '' ? null : normalizePersistableFavicon(browser.favicon);
+      if ((browser.favicon === '' || favicon !== null) && favicon !== savedFavicon) patch.favicon = favicon;
     }
-    // 非空候选:WebView 和原生 popup 两套事件源必须在共用写入边界再做一次
-    // 过滤,避免 blob: / 超长 / 非白名单 scheme 进入 tab state。
-    // 不可持久化 → 保留已有图标,不写不清。
-    const nextFavicon = normalizePersistableFavicon(browser.favicon);
-    if (nextFavicon === null) return;
-    if (nextFavicon === state.favicon) return;
-    ctx.patchState({ favicon: nextFavicon });
-  }, [browser.favicon, ctx, state.favicon]);
-
-  // isAudible 同步:webview audio-state-changed → patchState({isAudible}),
-  // TabPillIcon 跟着叠喇叭图标(对齐 Chrome / Codex tab pill 行为)。
-  useEffect(() => {
-    if (browser.isAudible === state.isAudible) return;
-    ctx.patchState({ isAudible: browser.isAudible });
-  }, [browser.isAudible, ctx, state.isAudible]);
-
-  // 持久化 URL 只用于 tab 首次物化 / 重启恢复。后续 state.url 是 webview 导航
-  // 的观测结果,绝不能再反向驱动 loadURL:跨 origin 重定向时 React state 可能
-  // 落后一帧,双向 reconcile 会把 authorize / callback 互相覆盖成死循环。
-  // 用户地址栏与 agent 导航都有各自明确的命令入口,不依赖 state 反向触发。
-  //
-  // 按 wrapper **代际**(而不是 tabId)判定"首次":资源看门狗 / LRU 淘汰销毁
-  // entry 后,重新可见时 hook 会 acquire 出一个全新 wrapper —— 新代际的 webview
-  // 是空的,必须重新用持久化 URL 驱动一次加载(review P1:淘汰后空壳)。
-  useEffect(() => {
-    const wrapper = browser.wrapper;
-    if (isNativePopup || !tabVisible || !wrapper || lastNavigatedWrapperRef.current === wrapper)
-      return;
-    lastNavigatedWrapperRef.current = wrapper;
-    const nextUrl = stateUrlRef.current || 'about:blank';
-    const currentUrl = browserUrlRef.current;
-    if (currentUrl && isSameNavigationUrl(currentUrl, nextUrl)) return;
-    // about:blank 默认状态下也要 navigate,确保 webview 真的处于 about:blank,
-    // 不会停留在 pool 创建时未 setAttribute('src') 的"未初始化"状态。
-    navigateRef.current(nextUrl);
-  }, [tabId, browser.wrapper, isNativePopup, tabVisible]);
+    if (browser.isAudible !== savedAudible) patch.isAudible = browser.isAudible;
+    if (Object.keys(patch).length > 0) ctx.patchState(patch);
+  }, [browser.url, browser.title, browser.favicon, browser.isAudible, ctx, navSignal, savedUrl, savedTitle, savedFavicon, savedAudible, tabId]);
 
   useEffect(() => {
     if (!isNativePopup || !nativeBrowser.closed) return;
@@ -250,35 +209,64 @@ export function BrowserTabBody({ state, ctx, active, shellVisible }: BrowserTabB
     });
   }, [isNativePopup, nativeBrowser.closed, sessionId, tabId]);
 
+  const { goBack, goForward, stop } = browser;
+  const handleGoBack = useCallback(() => {
+    cancelBrowserTabNavigation(tabId);
+    goBack();
+  }, [goBack, tabId]);
+  const handleGoForward = useCallback(() => {
+    cancelBrowserTabNavigation(tabId);
+    goForward();
+  }, [goForward, tabId]);
+  const handleStop = useCallback(() => {
+    cancelBrowserTabNavigation(tabId);
+    stop();
+  }, [stop, tabId]);
   const reloadRef = useRef(browser.reload);
-  const goBackRef = useRef(browser.goBack);
-  const goForwardRef = useRef(browser.goForward);
+  const goBackRef = useRef(handleGoBack);
+  const goForwardRef = useRef(handleGoForward);
   const canGoBackRef = useRef(browser.canGoBack);
   const canGoForwardRef = useRef(browser.canGoForward);
   reloadRef.current = browser.reload;
-  goBackRef.current = browser.goBack;
-  goForwardRef.current = browser.goForward;
+  goBackRef.current = handleGoBack;
+  goForwardRef.current = handleGoForward;
   canGoBackRef.current = browser.canGoBack;
   canGoForwardRef.current = browser.canGoForward;
 
-  const handleNavigate = useCallback(
-    (nextUrl: string) => {
-      if (browser.url && !isSameNavigationUrl(browser.url, nextUrl)) {
-        suppressStaleUrlRef.current = {
-          targetUrl: nextUrl,
-          staleUrl: browser.url,
-        };
+  const navigateBrowser = useCallback((nextUrl: string) => {
+    const currentUrl = browserUrlRef.current;
+    if (currentUrl && !isSameNavigationUrl(currentUrl, nextUrl)) {
+      suppressStaleUrlRef.current = { targetUrl: nextUrl, staleUrl: currentUrl };
+    }
+    navigateRef.current(nextUrl);
+  }, []);
+
+  const handleNavigate = useCallback((nextUrl: string) => {
+    clearBrowserTabNavigation(tabId);
+    navigateBrowser(nextUrl);
+    ctx.patchState({ url: nextUrl, title: '', favicon: null, isAudible: false });
+  }, [ctx, navigateBrowser, tabId]);
+
+  useEffect(() => {
+    const wrapper = browser.wrapper;
+    if (isNativePopup || !tabVisible || !wrapper) return;
+    if (peekBrowserTabNavigation(tabId)?.ready === false) return;
+    const pending = consumeBrowserTabNavigation(tabId);
+    if (pending) {
+      lastNavigatedWrapperRef.current = wrapper;
+      if (crashRef.current || !webviewBrowser.reuseNavigation(pending.url, pending.reloadIfSame)) {
+        navigateBrowser(pending.url);
       }
-      navigateRef.current(nextUrl);
-      ctx.patchState({
-        url: nextUrl,
-        title: '',
-        favicon: null,
-        isAudible: false,
-      });
-    },
-    [browser.url, ctx],
-  );
+      return;
+    }
+    if (lastNavigatedWrapperRef.current === wrapper) return;
+    lastNavigatedWrapperRef.current = wrapper;
+    const nextUrl = stateUrlRef.current || 'about:blank';
+    const currentUrl = browserUrlRef.current;
+    if (currentUrl && (currentUrl !== 'about:blank' || isSameNavigationUrl(currentUrl, nextUrl)))
+      return;
+    navigateRef.current(nextUrl);
+  }, [tabId, browser.wrapper, isNativePopup, tabVisible, navSignal, navigateBrowser, webviewBrowser.reuseNavigation]);
 
   // 浏览器级快捷键 (focus URL bar / 前进后退 / 刷新) —— 组合键定义在
   // shared/appShortcuts registry (browser-* 系列, 用户可改绑), 与 main 端
@@ -486,9 +474,9 @@ export function BrowserTabBody({ state, ctx, active, shellVisible }: BrowserTabB
         canGoForward={browser.canGoForward}
         onNavigate={handleNavigate}
         onReload={browser.reload}
-        onStop={browser.stop}
-        onGoBack={browser.goBack}
-        onGoForward={browser.goForward}
+        onStop={handleStop}
+        onGoBack={handleGoBack}
+        onGoForward={handleGoForward}
         onCaptureScreenshot={handleCaptureScreenshot}
         commentActive={comment.mode !== 'off'}
         onToggleComment={comment.toggle}

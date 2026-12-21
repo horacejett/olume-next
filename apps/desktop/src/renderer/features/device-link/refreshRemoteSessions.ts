@@ -409,6 +409,7 @@ async function runRefreshRemoteDeviceSessions(
       if (opts.scope === 'schedule' || opts.scope === 'both') {
         if (unresponsiveDevicesStore.has(deviceId)) return 'gave-up';
         let scheduleIndexError: unknown;
+        const pendingIndex = remoteProjectsStore.beginDeviceScheduleIndexRead(deviceId);
         try {
           const raw = await window.electronAPI.deviceLink.invoke(
             deviceId,
@@ -424,16 +425,16 @@ async function runRefreshRemoteDeviceSessions(
           ) {
             throw new Error('Invalid remote schedule index');
           }
-          remoteProjectsStore.setDeviceScheduleIndex(
-            deviceId,
-            projectScheduleSidebarIndex((raw as ScheduleSidebarIndexSnapshot).runs),
-          );
+          const { runs, inflightPolicies } = raw as ScheduleSidebarIndexSnapshot;
+          if (!pendingIndex.commit(projectScheduleSidebarIndex(runs), inflightPolicies)) return 'superseded';
         } catch (error) {
           // Older peers may not expose this existing channel. Keep the last mirror;
           // failure of optional schedule metadata must not hide a valid session list.
           if (String(error).includes(ACCESS_REVOKED_MARKER)) throw error;
           scheduleIndexError = error;
           log.debug('remote schedule index unavailable');
+        } finally {
+          pendingIndex.release();
         }
         // 与现有首拉、重连及 schedule push 共用刷新与代次保护，每设备一份列表。
         // 不能从 run 索引猜绑定：尚未首次运行、绑定多个调度、解除绑定都需要当前列表。

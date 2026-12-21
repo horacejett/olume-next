@@ -32,6 +32,9 @@ import type { RsbWindowTabSnapshot } from '../../shared/rightSidebarWindow.js';
 import type {
   SidebarTabReturnSnapshot,
   SidebarTabReturnedPayload,
+  SidebarTabPreviewSlot,
+  SidebarTabWindowFocusOptions,
+  SidebarTabWindowFocusResult,
   SidebarTabWindowAssignment,
   SidebarTabWindowAssignmentPayload,
   SidebarTabWindowOpenRequest,
@@ -82,6 +85,8 @@ export interface WindowSlot {
   presentationReady: boolean;
   visible: boolean;
   pendingOpen: boolean;
+  /** 每个页签保留最新一条预览，null 对应用户最后一次选中的页签。 */
+  pendingReveals: Map<string | null, { tabId: string; statePatch: SidebarTabWindowFocusOptions['statePatch'] }>;
   /** 窗口里新建的不可持久化页签的内存态(tabId → 快照):崩溃 / 作废交回时带回,不让页签连窗口一起消失。 */
   adoptedSnapshots: Map<string, SidebarTabReturnSnapshot>;
   /** 首次展示前要套用的位置(拖出窗口松手点);展示后清空。 */
@@ -107,7 +112,7 @@ export class SidebarTabWindowsController {
   /** windowId → 已指派的窗口。 */
   private readonly slots = new Map<string, WindowSlot>();
   /** tabId → windowId。 */
-  private readonly tabToWindow = new Map<string, string>();
+  private readonly tabToWindow = new Map<string, { windowId: string; previewSlot?: SidebarTabPreviewSlot; returning?: boolean }>();
   private windowSeq = 0;
   private spare: WindowSlot | null = null;
   private spareRecoveryAttempts = 0;
@@ -126,7 +131,9 @@ export class SidebarTabWindowsController {
     for (const slot of this.slots.values()) {
       if (!slot.assignment || slot.win.isDestroyed()) continue;
       for (const tab of slot.assignment.tabs) {
+        const previewSlot = this.tabToWindow.get(tab.tabId)?.previewSlot;
         out[tab.tabId] = {
+          ...(previewSlot ? { previewSlot } : {}),
           windowId: slot.assignment.windowId,
           sessionId: tab.sessionId,
           open: slot.visible || slot.pendingOpen,
@@ -194,7 +201,7 @@ export class SidebarTabWindowsController {
     slot.pendingOpen = true;
     slot.pendingPosition = request.position ?? null;
     this.slots.set(windowId, slot);
-    this.tabToWindow.set(request.tabId, windowId);
+    this.tabToWindow.set(request.tabId, { windowId });
     if (slot.rendererReady) this.deliverAssignment(slot);
     this.scheduleOpenFallback(slot);
     this.broadcast();
@@ -231,7 +238,7 @@ export class SidebarTabWindowsController {
       ...slot.assignment.tabs,
       { tabId: request.tabId, sessionId: request.sessionId },
     ];
-    this.tabToWindow.set(request.tabId, slot.assignment.windowId);
+    this.tabToWindow.set(request.tabId, { windowId: slot.assignment.windowId });
   }
 
   /** 从窗口里摘掉一个页签;返回它的引用(不在该窗口则 null)。不负责销毁 / 广播。 */
@@ -240,8 +247,10 @@ export class SidebarTabWindowsController {
     const ref = slot.assignment.tabs.find((tab) => tab.tabId === tabId) ?? null;
     if (!ref) return null;
     slot.assignment.tabs = slot.assignment.tabs.filter((tab) => tab.tabId !== tabId);
-    if (this.tabToWindow.get(tabId) === slot.assignment.windowId) this.tabToWindow.delete(tabId);
+    if (this.tabToWindow.get(tabId)?.windowId === slot.assignment.windowId) this.tabToWindow.delete(tabId);
     slot.adoptedSnapshots.delete(tabId);
+    slot.pendingReveals.delete(tabId);
+    if (slot.pendingReveals.get(null)?.tabId === tabId) slot.pendingReveals.delete(null);
     // 最后一个任务页签离开后,窗口只剩全局页签:解除任务绑定,它才能再接别的任务的页签,
     // 窗内「+」也不会继续往旧任务里建页签。
     if (!slot.assignment.tabs.some((tab) => tab.sessionId !== null)) {
@@ -251,21 +260,60 @@ export class SidebarTabWindowsController {
   }
 
   private slotForTab(tabId: string): WindowSlot | null {
-    const windowId = this.tabToWindow.get(tabId);
+    const windowId = this.tabToWindow.get(tabId)?.windowId;
     const slot = windowId ? this.slots.get(windowId) : undefined;
     return slot ?? null;
   }
 
-  /** 聚焦已弹出页签的窗口;未弹出 / 仍在等首份内容时 no-op。 */
-  focus(tabId: string): void {
-    const slot = this.slotForTab(tabId);
-    if (!slot || slot.win.isDestroyed()) return;
-    if (!slot.visible) return;
+  /** 后台预览只下发导航，用户手势才聚焦独立窗口。 */
+  focus(tabId: string, options: SidebarTabWindowFocusOptions = {}): SidebarTabWindowFocusResult {
+    const binding = this.tabToWindow.get(tabId);
+    if (!binding) return false;
+    const slot = this.slots.get(binding.windowId);
+    if (!slot || slot.win.isDestroyed()) return false;
+    const navigation = options.statePatch?.pluginPreviewNavigation;
+    if (navigation && !slot.assignment?.tabs.some(
+      (tab) => tab.tabId === tabId && tab.sessionId === navigation.sessionId,
+    )) return false;
+    if (navigation) {
+      const { ownerStamp, instanceId, slot: previewSlot } = navigation.pluginPreview;
+      const claimed = binding.previewSlot;
+      if (claimed && claimed.ownerStamp.dataOwnerId === ownerStamp.dataOwnerId &&
+          claimed.ownerStamp.ownerGeneration === ownerStamp.ownerGeneration) {
+        if (claimed.instanceId !== instanceId || claimed.slot !== previewSlot) return 'preview-slot-conflict';
+      } else if (claimed || previewSlot) {
+        binding.previewSlot = previewSlot ? { ownerStamp, instanceId, slot: previewSlot } : undefined;
+        this.broadcast();
+      }
+    }
+    if (navigation || (!slot.visible && slot.pendingOpen)) {
+      if (slot.rendererReady && !(navigation && binding.returning)) {
+        this.deliverAssignment(slot, tabId, options.statePatch);
+      } else {
+        const key = navigation ? tabId : null;
+        slot.pendingReveals.delete(key);
+        slot.pendingReveals.set(key, { tabId, statePatch: options.statePatch });
+      }
+      return true;
+    }
+    if (!slot.visible && options.userInitiated === false) return false;
+    this.deliverAssignment(slot, tabId, options.statePatch);
+    if (options.userInitiated === false) return true;
     if (slot.win.isMinimized()) slot.win.restore();
     slot.win.show();
     broadcastWindowHiddenState(slot.win);
+    slot.win.moveTop?.();
     slot.win.focus();
+    if (!slot.visible) {
+      slot.visible = true;
+      this.deps.sendToWindow(slot.win, SIDEBAR_TAB_WINDOW_VISIBILITY_CHANGED_CHANNEL, {
+        visible: true,
+      });
+      this.broadcast();
+    }
+    return true;
   }
+
 
   /**
    * 页签已在宿主 renderer 里关闭(agent close / 关闭全部 / guest 自关 / 窗口里关页签):
@@ -294,26 +342,31 @@ export class SidebarTabWindowsController {
     this.deps.log.info('sidebar tab window dropped closed tab', { tabId });
   }
 
-  /** 弹出窗口 renderer 请求把某个页签合并回侧边栏(按钮 / 右键菜单)。 */
+  setReturning(tabId: string, returning: boolean): void {
+    const binding = this.tabToWindow.get(tabId);
+    const slot = this.slotForTab(tabId);
+    if (!binding || !slot || Boolean(binding.returning) === returning) return;
+    binding.returning = returning;
+    const pending = slot.pendingReveals.get(tabId);
+    if (!returning && slot.rendererReady && pending) {
+      slot.pendingReveals.delete(tabId);
+      this.deliverAssignment(slot, tabId, pending.statePatch);
+    }
+  }
+
   mergeBack(sender: WebContents, tabId: string, snapshot: SidebarTabReturnSnapshot | null): void {
     const slot = this.slotForSender(sender);
-    if (!slot?.assignment) return;
-    const ref = this.removeTabFromSlot(slot, tabId);
-    if (!ref) return;
+    const ref = slot?.assignment?.tabs.find((tab) => tab.tabId === tabId);
+    if (!slot?.assignment || !ref) return;
+    const returned = this.captureReturn(slot, ref, 'merge', snapshot);
+    this.removeTabFromSlot(slot, tabId);
     if (slot.assignment.tabs.length === 0) {
       this.disposeSlot(slot);
     } else {
       this.deliverAssignment(slot);
     }
-    if (!this.deps.isQuitting()) {
-      this.deps.notifyTabReturned({
-        sessionId: ref.sessionId,
-        tabId,
-        snapshot: snapshotBoundTo(snapshot, tabId, ref.sessionId),
-        reason: 'merge',
-      });
-    }
     this.broadcast();
+    if (!this.deps.isQuitting()) this.deps.notifyTabReturned(returned);
     this.deps.log.info('sidebar tab merged back', { tabId, withSnapshot: snapshot !== null });
   }
 
@@ -360,7 +413,7 @@ export class SidebarTabWindowsController {
       slot.assignment = { ...slot.assignment, sessionId };
     }
     slot.assignment.tabs = [...slot.assignment.tabs, { tabId, sessionId }];
-    this.tabToWindow.set(tabId, slot.assignment.windowId);
+    this.tabToWindow.set(tabId, { windowId: slot.assignment.windowId });
     const bound = snapshotBoundTo(snapshot, tabId, sessionId);
     if (bound) slot.adoptedSnapshots.set(tabId, bound);
     this.deliverAssignment(slot);
@@ -387,7 +440,14 @@ export class SidebarTabWindowsController {
         // Renderer may be tearing down.
       }
     }
-    if (slot.assignment && !slot.assignmentDelivered) this.deliverAssignment(slot);
+    const focus = slot.pendingReveals.get(null);
+    slot.pendingReveals.delete(null);
+    for (const [key, pending] of slot.pendingReveals) {
+      if (key !== null && this.tabToWindow.get(key)?.returning) continue;
+      this.deliverAssignment(slot, pending.tabId, pending.statePatch);
+      slot.pendingReveals.delete(key);
+    }
+    if (focus || !slot.assignmentDelivered) this.deliverAssignment(slot, focus?.tabId, focus?.statePatch);
   }
 
   markPresentationReady(sender: WebContents): void {
@@ -488,6 +548,7 @@ export class SidebarTabWindowsController {
       visible: false,
       pendingOpen: false,
       adoptedSnapshots: new Map(),
+      pendingReveals: new Map(),
       pendingPosition: null,
       destroyingWindow: false,
       openTimeout: null,
@@ -519,14 +580,19 @@ export class SidebarTabWindowsController {
     return slot;
   }
 
-  private deliverAssignment(slot: WindowSlot): void {
+  private deliverAssignment(
+    slot: WindowSlot,
+    revealTabId?: string,
+    revealStatePatch?: Record<string, unknown>,
+  ): void {
     if (!slot.assignment || slot.win.isDestroyed()) return;
-    // 壳还没挂上:等 renderer-ready 时再送(它会主动 getAssignment / 收推送)。
     if (!slot.rendererReady) return;
     slot.assignmentDelivered = true;
     const payload: SidebarTabWindowAssignmentPayload = {
       ...slot.assignment,
       handoff: slot.handoff,
+      ...(revealTabId ? { revealTabId } : {}),
+      ...(revealStatePatch ? { revealStatePatch } : {}),
     };
     this.deps.sendToWindow(slot.win, SIDEBAR_TAB_WINDOW_ASSIGNED_CHANNEL, payload);
   }
@@ -588,23 +654,29 @@ export class SidebarTabWindowsController {
     this.finishSlot(slot, 'merge');
   }
 
-  /** 整扇窗口结束:销毁窗口、把它承载的全部页签交回主窗、广播。 */
+  /** 在移除窗口归属前保存仍未投递的预览。 */
+  private captureReturn(
+    slot: WindowSlot,
+    { sessionId, tabId }: SidebarTabWindowTabRef,
+    reason: SidebarTabReturnedPayload['reason'],
+    snapshot = slot.adoptedSnapshots.get(tabId) ?? null,
+  ): SidebarTabReturnedPayload {
+    const preview = slot.pendingReveals.get(tabId)?.statePatch?.pluginPreviewNavigation;
+    return {
+      sessionId, tabId, reason,
+      snapshot: snapshotBoundTo(snapshot, tabId, sessionId),
+      ...(preview ? { preview } : {}),
+    };
+  }
+
   private finishSlot(slot: WindowSlot, reason: SidebarTabReturnedPayload['reason']): void {
     const assignment = slot.assignment;
+    const returns = assignment?.tabs.map((tab) => this.captureReturn(slot, tab, reason)) ?? [];
     this.disposeSlot(slot);
-    if (assignment && !this.deps.isQuitting()) {
-      // 先交回页签再广播状态:主窗 renderer 按序处理,刷新状态时页签尚未重新
-      // 投影进侧边栏,避免先画旧状态再跳变。
-      for (const tab of assignment.tabs) {
-        this.deps.notifyTabReturned({
-          sessionId: tab.sessionId,
-          tabId: tab.tabId,
-          snapshot: slot.adoptedSnapshots.get(tab.tabId) ?? null,
-          reason,
-        });
-      }
-    }
     this.broadcast();
+    if (!this.deps.isQuitting()) {
+      for (const returned of returns) this.deps.notifyTabReturned(returned);
+    }
     this.deps.log.info('sidebar tab window finished', {
       windowId: assignment?.windowId,
       tabIds: assignment?.tabs.map((tab) => tab.tabId),
@@ -613,29 +685,22 @@ export class SidebarTabWindowsController {
   }
 
   private onClosed(slot: WindowSlot): void {
+    const returns = slot.assignment?.tabs.map((tab) => this.captureReturn(slot, tab, 'crash')) ?? [];
     this.clearTimeouts(slot);
     if (this.spare === slot) this.spare = null;
     const assignment = slot.assignment;
     if (assignment && this.slots.get(assignment.windowId) === slot) {
       this.slots.delete(assignment.windowId);
       for (const tab of assignment.tabs) {
-        if (this.tabToWindow.get(tab.tabId) === assignment.windowId) {
+        if (this.tabToWindow.get(tab.tabId)?.windowId === assignment.windowId) {
           this.tabToWindow.delete(tab.tabId);
         }
       }
     }
     if (slot.destroyingWindow || this.deps.isQuitting()) return;
-    // 不经 controller 的销毁(理论上不该发生):页签照样交回侧边栏,不让它消失。
     if (assignment) {
-      for (const tab of assignment.tabs) {
-        this.deps.notifyTabReturned({
-          sessionId: tab.sessionId,
-          tabId: tab.tabId,
-          snapshot: null,
-          reason: 'crash',
-        });
-      }
       this.broadcast();
+      for (const returned of returns) this.deps.notifyTabReturned(returned);
     }
   }
 
@@ -684,6 +749,10 @@ export class SidebarTabWindowsController {
     slot.rendererReady = false;
     slot.presentationReady = false;
     slot.assignmentDelivered = false;
+    for (const { tabId } of slot.assignment?.tabs ?? []) {
+      const binding = this.tabToWindow.get(tabId);
+      if (binding) binding.returning = undefined;
+    }
     // 可见窗口重载:等新 renderer 重新拿指派并提交首份内容;窗口本身不隐藏,
     // 避免闪烁。超时兜底与冷开一致。
     if (slot.assignment && (slot.visible || slot.pendingOpen)) {
@@ -723,7 +792,7 @@ export class SidebarTabWindowsController {
     if (assignment && this.slots.get(assignment.windowId) === slot) {
       this.slots.delete(assignment.windowId);
       for (const tab of assignment.tabs) {
-        if (this.tabToWindow.get(tab.tabId) === assignment.windowId) {
+        if (this.tabToWindow.get(tab.tabId)?.windowId === assignment.windowId) {
           this.tabToWindow.delete(tab.tabId);
         }
       }

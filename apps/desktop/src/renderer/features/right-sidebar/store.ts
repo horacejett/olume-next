@@ -23,6 +23,7 @@ import { createIpcError } from '../../../shared/ipc-errors';
 import { MAX_STATE_JSON_BYTES } from '../../../shared/rightSidebarTabState';
 import { getSessionDeviceId } from '@/features/device-link/remoteProjectsStore';
 import { getTabKind } from './registry';
+import { clearAllBrowserTabNavigations, clearBrowserTabNavigation } from './lib/browserTabNavigation';
 import { browserWebviewPool } from './lib/browserWebviewPool';
 import { unmarkPopupSpawnedTab } from './lib/popupTabs';
 import { closeNativePopupForTab } from './lib/nativePopupTabs';
@@ -369,34 +370,15 @@ function enqueueTabStateWrite(
   return promise;
 }
 
-async function settleTabStateWrites(sessionId: string, tabId: string): Promise<void> {
-  const key = tabStateWriteKey(sessionId, tabId);
-  // 终止性不变量:调用方 closeTab 已先把 tab 移出 cache,patchTabState 找不到该
-  // tab 后只会 noop,所以不会再有新写进入这个 key。等待 active 与 pending
-  // 两代写全部落定后再 DELETE,避免队列中的 UPSERT 在 close 之后把 tab 行复活。
+export async function settleTabStateWrites(sessionId?: string, tabId?: string): Promise<void> {
   while (true) {
-    const writes = [
-      activeStateWrites.get(key)?.promise,
-      pendingStateWrites.get(key)?.promise,
-    ].filter((promise): promise is Promise<void> => promise != null);
+    const writes = [...activeStateWrites.values(), ...pendingStateWrites.values()]
+      .filter(({ input }) => (sessionId === undefined || sessionId === input.sessionId) &&
+        (tabId === undefined || tabId === input.id))
+      .map(({ promise }) => promise);
     if (writes.length === 0) return;
     await Promise.allSettled(writes);
   }
-}
-
-async function settleCurrentSessionStateWrites(sessionId: string): Promise<void> {
-  const prefix = `${sessionId}\0`;
-  // 只等待调用瞬间已经存在的旧 position 写。reorder 已先更新 cache,之后新入队的
-  // patch 会携带新 position,即使与 reorder IPC 交错也不会把顺序改回去。
-  const writes = [
-    ...[...activeStateWrites.entries()]
-      .filter(([key]) => key.startsWith(prefix))
-      .map(([, item]) => item.promise),
-    ...[...pendingStateWrites.entries()]
-      .filter(([key]) => key.startsWith(prefix))
-      .map(([, item]) => item.promise),
-  ];
-  await Promise.allSettled(writes);
 }
 
 function setBucket(sessionId: string, next: Partial<TabBucket>): TabBucket {
@@ -478,11 +460,9 @@ function validateTabStateSize(state: unknown): void {
 function sanitizeHydratedTabState(kind: string, raw: unknown): unknown {
   if (kind !== 'web-browser' || !raw || typeof raw !== 'object') return raw;
   const state = raw as Record<string, unknown>;
-  if (typeof state.favicon !== 'string') return raw;
-  const normalized = normalizePersistableFavicon(state.favicon);
-  if (normalized === state.favicon) return raw;
-  // normalized 为 null(不可持久化)时清成"无图标";为安全 URL 时做归一化。
-  return { ...state, favicon: normalized };
+  const favicon = typeof state.favicon === 'string' ? normalizePersistableFavicon(state.favicon) : state.favicon;
+  if (favicon === state.favicon && state.isAudible !== true) return raw;
+  return { ...state, favicon, ...(state.isAudible === true ? { isAudible: false } : {}) };
 }
 
 /**
@@ -640,7 +620,7 @@ function tabsEqual(a: readonly TabState[], b: readonly TabState[]): boolean {
  */
 export async function refreshSessionFromDb(
   sessionId: string,
-  opts: { forceTabIds?: readonly string[] } = {},
+  opts: { forceTabIds?: readonly string[] | (() => readonly string[]) } = {},
 ): Promise<void> {
   const ipc = ipcApi();
   if (!ipc || !shouldPersist(sessionId)) return;
@@ -661,7 +641,7 @@ export async function refreshSessionFromDb(
     markMemoryOnlySession(sessionId);
     return;
   }
-  const force = new Set(opts.forceTabIds ?? []);
+  const force = new Set(typeof opts.forceTabIds === 'function' ? opts.forceTabIds() : opts.forceTabIds);
   const keepLocal = (tabId: string) => !force.has(tabId) && isTabHostedHere(tabId);
   const localById = new Map(current.tabs.map((tab) => [tab.id, tab]));
   const dbTabs: TabState[] = result.tabs.map((row) => ({
@@ -1041,6 +1021,7 @@ function forgetClosedTab(sessionId: string, tabId: string, kind: TabKindId): voi
   persistedStateBaselines.delete(key);
   clearTabGroup(tabId);
   if (kind === 'web-browser') browserWebviewPool.release(tabId);
+  clearBrowserTabNavigation(tabId);
   unmarkPopupSpawnedTab(tabId);
   closeNativePopupForTab(tabId);
   // 被弹出到独立窗口的页签在侧边栏里被关掉(agent close / 关闭全部 / 会话删除):
@@ -1262,15 +1243,15 @@ export async function closeAllTabs(sessionId: string): Promise<void> {
 }
 
 /** 切换激活 tab —— 同 id 即 noop。失败回滚。 */
-export async function setActiveTab(sessionId: string, tabId: string | null): Promise<void> {
+export async function setActiveTab(sessionId: string, tabId: string | null, options?: { userInitiated?: boolean }): Promise<void> {
   const prev = getBucket(sessionId);
-  if (tabId === prev.activeTabId) return;
-  // 目标页签活在弹出的独立窗口里:侧边栏没有它的 body 可切,「激活它」= 把那扇
-  // 窗口叫到前台(用户点单例入口 / agent focus 都走这里)。
   if (tabId !== null && !isSidebarTabWindow() && isTabPoppedOut(tabId)) {
-    await window.electronAPI?.sidebarTabWindow?.focus(tabId);
+    const focus = window.electronAPI?.sidebarTabWindow?.focus;
+    if (options) await focus?.(tabId, options);
+    else await focus?.(tabId);
     return;
   }
+  if (tabId === prev.activeTabId) return;
   // closeTab 已把关闭中的 tab 从 bucket 乐观移除:若此时用户点击该 tab(或
   // 并发命令调 setActiveTab),activeTabId 会指向 tabs 里不存在的 id —— sidebar
   // 无法渲染对应 body;close 落库后 DB 里也没有 active row。提前守门,拒绝激活
@@ -1346,7 +1327,7 @@ export async function reorderTabs(sessionId: string, orderedIds: string[]): Prom
   }
   setBucket(sessionId, { tabs: nextTabs });
   try {
-    await settleCurrentSessionStateWrites(sessionId);
+    await settleTabStateWrites(sessionId);
     const ipc = ipcApi();
     if (ipc && shouldPersist(sessionId)) await ipc.reorder({ sessionId, orderedIds });
   } catch (err) {
@@ -1368,6 +1349,7 @@ export async function reorderTabs(sessionId: string, orderedIds: string[]): Prom
  * 立刻看到 EMPTY_BUCKET(hydrated:false)并触发重拉。
  */
 export function invalidateSessionCaches(): void {
+  clearAllBrowserTabNavigations();
   const sessionIds = [...cache.keys()];
   cacheGeneration += 1;
   cache.clear();
@@ -1388,10 +1370,8 @@ export function subscribe(listener: Listener): () => void {
 
 /** 测试 / 登出清理。 */
 export function _resetStore(): void {
-  cacheGeneration += 1;
-  cache.clear();
-  inflight.clear();
-  singletonInflight.clear();
+  listeners.clear();
+  invalidateSessionCaches();
   memoryOnlySessions.clear();
   pendingHandoffBuckets.clear();
   closeInterceptors.clear();
@@ -1402,5 +1382,4 @@ export function _resetStore(): void {
   refreshTimers.clear();
   tabsChangeSubscribed = false;
   resetStateWriteQueue();
-  listeners.clear();
 }

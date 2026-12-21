@@ -60,8 +60,10 @@ import {
   refreshSessionFromDb,
   resetCachesForHostTransition,
   setActiveTab,
+  settleTabStateWrites,
 } from '@/features/right-sidebar/store';
 import { browserWebviewPool } from '@/features/right-sidebar/lib/browserWebviewPool';
+import { releaseBrowserTabHost, trackTabHandoff } from '@/features/right-sidebar/lib/tabHosting';
 import {
   findGlobalTab,
   rememberPluginWindowPlacement,
@@ -78,6 +80,7 @@ import {
 import {
   bootstrapRsbWindowState,
   getRsbWindowUiState,
+  subscribeRsbWindowUiState,
   useRightSidebarWindowState,
 } from '@/lib/rightSidebarWindowState';
 import {
@@ -89,13 +92,14 @@ import {
 import { routeSidebarCommand } from '@/features/right-sidebar/lib/detachedSidebarRouting';
 import { openTerminalFromShortcut } from '@/features/right-sidebar/lib/openTerminalShortcut';
 import { executeSidebarCommand } from '@/features/right-sidebar/lib/executeSidebarCommand';
-import { openUrlInSidebarBrowser } from '@/features/right-sidebar/lib/openInSidebarBrowser';
+import { openUrlInSidebarBrowser, updatePluginPreviewBrowserTab } from '@/features/right-sidebar/lib/openInSidebarBrowser';
 import { useSidebarResize } from '@/hooks/useSidebarResize';
 import { useSidebarCardMode } from '@/hooks/useSidebarCardMode';
 import { useSidebarPeek } from '@/hooks/useSidebarPeek';
 import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 import { useRetainedRightSidebarMount } from '@/hooks/useRetainedRightSidebarMount';
 import { useRightSidebarResize } from '@/hooks/useRightSidebarResize';
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 import { isSecondaryWindow } from '@/lib/secondaryWindow';
 import { useUpdateNotice } from '@/hooks/useUpdateNotice';
 import { syncNotificationsEnabledToMain } from '@/hooks/useNotificationSettings';
@@ -1067,7 +1071,8 @@ export function MainLayout() {
   useEffect(() => {
     if (isSecondaryWindow()) return;
     return window.electronAPI.rightSidebarWindow.onCommand((command) => {
-      if (command.sessionId !== rightSidebarSessionIdRef.current) return;
+      const pluginPreview = command.type === 'open-web-browser' && command.pluginPreview;
+      if (!pluginPreview && command.sessionId !== rightSidebarSessionIdRef.current) return;
       void executeSidebarCommand(command).catch((err) => {
         applicationMenuLog.warn('execute attached sidebar command failed', err);
       });
@@ -1081,21 +1086,19 @@ export function MainLayout() {
   //    - 弹出 → 收回:重挂内嵌 Shell 前失效缓存(子窗口里新增/改过的 tab 重新拉),
   //      并展开当前会话(用户点了"合并回主窗口",预期立即看到内嵌侧栏)。
   const prevRsbDetachedRef = useRef(rsbDetached);
-  useEffect(() => {
-    const prev = prevRsbDetachedRef.current;
-    prevRsbDetachedRef.current = rsbDetached;
-    if (prev === rsbDetached) return;
-    if (rsbDetached) {
-      setIsRightSidebarMaximized(false);
-      browserWebviewPool.releaseAll();
-      // 终端 entry 的 ptyAttached 是 per-renderer 标记:宿主迁移后本窗的标记必然
-      // 过期(PTY sink 会被对方窗口 re-attach 抢走),两个方向都要复位,否则
-      // "弹出 → 合并回主窗"往返后 guard 跳过 re-attach,终端失活。
+  useLayoutEffect(() => {
+    if (isSecondaryWindow()) return;
+    const syncHost = () => {
+      const { detached } = getRsbWindowUiState();
+      if (prevRsbDetachedRef.current === detached) return;
+      prevRsbDetachedRef.current = detached;
       markAllPtyDetached();
       resetCachesForHostTransition();
-    } else {
-      markAllPtyDetached();
-      resetCachesForHostTransition();
+      if (detached) {
+        setIsRightSidebarMaximized(false);
+        browserWebviewPool.releaseAll();
+        return;
+      }
       const sessionId = rightSidebarSessionIdRef.current;
       if (sessionId) {
         // The attached shell can mount before this parent transition effect.
@@ -1111,8 +1114,10 @@ export function MainLayout() {
         writeCollapsedFor(sessionId, false);
         setIsRightSidebarCollapsed(false);
       }
-    }
-  }, [rsbDetached]);
+    };
+    syncHost();
+    return subscribeRsbWindowUiState(syncHost);
+  }, []);
 
   // 3) 启动期只从 main 拉取当前进程状态。分离状态不跨客户端重启恢复；main 在
   //    controller 创建前已重置 detached / lastOpen，并清理旧版本遗留的偏好文件。
@@ -1135,8 +1140,8 @@ export function MainLayout() {
     position?: { x: number; y: number },
   ) => {
     if (isSecondaryWindow()) return;
-    const api = window.electronAPI.sidebarTabWindow;
-    if (!api?.open) return;
+    const openWindow = window.electronAPI.sidebarTabWindow?.open;
+    if (!openWindow) return;
     const target = {
       ...(targetWindowId ? { targetWindowId } : {}),
       ...(position ? { position } : {}),
@@ -1153,8 +1158,7 @@ export function MainLayout() {
     if (globalTab) {
       // 插件视图弹过窗口:记住,下次从左侧栏入口点开直接进窗口(开成功后才记,开失败不留错误记忆)。
       const instanceId = (globalTab.state as PluginViewTabState | null)?.instanceId;
-      void api
-        .open({ tabId, sessionId: null, context, handoff: null, ...target })
+      void openWindow({ tabId, sessionId: null, context, handoff: null, ...target })
         .then(() => {
           if (instanceId) rememberPluginWindowPlacement(instanceId, true);
         })
@@ -1167,17 +1171,26 @@ export function MainLayout() {
     if (!sessionId) return;
     const tab = getBucket(sessionId).tabs.find((candidate) => candidate.id === tabId);
     if (!tab) return;
-    // 窗口真的建出来之后才释放主窗里的浏览器 webview / 标记终端已分离:
-    // 开窗失败(main 抛错)时页面状态原样留在侧栏,不被销毁重载。
-    void api
-      .open({ tabId, sessionId, context, handoff: getTabSnapshot(sessionId), ...target })
-      .then(() => {
-        if (tab.kind === 'web-browser') browserWebviewPool.release(tabId);
-        if (tab.kind === 'terminal') markPtyDetached(tabId);
-      })
-      .catch((err) => {
-        applicationMenuLog.warn('pop out sidebar tab failed', { sessionId, tabId, err });
+    const owner = getDataOwnerGeneration();
+    const popout = async () => {
+      if (tab.kind === 'web-browser') {
+        await settleTabStateWrites(sessionId, tabId);
+        if (!isDataOwnerGenerationCurrent(owner) || !getBucket(sessionId).tabs.some((item) => item.id === tabId)) return;
+      }
+      await openWindow({
+        tabId,
+        sessionId,
+        context,
+        handoff: getTabSnapshot(sessionId),
+        ...target,
       });
+      if (tab.kind === 'web-browser') releaseBrowserTabHost(tabId);
+      if (tab.kind === 'terminal') markPtyDetached(tabId);
+    };
+    const opened = tab.kind === 'web-browser' ? trackTabHandoff(tabId, popout) : popout();
+    void opened.catch((err) => {
+      applicationMenuLog.warn('pop out sidebar tab failed', { sessionId, tabId, err });
+    });
   }, []);
 
   // 边页签组(左 / 上 / 下)的宿主上下文:与右侧栏拿到的会话上下文同一份。
@@ -1213,8 +1226,7 @@ export function MainLayout() {
     if (isSecondaryWindow()) return;
     const api = window.electronAPI.sidebarTabWindow;
     if (!api?.onTabReturned) return;
-    return api.onTabReturned(({ sessionId, tabId, snapshot, reason }) => {
-      // 页签在弹出窗口里被关掉:不是交回。丢掉本窗口缓存里的副本,免得窗口归属一清它又出现。
+    return api.onTabReturned(({ sessionId, tabId, snapshot, reason, preview }) => {
       if (reason === 'closed') {
         if (sessionId !== null) removeTabLocally(sessionId, tabId);
         return;
@@ -1235,15 +1247,27 @@ export function MainLayout() {
         return;
       }
       markPtyDetached(tabId);
-      const refreshed = snapshot
-        ? Promise.resolve(importReturnedTabState(snapshot))
-        : refreshSessionFromDb(sessionId, { forceTabIds: [tabId] });
+      const owner = getDataOwnerGeneration();
+      const refreshed = trackTabHandoff(tabId, async () => {
+        if (!isDataOwnerGenerationCurrent(owner)) return;
+        if (snapshot) {
+          importReturnedTabState(snapshot);
+        } else {
+          await refreshSessionFromDb(sessionId, { forceTabIds: [tabId] });
+        }
+        if (!preview || preview.sessionId !== sessionId) return;
+        if (getRsbWindowUiState().detached && (await routeSidebarCommand({
+          type: 'open-web-browser', sessionId, url: preview.url, pluginPreview: preview.pluginPreview,
+        }, { userInitiated: false })) !== 'attached') return;
+        await ensureHydrated(sessionId);
+        await updatePluginPreviewBrowserTab(tabId, preview, () => !getRsbWindowUiState().detached);
+      });
       void refreshed
         .catch((err) => {
           applicationMenuLog.warn('refresh returned sidebar tab failed', { sessionId, tabId, err });
         })
         .then(() => {
-          if (rightSidebarSessionIdRef.current !== sessionId) return;
+          if (!isDataOwnerGenerationCurrent(owner) || rightSidebarSessionIdRef.current !== sessionId) return;
           void setActiveTab(sessionId, tabId).catch((err) => {
             applicationMenuLog.warn('activate returned sidebar tab failed', {
               sessionId,

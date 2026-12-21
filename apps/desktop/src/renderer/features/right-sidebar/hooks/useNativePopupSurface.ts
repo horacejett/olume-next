@@ -21,7 +21,7 @@ const EMPTY_SNAPSHOT: RsbNativePopupSnapshot = {
   crash: null,
 };
 
-export interface UseNativePopupSurfaceResult extends UseBrowserWebviewResult {
+export interface UseNativePopupSurfaceResult extends Omit<UseBrowserWebviewResult, 'reuseNavigation'> {
   closed: boolean;
 }
 

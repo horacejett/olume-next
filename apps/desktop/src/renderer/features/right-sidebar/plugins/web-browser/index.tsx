@@ -30,7 +30,12 @@ const BrowserTabBody = lazy(() =>
   import('./BrowserTabBody').then((module) => ({ default: module.BrowserTabBody })),
 );
 
-/** plugin state shape —— 反序列化口径:JSON identity 即可恢复。 */
+export interface WebBrowserPluginPreviewIdentity {
+  instanceId: string;
+  dataOwnerId: string;
+  slot?: string;
+}
+
 export interface WebBrowserState {
   /** 当前页面 URL;默认 about:blank,从未导航过的新 tab 一直是它。 */
   url: string;
@@ -47,6 +52,7 @@ export interface WebBrowserState {
   /** Runtime-only id of a Chromium-created popup adopted by main. Hydration
    * intentionally drops it because native surfaces do not survive restart. */
   nativePopupSurfaceId?: string;
+  pluginPreview?: WebBrowserPluginPreviewIdentity;
 }
 
 const DEFAULT_STATE: WebBrowserState = {
@@ -139,7 +145,7 @@ const plugin: TabKindPlugin<WebBrowserState> = {
   TabBody: BrowserTabBody,
   defaultState: () => ({ ...DEFAULT_STATE }),
   // hydrate:容忍持久化 schema 演进。Phase 2 时期空 state(`null`)→ default。
-  // isAudible 不从持久化恢复(重启后 webview 重新加载,默认静默才合理)。
+  // 运行中保留音频状态，写入持久化时由 store 清除。
   // favicon 再消毒一次:存量坏数据(超大 / blob: / 非白名单)在显示层也不放行。
   hydrateState: (raw): WebBrowserState => {
     if (!raw || typeof raw !== 'object') return { ...DEFAULT_STATE };
@@ -152,7 +158,19 @@ const plugin: TabKindPlugin<WebBrowserState> = {
         : obj.favicon === null
         ? null
         : DEFAULT_STATE.favicon;
-    return { url, title, favicon, isAudible: false };
+    const rawPreview = obj.pluginPreview;
+    let pluginPreview: WebBrowserPluginPreviewIdentity | undefined;
+    if (rawPreview && typeof rawPreview === 'object' && !Array.isArray(rawPreview)) {
+      const p = rawPreview as Record<string, unknown>;
+      if (typeof p.instanceId === 'string' && typeof p.dataOwnerId === 'string') {
+        pluginPreview = {
+          instanceId: p.instanceId,
+          dataOwnerId: p.dataOwnerId,
+          ...(typeof p.slot === 'string' && p.slot ? { slot: p.slot } : {}),
+        };
+      }
+    }
+    return { url, title, favicon, isAudible: obj.isAudible === true, ...(pluginPreview ? { pluginPreview } : {}) };
   },
 };
 

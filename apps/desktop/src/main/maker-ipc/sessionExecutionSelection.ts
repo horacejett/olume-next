@@ -45,7 +45,10 @@ export function resolveSessionExecutionSelection(params: {
     source: candidate, overrides: { effort: candidate.effort, fastMode: candidate.fastMode },
     availableModels: params.availableModels, providerRouting, hasCindyAiApiKey: params.hasCindyAiApiKey,
   });
-  if (!result.ok) throw new Error(`${result.message} ${recover}不会自动更换模型或供应商。`);
+  if (!result.ok) {
+    const error = new Error(`${result.message} ${recover}不会自动更换模型或供应商。`);
+    throw Object.assign(error, { code: result.errorCode });
+  }
   return result.config;
 }
 

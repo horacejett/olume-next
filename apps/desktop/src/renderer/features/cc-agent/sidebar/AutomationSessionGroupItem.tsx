@@ -39,6 +39,7 @@ import {
   useRemoteSessionActivity,
   useRemoteSessionsPhaseMap,
 } from '@/features/device-link/remoteSessionActivityStore';
+import { useRemoteScheduleActivity } from './useRemoteScheduleActivity';
 import { useAgentIslandActivity } from '@/state/agentIslandActivity';
 import {
   projectSidebarSessionActivity,
@@ -173,6 +174,7 @@ export const AutomationSessionGroupItem = withSidebarNavigation<AutomationSessio
     const groupAttentionKinds = useSessionsAttentionKindMap(groupSessionIds);
     const groupUrgentSessionIds = useSessionsAttentionUrgencyIdSet(groupSessionIds);
     const groupRemotePhases = useRemoteSessionsPhaseMap(group.sessions);
+    const latestRemotePhase = latestSessionId ? groupRemotePhases.get(latestSessionId) : undefined;
     const collapsedAttention = useMemo(
       () =>
         resolveCollapsedAttention({
@@ -253,6 +255,7 @@ export const AutomationSessionGroupItem = withSidebarNavigation<AutomationSessio
       latestSessionId ?? '',
       latestSession?.deviceLinkDeviceId,
     );
+    const schedule = useRemoteScheduleActivity(latestSession, latestRemoteActivity);
     const latestLiveActivity = latestSession?.deviceLinkDeviceId
       ? latestRemoteActivity
       : latestLocalActivity;
@@ -267,7 +270,7 @@ export const AutomationSessionGroupItem = withSidebarNavigation<AutomationSessio
     // spinner 都据此,与最新 session 子行一致(需求:「loading 状态和最新的 session 保持一致」)。
     const isRunning =
       latestSessionId != null && latestSession?.deviceLinkDeviceId
-        ? latestRemoteActivity?.phase === 'running'
+        ? schedule.running
         : latestSessionId != null && runningSessionIds.has(latestSessionId);
     const primaryActivityIso = latestSession?.updatedAt;
     const hasActiveHidden =
@@ -285,17 +288,21 @@ export const AutomationSessionGroupItem = withSidebarNavigation<AutomationSessio
     // 于是组头右侧状态与最新 session 子行像素级一致(色号 / 图标尺寸 / 判定完全同源)。
     // 收起态在这个基线之上叠整组汇总,见下方 groupRightStatusKind —— 色表与图标不变,
     // 只是档位改由整组决定。
-    const latestHasNotification = latestSessionId != null && notifications.has(latestSessionId);
+    const latestHasNotification = latestRemotePhase === 'completed' ||
+      (latestSessionId != null && notifications.has(latestSessionId) &&
+        (!latestSession?.deviceLinkDeviceId || latestChatKind !== undefined));
     const groupActivity = projectSidebarSessionActivity({
       interruption: latestSession,
       sessionId: latestSessionId ?? '',
       title: latestSession?.title,
       recordStatus: latestSession?.status,
       liveActivity: latestLiveActivity,
-      attentionKind: latestChatKind,
-      isUrgentFromContext: latestUrgentFromSchedule,
+      attentionKind: schedule.pending ? 'awaiting' : latestChatKind,
+      isUrgentFromContext: latestSession?.deviceLinkDeviceId
+        ? latestRemotePhase === 'error'
+        : latestUrgentFromSchedule,
       isRunning,
-      hasAttentionNotification: latestHasNotification,
+      hasAttentionNotification: schedule.pending || latestHasNotification,
     });
     // 收起态按整组汇总补足组头(展开态仍严格只看最新一条),判据见
     // resolveCollapsedGroupRightStatus。isRunning 与 vendor / Timer 呼吸不受影响,仍跟

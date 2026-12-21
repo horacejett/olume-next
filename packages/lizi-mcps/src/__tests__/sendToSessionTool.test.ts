@@ -499,6 +499,60 @@ describe('send_to_session → 另一台电脑上的任务', () => {
     return { registry, sendToSession, sendToRemoteSession };
   }
 
+  // v0.1.198：旧用例只覆盖远端续发。新建的回执不明时，模型需要原任务地址来核对，不能再建一个。
+  it.each(['DELIVERY_UNKNOWN', 'CREATED_NOT_DELIVERED'] as const)('跨机新建失败保留恢复地址：%s', async errorCode => {
+    const { registry, sendToSession } = setup({ result: { ok: false, errorCode,
+      message: 'Inspect before retrying', recoverySessionId: 'work-pc::new-task' } });
+    const result = parse(await registry.call('send_to_session', { message: 'Work', device: 'work-pc',
+      project_path: '/remote/project' }));
+    expect(sendToSession).toHaveBeenCalledWith(expect.objectContaining({ device: 'work-pc',
+      projectDir: '/remote/project' }));
+    expect(result).toMatchObject({ ok: false, errorCode, data: { target_session_id: 'work-pc::new-task' } });
+    expect(sendToSession).toHaveBeenCalledOnce();
+  });
+
+  it('新建位置和既有任务地址互斥，拒绝不明确的归属和跨机内部消息', async () => {
+    const { registry, sendToSession, sendToRemoteSession } = remoteSetup();
+    for (const args of [
+      { target_session_id: 'existing', device: 'work-pc' },
+      { target_session_id: remoteId, device: 'local' },
+      { target_session_id: 'local::existing', device: 'local' },
+      { project_path: '/project' },
+      { device: 'work-pc', message_purpose: 'coordination' },
+      { device: '   ' },
+      { device: 'all' },
+      { device: remoteId },
+      { device: 'work-pc', project_path: '' },
+    ]) {
+      expect(parse(await registry.call('send_to_session', { message: 'Work', ...args })))
+        .toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
+    }
+    expect(sendToSession).not.toHaveBeenCalled();
+    expect(sendToRemoteSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { device: 'local', project_path: '/projects/product' },
+    { device: 'work-pc', project_path: undefined },
+    { device: 'work-pc', project_path: null },
+  ])('新建时区分 $device 的项目选择 $project_path 和工作目录', async ({ device, project_path }) => {
+    const { registry, sendToSession, sendToRemoteSession } = remoteSetup();
+    const targetSessionId = device === 'local' ? 'child' : 'work-pc::child';
+    sendToSession.mockResolvedValue({
+      ok: true, targetSessionId, agentKind: 'codex', wakeKind: 'created',
+      targetTitle: 'Work', targetLastUserSendAt: null,
+    });
+    const working_dir = project_path ?? '/temporary/checkout';
+    const result = parse(await registry.call('send_to_session', { message: 'Start work', device,
+      working_dir, ...(project_path === undefined ? {} : { project_path }) }));
+    expect(result).toMatchObject({ ok: true, target_session_id: targetSessionId });
+    const [accepted] = sendToSession.mock.calls[0]!;
+    expect(accepted.device).toBe(device);
+    expect(accepted.projectDir).toBe(project_path);
+    expect(accepted.workingDir).toBe(working_dir);
+    expect(sendToRemoteSession).not.toHaveBeenCalled();
+  });
+
   it('deviceId::sessionId 交给跨电脑通路, 不走本机投递也不新建', async () => {
     const s = remoteSetup();
     const sent = parse(await s.registry.call('send_to_session', {

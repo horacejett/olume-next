@@ -1,14 +1,3 @@
-// 测试价值
-// - 生产入口与可观察结果:registerSidebarTabWindowIpc 注册的 handler;可观察的是
-//   非主窗 sender 的弹出请求被拒(PERMISSION_DENIED)、坏 payload 被拒(INVALID_PARAMS)、
-//   只有页签窗口自己或主窗能对它发 close-for-tab,合法请求原样交给 controller。
-// - Bug / 规则依据:electron-security-and-process-boundaries.md「所有 open / close / ready
-//   IPC 都校验真实 sender」;弹出请求带 handoff(不可持久化会话内存态)不能被任意 renderer 伪造。
-// - 现有覆盖缺口:controller 单测注入 deps,不经过 IPC 边界。
-// - 最小失败输入:副窗 sender 调 open;缺 tabId 的 payload;无关 sender 调 close-for-tab。
-// - tier:unit(electron ipcMain 以内存 map 桩替)。
-// - 实测耗时:< 1s。
-
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => {
@@ -28,6 +17,23 @@ vi.mock('../../security/trustedAppRenderer.js', () => ({
 }));
 
 import { ipcMain, type BrowserWindow } from 'electron';
+
+vi.mock('../../appSessionState.js', () => ({
+  getActiveDataOwnerPushStamp: () => ({ dataOwnerId: 'owner-a', ownerGeneration: 1 }),
+  isAppSessionBoundaryPending: () => false,
+}));
+
+import { getActiveDataOwnerPushStamp } from '../../appSessionState.js';
+// 测试价值
+// - 生产入口与可观察结果:registerSidebarTabWindowIpc 注册的 handler;可观察的是
+//   非主窗 sender 的弹出请求被拒(PERMISSION_DENIED)、坏 payload 被拒(INVALID_PARAMS)、
+//   只有页签窗口自己或主窗能对它发 close-for-tab,合法请求原样交给 controller。
+// - Bug / 规则依据:electron-security-and-process-boundaries.md「所有 open / close / ready
+//   IPC 都校验真实 sender」;弹出请求带 handoff(不可持久化会话内存态)不能被任意 renderer 伪造。
+// - 现有覆盖缺口:controller 单测注入 deps,不经过 IPC 边界。
+// - 最小失败输入:副窗 sender 调 open;缺 tabId 的 payload;无关 sender 调 close-for-tab。
+// - tier:unit(electron ipcMain 以内存 map 桩替)。
+// - 实测耗时:< 1s。
 
 import { MAKER_INVOKE } from '../../maker-ipc/channels.js';
 import {
@@ -227,5 +233,29 @@ describe('sidebar-tab-window IPC', () => {
     expect(controller.adoptTab).not.toHaveBeenCalled();
     await call(adopt, { sender: otherSender }, { tabId: 'tab-n', sessionId: null });
     expect(controller.adoptTab).toHaveBeenCalledWith(otherSender, 'tab-n', null, null);
+  });
+  it('authenticates preview navigation and returns the controller delivery result', async () => {
+    const controller = makeController();
+    controller.focus.mockReturnValue(true);
+    register(controller);
+    const focus = handlers().get(MAKER_INVOKE.SIDEBAR_TAB_WINDOW_FOCUS)!;
+    const ownerStamp = getActiveDataOwnerPushStamp();
+    const valid = {
+      sessionId: 's1', url: 'http://localhost:8792/wall',
+      pluginPreview: { instanceId: '_root__taptap-play', ownerStamp, slot: 'studio', reload: true },
+    };
+    const send = (navigation: typeof valid) => call(focus, { sender: mainSender }, 'tab-a', {
+      userInitiated: true, statePatch: { pluginPreviewNavigation: navigation },
+    });
+    await expect(send({ ...valid, pluginPreview: {
+      ...valid.pluginPreview, ownerStamp: { ...ownerStamp, ownerGeneration: ownerStamp.ownerGeneration + 1 },
+    } })).resolves.toBe(false);
+    await expect(send({ ...valid, url: 'file:///tmp/test.html' })).rejects.toThrow(/INVALID_PARAMS/);
+    await expect(send(valid)).resolves.toBe(true);
+    expect(controller.focus).toHaveBeenCalledExactlyOnceWith('tab-a', {
+      userInitiated: false, statePatch: { pluginPreviewNavigation: valid },
+    });
+    controller.focus.mockReturnValue(false);
+    await expect(send(valid)).resolves.toBe(false);
   });
 });

@@ -65,7 +65,7 @@ export function resolveCollapsedAttention({
       errorSessionIds.push(session.id);
       continue;
     }
-    if (urgentSessionIds.has(session.id)) {
+    if (!session.deviceLinkDeviceId && urgentSessionIds.has(session.id)) {
       errorSessionIds.push(session.id);
       continue;
     }
@@ -78,11 +78,8 @@ export function resolveCollapsedAttention({
       continue;
     }
 
-    if (urgentSessionIds.has(session.id)) {
-      errorSessionIds.push(session.id);
-      continue;
-    }
     if (!notifications.has(session.id)) continue;
+    if (session.deviceLinkDeviceId && !attentionKinds.has(session.id)) continue;
 
     const attentionKind = attentionKinds.get(session.id);
     if (attentionKind === 'error') {

@@ -16,6 +16,12 @@ vi.mock('../../security/trustedAppRenderer.js', () => ({ assertTrustedAppRendere
 
 import { ipcMain, type BrowserWindow } from 'electron';
 
+vi.mock('../../appSessionState.js', () => ({
+  getActiveDataOwnerPushStamp: () => ({ dataOwnerId: 'owner-a', ownerGeneration: 1 }),
+  isAppSessionBoundaryPending: () => false,
+}));
+
+import { getActiveDataOwnerPushStamp } from '../../appSessionState.js';
 import { MAKER_INVOKE, MAKER_SEND } from '../../maker-ipc/channels.js';
 import { registerRsbWindowIpc } from '../ipc.js';
 import type { RsbWindowController } from '../controller.js';
@@ -662,5 +668,38 @@ describe('right-sidebar-window IPC', () => {
         { command: { type: 'open-terminal', sessionId: 's1' } },
       ),
     ).rejects.toThrow(/request.allowOpen/);
+  });
+  it('forwards validated slot and reload flags in pluginPreview to detached sidebar window', async () => {
+    const controller = makeController();
+    const { handler, mainWebContents } = registerController(controller);
+    const ownerStamp = getActiveDataOwnerPushStamp();
+    const command = {
+      type: 'open-web-browser',
+      sessionId: 's1',
+      url: 'http://localhost:8792/_studio/?view=single',
+      pluginPreview: { instanceId: '_root__taptap-play', ownerStamp, reuseExisting: true as const, slot: 'studio', reload: true as const },
+    };
+    await expect(handler({ sender: mainWebContents }, { command, allowOpen: true })).resolves.toBe('routed');
+    expect(controller.routeCommand).toHaveBeenCalledWith({ command, allowOpen: true, userInitiated: false });
+  });
+
+
+  it('rejects stale account or malformed preview metadata before routing a command', async () => {
+    const controller = makeController();
+    const { handler, mainWebContents } = registerController(controller);
+    const ownerStamp = getActiveDataOwnerPushStamp();
+    const send = (overrides: Record<string, unknown>, url = 'http://localhost:8792') =>
+      handler({ sender: mainWebContents }, {
+        allowOpen: true, userInitiated: true,
+        command: {
+          type: 'open-web-browser', sessionId: 's1', url,
+          pluginPreview: { instanceId: '_root__preview-ghost', ownerStamp, ...overrides },
+        },
+      });
+    await expect(send({ ownerStamp: { ...ownerStamp, ownerGeneration: 0 } })).resolves.toBe('stale-context');
+    await expect(send({ slot: 'bad slot' })).rejects.toThrow(/INVALID_PARAMS/);
+    await expect(send({ reload: 'yes' })).rejects.toThrow(/INVALID_PARAMS/);
+    await expect(send({}, 'file:///private.html')).rejects.toThrow(/INVALID_PARAMS/);
+    expect(controller.routeCommand).not.toHaveBeenCalled();
   });
 });

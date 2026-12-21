@@ -1,3 +1,6 @@
+import { normalizeAutoTitle } from '@cindy/maker-shared/session-title';
+import { creationOperation, remoteSessionCreationSchema, remoteSessionCreatedSchema, type RemoteSessionCreation, type RemoteSessionCreated } from '../../shared/remoteSessionCreation.js';
+import { captureTaskActionSyncGuard } from '../maker-ipc/taskActionAuthorization.js';
 import type { CapturedAgentRequest } from '../maker-ipc/forwardedRequest.js';
 import type { ForwardedRequestSource } from '../../shared/forwardedRequest.js';
 import {
@@ -9,7 +12,7 @@ import { issueRemoteTaskActionReceipt, releaseRemoteTaskActionReceipt } from '..
 
 /**
  * send_to_session 的跨电脑发送端：把消息交给目标电脑，由它用本机 send_to_session 的
- * 同一条通路投递到既有任务（恢复、排队、落库一致）。授权沿用同账号远程控制。
+ * 同一条通路新建或投递到既有任务（恢复、排队、落库一致）。授权沿用同账号远程控制。
  * 不重试：没有回执时报 DELIVERY_UNKNOWN，由调用方先查再决定是否重发。
  */
 export interface QualifiedSessionTarget {
@@ -23,6 +26,8 @@ export interface RemoteSessionHandoffRequest {
   sender: { sessionId: string; title?: string };
   requestSource?: ForwardedRequestSource;
   taskActionReceipt?: string;
+  action?: 'create';
+  create?: RemoteSessionCreation;
 }
 
 export type RemoteSessionHandoffResult =
@@ -46,7 +51,28 @@ export type RemoteSessionHandoffErrorCode =
   | 'REMOTE_DEVICE_OFFLINE'
   | 'REMOTE_DISABLED'
   | 'REMOTE_UNAVAILABLE'
-  | 'DELIVERY_UNKNOWN';
+  | 'DELIVERY_UNKNOWN'
+  | 'CREATED_NOT_DELIVERED'
+  | 'WORKTREE_UNAVAILABLE'
+  | 'BUDGET_MODEL_REQUIRES_API_MODE'
+  | 'PROVIDER_ROUTE_UNAVAILABLE'
+  | 'REQUEST_CANCELLED'
+  | 'TASK_ACTION_AUTHORIZATION_EXPIRED';
+
+type CreationResult =
+  | (RemoteSessionCreated & { ok: true; wakeKind: 'created'; targetLastUserSendAt: string | null })
+  | Extract<RemoteSessionHandoffResult, { ok: false }>;
+
+interface HandoffInput {
+  assertSourceCurrent?(): void;
+  message: string;
+  sender(): Promise<RemoteSessionHandoffRequest['sender']>;
+}
+
+const CREATE_REJECTIONS = new Set([
+  'CREATED_NOT_DELIVERED', 'WORKTREE_UNAVAILABLE', 'BUDGET_MODEL_REQUIRES_API_MODE',
+  'PROVIDER_ROUTE_UNAVAILABLE', 'TASK_ACTION_AUTHORIZATION_EXPIRED', 'REQUEST_CANCELLED',
+]);
 
 /**
  * 目标电脑明确拒绝、消息没有进入目标任务的错误码（与本机 send_to_session 同名同义）。
@@ -122,33 +148,50 @@ function transportFailure(
 export function createRemoteSessionHandoff(deps: {
   captureRequest?: (sessionId: string, supplement: string) => Promise<CapturedAgentRequest>;
   captureAccess(): () => void;
+  inboundAccessBlock?(deviceId: string): boolean;
   invoke(
     deviceId: string,
     channel: string,
     args: unknown[],
-    options?: { preSend?: () => void },
+    options?: { preSend?: () => void; onRequestWritten?: () => void },
   ): Promise<InvokeResultPayload>;
 }) {
-  return async (
+  function handoff(target: QualifiedSessionTarget, request: HandoffInput & { create(): Promise<RemoteSessionCreation> }): Promise<CreationResult>;
+  function handoff(target: QualifiedSessionTarget, request: HandoffInput): Promise<RemoteSessionHandoffResult>;
+  async function handoff(
     target: QualifiedSessionTarget,
-    request: {
-      message: string;
-      /** 在账号记录之后读取，使来源查询也落在同一道 owner 检查之内。 */
-      sender(): Promise<RemoteSessionHandoffRequest['sender']>;
-    },
-  ): Promise<RemoteSessionHandoffResult> => {
+    request: HandoffInput & { create?(): Promise<RemoteSessionCreation> },
+  ): Promise<RemoteSessionHandoffResult | CreationResult> {
     const notSent = (): RemoteSessionHandoffResult => ({
       ok: false,
       errorCode: 'HOST_NOT_READY',
       message: '账号正在切换，消息没有发出。',
     });
     // 同一份账号记录覆盖整次调用：读来源之前记录，发送前与收到回执后各核对一次。
+    const assertActionSync = captureTaskActionSyncGuard();
     let assertCurrent: () => void;
     let sender: RemoteSessionHandoffRequest['sender'];
+    let creation: RemoteSessionCreation | undefined;
     let captured: CapturedAgentRequest | undefined;
     try {
-      assertCurrent = deps.captureAccess();
+      const assertAccount = deps.captureAccess();
+      assertCurrent = () => {
+        assertAccount();
+        request.assertSourceCurrent?.();
+        if (request.create && deps.inboundAccessBlock?.(target.deviceId))
+          throw new Error('[ACCESS_REVOKED] 无法反向校验新建任务授权。');
+      };
+      if (request.create && deps.inboundAccessBlock?.(target.deviceId))
+        return { ok: false, errorCode: 'REMOTE_DISABLED', message: '本机未允许目标电脑回查授权，任务未创建。' };
+      if (request.create) {
+        assertCurrent();
+        const parsed = remoteSessionCreationSchema.safeParse(await request.create());
+        if (!parsed.success) return { ok: false, errorCode: 'INVALID_ARGS', message: '远程任务参数无效。' };
+        creation = parsed.data;
+        assertCurrent();
+      }
       sender = await request.sender();
+      if (creation) assertCurrent();
       captured = await deps.captureRequest?.(sender.sessionId, request.message);
       assertCurrent();
     } catch {
@@ -156,13 +199,28 @@ export function createRemoteSessionHandoff(deps: {
     }
     let response: InvokeResultPayload;
     let taskActionReceipt: string | undefined;
+    let requestWritten = false;
+    let continuedAfterWrite = false;
+    let preSendRejection: RemoteSessionHandoffResult | undefined;
+    const beforeWriteFailure = (): RemoteSessionHandoffResult => {
+      if (creation && deps.inboundAccessBlock?.(target.deviceId))
+        return { ok: false, errorCode: 'REMOTE_DISABLED', message: '远控授权已撤回，未发送建档请求。' };
+      if (creation && request.assertSourceCurrent)
+        return { ok: false, errorCode: 'UNSUPPORTED_CAPABILITY', message: '发起任务授权已失效，未发送建档请求。' };
+      return notSent();
+    };
     const releaseReceipt = () => {
       if (taskActionReceipt) releaseRemoteTaskActionReceipt(taskActionReceipt);
     };
     const finishTransportFailure = (code: string, message: string, responseReceived = false) => {
       // The remote DB can overload while reading a receipt after its write.
       const actual = code === 'IPC_ERROR' ? encodedIpcCode(message) : code;
-      const result = transportFailure(responseReceived && actual === 'BACKPRESSURE' ? 'UNKNOWN' : code, message);
+      const deliveryUncertain = requestWritten && (!responseReceived || continuedAfterWrite);
+      // 收端在处理后还会复查账号与链路，不能把写入后的撤权当作未建档。
+      const uncertainCreate = creation && requestWritten && responseReceived &&
+        (actual === 'ACCESS_REVOKED' || actual === 'PERMISSION_DENIED');
+      const uncertain = deliveryUncertain || uncertainCreate || (responseReceived && actual === 'BACKPRESSURE');
+      const result = transportFailure(uncertain ? 'UNKNOWN' : code, message);
       if (result.errorCode !== 'DELIVERY_UNKNOWN') releaseReceipt();
       return result;
     };
@@ -170,11 +228,26 @@ export function createRemoteSessionHandoff(deps: {
       // Old Hosts cannot recheck queued authority. Probe before sending any content.
       const support = await deps.invoke(target.deviceId, DL_SESSION_HANDOFF_CHANNEL,
         [{ action: 'task-action-capability', sessionId: target.sessionId }], { preSend: assertCurrent });
+      if (creation && !support.ok) {
+        const failure = transportFailure(support.error.code, support.error.message);
+        return failure.errorCode !== 'DELIVERY_UNKNOWN' ? failure :
+          { ok: false, errorCode: 'REMOTE_UNAVAILABLE', message: '无法确认目标电脑能力，未发送建档请求。' };
+      }
       if (!support.ok || (support.result as { taskActionVersion?: unknown } | null)?.taskActionVersion !== 1)
         return { ok: false, errorCode: 'REMOTE_UNSUPPORTED', message: 'The other computer must support task-action authorization before a message can be sent.' };
-      assertCurrent();
-      taskActionReceipt = issueRemoteTaskActionReceipt({ ...target, senderSessionId: sender.sessionId, message: captured?.message ?? request.message }, assertCurrent);
+      const capability = support.result as { ordinaryCreateVersion?: unknown; ordinaryCreateAutoTitle?: unknown };
+      if (creation && capability.ordinaryCreateVersion !== 1)
+        return { ok: false, errorCode: 'REMOTE_UNSUPPORTED', message: '目标电脑版本不支持跨机新建，任务未创建。' };
+      try { assertCurrent(); } catch { return beforeWriteFailure(); }
+      if (creation && !creation.title?.trim() && capability.ordinaryCreateAutoTitle !== 1) {
+        creation = { ...creation, title: normalizeAutoTitle(request.message) };
+      }
+      taskActionReceipt = issueRemoteTaskActionReceipt({
+        ...target, senderSessionId: sender.sessionId, message: captured?.message ?? request.message,
+        ...(creation ? { operation: creationOperation(creation) } : {}),
+      }, assertCurrent);
       const wire: RemoteSessionHandoffRequest = {
+        ...(creation ? { action: 'create' as const, create: creation } : {}),
         sessionId: target.sessionId,
         message: captured?.message ?? request.message,
         ...(captured?.autoReviewUserText.request?.userText != null
@@ -183,13 +256,39 @@ export function createRemoteSessionHandoff(deps: {
         taskActionReceipt,
       };
       response = await deps.invoke(target.deviceId, DL_SESSION_HANDOFF_CHANNEL, [wire], {
-        preSend: assertCurrent,
+        onRequestWritten: () => { requestWritten = true; },
+        preSend: () => {
+          if (requestWritten) continuedAfterWrite = true;
+          try {
+            assertCurrent();
+          } catch (error) {
+            preSendRejection = beforeWriteFailure();
+            throw error;
+          }
+          try {
+            assertActionSync?.();
+          } catch (error) {
+            preSendRejection = { ok: false, errorCode: 'UNSUPPORTED_CAPABILITY', message: '任务授权已失效，消息没有发出。' };
+            throw error;
+          }
+        },
       });
       // Queued/unknown deliveries retain their receipt; completed or proven-unsent
       // attempts release it so offline retries cannot exhaust the live receipt cap.
-      if (response.ok && (response.result as { ok?: boolean; wakeKind?: string } | null)?.ok === true
+      if (!creation && response.ok && (response.result as { ok?: boolean; wakeKind?: string } | null)?.ok === true
         && ['resumed', 'already-active'].includes((response.result as { wakeKind: string }).wakeKind)) releaseReceipt();
     } catch (error) {
+      if (requestWritten || (taskActionReceipt && error instanceof DeviceLinkError && error.inFlight === true))
+        return transportFailure('UNKNOWN', '');
+      if (preSendRejection) {
+        releaseReceipt();
+        return preSendRejection;
+      }
+      if (creation && !taskActionReceipt) {
+        const failure = error instanceof DeviceLinkError ? transportFailure(error.code, error.message) : null;
+        return failure && failure.errorCode !== 'DELIVERY_UNKNOWN' ? failure :
+          { ok: false, errorCode: 'REMOTE_UNAVAILABLE', message: '未能完成建档前检查，未发送建档请求。' };
+      }
       // inFlight = 请求帧已发出、只是回执丢了：对端可能已执行，不能报「没有发出」。
       if (error instanceof DeviceLinkError) {
         if (error.inFlight === false) releaseReceipt();
@@ -210,7 +309,7 @@ export function createRemoteSessionHandoff(deps: {
       return transportFailure('UNKNOWN', '');
     if (result.ok === false) {
       // 其它错误（如目标电脑的内部错误）可能发生在消息已记入目标任务之后，不能说没有发出。
-      if (typeof result.errorCode !== 'string' || !TARGET_REJECTIONS.has(result.errorCode)) {
+      if (typeof result.errorCode !== 'string' || (!TARGET_REJECTIONS.has(result.errorCode) && !(creation && CREATE_REJECTIONS.has(result.errorCode)))) {
         return transportFailure('UNKNOWN', '');
       }
       releaseReceipt();
@@ -222,6 +321,13 @@ export function createRemoteSessionHandoff(deps: {
             ? result.message.slice(0, 500)
             : '目标电脑没有接受这条消息。',
       };
+    }
+    if (creation) {
+      const parsed = remoteSessionCreatedSchema.safeParse(result);
+      if (result.ok !== true || result.wakeKind !== 'created' || result.targetSessionId !== target.sessionId || !parsed.success)
+        return transportFailure('UNKNOWN', '');
+      return { ...parsed.data, ok: true, wakeKind: 'created',
+        targetLastUserSendAt: typeof result.targetLastUserSendAt === 'string' ? result.targetLastUserSendAt : null };
     }
     if (
       result.ok !== true ||
@@ -238,5 +344,6 @@ export function createRemoteSessionHandoff(deps: {
       targetLastUserSendAt:
         typeof result.targetLastUserSendAt === 'string' ? result.targetLastUserSendAt : null,
     };
-  };
+  }
+  return handoff;
 }

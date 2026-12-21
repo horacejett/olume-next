@@ -91,6 +91,7 @@ import {
   useOrcaLeadWorkerAttentionKind,
 } from '../lib/orcaLeadWorkerAttention';
 import { useSessionAttentionUrgency } from '../contexts/SessionAttentionUrgencyContext';
+import { useRemoteScheduleActivity } from './useRemoteScheduleActivity';
 import { useRemoteSessionScheduleInfo } from '@/features/device-link/remoteProjectsStore';
 import { useRemoteSessionActivity } from '@/features/device-link/remoteSessionActivityStore';
 import { useAgentIslandActivity } from '@/state/agentIslandActivity';
@@ -423,20 +424,24 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
   // 被控端灵动岛 relay 的活动镜像驱动(remoteSessionActivityStore,按行精准订阅;本地
   // 会话恒 undefined 零开销)。镜像只保留活跃态与未读终态,映射与本地五档同一张色表。
   const remoteActivity = useRemoteSessionActivity(session.id, session.deviceLinkDeviceId);
-  const remoteSchedule = useRemoteSessionScheduleInfo(session.id);
+  const remoteSchedule = useRemoteSessionScheduleInfo(session.id, session.deviceLinkDeviceId ?? null);
+  const schedule = useRemoteScheduleActivity(session, remoteActivity);
   const sessionActivity = projectSidebarSessionActivity({
     interruption: session,
     sessionId: session.id,
     title: session.title,
     recordStatus: session.status,
     liveActivity: session.deviceLinkDeviceId ? remoteActivity : islandActivity,
-    attentionKind,
-    isUrgentFromContext: isUrgentFromContext || remoteSchedule?.hasUnreadFailedRun === true,
+    attentionKind: schedule.pending ? 'awaiting' : attentionKind,
+    isUrgentFromContext: session.deviceLinkDeviceId
+      ? remoteSchedule?.hasUnreadFailedRun === true
+      : isUrgentFromContext,
     isRunning: session.deviceLinkDeviceId
-      ? remoteActivity?.phase === 'running'
+      ? schedule.running
       : isRunning || cindyMakeActivity != null,
     hasAttentionNotification:
-      hasAttentionNotification ||
+      schedule.pending ||
+      (hasAttentionNotification && (!session.deviceLinkDeviceId || attentionKind !== undefined)) ||
       orcaWorkerAttentionKind !== undefined ||
       remoteSchedule?.hasUnreadRun === true,
   });

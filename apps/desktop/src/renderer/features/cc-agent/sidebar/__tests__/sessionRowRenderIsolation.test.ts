@@ -32,6 +32,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import type { Session } from '@/lib/ccAgent.types';
+import { makerChatStore, type SessionStatusInfo } from '@/lib/makerChatStore';
+import { remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
 import { cindyMakeState } from '@/lib/cindyMakeState';
 import type { CindyMakeGlobalState, MakeDoctorReport } from '../../../../../shared/cindyMakeDoctor';
 import { addSessionAttention, clearSessionAttention } from '@/lib/sessionAttentionStore';
@@ -115,7 +117,11 @@ vi.mock('@/lib/toast', () => ({
 }));
 
 vi.mock('@/lib/makerChatStore', () => ({
-  makerChatStore: { ensureInitialMessages: vi.fn() },
+  makerChatStore: {
+    ensureInitialMessages: vi.fn(),
+    subscribeAll: vi.fn(() => () => {}),
+    getRunningSnapshot: vi.fn(() => new Map()),
+  },
 }));
 
 // mock 之后再 import,确保 SessionItem 拿到的是探针版依赖。
@@ -176,6 +182,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  remoteProjectsStore.clear();
   vi.restoreAllMocks();
   // attention store 是模块级单例,测试间必须清干净,否则串台。
   clearSessionAttention('session-a');
@@ -183,6 +190,38 @@ afterEach(() => {
 });
 
 // ── 不变量 1:memo 包裹(结构断言 + 源码断言双保险) ──────────────────────────
+
+it('远端调度只刷新目标行，待回复期间即使通知已清除也保持待确认', () => {
+  const remote = { ...sessionA, deviceLinkDeviceId: 'studio' };
+  remoteProjectsStore.setDeviceSessions('studio', 'Studio', [remote]);
+  let states = new Map<string, SessionStatusInfo>();
+  const listeners = new Set<() => void>();
+  vi.spyOn(makerChatStore, 'getRunningSnapshot').mockImplementation(() => states);
+  vi.spyOn(makerChatStore, 'subscribeAll').mockImplementation((listener) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  });
+  const { container } = render(rowsElement([remote, sessionB], new Set()));
+  const unaffected = renderCounts.get(sessionB.id);
+  const status = () => container.querySelector('[data-sidebar-right-status]')?.getAttribute('data-sidebar-right-status');
+  const run = { scheduleId: 'job', runId: 'r1', sessionId: remote.id };
+  act(() => remoteProjectsStore.applyScheduleRunPatch('studio', { ...run, status: 'bound' }));
+  expect(status()).toBe('running');
+  const setAsking = (hasPendingAskUser: boolean) => act(() => {
+    states = new Map([[remote.id, {
+      isRunning: true, hasError: false, hasPendingAskUser, hasPendingPermission: false,
+      hasPendingPlanReview: false, hasPendingPluginSetup: false,
+    }]]);
+    for (const listener of listeners) listener();
+  });
+  setAsking(true);
+  expect(status()).toBe('awaiting');
+  setAsking(false);
+  expect(status()).toBe('running');
+  act(() => remoteProjectsStore.applyScheduleRunPatch('studio', { ...run, status: 'terminal' }));
+  expect(status()).toBeUndefined();
+  expect(renderCounts.get(sessionB.id)).toBe(unaffected);
+});
 
 describe('SessionItem — Cindy Make preparation', () => {
   it('keeps a personal build running outside an Agent turn without waking unrelated rows', () => {
