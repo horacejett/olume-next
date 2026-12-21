@@ -502,7 +502,13 @@ async function main() {
   const verifyUpstream = (...args) => execFileSync(process.execPath, [
     path.resolve(DESKTOP_ROOT, '../../scripts/check-upstream-integration.mjs'), '--release', '--installed', '--freeze', frozen, ...scope, ...args,
   ], { cwd: DESKTOP_ROOT, stdio: 'inherit' });
-  if (!versionless) verifyUpstream('--online');
+  if (!versionless) {
+    verifyUpstream('--online');
+    // 仅在正式构建前跑一次。旧连接的心跳必须跨过新握手，单测中的即时重连无法覆盖这次崩溃。
+    execFileSync(process.execPath, ['--import', 'tsx', 'scripts/dingtalk-reconnect-smoke.mjs'], {
+      cwd: path.resolve(DESKTOP_ROOT, '../..'), stdio: 'inherit', timeout: 120_000,
+    });
+  }
   const logUploadBuildEnv = desktopLogUploadBuildEnv({
     authRegion: region,
     allowMissing: versionless,
