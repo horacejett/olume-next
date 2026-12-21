@@ -59,3 +59,34 @@ it('accepts only explicit boolean opt-in and returns the direct mode to both par
   await expect(service.createRequest(guest, link.invitation, 'card')).resolves.toEqual(joined);
   await expect(service.listOwner(host)).resolves.toMatchObject([{ links: [], requests: [], members: [{ memberId: joined.memberId }] }]);
 });
+
+it('expires a direct invitation at the same instant in preview, owner list and acceptance', async () => {
+  const { service, link, advance } = await fixture(true);
+  advance(24 * 60 * 60_000 - 1);
+  await expect(service.preview(guest, link.invitation)).resolves.toMatchObject({ state: 'unused' });
+  advance(1);
+  await expect(service.preview(guest, link.invitation)).resolves.toMatchObject({ state: 'expired' });
+  await expect(service.listOwner(host)).resolves.toMatchObject([{ links: [] }]);
+  await expect(service.createRequest(guest, link.invitation, 'card')).rejects.toMatchObject({ code: 'PROVIDER_SHARE_LINK_EXPIRED' });
+  await expect(service.listReceived(guest)).resolves.toEqual([]);
+});
+
+it.each([false, true])('allows only the issuing device to withdraw an unused link (direct %s)', async direct => {
+  const { service, link } = await fixture(direct);
+  await expect(service.revokeLink({ ...host, deviceId: 'other' }, link.linkId)).rejects.toMatchObject({ code: 'PROVIDER_SHARE_NOT_HOST_DEVICE' });
+  await expect(service.preview(guest, link.invitation)).resolves.toMatchObject({ state: 'unused' });
+  const revoked = await service.revokeLink(host, link.linkId);
+  await expect(service.revokeLink(host, link.linkId)).resolves.toEqual(revoked);
+  await expect(service.preview(guest, link.invitation)).resolves.toMatchObject({ state: 'used' });
+  await expect(service.createRequest(guest, link.invitation, 'card')).rejects.toMatchObject({ code: 'PROVIDER_SHARE_LINK_USED' });
+  await expect(service.listOwner(host)).resolves.toMatchObject([{ links: [], requests: [], members: [] }]);
+});
+
+it('does not reinstate a removed member when a delayed direct join is retried', async () => {
+  const { service, link } = await fixture(true);
+  const joined = await service.createRequest(guest, link.invitation, 'card');
+  expect(joined.memberId).toBeTruthy();
+  await service.setMemberStatus(host, joined.memberId!, 'remove');
+  await expect(service.createRequest(guest, link.invitation, 'card')).rejects.toMatchObject({ code: 'PROVIDER_SHARE_LINK_USED' });
+  await expect(service.listReceived(guest)).resolves.toEqual([]);
+});
