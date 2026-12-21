@@ -137,6 +137,7 @@ export interface CreateWorkerPopoverProps {
   open: boolean;
   onClose: () => void;
   onCreate: (form: CreateWorkerForm) => void | Promise<void>;
+  onCreateInBackground?: (form: CreateWorkerForm) => void | Promise<void>;
   title?: string;
   submitLabel?: string;
   className?: string;
@@ -170,6 +171,7 @@ export function CreateWorkerPopover({
   open,
   onClose,
   onCreate,
+  onCreateInBackground,
   title,
   submitLabel,
   className,
@@ -779,7 +781,7 @@ export function CreateWorkerPopover({
     [confirmDialog, selectedWorkerPermissionMode, t],
   );
 
-  const handleCreate = useCallback(async () => {
+  const handleCreate = useCallback(async (submit: typeof onCreate) => {
     if (!canCreate || submittingRef.current) return;
     submittingRef.current = true;
     setIsSubmitting(true);
@@ -824,7 +826,7 @@ export function CreateWorkerPopover({
         ? effort
         : (submitEffortMeta?.defaultEffort ?? undefined);
     try {
-      await onCreate({
+      await submit({
         ...(localProjectEnabled ? project.fields : {}),
         role: activeRole,
         agent,
@@ -871,7 +873,6 @@ export function CreateWorkerPopover({
     currentModel,
     currentModelSupportsFast,
     initialTask,
-    onCreate,
     routeEffortMetaFor,
     selectedWorkerPermissionMode,
     supportsWorkerPermissionModeSelection,
@@ -1155,19 +1156,34 @@ export function CreateWorkerPopover({
           />
         </div>
 
-        <Button
-          variant="cta"
-          palette="confirmation"
-          size="lg"
-          loading={isSubmitting}
-          type="button"
-          className="w-full"
-          disabled={!canCreate}
-          aria-busy={isSubmitting}
-          onClick={handleCreate}
-        >
-          {resolvedSubmitLabel}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="cta"
+            palette="confirmation"
+            size="lg"
+            loading={isSubmitting}
+            type="button"
+            className="flex-1"
+            disabled={!canCreate}
+            aria-busy={isSubmitting}
+            onClick={() => void handleCreate(onCreate)}
+          >
+            {resolvedSubmitLabel}
+          </Button>
+          {leadDeviceId && onCreateInBackground && (
+            <Button
+              variant="secondary"
+              palette="confirmation"
+              size="lg"
+              type="button"
+              className="flex-1"
+              disabled={!canCreate}
+              onClick={() => void handleCreate(onCreateInBackground)}
+            >
+              {t('taskMigration.runInBackground')}
+            </Button>
+          )}
+        </div>
       </Dialog.Content>
       </Dialog.Overlay>
       </Dialog.Portal>

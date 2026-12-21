@@ -172,9 +172,14 @@ describe('OrcaWorkflowRoute source invariants', () => {
     expect(orcaWorkersPluginSource).toContain('<UsersRound size={13} />');
     expect(atMentionPanelSource).toContain('collaboration: UsersRound');
     expect(atMentionPanelSource).not.toContain('<Puzzle');
-    expect(sessionStatusIconSource).toContain('<UsersRound');
-    expect(sessionStatusIconSource).not.toContain('<Puzzle');
-    expect(sessionStatusIconSource).toContain("'text-[var(--cmd-palette-item-meta)]'");
+    // 同文件的插件引擎缺少图标时使用 Puzzle，协同分支必须仍使用 UsersRound。
+    const leadStatus = sessionStatusIconSource.slice(
+      sessionStatusIconSource.indexOf(') : isOrcaLead ? ('),
+      sessionStatusIconSource.indexOf(') : isAttached ? ('),
+    );
+    expect(leadStatus).toContain('<UsersRound');
+    expect(leadStatus).not.toContain('<Puzzle');
+    expect(leadStatus).toContain("'text-[var(--cmd-palette-item-meta)]'");
   });
 
   it('keeps policy reasons scoped to the disabled collaboration menu item', () => {
@@ -290,7 +295,8 @@ describe('OrcaWorkflowRoute source invariants', () => {
     expect(sessionViewSource).toContain('<CreateWorkerPopover');
     expect(sessionViewSource).toContain('onOpenDetails');
     expect(sessionViewSource).toContain('role: form.role');
-    expect(sessionViewSource).toContain('label: createWorkerLabel(form.role, [])');
+    expect(sessionViewSource).toContain('requestWorkerLabelSuggestions([form.role])');
+    expect(sessionViewSource).toContain('label: createWorkerLabel(workerRoleForLabel(form.role, suggestions), [])');
     expect(sessionViewSource).toContain('model: form.model');
     expect(sessionViewSource).toContain('delegateTask: form.initialTask || undefined');
     expect(chatInputSource).toContain('if (collaboration) {');
@@ -360,6 +366,15 @@ describe('OrcaWorkflowRoute source invariants', () => {
     expect(sessionViewSource).not.toContain(
       '...(shouldRevealForMissingCollapsedRecord ? { animate: false } : {}),',
     );
+  });
+
+  it('keeps explicit navigation available while suppressing both automatic opens for remote background creation', () => {
+    expect(sessionViewSource.match(/suppressPassiveReveal: suppressPassiveOrcaWorkersReveal,/g)).toHaveLength(2);
+    expect(sessionViewSource).toContain('const shouldRevealWorkersTab = hasExplicitOrcaWorkersReveal || shouldPassiveRevealWorkersTab;');
+    expect(sessionViewSource).toContain('if (suppressPassiveOrcaWorkersReveal && !shouldRevealWorkersTab) return;');
+    expect(sessionViewSource).toContain('if (remoteDeviceId && suppressPassiveOrcaWorkersReveal) return;');
+    expect(sessionViewSource).toContain('const revealWorkersTab = !isCompactRail && !inBackground');
+    expect(sessionViewSource).toContain('onCreateInBackground={remoteDeviceId && !isCompactRail ? form => requestEnableCollab(form, true)');
   });
 
   it('sets passive collaboration sidebar collapsed state during the route layout declaration', () => {

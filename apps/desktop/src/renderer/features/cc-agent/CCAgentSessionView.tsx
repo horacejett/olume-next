@@ -382,6 +382,7 @@ import {
   shouldRevealOrcaWorkersAfterPaint,
   shouldRevealOrcaWorkersBeforeFirstPaint,
 } from './lib/orcaPassiveReveal';
+import { orcaRemoteTeamBackground } from './lib/orcaRemoteTeamBackground';
 import { didOpenOrcaWorkersTab, revealOrcaWorkersWithRetry } from './lib/orcaWorkersRevealRetry';
 import { nextCollabEnabledEdge, type CollabEnabledBaseline } from './lib/collabEnabledEdge';
 import {
@@ -2164,7 +2165,7 @@ function CCAgentSessionContent({
   // 与模型选择器同源(见下方 M35 vendor fallback effect)。本地 IPC 极快返回,有模块级缓存。
   // device-link 远程会话用被控端经隧道带来的 providers(per-provider,fast 判定与本地同口径)。
   const { providers: localProviders } = useProviders();
-  const { mode: authMode, user: authUser, dataOwnerId, deviceId: selfDeviceId } = useAuth();
+  const { mode: authMode, user: authUser, dataOwnerId, dataOwnerGeneration, deviceId: selfDeviceId } = useAuth();
   const {
     begin: beginHistoryRecovery,
     invalidate: invalidateHistoryRecoveryNavigation,
@@ -2971,8 +2972,14 @@ function CCAgentSessionContent({
   const rightSidebarCollapsedRecord = sessionId
     ? readPanelCollapsedRecord('right-tabs', { sessionId })
     : null;
+  const remoteTeamBackground = useSyncExternalStore(
+    orcaRemoteTeamBackground.subscribe,
+    () => orcaRemoteTeamBackground.getStatus(sessionId, rightSidebarDeviceLinkDeviceId),
+  );
+  const suppressPassiveOrcaWorkersReveal = remoteTeamBackground !== null;
   const shouldFirstFrameRevealOrcaWorkers = shouldRevealOrcaWorkersBeforeFirstPaint({
     collabEnabled,
+    suppressPassiveReveal: suppressPassiveOrcaWorkersReveal,
     ownsRoute,
     isCompactRail,
     hasExplicitReveal: hasExplicitOrcaWorkersReveal,
@@ -2995,6 +3002,7 @@ function CCAgentSessionContent({
       passiveOrcaWorkersRevealSessionRef.current !== sessionId &&
       shouldRevealOrcaWorkersAfterPaint({
         collabEnabled,
+        suppressPassiveReveal: suppressPassiveOrcaWorkersReveal,
         ownsRoute,
         isCompactRail,
         hasExplicitReveal: hasExplicitOrcaWorkersReveal,
@@ -3006,6 +3014,7 @@ function CCAgentSessionContent({
       passiveOrcaWorkersRevealSessionRef.current = sessionId;
     }
     const shouldRevealWorkersTab = hasExplicitOrcaWorkersReveal || shouldPassiveRevealWorkersTab;
+    if (suppressPassiveOrcaWorkersReveal && !shouldRevealWorkersTab) return;
     const focusWorkerSessionId = hasExplicitOrcaWorkersReveal
       ? routeWorkerHint.hasWorkerParam
         ? routeWorkerHint.workerSessionId
@@ -3084,6 +3093,7 @@ function CCAgentSessionContent({
     searchJump,
     sessionId,
     shouldFirstFrameRevealOrcaWorkers,
+    suppressPassiveOrcaWorkersReveal,
   ]);
   // Lead 允许 Claude / Codex 项目会话走 toggle,判定与新建草稿共用
   // resolveCollabEntryPolicy(issue #1170:两处各写一份判据,同一个 device-link 项目在
@@ -3145,29 +3155,45 @@ function CCAgentSessionContent({
   // (session 为空或还是上一个任务的)按未知处理，见 nextCollabEnabledEdge。
   // doc rail (isCompactRail) 完全跳过 — WorkdirBrowseRoute 已经按 orcaRole reactive
   // 自动切到 OrcaSplitView toggle 布局, 不需要 router-level navigate。
-  const prevCollabEnabledRef = useRef<CollabEnabledBaseline | null>(null);
+  const prevCollabEnabledRef = useRef<(CollabEnabledBaseline & {
+    deviceId: string | undefined;
+    ownerId: string | null;
+    ownerGeneration: number;
+  }) | null>(null);
   const knownCollabEnabled = session?.id === collabSessionId ? collabEnabled : null;
+  const hasRemoteNonLeadProjection = !!remoteSession
+    && remoteSession.deviceLinkDeviceId === remoteDeviceId && remoteSession.orcaRole !== 'lead';
   useEffect(() => {
+    const previous = prevCollabEnabledRef.current;
     const { baseline, edge } = nextCollabEnabledEdge(
-      prevCollabEnabledRef.current,
+      previous,
       collabSessionId,
       knownCollabEnabled,
     );
-    prevCollabEnabledRef.current = baseline;
+    prevCollabEnabledRef.current = baseline === previous ? previous : baseline && {
+      ...baseline, deviceId: remoteDeviceId, ownerId: dataOwnerId, ownerGeneration: dataOwnerGeneration,
+    };
+    if (!collabSessionId) return;
+    if (knownCollabEnabled === false && isDataOwnerGenerationCurrent({ dataOwnerId, generation: dataOwnerGeneration })) {
+      if (edge === 'disabled' && previous?.deviceId === remoteDeviceId
+        && previous?.ownerId === dataOwnerId && previous?.ownerGeneration === dataOwnerGeneration) {
+        orcaRemoteTeamBackground.confirmTeamEnd(collabSessionId, remoteDeviceId);
+      }
+      if (remoteDeviceId && ownsRoute && hasRemoteNonLeadProjection) {
+        orcaRemoteTeamBackground.acknowledgeRemoteTeamEndProjection(collabSessionId, remoteDeviceId);
+      }
+    }
     if (!edge) return;
     if (isCompactRail) return;
-    if (!collabSessionId) return;
 
-    // false → true 边沿:外部 MCP/team 刚开启协同，属于新的显式意图；即使该会话
-    // 历史上收起过右栏，也应重新展开并聚焦协同 tab。mount 与切任务时只记基线，不会走到这里。
     if (edge === 'enabled') {
+      if (remoteDeviceId && suppressPassiveOrcaWorkersReveal) return;
       void revealOrcaWorkersTab(collabSessionId).catch((err) => {
         log.warn('revealOrcaWorkersTab after external enable failed', err);
       });
       return;
     }
 
-    // true → false 边沿:关闭协同 tab;兼容 /orca 路由仍在场时, navigate 回单 session 路由。
     if (edge === 'disabled') {
       void closeOrcaWorkersTabAfterTeamEnd(collabSessionId).catch((err) => {
         log.warn('closeOrcaWorkersTabAfterTeamEnd failed', err);
@@ -3176,7 +3202,8 @@ function CCAgentSessionContent({
         navigate(`/cc-agent/${collabSessionId}`, { replace: true });
       }
     }
-  }, [collabSessionId, isCompactRail, isOrcaMode, knownCollabEnabled, navigate, ownsWindowRoute]);
+  }, [collabSessionId, dataOwnerGeneration, dataOwnerId, hasRemoteNonLeadProjection, isCompactRail, isOrcaMode, knownCollabEnabled,
+    navigate, ownsRoute, ownsWindowRoute, remoteDeviceId, remoteTeamBackground, suppressPassiveOrcaWorkersReveal]);
 
   // F-COLLAB: 关闭协同复用 useStopOrcaCollab hook(与 OrcaWorkflowRoute Worker pane × 同一份逻辑)。
   // navigate 触发条件:仅兼容 orca route 仍在场时需要跳回单 session 路由。
@@ -3197,12 +3224,12 @@ function CCAgentSessionContent({
   // OrcaSplitView 没拿到 ?worker= 时会 fallback 用 listWorkersByLead 的第一个 worker
   // (MVP 假设最多 1 个 active Worker),所以 doc 模式不需要往 URL 写 worker search param。
   const requestEnableCollab = useCallback(
-    async (form: CreateWorkerForm) => {
+    async (form: CreateWorkerForm, inBackground = false) => {
       if (!collabSessionId || enableBusy) return;
       setEnableBusy(true);
       const previousWorker = collabWorker;
       let workersTabOpened = false;
-      const revealWorkersTab = !isCompactRail
+      const revealWorkersTab = !isCompactRail && !inBackground
         ? revealOrcaWorkersWithRetry({
             reveal: () => revealOrcaWorkersTab(collabSessionId),
           })
@@ -3254,13 +3281,23 @@ function CCAgentSessionContent({
           ...(form.agentDeviceId !== undefined ? { agentDeviceId: form.agentDeviceId } : {}),
         };
         const orcaDeviceId = getStickySessionDeviceId(collabSessionId);
+        if (inBackground && (!orcaDeviceId || orcaDeviceId !== remoteDeviceId)) {
+          throw new Error('Remote collaboration device changed');
+        }
         if (orcaDeviceId) {
-          await enableRemoteCollabForSession({
-            deviceId: orcaDeviceId,
-            leadSessionId: collabSessionId,
-            options: enableOptions,
-            logTag: 'session enable collab',
-          });
+          const discardBackground = orcaRemoteTeamBackground.start(collabSessionId, orcaDeviceId, inBackground);
+          try {
+            await enableRemoteCollabForSession({
+              deviceId: orcaDeviceId,
+              leadSessionId: collabSessionId,
+              options: enableOptions,
+              logTag: 'session enable collab',
+            });
+          } catch (err) {
+            // 超时后远端仍可能完成创建，此时回流仍需尊重用户的后台选择。
+            if (extractIpcError(err)?.code !== 'DEVICE_LINK_TIMEOUT') discardBackground?.();
+            throw err;
+          }
         } else {
           await window.electronAPI.maker.enableOrca(collabSessionId, enableOptions);
         }
@@ -6475,6 +6512,7 @@ function CCAgentSessionContent({
         open={createWorkerOpen}
         onClose={() => setCreateWorkerOpen(false)}
         onCreate={requestEnableCollab}
+        onCreateInBackground={remoteDeviceId && !isCompactRail ? form => requestEnableCollab(form, true) : undefined}
         title={t('orca.createWorker.enableCollabTitle')}
         submitLabel={t('orca.createWorker.enableCollabSubmit')}
         requireWorkerPermissionModeSupport
