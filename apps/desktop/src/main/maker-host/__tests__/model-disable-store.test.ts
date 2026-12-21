@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { describe, it, expect, vi } from 'vitest';
+import { afterAll, describe, it, expect, vi } from 'vitest';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'model-disable-store-test-'));
 
@@ -21,7 +21,10 @@ vi.mock('../../appSessionState.js', () => ({
   ownerScopedUserDataPath: (name: string) => path.join(tmpDir, name),
 }));
 
-const { __testing, migrateLegacyNamespacedModelDisableOverrides, setModelsDisabled } =
+afterAll(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+const { __testing, migrateLegacyNamespacedModelDisableOverrides, setModelsDisabled,
+  copyProviderDisableOverrides, clearProviderDisableOverrides, setProviderDisabled } =
   await import('../model-disable-store.js');
 
 function readPrefsFile(): { disabledModels: Record<string, unknown> } {
@@ -87,6 +90,37 @@ describe('旧媒体 modelId 停用项迁移', () => {
   });
 });
 
+it('copies model access overrides before publishing a separate subscription provider', () => {
+  const target = 'openai-sub-12345678';
+  setModelsDisabled('openai', ['gpt-6', 'openai/gpt-image-2'], true);
+  setProviderDisabled('openai', true);
+  copyProviderDisableOverrides('openai', target, {
+    source: 'openai/gpt-image-2', target: `${target}/gpt-image-2`,
+  });
+  expect(readPrefsFile()).toMatchObject({ disabledModels: {
+    'openai:gpt-6': true, 'openai:openai/gpt-image-2': true,
+    [`${target}:gpt-6`]: true, [`${target}:${target}/gpt-image-2`]: true,
+  }, disabledProviders: { [target]: true } });
+  expect(readPrefsFile().disabledModels[`${target}:openai/gpt-image-2`]).toBeUndefined();
+  clearProviderDisableOverrides('openai');
+  clearProviderDisableOverrides(target);
+});
+
+it('保留旧模型、目标原设置和同名前缀的其他提供方，不重复复制到自己', () => {
+  setModelsDisabled('origin', ['gpt-image-2', 'gpt-6'], true);
+  setModelsDisabled('origin-other', ['gpt-7'], true);
+  setModelsDisabled('own', ['keep'], true);
+  const original = readPrefsFile();
+  copyProviderDisableOverrides('origin', 'origin');
+  copyProviderDisableOverrides('', 'own');
+  expect(readPrefsFile()).toEqual(original);
+  copyProviderDisableOverrides('origin', 'own');
+  expect(readPrefsFile().disabledModels).toEqual({
+    ...original.disabledModels, 'own:gpt-image-2': true, 'own:gpt-6': true,
+  });
+  for (const id of ['origin', 'origin-other', 'own']) clearProviderDisableOverrides(id);
+});
+
 describe('单 section 总量硬上限(深防线)', () => {
   it('disabledModels 超上限的新增被丢弃;删除不受上限影响、可继续腾出空间', () => {
     setModelsDisabled('legacy-xd', ['gpt-image-2', 'openai/gpt-image-2'], false);
@@ -100,6 +134,10 @@ describe('单 section 总量硬上限(深防线)', () => {
     const ids = Array.from({ length: 5000 }, (_v, i) => `m-${i}`);
     setModelsDisabled('cap-p', ids, true);
     expect(Object.keys(readPrefsFile().disabledModels)).toHaveLength(4096);
+
+    const beforeCopy = readPrefsFile();
+    expect(() => copyProviderDisableOverrides('cap-p', 'cap-other')).toThrow('Too many model access overrides');
+    expect(readPrefsFile()).toEqual(beforeCopy);
 
     // 满员时删除照常生效(恢复启用 = 删条目,永不被上限挡住)……
     setModelsDisabled('cap-p', ['m-0', 'm-1'], false);
