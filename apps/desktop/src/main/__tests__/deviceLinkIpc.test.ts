@@ -4,8 +4,15 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ipcMain } from 'electron';
-import { DEVICE_LINK_INVOKE } from '../../shared/deviceLinkIpc';
+import { DEVICE_LINK_INVOKE, DEVICE_LINK_PUSH } from '../../shared/deviceLinkIpc';
+import * as broadcastTap from '../device-link/broadcast-tap';
+import * as trustedRenderer from '../security/trustedAppRenderer';
+import * as queueStore from '../device-link/offlineInboxIntentStore';
 
+const inboxWindows = vi.hoisted(() => [
+  { webContents: { send: vi.fn() } },
+  { webContents: { send: vi.fn() } },
+]);
 const capabilities = vi.hoisted(() => ({ canUseDeviceLink: true, endpoint: undefined as string | undefined }));
 
 // Transport windows are outside this in-memory IPC handler harness.
@@ -17,6 +24,7 @@ vi.mock('../device-link/filePeer', () => ({
 // 只测 handler 纯函数体
 vi.mock('electron', () => ({
   ipcMain: { handle: vi.fn() },
+  BrowserWindow: { getAllWindows: () => inboxWindows },
   app: { getPath: () => '/tmp' },
 }));
 vi.mock('../serverApiClient', () => {
@@ -211,6 +219,62 @@ describe('device-link IPC handlers', () => {
     capabilities.endpoint = 'https://relay.test.invalid';
     await expect(invoke(DEVICE_LINK_INVOKE.LIST_DEVICES)).resolves.toEqual({ devices: [] });
     expect(deps.apiFetch).toHaveBeenCalledTimes(1);
+  });
+
+  // 注册实际处理器，只替换窗口与存储边界，不访问真实账号目录和网络。
+  it('离线队列只接受可信且当前代次的本机窗口，完成后只向可信窗口推送', async () => {
+    const deps = makeDeps();
+    vi.mocked(ipcMain.handle).mockClear();
+    registerDeviceLinkIpc(deps);
+    const owner = { dataOwnerId: 'owner-a', ownerGeneration: 2 };
+    const intent = { deviceId: 'dev', sessionId: 'sess', kind: 'archive' as const,
+      createdAt: '2026-11-26T10:00:00.000Z', basedOnActivityAt: null, basedOnUserSendAt: null };
+    const store = {
+      list: vi.fn(async () => [intent]), upsert: vi.fn(async () => [intent]),
+      remove: vi.fn(async () => []), clearDevice: vi.fn(async () => []), clearAll: vi.fn(),
+    };
+    const invoke = async (channel: string, payload: unknown) => {
+      const handler = vi.mocked(ipcMain.handle).mock.calls.find(([name]) => name === channel)?.[1];
+      if (!handler) throw new Error('缺少离线队列处理器');
+      return handler({} as never, payload);
+    };
+    const getStore = vi.spyOn(queueStore, 'getOfflineInboxIntentStore').mockReturnValue(store);
+    const capture = vi.spyOn(broadcastTap, 'captureDataOwnerBroadcastScope').mockReturnValue({ ownerStamp: owner });
+    const current = vi.spyOn(broadcastTap, 'isDataOwnerBroadcastScopeCurrent').mockReturnValue(true);
+    const trusted = vi.spyOn(trustedRenderer, 'assertTrustedAppRendererEvent').mockImplementation(() => {});
+    const receiver = vi.spyOn(trustedRenderer, 'isTrustedAppRendererWindow')
+      .mockImplementation((win) => Object.is(win, inboxWindows[0]));
+    try {
+      const list = DEVICE_LINK_INVOKE.OFFLINE_INBOX_INTENTS_LIST;
+      const write = DEVICE_LINK_INVOKE.OFFLINE_INBOX_INTENTS_UPSERT;
+      trusted.mockImplementationOnce(() => { throw new Error('PERMISSION_DENIED'); });
+      await expect(invoke(list, { owner })).rejects.toThrow('PERMISSION_DENIED');
+      capabilities.canUseDeviceLink = false;
+      await expect(invoke(list, { owner })).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+      capabilities.canUseDeviceLink = true;
+      for (const stale of [null, { ...owner, dataOwnerId: 'other' }, { ...owner, ownerGeneration: 1 }]) {
+        await expect(invoke(write, { owner: stale, intent })).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+      }
+      expect(getStore).not.toHaveBeenCalled();
+      await expect(invoke(list, { owner })).resolves.toEqual([intent]);
+      expect(inboxWindows[0]!.webContents.send).not.toHaveBeenCalled();
+      current.mockReturnValueOnce(true).mockReturnValueOnce(false);
+      await expect(invoke(write, { owner, intent })).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+      expect(inboxWindows[0]!.webContents.send).not.toHaveBeenCalled();
+      await expect(invoke(write, { owner, intent })).resolves.toEqual([intent]);
+      expect(inboxWindows[0]!.webContents.send).toHaveBeenCalledExactlyOnceWith(
+        DEVICE_LINK_PUSH.OFFLINE_INBOX_INTENTS_CHANGED, { owner, intents: [intent] },
+      );
+      await invoke(DEVICE_LINK_INVOKE.OFFLINE_INBOX_INTENTS_REMOVE, { ...intent, owner, expected: intent });
+      expect(store.remove).toHaveBeenCalledWith('dev', 'sess', intent);
+      await invoke(DEVICE_LINK_INVOKE.OFFLINE_INBOX_INTENTS_CLEAR_DEVICE, { ...intent, owner });
+      expect(store.clearDevice).toHaveBeenCalledWith('dev');
+      expect(inboxWindows[1]!.webContents.send).not.toHaveBeenCalled();
+      expect(deps.apiFetch).not.toHaveBeenCalled();
+      expect(deps.broadcast).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of [getStore, capture, current, trusted, receiver]) spy.mockRestore();
+    }
   });
 
   it('getState 透传 deps 状态', () => {

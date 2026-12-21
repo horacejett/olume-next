@@ -33,6 +33,7 @@ vi.mock('@/lib/logger', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
+import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { useDeviceLinkRemoteProjects } from '@/features/device-link/useDeviceLinkRemoteProjects';
 import { remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
 import { revokedDevicesStore } from '@/features/device-link/revokedDevicesStore';
@@ -46,7 +47,7 @@ const peers = ['slow', 'healthy'].map((deviceId) => ({
   remoteControlEnabled: true,
   isSelf: false,
 }));
-type Listener = (event: any) => void;
+type Listener = (event: unknown) => void;
 let listeners: Record<string, Listener>;
 const subscribe = vi.fn();
 const invoke = vi.fn();
@@ -120,6 +121,37 @@ afterEach(() => {
 });
 
 describe('multi-device recovery lifecycle', () => {
+  // 从冷启动恢复真实 hook 和离线队列，远程调用由设备专属替身接收。
+  it.each(['main', 'sidebar'] as const)('恢复已持久化的稍后处理，只有主窗口在设备上线后写回 (%s)', async (role) => {
+    setDataOwnerGeneration('test-owner', 3);
+    const owner = { dataOwnerId: 'test-owner', ownerGeneration: 3 };
+    const until = '2099-12-31T12:00:00.000Z';
+    const intent = {
+      deviceId: 'healthy', sessionId: 'task', kind: 'snooze', snoozedUntil: until,
+      createdAt: '2026-11-26T10:00:00.000Z',
+    };
+    const list = vi.fn(async () => [intent]);
+    const remove = vi.fn(async () => []);
+    Object.assign(window.electronAPI.deviceLink, { offlineInboxIntents: { list, remove } });
+    invoke.mockImplementation(async (_device, channel) => {
+      if (channel === 'local-db:sessions:get') return { id: 'task', status: 'active' };
+      if (channel === 'local-db:sessions:patch-meta') return { id: 'task', snoozedUntil: until };
+      if (channel === 'maker:schedule:list-sidebar-index-runs') return { runs: [] };
+      return [];
+    });
+    renderHook(() => useDeviceLinkRemoteProjects(true, role));
+    await settle();
+    expect(list).toHaveBeenCalledExactlyOnceWith(owner);
+    const writes = invoke.mock.calls.filter(([, channel]) => channel === 'local-db:sessions:patch-meta');
+    if (role === 'main') {
+      expect(writes).toEqual([['healthy', 'local-db:sessions:patch-meta', ['task', { snoozedUntil: until }]]]);
+      expect(remove).toHaveBeenCalledExactlyOnceWith('healthy', 'task', owner, expect.objectContaining(intent));
+    } else {
+      expect(writes).toEqual([]);
+      expect(remove).not.toHaveBeenCalled();
+    }
+  });
+
   it('late catalog completion cannot clear a newer revocation', async () => {
     const old = deferred<void>();
     vi.mocked(prefetchDeviceGitSafetySettings).mockImplementation((peer) =>

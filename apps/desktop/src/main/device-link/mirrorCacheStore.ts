@@ -35,6 +35,9 @@ import { historyCacheReceiptFollows } from '@cindy/maker-shared/message-window';
 import fsp from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 
+import {
+  excludeCachedProjectMute, MAX_CACHED_TEXT_CHARS, sessionListProjectMutes,
+} from '../../shared/mirrorCacheSessionList';
 import { ownerScopedUserDataPath } from '../appSessionState';
 import { decodeRemoteHistory, encodeRemoteHistory } from '../../shared/remoteHistoryCache';
 import { withCrossProcessLock } from './crossProcessLock';
@@ -66,11 +69,10 @@ export const MAX_MESSAGE_DIR_BYTES = 64 * 1024 * 1024;
 /** 会话列表快照的上限:首屏只需要一两屏内容。 */
 export const MAX_CACHED_DEVICES = 8;
 export const MAX_CACHED_SESSIONS_PER_DEVICE = 100;
+export { MAX_CACHED_TEXT_CHARS };
 export const MAX_SESSION_LIST_BYTES = 512 * 1024;
 /** 体积超限时逐级缩小每设备会话数(仿手机端 SHRINK_STEPS);最小档仍超则放弃写入。 */
 const SESSION_LIST_SHRINK_STEPS = [MAX_CACHED_SESSIONS_PER_DEVICE, 40, 15] as const;
-/** 长文本字段(标题 / 预览 / 路径)统一截断:列表行只显示一行。 */
-export const MAX_CACHED_TEXT_CHARS = 240;
 
 const MESSAGES_DIR = 'messages';
 /**
@@ -84,6 +86,7 @@ const SESSION_LIST_FILE = 'session-list.json';
 
 /** 缓存快照里的单台设备(deviceName 供种入时重新 stamp)。 */
 export interface CachedDeviceSessions {
+  projectAliases?: import('@cindy/maker-shared/project-alias-sync').CachedProjectAliases;
   deviceId: string;
   deviceName: string;
   sessions: Record<string, unknown>[];
@@ -261,12 +264,26 @@ const TRUNCATED_TEXT_FIELDS = new Set<string>([
   'model',
 ]);
 
+// 收件箱的活动基准必须与离线前一致。只缓存时间、策略和绑定布尔值，不接收身份或接管状态。
+const INBOX_TIME_FIELDS = ['snoozedUntil', 'snoozedAt', 'archivedAt', 'inboxHandledAt', 'lastActivityAt'] as const;
+
 export function coerceCachedSession(input: unknown): Record<string, unknown> | null {
   if (!isRecord(input)) return null;
   if (typeof input.id !== 'string' || !input.id) return null;
   const status = input.status;
   if (status !== 'active' && status !== 'archived') return null;
   const out: Record<string, unknown> = {};
+  if (excludeCachedProjectMute(input)) out.cachedProjectMuteExcluded = true;
+  for (const key of INBOX_TIME_FIELDS) {
+    const value = input[key];
+    if (value === null || (typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value)))) {
+      out[key] = value;
+    }
+  }
+  if (typeof input.imInboxBound === 'boolean') out.imInboxBound = input.imInboxBound;
+  if (input.lastTurnInboxPolicy === 'silent' || input.lastTurnInboxPolicy === 'notify') {
+    out.lastTurnInboxPolicy = input.lastTurnInboxPolicy;
+  }
   for (const key of SESSION_FIELD_WHITELIST) {
     const value = input[key];
     if (value === undefined) continue;
@@ -299,7 +316,9 @@ export function normalizeDeviceSessions(
       typeof item.deviceName === 'string' && item.deviceName.trim()
         ? truncateText(item.deviceName.trim())
         : deviceId;
-    devices.push({ deviceId, deviceName, sessions });
+    // 读旧缓存、按体积降档和清理设备都要重算，不能留下已淘汰项目的路径。
+    const projectAliases = sessionListProjectMutes(item.projectAliases, sessions);
+    devices.push({ deviceId, deviceName, sessions, ...(projectAliases ? { projectAliases } : {}) });
   }
   return devices
     .sort((a, b) => lastActivityTime(b.sessions[0]) - lastActivityTime(a.sessions[0]))
@@ -309,7 +328,8 @@ export function normalizeDeviceSessions(
 function lastActivityTime(session: Record<string, unknown> | undefined): number {
   if (!session) return 0;
   return (
-    parseTime(session.userSendAt) || parseTime(session.updatedAt) || parseTime(session.createdAt)
+    parseTime(session.lastActivityAt) || parseTime(session.userSendAt) ||
+    parseTime(session.updatedAt) || parseTime(session.createdAt)
   );
 }
 

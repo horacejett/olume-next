@@ -86,6 +86,7 @@ CREATE TABLE sessions (
   fast_mode INTEGER NOT NULL DEFAULT 0,
   cleared_at INTEGER,
   pinned_at INTEGER,
+  snoozed_until INTEGER, snoozed_at INTEGER, archived_at INTEGER, inbox_handled_at INTEGER, last_activity_at INTEGER,
   user_send_at INTEGER,
   agent_kind TEXT NOT NULL DEFAULT 'cc',
   orca_role TEXT,
@@ -1863,6 +1864,30 @@ describe('db worker tx handlers', () => {
       });
     });
   });
+
+  it.each([false, true])(
+    '归档清除稍后状态，重复归档保留原时间，恢复清空归档时间 (inline=%s)',
+    async (useInlineWorker) => {
+      await withClient(async (client) => {
+        await seedSession(client, 'inbox');
+        await client.exec("UPDATE sessions SET snoozed_at = 1, snoozed_until = 9 WHERE id = 'inbox'");
+        const read = () => client.query(
+          "SELECT status, snoozed_at, snoozed_until, archived_at FROM sessions WHERE id = 'inbox'",
+        );
+        await client.tx('sessions.setTerminalStatus', { sessionId: 'inbox', status: 'archived' });
+        await expect(read()).resolves.toEqual([{
+          status: 'archived', snoozed_at: null, snoozed_until: null, archived_at: expect.any(Number),
+        }]);
+        await client.exec("UPDATE sessions SET archived_at = 10 WHERE id = 'inbox'");
+        const replay = await client.tx('sessions.setStatus', { sessionIds: ['inbox'], status: 'archived' });
+        expect(replay[0].archivedAt).toBe(10);
+        await client.tx('sessions.setStatus', { sessionIds: ['inbox'], status: 'active' });
+        await expect(read()).resolves.toEqual([{
+          status: 'active', snoozed_at: null, snoozed_until: null, archived_at: null,
+        }]);
+      }, { useInlineWorker });
+    },
+  );
 
   it.each([false, true])(
     'sessions.setStatus returns project retention identity (inline=%s)',

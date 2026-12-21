@@ -42,7 +42,7 @@ import {
 import { ServerApiError } from '../serverApiClient';
 import { deviceLinkApiFetch } from './deviceLinkApi.js';
 import { requireString, throwIpcError } from '../utils/ipcValidate';
-import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer';
+import { assertTrustedAppRendererEvent, isTrustedAppRendererWindow } from '../security/trustedAppRenderer';
 import { isIpcError, type IpcErrorCode } from '../../shared/ipc-errors';
 import { ReviewArtifactAuthorizationError } from '../reviewer/reviewArtifactAuthorization.js';
 import { decodeRemoteHistory } from '../../shared/remoteHistoryCache';
@@ -109,6 +109,10 @@ import {
   setDeviceControlEnabled,
 } from './settings-store';
 import { activeOwnerScopeKey, ownerScopedUserDataPath } from '../appSessionState';
+import { captureDataOwnerBroadcastScope, isDataOwnerBroadcastScopeCurrent } from './broadcast-tap';
+import { getOfflineInboxIntentStore, type OfflineInboxIntentStore } from './offlineInboxIntentStore';
+import { isDataOwnerPushStamp } from '../../shared/dataOwnerPush';
+import { sessionListProjectMutes } from '../../shared/mirrorCacheSessionList';
 import {
   coerceCachedSession,
   getMirrorCache,
@@ -1296,13 +1300,13 @@ export async function handleMirrorCachePutSessionList(
   // 顺序很重要:`map` 之前必须先 slice —— 否则一次超长 devices 数组会让 main 同步遍历全量
   // 并再分配一份等长的新数组(含对象展开),64 台的上限要等 boundedItems 才生效,那时内存
   // 已经吃进去了。截断之后才是「设备数不多但某台带着几十万个 session」这一层(review: codex P1)。
-  // 逐台**只挑需要的三个字段**,不做对象展开:一台设备对象可以带上几十万个自有属性,
+  // 逐台**只挑需要的字段**,不做对象展开:一台设备对象可以带上几十万个自有属性,
   // 展开会让 main 先枚举 + 复制整份,结构 / 字节预算要等 boundedItems 才生效(review: codex P1)。
   // session 先经过与落盘侧相同的白名单投影;否则完整 session 上的 summary / extra
   // 字段会在投影前触发预算,把本可缓存的会话误判成 oversized(review: codex P1)。
   const trimmed = devices.slice(0, MIRROR_CACHE_MAX_INBOUND_DEVICES).map((device) => {
     if (!device || typeof device !== 'object') return device;
-    const source = device as { deviceId?: unknown; deviceName?: unknown; sessions?: unknown };
+    const source = device as { deviceId?: unknown; deviceName?: unknown; sessions?: unknown; projectAliases?: unknown };
     const sessions: Record<string, unknown>[] = [];
     if (Array.isArray(source.sessions)) {
       for (
@@ -1312,7 +1316,13 @@ export async function handleMirrorCachePutSessionList(
         if (session) sessions.push(session);
       }
     }
+    // 超预算的静音表独立丢弃，不影响同设备的任务。先限制长度，再检查各项。
+    const aliases = source.projectAliases as { mutedProjects?: unknown } | null;
+    const keys = aliases?.mutedProjects;
+    const projectAliases = Array.isArray(keys) && keys.length <= MIRROR_CACHE_MAX_INBOUND_SESSIONS_PER_DEVICE
+      ? sessionListProjectMutes(aliases, sessions) : undefined;
     return {
+      ...(projectAliases ? { projectAliases } : {}),
       deviceId: typeof source.deviceId === 'string'
         && isCacheIdWithinLimit(source.deviceId, 'deviceId')
         ? source.deviceId
@@ -1814,5 +1824,59 @@ export function registerDeviceLinkIpc(deps: DeviceLinkIpcDeps = defaultDeps()): 
     assertTrustedAppRendererEvent(e);
     const p = (payload ?? {}) as { deviceId?: unknown };
     return handleMirrorCacheClear(getMirrorCache(), p.deviceId);
+  });
+
+  // 仅限可信本机窗口。入队前核对调用窗口的账号和代次，回执和跨窗口推送前再次核对。
+  async function offlineInbox(
+    payload: unknown,
+    mutate: boolean,
+    action: (store: OfflineInboxIntentStore) => ReturnType<OfflineInboxIntentStore['list']>,
+  ) {
+    requireDeviceLinkCapability();
+    const scope = captureDataOwnerBroadcastScope();
+    const owner = (payload as { owner?: unknown } | null)?.owner;
+    if (!isDataOwnerPushStamp(owner) || !owner.dataOwnerId ||
+        scope.ownerStamp?.dataOwnerId !== owner.dataOwnerId ||
+        scope.ownerStamp.ownerGeneration !== owner.ownerGeneration ||
+        !isDataOwnerBroadcastScopeCurrent(scope)) {
+      throwIpcError('PRECONDITION_FAILED', '收件箱账号已变更。');
+    }
+    const intents = await action(getOfflineInboxIntentStore());
+    if (!isDataOwnerBroadcastScopeCurrent(scope)) throwIpcError('PRECONDITION_FAILED', '收件箱账号已变更。');
+    if (mutate) {
+      // 队列含任务标题。通用 Device Link 广播会遍历所有窗口，此处仅向自有顶层页面推送。
+      for (const win of BrowserWindow.getAllWindows()) {
+        try {
+          if (!isTrustedAppRendererWindow(win)) continue;
+          win.webContents.send(DEVICE_LINK_PUSH.OFFLINE_INBOX_INTENTS_CHANGED, { intents, owner });
+        } catch {
+          log.debug('窗口已关闭，跳过离线收件箱推送');
+        }
+      }
+    }
+    return intents;
+  }
+
+  ipcMain.handle(DEVICE_LINK_INVOKE.OFFLINE_INBOX_INTENTS_LIST, (e, payload: unknown) => {
+    assertTrustedAppRendererEvent(e);
+    return offlineInbox(payload, false, store => store.list());
+  });
+  ipcMain.handle(DEVICE_LINK_INVOKE.OFFLINE_INBOX_INTENTS_UPSERT, (e, payload: unknown) => {
+    assertTrustedAppRendererEvent(e);
+    const p = (payload ?? {}) as { intent?: unknown };
+    return offlineInbox(payload, true, store => store.upsert(p.intent));
+  });
+  ipcMain.handle(DEVICE_LINK_INVOKE.OFFLINE_INBOX_INTENTS_REMOVE, (e, payload: unknown) => {
+    assertTrustedAppRendererEvent(e);
+    const p = (payload ?? {}) as { deviceId?: unknown; sessionId?: unknown; expected?: unknown };
+    const deviceId = requireString(p.deviceId, 'deviceId');
+    const sessionId = requireString(p.sessionId, 'sessionId');
+    return offlineInbox(payload, true, store => store.remove(deviceId, sessionId, p.expected));
+  });
+  ipcMain.handle(DEVICE_LINK_INVOKE.OFFLINE_INBOX_INTENTS_CLEAR_DEVICE, (e, payload: unknown) => {
+    assertTrustedAppRendererEvent(e);
+    const p = (payload ?? {}) as { deviceId?: unknown };
+    const deviceId = requireString(p.deviceId, 'deviceId');
+    return offlineInbox(payload, true, store => store.clearDevice(deviceId));
   });
 }

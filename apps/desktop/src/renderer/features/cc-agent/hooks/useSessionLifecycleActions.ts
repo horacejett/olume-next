@@ -26,6 +26,13 @@
  */
 
 import { useCallback } from 'react';
+import { isTaskBusyArchiveBlockedError } from '@cindy/maker-shared/device-link-contract';
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
+import {
+  getPendingOfflineArchiveUndo,
+  queueOfflineArchiveForSession,
+  undoQueuedOfflineArchive,
+} from '../lib/offlineSessionArchive';
 import { flushSync } from 'react-dom';
 import { useSidebarNavigate } from '../sidebar/sidebarNavigation';
 import { isSessionRemovalRouteCurrent } from '../lib/sessionRemovalNavigation';
@@ -65,13 +72,18 @@ function setStatusInOrder(
   status: SessionStatus,
   target: Awaited<ReturnType<typeof sessionService.resolveStatusWriteTarget>>,
 ): Promise<Session> {
-  const write = () => sessionService.setStatus(sessionId, status, target);
+  const owner = getDataOwnerGeneration();
+  const write = () => {
+    if (!isDataOwnerGenerationCurrent(owner)) throw new Error('任务所属账号已切换');
+    return sessionService.setStatus(sessionId, status, target);
+  };
   if (target.kind !== 'device-link') return write();
-  const previous = remoteStatusWrites.get(sessionId);
+  const key = JSON.stringify([owner.dataOwnerId, owner.generation, target.deviceId, sessionId]);
+  const previous = remoteStatusWrites.get(key);
   const next = previous ? previous.then(write, write) : write();
-  remoteStatusWrites.set(sessionId, next);
+  remoteStatusWrites.set(key, next);
   const release = () => {
-    if (remoteStatusWrites.get(sessionId) === next) remoteStatusWrites.delete(sessionId);
+    if (remoteStatusWrites.get(key) === next) remoteStatusWrites.delete(key);
   };
   next.then(release, release);
   return next;
@@ -85,6 +97,8 @@ export interface RunSessionActionOptions {
    * "下一条 / 上一条 / 新建"；没有列表上下文的入口继续回落到 /cc-agent。
    */
   deleteRedirectRoute?: string | null;
+  statusWriteTarget?: sessionService.SessionStatusWriteTarget;
+  prepareArchive?: (isCurrent: () => boolean) => Promise<boolean>;
 }
 
 export function useSessionLifecycleActions(options?: { includeArchived?: ListStatusFilter }) {
@@ -142,15 +156,32 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
     async (
       sessionId: string,
       action: 'delete' | 'archive',
-      { activeSessionId, deleteRedirectRoute }: RunSessionActionOptions,
+      { activeSessionId, deleteRedirectRoute, prepareArchive, statusWriteTarget: rowTarget }: RunSessionActionOptions,
     ) => {
       const actionStartedAt = performance.now();
       const targetStatus: SessionStatus = action === 'delete' ? 'deleted' : 'archived';
-      const statusWriteTarget = await sessionService.resolveStatusWriteTarget(sessionId);
+      const owner = getDataOwnerGeneration();
+      const statusWriteTarget = rowTarget ?? await sessionService.resolveStatusWriteTarget(sessionId);
+      if (!isDataOwnerGenerationCurrent(owner)) return;
       const isDeviceLinkSession = statusWriteTarget.kind === 'device-link';
       // Preflight/confirmation and write-target resolution may outlive the initial running check.
       const deviceId = statusWriteTarget.kind === 'device-link' ? statusWriteTarget.deviceId : undefined;
+      if (action === 'archive' && deviceId) {
+        const pendingUndo = getPendingOfflineArchiveUndo(deviceId, sessionId);
+        if (pendingUndo) await pendingUndo.catch(() => {});
+        if (!isDataOwnerGenerationCurrent(owner)) return;
+      }
       if (action === 'archive' && archiveBlockedByRunning(sessionId, deviceId)) return;
+      if (action === 'archive' && prepareArchive) {
+        const isCurrent = () => isDataOwnerGenerationCurrent(owner);
+        try {
+          if (!await prepareArchive(isCurrent) || !isCurrent() || archiveBlockedByRunning(sessionId, deviceId)) return;
+        } catch (err) {
+          log.warn('归档预检失败', err);
+          if (isCurrent()) toast.error(t('ccAgent.sidebar.archiveFailed'));
+          return;
+        }
+      }
       let statusTransition: SessionStatusTransitionToken | null = null;
       // device-link 远程会话:status 写经隧道(setStatus 内部按来源路由 patch-meta)。归档走
       // remoteProjectsStore 的状态迁移叠加层乐观换桶,写库成功即落被控端返回的行,不等
@@ -197,7 +228,7 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
           },
           (begin) => {
             // A previous local status write can keep us waiting after the check above.
-            if (archiveBlockedByRunning(sessionId, deviceId)) return null;
+            if (!isDataOwnerGenerationCurrent(owner) || archiveBlockedByRunning(sessionId, deviceId)) return null;
             if (archivedRowStaysInList) flushSync(leaveArchivedSession);
             let transition: SessionStatusTransitionToken | null = null;
             flushSync(() => {
@@ -223,12 +254,14 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
         // setStatus 按来源路由(远程走隧道 set-status,本机走原 update);archive 时
         // handler 内部一并 unpin —— 归档列表里不该再保留 pin 标记。
         persisted = await setStatusInOrder(sessionId, targetStatus, statusWriteTarget);
+        if (!isDataOwnerGenerationCurrent(owner)) return;
         statusWriteFinishedAt = performance.now();
         if (statusTransition) {
           sessionsStore.completeStatusTransition(statusTransition, persisted);
         }
         if (remoteStatus) remoteProjectsStore.completePendingStatus(remoteStatus, persisted);
       } catch (err) {
+        if (!isDataOwnerGenerationCurrent(owner)) return;
         log.error('[session action]', err);
         if (statusTransition) sessionsStore.rollbackStatusTransition(statusTransition);
         if (remoteStatus) remoteProjectsStore.rollbackPendingStatus(remoteStatus);
@@ -243,6 +276,10 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
             writeMs: Math.round(failedAt - statusWriteStartedAt),
             totalMs: Math.round(failedAt - actionStartedAt),
           });
+        }
+        if (action === 'archive' && isTaskBusyArchiveBlockedError(err)) {
+          toast.warning(t('ccAgent.sidebar.archiveBlocked.running'));
+          return;
         }
         toast.error(
           action === 'delete'
@@ -303,6 +340,7 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
       if (action === 'delete' && sessionId === activeSessionId) {
         navigate(deleteRedirectRoute ?? '/cc-agent');
       }
+      return true;
     },
     [navigate, patchLocal, listFilter, beginRemoteArchive, archiveBlockedByRunning, t],
   );
@@ -313,18 +351,21 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
    * 写库成功后释放归档墓碑，被控端后续 patch 不再被丢弃、也不必等 reseed。
    */
   const unarchiveSession = useCallback(
-    async (sessionId: string) => {
-      const statusWriteTarget = await sessionService.resolveStatusWriteTarget(sessionId);
+    async (sessionId: string, rowTarget?: sessionService.SessionStatusWriteTarget) => {
+      const owner = getDataOwnerGeneration();
+      const statusWriteTarget = rowTarget ?? await sessionService.resolveStatusWriteTarget(sessionId);
+      if (!isDataOwnerGenerationCurrent(owner)) return;
       const isDeviceLinkSession = statusWriteTarget.kind === 'device-link';
       const statusTransition = isDeviceLinkSession
         ? null
         : await sessionsStore.beginStatusTransitionWhenReady(sessionId, { status: 'active' });
-      if (!isDeviceLinkSession && !statusTransition) return;
+      if (!isDataOwnerGenerationCurrent(owner) || (!isDeviceLinkSession && !statusTransition)) return;
       const remoteStatus = isDeviceLinkSession
         ? remoteProjectsStore.beginPendingStatus(statusWriteTarget.deviceId, sessionId, 'active')
         : null;
       try {
         const persisted = await setStatusInOrder(sessionId, 'active', statusWriteTarget);
+        if (!isDataOwnerGenerationCurrent(owner)) return;
         if (statusTransition) {
           sessionsStore.completeStatusTransition(statusTransition, persisted);
         }
@@ -333,6 +374,7 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
           remoteProjectsStore.completePendingStatus(remoteStatus, persisted);
         }
       } catch (err) {
+        if (!isDataOwnerGenerationCurrent(owner)) return;
         log.error('[session unarchive]', err);
         if (statusTransition) sessionsStore.rollbackStatusTransition(statusTransition);
         if (remoteStatus) remoteProjectsStore.rollbackPendingStatus(remoteStatus);
@@ -344,5 +386,54 @@ export function useSessionLifecycleActions(options?: { includeArchived?: ListSta
     [refreshSessions, t],
   );
 
-  return { runSessionAction, unarchiveSession, archiveBlockedByRunning };
+  const queueOfflineArchive = useCallback(
+    async (
+      session: Session,
+      activeSessionId: string | null | undefined,
+    ): Promise<boolean> => {
+      const owner = getDataOwnerGeneration();
+      const deviceId = session.deviceLinkDeviceId;
+      const pendingUndo = deviceId ? getPendingOfflineArchiveUndo(deviceId, session.id) : undefined;
+      if (pendingUndo) await pendingUndo.catch(() => {});
+      if (!isDataOwnerGenerationCurrent(owner) || archiveBlockedByRunning(session.id, deviceId)) return false;
+      const result = await queueOfflineArchiveForSession(session);
+      if (!isDataOwnerGenerationCurrent(owner)) return false;
+      if (result === 'automation') {
+        toast.warning(t('ccAgent.sidebar.offlineArchive.automationNeedsOnline'));
+        return false;
+      }
+      if (result === 'failed') {
+        toast.error(t('ccAgent.sidebar.archiveFailed'));
+        return false;
+      }
+      if (deviceId && session.id === activeSessionId && isSessionRemovalRouteCurrent(session.id)) {
+        navigate('/cc-agent/new');
+      }
+      toast.info(t('ccAgent.sidebar.offlineArchive.queued'), {
+        duration: 5000,
+        action: {
+          label: t('shortcuts.toast.undo'),
+          onClick: () => {
+            if (!deviceId || !isDataOwnerGenerationCurrent(owner)) return;
+            void undoQueuedOfflineArchive(deviceId, session.id, unarchiveSession)
+              .then((handled) => {
+                if (handled || !isDataOwnerGenerationCurrent(owner)) return;
+                const replayed = remoteProjectsStore.getDeviceSessions(deviceId)
+                  .some((row) => row.id === session.id && row.status === 'archived');
+                if (replayed) {
+                  return unarchiveSession(session.id, { kind: 'device-link', deviceId });
+                }
+              })
+              .catch(() => {
+                if (isDataOwnerGenerationCurrent(owner)) toast.error(t('ccAgent.sidebar.unarchiveFailed'));
+              });
+          },
+        },
+      });
+      return true;
+    },
+    [archiveBlockedByRunning, navigate, t, unarchiveSession],
+  );
+
+  return { runSessionAction, unarchiveSession, archiveBlockedByRunning, queueOfflineArchive };
 }

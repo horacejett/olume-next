@@ -16,7 +16,9 @@
  */
 
 import { PeerInboxBell } from '@/features/peer-inbox/PeerInboxBell';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { TaskListModeToggle } from './TaskListModeToggle';
+import { InboxUnreadReporter } from '@/hooks/useTaskListMode';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -89,6 +91,7 @@ export function Sidebar({
   peekDrawerProps,
 }: SidebarProps) {
   const upperContent = useFeatureSidebarUpper();
+  const [inboxUnread, setInboxUnread] = useState<boolean | null>(null);
   // 当前 Feature 是否自行渲染顶部导航的可滚动段(见 feature-context)。
   const ownsTopNavScrollableRows = useOwnsTopNavScrollableRows();
   const { t } = useTranslation();
@@ -219,6 +222,7 @@ export function Sidebar({
           />
           {shouldMountFeatureContent && !isRail && (
             <div className="ml-auto flex min-h-8 shrink-0 items-center pr-2" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+              {inboxUnread !== null && <TaskListModeToggle hasUnread={inboxUnread} />}
               <PeerInboxBell />
             </div>
           )}
@@ -248,7 +252,7 @@ export function Sidebar({
               whatever it's given. If no feature is active (e.g. /settings with
               the intentionally empty SettingsSidebarUpper), this simply leaves
               the upper area blank. */}
-            <div className="flex flex-1 flex-col overflow-hidden">{upperContent}</div>
+            <div className="flex flex-1 flex-col overflow-hidden"><InboxUnreadReporter.Provider value={setInboxUnread}>{upperContent}</InboxUnreadReporter.Provider></div>
           </ConversationSearchProvider>
         )}
 

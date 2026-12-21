@@ -595,6 +595,29 @@ describe('清理失败登记重试', () => {
 });
 
 describe('session list get / put', () => {
+  it('静音只允许同设备任务目录，静音表超预算时单独丢弃并保留任务', async () => {
+    const sessions = [{ id: 's', status: 'active', workingDir: '/repo' }];
+    const first = { deviceId: 'one', deviceName: 'Mac', sessions };
+    const second = { deviceId: 'two', deviceName: 'Mac', sessions };
+    await handleMirrorCachePutSessionList(cache, [
+      {
+        ...first,
+        projectAliases: {
+          platform: 'darwin',
+          aliases: [{ projectKey: 'local:/repo', alias: 'private' }],
+          mutedProjects: ['local:/repo', 'local:/elsewhere', 'remote:ssh:/repo'],
+          settingsSupported: true,
+          icons: { 'local:/repo': 'private' },
+        },
+      },
+      { ...second, projectAliases: { platform: 'linux', mutedProjects: Array(1500).fill('local:/repo') } },
+    ]);
+    expect(cache.writeSessionList).toHaveBeenCalledWith([
+      { ...first, projectAliases: { aliases: [], platform: 'darwin', mutedProjects: ['local:/repo'] } },
+      second,
+    ], undefined, undefined);
+  });
+
   it('读:包成 { devices } 并只带 opaque owner token / 账号代际', async () => {
     const result = await handleMirrorCacheGetSessionList(cache);
     expect(result).toEqual({

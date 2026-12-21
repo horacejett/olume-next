@@ -239,6 +239,7 @@ describe('WorkerThreadTransport', () => {
           fast_mode INTEGER NOT NULL,
           cleared_at INTEGER,
           pinned_at INTEGER,
+          snoozed_until INTEGER, snoozed_at INTEGER, archived_at INTEGER, inbox_handled_at INTEGER, last_activity_at INTEGER,
           user_send_at INTEGER,
           agent_kind TEXT NOT NULL,
           workspace_kind TEXT NOT NULL,

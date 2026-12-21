@@ -71,6 +71,20 @@ import {
 
 type SessionRow = typeof sessions.$inferSelect;
 type SessionInsert = typeof sessions.$inferInsert;
+
+// 仅投影当前会话行中完整的渠道绑定。临时接管由 im_bindings 独立判定。
+const IM_INBOX_SOURCES: ReadonlySet<SessionSource> = new Set<SessionSource>([
+  'feishu', 'slack', 'telegram', 'x', 'discord', 'discord-hook', 'wechat', 'dingtalk', 'wecom',
+]);
+
+function isBoundInboxSession(row: SessionRow): boolean {
+  if (row.status !== 'active' || !IM_INBOX_SOURCES.has(row.source)) return false;
+  return Boolean(
+    (row.imBotContextId && row.imUserId) ||
+    (row.source === 'feishu' && row.feishuBotAppId && row.feishuOpenId)
+  );
+}
+
 type SessionUsageRow = Pick<
   SessionRow,
   | 'id'
@@ -269,6 +283,12 @@ export function sessionToCamel(row: SessionRowWithCount): Session {
     planModeEnabled: !!row.planModeEnabled,
     clearedAt: msToIso(row.clearedAt),
     pinnedAt: msToIso(row.pinnedAt),
+    snoozedUntil: msToIso(row.snoozedUntil),
+    snoozedAt: msToIso(row.snoozedAt),
+    archivedAt: msToIso(row.archivedAt),
+    inboxHandledAt: msToIso(row.inboxHandledAt),
+    ...(isBoundInboxSession(row) && { imInboxBound: true }),
+    lastActivityAt: msToIso(row.lastActivityAt),
     hiddenAt: msToIso(row.hiddenAt),
     userSendAt: msToIso(row.userSendAt),
     agentKind: row.agentKind as AgentKind,
@@ -477,6 +497,8 @@ export function sessionPatchToRow(
     contextWindow?: number;
     clearedAt?: string | null;
     pinnedAt?: string | null;
+    snoozedUntil?: string | null;
+    inboxHandled?: string | null | { reopen: string };
     status?: SessionStatus;
     orcaRole?: OrcaRole | null;
     extraDirs?: string[];
@@ -504,8 +526,18 @@ export function sessionPatchToRow(
   if (patch.contextWindow !== undefined) out.contextWindow = patch.contextWindow;
   if (patch.clearedAt !== undefined) out.clearedAt = isoToMs(patch.clearedAt);
   if (patch.pinnedAt !== undefined) out.pinnedAt = isoToMs(patch.pinnedAt);
-  if (patch.status !== undefined) out.status = patch.status;
-  if (patch.status === 'active') out.lastTurnInboxPolicy = null;
+  if (patch.snoozedUntil !== undefined) {
+    out.snoozedUntil = isoToMs(patch.snoozedUntil);
+    out.snoozedAt = patch.snoozedUntil === null ? null : Date.now();
+  }
+  if (patch.inboxHandled !== undefined) out.inboxHandledAt = patch.inboxHandled && typeof patch.inboxHandled === 'object' ? null : Date.now();
+  if (patch.status !== undefined) {
+    out.status = patch.status;
+    out.snoozedUntil = null;
+    out.snoozedAt = null;
+    out.archivedAt = patch.status === 'archived' ? Date.now() : null;
+    if (patch.status === 'active') out.lastTurnInboxPolicy = null;
+  }
   if (patch.orcaRole !== undefined) out.orcaRole = patch.orcaRole;
   if (patch.extraDirs !== undefined) out.extraDirs = safeStringify(patch.extraDirs);
   if (patch.writableDirs !== undefined) out.writableDirs = safeStringify(patch.writableDirs);

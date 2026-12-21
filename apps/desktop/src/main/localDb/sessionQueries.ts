@@ -2,7 +2,7 @@ import { normalizeTaskTags } from '@cindy/maker-shared';
 /** Shared database reads for local IPC, remote IPC and internal callers. */
 import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { DbClient } from './client/DbClient';
-import { sessions } from './schema';
+import { imBindings, sessions } from './schema';
 import { LIST_PREVIEW_EXTRACT_SQL, LATEST_VISIBLE_PREVIEW_FILTER_SQL } from './sessionListProjection';
 import { sessionToCamel, type SessionRowWithCount } from './mapper';
 import { projectSessionContextWindow, type ContextWindowSession } from '../../shared/sessionContextWindow';
@@ -166,4 +166,36 @@ export function selectSessionListRows(
     .innerJoin(picked, eq(picked.id, sessions.id))
     .where(where)
     .orderBy(desc(sessions.updatedAt), desc(sessions.id));
+}
+
+export async function selectImAttachedSessionIds(
+  db: DbClient['drizzle'],
+  sessionIds: readonly string[],
+): Promise<Set<string>> {
+  const unique = [...new Set(sessionIds)];
+  const attached = new Set<string>();
+  if (unique.length === 0) return attached;
+  try {
+    for (let offset = 0; offset < unique.length; offset += 256) {
+      const rows = await db
+        .select({ targetSessionId: imBindings.targetSessionId })
+        .from(imBindings)
+        .where(inArray(imBindings.targetSessionId, unique.slice(offset, offset + 256)));
+      for (const row of rows) {
+        if (row.targetSessionId) attached.add(row.targetSessionId);
+      }
+    }
+    return attached;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (message.includes('no such table: im_bindings')) return attached;
+    throw err;
+  }
+}
+
+export async function isSessionImAttachedInDb(
+  db: DbClient['drizzle'],
+  sessionId: string,
+): Promise<boolean> {
+  return (await selectImAttachedSessionIds(db, [sessionId])).has(sessionId);
 }

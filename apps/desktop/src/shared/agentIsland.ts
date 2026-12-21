@@ -43,6 +43,7 @@ export interface AgentIslandCompanionSnapshot {
  * Renderer-facing session snapshot for the macOS Agent Island overlay.
  */
 export interface AgentIslandSessionSnapshot {
+  turnInboxPolicy?: SessionActivitySnapshot['turnInboxPolicy'];
   /** Opaque identity of the completed card, issued by its owning process. */
   completionToken?: string;
   /** This completion preserves older unread state without requesting a new alert. */

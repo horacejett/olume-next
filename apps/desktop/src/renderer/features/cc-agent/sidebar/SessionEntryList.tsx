@@ -90,6 +90,8 @@ export interface SessionEntryRowsProps extends Omit<
   SessionEntryListProps,
   'sessions' | 'scheduleSessionIndex' | 'sectionCollapsed'
 > {
+  /** 收件箱使用独立操作区，不挂载普通任务的归档快捷键和右键菜单。 */
+  navigationOnly?: boolean;
   entries: readonly SidebarSessionEntry[];
   automationGroupCollapsed?: (groupKey: string) => boolean;
   onAutomationGroupCollapsedChange?: (groupKey: string, collapsed: boolean) => void;
@@ -97,6 +99,7 @@ export interface SessionEntryRowsProps extends Omit<
 
 export function SessionEntryRows({
   entries,
+  navigationOnly,
   activeSessionId,
   runningSessionIds,
   attachedSessionIds,
@@ -129,6 +132,7 @@ export function SessionEntryRows({
               (selectedSessionIds?.has(nextEntry.session.id) ?? false));
           const commonProps = {
             session: entry.session,
+            navigationOnly,
             isActive: entry.session.id === activeSessionId,
             isRunning: runningSessionIds.has(entry.session.id),
             isAttached: attachedSessionIds.has(entry.session.id),

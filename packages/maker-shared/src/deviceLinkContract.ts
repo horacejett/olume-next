@@ -609,6 +609,9 @@ export function describeAgentAuthError(error: string | null | undefined): string
   }
 }
 
+export const TASK_BUSY_ARCHIVE_BLOCKED_MESSAGE =
+  'Task is still running or preparing to run and cannot be archived.';
+
 export function describeRemoteError(error: string | null): string | null {
   if (!error) return null;
   const agentAuth = describeAgentAuthError(error);
@@ -623,6 +626,7 @@ export function describeRemoteError(error: string | null): string | null {
   if (error.includes('VOICE_TRANSCRIBE_FAILED')) return '语音转写失败，可以重试或改用键盘输入。';
   if (error.includes('LINK_NOT_OPEN')) return '与被控电脑的控制链路已断开，正在重新建立。';
   if (error.includes('PRECONDITION_FAILED')) {
+    if (error.includes(TASK_BUSY_ARCHIVE_BLOCKED_MESSAGE)) return '当前任务仍在运行或有后台工作未结束，请先停止后再归档。';
     if (error.includes('ACCOUNT_CHANGED')) return 'Codex 账号或工作区已变化，请刷新额度后重新确认。';
     if (error.includes('OFFER_EXPIRED')) return 'Codex 重置凭证已失效，请刷新额度后重新确认。';
     return '操作条件已变化，请刷新后重新确认。';
@@ -671,6 +675,13 @@ export function isDeviceUnresponsiveRemoteError(error: unknown): boolean {
   if (code === 'DEVICE_UNRESPONSIVE') return true;
   const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   return message.includes('DEVICE_UNRESPONSIVE');
+}
+
+export function isTaskBusyArchiveBlockedError(error: unknown): boolean {
+  const code = readStringField(error, 'code');
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  if (code === 'PRECONDITION_FAILED') return message.includes(TASK_BUSY_ARCHIVE_BLOCKED_MESSAGE);
+  return message.includes(`[PRECONDITION_FAILED] ${TASK_BUSY_ARCHIVE_BLOCKED_MESSAGE}`);
 }
 
 export function isPreconditionFailedRemoteError(error: unknown): boolean {

@@ -103,6 +103,39 @@ function columnNames(db: Database.Database, tableName: string): string[] {
 }
 
 describeMigrationReplay('migration replay', () => {
+  it('0135 老任务升级后保留原状态，收件箱数据跨重新打开数据库恢复', () => {
+    const { db, cleanup } = createTempDb();
+    const config = { drizzleDir: drizzleDir() };
+    try {
+      runMigrationReplay(db, { ...config, pending: listMigrations(config.drizzleDir).filter(({ seq }) => seq <= 135) });
+      db.exec(`INSERT INTO sessions (id, title, status, source, agent_kind, created_at, updated_at)
+        VALUES ('task', 'test', 'active', 'desktop', 'cc', 1, 2)`);
+      runMigrationReplay(db, config);
+      const read = (client: Database.Database) => client.prepare(
+        "SELECT status, updated_at, last_activity_at, snoozed_until, snoozed_at, archived_at, inbox_handled_at FROM sessions WHERE id = 'task'",
+      ).get();
+      expect(read(db)).toEqual({
+        status: 'active', updated_at: 2, last_activity_at: null, snoozed_until: null, snoozed_at: null,
+        archived_at: null, inbox_handled_at: null,
+      });
+      db.exec("UPDATE sessions SET snoozed_until = 60, snoozed_at = 10, last_activity_at = 5, inbox_handled_at = 7 WHERE id = 'task'");
+      const expected = read(db);
+      const filename = db.name;
+      db.close();
+      const reopened = createBetterSqliteDatabase(filename);
+      try {
+        loadSqliteVec(reopened);
+        expect(runMigrationReplay(reopened, config).applied).toEqual([]);
+        expect(read(reopened)).toEqual(expected);
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      cleanup();
+    }
+  });
+
+
   it.each([129, 130, 131])('keeps existing schedules and the local 0130 identity from %i', (version) => {
     const { db, cleanup } = createTempDb();
     try {
@@ -117,13 +150,15 @@ describeMigrationReplay('migration replay', () => {
       const rows = () => db.prepare('SELECT * FROM schedules ORDER BY id').all() as Record<string, unknown>[];
       const before = rows();
       const result = runMigrationReplay(db, { drizzleDir: dir });
-      expect(result.applied.map(({ seq }) => seq)).toEqual([130, 131, 132, 133, 134, 135].filter(seq => seq > version));
+      expect(result.applied.map(({ seq }) => seq)).toEqual([130, 131, 132, 133, 134, 135, 136].filter(seq => seq > version));
       expect(rows()).toEqual(before.map((row) => ({
         ...row, agent_device_id: null, schedule_revision: 0, model_agent_device_id: null, model_group: null,
         webhook_trigger: null, pr_trigger: null, pre_run_plugin_id: null, pre_run_plugin_on_failure: null,
         primary_host_key: null, group_delivery: null,
       })));
-      expect(columnNames(db, 'sessions')).toContain('last_turn_inbox_policy');
+      expect(columnNames(db, 'sessions')).toEqual(expect.arrayContaining([
+        'last_turn_inbox_policy', 'snoozed_until', 'snoozed_at', 'archived_at', 'inbox_handled_at', 'last_activity_at',
+      ]));
       expect(db.prepare('SELECT file_name FROM migration_history WHERE seq = 130').get())
         .toEqual({ file_name: '0130_plugin_engine_approval_key.sql' });
       expect(columnNames(db, 'sessions')).toContain('plugin_engine_approval_key');
@@ -152,7 +187,7 @@ describeMigrationReplay('migration replay', () => {
       expect(db.prepare('SELECT 1 FROM migration_history WHERE seq = 131').get()).toBeUndefined();
       db.exec('DROP TRIGGER fail_131');
       const applied = runMigrationReplay(db, { drizzleDir: dir }).applied;
-      expect(applied.map(({ seq }) => seq)).toEqual([131, 132, 133, 134, 135]);
+      expect(applied.map(({ seq }) => seq)).toEqual([131, 132, 133, 134, 135, 136]);
       db.exec("UPDATE schedules SET agent_device_id = 'device-b', schedule_revision = 7 WHERE id = 'existing'");
       runMigrationReplay(db, { drizzleDir: dir, pending: applied.filter(({ seq }) => seq === 134) });
       expect(db.prepare('SELECT schedule_revision FROM schedules').pluck().get()).toBe(7);
@@ -169,7 +204,7 @@ describeMigrationReplay('migration replay', () => {
       if (shape !== 'missing') db.exec(`CREATE TABLE orca_workers (id TEXT PRIMARY KEY${shape === 'partial' ? ', pending_remote_report TEXT' : ''}); INSERT INTO orca_workers (id) VALUES ('worker-1');`);
       db.exec("CREATE TABLE bot_delegations (id TEXT PRIMARY KEY)");
       const result = runMigrationReplay(db, { drizzleDir: drizzleDir(), currentVersion: 124 });
-      expect(result.applied.map((migration) => migration.seq)).toEqual([125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135]);
+      expect(result.applied.map((migration) => migration.seq)).toEqual([125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136]);
       expect(columnNames(db, 'sessions')).toContain('plugin_engine_approval_key');
       expect(columnNames(db, 'sessions')).toContain('scheduled_model_baseline');
       expect(tableExists(db, 'plugin_usage_subjects')).toBe(true);
