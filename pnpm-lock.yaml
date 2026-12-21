@@ -706,6 +706,12 @@ importers:
 
   apps/host:
     dependencies:
+      '@cindy/device-link':
+        specifier: workspace:*
+        version: link:../../packages/device-link
+      '@cindy/maker-core':
+        specifier: workspace:*
+        version: link:../../packages/maker-core
       better-sqlite3:
         specifier: ^12.9.0
         version: 12.11.1

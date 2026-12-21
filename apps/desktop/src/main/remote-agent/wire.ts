@@ -177,6 +177,7 @@ export interface RemoteAgentOpenPayload {
   /** 控制端任务 id。 */
   sessionId: string;
   /** 能力增量：Agent 使用本机虚拟工作区；新控制端在 open 前必须确认对端 caps 支持。 */
+  acceptsAttachmentPreservation?: boolean;
   virtualWorkspace?: boolean;
   /**
    * 这个任务已由供应商组分配到这台(docs/product-rules/provider-groups.md §4 防转圈)：直接在这台运行，
@@ -373,6 +374,7 @@ export function decodeOpenPayload(value: unknown): RemoteAgentOpenPayload {
     ...(value.acceptsImageDeliveryReceipts === true ? { acceptsImageDeliveryReceipts: true } : {}),
     ...(typeof value.imageDeliveryEpoch === 'number' && Number.isSafeInteger(value.imageDeliveryEpoch) && value.imageDeliveryEpoch >= 0
       ? { imageDeliveryEpoch: value.imageDeliveryEpoch } : {}),
+    ...(value.acceptsAttachmentPreservation === true ? { acceptsAttachmentPreservation: true } : {}),
     ...(value.virtualWorkspace === true ? { virtualWorkspace: true } : {}),
     ...(value.groupAssigned === true ? { groupAssigned: true } : {}),
     ...(typeof value.relay === 'string' && REMOTE_AGENT_RELAY_KEY_PATTERN.test(value.relay) ? { relay: value.relay } : {}),

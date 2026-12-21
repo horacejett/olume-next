@@ -1,7 +1,8 @@
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { captureUsagePricing, createUsagePricingObserver } from './model-usage-pricing.js';
 import { rewriteFastModel } from './model-fast-mode.js';
-import { createAttachmentRecovery } from './oversized-attachment-recovery.js';
+import { createAttachmentRecovery, createRequestSizeController } from './oversized-attachment-recovery.js';
+import { createInlineImagePreprocessor } from './inlineImagePreprocessor.js';
 import { clearCodexTextOnlyPolicies, codexTextOnlyRequestGuard, codexTextOnlyWebSocketTransforms, isCodexTextOnly } from './codex-text-only-policy.js';
 import { restrictSubscriptionRequest, withSubscriptionFastRequestPolicy } from './subscription-fast-request-policy.js';
 import {
@@ -3592,6 +3593,10 @@ async function createCodexProxyHandle(
     ),
     maxRequestBodyBytes: CODEX_PROXY_MAX_REQUEST_BODY_BYTES,
     oversizedRequestRecovery: createAttachmentRecovery(sessionIdFromHeaders),
+    requestSizeController: createRequestSizeController(sessionIdFromHeaders, createInlineImagePreprocessor(), (headers, model) =>
+      providerContextForRequest(headers, model).providerId ?? guestProviderId
+        ?? gatewayProviderIdForRewrittenModel(model)
+        ?? ((frozenAuthInjection ?? getCodexProxyAuthInjection()) === 'oauth-bearer' ? 'openai' : 'xd')),
     debugDumpRequestBody: process.env.XDT_PROXY_DUMP_REQUEST_BODY === '1',
     recoveryRules: [...CODEX_BODY_RECOVERY_RULES],
     logger: log,
