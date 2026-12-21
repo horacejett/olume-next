@@ -70,8 +70,21 @@ export interface ProviderShareReceived {
   owner: ProviderSharePerson;
   status: 'active' | 'paused';
   hostOnline: boolean;
+  hostDeviceOnline?: boolean;
+  standbyOnline?: boolean;
   hostCapable: boolean;
 }
+export const PROVIDER_SHARE_AUTHORITY_GRACE_MS = 120_000;
+export type ProviderShareListing<T> = T[] & {
+  unavailableShareIds?: readonly string[];
+  authorityIncomplete?: true;
+  retainedShareIds?: readonly string[];
+  shareBudgets?: readonly { shareId: string; remainingMs: number }[];
+  retryAfterMs?: number;
+  authorityCurrent?(sourceKey?: string): boolean;
+  authoritySource?(shareId: string): string | undefined;
+  authorityConfirmed?(sourceKey: string): boolean;
+};
 
 export interface ProviderShareApiOptions {
   /** Desktop serverApiFetch / Mobile apiFetch; no independent auth or retry stack. */

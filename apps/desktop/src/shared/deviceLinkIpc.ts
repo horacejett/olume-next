@@ -154,7 +154,7 @@ export interface DeviceLinkState {
   linkStatus: DeviceLinkStatus;
   /** 当前连接问题(null = 无;变化走 CONNECTION_ISSUE push) */
   connectionIssue: DeviceLinkConnectionIssue | null;
-  /** 本机另一个 Cindy 实例持有 device-link,当前实例处于待命。 */
+  /** 本机另一个 OLUME 实例持有 device-link,当前实例处于待命。 */
   standby: boolean;
   /** 当前正在控制本机的控制端(被控端可见性初值;后续变化走 CONTROLLED_STATE push) */
   controlledBy: ControlledByDevice[];
@@ -185,3 +185,49 @@ export interface DeviceLinkDeviceView {
   controlEnabled: boolean;
   isSelf: boolean;
 }
+
+export type DeviceLinkPeerPath = 'direct' | 'relay';
+export interface DeviceLinkPeerLinkView {
+  deviceId: string;
+  encrypted?: boolean;
+  path: DeviceLinkPeerPath;
+  rttMs: number | null;
+  open: boolean;
+  sentAgoMs: number | null;
+  receivedAgoMs: number | null;
+}
+
+export type DeviceLinkPeerPathPreference = 'auto' | 'direct' | 'relay';
+
+export interface DeviceLinkAgentNetPeerRouteView {
+  deviceId: string;
+  path: DeviceLinkPeerPath | 'connecting';
+  rttMs: number | null;
+  directRttMs?: number | null;
+  relayRttMs?: number | null;
+  pathPreference?: DeviceLinkPeerPathPreference;
+  peerRelayVia?: 'udp' | 'websocket' | 'webrtc';
+  directTransport?: 'udp' | 'webrtc';
+}
+
+export interface DeviceLinkProviderShareRouteView {
+  shareId: string;
+  path: DeviceLinkPeerPath | 'connecting' | null;
+  protocol?: 'agent-net' | 'device-link';
+  rttMs: number | null;
+  sentAgoMs: number | null;
+  receivedAgoMs: number | null;
+  relayKind: 'official' | 'self-hosted' | 'sharer-relay';
+  relayHost: string | null;
+  relayTransport?: 'udp' | 'websocket';
+  relayRttMs: number | null;
+  region?: string | null;
+}
+
+export interface LinkTrafficBytes {
+  sent: number;
+  received: number;
+}
+
+export type LinkTrafficTotals = Record<'agent-net' | 'device-link', LinkTrafficBytes>;
+export type LinkTrafficSnapshot = Record<'last5m' | 'lastHour' | 'lastDay', LinkTrafficTotals>;
