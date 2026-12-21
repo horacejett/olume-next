@@ -985,6 +985,7 @@
         "usedExpected": "已用 {{used}}%，該用到 {{expected}}%"
       },
       "limitAria": "{{name}} 的並行上限",
+      "limitUnlimited": "不限制",
       "limitOption_other": "上限 {{count}}",
       "weightAria": "{{name}} 的權重",
       "weightOption": "權重 {{weight}}",

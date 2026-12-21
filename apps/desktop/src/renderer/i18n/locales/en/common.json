@@ -993,6 +993,7 @@
         "usedExpected": "{{used}}% used, {{expected}}% expected by now"
       },
       "limitAria": "Task limit for {{name}}",
+      "limitUnlimited": "No limit",
       "limitOption_one": "Max {{count}}",
       "limitOption_other": "Max {{count}}",
       "weightAria": "Weight for {{name}}",

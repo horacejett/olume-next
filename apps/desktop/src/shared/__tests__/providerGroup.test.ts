@@ -24,6 +24,20 @@ it.each([undefined, {}, { resetAtMs: '5000' }, { resetAtMs: -1 }, { resetAtMs: I
 );
 
 describe('group detail diagnostics compatibility', () => {
+  it('preserves explicit limits through the remote view while ignoring untrusted status flags', () => {
+    const config = { members: [
+      { kind: 'local', limit: 4, limitSet: true },
+      { kind: 'device', agentDeviceId: 'mini', providerId: 'openai', limit: 4, limitSet: 'true' },
+    ] };
+    const view = parseProviderGroupRemoteView({ providerId: 'openai', config, members: [
+      { key: 'local', state: 'full', running: 4, limit: 9, label: 'desktop' },
+      { key: 'device:mini:openai', state: 'available', running: 4, limit: 4, limitSet: true, label: 'mini' },
+    ] }, 'openai');
+    expect(view?.members[0]).toMatchObject({ key: 'local', limit: 4, limitSet: true });
+    expect(view?.members[1]).toMatchObject({ key: 'device:mini:openai', limit: 4 });
+    expect(view?.members[1]).not.toHaveProperty('limitSet');
+  });
+
   it('round-trips a Fast prohibition and retains only a strict pending flag', () => {
     const config = normalizeProviderGroupConfig({ allowFast: false, members: [{ kind: 'local' }] }, 'openai')!;
     expect(providerGroupSummaryForWire(config).allowFast).toBe(false);
