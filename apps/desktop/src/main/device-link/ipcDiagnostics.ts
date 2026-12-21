@@ -11,6 +11,7 @@ const ERROR_CODES = {
   PAYLOAD_TOO_LARGE: true,
   RATE_LIMITED: true,
   BAD_REQUEST: true,
+  NOT_FOUND: true,
   INTERNAL: true,
   CHANNEL_NOT_ALLOWED: true,
   ACCESS_REVOKED: true,

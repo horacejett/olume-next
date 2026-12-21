@@ -14,6 +14,7 @@
 export const ORCA_REMOTE_WORKER_CAPS_CHANNEL = 'maker:orca:remote-worker:caps';
 export const ORCA_REMOTE_WORKER_MODELS_CHANNEL = 'maker:orca:remote-worker:models';
 export const ORCA_REMOTE_WORKER_OPEN_CHANNEL = 'maker:orca:remote-worker:open';
+export const ORCA_REMOTE_WORKER_WORKTREE_CHANNEL = 'maker:orca:remote-worker:worktree:v1';
 export const ORCA_REMOTE_WORKER_RELEASE_CHANNEL = 'maker:orca:remote-worker:release';
 /** Execution device → owning Lead. Never exposed to shared-task guests. */
 export const ORCA_REMOTE_WORKER_BRIDGE_CHANNEL = 'maker:orca:remote-worker:bridge';
@@ -143,6 +144,10 @@ export interface OrcaRemoteWorkerReleaseRequest {
 
 const SAFE_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 const MAX_TEXT = 200;
+
+export function isOrcaRemoteWorkerWorktreeStatus(raw: unknown): boolean {
+  return isRecord(raw) && raw.action === 'status';
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);

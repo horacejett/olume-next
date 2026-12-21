@@ -32,6 +32,11 @@ export const REMOTE_AGENT_MAX_INLINE_PAYLOAD_CHARS = 1024 * 1024;
 export const REMOTE_AGENT_READ_MAX_BYTES = 512 * 1024;
 /** 一次 poll 所有任务合计最多返回的字节(base64 后仍远低于单条逻辑消息 4MB)。 */
 export const REMOTE_AGENT_POLL_MAX_BYTES = 1536 * 1024;
+export function isRemoteAgentUploadChunk(payload: { channel?: unknown; args?: unknown }): boolean {
+  const request = Array.isArray(payload.args) ? payload.args[0] as { op?: unknown } | null | undefined : undefined;
+  return payload.channel === REMOTE_AGENT_CHANNEL && request?.op === 'upload';
+}
+
 /** 没有新数据时被控端最多挂起 poll 的时长；远低于通道超时，留出回程余量。 */
 export const REMOTE_AGENT_READ_WAIT_MS = 10_000;
 /** 一次 poll 最多带的任务数。 */
@@ -736,6 +741,15 @@ export function parseRemoteAgentReshareResult(value: unknown, keys?: ReadonlySet
     entries,
     ...(v.batch === undefined ? {} : { batch: reshareResultBatch(v.batch) }),
   };
+}
+
+export function remoteAgentInvokeHoldMs(channel: string, args: unknown[] | undefined): number {
+  if (!isRemoteAgentReadInvoke(channel, args)) return 0;
+  const waitMs = (args![0] as { waitMs?: unknown }).waitMs;
+  if (waitMs === undefined) return REMOTE_AGENT_READ_WAIT_MS;
+  return Number.isSafeInteger(waitMs) && (waitMs as number) >= 0
+    ? Math.min(waitMs as number, REMOTE_AGENT_READ_WAIT_MS)
+    : 0;
 }
 
 /** poll 按游标幂等：peer reset 后可以重读，其余 op 不可重试。 */

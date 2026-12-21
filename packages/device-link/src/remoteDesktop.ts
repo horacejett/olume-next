@@ -10,6 +10,7 @@ import {
 } from "./remoteDesktopIce";
 /** Additive, same-account business channel. Never broadcast screen data or input. */
 export const REMOTE_DESKTOP_CHANNEL = "device-link:remote-desktop:v1";
+export const REMOTE_DESKTOP_HEARTBEAT_TIMEOUT_MS = 5_000;
 export const REMOTE_DESKTOP_LEASE_MS = 12_000;
 /** Human inactivity, independent of transport heartbeats. Zero disables it. */
 export const REMOTE_DESKTOP_IDLE_MINUTES = [0, 1, 5, 10, 15, 30] as const;

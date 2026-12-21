@@ -3,7 +3,7 @@ import { decodeDatagrams, encodeDatagrams } from '@cindy/agent-net-protocol';
 import { concatBytes, decodeUtf8, fromBase64Url, toBase64Url, utf8 } from '../portableBytes.js';
 afterEach(() => vi.unstubAllGlobals());
 it('preserves multilingual and non-BMP frames without global text codecs', () => {
-  const value = 'OLUME \u4e2d\u6587 \ud83d\udcf1 \u00e4\u00f6\u00fc ' + String.fromCharCode(0xd800);
+  const value = 'Cindy \u4e2d\u6587 \ud83d\udcf1 \u00e4\u00f6\u00fc ' + String.fromCharCode(0xd800);
   const expected = Buffer.from(value), normalized = expected.toString('utf8');
   vi.stubGlobal('TextEncoder', undefined); vi.stubGlobal('TextDecoder', undefined);
   expect(utf8(value)).toEqual(new Uint8Array(expected));

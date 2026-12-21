@@ -1,9 +1,10 @@
 import { EventEmitter } from 'node:events';
 import { expect, it, vi } from 'vitest';
-import { createPrivateNetwork, generateIdentity, issueCertificate, verifyCertificate } from './localCertificates.js';
+import { SendStream, type SendStreamResetItem } from '@cindy/agent-net-core/node';
+import { createDelegation, createPrivateNetwork, generateIdentity, issueCertificate, verifyCertificate, verifyDelegation } from '@cindy/agent-net-relay';
 import type { Delegation, DeviceView } from '@cindy/agent-net-protocol';
 import { PROTOCOL_VERSION } from '@cindy/device-link-protocol';
-import { DeviceLinkClient, LINK_OPEN_LOST, SERVER_CAPABILITY_NOTIFY } from '@cindy/device-link';
+import { DeviceLinkClient, LINK_OPEN_LOST, providerShareGuestPeer, SERVER_CAPABILITY_NOTIFY } from '@cindy/device-link';
 import { AgentNetSocket } from '../portableSocket.js';
 import { SessionLanes } from '../session/lanes.js';
 import { AGENT_NET_SESSION_V2, ChannelEvents, type PeerChannel, type RosterEntry, type TransportOptions } from '../types.js';
@@ -118,7 +119,7 @@ it('fills a legacy online presence from the directory and publishes later App up
   const local = generateIdentity('local'), remote = generateIdentity('remote');
   const { root, bootstrap } = createPrivateNetwork('App routing', local);
   const certificate = issueCertificate(root, { networkId: bootstrap.networkId, subject: bootstrap.ownerCertificate.subject, identity: remote, role: 'member' });
-  const device: DeviceView = { certificate, name: 'Friend Mac', app: 'olume-friend', online: false,
+  const device: DeviceView = { certificate, name: 'Friend Mac', app: 'cindy-friend', online: false,
     remoteControlEnabled: false, capabilities: [] };
   const uplink = Object.assign(new EventEmitter(), { kind: 'agent-net' as const, devices: [device], delegations: [],
     send() {}, presence() {}, onDatagram() {}, close() {} });
@@ -142,11 +143,11 @@ it('fills a legacy online presence from the directory and publishes later App up
   const lastPresence = () => delivered.filter(frame => frame.kind === 'presence-changed' && frame.payload?.online).at(-1)?.payload;
   try {
     socket.send(JSON.stringify({ v: PROTOCOL_VERSION, kind: 'hello', payload: {
-      deviceName: 'Local', platform: 'test', app: 'olume', appVersion: '1', remoteControlEnabled: true, busy: false,
+      deviceName: 'Local', platform: 'test', app: 'cindy', appVersion: '1', remoteControlEnabled: true, busy: false,
     } }));
     await socket.dial(remote.deviceId);
     legacyPresence();
-    expect(lastPresence()).toMatchObject({ deviceId: remote.deviceId, online: true, app: 'olume-friend' });
+    expect(lastPresence()).toMatchObject({ deviceId: remote.deviceId, online: true, app: 'cindy-friend' });
     uplink.devices = [{ ...device, app: 'future-app' }]; uplink.emit('directory');
     expect(lastPresence()).toMatchObject({ app: 'future-app' });
     legacyPresence();
@@ -523,9 +524,9 @@ it('resends a waiting link-open after its connection closes and the peer dials a
         if (frame.kind === 'presence-changed' && frame.payload?.deviceId === 'b-remote') events.push(`online=${frame.payload.online}`);
         if (frame.kind === 'relay-error' && frame.payload?.code === LINK_OPEN_LOST) lostNotices.push(frame.id!);
       });
-      return socket;
+      return socket as never;
     },
-    peerFailurePolicy: 'isolate-peer',
+    backoffOfflineLinkOpen: true, peerFailurePolicy: 'isolate-peer',
     logger: { debug() {}, info() {}, warn() {}, error() {} } });
   const linkOpens = (channel: ReturnType<typeof makeChannel>) => channel.frames().filter(frame => frame.kind === 'link-open').map(frame => frame.id);
   const accept = { appVersion: '1', allowlistHash: 'unit' };
@@ -1204,6 +1205,81 @@ it('awaits an in-flight relay replacement before dialing in connectSession and k
   }
 });
 
+it('publishes refreshed REST directory certificates and delegations to onDirectory/onDelegations and preserves delegations when omitted', async () => {
+  const local = generateIdentity('host-a');
+  const guest = generateIdentity('guest-laptop');
+  const execNew = generateIdentity('executor-new');
+  const { root, bootstrap } = createPrivateNetwork('REST directory refresh', local);
+  const initialDelegation = createDelegation(local, bootstrap.ownerCertificate, {
+    kind: 'provider-share', resourceId: 'share-1',
+    scope: { memberId: 'member-1', guestSubject: 'guest-acct', memberVersion: 1 }, guest,
+  });
+  const updatedDelegation = createDelegation(local, bootstrap.ownerCertificate, {
+    id: initialDelegation.id, kind: 'provider-share', resourceId: 'share-1',
+    scope: { memberId: 'member-1', guestSubject: 'guest-acct', memberVersion: 1 }, guest,
+    now: initialDelegation.issuedAt + 10,
+  });
+  const newExecCert = issueCertificate(root, {
+    networkId: bootstrap.networkId, subject: bootstrap.ownerCertificate.subject, identity: execNew, role: 'member',
+  });
+  const selfView: DeviceView = { certificate: bootstrap.ownerCertificate, name: 'Host', online: true, remoteControlEnabled: true, capabilities: [] };
+  const newExecView: DeviceView = { certificate: newExecCert, name: 'Executor New', online: true, remoteControlEnabled: true, capabilities: [] };
+  const uplink = Object.assign(new EventEmitter(), {
+    kind: 'agent-net' as const, devices: [selfView], delegations: [initialDelegation],
+    send() {}, presence() {}, onDatagram() {}, close() {},
+  });
+  const snapshots: Array<{ devices: DeviceView[]; delegations?: Delegation[] }> = [
+    { devices: [selfView, newExecView], delegations: [updatedDelegation] },
+    { devices: [selfView, newExecView] },
+  ];
+  const onDirectory = vi.fn();
+  const onDelegations = vi.fn();
+  const guestPeer = providerShareGuestPeer('share-1', 'member-1', guest.deviceId);
+  const socket = await AgentNetSocket.openWithBindings({
+    client: {
+      base: 'https://relay.example.test', rootPublicKey: bootstrap.rootPublicKey,
+      certificate: bootstrap.ownerCertificate, identity: local,
+      connect: async () => uplink,
+      directorySnapshot: async () => snapshots.shift()!,
+    },
+    userId: bootstrap.ownerCertificate.subject,
+    scoped: true,
+    onDirectory,
+    onDelegations,
+    bindings: {
+      verifyCertificate,
+      verifyDelegation,
+      createTransport: async () => ({
+        id: 'local', dial: {},
+        connect: async () => { throw new Error('no dial needed'); },
+        close: async () => undefined,
+      }),
+    },
+  });
+  try {
+    expect(socket.certificateFor('executor-new')).toBeUndefined();
+    expect(socket.scopedPeerTarget(guestPeer)?.delegation.signature).toBe(initialDelegation.signature);
+    onDirectory.mockClear();
+    onDelegations.mockClear();
+
+    await socket.refreshDirectory();
+    expect(socket.certificateFor('executor-new')?.signature).toBe(newExecCert.signature);
+    expect(onDirectory).toHaveBeenCalledTimes(1);
+    expect(onDirectory.mock.calls[0][0].map((v: DeviceView) => v.certificate.deviceId)).toContain('executor-new');
+    expect(onDelegations).toHaveBeenCalledTimes(1);
+    expect(socket.scopedPeerTarget(guestPeer)?.delegation.signature).toBe(updatedDelegation.signature);
+
+    onDirectory.mockClear();
+    onDelegations.mockClear();
+    await socket.refreshDirectory();
+    expect(onDirectory).toHaveBeenCalledTimes(1);
+    expect(onDelegations).not.toHaveBeenCalled();
+    expect(socket.scopedPeerTarget(guestPeer)?.delegation.signature).toBe(updatedDelegation.signature);
+  } finally {
+    socket.close();
+  }
+});
+
 it('disposes a superseded peer session with SESSION_REPLACED on channel takeover and DEVICE_OFFLINE on genuine close', async () => {
   const local = generateIdentity('b-local'), remote = generateIdentity('a-remote');
   const { root, bootstrap } = createPrivateNetwork('Session takeover reason', local);
@@ -1292,6 +1368,138 @@ it('disposes a superseded peer session with SESSION_REPLACED on channel takeover
   } finally {
     socket.close();
   }
+});
+
+it('avoids redundant verifyDelegation calls on hot scopedPeerTarget lookups and enforces expiry and clock-rollback windows', async () => {
+  const local = generateIdentity('host-cache-p'), guest = generateIdentity('guest-cache-p');
+  const { root, bootstrap } = createPrivateNetwork('Delegation cache window', local);
+  const now = Date.now();
+  const delegation = createDelegation(local, bootstrap.ownerCertificate, {
+    kind: 'provider-share', resourceId: 'share-cache', guest,
+    scope: { memberId: 'member-cache', guestSubject: 'guest-sub', memberVersion: 1 },
+    now, lifetimeMs: 120_000,
+  });
+  const { providerShareGuestPeer } = await import('@cindy/device-link');
+  const guestPeer = providerShareGuestPeer('share-cache', 'member-cache', guest.deviceId);
+  const verifyDelegationSpy = vi.fn((r: string, d: unknown, n?: number) => verifyDelegation(r, d, n ?? Date.now()));
+  const uplink = Object.assign(new EventEmitter(), {
+    kind: 'agent-net' as const,
+    devices: [{ certificate: bootstrap.ownerCertificate, name: 'Host', online: true, remoteControlEnabled: true, capabilities: [] } as DeviceView],
+    delegations: [delegation],
+    send() {}, presence() {}, onDatagram() {}, close() {},
+  });
+  const socket = await AgentNetSocket.openWithBindings({
+    client: {
+      base: 'https://relay.example.test',
+      rootPublicKey: bootstrap.rootPublicKey,
+      certificate: bootstrap.ownerCertificate,
+      identity: local,
+      connect: async () => uplink,
+    },
+    userId: bootstrap.ownerCertificate.subject,
+    scoped: true,
+    bindings: {
+      verifyCertificate,
+      verifyDelegation: (r, d, n): d is Delegation => verifyDelegationSpy(r, d, n),
+      createTransport: async () => ({
+        id: 'local', dial: {}, close: async () => undefined,
+        connect: async () => { throw new Error('unused'); },
+      }),
+    },
+  });
+  const dateNowSpy = vi.spyOn(Date, 'now');
+  try {
+    dateNowSpy.mockReturnValue(now + 1_000);
+    expect(verifyDelegationSpy).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 50; i++) {
+      expect(socket.scopedPeerTarget(guestPeer)?.delegation.signature).toBe(delegation.signature);
+    }
+    expect(verifyDelegationSpy).toHaveBeenCalledTimes(1);
+
+    dateNowSpy.mockReturnValue(delegation.issuedAt - 30_001);
+    expect(socket.scopedPeerTarget(guestPeer)).toBeNull();
+    expect(verifyDelegationSpy).toHaveBeenCalledTimes(2);
+
+    dateNowSpy.mockReturnValue(now + 10_000);
+    expect(socket.scopedPeerTarget(guestPeer)?.delegation.signature).toBe(delegation.signature);
+    dateNowSpy.mockReturnValue(delegation.expiresAt);
+    expect(socket.scopedPeerTarget(guestPeer)).toBeNull();
+  } finally {
+    dateNowSpy.mockRestore();
+    socket.close();
+  }
+});
+
+it('abandons WASM SendStream without submitting suffix or reentering Endpoint.call when revoked after a short write', () => {
+  const sendStreams = new Map<number, SendStream>();
+  const endpointCalls: string[] = [];
+  const fakeConnection = {
+    id: 7,
+    closed: false,
+    sendStreams,
+    endpoint: {
+      schedule() {},
+      call() {
+        endpointCalls.push('reentrant');
+        throw new Error('reentrant call into agent-net core');
+      },
+    },
+  };
+  const stream = new SendStream(fakeConnection as unknown as ConstructorParameters<typeof SendStream>[0], 4);
+  sendStreams.set(4, stream);
+
+  let authorized = true;
+  const secretFrame = Buffer.from('PREFIX_12345_SECRET_SUFFIX_NEVER_SENT_ON_WASM', 'utf8');
+  const replacementFrame = Buffer.from('DISABLED_REPLACEMENT', 'utf8');
+  const trailingDropFrame = Buffer.from('TRAILING_DATA_SECRET', 'utf8');
+  const trailingKeepFrame = Buffer.from('KEEP_WRITE_REPLY', 'utf8');
+
+  stream.write(secretFrame, { isAuthorized: () => authorized, replacement: replacementFrame });
+  stream.write(trailingDropFrame, { isAuthorized: () => authorized, replacement: null });
+  stream.write(trailingKeepFrame);
+
+  let revokedItems: SendStreamResetItem[] | null = null;
+  stream.onPartialRevoke((items) => {
+    revokedItems = items;
+  });
+
+  const ioBuf = new Uint8Array(256);
+  const submitted: Buffer[] = [];
+  const abandoned: Array<[number, number]> = [];
+  let acceptLimit = 12;
+  const fakeCore = {
+    conn_send(_connId: number, _now: number, _streamId: number, len: number) {
+      const take = Math.min(len, acceptLimit);
+      if (take > 0) submitted.push(Buffer.from(ioBuf.subarray(0, take)));
+      return take;
+    },
+    conn_finish() { return 1; },
+    conn_abandon(connId: number, streamId: number) {
+      abandoned.push([connId, streamId]);
+      return 0;
+    },
+  };
+
+  expect(stream.drain(fakeCore as unknown as Parameters<SendStream['drain']>[0], () => ioBuf, 100)).toBe(true);
+  expect(Buffer.concat(submitted).toString('utf8')).toBe('PREFIX_12345');
+
+  authorized = false;
+  acceptLimit = 1024;
+  expect(stream.drain(fakeCore as unknown as Parameters<SendStream['drain']>[0], () => ioBuf, 200)).toBe(false);
+
+  expect(Buffer.concat(submitted).toString('utf8')).toBe('PREFIX_12345');
+  expect(abandoned).toEqual([[7, 4]]);
+  expect(endpointCalls).toEqual([]);
+  expect(sendStreams.has(4)).toBe(false);
+  expect(stream.pendingBytes).toBe(0);
+  expect(revokedItems).toBeNull();
+
+  stream.flushPartialRevoke();
+  expect(revokedItems).not.toBeNull();
+  expect(revokedItems!.map((item) => Buffer.from(item.bytes).toString('utf8'))).toEqual([
+    'DISABLED_REPLACEMENT',
+    'KEEP_WRITE_REPLY',
+  ]);
 });
 
 it.each(['recover-on-second-dial', 'reject-after-exhausted-dials'] as const)(

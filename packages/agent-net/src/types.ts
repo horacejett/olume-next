@@ -1,48 +1,7 @@
 import type { KeyObject } from 'node:crypto';
-import type { SocketUplink } from './socketPorts.js';
-export type PathRouteEvent =
-  | { kind: 'auto-switch'; to: 'direct' | 'relay'; directRttMs: number | null; relayRttMs: number | null }
-  | { kind: 'return-to-relay'; attempt: number; offRelayMs: number; directRttMs: number | null; relayRttMs: number | null };
-export type AgentNetRtcRoute = 'direct' | 'turn';
-
-export interface AgentNetIceServer {
-  urls: string[];
-  username?: string;
-  credential?: string;
-}
-
-export type AgentNetRtcSignal =
-  | { v: 1; id: string; action: 'offer'; sdp: string; iceServers?: AgentNetIceServer[] }
-  | { v: 1; id: string; action: 'answer'; sdp: string }
-  | { v: 1; id: string; action: 'close' };
-
-export interface AgentNetRtcOpenInfo {
-  route?: AgentNetRtcRoute;
-}
-
-export interface AgentNetRtcSessionEvents {
-  open(info?: AgentNetRtcOpenInfo): void;
-  datagram(frame: Uint8Array): void;
-  writable?(ok: boolean): void;
-  routeChanged?(route: AgentNetRtcRoute): void;
-  closed(reason?: string): void;
-}
-
-export interface AgentNetRtcSession {
-  offer(iceServers: readonly AgentNetIceServer[]): Promise<string>;
-  accept(sdp: string, iceServers: readonly AgentNetIceServer[]): Promise<string>;
-  answer(sdp: string): Promise<void>;
-  send(frame: Uint8Array): boolean;
-  close(): void;
-}
-
-export interface AgentNetRtcRuntime {
-  create(id: string, events: AgentNetRtcSessionEvents): AgentNetRtcSession;
-  loadIceServers?(): Promise<readonly AgentNetIceServer[]>;
-  isAvailable?(): boolean;
-  onAvailabilityChanged?(cb: (available: boolean) => void): () => void;
-  suspend?(): void;
-}
+import type { AgentNetUplink } from '@cindy/agent-net-relay/client';
+import type { PathRouteEvent } from './pathRouter.js';
+import type { AgentNetRtcRuntime } from './webrtcOverlay.js';
 export type PathPreference = 'auto' | 'direct' | 'relay';
 export type PeerRelayVia = RelayRoute['via'] | 'webrtc';
 
@@ -261,7 +220,7 @@ export type UdpRebindReason = 'network-changed' | 'send-errors' | 'udp-blackhole
 export interface TransportOptions {
   admit(remoteId: string): boolean;
   onIncoming(channel: PeerChannel): void;
-  relay?: { uplink: Pick<SocketUplink, 'kind' | 'send' | 'onDatagram' | 'close'>; deviceId: string;
+  relay?: { uplink: Pick<AgentNetUplink, 'kind' | 'send' | 'onDatagram' | 'close'>; deviceId: string;
     udpCredentials?(): { session: Uint8Array; key: Uint8Array; probe?: boolean } | null };
   relayUdpServer?: string;
   relayIdOf?(remoteId: string): string | undefined;

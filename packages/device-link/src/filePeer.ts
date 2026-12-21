@@ -8,6 +8,25 @@ export const FILE_PEER_IDLE_MS = 5 * 60_000;
 /** Local bridge batch only; wire frames remain 16 KiB for older peers. */
 export const FILE_PEER_WRITE_BATCH_BYTES = 256 * 1024;
 
+export function isMediaPlaybackRead(payload: { channel?: unknown; args?: unknown }): boolean {
+  if (payload.channel !== "device-link:media:fetch" || !Array.isArray(payload.args)) return false;
+  const request = payload.args[0];
+  return request?.prepareOnly === true && request.metadataOnly === true && request.playbackRange != null
+    && !request.thumbnail && request.fileExport === undefined;
+}
+
+export function isFilePeerStreamRead(payload: { channel?: unknown; args?: unknown }): boolean {
+  const request = Array.isArray(payload.args) ? payload.args[0] as { action?: unknown } | undefined : undefined;
+  return isMediaPlaybackRead(payload) || (payload.channel === FILE_PEER_CHANNEL && request?.action === "stream-read");
+}
+
+export function isFilePeerStreamTransfer(payload: { channel?: unknown; args?: unknown }): boolean {
+  const request = Array.isArray(payload.args) ? payload.args[0] as { action?: unknown } | undefined : undefined;
+  return isMediaPlaybackRead(payload) || (payload.channel === FILE_PEER_CHANNEL && (request?.action === "stream-read" || request?.action === "stream-rpc"));
+}
+
+export const FILE_PEER_STREAM_RPC_MAX_TIMEOUT_MS = 60 * 60_000;
+
 export type FilePeerRequest =
   | { action: "caps" }
   | { action: "offer"; sdp: string; sessionBound?: boolean }
