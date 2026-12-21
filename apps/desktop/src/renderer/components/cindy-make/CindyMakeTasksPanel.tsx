@@ -1,3 +1,4 @@
+import { isWindowShown, startVisibleInterval } from '@/hooks/useWindowVisible';
 import { ErrorNotice } from '@/components/ui/error-notice';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -70,20 +71,20 @@ export function CindyMakeTasksPanel({
   useEffect(() => {
     let refreshing = false;
     const refresh = async () => {
-      if (refreshing || document.visibilityState === 'hidden') return;
+      if (refreshing || !isWindowShown()) return;
       refreshing = true;
       try {
         await cindyMakeState.refresh();
       } catch {
-        /* Keep the last known snapshot. */
+        return;
       } finally {
         refreshing = false;
       }
     };
-    const timer = window.setInterval(() => void refresh(), 5000);
+    const stopPolling = startVisibleInterval(refresh, 5000, { triggerOnResume: true });
     window.addEventListener('focus', refresh);
     return () => {
-      window.clearInterval(timer);
+      stopPolling();
       window.removeEventListener('focus', refresh);
     };
   }, []);

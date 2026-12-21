@@ -52,6 +52,14 @@ export const HIDDEN_ANIMATION_ATTR = 'data-app-hidden';
 
 const HIDDEN_ATTR = HIDDEN_ANIMATION_ATTR;
 
+export function getNativeWindowHidden(): boolean | undefined {
+  return (window as Window & GateWindow).__xdtHiddenAnimationGateLastHidden;
+}
+
+export function isWindowHidden(): boolean {
+  return getNativeWindowHidden() ?? document.documentElement.hasAttribute(HIDDEN_ATTR);
+}
+
 /** 存放 disposer 的槽位:本模块自有的私有约定,不在 lib.dom 的 Window 声明里。 */
 interface GateWindow {
   __xdtHiddenAnimationGateDisposer?: () => void;
