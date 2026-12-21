@@ -1,6 +1,9 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { IM_OUTBOUND_TOOL_LIST_TARGETS, IM_OUTBOUND_TOOL_SEND_MESSAGE } from '@cindy/slack-hook-protocol';
+import { registerImOutboundBridge, unregisterImOutboundBridge, type OfficialImProvider } from '../../hook-control/imOutboundBridge.js';
+import { createDesktopImOutboundAdapter, hasOfficialImOutbound } from '../../mcp-integrations/imOutboundAdapters.js';
 import { createDesktopPeerProvider } from '../peerInboxCaller.desktop.js';
 
 const state = vi.hoisted(() => {
@@ -9,6 +12,7 @@ const state = vi.hoisted(() => {
   return {
     db: { userId: 'owner', client: { queryOne: vi.fn() } },
     input: { key: 'input', boundary: 'epoch', guestInput: false },
+    owner: 'owner',
     enabled: true,
     inbox: { snapshot: () => ({ available: true, handlesHere: true }), act: send, targets },
     send,
@@ -16,7 +20,7 @@ const state = vi.hoisted(() => {
   };
 });
 vi.mock('../../appSessionState.js', () => ({
-  activeOwnerScopeKey: () => 'owner',
+  activeOwnerScopeKey: () => state.owner,
   getActiveAppSession: () => ({ mode: 'cloud', dataOwnerId: 'owner' }),
   isAppSessionBoundaryPending: () => false,
 }));
@@ -35,10 +39,10 @@ const row = { source: 'desktop', status: 'active', botId: null };
 const target = { target_id: 'olume:00000000-0000-4000-8000-000000000002', text: '交接' };
 const cleanups: Array<() => Promise<void>> = [];
 
-async function harness() {
+async function harness(source = provider) {
   const context = { sessionId: 'origin', sessionInstanceId: 'inst', agentKind: 'codex' as const, workingDir: '/tmp' };
   let active: typeof context | undefined = context;
-  const { instance: server } = provider.toClaudeSdkConfig({ ...context, getSessionContext: () => active });
+  const { instance: server } = source.toClaudeSdkConfig({ ...context, getSessionContext: () => active });
   const client = new Client({ name: 'olume-test', version: '1' });
   const [tx, sx] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(sx), client.connect(tx)]);
@@ -52,8 +56,10 @@ async function harness() {
 
 afterEach(async () => {
   for (const stop of cleanups.splice(0)) await stop();
+  unregisterImOutboundBridge();
   state.enabled = true;
   state.db.userId = 'owner';
+  state.owner = 'owner';
   state.input = { key: 'input', boundary: 'epoch', guestInput: false };
   vi.resetAllMocks();
 });
@@ -128,5 +134,66 @@ describe('桌面收件箱发信授权', () => {
     const result = await h.call('list_targets', {});
     expect(result).toMatchObject({ errorCode: 'CALLER_CHANGED' });
     expect(result).not.toHaveProperty('targets');
+  });
+});
+
+describe('官方消息通道与收件箱共用桌面 MCP', () => {
+  it('按协商能力启用，真实 MCP 查询与发送复核当前绑定、账号和来访者', async () => {
+    state.enabled = false;
+    state.db.client.queryOne.mockResolvedValue(row);
+    const source = createDesktopPeerProvider({
+      available: hasOfficialImOutbound,
+      createAdapter: () => createDesktopImOutboundAdapter(vi.fn()),
+      authorizeFile: async () => false,
+    });
+    expect(source.isEnabled()).toBe(false);
+    let bindingId = 'fs-b1';
+    let supported = false;
+    const lane = (provider: OfficialImProvider) => ({
+      provider, enabled: true, connected: true, bound: true,
+      serverSupportsOutbound: provider === 'feishu' && supported,
+      serverSupportsOutboundV2: false,
+      bindings: [{ bindingId, principalId: 'ou_owner', principalName: null, scopeId: null, scopeName: null }],
+    });
+    const chat = { chatId: 'oc_group', name: '巡检组', kind: 'group', canSendText: true, canSendFile: true };
+    const callTool = vi.fn(async (_provider: OfficialImProvider, tool: string) => ({
+      ok: true as const,
+      result: tool === IM_OUTBOUND_TOOL_LIST_TARGETS
+        ? { targets: [{ ...chat, bindingId }, { ...chat, bindingId: 'stale' }] }
+        : { messageId: 'om_1' },
+    }));
+    registerImOutboundBridge({
+      availability: () => ({
+        telegram: lane('telegram'), discord: lane('discord'), feishu: lane('feishu'), wecom: lane('wecom'),
+      }),
+      callTool,
+      listOfficialTelegramLocalGroups: async () => [],
+      readOfficialTelegramLocalMessages: async () => [],
+    });
+    expect(source.isEnabled()).toBe(false);
+    supported = true;
+    expect(source.isEnabled()).toBe(true);
+    const h = await harness(source);
+    const listed = await h.call('list_targets', { channel: 'feishu', transport: 'official' });
+    expect(listed.targets).toHaveLength(1);
+    expect(listed.targets[0]).toMatchObject({ name: chat.name, scope_id: 'fs-b1', can_send_text: true });
+    const message = { target_id: listed.targets[0].target_id, text: '收到', idempotency_key: 'sample-001' };
+    expect(await h.call('send_message', message)).toMatchObject({ ok: true, messageId: 'om_1' });
+    expect(callTool).toHaveBeenLastCalledWith('feishu', IM_OUTBOUND_TOOL_SEND_MESSAGE,
+      expect.objectContaining({ bindingId, chatId: chat.chatId, text: message.text, idempotencyKey: 'sample-001' }));
+    expect(await h.call('send_message', target)).toMatchObject({ errorCode: 'CHANNEL_UNAVAILABLE' });
+    expect(state.send).not.toHaveBeenCalled();
+    bindingId = 'fs-b2';
+    expect(await h.call('send_message', message)).toMatchObject({ errorCode: 'NOT_BOUND' });
+    state.input.guestInput = true;
+    expect(await h.call('list_targets', {})).toMatchObject({ errorCode: 'PERMISSION_DENIED' });
+    state.input.guestInput = false;
+    state.db.userId = 'former-owner';
+    expect(await h.call('send_message', message)).toMatchObject({ errorCode: 'CALLER_UNAVAILABLE' });
+    state.owner = 'new-owner';
+    expect(await h.call('list_targets', {})).toMatchObject({ errorCode: 'CALLER_CHANGED' });
+    unregisterImOutboundBridge();
+    expect(source.isEnabled()).toBe(false);
+    expect(callTool).toHaveBeenCalledTimes(2);
   });
 });

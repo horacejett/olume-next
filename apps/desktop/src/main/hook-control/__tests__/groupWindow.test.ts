@@ -25,6 +25,7 @@ import {
   buildGroupContextPrefix,
   groupLaneOf,
   listTelegramKnownGroups,
+  readOfficialTelegramLocalMessages,
   listTelegramKnownGroupsForStableBinding,
   mergeTelegramGroupActivationViews,
   recordGroupMessage as recordScopedGroupMessage,
@@ -348,7 +349,7 @@ describe('recordGroupMessage', () => {
     const baseDrizzle = holder.drizzle as object;
     let selectCalls = 0;
     holder.drizzle = new Proxy(baseDrizzle, {
-      get(target, property, receiver) {
+      get(target, property) {
         if (property === 'select') {
           const select = Reflect.get(target, property, target) as (...args: unknown[]) => unknown;
           return (...args: unknown[]) => {
@@ -855,5 +856,21 @@ describe('buildGroupContextPrefix', () => {
     });
     expect(assembly.prefix).toContain('当前账号的上下文');
     expect(assembly.prefix).not.toContain('前一账号的私密上下文');
+  });
+});
+
+describe('官方 Telegram 的主动消息工具', () => {
+  it('历史按绑定、群、话题隔离，最近 N 条按时间顺序返回', async () => {
+    const now = Date.now();
+    for (const [index, messageId] of ['1', '2', '3'].entries()) {
+      await recordGroupMessage(frame({ messageId, threadId: '10', sentAt: now + index }));
+    }
+    await recordGroupMessage(frame({ messageId: '4', threadId: '20', sentAt: now + 3 }));
+    await recordGroupMessage(frame({ messageId: '5', threadId: '10', chatId: '-901', sentAt: now + 4 }));
+    await recordScopedGroupMessage(frame({ messageId: '6', threadId: '10', sentAt: now + 5 }), 'other');
+    const history = await readOfficialTelegramLocalMessages({
+      principalId: PRINCIPAL_ID, chatId: '-900', threadId: '10', limit: 2,
+    });
+    expect(history.map(row => row.messageId)).toEqual(['2', '3']);
   });
 });

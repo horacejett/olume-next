@@ -665,7 +665,7 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
     'list_targets',
     {
       description: !adapter ? '查找可通过 OLUME 收件箱接收消息的好友或同事。遇到同名联系人时，请先确认收件人。'
-        : 'List reachable IM chats across connected personal and official OLUME bots (Telegram, Feishu/Lark, Discord, Slack, WeCom, DingTalk, WeChat). Call first to obtain target_id, per-target capabilities (edit/delete/react/pin/read/poll), and per-channel formatting guidance (including native table support). Also lists people reachable by OLUME message (channel "olume"): those go to the other person\'s OLUME, not to the person.',
+        : '查询已连接通道和收件箱的收件人、可用操作及格式。先获取 target_id，OLUME 消息将发送至收件人的 BOT。',
       inputSchema: adapter ? IM_LIST_TARGETS_SCHEMA : IM_LIST_TARGETS_SCHEMA.extend({
         channel: z.literal(PEER_OUTBOUND_CHANNEL).optional(),
         transport: z.literal('personal').optional(),
@@ -710,7 +710,7 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
     'send_message',
     {
       description: !adapter ? '向 list_targets 返回的收件人发送纯文本。仅在用户授权后发送。'
-        : 'Send a message to an IM target_id returned by list_targets. Follow the target channel formatting guide returned in list_targets (channels[].formatting): send native Markdown tables directly on platforms with supports_tables=true (such as Telegram and Feishu) — do NOT convert tables to bullet lists. External writes require approval. Never blindly retry DELIVERY_UNKNOWN without checking the chat.',
+        : '向 list_targets 返回的 target_id 发送消息。请遵循通道格式，支持表格时直接使用 Markdown 表格。外发需授权，遇到 DELIVERY_UNKNOWN 请先核对聊天记录。',
       inputSchema: adapter ? IM_SEND_MESSAGE_SCHEMA : IM_SEND_MESSAGE_SCHEMA.pick({
         target_id: true, idempotency_key: true,
       }).extend({ text: z.string().min(1).max(PEER_INBOX_TEXT_MAX) }),
@@ -750,7 +750,7 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
   server.registerTool(
     'send_file',
     {
-      description: 'Send an authorized local file (up to 50 MiB on Telegram with upload support, 30 MiB on Feishu, 1 GB on Slack, 20 MiB on Discord and other channels) to an IM target_id returned by list_targets. Remote SSH host paths are not supported.',
+      description: '向指定会话发送已授权的本地文件，大小限制见 list_targets。不支持远程主机路径。',
       inputSchema: IM_SEND_FILE_SCHEMA,
     },
     ({ target_id, path: rawPath, display_name, caption, thread_id, reply_to_message_id, as_document, silent, idempotency_key }) =>
@@ -873,7 +873,7 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
   server.registerTool(
     'edit_message',
     {
-      description: 'Edit an existing bot-sent message in place (check capabilities.editMessage in list_targets). Preserves group attribution where required.',
+      description: '编辑 BOT 已发送的消息，需支持 capabilities.editMessage。',
       inputSchema: IM_EDIT_MESSAGE_SCHEMA,
     },
     ({ target_id, message_id, text, format }) =>
@@ -899,7 +899,7 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
   server.registerTool(
     'delete_message',
     {
-      description: 'Retract/delete one or more bot-sent messages (up to 20 per call, e.g. all messageIds from a multi-chunk send). Check capabilities.deleteMessage in list_targets.',
+      description: '撤回或删除 BOT 发送的消息，每次最多 20 条，需支持 capabilities.deleteMessage。',
       inputSchema: IM_DELETE_MESSAGE_SCHEMA,
       annotations: { destructiveHint: true },
     },
@@ -931,7 +931,7 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
   server.registerTool(
     'set_reaction',
     {
-      description: 'Add or remove an emoji reaction on a message (check capabilities.reactions in list_targets). Note: Feishu uses uppercase emoji_type tokens (e.g. THUMBSUP, OK, SMILE); Telegram/Discord use Unicode emoji; Slack uses shortcode names without colons (e.g. thumbsup).',
+      description: '添加或移除表情回应。飞书使用大写标识（如 THUMBSUP），Telegram 和 Discord 使用 Unicode 表情，Slack 使用不带冒号的短码。',
       inputSchema: IM_SET_REACTION_SCHEMA,
     },
     ({ target_id, message_id, emoji, remove, reaction_id }) =>
@@ -962,7 +962,7 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
   server.registerTool(
     'pin_message',
     {
-      description: 'Pin or unpin a message in a chat (check capabilities.pinMessage in list_targets). In group chats the bot may require admin / manage-messages permissions.',
+      description: '置顶或取消置顶消息，群聊中可能需要管理员权限。',
       inputSchema: IM_PIN_MESSAGE_SCHEMA,
     },
     ({ target_id, message_id, unpin, silent }) =>
@@ -987,7 +987,7 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
   server.registerTool(
     'read_messages',
     {
-      description: 'Read recent messages from an IM target_id (live API on Feishu/Discord/Slack; local group window cache on Telegram/WeCom/DingTalk). Check capabilities.readMessages in list_targets.',
+      description: '读取最近的消息，需支持 capabilities.readMessages。Telegram 仅读取本地记录的群消息。',
       inputSchema: IM_READ_MESSAGES_SCHEMA,
       annotations: { readOnlyHint: true, destructiveHint: false },
     },
@@ -1010,7 +1010,7 @@ export function createImOutboundMcpServer(deps: ImOutboundMcpDeps | PeerOnlyDeps
   server.registerTool(
     'send_poll',
     {
-      description: 'Send a native poll to a chat where supported (Telegram, Discord; check capabilities.sendPoll in list_targets).',
+      description: '在支持 capabilities.sendPoll 的会话中发起投票。',
       inputSchema: IM_SEND_POLL_SCHEMA,
     },
     ({

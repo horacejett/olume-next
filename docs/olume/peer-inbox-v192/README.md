@@ -52,6 +52,25 @@ XDT_ISOLATED=1 pnpm --filter desktop exec vitest run --maxWorkers=2 --minWorkers
   src/main/im/shared/__tests__/{channelToolPolicy,channelGuestToolPolicy}.test.ts
 ```
 
+## 官方消息通道的桌面出站接线
+
+分支 `codex/v192-im-outbound-contract` 基于 `1f83e4bcf3`。协议直接取自 v192 的 `slack-hook-protocol/src/types.ts`，复用官方 Hook 绑定、工具请求与回执、Telegram 群历史、Slack 工具发现和上传地址校验、官方通道适配器及相应用例。桌面沿用已登录的 OLUME 账号、当前数据库、任务与输入归属验证，没有新增常驻服务、生产地址或凭据。当前管理器每个通道只有一个有效绑定，只有服务端完成本次连接的绑定确认和能力协商后才启用。
+
+在已授权个人任务中，从 `olume_im.list_targets` 获取可用目标，按原样传递 `target_id`。Telegram、飞书、Discord 的 `im-outbound-v1` 提供目录、消息和文件。编辑、撤回、回应、置顶、读消息及投票按服务端 v2 与收件目标能力决定。Telegram 群历史限本机已记录的当前绑定。Slack 使用已有 `slack-tools`，按工作区发现实际支持的工具。发送中断、未获回执时应先核对聊天记录，禁止盲目重发。当前账号无这些通道时，仅在收件箱单独获准后保留原有两项个人工具。另一个入口无法激活已撤销的个人收件箱。
+
+桌面本地回归使用真实 MCP 内存连接、合成授权、模拟 Hook 传输和 SQLite 内存库。覆盖未协商、旧版本降级、附件分片和内联、上传时失去连接、重绑及访客拒绝、工具列表到消息回执、Slack 上传地址和 Telegram 账号、群与话题隔离。独立工作树首次运行缺少 Node 22 的 better-sqlite3 原生模块，核对包版本、源码和 ABI 后补齐并重跑。桌面 45 个文件 1,740 项、协议包 15 个文件 184 项通过，桌面定向和协议包 TypeScript、桌面 ESLint 均通过。与前述回归有重叠，数量不累加。云仓中只核对到官方出站协议声明，未发现可证明线上处理上述操作的业务路径。本批没有启用生产通道，没有真实 IM 投递或 Electron 验收。
+
+```sh
+pnpm --filter @cindy/slack-hook-protocol run build
+pnpm --filter @cindy/slack-hook-protocol run test
+XDT_ISOLATED=1 pnpm --filter desktop exec vitest run --maxWorkers=2 --minWorkers=1 \
+  src/main/hook-control/__tests__/ src/main/peer-inbox/ \
+  src/main/mcp-integrations/__tests__/{imOutboundMcpServer,imOutboundCaller,custom-mcp-provider}.test.ts \
+  src/main/maker-host/__tests__/mcpToolApprovalPolicy.test.ts \
+  src/main/maker-ipc/__tests__/agent-input-coordinator.test.ts \
+  src/main/im/shared/__tests__/{channelToolPolicy,channelGuestToolPolicy}.test.ts
+```
+
 ## 复验步骤
 
 使用 Node 22 和 pnpm 10，在桌面分支根目录执行。两仓都要已按锁文件安装依赖，云仓只作为只读测试源。变量必须指向上述云提交或确认兼容的工作树。命令不会读取服务部署配置。
@@ -82,5 +101,5 @@ OLUME_CLOUD_SOURCE="$HOME/Documents/OLume-cloud" pnpm exec vitest run \
 
 1. 业务入口还未开放。云仓 `services/bot-worker.ts` 仅当 `port === 0 && peerInbox === true` 才能开启。正式 Worker、账户授权桥、备份恢复和发布回退需由云端维护者验收。个人联系人已联验，组织同事检索会返回 `ORGANIZATION_REQUIRED`。国际配置中的 `chatApiBaseUrl` 为空，不能把这个区域计入通过范围。
 2. 桌面基线没有 `apps/host`。正式启动尚未提供 `RegisterMakerIpcOptions.peerInbox`。宿主需提供 `defaultRoute`、`createId`、`taskTitle`、`createTask`、`discardTask`，并在云能力、访客审批和个人发信工具均就绪时由 `authorizedAccountScope()` 返回本次登录的所有者范围，否则返回 null。`subscribe()` 需接入授权变化、重连及收件箱变更事件。任一端口缺失都不启用。已有适配器只创建一个 holder，禁止重复创建。
-3. 目前仅接入桌面现有 `turnPermissionPolicy`。上游 `telegramQuestionReply` 的临时权限切换、共享渠道任务索引隔离、跨渠道访客上下文和完整 IM 出站服务尚未并入。本轮没有更改全局审批设置。桌面个人发信已注册，正式授权前仍需逐引擎确认审批和调用上下文，尤其要核对共享桥的工具列表在授权切换后的刷新。上游外部 IM 适配器依赖 `hook-control/imOutboundBridge.ts`、`im/feishu/groupList.ts`、`im/shared/chatSources.ts` 和 `slack-hook-protocol` 的 `IM_OUTBOUND_TOOL_*` 合同，当前基线缺少这些实现，须另行成组接入。
+3. 目前仅接入桌面现有 `turnPermissionPolicy`。上游 `telegramQuestionReply` 的临时权限切换、共享渠道任务索引隔离、跨渠道访客上下文和完整 IM 出站服务尚未并入。本轮没有更改全局审批设置。桌面个人发信已注册，正式授权前仍需逐引擎确认审批和调用上下文，尤其要核对共享桥的工具列表在授权切换后的刷新。官方出站桥和协议已接入桌面。个人通道仍须成组升级 `packages/lizi-im`、群目录和本机会话来源。对照编译时缺少 Telegram 的 sendOutboundMarkdown 与 editOutboundMessage、飞书的 sendProactiveText、Discord 的 captureTools，以及企微、钉钉和微信的发送前撤权复核接口。沿用原有会话能力，未声明这六个平台的个人通道支持统一主动发送。官方企微未提供可用的主动发送绑定。
 4. 补齐真实 WebSocket 事件与离线补扫后，以两台隔离桌面验证手动领取、访客审批、取消、重启、撤权、发信回复、联系人新建与任务返回。核对跨进程恢复不会重复执行旧领取，验证前保持正式入口关闭。
