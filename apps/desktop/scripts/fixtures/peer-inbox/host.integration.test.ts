@@ -41,7 +41,7 @@ vi.mock('../../../src/main/localDb/dialogueWorkspace.ts', () => ({
     return dir;
   },
 }));
-vi.mock('../../../src/main/maker-host/logger-adapter.ts', () => ({ createMakerLogger: () => console }));
+vi.mock('../../../src/main/maker-host/logger-adapter.ts', () => ({ createMakerLogger: () => console, desktopMakerLogger: { child: () => console } }));
 vi.mock('../../../src/main/maker-host/outbound-proxy-resolver.ts', () => ({
   resolveDesktopOutboundProxy: () => { throw Error('仅限回环'); },
 }));
@@ -100,6 +100,7 @@ import { createPeerInboxQueue } from '../../../src/main/peer-inbox/peerInboxQueu
 import { registerPeerInboxIpc } from '../../../src/main/peer-inbox/peerInboxIpc.js';
 import { MAKER_INVOKE } from '../../../src/main/maker-ipc/channels.js';
 import type { IpcHandler } from '../../../src/main/maker-ipc/ipcHandlerRegistry.js';
+import { isSharedChannelSession } from '../../../src/main/im/shared/channelSessionLanes.js';
 import { preparePeerInboxTurn } from '../../../src/main/peer-inbox/peerInboxTurn.js';
 import { readPeerInboxLocalState, PEER_INBOX_LOCAL_STATE_FILE } from '../../../src/main/peer-inbox/peerInboxLocalStateCore.js';
 
@@ -225,6 +226,7 @@ test('两账号错开上线与在线通知，拒收清空任务，访客回复�
   expect(accepted).toHaveLength(1);
   const { id, clientId, handoff } = accepted[0]!;
   expect(handoff).toMatchObject({ firstInput: true, peerInbox: { messageId: online.id, claimClientId: clientId } });
+  expect(isSharedChannelSession(id)).toBe(true);
   expect(tasks()).toEqual([{ id, agent_kind: 'cc', permission_mode: 'default', workspace_kind: 'dialogue' }]);
 
   let emit!: (event: AgentEvent) => void;

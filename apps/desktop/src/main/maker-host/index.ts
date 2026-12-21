@@ -165,6 +165,12 @@ import {
   readCodexHistoryHasProductPrompt,
   writeCodexHistoryHasProductPrompt,
 } from './session-storage.js';
+import { isSessionSharedTaskActive } from '../device-link/sharedTaskDispatch.js';
+import {
+  isSharedChannelSession, noteSessionStartAccountIndex, sharedNativeSessionNeedsAccountIndexScrub,
+  SharedMemoryScrubBlockedError,
+} from '../im/shared/channelSessionLanes.js';
+import { withholdAccountMemoryIndexInSharedConversation } from './shared-conversation-memory.js';
 import { desktopMakerLogger } from './logger-adapter.js';
 import { guardedOutboundFetch, outboundFetch } from './outbound-fetch.js';
 import { readCustomProviderKey } from '../secrets/providerSecretStore.js';
@@ -3043,6 +3049,17 @@ export function getMaker(): Maker {
           if (botRuntimeSnapshot) {
             pendingBotRuntimeSnapshots.set(sessionId, botRuntimeSnapshot);
           }
+          const shared = isSharedChannelSession(sessionId) || isSessionSharedTaskActive(sessionId);
+          if (sharedNativeSessionNeedsAccountIndexScrub(sessionId, {
+            agentKind: createOpts.agentKind, sdkSessionId: createOpts.resumeSessionId, remoteHostId: createOpts.remoteHostId,
+          }, shared)) throw new SharedMemoryScrubBlockedError();
+          await withholdAccountMemoryIndexInSharedConversation(sessionId, createOpts, {
+            isSharedSession: () => shared,
+            noteStart: noteSessionStartAccountIndex,
+            ownerScopeKey: activeOwnerScopeKey,
+            manager: makerMemoryManager,
+            warn: (message, fields) => desktopMakerLogger.warn(message, fields),
+          });
           if (botRuntimeSnapshot?.unavailableSkills.length) {
             desktopMakerLogger.warn('Bot configured Skills unavailable for runtime', {
               botId: botRuntimeSnapshot.botId,
