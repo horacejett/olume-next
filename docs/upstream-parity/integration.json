@@ -2224,6 +2224,156 @@
           "return validateReports(evidence.reports, join(cwd, 'apps/desktop'));"
         ]
       ]
+    },
+    {
+      "name": "托管技能挂载与账户隔离",
+      "id": "84af36bd424c605d559ad4658e8b5d2fe32d6b47",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-host/index.ts",
+          "managedSkills: listCindyManagedSkills,"
+        ],
+        [
+          "apps/desktop/src/main/remote-agent/host/runHost.ts",
+          "const managedSkillDigests = await ownManagedSkillDigests(guest);"
+        ],
+        [
+          "packages/maker-core/src/agents/claude-code/index.ts",
+          "...(controllerManagedSkills?.claudePluginRoots ?? []),"
+        ]
+      ]
+    },
+    {
+      "name": "本机订阅账户摘要与同账号读取",
+      "id": "fbca14f8552912063f6b0193543a58e37e29eb49",
+      "entries": [
+        [
+          "apps/desktop/src/main/bootstrap-electron.ts",
+          "registerSubscriptionAccountsIpc();"
+        ],
+        [
+          "apps/desktop/src/renderer/components/settings/ProvidersSection.tsx",
+          "{provider && <SubscriptionAccountsSection key={provider.id} provider={provider} />}"
+        ]
+      ]
+    },
+    {
+      "name": "订阅额度状态保留",
+      "id": "a90a4b16e583678465099cc019463da98b2db1f5",
+      "entries": [
+        [
+          "apps/desktop/src/main/provider-group/runtime.ts",
+          "nativeAccountPool: account?.nativeAccountPool,"
+        ]
+      ]
+    },
+    {
+      "name": "自动读取订阅限额",
+      "id": "3ad54463b86e8a386396e827ed01255faeb28a85",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/usage.ts",
+          "scope: activeOwnerScopeKey, now: Date.now, read: providerId => readCodexRateLimits(providerId, true),"
+        ]
+      ]
+    },
+    {
+      "name": "供应商组和订阅的独立冷却记录",
+      "id": "26a7b6c03acc03f0b3bdc28a88aaaae51dcc3b43",
+      "entries": [
+        [
+          "apps/desktop/src/main/provider-group/coolingStore.ts",
+          "const accountStore = coolingFile('subscription-account-cooling.json', 'subscription-account-cooling');"
+        ]
+      ]
+    },
+    {
+      "name": "组内并发上限",
+      "id": "b3455ec37e6af890ac577a3d1d3ac1c52aafdc6a",
+      "entries": [
+        [
+          "apps/desktop/src/main/provider-group/router.ts",
+          "if (routeMembersFull(schedulable, { exclude: input.exclude })) return { kind: 'unavailable', resolved, full: true };"
+        ]
+      ]
+    },
+    {
+      "name": "托管技能在真实 CLI 中的验证",
+      "id": "b72aec7c90851f12c5a0b79ed2058020a70ede8f",
+      "entries": [
+        [
+          "scripts/verify-remote-agent-e2e.mjs",
+          "for (const title of requiredSkills[name] ?? []) {"
+        ],
+        [
+          "apps/desktop/src/main/remote-agent/__tests__/claudeHosted.e2e.test.ts",
+          "expect(rawBodies[0]).toContain('olume:report');"
+        ]
+      ]
+    },
+    {
+      "name": "远端目录稳定映射",
+      "id": "fb7f7897744b9e5415baf79a50a5df5c74424b48",
+      "entries": [
+        [
+          "apps/desktop/src/main/remote-agent/host/runHost.ts",
+          "const virtualFor = (raw: string): string => {"
+        ]
+      ]
+    },
+    {
+      "name": "收件箱快捷操作与环境健康状态",
+      "id": "a2adb413e863dc88251720baa9efd50b006c2354",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/cc-agent/CCAgentSidebarUpper.tsx",
+          "const inboxEnvironmentHealth = useEnvironmentHealthAlerts({"
+        ],
+        [
+          "apps/desktop/src/renderer/features/cc-agent/sidebar/TaskInboxIntro.tsx",
+          "export function TaskInboxIntroHost("
+        ]
+      ]
+    },
+    {
+      "name": "保留模型停用偏好的辅助方法",
+      "id": "0e9bb582df267b64d51c6a841ade87791ec6f3cb",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-host/model-disable-store.ts",
+          "export function copyProviderDisableOverrides("
+        ]
+      ]
+    },
+    {
+      "name": "组内并发满载时按原任务路由提示",
+      "id": "87a07397e426d75ffc79e9316b3340a7e81c4489",
+      "entries": [
+        [
+          "apps/desktop/src/main/provider-group/failurePolicy.ts",
+          "if (pick.full) return new Error(PROVIDER_GROUP_FULL_ERROR);"
+        ]
+      ]
+    },
+    {
+      "name": "签名后核对包内工具和原生组件",
+      "id": "5a06ab21ffb0eff1513f30ebf1ca2b63ecd6c159",
+      "entries": [
+        [
+          "scripts/verify-packaged-mac-tools.mjs",
+          "export async function verifyPackagedMacTools("
+        ]
+      ]
+    },
+    {
+      "name": "打包流程接入工具校验",
+      "id": "33f8abe208762db3b50a7840b8ef603be0846940",
+      "entries": [
+        [
+          "apps/desktop/scripts/package-desktop.mjs",
+          "execFileSync(process.execPath, ['scripts/verify-packaged-mac-tools.mjs', appPath, '--commit', commitSha], {"
+        ]
+      ]
     }
   ],
   "ports": {
@@ -2335,7 +2485,7 @@
         "packages/anthropic-compat-proxy"
       ],
       "state": "open",
-      "note": "已接官方别名、图片预算与附件恢复、自配工具兼容、推理回退、本地模型安装、SSH 工作目录选模与诊断。订阅配置存储与来源去重已接。订阅账号实际调度、额度预留、跨机模型组和真实模型调用待验。"
+      "note": "已接官方别名、图片预算与归档、自配工具兼容、推理回退、本地模型安装与 SSH 工作目录选模。已接订阅只读状态与额度、独立冷却、供应商组并发与满载提示。订阅账户写入与实际切换、额度预留、跨机模型组和真实模型调用待验。"
     },
     {
       "scope": [
@@ -2344,7 +2494,7 @@
         "packages/maker-scheduler"
       ],
       "state": "open",
-      "note": "已接跨机普通任务新建、插件回执、远端活动、侧栏恢复与任务收件箱。继续核验收件箱操作、跨机插件引擎、调度移交、PR、Webhook、实网回执。"
+      "note": "已接跨机普通任务新建、插件回执、远端活动、侧栏恢复、收件箱操作和环境提醒。托管技能用本机 CLI 验证。继续核验 MCP 收件箱、跨机插件引擎、调度移交、PR、Webhook 与实网回执。"
     },
     {
       "scope": [
@@ -2358,7 +2508,7 @@
         "packages/project-context"
       ],
       "state": "open",
-      "note": "已验证隔离 macOS arm64 开发包、内核、临时库和插件存储。正式构建前仍须核验交付树、平台适用范围和构建脚本。签名、公证和验票在构建后单独核验。"
+      "note": "本机隔离核验 macOS arm64 开发包、内核、临时库和插件存储。打包时在签名后核对同架构工具及原生组件。正式交付树、目标架构及构建脚本仍须复核。发行签名、公证和验票另验。"
     },
     {
       "scope": [
