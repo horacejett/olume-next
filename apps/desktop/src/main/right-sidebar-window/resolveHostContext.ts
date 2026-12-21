@@ -12,7 +12,8 @@ import {
   getMirrorCache,
   MAX_CACHED_TEXT_CHARS,
 } from '../device-link/mirrorCacheStore.js';
-import { getDbClient } from '../localDb/client/current.js';
+import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
+import { getCurrentDbClientSnapshot, getDbClient } from '../localDb/client/current.js';
 import { botSessionLinks, sessions } from '../localDb/schema.js';
 import type { RsbWindowContext } from '../../shared/rightSidebarWindow.js';
 
@@ -68,22 +69,28 @@ export function contextFromDeviceLinkMirror(
 export async function resolveRsbHostContextFromSession(
   sessionId: string,
 ): Promise<RsbWindowContext | null> {
-  if (!sessionId) return null;
-  let local: RsbWindowContext | null;
+  if (!sessionId || isAppSessionBoundaryPending()) return null;
+  const snapshot = getCurrentDbClientSnapshot();
+  const owner = activeOwnerScopeKey();
+  const current = () => !isAppSessionBoundaryPending()
+    && activeOwnerScopeKey() === owner && getCurrentDbClientSnapshot() === snapshot;
+  let row: Awaited<ReturnType<typeof readLocalSessionRow>>;
   try {
-    local = await readLocalSessionContext(sessionId);
+    row = await readLocalSessionRow(sessionId);
   } catch (error) {
-    // A disconnected local DB worker is not evidence that a cached Bot link
-    // disappeared. A device-link mirror may still resolve the session.
+    if (!current()) return null;
     const mirrored = await readDeviceLinkMirrorContext(sessionId);
+    if (!current()) return null;
     if (mirrored) return mirrored;
     throw error;
   }
-  if (local) return local;
-  return readDeviceLinkMirrorContext(sessionId);
+  if (!current()) return null;
+  if (row) return contextFromLocalSessionRow(row);
+  const mirrored = await readDeviceLinkMirrorContext(sessionId);
+  return current() ? mirrored : null;
 }
 
-async function readLocalSessionContext(sessionId: string): Promise<RsbWindowContext | null> {
+async function readLocalSessionRow(sessionId: string) {
   const rows = await getDbClient()
     .drizzle.select({
       id: sessions.id,
@@ -99,8 +106,7 @@ async function readLocalSessionContext(sessionId: string): Promise<RsbWindowCont
     .where(eq(sessions.id, sessionId))
     .limit(1);
   const row = rows[0];
-  if (!row || row.status === 'deleted') return null;
-  return contextFromLocalSessionRow(row);
+  return row && row.status !== 'deleted' ? row : null;
 }
 
 async function readDeviceLinkMirrorContext(sessionId: string): Promise<RsbWindowContext | null> {

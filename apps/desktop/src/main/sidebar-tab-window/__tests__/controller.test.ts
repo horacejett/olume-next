@@ -40,7 +40,12 @@ interface FakeWindow {
   isMinimized: () => boolean;
   isVisible: () => boolean;
   isDestroyed: () => boolean;
-  webContents: { id: number; on: ReturnType<typeof vi.fn>; isDestroyed: () => boolean };
+  webContents: {
+    id: number;
+    on: ReturnType<typeof vi.fn>;
+    send: ReturnType<typeof vi.fn>;
+    isDestroyed: () => boolean;
+  };
   emitWindowEvent: (event: string, ...args: unknown[]) => void;
   emitWebContentsEvent: (event: string, ...args: unknown[]) => void;
 }
@@ -86,6 +91,7 @@ function fakeWindow(): FakeWindow {
     isDestroyed: () => destroyed,
     webContents: {
       id,
+      send: vi.fn(),
       on: vi.fn((event: string, cb: (...args: unknown[]) => void) => {
         wcListeners.set(event, cb);
       }),
@@ -220,6 +226,8 @@ describe('SidebarTabWindowsController', () => {
 
     // 同一页签再次 open = 聚焦已有窗口,不建第二扇。
     h.controller.markPresentationReady(h.wc(win));
+    expect(win.webContents.send).toHaveBeenCalledWith('window-hidden-change', false);
+
     h.controller.open(request('tab-a'));
     expect(h.created).toHaveLength(1);
     expect(win.focus).toHaveBeenCalledTimes(2);
