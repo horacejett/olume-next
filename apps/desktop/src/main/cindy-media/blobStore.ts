@@ -230,7 +230,11 @@ function isZeroDev(value: number | bigint): boolean {
   return typeof value === 'bigint' ? value === 0n : value === 0;
 }
 
-function sameFileIdentity(left: Stats, right: Stats, platform = process.platform): boolean {
+function sameFileIdentity(
+  left: { dev: number | bigint; ino: number | bigint },
+  right: { dev: number | bigint; ino: number | bigint },
+  platform = process.platform,
+): boolean {
   if (left.ino !== right.ino) return false;
   if (left.dev === right.dev) return true;
   // Windows path-based stat can report dev=0 while fd-based stat reports a
@@ -509,6 +513,47 @@ export function parseBlobUrl(url: string): { hash: string; ext: string } | null 
   // 自己生成的字面地址，避免同一 immutable blob 有多个 Chromium cache key。
   if (url !== blobUrl(hash, ext)) return null;
   return { hash, ext };
+}
+
+export async function openBlobFile(url: string) {
+  const { absPath, mimeType } = resolveSafe(url);
+  return openVerifiedBlobFile(absPath, mimeType, 'blobs');
+}
+
+async function openVerifiedBlobFile(absPath: string, mimeType: string, scope: BlobScope) {
+  await assertBlobPathContained(absPath, scope);
+  const before = await fs.lstat(absPath, { bigint: true });
+  if (before.isSymbolicLink()) {
+    throw Object.assign(new Error('不能打开符号链接。'), { code: 'ELOOP' });
+  }
+  if (!before.isFile()) throw new Error('媒体路径未指向文件。');
+  let file: Awaited<ReturnType<typeof fs.open>>;
+  try {
+    file = await fs.open(absPath, noFollowReadFlags() | (fsConstants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ELOOP') {
+      throw Object.assign(new Error('不能打开符号链接。'), { code: 'ELOOP' });
+    }
+    throw error;
+  }
+  try {
+    const stat = await file.stat({ bigint: true });
+    await assertBlobPathContained(absPath, scope);
+    const after = await fs.lstat(absPath, { bigint: true });
+    if (
+      !stat.isFile() ||
+      after.isSymbolicLink() ||
+      !after.isFile() ||
+      !sameFileIdentity(before, stat) ||
+      !sameFileIdentity(after, stat)
+    ) {
+      throw new Error('媒体文件已更改，请重试。');
+    }
+    return { file, totalSize: Number(stat.size), mimeType };
+  } catch (error) {
+    await file.close();
+    throw error;
+  }
 }
 
 export async function readFile(url: string): Promise<{ buffer: Buffer; mimeType: string }> {

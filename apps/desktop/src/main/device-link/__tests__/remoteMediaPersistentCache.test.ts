@@ -32,6 +32,8 @@ import * as schema from '../../localDb/schema';
 import { listAllBlobRecords, listCacheBlobsByLru } from '../../cindy-media/ledger';
 import { resolveHashRef } from '../../cindy-media/blobStore';
 import {
+  beginRemoteMediaCacheCleanup,
+  remoteMediaPreviewPersistentCache,
   invalidateRemoteMediaPersistentWrites,
   createSentImageRetainer,
   remoteMediaPersistentCache,
@@ -194,4 +196,20 @@ it('does not refill a cache that was cleared during its background write', async
   invalidateRemoteMediaPersistentWrites();
   await expect(pending).rejects.toThrow('REMOTE_MEDIA_CACHE_CLEARED');
   expect(await listCacheBlobsByLru(state.db, 'remote-media')).toEqual([]);
+});
+
+it('keeps preview widths and originals separate and rejects late preview writes after cleanup', async () => {
+  const preview = remoteMediaPreviewPersistentCache('d', url, { maxWidth: 256, format: 'webp' })!;
+  const larger = remoteMediaPreviewPersistentCache('d', url, { maxWidth: 512, format: 'webp' })!;
+  await preview.put(png, 'image/png');
+  expect((await preview.get(1024))?.bytes).toEqual(png);
+  expect(await larger.get(1024)).toBeNull();
+  expect(await remoteMediaPersistentCache('d', url)!.get(1024)).toBeNull();
+  const finish = beginRemoteMediaCacheCleanup();
+  try {
+    await expect(preview.get(1024)).rejects.toThrow('REMOTE_MEDIA_CACHE_CLEARED');
+  } finally {
+    finish();
+  }
+  await expect(preview.put(png, 'image/png')).rejects.toThrow('REMOTE_MEDIA_CACHE_CLEARED');
 });
