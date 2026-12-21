@@ -9,9 +9,13 @@ export function controlDirectory(home: string) {
   return path.join(home, 'olume-host-control');
 }
 
+export function settingsDirectory(home: string) {
+  return path.join(home, 'olume-host-settings');
+}
+
 export function controlScope(home: string) {
   const directory = controlDirectory(home);
-  return JSON.stringify([lifecycleScope(home), identity(directory, true),
+  return JSON.stringify([lifecycleScope(home), identity(directory, true), identity(settingsDirectory(home), true),
     identity(path.join(directory, 'host-api-token')), identity(path.join(directory, 'host-background.log'))]);
 }
 

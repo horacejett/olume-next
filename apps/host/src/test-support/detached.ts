@@ -8,7 +8,7 @@ import { identity } from '../agent/wave4/databaseScanGrants.js';
 import { readOrCreateApiToken } from '../api-token.mjs';
 import { controlRequest, readHostEndpoint, readHostProcessStatus, requestHostStop } from '../control.mjs';
 import { createLifecycleSandbox, isolatedEnvironment } from './launch.js';
-import { controlDirectory, controlScope } from './control-scope.js';
+import { controlDirectory, controlScope, settingsDirectory } from './control-scope.js';
 import { lifecycleScope } from './lifecycle-files.js';
 import type { HostReply } from './background.js';
 
@@ -21,6 +21,7 @@ export function createDetachedSandbox() {
   const control = controlDirectory(home);
   try {
     fs.mkdirSync(control, { mode: 0o700 });
+    fs.mkdirSync(settingsDirectory(home), { mode: 0o700 });
     readOrCreateApiToken(control);
     fs.closeSync(fs.openSync(path.join(control, 'host-background.log'), 'wx', 0o600));
   } catch (error) {
@@ -28,7 +29,10 @@ export function createDetachedSandbox() {
     throw error;
   }
   const scope = controlScope(home);
-  const env = { ...isolatedEnvironment(home, lifecycleScope(home), true), OLUME_CONTROL_SCOPE: scope };
+  const env = {
+    ...isolatedEnvironment(home, lifecycleScope(home), true),
+    OLUME_CONTROL_SCOPE: scope, OLUME_CONTROLLER_PID: String(process.pid),
+  };
   let current: { endpoint: Endpoint; stamp: unknown; pipe: Duplex; closed: Promise<void> } | undefined;
   let disposed = false;
   function checkScope() {
@@ -103,6 +107,10 @@ export function createDetachedSandbox() {
     const { endpoint, stamp } = pinned();
     return controlRequest(control, endpoint, '/control/isolated-task', { type, stamp, id }, 60_000);
   }
+  async function local(type: 'settings' | 'input-hold', input: unknown): Promise<unknown> {
+    const { endpoint, stamp } = pinned();
+    return controlRequest(control, endpoint, '/control/isolated-task', { type, stamp, input });
+  }
   async function waitForExit() {
     if (!current) throw new Error('没有活动的 Host');
     await current.closed;
@@ -124,7 +132,7 @@ export function createDetachedSandbox() {
     current = undefined;
   }
   return {
-    control, request, stop, disconnect, waitForExit,
+    control, request, local, stop, disconnect, waitForExit,
     attach: (daemonInstance?: string) => queueLaunch(daemonInstance),
     restart: (daemonInstance: string) => queueLaunch(daemonInstance, true),
     async dispose() {

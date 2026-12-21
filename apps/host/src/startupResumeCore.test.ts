@@ -159,7 +159,7 @@ function testDispatcher(store: Map<string, StartupResumeReceipt>) {
 
 function harness(root: Fixture, store: Map<string, StartupResumeReceipt>) {
   const state = {
-    scope: 'owner-a:1', held: false, holdGeneration: 0, declared: true,
+    scope: 'owner-a:1', held: false, holdGeneration: 0, declared: true, enabled: true,
     runtimeReady: true,
     companionShadow: (): ((botId: string) => boolean) | null => null,
     waitForCompanionShadow: async (): Promise<((botId: string) => boolean) | null> => null,
@@ -175,7 +175,7 @@ function harness(root: Fixture, store: Map<string, StartupResumeReceipt>) {
   const create = () => {
     const ports = {
       db: () => root.current,
-      isEnabled: () => true,
+      isEnabled: () => state.enabled,
       listCandidates: async () => mainCandidates(root),
       listStartupCandidates: async (group: 'ordinary' | 'companion') => group === 'ordinary' ? mainCandidates(root) : [],
       readInterruption: async (id: string) => root.rows.get(id)?.interruptedAt ?? null,
@@ -388,3 +388,62 @@ async function patchArrives(patches: Array<{ sessionId: string; patch: Record<st
     await new Promise<void>(resolve => setTimeout(resolve, 5));
   }
 }
+
+// Copyright 2026 XD Inc. Apache-2.0. v0.1.198 原测通过 isEnabled 端口控制开关，实际读写见 CLI 测试。
+test('with the resume switch off a test dispatcher is never consulted', { timeout: 10_000 }, async (t) => {
+  const { root, open } = await fixture(t);
+  const client = await open('owner-a');
+  seed(client, 'task', 1_000);
+  const h = harness(root, new Map());
+  h.state.enabled = false;
+  const core = h.create();
+  core.start();
+  assert.deepEqual(await settledBeforeDrain(core.summary()), { mode: 'disabled', count: 0 });
+  assert.deepEqual(await core.candidates(), mainCandidates(root));
+  h.timers.flushStagger();
+  await core.settled();
+
+  assert.deepEqual(h.calls, { receipt: 0, probe: 0, resume: [], park: [], models: 0, released: [] });
+  assert.deepEqual(h.patches, []);
+});
+
+test('any disabled answer latches the owner scope against a later batch', { timeout: 10_000 }, async (t) => {
+  const { root, open } = await fixture(t);
+  seed(await open('owner-a'), 'task', 1_000);
+  const undeclared = harness(root, new Map());
+  undeclared.state.declared = false;
+  const first = undeclared.create();
+  assert.deepEqual(await settledBeforeDrain(first.summary()), { mode: 'disabled', count: 0 });
+  undeclared.state.declared = true;
+  first.start();
+  await settledBeforeDrain(first.settled());
+  assert.deepEqual(await settledBeforeDrain(first.summary()), { mode: 'disabled', count: 0 });
+  assert.equal(undeclared.calls.receipt, 0);
+
+  const switchedOff = harness(root, new Map());
+  switchedOff.state.enabled = false;
+  const second = switchedOff.create();
+  assert.deepEqual(await settledBeforeDrain(second.summary()), { mode: 'disabled', count: 0 });
+  switchedOff.state.enabled = true;
+  second.start();
+  await settledBeforeDrain(second.settled());
+  assert.deepEqual(await settledBeforeDrain(second.summary()), { mode: 'disabled', count: 0 });
+  assert.equal(switchedOff.calls.receipt, 0);
+  assert.deepEqual(switchedOff.patches, []);
+});
+
+test('turning the switch off mid-batch keeps the batch result for the summary and the manual candidates', { timeout: 10_000 }, async (t) => {
+  const { root, open } = await fixture(t);
+  seed(await open('owner-a'), 'task', 1_000);
+  const h = harness(root, new Map());
+  const core = h.create();
+  core.start();
+  assert.deepEqual(await settledBeforeDrain(core.summary()), { mode: 'resumed', count: 1 });
+  h.timers.flushStagger();
+  await core.settled();
+  h.state.enabled = false;
+
+  assert.deepEqual(await settledBeforeDrain(core.summary()), { mode: 'resumed', count: 1 });
+  assert.deepEqual(await core.candidates(), []);
+  assert.equal(h.calls.resume.length, 1);
+});

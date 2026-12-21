@@ -9,9 +9,16 @@ import { createDetachedSandbox } from './test-support/detached.js';
 const usage = `OLUME 隔离任务
 用法  pnpm --silent --filter @olume/host-storage-probe run cli tasks
 每行输入一条 JSON 命令。仅使用临时合成资料，退出后清空。不会调用模型。
+  {"op":"settings","section":"appearance"}
+  {"op":"settings-set","section":"appearance","value":{"uiSize":18,"motion":0}}
+  {"op":"settings-reset","section":"appearance","fields":["uiFont"]}
+  {"op":"settings-set","section":"autoResume","value":false}
   {"op":"create","title":"整理测试记录"}
   {"op":"enqueue","text":"核对合成记录"}
   {"op":"queue"}
+  {"op":"hold","clientId":"输入编号"}
+  {"op":"release","clientId":"输入编号"}
+  {"op":"release-all"}
   {"op":"edit","clientId":"输入编号","text":"核对修订记录"}
   {"op":"remove","clientId":"输入编号"}
   {"op":"list"}
@@ -22,8 +29,10 @@ const usage = `OLUME 隔离任务
   {"op":"restart"}
   {"op":"collect"}
 还支持 get、archive、restore、jobs、cancel。id 缺省时使用本次最近创建的任务或预览编号。
-restart 会让新 Host 接手本次已保存的输入和后台预览。
+设置分为 appearance、layout 和 autoResume。settings-pause 暂停 Host 写设置，重启后保持，settings-resume 重新读取后接管。
+重启时保留设置和队列。autoResume 默认开启，关闭后用 preview 和原编号手动恢复未完成的预览。
 队列始终暂停。enqueue 自动生成 clientId，也可以指定编号。重复提交同一条待处理输入会保留原文。
+hold 标记单条暂缓，release 只解除指定输入，release-all 解除全部标记。三者均不派发消息。
 list、search 可指定 status 为 active 或 archived，支持 limit。Ctrl+D 退出。`;
 
 async function tasks() {
@@ -60,6 +69,19 @@ async function tasks() {
         return id;
       }
       switch (op) {
+        case 'settings':
+          only('section');
+          return box.local('settings', { action: 'get', ...body });
+        case 'settings-set':
+          only('section', 'value');
+          return box.local('settings', { action: 'set', ...body });
+        case 'settings-reset':
+          only('section', 'fields');
+          return box.local('settings', { action: 'reset', ...body });
+        case 'settings-pause':
+        case 'settings-resume':
+          only();
+          return box.local('settings', { action: op === 'settings-pause' ? 'pause' : 'resume' });
         case 'create': {
           only('id', 'title');
           const result = await invoke(MAKER_INVOKE.CREATE_SESSION, {
@@ -76,6 +98,16 @@ async function tasks() {
           const clientId = body.clientId === undefined ? randomUUID() : body.clientId;
           return invoke(MAKER_INVOKE.INPUT_ENQUEUE, idOr(sessionId), { clientId, text: body.text });
         }
+        case 'hold':
+        case 'release': {
+          only('id', 'clientId');
+          if (typeof body.clientId !== 'string' || !body.clientId.trim()) throw new Error('需要输入编号');
+          const args = op === 'hold' ? [body.clientId, {}] : [null, { releaseClientId: body.clientId }];
+          return box.local('input-hold', [idOr(sessionId), ...args]);
+        }
+        case 'release-all':
+          only('id');
+          return box.local('input-hold', [idOr(sessionId), null, {}]);
         case 'queue':
           only('id');
           return invoke(MAKER_INVOKE.INPUT_GET_PROJECTION, idOr(sessionId));

@@ -19,6 +19,7 @@ interface ResidentOwner {
   observer: { file: string; identity: string };
   scope: string;
   generation: number;
+  autoResume(): boolean;
   check(): void;
 }
 
@@ -145,7 +146,7 @@ export function createResidentTasks(owner: ResidentOwner) {
       async releaseRestored() { return 'ineligible'; },
     },
     scope: () => owner.scope, db: () => closed ? null : db, holdGeneration: () => owner.generation,
-    isHeld: () => closed, isEnabled: () => true, isDeclared: () => true, canStart: () => !closed,
+    isHeld: () => closed, isEnabled: owner.autoResume, isDeclared: () => true, canStart: () => !closed,
     async listCandidates() { return store.list(); },
     async listStartupCandidates(group, current) { return group === 'ordinary' && current() ? boot : []; },
     async readInterruption(id) { return store.find(id)?.interruptedAt ?? null; },

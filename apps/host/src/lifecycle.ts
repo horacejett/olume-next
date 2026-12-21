@@ -55,6 +55,8 @@ export async function acquireLifecycleService(profile: string, checkFiles: () =>
 }
 
 interface LaunchGate {
+  restoreSettings(): void;
+  autoResume(): boolean;
   authorize(): Promise<void>;
   connected(): boolean;
 }
@@ -144,7 +146,9 @@ export async function startLifecycle(gate?: LaunchGate) {
       return admission;
     }).finally(() => retirement?.close());
     committed = receipt();
-    const observer = resident ? { file: observerFile, identity: identity(observerFile) } : undefined;
+    // 获得独占租约后先校验交接记录。损坏的记录不得触发后台任务恢复。
+    gate?.restoreSettings();
+    const observer = resident ? { file: observerFile, identity: identity(observerFile), autoResume: gate?.autoResume ?? (() => true) } : undefined;
     return await openOwnerRuntime(occupancy, release, observer);
   } catch (error) {
     release();
@@ -196,7 +200,7 @@ function openWriter(lease: AdmissionLease, owner: string) {
   }
 }
 
-async function openOwnerRuntime(lease: AdmissionLease, release: () => void, observer?: { file: string; identity: string }) {
+async function openOwnerRuntime(lease: AdmissionLease, release: () => void, observer?: { file: string; identity: string; autoResume(): boolean }) {
   let tasks: ReturnType<typeof createResidentTasks> | undefined;
   const instance = randomUUID();
   let active: Snapshot = { mode: 'signed-out', owner: null, generation: 0, dbEpoch: 0 };
@@ -247,7 +251,7 @@ async function openOwnerRuntime(lease: AdmissionLease, release: () => void, obse
     const current = currentWriter();
     const generation = active.generation;
     tasks = createResidentTasks({
-      db: current.db, observer, scope: current.owner, generation,
+      db: current.db, observer, autoResume: observer.autoResume, scope: current.owner, generation,
       check() {
         if (switching || closing || current !== writer || generation !== active.generation) unverified();
         authority.assertWritable();
@@ -357,5 +361,5 @@ async function openOwnerRuntime(lease: AdmissionLease, release: () => void, obse
       },
     };
   }
-  return { bindTaskOwner, resident: !!observer, schema: currentWriter().schema, stamp: stamp(), scan, handle, stop };
+  return { bindTaskOwner, guardFor, resident: !!observer, schema: currentWriter().schema, stamp: stamp(), scan, handle, stop };
 }

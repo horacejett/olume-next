@@ -11,7 +11,7 @@ import { sessionCreateToRow, sessionPatchToRow } from '../../desktop/src/main/lo
 import { sessions } from '../../desktop/src/main/localDb/schema.js';
 import { requireObject, requireString, throwIpcError } from '../../desktop/src/main/utils/ipcValidate.js';
 import { MAKER_INVOKE } from '../../desktop/src/main/maker-ipc/channels.js';
-import { dispatchPausedInput } from './agent/paused-input.js';
+import { dispatchPausedInput, INPUT_SET_HOLD } from './agent/paused-input.js';
 import { operationId } from './agent/resident-tasks.js';
 import { identity } from './agent/wave4/databaseScanGrants.js';
 import { readHostCreateSessionOpts } from './create-session-request.js';
@@ -46,6 +46,7 @@ const inputArity = new Map<string, number>([
   [MAKER_INVOKE.INPUT_ENQUEUE, 2],
   [MAKER_INVOKE.INPUT_REMOVE, 2],
   [MAKER_INVOKE.INPUT_UPDATE_TEXT, 3],
+  [INPUT_SET_HOLD, 3],
 ]);
 
 const summary = {

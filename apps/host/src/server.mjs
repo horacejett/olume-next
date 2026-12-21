@@ -17,7 +17,9 @@ export function isLoopbackRequest(request) {
   } catch { return false; }
 }
 
-async function readJson(request, limit = 1024 * 1024) {
+export const CONTROL_MAX_BYTES = 1024 * 1024;
+
+async function readJson(request, limit = CONTROL_MAX_BYTES) {
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
@@ -77,7 +79,7 @@ export function createHostServer(deps) {
           send(response, 409, { error: 'host_instance_changed' }); return;
         }
         const body = await readJson(request);
-        if (!['list', 'start', 'collect', 'cancel'].includes(body.type)) {
+        if (!['list', 'start', 'collect', 'cancel', 'settings', 'input-hold'].includes(body.type)) {
           send(response, 400, { error: 'invalid_request' }); return;
         }
         send(response, 200, await deps.handle(body));
