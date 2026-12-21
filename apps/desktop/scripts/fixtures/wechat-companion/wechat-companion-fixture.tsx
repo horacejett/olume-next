@@ -3,6 +3,7 @@ import type { BotProfile } from '../../../src/renderer/features/bots/botStore';
 import { mountPage, subscription, forbid } from '../../ui-page/harness';
 
 mountPage({
+  route: '/bots/fixture-olume?settings=1&settingsPage=channels',
   host: (ctx) => ({
     botImConnection: {
       list: async () => ({ connections: [] }),
@@ -22,6 +23,6 @@ mountPage({
     },
   }),
   render: () => <div className="mx-auto max-w-2xl p-4"><BotChannelsPage bot={{
-    id: 'fixture-cindy', name: 'Cindy', status: 'active',
+    id: 'fixture-olume', name: 'OLUME', status: 'active',
   } as BotProfile} /></div>,
 });
