@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
-import type { ProviderGroupConfig, ProviderGroupMember, ProviderGroupView } from '../../../shared/providerGroup';
+import type { ProviderGroupConfig, ProviderGroupMember, ProviderGroupRemotePick, ProviderGroupView } from '../../../shared/providerGroup';
 import type { ProviderGroupBinding, ProviderGroupRef } from '../bindings';
 import type { ProviderGroupDirectory, ResolvedMemberState } from '../directory';
 import { createProviderGroupRouter } from '../router';
@@ -38,7 +38,7 @@ function harness(options: {
   row?: Partial<ProviderGroupSessionRow>;
   /** undefined = 组所在电脑读不到；null = 那台没有这个组。 */
   config?: ProviderGroupConfig | null | undefined;
-  picks?: Array<ProviderGroupMember | 'unavailable' | 'none' | Error | { kind: 'unavailable'; usageLimit: { resetAtMs: number | null } }>;
+  picks?: Array<ProviderGroupMember | 'unavailable' | 'none' | Error | Extract<ProviderGroupRemotePick, { kind: 'unavailable' }>>;
   view?: Partial<Record<string, ProviderGroupView['members'][number]['state']>>;
   live?: boolean;
 } = {}) {
@@ -681,6 +681,16 @@ describe('moving a task into a group on another computer from the model list (20
     const h = harness({ picks: ['unavailable'] });
     await expect(h.service.resolveSwitchTarget('s1', target)).rejects.toThrow(PROVIDER_GROUP_UNAVAILABLE_ERROR);
     expect(h.bindings.size).toBe(0);
+  });
+
+  it('同账号远端并发已满时，启动和切换模型均不写入路由或冷却账户', async () => {
+    const full = { kind: 'unavailable', full: true } as const;
+    const h = harness({ picks: [full, full] });
+    await expect(h.service.assignBeforeStart(START)).rejects.toThrow('[REMOTE_AGENT_GROUP_FULL]');
+    await expect(h.service.resolveSwitchTarget('s1', target)).rejects.toThrow('[REMOTE_AGENT_GROUP_FULL]');
+    expect(h.bindings.size).toBe(0);
+    expect(h.deps.persistRoute).not.toHaveBeenCalled();
+    expect(h.remote.cool).not.toHaveBeenCalled();
   });
 
   it('preserves an unknown group quota reset without adopting the requested route', async () => {
