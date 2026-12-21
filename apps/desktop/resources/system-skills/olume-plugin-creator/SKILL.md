@@ -77,6 +77,8 @@ Use when the plugin listens for events, supplies routine triggers or interacts w
 
 ### 插件打包、发布与兼容
 
+- [插件清单示例](references/examples/forge-simulation/ghost.json)展示事件订阅和控制点配置。同目录的 `manifest-invalid.json` 可用于测试清单校验。
+
 Read packaging before implementation and delivery. Read publishing only for publication, and bundled Skills only when maintaining an older plugin.
 
 - [插件打包、安装与验证（§7）](references/plugin-packaging.md)

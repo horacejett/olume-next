@@ -1,0 +1,13 @@
+{
+  "$schema": "urn:olume:plugin-author:v3.12.0:ghost.schema.json",
+  "schemaVersion": 3,
+  "id": "forge-simulation-example",
+  "name": "插件清单示例",
+  "version": "1.0.0",
+  "minCindyVersion": "0.1.0",
+  "entry": "main.js",
+  "subscribe": {
+    "topics": ["turn", "future-topic"],
+    "hooks": ["will-schedule-run", "will-model-request"]
+  }
+}

@@ -11,6 +11,7 @@
  * 方便两端联调时直接定位是哪个字段不合法。
  */
 
+import { validateFeishuCardFrame } from './feishuCards';
 import {
   BIND_UPDATE_STATES,
   DEFAULT_TELEGRAM_BEHAVIOR,
@@ -1566,6 +1567,10 @@ const PAYLOAD_VALIDATORS: Record<HookMessageType, (p: Record<string, unknown>) =
   'provider.behavior.get': validateProviderBehaviorGet,
   'provider.behavior.set': validateProviderBehaviorSet,
   'provider.behavior.state': validateProviderBehaviorState,
+  'feishu.card.request': (p) => validateFeishuCardFrame('feishu.card.request', p),
+  'feishu.card.result': (p) => validateFeishuCardFrame('feishu.card.result', p),
+  'feishu.card.submit': (p) => validateFeishuCardFrame('feishu.card.submit', p),
+  'feishu.card.receipt': (p) => validateFeishuCardFrame('feishu.card.receipt', p),
   'provider.commands.set': validateProviderCommandsSet,
 };
 

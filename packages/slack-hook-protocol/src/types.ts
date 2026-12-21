@@ -1,3 +1,4 @@
+import type { FeishuCardRequest, FeishuCardResult, FeishuCardSubmission, FeishuCardReceipt } from './feishuCards';
 /**
  * slack-hook-protocol/types.ts
  * ---------------------------------------------------------------------------
@@ -248,6 +249,10 @@ export const HOOK_MESSAGE_TYPES = [
   'provider.behavior.get',
   'provider.behavior.set',
   'provider.behavior.state',
+  'feishu.card.request',
+  'feishu.card.result',
+  'feishu.card.submit',
+  'feishu.card.receipt',
   'provider.commands.set',
 ] as const;
 
@@ -1944,6 +1949,10 @@ export type HookProviderBehaviorStateMessage = HookEnvelope<
 
 /** 全部合法消息的判别联合(按 `type` 判别)。 */
 export type HookMessage =
+  | HookEnvelope<'feishu.card.request', FeishuCardRequest>
+  | HookEnvelope<'feishu.card.result', FeishuCardResult>
+  | HookEnvelope<'feishu.card.submit', FeishuCardSubmission>
+  | HookEnvelope<'feishu.card.receipt', FeishuCardReceipt>
   | HookHelloMessage
   | HookWelcomeMessage
   | HookPingMessage

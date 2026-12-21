@@ -1,0 +1,6 @@
+{
+  "kind": "control-point",
+  "name": "will-schedule-run",
+  "data": { "prompt": "检查示例库存。" },
+  "reply": { "action": "skip", "reason": "库存已更新。" }
+}
