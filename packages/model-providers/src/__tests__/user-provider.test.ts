@@ -1527,7 +1527,7 @@ describe("buildUserProvider (per-runtime)", () => {
 
 describe("custom model defaults with partial registry metadata", () => {
   it.each([
-    [undefined, "medium"],
+    [undefined, "high"],
     [null, null],
     ["max", "high"],
   ] as const)(

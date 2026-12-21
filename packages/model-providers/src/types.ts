@@ -26,9 +26,9 @@ export type AgentKind = "claude-code" | "codex" | "pi";
 
 /** 推理强度档位 —— 与 maker-core Effort 对齐。 */
 export type Effort =
-  "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+  "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "persistent";
 
-/** Pi 原生支持的 reasoning/thinking 档位（Pi 不支持 Cindy 的 ultra 档）。 */
+/** Pi 原生支持的 reasoning/thinking 档位（不含 ultra 和 persistent）。 */
 export const PI_REASONING_EFFORTS = [
   "minimal",
   "low",

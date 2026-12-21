@@ -97,6 +97,7 @@ export const MOBILE_EFFORT_LABELS: Record<string, string> = {
   xhigh: '超高',
   max: '最高',
   ultra: '极致',
+  persistent: '持久',
 };
 
 const ENGLISH_COMPACT_EFFORT_LABELS: Record<string, string> = {
@@ -112,6 +113,7 @@ const ENGLISH_COMPACT_EFFORT_LABELS: Record<string, string> = {
   minimal: 'Minimal',
   none: 'Off',
   off: 'Off',
+  persistent: 'Persistent',
   standard: 'Standard',
   ultra: 'Ultra',
   xhigh: 'Extra',

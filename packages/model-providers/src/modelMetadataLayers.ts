@@ -73,6 +73,7 @@ const efforts = new Set([
   "xhigh",
   "max",
   "ultra",
+  "persistent",
 ]);
 export function validModelMetadata(value: unknown): value is ModelMetadata {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;

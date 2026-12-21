@@ -505,7 +505,7 @@ async function resolveReviewReadToolInput(params: {
 
 /**
  * 把 maker-core 的 Effort clamp 到 Claude SDK 支持的档位 (ClaudeSdkEffort)。
- * Claude 没有 'minimal'(→ 'low') 与 'ultra'(→ 'max'; ultra 是 Codex GPT-5.6 专属档)。
+ * Claude 没有 'minimal'(→ 'low') 与 'ultra' / 'persistent'(→ 'max')。
  */
 function isLoopbackEndpoint(value: string | undefined): boolean {
   if (!value) return false;
@@ -519,7 +519,7 @@ function isLoopbackEndpoint(value: string | undefined): boolean {
 
 function clampEffortForClaude(e: Effort): ClaudeSdkEffort {
   if (e === 'minimal') return 'low';
-  if (e === 'ultra') return 'max';
+  if (e === 'ultra' || e === 'persistent') return 'max';
   return e;
 }
 

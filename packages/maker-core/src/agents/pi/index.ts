@@ -845,9 +845,9 @@ function scheduleStaleLocalConfigHomeSweep(
   timer.unref();
 }
 
-/** cindy Effort → pi thinking level(pi 无 ultra)。思考开关走 setThinkingEnabled / thinkingEnabled。 */
-function effortToPiThinkingLevel(effort: Effort): string {
-  return effort === 'ultra' ? 'max' : effort;
+/** Effort → Pi thinking level（Pi 无 ultra 和 persistent）。思考开关走 setThinkingEnabled / thinkingEnabled。 */
+function effortToPiThinkingLevel(effort: Effort): Exclude<Effort, 'ultra' | 'persistent'> {
+  return effort === 'ultra' || effort === 'persistent' ? 'max' : effort;
 }
 
 const PI_THINKING_LEVEL_MAP_KEYS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -862,7 +862,7 @@ function gatewayThinkingLevelMap(
 ): Record<string, string | null> | undefined {
   const supported = new Set<string>();
   for (const effort of efforts) {
-    if (effort === 'ultra') supported.add('max');
+    if (effort === 'ultra' || effort === 'persistent') supported.add('max');
     else supported.add(effort);
   }
   if (supported.size === 0) {
