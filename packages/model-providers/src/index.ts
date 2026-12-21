@@ -1,6 +1,7 @@
 export { discoveredVideoModelMaxOutput } from './videoModelLimits.js';
 export { parseModelDisplayPricing, type ModelDisplayPricing } from './modelDisplayPricing.js';
 export { remoteInvocationModels } from './remoteModels.js';
+export { providerProtocolCandidates, type ProviderProtocolCandidate } from './providerProtocolProbe.js';
 /**
  * @cindy/model-providers — 模型供应商目录 + 路由抽象（纯逻辑，零 Electron / maker-core 运行时依赖）。
  *
@@ -340,3 +341,4 @@ export { providerPresetOAuth, providerPresetOAuthRuntimes, providerOAuthContract
 export { alignModelApiRoute, providerWireProtocolForApi, providerBaseUrlForApi } from "./providerInterfaceRoutes.js";
 
 export { availableModelInterfaces, modelWithInterface, MODEL_INTERFACE_CAPABILITIES } from './providerInterfaceRoutes.js';
+export * from './providerDetection.js';
