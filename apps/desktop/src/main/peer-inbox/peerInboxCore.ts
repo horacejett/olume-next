@@ -155,7 +155,8 @@ export function createPeerInbox(ports: PeerInboxPorts) {
   let local: PeerInboxLocalState | null = null;
   let loadingLocal: Promise<PeerInboxLocalState> | undefined;
   let localWrite = Promise.resolve();
-  let available = true;
+  // 首次云端读取成功前，界面和个人发信工具都不可用。
+  let available = false;
   let messages: PeerInboxMessage[] = [];
   let people: Record<string, PeerInboxPerson> = {};
   let contacts: PeerInboxContact[] = [];

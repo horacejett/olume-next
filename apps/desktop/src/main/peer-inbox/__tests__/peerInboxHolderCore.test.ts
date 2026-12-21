@@ -207,6 +207,21 @@ describe('OLUME message inbox holder', () => {
     expect(h.outcome()).toBeNull();
   });
 
+  it('同一账号撤权后重新接收，旧回合不能结算相同消息和领取代次', async () => {
+    const h = await harness();
+    await h.holder.inbox().sync();
+    const late = h.outcome()!;
+    h.holder.release();
+    expect(h.outcome()).toBeNull();
+    await h.holder.inbox().sync();
+    const client = `peer-inbox:${MESSAGE}:1`;
+    await late(MESSAGE, 'task-new', { kind: 'reply', text: '过期回执' }, client);
+    expect(h.settled).toEqual([]);
+    await h.outcome()!(MESSAGE, 'task-new', { kind: 'reply', text: '有效回执' }, client);
+    expect(h.settled).toMatchObject([{ body: { text: '有效回执', replyToId: MESSAGE } }]);
+    h.holder.dispose();
+  });
+
   it('releases the running inbox so the next read starts a fresh one', async () => {
     const h = await harness();
     const first = h.holder.inbox();

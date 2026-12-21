@@ -528,6 +528,35 @@ describe('Chat Server cloud companions', () => {
     expect(host.homes.isShadowed('local-bot')).toBe(true);
   });
 
+  it('个人收件箱仅跟随当前账号的通知，首次连接、游标失效和断线重连都补扫', async () => {
+    const changed = vi.fn();
+    deps.onPeerInboxChanged = changed;
+    claimed = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    const socket = fixture.sockets[0]!;
+    Object.assign(socket, { readyState: 1 });
+    socket.emit('message', JSON.stringify({ type: 'ready' }));
+    expect(changed).toHaveBeenCalledOnce();
+    const notify = (scope: string, type = 'inbox.changed', entityId = selfId) =>
+      socket.emit('message', JSON.stringify({ type: 'changes', scope, cursor: '2', changes: [{ type, entityId }] }));
+    notify(`conversation:${roomId}`);
+    notify(`actor:${botActor}`);
+    notify(`actor:${selfId}`, 'preference.changed', 'other.key');
+    expect(changed).toHaveBeenCalledTimes(1);
+    notify(`actor:${selfId}`);
+    notify(`actor:${selfId}`, 'preference.changed', 'peerInbox.settings');
+    expect(changed).toHaveBeenCalledTimes(3);
+    socket.emit('message', JSON.stringify({ type: 'scope_error', scope: `actor:${selfId}`,
+      error: { code: 'RESET_REQUIRED', details: { head: '42' } } }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(changed).toHaveBeenCalledTimes(4);
+    socket.close();
+    await vi.advanceTimersByTimeAsync(500);
+    fixture.sockets[1]!.emit('message', JSON.stringify({ type: 'ready' }));
+    notify(`actor:${selfId}`);
+    expect(changed).toHaveBeenCalledTimes(5);
+  });
+
   it('refreshes authoritative homes after an actor stream reset even if no change is replayed', async () => {
     claimed = true;
     await vi.advanceTimersByTimeAsync(2000);

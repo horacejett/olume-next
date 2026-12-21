@@ -808,6 +808,7 @@ import {
   setGoalAskAnswerObserver,
   withSendToSessionLock,
 } from './maker-ipc/register.js';
+import { createDesktopPeerInboxHost } from './peer-inbox/peerInboxBootstrap.js';
 import { moveSessionProjectFromHost } from './mcp-integrations/moveSession.js';
 import { cleanupActiveReviewArtifactSnapshots } from './reviewer/reviewArtifactSnapshot.js';
 import { MAKER_INVOKE as MAKER_IPC_INVOKE, MAKER_PUSH, MAKER_SEND } from './maker-ipc/channels.js';
@@ -1642,6 +1643,7 @@ const sessionDragPreviewLog = createLogger('session-drag-preview');
 const piSubagentLog = createLogger('pi-subagent');
 let rendererBootGuard: RendererBootGuard | null = null;
 
+const desktopPeerInbox = createDesktopPeerInboxHost();
 const lifecycleDbClientManager = createLifecycleDbClientManager({
   getCurrentDbPath: localDbGetCurrentDbPath,
   createWorkerClient: createDbClient,
@@ -6316,6 +6318,7 @@ const registerIpcHandlers = () => {
         return getMakerCore();
       });
       registerMakerCoreIpc(ipcMaker, {
+        peerInbox: desktopPeerInbox.services,
         builtinApiKeyDeps,
         onAnySessionTurnKeepaliveChange: (isRunning) => {
           setMainWindowBackgroundThrottlingForActiveTurn(isRunning);
@@ -9716,6 +9719,7 @@ async function initializeReadyDesktop(): Promise<void> {
           ) {
             return;
           }
+          desktopPeerInbox.accountReady(userId);
           startAccountIntegrationsAfterOwnerDbReady(userId, {
             isOwnerCurrent: (ownerId) =>
               isLocalDbOwnerCurrent(
@@ -9734,6 +9738,7 @@ async function initializeReadyDesktop(): Promise<void> {
       // localDb 与 splash 可以任意先后完成。协调器已配置就立即开后台任务；
       // 否则只登记当前 scope 的启动闭包，不创建一个可能永久 pending 的 Promise。
       setAccountProviderReadinessReadyHandler((ownerId) => {
+        desktopPeerInbox.accountReady(ownerId);
         startAccountIntegrationsAfterOwnerDbReady(ownerId, {
           isOwnerCurrent: (id) =>
             isLocalDbOwnerCurrent(authManager.getAuthState(), id, isAppSessionBoundaryPending()),

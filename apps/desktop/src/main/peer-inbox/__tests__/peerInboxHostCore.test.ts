@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test, vi, type TestContext } from 'vitest';
 import type { PeerInboxOutcome } from '../peerInboxCore.js';
-import { createHostPeerInbox, hostPeerInboxRoute, type HostPeerInboxHandoff } from '../peerInboxHostCore.js';
+import { createHostPeerInbox, hostPeerInboxRoute, type HostPeerInboxHandoff, type PeerInboxTaskInput } from '../peerInboxHostCore.js';
 
 const LIN = '00000000-0000-4000-8000-000000000002';
 const MESSAGE = '10000000-0000-4000-8000-000000000001';
@@ -28,7 +28,7 @@ function host(t: TestContext, options: {
   let outcome: ((messageId: string, sessionId: string, outcome: PeerInboxOutcome, clientId?: string) => Promise<void> | undefined) | null = null;
   const paths: string[] = [];
   const posted: Array<{ path: string; body: unknown }> = [];
-  const created: Array<Record<string, unknown>> = [];
+  const created: PeerInboxTaskInput[] = [];
   const discarded: string[] = [];
   const enqueued: Array<{ sessionId: string; item: { clientId: string; text: string }; handoff: HostPeerInboxHandoff }> = [];
   const pushes = { count: 0 };
