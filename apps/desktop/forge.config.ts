@@ -888,15 +888,13 @@ function ensureAndroidPlatformToolsBinaries(key: string): void {
 }
 
 function stageAndroidPlatformTools(targetPlatform: string, targetArch: string): void {
-  const key = targetPlatformKey(targetPlatform, targetArch);
+  const requestedKey = targetPlatformKey(targetPlatform, targetArch);
+  const key = targetPlatform === 'win32' ? 'win32-x64' : requestedKey;
   const srcDir = path.join(__dirname, '..', 'android-platform-tools-bin', key);
   const destDir = path.join(__dirname, 'resources', 'tools', 'android-platform-tools', key);
 
-  // win32 的二进制不入仓,先按 pin 版本下载/校验。注意不能靠 srcDir 是否存在来判断
-  // 二进制在不在 —— 同目录的 NOTICE.txt 与 source.properties 是有意入仓的文本
-  // (许可清单与版本 pin 都读它们),所以目录一直存在。
   if (targetPlatform === 'win32') {
-    ensureAndroidPlatformToolsBinaries(key);
+    ensureAndroidPlatformToolsBinaries(requestedKey);
   }
 
   if (!fs.existsSync(srcDir)) {
