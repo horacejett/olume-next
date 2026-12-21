@@ -2048,5 +2048,15 @@
   },
   "carryMarkers": [
     "v192"
-  ]
+  ],
+  "mobile": {
+    "upstream": "23943ceee2a77fbf81c8e54632be8f6198dde623",
+    "main": "b82744131ad3faa687e1adfd527f8afc498b987c",
+    "merged": {
+      "codex/h5-v192": "593664a73f53f26e5f020b343d6ccd45a5391d24",
+      "codex/h5-v192-interactions": "81d1ffd3f78569359abd63eb760d5a656a7c78c9",
+      "codex/h5-v192-offline-drafts": "3c04f476366115efe7a48b441aefe4575ac2e5b4",
+      "codex/h5-v192-reconnect": "e9c5aa0f68f9f03ebd13e825dfa7265d02b8266d"
+    }
+  }
 }

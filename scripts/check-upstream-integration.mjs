@@ -43,6 +43,25 @@ function specialistMarkers(plan) {
   return markers;
 }
 
+// H5 独立发版。只在跨项目追平时要求复核远端，桌面单项修复不依赖移动仓权限。
+export function pendingMobile(plan, remote) {
+  const { mobile } = plan;
+  if (!sha.test(mobile?.main ?? '') || mobile.upstream !== plan.upstream) return ['H5 上游基线或主线待核对'];
+  const markers = specialistMarkers(plan);
+  const pending = [];
+  let main;
+  for (const row of remote.trim().split('\n')) {
+    const [tip, ref] = row.split('\t');
+    if (ref === 'refs/heads/main') main = tip;
+    if (!ref?.startsWith('refs/heads/codex/')) continue;
+    const branch = ref.slice('refs/heads/'.length);
+    if (!branch.split(/[-/]/).some(name => markers.has(name))) continue;
+    if (tip !== mobile.main && tip !== mobile.merged?.[branch]) pending.push('H5 ' + branch + ' ' + tip);
+  }
+  if (main !== mobile.main) pending.push('H5 主线 ' + (main || '不可读') + '，清单 ' + mobile.main);
+  return pending;
+}
+
 export function checkSource(cwd, plan, ref = 'HEAD', remote = '') {
   const commit = git(cwd, 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}');
   const errors = [];
@@ -325,6 +344,20 @@ async function main() {
   const online = values.online || values['require-parity'] || Boolean(delivery);
   const remote = online ? git(root, 'ls-remote', '--heads', 'origin', ...Array.from(specialistMarkers(plan), marker => 'refs/heads/codex/*' + marker + '*')) : '';
   const { commit, errors, pending } = checkSource(root, plan, ref, remote);
+  if (online && plan.groups.some(group => group.scope.includes('apps/mobile'))) {
+    const repository = git(root, 'remote', 'get-url', 'origin').startsWith('https://')
+      ? 'https://github.com/horacejett/olume-mobile.git' : 'git@github.com:horacejett/olume-mobile.git';
+    let mobileRefs;
+    try {
+      mobileRefs = git(root, 'ls-remote', '--heads', repository, 'refs/heads/main', 'refs/heads/codex/*');
+    } catch {
+      console.warn('移动仓暂不可读，未验证 H5 合入状态');
+    }
+    const mobile = pendingMobile(plan, mobileRefs ?? '');
+    if (!mobile.length) console.log('H5 远端主线和专项已核对', plan.mobile.main);
+    else if (values['require-parity']) pending.push(...mobile);
+    else for (const item of mobile) console.warn('待核对专项', item);
+  }
   console.log(plan.tag, delivery ? 'DMG 签名、票据、包内提交验证通过' : values.artifact ? '产物摘要一致，构建提交' : '候选提交', commit);
   for (const item of pending) console.warn('待核对专项', item);
   for (const error of errors) console.error(error);

@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { artifactSource, upstreamDelta, compareFullTree, checkCoverage, checkDelta, checkSource, verifyDependencyPatches, verifyFrozenTree } from '../check-upstream-integration.mjs';
+import { artifactSource, pendingMobile, upstreamDelta, compareFullTree, checkCoverage, checkDelta, checkSource, verifyDependencyPatches, verifyFrozenTree } from '../check-upstream-integration.mjs';
 
 const upstream = '1'.repeat(40);
 const tag = 'v0.1.192';
@@ -261,4 +261,19 @@ test('从 Git 对象重算新增、删除和模式变化，新增包不能静默
   assert.match(upstreamDelta(cwd, id, base, '198', '184').delta, /删除\tpackages\/new\/file.js/);
   const plan = { tag: 'v0.1.198', upstream: id, groups: [{ scope: ['(root)'], state: 'open', note: '待查' }] };
   assert.throws(() => checkCoverage(plan, report.modules, plan.tag + '\t' + id), /遗漏模块 packages\/new/);
+});
+
+test('移动主线和历史专项按已核对提交复验，未合入的推进单列', () => {
+  const main = '2'.repeat(40), old = '3'.repeat(40), next = '4'.repeat(40);
+  const plan = { tag, upstream, carryMarkers: ['v184'], mobile: { upstream, main, merged: { 'codex/h5-v184': old } } };
+  const refs = [
+    main + '\trefs/heads/main', main + '\trefs/heads/codex/h5-v192-mobile',
+    old + '\trefs/heads/codex/h5-v184', next + '\trefs/heads/codex/unrelated',
+  ].join('\n');
+  assert.deepEqual(pendingMobile(plan, refs), []);
+  assert.deepEqual(pendingMobile(plan, refs.replace(old, next)), ['H5 codex/h5-v184 ' + next]);
+  assert.match(pendingMobile(plan, refs.replace(main, next))[0], /H5 主线/);
+  assert.match(pendingMobile(plan, '')[0], /不可读/);
+  assert.match(pendingMobile({ ...plan, upstream: next }, refs)[0], /上游基线/);
+  assert.deepEqual(pendingMobile(plan, refs + '\n' + next + '\trefs/heads/codex/v192-media'), ['H5 codex/v192-media ' + next]);
 });
