@@ -2,7 +2,7 @@
 
 2026-12-21 在 macOS arm64 验收。**隔离专项通过，正式 Host 仍部分完成。** 同一临时资料的两个 Host 同时启动，只有一个可以写入。切换身份前先停旧写者，重启按已经落盘的身份恢复。48 轮同目录双启动均有一个就绪，另一个报告占用。两个合成身份各保留 24 条写入。默认预览入口仍只读。
 
-第二批增加[隔离驻留与子进程交接](#第二批隔离驻留与子进程交接)。该批 Host 共 83 项测试通过。第三批接入[独立后台启动与重连](#第三批独立后台启动与重连)。下文保留各批验证边界。
+第二批增加[隔离驻留与子进程交接](#第二批隔离驻留与子进程交接)。该批 Host 共 83 项测试通过。第三批接入[独立后台启动与重连](#第三批独立后台启动与重连)。第四批增加 [CLI 与本机 daemon 桥接](#第四批-cli-与本机-daemon-桥接)。下文保留各批验证边界。
 
 ## 第一批基线与范围
 
@@ -134,3 +134,38 @@ git diff --cached --check
 - `node --import tsx scripts/isolated-detached.mts` 实测两次启动、一次复用、完成一项任务、受控停止成功。额外传入资料路径即退出 1，目标目录未创建。按 code-simplifier 复核原入口、权限检查、退出顺序及清理逻辑，复用既有派生环境、所有权校验和预览程序。
 - `pnpm --filter @olume/host-storage-probe typecheck`、`node scripts/test-workspaces.mjs --tier db --workspace apps/host`、`GITHUB_BASE_REF=codex/olume-foundation pnpm check:test-hygiene` 及 `git diff --cached --check` 均通过。esbuild 检查入口依赖共 64 项，新增 node:http 回环服务和 node:net 回收管道，未引入 Electron、TapDB 或分析模块。本批未重复运行无改动的全平台静态检查。临时副本、日志及复现脚本仅存于 `.codex-audit/host-detached/`。
 - Windows 仍缺目录维护句柄，独立写入入口拒绝运行。Windows、Linux、发行版、整机重启、系统服务及生产协议未实测。未运行完整上游应用或完整 CI。回退时先关闭隔离验收入口并清理试验目录，撤销第三批提交即可，不涉及真实数据或系统服务变更。
+
+## 第四批 CLI 与本机 daemon 桥接
+
+2026-12-21，macOS arm64。在 `codex/v192-host-lifecycle-next` 快进至 `fe30fc7a5cf3792ea31d70b278b37a6341cf2138`，锁定 [makecindy/cindy v0.1.192](https://github.com/makecindy/cindy/tree/1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036)（`1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036`，Apache-2.0，Copyright 2026 XD Inc.，保留根 LICENSE、NOTICE）。按 Git blob 核对 daemon、Host、device-link 和桌面任务实现。继续使用当前工作区冻结的 ws、Drizzle 和 better-sqlite3。daemon 源码标记 ESM，避免同一个 DeviceLinkError 被加载两遍而丢失错误码。未增加独立发行包或改动根版本、锁文件和共享 IPC。
+
+**在仓库根目录用 Node 22 和 pnpm 10 执行以下命令。** 每行输出一个结果及实际 Host PID。省略 id 沿用当次最近创建的会话或预览。输入结束会撤销端点并删除临时目录。仅用合成文本。
+
+```sh
+pnpm --silent --filter @olume/host-storage-probe run cli tasks <<'JSON'
+{"op":"create","title":"整理验收记录"}
+{"op":"search","query":"验收"}
+{"op":"tags","request":{"action":"list"}}
+{"op":"preview"}
+{"op":"restart"}
+{"op":"get"}
+{"op":"jobs"}
+{"op":"collect"}
+JSON
+```
+
+| 行为 | 上游源文件和用例 | OLUME 落点及验证 | 状态 |
+| --- | --- | --- | --- |
+| 桥接 v1、发现端点、鉴权、替换、超时、关闭 | apps/remote-daemon/src 下 paths、protocol、bridgeClient、edge/daemonServer、__tests__/daemonEdgeAndBridge.test.ts，apps/host/src/remote-daemon-bridge.ts 及测试 | [本机服务](../../../apps/remote-daemon/src/edge/daemonServer.ts)、[客户端](../../../apps/remote-daemon/src/bridgeClient.ts)、Host 同名桥接、daemon.test.ts。只收本次实例和 127.0.0.1 随机端口。沿用 0.1.0、v1、双端超时策略和错误码，超时释放等待项，迟到回包忽略 | adapted-port |
+| 对话 ID 和工作目录原测 | apps/host/src/create-session-request.test.mjs | 同字节 create-session-request.upstream.mjs 两例 | direct-port |
+| 创建、查询、改名、归档、恢复、标题模糊搜索、任务标签 | Host device-link.ts、create-session-request.ts、session-reads.ts，桌面 sessionIds、sessionRequest、createUserSession、taskTagService、taskTagsTx 和 taskTags.test.ts | [任务服务](../../../apps/host/src/isolated-task-service.ts)、create-session-request.ts、task-tags.ts。复用当前 mapper、schema、fuzzyTitleMatch、标签事务与写入租约。每次在同一连接事务前后核验身份，仅允许普通对话 UUID，隐藏临时夹具及路径。每次 CLI 调用直接读取落盘结果 | adapted-port |
+| 本机 CLI 和后台预览接手 | Host main.ts、background.mjs、启动恢复与停止入口 | [cli.ts](../../../apps/host/src/cli.ts)、serve.ts、lifecycle.ts、cli.test.ts。CLI 内运行 daemon，短命启动器交给独立 Host。会话操作走 WS，预览启动、查询、取消和领取继续走第三批本机鉴权接口，未增加设备通道。预览扫描固定合成库中满足七天条件的记录 | adapted-port |
+| 资料、运行范围和服务生命周期 | 上游常驻 daemon、桌面/Host 接入、服务安装与升级 | 隔离 CLI 只保留本次运行的资料。拒绝指定目录、端口和远程地址。无桌面事件广播、工具调用、外部工作区、网络设备或升级控制器。不扩大共享通道清单。回退可撤销本批，沿用第三批本机控制入口 | intentional-divergence |
+| 桌面正式接管、后台系统服务、远程媒体、真实模型执行及安装包 | 上游平台服务和完整 Agent 运行时 | 保持关闭，未接用户资料、系统服务、生产宿主、付费模型、外部设备或统计。Windows 沿用交接拒绝策略 | not-started |
+
+验收结果如下。
+
+- 上游隔离副本中运行缺少 daemon 原测 1/1。Vitest 定向复现 #15119 与 taskTags.test.ts 14/14，标签用内存 better-sqlite3 代替 Electron 工厂。初用当前 device-link 复现时，项目设置通道未放行导致等待超时，换回锁定上游依赖后通过。OLUME 移植用例只测允许的普通、慢通道与移动调度。未把临时副本误收集的无关桌面测试计入通过数。
+- `cd apps/host && node --import tsx --test src/daemon.test.ts src/cli.test.ts` 两套分开跑分别 6/6 和 3/3。覆盖缺服务、过期实例、错误协议、来源和授权、替换旧连接、超时和迟到响应、事务失败后继续、重新发现、预览取消、SIGTERM 和 EOF 清理。
+- `pnpm --filter @olume/host-storage-probe typecheck` 通过，`pnpm --filter @olume/host-storage-probe test` 104/104，零跳过。上面 CLI 另跑十条命令，重启前后 PID 改变，保留标题并领取两条合成消息的统计。首次导入桌面目录工具触发 Electron 安装器，已中止并移除该依赖，子进程禁用下载。纯 Node 入口复验通过。
+- 按 code-simplifier 复核复用边界、同步事务、超时释放和停服清理。`git diff --cached --check` 通过。全仓 `GITHUB_BASE_REF=codex/olume-foundation pnpm check:test-hygiene` 在此基线仅报告 pluginTaskService.test.ts 一项 sourceReads。其 blob 与 fe30fc7a5c 同为 `109f6033b2fa4309a72a7ea5f01c547c55952a71`，专项未改。未实测 Windows、Linux、安装升级、桌面接管和真实服务。

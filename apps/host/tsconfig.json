@@ -8,5 +8,11 @@
     "allowImportingTsExtensions": true,
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "scripts/**/*.mts"]
+  "include": [
+    "src/**/*.ts",
+    "scripts/**/*.mts",
+    "../desktop/env.d.ts",
+    "../desktop/src/main/types/md-raw.d.ts",
+    "../desktop/src/renderer/vite-env.d.ts"
+  ]
 }

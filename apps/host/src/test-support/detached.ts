@@ -49,7 +49,7 @@ export function createDetachedSandbox() {
     return current;
   }
 
-  async function launch() {
+  async function launch(daemonInstance?: string) {
     const endpoint = record();
     if (endpoint) pinned();
     if (current?.pipe.destroyed) {
@@ -58,7 +58,8 @@ export function createDetachedSandbox() {
       current = undefined;
     } else if (current && !endpoint) throw new Error('独立 Host 端点尚未释放');
     const child = fork(new URL('./launch-detached.ts', import.meta.url), [], {
-      cwd: home, env, execArgv: ['--import', import.meta.resolve('tsx')],
+      cwd: home, env: { ...env, OLUME_TASK_DAEMON: daemonInstance },
+      execArgv: ['--import', import.meta.resolve('tsx')],
       stdio: ['ignore', 'ignore', 'inherit', 'ipc', 'pipe'],
     });
     const pipe = child.stdio[4] as Duplex;
@@ -86,8 +87,8 @@ export function createDetachedSandbox() {
   }
   // 启动器短命，但排队的每个调用都要重新验证运行中的实例。
   let pending = Promise.resolve();
-  function attach() {
-    const result = pending.then(launch);
+  function attach(daemonInstance?: string) {
+    const result = pending.then(() => launch(daemonInstance));
     pending = result.then(() => {}, () => {});
     return result;
   }

@@ -345,5 +345,17 @@ async function openOwnerRuntime(lease: AdmissionLease, release: () => void, obse
       async stopProxy() {}, closeResources, releaseService: release,
     });
   }
-  return { resident: !!observer, schema: currentWriter().schema, stamp: stamp(), scan, handle, stop };
+  function bindTaskOwner() {
+    const current = currentWriter();
+    const guard = guardFor(stamp());
+    return {
+      db: current.db,
+      check() {
+        if (!observer || switching || closing || current !== writer) unverified();
+        current.current();
+        guard();
+      },
+    };
+  }
+  return { bindTaskOwner, resident: !!observer, schema: currentWriter().schema, stamp: stamp(), scan, handle, stop };
 }

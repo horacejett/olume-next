@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "cli": "node --import tsx src/cli.ts",
     "probe": "node --import tsx scripts/isolated-storage.mts",
     "test": "node --import tsx --test src/*.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
