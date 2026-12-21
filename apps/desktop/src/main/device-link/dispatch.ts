@@ -113,7 +113,7 @@ import { app } from 'electron';
 import { remoteDesktop, requestRemoteDesktop } from '../remote-desktop';
 import { remoteCredentialHost } from '../remote-desktop/credentialHost';
 import { ORCA_REMOTE_WORKER_OPEN_CHANNEL, REMOTE_DESKTOP_CHANNEL } from '@cindy/device-link';
-import type { DeviceLinkClient } from '@cindy/device-link';
+import type { PeerLinks } from '@cindy/agent-net';
 import { isDeferredHistoryPush, deferredToolBoundary, buildHistoryWorkPatch, thinkingDeltaUpdatesWorkLine } from './historyViewPush';
 import { HISTORY_WORK_PATCH_CHANNEL } from '@cindy/maker-shared/message-window';
 import { mapHistoryViewMessages, type HistoryMessageSource, type HistoryViewItem } from '@cindy/maker-shared/message-window';
@@ -871,7 +871,7 @@ function projectInvokeResultForTunnel(
 }
 
 /** 持有 client 的引用(转发 push 用);wireInboundDispatch 接入时设置。 */
-let activeClient: DeviceLinkClient | null = null;
+let activeClient: PeerLinks | null = null;
 
 /**
  * presence「显式离线」判据(index.ts 接线,那里持有权威 presence 视图):返回 true
@@ -1129,17 +1129,17 @@ function clearReportedControllerName(deviceId: string): void {
   fallbackControllerNameByDevice.delete(deviceId);
 }
 
-function readConnectionEpoch(client: DeviceLinkClient): number | undefined {
-  const candidate = client as DeviceLinkClient & {
+function readConnectionEpoch(client: PeerLinks): number | undefined {
+  const candidate = client as PeerLinks & {
     getConnectionEpoch?: () => number;
   };
   return candidate.getConnectionEpoch?.();
 }
 
-function markControllerLinkActive(client: DeviceLinkClient, deviceId: string): void {
+function markControllerLinkActive(client: PeerLinks, deviceId: string): void {
   const epoch = readConnectionEpoch(client);
   if (epoch !== undefined) controllerConnectionEpochByDevice.set(deviceId, epoch);
-  const candidate = client as DeviceLinkClient & {
+  const candidate = client as PeerLinks & {
     getPeerLinkGeneration?: (peerDeviceId: string) => number;
   };
   const linkGeneration = candidate.getPeerLinkGeneration?.(deviceId);
@@ -2475,7 +2475,7 @@ function syncForwarding(): void {
 
 /** 把所有订阅控制端踢掉(被控开关关闭 / 用户一键断开 / 退出时调用) */
 export function dropAllControllers(
-  client: DeviceLinkClient,
+  client: PeerLinks,
   reason: 'user' | 'toggle-off' | 'shutdown',
 ): void {
   stopFilePeers();
@@ -2649,7 +2649,7 @@ export function purgeRevokedController(deviceId: string): void {
  * 接线被控端隧道。在 device-link host init 时调用一次。
  * 返回 unsubscribe(测试/重置用)。
  */
-export function wireInboundDispatch(client: DeviceLinkClient): () => void {
+export function wireInboundDispatch(client: PeerLinks): () => void {
   activeClient = client;
   return client.onFrame((env: Envelope) => {
     // 可靠传输的 ACK 边界是“已进入本地执行状态机”，不是“耗时 IPC 已执行完成”。
@@ -2661,7 +2661,7 @@ export function wireInboundDispatch(client: DeviceLinkClient): () => void {
   });
 }
 
-async function handleFrame(client: DeviceLinkClient, env: Envelope): Promise<void> {
+async function handleFrame(client: PeerLinks, env: Envelope): Promise<void> {
   const src = env.src;
   switch (env.kind) {
     case 'link-open':
@@ -2743,7 +2743,7 @@ function cancelAllLinkAcceptRetries(): void {
 
 /** @param failedAttempts 已失败的发送次数(≥1);第 n 次失败用 delays[n-1] 档退避。 */
 function scheduleLinkAcceptRetry(
-  client: DeviceLinkClient,
+  client: PeerLinks,
   src: string,
   requestId: string,
   payload: LinkOpenPayload | undefined,
@@ -2768,7 +2768,7 @@ function scheduleLinkAcceptRetry(
 }
 
 function handleLinkOpen(
-  client: DeviceLinkClient,
+  client: PeerLinks,
   src: string,
   requestId: string,
   payload: LinkOpenPayload | undefined,
@@ -2934,7 +2934,7 @@ function handleLinkOpen(
 }
 
 async function handleInvoke(
-  client: DeviceLinkClient,
+  client: PeerLinks,
   src: string,
   requestId: string,
   payload: InvokePayload | undefined,
@@ -3287,7 +3287,7 @@ function remoteInvokeAdmissionState(src: string): { messages: number; bytes: num
 }
 
 function sendRequestIdReuseError(
-  client: DeviceLinkClient,
+  client: PeerLinks,
   src: string,
   requestId: string,
   payload: InvokePayload | undefined,
@@ -3493,7 +3493,7 @@ async function sendAuthorizedInvokeResultSafe(
  * 执行的 mutation 改写成 BACKPRESSURE error，否则控制端重试会重复副作用。
  */
 function sendInvokeResultSafe(
-  client: DeviceLinkClient,
+  client: PeerLinks,
   src: string,
   requestId: string,
   result: InvokeResultPayload,
@@ -3558,7 +3558,7 @@ function sendInvokeResultSafe(
 }
 
 function trySendInvokeResult(
-  client: DeviceLinkClient,
+  client: PeerLinks,
   src: string,
   requestId: string,
   result: InvokeResultPayload,
@@ -3745,7 +3745,7 @@ export function flushMakerEventBatchesOnReconnect(): void {
 }
 
 const botInvokeOutboxChecks = new Set<string>();
-function flushAuthorizedBotOutboxEntry(key: string, queued: QueuedRemoteInvokeResult, client: DeviceLinkClient): void {
+function flushAuthorizedBotOutboxEntry(key: string, queued: QueuedRemoteInvokeResult, client: PeerLinks): void {
   if (botInvokeOutboxChecks.has(key)) return;
   botInvokeOutboxChecks.add(key);
   const owner = broadcastTap.captureDataOwnerBroadcastScope();
@@ -5120,7 +5120,7 @@ export const __testing = {
   handleInvoke,
   handleSubscriptionFrame,
   purgeRevokedController,
-  setActiveClient(c: DeviceLinkClient | null): void {
+  setActiveClient(c: PeerLinks | null): void {
     activeClient = c;
   },
 };
