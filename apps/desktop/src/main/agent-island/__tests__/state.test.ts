@@ -19,6 +19,8 @@ import {
   closeAgentIslandSessionPreservingUnread,
   completedReplySummary,
   createAgentIslandState,
+  removeAgentIslandSession,
+  resetAgentIslandState,
   dismissAgentIslandActiveReveal,
   getNextAgentIslandTimerAt,
   isAgentIslandPendingFocusAck,
@@ -116,6 +118,43 @@ function askUserQuestionRequest(requestId: string): InteractionRequest {
 }
 
 describe('Agent Island display state', () => {
+  it.each(['silent', 'notify'])('preserves %s after read and drops it on restart, removal or reset', (policy) => {
+    const state = createAgentIslandState();
+    const meta = { sessionId: 'local' };
+    const done = { ...doneEvent(), agentMeta: { turnInboxPolicy: policy } };
+    const activity = () => buildAllSessionActivitySnapshots(state);
+    applyAgentIslandEvent(state, meta, statusEvent(true, 'Working'), 1_000);
+    applyAgentIslandEvent(state, meta, done, 1_300);
+    expect(activity()[0]?.turnInboxPolicy).toBe(policy);
+    acknowledgeAgentIslandSessionRead(state, meta.sessionId, 2_000, { source: 'explicit' });
+    expect(activity()).toMatchObject([{ phase: 'completed', attention: false, turnInboxPolicy: policy }]);
+    expect(buildAgentIslandDisplayState(state, 2_100).sessions).toEqual([]);
+    applyAgentIslandEvent(state, meta, statusEvent(true, 'Working'), 2_200);
+    expect(activity()[0]?.turnInboxPolicy).toBeUndefined();
+    applyAgentIslandEvent(state, meta, done, 2_400);
+    removeAgentIslandSession(state, meta.sessionId);
+    expect(activity()).toEqual([]);
+    applyAgentIslandEvent(state, meta, done, 2_500);
+    resetAgentIslandState(state);
+    expect(activity()).toEqual([]);
+  });
+
+  it('rejects invalid policies and ignores background policy changes and failed-turn tails', () => {
+    const meta = { sessionId: 'local' };
+    const state = createAgentIslandState();
+    const done = { ...doneEvent(), agentMeta: { turnInboxPolicy: 'silent' } };
+    const policy = () => buildAllSessionActivitySnapshots(state)[0]?.turnInboxPolicy;
+    applyAgentIslandEvent(state, meta, done, 1_000);
+    applyAgentIslandEvent(state, meta, { ...doneEvent(), turnScope: 'background' }, 1_100);
+    expect(policy()).toBe('silent');
+    applyAgentIslandEvent(state, meta, { ...doneEvent(), agentMeta: { turnInboxPolicy: true } }, 1_200);
+    expect(policy()).toBeUndefined();
+    applyAgentIslandEvent(state, meta, terminalErrorEvent('failed'), 1_300);
+    applyAgentIslandEvent(state, meta, done, 1_400);
+    expect(buildAllSessionActivitySnapshots(state)[0]?.phase).toBe('error');
+    expect(policy()).toBeUndefined();
+  });
+
   it('does not complete the island on claimed SDK boundary events', () => {
     const state = createAgentIslandState();
     const meta = { sessionId: 'continuing', title: 'Continuing', agentKind: 'codex' };

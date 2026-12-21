@@ -2129,6 +2129,7 @@ function sessionsSetStatus(db: Database.Database, args: unknown): Array<{
   workspaceKind: string | null;
   remoteHostId: string | null;
   source: string | null;
+  archivedAt: number | null;
   status: 'active' | 'archived';
 }> {
   const payload = asRecord(args, 'sessions.setStatus args');
@@ -2144,7 +2145,7 @@ function sessionsSetStatus(db: Database.Database, args: unknown): Array<{
     'SELECT id, title, working_dir AS workingDir, workspace_kind AS workspaceKind, status, source FROM sessions WHERE id = ? LIMIT 1',
   );
   const updateSession = db.prepare(
-    'UPDATE sessions SET status = ?, last_turn_inbox_policy = CASE WHEN ? THEN NULL ELSE last_turn_inbox_policy END, updated_at = ? WHERE id = ? RETURNING id, title, working_dir AS workingDir, workspace_kind AS workspaceKind, remote_host_id AS remoteHostId, source',
+    "UPDATE sessions SET status = ?, snoozed_until = NULL, snoozed_at = NULL, archived_at = CASE WHEN ? = 'archived' THEN CASE WHEN status = 'archived' THEN archived_at ELSE ? END ELSE NULL END, last_turn_inbox_policy = CASE WHEN ? THEN NULL ELSE last_turn_inbox_policy END, updated_at = ? WHERE id = ? RETURNING id, title, working_dir AS workingDir, workspace_kind AS workspaceKind, remote_host_id AS remoteHostId, source, archived_at AS archivedAt",
   );
   const transaction = db.transaction(() => {
     const applied: Array<{
@@ -2154,6 +2155,7 @@ function sessionsSetStatus(db: Database.Database, args: unknown): Array<{
       workspaceKind: string | null;
       remoteHostId: string | null;
       source: string | null;
+      archivedAt: number | null;
       status: 'active' | 'archived';
     }> = [];
     const now = Date.now();
@@ -2172,8 +2174,8 @@ function sessionsSetStatus(db: Database.Database, args: unknown): Array<{
           code: 'PRECONDITION_FAILED',
         });
       }
-      const updated = updateSession.get(status, status === 'active' ? 1 : 0, now, sessionId) as
-        | { id: string; title: string | null; workingDir: string | null; workspaceKind: string | null; remoteHostId: string | null; source: string | null }
+      const updated = updateSession.get(status, status, now, status === 'active' ? 1 : 0, now, sessionId) as
+        | { id: string; archivedAt: number | null; title: string | null; workingDir: string | null; workspaceKind: string | null; remoteHostId: string | null; source: string | null }
         | undefined;
       if (!updated) {
         throw Object.assign(new Error(`Session 不存在: ${sessionId}`), { code: 'NOT_FOUND' });
@@ -2188,6 +2190,7 @@ function sessionsSetStatus(db: Database.Database, args: unknown): Array<{
         workspaceKind: updated.workspaceKind,
         remoteHostId: updated.remoteHostId,
         source: updated.source,
+        archivedAt: updated.archivedAt,
         status,
       });
     }
@@ -2200,6 +2203,7 @@ function sessionsSetStatus(db: Database.Database, args: unknown): Array<{
     workspaceKind: string | null;
     remoteHostId: string | null;
     source: string | null;
+    archivedAt: number | null;
     status: 'active' | 'archived';
   }>;
 }
@@ -2219,18 +2223,18 @@ function sessionsSetTerminalStatus(db: Database.Database, args: unknown): Sessio
     const now = Date.now();
     if (status === 'archived' || status === 'deleted') db.prepare(CLOSE_SHARED_TASKS_FOR_SESSION_SQL).run(now, sessionId);
     const updated = db.prepare(
-      'UPDATE sessions SET status = ?, updated_at = ? WHERE id = ? RETURNING id, title, working_dir AS workingDir, workspace_kind AS workspaceKind, remote_host_id AS remoteHostId, source',
-    ).get(status, now, sessionId) as {
-      id: string; title: string | null; workingDir: string | null; workspaceKind: string | null; remoteHostId: string | null; source: string | null;
+      "UPDATE sessions SET status = ?, snoozed_until = NULL, snoozed_at = NULL, archived_at = CASE WHEN ? = 'archived' THEN CASE WHEN status = 'archived' THEN archived_at ELSE ? END ELSE NULL END, updated_at = ? WHERE id = ? RETURNING id, title, working_dir AS workingDir, workspace_kind AS workspaceKind, remote_host_id AS remoteHostId, source, archived_at AS archivedAt",
+    ).get(status, status, now, now, sessionId) as {
+      id: string; archivedAt: number | null; title: string | null; workingDir: string | null; workspaceKind: string | null; remoteHostId: string | null; source: string | null;
     } | undefined;
     if (!updated) throw Object.assign(new Error('Session not found: ' + sessionId), { code: 'NOT_FOUND' });
     // Hidden children must become unreachable in the same commit as the parent.
     // A failure in either the status write or its closure fence rolls back all rows.
     const deletedSideChats = status === 'deleted' && existing.source !== 'side-chat'
-      ? db.prepare(`UPDATE sessions SET status = 'deleted', updated_at = ?
+      ? db.prepare(`UPDATE sessions SET status = 'deleted', archived_at = NULL, snoozed_at = NULL, snoozed_until = NULL, updated_at = ?
           WHERE parent_session_id = ? AND source = 'side-chat' AND status <> 'deleted'
           RETURNING id AS sessionId, title, working_dir AS workingDir, workspace_kind AS workspaceKind,
-            remote_host_id AS remoteHostId, source`).all(now, sessionId) as SessionsSetTerminalStatusResult['deletedSideChats']
+            remote_host_id AS remoteHostId, source, archived_at AS archivedAt`).all(now, sessionId) as SessionsSetTerminalStatusResult['deletedSideChats']
       : [];
     for (const child of deletedSideChats) {
       db.prepare(CLOSE_SHARED_TASKS_FOR_SESSION_SQL).run(now, child.sessionId);

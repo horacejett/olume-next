@@ -37,11 +37,21 @@ import { isSharedTaskPeer } from '@cindy/device-link';
 import { projectScheduleEvent } from '@cindy/maker-shared/schedule-events';
 import { historyTurnEnded } from '@cindy/maker-shared/message-window';
 import { useAuth } from '@/contexts/AuthContext';
+import { PROJECT_ALIASES_CHANGED_CHANNEL } from '@cindy/maker-shared/project-alias-sync';
+import { remoteProjectAliases } from './remoteProjectAliases';
+import {
+  clearOfflineInboxIntentsForDevice,
+  listAllOfflineInboxIntents,
+  resetOfflineInboxIntents,
+  startOfflineInboxIntentsSync,
+  subscribeOfflineInboxIntents,
+} from './offlineInboxIntentsStore';
+import { replayOfflineInboxIntentsForDevice } from './offlineInboxReplay';
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
 import { isDeviceLinkRemotePushCurrent } from '@/lib/remoteDataOwnerPushFence';
 import { createLogger } from '@/lib/logger';
 import { makerChatStore } from '@/lib/makerChatStore';
 import {
-  requestRemoteSessionStatus,
   remoteProjectsStore,
   retryRemoteSessionStatus,
   setRemoteReseedImpl,
@@ -352,7 +362,7 @@ export function useDeviceLinkRemoteProjects(
   periodicReconcileActive = true,
   windowRole: 'main' | 'sidebar' = 'main',
 ): void {
-  const { isAuthenticated, deviceId: selfDeviceId, dataOwnerId } = useAuth();
+  const { isAuthenticated, deviceId: selfDeviceId, dataOwnerId, dataOwnerGeneration } = useAuth();
   const periodicReconcileActiveRef = useRef(periodicReconcileActive);
   periodicReconcileActiveRef.current = periodicReconcileActive;
   const mainPresenceRef = useRef(
@@ -397,11 +407,8 @@ export function useDeviceLinkRemoteProjects(
   useEffect(() => {
     clearMirrorCacheAccountState();
     // 清完必须**主动补读 session-list** 直到拿到新账号的 owner 锚点:
-    //  1. 主 effect 只依赖 isAuthenticated / selfDeviceId,A→B 直接切换(两者都不变)时不会
-    //     重跑,而读 session-list 的调用挂在主 effect 里 —— 不补读的话 B 的排程回写会一直
-    //     带 undefined 被 main fail-closed 丢弃(review: Greptile P1);
-    //  2. 补读可能因待清队列 / owner 边界复核 / 瞬时 IPC 错误失败,失败后**重试**直到锚点
-    //     就位 —— 否则订阅仍持续排程 undefined 写入,冷缓存停写到重挂载(本线程)。
+    // 直接切账号时主 effect 重新启动，但首次补读仍可能因待清队列、账号复核或瞬时 IPC 错误失败。
+    // 锚点就位前需重试，否则 main 会一直拒绝新账号的冷缓存回写。
     // 账号在重试期间再次变化时,effect 重跑清掉定时器,旧账号的重试不再继续。
     // local mode 也有 `local-v1` data owner,但没有 Device Link capability;只看 dataOwnerId
     // 会让跳过登录的客户端无限重试一个必然被 main 以 PERMISSION_DENIED 拒绝的 IPC。
@@ -413,6 +420,7 @@ export function useDeviceLinkRemoteProjects(
     if (!isAuthenticated || !selfDeviceId) {
       // 同 'stopped' / unmount:cancel 在 clear 之后,免得 clear 的同步通知又排一次回写。
       remoteProjectsStore.clear();
+      remoteProjectAliases.clear();
       cancelSessionListPersist();
       // 登出分支:上面的 dataOwnerId effect 已清 mirror 状态,这里补 cancel 去抖回写。
       return;
@@ -526,6 +534,8 @@ export function useDeviceLinkRemoteProjects(
       // 被控端明确拒绝我们:盘上那份镜像缓存也不该留(尊重对方的拒绝,不在本机留副本)。
       cacheHydrationBlocked.add(deviceId);
       clearCachedDevice(deviceId);
+      remoteProjectAliases.remove(deviceId);
+      void clearOfflineInboxIntentsForDevice(deviceId);
       evictDeviceCapabilities(deviceId);
       evictDeviceProviders(deviceId);
       evictDeviceGitSafetySettings(deviceId);
@@ -540,6 +550,15 @@ export function useDeviceLinkRemoteProjects(
     const canBootstrap = (deviceId: string, lifecycleEpoch: number): boolean =>
       !disposed && linkOnline !== false && eligible.has(deviceId) && !unresponsiveDevicesStore.has(deviceId) &&
       remoteProjectsStore.getDeviceLifecycleEpoch(deviceId) === lifecycleEpoch;
+    const refreshAliases = (deviceId: string, invalidate = false) => {
+      const epoch = remoteProjectsStore.getDeviceLifecycleEpoch(deviceId);
+      return remoteProjectAliases.refresh(deviceId, () => canBootstrap(deviceId, epoch), invalidate);
+    };
+    const replayOffline = (deviceId: string) => {
+      if (windowRole !== 'main' || !canBootstrap(deviceId, remoteProjectsStore.getDeviceLifecycleEpoch(deviceId))) return;
+      void replayOfflineInboxIntentsForDevice(deviceId, undefined, selfDeviceId)
+        .catch((error) => log.warn('离线收件箱重放失败', error));
+    };
     const runSubscribeAndBootstrap = async (
       deviceId: string,
       name: string,
@@ -596,6 +615,8 @@ export function useDeviceLinkRemoteProjects(
       // 预取被控端能力(model/effort/fast/permission/fork/rewind),使首次打开远程会话时
       // 模型下拉等不为空、modelDefinitions 同步层已热。成功后逐项预取，避免弱网突发。
       if (result === 'ok') {
+        void refreshAliases(deviceId);
+        replayOffline(deviceId);
         await prefetchDeviceCapabilities(deviceId);
         if (!canBootstrap(deviceId, lifecycleEpoch)) return;
         await prefetchDeviceProviders(deviceId);
@@ -692,6 +713,7 @@ export function useDeviceLinkRemoteProjects(
           window.electronAPI.deviceLink.unsubscribe(d.deviceId, ['sessions']).catch(() => {});
         }
         if (action === 'disconnect') {
+          remoteProjectAliases.suspend(d.deviceId);
           remoteProjectsStore.markDeviceDisconnected(d.deviceId);
         } else {
           remoteProjectsStore.removeDevice(d.deviceId);
@@ -700,6 +722,8 @@ export function useDeviceLinkRemoteProjects(
           // 否则下次冷启动会把一台已经不该出现的设备画回侧边栏。
           cacheHydrationBlocked.add(d.deviceId);
           clearCachedDevice(d.deviceId);
+          remoteProjectAliases.remove(d.deviceId);
+          void clearOfflineInboxIntentsForDevice(d.deviceId);
         }
         evictDeviceCapabilities(d.deviceId);
         evictDeviceProviders(d.deviceId);
@@ -747,6 +771,8 @@ export function useDeviceLinkRemoteProjects(
             // listDevices 离线时纠正不了(review: codex P1)。
             cacheHydrationBlocked.add(deviceId);
             clearCachedDevice(deviceId);
+            remoteProjectAliases.remove(deviceId);
+            void clearOfflineInboxIntentsForDevice(deviceId);
           }
         })
         .catch((err) => log.debug('listDevices reseed failed', err));
@@ -761,13 +787,17 @@ export function useDeviceLinkRemoteProjects(
     // 账号里删掉设备的情形,都靠补这一轮收敛(reseed 末尾还会清掉权威列表中缺席的分片)。
     // 仍在 listDevices 里但离线的设备照既有语义保留为 disconnected —— 与「断连保留最近
     // 一次快照让 All Sessions 稳定」一致,不是本次引入的行为。
+    const cacheOwner = getDataOwnerGeneration();
     void readCachedSessionList().then((devices) => {
-      if (disposed || devices.length === 0) return;
+      if (disposed || devices.length === 0 || !isDataOwnerGenerationCurrent(cacheOwner)) return;
       // 读快照这一跳期间被**明确移除**的设备(撤销访问 / 关闭被控 / 本机停用控制)不许种回来:
       // 那些路径已经删了分片并清了盘,而这次种入拿的是它们之前读到的旧快照;紧随的 reseed
       // 在 listDevices 离线时也纠正不了,于是那台设备会一直留在侧边栏(review: codex P1)。
       const usable = devices.filter((device) => !cacheHydrationBlocked.has(device.deviceId));
       if (usable.length === 0) return;
+      for (const device of usable) {
+        if (device.projectAliases) remoteProjectAliases.hydrate(device.deviceId, device.projectAliases);
+      }
       remoteProjectsStore.hydrateFromCache(usable);
       reseed();
     });
@@ -837,6 +867,7 @@ export function useDeviceLinkRemoteProjects(
           coalescingMode: 'weak',
         });
         if (result === 'revoked' && !disposed) handleRevoked(deviceId);
+        if (result === 'ok') replayOffline(deviceId);
         // 回传结果供 reconciler 的失败退避记账('gave-up' 加深退避,'ok' 复位)。
         return result;
       },
@@ -902,6 +933,12 @@ export function useDeviceLinkRemoteProjects(
     // 两套缓存订阅会把完整结果原子推给已挂载选择器，刷新期间保留旧列表避免空白跳变。
     const offRemotePush = window.electronAPI.deviceLink.onRemotePush((push, localOwnerStamp) => {
       if (disposed || !eligible.has(push.deviceId)) return;
+      if (push.channel === PROJECT_ALIASES_CHANGED_CHANNEL) {
+        const lifecycleEpoch = remoteProjectsStore.getDeviceLifecycleEpoch(push.deviceId);
+        if (remoteProjectAliases.acceptChanged(push.deviceId, push.ownerStamp, localOwnerStamp,
+          () => canBootstrap(push.deviceId, lifecycleEpoch))) void refreshAliases(push.deviceId, true);
+        return;
+      }
       if (!isDeviceLinkRemotePushCurrent(push, localOwnerStamp)) return;
       if (windowRole === 'main' && push.channel === 'local-db:sessions:patched') {
         const payload = push.payload as { sessionId?: string; patch?: { lastTurnEndedAt?: unknown } } | null;
@@ -947,6 +984,7 @@ export function useDeviceLinkRemoteProjects(
         // 不因网络抖动反复增删/重排。eligible 保留不动 → 重连 online 时下面的分支自动
         // 重 subscribe+bootstrap。stopped(登出 / 停服)才清空。
         if (p.status === 'connecting') {
+          for (const id of eligible.keys()) remoteProjectAliases.suspend(id);
           remoteProjectsStore.markAllDisconnected();
           return;
         }
@@ -956,6 +994,7 @@ export function useDeviceLinkRemoteProjects(
         // (非登出)」会在约 1.2s 后抹掉侧边栏冷缓存 —— 而「停服后重启、relay 仍未恢复」
         // 正是这份缓存要解决的场景(review: P2)。整体删除只归 owner 边界的 clearAll。
         remoteProjectsStore.clear();
+        remoteProjectAliases.clear();
         cancelSessionListPersist();
         clearRemoteSessionActivity();
         // 'stopped'(登出 / 停服)还要清掉「已撤销」标记:否则切换栏的 buildSwitcherDevices 仍会拿
@@ -998,6 +1037,8 @@ export function useDeviceLinkRemoteProjects(
         // 盘上仍可能留着上一次运行写下的缓存。
         cacheHydrationBlocked.add(p.deviceId);
         clearCachedDevice(p.deviceId);
+        remoteProjectAliases.remove(p.deviceId);
+        void clearOfflineInboxIntentsForDevice(p.deviceId);
         return;
       }
       reseed();
@@ -1013,6 +1054,8 @@ export function useDeviceLinkRemoteProjects(
       directoryGeneration += 1;
       cacheHydrationBlocked.add(deviceId);
       clearCachedDevice(deviceId);
+      remoteProjectAliases.remove(deviceId);
+      void clearOfflineInboxIntentsForDevice(deviceId);
       cancelDeviceReseeds(deviceId);
       clearArchivedSessionRetry(deviceId);
       sessionsSubscribeRetry.delete(deviceId);
@@ -1031,13 +1074,27 @@ export function useDeviceLinkRemoteProjects(
     // 之前退出,下次离线冷启动就会把那条已归档 / 已删除的会话又 hydrate 回侧边栏
     // (review: codex P1)。订阅覆盖所有 mutation(snapshot / patch / 改名 / 断连 / 移除),
     // 去抖 1200ms 合并高频变更,main 侧还有内容指纹去重 —— 内容没变根本不落盘。
-    const offShardChange = remoteProjectsStore.subscribe(() => {
-      if (disposed) return;
+    const schedulePersist = () => {
+      if (disposed || !isDataOwnerGenerationCurrent(cacheOwner)) return;
       scheduleSessionListPersist(collectSessionListSnapshot);
-    });
+    };
+    const offShardChange = remoteProjectsStore.subscribe(schedulePersist);
+    const offAliasesChange = remoteProjectAliases.subscribe(schedulePersist);
+
+    const stopOfflineInboxSync = startOfflineInboxIntentsSync();
+    const offOfflineInboxReplay = windowRole === 'main' ? subscribeOfflineInboxIntents(() => {
+      if (disposed) return;
+      const queued = new Set(listAllOfflineInboxIntents().map(intent => intent.deviceId));
+      for (const device of remoteProjectsStore.getDeviceList()) {
+        if (device.connected && queued.has(device.deviceId)) replayOffline(device.deviceId);
+      }
+    }) : null;
 
     return () => {
       disposed = true;
+      stopOfflineInboxSync();
+      offOfflineInboxReplay?.();
+      resetOfflineInboxIntents();
       setRemoteReseedImpl(null);
       setRemoteSessionBootstrapRetryImpl(null);
       wakeRemoteReconcileRef.current = () => undefined;
@@ -1054,6 +1111,7 @@ export function useDeviceLinkRemoteProjects(
       offRename();
       offRemoval();
       offShardChange();
+      offAliasesChange();
       offResponsiveness();
       unresponsiveDevicesStore.clearAll();
       // best-effort 取消所有订阅(被控端 presence-offline 也会兜底清僵尸订阅)+ 驱逐远端快照缓存。
@@ -1068,9 +1126,10 @@ export function useDeviceLinkRemoteProjects(
       // cancel 放在 clear 之后(同 'stopped' 分支):这里 offShardChange 已退订,clear 通知不到
       // 任何订阅者,但顺序保持一致,免得将来有人在两者之间插入新的订阅。
       remoteProjectsStore.clear();
+      remoteProjectAliases.clear();
       cancelSessionListPersist();
       clearRemoteSessionActivity();
       revokedDevicesStore.clearAll();
     };
-  }, [isAuthenticated, selfDeviceId, windowRole]);
+  }, [isAuthenticated, selfDeviceId, dataOwnerId, dataOwnerGeneration, windowRole]);
 }

@@ -106,8 +106,11 @@ function stripTrailingSeparators(value: string, allowBackslash: boolean): string
 function resolveWorktreeBase(
   value: string,
   containers: readonly (readonly string[])[],
+  comparison: 'exact' | 'windows-insensitive',
 ): string | null {
   const allowBackslash = usesBackslashSeparator(value);
+  const ignoreCase = comparison === 'windows-insensitive'
+    && (allowBackslash || value.startsWith('//'));
   const segments = splitPathSegments(value, allowBackslash);
   for (let i = 0; i < segments.length; i += 1) {
     for (const container of containers) {
@@ -115,7 +118,8 @@ function resolveWorktreeBase(
       if (i + container.length >= segments.length) continue;
       let matched = true;
       for (let k = 0; k < container.length; k += 1) {
-        if (segments[i + k].text !== container[k]) {
+        const segment = segments[i + k].text;
+        if ((ignoreCase ? segment.toLowerCase() : segment) !== container[k]) {
           matched = false;
           break;
         }
@@ -141,7 +145,7 @@ function resolveWorktreeBase(
  * 不是托管 worktree 路径时返回 null。
  */
 export function managedWorktreeBaseRepo(value: string): string | null {
-  return resolveWorktreeBase(value, MANAGED_WORKTREE_CONTAINERS);
+  return resolveWorktreeBase(value, MANAGED_WORKTREE_CONTAINERS, 'exact');
 }
 
 /**
@@ -149,10 +153,36 @@ export function managedWorktreeBaseRepo(value: string): string | null {
  * `.claude/worktrees/<name>` 这两种社区约定形态。不是 worktree 路径时返回 null。
  */
 export function groupingWorktreeBaseRepo(value: string): string | null {
-  return resolveWorktreeBase(value, GROUPING_WORKTREE_CONTAINERS);
+  return resolveWorktreeBase(value, GROUPING_WORKTREE_CONTAINERS, 'windows-insensitive');
 }
 
 /** 项目分组用:是 worktree 路径就折叠到 base repo,否则原样返回。 */
 export function collapseWorktreeDirForGrouping(value: string): string {
   return groupingWorktreeBaseRepo(value) ?? value;
+}
+
+export function sessionProjectDirectory(session: {
+  projectDir?: string | null;
+  workingDir?: string | null;
+}): string | null {
+  if (session.projectDir != null) return session.projectDir;
+  if (session.workingDir == null) return null;
+  return managedWorktreeBaseRepo(session.workingDir) ?? session.workingDir;
+}
+
+export function sessionTaskProjectDirectory(session: {
+  taskProjectDir?: string | null;
+  projectDir?: string | null;
+  workingDir?: string | null;
+  companion?: { id?: string; role?: string; taskProjectDir?: string | null } | null;
+}): string | null {
+  return session.taskProjectDir ?? session.companion?.taskProjectDir ?? sessionProjectDirectory(session);
+}
+
+export function sessionTaskProjectIconDirectory(session: Parameters<typeof sessionTaskProjectDirectory>[0] & {
+  workspaceKind?: string | null;
+}): string | null {
+  if (session.workspaceKind === 'dialogue' && !session.taskProjectDir && !session.companion?.taskProjectDir) return null;
+  const directory = sessionTaskProjectDirectory(session)?.trim();
+  return directory ? collapseWorktreeDirForGrouping(directory) : null;
 }

@@ -1,3 +1,5 @@
+import { resolveProjectNotificationsMuted } from '@cindy/maker-shared/project-alias-sync';
+import { useAllProjectInfo, setInboxProjectMuted } from '../../hooks/useProjectInfo';
 import { MountedMenuContent } from '../MountedMenuContent';
 /**
  * ProjectNode — 单个 Project 节点（Header + 受控折叠的子 sessions）
@@ -286,6 +288,8 @@ const ProjectHeader = memo(function ProjectHeader({
   onArchiveAll,
 }: ProjectHeaderProps) {
   const { t } = useTranslation();
+  const { local: projectInfo } = useAllProjectInfo();
+  const inboxMuted = resolveProjectNotificationsMuted(projectInfo, project.projectKey);
   // remote 项目复用本地专属入口（在文件管理器打开 / 复制深链 / 同步 Codex）会按本机
   // 路径误操作或丢失 host 身份，故这些入口对 remote 一律隐藏；host-aware 版本后续单独迭代。
   const isRemote = project.scope === 'remote';
@@ -612,6 +616,18 @@ const ProjectHeader = memo(function ProjectHeader({
           <MountedMenuContent>
             {() => (
               <>
+                {projectInfo && !isDeviceLink && !project.projectKey.startsWith('device:') && (
+                  <DropdownMenuItem
+                    className={MENU_ITEM_CLASS}
+                    onSelect={() => {
+                      setMenuPos(null);
+                      void setInboxProjectMuted(project.projectKey, !inboxMuted)
+                        .catch(() => toast.error(t('ccAgent.sidebar.inbox.projectMuteFailed')));
+                    }}
+                  >
+                    {t(inboxMuted ? 'ccAgent.sidebar.inbox.unmuteProject' : 'ccAgent.sidebar.inbox.muteProject')}
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem
                   onClick={() => {
                     beginRename();

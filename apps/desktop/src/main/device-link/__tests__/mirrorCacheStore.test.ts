@@ -292,6 +292,13 @@ describe('coerceCachedSession', () => {
     expect(coerced?.title).toBe('T');
   });
 
+  it('拒绝畸形收件箱时间、绑定对象及未知轮次策略', () => {
+    expect(coerceCachedSession({
+      id: 's1', status: 'active', lastActivityAt: 'not-a-date', inboxHandledAt: { reopen: true },
+      imInboxBound: { channel: 'not-cached' }, lastTurnInboxPolicy: 'unknown',
+    })).toEqual({ id: 's1', status: 'active' });
+  });
+
   it('长文本截断到上限', () => {
     const coerced = coerceCachedSession({
       id: 's1',
@@ -311,6 +318,52 @@ describe('coerceCachedSession', () => {
 });
 
 describe('normalizeDeviceSessions', () => {
+  it('冷启动只恢复已落盘的本机项目静音键，不保存 SSH 主机或其他项目设置', async () => {
+    await cache().writeSessionList([{
+      deviceId: 'dev-a',
+      deviceName: 'Mac',
+      sessions: [
+        { id: 'local', status: 'active', workingDir: '/repo' },
+        { id: 'ssh', status: 'active', workingDir: '/repo', remoteHostId: 'secret-host' },
+        { id: 'talk', status: 'active', workingDir: '/talk', workspaceKind: 'dialogue' },
+        { id: 'long', status: 'active', workingDir: '/'.padEnd(MAX_CACHED_TEXT_CHARS + 1, 'a') },
+        { id: 'task', status: 'active', workingDir: '/repo', taskProjectDir: '/secret-other' },
+      ],
+      projectAliases: {
+        aliases: [{ projectKey: 'local:/repo', alias: 'secret-alias' }],
+        icons: { 'local:/repo': 'secret-icon' },
+        platform: 'darwin',
+        mutedProjects: ['local:/repo', 'local:/unused', 'local:/talk', 'remote:secret-host:/repo'],
+        settingsVersion: 2,
+      },
+    }]);
+    const [device] = await cache().readSessionList();
+    expect(device.projectAliases).toEqual({ aliases: [], platform: 'darwin', mutedProjects: ['local:/repo'] });
+    expect(device.sessions.find(s => s.id === 'ssh')).toMatchObject({ cachedProjectMuteExcluded: true });
+    expect(device.sessions.find(s => s.id === 'long')).toMatchObject({ cachedProjectMuteExcluded: true });
+    expect(device.sessions.find(s => s.id === 'task')).toMatchObject({ cachedProjectMuteExcluded: true });
+    expect(JSON.stringify(device)).not.toContain('secret');
+  });
+
+  it('按体积降档会移除淘汰项目的静音键，旧缓存和坏静音表仍可读取任务', () => {
+    const list = {
+      deviceId: 'dev-a',
+      deviceName: 'Mac',
+      sessions: [
+        { id: 'old', status: 'active', workingDir: '/old', updatedAt: '2026-01-01T00:00:00Z' },
+        { id: 'new', status: 'active', workingDir: '/new', updatedAt: '2026-02-01T00:00:00Z' },
+      ],
+    };
+    const withMutes = { platform: 'linux', mutedProjects: ['local:/old', 'local:/new'] };
+    const [trimmed] = normalizeDeviceSessions([{ ...list, projectAliases: withMutes }], 1);
+    expect(trimmed.projectAliases?.mutedProjects).toEqual(['local:/new']);
+    const legacy = normalizeDeviceSessions([list]);
+    expect(legacy[0].sessions).toHaveLength(2);
+    expect(legacy[0]).not.toHaveProperty('projectAliases');
+    const malformed = { platform: 'linux', mutedProjects: [null, {}, 1] };
+    expect(normalizeDeviceSessions([{ ...list, projectAliases: malformed }])).toEqual(legacy);
+  });
+
   it('按最近活动排序、按每设备上限裁剪、丢弃空设备', () => {
     const devices = normalizeDeviceSessions(
       [
@@ -752,7 +805,14 @@ describe('session list', () => {
             id: 's1',
             status: 'active',
             title: 'T',
+            lastTurnInboxPolicy: 'silent',
+            inboxHandledAt: null,
+            imInboxBound: true,
+            snoozedUntil: '2026-11-12T09:00:00.000Z',
+            snoozedAt: '2026-11-12T08:00:00.000Z',
+            archivedAt: '2026-11-12T10:00:00.000Z',
             createdAt: '2026-01-01T00:00:00.000Z',
+            lastActivityAt: '2026-01-02T00:00:00.000Z',
             deviceLinkConnectionStatus: 'connected',
           },
         ],
@@ -760,6 +820,15 @@ describe('session list', () => {
     ]);
     const devices = await c.readSessionList();
     expect(devices).toHaveLength(1);
+    expect(devices[0].sessions[0].lastActivityAt).toBe('2026-01-02T00:00:00.000Z');
+    expect(devices[0].sessions[0]).toMatchObject({
+      lastTurnInboxPolicy: 'silent',
+      inboxHandledAt: null,
+      imInboxBound: true,
+      snoozedUntil: '2026-11-12T09:00:00.000Z',
+      snoozedAt: '2026-11-12T08:00:00.000Z',
+      archivedAt: '2026-11-12T10:00:00.000Z',
+    });
     expect(devices[0].sessions[0]).not.toHaveProperty('deviceLinkConnectionStatus');
   });
 

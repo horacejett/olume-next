@@ -500,6 +500,7 @@ export interface MessageDeleteResult {
 }
 
 export interface SessionsSetStatusResultItem {
+  archivedAt: number | null;
   sessionId: string;
   title: string | null;
   workingDir: string | null;

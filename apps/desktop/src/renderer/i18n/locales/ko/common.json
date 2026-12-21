@@ -11842,6 +11842,7 @@
       }
     },
     "takeoverMask": {
+      "bindingUnavailable": "인수 상태를 일시적으로 확인할 수 없습니다.",
       "remoteUser": "원격 사용자",
       "channels": {
         "feishu": "Feishu"
@@ -13926,6 +13927,85 @@
           "summary": "분기 요약",
           "system": "상태"
         }
+      },
+      "inbox": {
+        "thisEvening": "오늘 저녁",
+        "tomorrow": "내일",
+        "nextWeek": "다음 주",
+        "indefinite": "무기한",
+        "custom": "직접 입력…",
+        "wakeAt": "다시 표시할 날짜와 시간",
+        "timeZone": "현지 시간 ({{zone}})",
+        "invalidTime": "1년 이내의 미래 날짜와 시간을 선택하세요.",
+        "inbox": "처리 대기",
+        "working": "진행 중",
+        "snoozed": "나중에 처리",
+        "archived": "처리됨",
+        "snooze": "나중에 처리",
+        "complete": "완료",
+        "wake": "지금 다시 표시",
+        "restore": "작업 복원",
+        "process": "처리됨으로 표시(보관)",
+        "cleared": {
+          "coffee": {
+            "title": "모두 끝냈어요",
+            "body": "대기 중인 일이 없어요. 커피 한 잔 하며 잠시 쉬어 가세요."
+          },
+          "sun": {
+            "title": "오늘도 수고했어요",
+            "body": "직접 처리할 일은 모두 끝났어요. 잠깐 나가서 햇볕을 쬐어 보세요."
+          },
+          "moon": {
+            "title": "잠시 고요함을 즐겨요",
+            "body": "기다리는 작업이 없어요. 새 결과가 생기면 여기에 표시돼요."
+          },
+          "sprout": {
+            "title": "깔끔하게 비웠어요",
+            "body": "심호흡하고 기지개를 켜며 잠시 여유를 가져 보세요."
+          },
+          "armchair": {
+            "title": "받은 편지함이 비었어요",
+            "body": "편한 자세로 쉬어 가세요. 충분히 그럴 자격이 있어요."
+          },
+          "music": {
+            "title": "나를 위한 노래 한 곡",
+            "body": "하던 일이 일단락됐어요. 헤드폰을 쓰고 잠시 즐겨 보세요."
+          }
+        },
+        "snoozeFailed": "나중에 처리할 시간을 저장하지 못했습니다. 연결을 확인하고 작업이 있는 컴퓨터를 업데이트하세요.",
+        "completeFailed": "‘완료’를 저장하지 못했습니다. 연결을 확인하고 다시 시도하세요.",
+        "hours": "{{count}}시간 후",
+        "hours_one": "{{count}}시간 후",
+        "hours_other": "{{count}}시간 후",
+        "pendingSync": "동기화 대기 중",
+        "pendingArchiveSync": "컴퓨터가 온라인이 되면 자동 보관",
+        "offlineCompleteRejectedDirty": "“{{title}}”을(를) 대기 중으로 되돌렸습니다: worktree에 커밋되지 않은 변경 사항이 있어 확인 후 보관해야 합니다.",
+        "offlineCompleteRejectedNewActivity": "“{{title}}”을(를) 대기 중으로 되돌렸습니다: 오프라인 동안 이 작업에 새 활동이 있었습니다.",
+        "offlineCompleteRejectedRunning": "“{{title}}”을(를) 대기 중으로 되돌렸습니다: 작업이 현재 실행 중입니다.",
+        "offlineCompleteRejectedAttached": "“{{title}}”을(를) 대기 중으로 되돌렸습니다: 연결되었거나 공유 중인 작업이라 자동 보관되지 않았습니다.",
+        "offlineCompleteRejectedPreflight": "“{{title}}”을(를) 대기 중으로 되돌렸습니다: 보관 전에 worktree 상태를 확인할 수 없었습니다.",
+        "muteProject": "받은편지함에서 프로젝트 알림 끄기",
+        "unmuteProject": "받은편지함에서 프로젝트 알림 켜기",
+        "projectMuteFailed": "받은편지함 설정을 업데이트하지 못했습니다. 다시 시도하세요."
+      },
+      "offlineArchive": {
+        "queued": "이 컴퓨터에서 보관했습니다. 해당 컴퓨터가 다시 온라인이 되면 동기화됩니다.",
+        "queuedMany": "그중 {{count}}개는 오프라인 컴퓨터에 있으며, 다시 온라인이 되면 동기화됩니다.",
+        "automationNeedsOnline": "이 작업은 활성 자동화에 연결되어 있습니다. 해당 컴퓨터가 다시 온라인이 된 뒤 보관하세요.",
+        "rejectedDirty": "“{{title}}”을(를) 보관하지 않았습니다: worktree에 커밋되지 않은 변경 사항이 있어 확인이 필요합니다.",
+        "rejectedNewActivity": "“{{title}}”을(를) 보관하지 않았습니다: 오프라인 동안 이 작업에 새 활동이 있었습니다.",
+        "rejectedRunning": "“{{title}}”을(를) 보관하지 않았습니다: 작업이 현재 실행 중입니다.",
+        "rejectedAttached": "“{{title}}”을(를) 보관하지 않았습니다: 작업이 연결되어 있거나 공유 중입니다.",
+        "rejectedPreflight": "“{{title}}”을(를) 보관하지 않았습니다: worktree 상태를 확인할 수 없습니다. 다시 보관해 확인하세요.",
+        "rejectedAutomation": "“{{title}}”을(를) 보관하지 않았습니다: 활성 자동화에 연결되어 있습니다. 다시 보관해 확인하세요."
+      },
+      "taskListMode": {
+        "heading": "작업 모드",
+        "tasks": "작업 목록",
+        "inbox": "받은 편지함",
+        "enterInbox": "받은 편지함 모드로 전환",
+        "leaveInbox": "작업 목록 모드로 전환",
+        "inboxTips": "받은 편지함 사용 팁"
       },
       "projectAction": {
         "rename": "프로젝트 이름 변경",

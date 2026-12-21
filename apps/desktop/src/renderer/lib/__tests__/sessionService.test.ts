@@ -100,3 +100,22 @@ describe('sessionService.get in-flight deduplication', () => {
     expect(get).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('收件箱显式操作目标', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('本机和两台远端存在同名任务时，稍后与重开只提交到选中行的宿主', async () => {
+    const update = vi.fn().mockResolvedValue({ id: 'task' });
+    const invoke = vi.fn().mockResolvedValue({ id: 'task' });
+    vi.stubGlobal('window', { electronAPI: { localDb: { sessions: { update } }, deviceLink: { invoke } } });
+    const service = await loadSessionService();
+    const origin = await import('@/features/device-link/remoteProjectsStore');
+    vi.mocked(origin.getSessionDeviceId).mockReturnValue('other-device');
+    const patch = { inboxHandled: { reopen: new Date(1).toISOString() } };
+    await service.patchMeta('task', { snoozedUntil: null }, { kind: 'local' });
+    await service.patchMeta('task', patch, { kind: 'device-link', deviceId: 'device' });
+    expect(update).toHaveBeenCalledExactlyOnceWith('task', { snoozedUntil: null });
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('device', 'local-db:sessions:patch-meta', ['task', patch]);
+    vi.mocked(origin.getSessionDeviceId).mockReset();
+  });
+});

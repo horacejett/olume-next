@@ -47,6 +47,7 @@ function sharedTaskActivity(session?: Session): number | null {
 interface SharedTasksSectionProps {
   activeSessionId?: string | null;
   localSessions?: readonly Session[];
+  onOwnedTasksChange?: (tasks: readonly SharedTaskOwnedItem[]) => void;
   runningSessionIds?: ReadonlySet<string>;
   attachedSessionIds?: ReadonlySet<string>;
   notifications?: ReadonlySet<string>;
@@ -58,7 +59,7 @@ interface SharedTasksSectionProps {
   projectOptions?: readonly FolderPickerOption[];
 }
 
-export function SharedTasksSection({ activeSessionId, localSessions = [], runningSessionIds = EMPTY_IDS, attachedSessionIds = EMPTY_IDS, notifications = EMPTY_IDS, onSelect, onAction = () => {}, onRename = () => {}, onTogglePin = () => {}, onMoveSession, projectOptions = [] }: SharedTasksSectionProps) {
+export function SharedTasksSection({ onOwnedTasksChange, activeSessionId, localSessions = [], runningSessionIds = EMPTY_IDS, attachedSessionIds = EMPTY_IDS, notifications = EMPTY_IDS, onSelect, onAction = () => {}, onRename = () => {}, onTogglePin = () => {}, onMoveSession, projectOptions = [] }: SharedTasksSectionProps) {
   const { t } = useTranslation();
   const { mode } = useSidebarMainViewMode();
   const { isAuthenticated, dataOwnerId } = useAuth();
@@ -74,6 +75,7 @@ export function SharedTasksSection({ activeSessionId, localSessions = [], runnin
   const [collapsed, setCollapsed] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
   const [owned, setOwned] = useState<SharedTaskOwnedItem[]>([]);
+  useEffect(() => { onOwnedTasksChange?.(owned); }, [onOwnedTasksChange, owned]);
   const [opening, setOpening] = useState<string | null>(null);
   const pending = useRef(false);
   const epoch = useRef(0);

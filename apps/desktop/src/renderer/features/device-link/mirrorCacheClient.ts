@@ -368,6 +368,7 @@ export function sessionCacheInvalidationToken(sessionId: string): number {
 
 /** 缓存快照里的单台设备(与 main 侧 CachedDeviceSessions 同形)。 */
 export interface CachedDeviceSessionsSnapshot {
+  projectAliases?: import('@cindy/maker-shared/project-alias-sync').CachedProjectAliases;
   deviceId: string;
   deviceName: string;
   sessions: Session[];
@@ -419,6 +420,7 @@ export async function readCachedSessionList(): Promise<CachedDeviceSessionsSnaps
     return result.devices.map((device) => ({
       deviceId: device.deviceId,
       deviceName: device.deviceName,
+      ...(device.projectAliases ? { projectAliases: device.projectAliases } : {}),
       sessions: (device.sessions ?? []) as unknown as Session[],
     }));
   } catch (err) {
@@ -476,6 +478,7 @@ function writeSessionListNow(
       devices.map((device) => ({
         deviceId: device.deviceId,
         deviceName: device.deviceName,
+        ...(device.projectAliases ? { projectAliases: device.projectAliases } : {}),
         sessions: device.sessions as unknown as Record<string, unknown>[],
       })),
       expectedOwnerToken,

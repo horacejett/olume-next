@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 
-import { useMemo, type ReactNode } from 'react';
+import userEvent from '@testing-library/user-event';
+import { InboxUnreadReporter, useTaskListMode } from '@/hooks/useTaskListMode';
+import { useContext, useEffect, useMemo, type ReactNode } from 'react';
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -45,7 +47,13 @@ vi.mock('../UserInfoSection', () => ({
 }));
 
 function UpperProbe() {
-  return <div data-testid="sidebar-upper" />;
+  const report = useContext(InboxUnreadReporter);
+  const { mode } = useTaskListMode();
+  useEffect(() => {
+    report?.(true);
+    return () => report?.(null);
+  }, [report]);
+  return <div data-testid="sidebar-upper">{mode}</div>;
 }
 
 function RegisterUpper() {
@@ -83,6 +91,24 @@ function Harness({
 describe('Sidebar secondary-window lazy feature content', () => {
   beforeEach(() => {
     mocks.isSecondaryWindow = true;
+  });
+
+  it('展开任务侧栏后可用键盘切换收件箱，折叠再展开时保留模式', async () => {
+    const user = userEvent.setup();
+    const view = render(<Harness isCollapsed={false} />);
+    const button = screen.getByRole('button', { name: 'ccAgent.sidebar.taskListMode.enterInbox' });
+    expect(button.getAttribute('aria-description')).toBe('bots.devicePicker.unread');
+    button.focus();
+    await user.keyboard('{Enter}');
+    expect(localStorage.getItem('sidebar.taskListMode')).toBe('inbox');
+    view.rerender(<Harness isCollapsed />);
+    expect(screen.queryByTestId('sidebar-upper')).toBeNull();
+    view.rerender(<Harness isCollapsed={false} />);
+    expect(screen.getByTestId('sidebar-upper').textContent).toBe('inbox');
+    const leave = screen.getByRole('button', { name: 'ccAgent.sidebar.taskListMode.leaveInbox' });
+    leave.focus();
+    await user.keyboard(' ');
+    expect(screen.getByTestId('sidebar-upper').textContent).toBe('tasks');
   });
 
   it('does not mount hidden task-list content until a secondary sidebar expands', () => {

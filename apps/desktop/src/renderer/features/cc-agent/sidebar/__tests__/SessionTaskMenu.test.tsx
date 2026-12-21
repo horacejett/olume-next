@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { sharedTaskHostPeer } from '@cindy/device-link';
 import type { Session } from '@/lib/ccAgent.types';
 import { DropdownMenu, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { SessionTaskMenu } from '../SessionTaskMenu';
+import { SessionTaskMenu, SidebarOfflineArchive } from '../SessionTaskMenu';
 import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { toast } from '@/lib/toast';
 
@@ -190,6 +190,18 @@ it('disables mutations while retaining read-only actions for an unavailable remo
   expect(screen.getByRole('menuitem', { name: 'copy' }).getAttribute('aria-disabled')).not.toBe(
     'true',
   );
+});
+
+it('断开设备的任务菜单只开放离线归档，不放开改名或删除', () => {
+  const target: Session = { ...session, deviceLinkDeviceId: 'studio', deviceLinkConnectionStatus: 'disconnected' };
+  const archive = vi.fn();
+  render(<SidebarOfflineArchive.Provider value={archive}><Harness target={target} blocked /></SidebarOfflineArchive.Provider>);
+  openMenu();
+  for (const name of ['rename', 'delete']) {
+    expect(screen.getByRole('menuitem', { name }).getAttribute('aria-disabled')).toBe('true');
+  }
+  fireEvent.click(screen.getByRole('menuitem', { name: 'archived' }));
+  expect(archive).toHaveBeenCalledExactlyOnceWith(target.id, 'archive', target);
 });
 
 it('keeps the shared dialog after closing the menu and isolates its clicks from the row', async () => {

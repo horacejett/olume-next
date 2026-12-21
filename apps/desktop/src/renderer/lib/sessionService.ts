@@ -200,6 +200,8 @@ export async function update(
     contextWindow?: number;
     clearedAt?: string | null;
     pinnedAt?: string | null;
+    snoozedUntil?: string | null;
+    inboxHandled?: string | null | { reopen: string };
     status?: SessionStatus;
     orcaRole?: OrcaRole | null;
     /** 附加只读引用目录覆盖列表 (绝对路径); main 端会在 mapper 里 JSON.stringify 后写库。 */
@@ -217,19 +219,23 @@ export async function update(
 }
 
 /**
- * 窄口径会话元数据编辑(status / title / pinnedAt = 删/归档/恢复/重命名/置顶)。按来源路由:
+ * 元数据编辑涵盖任务状态、标题、置顶和收件箱操作。优先按所选行的宿主路由。
  *   - device-link 远程会话 → 隧道到被控端的 local-db:sessions:patch-meta(allowlist 内的窄口径写)
  *   - 本机会话 → 保持原 update 路径(零行为变更)
  * 通用 update 写任意字段、故意不进 allowlist,所以远程改这些元数据必须走这个专用通道。
  */
 export async function patchMeta(
   sessionId: string,
-  patch: { status?: SessionStatus; title?: string; pinnedAt?: string | null },
+  patch: {
+    status?: SessionStatus;
+    title?: string;
+    pinnedAt?: string | null;
+    snoozedUntil?: string | null;
+    inboxHandled?: string | null | { reopen: string };
+  },
+  target?: SessionStatusWriteTarget,
 ): Promise<Session> {
-  // Metadata writes must stay pinned to the last known device while the
-  // relay's session mirror is being rebuilt. Otherwise an archived remote
-  // task's auto-unarchive can fall through to the controller's local DB.
-  const deviceId = getStickySessionDeviceId(sessionId);
+  const deviceId = target ? (target.kind === 'device-link' ? target.deviceId : undefined) : getStickySessionDeviceId(sessionId);
   if (deviceId) {
     return wrap(
       window.electronAPI.deviceLink.invoke(deviceId, 'local-db:sessions:patch-meta', [

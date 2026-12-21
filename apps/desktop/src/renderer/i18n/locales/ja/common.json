@@ -11841,6 +11841,7 @@
       }
     },
     "takeoverMask": {
+      "bindingUnavailable": "引き継ぎの状態を一時的に取得できません。",
       "remoteUser": "リモートユーザー",
       "channels": {
         "feishu": "Feishu"
@@ -13925,6 +13926,85 @@
           "summary": "分岐要約",
           "system": "状態"
         }
+      },
+      "inbox": {
+        "thisEvening": "今夜",
+        "tomorrow": "明日",
+        "nextWeek": "来週",
+        "indefinite": "無期限",
+        "custom": "カスタム…",
+        "wakeAt": "再表示する日時",
+        "timeZone": "現地時間（{{zone}}）",
+        "invalidTime": "1年以内の未来の日時を選択してください。",
+        "inbox": "未処理",
+        "working": "実行中",
+        "snoozed": "後で処理",
+        "archived": "処理済み",
+        "snooze": "後で処理する",
+        "complete": "完了",
+        "wake": "今すぐ戻す",
+        "restore": "タスクを復元",
+        "process": "処理済みにする（アーカイブ）",
+        "cleared": {
+          "coffee": {
+            "title": "ぜんぶ片づきました",
+            "body": "未処理はもうありません。コーヒーでも飲んでひと息つきましょう。"
+          },
+          "sun": {
+            "title": "今日もおつかれさま",
+            "body": "あなたの対応が必要なものはすべて終わりました。少し外の空気を吸ってきましょう。"
+          },
+          "moon": {
+            "title": "静かなひとときを",
+            "body": "あなたを待っているタスクはありません。新しい結果はここに届きます。"
+          },
+          "sprout": {
+            "title": "すっきり",
+            "body": "深呼吸して、のびをして、少しだけ余白をつくりましょう。"
+          },
+          "armchair": {
+            "title": "受信トレイは空っぽ",
+            "body": "楽な姿勢でリラックスしてください。がんばった自分へのごほうびです。"
+          },
+          "music": {
+            "title": "ごほうびに一曲",
+            "body": "ひと区切りつきました。ヘッドホンをつけて楽しみましょう。"
+          }
+        },
+        "snoozeFailed": "後で処理する時刻を保存できませんでした。接続を確認し、タスクがあるコンピューターを更新してください。",
+        "completeFailed": "「完了」を保存できませんでした。接続を確認してもう一度お試しください。",
+        "hours": "{{count}} 時間後",
+        "hours_one": "{{count}} 時間後",
+        "hours_other": "{{count}} 時間後",
+        "pendingSync": "同期待ち",
+        "pendingArchiveSync": "コンピューターがオンラインになり次第アーカイブ",
+        "offlineCompleteRejectedDirty": "「{{title}}」を保留中に戻しました：worktree に未コミットの変更があるため、確認後にアーカイブしてください。",
+        "offlineCompleteRejectedNewActivity": "「{{title}}」を保留中に戻しました：オフライン中にこのタスクに新しい動きがありました。",
+        "offlineCompleteRejectedRunning": "「{{title}}」を保留中に戻しました：タスクは現在実行中です。",
+        "offlineCompleteRejectedAttached": "「{{title}}」を保留中に戻しました：接続中または共有中のため自動アーカイブできませんでした。",
+        "offlineCompleteRejectedPreflight": "「{{title}}」を保留中に戻しました：アーカイブ前に worktree の状態を確認できませんでした。",
+        "muteProject": "受信トレイでこのプロジェクトをミュート",
+        "unmuteProject": "受信トレイでこのプロジェクトのミュートを解除",
+        "projectMuteFailed": "受信トレイの設定を更新できませんでした。もう一度お試しください。"
+      },
+      "offlineArchive": {
+        "queued": "このコンピュータでアーカイブしました。対象のコンピュータがオンラインに戻ると同期されます。",
+        "queuedMany": "うち {{count}} 件はオフラインのコンピュータにあり、オンラインに戻ると同期されます。",
+        "automationNeedsOnline": "このタスクは有効な自動化に紐づいています。対象のコンピュータがオンラインに戻ってからアーカイブしてください。",
+        "rejectedDirty": "「{{title}}」はアーカイブされませんでした：worktree に未コミットの変更があるため、確認が必要です。",
+        "rejectedNewActivity": "「{{title}}」はアーカイブされませんでした：オフライン中にこのタスクに新しい動きがありました。",
+        "rejectedRunning": "「{{title}}」はアーカイブされませんでした：タスクは現在実行中です。",
+        "rejectedAttached": "「{{title}}」はアーカイブされませんでした：接続中または共有中です。",
+        "rejectedPreflight": "「{{title}}」はアーカイブされませんでした：worktree の状態を確認できませんでした。もう一度アーカイブして確認してください。",
+        "rejectedAutomation": "「{{title}}」はアーカイブされませんでした：有効な自動化に紐づいています。もう一度アーカイブして確認してください。"
+      },
+      "taskListMode": {
+        "heading": "タスクモード",
+        "tasks": "タスク一覧",
+        "inbox": "受信トレイ",
+        "enterInbox": "受信トレイモードに切り替え",
+        "leaveInbox": "タスク一覧モードに切り替え",
+        "inboxTips": "受信トレイの使い方"
       },
       "projectAction": {
         "rename": "プロジェクト名を変更",

@@ -5,6 +5,8 @@
  */
 import type { Schedule } from '@cindy/maker-scheduler';
 import type { TFunction } from 'i18next';
+import { parseOrcaTeamWorkers } from '@cindy/maker-shared/orca-team';
+import { isSharedTaskPeer } from '@cindy/device-link';
 
 import { remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
 
@@ -18,6 +20,7 @@ import { schedulesStore } from './schedulesStore';
 export interface ArchiveTarget {
   id: string;
   deviceLinkDeviceId?: string | null;
+  orcaRole?: string | null;
 }
 
 /** 冷启动且缓存未就绪时,最多等这么久;超时按「无绑定」处理,不让普通任务的归档卡在列表请求上。 */
@@ -27,14 +30,15 @@ export const COLD_SCHEDULE_LOAD_WAIT_MS = 1500;
  * 本机列表:缓存存在且没有刷新在途时直接用(侧栏行常驻订阅,通常已就绪);缓存缺失,或有刷新在途
  * (缓存可能刚被创建 / 恢复 / 改绑作废)时,有限等待那次请求,超时退回已有缓存(没有则当无绑定)。
  */
-async function readLocalSchedules() {
+async function readLocalSchedules(strict = false) {
   const cached = schedulesStore.getSnapshot();
   const pending = schedulesStore.pendingRefresh() ?? (cached ? null : schedulesStore.ensure());
-  if (!pending) return cached;
+  if (!pending) return strict && schedulesStore.getError() ? null : cached;
+  const fallback = strict ? null : cached;
   const timeout = new Promise<Schedule[] | null>((resolve) =>
-    setTimeout(() => resolve(cached), COLD_SCHEDULE_LOAD_WAIT_MS),
+    setTimeout(() => resolve(fallback), COLD_SCHEDULE_LOAD_WAIT_MS),
   );
-  return Promise.race([pending.catch(() => cached), timeout]);
+  return Promise.race([pending.catch(() => fallback), timeout]);
 }
 
 /**
@@ -55,13 +59,61 @@ async function readRemoteBindingsOnce(
   return Promise.race([load, timeout]);
 }
 
+export async function readRemoteLeadWorkersOnce(
+  deviceId: string,
+  leadSessionId: string,
+  selfDeviceId: string | null,
+): Promise<{ workers: Array<{ sessionId: string; deviceId: string | null }>; ok: boolean }> {
+  const invoke = typeof window !== 'undefined' ? window.electronAPI?.deviceLink?.invoke : undefined;
+  if (!invoke || isSharedTaskPeer(deviceId)) return { workers: [], ok: false };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const raw = await Promise.race([
+      invoke(deviceId, 'local-db:orca-workflows:list-workers-by-lead', [leadSessionId]),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), COLD_SCHEDULE_LOAD_WAIT_MS);
+      }),
+    ]);
+    if (!Array.isArray(raw)) return { workers: [], ok: false };
+    const workers = parseOrcaTeamWorkers(raw);
+    return {
+      ok: workers.length === raw.length && workers.every((worker, index) =>
+        raw[index].executionDevice == null || worker.executionDevice != null,
+      ),
+      workers: workers.map((worker) =>
+        worker.executionDevice
+          ? {
+              sessionId: worker.executionDevice.remoteSessionId,
+              deviceId: worker.executionDevice.deviceId === selfDeviceId ? null : worker.executionDevice.deviceId,
+            }
+          : { sessionId: worker.sessionId, deviceId },
+      ),
+    };
+  } catch {
+    return { workers: [], ok: false };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 /** 每个任务归档后会停掉的自动化名称(active、非持续会话);没有的任务不出现在结果里。 */
 export async function loadActiveBoundScheduleNames(
   targets: readonly ArchiveTarget[],
 ): Promise<Map<string, string[]>> {
+  return (await loadBoundNames(targets, false)) ?? new Map();
+}
+
+/** 离线归档重放只采信已确认的绑定结果，超时或读取失败不能当作没有绑定。 */
+export async function loadConfirmedActiveBoundScheduleNames(
+  targets: readonly ArchiveTarget[],
+): Promise<Map<string, string[]> | null> {
+  return loadBoundNames(targets, true);
+}
+
+async function loadBoundNames(targets: readonly ArchiveTarget[], strict: boolean) {
   // 本机与各台远程设备的读取同时发起,共用一个等待窗口(混合设备批量归档不会叠加到 2 倍)。
   const needsLocal = targets.some((target) => !target.deviceLinkDeviceId);
-  const localRead = needsLocal ? readLocalSchedules() : null;
+  const localRead = needsLocal ? readLocalSchedules(strict) : null;
   const remoteReads = new Map<string, Promise<ReadonlyMap<string, ScheduleBinding[]> | null>>();
   for (const target of targets) {
     const deviceId = target.deviceLinkDeviceId;
@@ -73,6 +125,7 @@ export async function loadActiveBoundScheduleNames(
     }
   }
   const localSchedules = localRead ? await localRead : null;
+  if (strict && needsLocal && !localSchedules) return null;
   const localMap: ReadonlyMap<string, readonly ScheduleBinding[]> = localSchedules
     ? buildBindingMap(localSchedules)
     : new Map();
@@ -83,12 +136,13 @@ export async function loadActiveBoundScheduleNames(
     if (!deviceId) bindings = localMap.get(target.id) ?? [];
     else {
       const fresh = await remoteReads.get(deviceId);
+      if (strict && !fresh) return null;
       bindings = fresh
         ? (fresh.get(target.id) ?? [])
         : remoteProjectsStore.getSessionScheduleBindings(deviceId, target.id);
     }
     const names = bindings
-      .filter((schedule) => schedule.status === 'active' && !schedule.persistentSession)
+      .filter((schedule) => schedule.status === 'active' && (strict || !schedule.persistentSession))
       .map((schedule) => schedule.name);
     if (names.length > 0) result.set(target.id, names);
   }

@@ -75,6 +75,8 @@ import {
   type AgentIslandSoundSettings,
   type AgentIslandScreenLayoutMetrics,
 } from '../../shared/agentIsland.js';
+import { parseTurnInboxPolicy } from '../../shared/liveTaskPriority.js';
+import { isSilencedSchedulerTurn } from '../scheduler-host/silent-output.js';
 import { getSessionRowSnapshot, patchSessionMetaInDb } from '../localDb/ipc/sessions.js';
 import { withSessionRouteLock } from '../localDb/sessionRouteLock.js';
 import { confirmIslandArchive } from './archiveConfirmation.js';
@@ -283,6 +285,7 @@ function sessionActivitySnapshotsEqual(
 ): boolean {
   return left.sessionId === right.sessionId
     && left.completionToken === right.completionToken
+    && left.turnInboxPolicy === right.turnInboxPolicy
     && left.workingPhase === right.workingPhase
     && left.phase === right.phase
     && left.currentTurnActive === right.currentTurnActive
@@ -954,6 +957,11 @@ export class AgentIslandService {
     const now = Date.now();
     setAgentIslandStrings(this.state, buildAgentIslandStrings());
     this.prunePermissionRequestsForAgentEvent(hydrated.sessionId, event);
+    // 与 sessionEventDelivery 保存的策略一致。先取当前调度状态，避免队列延后消费时丢失。
+    if (event.type === 'done' && isCompletionDoneEvent(event)
+      && !parseTurnInboxPolicy(event.agentMeta?.turnInboxPolicy) && isSilencedSchedulerTurn(event.turnOrigin)) {
+      event = { ...event, agentMeta: { ...event.agentMeta, turnInboxPolicy: 'silent' } };
+    }
     if (
       isCompletionDoneEvent(event) &&
       this.shouldDeferCompletion?.(hydrated.sessionId) === true &&
@@ -1689,7 +1697,8 @@ export class AgentIslandService {
 
   private isCompletionEventSilenced(sessionId: string, event: AgentEvent): boolean {
     if (!isCompletionDoneEvent(event)) return false;
-    return event.agentMeta?.botTaskCoordination === true
+    return event.agentMeta?.turnInboxPolicy === 'silent'
+      || event.agentMeta?.botTaskCoordination === true
       || event.turnOrigin?.surface === 'im' || this.silencedSessionRunIds.has(sessionId);
   }
 
@@ -1775,6 +1784,7 @@ export class AgentIslandService {
     return buildAllSessionActivitySnapshots(this.state).map((s) => ({
       ...(s.completionToken ? { completionToken: s.completionToken } : {}),
       ...(s.completionNotification ? { completionNotification: s.completionNotification } : {}),
+      ...(s.turnInboxPolicy ? { turnInboxPolicy: s.turnInboxPolicy } : {}),
       ...projectSessionActivity({
         sessionId: s.sessionId,
         recordStatus: 'active',

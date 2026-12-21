@@ -42,7 +42,9 @@ vi.mock('@/hooks/useGitSafetySettings', () => ({
 import { remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
 import { useDeviceLinkRemoteProjects } from '@/features/device-link/useDeviceLinkRemoteProjects';
 import { useDeviceLinkSettings } from '@/hooks/useDeviceLinkSettings';
-import { clearCachedDevice } from '@/features/device-link/mirrorCacheClient';
+import { clearCachedDevice, scheduleSessionListPersist } from '@/features/device-link/mirrorCacheClient';
+import { remoteProjectAliases } from '@/features/device-link/remoteProjectAliases';
+import { __testing as dataOwnerTesting, setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 
 afterEach(() => {
   cleanup();
@@ -50,7 +52,49 @@ afterEach(() => {
   state.refresh.mockClear();
   state.readCache.mockReset().mockResolvedValue([]);
   vi.mocked(clearCachedDevice).mockClear();
+  vi.mocked(scheduleSessionListPersist).mockClear();
+  dataOwnerTesting.reset();
   Reflect.deleteProperty(window, 'electronAPI');
+});
+
+it.each(['offline', 'switched'] as const)('离线启动只恢复发起读取的账号的静音设置: %s', async (outcome) => {
+  vi.useFakeTimers();
+  setDataOwnerGeneration('owner', 1);
+  let finishCache!: (devices: Awaited<ReturnType<typeof state.readCache>>) => void;
+  state.readCache.mockReturnValue(new Promise(resolve => { finishCache = resolve; }));
+  const listen = () => () => {};
+  const api = {
+    getState: async () => ({ linkStatus: 'connecting' }),
+    listDevices: vi.fn().mockRejectedValue(new Error('directory unavailable')),
+    onPresenceChanged: listen,
+    onStatusChanged: listen,
+    onAccessRevoked: listen,
+    onControlTargetChanged: listen,
+    onRemotePush: listen,
+    onResponsivenessChanged: listen,
+  };
+  Object.defineProperty(window, 'electronAPI', { configurable: true, value: { deviceLink: api } });
+  const { unmount } = renderHook(() => useDeviceLinkRemoteProjects());
+  const projectAliases = { aliases: [], platform: 'darwin', mutedProjects: ['local:/repo'] };
+  await act(async () => {
+    if (outcome === 'switched') setDataOwnerGeneration('next-owner', 2);
+    finishCache([{
+      deviceId: 'peer', deviceName: 'Peer', projectAliases,
+      sessions: [{ id: 'task', status: 'active', workingDir: '/repo' }] as never,
+    }]);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  if (outcome === 'switched') {
+    expect(remoteProjectAliases.getSnapshot().size).toBe(0);
+    expect(remoteProjectsStore.getAllDeviceIds()).toEqual([]);
+  } else {
+    expect(remoteProjectAliases.getSnapshot().get('peer')).toEqual(projectAliases);
+    expect(remoteProjectsStore.getAllDeviceIds()).toEqual(['peer']);
+    vi.mocked(scheduleSessionListPersist).mockClear();
+    remoteProjectAliases.remove('peer');
+    expect(scheduleSessionListPersist).toHaveBeenCalledTimes(1);
+  }
+  unmount();
 });
 
 it.each(['deleted', 'refused'] as const)('handles confirmed deletion before the old cold cache returns: %s', async (outcome) => {

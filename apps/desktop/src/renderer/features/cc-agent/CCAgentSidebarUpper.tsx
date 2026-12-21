@@ -20,6 +20,7 @@ import { ErrorNotice } from '@/components/ui/error-notice';
 
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -78,7 +79,7 @@ import { useActiveMainView } from '@/hooks/useActiveMainView';
 import { NavigationCountBadge } from '@/components/sidebar/NavigationCountBadge';
 import { useViewedBotSessionId } from '@/features/bots/useViewedBotSessionId';
 import { sharedTaskErrorKey } from '@/features/device-link/sharedTaskCompatibility';
-import { isSharedTaskPeer } from '@cindy/device-link';
+import { isSharedTaskPeer, type SharedTaskOwnedItem } from '@cindy/device-link';
 import { stripTrailingPathSeparators } from '../../../shared/pathText';
 import {
   SessionAttentionUrgencyProvider,
@@ -144,6 +145,13 @@ import { useSessionDisplayRunningState } from './hooks/useSessionDisplayRunningS
 import { useOrcaWorkerAttentionWatcher } from './hooks/useOrcaWorkerAttentionWatcher';
 import { usePublishedAutomationScheduleSessionIndex } from './hooks/useAutomationScheduleSessionIndex';
 import { markScheduleRunsReadAndSync } from '../scheduler/lib/scheduleRunReadSync';
+import { isTeammateOwnInboxTask } from '@cindy/maker-shared/live-task-priority';
+import { InboxUnreadReporter, useTaskListMode } from '@/hooks/useTaskListMode';
+import { useSidebarMainViewMode } from '@/hooks/useSidebarCardMode';
+import { SidebarOfflineArchive } from './sidebar/SessionTaskMenu';
+import { TaskInbox } from './sidebar/TaskInbox';
+import { useInboxUnread } from './sidebar/useInboxUnread';
+import { useTaskInboxAction } from './hooks/useTaskInboxAction';
 import { useSessionLifecycleActions } from './hooks/useSessionLifecycleActions';
 import { useSidebarFilter, type UseSidebarFilterReturn } from './hooks/useSidebarFilter';
 import { useHiddenProjects, type UseHiddenProjectsReturn } from './hooks/useHiddenProjects';
@@ -445,6 +453,7 @@ export function CCAgentSidebarUpper() {
   const hiddenProjects = useHiddenProjects();
   const { hiddenProjectKeys, initialSnapshot: sidebarSettingsSnapshot } = hiddenProjects;
   const filter = useSidebarFilter(hiddenProjectKeys, sidebarSettingsSnapshot);
+  const { mode: taskListMode } = useTaskListMode();
   const includeArchived = filter.status;
   const sessionsHook = useCCSessions({ includeArchived });
   const { sessions: allSessionsForAttentionRaw } = useCCSessions({ includeArchived: 'all' });
@@ -609,7 +618,7 @@ export function CCAgentSidebarUpper() {
   // 机器切换栏选中某机器后按 selectedMachineId 整体过滤(本机 → 只本地;远程 → 只该机器),
   // rail 与展开态共用同一选择态,保证 rail 折叠后仍尊重选中机器。
   useEffect(() => {
-    if (filter.status === 'active') return;
+    if (taskListMode !== 'inbox' && filter.status === 'active') return;
     const selectedRemoteIds =
       selectedMachineId === MACHINE_ALL
         ? null
@@ -619,7 +628,7 @@ export function CCAgentSidebarUpper() {
       if (selectedRemoteIds && !selectedRemoteIds.has(device.deviceId)) continue;
       requestRemoteSessionStatus(device.deviceId, 'archived');
     }
-  }, [filter.status, remoteDevices, selectedMachineId]);
+  }, [taskListMode, filter.status, remoteDevices, selectedMachineId]);
   const sessionsWithRemote = useMemo(
     () => selectVisibleSessions(sessionsHook.sessions, remoteProjectSessions, selectedMachineId)
       .filter((session) => CINDY_MAKE_ENABLED || !isCindyMakeSource(session.source))
@@ -920,6 +929,8 @@ function ExpandedView({
       : sessionsHook.sessions.filter((session) => !isCindyMakeSource(session.source)),
     [sessionsHook.sessions],
   );
+  const { mode: taskListMode } = useTaskListMode();
+  const { mode: inboxVariant } = useSidebarMainViewMode();
   const { refreshSessions, patchLocal, effectiveIncludeArchived } = sessionsHook;
   const {
     hiddenProjectKeys,
@@ -1469,9 +1480,10 @@ function ExpandedView({
       ),
     [activeRemoteSessionBootstrapFailures, archivedLoadedDeviceIds],
   );
+  const remoteStatus = taskListMode === 'inbox' ? 'all' : filter.status;
   const remoteSessionBootstrapLoadingDevices = useMemo(() => {
-    if (filter.status === 'active') return activeRemoteSessionBootstrapLoadingDevices;
-    if (filter.status === 'archived') {
+    if (remoteStatus === 'active') return activeRemoteSessionBootstrapLoadingDevices;
+    if (remoteStatus === 'archived') {
       return [
         ...new Map(
           [...activeArchivedPrerequisiteLoadingDevices, ...archivedRemoteSessionLoadingDevices].map(
@@ -1491,11 +1503,11 @@ function ExpandedView({
     activeArchivedPrerequisiteLoadingDevices,
     activeRemoteSessionBootstrapLoadingDevices,
     archivedRemoteSessionLoadingDevices,
-    filter.status,
+    remoteStatus,
   ]);
   const remoteSessionBootstrapFailures = useMemo(() => {
-    if (filter.status === 'active') return activeRemoteSessionBootstrapFailures;
-    if (filter.status === 'archived') {
+    if (remoteStatus === 'active') return activeRemoteSessionBootstrapFailures;
+    if (remoteStatus === 'archived') {
       return [
         ...new Map(
           [...activeArchivedPrerequisiteFailures, ...archivedRemoteSessionFailures].map(
@@ -1515,12 +1527,12 @@ function ExpandedView({
     activeArchivedPrerequisiteFailures,
     activeRemoteSessionBootstrapFailures,
     archivedRemoteSessionFailures,
-    filter.status,
+    remoteStatus,
   ]);
   const remoteSessionBootstrapLoading =
-    filter.status === 'active'
+    remoteStatus === 'active'
       ? activeRemoteSessionBootstrapLoading
-      : filter.status === 'archived'
+      : remoteStatus === 'archived'
         ? remoteSessionBootstrapLoadingDevices.length > 0
         : activeRemoteSessionBootstrapLoading || archivedRemoteSessionLoadingDevices.length > 0;
   const deviceListRequestState = useDeviceLinkDeviceListRequestState();
@@ -1558,6 +1570,23 @@ function ExpandedView({
     },
     [filter.status, effectiveIncludeArchived],
   );
+  const [ownedShares, setOwnedShares] = useState<readonly SharedTaskOwnedItem[]>([]);
+  const sharedRowKeys = useMemo(() => new Set(ownedShares.map(item => sessionRowKey({
+    id: item.sessionId, deviceLinkDeviceId: item.local ? undefined : item.hostDeviceId,
+  }))), [ownedShares]);
+  const inboxSource = useMemo(
+    () => selectVisibleSessions(allSessionsForAttention, remoteProjectSessions, selectedMachineId)
+      .filter(session => !isOrcaWorkerSession(session) && session.status !== 'deleted'
+        && !sharedRowKeys.has(sessionRowKey(session))
+        && (!session.deviceLinkDeviceId || !isSharedTaskPeer(session.deviceLinkDeviceId))),
+    [allSessionsForAttention, remoteProjectSessions, selectedMachineId, sharedRowKeys],
+  );
+  const inboxGroups = useProjectGroups(inboxSource, projectAliases.aliases, true, undefined, localPlatform);
+  const inboxSessions = useMemo(() => [
+    ...visibleSidebarProjects(inboxGroups.projects, hiddenProjectKeys, localPlatform).flatMap(project => project.sessions),
+    ...inboxGroups.dialogues,
+    ...inboxGroups.unclassified,
+  ], [inboxGroups, hiddenProjectKeys, localPlatform]);
   const scopedSidebarSessions = useMemo(
     () =>
       selectVisibleSessions(sessions, remoteProjectSessions, selectedMachineId)
@@ -2037,6 +2066,14 @@ function ExpandedView({
     visibleUnclassified,
   ]);
   const projectPriorityContext = projectPriorityProjection.context;
+  const inboxPriorityContext = useMemo(() => ({
+    ...projectPriorityProjection.base,
+    heldPriorityRanks: projectPriorityProjection.context.heldPriorityRanks,
+  }), [projectPriorityProjection]);
+  const { now: inboxNow, hasUnread } = useInboxUnread(inboxSessions, inboxPriorityContext, isTeammateOwnInboxTask);
+  const reportUnread = useContext(InboxUnreadReporter);
+  useEffect(() => { reportUnread?.(hasUnread); }, [reportUnread, hasUnread]);
+  useEffect(() => () => reportUnread?.(null), [reportUnread]);
 
   const visibleProjectsWithVendor = useMemo(() => {
     const unpinnedProjects = visibleProjects.filter(
@@ -2156,7 +2193,7 @@ function ExpandedView({
       (device) => device.deviceId,
     ),
   );
-  const hasVisibleSidebarContent =
+  const hasVisibleSidebarContent = taskListMode === 'inbox' ? inboxSessions.length > 0 :
     (deviceGroupingAvailable &&
       filter.groupDevice &&
       hasSettledOnlineDeviceSection(
@@ -3116,9 +3153,26 @@ function ExpandedView({
    */
   // includeArchived 跟随当前列表桶（filter.status）—— archived / all 桶里
   // 删除后要刷对应桶，否则已删行残留（见 hook 文件头注释）。
-  const { runSessionAction, unarchiveSession, archiveBlockedByRunning } = useSessionLifecycleActions({
-    includeArchived: filter.status,
+  const lifecycle = useSessionLifecycleActions({
+    includeArchived: taskListMode === 'inbox' ? 'all' : filter.status,
   });
+  const { runSessionAction, unarchiveSession, archiveBlockedByRunning } = lifecycle;
+  const inboxViewedId = viewedSessionId && canAutoReadScheduleRuns(
+    viewedSessionId, getSessionDeviceId(viewedSessionId), allSessionsForNotification, remoteSessionsForNotification,
+  ) ? viewedSessionId : undefined;
+  const handleInboxAction = useTaskInboxAction({
+    lifecycle, viewedSessionId: inboxViewedId, attachedSessionIds, scheduleSessionIndex, sharedRowKeys,
+  });
+  const handleInboxOpen = useCallback((session: Session) => {
+    // 旧路由只接受会话 ID，不能把另一台设备的同名任务解析到当前主机。
+    if (getSessionDeviceId(session.id) !== session.deviceLinkDeviceId || !canAutoReadScheduleRuns(
+      session.id, session.deviceLinkDeviceId, allSessionsForNotificationRef.current, remoteSessionsForNotificationRef.current,
+    )) {
+      toast.warning(t('ccAgent.remoteSession.actionsUnavailable'));
+      return;
+    }
+    void handleSessionClick(session.id);
+  }, [handleSessionClick, t]);
 
   const closeOwnedSharedTask = useCallback(async (sharedTaskId?: string): Promise<boolean> => {
     if (!sharedTaskId) return true;
@@ -3720,7 +3774,7 @@ function ExpandedView({
           <div hidden={searchActive} className="flex flex-col gap-2">
             {/* 伙伴段:侧栏第一层,固定在置顶上方(2026-10-13 定稿),/bots 与 /cc-agent 共用。 */}
             <TeammatesSection />
-            <SharedTasksSection activeSessionId={activeSessionId} localSessions={sessions}
+            <SharedTasksSection activeSessionId={activeSessionId} localSessions={sessions} onOwnedTasksChange={setOwnedShares}
               runningSessionIds={displayRunningSessionIds} attachedSessionIds={attachedSessionIds} notifications={sidebarNotifications}
               onAction={handleActionClick} onRename={handleRename} onTogglePin={handleTogglePin}
               onMoveSession={handleMoveSession} projectOptions={projectPickerOptions} onSelect={(id) => {
@@ -3799,41 +3853,115 @@ function ExpandedView({
                  * 整个侧栏在 loading↔ready 间上下移动，造成可见闪烁。设备目录失败
                  * 同样不展示，继续使用本地与已缓存内容即可。
                  */}
-                <PinnedSection
-                  entries={visiblePinnedEntries}
-                  allKnownProjects={visibleProjectUniverse}
-                  renderProject={(
-                    project,
-                    displaySessions,
-                    parentSectionCollapsed,
-                    sessionVariant,
-                  ) => (
-                    <ProjectNodeView
-                      project={project}
-                      displaySessions={displaySessions}
-                      sessionVariant={sessionVariant}
-                      statusFilter={filter.status}
-                      isCollapsed={collapse.collapsed.has(project.projectKey)}
-                      collapsedAttentionTone={
-                        collapse.collapsed.has(project.projectKey)
-                          ? collapsedAttentionToneFor(displaySessions ?? project.sessions)
-                          : null
-                      }
-                      parentSectionCollapsed={parentSectionCollapsed}
-                      lamp={pinnedProjectLamp(displaySessions ?? project.sessions)}
-                      foldExemptSessionIds={pinnedFoldExemptIds}
+                {taskListMode === 'inbox' ? (
+                  <TaskInbox
+                    sessions={inboxSessions}
+                    now={inboxNow}
+                    sessionVariant={inboxVariant}
+                    localUrgentSessionIds={urgentSet}
+                    priorityContext={inboxPriorityContext}
+                    isTeammateTask={isTeammateOwnInboxTask}
+                    activeSessionId={inboxViewedId === activeSessionId ? activeSessionId : undefined}
+                    runningSessionIds={displayRunningSessionIds}
+                    attachedSessionIds={attachedSessionIds}
+                    notifications={sidebarNotifications}
+                    onSessionClick={handleSessionClick}
+                    onOpenSession={handleInboxOpen}
+                    onAction={handleInboxAction}
+                    onRename={handleRename}
+                    onTogglePin={handleTogglePin}
+                    onScheduleAction={handleScheduleAction}
+                  />
+                ) : (
+                  <SidebarOfflineArchive.Provider value={handleInboxAction}>
+                    <PinnedSection
+                      entries={visiblePinnedEntries}
+                      allKnownProjects={visibleProjectUniverse}
+                      renderProject={(
+                        project,
+                        displaySessions,
+                        parentSectionCollapsed,
+                        sessionVariant,
+                      ) => (
+                        <ProjectNodeView
+                          project={project}
+                          displaySessions={displaySessions}
+                          sessionVariant={sessionVariant}
+                          statusFilter={filter.status}
+                          isCollapsed={collapse.collapsed.has(project.projectKey)}
+                          collapsedAttentionTone={
+                            collapse.collapsed.has(project.projectKey)
+                              ? collapsedAttentionToneFor(displaySessions ?? project.sessions)
+                              : null
+                          }
+                          parentSectionCollapsed={parentSectionCollapsed}
+                          lamp={pinnedProjectLamp(displaySessions ?? project.sessions)}
+                          foldExemptSessionIds={pinnedFoldExemptIds}
+                          activeSessionId={activeSessionId}
+                          runningSessionIds={displayRunningSessionIds}
+                          attachedSessionIds={attachedSessionIds}
+                          notifications={sidebarNotifications}
+                          scheduleSessionIndex={automationGroupingIndex}
+                          selectedSessionIds={selectedSessionIds}
+                          disableSessionCollapse={false}
+                          onToggle={collapse.toggle}
+                          isProjectPinned
+                          onToggleProjectPin={handleToggleProjectPin}
+                          onRenameProject={handleProjectAliasChange}
+                          onRemoveFromSidebar={handleRemoveProjectFromSidebar}
+                          onSessionClick={handleSessionClick}
+                          onAction={handleActionClick}
+                          onRename={handleRename}
+                          onTogglePin={handleTogglePin}
+                          onMoveSession={handleMoveSession}
+                          projectOptions={projectPickerOptions}
+                          onScheduleAction={handleScheduleAction}
+                          onCreateInProject={handleCreateInProject}
+                          onOpenConversationSearch={handleOpenConversationSearch}
+                          onOpenInExplorer={handleOpenInExplorer}
+                          onLinkCodexProject={handleLinkCodexProject}
+                          linkingCodexProject={linkingCodexProject === project.projectKey}
+                          onBrowseFiles={handleBrowseFiles}
+                          onArchiveAll={handleArchiveAllInProject}
+                        />
+                      )}
                       activeSessionId={activeSessionId}
+                      runningSessionIds={displayRunningSessionIds}
+                      attachedSessionIds={attachedSessionIds}
+                      notifications={sidebarNotifications}
+                      selectedSessionIds={selectedSessionIds}
+                      onSessionClick={handleSessionClick}
+                      onAction={handleActionClick}
+                      onRename={handleRename}
+                      onTogglePin={handleTogglePin}
+                      onMoveSession={handleMoveSession}
+                      projectOptions={projectPickerOptions}
+                      onReorder={handlePinnedReorder}
+                    />
+                    {/* D 期:主列表 = 混排模型(项目行 + 散排对话 / 对话组,ProjectsSection
+                      内部按 mainListModel 统一排序)。按日期分组与固定 Dialogue 段已删除。 */}
+                    <ProjectsSection
+                      unclassified={visibleUnclassified}
+                      projects={visibleProjectsWithVendor}
+                      dialogues={visibleDialogues}
+                      dialogueActionSessions={dialogueActionSessions}
+                      bots={groups.bots}
+                      onOpenBot={(botId) => navigate(`/bots/${botId}`)}
+                      allKnownProjects={visibleProjectUniverse}
+                      dialogueCount={allGroups.dialogues.length}
+                      allProjectKeysForOrder={gcProjectKeys}
+                      filter={filter}
+                      collapsed={collapse.collapsed}
+                      isAllCollapsed={collapse.isAllCollapsed}
+                      activeSessionId={activeSessionId}
+                      viewedSessionId={viewedSessionId}
+                      priorityContext={projectPriorityContext}
+                      priorityHold={projectPriorityProjection.hold}
                       runningSessionIds={displayRunningSessionIds}
                       attachedSessionIds={attachedSessionIds}
                       notifications={sidebarNotifications}
                       scheduleSessionIndex={automationGroupingIndex}
                       selectedSessionIds={selectedSessionIds}
-                      disableSessionCollapse={false}
-                      onToggle={collapse.toggle}
-                      isProjectPinned
-                      onToggleProjectPin={handleToggleProjectPin}
-                      onRenameProject={handleProjectAliasChange}
-                      onRemoveFromSidebar={handleRemoveProjectFromSidebar}
                       onSessionClick={handleSessionClick}
                       onAction={handleActionClick}
                       onRename={handleRename}
@@ -3841,79 +3969,28 @@ function ExpandedView({
                       onMoveSession={handleMoveSession}
                       projectOptions={projectPickerOptions}
                       onScheduleAction={handleScheduleAction}
+                      onToggleProject={collapse.toggle}
+                      onToggleProjectPin={handleToggleProjectPin}
+                      onRenameProject={handleProjectAliasChange}
+                      onRemoveFromSidebar={handleRemoveProjectFromSidebar}
+                      onCollapseAll={collapse.collapseAll}
+                      onExpandAll={collapse.expandAll}
+                      onCreateProject={handleCreateProject}
                       onCreateInProject={handleCreateInProject}
                       onOpenConversationSearch={handleOpenConversationSearch}
                       onOpenInExplorer={handleOpenInExplorer}
                       onLinkCodexProject={handleLinkCodexProject}
-                      linkingCodexProject={linkingCodexProject === project.projectKey}
+                      linkingCodexProject={linkingCodexProject}
                       onBrowseFiles={handleBrowseFiles}
                       onArchiveAll={handleArchiveAllInProject}
+                      onSearchDialogues={handleSearchDialogues}
+                      onArchiveAllDialogues={handleArchiveAllDialogues}
+                      remoteDeviceIndex={remoteDeviceIndex}
+                      onCreateDialogue={handleCreateDialogue}
+                      isCreateDialogueDisabled={dialogueCreatePending}
                     />
-                  )}
-                  activeSessionId={activeSessionId}
-                  runningSessionIds={displayRunningSessionIds}
-                  attachedSessionIds={attachedSessionIds}
-                  notifications={sidebarNotifications}
-                  selectedSessionIds={selectedSessionIds}
-                  onSessionClick={handleSessionClick}
-                  onAction={handleActionClick}
-                  onRename={handleRename}
-                  onTogglePin={handleTogglePin}
-                  onMoveSession={handleMoveSession}
-                  projectOptions={projectPickerOptions}
-                  onReorder={handlePinnedReorder}
-                />
-                {/* D 期:主列表 = 混排模型(项目行 + 散排对话 / 对话组,ProjectsSection
-                  内部按 mainListModel 统一排序)。按日期分组与固定 Dialogue 段已删除。 */}
-                <ProjectsSection
-                  unclassified={visibleUnclassified}
-                  projects={visibleProjectsWithVendor}
-                  dialogues={visibleDialogues}
-                  dialogueActionSessions={dialogueActionSessions}
-                  bots={groups.bots}
-                  onOpenBot={(botId) => navigate(`/bots/${botId}`)}
-                  allKnownProjects={visibleProjectUniverse}
-                  dialogueCount={allGroups.dialogues.length}
-                  allProjectKeysForOrder={gcProjectKeys}
-                  filter={filter}
-                  collapsed={collapse.collapsed}
-                  isAllCollapsed={collapse.isAllCollapsed}
-                  activeSessionId={activeSessionId}
-                  viewedSessionId={viewedSessionId}
-                  priorityContext={projectPriorityContext}
-                  priorityHold={projectPriorityProjection.hold}
-                  runningSessionIds={displayRunningSessionIds}
-                  attachedSessionIds={attachedSessionIds}
-                  notifications={sidebarNotifications}
-                  scheduleSessionIndex={automationGroupingIndex}
-                  selectedSessionIds={selectedSessionIds}
-                  onSessionClick={handleSessionClick}
-                  onAction={handleActionClick}
-                  onRename={handleRename}
-                  onTogglePin={handleTogglePin}
-                  onMoveSession={handleMoveSession}
-                  projectOptions={projectPickerOptions}
-                  onScheduleAction={handleScheduleAction}
-                  onToggleProject={collapse.toggle}
-                  onToggleProjectPin={handleToggleProjectPin}
-                  onRenameProject={handleProjectAliasChange}
-                  onRemoveFromSidebar={handleRemoveProjectFromSidebar}
-                  onCollapseAll={collapse.collapseAll}
-                  onExpandAll={collapse.expandAll}
-                  onCreateProject={handleCreateProject}
-                  onCreateInProject={handleCreateInProject}
-                  onOpenConversationSearch={handleOpenConversationSearch}
-                  onOpenInExplorer={handleOpenInExplorer}
-                  onLinkCodexProject={handleLinkCodexProject}
-                  linkingCodexProject={linkingCodexProject}
-                  onBrowseFiles={handleBrowseFiles}
-                  onArchiveAll={handleArchiveAllInProject}
-                  onSearchDialogues={handleSearchDialogues}
-                  onArchiveAllDialogues={handleArchiveAllDialogues}
-                  remoteDeviceIndex={remoteDeviceIndex}
-                  onCreateDialogue={handleCreateDialogue}
-                  isCreateDialogueDisabled={dialogueCreatePending}
-                />
+                  </SidebarOfflineArchive.Provider>
+                )}
               </>
             )}
           </div>

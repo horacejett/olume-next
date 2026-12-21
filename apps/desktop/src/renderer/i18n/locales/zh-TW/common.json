@@ -11841,6 +11841,7 @@
       }
     },
     "takeoverMask": {
+      "bindingUnavailable": "暫時無法取得接管狀態。",
       "remoteUser": "遠端使用者",
       "channels": {
         "feishu": "飛書"
@@ -13925,6 +13926,85 @@
           "summary": "分支摘要",
           "system": "狀態"
         }
+      },
+      "inbox": {
+        "thisEvening": "今晚",
+        "tomorrow": "明天",
+        "nextWeek": "下週",
+        "indefinite": "無限期",
+        "custom": "自訂…",
+        "wakeAt": "喚回日期與時間",
+        "timeZone": "本地時間（{{zone}}）",
+        "invalidTime": "請選擇未來一年內的日期與時間。",
+        "inbox": "待處理",
+        "working": "進行中",
+        "snoozed": "稍後處理",
+        "archived": "已處理",
+        "snooze": "稍後處理",
+        "complete": "完成",
+        "wake": "立即取回",
+        "restore": "恢復任務",
+        "process": "標記已處理（歸檔）",
+        "cleared": {
+          "coffee": {
+            "title": "全部搞定啦",
+            "body": "待處理都清空了，泡杯咖啡，歇一會兒吧。"
+          },
+          "sun": {
+            "title": "今天辛苦了",
+            "body": "需要你動手的事都處理完了，起來走走，曬曬太陽。"
+          },
+          "moon": {
+            "title": "享受片刻寧靜",
+            "body": "暫時沒有等你處理的任務，有新進展會再出現在這裡。"
+          },
+          "sprout": {
+            "title": "清清爽爽",
+            "body": "深呼吸，伸個懶腰，給自己留一點空白。"
+          },
+          "armchair": {
+            "title": "收件匣空啦",
+            "body": "找個舒服的姿勢放鬆一下，這是你應得的。"
+          },
+          "music": {
+            "title": "獎勵自己一首歌",
+            "body": "手邊的事都告一段落了，戴上耳機享受一會兒。"
+          }
+        },
+        "snoozeFailed": "無法儲存稍後處理時間，請檢查連線並確認任務所在電腦已更新。",
+        "completeFailed": "無法儲存「完成」，請檢查連線後重試。",
+        "hours": "{{count}} 小時後",
+        "hours_one": "{{count}} 小時後",
+        "hours_other": "{{count}} 小時後",
+        "pendingSync": "待同步",
+        "pendingArchiveSync": "電腦上線後自動歸檔",
+        "offlineCompleteRejectedDirty": "「{{title}}」已退回待處理：worktree 有未提交改動，需確認後再歸檔。",
+        "offlineCompleteRejectedNewActivity": "「{{title}}」已退回待處理：電腦離線期間該任務有新進展。",
+        "offlineCompleteRejectedRunning": "「{{title}}」已退回待處理：該任務正在執行中。",
+        "offlineCompleteRejectedAttached": "「{{title}}」已退回待處理：該任務正被接管或處於共享狀態，未自動歸檔。",
+        "offlineCompleteRejectedPreflight": "「{{title}}」已退回待處理：未能核驗 worktree 狀態，需手動確認後歸檔。",
+        "muteProject": "在收件匣中將此專案靜音",
+        "unmuteProject": "取消專案收件匣靜音",
+        "projectMuteFailed": "無法更新收件匣靜音設定，請重試。"
+      },
+      "offlineArchive": {
+        "queued": "已在本機歸檔，所在電腦上線後自動同步。",
+        "queuedMany": "其中 {{count}} 個任務所在電腦離線，上線後自動同步。",
+        "automationNeedsOnline": "該任務已繫結啟用中的自動化，需等所在電腦上線後再歸檔。",
+        "rejectedDirty": "「{{title}}」未歸檔：worktree 有未提交變更，需確認後再歸檔。",
+        "rejectedNewActivity": "「{{title}}」未歸檔：電腦離線期間該任務有新進展。",
+        "rejectedRunning": "「{{title}}」未歸檔：該任務正在執行中。",
+        "rejectedAttached": "「{{title}}」未歸檔：該任務正被接管或處於共享狀態。",
+        "rejectedPreflight": "「{{title}}」未歸檔：未能核驗 worktree 狀態，需手動確認後歸檔。",
+        "rejectedAutomation": "「{{title}}」未歸檔：該任務已繫結啟用中的自動化，需確認後再歸檔。"
+      },
+      "taskListMode": {
+        "heading": "任務模式",
+        "tasks": "任務列表",
+        "inbox": "收件匣",
+        "enterInbox": "切換到收件匣模式",
+        "leaveInbox": "切換到任務列表模式",
+        "inboxTips": "收件匣使用技巧"
       },
       "projectAction": {
         "rename": "重新命名專案",
