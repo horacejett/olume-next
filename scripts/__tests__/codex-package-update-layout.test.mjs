@@ -10,6 +10,7 @@ import {
   assertPinnedRuntimeAsset,
   assetDigestMatchesUpstream,
   extractArchive,
+  fetchReleaseMeta,
   isTargetLockError,
   readCachedAssetDigest,
   validateCodexPackageDirectory,
@@ -177,4 +178,36 @@ test('Codex package updater treats locked promotion targets as failures', () => 
     assert.equal(isTargetLockError(Object.assign(new Error('locked'), { code })), true);
   }
   assert.equal(isTargetLockError(Object.assign(new Error('missing'), { code: 'ENOENT' })), false);
+});
+
+test('Codex 固定包的元数据限流时可用 gh 核对同一公开发布，保留原来的资产验证', async () => {
+  const tag = 'rust-v' + VERSION;
+  const limited = new Error('HTTP 403 rate limit exceeded: https://api.github.com');
+  const fetchJson = async () => { throw limited; };
+  const meta = { tag_name: tag, assets: [] };
+  const result = await fetchReleaseMeta(tag, { fetchJson, run(file, args, options) {
+    assert.equal(file, 'gh');
+    assert.deepEqual(args, ['api', '--hostname', 'github.com', 'repos/openai/codex/releases/tags/' + tag]);
+    assert.equal(options.env.GH_PROMPT_DISABLED, '1');
+    return JSON.stringify(meta);
+  } });
+  assert.deepEqual(result, meta);
+  assert.throws(() => assertPinnedRuntimeAsset({ version: VERSION, layoutVersion: 1, variant: 'codex' },
+    result, VERSION, WINDOWS_PLATFORM), /digest does not match/);
+  for (const run of [
+    () => { throw new Error('gh unavailable'); },
+    () => 'not json',
+    () => JSON.stringify({ ...meta, tag_name: 'rust-v0.0.1' }),
+  ]) await assert.rejects(fetchReleaseMeta(tag, { fetchJson, run }), limited);
+});
+
+test('普通拒绝、最新版本查询和正常下载都不启动 gh', async () => {
+  let attempts = 0;
+  const run = () => { attempts++; };
+  for (const [tag, msg] of [['rust-v1.2.3', 'HTTP 403 Forbidden'], [null, 'HTTP 429 Too Many Requests']]) {
+    const fetchJson = async () => { throw new Error(msg); };
+    await assert.rejects(fetchReleaseMeta(tag, { fetchJson, run }), { message: msg });
+  }
+  assert.equal(await fetchReleaseMeta('rust-v1.2.3', { fetchJson: async () => 'ok', run }), 'ok');
+  assert.equal(attempts, 0);
 });

@@ -13,7 +13,7 @@
  * 布局，并校验官方 package manifest、入口文件、旁侧资产与目录清单。
  */
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -95,9 +95,25 @@ function ghHeaders() {
   return headers;
 }
 
-async function fetchReleaseMeta(tag) {
+// 只对公开的固定版本查询使用本机 GitHub CLI。下载仍按原清单复核 URL、摘要和平台。
+export async function fetchReleaseMeta(tag, { fetchJson = fetchJsonWithTimeout, run = execFileSync } = {}) {
   const url = tag ? RELEASES_BY_TAG_URL(tag) : RELEASES_LATEST_URL;
-  return fetchJsonWithTimeout(url, { headers: ghHeaders() });
+  try {
+    return await fetchJson(url, { headers: ghHeaders() });
+  } catch (error) {
+    if (!/^rust-v\d+\.\d+\.\d+$/.test(tag) || !/^HTTP (403 rate limit exceeded|429\b)/i.test(error.message)) throw error;
+    let meta;
+    try {
+      meta = JSON.parse(run('gh', ['api', '--hostname', 'github.com', 'repos/openai/codex/releases/tags/' + tag], {
+        encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+        env: { ...process.env, GH_PROMPT_DISABLED: '1' },
+      }));
+    } catch {
+      throw error;
+    }
+    if (meta?.tag_name !== tag || !Array.isArray(meta.assets)) throw error;
+    return meta;
+  }
 }
 
 function versionFromTag(tag) {
