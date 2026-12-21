@@ -2394,6 +2394,7 @@ export function registerVoiceInputIpc(): void {
       refiner,
       audioGate,
       pauseRefinementEnabled: true,
+      prefetchShortSentence: true,
       recoveryErrorMessage: voiceContext ? getVoiceInputRateLimitMessage : undefined,
       logger,
       callbacks: {
