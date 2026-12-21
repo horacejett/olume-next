@@ -21,7 +21,7 @@ export interface SubagentModelSettings {
 }
 
 /** Codex Subagent 卡片可展示的 reasoning effort。 */
-export const CODEX_SUBAGENT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
+export const CODEX_SUBAGENT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'] as const;
 
 export type SubagentModelSettingsPatch = Partial<SubagentModelSettings>;
 

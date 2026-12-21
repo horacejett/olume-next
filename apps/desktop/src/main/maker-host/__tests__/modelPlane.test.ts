@@ -311,7 +311,7 @@ describe('registry overlay 只作用于账号返回的型号(xAI 无账号快照
     },
   );
 
-  it('missing defaults retain returned roots and aliases using supported medium intent', () => {
+  it('missing defaults retain returned roots and aliases using supported high intent', () => {
     setActiveCatalog(
       baseCatalog([
         gpt6Entry({ defaultEffort: undefined }),
@@ -323,10 +323,10 @@ describe('registry overlay 只作用于账号返回的型号(xAI 无账号快照
       ]),
     );
     seedCodexAccount('gpt-6');
-    expect(models('openai', 'codex')).toMatchObject([{ id: 'gpt-6', defaultEffort: 'medium' }]);
+    expect(models('openai', 'codex')).toMatchObject([{ id: 'gpt-6', defaultEffort: 'high' }]);
     expect(models('openai', 'claude-code')).toMatchObject([
-      { id: 'chatgpt/gpt-6', defaultEffort: 'medium' },
-      { id: 'chatgpt/gpt-6[1m]', defaultEffort: 'medium' },
+      { id: 'chatgpt/gpt-6', defaultEffort: 'high' },
+      { id: 'chatgpt/gpt-6[1m]', defaultEffort: 'high' },
     ]);
     expect(getModelPlaneWarnings()).toEqual([]);
   });
@@ -1117,25 +1117,19 @@ describe('本地 override(local 永远最高)', () => {
 describe('cross-harness defaults', () => {
   it('keeps discovered native/Pi models enabled and makes the Claude Code bridge opt-in', () => {
     setActiveCatalog(baseCatalog([gpt6Entry({ defaultEnabled: true })]));
+    const baselinePi = models('openai', 'pi');
     seedCodexAccount('gpt-6');
     expect(models('openai', 'codex').find((m) => m.id === 'gpt-6')?.defaultEnabled).toBe(true);
     expect(
       models('openai', 'claude-code').find((m) => m.id === 'chatgpt/gpt-6')?.defaultEnabled,
     ).toBe(false);
-    // Pi 的账号发现成员保持启用并排在账号位置;其余 Pi 名单仍是随包原生名单
-    // (sortOrder 按账号顺序整体重排,不参与比较)。
     const withoutOrder = (list: readonly CatalogModel[] = []) =>
       list.map(({ sortOrder: _sortOrder, ...model }) => model);
     const pi = models('openai', 'pi');
     expect(pi[0]).toMatchObject({ id: 'chatgpt/gpt-6' });
     expect(pi[0]?.defaultEnabled).not.toBe(false);
     expect(withoutOrder(pi.slice(1))).toEqual(
-      withoutOrder(
-        withNativeMetadata(
-          'openai',
-          BUNDLED_CATALOG.providers.find((p) => p.id === 'openai')?.models.pi,
-        ),
-      ),
+      withoutOrder(baselinePi),
     );
     setActiveCatalog(
       baseCatalog([

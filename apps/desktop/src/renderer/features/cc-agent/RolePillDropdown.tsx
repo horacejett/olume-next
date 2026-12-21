@@ -38,7 +38,7 @@ function simplifyModelName(model: string): string {
 
 // 各模型档位集合不同,信号条没有稳定含义。已知档才写词表里的短文案,
 // 未知值不显示,也不再默默掉回 medium。
-const WORKER_EFFORT_LEVELS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+const WORKER_EFFORT_LEVELS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']);
 
 function workerEffortLabel(t: (key: string) => string, effort: string | null): string | null {
   if (!effort || !WORKER_EFFORT_LEVELS.has(effort)) return null;

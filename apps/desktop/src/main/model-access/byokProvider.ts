@@ -48,7 +48,7 @@ export function buildByokProvider({ provider, credential }: ByokConnection): Pro
       const defaults = model.perAgent[agent]!;
       const declaredEfforts = defaults.efforts ?? model.efforts ?? [];
       const efforts =
-        agent === 'pi' ? declaredEfforts.filter((effort) => effort !== 'ultra') : declaredEfforts;
+        agent === 'pi' ? declaredEfforts.filter((effort) => effort !== 'ultra' && effort !== 'persistent') : declaredEfforts;
       const defaultEffort =
         defaults.defaultEffort !== undefined ? defaults.defaultEffort : model.defaultEffort;
       const price = (value: number | undefined) =>
@@ -108,7 +108,7 @@ export function buildByokProvider({ provider, credential }: ByokConnection): Pro
         undefined, defaults.defaultEffort,
       ));
       if (agent === 'pi') {
-        resolved.efforts = resolved.efforts.filter(effort => effort !== 'ultra');
+        resolved.efforts = resolved.efforts.filter(effort => effort !== 'ultra' && effort !== 'persistent');
         if (resolved.defaultEffort && !resolved.efforts.includes(resolved.defaultEffort)) resolved.defaultEffort = null;
       }
       resolved.defaultEnabled = (defaults.defaultEnabled ?? model.defaultEnabled ?? true) &&
@@ -162,9 +162,11 @@ export function byokNativeConfigs(providers: readonly Provider[]): CustomProvide
             ...(model.route ? { route: model.route } : {}),
             supportsImageInput: model.supportsImageInput,
             reasoning: model.efforts.length > 0,
-            reasoningEfforts: model.efforts.filter((effort) => effort !== 'ultra'),
+            reasoningEfforts: model.efforts.filter((effort) => effort !== 'ultra' && effort !== 'persistent'),
             reasoningDefaultEffort:
-              model.defaultEffort === 'ultra' ? undefined : (model.defaultEffort ?? undefined),
+              model.defaultEffort === 'ultra' || model.defaultEffort === 'persistent'
+                ? undefined
+                : (model.defaultEffort ?? undefined),
           })),
         },
       },

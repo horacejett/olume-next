@@ -140,6 +140,7 @@ const EFFORT_RANK: Record<Effort, number> = {
   xhigh: 4,
   max: 5,
   ultra: 6,
+  persistent: 7,
 };
 
 /** 取一组 effort 里的最低档;空 → null。 */

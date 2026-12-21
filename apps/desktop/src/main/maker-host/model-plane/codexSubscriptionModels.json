@@ -1,0 +1,746 @@
+{
+  "models": [
+    {
+      "id": "openai/gpt-6.2-sol",
+      "name": "GPT-6.2 Sol",
+      "status": "active",
+      "sortOrder": 13,
+      "routes": [
+        {
+          "providerId": "openai",
+          "modelId": "gpt-6.2-sol",
+          "agents": [
+            "claude-code",
+            "codex"
+          ],
+          "defaults": {
+            "supportsFastMode": true,
+            "contextWindow": 500000
+          },
+          "referencePriceGroup": "global"
+        }
+      ],
+      "nativeApi": "openai-responses",
+      "modelRef": "openai/gpt-6.2-sol",
+      "perAgent": {
+        "codex": {
+          "contextWindow": 500000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ]
+        },
+        "claude-code": {
+          "contextWindow": 500000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        }
+      }
+    },
+    {
+      "id": "openai/gpt-6.1-terra",
+      "name": "GPT-6.1 Terra",
+      "status": "active",
+      "routes": [
+        {
+          "providerId": "openai",
+          "modelId": "gpt-6.1-terra",
+          "agents": [
+            "claude-code",
+            "codex"
+          ],
+          "referencePriceGroup": "global"
+        }
+      ],
+      "nativeApi": "openai-responses",
+      "modelRef": "openai/gpt-6.1-terra",
+      "perAgent": {
+        "codex": {
+          "contextWindow": 272000
+        },
+        "claude-code": {
+          "contextWindow": 272000
+        }
+      }
+    },
+    {
+      "id": "openai/gpt-6-cyber",
+      "name": "GPT-6 Cyber",
+      "status": "active",
+      "routes": [
+        {
+          "providerId": "openai",
+          "modelId": "gpt-6-cyber",
+          "agents": [
+            "claude-code",
+            "codex"
+          ],
+          "referencePriceGroup": "global"
+        }
+      ],
+      "nativeApi": "openai-responses",
+      "modelRef": "openai/gpt-6-cyber",
+      "sortOrder": 26,
+      "defaultEnabled": false,
+      "perAgent": {
+        "codex": {
+          "contextWindow": 272000
+        },
+        "claude-code": {
+          "contextWindow": 272000
+        }
+      }
+    },
+    {
+      "id": "openai/gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "status": "active",
+      "routes": [
+        {
+          "providerId": "openai",
+          "modelId": "gpt-6.3-astra",
+          "agents": [
+            "claude-code",
+            "codex"
+          ],
+          "referencePriceGroup": "global",
+          "defaults": {
+            "supportsFastMode": true
+          }
+        }
+      ],
+      "nativeApi": "openai-responses",
+      "modelRef": "openai/gpt-6.3-astra",
+      "perAgent": {
+        "codex": {
+          "contextWindow": 272000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ]
+        },
+        "claude-code": {
+          "contextWindow": 272000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        }
+      },
+      "sortOrder": 10
+    },
+    {
+      "id": "openai/gpt-6.2-astra",
+      "name": "GPT-6.2 Astra",
+      "status": "active",
+      "routes": [
+        {
+          "providerId": "openai",
+          "modelId": "gpt-6.2-astra",
+          "agents": [
+            "claude-code",
+            "codex"
+          ],
+          "referencePriceGroup": "global",
+          "defaults": {
+            "supportsFastMode": true
+          }
+        }
+      ],
+      "nativeApi": "openai-responses",
+      "modelRef": "openai/gpt-6.2-astra",
+      "perAgent": {
+        "codex": {
+          "contextWindow": 272000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ]
+        },
+        "claude-code": {
+          "contextWindow": 272000,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        }
+      },
+      "sortOrder": 11
+    }
+  ],
+  "baseModels": [
+    {
+      "id": "openai/gpt-6.2-sol",
+      "aliases": [
+        "gpt-6.2-sol"
+      ],
+      "defaults": {
+        "name": "GPT-6.2 Sol",
+        "group": "gpt",
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "defaultEffort": "high",
+        "supportsImageInput": true,
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "mode": "chat",
+        "modalities": {
+          "input": [
+            "text",
+            "image"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "officialDocs": "https://developers.openai.com/api/docs/models/gpt-6.2-sol"
+      },
+      "referencePriceGroups": [
+        {
+          "id": "global",
+          "prices": [
+            {
+              "currency": "USD",
+              "variant": "standard",
+              "inputPerMtok": 2,
+              "outputPerMtok": 10,
+              "cacheReadPerMtok": 0.1,
+              "cacheWritePerMtok": 2.5,
+              "maxInputTokens": 272001,
+              "effectiveFrom": "2026-11-17",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+                "verifiedAt": "2026-11-18"
+              }
+            },
+            {
+              "currency": "USD",
+              "variant": "standard",
+              "inputPerMtok": 4,
+              "outputPerMtok": 15,
+              "cacheReadPerMtok": 0.2,
+              "cacheWritePerMtok": 5,
+              "minInputTokens": 272001,
+              "effectiveFrom": "2026-11-17",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+                "verifiedAt": "2026-11-18"
+              }
+            },
+            {
+              "currency": "USD",
+              "variant": "fast",
+              "inputPerMtok": 4,
+              "outputPerMtok": 20,
+              "cacheReadPerMtok": 0.2,
+              "cacheWritePerMtok": 5,
+              "maxInputTokens": 272001,
+              "effectiveFrom": "2026-11-17",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+                "verifiedAt": "2026-11-18"
+              }
+            },
+            {
+              "currency": "USD",
+              "variant": "fast",
+              "inputPerMtok": 8,
+              "outputPerMtok": 30,
+              "cacheReadPerMtok": 0.4,
+              "cacheWritePerMtok": 10,
+              "minInputTokens": 272001,
+              "effectiveFrom": "2026-11-17",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+                "verifiedAt": "2026-11-18"
+              }
+            },
+            {
+              "currency": "USD",
+              "variant": "batch",
+              "inputPerMtok": 1,
+              "outputPerMtok": 5,
+              "cacheReadPerMtok": 0.05,
+              "cacheWritePerMtok": 1.25,
+              "maxInputTokens": 272001,
+              "effectiveFrom": "2026-11-17",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+                "verifiedAt": "2026-11-18"
+              }
+            },
+            {
+              "currency": "USD",
+              "variant": "batch",
+              "inputPerMtok": 2,
+              "outputPerMtok": 7.5,
+              "cacheReadPerMtok": 0.1,
+              "cacheWritePerMtok": 2.5,
+              "minInputTokens": 272001,
+              "effectiveFrom": "2026-11-17",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+                "verifiedAt": "2026-11-18"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "openai/gpt-6.1-terra",
+      "aliases": [
+        "gpt-6.1-terra"
+      ],
+      "defaults": {
+        "name": "GPT-6.1 Terra",
+        "group": "gpt",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "defaultEffort": "high",
+        "supportsImageInput": true,
+        "description": "OpenAI GPT-6.1 Terra for visual reasoning, computer use and natural writing",
+        "mode": "chat",
+        "modalities": {
+          "input": [
+            "text",
+            "image"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "officialDocs": "https://developers.openai.com/api/docs/models/gpt-6.1-terra"
+      },
+      "referencePriceGroups": [
+        {
+          "id": "global",
+          "prices": [
+            {
+              "currency": "USD",
+              "variant": "standard",
+              "inputPerMtok": 1,
+              "outputPerMtok": 5,
+              "cacheReadPerMtok": 0.05,
+              "cacheWritePerMtok": 1.25,
+              "effectiveFrom": "2026-10-26",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/pricing",
+                "verifiedAt": "2026-11-12"
+              },
+              "maxInputTokens": 272001
+            },
+            {
+              "currency": "USD",
+              "variant": "fast",
+              "inputPerMtok": 2,
+              "outputPerMtok": 10,
+              "cacheReadPerMtok": 0.1,
+              "cacheWritePerMtok": 2.5,
+              "effectiveFrom": "2026-10-26",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/pricing",
+                "verifiedAt": "2026-11-12"
+              },
+              "maxInputTokens": 272001
+            },
+            {
+              "currency": "USD",
+              "variant": "fast",
+              "inputPerMtok": 4,
+              "outputPerMtok": 15,
+              "cacheReadPerMtok": 0.2,
+              "cacheWritePerMtok": 5,
+              "effectiveFrom": "2026-10-26",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/pricing",
+                "verifiedAt": "2026-11-12"
+              },
+              "minInputTokens": 272001
+            },
+            {
+              "currency": "USD",
+              "variant": "batch",
+              "inputPerMtok": 0.5,
+              "outputPerMtok": 2.5,
+              "cacheReadPerMtok": 0.025,
+              "cacheWritePerMtok": 0.625,
+              "effectiveFrom": "2026-10-26",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/pricing",
+                "verifiedAt": "2026-11-12"
+              },
+              "maxInputTokens": 272001
+            },
+            {
+              "currency": "USD",
+              "variant": "batch",
+              "inputPerMtok": 1,
+              "outputPerMtok": 3.75,
+              "cacheReadPerMtok": 0.05,
+              "cacheWritePerMtok": 1.25,
+              "minInputTokens": 272001,
+              "effectiveFrom": "2026-10-26",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/pricing",
+                "verifiedAt": "2026-11-12"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "openai/gpt-6-cyber",
+      "aliases": [
+        "gpt-6-cyber"
+      ],
+      "defaults": {
+        "name": "GPT-6 Cyber",
+        "description": "OpenAI cyber security reasoning model; access requires Daybreak Red approval",
+        "group": "gpt",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "efforts": [],
+        "defaultEffort": null,
+        "supportsImageInput": true,
+        "modalities": {
+          "input": [
+            "text",
+            "image"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "officialDocs": "https://developers.openai.com/api/docs/models/gpt-6-cyber"
+      },
+      "referencePriceGroups": [
+        {
+          "id": "global",
+          "prices": [
+            {
+              "currency": "USD",
+              "variant": "standard",
+              "inputPerMtok": 20,
+              "outputPerMtok": 100,
+              "effectiveFrom": "2026-11-05",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/pricing",
+                "verifiedAt": "2026-11-17"
+              },
+              "cacheReadPerMtok": 2,
+              "cacheWritePerMtok": 25,
+              "maxInputTokens": 272001
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "openai/gpt-6.3-astra",
+      "aliases": [
+        "gpt-6.3-astra"
+      ],
+      "defaults": {
+        "name": "GPT-6.3 Astra",
+        "group": "gpt",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "defaultEffort": "high",
+        "supportsImageInput": true,
+        "mode": "chat",
+        "modalities": {
+          "input": [
+            "text",
+            "image"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "officialDocs": "https://developers.openai.com/api/docs/models/gpt-6.3-astra"
+      },
+      "referencePriceGroups": [
+        {
+          "id": "global",
+          "prices": [
+            {
+              "currency": "USD",
+              "variant": "standard",
+              "inputPerMtok": 8,
+              "outputPerMtok": 40,
+              "effectiveFrom": "2026-12-11",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+                "verifiedAt": "2026-12-11"
+              },
+              "cacheReadPerMtok": 0.4,
+              "cacheWritePerMtok": 10,
+              "maxInputTokens": 272001
+            },
+            {
+              "currency": "USD",
+              "variant": "standard",
+              "inputPerMtok": 16,
+              "outputPerMtok": 60,
+              "effectiveFrom": "2026-12-11",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+                "verifiedAt": "2026-12-11"
+              },
+              "cacheReadPerMtok": 0.8,
+              "cacheWritePerMtok": 20,
+              "minInputTokens": 272001
+            },
+            {
+              "currency": "USD",
+              "variant": "fast",
+              "inputPerMtok": 16,
+              "outputPerMtok": 80,
+              "effectiveFrom": "2026-12-11",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+                "verifiedAt": "2026-12-11"
+              },
+              "cacheReadPerMtok": 0.8,
+              "cacheWritePerMtok": 20,
+              "maxInputTokens": 272001
+            },
+            {
+              "currency": "USD",
+              "variant": "fast",
+              "inputPerMtok": 32,
+              "outputPerMtok": 120,
+              "effectiveFrom": "2026-12-11",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+                "verifiedAt": "2026-12-11"
+              },
+              "cacheReadPerMtok": 1.6,
+              "cacheWritePerMtok": 40,
+              "minInputTokens": 272001
+            },
+            {
+              "currency": "USD",
+              "variant": "batch",
+              "inputPerMtok": 4,
+              "outputPerMtok": 20,
+              "cacheReadPerMtok": 0.2,
+              "cacheWritePerMtok": 5,
+              "maxInputTokens": 272001,
+              "effectiveFrom": "2026-12-11",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+                "verifiedAt": "2026-12-11"
+              }
+            },
+            {
+              "currency": "USD",
+              "variant": "batch",
+              "inputPerMtok": 8,
+              "outputPerMtok": 30,
+              "cacheReadPerMtok": 0.4,
+              "cacheWritePerMtok": 10,
+              "minInputTokens": 272001,
+              "effectiveFrom": "2026-12-11",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+                "verifiedAt": "2026-12-11"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "openai/gpt-6.2-astra",
+      "aliases": [
+        "gpt-6.2-astra"
+      ],
+      "defaults": {
+        "name": "GPT-6.2 Astra",
+        "group": "gpt",
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "defaultEffort": "high",
+        "supportsImageInput": true,
+        "mode": "chat",
+        "modalities": {
+          "input": [
+            "text",
+            "image"
+          ],
+          "output": [
+            "text"
+          ]
+        },
+        "officialDocs": "https://developers.openai.com/api/docs/models/gpt-6.2-astra"
+      },
+      "referencePriceGroups": [
+        {
+          "id": "global",
+          "prices": [
+            {
+              "currency": "USD",
+              "variant": "standard",
+              "inputPerMtok": 8,
+              "outputPerMtok": 40,
+              "effectiveFrom": "2026-11-17",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
+                "verifiedAt": "2026-11-18"
+              },
+              "cacheReadPerMtok": 0.4,
+              "cacheWritePerMtok": 10,
+              "maxInputTokens": 272001
+            },
+            {
+              "currency": "USD",
+              "variant": "standard",
+              "inputPerMtok": 16,
+              "outputPerMtok": 60,
+              "effectiveFrom": "2026-11-17",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
+                "verifiedAt": "2026-11-18"
+              },
+              "cacheReadPerMtok": 0.8,
+              "cacheWritePerMtok": 20,
+              "minInputTokens": 272001
+            },
+            {
+              "currency": "USD",
+              "variant": "fast",
+              "inputPerMtok": 16,
+              "outputPerMtok": 80,
+              "cacheReadPerMtok": 0.8,
+              "cacheWritePerMtok": 20,
+              "maxInputTokens": 272001,
+              "effectiveFrom": "2026-11-17",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
+                "verifiedAt": "2026-11-18"
+              }
+            },
+            {
+              "currency": "USD",
+              "variant": "fast",
+              "inputPerMtok": 32,
+              "outputPerMtok": 120,
+              "cacheReadPerMtok": 1.6,
+              "cacheWritePerMtok": 40,
+              "minInputTokens": 272001,
+              "effectiveFrom": "2026-11-17",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
+                "verifiedAt": "2026-11-18"
+              }
+            },
+            {
+              "currency": "USD",
+              "variant": "batch",
+              "inputPerMtok": 4,
+              "outputPerMtok": 20,
+              "cacheReadPerMtok": 0.2,
+              "cacheWritePerMtok": 5,
+              "maxInputTokens": 272001,
+              "effectiveFrom": "2026-11-17",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
+                "verifiedAt": "2026-11-18"
+              }
+            },
+            {
+              "currency": "USD",
+              "variant": "batch",
+              "inputPerMtok": 8,
+              "outputPerMtok": 30,
+              "cacheReadPerMtok": 0.4,
+              "cacheWritePerMtok": 10,
+              "minInputTokens": 272001,
+              "effectiveFrom": "2026-11-17",
+              "source": {
+                "kind": "provider-official",
+                "url": "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
+                "verifiedAt": "2026-11-18"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

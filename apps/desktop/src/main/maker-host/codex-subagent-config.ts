@@ -14,7 +14,7 @@ export interface CodexSubagentRouteSnapshot {
   catalogModel: string;
   /** undefined = 保留 spawn_agent 选择的档位；null = 显式删除 effort。 */
   reasoningEffort?:
-    'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | null;
+    'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent' | null;
 }
 
 export interface CodexSmartSubagentConfig {

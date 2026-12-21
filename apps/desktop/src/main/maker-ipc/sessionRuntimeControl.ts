@@ -424,6 +424,7 @@ const EFFORT_ORDER: readonly Effort[] = [
   'xhigh',
   'max',
   'ultra',
+  'persistent',
 ];
 
 export function resolveCompatibleSessionRuntimeEffort(

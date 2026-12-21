@@ -47,7 +47,7 @@ export const PLUGIN_TASK_AGENT_KINDS = ['cc', 'codex', 'pi'] as const;
 export type PluginTaskAgentKind = (typeof PLUGIN_TASK_AGENT_KINDS)[number];
 
 /** 插件任务可选的思考强度(与 worker 同集合;包含 minimal)。 */
-export const PLUGIN_TASK_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
+export const PLUGIN_TASK_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'] as const;
 export type PluginTaskEffort = (typeof PLUGIN_TASK_EFFORTS)[number];
 
 /** 单插件的任务配置(全部可缺省;缺省语义见文件头)。 */

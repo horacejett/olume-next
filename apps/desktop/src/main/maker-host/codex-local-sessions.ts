@@ -311,7 +311,7 @@ interface CodexThreadSummary {
   cwd: string;
   workspaceKind: 'project' | 'dialogue';
   model: string;
-  effort: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+  effort: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
   permissionMode: 'ask' | 'auto' | 'bypassPermissions';
   tokensUsed: number;
   createdAt: number;
@@ -5338,7 +5338,7 @@ function isLikelyThreadId(id: string): boolean {
 }
 
 function normalizeEffort(raw: string): CodexThreadSummary['effort'] {
-  if (raw === 'minimal' || raw === 'low' || raw === 'medium' || raw === 'high' || raw === 'xhigh' || raw === 'max' || raw === 'ultra') {
+  if (raw === 'minimal' || raw === 'low' || raw === 'medium' || raw === 'high' || raw === 'xhigh' || raw === 'max' || raw === 'ultra' || raw === 'persistent') {
     return raw;
   }
   return 'high';

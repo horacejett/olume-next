@@ -6,7 +6,7 @@ export interface ScheduledModelBaseline {
   agentKind: MakerAgentKindWire;
   model: string;
   providerId: string | null;
-  effort: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | null;
+  effort: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent' | null;
   fastMode: boolean | 'ultrafast';
 }
 
@@ -22,7 +22,7 @@ export function parseScheduledModelBaseline(value: unknown): ScheduledModelBasel
       !['claude-code', 'codex', 'pi'].includes(parsed.agentKind) ||
       typeof parsed.model !== 'string' || !parsed.model ||
       (parsed.providerId !== null && typeof parsed.providerId !== 'string') ||
-      (effort !== null && !['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(effort)) ||
+      (effort !== null && !['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'].includes(effort)) ||
       (typeof parsed.fastMode !== 'boolean' && parsed.fastMode !== 'ultrafast')) return null;
     return { ...parsed, effort };
   } catch {

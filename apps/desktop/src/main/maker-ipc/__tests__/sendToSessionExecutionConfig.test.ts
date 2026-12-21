@@ -161,6 +161,20 @@ describe('resolveSendToSessionExecutionConfig', () => {
     },
   );
 
+  it('only downgrades inherited persistent effort when the target supports up to ultra', () => {
+    const route = {
+      source: { ...fableSource(), effort: 'persistent' as const },
+      overrides: { agentKind: 'codex' as const, model: 'gpt-5.6-sol' },
+      availableModels: available('codex'),
+      providerRouting: providerRouting(),
+      hasCindyAiApiKey: true,
+    };
+    expect(resolveSendToSessionExecutionConfig(route)).toMatchObject({ ok: true, config: { effort: 'ultra' } });
+    expect(resolveSendToSessionExecutionConfig({
+      ...route, overrides: { ...route.overrides, effort: 'persistent' },
+    })).toMatchObject({ ok: false });
+  });
+
   it('resolves Claude/Fable → Codex/gpt with explicit effort and clears the old provider', () => {
     expect(resolveSendToSessionExecutionConfig({
       source: fableSource(),

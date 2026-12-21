@@ -1934,9 +1934,9 @@ describe('OrcaWorkerCreationService', () => {
     }));
   });
 
-  it('cascades inherited ultra effort down to xhigh when the model tops out at xhigh (issue #352)', async () => {
+  it.each(['ultra', 'persistent'] as const)('cascades inherited %s effort down to xhigh when the model tops out at xhigh (issue #352)', async (effort) => {
     const { deps, service } = createDeps({
-      getWorkerDefaults: vi.fn(() => ({ model: 'gpt-5.4-mini', effort: 'ultra', fastMode: false })),
+      getWorkerDefaults: vi.fn(() => ({ model: 'gpt-5.4-mini', effort, fastMode: false })),
     });
 
     await expect(
@@ -1950,7 +1950,7 @@ describe('OrcaWorkerCreationService', () => {
       ok: true,
       resolved: {
         model: 'gpt-5.4-mini',
-        // ultra 无对应档 → 级联到最高兼容档 xhigh,而不是掉回 defaultEffort(high)。
+        // 继承的强度无对应档 → 级联到最高兼容档 xhigh,而不是掉回 defaultEffort(high)。
         effort: 'xhigh',
       },
     });

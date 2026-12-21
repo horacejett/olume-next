@@ -70,6 +70,7 @@ import {
   type ProviderWireProtocol,
 } from '@cindy/model-providers';
 
+import codexSubscriptionModels from './model-plane/codexSubscriptionModels.json';
 import { selectDefaultModels } from './model-default-selection.js';
 
 import { CURRENT_CINDY_REGION } from '../../shared/brandRegion.js';
@@ -877,6 +878,7 @@ function assembleRoot(
   preserveDeclarationOrder = false,
   connectionId = providerId,
   accountModels: readonly CatalogModel[] = [],
+  registry = (base ?? BUNDLED_CATALOG).modelRegistry,
 ): CatalogModel[] {
   const rootPlan = plan.roots.get(rootPlanKey(providerId, agent));
   let out = applyRootRegistryPlan(models, rootPlan, materializeRegistry);
@@ -897,7 +899,6 @@ function assembleRoot(
       };
     });
   }
-  const registry = (base ?? BUNDLED_CATALOG).modelRegistry;
   if ((registry?.schemaVersion ?? 0) >= 4) {
     const live = new Map(models.map((model) => [model.id, model]));
     out = out.map((model) => {
@@ -935,9 +936,9 @@ function applyLayeredConsumer(
   providerId: string,
   agent: RootAgentKind,
   plan: ModelPlaneRegistryPlan,
+  registry = (base ?? BUNDLED_CATALOG).modelRegistry,
 ): CatalogModel {
   const overlaid = applyRegistryConsumerOverlay(model, providerId, agent, model.id, plan);
-  const registry = (base ?? BUNDLED_CATALOG).modelRegistry;
   return (registry?.schemaVersion ?? 0) >= 4
     ? applyModelMetadata(
         overlaid,
@@ -1200,6 +1201,39 @@ function projectXdGatewayMediaModels(
   };
 }
 
+// 取自 v0.1.192 与 v0.1.198 公共 model-registry.json 中一致的 OpenAI 订阅条目。
+// 仅在订阅投影时补充缺失元数据。云端目录、缓存版本和账号实际可用模型均保持原样。
+function withCodexSubscriptionMetadata(registry: Catalog['modelRegistry']): Catalog['modelRegistry'] {
+  if (registry?.schemaVersion !== 6) return registry;
+  const extra = codexSubscriptionModels as Required<Pick<typeof registry, 'models' | 'baseModels'>>;
+  const missing = extra.models.filter(({ id, routes }) =>
+    !registry.models.some(entry => entry.id === id) && !findBaseModel(registry, id) &&
+    routes.every(({ modelId }) =>
+      !findModelRegistryRoute(registry, 'openai', modelId) && !findBaseModel(registry, modelId),
+    ),
+  );
+  if (!missing.length) return registry;
+  const ids = new Set(missing.map(model => model.modelRef));
+  return {
+    ...registry,
+    models: [...registry.models, ...missing],
+    baseModels: [...(registry.baseModels ?? []), ...extra.baseModels.filter(entry => ids.has(entry.id))],
+  };
+}
+
+function withoutCodexOnlyCapabilities(model: CatalogModel): CatalogModel {
+  if (!model.supportsUltrafastMode && !model.efforts.includes('persistent') &&
+      !model.displayEfforts?.includes('persistent') && model.defaultEffort !== 'persistent') return model;
+  const efforts = model.efforts.filter(effort => effort !== 'persistent');
+  return {
+    ...model,
+    efforts,
+    ...(model.displayEfforts ? { displayEfforts: model.displayEfforts.filter(effort => effort !== 'persistent') } : {}),
+    defaultEffort: model.defaultEffort === 'persistent' ? defaultEffortForCapabilities(efforts) : model.defaultEffort,
+    ...(model.supportsUltrafastMode ? { supportsUltrafastMode: false } : {}),
+  };
+}
+
 function computeMerged(): Catalog {
   const source = base ?? BUNDLED_CATALOG;
   const b =
@@ -1212,7 +1246,8 @@ function computeMerged(): Catalog {
       : projectUnverifiedCatalogFallbackForBuildRegion(source, CURRENT_CINDY_REGION);
   // registry 消费计划(实体化/overlay/retired/bridge 门控)一次算好;单 route 的
   // 作者错误隔离进 warnings,由刷新路径读走打日志,不拖垮其余条目。
-  const plan = planRegistryRoots(b.modelRegistry);
+  const codexRegistry = withCodexSubscriptionMetadata(b.modelRegistry);
+  const plan = planRegistryRoots(codexRegistry);
   lastPlanWarnings = plan.warnings;
   // XD 的模型成员与媒体清单都由下方 `/models` 权威重建。Catalog 只保留 provider
   // 身份壳；其中残留的旧媒体字段不得成为第二事实源。
@@ -1334,7 +1369,7 @@ function computeMerged(): Catalog {
       // 成员只来自账号清单(本机 Codex 的 models_cache / app-server model/list,独立账号
       // 写入自身配置);registry 不补账号没返回的型号。
       const root = assembleRoot(
-        'openai', 'codex', p.models.codex ?? [], plan, false, false, p.id, accountCodex,
+        'openai', 'codex', p.models.codex ?? [], plan, false, false, p.id, accountCodex, codexRegistry,
       );
       const withRoot: Provider = { ...p, models: { ...p.models, codex: root } };
       const remoteExcluded =
@@ -1352,7 +1387,7 @@ function computeMerged(): Catalog {
           'claude-code',
           model.id,
           {
-            ...applyLayeredConsumer(model, 'openai', 'claude-code', plan),
+            ...applyLayeredConsumer(model, 'openai', 'claude-code', plan, codexRegistry),
             ...(model.contextWindowMax !== undefined
               ? { contextWindowMax: model.contextWindowMax }
               : {}),
@@ -1911,7 +1946,7 @@ function computeMerged(): Catalog {
         const rootId = metadataProviderId === 'openai'
           ? model.id.replace(/^chatgpt\//, '') : model.id;
         const matched = findModelRegistryRoute(
-          b.modelRegistry, metadataProviderId, rootId,
+          isOpenAiSubscriptionProvider(provider) ? codexRegistry : b.modelRegistry, metadataProviderId, rootId,
           agent === 'pi' ? undefined : agent as RootAgentKind,
         );
         const identity = matched?.entry.modelRef ?? findBaseModel(b.modelRegistry, rootId)?.id;
@@ -1942,11 +1977,10 @@ function computeMerged(): Catalog {
       }),
     ])),
   }));
-  // Ultrafast is a native Codex account capability; bridge aliases cannot inherit it.
+  // 只有原生 Codex 支持超快模式和持久推理，桥接引擎不继承这两项能力。
   providers = providers.map(provider => ({ ...provider, models: Object.fromEntries(
     Object.entries(provider.models).map(([agent, models]) => [agent,
-      agent === 'codex' ? models : models?.map(model => model.supportsUltrafastMode
-        ? { ...model, supportsUltrafastMode: false } : model),
+      agent === 'codex' ? models : models?.map(withoutCodexOnlyCapabilities),
     ]),
   ) }));
   providers = providers.map((provider) => projectSelectionAliases(provider, modelRegistry, {

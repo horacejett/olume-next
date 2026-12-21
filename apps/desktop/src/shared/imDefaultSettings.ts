@@ -1,7 +1,7 @@
 export type ImDefaultAgentKind = 'claude-code' | 'codex' | 'pi';
 export type ImDefaultPermissionMode =
   'ask' | 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions';
-export type ImDefaultEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+export type ImDefaultEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
 /**
  * IM channel scopes that keep independent new-conversation routing preferences.
  * 'telegram' 指个人 Telegram bot(main/im/telegram);官方 Telegram hook 通道
@@ -100,6 +100,7 @@ const EFFORTS = new Set<ImDefaultEffort>([
   'xhigh',
   'max',
   'ultra',
+  'persistent',
 ]);
 const PERMISSION_MODES = new Set<ImDefaultPermissionMode>([
   'ask',
