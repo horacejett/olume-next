@@ -15,6 +15,7 @@ import { getDeviceLinkInvokeContext, runDeviceLinkInvokeContext } from '../../de
 import { resolveSafe } from '../../imageCacheStore.js';
 import { throwIpcError } from '../../utils/ipcValidate.js';
 import { isIpcError } from '../../../shared/ipc-errors.js';
+import { resolvePluginImDispatchPolicy } from '../pluginTaskService.js';
 import { runSchedulerQueuedPreparation } from '../schedulerQueuedPreparation.js';
 import { prependNoteToWireUserMessage } from '../agentHandoff.js';
 import { normalizeUserMessage } from '../normalizeAttachments.js';
@@ -141,6 +142,9 @@ function localInputs(imageUrl?: string) {
     isDataOwnerBroadcastScopeCurrent: (generation: number) => generation === owner.generation,
     botSessionInputBlockReason, isShadowedCompanionCanonical, isCompanionShadowed: homes.isShadowed,
     SHADOWED_COMPANION_INPUT_MESSAGE, throwIpcError, isIpcError,
+    resolvePluginImDispatchPolicy,
+    pluginTaskServiceForCurrentOwner: () => { throw new Error('普通会话不应读取插件任务权限'); },
+    noteSharedChannelSession: async () => { throw new Error('普通会话不应标记为共享频道'); },
     agentPrewarmer: { markUsed: noop }, isProvisionalSession: noop, cindyMakeManager: { isTaskPreparing: noop },
     assertReviewExternalInputAllowed: noop, reconcileBotModelRoute: noop, refreshBotCapabilityEpochBeforeSend: noop,
     maker: { getSession: () => runtime, getSessionMeta: async () => null },
