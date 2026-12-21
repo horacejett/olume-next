@@ -758,11 +758,20 @@ export function verifyMacContactsPermissions(appPath, { keychainAccessGroup, sig
   );
 }
 
+function signAgentNetAddon(appPath, signBase) {
+  const agentNetAddon = path.join(appPath, 'Contents', 'Resources', 'agent-net', 'olume-agent-net.node');
+  if (fs.existsSync(agentNetAddon)) {
+    console.log('    Signing Agent-Net native module...');
+    exec(`${signBase} "${agentNetAddon}"`);
+  }
+}
+
 export function adhocSignMacApp(appPath, helperEntitlementsPath, mainEntitlementsPath, arch) {
   console.log('==> Ad-hoc signing macOS app for local packaged testing...');
   const signBase = '/usr/bin/codesign --force --options runtime --sign -';
   const frameworksDir = path.join(appPath, 'Contents', 'Frameworks');
 
+  signAgentNetAddon(appPath, signBase);
   const asarUnpackedDir = path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked');
   if (fs.existsSync(asarUnpackedDir)) {
     exec(`find "${asarUnpackedDir}" -type f | while IFS= read -r f; do if file "$f" | grep -qE "Mach-O"; then ${signBase} "$f"; fi; done`);
@@ -803,6 +812,8 @@ export function signMacAppWithIdentity(
 
   const signBase = `/usr/bin/codesign --force --timestamp --options runtime --sign "${identity.signIdentity}"`;
   const frameworksDir = path.join(appPath, 'Contents', 'Frameworks');
+
+  signAgentNetAddon(appPath, signBase);
 
   // 0. app.asar.unpacked/ 里的原生模块(better_sqlite3.node 等)是独立文件,
   //    不单签的话 Gatekeeper 拒绝加载,app 直接打不开。
