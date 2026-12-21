@@ -781,6 +781,10 @@
     }
   },
   "modelGroups": {
+    "switchOffer": {
+      "action": "{{model}}(으)로 바꿔 계속",
+      "failed": "{{model}}(으)로 전환하지 못했습니다. 모델 공급자를 확인하고 다시 시도하세요."
+    },
     "title": "모델 그룹",
     "sourceCount_one": "소스 {{count}}개",
     "sourceCount_other": "소스 {{count}}개",

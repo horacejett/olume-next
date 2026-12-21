@@ -781,6 +781,10 @@
     }
   },
   "modelGroups": {
+    "switchOffer": {
+      "action": "{{model}} に切り替えて続行",
+      "failed": "{{model}} に切り替えられませんでした。モデルの提供元を確認してから、もう一度お試しください。"
+    },
     "title": "モデルグループ",
     "sourceCount_other": "{{count}} 件の接続先",
     "strategy": {

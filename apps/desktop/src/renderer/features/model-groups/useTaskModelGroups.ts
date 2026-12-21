@@ -8,12 +8,14 @@ import {
 import {
   beginAgentSwitchOperation, hasPendingAgentSendDispatch, hasPendingAgentSwitchOperation, subscribeAgentSwitchPending,
 } from '@/lib/agentSwitchCoordinator';
+import { modelGroupSwitchOfferModelLabel } from '../../../shared/modelGroupRouteNoteText';
+import { getStickySessionDeviceId } from '@/features/device-link/stickySessionOrigin';
 import { toast } from '@/lib/toast';
 import type { Effort } from '@/lib/userPreferences.types';
 import { dbToMakerAgentKind } from '../../../shared/agentKindConversion';
 import {
   findModelGroupRoute, sanitizeLocalCustomModelGroupSelection, type ModelGroupSelection,
-  type ModelGroupSessionBindingView,
+  type ModelGroupSessionBindingView, type ModelGroupSwitchOffer,
 } from '../../../shared/modelGroups';
 import {
   bindModelGroupSession, getModelGroupSessionBinding, unbindModelGroupSession, useModelGroups,
@@ -101,4 +103,51 @@ export function useTaskModelGroups({ sessionId, navigation, routeKey }: {
     onDetach: binding ? () => change(null, true) : undefined, onSelect: change,
   } : undefined;
   return { pick, picker };
+}
+
+/** 对应上游 useModelGroupSwitchOffer 和普通桌面任务的换源确认。 */
+export function useModelGroupSwitchOffer(
+  sessionId: string | null, errorKey: string | null, modelKey: string, navigation: RefObject<number>,
+) {
+  const { t } = useTranslation();
+  const [offer, setOffer] = useState<{ key: string; value: ModelGroupSwitchOffer } | null>(null);
+  const owner = useSyncExternalStore(subscribeDataOwnerGeneration, getDataOwnerGeneration);
+  const key = sessionId && errorKey ? JSON.stringify([owner, sessionId, errorKey, modelKey]) : null;
+  useEffect(() => {
+    if (!key || !sessionId) {
+      setOffer(null);
+      return;
+    }
+    let cancelled = false;
+    void window.electronAPI.modelGroups.switchOffer({ sessionId })
+      .then(value => { if (!cancelled) setOffer(value ? { key, value } : null); })
+      .catch(() => { if (!cancelled) setOffer(null); });
+    return () => { cancelled = true; };
+  }, [key, sessionId]);
+  if (!sessionId || !offer || offer.key !== key) return null;
+  const targetLabel = modelGroupSwitchOfferModelLabel(offer.value, () => '', t);
+  return {
+    label: t('modelGroups.switchOffer.action', { model: targetLabel }),
+    onSwitch: async () => {
+      if (hasPendingAgentSwitchOperation(sessionId) || hasPendingAgentSendDispatch(sessionId)) return false;
+      const version = navigation.current;
+      const current = () => version === navigation.current && isDataOwnerGenerationCurrent(owner)
+        && !getStickySessionDeviceId(sessionId);
+      if (!current()) return false;
+      const finish = beginAgentSwitchOperation(sessionId);
+      try {
+        const result = await window.electronAPI.modelGroups.applySwitchOffer({ sessionId, offer: offer.value })
+          .catch(() => 'failed');
+        if (!current()) return false;
+        if (result !== 'switched') {
+          setOffer(null);
+          toast.warning(t('modelGroups.switchOffer.failed', { model: targetLabel }));
+          return false;
+        }
+        return true;
+      } finally {
+        finish();
+      }
+    },
+  };
 }

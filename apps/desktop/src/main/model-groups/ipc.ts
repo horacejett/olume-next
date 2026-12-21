@@ -1,3 +1,5 @@
+import type { ModelGroupSwitchOffer } from '../../shared/modelGroups.js';
+import { applyModelGroupSwitchOffer, type SwitchOfferApplier } from './switchOfferCore.js';
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { MODEL_GROUPS_IPC, normalizeModelGroupsConfig, sanitizeLocalCustomModelGroupSelection } from '../../shared/modelGroups.js';
 import { activeOwnerScopeKey, getActiveAppSession, isAppSessionBoundaryPending } from '../appSessionState.js';
@@ -81,5 +83,27 @@ export function registerModelGroupsIpc(readSession: ReadLocalGroupSession): void
     });
     assertLocal(event, owner);
     return saved;
+  });
+}
+
+export function registerLocalGroupSwitchOffers(
+  readOffer: (sessionId: string) => Promise<ModelGroupSwitchOffer | null>,
+  apply: SwitchOfferApplier,
+): void {
+  ipcMain.handle(MODEL_GROUPS_IPC.SWITCH_OFFER, async (event, raw: unknown) => {
+    const owner = activeOwnerScopeKey();
+    assertLocal(event, owner);
+    const input = requireObject(raw);
+    if (input.excludeCurrentModel || input.providerGroupExhausted) return null;
+    const offer = await readOffer(requireString(input.sessionId, 'sessionId'));
+    assertLocal(event, owner);
+    return offer;
+  });
+  ipcMain.handle(MODEL_GROUPS_IPC.APPLY_SWITCH_OFFER, async (event, raw: unknown) => {
+    const owner = activeOwnerScopeKey();
+    assertLocal(event, owner);
+    const result = await applyModelGroupSwitchOffer(raw, isDeviceLinkInvoke(), () => apply);
+    assertLocal(event, owner);
+    return result;
   });
 }
