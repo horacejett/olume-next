@@ -58,6 +58,7 @@ import { getCurrentDbClientUserId } from '../localDb/client/current.js';
 import { getSelfDeviceId, remoteBackgroundInvoke } from '../device-link/index.js';
 import { handleListDevices, defaultDeps as deviceDirectoryDeps } from '../device-link/ipc.js';
 import {
+  beginClaudeSubscriptionUsageRead,
   clearClaudeSubscriptionUsageSnapshot,
   clearCodexAccountUsageSnapshot,
   clearXaiSubscriptionUsageSnapshot,
@@ -115,6 +116,7 @@ const claudeSubscriptionUsageReader = createClaudeSubscriptionUsageReader({
     const subscriptionType = usage.subscriptionType ?? peekClaudeCliLoginStatus()?.subscriptionType;
     return subscriptionType ? { ...snapshot, subscriptionType } : snapshot;
   },
+  beginRead: beginClaudeSubscriptionUsageRead,
   recordSnapshot: recordClaudeSubscriptionUsageSnapshot,
   clearSnapshot: clearClaudeSubscriptionUsageSnapshot,
   readCachedSnapshot: readClaudeSubscriptionUsageSnapshot,

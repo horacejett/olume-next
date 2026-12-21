@@ -12,6 +12,7 @@
  */
 
 import type { ClaudeSubscriptionUsageSnapshot } from '../../shared/claudeSubscriptionUsage.js';
+import type { ClaudeSubscriptionUsageRead } from '../usageBroadcaster.js';
 
 interface ClaudeSubscriptionUsageRefreshDeps {
   /** 当前已连接的 Claude 订阅账号指纹;未连接 → null。账号已连接但指纹未知时返回空串。 */
@@ -22,8 +23,9 @@ interface ClaudeSubscriptionUsageRefreshDeps {
    * 写入的余量),不把「看不懂」当成「没有」。
    */
   fetchSnapshot(): Promise<ClaudeSubscriptionUsageSnapshot | 'empty'>;
-  recordSnapshot(snapshot: ClaudeSubscriptionUsageSnapshot): Promise<void>;
-  clearSnapshot(): Promise<void>;
+  beginRead?(isCurrent: () => boolean): ClaudeSubscriptionUsageRead;
+  recordSnapshot(snapshot: ClaudeSubscriptionUsageSnapshot, read?: ClaudeSubscriptionUsageRead): Promise<void>;
+  clearSnapshot(read?: ClaudeSubscriptionUsageRead): Promise<void>;
   readCachedSnapshot(): Promise<ClaudeSubscriptionUsageSnapshot | null>;
   now(): number;
   onRefreshError(err: unknown): void;
@@ -123,18 +125,19 @@ export function createClaudeSubscriptionUsageReader(
     inFlightAccount = account;
     inFlight = (async () => {
       try {
+        const read = deps.beginRead?.(() => readAccountSafe() === account);
         const result = await deps.fetchSnapshot();
         backoffMs = 0;
         backoffUntil = 0;
         if (readAccountSafe() !== account) return;
         if (result === 'empty') {
-          await deps.clearSnapshot();
+          await deps.clearSnapshot(read);
           return;
         }
         await deps.recordSnapshot({
           ...result,
           ...(account ? { accountFingerprint: account } : {}),
-        });
+        }, read);
       } catch (err) {
         backoffMs = backoffMs > 0 ? Math.min(backoffMs * 2, backoffMaxMs) : backoffInitialMs;
         backoffUntil = deps.now() + backoffMs;
