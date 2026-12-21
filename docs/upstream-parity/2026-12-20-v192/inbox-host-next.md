@@ -63,3 +63,18 @@ node apps/desktop/scripts/fixtures/peer-inbox/run.mjs
 | 无法执行策略时拒绝 | 在切换条件不满足、模式不稳定、引擎不支持访客策略时于模型前终止。上游部分路径交由引擎验证，桌面授权未开放期间选择提前拒绝。仍保留 OLUME 来源和领取续签。回退需先撤权再撤销本批，不能改成主人身份重试 | intentional-divergence |
 
 使用真实 `createMakerSendTransaction`、`Session`、内存 MCP，合成引擎、账号与渠道。新增回归先复现 4 处失败，再覆盖换号退出、静默停止后续跑、取消、领取失效、模式切换异常、主人主动改模式、渠道主人范围与新访客重叠。上游 43 项及访客登记原测 15 项通过，后者使用本分支兼容的 maker-core 和 turn-continuation。复跑上文桌面 Vitest 命令时追加 `src/main/maker-host/__tests__/sharedGuestTurnRegistry.test.ts src/main/mcp-integrations/__tests__/imOutboundCaller.test.ts`，29 文件 1,676 项通过。桌面 typecheck、测试规范与差异复核通过，既有 ESLint 25 项，新增 0 项。日志 `.codex-audit/{release2,v2u,v2uguest,g-red,g-tests2,g-tc2,g-hyg,g-lint2}.log`。未改其他 IM 的入口或实测真实模型、IM、原生客户端。尚不能据此开启正式授权。
+
+## 续批二 · 共享任务的个人记忆索引隔离
+
+基于 `a83913f53aa9512f2b96254882cf5dcfc1c5b723`，上游为同一 v0.1.192 和 Apache-2.0。修改范围仅限桌面。共享任务沿用现有本机判定，未修改设备、网络或独立 Host。
+
+| 行为 | 上游依据与桌面实现 | 状态 |
+| --- | --- | --- |
+| 共享标记先于创建及发送 | `im/shared/channelSessionLanes.ts`、`maker-ipc/register.ts`、`makerSendTransaction.ts` → 同名模块及 `peerInboxBootstrap.ts`。原子更新所有者目录下的 `channel-shared-sessions.json`，读失败时隐藏个人索引并保留损坏文件。内存标记带登录代次，进入写队列及取得跨进程锁后核对账号 | adapted-port |
+| 只注入项目索引 | `maker-host/{index,shared-conversation-memory}.ts`、上游 `maker-core/src/memory/manager.ts#getPromptIndex` → 桌面同名启动钩子。当前分支的记忆库按目录混存，复用现有 store.list 与索引渲染格式，仅允许 project 和 reference，禁止 user、feedback 与内部摘要，读取异常时使用空快照。保留独立伙伴快照，识别换号并停止启动 | adapted-port |
+| 旧实例和恢复 | `maker-ipc/{makerSendTransaction,contextOverflowRollover}.ts` → 同名发送、预热、恢复入口。旧 Codex 上下文走已有数据库交接并核对原生会话 ID，繁忙、后台任务、缺重建条件、切换实例时拒绝。热、冷两条恢复分支均复现上游测试 | adapted-port |
+| 差异 | 上游可清空没有历史的原生句柄。当前分支缺少等价原子操作，无法安全交接时拒发。收件箱不开放 ACP、SSH 或设备代理，未扩大其他渠道接入，未移植通用记忆库迁移 | intentional-divergence |
+
+测试从 `channelSessionLanes.test.ts`、`sharedConversationMemory.test.ts`、`makerSendTransaction.test.ts`、`contextOverflowRollover.test.ts` 移植。原版完整运行需要新版 ownerContext、记忆管理器及恢复合同，当前用本分支真实文件、临时 SQLite、事务及恢复入口复现。先证实 3 条恢复用例失败，修复后对续批一命令追加 `src/main/maker-ipc/__tests__/contextOverflowRollover.test.ts src/main/maker-host/__tests__/{sharedConversationMemory,overrideSettingsFile}.test.ts src/main/im/shared/__tests__/channelSessionLanes.test.ts`，33 文件 1,923 项通过。原 TLS 回环新增任务共享标记断言，1 项通过。测试重复使用相同 ID 时必须释放测试进程内标记，已在夹具清理。桌面 typecheck、测试规范和 code-simplifier 复核通过，变更文件 ESLint 原有 31 项，新增 0 项。日志见 `.codex-audit/{i-red,i-tests3,i-tls2,i-tc2,i-hyg,i-lint2}.log`。
+
+不写原生客户端，不修改已有记忆分片或审批配置。未实测真实引擎、Windows 或 Linux。写文件使用既有路径和锁，无新增脚本命令、图标及打包资源。失败范围限当前任务，读不到记录的账号保守隐藏索引，写失败仅在本次进程保留标记。重试按原任务重新核对。回退先停授权并结束相关任务，保留共享记录，不允许将旧访客任务当主人任务自动续跑。

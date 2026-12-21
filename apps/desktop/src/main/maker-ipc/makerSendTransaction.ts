@@ -1,3 +1,8 @@
+import {
+  noteSharedChannelSession, sharedNativeSessionNeedsAccountIndexScrub, sharedSessionCarriesAccountIndex,
+  SHARED_MEMORY_SCRUB_BLOCKED_MESSAGE, SharedMemoryScrubBlockedError,
+} from '../im/shared/channelSessionLanes.js';
+import { isSessionSharedTaskActive } from '../device-link/sharedTaskDispatch.js';
 import { messageContainsImage } from '../model-groups/messageContainsImage.js';
 import { assertLegacyHistoryWritable } from '../legacy-olume-import/guard.js';
 import { FORWARDED_REQUEST_RECEIPT } from '../../shared/forwardedRequest.js';
@@ -413,6 +418,7 @@ export interface MakerSendTransactionSession {
   /** Codex host-owned evidence: a provider turn crossed acceptance on this runtime. */
   codexThreadMayHaveRollout?: boolean;
   isTurnRunning(): boolean;
+  listBackgroundTasks?(): ReadonlyArray<unknown>;
   send(message: UserMessage | string, opts?: SessionSendOptions): Promise<SessionSendResult>;
 }
 
@@ -896,6 +902,21 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
     return true;
   }
 
+  function checkSharedNativeResume(sessionId: string, opts: CreateOpts): Extract<ResolveSessionResult, { kind: 'failure' }> | undefined {
+    if (sharedNativeSessionNeedsAccountIndexScrub(sessionId, {
+      agentKind: opts.agentKind,
+      sdkSessionId: opts.resumeSessionId,
+      remoteHostId: opts.remoteHostId,
+    }, isSessionSharedTaskActive(sessionId))) {
+      return {
+        kind: 'failure',
+        result: toCompatibleMakerSendResult(
+          createHostSendFailure('SEND_FAILED', SHARED_MEMORY_SCRUB_BLOCKED_MESSAGE),
+        ),
+      };
+    }
+  }
+
   async function rehydrateActiveSession(
     sessionId: string,
     createOpts: CreateOpts,
@@ -925,6 +946,8 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       // 中途 start_team 后丢失全部对话历史)。DB 读失败时 reconcile 抛错 → 落入下方
       // REHYDRATE_FAILED,此时尚未 closeSession,旧 runtime 不受损。
       await deps.reconcileCreateOptsWithDb?.(sessionId, createOpts);
+      const blocked = checkSharedNativeResume(sessionId, createOpts);
+      if (blocked) return blocked;
       if (reason === 'workdir') await deps.preflightBotRuntimeResources(createOpts);
       // A newly created device-link Codex Lead has a real sdk_session_id as soon as
       // thread/start returns, but that id is not resumable until a provider turn
@@ -1016,6 +1039,8 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
     sessionId: string,
     createOpts: CreateOpts,
   ): Promise<ResolveSessionResult> {
+    const blocked = checkSharedNativeResume(sessionId, createOpts);
+    if (blocked) return blocked;
     const okLazy = await ensureWorkDirWithDbFallback(sessionId, createOpts);
     if (!okLazy) {
       return {
@@ -1151,10 +1176,18 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           ),
         );
       }
+      const isSharedTask = Boolean(requestedSendOpts.peerInbox || authored?.sharedTaskAuthor)
+        || isSessionSharedTaskActive(sessionId);
+      if (isSharedTask) await noteSharedChannelSession(sessionId);
       if (!openLocalPluginEngine) {
         // 只在本机用户新发消息或明确重试时接管坏图历史。后台恢复保留原有行为。
         const manualRecovery = requestedSendOpts.userInitiatedRecovery === true && !authored?.autoResume;
-        await deps.prepareUnhealthySession?.(sessionId, desktopInput && !manualRecovery ? clientId : undefined, manualRecovery);
+        try {
+          await deps.prepareUnhealthySession?.(sessionId, desktopInput && !manualRecovery ? clientId : undefined, manualRecovery);
+        } catch (error) {
+          if (!(error instanceof SharedMemoryScrubBlockedError)) throw error;
+          return toCompatibleMakerSendResult(createHostSendFailure('SEND_FAILED', error.message));
+        }
       }
       let sess = openLocalPluginEngine ? await openLocalPluginEngine() : deps.getSession(sessionId);
       // Maker keeps a failed Session registered until its real handle cleanup
@@ -1167,6 +1200,20 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       }
       if (sess?.isTurnRunning()) {
         throwIpcError('SESSION_RUNNING', `Session ${sessionId} is already running a turn`);
+      }
+      if (sess && sharedSessionCarriesAccountIndex(sessionId, isSharedTask)) {
+        const blocked = () => toCompatibleMakerSendResult(createHostSendFailure('SEND_FAILED', SHARED_MEMORY_SCRUB_BLOCKED_MESSAGE));
+        if (!createOpts || openLocalPluginEngine) return blocked();
+        const replacement = { ...(createOpts as CreateOpts), id: sessionId };
+        await deps.reconcileCreateOptsWithDb?.(sessionId, replacement);
+        if (checkSharedNativeResume(sessionId, replacement) || deps.getSession(sessionId) !== sess
+          || sess.isTurnRunning() || sess.listBackgroundTasks?.().length) return blocked();
+        try {
+          await deps.closeSession(sessionId);
+        } catch {
+          return blocked();
+        }
+        sess = undefined;
       }
       if (!sess || isLegacySendTarget(sess)) {
         await deps.ensureRemoteReadyForSessionStart({ session: sess ?? undefined, createOpts });

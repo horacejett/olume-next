@@ -1,3 +1,4 @@
+import { forgetNotedChannelSessionsForTest, noteSessionStartAccountIndex } from '../../im/shared/channelSessionLanes.js';
 import { bindPeerInboxTurnOutcome, peerInboxSilentStopContinuation, preparePeerInboxTurn } from '../../peer-inbox/peerInboxTurn.js';
 import { isSharedGuestTurnActive } from '../../maker-host/sharedGuestTurnRegistry.js';
 import { createAgentHandoffPendingRegistry } from '../agentHandoff.js';
@@ -377,6 +378,7 @@ async function openTestDatabase() {
   privateMedia.root = root;
   setCurrentDbClient(client, 'user');
   onTestFinished(async () => {
+    forgetNotedChannelSessionsForTest();
     clearCurrentDbClient();
     privateMedia.root = '';
     await fs.rm(root, { recursive: true, force: true });
@@ -485,6 +487,37 @@ describe('收件箱访客发送事务', () => {
     expect(h.send).not.toHaveBeenCalled();
     expect(h.authorizeDelivery).not.toHaveBeenCalled();
     expect(isSharedGuestTurnActive(h.session.id)).toBe(false);
+  });
+
+  it('先标记共享任务，无法清理原运行时的账户索引时不派发', async () => {
+    const { isSharedChannelSession, SharedMemoryScrubBlockedError } = await import('../../im/shared/channelSessionLanes.js');
+    const { createPeerInboxTurnPermissionPolicy } = await import('../../peer-inbox/peerInboxTurn.js');
+    await openTestDatabase();
+    const { session, deps } = createDeps();
+    deps.prepareUnhealthySession = vi.fn(async id => {
+      expect(isSharedChannelSession(id)).toBe(true);
+      throw new SharedMemoryScrubBlockedError();
+    });
+    const policy = createPeerInboxTurnPermissionPolicy('peer-message');
+    expect(policy.forceConfirmToolCall('mcp__olume_memory__call_tool', { name: 'memory_read' })).toBe(true);
+    expect(policy.forceConfirmToolCall('mcp__olume_memory__list_tools', {})).toBe(false);
+    const result = await createMakerSendTransaction(deps).sendToAgentAccepted(session.id, 'hello', undefined, {
+      peerInbox: { messageId: 'peer-message' }, persistUserMessage: { clientId: 'peer-message', content: 'hello' },
+    });
+    expect(result).toMatchObject({ accepted: false, reason: 'SEND_FAILED' });
+    expect(session.send).not.toHaveBeenCalled();
+  });
+
+  it('访客进入带个人索引的会话时，没有重建参数就拒绝发送，不关闭原实例', async () => {
+    await openTestDatabase();
+    const { deps, session } = createDeps();
+    await noteSessionStartAccountIndex(session.id, true);
+    const result = await createMakerSendTransaction(deps).sendToAgentAccepted(session.id, 'hello', undefined, {
+      peerInbox: { messageId: 'peer-message' }, persistUserMessage: { clientId: 'claim', content: 'hello' },
+    });
+    expect(result).toMatchObject({ accepted: false, reason: 'SEND_FAILED' });
+    expect(session.send).not.toHaveBeenCalled();
+    expect(deps.closeSession).not.toHaveBeenCalled();
   });
 
   it('切换失败不下发，不残留租约', async () => {
@@ -3326,6 +3359,7 @@ describe('message source notes', () => {
   });
 
   it('states shared-task member authorship', async () => {
+    await openTestDatabase();
     const { session, transaction } = setup();
     await transaction.sendToAgentAccepted('session-1', 'hello', undefined, {
       persistUserMessage: {
@@ -4673,6 +4707,7 @@ describe('收件箱输入派发', () => {
   };
 
   it('未注册接收器的回合不允许当作桌面本人输入', async () => {
+    await openTestDatabase();
     const { deps, session } = createDeps();
     await expect(createMakerSendTransaction(deps).sendToAgentAccepted(
       'session-1', '请处理', undefined, options,
@@ -4685,6 +4720,7 @@ describe('收件箱输入派发', () => {
     { valid: false, revoked: false },
     { valid: false, revoked: true },
   ])('领取消息进入模型前复核授权，领取有效 $valid，关联内容已撤权 $revoked', async ({ valid, revoked }) => {
+    await openTestDatabase();
     const prepared = {
       policy: {
         origin: { kind: 'im' as const, channel: 'olume' as const, taskId: 'm' },

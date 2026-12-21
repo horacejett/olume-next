@@ -14,6 +14,7 @@ import type { AgentRequestReceipt } from '../../shared/forwardedRequest.js';
 import { configureBotTodoDispatch, settleBotTodoForSession } from './botTodoAccess.js';
 import { createBotTodoDispatch } from './botTodoDispatch.js';
 import { assertBotTaskCoordination, classifySessionMessagePurpose, coordinationInput } from './botTaskCoordination.js';
+import { sharedNativeSessionNeedsAccountIndexScrub } from '../im/shared/channelSessionLanes.js';
 import { isSharedGuestTurnActive } from '../maker-host/sharedGuestTurnRegistry.js';
 import { readDesktopPeerInbox } from '../peer-inbox/peerInbox.desktop.js';
 import { registerPeerInboxIpc } from '../peer-inbox/peerInboxIpc.js';
@@ -18077,6 +18078,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     };
   };
   contextOverflowRolloverHolder = createContextOverflowRollover({
+    needsSharedAccountIndexRebuild: (id, row) =>
+      sharedNativeSessionNeedsAccountIndexScrub(id, row, isSessionSharedTaskActive(id)),
     hasExternalRecoveryOwner: (sessionId) =>
       isHeadlessGhostSetupTurn(sessionId) || !!bindingStore.findByTarget(sessionId),
     getSessionRow: readContextRecoverySession,

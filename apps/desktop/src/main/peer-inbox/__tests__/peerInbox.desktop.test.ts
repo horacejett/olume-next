@@ -38,7 +38,7 @@ vi.mock('../../i18n.js', () => ({ t: () => '{{name}} 的消息' }));
 vi.mock('../../localDb/sessionOpening.js', () => ({ openSession: vi.fn() }));
 vi.mock('../../localDb/provisionalSessions.js', () => ({ deleteUnsentSessionRow: vi.fn(), removeEmptyDialogueDir: vi.fn() }));
 vi.mock('../../clientEndpointsService.js', () => ({ getClientEndpoint: () => h.endpoint }));
-vi.mock('../../logger.js', () => ({ createLogger: () => ({ warn: vi.fn() }) }));
+vi.mock('../../logger.js', () => ({ createLogger: () => ({ warn: vi.fn(), info: vi.fn() }) }));
 vi.mock('../../maker-host/outbound-fetch.js', () => ({ outboundFetch: h.fetch }));
 
 import { createDesktopPeerInboxHost } from '../peerInboxBootstrap.js';

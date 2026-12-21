@@ -372,6 +372,57 @@ describe('createContextOverflowRollover', () => {
     };
   }
 
+  it.each(['hot', 'cold'] as const)('rebuilds a shared %s Codex task via clean DB handoff to strip prior private account memory briefing', async (mode) => {
+    const deps = makeDeps([
+      msg('user', 'Summarize the public API design', 'u1'),
+      msg('assistant', 'Here is the API summary.', 'a1'),
+    ]);
+    deps.getSessionRow.mockResolvedValue({
+      ...(await deps.getSessionRow()),
+      agentKind: 'codex',
+      sdkSessionId: 'codex-private-native-1',
+      contextTokens: 500,
+    });
+    const liveRuntime = { isTurnRunning: () => false };
+    const getLiveSession = vi.fn(() => (mode === 'hot' ? liveRuntime : undefined));
+    const needsSharedAccountIndexRebuild = vi.fn(() => true);
+    const rollover = createContextOverflowRollover({
+      ...deps,
+      getLiveSession,
+      needsSharedAccountIndexRebuild,
+    });
+    await expect(rollover.prepareUnhealthySession('s1')).resolves.toBe(true);
+    expect(needsSharedAccountIndexRebuild).toHaveBeenCalledWith('s1', expect.objectContaining({ agentKind: 'codex', sdkSessionId: 'codex-private-native-1' }));
+    if (mode === 'hot') {
+      expect(deps.closeSession).toHaveBeenCalledWith('s1');
+    } else {
+      expect(deps.closeSession).not.toHaveBeenCalled();
+    }
+    expect(deps.commitRebuild).toHaveBeenCalledWith(
+      's1',
+      expect.stringContaining('Here is the API summary.'),
+      expect.objectContaining({ reason: 'native-session-recovery', sourceAgentKind: 'codex' }),
+      expect.any(AbortSignal),
+    );
+    expect(deps.setPendingHandoff).toHaveBeenCalledTimes(1);
+    expect(deps.setPendingHandoff.mock.calls[0][0]).toBe('s1');
+    expect(deps.setPendingHandoff.mock.calls[0][1]).toContain('Here is the API summary.');
+  });
+
+  it('共享任务有运行中或后台工作时不关闭旧实例，不带入个人索引', async () => {
+    const deps = makeDeps([msg('user', 'Summarize', 'u1')], 'codex');
+    for (const busy of [true, false]) {
+      const rollover = createContextOverflowRollover({
+        ...deps,
+        getLiveSession: () => ({ isTurnRunning: () => busy, listBackgroundTasks: () => busy ? [] : ['job'] }),
+        needsSharedAccountIndexRebuild: () => true,
+      });
+      await expect(rollover.prepareUnhealthySession('s1')).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' });
+    }
+    expect(deps.closeSession).not.toHaveBeenCalled();
+    expect(deps.commitRebuild).not.toHaveBeenCalled();
+  });
+
   it.each(['cc', 'pi', 'acp', 'codex'])('limits invalid-image history recovery to Claude: %s', async agentKind => {
     const source: OverflowSourceMessage[] = [
       { clientId: 'first', role: 'user', createdAt: 1, content: 'FIRST_TEXT keep this request' },

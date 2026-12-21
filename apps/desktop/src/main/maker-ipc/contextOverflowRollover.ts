@@ -1,3 +1,4 @@
+import { SharedMemoryScrubBlockedError } from '../im/shared/sharedMemoryError.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 /**
  * 同一任务里的 Cindy 保底压缩执行器。
@@ -414,6 +415,7 @@ export function findLatestRebuildableError(
 }
 
 export interface ContextOverflowRolloverDeps {
+  needsSharedAccountIndexRebuild?(sessionId: string, row: NonNullable<Awaited<ReturnType<ContextOverflowRolloverDeps['getSessionRow']>>>): boolean;
   getSessionRow(sessionId: string): Promise<{
     status: string;
     source?: string | null;
@@ -1132,8 +1134,12 @@ export function createContextOverflowRollover(deps: ContextOverflowRolloverDeps)
     // SSH only; device-link 会话在被控桌面是本地 session,继续换窗。
     if (sessionRow.remoteHostId) return false;
     if (!sessionRow.sdkSessionId) return false;
+    const sharedMemoryScrub = deps.needsSharedAccountIndexRebuild?.(sessionId, sessionRow);
     const live = deps.getLiveSession(sessionId);
-    if (live?.isTurnRunning() || (live?.listBackgroundTasks?.().length ?? 0) > 0) return false;
+    if (live?.isTurnRunning() || (live?.listBackgroundTasks?.().length ?? 0) > 0) {
+      if (sharedMemoryScrub) throw new SharedMemoryScrubBlockedError();
+      return false;
+    }
     // 伙伴的 IM 专线与主对话同一套规则:到线换窗、带工具结果、空闲间隔刷新。
     const botChat = isBotChatContext(sessionRow);
     const source = await deps.listMessages(sessionId);
@@ -1224,7 +1230,7 @@ export function createContextOverflowRollover(deps: ContextOverflowRolloverDeps)
       bytes: claudeInvalidImage || piByteRecoveryFailed || historyHealth === 'oversized' || (oversized && historyHealth !== 'healthy') ? 'violated' : 'unknown',
       tokens: tokenViolated ? 'violated' : 'unknown',
     });
-    if (action !== 'rebuild') return false;
+    if (action !== 'rebuild' && !sharedMemoryScrub) return false;
     let lastUser: OverflowSourceMessage | undefined;
     let lastUserIndex = -1;
     for (let i = source.length - 1; i >= 0; i -= 1) {
@@ -1239,7 +1245,10 @@ export function createContextOverflowRollover(deps: ContextOverflowRolloverDeps)
       lastUser = (await deps.findLatestUser?.(sessionId)) ?? undefined;
       lastUserIndex = -1;
     }
-    if (!lastUser) return false;
+    if (!lastUser) {
+      if (sharedMemoryScrub) throw new SharedMemoryScrubBlockedError();
+      return false;
+    }
     const otherTrigger =
       isContextOverflowErrorData(lastError) ||
       isPiPromptRpcTimeoutError(lastError) ||
@@ -1249,7 +1258,7 @@ export function createContextOverflowRollover(deps: ContextOverflowRolloverDeps)
       piByteRecoveryFailed ||
       historyHealth === 'oversized' ||
       oversized;
-    const rebuildReason: ContextRebuildReason = claudeInvalidImage ? 'native-session-recovery' : isPiPromptRpcTimeoutError(lastError)
+    const rebuildReason: ContextRebuildReason = sharedMemoryScrub || claudeInvalidImage ? 'native-session-recovery' : isPiPromptRpcTimeoutError(lastError)
       ? 'pi-prompt-timeout'
       : idleGap && !otherTrigger
         ? 'idle-gap'
@@ -1267,6 +1276,8 @@ export function createContextOverflowRollover(deps: ContextOverflowRolloverDeps)
     // 关掉当前 live handle。调用方必须在解析发送目标之前调用 prepare,
     // 再 getSession / createSession;peek 之后对旧对象 send 会打到已关闭实例。
     signal.throwIfAborted();
+    if (sharedMemoryScrub && (deps.getLiveSession(sessionId) !== live || live?.isTurnRunning()
+      || (live?.listBackgroundTasks?.().length ?? 0) > 0)) throw new SharedMemoryScrubBlockedError();
     if (live) await deps.closeSession(sessionId);
     signal.throwIfAborted();
     const label = engineLabelForOverflow(sessionRow.agentKind);
@@ -1296,7 +1307,7 @@ export function createContextOverflowRollover(deps: ContextOverflowRolloverDeps)
       sourceModel: sessionRow.model ?? null,
       sourceProviderId: sessionRow.providerId ?? null,
       expectedClearedAt: sessionRow.clearedAt,
-      ...(claudeInvalidImage ? { expectedSdkSessionId: sessionRow.sdkSessionId } : {}),
+      ...(sharedMemoryScrub || claudeInvalidImage ? { expectedSdkSessionId: sessionRow.sdkSessionId } : {}),
     }, signal);
     signal.throwIfAborted();
     deps.setPendingHandoff(sessionId, handoff, handoffGeneration);

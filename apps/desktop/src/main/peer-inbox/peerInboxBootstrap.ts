@@ -6,6 +6,7 @@ import { getClientEndpoint } from '../clientEndpointsService.js';
 import { t } from '../i18n.js';
 import { getCurrentDbClientSnapshot } from '../localDb/client/current.js';
 import { deleteUnsentSessionRow, removeEmptyDialogueDir } from '../localDb/provisionalSessions.js';
+import { noteSharedChannelSession } from '../im/shared/channelSessionLanes.js';
 import { openSession } from '../localDb/sessionOpening.js';
 import { getSelectedNewMakerRoute } from '../maker-host/newMakerDefaultsCache.js';
 import { hostPeerInboxRoute } from './peerInboxHostCore.js';
@@ -69,6 +70,9 @@ export function createDesktopPeerInboxHost() {
     async createTask(input, assertCurrent) {
       // 只创建普通本地对话行，不在此启动引擎。首条消息也必须通过访客队列。
       if (input.agentKind === 'acp') throw new Error('ROUTE_UNAVAILABLE');
+      assertCurrent();
+      await noteSharedChannelSession(input.id);
+      assertCurrent();
       await openSession({
         id: input.id,
         body: {
