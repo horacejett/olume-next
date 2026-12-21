@@ -38,7 +38,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
         'modelDescriptions.quickAnswers': '适合简短问答、摘要与短文写作。',
         'effortLevels.xhigh': '超高',
         'settings.providers.anthropic.title': 'Anthropic',
-        'settings.providers.xd.title': 'Cindy AI',
+        'settings.providers.xd.title': 'OLUME AI',
         'newChat.modelSelector.trigger.placeholder': '选择模型',
         'newChat.modelSelector.trigger.loading': '正在读取模型…',
         'newChat.modelSelector.trigger.unresolved': '模型信息暂不可用',
@@ -211,6 +211,7 @@ const agentCapabilitiesRef = vi.hoisted(() => {
   };
 });
 vi.mock('@/hooks/useAgentCapabilities', () => ({
+  getCachedCapabilities: () => null,
   evictDeviceCapabilities: vi.fn(),
   prefetchDeviceCapabilities: vi.fn(async () => {}),
   useAgentCapabilities: () => ({
@@ -1425,7 +1426,7 @@ describe('ModelSelector trigger variants', () => {
     providersRef.providers = [
       {
         id: 'xd',
-        name: 'Cindy AI',
+        name: 'OLUME AI',
         connected: true,
         agents: ['claude-code'],
         routing: { 'claude-code': {} },
@@ -1513,7 +1514,7 @@ describe('ModelSelector trigger variants', () => {
     deviceProvidersRef.providers = [
       {
         id: 'xd',
-        name: 'Cindy AI',
+        name: 'OLUME AI',
         connected: true,
         agents: ['claude-code'],
         routing: { 'claude-code': {} },
@@ -1875,7 +1876,7 @@ describe('ModelSelector trigger variants', () => {
       visible: true,
     },
     {
-      label: 'Cindy AI 模型级 Anthropic bridge',
+      label: 'OLUME AI 模型级 Anthropic bridge',
       providerProtocol: 'openai-responses',
       modelProtocol: 'anthropic-messages',
       visible: true,
@@ -1907,7 +1908,7 @@ describe('ModelSelector trigger variants', () => {
       providersRef.providers = [
         {
           id: modelProtocol ? 'xd' : 'fixture',
-          name: modelProtocol ? 'Cindy AI' : 'Fixture',
+          name: modelProtocol ? 'OLUME AI' : 'Fixture',
           source: modelProtocol ? 'builtin' : 'user',
           connected: true,
           agents: ['codex'],
@@ -1949,7 +1950,7 @@ describe('ModelSelector trigger variants', () => {
         if (visible) {
           expect(compatibilityLabel).toBeTruthy();
           const detailText = details.textContent ?? '';
-          const sourceText = modelProtocol ? 'Source: Cindy AI' : 'Source: Fixture';
+          const sourceText = modelProtocol ? 'Source: OLUME AI' : 'Source: Fixture';
           expect(detailText.indexOf(sourceText)).toBeLessThan(detailText.indexOf('1M context'));
           expect(detailText.indexOf('1M context')).toBeLessThan(
             detailText.indexOf('Codex compatibility mode'),
@@ -2344,7 +2345,7 @@ describe('ModelSelector trigger variants', () => {
     providersRef.providers = [
       {
         id: 'xd',
-        name: 'Cindy AI',
+        name: 'OLUME AI',
         connected: true,
         agents: ['claude-code'],
         routing: { 'claude-code': {} },
@@ -2428,7 +2429,7 @@ describe('ModelSelector trigger variants', () => {
     providersRef.providers = [
       {
         id: 'xd',
-        name: 'Cindy AI',
+        name: 'OLUME AI',
         connected: true,
         agents: ['claude-code'],
         routing: { 'claude-code': {} },

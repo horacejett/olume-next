@@ -73,6 +73,7 @@
     "allowUnusedPatches": true
   },
   "scripts": {
+    "check:upstream": "node scripts/check-upstream-integration.mjs",
     "h": "node scripts/help.mjs",
     "mobile:xcode": "node apps/mobile/scripts/open-ios-xcode.mjs",
     "mobile:sim:rebuild": "node scripts/ensure-deps.mjs --workspace-only && node apps/mobile/scripts/sim-rebuild.mjs",

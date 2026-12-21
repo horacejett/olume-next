@@ -232,11 +232,13 @@ describe.skipIf(process.platform === 'win32')('前置检查命令语法预检', 
 
   it('预检耗尽超时预算 → 直接 timed_out,不再启动真实命令', async () => {
     spawnCalls.count = 0;
+    // 实际 shell 预检可能在同一毫秒内返回。只控制计时起点与截止点，保留真实预检和启动计数。
+    const clock = vi.spyOn(Date, 'now').mockReturnValueOnce(1000).mockReturnValue(1100);
     const result = await executePreRunHook({
       command: 'node -e "process.exit(0)"',
-      timeoutMs: 1,
+      timeoutMs: 100,
       stdinPayload: payload,
-    });
+    }).finally(() => clock.mockRestore());
     expect(result.status).toBe('timed_out');
     expect(result.decision).toBe('block');
     expect(result.timedOut).toBe(true);

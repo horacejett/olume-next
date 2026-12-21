@@ -1,0 +1,222 @@
+{
+  "report": "2026-12-20-v192",
+  "tag": "v0.1.192",
+  "upstream": "1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036",
+  "required": [
+    {
+      "name": "桌面联验 20 个提交",
+      "id": "4f5f12e52e5087272e7bc43e77310a95a8f60aa6",
+      "entries": [
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "registerModelGroupsIpc();"
+        ],
+        [
+          "apps/desktop/src/main/maker-ipc/register.ts",
+          "registerPeerInboxIpc(createElectronIpcHandlerRegistry(),"
+        ],
+        [
+          "packages/device-link/src/client.ts",
+          "this.resendLostLinkOpen(env.id, payload.dst);"
+        ]
+      ]
+    },
+    {
+      "name": "插件宿主",
+      "id": "c189156899cb1d0904111d823501966429518651",
+      "entries": [
+        [
+          "apps/desktop/src/preload/preload.ts",
+          "onConfirmDismissed: fanOutGhostConfirmDismissed"
+        ]
+      ]
+    },
+    {
+      "name": "收件箱发信",
+      "id": "1f83e4bcf3e970ff09c3778dfc6d672c618a46ca",
+      "entries": [
+        [
+          "apps/desktop/src/main/mcp-integrations/mcp-providers.ts",
+          "gated.push(createDesktopPeerProvider());"
+        ]
+      ]
+    },
+    {
+      "name": "新任务与目标模型组",
+      "id": "58720b37c71019a72621ea4e0f76e08411f13463",
+      "entries": [
+        [
+          "apps/desktop/src/renderer/features/cc-agent/NewMakerDraftRoute.tsx",
+          "const routedTo = activeModelGroup ? await resolveDraftModelGroup(activeModelGroup) : null;"
+        ]
+      ]
+    },
+    {
+      "name": "飞书话题回执",
+      "id": "a0e8bf0086aa1b4e9be11bf8ce4ccb2aadb83b80",
+      "entries": [
+        [
+          "apps/desktop/src/main/im/shared/messageHandler.ts",
+          "threadTs: replyScope,"
+        ]
+      ]
+    }
+  ],
+  "ports": {
+    "im-v192": {
+      "from": "7b61ca1ecd0105c9b7b071be36cb7b7657126892",
+      "to": "d1053a283ae5765f77a458c6c0da066b804e7ad7"
+    },
+    "model-v192": {
+      "from": "ac4fbcbd0f6070f912cb0e06678ee3785b3fb523",
+      "to": "236e02462cb9bd9d654c3a429df0cdf22a16772e"
+    },
+    "peer-inbox-v192": {
+      "from": "7e1b78c8f0f33da0023362468eeebb37e3e6e622",
+      "to": "cdd845f0e62798590849536eaa1f12ed903b1ac4"
+    },
+    "scope-v192": {
+      "from": "7a53fcfbbcea3a56d34264f6f746dece602c8beb",
+      "to": "0ee2e32dd78002d7e9a54c7737da2da2fb7e82ab"
+    },
+    "v192-bot-companion": {
+      "from": "fef9a1c306d4ddd112d9fabfc01d8c8bfacf89c1",
+      "to": "301fa66b7a0ae7a52ab1579531d9e7c00fcd5e9c"
+    },
+    "v192-db-migration": {
+      "from": "de92876d3f2cbd2398cb607e4ac35627739632e5",
+      "to": "f36ec5ca732b590339bde94c19cd067e956d798b"
+    },
+    "v192-device-transport": {
+      "from": "48a92d54b37d2274037a7e34c670471b81411b44",
+      "to": "69b117d16ee737fbf0c69e19d056ee3ca97575a6"
+    },
+    "v192-host-storage": {
+      "from": "6350b6707800625dba01d520e809df0e06360c25",
+      "to": "0da136a202957796e44166e32493b90b2ba92b20"
+    },
+    "v192-im-media": {
+      "from": "4bcc451facee6aeaacb56cf8cdd68e569ca05262",
+      "to": "07331215112ef577282b2a468dc004170bf4851f"
+    },
+    "v192-model-groups": {
+      "from": "a07f31cb14f8e042cc805e614527a6b1b0e58d8e",
+      "to": "6b1e24e1e0639d8c94313d1aee07450b3002a409"
+    },
+    "v192-room-history": {
+      "from": "68e29db8685d717ef884b4f280242b7904ba76c4",
+      "to": "5e50aa3cb11e6cd042fa5974930ad74cb103dbf3"
+    },
+    "v192-runtime-followup": {
+      "from": "5c04c2c5116e8010650d1d459f97a142ac62e62d",
+      "to": "7b7348454faf06aa39cf6b7e16ed2c0edbf3f0e4"
+    }
+  },
+  "separate": {
+    "official-plugins-v192": {
+      "id": "e994733c0f2c28e575244aa42c94350f705fefff",
+      "reason": "三款业务插件独立上架，宿主在桌面批次验收。"
+    }
+  },
+  "groups": [
+    {
+      "scope": [
+        "apps/desktop",
+        "packages/maker-core",
+        "packages/maker-shared",
+        "packages/lizi-mcps",
+        "packages/lizi-im",
+        "packages/slack-hook-protocol",
+        "packages/cindy-tools"
+      ],
+      "state": "open",
+      "note": "桌面收件箱宿主、外部 IM 授权及跨平台回执仍需端到端联验。"
+    },
+    {
+      "scope": [
+        "apps/host",
+        "apps/remote-daemon",
+        "apps/cindy-headless",
+        "packages/maker-remote-ssh"
+      ],
+      "state": "open",
+      "note": "独立 Host 已有隔离存储，常驻任务、设备会话及远程宿主切换未全通。"
+    },
+    {
+      "scope": [
+        "apps/mobile",
+        "packages/voice-input-core"
+      ],
+      "state": "open",
+      "note": "移动 H5 独立发布。真机语音、跨端会话和切网恢复须单独验收。"
+    },
+    {
+      "scope": [
+        "packages/device-link",
+        "packages/device-link-relay",
+        "packages/agent-net",
+        "packages/agent-net-protocol",
+        "packages/agent-net-native",
+        "packages/agent-net-relay"
+      ],
+      "state": "open",
+      "note": "有便携传输与协议，原生驱动、签发、自有中继和双端协商仍缺整链。"
+    },
+    {
+      "scope": [
+        "packages/model-providers",
+        "packages/model-compat",
+        "packages/maker-pi-manager",
+        "packages/anthropic-compat-proxy"
+      ],
+      "state": "open",
+      "note": "模型组之外，账号池、套餐余量和 Host 导入仍需对照。"
+    },
+    {
+      "scope": [
+        "packages/plugin-protocol",
+        "packages/design-tokens",
+        "packages/maker-scheduler"
+      ],
+      "state": "open",
+      "note": "复核实际插件升级、跨窗口交互与多设备定时任务。"
+    },
+    {
+      "scope": [
+        "scripts",
+        "(root)",
+        "config",
+        "dependency-patches",
+        ".github",
+        "codeql",
+        "tools"
+      ],
+      "state": "open",
+      "note": "发行、依赖和平台补丁需要在实际构建中继续核对。"
+    },
+    {
+      "scope": [
+        "packages/browser-control-runtime",
+        "packages/orca-workflow",
+        "packages/anthropic-responses-bridge"
+      ],
+      "state": "verified",
+      "note": "modules.tsv 中 10、2、2 个变更文件逐字相同。仅指库增量，调用链由桌面和 Host 分组验收。"
+    },
+    {
+      "scope": [
+        "apps/harmony"
+      ],
+      "state": "intentional",
+      "note": "移动端目前交付 H5，原生应用未纳入本次交付。"
+    },
+    {
+      "scope": [
+        "docs",
+        "apps/docs"
+      ],
+      "state": "intentional",
+      "note": "保留许可与来源。产品文档和站点维护 OLUME 自有品牌与链接。"
+    }
+  ]
+}

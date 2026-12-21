@@ -493,6 +493,11 @@ async function main() {
   const { version, versionless } = await resolvePackageVersion(versionSpec, () =>
     fetchCdnBaselineVersion(platform === 'darwin' ? 'darwin-arm64' : `${platform}-${archs[0]}`, region),
   );
+  // 正式构建先核对合入的源码，结束后再从产物记录回查。无版本开发包保留原流程。
+  const verifyUpstream = (...args) => execFileSync(process.execPath, [
+    path.resolve(DESKTOP_ROOT, '../../scripts/check-upstream-integration.mjs'), '--release', ...args,
+  ], { cwd: DESKTOP_ROOT, stdio: 'inherit' });
+  if (!versionless) verifyUpstream();
   const logUploadBuildEnv = desktopLogUploadBuildEnv({
     authRegion: region,
     allowMissing: versionless,
@@ -662,6 +667,7 @@ async function main() {
       throw err;
     }
 
+    if (!versionless) verifyUpstream('--artifact', buildInfoPath);
     results.push({ platformKey, artifactDir, files, buildInfoPath });
   }
 
