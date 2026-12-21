@@ -186,7 +186,7 @@ export type PiNativeApi =
   /** PI's native ChatGPT subscription adapter; not a portable BYOM protocol. */
   | 'openai-codex-responses';
 
-export type PiNativeThinkingLevel = 'off' | Exclude<Effort, 'ultra'>;
+export type PiNativeThinkingLevel = 'off' | Exclude<Effort, 'ultra' | 'persistent'>;
 
 export interface PiNativeModelCost {
   input: number;
@@ -2765,6 +2765,7 @@ export interface AgentSessionHandle {
   getFastMode?(): boolean | 'ultrafast';
   /** 当前 maker 进程内记录的思考强度；固定强度模型可返回 null。 */
   getEffort?(): Effort | null;
+  getEffectiveEffort?(): Effort | null;
 
   // ── Rewind ────────────────────────────────────────────────────────────────
   // Claude 走 SDK message uuid + file checkpoint；Codex 走 app-server thread/rollback

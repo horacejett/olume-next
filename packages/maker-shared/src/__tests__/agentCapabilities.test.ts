@@ -191,6 +191,24 @@ describe('agent capabilities shared model', () => {
     expect(runtime.fastModeSupported).toBe(true);
   });
 
+  it('shows persistent only for a model that advertises it', () => {
+    const capabilities = normalizeMobileAgentCapabilities({
+      ...desktopCapabilitiesPayload,
+      availableModels: [
+        { id: 'new', displayName: 'New', efforts: ['high', 'persistent'], defaultEffort: 'high' },
+        { id: 'legacy', displayName: 'Legacy', efforts: ['high'], defaultEffort: 'high' },
+      ],
+      effortLevels: [
+        { id: 'high', displayName: 'High' },
+        { id: 'persistent', displayName: 'Persistent' },
+      ],
+    });
+    const choices = (model: string) =>
+      buildSessionRuntimeOptions({ model }, capabilities).effortOptions.map((item) => item.label);
+    expect(choices('new')).toEqual(['高', '持久']);
+    expect(choices('legacy')).toEqual(['高']);
+  });
+
   it('surfaces Codex max/ultra efforts with localized labels (issue #352 GPT-5.6 Sol via remote control)', () => {
     // 模拟被控端经 device-link 透传的 capabilities:GPT-5.6 Sol 声明支持到 ultra。
     const capabilities = normalizeMobileAgentCapabilities({

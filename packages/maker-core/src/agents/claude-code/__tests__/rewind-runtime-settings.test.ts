@@ -697,11 +697,11 @@ describe('ClaudeCodeAgent runtime settings during rewind window', () => {
     await handle.close();
   });
 
-  it('passes max through when changing effort in a live Sonnet 5 session', async () => {
+  it.each(['max', 'persistent'] as const)('maps %s to max when changing effort in a live Sonnet 5 session', async (effort) => {
     const { handle, firstQuery } = await startRewindableSession();
 
     await handle.setModel?.('claude-sonnet-5');
-    await handle.setEffort?.('max');
+    await handle.setEffort?.(effort);
 
     expect(firstQuery.applyFlagSettings).toHaveBeenLastCalledWith({ effortLevel: 'max' });
 

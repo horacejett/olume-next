@@ -354,7 +354,11 @@ describe("Pi provider-aware model routing", () => {
     expect(JSON.parse(query({ provider: 'relay', model: 'private-sol' })).fast).toBe(false);
   });
 
-  it('re-asserts the session effort after a full-path model switch (pi resets it to the model default)', async () => {
+  it.each([
+    ['max', false, 'max'],
+    ['persistent', true, 'max'],
+    ['persistent', false, 'high'],
+  ] as const)('re-asserts %s effort after a full-path model switch (persistent advertised: %s)', async (effort, advertised, expected) => {
     const deps: AgentDeps = {
       auth: {
         getState: async () => ({ authenticated: true, identity: 'test', authSource: 'api-key' as const }),
@@ -371,7 +375,7 @@ describe("Pi provider-aware model routing", () => {
             id: 'model-a',
             displayName: 'Model A',
             contextWindow: 200_000,
-            efforts: ['low', 'high', 'max'],
+            efforts: advertised ? ['low', 'high', 'max', 'persistent'] : ['low', 'high', 'max'],
             defaultEffort: 'high',
           },
           {
@@ -398,11 +402,11 @@ describe("Pi provider-aware model routing", () => {
       workingDir: cwd,
       model: 'model-a',
       providerId: 'native-a',
-      effort: 'max',
+      effort,
     });
     const thinkingCalls = () =>
       captured.requests.filter((request) => request.type === 'set_thinking_level');
-    expect(thinkingCalls().at(-1)).toEqual({ type: 'set_thinking_level', level: 'max' });
+    expect(thinkingCalls().at(-1)).toEqual({ type: 'set_thinking_level', level: expected });
 
     // ① 带显式 effort 的跨模型切换：set_model 后下发该档。
     const afterStartup = thinkingCalls().length;
