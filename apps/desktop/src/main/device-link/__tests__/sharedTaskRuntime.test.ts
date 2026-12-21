@@ -1,6 +1,10 @@
+import { classifyAgentNetSharingError } from '../agentNetSharingDiagnostics.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type HostRecord = {
+  detail: ReturnType<typeof vi.fn>;
+  refresh: ReturnType<typeof vi.fn>;
+  authorize: ReturnType<typeof vi.fn>;
   options: { creationState: unknown; isCurrent(): boolean; revoke(sharedTaskId: string, memberId?: string): void;
     readSession(sessionId: string): Promise<{ id: string; source?: string | null } | null> };
   restore: ReturnType<typeof vi.fn>;
@@ -8,7 +12,7 @@ type HostRecord = {
   closeLocallyForBoundary: ReturnType<typeof vi.fn>;
 };
 const state = vi.hoisted(() => ({
-  accountId: 'owner', region: 'global', authenticated: true,
+  logWarn: vi.fn(), accountId: 'owner', region: 'global', authenticated: true,
   session: { mode: 'cloud', dataOwnerId: 'owner', generation: 1 }, boundary: false,
   db: { client: { query: vi.fn(), exec: vi.fn() }, clientEpoch: 1 },
   hosts: [] as HostRecord[], dispatch: vi.fn(),
@@ -30,11 +34,14 @@ vi.mock('../../authManager.js', () => ({
   getAuthState: () => ({ isAuthenticated: state.authenticated }), getCurrentUserId: () => state.accountId,
   getDeviceId: () => 'host-device', getActiveAuthRealm: () => state.region,
 }));
-vi.mock('../../logger.js', () => ({ createLogger: () => ({ warn: vi.fn(), debug: vi.fn() }) }));
+vi.mock('../../logger.js', () => ({ createLogger: () => ({ warn: state.logWarn, debug: vi.fn() }) }));
 vi.mock('../sharedTaskApi.js', () => ({ sharedTaskApi: {}, captureSharedTaskBoundaryClose: state.captureClose }));
 vi.mock('../sharedTaskDispatch.js', () => ({ setSharedTaskDispatchHost: state.dispatch }));
 vi.mock('../sharedTaskHost.js', () => ({
   SharedTaskHost: class {
+    detail = vi.fn();
+    refresh = vi.fn();
+    authorize = vi.fn();
     restore = vi.fn(async () => undefined);
     closeLocallyForBoundary = vi.fn(async () => ['sharedTask-a', 'sharedTask-b']);
     // The real Host disposes each existing grant through this callback.
@@ -44,6 +51,7 @@ vi.mock('../sharedTaskHost.js', () => ({
 }));
 
 import {
+  authorizeSharedTaskTransportRequest,
   closeSharedTaskForTask,
   closeSharedTasksBeforeLogout,
   prepareSharedTaskClosureForTask,
@@ -247,5 +255,62 @@ describe('shared runtime stable owner recommit', () => {
     expect(() => requireSharedTaskHost()).toThrow('PRECONDITION_FAILED');
     await vi.advanceTimersByTimeAsync(10_000);
     expect(state.hosts).toHaveLength(1);
+  });
+});
+
+describe('shared transport authorization', () => {
+  it('logs sanitized denial reasons and classifies sharedTask and ServerApiError failures', async () => {
+    start();
+    const denied = await authorizeSharedTaskTransportRequest({
+      id: 'req-1',
+      kind: 'shared-task',
+      resourceId: 'secret-task-id',
+      hostDeviceId: 'host-device',
+      networkId: 'account:test',
+      guestDeviceId: 'guest-device',
+      guestSigningKey: 'k',
+      guestTransportKey: 't',
+      requestedAt: 1,
+      expiresAt: 1000,
+      scope: { memberId: 'member-1', guestSubject: 'guest-1', memberVersion: 1 },
+    });
+    expect(denied).toBe(false);
+    expect(state.logWarn).toHaveBeenCalledWith('sharedTask transport authorization denied', expect.objectContaining({
+      reason: 'not-admitted',
+      memberVersion: 1,
+    }));
+    expect(JSON.stringify(state.logWarn.mock.calls)).not.toContain('secret-task-id');
+    expect(classifyAgentNetSharingError(new Error('Conflicting sharedTask revision'))).toEqual({
+      code: 'SHARED_TASK_CONFLICTING_REVISION',
+    });
+    expect(classifyAgentNetSharingError(Object.assign(new Error('请求失败 (503)'), { code: 'SERVER_ERROR', statusCode: 503 }))).toEqual({
+      code: 'SERVER_ERROR',
+      status: 503,
+    });
+    expect(classifyAgentNetSharingError(Object.assign(new Error('Shared task service unreachable'), { code: 'DEVICE_LINK_NOT_CONNECTED' }))).toEqual({
+      code: 'DEVICE_LINK_NOT_CONNECTED',
+    });
+  });
+
+  it('只接受刷新后仍符合会话、成员、代次和设备授权的来宾', async () => {
+    start();
+    const host = state.hosts[0];
+    const req = {
+      id: 'request', kind: 'shared-task' as const, resourceId: 'task', hostDeviceId: 'host-device',
+      networkId: 'account:test', guestDeviceId: 'guest-device', guestSigningKey: 'k', guestTransportKey: 't',
+      requestedAt: 1, expiresAt: 1000, scope: { memberId: 'member', guestSubject: 'guest', memberVersion: 2 },
+    };
+    host.detail.mockReturnValue({
+      hostDeviceId: 'host-device', sessionId: 'session',
+      guests: [{ memberId: 'member', accountId: 'guest', version: 2, deviceIds: ['guest-device'] }],
+    });
+    host.authorize.mockReturnValue({ allowed: true });
+    expect(await authorizeSharedTaskTransportRequest(req)).toBe(true);
+    expect(host.authorize).toHaveBeenCalledWith('task', { accountId: 'guest', deviceId: 'guest-device' }, 'session', 'history.read');
+    expect(await authorizeSharedTaskTransportRequest({ ...req, guestDeviceId: 'other' })).toBe(false);
+    expect(await authorizeSharedTaskTransportRequest({ ...req, scope: { ...req.scope, memberVersion: 1 } })).toBe(false);
+    host.refresh.mockImplementationOnce(async () => { state.boundary = true; });
+    expect(await authorizeSharedTaskTransportRequest(req)).toBe(false);
+    expect(host.authorize).toHaveBeenCalledTimes(1);
   });
 });
