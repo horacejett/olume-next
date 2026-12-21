@@ -1807,14 +1807,21 @@ export class AgentIslandService {
 
   /** Current public activity only; avoids scanning historical Bot Session links. */
   getSessionActivitySnapshots(): SessionActivitySnapshot[] {
-    return this.buildSessionActivityPayload().map(canonicalSessionActivity);
+    return this.buildSessionActivityPayload().map((activity) => this.inboxActivitySnapshot(activity));
+  }
+
+  private inboxActivitySnapshot(activity: AgentIslandSessionActivity): SessionActivitySnapshot {
+    const runId = this.silencedSessionRunIds.get(activity.sessionId);
+    // 完成后的宽限期仍保留 runId，不再属于进行中的静默运行。
+    const inflightSilenced = runId !== undefined && !this.silencedRunClearTimers.has(runId);
+    return { ...canonicalSessionActivity(activity), ...(inflightSilenced && { inflightSilenced }) };
   }
 
   /** Read the same canonical snapshot used by sidebar and device-list relays. */
   getSessionActivitySnapshot(sessionId: string): SessionActivitySnapshot | null {
     const activity = this.buildSessionActivityPayload()
       .find((item) => item.sessionId === sessionId);
-    return activity ? canonicalSessionActivity(activity) : null;
+    return activity ? this.inboxActivitySnapshot(activity) : null;
   }
 
   /**

@@ -238,6 +238,19 @@ export function buildSessionDeepLink(
   return `${URL_PREFIX}session/${encodeURIComponent(sessionId)}${device}`;
 }
 
+export function buildHistorySessionDeepLink(sessionKey: string, localDeviceId: string): string {
+  const separator = sessionKey.indexOf('::');
+  const source = separator < 0 ? 'local' : sessionKey.slice(0, separator);
+  const deviceId = source === 'local' ? localDeviceId : source;
+  const sessionId = separator < 0 ? sessionKey : sessionKey.slice(separator + 2);
+  if (!deviceId.trim() || !sessionId.trim() || sessionId.includes('::')) {
+    throw new Error('无效的收件箱任务标识');
+  }
+  // 任务链接会出现在 Markdown 中，设备和任务两段都按上游规则转义。
+  const part = (value: string) => strictEncodeURIComponent(value).replaceAll('.', '%2E');
+  return `${URL_PREFIX}session/${part(sessionId)}?device=${part(deviceId)}`;
+}
+
 /** 带消息锚点(`?message=<clientId>`)的会话深链,与 renderer 侧实现等价镜像。 */
 export function buildSessionMessageDeepLink(
   sessionId: string,

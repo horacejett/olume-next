@@ -140,7 +140,7 @@ import { MAKER_PUSH } from '../maker-ipc/channels.js';
 import { readProviderGroupBinding } from '../provider-group/bindings.js';
 import { getProviderGroupGuestSwitch } from '../provider-group/guestSwitch.js';
 import { tapWindowBroadcast } from '../device-link/broadcast-tap.js';
-import { openRemoteLink, remoteBackgroundInvoke, remoteInvoke } from '../device-link/index.js';
+import { getSelfDeviceId, openRemoteLink, remoteBackgroundInvoke, remoteInvoke } from '../device-link/index.js';
 import { isCrossRegionProviderShareTarget, renewCrossRegionProviderShareLink } from '../device-link/providerShareCrossRegion.js';
 import { createSubscriptionFastPolicy } from './subscription-fast-policy.js';
 import { handleListDevices, defaultDeps as deviceDirectoryDeps } from '../device-link/ipc.js';
@@ -1095,6 +1095,7 @@ export function getMaker(): Maker {
       invokeRemote: remoteInvoke,
       historyRemote: createHistoryRemoteDeps({
         listDevices: () => handleListDevices(deviceDirectoryDeps()),
+        getLocalDeviceId: getSelfDeviceId,
         invoke: remoteInvoke,
         captureAccess: () => {
           const owner = captureDataOwnerBroadcastScope();

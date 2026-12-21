@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { botProfileDir } from '../botProfileFolder.js';
-import { collectTaskResponsibilityScopes, readTaskResponsibilities, responsibleSessionIds, setTaskResponsibility } from '../botTaskResponsibility.js';
+import { collectTaskResponsibilityScopes, createdSessionIds, readTaskResponsibilities, responsibleSessionIds, setTaskResponsibility } from '../botTaskResponsibility.js';
 import { setBotAutonomyBotsChangedListener } from '../../bot-autonomy/botsChangedSignal.js';
 
 // Lock mechanics have their own cross-process suite; exercise this store's guarded write.
@@ -46,6 +46,23 @@ describe('task responsibility', () => {
     await setTaskResponsibility(root, 'one', 'taken', false, () => {});
     for (const name of ['workbench.json', 'todos.v1.json']) expect(await fs.readFile(path.join(home, name), 'utf8')).toBe('original');
   });
+  it('解除保留既有创建记录，单纯接手不能冒充创建', async () => {
+    const home = botProfileDir(root, 'one');
+    await fs.mkdir(home, { recursive: true });
+    const file = path.join(home, 'task-responsibility.v1.json');
+    const write = (created: unknown) => fs.writeFile(file, JSON.stringify({
+      version: 1, tasks: { own: { responsible: true, created, updatedAt: new Date().toISOString() } },
+    }));
+    await write(true);
+    await setTaskResponsibility(root, 'one', 'own', false, () => {});
+    await setTaskResponsibility(root, 'one', 'taken', true, () => {});
+    const records = await readTaskResponsibilities(root, 'one');
+    expect(createdSessionIds(records)).toEqual(['own']);
+    expect(responsibleSessionIds([], records)).toEqual(['taken']);
+    await write('true');
+    await expect(readTaskResponsibilities(root, 'one')).rejects.toThrow('Invalid task responsibility record');
+  });
+
   it('fails closed on corruption and preserves the damaged file', async () => {
     const home = botProfileDir(root, 'one');
     await fs.mkdir(home, { recursive: true });

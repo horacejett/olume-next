@@ -3,6 +3,7 @@ import { DL_HISTORY_QUERY_CHANNEL } from '@cindy/device-link';
 import {
   XdtHelperToolRegistry,
   registerListSessionsTool,
+  registerListTasksTool,
   registerSearchChatHistoryTool,
   historyPayload,
   type XdtHelperHistoryDeps,
@@ -10,12 +11,13 @@ import {
 import { listSessionsForHistory } from '../chatHistoryReader.js';
 import { searchChatHistoryHybrid } from '../chatHistorySearch.js';
 import { capReferenceMessageRows } from './history.js';
+import { createTaskInboxHistory } from '../../mcp-integrations/taskInboxHistory.js';
 import { getDeviceLinkInvokeContext } from '../../device-link/invoke-context.js';
 import { requireObject, throwIpcError } from '../../utils/ipcValidate.js';
 
 /** Reuse MCP's strict input validation and the exact same readers/formatters on the source host. */
 export function createHistoryQueryHandler(
-  deps: Pick<XdtHelperHistoryDeps, 'listSessions' | 'searchChatHistory'>,
+  deps: Pick<XdtHelperHistoryDeps, 'listSessions' | 'searchChatHistory' | 'listTasks' | 'resolveCallerTaskOwner'>,
 ) {
   const registry = new XdtHelperToolRegistry();
   const unsupported = async () => ({
@@ -29,17 +31,22 @@ export function createHistoryQueryHandler(
     getMessages: unsupported,
   };
   registerListSessionsTool(registry, { history });
+  registerListTasksTool(registry, { history });
   registerSearchChatHistoryTool(registry, { history });
   return async (value: unknown) => {
     const request = requireObject(value, 'request');
-    if (request.tool !== 'list_sessions' && request.tool !== 'search_chat_history') {
+    const tool = request.tool;
+    if (
+      tool !== 'list_sessions' && tool !== 'search_chat_history'
+      && !(tool === 'list_tasks' && registry.has(tool))
+    ) {
       throwIpcError('INVALID_PARAMS', 'Unsupported history query');
     }
     const args = requireObject(request.args, 'args');
     if (args.device !== undefined && args.device !== 'local') {
       throwIpcError('INVALID_PARAMS', 'History queries cannot forward to another device');
     }
-    const result = historyPayload(await registry.call(request.tool, args));
+    const result = historyPayload(await registry.call(tool, args));
     if (Array.isArray(result.hits)) {
       result.hits = result.hits.map((hit) => ({
         ...hit,
@@ -56,6 +63,7 @@ export function createHistoryQueryHandler(
 
 export function registerHistoryQueryIpc(): void {
   const execute = createHistoryQueryHandler({
+    ...createTaskInboxHistory({ remoteVisibleOnly: true }),
     listSessions: async (args) => ({
       ok: true,
       page: await listSessionsForHistory({ ...args, remoteVisibleOnly: true }),

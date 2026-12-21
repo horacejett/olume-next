@@ -267,8 +267,14 @@ describe('collab send outcome semantics', () => {
       invokeRemote: vi.fn(),
     });
     const orcaProvider = providers.find((provider) => provider.name === 'cindy_orca');
-    expect(mockState.capturedProvidersConfig?.xdtHelper).toMatchObject({ botCapabilities });
-
+    expect(mockState.capturedProvidersConfig?.xdtHelper).toMatchObject({
+      botCapabilities,
+      history: {
+        listTasks: expect.any(Function),
+        resolveCallerTaskOwner: expect.any(Function),
+        sessionUrl: expect.any(Function),
+      },
+    });
 
     expect(orcaProvider).toBeDefined();
     expect(

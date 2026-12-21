@@ -8,7 +8,7 @@ import { signalBotAutonomyBotsChanged } from '../bot-autonomy/botsChangedSignal.
 /** Per-task responsibility, independent of directories and Todo.
  * Releases override creation evidence; nothing is inferred from conversation text.
  */
-export type TaskResponsibilities = Record<string, { responsible: boolean; updatedAt: string }>;
+export type TaskResponsibilities = Record<string, { responsible: boolean; updatedAt: string; created?: boolean }>;
 const MAX_RECORDS = 10_000;
 const MAX_BYTES = 4 * 1024 * 1024;
 
@@ -28,7 +28,8 @@ export async function readTaskResponsibilities(root: string, botId: string): Pro
     if (entries.length > MAX_RECORDS || entries.some(([id, value]) => {
       const entry = value as TaskResponsibilities[string] | null;
       return !id || id.length > 256 || !entry || typeof entry.responsible !== 'boolean'
-        || typeof entry.updatedAt !== 'string' || !Number.isFinite(Date.parse(entry.updatedAt));
+        || typeof entry.updatedAt !== 'string' || !Number.isFinite(Date.parse(entry.updatedAt))
+        || (entry.created !== undefined && typeof entry.created !== 'boolean');
     })) throw new Error('Invalid task responsibility record');
     return Object.fromEntries(entries) as TaskResponsibilities;
   } catch (error) {
@@ -46,6 +47,10 @@ export function responsibleSessionIds(createdIds: Iterable<string>, records: Tas
   return [...ids].sort();
 }
 
+export function createdSessionIds(records: TaskResponsibilities): string[] {
+  return Object.entries(records).filter(([, entry]) => entry.created === true).map(([id]) => id).sort();
+}
+
 /** Atomic, cross-process update; preserve tombstones and reject capacity overflow. */
 export async function setTaskResponsibility(
   root: string, botId: string, sessionId: string, responsible: boolean, assertCurrent: () => void,
@@ -59,7 +64,12 @@ export async function setTaskResponsibility(
     assertCurrent();
     const tasks = await readTaskResponsibilities(root, botId);
     if (!Object.hasOwn(tasks, sessionId) && Object.keys(tasks).length >= MAX_RECORDS) throw new Error('Task responsibility store full');
-    const next = { ...tasks, [sessionId]: { responsible, updatedAt: new Date().toISOString() } };
+    // 修改接手状态时保留已有的创建证据。接手本身不能证明该任务由 BOT 创建。
+    const created = tasks[sessionId]?.created === true;
+    const next = {
+      ...tasks,
+      [sessionId]: { responsible, updatedAt: new Date().toISOString(), ...(created ? { created: true } : {}) },
+    };
     const temp = file + '.' + randomUUID() + '.tmp';
     try {
       await fs.writeFile(temp, JSON.stringify({ version: 1, tasks: next }) + '\n', { encoding: 'utf8', mode: 0o600 });

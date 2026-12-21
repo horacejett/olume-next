@@ -29,6 +29,7 @@ import {
   buildFocusDeepLink,
   buildProjectDeepLink,
   buildSessionDeepLink,
+  buildHistorySessionDeepLink,
   buildSessionMessageDeepLink,
   findDeepLinkInArgv,
   redactConsumedDeepLinkInArgv,
@@ -265,6 +266,36 @@ describe('internal main-window navigation', () => {
       tab: 'providers',
     });
     setDeepLinkMainWindow(null);
+  });
+});
+
+describe('收件箱任务链接', () => {
+  it.each([
+    ['task/一', 'host', 'task/一', 'host'],
+    ['local::task', 'host', 'task', 'host'],
+    ['other::task', 'host', 'task', 'other'],
+  ])('任务 %s 的链接固定到来源设备', (key, localDeviceId, sessionId, deviceId) => {
+    const url = buildHistorySessionDeepLink(key, localDeviceId);
+    expect(url.startsWith('olume-next://session/')).toBe(true);
+    expect(parseDeepLink(url)).toEqual({ type: 'session', id: sessionId });
+    expect(new URL(url).searchParams.get('device')).toBe(deviceId);
+    expect(url).not.toContain('::');
+  });
+
+  it('任务标识中的标点和查询字符不会改变链接中的设备或生成消息锚点', () => {
+    const id = "一.(a)!*'?device=else#message=2";
+    const url = buildHistorySessionDeepLink('other::' + id, 'host');
+    expect(parseDeepLink(url)).toEqual({ type: 'session', id });
+    expect([...new URL(url).searchParams]).toEqual([['device', 'other']]);
+    expect(url).not.toMatch(/[.!'()*]/);
+  });
+
+  it.each(['', '::task', 'local::', 'host::  ', 'host::other::task'])('拒绝缺失或歧义的任务标识 %s', key => {
+    expect(() => buildHistorySessionDeepLink(key, 'host')).toThrow('无效的收件箱任务标识');
+  });
+
+  it('本机标识缺失时不生成无归属链接', () => {
+    expect(() => buildHistorySessionDeepLink('local::task', '')).toThrow('无效的收件箱任务标识');
   });
 });
 
