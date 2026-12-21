@@ -58,6 +58,7 @@ it.each([false, true])('passes the independent Agent Net proxy opt-in to Nginx (
   try {
     process.argv = ['node', 'relay', 'nginx', '--action', 'prepare', '--address', '127.0.0.1'];
     if (enabled) process.argv.push('--agent-net-relay');
+    // reset-modules: CLI 入口只在首次加载时读取 argv，分别模拟默认与显式启用的两次独立启动。
     vi.resetModules();
     await import('../cli');
     expect(h.nginx).toHaveBeenCalledWith('prepare', expect.objectContaining({ agentNetRelay: enabled }));
