@@ -5,6 +5,18 @@ This inventory applies to Cindy Headless `0.4.3`, based on Cindy upstream commit
 only when the Headless CLI or Harbor adapter can exercise it; vendored source
 alone is not sufficient.
 
+## OLUME 无界面运行程序的 v0.1.198 专项核对
+
+本次复用了 Apache-2.0 上游提交 `23943ceee2a77fbf81c8e54632be8f6198dde623` 的以下修复。完整适配基线和发布版本保持原值。
+
+| 模块 | 行为 | 验证 |
+| --- | --- | --- |
+| 评测与运行时 | 筛选任务前校验所有历史通过率。拒绝超过 Node 定时器上限的超时时间。会话关闭成功、失败或超时后都释放定时器。 | `benchmark.test.ts`、`cli.test.ts`、`host.test.ts` |
+| 模型与网关 | 配置和命令行支持 `persistent`，Pi 拒绝该档位，默认仍为 `high`。IPv6 回环地址可以使用 HTTP。 | `profile-generation.test.ts`、`gateway-config.test.ts` |
+| 产品身份与运行环境 | 三套提示词与 OLUME 桌面端一致。示例从仓库工具清单取值，Claude Code 为 `2.1.351`、Codex 为 `0.159.2`、Pi 为 `1.10.0`。保留兼容的程序名、环境变量及提供商标识。 | `prompt-parity.test.ts`、`production-profile-parity.test.ts` |
+
+运行时版本以本仓 `tools/*/latest.json` 为准。支持的推理档位仍取决于模型与实际运行程序。此次验证仅覆盖隔离环境中的源码、配置和命令行，未调用在线模型或发布 Linux 发行包。
+
 ## Upstream integration audit: 2026-10-12
 
 PR #4750 is synchronized with `fa3fc88d37d205ea993a67d85612fa9a5436fae5`
@@ -56,7 +68,7 @@ binary checks run through `package:release`; no live model benchmark is implied.
 | Cindy Maker Memory | Yes | Yes | Yes | In-process MCP for Claude; authenticated loopback MCP bridge for Codex and Pi |
 | Model identity pinning | Yes | Yes | Yes | Frozen profile and identity artifacts |
 | Explicit context-window pinning | Yes | Yes | Yes | Profile model metadata is passed to each harness context resolver |
-| Explicit effort pinning | Yes | Yes | Yes | Production and generated profiles pin `high`; Pi rejects unsupported `ultra` |
+| Explicit effort pinning | Yes | Yes | Yes | Production and generated profiles default to `high`. Pi rejects `ultra` and `persistent`. |
 | Abort, deadline, and bounded cleanup | Yes | Yes | Yes | Signal/deadline handling and result classification |
 | Structured text, thinking, tool, status, and terminal events | Yes | Yes | Yes | Raw and normalized trace artifacts |
 | Token, cache, context, and cost evidence | Yes | Yes | Yes | Backend-specific usage normalization |

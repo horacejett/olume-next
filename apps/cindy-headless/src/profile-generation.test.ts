@@ -38,6 +38,15 @@ describe('profile generation', () => {
     expect([...PROFILE_GENERATION_FEATURES].sort()).toEqual(Object.keys(capabilityCatalog().features).sort());
   });
 
+  it('keeps persistent effort available to Codex and rejects it for Pi', async () => {
+    const { root, manifest, manifestPath } = await fixture();
+    expect(manifest.capabilityCatalog.controls.effort.values).toContain('persistent');
+    const options = { manifestPath, outputPath: path.join(root, 'profile.json'), effort: 'persistent' as const };
+    const profile = generateProfileFromManifest(manifest, { ...options, harness: 'codex' });
+    expect(profile.model.effort).toBe('persistent');
+    expect(() => generateProfileFromManifest(manifest, { ...options, harness: 'pi' })).toThrow('persistent effort is not supported');
+  });
+
   it('fails closed when a manifest advertises a feature without a generator implementation', async () => {
     const { manifest, manifestPath } = await fixture();
     manifest.capabilityCatalog.features.futureFeature = { type: 'boolean', control: 'profile', default: false };

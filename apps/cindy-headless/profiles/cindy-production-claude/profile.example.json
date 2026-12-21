@@ -3,7 +3,7 @@
   "version": 1,
   "agentBackend": "claude-code",
   "agentBinaryPath": "/opt/cindy-headless/bin/claude",
-  "agentBinaryVersion": "2.1.296",
+  "agentBinaryVersion": "2.1.351",
   "supportedModelIds": ["claude-sonnet-4-6"],
   "model": {
     "provider": "anthropic",
@@ -13,7 +13,7 @@
   },
   "permissionMode": "bypassPermissions",
   "systemPromptFile": "prompt.md",
-  "expectedSystemPromptDigest": "b5a12214b75db6628f1e619f170af54fb14b0702934620b4dbfc66b12380f879",
+  "expectedSystemPromptDigest": "3e8a694f3cb199572566cc69aa3bb1910a831bb7211b6909817d625c92e1e6e2",
   "makerMemory": true,
   "nativeMemory": false,
   "projectContext": true,
