@@ -10,6 +10,7 @@ import {
   deriveGhostSessionContext,
   diffGhostPermissionItems,
   ghostAppContextLocale,
+  ghostAppContextLanguages,
   ghostContentKeys,
   ghostExternalLinkUrls,
   ghostLocalePathFor,
@@ -314,7 +315,7 @@ describe('ghost · 清单校验', () => {
     expect(validateGhostManifest({ ...goodManifest(), author: 42 }).ok).toBe(false);
   });
 
-  it('locales 只接受插件协议四种语言、安全 JSON 路径且必须提供英文', () => {
+  it('locales 接受协议声明的语言、安全 JSON 路径且必须提供英文', () => {
     const valid = validateGhostManifest({
       ...goodManifest(),
       locales: {
@@ -322,6 +323,7 @@ describe('ghost · 清单校验', () => {
         'zh-CN': 'locales/zh-CN.json',
         ja: 'locales/ja.json',
         ko: 'locales/ko.json',
+        fr: 'locales/fr.json',
       },
     });
     expect(valid.ok).toBe(true);
@@ -342,7 +344,7 @@ describe('ghost · 清单校验', () => {
     expect(
       validateGhostManifest({
         ...goodManifest(),
-        locales: { en: 'locales/en.json', fr: 'locales/fr.json' },
+        locales: { en: 'locales/en.json', it: 'locales/it.json' },
       }).ok,
     ).toBe(false);
     expect(
@@ -368,7 +370,7 @@ describe('ghost · 清单校验', () => {
         ...goodManifest(),
         locales: { en: 'locales/en.json', 'zh-TW': 'locales/zh-TW.json' },
       }).ok,
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it('无 manual 时保持 origin/main 的 locale 路径兼容语义', () => {
@@ -563,6 +565,7 @@ describe('ghost · 清单校验', () => {
   it('app-context locale 保持插件协议旧四语，新增宿主语言固定回退英文', () => {
     expect(ghostAppContextLocale('zh-CN')).toBe('zh-CN');
     expect(ghostAppContextLocale('zh-TW')).toBe('en');
+    expect(ghostAppContextLanguages('zh-TW')).toEqual({ locale: 'en', uiLocale: 'zh-TW' });
     expect(ghostAppContextLocale('en')).toBe('en');
     expect(ghostAppContextLocale('ja')).toBe('ja');
     expect(ghostAppContextLocale('ko')).toBe('ko');

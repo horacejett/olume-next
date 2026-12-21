@@ -1,3 +1,5 @@
+import { GHOST_HARNESS_MODEL_PROTOCOLS, type GhostHarnessModelProtocol } from '@cindy/plugin-protocol';
+
 /**
  * Plugin-provided task engines as the Desktop renderer sees them
  * (docs/plans/acp-plugin-bridge.md). The engines run on the computer that has the plugin; a
@@ -192,7 +194,7 @@ export interface PluginEngineView {
    * through a single-session loopback proxy instead of managing its own sign-in.
    */
   hostModelRouting?: {
-    protocols: Array<'openai-responses' | 'openai-chat' | 'anthropic-messages'>;
+    protocols: GhostHarnessModelProtocol[];
     providers?: string[];
   };
   /**
@@ -256,8 +258,7 @@ export function parseOfferedPluginEngines(raw: unknown): PluginEngineView[] {
       : [];
     const rawRouting = view.hostModelRouting;
     const validProtocols = Array.isArray(rawRouting?.protocols)
-      ? rawRouting.protocols.filter((p): p is 'openai-responses' | 'openai-chat' | 'anthropic-messages' =>
-          p === 'openai-responses' || p === 'openai-chat' || p === 'anthropic-messages')
+      ? rawRouting.protocols.filter(p => GHOST_HARNESS_MODEL_PROTOCOLS.includes(p))
       : [];
     const validProviders = Array.isArray(rawRouting?.providers)
       ? rawRouting.providers.filter((s): s is string => typeof s === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/.test(s))
