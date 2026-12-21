@@ -33,6 +33,8 @@ const SESSION_LIMIT = 500;
 
 interface InboxClaim {
   epoch: number;
+  // 独立 BOT 将领取与处理电脑设置的 revision 绑定。旧版本本地文件没有该字段。
+  settingsRevision?: number;
   clientId?: string;
   peerId: string;
   continuation: boolean;
@@ -79,6 +81,9 @@ export function normalizePeerInboxLocalState(value: unknown): PeerInboxLocalStat
     const entry = claim && typeof claim === 'object' ? claim as Record<string, unknown> : {};
     if (isPeerInboxActorId(id) && isPeerInboxActorId(entry.peerId) && typeof entry.epoch === 'number' && Number.isInteger(entry.epoch) && entry.epoch > 0) {
       const claim: InboxClaim = { epoch: entry.epoch, peerId: entry.peerId, continuation: entry.continuation === true };
+      if (typeof entry.settingsRevision === 'number' && Number.isSafeInteger(entry.settingsRevision) && entry.settingsRevision >= 0) {
+        claim.settingsRevision = entry.settingsRevision;
+      }
       if (entry.clientId === peerInboxClientId(id, entry.epoch)) claim.clientId = entry.clientId;
       const pending = entry.settlement as Partial<NonNullable<InboxClaim['settlement']>> | undefined;
       if (typeof pending?.operationId === 'string' && pending.operationId.length > 0 && pending.operationId.length <= 128) {
@@ -143,7 +148,7 @@ export interface PeerInboxPorts {
 }
 
 const isUnavailable = (error: unknown): boolean =>
-  error instanceof PeerInboxError && (error.status === 404 || ['UNAVAILABLE', 'AUTH_REQUIRED', 'HUMAN_REQUIRED'].includes(error.code));
+  error instanceof PeerInboxError && (error.status === 401 || error.status === 404 || ['UNAVAILABLE', 'AUTH_REQUIRED', 'HUMAN_REQUIRED'].includes(error.code));
 
 const isClaimGone = (error: unknown): boolean => error instanceof PeerInboxError
   && ['CLAIM_LOST', 'INBOX_MESSAGE_NOT_FOUND', 'INBOX_MESSAGE_SETTLED'].includes(error.code);
@@ -156,7 +161,7 @@ export function createPeerInbox(ports: PeerInboxPorts) {
   let loadingLocal: Promise<PeerInboxLocalState> | undefined;
   let localWrite = Promise.resolve();
   // 首次云端读取成功前，界面和个人发信工具都不可用。
-  let available = false;
+  let access: 'initial' | 'ready' | 'suspended' = 'initial';
   let messages: PeerInboxMessage[] = [];
   let people: Record<string, PeerInboxPerson> = {};
   let contacts: PeerInboxContact[] = [];
@@ -172,7 +177,8 @@ export function createPeerInbox(ports: PeerInboxPorts) {
 
   const post = (path: string, body: Record<string, unknown> = {}, assertCurrent?: () => void) =>
     ports.request(path, { method: 'POST', body: { operationId: ports.createId(), ...body }, assertCurrent });
-  const plain = (path: string, body: Record<string, unknown> = {}) => ports.request(path, { method: 'POST', body });
+  const plain = (path: string, body: Record<string, unknown> = {}, assertCurrent?: () => void) =>
+    ports.request(path, { method: 'POST', body, assertCurrent });
 
   function localState(): Promise<PeerInboxLocalState> {
     if (local) return Promise.resolve(local);
@@ -250,16 +256,52 @@ export function createPeerInbox(ports: PeerInboxPorts) {
 
   const handlesHere = () => Boolean(settings?.enabled && settings.thisDevice && settings.deviceId === settings.thisDevice);
 
+  function canSettle(entry: InboxClaim): boolean {
+    if (disposed || access === 'suspended') return false;
+    // 兼容启动期间先于首次同步送达的回合结果，由 BOT 再核对领取。
+    if (!settings) return true;
+    return handlesHere() && (entry.settingsRevision === undefined || entry.settingsRevision === settings.revision);
+  }
+
+  // 设置写入会撤销所有旧领取，包括离线期间先迁出再迁回本机的情形。
+  // 此时只清理旧领取，不向已经接手的电脑发送 release，不删除本地任务关联。
+  async function reconcileClaims(): Promise<void> {
+    if (!settings || disposed) return;
+    const state = await localState();
+    if (disposed) return;
+    const lost = Object.entries(state.claims).filter(([, entry]) => !canSettle(entry));
+    if (!lost.length) return;
+    for (const [id, entry] of lost) stopClaim(id, entry.epoch);
+    await updateLocal(latest => {
+      const claims = { ...latest.claims };
+      for (const [id, entry] of lost) {
+        if (claims[id]?.epoch === entry.epoch) delete claims[id];
+      }
+      return { ...latest, claims };
+    });
+  }
+
+  function suspend(): void {
+    access = 'suspended';
+    settings = null;
+    messages = [];
+    people = {};
+    contacts = [];
+    preferences = normalizePeerInboxPreferences(null);
+    capped.clear();
+    for (const [id, entry] of active) stopClaim(id, entry.epoch);
+  }
+
   function snapshot(): PeerInboxSnapshot {
     return {
-      available,
+      available: access === 'ready',
       settings,
       preferences,
       handlesHere: handlesHere(),
       messages,
       people,
       contacts,
-      sessions: local?.sessions ?? {},
+      sessions: access === 'suspended' ? {} : local?.sessions ?? {},
       capped: [...capped],
       processing: [...active.keys()],
     };
@@ -290,7 +332,7 @@ export function createPeerInbox(ports: PeerInboxPorts) {
     messages = [...inboxMessages, ...outbound.messages].sort((a, b) => (BigInt(a.seq) < BigInt(b.seq) ? 1 : -1));
     people = inboxPeople;
     contacts = nextContacts;
-    available = true;
+    access = 'ready';
   }
 
   async function startHandling(message: PeerInboxMessage, counted: boolean, continuation: boolean): Promise<void> {
@@ -312,7 +354,7 @@ export function createPeerInbox(ports: PeerInboxPorts) {
           ...latest,
           claims: {
             ...Object.fromEntries(Object.entries(latest.claims).filter(([id]) => !stale.has(id))),
-            [message.id]: { epoch: claim.epoch, clientId, peerId: message.fromId, continuation },
+            [message.id]: { epoch: claim.epoch, settingsRevision: settings?.revision, clientId, peerId: message.fromId, continuation },
           },
         };
       });
@@ -388,8 +430,7 @@ export function createPeerInbox(ports: PeerInboxPorts) {
       } catch (error) {
         canPump = false;
         if (isUnavailable(error)) {
-          available = false;
-          settings = null;
+          suspend();
           loadRetryAt = null;
           loadRetryDelay = SCHEDULE_TICK_MS;
         } else {
@@ -400,6 +441,7 @@ export function createPeerInbox(ports: PeerInboxPorts) {
       }
     }
     try {
+      if (reload && canPump) await reconcileClaims();
       if (handlesHere() && !disposed) {
         const state = await localState();
         await Promise.all(Object.entries(state.claims).filter(([, claim]) => claim.settlement)
@@ -469,21 +511,25 @@ export function createPeerInbox(ports: PeerInboxPorts) {
     const flight = (async () => {
       const entry = (await localState()).claims[messageId];
       const pending = entry?.settlement;
-      if (!pending || disposed) return;
+      if (!pending || !canSettle(entry)) return;
       const { operationId, outcome } = pending;
+      const assertCurrent = () => {
+        if (access === 'suspended') throw new PeerInboxError('AUTH_REQUIRED');
+        if (!canSettle(entry) || local?.claims[messageId] !== entry) throw new PeerInboxError('CLAIM_LOST');
+      };
       try {
-        if (outcome.kind === 'failed') await plain(`/inbox/messages/${messageId}/release`, { epoch: entry.epoch });
+        if (outcome.kind === 'failed') await plain(`/inbox/messages/${messageId}/release`, { epoch: entry.epoch }, assertCurrent);
         else if (outcome.kind === 'reply') {
           await plain('/inbox/messages', {
             operationId, to: entry.peerId, text: outcome.text, replyToId: messageId, settle: { epoch: entry.epoch },
-          });
+          }, assertCurrent);
         } else await plain(`/inbox/messages/${messageId}/state`, {
           operationId, state: 'handled', outcome: 'no_reply', epoch: entry.epoch,
-        });
+        }, assertCurrent);
       } catch (error) {
         ports.warn('settle', error);
         if (!isClaimGone(error) && !(error instanceof PeerInboxError && error.code === 'REPLY_TARGET_NOT_FOUND')) {
-          if (!disposed && outcome.kind !== 'failed' && handlesHere()) keepClaim(messageId, entry.epoch);
+          if (canSettle(entry) && outcome.kind !== 'failed' && handlesHere()) keepClaim(messageId, entry.epoch);
           return;
         }
       }
@@ -524,6 +570,7 @@ export function createPeerInbox(ports: PeerInboxPorts) {
   }
 
   async function act(action: PeerInboxAction, options?: { assertCurrent?: () => void; operationId?: string }): Promise<unknown> {
+    if (access === 'suspended' && action.kind !== 'refresh') throw new PeerInboxError('AUTH_REQUIRED');
     switch (action.kind) {
       case 'enableHere': {
         const current = settings ?? await ports.request('/inbox/settings', { method: 'GET' }) as PeerInboxServerSettings;
@@ -598,6 +645,7 @@ export function createPeerInbox(ports: PeerInboxPorts) {
   async function targets(query: string): Promise<Array<PeerInboxPerson & { receiving: boolean }>> {
     const needle = query.trim().toLowerCase();
     await sync();
+    if (access !== 'ready') return [];
     const accepted = contacts.filter(contact => contact.relation === 'accepted')
       .filter(contact => !needle || [contact.name, contact.enterpriseName, contact.department].some(value => value?.toLowerCase().includes(needle)));
     const colleagues = await (ports.request(`/inbox/colleagues?query=${encodeURIComponent(needle.slice(0, 64))}`, { method: 'GET' }) as Promise<Array<PeerInboxPerson & { receiving: boolean }>>)
@@ -613,7 +661,7 @@ export function createPeerInbox(ports: PeerInboxPorts) {
   async function authorizeDelivery(messageId: string, clientId: string): Promise<() => void> {
     const entry = (await localState()).claims[messageId];
     const assertCurrent = () => {
-      if (disposed || !handlesHere() || !entry || entry.clientId !== clientId || entry.settlement
+      if (!entry || !canSettle(entry) || !handlesHere() || entry.clientId !== clientId || entry.settlement
         || local?.claims[messageId] !== entry || active.get(messageId)?.epoch !== entry.epoch) {
         throw new PeerInboxError('CLAIM_LOST');
       }
@@ -644,7 +692,10 @@ export function createPeerInbox(ports: PeerInboxPorts) {
     settle,
     authorizeDelivery,
     targets,
-    thread: (threadId: string) => ports.request(`/inbox/threads/${threadId}`, { method: 'GET' }),
+    async thread(threadId: string) {
+      if (access === 'suspended') throw new PeerInboxError('AUTH_REQUIRED');
+      return ports.request(`/inbox/threads/${threadId}`, { method: 'GET' });
+    },
     isCapped: (actorId: string) => isPeerInboxCapReached(local?.autoRuns[actorId], ports.now(), preferences.hourlyCap),
     dispose,
   };

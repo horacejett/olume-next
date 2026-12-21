@@ -103,6 +103,26 @@ async function harness(options: {
 }
 
 describe('OLUME message inbox holder', () => {
+  it('账户偏好先返回未登录时，同样暂停旧设备处理', async () => {
+    let denied = false;
+    const h = await harness({ request: async route => {
+      if (route.startsWith('/preferences') && denied) throw new AccountPreferenceError('AUTH_REQUIRED', 401);
+      if (route === '/inbox/settings') return { enabled: true, deviceId: 'a', thisDevice: 'a', revision: 1 };
+      if (route.startsWith('/inbox/messages')) return { messages: [], people: {} };
+      return [];
+    } });
+    try {
+      const inbox = h.holder.inbox();
+      await inbox.sync();
+      expect(inbox.snapshot().available).toBe(true);
+      denied = true;
+      await inbox.sync();
+      expect(inbox.snapshot()).toMatchObject({ available: false, handlesHere: false });
+    } finally {
+      h.holder.dispose();
+    }
+  });
+
   it('opens a new task for a message with the default route and the sender as its source', async () => {
     const h = await harness();
     await h.holder.inbox().sync();

@@ -67,11 +67,11 @@ export function createPeerInboxHolder(ports: PeerInboxHolderPorts) {
     ports.warn(`OLUME inbox ${stage} failed (${code})`);
   }
 
-  async function request(path: string, init: Parameters<AccountPreferenceRequest>[1]): Promise<unknown> {
+  async function withAccount<T>(run: () => Promise<T>, assertCurrent: () => void): Promise<T> {
     try {
-      init.assertCurrent?.();
-      const value = await ports.request(path, init);
-      init.assertCurrent?.();
+      assertCurrent();
+      const value = await run();
+      assertCurrent();
       return value;
     } catch (error) {
       if (error instanceof AccountPreferenceError) throw new PeerInboxError(error.code, error.status);
@@ -102,15 +102,12 @@ export function createPeerInboxHolder(ports: PeerInboxHolderPorts) {
       throw new PeerInboxError(ports.lifetime?.() === null ? 'UNAVAILABLE' : 'OWNER_CHANGED');
     };
     const instance: PeerInbox = createPeerInbox({
-      request: (path, init) => request(path, {
-        ...init, assertCurrent: () => { assertCurrent(); init.assertCurrent?.(); },
-      }),
-      readPreference: async key => {
-        const result = await ports.preferences.read(key, assertCurrent);
-        assertCurrent();
-        return result.value;
+      request: (path, init) => {
+        const check = () => { assertCurrent(); init.assertCurrent?.(); };
+        return withAccount(() => ports.request(path, { ...init, assertCurrent: check }), check);
       },
-      updatePreference: (key, update) => ports.preferences.update(key, update, assertCurrent),
+      readPreference: async key => (await withAccount(() => ports.preferences.read(key, assertCurrent), assertCurrent)).value,
+      updatePreference: (key, update) => withAccount(() => ports.preferences.update(key, update, assertCurrent), assertCurrent),
       deliver: input => isCurrent() ? deliver(input, assertCurrent) : Promise.resolve({ ok: false as const, code: 'OWNER_CHANGED' }),
       isSessionUsable: async sessionId => {
         assertCurrent();

@@ -100,9 +100,84 @@ import { createPeerInboxQueue } from '../../../src/main/peer-inbox/peerInboxQueu
 import { registerPeerInboxIpc } from '../../../src/main/peer-inbox/peerInboxIpc.js';
 import { MAKER_INVOKE } from '../../../src/main/maker-ipc/channels.js';
 import type { IpcHandler } from '../../../src/main/maker-ipc/ipcHandlerRegistry.js';
-import { isSharedChannelSession } from '../../../src/main/im/shared/channelSessionLanes.js';
+import { forgetNotedChannelSessionsForTest, isSharedChannelSession } from '../../../src/main/im/shared/channelSessionLanes.js';
 import { preparePeerInboxTurn } from '../../../src/main/peer-inbox/peerInboxTurn.js';
 import { readPeerInboxLocalState, PEER_INBOX_LOCAL_STATE_FILE } from '../../../src/main/peer-inbox/peerInboxLocalStateCore.js';
+
+import { launchHandoff } from './process-handoff.mjs';
+
+function openDesktop(filename: string) {
+  host.receipts = [];
+  host.dropNextReply = false;
+  const db = createBetterSqliteDatabase(filename);
+  cleanups.push(async () => { forgetNotedChannelSessionsForTest(); clearCurrentDbClient(); db.close(); });
+  loadSqliteVec(db);
+  runMigrationReplay(db, { drizzleDir: path.resolve('drizzle') });
+  setCurrentDbClient({ drizzle: drizzle(db) } as unknown as DbClient, 'two');
+  setSessionOpeningModelAdmission(async body => body);
+  const ownerStamp = { dataOwnerId: 'two', ownerGeneration: 1 };
+  expect(syncNewMakerDraftCache({
+    ownerStamp, lastByVendor: {}, fastModeByModel: {}, effortByModel: {},
+    selectedRoute: { harness: 'claude', providerId: 'test', model: 'test', effort: 'high', fastMode: false },
+  }, ownerStamp, 'cloud:two:1', false)).toBe(true);
+  return db;
+}
+
+function desktopQueue(db: ReturnType<typeof openDesktop>, refuse = () => false) {
+  const accepted: Array<{ id: string; clientId: string; handoff: HostPeerInboxHandoff }> = [];
+  const rejected = vi.fn();
+  const queue = createPeerInboxQueue({
+    session: async id => db.prepare('SELECT status FROM sessions WHERE id = ?').get(id) as { status: string },
+    coordinator: { ensureQueueRestored: async () => {}, isQueueRestored: () => true, hasQueuedItemWhere: () => false },
+    send: async (id, item, handoff, check) => {
+      check();
+      if (refuse()) {
+        rejected(id);
+        return { ok: false, errorCode: 'NOT_READY' };
+      }
+      accepted.push({ id, clientId: item.clientId, handoff });
+      return { ok: true };
+    },
+    flush: async () => {},
+    onTaskCreated: vi.fn(),
+  });
+  return { queue, accepted, rejected };
+}
+
+function startDesktop(queue: ReturnType<typeof createPeerInboxQueue>) {
+  const boot = createDesktopPeerInboxHost();
+  boot.accountReady('two');
+  const service = connectDesktopPeerInbox(boot.services, queue, () => {})!;
+  cleanups.push(async () => service.dispose());
+  const handlers = new Map<string, IpcHandler>();
+  const sender = {};
+  registerPeerInboxIpc({ handle: (channel, handler) => handlers.set(channel, handler) }, {
+    assertTrustedCaller(event) { if (event !== sender) throw Error('非本机窗口'); },
+    inbox: service.inbox,
+  });
+  const snapshot = () => handlers.get(MAKER_INVOKE.PEER_INBOX_SNAPSHOT)!(sender);
+  const handle = (messageId: string) => handlers.get(MAKER_INVOKE.PEER_INBOX_ACT)!(sender, { kind: 'handle', messageId });
+  expect(snapshot()).toMatchObject({ available: false });
+  boot.setAuthorization({ ownerScope: 'cloud:two:1', endpoint: host.endpoint, clientEpoch: getCurrentDbClientSnapshot()!.clientEpoch,
+    cloud: true, guestApproval: true, personalOutbound: true });
+  return { ...service, inbox: service.inbox()!, changed: boot.services.noteChanged, snapshot, handle };
+}
+
+async function watchInbox(onChanged: () => void) {
+  const changed = vi.fn(onChanged);
+  const initial = host.sweeps;
+  const chat = withChatServer({
+    dispose() {}, listGroups: async () => ({ ok: true, groups: [] }),
+  } as unknown as BotGroupChatService, { onPeerInboxChanged: changed } as unknown as BotGroupChatServiceDeps);
+  cleanups.push(async () => chat.dispose());
+  // 等首连补扫真正结束，避免该次扫描替代后面的来信通知。
+  await vi.waitFor(() => {
+    expect(changed).toHaveBeenCalled();
+    expect(host.sweeps).toBeGreaterThan(initial);
+  }, { timeout: 4000 });
+  changed.mockClear();
+  return { chat, changed };
+}
 
 test('两账号错开上线与在线通知，拒收清空任务，访客回复丢失应答后重启只结算一次', async () => {
   const h = await harness(undefined, { ...mockAccountBridge().options, peerInbox: true });
@@ -129,17 +204,7 @@ test('两账号错开上线与在线通知，拒收清空任务，访客回复�
     for (const socket of sockets) socket.destroy();
     server.close(() => resolve());
   }));
-  const db = createBetterSqliteDatabase(':memory:');
-  cleanups.push(async () => { clearCurrentDbClient(); db.close(); });
-  loadSqliteVec(db);
-  runMigrationReplay(db, { drizzleDir: path.resolve('drizzle') });
-  setCurrentDbClient({ drizzle: drizzle(db) } as unknown as DbClient, 'two');
-  setSessionOpeningModelAdmission(async body => body);
-  const ownerStamp = { dataOwnerId: 'two', ownerGeneration: 1 };
-  expect(syncNewMakerDraftCache({
-    ownerStamp, lastByVendor: {}, fastModeByModel: {}, effortByModel: {},
-    selectedRoute: { harness: 'claude', providerId: 'test', model: 'test', effort: 'high', fastMode: false },
-  }, ownerStamp, 'cloud:two:1', false)).toBe(true);
+  const db = openDesktop(':memory:');
   const one = (await h.call('/me')).data.actor.id;
   const two = (await h.call('/me', 'GET', undefined, undefined, 'two:a')).data.actor.id;
   async function post(token: string, route: string, body: object) {
@@ -154,44 +219,10 @@ test('两账号错开上线与在线通知，拒收清空任务，访客回复�
   await post('one:a', '/contacts/request', { token: card.token });
   await post('two:a', '/contacts/' + one + '/decide', { accept: true });
   const offline = await post('one:a', '/messages', { to: two, text: '离线来信' });
-  const accepted: Array<{ id: string; clientId: string; handoff: HostPeerInboxHandoff }> = [];
-  const tasks = () => db.prepare('SELECT id, agent_kind, permission_mode, workspace_kind FROM sessions').all();
   let refuse = true;
-  const rejected = vi.fn();
-  const queue = createPeerInboxQueue({
-    session: async id => db.prepare('SELECT status FROM sessions WHERE id = ?').get(id) as { status: string },
-    coordinator: { ensureQueueRestored: async () => {}, isQueueRestored: () => true, hasQueuedItemWhere: () => false },
-    send: async (id, item, handoff, check) => {
-      check();
-      if (refuse) {
-        rejected(id);
-        return { ok: false, errorCode: 'NOT_READY' };
-      }
-      accepted.push({ id, clientId: item.clientId, handoff });
-      return { ok: true };
-    },
-    flush: async () => {},
-    onTaskCreated: vi.fn(),
-  });
-  function start() {
-    const boot = createDesktopPeerInboxHost();
-    boot.accountReady('two');
-    const service = connectDesktopPeerInbox(boot.services, queue, () => {})!;
-    cleanups.push(async () => service.dispose());
-    const handlers = new Map<string, IpcHandler>();
-    const sender = {};
-    registerPeerInboxIpc({ handle: (channel, handler) => handlers.set(channel, handler) }, {
-      assertTrustedCaller(event) { if (event !== sender) throw Error('非本机窗口'); },
-      inbox: service.inbox,
-    });
-    const snapshot = () => handlers.get(MAKER_INVOKE.PEER_INBOX_SNAPSHOT)!(sender);
-    const handle = (messageId: string) => handlers.get(MAKER_INVOKE.PEER_INBOX_ACT)!(sender, { kind: 'handle', messageId });
-    expect(snapshot()).toMatchObject({ available: false });
-    boot.setAuthorization({ ownerScope: 'cloud:two:1', endpoint: host.endpoint, clientEpoch: getCurrentDbClientSnapshot()!.clientEpoch,
-      cloud: true, guestApproval: true, personalOutbound: true });
-    return { ...service, inbox: service.inbox()!, changed: boot.services.noteChanged, snapshot, handle };
-  }
-  const receiver = start();
+  const { queue, accepted, rejected } = desktopQueue(db, () => refuse);
+  const tasks = () => db.prepare('SELECT id, agent_kind, permission_mode, workspace_kind FROM sessions').all();
+  const receiver = startDesktop(queue);
   const inbox = receiver.inbox;
   await vi.waitFor(() => expect(receiver.snapshot()).toMatchObject({ available: true, messages: [{ id: offline.id }] }));
   expect(await receiver.handle(offline.id)).toMatchObject({ ok: true });
@@ -200,18 +231,7 @@ test('两账号错开上线与在线通知，拒收清空任务，访客回复�
   expect(accepted).toEqual([]);
   await inbox.act({ kind: 'mark', messageId: offline.id, state: 'handled' });
   refuse = false;
-  const changed = vi.fn(receiver.changed);
-  const initial = host.sweeps;
-  const chat = withChatServer({
-    dispose() {}, listGroups: async () => ({ ok: true, groups: [] }),
-  } as unknown as BotGroupChatService, { onPeerInboxChanged: changed } as unknown as BotGroupChatServiceDeps);
-  cleanups.push(async () => chat.dispose());
-  // 等首连补扫真正结束，避免该次扫描替代后面的来信通知。
-  await vi.waitFor(() => {
-    expect(changed).toHaveBeenCalled();
-    expect(host.sweeps).toBeGreaterThan(initial);
-  }, { timeout: 4000 });
-  changed.mockClear();
+  const { chat, changed } = await watchInbox(receiver.changed);
   const online = await post('one:a', '/messages', { to: two, text: '在线来信' });
   await vi.waitFor(() => expect(inbox.snapshot().messages.some(msg => msg.id === online.id)).toBe(true), { timeout: 2000 });
   expect(changed).toHaveBeenCalled();
@@ -249,7 +269,7 @@ test('两账号错开上线与在线通知，拒收清空任务，访客回复�
     expect((await readPeerInboxLocalState(file)).claims[online.id].settlement?.operationId).toBe(host.receipts[0]);
   });
   receiver.dispose();
-  const restarted = start();
+  const restarted = startDesktop(queue);
   await restarted.inbox.sync();
   expect(host.receipts).toEqual([expect.any(String), host.receipts[0]]);
   expect((await readPeerInboxLocalState(file)).claims).toEqual({});
@@ -257,3 +277,75 @@ test('两账号错开上线与在线通知，拒收清空任务，访客回复�
   const reply = await h.call('/inbox/threads/' + online.id);
   expect(reply.data.messages).toMatchObject([{ text: '在线来信' }, { text: '回执测试' }]);
 });
+
+test('独立 BOT 向另一桌面交接后，旧领取失效，重启重放只回复一次并回到发起任务', async () => {
+  const lab = await launchHandoff(cleanups);
+  host.endpoint = lab.endpoint;
+  host.root = path.join(lab.root, 'two-a');
+  mkdirSync(host.root);
+  const db = openDesktop(path.join(host.root, 'tasks.sqlite'));
+  const sender = await lab.desktop('one:a');
+  const successor = await lab.desktop('two:b');
+  expect(new Set([sender.pid, successor.pid, lab.pid, process.pid]).size).toBe(4);
+
+  const { queue, accepted: deliveries } = desktopQueue(db);
+  const { inbox, changed, handle } = startDesktop(queue);
+  await inbox.sync();
+  await inbox.act({ kind: 'enableHere' });
+  await sender.reply({ action: { kind: 'enableHere' } });
+  const card = await sender.reply({ action: { kind: 'card' } });
+  await inbox.act({ kind: 'requestContact', token: card.token });
+  await sender.reply({ action: { kind: 'decideContact', actorId: successor.id, accept: true } });
+  const { id } = await sender.reply({ action: { kind: 'send', to: successor.id, text: '桌面交接', sessionId: 'origin' } });
+  expect(await handle(id)).toMatchObject({ ok: true });
+  expect(deliveries).toHaveLength(1);
+  expect(deliveries[0]).toMatchObject({ clientId: 'peer-inbox:' + id + ':1', handoff: { firstInput: true } });
+  const old = deliveries[0]!;
+  const check = await inbox.authorizeDelivery(id, old.clientId);
+  const { chat, changed: notified } = await watchInbox(changed);
+  const before = await successor.reply({});
+  expect(before.snapshot.handlesHere).toBe(false);
+  expect(before.received).toEqual([]);
+  await successor.reply({ action: { kind: 'enableHere' } });
+  const active = await successor.reply({});
+  expect(active.received).toHaveLength(1);
+  expect(active.received[0]).toMatchObject({
+    clientId: 'peer-inbox:' + id + ':2', text: '桌面交接',
+    handoff: { firstInput: true, sourcePlugin: { pluginId: 'olume-peer:' + sender.id } },
+  });
+  const file = path.join(host.root, PEER_INBOX_LOCAL_STATE_FILE);
+  await vi.waitFor(async () => {
+    expect(inbox.snapshot()).toMatchObject({ handlesHere: false, processing: [] });
+    expect((await readPeerInboxLocalState(file)).claims).toEqual({});
+  }, { timeout: 4000 });
+  expect(notified).toHaveBeenCalled();
+  chat.dispose();
+  expect(check).toThrow('CLAIM_LOST');
+  await inbox.settle(id, { kind: 'reply', text: '旧回合结果' }, old.clientId);
+  expect(host.receipts).toEqual([]);
+  expect(isSharedChannelSession(old.id)).toBe(true);
+  expect(db.prepare('SELECT id FROM sessions').all()).toEqual([{ id: old.id }]);
+  expect(deliveries).toHaveLength(1);
+
+  const lost = await successor.reply({ reply: { text: '接手完成', drop: true } });
+  expect(lost.replies).toEqual([expect.any(String)]);
+  await successor.stop();
+  await lab.restart();
+  const restored = await lab.desktop('two:b');
+  expect(restored.pid).not.toBe(successor.pid);
+  const result = await restored.reply({});
+  expect(result.replies).toEqual(lost.replies);
+  expect(result.received).toEqual([]);
+  expect(result.snapshot.processing).toEqual([]);
+  expect(result.snapshot.messages).toContainEqual(expect.objectContaining({ id, state: 'handled', outcome: 'replied', attempts: 2 }));
+  const recovered = await readPeerInboxLocalState(path.join(lab.root, 'two-b', PEER_INBOX_LOCAL_STATE_FILE));
+  expect(recovered.claims).toEqual({});
+  expect(recovered.sessions[id]).toBe(active.received[0].id);
+  const returned = await sender.reply({});
+  expect(returned.received).toHaveLength(1);
+  expect(returned.received[0]).toMatchObject({
+    id: 'origin', text: '接手完成', handoff: { firstInput: false, sourcePlugin: { pluginId: 'olume-peer:' + successor.id + ':reply' } },
+  });
+  await sender.reply({ reply: { text: '不应形成连环回复', drop: false } });
+  expect(await inbox.thread(id)).toMatchObject({ messages: [{ text: '桌面交接' }, { text: '接手完成' }] });
+}, 30000);
