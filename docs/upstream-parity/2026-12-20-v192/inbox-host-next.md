@@ -78,3 +78,23 @@ node apps/desktop/scripts/fixtures/peer-inbox/run.mjs
 测试从 `channelSessionLanes.test.ts`、`sharedConversationMemory.test.ts`、`makerSendTransaction.test.ts`、`contextOverflowRollover.test.ts` 移植。原版完整运行需要新版 ownerContext、记忆管理器及恢复合同，当前用本分支真实文件、临时 SQLite、事务及恢复入口复现。先证实 3 条恢复用例失败，修复后对续批一命令追加 `src/main/maker-ipc/__tests__/contextOverflowRollover.test.ts src/main/maker-host/__tests__/{sharedConversationMemory,overrideSettingsFile}.test.ts src/main/im/shared/__tests__/channelSessionLanes.test.ts`，33 文件 1,923 项通过。原 TLS 回环新增任务共享标记断言，1 项通过。测试重复使用相同 ID 时必须释放测试进程内标记，已在夹具清理。桌面 typecheck、测试规范和 code-simplifier 复核通过，变更文件 ESLint 原有 31 项，新增 0 项。日志见 `.codex-audit/{i-red,i-tests3,i-tls2,i-tc2,i-hyg,i-lint2}.log`。
 
 不写原生客户端，不修改已有记忆分片或审批配置。未实测真实引擎、Windows 或 Linux。写文件使用既有路径和锁，无新增脚本命令、图标及打包资源。失败范围限当前任务，读不到记录的账号保守隐藏索引，写失败仅在本次进程保留标记。重试按原任务重新核对。回退先停授权并结束相关任务，保留共享记录，不允许将旧访客任务当主人任务自动续跑。
+
+## 续批三 · 撤权后刷新桌面消息工具
+
+以上一批 `620d917333e9e55060af48738f943a4e4e97d919` 为起点。2026-12-21 17:12（中国标准时间）复核 [v0.1.192](https://github.com/makecindy/cindy/releases/tag/v0.1.192) 为最新正式版，标签仍指向 `1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036`，Apache-2.0，保留 XD Inc. 的 LICENSE 和 NOTICE。单独记录的 main 为 `a3c8c9e0662ae98677e3c9890c4e2cf00ff1ae93`，预发行版为 v0.1.198-beta，两者均未引入。沿用锁定依赖 `@modelcontextprotocol/sdk` 1.29.0（MIT），未改清单和锁文件。
+
+| 行为 | 上游依据与桌面入口 | 状态 |
+| --- | --- | --- |
+| 共用桌面消息工具 | 上游 `mcp-integrations/{mcp-providers,imOutboundMcpServer}.ts` 和 `imOutboundMcpServer.test.ts` → 本地 `mcp-providers.ts`、`peerInboxCaller.desktop.ts`、`imOutboundMcpServer.ts`。复用 SDK 工具注册、Zod 转换、上游九项处理函数和调用方复核，保留 OLUME 标识。发信前后再核对账号、实例、访客、输入及通道，拒绝旧目标和失效筛选 | adapted-port |
+| 先建桥后授权、撤权和重新授权 | 上游默认常驻 `cindy_im`，未覆盖 OLUME 默认关闭的授权流程。沿 `codexEnvironment.ts` 和 `piEnvironment.ts` 的空上下文注册工厂，在 SDK 的 `tools/list` 中按登录代次返回当前能力。无通道时为空，只有收件箱时仅查人及发文本。仅其他通道可用时保留原有九项、移除收件箱筛选。普通任务未获授权时不主动启用。换号后旧连接保持空清单 | intentional-divergence |
+| 同一连接刷新 | `peerInboxHolderCore.ts` 的同步广播和释放 → `peerInbox.desktop.ts` 复用现有订阅实现，`peerInboxCaller.desktop.ts` 提供实时状态。在收件箱广播或释放时，仅能力发生变化才通知客户端重新发现。连接关闭解绑。测试见 `peerInbox.desktop.test.ts`、`peerInboxCaller.desktop.test.ts`。其他 IM 的独立状态变化在重新列举和调用时核验，未改动其通知入口 | adapted-port |
+| 正式授权与原生引擎验收 | 主进程仍无生产签发方。需要按当前登录及数据库代次核验云能力、访客审批和个人发信授权。未签发时保留空工具清单。不能通过偏好或任务入参启用 | blocked |
+
+**测试证据**
+
+- 上游原测取自核对过 Git 对象的 `imOutboundMcpServer.test.ts`。独立运行前四组编解码、调用策略、调用租约及 MCP 操作测试，保留断言和原版服务、收件箱出站实现。去除后续外部适配器测试及其专用导入，协议常量指向当前分支兼容包。执行 `pnpm exec vitest run --config .codex-audit/up-mcp.config.mjs`，12 项通过。前两批另有 43 项收件箱原测和 15 项访客登记原测。
+- 先复现 4 个失败。补充 3 个失败场景，覆盖普通任务空目录被当成共享桥、未连接适配器透出内部错误、撤权后旧筛选误报成功。修复后用内存 SDK 联通真实桌面宿主，验证首次同步、主动通知、重复通知合并、撤权、重授、退出、换号和释放。在 Codex 和 Pi 的实际本地 HTTP 桥上，分别复用同一 MCP 会话验证空清单、两项、空清单、拒绝旧发送和恢复两项。外部通道使用夹具，未连接真实 IM。
+- 在续批二的 Vitest 参数后追加 `src/main/mcp-integrations/__tests__/{imOutboundMcpServer,imOutboundPersonal,codexEnvironment,codexHttpBridge,piEnvironment}.test.ts src/renderer/__tests__/olumeTapdbDisabled.test.ts`。39 文件 2,010 项通过，含 TapDB 禁用回归。复跑上文两组隔离回环，4 项及 1 项通过。TLS 夹具故意丢弃首次成功应答，预期出现一次结算失败日志，重启后确认没有重复回复。
+- 桌面 typecheck、测试规范检查（362 文件在基线内）、`git diff --check` 通过。code-simplifier 复核后统一通道可用性判断，收窄共享桥创建条件并隐藏内部错误。本批五个代码文件 ESLint 原有 0 项，新增 0 项。日志在本专项 `.codex-audit/{m-release,m-upfile,m-up-v192,m-red,m-red-edge,m-tests3,m-lb2,m-tls2,m-tc2,m-hyg2,m-lint2}.log`。
+
+**三批合计仍为部分完成。** 已验证桌面访客身份和临时审批、共享任务启动及恢复时的索引隔离、撤权后的工具清单和调用校验。缺少安全交接条件的旧 Codex 任务继续拒绝启动。未实测各原生引擎工具缓存、原生双机、真实模型、在用 IM、正式云签发和部署、Windows、Linux、打包或签名。静态复核沿用现有跨平台 SDK 和桌面入口，未增加平台路径、Shell、进程管理或打包资源。回退先撤权、停止领取并关闭有关工具连接，再由总控按第三、第二、第一批的顺序撤销，保留账号隔离的共享记录和待结算文件。根文档和版本由总控统一维护。

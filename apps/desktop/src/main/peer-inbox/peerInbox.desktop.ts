@@ -11,12 +11,21 @@ import {
 } from '../appSessionState.js';
 import { getCurrentDbClientSnapshot } from '../localDb/client/current.js';
 import { createLogger } from '../logger.js';
+import { createAccountPreferenceChanges } from '../account-preferences/accountPreferencesCore.js';
 import { bindPeerInboxTurnOutcome as bindTurnOutcome } from './peerInboxTurn.js';
 import type { PeerInbox } from './peerInboxCore.js';
 import { createPeerInboxHolder, type PeerInboxHolderPorts, type PeerInboxHost } from './peerInboxHolderCore.js';
 import { PEER_INBOX_LOCAL_STATE_FILE } from './peerInboxLocalStateCore.js';
 
 const log = createLogger('peer-inbox');
+
+const changes = createAccountPreferenceChanges({
+  onListenerError: () => log.warn('更新收件箱工具列表失败'),
+});
+
+export function onDesktopPeerInboxChanged(listener: () => void): () => void {
+  return changes.subscribe(listener);
+}
 
 function accountLifetime(): number | null {
   if (isAppSessionBoundaryPending()) return null;
@@ -33,7 +42,13 @@ export function createDesktopPeerInboxHolder(
   const lifetime = () => authorized() ? accountLifetime() : null;
   let disposed = false;
   const holder = createPeerInboxHolder({
-    host,
+    host: {
+      ...host,
+      broadcast() {
+        changes.notify('peer-inbox');
+        host.broadcast();
+      },
+    },
     request: requestDesktopChatAccount,
     preferences: createDesktopAccountPreferences('peer-inbox'),
     subscribePreferenceChanges: listener => desktopAccountPreferenceChanges.subscribe(key => {
@@ -46,11 +61,21 @@ export function createDesktopPeerInboxHolder(
     deviceName: () => os.hostname().replace(/\.local$/i, ''),
     warn: message => log.warn(message),
   });
-  const stopInvalidation = onAppSessionInvalidated(holder.release);
+  let hadInbox = false;
+  const release = () => {
+    holder.release();
+    if (!hadInbox) return;
+    hadInbox = false;
+    changes.notify('peer-inbox');
+  };
+  const stopInvalidation = onAppSessionInvalidated(release);
   const inbox = () => {
     if (disposed) return null;
-    if (lifetime() !== null) return holder.inbox();
-    holder.release();
+    if (lifetime() !== null) {
+      hadInbox = true;
+      return holder.inbox();
+    }
+    release();
     return null;
   };
   readActiveInbox = inbox;
@@ -61,6 +86,7 @@ export function createDesktopPeerInboxHolder(
       if (disposed) return;
       disposed = true;
       stopInvalidation();
+      release();
       holder.dispose();
       if (readActiveInbox === inbox) readActiveInbox = null;
     },
