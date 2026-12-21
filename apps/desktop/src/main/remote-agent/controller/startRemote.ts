@@ -392,10 +392,7 @@ async function prepareAndStartRemoteAgentSession(
   // 否则新授予的目录过不了本机 shell/root 判定，撤掉的还被本机上限当可信根。
   let extraDirs = [...new Set(opts.extraDirs ?? [])];
   let writableDirs = [...new Set(opts.writableDirs ?? [])];
-  /**
-   * 第一次打开时交给对方的目录列表。对方按它的顺序给目录起虚拟名(additional/dir-<序号>)，连回时原样再给一次，
-   * 对话里出现过的虚拟路径才会指向同一个目录；之后的增减按运行中改目录的方式补发(见 reapply)。
-   */
+  // 旧版执行端依赖首次打开的目录顺序。连回后再逐项重放运行中的增减。
   const openedDirs = { extraDirs: [...(opts.extraDirs ?? [])], writableDirs: [...(opts.writableDirs ?? [])] };
   const workspace = new ExecutorWorkspace({ workingDir: opts.workingDir, extraDirs: [...extraDirs, ...writableDirs] });
   const applyDirs = () => workspace.setExtraDirs([...new Set([...extraDirs, ...writableDirs])]);
@@ -638,7 +635,7 @@ async function prepareAndStartRemoteAgentSession(
       managedAliasFroms = managed;
       const shadow = projection.shadowDir.replace(/[\\/]+$/, '');
       managedSkillOverlays = personalRoots.filter((root) => root.managed).map((root) => ({ agentDir: `${shadow}/${root.relative}`, localDir: root.local }));
-      workspace.setVirtualRoot(virtualRoot);
+      workspace.setVirtualRoot(virtualRoot, projection.previousMirrorRoots);
       if (virtualRoot && attachmentRoots) {
         const native = /^[A-Za-z]:|^\\\\/.test(virtualRoot) ? path.win32 : path.posix;
         workspace.addAliases(Object.entries(attachmentRoots).map(([name, to]) => ({ from: native.join(virtualRoot, 'additional', 'attachments', name), to })));

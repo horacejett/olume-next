@@ -120,6 +120,41 @@ function stripAliasPrefix(input: string, from: string): string | null {
 
 const WINDOWS_PATH = /^[A-Za-z]:|^[\\/]{2}/;
 
+const UNMAPPED_WINDOWS_PATH = /^[A-Za-z]:|^\\\\/;
+const UNMAPPED_POSIX_PATH = /^\/(?!\/)/;
+
+function isFilesystemRootPath(target: string): boolean {
+  const trimmed = target.replace(/[\\/]+$/, '');
+  if (trimmed.length === 0) return true;
+  if (/^[A-Za-z]:$/.test(trimmed)) return true;
+  return /^\/\/[^/]+\/[^/]+$/.test(trimmed.replace(/\\/g, '/'));
+}
+
+function decodePercentSequences(value: string): string {
+  return value.replace(/(?:%[0-9A-Fa-f]{2})+/g, (seq) => {
+    try {
+      return decodeURIComponent(seq);
+    } catch {
+      return seq;
+    }
+  });
+}
+
+function normalizeAgentInputPath(value: string): string {
+  if (/^[A-Za-z]:/.test(value) || /^\\\\[^\\/]/.test(value)) {
+    return path.win32.normalize(value);
+  }
+  if (/^[\\/]{2}[^\\/]/.test(value)) {
+    return process.platform === 'win32'
+      ? path.win32.normalize(value)
+      : path.posix.normalize(value.replace(/\\/g, '/'));
+  }
+  if (value.startsWith('/') || value.startsWith('\\')) {
+    return path.posix.normalize(value.replace(/\\/g, '/'));
+  }
+  return value;
+}
+
 /** 正文与脚本里的路径边界（含通配符/变量后缀）；若磁盘上存在同名延续，仍由 continuesName 保留字面目录名。 */
 const NAME_END = /[\s"'\x60<>()[\]{}|&;:,*?$%，。、；：！？（）【】《》「」『』“”‘’]/;
 
@@ -570,6 +605,7 @@ export class ExecutorWorkspace {
   /** 由 this.aliases 派生的数组，按它的引用缓存；别名整体替换后自然失效(#7710)。 */
   private derived?: { aliases: ExecutorPathAlias[]; toLocal?: ExecutorPathAlias[]; prefixes?: readonly string[]; toAgent?: ExecutorPathAlias[] };
   private virtualRoot?: string;
+  private virtualRoots: string[] = [];
 
   constructor(roots: ExecutorWorkspaceRoots) {
     if (!path.isAbsolute(roots.workingDir)) throw new ExecutorPathError('working directory must be absolute');
@@ -620,9 +656,21 @@ export class ExecutorWorkspace {
    * 命令沿用 Desktop 的完整环境(与本机 Agent 一致)，虚拟化只作用于 Agent 看到的路径文本。
    * 用户目录与临时目录已有别名；PATH 里其余目录在这里登记，env / which 之类的输出也只露虚拟路径。
    */
-  setVirtualRoot(root?: string): void {
+  setVirtualRoot(root?: string, previousRoots?: readonly string[]): void {
     this.virtualRoot = root;
+    const roots = [root, ...(previousRoots ?? [])]
+      .filter((item): item is string => typeof item === 'string' && item.length > 0);
+    this.virtualRoots = [...new Set(roots)];
     if (root) this.virtualizeDirs(this.unaliasedSearchDirs());
+  }
+
+  private isInsideVirtualRoot(input: string): boolean {
+    return this.virtualRoots.some((root) => stripAliasPrefix(input, root) !== null);
+  }
+
+  private isExplicitRoot(target: string): boolean {
+    const resolved = path.resolve(target);
+    return this.allRoots().some((root) => path.resolve(root) === resolved);
   }
 
   private unaliasedSearchDirs(): string[] {
@@ -721,6 +769,7 @@ export class ExecutorWorkspace {
   private pathToAgent(input: string, pathAliases: readonly ExecutorPathAlias[]): string {
     const aliases = [...pathAliases].sort((a, b) => b.to.length - a.to.length);
     for (const alias of aliases) {
+      if (isFilesystemRootPath(alias.to) && !this.isExplicitRoot(alias.to)) continue;
       const rest = stripAliasPrefix(input, alias.to);
       if (rest === null) continue;
       const native = /^[A-Za-z]:|^\\\\/.test(alias.from) ? path.win32 : path.posix;
@@ -1102,7 +1151,39 @@ export class ExecutorWorkspace {
     const expanded = trimmed === '~' || trimmed.startsWith('~/')
       ? path.join(os.homedir(), trimmed.slice(1))
       : trimmed;
-    return path.resolve(this.mapAlias(baseDir), this.mapAlias(expanded));
+    const normalized = normalizeAgentInputPath(expanded);
+    const local = this.localPathFromAgent(normalized);
+    if (local !== null) {
+      return path.resolve(this.mapAlias(baseDir), local);
+    }
+    if (/%[0-9A-Fa-f]{2}/.test(expanded)) {
+      const decodedRaw = decodePercentSequences(expanded);
+      const decoded = normalizeAgentInputPath(decodedRaw);
+      if (
+        decodedRaw !== expanded
+        && (
+          this.localPathFromAgent(decoded) !== null
+          || this.isInsideVirtualRoot(decoded)
+          || this.isInsideVirtualRoot(decodedRaw)
+        )
+      ) {
+        throw new ExecutorPathError(
+          `Path appears to URL-encode the remote workspace path (for example %20 instead of a space). Use the literal workspace path: ${this.toAgentPath(this.workingDir)}`,
+        );
+      }
+    }
+    if (this.isInsideVirtualRoot(normalized) || this.isInsideVirtualRoot(expanded)) {
+      throw new ExecutorPathError(
+        `Path is inside the virtual workspace root but does not map to a directory on this computer. Use paths under ${this.toAgentPath(this.workingDir)}.`,
+      );
+    }
+    if (process.platform !== 'win32' && UNMAPPED_WINDOWS_PATH.test(normalized)) {
+      throw new ExecutorPathError('Windows absolute paths must be mapped before use');
+    }
+    if (process.platform === 'win32' && this.virtualRoot && UNMAPPED_POSIX_PATH.test(normalized)) {
+      throw new ExecutorPathError('POSIX absolute paths must be mapped before use');
+    }
+    return path.resolve(this.mapAlias(baseDir), normalized);
   }
 
   /** 真实路径是否落在工作目录或附加目录内(防符号链接与 `..` 借道)。 */
