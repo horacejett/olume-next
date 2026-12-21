@@ -207,6 +207,23 @@ describe('provider group runtime quota account selection', () => {
     expect(localLimits).toHaveBeenCalledTimes(1);
   });
 
+  it('preserves the explicit native pool on the matching account while merging current Codex limits', async () => {
+    const h = harness('openai-second', 'codex');
+    const now = Date.now();
+    const webSnapshot = { updatedAt: now, primary: { usedPercent: 10 } };
+    const rateLimits = { primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: now / 1000 + 3600 } };
+    setProviderGroupCodexUsageReader(async () => ({ webSnapshot, nativeAccountPool: true }), async () => ({ rateLimits }));
+    io.invoke.mockImplementation(async (_device, channel) => ({ ok: true, result: {
+      ...(channel === 'maker:usage:codex-rate-limits' ? { rateLimits } : { webSnapshot, nativeAccountPool: 'true' }),
+      providerId: 'openai-second',
+    } }));
+    const [local, remote] = await h.read();
+    const read = (row: typeof local) => providerGroupMemberUsageState(row, 'chatgpt/gpt-5.3-codex', now, 'pi');
+    expect(read(local)).toMatchObject({ limited: true, quotaSpent: true, fiveHourLeft: null });
+    expect(read(remote)).toMatchObject({ limited: false });
+    expect(remote.codexUsage?.nativeAccountPool).toBeUndefined();
+  });
+
   it('discards OpenAI replies and blocks outgoing requests after an owner change', async () => {
     const h = harness('openai-second', 'codex');
     let preSend!: () => void;

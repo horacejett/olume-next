@@ -111,6 +111,7 @@ function runtimeForActiveOwner(): OwnerRuntime {
     return providerGroupCodexUsageSnapshot({
       appServerBuckets: limits?.appServerBuckets ?? account?.appServerBuckets,
       webSnapshot: account?.webSnapshot,
+      nativeAccountPool: account?.nativeAccountPool,
     });
   };
   const directory = createProviderGroupDirectory({
