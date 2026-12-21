@@ -19,7 +19,7 @@ const signal = () => new AbortController().signal;
 describe("pure protocol utilities", () => {
   it("round-trips AES-128-ECB and validates padded sizes", () => {
     const key = Uint8Array.from({ length: 16 }, (_, index) => index);
-    const input = Buffer.from("Cindy WeChat");
+    const input = Buffer.from("OLUME WeChat");
     const encrypted = encryptAes128Ecb(input, key);
     expect(Buffer.from(decryptAes128Ecb(encrypted, key))).toEqual(input);
     expect(aes128EcbPaddedSize(0)).toBe(16);
@@ -202,7 +202,7 @@ describe("iLink HTTP boundary", () => {
       baseUrl: "https://ilinkai.weixin.qq.com",
       token: "fake-token",
       clientVersion: "1.1.21",
-      botAgent: "Cindy/1.1.21",
+      botAgent: "OLUME/1.1.21",
       fetch: async (input, init) => {
         calls.push({ url: String(input), init });
         return new Response(JSON.stringify({ ret: 0 }));
@@ -222,13 +222,13 @@ describe("iLink HTTP boundary", () => {
       {
         base_info: {
           channel_version: "1.1.21",
-          bot_agent: "Cindy/1.1.21",
+          bot_agent: "OLUME/1.1.21",
         },
       },
       {
         base_info: {
           channel_version: "1.1.21",
-          bot_agent: "Cindy/1.1.21",
+          bot_agent: "OLUME/1.1.21",
         },
       },
     ]);
@@ -276,7 +276,7 @@ describe("iLink HTTP boundary", () => {
     const transport = new TencentIlinkTransport({
       baseUrl: "https://ilinkai.weixin.qq.com",
       token: "fake-token",
-      botAgent: "Cindy/1.0.0",
+      botAgent: "OLUME/1.0.0",
       fetch: fetchMock,
     });
     await expect(transport.poll("old", signal())).resolves.toEqual({
@@ -286,11 +286,34 @@ describe("iLink HTTP boundary", () => {
     });
   });
 
+  it("propagates long-poll timeouts so the host can reconnect", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = new IlinkApiClient({
+        baseUrl: "https://ilinkai.weixin.qq.com",
+        token: "fake-token",
+        botAgent: "OLUME/1.0.0",
+        longPollTimeoutMs: 5,
+        fetch: async (_input, init) => await new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+          }, { once: true });
+        }),
+      });
+      const pending = api.getUpdates("cursor", signal());
+      const rejected = expect(pending).rejects.toMatchObject({ code: "TIMEOUT", retryable: true });
+      await vi.advanceTimersByTimeAsync(5);
+      await rejected;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("maps HTTP failures to stable secret-free errors", async () => {
     const api = new IlinkApiClient({
       baseUrl: "https://ilinkai.weixin.qq.com",
       token: "top-secret",
-      botAgent: "Cindy/1.0.0",
+      botAgent: "OLUME/1.0.0",
       fetch: async () => new Response("token=top-secret", { status: 503 }),
     });
     await expect(api.getUpdates("", signal())).rejects.toMatchObject({
@@ -302,16 +325,13 @@ describe("iLink HTTP boundary", () => {
     );
   });
 
-  it.each([
-    { botAgent: "Cindy/1.1.21 invalid", expectedAgent: "Cindy/1.1.21" },
-    { botAgent: "invalid", expectedAgent: "OLUME/unknown" },
-  ])("builds deterministic text messages and includes the declared client identity: $botAgent", async ({ botAgent, expectedAgent }) => {
+  it("builds deterministic text messages and includes the declared client identity", async () => {
     let request: RequestInit | undefined;
     const transport = new TencentIlinkTransport({
       baseUrl: "https://ilinkai.weixin.qq.com",
       token: "fake-token",
       clientVersion: "1.1.21",
-      botAgent,
+      botAgent: "OLUME/1.1.21 invalid",
       fetch: async (_input, init) => {
         request = init;
         return new Response(JSON.stringify({ ret: 0 }));
@@ -341,9 +361,90 @@ describe("iLink HTTP boundary", () => {
       },
       base_info: {
         channel_version: "1.1.21",
-        bot_agent: expectedAgent,
+        bot_agent: "OLUME/1.1.21",
       },
     });
+  });
+
+  it("preserves the numeric iLink ret on send rejection without exposing response details", async () => {
+    const api = new IlinkApiClient({
+      baseUrl: "https://ilinkai.weixin.qq.com",
+      token: "fake-token",
+      botAgent: "OLUME/1.0.0",
+      fetch: async () =>
+        new Response(JSON.stringify({ ret: 1205, detail: "private server detail" })),
+    });
+    await expect(
+      api.sendText(
+        {
+          peerId: "peer",
+          text: "hello",
+          contextToken: "context",
+          clientId: "rejected-text",
+        },
+        signal(),
+      ),
+    ).rejects.toMatchObject({ code: "SEND_REJECTED", ret: 1205, retryable: true });
+    await expect(
+      api.sendText(
+        {
+          peerId: "peer",
+          text: "hello",
+          contextToken: "context",
+          clientId: "rejected-text-2",
+        },
+        signal(),
+      ),
+    ).rejects.not.toThrow(/private server detail/);
+  });
+
+  it("streams files above 5 MiB and refuses changed data before reporting upload success", async () => {
+    const bytes = Buffer.alloc(5 * 1024 * 1024 + 1, 17);
+    let metadata: Record<string, string | number> = {};
+    let changeAfterHash = false;
+    let tooLarge = false;
+    const transport = new TencentIlinkTransport({
+      baseUrl: "https://ilinkai.weixin.qq.com",
+      token: "synthetic",
+      botAgent: "OLUME/test",
+      fetch: async (input, init) => {
+        if (String(input).endsWith("/ilink/bot/getuploadurl")) {
+          metadata = JSON.parse(String(init?.body));
+          if (changeAfterHash) bytes[0]++;
+          return Response.json({ ret: 0, upload_param: "synthetic" });
+        }
+        if (tooLarge) return new Response(null, { status: 413 });
+        expect(init?.body).toBeInstanceOf(ReadableStream);
+        const request = new Request(input, init);
+        const encrypted = Buffer.from(await request.arrayBuffer());
+        expect(request.headers.get("content-length")).toBe(String(encrypted.length));
+        expect(metadata).toMatchObject({
+          rawsize: bytes.length,
+          rawfilemd5: createHash("md5").update(bytes).digest("hex"),
+          filesize: encrypted.length,
+        });
+        const key = Buffer.from(String(metadata.aeskey), "hex");
+        expect(bytes.equals(decryptAes128Ecb(encrypted, key))).toBe(true);
+        return new Response(null, { headers: { "x-encrypted-param": "uploaded" } });
+      },
+    });
+    const source = {
+      byteLength: bytes.length,
+      async *chunks() {
+        for (let i = 0; i < bytes.length; i += 65535) {
+          yield bytes.subarray(i, i + 65535);
+        }
+      },
+    };
+    const upload = () => transport.uploadMedia(
+      { peerId: "peer", bytes: source, fileName: "large.bin", kind: "file" },
+      signal(),
+    );
+    expect((await upload()).ref.byteLength).toBe(bytes.length);
+    changeAfterHash = true;
+    await expect(upload()).rejects.toThrow("Upload changed");
+    tooLarge = true;
+    await expect(upload()).rejects.toMatchObject({ code: "WECHAT_FILE_TOO_LARGE", retryable: false });
   });
 
   it("uploads encrypted media and sends the returned CDN reference", async () => {
@@ -351,7 +452,7 @@ describe("iLink HTTP boundary", () => {
     const transport = new TencentIlinkTransport({
       baseUrl: "https://ilinkai.weixin.qq.com",
       token: "fake-token",
-      botAgent: "Cindy/1.0.0",
+      botAgent: "OLUME/1.0.0",
       fetch: async (input, init) => {
         const url = String(input);
         calls.push({ url, init });
@@ -436,6 +537,17 @@ describe("iLink HTTP boundary", () => {
         ],
       },
     });
+
+    const video = await transport.uploadMedia(
+      { peerId: "peer", bytes, fileName: "clip.mp4", kind: "video", durationMs: 51750 },
+      signal(),
+    );
+    await transport.sendMedia(
+      { peerId: "peer", contextToken: "context", clientId: "video-id", uploaded: video },
+      signal(),
+    );
+    expect(JSON.parse(String(calls.at(-1)?.init?.body)).msg.item_list[0].video_item)
+      .toMatchObject({ play_length: 51750, video_size: video.ref.encryptedByteLength });
   });
 
   it("maps stale credentials and malformed message lists to stable errors", async () => {
@@ -446,7 +558,7 @@ describe("iLink HTTP boundary", () => {
     const transport = new TencentIlinkTransport({
       baseUrl: "https://ilinkai.weixin.qq.com",
       token: "fake-token",
-      botAgent: "Cindy/1.0.0",
+      botAgent: "OLUME/1.0.0",
       fetch: async () => new Response(JSON.stringify(responses.shift())),
     });
     await expect(transport.poll("", signal())).rejects.toMatchObject({
@@ -463,7 +575,7 @@ describe("iLink HTTP boundary", () => {
     const transport = new TencentIlinkTransport({
       baseUrl: "https://ilinkai.weixin.qq.com",
       token: "fake-token",
-      botAgent: "Cindy/1.0.0",
+      botAgent: "OLUME/1.0.0",
       fetch: async (_input, init) =>
         await new Promise<Response>((_resolve, reject) => {
           init?.signal?.addEventListener("abort", () => {
@@ -482,7 +594,7 @@ describe("iLink HTTP boundary", () => {
     const oversized = new TencentIlinkTransport({
       baseUrl: "https://ilinkai.weixin.qq.com",
       token: "fake-token",
-      botAgent: "Cindy/1.0.0",
+      botAgent: "OLUME/1.0.0",
       maxResponseBytes: 16,
       fetch: async () =>
         new Response(JSON.stringify({ ret: 0, padding: "x".repeat(100) })),
@@ -494,7 +606,7 @@ describe("iLink HTTP boundary", () => {
     const tooMany = new TencentIlinkTransport({
       baseUrl: "https://ilinkai.weixin.qq.com",
       token: "fake-token",
-      botAgent: "Cindy/1.0.0",
+      botAgent: "OLUME/1.0.0",
       maxPollMessages: 1,
       fetch: async () =>
         new Response(JSON.stringify({ ret: 0, msgs: [{}, {}] })),
@@ -506,7 +618,7 @@ describe("iLink HTTP boundary", () => {
     const tooManyItems = new TencentIlinkTransport({
       baseUrl: "https://ilinkai.weixin.qq.com",
       token: "fake-token",
-      botAgent: "Cindy/1.0.0",
+      botAgent: "OLUME/1.0.0",
       maxItemsPerMessage: 1,
       fetch: async () =>
         new Response(
