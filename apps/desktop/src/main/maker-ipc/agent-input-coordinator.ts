@@ -36,7 +36,7 @@ import { MCP_APP_MESSAGE_GUARD, isUnrestorableMcpAppMessage, queuedAppMessageGua
 
 import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import { isUnsupportedResponsesImageErrorPayload } from '@cindy/responses-chat-bridge';
-import { isPiImageInputUnsupportedError } from '../../shared/inputError.js';
+import { isClaudeInvalidImageError, isPiImageInputUnsupportedError } from '../../shared/inputError.js';
 import { isAccountUsageLimitError } from './usageLimitAutoResume.js';
 import type { UsageLimitRecoverySnapshot } from './usageLimitRecoveryStore.js';
 import { createLogger } from '../logger.js';
@@ -243,6 +243,7 @@ export interface AgentInputSendOpts extends PrivateChatInput {
   readonly [AUTO_REVIEW_DELEGATED_CONTINUATION]?: true;
   /** Main-owned identity of the zero-output user turn being replaced. */
   retryUserClientId?: string;
+  userInitiatedRecovery?: boolean;
   toolsDisabled?: boolean;
   readonly [AUTO_REVIEW_SOURCE_CONTENT]?: string;
   readonly [AUTO_REVIEW_USER_INTENT]?: string;
@@ -1291,6 +1292,8 @@ export class AgentInputCoordinator {
   /** Only this saved continuation can cross a restore pause; the ordinary queue stays paused. */
   private readonly restoredUsageLimitRetryItems = new WeakSet<AgentInputQueuedMessage>();
   private readonly restoredQueueItems = new WeakSet<AgentInputQueuedMessage>();
+  // 仅标记本进程创建的手动续接，避免从外部消息继承恢复意图。
+  private readonly manualImageRecoveries = new WeakSet<AgentInputQueuedMessage>();
   // 操作端只能增加本次投递的限制。即使原消息被另一台电脑提升、继续或重试，也不能替换原授权。
   private readonly imageTriggers = new WeakMap<AgentInputQueuedMessage, () => void>();
   private readonly restoreAttempted = new Set<string>();
@@ -3227,6 +3230,12 @@ export class AgentInputCoordinator {
     }
     // 自动动作（中断自愈 / 额度重置后继续）：隐藏气泡、不算用户发送、保留原 Plan/权限选项。
     const automatic = Boolean(opts?.auto || usageWait);
+    const claudeInvalidImage = recovery.kind === 'active-turn' && !recovery.item.createOpts.remoteHostId
+      && this.deps.getAgentKind(sessionId) === 'claude-code'
+      && isClaudeInvalidImageError({ message: state.error });
+    if (automatic && claudeInvalidImage) {
+      return { projection: this.getProjection(sessionId), outcome: 'superseded' };
+    }
     // auto 路径的第二道守卫:接管态必须**仍然**成立。
     //
     // 只看 recovery 不够 —— 用户在退避窗口里自己发了消息时 `enqueue` 清的是接管态,
@@ -3257,7 +3266,7 @@ export class AgentInputCoordinator {
         ? { ...usageWait.info, ...(state.error ? { error: state.error } : {}) }
         : null;
     const attemptToken = opts?.auto ? (opts.attemptToken ?? null) : null;
-    const continuationOnly = Boolean(
+    const continuationOnly = claudeInvalidImage || Boolean(
       opts?.auto && isAcceptedTurnContinuationOnlyReason(previousAutoResumeInfo?.reason),
     );
     let continueText = CONTINUE_AFTER_ERROR_PROMPT;
@@ -3377,7 +3386,7 @@ export class AgentInputCoordinator {
           supersedesUserClientId: undefined,
           // 自动恢复不是计划批准：保留原 Plan/权限选项，不能因隐藏 CONTINUE
           // 降到 Full access。人工 Retry 仍沿用既有合成 UI 动作策略。
-          createOpts: automatic
+          createOpts: automatic || (claudeInvalidImage && !hasProgress)
             ? { ...recovery.item.createOpts }
             : { ...recovery.item.createOpts, planMode: false },
           chatMessage: {
@@ -3471,6 +3480,7 @@ export class AgentInputCoordinator {
       // failed; its FireContext must not be inherited by the user's new turn.
       if (!automatic && isSchedulerOriginItem(item)) item.origin = undefined;
       if (usageWait && state.queuePausedByRestore) this.restoredUsageLimitRetryItems.add(item);
+      if (claudeInvalidImage && !automatic) this.manualImageRecoveries.add(item);
       state.pendingQueue.unshift(item);
       this.prependPendingCompactWaitClientId(state, item.clientId);
       // 「用户显式重试」信号 —— **只在 active-turn recovery 上发**。这一支重试的是
@@ -5136,6 +5146,7 @@ export class AgentInputCoordinator {
           }
         } } : {}),
         ...(head.supersedesUserClientId ? { retryUserClientId: head.supersedesUserClientId } : {}),
+        ...(this.manualImageRecoveries.has(head) && !head.autoResume ? { userInitiatedRecovery: true } : {}),
         [AUTO_REVIEW_SOURCE_CONTENT]: queuedAutoReviewText(head),
         ...(head.autoReviewUserText && typeof head.autoReviewUserText === 'object' && head.autoReviewUserText.kind === 'delegated-continuation'
           ? { [AUTO_REVIEW_DELEGATED_CONTINUATION]: true as const } : {}),

@@ -39,7 +39,7 @@ import {
 import { readMessageSourceDevice } from '@cindy/maker-shared/message-source';
 import { buildClientEnvironmentNote } from './mobileClientPromptNote.js';
 import { buildWireMessageSourceNote } from './messageSourceNote.js';
-import { isPiPromptRpcTimeoutError } from '../../shared/inputError.js';
+import { isClaudeInvalidImageError, isPiPromptRpcTimeoutError } from '../../shared/inputError.js';
 export { isPiPromptRpcTimeoutError } from '../../shared/inputError.js';
 
 const SYNTHETIC_TRIGGER_PREFIX = '[UI_ACTION_TRIGGER]';
@@ -58,6 +58,7 @@ export const CODEX_HISTORY_CONTINUE_MESSAGE =
   'Historical images and long results were omitted or shortened; retrieve history or inspect files only as needed.';
 
 export interface OverflowSourceMessage extends HandoffSourceMessage {
+  rowid?: number;
   clientId: string;
   agentMeta?: Record<string, unknown> | null;
 }
@@ -390,6 +391,7 @@ export function findLatestRebuildableError(
   messages: OverflowSourceMessage[],
   allowPiPromptTimeout = true,
   allowCompanionCompactFailure = false,
+  allowClaudeInvalidImage = false,
 ): unknown | null {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
@@ -401,6 +403,7 @@ export function findLatestRebuildableError(
       if (allowPiPromptTimeout && isPiRequestBodyRecoveryExhausted(data)) return data;
       if (isOversizedHistoryErrorData(data)) return data;
       if (allowCompanionCompactFailure && isCompanionCompactFailure(data)) return data;
+      if (allowClaudeInvalidImage && isClaudeInvalidImageError(data)) return data;
       return null;
     }
     if (message.role === 'assistant' && extractPlainText(message.content).trim().length > 0) {
@@ -455,7 +458,7 @@ export interface ContextOverflowRolloverDeps {
   findLatestUser?(sessionId: string): Promise<OverflowSourceMessage | null>;
   findLatestRebuildMeta(
     sessionId: string,
-  ): Promise<{ reason?: string; sourceUserClientId?: string | null } | null>;
+  ): Promise<{ reason?: string; sourceUserClientId?: string | null; createdAt?: number; rowid?: number } | null>;
   getLiveSession(sessionId: string): {
     readonly instanceId?: string;
     getTurnGeneration?(): number;
@@ -476,6 +479,7 @@ export interface ContextOverflowRolloverDeps {
       sourceModel?: string | null;
       sourceProviderId?: string | null;
       expectedClearedAt?: number | null;
+      expectedSdkSessionId?: string;
       replacementRoute?: NativeSessionRecoveryTarget & { expectedSdkSessionId: string };
     },
     signal?: AbortSignal,
@@ -632,7 +636,7 @@ export function createContextOverflowRollover(deps: ContextOverflowRolloverDeps)
     /** 产生该终态错误的 turn 身份：区分「同一轮的重复投递」与「重放后的新一轮失败」。 */
     turnIdentity?: { instanceId?: string; generation?: number },
   ): Promise<boolean>;
-  prepareUnhealthySession(sessionId: string): Promise<boolean>;
+  prepareUnhealthySession(sessionId: string, freshInputClientId?: string, userInitiatedRecovery?: boolean): Promise<boolean>;
   prepareNativeSessionRecovery(
     sessionId: string,
     // null is an explicit Bot restart: keep its route, including before the first native handle.
@@ -1121,7 +1125,7 @@ export function createContextOverflowRollover(deps: ContextOverflowRolloverDeps)
     return 'rebuilt';
   };
 
-  const runPrepare = async (sessionId: string, signal: AbortSignal): Promise<boolean> => {
+  const runPrepare = async (sessionId: string, signal: AbortSignal, freshInputClientId?: string, userInitiatedRecovery = false): Promise<boolean> => {
     await deps.drainPersistQueue();
     const sessionRow = await deps.getSessionRow(sessionId);
     if (!sessionRow || sessionRow.status === 'deleted') return false;
@@ -1133,7 +1137,18 @@ export function createContextOverflowRollover(deps: ContextOverflowRolloverDeps)
     // 伙伴的 IM 专线与主对话同一套规则:到线换窗、带工具结果、空闲间隔刷新。
     const botChat = isBotChatContext(sessionRow);
     const source = await deps.listMessages(sessionId);
-    const lastError = findLatestRebuildableError(source, sessionRow.agentKind === 'pi', botChat);
+    const lastError = findLatestRebuildableError(source, sessionRow.agentKind === 'pi', botChat, sessionRow.agentKind === 'cc');
+    let claudeInvalidImage = (!!freshInputClientId || userInitiatedRecovery)
+      && sessionRow.agentKind === 'cc' && isClaudeInvalidImageError(lastError);
+    if (claudeInvalidImage) {
+      const rebuilt = await deps.findLatestRebuildMeta(sessionId);
+      const error = source.findLast(message => message.role === 'error');
+      if (rebuilt?.createdAt !== undefined && error &&
+        (error.createdAt < rebuilt.createdAt || (error.createdAt === rebuilt.createdAt &&
+          (error.rowid ?? 0) <= (rebuilt.rowid ?? 0)))) {
+        claudeInvalidImage = false;
+      }
+    }
     const liveUsage = live?.getUsageSnapshot?.();
     const hasLiveTokens =
       liveUsage !== undefined &&
@@ -1206,7 +1221,7 @@ export function createContextOverflowRollover(deps: ContextOverflowRolloverDeps)
       : undefined;
     const action = decideCindyCompression({
       local: true,
-      bytes: piByteRecoveryFailed || historyHealth === 'oversized' || (oversized && historyHealth !== 'healthy') ? 'violated' : 'unknown',
+      bytes: claudeInvalidImage || piByteRecoveryFailed || historyHealth === 'oversized' || (oversized && historyHealth !== 'healthy') ? 'violated' : 'unknown',
       tokens: tokenViolated ? 'violated' : 'unknown',
     });
     if (action !== 'rebuild') return false;
@@ -1234,7 +1249,7 @@ export function createContextOverflowRollover(deps: ContextOverflowRolloverDeps)
       piByteRecoveryFailed ||
       historyHealth === 'oversized' ||
       oversized;
-    const rebuildReason: ContextRebuildReason = isPiPromptRpcTimeoutError(lastError)
+    const rebuildReason: ContextRebuildReason = claudeInvalidImage ? 'native-session-recovery' : isPiPromptRpcTimeoutError(lastError)
       ? 'pi-prompt-timeout'
       : idleGap && !otherTrigger
         ? 'idle-gap'
@@ -1243,7 +1258,7 @@ export function createContextOverflowRollover(deps: ContextOverflowRolloverDeps)
     // 已完成的最后一轮（后面有非 error）要留在交接里。
     // lastUser 若不在 handoff 窗口里（index < 0），窗口全是其后的 tool/assistant，算已完成。
     const pendingOutbound =
-      lastUserIndex >= 0 &&
+      (!claudeInvalidImage || lastUser.clientId === freshInputClientId) && lastUserIndex >= 0 &&
       source.slice(lastUserIndex + 1).every((message) => message.role === 'error');
     const handoffMessages = (
       pendingOutbound && lastUserIndex >= 0 ? source.slice(0, lastUserIndex) : source
@@ -1255,7 +1270,10 @@ export function createContextOverflowRollover(deps: ContextOverflowRolloverDeps)
     if (live) await deps.closeSession(sessionId);
     signal.throwIfAborted();
     const label = engineLabelForOverflow(sessionRow.agentKind);
-    const handoff = buildHandoffText(handoffMessages, {
+    const mediaRecoveryNotice = claudeInvalidImage
+      ? '[Image recovery] The previous native conversation rejected invalid image data. Images are omitted from this text handoff. Do not reopen historical images or repeat completed tool actions. Continue the user’s text request; if an image is required, ask for a replacement.\n\n'
+      : '';
+    const handoff = mediaRecoveryNotice + buildHandoffText(handoffMessages, {
       fromLabel: label,
       toLabel: label,
       sessionId,
@@ -1266,7 +1284,7 @@ export function createContextOverflowRollover(deps: ContextOverflowRolloverDeps)
             ? 'native-session-recovery'
             : rebuildReason,
       ...(rebuildReason === 'idle-gap' && idleGapMs !== null ? { idleGapMs } : {}),
-      includeToolResults: botChat || isOversizedHistoryErrorData(lastError),
+      includeToolResults: claudeInvalidImage || botChat || isOversizedHistoryErrorData(lastError),
       companion: botChat,
       ...(await companionRecall(sessionId, botChat)),
       workingMemory: earlyWorkingMemory ?? (await readWorkingMemoryNote(sessionId)),
@@ -1278,6 +1296,7 @@ export function createContextOverflowRollover(deps: ContextOverflowRolloverDeps)
       sourceModel: sessionRow.model ?? null,
       sourceProviderId: sessionRow.providerId ?? null,
       expectedClearedAt: sessionRow.clearedAt,
+      ...(claudeInvalidImage ? { expectedSdkSessionId: sessionRow.sdkSessionId } : {}),
     }, signal);
     signal.throwIfAborted();
     deps.setPendingHandoff(sessionId, handoff, handoffGeneration);
@@ -1427,12 +1446,12 @@ export function createContextOverflowRollover(deps: ContextOverflowRolloverDeps)
       }
     },
 
-    async prepareUnhealthySession(sessionId: string): Promise<boolean> {
+    async prepareUnhealthySession(sessionId: string, freshInputClientId?: string, userInitiatedRecovery = false): Promise<boolean> {
       if (inFlight.has(sessionId)) return false;
       const controller = new AbortController();
       inFlight.set(sessionId, controller);
       try {
-        return await deps.withCloseSuppressed(sessionId, () => runPrepare(sessionId, controller.signal));
+        return await deps.withCloseSuppressed(sessionId, () => runPrepare(sessionId, controller.signal, freshInputClientId, userInitiatedRecovery));
       } catch (error) {
         deps.log.warn('unhealthy native session prepare failed', {
           sessionId,

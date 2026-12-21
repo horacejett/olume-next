@@ -297,6 +297,7 @@ type MakerSendOptions = PrivateChatInput & {
   readonly [MCP_APP_MESSAGE_GUARD]?: McpAppMessageGuard;
   readonly [AUTO_REVIEW_DELEGATED_CONTINUATION]?: true;
   retryUserClientId?: string;
+  userInitiatedRecovery?: boolean;
   toolsDisabled?: boolean;
   readonly [AUTO_REVIEW_SOURCE_CONTENT]?: UserMessage['content'];
   /** Main-only continuation: a restored intent is not an authored user turn. */
@@ -562,7 +563,7 @@ export interface MakerSendTransactionDeps {
    * 发送前换窗:必须在 getSession 之前。prepare 会关掉不健康的 live handle,
    * 随后本事务按空 session 走 lazy-create,避免 peek 之后对已关闭对象 send。
    */
-  prepareUnhealthySession?(sessionId: string): Promise<boolean | void>;
+  prepareUnhealthySession?(sessionId: string, freshInputClientId?: string, userInitiatedRecovery?: boolean): Promise<boolean | void>;
   /** Retire external ownership before selecting a runtime or applying a route. */
   prepareExternalInput?(sessionId: string): Promise<void>;
   /** Restore durable task status before route changes or native session resume. */
@@ -1150,7 +1151,11 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           ),
         );
       }
-      if (!openLocalPluginEngine) await deps.prepareUnhealthySession?.(sessionId);
+      if (!openLocalPluginEngine) {
+        // 只在本机用户新发消息或明确重试时接管坏图历史。后台恢复保留原有行为。
+        const manualRecovery = requestedSendOpts.userInitiatedRecovery === true && !authored?.autoResume;
+        await deps.prepareUnhealthySession?.(sessionId, desktopInput && !manualRecovery ? clientId : undefined, manualRecovery);
+      }
       let sess = openLocalPluginEngine ? await openLocalPluginEngine() : deps.getSession(sessionId);
       // Maker keeps a failed Session registered until its real handle cleanup
       // succeeds. It is not a reusable send target: route it through the

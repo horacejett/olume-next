@@ -1306,7 +1306,8 @@ export function createMakerHookSessionRunner(deps: {
             `hook-replacement-handoff:${req.replacementOfSessionId}`,
             () => listMessagesForAgentHandoff(req.replacementOfSessionId!, 400),
           );
-          let handoffMessages: typeof previousMessages;
+          // 补入的首条提示没有数据库行号，按现有消息顺序交接。
+          let handoffMessages: Array<Omit<(typeof previousMessages)[number], 'rowid'>>;
           if (previousMessages.length > 0) {
             const hasFirstUserMessage = previousMessages.some(
               (m, i) => i === 0 && m.role === 'user',

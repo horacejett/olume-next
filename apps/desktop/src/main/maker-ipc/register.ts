@@ -17885,8 +17885,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         agentInputCoordinatorHolder?.setProviderGroupSendReconnect(sessionId, null);
       });
     },
-    prepareUnhealthySession: (sessionId) =>
-      contextOverflowRolloverHolder?.prepareUnhealthySession(sessionId) ?? Promise.resolve(false),
+    prepareUnhealthySession: (sessionId, freshInputClientId, userInitiatedRecovery) =>
+      contextOverflowRolloverHolder?.prepareUnhealthySession(sessionId, freshInputClientId, userInitiatedRecovery) ?? Promise.resolve(false),
     workdirDiagnostics: workdirLog,
     log,
   });

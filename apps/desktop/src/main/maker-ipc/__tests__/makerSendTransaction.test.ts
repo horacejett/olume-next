@@ -676,6 +676,22 @@ describe('maker SEND transaction', () => {
     expect(onModelDispatched).toHaveBeenCalledExactlyOnceWith('session-1', 'model-input');
   });
 
+  it.each([
+    [false, false, 'fresh', false],
+    [true, false, undefined, true],
+    [true, true, undefined, false],
+    [false, true, undefined, false],
+  ] as const)('limits invalid-image handoff to manual retry or fresh text (retry=%s, auto=%s)',
+    async (retry, autoResume, fresh, manual) => {
+      const prepareUnhealthySession = vi.fn(async () => false);
+      const { deps } = createDeps({ prepareUnhealthySession });
+      await createMakerSendTransaction(deps).sendToAgentAccepted('session-1', 'continue', undefined, {
+        userInitiatedRecovery: retry,
+        persistUserMessage: { clientId: 'fresh', content: 'continue', autoResume },
+      });
+      expect(prepareUnhealthySession).toHaveBeenCalledExactlyOnceWith('session-1', fresh, manual);
+    });
+
   it.each([false, true])(
     'captures product state before preparation and resumes only at dispatch (persist=%s)',
     async (persist) => {
