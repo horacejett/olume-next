@@ -119,9 +119,14 @@ test('仅显式声明修复范围可跳过全量对齐，仍须核对上游、�
   const buildInfo = build(root, '0.0.66');
   const info = JSON.parse(fs.readFileSync(buildInfo, 'utf8'));
   info.files.pop();
+  info.fixScope = '连接断线恢复';
   fs.writeFileSync(buildInfo, JSON.stringify(info));
+  const options = { root: distribution, buildInfo, freeze: info.commitSha, teamId: '1234567890' };
+  assert.throws(() => deliverStandaloneDmg(options), /范围不一致/);
+  assert.throws(() => deliverStandaloneDmg({ ...options, fixScope: '消息回执' }), /范围不一致/);
+  assert.deepEqual(fs.readdirSync(distribution), []);
   const target = deliverStandaloneDmg({
-    root: distribution, buildInfo, freeze: info.commitSha, teamId: '1234567890', fixScope: '连接断线恢复',
+    ...options, fixScope: '连接断线恢复',
   }, (node, args) => {
     for (const flag of ['--online', '--release', '--freeze', '--delivery-dmg', '--team-id']) assert.ok(args.includes(flag));
     assert.ok(!args.includes('--require-parity'));

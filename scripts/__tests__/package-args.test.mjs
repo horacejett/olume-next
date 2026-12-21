@@ -16,6 +16,7 @@ import {
   VERSIONLESS_VERSION,
   debianArch,
   parsePackageArgs,
+  releaseScopeArgs,
   packageNodeOptions,
   artifactBaseName,
   buildBuildInfo,
@@ -304,4 +305,15 @@ test('给定显式版本或版本无关包，不读取线上版本基线；bump 
   assert.equal(reads, 0);
   assert.deepEqual(await resolvePackageVersion('patch', fetchBaseline), { version: '0.0.10', versionless: false });
   assert.equal(reads, 1);
+});
+
+test('正式版本默认要求全量追平，局部修复必须指定版本并留下可核对的范围', () => {
+  const base = ['--region', 'cn', '--version', '0.0.66'];
+  assert.deepEqual(releaseScopeArgs(parsePackageArgs(base)), ['--require-parity']);
+  const args = parsePackageArgs([...base, '--fix-scope', '  断线重连  ']);
+  assert.deepEqual(releaseScopeArgs(args), []);
+  assert.equal(buildBuildInfo({ ...args, version: '0.0.66', files: [] }).fixScope, '断线重连');
+  assert.throws(() => parsePackageArgs(['--fix-scope', '重连']), /--version/);
+  assert.throws(() => parsePackageArgs([...base, '--fix-scope', '   ']), /修复范围/);
+  assert.throws(() => parsePackageArgs([...base, '--fix-scope', '重连', '--fix-scope', '其他']), /只能传一次/);
 });

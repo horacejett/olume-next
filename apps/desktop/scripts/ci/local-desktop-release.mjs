@@ -6,7 +6,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { sha256 } from '../../../../scripts/shared/oss.mjs';
-import { artifactBaseName, isExplicitVersion } from './package-lib.mjs';
+import { artifactBaseName, isExplicitVersion, releaseScopeArgs } from './package-lib.mjs';
 
 const product = 'olume-next-desktop';
 const region = 'cn';
@@ -65,7 +65,9 @@ function validateBuildInfo(input, standalone = false) {
     }
     return { role, name, sha256: asset.sha256, size: asset.size };
   });
-  return { schemaVersion: 2, product, region, platform: 'darwin', arch: 'arm64', platformKey,
+  releaseScopeArgs(input);
+  return { ...(input.fixScope === undefined ? {} : { fixScope: input.fixScope.trim() }),
+    schemaVersion: 2, product, region, platform: 'darwin', arch: 'arm64', platformKey,
     versionless: false, version, signing: { mode: input.signing.mode }, commitSha: input.commitSha, files };
 }
 
@@ -143,13 +145,12 @@ async function verifyMacArtifacts({ info, dmg, zip, teamId }) {
 
 // 单独分发的镜像在最终目录内核验临时副本。任一检查失败都不产生可交付文件。
 export function deliverStandaloneDmg({ root, buildInfo, teamId, freeze, parity, fixScope }, verify = execFileSync) {
-  // 常规交付默认检查全部模块，修复版必须明确标出本次范围。
-  if (fixScope !== undefined) {
-    if (parity) throw new Error('不能同时声明全量追平与局部修复');
-    if (!fixScope.trim()) throw new Error('需要说明修复范围');
-    console.warn('仅交付指定修复，未按全模块追平验收', fixScope.trim());
-  }
+  const scope = releaseScopeArgs({ parity, fixScope });
   const info = validateBuildInfo(readJSON(buildInfo), true);
+  if (info.fixScope !== undefined && info.fixScope !== fixScope?.trim()) {
+    throw new Error('交付范围与打包时记录的修复范围不一致');
+  }
+  if (fixScope !== undefined) console.warn('仅交付指定修复，未按全模块追平验收', fixScope.trim());
   if (info.commitSha !== freeze) throw new Error('交付记录与冻结提交不一致');
   const [asset] = info.files;
   const output = directory(path.resolve(root));
@@ -162,7 +163,7 @@ export function deliverStandaloneDmg({ root, buildInfo, teamId, freeze, parity, 
     verify(process.execPath, [
       path.resolve(import.meta.dirname, '../../../../scripts/check-upstream-integration.mjs'),
       '--delivery-dmg', record, '--team-id', teamId, '--freeze', freeze, '--online', '--release',
-      ...(fixScope === undefined ? ['--require-parity'] : []),
+      ...scope,
     ], { stdio: 'inherit' });
     const target = path.join(output, asset.name);
     fs.linkSync(verifyBytes(temp, asset), target);

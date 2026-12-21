@@ -31,6 +31,7 @@
 //   --skip-smoke                    跳过 packaged smoke test(调试用)
 //   --allow-unsigned                有版本打包放行无签名(win 缺 CINDY_WIN_SIGN_CMD /
 //                                   mac 缺公证凭据时降级 ad-hoc)
+//   --fix-scope <修复范围>           仅用于明确限定范围的版本，写入 build-info.json。
 //   --no-sign                       主动跳过签名(即使签名配置在手;隐含 --allow-unsigned)。
 //                                   外部签名命令依赖发布方自己的环境,不具备
 //                                   该环境的机器打版本无关包时用它
@@ -78,6 +79,7 @@ import {
 } from './ci/lib.mjs';
 import {
   parsePackageArgs,
+  releaseScopeArgs,
   resolvePackageVersion,
   artifactRelDir,
   artifactBaseName,
@@ -495,8 +497,10 @@ async function main() {
   );
   // 正式构建先核对合入的源码，结束后再从产物记录回查。无版本开发包保留原流程。
   const frozen = versionless ? null : execFileSync('git', ['rev-parse', 'HEAD'], { cwd: DESKTOP_ROOT, encoding: 'utf8' }).trim();
+  const scope = releaseScopeArgs(args);
+  if (args.fixScope) console.warn('本版本仅验证指定修复范围', args.fixScope);
   const verifyUpstream = (...args) => execFileSync(process.execPath, [
-    path.resolve(DESKTOP_ROOT, '../../scripts/check-upstream-integration.mjs'), '--release', '--installed', '--freeze', frozen, ...args,
+    path.resolve(DESKTOP_ROOT, '../../scripts/check-upstream-integration.mjs'), '--release', '--installed', '--freeze', frozen, ...scope, ...args,
   ], { cwd: DESKTOP_ROOT, stdio: 'inherit' });
   if (!versionless) verifyUpstream('--online');
   const logUploadBuildEnv = desktopLogUploadBuildEnv({
@@ -649,6 +653,7 @@ async function main() {
       }));
 
       const buildInfo = buildBuildInfo({
+        fixScope: args.fixScope,
         version,
         versionless,
         region,

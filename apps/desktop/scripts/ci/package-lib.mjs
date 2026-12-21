@@ -104,6 +104,11 @@ export function parsePackageArgs(argv, defaults = {}) {
         out.region = takeValue(a, i);
         i++;
         break;
+      case '--fix-scope':
+        if (out.fixScope !== undefined) throw new Error('--fix-scope 只能传一次');
+        out.fixScope = takeValue(a, i).trim();
+        i++;
+        break;
       case '--version': out.versionSpec = takeValue(a, i); i++; break;
       case '--disable-cloud-log-upload': out.disableCloudLogUpload = true; break;
       case '--skip-smoke': out.skipSmoke = true; break;
@@ -113,7 +118,7 @@ export function parsePackageArgs(argv, defaults = {}) {
       // (放行"缺配置")语义互补。
       case '--no-sign': out.noSign = true; out.allowUnsigned = true; break;
       default:
-        throw new Error(`未知参数: ${a}(支持 --platform/--arch/--region/--version/--disable-cloud-log-upload/--skip-smoke/--allow-unsigned/--no-sign)`);
+        throw new Error(`未知参数: ${a}(支持 --platform/--arch/--region/--version/--disable-cloud-log-upload/--skip-smoke/--allow-unsigned/--no-sign/--fix-scope)`);
     }
   }
 
@@ -150,6 +155,10 @@ export function parsePackageArgs(argv, defaults = {}) {
   if (!SUPPORTED_REGIONS.includes(out.region)) {
     throw new Error(`不支持的 region: ${out.region}(可选 ${SUPPORTED_REGIONS.join('/')})`);
   }
+  if (out.fixScope !== undefined) {
+    if (out.versionSpec === null) throw new Error('--fix-scope 需要 --version');
+    releaseScopeArgs(out);
+  }
   if (out.versionSpec !== null && !regionSpecified) {
     throw new Error('版本化打包必须显式传 --region cn、global 或 dev');
   }
@@ -161,6 +170,14 @@ export function parsePackageArgs(argv, defaults = {}) {
     throw new Error(`非法 --version: ${out.versionSpec}(可选 x.y.z / major / minor / patch)`);
   }
   return out;
+}
+
+// 正式打包与单镜像交付共用规则。紧急修复需明示范围，其他版本默认复核所有模块。
+export function releaseScopeArgs({ fixScope, parity }) {
+  if (fixScope === undefined) return ['--require-parity'];
+  if (parity) throw new Error('不能同时声明全量追平与局部修复');
+  if (typeof fixScope !== 'string' || !fixScope.trim()) throw new Error('需要说明修复范围');
+  return [];
 }
 
 /** major/minor/patch bump。baseline 必须是合法 x.y.z。 */
@@ -232,7 +249,7 @@ export function artifactBaseName({ region = 'global', version, versionless }) {
  * 组装 build-info.json 内容(发布侧未来只读它决定上传什么)。
  * 所有字段由编排层收集后传入,本函数保持纯组装。
  * @param {{
- *   version: string, versionless: boolean, region: string,
+ *   version: string, versionless: boolean, region: string, fixScope?: string,
  *   platform: string, arch: string, commitSha: string, electronVersion: string,
  *   schemaVersionMax: number, migrationFiles: string[],
  *   files: Array<{ role: string, name: string, sha256: string, size: number }>,
@@ -252,6 +269,7 @@ export function buildBuildInfo(ctx) {
     arch: ctx.arch,
     platformKey: `${ctx.platform}-${ctx.arch}`,
     commitSha: ctx.commitSha,
+    ...(ctx.fixScope === undefined ? {} : { fixScope: ctx.fixScope }),
     buildTime: new Date().toISOString(),
     nodeVersion: process.version,
     electronVersion: ctx.electronVersion,
