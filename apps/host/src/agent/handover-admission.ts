@@ -7,6 +7,8 @@ import { acquireHostAdmission, AdmissionError, type HandoverGate } from '../hand
 import { isHostLeaseDatabaseName } from '../runtime-lock.js';
 
 interface IsolatedCutover {
+  writerVersion?: 1 | 2;
+  sealRetirement?(): void;
   assertCurrent(): void;
   verifyRetirement?(): void | Promise<void>;
   completeProfile?(): void;
@@ -30,6 +32,7 @@ export async function admitHostProfile(profile: string, cutover?: IsolatedCutove
   const accountDatabases = new Map<string, string>();
   let preparing = false;
   const gate: HandoverGate = {
+    writerVersion: cutover?.writerVersion,
     assertWritable: () => cutover?.assertCurrent(),
     async verifyRetirement(root) {
       if (!cutover || root !== profile) throw new AdmissionError('HANDOVER_UNVERIFIED');
@@ -48,6 +51,7 @@ export async function admitHostProfile(profile: string, cutover?: IsolatedCutove
         for (const db of locks) db.exec('COMMIT');
         cutover?.completeProfile?.();
       }
+      cutover?.sealRetirement?.();
     },
     async fenceDatabases(root) {
       const files = (await readdir(root, { withFileTypes: true })).filter(accountFile);

@@ -7,6 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import Database from 'better-sqlite3';
 import { createIpcError } from '../../desktop/src/shared/ipc-errors.js';
 import { ownerDatabasePath } from '../../desktop/src/main/localDb/modelDefaultsProfile.js';
+import { beginResidentRetirement, rebootFile } from './agent/resident-retirement.js';
+import { createResidentTasks, operationId } from './agent/resident-tasks.js';
 import { admitHostProfile } from './agent/handover-admission.js';
 import { createOwnerBoundaryStop } from './agent/owner-boundary.js';
 import { captureHostTaskWriteAdmission, isHostIpcOwnerStamp } from './agent/task-write-admission.js';
@@ -19,7 +21,7 @@ import { finishHostShutdown } from './finish-host-shutdown.js';
 import { AdmissionError, type AdmissionLease, WRITER_ADMISSION_LEDGER_FILE, WRITER_ADMISSION_MARKER_FILE } from './handover-gate.js';
 import { assertHeld, isolatedHome } from './isolated-storage.js';
 import { acquireHostRuntimeLease, acquireHostServiceLease, isHostLeaseDatabaseName, type HostRuntimeLeaseResult } from './runtime-lock.js';
-import { fixtureOwner, lifecycleFiles, lifecycleProfile, lifecycleScope } from './test-support/lifecycle-files.js';
+import { fixtureOwner, lifecycleFiles, lifecycleProfile, lifecycleScope, observerPath } from './test-support/lifecycle-files.js';
 import { seedStorageFixture, verifyStorageFixture } from './test-support/storage-profile.js';
 
 function requireLease(result: HostRuntimeLeaseResult) {
@@ -61,8 +63,12 @@ export async function startLifecycle() {
   const ledger = path.join(profile, WRITER_ADMISSION_LEDGER_FILE);
   const marker = path.join(profile, WRITER_ADMISSION_MARKER_FILE);
   const manifests = files.map(file => file + '.migration-runtime.json');
+  const resident = process.env.OLUME_RESIDENT === '1';
+  const observerFile = observerPath(profile);
+  const witnessFile = path.join(profile, rebootFile);
   const metadata = [ledger, marker, ...manifests];
-  const allowed = new Set([...metadata, ledger + '-journal', ...files, ...files.map(file => file + '-journal'),
+  if (resident) metadata.push(observerFile, witnessFile);
+  const allowed = new Set([...metadata, witnessFile, witnessFile + '-journal', ledger + '-journal', ...files, ...files.map(file => file + '-journal'),
     path.join(profile, 'app-session.json'), path.join(profile, '.host-local-mode-transition.json')]);
   // 进程被杀可能遗留交接或迁移时的临时文件。仅允许上游原子替换使用的文件名。
   function expectedFile(file: string, name: string) {
@@ -101,12 +107,21 @@ export async function startLifecycle() {
   }
   try {
     check();
+    let retirement: Awaited<ReturnType<typeof beginResidentRetirement>> | undefined;
     const occupancy = await admitHostProfile(profile, {
+      writerVersion: resident ? 2 : 1,
       assertCurrent: check,
-      verifyRetirement() {
+      sealRetirement() { retirement?.proof.sealRetirement(); },
+      async verifyRetirement() {
+        check();
         // 首次认领只接受父端预先独占创建的空库。已有数据必须能追溯到 pending 或 host 账本。
         if (fs.statSync(ledger).size === 0 && (files.some(file => fs.statSync(file).size !== 0) ||
             fs.existsSync(path.join(profile, 'app-session.json')) || hasLocalModeTransition(profile))) unverified();
+        // 先核对账本版本及资料来源，再创建重启证据。复核通过之前保持排他观察锁。
+        if (resident) {
+          retirement ??= await beginResidentRetirement(profile, check);
+          await retirement.proof.verifyRetirement(profile);
+        }
       },
       verifyDatabase(db, preparing) {
         check();
@@ -116,11 +131,14 @@ export async function startLifecycle() {
         verifyStorageFixture(db);
       },
       completeProfile() { initializeFixtureMode(profile, { profile, assertCurrent: check }); },
-    });
-    if (!occupancy.admission) { occupancy.release(); unverified(); }
-    admission = occupancy.admission;
+    }).then(occupancy => {
+      if (!occupancy.admission) { occupancy.release(); unverified(); }
+      admission = occupancy.admission;
+      return admission;
+    }).finally(() => retirement?.close());
     committed = receipt();
-    return await openOwnerRuntime(admission, release);
+    const observer = resident ? { file: observerFile, identity: identity(observerFile) } : undefined;
+    return await openOwnerRuntime(occupancy, release, observer);
   } catch (error) {
     release();
     throw error;
@@ -164,14 +182,15 @@ function openWriter(lease: AdmissionLease, owner: string) {
       insert.run('probe-write-' + id);
       guard();
     });
-    return { owner, schema, current, preview, close, record: record.immediate };
+    return { owner, db, schema, current, preview, close, record: record.immediate };
   } catch (error) {
     close();
     throw error;
   }
 }
 
-async function openOwnerRuntime(lease: AdmissionLease, release: () => void) {
+async function openOwnerRuntime(lease: AdmissionLease, release: () => void, observer?: { file: string; identity: string }) {
+  let tasks: ReturnType<typeof createResidentTasks> | undefined;
   const instance = randomUUID();
   let active: Snapshot = { mode: 'signed-out', owner: null, generation: 0, dbEpoch: 0 };
   let writer: ReturnType<typeof openWriter> | undefined;
@@ -216,6 +235,23 @@ async function openOwnerRuntime(lease: AdmissionLease, release: () => void) {
       }
     },
   };
+  function startTasks() {
+    if (!observer) return;
+    const current = currentWriter();
+    const generation = active.generation;
+    tasks = createResidentTasks({
+      db: current.db, observer, scope: current.owner, generation,
+      check() {
+        if (switching || closing || current !== writer || generation !== active.generation) unverified();
+        authority.assertWritable();
+      },
+    });
+  }
+  async function drain() {
+    const previous = tasks;
+    tasks = undefined;
+    await Promise.all([previous?.drain(), writer?.preview.drain()]);
+  }
   const mode = createHostLocalMode({
     profile: lease.profile, admission: () => lease, boundary, alternateOwner: fixtureOwner,
     snapshot: () => active, state: stamp, publish,
@@ -223,7 +259,7 @@ async function openOwnerRuntime(lease: AdmissionLease, release: () => void) {
       switching = true;
       return () => { switching = false; };
     },
-    async drain(check) { await writer?.preview.drain(); check(); },
+    async drain(check) { await drain(); check(); },
     async closeRuntime(check) { check(); dispose(); },
     async prepare(target, _physical, check) {
       check();
@@ -245,6 +281,7 @@ async function openOwnerRuntime(lease: AdmissionLease, release: () => void) {
       publish({ mode: persisted, owner });
     }
     authority.assertWritable();
+    startTasks();
   } catch (error) {
     dispose();
     throw error;
@@ -259,8 +296,18 @@ async function openOwnerRuntime(lease: AdmissionLease, release: () => void) {
   }
   async function handle(message: Record<string, unknown>) {
     const keys = Object.keys(message).length;
-    if (message.type === 'record' && keys === 3 && typeof message.id === 'string' &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(message.id)) {
+    if (observer && message.type === 'health' && keys === 1) {
+      authority.assertWritable();
+      return { type: 'health', instanceId: instance, pid: process.pid, clientProtocol: 1, running: true };
+    }
+    if (tasks && typeof message.type === 'string' && (message.type === 'list' && keys === 2 ||
+        ['start', 'collect', 'cancel'].includes(message.type) && keys === 3 && typeof message.id === 'string')) {
+      const check = guardFor(message.stamp);
+      const result = await tasks.handle(message.type, typeof message.id === 'string' ? message.id : undefined);
+      check();
+      return result;
+    }
+    if (message.type === 'record' && keys === 3 && typeof message.id === 'string' && operationId.test(message.id)) {
       const guard = guardFor(message.stamp);
       currentWriter().record(message.id, guard);
       return { type: 'recorded' };
@@ -269,6 +316,8 @@ async function openOwnerRuntime(lease: AdmissionLease, release: () => void) {
       guardFor(message.stamp);
       const check = () => { if (closing) unverified(); lease.assertCurrent(); };
       const next = active.mode === 'local' ? await mode.exitLocal(check) : await mode.enterLocal(check);
+      check();
+      startTasks();
       return { type: 'switched', stamp: next };
     }
     throw createIpcError('INVALID_PARAMS', '隔离测试不支持该操作');
@@ -284,10 +333,10 @@ async function openOwnerRuntime(lease: AdmissionLease, release: () => void) {
     await finishHostShutdown(boundary, {
       stopAccepting: handoff => handoff, closeAllConnections() {},
     }, {
-      async handoff() { await writer?.preview.drain(); },
+      handoff: drain,
       async prepare() {}, async dispose() { dispose(); },
       async stopProxy() {}, closeResources() {}, releaseService: release,
     });
   }
-  return { schema: currentWriter().schema, stamp: stamp(), scan, handle, stop };
+  return { resident: !!observer, schema: currentWriter().schema, stamp: stamp(), scan, handle, stop };
 }

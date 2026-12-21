@@ -69,6 +69,9 @@ function listen(runtime: HostRuntime) {
       if (!stopping) reply({ type: 'error', code: errorCode(error) });
     });
   });
-  if (process.connected) reply({ type: 'ready', schema: runtime.schema, ...('stamp' in runtime ? { stamp: runtime.stamp } : {}) });
+  if (process.connected) reply({
+    type: 'ready', schema: runtime.schema, ...('stamp' in runtime ? { stamp: runtime.stamp } : {}),
+    ...('resident' in runtime && runtime.resident ? { pid: process.pid, clientProtocol: 1 } : {}),
+  });
   else stop();
 }
