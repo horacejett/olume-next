@@ -23,7 +23,7 @@ describe("Pi catalog sync upstream precedence", () => {
     "preserves catalog metadata through the $source sync path ($state)",
     ({ source, state }) => {
       const temporary = mkdtempSync(
-        path.join(tmpdir(), "cindy-pi-catalog-sync #-"),
+        path.join(tmpdir(), "olume-pi-catalog-sync #-"),
       );
       try {
         const catalogDirectory = path.join(
