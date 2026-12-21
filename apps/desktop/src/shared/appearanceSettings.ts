@@ -17,6 +17,7 @@ export interface AppearanceOverrides {
   wallpaperOverlay?: number;
   /** null removes the explicit visibility override. */
   wallpaperVisibility?: number | null;
+  desktopVisibility?: number | null;
   /** Blur radius in CSS pixels; null removes the override (default: off). */
   wallpaperBlur?: number | null;
   wallpaperMotion?: WallpaperMotion;
@@ -45,6 +46,7 @@ export interface AppearanceSettings {
   wallpaperOverlay: number;
   /** Absent for legacy/default preferences; derive visibility from the theme's old veil. */
   wallpaperVisibility?: number | null;
+  desktopVisibility?: number | null;
   wallpaperBlur?: number | null;
   wallpaperMotion: WallpaperMotion;
   /** Read-only, host-owned media reference; never accepted by set-patch. */
@@ -212,6 +214,9 @@ export function normalizeAppearanceSettings(raw: unknown): AppearanceSettings {
     wallpaperMotion: value.wallpaperMotion === 'dynamic' ? 'dynamic' : 'static',
     ...(typeof value.wallpaperBlur === 'number' && Number.isFinite(value.wallpaperBlur)
       ? { wallpaperBlur: clampAppearanceWallpaperBlur(value.wallpaperBlur) }
+      : {}),
+    ...(typeof value.desktopVisibility === 'number' && Number.isFinite(value.desktopVisibility)
+      ? { desktopVisibility: clampAppearanceWallpaperVisibility(value.desktopVisibility) }
       : {}),
     ...(typeof value.wallpaperVisibility === 'number' && Number.isFinite(value.wallpaperVisibility)
       ? { wallpaperVisibility: clampAppearanceWallpaperVisibility(value.wallpaperVisibility) }

@@ -1,4 +1,5 @@
 import { BrowserWindow, ipcMain } from 'electron';
+import { refreshMacSidebarGeometry } from './macosDesktopBlur.js';
 import { extractIpcError } from '../shared/ipcError.js';
 
 import {
@@ -128,6 +129,7 @@ export function applyAppearanceToWindow(
 ): void {
   if (win.isDestroyed() || win.webContents.isDestroyed() || !isAppContentWindow(win)) return;
   win.webContents.setZoomFactor(settings.windowZoom);
+  if (process.platform === 'darwin') refreshMacSidebarGeometry(win);
 }
 
 export function applyAppearanceToWindows(settings = readAppearanceSettings()): void {
@@ -188,6 +190,7 @@ function parsePatch(rawPatch: unknown): AppearanceOverrides {
     'wallpaperId',
     'wallpaperOverlay',
     'wallpaperVisibility',
+    'desktopVisibility',
     'wallpaperBlur',
     'wallpaperMotion',
   ]);
@@ -249,6 +252,17 @@ function parsePatch(rawPatch: unknown): AppearanceOverrides {
         : parseNumber(
             raw.wallpaperVisibility,
             'wallpaperVisibility',
+            clampAppearanceWallpaperVisibility,
+            APPEARANCE_LIMITS.wallpaperVisibility,
+          );
+  }
+  if ('desktopVisibility' in raw) {
+    patch.desktopVisibility =
+      raw.desktopVisibility === null
+        ? null
+        : parseNumber(
+            raw.desktopVisibility,
+            'desktopVisibility',
             clampAppearanceWallpaperVisibility,
             APPEARANCE_LIMITS.wallpaperVisibility,
           );

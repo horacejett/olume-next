@@ -2236,6 +2236,10 @@
           "rose-quartz": "Rose Quartz",
           "custom": "Custom wallpaper"
         },
+        "desktopVisibilityLabel": "Desktop Transparency",
+        "desktopVisibilityHint": "Reveal the desktop and windows behind OLUME. Text and controls stay clear.",
+        "desktopBlurLabel": "Desktop Blur",
+        "desktopBlurHint": "Higher values increase blur. Set to 0 to turn it off. If the slider has no effect when first enabled, restart OLUME.",
         "visibilityLabel": "Wallpaper Visibility",
         "visibilityHint": "0% hides the wallpaper; 100% shows it without an overlay.",
         "blurLabel": "Wallpaper Blur",

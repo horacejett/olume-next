@@ -6,6 +6,12 @@ import {
   type AppearanceSettings,
 } from '../../shared/appearanceSettings';
 
+// Exercise the video bridge with a neutral fixture. Retired built-ins stay offline.
+vi.mock('@/../shared/wallpaper-video-manifest.json', async (importOriginal) => {
+  const { default: original } = await importOriginal<{ default: typeof import('@/../shared/wallpaper-video-manifest.json') }>();
+  return { default: { ...original, 'silent-orbits': original['cindy-window'] } };
+});
+
 const h = vi.hoisted(() => ({ roots: [] as Array<{ unmount(): void }> }));
 vi.mock('react-dom/client', async (original) => {
   const actual = await original<typeof import('react-dom/client')>();
@@ -100,7 +106,7 @@ it.each(['sidebar'] as const)(
         ensureWallpaperVideo: ensureVideo,
         getSync: () => ({
           ...DEFAULT_APPEARANCE_SETTINGS,
-          wallpaperId: 'cindy-window',
+          wallpaperId: 'silent-orbits',
           wallpaperMotion: 'dynamic',
         }),
         onChanged: (fn: typeof changed) => {
@@ -119,8 +125,8 @@ it.each(['sidebar'] as const)(
     expect(document.documentElement.style.getPropertyValue('--app-wallpaper-image')).toContain(
       imageUrl,
     );
-    expect(ensureImage).toHaveBeenCalledWith('cindy-window');
-    expect(ensureVideo).toHaveBeenCalledWith('cindy-window');
+    expect(ensureImage).toHaveBeenCalledWith('silent-orbits');
+    expect(ensureVideo).toHaveBeenCalledWith('silent-orbits');
     if (kind === 'sidebar') {
       expect(play).not.toHaveBeenCalled();
       expect(pause).toHaveBeenCalled();

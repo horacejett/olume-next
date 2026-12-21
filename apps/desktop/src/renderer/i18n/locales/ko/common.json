@@ -2207,6 +2207,10 @@
           "rose-quartz": "장미 수정",
           "custom": "사용자 지정 배경화면"
         },
+        "desktopVisibilityLabel": "바탕 화면 투명도",
+        "desktopVisibilityHint": "OLUME 뒤의 바탕 화면과 창이 비칩니다. 텍스트와 컨트롤은 선명하게 유지됩니다.",
+        "desktopBlurLabel": "바탕 화면 흐림",
+        "desktopBlurHint": "값이 클수록 더 흐려집니다. 0으로 설정하면 꺼집니다. 처음 켠 후 강도가 바뀌지 않으면 OLUME를 다시 시작하세요.",
         "visibilityLabel": "배경화면 표시 강도",
         "visibilityHint": "0%에서는 배경화면을 숨기고, 100%에서는 원본 그대로 표시합니다.",
         "blurLabel": "배경화면 흐림",

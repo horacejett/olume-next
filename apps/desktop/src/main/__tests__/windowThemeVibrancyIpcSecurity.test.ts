@@ -18,7 +18,7 @@ describe('window theme vibrancy IPC trust boundary', () => {
     expect(end).toBeGreaterThan(start);
 
     const handler = bootstrapSource.slice(start, end);
-    const senderGuard = handler.indexOf('assertTrustedAppRendererEvent(event);');
+    const senderGuard = handler.indexOf('if (!isTrustedAppRendererEvent(event)) return;');
     const payloadParse = handler.indexOf('parseWindowThemeVibrancyPayload(rawPayload);');
     const modeGuard = handler.indexOf('payload.mode === undefined');
     const systemFollowGuard = handler.indexOf('payload.systemModeFollowsSystem === undefined');
@@ -31,6 +31,8 @@ describe('window theme vibrancy IPC trust boundary', () => {
     expect(payloadParse).toBeGreaterThan(senderGuard);
     expect(modeGuard).toBeGreaterThan(payloadParse);
     expect(systemFollowGuard).toBeGreaterThan(payloadParse);
+    expect(handler.indexOf('setWindowWallpaperCovered(senderWindow,')).toBeGreaterThan(systemFollowGuard);
+    expect(handler.indexOf('setWindowDesktopBlur(senderWindow,')).toBeGreaterThan(systemFollowGuard);
     expect(snapshotWrite).toBeGreaterThan(systemFollowGuard);
     expect(resolvedThemeWrite).toBeGreaterThan(systemFollowGuard);
     expect(vibrancyMutation).toBeGreaterThan(systemFollowGuard);

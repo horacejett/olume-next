@@ -76,7 +76,18 @@ import {
   shell,
   Tray,
 } from 'electron';
-import { resolveVibrancyConfig } from './vibrancyConfig';
+import { applyMacWindowBackdrop, macBackdropDisabled, setMacSidebarWidth } from './macosDesktopBlur.js';
+import {
+  fitMacBackdropToWindow,
+  isMacTransparentWindow,
+  markMacTransparentWindow,
+  needsMacTransparentWindow,
+  setWindowDesktopBlur,
+  setWindowWallpaperCovered,
+  resolveMacWindowTransparent,
+  resolveVibrancyConfig,
+  resolveWindowVibrancyConfig,
+} from './vibrancyConfig';
 import { getSessionThinkingSnapshots, getHistoryToolName, drainPersistQueue } from './messagePersistBroadcaster';
 import { applyVibrancyToSecondaryWindows } from './secondary-windows';
 import { rememberResolvedAppTheme, resolveAppThemeIsDark } from './resolved-app-theme';
@@ -84,6 +95,7 @@ import {
   parseWindowThemeVibrancyPayload,
   readWindowThemeSnapshot,
   writeWindowThemeSnapshot,
+  writeWindowTransparencyHint,
 } from './window-theme-mode-store';
 import {
   createWindowBackdropMaterialArgument,
@@ -3901,7 +3913,8 @@ const createWindow = () => {
   // Windows uses the renderer theme-mode mirror before the first BrowserWindow exists;
   // missing/invalid mirrors and other platforms keep the native OS-theme fallback.
   // mac:创建期即透明底+sidebar 材质(Electron setBackgroundColor 运行时改 alpha 不可靠,是 vibrancy 不透壁纸的根因;非 CINDY 皮肤 body 不透明会自然盖住,视觉无影响)
-  const persistedTheme = process.platform === 'win32' ? readWindowThemeSnapshot() : null;
+  const persistedTheme = process.platform === 'win32' || process.platform === 'darwin'
+    ? readWindowThemeSnapshot() : null;
   const isDark =
     process.platform === 'win32'
       ? resolveAppThemeIsDark(
@@ -3911,11 +3924,15 @@ const createWindow = () => {
         )
       : nativeTheme.shouldUseDarkColors;
   const bgColor = process.platform === 'darwin' ? '#00000000' : isDark ? '#1f1f1e' : '#f8f8f6';
+  const gpuFallback = macBackdropDisabled();
   const winBackdropConfig = resolveVibrancyConfig(
     persistedTheme?.familyId ?? 'cindy',
     isDark,
     process.platform,
+    { gpuFallback },
   );
+  const macTransparent = !gpuFallback && process.platform === 'darwin' &&
+    resolveMacWindowTransparent(winBackdropConfig, persistedTheme?.needsTransparentWindow);
 
   // Window state persistence (F-WST-1): remembers position / size / maximized
   // / fullscreen across launches. Falls back to the defaults below on first
@@ -3957,13 +3974,19 @@ const createWindow = () => {
     autoHideMenuBar: true,
     show: false,
     backgroundColor: bgColor,
+    ...(process.platform === 'darwin'
+      ? {
+          transparent: macTransparent,
+          vibrancy: (winBackdropConfig.vibrancy ?? undefined) as 'hud' | undefined,
+          backgroundColor: winBackdropConfig.backgroundColor,
+        }
+      : {}),
     ...(process.platform === 'win32' && winBackdropConfig.backgroundMaterial
       ? {
           backgroundMaterial: winBackdropConfig.backgroundMaterial,
           backgroundColor: winBackdropConfig.backgroundColor,
         }
       : {}),
-    ...(process.platform === 'darwin' ? { vibrancy: 'hud' as const } : {}), // 创建期材质与缺省定稿一致(hud);运行时按主题族经 applyWindowVibrancy 修正
     acceptFirstMouse: !swallowActivationClick,
     ...platformOptions,
     webPreferences: {
@@ -3990,6 +4013,7 @@ const createWindow = () => {
   markAppContentWindow(mainWindow);
   installSelectionContextMenu(mainWindow);
   installWindowResponsivenessDiagnostics(mainWindow, { label: 'main' });
+  if (macTransparent) markMacTransparentWindow(mainWindow);
   mainWindowRef = mainWindow;
   applyMainWindowBackgroundThrottling();
   applyPageZoomLevel(mainWindow, getPersistedWindowZoom());
@@ -4666,23 +4690,47 @@ const registerIpcHandlers = () => {
   function applyWindowVibrancy(familyId: string, isDark: boolean): void {
     const win = mainWindowRef;
     if (!win || win.isDestroyed()) return;
-    const config = resolveVibrancyConfig(familyId, isDark, process.platform);
+    const config = resolveWindowVibrancyConfig(win, familyId, isDark, process.platform, {
+      gpuFallback: macBackdropDisabled(),
+    });
     if (process.platform === 'darwin') {
-      win.setVibrancy(config.vibrancy as 'under-window' | null);
+      writeWindowTransparencyHint(needsMacTransparentWindow(config));
+      applyMacWindowBackdrop(win, fitMacBackdropToWindow(config, isMacTransparentWindow(win)));
     }
     if (process.platform === 'win32' && config.backgroundMaterial) {
       win.setBackgroundMaterial(config.backgroundMaterial);
       win.webContents.send(WINDOW_BACKDROP_MATERIAL_CHANGED_CHANNEL, config.backgroundMaterial);
     }
-    win.setBackgroundColor(config.backgroundColor);
+    if (process.platform !== 'darwin') win.setBackgroundColor(config.backgroundColor);
     applyVibrancyToSecondaryWindows(familyId, isDark);
   }
 
+  ipcMain.on('theme:set-sidebar-width', (event, width: unknown) => {
+    if (process.platform !== 'darwin' || !isTrustedAppRendererEvent(event)) return;
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win) setMacSidebarWidth(win, width);
+  });
+
+  let currentMacTheme: { familyId: string; isDark: boolean } | undefined;
+  if (process.platform === 'darwin') {
+    nativeTheme.on('updated', () => {
+      if (currentMacTheme) applyWindowVibrancy(currentMacTheme.familyId, currentMacTheme.isDark);
+    });
+  }
+
   ipcMain.on('theme:apply-vibrancy', (event, rawPayload: unknown) => {
-    assertTrustedAppRendererEvent(event);
+    if (!isTrustedAppRendererEvent(event)) return;
     const payload = parseWindowThemeVibrancyPayload(rawPayload);
     if (!payload) return;
     if (payload.mode === undefined || payload.systemModeFollowsSystem === undefined) return;
+    if (process.platform === 'darwin') {
+      currentMacTheme = { familyId: payload.familyId, isDark: payload.isDark };
+      const senderWindow = BrowserWindow.fromWebContents(event.sender);
+      if (senderWindow && !senderWindow.isDestroyed() && payload.wallpaperCovered !== undefined) {
+        setWindowWallpaperCovered(senderWindow, payload.wallpaperCovered);
+        setWindowDesktopBlur(senderWindow, payload.desktopBlur ?? null);
+      }
+    }
     if (process.platform === 'win32') {
       writeWindowThemeSnapshot(
         payload.mode,

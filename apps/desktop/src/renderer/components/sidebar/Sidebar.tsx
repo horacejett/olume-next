@@ -16,6 +16,7 @@
  */
 
 import { PeerInboxBell } from '@/features/peer-inbox/PeerInboxBell';
+import { useSidebarMaterial } from '@/hooks/useSidebarMaterial';
 import { useEffect, useRef, useState } from 'react';
 import { TaskListModeToggle } from './TaskListModeToggle';
 import { InboxUnreadReporter } from '@/hooks/useTaskListMode';
@@ -119,6 +120,8 @@ export function Sidebar({
   // 上一帧的 width=展开宽 回流为流内 width=0,若 transition-[width] 还挂着,这次
   // 260→0 会被当成常规折叠动画播放 —— 主区先被推开再滑回来(一次多余的左滑)。
   // 正确行为是快照式归零(抽屉本已滑出屏幕,主区从头到尾不该动)。
+  const sidebarRef = useRef<HTMLElement>(null);
+  useSidebarMaterial(sidebarRef);
   const prevIsPeekRef = useRef(isPeek);
   const justLeftPeek = prevIsPeekRef.current && !isPeek;
   useEffect(() => {
@@ -153,6 +156,7 @@ export function Sidebar({
 
   return (
     <aside
+      ref={sidebarRef}
       {...(isPeek ? peekDrawerProps : undefined)}
       aria-label={t('sidebar.ariaLabel')}
       aria-hidden={isCollapsed && !isPeek}

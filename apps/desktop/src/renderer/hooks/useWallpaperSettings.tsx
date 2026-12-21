@@ -33,6 +33,7 @@ export interface WallpaperSettings {
   wallpaperId: WallpaperId;
   wallpaperOverlay: number;
   wallpaperVisibility?: number | null;
+  desktopVisibility?: number | null;
   wallpaperBlur?: number | null;
   wallpaperMotion: WallpaperMotion;
   customWallpaperUrl?: string;
@@ -73,6 +74,7 @@ function pickWallpaperSettings(settings: AppearanceSettings): WallpaperSettings 
     wallpaperId: settings.wallpaperId,
     wallpaperOverlay: settings.wallpaperOverlay,
     wallpaperVisibility: settings.wallpaperVisibility,
+    desktopVisibility: settings.desktopVisibility,
     wallpaperBlur: settings.wallpaperBlur,
     wallpaperMotion: settings.wallpaperMotion,
     customWallpaperUrl: settings.customWallpaperUrl,
@@ -89,7 +91,10 @@ export function WallpaperSettingsProvider({ children }: { children: ReactNode })
   );
   const onPlaybackReady = useCallback(() => setFailedUrl(''), []);
   const isDark = useIsDarkMode();
-  const visibility = getWallpaperVisibility(settings, isDark);
+  const desktopBackground = window.electronAPI?.platform === 'darwin' && settings.wallpaperId === 'none';
+  const visibility = desktopBackground
+    ? clampAppearanceWallpaperVisibility(settings.desktopVisibility ?? 0)
+    : getWallpaperVisibility(settings, isDark);
   const reducedMotion = useReducedMotion();
   const imageAsset = useWallpaperAsset(settings.wallpaperId, 'image', visibility > 0);
   const videoAsset = useWallpaperAsset(
@@ -118,6 +123,7 @@ export function WallpaperSettingsProvider({ children }: { children: ReactNode })
         ? `url("${imageAsset.url}")`
         : getBuiltinWallpaperBackground(settings.wallpaperId);
   useWallpaperBackground({
+    desktopBackground: desktopBackground && visibility > 0,
     background,
     pending: imageAsset.loading || imageAsset.failed,
     visibility,
@@ -206,7 +212,12 @@ export function WallpaperSettingsProvider({ children }: { children: ReactNode })
 
   const setWallpaper = useCallback((wallpaperId: WallpaperId) => patch({ wallpaperId }), [patch]);
   const setVisibility = useCallback(
-    (value: number) => patch({ wallpaperVisibility: clampAppearanceWallpaperVisibility(value) }),
+    (value: number) => {
+      const visibility = clampAppearanceWallpaperVisibility(value);
+      patch(window.electronAPI?.platform === 'darwin' && settingsRef.current.wallpaperId === 'none'
+        ? { desktopVisibility: visibility }
+        : { wallpaperVisibility: visibility });
+    },
     [patch],
   );
   const setMotion = useCallback(
@@ -225,7 +236,7 @@ export function WallpaperSettingsProvider({ children }: { children: ReactNode })
     // Radix keyboard input commits before its change callback. Do not recreate
     // a preview for the value already queued for saving (or the unchanged value).
     setBlurPreview(
-      settingsRef.current.wallpaperId === 'none' ||
+      (settingsRef.current.wallpaperId === 'none' && window.electronAPI?.platform !== 'darwin') ||
         blur === (settingsRef.current.wallpaperBlur ?? 0)
         ? null
         : blur,
@@ -237,6 +248,7 @@ export function WallpaperSettingsProvider({ children }: { children: ReactNode })
       wallpaperId: DEFAULT_APPEARANCE_SETTINGS.wallpaperId,
       wallpaperOverlay: DEFAULT_APPEARANCE_SETTINGS.wallpaperOverlay,
       wallpaperVisibility: null,
+      desktopVisibility: null,
       wallpaperBlur: null,
       wallpaperMotion: DEFAULT_APPEARANCE_SETTINGS.wallpaperMotion,
     });

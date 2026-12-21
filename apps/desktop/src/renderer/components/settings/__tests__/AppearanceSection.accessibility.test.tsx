@@ -121,19 +121,9 @@ describe('AppearanceSection accessibility', () => {
       wallpapers.getAllByRole('radio').map((option) => option.getAttribute('aria-label')),
     ).toEqual([
       'settings.appearance.wallpaper.options.none',
-      'settings.appearance.wallpaper.options.cindy-whisper',
-      'settings.appearance.wallpaper.options.cindy-night-glance',
-      'settings.appearance.wallpaper.options.cindy-scarlet-stroll',
-      'settings.appearance.wallpaper.options.cindy-neon',
-      'settings.appearance.wallpaper.options.cindy-prism',
-      'settings.appearance.wallpaper.options.night-launch',
-      'settings.appearance.wallpaper.options.silent-orbits',
-      'settings.appearance.wallpaper.options.dune-dawn',
-      'settings.appearance.wallpaper.options.planet-dawn',
-      'settings.appearance.wallpaper.options.indigo-folds',
-      'settings.appearance.wallpaper.options.dune-sphere',
-      'settings.appearance.wallpaper.options.ocean-clouds',
-      'settings.appearance.wallpaper.options.rose-quartz',
+      'settings.appearance.wallpaper.options.olume-business',
+      'settings.appearance.wallpaper.options.olume-civic',
+      'settings.appearance.wallpaper.options.olume-technology',
       'settings.appearance.wallpaper.options.custom',
     ]);
     expect(

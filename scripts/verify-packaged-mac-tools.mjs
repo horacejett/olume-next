@@ -68,7 +68,7 @@ async function inventory(resources, run, arch) {
     }
     files.set(relative, { digest, macho, size: stat.size });
   }
-  for (const folder of ['tools/agent-runtimes', 'tools/ripgrep', 'tools/login-item', 'tools/trackpad', 'agent-net']) await visit(folder);
+  for (const folder of ['tools/agent-runtimes', 'tools/ripgrep', 'tools/login-item', 'tools/trackpad', 'tools/desktop-blur', 'agent-net']) await visit(folder);
   return files;
 }
 
@@ -97,7 +97,7 @@ function checkDirectory(folder, kind, pin, platform, files) {
   }
 }
 
-// 只装载并检查导出，不调用登录项开关，也不监听触控板。
+// 只装载并检查导出，不修改登录项、监听触控板或更改窗口材质。
 function checkMacAddon(resources, files, run, name, methods) {
   const relative = 'tools/' + name + '/olume-' + name + '.node';
   const addon = files.get(relative);
@@ -183,6 +183,7 @@ export async function verifyPackagedMacTools(appPath, { expectedCommit, platform
     tools.loginItem = checkMacAddon(resources, files, run, 'login-item', ['start']);
     tools.trackpad = checkMacAddon(resources, files, run, 'trackpad',
       ['start', 'position', 'stop', 'watchScrollPhase', 'unwatchScrollPhase']);
+    tools.desktopBlur = checkMacAddon(resources, files, run, 'desktop-blur', ['apply', 'setSidebar']);
     tools.claudeStatus = checkClaudeStatusWorker(resources, scratch, run);
     return { sourceCommit, platformKey, verifiedFiles: files.size, tools };
   } finally {

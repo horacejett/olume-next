@@ -2206,6 +2206,10 @@
           "rose-quartz": "ローズクォーツ",
           "custom": "カスタム壁紙"
         },
+        "desktopVisibilityLabel": "デスクトップの透明度",
+        "desktopVisibilityHint": "OLUME の背後にあるデスクトップやウィンドウを透かします。文字や操作部分は鮮明に保たれます。",
+        "desktopBlurLabel": "デスクトップのぼかし",
+        "desktopBlurHint": "値が大きいほど強くなります。0 でオフになります。初回設定時に強さを変更できない場合は OLUME を再起動してください。",
         "visibilityLabel": "壁紙の表示濃度",
         "visibilityHint": "0% で壁紙を非表示にし、100% でそのまま表示します。",
         "blurLabel": "壁紙のぼかし",

@@ -37,6 +37,7 @@ export function WallpaperSection() {
     wallpaperId,
     wallpaperOverlay,
     wallpaperVisibility,
+    desktopVisibility,
     wallpaperBlur,
     visibility,
     wallpaperMotion,
@@ -53,6 +54,13 @@ export function WallpaperSection() {
     setMotion,
     resetWallpaper,
   } = useWallpaperSettings();
+  const desktopBackground = window.electronAPI?.platform === 'darwin' && wallpaperId === 'none';
+  const visibilityLabel = desktopBackground
+    ? t('settings.appearance.wallpaper.desktopVisibilityLabel')
+    : t('settings.appearance.wallpaper.visibilityLabel');
+  const blurLabel = desktopBackground
+    ? t('settings.appearance.wallpaper.desktopBlurLabel')
+    : t('settings.appearance.wallpaper.blurLabel');
   // A retired wallpaper stays visible (and selected) only while it is in use.
   const retiredInUse = RETIRED_WALLPAPER_IDS.find((id) => id === wallpaperId);
   const pickerIds: readonly WallpaperId[] = retiredInUse
@@ -129,6 +137,7 @@ export function WallpaperSection() {
             (wallpaperId === DEFAULT_APPEARANCE_SETTINGS.wallpaperId &&
               wallpaperOverlay === DEFAULT_APPEARANCE_SETTINGS.wallpaperOverlay &&
               wallpaperVisibility == null &&
+              desktopVisibility == null &&
               wallpaperBlur == null &&
               wallpaperMotion === DEFAULT_APPEARANCE_SETTINGS.wallpaperMotion)
           }
@@ -281,7 +290,7 @@ export function WallpaperSection() {
                     </span>
                     <span
                       className={cn(
-                        'truncate text-12 font-medium',
+                        'whitespace-normal text-balance text-12 font-medium',
                         selected
                           ? 'text-[var(--settings-theme-label-active)]'
                           : 'text-[var(--settings-theme-label)]',
@@ -377,7 +386,7 @@ export function WallpaperSection() {
           )}
           <div className="flex items-center gap-3">
             <span className="shrink-0 text-12 text-[var(--settings-section-sublabel)]">
-              {t('settings.appearance.wallpaper.visibilityLabel')}
+              {visibilityLabel}
             </span>
             <Slider
               min={APPEARANCE_LIMITS.wallpaperVisibility.min}
@@ -387,7 +396,7 @@ export function WallpaperSection() {
               onValueChange={([value]) => {
                 if (typeof value === 'number') setVisibility(value);
               }}
-              aria-label={t('settings.appearance.wallpaper.visibilityLabel')}
+              aria-label={visibilityLabel}
               aria-describedby="wallpaper-visibility-hint"
             />
             <span className="w-10 shrink-0 text-right font-mono text-12 text-[var(--settings-section-sublabel)]">
@@ -398,18 +407,20 @@ export function WallpaperSection() {
             id="wallpaper-visibility-hint"
             className="text-12 text-[var(--settings-section-sublabel)] opacity-70"
           >
-            {t('settings.appearance.wallpaper.visibilityHint')}
+            {desktopBackground
+              ? t('settings.appearance.wallpaper.desktopVisibilityHint')
+              : t('settings.appearance.wallpaper.visibilityHint')}
           </p>
           <div className="flex items-center gap-3">
             <span className="shrink-0 text-12 text-[var(--settings-section-sublabel)]">
-              {t('settings.appearance.wallpaper.blurLabel')}
+              {blurLabel}
             </span>
             <Slider
               min={APPEARANCE_LIMITS.wallpaperBlur.min}
               max={APPEARANCE_LIMITS.wallpaperBlur.max}
               step={APPEARANCE_LIMITS.wallpaperBlur.step}
               value={[wallpaperBlur ?? 0]}
-              disabled={wallpaperId === 'none'}
+              disabled={wallpaperId === 'none' && !desktopBackground}
               onValueChange={([value]) => {
                 if (typeof value === 'number') previewBlur(value);
               }}
@@ -418,7 +429,7 @@ export function WallpaperSection() {
               }}
               onPointerCancel={cancelBlurPreview}
               onLostPointerCapture={cancelBlurPreview}
-              aria-label={t('settings.appearance.wallpaper.blurLabel')}
+              aria-label={blurLabel}
               aria-describedby="wallpaper-blur-hint"
             />
             <span className="w-10 shrink-0 text-right font-mono text-12 text-[var(--settings-section-sublabel)]">
@@ -429,7 +440,9 @@ export function WallpaperSection() {
             id="wallpaper-blur-hint"
             className="text-12 text-[var(--settings-section-sublabel)] opacity-70"
           >
-            {t('settings.appearance.wallpaper.blurHint')}
+            {desktopBackground
+              ? t('settings.appearance.wallpaper.desktopBlurHint')
+              : t('settings.appearance.wallpaper.blurHint')}
           </p>
         </div>
       </div>
