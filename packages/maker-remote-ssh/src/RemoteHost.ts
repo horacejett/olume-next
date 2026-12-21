@@ -21,6 +21,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { Client, type ConnectConfig, type ClientChannel, type TcpConnectionDetails } from 'ssh2';
 
 import type { HostConfig, HostSnapshot, RemoteStatus } from './types.js';
+import { dialTimeoutError } from './dialTimeout.js';
 import { resolveAuth } from './credentials.js';
 import { type HostKeyStore, hostKeyFingerprint, hostKeyId, decideHostKey } from './hostKeys.js';
 
@@ -1231,6 +1232,8 @@ export class RemoteHost {
     // fully-resolved endpoint may participate in TOFU identity calculation.
     const attemptHostKeyId = hostKeyId(attemptConfig.hostname, attemptConfig.port);
     const client = new Client();
+    let tcpConnected = false;
+    let handshakeCompleted = false;
     this.client = client;
 
     const connectConfig: ConnectConfig = {
@@ -1305,17 +1308,24 @@ export class RemoteHost {
         // Otherwise swap opaque "All configured authentication methods failed"
         // for a hint pointing at ssh-copy-id / identity file. The host row
         // subtitle + connect-failure toast both surface this verbatim.
+        const dialTimeout = dialTimeoutError({
+          cause: err,
+          tcpConnected,
+          handshakeCompleted,
+          host: attemptConfig.hostname,
+          port: attemptConfig.port,
+        });
         this.lastError = this.hostKeyError
           ? this.hostKeyError
           : isAuthFailure(err.message)
             ? authFailureHint(attemptConfig)
-            : err.message;
+            : dialTimeout?.message ?? err.message;
         this.client = null;
         this.setStatus('failed');
-        this.log.warn('ssh connect failed', { id: this.id, error: err.message });
+        this.log.warn('ssh connect failed', { id: this.id, error: err.message, dialStage: dialTimeout?.code });
         // Reject with the friendly message so IPC layer's toast also gets
         // the actionable copy (it pulls from `.message`).
-        const rejectErr = new Error(this.lastError);
+        const rejectErr = !this.hostKeyError && dialTimeout ? dialTimeout : new Error(this.lastError);
         if (this.hostKeyMismatch) Object.assign(rejectErr, { code: 'SSH_HOST_KEY_MISMATCH' });
         // Preserve original for tests / debugging that key off message text.
         (rejectErr as Error & { cause?: unknown }).cause = err;
@@ -1349,7 +1359,11 @@ export class RemoteHost {
       // key exchange (server-initiated rekey, e.g. Dropbear every 8h) without
       // a following 'ready', so only the attempt's first, unsettled handshake
       // may move the status; a rekey must leave a ready host ready (#5715).
+      client.on('connect', () => {
+        tcpConnected = true;
+      });
       client.on('handshake', () => {
+        handshakeCompleted = true;
         if (!settled && isCurrentAttempt()) this.setStatus('authenticating');
       });
       client.on('ready', onReady);

@@ -27,6 +27,7 @@ import {
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
 import { remoteSshHostsStore } from '@/lib/remoteSshHostsStore';
+import { sshTimeoutTarget, sshTimeoutToastKey } from './sshTimeoutToast';
 import { extractIpcError, mapIpcErrorToI18nKey } from '@/utils/ipcError';
 import { LEGACY_AGENT_PROXY_REMOTE_PORT, normalizeAgentProxyUrl } from '../../../shared/agentProxyConfig';
 
@@ -1087,7 +1088,13 @@ export function RemoteSection({ showTitle = true }: { showTitle?: boolean } = {}
       // instead of the generic i18n key, so the user sees the exact
       // command they need to run.
       const ipc = extractIpcError(err);
-      if (ipc?.code === 'SSH_HOST_KEY_MISMATCH') {
+      const timeoutKey = sshTimeoutToastKey(ipc?.code);
+      if (timeoutKey) {
+        const target = ipc ? sshTimeoutTarget(ipc.message) : '';
+        toast.error(target ? t(timeoutKey, { target }) : t('settings.remote.toast.connectFailed'));
+      } else if (ipc?.code === 'SSH_AGENT_UNAVAILABLE' && ipc.message) {
+        toast.error(ipc.message);
+      } else if (ipc?.code === 'SSH_HOST_KEY_MISMATCH') {
         toast.error(t('settings.remote.hostKey.title'));
       } else if (ipc?.code === 'SSH_AUTH_FAILED') {
         toast.error(ipc.message);

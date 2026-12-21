@@ -195,6 +195,9 @@ export type IpcErrorCode =
   | 'LEARN_INVALID_STATE' // run 状态不允许该操作(如对非 awaiting-review 调 apply)
   // remote-ssh：连接阶段
   | 'SSH_HOST_KEY_MISMATCH'
+  | 'SSH_CONNECT_TIMEOUT'
+  | 'SSH_HANDSHAKE_TIMEOUT'
+  | 'SSH_AUTH_TIMEOUT'
   | 'SSH_CONNECT_FAILED'
   | 'SSH_AUTH_FAILED'
   | 'SSH_CONFIG_IO_FAILED'
@@ -432,6 +435,9 @@ const IPC_ERROR_CODES: ReadonlySet<IpcErrorCode> = new Set<IpcErrorCode>([
   'LEARN_BUSY',
   'LEARN_INVALID_STATE',
   'SSH_HOST_KEY_MISMATCH',
+  'SSH_CONNECT_TIMEOUT',
+  'SSH_HANDSHAKE_TIMEOUT',
+  'SSH_AUTH_TIMEOUT',
   'SSH_CONNECT_FAILED',
   'SSH_AUTH_FAILED',
   'SSH_CONFIG_IO_FAILED',

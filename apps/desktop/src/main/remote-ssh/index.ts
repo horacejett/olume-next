@@ -78,6 +78,7 @@ import { PROTOCOL_VERSION as PI_MANAGER_PROTOCOL_VERSION } from '@cindy/maker-pi
 import { invalidateRemotePiPathCaches, redactCredentialText } from '../maker-host/pi-remote-transport.js';
 import { serializeEnvBlock } from './env-block.js';
 import { confirmHostKeyChange } from './host-key-recovery.js';
+import { formatAgentUnavailableError } from './agentUnavailableGuidance.js';
 import { classifyConnectFailure } from './connect-failure.js';
 import {
   addKeyToAgent,
@@ -1471,6 +1472,9 @@ export function registerRemoteSshIpc(): void {
       // text (ssh-copy-id hint) verbatim so the toast matches the host-row
       // subtitle; a local identityFile ENOENT is classified off `.code`.
       const { code, msg } = classifyConnectFailure(err);
+      if (code === 'SSH_AGENT_UNAVAILABLE') {
+        throwIpcError(code, formatAgentUnavailableError(host.config.sshAuthentication?.identityAgent));
+      }
       throwIpcError(code, redactHostLocalPaths(host.config, msg) ?? msg);
     }
 

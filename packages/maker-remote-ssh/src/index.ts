@@ -157,3 +157,11 @@ export type {
 } from './types.js';
 
 export { redactSshSensitiveText } from './sshRedaction.js';
+
+export {
+  SSH_AUTH_TIMEOUT_CODE,
+  SSH_CONNECT_TIMEOUT_CODE,
+  SSH_HANDSHAKE_TIMEOUT_CODE,
+  dialTimeoutError,
+} from './dialTimeout.js';
+export type { SshDialTimeoutCode } from './dialTimeout.js';
