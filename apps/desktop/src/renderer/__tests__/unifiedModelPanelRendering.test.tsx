@@ -281,6 +281,42 @@ beforeEach(() => {
   resetFavorites();
 });
 
+it('chooses a local group beside ordinary models, including when only the group matches a search', async () => {
+  const onSelect = vi.fn();
+  const onDismiss = vi.fn();
+  const config = {
+    routes: [{ id: 'dev', name: '开发模型组', strategy: 'order', candidates: [] }],
+  } as unknown as import('../../shared/modelGroups').ModelGroupsConfig;
+  const view = renderPanel({ modelGroups: { config, active: null, onSelect }, onDismiss });
+  expect(screen.getByText('开发模型组')).toBeTruthy();
+  fireEvent.change(view.container.querySelector('input')!, { target: { value: '开发模型组' } });
+  expect(view.container.textContent).not.toContain('newChat.modelSelector.search.noResults');
+  await act(async () => { fireEvent.click(screen.getByText('开发模型组')); });
+  expect(onSelect).toHaveBeenCalledWith({ type: 'route', id: 'dev' });
+  expect(onDismiss).toHaveBeenCalledOnce();
+  expect(onProviderChange).not.toHaveBeenCalled();
+});
+
+it('detaches a selected local group when choosing a concrete model again', async () => {
+  const onSelect = vi.fn();
+  const onUnifiedSelect = vi.fn();
+  const config = {
+    routes: [{ id: 'dev', name: '开发模型组', strategy: 'order', candidates: [] }],
+  } as unknown as import('../../shared/modelGroups').ModelGroupsConfig;
+  render(<ModelSelector
+    modelId="claude-opus-5" effort="medium" vendorKey="cc"
+    currentProviderId="anthropic" onModelChange={vi.fn()} onEffortChange={vi.fn()}
+    onUnifiedSelect={onUnifiedSelect}
+    modelGroups={{ config, active: { type: 'route', id: 'dev' }, onSelect }}
+  />);
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '开发模型组' })); });
+  const row = document.querySelector('[data-unified-anchor]') as HTMLElement;
+  expect(row).toBeTruthy();
+  await act(async () => { fireEvent.click(row); });
+  expect(onUnifiedSelect).toHaveBeenCalledOnce();
+  expect(onSelect).toHaveBeenCalledWith(null);
+});
+
 it('selects the original mixed-case MiniMax ID from a custom connection', async ({ onTestFinished }) => {
   const ids = ['minimax-m4', 'MiniMax-M3.1-Flash', 'kimi-k3', 'glm-5.3', 'gemini-4-pro'];
   const previous = providersRef.providers;

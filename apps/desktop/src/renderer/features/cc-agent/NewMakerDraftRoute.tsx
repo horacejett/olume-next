@@ -87,6 +87,9 @@ import { useProportionalWidth } from '@/hooks/useProportionalWidth';
 import { useCCSessions } from '@/hooks/useCCSessions';
 import { useVendorAuthGate } from '@/hooks/useVendorAuthGate';
 import { usePluginEngines } from '@/hooks/usePluginEngines';
+import { useModelGroups } from '../model-groups/modelGroupsClient';
+import { resolveDraftModelGroup } from '../model-groups/draftModelGroupRouting';
+import { sanitizeLocalCustomModelGroupSelection, type ModelGroupSelection } from '../../../shared/modelGroups';
 import type { NewTaskPluginEngineSelection } from '../../../shared/pluginEngines';
 import { useAttachments } from '@/hooks/useAttachments';
 import {
@@ -1059,9 +1062,19 @@ export function NewMakerDraftRoute() {
    * 有没有项目只决定 workspaceKind 是 'project' 还是 'dialogue'。
    */
   const isDeviceLinkDraft = effectiveDeviceLinkDeviceId != null;
-  const localPluginEngineAllowed = Boolean(dataOwnerId)
+  const localDraft = Boolean(dataOwnerId)
     && !isDeviceLinkDraft && !isAgentDeviceDraft && !effectiveRemoteHostId;
-  const reportedPluginEngines = usePluginEngines(localPluginEngineAllowed);
+  const localModelGroups = useModelGroups(localDraft);
+  const [pickedGroup, setPickedGroup] = useState<{ ownerGeneration: number; selection: ModelGroupSelection }>();
+  const modelGroupsConfig = useMemo(() => ({
+    ...localModelGroups.config,
+    routes: localModelGroups.config.routes.filter(route =>
+      sanitizeLocalCustomModelGroupSelection({ type: 'route', id: route.id }),
+    ),
+  }), [localModelGroups.config]);
+  const activeModelGroup = localDraft && pickedGroup?.ownerGeneration === dataOwnerGeneration
+    ? pickedGroup.selection : null;
+  const reportedPluginEngines = usePluginEngines(localDraft);
   const localPluginEngineChoices = useMemo(() => reportedPluginEngines.filter(engine =>
     engine.harnessBrand === 'antigravity' && !engine.hidden && !engine.suspended
       && !engine.accountProviderOf && engine.availability.state === 'available' && engine.models.length > 0,
@@ -1070,14 +1083,30 @@ export function NewMakerDraftRoute() {
     ownerGeneration: number;
     selection: NewTaskPluginEngineSelection;
   }>();
-  const selectedPluginEngine = localPluginEngineAllowed && pickedPluginEngine?.ownerGeneration === dataOwnerGeneration
+  const selectedPluginEngine = localDraft && pickedPluginEngine?.ownerGeneration === dataOwnerGeneration
     ? pickedPluginEngine.selection
     : undefined;
   const pluginEngineTaskRef = useRef<{ key: string; id: string } | undefined>(undefined);
   const pickLocalPluginEngine = useCallback((selection?: NewTaskPluginEngineSelection) => {
+    if (selection) setPickedGroup(undefined);
     setPickedPluginEngine(selection ? { ownerGeneration: dataOwnerGeneration, selection } : undefined);
     pluginEngineTaskRef.current = undefined;
   }, [dataOwnerGeneration]);
+  const modelGroupsProps = localDraft && modelGroupsConfig.routes.length ? {
+    config: modelGroupsConfig,
+    active: activeModelGroup,
+    onSelect(selection: ModelGroupSelection | null) {
+      if (sendInFlightRef.current) return false;
+      if (selection) pickLocalPluginEngine();
+      setPickedGroup(selection ? { ownerGeneration: dataOwnerGeneration, selection } : undefined);
+    },
+  } : undefined;
+  useEffect(() => {
+    if (pickedGroup && (!localDraft || (localModelGroups.loaded &&
+      !modelGroupsConfig.routes.some(route => route.id === pickedGroup.selection.id)))) {
+      setPickedGroup(undefined);
+    }
+  }, [localDraft, localModelGroups.loaded, modelGroupsConfig, pickedGroup]);
   const wtBranchTarget: DraftWorktreeBranchTarget = {
     deviceId: effectiveDeviceLinkDeviceId ?? null,
     baseRepo: wtBaseRepo,
@@ -2096,7 +2125,7 @@ export function NewMakerDraftRoute() {
   // ─── 未发送任务(见 provisionalDraftTask.ts):开始输入就先在本机建出任务并预热 Agent,
   // 清空输入就删掉,发送时直接接着用。只覆盖本机普通项目 / 对话草稿。
   const provisionalDraftArgs = useMemo<ProvisionalDraftCreateArgs | null>(() => {
-    if (isDeviceLinkDraft || usesDeviceCatalog || selectedPluginEngine) return null;
+    if (isDeviceLinkDraft || usesDeviceCatalog || selectedPluginEngine || activeModelGroup) return null;
     if (wtEnabled && wtConfirmedIneligible !== true) return null;
     const workingDir = effectiveWorkingDir?.trim() || undefined;
     return {
@@ -2120,6 +2149,7 @@ export function NewMakerDraftRoute() {
     isDeviceLinkDraft,
     usesDeviceCatalog,
     selectedPluginEngine,
+    activeModelGroup,
     wtEnabled,
     wtConfirmedIneligible,
     effectiveWorkingDir,
@@ -3791,6 +3821,9 @@ export function NewMakerDraftRoute() {
           return false;
         }
       }
+      const sendBaseRoute = {
+        persistedAgentKind, capabilityAgentKind, model, providerId, submittedEffort, effectiveFastMode,
+      };
       const dataOwnerAtSend = getDataOwnerGeneration();
       const builtInSkillIntent = getComposerDraft(NEW_MAKER_DRAFT_KEY)?.builtInSkillIntent;
       const isCurrentDataOwner = () =>
@@ -3811,14 +3844,32 @@ export function NewMakerDraftRoute() {
       };
       void (async () => {
         try {
-          if (isDeviceLinkDraft && !isCurrentDataOwner()) return;
+          if (activeModelGroup && dataOwnerAtSend.generation !== dataOwnerGeneration) return;
+          if ((activeModelGroup || isDeviceLinkDraft) && !isCurrentDataOwner()) return;
+          // 发送时复核来源，不能复用选择器打开时的连接状态，也不能复用旧模型的预热任务。
+          const routedTo = activeModelGroup ? await resolveDraftModelGroup(activeModelGroup) : null;
+          if (activeModelGroup) {
+            if (!isCurrentDataOwner()) return;
+            if (!routedTo) {
+              toast.error(t('newChat.modelSelector.source.emptyTitle'));
+              return;
+            }
+            await discardProvisionalDraftTask();
+            if (!isCurrentDataOwner()) return;
+          }
+          const persistedAgentKind = routedTo?.agentKind ?? sendBaseRoute.persistedAgentKind;
+          const capabilityAgentKind = routedTo ? dbToMakerAgentKind(persistedAgentKind) : sendBaseRoute.capabilityAgentKind;
+          const model = routedTo?.model ?? sendBaseRoute.model;
+          const providerId = routedTo?.providerId ?? sendBaseRoute.providerId;
+          const submittedEffort = routedTo ? (routedTo.effort ?? '') as Effort : sendBaseRoute.submittedEffort;
+          const effectiveFastMode = routedTo ? routedTo.fastMode ?? false : sendBaseRoute.effectiveFastMode;
           // device-link:远程草稿就绪态以被控端为准(传 deviceId 走隧道查被控端 maker:agent:status);
           // 本地草稿 effectiveDeviceLinkDeviceId 为 undefined → 仍走控制端本机就绪检查(行为不变)。
           // Agent 在另一台电脑运行时同样查那台的 Agent 登录(订阅 / 供应商都用那台的)。
-          const { proceed } = await vendorAuthGate.checkAndConfirm(authVendor, {
+          const { proceed } = await vendorAuthGate.checkAndConfirm(persistedAgentKind, {
             deviceId: catalogDeviceId,
           });
-          if (isDeviceLinkDraft && !isCurrentDataOwner()) return;
+          if ((activeModelGroup || isDeviceLinkDraft) && !isCurrentDataOwner()) return;
           if (!proceed) return;
 
           // Keep the original invocation so a second lookup after checkout is
@@ -4903,8 +4954,10 @@ export function NewMakerDraftRoute() {
       selectedPluginEngine,
       localPluginEngineChoices,
       pickLocalPluginEngine,
+      activeModelGroup,
       markSendInFlight,
-      authVendor,
+      capabilityAgentKind,
+      draftInitialEffort,
       persistedAgentKind,
       effectiveFastMode,
       // 计划模式一次性开关: handleSend 内读取 + 消耗(patchActivePrefs 清勾选),
@@ -5047,9 +5100,20 @@ export function NewMakerDraftRoute() {
         ) {
           throw new Error(t('ccAgent.draft.deviceStillLoading'));
         }
-        const { proceed } = await vendorAuthGate.checkAndConfirm(authVendor, {
+        if (activeModelGroup && (dataOwnerAtGoal.generation !== dataOwnerGeneration || !isCurrentDataOwner())) {
+          throw new Error(t('ccAgent.draft.createSessionFailed'));
+        }
+        const routedTo = activeModelGroup ? await resolveDraftModelGroup(activeModelGroup) : null;
+        if (activeModelGroup) {
+          if (!isCurrentDataOwner()) throw new Error(t('ccAgent.draft.createSessionFailed'));
+          if (!routedTo) throw new Error(t('newChat.modelSelector.source.emptyTitle'));
+          await discardProvisionalDraftTask();
+          if (!isCurrentDataOwner()) throw new Error(t('ccAgent.draft.createSessionFailed'));
+        }
+        const { proceed } = await vendorAuthGate.checkAndConfirm(routedTo?.agentKind ?? authVendor, {
           deviceId: catalogDeviceId,
         });
+        if (activeModelGroup && !isCurrentDataOwner()) throw new Error(t('ccAgent.draft.createSessionFailed'));
         if (!proceed) return; // 用户取消授权:弹窗关闭即可,不算错误。
         if (isDeviceLinkDraft) {
           // partial state 防御:只要 deviceId 就够 —— #807 起「选了设备但没选项目」是合法状态
@@ -5383,18 +5447,18 @@ export function NewMakerDraftRoute() {
         }
         const newSession = await createSession({
           id: goalSessionId,
-          agentKind: persistedAgentKind,
-          model: draftInitialModel,
-          effort: draftInitialEffort ?? '',
+          agentKind: routedTo?.agentKind ?? persistedAgentKind,
+          model: routedTo?.model ?? draftInitialModel,
+          effort: routedTo ? routedTo.effort ?? '' : draftInitialEffort ?? '',
           permissionMode: chatInitialPermissionMode,
-          fastMode: effectiveFastMode,
+          fastMode: routedTo ? routedTo.fastMode ?? false : effectiveFastMode,
           workingDir: goalWorkingDir,
           workspaceKind: goalWorkingDir ? 'project' : 'dialogue',
           remoteHostId: goalWorkingDir ? (effectiveRemoteHostId ?? undefined) : undefined,
           ...(effectiveAgentDeviceId ? { agentDeviceId: effectiveAgentDeviceId } : {}),
           extraDirs: effectiveExtraDirs,
           writableDirs: effectiveWritableDirs,
-          providerId: chatInitialProviderId ?? null,
+          providerId: routedTo?.providerId ?? chatInitialProviderId ?? null,
         });
         if (!newSession) {
           if (optimisticGoalTitle) emitAutoTitlePreviewCleared(goalSessionId);
@@ -5403,9 +5467,9 @@ export function NewMakerDraftRoute() {
         // 草稿里选中的那条收藏跟着会话走(见 carryDraftFavoriteAnchorToSession)。
         carryDraftFavoriteAnchorToSession(
           newSession.id,
-          persistedAgentKind,
-          draftInitialModel,
-          chatInitialProviderId ?? null,
+          routedTo?.agentKind ?? persistedAgentKind,
+          routedTo?.model ?? draftInitialModel,
+          routedTo?.providerId ?? chatInitialProviderId ?? null,
         );
         if (useLocalGoalWorktree) {
           const baseRepo = selectedWorktree.baseRepo!;
@@ -5490,7 +5554,7 @@ export function NewMakerDraftRoute() {
         }
         // 自动起名:/goal 新建的会话不经普通发送路径,scheduleAutoName 漏触发 → 标题会停在默认。
         // 这里用目标文案补一次,与普通会话同款(立即占位 + 智能标题后台覆盖 + 不覆盖手动改名)。
-        makerChatStore.autoNameSession(newSession.id, objective, capabilityAgentKind);
+        makerChatStore.autoNameSession(newSession.id, objective, routedTo ? dbToMakerAgentKind(routedTo.agentKind) : capabilityAgentKind);
         clearComposerDraftAndNotify(NEW_MAKER_DRAFT_KEY);
         resetDraftWorkspaceAfterSend();
         navigate(`/cc-agent/${newSession.id}`, {
@@ -5536,6 +5600,8 @@ export function NewMakerDraftRoute() {
       deviceProvidersLoading,
       vendorAuthGate,
       authVendor,
+      activeModelGroup,
+      dataOwnerGeneration,
       effectiveDeviceLinkDeviceId,
       effectiveDeviceLinkDeviceName,
       effectiveWorkingDir,
@@ -6017,7 +6083,8 @@ export function NewMakerDraftRoute() {
                     remoteAgentDevices={remoteAgentDevices}
                     modelMemoryOverride={deviceLinkDraftMemory}
                     initialModel={draftInitialModel}
-                    localPluginEngines={localPluginEngineAllowed ? {
+                    modelGroups={modelGroupsProps}
+                    localPluginEngines={localDraft ? {
                       choices: localPluginEngineChoices,
                       selection: selectedPluginEngine,
                       select: pickLocalPluginEngine,

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Layers, Pencil, Trash2, Unlink } from 'lucide-react';
-import type { TFunction } from 'i18next';
+import { buildModelGroupPickerRows } from '@/components/new-chat/ModelGroupsPickerSection';
 
 import { Button } from '@/components/ui/button';
 import { useOptionalConfirmDialog } from '@/components/ui/confirm-dialog-provider';
@@ -11,41 +11,10 @@ import { getDataOwnerGeneration, isDataOwnerGenerationCurrent, subscribeDataOwne
 import { previewModelGroup, refreshModelGroups, saveModelGroups, useModelGroups } from '@/features/model-groups/modelGroupsClient';
 import type { BotHarness, BotModelRoute } from '../../../shared/botModelChain';
 import {
-  MODEL_GROUP_LIMITS, modelGroupRouteEffort, sanitizeLocalCustomModelGroupSelection,
-  type ModelGroupCandidate, type ModelGroupRoute, type ModelGroupSelection, type ModelGroupsConfig,
+  MODEL_GROUP_LIMITS, sanitizeLocalCustomModelGroupSelection,
+  type ModelGroupCandidate, type ModelGroupRoute, type ModelGroupSelection,
 } from '../../../shared/modelGroups';
 import { useBotTranslation } from './botPronounContext';
-
-interface PickerRow {
-  selection: ModelGroupSelection;
-  name: string;
-  note?: string;
-  hint: string;
-  hintWithoutEffort: string;
-  effortLabel?: string;
-  parent?: { id: string; name: string };
-}
-
-export function buildModelGroupPickerRows(config: ModelGroupsConfig, t: TFunction, deviceId?: string): PickerRow[] {
-  return config.routes.filter((route) => !route.hidden).map((route) => {
-    const effort = modelGroupRouteEffort(route);
-    const effortLabel = effort ? t(`effortLevels.${effort}`, { defaultValue: effort }) : undefined;
-    const baseParts = [
-      t('modelGroups.sourceCount', { count: route.candidates.length }),
-      t(`modelGroups.strategy.${route.strategy}.title`),
-    ];
-    const note = !route.parent && route.note ? route.note.replace(/\s+/g, ' ').trim() : undefined;
-    return {
-      selection: { type: 'route', id: route.id, ...(deviceId ? { deviceId } : {}) },
-      name: route.name,
-      ...(note ? { note } : {}),
-      hint: [...baseParts, effortLabel].filter(Boolean).join(' · '),
-      hintWithoutEffort: baseParts.filter(Boolean).join(' · '),
-      ...(effortLabel ? { effortLabel } : {}),
-      ...(route.parent ? { parent: route.parent } : {}),
-    };
-  });
-}
 
 // 复用当前桌面的首选及备用模型编辑器，按用户已确认的来源顺序建组。
 function localCandidates(routes: readonly BotModelRoute[]): ModelGroupCandidate[] {
@@ -151,7 +120,7 @@ export function BotModelGroupPicker({ routes, disabled, vendors, onChange }: {
     }
   }
 
-  async function removeRoute(row: PickerRow) {
+  async function removeRoute(row: (typeof rows)[number]) {
     if (!dialog || disabled || pending) return;
     const owner = getDataOwnerGeneration();
     if (!await dialog.confirm({

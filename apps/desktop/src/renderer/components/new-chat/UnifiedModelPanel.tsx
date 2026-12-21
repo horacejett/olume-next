@@ -137,6 +137,7 @@ export interface UnifiedModelPanelProps {
    * 用调用方给的这个串作为「口径变了」的唯一判据。
    */
   sourceVersion: string;
+  modelGroupsView?: ReactNode;
   query: string;
   /** 当前选中的 (来源, 模型);providerId 为 null = 跟随默认路由。 */
   selected: { providerId: string | null; modelId: string };
@@ -368,6 +369,7 @@ export function UnifiedModelPanel({
   excludeProvider,
   excludeModel,
   sourceVersion,
+  modelGroupsView,
   query,
   selected,
   selectedFavoriteUid = null,
@@ -1102,6 +1104,7 @@ export function UnifiedModelPanel({
 
   const rows = sections.flatMap((section) => section.rows);
   const hasRows = rows.length > 0;
+  const groupSection = effectiveRail.kind === 'all' && !remoteListPending && !catalogNotice ? modelGroupsView : null;
 
   /**
    * 行内价格的派生(设计稿 v4 定稿 F 样式):付费行显示 $ 档串,折扣行亮段按
@@ -1392,6 +1395,7 @@ export function UnifiedModelPanel({
             </div>
           )}
           {favoritesListDeviceId && remoteFavorites.error ? <div role="status" className="px-3 py-2 text-13 text-[var(--text-secondary)]">{t(favoritesSyncFailureI18nKey(remoteFavorites.errorCode))}</div> : null}
+          {groupSection}
           {remoteListPending ? (
             remoteSources?.failure ?? (
               <div
@@ -1404,7 +1408,7 @@ export function UnifiedModelPanel({
             )
           ) : catalogNotice ? (
             catalogNotice
-          ) : !hasRows ? (
+          ) : !hasRows && !groupSection ? (
             <div className="px-3 py-6 text-center text-13 text-[var(--text-tertiary)]">
               {/* ★ 视图的空态是引导语,不是「没有匹配」(设计稿 favEmpty;★ 常驻后必经)。 */}
               {effectiveRail.kind === 'favorites' && !query.trim()
