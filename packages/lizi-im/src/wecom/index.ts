@@ -1,3 +1,4 @@
+import { sendTextChunks } from "../sendTextChunks.js";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -322,16 +323,21 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     return this.status;
   }
 
-  async sendText(userId: string, text: string): Promise<{ messageId: string }> {
+  async sendText(
+    userId: string,
+    text: string,
+    opts?: NonNullable<Parameters<TextChannelIM["sendText"]>[2]> & { assertCurrent?: () => void },
+  ): Promise<{ messageId: string }> {
     const chunks = chunkWecomMarkdown(escapeWecomMarkdown(text));
-    return this.sendChunks(userId, chunks);
+    return this.sendChunks(userId, chunks, opts?.assertCurrent ? "none" : "newest", opts?.assertCurrent);
   }
 
   async sendMarkdownText(
     userId: string,
     markdown: string,
+    opts?: Parameters<WecomIM["sendText"]>[2],
   ): Promise<{ messageId: string }> {
-    return this.sendChunks(userId, chunkWecomMarkdown(markdown));
+    return this.sendChunks(userId, chunkWecomMarkdown(markdown), opts?.assertCurrent ? "none" : "newest", opts?.assertCurrent);
   }
 
   async sendFile(
@@ -342,6 +348,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
       threadTs?: string;
       usePendingFrame?: boolean;
       canSend?: () => boolean;
+      deliveryCurrent?: () => boolean;
       pdf?: { roots: readonly string[]; canonicalPath: string };
     },
   ): Promise<SendFileResult> {
@@ -350,6 +357,7 @@ export class WecomIM extends BaseIM implements TextChannelIM {
       const client = this.requireConnectedClient();
       const generation = this.generation;
       const assertCanSend = () => {
+        if (opts?.deliveryCurrent?.() === false) throw new Error("WECOM_NOT_CONNECTED");
         if (!client.isConnected || !this.isCurrent(client, generation) || opts?.canSend?.() === false)
           throw new Error("WECOM_FILE_SCOPE_EXPIRED");
       };
@@ -1061,8 +1069,14 @@ export class WecomIM extends BaseIM implements TextChannelIM {
     userId: string,
     chunks: string[],
     framePreference: "newest" | "oldest" | "none" = "newest",
+    assertCurrent?: () => void,
   ): Promise<{ messageId: string }> {
     const client = this.requireConnectedClient();
+    const generation = this.generation;
+    const assertDelivery = () => {
+      assertCurrent?.();
+      if (!client.isConnected || !this.isCurrent(client, generation)) throw new Error("WECOM_NOT_CONNECTED");
+    };
     const lane = decodeWecomLane(userId);
     const firstId = randomUUID();
     const frame =
@@ -1072,24 +1086,25 @@ export class WecomIM extends BaseIM implements TextChannelIM {
           ? this.claimOldestFrame(userId)
           : this.claimNewestFrame(userId);
 
-    let start = 0;
-    if (frame) {
-      try {
-        await client.replyStream(frame, firstId, chunks[0]!, true);
-        start = 1;
-      } catch (error) {
-        this.log.warn(
-          "passive text reply failed; using active send",
-          safeError(error),
-        );
+    await sendTextChunks(chunks, async (chunk, index) => {
+      if (index === 0 && frame) {
+        assertDelivery();
+        try {
+          await client.replyStream(frame, firstId, chunk, true);
+          return;
+        } catch (error) {
+          this.log.warn(
+            "passive text reply failed; using active send",
+            safeError(error),
+          );
+        }
       }
-    }
-    for (let index = start; index < chunks.length; index += 1) {
+      assertDelivery();
       await client.sendMessage(lane.targetId, {
         msgtype: "markdown",
-        markdown: { content: chunks[index]! },
+        markdown: { content: chunk },
       });
-    }
+    });
     return { messageId: firstId };
   }
 

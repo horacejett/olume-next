@@ -51,7 +51,6 @@ import { createSlackImOutboundHelper } from './imOutboundSlackAdapter.js';
 
 const OFFICIAL_PROVIDERS: readonly OfficialImProvider[] = ['telegram', 'feishu', 'discord'];
 
-// 个人通道仍走原来的会话工具，统一主动发送需要配套的 SDK 撤权和回执接口。
 const PERSONAL_UNAVAILABLE = { ok: false, errorCode: 'UNSUPPORTED', error: '当前通道尚不支持主动发送。' } as const;
 
 export function hasOfficialImOutbound(): boolean {
@@ -163,7 +162,7 @@ function matchesQuery(entry: ImOutboundTargetEntry, query: string | undefined): 
   return hay.includes(q);
 }
 
-function shouldInclude(
+export function shouldInclude(
   channel: ImOutboundChannel,
   transport: ImOutboundTransport,
   filter: { channel?: ImOutboundChannel; transport?: ImOutboundTransport },
@@ -173,7 +172,7 @@ function shouldInclude(
   return true;
 }
 
-function makeTargetEntry(
+export function makeTargetEntry(
   spec: ParsedImTargetId,
   meta: {
     name: string | null;
@@ -197,7 +196,7 @@ function makeTargetEntry(
   };
 }
 
-function mapLocalGroupMessages(rows: readonly OfficialLocalGroupMessage[]): ImOutboundReadMessageItem[] {
+export function mapLocalGroupMessages(rows: readonly OfficialLocalGroupMessage[]): ImOutboundReadMessageItem[] {
   return rows.map((row) => ({
     messageId: row.messageId,
     senderId: null,
@@ -271,7 +270,12 @@ function defaultOfficialCapabilities(
   };
 }
 
-export function createDesktopImOutboundAdapter(outboundFetch: typeof fetch): ImOutboundAdapter {
+export type PersonalImAdapter = Pick<ImOutboundAdapter, 'listTargets' | 'sendMessage' | 'sendFile' | 'readMessages'>;
+
+export function createDesktopImOutboundAdapter(
+  outboundFetch: typeof fetch,
+  personal?: PersonalImAdapter,
+): ImOutboundAdapter {
   const idempotency = new PersonalIdempotencyCache();
   const slackHelper = createSlackImOutboundHelper({ getBridge: () => getSlackToolBridge(), outboundFetch });
   async function listOfficialProvider(
@@ -525,6 +529,12 @@ export function createDesktopImOutboundAdapter(outboundFetch: typeof fetch): ImO
       const explicitFilter = Boolean(filter.channel || filter.transport);
 
       const jobs: Array<Promise<void>> = [];
+      if (personal && filter.transport !== 'official') {
+        jobs.push(personal.listTargets(filter, assertCurrent).then(result => {
+          targets.push(...result.targets);
+          channels.push(...result.channels);
+        }));
+      }
       for (const provider of OFFICIAL_PROVIDERS) {
         if (!shouldInclude(provider, 'official', filter)) continue;
         jobs.push(listOfficialProvider(provider, targets, channels, filter, explicitFilter));
@@ -575,7 +585,7 @@ export function createDesktopImOutboundAdapter(outboundFetch: typeof fetch): ImO
           usesV2,
         );
       }
-      return PERSONAL_UNAVAILABLE;
+      return personal?.sendMessage(target, params, assertCurrent) ?? PERSONAL_UNAVAILABLE;
     },
 
     async sendFile(target, params, assertCurrent): Promise<ImOutboundSendOutcome> {
@@ -621,7 +631,7 @@ export function createDesktopImOutboundAdapter(outboundFetch: typeof fetch): ImO
           usesV2,
         );
       }
-      return PERSONAL_UNAVAILABLE;
+      return personal?.sendFile(target, params, assertCurrent) ?? PERSONAL_UNAVAILABLE;
     },
 
     async editMessage(target, params, assertCurrent): Promise<ImOutboundEditOutcome> {
@@ -830,7 +840,7 @@ export function createDesktopImOutboundAdapter(outboundFetch: typeof fetch): ImO
           transport: 'official',
         };
       }
-      return PERSONAL_UNAVAILABLE;
+      return personal?.readMessages(target, params, assertCurrent) ?? PERSONAL_UNAVAILABLE;
     },
 
     async sendPoll(target, params, assertCurrent): Promise<ImOutboundPollOutcome> {

@@ -1,4 +1,5 @@
 // OLUME 修改：按上游 9c5771d22f9b 接管断线重试，保留本地附件投递和账号隔离。
+import { sendTextChunks } from "../sendTextChunks.js";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -276,21 +277,29 @@ export class DingTalkIM extends BaseIM implements ChannelIM {
     };
   }
 
-  async sendText(userId: string, text: string): Promise<{ messageId: string }> {
+  async sendText(
+    userId: string,
+    text: string,
+    opts?: NonNullable<Parameters<ChannelIM["sendText"]>[2]> & { assertCurrent?: () => void },
+  ): Promise<{ messageId: string }> {
     const api = this.requireApi();
     const target = this.resolveTarget(userId);
     const chunks = chunkText(text);
-    for (const chunk of chunks) {
-      await api.sendText(target, chunk);
-    }
+    const isCurrent = this.captureOutboundGuard();
+    const assertDelivery = () => {
+      opts?.assertCurrent?.();
+      if (this.api !== api || !isCurrent()) throw new Error("DINGTALK_NOT_CONNECTED");
+    };
+    await sendTextChunks(chunks, (chunk) => api.sendText(target, chunk, assertDelivery));
     return { messageId: `out:${Date.now().toString(36)}` };
   }
 
   sendMarkdownText(
     userId: string,
     markdown: string,
+    opts?: Parameters<DingTalkIM["sendText"]>[2],
   ): Promise<{ messageId: string }> {
-    return this.sendText(userId, markdown);
+    return this.sendText(userId, markdown, opts);
   }
 
   async sendFile(

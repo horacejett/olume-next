@@ -35,6 +35,7 @@ import {
   type CindyGhostsHostDeps,
   type ToolResultImageDescription,
 } from './ghost.js';
+import { createPersonalImOutbound, hasPersonalImOutbound } from './imOutboundPersonal.desktop.js';
 import { createDesktopImOutboundAdapter, hasOfficialImOutbound } from './imOutboundAdapters.js';
 import { outboundFetch } from '../maker-host/outbound-fetch.js';
 import { createDesktopPeerProvider } from '../peer-inbox/peerInboxCaller.desktop.js';
@@ -1280,8 +1281,8 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
   });
 
   gated.push(createDesktopPeerProvider({
-    available: hasOfficialImOutbound,
-    createAdapter: () => createDesktopImOutboundAdapter(outboundFetch),
+    available: () => hasOfficialImOutbound() || hasPersonalImOutbound(),
+    createAdapter: () => createDesktopImOutboundAdapter(outboundFetch, createPersonalImOutbound()),
     authorizeFile: async (context, file) => (await authorizeDesktopSessionPath({
       sessionId: context.sessionId, sessionInstanceId: context.sessionInstanceId,
       workingDir: context.workingDir ?? '', remoteHostId: context.remoteHostId,

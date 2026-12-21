@@ -59,12 +59,13 @@ export class DingTalkApiClient {
     await this.getAccessToken();
   }
 
-  async sendText(target: DingTalkOutboundTarget, text: string): Promise<void> {
+  async sendText(target: DingTalkOutboundTarget, text: string, assertCurrent?: () => void): Promise<void> {
     await this.sendReply(
       target,
       { msgtype: "text", text: { content: text } },
       "sampleText",
       { content: text },
+      assertCurrent && (() => { assertCurrent(); return true; }),
     );
   }
 
