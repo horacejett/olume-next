@@ -57,6 +57,33 @@ test('本地及远端专项只认可已核对的确切移植，新提交重新�
   assert.ok(checkSource(cwd, plan, base).errors.some(line => line.includes('缺少移植提交')));
 });
 
+test('同一提交上的在途专项也要验收，忽略独立文档和其他版本工作树', t => {
+  const { cwd, plan, git, approved } = fixture(t);
+  plan.tag = 'v0.1.198';
+  plan.carryMarkers = ['v192'];
+  const other = mkdtempSync(join(tmpdir(), 'olume worktrees-'));
+  t.after(() => rmSync(other, { recursive: true, force: true }));
+  const before = join(other, '旧版专项');
+  const next = join(other, '本轮专项');
+  const unrelated = join(other, '其他');
+  git('worktree', 'add', '-q', '-b', 'codex/v192-media', before);
+  git('worktree', 'add', '-q', '-b', 'codex/v198-media', next);
+  git('worktree', 'add', '-q', '-b', 'codex/v19-unrelated', unrelated);
+  writeFileSync(join(unrelated, 'entry.js'), 'unrelated();');
+  writeFileSync(join(next, 'README.md'), '记录');
+  assert.deepEqual(checkSource(cwd, plan).pending, []);
+  plan.ports['v192-media'] = { from: approved, to: approved };
+  writeFileSync(join(before, 'entry.js'), 'wait();');
+  mkdirSync(join(next, 'apps'));
+  writeFileSync(join(next, 'apps', 'media.ts'), 'play();');
+  assert.deepEqual(checkSource(cwd, plan).pending.sort(), [
+    'v192-media 专项构建输入尚未提交', 'v198-media 专项构建输入尚未提交',
+  ]);
+  writeFileSync(join(before, 'entry.js'), '  register();');
+  rmSync(join(next, 'apps', 'media.ts'));
+  assert.deepEqual(checkSource(cwd, plan).pending, []);
+});
+
 test('清单拒绝遗漏分组、重复结论或对应其他上游提交的报告', () => {
   const plan = { tag, upstream, groups: [{ scope: ['apps/desktop'], state: 'open', note: '待验收' }] };
   const table = '模块\t路径数\napps/desktop\t5\n合计\t5\n';

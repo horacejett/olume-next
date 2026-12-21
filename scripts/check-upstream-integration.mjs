@@ -16,14 +16,18 @@ const ensure = (ok, reason) => { if (!ok) throw new Error(reason); };
 const git = (cwd, ...args) => execFileSync('git', ['--no-replace-objects', ...args],
   { cwd, timeout: 30000, env: { ...process.env, GIT_NO_LAZY_FETCH: '1' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 }).trim();
 
+function buildChanges(cwd) {
+  return git(cwd, '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=normal', '--',
+    'apps', 'packages', 'scripts', 'config', 'dependency-patches', 'tools', 'docs/upstream-parity/integration.json',
+    ':(top,glob)*.*', ':(exclude,top,glob)*.md')
+    .split('\0').filter(Boolean);
+}
+
 // 打包时允许编排脚本临时写入版本号。其余构建输入必须和冻结提交一致。
 export function verifyFrozenTree(cwd, expected, builtVersion) {
   ensure(sha.test(expected) && git(cwd, 'rev-parse', 'HEAD') === expected, '构建期间 HEAD 已变化');
   const manifest = 'apps/desktop/package.json';
-  const paths = git(cwd, 'status', '--porcelain=v1', '-z', '--untracked-files=normal', '--',
-    'apps', 'packages', 'scripts', 'config', 'dependency-patches', 'tools', 'docs/upstream-parity/integration.json',
-    ':(top,glob)*.*', ':(exclude,top,glob)*.md')
-    .split('\0').filter(Boolean);
+  const paths = buildChanges(cwd);
   if (!paths.length) return;
   if (builtVersion && paths.length === 1 && paths[0].trim() === 'M ' + manifest) {
     const original = JSON.parse(git(cwd, 'show', expected + ':' + manifest));
@@ -74,12 +78,28 @@ export function checkSource(cwd, plan, ref = 'HEAD', remote = '') {
     if (!included(to)) errors.push(branch + ' 缺少移植提交 ' + to);
   }
   const markers = specialistMarkers(plan);
+  const isSpecialist = branch => branch.split(/[-/]/).some(name => markers.has(name));
+  // 专项可能仍在改代码，分支指针却还停在已合入的旧提交。只检查构建输入，当前树另由冻结检查负责。
+  const current = git(cwd, 'rev-parse', '--show-toplevel');
+  for (const block of git(cwd, 'worktree', 'list', '--porcelain', '-z').split('\0\0')) {
+    const [location, ...fields] = block.split('\0');
+    const branch = fields.find(field => field.startsWith('branch refs/heads/codex/'))?.slice('branch refs/heads/codex/'.length);
+    if (!branch || !isSpecialist(branch) || fields.some(field => field.startsWith('prunable '))) continue;
+    const path = location.slice('worktree '.length);
+    if (path === current) continue;
+    try {
+      const changes = buildChanges(path);
+      if (changes.length) pending.add(branch + ' 专项构建输入尚未提交');
+    } catch {
+      pending.add(branch + ' 专项工作树状态无法核对');
+    }
+  }
   const refs = git(cwd, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/codex/', 'refs/remotes/origin/codex/');
   // 单分支克隆可能没有专项引用。联网核对时把 origin 实时返回的分支也纳入。
   for (const row of new Set([...refs.split('\n'), ...remote.split('\n')])) {
     const [full, tip] = row.includes('\t') ? row.split('\t').reverse() : row.split(' ');
     const branch = full.replace(/^refs\/(heads|remotes\/origin)\/codex\//, '');
-    if (!branch.split(/[-/]/).some(name => markers.has(name))) continue;
+    if (!isSpecialist(branch)) continue;
     if (plan.ports[branch]?.from === tip) continue;
     const other = plan.separate[branch];
     if (other?.id === tip && other.reason?.trim()) continue;
