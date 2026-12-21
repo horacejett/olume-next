@@ -112,7 +112,7 @@ import { isModelVisible } from '@cindy/model-providers/sections';
 import { app } from 'electron';
 import { remoteDesktop, requestRemoteDesktop } from '../remote-desktop';
 import { remoteCredentialHost } from '../remote-desktop/credentialHost';
-import { ORCA_REMOTE_WORKER_OPEN_CHANNEL, REMOTE_DESKTOP_CHANNEL } from '@cindy/device-link';
+import { DL_SESSION_HANDOFF_CHANNEL, ORCA_REMOTE_WORKER_OPEN_CHANNEL, REMOTE_DESKTOP_CHANNEL } from '@cindy/device-link';
 import type { PeerLinks } from '@cindy/agent-net';
 import { isDeferredHistoryPush, deferredToolBoundary, buildHistoryWorkPatch, thinkingDeltaUpdatesWorkLine } from './historyViewPush';
 import { HISTORY_WORK_PATCH_CHANNEL } from '@cindy/maker-shared/message-window';
@@ -3145,9 +3145,9 @@ async function handleInvoke(
     : () => undefined;
   const handlerStartedAt = performance.now();
   const timing = new RemoteInvokeTiming();
-  const assertImageAccess = captureImageAccess(src, payload, client);
+  const assertLinkedAccess = captureLinkedAccess(src, payload, client);
   const executionPromise = Promise.resolve()
-    .then(() => runInvoke(src, payload, timing, assertImageAccess))
+    .then(() => runInvoke(src, payload, timing, assertLinkedAccess))
     .catch((err): InvokeResultPayload => {
       const message = err instanceof Error ? err.message : String(err);
       log.error(`remote invoke escaped execution boundary from ${shortId(src)}: ${message}`);
@@ -4276,9 +4276,9 @@ const imageInputChannels = new Set([
   'maker:input:update-content', 'maker:input:update-text', 'maker:input:retry-last-error', 'maker:input:resume',
 ]);
 
-// 在入站帧进入异步队列前固定连接和账号。普通任务只有实际引用私聊图片时才触发校验。
-function captureImageAccess(src: string, payload: InvokePayload | undefined, client = activeClient) {
-  if (!payload || (!imageInputChannels.has(payload.channel) &&
+// 在入站帧进入异步队列前固定连接和账号。任务交接始终校验，普通任务只在引用私聊图片时校验。
+function captureLinkedAccess(src: string, payload: InvokePayload | undefined, client = activeClient) {
+  if (!payload || (payload.channel !== DL_SESSION_HANDOFF_CHANNEL && !imageInputChannels.has(payload.channel) &&
       !(payload.channel === DL_MEDIA_FETCH_CHANNEL && isBotHistoryImage(payload.args?.[0])))) return;
   const owner = broadcastTap.captureDataOwnerBroadcastScope();
   const db = getCurrentDbClientSnapshot();
@@ -4304,17 +4304,17 @@ export async function runInvoke(
   src: string,
   payload: InvokePayload | undefined,
   timing = new RemoteInvokeTiming(),
-  assertImageAccess = captureImageAccess(src, payload),
+  assertLinkedAccess = captureLinkedAccess(src, payload),
 ): Promise<InvokeResultPayload> {
   if (isProviderSharePeer(src)) return runProviderShareInvoke(src, payload, timing);
-  if (!isSharedTaskPeer(src)) return runAuthorizedInvoke(src, payload, timing, assertImageAccess);
+  if (!isSharedTaskPeer(src)) return runAuthorizedInvoke(src, payload, timing, assertLinkedAccess);
   const sharedTask = captureSharedTaskPeer(src);
   try {
     if (!sharedTask || !payload) throw new Error('SharedTask unavailable');
     assertSharedTaskInvoke(sharedTask, payload);
     const result = await runDeviceLinkInvokeContext(
       { controllerDeviceId: src, channel: payload.channel, sharedTask, sharedTaskSetting: { admitted: false } },
-      () => runAuthorizedInvoke(src, payload, timing, assertImageAccess),
+      () => runAuthorizedInvoke(src, payload, timing, assertLinkedAccess),
     );
     if (!sharedTask.isCurrent()) throw new Error('SharedTask revoked');
     return result;
@@ -4588,13 +4588,13 @@ export async function abortProviderShareReshareRuns(
 }
 
 async function runAuthorizedInvoke(
-  src: string, payload: InvokePayload | undefined, timing: RemoteInvokeTiming, assertImageAccess?: () => void,
+  src: string, payload: InvokePayload | undefined, timing: RemoteInvokeTiming, assertLinkedAccess?: () => void,
 ): Promise<InvokeResultPayload> {
-  return withRemoteDbAdmission(payload?.channel, () => executeRemoteInvoke(src, payload, timing, assertImageAccess));
+  return withRemoteDbAdmission(payload?.channel, () => executeRemoteInvoke(src, payload, timing, assertLinkedAccess));
 }
 
 async function executeRemoteInvoke(
-  src: string, payload: InvokePayload | undefined, timing: RemoteInvokeTiming, assertImageAccess?: () => void,
+  src: string, payload: InvokePayload | undefined, timing: RemoteInvokeTiming, assertLinkedAccess?: () => void,
 ): Promise<InvokeResultPayload> {
   if (!payload || typeof payload.channel !== 'string') {
     return { ok: false, error: { code: 'INTERNAL', message: 'malformed invoke payload' } };
@@ -4718,9 +4718,9 @@ async function executeRemoteInvoke(
     const args = payload.args ?? [];
     if (isBotHistoryImage(args[0])) {
       try {
-        if (args.length !== 1 || !assertImageAccess) throw new Error(BOT_IMAGE_UNAVAILABLE);
-        const result = await timing.measure('handler', () => fetchBotHistoryImage(args[0], assertImageAccess));
-        assertImageAccess();
+        if (args.length !== 1 || !assertLinkedAccess) throw new Error(BOT_IMAGE_UNAVAILABLE);
+        const result = await timing.measure('handler', () => fetchBotHistoryImage(args[0], assertLinkedAccess));
+        assertLinkedAccess();
         return { ok: true, result };
       } catch {
         return { ok: false, error: { code: 'MEDIA_FETCH_FAILED', message: BOT_IMAGE_UNAVAILABLE } };
@@ -4892,6 +4892,7 @@ async function executeRemoteInvoke(
     const topic = isBotTopicChannel(payload.channel);
     const topicClient = activeClient;
     const topicEpoch = topic ? remoteInvokeLinkEpoch.get(src) ?? 0 : 0;
+    const handoff = payload.channel === DL_SESSION_HANDOFF_CHANNEL;
     const assertTopicAccess = topic ? () => {
       if (!isSameAccountController(src) || currentRemoteInvokeAdmissionFailure(src) ||
           activeClient !== topicClient || (remoteInvokeLinkEpoch.get(src) ?? 0) !== topicEpoch ||
@@ -4899,7 +4900,8 @@ async function executeRemoteInvoke(
         throw new Error('[ACCESS_REVOKED] Remote control is no longer allowed');
       }
     } : undefined;
-    assertTopicAccess?.();
+    const assertAccess = handoff ? assertLinkedAccess : assertTopicAccess;
+    assertAccess?.();
     if (topic || hasRemoteBotSessionLookup()) await timing.measure('authorizeBefore', () => assertRemoteBotInvocationAllowed(args, payload.channel));
     const listingCapabilities = payload.channel === 'maker:provider:list'
       ? invokeControllerCapabilities(payload)
@@ -4916,7 +4918,8 @@ async function executeRemoteInvoke(
         // 来源展示名快照:presence / 目录权威名优先,其次控制帧自报名;只用于归属展示。
         controllerName: resolveControllerName(src, undefined),
         historyView,
-        assertTopicAccess: assertTopicAccess ?? assertImageAccess,
+        assertTopicAccess: handoff ? undefined : assertTopicAccess ?? assertLinkedAccess,
+        assertTaskActionAccess: handoff ? assertAccess : undefined,
       },
       // provider:list 的首参只承载隧道能力协商，不进入本机 IPC handler。
       () =>
@@ -4943,7 +4946,7 @@ async function executeRemoteInvoke(
     ));
     handlerCompleted = true;
     if (topic || hasRemoteBotSessionLookup()) await timing.measure('authorizeAfter', () => assertRemoteBotInvocationAllowed(args, payload.channel));
-    assertTopicAccess?.();
+    assertAccess?.();
     if (!broadcastTap.isDataOwnerBroadcastScopeCurrent(invocationOwner)) throw new Error('[NOT_FOUND] Session does not exist');
     if (getDeviceLinkInvokeContext()?.sharedTask?.isCurrent() === false &&
         !getDeviceLinkInvokeContext()?.sharedTaskSetting?.admitted) throw new Error('[PERMISSION_DENIED] SharedTask task access denied');

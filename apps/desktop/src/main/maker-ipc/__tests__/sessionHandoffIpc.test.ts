@@ -82,6 +82,31 @@ describe('maker:session:handoff (receiving computer)', () => {
     await expect(params[0].taskActionDeliveryGuard!()).rejects.toThrow('AUTHORIZATION_EXPIRED');
   });
 
+  it.each(['validate', 'queued'])('rechecks the captured account and link after %s', async stage => {
+    let current = true;
+    const check = () => { if (!current) throw new Error('ACCESS_REVOKED'); };
+    const send = setup().send;
+    const handle = createSessionHandoffHandler({
+      send,
+      captureAccess: () => check,
+      validate: async () => {
+        if (stage === 'validate') current = false;
+        return true;
+      },
+    });
+    const result = await handle('device-A', request);
+    if (stage === 'validate') {
+      expect(result).toMatchObject({ ok: false });
+      expect(send).not.toHaveBeenCalled();
+      return;
+    }
+    expect(result).toMatchObject({ ok: true });
+    const input = send.mock.calls[0]![0];
+    current = false;
+    expect(input.assertDispatchCurrent).toThrow('ACCESS_REVOKED');
+    await expect(input.taskActionDeliveryGuard!()).rejects.toThrow('ACCESS_REVOKED');
+  });
+
   it('delivers to the existing task through the local path, stamped with the authenticated device', async () => {
     const s = setup();
     expect(await s.handle('device-A', request)).toEqual({

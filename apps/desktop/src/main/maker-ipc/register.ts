@@ -1112,6 +1112,8 @@ import {
 import { sendWithLocalPluginFollowUp, type LocalPluginDelivery } from './localPluginTaskReturn.js';
 import { messageSourceSenderFromMeta, readMessageSourcePluginRelay, sanitizeSourceName } from '@cindy/maker-shared/message-source';
 import { registerSessionHandoffIpc } from './sessionHandoffIpc.js';
+import { deliverRemotePluginTaskReturn } from './remotePluginTaskReturn.js';
+import { PluginFollowUpLookupError } from './pluginFollowUpLookupError.js';
 import {
   installLocalAgentVisibleSessionHost,
   hasLocalAgentVisibleRuntime,
@@ -11722,6 +11724,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     [PEER_SESSION_INPUT]?: AgentInputQueuedMessage['peerInbox'];
     pluginReply?: LocalPluginDelivery['pluginReply'];
     beforeLocalTaskDispatch?: LocalPluginDelivery['beforeLocalTaskDispatch'];
+    assertDispatchCurrent?: () => void;
     taskActionDeliveryGuard?: TaskActionDeliveryGuard;
     botTaskCoordination?: BotTaskCoordination;
     targetSessionId?: string;
@@ -12200,6 +12203,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           files: params.files,
           inheritTargetPlanMode: params.inheritTargetPlanMode,
           taskActionDeliveryGuard: params.taskActionDeliveryGuard,
+          assertDispatchCurrent: params.assertDispatchCurrent,
         });
         return {
           ok: true as const,
@@ -12712,6 +12716,24 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   // 同账号另一台电脑上的任务发来的消息（Agent 的 send_to_session 传 deviceId::sessionId）。
   registerSessionHandoffIpc({
     send: (params) => sendToSessionInternal(params),
+    captureAccess: deviceId => {
+      const context = getDeviceLinkInvokeContext();
+      if (!context?.assertTaskActionAccess || context.controllerDeviceId !== deviceId || context.sharedTask) {
+        throw new Error('[ACCESS_REVOKED] An authorized device link is required');
+      }
+      context.assertTaskActionAccess();
+      return context.assertTaskActionAccess;
+    },
+    sendTaskReturn: async (params, assertAccess) => {
+      let service;
+      try { service = pluginTaskServiceForCurrentOwner?.(); }
+      catch (error) { throw new PluginFollowUpLookupError('Task receipt store unavailable', { cause: error }); }
+      if (!service) throw new PluginFollowUpLookupError('Task receipt store unavailable');
+      return deliverRemotePluginTaskReturn(params, assertAccess, {
+        send: input => sendToSessionInternal(input), open: service.openFollowUp, abandon: service.abandonFollowUp,
+        name: pluginId => sanitizeSourceName(getInstalledGhostName(pluginId)),
+      });
+    },
     validate: async (deviceId, input) => {
       const response = await invokeBotPeer(deviceId, 'maker:session:handoff', [{ action: 'validate-task-action', ...input }]);
       const result = response.ok ? response.result as { valid?: unknown; released?: unknown } | null : null;
@@ -14572,6 +14594,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   }
 
   async function enqueueSendToSessionMessage(params: {
+    assertDispatchCurrent?: () => void;
     peerInbox?: AgentInputQueuedMessage['peerInbox'];
     taskActionDeliveryGuard?: TaskActionDeliveryGuard;
     botTaskCoordination?: BotTaskCoordination;
@@ -14608,13 +14631,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     // 失败时 enqueue 照常入队(shouldQueueNewTurn 已守住不会直发)。
     await inputCoordinator.ensureQueueRestored(params.targetSessionId).catch(() => undefined);
     await assertTaskActionCurrent();
-    if (params.authorizationGuard) {
-      await commitBotAuthorizationInput(params.authorizationGuard, () => {
-        inputCoordinator.enqueue(params.targetSessionId, queued);
-      });
-    } else {
+    const enqueue = () => {
+      params.assertDispatchCurrent?.();
       inputCoordinator.enqueue(params.targetSessionId, queued);
-    }
+    };
+    if (params.authorizationGuard) await commitBotAuthorizationInput(params.authorizationGuard, enqueue);
+    else enqueue();
     log.info('send_to_session queued while target busy', {
       targetSessionId: params.targetSessionId,
       clientId: params.clientId,

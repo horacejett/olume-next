@@ -47,6 +47,8 @@ export interface DeviceLinkInvokeContext {
   historyView?: ReturnType<typeof subscriptions.prepareHistoryView>;
   /** 仅由本机分发器提供，话题异步准备后、落库前再次校验设备和账号。 */
   assertTopicAccess?: () => void;
+  /** 任务交接仅凭分发器捕获的同账号设备、连接代次及数据归属授权。 */
+  assertTaskActionAccess?: () => void;
 }
 
 const storage = new AsyncLocalStorage<DeviceLinkInvokeContext>();
