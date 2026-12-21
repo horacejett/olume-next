@@ -47,7 +47,7 @@ import {
   type TgUpdate,
   type TgUser,
 } from './api.js';
-import { chunkTelegramSource } from './chunk.js';
+import { chunkTelegramPlainText, chunkTelegramSource, TELEGRAM_MESSAGE_LIMIT } from './chunk.js';
 import { decodeLaneUserId, decodeMessageId, encodeLaneUserId, encodeMessageId } from './codec.js';
 import { buildCardPayload, hasLiveCallbackToken, parseCallbackQuery } from './components.js';
 import {
@@ -60,10 +60,12 @@ import {
   normalizeMessage,
   type TelegramGroupWindowEntry,
 } from './inbound.js';
-import { markdownToTelegramHtml } from './markdown.js';
+import { markdownToTelegramHtml, stripTelegramHtmlTags } from './markdown.js';
 import { TELEGRAM_PERSONAL_CAPABILITIES } from './presentationCapabilities.js';
 import {
   callWithTelegramRateLimitRetry,
+  isTelegramBadRequest,
+  isTelegramMessageNotModified,
   editTelegramHtmlWithFallback,
   sendTelegramHtmlWithFallback,
 } from './outboundPolicy.js';
@@ -197,6 +199,19 @@ type TelegramReplyParams =
 
 /** 回挂目标 id → 出站请求参数; null/空 = 不挂回。 */
 /** 编码 messageId(`chatId|msgId`)或原生数字 id → 原生数字 id 字符串; 解不出返回 null。 */
+function nativeMessageIdForChat(expectedChatId: string, value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (/^\d+$/.test(trimmed)) return trimmed;
+  try {
+    const decoded = decodeMessageId(trimmed);
+    if (decoded.chatId !== expectedChatId) return null;
+    return /^\d+$/.test(decoded.messageId) ? decoded.messageId : null;
+  } catch {
+    return null;
+  }
+}
+
 function nativeMessageIdOf(value: string): string | null {
   const trimmed = value.trim();
   if (!trimmed) return null;
@@ -410,6 +425,7 @@ export class TelegramIM extends BaseIM implements ChannelIM {
 
   private status: IMStatus = { kind: 'idle' };
   private api: TelegramApiClient | null = null;
+  private readonly ownOutboundMessageIds = new Set<string>();
   private botId = 0;
   private botUsername = '';
   private botDisplayName = '';
@@ -635,6 +651,7 @@ export class TelegramIM extends BaseIM implements ChannelIM {
     await this.stopPolling();
     // bot 身份是上一个账号的连接期产物: 登出/换账号后必须清干净, 否则下一个
     // 账号在 offline 等拿不到 getMe 的状态下会继承旧账号的 bot 名字。
+    this.ownOutboundMessageIds.clear();
     this.botId = 0;
     this.botUsername = '';
     this.botDisplayName = '';
@@ -858,6 +875,280 @@ export class TelegramIM extends BaseIM implements ChannelIM {
     // 的回挂目标时从队列领取 — 这类输出就是对触发消息的直接响应。
     this.claimTurnReplyTargetIfIdle(userId);
     return this.sendPlainChunked(userId, text);
+  }
+
+  async sendOutboundMarkdown(
+    userId: string,
+    markdown: string,
+    opts?: {
+      replyToMessageId?: string;
+      disableNotification?: boolean;
+      assertCurrent?: () => void;
+      format?: 'auto' | 'plain';
+    },
+  ): Promise<{
+    messageId: string;
+    messageIds: string[];
+    renderedMode: 'rich_markdown' | 'html_fallback' | 'plain_text';
+  }> {
+    const assertLive = this.captureOutboundGuard(opts?.assertCurrent);
+    const target = this.targetOf(userId);
+    const chunks =
+      opts?.format === 'plain' ? chunkTelegramPlainText(markdown) : chunkTelegramSource(markdown);
+    const messageIds: string[] = [];
+    const allImageUrls: string[] = [];
+    const modes: Array<'rich_markdown' | 'html_fallback' | 'plain_text'> = [];
+    const replyNativeId = opts?.replyToMessageId ? nativeMessageIdOf(opts.replyToMessageId) : null;
+    const silentParams = opts?.disableNotification ? { disable_notification: true } : {};
+
+    for (let idx = 0; idx < chunks.length; idx += 1) {
+      const chunk = chunks[idx]!;
+      const replyParams = idx === 0 && replyNativeId ? replyParamsFor(replyNativeId) : {};
+      let sent: TgMessage | null = null;
+      let chunkMode: 'rich_markdown' | 'html_fallback' | 'plain_text' = 'plain_text';
+
+      try {
+        if (opts?.format === 'plain') {
+          sent = await this.callSend<TgMessage>('sendMessage', {
+            ...target,
+            ...replyParams,
+            ...silentParams,
+            text: chunk || '…',
+            link_preview_options: LINK_PREVIEW_OPTIONS,
+          }, assertLive);
+          chunkMode = 'plain_text';
+        } else {
+          const { html, imageUrls } = markdownToTelegramHtml(chunk);
+          allImageUrls.push(...imageUrls);
+          if (imageUrls.length === 0 && !this.richSendDisabled && chunk.trim()) {
+            try {
+              sent = await this.callSend<TgMessage>('sendRichMessage', {
+                ...target,
+                ...replyParams,
+                ...silentParams,
+                rich_message: { markdown: chunk },
+              }, assertLive);
+              chunkMode = 'rich_markdown';
+            } catch (err) {
+              if (err instanceof TelegramApiError && err.errorCode >= 400 && err.errorCode < 500) {
+                if (err.errorCode === 404) this.richSendDisabled = true;
+              } else {
+                throw err;
+              }
+            }
+          }
+          if (!sent) {
+            try {
+              sent = await this.callSend<TgMessage>('sendMessage', {
+                ...target,
+                ...replyParams,
+                ...silentParams,
+                text: html || '…',
+                parse_mode: 'HTML',
+                link_preview_options: LINK_PREVIEW_OPTIONS,
+              }, assertLive);
+              chunkMode = 'html_fallback';
+            } catch (err) {
+              if (!isTelegramBadRequest(err)) throw err;
+              sent = await this.callSend<TgMessage>('sendMessage', {
+                ...target,
+                ...replyParams,
+                ...silentParams,
+                text: chunk || '…',
+                link_preview_options: LINK_PREVIEW_OPTIONS,
+              }, assertLive);
+              chunkMode = 'plain_text';
+            }
+          }
+        }
+      } catch (err) {
+        if (messageIds.length > 0) {
+          throw Object.assign(
+            new Error('Telegram message delivery was partially interrupted; check the chat before retrying.'),
+            { code: 'DELIVERY_UNKNOWN', cause: err },
+          );
+        }
+        throw err;
+      }
+
+      assertLive();
+      this.recordOwnEcho(userId, chunk, sent);
+      messageIds.push(encodeMessageId(String(sent.chat.id), String(sent.message_id)));
+      modes.push(chunkMode);
+    }
+
+    if (allImageUrls.length > 0 && messageIds[0]) {
+      await this.uploadImages(messageIds[0], allImageUrls, assertLive);
+    }
+
+    const renderedMode: 'rich_markdown' | 'html_fallback' | 'plain_text' =
+      modes.every((m) => m === 'rich_markdown')
+        ? 'rich_markdown'
+        : modes.every((m) => m === 'plain_text')
+          ? 'plain_text'
+          : 'html_fallback';
+
+    return {
+      messageId: messageIds[0] ?? '',
+      messageIds,
+      renderedMode,
+    };
+  }
+
+  async editOutboundMessage(
+    chatId: string,
+    messageId: string,
+    text: string,
+    opts?: { format?: 'auto' | 'plain'; assertCurrent?: () => void },
+  ): Promise<{ renderedMode: 'html_fallback' | 'plain_text' }> {
+    const nativeId = nativeMessageIdForChat(chatId, messageId);
+    if (!nativeId) throw new Error('INVALID_MESSAGE_ID');
+    const assertLive = this.captureOutboundGuard(opts?.assertCurrent);
+    if (opts?.format === 'plain') {
+      if (text.length > TELEGRAM_MESSAGE_LIMIT) {
+        throw Object.assign(
+          new Error(`Edited Telegram message exceeds ${TELEGRAM_MESSAGE_LIMIT} characters.`),
+          { code: 'MESSAGE_TOO_LONG' },
+        );
+      }
+      try {
+        await this.callSend('editMessageText', {
+          chat_id: chatId,
+          message_id: Number(nativeId),
+          text: text || '…',
+          link_preview_options: LINK_PREVIEW_OPTIONS,
+        }, assertLive);
+      } catch (err) {
+        if (!isTelegramMessageNotModified(err)) throw err;
+      }
+      return { renderedMode: 'plain_text' };
+    }
+    const { html } = markdownToTelegramHtml(text);
+    try {
+      await this.callSend('editMessageText', {
+        chat_id: chatId,
+        message_id: Number(nativeId),
+        text: html || '…',
+        parse_mode: 'HTML',
+        link_preview_options: LINK_PREVIEW_OPTIONS,
+      }, assertLive);
+      return { renderedMode: 'html_fallback' };
+    } catch (err) {
+      if (isTelegramMessageNotModified(err)) return { renderedMode: 'html_fallback' };
+      if (!isTelegramBadRequest(err)) throw err;
+      try {
+        await this.callSend('editMessageText', {
+          chat_id: chatId,
+          message_id: Number(nativeId),
+          text: stripTelegramHtmlTags(html) || text || '…',
+          link_preview_options: LINK_PREVIEW_OPTIONS,
+        }, assertLive);
+      } catch (fallbackErr) {
+        if (!isTelegramMessageNotModified(fallbackErr)) throw fallbackErr;
+      }
+      return { renderedMode: 'plain_text' };
+    }
+  }
+
+  async deleteOutboundMessage(chatId: string, messageId: string, assertCurrent?: () => void): Promise<void> {
+    const nativeId = nativeMessageIdForChat(chatId, messageId);
+    if (!nativeId) throw new Error('INVALID_MESSAGE_ID');
+    await this.callSend('deleteMessage', {
+      chat_id: chatId,
+      message_id: Number(nativeId),
+    }, assertCurrent);
+  }
+
+  async setOutboundReaction(
+    chatId: string,
+    messageId: string,
+    emoji: string | null,
+    assertCurrent?: () => void,
+  ): Promise<void> {
+    const nativeId = nativeMessageIdForChat(chatId, messageId);
+    if (!nativeId) throw new Error('INVALID_MESSAGE_ID');
+    await this.callSend('setMessageReaction', {
+      chat_id: chatId,
+      message_id: Number(nativeId),
+      reaction: emoji ? [{ type: 'emoji', emoji }] : [],
+    }, assertCurrent);
+  }
+
+  async pinOutboundMessage(
+    chatId: string,
+    messageId: string,
+    unpin = false,
+    disableNotification = false,
+    assertCurrent?: () => void,
+  ): Promise<void> {
+    const nativeId = nativeMessageIdForChat(chatId, messageId);
+    if (!nativeId) throw new Error('INVALID_MESSAGE_ID');
+    if (unpin) {
+      await this.callSend('unpinChatMessage', {
+        chat_id: chatId,
+        message_id: Number(nativeId),
+      }, assertCurrent);
+      return;
+    }
+    await this.callSend('pinChatMessage', {
+      chat_id: chatId,
+      message_id: Number(nativeId),
+      ...(disableNotification ? { disable_notification: true } : {}),
+    }, assertCurrent);
+  }
+
+  async sendOutboundPoll(
+    userId: string,
+    opts: {
+      question: string;
+      options: string[];
+      allowsMultipleAnswers?: boolean;
+      isAnonymous?: boolean;
+      disableNotification?: boolean;
+      replyToMessageId?: string;
+      assertCurrent?: () => void;
+    },
+  ): Promise<{ messageId: string; pollId?: string }> {
+    const assertLive = this.captureOutboundGuard(opts.assertCurrent);
+    const target = this.targetOf(userId);
+    const replyNativeId = opts.replyToMessageId ? nativeMessageIdOf(opts.replyToMessageId) : null;
+    const reply = replyNativeId ? replyParamsFor(replyNativeId) : {};
+    const sent = await this.callSend<TgMessage & { poll?: { id?: string } }>('sendPoll', {
+      ...target,
+      ...reply,
+      ...(opts.disableNotification ? { disable_notification: true } : {}),
+      question: opts.question,
+      options: opts.options.map((text) => ({ text })),
+      ...(opts.allowsMultipleAnswers !== undefined
+        ? { allows_multiple_answers: opts.allowsMultipleAnswers }
+        : {}),
+      ...(opts.isAnonymous !== undefined ? { is_anonymous: opts.isAnonymous } : {}),
+    }, assertLive);
+    assertLive();
+    this.recordOwnEcho(userId, `[Poll] ${opts.question}`, sent);
+    return {
+      messageId: encodeMessageId(String(sent.chat.id), String(sent.message_id)),
+      ...(sent.poll?.id ? { pollId: String(sent.poll.id) } : {}),
+    };
+  }
+
+  isKnownOwnMessage(chatId: string, messageId: string): boolean {
+    if (!this.botId) return false;
+    const nativeId = nativeMessageIdForChat(chatId, messageId);
+    if (!nativeId) return false;
+    return this.ownOutboundMessageIds.has(`${this.botId}:${chatId}|${nativeId}`);
+  }
+
+  private trackOwnMessageId(chatId: string, nativeMessageId: string): void {
+    if (!this.botId || !chatId || !nativeMessageId) return;
+    const key = `${this.botId}:${chatId}|${nativeMessageId}`;
+    this.ownOutboundMessageIds.delete(key);
+    this.ownOutboundMessageIds.add(key);
+    while (this.ownOutboundMessageIds.size > 2000) {
+      const oldest = this.ownOutboundMessageIds.values().next().value;
+      if (oldest === undefined) break;
+      this.ownOutboundMessageIds.delete(oldest);
+    }
   }
 
   async sendMarkdownText(userId: string, markdown: string): Promise<{ messageId: string }> {
@@ -2150,22 +2441,34 @@ export class TelegramIM extends BaseIM implements ChannelIM {
    * 停止后仍会用**旧 api 客户端**补发一次请求, 且这次重试已经脱离调用方
    * (外层如 owner 通知的 4.5s 超时早就返回了), 变成没人收口的后台任务。
    */
-  private async callSend<T>(method: string, params: Record<string, unknown>): Promise<T> {
+  private captureOutboundGuard(assertCurrent?: () => void): () => void {
+    const api = this.requireApi();
+    const generation = this.configVersion;
+    const signal = this.outboundAbortSignal();
+    return () => {
+      assertCurrent?.();
+      if (!this.isLiveConnection(api, generation, signal)) {
+        throw Object.assign(new Error('Telegram connection changed.'), { code: 'CALLER_CHANGED' });
+      }
+    };
+  }
+
+  private async callSend<T>(method: string, params: Record<string, unknown>, assertCurrent?: () => void): Promise<T> {
     const api = this.requireApi();
     const generation = this.configVersion;
     const abortSignal = this.outboundAbortSignal();
-    // 首条真实消息即将出现 — typing 使命完成(客户端收到消息也会自动清)。
     if (typeof params.chat_id === 'string' || typeof params.chat_id === 'number') {
       this.stopTypingLoopsForChat(String(params.chat_id));
     }
-    // 退避判据与官方 bot 的 msg.op 进度出站同源(outboundPolicy.ts)。sleep 在 abort
-    // 时提前 resolve(不 reject), 所以醒来后由 isLive 显式核验; 已停止就抛回原始
-    // 429, 不再发出任何请求。
-    return callWithTelegramRateLimitRetry(() => api.call<T>(method, params), {
+    return callWithTelegramRateLimitRetry(() => {
+      assertCurrent?.();
+      return api.call<T>(method, params);
+    }, {
       sleep: (ms) => sleep(ms, abortSignal),
       isLive: () => this.isLiveConnection(api, generation, abortSignal),
     });
   }
+
 
   /**
    * 旧回合还有权发新消息吗。生命周期取消(dispose)、配置换代、重连换客户端、
@@ -2595,6 +2898,7 @@ export class TelegramIM extends BaseIM implements ChannelIM {
     sent: TgMessage,
     fileNames?: string[],
   ): void {
+    this.trackOwnMessageId(String(sent.chat.id), String(sent.message_id));
     const lane = decodeLaneUserId(userId);
     if (!lane) return;
     this.emitGroupWindow({

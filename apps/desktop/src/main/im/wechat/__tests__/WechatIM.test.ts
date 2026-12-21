@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { IMHost } from '@cindy/im';
@@ -98,10 +101,13 @@ describe('WechatIM host boundary', () => {
         attempts: 0, receivedAt: 1, expiresAt: Date.now() + 60_000,
       };
     }) as DbClient['tx']);
-    const dispatchAgentTurn = vi.fn(async (_input: {
+    type TestTurnInput = {
       turnPermissionPolicy?: { confirmationSurface: string }; requesterIsOwner?: boolean;
       inheritCompanionOwnerPermissions?: boolean;
-    }) => ({ kind: 'accepted', terminal: Promise.resolve({ kind: 'done' }) }));
+    };
+    const dispatchAgentTurn = vi.fn<(input: TestTurnInput) => Promise<unknown>>(
+      async () => ({ kind: 'accepted', terminal: Promise.resolve({ kind: 'done' }) }),
+    );
     im.attachTurnRuntime({ runner: {
       companionBotIdFor: () => companion ? 'cindy' : undefined,
       dispatchAgentTurn,
@@ -994,3 +1000,35 @@ function restoredConnection(queued: () => number, policyDisabled = false) {
     isCompatibilityDisabled: () => policyDisabled }));
   return { im, transport, db, testHost };
 }
+
+  it('blocks attachment delivery when the caller changes during upload', async () => {
+    const { im, db, transport } = restoredConnection(() => 0);
+    const query = vi.mocked(db.queryOne);
+    const originalQuery = query.getMockImplementation()!;
+    const context = encryptWechatContextToken('test-context', Buffer.alloc(32, 3), 'epoch', 'owner-message');
+    query.mockImplementation((async (sql: string, params: unknown[]) => {
+      if (!sql.includes('context_nonce AS contextNonce')) return originalQuery(sql, params);
+      return { taskId: 'owner-message', sessionId: 'companion-canonical',
+        contextNonce: context.nonce, contextCiphertext: context.ciphertext, contextTag: context.tag };
+    }) as DbClient['queryOne']);
+    let revoked = false;
+    transport.uploadMedia = vi.fn<WechatTransport['uploadMedia']>(async () => {
+      revoked = true;
+      return { fileName: 'report.txt', ref: { kind: 'file' } };
+    });
+    transport.sendMedia = vi.fn(async ({ clientId }) => ({ clientId }));
+    const dir = await mkdtemp(join(tmpdir(), 'wechat-outbound-'));
+    try {
+      await im.init();
+      const file = join(dir, 'report.txt');
+      await writeFile(file, 'attachment');
+      await expect(im.sendFile('owner', file, 'report.txt', {
+        assertCurrent: () => { if (revoked) throw new Error('CALLER_CHANGED'); },
+      })).resolves.toEqual({ ok: false, reason: 'SEND_FAIL' });
+      expect(transport.uploadMedia).toHaveBeenCalledOnce();
+      expect(transport.sendMedia).not.toHaveBeenCalled();
+    } finally {
+      await im.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
