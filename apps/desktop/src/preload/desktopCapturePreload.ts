@@ -60,7 +60,9 @@ if (location.search === '?mode=direct') {
   contextBridge.exposeInMainWorld('directLinkHost', direct);
 } else if (location.search === '?mode=files') {
   const files: FilePeerHostApi = {
-    closed: (connection) => ipcRenderer.invoke(FILE_PEER_LOCAL.CLOSED, connection),
+    onFinishTraffic: finish => onFinishTraffic(FILE_PEER_LOCAL.FINISH_TRAFFIC, finish),
+    traffic: (sent, received) => { void ipcRenderer.invoke(FILE_PEER_LOCAL.TRAFFIC, sent, received).catch(() => {}); },
+    closed: (connection, reason) => ipcRenderer.invoke(FILE_PEER_LOCAL.CLOSED, connection, reason),
     register: () => ipcRenderer.invoke(FILE_PEER_LOCAL.REGISTER),
     onCommand: (listener) => {
       const wrapped = (_e: Electron.IpcRendererEvent, id: string, command: FilePeerCommand) =>
@@ -71,8 +73,8 @@ if (location.search === '?mode=direct') {
       };
     },
     reply: (id, ok, value) => ipcRenderer.invoke(FILE_PEER_LOCAL.REPLY, id, ok, value),
-    read: (connection, ticket, offset) =>
-      ipcRenderer.invoke(FILE_PEER_LOCAL.READ, connection, ticket, offset),
+    read: (connection, ticket, offset, maxBytes) =>
+      ipcRenderer.invoke(FILE_PEER_LOCAL.READ, connection, ticket, offset, maxBytes),
     write: (sink, offset, base64) =>
       ipcRenderer.invoke(FILE_PEER_LOCAL.WRITE, sink, offset, base64),
     invoke: (connection, payload, body) =>

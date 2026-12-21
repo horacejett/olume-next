@@ -18,7 +18,7 @@ import { configureUserDataDir } from '../userDataPath.js';
 import { bindDesktopNetworkSharing, createDesktopNetworkClient } from './desktopAgentNetTransport.js';
 import { installAgentNetMediaRouting } from './agentNetMedia.js';
 import { openLinkWebSocket } from './linkWebSocket.desktop.js';
-import { tryPeerInvoke, stopFilePeers } from './filePeer';
+import { tryPeerInvoke, stopFilePeers, stopFilePeerStreams, setFilePeerStreamTransport } from './filePeer';
 import { assertBackgroundLinkAccepted, linkOpenCapabilities } from './backgroundLink';
 import { deviceName, initializeDeviceName } from './deviceName';
 import { desktopTransferCodec } from './transferCodec';
@@ -800,6 +800,7 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     connectedAt: agentNetPeerConnectedAt,
     onSessionClosed: (deviceId) => {
       if (!ownsNetwork()) return;
+      stopFilePeerStreams(deviceId);
       linkedShareUpgrade?.noteSocketClosed(deviceId);
       if (parseProviderSharePeer(deviceId)?.role === 'host'
         && linkedProviderShareSessionSocket(deviceId) != null && !sessionLinks.ownsOutbound(deviceId)) {
@@ -823,6 +824,10 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     });
     return handlers;
   } });
+  setFilePeerStreamTransport(
+    (peer) => !isScopedPeer(peer) && outboundOnSession(routedClient, sessionLinks, peer),
+    (peer) => agentNetPeerRoute(peer).path,
+  );
   setLinkedShareControlTransport(peer => parseProviderSharePeer(peer)?.role === 'host'
     ? outboundOnSession(routedClient, sessionLinks, peer) : sessionLinks.ownsInbound(peer));
   setAgentNetPendingScopedSocket({
@@ -1432,6 +1437,7 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     offLinkedShareSocketState = null;
     setAgentNetPendingScopedSocket(null);
     setLinkedShareControlTransport(null);
+    setFilePeerStreamTransport(() => false);
     setControllersChangedListener(null);
     setOrdinaryPeerLinkAcceptedListener(null);
     setRemoteInvokeBusyChangedListener(null);
