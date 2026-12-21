@@ -12355,6 +12355,7 @@
       "label": "Created from another session"
     },
     "imageMissing": {
+      "remote": "Could not load the image from the remote device",
       "title": "Image missing",
       "unavailable": "Image Unavailable",
       "loading": "Loading image…"

@@ -12318,6 +12318,7 @@
       "label": "基於原任務建立"
     },
     "imageMissing": {
+      "remote": "暫時無法從遠端裝置載入圖片",
       "title": "圖片已丟失",
       "unavailable": "圖片暫時無法顯示",
       "loading": "正在載入圖片…"

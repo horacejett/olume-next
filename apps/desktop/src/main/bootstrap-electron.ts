@@ -341,12 +341,13 @@ import {
   invalidatePiEnvironment,
   shutdownPiEnvironment,
 } from './mcp-integrations/piEnvironment.js';
-import { fetchRemoteMediaImageBytes } from './device-link/remoteMediaProtocol';
+import { fetchRemoteMediaImageBytes, openRemoteMediaForSave } from './device-link/remoteMediaProtocol';
+import { registerLightboxMediaIpc } from './lightboxMediaIpc';
+import { saveMediaStream } from './mediaSaveStream';
 import * as imageCacheStore from './imageCacheStore';
 import { readCachedImage } from './cindy-media/readCachedImage';
 import {
   collectStreamWithLimit,
-  createLightboxMediaHandlers,
   REMOTE_IMAGE_MAX_BYTES,
 } from './lightboxMediaActions';
 import { createChatAttachmentSaveHandler } from './chatAttachmentSave';
@@ -8336,24 +8337,15 @@ const registerIpcHandlers = () => {
       }
     });
 
-    const lightboxMedia = createLightboxMediaHandlers({
+    registerLightboxMediaIpc({
       isPathAllowed,
+      realpath: (absPath) => fs.promises.realpath(absPath),
       resolveImageCacheUrl: (url) =>
         url.startsWith('cindy-media://')
           ? cindyMediaBlobStore.resolveSafe(url)
-          : imageCacheStore.resolveSafe(url),
-      // 规则 25:lightbox「发送到对话」的缓存写同样进媒体总仓(草稿语义,
-      // 发送时统一由 register.ts 挂引用),与 IPC from-path/from-buffer 一致。
-      cacheImageFromPath: (params) =>
-        cindyChatAttachments.ingestChatImageFromPath({
-          sourcePath: params.sourcePath,
-          originalName: params.originalName,
-        }),
-      cacheImageFromBuffer: (params) =>
-        cindyChatAttachments.ingestChatImageBuffer({
-          buffer: params.buffer,
-          mimeType: params.mimeType,
-        }),
+          : url.startsWith('xdt-video://')
+            ? videoCacheStore.resolveSafe(url)
+            : imageCacheStore.resolveSafe(url),
       showSaveDialog: async (opts) => {
         const targetWin = getWindow() ?? BrowserWindow.getFocusedWindow();
         const result = targetWin
@@ -8394,6 +8386,10 @@ const registerIpcHandlers = () => {
         }
       },
       fetchRemoteMediaImage: (url) => fetchRemoteMediaImageBytes(url),
+      saveRemoteMedia: (source, destination) => saveMediaStream(source, destination, {
+        fetchHttp: (url, signal) => net.fetch(url, { signal }),
+        fetchRemote: (url, signal) => openRemoteMediaForSave(url, signal),
+      }),
       getTempDir: () => {
         fs.mkdirSync(remoteImagesTmpDir, { recursive: true });
         return remoteImagesTmpDir;
@@ -8406,20 +8402,6 @@ const registerIpcHandlers = () => {
       getDownloadsDir: () => app.getPath('downloads'),
       now: () => Date.now(),
     });
-
-    ipcMain.handle('media:open-with-default-app', (_event, params: { url: string }) =>
-      lightboxMedia.openWithDefaultApp(params),
-    );
-    ipcMain.handle('media:save-as', (_event, params: { url: string }) =>
-      lightboxMedia.saveAs(params),
-    );
-    ipcMain.handle(
-      'media:cache-for-session',
-      (_event, params: { url: string; sessionId: string }) => lightboxMedia.cacheForSession(params),
-    );
-    ipcMain.handle('media:read-image-bytes', (_event, params: { url: string }) =>
-      lightboxMedia.readImageBytes(params),
-    );
   }
 
   // 附件卡缩略图:系统缩略图服务(macOS QuickLook / Windows Shell)按路径出小预览。

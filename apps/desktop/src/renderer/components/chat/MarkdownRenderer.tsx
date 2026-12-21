@@ -88,7 +88,17 @@ import {
   isDeepLinkProtocol,
   isDeepLinkUrl,
 } from '../../../shared/deepLinkSchemes';
-import { rewriteToRemoteMediaOrigin, type RemoteMediaOrigin } from '../../../shared/remoteMediaUrl';
+import {
+  extractMediaPathQuery,
+  isRemoteMediaUrl,
+  parseRemoteMediaUrl,
+  rewriteToRemoteMediaOrigin,
+  toRemoteMediaManualRetryUrl,
+  toRemoteMediaPreviewUrl,
+  type RemoteMediaOrigin,
+} from '../../../shared/remoteMediaUrl';
+import { useRemoteMediaErrorRetry } from '@/hooks/useRemoteMediaErrorRetry';
+import { DownloadImageMenuItem } from './DownloadImageMenuItem';
 import { useChatSessionFile } from './ChatSessionFileContext';
 import { toRemoteMediaOrigin } from '@/lib/sessionFileOrigin';
 import { toast } from '@/lib/toast';
@@ -846,6 +856,19 @@ function InlineXdtAudioPlayer({ src }: { src: string }) {
   );
 }
 
+function imageFallbackName(src: string | undefined): string {
+  if (!src) return 'image';
+  const target = parseRemoteMediaUrl(src)?.origUrl ?? src;
+  const queryPath = extractMediaPathQuery(target);
+  const raw = queryPath ?? target.split(/[?#]/)[0];
+  const name = raw.split(/[\\/]/).pop() || 'image';
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
+
 /**
  * LightboxImage — module-level component for react-markdown img renderer.
  * Tracks per-image load errors; broken images get no zoom-in cursor or click.
@@ -864,21 +887,30 @@ function LightboxImage({
   [key: string]: unknown;
 }) {
   const { t } = useTranslation();
-  const { status: imageStatus, onError } = useImageLoadFailure(src, streaming);
-  // Right-click → custom popover menu. We track cursor pos so a 0×0 virtual
-  // trigger can anchor the Radix DropdownMenu wherever the user clicked.
+  const isRemoteSrc = isRemoteMediaUrl(src);
+  const remoteRetry = useRemoteMediaErrorRetry(src ?? '', !streaming);
+  const localFailure = useImageLoadFailure(isRemoteSrc ? undefined : src, streaming);
+  const imageStatus = isRemoteSrc
+    ? (remoteRetry.errored ? (streaming ? 'loading' : 'unavailable') : null)
+    : localFailure.status;
+  const onError = isRemoteSrc ? remoteRetry.onLoadError : localFailure.onError;
+  const canRetry = isRemoteSrc ? (!streaming && remoteRetry.errored) : localFailure.canRetry;
+  const retry = isRemoteSrc ? remoteRetry.retry : localFailure.retry;
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
 
   const { canCopy, canReveal: canRevealInFolder, copyImage, revealImage } = useImageClipboard(src ?? '');
   const showMenu = canCopy || canRevealInFolder;
 
-  // image-local-cache F4: when the underlying file is missing (cache cleared,
-  // xdt-image:// 404, etc.), swap to the friendly placeholder card. The
-  // filename is best-effort: derive it from the URL's last segment.
   if (imageStatus) {
-    let fallbackName = src?.split(/[\\/]/).pop() ?? 'image';
-    try { fallbackName = decodeURIComponent(fallbackName); } catch { /* malformed link */ }
-    return <ImageMissingPlaceholder filename={alt || fallbackName} status={imageStatus} />;
+    const fallbackName = imageFallbackName(src);
+    return (
+      <ImageMissingPlaceholder
+        filename={alt || fallbackName}
+        status={imageStatus}
+        message={isRemoteSrc && imageStatus !== 'loading' ? t('chat.imageMissing.remote') : undefined}
+        onRetry={canRetry ? retry : undefined}
+      />
+    );
   }
 
   const zoomLabel = alt || t('chat.media.clickToZoom');
@@ -893,9 +925,16 @@ function LightboxImage({
     await copyImage();
   }
 
+  const previewSrc = isRemoteSrc && src ? toRemoteMediaPreviewUrl(src) : src;
+  const inlineSrc =
+    isRemoteSrc && previewSrc && remoteRetry.manualRetryToken
+      ? toRemoteMediaManualRetryUrl(previewSrc, remoteRetry.manualRetryToken)
+      : previewSrc;
+
   return (
     <>
       <button
+        data-chat-image-preview
         type="button"
         aria-label={zoomLabel}
         title={t('chat.media.clickToZoom')}
@@ -912,7 +951,7 @@ function LightboxImage({
         }}
       >
         <ChatLoadingImage
-          src={src}
+          src={inlineSrc}
           alt={alt ?? ''}
           style={{ maxWidth: 'min(100%, 50vw, 480px)', maxHeight: 'min(40vh, 420px)', height: 'auto' }}
           onError={onError}
@@ -941,6 +980,7 @@ function LightboxImage({
             />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" sideOffset={2}>
+            {src && <DownloadImageMenuItem src={src} />}
             {canCopy && (
               <DropdownMenuItem onClick={handleCopyImage}>
                 <Copy className="mr-2 h-4 w-4" />

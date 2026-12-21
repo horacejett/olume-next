@@ -11,7 +11,7 @@ import { ChatImageView } from '../ChatImageView';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 import { ImageLightbox } from '../ImageLightbox';
 import { ChatSessionFileProvider } from '../ChatSessionFileContext';
-import { parseRemoteMediaUrl } from '../../../../shared/remoteMediaUrl';
+import { parseRemoteMediaPreview, parseRemoteMediaUrl, stripRemoteMediaPreview } from '../../../../shared/remoteMediaUrl';
 
 const PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
@@ -87,6 +87,11 @@ async function copyFromMenu(image: HTMLElement) {
   fireEvent.load(image);
   fireEvent.contextMenu(image, { clientX: 30, clientY: 40 });
   fireEvent.click(await screen.findByRole('menuitem', { name: label('chat.media.copyImage') }));
+}
+
+async function downloadFromMenu(image: HTMLElement) {
+  fireEvent.contextMenu(image);
+  fireEvent.click(await screen.findByRole('menuitem', { name: label('chat.shareImage.download') }));
 }
 
 describe('shared production image interactions', () => {
@@ -178,21 +183,26 @@ describe('shared production image interactions', () => {
     );
     const img = screen.getByAltText('preview');
     const remoteSrc = img.getAttribute('src')!;
+    const canonicalSrc = stripRemoteMediaPreview(remoteSrc);
+    expect(Boolean(parseRemoteMediaPreview(remoteSrc))).toBe(origin.kind === 'device');
     expect(parseRemoteMediaUrl(remoteSrc)?.origin).toEqual(
       origin.kind === 'ssh' ? { ...origin, workdir: '/fixture' } : origin,
     );
     await copyFromMenu(img);
     await waitFor(() => expect(nativeCopy).toHaveBeenCalledTimes(1));
-    expect(readBytes).toHaveBeenCalledWith({ url: remoteSrc });
+    expect(readBytes).toHaveBeenCalledWith({ url: canonicalSrc });
+    await downloadFromMenu(img);
+    expect(save).toHaveBeenCalledWith({ url: canonicalSrc });
+    save.mockClear();
     fireEvent.click(img);
     await act(async () =>
       fireEvent.click(screen.getByRole('button', { name: label('chat.media.copyImage') })),
     );
     expect(nativeCopy).toHaveBeenCalledTimes(2);
     fireEvent.click(screen.getByRole('button', { name: label('chat.media.saveAs') }));
-    await waitFor(() => expect(save).toHaveBeenCalledWith({ url: remoteSrc }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ url: canonicalSrc }));
     fireEvent.click(screen.getByRole('button', { name: label('chat.media.openWithApp') }));
-    await waitFor(() => expect(open).toHaveBeenCalledWith({ url: remoteSrc }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith({ url: canonicalSrc }));
     expect(fileCopy).not.toHaveBeenCalled();
     expect(reveal).not.toHaveBeenCalled();
     expect(webCopy).not.toHaveBeenCalled();
@@ -275,7 +285,9 @@ describe('shared production image interactions', () => {
     );
     const img = screen.getByAltText('preview');
     const remoteSrc = img.getAttribute('src')!;
+    const canonicalSrc = stripRemoteMediaPreview(remoteSrc);
     expect(parseRemoteMediaUrl(remoteSrc)?.origUrl).toBe(managed);
+    expect(parseRemoteMediaPreview(remoteSrc)).toBeDefined();
     expect(screen.getByRole('status').getAttribute('aria-label')).toBe(label('chat.imageMissing.loading'));
     expect(img.style.display).toBe('none');
     fireEvent.load(img);
@@ -283,7 +295,10 @@ describe('shared production image interactions', () => {
     expect(img.style.display).toBe('');
     await copyFromMenu(img);
     await waitFor(() => expect(nativeCopy).toHaveBeenCalled());
-    expect(readBytes).toHaveBeenCalledWith({ url: remoteSrc });
+    expect(readBytes).toHaveBeenCalledWith({ url: canonicalSrc });
+    await downloadFromMenu(img);
+    expect(save).toHaveBeenCalledWith({ url: canonicalSrc });
+    save.mockClear();
     expect(fileCopy).not.toHaveBeenCalled();
   });
 
