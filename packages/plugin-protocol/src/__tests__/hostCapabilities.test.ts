@@ -13,6 +13,7 @@ describe('hostCapabilities protocol contracts', () => {
     expect(deriveGhostSessionTaskKind({ source: 'feishu' })).toBe('im');
     expect(deriveGhostSessionTaskKind({ source: 'slack' })).toBe('im');
     expect(deriveGhostSessionTaskKind({ source: 'wechat' })).toBe('im');
+    expect(deriveGhostSessionTaskKind({ source: 'dingtalk-hook' })).toBe('im');
     expect(deriveGhostSessionTaskKind({ source: 'scheduler' })).toBe('scheduler');
     expect(deriveGhostSessionTaskKind({ source: 'learn' })).toBe('learn');
     expect(deriveGhostSessionTaskKind({ source: 'plugin' })).toBe('plugin_task');

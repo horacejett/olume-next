@@ -37,6 +37,7 @@ function catalogItem(item: PluginMarketItem, installed: InstalledState) {
   return {
     plugin_id: item.pluginId, ghost_id: item.ghostId, ...deliveryNamespaceFields(item), release_id: item.releaseId,
     name: item.name, description: item.description, author: item.author,
+    ...(item.whenToUse ? { when_to_use: item.whenToUse } : {}),
     version: item.version, scope: item.scope,
     source: item.sourceType, marketplace: item.sourceMarketName,
     install_state: item.installState,
@@ -54,7 +55,7 @@ export function createPluginMarketAgentTools(deps: PluginMarketAgentDeps) {
       assertCurrent();
       const needle = query.trim().toLocaleLowerCase();
       const matches = snapshot.items.filter(item =>
-        `${item.name} ${item.description ?? ''} ${item.ghostId} ${item.author ?? ''}`
+        `${item.name} ${item.description ?? ''} ${item.whenToUse ?? ''} ${item.ghostId} ${item.author ?? ''}`
           .toLocaleLowerCase().includes(needle));
       return {
         ok: true,

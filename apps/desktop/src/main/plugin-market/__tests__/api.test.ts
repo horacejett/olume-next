@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import * as pluginProtocol from '@cindy/plugin-protocol';
 import { PluginMarketApi } from '../api';
 
 const logger = vi.hoisted(() => ({
@@ -125,7 +126,33 @@ describe('PluginMarketApi', () => {
     });
   });
 
+  it.each([
+    { label: 'whitespace only', whenToUse: ' \n\t ' },
+    { label: 'directional controls only', whenToUse: '\u202e\u200f\u0007' },
+    { label: 'over the limit', whenToUse: 'x'.repeat(pluginProtocol.GHOST_MANIFEST_SUMMARY_MAX_CHARS + 1) },
+  ])('omits the manifest fallback from detail when the decoded hint is $label', async ({ whenToUse }) => {
+    const listing = summary(PLUGIN_A, 'alpha');
+    const response = { schemaVersion: 2, plugin: {
+      ...listing,
+      currentRelease: { ...listing.currentRelease, manifest: {
+        schemaVersion: 2, id: 'alpha', name: 'alpha', version: '1.0.0', kind: 'chip',
+        entry: 'index.js', slots: ['tool'], tools: [{ name: 'help', description: 'Help' }],
+      } },
+    } };
+    const decoded = pluginProtocol.parseGetPluginResponse(response);
+    decoded.plugin.currentRelease.manifest.whenToUse = whenToUse;
+    const parser = vi.spyOn(pluginProtocol, 'parseGetPluginResponse').mockReturnValueOnce(decoded);
+    try {
+      const detail = await new PluginMarketApi(pagedFetcher(response)).detail(PLUGIN_A);
+      expect(detail).toMatchObject({ id: PLUGIN_A });
+      expect(detail).not.toHaveProperty('whenToUse');
+    } finally {
+      parser.mockRestore();
+    }
+  });
+
   it('sends the client version on detail and download unchanged', async () => {
+    const whenToUse = 'Read project schedules and availability';
     const fetcher = vi.fn()
       .mockResolvedValueOnce({
         schemaVersion: 2,
@@ -135,6 +162,7 @@ describe('PluginMarketApi', () => {
             ...summary(PLUGIN_A, 'alpha').currentRelease,
             manifest: {
               schemaVersion: 2, id: 'alpha', name: 'alpha', version: '1.0.0', kind: 'chip',
+              whenToUse: ` \u202e${whenToUse}\u200f `,
               entry: 'index.js', slots: ['tool'], tools: [{ name: 'help', description: 'Help' }],
             },
           },
@@ -147,7 +175,7 @@ describe('PluginMarketApi', () => {
         sizeBytes: 42,
       });
     const api = new PluginMarketApi(fetcher, () => '0.0.0-dev');
-    await api.detail(PLUGIN_A);
+    await expect(api.detail(PLUGIN_A)).resolves.toMatchObject({ whenToUse });
     await api.download(PLUGIN_A, 'release-alpha');
     expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ headers: { 'x-olume-version': '0.0.0-dev' } });
     expect(fetcher.mock.calls[1]?.[1]).toMatchObject({ headers: { 'x-olume-version': '0.0.0-dev' } });

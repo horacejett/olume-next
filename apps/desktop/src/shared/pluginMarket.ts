@@ -21,6 +21,7 @@ export interface PluginMarketItem {
   namespace?: string | null;
   name: string;
   description: string | null;
+  whenToUse?: string | null;
   author: string | null;
   marketCategory?: string;
   /** Display identity from verified public publishing; never grants runtime trust. */

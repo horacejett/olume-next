@@ -1,4 +1,11 @@
-import { parseGhostSecretCheck, type GhostSecretCheckDecl } from '@cindy/plugin-protocol';
+import {
+  ghostSecretInjections,
+  ghostSecretInjectionScope,
+  parseGhostSecretCheck,
+  parseGhostSecretInject,
+  type GhostSecretCheckDecl,
+} from '@cindy/plugin-protocol';
+export { ghostSecretInjections, ghostSecretInjectionScope, ghostSecretExplicitInjectHosts } from '@cindy/plugin-protocol';
 import { parsePluginImEntrance, parseGhostRoutineEvents, type GhostRoutineEvents } from '@cindy/plugin-protocol';
 import { activeGhostHarnesses, parseGhostHarnesses, type GhostHarnessDecl } from '@cindy/plugin-protocol';
 import { parseMailReader } from '@cindy/maker-shared/mail-message';
@@ -971,7 +978,7 @@ export interface GhostSecretDecl {
    */
   url?: string;
   /** 注入位置声明(必填:没有注入位置的凭证无处可用)。 */
-  inject: GhostSecretInjectDecl;
+  inject: GhostSecretInjectDecl | GhostSecretInjectDecl[];
   /** 可选:key 换令牌二段式声明(见 GhostSecretExchangeDecl;与 oauth 互斥)。 */
   exchange?: GhostSecretExchangeDecl;
   /** Optional settings-only credential check; never returns the credential. */
@@ -2799,6 +2806,23 @@ export function ghostSettingsUiWithinCap(
   return actual.settingsHeight <= reviewed.settingsHeight;
 }
 
+function ghostSecretInjectionsWithinCap(
+  actual: GhostSecretInjectDecl | readonly GhostSecretInjectDecl[],
+  actualNetworkHosts: readonly string[],
+  cap: GhostSecretInjectDecl | readonly GhostSecretInjectDecl[],
+  capNetworkHosts: readonly string[],
+): boolean {
+  const capItems = ghostSecretInjections(cap);
+  return ghostSecretInjections(actual).every((item) => {
+    const hosts = ghostSecretInjectionScope(item, actualNetworkHosts);
+    return capItems.some((reviewed) => {
+      if (item.header !== reviewed.header || item.format !== reviewed.format) return false;
+      const reviewedHosts = ghostSecretInjectionScope(reviewed, capNetworkHosts);
+      return hosts.every((host) => reviewedHosts.some((pattern) => ghostNetworkHostPatternWithinCap(host, pattern)));
+    });
+  });
+}
+
 /**
  * 市场清单对真实包的 network 授权语义上限。
  *
@@ -2828,12 +2852,7 @@ export function ghostNetworkAuthorizationWithinCap(
   for (const secret of actualNetwork.secrets ?? []) {
     const cap = reviewedSecrets.get(secret.key);
     if (!cap || (secret.source ?? 'user') !== (cap.source ?? 'user')) return false;
-    if (secret.inject.header !== cap.inject.header || secret.inject.format !== cap.inject.format) {
-      return false;
-    }
-    const actualHosts = secret.inject.hosts ?? actualNetwork.hosts;
-    const reviewedHosts = cap.inject.hosts ?? reviewedNetwork.hosts;
-    if (!isHostPatternSubset(actualHosts, reviewedHosts)) return false;
+    if (!ghostSecretInjectionsWithinCap(secret.inject, actualNetwork.hosts, cap.inject, reviewedNetwork.hosts)) return false;
     if (secret.url !== undefined && secret.url !== cap.url) return false;
     if (secret.hint !== undefined && secret.hint !== cap.hint) return false;
     if (
@@ -5210,106 +5229,13 @@ function validateGhostManifestInput(value: unknown, preserveHistoricalTasks: boo
             };
           }
         }
-        if (!isPlainObject(s.inject)) {
-          return {
-            ok: false,
-            reason: `network.secrets[${JSON.stringify(s.key)}].inject 必填(凭证要声明注入到哪个请求头)`,
-          };
+        // 协议只检查注入形态，桌面保留对官方插件身份的额外约束。
+        if (source === 'gh-cli' && raw.id !== 'cindy-github') {
+          return { ok: false, reason: 'network.secrets[].source 为 gh-cli 时仅允许官方 cindy-github 插件使用' };
         }
-        const inj = s.inject as Record<string, unknown>;
-        if (typeof inj.header !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(inj.header)) {
-          return {
-            ok: false,
-            reason: 'network.secrets[].inject.header 必须是 1–64 位字母/数字/连字符的头名',
-          };
-        }
-        if (GHOST_NETWORK_FORBIDDEN_INJECT_HEADERS.includes(inj.header.toLowerCase())) {
-          return {
-            ok: false,
-            reason: `network.secrets[].inject.header 不允许使用协议关键头 ${JSON.stringify(inj.header)}`,
-          };
-        }
-        if (
-          typeof inj.format !== 'string' ||
-          inj.format.length === 0 ||
-          inj.format.length > 200 ||
-          inj.format.split('{value}').length !== 2
-        ) {
-          return {
-            ok: false,
-            reason:
-              'network.secrets[].inject.format 必须是 ≤200 字符且恰含一个 {value} 占位的字符串(如 "Bearer {value}")',
-          };
-        }
-        let injectHosts: string[] | undefined;
-        if (inj.hosts !== undefined) {
-          if (!Array.isArray(inj.hosts) || inj.hosts.length === 0) {
-            return {
-              ok: false,
-              reason: 'network.secrets[].inject.hosts 必须是非空数组(或省略 = 全部白名单域名)',
-            };
-          }
-          injectHosts = [];
-          for (const ih of inj.hosts) {
-            if (typeof ih !== 'string' || !hosts.includes(ih.trim().toLowerCase())) {
-              return {
-                ok: false,
-                reason: `network.secrets[].inject.hosts 含 ${JSON.stringify(ih)}——必须逐字取自 network.hosts 声明条目`,
-              };
-            }
-            const ihNorm = ih.trim().toLowerCase();
-            if (injectHosts.includes(ihNorm)) {
-              return {
-                ok: false,
-                reason: `network.secrets[].inject.hosts 含重复条目 ${JSON.stringify(ih)}`,
-              };
-            }
-            injectHosts.push(ihNorm);
-          }
-        }
-        if (source === 'oidc-token') {
-          if (inj.header !== 'Authorization' || inj.format !== 'Bearer {value}') {
-            return {
-              ok: false,
-              reason:
-                'network.secrets[].source 为 oidc-token 时 inject 必须是 Authorization: Bearer {value}',
-            };
-          }
-          if (injectHosts === undefined) {
-            return {
-              ok: false,
-              reason:
-                'network.secrets[].source 为 oidc-token 时必须显式声明非空 inject.hosts，限制企业身份令牌的流向',
-            };
-          }
-          if (injectHosts.some((host) => host.startsWith('*.'))) {
-            return {
-              ok: false,
-              reason:
-                'network.secrets[].source 为 oidc-token 时 inject.hosts 只允许精确域名，不允许通配',
-            };
-          }
-        }
-        if (source === 'gh-cli') {
-          if (raw.id !== 'cindy-github') {
-            return {
-              ok: false,
-              reason: 'network.secrets[].source 为 gh-cli 时仅允许官方 cindy-github 插件使用',
-            };
-          }
-          if (
-            inj.header !== 'Authorization' ||
-            inj.format !== 'Bearer {value}' ||
-            injectHosts?.length !== 1 ||
-            injectHosts[0] !== 'api.github.com'
-          ) {
-            return {
-              ok: false,
-              reason:
-                'network.secrets[].source 为 gh-cli 时 inject 必须固定为 api.github.com 的 Authorization: Bearer {value}',
-            };
-          }
-        }
+        const injectParse = parseGhostSecretInject(s.inject, s.key, hosts, source);
+        if (!injectParse.ok) return injectParse;
+        const injections = injectParse.injections;
         // oauth(source: 'oauth' 时必填):主机托管 OAuth 授权详单。授权页与
         // token 端点域名都必须落在 hosts 白名单内——确认框展示的域名集合就是
         // 全部出网面(clientSecret 只流向 tokenUrl,授权只发生在 authorizeUrl)。
@@ -5799,7 +5725,7 @@ function validateGhostManifestInput(value: unknown, preserveHistoricalTasks: boo
         }
         const check = s.check === undefined ? undefined : parseGhostSecretCheck(s.check,
           (host) => hosts.some((pattern) => ghostNetworkHostMatches(pattern, host))
-            && (injectHosts ?? hosts).some((pattern) => ghostNetworkHostMatches(pattern, host)));
+            && injections.some((item) => (item.hosts ?? hosts).some((pattern) => ghostNetworkHostMatches(pattern, host))));
         if (s.check !== undefined && (!check || (source !== undefined && source !== 'user'))) {
           return { ok: false, reason: 'network.secrets[].check requires a user secret, a declared injection host, and a bounded response mapping' };
         }
@@ -5809,11 +5735,7 @@ function validateGhostManifestInput(value: unknown, preserveHistoricalTasks: boo
           ...(source !== undefined ? { source } : {}),
           ...(s.hint !== undefined ? { hint: s.hint as string } : {}),
           ...(s.url !== undefined ? { url: s.url as string } : {}),
-          inject: {
-            header: inj.header,
-            format: inj.format,
-            ...(injectHosts !== undefined ? { hosts: injectHosts } : {}),
-          },
+          inject: injectParse.inject,
           ...(exchange !== undefined ? { exchange } : {}),
           ...(check ? { check } : {}),
           ...(oauth !== undefined ? { oauth } : {}),

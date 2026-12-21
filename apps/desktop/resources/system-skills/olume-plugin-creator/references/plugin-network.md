@@ -64,6 +64,14 @@ tail 也能画来写),DELETE 清除。红线:收单即交,不许把 key 落进 /
 BroadcastChannel、日志或任何自存路径(review 必查)。凭证只会注入到它
 `inject.hosts` 声明的域名请求,重定向出域也不会跟着走。用户没填时 cindy.fetch
 返回结构化错误,把 message 原样告诉用户即可(里面带了去哪填的指引)。
+
+同一凭证要以不同请求头进入不同服务（例如 MCP 网关要 `Authorization: Bearer` 加
+`X-User-Token`，开放接口要 `X-Api-Token`）时，`inject` 写成 1–4 项的数组，每项仍是
+`{ header, format, hosts? }`。请求命中哪几项的范围就注入哪几项，同一凭证内头名不得重复
+（大小写不敏感）；插件自己设置的这些头一律先被剥除。更新时每一项都必须落在已批准的
+某一项之内（同头名、同模板、域名不扩大），新增请求头或扩大域名需要重新确认。
+`oidc-token` 与 `gh-cli` 只能写单个对象。旧版 OLUME 不支持数组写法，单个对象仍然可用。
+
 **可选的凭证校验**：普通 user secret 可声明 check：
 `{ url, bodyFormat, validPath, validValue, expiresAtPath?, expiresAtFormat? }`。
 url 必须是 HTTPS 默认端口且命中该凭证的 inject.hosts 与 network.hosts；bodyFormat

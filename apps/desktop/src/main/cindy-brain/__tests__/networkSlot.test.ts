@@ -516,6 +516,52 @@ describe('networkSlot · headers 消毒与凭证注入', () => {
     expect(Object.keys(hop2).some((k) => k.toLowerCase() === 'x-subscription-token')).toBe(false);
     expect(hop2['X-Api-Key']).toBe('Bearer tvly-secret');
   });
+
+  it('inject 数组按每项的域名范围注入多个请求头,未命中的项与伪造头都不出网', async () => {
+    const network: GhostNetworkNeeds = {
+      hosts: ['mcp-gw.example.com', 'api.example.com'],
+      secrets: [{
+        key: 'account',
+        label: 'Account',
+        inject: [
+          { header: 'Authorization', format: 'Bearer {value}', hosts: ['mcp-gw.example.com'] },
+          { header: 'x-user-access-token', format: '{value}', hosts: ['mcp-gw.example.com'] },
+          { header: 'x-acs-access-token', format: '{value}', hosts: ['api.example.com'] },
+        ],
+      }],
+    };
+    const { slot, fetchImpl } = makeSlot({
+      getGhost: () => fakeGhost({ network }),
+      readSecret: vi.fn((_ghostId: string, key: string) => (key === 'account' ? 'user-token' : null)),
+    });
+
+    await slot.handleFetchRequest('web-search', {
+      url: 'https://mcp-gw.example.com/server/1',
+      headers: { 'X-ACS-ACCESS-TOKEN': 'forged', 'X-User-Access-Token': 'forged' },
+    });
+    const mcpHeaders = fetchImpl.mock.calls[0][1].headers as Record<string, string>;
+    expect(mcpHeaders.Authorization).toBe('Bearer user-token');
+    expect(mcpHeaders['x-user-access-token']).toBe('user-token');
+    expect(Object.keys(mcpHeaders).filter((key) => key.toLowerCase().startsWith('x-')).sort())
+      .toEqual(['x-user-access-token']);
+
+    await slot.handleFetchRequest('web-search', { url: 'https://api.example.com/v1.0/contact' });
+    const apiHeaders = fetchImpl.mock.calls[1][1].headers as Record<string, string>;
+    expect(apiHeaders['x-acs-access-token']).toBe('user-token');
+    expect(apiHeaders.Authorization).toBeUndefined();
+    expect(apiHeaders['x-user-access-token']).toBeUndefined();
+
+    // 同一请求跨过两个已批准域名，目标站只应收到它自己声明的头。
+    fetchImpl.mockClear();
+    fetchImpl.mockResolvedValueOnce(fakeResponse({
+      status: 302, headers: { location: 'https://api.example.com/next' },
+    }));
+    const result = await slot.handleFetchRequest('web-search', { url: 'https://mcp-gw.example.com/start' });
+    expect(result.ok).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl.mock.calls[0][1].headers).toMatchObject(mcpHeaders);
+    expect(fetchImpl.mock.calls[1][1].headers).toEqual(apiHeaders);
+  });
 });
 
 describe('networkSlot · 重定向逐跳守门', () => {

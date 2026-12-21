@@ -1,5 +1,6 @@
 import { parsePluginObjectUrl, type PluginObjectUrlOptions } from './deliveryObjectUrl.js';
 import {
+  GHOST_MANIFEST_SUMMARY_MAX_CHARS,
   ghostManifestUsesOidcToken,
   isValidGhostId,
   validateStoredGhostManifest,
@@ -122,6 +123,7 @@ export interface VisiblePluginSummary {
   ghostId: string;
   name: string;
   description: string | null;
+  whenToUse?: string;
   author: string | null;
   displayAuthor?: string | null;
   marketCategory?: string;
@@ -142,6 +144,7 @@ export interface VisiblePluginDetail {
   ghostId: string;
   name: string;
   description: string | null;
+  whenToUse?: string;
   author: string | null;
   displayAuthor?: string | null;
   marketCategory?: string;
@@ -337,6 +340,14 @@ function parseScopedNamespace(raw: Record<string, unknown>, scope: PluginScope, 
   return identity;
 }
 
+/** 服务端摘要、旧服务详情和自定义源共用同一展示规则，不改写原始清单。 */
+export function normalizePluginWhenToUse(value: unknown): string | undefined {
+  const whenToUse = typeof value === 'string'
+    ? value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim()
+    : '';
+  return whenToUse && whenToUse.length <= GHOST_MANIFEST_SUMMARY_MAX_CHARS ? whenToUse : undefined;
+}
+
 function parseVisiblePluginBase(
   value: unknown,
   path: string,
@@ -346,6 +357,7 @@ function parseVisiblePluginBase(
   ghostId: string;
   name: string;
   description: string | null;
+  whenToUse?: string;
   author: string | null;
   displayAuthor?: string | null;
   marketCategory?: string;
@@ -369,6 +381,7 @@ function parseVisiblePluginBase(
   if (typeof raw.defaultInstall !== 'boolean') {
     throw new PluginProtocolError(`${path}.defaultInstall 必须是 boolean`);
   }
+  const whenToUse = normalizePluginWhenToUse(raw.whenToUse);
   return {
     raw,
     id: raw.id,
@@ -376,6 +389,7 @@ function parseVisiblePluginBase(
     name: string(raw.name, `${path}.name`),
     description:
       raw.description === null ? null : string(raw.description, `${path}.description`, 300),
+    ...(whenToUse ? { whenToUse } : {}),
     author: raw.author === null ? null : string(raw.author, `${path}.author`),
     ...(raw.displayAuthor === undefined ? {} : { displayAuthor: raw.displayAuthor === null ? null : string(raw.displayAuthor, `${path}.displayAuthor`, 100) }),
     ...(scope === 'public' && typeof raw.marketCategory === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(raw.marketCategory)

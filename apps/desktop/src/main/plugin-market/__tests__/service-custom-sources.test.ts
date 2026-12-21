@@ -259,6 +259,7 @@ function writeLocalMarket(
     version?: string;
     minCindyVersion?: string;
     icon?: string;
+    whenToUse?: string;
     iconBytes?: string | Buffer;
   }>,
 ): string {
@@ -274,6 +275,7 @@ function writeLocalMarket(
           plugin.version ?? '1.0.0',
           plugin.icon ? { icon: plugin.icon } : {},
         ),
+        ...(plugin.whenToUse !== undefined ? { whenToUse: plugin.whenToUse } : {}),
         ...(plugin.minCindyVersion ? { minCindyVersion: plugin.minCindyVersion } : {}),
       }),
     );
@@ -365,7 +367,9 @@ describe('PluginMarketService 自定义市场聚合', () => {
   it('appends custom market items after server items with source identity', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cindy-custom-fixture-'));
     roots.push(root);
-    const dir = writeLocalMarket(root, 'team-lib', [{ rel: 'plugins/alpha', id: 'alpha' }]);
+    const dir = writeLocalMarket(root, 'team-lib', [
+      { rel: 'plugins/alpha', id: 'alpha', whenToUse: ' \u202e汇总任务\u200f ' },
+    ]);
     const h = harness([serverSummary()], [{ name: 'team-lib', dir }]);
 
     const snapshot = await h.service.snapshot();
@@ -376,6 +380,7 @@ describe('PluginMarketService 自定义市场聚合', () => {
     expect(server?.sourceType).toBe('server');
     expect(server?.sourceMarketName).toBeNull();
     expect(custom).toMatchObject({
+      whenToUse: '汇总任务',
       pluginId: customMarketPluginId('team-lib', 'alpha'),
       ghostId: 'alpha',
       releaseId: customMarketReleaseId('team-lib', 'alpha', '1.0.0'),
