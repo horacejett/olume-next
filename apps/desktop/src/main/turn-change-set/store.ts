@@ -26,6 +26,7 @@ import { parseGitDiffs } from '../git-review/diffParser.js';
 import { GitRunError, runGit } from '../git-review/gitRunner.js';
 import { getDbClient } from '../localDb/client/current.js';
 import { createLogger } from '../logger.js';
+import { isTrustedAppRendererWindow } from '../security/trustedAppRenderer.js';
 import { detectSensitivePath } from '../security/sensitivePath.js';
 import * as broadcastTap from '../device-link/broadcast-tap.js';
 import { MAKER_PUSH } from '../maker-ipc/channels.js';
@@ -764,11 +765,11 @@ function broadcastUpdated(
   payload: TurnChangeSetUpdatedPayload,
   ownerScope = broadcastTap.captureDataOwnerBroadcastScope(),
 ): void {
-  if (!broadcastTap.isDataOwnerBroadcastScopeCurrent(ownerScope)) return;
+  if (!ownerScope.ownerStamp?.dataOwnerId || !broadcastTap.isDataOwnerBroadcastScopeCurrent(ownerScope)) return;
   broadcastTap.tapWindowBroadcast(MAKER_PUSH.TURN_CHANGE_SET_UPDATED, payload, ownerScope.ownerStamp);
   for (const win of BrowserWindow.getAllWindows()) {
-    if (win.isDestroyed()) continue;
     try {
+      if (!isTrustedAppRendererWindow(win)) continue;
       win.webContents.send(MAKER_PUSH.TURN_CHANGE_SET_UPDATED, payload, ownerScope.ownerStamp);
     } catch (error) {
       log.warn('renderer turn change-set broadcast failed', { error });
