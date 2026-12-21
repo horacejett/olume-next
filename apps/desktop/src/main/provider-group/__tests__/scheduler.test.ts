@@ -1,5 +1,5 @@
 /**
- * 组策略(provider-groups.md §5)：只分给可用、未暂停、没试过的电脑；优先未满载；最急着用的额度先用。
+ * 组策略(provider-groups.md §5)：只分给可用、未暂停、没试过的电脑；不超过显式上限；最急着用的额度先用。
  */
 import { describe, expect, it } from 'vitest';
 
@@ -28,10 +28,10 @@ describe('pickProviderGroupMember', () => {
     expect(pickProviderGroupMember([m('a', { running: 2 }), m('b', { running: 1 }), m('c', { running: 1 })], 'least')).toBe('b');
   });
 
-  it('prefers computers under their limit and falls back to the least busy when all are full', () => {
+  it('keeps legacy strategies within the explicit limit when all members are full', () => {
     const members = [m('a', { running: 4 }), m('b', { running: 3 })];
     expect(pickProviderGroupMember(members, 'order')).toBe('b');
-    expect(pickProviderGroupMember([m('a', { running: 5 }), m('b', { running: 4 })], 'order')).toBe('b');
+    expect(pickProviderGroupMember([m('a', { running: 5 }), m('b', { running: 4 })], 'order')).toBeNull();
   });
 
   it('round robin continues after the last picked computer and wraps around', () => {
@@ -47,11 +47,10 @@ describe('pickProviderGroupMember', () => {
     expect(pickProviderGroupMember(members, 'weight', { random: () => 0.5 })).toBe('b');
   });
 
-  it('keeps concurrency limits ahead of quota urgency, including the all-full fallback', () => {
+  it('keeps concurrency limits ahead of quota urgency, including the all-full case', () => {
     const urgent = m('urgent', { urgency: 5, running: 4 });
     expect(pickProviderGroupMember([urgent, m('calm', { urgency: 0.5 })], 'least')).toBe('calm');
-    // 都满了时仍然先用最急的，而不是单看谁更空。
-    expect(pickProviderGroupMember([m('emptier', { urgency: 0.5, running: 4 }), { ...urgent, running: 6 }], 'least')).toBe('urgent');
+    expect(pickProviderGroupMember([m('emptier', { urgency: 0.5, running: 4 }), { ...urgent, running: 6 }], 'least')).toBeNull();
   });
 });
 

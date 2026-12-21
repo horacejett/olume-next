@@ -26,7 +26,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Tip } from '@/components/ui/tooltip';
 import { useOptionalAuthDeviceId } from '@/contexts/AuthContext';
@@ -34,8 +33,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 import {
-  PROVIDER_GROUP_MAX_LIMIT,
-  PROVIDER_GROUP_MAX_WEIGHT,
+  concurrencyLimitPatch,
   PROVIDER_GROUP_STRATEGIES,
   providerGroupDeviceCount,
   type ProviderGroupConfig,
@@ -48,6 +46,7 @@ import { GroupMemberPace } from './GroupMemberPace';
 import { GroupMemberQuota, groupMemberQuotaTarget } from './GroupMemberQuota';
 import { GroupMemberReshare, reshareSummaryText } from './GroupMemberReshare';
 import { GroupMemberDetailsButton, GroupMemberVersion } from './GroupMemberVersion';
+import { ProviderGroupLimitSelect, ProviderGroupWeightSelect } from './ProviderGroupAllocationControls';
 import { ProviderGroupAddDialog } from './ProviderGroupAddDialog';
 import {
   groupProviderGroupItems,
@@ -64,8 +63,6 @@ import { providerManagementErrorKey } from './providerManagement';
 const SELECTABLE_STRATEGIES = PROVIDER_GROUP_STRATEGIES.filter((value) => value !== 'usage');
 const selectableStrategy = (strategy: ProviderGroupStrategy): ProviderGroupStrategy =>
   strategy === 'usage' ? 'least' : strategy;
-const LIMIT_OPTIONS = Array.from({ length: PROVIDER_GROUP_MAX_LIMIT }, (_, i) => String(i + 1));
-const WEIGHT_OPTIONS = ['1', '2', '3', '5', '10', '20', '50', String(PROVIDER_GROUP_MAX_WEIGHT)];
 
 export function ProviderGroupSection({ providerId, providerName, deviceId, deviceName, initialConfig, remoteProvider, fastPolicySupported, onConfigChange }: {
   providerId: string;
@@ -483,24 +480,11 @@ function MemberRow({
             </span>
           </GroupMemberDetailsButton>
           <div className="flex shrink-0 items-center gap-1.5">
-            <Select
-              label={t('providerGroup.member.limitAria', { name: label })}
-              value={String(member.limit)}
-              options={LIMIT_OPTIONS.map((value) => ({ value, label: t('providerGroup.member.limitOption', { count: Number(value) }) }))}
-              onValueChange={(value) => onChange({ limit: Number(value) })}
-              disabled={disabled}
-              className="w-[104px]"
-            />
+            <ProviderGroupLimitSelect name={label} member={member} disabled={disabled}
+              onChange={limit => onChange(concurrencyLimitPatch(limit))} />
             {strategy === 'weight' && (
-              <Select
-                label={t('providerGroup.member.weightAria', { name: label })}
-                value={String(member.weight)}
-                options={WEIGHT_OPTIONS.map((value) => ({ value, label: t('providerGroup.member.weightOption', { weight: value }) }))}
-                onValueChange={(value) => onChange({ weight: Number(value) })}
-                disabled={disabled}
-                /* 权重最大 100，各语言的「权重 100」都比「上限 16」长：按内容定宽，避免 trigger 自己截断。 */
-                className="w-[120px]"
-              />
+              <ProviderGroupWeightSelect name={label} weight={member.weight} disabled={disabled}
+                onChange={weight => onChange({ weight })} />
             )}
             <Switch
               checked={!member.paused}

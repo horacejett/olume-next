@@ -21,10 +21,32 @@ export const PROVIDER_GROUP_STRATEGIES: readonly ProviderGroupStrategy[] = ['lea
 
 export type ProviderGroupMemberKind = 'local' | 'device' | 'share';
 
-/** 每台组内电脑默认同时接几个任务。 */
+/** 旧配置的占位值。只有显式设置的 4 才作为并发上限。 */
 export const PROVIDER_GROUP_DEFAULT_LIMIT = 4;
 /** 远程 Agent 对每个控制端最多 16 个任务，组内电脑的并发上限不超过它。 */
 export const PROVIDER_GROUP_MAX_LIMIT = 16;
+
+export function effectiveConcurrencyLimit(entry: { limit: number; limitSet?: boolean }): number {
+  return entry.limitSet === true || entry.limit !== PROVIDER_GROUP_DEFAULT_LIMIT
+    ? entry.limit
+    : Number.POSITIVE_INFINITY;
+}
+
+export function concurrencyLimitPatch(limit: number | null): { limit: number; limitSet: true | undefined } {
+  return limit === null ? { limit: PROVIDER_GROUP_DEFAULT_LIMIT, limitSet: undefined } : { limit, limitSet: true };
+}
+
+export const CONCURRENCY_LIMIT_UNLIMITED = 'unlimited';
+export const CONCURRENCY_LIMIT_OPTIONS: readonly string[] = [
+  CONCURRENCY_LIMIT_UNLIMITED,
+  ...Array.from({ length: PROVIDER_GROUP_MAX_LIMIT }, (_, i) => String(i + 1)),
+];
+export function concurrencyLimitOptionValue(entry: { limit: number; limitSet?: boolean }): string {
+  return Number.isFinite(effectiveConcurrencyLimit(entry)) ? String(entry.limit) : CONCURRENCY_LIMIT_UNLIMITED;
+}
+export function concurrencyLimitFromOption(value: string): number | null {
+  return value === CONCURRENCY_LIMIT_UNLIMITED ? null : Number(value);
+}
 export const PROVIDER_GROUP_DEFAULT_WEIGHT = 1;
 export const PROVIDER_GROUP_MAX_WEIGHT = 100;
 /**
@@ -53,6 +75,7 @@ export interface ProviderGroupMember {
   hostDeviceId?: string;
   /** 并发上限：只统计经本组分到这台的任务。 */
   limit: number;
+  limitSet?: true;
   weight: number;
   /** 暂停组内新任务分配；本机成员只暂停接收外部新任务，不影响本机自用或已有任务。 */
   paused: boolean;
@@ -98,7 +121,7 @@ export interface ProviderGroupMemberStatus {
   providerName?: string;
   /** 分享来的电脑：分享者昵称。 */
   ownerName?: string;
-  /** Cindy 应用版本；缺失表示旧端或分享来源未提供，不是 remote-agent 协议版本。 */
+  /** OLUME 应用版本；缺失表示旧端或分享来源未提供，不是 remote-agent 协议版本。 */
   appVersion?: string;
   /** 仅描述接收分享任务的能力，不改变主人自己的可用状态。 */
   guestSupport?: ProviderGroupGuestSupport;
@@ -107,6 +130,7 @@ export interface ProviderGroupMemberStatus {
   /** 经本组分到这台、正在运行的任务数。 */
   running: number;
   limit: number;
+  limitSet?: true;
   weight: number;
   paused: boolean;
   /** 冷却到何时(unix ms)。 */
@@ -188,7 +212,7 @@ export interface ProviderGroupReshareGuest {
 }
 
 export interface ProviderGroupReshareSummary {
-  /** needs-update = 那台的 Cindy 太旧，给不出同意；unknown = 还没问到。 */
+  /** needs-update = 那台的 OLUME 太旧，给不出同意；unknown = 还没问到。 */
   support: 'supported' | 'needs-update' | 'unknown';
   guests: ProviderGroupReshareGuest[];
 }
@@ -347,6 +371,7 @@ function normalizeMember(raw: unknown, groupProviderId: string): ProviderGroupMe
     ...(providerName ? { providerName } : {}),
     ...(hostDeviceId ? { hostDeviceId } : {}),
     limit: clampInt(value.limit, 1, PROVIDER_GROUP_MAX_LIMIT, PROVIDER_GROUP_DEFAULT_LIMIT),
+    ...(value.limitSet === true ? { limitSet: true as const } : {}),
     weight: clampInt(value.weight, 1, PROVIDER_GROUP_MAX_WEIGHT, PROVIDER_GROUP_DEFAULT_WEIGHT),
     paused: value.paused === true,
   };
@@ -523,7 +548,7 @@ export type ProviderGroupRemotePick =
   /** 那个供应商现在没有组(组被删了或旧版本)：照常直接在组所在电脑上运行。 */
   | { kind: 'none' }
   | { kind: 'member'; member: Pick<ProviderGroupMember, 'key' | 'kind' | 'agentDeviceId' | 'providerId'>; label: string }
-  | { kind: 'unavailable'; usageLimit?: ProviderGroupUsageLimit };
+  | { kind: 'unavailable'; usageLimit?: ProviderGroupUsageLimit; full?: true };
 
 /** 一次最多报告的运行中任务数(每台电脑的任务上限远低于此)。 */
 export const PROVIDER_GROUP_REMOTE_MAX_LEASES = 512;
@@ -689,6 +714,7 @@ export function parseProviderGroupRemotePick(raw: unknown, groupProviderId: stri
     const limit = value.usageLimit as Partial<ProviderGroupUsageLimit> | null | undefined;
     const reset = limit?.resetAtMs;
     const valid = limit && (reset === null || (typeof reset === 'number' && Number.isSafeInteger(reset) && reset > 0));
+    if (value.full === true) return { kind: 'unavailable', full: true };
     return { kind: 'unavailable', ...(valid ? { usageLimit: { resetAtMs: reset } as ProviderGroupUsageLimit } : {}) };
   }
   if (value.kind !== 'member') return { kind: 'none' };
@@ -766,6 +792,7 @@ export function parseProviderGroupRemoteView(raw: unknown, groupProviderId: stri
       ...(reason ? { reason } : {}),
       running: count(item.running, 10_000),
       limit: member.limit,
+      ...(member.limitSet ? { limitSet: true as const } : {}),
       weight: member.weight,
       paused: member.paused,
       ...(coolingUntil !== undefined ? { coolingUntil } : {}),

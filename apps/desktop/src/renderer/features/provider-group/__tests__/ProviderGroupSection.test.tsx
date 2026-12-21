@@ -70,6 +70,7 @@ const MINI = {
   providerId: 'anthropic-1a2b3c4d',
   label: 'Mac mini',
   limit: 4,
+  limitSet: true as const,
   weight: 1,
   paused: false,
 };
@@ -254,7 +255,8 @@ describe('ProviderGroupSection', () => {
     expect(rows[0].getAttribute('data-member-state')).toBe('available');
     // 运行数在状态行，上限只在下拉里：同一个数字不出现两次。
     expect(within(rows[0]).getByText('providerGroup.member.runningCount:{"count":1}')).toBeTruthy();
-    expect(within(rows[0]).getByText('providerGroup.member.limitOption:{"count":4}')).toBeTruthy();
+    expect(within(rows[0]).getByText('providerGroup.member.limitUnlimited')).toBeTruthy();
+    expect(within(rows[1]).getByText('providerGroup.member.limitOption:{"count":4}')).toBeTruthy();
     expect(within(rows[1]).queryByText(/providerGroup\.member\.runningCount/)).toBeNull();
     expect(rows[1].getAttribute('data-member-state')).toBe('cooling');
     expect(within(rows[1]).getByText(/providerGroup\.member\.status\.coolingUntil/)).toBeTruthy();

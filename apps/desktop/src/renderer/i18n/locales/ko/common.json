@@ -986,6 +986,7 @@
         "usedExpected": "{{used}}% 사용, 기준 {{expected}}%"
       },
       "limitAria": "{{name}}의 동시 실행 한도",
+      "limitUnlimited": "제한 없음",
       "limitOption_other": "한도 {{count}}",
       "weightAria": "{{name}}의 가중치",
       "weightOption": "가중치 {{weight}}",

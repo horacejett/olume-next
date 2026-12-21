@@ -58,7 +58,7 @@ function deps(overrides: Partial<ProviderGroupRemoteHandlerDeps> = {}) {
   let ownerCurrent = true;
   const externalLoad = createProviderGroupExternalLoad({ now: () => now });
   const router = {
-    pick: vi.fn(async (input: ProviderGroupPickInput) => {
+    pick: vi.fn<ProviderGroupRouter['pick']>(async (input) => {
       input.onPicked?.(MINI.key);
       return { kind: 'member' as const, member: MINI, label: 'Mini', resolved: [] };
     }),
@@ -125,10 +125,19 @@ describe('provider-group:remote', () => {
     expect(rebalanceDecision).toHaveBeenCalledWith('s1', MINI.key, false, 'message-a');
   });
 
+  it('keeps a full provider group distinct from exhausted quota across the same-account client and host', async () => {
+    const d = deps();
+    d.router.pick.mockResolvedValueOnce({ kind: 'unavailable', resolved: [], full: true, usageLimit: { resetAtMs: 5_000_000 } });
+    const client = createProviderGroupRemoteClient(async (_device, _channel, args) => ({
+      ok: true, result: await handleProviderGroupRemote(d, 'laptop', args[0]),
+    }));
+    expect(await client.pick('mini', { ...PICK, agentKind: 'claude-code' })).toEqual({ kind: 'unavailable', full: true });
+  });
+
   // Unit protocol regression: the real host/client used to discard the reset at both boundaries.
   it.each([null, 5_000_000])('preserves verified quota exhaustion across computers (reset=%s)', async (resetAtMs) => {
     const d = deps();
-    d.router.pick.mockResolvedValueOnce({ kind: 'unavailable', resolved: [], usageLimit: { resetAtMs } } as never);
+    d.router.pick.mockResolvedValueOnce({ kind: 'unavailable', resolved: [], usageLimit: { resetAtMs } });
     const client = createProviderGroupRemoteClient(async (_device, _channel, args) => ({
       ok: true, result: await handleProviderGroupRemote(d, 'laptop', args[0]),
     }));
@@ -209,7 +218,7 @@ describe('provider-group:remote', () => {
 
   it('reports that no computer can take the task', async () => {
     const d = deps();
-    d.router.pick.mockResolvedValueOnce({ kind: 'unavailable', resolved: [] } as never);
+    d.router.pick.mockResolvedValueOnce({ kind: 'unavailable', resolved: [] });
     expect(await handleProviderGroupRemote(d, 'laptop', PICK)).toEqual({ kind: 'unavailable' });
   });
 
