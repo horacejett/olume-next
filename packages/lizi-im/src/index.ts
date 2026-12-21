@@ -177,3 +177,5 @@ export type {
   BindingChangeEvent,
   BindingChangeListener,
 } from './binding/index.js';
+
+export { GROUP_HISTORY_NOTE, QUOTE_AS_REQUEST_NOTE } from './inboundFacts.js';

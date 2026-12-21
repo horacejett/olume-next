@@ -100,6 +100,7 @@ export function createMessageHandler(
     event: IMMessageEvent,
     accountGeneration: ImAccountGeneration,
   ): Promise<void> {
+    event.assertCurrent?.();
     log.info(
       `processOne sender=...${event.senderId.slice(-8)} chat=...${event.chatId.slice(-8)} ` +
         `textLen=${event.text.length} att=${event.attachments.length} unsupported=${event.unsupported.length}`,
@@ -262,6 +263,7 @@ export function createMessageHandler(
           }
         : undefined;
       try {
+        event.assertCurrent?.();
         await slash.handleSlashCommand(event.text, {
           botContextId: event.contextId,
           userId: event.senderId,
@@ -386,6 +388,7 @@ export function createMessageHandler(
     // 受保护内容时返回 null, 完全退回原行为(见 persistInboundUserMessageEarly)。
     let prePersisted: { sessionId: string; clientId: string } | null = null;
     if (adapter.prepareAgentTurnText) {
+      event.assertCurrent?.();
       handedOverAck = event.messageId ? ackProcessingEarly(im, event.messageId) : null;
       try {
         if (!notificationSessionId) {
@@ -409,6 +412,7 @@ export function createMessageHandler(
         log.warn(`early user-message persist failed (non-fatal): ${msg}`);
       }
       try {
+        event.assertCurrent?.();
         prepared = await adapter.prepareAgentTurnText(event);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -445,8 +449,19 @@ export function createMessageHandler(
       : '';
     const deliveredReply = prepared?.replyContext ??
       (!adapter.prepareAgentTurnText ? event.replyContext : undefined);
+    const assertCurrent = channelToolScope?.assertCurrent ?? event.assertCurrent;
+    const isInputCurrent = () => {
+      try {
+        assertCurrent?.();
+        return true;
+      } catch {
+        return false;
+      }
+    };
     try {
+      assertCurrent?.();
       await turnRunner.runAgentTurn({
+        ...(assertCurrent ? { beforeProviderStart: async () => { assertCurrent(); }, isInputCurrent } : {}),
         ...(notificationSessionId ? {
           notificationSessionId,
           revalidateNotificationReply: async () => {
@@ -525,6 +540,12 @@ export function createMessageHandler(
         },
       });
     } catch (err) {
+      // 频道已撤销或连接被替换时，不向新授权的目的地发送旧任务的错误提示。
+      if (!isInputCurrent()) {
+        const reactionId = await handedOverAck;
+        if (reactionId) await im.removeMessageReaction?.(event.messageId, reactionId).catch(() => undefined);
+        return;
+      }
       const msg = err instanceof Error ? err.message : String(err);
       log.error(`runAgentTurn threw: ${msg}`);
       // 本条消息自己开了话题(groupContextLane)时, 开场白卡还没被流式认领 —

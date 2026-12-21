@@ -26,7 +26,9 @@ import type {
   SessionSendResult,
   TurnPermissionPolicy,
 } from '@cindy/maker-core';
-import { formatImPdfReference, type ChannelIM } from '@cindy/im';
+import { DiscordIM, formatImPdfReference, type ChannelIM, type DiscordIMOptions, type IMHost, type IMMessageEvent } from '@cindy/im';
+import { buildDiscordAdapterCore } from '../../discord/adapterCore';
+import { desktopDiscordAdapterPorts } from '../../discord/adapter.desktop';
 import { setMainLocale } from '../../../i18n';
 import { enqueueAskCardPatch } from '../askCardPatchQueue';
 import { createSerializedConnectionLifecycle } from '../../connectionLifecycle';
@@ -608,6 +610,94 @@ describe('turnRunner send outcome policy (feishu adapter characterization)', () 
   afterEach(async () => {
     await runner?.disposeAllSessions();
     runner = null;
+  });
+
+  it.each([
+    ['done', false, true], ['done', true, true], ['error', false, true], ['error', true, true],
+    ['done', false, false], ['error', false, false],
+  ] as const)('commits only current Discord output (%s, lookup rejects=%s, revoked=%s) and drains its queue', async (terminal, rejects, revoked) => {
+    type Factory = NonNullable<DiscordIMOptions['gatewayFactory']>;
+    let appId = '2';
+    let events!: Parameters<Factory>[0];
+    let contents: string | null = null;
+    const persist = vi.fn((value: string) => { contents = value; });
+    const channel = { id: '20', guildId: '10', type: 0, isTextBased: () => true,
+      permissionsFor: () => ({ has: () => true }), messages: {}, send: vi.fn(async () => ({ id: '91' })) };
+    const sdk = { user: { id: '2' }, rest: { post: vi.fn(async () => ({ id: '90' })), delete: vi.fn(async () => {}) },
+      channels: { fetch: vi.fn(async () => channel), cache: new Map([['20', channel]]) } };
+    const secrets = new Map([['discord-bot-token', 'fake-not-a-token'], ['discord-owner-user-id', '1'], ['discord-bot-lifecycle-announcement', 'false']]);
+    const host: IMHost = {
+      secrets: { read: key => secrets.get(key) ?? null, write: () => true, remove() {}, isAvailable: () => true },
+      paths: { feishuMediaDir: '' }, httpPostForm: async () => ({ status: 200, body: {} }),
+      ipc: { handle() {}, broadcast() {}, throwIpcError() { throw new Error('invalid'); } },
+    };
+    const im = new DiscordIM(host, {
+      finalTextStorage: () => ({ key: 'test-owner', read: () => contents, write: persist, assertCurrent() {}, authorizationStamp: () => 'grant-1' }),
+      channelAccess: { read: () => ({ channels: [{ guildId: '10', channelId: '20' }] }) },
+      gatewayFactory: ev => {
+        events = ev;
+        return { get appId() { return appId; }, botTag: 'fake', client: sdk,
+          connect: async () => ev.onStatus({ kind: 'connected', appId: 'fake' }), destroy: async () => {} } as unknown as ReturnType<Factory>;
+      },
+    });
+    const lookupEntered = deferred<void>();
+    const lookupReleased = deferred<void>();
+    try {
+      await im.init();
+      const inbound = deferred<IMMessageEvent>();
+      im.onMessage(inbound.resolve);
+      events.onGuildMessage({ id: '8', guildId: '10', channelId: '20', channel,
+        author: { id: '1', username: 'Owner' }, content: '<@2> question', mentions: { has: () => true } } as never);
+      const event = await inbound.promise;
+      const output = buildDiscordAdapterCore(im, fakeAdapter.config, desktopDiscordAdapterPorts).output;
+      const commit = vi.spyOn(im, 'commitFinalText');
+      const start = vi.spyOn(im, 'startStreamingText');
+      const h = setupSession(async () => ({ accepted: true }));
+      runner = createTurnRunner({ ...fakeAdapter, channel: 'discord', im, output, silentQueue: true }, fakeRepo, fakeCards);
+      const firstComplete = vi.fn();
+      const args = { botContextId: '2', userId: event.senderId, userMessageId: event.messageId,
+        text: 'question', attachments: [], ackReactionIdPromise: null, beforeProviderStart: async () => undefined };
+      const first = await runner.dispatchAgentTurn({ ...args, queueMode: 'external', onTurnComplete: firstComplete });
+      if (first.kind !== 'accepted') throw new Error('expected accepted dispatch');
+      sdk.channels.fetch.mockImplementationOnce(async () => {
+        lookupEntered.resolve();
+        await lookupReleased.promise;
+        if (rejects) throw new Error('channel lookup failed');
+        return channel;
+      });
+      h.emit({ type: 'text', data: { text: 'old identity answer', isFinal: true } });
+      await lookupEntered.promise;
+      if (revoked) appId = '4';
+      const nextComplete = vi.fn();
+      await runner.runAgentTurn({ ...args, userMessageId: '20|9', onTurnComplete: nextComplete });
+      expect(h.send).toHaveBeenCalledOnce();
+      h.emit(terminal === 'done' ? { type: 'done', data: {} }
+        : { type: 'error', data: { message: 'provider failed', isTerminal: true } });
+      lookupReleased.resolve();
+      await expect(first.terminal).resolves.toMatchObject({ kind: terminal });
+      await waitForAssertion(() => expect(h.send).toHaveBeenCalledTimes(2));
+      expect(start).toHaveBeenCalledOnce();
+      if (revoked) {
+        expect(commit).not.toHaveBeenCalled();
+        expect(persist.mock.calls.flatMap(([value]) => (JSON.parse(value) as { entries: unknown[] }).entries)).toEqual([]);
+        expect(sdk.rest.post).not.toHaveBeenCalled();
+        expect(channel.send).not.toHaveBeenCalled();
+      } else {
+        expect(commit).toHaveBeenCalledOnce();
+        expect(sdk.rest.post).toHaveBeenCalledOnce();
+        expect(sdk.rest.post).toHaveBeenCalledWith('/channels/20/messages', {
+          body: expect.objectContaining({ content: expect.stringContaining(terminal === 'done' ? 'old identity answer' : '❌'), enforce_nonce: true }),
+        });
+        expect(sdk.rest.delete).toHaveBeenCalledWith('/channels/20/messages/91');
+        expect(persist).toHaveBeenCalled();
+      }
+      expect(firstComplete).toHaveBeenCalledOnce();
+      expect(nextComplete).not.toHaveBeenCalled();
+    } finally {
+      lookupReleased.resolve();
+      await runner?.disposeAllSessions(); runner = null;
+      await im.dispose();
+    }
   });
 
   it('keeps child events out of personal IM streaming, attachments and completion', async () => {
@@ -3005,7 +3095,7 @@ describe('turnRunner send outcome policy (feishu adapter characterization)', () 
 
   it.each(['rich-card', 'chunked-text'] as const)('quota recovery respects %s output capabilities', async (kind) => {
     const previousOutput = fakeAdapter.output;
-    const commitFinal = vi.fn(async (_payload: { text: string }) => undefined);
+    const commitFinal = vi.fn<(payload: { text: string }) => Promise<void>>(async () => undefined);
     if (kind === 'chunked-text') {
       fakeAdapter.output = {
         kind,
@@ -4668,7 +4758,6 @@ describe('初始流式输出面创建失败的收口降级(#2164)', () => {
         providerId: null,
       });
       let vendorOptionsDuringSync: Record<string, unknown> | undefined;
-      let localRunner!: ImTurnRunner;
       const channelDefaultRoute = {
         previewSwitchTarget: vi.fn(async () => ({
           agentKind: 'claude-code' as const,
@@ -4682,7 +4771,7 @@ describe('初始流式输出面创建失败的收口降级(#2164)', () => {
         }),
       };
       const acquirePendingAgentSwitch = vi.fn(async () => vi.fn());
-      localRunner = createTurnRunner(fakeAdapter, fakeRepo, fakeCards, {
+      const localRunner = createTurnRunner(fakeAdapter, fakeRepo, fakeCards, {
         acquirePendingAgentSwitch,
         channelDefaultRoute,
       });

@@ -4357,7 +4357,65 @@
     },
     "discordBot": {
       "title": "Discord 机器人",
-      "description": "绑定你自建的 Discord Bot，在 Discord 私聊里连接 {{appName}}。",
+      "description": "在 Discord 私信或已授权的服务器频道中使用 {{appName}}。",
+      "channels": {
+        "title": "服务器频道",
+        "summary": {
+          "unknown": "读取中…",
+          "off": "未开启",
+          "on": "已开启 {{count}} 个服务器"
+        },
+        "hint": "在已授权的文字频道中 @ BOT 即可发起对话。各频道和话题的上下文相互独立。",
+        "ownerOnly": "仅绑定的用户可以在授权频道中使用此 BOT。",
+        "offline": "连接 Discord 后即可选择频道。已保存的授权保持不变。",
+        "members": {
+          "label": "允许频道成员使用",
+          "notice": "启用后，频道成员可通过 @ BOT 使用 {{name}} 的工具和共享记忆。仅你可以执行命令。",
+          "aria": "允许 #{{channel}} 的成员使用",
+          "guildAria": "允许 {{guild}} 的成员使用"
+        },
+        "loading": "正在读取机器人所在的服务器…",
+        "refresh": "刷新",
+        "empty": "暂无可用服务器。请在 Discord 开发者平台邀请 BOT 加入服务器，然后刷新。",
+        "noTextChannels": "没有文字频道",
+        "toggleAria": "启用 {{guild}} 的 #{{channel}}",
+        "error": {
+          "load": "读取服务器列表失败。",
+          "save": "设置未保存，已恢复为当前配置。",
+          "unsupported": "请先更新该电脑上的 OLUME，再设置频道权限。"
+        },
+        "permission": {
+          "cannotSend": "机器人在此频道无法查看或发言",
+          "limited": "缺少权限：{{list}}",
+          "separator": "、",
+          "readHistory": "Read Message History",
+          "embed": "Embed Links",
+          "attachFiles": "Attach Files",
+          "sendInThreads": "Send Messages in Threads"
+        },
+        "unavailable": {
+          "title": "已不可用的服务器或频道",
+          "hint": "这些已被删除，或机器人已不在对应服务器，可以从列表里移除。",
+          "remove": "移除"
+        },
+        "ownerOnlyCardNotice": "仅绑定的用户可以操作这张卡片。",
+        "guild": {
+          "summary": {
+            "off": "未开启",
+            "all": "全部频道",
+            "selected": "已选 {{count}} 个频道",
+            "none": "未选择频道"
+          },
+          "toggleAria": "开启 {{guild}}",
+          "more": "更多",
+          "modeAria": "{{guild}} 覆盖的频道",
+          "mode": {
+            "all": "全部频道",
+            "selected": "仅指定频道"
+          },
+          "allHint": "包括后续新增的文字频道。BOT 仅响应有查看和发言权限的频道。"
+        }
+      },
       "statusAria": "Discord 机器人状态：{{status}}",
       "status": {
         "needsConfig": "需要配置",
@@ -4374,7 +4432,7 @@
       },
       "connected": {
         "heading": "已连接 Discord Bot",
-        "note": "你在 Discord 上私聊 Bot 发送的消息会路由到本机的 {{appName}}。",
+        "note": "Discord 私信和授权频道中的 @ 消息将发送到本机的 {{appName}}。",
         "botLabel": "Bot 账号",
         "ownerLabel": "我的用户 ID"
       },
@@ -4417,11 +4475,11 @@
         },
         "step2": {
           "title": "Privileged Intent",
-          "body": "P1 私聊能力无需开启任何 Privileged Intent。"
+          "body": "无需开启任何 Privileged Intent（保持 Message Content 关闭）。在服务器里，机器人只会收到 @ 它的消息。"
         },
         "step3": {
           "title": "邀请 Bot",
-          "body": "在 OAuth2 URL Generator 勾选 scope bot，并授予 Send Messages、Read Message History、Attach Files 权限，把 Bot 邀请到任一你所在的 server；DM 需要你和 Bot 有共同 server。"
+          "body": "在 OAuth2 URL Generator 勾选 scope bot，并授予 View Channels、Send Messages、Send Messages in Threads、Embed Links、Attach Files、Read Message History、Add Reactions 权限，把 Bot 邀请到任一你所在的服务器；私聊需要你和 Bot 在同一个服务器中。"
         },
         "step4": {
           "title": "复制用户 ID",

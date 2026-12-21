@@ -115,7 +115,9 @@ export function ImBotSection({ targetGroup }: { targetGroup: ImBotSettingsGroup 
   const cindyGroupAvailable = showCindyGroup({ mode });
   const targetChannel =
     (['wechat', 'wecom', 'feishu', 'discord', 'telegram', 'dingtalk'] as const).find(
-      (channel) => entry?.targetId === 'personal-im-' + channel,
+      (channel) =>
+        entry?.targetId === 'personal-im-' + channel ||
+        entry?.fallbackTargetId === 'personal-im-' + channel,
     ) ?? null;
   const preferredFeishuService =
     entry?.id === 'imBot.lark' ? 'lark' : entry?.id === 'imBot.feishu' ? 'feishu' : null;

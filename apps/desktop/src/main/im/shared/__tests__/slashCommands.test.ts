@@ -168,6 +168,17 @@ describe('IM slash commands', () => {
     mocks.executeDetach.mockResolvedValue({ wasAttached: false, targetSessionId: null });
   });
 
+  it.each(['/ctr', '/exctr', '/session', '/project'])('blocks %s in a Discord server lane before accessing desktop tasks', async (cmd) => {
+    const lane = 'g/10/20';
+    const { handlers, turnRunner } = makeHarness({
+      adapterOverrides: { channel: 'discord', blocksLocalTaskAccess: userId => userId === lane },
+    });
+    expect(await handlers.handleSlashCommand(cmd, { botContextId: '2', userId: lane })).toBe(true);
+    expect(turnRunner.resolveRouteTarget).not.toHaveBeenCalled();
+    expect(mocks.sendInteractiveCard).not.toHaveBeenCalled();
+    expect(mocks.sendMarkdownText).toHaveBeenCalledWith(lane, ui.slash.unknownCommand(cmd));
+  });
+
   it('does not create or reset a session when /new defaults are unauthenticated', async () => {
     const repo = makeRepo({
       findActiveSession: vi.fn(async () => defaultRow),

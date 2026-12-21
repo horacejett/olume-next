@@ -204,6 +204,7 @@ export type ImOutputDriver =
   | {
       kind: 'rich-card';
       im: RichChannelIM;
+      commitFinal?(output: ImFinalOutput & { inputMessageId: string; progressMessageId?: string }): Promise<void>;
     }
   | {
       kind: 'chunked-text';

@@ -1,6 +1,31 @@
 import { showCindyGroup } from './imBotVisibility';
 import type { SettingsSearchModule } from './settingsSearchTypes';
 
+export const imBotSettings = {
+  discordChannels: {
+    id: 'imBot.discord.channels',
+    fallbackTargetId: 'personal-im-discord',
+    tab: 'im-bot',
+    targetId: 'personal-im-discord-channels',
+    titleKey: 'settings.discordBot.channels.title',
+    sectionKey: 'settings.imBot.groups.personal',
+    descriptionKey: 'settings.discordBot.channels.hint',
+    keywordKeys: [
+      'settings.discordBot.channels.unavailable.title',
+      'settings.discordBot.channels.unavailable.hint',
+      'settings.discordBot.channels.members.label',
+      'settings.discordBot.channels.members.notice',
+      'settings.discordBot.channels.ownerOnly',
+      'settings.discordBot.channels.offline',
+      'settings.discordBot.channels.guild.allHint',
+      'settings.discordBot.channels.guild.mode.all',
+      'settings.discordBot.channels.guild.mode.selected',
+      'settings.discordBot.channels.guild.more',
+    ],
+    aliases: ['Discord channels', 'Discord servers', 'Discord 服务器', 'Discord 频道', 'Discord 全部频道'],
+  },
+} as const;
+
 /** Static search metadata owned by this settings module; no component mounting or IPC. */
 export default {
   id: 'im-bot',
@@ -102,6 +127,7 @@ export default {
       sectionKey: 'settings.imBot.groups.personal',
       aliases: ['Discord', 'Discord bot'],
     },
+    imBotSettings.discordChannels,
     {
       id: 'imBot.telegram',
       tab: 'im-bot',
