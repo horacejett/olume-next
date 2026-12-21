@@ -19,6 +19,8 @@ import { sessionsStore } from '@/lib/sessionsStore';
 import { toast } from '@/lib/toast';
 import { createLogger } from '@/lib/logger';
 import { makerApiForSticky } from '@/lib/makerTransport';
+import { getStickySessionDeviceId } from '@/features/device-link/stickySessionOrigin';
+import { orcaRemoteTeamBackground } from '../lib/orcaRemoteTeamBackground';
 
 const log = createLogger('useStopOrcaCollab');
 
@@ -63,7 +65,9 @@ function useStopOrcaCollabCore(
     try {
       // 粘滞归属(与 requestEnableCollab 对称):relay 瞬断窗口内误判成本机会在**控制端**
       // 销毁一个不存在的 team、或撞上同 id 的本机会话,而远端的协同其实还开着。
+      const confirmTeamEnd = orcaRemoteTeamBackground.captureTeamEnd(leadSessionId, getStickySessionDeviceId(leadSessionId));
       await makerApiForSticky(leadSessionId).disableOrca(leadSessionId);
+      confirmTeamEnd();
       void sessionsStore.forceRefresh('active');
       if (navigateOnSuccess && navigate) {
         navigate(`/cc-agent/${leadSessionId}`, { replace: true });

@@ -373,6 +373,23 @@ describe('CreateWorkerPopover', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it('only offers explicit background creation for a remote lead and submits the same worker form once', async () => {
+    const onCreate = vi.fn();
+    const onCreateInBackground = vi.fn();
+    const props = { open: true, onCreate, onCreateInBackground, onClose: vi.fn() };
+    const { rerender } = render(<CreateWorkerPopover {...props} />);
+    const background = { name: 'taskMigration.runInBackground' };
+    expect(screen.queryByRole('button', background)).toBeNull();
+    rerender(<CreateWorkerPopover {...props} deviceId="device-a" />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', background));
+    expect(onCreate).not.toHaveBeenCalled();
+    expect(onCreateInBackground).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole('button', { name: 'orca.createWorker.submit' }));
+    expect(onCreate).toHaveBeenCalledOnce();
+    expect(onCreate.mock.calls[0]).toEqual(onCreateInBackground.mock.calls[0]);
+  });
+
   it('blocks both Esc and the close button until creation settles', async () => {
     let finish!: () => void;
     const onCreate = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
