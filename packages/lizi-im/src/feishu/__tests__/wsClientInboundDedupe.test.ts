@@ -13,6 +13,7 @@
  *      等于闸门在最需要它的时刻失效。
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadFeishuSdk } from '../sdk.js';
 
 import { feishuEvents } from '../events.js';
 import type { IMMessageEvent } from '../../types.js';
@@ -172,6 +173,7 @@ afterEach(async () => {
 });
 
 beforeAll(async () => {
+  await loadFeishuSdk();
   wsClient = await import('../wsClient.js');
 });
 

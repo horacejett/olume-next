@@ -58,6 +58,8 @@ const CONNECTED_FLUSH_RETRY_DELAYS_MS = [100, 300, 900, 2700] as const;
 export interface FeishuIMOptions {
   redactRestErrors?: boolean;
   requestGuard?: import('./restHttp.js').FeishuRequestGuard;
+  shouldAnnounceLifecycle?: () => boolean;
+  registerAsDefault?: boolean;
   /**
    * 凭证与 TOFU 主人在 host.secrets 里的键名前缀。缺省为空 = 设置页那份个人 bot
    * 的历史键名(同时登记为默认作用域); 伙伴自有连接各给一个前缀, 多份实例互不读写。
@@ -101,6 +103,7 @@ export class FeishuIM extends BaseIM implements ChannelIM {
   private retryFlushAttempt = 0;
   private replyFileRecoveryKick?: () => void;
   private disposed = false;
+  private readonly offRequestGuard?: () => void;
 
   private readonly resultOnlyReplies: () => boolean;
   private readonly reactionsEnabled?: () => boolean;
@@ -118,10 +121,11 @@ export class FeishuIM extends BaseIM implements ChannelIM {
       privateGuests: options.privateGuests,
       redactRestErrors: options.redactRestErrors,
       requestGuard: options.requestGuard,
+      shouldAnnounceLifecycle: options.shouldAnnounceLifecycle,
     });
     // 设置页那份(无前缀、带 IPC)就是默认作用域: 单测直接调模块函数、Electron IPC 进来
     // 没有作用域时都落在它上面。
-    if (!this.scope.secretKeyPrefix && this.scope.ipc) registerDefaultScope(this.scope);
+    if (!this.scope.secretKeyPrefix && this.scope.ipc && options.registerAsDefault !== false) registerDefaultScope(this.scope);
     // 每个公开 / 私有方法都在本实例的作用域里执行(方法内部的 await / 定时器 / Promise
     // 链靠 AsyncLocalStorage 自动带着), 这样 wsClient / outbound / storage 这些模块
     // 函数读到的都是本实例的状态。
@@ -143,6 +147,23 @@ export class FeishuIM extends BaseIM implements ChannelIM {
     };
     this.scope.events.on('imStatus', onImStatus);
     this.offImStatus = () => this.scope.events.off('imStatus', onImStatus);
+    const guard = options.requestGuard;
+    if (guard) {
+      const onGuardAbort = () => {
+        if (this.disposed) return;
+        void runInScope(this.scope, () => wsClient.stop({
+          announceOffline: false,
+          reason: 'request-guard-aborted',
+          discardPendingTopicLeases: true,
+        })).catch(() => undefined);
+      };
+      if (guard.signal.aborted) {
+        onGuardAbort();
+      } else {
+        guard.signal.addEventListener('abort', onGuardAbort, { once: true });
+        this.offRequestGuard = () => guard.signal.removeEventListener('abort', onGuardAbort);
+      }
+    }
   }
 
   private openerConsumeKey(userId: string, kind: 'markdown' | 'spec'): string {
@@ -426,7 +447,7 @@ export class FeishuIM extends BaseIM implements ChannelIM {
     this.scope.scheduledTopicUpgrade = true;
   }
 
-  async dispose(): Promise<void> {
+  async dispose(strict = false): Promise<void> {
     this.log.info('dispose');
     this.disposed = true;
     this.resetConnectedFlushRetry();
@@ -436,11 +457,13 @@ export class FeishuIM extends BaseIM implements ChannelIM {
     this.pendingFallbackOpenerIds.clear();
     this.notedFallbackStacks.clear();
     this.offImStatus();
+    this.offRequestGuard?.();
     cancelAppRegistration();
     await this.flushChain.catch(() => undefined);
     await wsClient.stop({
       offlineTimeoutMs: wsClient.QUIT_OFFLINE_ANNOUNCE_TIMEOUT_MS,
       reason: 'transport-dispose',
+      ...(strict && { requireClosed: true }),
       discardPendingTopicLeases: true,
     });
   }

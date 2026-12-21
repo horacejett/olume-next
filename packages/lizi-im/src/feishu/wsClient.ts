@@ -43,7 +43,8 @@
  *     → emit IMCardActionEvent
  */
 
-import * as Lark from '@larksuiteoapi/node-sdk';
+import type * as Lark from '@larksuiteoapi/node-sdk';
+import { getFeishuSdk, loadFeishuSdk } from './sdk.js';
 import { ConnectionRetry } from '../connectionRetry.js';
 
 import { ConflictDetector } from './conflictDetector.js';
@@ -60,6 +61,7 @@ import {
   resetDualDeliveryForTest,
 } from './dualDelivery.js';
 import { bindScope, getLog, getScope, runInScope, scopeSlot } from './moduleScope.js';
+import { createFeishuRestHttp } from './restHttp.js';
 import { messages as transportMessages } from './messages.js';
 import type { BotCredentials, FeishuConnectionStatus } from './internal-types.js';
 
@@ -83,7 +85,7 @@ function createWsState() {
     lifecycleGeneration: 0,
     conflictTransitionGeneration: null as number | null,
     lifecycleAnnouncementEnabled: true,
-    pendingOfflineNotice: false,
+    pendingOfflineNoticeOwner: null as string | null,
     botOpenId: null as string | null,
     strangerNoticeAt: new Map<string, number>(),
     inboundInFlight: new Map<string, { generation: number }>(),
@@ -291,6 +293,7 @@ export function getCurrentBotAppId(): string | null {
 
 export function setLifecycleAnnouncement(enabled: boolean): void {
   S().lifecycleAnnouncementEnabled = enabled;
+  if (!enabled) S().pendingOfflineNoticeOwner = null;
   getLog().info(`[feishu/wsClient] lifecycleAnnouncement set to ${enabled}`);
 }
 
@@ -510,19 +513,33 @@ export async function start(
   creds: BotCredentials,
   opts: StartOptions = {},
 ): Promise<'connected' | 'conflict' | 'error'> {
+  const scope = getScope();
+  scope.requestGuard?.assertCurrent();
   const log = getLog();
   log.info(
     `[feishu/wsClient] start requested reason=${opts.reason ?? 'unspecified'} announceLifecycle=${opts.announceLifecycle === false ? 'no' : 'yes'}`,
   );
   const pendingAccount = { appId: creds.appId, service: creds.service };
   S().pendingStartAccount = pendingAccount;
+  let sdk = getFeishuSdk();
   try {
+    if (!sdk) {
+      const generation = S().lifecycleGeneration;
+      sdk = await loadFeishuSdk();
+      if (S().pendingStartAccount !== pendingAccount) return 'error';
+      if (S().lifecycleGeneration !== generation) {
+        S().pendingStartAccount = null;
+        return 'error';
+      }
+      scope.requestGuard?.assertCurrent();
+    }
     if (S().client) {
       await stop({
         announceOffline: opts.announceLifecycle !== false,
         reason: `${opts.reason ?? 'start'}:replace-existing-client`,
       });
     }
+    scope.requestGuard?.assertCurrent();
   } catch (err) {
     if (S().pendingStartAccount === pendingAccount) S().pendingStartAccount = null;
     throw err;
@@ -532,7 +549,6 @@ export async function start(
   S().acceptingInbound = true;
   S().currentBotAppId = creds.appId;
   S().currentService = creds.service;
-  // 并发 start 时只清自己的标记，不覆盖更新一轮已经发布的待启动身份。
   if (S().pendingStartAccount === pendingAccount) S().pendingStartAccount = null;
   setStatus('testing');
 
@@ -542,16 +558,20 @@ export async function start(
   });
   S().detector = startDetector;
 
-  // Lark SDK 从它自己的 socket / 定时器里回调: 显式绑回本实例的作用域, 不靠
-  // AsyncLocalStorage 隐式传播(多份 bot 并存时串线就是账号串线)。
-  const scope = getScope();
   const bound = <A extends unknown[], R>(fn: (...args: A) => R) => bindScope(scope, fn);
   const sdkLogger = makeCapturingLogger(startDetector, startedGeneration, creds.appId);
-  const client = new Lark.WSClient({
+  const httpInstance = scope.redactRestErrors || scope.requestGuard
+    ? createFeishuRestHttp(
+        sdk.defaultHttpInstance as unknown as Lark.HttpInstance,
+        { redactRestErrors: scope.redactRestErrors, requestGuard: scope.requestGuard },
+      )
+    : undefined;
+  const client = new sdk.WSClient({
     appId: creds.appId,
     appSecret: creds.appSecret,
-    domain: creds.service === 'lark' ? Lark.Domain.Lark : Lark.Domain.Feishu,
-    loggerLevel: Lark.LoggerLevel.info,
+    domain: creds.service === 'lark' ? sdk.Domain.Lark : sdk.Domain.Feishu,
+    ...(httpInstance && { httpInstance }),
+    loggerLevel: sdk.LoggerLevel.info,
     autoReconnect: true,
     wsConfig: {
       pingTimeout: FEISHU_WS_PING_TIMEOUT_SECONDS,
@@ -581,7 +601,7 @@ export async function start(
 
   outbound.bindClient(creds);
 
-  const eventDispatcher = new Lark.EventDispatcher({}).register({
+  const eventDispatcher = new sdk.EventDispatcher({}).register({
     'im.message.receive_v1': async (data: unknown) => {
       await runInScope(scope, async () => {
         try {
@@ -599,8 +619,8 @@ export async function start(
         }
       });
     },
-    'card.action.trigger': (data: unknown) => runInScope(scope, () => handleCardAction(data)),
-    'card.action.trigger_v1': (data: unknown) => runInScope(scope, () => handleCardAction(data)),
+    'card.action.trigger': (data: unknown) => runInScope(scope, () => handleCardAction(data, startedGeneration, creds.appId)),
+    'card.action.trigger_v1': (data: unknown) => runInScope(scope, () => handleCardAction(data, startedGeneration, creds.appId)),
   });
 
   const onStartFailure = bound((err: unknown) => {
@@ -667,16 +687,71 @@ interface StartOptions {
   reason?: string;
 }
 
+type ClosingSocket = { readyState: number };
+interface StrictClose {
+  original?: ClosingSocket;
+  uncertain?: boolean;
+  attempt?: Promise<() => void>;
+}
+const strictCloses = new WeakMap<Lark.WSClient, StrictClose>();
+
+function unconfirmed(): never { throw new Error('IM_TRANSPORT_CLOSE_UNCONFIRMED'); }
+
+async function closeAndConfirm(client: Lark.WSClient, state: StrictClose) {
+  const sdk = client as unknown as {
+    isConnecting?: boolean;
+    wsConfig?: { getWSInstance?(): ClosingSocket | null | undefined };
+  };
+  const observe = () => {
+    if (typeof sdk.wsConfig?.getWSInstance !== 'function') unconfirmed();
+    return sdk.wsConfig.getWSInstance();
+  };
+  if (state.uncertain) unconfirmed();
+  state.uncertain = true;
+  const before = observe();
+  if (before && state.original && before !== state.original) unconfirmed();
+  state.original ??= before ?? undefined;
+  const stable = sdk.isConnecting === false;
+  const verify = () => {
+    state.uncertain = true;
+    if (!stable || sdk.isConnecting !== false || observe() != null) unconfirmed();
+    state.uncertain = false;
+  };
+  try { client.close({ force: true }); }
+  catch (error) {
+    const remaining = observe();
+    if (stable && sdk.isConnecting === false && (remaining == null || remaining === before)) state.uncertain = false;
+    throw error;
+  }
+  verify();
+  const socket = state.original;
+  if (socket) {
+    const deadline = performance.now() + 15_000;
+    while (socket.readyState !== 3) {
+      if (socket.readyState !== 2 || performance.now() >= deadline) unconfirmed();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  }
+  return verify;
+}
+
+async function strictClose(client: Lark.WSClient) {
+  const state: StrictClose = strictCloses.get(client) ?? {};
+  strictCloses.set(client, state);
+  const attempt = state.attempt ??= closeAndConfirm(client, state);
+  try { return await attempt; }
+  finally { if (state.attempt === attempt) state.attempt = undefined; }
+}
+
 interface StopOptions {
+  requireClosed?: boolean;
   keepStatus?: boolean;
   offlineTimeoutMs?: number;
-  /** False for transport recovery; true/default for a logical shutdown. */
   announceOffline?: boolean;
-  /** Clear the owner after any offline notice, before broadcasting idle. */
   clearOwnerBeforeIdle?: boolean;
-  /** Publish the account that will start immediately after this stop completes. */
+  beforeTeardown?: () => void;
+  afterTeardown?: () => void;
   nextAccount?: Pick<BotCredentials, 'appId' | 'service'>;
-  /** Logical logout/shutdown: old in-flight topic leases must never survive. */
   discardPendingTopicLeases?: boolean;
   reason?: string;
 }
@@ -685,13 +760,10 @@ export async function stop(opts: StopOptions = {}): Promise<void> {
   const pendingAccount = opts.nextAccount
     ? { appId: opts.nextAccount.appId, service: opts.nextAccount.service }
     : null;
-  if (opts.discardPendingTopicLeases) {
-    // Explicit logout wins over any stale replacement intent.
-    S().pendingStartAccount = null;
-  } else if (pendingAccount) {
-    S().pendingStartAccount = pendingAccount;
-  }
   try {
+    opts.beforeTeardown?.();
+    if (opts.discardPendingTopicLeases) S().pendingStartAccount = null;
+    else if (pendingAccount) S().pendingStartAccount = pendingAccount;
     await stopCurrentClient(opts);
   } catch (err) {
     if (pendingAccount && S().pendingStartAccount === pendingAccount) S().pendingStartAccount = null;
@@ -700,52 +772,28 @@ export async function stop(opts: StopOptions = {}): Promise<void> {
 }
 
 async function stopCurrentClient(opts: StopOptions): Promise<void> {
+  const log = getLog();
   S().connectionRetry.reset();
   S().botOpenIdRetry.reset();
   S().retryStart = null;
-  const log = getLog();
-  const stoppedGeneration = S().lifecycleGeneration;
   if (opts.discardPendingTopicLeases) {
     S().topicLeaseDiscardThroughGeneration = Math.max(
       S().topicLeaseDiscardThroughGeneration,
-      stoppedGeneration,
+      S().lifecycleGeneration,
     );
   }
-  // Close the logical ingress gate before awaiting the offline announcement.
-  // Lark may still deliver callbacks while stop is waiting on network I/O;
-  // those callbacks must never reach account-scoped host state after logout.
   S().acceptingInbound = false;
   S().lifecycleGeneration += 1;
   log.info(
     `[feishu/wsClient] stop requested reason=${opts.reason ?? 'unspecified'} status=${S().currentStatus} hasClient=${S().client ? 'yes' : 'no'} keepStatus=${opts.keepStatus ? 'yes' : 'no'} announceOffline=${opts.announceOffline === false ? 'no' : 'yes'} offlineTimeoutMs=${opts.offlineTimeoutMs ?? DEFAULT_OFFLINE_ANNOUNCE_TIMEOUT_MS}`,
   );
-  // currentStatus === 'connected' 时一定发; 'reconnecting' 时也发 —— 关闭应用
-  // 时 SDK 可能在 close() 之前先记录一条 reconnect 日志, 导致状态切到
-  // 'reconnecting', 若只检查 'connected' 则 offline 通知会静默丢失。
   if (
     opts.announceOffline !== false &&
     S().client &&
     (S().currentStatus === 'connected' || S().currentStatus === 'reconnecting')
   ) {
-    const timeoutMs = opts.offlineTimeoutMs ?? DEFAULT_OFFLINE_ANNOUNCE_TIMEOUT_MS;
-    let timedOut = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    try {
-      await Promise.race([
-        announceLifecycle('offline'),
-        new Promise<void>((resolve) => {
-          timer = setTimeout(() => {
-            timedOut = true;
-            resolve();
-          }, timeoutMs);
-        }),
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-    if (timedOut) {
-      log.warn(`[feishu/wsClient] offline announcement timed out after ${timeoutMs}ms`);
-    }
+    const announcement = announceOfflineWithTimeout(opts.offlineTimeoutMs ?? DEFAULT_OFFLINE_ANNOUNCE_TIMEOUT_MS);
+    if (!opts.beforeTeardown) await announcement;
   } else {
     log.info(
       `[feishu/wsClient] offline announcement skipped status=${S().currentStatus} hasClient=${S().client ? 'yes' : 'no'}`,
@@ -755,10 +803,15 @@ async function stopCurrentClient(opts: StopOptions): Promise<void> {
   if (closingClient) {
     try {
       log.info('[feishu/wsClient] closing WS client');
-      closingClient.close({ force: true });
+      if (opts.requireClosed) {
+        const verify = await strictClose(closingClient);
+        verify();
+        if (S().client !== closingClient) throw new Error('IM_TRANSPORT_CLOSE_UNCONFIRMED');
+      } else closingClient.close({ force: true });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       log.error(`[feishu/wsClient] close threw: ${msg}`);
+      throw err;
     }
     S().client = null;
   }
@@ -769,14 +822,13 @@ async function stopCurrentClient(opts: StopOptions): Promise<void> {
   }
   S().botOpenId = null;
   S().strangerNoticeAt.clear();
-  // Release unfinished deliveries so the same account can process a redelivery.
   for (const key of S().inboundInFlight.keys()) {
     S().seenInboundMessages.delete(key);
   }
   S().inboundInFlight.clear();
   outbound.unbindClient();
   if (opts.clearOwnerBeforeIdle) {
-    S().pendingOfflineNotice = false;
+    S().pendingOfflineNoticeOwner = null;
     ownerGuard.clear();
   }
   if (!opts.keepStatus) {
@@ -784,12 +836,37 @@ async function stopCurrentClient(opts: StopOptions): Promise<void> {
     S().currentService = null;
     setStatus('idle');
   }
+  opts.afterTeardown?.();
 }
 
-// ── lifecycle announcement ────────────────────────────────────────────────────
+async function announceOfflineWithTimeout(timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      announceLifecycle('offline'),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          getLog().warn(`[feishu/wsClient] offline announcement timed out after ${timeoutMs}ms`);
+          resolve();
+        }, timeoutMs);
+      }),
+    ]);
+  } catch {
+    getLog().warn('[feishu/wsClient] offline announcement failed');
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 async function announceLifecycle(phase: 'online' | 'offline'): Promise<void> {
   const log = getLog();
+
+  if (getScope().shouldAnnounceLifecycle?.() === false) {
+    log.info(
+      `[feishu/wsClient] announceLifecycle ${phase}: suppressed for secondary instance`,
+    );
+    return;
+  }
 
   const owner = ownerGuard.firstAllowed();
   if (!owner) {
@@ -797,18 +874,18 @@ async function announceLifecycle(phase: 'online' | 'offline'): Promise<void> {
     return;
   }
 
-  if (phase === 'offline') S().pendingOfflineNotice = true;
-
   if (!S().lifecycleAnnouncementEnabled) {
     log.info(`[feishu/wsClient] announceLifecycle ${phase}: message suppressed by setting`);
     return;
   }
 
+  if (phase === 'offline') S().pendingOfflineNoticeOwner = owner;
+
   const text =
     phase === 'online' ? transportMessages.lifecycle.online : transportMessages.lifecycle.offline;
   try {
     log.info(`[feishu/wsClient] announceLifecycle ${phase}: sending to ...${owner.slice(-8)}`);
-    const res = await outbound.sendText(owner, text);
+    const res = await (phase === 'offline' ? outbound.sendDirectText(owner, text) : outbound.sendText(owner, text));
     log.info(
       `[feishu/wsClient] announceLifecycle ${phase}: sent messageId=...${res.messageId.slice(-8)}`,
     );
@@ -1049,8 +1126,9 @@ async function processClaimedMessage(
       return;
     }
 
-    if (S().pendingOfflineNotice) {
-      S().pendingOfflineNotice = false;
+    const pendingOfflineNoticeOwner = S().pendingOfflineNoticeOwner;
+    S().pendingOfflineNoticeOwner = null;
+    if (pendingOfflineNoticeOwner === senderOpenId) {
       try {
         await outbound.sendText(senderOpenId, transportMessages.lifecycle.offlineNotice);
       } catch (err) {
@@ -1184,9 +1262,9 @@ async function processClaimedMessage(
   return true;
 }
 
-async function handleCardAction(data: unknown): Promise<unknown> {
+async function handleCardAction(data: unknown, generation: number, appId: string): Promise<unknown> {
   const log = getLog();
-  if (!S().acceptingInbound) {
+  if (!isActiveConnection(generation, appId)) {
     log.info('[feishu/wsClient] drop card action while connection is stopping');
     return {};
   }
@@ -1209,20 +1287,11 @@ async function handleCardAction(data: unknown): Promise<unknown> {
       // the client-side card action state. Dispatch on the next tick so the
       // toast response is settled first.
       setImmediate(() => {
-        feishuEvents.emit('cardAction', event);
+        if (isActiveConnection(generation, appId)) feishuEvents.emit('cardAction', event);
       });
       parsedOk = true;
     } else {
-      // Schema drift detector — only fires when our parser fails. Dumps
-      // payload so future SDK-shape changes can be diagnosed in one log line
-      // instead of having to re-instrument.
-      try {
-        log.warn(
-          `[feishu/wsClient] handleCardAction parsed null. raw=${JSON.stringify(data).slice(0, 800)}`,
-        );
-      } catch {
-        log.warn('[feishu/wsClient] handleCardAction parsed null (raw not stringifiable)');
-      }
+      log.warn('[feishu/wsClient] card action rejected');
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

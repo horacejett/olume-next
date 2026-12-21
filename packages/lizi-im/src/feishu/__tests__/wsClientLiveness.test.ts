@@ -376,6 +376,17 @@ describe('Feishu real Lark.WSClient liveness and reconnect recovery', () => {
     vi.useRealTimers();
   });
 
+  it('confirms that the SDK closed the real loopback socket before handing over', async () => {
+    vi.useRealTimers();
+    const started = wsClient.start(TEST_CREDENTIALS, { announceLifecycle: false });
+    await waitForCondition(() => gateway!.connections.length === 1 && gateway!.pingsPerConnection[0] === 1);
+    await expect(started).resolves.toBe('connected');
+
+    await expect(wsClient.stop({ announceOffline: false, requireClosed: true })).resolves.toBeUndefined();
+    await waitForCondition(() => gateway!.connections[0]?.readyState === 3);
+    expect(wsClient.getCurrentStatus()).toBe('idle');
+  });
+
   it('recovers from a half-open silent socket within 45s despite 120s/270s server PingInterval and delivers new messages', async () => {
     const receivedTexts: string[] = [];
     const onMessage = (ev: { text: string }) => receivedTexts.push(ev.text);
