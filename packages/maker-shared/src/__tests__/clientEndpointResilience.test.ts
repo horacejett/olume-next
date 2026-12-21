@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   classifyEndpointManifestFailure,
   getBundledEndpointManifest,
+  getOfficialAgentNetPeerBase,
   getEndpointManifestMirrors,
   resolveResilientEndpointManifest,
   type ClientEndpointRegion,
@@ -405,3 +406,9 @@ vi.mock('../../../../config/endpoint.global.json', async (original) => {
   return { default: { ...value.default, endpointDiscovery: 'remote', cdnBaseUrl: 'https://hotfix.olume.ai/olume' } };
 });
 vi.mock('../../../../config/endpoint-manifest-mirrors.json', () => ({ default: { cn: ['https://backup.example.com/cn/endpoint.json'], global: ['https://backup.example.com/global/endpoint.json'] } }));
+
+it('未配置独立国际中继时不向其他站点发送 Agent Net 探测', () => {
+  expect(getOfficialAgentNetPeerBase('https://c.olume.cn/')).toBeNull();
+  expect(getOfficialAgentNetPeerBase('https://relay.example.test')).toBeNull();
+  expect(getOfficialAgentNetPeerBase('')).toBeNull();
+});
