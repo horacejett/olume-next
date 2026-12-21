@@ -31,3 +31,11 @@ pnpm exec vitest run --maxWorkers=2 apps/account-service/src/__tests__ services/
 
 - 核对 [Cindy v0.1.192](https://github.com/makecindy/cindy/releases/tag/v0.1.192) 的 `1387bd356f1a3b21d3d7a3a6e50fecc3fcbab036`、Apache-2.0 和 NOTICE。复用现有 model-providers V5 解析、内置注册表和 HTTP 测试。各线路的授权投影属于 OLUME 服务。无第三方源码变更。
 - 桌面 0.0.63 对照 `d38953e5835ce4f8b96d9786122093bed210be28` 的 `modelsSyncRefresh.ts`、`active-catalog.ts`、`catalog-to-descriptors.ts`。GPT 默认窗口仍有 272,000 的客户端策略。macOS 隔离运行 Pi 1.0.2，合成四轮工具调用后用新预算继续请求时带 128,000 输出上限，正常完成。未修改客户端，未操作真实会话。
+
+## 生产发布和复核
+
+北京时间 15:09:21 至 15:09:24 按[独立模型更新流程](cloud-component-versions-2026-12-07.md)切换。使用干净提交 `305d39f8192a5a8dcd15d2af0d01c1bbe6d3313c` 的 205 文件发布物，经 `prepare-model-worker-install.py` 校验并仅提取独立模型入口、服务包、许可证和源清单共 30 个文件。服务包 SHA-256 为 `34be044cf14c5b6540a7917dc9a9686e5d8b72f9085238c2246f56f8f84e2e8c`。
+
+- **线上**　连续十次采样无已建立模型连接。仅切换 `/opt/olume-model/current` 并重启 `olume-model.service`，约 0.76 秒后健康检查通过。核对运行目录、文件摘要及后续四轮健康与匿名鉴权。未观察到自动重启，账户和 BOT 进程 ID 保持不变，未改 Nginx、渠道或额度。站外健康返回 200，匿名访问 V5 返回 401。完整协商的 V5 和 V6 公共目录分别与部署前的 SHA-256 一致。
+- **隔离验证**　生产机上用相同的合成授权和模型列表，在独立回环进程对照旧发布物和当前发布物。国内和国际均由 16 个聊天模型变为 17 个，另有 2 个图片模型。Sol 从 32,768 / 4,096 变为 1,050,000 / 128,000。用返回的限额请求模拟的 Responses 上游，确认 128,000 被完整转发并收到流式完成事件。桌面 0.0.63 源码读取发布包的 V5 响应后，17 个条目的最大窗口和输出均匹配。未使用真实登录账户做生产端到端调用，未实测 Windows、Linux 桌面和原用户会话。既有请求超时和各线路可用性仍会影响超长生成。
+- **回退**　保留 `/opt/olume-model/releases/0.1.46-c15965f7`。如需回退，按相同流程获取运维锁、核对当前版本、等待模型连接清零，再原子恢复旧指针并仅重启模型服务，复查健康、授权边界和目录。回退会恢复旧限额。
