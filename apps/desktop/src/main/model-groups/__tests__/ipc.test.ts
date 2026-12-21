@@ -2,6 +2,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ScriptTarget, transpileModule } from 'typescript';
+import { canResumeAfterRuntimeFallback } from '../../maker-ipc/botCandidateRecovery';
+import {
+  bindCommittedGroupRoute, createLocalGroupInputs, matchesGroupInput, readLocalGroupFallbackCandidate,
+} from '../localRecovery';
 import { readModelGroupSessionBinding } from '../sessionBindings';
 import { runLocalGroupBeforeSend, type ReadLocalGroupSession } from '../localSession';
 import { MODEL_GROUPS_IPC, modelGroupCandidateKey } from '../../../shared/modelGroups';
@@ -189,6 +194,103 @@ describe('local desktop session binding and subsequent sends', () => {
     });
     return { ...deps, available, third };
   }
+
+  const current = { ...primary, effort: 'high', fastMode: false } as const;
+  const dispatched = (attempt = 3, images = false) => {
+    const inputs = createLocalGroupInputs();
+    const opts = {};
+    inputs.dispatched(sessionId, opts, 8);
+    return inputs.recovery(sessionId, opts, attempt, images)!;
+  };
+
+  it('ties recovery to the dispatched input and gives transient errors two same-source attempts', async () => {
+    await bind();
+    const inputs = createLocalGroupInputs();
+    const opts = {};
+    inputs.dispatched(sessionId, opts, 8);
+    expect(inputs.recovery(sessionId, {}, 3, false)).toBeUndefined();
+    expect(inputs.recovery('other', opts, 3, false)).toBeUndefined();
+    expect([1, 2, 3].map(n => inputs.recovery(sessionId, opts, n, false)?.retrySameSource)).toEqual([true, true, false]);
+    inputs.clear(opts);
+    expect(inputs.recovery(sessionId, opts, 3, false)).toBeUndefined();
+    await write({ routes: [{ ...config.routes[0], candidates: [primary, backup], autoSwitch: false }] });
+    expect(dispatched().retrySameSource).toBe(true);
+  });
+
+  it('excludes visited, image-incompatible, disabled and non-local sources from recovery', async () => {
+    await bind();
+    const input = dispatched();
+    const { available, third } = fallbackPorts();
+    await expect(readLocalGroupFallbackCandidate(input, current, [modelGroupCandidateKey(backup)], readRow, available))
+      .resolves.toMatchObject(third);
+    await expect(readLocalGroupFallbackCandidate(dispatched(3, true), current, [], readRow, available)).resolves.toBeNull();
+    await expect(readLocalGroupFallbackCandidate(input, current, [], readRow, ports(true).available)).resolves.toBeNull();
+    readRow.mockResolvedValueOnce({ ...active, agentDeviceId: 'remote' });
+    await expect(readLocalGroupFallbackCandidate(input, current, [], readRow, available)).resolves.toBeNull();
+    state.owner = 'b';
+    expect(matchesGroupInput(input, 8)).toBe(false);
+  });
+
+  it('rechecks the group after acquiring the send lock when the candidate was removed', async () => {
+    await bind();
+    const input = dispatched();
+    const selected = { ...current, providerId: backup.providerId };
+    expect(matchesGroupInput(input, 8, selected)).toBe(true);
+    await write(config);
+    expect(matchesGroupInput(input, 8, selected)).toBe(false);
+  });
+
+  it('allows continuing only after the runtime switch and DB readback, never after stop or manual changes', async () => {
+    // 与发送事务回归相同，从注册入口提取真实事务，只替换模型、账号和锁的外部依赖。
+    const src = await fs.readFile(new URL('../../maker-ipc/register.ts', import.meta.url), 'utf8');
+    const start = src.indexOf('  const maybeApplySessionRuntimeFallback = async (');
+    const end = src.indexOf('  const sessionControlService =', start);
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const applySessionRuntimeSelection = vi.fn(async () => ({ deferred: false, superseded: false }));
+    const deps = {
+      captureSessionRuntimeControlOwnerEpoch: () => 'a',
+      sessionRuntimeControlOwnerEpochMatches: () => true,
+      readSessionRuntimeProfiles: async () => ({ effective: current, control: { visitedRoutes: [], generation: 8 } }),
+      canApplyAutomaticRuntimeSelection: () => true,
+      hasExplicitSessionTaskModel: async () => false,
+      readBotFallbackCandidate: async () => ({ isBot: false, candidate: null }),
+      readProviderGroupBinding: () => null,
+      readLocalGroupFallbackCandidate, readLocalGroupSession: readRow,
+      availableLocalModelGroups: (owner: string, _: unknown, facts: Parameters<ReturnType<typeof ports>['available']>[1]) =>
+        ports().available(owner, facts),
+      matchesGroupInput, maker: { getSession: () => null },
+      withSendToSessionLock: async (_id: string, fn: () => Promise<unknown>) => fn(),
+      applySessionRuntimeSelection, bindCommittedGroupRoute, runtimeSelectionRequiresModelWindowConfirmation: () => false,
+      log: { info: vi.fn(), warn: vi.fn() },
+    };
+    const compiled = transpileModule(src.slice(start, end) + '\nreturn maybeApplySessionRuntimeFallback;', {
+      compilerOptions: { target: ScriptTarget.ES2022 },
+    });
+    const apply = new Function(...Object.keys(deps), compiled.outputText)(...Object.values(deps));
+    await bind();
+    const input = dispatched();
+    const run = (isCurrent = true) => apply(sessionId, 3, 7, true, () => isCurrent, input);
+    expect((await apply(sessionId, 1, 5, false, () => true, dispatched(1))).outcome).toBe('unchanged');
+    expect((await run(false)).outcome).toBe('superseded');
+    expect(matchesGroupInput(input, 9)).toBe(false);
+    expect(applySessionRuntimeSelection).not.toHaveBeenCalled();
+    // runtime 接受但数据库仍是原来源，不能继续；切换排队等待也不能提前重发。
+    expect(canResumeAfterRuntimeFallback(true, await run())).toBe(false);
+    applySessionRuntimeSelection.mockResolvedValueOnce({ deferred: true, superseded: false });
+    expect((await run()).outcome).toBe('failed');
+    expect(readModelGroupSessionBinding(sessionId)?.pickedKey).toBe(modelGroupCandidateKey(primary));
+    applySessionRuntimeSelection.mockImplementationOnce(async () => {
+      readRow.mockResolvedValue({ ...active, providerId: backup.providerId });
+      return { deferred: false, superseded: false };
+    });
+    expect((await run()).outcome).toBe('switched');
+    expect(applySessionRuntimeSelection).toHaveBeenLastCalledWith(sessionId, backup.model, backup.providerId,
+      expect.anything(), expect.objectContaining({ source: 'fallback', persistRoute: true, expectedGeneration: 8 }));
+    expect(readModelGroupSessionBinding(sessionId)?.pickedKey).toBe(modelGroupCandidateKey(backup));
+    expect((await run()).outcome).toBe('superseded');
+    expect(applySessionRuntimeSelection).toHaveBeenCalledTimes(3);
+  });
 
   it('skips excludedCandidateKeys and retries the next candidate when the first switch fails', async () => {
     await bind();

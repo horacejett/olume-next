@@ -559,6 +559,7 @@ export interface MakerSendTransactionDeps {
     signal?: AbortSignal; scheduled?: boolean; clientId?: string; desktopInput?: boolean; hasImages?: boolean;
   }): Promise<void>;
   onModelDispatched?(sessionId: string, clientId: string): void;
+  onLocalGroupDispatched?(sessionId: string, createOpts: object, autoResume: boolean): void;
   /**
    * 发送前换窗:必须在 getSession 之前。prepare 会关掉不健康的 live handle,
    * 随后本事务按空 session 走 lazy-create,避免 peek 之后对已关闭对象 send。
@@ -1128,10 +1129,10 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       // 普通桌面排队及带图消息不一定有命令授权回执。这里只决定是否复查已绑定任务的模型，
       // 不改变原有的命令权限、消息来源或远端设备边界。
       const authored = requestedSendOpts.persistUserMessage;
-      const desktopInput = !scheduled && !requestedSendOpts.peerInbox && !requestedSendOpts.fromMobileClient
+      const localGroupInput = !scheduled && !requestedSendOpts.peerInbox && !requestedSendOpts.fromMobileClient
         && !requestedSendOpts.fromDeviceLinkClient && !authored?.sharedTaskAuthor && !authored?.sourcePlugin
-        && !authored?.autoResume && !authored?.recoveryCheckpoint && !requestedSendOpts.retryUserClientId
         && (requestedSendOpts[MAIN_OWNED_SEND_CONTEXT]?.origin.kind === 'desktop' || (!!clientId && !sendOrigin));
+      const desktopInput = localGroupInput && !authored?.autoResume && !authored?.recoveryCheckpoint && !requestedSendOpts.retryUserClientId;
       if (!openLocalPluginEngine) await deps.applyPendingAgentSwitch?.(
         sessionId,
         requestedSendOpts.signal || scheduled || clientId || desktopInput ? {
@@ -1974,6 +1975,9 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
             deps.assertBeforeVendorDispatch?.(sessionId, finalFenceSendOpts);
             if (persistUserMessage?.clientId) {
               deps.onModelDispatched?.(sessionId, persistUserMessage.clientId);
+              if (localGroupInput && createOpts && typeof createOpts === 'object' && !openLocalPluginEngine) {
+                deps.onLocalGroupDispatched?.(sessionId, createOpts, authored?.autoResume === true);
+              }
             }
             dispatchProductTurn?.();
             if (userPromptPreviewSessionId) {
